@@ -44,7 +44,7 @@ static func info(items, sno: int) -> Dictionary:
 	_lock.unlock()
 	if known == null:
 		var it: Dictionary = items.item(sno)
-		var kind := String(items.storage.sno_info(int(it.get("type", 0))).get("name", "")) if not it.is_empty() else ""
+		var kind := String(items._record(int(it.get("type", 0))).get("name", "")) if not it.is_empty() else ""   # (kept since item())
 		var d := {}
 		var r: Dictionary = it.get("record", {})
 		# "a random rune" (what a cache gives) has the type and no power
