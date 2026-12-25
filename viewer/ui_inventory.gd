@@ -328,7 +328,7 @@ class ItemCell extends Control:
 	# The sockets one under another in the cell's middle. OURS: the place and the size (rule
 	# inventory.socket_size, the part of the cell's width); the pictures are the game's (_socket_marks).
 	func _socket_rect(i: int) -> Rect2:
-		var side := minf(size.x * Rules.num("inventory.socket_size", 0.42), size.y / maxf(1.0, sockets.size()))
+		var side := minf(size.x * Rules.num("inventory.socket_size", 0.48), size.y / maxf(1.0, sockets.size()))
 		return Rect2((size.x - side) / 2.0, (size.y - side * sockets.size()) / 2.0 + side * i, side, side)
 
 	func _draw_sockets() -> void:
@@ -511,6 +511,13 @@ func _hero_buttons() -> void:
 			b.autowrap_mode = TextServer.AUTOWRAP_OFF
 			b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 			b.clip_text = false
+			# the plate's edges ask for no room beside the text (as the tabs' do): with them the button
+			# was some 240 wide where the record says 210 (nWidth, nMaxWidth)
+			for state in ["normal", "hover", "pressed", "disabled", "focus", "hover_pressed"]:
+				if b.has_theme_stylebox_override(state):
+					var plate: StyleBox = b.get_theme_stylebox(state).duplicate()
+					plate.set_content_margin_all(0.0)
+					b.add_theme_stylebox_override(state, plate)
 			var room := float(num.get("nWidth", 0)) - float(num.get("flTextPaddingL", 0)) - float(num.get("flTextPaddingR", 0))
 			var font := b.get_theme_font("font")
 			var font_size := b.get_theme_font_size("font_size")
@@ -975,6 +982,12 @@ func _justify_texts() -> void:
 		var colors: Dictionary = (n.get_meta("ui_style") as Dictionary).get("colors", {})
 		if colors.has("rgbaForeground") and not colors.has("rgbaTextColor"):
 			(n as Label).add_theme_color_override("font_color", colors.rgbaForeground)
+		if int(num.get("bTextAllCaps", 0)) != 0:
+			(n as Label).uppercase = true        # the hero's name
+			(n as Label).clip_text = false       # a capital's accent stands above the line
+			# one line (nTextLinesBeforeTruncation 1): a wrapping text that is not cut asks for the height it
+			# has at no width, and pushed the title down
+			(n as Label).autowrap_mode = TextServer.AUTOWRAP_OFF
 		match int(num.get("eTextJustify", 2)):
 			1: (n as Label).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 			3: (n as Label).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -1879,7 +1892,9 @@ func _show_tip(c: Control) -> void:
 	if _lines_of(inst) == null or (not worn.is_empty() and _lines_of(worn) == null):
 		get_tree().process_frame.connect(_show_tip_later.bind(c), CONNECT_ONE_SHOT)
 		return
-	_fill_tip(_tip_box, inst, k, "", (_compare_lines(inst, worn) if not worn.is_empty() else []) + _gem_hints(inst))
+	# a worn thing has the game's heading over it also by itself (seen on pictures of the game)
+	var heading := String(_compare_texts.get("Equipped", "")) if (c as ItemCell).slot != "" else ""
+	_fill_tip(_tip_box, inst, k, heading, (_compare_lines(inst, worn) if not worn.is_empty() else []) + _gem_hints(inst))
 	_tip.visible = true
 	_tip.reset_size()
 	_tip_worn.visible = not worn.is_empty()
@@ -1982,7 +1997,10 @@ func _fill_tip(box: VBoxContainer, inst: Dictionary, k: float, heading: String, 
 
 
 # The hovered thing's tooltip to the left of its cell (to the right when there is no room), the
-# worn one's to the left of that.
+# worn one's to the left of that. As seen on pictures of the game: left of the bag's first column and of
+# the doll's left column, over the panel; its top level with the cell, moved up to end inside the window; the worn
+# thing's further left, their tops level. HYPOTHESIS that it is the same for the bag's last column and the
+# doll's right one. What the record's eTooltipAlignHorizontal / Vertical (5, 5; 5, 1) mean no file says.
 func _place_tip(c: Control) -> void:
 	if not is_instance_valid(c) or not _tip.visible:
 		return

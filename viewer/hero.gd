@@ -359,6 +359,8 @@ func attack(use := {}, clip := "attack", at := {}) -> bool:
 		if resource_max > 0.0:
 			resource = minf(resource_max, resource + Rules.num("fight.resource_gain_basic", 10.0))
 	_use = use
+	if combat != null:
+		combat.used(use)   # what his powers give for using a skill
 	if "level" in ambient:
 		ambient.level = level
 	var reach := float(use.get("reach", 1.0)) + radius

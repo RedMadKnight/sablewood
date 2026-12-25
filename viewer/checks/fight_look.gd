@@ -924,6 +924,7 @@ func _process(dt: float) -> void:
 var _swung := false
 var _weapons_drawn := false
 var _to_hold := []
+var _speed_step := 0
 const DRAWS := 150          # drops drawn to find the two weapons
 func _next_weapon(inv) -> void:
 	if not _weapons_drawn:
@@ -940,6 +941,18 @@ func _next_weapon(inv) -> void:
 		if not found.is_empty():
 			_to_hold = [found[0], found[-1]]
 	if _to_hold.is_empty():
+		# then with 50 % of attack speed that a line of the run's own gives for 4 s as a blow begins, and after it
+		var stats = view.combat.stats
+		_speed_step += 1
+		if _speed_step == 1:
+			stats.timed = [{"id": 1, "s": 0, "what": "speed", "v": 0.5, "on": [{"event": "cast"}], "seconds": 4.0, "stacks": 1}]
+			print("fight look: attack speed +50 % for 4 s from the next blow")
+			_swung = false
+		elif _speed_step == 2:
+			stats.timed = []
+			await get_tree().create_timer(4.5).timeout
+			print("fight look: its time is over: %d lines run" % stats.running.size())
+			_swung = false
 		return
 	var w: Dictionary = _to_hold.pop_front()
 	var worn: bool = inv.equip(w)

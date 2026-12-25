@@ -118,6 +118,30 @@ func _run() -> void:
 	var moved := int(after.get(int(c1.sno), 0)) == int(full[int(c1.sno)]) - 1
 	_say((why == "room" and thing.gems == was and after == full) or (why == "" and moved), "with a full bag nothing is lost: \"%s\"" % why)
 
+	# the jeweller takes a rune out (Recipe_Unsocket 693329: no gold, no ingredients)
+	var vendors = load("res://viewer/vendors.gd").new(s, items)
+	while not vendors.warm(100000):
+		pass
+	var out_svc := {}
+	for e in s.toc_entries(1):
+		if String(e.name).ends_with("Crafter_Jeweler") and out_svc.is_empty():
+			for one in vendors.services(int(e.id)):
+				if String(one.kind) == "unsocket":
+					out_svc = one
+	var shop_bag = load("res://viewer/inventory.gd").new(s, items, cls, 60)
+	var recipe: Dictionary = vendors.service_recipe(out_svc) if not out_svc.is_empty() else {}
+	var sold: Dictionary = thing.duplicate(true)
+	sold["gems"] = [int(c1.sno), int(e1.sno)]
+	var price: int = vendors.recipe_cost(recipe, int(sold.get("power", 0))) if not recipe.is_empty() else 0
+	_say(not recipe.is_empty() and price == 0 and recipe.ingredients.is_empty(), "the jeweller's recipe for it (%s) asks for nothing" % recipe.get("sno", 0))
+	if not recipe.is_empty():
+		shop_bag.add_currency(0, price)
+		for ing in recipe.ingredients:
+			if vendors.asks(ing, sold):
+				shop_bag.add_currency(int(ing.item), vendors.ingredient_count(ing, int(sold.get("power", 0))))
+		_say(vendors.unsocket(out_svc, shop_bag, sold, 0, 60) == "" and sold.gems == [0, int(e1.sno)] and int(shop_bag.cell(tab, 0).get("sno", 0)) == int(c1.sno) and shop_bag.gold() == 0,
+			"the rune he takes out lies in the bag and the other stays in the thing")
+
 	# two words at most, each rune once
 	var pair := func(i): return {"gems": [by.condition[i], by.effect[i]]}
 	_say(Runes.words(items, [pair.call(0), pair.call(1), pair.call(2)]).map(func(w): return w.active) == [true, true, false], "two words work, the third does not")
@@ -151,7 +175,7 @@ func _screen(s, items, inv, thing: Dictionary, slot: String, put: Array, folder:
 	root.size = Vector2i(1400, 875)
 	var screen = load("res://viewer/ui_inventory.gd").new()
 	root.add_child(screen)
-	if not screen.setup(s, ui, items, inv, {"name": "Sablewood"}):
+	if not screen.setup(s, ui, items, inv, {"name": "Żółwiądź"}):
 		_say(false, "the screen is built")
 		return
 	screen.open()
@@ -160,6 +184,18 @@ func _screen(s, items, inv, thing: Dictionary, slot: String, put: Array, folder:
 	var at: Control = screen._slot_cells[slot]
 	await _settled(screen)
 	_say(at.sockets.size() == 2 and at.sockets.all(func(m): return m[0] != null and m[1] == null), "two empty sockets are drawn on the worn thing")
+	var plate: Control = screen._node("MaterialsButton")
+	var kept: Vector2 = plate.get_parent_control().size
+	_say(absf(plate.size.x - 210.0) < 1.0 and plate.position.x >= 0.0 and plate.position.x + plate.size.x <= kept.x, "MaterialsButton is as wide as its record says (%d) and inside the numbers' %d" % [roundi(plate.size.x), roundi(kept.x)])
+	_say((screen._node("Hero_Name") as Label).uppercase and (screen.main_tabs.kit.node("MenuTitle_Text") as Label).uppercase, "the hero's name and the page's title are in capitals, as their records ask")
+	var name_label: Control = screen._node("Hero_Name")
+	var title: Control = screen._node("Hero_Title")
+	_say(name_label.size.y < 60.0 and title.get_global_rect().end.y < screen._node("PlayerProfile_Button").get_global_rect().position.y, "the name and the title stand above the buttons")
+	screen._show_tip(at)
+	await process_frame
+	var first := screen._tip_box.get_child(0) as RichTextLabel
+	_say(screen._tip.visible and first != null and first.get_parsed_text() == String(screen._compare_texts.Equipped) and first.get_parsed_text() != "", "over a worn thing stands \"%s\"" % screen._compare_texts.Equipped)
+	screen._hide_tip()
 	screen._act(bag[0])
 	screen._act(bag[1])
 	_say(thing.gems == [int(put[0].sno), int(put[1].sno)], "right clicks put both runes in")

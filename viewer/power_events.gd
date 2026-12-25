@@ -1,0 +1,134 @@
+# What the powers of things, nodes and glyphs give for some seconds after an event (power_lines.gd "on"): which
+# of them run now, how many times over, for the hero himself and on each foe. combat.gd tells the events and the
+# time; the sums are stats.gd's (run_lines, and the foe's own by the state's "felt").
+# Kept by the fight's own object, never saved: it ends by its time, with the hero's fall and with the world.
+# HYPOTHESIS: a new event starts the time of all the stacks anew; stacks add up, also those of an "x%" line; a
+# blow's own event counts for the next blow, a skill's use for that skill's own blow too.
+extends RefCounted
+
+var clock := 0.0
+var _own := {}         # "<power>:<sentence>" -> {until, stacks, marks, lines, by}
+var _by := [get_instance_id(), 0]   # this fight, and how many times all has ended: what a foe keeps of another is over
+var _spent := {}       # the same key -> resource spent towards the next time
+var _worn := -1        # stats.worn_times as the hero's were counted
+
+
+## `basic`: the blow or the skill (stats.power_use); `state`: stats.fight_state of the hero and `foe` (combat.gd's
+## entry of an actor, which keeps what is on it under "felt").
+func happened(stats, event: String, basic := {}, state := {}, foe := {}) -> void:
+	if stats == null or stats.timed.is_empty():
+		return
+	var groups := {}
+	for l in stats.timed:
+		var key := "%d:%d" % [int(l.id), int(l.s)]
+		if not groups.has(key):
+			groups[key] = []
+		groups[key].append(l)
+	var changed := false
+	for key in groups:
+		var first: Dictionary = groups[key][0]
+		if not _asked(stats, key, first.on, event, basic, state):
+			continue
+		var on_foe: bool = first.get("on_foe", false)
+		if on_foe and (foe.is_empty() or foe.get("dead", false)):
+			continue
+		if on_foe and not foe.has("felt"):
+			foe["felt"] = {}
+		var to: Dictionary = foe.felt if on_foe else _own
+		var now: Dictionary = to.get(key, {})
+		if now.is_empty() or not _lasts(now):
+			now = {"stacks": 0, "marks": {}}
+		var had := int(now.stacks)
+		if first.has("per"):
+			now.marks[int(basic.get("damage_type" if first.per == "element" else "power", 0))] = true
+			now.stacks = (now.marks as Dictionary).size()
+		else:
+			now.stacks = mini(had + 1, int(first.get("stacks", 1)))
+		now["until"] = clock + float(first.seconds) if float(first.seconds) > 0.0 else INF
+		now["lines"] = groups[key]
+		now["by"] = _by.duplicate()
+		to[key] = now
+		if int(now.stacks) != had:
+			print("combat: power %d after a %s: %s x%d for %.1f s%s" % [int(first.id), event, ", ".join(PackedStringArray((groups[key] as Array).map(func(l): return "%s %.3f" % [l.what, float(l.v)]))),
+				int(now.stacks), float(first.seconds), " on the foe" if on_foe else ""])
+			changed = changed or not on_foe
+	if changed:
+		_tell(stats)
+
+
+func _asked(stats, key: String, on: Array, event: String, basic: Dictionary, state: Dictionary) -> bool:
+	for e in on:
+		if e.event != event or not stats._fits(e, basic, state, int(basic.get("damage_type", 0))):
+			continue
+		if e.get("cooldown", false) and float(basic.get("cooldown", 0.0)) <= 0.0 and int(basic.get("charges", 0)) <= 0:
+			continue
+		if e.get("cost", false):
+			var cost := 0.0
+			for c in basic.get("costs", []):
+				cost += float(c.cost)
+			if cost <= 0.0:
+				continue
+			if e.has("amount"):
+				_spent[key] = float(_spent.get(key, 0.0)) + cost
+				if float(_spent[key]) < float(e.amount):
+					continue
+				_spent[key] = fmod(float(_spent[key]), maxf(0.001, float(e.amount)))
+		return true
+	return false
+
+
+## Time goes on: what has run out ends, and so does what the hero has taken off.
+func tick(stats, dt: float) -> void:
+	clock += dt
+	var changed := false
+	if _worn != stats.worn_times:
+		_worn = stats.worn_times
+		var worn := {}
+		for l in stats.timed:
+			worn["%d:%d" % [int(l.id), int(l.s)]] = true
+		for key in _own.keys():
+			if not worn.has(key):
+				_own.erase(key)
+				changed = true
+	for key in _own.keys():
+		if float(_own[key].until) <= clock:
+			_own.erase(key)
+			changed = true
+	if changed:
+		_tell(stats)
+
+
+func _lasts(now: Dictionary) -> bool:
+	return float(now.until) > clock and now.by == _by
+
+
+## Everything ends, on the hero and on the foes (he falls, another world).
+func clear(stats) -> void:
+	_own.clear()
+	_spent.clear()
+	_by[1] += 1
+	if stats != null:
+		_tell(stats)
+
+
+## What is on a foe now, as lines.
+func felt(foe: Dictionary) -> Array:
+	return _lines(foe.felt) if foe.has("felt") else []
+
+
+func _tell(stats) -> void:
+	stats.run_lines(_lines(_own))
+
+
+func _lines(from: Dictionary) -> Array:
+	var out := []
+	for key in from:
+		if not _lasts(from[key]):
+			continue
+		for l in from[key].lines:
+			var d: Dictionary = l.duplicate()
+			d["v"] = float(l.v) * int(from[key].stacks)
+			if l.has("total"):
+				d["v"] = minf(float(d.v), float(l.total))
+			out.append(d)
+	return out

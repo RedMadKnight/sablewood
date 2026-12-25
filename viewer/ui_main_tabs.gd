@@ -201,6 +201,9 @@ func select(screen: String) -> void:
 	for t in tabs:
 		kit.chosen(t.button as Button, String(t.screen) == screen)
 	var title := kit.node(TITLE) as Label
+	if title != null and int(((title.get_meta("ui_style", {}) as Dictionary).get("num", {}) as Dictionary).get("bTextAllCaps", 0)) != 0:
+		title.uppercase = true
+		title.clip_text = false              # a capital's accent ("POSTAĆ") stands above the line
 	if title != null:
 		title.text = String(tab.title)
 	var prompt := kit.node(PROMPT) as Label

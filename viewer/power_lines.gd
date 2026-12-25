@@ -22,7 +22,7 @@ const AttributeTable = preload("res://viewer/attribute_table.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 
-const REVISION := 1                  # raised when this file reads more
+const REVISION := 2                  # raised when this file reads more
 const LANGUAGE := "enus"
 const POWERS := 29
 const KITS := 39
@@ -50,6 +50,8 @@ const PLAIN := {"armor": ["Armor_Bonus", "Armor_Percent"], "life": ["Hitpoints_M
 	"strength": ["Strength", "Strength_Percent_Bonus"], "intelligence": ["Intelligence", "Intelligence_Percent_Bonus"],
 	"willpower": ["Willpower", "Willpower_Percent_Bonus"], "dexterity": ["Dexterity", "Dexterity_Percent_Bonus"]}
 const RESIST_ONE := ["Resistance_Bonus", "Resistance_Bonus_Percent"]     # with an element
+# Numbers the sums have no place for: understood and left out; a sentence of these alone gives nothing.
+const NO_PLACE := "(?:movement speed|(?:mana|fury|spirit|energy|essence|vigor|faith|wrath|dominance|primary resource|resource) (?:regeneration|generation|cost reduction)|resource cost reduction|cooldown reduction|potion healing|thorns|life on hit|lucky hit chance)"
 const EVENT := "\\b(?:when|while|if|after|each|every|per|for|to|against|chance|up|consecutive|consumes?|until|from|during|once|first|but|over)\\b"
 
 var tags := {}       # shown name, small letters -> [the tags' hashes]
@@ -72,8 +74,14 @@ static func path(storage, language: String) -> String:
 		storage.set_locale(LANGUAGE)
 		var made := make(storage)
 		storage.set_locale(language)
-		if made.is_empty() or not AttributeTable._write(file, JSON.stringify(made)):
+		if made.is_empty() or (made.lines as Dictionary).is_empty():
+			# a game installed without them: everything else goes on, and the next start asks again
+			print("powers: this copy of the game has no English texts; what legendary powers give is NOT counted (%d ms)" % (Time.get_ticks_msec() - t0))
 			push_warning("powers: no English texts of the game, what legendary powers give is not counted")
+			file = ""
+		elif not AttributeTable._write(file, JSON.stringify(made)):
+			print("powers: %s cannot be written; what legendary powers give is NOT counted" % file)
+			push_warning("powers: the file of what legendary powers give cannot be written")
 			file = ""
 		else:
 			print("powers: what %d of %d descriptions give, read in %d ms: %s" % [(made.lines as Dictionary).size(), int(made.read), Time.get_ticks_msec() - t0, file])
@@ -94,9 +102,10 @@ static func lines(storage) -> Dictionary:
 		for id in got.get("lines", {}) if got is Dictionary else {}:
 			var list: Array = got.lines[id]
 			for l in list:
-				for k in ["tags", "not_tags", "powers", "elements", "not_elements", "weapons"]:
-					if l.has(k):
-						l[k] = (l[k] as Array).map(func(x): return int(x))      # JSON has fractions only
+				for d in [l] + l.get("on", []):
+					for k in ["tags", "not_tags", "powers", "elements", "not_elements", "weapons"]:
+						if d.has(k):
+							d[k] = (d[k] as Array).map(func(x): return int(x))      # JSON has fractions only
 			out[int(id)] = list
 		_lines[file] = out
 	return _lines[file]
@@ -143,14 +152,22 @@ static func make(storage) -> Dictionary:
 			continue
 		var kept := []
 		for g in got:
+			var whole := true
+			for d in [g] + g.get("on", []):
+				for k in ["f", "seconds", "most", "amount"]:
+					if not d.has(k):
+						continue
+					if l[2]:
+						var v = Paragon.value_of(String(d[k]), words, r.get("ptScriptFormulas", []))
+						whole = whole and v != null
+						d[k] = v
+					else:
+						d[k] = _with_statics(String(d[k]), r.get("arStaticValues", []))
+			if not whole:
+				continue
 			if l[2]:
-				var v = Paragon.value_of(String(g.f), words, r.get("ptScriptFormulas", []))
-				if v == null:
-					continue
+				g["v"] = float(g.f)
 				g.erase("f")
-				g["v"] = float(v)
-			else:
-				g.f = _with_statics(String(g.f), r.get("arStaticValues", []))
 			kept.append(g)
 		if not kept.is_empty():
 			out[l[0]] = kept
@@ -166,9 +183,8 @@ static func _labelled(texts: Dictionary, label: String) -> String:
 
 # `Affix."Static Value 0"` (also written Static_Value_0) as its number.
 static func _with_statics(f: String, statics: Array) -> String:
-	for i in statics.size():
-		for s in ["Affix.\"Static Value %d\"", "Affix.\"Static_Value_%d\""]:
-			f = f.replace(s % i, "(%s)" % String.num(float(statics[i]), 9))
+	for i in statics.size():      # written with quotes, without, or with the first alone
+		f = _rx("Affix\\.\"?Static[ _]Value[ _]%d\\b\"?" % i).sub(f, "(%s)" % String.num(float(statics[i]), 9), true)
 	return f
 
 
@@ -225,8 +241,11 @@ static func _split(p: String, s: String) -> PackedStringArray:
 func read_text(raw: String) -> Array:
 	var numbers := PackedStringArray()
 	var out := []
-	for s in sentences(raw, numbers):
-		var got := read(s)
+	var said := sentences(raw, numbers)
+	for i in said.size():
+		var got := read(said[i])
+		if got.is_empty():
+			got = read_timed(said[i])
 		var kept := []
 		for l in got:
 			var written := numbers[int(l.n)]
@@ -239,14 +258,29 @@ func read_text(raw: String) -> Array:
 			l["f"] = f
 			l["times"] = shown.contains("x")
 			l["percent"] = shown.contains("%")
+			if l.has("on"):
+				l["s"] = i
+				l["seconds"] = _written(l.seconds, numbers)
+				if l.has("most"):
+					l["most_total"] = l.most is int and numbers[l.most].get_slice("|", 1).contains("%")
+					l["most"] = _written(l.most, numbers)
+				for e in l.on:
+					if e.has("amount"):
+						e["amount"] = _written(e.amount, numbers)
 			kept.append(l)
 		out.append_array(kept)
 	return out
 
 
+static func _written(x, numbers: PackedStringArray) -> String:
+	return numbers[x].get_slice("|", 0).strip_edges() if x is int else String(x)
+
+
 ## Small letters, without the marks, the numbers as <0>, <1> ..., what they say in `numbers`.
 static func sentences(raw: String, numbers: PackedStringArray) -> PackedStringArray:
-	var t := _rx("\\{(SF_\\d+)(?:\\|\\d*\\|)?\\}").sub(raw, "$1", true)
+	var t := _rx("\\|4(\\w+):(\\w+);").sub(raw, "$2", true)      # "|4second:seconds;"
+	t = _rx("\\{(SF_\\d+)(?:\\|\\d*\\|)?\\}").sub(t, "$1", true)
+	t = _rx("(\\[[^\\]]*\\])|\\b(SF_\\d+)\\b").sub(t, "$1[$2]", true).replace("[]", "")      # one written bare is a number too
 	t = _rx("\\{[^}]*\\}").sub(t, "", true)
 	var plain := ""
 	var from := 0
@@ -363,6 +397,7 @@ func _read_whole(s: String) -> Array:
 
 
 static func _finish(out: Array, who: Dictionary, when: Array, also: Dictionary) -> Array:
+	out = out.filter(func(l): return l.what != "none")
 	for r in out:
 		if PLAIN.has(r.what):
 			if not (who.is_empty() and when.is_empty() and also.is_empty()):
@@ -413,6 +448,8 @@ func _whose(t: String):
 
 # What a number is of: {what, and whose blows it is for}; {} when the words are not known.
 func _kind(t: String) -> Dictionary:
+	if _all("(?:(?:increased|additional|bonus) )*" + NO_PLACE, t) != null:
+		return {"what": "none"}
 	t = _rx("^(?:(?:increased|additional|more|bonus|total|reduced) )+").sub(t, "")
 	if KIND.has(t):
 		return {"what": KIND[t]}
@@ -446,6 +483,245 @@ func _weapons(t: String) -> Array:
 	return out
 
 
+# ---- bonuses that last some seconds after an event ---------------------------------------------
+# "Casting an Ultimate Skill increases your damage by [n] for [t] seconds, stacking up to [m] times": the same
+# lines, with besides
+#   on       [{event: hit, crit, kill, dodge, block, cast, potion, hurt; whose blow or skill (tags, powers,
+#            elements ...); when: what is asked of the foe; cooldown, cost: the skill has one; amount: the
+#            resource to be spent}]
+#   seconds  how long; 0: until the foe's death ("increases the damage they take from you by n, up to m")
+#   most     the most stacks, or with most_total the most they give together; without it one alone
+#   per      "element", "power": a stack for each different one
+#   on_foe   it counts against that foe only
+#   s        the sentence: its lines begin and end together
+# HYPOTHESIS: "Basic Skills grant ..." is as they are cast; without "up to" a new event only starts the time anew.
+# Left out: "Lucky Hit" and every other chance, and events the game here has not (a corpse, a form, a shield).
+const FOES := {"an enemy": "", "enemies": "", "an elite": "elite", "elites": "elite", "an elite enemy": "elite", "elite enemies": "elite",
+	"a healthy enemy": "high", "healthy enemies": "high", "an injured enemy": "low", "injured enemies": "low",
+	"a close enemy": "near", "close enemies": "near", "a distant enemy": "far", "distant enemies": "far"}
+const DAMAGE_TAKEN := "(?:(?:all )?(?:the )?(?<of>\\S+ )?damage (?:an enemy takes|the enemy takes|enemies take|they take|it takes)(?: from you)?|(?:all )?(?:the )?damage you (?:do|deal) to them)"
+const RESOURCES := "(?:mana|fury|spirit|energy|essence|vigor|faith|wrath|primary resource)"
+
+
+# A number written "<2>" as its place in the list, one written "3" as its text.
+static func _number_of(t: String):
+	return int(t.trim_prefix("<").trim_suffix(">")) if t.begins_with("<") else t
+
+
+# Whose skill or blow: like _whose, with "a", and "a skill", "attacks" for any.
+func _whose_event(t: String):
+	t = _rx("^(?:an?|your|the|any) ").sub(t, "")
+	if t in ["skill", "skills", "attack", "attacks", "direct damage", "damage"]:
+		return {}
+	var w = _whose(t)
+	return w if w != null and not (w as Dictionary).is_empty() else null
+
+
+func _foe_event(name: String, foe: String, by: String) -> Dictionary:
+	var e := {"event": name}
+	if foe != "":
+		if not FOES.has(foe):
+			return {}
+		if FOES[foe] != "":
+			e["when"] = [FOES[foe]]
+	if by != "":
+		var w = _whose_event(by)
+		if w == null:
+			return {}
+		e.merge(w)
+	return e
+
+
+func _event(t: String) -> Dictionary:
+	t = _rx("^you ").sub(t, "")
+	if _all("(?:dodge|dodging|successful dodges|dodges)(?: an attack| attacks)?", t) != null:
+		return {"event": "dodge"}
+	if _all("(?:block|blocking|blocks)(?: an attack| attacks)?", t) != null:
+		return {"event": "block"}
+	if _all("(?:using|use|drinking|drink) a healing potion|healing potions", t) != null:
+		return {"event": "potion"}
+	if _all("(?:taking|take) (?:direct )?damage", t) != null:
+		return {"event": "hurt"}
+	if _all("(?:taking|take) (?:elemental|non-physical) damage", t) != null:
+		return {"event": "hurt", "not_elements": [0]}
+	var m := _all("spending (<\\d+>|\\d+) (?:of your )?" + RESOURCES, t)
+	if m != null:
+		return {"event": "cast", "cost": true, "amount": _number_of(m.get_string(1))}
+	if _all("(?:using|use) a cooldown|(?:casting|cast) a skill with a cooldown", t) != null:
+		return {"event": "cast", "cooldown": true}
+	if _all("spending (?:your )?primary resource|(?:casting|cast|using|use) a skill with a primary resource cost", t) != null:
+		return {"event": "cast", "cost": true}
+	m = _all("(?:casting|cast|using|use) (.+)", t)
+	if m != null:
+		var w = _whose_event(m.get_string(1))
+		if w == null:
+			return {}
+		var e: Dictionary = (w as Dictionary).duplicate()
+		e["event"] = "cast"
+		return e
+	m = _all("(?:critical strikes|critically striking|critically strike)(?: ((?:an?|elite|close|distant|healthy|injured) ?\\w* ?\\w*|enemies))?(?: with (.+))?", t)
+	if m != null:
+		return _foe_event("crit", m.get_string(1), m.get_string(2))
+	m = _all("(?:killing|kill|kills)(?: (.+?))?(?: with (.+))?", t)
+	if m != null:
+		return _foe_event("kill", m.get_string(1), m.get_string(2))
+	m = _all("(?:hitting|hit|damaging|damage|dealing (?:direct )?damage to|deal (?:direct )?damage to)(?: (.+?))(?: with (.+))?", t)
+	if m != null:
+		return _foe_event("hit", m.get_string(1), m.get_string(2))
+	m = _all("(?:dealing|deal) (?:direct )?damage(?: with (.+))?", t)
+	if m != null:
+		return _foe_event("hit", "", m.get_string(1))
+	m = _all("(?:dealing |deal )?(.+) damage(?: to (.+))?", t)
+	if m != null:
+		var of := {"not_elements": [0]} if m.get_string(1) == "non-physical" else {"elements": _words(m.get_string(1), ELEMENTS)}
+		var e := _foe_event("hit", m.get_string(2), "")
+		if e.is_empty() or (of.has("elements") and (of.elements as Array).is_empty()):
+			return {}
+		e.merge(of)
+		return e
+	m = _all("(?:hits|attacks|damage) (?:with|from) (.+)", t)
+	if m != null:
+		return _foe_event("hit", "", m.get_string(1))
+	m = _all("(?:your )?(.+ skills?)", t)
+	if m != null:
+		var w = _whose_event(m.get_string(1))
+		if w != null and not (w as Dictionary).is_empty():
+			var e: Dictionary = (w as Dictionary).duplicate()
+			e["event"] = "cast"
+			return e
+	return {}
+
+
+func _events(t: String) -> Array:
+	t = t.lstrip(" ,").rstrip(" ,")
+	var e := _event(t)
+	if not e.is_empty():
+		return [e]
+	if _all("(?:you )?(?:dodge|dodging) or (?:block|blocking)(?: an attack| attacks)?", t) != null:
+		return [{"event": "dodge"}, {"event": "block"}]
+	return []
+
+
+# [lines, whether on that foe alone], [] when not understood.
+func _effect(t: String) -> Array:
+	t = t.lstrip(" ,").rstrip(" ,")
+	var foe := false
+	var taken := _rx(DAMAGE_TAKEN).sub(t, "${of}damage", true)
+	if taken != t:
+		t = taken
+		foe = true
+	const THEY := "(?:they|that enemy|it|them to|enemies|the enemy) "
+	var m := _all(THEY + "takes? (<\\d+> .+ damage)(?: from (you|your .+ skills))?", t)
+	if m != null:
+		t = "%s deal %s" % [m.get_string(2) if m.get_string(2) != "" else "you", m.get_string(1)]
+		foe = true
+	m = _all(THEY + "deals? (<\\d+>) (?:reduced|less) damage(?: to you)?", t)
+	if m != null:
+		t = "you take %s reduced damage" % m.get_string(1)
+		foe = true
+	const MORE := "increas(?:es|e|ing) (?:all )?(?:of )?(?:your |the )?(.+?) by (<\\d+>)"
+	var pairs := []
+	m = _all(MORE + " and (?:your |the )?(.+?) by (<\\d+>)", t)
+	if m != null:
+		pairs = [[m.get_string(1), m.get_string(2)], [m.get_string(3), m.get_string(4)]]
+	else:
+		m = _all(MORE, t)
+		if m != null:
+			var parts := PackedStringArray([m.get_string(1)]) if not _kind(m.get_string(1)).is_empty() else _split(" and (?:your |the )?", m.get_string(1))
+			for p in parts:
+				pairs.append([p, m.get_string(2)])
+	var out := []
+	if pairs.is_empty():
+		out = _read_whole(_rx("^gaining ").sub(t, "gain "))
+		return [out, foe] if not out.is_empty() else []
+	for p in pairs:
+		var k := _rx("^(?:your|the) ").sub(String(p[0]), "")
+		var q := _all("(.+) (?:of|with|for) (?:your )?(.+ skills)", k)
+		var l := _kind(q.get_string(1) if q != null else k)
+		if l.is_empty():
+			return []
+		if q != null:
+			var w = _whose(q.get_string(2))
+			if w == null or (w as Dictionary).is_empty() or (w as Dictionary).keys().any(func(x): return l.has(x)):
+				return []
+			l.merge(w)
+		l["n"] = _number_of(p[1])
+		out.append(l)
+	out = _finish(out, {}, [], {})
+	return [out, foe] if not out.is_empty() else []
+
+
+## As read(), for a sentence with an event.
+func read_timed(s: String) -> Array:
+	const TIME := ",? for (<\\d+>|\\d+) seconds?"
+	const CAP := ",? (?:and )?(?:stacking |stacks )?(?:up )?to (?:a max(?:imum)? of )?(<\\d+>)(?: (times|stacks))?(?= ?(?:,|$| after| when))"
+	const ONCE := ",? (?:stacking )?once per element$"
+	s = _rx("^(?:additionally|also|in addition),? ").sub(s.lstrip(" .").rstrip(" ."), "")
+	var times := _rx(TIME).search_all(s)
+	if times.size() > 1:
+		return []
+	var seconds = _number_of(times[0].get_string(1)) if times.size() == 1 else null
+	s = _rx(TIME).sub(s, " ").strip_edges()
+	var per := ""
+	if _rx(ONCE).search(s) != null:
+		per = "element"
+		s = _rx(ONCE).sub(s, "")
+	var caps := _rx(CAP).search_all(s)
+	if caps.size() > 1:
+		return []
+	var most = _number_of(caps[0].get_string(1)) if caps.size() == 1 else null
+	s = _rx(CAP).sub(s, " ")
+	s = _rx("\\s+").sub(s.replace(" ,", ","), " ", true).lstrip(" ,").rstrip(" ,")
+	var tries := []        # [the event's words, the effect's]
+	var m := _all("(.+?),? (?:after|when|whenever|each time) (.+)", s)
+	if m != null:
+		tries.append([m.get_string(2), m.get_string(1)])
+	m = _all("(?:when|whenever|each time|every time|after) (.+?), (.+)", s)
+	if m != null:
+		tries.append([m.get_string(1), m.get_string(2)])
+	m = _all("(?:when|whenever|each time|every time) (you .+?) ((?:you|they) .+)", s)
+	if m != null:
+		tries.append([m.get_string(1), m.get_string(2)])
+	var b := _rx("^each different (.+ skill) you (?:use|cast) ").sub(s, "casting a $1 ")
+	if b != s:
+		per = "power"
+	b = _rx("^(?:each time |every time |every )").sub(b, "")
+	for v in _rx(" (grants?(?: you)?|increases?|gives you|causes?(?= them)) ").search_all(b):
+		var verb := v.get_string(1)
+		var rest := b.substr(v.get_end())
+		if verb == "grants":
+			rest = _rx("^(?:your )?([a-z ,]+ skills?) (<\\d+> )").sub(rest, "your $1 gain $2")
+		if verb.begins_with("g") and _all("your .+ gain <.+", rest) == null:
+			rest = "you gain " + rest
+		elif verb.begins_with("i"):
+			rest = "increases " + rest
+		tries.append([b.left(v.get_start()), rest])
+	m = _all("enemies (?:damaged|hit) by (.+?) (takes? .+|deals? .+)", b)
+	if m != null:
+		tries.append(["hitting enemies with " + m.get_string(1), "they " + m.get_string(2)])
+	for t in tries:
+		var on := _events(t[0])
+		var got := _effect(t[1]) if not on.is_empty() else []
+		if got.is_empty():
+			continue
+		var foe: bool = got[1]
+		if foe and (on.any(func(e): return not e.event in ["hit", "crit"]) or (got[0] as Array).any(func(l): return not l.what in ["damage", "crit_damage", "crit_chance", "reduction"])):
+			continue
+		if (seconds == null and not foe) or (got[0] as Array).any(func(l): return l.what == "life"):
+			continue          # without a time only what a foe keeps until its death
+		for l in got[0]:
+			l["on"] = on.duplicate(true)
+			l["seconds"] = seconds if seconds != null else "0"
+			if most != null:
+				l["most"] = most
+			if per != "":
+				l["per"] = per
+			if foe:
+				l["on_foe"] = true
+		return got[0]
+	return []
+
+
 # ---- worn -------------------------------------------------------------------------------------
 
 ## The lines of what `things` have, their numbers worked out ("v", a percentage as a share), out of `from`
@@ -473,14 +749,33 @@ static func worn(from: Dictionary, things: Array) -> Array:
 	return out
 
 
+static func _worth(x, words: Dictionary):
+	return float(x) if x is float or x is int else Paragon.value_of(String(x), words)
+
+
 static func _keep(best: Dictionary, id: int, from: Array, words: Dictionary) -> void:
 	var list := []
 	for l in from:
 		var v = l.v if l.has("v") else Paragon.value_of(String(l.get("f", "")), words)
 		if v == null:
 			continue
-		var d: Dictionary = l.duplicate()
+		var d: Dictionary = l.duplicate(true)
 		d["v"] = float(v) / 100.0 if l.get("percent", false) else float(v)
+		if l.has("on"):
+			var got := [_worth(l.seconds, words), _worth(l.get("most", 1.0), words)]
+			for e in d.on:
+				if e.has("amount"):
+					e["amount"] = _worth(e.amount, words)
+					got.append(e.amount)
+			if got.has(null):
+				continue
+			d["id"] = id
+			d["seconds"] = float(got[0])
+			var most := float(got[1])
+			if l.get("most_total", false):
+				d["total"] = most / 100.0
+				most = ceilf(most / 100.0 / maxf(0.0001, absf(float(d.v))) - 0.001)      # the last stack fills what is left
+			d["stacks"] = maxi(1, roundi(most))
 		list.append(d)
 	if not list.is_empty() and (not best.has(id) or float(list[0].v) > float(best[id][0].v)):
 		best[id] = list
