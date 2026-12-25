@@ -148,6 +148,9 @@ func _ready() -> void:
 			# for checks: what the process holds, every so many seconds (viewer/mem_report.gd)
 			var mr: Node = preload("res://viewer/mem_report.gd").new()
 			mr.every = maxf(1.0, float(a.trim_prefix("--mem-report=")))
+			for b in OS.get_cmdline_user_args():
+				if b.begins_with("--mem-full-at="):   # the walk over the tree once, at this second; counters alone else
+					mr.full_at = float(b.trim_prefix("--mem-full-at="))
 			add_child(mr)
 
 
@@ -413,6 +416,22 @@ func slow(what: String, t0: int) -> int:
 	return now
 
 
+# A part of the frame's own work on the main thread since t0, for a stall's line; the time now.
+const PART_TOLD := 5.0   # ours, ms: a shorter part is not named
+var _parts := {}
+func part(what: String, t0: int) -> int:
+	var now := Time.get_ticks_usec()
+	if stall_watch and now - t0 > 500:
+		_parts[what] = int(_parts.get(what, 0)) + now - t0
+	return now
+
+
+func _parts_told() -> String:
+	var keys := _parts.keys().filter(func(k): return _parts[k] >= PART_TOLD * 1000.0)
+	keys.sort_custom(func(a, b): return _parts[a] > _parts[b])
+	return "" if keys.is_empty() else "; of it " + ", ".join(keys.map(func(k): return "%s %.0f" % [k, _parts[k] / 1000.0]))
+
+
 func prof_dump(prefix: String) -> void:
 	_prof_mutex.lock()
 	var rows := []
@@ -488,15 +507,16 @@ func _process(_delta: float) -> void:
 		var ms := (now - _stall_last) / 1000.0
 		stalls.append([(now - _stall_t0) / 1e6, ms])
 		var made := _pipelines_made()
-		var why := ""
+		var why := _parts_told()
 		if ms >= STALL_TOLD and _draw_from >= _stall_last and _draw_to >= _draw_from:
-			why = " (scripts and what they put off %.0f ms, %.0f of them waiting for the worker, %d reads beside it; drawing %.0f ms, %d pipelines compiled, textures %+.1f MB; input and physics after it %.0f ms)" % [
+			why += " (scripts and what they put off %.0f ms, %.0f of them waiting for the worker, %d reads beside it; drawing %.0f ms, %d pipelines compiled, textures %+.1f MB; input and physics after it %.0f ms)" % [
 				(_draw_from - _stall_last) / 1000.0, _frame_waited, _frame_beside, (_draw_to - _draw_from) / 1000.0, made - _pipelines,
 				(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) - _texture_mem) / 1048576.0, (now - _draw_to) / 1000.0]
 		print("stall: %.0f ms at %.1f s%s" % [ms, (now - _stall_t0) / 1e6, why])
 	_stall_last = now
 	_frame_waited = 0.0
 	_frame_beside = 0
+	_parts = {}
 	_pipelines = _pipelines_made()
 	_texture_mem = Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED)
 
@@ -727,7 +747,10 @@ func _finish(result, done: Callable) -> void:
 	busy = false
 	busy_changed.emit(false)
 	if done.is_valid():
+		var ts := Time.get_ticks_usec()
+		var whose := _job_from
 		done.call(result)
+		part("taken from the worker's job of " + whose, ts)
 
 
 # What a job made that nobody took (the game was closed while it ran): the nodes in it are freed.

@@ -110,7 +110,8 @@ static func _pictures(storage, material: int) -> Dictionary:
 
 
 # Worker: the textures of the layout's decal pictures into `made` (material -> [albedo, normal]),
-# so that build only places nodes (making them on the main thread held a frame for 0.6 s).
+# so that build only places nodes (making them on the main thread held a frame for 0.6 s). Of the
+# pictures only the mark that they were read stays: the textures hold their own copy.
 static func textures(layout: Dictionary, pictures: Dictionary, made: Dictionary) -> void:
 	for m in layout.get("markers", []):
 		if int(m.get("group", -1)) != MATERIAL_GROUP:
@@ -119,13 +120,46 @@ static func textures(layout: Dictionary, pictures: Dictionary, made: Dictionary)
 		var pic: Dictionary = pictures.get(id, {})
 		if made.has(id) or not pic.has("albedo"):
 			continue
-		var a: Image = pic.albedo
-		a.generate_mipmaps()
-		var nt: Texture2D = null
-		if pic.get("normal") != null:
-			(pic.normal as Image).generate_mipmaps()
-			nt = ImageTexture.create_from_image(pic.normal)
-		made[id] = [ImageTexture.create_from_image(a), nt]
+		_make(id, pictures, made)
+
+
+static func _make(id: int, pictures: Dictionary, made: Dictionary) -> void:
+	var pic: Dictionary = pictures[id]
+	made[id] = [_texture(pic.albedo, made), _texture(pic.get("normal"), made)]
+	pictures[id] = {"albedo": null}
+
+
+# A picture's texture, one for all the materials whose picture is the same: of the 755 pictures of
+# 459 decal materials 222 repeat another. The engine draws every decal texture in use into one atlas,
+# whose sides are powers of two: 384 MB for a walk's decals, and two of them while it is made again.
+static func _texture(img: Image, made: Dictionary) -> Texture2D:
+	if img == null:
+		return null
+	if not made.has("shared"):
+		made["shared"] = {}
+	var h := HashingContext.new()
+	h.start(HashingContext.HASH_SHA256)
+	h.update(img.get_data())
+	var key := "%dx%d:%s" % [img.get_width(), img.get_height(), h.finish().hex_encode()]
+	var ref: WeakRef = made.shared.get(key)
+	var held: Texture2D = ref.get_ref() if ref != null else null
+	if held != null:
+		return held
+	img.generate_mipmaps()
+	held = ImageTexture.create_from_image(img)
+	made.shared[key] = weakref(held)
+	return held
+
+
+# The textures and marks of the materials not in `used` (material -> true) are let go; how many.
+static func let_go(used: Dictionary, pictures: Dictionary, made: Dictionary) -> int:
+	var n := 0
+	for id in pictures.keys():
+		if not used.has(id):
+			pictures.erase(id)
+			made.erase(id)
+			n += 1
+	return n
 
 
 # Main thread: the layout's decals under `holder` (the layout's place in the world). `pictures` is
@@ -140,13 +174,7 @@ static func build(holder: Node3D, layout: Dictionary, pictures: Dictionary, made
 		if not pic.has("albedo"):
 			continue
 		if not made.has(id):
-			var a: Image = pic.albedo
-			a.generate_mipmaps()
-			var nt: Texture2D = null
-			if pic.get("normal") != null:
-				(pic.normal as Image).generate_mipmaps()
-				nt = ImageTexture.create_from_image(pic.normal)
-			made[id] = [ImageTexture.create_from_image(a), nt]
+			_make(id, pictures, made)
 		var sc: Vector3 = m.get("scale", Vector3.ONE)
 		var d := Decal.new()
 		# the engine's decal lies on its local X and Z and falls down its Y: the marker's Z

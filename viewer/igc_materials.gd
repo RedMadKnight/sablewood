@@ -151,8 +151,14 @@ static func unlit_values(storage, id: int) -> Dictionary:
 static func vat_pass(storage, root: Node, _vat_ids: Dictionary, _vat_mats: Dictionary, known_only := false) -> int:
 	var n := 0
 	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
-		if mi.mesh == null:
-			continue
+		n += vat_one(storage, mi, _vat_ids, _vat_mats, known_only)
+	return n
+
+
+# The same for one mesh node: how many of its surfaces were dressed.
+static func vat_one(storage, mi: MeshInstance3D, _vat_ids: Dictionary, _vat_mats: Dictionary, known_only := false) -> int:
+	var n := 0
+	if mi.mesh != null:
 		for i in mi.mesh.get_surface_count():
 			var sm := mi.mesh.surface_get_material(i)
 			if sm == null or not sm.resource_name.begins_with("material_"):
