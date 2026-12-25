@@ -44,8 +44,10 @@ public:
 	size_t combined_files_read() const { return combined_files_; }
 	size_t cached_size() {
 		std::lock_guard<std::mutex> lock(combined_lock_);
-		return cached_.size();
-	}  // bytes of the combined file held
+		size_t n = 0;
+		for (auto &x : kept_) n += x.bytes.size();
+		return n;
+	}  // bytes of the combined files held
 
 private:
 	std::optional<Bytes> own_record(int32_t id);
@@ -71,8 +73,17 @@ private:
 	// rows), this one, LocalStorage's read lock. Nothing here calls back outwards.
 	std::mutex combined_lock_;
 	std::unordered_map<int32_t, Where> combined_;
-	std::string cached_path_;  // the last combined file read
-	Bytes cached_;
+	std::vector<size_t> combined_sizes_;  // by the same place
+	// The combined files held, the last asked for first. With one alone, a thread that reads texts
+	// (24 MB, 0.25 s) and one that reads textures' records (34 MB, 0.2 s) took the file from each
+	// other at every record: twelve texts asked for beside such a thread took 4.8 s, with both held 0.4 s.
+	// OURS: how many bytes of them are held; the four of a language are 68 MB.
+	static constexpr size_t COMBINED_KEPT = size_t(72) << 20;
+	struct Kept {
+		uint32_t file;
+		Bytes bytes;
+	};
+	std::vector<Kept> kept_;
 };
 
 }  // namespace sw::game

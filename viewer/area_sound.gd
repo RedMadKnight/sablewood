@@ -144,6 +144,15 @@ static func _vec(v, d := Vector3.ZERO) -> Vector3:
 # layout is SwStorage.scene_layout() with its "chunk" {"scene", "position", "rotation"}). Plain data.
 # `world`: the WorldDefinition the chunks are of, or -1.
 static func read(p_storage, layouts: Array, world := -1) -> Dictionary:
+	var parts := read_parts(p_storage, layouts, world)
+	for part: Callable in parts[1]:
+		part.call()
+	return parts[0]
+
+
+# read() in parts, for a worker that others wait for: [what is read into, the parts to call in turn].
+static func read_parts(p_storage, layouts: Array, world := -1) -> Array:
+	var parts := []
 	var out := {"chunks": [], "world": world, "world_context": -1}
 	var spec := {}   # "scene:x:y" -> tSceneSpec.snoAudioContext
 	if world > 0:
@@ -166,26 +175,27 @@ static func read(p_storage, layouts: Array, world := -1) -> Dictionary:
 			"spec_area": int(c.get("level_area", -1)), "volumes": [], "emitters": []}
 		e["spec_context"] = int(spec.get("%d:%d:%d" % [int(e.scene), roundi(pos.x), roundi(pos.y)], -1))
 		if int(e.scene) > 0:
-			var r = JSON.parse_string(p_storage.record_json(int(e.scene)))
-			if r is Dictionary:
-				e.grid_size = float(r.get("flGridSize", 0.0))
-				e.scene_context = _sno(r.get("snoAudioContext"))
-				e.areas = _grid(r.get("tLevelAreaGrid"))
-				e.contexts = _grid(r.get("tAudioContextGrid"))
-				e.surface = surface_grid(p_storage, _sno(r.get("snoAppearance")))
+			parts.append(func():
+				var r = JSON.parse_string(p_storage.record_json(int(e.scene)))
+				if r is Dictionary:
+					e.grid_size = float(r.get("flGridSize", 0.0))
+					e.scene_context = _sno(r.get("snoAudioContext"))
+					e.areas = _grid(r.get("tLevelAreaGrid"))
+					e.contexts = _grid(r.get("tAudioContextGrid"))
+					e.surface = surface_grid(p_storage, _sno(r.get("snoAppearance"))))
 		# The scene's layers that hold markers only (no baked instances; ours: the baked ones are too
 		# large to read here): MarkerAudioVolumeData has no snoname, so the layout's markers lack it.
 		for l in layout.get("layers", []):
 			if int(l.get("instances", 0)) == 0:
-				_collect(p_storage, int(l.get("marker_set", -1)), Transform3D.IDENTITY, Vector3.ONE, 0, e, sets, false)
+				parts.append(func(): _collect(p_storage, int(l.get("marker_set", -1)), Transform3D.IDENTITY, Vector3.ONE, 0, e, sets, false))
 		for m in layout.get("markers", []):
 			if int(m.group) == MARKER_SET_GROUP:
 				# a prefab: its own volumes and emitters, placed as the native layout places its models
-				_collect(p_storage, int(m.sno), Transform3D(Basis(m.rotation as Quaternion), m.position), m.scale, 1, e, sets, true)
+				parts.append(func(): _collect(p_storage, int(m.sno), Transform3D(Basis(m.rotation as Quaternion), m.position), m.scale, 1, e, sets, true))
 			elif int(m.group) == AMBIENT_GROUP:
-				(e.emitters as Array).append({"ambient": int(m.sno), "position": m.position})
+				parts.append(func(): (e.emitters as Array).append({"ambient": int(m.sno), "position": m.position}))
 		(out.chunks as Array).append(e)
-	return out
+	return [out, parts]
 
 
 # tLevelAreaGrid / tAudioContextGrid: {"snos", "sub", "cells"}; {} when there is none.

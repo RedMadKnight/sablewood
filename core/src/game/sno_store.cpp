@@ -1,5 +1,7 @@
 #include "sno_store.h"
 
+#include <algorithm>
+
 namespace sw::game {
 
 const char *part_folder(Part p) {
@@ -42,7 +44,8 @@ void SnoStore::set_locale(const std::string &locale) {
 	combined_indexed_ = false;
 	combined_.clear();
 	combined_paths_.clear();
-	cached_path_.clear();
+	combined_sizes_.clear();
+	kept_.clear();
 }
 
 void SnoStore::index_combined() {
@@ -71,6 +74,7 @@ void SnoStore::index_combined() {
 		CombinedMeta m = CombinedMeta::parse(b);
 		++combined_files_;
 		combined_paths_.push_back(p);
+		combined_sizes_.push_back(b.size());
 		for (auto &e : m.entries) combined_[e.id] = Where{uint32_t(combined_paths_.size() - 1), e.offset, e.size};
 	}
 }
@@ -118,19 +122,24 @@ std::optional<Bytes> SnoStore::own_record(int32_t id) {
 		SnoHeader::parse(b);
 		return Bytes(b.begin() + SNO_HEADER_SIZE, b.end());
 	}
-	// held to the end: the bytes are copied out of the one file kept, which another thread's
-	// record would replace
+	// held to the end: the bytes are copied out of a file kept, which another thread's record
+	// might let go
 	std::lock_guard<std::mutex> lock(combined_lock_);
 	index_combined();
 	auto it = combined_.find(id);
 	if (it == combined_.end()) return std::nullopt;
-	const std::string &file = combined_paths_[it->second.file];
-	if (cached_path_ != file) {
-		cached_ = Bytes();  // the file before is let go first: two of them were held while one was read
-		cached_ = s_.read(file);
-		cached_path_ = file;
-	}
-	return Bytes(cached_.begin() + it->second.offset, cached_.begin() + it->second.offset + it->second.size);
+	auto &w = it->second;
+	auto k = std::find_if(kept_.begin(), kept_.end(), [&](const Kept &x) { return x.file == w.file; });
+	if (k == kept_.end()) {
+		// room first, by the size its last record says: the one not asked for the longest goes
+		size_t held = combined_sizes_[w.file];
+		for (auto &x : kept_) held += x.bytes.size();
+		while (!kept_.empty() && held > COMBINED_KEPT) held -= kept_.back().bytes.size(), kept_.pop_back();
+		Kept made{w.file, s_.read(combined_paths_[w.file])};
+		kept_.insert(kept_.begin(), std::move(made));
+	} else if (k != kept_.begin()) std::rotate(kept_.begin(), k, k + 1);
+	auto &b = kept_.front().bytes;
+	return Bytes(b.begin() + w.offset, b.begin() + w.offset + w.size);
 }
 
 uint32_t SnoStore::record_format_hash(int32_t id) {

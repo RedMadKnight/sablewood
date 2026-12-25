@@ -1,6 +1,9 @@
 #pragma once
 // S7. A scene (group 33): its own appearance and the props its layers place (docs/09_world.md).
 
+#include <chrono>
+#include <map>
+#include <memory>
 #include <set>
 #include <array>
 #include <cstdint>
@@ -209,13 +212,40 @@ extern LayerLabels layer_labels;
 // From a SceneDefinition and its layers' MarkerSetDefinitions (already read).
 SceneLayout scene_from_records(int32_t id, const std::string &name, const json::Value &scene,
 							   const std::vector<std::pair<int32_t, json::Value>> &marker_sets);
-void add_marker_set(SceneLayout &s, int32_t marker_set, const json::Value &ms, const Bytes *payload = nullptr);
+struct LayoutReads;
+void add_marker_set(SceneLayout &s, int32_t marker_set, const json::Value &ms, const Bytes *payload = nullptr, LayoutReads *so_far = nullptr);
 SceneLayout load_scene(SnoStore &store, const TypeDefs &defs, int32_t id);
+
+// What a layout was made of so far, so that it can be made a stretch at a time: load_layout with
+// one of these gives up (throws LayoutPause) before a read when `ms` have passed since begin().
+// Called again with the same one, after another begin(), it goes the same way over what is kept
+// here and reads on; the layout it returns in the end is the one it gives at once.
+struct LayoutPause {};   // no std::exception: the catches of unreadable records let it through
+struct LayoutReads {
+	struct Read {
+		std::shared_ptr<const json::Value> value;   // null: no record
+		std::shared_ptr<const Bytes> payload;
+		std::string error;                          // what the read threw, thrown again
+	};
+	std::map<std::pair<int, int32_t>, Read> reads;                       // by way of reading and SNO
+	std::map<std::pair<int32_t, size_t>, SceneTerrain> terrains;         // by marker set and marker
+	void begin(double stretch_ms) { ms = stretch_ms, from = std::chrono::steady_clock::now(), fresh = false; }
+	// Before a piece of work not done yet: at least one is done in a stretch.
+	void next() {
+		if (ms > 0 && fresh && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count() >= ms) throw LayoutPause();
+		fresh = true;
+	}
+
+private:
+	double ms = 0;   // 0: to the end
+	bool fresh = false;
+	std::chrono::steady_clock::time_point from;
+};
 // A layout of marker sets alone (no scene record), their markers expanded as a scene's: a world's
 // or subzone's own layers, whose positions are world positions (10 M17).
 SceneLayout load_marker_sets(SnoStore &store, const TypeDefs &defs, const std::vector<int32_t> &marker_sets);
 // Both: a scene (id > 0) with more marker sets on top.
-SceneLayout load_layout(SnoStore &store, const TypeDefs &defs, int32_t id, const std::vector<int32_t> &extra_sets);
+SceneLayout load_layout(SnoStore &store, const TypeDefs &defs, int32_t id, const std::vector<int32_t> &extra_sets, LayoutReads *so_far = nullptr);
 
 // W8a. A particle system's first keys (ParticleDefinition, group 27), enough for a billboard
 // emitter. Each value is the first key of its curve; *_min/_max are that key's random range.

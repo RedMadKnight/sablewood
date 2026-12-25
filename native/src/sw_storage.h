@@ -150,6 +150,7 @@ public:
 	// (1 point, 2 spot), "position", "rotation", "color", "intensity", "radius", "falloff",
 	// "hotspot", "exponent", "sno"}] (W7)}.
 	Dictionary scene_layout(int id);
+	bool scene_layout_step(int id, double ms);
 	// 10 M17: marker sets alone laid out as a scene (world positions): a subzone's layers. Markers
 	// carry "id" (nID) and "layer" (their set), as in scene_layout.
 	Dictionary marker_sets_layout(const PackedInt32Array &marker_sets);
@@ -325,6 +326,9 @@ private:
 	std::mutex scene_cache_lock_;   // layouts are asked for on the worker and on the main thread
 	std::map<int32_t, std::vector<sw::game::NavCell>> nav_cells_cache_;
 	std::shared_ptr<const sw::game::SceneLayout> scene_of(int32_t id);
+	std::shared_ptr<const sw::game::SceneLayout> scene_kept(int32_t id, std::shared_ptr<const sw::game::SceneLayout> made);
+	std::unique_ptr<sw::game::LayoutReads> layout_reads_;   // of the layout under way (scene_layout_step, the worker's alone)
+	int32_t layout_reads_id_ = -1;
 	bool nav_condition(int32_t id);
 	std::map<int32_t, bool> nav_conditions_;        // the conditions that decided its obstacles
 	std::shared_ptr<const sw::game::SceneLayout> nav_layers_layout_;   // the world's layers, read once for the grid

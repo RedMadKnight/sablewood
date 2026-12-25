@@ -302,8 +302,8 @@ static Bytes combined_file(const std::vector<std::pair<int32_t, Bytes>> &records
 	return b;
 }
 
-// Two threads ask one SnoStore for records of two combined files, of which it keeps the last read
-// one: every record must be its own bytes, also when the first questions make the index.
+// Two threads ask one SnoStore for records of two combined files (it keeps both: they are small):
+// every record must be its own bytes, also when the first questions make the index.
 static void test_sno_store_threads() {
 	fs::path dir = fs::temp_directory_path() / "swcore_test_threads";
 	fs::remove_all(dir);
