@@ -51,6 +51,7 @@ bool SwStorage::open(const String &dir) {
 	balance_.reset();
 	anim_index_.reset();
 	actor_index_.reset();
+	layout_reads_.reset();
 	sno_.reset();
 	error_ = "";
 	try {
@@ -73,6 +74,7 @@ Dictionary SwStorage::add_overlay(const String &dir) {
 		balance_.reset();
 		anim_index_.reset();
 		actor_index_.reset();
+		layout_reads_.reset();
 		sno_.reset();
 		PackedStringArray unknown, replaced;
 		for (auto &p : r.unknown) unknown.push_back(S(p));
@@ -927,6 +929,29 @@ Dictionary SwStorage::npc(int actor, int look) {
 }
 
 Dictionary SwStorage::scene_layout(int id) { return layout_of(id, {}); }
+
+// A scene's layout read for about `ms`, on the worker; true once it is whole and kept (or cannot be
+// read: scene_layout then says why). Another scene's, not finished, is let go.
+bool SwStorage::scene_layout_step(int id, double ms) {
+	auto s = sno();
+	if (!s || !defs_ || id <= 0) return true;
+	{
+		std::lock_guard<std::mutex> lock(scene_cache_lock_);
+		if (scene_cache_.count(id)) return true;
+	}
+	if (!layout_reads_ || layout_reads_id_ != id) layout_reads_ = std::make_unique<sw::game::LayoutReads>();
+	layout_reads_id_ = id;
+	try {
+		layout_reads_->begin(ms);
+		scene_kept(id, std::make_shared<const sw::game::SceneLayout>(sw::game::load_layout(*s, *defs_, id, {}, layout_reads_.get())));
+	} catch (const sw::game::LayoutPause &) {
+		return false;
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	layout_reads_.reset();
+	return true;
+}
 
 Dictionary SwStorage::marker_sets_layout(const PackedInt32Array &marker_sets) {
 	std::vector<int32_t> ids;
@@ -1908,14 +1933,18 @@ void SwStorage::nav_let_go() {
 
 // A scene's layout, read once (ours: SCENE_KEEP scenes are kept; the lowest ids go first).
 std::shared_ptr<const sw::game::SceneLayout> SwStorage::scene_of(int32_t id) {
-	const size_t SCENE_KEEP = 24;
 	{
 		std::lock_guard<std::mutex> lock(scene_cache_lock_);
 		auto it = scene_cache_.find(id);
 		if (it != scene_cache_.end()) return it->second;
 	}
 	// read outside the lock (a second reader of the same scene reads it too; the first kept wins)
-	auto made = std::make_shared<const sw::game::SceneLayout>(sw::game::load_scene(*sno(), *defs_, id));
+	return scene_kept(id, std::make_shared<const sw::game::SceneLayout>(sw::game::load_scene(*sno(), *defs_, id)));
+}
+
+// Puts a scene's layout among those kept; gives back the one kept (the first).
+std::shared_ptr<const sw::game::SceneLayout> SwStorage::scene_kept(int32_t id, std::shared_ptr<const sw::game::SceneLayout> made) {
+	const size_t SCENE_KEEP = 24;
 	std::lock_guard<std::mutex> lock(scene_cache_lock_);
 	auto it = scene_cache_.find(id);
 	if (it != scene_cache_.end()) return it->second;
@@ -2490,6 +2519,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("rider_anims", "actor", "mount_type"), &SwStorage::rider_anims);
 	ClassDB::bind_method(D_METHOD("npc", "actor", "look"), &SwStorage::npc, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("scene_layout", "id"), &SwStorage::scene_layout);
+	ClassDB::bind_method(D_METHOD("scene_layout_step", "id", "ms"), &SwStorage::scene_layout_step);
 	ClassDB::bind_method(D_METHOD("marker_sets_layout", "marker_sets"), &SwStorage::marker_sets_layout);
 	ClassDB::bind_method(D_METHOD("material_color", "material"), &SwStorage::material_color);
 	ClassDB::bind_method(D_METHOD("particle", "id"), &SwStorage::particle);

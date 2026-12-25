@@ -7,6 +7,8 @@
 #include <optional>
 #include <set>
 #include <cmath>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "../bytes.h"
 #include "appearance.h"
@@ -341,7 +343,7 @@ bool light_from_instance(const Value *t, SceneLight &l) {
 
 }  // namespace
 
-void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const Bytes *payload) {
+void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const Bytes *payload, LayoutReads *so_far) {
 	SceneLayer layer;
 	layer.marker_set = marker_set;
 	// G8a: the whole set is there only while this holds (the blockers of one part of the story, the
@@ -385,6 +387,7 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 				}
 			}
 		}
+	size_t nth_field = 0;   // height fields met in the set, for so_far->terrains
 	if (auto mk = ms.find("tMarkerSet"); mk && mk->is_array())
 		for (auto &m : mk->items) {
 			if (auto base = m.find("ptBase"); base && base->is_array())
@@ -408,8 +411,18 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 				if (auto base = m.find("ptBase"); base && base->is_array())
 					for (auto &b : base->items)
 						if (auto ty = b.find("__type"); ty && ty->as_string() == "MarkerHeightFieldData") {
-							auto t = terrain_of(b, m, *payload);
-							if (!t.raw.empty()) s.terrains.push_back(std::move(t));
+							if (!so_far) {
+								auto t = terrain_of(b, m, *payload);
+								if (!t.raw.empty()) s.terrains.push_back(std::move(t));
+								continue;
+							}
+							const std::pair<int32_t, size_t> at{marker_set, nth_field++};
+							auto it = so_far->terrains.find(at);
+							if (it == so_far->terrains.end()) {
+								so_far->next();
+								it = so_far->terrains.emplace(at, terrain_of(b, m, *payload)).first;
+							}
+							if (!it->second.raw.empty()) s.terrains.push_back(it->second);
 						}
 			if (auto ty = m.find("eType"); ty && (ty->as_int(-1) == 10 || ty->as_int(-1) == 2 || ty->as_int(-1) == 13))
 				if (auto hh = m.find("dwHash"); hh && hh->as_int(0) != 0) {
@@ -580,6 +593,25 @@ void effect_events(const Value &evs, std::vector<EffectPart> &out, const std::fu
 	}
 }
 
+// Every field a layout is made of (each name this file asks a tree for, above the particles'). The
+// other fields of the records are not read: a tile's marker sets hold some ten thousand instances
+// with a hundred values each, and as whole trees they took half of the second a tile's layout took.
+const std::unordered_set<std::string> LAYOUT_FIELDS = {
+	"aFOV", "aabbBounds", "aabbCollision", "arAtlasTextures", "arBakedLayers", "arBakedMaskTexturesInfo",
+	"arBakedSplineNodes", "arIndices", "arLayers", "arLines", "arSections", "arTexels", "dwFlags", "dwHash", "dwWeight",
+	"eAffectsGeometry", "eBehavior", "eCollisionShape", "eFadeMethod", "eFadeVolumeShape", "eFormat", "eNavBehavior",
+	"eType", "flGridSize", "flScale", "flTileX", "flTileY", "nDebugMarkerIndex", "nFadeGroup", "nHeight",
+	"nHeightSampleDensity", "nHideGroup", "nID", "nIndexCount", "nIndexOffset", "nLabel", "nTextureIndex", "nWidth",
+	"nXOffset", "pathColor", "pathFalloff", "pathFalloffBias", "pathHotspot", "pathIntensity",
+	"pathLightFalloffExponent", "pathRadius", "ptAppearanceLooks", "ptArrayNodes", "ptBase", "ptChunks", "ptCollData",
+	"ptEffects", "ptGizmoData", "ptInstanceGroups", "ptInstances", "ptLightInstanceData", "ptMergedMsgTriggeredEvents",
+	"ptMonsterData", "ptMsgTriggeredEvents", "ptSceneChunks", "ptServerData", "ptTriggerEvent", "q", "snoAppearance",
+	"snoBaseMaterial", "snoCampaignEnableCondition", "snoDebugMarkerSet", "snoEffectGroup", "snoLayerMarkerset",
+	"snoLevelArea", "snoPhasingVisibilityCondition", "snoPrefabAttachment", "snoname", "szLookName",
+	"tBakedHeightTextureInfo", "tIGCHideSettings", "tIndicesInfo", "tInstanceData", "tMarkerSet", "tMsgTriggeredEvents",
+	"tPrefabData", "tSceneSpec", "tStateA", "tValueMin", "transform", "unk_334eb2d", "vScale", "vecScale", "w",
+	"wcylCollision", "wdHeight", "wdRadius", "wp", "wpBase", "wvExt", "x", "y", "z"};
+
 }  // namespace
 
 LayerLabels layer_labels;
@@ -590,42 +622,65 @@ SceneLayout load_marker_sets(SnoStore &st, const TypeDefs &defs, const std::vect
 	return load_layout(st, defs, -1, marker_sets);
 }
 
-SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const std::vector<int32_t> &extra_sets) {
+SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const std::vector<int32_t> &extra_sets, LayoutReads *so_far) {
+	LayoutReads own;
+	LayoutReads &done = so_far ? *so_far : own;
 	RecordReader rr(defs);
-	rr.sno_name = [&](int32_t sno) {
-		auto e = st.toc().by_id(sno);
-		return e ? e->name : std::string();
+	std::unordered_map<const FieldDef *, bool> kept;
+	rr.keep = [&](const TypeDef &, const FieldDef &f) {
+		auto it = kept.find(&f);
+		if (it == kept.end()) it = kept.emplace(&f, LAYOUT_FIELDS.count(f.name) != 0).first;
+		return it->second;
 	};
-	// Marker sets keep their instance chunks in external arrays, read from the payload (04 R3a).
-	auto read = [&](int32_t sno) {
-		auto rec = st.record(sno);
-		if (!rec) throw FormatError("SNO " + std::to_string(sno) + " is not in the storage");
-		auto payload = st.try_read(Part::Payload, sno);
-		rr.external = payload ? &*payload : nullptr;
-		auto v = rr.read_record(*rec, st.record_format_hash(sno));
-		rr.external = nullptr;
-		return v;
+	// A record, read once. Marker sets keep their instance chunks in external arrays, read from the
+	// payload (04 R3a); actors, appearances and an instance's source set are read without theirs.
+	enum Way { WITH_PAYLOAD, ALONE };
+	auto get = [&](Way way, int32_t sno) -> const LayoutReads::Read & {
+		auto it = done.reads.find({way, sno});
+		if (it == done.reads.end()) {
+			done.next();
+			LayoutReads::Read x;
+			try {
+				auto rec = st.record(sno);
+				if (rec) {
+					if (way == WITH_PAYLOAD)
+						if (auto p = st.try_read(Part::Payload, sno)) x.payload = std::make_shared<const Bytes>(std::move(*p));
+					rr.external = x.payload.get();
+					x.value = std::make_shared<const Value>(rr.read_record(*rec, st.record_format_hash(sno)));
+				} else if (way == WITH_PAYLOAD) x.error = "SNO " + std::to_string(sno) + " is not in the storage";
+			} catch (const std::exception &e) {
+				x.value = nullptr;
+				x.error = e.what();
+				if (x.error.empty()) x.error = "unreadable";
+			}
+			rr.external = nullptr;
+			it = done.reads.emplace(std::make_pair(int(way), sno), std::move(x)).first;
+		}
+		if (!it->second.error.empty()) throw FormatError(it->second.error);
+		return it->second;
 	};
-	Value r;
+	auto read = [&](int32_t sno) -> Value { return *get(WITH_PAYLOAD, sno).value; };   // (small ones: effect groups, lights)
+	std::shared_ptr<const Value> scene;
 	if (id > 0) {
-		r = read(id);
-		auto t = r.find("__type");
+		scene = get(WITH_PAYLOAD, id).value;
+		auto t = scene->find("__type");
 		if (!t || t->as_string() != "SceneDefinition") throw FormatError("SNO " + std::to_string(id) + " is not a scene");
 	}
-	std::vector<std::pair<int32_t, Value>> sets;
+	const Value none = json::make_object();
+	const Value &r = scene ? *scene : none;
+	std::vector<std::pair<int32_t, const LayoutReads::Read *>> sets;
 	std::vector<std::string> names;
-	std::vector<std::optional<Bytes>> payloads;
 	bool by_label = false;
 	auto add_set = [&](int32_t ms) {
 		if (ms <= 0) return;
 		try {
-			sets.emplace_back(ms, read(ms));
+			sets.emplace_back(ms, &get(WITH_PAYLOAD, ms));
 		} catch (const std::exception &) {
 			return;  // a layer that is not stored (e.g. an unreleased theme) is skipped
 		}
 		if (by_label && layer_labels.on) {
 			// a labelled layer whose label is not turned on is left out (LayerLabels, scene.h)
-			if (auto lb = sets.back().second.find("nLabel"); lb && !lb->is_null()) {
+			if (auto lb = sets.back().second->value->find("nLabel"); lb && !lb->is_null()) {
 				uint32_t label = 0;
 				if (lb->kind == Value::Kind::Number) label = uint32_t(lb->integer);
 				else {
@@ -640,7 +695,6 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				}
 			}
 		}
-		payloads.push_back(st.try_read(Part::Payload, ms));
 		auto e = st.toc().by_id(ms);
 		names.push_back(e ? e->name : std::string());
 	};
@@ -656,12 +710,11 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 		auto e = st.toc().by_id(id);
 		s = scene_from_records(id, e ? e->name : std::string(), r, {});
 	}
-	for (size_t i = 0; i < sets.size(); ++i) add_marker_set(s, sets[i].first, sets[i].second, payloads[i] ? &*payloads[i] : nullptr);
+	for (auto &x : sets) add_marker_set(s, x.first, *x.second->value, x.second->payload.get(), &done);
 	for (size_t i = 0; i < s.layers.size() && i < names.size(); ++i) s.layers[i].name = names[i];
 	// W3b: markers naming a marker set (group 24) place its instances (and its own nested sets)
 	// by the marker's transform; W3a: markers naming an actor (group 1) place the actor's
 	// appearance. Depth up to 4; records read once.
-	std::map<int32_t, std::optional<std::pair<Value, std::optional<Bytes>>>> sets_cache;
 	std::map<int32_t, int32_t> actor_app;
 	std::map<int32_t, int32_t> actor_cond;  // G8: actor -> its ptServerData visibility condition
 	std::map<int32_t, SceneBlocker> actor_body;  // W6r: actor -> its body, when it blocks the way
@@ -721,8 +774,8 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				if (it == actor_app.end()) {
 					int32_t app = -1;
 					try {
-						if (auto rec = st.record(m.sno)) {
-							auto ar = rr.read_record(*rec, st.record_format_hash(m.sno));
+						if (auto got = get(ALONE, m.sno).value) {
+							const Value &ar = *got;
 							app = sno_of(ar.find("snoAppearance"));
 							// W3c: dwFlags 0x01000000 marks an actor not drawn in play: trigger spheres,
 							// start locations, spawners, location gizmos, invisible collision (all 24
@@ -806,19 +859,14 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 					++s.actors_placed;
 				}
 			} else if (m.group == MARKER_SET_GROUP && depth < 4) {
-				auto it = sets_cache.find(m.sno);
-				if (it == sets_cache.end()) {
-					std::optional<std::pair<Value, std::optional<Bytes>>> v;
-					try {
-						auto rec = read(m.sno);
-						v = std::make_pair(std::move(rec), st.try_read(Part::Payload, m.sno));
-					} catch (const std::exception &) {
-					}
-					it = sets_cache.emplace(m.sno, std::move(v)).first;
+				const LayoutReads::Read *set = nullptr;
+				try {
+					set = &get(WITH_PAYLOAD, m.sno);
+				} catch (const std::exception &) {
+					continue;
 				}
-				if (!it->second) continue;
 				SceneLayout sub;
-				add_marker_set(sub, m.sno, it->second->first, it->second->second ? &*it->second->second : nullptr);
+				add_marker_set(sub, m.sno, *set->value, set->payload.get(), &done);
 				++s.nested;
 				// W4d: a prefab's own height fields (a building's floor: Frac_Buildings_Inn_01_A lays
 				// 16 x 12 m of Frac_Terrain_Wood_Floor_*), placed as its instances are
@@ -869,10 +917,8 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 			if (it == groups.end()) {
 				std::vector<std::pair<int, int>> g;
 				try {
-					auto rec = st.record(i.source_set);
-					if (rec) {
-						Value v = rr.read_record(*rec, st.record_format_hash(i.source_set));
-						if (auto ms = v.find("tMarkerSet"); ms && ms->is_array())
+					if (auto v = get(ALONE, i.source_set).value) {
+						if (auto ms = v->find("tMarkerSet"); ms && ms->is_array())
 							for (auto &m : ms->items) {
 								int fg = 0, method = 0;
 								if (auto pd = m.find("tPrefabData")) {
@@ -895,20 +941,19 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 		}
 	}
 	// W2a: look hashes to look indices, one appearance record read per distinct appearance.
-	std::map<int32_t, Value> apps;
+	std::map<int32_t, std::shared_ptr<const Value>> apps;
 	for (auto &i : s.instances) {
 		if (i.look == 0) continue;
 		auto it = apps.find(i.appearance);
 		if (it == apps.end()) {
-			Value v;
+			std::shared_ptr<const Value> v;
 			try {
-				auto rec = st.record(i.appearance);
-				if (rec) v = rr.read_record(*rec, st.record_format_hash(i.appearance));
+				v = get(ALONE, i.appearance).value;
 			} catch (const std::exception &) {
 			}
 			it = apps.emplace(i.appearance, std::move(v)).first;
 		}
-		i.look_index = std::max(0, look_index_of(it->second, i.look));
+		i.look_index = std::max(0, look_index_of(it->second ? *it->second : none, i.look));
 	}
 	return s;
 }
