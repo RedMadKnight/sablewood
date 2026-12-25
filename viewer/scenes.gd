@@ -3722,10 +3722,15 @@ func _chunk_place(job: Dictionary) -> void:
 # nearest to him or to where he runs first. While the ground needs the worker only those within LATE_WITHIN
 # are read, taking turns with it. The same at the start of play, for the scenes' actors farther than that
 # (_later_actors); the world's layers' stand from the start (the quest works with them). All of it ours.
+# When all that is left of the ground is the walk grid and he comes to none of it soon (he stands), the
+# far ones take turns with it: they waited for the whole of it, 8 of the 13 s until the last one stood.
 var LATE_WITHIN: float:
 	get: return Rules.num("load.actors_first_within", 45.0)
 const LATE_AHEAD := 4.0        # s: he is looked for also where he will be then
 const LATE_LOOK := 0.25        # s between looks when none is due
+var LATE_FREE_MB: float:       # with less of the computer's memory free the far ones wait
+	get: return Rules.num("load.far_actors_free_mb", 700.0)
+var _late_short := false       # they wait for that (told once)
 var _late := []                # [{key, holder, layout, all: [instance], acts: {}, at: [Vector2]}]
 var _late_job := {}            # what the worker reads: {on, units, models, amb}
 var _late_queue := []          # [unit, instance]: read, to be placed
@@ -3771,6 +3776,11 @@ func _late_tick(delta: float) -> void:
 	var ground := _ground_due != NOTHING_DUE or _chunk_reading or _grid_making
 	if _late_t > 0.0 or _late_idle <= GRID_GAP or _ground_due != NOTHING_DUE or (_late_gave and ground):
 		return
+	var pressing := _chunk_reading or (_grid_making and _chunk_urgent)
+	var short := float(OS.get_memory_info().get("free", INF)) < LATE_FREE_MB * 1048576.0
+	if short != _late_short:
+		_late_short = short
+		print("scenes: the far actors %s" % ("wait: little memory is free" if short else "come again: there is memory free"))
 	var p := Vector2(hero.position.x, hero.position.y)
 	var ahead := p + _head * LATE_AHEAD
 	var due := []
@@ -3780,14 +3790,14 @@ func _late_tick(delta: float) -> void:
 			continue
 		keep.append(u)
 		var d := _late_near(u, p, ahead)
-		if not ground or d <= LATE_WITHIN:
+		if d <= LATE_WITHIN or not (pressing or short):
 			due.append([d, u])
 	_late = keep
 	if due.is_empty():
 		_late_t = LATE_LOOK
 		return
 	due.sort_custom(func(x, y): return x[0] < y[0])
-	_late_read(due.map(func(x): return x[1]), CHUNK_STEP_MS if ground else GO_ON_MS)
+	_late_read(due.map(func(x): return x[1]), CHUNK_STEP_MS if pressing else GO_ON_MS)
 	_late_gave = true
 
 
@@ -4163,7 +4173,18 @@ func held_report(sizes := false) -> String:
 		layers += 1 if k is int else 0
 	return "%d chunks stand, %d objects wait, %d models kept, %d triangle lists, %d ground layers in %d sets made, %d decal pictures, %d actors' clips, %d particle systems" % [
 		_chunks.size(), _stream_count, _stream_models.size(), _tri_meshes.size(), layers, layer_sets_made,
-		(_colors.get("decals", {}) as Dictionary).size(), _amb_clips.size(), particle_defs.size()] + (_held_sizes() if sizes else "")
+		(_colors.get("decals", {}) as Dictionary).size(), _amb_clips.size(), particle_defs.size()] + _held_waiting() + (_held_sizes() if sizes else "")
+
+
+# What is read or made and not in the world yet, and what is on its way out.
+func _held_waiting() -> String:
+	var bytes := 0
+	var todo: Dictionary = _early.get("todo", {})
+	for k in todo.keys():
+		if todo.get(k) is PackedByteArray:
+			bytes += (todo[k] as PackedByteArray).size()
+	return "; late actors: %d kinds to read, %d read and not placed; the load ahead: %d models made, %d as bytes (%.1f MB); on their way out: %d chunks, %d models" % [
+		_late.size(), _late_queue.size(), (_early.get("made", {}) as Dictionary).size(), todo.size(), bytes / 1048576.0, _dying.size(), _models_dying.size()]
 
 
 # The same in bytes, as far as it can be counted: pictures kept beside their textures, the clips.
