@@ -12,6 +12,8 @@ const ClipAnim = preload("res://viewer/clip_anim.gd")
 const Ragdoll = preload("res://viewer/ragdoll.gd")
 const Rules = preload("res://viewer/rules.gd")
 const PoseFollowerScript = preload("res://viewer/pose_follower.gd")
+const ClipSound = preload("res://viewer/clip_sound.gd")
+const AreaSound = preload("res://viewer/area_sound.gd")
 
 const WANDER := 6.0          # metres from home a wanderer may go
 const CLIMB := 0.6           # metres a push may rise or fall
@@ -462,6 +464,21 @@ func hurt(a: Dictionary, damage: float, damage_type := 0, from := Vector3.INF) -
 	else:
 		print("ambient: broke %d" % int(a.get("actor", -1)))
 	a.dead = true
+	if a.has("breaking"):
+		a["killed_by"] = [damage_type, from]
+		a.radius = 0.0
+		a.walk = false
+		if _broken.has(int(a.actor)):
+			_break_shown(a)
+		else:
+			a["broke_at"] = Time.get_ticks_msec()   # its breaking is still being read: it stands until then (_breaking_tick)
+			_late.append(a)
+			return
+	_come_apart(a, damage_type, from)
+
+
+# What the death shows: the pieces, the clip, the fall; without a clip the thing is gone.
+func _come_apart(a: Dictionary, damage_type: int, from: Vector3) -> void:
 	var broke: bool = a.has("breaks")
 	if broke:
 		_break(a)
@@ -712,7 +729,232 @@ func _route(from: Vector3, dest: Vector3) -> PackedVector3Array:
 	return path
 
 
+# ---------------------------------------------------------------- the breaking of a thing of bodies.gd
+# Nothing of it is read with the world (there are thousands): only once the hero has to do with
+# one (bodies.gd wake), once for each kind of actor. What the records give:
+#   the death clip, its effects, the broken look's model, the solids of its bones, how long the
+#   pieces lie: scenes.gd _read_ambient, as for a barrel read with the world
+#   ActorDefinition.ptMsgTriggeredEvents of dwMsgKey MSG_BREAK: the sounds (group 40) and the
+#   particles (group 27) it names, itself or by an effect group (TriggerEventAddEffectGroup)
+# A thing whose records give no clip and no pieces is gone at the blow, with its sound and particles.
+# HYPOTHESIS: 17 is the message of the breaking. No record says so: the records of the 405 kinds of
+# things in the prologue's world that stand in the way hold 369 sounds under it, and those looked
+# at are nearly all named "..._Break".
+const MSG_BREAK := 17
+const GROUP_SOUND := 40
+const GROUP_PARTICLE := 27
+var _broken := {}        # actor -> what _breaking_read gave
+var _to_read := []       # actors whose breaking waits for the worker
+var _reading := false
+var _late := []          # actors struck before their breaking was read
+
+
+func _game() -> Node:
+	var loop = Engine.get_main_loop()
+	return loop.root.get_node_or_null("Game") if loop is SceneTree else null
+
+
+# scenes.gd, which reads the clips of an actor and makes the emitters.
+func _view() -> Node:
+	var v := get_parent()
+	while v != null and not v.has_method("_read_ambient"):
+		v = v.get_parent()
+	return v
+
+
+# `a` (bodies.gd wake) breaks by its records: they are read from now on, when not read yet.
+func breaking(a: Dictionary) -> void:
+	var actor := int(a.get("actor", -1))
+	if actor <= 0 or _view() == null or _game() == null:
+		return
+	a["breaking"] = true
+	if not _broken.has(actor) and not _to_read.has(actor):
+		_to_read.append(actor)
+
+
+func _breaking_tick() -> void:
+	var game := _game()
+	if not _to_read.is_empty() and not _reading and game != null and not game.busy:
+		var actor: int = _to_read[0]
+		var view := _view()
+		var st = storage
+		var tex: int = game.scene_texture_size() if int(view.tex_max) < 0 else int(view.tex_max)
+		var t := Time.get_ticks_msec()
+		_reading = game.run(func(): return _breaking_read(st, view, actor, int(view.lod), tex), func(r):
+			_reading = false
+			_to_read.erase(actor)
+			_broken[actor] = r if r is Dictionary else {}
+			print("ambient: the breaking of %d read in %d ms: %s" % [actor, Time.get_ticks_msec() - t, _broken[actor].get("note", "nothing")]))
+	for a in _late.duplicate():
+		if not is_instance_valid(a.get("node")):
+			_late.erase(a)
+		elif _broken.has(int(a.actor)):
+			_late.erase(a)
+			_break_late(a)
+		elif Time.get_ticks_msec() - int(a.broke_at) > Rules.num("play.break_wait", 2.0) * 1000.0:
+			# OURS: so long a thing struck stands for its pieces to be read (the worker is busy
+			# with the world); then it is gone without them
+			_late.erase(a)
+			a.erase("breaking")
+			(a.node as Node3D).visible = false
+			print("ambient: %d is gone without its pieces: the worker is busy" % int(a.actor))
+
+
+# Worker: what the records give of an actor's breaking.
+func _breaking_read(st, view: Node, actor: int, l: int, tex: int) -> Dictionary:
+	var out := {"clips": {}, "sounds": [], "streams": {}, "particles": [], "defs": {}}
+	st.set_texture_max_size(tex)
+	var amb := {}
+	view._read_ambient([{"instance_actors": PackedInt32Array([actor]), "world_layers": true}], {}, amb, l, tex, true)
+	if (amb.get(actor, {}) as Dictionary).has("death"):
+		out.clips = amb[actor]
+	var rec := ClipSound._record(st, actor)
+	var topology := int(rec.get("eTopology", -1))
+	for m in rec.get("ptMsgTriggeredEvents", []):
+		if m is Dictionary and int(m.get("dwMsgKey", -1)) == MSG_BREAK:
+			_break_events(st, m.get("ptTriggerEvent", []), 0.0, topology, 0, out)
+	for e in out.sounds:
+		var got: Array = AreaSound.read_shot(st, int(e.sound))
+		if got[0] != null:
+			out.streams[int(e.sound)] = got[0]
+	for e in out.particles:
+		if not out.defs.has(int(e.particle)):
+			var d: Dictionary = st.particle(int(e.particle))
+			if d.has("id"):
+				view._particle_extra(d)   # its record is read here, not at the breaking
+			out.defs[int(e.particle)] = d
+	out["note"] = "%s, look %d, %d sounds (%d can be played), %d particles" % ["a clip" if out.clips.has("death") else "no clip",
+		int(out.clips.get("break_look", -1)), (out.sounds as Array).size(), (out.streams as Dictionary).size(), (out.particles as Array).size()]
+	return out
+
+
+# The sounds and particles of trigger events, into `out`; an effect group's effects count as in
+# clip_sound.gd _group_events (by arTopology; one for other weapons, archetypes, variants does not).
+static func _break_events(st, events, t0: float, topology: int, depth: int, out: Dictionary) -> void:
+	if not (events is Array) or depth > ClipSound.GROUP_DEPTH:
+		return
+	for ev in events:
+		if not (ev is Dictionary):
+			continue
+		var c: Dictionary = ev.get("tConditions") if ev.get("tConditions") is Dictionary else {}
+		if int(c.get("bMute", 0)) != 0:
+			continue
+		var t := t0 + float(c.get("tDelay", 0.0))
+		match String(ev.get("__type", "")):
+			"TriggerEventAddEffectGroup":
+				for fx in ClipSound._record(st, ClipSound._sno(ev.get("snoEffectGroup"))).get("ptEffects", []):
+					if not (fx is Dictionary) or not (fx.get("tMsgTriggeredEvents") is Dictionary):
+						continue
+					var mine := true
+					for k in ["arWeaponItemTypes", "arMonsterArchetypes", "arActorVariantTypes"]:
+						mine = mine and not (fx.get(k) is Array and not (fx.get(k) as Array).is_empty())
+					if fx.get("arTopology") is Array and not (fx.arTopology as Array).is_empty():
+						mine = mine and (fx.arTopology as Array).any(func(x): return int(x) == topology)
+					if mine:
+						_break_events(st, fx.tMsgTriggeredEvents.get("ptTriggerEvent", []), t, topology, depth + 1, out)
+			"TriggerEventSpawnObject", "TriggerEventAddObject":
+				var n = ev.get("snoname")
+				if not (n is Dictionary) or int(n.get("sno", -1)) <= 0:
+					continue
+				var e := {"t": t, "chance": float(c.get("flChance", 1.0))}
+				if int(n.get("group", -1)) == GROUP_SOUND:
+					e["sound"] = int(n.sno)
+					(out.sounds as Array).append(e)
+				elif int(n.get("group", -1)) == GROUP_PARTICLE:
+					e["particle"] = int(n.sno)
+					var w = ev.get("transform").get("wp", []) if ev.get("transform") is Dictionary else []
+					e["at"] = Vector3(float(w[0]), float(w[1]), float(w[2])) if w is Array and w.size() >= 3 else Vector3.ZERO
+					e["scale"] = float(ev.get("flScale", 1.0))
+					(out.particles as Array).append(e)
+
+
+# What was read is put on the actor that breaks (as add() does for one read with the world), and
+# its sounds and particles begin.
+func _break_shown(a: Dictionary) -> void:
+	a.erase("breaking")
+	var d: Dictionary = _broken.get(int(a.actor), {})
+	var node: Node3D = a.node
+	var clips: Dictionary = d.get("clips", {})
+	if clips.has("death"):
+		if clips.has("deaths"):
+			a["deaths"] = clips.deaths
+		if clips.has("ragdoll"):
+			a["ragdoll"] = clips.ragdoll
+			a["physics"] = clips.get("physics", {})
+		a["corpse"] = clips.get("corpse", {})
+		var skels := node.find_children("*", "Skeleton3D", true, false)
+		if skels.is_empty() and not (clips.get("break_glb", PackedByteArray()) as PackedByteArray).is_empty():
+			a["breaks"] = clips.duplicate()
+		elif not skels.is_empty():
+			var player := AnimationPlayer.new()
+			node.add_child(player)
+			var lib := AnimationLibrary.new()
+			var anim: Animation = ClipAnim.build(clips.death, node, skels[0])[0]
+			anim.loop_mode = Animation.LOOP_NONE
+			lib.add_animation("death", anim)
+			player.add_animation_library("", lib)
+			a.player = player
+	var view := _view()
+	if view == null:
+		return
+	if view.area_sound != null and is_instance_valid(view.area_sound):
+		view.area_sound.take_streams(d.get("streams", {}))
+	var at := node.position
+	var xf := node.transform
+	for e in (d.get("sounds", []) as Array) + (d.get("particles", []) as Array):
+		if randf() > float(e.chance):
+			continue
+		var go := func():
+			if not is_instance_valid(view) or not is_inside_tree():
+				return
+			if e.has("sound"):
+				if view.clip_sound != null and is_instance_valid(view.clip_sound) and not view.clip_sound.muted:
+					view.clip_sound._play(int(e.sound), at, "%d breaks" % int(a.actor))
+			else:
+				_break_particle(view, int(e.particle), d.defs[int(e.particle)], xf, e)
+		if float(e.t) > 0.0:
+			get_tree().create_timer(float(e.t)).timeout.connect(go)
+		else:
+			go.call()
+
+
+# OURS: a breaking's emitter gives its particles once and is freed when they are gone.
+func _break_particle(view: Node, sno: int, def: Dictionary, xf: Transform3D, e: Dictionary) -> void:
+	if not view.particle_defs.has(sno):
+		view.particle_defs[sno] = def
+	var em: CPUParticles3D = view._emitter({"particle": sno, "position": xf * (e.at as Vector3), "rotation": xf.basis.get_rotation_quaternion(), "scale": float(e.scale)})
+	if em == null:
+		return
+	em.one_shot = true
+	em.preprocess = 0.0
+	add_child(em)
+	em.finished.connect(em.queue_free)
+	em.restart()
+
+
+# One struck before its breaking was read breaks now. combat.gd _died has counted it already,
+# without its times: they are given here by the same rule (the clip's fade event, else the record's).
+func _break_late(a: Dictionary) -> void:
+	var by: Array = a.get("killed_by", [0, Vector3.INF])
+	print("ambient: %d breaks %d ms after the blow" % [int(a.actor), Time.get_ticks_msec() - int(a.broke_at)])
+	_break_shown(a)
+	_come_apart(a, int(by[0]), by[1])
+	var times: Dictionary = a.get("corpse", {})
+	var fx: Dictionary = (a.get("deaths", {}) as Dictionary).get(-1, {}).get("fx", {})
+	var stay := float(times.get("corpse_stay", 0.0))
+	var fade := float(times.get("corpse_fade", 0.0))
+	if float(fx.get("fade", 0.0)) > 0.0:
+		stay = float(fx.get("fade_delay", 0.0))
+		fade = float(fx.fade)
+	if a.has("fight"):
+		a.fight.t = stay
+		a.fight.fade = fade
+		a.fight.fade_left = fade
+
+
 func _process(dt: float) -> void:
+	if not _to_read.is_empty() or not _late.is_empty():
+		_breaking_tick()
 	for a in actors:
 		if a.get("leading", false) and not a.held:
 			_doors_for(a)

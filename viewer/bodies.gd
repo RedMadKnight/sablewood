@@ -123,7 +123,7 @@ func under(o: Vector3, d: Vector3) -> Dictionary:
 
 
 # A body that a blow destroys becomes one of ambient.gd's actors; returns that actor. Any other: itself.
-func wake(b: Dictionary) -> Dictionary:
+func wake(b: Dictionary, breaks := true) -> Dictionary:
 	if not b.has("at") or not b.destroyable or ambient == null:
 		return b
 	_drop(b)
@@ -134,6 +134,8 @@ func wake(b: Dictionary) -> Dictionary:
 	a["radius"] = b.radius
 	if b.has("box"):
 		a["box"] = b.box
+	if breaks:
+		ambient.breaking(a)   # its pieces, sound and particles are read from now on
 	return a
 
 
@@ -148,7 +150,7 @@ func wake_saved(dead) -> void:
 		var p := Vector3(e[1], e[2], e[3])
 		for b in _cells.get(Vector2i(floori(p.x / CELL), floori(p.y / CELL)), []):
 			if int(b.actor) == int(e[0]) and (b.at as Vector3).distance_to(p) <= 0.5 and is_instance_valid(b.node):
-				wake(b)
+				wake(b, false)   # it is felled already
 				break
 
 
