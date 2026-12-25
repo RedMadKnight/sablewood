@@ -12,6 +12,7 @@ const ClipAnim = preload("res://viewer/clip_anim.gd")
 const Ragdoll = preload("res://viewer/ragdoll.gd")
 const Rules = preload("res://viewer/rules.gd")
 const PoseFollowerScript = preload("res://viewer/pose_follower.gd")
+const Near = preload("res://viewer/near.gd")
 const ClipSound = preload("res://viewer/clip_sound.gd")
 const AreaSound = preload("res://viewer/area_sound.gd")
 
@@ -296,6 +297,8 @@ func usable(a: Dictionary, spots: Array) -> bool:
 	for s in spots:
 		if n.position.distance_to(s) <= SPOT_NEAR:
 			return true
+	if not may_speak(int(a.get("actor", -1))):
+		return false
 	# a person or a thing of service (vendors.gd: a shop, a craftsman, a healer, the stash)
 	if offers_service(a):
 		return true
@@ -314,6 +317,21 @@ func offers_service(a: Dictionary) -> bool:
 	if game != null and not vendors.knows_service(int(a.get("actor", -1))) and game.busy:
 		return false
 	return vendors.category(int(a.get("actor", -1))) != ""
+
+
+# Whether an actor of this record may offer a service or a talk in this frame: asked once a frame for each
+# record, not for each of the thousand things that stand about. True as well while its record is not read
+# yet: then offers_service, has_talks and vendors.gd are asked as ever, and read it when they can.
+var _may := {}
+var _may_frame := -1
+func may_speak(actor: int) -> bool:
+	if _may_frame != Engine.get_process_frames():
+		_may_frame = Engine.get_process_frames()
+		_may.clear()
+	if not _may.has(actor):
+		_may[actor] = (vendors != null and (not vendors.knows_service(actor) or vendors.category(actor) != "")) \
+			or (talks != null and not talks.of_actor(actor).is_empty())
+	return _may[actor]
 
 
 var talks = null
@@ -979,24 +997,54 @@ func _break_late(a: Dictionary) -> void:
 		a.fight.fade_left = fade
 
 
+# Where the actors stand, by cells (near.gd): put right as each frame's work here begins, or as the first asks.
+var _where := Near.new()
+var _where_frame := -1
+func _look_where() -> void:
+	_where_frame = Engine.get_process_frames()
+	_where.refresh(actors)
+
+
+# The actor `a`, the list's `n` when the look at them all began, went on; the list may be another since.
+func _went(a: Dictionary, n: int) -> void:
+	if _where.other(actors) or n >= actors.size() or not is_same(actors[n], a):
+		_look_where()
+	else:
+		_where.moved(n)
+
+
+## The actors within `r` of `p` seen from above and some a little farther, in the list's order: the caller
+## measures each. One that another script moved in this very frame is looked for where it may have come from.
+func near(p: Vector3, r: float) -> Array:
+	if _where_frame != Engine.get_process_frames() or _where.other(actors):
+		_look_where()
+	return _where.near(p, r + Near.CELL).map(func(n): return actors[n])
+
+
 func _process(dt: float) -> void:
 	if not _to_read.is_empty() or not _late.is_empty():
 		_breaking_tick()
+	_look_where()
+	var n := -1
 	for a in actors:
+		n += 1
 		if a.get("leading", false) and not a.held:
 			_doors_for(a)
 			_step(a, dt)
+			_went(a, n)
 			# she walks round the others' bodies (her path knows the props, not the people)
 			var at: Vector3 = (a.node as Node3D).position
 			var push := Vector3.ZERO
-			for b in actors:
-				if b != a and is_instance_valid(b.node) and (b.node as Node3D).visible:
+			for i in _where.near(at, float(a.radius) + Near.WIDE):
+				var b: Dictionary = actors[i]
+				if not is_same(b, a) and is_instance_valid(b.node) and (b.node as Node3D).visible:
 					push += _push(at, (b.node as Node3D).position, float(a.radius) + float(b.radius))
 			if push.length() > 1e-3:
 				var aim := at + push * minf(1.0, dt * 8.0)
 				var f = storage.nav_floor(aim + Vector3(0, 0, 0.25), 0)
 				if f != null and absf((f as Vector3).z - at.z) <= CLIMB:
 					(a.node as Node3D).position = Vector3(aim.x, aim.y, (f as Vector3).z)
+					_went(a, n)
 			if a.path_i >= (a.path as PackedVector3Array).size():
 				a.leading = false
 				a.home = (a.node as Node3D).position
@@ -1008,6 +1056,7 @@ func _process(dt: float) -> void:
 			continue
 		if a.path_i < (a.path as PackedVector3Array).size():
 			_step(a, dt)
+			_went(a, n)
 			if a.path_i >= (a.path as PackedVector3Array).size():
 				a.rest = randf_range(3.0, 9.0)
 				_play(a, "idle")
@@ -1076,15 +1125,14 @@ func _face(a: Dictionary, m: Vector3) -> void:
 # M9: walkers pushed out of each other, of resting actors and of the hero.
 func _separate(dt: float) -> void:
 	var k := minf(1.0, dt * 8.0)
-	for a in actors:
+	if _where.other(actors):
+		_look_where()   # some came or went since the frame's work began
+	for n in actors.size():
+		var a: Dictionary = actors[n]
 		if not a.walk or a.held or not (a.node as Node3D).visible:   # held: a cutscene drives it (S9 G6); hidden: G8
 			continue
 		var node: Node3D = a.node
-		var push := Vector3.ZERO
-		for b in actors:
-			if b == a or not (b.node as Node3D).visible:
-				continue
-			push += _push(node.position, (b.node as Node3D).position, a.radius + b.radius)
+		var push := _pushed(n)
 		# a leading person is not held up by the hero: he is the one who steps aside (hero.gd)
 		if hero != null and not a.get("leading", false):
 			push += _push(node.position, hero.position, a.radius + float(hero.get("radius") if "radius" in hero else HERO_RADIUS))
@@ -1094,6 +1142,19 @@ func _separate(dt: float) -> void:
 		var f = storage.nav_floor(aim + Vector3(0, 0, 0.25), 0)
 		if f != null and absf((f as Vector3).z - node.position.z) <= CLIMB:
 			node.position = Vector3(aim.x, aim.y, (f as Vector3).z)
+			_where.moved(n)
+
+
+# How the others' bodies push the actor `n` of the list (checks/check_near.gd holds it against a look at all).
+func _pushed(n: int) -> Vector3:
+	var a: Dictionary = actors[n]
+	var at: Vector3 = (a.node as Node3D).position
+	var push := Vector3.ZERO
+	for i in _where.near(at, a.radius + Near.WIDE):
+		var b: Dictionary = actors[i]
+		if i != n and is_instance_valid(b.node) and (b.node as Node3D).visible:
+			push += _push(at, (b.node as Node3D).position, a.radius + b.radius)
+	return push
 
 
 func _push(p: Vector3, o: Vector3, reach: float) -> Vector3:

@@ -416,6 +416,18 @@ void NavGrid::make_stand(const Column &col) const {
 	}
 	col.stand_ok = true;
 }
+void NavGrid::stand_all() {
+	for (auto &kv : cols_)
+		if (!kv.second.stand_ok) make_stand(kv.second);
+	stands_all_ = true;
+}
+std::vector<std::array<float, 3>> NavGrid::straight(const std::array<float, 3> &from, const std::array<float, 3> &to) const {
+	std::vector<std::array<float, 3>> dense, out{from};
+	line(from, to, &dense);   // (where it fails, what was walked till then is there)
+	for (size_t i = 0; i < dense.size(); ++i)
+		if (i % 4 == 3 || i + 1 == dense.size()) out.push_back(dense[i]);   // (a point every quarter voxel)
+	return out;
+}
 
 bool NavGrid::standable(int x, int y, int z) const {
 	// W6o: headroom needs no solid voxel; voxels the data leaves out (a level above that has no
@@ -452,10 +464,13 @@ bool NavGrid::snap(const std::array<float, 3> &p, std::array<int, 3> &out, int r
 }
 
 std::vector<std::array<float, 3>> NavGrid::find_path(const std::array<float, 3> &from, const std::array<float, 3> &to, size_t max_nodes,
-													  float near_by) const {
+													  float near_by, Found *found) const {
 	std::vector<std::array<float, 3>> path;
-	last_expanded = 0;
-	last_reached = false;
+	auto tell = [&](size_t went, bool there) {
+		if (found) found->expanded = went, found->reached = there;
+		else last_expanded = went, last_reached = there;
+	};
+	tell(0, false);
 	std::array<int, 3> s, g;
 	if (!snap(from, s) || !snap(to, g)) return path;
 	auto h = [&](int x, int y, int z) {
@@ -519,13 +534,12 @@ std::vector<std::array<float, 3>> NavGrid::find_path(const std::array<float, 3> 
 				}
 			}
 	}
-	last_expanded = expanded;
-	if (reached_out)
+	tell(expanded, reached);
+	if (reached_out && !found)
 		for (auto &kv : seen) {
 			Node n = node_of(kv.first);
 			reached_out->push_back({n.x, n.y, n.z});
 		}
-	last_reached = reached;
 	if (!reached && near_by > 0) {
 		// by rings half a metre wide round the goal; in the nearest one, the shortest way
 		int ring = 0;

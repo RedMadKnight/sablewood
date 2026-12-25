@@ -6,6 +6,7 @@ extends Node
 
 var source: Skeleton3D
 var target: Skeleton3D
+static var spent := 0     # microseconds spent following, all together (frame_report.gd tells it)
 var _pairs := PackedInt32Array()  # source bone, target bone, ...
 
 
@@ -28,12 +29,14 @@ func setup(from: Skeleton3D, to: Skeleton3D) -> int:
 func _follow() -> void:
 	if not is_instance_valid(source) or not is_instance_valid(target):
 		return
+	var t0 := Time.get_ticks_usec()
 	for i in range(0, _pairs.size(), 2):
 		var s := _pairs[i]
 		var t := _pairs[i + 1]
 		target.set_bone_pose_position(t, source.get_bone_pose_position(s))
 		target.set_bone_pose_rotation(t, source.get_bone_pose_rotation(s))
 		target.set_bone_pose_scale(t, source.get_bone_pose_scale(s))
+	spent += Time.get_ticks_usec() - t0
 
 
 # The model may be moved to another parent (a cutscene takes the hero onto its stage): leaving the

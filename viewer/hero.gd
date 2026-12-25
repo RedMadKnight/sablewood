@@ -39,7 +39,6 @@ var ambient = null           # ambient.gd: the actors whose bodies block the her
 var bodies = null            # bodies.gd: the things that only stand in the way (scenes.gd sets this)
 var stuck := 0.0             # seconds a path step has been held up by an actor's body
 var look_offset := Vector3(0, 0, 1.0)  # the observer's wvLookAtOffsetVector (scenes.gd _play_camera)
-const POCKET := 200          # ours: a search that went through no more places than this (0.5 m each way) was shut in
 const GOAL_REACH := 2.5      # ours: how far from an unreachable target the hero may stop (m); NPC actors' flNPCInteractDistance is 2.5
 const INTERACT_REACH := 1.2  # ours: how far from an actor's body the hero uses it (m); a door's flOperationRadius is 0
 var interact_with = null     # the ambient actor a click sent the hero to
@@ -132,11 +131,9 @@ func click(screen: Vector2) -> bool:
 	var hits := _ground_hits(o, d)
 	if hits.is_empty():
 		return false
-	for h: Vector3 in hits:
-		if _nav(position, h).size() >= 2:
-			go_to(h)
-			return true
-	go_to(hits[0])
+	far_target = Vector3.INF
+	_rounds = 0
+	_ask_way({"targets": hits, "each": true, "near_by": GOAL_REACH, "to": hits[0]})
 	return true
 
 
@@ -169,7 +166,7 @@ func _strike_if_near(dt := 0.0) -> bool:
 		attack_target = null
 		if _chasing:
 			_chasing = false
-			path = PackedVector3Array()
+			_drop_way()
 		return false
 	if not _in_reach(a):
 		_chase_in -= dt
@@ -184,7 +181,7 @@ func _strike_if_near(dt := 0.0) -> bool:
 	if not (held_down and Rules.flag("fight.hold_repeats", true)):
 		attack_target = null
 	_chasing = false
-	path = PackedVector3Array()
+	_drop_way()
 	_face_actor(a)
 	return attack({}, "attack", a)
 
@@ -202,7 +199,7 @@ func _use_if_near() -> bool:
 	if Vector2(position.x - o.x, position.y - o.y).length() > reach or absf(position.z - o.z) > 2.5:
 		return false
 	interact_with = null
-	path = PackedVector3Array()
+	_drop_way()
 	_face(Vector3(o.x - position.x, o.y - position.y, 0))
 	if ambient != null and ambient.has_method("operate"):
 		ambient.operate(a)
@@ -440,7 +437,7 @@ func attack(use := {}, clip := "attack", at := {}) -> bool:
 		player.play(clip, 0.08, speed)
 		player.seek(0.0, true)
 	attacking = length / speed
-	path = PackedVector3Array()
+	_drop_way()
 	interact_with = null
 	_hit_on = a
 	# the hit lands at the clip's contact frame (combat.gd clip_timing: "hit_at", s); HIT_AT of
@@ -492,16 +489,6 @@ func _ground_hits(o: Vector3, d: Vector3) -> Array:
 	return out
 
 
-# A path that starts where the walker stands: the grid snaps a start to the nearest floor, which
-# may be one above or below (a roof over the hero: he would be lifted onto it). START_RISE ours.
-const START_RISE := 1.0
-func _nav(from: Vector3, to: Vector3, near_by := 0.0) -> PackedVector3Array:
-	var p: PackedVector3Array = storage.nav_path(from, to, near_by)
-	if p.size() >= 2 and absf(p[0].z - position.z) > START_RISE:
-		return PackedVector3Array()
-	return p
-
-
 # A target whose ground is not read yet (scenes.gd reads the world by chunks as the hero nears
 # them): the hero goes towards it as far as the walk grid reaches, and the way is asked for again
 # each time the walk grid is another (grid_changed), until the grid holds the target. FAR_STEP ours.
@@ -515,17 +502,15 @@ func _on_grid_changed() -> void:
 		go_to(far_target, true)
 
 
-func _towards(target: Vector3) -> PackedVector3Array:
+# The place in the grid that lies farthest towards the target; null when there is none.
+func _far_place(target: Vector3):
 	var d := target - position
 	var n := int(d.length() / FAR_STEP)
 	for k in range(n, 0, -1):
 		var f = storage.nav_floor(position + d * (float(k) / float(n + 1)) + Vector3(0, 0, 0.25), 8)
-		if f == null:
-			continue
-		# One search: when that place cannot be reached, the way to the reached one nearest to it. A
-		# search for every k that failed went over all the open ground each time: 3 to 5 s a call.
-		return _nav(position, f, position.distance_to(f))
-	return PackedVector3Array()
+		if f != null:
+			return f
+	return null
 
 
 # `far`: the target is known to lie in the world in play (the quest's callback names its world), so
@@ -535,46 +520,131 @@ func go_to(target: Vector3, far := false) -> void:
 	_rounds = 0
 	if far and chunks != null and chunks.chunk_missing_at(target):
 		far_target = target
-		var ts := Time.get_ticks_usec()
-		path = _towards(target)
-		if Time.get_ticks_usec() - ts > 30000:
-			print("slow: hero: the way towards a far target, %.0f ms" % ((Time.get_ticks_usec() - ts) / 1000.0))
-		path_i = 1
-		print("hero: the target %s lies in a chunk not read yet; %d points towards it" % [target, path.size()])
+		var f = _far_place(target)
+		if f == null:
+			_drop_way()
+			print("hero: the target %s lies in a chunk not read yet; no ground towards it" % target)
+			return
+		# One search: when that place cannot be reached, the way to the reached one nearest to it. A
+		# search for every k that failed went over all the open ground each time: 3 to 5 s a call.
+		_ask_way({"targets": [f], "far": true, "near_by": position.distance_to(f), "to": target})
 		return
 	# The target itself may be where no one walks: a person stands on a stage or behind a counter
 	# (Nevesk's Vani and Oswen by the stocks, 0.8 m over the square), and the game's hero talks from
 	# where he can stand, within the NPC's interact distance: the search that finds the target
 	# closed gives the way to the nearest place by it (ours: GOAL_REACH).
-	path = _nav(position, target, GOAL_REACH)
-	var last: Array = storage.nav_last()   # [places gone through, whether the target was reached]
-	var why := "" if last[1] else str(storage.get_error())
-	if (path.size() < 2 or not last[1]) and (last[1] or int(last[0]) <= POCKET):
-		# the hero may stand in a pocket of the grid (pushed into a prop's edge): try from
-		# points round him, up to 1.5 m away (ours)
-		var out := PackedVector3Array()
-		var open_ground := false   # a search over open ground found no way: from the next point it would be the same
-		for r in [0.5, 1.0, 1.5]:
-			for k in 8:
-				var a := TAU * k / 8.0
-				var p := _nav(position + Vector3(cos(a) * r, sin(a) * r, 0), target, GOAL_REACH)
-				var l: Array = storage.nav_last()
-				open_ground = not l[1] and int(l[0]) > POCKET
-				if p.size() >= 2 and (l[1] or open_ground):
-					out = p
-					last = l
-				if out.size() >= 2 or open_ground:
-					break
-			if out.size() >= 2 or open_ground:
-				if out.size() >= 2:
-					print("hero: no path from where he stands; going from %.1f m aside" % r)
-				break
-		if out.size() >= 2:
-			path = out
-	if path.size() >= 2 and not last[1]:
-		print("hero: no way onto the target itself; going to %.1f m from it" % path[-1].distance_to(target))
+	_ask_way({"targets": [target], "near_by": GOAL_REACH, "to": target})
+
+
+# ---- the way, found beside the play ----
+# A far way is looked for on another thread (hero_way.gd). Till it is there he walks on the way he has, when that
+# leads to the same place, else straight towards the target as far as the ground lets him (a few metres at most);
+# then he takes the way up from where he has come to. A way asked for later, keys, a blow and all else that ends
+# the walk make the one asked for before void. All of it ours, and the rules "play.way_beside_from" (a nearer
+# target's way is found at once, as before) and "play.way_run_on".
+const HeroWay = preload("res://viewer/hero_way.gd")
+const WAYS_AT_ONCE := 2      # ours: searches under way together; of those asked for meanwhile the last one waits
+var _way_no := 0             # the way asked for last; a found one of another number is void
+var _way_waits := false      # it is not found yet
+var _way_to := Vector3.INF   # where the way he has, or waits for, leads
+var _way_jobs := []          # [{task, q, out}]
+var _way_next = null
+
+
+func _drop_way() -> void:
+	path = PackedVector3Array()
+	_way_no += 1
+	_way_waits = false
+	_way_next = null
+
+
+func _ask_way(q: Dictionary) -> void:
+	# a chase asks again every fight.chase_repath s: the search under way for about the same place goes on, else
+	# one that takes longer than that would never be used
+	if _way_waits and attack_target != null and not q.get("far", false) and _way_to.distance_to(q.to) < GOAL_REACH:
+		return
+	_way_no += 1
+	_way_next = null
+	q["no"] = _way_no
+	q["from"] = position
+	var to: Vector3 = q.to
+	var beside: bool = HeroWay.beside(storage) and is_inside_tree() \
+		and (q.get("far", false) or position.distance_to(to) >= Rules.num("play.way_beside_from", 20.0))
+	var same: bool = (path_i < path.size() or _way_waits) and _way_to.distance_to(to) < GOAL_REACH
+	_way_to = to
+	_way_waits = beside
+	if not beside:
+		_take_way(HeroWay.find(storage, q), q)
+		return
+	if not same:
+		var ahead := Vector3(to.x - position.x, to.y - position.y, 0).limit_length(Rules.num("play.way_run_on", 6.0))
+		path = storage.nav_straight(position, position + ahead)
+		path_i = 1
+	_start_way(q)
+
+
+func _start_way(q: Dictionary) -> void:
+	if _way_jobs.size() >= WAYS_AT_ONCE:
+		_way_next = q
+		return
+	var grid = storage
+	var finder = HeroWay
+	var out := []
+	_way_jobs.append({"q": q, "out": out, "task": WorkerThreadPool.add_task(func(): out.append(finder.find(grid, q)), false, "the hero's way")})
+
+
+# Every frame: a way that was found is taken, unless another was asked for since.
+func _way_tick() -> void:
+	for i in range(_way_jobs.size() - 1, -1, -1):
+		var job: Dictionary = _way_jobs[i]
+		if job.task >= 0:
+			if not WorkerThreadPool.is_task_completed(job.task):
+				continue
+			WorkerThreadPool.wait_for_task_completion(job.task)
+		_way_jobs.remove_at(i)
+		if _way_waits and job.q.no == _way_no and not (job.out as Array).is_empty():
+			_way_waits = false
+			_take_way(job.out[0], job.q)
+	if _way_next != null and _way_jobs.size() < WAYS_AT_ONCE:
+		var q: Dictionary = _way_next
+		_way_next = null
+		_start_way(q)
+
+
+# The searches under way end before he leaves the tree (a cutscene takes him onto its stage, the world is let
+# go); what they found is taken when he is back.
+func _exit_tree() -> void:
+	for job in _way_jobs:
+		if job.task >= 0:
+			WorkerThreadPool.wait_for_task_completion(job.task)
+			job.task = -1
+
+
+func _take_way(r: Dictionary, q: Dictionary) -> void:
+	var found: PackedVector3Array = r.path
+	if found.size() >= 2 and position.distance_to(q.from) > 0.05:
+		var t0 := Time.get_ticks_usec()
+		var on := HeroWay.join(storage, position, found, position.distance_to(q.from) * 2.0 + 3.0)
+		if on.size() < 2:
+			print("hero: the way found cannot be taken up from %s; looked for anew" % position.snapped(Vector3.ONE * 0.1))
+			q["from"] = position
+			r = HeroWay.find(storage, q)
+			on = r.path
+		found = on
+		if Time.get_ticks_usec() - t0 > 5000:
+			print("slow: hero: the way taken up, %.0f ms" % ((Time.get_ticks_usec() - t0) / 1000.0))
+	path = found
 	path_i = 1
-	print("hero: path to %s, %d points%s" % [target, path.size(), (" (" + why + ")") if path.is_empty() else ""])
+	if q.get("far", false):
+		print("hero: the target %s lies in a chunk not read yet; %d points towards it" % [q.to, path.size()])
+		return
+	var target: Vector3 = r.target
+	_way_to = target
+	if r.has("aside"):
+		print("hero: no path from where he stands; going from %.1f m aside" % r.aside)
+	if path.size() >= 2 and not r.reached:
+		print("hero: no way onto the target itself; going to %.1f m from it" % path[-1].distance_to(target))
+	print("hero: path to %s, %d points%s" % [target, path.size(), (" (" + str(r.error) + ")") if path.is_empty() else ""])
 	if OS.get_cmdline_user_args().has("--path-check"):
 		_path_check()
 	if path.size() < 2:
@@ -632,6 +702,8 @@ func _path_check() -> void:
 
 
 func _process(dt: float) -> void:
+	if not _way_jobs.is_empty():
+		_way_tick()
 	skill_wait = maxf(0.0, skill_wait - dt)
 	for sl in skill_waits:
 		skill_waits[sl] = maxf(0.0, float(skill_waits[sl]) - dt)
@@ -653,7 +725,7 @@ func _process(dt: float) -> void:
 		_follow()
 		return
 	if not can_move:
-		path = PackedVector3Array()
+		_drop_way()
 		if moving:
 			moving = false
 			_play("idle")
@@ -675,11 +747,11 @@ func _process(dt: float) -> void:
 	if dir != Vector2.ZERO:
 		interact_with = null
 		attack_target = null
-		path = PackedVector3Array()  # keys take over from a click
+		_drop_way()  # keys take over from a click
 		stepped = _key_step(dir.normalized(), dt)
 	elif path_i < path.size():
 		stepped = _path_step(dt)
-		if path_i >= path.size() and far_target == Vector3.INF:   # a far target: not there yet
+		if path_i >= path.size() and far_target == Vector3.INF and not _way_waits:   # a far target: not there yet
 			arrived.emit()
 	# standing, he steps out of a body that came to him (a person walking by)
 	if not stepped and ambient != null:
@@ -983,6 +1055,10 @@ func _path_step(dt: float) -> bool:
 		if stuck > 0.6:
 			stuck = 0.0
 			_round_asked = false
+			if _way_waits:
+				# he only runs on until his way is found: no door is opened and nothing broken for that
+				path_i = path.size()
+				return false
 			if who != null and who.get("door", false) and not who.get("opened", false):
 				# a closed door is not passed. The player's hero stops at it (a click opens it); a
 				# hero that walks by himself (a scripted walk, --auto) uses it as the click would

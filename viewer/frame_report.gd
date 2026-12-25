@@ -2,8 +2,11 @@ extends Node
 # What the frames' time goes on, said to the log every `every` seconds of a watched play
 # (--frame-report=<s>, for checks; nothing here is part of the game's rules):
 #  - the main thread's time, part by part of the engine's loop, from one drawing's end to the next's:
-#    input and the wait before the frame, physics, the nodes' own work, the tree's end (timers, moved
-#    things told, freed nodes), deferred calls, what is left to the drawing, the drawing's preparation;
+#    input and the wait before the frame, physics, the scripts that awaited the frame, the nodes'
+#    own work, the skeletons (scene_tree.cpp _process_group: their updates are told right after the nodes'
+#    work, with what follows them), the deferred calls (what is drawn anew by scripts, too), the timers,
+#    moved things and freed nodes, the drawing's preparation;
+#  - the parts the scripts name themselves (Game.part), and the following of poses;
 #  - each viewport's drawing as the renderer measured it, on the processor and on the card (the card's
 #    time comes some frames later: averages are told, not one frame's), and what was drawn in it: things,
 #    calls and triangles, the picture's own and the shadows';
@@ -11,7 +14,8 @@ extends Node
 # Averages of all the window's frames, then of those over SLOW ms alone.
 
 const SLOW := 100.0   # ours, ms: as Game.STALL_MS
-const PARTS := ["before", "physics", "nodes", "the tree's end", "deferred calls", "then to the drawing", "drawing"]
+const PARTS := ["before", "physics", "scripts that waited for the frame", "nodes", "skeletons", "deferred calls", "timers and moved things", "drawing"]
+const Follower = preload("res://viewer/pose_follower.gd")
 var every := 10.0
 var _left := 0.0
 var _marks := {}      # of the frame under way: when each part began
@@ -98,7 +102,7 @@ func _drawn_once() -> void:
 	var physics: int = m.get("physics", m.idle)
 	var queue: int = maxi(m.get("queue", m["put off"]), m["put off"])
 	var queued: int = maxi(m.get("queue done", queue), queue)
-	_rows.append([(physics - m.before) / 1000.0, (m.nodes - physics) / 1000.0, (m["put off"] - m.nodes) / 1000.0,
+	_rows.append([(physics - m.before) / 1000.0, (m.idle - physics) / 1000.0, (m.nodes - m.idle) / 1000.0, (m["put off"] - m.nodes) / 1000.0,
 		(queue - m["put off"]) / 1000.0, (queued - queue) / 1000.0, (m.drawing - queued) / 1000.0, (now - m.drawing) / 1000.0, (now - m.before) / 1000.0])
 	_setup += RenderingServer.get_frame_setup_time_cpu()
 	for rid in _views:
@@ -149,6 +153,13 @@ func report(tag: String) -> void:
 			var keys := _by_node.keys()
 			keys.sort_custom(func(a, b): return _by_node[a][0] > _by_node[b][0])
 			print("frames:   the nodes' own work, ms a frame: %s" % ", ".join(keys.slice(0, 16).map(func(k): return "%s %.2f (x%d)" % [k, _by_node[k][0] / 1000.0 / _rows.size(), roundi(float(_by_node[k][1]) / _rows.size())])))
+		var parts: Dictionary = Game.part_sums if Game.part_sums is Dictionary else {}
+		parts["poses followed (of the skeletons)"] = Follower.spent
+		var named := parts.keys()
+		named.sort_custom(func(a, b): return parts[a] > parts[b])
+		print("frames:   named parts, ms a frame: %s" % ", ".join(named.slice(0, 12).map(func(k): return "%s %.2f" % [k, parts[k] / 1000.0 / _rows.size()])))
+	Game.part_sums = {}
+	Follower.spent = 0
 	_rows = []
 	_drawn = {}
 	_by_node = {}
