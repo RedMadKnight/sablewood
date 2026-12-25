@@ -424,8 +424,11 @@ func slow(what: String, t0: int) -> int:
 # A part of the frame's own work on the main thread since t0, for a stall's line; the time now.
 const PART_TOLD := 5.0   # ours, ms: a shorter part is not named
 var _parts := {}
+var part_sums = null       # part -> microseconds, while frame_report.gd gathers them (a Dictionary)
 func part(what: String, t0: int) -> int:
 	var now := Time.get_ticks_usec()
+	if part_sums is Dictionary:
+		part_sums[what] = int(part_sums.get(what, 0)) + now - t0
 	if stall_watch and now - t0 > 500:
 		_parts[what] = int(_parts.get(what, 0)) + now - t0
 	return now
@@ -477,6 +480,7 @@ func watch_stalls(on: bool) -> void:
 		if not RenderingServer.frame_pre_draw.is_connected(_draw_begins):
 			RenderingServer.frame_pre_draw.connect(_draw_begins)
 			RenderingServer.frame_post_draw.connect(_draw_ends)
+			get_tree().process_frame.connect(_idle_begins)
 		stalls = []
 	elif not on and stall_watch:
 		stall_report()
@@ -514,9 +518,9 @@ func _process(_delta: float) -> void:
 		var made := _pipelines_made()
 		var why := _parts_told()
 		if ms >= STALL_TOLD and _draw_from >= _stall_last and _draw_to >= _draw_from:
-			why += " (scripts and what they put off %.0f ms, %.0f of them waiting for the worker, %d reads beside it; drawing %.0f ms, %d pipelines compiled, textures %+.1f MB; input and physics after it %.0f ms)" % [
+			why += " (scripts and what they put off %.0f ms, %.0f of them waiting for the worker, %d reads beside it; drawing %.0f ms, %d pipelines compiled, textures %+.1f MB; after it input and physics %.0f ms, scripts that waited for the frame %.0f ms)" % [
 				(_draw_from - _stall_last) / 1000.0, _frame_waited, _frame_beside, (_draw_to - _draw_from) / 1000.0, made - _pipelines,
-				(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) - _texture_mem) / 1048576.0, (now - _draw_to) / 1000.0]
+				(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) - _texture_mem) / 1048576.0, (maxi(_idle_from, _draw_to) - _draw_to) / 1000.0, (now - maxi(_idle_from, _draw_to)) / 1000.0]
 		print("stall: %.0f ms at %.1f s%s" % [ms, (now - _stall_t0) / 1e6, why])
 	_stall_last = now
 	_frame_waited = 0.0
@@ -530,11 +534,16 @@ func _process(_delta: float) -> void:
 # waited for the worker, how many reads they did beside it.
 var _draw_from := 0
 var _draw_to := 0
+var _idle_from := 0      # when the scripts that wait for the frame (await process_frame) were let go on
 var _frame_waited := 0.0
 var _frame_beside := 0
 var _texture_mem := 0.0
 func _draw_begins() -> void:
 	_draw_from = Time.get_ticks_usec()
+
+
+func _idle_begins() -> void:
+	_idle_from = Time.get_ticks_usec()
 
 
 func _draw_ends() -> void:
