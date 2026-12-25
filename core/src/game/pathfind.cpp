@@ -67,15 +67,29 @@ std::array<float, 3> qrot(const std::array<float, 4> &q, const std::array<float,
 }
 }  // namespace
 
-size_t NavGrid::rasterize(const std::vector<CollisionMesh> &meshes, const std::function<std::array<float, 3>(std::array<float, 3>)> &place,
-						   bool floors) {
-	size_t set = 0;
+NavGrid::Column &NavGrid::Near::at(NavGrid &g, int x, int y) {
+	if (!col || x != cx || y != cy) col = &g.cols_[key2(x, y)], cx = x, cy = y;
+	return *col;
+}
+
+bool NavGrid::lay(Laying &l, const std::function<bool()> &enough) {
+	const auto &meshes = *l.meshes;
+	const auto &place = l.place;
+	const bool floors = l.floors;
+	size_t &set = l.set;
+	Near near;   // the last column: a triangle's samples mostly fall in one after another
+	size_t looked = 0;
+	// asked every few triangles, so that asking costs nothing
+	auto stop = [&] { return enough && (++looked & 63) == 0 && enough(); };
 	// W6q. HYPOTHESIS: a building's floor is in its collision, not in navigation cells. Upward
 	// solid triangles of placed props become floor first: the voxel under the surface solid, the
 	// headroom over it free where nothing said otherwise. Walls follow and win.
-	if (floors)
-		for (auto &m : meshes)
-			for (size_t t = 0; t < m.triangles.size(); ++t) {
+	if (floors && l.pass == 0)
+		for (; l.mesh < meshes.size(); ++l.mesh, l.triangle = 0) {
+			auto &m = meshes[l.mesh];
+			for (; l.triangle < m.triangles.size(); ++l.triangle) {
+				if (stop()) return false;
+				const size_t t = l.triangle;
 				// props' triangles carry game flags 0 (their mesh's uFlags says solid); scenes' 64
 				if (t >= m.game_flags.size() || (m.game_flags[t] != 0 && !(m.game_flags[t] & COLLISION_SOLID))) continue;
 				std::array<float, 3> v[3];
@@ -98,7 +112,7 @@ size_t NavGrid::rasterize(const std::vector<CollisionMesh> &meshes, const std::f
 						int x = int(std::floor((v[0][0] * fc + v[1][0] * fa + v[2][0] * fb) / STEP));
 						int y = int(std::floor((v[0][1] * fc + v[1][1] * fa + v[2][1] * fb) / STEP));
 						int g = int(std::lround((v[0][2] * fc + v[1][2] * fa + v[2][2] * fb) / STEP));  // first air voxel
-						auto &col = cols_[key2(x, y)];
+						auto &col = near.at(*this, x, y);
 						put_solid(col, g - 1);
 						for (int z = g; z < g + headroom_; ++z) {
 							int lv = floor_div(z, 64);
@@ -107,8 +121,11 @@ size_t NavGrid::rasterize(const std::vector<CollisionMesh> &meshes, const std::f
 						++floor_voxels;
 					}
 			}
+		}
+	if (l.pass == 0) l.pass = 1, l.mesh = 0, l.triangle = 0;
 	const float D = STEP * 0.4f;  // sample spacing on a triangle
-	for (auto &m : meshes) {
+	for (; l.mesh < meshes.size(); ++l.mesh, l.triangle = 0) {
+		auto &m = meshes[l.mesh];
 		// W6u: a placed prop's mesh lower than STEP_OVER from its bottom to its top (a sill, a floor
 		// beam, a stair's plank) is stepped over: its top is a floor (above), its sides close nothing.
 		// A voxel is 0.5 m, so the sides of a 0.2 m beam that crosses a voxel's edge would otherwise
@@ -122,7 +139,9 @@ size_t NavGrid::rasterize(const std::vector<CollisionMesh> &meshes, const std::f
 			}
 			low = hi - lo < STEP_OVER;
 		}
-		for (size_t t = 0; t < m.triangles.size(); ++t) {
+		for (; l.triangle < m.triangles.size(); ++l.triangle) {
+			if (stop()) return false;
+			const size_t t = l.triangle;
 			if (low && t < m.game_flags.size() && !(m.game_flags[t] & COLLISION_BLOCK)) continue;
 			// W9a: only triangles that stop movement (bit 64 solid, bit 8 blocking); game flags 0
 			// (most of a scene's mesh) leave the way free
@@ -163,35 +182,59 @@ size_t NavGrid::rasterize(const std::vector<CollisionMesh> &meshes, const std::f
 					int64_t key = (int64_t(x) * 73856093) ^ (int64_t(y) * 19349663) ^ (int64_t(z) * 83492791);
 					if (key == last) continue;
 					last = key;
-					put_solid(cols_[key2(x, y)], z);
+					put_solid(near.at(*this, x, y), z);
 					++set;
 				}
 		}
 	}
-	return set;
+	return true;
 }
 
 size_t NavGrid::add_obstacles(const std::vector<CollisionMesh> &meshes, const std::array<float, 3> &position,
 							  const std::array<float, 4> &rotation) {
-	int turns;
-	if (!quarter_turns(rotation, turns)) return 0;
-	return rasterize(meshes, [&](std::array<float, 3> p) {
-		for (int r = 0; r < turns; ++r) p = {-p[1], p[0], p[2]};
-		return std::array<float, 3>{p[0] + position[0], p[1] + position[1], p[2] + position[2]};
-	});
+	Laying l;
+	if (!begin_obstacles(l, meshes, position, rotation)) return 0;
+	lay(l);
+	return l.set;
 }
 
 size_t NavGrid::add_obstacles_placed(const std::vector<CollisionMesh> &meshes, const std::array<float, 3> &ipos,
 									 const std::array<float, 4> &irot, const std::array<float, 3> &iscale,
 									 const std::array<float, 3> &position, const std::array<float, 4> &rotation) {
+	Laying l;
+	if (!begin_obstacles_placed(l, meshes, ipos, irot, iscale, position, rotation)) return 0;
+	lay(l);
+	return l.set;
+}
+
+bool NavGrid::begin_obstacles(Laying &l, const std::vector<CollisionMesh> &meshes, const std::array<float, 3> &position,
+							  const std::array<float, 4> &rotation) {
 	int turns;
-	if (!quarter_turns(rotation, turns)) return 0;
-	return rasterize(meshes, [&](std::array<float, 3> p) {
+	if (!quarter_turns(rotation, turns)) return false;
+	l = Laying();
+	l.meshes = &meshes;
+	l.place = [turns, position](std::array<float, 3> p) {
+		for (int r = 0; r < turns; ++r) p = {-p[1], p[0], p[2]};
+		return std::array<float, 3>{p[0] + position[0], p[1] + position[1], p[2] + position[2]};
+	};
+	return true;
+}
+
+bool NavGrid::begin_obstacles_placed(Laying &l, const std::vector<CollisionMesh> &meshes, const std::array<float, 3> &ipos,
+									 const std::array<float, 4> &irot, const std::array<float, 3> &iscale,
+									 const std::array<float, 3> &position, const std::array<float, 4> &rotation) {
+	int turns;
+	if (!quarter_turns(rotation, turns)) return false;
+	l = Laying();
+	l.meshes = &meshes;
+	l.floors = true;
+	l.place = [=](std::array<float, 3> p) {
 		p = qrot(irot, {p[0] * iscale[0], p[1] * iscale[1], p[2] * iscale[2]});
 		p = {p[0] + ipos[0], p[1] + ipos[1], p[2] + ipos[2]};
 		for (int r = 0; r < turns; ++r) p = {-p[1], p[0], p[2]};
 		return std::array<float, 3>{p[0] + position[0], p[1] + position[1], p[2] + position[2]};
-	}, true);
+	};
+	return true;
 }
 
 size_t NavGrid::open_passage(const std::array<float, 3> &center, const std::array<float, 3> &extent, const std::array<float, 3> &ipos,
@@ -313,6 +356,22 @@ size_t NavGrid::close_by_mask(const std::array<float, 2> &origin, float size, in
 			if (closed_.insert(key2(x0 + i, y0 + j)).second) ++n;
 		}
 	return n;
+}
+
+uint64_t NavGrid::fingerprint() const {
+	auto mix = [](uint64_t h, uint64_t v) {
+		h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+		h *= 0xff51afd7ed558ccdull;
+		return h ^ (h >> 32);
+	};
+	uint64_t sum = 0;   // a sum: the columns stand in no order
+	for (auto &c : cols_) {
+		uint64_t levels = 0;
+		for (auto &l : c.second.levels) levels += mix(mix(mix(1, uint64_t(int64_t(l.first))), l.second.first), l.second.second);
+		sum += mix(mix(2, c.first), levels);
+	}
+	for (uint64_t k : closed_) sum += mix(3, k);
+	return sum;
 }
 
 const NavGrid::Column *NavGrid::column(int x, int y) const {

@@ -2358,11 +2358,8 @@ func _on_phase(uid: int, _head: String) -> void:
 func _refresh_obstacles() -> void:
 	if not Game.storage.nav_stale():
 		return
-	var t0 := Time.get_ticks_msec()
-	if not Game.run(func(): return Game.storage.nav_rebuild(), func(_n):
-		if Game.storage.nav_swap():
-			print("prologue: blockers changed with the quest, the grid built again in %d ms; %s" % [Time.get_ticks_msec() - t0, Game.storage.get_error()])):
-		get_tree().create_timer(0.5).timeout.connect(_refresh_obstacles)
+	if view != null and is_instance_valid(view) and view.has_method("grid_blockers_changed"):
+		view.grid_blockers_changed()
 
 
 # G8/G9: quest progress for conditions: the quests done (3), this one in progress (2) at `phase`.

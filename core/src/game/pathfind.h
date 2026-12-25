@@ -51,6 +51,28 @@ public:
 								const std::array<float, 4> &irot, const std::array<float, 3> &iscale,
 								const std::array<float, 3> &position, const std::array<float, 4> &rotation);
 
+	// The same work in parts (nav_build.h): begin_* says what is laid (false: turned otherwise than
+	// by quarter turns, nothing to lay), lay() goes on with it until it is done (true) or `enough`,
+	// asked every few triangles, says to stop. `meshes` must stay where they are until then.
+	struct Laying {
+		const std::vector<CollisionMesh> *meshes = nullptr;
+		std::function<std::array<float, 3>(std::array<float, 3>)> place;
+		bool floors = false;
+		int pass = 0;                       // 0 the floors, 1 the walls
+		size_t mesh = 0, triangle = 0;      // where the pass stands
+		size_t set = 0;                     // voxels set so far
+	};
+	bool begin_obstacles(Laying &l, const std::vector<CollisionMesh> &meshes, const std::array<float, 3> &position,
+						 const std::array<float, 4> &rotation);
+	bool begin_obstacles_placed(Laying &l, const std::vector<CollisionMesh> &meshes, const std::array<float, 3> &ipos,
+								const std::array<float, 4> &irot, const std::array<float, 3> &iscale,
+								const std::array<float, 3> &position, const std::array<float, 4> &rotation);
+	bool lay(Laying &l, const std::function<bool()> &enough = {});
+
+	// For checks: one number of every column's voxels and every closed column; the same for two
+	// grids that hold the same.
+	uint64_t fingerprint() const;
+
 	// W6s. The game's own map of where one walks: a scene's minimap mask (texture mmap_<scene>,
 	// white where the way is open), w x h bytes, over the square of `size` metres whose corner is
 	// `origin`. The mask is the scene transposed (its rows run along +x, its columns along +y,
@@ -113,8 +135,11 @@ private:
 	std::unordered_set<uint64_t> closed_;   // W6s: columns the minimap mask closes
 	static void put_bits(Column &col, int level, uint64_t f, uint64_t k);
 	static void put_solid(Column &col, int z);
-	size_t rasterize(const std::vector<CollisionMesh> &meshes, const std::function<std::array<float, 3>(std::array<float, 3>)> &place,
-					 bool floors = false);
+	struct Near {
+		Column *col = nullptr;   // (an unordered_map's elements stay where they are as it grows)
+		int cx = 0, cy = 0;
+		Column &at(NavGrid &g, int x, int y);
+	};
 	static bool quarter_turns(const std::array<float, 4> &rotation, int &turns);
 	int headroom_, climb_;
 };

@@ -32,6 +32,12 @@ public:
 	// Optional: the SNO's payload. When set, external arrays of structs are read from it (R3a);
 	// external arrays of basic values stay {external_offset, external_size}.
 	const Bytes *external = nullptr;
+	// Optional: which fields of a type are read; the others are left out of the tree.
+	std::function<bool(const TypeDef &type, const FieldDef &field)> keep;
+	// Optional: offered every array of structs before it is read: `data` its `size` bytes, elements
+	// of `element` one after another. A value given back stands for the array in the tree (a large
+	// array of plain numbers is read many times faster by its own reader); null: read as any other.
+	std::function<json::Value(const FieldDef &field, const TypeDef &element, const uint8_t *data, size_t size)> bulk;
 
 	// Reads a whole meta file: the 16-byte SNO header, then the record of the type named by the
 	// format hash (or by `fallback_format_hash` when the header holds 0). Throws FormatError.

@@ -111,6 +111,7 @@ Value RecordReader::complex(Ctx &c, const TypeDef &t, size_t off, size_t &len) {
 	c.need(off, t.size);
 	Value o = json::make_object();
 	for (auto &f : t.fields) {
+		if (keep && !keep(t, f)) continue;
 		size_t sub = 0;
 		Ctx::Step step(c, f.name);
 		try {
@@ -287,6 +288,8 @@ Value RecordReader::value(Ctx &c, const uint32_t *type, size_t ntype, size_t off
 				Value a = json::make_array();
 				if (size < 1 || (poly && count < 1)) return a;
 				cx.span(at, size, t.name.c_str());
+				if (bulk && !poly && field && ntype > 1 && !type_of(type[1]).basic)
+					if (Value v = bulk(*field, type_of(type[1]), cx.d + at, size_t(size)); !v.is_null()) return v;
 				size_t p = size_t(at), end = size_t(at) + size_t(size);
 				if (poly) {
 					if (size_t(count) * 8 > size_t(size)) throw FormatError("DT_POLYMORPHIC_VARIABLEARRAY: count " + std::to_string(count) + " too large");

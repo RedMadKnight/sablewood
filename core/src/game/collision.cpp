@@ -1,6 +1,7 @@
 #include "collision.h"
 
 #include <cmath>
+#include <cstring>
 #include <string>
 
 #include "../bytes.h"
@@ -19,9 +20,72 @@ float num(const Value &v, const char *k) {
 	return x && x->kind == Value::Kind::Number ? float(x->num) : 0.0f;
 }
 
+// Plain numbers of an array's elements, taken by the type's own field offsets. A scene's collision
+// holds some hundred thousand vertices and triangles: as a tree of named values they took a second
+// or two, and the thread that reads the game's files with them.
+struct Columns {
+	const uint8_t *data = nullptr;
+	size_t count = 0, stride = 0;
+	struct Field {
+		size_t offset = 0;
+		Dt dt = Dt::Null;   // Null: the element has no such field (0, as num() above)
+	};
+	std::vector<Field> fields;
+
+	// False when a field is of a kind not read here (the array is then read as any other).
+	bool set(const TypeDef &element, const uint8_t *d, size_t size, const std::vector<const char *> &names) {
+		stride = element.size;
+		if (stride == 0 || size % stride) return false;
+		data = d, count = size / stride;
+		for (const char *n : names) {
+			Field f;
+			for (auto &e : element.fields)
+				if (e.name == n) {
+					f = {size_t(e.offset), e.type.empty() || e.serialized_bits == 1 ? Dt::Other : dt_of(e.type[0])};
+					break;
+				}
+			size_t w = f.dt == Dt::Null || f.dt == Dt::Byte ? 1 : f.dt == Dt::Word ? 2 : f.dt == Dt::Int || f.dt == Dt::Uint || f.dt == Dt::Enum || f.dt == Dt::Float ? 4 : 0;
+			if (w == 0 || f.offset + w > stride) return false;
+			fields.push_back(f);
+		}
+		return true;
+	}
+	float at(size_t row, size_t k) const {
+		const uint8_t *p = data + row * stride + fields[k].offset;
+		switch (fields[k].dt) {
+			case Dt::Byte: return float(*p);
+			case Dt::Word: return float(rd_u16le(p));
+			case Dt::Int:
+			case Dt::Enum: return float(double(int32_t(rd_u32le(p))));
+			case Dt::Uint: return float(double(rd_u32le(p)));
+			case Dt::Float: {
+				uint32_t u = rd_u32le(p);
+				float f;
+				std::memcpy(&f, &u, 4);
+				return f;
+			}
+			default: return 0.0f;
+		}
+	}
+	const TypeDefs *defs = nullptr;
+	Dt dt_of(uint32_t type) const {
+		const TypeDef *t = defs->find(type);
+		return t && t->basic ? t->dt : Dt::Other;
+	}
+};
+
+const std::vector<const char *> VERTEX = {"x", "y", "z"}, TRIANGLE = {"i1", "i2", "i3", "dwGameFlags", "dwMaterialId", "dwIncludeMask"};
+
+bool has_field(const TypeDef &t, const char *name) {
+	for (auto &f : t.fields)
+		if (f.name == name) return true;
+	return false;
+}
+
 }  // namespace
 
-std::vector<CollisionMesh> collision_from_record(const Value &a) {
+// `taken`: the arrays read as columns; the tree holds their numbers (load_collision).
+static std::vector<CollisionMesh> meshes_from(const Value &a, const std::vector<Columns> &taken) {
 	std::vector<CollisionMesh> out;
 	auto st = a.find("tStructure");
 	auto ms = st ? st->find("ptCollisionMeshes") : nullptr;
@@ -31,6 +95,11 @@ std::vector<CollisionMesh> collision_from_record(const Value &a) {
 		c.flags = uint32_t(num(m, "uFlags"));
 		if (auto vs = m.find("ptDominoVertices"); vs && vs->is_array())
 			for (auto &v : vs->items) c.vertices.push_back({num(v, "x"), num(v, "y"), num(v, "z")});
+		else if (vs && vs->kind == Value::Kind::Number) {
+			auto &k = taken.at(size_t(vs->integer));
+			c.vertices.reserve(k.count);
+			for (size_t i = 0; i < k.count; ++i) c.vertices.push_back({k.at(i, 0), k.at(i, 1), k.at(i, 2)});
+		}
 		if (auto ts = m.find("ptDominoTriangles"); ts && ts->is_array())
 			for (auto &t : ts->items) {
 				std::array<uint32_t, 3> i{uint32_t(num(t, "i1")), uint32_t(num(t, "i2")), uint32_t(num(t, "i3"))};
@@ -40,10 +109,24 @@ std::vector<CollisionMesh> collision_from_record(const Value &a) {
 				c.material.push_back(uint16_t(num(t, "dwMaterialId")));
 				c.include_mask.push_back(uint16_t(num(t, "dwIncludeMask")));
 			}
+		else if (ts && ts->kind == Value::Kind::Number) {
+			auto &k = taken.at(size_t(ts->integer));
+			c.triangles.reserve(k.count), c.game_flags.reserve(k.count), c.material.reserve(k.count), c.include_mask.reserve(k.count);
+			for (size_t t = 0; t < k.count; ++t) {
+				std::array<uint32_t, 3> i{uint32_t(k.at(t, 0)), uint32_t(k.at(t, 1)), uint32_t(k.at(t, 2))};
+				if (i[0] >= c.vertices.size() || i[1] >= c.vertices.size() || i[2] >= c.vertices.size()) continue;
+				c.triangles.push_back(i);
+				c.game_flags.push_back(uint16_t(k.at(t, 3)));
+				c.material.push_back(uint16_t(k.at(t, 4)));
+				c.include_mask.push_back(uint16_t(k.at(t, 5)));
+			}
+		}
 		out.push_back(std::move(c));
 	}
 	return out;
 }
+
+std::vector<CollisionMesh> collision_from_record(const Value &a) { return meshes_from(a, {}); }
 
 std::vector<CollisionHeightField> heightfields_from_record(const Value &a) {
 	std::vector<CollisionHeightField> out;
@@ -103,9 +186,25 @@ std::vector<CollisionMesh> load_collision(SnoStore &store, const TypeDefs &defs,
 	RecordReader rr(defs);
 	auto payload = store.try_read(Part::Payload, appearance);
 	rr.external = payload ? &*payload : nullptr;
+	// only the way to the meshes is read of the record, and their vertices and triangles as columns
+	rr.keep = [](const TypeDef &t, const FieldDef &f) {
+		for (const char *on_the_way : {"tStructure", "ptCollisionMeshes"})
+			if (has_field(t, on_the_way)) return f.name == on_the_way;
+		if (has_field(t, "ptDominoVertices")) return f.name == "uFlags" || f.name == "ptDominoVertices" || f.name == "ptDominoTriangles";
+		return true;
+	};
+	std::vector<Columns> taken;
+	rr.bulk = [&](const FieldDef &f, const TypeDef &element, const uint8_t *data, size_t size) {
+		const bool vertices = f.name == "ptDominoVertices";
+		if (!vertices && f.name != "ptDominoTriangles") return json::make_null();
+		Columns c;
+		c.defs = &defs;
+		if (!c.set(element, data, size, vertices ? VERTEX : TRIANGLE)) return json::make_null();
+		taken.push_back(std::move(c));
+		return json::make_int(int64_t(taken.size()) - 1);
+	};
 	Value a = rr.read_record(*rec, store.record_format_hash(appearance));
-	rr.external = nullptr;
-	return collision_from_record(a);
+	return meshes_from(a, taken);
 }
 
 float collision_normal_z(const CollisionMesh &m, size_t t) {
