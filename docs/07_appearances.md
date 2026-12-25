@@ -199,14 +199,14 @@ Measured with `swprobe <game> materials <defs>` over all of group 57: 104,630 ma
 
   It also serves as glTF's occlusion texture.
 - **Emission.** Slot 86, unless it is black, or a crystal's mask (A9i).
-- **Tint.** "Color Global Tint" becomes `baseColorFactor`.
+- **Tint.** "Color Global Tint" becomes `baseColorFactor`; so does "color" where neither slot 1 nor slot 11 holds a texture (A9l).
 - **Not used yet:**
-  - an emissive multiplier above 1 (glTF's factor ends there), the emissive colour gradient (slot 89, 721 materials), "Emissive Color Texture UV", the emissive Fresnel values;
+  - an emissive multiplier above 1 (glTF's factor ends there), the emissive colour gradient (slot 89) where its row is not known or the shader uses it for something else (A9m), "Emissive Color Texture UV", the emissive Fresnel values;
   - layered terrain materials (their layers, `layered_*`);
   - subsurface and translucency;
   - VFX values.
 
-**A9e. Effect overlays.** A mesh with a `vfx_` shader and no colour texture is an effect overlay, e.g. `vfx_actor_weaponShell`, the enchantment shell around a weapon. The game draws it only while its effect runs.
+**A9e. Effect overlays.** A mesh with a `vfx_` shader and no colour texture in slot 1 (slot 11 standing in for it, A9g, does not count) is an effect overlay, e.g. `vfx_actor_weaponShell`, the enchantment shell around a weapon. The game draws it only while its effect runs.
 
 In the sample (`swprobe attach`), 226 of 2,717 drawn meshes at LOD 0, look 0 have a `vfx_` shader, and 225 of them have no colour texture. 38 of those are `weaponShell` and 14 are weapon trails.
 
@@ -225,6 +225,8 @@ In the sample (`swprobe attach`), 226 of 2,717 drawn meshes at LOD 0, look 0 hav
 - "Emissive Color Source" 1 with a texture in slot 11 (1,379 materials): that texture is the light's colour, repeated as its `flUScale` and `flVScale` say, and slot 86 only its strength. "Emissive Texture Multiplier" (1 when not listed) then multiplies the strength. "emissive color" is not used beside it: under a lightning's or a poison's texture it is often a leftover dark red or near black. Example: `Raider_acolyte_mat` (the drowned), `Raider_acolyte_emissiveColor`, multiplier 0.1; before, its arms shone white.
 - A material without a colour texture (slot 1) has its "color" as the light's: the mage halls' lamp glasses differ in it (blue, red, amber).
 - A factor over 1 is divided by its largest part, so a strong light keeps its hue.
+
+**A9m. The light's gradient.** HYPOTHESIS: slot 89 holds a colour gradient, read along by the grey slot 86; "Color Gradient V" is its row. `DrySteppesHUBrazierStonePillarCoal` names row 1 of `witch_fireWave_fireOrange_gradient`, whose rows brighten downwards and run black, orange, white. Where no row is named, the gradient is used only if all its rows are the same (`Step_Lava_Gradient_Emissive`); if they differ, the light stays as it was. Shaders with a dissolve, an iridescent sheen or a colour noise are left out. The mask's own brightness is multiplied in as well, as the lamp glasses' gradient is white all along.
 
 **A9g. Layered world materials.** Rocks and cliffs use `scene_def_global_layered_*` shaders. These have no colour texture of their own (slot 1), only:
 

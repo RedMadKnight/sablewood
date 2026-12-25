@@ -344,7 +344,8 @@ const CACHE_REVISION := 4
 # the pictures the exporter does not change are the game's own blocks; "glb3z": a crystal's mask
 # does not glow and an empty shell over a face is left out (docs/07 A9i, A9j); "glb5z": a light has its own
 # colour (A9l; "glb4z" was only tried).
-const GLB_KEPT := ".glb5z"
+# "glb6z": effects' shells left out, a surface's own "color", a light's gradient (A9e, A9l, A9m).
+const GLB_KEPT := ".glb6z"
 
 
 func cache_dir() -> String:
