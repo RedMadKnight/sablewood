@@ -25,10 +25,12 @@
 #   inv.fight = stats                       viewer/stats.gd of the fight: the panel's numbers are its
 #   inv.armor() -> int                      the worn items' armour
 #   inv.attribute(name) -> float            the sum of an attribute over the worn items' affixes
+#   inv.worn_things() -> Array              the worn things and what their gems give, for owner_numbers and wear
+#   inv.why_not_gem(instance, gem), inv.put_gem(instance, tab, index), inv.take_gem(instance)   the sockets
 #   inv.worn_actors() -> Array of {slot, body, sno, actor}   for hero_body.gd
 #
 # Signals: changed (anything), slot_changed(slot, instance) ({} when emptied), bag_changed(tab),
-# currency_changed(currency, amount), potions_changed(count, most).
+# currency_changed(currency, amount), potions_changed(count, most), socketed(instance, gem, put).
 #
 # Item data comes from viewer/items.gd alone. Two fields of the item's TYPE record that its
 # interface does not give are read here (see _type): ItemTypeDefinition.arBodySlots as numbers
@@ -43,6 +45,7 @@ signal slot_changed(slot: String, instance: Dictionary)
 signal bag_changed(tab: int)
 signal currency_changed(currency: int, amount: int)
 signal potions_changed(count: int, most: int)
+signal socketed(instance: Dictionary, gem: Dictionary, put: bool)
 
 # ---- slots --------------------------------------------------------------------------------
 # ItemTypeDefinition.arBodySlots, the game's enumeration (group 98, all 162 type records read).
@@ -671,11 +674,103 @@ func armor() -> int:
 	return n
 
 
+# ---- gems ----
+# The game's (items.gd): which of its three effects a gem gives a thing (ItemDefinition.ptSocketedEffects by
+# eSocketTarget: weapon, armour, jewelry), the attributes, their parameters and values. A gem's lines have the
+# shape of affixes, so whoever counts affixes (items.gd owner_numbers, stats.gd wear, attribute()) counts them.
+
+## What the gem gives the thing, as one line {kind: "gem", attributes, values, params}; {} nothing.
+func gem_line(instance: Dictionary, gem_sno: int) -> Dictionary:
+	var target := int(instance.get("socket_target", -1))
+	if gem_sno <= 0 or target < 0:
+		return {}
+	var it: Dictionary = items.item(gem_sno)
+	var effects: Array = it.get("socket_effects", [])
+	var records = (it.get("record", {}) as Dictionary).get("ptSocketedEffects", [])
+	for i in effects.size():
+		if int(effects[i].target) != target:
+			continue
+		var params: Array = []
+		for at in records[i].get("ptAttributes", []):
+			params.append(int(at.get("nParam", -1)))
+		return {"kind": "gem", "attributes": effects[i].attributes, "values": effects[i]["values"], "params": params}
+	return {}
+
+
+## The worn things, and one thing more with the lines of all their gems when there are any.
+func worn_things() -> Array:
+	var out: Array = equipped.values()
+	var lines: Array = []
+	for thing in equipped.values():
+		for g in thing.get("gems", []):
+			var line := gem_line(thing, int(g))
+			if not line.is_empty():
+				lines.append(line)
+	if not lines.is_empty():
+		out.append({"affixes": lines})
+	return out
+
+
+## Why the gem cannot go into the thing: "" when it can.
+##   "no_gem"     it is nothing that goes into a socket, or has no effect for this kind of thing
+##   "no_socket"  the thing has no free socket
+##   "level"      the gem's nExplicitRequiredLevel is above the hero's
+func why_not_gem(instance: Dictionary, gem: Dictionary) -> String:
+	if instance.is_empty() or gem.is_empty() or gem_line(instance, int(gem.get("sno", 0))).is_empty():
+		return "no_gem"
+	if _free_socket(instance) < 0:
+		return "no_socket"
+	return "level" if int(gem.get("required_level", 0)) > level else ""
+
+
+func _free_socket(instance: Dictionary) -> int:
+	var gems: Array = instance.get("gems", [])
+	for i in int(instance.get("sockets", 0)):
+		if i >= gems.size() or int(gems[i]) == 0:
+			return i
+	return -1
+
+
+## Puts one gem of a bag's cell into the thing's first free socket. Returns why_not_gem's word.
+func put_gem(instance: Dictionary, tab: int, index: int) -> String:
+	var gem := cell(tab, index)
+	var why := why_not_gem(instance, gem)
+	if why != "":
+		return why
+	if not items.set_gem(instance, _free_socket(instance), int(gem.sno)):
+		return "no_gem"
+	var one: Dictionary = gem.duplicate()
+	one["count"] = 1
+	remove(tab, index, 1)
+	socketed.emit(instance, one, true)
+	return ""
+
+
+## Takes the thing's last gem out into the bag: "" | "empty" | "room". OURS that it is done here and for
+## nothing (rule inventory.unsocket_in_bag); the jeweller does it for the price of his recipe (vendors.gd).
+func take_gem(instance: Dictionary) -> String:
+	var gems: Array = instance.get("gems", [])
+	var at := gems.size() - 1
+	while at >= 0 and int(gems[at]) == 0:
+		at -= 1
+	if at < 0:
+		return "empty"
+	var gem: Dictionary = items.roll(int(gems[at]), level, 0)
+	if gem.is_empty():
+		return "empty"
+	items.take_gem(instance, at)
+	if add(gem, 1) > 0:
+		items.set_gem(instance, at, int(gem.sno))
+		return "room"
+	socketed.emit(instance, gem, false)
+	return ""
+
+
 ## The sum of an attribute (its name in the attribute table, e.g. "Strength") over the affixes
-## of the worn items and of `extra`: each affix's `attributes` and `values` side by side (items.gd).
+## of the worn items, their gems and of `extra`: each affix's `attributes` and `values` side by side (items.gd).
 func attribute(attr: String) -> float:
 	var sum := 0.0
-	for thing in equipped.values() + extra:
+	for thing in worn_things() + extra:
 		for a in thing.get("affixes", []):
 			var names: Array = a.get("attributes", [])
 			var values: Array = a.get("values", [])
@@ -748,7 +843,7 @@ func core_stat(attr: String) -> int:
 	if CORE_STATS.find(attr) < 0:
 		return roundi(attribute(attr))
 	var own := core_own(attr)
-	var sums: Dictionary = items.owner_numbers(equipped.values() + extra, {}, Vector2.ZERO, {attr: float(own)})
+	var sums: Dictionary = items.owner_numbers(worn_things() + extra, {}, Vector2.ZERO, {attr: float(own)})
 	return roundi(float(sums.get(attr + "_Total", own + attribute(attr))))
 
 
