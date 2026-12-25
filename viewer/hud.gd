@@ -649,10 +649,9 @@ var _quest_tex = null
 var _over := {}   # place -> the effect's holder
 func _quest_entry() -> Dictionary:
 	if _quest_icons == null:
-		_quest_icons = {}
 		var arr = _ui_globals().get("arPrioritySideQuestIcons", [])
-		if arr is Array and arr.size() > QUEST_ICONS_MAIN and arr[QUEST_ICONS_MAIN] is Dictionary:
-			_quest_icons = arr[QUEST_ICONS_MAIN]
+		var has: bool = arr is Array and arr.size() > QUEST_ICONS_MAIN and arr[QUEST_ICONS_MAIN] is Dictionary
+		_quest_icons = arr[QUEST_ICONS_MAIN] if has else {}   # (set whole: the worker may ask, _quest_icon)
 	return _quest_icons
 
 
@@ -660,19 +659,24 @@ func _quest_entry() -> Dictionary:
 var _globals = null
 func _ui_globals() -> Dictionary:
 	if _globals == null:
-		_globals = {}
+		var got := {}
 		for e in Game.storage.toc_entries(GLOBALS_GROUP):
 			if String(e.name) == "ui":
 				var j = JSON.parse_string(Game.storage.record_json(int(e.id)))
 				if j is Dictionary and j.get("ptContent") is Array and (j.ptContent as Array).size() > 0:
-					_globals = j.ptContent[0]
+					got = j.ptContent[0]
+		_globals = got
 	return _globals
 
 
+# Read on the worker, once; null until then (_quest_tex null) and when there is none (false). Read as the marks
+# were first drawn, it held the picture for the worker's job, up to 0.27 s.
+var _quest_asked := false
 func _quest_icon() -> Texture2D:
-	if _quest_tex == null:
-		var t: Texture2D = minimap.image(int(_quest_entry().get("hIconTracked", 0))) if minimap != null else null
-		_quest_tex = t if t != null else false
+	if _quest_tex == null and not _quest_asked and minimap != null:
+		_quest_asked = true
+		_on_worker(func(): return minimap.image(int(_quest_entry().get("hIconTracked", 0))), func(t):
+			_quest_tex = t if t != null else false)
 	return _quest_tex if _quest_tex is Texture2D else null
 
 
@@ -694,6 +698,9 @@ func _overhead_marks() -> void:
 		if not moved and is_instance_valid(_over[k]):
 			_over[k].queue_free()
 		_over.erase(k)
+	if minimap != null and _quest_tex == null:
+		_quest_icon()
+		return   # the entry is being read on the worker
 	var fx = _quest_entry().get("snoParticleOverheadQuestProgressTracked")
 	var sno := int(fx.get("sno", -1)) if fx is Dictionary else -1
 	if sno <= 0 or view == null or not view.has_method("spawn_particle") or view.get("world") == null:
@@ -754,6 +761,8 @@ func _draw_over_world() -> void:
 			var qs := Vector2(QUEST_ICON_PX, QUEST_ICON_PX) * 1.6
 			_over_list.draw_texture_rect(qi, Rect2(c - qs * 0.5, qs), false)
 			continue
+		if _quest_tex == null:
+			continue   # still read
 		var d := 9.0
 		var dia := PackedVector2Array([c + Vector2(0, -d * 1.4), c + Vector2(d, 0), c + Vector2(0, d * 1.4), c + Vector2(-d, 0)])
 		_over_list.draw_colored_polygon(dia, GOAL_COLOR)
@@ -1271,6 +1280,8 @@ func _draw_map_window() -> void:
 		if k > 1.0:
 			gp /= k
 		var icon := _quest_icon()
+		if icon == null and _quest_tex == null:
+			continue   # still read
 		if icon != null:
 			var isz := Vector2(QUEST_ICON_PX, QUEST_ICON_PX)
 			_map_list.draw_texture_rect(icon, Rect2(gp - isz * 0.5, isz), false)

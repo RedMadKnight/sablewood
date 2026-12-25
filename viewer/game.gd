@@ -649,7 +649,10 @@ func open(dir: String) -> void:
 		return
 	game_dir = dir
 	run(func():
+		var t := Time.get_ticks_msec()
 		var ok: bool = storage.open(dir)
+		var t1 := Time.get_ticks_msec()
+		var t2 := t1
 		var msg := ""
 		var defs_ok := false
 		if not ok:
@@ -658,6 +661,7 @@ func open(dir: String) -> void:
 			storage.set_locale(locale)
 			if defs_path != "":
 				defs_ok = storage.load_definitions(defs_path)
+				t2 = Time.get_ticks_msec()
 				if not defs_ok:
 					msg = "Definitions: " + storage.get_error()
 				else:
@@ -673,6 +677,7 @@ func open(dir: String) -> void:
 				Mods.drop_old_kept("user://cache", cache_dir().get_file(), Rules.whole("mods.kept_sets", 2))
 				if not wrong.is_empty():
 					msg = "Mods: " + "; ".join(wrong)
+		print("game: opened, ms: its files %d, definitions %d, the rest %d" % [t1 - t, t2 - t1, Time.get_ticks_msec() - t2])
 		return [ok, defs_ok, msg],
 		func(r):
 			is_open = r[0]
