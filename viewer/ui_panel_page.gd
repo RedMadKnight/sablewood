@@ -943,6 +943,62 @@ func _slots() -> void:
 			l.text = l.text.replace("{s1}", "0")
 
 
+# The page in parts. Thousands of controls put into the tree at once hold a frame for some 100 ms, so the page is taken
+# apart outside the tree (on the worker) and its parts go back, a portion a frame, each to the place it had.
+var _parts: Array = []        # [[[holder, index, control], ...] a portion]
+func take_apart(most: int) -> void:
+	if panel == null or most <= 0:
+		return
+	var out: Array = []        # [holder, index, control, how many controls]
+	_part_of(panel, most, out)
+	for p in out:
+		(p[0] as Node).remove_child(p[2])
+	var held := most
+	for p in out:
+		if held + int(p[3]) > most:
+			_parts.append([])
+			held = 0
+		_parts[-1].append([p[0], p[1], p[2]])
+		held += int(p[3])
+
+
+# Of a control with more than `most` below it, the children that have fewer, in their order. How many it has.
+func _part_of(c: Node, most: int, out: Array) -> void:
+	for i in c.get_child_count():
+		var k := c.get_child(i)
+		var many := _many(k)
+		if many > most:
+			_part_of(k, most, out)
+		else:
+			out.append([c, i, k, many])
+
+
+static func _many(c: Node) -> int:
+	var n := 1
+	for k in c.get_children():
+		n += _many(k)
+	return n
+
+
+## The next portion back in its place; false when the page is whole.
+func put_portion() -> bool:
+	if _parts.is_empty():
+		return false
+	for p in _parts.pop_front():
+		(p[0] as Node).add_child(p[2])
+		(p[0] as Node).move_child(p[2], int(p[1]))
+	return true
+
+
+# A page closed for good before it was whole: the parts outside the tree go with it.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		for portion in _parts:
+			for p in portion:
+				if is_instance_valid(p[2]):
+					p[2].free()
+
+
 ## Puts the page on a screen of `area` design pixels, by the record's own place for it.
 func place(area: Vector2) -> void:
 	if panel == null:

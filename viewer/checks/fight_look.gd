@@ -77,6 +77,10 @@ func _ready() -> void:
 		_states_look()
 	if "--fight-look-tips" in OS.get_cmdline_user_args():
 		_tips_look()
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--fight-look-tint="):
+			_tint_look(arg.trim_prefix("--fight-look-tint=").split(",", false))
+			return
 	if "--fight-look-second" in OS.get_cmdline_user_args():
 		_second_look()
 		return
@@ -1060,6 +1064,99 @@ func _free(h) -> void:
 		await get_tree().process_frame
 
 
+const STATE_KINDS := {"slowed": {"cc": 0, "v": 0.5}, "immobilized": {"cc": 1}, "stunned": {"cc": 2}, "dazed": {"cc": 7}, "chilled": {"cc": 9, "v": 0.5},
+		"frozen": {"cc": 10}, "feared": {"cc": 13}, "bleeding": {"dot": 0}, "burning": {"dot": 1}, "cold": {"dot": 3}, "poisoned": {"dot": 4}, "shadow": {"dot": 5}, "holy": {"dot": 6}, "weakened": {"cc": 5, "v": 0.2}}
+
+
+# --fight-look-tint=<state>,...: each state on the hero, alive and standing, and on a monster by him, three times: without the
+# material's tint, with it, with it raised to full (state_looks.gd _tint); each picture at the same age of the effect.
+const TINT_AGE := 1.2
+func _tint_look(names: PackedStringArray) -> void:
+	set_process(false)
+	var St = preload("res://viewer/states.gd")
+	var Looks = preload("res://viewer/state_looks.gd")
+	while view == null or view.get("hero") == null or view.hero == null or view.get("combat") == null or view.combat == null or view.ambient == null or float(view.hero.life_max) <= 0.0 or view.hero.skills.is_empty() or Game.busy or view.hero.down:
+		await get_tree().process_frame
+	var h = view.hero
+	var fight = view.combat
+	fight.AGGRO = 0.0
+	var a := _target(fight, view.ambient, h)
+	if a.is_empty():
+		print("tint look: no monster")
+		return
+	a.walk = false
+	h.path = PackedVector3Array()
+	h.position = (a.node as Node3D).position + Vector3(1.8, 0, 0)
+	view.ambient.life_of(a)
+	a.life_max = 1.0e6
+	a.life = 1.0e6
+	h.camera.distance = maxf(9.0, h.camera.distance * 0.7)
+	h._follow()
+	var stands: Vector3 = h.position
+	var keep := func():      # neither blows nor the state itself fell him
+		h.life = h.life_max
+		a.life = a.life_max
+		h.path = PackedVector3Array()
+		h.position = stands
+	get_tree().process_frame.connect(keep)
+	var trials := [["before", {"id": 1, "plain": true}], ["after", {}], ["full", {"id": 2, "least": 1.0}]]
+	for t in trials:
+		while fight.looks._reading:
+			await get_tree().process_frame
+		Looks.trial = t[1]
+		Looks._groups.clear()
+		fight.looks._kinds.clear()
+		for n in names:
+			var l: Dictionary = STATE_KINDS[n]
+			var s := "cc%d" % int(l.cc) if l.has("cc") else "dot%d" % int(l.dot)
+			var lay := func():
+				for on in [a, fight.on_hero]:
+					St.clear(on)
+					if l.has("cc"):
+						St.lay(on, int(l.cc), 30.0, float(l.get("v", 0.0)), 0, fight.stats.numbers_of_states())
+					else:
+						St.burn(on, "look", 1.0, 30.0, int(l.dot), 1)
+				fight._bind_hero()
+			lay.call()
+			var waited := 0.0
+			while waited < 12.0 and not (fight.looks._kinds.has("%s:%d" % [s, int(a.actor)]) and fight.looks._kinds.has("%s:%d" % [s, int(view.play_actor)])):
+				await get_tree().process_frame
+				waited += get_process_delta_time()
+			for on in [a, fight.on_hero]:
+				St.clear(on)
+			await get_tree().create_timer(0.4).timeout
+			seed(7)
+			lay.call()
+			# all that began in the same frame, from the same seed
+			var ours := {}
+			var age := 0.0
+			var over := 0.0
+			while age < TINT_AGE and over < 5.0:
+				await get_tree().process_frame
+				over += get_process_delta_time()
+				for id in fight.looks._bodies:
+					for k in fight.looks._bodies[id].on:
+						for e in fight.looks._bodies[id].on[k]:
+							if not is_instance_valid(e.em):
+								continue
+							if not ours.has(e.em) and "use_fixed_seed" in e.em:
+								ours[e.em] = true
+								e.em.use_fixed_seed = true
+								e.em.seed = 7
+								e.em.restart()
+							age = maxf(age, float(e.age))
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png("%s/%s_%s.png" % [folder, n, t[0]])
+			print("tint look: %s %s: age %.2f s, %d emitters, life %.0f of %.0f, down %s, clips \"%s\" and \"%s\"" % [n, t[0], age, ours.size(), h.life, h.life_max, h.down, a.player.current_animation, h.player.current_animation])
+			for on in [a, fight.on_hero]:
+				St.clear(on)
+			fight._bind_hero()
+			await get_tree().create_timer(0.4).timeout
+	Looks.trial = {}
+	get_tree().process_frame.disconnect(keep)
+	print("tint look: done")
+
+
 # --fight-look-states: each state (states.gd) laid on the nearest monster and on the hero, a picture of each (state_looks.gd).
 func _states_look() -> void:
 	set_process(false)
@@ -1091,17 +1188,8 @@ func _states_look() -> void:
 	view.ambient.life_of(a)
 	a.life_max = 1.0e6
 	a.life = 1.0e6
-	var kinds := {"slowed": {"cc": 0, "v": 0.5}, "immobilized": {"cc": 1}, "stunned": {"cc": 2}, "dazed": {"cc": 7}, "chilled": {"cc": 9, "v": 0.5},
-		"frozen": {"cc": 10}, "feared": {"cc": 13}, "bleeding": {"dot": 0}, "burning": {"dot": 1}, "cold": {"dot": 3}, "poisoned": {"dot": 4}, "shadow": {"dot": 5}, "holy": {"dot": 6}, "weakened": {"cc": 5, "v": 0.2}}
-	# --fight-look-only=<name>,...: these alone
-	for arg in OS.get_cmdline_user_args():
-		if arg.begins_with("--fight-look-only="):
-			var some := {}
-			for n in arg.trim_prefix("--fight-look-only=").split(",", false):
-				some[n] = kinds[n]
-			kinds = some
-	for n in kinds:
-		var l: Dictionary = kinds[n].merged({"seconds": 30.0})
+	for n in STATE_KINDS:
+		var l: Dictionary = STATE_KINDS[n].merged({"seconds": 30.0})
 		for on in [a, fight.on_hero]:
 			St.clear(on)
 			if l.has("cc"):
@@ -1466,8 +1554,9 @@ func _second_look() -> void:
 		await get_tree().process_frame
 	var h = view.hero
 	var fight = view.combat
-	fight.AGGRO = 0.0
 	h.level = maxi(int(h.level), 60)
+	await _true_blow(h, fight)
+	fight.AGGRO = 0.0
 	await get_tree().create_timer(2.5).timeout
 	print("second look: resource %d: %.1f of %.0f, %.1f a second, %.2f a metre; the second %s" % [h.resource_type, h.resource, h.resource_max, h.resource_regen, h.resource_metre, h.second_resource()])
 	Game.wait_worker()      # (the trial's own reading)
@@ -1500,17 +1589,20 @@ func _second_look() -> void:
 		var makes: Array = uses.filter(func(u): return HeroRes.points(u, int(kind.type)) > 0)
 		var spends: Array = uses.filter(func(u): return not (u.by_points as Array).is_empty())
 		await _second_bar(h, [makes[0], spends[0]])
+		await _bar_shot(h, "bar_%d_points" % int(h.second))
 		for i in 3:
 			await _free(h)
 			h.resource = h.resource_max
 			h.skill_waits = {}
 			var did: bool = h.skill(0)
 			print("second look: %s used %s: %s" % [makes[0].name, did, h.second_resource()])
+			await _bar_shot(h, "bar_%d_points" % int(h.second))
 		_shot("points_full")
 		await _free(h)
 		h.resource = h.resource_max
 		var spent: bool = h.skill(1)
 		print("second look: %s used %s with %d points, x%.2f: %s" % [spends[0].name, spent, int(h._use.get("points", 0)), float(h._use.get("points_times", 1.0)), h.second_resource()])
+		await _bar_shot(h, "bar_spent")
 		_shot("points_spent")
 	else:
 		var pays: Array = uses.filter(func(u): return float(HeroRes.cost(fight.stats, u, int(kind.type)).cost) > 0.0)
@@ -1521,6 +1613,7 @@ func _second_look() -> void:
 		var can: String = h.skill_block(0)
 		var did: bool = h.skill(0)
 		print("second look: %s asks %.0f: with all \"%s\", used %s, then %s" % [pays[0].name, float(h.second_cost(0).cost), can, did, h.second_resource()])
+		await _bar_shot(h, "bar_spent")
 		await get_tree().create_timer(2.0).timeout      # a level gained by the kill lays the bar anew
 		await _second_bar(h, [pays[0]])
 		await _free(h)
@@ -1530,9 +1623,54 @@ func _second_look() -> void:
 		print("second look: with none \"%s\", used %s" % [h.skill_block(0), h.skill(0)])
 		await get_tree().create_timer(0.3).timeout
 		_shot("too_little")
+		await _bar_shot(h, "bar_little")
 		await get_tree().create_timer(2.0).timeout
 		print("second look: two seconds later %s" % h.second_resource())
 	print("second look: done")
+
+
+# The second resource as the bar shows it, once what it plays at a change is over; the number of the hero beside it.
+func _bar_shot(h, name_: String) -> void:
+	await get_tree().create_timer(0.8).timeout
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png("%s/%s.png" % [folder, name_])
+	print("second look: picture %s with %s" % [name_, h.second_resource()])
+
+
+# A monster's own blow, waited for: what it takes of his life and what it gives of a resource that comes of blows.
+func _true_blow(h, fight) -> void:
+	var HeroRes = preload("res://viewer/hero_resource.gd")
+	while h.down:
+		await get_tree().process_frame
+	var each: float = HeroRes.by_hurt(fight.stats, int(h.resource_type))
+	if each <= 0.0:
+		return
+	var a := _target(fight, view.ambient, h)
+	if a.is_empty():
+		print("second look: no monster to strike him")
+		return
+	h.path = PackedVector3Array()
+	h.position = (a.node as Node3D).position + Vector3(1.8, 0, 0)
+	if a.has("arena"):
+		a.arena.awake = true
+	var f: Dictionary = fight._fight(a)      # turned on him, as when he comes near; the rest is its own
+	if not f.is_empty() and String(f.state) == "idle":
+		f.state = "chase"
+		f.repath = 0.0
+	print("second look: %d turned on him: shown %s, held %s, state %s, he may be struck %s" % [int(a.actor), (a.node as Node3D).visible, a.get("held", false), f.get("state", "none"), h.controlled])
+	h.life = h.life_max
+	h.resource = 0.0
+	var t := 0.0
+	while t < 15.0 and h.life >= h.life_max:
+		h.resource = 0.0
+		await get_tree().process_frame
+		t += get_process_delta_time()
+	var part: float = (h.life_max - h.life) / h.life_max
+	print("second look: a true blow after %.1f s: %.1f of his life gone (%.1f %%), resource %.2f, by the rule %.2f: %s" % [t, h.life_max - h.life, part * 100.0, h.resource, each * part * 100.0,
+		"no blow" if part <= 0.0 else "ok" if absf(h.resource - each * part * 100.0) < 0.5 else "FAIL"])
+	_shot("true_blow")
+	await get_tree().create_timer(0.4).timeout
+	h.life = h.life_max
 
 
 func _second_bar(h, uses: Array) -> void:
