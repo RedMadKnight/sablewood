@@ -228,7 +228,7 @@ func _on_opened(ok: bool, message: String) -> void:
 	if not ok:
 		status.text = message
 		return
-	print("prologue: the game's files opened, %d ms since the scene began" % (Time.get_ticks_msec() - _t_ready))
+	print("prologue: the game's files opened, %d ms since the scene began, %.1f s since the program did" % [Time.get_ticks_msec() - _t_ready, Time.get_ticks_msec() / 1000.0])
 	if not Game.has_definitions:
 		status.text = "The prologue needs the definitions table (--defs= or SW_DEFS)."
 		return
@@ -471,7 +471,7 @@ func _step(what: String) -> void:
 # The scripted opening and the quest: its phases in order (quest_runner.gd), the objective at the
 # top left, conversations as subtitles at the bottom.
 func _opening() -> void:
-	print("prologue: the world stands, %d ms since the scene began" % (Time.get_ticks_msec() - _t_ready))
+	print("prologue: the world stands, %d ms since the scene began, %.1f s since the program did" % [Time.get_ticks_msec() - _t_ready, Time.get_ticks_msec() / 1000.0])
 	Game.watch_stalls(true)
 	status.visible = false
 	var stood := Time.get_ticks_msec()
@@ -564,7 +564,7 @@ func _opening() -> void:
 		world_shown.emit()
 		if hud != null:
 			hud.loading_gone()   # the late sheets of pictures are read in the background from now (hud.gd)
-		print("prologue: the loading picture goes %d ms after the world stood (%d ms of building, the frame before it %d ms)" % [Time.get_ticks_msec() - stood, built - stood, int(get_process_delta_time() * 1000.0)])
+		print("prologue: the loading picture goes %d ms after the world stood (%d ms of building, the frame before it %d ms), %.1f s since the program began: the hero may go" % [Time.get_ticks_msec() - stood, built - stood, int(get_process_delta_time() * 1000.0), Time.get_ticks_msec() / 1000.0])
 	get_tree().process_frame.connect(func(): print("prologue: the world's first frame took %d ms" % int(get_process_delta_time() * 1000.0)), CONNECT_ONE_SHOT)
 	ts = Game.slow("prologue: the loading picture let go", ts)
 	_weather_tick()
@@ -2065,6 +2065,8 @@ func _run_quest(first := false) -> void:
 		_world_stands()
 	if not first:
 		Game.storage.set_quest_progress(_progress(-1))
+		if view != null and is_instance_valid(view) and view.has_method("conditions_changed"):
+			view.conditions_changed()
 		begin.call()
 		return
 	var cut := igc
@@ -2502,17 +2504,15 @@ func _on_phase(uid: int, _head: String) -> void:
 	Game.storage.set_quest_progress(_progress(uid))
 	ts = Game.slow("phase: quest progress set", ts)
 	if view != null and view.has_method("show_conditions"):
-		var r: Dictionary = view.show_conditions()
-		print("prologue: phase %d: %d actors and props shown, %d hidden by their conditions" % [uid, r.shown, r.hidden])
-	ts = Game.slow("phase: conditions shown", ts)
-	_refresh_obstacles()
-	Game.slow("phase: obstacles looked at", ts)
+		view.show_conditions(func(r: Dictionary):   # once the worker has read them
+			print("prologue: phase %d: %d actors and props shown, %d hidden by their conditions" % [uid, r.shown, r.hidden])
+			if r.stale:
+				_refresh_obstacles())
+	Game.slow("phase: conditions asked", ts)
 
 
 # W6r: blockers that this phase opened or closed: the grid is built again beside the one in use.
 func _refresh_obstacles() -> void:
-	if not Game.storage.nav_stale():
-		return
 	if view != null and is_instance_valid(view) and view.has_method("grid_blockers_changed"):
 		view.grid_blockers_changed()
 

@@ -37,9 +37,27 @@ struct NavSources {
 	std::function<std::shared_ptr<const SceneLayout>()> layers;                    // the world's layers; null: none
 };
 
+// What builds leave to the next one: the parts of the last grid. A chunk that stands as it stood (its scene, place,
+// mask, and the conditions asked for it hold as they did) is not laid again; so with the world's layers.
+// Let go (clear) when a scene, a cell or a collision may read otherwise than before.
+struct NavPieces {
+	struct Kept {
+		NavChunk chunk;
+		std::shared_ptr<const SceneLayout> layers;       // the world's layers it was laid from; null: a chunk
+		std::map<int32_t, bool> conditions;              // asked for it, and the answers
+		size_t obstacles = 0, blockers = 0, passages = 0, skipped = 0;
+		NavPiece piece;
+	};
+	std::vector<std::shared_ptr<const Kept>> kept;
+	void clear() { kept.clear(); }
+	size_t bytes() const;
+};
+
 class NavBuild {
 public:
-	NavBuild(std::vector<NavChunk> chunks, NavSources sources);
+	// With `pieces`, the grid is put together from parts, those kept there first, and leaves its own there. The
+	// grid is the same as without (tests.cpp test_nav_pieces). `pieces` must stay until the build is over.
+	NavBuild(std::vector<NavChunk> chunks, NavSources sources, NavPieces *pieces = nullptr);
 	// Goes on for about `ms` milliseconds (0 or less: to the end); true when the grid is whole. A
 	// read is one piece: one that would come late in the stretch waits for the next.
 	bool step(double ms = 0);
@@ -50,15 +68,21 @@ public:
 	size_t obstacles = 0, layer_obstacles = 0;           // voxels laid of the chunks, of the layers
 	size_t closed = 0, blockers = 0, passages = 0;
 	double ms_cells = 0, ms_scene = 0, ms_add = 0, ms_collision = 0, ms_props = 0, ms_layers = 0;
+	double ms_join = 0;
+	size_t pieces_laid = 0, pieces_kept = 0;             // with NavPieces: laid now, taken as they were
 	int steps = 0;
 	double longest = 0;                                  // the longest step, ms
 	const char *longest_in = "";                         // and what it ended in
 
 private:
-	enum class Stage { Cells, Scene, Ground, OwnRead, Own, Props, Blockers, Passages, LayersRead, Done };
+	enum class Stage { Cells, Scene, Ground, OwnRead, Own, Props, Blockers, Passages, LayersRead, Join, Done };
 	bool one(const std::function<bool()> &enough, const std::function<bool()> &late);
 	bool props(const std::function<bool()> &enough, const std::function<bool()> &late, size_t &laid);
-	void next_chunk();
+	void next_chunk(bool read);
+	bool take_kept(const NavChunk *chunk);               // a part laid before: null: the layers
+	void begin_piece();
+	void end_piece(bool keep);
+	bool holds(int32_t condition);
 	void blocker(const SceneBlocker &b);
 
 	std::vector<NavChunk> chunks_;
@@ -67,6 +91,13 @@ private:
 	Stage stage_;
 	bool in_layers_ = false;
 	size_t chunk_ = 0, item_ = 0;
+	NavPieces *pieces_;
+	std::vector<std::shared_ptr<const NavPieces::Kept>> parts_;   // of this grid, in their order
+	std::vector<bool> keep_;                             // whether each may serve the next build
+	std::shared_ptr<NavPieces::Kept> part_;              // the one being laid
+	bool mixed_ = false;                                 // a condition changed while it was laid
+	bool joining_ = false;
+	size_t joined_ = 0;                                  // columns of the part being joined
 	std::shared_ptr<const SceneLayout> layout_;          // the chunk's, then the layers'
 	std::vector<bool> shown_;                            // the layers' instances whose condition holds
 	std::map<int32_t, const std::vector<CollisionMesh> *> known_;   // collisions asked for already

@@ -11,11 +11,21 @@ using clk = std::chrono::steady_clock;
 double since(clk::time_point t) { return std::chrono::duration<double, std::milli>(clk::now() - t).count(); }
 // ours: a read begins only in the first part of a stretch, else it waits for the next
 const double READ_BY = 0.25;
-const char *const NAMES[] = {"cells", "scene", "ground", "scene collision read", "scene collision", "props", "blockers", "passages", "layers read", "end"};
+const char *const NAMES[] = {"cells", "scene", "ground", "scene collision read", "scene collision", "props", "blockers", "passages", "layers read", "parts joined", "end"};
+bool same_place(const NavChunk &a, const NavChunk &b) {
+	return a.scene == b.scene && a.position == b.position && a.rotation == b.rotation && a.mask_w == b.mask_w && a.mask_h == b.mask_h &&
+		   a.mask_size == b.mask_size && a.mask_open == b.mask_open && a.mask == b.mask;
+}
 }  // namespace
 
-NavBuild::NavBuild(std::vector<NavChunk> chunks, NavSources sources)
-	: chunks_(std::move(chunks)), src_(std::move(sources)), grid_(std::make_unique<NavGrid>()), stage_(Stage::Cells) {
+size_t NavPieces::bytes() const {
+	size_t n = 0;
+	for (auto &k : kept) n += k->piece.bytes() + k->chunk.mask.capacity();
+	return n;
+}
+
+NavBuild::NavBuild(std::vector<NavChunk> chunks, NavSources sources, NavPieces *pieces)
+	: chunks_(std::move(chunks)), src_(std::move(sources)), grid_(std::make_unique<NavGrid>()), stage_(Stage::Cells), pieces_(pieces) {
 	if (chunks_.empty()) stage_ = Stage::LayersRead;
 }
 
@@ -39,7 +49,66 @@ bool NavBuild::step(double ms) {
 	return done();
 }
 
-void NavBuild::next_chunk() {
+// A condition's answer, noted with the part it was asked for.
+bool NavBuild::holds(int32_t condition) {
+	bool h = src_.condition(condition);
+	if (part_ && condition > 0) {
+		auto it = part_->conditions.emplace(condition, h).first;
+		if (it->second != h) mixed_ = true;
+	}
+	return h;
+}
+
+bool NavBuild::take_kept(const NavChunk *chunk) {
+	for (auto &k : pieces_->kept) {
+		if (chunk ? k->layers || !same_place(k->chunk, *chunk) : k->layers != layout_) continue;
+		// every one is asked, also past the first that changed: the caller notes what a grid stands on
+		bool as_then = true;
+		for (auto &c : k->conditions)
+			if (src_.condition(c.first) != c.second) as_then = false;
+		if (!as_then) return false;
+		parts_.push_back(k);
+		keep_.push_back(true);
+		(chunk ? obstacles : layer_obstacles) += k->obstacles;
+		blockers += k->blockers, passages += k->passages, skipped += k->skipped;
+		++pieces_kept;
+		return true;
+	}
+	return false;
+}
+
+void NavBuild::begin_piece() {
+	grid_ = std::make_unique<NavGrid>();
+	part_ = std::make_shared<NavPieces::Kept>();
+	mixed_ = false;
+	// what was counted till now, taken away again in end_piece
+	part_->obstacles = in_layers_ ? layer_obstacles : obstacles;
+	part_->blockers = blockers, part_->passages = passages, part_->skipped = skipped;
+}
+
+void NavBuild::end_piece(bool keep) {
+	part_->obstacles = (in_layers_ ? layer_obstacles : obstacles) - part_->obstacles;
+	part_->blockers = blockers - part_->blockers, part_->passages = passages - part_->passages, part_->skipped = skipped - part_->skipped;
+	if (in_layers_) part_->layers = layout_;
+	else part_->chunk = chunks_[chunk_];
+	part_->piece = grid_->piece();
+	keep = keep && !mixed_;
+	// at once, so that a build that is dropped leaves what it laid
+	if (keep) {
+		auto &kept = pieces_->kept;   // in the place of the one it was laid instead of
+		for (size_t i = kept.size(); i-- > 0;)
+			if (in_layers_ ? bool(kept[i]->layers) : !kept[i]->layers && same_place(kept[i]->chunk, part_->chunk)) kept.erase(kept.begin() + std::ptrdiff_t(i));
+		kept.push_back(part_);
+	}
+	parts_.push_back(std::move(part_));
+	keep_.push_back(keep);
+	part_.reset();
+	++pieces_laid;
+}
+
+// `read`: the chunk's files could be read (else it is tried again by the next build).
+void NavBuild::next_chunk(bool read) {
+	if (part_) end_piece(read);
 	layout_.reset();
 	item_ = 0;
 	stage_ = ++chunk_ < chunks_.size() ? Stage::Cells : Stage::LayersRead;
@@ -51,17 +120,24 @@ bool NavBuild::one(const std::function<bool()> &enough, const std::function<bool
 	auto too_late = [&] { return late && late(); };
 	switch (stage_) {
 	case Stage::Cells: {
+		if (pieces_ && take_kept(&chunks_[chunk_])) {
+			next_chunk(true);
+			return true;
+		}
 		if (too_late()) return false;
+		if (pieces_) begin_piece();
 		const NavChunk &c = chunks_[chunk_];
 		pos_ = c.position, rot_ = c.rotation;
+		size_t mask_closes = 0;
 		// W6s: the scene's minimap mask closes what the game's map shows as no way (a turned scene's is left out)
 		if (!c.mask.empty() && std::abs(c.rotation[3]) > 0.9999f && c.mask_w > 0 && c.mask_h > 0 && c.mask.size() >= size_t(c.mask_w) * size_t(c.mask_h))
-			closed += grid_->close_by_mask({c.position[0], c.position[1]}, c.mask_size, c.mask_w, c.mask_h, c.mask.data(), c.mask_open);
+			mask_closes = grid_->close_by_mask({c.position[0], c.position[1]}, c.mask_size, c.mask_w, c.mask_h, c.mask.data(), c.mask_open);
+		if (!pieces_) closed += mask_closes;   // (else counted as the parts are joined)
 		const std::vector<NavCell> *cells = src_.cells(c.scene);
 		ms_cells += since(t0);
 		if (!cells) {
 			++failed;
-			next_chunk();
+			next_chunk(false);
 			return true;
 		}
 		t0 = clk::now();
@@ -76,7 +152,7 @@ bool NavBuild::one(const std::function<bool()> &enough, const std::function<bool
 		ms_scene += since(t0);
 		item_ = 0;
 		if (layout_) stage_ = Stage::Ground;
-		else next_chunk();
+		else next_chunk(false);
 		return true;
 	case Stage::Ground:   // W6p: the scene's terrain as ground where the voxels say nothing
 		if (item_ < layout_->terrains.size()) grid_->add_terrain(layout_->terrains[item_++], pos_, rot_);
@@ -123,8 +199,10 @@ bool NavBuild::one(const std::function<bool()> &enough, const std::function<bool
 		if (item_ < layout_->passages.size()) {
 			auto &b = layout_->passages[item_++];
 			passages += grid_->open_passage(b.center, b.extent, b.position, b.rotation, b.scale, pos_, rot_, PASSAGE_DEPTH, PASSAGE_JAMB);
-		} else if (in_layers_) stage_ = Stage::Done;
-		else next_chunk();
+		} else if (in_layers_) {
+			if (part_) end_piece(true);
+			stage_ = pieces_ ? Stage::Join : Stage::Done;
+		} else next_chunk(true);
 		(in_layers_ ? ms_layers : ms_props) += since(t0);
 		return true;
 	}
@@ -134,13 +212,38 @@ bool NavBuild::one(const std::function<bool()> &enough, const std::function<bool
 		in_layers_ = true;
 		pos_ = {0, 0, 0}, rot_ = {0, 0, 0, 1};
 		item_ = 0;
-		stage_ = layout_ ? Stage::Props : Stage::Done;
-		if (layout_) {
+		stage_ = layout_ ? Stage::Props : pieces_ ? Stage::Join : Stage::Done;
+		if (layout_ && pieces_ && take_kept(nullptr)) stage_ = Stage::Join;
+		else if (layout_) {
+			if (pieces_) begin_piece();
 			shown_.clear();
-			for (auto &in : layout_->instances) shown_.push_back(src_.condition(in.condition));
+			for (auto &in : layout_->instances) shown_.push_back(holds(in.condition));
 		}
 		ms_layers += since(t0);
 		return true;
+	case Stage::Join: {   // the parts in the order they would have been laid in
+		if (!joining_) {
+			joining_ = true;
+			grid_ = std::make_unique<NavGrid>();
+			size_t n = 0;
+			for (auto &p : parts_) n += p->piece.keys.size();
+			grid_->expect(n);
+			item_ = joined_ = 0;
+		}
+		bool whole = true;
+		if (item_ < parts_.size()) {
+			whole = grid_->add_piece(parts_[item_]->piece, joined_, closed, enough);
+			if (whole) ++item_, joined_ = 0;
+		} else {
+			pieces_->kept.clear();   // those of chunks that no longer stand go
+			for (size_t i = 0; i < parts_.size(); ++i)
+				if (keep_[i]) pieces_->kept.push_back(parts_[i]);
+			parts_.clear();
+			stage_ = Stage::Done;
+		}
+		ms_join += since(t0);
+		return whole;
+	}
 	case Stage::Done: break;
 	}
 	return true;
@@ -172,7 +275,7 @@ bool NavBuild::props(const std::function<bool()> &enough, const std::function<bo
 // W6r: a prop's own body (an invisible wall, a drift, a barricade) as an obstacle; one whose
 // visibility condition does not hold is left out.
 void NavBuild::blocker(const SceneBlocker &b) {
-	if (!src_.condition(b.condition)) return;
+	if (!holds(b.condition)) return;
 	std::vector<CollisionMesh> one(1);
 	CollisionMesh &m = one[0];
 	const int N = b.shape == 1 ? 16 : 4;

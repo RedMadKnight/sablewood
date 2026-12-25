@@ -1833,6 +1833,7 @@ func _vat_materials(mesh: Mesh) -> Array:
 
 func _process(delta: float) -> void:
 	_early_tick()
+	_asked_tick()
 	var tf := Time.get_ticks_usec()
 	_vat_step()
 	Game.part("effect surfaces looked for", tf)
@@ -1870,6 +1871,7 @@ var OCCLUDE_RISE: Array:
 const Decals = preload("res://viewer/decals.gd")
 const Stats = preload("res://viewer/stats.gd")
 const Rules = preload("res://viewer/rules.gd")
+const Reading = preload("res://viewer/reading.gd")   # whether the records may be read here and now
 const Combat = preload("res://viewer/combat.gd")
 const Ragdoll = preload("res://viewer/ragdoll.gd")
 const Bodies = preload("res://viewer/bodies.gd")
@@ -2427,12 +2429,19 @@ func forget_particles(snos: Array) -> void:
 
 
 # An actor's own particle (its ptMsgTriggeredEvents, e.g. a torch's fire): load on demand and place it.
-func spawn_particle(particle_sno: int, at: Vector3, into: Node3D) -> void:
+# Not read yet while the worker reads: it is placed once the worker has read it (_asked_tick), and true is given back.
+func spawn_particle(particle_sno: int, at: Vector3, into: Node3D) -> bool:
 	if not particle_defs.has(particle_sno):
+		if not Reading.may():
+			if not _particle_ask.has(particle_sno):
+				_particle_ask[particle_sno] = []
+			_particle_ask[particle_sno].append([at, into])
+			return true
 		particle_defs[particle_sno] = Game.storage.particle(particle_sno)
 	var e := _emitter({"particle": particle_sno, "position": at, "rotation": Quaternion.IDENTITY, "scale": 1.0})
 	if e != null:
 		into.add_child(e)
+	return false
 
 
 # The weather's own particles (weather.gd: the blizzard's flakes, the flurries), kept around the
@@ -3688,6 +3697,7 @@ func _chunk_place(job: Dictionary) -> void:
 		_chunk_bad[index] = true
 		print("scenes: chunk %d cannot be read: %s" % [int(c.scene), r[2]])
 		return
+	_conditions_ahead(layout)
 	if area_sound != null and is_instance_valid(area_sound) and layout.has("area_sound"):
 		area_sound.add(layout.area_sound)
 	var t1 := Time.get_ticks_msec()
@@ -3722,10 +3732,15 @@ func _chunk_place(job: Dictionary) -> void:
 # nearest to him or to where he runs first. While the ground needs the worker only those within LATE_WITHIN
 # are read, taking turns with it. The same at the start of play, for the scenes' actors farther than that
 # (_later_actors); the world's layers' stand from the start (the quest works with them). All of it ours.
+# When all that is left of the ground is the walk grid and he comes to none of it soon (he stands), the
+# far ones take turns with it: they waited for the whole of it, 8 of the 13 s until the last one stood.
 var LATE_WITHIN: float:
 	get: return Rules.num("load.actors_first_within", 45.0)
 const LATE_AHEAD := 4.0        # s: he is looked for also where he will be then
 const LATE_LOOK := 0.25        # s between looks when none is due
+var LATE_FREE_MB: float:       # with less of the computer's memory free the far ones wait
+	get: return Rules.num("load.far_actors_free_mb", 700.0)
+var _late_short := false       # they wait for that (told once)
 var _late := []                # [{key, holder, layout, all: [instance], acts: {}, at: [Vector2]}]
 var _late_job := {}            # what the worker reads: {on, units, models, amb}
 var _late_queue := []          # [unit, instance]: read, to be placed
@@ -3771,6 +3786,11 @@ func _late_tick(delta: float) -> void:
 	var ground := _ground_due != NOTHING_DUE or _chunk_reading or _grid_making
 	if _late_t > 0.0 or _late_idle <= GRID_GAP or _ground_due != NOTHING_DUE or (_late_gave and ground):
 		return
+	var pressing := _chunk_reading or (_grid_making and _chunk_urgent)
+	var short := float(OS.get_memory_info().get("free", INF)) < LATE_FREE_MB * 1048576.0
+	if short != _late_short:
+		_late_short = short
+		print("scenes: the far actors %s" % ("wait: little memory is free" if short else "come again: there is memory free"))
 	var p := Vector2(hero.position.x, hero.position.y)
 	var ahead := p + _head * LATE_AHEAD
 	var due := []
@@ -3780,14 +3800,14 @@ func _late_tick(delta: float) -> void:
 			continue
 		keep.append(u)
 		var d := _late_near(u, p, ahead)
-		if not ground or d <= LATE_WITHIN:
+		if d <= LATE_WITHIN or not (pressing or short):
 			due.append([d, u])
 	_late = keep
 	if due.is_empty():
 		_late_t = LATE_LOOK
 		return
 	due.sort_custom(func(x, y): return x[0] < y[0])
-	_late_read(due.map(func(x): return x[1]), CHUNK_STEP_MS if ground else GO_ON_MS)
+	_late_read(due.map(func(x): return x[1]), CHUNK_STEP_MS if pressing else GO_ON_MS)
 	_late_gave = true
 
 
@@ -4163,7 +4183,18 @@ func held_report(sizes := false) -> String:
 		layers += 1 if k is int else 0
 	return "%d chunks stand, %d objects wait, %d models kept, %d triangle lists, %d ground layers in %d sets made, %d decal pictures, %d actors' clips, %d particle systems" % [
 		_chunks.size(), _stream_count, _stream_models.size(), _tri_meshes.size(), layers, layer_sets_made,
-		(_colors.get("decals", {}) as Dictionary).size(), _amb_clips.size(), particle_defs.size()] + (_held_sizes() if sizes else "")
+		(_colors.get("decals", {}) as Dictionary).size(), _amb_clips.size(), particle_defs.size()] + _held_waiting() + (_held_sizes() if sizes else "")
+
+
+# What is read or made and not in the world yet, and what is on its way out.
+func _held_waiting() -> String:
+	var bytes := 0
+	var todo: Dictionary = _early.get("todo", {})
+	for k in todo.keys():
+		if todo.get(k) is PackedByteArray:
+			bytes += (todo[k] as PackedByteArray).size()
+	return "; late actors: %d kinds to read, %d read and not placed; the load ahead: %d models made, %d as bytes (%.1f MB); on their way out: %d chunks, %d models" % [
+		_late.size(), _late_queue.size(), (_early.get("made", {}) as Dictionary).size(), todo.size(), bytes / 1048576.0, _dying.size(), _models_dying.size()]
 
 
 # The same in bytes, as far as it can be counted: pictures kept beside their textures, the clips.
@@ -4778,10 +4809,85 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 
 # G8 (Claude): after the quest progress changed (Game.storage.set_quest_progress), shows the props
 # and actors whose condition now holds and hides the others. Returns {"shown": n, "hidden": n}.
-func show_conditions() -> Dictionary:
-	var r := {"shown": 0, "hidden": 0}
+# The conditions are read by the worker, whose turn this may not be: `done` is told then, with that
+# dictionary and "stale": whether an obstacle of the walk grid is decided otherwise (SwStorage.nav_stale).
+func show_conditions(done := Callable()) -> void:
+	conditions_changed()
 	for c in cond_nodes:
-		var on: bool = Game.storage.condition_holds(int(c))
+		_cond_ask[int(c)] = true
+	_cond_done = done
+	_cond_all = true   # (asked from the next frame on: what begins the phase reads here and now)
+
+
+# The quest progress is another: what was known of the conditions no longer stands.
+func conditions_changed() -> void:
+	_cond_known = {}
+	_cond_turn += 1
+
+
+# What is asked of the records while the play goes on and is not known yet: the worker reads it in one job when
+# it is free. A node whose condition is not known is hidden until it is; an effect comes when it is read.
+var _cond_known := {}      # condition -> whether it holds, for the quest progress of now
+var _cond_ask := {}        # those to ask
+var _cond_turn := 0        # goes up with the quest progress: an answer for the former one is asked again
+var _cond_all := false     # show_conditions waits to tell
+var _cond_done := Callable()
+var _particle_ask := {}    # particle -> [[place, into]]
+var _asked_on := false     # the worker reads them
+func _asked_tick() -> void:
+	if _asked_on or (_cond_ask.is_empty() and _particle_ask.is_empty() and not _cond_all):
+		return
+	if not Game.worker_free():
+		Game.wanted = true
+		return
+	var conds := _cond_ask.keys()
+	var parts := _particle_ask.keys().filter(func(p): return not particle_defs.has(p))
+	var turn := _cond_turn
+	var all := _cond_all
+	_asked_on = Game.run(func():
+		var holds := {}
+		for c in conds:
+			holds[c] = bool(Game.storage.condition_holds(int(c)))
+		var defs := {}
+		for p in parts:
+			defs[p] = Game.storage.particle(int(p))
+		return [holds, defs, all and bool(Game.storage.nav_stale())],
+		func(r):
+			_asked_on = false
+			particle_defs.merge(r[1])
+			for p in _particle_ask.keys():
+				if particle_defs.has(p):
+					var places: Array = _particle_ask[p]
+					_particle_ask.erase(p)
+					for x in places:
+						if is_instance_valid(x[1]):
+							spawn_particle(int(p), x[0], x[1])
+			if turn != _cond_turn:
+				return   # (they are asked still)
+			_cond_known.merge(r[0], true)
+			var n := _conditions_shown(r[0])
+			for c in r[0]:
+				_cond_ask.erase(c)
+			if all:
+				_cond_all = false
+				n["stale"] = r[2]
+				if _cond_done.is_valid():
+					_cond_done.call(n))
+
+
+# The conditions of a layout just read, asked at once: known when its objects come into reach.
+func _conditions_ahead(layout: Dictionary) -> void:
+	for c in layout.get("instance_conditions", PackedInt32Array()):
+		if c > 0 and not _cond_known.has(c):
+			_cond_ask[int(c)] = true
+
+
+func _conditions_shown(holds: Dictionary) -> Dictionary:
+	var r := {"shown": 0, "hidden": 0}
+	for c in holds:
+		var on: bool = holds[c]
+		if not cond_nodes.has(c):
+			continue
 		for n in cond_nodes[c]:
 			if is_instance_valid(n) and (n as Node3D).visible != on:
 				(n as Node3D).visible = on
@@ -4804,7 +4910,12 @@ func _by_condition(node: Node3D, cond: int) -> void:
 	if not cond_nodes.has(cond):
 		cond_nodes[cond] = []
 	cond_nodes[cond].append(node)
-	node.visible = Game.storage.condition_holds(cond)
+	if not _cond_known.has(cond):
+		if Reading.may():
+			_cond_known[cond] = bool(Game.storage.condition_holds(cond))
+		else:
+			_cond_ask[cond] = true
+	node.visible = _cond_known.get(cond, false)
 
 
 # Ours: a mesh whose box is under SMALL_CASTER metres on its longest side (bushes, rocks, snow
