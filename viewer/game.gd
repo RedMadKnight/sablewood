@@ -449,8 +449,11 @@ func prof_dump(prefix: String) -> void:
 			_prof.erase(k)
 	_prof_mutex.unlock()
 	rows.sort_custom(func(a, b): return a[0] > b[0])
+	var lines := PackedStringArray()      # one print for all: each goes to the file by itself, 25 of them took 0.17 s
 	for r in rows:
-		print("prof: %-44s %8.1f ms  x%d" % [r[1], r[0] / 1000.0, r[2]])
+		lines.append("prof: %-44s %8.1f ms  x%d" % [r[1], r[0] / 1000.0, r[2]])
+	if not lines.is_empty():
+		print("\n".join(lines))
 
 
 # For checks (--quit-after): the nodes outside the tree with nobody over them, counted by class and

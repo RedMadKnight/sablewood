@@ -385,6 +385,7 @@ class ItemCell extends Control:
 
 
 func setup(p_storage, p_ui, p_items, p_inventory, p_hero := {}) -> bool:
+	add_to_group(SIDE_WINDOWS)
 	var setup_from := Time.get_ticks_msec()
 	storage = p_storage
 	ui = p_ui
@@ -2029,6 +2030,7 @@ const MODEL_SPOT_ACTOR := "MrHardpoint"      # the record name of the actor a sc
 ## what is seen; call again after the hero is dressed anew while the screen is open. null: none.
 func set_model(source: Node3D) -> void:
 	_model_source = weakref(source) if source != null else null
+	_pose_ask()
 	if visible:
 		_show_model()
 
@@ -2093,11 +2095,159 @@ func _show_model() -> void:
 	copy.visible = true
 	stand.add_child(copy)
 	own_clips(source, copy)
+	own_parts(source, copy)
+	_pose_ask()                              # when the hero had no marked body yet as he was given
+	if DOLL_SHEATHED:
+		InventoryLookScript.sheathe(copy, true)
+	_pose_model(0.0)
 	_model_view.visible = true
 	_model_turn = MODEL_REST_TURN
 	_turn_model()
 	_room_on(true)
 	_frame_model()
+
+
+## The copy's parts made to follow its own body. Node.duplicate() copies no plain variables, so the
+## copy's followers (pose_follower.gd: each piece of clothing has a skeleton of its own) had nobody to follow
+## and the clothes stayed as they were at the copying, sleeves beside the arms; and its cloth
+## (cloth_modifier.gd) had no cloth.
+static func own_parts(source: Node3D, copy: Node3D) -> void:
+	var skels := copy.find_children("*", "Skeleton3D", true, false)
+	if skels.is_empty():
+		return
+	for f in copy.find_children("*", "Node", true, false):
+		if f.get_script() == PoseFollowerScript and f.source == null:
+			var own := f.get_parent().find_children("*", "Skeleton3D", true, false)
+			if not own.is_empty() and own[0] != skels[0]:
+				f.setup(skels[0], own[0])
+	var theirs := source.find_children("*", "SkeletonModifier3D", true, false).filter(func(m): return m.get_script() == ClothModifierScript)
+	var mine := copy.find_children("*", "SkeletonModifier3D", true, false).filter(func(m): return m.get_script() == ClothModifierScript)
+	if theirs.size() == mine.size():
+		for i in mine.size():
+			for v in ["cloth", "gravity", "drag", "iterations", "stiffness", "actor_tracking", "_bone_of"]:
+				mine[i].set(v, theirs[i].get(v))
+
+
+# The doll's own way of standing: the clip the hero's animation sets give for the key AnimKey_PaperDoll
+# (ActorDefinition.arAnimSets[], the first that has it; ptPowerEntryList[].snoPower -> snoAnim, or
+# snoFemaleOverrideAnim when that is the clip made for this body: AnimationDefinition.snoAppearance).
+# Read and built once for a body, on the game's worker, when the hero's model is given; until then, and
+# where the records give none, the model plays the hero's own standing clip.
+# OURS, after the game's picture (the hands empty): what he holds hangs on its sheath's place in this
+# window (rule inventory.doll_sheathed); that the hero is drawn so with every weapon is a HYPOTHESIS.
+const POSE_KEY := "AnimKey_PaperDoll"
+const POSE_BLEND := 0.2                      # ours: seconds from the standing clip to the doll's, when it comes to an open window
+const InventoryLookScript = preload("res://viewer/inventory_look.gd")
+const PoseFollowerScript = preload("res://viewer/pose_follower.gd")
+const ClothModifierScript = preload("res://viewer/cloth_modifier.gd")
+const ClipAnimScript = preload("res://viewer/clip_anim.gd")
+static var DOLL_SHEATHED: bool = Rules.flag("inventory.doll_sheathed", true)
+static var _poses := {}                      # a body's base appearance -> its Animation (tracks on "S:<bone>"), null: none
+var _pose_asked := -1
+
+
+# The appearance of the body's base part (inventory_look.gd and hero_body.gd mark each part with it).
+static func _base_of(model: Node) -> int:
+	for n in model.find_children("*", "Node3D", true, false):
+		if n.has_meta("part_key"):
+			return int(String(n.get_meta("part_key")))
+	return -1
+
+
+func _pose_ask() -> void:
+	var source: Node3D = _model_source.get_ref() if _model_source != null else null
+	var run := _worker()
+	if source == null or not run.is_valid():
+		return
+	var app := _base_of(source)
+	if app <= 0 or _poses.has(app) or _pose_asked == app:
+		return
+	var skels := source.find_children("*", "Skeleton3D", true, false)
+	if skels.is_empty():
+		return
+	var bones: Dictionary = ClipAnimScript.bones_of(skels[0])
+	var st = storage
+	var cls := int(inventory.class_sno)
+	_pose_asked = app
+	var work := func(): return read_pose(st, cls, app, bones)
+	var done := func(anim):
+		_poses[app] = anim
+		if is_instance_valid(self):
+			_pose_asked = -1
+			if visible:
+				_pose_model(POSE_BLEND)
+	if not run.call(work, done):
+		_pose_asked = -1
+		get_tree().create_timer(READ_AHEAD_GAP).timeout.connect(_pose_ask)   # the worker is at something else
+
+
+## On the worker: the doll's clip for the body of that base appearance, or null.
+static func read_pose(st, class_sno: int, app: int, bones: Dictionary) -> Animation:
+	var cls = JSON.parse_string(st.record_json(class_sno))
+	for who in ["snoActorMale", "snoActorFemale"]:
+		var actor = JSON.parse_string(st.record_json(_pose_sno(cls, who)))
+		if _pose_sno(actor, "snoAppearance") != app:
+			continue
+		for named in actor.get("arAnimSets", []):
+			var anims = JSON.parse_string(st.record_json(_pose_sno({"set": named}, "set")))
+			for e in (anims.get("ptPowerEntryList", []) if anims is Dictionary and anims.get("ptPowerEntryList") is Array else []):
+				if not (e is Dictionary and e.get("snoPower") is Dictionary and String(e.snoPower.get("name", "")) == POSE_KEY):
+					continue
+				var id := _pose_sno(e, "snoAnim")
+				var other := _pose_sno(e, "snoFemaleOverrideAnim")
+				if other > 0 and _pose_sno(JSON.parse_string(st.record_json(other)), "snoAppearance") == app:
+					id = other
+				var clip: Dictionary = st.animation_clip(id, app) if id > 0 else {}
+				if clip.is_empty():
+					return null
+				var anim: Animation = ClipAnimScript.build_for(clip, NodePath("S"), bones)[0]
+				anim.loop_mode = Animation.LOOP_LINEAR
+				print("inventory: the doll of body %d stands in clip %d (%s), %.1f s" % [app, id, String((named as Dictionary).get("name", "")), anim.length])
+				return anim
+	return null
+
+
+static func _pose_sno(rec, field: String) -> int:
+	var v = rec.get(field) if rec is Dictionary else null
+	return int(v.get("sno", 0)) if v is Dictionary else 0
+
+
+# The doll's clip put on the model shown, when it is read.
+func _pose_model(blend: float) -> void:
+	if _model_pivot == null:
+		return
+	var anim = _poses.get(_base_of(_model_pivot))
+	var skels := _model_pivot.find_children("*", "Skeleton3D", true, false)
+	if anim == null or skels.is_empty():
+		return
+	var players := _model_pivot.find_children("*", "AnimationPlayer", true, false)
+	var player: AnimationPlayer = players[0] if not players.is_empty() else null
+	if player == null:
+		player = AnimationPlayer.new()
+		_model_pivot.get_child(0).add_child(player)
+	var base: Node = player.get_node_or_null(player.root_node)
+	if base == null or not base.is_ancestor_of(skels[0]):
+		return
+	if not player.has_animation_library(""):
+		player.add_animation_library("", AnimationLibrary.new())
+	var lib := player.get_animation_library("")
+	if not lib.has_animation(POSE_KEY):
+		var own: Animation = anim.duplicate()
+		var at := String(base.get_path_to(skels[0]))
+		for t in own.get_track_count():
+			own.track_set_path(t, NodePath("%s:%s" % [at, own.track_get_path(t).get_concatenated_subnames()]))
+		lib.add_animation(POSE_KEY, own)
+	player.play(POSE_KEY, blend)
+	if blend <= 0.0:
+		player.advance(0.0)                  # the pose stands before the cloth takes its first place from it
+		_calm_cloth()
+
+
+# The model's cloth starts anew from the pose as it is: a move into another world is not a move of the hero.
+func _calm_cloth() -> void:
+	for m in _model_pivot.find_children("*", "SkeletonModifier3D", true, false):
+		if m.get_script() == ClothModifierScript:
+			m.reset()
 
 
 # The view's place: the whole of ClassBackground with the game's camera (so the feet stand between the
@@ -2153,8 +2303,15 @@ func _doll_room() -> void:
 	_size_model()
 
 
+# Shown at once, the new world stopped the picture for 0.2 to 0.3 s: its shaders, meshes and pictures all go
+# to the graphics card with the first frame that draws them. So it is first drawn unseen (behind the model as it
+# stands), its lamps from the start and its models one kind (one mesh) a frame, and the hero moves
+# into it when all of it has been drawn. OURS: how many kinds a frame, the rule inventory.doll_kinds_per_frame
+# (0: all at once).
+static var DOLL_KINDS: int = Rules.whole("inventory.doll_kinds_per_frame", 1)
+
+
 func _on_doll_room(w: Node3D) -> void:
-	_room_world = w
 	var weather: Dictionary = _doll_view.get("weather", {})
 	if not weather.is_empty():
 		WeatherScript.apply(_room, weather, _room_fogs)
@@ -2163,12 +2320,43 @@ func _on_doll_room(w: Node3D) -> void:
 	for l in w.find_children("*", "Light3D", true, false):
 		(l as Light3D).light_energy *= DOLL_LAMPS
 	_room.viewport.scaling_3d_scale = 1.0    # ours: a small picture, at its whole size on every machine
+	if DOLL_KINDS > 0:
+		var kinds := {}
+		for n in w.find_children("*", "GeometryInstance3D", true, false):
+			if (n as GeometryInstance3D).visible:
+				var kind = (n as MeshInstance3D).mesh if n is MeshInstance3D else ((n as MultiMeshInstance3D).multimesh.mesh if n is MultiMeshInstance3D and (n as MultiMeshInstance3D).multimesh != null else n)
+				if not kinds.has(kind):
+					kinds[kind] = []
+				kinds[kind].append(n)
+				(n as GeometryInstance3D).visible = false
+		var mode: int = _room.viewport.render_target_update_mode
+		_room.viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS   # drawn though nothing of it is seen
+		var shown := 0
+		await get_tree().process_frame
+		for kind in kinds:
+			if not is_inside_tree() or not is_instance_valid(w):
+				if is_instance_valid(_room.get("viewport")):
+					_room.viewport.render_target_update_mode = mode
+				return
+			for n in kinds[kind]:
+				if is_instance_valid(n):
+					n.visible = true
+			shown += 1
+			if shown % DOLL_KINDS == 0:
+				await get_tree().process_frame
+		if is_inside_tree():
+			await get_tree().process_frame
+		if not is_inside_tree() or not is_instance_valid(w):
+			return
+		_room.viewport.render_target_update_mode = mode
+	_room_world = w
 	_model_port.remove_child(_model_pivot)
 	w.add_child(_model_pivot)
 	_model_port.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	_model_view.self_modulate.a = 0.0        # it stays for the mouse
 	_room.modulate.a = 1.0
 	_turn_model()
+	_calm_cloth()
 	_room_on(visible and _model_view.visible)
 
 
@@ -2695,6 +2883,14 @@ func close() -> void:
 		_hide_tip()
 	_drop_model()                            # the copy is not kept while the screen is shut
 	closed.emit()
+
+
+# What this window leaves free of the screen at its left, in pixels, for who draws there as well
+# (talk_ui.gd asks the group SIDE_WINDOWS); the whole width while it is shut or a page over the whole
+# screen is shown.
+const SIDE_WINDOWS := "side_windows"
+func free_left() -> float:
+	return panel.get_global_rect().position.x if visible and panel != null and main_screen == MAIN_SCREEN else size.x
 
 
 func toggle() -> void:

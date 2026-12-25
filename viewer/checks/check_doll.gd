@@ -1,9 +1,10 @@
 extends SceneTree
 ## Check of the hero's model in the character panel: the game's own world of it (ui_inventory.gd _doll_room):
-##   godot --path . --script res://viewer/checks/check_doll.gd -- <game dir> <definitions> <class sno,...> [picture folder]
+##   godot --path . --script res://viewer/checks/check_doll.gd -- <game dir> <definitions> <class sno[f],...> [picture folder]
 ## Without a window: what the records give for each class. With one: the world is read, the model stands in it,
 ## a drag turns it, and a picture of each class is saved.
 var _fails := 0
+var _female := false                         # "<class sno>f": the class's woman
 
 
 func _say(ok: bool, what: String) -> void:
@@ -39,7 +40,8 @@ func _run() -> void:
 	var ui = ClassDB.instantiate("SwUi")
 	ui.build_frames(s)
 	for c in a[2].split(","):
-		var cls := int(c)
+		var cls := int(c.trim_suffix("f"))
+		_female = c.ends_with("f")
 		var inv = load("res://viewer/inventory.gd").new(s, items, cls, 60)
 		inv.fill_starting(1)
 		var screen = load("res://viewer/ui_inventory.gd").new()
@@ -52,6 +54,7 @@ func _run() -> void:
 		_say(int(d.get("scene", 0)) > 0 and float(d.get("fov", 0.0)) > 0.0 and not (d.get("weather", {}) as Dictionary).is_empty(),
 			"class %d: scene %d, spot %s, camera %s, fov %.1f, exposure %s, fog %s, read in %.1f ms" % [cls, d.get("scene", 0), d.get("spot"), d.get("camera"), d.get("fov", 0.0),
 			(d.get("weather", {}) as Dictionary).get("exposure"), (d.get("weather", {}) as Dictionary).get("fog_color"), (Time.get_ticks_usec() - t) / 1000.0])
+		await _talk(screen, ui)
 		if windowed:
 			await _shown(screen, Look, s, inv, cls, a[3] if a.size() > 3 else "")
 		screen.queue_free()
@@ -63,7 +66,8 @@ func _run() -> void:
 
 func _actor_of(s, cls: int) -> int:
 	var r = JSON.parse_string(s.record_json(cls))
-	return int(r.snoActorMale.sno) if r is Dictionary and r.get("snoActorMale") is Dictionary else 0
+	var who := "snoActorFemale" if _female else "snoActorMale"
+	return int(r[who].sno) if r is Dictionary and r.get(who) is Dictionary else 0
 
 
 func _shown(screen, Look, s, inv, cls: int, folder: String) -> void:
@@ -98,8 +102,30 @@ func _shown(screen, Look, s, inv, cls: int, folder: String) -> void:
 	_say(screen._room_world != null, "class %d: its world stands" % cls)
 	if screen._room_world == null:
 		return
+	var last_shown := Time.get_ticks_msec()
+	var after := 0
 	for i in 20:
 		await process_frame
+		after = maxi(after, Time.get_ticks_msec() - last_shown)
+		last_shown = Time.get_ticks_msec()
+	print("check: the longest of the 20 frames after: %d ms" % after)
+	var players: Array = screen._model_pivot.find_children("*", "AnimationPlayer", true, false)
+	var pose = screen._poses.get(screen._base_of(screen._model_pivot))
+	_say(pose != null and not players.is_empty() and players[0].current_animation == screen.POSE_KEY, "class %d: stands in the doll's own clip" % cls)
+	var bone_moved := false
+	if pose != null and not players.is_empty():
+		var sk: Skeleton3D = screen._model_pivot.find_children("*", "Skeleton3D", true, false)[0]
+		for b in sk.get_bone_count():
+			bone_moved = bone_moved or not sk.get_bone_pose_rotation(b).is_equal_approx(sk.get_bone_rest(b).basis.get_rotation_quaternion())
+	_say(bone_moved, "its bones move")
+	var apart := 0.0                         # the clothes' bones against the body's
+	var all: Array = screen._model_pivot.find_children("*", "Skeleton3D", true, false)
+	for k in range(1, all.size()):
+		for b in all[k].get_bone_count():
+			var on: int = all[0].find_bone(all[k].get_bone_name(b))
+			if on >= 0:
+				apart = maxf(apart, all[k].get_bone_pose_rotation(b).angle_to(all[0].get_bone_pose_rotation(on)))
+	_say(apart < 0.2, "the %d parts' skeletons go with the body (%.2f rad apart at most)" % [all.size() - 1, apart])
 	print("check: video memory %.0f -> %.0f MB, memory %.0f -> %.0f MB; draws in a frame %d" % [mem, Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0,
 		ram, OS.get_static_memory_usage() / 1048576.0, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)])
 	var lamps: Array = screen._room_world.find_children("*", "Light3D", true, false)
@@ -113,7 +139,9 @@ func _shown(screen, Look, s, inv, cls: int, folder: String) -> void:
 	var h: float = screen._room.viewport.size.y
 	_say(head.y > 0.0 and foot.y < h * 1.02 and foot.y - head.y > h * 0.5, "the hero from %.0f to %.0f of the picture's %.0f" % [head.y, foot.y, h])
 	if folder != "":
-		root.get_texture().get_image().save_png("%s/doll_%d.png" % [folder, cls])
+		for i in 90:                             # the cloth comes to rest
+			await process_frame
+		root.get_texture().get_image().save_png("%s/doll_%d%s.png" % [folder, cls, "f" if _female else ""])
 	var was: Transform3D = screen._model_pivot.transform
 	var at: Vector2 = screen._model_view.get_global_transform() * (screen._model_view.size * 0.5)
 	for step in 3:
@@ -139,3 +167,28 @@ func _shown(screen, Look, s, inv, cls: int, folder: String) -> void:
 	_say(screen._room.visible and screen._model_pivot.get_child_count() == 1, "open again: at once, the same world")
 	screen.close()
 	model.free()
+
+
+# The panel of a spoken line beside the open window, and back in the screen's middle.
+func _talk(screen, ui) -> void:
+	var talk = load("res://viewer/talk_ui.gd").new()
+	root.add_child(talk)
+	if not talk.setup(null, ui):
+		_say(false, "the panel of a spoken line")
+		talk.free()
+		return
+	talk.say(load("res://viewer/talks.gd").PANEL_KINDS[0], "Josef", "Raz dwa trzy cztery. ".repeat(8))
+	await process_frame
+	var middle: float = talk._text.get_global_rect().get_center().x
+	screen.open()
+	for i in 10:                             # the window's own place comes a few frames after its first opening
+		await process_frame
+	var free: float = screen.free_left()
+	var back: Rect2 = talk._backing.get_global_rect()
+	_say(free > 0.0 and free < talk.size.x and back.position.x >= -1.0 and back.end.x <= free + 1.0 and absf(talk._text.get_global_rect().get_center().x - free * 0.5) < 2.0,
+		"a spoken line stands beside the window: %.0f to %.0f of %.0f free of %.0f" % [back.position.x, back.end.x, free, talk.size.x])
+	screen.close()
+	await process_frame
+	await process_frame
+	_say(absf(talk._text.get_global_rect().get_center().x - middle) < 2.0 and absf(middle - talk.size.x * 0.5) < 2.0, "the window shut: in the middle again (%.0f)" % middle)
+	talk.free()
