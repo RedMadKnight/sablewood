@@ -3086,6 +3086,20 @@ const STREAM_CELLS := 8       # cells read at a time
 # ours
 var URGENT_CELLS: int:
 	get: return Rules.whole("load.urgent_cells", 2)
+# While a chunk is read or the walk grid is made, models of what is farther than FAR_FROM from the hero, and from where
+# he runs, are read FAR_STEP_MS at a time, and such a part comes only once the ground has had GROUND_SHARE_MS of the
+# worker since the last (or after FAR_WAIT s, whatever the ground does; 0: no such order). Cells and actors each took
+# their turn after every part of the ground: a chunk of 4.6 s stood after 13. All ours.
+var FAR_FROM: float:
+	get: return Rules.num("load.far_from", 30.0)
+var FAR_STEP_MS: float:
+	get: return Rules.num("load.far_step_ms", 60.0)
+var GROUND_SHARE_MS: float:
+	get: return Rules.num("load.ground_share_ms", 400.0)
+var FAR_WAIT: float:
+	get: return Rules.num("load.far_wait_most", 5.0)
+var _ground_ms := 0.0        # what the ground has had of the worker since the last far part
+var _far_gave := 0           # when (ms) that was
 var _stream_cells := {}      # Vector2i -> [{key, layout, holder, i}]
 var _stream_count := 0
 var _stream_models := {}     # "appearance:look" -> its model (kept, for the objects still to come)
@@ -3116,6 +3130,51 @@ func _stream_wait(at: Vector3, e: Dictionary) -> void:
 	_stream_count += 1
 
 
+func _ground_first() -> bool:
+	return FAR_WAIT > 0.0 and (_chunk_reading or _grid_making)
+
+
+# Whether a part of what is far may be read now; _far_given when it is.
+func _far_turn() -> bool:
+	return not _ground_first() or _ground_ms >= GROUND_SHARE_MS or Time.get_ticks_msec() - _far_gave >= FAR_WAIT * 1000.0
+
+
+func _far_given() -> void:
+	_ground_ms = 0.0
+	_far_gave = Time.get_ticks_msec()
+
+
+# Whether a cell is far (FAR_FROM) and has models to read. Not while the worker reads cells: it writes _stream_models.
+func _cell_far(cell: Vector2i, list: Array) -> bool:
+	var p := Vector2(hero.position.x, hero.position.y)
+	for q: Vector2 in [p, p + _head * LATE_AHEAD]:
+		if q.clamp(Vector2(cell) * STREAM_CELL, Vector2(cell + Vector2i.ONE) * STREAM_CELL).distance_to(q) <= FAR_FROM:
+			return false
+	return list.any(func(e): return not _stream_models.has(e.key))
+
+
+# Of the cells being read the far ones go back among those waiting when others are read with them, which would
+# else be placed only after them (the models made stay). True when what is left is far.
+func _stream_apart() -> bool:
+	var job := _stream_job
+	var lists: Dictionary = job.lists
+	var far := lists.keys().filter(func(c): return _cell_far(c, lists[c]))
+	if far.size() == lists.size():
+		return true
+	for cell in far:
+		var list: Array = (lists[cell] as Array).filter(func(x): return is_instance_valid(x.holder) and not _dying.has(x.holder))
+		lists.erase(cell)
+		if not list.is_empty():
+			_stream_cells[cell] = list + (_stream_cells.get(cell, []) as Array)
+			_stream_count += list.size()
+	if not far.is_empty():
+		job.cells = lists.size()
+		job.objects = []
+		for list in lists.values():
+			job.objects.append_array(list)
+	return false
+
+
 func _stream(delta: float) -> void:
 	_stream_t -= delta
 	# (whether anything is due is looked up first: only then is the worker asked for, Game.busy)
@@ -3127,13 +3186,18 @@ func _stream(delta: float) -> void:
 			var d := near.distance_to(p)
 			if d <= STREAM_NEAR:
 				due.append([d, cell])
+		var far := false
+		if not due.is_empty() and _ground_first():
+			var close := due.filter(func(x): return not _cell_far(x[1], _stream_cells[x[1]]))
+			far = close.is_empty()
+			due = close if not far else due if _far_turn() else []
 		if due.is_empty():
 			_stream_t = 0.2
 		elif _ground_due == NOTHING_DUE and not Game.busy:
 			_stream_t = 0.2
 			due.sort_custom(func(x, y): return x[0] < y[0])
 			# (a few at a time while the chunk or the grid before the hero waits for the worker)
-			_stream_read(due.slice(0, URGENT_CELLS if _chunk_urgent else STREAM_CELLS).map(func(x): return x[1]))
+			_stream_read(due.slice(0, URGENT_CELLS if _chunk_urgent or _ground_first() else STREAM_CELLS).map(func(x): return x[1]), far)
 	# what the worker made goes into the world, a few ms a frame, the nearest first
 	var t0 := Time.get_ticks_usec()
 	var had := _stream_queue.size()
@@ -3217,17 +3281,17 @@ func _is_still(model: Node3D) -> bool:
 
 
 # The nearest cells: their models not read yet are read, on the worker.
-func _stream_read(cells: Array) -> void:
+func _stream_read(cells: Array, far := false) -> void:
 	var l := lod
 	var tex := tex_max if tex_max >= 0 else Game.scene_texture_size()
 	var t0 := Time.get_ticks_msec()
 	var todo := []
-	var lists := []
+	var lists := {}
 	for cell in cells:
 		todo.append_array(_stream_cells[cell])
-		lists.append(_stream_cells[cell])
+		lists[cell] = _stream_cells[cell]
 	_stream_job = {"cells": cells.size(), "objects": todo, "lists": lists, "lod": l, "tex": tex, "t0": t0, "read": 0, "jobs": 0, "on": false, "idle": 0}
-	_stream_reading = _stream_stretch()
+	_stream_reading = _stream_stretch(far)
 	if _stream_reading:
 		for cell in cells:
 			_stream_cells.erase(cell)
@@ -3239,12 +3303,12 @@ func _stream_read(cells: Array) -> void:
 # The cells' new models are read a stretch at a time, as a chunk is (_chunk_stretch): 196 models not
 # met before took the worker 9.9 s in one piece, and the walk grid before the hero waited for them.
 var _stream_job := {}
-func _stream_stretch() -> bool:
+func _stream_stretch(far := false) -> bool:
 	if not Game.worker_free():
 		return false
 	var job := _stream_job
 	var models := _stream_models   # touched by the worker alone while a stretch runs
-	var ms := CHUNK_STEP_MS if _chunk_urgent else GO_ON_MS
+	var ms := FAR_STEP_MS if far else CHUNK_STEP_MS if _chunk_urgent or _ground_first() else GO_ON_MS
 	job.on = Game.run(func():
 		var until := Time.get_ticks_usec() + int(ms * 1000.0)
 		Game.storage.set_texture_max_size(int(job.tex))
@@ -3268,9 +3332,11 @@ func _stream_stretch() -> bool:
 			_stream_job = {}
 			_stream_reading = false
 			# (without those of a chunk let go meanwhile)
-			_stream_queue = _stream_units((job.lists as Array).map(func(list): return (list as Array).filter(func(x): return is_instance_valid(x.holder) and not _dying.has(x.holder))))
+			_stream_queue = _stream_units((job.lists as Dictionary).values().map(func(list): return (list as Array).filter(func(x): return is_instance_valid(x.holder) and not _dying.has(x.holder))))
 			_stream_from = Time.get_ticks_msec()
 			print("scenes: %d cells in reach: %d objects as %d, %d new models, %d ms in %d jobs; %d objects wait" % [job.cells, (job.objects as Array).size(), _stream_queue.size(), job.read, Time.get_ticks_msec() - int(job.t0), job.jobs, _stream_count]))
+	if job.on and far:
+		_far_given()
 	return job.on
 
 
@@ -3283,7 +3349,9 @@ func _stream_tick() -> void:
 		return
 	_stream_job.idle += 1
 	if int(_stream_job.idle) > GRID_GAP:
-		_stream_stretch()
+		var far := _ground_first() and _stream_apart()
+		if not far or _far_turn():
+			_stream_stretch(far)
 
 
 # ---- the world by chunks (the user, 2026-12-23: the world is read and let go as the hero comes
@@ -3631,6 +3699,7 @@ func _chunk_stretch() -> bool:
 	var go_on := GO_ON
 	var most_ms := GO_ON_MS
 	job.known = _stream_models.duplicate()   # with the models other reads brought meanwhile
+	var had_ms: float = job.ms
 	job.on = Game.run(func():
 		Game.storage.set_texture_max_size(int(job.tex))
 		var began := Time.get_ticks_usec()
@@ -3662,6 +3731,7 @@ func _chunk_stretch() -> bool:
 			job.on = false
 			job.idle = 0
 			job.turns += 1
+			_ground_ms += job.ms - had_ms
 			if job.has("dropped"):
 				_chunk_drop(job)
 			elif (job.parts as Array).is_empty():
@@ -3861,6 +3931,23 @@ func _late_near(u: Dictionary, p: Vector2, ahead: Vector2) -> float:
 	return sqrt(d)
 
 
+# Whether a kind of actor is read without waiting for the ground: near the hero, or the quest's (shown by its phase
+# now, or standing where it waits for a talk or an interaction, quest_runner.gd).
+const SPOT_NEAR := 3.0         # ours, m
+func _late_close(u: Dictionary, d: float) -> bool:
+	if d <= FAR_FROM:
+		return true
+	var conds: PackedInt32Array = u.layout.get("instance_conditions", PackedInt32Array())
+	for i in u.all:
+		if i < conds.size() and conds[i] > 0 and _cond_known.get(conds[i], true):
+			return true
+	for s: Vector3 in hero.talk_spots:
+		for q: Vector2 in u.at:
+			if q.distance_to(Vector2(s.x, s.y)) <= SPOT_NEAR:
+				return true
+	return false
+
+
 func _late_tick(delta: float) -> void:
 	_late_put()
 	if _late.is_empty() or not _late_job.is_empty():
@@ -3882,20 +3969,32 @@ func _late_tick(delta: float) -> void:
 	var p := Vector2(hero.position.x, hero.position.y)
 	var ahead := p + _head * LATE_AHEAD
 	var due := []
+	var close := []
+	var first := _ground_first()
 	var keep := []
 	for u in _late:
 		if not _late_stands(u):
 			continue
 		keep.append(u)
 		var d := _late_near(u, p, ahead)
-		if d <= LATE_WITHIN or not (pressing or short):
+		if first and _late_close(u, d):
+			close.append([d, u])
+		elif d <= LATE_WITHIN or not (short or (pressing and not first)):   # (the ground's share keeps the far ones back)
 			due.append([d, u])
 	_late = keep
-	if due.is_empty():
+	if due.is_empty() and close.is_empty():
 		_late_t = LATE_LOOK
 		return
+	var far := first and close.is_empty()
+	if far and not _far_turn():
+		_late_t = 0.1
+		return
+	if not close.is_empty():
+		due = close
 	due.sort_custom(func(x, y): return x[0] < y[0])
-	_late_read(due.map(func(x): return x[1]), CHUNK_STEP_MS if pressing else GO_ON_MS)
+	_late_read(due.map(func(x): return x[1]), FAR_STEP_MS if far else CHUNK_STEP_MS if pressing else GO_ON_MS)
+	if far and not _late_job.is_empty():
+		_far_given()
 	_late_gave = true
 
 
@@ -4169,6 +4268,7 @@ func _grid_stretch(grid_chunks: Array, begin: bool) -> bool:
 			_grid_info.turns += 1
 			_grid_info.steps += r[3]
 			_grid_info.ms += r[2]
+			_ground_ms += r[2]
 			_grid_info.longest = maxf(_grid_info.longest, r[4])
 			if not r[0]:
 				return
