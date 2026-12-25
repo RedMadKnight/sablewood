@@ -297,6 +297,8 @@ func usable(a: Dictionary, spots: Array) -> bool:
 	for s in spots:
 		if n.position.distance_to(s) <= SPOT_NEAR:
 			return true
+	if not may_speak(int(a.get("actor", -1))):
+		return false
 	# a person or a thing of service (vendors.gd: a shop, a craftsman, a healer, the stash)
 	if offers_service(a):
 		return true
@@ -315,6 +317,21 @@ func offers_service(a: Dictionary) -> bool:
 	if game != null and not vendors.knows_service(int(a.get("actor", -1))) and game.busy:
 		return false
 	return vendors.category(int(a.get("actor", -1))) != ""
+
+
+# Whether an actor of this record may offer a service or a talk in this frame: asked once a frame for each
+# record, not for each of the thousand things that stand about. True as well while its record is not read
+# yet: then offers_service, has_talks and vendors.gd are asked as ever, and read it when they can.
+var _may := {}
+var _may_frame := -1
+func may_speak(actor: int) -> bool:
+	if _may_frame != Engine.get_process_frames():
+		_may_frame = Engine.get_process_frames()
+		_may.clear()
+	if not _may.has(actor):
+		_may[actor] = (vendors != null and (not vendors.knows_service(actor) or vendors.category(actor) != "")) \
+			or (talks != null and not talks.of_actor(actor).is_empty())
+	return _may[actor]
 
 
 var talks = null

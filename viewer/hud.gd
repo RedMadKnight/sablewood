@@ -719,6 +719,12 @@ func _to_screen(p: Vector3):
 
 
 func _draw_world() -> void:
+	var t0 := Time.get_ticks_usec()
+	_draw_over_world()
+	Game.part("the marks over the world drawn", t0)
+
+
+func _draw_over_world() -> void:
 	if view == null or view.hero == null or not visible:
 		return
 	for gt: Vector3 in (goal_from.indicators if goal_from != null and is_instance_valid(goal_from) else []):
@@ -789,11 +795,14 @@ var TALK_MARK_FAR: float:
 func _draw_talk_marks(hero) -> void:
 	if hero.get("ambient") == null or not hero.ambient.has_method("has_talks"):
 		return
+	var far := TALK_MARK_FAR
 	for a in hero.ambient.actors:
+		if not hero.ambient.may_speak(int(a.get("actor", -1))):
+			continue   # neither a service nor a talk: no mark (most of the thousand things here)
 		if not is_instance_valid(a.node) or not (a.node as Node3D).visible:
 			continue
 		var p: Vector3 = (a.node as Node3D).position
-		if p.distance_to(hero.position) > TALK_MARK_FAR:
+		if p.distance_to(hero.position) > far:
 			continue
 		# a person of service carries its service's mark instead (_service_icon)
 		var mark := _service_icon(a)
@@ -1168,6 +1177,12 @@ func _parchment(mask: Image) -> Image:
 
 # World (scene space, Z up) to the map window: the hero in the middle, the camera's forward up.
 func _draw_map() -> void:
+	var t0 := Time.get_ticks_usec()
+	_draw_map_window()
+	Game.part("the minimap drawn", t0)
+
+
+func _draw_map_window() -> void:
 	if view == null or view.hero == null:
 		return
 	var sz: Vector2 = map_draw.size
@@ -1225,6 +1240,8 @@ func _draw_map() -> void:
 		var drawn: Array[Vector2] = []
 		var talkers: Array[Vector2] = []
 		for a in amb.actors:
+			if not amb.may_speak(int(a.get("actor", -1))):
+				continue
 			if not is_instance_valid(a.node) or not (a.node as Node3D).visible:
 				continue
 			var ap: Vector3 = (a.node as Node3D).position
