@@ -1,0 +1,2507 @@
+#include "sw_storage.h"
+
+#include <chrono>
+
+#include "game/survey.h"
+#include "game/condition.h"
+
+#include <cstdio>
+
+#include "game/hash.h"
+#include "game/scene.h"
+#include "game/collision.h"
+#include "game/navigation.h"
+#include "game/pathfind.h"
+#include "game/dungeon.h"
+#include "game/wem_vorbis.h"
+#include <map>
+
+#include <algorithm>
+#include <cstring>
+
+#ifdef _WIN32
+// The process's memory as the system counts it, declared here: <windows.h> is not included in
+// this file (its macros would rename what the module calls min, max and the like).
+extern "C" {
+struct SwProcessMemory {
+	unsigned long cb, PageFaultCount;
+	size_t PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage, QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage,
+			PagefileUsage, PeakPagefileUsage, PrivateUsage;
+};
+__declspec(dllimport) void *__stdcall GetCurrentProcess();
+__declspec(dllimport) int __stdcall K32GetProcessMemoryInfo(void *process, SwProcessMemory *counters, unsigned long size);
+}
+#endif
+
+#include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/array.hpp>
+
+using namespace godot;
+
+static String S(const std::string &s) { return String::utf8(s.c_str(), int(s.size())); }
+static std::string U(const String &s) {
+	CharString c = s.utf8();
+	return std::string(c.get_data(), size_t(c.length()));
+}
+
+bool SwStorage::open(const String &dir) {
+	storage_.reset();
+	texts_.reset();
+	balance_.reset();
+	anim_index_.reset();
+	actor_index_.reset();
+	sno_.reset();
+	error_ = "";
+	try {
+		storage_ = std::make_unique<sw::Storage>(U(dir));
+		game_dir_ = dir;
+		return true;
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+		return false;
+	}
+}
+
+Dictionary SwStorage::info() const {
+	Dictionary d;
+	if (!storage_) return d;
+	for (auto &kv : storage_->build_row()) d[S(kv.first)] = S(kv.second);
+	d["files"] = int64_t(storage_->file_count());
+	d["game_dir"] = game_dir_;
+	d["index_entries"] = int64_t(storage_->local().entry_count());
+	d["nested_manifests"] = int64_t(storage_->nested_manifests());
+	return d;
+}
+
+String SwStorage::file_index(int samples) {
+	auto *s = sno();
+	if (!s || !defs_) return String();
+	try {
+		return S(sw::game::file_index(*storage_, *s, *defs_, size_t(std::max(1, samples))));
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+		return String();
+	}
+}
+
+PackedStringArray SwStorage::attribute_strings(const String &path) {
+	PackedStringArray out;
+	try {
+		for (auto &s : sw::game::attribute_strings(U(path))) out.push_back(S(s));
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return out;
+}
+
+int SwStorage::file_count() const { return storage_ ? int(storage_->file_count()) : 0; }
+
+PackedStringArray SwStorage::list(const String &prefix, int limit) const {
+	PackedStringArray out;
+	if (!storage_) return out;
+	std::string p = sw::Storage::normalize(U(prefix));
+	std::vector<std::string> v;
+	storage_->for_each_path([&](const std::string &k, const sw::TvfsFile &) {
+		if (k.compare(0, p.size(), p) == 0) v.push_back(k);
+	});
+	std::sort(v.begin(), v.end());
+	for (size_t i = 0; i < v.size() && (limit <= 0 || int(i) < limit); ++i) out.push_back(S(v[i]));
+	return out;
+}
+
+bool SwStorage::has(const String &path) const { return storage_ && storage_->exists(U(path)); }
+
+PackedByteArray SwStorage::read(const String &path) {
+	PackedByteArray out;
+	if (!storage_) return out;
+	try {
+		sw::Bytes b = storage_->read(U(path));
+		out.resize(int64_t(b.size()));
+		std::copy(b.begin(), b.end(), out.ptrw());
+		error_ = "";
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return out;
+}
+
+// Which labelled layers the scenes read from here on carry (sw::game::LayerLabels): `on` false
+// reads every layer. The scenes kept are let go, so the next read follows the new choice.
+void SwStorage::set_layer_labels(bool on, const PackedInt64Array &labels) {
+	std::lock_guard<std::mutex> lock(scene_cache_lock_);
+	sw::game::layer_labels.on = on;
+	sw::game::layer_labels.labels.clear();
+	for (int64_t i = 0; i < labels.size(); ++i) sw::game::layer_labels.labels.insert(uint32_t(labels[i]));
+	scene_cache_.clear();
+	nav_cells_cache_.clear();
+}
+
+// The marker sets that stand on their own (prefabs: not a scene's or a subzone's layer, whose
+// names end in "(layer)") and whose record holds the number `sno` (an actor a quest waits for
+// that no layer places: the server puts its prefab down, and no record points to the prefab).
+// The records' bytes are searched as they are, so the caller reads the sets found to be sure.
+PackedInt32Array SwStorage::prefabs_naming(int sno_id) {
+	PackedInt32Array out;
+	auto s = sno();
+	if (!s) return out;
+	const uint32_t want = uint32_t(sno_id);
+	for (auto &e : s->toc().entries()) {
+		if (e.group != sw::game::MARKER_SET_GROUP || e.name.find('(') != std::string::npos) continue;
+		try {
+			auto b = s->try_read(sw::game::Part::Meta, e.id);
+			if (!b) continue;
+			const auto &d = *b;
+			for (size_t i = 0; i + 4 <= d.size(); i += 4) {
+				uint32_t v = uint32_t(d[i]) | uint32_t(d[i + 1]) << 8 | uint32_t(d[i + 2]) << 16 | uint32_t(d[i + 3]) << 24;
+				if (v == want) {
+					out.push_back(e.id);
+					break;
+				}
+			}
+		} catch (const std::exception &) {
+		}
+	}
+	return out;
+}
+
+void SwStorage::watch_reads(const Callable &report) {
+	main_thread_ = std::this_thread::get_id();
+	read_report_ = report;
+}
+
+void SwStorage::worker_reads(bool on) {
+	if (on) worker_thread_ = std::this_thread::get_id();
+	worker_on_.store(on);
+}
+
+sw::game::SnoStore *SwStorage::sno() {
+	if (worker_on_.load(std::memory_order_relaxed)) {
+		auto me = std::this_thread::get_id();
+		if (me != worker_thread_) {
+			++foreign_reads_;
+			if (me == main_thread_ && read_report_.is_valid() && !reporting_) {
+				reporting_ = true;
+				read_report_.call();
+				reporting_ = false;
+			}
+		}
+	}
+	if (!storage_) return nullptr;
+	if (!sno_) {
+		try {
+			sno_ = std::make_unique<sw::game::SnoStore>(*storage_);
+		} catch (const std::exception &e) {
+			error_ = S(e.what());
+		}
+	}
+	return sno_.get();
+}
+
+Dictionary SwStorage::toc_groups() {
+	Dictionary d;
+	if (auto s = sno())
+		for (auto &kv : s->toc().counts_per_group()) d[kv.first] = int64_t(kv.second);
+	return d;
+}
+
+Array SwStorage::toc_entries(int group) {
+	Array a;
+	if (auto s = sno())
+		for (auto &e : s->toc().entries())
+			if (e.group == group) {
+				Dictionary d;
+				d["id"] = e.id;
+				d["name"] = S(e.name);
+				a.push_back(d);
+			}
+	return a;
+}
+
+Dictionary SwStorage::sno_info(int id) {
+	Dictionary d;
+	auto s = sno();
+	if (!s) return d;
+	if (auto e = s->toc().by_id(id)) d["group"] = e->group, d["name"] = S(e->name);
+	try {
+		for (auto p : {sw::game::Part::Meta, sw::game::Part::Payload, sw::game::Part::PayLow, sw::game::Part::PayMed}) {
+			auto b = s->try_read(p, id);
+			d[String(sw::game::part_folder(p))] = b ? int64_t(b->size()) : int64_t(-1);
+			if (p == sw::game::Part::Meta && b && b->size() >= sw::game::SNO_HEADER_SIZE) {
+				auto h = sw::game::SnoHeader::parse(*b);
+				d["format_hash"] = int64_t(h.format_hash);
+			}
+		}
+	} catch (const std::exception &e) {
+		d["error"] = S(e.what());
+	}
+	return d;
+}
+
+bool SwStorage::load_definitions(const String &path) {
+	try {
+		texts_.reset();
+		balance_.reset();
+		anim_index_.reset();
+		actor_index_.reset();
+		defs_ = std::make_unique<sw::game::TypeDefs>(sw::game::TypeDefs::load(sw::read_file(path.utf8().get_data())));
+		return true;
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+		defs_.reset();
+		return false;
+	}
+}
+
+void SwStorage::set_locale(const String &locale) {
+	std::lock_guard<std::mutex> lock(text_lock_);
+	texts_.reset();  // texts of the old locale
+	balance_.reset();
+	if (auto s = sno()) s->set_locale(locale.utf8().get_data());
+}
+
+String SwStorage::record_json(int id) {
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return String();
+	}
+	try {
+		auto rec = s->record(id);
+		if (!rec) {
+			error_ = "no record for SNO " + String::num_int64(id);
+			return String();
+		}
+		sw::game::RecordReader rr(*defs_);
+		rr.sno_name = [s](int32_t ref) {
+			auto e = s->toc().by_id(ref);
+			return e ? e->name : std::string();
+		};
+		std::string out;
+		sw::json::write(out, rr.read_record(*rec, s->record_format_hash(id)), -1);
+		return String::utf8(out.c_str(), int64_t(out.size()));
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+		return String();
+	}
+}
+
+String SwStorage::record_json_whole(int id) {
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return String();
+	}
+	try {
+		auto rec = s->record(id);
+		if (!rec) {
+			error_ = "no record for SNO " + String::num_int64(id);
+			return String();
+		}
+		sw::game::RecordReader rr(*defs_);
+		rr.sno_name = [s](int32_t ref) {
+			auto e = s->toc().by_id(ref);
+			return e ? e->name : std::string();
+		};
+		// The arrays a record keeps in its payload part (a look's bones with their shapes and
+		// joints) are read too.
+		std::optional<sw::Bytes> payload = s->try_read(sw::game::Part::Payload, id);
+		if (payload) rr.external = &*payload;
+		std::string out;
+		sw::json::write(out, rr.read_record(*rec, s->record_format_hash(id)), -1);
+		return String::utf8(out.c_str(), int64_t(out.size()));
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+		return String();
+	}
+}
+
+Dictionary SwStorage::texture_image(int id, int level, bool hdr) {
+	Dictionary d;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return d;
+	}
+	try {
+		auto rec = s->record(id);
+		if (!rec) {
+			error_ = "no record for SNO " + String::num_int64(id);
+			return d;
+		}
+		sw::game::RecordReader rr(*defs_);
+		auto t = sw::game::Texture::from_record(id, rr.read_record(*rec, s->record_format_hash(id)), *rec);
+		for (auto &lv : t.levels) {
+			if (lv.face != 0 || int(lv.level) < level) continue;
+			std::optional<sw::Bytes> part;
+			try {
+				part = s->try_read(lv.part, id);
+			} catch (const sw::NotFoundError &) {
+				continue;  // listed, not stored locally: try a smaller level
+			}
+			if (!part) continue;
+			PackedByteArray px;
+			if (hdr) {
+				auto f = sw::game::decode_level_float(t, lv, *part);
+				px.resize(int64_t(f.size() * sizeof(float)));
+				std::memcpy(px.ptrw(), f.data(), f.size() * sizeof(float));
+			} else {
+				auto rgba = sw::game::decode_level(t, lv, *part);
+				px.resize(int64_t(rgba.size()));
+				std::copy(rgba.begin(), rgba.end(), px.ptrw());
+			}
+			d["hdr"] = hdr;
+			d["width"] = int64_t(lv.width);
+			d["height"] = int64_t(lv.height);
+			d["level"] = int64_t(lv.level);
+			d["format"] = S(sw::game::tex_format(t.format)->name);
+			d["rgba"] = px;
+			d["full_width"] = int64_t(t.width);
+			d["full_height"] = int64_t(t.height);
+			Array frames;  // atlas pieces: [u0, v0, u1, v1] each
+			for (auto &f : t.frames) frames.push_back(PackedFloat32Array({f.u0, f.v0, f.u1, f.v1}));
+			d["frames"] = frames;
+			return d;
+		}
+		error_ = "texture " + String::num_int64(id) + " has no stored level from " + String::num_int64(level);
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return d;
+}
+
+Dictionary SwStorage::texture_blocks(int id, int level, bool mipmaps) {
+	Dictionary d;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return d;
+	}
+	try {
+		auto rec = s->record(id);
+		if (!rec) {
+			error_ = "no record for SNO " + String::num_int64(id);
+			return d;
+		}
+		sw::game::RecordReader rr(*defs_);
+		auto t = sw::game::Texture::from_record(id, rr.read_record(*rec, s->record_format_hash(id)), *rec);
+		auto fmt = sw::game::tex_format(t.format);
+		if (!fmt || fmt->block_dim <= 1 || t.faces != 1) return d;
+		using K = sw::game::TexFormat::Kind;
+		const char *kind = fmt->kind == K::BC1 ? "BC1" : fmt->kind == K::BC2 ? "BC2" : fmt->kind == K::BC3 ? "BC3" : fmt->kind == K::BC4 ? "BC4" :
+						   fmt->kind == K::BC5 ? "BC5" : fmt->kind == K::BC7 ? "BC7" : nullptr;
+		if (!kind) return d;
+		std::map<sw::game::Part, sw::Bytes> parts;
+		auto part_of = [&](sw::game::Part p) -> const sw::Bytes * {
+			auto it = parts.find(p);
+			if (it != parts.end()) return it->second.empty() ? nullptr : &it->second;
+			std::optional<sw::Bytes> b;
+			try {
+				b = s->try_read(p, id);
+			} catch (const sw::NotFoundError &) {
+			}
+			auto &slot = parts[p];
+			if (b) slot = std::move(*b);
+			return slot.empty() ? nullptr : &slot;
+		};
+		for (size_t i = 0; i < t.levels.size(); ++i) {
+			const auto &lv = t.levels[i];
+			if (lv.face != 0 || int(lv.level) < level) continue;
+			const sw::Bytes *part = part_of(lv.part);
+			if (!part) continue;  // listed, not stored locally: a smaller level
+			bool cut = false;
+			std::vector<uint8_t> all = sw::game::level_blocks(t, lv, *part, &cut);
+			if (all.empty()) return d;
+			// The smaller levels after it, when all of them down to one pixel are stored (what a
+			// picture with mipmaps is to the engine); else the level alone.
+			bool with_mips = false;
+			if (mipmaps) {
+				std::vector<uint8_t> chain = all;
+				uint32_t w = lv.width, h = lv.height, next = lv.level + 1;
+				bool whole = true;
+				while (w > 1 || h > 1) {
+					w = std::max(1u, w >> 1), h = std::max(1u, h >> 1);
+					const sw::game::TexLevel *found = nullptr;
+					for (auto &o : t.levels)
+						if (o.face == 0 && o.level == next) found = &o;
+					const sw::Bytes *op = found && found->width == w && found->height == h ? part_of(found->part) : nullptr;
+					if (!op) {
+						whole = false;
+						break;
+					}
+					std::vector<uint8_t> b = sw::game::level_blocks(t, *found, *op);
+					chain.insert(chain.end(), b.begin(), b.end());
+					++next;
+				}
+				if (whole) all.swap(chain), with_mips = true;
+			}
+			PackedByteArray px;
+			px.resize(int64_t(all.size()));
+			std::memcpy(px.ptrw(), all.data(), all.size());
+			d["width"] = int64_t(lv.width);
+			d["height"] = int64_t(lv.height);
+			d["level"] = int64_t(lv.level);
+			d["kind"] = S(kind);
+			d["format"] = S(fmt->name);
+			d["srgb"] = fmt->srgb;
+			d["cut_out"] = cut;
+			d["mipmaps"] = with_mips;
+			d["data"] = px;
+			d["full_width"] = int64_t(t.width);
+			d["full_height"] = int64_t(t.height);
+			return d;
+		}
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return d;
+}
+
+Dictionary SwStorage::texts(int id) {
+	Dictionary d;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return d;
+	}
+	try {
+		std::lock_guard<std::mutex> lock(text_lock_);   // to the end: the table is texts_' own
+		if (!texts_) texts_ = std::make_unique<sw::game::Texts>(*s, *defs_);
+		auto e = s->toc().by_id(id);
+		const sw::game::StringTable *t = e && e->group == sw::game::STRING_LIST_GROUP ? texts_->list(id) : texts_->list_for(id);
+		if (!t) {
+			error_ = "no string list for SNO " + String::num_int64(id);
+			return d;
+		}
+		for (auto &x : t->entries)
+			if (!d.has(S(x.label))) d[S(x.label)] = S(x.text);
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return d;
+}
+
+String SwStorage::text(int id, const String &label) {
+	Dictionary d = texts(id);
+	Array keys = d.keys();
+	uint32_t h = sw::game::label_hash(label.utf8().get_data());
+	for (int64_t i = 0; i < keys.size(); ++i)
+		if (sw::game::label_hash(String(keys[i]).utf8().get_data()) == h) return d[keys[i]];
+	return String();
+}
+
+String SwStorage::balance_row_json(const String &q) {
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return String();
+	}
+	try {
+		std::lock_guard<std::mutex> lock(text_lock_);
+		if (!balance_) {
+			auto made = std::make_unique<sw::game::Balance>();
+			made->load(*s, *defs_);
+			balance_ = std::move(made);   // whole or not at all
+		}
+		std::string k = q.utf8().get_data();
+		uint32_t gbid = k.rfind("0x", 0) == 0 ? uint32_t(std::stoul(k, nullptr, 16)) : sw::game::gbid_hash(k);
+		auto r = balance_->row(gbid);
+		if (!r) {
+			error_ = "no balance row " + q;
+			return String();
+		}
+		std::string out;
+		sw::json::write(out, balance_->row_value(*r), -1);
+		return S(out);
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+		return String();
+	}
+}
+
+Array SwStorage::links(int id) {
+	Array a;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return a;
+	}
+	try {
+		auto rec = s->record(id);
+		if (!rec) {
+			error_ = "no record for SNO " + String::num_int64(id);
+			return a;
+		}
+		auto l = sw::game::collect_links(*defs_, *rec, s->record_format_hash(id));
+		for (auto &x : l.snos) {
+			Dictionary d;
+			d["sno"] = x.id;
+			auto e = s->toc().by_id(x.id);
+			d["group"] = e ? e->group : x.group;
+			d["name"] = e ? S(e->name) : String();
+			a.push_back(d);
+		}
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return a;
+}
+
+PackedStringArray SwStorage::balance_links(int id) {
+	PackedStringArray a;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return a;
+	}
+	try {
+		auto rec = s->record(id);
+		if (!rec) {
+			error_ = "no record for SNO " + String::num_int64(id);
+			return a;
+		}
+		char b[12];
+		for (auto &g : sw::game::collect_links(*defs_, *rec, s->record_format_hash(id)).gbids) {
+			std::snprintf(b, sizeof b, "0x%08x", g.gbid);
+			a.push_back(String(b));
+		}
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return a;
+}
+
+PackedByteArray SwStorage::model_glb(int id, int lod, int look, bool pbr) {
+	PackedByteArray out;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return out;
+	}
+	try {
+		sw::Bytes glb = sw::game::appearance_glb(*s, *defs_, id, size_t(std::max(0, lod)), size_t(std::max(0, look)), nullptr, pbr);
+		out.resize(int64_t(glb.size()));
+		std::memcpy(out.ptrw(), glb.data(), glb.size());
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return out;
+}
+
+Dictionary SwStorage::model_info(int id) {
+	Dictionary d;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return d;
+	}
+	try {
+		sw::Bytes payload;
+		auto a = sw::game::load_appearance(*s, *defs_, id, payload);
+		d["name"] = S(a.name);
+		d["lods"] = int64_t(a.lod_count());
+		d["bones"] = int64_t(a.bones.size());
+		d["looks"] = int64_t(a.looks.size());
+		Array mats;
+		for (auto &m : a.materials)
+			for (auto &l : m.looks)
+				if (l.material > 0 && !mats.has(l.material)) mats.push_back(l.material);
+		d["materials"] = mats;
+		// In the model's own axes (Z up), which are the Skeleton3D's: export_glb turns the root node only.
+		auto vec = [](float x, float y, float z) { return Vector3(x, y, z); };
+		auto quat = [](const std::array<float, 4> &q) { return Quaternion(q[0], q[1], q[2], q[3]); };
+		Array hps;
+		for (auto &h : a.hardpoints) {
+			Dictionary e;
+			e["name"] = S(sw::game::hardpoint_name(h.hash));
+			e["hash"] = int64_t(h.hash);
+			e["bone"] = h.bone >= 0 ? S(sw::game::bone_name(a.bones[size_t(h.bone)], size_t(h.bone))) : String();
+			e["position"] = vec(h.transform.p[0], h.transform.p[1], h.transform.p[2]);
+			e["rotation"] = quat(h.transform.q);
+			hps.push_back(e);
+		}
+		d["hardpoints"] = hps;
+		// S9 G6: the bones at the bind pose (model space), for models whose GLB carries no skeleton
+		// (the camera rig: its one mesh is hidden)
+		Array skel;
+		for (size_t bi = 0; bi < a.bones.size(); ++bi) {
+			auto &b = a.bones[bi];
+			Dictionary e;
+			e["name"] = S(sw::game::bone_name(b, bi));
+			e["parent"] = b.parent;
+			e["position"] = vec(b.transform.p[0], b.transform.p[1], b.transform.p[2]);
+			e["rotation"] = quat(b.transform.q);
+			skel.push_back(e);
+		}
+		d["skeleton"] = skel;
+		Array cloth;
+		for (size_t ci = 0; ci < a.cloth.size(); ++ci) {
+			auto &c = a.cloth[ci];
+			Dictionary e;
+			// Which LOD carries it, and the ClothDefinition (tuning) per look, from its sub-object's material.
+			PackedInt32Array tunings;
+			int64_t lod_of = -1;
+			for (auto &ch : a.chunks)
+				for (size_t li = 0; li < ch.lods.size(); ++li)
+					for (auto &so : ch.lods[li].sub_objects)
+						if (so.cloth == int32_t(ci)) {
+							lod_of = int64_t(li);
+							if (so.material >= 0 && size_t(so.material) < a.materials.size())
+								for (auto &lk : a.materials[size_t(so.material)].looks) tunings.push_back(lk.cloth);
+						}
+			e["lod"] = lod_of;
+			e["tuning"] = tunings;
+			e["name"] = S(c.name);
+			e["vertices"] = int64_t(c.vertex_count);
+			e["kinematic"] = int64_t(c.kinematic_count);
+			PackedVector3Array bind;
+			for (size_t v = 0; v < c.vertex_count; ++v) bind.push_back(vec(c.bind[v * 3], c.bind[v * 3 + 1], c.bind[v * 3 + 2]));
+			e["bind"] = bind;
+			PackedFloat32Array im, w, len;
+			for (float x : c.inv_mass) im.push_back(x);
+			for (float x : c.weights) w.push_back(x);
+			for (float x : c.lengths) len.push_back(x);
+			e["inv_mass"] = im, e["weights"] = w, e["lengths"] = len;
+			PackedInt32Array roots;
+			PackedFloat32Array tether;
+			for (int32_t x : c.root) roots.push_back(x);
+			for (float x : c.tether) tether.push_back(x);
+			e["roots"] = roots, e["tether"] = tether;
+			PackedInt32Array dr, fo, ta, co;
+			for (int32_t x : c.drivers) dr.push_back(x);
+			for (int32_t x : c.follower) fo.push_back(x);
+			for (int32_t x : c.tangent) ta.push_back(x);
+			for (uint32_t x : c.constraints) co.push_back(int32_t(x));
+			e["drivers"] = dr, e["follower"] = fo, e["tangent"] = ta, e["constraints"] = co;
+			Array caps;
+			for (auto &k : c.capsules) {
+				Dictionary cd;
+				cd["bone"] = k.bone;
+				cd["position"] = vec(k.local.p[0], k.local.p[1], k.local.p[2]);
+				cd["rotation"] = quat(k.local.q);
+				cd["radius1"] = k.radius1, cd["radius2"] = k.radius2, cd["height"] = k.height;
+				caps.push_back(cd);
+			}
+			e["capsules"] = caps;
+			cloth.push_back(e);
+		}
+		d["cloth"] = cloth;
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return d;
+}
+
+Array SwStorage::model_actors(int id) {
+	Array out;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return out;
+	}
+	try {
+		if (!actor_index_) actor_index_ = std::make_unique<std::map<int32_t, std::vector<sw::game::ActorInfo>>>(sw::game::actor_index(*s, *defs_));
+		auto it = actor_index_->find(id);
+		if (it == actor_index_->end()) return out;
+		for (auto &a : it->second) {
+			Dictionary d;
+			d["id"] = a.id;
+			d["name"] = S(a.name);
+			Array addons;
+			for (auto &o : a.addons) {
+				Dictionary e;
+				e["type"] = int64_t(o.type);
+				e["appearance"] = o.appearance;
+				auto te = s->toc().by_id(o.appearance);
+				e["name"] = S(te ? te->name : std::string());
+				addons.push_back(e);
+			}
+			d["addons"] = addons;
+			Array loadouts;
+			for (auto &l : a.loadouts) {
+				Dictionary e;
+				e["main_hand"] = l.main_hand;
+				e["off_hand"] = l.off_hand;
+				loadouts.push_back(e);
+			}
+			d["loadouts"] = loadouts;
+			d["npc_set"] = a.npc_set;
+			d["npc_looks"] = int64_t(a.npc_looks.size());
+			out.push_back(d);
+		}
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return out;
+}
+
+Dictionary SwStorage::item_look(int item) {
+	Dictionary d;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return d;
+	}
+	try {
+		auto l = sw::game::item_look(*s, *defs_, item);
+		d["item"] = l.item;
+		d["name"] = S(l.name);
+		d["actor"] = l.actor;
+		d["appearance"] = l.appearance;
+		d["item_type"] = l.item_type;
+		auto te = s->toc().by_id(l.item_type);
+		d["type_name"] = S(te ? te->name : std::string());
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return d;
+}
+
+Dictionary SwStorage::actor_animations(int actor) {
+	Dictionary d;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return d;
+	}
+	try {
+		auto a = sw::game::load_actor(*s, *defs_, actor);
+		d["name"] = S(a.name);
+		d["appearance"] = a.appearance;
+		Dictionary an;
+		for (auto &kv : sw::game::actor_animations(*s, *defs_, a)) an[S(kv.first)] = kv.second;
+		d["animations"] = an;
+		// 10 M8: a player's body parts (empty unless the appearance is "<prefix>_base00"), in the
+		// armour set it starts with (HYPOTHESIS, see hero_start_set): arAppearanceSets[0] ->
+		// arAppearances[0], "<prefix>_<set>_<slot>" (actor 176832 -> 1674011 -> barM_stor196_TRS)
+		sw::game::hero_start_set.clear();
+		try {
+			sw::game::RecordReader rr(*defs_);
+			auto read = [&](int id) -> std::optional<sw::json::Value> {
+				auto rec = id > 0 ? s->record(id) : std::nullopt;
+				if (!rec) return std::nullopt;
+				return rr.read_record(*rec, s->record_format_hash(id));
+			};
+			auto sno_of = [](const sw::json::Value &v) -> int32_t {
+				if (auto n = v.find("sno")) return int32_t(n->as_int(-1));
+				return int32_t(v.as_int(-1));
+			};
+			auto ar = read(actor);
+			auto sets = ar ? ar->find("arAppearanceSets") : nullptr;
+			if (sets && sets->is_array() && !sets->items.empty()) {
+				auto set = read(sno_of(sets->items[0]));
+				auto apps = set ? set->find("arAppearances") : nullptr;
+				if (apps && apps->is_array() && !apps->items.empty()) {
+					auto te = s->toc().by_id(sno_of(apps->items[0]));
+					std::string n = te ? te->name : std::string();
+					auto a1 = n.find('_'), a2 = n.rfind('_');
+					if (a1 != std::string::npos && a2 > a1) sw::game::hero_start_set = n.substr(a1 + 1, a2 - a1 - 1);
+				}
+			}
+		} catch (const std::exception &e) {
+			error_ = S(e.what());
+		}
+		Array parts;
+		for (auto &p : sw::game::hero_body(*s, a)) {
+			Dictionary e;
+			e["name"] = S(p.name);
+			e["appearance"] = p.appearance;
+			parts.push_back(e);
+		}
+		d["hero_parts"] = parts;
+		// 10 M10: the skin carrier and the stand-in materials it replaces
+		std::vector<sw::game::HeroPart> hp;
+		for (auto &p : sw::game::hero_body(*s, a)) hp.push_back(p);
+		auto skin = sw::game::hero_skin(*s, *defs_, hp);
+		d["skin_carrier"] = skin.carrier;
+		Array stand;
+		for (int32_t m : skin.stand_ins) stand.push_back(m);
+		d["skin_stand_ins"] = stand;
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return d;
+}
+
+Dictionary SwStorage::npc(int actor, int look) {
+	Dictionary d;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return d;
+	}
+	try {
+		auto a = sw::game::load_actor(*s, *defs_, actor);
+		d["actor"] = a.id;
+		d["name"] = S(a.name);
+		d["appearance"] = a.appearance;
+		d["looks"] = int64_t(a.npc_looks.size());
+		Array parts;
+		for (auto &p : sw::game::npc_body(*s, *defs_, a, size_t(std::max(0, look))).parts) {
+			Dictionary e;
+			e["type"] = p.type;
+			e["suffix"] = S(sw::game::npc_part_suffix(p.type));
+			e["appearance"] = p.appearance;
+			e["name"] = S(p.name);
+			e["style"] = p.style;
+			parts.push_back(e);
+		}
+		d["parts"] = parts;
+		Array loadouts;
+		for (auto &l : a.loadouts) {
+			Dictionary e;
+			e["main_hand"] = l.main_hand;
+			e["off_hand"] = l.off_hand;
+			loadouts.push_back(e);
+		}
+		d["loadouts"] = loadouts;
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return d;
+}
+
+Dictionary SwStorage::scene_layout(int id) { return layout_of(id, {}); }
+
+Dictionary SwStorage::marker_sets_layout(const PackedInt32Array &marker_sets) {
+	std::vector<int32_t> ids;
+	for (int64_t i = 0; i < marker_sets.size(); ++i) ids.push_back(marker_sets[i]);
+	return layout_of(-1, ids);
+}
+
+Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets) {
+	Dictionary d;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return d;
+	}
+	try {
+		auto sc = marker_sets.empty() && id > 0 ? *scene_of(id) : sw::game::load_layout(*s, *defs_, id, marker_sets);
+		{
+			// G8: every instance stays; its condition goes with it and the caller hides it
+			// (condition_holds), so that a quest phase can show it later
+			PackedInt32Array conds;
+			int64_t failing = 0;
+			for (auto &in : sc.instances) {
+				conds.push_back(in.condition);
+				if (in.condition > 0 && !condition_holds(in.condition)) ++failing;
+			}
+			d["instance_conditions"] = conds;
+			d["hidden_by_condition"] = failing;
+		}
+		d["id"] = sc.id;
+		d["name"] = S(sc.name);
+		d["grid"] = sc.grid > 0 ? sc.grid : 96.0f;   // flGridSize: metres across the scene (W6s)
+		d["appearance"] = sc.appearance;
+		d["tile"] = Vector2(sc.tile_x, sc.tile_y);
+		d["nested"] = int64_t(sc.nested);
+		d["actors"] = int64_t(sc.actors_placed);
+		Array bounds;
+		bounds.push_back(Vector3(sc.bounds_center[0], sc.bounds_center[1], sc.bounds_center[2]));
+		bounds.push_back(Vector3(sc.bounds_extent[0], sc.bounds_extent[1], sc.bounds_extent[2]));
+		d["bounds"] = bounds;
+		Array layers;
+		for (auto &l : sc.layers) {
+			Dictionary e;
+			e["marker_set"] = l.marker_set;
+			e["name"] = S(l.name);
+			e["instances"] = int64_t(l.instances);
+			e["markers"] = int64_t(l.markers);
+			layers.push_back(e);
+		}
+		d["layers"] = layers;
+		PackedInt32Array apps, looks, actors;
+		PackedFloat32Array xf;
+		for (auto &i : sc.instances) {
+			apps.push_back(i.appearance);
+			actors.push_back(i.actor);
+			looks.push_back(i.look_index);
+			for (float v : i.position) xf.push_back(v);
+			for (float v : i.rotation) xf.push_back(v);
+			for (float v : i.scale) xf.push_back(v);
+		}
+		d["instances"] = apps;
+		d["looks"] = looks;
+		d["instance_actors"] = actors;  // W3a: the actor an instance was placed for, else -1
+		{
+			PackedInt32Array fades, hides, methods, sources;  // G7: fade group and IGC hide group per instance (0: none)
+			for (auto &i : sc.instances)
+				fades.push_back(i.fade_group), hides.push_back(i.hide_group), methods.push_back(i.fade_method),
+					sources.push_back(i.source_set), sources.push_back(i.source_index);
+			d["instance_fades"] = fades;
+			d["instance_fade_methods"] = methods;  // the source marker's tPrefabData.eFadeMethod
+			d["instance_sources"] = sources;       // (snoDebugMarkerSet, nDebugMarkerIndex) per instance
+			d["instance_hides"] = hides;
+		}
+		d["transforms"] = xf;
+		Array markers;
+		for (auto &m : sc.markers) {
+			Dictionary e;
+			e["group"] = m.group;
+			e["sno"] = m.sno;
+			e["type"] = m.type;
+			e["id"] = m.id;
+			e["layer"] = m.layer;
+			e["position"] = Vector3(m.position[0], m.position[1], m.position[2]);
+			e["rotation"] = Quaternion(m.rotation[0], m.rotation[1], m.rotation[2], m.rotation[3]);
+			e["scale"] = Vector3(m.scale[0], m.scale[1], m.scale[2]);
+			markers.push_back(e);
+		}
+		d["markers"] = markers;
+		Array fvols;  // W10: fade volumes (the hero inside hides the fade group)
+		for (auto &f : sc.fade_volumes) {
+			Dictionary e;
+			e["position"] = Vector3(f.position[0], f.position[1], f.position[2]);
+			e["rotation"] = Quaternion(f.rotation[0], f.rotation[1], f.rotation[2], f.rotation[3]);
+			e["scale"] = Vector3(f.scale[0], f.scale[1], f.scale[2]);
+			e["shape"] = f.shape;
+			e["behavior"] = f.behavior;
+			e["group"] = f.group;
+			e["layer"] = f.layer;
+			e["id"] = f.id;
+			fvols.push_back(e);
+		}
+		d["fade_volumes"] = fvols;
+		Array locators;  // S9 G6: named locators (cutscene origins)
+		for (auto &l : sc.locators) {
+			Dictionary e;
+			e["hash"] = int64_t(l.hash);
+			e["layer"] = l.layer;
+			e["position"] = Vector3(l.position[0], l.position[1], l.position[2]);
+			e["rotation"] = Quaternion(l.rotation[0], l.rotation[1], l.rotation[2], l.rotation[3]);
+			e["kind"] = l.kind;
+			e["fov"] = l.fov;
+			Array nodes;
+			for (auto &k : l.nodes)
+				nodes.push_back(Transform3D(Basis(Quaternion(k.rotation[0], k.rotation[1], k.rotation[2], k.rotation[3])), Vector3(k.position[0], k.position[1], k.position[2])));
+			e["nodes"] = nodes;
+			locators.push_back(e);
+		}
+		d["locators"] = locators;
+		Array terrains;
+		for (auto &t : sc.terrains) {
+			Dictionary e;
+			e["position"] = Vector3(t.position[0], t.position[1], t.position[2]);
+			e["rotation"] = Quaternion(t.rotation[0], t.rotation[1], t.rotation[2], t.rotation[3]);
+			e["size"] = Vector2(t.size_x, t.size_y);
+			e["density"] = t.density;
+			e["nested"] = t.nested;
+			if (t.has_triangles) {
+				PackedInt32Array tri;
+				tri.resize(int64_t(t.triangles.size()));
+				for (size_t k = 0; k < t.triangles.size(); ++k) tri[int64_t(k)] = int32_t(t.triangles[k]);
+				e["triangles"] = tri;
+			}
+			e["samples"] = Vector2i(t.samples_x, t.samples_y);
+			e["unit"] = sw::game::terrain_unit;
+			e["material"] = t.material;
+			e["water"] = t.water;
+			PackedFloat32Array raw;
+			raw.resize(int64_t(t.raw.size()));
+			std::memcpy(raw.ptrw(), t.raw.data(), t.raw.size() * sizeof(float));
+			e["raw"] = raw;
+			PackedInt32Array layers;
+			for (int32_t l : t.layers) layers.push_back(l);
+			e["layers"] = layers;
+			if (!t.mask.empty()) {
+				PackedByteArray px;
+				px.resize(int64_t(t.mask.size()));
+				std::memcpy(px.ptrw(), t.mask.data(), t.mask.size());
+				e["mask"] = Image::create_from_data(t.mask_w, t.mask_h, false, Image::FORMAT_RGBA8, px);
+				PackedByteArray ids;
+				ids.resize(int64_t(t.mask_ids.size()));
+				std::memcpy(ids.ptrw(), t.mask_ids.data(), t.mask_ids.size());
+				e["mask_ids"] = Image::create_from_data(t.mask_w, t.mask_h, false, Image::FORMAT_RGBA8, ids);
+			}
+			terrains.push_back(e);
+		}
+		d["terrains"] = terrains;
+		Array lights;
+		for (auto &l : sc.lights) {
+			Dictionary e;
+			e["type"] = l.type;
+			e["position"] = Vector3(l.position[0], l.position[1], l.position[2]);
+			e["rotation"] = Quaternion(l.rotation[0], l.rotation[1], l.rotation[2], l.rotation[3]);
+			e["color"] = Color(l.color[0], l.color[1], l.color[2]);
+			e["intensity"] = l.intensity;
+			e["radius"] = l.radius;
+			e["falloff"] = l.falloff;
+			e["hotspot"] = l.hotspot;
+			e["exponent"] = l.exponent;
+			e["bias"] = l.bias;
+			e["affects"] = l.affects;
+			e["sno"] = l.sno;
+			e["condition"] = l.condition;
+			lights.push_back(e);
+		}
+		d["lights"] = lights;
+		Array particles;
+		for (auto &p : sc.particles) {
+			Dictionary e;
+			e["particle"] = p.particle;
+			e["effect_group"] = p.effect_group;
+			e["position"] = Vector3(p.position[0], p.position[1], p.position[2]);
+			e["rotation"] = Quaternion(p.rotation[0], p.rotation[1], p.rotation[2], p.rotation[3]);
+			e["scale"] = p.scale;
+			e["condition"] = p.condition;
+			particles.push_back(e);
+		}
+		d["particles"] = particles;
+		d["effect_groups"] = int64_t(sc.effect_groups);
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return d;
+}
+
+void SwStorage::set_hero_style(int face, int hair, bool armour, int beard, int jewelry) {
+	sw::game::hero_style = {face, hair, armour, beard, jewelry};
+}
+
+void SwStorage::set_hero_looks(int eye, int makeup, int marking, int marking_color) {
+	sw::game::HeroLooks l;
+	auto s = sno();
+	if (s && defs_) {
+		sw::game::RecordReader rr(*defs_);
+		auto read = [&](int id) -> std::optional<sw::json::Value> {
+			if (id <= 0) return std::nullopt;
+			try {
+				auto rec = s->record(id);
+				if (rec) return rr.read_record(*rec, s->record_format_hash(id));
+			} catch (const std::exception &e) {
+				error_ = S(e.what());
+			}
+			return std::nullopt;
+		};
+		auto sno_of = [](const sw::json::Value &v, const char *k) -> int32_t {
+			auto f = v.find(k);
+			if (!f) return -1;
+			if (auto n = f->find("sno")) return int32_t(n->as_int(-1));  // {"sno", "name"} when named
+			return int32_t(f->as_int(-1));
+		};
+		auto rgb = [](const sw::json::Value *a, std::array<float, 3> &out) {
+			if (!a || !a->is_array() || a->items.size() < 3) return false;
+			for (int k = 0; k < 3; ++k) out[k] = float(a->items[k].num) / 255.f;
+			return true;
+		};
+		if (auto v = read(eye)) l.eye = rgb(v->find("rgbaIrisInner"), l.iris_inner) && rgb(v->find("rgbaIrisOuter"), l.iris_outer);
+		if (auto v = read(makeup)) {
+			l.makeup = sno_of(*v, "snoMakeup");
+			if (auto f = v->find("flIntensity")) l.makeup_intensity = float(f->num);
+		}
+		int32_t color = marking_color;
+		if (auto v = read(marking)) {
+			l.mark_face = sno_of(*v, "snoMaskFace"), l.mark_body = sno_of(*v, "snoMaskBody");
+			if (color <= 0) color = sno_of(*v, "snoDefaultColor");
+		}
+		bool paint = false;
+		if (auto v = read(color))
+			if (auto a = v->find("arPaintColorSamples"); a && a->is_array() && a->items.size() >= 3) {
+				paint = true;
+				for (int i = 0; i < 3; ++i)
+					for (int k = 0; k < 3; ++k) l.mark_paint[i][k] = float(a->items[i].items[k].num);
+			}
+		if (!paint) l.mark_face = l.mark_body = -1;
+	}
+	sw::game::hero_looks = l;
+}
+
+void SwStorage::set_texture_max_size(int size) { sw::game::texture_max_size = uint32_t(std::max(0, size)); }
+
+Array SwStorage::dyes() {
+	Array out;
+	auto s = sno();
+	if (!s || !defs_) return out;
+	for (auto &d : sw::game::all_dyes(*s, *defs_)) {
+		Dictionary e;
+		e["id"] = d.id;
+		e["name"] = S(d.name);
+		e["hidden"] = d.hidden;
+		Array sw;
+		for (auto &c : d.swatch) sw.push_back(Color(c[0] / 255.0f, c[1] / 255.0f, c[2] / 255.0f));
+		e["swatch"] = sw;
+		out.push_back(e);
+	}
+	return out;
+}
+
+Array SwStorage::wardrobe(int actor) {
+	Array out;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return out;
+	}
+	try {
+		auto a = sw::game::load_actor(*s, *defs_, actor);
+		for (auto &slot : sw::game::wardrobe(*s, *defs_, a)) {
+			Array list;
+			for (auto &w : slot) {
+				Dictionary e;
+				e["item"] = w.item;
+				e["style"] = w.style;
+				e["appearance"] = w.appearance;
+				e["name"] = S(w.item_name);
+				e["part"] = S(w.part_name);
+				PackedInt32Array d;
+				for (int32_t x : w.dyes) d.push_back(x);
+				e["dyes"] = d;
+				list.push_back(e);
+			}
+			out.push_back(list);
+		}
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return out;
+}
+
+Array SwStorage::wardrobe_gear(int actor) {
+	Array out;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return out;
+	}
+	try {
+		int cls = sw::game::player_looks(*s, *defs_, actor).player_class;
+		for (auto &slot : sw::game::wardrobe_gear(*s, *defs_, cls)) {
+			Array list;
+			for (auto &g : slot) {
+				Dictionary e;
+				e["item"] = g.item;
+				e["name"] = S(g.item_name);
+				e["actor"] = S(g.actor_name);
+				e["type"] = S(g.type_name);
+				list.push_back(e);
+			}
+			out.push_back(list);
+		}
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return out;
+}
+
+Dictionary SwStorage::rider_anims(int actor, int mount_type) {
+	Dictionary d;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return d;
+	}
+	try {
+		auto a = sw::game::load_actor(*s, *defs_, actor);
+		auto r = sw::game::rider_anims(*s, *defs_, a, mount_type);
+		d["anim_set"] = r.anim_set;
+		d["set_name"] = S(r.set_name);
+		Dictionary anims;
+		for (auto &[k, v] : r.anims) anims[S(k)] = v;
+		d["anims"] = anims;
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return d;
+}
+
+Array SwStorage::mount_gear() {
+	Array out;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return out;
+	}
+	try {
+		for (auto &list : sw::game::mount_gear(*s, *defs_)) {
+			Array a;
+			for (auto &m : list) {
+				Dictionary e;
+				e["item"] = m.item;
+				e["name"] = S(m.item_name);
+				e["type"] = S(m.type_name);
+				e["target"] = m.target;
+				e["target_name"] = S(m.target_name);
+				e["body"] = S(m.body);
+				a.push_back(e);
+			}
+			out.push_back(a);
+		}
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return out;
+}
+
+Dictionary SwStorage::wardrobe_pose(int actor, int main, int off) {
+	Dictionary d;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return d;
+	}
+	try {
+		auto p = sw::game::wardrobe_pose(*s, *defs_, sw::game::load_actor(*s, *defs_, actor), main, off);
+		d["weapon_class"] = p.weapon_class;
+		d["anim_set"] = p.anim_set;
+		d["set_name"] = S(p.set_name);
+		d["anim"] = p.anim;
+		d["anim_name"] = S(p.anim_name);
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return d;
+}
+
+void SwStorage::set_hero_armour(PackedInt32Array styles) {
+	for (int k = 0; k < 5; ++k) sw::game::hero_style.armour_style[size_t(k)] = k < styles.size() ? styles[k] : 0;
+}
+
+void SwStorage::set_dye(int id) {
+	auto s = sno();
+	sw::game::chosen_dye = sw::game::Dye{};
+	if (!s || !defs_ || id <= 0) return;
+	if (auto d = sw::game::read_dye(*s, *defs_, id)) sw::game::chosen_dye = *d;
+}
+
+void SwStorage::set_hair_color(int id) {
+	// 10 M10: a HairColorDefinition (group 134): rgbaColors items 0, 2, 1 as root, mid, tip (M11)
+	auto s = sno();
+	if (!s || !defs_) return;
+	try {
+		auto rec = s->record(id);
+		if (!rec) return;
+		sw::game::RecordReader rr(*defs_);
+		auto v = rr.read_record(*rec, s->record_format_hash(id));
+		auto c = v.find("rgbaColors");
+		if (!c || !c->is_array() || c->items.size() < 3) return;
+		for (int i = 0; i < 3; ++i)
+			for (int k = 0; k < 3; ++k) sw::game::hero_hair_color[i][k] = uint8_t(c->items[sw::game::HAIR_STOPS[i]].items[k].as_int());
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+}
+
+static Color color8(const uint8_t *c, uint8_t a = 255) { return Color(c[0] / 255.0f, c[1] / 255.0f, c[2] / 255.0f, a / 255.0f); }
+
+Array SwStorage::hair_colors(int actor) {
+	Array out;
+	auto s = sno();
+	if (!s || !defs_) return out;
+	try {
+		int cls = -1;
+		if (actor > 0) cls = sw::game::player_looks(*s, *defs_, actor).player_class;
+		for (auto &h : sw::game::hair_colors(*s, *defs_)) {
+			if (cls >= 0 && cls < 8 && !h.usable[cls]) continue;
+			Dictionary d;
+			d["id"] = h.id;
+			d["name"] = S(h.name);
+			d["root"] = color8(h.colors[0].data());
+			d["color"] = color8(h.colors[1].data());
+			d["tip"] = color8(h.colors[2].data());
+			out.push_back(d);
+		}
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return out;
+}
+
+Array SwStorage::skin_colors(int actor) {
+	Array out;
+	auto s = sno();
+	if (!s || !defs_) return out;
+	try {
+		auto looks = sw::game::player_looks(*s, *defs_, actor);
+		for (size_t i = 0; i < looks.skin.size(); ++i) {
+			auto &c = looks.skin[i];
+			Dictionary d;
+			d["index"] = int64_t(i);
+			d["label"] = S(c.label);
+			d["color"] = color8(c.ui.data(), c.ui[3]);
+			d["base"] = c.tint.base;
+			d["hue"] = c.tint.hue;
+			d["saturation"] = c.tint.saturation;
+			d["value"] = c.tint.value;
+			d["darken"] = c.tint.darken;
+			out.push_back(d);
+		}
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return out;
+}
+
+void SwStorage::set_skin_color(int actor, int index) {
+	// 10 M11 (HYPOTHESIS): see SkinTint in core/src/game/model_export.h
+	sw::game::hero_skin_tint = {};
+	auto s = sno();
+	if (!s || !defs_ || index < 0) return;
+	try {
+		auto looks = sw::game::player_looks(*s, *defs_, actor);
+		if (size_t(index) < looks.skin.size()) sw::game::hero_skin_tint = looks.skin[size_t(index)].tint;
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+}
+
+Dictionary SwStorage::world_layout(int id) {
+	Dictionary d;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return d;
+	}
+	try {
+		auto w = sw::game::load_world(*s, *defs_, id);
+		d["id"] = w.id;
+		d["name"] = S(w.name);
+		Array chunks;
+		for (auto &c : w.chunks) {
+			Dictionary e;
+			e["scene"] = c.scene;
+			e["position"] = Vector3(c.position[0], c.position[1], c.position[2]);
+			e["rotation"] = Quaternion(c.rotation[0], c.rotation[1], c.rotation[2], c.rotation[3]);
+			e["level_area"] = c.level_area;
+			chunks.push_back(e);
+		}
+		d["chunks"] = chunks;
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return d;
+}
+
+namespace {
+struct DungeonCache {
+	std::multimap<int32_t, sw::tables::SnoRef> edges;
+	std::unique_ptr<sw::dungeon::SceneTileCache> tiles;
+	// scene -> the floor's height (m) at its exit on each side (x-, x+, y-, y+), NAN where none
+	std::map<int32_t, std::array<float, 4>> exit_z;
+};
+}  // namespace
+
+Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimeter, int mask_open, float rise_min) {
+	Dictionary d;
+	auto s = sno();
+	if (!s || !defs_ || !storage_) {
+		error_ = "open a game folder and load definitions first";
+		return d;
+	}
+	try {
+		if (!dungeon_) {
+			auto c = std::make_shared<DungeonCache>();
+			c->edges = sw::dungeon::dungeon_edges(*storage_);
+			c->tiles = std::make_unique<sw::dungeon::SceneTileCache>(*s, *defs_);
+			dungeon_ = c;
+		}
+		auto &c = *static_cast<DungeonCache *>(dungeon_.get());
+		auto pools = sw::dungeon::dungeon_pools(id, c.edges, *c.tiles);
+		if (pools.tiles.empty()) {
+			error_ = "no dungeon tile pools for this world";
+			return d;
+		}
+		sw::dungeon::Params p;
+		if (length > 0) p.main_length = length;
+		auto l = sw::dungeon::Generator(pools.tiles, p).run(uint64_t(seed));
+		auto e = s->toc().by_id(id);
+		d["name"] = S(e ? e->name : std::to_string(id));
+		d["ok"] = l.ok;
+		std::string note = std::to_string(l.placed.size()) + " tiles placed, " + std::to_string(l.joints) + " joints, " +
+						   std::to_string(l.bad_joints) + " bad, " + std::to_string(l.open_exits) + " open exits";
+		for (auto &n : l.notes) note += "; " + n;
+		d["note"] = S(note);
+		// The tiles' heights. A dungeon's tiles stand at one height in their records, and a
+		// transition tile ("TR8") is left 8 m higher than it is entered: the first tile stands at 0,
+		// each next one so that the floors of the joined exits meet; a tile no exit leads to stays
+		// at 0. An exit's floor: the tile's navigation grid alone (cells, ground, collision, props),
+		// its standing places joined into regions (4-way, a step of one voxel up or down); of the
+		// regions that touch the tile's exits, the one touching the most exits (then the largest)
+		// gives each exit the median height of its places along that edge.
+		auto exit_z_of = [&](const sw::dungeon::Tile &t) -> std::array<float, 4> {
+			auto it = c.exit_z.find(t.id);
+			if (it != c.exit_z.end()) return it->second;
+			std::array<float, 4> out{NAN, NAN, NAN, NAN};
+			Array one;
+			Dictionary ch;
+			ch["scene"] = t.id;
+			ch["position"] = Vector3();
+			ch["rotation"] = Quaternion();
+			// the tile's minimap mask closes what the game's map shows as no way (wall tops), as in
+			// play (scenes.gd _walk_masks)
+			if (auto me = s->toc().by_name(44, "mmap_" + t.name)) {
+				Dictionary img = texture_image(me->id, 0, false);
+				if (!img.is_empty()) {
+					PackedByteArray rgba = img["rgba"], m;
+					int mw = int(img["width"]), mh = int(img["height"]);
+					m.resize(int64_t(mw) * mh);
+					for (int64_t k = 0; k < m.size(); ++k) m[k] = rgba[k * 4];
+					ch["mask"] = m, ch["mask_w"] = mw, ch["mask_h"] = mh;
+					ch["mask_size"] = 32.0 * double(t.w);
+					ch["mask_open"] = mask_open;
+				}
+			}
+			one.push_back(ch);
+			std::unique_ptr<sw::game::NavGrid> g;
+			nav_grid_of(one, g);
+			if (g) {
+				using namespace sw::dungeon;
+				const float st = sw::game::NavGrid::STEP;
+				const int per = int(32.0f / st), nx = t.w * per, ny = t.h * per, Z0 = -80, Z1 = 160, nz = Z1 - Z0;
+				std::vector<int32_t> reg(size_t(nx) * ny * nz, -2);  // -2 no standing place, -1 not visited
+				auto at = [&](int x, int y, int z) -> int32_t & { return reg[(size_t(y) * nx + x) * nz + size_t(z - Z0)]; };
+				for (int y = 0; y < ny; ++y)
+					for (int x = 0; x < nx; ++x)
+						for (int z = Z0; z < Z1; ++z)
+							if (g->standable(x, y, z)) at(x, y, z) = -1;
+				// an exit's strip along its edge: 1 m deep, or deeper (2, 4, 8 m) where the map's mask
+				// or a door's sill leaves no standing place in the first metre
+				std::array<int, 4> deep{2, 2, 2, 2};
+				auto side_in = [&](int x, int y, int sd, int dp) {
+					int seg = t.exit_seg[size_t(sd)];
+					if (sd == XM) return x < dp && y / per == seg;
+					if (sd == XP) return x >= nx - dp && y / per == seg;
+					if (sd == YM) return y < dp && x / per == seg;
+					return y >= ny - dp && x / per == seg;
+				};
+				for (int sd = 0; sd < 4; ++sd) {
+					if (!(t.mask & bit_of_side(sd))) continue;
+					for (int dp = 2; dp <= 16; dp *= 2) {
+						bool any = false;
+						for (int y = 0; y < ny && !any; ++y)
+							for (int x = 0; x < nx && !any; ++x) {
+								if (!side_in(x, y, sd, dp)) continue;
+								for (int z = Z0; z < Z1 && !any; ++z) any = at(x, y, z) == -1;
+							}
+						deep[size_t(sd)] = dp;
+						if (any) break;
+					}
+				}
+				auto side_of = [&](int x, int y, int sd) { return side_in(x, y, sd, deep[size_t(sd)]); };
+				struct Region {
+					size_t n = 0;
+					std::array<std::vector<int>, 4> z;
+				};
+				std::vector<Region> regions;
+				std::vector<std::array<int, 3>> stack;
+				for (int y = 0; y < ny; ++y)
+					for (int x = 0; x < nx; ++x)
+						for (int z = Z0; z < Z1; ++z) {
+							if (at(x, y, z) != -1) continue;
+							bool edge = false;
+							for (int sd = 0; sd < 4; ++sd) edge = edge || ((t.mask & bit_of_side(sd)) && side_of(x, y, sd));
+							if (!edge) continue;  // regions are grown from the exits only
+							int32_t id = int32_t(regions.size());
+							regions.emplace_back();
+							at(x, y, z) = id;
+							stack.push_back({x, y, z});
+							while (!stack.empty()) {
+								auto k = stack.back();
+								stack.pop_back();
+								auto &r = regions[size_t(id)];
+								++r.n;
+								for (int sd = 0; sd < 4; ++sd)
+									if ((t.mask & bit_of_side(sd)) && side_of(k[0], k[1], sd)) r.z[size_t(sd)].push_back(k[2]);
+								for (int q = 0; q < 4; ++q) {
+									int qx = k[0] + DI[q], qy = k[1] + DJ[q];
+									if (qx < 0 || qy < 0 || qx >= nx || qy >= ny) continue;
+									for (int dz = -1; dz <= 1; ++dz) {
+										int qz = k[2] + dz;
+										if (qz < Z0 || qz >= Z1 || at(qx, qy, qz) != -1) continue;
+										at(qx, qy, qz) = id;
+										stack.push_back({qx, qy, qz});
+									}
+								}
+							}
+						}
+				int best = -1, best_sides = 0;
+				for (size_t k = 0; k < regions.size(); ++k) {
+					int sides = 0;
+					for (int sd = 0; sd < 4; ++sd) sides += regions[k].z[size_t(sd)].empty() ? 0 : 1;
+					if (sides > best_sides || (sides == best_sides && best >= 0 && regions[k].n > regions[size_t(best)].n)) best = int(k), best_sides = sides;
+				}
+				if (best >= 0)
+					for (int sd = 0; sd < 4; ++sd) {
+						auto v = regions[size_t(best)].z[size_t(sd)];
+						if (v.empty()) continue;
+						std::nth_element(v.begin(), v.begin() + long(v.size() / 2), v.end());
+						out[size_t(sd)] = float(v[v.size() / 2]) * st;
+					}
+				// an exit with no standing place along its edge (a boss room's door, closed in the
+				// map's mask): the standing place nearest to the middle of the exit, the lowest there
+				for (int sd = 0; sd < 4; ++sd) {
+					if (!(t.mask & bit_of_side(sd)) || !std::isnan(out[size_t(sd)])) continue;
+					int seg = t.exit_seg[size_t(sd)], mx, my;
+					if (sd == XM) mx = 0, my = seg * per + per / 2;
+					else if (sd == XP) mx = nx - 1, my = seg * per + per / 2;
+					else if (sd == YM) mx = seg * per + per / 2, my = 0;
+					else mx = seg * per + per / 2, my = ny - 1;
+					long best_d = -1;
+					for (int y = 0; y < ny; ++y)
+						for (int x = 0; x < nx; ++x) {
+							long dd = long(x - mx) * (x - mx) + long(y - my) * (y - my);
+							if (best_d >= 0 && dd >= best_d) continue;
+							for (int z = Z0; z < Z1; ++z)
+								if (at(x, y, z) != -2) {
+									best_d = dd, out[size_t(sd)] = float(z) * st;
+									break;
+								}
+						}
+				}
+			}
+			c.exit_z[t.id] = out;
+			return out;
+		};
+		std::vector<float> tile_z(l.placed.size(), 0.0f);
+		{
+			using namespace sw::dungeon;
+			std::vector<char> known(l.placed.size(), 0);
+			std::vector<size_t> todo;
+			for (size_t k = 0; k < l.placed.size(); ++k)
+				if (pools.tiles[l.placed[k].tile].role == Role::Entrance) {
+					known[k] = 1, todo.push_back(k);
+					break;
+				}
+			if (todo.empty() && !l.placed.empty()) known[0] = 1, todo.push_back(0);
+			while (!todo.empty()) {
+				size_t k = todo.back();
+				todo.pop_back();
+				const auto &pl = l.placed[k];
+				const auto &t = pools.tiles[pl.tile];
+				auto h = exit_z_of(t);
+				for (int sd = 0; sd < 4; ++sd) {
+					if (!(t.mask & bit_of_side(sd)) || std::isnan(h[size_t(sd)])) continue;
+					int seg = t.exit_seg[size_t(sd)], in_i, in_j;
+					if (sd == XM) in_i = pl.i, in_j = pl.j + seg;
+					else if (sd == XP) in_i = pl.i + t.w - 1, in_j = pl.j + seg;
+					else if (sd == YM) in_i = pl.i + seg, in_j = pl.j;
+					else in_i = pl.i + seg, in_j = pl.j + t.h - 1;
+					auto ow = l.cell_owner.find({in_i + DI[sd], in_j + DJ[sd]});
+					if (ow == l.cell_owner.end() || ow->second < 0 || size_t(ow->second) >= l.placed.size() || known[size_t(ow->second)]) continue;
+					size_t q = size_t(ow->second);
+					const auto &tq = pools.tiles[l.placed[q].tile];
+					if (tq.role == Role::Perimeter) continue;
+					auto hq = exit_z_of(tq);
+					int os = opposite(sd);
+					if (std::isnan(hq[size_t(os)])) continue;
+					// Ours (world.tile_rise_min): floors that differ by less than this are one floor
+					// (a sill, a voxel's rounding) and the tile keeps its neighbour's height; a
+					// greater difference is a storey, taken in whole metres.
+					float rise = h[size_t(sd)] - hq[size_t(os)];
+					tile_z[q] = tile_z[k] + (std::fabs(rise) < rise_min ? 0.0f : std::round(rise));
+					known[q] = 1, todo.push_back(q);
+				}
+			}
+		}
+		Array chunks;
+		for (auto &pl : l.placed) {
+			const auto &t = pools.tiles[pl.tile];
+			if (t.role == sw::dungeon::Role::Perimeter && !perimeter) continue;
+			Dictionary ch;
+			ch["scene"] = t.id;
+			ch["name"] = S(t.name);
+			ch["role"] = S(sw::dungeon::role_name(t.role));
+			ch["mask"] = t.mask;
+			ch["position"] = Vector3(float(pl.i * 32), float(pl.j * 32), tile_z[size_t(&pl - &l.placed[0])]);
+			ch["rotation"] = Quaternion();
+			{
+				// the floor's height at each side's exit (x-, x+, y-, y+), NAN where there is none
+				auto h = exit_z_of(t);
+				PackedFloat32Array ez;
+				for (int sd = 0; sd < 4; ++sd) ez.push_back(h[size_t(sd)]);
+				ch["exit_z"] = ez;
+			}
+			chunks.push_back(ch);
+		}
+		d["tiles"] = int64_t(l.placed.size());
+		d["chunks"] = chunks;
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return d;
+}
+
+Dictionary SwStorage::collision(int appearance) {
+	Dictionary res;
+	Array out, fields;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return res;
+	}
+	try {
+		auto all = sw::game::load_collision_all(*s, *defs_, appearance);
+		for (auto &f : all.heightfields) {
+			Dictionary d;
+			d["position"] = Vector3(f.position[0], f.position[1], f.position[2]);
+			d["rotation"] = Quaternion(f.rotation[0], f.rotation[1], f.rotation[2], f.rotation[3]);
+			d["water"] = f.water;
+			d["size"] = Vector2i(f.count_x, f.count_y);
+			d["cell"] = f.cell;
+			PackedFloat32Array h;
+			PackedByteArray holes;
+			h.resize(int64_t(f.heights.size()));
+			holes.resize(int64_t(f.heights.size()));
+			for (size_t i = 0; i < f.heights.size(); ++i) h[int64_t(i)] = f.heights[i], holes[int64_t(i)] = f.hole(i) ? 1 : 0;
+			d["heights"] = h;
+			d["holes"] = holes;
+			fields.push_back(d);
+		}
+		for (auto &m : all.meshes) {
+			PackedVector3Array v;
+			PackedColorArray c;
+			v.resize(int64_t(m.triangles.size() * 3));
+			c.resize(int64_t(m.triangles.size() * 3));
+			for (size_t t = 0; t < m.triangles.size(); ++t) {
+				float z = sw::game::collision_normal_z(m, t);
+				uint16_t f = m.game_flags[t];
+				Color col = z > 0.7f ? Color(0.2f, 0.9f, 0.3f, 0.45f)
+						  : z < -0.7f ? Color(0.1f, 0.1f, 0.1f, 0.3f)
+						  : (f & sw::game::COLLISION_BLOCK) ? Color(0.95f, 0.2f, 0.15f, 0.45f)
+															: Color(0.6f, 0.6f, 0.6f, 0.35f);
+				for (int k = 0; k < 3; ++k) {
+					auto &p = m.vertices[m.triangles[t][size_t(k)]];
+					v[int64_t(t * 3 + size_t(k))] = Vector3(p[0], p[1], p[2]);
+					c[int64_t(t * 3 + size_t(k))] = col;
+				}
+			}
+			Dictionary d;
+			d["flags"] = int64_t(m.flags);
+			d["triangles"] = int64_t(m.triangles.size());
+			d["vertices"] = v;
+			d["colors"] = c;
+			out.push_back(d);
+		}
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	res["meshes"] = out;
+	res["heightfields"] = fields;
+	return res;
+}
+
+Array SwStorage::navigation(int scene) {
+	Array out;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return out;
+	}
+	try {
+		for (auto &c : sw::game::load_navigation(*s, *defs_, scene)) {
+			const int N = sw::game::NavCell::SIZE;
+			const float h = sw::game::NavCell::STEP * 0.45f;
+			PackedVector3Array v;
+			PackedColorArray col;
+			int64_t surfaces = 0;
+			for (int y = 0; y < N; ++y)
+				for (int x = 0; x < N; ++x) {
+					size_t i = size_t(y * N + x);
+					uint64_t f = c.free[i], k = c.known[i];
+					for (int z = 1; z < 64; ++z) {
+						if (!((k >> (z - 1)) & 1) || !((k >> z) & 1) || ((f >> (z - 1)) & 1) || !((f >> z) & 1)) continue;
+						// headroom: free voxels above the surface (the column's end counts as free)
+						int room = 0;
+						while (z + room < 64 && (!((k >> (z + room)) & 1) || ((f >> (z + room)) & 1))) ++room;
+						Color cl = room >= 4 ? Color(0.2f, 0.85f, 0.35f, 0.55f) : Color(0.95f, 0.55f, 0.1f, 0.55f);
+						float cx = c.origin[0] + (float(x) + 0.5f) * sw::game::NavCell::STEP, cy = c.origin[1] + (float(y) + 0.5f) * sw::game::NavCell::STEP;
+						float cz = c.origin[2] + float(z) * sw::game::NavCell::STEP;
+						Vector3 p[4] = {Vector3(cx - h, cy - h, cz), Vector3(cx + h, cy - h, cz), Vector3(cx - h, cy + h, cz), Vector3(cx + h, cy + h, cz)};
+						for (int q : {0, 1, 2, 1, 3, 2}) v.push_back(p[q]), col.push_back(cl);
+						++surfaces;
+					}
+				}
+			Dictionary d;
+			d["id"] = int64_t(c.id);
+			d["x"] = c.x;
+			d["y"] = c.y;
+			d["level"] = c.level;
+			d["origin"] = Vector3(c.origin[0], c.origin[1], c.origin[2]);
+			d["blocks"] = c.blocks;
+			d["blocks_skipped"] = c.blocks_skipped;
+			d["surfaces"] = surfaces;
+			d["vertices"] = v;
+			d["colors"] = col;
+			out.push_back(d);
+		}
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return out;
+}
+
+PackedVector3Array SwStorage::find_path(int scene, Vector3 from, Vector3 to) {
+	PackedVector3Array out;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return out;
+	}
+	try {
+		sw::game::NavGrid g(sw::game::load_navigation(*s, *defs_, scene));
+		for (auto &p : g.smooth(g.find_path({float(from.x), float(from.y), float(from.z)}, {float(to.x), float(to.y), float(to.z)})))
+			out.push_back(Vector3(p[0], p[1], p[2]));
+		if (out.is_empty()) error_ = "no path";
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return out;
+}
+
+// `marker_sets`: world layers (a subzone's marker sets, at world positions), whose props and blockers
+// are obstacles too (S9); a grid built again keeps them.
+int64_t SwStorage::nav_build(Array chunks, const PackedInt32Array &marker_sets) {
+	std::unique_ptr<sw::game::NavGrid> g;
+	{
+		// before the build: what the build itself decides is what nav_stale asks about
+		std::lock_guard<std::mutex> lock(condition_lock_);
+		nav_conditions_.clear();
+	}
+	int64_t n = nav_grid_of(chunks, g);
+	nav_chunks_ = chunks.duplicate();
+	nav_layers_.assign(marker_sets.ptr(), marker_sets.ptr() + marker_sets.size());
+	if (g && !nav_layers_.empty()) {
+		String of_chunks = error_;
+		int64_t voxels = nav_layers_into(*g, nav_layers_);
+		String of_layers = error_;
+		error_ = of_chunks + "; " + String::num_int64(voxels) + " obstacle voxels from " + String::num_int64(marker_sets.size()) + " world layers; " + of_layers;
+	}
+	if (g) nav_ = std::move(g);
+	return n;
+}
+
+// W6r: whether a condition that decided an obstacle now holds otherwise.
+bool SwStorage::nav_stale() {
+	std::map<int32_t, bool> decided;   // a copy: the worker may be writing them, and condition_holds locks
+	{
+		std::lock_guard<std::mutex> lock(condition_lock_);
+		decided = nav_conditions_;
+	}
+	for (auto &kv : decided)
+		if (condition_holds(kv.first) != kv.second) return true;
+	return false;
+}
+
+// The grid built again for the present quest progress, beside the one in use (call on a worker);
+// nav_swap puts it in its place (call where paths are asked for).
+int64_t SwStorage::nav_rebuild() {
+	std::unique_ptr<sw::game::NavGrid> g;
+	{
+		std::lock_guard<std::mutex> lock(condition_lock_);
+		nav_conditions_.clear();
+	}
+	int64_t n = nav_grid_of(nav_chunks_, g);
+	if (g) nav_layers_into(*g, nav_layers_);
+	std::lock_guard<std::mutex> lock(nav_next_lock_);
+	nav_next_ = std::move(g);
+	return n;
+}
+
+bool SwStorage::nav_swap() {
+	std::lock_guard<std::mutex> lock(nav_next_lock_);
+	if (!nav_next_) return false;
+	nav_ = std::move(nav_next_);
+	return true;
+}
+
+// The grid built again for another list of chunks (a chunk came into reach or was left behind),
+// beside the one in use; nav_swap puts it in its place.
+int64_t SwStorage::nav_rebuild_chunks(Array chunks) {
+	nav_chunks_ = chunks.duplicate();
+	return nav_rebuild();
+}
+
+// A scene's layout, read once (ours: SCENE_KEEP scenes are kept; the oldest ids go first).
+std::shared_ptr<const sw::game::SceneLayout> SwStorage::scene_of(int32_t id) {
+	const size_t SCENE_KEEP = 24;
+	{
+		std::lock_guard<std::mutex> lock(scene_cache_lock_);
+		auto it = scene_cache_.find(id);
+		if (it != scene_cache_.end()) return it->second;
+	}
+	// read outside the lock (a second reader of the same scene reads it too; the first kept wins)
+	auto made = std::make_shared<const sw::game::SceneLayout>(sw::game::load_scene(*sno(), *defs_, id));
+	std::lock_guard<std::mutex> lock(scene_cache_lock_);
+	auto it = scene_cache_.find(id);
+	if (it != scene_cache_.end()) return it->second;
+	if (scene_cache_.size() >= SCENE_KEEP) scene_cache_.erase(scene_cache_.begin());
+	scene_cache_.emplace(id, made);
+	return made;
+}
+
+int64_t SwStorage::nav_grid_of(const Array &chunks, std::unique_ptr<sw::game::NavGrid> &out) {
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return 0;
+	}
+	auto g = std::make_unique<sw::game::NavGrid>();
+	blockers_ = 0;
+	passages_ = 0;
+	auto &cache = nav_cells_cache_;
+	{
+		// the cells of scenes no longer among the chunks are let go
+		std::map<int32_t, bool> used;
+		for (int64_t i = 0; i < chunks.size(); ++i) used[int(Dictionary(chunks[i])["scene"])] = true;
+		for (auto it = cache.begin(); it != cache.end();) it = used.count(it->first) ? std::next(it) : cache.erase(it);
+	}
+	int64_t skipped = 0, failed = 0, obstacles = 0, closed = 0;
+	using clk = std::chrono::steady_clock;
+	double ms_cells = 0, ms_scene = 0, ms_add = 0, ms_coll = 0, ms_props = 0;
+	auto since = [](clk::time_point t) { return std::chrono::duration<double, std::milli>(clk::now() - t).count(); };
+	for (int64_t i = 0; i < chunks.size(); ++i) {
+		Dictionary c = chunks[i];
+		int scene = int(c["scene"]);
+		Vector3 p = c["position"];
+		Quaternion q = c["rotation"];
+		// W6s: the scene's minimap mask closes what the game's map shows as no way (scenes.gd
+		// passes it with the chunk; a turned scene's is left out)
+		if (c.has("mask") && Math::abs(q.w) > 0.9999f) {
+			PackedByteArray m = c["mask"];
+			int mw = int(c["mask_w"]), mh = int(c["mask_h"]);
+			if (mw > 0 && mh > 0 && m.size() >= int64_t(mw) * mh)
+				closed += int64_t(g->close_by_mask({float(p.x), float(p.y)}, float(double(c["mask_size"])), mw, mh, m.ptr(), uint8_t(int(c["mask_open"]))));
+		}
+		auto t0 = clk::now();
+		auto it = cache.find(scene);
+		if (it == cache.end()) {
+			try {
+				it = cache.emplace(scene, sw::game::load_navigation(*s, *defs_, scene)).first;
+			} catch (const std::exception &) {
+				++failed;
+				continue;
+			}
+		}
+		ms_cells += since(t0);
+		t0 = clk::now();
+		std::array<float, 3> pos{float(p.x), float(p.y), float(p.z)};
+		std::array<float, 4> rot{float(q.x), float(q.y), float(q.z), float(q.w)};
+		if (!g->add(it->second, pos, rot)) ++skipped;
+		ms_add += since(t0);
+		// W6p: the scene's terrain as ground where the voxels say nothing
+		try {
+			t0 = clk::now();
+			auto kept = scene_of(scene);
+			const auto &layout = *kept;
+			ms_scene += since(t0);
+			t0 = clk::now();
+			for (auto &t : layout.terrains) g->add_terrain(t, pos, rot);
+			ms_add += since(t0);
+			t0 = clk::now();
+			// S9: the scene's collision meshes as obstacles (rocks, trunks, walls), docs/09 W6q
+			if (layout.appearance > 0) {
+				auto pc = prop_collision_.find(layout.appearance);
+				if (pc == prop_collision_.end()) {
+					std::vector<sw::game::CollisionMesh> m;
+					try {
+						m = sw::game::load_collision(*s, *defs_, layout.appearance);
+					} catch (const std::exception &) {
+					}
+					pc = prop_collision_.emplace(layout.appearance, std::move(m)).first;
+				}
+				obstacles += int64_t(g->add_obstacles(pc->second, pos, rot));
+			}
+			ms_coll += since(t0);
+			t0 = clk::now();
+			// and its props' own collision (rocks, logs placed by the scene's layers)
+			for (auto &in : layout.instances) obstacles += int64_t(add_prop_obstacles(*g, in, pos, rot));
+			obstacles += int64_t(add_blockers(*g, layout, pos, rot));
+			ms_props += since(t0);
+		} catch (const std::exception &) {
+		}
+	}
+	int64_t n = int64_t(g->columns());
+	out = std::move(g);
+	error_ = S("chunks " + std::to_string(chunks.size()) + ", not turned by quarter turns " + std::to_string(skipped) + ", unreadable " +
+			   std::to_string(failed) + ", obstacle voxels " + std::to_string(obstacles) + ", columns closed by minimap masks " + std::to_string(closed) + "; ms: cells read " +
+			   std::to_string(int(ms_cells)) + ", scenes read " + std::to_string(int(ms_scene)) + ", cells and ground added " + std::to_string(int(ms_add)) +
+			   ", scene collision " + std::to_string(int(ms_coll)) + ", props and blockers " + std::to_string(int(ms_props)));
+	return n;
+}
+
+// S9 G8: quest progress for markers' visibility conditions: {quest: [state, step uid]}. Empty
+// turns the check off (every actor shows, as in the viewers).
+void SwStorage::set_quest_progress(Dictionary progress) {
+	sw::game::QuestProgress next;
+	Array keys = progress.keys();
+	for (int64_t i = 0; i < keys.size(); ++i) {
+		Array v = progress[keys[i]];
+		next.quests[int32_t(int64_t(keys[i]))] = {v.size() > 0 ? int(v[0]) : 0, v.size() > 1 ? int(v[1]) : -1};
+	}
+	std::lock_guard<std::mutex> lock(condition_lock_);
+	progress_ = std::move(next);
+	condition_cache_.clear();
+	use_progress_ = !progress_.quests.empty();
+}
+
+// Whether a condition holds for the quest progress set; true when none is set.
+bool SwStorage::condition_holds(int id) {
+	if (id <= 0 || !sno() || !defs_) return true;
+	// held over the reading too, so that an answer for the old progress is not kept for the new
+	std::lock_guard<std::mutex> lock(condition_lock_);
+	if (!use_progress_) return true;
+	auto it = condition_cache_.find(id);
+	if (it == condition_cache_.end()) it = condition_cache_.emplace(id, sw::game::condition_holds(*sno(), *defs_, id, progress_)).first;
+	return it->second;
+}
+
+// The same for an obstacle of the grid being built, kept for nav_stale. The first answer stays: when
+// the progress changes in the middle of a build, the part built before it makes the grid stale.
+bool SwStorage::nav_condition(int32_t id) {
+	bool holds = condition_holds(id);
+	if (id > 0) {
+		std::lock_guard<std::mutex> lock(condition_lock_);
+		nav_conditions_.emplace(id, holds);
+	}
+	return holds;
+}
+
+// Removes the instances whose marker's visibility condition does not hold; returns how many.
+size_t SwStorage::drop_hidden(sw::game::SceneLayout &sc) {
+	{
+		std::lock_guard<std::mutex> lock(condition_lock_);
+		if (!use_progress_) return 0;
+	}
+	size_t before = sc.instances.size();
+	std::vector<sw::game::SceneInstance> keep;
+	for (auto &in : sc.instances) {
+		if (!condition_holds(in.condition)) continue;
+		keep.push_back(in);
+	}
+	sc.instances = std::move(keep);
+	return before - sc.instances.size();
+}
+
+// S9: a placed prop's collision meshes as obstacles; meshes read once per appearance.
+size_t SwStorage::add_prop_obstacles(sw::game::NavGrid &g, const sw::game::SceneInstance &in, const std::array<float, 3> &pos,
+									 const std::array<float, 4> &rot) {
+	// actors (doors and gates that open, people) are not fixed obstacles: their bodies are kept apart
+	// on their own (ambient.gd, hero.gd)
+	if (in.appearance <= 0 || in.actor > 0) return 0;
+	auto it = prop_collision_.find(in.appearance);
+	if (it == prop_collision_.end()) {
+		std::vector<sw::game::CollisionMesh> m;
+		try {
+			m = sw::game::load_collision(*sno(), *defs_, in.appearance);
+		} catch (const std::exception &) {
+		}
+		it = prop_collision_.emplace(in.appearance, std::move(m)).first;
+	}
+	if (it->second.empty()) return 0;
+	return g.add_obstacles_placed(it->second, in.position, in.rotation, in.scale, pos, rot);
+}
+
+// W6r: the props' own bodies (invisible walls, drifts, barricades) as obstacles; those whose
+// visibility condition does not hold are left out.
+size_t SwStorage::add_blockers(sw::game::NavGrid &g, const sw::game::SceneLayout &sc, const std::array<float, 3> &pos,
+							   const std::array<float, 4> &rot) {
+	size_t n = 0;
+	for (auto &b : sc.blockers) {
+		if (!nav_condition(b.condition)) continue;
+		sw::game::CollisionMesh m;
+		const int N = b.shape == 1 ? 16 : 4;
+		float z0 = b.shape == 1 ? b.center[2] : b.center[2] - b.extent[2], z1 = b.center[2] + b.extent[2];
+		for (int k = 0; k < N; ++k) {
+			float a = (float(k) + 0.5f) * 6.2831853f / float(N);
+			float x = b.shape == 1 ? std::cos(a) * b.extent[0] : (std::cos(a) > 0 ? b.extent[0] : -b.extent[0]);
+			float y = b.shape == 1 ? std::sin(a) * b.extent[1] : (std::sin(a) > 0 ? b.extent[1] : -b.extent[1]);
+			m.vertices.push_back({b.center[0] + x, b.center[1] + y, z0});
+			m.vertices.push_back({b.center[0] + x, b.center[1] + y, z1});
+		}
+		for (int k = 0; k < N; ++k) {
+			uint32_t i = uint32_t(k * 2), j = uint32_t(((k + 1) % N) * 2);
+			m.triangles.push_back({i, j, j + 1});
+			m.triangles.push_back({i, j + 1, i + 1});
+		}
+		m.game_flags.assign(m.triangles.size(), sw::game::COLLISION_BLOCK);
+		n += g.add_obstacles_placed({m}, b.position, b.rotation, b.scale, pos, rot);
+		++blockers_;
+	}
+	// W6t: doors are ways through the walls they stand in (the wall's collision closes the doorway;
+	// the door itself is an actor, kept out of the hero's way by its body until it opens).
+	// Ours: the floor reaches PASSAGE_DEPTH m to each side of the door, the jambs take PASSAGE_JAMB m.
+	const float PASSAGE_DEPTH = 1.0f, PASSAGE_JAMB = 0.25f;
+	for (auto &b : sc.passages) passages_ += int64_t(g.open_passage(b.center, b.extent, b.position, b.rotation, b.scale, pos, rot, PASSAGE_DEPTH, PASSAGE_JAMB));
+	return n;
+}
+
+// S9: world layers' props (a subzone's marker sets, at world positions) as obstacles in a grid being
+// built. Returns the voxels set.
+int64_t SwStorage::nav_layers_into(sw::game::NavGrid &g, const std::vector<int32_t> &ids) {
+	int64_t n = 0;
+	try {
+		auto sc = sw::game::load_layout(*sno(), *defs_, -1, ids);
+		for (auto &in : sc.instances)
+			if (in.actor <= 0) nav_condition(in.condition);
+		drop_hidden(sc);
+		for (auto &in : sc.instances) n += int64_t(add_prop_obstacles(g, in, {0, 0, 0}, {0, 0, 0, 1}));
+		n += int64_t(add_blockers(g, sc, {0, 0, 0}, {0, 0, 0, 1}));
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	std::string f;
+	for (auto &kv : g.obstacle_flags) f += " " + std::to_string(kv.first >> 16) + "/" + std::to_string(kv.first & 0xffff) + ":" + std::to_string(kv.second);
+	error_ = S("blocking bodies " + std::to_string(blockers_) + "; door columns opened " + std::to_string(passages_) + "; floor samples " + std::to_string(g.floor_voxels) + "; obstacle triangles by mesh flags/game flags:" + f);
+	return n;
+}
+
+// For checks: every standing place the search from `from` towards `to` reached (metres), to see
+// where a way that is not found ends.
+PackedVector3Array SwStorage::nav_reach(Vector3 from, Vector3 to) {
+	PackedVector3Array out;
+	if (!nav_) return out;
+	std::vector<std::array<int, 3>> reached;
+	nav_->reached_out = &reached;
+	nav_->find_path({float(from.x), float(from.y), float(from.z)}, {float(to.x), float(to.y), float(to.z)});
+	nav_->reached_out = nullptr;
+	const float st = sw::game::NavGrid::STEP;
+	for (auto &r : reached) out.push_back(Vector3((float(r[0]) + 0.5f) * st, (float(r[1]) + 0.5f) * st, float(r[2]) * st));
+	return out;
+}
+
+// For checks: the voxels of the column at (at.x, at.y), from `below` voxels under at.z to `above`
+// over it, bottom first: '#' solid, '.' free, 's' free and a standing place, '?' unknown.
+Dictionary SwStorage::memory() {
+	Dictionary d;
+#ifdef _WIN32
+	SwProcessMemory pm{};
+	pm.cb = sizeof pm;
+	if (K32GetProcessMemoryInfo(GetCurrentProcess(), &pm, sizeof pm)) {
+		d["working_set"] = int64_t(pm.WorkingSetSize);
+		d["peak_working_set"] = int64_t(pm.PeakWorkingSetSize);
+		d["private"] = int64_t(pm.PrivateUsage);
+	}
+#endif
+	d["combined_cached"] = int64_t(sno_ ? sno_->cached_size() : 0);
+	{
+		std::lock_guard<std::mutex> lock(scene_cache_lock_);
+		d["scenes"] = int64_t(scene_cache_.size());
+	}
+	d["prop_collisions"] = int64_t(prop_collision_.size());
+	size_t cb = 0;
+	for (auto &kv : prop_collision_)
+		for (auto &m : kv.second)
+			cb += m.vertices.capacity() * 12 + m.triangles.capacity() * 12 + (m.game_flags.capacity() + m.material.capacity() + m.include_mask.capacity()) * 2;
+	d["prop_collision_bytes"] = int64_t(cb);
+	d["nav_columns"] = int64_t(nav_ ? nav_->columns() : 0);
+	d["nav_cell_scenes"] = int64_t(nav_cells_cache_.size());
+	return d;
+}
+
+String SwStorage::nav_column(Vector3 at, int below, int above) {
+	if (!nav_) return String();
+	const float st = sw::game::NavGrid::STEP;
+	int x = int(std::floor(at.x / st)), y = int(std::floor(at.y / st)), z0 = int(std::floor(at.z / st));
+	std::string out;
+	for (int z = z0 - below; z <= z0 + above; ++z)
+		out += nav_->standable(x, y, z) ? 's' : nav_->solid(x, y, z) ? '#' : nav_->free(x, y, z) ? '.' : '?';
+	return S(out);
+}
+
+PackedVector3Array SwStorage::nav_path(Vector3 from, Vector3 to) {
+	PackedVector3Array out;
+	if (!nav_) {
+		error_ = "no navigation grid (nav_build first)";
+		return out;
+	}
+	for (auto &p : nav_->smooth(nav_->find_path({float(from.x), float(from.y), float(from.z)}, {float(to.x), float(to.y), float(to.z)})))
+		out.push_back(Vector3(p[0], p[1], p[2]));
+	if (out.is_empty()) {
+		std::array<int, 3> a{}, b{};
+		bool sa = nav_->snap({float(from.x), float(from.y), float(from.z)}, a), sb = nav_->snap({float(to.x), float(to.y), float(to.z)}, b);
+		error_ = S("no path: start " + std::string(sa ? "snaps" : "has no standing place") + ", goal " +
+				   (sb ? "snaps to " + std::to_string(b[0]) + "," + std::to_string(b[1]) + "," + std::to_string(b[2]) : std::string("has no standing place")) +
+				   ", expanded " + std::to_string(nav_->last_expanded));
+	}
+	return out;
+}
+
+Variant SwStorage::nav_floor(Vector3 p, int reach) {
+	std::array<int, 3> c;
+	if (!nav_ || !nav_->snap({float(p.x), float(p.y), float(p.z)}, c, reach)) return Variant();
+	const float S5 = sw::game::NavGrid::STEP;
+	return Vector3((float(c[0]) + 0.5f) * S5, (float(c[1]) + 0.5f) * S5, float(c[2]) * S5);
+}
+
+PackedVector3Array SwStorage::find_path_chunks(Array chunks, Vector3 from, Vector3 to) {
+	PackedVector3Array out;
+	if (nav_build(chunks) == 0) return out;
+	String info = error_;
+	out = nav_path(from, to);
+	error_ = info + (out.is_empty() ? ", no path" : "");
+	return out;
+}
+
+Dictionary SwStorage::particle(int id) {
+	Dictionary d;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return d;
+	}
+	try {
+		auto p = sw::game::load_particle(*s, *defs_, id);
+		d["id"] = p.id;
+		d["material"] = p.material;
+		d["appearance"] = p.appearance;
+		d["duration"] = p.duration;
+		d["spawn_rate"] = p.spawn_rate;
+		d["count"] = p.count;
+		d["lifetime"] = p.lifetime;
+		d["scale_min"] = p.scale_min;
+		d["scale_max"] = p.scale_max;
+		d["scale_start"] = p.scale_start;
+		d["scale_end"] = p.scale_end;
+		d["alpha"] = p.alpha;
+		d["intensity"] = p.intensity;
+		d["color"] = Color(p.color[0], p.color[1], p.color[2], p.color[3]);
+		d["velocity"] = Vector3(p.velocity[0], p.velocity[1], p.velocity[2]);
+		d["velocity_spread"] = Vector3(p.velocity_spread[0], p.velocity_spread[1], p.velocity_spread[2]);
+		d["system_scale"] = p.system_scale;
+		d["emitter_cone"] = p.emitter_cone;
+		d["noise"] = p.noise;
+		d["aspect"] = Vector2(p.aspect[0], p.aspect[1]);
+		d["emitter"] = S(p.emitter);
+		d["emitter_radius"] = p.emitter_radius;
+		d["emitter_height"] = p.emitter_height;
+		d["frames_x"] = p.frames_x;
+		d["frames_y"] = p.frames_y;
+		d["frames"] = p.frames;
+		float tint[3] = {p.color[0], p.color[1], p.color[2]};
+		// cGrad shaders: the colour texture is a gradient, looked up by the mask's value (a fire's
+		// hot core and cooler edge); its middle row, 256 steps. Without a mask: its mean, as before.
+		std::vector<std::array<float, 3>> grad;
+		if (p.color_texture > 0)
+			if (auto g = sw::game::texture_rgba(*s, *defs_, p.color_texture); g && !g->rgba.empty()) {
+				double sum[3] = {0, 0, 0};
+				size_t n = g->rgba.size() / 4;
+				for (size_t i = 0; i < n; ++i)
+					for (int k = 0; k < 3; ++k) sum[k] += g->rgba[i * 4 + size_t(k)];
+				for (int k = 0; k < 3; ++k) tint[k] = float(sum[k] / double(n) / 255.0);
+				if (p.mask_texture > 0 && g->width > 1) {
+					size_t row = size_t(g->height / 2) * size_t(g->width);
+					grad.resize(256);
+					for (int v = 0; v < 256; ++v) {
+						size_t x = std::min(size_t(g->width) - 1, size_t(v) * size_t(g->width) / 256);
+						for (int k = 0; k < 3; ++k) grad[size_t(v)][size_t(k)] = g->rgba[(row + x) * 4 + size_t(k)] / 255.0f;
+					}
+				}
+			}
+		int32_t shape = p.mask_texture > 0 ? p.mask_texture : p.color_texture;
+		if (shape > 0)
+			if (auto m = sw::game::texture_rgba(*s, *defs_, shape); m && !m->rgba.empty()) {
+				PackedByteArray px;
+				px.resize(int64_t(m->rgba.size()));
+				uint8_t *o = px.ptrw();
+				std::vector<std::pair<sw::game::RgbaImage, float>> layers;
+				for (auto &al : p.alpha_layers)
+					if (auto li = sw::game::texture_rgba(*s, *defs_, al.first); li && !li->rgba.empty()) layers.push_back({std::move(*li), al.second});
+				for (size_t i = 0; i < m->rgba.size() / 4; ++i) {
+					uint8_t a = p.mask_texture > 0 ? m->rgba[i * 4] : m->rgba[i * 4 + 3];
+					if (!layers.empty()) {
+						float fa = a / 255.0f;
+						size_t x = i % m->width, y = i / m->width;
+						for (auto &l : layers) {
+							// the layer's red channel at this pixel's UV times its U scale (wrapping)
+							size_t lx = size_t(double(x) / m->width * l.second * l.first.width) % l.first.width;
+							size_t ly = size_t(double(y) / m->height * l.second * l.first.height) % l.first.height;
+							fa *= l.first.rgba[(ly * l.first.width + lx) * 4] / 255.0f;
+						}
+						a = uint8_t(std::clamp(fa * 255.0f, 0.0f, 255.0f));
+					}
+					const float *c = grad.empty() ? tint : grad[a].data();
+					for (int k = 0; k < 3; ++k) o[i * 4 + size_t(k)] = uint8_t(std::min(255.0f, c[k] * 255.0f));
+					o[i * 4 + 3] = a;
+				}
+				d["sprite"] = Image::create_from_data(int(m->width), int(m->height), false, Image::FORMAT_RGBA8, px);
+			}
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return d;
+}
+
+Ref<Image> SwStorage::material_color(int material) {
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return Ref<Image>();
+	}
+	try {
+		auto d = sw::game::draw_material(*s, *defs_, material, true);
+		if (d.color.rgba.empty()) return Ref<Image>();
+		PackedByteArray px;
+		px.resize(int64_t(d.color.rgba.size()));
+		std::memcpy(px.ptrw(), d.color.rgba.data(), d.color.rgba.size());
+		return Image::create_from_data(int(d.color.width), int(d.color.height), false, Image::FORMAT_RGBA8, px);
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return Ref<Image>();
+}
+
+Array SwStorage::model_animations(int id) {
+	Array out;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return out;
+	}
+	try {
+		if (!anim_index_) anim_index_ = std::make_unique<std::map<int32_t, std::vector<int32_t>>>(sw::game::animation_index(*s, *defs_));
+		auto it = anim_index_->find(id);
+		if (it == anim_index_->end()) return out;
+		std::vector<std::pair<std::string, int32_t>> named;
+		for (int32_t a : it->second) {
+			auto e = s->toc().by_id(a);
+			named.push_back({e ? e->name : std::string(), a});
+		}
+		std::sort(named.begin(), named.end());
+		for (auto &n : named) {
+			Dictionary d;
+			d["id"] = n.second;
+			d["name"] = S(n.first);
+			out.push_back(d);
+		}
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return out;
+}
+
+Dictionary SwStorage::animation_clip(int id, int appearance, int permutation) {
+	Dictionary d;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return d;
+	}
+	try {
+		sw::Bytes payload;
+		auto app = sw::game::load_appearance(*s, *defs_, appearance, payload);
+		auto anim = sw::game::load_animation(*s, *defs_, id);
+		auto clip = sw::game::make_clip(anim, size_t(std::max(0, permutation)), app);
+		d["name"] = S(clip.name);
+		d["fps"] = clip.fps;
+		d["loop"] = clip.loop;
+		d["keys"] = int64_t(clip.times.size());
+		d["length"] = clip.times.empty() ? 0.0 : double(clip.times.back());
+		d["permutations"] = int64_t(anim.permutations.size());
+		// S8 M2: wvAvgVel (clips play in place; this is how fast the actor moves); M4: root motion
+		d["velocity"] = Vector3(clip.velocity[0], clip.velocity[1], clip.velocity[2]);
+		PackedVector3Array ro;
+		for (auto &o : clip.root_offset) ro.push_back(Vector3(o[0], o[1], o[2]));
+		d["root_offset"] = ro;
+		PackedFloat32Array fy;
+		for (float y : clip.facing_yaw) fy.push_back(y);
+		d["facing_yaw"] = fy;
+		PackedFloat32Array fv;   // a camera rig's clip: the field of view by key
+		for (float v : clip.fov) fv.push_back(v);
+		d["fov"] = fv;
+		auto floats = [](const std::vector<float> &v) {
+			PackedFloat32Array a;
+			a.resize(int64_t(v.size()));
+			if (!v.empty()) std::memcpy(a.ptrw(), v.data(), v.size() * sizeof(float));
+			return a;
+		};
+		Array tracks;
+		for (auto &t : clip.tracks) {
+			Dictionary td;
+			td["bone"] = S(sw::game::bone_name(app.bones[size_t(t.bone)], size_t(t.bone)));
+			td["rotation"] = floats(t.rotation);
+			td["translation"] = floats(t.translation);
+			td["scale"] = floats(t.scale);
+			tracks.push_back(td);
+		}
+		d["tracks"] = tracks;
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return d;
+}
+
+PackedByteArray SwStorage::sound_ogg(int sound) {
+	PackedByteArray out;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return out;
+	}
+	try {
+		sw::game::RecordReader rr(*defs_);
+		auto read = [&](int id) -> std::optional<sw::json::Value> {
+			auto rec = id > 0 ? s->record(id) : std::nullopt;
+			if (!rec) return std::nullopt;
+			return rr.read_record(*rec, s->record_format_hash(id));
+		};
+		auto sno_of = [](const sw::json::Value &v) -> int32_t {
+			if (auto n = v.find("sno")) return int32_t(n->as_int(-1));
+			return int32_t(v.as_int(-1));
+		};
+		// SoundDefinition (group 40) -> snoSoundBankMedia (the media bank with the .wem)
+		auto sd = read(sound);
+		// The full (streamed) .wem lives in the metadata bank's child files; try that first.
+		auto meta = sd ? sd->find("snoSoundBankMetaData") : nullptr;
+		int meta_sno = meta ? sno_of(*meta) : -1;
+		// (a sound with no streamed file, a footstep, has only the media bank: read() would throw)
+		if (meta_sno > 0 && s->storage().exists(sw::game::SnoStore::child_path(meta_sno, 0))) {
+			std::string cerr;
+			auto child = s->storage().read(sw::game::SnoStore::child_path(meta_sno, 0));
+			if (!child.empty()) {
+				auto ogg = sw::game::wem_to_ogg_default(child.data(), child.size(), cerr);
+				if (!ogg.empty()) {
+					out.resize(ogg.size());
+					if (ogg.size()) memcpy(out.ptrw(), ogg.data(), ogg.size());
+					return out;
+				}
+			}
+		}
+		auto media = sd ? sd->find("snoSoundBankMedia") : nullptr;
+		int media_sno = media ? sno_of(*media) : -1;
+		if (media_sno <= 0) { error_ = "sound has no media bank"; return out; }
+		// The media bank's payload holds the .bnk at ptWWiseBank.external_offset/size.
+		auto pl = s->try_read(sw::game::Part::Payload, media_sno);
+		if (!pl) { error_ = "no payload for media bank"; return out; }
+		auto bank = read(media_sno);
+		auto pc = bank ? bank->find("ptContent") : nullptr;
+		if (!pc || !pc->is_array() || pc->items.empty()) { error_ = "bank has no ptContent"; return out; }
+		auto wb = pc->items[0].find("ptWWiseBank");
+		if (!wb) { error_ = "bank has no ptWWiseBank"; return out; }
+		auto eo = wb->find("external_offset"), es = wb->find("external_size");
+		int ext_off = eo ? int(eo->as_int(0)) : 0;
+		int ext_size = es ? int(es->as_int(0)) : 0;
+		if (ext_off < 0 || ext_size <= 0 || ext_off + ext_size > int(pl->size())) { error_ = "bank external out of range"; return out; }
+		// The .bnk -> the first .wem -> Ogg Vorbis.
+		std::string err;
+		auto wem = sw::game::bank_first_wem(pl->data() + ext_off, ext_size, err);
+		if (wem.empty()) { error_ = S(err); return out; }
+		auto ogg = sw::game::wem_to_ogg_default(wem.data(), wem.size(), err);
+		if (ogg.empty()) { error_ = S(err); return out; }
+		out.resize(ogg.size());
+		if (ogg.size()) memcpy(out.ptrw(), ogg.data(), ogg.size());
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return out;
+}
+
+PackedByteArray SwStorage::speech_ogg(int bank, int index) {
+	PackedByteArray out;
+	auto s = sno();
+	if (!s) { error_ = "open a game folder first"; return out; }
+	try {
+		std::string path = "plpl_speech/child/" + std::to_string(bank) + "-" + std::to_string(index);
+		auto child = s->storage().read(path);
+		if (child.empty()) { error_ = S("no file " + path); return out; }
+		std::string err;
+		auto ogg = sw::game::wem_to_ogg_default(child.data(), child.size(), err);
+		if (ogg.empty()) { error_ = S(err); return out; }
+		out.resize(ogg.size());
+		if (ogg.size()) memcpy(out.ptrw(), ogg.data(), ogg.size());
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return out;
+}
+
+// One streamed file of a metadata bank as Ogg: base/child/<bank>-<index>, where index is the place of the
+// sound in WwiseMetaDataSoundBank.ptStreamedSounds (the caller picks it: viewer/wwise_music.gd).
+PackedByteArray SwStorage::bank_file_ogg(int bank, int index) {
+	PackedByteArray out;
+	auto s = sno();
+	if (!s) { error_ = "open a game folder first"; return out; }
+	try {
+		std::string path = sw::game::SnoStore::child_path(bank, index);
+		if (!s->storage().exists(path)) { error_ = S("no file " + path); return out; }
+		auto child = s->storage().read(path);
+		if (child.empty()) { error_ = S("no file " + path); return out; }
+		std::string err;
+		auto ogg = sw::game::wem_to_ogg_default(child.data(), child.size(), err);
+		if (ogg.empty()) { error_ = S(err); return out; }
+		out.resize(ogg.size());
+		if (ogg.size()) memcpy(out.ptrw(), ogg.data(), ogg.size());
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return out;
+}
+
+void SwStorage::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("open", "dir"), &SwStorage::open);
+	ClassDB::bind_method(D_METHOD("is_open"), &SwStorage::is_open);
+	ClassDB::bind_method(D_METHOD("get_error"), &SwStorage::get_error);
+	ClassDB::bind_method(D_METHOD("info"), &SwStorage::info);
+	ClassDB::bind_method(D_METHOD("file_index", "samples"), &SwStorage::file_index);
+	ClassDB::bind_method(D_METHOD("attribute_strings", "path"), &SwStorage::attribute_strings);
+	ClassDB::bind_method(D_METHOD("file_count"), &SwStorage::file_count);
+	ClassDB::bind_method(D_METHOD("list", "prefix", "limit"), &SwStorage::list);
+	ClassDB::bind_method(D_METHOD("has", "path"), &SwStorage::has);
+	ClassDB::bind_method(D_METHOD("read", "path"), &SwStorage::read);
+	ClassDB::bind_method(D_METHOD("toc_groups"), &SwStorage::toc_groups);
+	ClassDB::bind_method(D_METHOD("toc_entries", "group"), &SwStorage::toc_entries);
+	ClassDB::bind_method(D_METHOD("sno_info", "id"), &SwStorage::sno_info);
+	ClassDB::bind_method(D_METHOD("load_definitions", "path"), &SwStorage::load_definitions);
+	ClassDB::bind_method(D_METHOD("set_locale", "locale"), &SwStorage::set_locale);
+	ClassDB::bind_method(D_METHOD("record_json", "id"), &SwStorage::record_json);
+	ClassDB::bind_method(D_METHOD("record_json_whole", "id"), &SwStorage::record_json_whole);
+	ClassDB::bind_method(D_METHOD("model_glb", "id", "lod", "look", "pbr"), &SwStorage::model_glb, DEFVAL(0), DEFVAL(0), DEFVAL(true));
+	ClassDB::bind_method(D_METHOD("model_info", "id"), &SwStorage::model_info);
+	ClassDB::bind_method(D_METHOD("model_animations", "id"), &SwStorage::model_animations);
+	ClassDB::bind_method(D_METHOD("model_actors", "id"), &SwStorage::model_actors);
+	ClassDB::bind_method(D_METHOD("item_look", "item"), &SwStorage::item_look);
+	ClassDB::bind_method(D_METHOD("mount_gear"), &SwStorage::mount_gear);
+	ClassDB::bind_method(D_METHOD("rider_anims", "actor", "mount_type"), &SwStorage::rider_anims);
+	ClassDB::bind_method(D_METHOD("npc", "actor", "look"), &SwStorage::npc, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("scene_layout", "id"), &SwStorage::scene_layout);
+	ClassDB::bind_method(D_METHOD("marker_sets_layout", "marker_sets"), &SwStorage::marker_sets_layout);
+	ClassDB::bind_method(D_METHOD("material_color", "material"), &SwStorage::material_color);
+	ClassDB::bind_method(D_METHOD("particle", "id"), &SwStorage::particle);
+	ClassDB::bind_method(D_METHOD("collision", "appearance"), &SwStorage::collision);
+	ClassDB::bind_method(D_METHOD("navigation", "scene"), &SwStorage::navigation);
+	ClassDB::bind_method(D_METHOD("find_path", "scene", "from", "to"), &SwStorage::find_path);
+	ClassDB::bind_method(D_METHOD("actor_animations", "actor"), &SwStorage::actor_animations);
+	ClassDB::bind_method(D_METHOD("sound_ogg", "sound"), &SwStorage::sound_ogg);
+	ClassDB::bind_method(D_METHOD("speech_ogg", "bank", "index"), &SwStorage::speech_ogg);
+	ClassDB::bind_method(D_METHOD("bank_file_ogg", "bank", "index"), &SwStorage::bank_file_ogg);
+	ClassDB::bind_method(D_METHOD("find_path_chunks", "chunks", "from", "to"), &SwStorage::find_path_chunks);
+	ClassDB::bind_method(D_METHOD("nav_build", "chunks", "marker_sets"), &SwStorage::nav_build, DEFVAL(PackedInt32Array()));
+	ClassDB::bind_method(D_METHOD("nav_path", "from", "to"), &SwStorage::nav_path);
+	ClassDB::bind_method(D_METHOD("nav_stale"), &SwStorage::nav_stale);
+	ClassDB::bind_method(D_METHOD("nav_rebuild"), &SwStorage::nav_rebuild);
+	ClassDB::bind_method(D_METHOD("nav_swap"), &SwStorage::nav_swap);
+	ClassDB::bind_method(D_METHOD("nav_rebuild_chunks", "chunks"), &SwStorage::nav_rebuild_chunks);
+	ClassDB::bind_method(D_METHOD("set_quest_progress", "progress"), &SwStorage::set_quest_progress);
+	ClassDB::bind_method(D_METHOD("condition_holds", "condition"), &SwStorage::condition_holds);
+	ClassDB::bind_method(D_METHOD("nav_floor", "p", "reach"), &SwStorage::nav_floor, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("watch_reads", "report"), &SwStorage::watch_reads);
+	ClassDB::bind_method(D_METHOD("prefabs_naming", "sno"), &SwStorage::prefabs_naming);
+	ClassDB::bind_method(D_METHOD("nav_reach", "from", "to"), &SwStorage::nav_reach);
+	ClassDB::bind_method(D_METHOD("nav_column", "at", "below", "above"), &SwStorage::nav_column);
+	ClassDB::bind_method(D_METHOD("memory"), &SwStorage::memory);
+	ClassDB::bind_method(D_METHOD("set_layer_labels", "on", "labels"), &SwStorage::set_layer_labels);
+	ClassDB::bind_method(D_METHOD("worker_reads", "on"), &SwStorage::worker_reads);
+	ClassDB::bind_method(D_METHOD("foreign_reads"), &SwStorage::foreign_reads);
+	ClassDB::bind_method(D_METHOD("world_layout", "id"), &SwStorage::world_layout);
+	ClassDB::bind_method(D_METHOD("dungeon_layout", "id", "seed", "length", "perimeter", "mask_open", "rise_min"), &SwStorage::dungeon_layout, DEFVAL(77), DEFVAL(2.0f));
+	ClassDB::bind_method(D_METHOD("set_texture_max_size", "size"), &SwStorage::set_texture_max_size);
+	ClassDB::bind_method(D_METHOD("set_hair_color", "id"), &SwStorage::set_hair_color);
+	ClassDB::bind_method(D_METHOD("dyes"), &SwStorage::dyes);
+	ClassDB::bind_method(D_METHOD("set_dye", "id"), &SwStorage::set_dye);
+	ClassDB::bind_method(D_METHOD("wardrobe", "actor"), &SwStorage::wardrobe);
+	ClassDB::bind_method(D_METHOD("set_hero_armour", "styles"), &SwStorage::set_hero_armour);
+	ClassDB::bind_method(D_METHOD("wardrobe_gear", "actor"), &SwStorage::wardrobe_gear);
+	ClassDB::bind_method(D_METHOD("wardrobe_pose", "actor", "main", "off"), &SwStorage::wardrobe_pose);
+	ClassDB::bind_method(D_METHOD("set_hero_looks", "eye", "makeup", "marking", "marking_color"), &SwStorage::set_hero_looks);
+	ClassDB::bind_method(D_METHOD("set_hero_style", "face", "hair", "armour", "beard", "jewelry"), &SwStorage::set_hero_style, DEFVAL(true),
+						 DEFVAL(-1), DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("hair_colors", "actor"), &SwStorage::hair_colors);
+	ClassDB::bind_method(D_METHOD("skin_colors", "actor"), &SwStorage::skin_colors);
+	ClassDB::bind_method(D_METHOD("set_skin_color", "actor", "index"), &SwStorage::set_skin_color);
+	ClassDB::bind_method(D_METHOD("animation_clip", "id", "appearance", "permutation"), &SwStorage::animation_clip, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("texts", "id"), &SwStorage::texts);
+	ClassDB::bind_method(D_METHOD("text", "id", "label"), &SwStorage::text);
+	ClassDB::bind_method(D_METHOD("balance_row_json", "name_or_gbid"), &SwStorage::balance_row_json);
+	ClassDB::bind_method(D_METHOD("links", "id"), &SwStorage::links);
+	ClassDB::bind_method(D_METHOD("balance_links", "id"), &SwStorage::balance_links);
+	ClassDB::bind_method(D_METHOD("texture_image", "id", "level", "hdr"), &SwStorage::texture_image, DEFVAL(0), DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("texture_blocks", "id", "level", "mipmaps"), &SwStorage::texture_blocks, DEFVAL(0), DEFVAL(false));
+}

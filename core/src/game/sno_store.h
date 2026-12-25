@@ -1,0 +1,66 @@
+// Game files by SNO id: base/meta/<id>, base/payload/<id> and the others (docs/03, P1-P3).
+#pragma once
+
+#include <mutex>
+#include <optional>
+#include <unordered_map>
+
+#include "../storage.h"
+#include "toc.h"
+
+namespace sw::game {
+
+enum class Part { Meta, Payload, PayLow, PayMed };
+const char *part_folder(Part p);  // "meta", "payload", ...
+
+class SnoStore {
+public:
+	explicit SnoStore(Storage &s);  // reads CoreTOC and the shared payload mapping
+
+	Storage &storage() { return s_; }
+	const CoreToc &toc() const { return toc_; }
+	const SharedPayloads &shared() const { return shared_; }
+
+	static std::string path(Part p, int32_t id);
+	static std::string child_path(int32_t id, int sub);
+
+	bool has(Part p, int32_t id) const { return s_.exists(path(p, id)); }
+	Bytes read(Part p, int32_t id);  // payload parts fall back to the shared payload (P2)
+	std::optional<Bytes> try_read(Part p, int32_t id);  // nullopt when missing
+
+	// The record of a SNO without its 16-byte header: from base/meta/<id>, or else from a combined
+	// meta file (S6) of the chosen locale or "global". nullopt when neither has it.
+	std::optional<Bytes> record(int32_t id);
+	// The format hash to read a record with: the meta header's, or the group's from CoreTOC.
+	uint32_t record_format_hash(int32_t id);
+	void set_locale(const std::string &locale);  // e.g. "plpl", "enus"; default "enus"
+	size_t combined_files_read() const { return combined_files_; }
+	size_t cached_size() {
+		std::lock_guard<std::mutex> lock(combined_lock_);
+		return cached_.size();
+	}  // bytes of the combined file held
+
+private:
+	void index_combined();  // with combined_lock_ held
+
+	Storage &s_;
+	CoreToc toc_;
+	SharedPayloads shared_;
+	std::string locale_ = "enus";
+	bool combined_indexed_ = false;
+	size_t combined_files_ = 0;
+	struct Where {
+		uint32_t file = 0;  // place in combined_paths_ (a path's text per record took its memory)
+		uint32_t offset = 0, size = 0;
+	};
+	std::vector<std::string> combined_paths_;
+	// Guards what follows and the locale: two threads ask for records at once. The order of the
+	// locks, from the outside in: a caller's own (SwStorage: conditions, texts; actor.cpp's item
+	// rows), this one, LocalStorage's read lock. Nothing here calls back outwards.
+	std::mutex combined_lock_;
+	std::unordered_map<int32_t, Where> combined_;
+	std::string cached_path_;  // the last combined file read
+	Bytes cached_;
+};
+
+}  // namespace sw::game

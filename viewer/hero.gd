@@ -1,0 +1,992 @@
+# S8 M6/M7 (docs/10): a hero you steer in the scene viewer. Our own design, not the game's rules.
+#   Left click on the ground: run there along a found path (NavGrid on the native module).
+#   W, A, S, D (or arrows): run that way, relative to the camera; it stops at walls and ledges.
+#   Right drag turns the camera, the wheel zooms; the camera follows the hero.
+# The hero plays its actor's AnimKey_Run while it moves and AnimKey_Neutral when it stands.
+# M17: `controlled` false takes keys and clicks away (a scripted walk: go_to only); `arrived` is
+# sent when a path's end is reached.
+# Bodies (ours): the hero does not walk into the scene's actors (ambient.gd): a step that would
+# end closer to one than the two radii is pushed out round it, along the floor; on a path, an end
+# inside an actor's body counts as reached once the hero stands against it.
+extends Node3D
+
+const Rules = preload("res://viewer/rules.gd")
+signal arrived
+signal potion_asked   # the potion key was pressed (the play scene drinks: combat.gd drink)
+signal interacted(a: Dictionary)   # the hero reached the actor he was sent to and used it (a door, a person)
+
+const ClipAnim = preload("res://viewer/clip_anim.gd")
+
+const CLIMB := 0.6           # metres a step may rise or fall (the grid's own climb is 0.5 m)
+const ARRIVE := 0.3          # metres from a path point that count as there
+
+var storage                  # SwStorage
+var model: Node3D
+var player: AnimationPlayer
+var speed := 4.0             # m/s, the run clip's wvAvgVel when it has one
+var path := PackedVector3Array()
+var path_i := 0
+var held := Vector2.ZERO     # scripted key direction (x right, y forward), for checks
+var moving := false
+var down := false            # fallen (combat.gd _hero_falls): he lies until he is raised, nothing moves him
+var controlled := true       # false: keys and clicks do nothing, only go_to moves the hero (M17)
+var camera                   # the viewer's orbit camera
+var up := Transform3D.IDENTITY  # scene space (Z up) to Godot space
+var ambient = null           # ambient.gd: the actors whose bodies block the hero (it sets this)
+var bodies = null            # bodies.gd: the things that only stand in the way (scenes.gd sets this)
+var stuck := 0.0             # seconds a path step has been held up by an actor's body
+var look_offset := Vector3(0, 0, 1.0)  # the observer's wvLookAtOffsetVector (scenes.gd _play_camera)
+const GOAL_REACH := 2.5      # ours: how far from an unreachable target the hero may stop (m); NPC actors' flNPCInteractDistance is 2.5
+const INTERACT_REACH := 1.2  # ours: how far from an actor's body the hero uses it (m); a door's flOperationRadius is 0
+var interact_with = null     # the ambient actor a click sent the hero to
+var attack_target = null     # the foe a click named: the hero turns to it, runs into reach and strikes
+var _chase_in := 0.0         # s until the way to a foe that moves is found again
+var talk_spots: Array = []   # where the quest waits for a talk or an interaction (quest_runner.gd)
+const DOOR_REACH := 1.0      # ours: a door opens when the hero comes this close to its body (m)
+var ghost := 0.0             # seconds left in which bodies do not block (after being stuck)
+var radius := 0.45           # the hero's body; the prologue sets the actor's wcylBounds radius
+
+
+# `node`: the actor's model (a copy of its GLB scene); `clips`: {"idle": clip, "run": clip}.
+func setup(p_storage, node: Node3D, clips: Dictionary, start: Vector3, p_camera, p_up: Transform3D) -> void:
+	storage = p_storage
+	camera = p_camera
+	up = p_up
+	model = node
+	add_child(model)
+	position = start
+	var found := model.find_children("*", "Skeleton3D", true, false)
+	if not found.is_empty():
+		var skel: Skeleton3D = found[0]
+		player = AnimationPlayer.new()
+		model.add_child(player)
+		var lib := AnimationLibrary.new()
+		for k in clips:
+			var clip: Dictionary = clips[k]
+			if clip.is_empty():
+				continue
+			var anim: Animation = ClipAnim.build(clip, model, skel)[0]
+			anim.loop_mode = Animation.LOOP_LINEAR if not (k in ["attack", "death"] or String(k).begins_with("skill")) else Animation.LOOP_NONE
+			lib.add_animation(k, anim)
+			if k == "run":
+				var v: Vector3 = clip.get("velocity", Vector3.ZERO)
+				if v.length() > 0.1:
+					speed = v.length()
+		player.add_animation_library("", lib)
+		_play("idle")
+	_follow()
+
+
+func _play(name: String) -> void:
+	if player != null and player.has_animation(name) and player.current_animation != name:
+		player.play(name, 0.15)
+
+
+# A click at a viewport position: the ground point under it, then a path there.
+func click(screen: Vector2) -> bool:
+	if not controlled:
+		return false
+	var cam: Camera3D = camera
+	var o := up.affine_inverse() * cam.project_ray_origin(screen)
+	var d := up.basis.inverse() * cam.project_ray_normal(screen)
+	# an actor under the cursor one can use (a door, a person the quest waits for): go to it and use it
+	interact_with = null
+	attack_target = null
+	if ambient != null and ambient.has_method("pick"):
+		var a: Dictionary = ambient.pick(o, d, talk_spots)
+		if not a.is_empty():
+			interact_with = a
+			if not _use_if_near():
+				_face_actor(a)
+				go_to((a.node as Node3D).position)
+			return true
+	# a foe or a thing that breaks under the cursor: turn to it, run into the basic attack's reach
+	# and strike (the default deed of a click on it)
+	if ambient != null and ambient.has_method("pick_foe"):
+		var f: Dictionary = ambient.pick_foe(o, d)
+		if bodies != null:
+			# a thing that only stands there (bodies.gd): when no foe is under the cursor, or a thing
+			# that breaks and lies farther from the camera (a monster is taken before it, as before)
+			var b: Dictionary = bodies.under(o, d)
+			if not b.is_empty() and (f.is_empty() or (ambient.life_of(f) < 0.0 and (_middle(b) - o).dot(d) < (_middle(f) - o).dot(d))):
+				f = bodies.wake(b)
+		if not f.is_empty():
+			attack_target = f
+			# in reach (a bow, a spell: from where he stands): the blow, or, in the middle of a
+			# swing, the blow kept for the swing's end (_strike_if_near in the tick); out of
+			# reach: he runs after it, once the swing is over
+			if not _strike_if_near() and attack_target != null and not _in_reach(f):
+				_chasing = true
+				_chase_in = 0.0
+				if attacking <= 0.0:
+					_face_actor(f)
+					go_to((f.node as Node3D).position)
+					_chase_in = Rules.num("fight.chase_repath", 0.4)
+			return true
+	# the floor under the cursor: the first one along the ray the hero can walk to (a roof or an
+	# upper floor may lie over the one meant: the grid has floors up there no way leads to)
+	var hits := _ground_hits(o, d)
+	if hits.is_empty():
+		return false
+	for h: Vector3 in hits:
+		if _nav(position, h).size() >= 2:
+			go_to(h)
+			return true
+	go_to(hits[0])
+	return true
+
+
+func _face_actor(a: Dictionary) -> void:
+	var to: Vector3 = (a.node as Node3D).position - position
+	if Vector2(to.x, to.y).length() > 1e-3:
+		_face(Vector3(to.x, to.y, 0))
+
+
+# The foe a click named is struck with the basic attack once it is within that attack's reach;
+# until then the hero runs after it (a foe moves: the way is found again every fight.chase_repath s,
+# ours). The target is let go when it dies or is gone.
+# The reach is the basic attack's own (combat.gd hero_attack: the power's, so a class that
+# shoots or casts stops and strikes from afar). A click in the middle of a swing is kept: the
+# blow follows when the swing ends. OURS (fight.hold_repeats): while the left button stays held
+# the target is kept after a blow, so the blows follow one another until it falls.
+var _chasing := false      # the path walked is the chase's own (dropped when the target is lost)
+var hold_attack := false   # a scripted run's stand-in for the held button
+
+func _in_reach(a: Dictionary) -> bool:
+	return (a.node as Node3D).position.distance_to(position) - float(a.radius) <= float(basic_attack.get("reach", 1.0)) + radius
+
+
+func _strike_if_near(dt := 0.0) -> bool:
+	if attack_target == null:
+		return false
+	var a: Dictionary = attack_target
+	if ambient == null or down or not controlled or not ambient.harmable(a):
+		# the target fell (or the hero did): the chase ends where he is
+		attack_target = null
+		if _chasing:
+			_chasing = false
+			path = PackedVector3Array()
+		return false
+	if not _in_reach(a):
+		_chase_in -= dt
+		if dt > 0.0 and _chase_in <= 0.0 and attacking <= 0.0:
+			_chase_in = Rules.num("fight.chase_repath", 0.4)
+			_chasing = true
+			go_to((a.node as Node3D).position)
+		return false
+	if attacking > 0.0:
+		return false
+	var held_down: bool = hold_attack or (controlled and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
+	if not (held_down and Rules.flag("fight.hold_repeats", true)):
+		attack_target = null
+	_chasing = false
+	path = PackedVector3Array()
+	_face_actor(a)
+	return attack({}, "attack", a)
+
+
+# The actor a click named is used once the hero stands within INTERACT_REACH of its body.
+func _use_if_near() -> bool:
+	if interact_with == null:
+		return false
+	var a: Dictionary = interact_with
+	if not is_instance_valid(a.node):
+		interact_with = null
+		return false
+	var o: Vector3 = (a.node as Node3D).position
+	var reach: float = ambient.interact_distance(a) if ambient != null and ambient.has_method("interact_distance") else float(a.radius) + radius + INTERACT_REACH
+	if Vector2(position.x - o.x, position.y - o.y).length() > reach or absf(position.z - o.z) > 2.5:
+		return false
+	interact_with = null
+	path = PackedVector3Array()
+	_face(Vector3(o.x - position.x, o.y - position.y, 0))
+	if ambient != null and ambient.has_method("operate"):
+		ambient.operate(a)
+	interacted.emit(a)
+	return true
+
+
+# B.2: hit the nearest enemy in reach.
+# The hero's own life (stats.gd): full at the start; the HUD's globe shows life / life_max.
+var level := 1
+var life_max := 0.0
+var life := 0.0
+# Experience towards the next level (combat.gd gain(): stats.gd xp_to_next says how much it takes).
+var experience := 0
+# The class's basic attack (stats.gd basic_attack: the power's share of the weapon's damage, its
+# reach, its clip under "attack"). A press faces the nearest foe in reach and plays the clip; the
+# hit lands HIT_AT into it and the hero stands until the clip ends.
+# Ours: HIT_AT (the clip's own hit mark is not read), NO_CLIP_TIME for a class whose clip is not
+# found, the reach counted from the two bodies, and a miss still playing the swing.
+const HIT_AT := 0.4
+const NO_CLIP_TIME := 0.5
+var basic_attack := {}
+var combat = null        # combat.gd, set by the scene: the blow's damage and what the one hit does
+var attacking := 0.0     # s left of the swing
+var _hit_in := -1.0      # s until the hit lands (< 0: none pending)
+var _hit_on := {}
+var _use := {}           # the power the swing in progress uses (basic_attack or skill_use)
+# The skill of the bar's first slot (combat.gd hero_skill of the class kit's default loadout,
+# stats.gd skills: Barbarian_Bash, Sorcerer_FrostBolt ...), its clip under "skill". skill() uses
+# it as attack() uses the basic attack, and then waits out the power's own tCooldownTime.
+# Ours: a skill that costs a resource (power_use "costs") cannot be used yet: the hero has no
+# resource (its most and its gain are not in the client's records).
+var skill_use := {}:
+	set(v):
+		skill_use = v
+		if skills.is_empty() and not (v as Dictionary).is_empty():
+			skills = [v]
+var skill_wait := 0.0    # s left of the first slot's cooldown (kept for checks)
+# The bar: the class's skills as power uses (combat.gd hero_skill; scenes.gd fills it from the
+# kit: the default loadout first, then the kit's skills by their nLevelReq), each with "level"
+# (SkillKitDefinition.arActiveSkillEntries.nLevelReq). Slot n's clip is "skill" (n 0) or
+# "skill<n>". A skill is used when its cooldown (PowerDefinition.tCooldownTime) has run out and
+# the hero holds its cost (arResourceCosts.tMinRequired of his class's resource, taking
+# tInitialCost).
+# OURS (rules.gd, section "fight"), for what the client's records do not hold:
+#   - a skill is open from its nLevelReq (the game: by points spent in the skill tree);
+#   - the resource: its most (resource_max), what a basic attack gives (resource_gain_basic: in
+#     the game a formula among the power's unnamed script formulas), what a second gives or
+#     takes (resource_regen), the part held at the start (resource_start).
+var skills: Array = []
+var skill_waits := {}        # slot -> s left of its cooldown
+var resource := 0.0
+var resource_max := 0.0      # 0: not counted (a scene without the class's kit)
+var resource_type := -1      # PlayerClassDefinition.tPrimaryResource.eType
+
+
+func set_resource(type: int) -> void:
+	resource_type = type
+	resource_max = Rules.num("fight.resource_max", 100.0)
+	resource = resource_max * Rules.num("fight.resource_start", 0.0)
+
+
+func skill_cost(slot: int) -> Dictionary:
+	var cost := 0.0
+	var least := 0.0
+	if slot >= 0 and slot < skills.size():
+		for c in skills[slot].get("costs", []):
+			if int(c.get("type", -1)) == resource_type or int(c.get("type", -1)) < 0:
+				cost += float(c.get("cost", 0.0))
+				least = maxf(least, float(c.get("least", 0.0)))
+	return {"cost": cost, "least": maxf(least, cost)}
+
+
+## Why slot `slot` cannot be used now: "" when it can; else "none", "level", "cooldown", "resource", "busy".
+## The bar's skills changed in play (scenes.gd set_bar): `uses` by slot ({} an empty one), and
+## the clips read for them (slot's clip name -> clip), built into the hero's animations. A
+## skill's clip of a slot that has none now is taken away.
+func set_skills(uses: Array, clips: Dictionary) -> void:
+	if player != null and player.has_animation_library(""):
+		var lib := player.get_animation_library("")
+		var found := model.find_children("*", "Skeleton3D", true, false)
+		for slot in maxi(uses.size(), 9):
+			var k := "skill" if slot == 0 else "skill%d" % slot
+			if lib.has_animation(k) and player.current_animation != k:
+				lib.remove_animation(k)
+			var clip = clips.get(k)
+			if clip is Dictionary and not (clip as Dictionary).is_empty() and not found.is_empty() and not lib.has_animation(k):
+				var anim: Animation = ClipAnim.build(clip, model, found[0])[0]
+				anim.loop_mode = Animation.LOOP_NONE
+				lib.add_animation(k, anim)
+	skills = uses
+	skill_waits = {}
+	skill_wait = 0.0
+	skill_use = {}
+	for u in uses:
+		if u is Dictionary and not (u as Dictionary).is_empty() and String(u.get("unusable", "")) == "":
+			skill_use = u
+			break
+
+
+func skill_block(slot := 0) -> String:
+	if slot < 0 or slot >= skills.size() or (skills[slot] as Dictionary).is_empty():
+		return "none"
+	# a power on the bar the scene cannot play or count (scenes.gd _bar_read says why)
+	if String(skills[slot].get("unusable", "")) != "":
+		return "unusable: %s" % skills[slot].unusable
+	if int(skills[slot].get("level", 0)) > level:
+		return "level"
+	if float(skill_waits.get(slot, 0.0)) > 0.0:
+		return "cooldown"
+	var c := skill_cost(slot)
+	if float(c.least) > 0.0 and resource < float(c.least):
+		return "resource"
+	if not controlled or ambient == null or attacking > 0.0:
+		return "busy"
+	return ""
+
+
+# Ours: keys 1 to 9 use the bar's slots (the game binds its slots to keys and mouse buttons by
+# the player's options, which are not read).
+func _unhandled_key_input(e: InputEvent) -> void:
+	var k := e as InputEventKey
+	if k != null and k.pressed and not k.echo and k.keycode == KEY_Q and controlled:
+		potion_asked.emit()   # ours: Q, the key the bar shows on the potion (hud.gd BAR_KEYS)
+		get_viewport().set_input_as_handled()
+		return
+	if k == null or not k.pressed or k.echo or k.keycode < KEY_1 or k.keycode > KEY_9:
+		return
+	var slot := int(k.keycode - KEY_1)
+	if slot < skills.size():
+		if not skill(slot):
+			print("hero: bar slot %d not used (%s)" % [slot, skill_block(slot)])
+		get_viewport().set_input_as_handled()
+
+
+func skill(slot := 0) -> bool:
+	if skill_block(slot) != "":
+		return false
+	var use: Dictionary = skills[slot]
+	resource = maxf(0.0, resource - float(skill_cost(slot).cost))
+	attack(use, "skill" if slot == 0 else "skill%d" % slot)
+	skill_waits[slot] = float(use.get("cooldown", 0.0))
+	if slot == 0:
+		skill_wait = float(skill_waits[slot])
+	return true
+
+
+func attack(use := {}, clip := "attack", at := {}) -> bool:
+	if not controlled or ambient == null or attacking > 0.0:
+		return false
+	if use.is_empty():
+		use = basic_attack
+		# ours: a basic attack fills the resource (above)
+		if resource_max > 0.0:
+			resource = minf(resource_max, resource + Rules.num("fight.resource_gain_basic", 10.0))
+	_use = use
+	if "level" in ambient:
+		ambient.level = level
+	var reach := float(use.get("reach", 1.0)) + radius
+	var a: Dictionary = ambient.target_near(position, reach)
+	# the foe a click named, when it is in reach, rather than the nearest one
+	if not at.is_empty() and ambient.harmable(at) and (at.node as Node3D).position.distance_to(position) - float(at.radius) <= reach:
+		a = at
+	if a.is_empty() and bodies != null:
+		# no actor in reach: a thing beside him that a blow destroys (ours)
+		for b in bodies.near(position):
+			if b.destroyable and _edge(b, position).z <= reach:
+				a = bodies.wake(b)
+				break
+	var length := NO_CLIP_TIME
+	if player != null and not player.has_animation(clip):
+		clip = "attack"   # ours: a power with no clip of its own in the sets held swings as the basic attack
+	if player != null and player.has_animation(clip):
+		length = player.get_animation(clip).length
+		player.play(clip, 0.08)
+		player.seek(0.0, true)
+	attacking = length
+	path = PackedVector3Array()
+	interact_with = null
+	_hit_on = a
+	# the hit lands at the clip's contact frame (combat.gd clip_timing: "hit_at", s); HIT_AT of
+	# the clip only where the clip has none
+	var hit_at := float(use.get("hit_at", -1.0))
+	_hit_in = (hit_at if hit_at >= 0.0 else length * HIT_AT) if not a.is_empty() else -1.0
+	if not a.is_empty():
+		var to: Vector3 = (a.node as Node3D).position - position
+		if Vector2(to.x, to.y).length() > 1e-3:
+			_face(Vector3(to.x, to.y, 0).normalized())
+	return not a.is_empty()
+
+
+func _attack_tick(dt: float) -> void:
+	if _hit_in >= 0.0:
+		_hit_in -= dt
+		if _hit_in < 0.0 and not _hit_on.is_empty():
+			if ambient.stats == null:
+				ambient.stats = ambient.Stats.new(storage)
+			if combat != null:
+				combat.strike(_hit_on, _use, level)
+			else:
+				ambient.hurt(_hit_on, float(_use.get("scalar", 1.0)) * ambient.stats.weapon_damage(level), int(_use.get("damage_type", 0)))
+	attacking -= dt
+	if attacking <= 0.0:
+		attacking = 0.0
+		moving = false
+		_play("idle")
+
+
+# March along the ray in 0.5 m steps; the first point at or below the floor of its column.
+func _ground_hit(o: Vector3, d: Vector3):
+	var hits := _ground_hits(o, d)
+	return hits[0] if not hits.is_empty() else null
+
+
+# Every floor the ray passes down through, nearest first.
+func _ground_hits(o: Vector3, d: Vector3) -> Array:
+	var out := []
+	var last_z := INF
+	for i in 800:
+		var p := o + d * (0.5 * i)
+		var f = storage.nav_floor(p, 0)
+		if f != null and p.z <= (f as Vector3).z + 0.25 and p.z >= (f as Vector3).z - 0.5 and absf((f as Vector3).z - last_z) > 1.0:
+			out.append(f)
+			last_z = (f as Vector3).z
+			if out.size() >= 4:
+				break
+	return out
+
+
+# A path that starts where the walker stands: the grid snaps a start to the nearest floor, which
+# may be one above or below (a roof over the hero: he would be lifted onto it). START_RISE ours.
+const START_RISE := 1.0
+func _nav(from: Vector3, to: Vector3) -> PackedVector3Array:
+	var p: PackedVector3Array = storage.nav_path(from, to)
+	if p.size() >= 2 and absf(p[0].z - position.z) > START_RISE:
+		return PackedVector3Array()
+	return p
+
+
+# A target whose ground is not read yet (scenes.gd reads the world by chunks as the hero nears
+# them): the hero goes towards it as far as the walk grid reaches, and the way is asked for again
+# each time a chunk comes (chunks_changed), until the grid holds the target. FAR_STEP ours.
+const FAR_STEP := 8.0
+var chunks = null                 # the scene viewer (scenes.gd), when the world comes by chunks
+var far_target := Vector3.INF     # the target still out of the grid
+
+
+func _on_chunks_changed() -> void:
+	if far_target != Vector3.INF:
+		go_to(far_target, true)
+
+
+func _towards(target: Vector3) -> PackedVector3Array:
+	var d := target - position
+	var n := int(d.length() / FAR_STEP)
+	for k in range(n, 0, -1):
+		var f = storage.nav_floor(position + d * (float(k) / float(n + 1)) + Vector3(0, 0, 0.25), 8)
+		if f == null:
+			continue
+		var p := _nav(position, f)
+		if p.size() >= 2:
+			return p
+	return PackedVector3Array()
+
+
+# `far`: the target is known to lie in the world in play (the quest's callback names its world), so
+# one whose chunk does not stand yet is walked towards; any other without a way ends the walk at once.
+func go_to(target: Vector3, far := false) -> void:
+	far_target = Vector3.INF
+	_rounds = 0
+	if far and chunks != null and chunks.chunk_missing_at(target):
+		far_target = target
+		path = _towards(target)
+		path_i = 1
+		print("hero: the target %s lies in a chunk not read yet; %d points towards it" % [target, path.size()])
+		return
+	path = _nav(position, target)
+	if path.size() < 2:
+		# the hero may stand in a pocket of the grid (pushed into a prop's edge): try from
+		# points round him, up to 1.5 m away (ours)
+		for r in [0.5, 1.0, 1.5]:
+			for k in 8:
+				var a := TAU * k / 8.0
+				var p: PackedVector3Array = _nav(position + Vector3(cos(a) * r, sin(a) * r, 0), target)
+				if p.size() >= 2:
+					path = p
+					break
+			if path.size() >= 2:
+				print("hero: no path from where he stands; going from %.1f m aside" % r)
+				break
+	if path.size() < 2:
+		# the target itself may be where no one walks: a person stands on a stage or behind a
+		# counter (Nevesk's Vani and Oswen by the stocks, 0.8 m over the square), and the game's
+		# hero talks from where he can stand, within the NPC's interact distance. The nearest
+		# ring round the target that can be reached, its shortest way (ours: GOAL_REACH).
+		var why: String = str(storage.get_error())
+		var r := 0.5
+		while r <= GOAL_REACH and path.size() < 2:
+			var best := PackedVector3Array()
+			var best_len := INF
+			for k in 12:
+				var a := TAU * k / 12.0
+				var p: PackedVector3Array = _nav(position, target + Vector3(cos(a) * r, sin(a) * r, 0))
+				if p.size() < 2:
+					continue
+				var l := 0.0
+				for i in range(1, p.size()):
+					l += p[i].distance_to(p[i - 1])
+				if l < best_len:
+					best_len = l
+					best = p
+			if best.size() >= 2:
+				path = best
+				print("hero: no way onto the target itself (%s); going to %.1f m from it" % [why, r])
+			r += 0.5
+	path_i = 1
+	print("hero: path to %s, %d points%s" % [target, path.size(), (" (" + storage.get_error() + ")") if path.is_empty() else ""])
+	if OS.get_cmdline_user_args().has("--path-check"):
+		_path_check()
+	if path.size() < 2:
+		# no way there (another world, no floor): the walk ends at once
+		path = PackedVector3Array()
+		arrived.emit.call_deferred()
+
+
+# For _path_check: whether the segment a -> b, lifted 0.5 m and 1.2 m (the hero's knees and
+# chest), passes through the mesh's triangles.
+func _crosses_faces(mi: MeshInstance3D, inv: Transform3D, a: Vector3, b: Vector3) -> bool:
+	var xf := inv * mi.global_transform
+	var f := mi.mesh.get_faces()
+	for lift in [0.5, 1.2]:
+		var p := a + Vector3(0, 0, lift)
+		var q := b + Vector3(0, 0, lift)
+		for i in range(0, f.size(), 3):
+			if Geometry3D.segment_intersects_triangle(p, q, xf * f[i], xf * f[i + 1], xf * f[i + 2]) != null:
+				return true
+	return false
+
+
+# For checks (--path-check): the drawn models whose bounds the path goes through, at the hero's
+# waist (0.3 to 1.5 m over the path), by name.
+func _path_check() -> void:
+	var w: Node3D = get_parent()
+	var inv := w.global_transform.affine_inverse()
+	var hits := {}
+	for n in w.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if not mi.visible or mi.mesh == null or model.is_ancestor_of(mi):
+			continue
+		var box: AABB = (inv * mi.global_transform) * mi.get_aabb()
+		if box.size.x > 30.0 or box.size.y > 30.0:
+			continue   # terrain and large shells
+		for i in path.size() - 1:
+			var a := path[i]
+			var b := path[i + 1]
+			var steps := int(ceil(a.distance_to(b) / 0.25)) + 1
+			var hit := false
+			for k in steps + 1:
+				var q := a.lerp(b, float(k) / steps)
+				if box.has_point(q + Vector3(0, 0, 0.3)) or box.has_point(q + Vector3(0, 0, 1.5)):
+					hit = true
+					break
+			if hit and not _crosses_faces(mi, inv, a, b):
+				hit = false
+			if hit:
+				var nm := String(mi.get_parent().name) + "/" + String(mi.name)
+				hits[nm] = box.get_center().snapped(Vector3.ONE * 0.1)
+				break
+	print("hero: path goes through %d models (their triangles at knee or chest height)" % hits.size())
+	for k in hits:
+		print("hero:   %s at %s" % [k, hits[k]])
+
+
+func _process(dt: float) -> void:
+	skill_wait = maxf(0.0, skill_wait - dt)
+	for sl in skill_waits:
+		skill_waits[sl] = maxf(0.0, float(skill_waits[sl]) - dt)
+	if resource_max > 0.0 and not down:
+		resource = clampf(resource + Rules.num("fight.resource_regen", 0.0) * dt, 0.0, resource_max)
+	if down:
+		_follow()
+		return
+	if attacking > 0.0:
+		_attack_tick(dt)
+		_follow()
+		return
+	var dir := held
+	if held == Vector2.ZERO and controlled:
+		dir = Vector2(Input.get_axis("ui_left", "ui_right"), Input.get_axis("ui_down", "ui_up"))
+		dir += Vector2(float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
+			float(Input.is_key_pressed(KEY_W)) - float(Input.is_key_pressed(KEY_S)))
+	var stepped := false
+	# A door is operated by the player (DoorGizmoData.fGizmoPlayerOperable): a click on it sends the
+	# hero there (click, _use_if_near); it no longer opens because he came near. A hero that walks by
+	# himself uses the doors that stop him (_path_step).
+	_use_if_near()
+	_strike_if_near(dt)
+	if dir != Vector2.ZERO:
+		interact_with = null
+		attack_target = null
+		path = PackedVector3Array()  # keys take over from a click
+		stepped = _key_step(dir.normalized(), dt)
+	elif path_i < path.size():
+		stepped = _path_step(dt)
+		if path_i >= path.size() and far_target == Vector3.INF:   # a far target: not there yet
+			arrived.emit()
+	# standing, he steps out of a body that came to him (a person walking by)
+	if not stepped and ambient != null:
+		var q := _out_of_bodies(position)
+		if q.distance_to(position) > 1e-3:
+			q = position + (q - position) * minf(1.0, dt * 8.0)
+			var fq = storage.nav_floor(q + Vector3(0, 0, 0.25), 0)
+			if fq != null and absf((fq as Vector3).z - position.z) <= CLIMB:
+				position = Vector3(q.x, q.y, (fq as Vector3).z)
+	if stepped != moving:
+		moving = stepped
+		_play("run" if moving else "idle")
+	_follow()
+
+
+# Keys: the camera's forward and right flattened onto the ground (scene space).
+func _key_step(dir: Vector2, dt: float) -> bool:
+	var cam: Camera3D = camera
+	var fwd := up.basis.inverse() * -cam.global_transform.basis.z
+	var right := up.basis.inverse() * cam.global_transform.basis.x
+	fwd = Vector3(fwd.x, fwd.y, 0).normalized()
+	right = Vector3(right.x, right.y, 0).normalized()
+	var move := (right * dir.x + fwd * dir.y).normalized() * speed * dt
+	# straight on, else slide along x or y alone
+	for m: Vector3 in [move, Vector3(move.x, 0, 0), Vector3(0, move.y, 0)]:
+		if m.length() < 1e-4:
+			continue
+		var aim := _out_of_bodies(position + m)
+		if Vector2(aim.x - position.x, aim.y - position.y).length() < 1e-3:
+			continue
+		var f = storage.nav_floor(aim + Vector3(0, 0, 0.25), 0)
+		if f != null and absf((f as Vector3).z - position.z) <= CLIMB and (absf((f as Vector3).z - position.z) < LEVEL_STEP or _grid_allows(Vector3(aim.x, aim.y, (f as Vector3).z))):
+			position = Vector3(aim.x, aim.y, (f as Vector3).z)
+			_face(m)
+			return true
+	return false
+
+
+# Keys: a step that rises or falls (LEVEL_STEP m or more: the grid's levels are 0.5 m apart) must be
+# one the path grid allows, as a click's way is: the top of a bench or a table is a floor in its
+# column too, and only the grid knows there is no way up there. Flat steps are not asked about.
+# Ours: the answer kept ASK_AGAIN ms per pair of cells; a way counts when it is no longer than
+# three times the straight line plus 1.5 m; where he stands in a pocket of the grid (no way to
+# any side at all) the old rule holds, so that he is never held there.
+const LEVEL_STEP := 0.25
+const ASK_AGAIN := 2000
+var _step_ok := {}
+func _grid_allows(to: Vector3) -> bool:
+	var key := "%d:%d:%d>%d:%d:%d" % [roundi(position.x * 2), roundi(position.y * 2), roundi(position.z * 2), roundi(to.x * 2), roundi(to.y * 2), roundi(to.z * 2)]
+	var now := Time.get_ticks_msec()
+	if _step_ok.has(key) and now - int(_step_ok[key][1]) < ASK_AGAIN:
+		return _step_ok[key][0]
+	if _step_ok.size() > 200:
+		_step_ok.clear()
+	var ok := _short_way(position, to)
+	if not ok:
+		var out := false
+		for i in 4:
+			var q := position + Vector3(cos(TAU * i / 4.0), sin(TAU * i / 4.0), 0)
+			var f = storage.nav_floor(q + Vector3(0, 0, 0.25), 0)
+			if f != null and absf((f as Vector3).z - position.z) < LEVEL_STEP and _short_way(position, f as Vector3):
+				out = true
+				break
+		ok = not out
+	_step_ok[key] = [ok, now]
+	return ok
+
+
+func _short_way(a: Vector3, b: Vector3) -> bool:
+	var p: PackedVector3Array = storage.nav_path(a, b)
+	if p.size() < 2:
+		return false
+	var l := 0.0
+	for i in range(1, p.size()):
+		l += p[i].distance_to(p[i - 1])
+	return l <= a.distance_to(b) * 3.0 + 1.5
+
+
+# `p` moved out of every actor's body it is in (scene space, round the actors' up axis).
+func _out_of_bodies(p: Vector3) -> Vector3:
+	if ambient == null:
+		return p
+	for i in 2:   # twice: a push out of one body may end in another
+		for a in ambient.actors:
+			if not (a.node as Node3D).visible:
+				continue   # hidden by its condition (G8)
+			var o: Vector3 = (a.node as Node3D).position
+			var reach: float = float(a.radius) + radius
+			var d := Vector2(p.x - o.x, p.y - o.y)
+			var l := d.length()
+			if l >= reach or absf(p.z - o.z) > 2.0:
+				continue
+			if l < 1e-3:
+				d = Vector2(position.x - o.x, position.y - o.y)
+				l = maxf(d.length(), 1e-3)
+			if a.has("box"):   # within the circle round it: by the box itself (a thing bodies.gd handed over)
+				p = _out_of_one(a, p)
+				continue
+			# out, and a little to the side, so that an actor standing right on the way is walked round
+			var out := (d / l + Vector2(-d.y, d.x) / l * 0.35).normalized() * (reach - l)
+			p += Vector3(out.x, out.y, 0)
+		if bodies != null:
+			var t := Time.get_ticks_usec()
+			for b in bodies.near(p):
+				p = _out_of_one(b, p)
+			bodies.spent += Time.get_ticks_usec() - t
+	return p
+
+
+# The same push out of one body by its own outline (_edge).
+func _out_of_one(a: Dictionary, p: Vector3) -> Vector3:
+	var e := _edge(a, p)
+	if e.z >= radius:
+		return p
+	var out := (Vector2(e.x, e.y) + Vector2(-e.y, e.x) * 0.35).normalized() * (radius - e.z)
+	return p + Vector3(out.x, out.y, 0)
+
+
+# The actor whose body holds `p`, or null.
+func _body_at(p: Vector3, slack: float):
+	if ambient == null:
+		return null
+	for a in ambient.actors:
+		if not (a.node as Node3D).visible:
+			continue
+		var o: Vector3 = (a.node as Node3D).position
+		if Vector2(p.x - o.x, p.y - o.y).length() < float(a.radius) + radius + slack and absf(p.z - o.z) <= 2.0 \
+				and (not a.has("box") or _edge(a, p).z < radius + slack):
+			return a
+	if bodies != null:
+		var t := Time.get_ticks_usec()
+		var found = null
+		for b in bodies.near(p):
+			if _edge(b, p).z < radius + slack:
+				found = b
+				break
+		bodies.spent += Time.get_ticks_usec() - t
+		return found
+	return null
+
+
+# Round an actor's body that stands on the way (the walk grid holds no actors: they move, open and
+# break): along its edge, the shorter side first, to the first point of the path
+# that lies in no body, and on from there. Every ROUND_STEP m there must be a floor he can step to
+# and no other body; false when neither side has that. Ours: the numbers.
+const ROUND_STEP := 0.25
+var _rounds := 0            # bodies walked round on this path (play.walk_round_most: two that send him to and fro)
+var _round_asked := false
+var _stops := {}            # a thing that breaks (its node's instance id) -> how often the hero stopped at it
+func _walk_round(a: Dictionary) -> bool:
+	if _rounds >= Rules.whole("play.walk_round_most", 8):
+		return false
+	var gap := Rules.num("play.walk_round_gap", 0.15)
+	var o := _middle(a)
+	var keep := radius + gap
+	var j := path_i
+	while j < path.size():
+		if _body_at(path[j], gap) == null and (j + 1 >= path.size() or not _passes(a, path[j], path[j + 1])):
+			break
+		j += 1
+	if j >= path.size():
+		return false   # the way ends in a body: he goes up to it
+	var from := atan2(position.y - o.y, position.x - o.x)
+	var turn := wrapf(atan2(path[j].y - o.y, path[j].x - o.x) - from, -PI, PI)
+	for sweep: float in [turn, turn - TAU if turn > 0.0 else turn + TAU]:
+		var spots := []
+		var n := maxi(1, ceili(absf(sweep) * (float(a.radius) + keep) / ROUND_STEP))
+		for i in range(1, n + 1):
+			var ang := from + sweep * i / n
+			var dir := Vector3(cos(ang), sin(ang), 0)
+			var at_edge := o + dir * _reach_of(a, o, dir, keep)
+			# at a box's corner the edge runs away from the angle: no two spots further apart than ROUND_STEP
+			var last: Vector2 = spots[-1] if not spots.is_empty() else Vector2(position.x, position.y)
+			var next := Vector2(at_edge.x, at_edge.y)
+			var parts := maxi(1, ceili(last.distance_to(next) / ROUND_STEP))
+			for k in range(1, parts + 1):
+				spots.append(last.lerp(next, float(k) / parts))
+		var off: Vector2 = spots[-1]   # from its edge straight out to the path
+		var back := Vector2(path[j].x, path[j].y)
+		var m := ceili(off.distance_to(back) / ROUND_STEP)
+		for i in range(1, m):
+			spots.append(off.lerp(back, float(i) / m))
+		var way := PackedVector3Array()
+		var at := position
+		for s: Vector2 in spots:
+			var f = storage.nav_floor(Vector3(s.x, s.y, at.z + 0.25), 0)
+			if f == null:
+				break
+			var p := Vector3(s.x, s.y, (f as Vector3).z)
+			var rise := absf(p.z - at.z)
+			if rise > CLIMB or _body_at(p, 0.0) != null or (rise >= LEVEL_STEP and not _short_way(at, p)):
+				break
+			way.append(p)
+			at = p
+		if way.size() < spots.size() or absf(path[j].z - at.z) > CLIMB:
+			continue
+		way.append_array(path.slice(j))
+		path = way
+		path_i = 0
+		_rounds += 1
+		print("hero: walks round %s at %s, %.1f m" % [String((a.node as Node).name), o.snapped(Vector3.ONE * 0.1), spots.size() * ROUND_STEP])
+		return true
+	return false
+
+
+# Whether the way from `from` to `to` runs into the actor's body.
+func _passes(a: Dictionary, from: Vector3, to: Vector3) -> bool:
+	var n := maxi(1, ceili(from.distance_to(to) / ROUND_STEP))
+	for i in n + 1:
+		if _edge(a, from.lerp(to, float(i) / n)).z < radius:
+			return true
+	return false
+
+
+func _middle(a: Dictionary) -> Vector3:
+	return a.at if a.has("at") else (a.node as Node3D).position   # ("at": one of bodies.gd, its node in a holder of its own)
+
+
+# How far from its middle `o`, going `dir`, one is `keep` m from the actor's body.
+func _reach_of(a: Dictionary, o: Vector3, dir: Vector3, keep: float) -> float:
+	var near := 0.0
+	var far := float(a.radius) + keep
+	if not a.has("box"):
+		return far
+	for i in 12:
+		var mid := (near + far) * 0.5
+		if _edge(a, o + dir * mid).z < keep:
+			near = mid
+		else:
+			far = mid
+	return far
+
+
+# Seen from above: the way out of an actor's body at `p` (x, y, a unit vector) and how far p is from
+# its edge (z, below 0 inside). A circle of the actor's radius, or the box of its record (bodies.gd).
+func _edge(a: Dictionary, p: Vector3) -> Vector3:
+	if a.has("box") and float(a.radius) > 0.0:   # (0: it is broken)
+		return _edge_of_box(a.box, p)
+	var o := _middle(a)
+	var d := Vector2(p.x - o.x, p.y - o.y)
+	var l := d.length()
+	if l < 1e-3:
+		d = Vector2(position.x - o.x, position.y - o.y)
+		l = maxf(d.length(), 1e-3)
+		return Vector3(d.x / l, d.y / l, -float(a.radius))
+	return Vector3(d.x / l, d.y / l, l - float(a.radius))
+
+
+func _edge_of_box(b: Dictionary, p: Vector3) -> Vector3:
+	var to: Vector2 = Vector2(p.x, p.y) - b.at
+	var q := Vector2(to.dot(b.x), to.dot(b.y))
+	var over: Vector2 = q.abs() - b.half
+	var out := Vector2(maxf(over.x, 0.0), maxf(over.y, 0.0))
+	var gap := out.length()
+	if gap < 1e-4:   # inside: by the nearest side
+		gap = maxf(over.x, over.y)
+		out = Vector2(1, 0) if over.x > over.y else Vector2(0, 1)
+	else:
+		out /= gap
+	var w: Vector2 = b.x * (out.x if q.x >= 0.0 else -out.x) + b.y * (out.y if q.y >= 0.0 else -out.y)
+	return Vector3(w.x, w.y, gap)
+
+
+func _path_step(dt: float) -> bool:
+	var left := speed * dt
+	var was := position
+	while left > 0.0 and path_i < path.size():
+		var to := path[path_i]
+		var delta := to - position
+		var d := Vector2(delta.x, delta.y).length()
+		if d <= maxf(left, 1e-3):
+			position = to
+			left -= d
+			path_i += 1
+		else:
+			var flat := Vector3(delta.x, delta.y, 0) / d
+			position += flat * left + Vector3(0, 0, delta.z * left / d)
+			_face(flat)
+			left = 0.0
+	if ambient == null or ghost > 0.0:
+		ghost = maxf(0.0, ghost - dt)
+		return true
+	# round the actors' bodies; the path's next point stays the aim
+	var aim := _out_of_bodies(position)
+	if aim != position:
+		var f = storage.nav_floor(aim + Vector3(0, 0, 0.25), 0)
+		position = Vector3(aim.x, aim.y, (f as Vector3).z) if f != null and absf((f as Vector3).z - position.z) <= CLIMB else was
+	# held up (an actor stands where the way is too narrow to go round): after 0.6 s the hero
+	# passes through for 1 s (ours)
+	if position.distance_to(was) < speed * dt * 0.2:
+		stuck += dt
+		var who = _body_at(position, 0.1)
+		# round it where there is room (asked once each time he is held up); a closed door is no
+		# body to walk round
+		if not _round_asked and stuck > Rules.num("play.walk_round_after", 0.15):
+			_round_asked = true
+			if who != null and not (who.get("door", false) and not who.get("opened", false)) and _walk_round(who):
+				stuck = 0.0
+				_round_asked = false
+				return true
+		if stuck > 0.6:
+			stuck = 0.0
+			_round_asked = false
+			if who != null and who.get("door", false) and not who.get("opened", false):
+				# a closed door is not passed. The player's hero stops at it (a click opens it); a
+				# hero that walks by himself (a scripted walk, --auto) uses it as the click would
+				# and walks on (ours, in place of the click).
+				if controlled:
+					print("hero: the way ends at a closed door at %s" % (who.node as Node3D).position.snapped(Vector3.ONE * 0.1))
+					path_i = path.size()
+					return false
+				print("hero: uses the door on his way at %s" % (who.node as Node3D).position.snapped(Vector3.ONE * 0.1))
+				var keep := path
+				var keep_i := path_i
+				interact_with = who
+				if not _use_if_near():
+					interact_with = null
+					ambient.operate(who)
+					interacted.emit(who)
+				path = keep
+				path_i = keep_i
+				return false
+			if who != null and bodies != null:
+				who = bodies.wake(who)   # one that a blow destroys is an actor from here on
+			# no way round a thing that breaks (a barricade, a barrel: its record takes no life, a blow
+			# breaks it): it is not passed through either. Ours, as at the door: the player's hero
+			# stops at it (a click strikes it); one that walks by himself breaks it and walks on.
+			if who != null and ambient.harmable(who) and ambient.life_of(who) < 0.0:
+				# Ours (play.break_stops): after so many stops at the same thing he passes it after all, so
+				# that a thing he does not manage to break never ends the quest
+				var id := (who.node as Node).get_instance_id()
+				if controlled and int(_stops.get(id, 0)) < Rules.whole("play.break_stops", 2):
+					_stops[id] = int(_stops.get(id, 0)) + 1
+					print("hero: the way ends at a thing that breaks at %s" % _middle(who).snapped(Vector3.ONE * 0.1))
+					path_i = path.size()
+					return false
+				if not controlled and combat != null:
+					combat.strike(who, basic_attack, level)
+					if who.get("dead", false):
+						print("hero: broke what stood in his way at %s" % _middle(who).snapped(Vector3.ONE * 0.1))
+						return false
+			print("hero: held up at %s by %s; passing" % [position.snapped(Vector3.ONE * 0.1),
+				String((who.node as Node).name) if who != null else "?"])
+			ghost = 1.0
+	else:
+		stuck = 0.0
+		_round_asked = false
+	var end := path[path.size() - 1]
+	if path_i < path.size() and _body_at(end, 0.0) != null and Vector2(end.x - position.x, end.y - position.y).length() < float(_body_at(end, 0.0).radius) + radius + 0.4:
+		path_i = path.size()   # the end is inside an actor and the hero stands against it
+	return position.distance_to(was) > 1e-4
+
+
+func _face(m: Vector3) -> void:
+	# the model's forward is +X (10 M1)
+	rotation = Vector3(0, 0, atan2(m.y, m.x))
+
+
+func _follow() -> void:
+	if camera == null:
+		return
+	camera.target = up * (position + look_offset)
+	camera._apply()
+
+
+# ---- saving (save_game.gd's "body" part) ----
+# Level, experience towards the next one, life, the place (scene space) and the way he faces. The place is read by the scene that
+# builds the world round it (prologue.gd), so from_save does not move him; the life waits in
+# saved_life until life_max is known (the prologue sets it from stats.gd). Ours: a hero saved
+# with no life left comes back with all of it (where the game puts a fallen hero is the server's).
+var saved_life := -1.0       # the life a save gave (< 0: none)
+func to_save() -> Dictionary:
+	return {"level": level, "experience": experience, "life": life, "life_max": life_max, "resource": resource,
+		"position": [position.x, position.y, position.z], "facing": rotation.z}
+
+
+func from_save(d: Dictionary) -> void:
+	level = maxi(1, int(d.get("level", level)))
+	experience = maxi(0, int(d.get("experience", experience)))
+	resource = clampf(float(d.get("resource", resource)), 0.0, maxf(resource_max, 0.0))
+	rotation.z = float(d.get("facing", rotation.z))
+	saved_life = float(d.get("life", -1.0))
+	if saved_life <= 0.0:
+		saved_life = -1.0
+	elif life_max > 0.0:
+		life = minf(saved_life, life_max)

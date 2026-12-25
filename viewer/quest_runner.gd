@@ -1,0 +1,1600 @@
+# S9 G4/G5 (docs/00, docs/10 M17): a quest's phases run in order, from the quest record.
+#
+# From the record (QuestDefinition.arQuestPhases): each phase has callback sets; a set with a link
+# (ptLink.dwDestinationPhaseUID) moves the quest to that phase once every callback in it has had
+# nNeeded matching events; sets without a link are what the objective shows. A callback waits for
+# one event type (tScriptMessageMap.eEventType) whose filters match: a marker (set, nID), a level
+# area, a conversation, a named script message.
+#
+# Events raised here (types as the records use them, 10 M17):
+#   52, 60 the hero is within reach of a marker (a "Trigger_Sphere_8m" 8 m, others REACH m);
+#   32 an interaction with an actor: the player's click on it (_on_interacted); a hero that walks
+#      by himself (--auto, the opening) does it when he comes within TALK m of its marker (ours);
+#   50 the hero is in a level area: the quest's own, once the phase starts (ours: no per-place
+#      level areas yet);
+#   11 a conversation ended: the player starts it by a click on the person at the callback's marker
+#      (_on_interacted, _talks_of); a hero that walks by himself starts it on arrival (ours);
+#   36 a named script message: the game's server scripts send them (e.g. "VoiceDone" when a voice
+#      line ends); ours: sent when the phase's walk target is reached, or after STAND_IN s without one;
+#   10 a cinematic conversation starts (a marker, a conversation): ours on arrival, as 11; the
+#      phase's event-73 callback names the cutscene (snoEffectGroup) the `cutscene` signal asks
+#      for; 73 when it has played (cutscene_done);
+#   74 sent as the phase starts (no filters; its meaning is not known).
+# A kill (0) is raised by combat.gd `killed` (_on_killed). Other events (entering another world) are not raised yet. With `auto`, a
+# phase still waiting FORCE_AFTER s after its walk (or its stand-in messages) takes its nearest
+# linked set as done (ours, G9), so the chain goes on; the log names the events stood in for.
+#
+# With `auto` the hero walks to each phase's target by itself (for checks: the whole quest);
+# without it the player steers the hero from the start, as in the game (`opening` true walks the
+# first phase only: our old scripted opening, kept for checks).
+extends Node
+
+const Rules = preload("res://viewer/rules.gd")
+const Talks = preload("res://viewer/talks.gd")
+const GameText = preload("res://viewer/game_text.gd")   # the game's text markup, made plain
+const Townsfolk = preload("res://viewer/townsfolk.gd")
+const Ledger = preload("res://viewer/quest_ledger.gd")   # the hero's quest book (its shape is ours)
+const VoiceLines = preload("res://viewer/voice_lines.gd")   # a line's length from its record
+
+# Ours, each a rule of rules.gd (sections "quests" and "talks", edited in DevTools):
+var REACH: float:         # m within which the hero has reached a marker that names no radius
+	get: return Rules.num("quests.reach", 3.0)
+var TALK: float:          # m within which the hero talks to / uses what a phase waits for
+	get: return Rules.num("quests.talk_reach", 4.0)
+var STAND_IN: float:      # s after which the server's messages of a phase are stood in for
+	get: return Rules.num("quests.stand_in_seconds", 4.0)
+var FORCE_AFTER: float:   # s a phase waits after its walk before auto takes its way on
+	get: return Rules.num("quests.force_after", 6.0)
+const EVENT_NAMES := {0: "kill", 11: "conversation", 32: "interact", 36: "script message", 49: "enter world",
+	50: "in area", 52: "reach marker", 60: "marker event", 72: "area event", 74: "phase start"}
+# subtitles: reading time (ours: the records' display times are not understood)
+var CHARS_PER_SECOND: float:
+	get: return Rules.num("talks.chars_per_second", 14.0)
+var LINE_LEAST: float:    # ours: s the shortest line stays
+	get: return Rules.num("talks.line_least_seconds", 2.0)
+
+signal phase_changed(uid: int, header: String)
+signal finished
+signal cutscene(effect_group: int)   # G9: play this in-game cutscene, then call cutscene_done
+signal line(speaker: String, text: String)   # "" when a conversation ends
+# The same line with what its showing needs (talk_ui.gd): the conversation's eConvType, the shown
+# name, the text ("" when the conversation ends) and the speaker in the scene (Node3D or null).
+signal said(kind: int, who: String, text: String, at)
+signal spoken(conv: int, node: int)   # the line of this node of the conversation is being said: its voice (voice_lines.gd)
+var hero_name := ""   # the hero's shown name in conversations (the prologue sets it)
+
+var storage
+var hero: Node3D
+var inventory = null     # inventory.gd and items.gd, for a quest's reward (the prologue sets them)
+var items = null
+var vendors = null       # vendors.gd and its screen ui_vendor.gd (the prologue sets them)
+var shop = null
+var quest := {}
+var texts := {}
+var markers := {}        # "set:id" -> {position, sno, name}
+var level_area := -1
+var hero_class := "Bar"  # the Player lines' class tag
+var female := false
+# Ours, in place of the game's server scripts: lines said in passing when a phase starts. No record
+# in the game's files starts these conversations (swprobe refs: nothing points to them); the game's
+# server-side quest script does, as it sends the phase its script messages. Each entry is taken
+# from the game's own screen: phase uid -> conversations, keyed by the quest's first phase's text
+# list id (the quest record carries no id of its own here).
+#   449536 (the prologue's first quest), phase 145 "Idź za Vani": Frac_Prologue_Village_07,
+#   Vani's "Chyba wiem, o co chodzi. Chodź. Wszystko ci wyjaśnię." as she leads to the fireplace.
+const SERVER_ASIDES := {449536: {145: [641776]}}
+# A person who leads the hero, read from the quest's own records (no quest or actor is named
+# here). A phase asks for it when
+#   - a callback of event 84 names a marker and shows the quest's mark there (eIndicatorType 2):
+#     the mark is on a person, the one the scene has standing at that marker, and
+#   - the phase's way on (a linked set) waits for a script message (36).
+# The person then walks to the place the quest stores for the phase the way on leads to
+# (QuestPhase.unk_47f8481 of the linked phase), the mark goes with her, and when she stands there
+# the awaited message is sent and her marker is where she stands, so the next phase's talk and mark
+# are there. Measured on the prologue: phase 145 "Idź za Vani" (84 at Vani's marker, waits for
+# "VaniReachedTheFireplace") leads to 142 "Porozmawiaj z Vani", stored at the fire 13 m from the hut.
+# Ours: the reading of event 84 as "stay by this person" (its name is not in the definitions) and
+# the sending of the message on arrival (the game's server script sends it).
+const EVENT_BY_PERSON := 84
+var PAST_DOOR: float:     # ours: m beyond a door a led person's place is looked for
+	get: return Rules.num("quests.past_door", 12.0)
+var LED_MARKER: float:    # ours: m within which a marker is the led person's own
+	get: return Rules.num("quests.led_marker", 1.0)
+var _led_uid := -1       # the phase a person is leading in (its stand-in messages wait)
+var _led := {}           # that person's actor entry
+var _asides := 0         # the running aside's number: a newer one, or a conversation, ends it
+var quest_id := -1       # the quest's SNO (the prologue sets it), for SERVER_ASIDES
+var auto := false        # walk every phase's target
+var opening := false     # the first phase is walked without control (off: the player steers)
+
+var phases := {}         # uid -> phase
+var current := -1
+var counts := {}         # callback uid -> events had
+var target := Vector3.INF
+var target_world := -1   # the world the target's callback names, or -1
+# Other worlds of the quest (prologue.gd loads them; world_gates.gd reads their ways in and out).
+signal world_wanted(world: int)
+# The phase waits for the death of an actor no layer of the scene places (the game's server puts
+# it down): put it at `at` and call monster_placed. Ours: `at` is where the phase before led.
+signal monster_wanted(actor: int, at: Vector3)
+var last_target := Vector3.INF     # the walk target of the phase before
+# Markers put down in play (a prefab's trigger, its points): {position, groups, name}. A "reach a
+# marker" callback that names an actor group (ScriptEventParamActorGroup) and no marker handle is
+# had within reach of one of that group.
+var placed_markers := []
+var _monsters_asked := {}          # "phase:actor" asked for
+var _monster_pending := false      # one is being read: the stand-in for its kill waits
+   # the quest's way leads into this world: load it and call entered_world
+var world := -1            # the world that stands (the prologue sets it; -1: worlds are not followed)
+var outer_world := -1      # the world left for this one (a dungeon's outside), or -1
+var outer_markers := {}    # that world's markers, "set:id" -> {position, sno, name}
+var area_spots := {}       # level area -> where its volume stands in the loaded world
+var areas_now := []        # the level areas the hero stands in (area_changed)
+var _outer_target := false # the phase's objective is a marker of the world left
+var _refused := {}         # worlds the prologue could not load (world_refused): not asked for again
+# Where the phase shows its mark (the map's pin and the one over the place): the markers of its
+# callbacks with eIndicatorType 2. Measured on quest 449536: every callback with a place to go to or
+# a person to talk to has 2 (the trigger by the village's mound, Oswen, Vani), every other 3 (the
+# door's optional interaction, script messages, world changes).
+const INDICATOR_AT_MARKER := 2
+var indicators: Array = []
+var target_key := ""
+var talking := false
+var talked := {}         # conversation sno -> true
+var log_lines := []
+
+
+func setup(p_storage, p_hero: Node3D, p_quest: Dictionary, p_texts: Dictionary, p_markers: Dictionary) -> void:
+	storage = p_storage
+	hero = p_hero
+	quest = p_quest
+	texts = p_texts
+	markers = p_markers
+	level_area = _sno(quest.get("snoLevelArea"))
+	var first := -1
+	for ph in quest.get("arQuestPhases", []):
+		phases[int(ph.dwUID)] = ph
+		if first < 0:
+			first = int(ph.dwUID)
+	hero.arrived.connect(_on_arrived)
+	# a monster's death (combat.gd `killed`) is the quest's kill event, type 0
+	if hero.get("combat") != null:
+		hero.combat.killed.connect(_on_killed)
+	_loaded_sets()
+	_stand_people()
+	var from := _saved_phase(first)   # a save's phase (below: saving), else the first
+	_enter(from)
+	_saved_counts(from)
+
+
+# The marker sets the scene has loaded (the keys of `markers`), for the persons' own talks (talks.gd).
+func _loaded_sets() -> void:
+	if talks == null:
+		return
+	var seen := {}
+	for k in markers:
+		seen[int(String(k).get_slice(":", 0))] = true
+	talks.set_loaded(seen.keys())
+
+
+# The people take the state their markers give them (townsfolk.gd:
+# MarkerActorData.ptMonsterActorData.snoStartingAnimSetOverride), once for a scene's actors.
+func _stand_people() -> void:
+	await _storage_free()   # not beside the worker: waits a frame at a time, no stall
+	var amb = hero.get("ambient") if hero != null else null
+	if amb == null or not is_instance_valid(amb) or amb.has_meta("townsfolk"):
+		return
+	amb.set_meta("townsfolk", true)
+	_townsfolk = Townsfolk.new(storage)
+	var n: int = _townsfolk.apply(markers, amb.actors)
+	print("quest: %d people stand as their markers say" % n)
+
+
+static func _sno(v) -> int:
+	return int(v.sno) if v is Dictionary and v.has("sno") else -1
+
+
+static func _key(h) -> String:
+	return "%d:%d" % [_sno(h.get("snoMarkerSet")), int(h.get("nID", -1))] if h is Dictionary else ""
+
+
+func header() -> String:
+	if current < 0:
+		return ""
+	for cs in phases[current].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var k := "Callback%dHeader" % int(cb.dwUID)
+			if texts.has(k):
+				return _tokens(String(texts[k]), cb)
+	return String(texts.get("Phase%dOutsideSubzoneHeader" % current, ""))
+
+
+# A header's placeholders in capitals ("Zgładź: {MONSTER}") are filled from the callback's
+# arSnonameTokens: the shown name (the record's own text "Name") of each record named there, an
+# actor for {MONSTER}, a level area for a place. Ours: which token goes to which placeholder is
+# taken by their order (the headers read have one of each); a placeholder left without a token,
+# or whose record has no name, stays out of the text rather than showing its braces.
+func _tokens(text: String, cb: Dictionary) -> String:
+	_storage_now()
+	if not text.contains("{"):
+		return text
+	var names := []
+	for t in cb.get("arSnonameTokens", []):
+		# as game.gd shown_text: without the grammar tags a name starts with ("[ms]") and the markup
+		var n: String = String(storage.text(_sno(t), "Name")) if _sno(t) > 0 else ""
+		names.append(GameText.plain(RegEx.create_from_string("^(\\[[A-Za-z0-9]{1,4}\\])+").sub(n, "")))
+	var re := RegEx.create_from_string("\\{[A-Z][A-Z0-9_]*\\}")
+	var out := ""
+	var at := 0
+	var i := 0
+	for m in re.search_all(text):
+		out += text.substr(at, m.get_start() - at)
+		if i < names.size():
+			out += String(names[i])
+		i += 1
+		at = m.get_end()
+	return (out + text.substr(at)).strip_edges()
+
+
+func _enter(uid: int) -> void:
+	if not phases.has(uid):
+		current = -1
+		print("quest: done")
+		_complete()
+		finished.emit()
+		return
+	current = uid
+	counts.clear()
+	var h := header()
+	print("quest: phase %d \"%s\"" % [uid, h])
+	var ts := Time.get_ticks_usec()
+	phase_changed.emit(uid, h)
+	if talks != null:
+		talks.refresh()   # the quest moved on: which talks are on offer is asked anew
+	ts = Game.slow("phase: listeners", ts)
+	for conv in SERVER_ASIDES.get(quest_id, {}).get(uid, []):
+		_aside(int(conv))
+	ts = Game.slow("phase: asides", ts)
+	_led_uid = -1
+	_led = {}
+	var led_to = _lead(uid)
+	# the phase's walk target: a marker of a linked set's callback, else of any
+	if target != Vector3.INF:
+		last_target = target
+	target = Vector3.INF
+	target_key = ""
+	for linked in [true, false]:
+		if target_key != "":
+			break
+		for cs in phases[uid].get("arCallbackSets", []):
+			if (not (cs.get("ptLink", []) as Array).is_empty()) != linked or target_key != "":
+				continue
+			for cb in cs.get("arCallbacks", []):
+				var mk := _marker_of(cb)
+				if mk != "" and markers.has(mk):
+					target_key = mk
+					target = markers[mk].position
+					# the callback names the world its marker stands in (snoWorld; null for one
+					# in a place entered from here, a cellar): hero.gd walks towards a target of
+					# the world in play whose chunk is not read yet
+					target_world = _sno(cb.get("snoWorld"))
+					break
+	# a phase that waits for a level area (event 50, ScriptEventParamLevelArea) walks to that area's
+	# volume where the loaded world has one; an objective at a marker of the world left for this
+	# one is reached through the way out (prologue.gd)
+	_outer_target = false
+	if target_key == "":
+		var pm := _placed_for(uid)
+		if not pm.is_empty():
+			target = pm.position
+	if target_key == "":
+		for cs in phases[uid].get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				var mm0: Dictionary = cb.get("tScriptMessageMap", {})
+				var mk0 := _marker_of(cb)
+				if mk0 != "" and not markers.has(mk0) and outer_markers.has(mk0):
+					_outer_target = true
+				if int(mm0.get("eEventType", -1)) != 50 or target != Vector3.INF:
+					continue
+				for f in mm0.get("arEventFilters", []):
+					for pf in f.get("pMessageFilter", []):
+						if pf is Dictionary and pf.has("snoLevelArea") and area_spots.has(_sno(pf.snoLevelArea)) and target == Vector3.INF:
+							target = area_spots[_sno(pf.snoLevelArea)]
+	# a led phase has no walk target of the hero's own: the player follows the person himself;
+	# with `auto` the hero waits and goes to her in the next phase, so he never stands in her way
+	if led_to != null:
+		target = Vector3.INF
+	ts = Game.slow("phase: the led person and the target", ts)
+	indicators = []
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var mk3 := _marker_of(cb)
+			if int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and markers.has(mk3) and not ((markers[mk3].position as Vector3) in indicators):
+				indicators.append(markers[mk3].position)
+	# where this phase waits for the player's own doing: a talk (11) or an interaction (32) with an
+	# actor. A click on that actor sends the hero there (hero.gd); _on_interacted then counts it.
+	if hero != null and "talk_spots" in hero:
+		var spots := []
+		for cs in phases[uid].get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				var ty := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
+				var mk2 := _marker_of(cb)
+				if (ty == 11 or ty == 32) and markers.has(mk2):
+					spots.append(markers[mk2].position)
+		hero.talk_spots = spots
+		if hero.has_signal("interacted") and not hero.interacted.is_connected(_on_interacted):
+			hero.interacted.connect(_on_interacted)
+	_log_offers(uid)
+	ts = Game.slow("phase: indicators and talk spots", ts)
+	_post(74, {})
+	if current != uid:
+		return
+	ts = Game.slow("phase: event 74 posted", ts)
+	_post(50, {"level_area": level_area})
+	ts = Game.slow("phase: event 50 posted", ts)
+	if current != uid:
+		return
+	# and the level areas the hero stands in already (area_changed tells only of a change)
+	for a in areas_now.duplicate():
+		if int(a) != level_area and current == uid:
+			_post(50, {"level_area": int(a)})
+	if current != uid:
+		return
+	if auto or opening:
+		if target != Vector3.INF:
+			hero.controlled = false
+			var view = hero.get("chunks")
+			hero.go_to(target, view != null and target_world > 0 and target_world == int(view.auto_world))
+			Game.slow("phase: the hero's way", ts)
+		else:
+			get_tree().create_timer(STAND_IN).timeout.connect(_stand_in_messages.bind(uid))
+	else:
+		get_tree().create_timer(STAND_IN).timeout.connect(_stand_in_messages.bind(uid))
+
+
+# Starts the phase's leading person on her way (see EVENT_BY_PERSON); the place, or null.
+func _lead(uid: int):
+	if hero == null or hero.get("ambient") == null:
+		return null
+	var at = null       # the person's marker
+	var dest = null
+	var waits := ""
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			var mk := _marker_of(cb)
+			if int(mm.get("eEventType", -1)) == EVENT_BY_PERSON and int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and markers.has(mk):
+				at = markers[mk].position
+		if (cs.get("ptLink", []) as Array).is_empty():
+			continue
+		for cb in cs.get("arCallbacks", []):
+			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			if int(mm.get("eEventType", -1)) != 36:
+				continue
+			for f in mm.get("arEventFilters", []):
+				for pf in f.get("pMessageFilter", []):
+					if pf is Dictionary and String(pf.get("szString", "")) != "":
+						waits = String(pf.szString)
+		for l in cs.get("ptLink", []):
+			var to: Dictionary = phases.get(int(l.get("dwDestinationPhaseUID", -1)), {})
+			var p = to.get("unk_47f8481")
+			if p is Array and p.size() == 3 and Vector3(p[0], p[1], p[2]) != Vector3.ZERO:
+				dest = Vector3(p[0], p[1], p[2])
+	if at == null or dest == null or waits == "":
+		return null
+	var amb = hero.ambient
+	var a: Dictionary = amb.actor_at(at, LED_MARKER)
+	if a.is_empty() or (dest as Vector3).distance_to(at) < LED_MARKER:
+		return null
+	var from: Vector3 = (a.node as Node3D).position
+	# The stored place may be a door (the prologue's is the inn's door marker, 490612:30): the game's
+	# server script then walks her on inside ("VaniReachedTheFireplace"). Ours: she goes on to the
+	# nearest place marker (MarkerLocation, no actor of its own) beyond the door, up to PAST_DOOR m
+	# from it (487411:65 by the inn's fire).
+	var door_at = null
+	for k in markers:
+		if amb.doors.has(int(markers[k].get("sno", -1))) and (markers[k].position as Vector3).distance_to(dest) < LED_MARKER:
+			door_at = markers[k].position
+	if door_at != null:
+		var best := INF
+		var way: Vector3 = (door_at as Vector3) - from
+		for k in markers:
+			var mp: Vector3 = markers[k].position
+			var d := mp.distance_to(door_at)
+			if String(markers[k].get("name", "")) == "MarkerLocation" and d < PAST_DOOR and d < best and (mp - (door_at as Vector3)).dot(way) > 0.0:
+				best = d
+				dest = mp
+	# no way to the place past the door (the inn's room is cut off in our grid, not solved): she
+	# goes as far as the door
+	if door_at != null and dest != door_at and not amb.lead(a, dest, door_at):
+		print("quest: no way past the door to %s; the leading person goes to the door" % (dest as Vector3).snapped(Vector3.ONE * 0.1))
+		dest = door_at
+	if not a.get("leading", false) and not amb.lead(a, dest):
+		print("quest: no path for the leading person to ", dest)
+		return null
+	var key := ""
+	for k in markers:
+		if (markers[k].position as Vector3).distance_to(from) < LED_MARKER and (key == "" or (markers[k].position as Vector3).distance_to(from) < (markers[key].position as Vector3).distance_to(from)):
+			key = k
+	_led_uid = uid
+	_led = a
+	Townsfolk.own(a)   # she leaves her marker: the actor's own stance again (townsfolk.gd)
+	print("quest: actor %d leads from %s to %s (marker %s)" % [int(a.actor), from.snapped(Vector3.ONE * 0.1), (dest as Vector3).snapped(Vector3.ONE * 0.1), key])
+	var done := func(who: Dictionary) -> void:
+		if who != a:
+			return
+		for k in markers:
+			if (markers[k].position as Vector3).distance_to(from) < LED_MARKER:
+				markers[k].position = (a.node as Node3D).position
+		print("quest: the leading person stands at ", (a.node as Node3D).position.snapped(Vector3.ONE * 0.1))
+		if current == uid:
+			_led_uid = -1
+			_post(36, {"string": waits})
+	amb.led.connect(done)
+	return dest
+
+
+# the quest mark follows a leading person
+func _follow_led() -> void:
+	if _led_uid == current and current >= 0 and not _led.is_empty() and is_instance_valid(_led.node) and not indicators.is_empty():
+		indicators = [(_led.node as Node3D).position]
+
+
+func _marker_of(cb: Dictionary) -> String:
+	for f in cb.get("tScriptMessageMap", {}).get("arEventFilters", []):
+		for pf in f.get("pMessageFilter", []):
+			if pf is Dictionary and pf.has("tMarkerHandle"):
+				return _key(pf.tMarkerHandle)
+	# G9: an interaction (eEventType 32) with an actor names the actor alone
+	# (ScriptEventParamActor.snoActor, no tMarkerHandle: quest 449860, callback 122). Ours: its
+	# place is the marker that places that actor
+	if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 32:
+		var a := _actor_of(cb)
+		if a > 0:
+			for k in markers:
+				if int(markers[k].get("sno", -1)) == a:
+					return k
+	return ""
+
+
+func _actor_of(cb: Dictionary) -> int:
+	for f in cb.get("tScriptMessageMap", {}).get("arEventFilters", []):
+		for pf in f.get("pMessageFilter", []):
+			if pf is Dictionary and pf.has("snoActor"):
+				return _sno(pf.snoActor)
+	return -1
+
+
+func _on_arrived() -> void:
+	if current < 0:
+		return
+	if opening:
+		opening = false
+		if not auto:
+			hero.controlled = true
+			print("quest: the opening walk is over; control given")
+	_stand_in_messages(current)
+
+
+# Ours: the script messages the phase waits for (the game's server scripts send them).
+func _stand_in_messages(uid: int) -> void:
+	if uid != current or uid == _led_uid:
+		return
+	_want_monsters(uid)
+	if auto:
+		get_tree().create_timer(FORCE_AFTER).timeout.connect(_force_on.bind(uid))
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			if int(mm.get("eEventType", -1)) != 36:
+				continue
+			for f in mm.get("arEventFilters", []):
+				for pf in f.get("pMessageFilter", []):
+					if pf is Dictionary and String(pf.get("szString", "")) != "":
+						_post(36, {"string": String(pf.szString)})
+
+
+# G9, ours: with `auto`, a phase still waiting after its walk takes the linked set that lacks
+# the fewest events as done (kills, interactions, other worlds are not raised yet).
+func _force_on(uid: int) -> void:
+	if uid != current or talking:
+		return
+	if _monster_pending:   # the monster the phase waits for is being put down
+		get_tree().create_timer(1.0).timeout.connect(_force_on.bind(uid))
+		return
+	if _auto_fells(uid):
+		return
+	# with `auto` the change of world is really made (ours: it stands in for the player using the
+	# gate or the way out), not counted as had
+	if world > 0:
+		var w := _wanted_world(uid)
+		if w <= 0 and _outer_target and outer_world > 0:
+			w = outer_world
+		if w > 0:
+			print("quest: phase %d goes on in world %d" % [uid, w])
+			world_wanted.emit(w)
+			return
+	# a conversation the hero could not walk to is still played (ours)
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			if int(mm.get("eEventType", -1)) == 10 and int(counts.get(int(cb.dwUID), 0)) == 0:
+				_start_cutscene(cb, _marker_of(cb))
+				return
+			if int(mm.get("eEventType", -1)) != 11:
+				continue
+			for f in mm.get("arEventFilters", []):
+				for pf in f.get("pMessageFilter", []):
+					if pf is Dictionary and pf.has("snoConversation") and not talked.has(_sno(pf.snoConversation)):
+						print("quest: conversation %d played where the hero stands" % _sno(pf.snoConversation))
+						_talk(_sno(pf.snoConversation), _marker_of(cb))
+						return
+	var best = null
+	var best_missing := 1 << 30
+	for cs in phases[uid].get("arCallbackSets", []):
+		if (cs.get("ptLink", []) as Array).is_empty():
+			continue
+		var missing := 0
+		for cb in cs.get("arCallbacks", []):
+			missing += maxi(0, int(cb.get("nNeeded", 1)) - int(counts.get(int(cb.dwUID), 0)))
+		if missing < best_missing:
+			best_missing = missing
+			best = cs
+	var names := []
+	var sets: Array = [best] if best != null else phases[uid].get("arCallbackSets", [])
+	for cs in sets:
+		for cb in cs.get("arCallbacks", []):
+			if int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)):
+				var ty := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
+				names.append("%d %s" % [ty, EVENT_NAMES.get(ty, "?")])
+				counts[int(cb.dwUID)] = int(cb.get("nNeeded", 1))
+	print("quest: phase %d stood in for: %s" % [uid, ", ".join(names)])
+	_post(-1, {})
+
+
+# Ours, for the checks' `auto` only: a phase that waits for a kill (event 0) has the hero's basic
+# attack fell, blow by blow through combat.gd, the nearest monster of the scene whose death that
+# callback would count; so the kill reaches the quest the way a player's does. True when the
+# phase moved on by it; false (and the stand-in follows) when the scene holds no such monster.
+func _auto_fells(uid: int) -> bool:
+	var fight = hero.get("combat") if hero != null else null
+	var amb = hero.get("ambient") if hero != null else null
+	if not Rules.flag("fight.auto_fells", true) or fight == null or amb == null or not is_instance_valid(amb):
+		return false
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			if int(mm.get("eEventType", -1)) != 0:
+				continue
+			while uid == current and int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)):
+				var best := {}
+				var best_d := INF
+				for a in amb.actors:
+					if a.get("dead", false) or a.get("held", false) or not is_instance_valid(a.get("node")) or not (a.node as Node3D).visible:
+						continue
+					var actor := int(a.get("actor", -1))
+					if fight.monster(actor).is_empty() or amb.life_of(a) <= 0.0:
+						continue
+					if not _matches(mm, {"actor": actor, "family": int(fight.monster(actor).get("family", -1)), "groups": _groups_of(a)}):
+						continue
+					var d: float = (a.node as Node3D).position.distance_to(hero.position)
+					if d < best_d:
+						best_d = d
+						best = a
+				if best.is_empty():
+					print("quest: phase %d waits for a kill (callback %d), and the scene holds no monster it would count" % [uid, int(cb.dwUID)])
+					return false
+				var blows := 0
+				while not best.get("dead", false) and blows < 200:
+					fight.strike(best, hero.get("basic_attack"), int(hero.get("level")))
+					blows += 1
+				print("quest: auto felled %d, %.0f m away, in %d blows; callback %d has %d of %d" % [int(best.get("actor", -1)), best_d, blows, int(cb.dwUID),
+					int(counts.get(int(cb.dwUID), 0)), int(cb.get("nNeeded", 1))])
+				if not best.get("dead", false):
+					return false
+	return uid != current
+
+
+# An event: counted on the current phase's callbacks that match; then a complete linked set moves on.
+func _post(type: int, params: Dictionary) -> void:
+	if current < 0:
+		return
+	for cs in phases[current].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			if int(mm.get("eEventType", -1)) == type and _matches(mm, params):
+				counts[int(cb.dwUID)] = int(counts.get(int(cb.dwUID), 0)) + 1
+	# Ours (the game's server does it): a phase that waits for "entered world W" beside an
+	# interaction (the tower's gate, a door with no portal of its own) sends the hero into W once
+	# the interaction is had.
+	if type == 32 and world > 0:
+		var w := _wanted_world(current)
+		if w > 0:
+			print("quest: the way leads into world %d" % w)
+			world_wanted.emit(w)
+	var linked := 0
+	for cs in phases[current].get("arCallbackSets", []):
+		var links: Array = cs.get("ptLink", [])
+		if links.is_empty():
+			continue
+		linked += 1
+		var all := true
+		for cb in cs.get("arCallbacks", []):
+			if int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)):
+				all = false
+		if all:
+			_enter(int(links[0].dwDestinationPhaseUID))
+			return
+	# a phase with no way on (the last, dwFlags 4 in the first quest) ends the quest once each of
+	# its callbacks has had its events
+	if linked == 0:
+		for cs in phases[current].get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				if int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)):
+					return
+		_enter(-1)
+
+
+# The world a phase waits to be entered (event 49 with ScriptEventParamWorld, not had yet) when
+# it is not the one that stands; -1 when there is none.
+# Whether a callback's filters name an actor group.
+func _names_group(cb: Dictionary) -> bool:
+	for f in cb.get("tScriptMessageMap", {}).get("arEventFilters", []):
+		for pf in f.get("pMessageFilter", []):
+			if pf is Dictionary and pf.has("gbidActorGroup"):
+				return true
+	return false
+
+
+# The marker put down in play that a "reach a marker" callback of phase `uid` waits for; {} if none.
+func _placed_for(uid: int) -> Dictionary:
+	if placed_markers.is_empty() or not phases.has(uid):
+		return {}
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			var ty := int(mm.get("eEventType", -1))
+			if (ty != 52 and ty != 60) or not _names_group(cb):
+				continue
+			for pmk in placed_markers:
+				if _matches(mm, {"groups": pmk.get("groups", [])}):
+					return pmk
+	return {}
+
+
+# A kill (event 0) of a named actor that does not stand in the scene: asked for once.
+func _want_monsters(uid: int) -> void:
+	var amb = hero.get("ambient") if hero != null else null
+	if amb == null or not is_instance_valid(amb) or not phases.has(uid):
+		return
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) != 0 or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
+				continue
+			var actor := _actor_of(cb)
+			var key := "%d:%d" % [uid, actor]
+			if actor <= 0 or _monsters_asked.has(key):
+				continue
+			var stands := false
+			for a in amb.actors:
+				if int(a.get("actor", -1)) == actor and not a.get("dead", false):
+					stands = true
+					break
+			if stands:
+				continue
+			_monsters_asked[key] = true
+			_monster_pending = true
+			var at: Vector3 = last_target if last_target != Vector3.INF else hero.position
+			print("quest: phase %d waits for the death of actor %d, which no layer places: asked for at %s" % [uid, actor, at.snapped(Vector3.ONE * 0.1)])
+			monster_wanted.emit(actor, at)
+
+
+## The actor asked for by monster_wanted stands (or cannot be put down).
+func monster_placed() -> void:
+	_monster_pending = false
+
+
+func _wanted_world(uid: int) -> int:
+	if not phases.has(uid):
+		return -1
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			if int(mm.get("eEventType", -1)) != 49 or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
+				continue
+			for f in mm.get("arEventFilters", []):
+				for pf in f.get("pMessageFilter", []):
+					if pf is Dictionary and pf.has("snoWorld") and _sno(pf.snoWorld) > 0 and _sno(pf.snoWorld) != world and not _refused.has(_sno(pf.snoWorld)):
+						return _sno(pf.snoWorld)
+	return -1
+
+
+## World `w` cannot be loaded (prologue.gd: a world of a fixed layout is not entered yet): the
+## quest goes on as before worlds were followed (with `auto` the waiting phase is stood in for).
+func world_refused(w: int) -> void:
+	_refused[w] = true
+	if auto and current >= 0:
+		get_tree().create_timer(FORCE_AFTER).timeout.connect(_force_on.bind(current))
+
+
+## The hero stands in world `w` now (the prologue loaded it): event 49.
+func entered_world(w: int) -> void:
+	world = w
+	print("quest: the hero entered world %d" % w)
+	_post(49, {"world": w})
+
+
+## The level areas the hero stands in changed (the prologue watches the areas' volumes and the
+## scenes' area grids): event 72 for each left, event 50 for each entered.
+func area_changed(left: Array, entered: Array) -> void:
+	for a in left:
+		areas_now.erase(int(a))
+		_post(72, {"level_area": int(a)})
+	for a in entered:
+		if not (int(a) in areas_now):
+			areas_now.append(int(a))
+		_post(50, {"level_area": int(a)})
+
+
+func _matches(mm: Dictionary, params: Dictionary) -> bool:
+	for f in mm.get("arEventFilters", []):
+		for pf in f.get("pMessageFilter", []):
+			if not (pf is Dictionary):
+				continue
+			if pf.has("tMarkerHandle") and int(pf.get("eParamType", 0)) == 34 and _key(pf.tMarkerHandle) != params.get("marker", ""):
+				return false
+			if pf.has("snoLevelArea") and _sno(pf.snoLevelArea) != int(params.get("level_area", -2)):
+				return false
+			# ScriptEventParamWorld (event 49, "entered a world"): only where the event names one
+			if pf.has("snoWorld") and params.has("world") and _sno(pf.snoWorld) != int(params.world):
+				return false
+			if pf.has("snoConversation") and _sno(pf.snoConversation) != int(params.get("conversation", -2)):
+				return false
+			if pf.has("snoActor") and params.has("actor") and _sno(pf.snoActor) != int(params.actor):
+				return false
+			# a kill may ask for the monster's family (ScriptEventParamMonsterFamilyArchetypeRarity)
+			# or for an actor group (ScriptEventParamActorGroup: one of the arActorGroups of the
+			# marker that placed the monster, _groups_of)
+			if pf.has("snoMonsterFamily") and _sno(pf.snoMonsterFamily) != int(params.get("family", -2)):
+				return false
+			if pf.has("gbidActorGroup") and not (params.get("groups", []) as Array).has(pf.gbidActorGroup):
+				return false
+			if pf.has("snoEffectGroup") and _sno(pf.snoEffectGroup) != int(params.get("effect_group", -2)):
+				return false
+			if pf.has("szString") and String(pf.szString) != String(params.get("string", "\u0001")):
+				return false
+	return true
+
+
+# A monster died (combat.gd): event 0 with its actor, its family (ptMonsterData.snoMonsterFamily)
+# and the actor groups of the marker that placed it.
+# A kill reads records (the marker set of the actor's groups, once a set): while the loading
+# thread reads the game's files the kill waits and is posted the moment that thread's job ends
+# (Game.busy_changed, emitted before the next job starts): the storage is one for both.
+var _kills_waiting: Array = []
+func _on_killed(a: Dictionary) -> void:
+	if Game.busy:
+		_kills_waiting.append(a)
+		if not Game.busy_changed.is_connected(_kills_now):
+			Game.busy_changed.connect(_kills_now)
+		return
+	_kill_posted(a)
+
+
+func _kills_now(is_busy: bool) -> void:
+	if is_busy:
+		return
+	var waiting := _kills_waiting
+	_kills_waiting = []
+	for a in waiting:
+		_kill_posted(a)
+
+
+func _kill_posted(a: Dictionary) -> void:
+	var actor := int(a.get("actor", -1))
+	_reputation_for("snoMonsterActor", actor)   # a kill some reputation counts
+	if a.has("rarity"):
+		_reputation_for("eMonsterRarity", int(a.rarity))
+	var family := -1
+	if hero != null and hero.get("combat") != null:
+		family = int(hero.combat.monster(actor).get("family", -1))
+	_post(0, {"actor": actor, "family": family, "groups": _groups_of(a)})
+
+
+# The actor groups of a scene actor: MarkerActorData.ptServerData[0].arActorGroups of the marker
+# that placed it (the same "0x..." ids a quest's ScriptEventParamActorGroup.gbidActorGroup names,
+# rows of the ActorGroup tables). The scene's actors do not carry their marker, so it is found
+# again: the marker of the actor's own record nearest to where the actor was placed, no farther
+# than MARKER_OF_ACTOR. Its set's record is read once, when a kill there first asks.
+# ours (rules.gd fight.marker_of_actor): m between an actor's place and the marker that placed it, at most
+var MARKER_OF_ACTOR: float:
+	get: return Rules.num("fight.marker_of_actor", 1.0)
+var _set_groups := {}   # marker set -> {marker nID -> arActorGroups}
+func _groups_of(a: Dictionary) -> Array:
+	_storage_now()
+	var actor := int(a.get("actor", -1))
+	if actor <= 0 or not is_instance_valid(a.get("node")):
+		return []
+	var at: Vector3 = (a.node as Node3D).position
+	if a.get("fight") is Dictionary and a.fight.get("home") is Vector3:
+		at = a.fight.home
+	elif a.get("home") is Vector3:
+		at = a.home
+	var best := ""
+	var best_d := MARKER_OF_ACTOR
+	for k in markers:
+		if int(markers[k].get("sno", -1)) != actor:
+			continue
+		var d := (markers[k].position as Vector3).distance_to(at)
+		if d <= best_d:
+			best_d = d
+			best = String(k)
+	if best == "":
+		return []
+	var set_id := int(best.get_slice(":", 0))
+	if not _set_groups.has(set_id):
+		var by_id := {}
+		var rec = JSON.parse_string(storage.record_json(set_id))
+		if rec is Dictionary:
+			for mk in rec.get("tMarkerSet", []):
+				var base = mk.get("ptBase") if mk is Dictionary else null
+				if not (base is Array) or base.is_empty() or not (base[0] is Dictionary):
+					continue
+				var server = base[0].get("ptServerData")
+				if server is Array and not server.is_empty() and server[0] is Dictionary and server[0].get("arActorGroups") is Array \
+						and not (server[0].arActorGroups as Array).is_empty():
+					by_id[int(mk.get("nID", -1))] = server[0].arActorGroups
+		_set_groups[set_id] = by_id
+	return _set_groups[set_id].get(int(best.get_slice(":", 1)), [])
+
+
+# The hero used an actor (a click, then the walk to it).
+#  - An interaction the phase waits for (event 32 at the marker the actor stands on) is done at once.
+#  - A person: the talks on offer (_talks_of). One starts at once; several are put to the player as
+#    a list (`choices`), and the one picked comes back through pick().
+func _on_interacted(a: Dictionary) -> void:
+	await _storage_free()   # not beside the worker: waits a frame at a time, no stall
+	if talking or not is_instance_valid(a.get("node")):
+		return
+	var pos: Vector3 = (a.node as Node3D).position
+	if current >= 0:
+		for cs in phases[current].get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				var mm: Dictionary = cb.get("tScriptMessageMap", {})
+				var mk := _marker_of(cb)
+				if int(mm.get("eEventType", -1)) != 32 or not markers.has(mk) or (markers[mk].position as Vector3).distance_to(pos) > AT_MARKER:
+					continue
+				if int(counts.get(int(cb.dwUID), 0)) == 0:
+					print("quest: the player interacted with %s" % String(markers[mk].name))
+					_post(32, {"actor": _actor_of(cb), "marker": mk})
+					return
+	var on_offer := _talks_of(a)
+	# a person of service (vendors.gd) opens its screen (ui_vendor.gd), unless a talk of a quest
+	# waits with them
+	if vendors != null and shop != null and vendors.category(int(a.get("actor", -1))) != "" and not on_offer.any(func(o): return bool(o.quest)):
+		if shop.open_for(a.node as Node3D, hero, int(a.actor)):
+			print("quest: the player uses the service of actor %d (%s)" % [int(a.actor), vendors.kind(int(a.actor))])
+			return
+	if on_offer.is_empty():
+		return
+	if on_offer.size() == 1:
+		print("quest: the player talks to actor %d: conversation %d" % [int(a.get("actor", -1)), int(on_offer[0].conv)])
+		_talk(int(on_offer[0].conv), String(on_offer[0].marker))
+		return
+	var labels := []
+	var convs := []
+	_picked_marker.clear()
+	for o in on_offer:
+		convs.append(int(o.conv))
+		_picked_marker[int(o.conv)] = String(o.marker)
+		labels.append({"text": _label(int(o.conv)), "quest": bool(o.quest), "heard": heard.has(int(o.conv))})
+	print("quest: actor %d offers %d talks: %s" % [int(a.get("actor", -1)), convs.size(), str(convs)])
+	_choice_of = a.node
+	choices.emit(GameText.plain(String(storage.text(int(a.actor), "Name"))), labels, convs)
+
+
+# For checks: who offers which talks as a phase starts (the log's "quest: phase N: ... offers").
+func _log_offers(uid: int) -> void:
+	await _storage_free()   # not beside the worker: waits a frame at a time, no stall
+	var amb = hero.get("ambient") if hero != null else null
+	if amb == null or not is_instance_valid(amb):
+		return
+	for a in amb.actors:
+		if a.get("player") == null or not is_instance_valid(a.get("node")) or not (a.node as Node3D).visible:
+			continue
+		var on_offer := _talks_of(a)
+		if on_offer.is_empty():
+			continue
+		var parts := []
+		for o in on_offer:
+			parts.append("%d%s \"%s\"" % [int(o.conv), " (quest)" if o.quest else "", _label(int(o.conv)).left(40)])
+		print("quest: phase %d: %s offers %s" % [uid, String(storage.sno_info(int(a.actor)).get("name", a.actor)), ", ".join(parts)])
+
+
+# The talks a person offers now, the quest's first: [{conv, marker, quest}].
+#  - The quest's: a callback of the current phase waiting for a conversation to end (event 11,
+#    tScriptMessageMap.arEventFilters: snoConversation and the tMarkerHandle of the one to talk to),
+#    while the actor stands on that marker and the conversation has not been had. The phase is the
+#    whole gate: the conversation's own record has none (ConversationDefinition.tRequirementsToBeActive
+#    holds seasons only, its lines' snoCondition are empty in every talk of the prologue).
+#  - The person's own (talks.gd): the conversations of the actor's or its marker's list, while the
+#    list's conditions hold at the quests' present state. A person the quest is walking somewhere
+#    offers none (ours).
+# ours (rule talks.at_marker): m within which an actor stands on a marker (the stocks' monk is 0.9 m from Oswen)
+var AT_MARKER: float:
+	get: return Rules.num("talks.at_marker", 0.3)
+func _talks_of(a: Dictionary) -> Array:
+	var out := []
+	if not is_instance_valid(a.get("node")):
+		return out
+	var pos: Vector3 = (a.node as Node3D).position
+	if current >= 0:
+		for cs in phases[current].get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				var mm: Dictionary = cb.get("tScriptMessageMap", {})
+				var mk := _marker_of(cb)
+				if int(mm.get("eEventType", -1)) != 11 or not markers.has(mk) or (markers[mk].position as Vector3).distance_to(pos) > AT_MARKER:
+					continue
+				for f in mm.get("arEventFilters", []):
+					for pf in f.get("pMessageFilter", []):
+						if pf is Dictionary and pf.has("snoConversation") and not talked.has(_sno(pf.snoConversation)):
+							out.append({"conv": _sno(pf.snoConversation), "marker": mk, "quest": true})
+	if talks != null and not a.get("leading", false) and not a.get("dead", false):
+		for conv in talks.of_actor(int(a.get("actor", -1))):
+			var have := false
+			for o in out:
+				if int(o.conv) == int(conv):
+					have = true
+			if not have:
+				out.append({"conv": int(conv), "marker": "", "quest": false})
+	return out
+
+
+# A talk's entry in a person's list: the conversation's MenuLabel text; ours when it has none: its
+# first line.
+func _label(conv: int) -> String:
+	_storage_now()
+	var label: String = GameText.plain(talks.menu_label(conv)) if talks != null else ""
+	if label != "":
+		return label
+	var c = JSON.parse_string(storage.record_json(conv))
+	var t: Dictionary = storage.texts(conv)
+	for n in (c.get("arRootNodes", []) if c is Dictionary else []):
+		for ln: Dictionary in _lines(n):
+			if label == "":
+				label = GameText.plain(_line_text(t, int(ln.get("dwNodeID", -1)), false), {"female": female})
+	return label if label != "" else str(conv)
+
+
+func _process(_dt: float) -> void:
+	# the installed voice's language, for the lines' lengths: found once, on the worker
+	if VoiceLines.language < 0 and not VoiceLines.finding and storage != null:
+		var g = get_tree().root.get_node_or_null("Game")
+		var st = storage
+		if g != null and g.has_method("run") and g.run(func(): return VoiceLines.find_language(st)):
+			VoiceLines.finding = true
+	elif not _reputations_asked and storage != null and VoiceLines.language >= 0:
+		# the reputations' records, once, on the worker (after the language: one job at a time)
+		var g2 = get_tree().root.get_node_or_null("Game")
+		var st2 = storage
+		if g2 != null and g2.has_method("run") and g2.run(func(): return Ledger.read_reputations(st2), func(r): _reputations = r):
+			_reputations_asked = true
+	_follow_led()
+	# the list of a person's talks is taken back when the hero leaves them or another talk begins
+	# (ours: CHOICE_LEAVES)
+	if _choice_of != null:
+		if talking or hero == null or not is_instance_valid(_choice_of) or hero.position.distance_to((_choice_of as Node3D).position) > CHOICE_LEAVES:
+			_choice_of = null
+			choices.emit("", [], [])
+	if current < 0 or hero == null or talking:
+		return
+	var at: Vector3 = hero.position
+	for cs in phases[current].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			var type := int(mm.get("eEventType", -1))
+			if type != 52 and type != 60 and type != 11 and type != 32 and type != 10:
+				continue
+			var mk := _marker_of(cb)
+			if mk == "" and (type == 52 or type == 60) and not placed_markers.is_empty() and int(counts.get(int(cb.dwUID), 0)) == 0:
+				for pmk in placed_markers:
+					var pd := Vector2(at.x - pmk.position.x, at.y - pmk.position.y).length()
+					if pd <= (8.0 if String(pmk.get("name", "")).contains("8m") else REACH) and _matches(mm, {"groups": pmk.get("groups", [])}) and _names_group(cb):
+						_post(type, {"groups": pmk.get("groups", [])})
+						return
+			if not markers.has(mk):
+				continue
+			var m: Dictionary = markers[mk]
+			var d := Vector2(at.x - m.position.x, at.y - m.position.y).length()
+			if (type == 52 or type == 60) and d <= (8.0 if String(m.name).contains("8m") else REACH) and int(counts.get(int(cb.dwUID), 0)) == 0:
+				_post(type, {"marker": mk})
+				return
+			if type == 10 and d <= TALK and int(counts.get(int(cb.dwUID), 0)) == 0:
+				_start_cutscene(cb, mk)
+				return
+			# A talk and an interaction are the player's own doing (a click on the actor, _on_interacted).
+			# Only a hero that walks by himself (--auto, the opening's scripted walk) does them on
+			# arrival within TALK of the actor: ours, in place of the click.
+			if (type == 32 or type == 11) and not (auto or opening):
+				continue
+			if type == 32 and d <= TALK and int(counts.get(int(cb.dwUID), 0)) == 0:
+				print("quest: interact with %s" % String(m.name))
+				var actor := _actor_of(cb)
+				_post(32, {"actor": actor, "marker": mk})
+				# A door (DoorGizmoData): open it (A.1)
+				if hero != null and "ambient" in hero and hero.ambient != null and hero.ambient.has_method("open_door_at"):
+					hero.ambient.open_door_at(m.position)
+				return
+			if type == 11 and d <= TALK:
+				for f in mm.get("arEventFilters", []):
+					for pf in f.get("pMessageFilter", []):
+						if pf is Dictionary and pf.has("snoConversation") and not talked.has(_sno(pf.snoConversation)):
+							_talk(_sno(pf.snoConversation), mk)
+							return
+
+
+# A conversation said in passing (eConvType 0): its line sets one after another, the hero keeps
+# control and no event is posted. One line of each set is said (its first text).
+func _aside(conv: int) -> void:
+	await _storage_free()
+	var c = JSON.parse_string(storage.record_json(conv))
+	var t: Dictionary = storage.texts(conv)
+	if not (c is Dictionary) or (c.get("arRootNodes", []) as Array).is_empty():
+		return
+	var nodes := {}
+	for n in c.arRootNodes:
+		nodes[int(n.dwNodeID)] = n
+	print("quest: aside %d, %d line sets" % [conv, nodes.size()])
+	var id := int(c.arRootNodes[0].dwNodeID)
+	var guard := 0
+	var kind := int(c.get("eConvType", 0))
+	_asides += 1
+	var mine := _asides
+	while nodes.has(id) and guard < 16 and mine == _asides and not talking:
+		guard += 1
+		var n: Dictionary = nodes[id]
+		var speaker_sno := _sno(n.get("snoSpeaker"))
+		var speaker := String(n.snoSpeaker.get("name", "")) if n.get("snoSpeaker") is Dictionary else ""
+		var text := GameText.plain(_line_text(t, id, speaker == "Player"), {"female": female})
+		if text != "":
+			await _storage_free()
+			var who := hero_name if speaker == "Player" else _speaker_name(speaker_sno, speaker)
+			var at = hero if speaker == "Player" else null
+			if speaker != "Player" and hero != null and hero.get("ambient") != null and hero.ambient.has_method("speaker_actor"):
+				var sa: Dictionary = hero.ambient.speaker_actor(speaker_sno, hero.position)
+				if not sa.is_empty():
+					at = sa.node
+			print("quest: aside line %d %s: %s" % [id, who, text])
+			spoken.emit(conv, id)
+			said.emit(kind, who, text, at)
+			# the line's time as in _talk: the record's length of its voice and its set's pause
+			VoiceLines.hero_female = female
+			var voiced := _voiced(n)
+			await get_tree().create_timer(voiced + float(n.get("flDurationAdjustment", 0.0)) if voiced > 0.0 else maxf(LINE_LEAST, text.length() / CHARS_PER_SECOND)).timeout
+		var nxt := int(n.get("dwNextNodeID", -1))
+		if nxt == id:
+			break
+		id = nxt
+	if mine == _asides and not talking:
+		said.emit(kind, "", "", null)
+
+
+# G5: a conversation, line set by line set along dwNextNodeID; then event 11.
+# How it runs follows how it shows (ConversationDefinition.eConvType, Talks.PANEL_KINDS):
+#  - a panel talk holds the hero (no control until it ends) and nothing else is said meanwhile;
+#  - a bubble talk leaves the player in control; a newer talk or aside takes its place, and a talk
+#    cut short this way does not count as had.
+# How long a line stays: the length the record gives its voice
+# (ConversationLineNode.tDisplayTimes, read in voice_lines.gd) and the pause its line set adds
+# (ConversationLineSetNode.flDurationAdjustment, seconds: 0.5 in most sets, 6 and 2 in the aside of
+# a person walking). HYPOTHESIS: the pause comes after the line. Ours: a line the record gives no
+# length (no voice, or the voice's language not yet found) stays for its reading time
+# (CHARS_PER_SECOND, at least LINE_LEAST). The speaking person plays the Talk
+# clip of the stance their marker gave them, else their own (townsfolk.gd), for that time.
+var _starting := {}   # conversation -> true while its _talk waits for the storage: asked for again meanwhile, it is the same talk
+func _talk(conv: int, marker: String) -> void:
+	if _starting.has(conv):
+		return
+	_starting[conv] = true
+	await _storage_free()
+	_starting.erase(conv)
+	if storage == null:
+		return   # asked before setup(): a window opened while the quest was still being read
+	var c = JSON.parse_string(storage.record_json(conv))
+	var turned := {}   # node id -> [node, the basis it had]: who turned in this conversation
+	var kind := int(c.get("eConvType", 0)) if c is Dictionary else 0
+	var panel := kind in Talks.PANEL_KINDS
+	talked[conv] = true
+	_asides += 1
+	var mine := _asides
+	var was: bool = hero.controlled
+	if panel:
+		talking = true
+		hero.controlled = false
+	var t: Dictionary = storage.texts(conv)
+	var nodes := {}
+	if c is Dictionary:
+		for n in c.get("arRootNodes", []):
+			nodes[int(n.dwNodeID)] = n
+	print("quest: conversation %d (kind %d, %s), %d line sets" % [conv, kind, "panel" if panel else "bubble", nodes.size()])
+	var id: int = int(c.arRootNodes[0].dwNodeID) if c is Dictionary and not (c.get("arRootNodes", []) as Array).is_empty() else -1
+	if c is Dictionary and int(c.get("bFadeAtStart", 0)) != 0:
+		await _fade()
+	var guard := 0
+	while nodes.has(id) and guard < 64:
+		guard += 1
+		var n: Dictionary = nodes[id]
+		for ln: Dictionary in _lines(n):
+			var lid := int(ln.get("dwNodeID", -1))
+			var speaker_sno := _sno(ln.get("snoSpeaker"))
+			var speaker := String(ln.snoSpeaker.get("name", "")) if ln.get("snoSpeaker") is Dictionary else ""
+			var text := GameText.plain(_line_text(t, lid, speaker == "Player"), {"female": female})
+			if text != "":
+				VoiceLines.hero_female = female
+				var voiced := _voiced(ln)
+				var lset: Dictionary = ln.get("_set", ln)   # a set said as one line is its own set
+				var seconds := voiced + float(lset.get("flDurationAdjustment", 0.0)) if voiced > 0.0 else maxf(LINE_LEAST, text.length() / CHARS_PER_SECOND)
+				var acts := voiced if voiced > 0.0 else seconds
+				await _storage_free()
+				var who := "" if speaker == "Player" else _speaker_name(speaker_sno, speaker)
+				var at = hero if speaker == "Player" else null
+				if speaker != "Player" and hero != null and hero.get("ambient") != null and hero.ambient.has_method("speaker_actor"):
+					var sa: Dictionary = hero.ambient.speaker_actor(speaker_sno, hero.position)
+					if not sa.is_empty():
+						at = sa.node
+						_speaks(sa, acts, lset.get("snonameAnim"))
+						_faces(sa, lset, turned)
+						# the name of the one who speaks: the scene actor's, its "Alt" text when it has
+						# one (ours: when the game turns from Alt to Name is not known; the stocks'
+						# monk is "Majaczący Człowiek" by Alt on the game's screen of this talk)
+						for label in ["Alt", "Name"]:
+							var nm: String = GameText.plain(String(storage.text(int(sa.actor), label)))
+							if nm != "":
+								who = nm
+								break
+				if speaker == "Player":
+					_faces({}, lset, turned)
+				_reactions(lset, turned)
+				spoken.emit(conv, lid)
+				said.emit(kind, who if speaker != "Player" else hero_name, text, at)
+				log_lines.append("%s: %s" % [who if who != "" else "(bohater)", text])
+				print("quest: line %d %s: %s" % [lid, who if who != "" else "(hero)", text])
+				line.emit(who, text)
+				await get_tree().create_timer(seconds).timeout
+				if not panel and mine != _asides:
+					_turn_back(turned)
+					talked.erase(conv)
+					print("quest: conversation %d cut short by a newer one" % conv)
+					return
+		id = int(n.get("dwNextNodeID", -1))
+	heard[conv] = true
+	_turn_back(turned)
+	line.emit("", "")
+	said.emit(kind, "", "", null)
+	if c is Dictionary and int(c.get("bFadeAtEnd", 0)) != 0:
+		await _fade()
+	if panel:
+		talking = false
+		hero.controlled = was if not auto else false
+	var at_phase := current
+	_post(11, {"conversation": conv, "marker": marker})
+	if auto and current == at_phase and current >= 0:
+		get_tree().create_timer(FORCE_AFTER).timeout.connect(_force_on.bind(current))
+
+
+# The length the record gives the voice of what is said (voice_lines.gd display_seconds), 0 for
+# none. A line set said as one line: another speaker's by its first line; the hero's has a line per
+# class (ePlayerClass): the line of the hero's class (voice_lines.gd class_of_tag); ours while the
+# classes are not read yet: the longest of them, so no class's voice is cut.
+func _voiced(ln: Dictionary) -> float:
+	if ln.has("tDisplayTimes"):
+		return VoiceLines.display_seconds(ln, VoiceLines.language, female)
+	var mine := VoiceLines.class_of_tag(hero_class)
+	VoiceLines.hero_class = mine
+	var best := 0.0
+	for c in ln.get("arChildNodes", []) if ln.get("arChildNodes") is Array else []:
+		if c is Dictionary and c.has("tDisplayTimes"):
+			var t := VoiceLines.display_seconds(c, VoiceLines.language, female)
+			if int(c.get("ePlayerClass", -1)) < 0 or int(c.get("ePlayerClass", -1)) == mine:
+				return t
+			best = maxf(best, t)
+	return best
+
+
+# The storage is not for two threads (game.gd run()): before a read on the main thread the worker's
+# job in flight is waited for (Game.wait_worker), so no read here stands beside the worker's.
+static func _storage_now() -> void:
+	if OS.get_thread_caller_id() != OS.get_main_thread_id():
+		return
+	var loop = Engine.get_main_loop()
+	var g = (loop as SceneTree).root.get_node_or_null("Game") if loop is SceneTree else null
+	if g != null and bool(g.get("busy")) and g.has_method("wait_worker"):
+		g.wait_worker()
+
+
+# No storage read beside the worker's (game.gd run(): the storage is not for two threads): what
+# reads here waits until the worker is free.
+func _storage_free() -> void:
+	var loop = Engine.get_main_loop()
+	var g = (loop as SceneTree).root.get_node_or_null("Game") if loop is SceneTree else null
+	while g != null and g.get("busy") == true:
+		await (loop as SceneTree).process_frame
+
+
+# What a line set gives its line besides the words (ConversationLineSetNode):
+#   snonameAnim             the speaker's animation for the line: an animation key (group 29:
+#                           "AnimKey_Talk", "AnimKey_Talk_Angry", "AnimKey_Ground_Sit_KneesUp_Talk01"),
+#                           played with the speaker's own clip of that key, or a clip (group 6);
+#   snonameSpeakerToTurnTo  the speaker (group 72, "Player" the hero) the one who speaks turns to;
+#   snonameSpeakerToLookAt  the speaker they look at;
+#   arListenerReactions     [{snoListener (a speaker), snonameAnim}]: who answers the line with an
+#                           animation of their own, played once.
+# HYPOTHESES: the animation lasts as long as the line's voice; a person's forward is their local
+# +x, as the hero's. Ours: a set that names no animation has the speaker play their Talk clip
+# (the stance's or their own, townsfolk.gd); with no head aim yet, looking at someone turns the
+# whole person (rule talks.look_turns_body); the turn takes talks.turn_seconds; who turned turns
+# back when the conversation ends (talks.turn_back); the hero's own reactions are not played
+# (hero.gd plays only its walk and stand).
+func _speaks(a: Dictionary, seconds: float, ref = null) -> void:
+	_storage_now()
+	var p = a.get("player")
+	if _townsfolk == null:
+		_townsfolk = Townsfolk.new(storage)
+	var anim := "talk"
+	if ref is Dictionary and String(ref.get("name", "")) != "" and _townsfolk.own_clip(a, "line_" + String(ref.name), ref, true):
+		anim = "line_" + String(ref.name)
+	else:
+		if ref is Dictionary and String(ref.get("name", "")) != "" and not a.get("told_" + String(ref.name), false):
+			a["told_" + String(ref.name)] = true
+			print("quest: the line names the animation %s, the speaker has no clip of it: Talk instead" % String(ref.name))
+		_townsfolk.own_talk(a)   # the person's own Talk clip when the marker's stance gave none
+	if not (p is AnimationPlayer) or a.get("held", false) or a.get("leading", false) or not (p as AnimationPlayer).has_animation(anim):
+		return
+	(p as AnimationPlayer).play(anim, 0.2)
+	await get_tree().create_timer(seconds).timeout
+	if is_instance_valid(p) and (p as AnimationPlayer).current_animation == anim and (p as AnimationPlayer).has_animation("idle"):
+		(p as AnimationPlayer).play("idle", 0.2)
+
+
+# Where the one a record names as a speaker stands: the hero for "Player", else the scene's
+# actor of that speaker nearest the hero; null when the scene has none.
+func _speaker_node(ref):
+	_storage_now()
+	if not (ref is Dictionary) or String(ref.get("name", "")) == "" or hero == null:
+		return null
+	if String(ref.name) == "Player":
+		return hero
+	if hero.get("ambient") == null or not hero.ambient.has_method("speaker_actor"):
+		return null
+	var a: Dictionary = hero.ambient.speaker_actor(int(ref.get("sno", -1)), hero.position)
+	return a.get("node") if not a.is_empty() else null
+
+
+# The one who speaks (`a`: a scene actor's entry, {} for the hero) turns as the line set says.
+func _faces(a: Dictionary, lset: Dictionary, turned: Dictionary) -> void:
+	var to = _speaker_node(lset.get("snonameSpeakerToTurnTo"))
+	if to == null and Rules.flag("talks.look_turns_body", true):
+		to = _speaker_node(lset.get("snonameSpeakerToLookAt"))
+	var who = hero if a.is_empty() else a.get("node")
+	if to == null or not is_instance_valid(to) or not is_instance_valid(who) or who == to or a.get("held", false) or a.get("leading", false):
+		return
+	var way: Vector3 = (to as Node3D).position - (who as Node3D).position
+	if Vector2(way.x, way.y).length() < 0.05:
+		return
+	var node := who as Node3D
+	if not turned.has(node.get_instance_id()):
+		turned[node.get_instance_id()] = [node, node.transform.basis]
+	print("quest: %s turns to %s" % ["the hero" if a.is_empty() else String(node.name), "the hero" if to == hero else String((to as Node3D).name)])
+	_turn(node, atan2(way.y, way.x))
+
+
+# Turns a node about the scene's up (z) until its local +x points along `yaw`.
+func _turn(node: Node3D, yaw: float) -> void:
+	var from := node.transform.basis
+	var now := atan2(from.x.y, from.x.x)
+	var by := wrapf(yaw - now, -PI, PI)
+	if absf(by) < 0.02:
+		return
+	var tw := create_tween()
+	tw.tween_method(func(t: float):
+		if is_instance_valid(node):
+			node.transform.basis = Basis(Vector3(0, 0, 1), by * t) * from, 0.0, 1.0, Rules.num("talks.turn_seconds", 0.4))
+
+
+func _turn_back(turned: Dictionary) -> void:
+	if not Rules.flag("talks.turn_back", true):
+		turned.clear()
+		return
+	for k in turned:
+		var node = turned[k][0]
+		if is_instance_valid(node) and node != hero:
+			var b: Basis = turned[k][1]
+			_turn(node as Node3D, atan2(b.x.y, b.x.x))
+	turned.clear()
+
+
+func _reactions(lset: Dictionary, _turned: Dictionary) -> void:
+	_storage_now()
+	var list = lset.get("arListenerReactions")
+	if not (list is Array) or hero == null or hero.get("ambient") == null or not hero.ambient.has_method("speaker_actor"):
+		return
+	for e in list:
+		if not (e is Dictionary) or not (e.get("snoListener") is Dictionary) or not (e.get("snonameAnim") is Dictionary):
+			continue
+		if String(e.snoListener.get("name", "")) == "Player":
+			continue   # ours: see above
+		var a: Dictionary = hero.ambient.speaker_actor(int(e.snoListener.get("sno", -1)), hero.position)
+		var p = a.get("player")
+		var anim := "react_" + String(e.snonameAnim.get("name", ""))
+		if a.is_empty() or not (p is AnimationPlayer) or a.get("held", false) or a.get("leading", false):
+			continue
+		if _townsfolk == null:
+			_townsfolk = Townsfolk.new(storage)
+		if not _townsfolk.own_clip(a, anim, e.snonameAnim, false):
+			continue
+		print("quest: %s answers the line with %s" % [String(e.snoListener.get("name", "")), String(e.snonameAnim.get("name", ""))])
+		(p as AnimationPlayer).play(anim, 0.2)
+		if (p as AnimationPlayer).has_animation("idle"):
+			(p as AnimationPlayer).queue("idle")
+
+
+# ConversationDefinition.bFadeAtStart / bFadeAtEnd: the picture goes to black and comes back
+# (talk_ui.gd draws it). HYPOTHESIS: at the start before the first line, at the end after the last
+# and before the quest hears of the conversation. Ours: the times (rules talks.fade_seconds,
+# talks.fade_hold).
+signal fade(out_seconds: float, hold: float, back_seconds: float)
+func _fade() -> void:
+	var s: float = Rules.num("talks.fade_seconds", 0.5)
+	fade.emit(s, Rules.num("talks.fade_hold", 0.3), s)
+	if s > 0.0:
+		await get_tree().create_timer(s).timeout
+
+
+# The lines a root node says, in order: a node with a speaker is a line; a random choice
+# (ConversationRandomChoiceNode) says one of its children, any other node all of them (a random
+# selection's line sets, a line set's lines).
+func _lines(n: Dictionary) -> Array:
+	if n.get("snoSpeaker") is Dictionary:
+		return [n]
+	var kids = n.get("arChildNodes")
+	if not (kids is Array) or kids.is_empty():
+		return []
+	if String(n.get("__type", "")).contains("RandomChoice"):
+		return _lines(kids[randi() % kids.size()]) if kids[0] is Dictionary else []
+	var out := []
+	for k in kids:
+		if k is Dictionary:
+			for ln: Dictionary in _lines(k):
+				# the line set the line is in, kept with the line (its pause, animation, turns, reactions)
+				if not ln.has("_set") and n.has("flDurationAdjustment"):
+					ln["_set"] = n
+				out.append(ln)
+	return out
+
+
+# The list of a person's talks goes to the player through `choices` (talk_ui.gd draws it): `labels`
+# holds, per conversation of `convs`, {text, quest, heard}; the answer comes back through pick().
+signal choices(who: String, labels: Array, convs: Array)
+var talks = null:        # talks.gd: the persons' own talks (the prologue sets it)
+	set(v):
+		talks = v
+		_loaded_sets()
+var heard := {}          # conversation sno -> true: had to its end at least once
+var _picked_marker := {} # conversation sno -> the quest's marker it was offered at ("" for a person's own)
+var _townsfolk = null    # townsfolk.gd
+var _choice_of = null    # the person whose list of talks is open (their node)
+var CHOICE_LEAVES: float:   # ours: m from the person at which their list closes
+	get: return Rules.num("talks.choice_leaves", 6.0)
+
+
+func pick(conv: int) -> void:
+	_choice_of = null
+	if not talking:
+		_talk(conv, String(_picked_marker.get(conv, "")))
+
+
+# The line's text: keys "Line<node>.<hash>[.<Cls>][.<F|M>]". The hero's lines may have only the
+# class forms (".Bar.M", ".Bar"); others a plain form and ".F" for a female hero.
+func _line_text(t: Dictionary, node: int, player: bool) -> String:
+	var base := ""
+	var prefix := "Line%d." % node
+	for k in t:
+		var ks := String(k)
+		if ks.begins_with(prefix):
+			base = prefix + ks.split(".")[1]
+			break
+	if base == "":
+		return ""
+	var g := "F" if female else "M"
+	var tries := ["%s.%s.%s" % [base, hero_class, g], "%s.%s" % [base, hero_class]] if player else []
+	if female:
+		tries.append(base + ".F")
+	tries.append(base)
+	for k in tries:
+		if t.has(k):
+			return String(t[k])
+	return ""
+
+
+func _speaker_name(sno: int, fallback: String) -> String:
+	_storage_now()
+	if sno > 0:
+		var n: String = GameText.plain(String(storage.text(sno, "Name")))
+		if n != "":
+			return n
+	return fallback.trim_prefix("NPC_").get_slice("_", fallback.trim_prefix("NPC_").get_slice_count("_") - 1)
+
+
+# G9: a cinematic conversation (event 10): its cutscene is the effect group the phase's event-73
+# callback waits for; the prologue plays it (cutscene signal) and calls cutscene_done.
+func _start_cutscene(cb: Dictionary, mk: String) -> void:
+	var conv := -1
+	for f in cb.get("tScriptMessageMap", {}).get("arEventFilters", []):
+		for pf in f.get("pMessageFilter", []):
+			if pf is Dictionary and pf.has("snoConversation"):
+				conv = _sno(pf.snoConversation)
+	var eg := -1
+	for cs in phases[current].get("arCallbackSets", []):
+		for c in cs.get("arCallbacks", []):
+			var mm: Dictionary = c.get("tScriptMessageMap", {})
+			if int(mm.get("eEventType", -1)) != 73:
+				continue
+			for f in mm.get("arEventFilters", []):
+				for pf in f.get("pMessageFilter", []):
+					if pf is Dictionary and pf.has("snoEffectGroup"):
+						eg = _sno(pf.snoEffectGroup)
+	print("quest: cinematic conversation %d, cutscene %d" % [conv, eg])
+	talking = true
+	_post(10, {"conversation": conv, "marker": mk})
+	if eg > 0 and cutscene.get_connections().size() > 0:
+		cutscene.emit(eg)
+	else:
+		cutscene_done(eg)
+
+
+func cutscene_done(eg: int) -> void:
+	talking = false
+	var at_phase := current
+	_post(73, {"effect_group": eg})
+	if auto and current == at_phase and current >= 0:
+		get_tree().create_timer(FORCE_AFTER).timeout.connect(_force_on.bind(current))
+
+
+
+# ---- saving (the runner's part of the save, save_game.gd) ----
+# The part is the hero's quest book (quest_ledger.gd, where its fields stand: the quests taken with
+# their phase and counters, the quests completed, the rewards given, the repeatable quests'
+# counts, the tracked quest, renown, and what he found: waypoints and conversations heard). The
+# book is the same in play and in the file; the file's numbers are made whole when it is read
+# (quest_ledger.gd upgrade). This runner's quest is one taken quest of it: its phase
+# (arQuestPhases[].dwUID), the events counted in that phase by callback (arCallbacks[].dwUID,
+# against the callback's nNeeded), the conversations had to their end. At setup the quest starts
+# at its saved phase, not the first; a quest the book tracks and has as completed ends at once,
+# and the chain goes on (a repeatable one whose time has come is taken again).
+# The book goes on from runner to runner in one play (the prologue hands it over, as `heard`): a
+# runner that was handed one keeps it and does not take the file's, which may be older.
+var book := {}
+var _saved_state := {}   # this quest's saved entry as it was read, until its counts are taken
+var _set_up := false
+var _was_done := false   # the save said this quest was completed: nothing is given for it again
+signal completed(quest_complete: Dictionary)   # quest_ledger.gd complete()'s answer, with the rewards given
+
+
+func to_save() -> Dictionary:
+	if not _set_up or book.is_empty():
+		return book
+	# a talk begun and not ended is not kept as had: its event was not counted yet
+	var had: Array = []
+	for conv in talked:
+		if heard.has(conv):
+			had.append(int(conv))
+	if quest_id > 0 and current >= 0:
+		var needed := {}
+		for cs in phases.get(current, {}).get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				needed[int(cb.dwUID)] = int(cb.get("nNeeded", 1))
+		Ledger.set_phase(book, quest_id, current, counts, had, needed)
+	Ledger.set_talks(book, heard.keys())
+	return book.duplicate(true)
+
+
+func from_save(d: Dictionary) -> void:
+	if book.is_empty():
+		book = Ledger.upgrade(d)
+
+
+# The phase to start at (`first` without a save of this quest; -1: the quest was done).
+func _saved_phase(first: int) -> int:
+	_set_up = true
+	if book.is_empty():
+		book = Ledger.blank()
+	# the talks heard are the hero's, not this quest's
+	for conv in Ledger.talks_of(book):
+		heard[int(conv)] = true
+	if quest_id <= 0:
+		return first
+	var st: Dictionary = Ledger.state_of(book, quest_id)
+	if st.is_empty():
+		if Ledger.tracked_of(book) == quest_id and Ledger.is_completed(book, quest_id) and not Ledger.repeat_ready(book, quest, quest_id):
+			_was_done = true
+			return -1
+		Ledger.assign(book, quest_id, first)
+		return first
+	for conv in st.get("talks", []) if st.get("talks") is Array else []:
+		talked[int(conv)] = true
+	_saved_state = st.duplicate(true)
+	return int(st.get("phase", -1)) if phases.has(int(st.get("phase", -1))) else first
+
+
+# The saved phase's counted events, over what entering it counted again.
+func _saved_counts(uid: int) -> void:
+	if uid >= 0 and current == uid and not _saved_state.is_empty() and int(_saved_state.get("phase", -1)) == uid:
+		var c: Dictionary = Ledger.counts_of(_saved_state)
+		for k in c:
+			counts[int(k)] = maxi(int(counts.get(int(k), 0)), int(c[k]))
+		print("quest: from the save: phase %d, %d callbacks counted" % [uid, c.size()])
+	_saved_state = {}
+
+
+# The quest is done: the book takes it as completed and says what it gives (quest_ledger.gd
+# complete, reward_of: the record's reward flag and item, the first time only; the amounts are
+# ours). The experience goes through combat.gd gain, gold and the item into the inventory.
+func _complete() -> void:
+	if quest_id <= 0 or _was_done or not _set_up:
+		return
+	var level := int(hero.get("level")) if hero != null and "level" in hero else 1
+	var fight = hero.get("combat") if hero != null else null
+	var need := int(fight.stats.xp_to_next(level)) if fight != null and fight.get("stats") != null else 0
+	var qc: Dictionary = Ledger.complete(book, quest, quest_id, level, need)
+	_reputation_for("snoQuest", quest_id)
+	for rw in qc.rewards:
+		print("quest: reward of %d: %d experience, %d gold, items %s" % [quest_id, int(rw.experience), int(rw.gold), str(rw.items)])
+		_give(rw, level)
+	completed.emit(qc)
+
+
+# ---- reputation (quest_ledger.gd: the records' gain lists; kept in the book's `renown`) ----
+# The reputations' records are read once, on the worker. The hero's points are the book's (all the
+# points of each reputation); the level is counted from them by the record's levels each time.
+static var _reputations = null   # {sno: ReputationDefinition}; null: not read yet
+static var _reputations_asked := false
+signal reputation_gained(reward: Dictionary)   # quest_ledger.gd add_reputation()'s answer
+
+
+# What a deed adds to the reputations (`field`, `key`: quest_ledger.gd reputation_gains).
+func _reputation_for(field: String, key: int) -> void:
+	# (not before the setup: the book may still be the file's to take, from_save)
+	if not _set_up or not (_reputations is Dictionary) or (_reputations as Dictionary).is_empty():
+		return
+	for g in Ledger.reputation_gains(_reputations, field, key):
+		var rw: Dictionary = Ledger.add_reputation(book, int(g.sno_reputation), int(g.amount), _reputations[int(g.sno_reputation)])
+		print("quest: reputation %d: +%d (level %d, %d to the next)" % [int(g.sno_reputation), int(g.amount), int(rw.level), int(rw.to_next)])
+		reputation_gained.emit(rw)
+
+
+## A waypoint the hero found (the record that names it): his from now on (the book's found.waypoints).
+func activate_waypoint(sno_waypoint: int) -> bool:
+	if book.is_empty():
+		book = Ledger.blank()
+	return Ledger.activate_waypoint(book, sno_waypoint)
+
+
+func _give(rw: Dictionary, level: int) -> void:
+	await _storage_free()   # items are read from the storage: not beside the worker
+	if not is_instance_valid(hero):
+		return
+	var fight = hero.get("combat")
+	if fight != null and int(rw.experience) > 0:
+		fight.gain(int(rw.experience))
+	if inventory == null:
+		return
+	if int(rw.gold) > 0:
+		inventory.add_currency(inventory.CURRENCY_GOLD, int(rw.gold))
+	for sno in rw.items:
+		if items == null:
+			break
+		# ours: the reward item's roll is seeded by the quest and the item, so a quest gives the same thing
+		var inst: Dictionary = items.roll(int(sno), level, hash([quest_id, int(sno)]))
+		var left := int(inventory.add(inst)) if not inst.is_empty() else 1
+		if left > 0:
+			print("quest: the reward item %d was not taken (no room, or no such item)" % int(sno))

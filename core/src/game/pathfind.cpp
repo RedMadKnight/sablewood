@@ -1,0 +1,541 @@
+#include "pathfind.h"
+
+#include "scene.h"
+#include "collision.h"
+
+#include <algorithm>
+#include <functional>
+#include <climits>
+#include <cmath>
+#include <queue>
+
+namespace sw::game {
+
+namespace {
+
+uint64_t key2(int x, int y) { return (uint64_t(uint32_t(x)) << 32) | uint32_t(y); }
+
+struct Node {
+	int x, y, z;
+};
+
+uint64_t key3(int x, int y, int z) {
+	// 21 bits each, offset so negative values fit
+	return (uint64_t(uint32_t(x + (1 << 20)) & 0x1fffff) << 42) | (uint64_t(uint32_t(y + (1 << 20)) & 0x1fffff) << 21) |
+		   (uint64_t(uint32_t(z + (1 << 20)) & 0x1fffff));
+}
+
+int floor_div(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+
+}  // namespace
+
+NavGrid::NavGrid(const std::vector<NavCell> &cells, int headroom, int climb) : headroom_(headroom), climb_(climb) {
+	add(cells, {0, 0, 0}, {0, 0, 0, 1});
+}
+
+void NavGrid::put_bits(Column &col, int level, uint64_t f, uint64_t k) {
+	if (!k) return;
+	col.stand_ok = false;
+	for (auto &l : col.levels)
+		if (l.first == level) {
+			uint64_t add_k = k & ~l.second.second;  // keep what is there (first wins)
+			l.second.first |= f & add_k, l.second.second |= add_k;
+			return;
+		}
+	col.levels.push_back({level, {f & k, k}});
+}
+
+void NavGrid::put_solid(Column &col, int z) {
+	int level = floor_div(z, 64);
+	uint64_t bit = uint64_t(1) << (z - level * 64);
+	col.stand_ok = false;
+	for (auto &l : col.levels)
+		if (l.first == level) {
+			l.second.first &= ~bit, l.second.second |= bit;
+			return;
+		}
+	col.levels.push_back({level, {0, bit}});
+}
+
+namespace {
+std::array<float, 3> qrot(const std::array<float, 4> &q, const std::array<float, 3> &v) {
+	// v + 2 w (u x v) + 2 u x (u x v), u = (x, y, z)
+	float ux = q[0], uy = q[1], uz = q[2], w = q[3];
+	float cx = uy * v[2] - uz * v[1], cy = uz * v[0] - ux * v[2], cz = ux * v[1] - uy * v[0];
+	float dx = uy * cz - uz * cy, dy = uz * cx - ux * cz, dz = ux * cy - uy * cx;
+	return {v[0] + 2 * (w * cx + dx), v[1] + 2 * (w * cy + dy), v[2] + 2 * (w * cz + dz)};
+}
+}  // namespace
+
+size_t NavGrid::rasterize(const std::vector<CollisionMesh> &meshes, const std::function<std::array<float, 3>(std::array<float, 3>)> &place,
+						   bool floors) {
+	size_t set = 0;
+	// W6q. HYPOTHESIS: a building's floor is in its collision, not in navigation cells. Upward
+	// solid triangles of placed props become floor first: the voxel under the surface solid, the
+	// headroom over it free where nothing said otherwise. Walls follow and win.
+	if (floors)
+		for (auto &m : meshes)
+			for (size_t t = 0; t < m.triangles.size(); ++t) {
+				// props' triangles carry game flags 0 (their mesh's uFlags says solid); scenes' 64
+				if (t >= m.game_flags.size() || (m.game_flags[t] != 0 && !(m.game_flags[t] & COLLISION_SOLID))) continue;
+				std::array<float, 3> v[3];
+				for (int k = 0; k < 3; ++k) v[k] = place(m.vertices[m.triangles[t][size_t(k)]]);
+				float ax = v[1][0] - v[0][0], ay = v[1][1] - v[0][1], az = v[1][2] - v[0][2];
+				float bx = v[2][0] - v[0][0], by = v[2][1] - v[0][1], bz = v[2][2] - v[0][2];
+				float nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+				float nl = std::sqrt(nx * nx + ny * ny + nz * nz);
+				if (nl <= 0 || nz / nl < 0.7f) continue;
+				float longest = 0;
+				for (int k = 0; k < 3; ++k) {
+					auto &p = v[k], &q = v[(k + 1) % 3];
+					longest = std::max(longest, std::hypot(p[0] - q[0], p[1] - q[1]));
+				}
+				int n = std::max(1, int(std::ceil(longest / (STEP * 0.4f))));
+				if (n > 400) continue;
+				for (int i = 0; i <= n; ++i)
+					for (int j = 0; i + j <= n; ++j) {
+						float fa = float(i) / float(n), fb = float(j) / float(n), fc = 1 - fa - fb;
+						int x = int(std::floor((v[0][0] * fc + v[1][0] * fa + v[2][0] * fb) / STEP));
+						int y = int(std::floor((v[0][1] * fc + v[1][1] * fa + v[2][1] * fb) / STEP));
+						int g = int(std::lround((v[0][2] * fc + v[1][2] * fa + v[2][2] * fb) / STEP));  // first air voxel
+						auto &col = cols_[key2(x, y)];
+						put_solid(col, g - 1);
+						for (int z = g; z < g + headroom_; ++z) {
+							int lv = floor_div(z, 64);
+							put_bits(col, lv, uint64_t(1) << (z - lv * 64), uint64_t(1) << (z - lv * 64));
+						}
+						++floor_voxels;
+					}
+			}
+	const float D = STEP * 0.4f;  // sample spacing on a triangle
+	for (auto &m : meshes) {
+		// W6u: a placed prop's mesh lower than STEP_OVER from its bottom to its top (a sill, a floor
+		// beam, a stair's plank) is stepped over: its top is a floor (above), its sides close nothing.
+		// A voxel is 0.5 m, so the sides of a 0.2 m beam that crosses a voxel's edge would otherwise
+		// stand as a 1 m wall.
+		bool low = false;
+		if (floors && !m.vertices.empty()) {
+			float lo = place(m.vertices[0])[2], hi = lo;
+			for (auto &q : m.vertices) {
+				float z = place(q)[2];
+				lo = std::min(lo, z), hi = std::max(hi, z);
+			}
+			low = hi - lo < STEP_OVER;
+		}
+		for (size_t t = 0; t < m.triangles.size(); ++t) {
+			if (low && t < m.game_flags.size() && !(m.game_flags[t] & COLLISION_BLOCK)) continue;
+			// W9a: only triangles that stop movement (bit 64 solid, bit 8 blocking); game flags 0
+			// (most of a scene's mesh) leave the way free
+			// placed props (floors set): their triangles carry game flags 0 and count too
+			if (t >= m.game_flags.size() ||
+				(!(m.game_flags[t] & (COLLISION_SOLID | COLLISION_BLOCK)) && !(floors && m.game_flags[t] == 0)))
+				continue;
+			std::array<float, 3> v[3];
+			for (int k = 0; k < 3; ++k) v[k] = place(m.vertices[m.triangles[t][size_t(k)]]);
+			// steep after placing: |normal z| < 0.7
+			float ax = v[1][0] - v[0][0], ay = v[1][1] - v[0][1], az = v[1][2] - v[0][2];
+			float bx = v[2][0] - v[0][0], by = v[2][1] - v[0][1], bz = v[2][2] - v[0][2];
+			float nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+			float nl = std::sqrt(nx * nx + ny * ny + nz * nz);
+			if (nl <= 0 || std::fabs(nz / nl) >= 0.7f) continue;
+			float longest = 0;
+			for (int k = 0; k < 3; ++k) {
+				auto &p = v[k], &q = v[(k + 1) % 3];
+				longest = std::max(longest, std::hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]));
+			}
+			int n = std::max(1, int(std::ceil(longest / D)));
+			if (n > 400) continue;  // a huge sheet (bounds): not an obstacle
+			++obstacle_flags[(m.flags << 16) | (t < m.game_flags.size() ? m.game_flags[t] : 0xffff)];
+			// Ours: a voxel is 0.5 m, so a lintel whose underside hangs 0.1 m into a voxel would take
+			// the whole voxel from the doorway under it (a 2.9 m door over a floor at 0.6 m came out
+			// 1.5 m high). The lowest voxel of a triangle at least a voxel tall counts only when the
+			// triangle reaches below that voxel's middle.
+			float tlo = std::min({v[0][2], v[1][2], v[2][2]}), thi = std::max({v[0][2], v[1][2], v[2][2]});
+			bool tall = thi - tlo >= STEP;
+			int64_t last = INT64_MIN;
+			for (int i = 0; i <= n; ++i)
+				for (int j = 0; i + j <= n; ++j) {
+					float fa = float(i) / float(n), fb = float(j) / float(n), fc = 1 - fa - fb;
+					int x = int(std::floor((v[0][0] * fc + v[1][0] * fa + v[2][0] * fb) / STEP));
+					int y = int(std::floor((v[0][1] * fc + v[1][1] * fa + v[2][1] * fb) / STEP));
+					int z = int(std::floor((v[0][2] * fc + v[1][2] * fa + v[2][2] * fb) / STEP));
+					if (tall && (float(z) + 0.5f) * STEP < tlo) continue;
+					int64_t key = (int64_t(x) * 73856093) ^ (int64_t(y) * 19349663) ^ (int64_t(z) * 83492791);
+					if (key == last) continue;
+					last = key;
+					put_solid(cols_[key2(x, y)], z);
+					++set;
+				}
+		}
+	}
+	return set;
+}
+
+size_t NavGrid::add_obstacles(const std::vector<CollisionMesh> &meshes, const std::array<float, 3> &position,
+							  const std::array<float, 4> &rotation) {
+	int turns;
+	if (!quarter_turns(rotation, turns)) return 0;
+	return rasterize(meshes, [&](std::array<float, 3> p) {
+		for (int r = 0; r < turns; ++r) p = {-p[1], p[0], p[2]};
+		return std::array<float, 3>{p[0] + position[0], p[1] + position[1], p[2] + position[2]};
+	});
+}
+
+size_t NavGrid::add_obstacles_placed(const std::vector<CollisionMesh> &meshes, const std::array<float, 3> &ipos,
+									 const std::array<float, 4> &irot, const std::array<float, 3> &iscale,
+									 const std::array<float, 3> &position, const std::array<float, 4> &rotation) {
+	int turns;
+	if (!quarter_turns(rotation, turns)) return 0;
+	return rasterize(meshes, [&](std::array<float, 3> p) {
+		p = qrot(irot, {p[0] * iscale[0], p[1] * iscale[1], p[2] * iscale[2]});
+		p = {p[0] + ipos[0], p[1] + ipos[1], p[2] + ipos[2]};
+		for (int r = 0; r < turns; ++r) p = {-p[1], p[0], p[2]};
+		return std::array<float, 3>{p[0] + position[0], p[1] + position[1], p[2] + position[2]};
+	}, true);
+}
+
+size_t NavGrid::open_passage(const std::array<float, 3> &center, const std::array<float, 3> &extent, const std::array<float, 3> &ipos,
+							 const std::array<float, 4> &irot, const std::array<float, 3> &iscale, const std::array<float, 3> &position,
+							 const std::array<float, 4> &rotation, float depth, float jamb) {
+	int turns;
+	if (!quarter_turns(rotation, turns)) return 0;
+	auto place = [&](std::array<float, 3> p) {
+		p = qrot(irot, {p[0] * iscale[0], p[1] * iscale[1], p[2] * iscale[2]});
+		p = {p[0] + ipos[0], p[1] + ipos[1], p[2] + ipos[2]};
+		for (int r = 0; r < turns; ++r) p = {-p[1], p[0], p[2]};
+		return std::array<float, 3>{p[0] + position[0], p[1] + position[1], p[2] + position[2]};
+	};
+	float hx = std::max(extent[0], depth), hy = std::max(0.25f, extent[1] - jamb);
+	std::unordered_set<uint64_t> done;
+	size_t n = 0;
+	for (float lx = -hx; lx <= hx + 1e-3f; lx += STEP * 0.4f)
+		for (float ly = -hy; ly <= hy + 1e-3f; ly += STEP * 0.4f) {
+			auto w = place({center[0] + lx, center[1] + ly, center[2] - extent[2]});
+			int x = int(std::floor(w[0] / STEP)), y = int(std::floor(w[1] / STEP)), g = int(std::lround(w[2] / STEP));
+			if (!done.insert(key2(x, y)).second) continue;
+			auto &col = cols_[key2(x, y)];
+			put_solid(col, g - 1);
+			for (int z = g; z < g + headroom_ + 1; ++z) {
+				int lv = floor_div(z, 64);
+				uint64_t bit = uint64_t(1) << (z - lv * 64);
+				bool found = false;
+				for (auto &l : col.levels)
+					if (l.first == lv) l.second.first |= bit, l.second.second |= bit, found = true;
+				if (!found) col.levels.push_back({lv, {bit, bit}});
+			}
+			col.stand_ok = false;
+			++n;
+		}
+	return n;
+}
+
+bool NavGrid::quarter_turns(const std::array<float, 4> &rotation, int &turns) {
+	float qx = rotation[0], qy = rotation[1], qz = rotation[2], qw = rotation[3];
+	if (std::abs(qx) > 1e-3f || std::abs(qy) > 1e-3f) return false;
+	float q = 2.0f * std::atan2(qz, qw) / 1.57079633f;
+	turns = int(std::lround(q));
+	if (std::abs(q - float(turns)) > 1e-3f) return false;
+	turns = ((turns % 4) + 4) % 4;
+	return true;
+}
+
+bool NavGrid::add_terrain(const SceneTerrain &t, const std::array<float, 3> &position, const std::array<float, 4> &rotation, int depth,
+						  int height) {
+	int turns;
+	// W4d: a prefab's field may be turned in the scene; its building's collision gives the floor
+	if (t.water || t.nested || t.raw.empty() || !quarter_turns(rotation, turns)) return false;
+	int ox = int(std::lround(position[0] / STEP)), oy = int(std::lround(position[1] / STEP));
+	int x0 = int(std::floor(t.position[0] / STEP)), y0 = int(std::floor(t.position[1] / STEP));
+	int nx = int(std::lround(t.size_x / STEP)), ny = int(std::lround(t.size_y / STEP));
+	for (int j = 0; j < ny; ++j)
+		for (int i = 0; i < nx; ++i) {
+			int lx = x0 + i, ly = y0 + j, wx = lx, wy = ly;
+			float h = position[2] + t.position[2] + t.raw_at((float(lx) + 0.5f) * STEP, (float(ly) + 0.5f) * STEP) * terrain_unit;
+			int g = int(std::lround(h / STEP));  // first air voxel: the ground's top rounded to a voxel face
+			for (int k = 0; k < turns; ++k) {
+				int rx = -wy - 1, ry = wx;
+				wx = rx, wy = ry;
+			}
+			auto &col = cols_[key2(wx + ox, wy + oy)];
+			for (int z = g - depth; z < g + height; ++z) {
+				int lv = floor_div(z, 64), v = z - lv * 64;
+				put_bits(col, lv, z >= g ? uint64_t(1) << v : 0, uint64_t(1) << v);
+			}
+		}
+	return true;
+}
+
+bool NavGrid::add(const std::vector<NavCell> &cells, const std::array<float, 3> &position, const std::array<float, 4> &rotation) {
+	int turns;
+	if (!quarter_turns(rotation, turns)) return false;
+	int ox = int(std::lround(position[0] / STEP)), oy = int(std::lround(position[1] / STEP)), oz = int(std::lround(position[2] / STEP));
+	const int N = NavCell::SIZE;
+	for (auto &c : cells) {
+		// vertical offset in voxels: the cell's level plus the scene's height, split into whole levels
+		// when it is a multiple of 64 (otherwise bits shift across levels)
+		for (int y = 0; y < N; ++y)
+			for (int x = 0; x < N; ++x) {
+				size_t i = size_t(y * N + x);
+				if (!c.known[i]) continue;
+				int lx = c.x * N + x, ly = c.y * N + y, wx = lx, wy = ly;
+				// rotate the voxel centre (lx + 0.5, ly + 0.5) about the scene origin
+				for (int t = 0; t < turns; ++t) {
+					int nx = -wy - 1, ny = wx;
+					wx = nx, wy = ny;
+				}
+				wx += ox, wy += oy;
+				auto &col = cols_[key2(wx, wy)];
+				int base = (c.level - 0x80) * 64 + oz;
+				// store per 64-voxel level; a base that is not a multiple of 64 splits into two levels
+				int lv = floor_div(base, 64), sh = base - lv * 64;
+				auto put = [&](int level, uint64_t f, uint64_t k) { put_bits(col, level, f, k); };
+				uint64_t f = c.free[i], k = c.known[i];
+				if (sh == 0) put(lv, f, k);
+				else {
+					put(lv, f << sh, k << sh);
+					put(lv + 1, f >> (64 - sh), k >> (64 - sh));
+				}
+			}
+	}
+	return true;
+}
+
+size_t NavGrid::close_by_mask(const std::array<float, 2> &origin, float size, int w, int h, const uint8_t *mask, uint8_t open_from) {
+	if (w <= 0 || h <= 0 || size <= 0 || !mask) return 0;
+	size_t n = 0;
+	int x0 = int(std::lround(origin[0] / STEP)), y0 = int(std::lround(origin[1] / STEP)), cnt = int(std::lround(size / STEP));
+	for (int j = 0; j < cnt; ++j)
+		for (int i = 0; i < cnt; ++i) {
+			// the column's middle in the square, 0..1; the mask's column runs along +y, its row along +x
+			float fx = (float(i) + 0.5f) / float(cnt), fy = (float(j) + 0.5f) / float(cnt);
+			int col = std::min(w - 1, int(fy * float(w))), row = std::min(h - 1, int(fx * float(h)));
+			if (mask[size_t(row) * size_t(w) + size_t(col)] >= open_from) continue;
+			if (closed_.insert(key2(x0 + i, y0 + j)).second) ++n;
+		}
+	return n;
+}
+
+const NavGrid::Column *NavGrid::column(int x, int y) const {
+	if (!closed_.empty() && closed_.count(key2(x, y))) return nullptr;
+	auto it = cols_.find(key2(x, y));
+	return it == cols_.end() ? nullptr : &it->second;
+}
+
+bool NavGrid::free(int x, int y, int z) const {
+	auto c = column(x, y);
+	if (!c) return false;
+	int lv = floor_div(z, 64), v = z - lv * 64;
+	for (auto &l : c->levels)
+		if (l.first == lv) return ((l.second.second >> v) & 1) && ((l.second.first >> v) & 1);
+	return false;
+}
+
+bool NavGrid::solid(int x, int y, int z) const {
+	auto c = column(x, y);
+	if (!c) return false;
+	int lv = floor_div(z, 64), v = z - lv * 64;
+	for (auto &l : c->levels)
+		if (l.first == lv) return ((l.second.second >> v) & 1) && !((l.second.first >> v) & 1);
+	return false;
+}
+
+void NavGrid::make_stand(const Column &col) const {
+	// per level, as 64-bit words: a free voxel, a solid one right below (possibly in the level
+	// below), and no solid voxel in the next headroom - 1 above (possibly in the level above)
+	auto solid_word = [&](int lv) -> uint64_t {
+		for (auto &l : col.levels)
+			if (l.first == lv) return l.second.second & ~l.second.first;
+		return 0;
+	};
+	col.stand.clear();
+	for (auto &l : col.levels) {
+		int lv = l.first;
+		uint64_t F = l.second.first & l.second.second, S = solid_word(lv), Sd = solid_word(lv - 1), Su = solid_word(lv + 1);
+		uint64_t w = F & ((S << 1) | (Sd >> 63));
+		for (int k = 1; k < headroom_ && w; ++k) w &= ~((S >> k) | (k ? Su << (64 - k) : 0));
+		if (w) col.stand.push_back({lv, w});
+	}
+	col.stand_ok = true;
+}
+
+bool NavGrid::standable(int x, int y, int z) const {
+	// W6o: headroom needs no solid voxel; voxels the data leaves out (a level above that has no
+	// cell) count as air
+	auto c = column(x, y);
+	if (!c) return false;
+	if (!c->stand_ok) make_stand(*c);
+	int lv = floor_div(z, 64), v = z - lv * 64;
+	for (auto &l : c->stand)
+		if (l.first == lv) return (l.second >> v) & 1;
+	return false;
+}
+
+bool NavGrid::snap(const std::array<float, 3> &p, std::array<int, 3> &out, int reach) const {
+	// W6o: the nearest standing place within `reach` columns, at any height in those columns;
+	// distance across counts far more than distance up or down (so a rough z is enough).
+	int cx = int(std::floor(p[0] / STEP)), cy = int(std::floor(p[1] / STEP)), cz = int(std::floor(p[2] / STEP));
+	float best = 1e30f;
+	bool found = false;
+	for (int dy = -reach; dy <= reach; ++dy)
+		for (int dx = -reach; dx <= reach; ++dx) {
+			auto col = column(cx + dx, cy + dy);
+			if (!col) continue;
+			for (auto &l : col->levels)
+				for (int v = 0; v < 64; ++v) {
+					int z = l.first * 64 + v;
+					if (!((l.second.second >> v) & 1) || !((l.second.first >> v) & 1)) continue;
+					if (!standable(cx + dx, cy + dy, z)) continue;
+					float d = float(dx * dx + dy * dy) + 0.01f * float((z - cz) * (z - cz));
+					if (d < best) best = d, out = {cx + dx, cy + dy, z}, found = true;
+				}
+		}
+	return found;
+}
+
+std::vector<std::array<float, 3>> NavGrid::find_path(const std::array<float, 3> &from, const std::array<float, 3> &to, size_t max_nodes) const {
+	std::vector<std::array<float, 3>> path;
+	std::array<int, 3> s, g;
+	if (!snap(from, s) || !snap(to, g)) return path;
+	auto h = [&](int x, int y, int z) {
+		float dx = float(std::abs(x - g[0])), dy = float(std::abs(y - g[1]));
+		return std::max(dx, dy) + 0.41421356f * std::min(dx, dy) + 0.5f * float(std::abs(z - g[2]));
+	};
+	struct Open {
+		float f;
+		uint64_t k;
+		bool operator<(const Open &o) const { return f > o.f; }
+	};
+	std::priority_queue<Open> open;
+	struct Seen {
+		float cost;
+		uint64_t came;
+	};
+	std::unordered_map<uint64_t, Seen> seen;
+	seen.reserve(1 << 16);
+	auto node_of = [](uint64_t k) {
+		return Node{int((k >> 42) & 0x1fffff) - (1 << 20), int((k >> 21) & 0x1fffff) - (1 << 20), int(k & 0x1fffff) - (1 << 20)};
+	};
+	uint64_t sk = key3(s[0], s[1], s[2]), gk = key3(g[0], g[1], g[2]);
+	seen[sk] = {0, sk};
+	open.push({h(s[0], s[1], s[2]), sk});
+	size_t expanded = 0;
+	bool reached = false;
+	while (!open.empty() && expanded < max_nodes) {
+		auto cur = open.top();
+		open.pop();
+		if (cur.k == gk) {
+			reached = true;
+			break;
+		}
+		Node n = node_of(cur.k);
+		float c0 = seen[cur.k].cost;
+		if (cur.f > c0 + h(n.x, n.y, n.z) + 1e-4f) continue;  // stale entry
+		++expanded;
+		for (int dy = -1; dy <= 1; ++dy)
+			for (int dx = -1; dx <= 1; ++dx) {
+				if (!dx && !dy) continue;
+				for (int dz = -climb_; dz <= climb_; ++dz) {
+					int x = n.x + dx, y = n.y + dy, z = n.z + dz;
+					if (!standable(x, y, z)) continue;
+					// no corner cutting: both side columns need a standing place near this height
+					if (dx && dy) {
+						auto side = [&](int sx, int sy) {
+							for (int e = -climb_; e <= climb_; ++e)
+								if (standable(sx, sy, n.z + e)) return true;
+							return false;
+						};
+						if (!side(n.x + dx, n.y) || !side(n.x, n.y + dy)) continue;
+					}
+					float step = (dx && dy ? 1.41421356f : 1.0f) + 0.5f * float(std::abs(dz));
+					uint64_t k = key3(x, y, z);
+					float c1 = c0 + step;
+					auto it = seen.find(k);
+					if (it != seen.end() && it->second.cost <= c1) continue;
+					seen[k] = {c1, cur.k};
+					open.push({c1 + h(x, y, z), k});
+					break;  // one height per column and direction: the first that stands
+				}
+			}
+	}
+	last_expanded = expanded;
+	if (reached_out)
+		for (auto &kv : seen) {
+			Node n = node_of(kv.first);
+			reached_out->push_back({n.x, n.y, n.z});
+		}
+	if (!reached) return path;
+	for (uint64_t k = gk;;) {
+		Node n = node_of(k);
+		path.push_back({(float(n.x) + 0.5f) * STEP, (float(n.y) + 0.5f) * STEP, float(n.z) * STEP});
+		if (k == sk) break;
+		k = seen[k].came;
+	}
+	std::reverse(path.begin(), path.end());
+	return path;
+}
+
+bool NavGrid::line(const std::array<float, 3> &a, const std::array<float, 3> &b, std::vector<std::array<float, 3>> *out) const {
+	float dx = b[0] - a[0], dy = b[1] - a[1];
+	float len = std::sqrt(dx * dx + dy * dy);
+	int n = std::max(1, int(std::ceil(len / (STEP * 0.25f))));
+	int z = int(std::lround(a[2] / STEP));
+	int px = int(std::floor(a[0] / STEP)), py = int(std::floor(a[1] / STEP));
+	for (int i = 1; i <= n; ++i) {
+		float t = float(i) / float(n);
+		float x = a[0] + dx * t, y = a[1] + dy * t;
+		int cx = int(std::floor(x / STEP)), cy = int(std::floor(y / STEP));
+		if (cx != px || cy != py) {
+			// a new column: the nearest floor within climb of the last; a diagonal move between
+			// columns also needs both side columns (no corner cutting)
+			int found = INT32_MIN;
+			for (int e = 0; e <= climb_ && found == INT32_MIN; ++e)
+				for (int sgn : {1, -1})
+					if (standable(cx, cy, z + sgn * e)) {
+						found = z + sgn * e;
+						break;
+					}
+			if (found == INT32_MIN) return false;
+			if (cx != px && cy != py) {
+				auto side = [&](int sx, int sy) {
+					for (int e = -climb_; e <= climb_; ++e)
+						if (standable(sx, sy, z + e)) return true;
+					return false;
+				};
+				if (!side(cx, py) || !side(px, cy)) return false;
+			}
+			z = found, px = cx, py = cy;
+		}
+		if (out) out->push_back({x, y, float(z) * STEP});
+	}
+	return int(std::lround(b[2] / STEP)) == z;
+}
+
+std::vector<std::array<float, 3>> NavGrid::smooth(const std::vector<std::array<float, 3>> &path) const {
+	if (path.size() < 3) return path;
+	std::vector<std::array<float, 3>> dense{path.front()};
+	size_t i = 0;
+	while (i + 1 < path.size()) {
+		size_t j = i + 1;
+		// farthest reachable in a straight line (checked from the far end back: few long tries)
+		// (at most 80 points ahead, 40 m or so, to bound the work on long paths)
+		for (size_t k = std::min(path.size() - 1, i + 80); k > i + 1; --k)
+			if (line(path[i], path[k], nullptr)) {
+				j = k;
+				break;
+			}
+		line(path[i], path[j], &dense);
+		dense.back() = path[j];
+		i = j;
+	}
+	// sample again every 0.5 m along the dense line
+	std::vector<std::array<float, 3>> out{dense.front()};
+	float carry = 0;
+	for (size_t k = 1; k < dense.size(); ++k) {
+		auto &p = dense[k - 1], &q = dense[k];
+		carry += std::sqrt((q[0] - p[0]) * (q[0] - p[0]) + (q[1] - p[1]) * (q[1] - p[1]));
+		if (carry >= STEP || k + 1 == dense.size()) out.push_back(q), carry = 0;
+	}
+	return out;
+}
+
+}  // namespace sw::game

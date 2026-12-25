@@ -1,0 +1,352 @@
+# Cutscene materials read from the game's records:
+# - an appearance's materials (ptAppearanceMaterials[].ptSOAs[].snoMaterial, as in
+#   AppearanceDefinition 471726 and 1703738);
+# - the drifting snow cards (shader vfx_actor_blend_uber_lit_pbr_vertexAnim, e.g.
+#   environmentVFX_igc_snow_planeDrift_lrg 434067) as viewer/vfx_drift.gdshader.
+
+extends RefCounted
+
+const Rules = preload("res://viewer/rules.gd")
+
+static func appearance_materials(storage, app: int) -> Array:
+	var out := []
+	var r = JSON.parse_string(storage.record_json(app)) if app > 0 else null
+	if r is Dictionary:
+		for m in r.get("ptAppearanceMaterials", []):
+			for soa in m.get("ptSOAs", []):
+				if soa.get("snoMaterial") is Dictionary:
+					out.append(int(soa.snoMaterial.sno))
+	return out
+
+
+static func _material(storage, id: int) -> Dictionary:
+	var r = JSON.parse_string(storage.record_json(id))
+	return r if r is Dictionary and r.has("tUberMaterial") else {}
+
+
+static func _shader_name(m: Dictionary) -> String:
+	var sm = m.get("snoShaderMap", m.tUberMaterial.get("snoShaderMap"))
+	return String(sm.get("name", "")) if sm is Dictionary else ""
+
+
+static func _tex(m: Dictionary, slot: int) -> Dictionary:
+	for t in m.tUberMaterial.get("ptMatTexList", []):
+		if int(t.eShaderTex) == slot and t.tMatTex.get("snoTex") is Dictionary:
+			return t.tMatTex
+	return {}
+
+
+static func _values(m: Dictionary) -> Dictionary:
+	var vals := {}
+	for rv in m.tUberMaterial.get("ptRunTimeMaterialValues", []):
+		for k in rv:
+			if rv[k] is Array:
+				for e in rv[k]:
+					var tv: Dictionary = e.get("tValue", {})
+					if tv.get("snoMaterialValue") is Dictionary:
+						vals[String(tv.snoMaterialValue.name).lstrip("_")] = tv.value
+	return vals
+
+
+# A drifting snow card's material from material record `id`, or null when its shader is not
+# vfx_actor_blend_uber* or its noise texture does not read.
+static func drift_material(storage, id: int) -> ShaderMaterial:
+	var m := _material(storage, id)
+	if m.is_empty() or not _shader_name(m).begins_with("vfx_actor_blend_uber"):
+		return null
+	var noise := _tex(m, 97)   # environmentVFX_snow_planeDrift_Noise
+	if noise.is_empty():
+		return null
+	var d: Dictionary = storage.texture_image(int(noise.snoTex.sno), 0)
+	if d.is_empty():
+		return null
+	var img := Image.create_from_data(int(d.width), int(d.height), false, Image.FORMAT_RGBA8, d.rgba)
+	img.generate_mipmaps()
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://viewer/vfx_drift.gdshader")
+	mat.set_shader_parameter("noise", ImageTexture.create_from_image(img))
+	var a: Dictionary = (noise.get("ptTexAnim", [{}]) as Array)[0]
+	var vu = a.get("unk_803e8a7", [0, 0])
+	var vv = a.get("unk_42b1708", [0, 0])
+	mat.set_shader_parameter("noise_xf", Vector4(float(a.get("flUScale", 1)), float(a.get("flVScale", 1)),
+		float(vu[0]) if vu is Array else 0.0, float(vv[0]) if vv is Array else 0.0))
+	var v := _values(m)
+	var tint = v.get("Color Global Tint", [1, 1, 1, 1])
+	# a Vector3, not a Color: Godot takes a Color as sRGB and makes it linear, and the material's
+	# value is linear already (as a Color the snow came out dark blue)
+	mat.set_shader_parameter("tint", Vector3(float(tint[0]), float(tint[1]), float(tint[2])))
+	for p in [["color_intensity", "Color Intensity", 1.0], ["emissive", "emissive multiplier", 1.0],
+			["alpha_brightness", "Alpha Brightness Global", 1.0], ["alpha_noise", "Alpha Noise Multiplier", 1.0],
+			["alpha_dissolve", "Alpha Dissolve", 0.0], ["soft_distance", "Alpha Soft Distance", 0.0],
+			["noise_contrast", "Noise Multiply Contrast", 1.0], ["fresnel_inverse", "Fresnel Inverse", 0.0]]:
+		mat.set_shader_parameter(p[0], float(v.get(p[1], p[2])))
+	return mat
+
+
+# A vertex animation texture effect's material (viewer/vfx_vat.gdshader) from material record `id`
+# drawn on a mesh of `vertices` vertices, or null when the material has no VAT lookup (slot 97)
+# with positions (slot 149) or its textures do not read. Seen: the opening's torch fires.
+static func is_vat(storage, id: int) -> bool:
+	var m := _material(storage, id)
+	return not m.is_empty() and not _tex(m, 97).is_empty() and not _tex(m, 149).is_empty() \
+		and _values(m).has("Vert Anim VAT Use Auto Playback")
+
+
+static func vat_material(storage, id: int, vertices: int, top_v := -1.0) -> ShaderMaterial:
+	if not is_vat(storage, id) or vertices <= 0:
+		return null
+	var m := _material(storage, id)
+	var v := _values(m)
+	var lookup := _tex(m, 97)
+	var pos := _tex(m, 149)
+	var col := _tex(m, 17)
+	var lk: Dictionary = storage.texture_image(int(lookup.snoTex.sno), 0)
+	var pd: Dictionary = storage.texture_image(int(pos.snoTex.sno), 0, true)
+	var cd: Dictionary = storage.texture_image(int(col.snoTex.sno), 0, true) if not col.is_empty() else {}
+	if lk.is_empty() or pd.is_empty() or int(lk.width) <= 0:
+		return null
+	# A frame's rows: down to the lowest row the mesh's own UVs point at (`top_v`). The vertex
+	# count alone was wrong for IGC_POP_6560_vatFire_optimize_gen8: its vertices use rows 0-3 of a
+	# 2048-wide lookup with gaps, and read as 2 rows a frame the flame fell apart into shards.
+	var rows := ceili(float(vertices) / float(lk.width))
+	if top_v >= 0.0:
+		rows = maxi(rows, floori(top_v * float(lk.height)) + 1)
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://viewer/vfx_vat.gdshader")
+	mat.set_shader_parameter("lookup", ImageTexture.create_from_image(Image.create_from_data(int(lk.width), int(lk.height), false, Image.FORMAT_RGBA8, lk.rgba)))
+	mat.set_shader_parameter("pos_tex", ImageTexture.create_from_image(Image.create_from_data(int(pd.width), int(pd.height), false, Image.FORMAT_RGBAF, pd.rgba)))
+	if not cd.is_empty():
+		mat.set_shader_parameter("col_tex", ImageTexture.create_from_image(Image.create_from_data(int(cd.width), int(cd.height), false, Image.FORMAT_RGBAF, cd.rgba)))
+	mat.set_shader_parameter("lookup_size", Vector2i(int(lk.width), int(lk.height)))
+	mat.set_shader_parameter("data_size", Vector2i(int(pd.width), int(pd.height)))
+	mat.set_shader_parameter("rows_per_frame", rows)
+	mat.set_shader_parameter("frames", maxi(int(lk.height) / maxi(rows, 1), 1))
+	mat.set_shader_parameter("start_frame", float(v.get("Vert Anim VAT Start Frame", 1.0)))
+	mat.set_shader_parameter("brightness", float(v.get("emissive multiplier", 80.0)) * Rules.num("cutscene.vat_brightness", 0.001))   # ours (rule cutscene.vat_brightness): tuned by eye, the layers add up
+	return mat
+
+# An unlit material's values (shader name holding "_unlit"), or {} for any other: {shader, colour}.
+# The record's: Color Global Tint, "color lerp" (how far the texture's colour goes to the tint) and
+# Color Intensity. How they combine is ours (the game's shader is not read): the texture is
+# multiplied by mix(1, tint, color lerp) * intensity * rule cutscene.unlit_gain, and the emissive
+# multiplier (40 on the sky card: bloom in the game) is left out.
+static func unlit_values(storage, id: int) -> Dictionary:
+	var m := _material(storage, id)
+	if m.is_empty() or not _shader_name(m).contains("_unlit"):
+		return {}
+	var v := _values(m)
+	var tint = v.get("Color Global Tint", [1, 1, 1, 1])
+	var t := Vector3(float(tint[0]), float(tint[1]), float(tint[2])) if tint is Array and (tint as Array).size() >= 3 else Vector3.ONE
+	var c := Vector3.ONE.lerp(t, clampf(float(v.get("color lerp", 0.0)), 0.0, 1.0))
+	c *= float(v.get("Color Intensity", 1.0)) * Rules.num("cutscene.unlit_gain", 1.0)
+	return {"shader": _shader_name(m), "colour": c}
+
+
+# Vertex animation texture effects under `root` (the torch fires of the cutscenes, the fire
+# columns of the class lairs) get their animated material: every surface whose material record
+# is a VAT one (is_vat). `ids` and `mats` are the caller's caches. Reads the storage: call it
+# when the worker is idle.
+# With `known_only` nothing is read: only the glowing blend surfaces whose kind and material are
+# in the caches already get dressed (a scene's worker read them ahead: scenes.gd).
+static func vat_pass(storage, root: Node, _vat_ids: Dictionary, _vat_mats: Dictionary, known_only := false) -> int:
+	var n := 0
+	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null:
+			continue
+		for i in mi.mesh.get_surface_count():
+			var sm := mi.mesh.surface_get_material(i)
+			if sm == null or not sm.resource_name.begins_with("material_"):
+				continue
+			var id := int(sm.resource_name.trim_prefix("material_"))
+			if known_only and (int(_vat_ids.get(id, 0)) != 2 or not _vat_mats.has("b%d" % id)):
+				continue
+			if not _vat_ids.has(id):
+				_vat_ids[id] = effect_kind(storage, id)
+			if not _vat_ids[id]:
+				continue
+			if int(_vat_ids[id]) == 2:
+				# a glowing blend surface: its own material, unless another pass gave it one already
+				if mi.get_surface_override_material(i) is ShaderMaterial:
+					continue
+				var bkey := "b%d" % id
+				if not _vat_mats.has(bkey):
+					_vat_mats[bkey] = blend_unlit_material(storage, id)
+				if _vat_mats[bkey] != null:
+					mi.set_surface_override_material(i, _vat_mats[bkey])
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					n += 1
+				continue
+			# the vertices the lookup holds: not the box's corners at UV (0, 1) (e.g. IGC_POP5530's
+			# lookup is 1284 wide for 1290 vertices)
+			var verts := 0
+			var top_v := -1.0   # the lowest lookup row the mesh's UVs reach, as a share of the lookup's height
+			var uvs = (mi.mesh as ArrayMesh).surface_get_arrays(i)[Mesh.ARRAY_TEX_UV] if mi.mesh is ArrayMesh else null
+			if uvs is PackedVector2Array:
+				for uv in uvs:
+					if uv.y < 0.9999:
+						verts += 1
+						top_v = maxf(top_v, uv.y)
+			var key := "%d:%d:%.5f" % [id, verts, top_v]
+			if not _vat_mats.has(key):
+				_vat_mats[key] = vat_material(storage, id, verts, top_v)
+			if _vat_mats[key] != null:
+				if mi.mesh is ArrayMesh and not mi.has_meta("vat_corners"):
+					mi.mesh = _vat_corners(mi.mesh as ArrayMesh)
+					mi.set_meta("vat_corners", true)
+				mi.set_surface_override_material(i, _vat_mats[key])
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				mi.extra_cull_margin = Rules.num("cutscene.vat_cull_margin", 2.0)
+				n += 1
+	return n
+
+
+# The mesh again with each triangle's corners apart, each carrying in CUSTOM0 the UVs of the
+# other two (vfx_vat.gdshader drops a triangle that a frame stretches into a spike).
+static func _vat_corners(src: ArrayMesh) -> ArrayMesh:
+	var out := ArrayMesh.new()
+	for s in src.get_surface_count():
+		var a := src.surface_get_arrays(s)
+		var pos: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+		var uv: PackedVector2Array = a[Mesh.ARRAY_TEX_UV] if a[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+		var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX] if a[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+		if uv.size() != pos.size():
+			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+			out.surface_set_material(s, src.surface_get_material(s))
+			continue
+		if idx.is_empty():
+			idx.resize(pos.size())
+			for k in pos.size():
+				idx[k] = k
+		var np := PackedVector3Array()
+		var nu := PackedVector2Array()
+		var nc := PackedFloat32Array()
+		np.resize(idx.size())
+		nu.resize(idx.size())
+		nc.resize(idx.size() * 4)
+		for k in range(0, idx.size() - 2, 3):
+			for c in 3:
+				var me := idx[k + c]
+				var o1 := uv[idx[k + (c + 1) % 3]]
+				var o2 := uv[idx[k + (c + 2) % 3]]
+				np[k + c] = pos[me]
+				nu[k + c] = uv[me]
+				nc[(k + c) * 4] = o1.x
+				nc[(k + c) * 4 + 1] = o1.y
+				nc[(k + c) * 4 + 2] = o2.x
+				nc[(k + c) * 4 + 3] = o2.y
+		var b := []
+		b.resize(Mesh.ARRAY_MAX)
+		b[Mesh.ARRAY_VERTEX] = np
+		b[Mesh.ARRAY_TEX_UV] = nu
+		b[Mesh.ARRAY_CUSTOM0] = nc
+		var fmt := Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, b, [], {}, fmt)
+		out.surface_set_material(s, src.surface_get_material(s))
+	return out
+
+
+# What kind of effect surface material record `id` is: 1 a vertex animation texture effect
+# (is_vat), 2 a glowing blend surface (shader vfx_actor_blend_uber_unlit*), 0 neither.
+static func effect_kind(storage, id: int) -> int:
+	var m := _material(storage, id)
+	if m.is_empty():
+		return 0
+	if not _tex(m, 97).is_empty() and not _tex(m, 149).is_empty():
+		return 1
+	if _shader_name(m).begins_with("vfx_actor_blend_uber_unlit") and not _tex(m, 11).is_empty() and not _tex(m, 12).is_empty():
+		return 2
+	return 0
+
+
+static func _slot_texture(storage, t: Dictionary, mips := true) -> ImageTexture:
+	if t.is_empty():
+		return null
+	var d: Dictionary = storage.texture_image(int(t.snoTex.sno), 0)
+	if d.is_empty():
+		return null
+	var img := Image.create_from_data(int(d.width), int(d.height), false, Image.FORMAT_RGBA8, d.rgba)
+	if mips:
+		img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+# A texture slot's scale and scroll (ptTexAnim[0]): u scale, v scale, u speed, v speed.
+static func _slot_xf(t: Dictionary) -> Vector4:
+	var anims = t.get("ptTexAnim", [])
+	var a: Dictionary = anims[0] if anims is Array and not (anims as Array).is_empty() and anims[0] is Dictionary else {}
+	var vu = a.get("unk_803e8a7", [0, 0])
+	var vv = a.get("unk_42b1708", [0, 0])
+	return Vector4(float(a.get("flUScale", 1)), float(a.get("flVScale", 1)),
+		float(vu[0]) if vu is Array and not (vu as Array).is_empty() else 0.0,
+		float(vv[0]) if vv is Array and not (vv as Array).is_empty() else 0.0)
+
+
+# A glowing blend surface's material (viewer/vfx_blend_unlit.gdshader) from material record `id`:
+# the colour gradient (slot 11), the shape mask (12), noise 1 (97, else 94), noise 2 (98) and the
+# UV distortion (105), each with its scroll, and the record's values. Null when the gradient or
+# the mask does not read.
+static func blend_unlit_material(storage, id: int) -> ShaderMaterial:
+	var m := _material(storage, id)
+	if m.is_empty():
+		return null
+	var grad := _slot_texture(storage, _tex(m, 11))
+	var mask := _slot_texture(storage, _tex(m, 12))
+	if grad == null or mask == null:
+		return null
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://viewer/vfx_blend_unlit.gdshader")
+	mat.set_shader_parameter("gradient", grad)
+	mat.set_shader_parameter("mask", mask)
+	var n1 := _tex(m, 97) if not _tex(m, 97).is_empty() else _tex(m, 94)
+	var t1 := _slot_texture(storage, n1)
+	if t1 != null:
+		mat.set_shader_parameter("noise1", t1)
+		mat.set_shader_parameter("noise1_xf", _slot_xf(n1))
+	else:
+		mat.set_shader_parameter("noise1", mask)
+		mat.set_shader_parameter("white1", 1.0)
+	var t2 := _slot_texture(storage, _tex(m, 98))
+	if t2 != null:
+		mat.set_shader_parameter("noise2", t2)
+		mat.set_shader_parameter("noise2_xf", _slot_xf(_tex(m, 98)))
+		mat.set_shader_parameter("has_noise2", true)
+	var td := _slot_texture(storage, _tex(m, 105))
+	if td != null:
+		mat.set_shader_parameter("distort", td)
+		mat.set_shader_parameter("distort_xf", _slot_xf(_tex(m, 105)))
+		mat.set_shader_parameter("has_distort", true)
+	var v := _values(m)
+	mat.set_shader_parameter("distort_uv", Vector2(float(v.get("UV Distortion 1 U Strength", 0.0)), float(v.get("UV Distortion 1 V Strength", 0.0))))
+	mat.set_shader_parameter("distort_shape", float(v.get("UV Distortion Shape Strength", 0.0)))
+	mat.set_shader_parameter("distort_noise1", float(v.get("UV Distortion Noise1 Strength", 0.0)))
+	if t1 != null:
+		mat.set_shader_parameter("white1", float(v.get("Noise 1 - Alpha lerp to white", 0.0)))
+	mat.set_shader_parameter("white2", float(v.get("Noise 2 - Alpha lerp to white", 0.0)))
+	mat.set_shader_parameter("alpha_brightness", float(v.get("Alpha Brightness Global", 1.0)))
+	mat.set_shader_parameter("color_intensity", float(v.get("Color Intensity", 1.0)))
+	mat.set_shader_parameter("alpha_gain", Rules.num("effects.blend_unlit_alpha", 4.0))
+	mat.set_shader_parameter("colour_gain", Rules.num("effects.blend_unlit_colour", 1.0))
+	return mat
+
+
+# The material records a model file names ("material_<id>" in the GLB's JSON chunk).
+static func glb_materials(glb: PackedByteArray) -> Array:
+	var out := []
+	if glb.size() < 20:
+		return out
+	var n := glb.decode_u32(12)
+	if n <= 0 or 20 + n > glb.size():
+		return out
+	var text := glb.slice(20, 20 + n).get_string_from_utf8()
+	var seen := {}
+	var at := text.find("material_")
+	while at >= 0:
+		var e := at + 9
+		while e < text.length() and text.unicode_at(e) >= 48 and text.unicode_at(e) <= 57:
+			e += 1
+		var id := int(text.substr(at + 9, e - at - 9))
+		if id > 0 and not seen.has(id):
+			seen[id] = true
+			out.append(id)
+		at = text.find("material_", e)
+	return out

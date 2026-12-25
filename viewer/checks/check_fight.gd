@@ -1,0 +1,523 @@
+# A fight played through combat.gd without a window: the real records, stats.gd, combat.gd and
+# quest_runner.gd's kill matching, with a stand-in scene (Arena below: actors on flat ground,
+# straight-line paths, clips that are only names and lengths). What it shows, each with a line
+# starting "check:":
+#   1  a hero the player does not steer is left alone; a steered one is chased and bitten
+#   2  the hero's blow: the hit reaction, then the death, the body's lying and fading
+#   3  every class's basic attack against the same monster (hits to fell it, reach)
+#   4  a kill as the quest's event 0: the actor, family and actor-group filters of a quest's
+#      phases matched against monsters (quest_runner._matches, _groups_of)
+#   5  experience and levels (stats.xp_to_next, kill_xp; combat.gain)
+#   7  what kills leave (loot.gd), with `loot`
+#   6  every class's skills: its kit's default loadout, and each skill's share, reach, cooldown,
+#      costs and clip (stats.skills, combat.hero_skill)
+#
+# Run as a scene, so the project's autoloads stand (quest_runner.gd names Game):
+#   Godot --headless --path <repo> res://viewer/checks/check_fight.tscn -- <game dir> <definitions.json> <monster actor> [quest=<quest>] [set=<marker set>] [skills=all] [loot] [monsters=<actor,actor>]
+#
+# A script error would leave it hanging: run it under `timeout`.
+extends Node
+
+const Combat = preload("res://viewer/combat.gd")
+const Rules = preload("res://viewer/rules.gd")
+const Runner = preload("res://viewer/quest_runner.gd")
+
+
+# The scene's stand-in: what combat.gd asks of ambient.gd.
+class Arena extends Node:
+	var actors: Array = []
+	var level := 1
+	var stats
+	var plays: Array = []   # [actor, clip] as played
+
+	func add(actor: int, at: Vector3, clips: Array) -> Dictionary:
+		var node := Node3D.new()
+		add_child(node)
+		node.position = at
+		var player := AnimationPlayer.new()
+		node.add_child(player)
+		var lib := AnimationLibrary.new()
+		for k in clips:
+			var an := Animation.new()
+			an.length = 1.0
+			lib.add_animation(k, an)
+		player.add_animation_library("", lib)
+		var a := {"node": node, "player": player, "walk": false, "speed": 1.2, "radius": 0.45, "home": at,
+			"path": PackedVector3Array(), "path_i": 0, "actor": actor, "held": false}
+		actors.append(a)
+		return a
+
+	func life_of(a: Dictionary) -> float:
+		if not a.has("life_max"):
+			a.life_max = stats.actor_life(int(a.get("actor", -1)), level)
+			a.life = a.life_max
+		return a.life_max
+
+	func hurt(a: Dictionary, damage: float, _damage_type := 0, _from := Vector3.INF) -> void:
+		if a.is_empty() or a.get("dead", false):
+			return
+		life_of(a)
+		a.life = maxf(0.0, float(a.life) - damage)
+		if float(a.life) > 0.0:
+			return
+		a.dead = true
+		_play(a, "death")
+		a.radius = 0.0
+		a.walk = false
+
+	func _route(from: Vector3, dest: Vector3) -> PackedVector3Array:
+		return PackedVector3Array([from, dest])
+
+	func _step(a: Dictionary, dt: float) -> void:
+		var node: Node3D = a.node
+		var to: Vector3 = (a.path as PackedVector3Array)[a.path_i] - node.position
+		var d := float(a.speed) * dt
+		if to.length() <= d:
+			node.position += to
+			a.path_i += 1
+		else:
+			node.position += to.normalized() * d
+
+	func _play(a: Dictionary, name: String) -> void:
+		if plays.is_empty() or plays[-1] != [int(a.actor), name]:
+			plays.append([int(a.actor), name])
+
+	func _face(_a: Dictionary, _m: Vector3) -> void:
+		pass
+
+
+# The hero's stand-in: the fields combat.gd reads of hero.gd.
+class Hero extends Node3D:
+	var radius := 0.4
+	var life := 0.0
+	var life_max := 0.0
+	var level := 1
+	var experience := 0
+	var controlled := true
+	var down := false
+	var combat = null
+	var ambient = null
+
+
+var failed := 0
+func _say(ok: bool, text: String) -> void:
+	if not ok:
+		failed += 1
+	print("check: %s %s" % ["ok  " if ok else "FAIL", text])
+
+
+func _run(c: Combat, seconds: float, dt := 0.05) -> void:
+	var t := 0.0
+	while t < seconds:
+		c.tick(dt)
+		t += dt
+
+
+func _ready() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.size() < 3:
+		push_error("usage: -- <game dir> <definitions.json> <monster actor> [quest=<quest>] [set=<marker set>] [skills=all]")
+		get_tree().quit(2)
+		return
+	var s := SwStorage.new()
+	if not s.open(args[0]) or not s.load_definitions(args[1]):
+		print("cannot open: ", s.get_error())
+		get_tree().quit(1)
+		return
+	var monster_actor := int(args[2])
+	var quest := -1
+	var marker_set := -1
+	var all_skills := false
+	var do_loot := false
+	var more_monsters: Array = []
+	for a in args.slice(3):
+		if a.begins_with("quest="):
+			quest = int(a.trim_prefix("quest="))
+		elif a.begins_with("set="):
+			marker_set = int(a.trim_prefix("set="))
+		elif a == "skills=all":
+			all_skills = true
+		elif a == "loot":
+			do_loot = true
+		elif a.begins_with("monsters="):
+			for x in a.trim_prefix("monsters=").split(",", false):
+				more_monsters.append(int(x))
+	var c := Combat.new(s)
+	var st = c.stats
+	var arena := Arena.new()
+	arena.stats = st
+	add_child(arena)
+	var hero := Hero.new()
+	add_child(hero)
+	hero.life_max = st.player_life(1)
+	hero.life = hero.life_max
+	hero.combat = c
+	c.attach(arena, hero)
+	var m: Dictionary = c.monster(monster_actor)
+	if m.is_empty() or (m.attack as Dictionary).is_empty():
+		print("%d is no monster with an attack" % monster_actor)
+		get_tree().quit(1)
+		return
+	var clips := ["idle", "walk", "run", "hit", "attack", "death"]
+	var kills := []
+	c.killed.connect(func(a): kills.append(a))
+
+	# 1: left alone, then chased and bitten
+	var a := arena.add(monster_actor, Vector3(6, 0, 0), clips)
+	hero.controlled = false
+	_run(c, 3.0)
+	_say(String(c._fight(a).state) == "idle" and (a.node as Node3D).position.distance_to(Vector3(6, 0, 0)) < 0.01 and hero.life == hero.life_max,
+		"a hero not steered: the monster 6 m away stays where it is for 3 s, state %s, hero life %.1f" % [c._fight(a).state, hero.life])
+	hero.controlled = true
+	_run(c, 0.2)
+	_say(String(c._fight(a).state) == "chase", "a steered hero within %.0f m: state %s" % [c.AGGRO, c._fight(a).state])
+	_run(c, 6.0)
+	_say(hero.life < hero.life_max, "after 6 s it has reached him and bitten: hero life %.1f of %.1f, clips played %s" % [hero.life, hero.life_max, arena.plays.map(func(p): return p[1])])
+	hero.controlled = false
+	var life_then := hero.life
+	_run(c, 2.0)   # a swing in progress ends first, without its blow
+	_say(String(c._fight(a).state) == "home" and hero.life == life_then, "the hero taken from the player (a talk, a cutscene): 2 s later state %s, it walks back; hero life %.1f, as it was" % [c._fight(a).state, hero.life])
+	_run(c, 10.0)
+	_say(String(c._fight(a).state) == "idle" and (a.node as Node3D).position.distance_to(Vector3(6, 0, 0)) < 0.1, "10 s later: state %s, %.2f m from its place" % [c._fight(a).state, (a.node as Node3D).position.distance_to(Vector3(6, 0, 0))])
+	hero.controlled = true
+
+	# 2: the hit reaction, the death, the body
+	var classes := []
+	for e in s.toc_entries(74):
+		var r = JSON.parse_string(s.record_json(int(e.id)))
+		if r is Dictionary:
+			for k in ["snoActorMale", "snoActorFemale"]:
+				if r.get(k) is Dictionary and int(r[k].get("sno", -1)) > 0:
+					classes.append([String(r[k].get("name", "?")), int(r[k].sno)])
+	var first: Dictionary = c.hero_attack(int(classes[0][1])) if not classes.is_empty() else {}
+	if first.is_empty():
+		print("no player class with a basic attack")
+		get_tree().quit(1)
+		return
+	(a.node as Node3D).position = Vector3(1, 0, 0)
+	var life_before: float = arena.life_of(a)
+	var dealt: float = c.strike(a, first, 1)
+	if not a.get("dead", false):
+		_say(String(a.fight.state) == "hit" and (a.player as AnimationPlayer).current_animation == "hit",
+			"%s's first blow takes %.1f of %.1f: state %s, clip %s, free again in %.2f s" % [classes[0][0], dealt, life_before, a.fight.state, (a.player as AnimationPlayer).current_animation, float(a.fight.t)])
+		_run(c, float(a.fight.t) + 0.1)
+		_say(String(a.fight.state) != "hit", "after the reaction: state %s" % a.fight.state)
+	var hits := 1
+	while not a.get("dead", false) and hits < 50:
+		c.strike(a, first, 1)
+		hits += 1
+	_say(a.get("dead", false) and kills.size() == 1 and String(a.fight.state) == "dead", "dead after %d blows; `killed` raised %d time(s); the body lies %.1f s, fades over %.1f s" % [hits, kills.size(), float(m.corpse_stay), float(m.corpse_fade)])
+	_run(c, float(m.corpse_stay) - 0.5)
+	_say((a.node as Node3D).visible, "%.1f s after the death the body is still there" % (float(m.corpse_stay) - 0.5))
+	_run(c, float(m.corpse_fade) + 1.0)
+	_say(not (a.node as Node3D).visible or float(m.corpse_fade) <= 0.0, "%.1f s later it is %s" % [float(m.corpse_fade) + 1.0, "gone" if not (a.node as Node3D).visible else "still there (no fade time on its record)"])
+
+	# 3: every class's basic attack
+	for cl in classes:
+		var b: Dictionary = c.hero_attack(int(cl[1]))
+		if b.is_empty():
+			_say(false, "%s %d: no basic attack" % cl)
+			continue
+		hero.experience = 0
+		hero.level = 1
+		var t := arena.add(monster_actor, Vector3(1, 0, 0), clips)
+		var n := 0
+		var sum := 0.0
+		while not t.get("dead", false) and n < 50:
+			sum += c.strike(t, b, 1)
+			n += 1
+		(t.node as Node3D).visible = false
+		_say(t.get("dead", false) and int(b.anim) > 0 and float(b.hit_at) >= 0.0, "%s: %s fells it in %d blows (%.1f dealt of %.1f), reach %.1f m%s, clip %d, the blow at %.3f s" % [
+			cl[0], b.name, n, sum, float(t.life_max), float(b.reach), " (from afar)" if b.ranged else "", int(b.anim), float(b.hit_at)])
+
+	# 4: kills as quest events
+	if quest > 0:
+		var q = JSON.parse_string(s.record_json(quest))
+		var runner = Runner.new()
+		runner.storage = s
+		runner.hero = hero
+		if marker_set > 0:
+			var lay: Dictionary = s.marker_sets_layout([marker_set])
+			var mk := {}
+			for mm in lay.get("markers", []):
+				mk["%d:%d" % [int(mm.layer), int(mm.id)]] = {"position": mm.position, "sno": int(mm.sno), "name": ""}
+			runner.markers = mk
+			var grouped := 0
+			var shown := {}
+			for pm in c.placements(JSON.parse_string(s.record_json(marker_set))).monsters:
+				var key := "%d:%d" % [marker_set, int(pm.id)]
+				if not mk.has(key):
+					continue
+				var fake := {"actor": int(pm.actor), "node": Node3D.new(), "home": mk[key].position}
+				var g: Array = runner._groups_of(fake)
+				(fake.node as Node3D).free()
+				if str(g) != str(pm.groups):
+					_say(false, "marker %s: groups %s, the marker's own %s" % [key, g, pm.groups])
+				if not g.is_empty():
+					grouped += 1
+					shown[str(g)] = int(shown.get(str(g), 0)) + 1
+			_say(true, "marker set %d: %d markers read; monsters with actor groups: %d %s" % [marker_set, mk.size(), grouped, shown])
+			# every marker of the set that names groups (a spawner's too), found again from its place
+			var named := 0
+			var found := 0
+			for m2 in JSON.parse_string(s.record_json(marker_set)).get("tMarkerSet", []):
+				var base = m2.get("ptBase") if m2 is Dictionary else null
+				var server = base[0].get("ptServerData") if base is Array and not base.is_empty() and base[0] is Dictionary else null
+				if not (server is Array) or server.is_empty() or not (server[0] is Dictionary) or (server[0].get("arActorGroups", []) as Array).is_empty():
+					continue
+				var key2 := "%d:%d" % [marker_set, int(m2.get("nID", -1))]
+				if not mk.has(key2):
+					continue
+				named += 1
+				var fake2 := {"actor": int(mk[key2].sno), "node": Node3D.new(), "home": mk[key2].position}
+				if str(runner._groups_of(fake2)) == str(server[0].arActorGroups):
+					found += 1
+				(fake2.node as Node3D).free()
+			_say(named == found, "marker set %d: %d markers name actor groups; %d of them found again from the actor's place with the same groups" % [marker_set, named, found])
+		if q is Dictionary:
+			var fam := int(m.get("family", -1))
+			for ph in q.get("arQuestPhases", []):
+				for cs in ph.get("arCallbackSets", []):
+					for cb in cs.get("arCallbacks", []):
+						var mm: Dictionary = cb.get("tScriptMessageMap", {})
+						if int(mm.get("eEventType", -1)) != 0:
+							continue
+						var want := []
+						for f in mm.get("arEventFilters", []):
+							for pf in f.get("pMessageFilter", []):
+								if pf is Dictionary:
+									for k in ["snoActor", "snoMonsterFamily", "gbidActorGroup"]:
+										if pf.has(k):
+											want.append("%s %s" % [k, pf[k].get("name", pf[k]) if pf[k] is Dictionary else pf[k]])
+						var group_wanted := ""
+						for w in want:
+							if String(w).begins_with("gbidActorGroup "):
+								group_wanted = String(w).trim_prefix("gbidActorGroup ")
+						var own: bool = runner._matches(mm, {"actor": monster_actor, "family": fam, "groups": []})
+						var grouped_one: bool = runner._matches(mm, {"actor": monster_actor, "family": fam, "groups": [group_wanted]})
+						var other: bool = runner._matches(mm, {"actor": -5, "family": -5, "groups": ["0x0"]})
+						_say(not other or want.is_empty(), "quest %d phase %d kill callback %d (needs %d) asks %s: the monster %d of family %d counts: %s; with that group: %s; a stranger: %s" % [
+							quest, int(ph.get("dwUID", -1)), int(cb.get("dwUID", -1)), int(cb.get("nNeeded", 1)), want, monster_actor, fam, own, grouped_one, other])
+		runner.free()
+
+	# 5: experience
+	hero.level = 1
+	hero.experience = 0
+	hero.life_max = st.player_life(1)
+	hero.life = 1.0
+	var need: int = st.xp_to_next(1)
+	var per: int = st.kill_xp(1)
+	print("experience: level 1 needs %d, 2 needs %d, 3 needs %d; the table's last level %d; a kill at level 1 gives %d (ours: 1/%d of the level)" % [need, st.xp_to_next(2), st.xp_to_next(3), st.level_cap(), per, int(Rules.num("fight.kills_for_level", 10.0))])
+	var k2 := 0
+	while hero.level == 1 and k2 < 1000:
+		var t2 := arena.add(monster_actor, Vector3(1, 0, 0), clips)
+		while not t2.get("dead", false):
+			c.strike(t2, first, 1)
+		(t2.node as Node3D).visible = false
+		k2 += 1
+	_say(hero.level == 2 and hero.life == st.player_life(2) and arena.level == 2, "level 2 after %d kills: experience %d of %d, life %.1f of %.1f (level 2's: %.1f), monsters' level %d" % [
+		k2, hero.experience, st.xp_to_next(2), hero.life, hero.life_max, st.player_life(2), arena.level])
+	# monsters that stood unhurt before the level rise with it; a wounded one does not
+	hero.level = 1
+	hero.experience = 0
+	arena.level = 1
+	var fresh := arena.add(monster_actor, Vector3(30, 0, 0), clips)
+	var hurt_one := arena.add(monster_actor, Vector3(40, 0, 0), clips)
+	var l1: float = arena.life_of(fresh)
+	arena.life_of(hurt_one)
+	arena.hurt(hurt_one, 1.0)
+	c.gain(st.xp_to_next(1))
+	_say(hero.level == 2 and arena.life_of(fresh) == st.actor_life(monster_actor, 2) and arena.life_of(hurt_one) == l1, "after the hero's level 2: an unhurt monster's life %.1f -> %.1f (level 2's: %.1f), a wounded one keeps %.1f of %.1f" % [
+		l1, arena.life_of(fresh), st.actor_life(monster_actor, 2), float(hurt_one.life), float(hurt_one.life_max)])
+	(fresh.node as Node3D).visible = false
+	(hurt_one.node as Node3D).visible = false
+	hero.level = st.level_cap() - 1
+	hero.experience = 0
+	c.gain(st.xp_to_next(hero.level) * 3)
+	_say(hero.level == st.level_cap() and hero.experience == 0, "at the last level nothing more is counted: level %d, experience %d" % [hero.level, hero.experience])
+
+	# 6: skills
+	var seen_class := {}
+	for cl in classes:
+		var sk: Dictionary = st.skills(int(cl[1]))
+		if sk.is_empty():
+			_say(false, "%s: no skill kit" % cl[0])
+			continue
+		var load_names := []
+		for sno in sk.loadout:
+			load_names.append(String(s.sno_info(int(sno)).get("name", "?")))
+		print("skills of %s: kit %d, resource %d, %d skills, a new hero's bar %s" % [cl[0], int(sk.kit), int(sk.resource), (sk.skills as Array).size(), load_names])
+		var list: Array = sk.skills if all_skills and not seen_class.has(int(sk.kit)) else (sk.skills as Array).filter(func(e): return int(e.power) in sk.loadout)
+		seen_class[int(sk.kit)] = true
+		var with_clip := 0
+		for e in list:
+			var u: Dictionary = c.hero_skill(int(cl[1]), int(e.power))
+			if u.is_empty():
+				_say(false, "  %s: cannot be read" % e.name)
+				continue
+			if int(u.anim) > 0:
+				with_clip += 1
+			print("  %s (%d) from level %d: share %.3f -> %.1f to %.1f at level 1, reach %.1f%s, cooldown %.1f s, charges %d, costs %s, clip %d the blow at %.3f s" % [
+				e.name, int(e.power), int(e.level), float(u.scalar), st.hit_damage(u, 1, 0.0), st.hit_damage(u, 1, 1.0), float(u.reach), " (from afar)" if u.ranged else "",
+				float(u.cooldown), int(u.charges), u.costs, int(u.anim), float(u.hit_at)])
+		if list.is_empty():
+			print("  (its kit names no default loadout: the bar starts empty)")
+		else:
+			_say(with_clip > 0, "%s: %d of %d skills shown have a clip in the sets held" % [cl[0], with_clip, list.size()])
+	# 8: the hero's fall and return (combat.gd _hero_falls, ours)
+	for old in arena.actors:
+		old["dead"] = true
+		old["fight"] = {"state": "dead", "t": 0.0, "fade": 0.0, "fade_left": 0.0}
+	hero.level = 1
+	arena.level = 1
+	hero.life_max = st.player_life(1)
+	hero.life = 1.0
+	hero.controlled = true
+	hero.position = Vector3(200, 0, 0)
+	c.attach(arena, hero)
+	var fell := [0, 0]
+	c.hero_died.connect(func(): fell[0] += 1)
+	c.hero_revived.connect(func(): fell[1] += 1)
+	hero.position = Vector3(210, 0, 0)
+	var biter := arena.add(monster_actor, Vector3(211.5, 0, 0), clips)
+	_run(c, 4.0)
+	_say(fell[0] == 1 and hero.down and hero.life <= 0.0, "a hero with 1 life is bitten: `hero_died` %d time(s), down %s, the monster then %s" % [fell[0], hero.down, c._fight(biter).state])
+	var wait: float = c._hero_down
+	_run(c, wait + 0.5)
+	_say(fell[1] == 1 and not hero.down and hero.life == hero.life_max and hero.position == Vector3(200, 0, 0), "%.1f s later: `hero_revived` %d, life %.0f of %.0f, at %s (where the scene began)" % [
+		wait + 0.5, fell[1], hero.life, hero.life_max, hero.position])
+	biter["dead"] = true
+	biter["fight"] = {"state": "dead", "t": 0.0, "fade": 0.0, "fade_left": 0.0}
+
+	# 13: a placed fight's ground (combat.gd arena): asleep until the trigger, the ring as leash
+	hero.life_max = 1e6
+	hero.life = 1e6
+	hero.position = Vector3(400, 0, 0)
+	var boss := arena.add(monster_actor, Vector3(405, 0, 0), clips)
+	c.arena(boss, [Vector3(400, 5, 0), Vector3(410, 5, 0), Vector3(400, -5, 0), Vector3(410, -5, 0)], Vector3(396, 0, 0), 2.0)
+	_run(c, 2.0)
+	var slept: bool = String(c._fight(boss).state) == "idle"
+	hero.position = Vector3(396.5, 0, 0)
+	_run(c, 1.0)
+	var woke: bool = bool(boss.arena.awake) and String(c._fight(boss).state) != "idle"
+	hero.position = Vector3(405, 30, 0)
+	_run(c, 4.0)
+	_say(slept and woke and String(c._fight(boss).state) in ["home", "idle"], "a placed fight: 5 m from the hero it sleeps (%s); it wakes when he steps into the trigger (%s); it lets go when he leaves the ring (state %s)" % [slept, woke, c._fight(boss).state])
+	boss["dead"] = true
+	boss["fight"] = {"state": "dead", "t": 0.0, "fade": 0.0, "fade_left": 0.0}
+
+	# 9: a monster's attacks (combat.gd _pick_attack): each damaging power of its records
+	for other in ([monster_actor] + more_monsters):
+		var mm: Dictionary = c.monster(int(other))
+		if mm.is_empty():
+			print("check: %d is no monster" % int(other))
+			continue
+		var lines := []
+		var its_clips := ["idle", "walk", "run", "hit", "death"]
+		for at in mm.attacks:
+			lines.append("%s (%s: share %.3f, reach %.1f, cooldown %.1f)" % [at.name, at.slot, float(at.scalar), float(at.reach), float(at.cooldown)])
+			its_clips.append(String(at.slot))
+		hero.life_max = 1e6
+		hero.life = 1e6
+		hero.position = Vector3(300, 0, 0)
+		var fighter := arena.add(int(other), Vector3(301.2, 0, 0), its_clips)
+		var used := {}
+		var t := 0.0
+		while t < 30.0:
+			c.tick(0.05)
+			t += 0.05
+			if String(c._fight(fighter).state) == "swing":
+				used[String(c._fight(fighter).atk.name)] = true
+		var usable := 0
+		for at in mm.attacks:
+			if float(at.reach) > 0.0:
+				usable += 1
+		_say(used.size() >= 1, "%d has %d attack(s): %s; in 30 s it used %s" % [int(other), (mm.attacks as Array).size(), "; ".join(lines), used.keys()])
+		fighter["dead"] = true
+		fighter["fight"] = {"state": "dead", "t": 0.0, "fade": 0.0, "fade_left": 0.0}
+
+	# 11: the levels the skills open at, from the kit's tree (stats.gd skills)
+	for cl in classes:
+		var kt: Dictionary = st.skills(int(cl[1]))
+		var from_tree := 0
+		var lv := []
+		for sk in kt.skills:
+			if sk.get("in_tree", false):
+				from_tree += 1
+			lv.append("%s %d" % [sk.name, int(sk.level)])
+		_say(from_tree > 0, "%s: %d of %d skills have a tree node; opens at: %s" % [cl[0], from_tree, (kt.skills as Array).size(), ", ".join(lv.slice(0, 12))])
+		if String(cl[0]).ends_with("F"):
+			continue
+
+	# 12: the weapon held (items.gd weapon_hit) against the stand-in: blows to fell the monster
+	if do_loot:
+		var its = load("res://viewer/items.gd").new(s)
+		for cl in classes:
+			var cid: int = int(st.class_of(int(cl[1])).get("id", -1))
+			var use: Dictionary = c.hero_attack(int(cl[1]))
+			var held := {}
+			for e in its.starting_items(cid):
+				var inst: Dictionary = its.roll(int(e.sno), 1, 1)
+				if its.weapon_hit(inst).y > 0.0 and held.is_empty():
+					held = inst
+			var life1: float = st.actor_life(monster_actor, 1)
+			st.weapon_hit = Vector2.ZERO
+			var d_old: float = st.hit_damage(use, 1)
+			st.weapon_hit = its.weapon_hit(held) if not held.is_empty() else Vector2.ZERO
+			var d_new: float = st.hit_damage(use, 1)
+			st.weapon_hit = Vector2.ZERO
+			print("check: weapon  %s holds %s %s: a basic blow %.1f (stand-in %.1f) of the monster's %.1f life: %d blows (stand-in %d)" % [cl[0], held.get("name", "nothing"),
+				its.weapon_hit(held) if not held.is_empty() else Vector2.ZERO, d_new, d_old, life1, int(ceil(life1 / maxf(d_new, 0.001))), int(ceil(life1 / maxf(d_old, 0.001)))])
+
+	# 10: the bar (hero.gd skills): level, cooldown and resource gates, with the real hero script
+	for cl in classes.slice(0, 3):
+		var h = load("res://viewer/hero.gd").new()
+		var kit: Dictionary = st.skills(int(cl[1]))
+		h.set_resource(int(kit.get("resource", -1)))
+		var bar := []
+		var by_level: Array = (kit.skills as Array).duplicate()
+		by_level.sort_custom(func(x, y): return int(x.level) < int(y.level))
+		for sk in by_level:
+			var use: Dictionary = c.hero_skill(int(cl[1]), int(sk.power))
+			if use.is_empty() or float(use.get("scalar", 0.0)) <= 0.0:
+				continue
+			use["level"] = int(sk.level)
+			bar.append(use)
+			if bar.size() >= 4:
+				break
+		h.skills = bar
+		var said := []
+		var good := true
+		for sl in bar.size():
+			h.level = 1
+			h.resource = 0.0
+			var empty: String = h.skill_block(sl)
+			h.level = 100
+			h.resource = h.resource_max
+			var full: String = h.skill_block(sl)
+			var cost: Dictionary = h.skill_cost(sl)
+			# with everything held only "busy" may stop it (no scene here)
+			good = good and full == "busy" and (empty in ["level", "resource", "busy"]) and (float(cost.least) <= 0.0 or int(bar[sl].level) > 1 or empty == "resource")
+			said.append("%s (level %d, cost %.0f, cooldown %.1f): at level 1 with none \"%s\", at 100 with all \"%s\"" % [bar[sl].name, int(bar[sl].level), float(cost.cost), float(bar[sl].get("cooldown", 0.0)), empty, full])
+		_say(good and not bar.is_empty(), "%s bar, resource %d of most %.0f: %s" % [cl[0], h.resource_type, h.resource_max, "; ".join(said)])
+		h.free()
+
+	# 7: what kills leave (loot.gd, ours): gold to the purse, things to the bag
+	if do_loot:
+		var items = load("res://viewer/items.gd").new(s)
+		var class_sno: int = int(st.class_of(int(classes[0][1])).get("id", -1))
+		var inv = load("res://viewer/inventory.gd").new(s, items, class_sno, 1)
+		var vend = load("res://viewer/vendors.gd").new(s, items)
+		var loot = load("res://viewer/loot.gd").new(vend, inv, class_sno)
+		loot.rng.seed = 7
+		var names := []
+		loot.dropped.connect(func(_a, _g, it):
+			if not it.is_empty():
+				names.append("%s (%s)" % [it.get("name", "?"), it.get("quality_name", "?")]))
+		var n_kills := 200
+		for i in n_kills:
+			loot.on_killed({"actor": monster_actor}, 1)
+		_say(inv.gold() == loot.given_gold and loot.given_gold > 0 and loot.given_items > 0, "%d kills at level 1 leave %d gold (the purse holds %d) and %d things in the bag: %s" % [
+			n_kills, loot.given_gold, inv.gold(), loot.given_items, ", ".join(names.slice(0, 8))])
+	print("check: %s" % ("all passed" if failed == 0 else "%d FAILED" % failed))
+	get_tree().quit(0 if failed == 0 else 1)

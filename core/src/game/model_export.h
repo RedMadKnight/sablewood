@@ -1,0 +1,172 @@
+// Exports of appearances for checking and for importing elsewhere (docs/07_appearances.md, A7):
+// a binary glTF (GLB) with meshes, colour textures and the skeleton as a skin, and a software
+// render to RGBA for previews. By analogy with arpg-engine's d3/gltf.
+#pragma once
+
+#include <array>
+#include <map>
+#include <optional>
+#include <vector>
+
+#include "../bytes.h"
+#include "animation.h"
+#include "appearance.h"
+#include "sno_store.h"
+#include "types.h"
+
+namespace sw::game {
+
+struct RgbaImage {
+	uint32_t width = 0, height = 0;
+	std::vector<uint8_t> rgba;
+	// The same level as the game's file holds it, when it is of blocks a graphics card reads
+	// (texture_rgba): block_kind 1, 2, 3, 5 or 7 for BC1..BC7 (0: none), and what `rgba` summed to
+	// when it was read. export_glb writes the blocks instead of a PNG while the sum still holds,
+	// that is while nothing was baked into the pixels (blocks_stand).
+	std::vector<uint8_t> blocks;
+	uint8_t block_kind = 0;
+	uint64_t rgba_sum = 0;
+};
+uint64_t pixel_sum(const std::vector<uint8_t> &rgba);
+bool blocks_stand(const RgbaImage &img);
+// The MIME type export_glb gives an image of blocks, and its bytes: "SWBC", the kind (1 byte),
+// three zero bytes, width and height (u32 little-endian), then the blocks.
+extern const char *const BLOCKS_MIME;
+
+// 4x4 column-major matrices.
+using Mat4 = std::array<float, 16>;
+Mat4 transform_matrix(const Transform &t);
+Mat4 mat_mul(const Mat4 &a, const Mat4 &b);
+Mat4 mat_inverse(const Mat4 &m);  // general inverse; identity when singular
+
+// The bind pose: each bone's model-space matrix from parent_relative, parent first (A5).
+std::vector<Mat4> bone_world_matrices(const Appearance &a);
+
+// A9. A material made ready for drawing: its images (RGBA8, empty when missing) and how it draws.
+enum class AlphaMode { Opaque, Mask, Blend };
+struct DrawMaterial {
+	std::string shader;      // shader map name, from the material record (A8)
+	std::string name;        // the material's own name, when the TOC has it
+	RgbaImage color;         // slot 1; hair shaders: tinted by the gradient (A9b); alpha as stored
+	RgbaImage normal;        // slot 3; BC5 X, Y with Z rebuilt (A9c)
+	RgbaImage orm;           // R ambient occlusion (81), G roughness (62), B metalness (63): glTF's packing
+	RgbaImage emissive;      // slot 86
+	std::array<float, 4> tint{1, 1, 1, 1};  // Color Global Tint, when set
+	AlphaMode alpha = AlphaMode::Opaque;
+	float cutoff = 0.5f;
+	bool double_sided = false, unlit = false;
+	float uv_scale = 1;      // A9g: tiling of the colour texture (KHR_texture_transform), 1 for none
+};
+
+// A9f. A shadow proxy ("shadowProxy..." shader): a rough hull the game draws only into shadow
+// maps. World props carry one next to their real mesh; it is never drawn here.
+bool is_hero_skin_shader(const std::string &shader);
+bool is_shadow_proxy(const DrawMaterial &m);
+// A9h. Level helpers the game never shows: a material named "..._Invisible" (e.g.
+// UberKit_WallABlue_Invisible, the look scenes ask of UberKit_Cube_4m).
+bool is_invisible(const DrawMaterial &m);
+// A9h. A whole appearance that only blocks shadows ("ShadowBlocker_...").
+bool is_shadow_blocker(const std::string &appearance_name);
+
+// A9e. An effect overlay: a "vfx_" shader without a colour texture (e.g. vfx_actor_weaponShell,
+// an enchantment shell around a weapon). The game draws it only while its effect runs; we leave it
+// out when the model also has ordinary meshes.
+bool is_effect_overlay(const DrawMaterial &m);
+bool is_shape_form(const DrawMaterial &m);
+
+// GLB bytes. `materials` maps a material SNO to how it draws (images become PNGs); a material
+// not in it is plain grey. The model is rotated from the game's Z-up to glTF's Y-up at the root.
+// `clips` become glTF animations on the skeleton's bone nodes (skinned models only).
+Bytes export_glb(const Appearance &a, const std::vector<Mesh> &meshes, const std::map<int32_t, DrawMaterial> &materials,
+				 const std::vector<Clip> &clips = {});
+
+// The glTF node name of skeleton bone `i` ("bone_<i>_<hash>"); Godot keeps it as the bone name.
+std::string bone_name(const Bone &b, size_t i);
+
+// A7a: whether a colour texture cuts out (more than 0.5% of its pixels below alpha 128).
+bool is_cutout(const RgbaImage &img);
+// A9a: how a shader map's name says to draw (alpha, sides, lighting).
+void shader_draw_mode(const std::string &shader, DrawMaterial &m);
+
+// An orthographic render looking from the front-left, above (Z up), lit from the camera's
+// side. `color` maps a material SNO to its colour texture; meshes without one are grey.
+RgbaImage render_preview(const std::vector<Mesh> &meshes, const std::map<int32_t, RgbaImage> &color, uint32_t size = 512);
+
+// Loading: an appearance with its payload (throws NotFoundError when the record or payload is
+// not stored here, FormatError on bad data), and a material's colour texture at its largest level
+// stored here (nullopt when there is none).
+Appearance load_appearance(SnoStore &store, const TypeDefs &defs, int32_t id, Bytes &payload);
+std::optional<RgbaImage> material_color(SnoStore &store, const TypeDefs &defs, int32_t material);
+// The whole material (A9). `pbr` false: the colour image only, for speed.
+DrawMaterial draw_material(SnoStore &store, const TypeDefs &defs, int32_t material, bool pbr = true);
+// Largest texture side texture_rgba returns (a smaller mip is taken), 0 for no limit. For views
+// with many models (scenes), to keep GPU memory down.
+extern uint32_t texture_max_size;
+// 10 M10. A hero's hair colour: a HairColorDefinition's (group 134) rgbaColors, read as root, mid
+// and tip in sRGB (our reading). Used for hair materials with no colour texture and no root or
+// tip values of their own (the hero_hair shaders). Default: 002DarkBrown (1292299).
+extern std::array<std::array<uint8_t, 3>, 3> hero_hair_color;
+// 10 M11. A hero's skin colour: one of a player actor's arSkinColorChoices (HYPOTHESIS, our own
+// reading). `base` picks the hero_opaque_skin colour texture: 0 slot 1, 1 slot 234 (the darker
+// body), 2 slot 235 (freckles), 3 slot 236 (vitiligo); a missing one falls back to slot 1. Each
+// texel's HSV (sRGB) is shifted: hue + `hue` turns, saturation + `saturation`, value + `value`
+// (clamped); then the linear colour is multiplied by `darken`. The skin mask (slot 145, red)
+// blends the shifted colour over the base texture. `on` false: the textures are left as they are.
+struct SkinTint {
+	bool on = false;
+	int base = 0;
+	float hue = 0, saturation = 0, value = 0, darken = 1;
+};
+extern SkinTint hero_skin_tint;
+// 10 M12. A hero's eye colour, makeup and markings, baked into its textures (our own reading of the
+// records; the game's shaders are not followed).
+// - Hero_Eye materials: the iris (slot 1, its alpha the disc, scaled to EYE_IRIS_SCALE around the
+//   UVs' middle) is laid over the sclera (slot 11),
+//   always; with `eye` the iris's grey is coloured from iris_inner (by the pupil) to iris_outer by
+//   base_eyes_irisMask (white at the rim). EyeColorDefinition rgbaIrisInner, rgbaIrisOuter (sRGB).
+// - hero_opaque_skin "_HED_" materials: the makeup colour texture (MakeupDefinition snoMakeup, in
+//   the head's UVs) over the colour by its alpha times makeup_intensity (flIntensity); then the
+//   face marking mask.
+// - hero_opaque_skin "_BOD_" materials: the body marking mask.
+// A marking mask (MarkingShapeDefinition snoMaskFace, snoMaskBody) is read in red; the paint is
+// MarkingColorDefinition arPaintColorSamples (linear), taken along the mask's value.
+struct HeroLooks {
+	bool eye = false;
+	std::array<float, 3> iris_inner{}, iris_outer{};
+	int32_t makeup = -1;
+	float makeup_intensity = 1;
+	int32_t mark_face = -1, mark_body = -1;
+	std::array<std::array<float, 3>, 3> mark_paint{};
+};
+extern HeroLooks hero_looks;
+
+// 07 A15. A dye (DyeDefinition, group 122) for materials with a dye mask (slot 54) and ramp (slot
+// 56): arColorSamples as 10 zones of (dark, mid, bright), linear. The mask's value times 10 picks
+// the zone (0: not dyed, the colour texture stays); the ramp is the place along the zone's three
+// colours. id <= 0: no dye, the colour textures as they are.
+const int32_t DYE_GROUP = 122, SLOT_DYE_MASK = 54, SLOT_DYE_RAMP = 56;
+struct Dye {
+	int32_t id = -1;
+	std::string name;
+	bool hidden = false;                          // fHiddenFromUI
+	std::array<std::array<float, 3>, 30> samples{};
+	std::array<std::array<uint8_t, 3>, 4> swatch{};  // rgbaWardrobeColorSwatch, for a picker
+};
+std::optional<Dye> read_dye(SnoStore &st, const TypeDefs &defs, int32_t id);
+std::vector<Dye> all_dyes(SnoStore &st, const TypeDefs &defs);
+extern Dye chosen_dye;
+// The base_eyes_irisMask texture (named, as no material carries it).
+const int32_t EYE_IRIS_MASK = 392603;
+// base_eyes_irisColor and base_eyes_sclera: for Hero_Eye materials without textures of their own
+// (global_eyeball_mat, 677171).
+const int32_t EYE_IRIS = 390551, EYE_SCLERA = 390548;
+// The iris texture's share of the eyeball's UVs (our own figure: drawn 1:1, its pupil filled the
+// whole eye opening).
+const float EYE_IRIS_SCALE = 0.4f;
+// A texture's largest level stored here, as RGBA8; nullopt when none.
+std::optional<RgbaImage> texture_rgba(SnoStore &store, const TypeDefs &defs, int32_t texture);
+// The GLB of one LOD and look, colour textures included.
+Bytes appearance_glb(SnoStore &store, const TypeDefs &defs, int32_t id, size_t lod = 0, size_t look = 0, MeshStats *stats = nullptr,
+					 bool pbr = true, const std::vector<int32_t> &animations = {});
+
+}  // namespace sw::game

@@ -1,0 +1,943 @@
+# S8 M13 (docs/10): the actors a scene's markers place (W3a), brought to life in play. Our own
+# rules, not the game's (it runs its creatures on its servers):
+# - an actor with an AnimKey_Neutral clip plays it, looping, each from its own random moment;
+# - one that also has AnimKey_Walk wanders: it rests 3 to 9 s, then walks to a floor point up to
+#   WANDER m from its home spot along a found path (nav_path), at its walk clip's speed;
+# - walkers keep apart (M9): each frame a walker closer than the sum of two radii to another
+#   walker, a resting actor or the hero is pushed out along the floor (never off it);
+# - the hero keeps out of every actor's body the same way (hero.gd); resting actors stand fast.
+extends Node3D
+
+const ClipAnim = preload("res://viewer/clip_anim.gd")
+const Ragdoll = preload("res://viewer/ragdoll.gd")
+const Rules = preload("res://viewer/rules.gd")
+const PoseFollowerScript = preload("res://viewer/pose_follower.gd")
+
+const WANDER := 6.0          # metres from home a wanderer may go
+const CLIMB := 0.6           # metres a push may rise or fall
+const HERO_RADIUS := 0.45
+
+var storage                  # SwStorage
+var hero: Node3D = null      # the hero (its position in scene space), or null
+var actors := []             # {node, player, walk, speed, radius, home, path, path_i, rest, actor, held}
+var doors := {}              # actor SNO -> the actor entry (a DoorGizmoData with an AnimKey_Opening clip)
+
+
+# `items`: {node (in its holder), holder, clips {idle, walk}}. Nodes move under this node.
+func setup(p_storage, items: Array, p_hero: Node3D) -> Dictionary:
+	storage = p_storage
+	hero = p_hero
+	if hero != null and "ambient" in hero:
+		hero.set("ambient", self)   # the hero's steps keep out of the actors' bodies (hero.gd)
+	return add(items)
+
+
+# More actors (a chunk came into reach, scenes.gd): as setup's. Each remembers its holder, so that
+# drop_holder lets go of a chunk's actors when the chunk is left behind.
+func add(items: Array) -> Dictionary:
+	var stats := {"posed": 0, "wanderers": 0}
+	var first := actors.size()
+	for it in items:
+		var node: Node3D = it.node
+		var holder: Node3D = it.holder
+		var xf: Transform3D = holder.transform * node.transform
+		holder.remove_child(node)
+		add_child(node)
+		node.transform = xf
+		var a := {"node": node, "player": null, "walk": false, "speed": 1.2, "radius": _body(int(it.get("actor", -1)), node),
+			"home": xf.origin, "path": PackedVector3Array(), "path_i": 0, "rest": randf_range(1.0, 9.0),
+			"scale": xf.basis.get_scale(), "actor": int(it.get("actor", -1)), "held": false, "holder": holder.get_instance_id()}
+		var skel: Skeleton3D = null
+		var found := node.find_children("*", "Skeleton3D", true, false)
+		if not found.is_empty():
+			skel = found[0]
+		var clips: Dictionary = it.clips
+		# its deaths by the kind of damage, and its bones' solids for physics (scenes.gd
+		# _read_ambient): the clip is made and the body handed over only as it dies (hurt)
+		if clips.has("deaths"):
+			a["deaths"] = clips.deaths
+		if clips.has("ragdoll"):
+			a["ragdoll"] = clips.ragdoll
+			a["physics"] = clips.get("physics", {})
+		# a thing whose placed look has no bones (a barrel whole: its pieces are another look's
+		# skinned mesh, scenes.gd _read_ambient "break_glb"): it gets its player as it breaks (_break)
+		if skel == null and clips.has("death") and not (clips.get("break_glb", PackedByteArray()) as PackedByteArray).is_empty():
+			a["breaks"] = clips
+			a["corpse"] = clips.get("corpse", {})   # combat.gd _died: its pieces lie, then fade
+		if skel != null:
+			# M17: a generated NPC's parts follow its base skeleton
+			for glb in clips.get("parts", []):
+				_wear(node, skel, glb)
+			if not (clips.get("parts", []) as Array).is_empty():
+				stats["dressed"] = int(stats.get("dressed", 0)) + 1
+			var player := AnimationPlayer.new()
+			node.add_child(player)
+			var lib := AnimationLibrary.new()
+			# "hit", "attack", "run": a monster's own (combat.gd clip_slots)
+			# "attack1", "attack2"...: its further attacks (combat.gd monster().attacks' "slot")
+			for k in clips:
+				if k in ["idle", "walk", "run", "open", "death", "hit"] or String(k).begins_with("attack"):
+					var anim: Animation = ClipAnim.build(clips[k], node, skel)[0]
+					anim.loop_mode = Animation.LOOP_LINEAR if k in ["idle", "walk", "run"] else Animation.LOOP_NONE
+					lib.add_animation(k, anim)
+			player.add_animation_library("", lib)
+			if lib.has_animation("idle"):
+				player.play("idle")
+				player.seek(randf() * lib.get_animation("idle").length, true)
+				stats.posed += 1
+			a.player = player
+			# a door: kept by actor SNO so an interaction (quest event 32) can open it
+			if clips.has("open") and int(it.get("actor", -1)) > 0:
+				doors[int(it.actor)] = a
+				a.door = true
+			# a wanderer needs a walk clip and a floor under it
+			# (ours: the game's own rule for who strolls is not read; a person the player talks
+			# to, ptMonsterData.fIsNPC, stays where the scene put him: Oswen by the stocks)
+			if lib.has_animation("walk") and not _is_person(int(a.actor)) and storage.nav_floor(xf.origin + Vector3(0, 0, 0.5), 1) != null:
+				a.walk = true
+				stats.wanderers += 1
+			if lib.has_animation("walk"):   # its pace, also for a person the quest sends somewhere
+				var v: Vector3 = (clips.walk as Dictionary).get("velocity", Vector3.ZERO)
+				if v.length() > 0.1:
+					a.speed = v.length() * a.scale.x
+		actors.append(a)
+	# which actors stand in the world, by name (for checks)
+	var names := {}
+	for a in actors.slice(first):
+		var nm := String((storage.sno_info(int(a.actor)) as Dictionary).get("name", str(a.actor)))
+		names[nm] = int(names.get(nm, 0)) + 1
+	print("ambient: actors by name: ", names)
+	# the people (generated NPCs): where each stands, whether it is drawn, how much it wears
+	for a in actors.slice(first):
+		var nm := String((storage.sno_info(int(a.actor)) as Dictionary).get("name", ""))
+		if nm.begins_with("NPC_"):
+			var n: Node3D = a.node
+			print("ambient: %s at %s, %s, %d meshes, %d skeletons" % [nm, n.position.snapped(Vector3.ONE * 0.1),
+				"shown" if n.is_visible_in_tree() else "hidden", n.find_children("*", "MeshInstance3D", true, false).size(),
+				n.find_children("*", "Skeleton3D", true, false).size()])
+	return stats
+
+
+# The actors that came with `holder` (a chunk left behind, scenes.gd) are freed.
+func drop_holder(holder: Node3D) -> int:
+	var id := holder.get_instance_id()
+	var keep := []
+	var n := 0
+	for a in actors:
+		if int(a.get("holder", 0)) != id:
+			keep.append(a)
+			continue
+		n += 1
+		for sno in doors.keys():
+			if is_same(doors[sno], a):
+				doors.erase(sno)
+		if is_instance_valid(a.node):
+			(a.node as Node).free()
+	actors = keep
+	return n
+
+
+# A door the hero interacted with (quest event 32): play its opening clip once, then it stays open.
+func open_door(actor_sno: int) -> bool:
+	if not doors.has(actor_sno):
+		return false
+	return _open(doors[actor_sno])
+
+
+# Every closed door whose body the hero comes within `reach` m of opens (ours: the game opens a
+# door on a click or when the hero walks into it; `doors` keeps one per actor type, this every one).
+func open_near(p: Vector3, reach: float) -> void:
+	for a in actors:
+		if not a.get("door", false) or a.get("opened", false) or not (a.node as Node3D).visible:
+			continue
+		var o: Vector3 = (a.node as Node3D).position
+		if Vector2(p.x - o.x, p.y - o.y).length() < float(a.radius) + reach and absf(p.z - o.z) <= 2.5:
+			_open(a)
+
+
+# A door at a place (a quest's marker): two doors of one actor type are told apart by where they stand.
+func open_door_at(pos: Vector3) -> bool:
+	for a in actors:
+		if a.get("door", false) and (a.node as Node3D).position.distance_to(pos) <= 1.0:
+			return _open(a)
+	return false
+
+
+# Whether the player may operate this gizmo: DoorGizmoData.fGizmoPlayerOperable (a door without the
+# field read counts as operable).
+# The scene's actor that speaks a conversation's speaker: the one whose ActorDefinition.ptVOData
+# names it as snoSpeaker (the monk in the stocks, NPC_Frac_Prologue_Monk_Stocks, speaks
+# NPC_Frac_Prologue_Iosef), or the speaker's own actor. {} when none stands in the scene.
+# A door opens for a person who walks up to it: DoorGizmoData.fDisableNonFriendlyOperation 0 lets
+# others than the player operate it (the prologue's shed door has 0). Ours: the distance, the
+# person's body plus the door's plus GIZMO_REACH, and that only a person sent somewhere by the
+# quest uses doors (strollers keep to their side).
+var _others_operate := {}
+func _doors_for(walker: Dictionary) -> void:
+	var at: Vector3 = (walker.node as Node3D).position
+	for sno in doors:
+		for d in actors:
+			if int(d.get("actor", -1)) != int(sno) or not d.get("door", false) or d.get("opened", false):
+				continue
+			if not is_instance_valid(d.node) or (d.node as Node3D).position.distance_to(at) > float(walker.radius) + float(d.radius) + GIZMO_REACH:
+				continue
+			if not _others_operate.has(sno):
+				var ok := true
+				var r = JSON.parse_string(storage.record_json(int(sno)))
+				if r is Dictionary and (r.get("ptGizmoData", []) as Array).size() > 0 and r.ptGizmoData[0] is Dictionary:
+					ok = int(r.ptGizmoData[0].get("fDisableNonFriendlyOperation", 0)) == 0
+				_others_operate[sno] = ok
+			if _others_operate[sno]:
+				_open(d)
+
+
+var _person := {}
+func _is_person(actor: int) -> bool:
+	if actor <= 0:
+		return false
+	if not _person.has(actor):
+		var r = JSON.parse_string(storage.record_json(actor))
+		var md = r.get("ptMonsterData") if r is Dictionary else null
+		_person[actor] = md is Array and not md.is_empty() and md[0] is Dictionary and int(md[0].get("fIsNPC", 0)) != 0
+	return _person[actor]
+
+
+# The shown person or thing standing nearest to a place, within `reach` m; {} when none.
+func actor_at(p: Vector3, reach: float) -> Dictionary:
+	var best := {}
+	var best_d := reach
+	for a in actors:
+		if not is_instance_valid(a.node) or not (a.node as Node3D).visible or a.player == null:
+			continue
+		var d := (a.node as Node3D).position.distance_to(p)
+		if d < best_d:
+			best_d = d
+			best = a
+	return best
+
+
+var _voice := {}
+func speaker_actor(speaker: int, near := Vector3.INF) -> Dictionary:
+	var best := {}
+	var best_d := INF
+	for a in actors:
+		var actor := int(a.get("actor", -1))
+		if actor <= 0 or not is_instance_valid(a.node):
+			continue
+		if not _voice.has(actor):
+			var v := -1
+			var r = JSON.parse_string(storage.record_json(actor))
+			if r is Dictionary and r.get("ptVOData") is Array:
+				for e in r.ptVOData:
+					if e is Dictionary and e.get("snoSpeaker") is Dictionary:
+						v = int(e.snoSpeaker.get("sno", -1))
+			_voice[actor] = v
+		# several may speak one speaker (the monk stands in the scene more than once, by the
+		# story's stage): the one shown and nearest to `near`
+		if (actor == speaker or int(_voice[actor]) == speaker) and (a.node as Node3D).visible:
+			var d := (a.node as Node3D).position.distance_to(near) if near != Vector3.INF else 0.0
+			if d < best_d:
+				best_d = d
+				best = a
+	return best
+
+
+var _operable := {}
+func operable(actor: int) -> bool:
+	if not _operable.has(actor):
+		var ok := true
+		var r = JSON.parse_string(storage.record_json(actor))
+		if r is Dictionary and (r.get("ptGizmoData", []) as Array).size() > 0 and r.ptGizmoData[0] is Dictionary:
+			ok = int(r.ptGizmoData[0].get("fGizmoPlayerOperable", 1)) != 0
+		_operable[actor] = ok
+	return _operable[actor]
+
+
+# The hero operates an actor he stands by: a closed door the player may operate opens.
+func operate(a: Dictionary) -> bool:
+	if a.get("door", false) and not a.get("opened", false) and operable(int(a.actor)):
+		return _open(a)
+	return false
+
+
+# How near the hero uses an actor (centre to centre): a person's flNPCInteractDistance
+# (ActorDefinition.ptNPCData / ptMonsterData; 2.5 m on Oswen and Vani). A gizmo has none (a door's
+# flOperationRadius is 0): ours, GIZMO_REACH past its body.
+const GIZMO_REACH := 1.2
+const SPOT_NEAR := 0.3
+var _reach := {}
+func interact_distance(a: Dictionary) -> float:
+	var actor := int(a.get("actor", -1))
+	if not _reach.has(actor):
+		var v := 0.0
+		var r = JSON.parse_string(storage.record_json(actor)) if actor > 0 else null
+		if r is Dictionary:
+			for k in ["ptNPCData", "ptMonsterData"]:
+				for e in (r.get(k, []) if r.get(k) is Array else []):
+					if e is Dictionary:
+						v = maxf(v, float(e.get("flNPCInteractDistance", 0.0)))
+		_reach[actor] = v
+	var d: float = _reach[actor]
+	return d if d > 0.0 else float(a.radius) + GIZMO_REACH
+
+
+# Whether one can interact with the actor now: a closed door the player may operate, or an actor
+# standing at one of `spots` (where the quest waits for a talk or an interaction).
+func usable(a: Dictionary, spots: Array) -> bool:
+	var n := a.node as Node3D
+	if not is_instance_valid(n) or not n.visible:
+		return false
+	if a.get("door", false) and not a.get("opened", false) and operable(int(a.actor)):
+		return true
+	# the actor placed by the quest's marker stands on it (SPOT_NEAR m: the monk in the stocks
+	# stands 0.9 m from Oswen)
+	for s in spots:
+		if n.position.distance_to(s) <= SPOT_NEAR:
+			return true
+	# a person or a thing of service (vendors.gd: a shop, a craftsman, a healer, the stash)
+	if offers_service(a):
+		return true
+	# a person with talks of their own (talks.gd), unless the quest is walking them somewhere
+	return has_talks(a)
+
+
+var vendors = null       # vendors.gd (the prologue sets it)
+func offers_service(a: Dictionary) -> bool:
+	if vendors == null or a.get("leading", false) or a.get("dead", false):
+		return false
+	# an actor not asked about yet is read from the records: not beside a job of the worker
+	var loop = Engine.get_main_loop()
+	var game = loop.root.get_node_or_null("Game") if loop is SceneTree else null   # no autoload name when a script runs alone
+	if game != null and game.busy and not vendors.knows_service(int(a.get("actor", -1))):
+		return false
+	return vendors.category(int(a.get("actor", -1))) != ""
+
+
+var talks = null
+func has_talks(a: Dictionary) -> bool:
+	return talks != null and not a.get("leading", false) and not a.get("dead", false) and not talks.of_actor(int(a.get("actor", -1))).is_empty()
+
+
+# The usable actor nearest to `p` within its interact distance (the one the prompt names), or {}.
+func focus(p: Vector3, spots: Array) -> Dictionary:
+	var best := {}
+	var best_d := INF
+	for a in actors:
+		if not usable(a, spots):
+			continue
+		var o: Vector3 = (a.node as Node3D).position
+		var d := Vector2(p.x - o.x, p.y - o.y).length()
+		if d <= interact_distance(a) and absf(p.z - o.z) <= 2.5 and d < best_d:
+			best_d = d
+			best = a
+	return best
+
+
+# The actor under a ray (scene space): the first whose body the ray passes through, among those one
+# can interact with: closed doors the player may operate, and the actors standing at `spots` (the
+# places the quest waits for a talk or an interaction at). Ours: the body is a cylinder of the
+# actor's radius (at least PICK_MIN m), PICK_HEIGHT m tall.
+const PICK_MIN := 0.6
+const PICK_HEIGHT := 2.4
+func pick(o: Vector3, d: Vector3, spots: Array) -> Dictionary:
+	var cands := []
+	for a in actors:
+		if usable(a, spots):
+			cands.append(a)
+	if cands.is_empty():
+		return {}
+	for i in 1200:
+		var p := o + d * (0.25 * i)
+		for a in cands:
+			var c: Vector3 = (a.node as Node3D).position
+			if p.z >= c.z - 0.2 and p.z <= c.z + PICK_HEIGHT and Vector2(p.x - c.x, p.y - c.y).length() <= maxf(float(a.radius), PICK_MIN):
+				return a
+	return {}
+
+
+func _open(a: Dictionary) -> bool:
+	if a.get("opened", false):
+		return false
+	var player: AnimationPlayer = a.player
+	if player == null or not player.has_animation("open"):
+		return false
+	player.play("open")
+	a.radius = 0.0   # B.1: an open door no longer blocks the hero's body
+	a.walk = false
+	a.opened = true
+	print("ambient: opening door %d at %s" % [int(a.actor), (a.node as Node3D).position.snapped(Vector3.ONE * 0.1)])
+	return true
+
+
+# B.2: a hit near `from`: the nearest actor with a `death` clip dies (body removed, death played once).
+# The hero's hit lands on the nearest actor within reach that can be harmed (stats.gd: a person
+# takes none, a thing breaks at once, a monster loses `share` of its whole life and dies at none left).
+const Stats = preload("res://viewer/stats.gd")
+var stats: Stats = null
+var level := 1               # the monsters' level (the hero's)
+var last_hit := {}           # the actor hit last, for the HUD's target bar
+var last_hit_at := -1000.0   # when (s, Time ticks)
+func life_of(a: Dictionary) -> float:
+	if not a.has("life_max"):
+		if stats == null:
+			stats = Stats.new(storage)
+		a.life_max = stats.actor_life(int(a.get("actor", -1)), level)
+		a.life = a.life_max
+	return a.life_max
+
+
+# The nearest actor that can be harmed with its body within `reach` m of `from`; {} when none.
+# An actor a blow can land on: alive, shown, with a death to play and life to lose.
+func harmable(a: Dictionary) -> bool:
+	if a.is_empty() or not is_instance_valid(a.get("node")):
+		return false
+	if a.get("held", false) or a.get("dead", false) or not (a.node as Node3D).visible:
+		return false
+	return (a.has("breaks") or a.get("destroyable", false) or (a.player != null and a.player.has_animation("death"))) and life_of(a) != 0.0
+
+
+# The actor a blow can land on under the cursor's ray (a monster, a thing that breaks): the first
+# whose body the ray passes, as pick() finds the ones to use.
+func pick_foe(o: Vector3, d: Vector3) -> Dictionary:
+	var cands := []
+	var dn := d.normalized()
+	for a in actors:
+		# only those the ray passes near (a scene holds a thousand things that break: the march
+		# below is not walked for each)
+		if not is_instance_valid(a.get("node")):
+			continue
+		var to: Vector3 = (a.node as Node3D).position - o
+		var along := to.dot(dn)
+		if along < 0.0 or (to - dn * along).length() > maxf(float(a.get("radius", 0.0)), PICK_MIN) + PICK_HEIGHT:
+			continue
+		if harmable(a):
+			cands.append(a)
+	if cands.is_empty():
+		return {}
+	for i in 1200:
+		var p := o + d * (0.25 * i)
+		for a in cands:
+			var c: Vector3 = (a.node as Node3D).position
+			if p.z >= c.z - 0.2 and p.z <= c.z + PICK_HEIGHT and Vector2(p.x - c.x, p.y - c.y).length() <= maxf(float(a.radius), PICK_MIN):
+				return a
+	return {}
+
+
+func target_near(from: Vector3, reach: float) -> Dictionary:
+	# OURS: a monster in reach before a thing that breaks (a blow with no foe named is meant
+	# for the foe, not for the snow pile that lies nearer); a thing only when no monster is in reach.
+	var best: Dictionary = {}
+	var best_d := INF
+	var thing: Dictionary = {}
+	var thing_d := INF
+	for a in actors:
+		if not is_instance_valid(a.get("node")):
+			continue
+		var d: float = (a.node as Node3D).position.distance_to(from) - float(a.radius)
+		if d > reach or not harmable(a):
+			continue
+		if life_of(a) > 0.0:
+			if d < best_d:
+				best_d = d
+				best = a
+		elif d < thing_d:
+			thing_d = d
+			thing = a
+	return best if not best.is_empty() else thing
+
+
+# `damage` taken from an actor's life; a thing that is no monster breaks at once.
+# `damage_type`: the blow's kind (eDamageType), which picks the death among the actor's
+# (combat.gd deaths); `from`: where the blow came from (INF: unknown), the way its body is pushed.
+func hurt(a: Dictionary, damage: float, damage_type := 0, from := Vector3.INF) -> void:
+	if a.is_empty() or a.get("dead", false):
+		return
+	if life_of(a) > 0.0:
+		a.life = maxf(0.0, float(a.life) - damage)
+		last_hit = a
+		last_hit_at = Time.get_ticks_msec() / 1000.0
+		print("ambient: hit %d for %.1f, life %.0f of %.0f" % [int(a.get("actor", -1)), damage, float(a.life), float(a.life_max)])
+		if float(a.life) > 0.0:
+			return
+	else:
+		print("ambient: broke %d" % int(a.get("actor", -1)))
+	a.dead = true
+	var broke: bool = a.has("breaks")
+	if broke:
+		_break(a)
+	var death := _death_of(a, damage_type)
+	if not broke and death.has("look_glb"):
+		_dead_look(a, death.look_glb, int(death.get("look", -1)))
+	if a.player != null and (a.player as AnimationPlayer).has_animation("death"):
+		(a.player as AnimationPlayer).play("death")
+	elif is_instance_valid(a.node):
+		(a.node as Node3D).visible = false   # no pieces to show: it is gone
+	_fall(a, death, from)
+	a.radius = 0.0
+	a.walk = false
+
+
+# The death of the kind of damage that killed `a` (its own clip put in the player's "death"),
+# or the plain one; {} when the actor has none listed (its loaded "death" clip plays as it is).
+# Returns the death's entry {clip, fx, key}.
+func _death_of(a: Dictionary, damage_type: int) -> Dictionary:
+	var all: Dictionary = a.get("deaths", {})
+	var d: Dictionary = all.get(damage_type, all.get(-1, {}))
+	if d.is_empty() or a.get("player") == null or not is_instance_valid(a.get("node")):
+		return d
+	var skels := (a.node as Node3D).find_children("*", "Skeleton3D", true, false)
+	var player: AnimationPlayer = a.player
+	if skels.is_empty() or not player.has_animation_library(""):
+		return d
+	var anim: Animation = ClipAnim.build(d.clip, a.node, skels[0])[0]
+	anim.loop_mode = Animation.LOOP_NONE
+	var lib := player.get_animation_library("")
+	if lib.has_animation("death"):
+		lib.remove_animation("death")
+	lib.add_animation("death", anim)
+	a["death_key"] = String(d.get("key", ""))   # which death plays under "death" (clip_sound.gd _follow)
+	print("ambient: %d dies by %s (damage kind %d)" % [int(a.get("actor", -1)), String(d.get("key", "")), damage_type])
+	return d
+
+
+# The body handed to physics when the death's effects say so (TriggerEventEnableRagdoll, after
+# its delay) and the actor's bones have solids (ragdoll.gd). The push is away from `from`.
+func _fall(a: Dictionary, death: Dictionary, from: Vector3) -> void:
+	var fx: Dictionary = death.get("fx", {})
+	if not fx.get("ragdoll", false) or not a.has("ragdoll") or not is_instance_valid(a.get("node")):
+		return
+	var node: Node3D = a.node
+	var push := Vector3.ZERO
+	if from != Vector3.INF:
+		push = global_transform.basis * (node.position - from)
+	var go := func():
+		if not is_instance_valid(node) or not node.visible:
+			return
+		var skels := node.find_children("*", "Skeleton3D", true, false)
+		if skels.is_empty():
+			return
+		# the ground under it from the walk grid, and the things standing by that still break
+		# (OURS, ragdoll.near: within this many metres), so the pieces do not fall into them
+		var ground := func(at: Vector3):
+			var f = storage.nav_floor(to_local(at) + Vector3(0, 0, 0.25), 0) if storage != null else null
+			return to_global(f) if f is Vector3 else null
+		var near := []
+		var reach := Rules.num("ragdoll.near", 3.0)
+		for b in actors:
+			if b != a and b.has("breaks") and b.has("ragdoll") and is_instance_valid(b.get("node")) \
+					and (b.node as Node3D).visible and (b.node as Node3D).position.distance_to(node.position) < reach:
+				near.append({"xf": (b.node as Node3D).global_transform, "data": b.ragdoll})
+		var n: int = Ragdoll.start(skels[0], a.ragdoll, a.get("physics", {}), push, fx, node.global_position, {"ground": ground, "near": near})
+		print("ambient: %d falls by physics: %d bodies of %d bones" % [int(a.get("actor", -1)), n, (skels[0] as Skeleton3D).get_bone_count()])
+		# the clip no longer poses the bones the bodies hold
+		if n > 0 and a.get("player") != null and is_instance_valid(a.player):
+			(a.player as AnimationPlayer).pause()
+	if float(fx.get("delay", 0.0)) > 0.0:
+		get_tree().create_timer(float(fx.delay)).timeout.connect(go)
+	else:
+		go.call_deferred()
+
+
+# A body takes the look its death changes it to (the death's "look_glb", scenes.gd
+# _read_ambient): that look's meshes are put on the body's own bones (the same appearance, the
+# same bones in the same order) and the meshes it had are hidden. Nothing changes when the
+# model cannot be made or has no skinned mesh.
+func _dead_look(a: Dictionary, glb: PackedByteArray, look: int) -> void:
+	var node: Node3D = a.get("node")
+	if glb.is_empty() or not is_instance_valid(node):
+		return
+	var skels := node.find_children("*", "Skeleton3D", true, false)
+	if skels.is_empty():
+		return
+	var skel: Skeleton3D = skels[0]
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	if doc.append_from_buffer(glb, "", state) != OK:
+		return
+	var scene := doc.generate_scene(state) as Node3D
+	if scene == null:
+		return
+	var own := scene.find_children("*", "Skeleton3D", true, false)
+	var fresh := []
+	for m in scene.find_children("*", "MeshInstance3D", true, false):
+		if (m as MeshInstance3D).skin != null and (m as MeshInstance3D).visible:
+			fresh.append(m)
+	if fresh.is_empty() or own.is_empty() or (own[0] as Skeleton3D).get_bone_count() != skel.get_bone_count():
+		print("ambient: %d keeps its look: the look %d has %d skinned meshes, its bones %d against %d" % [int(a.get("actor", -1)), look, fresh.size(),
+			(own[0] as Skeleton3D).get_bone_count() if not own.is_empty() else 0, skel.get_bone_count()])
+		scene.free()
+		return
+	var had := 0
+	for m in node.find_children("*", "MeshInstance3D", true, false):
+		# the meshes on these bones only (a person's worn parts have bones of their own)
+		if (m as MeshInstance3D).visible and (m as MeshInstance3D).get_node_or_null((m as MeshInstance3D).skeleton) == skel:
+			(m as MeshInstance3D).visible = false
+			had += 1
+	for m in fresh:
+		var mi: MeshInstance3D = m
+		mi.get_parent().remove_child(mi)
+		mi.owner = null
+		skel.add_child(mi)
+		mi.transform = Transform3D.IDENTITY
+		mi.skeleton = NodePath("..")
+	scene.free()
+	print("ambient: %d takes the look %d of its death: %d meshes in place of %d" % [int(a.get("actor", -1)), look, fresh.size(), had])
+
+
+# A thing breaks into its other look: the placed model's meshes are hidden, the broken look's
+# model (its skinned pieces) is put in their place and gets the player with the death clip.
+# False when that model cannot be made or has no bones.
+func _break(a: Dictionary) -> bool:
+	var clips: Dictionary = a.breaks
+	a.erase("breaks")
+	var node: Node3D = a.node
+	if not is_instance_valid(node):
+		return false
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	if doc.append_from_buffer(clips.break_glb, "", state) != OK:
+		return false
+	var scene := doc.generate_scene(state) as Node3D
+	if scene == null:
+		return false
+	var own := scene.find_children("*", "Skeleton3D", true, false)
+	if own.is_empty():
+		scene.free()
+		return false
+	# as the scene viewer's templates: the GLB's Y-up turn undone (the world node turns it all)
+	for c in scene.get_children():
+		if c is Node3D:
+			(c as Node3D).transform = Transform3D.IDENTITY
+	for m in node.find_children("*", "VisualInstance3D", true, false):
+		(m as Node3D).visible = false
+	node.add_child(scene)
+	var player := AnimationPlayer.new()
+	node.add_child(player)
+	var lib := AnimationLibrary.new()
+	var anim: Animation = ClipAnim.build(clips.death, node, own[0])[0]
+	anim.loop_mode = Animation.LOOP_NONE
+	lib.add_animation("death", anim)
+	player.add_animation_library("", lib)
+	a.player = player
+	print("ambient: %d breaks into look %d" % [int(a.get("actor", -1)), int(clips.get("break_look", -1))])
+	return true
+
+
+# Half the model's widest side on the ground, from its meshes' boxes (0.2 to 1.5 m).
+# The actor's body radius: ActorDefinition.wcylBounds.wdRadius (10 M13; 0.38 in actors 176832, 72908 and 1230326),
+# times the marker's scale; the model's bounds when the actor has none.
+var _radii := {}
+func _body(actor: int, node: Node3D) -> float:
+	if actor > 0 and not _radii.has(actor):
+		_radii[actor] = body_radius(storage, actor)
+	var r: float = _radii.get(actor, -1.0)
+	if r <= 0.0:
+		return _radius(node)
+	var s := node.transform.basis.get_scale()
+	return r * maxf(s.x, s.y)
+
+
+static func body_radius(p_storage, actor: int) -> float:
+	var r = JSON.parse_string(p_storage.record_json(actor))
+	if r is Dictionary and r.get("wcylBounds") is Dictionary:
+		return float(r.wcylBounds.get("wdRadius", -1.0))
+	return -1.0
+
+
+func _radius(node: Node3D) -> float:
+	var box := AABB()
+	var first := true
+	for m in node.find_children("*", "MeshInstance3D", true, false):
+		var mi := m as MeshInstance3D
+		var b := (node.global_transform.affine_inverse() * mi.global_transform) * mi.get_aabb() if node.is_inside_tree() else mi.get_aabb()
+		box = b if first else box.merge(b)
+		first = false
+	if first:
+		return 0.4
+	var s := node.transform.basis.get_scale()
+	return clampf(maxf(box.size.x * s.x, box.size.y * s.y) * 0.5, 0.2, 1.5)
+
+
+# An actor walks to a place and stays there (a person leading the hero, sent by the quest):
+# along a found path at its walk speed; `led` when it stands there. False when no path is found.
+signal led(a: Dictionary)
+# `via`: a place on the way (a door she goes through): when no way is found in one piece, the way
+# there and the way on from there are joined.
+func lead(a: Dictionary, dest: Vector3, via = null) -> bool:
+	var path := _route((a.node as Node3D).position, dest)
+	if path.size() < 2 and via != null:
+		var p1 := _route((a.node as Node3D).position, via)
+		var p2 := _route(p1[p1.size() - 1] if p1.size() >= 2 else (via as Vector3), dest)
+		print("ambient: way in two parts: %d and %d points; floor at the place %s" % [p1.size(), p2.size(), storage.nav_floor(dest, 0)])
+		if p1.size() >= 2 and p2.size() >= 2:
+			path = p1
+			path.append_array(p2)
+	if path.size() < 2:
+		return false
+	a.path = path
+	a.path_i = 1
+	a.leading = true
+	_play(a, "walk")
+	return true
+
+
+func _route(from: Vector3, dest: Vector3) -> PackedVector3Array:
+	var path: PackedVector3Array = storage.nav_path(from, dest)
+	# the person or the place may be in a pocket of the grid (as the hero, hero.gd go_to): from
+	# and to points round them, up to 1.5 m away (ours), the shortest way
+	var best_len := INF
+	# (the place itself may lie under a prop, where the grid's nearest floor is the prop's top:
+	# a goal is taken only where the floor is at the place's own height, LEVEL m)
+	const LEVEL := 0.5
+	for r in ([] if path.size() >= 2 else [0.5, 1.0, 1.5, 2.0, 2.5]):
+		for i in 8:
+			for j in 9:
+				var s: Vector3 = from + Vector3(cos(TAU * i / 8.0), sin(TAU * i / 8.0), 0) * minf(r, 1.5)
+				var e: Vector3 = dest + (Vector3(cos(TAU * j / 8.0), sin(TAU * j / 8.0), 0) * r if j < 8 else Vector3.ZERO)
+				var fl = storage.nav_floor(e, 0)
+				if fl == null or absf((fl as Vector3).z - dest.z) > LEVEL:
+					continue
+				e = fl
+				var p: PackedVector3Array = storage.nav_path(s, e)
+				if p.size() < 2:
+					continue
+				var l := 0.0
+				for q in range(1, p.size()):
+					l += p[q].distance_to(p[q - 1])
+				if l < best_len:
+					best_len = l
+					path = p
+		if best_len < INF:
+			break
+	return path
+
+
+func _process(dt: float) -> void:
+	for a in actors:
+		if a.get("leading", false) and not a.held:
+			_doors_for(a)
+			_step(a, dt)
+			# she walks round the others' bodies (her path knows the props, not the people)
+			var at: Vector3 = (a.node as Node3D).position
+			var push := Vector3.ZERO
+			for b in actors:
+				if b != a and is_instance_valid(b.node) and (b.node as Node3D).visible:
+					push += _push(at, (b.node as Node3D).position, float(a.radius) + float(b.radius))
+			if push.length() > 1e-3:
+				var aim := at + push * minf(1.0, dt * 8.0)
+				var f = storage.nav_floor(aim + Vector3(0, 0, 0.25), 0)
+				if f != null and absf((f as Vector3).z - at.z) <= CLIMB:
+					(a.node as Node3D).position = Vector3(aim.x, aim.y, (f as Vector3).z)
+			if a.path_i >= (a.path as PackedVector3Array).size():
+				a.leading = false
+				a.home = (a.node as Node3D).position
+				a.rest = randf_range(3.0, 9.0)
+				_play(a, "idle")
+				led.emit(a)
+			continue
+		if not a.walk or a.held or not (a.node as Node3D).visible:   # held: a cutscene drives it (S9 G6); hidden: G8
+			continue
+		if a.path_i < (a.path as PackedVector3Array).size():
+			_step(a, dt)
+			if a.path_i >= (a.path as PackedVector3Array).size():
+				a.rest = randf_range(3.0, 9.0)
+				_play(a, "idle")
+		else:
+			a.rest -= dt
+			if a.rest <= 0.0:
+				_pick_goal(a)
+	_separate(dt)
+
+
+func _play(a: Dictionary, name: String) -> void:
+	var p: AnimationPlayer = a.player
+	if p != null and p.has_animation(name) and p.current_animation != name:
+		p.play(name, 0.2)
+
+
+func _pick_goal(a: Dictionary) -> void:
+	var node: Node3D = a.node
+	for tries in 4:
+		var ang := randf() * TAU
+		var r := randf_range(1.5, WANDER)
+		var aim: Vector3 = a.home + Vector3(cos(ang) * r, sin(ang) * r, 0.5)
+		var f = storage.nav_floor(aim, 2)
+		if f == null or absf((f as Vector3).z - (a.home as Vector3).z) > 2.0:
+			continue
+		var path: PackedVector3Array = storage.nav_path(node.position, f)
+		if path.size() < 2:
+			continue
+		var length := 0.0
+		for i in range(1, path.size()):
+			length += path[i].distance_to(path[i - 1])
+		if length > WANDER * 2.0:
+			continue
+		a.path = path
+		a.path_i = 1
+		_play(a, "walk")
+		return
+	a.rest = randf_range(2.0, 5.0)
+
+
+func _step(a: Dictionary, dt: float) -> void:
+	var node: Node3D = a.node
+	var left: float = a.speed * dt
+	var path: PackedVector3Array = a.path
+	while left > 0.0 and a.path_i < path.size():
+		var to: Vector3 = path[a.path_i]
+		var delta := to - node.position
+		var d := Vector2(delta.x, delta.y).length()
+		if d <= maxf(left, 1e-3):
+			node.position = to
+			left -= d
+			a.path_i += 1
+		else:
+			var flat := Vector3(delta.x, delta.y, 0) / d
+			node.position += flat * left + Vector3(0, 0, delta.z * left / d)
+			_face(a, flat)
+			left = 0.0
+
+
+func _face(a: Dictionary, m: Vector3) -> void:
+	# the model's forward is +X (10 M1); its own scale kept
+	var node: Node3D = a.node
+	node.basis = Basis(Vector3(0, 0, 1), atan2(m.y, m.x)).scaled(a.scale)
+
+
+# M9: walkers pushed out of each other, of resting actors and of the hero.
+func _separate(dt: float) -> void:
+	var k := minf(1.0, dt * 8.0)
+	for a in actors:
+		if not a.walk or a.held or not (a.node as Node3D).visible:   # held: a cutscene drives it (S9 G6); hidden: G8
+			continue
+		var node: Node3D = a.node
+		var push := Vector3.ZERO
+		for b in actors:
+			if b == a or not (b.node as Node3D).visible:
+				continue
+			push += _push(node.position, (b.node as Node3D).position, a.radius + b.radius)
+		# a leading person is not held up by the hero: he is the one who steps aside (hero.gd)
+		if hero != null and not a.get("leading", false):
+			push += _push(node.position, hero.position, a.radius + float(hero.get("radius") if "radius" in hero else HERO_RADIUS))
+		if push.length() < 1e-3:
+			continue
+		var aim := node.position + push * k
+		var f = storage.nav_floor(aim + Vector3(0, 0, 0.25), 0)
+		if f != null and absf((f as Vector3).z - node.position.z) <= CLIMB:
+			node.position = Vector3(aim.x, aim.y, (f as Vector3).z)
+
+
+func _push(p: Vector3, o: Vector3, reach: float) -> Vector3:
+	var d := Vector2(p.x - o.x, p.y - o.y)
+	var l := d.length()
+	if l >= reach or absf(p.z - o.z) > 2.0:
+		return Vector3.ZERO
+	if l < 1e-3:
+		d = Vector2(1, 0)
+		l = 1e-3
+	var out := d / l * (reach - l)
+	return Vector3(out.x, out.y, 0)
+
+
+# For checks: how far each wanderer is from home, and the closest two walkers' gap.
+func report() -> String:
+	var moved := 0
+	var far := 0.0
+	var gap := INF
+	for a in actors:
+		if not a.walk or a.held:   # held: a cutscene drives it (S9 G6)
+			continue
+		var d: float = (a.node as Node3D).position.distance_to(a.home)
+		far = maxf(far, d)
+		if d > 0.5:
+			moved += 1
+		for b in actors:
+			if b != a and b.walk:
+				var g: float = Vector2((a.node as Node3D).position.x - (b.node as Node3D).position.x,
+					(a.node as Node3D).position.y - (b.node as Node3D).position.y).length() - a.radius - b.radius
+				gap = minf(gap, g)
+	return "%d actors, %d moved from home (farthest %.1f m), closest walkers' gap %.2f m" % [actors.size(), moved, far, gap]
+
+
+# A part model (GLB bytes) under the actor, its skeleton following `skel` by bone name.
+func _wear(node: Node3D, skel: Skeleton3D, glb: PackedByteArray) -> void:
+	if glb.is_empty():
+		return
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	if doc.append_from_buffer(glb, "", state) != OK:
+		return
+	var scene := doc.generate_scene(state)
+	var own := scene.find_children("*", "Skeleton3D", true, false)
+	if own.is_empty():
+		scene.free()
+		return
+	# as the scene viewer's templates: the GLB's Y-up turn undone (the world node turns it all)
+	for c in scene.get_children():
+		if c is Node3D:
+			(c as Node3D).transform = Transform3D.IDENTITY
+	node.add_child(scene)
+	var follow = PoseFollowerScript.new()
+	scene.add_child(follow)
+	follow.setup(skel, own[0])
+
+
+# ---- saving (save_game.gd's "objects" part) ----
+# What the hero changed in the world, by world: the doors opened and the actors felled or broken.
+# An actor is named by its record and the place its marker gave it (`home`): the scene's actors
+# carry no id of their own here. Ours: that the felled stay felled (when the game brings
+# monsters back is the server's), and SAVE_AT.
+const SAVE_AT := 0.5             # ours: m within which a saved place is that of a scene's actor
+var save_world := -1             # the world's SNO (the prologue sets it)
+var _saved_objects := {}
+
+
+func to_save() -> Dictionary:
+	var out: Dictionary = _saved_objects.duplicate(true)
+	if save_world <= 0:
+		return out
+	var opened: Array = []
+	var dead: Array = []
+	for a in actors:
+		var h: Vector3 = a.get("home", Vector3.ZERO)
+		if a.get("opened", false):
+			opened.append([int(a.get("actor", -1)), h.x, h.y, h.z])
+		if a.get("dead", false):
+			dead.append([int(a.get("actor", -1)), h.x, h.y, h.z])
+	if not (out.get("worlds") is Dictionary):
+		out["worlds"] = {}
+	out.worlds[str(save_world)] = {"opened": opened, "dead": dead}
+	return out
+
+
+func from_save(d: Dictionary) -> void:
+	_saved_objects = d
+	var w = (d.get("worlds", {}) as Dictionary).get(str(save_world)) if d.get("worlds") is Dictionary else null
+	if not (w is Dictionary):
+		return
+	var n := [0, 0]
+	if hero != null and "bodies" in hero and hero.get("bodies") != null:
+		hero.get("bodies").wake_saved(w.get("dead"))   # felled things that stand in bodies.gd
+	for a in actors:
+		if _saved_has(w.get("opened"), a) and _open(a):
+			# open already: the clip at its end
+			(a.player as AnimationPlayer).advance((a.player as AnimationPlayer).get_animation("open").length)
+			n[0] += 1
+		if _saved_has(w.get("dead"), a) and not a.get("dead", false):
+			a.dead = true
+			a.radius = 0.0
+			a.walk = false
+			if is_instance_valid(a.node):
+				(a.node as Node3D).visible = false   # the body is gone, as after the game's fade
+			n[1] += 1
+	print("ambient: from the save: %d doors open, %d actors felled" % n)
+
+
+func _saved_has(list, a: Dictionary) -> bool:
+	if not (list is Array):
+		return false
+	var h: Vector3 = a.get("home", Vector3.ZERO)
+	for e in list:
+		if e is Array and e.size() >= 4 and int(e[0]) == int(a.get("actor", -1)) and Vector3(e[1], e[2], e[3]).distance_to(h) <= SAVE_AT:
+			return true
+	return false

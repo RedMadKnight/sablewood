@@ -1,0 +1,1342 @@
+extends Control
+# Play's HUD from the game's own dialogs (docs/11_ui.md, HUD): the objective tracker
+# (ObjectiveTracker, 271765: a quest_template entry, its name and objective_template lines) and the
+# minimap (Minimap, 4016: its frame, the area's name, the time-of-day icon, the clock).
+#
+# The minimap's map: each loaded scene's own minimap mask (texture mmap_<scene name>, white where
+# the way is open), drawn at the scene's place and coloured as parchment, turned so that the
+# camera's forward is up, the hero's arrow in the middle.
+# Ours (not read): the colours (picked from the game's picture of the prologue), the scale
+# (MAP_METRES across the map window), the arrow's drawing.
+
+const UiDialog = preload("res://viewer/ui_dialog.gd")
+const Weather = preload("res://viewer/weather.gd")
+const Rules = preload("res://viewer/rules.gd")
+const GameText = preload("res://viewer/game_text.gd")
+const TRACKER := 271765
+const MINIMAP := 4016
+# The bottom bar: the game's ActionBar dialog. It holds three layouts of one template (PlayerLeft,
+# PlayerAlternate, PlayerRight: the bar's place from the game's options and couch co-op); shown here
+# is the centred one. Of its parts the standing ones are shown (ACTIONBAR_SHOWN): the health and
+# resource globes, the skill bar with the experience bar, the frame's sculptures, the potion and
+# evade buttons. The rest the game turns on by events (toasts, low-health vignette, globe states,
+# mount and class widgets) and stays off.
+# Ours: the choice of the centred layout, and its patch: its eHorizontalAnchoring 3 with nWidth 953
+# reads here as "stretched" and is set to centred.
+# Not done: the globes' fill by life and resource, the skills' icons, cooldowns and input.
+const ACTIONBAR := 48932
+const ACTIONBAR_LAYOUT := "PlayerAlternate"
+const ACTIONBAR_SHOWN := ["HealthBall", "ManaBall", "FrameSculptureDemon", "FrameSculptureAngel",
+	"MiniButton_Potion", "MiniButton_Evade", "SkillBarContainer", "Character"]
+const ACTIONBAR_PATCH := {"PlayerAlternate": {"eHorizontalAnchoring": 1, "nLeft": 0, "nRight": 0}}
+# Inside the shown parts, what the game turns on by state: mount and class widgets, glows, the
+# fortify and low-resource overlays, the depth-prepass pieces (drawn for the globes' 3D liquid,
+# which is not made here), the paragon and max-level bars, the co-op player marks.
+const ACTIONBAR_HIDDEN := ["Mount_Elements", "Barbarian_Pips", "SkillGlowStack", "LowResource", "UnlimitedResourceBallActor",
+	"ResourceDivider", "ManaBallFrame_Warlock_Divider", "HealthFortified", "HealthFortifiedTotal", "LocalPlayerIndicator",
+	"StatusIndicator", "DeathStatus", "AltLevel", "CharacterTextBinding", "CharacterButton_level_paragon",
+	"CharacterButton_level_paragon_partition", "ParagonExperience", "MaxLevel",
+	"HealthBallBackground_Depth_Prepass", "ResourceBackground_Depth_Prepass", "BlackOverlay_Depth_Prepass",
+	# a slot's own states (active buff, stacks, cooldown, the stolen-skill effect)
+	"buffactive", "bars", "timer_visual", "rechargetimer_visual", "Mephisto_SkillSteal_VFX", "buffstack", "textstackcount",
+	"timertext", "SkillSlotLockedText",
+	# the globes' click catchers (buttons without a picture, drawn here as plain squares)
+	"HealthBall_ClickEater", "ManaBall_ClickEater"]
+# Ours: the globes' backgrounds are square pictures the game shows through the round liquid; here
+# they are cut to the circle.
+const ROUND_PARTS := ["HealthBallBackground", "ResourceBackground"]
+const ROUND_SHADER := "shader_type canvas_item;\nvoid fragment() { COLOR.a *= 1.0 - smoothstep(0.40, 0.42, distance(UV, vec2(0.5))); }"
+# Ours: the globe's liquid. The game draws it with a 3D actor (HealthBallActor, ResourceBallActor),
+# not made here; a flat disc in the globe stands for it, filled from the bottom to `life` (0..1).
+# The resource globe stays empty: no resource is counted yet (the barbarian's fury starts at 0).
+const LIFE_SHADER := "shader_type canvas_item;\nuniform float fill = 1.0;\nvoid fragment() { float d = distance(UV, vec2(0.5)); float a = 1.0 - smoothstep(0.40, 0.42, d); a *= step(1.0 - (0.08 + fill * 0.84), UV.y); vec3 c = mix(vec3(0.55, 0.03, 0.03), vec3(0.25, 0.0, 0.0), d * 2.0); COLOR = vec4(c + vec3(0.25) * smoothstep(0.12, 0.0, distance(UV, vec2(0.36, 0.3))), a); }"
+var life := 1.0:
+	set(v):
+		life = clampf(v, 0.0, 1.0)
+		if _life_mat != null:
+			_life_mat.set_shader_parameter("fill", life)
+var _life_mat: ShaderMaterial = null
+# The key prompts on the bar. Each slot's label (BAR_KEYS: the label's control, the key, the pad
+# button) shows what the action is bound to. From the game's files: the picture of a mouse button
+# (string list KeyNames: MOUSE1 = "{icon:lmb, 2.0}", a frame named by the GBID hash of "lmb") and of
+# a pad button (atlas 2DUIFontIcons_XB1: frames "<button>_xb1", button1..4 = A B X Y, l1 r1 = LB RB,
+# l2 r2 = LT RT). With a pad plugged in the pad's pictures show; the last device used wins (a key
+# or mouse button brings the keys back).
+# Ours: the bindings themselves (the game keeps them in the player's settings, not in its data;
+# these are its defaults, the pad's as on the game's screen), the pad pictures' size, their place
+# (the label's; the game moves them under the slots), and the Xbox pictures for every pad.
+const BAR_KEYS := [["SkillButton1_Text", "1", "button4"], ["SkillButton2_Text", "2", "r1"], ["SkillButton3_Text", "3", "l2"],
+	["SkillButton4_Text", "4", "r2"], ["SkillButtonLeft_Text", "MOUSE1", "button1"], ["SkillButtonRight_Text", "MOUSE2", "button3"],
+	["Potion_Text", "Q", "l1"], ["Evade_Text", "SPACE", "button2"]]
+const KEY_NAMES := 4132
+const PAD_SUFFIX := "_xb1"
+const KEY_ICON_PX := 34.0
+var pad_mode := false
+var _key_labels := []   # [label, picture, key, pad button]
+func _build_prompts(layout: Node) -> void:
+	for e in BAR_KEYS:
+		for l in layout.find_children(e[0], "Label", true, false):
+			var pic := TextureRect.new()
+			pic.name = "prompt"
+			pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			pic.size = Vector2(KEY_ICON_PX, KEY_ICON_PX)
+			(l as Label).get_parent().add_child(pic)
+			_key_labels.append([l, pic, e[1], e[2]])
+	# for checks without a pad: -- --pad-prompts
+	pad_mode = not Input.get_connected_joypads().is_empty() or "--pad-prompts" in OS.get_cmdline_user_args()
+	Input.joy_connection_changed.connect(func(_id, on):
+		pad_mode = on if on else not Input.get_connected_joypads().is_empty()
+		_show_prompts())
+	_show_prompts()
+
+
+func _icon_named(n: String) -> Texture2D:
+	return bar.image(UiDialog.name_hash(n)) if bar != null else null
+
+
+func _show_prompts() -> void:
+	for e in _key_labels:
+		var l := e[0] as Label
+		var pic := e[1] as TextureRect
+		if not is_instance_valid(l):
+			continue
+		var tex: Texture2D = null
+		var text := ""
+		if pad_mode:
+			tex = _icon_named(String(e[3]) + PAD_SUFFIX)
+		if tex == null:
+			# the key's shown name: "{icon:<frame>, <scale>}" or a plain text; an icon without a
+			# frame (the KeyPrompt_ key caps are not pictures in the atlases read) shows the key
+			var shown := String(Game.storage.text(KEY_NAMES, String(e[2])))
+			if shown.begins_with("{icon:"):
+				tex = _icon_named(shown.trim_prefix("{icon:").get_slice(",", 0).strip_edges().trim_suffix("}"))
+				text = "" if tex != null else String(e[2]).capitalize()
+			else:
+				shown = GameText.plain(shown)
+				text = shown if shown != "" else String(e[2]).capitalize()
+		l.text = text
+		l.visible = tex == null
+		pic.texture = tex
+		pic.visible = tex != null
+		pic.position = l.position + (l.size - pic.size) * 0.5
+
+
+func _input(e: InputEvent) -> void:
+	var pad := e is InputEventJoypadButton or (e is InputEventJoypadMotion and absf((e as InputEventJoypadMotion).axis_value) > 0.5)
+	var keys := e is InputEventKey or e is InputEventMouseButton
+	if (pad and not pad_mode) or (keys and pad_mode):
+		pad_mode = pad
+		_show_prompts()
+
+
+var bar: UiDialog
+var bar_root: Control
+const MAP_METRES := 110.0                      # ours: metres across the minimap's map window
+const OPEN_COLOR := Color(0.89, 0.85, 0.75)     # ours: the open way (the game's picture)
+const CLOSED_COLOR := Color(0.55, 0.50, 0.42)   # ours: rock and cliffs
+const EDGE_COLOR := Color(0.36, 0.31, 0.25)     # ours: the line between them
+const MMAP_GROUP := 44                          # textures
+
+const TRACKER_HIDDEN := ["emptyTracker_container", "dungeon_stackpanel", "localevent_stackpanel", "nearbyevent_stackpanel",
+	"dungeon_invasion_stackpanel", "bounty_stackpanel", "progressupdate_stackpanel", "pvp_openworld_stackpanel",
+	"pvp_vesselofhatred_stackpanel", "helltide_stackpanel", "Shared_Info_Stack", "Mastery_Stack", "event_progress_stack",
+	"vertical_progress_bars", "player_indicator", "objectiveText_Optional", "objectiveText_Reward",
+	"objectiveProgressBarStack", "objectivePass", "objectiveFail", "SQ_Indent"]
+const MINIMAP_HIDDEN := ["map_hotkey", "store_purchase_status_indicator", "devicebattery", "minimap_pvp_helltide_frame",
+	"minimap_tutorial_anchor", "minimap_pve_arrow_region", "overlay_map_container", "Mini_Toast_Area",
+	"ButcherTide_HorizontalStackPanel", "SSF_stack", "hardcoreSSF_stack", "hardcore_stack", "DifficultyName",
+	"Difficulty_Icon", "Reminder_String", "priority_quest"]
+const MINIMAP_SHOWN := ["MinimapStack", "Reminder_Content"]
+# ours: ZoneTime's nBottom (1075) reads as its distance from the screen's bottom, not as a margin in
+# the minimap's stack (as a margin it pushes the map 1 000 px down)
+const MINIMAP_PATCH := {"ZoneTime": {"nBottom": 0}}
+
+var view = null                 # the scene viewer: world, hero, camera
+var ui = null                   # SwUi
+var tracker: UiDialog
+var tracker_root: Control
+var minimap: UiDialog
+var minimap_root: Control
+var map_draw: Control = null
+var quest_entry: Control = null
+var _tiles := []                # [Texture2D, origin (x, y), size m]
+var _mmaps := {}                # scene name -> texture SNO
+# The map shows only what the hero has uncovered: round him, the game's reveal radius
+# (GlobalUIData.flMinimapRevealRadius, the globals' record "ui"). Kept as a cover over the tiles:
+# one pixel per FOG_M metres of the loaded scenes' square, clear where he has been.
+# Ours: the cover's grain and its soft edge (FOG_EDGE m); the game's fade time is not played.
+const GLOBALS_GROUP := 21
+const FOG_M := 1.0
+const FOG_EDGE := 4.0
+var _reveal_r := 20.0           # used when the record gives none
+var _fog: Image
+# The tracked objective's place (the quest runner's `target`, the objective's marker in the game's
+# records): a mark on the map, held at the map's edge when the place is farther than the window.
+# Ours: the mark's drawing and colours (the game's own icon is not read yet).
+var goal_from = null
+const GOAL_COLOR := Color(0.95, 0.78, 0.25)
+var _fog_tex: ImageTexture
+var _fog_rect := Rect2()        # the cover's square, world metres
+var _fog_at := Vector2(INF, INF)
+var _clock_t := 0.0
+
+
+func setup(p_view) -> bool:
+	view = p_view
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var t0 := Time.get_ticks_msec()
+	# the reader the loading screen's read-ahead made, its frames built (ui_dialog.gd read_ahead);
+	# else a new one
+	UiDialog.take_reader()
+	ui = UiDialog.shared_reader(Game.storage)   # the one reader of the picture frames
+	if ui == null:
+		return false
+	# what was read ahead and no screen asked for is let go once the late sheets are read
+	# (loading_gone); the timer is for a start where the loading picture's end is never told
+	get_tree().create_timer(300.0).timeout.connect(func():
+		if not _later_asked:
+			UiDialog.drop_ahead())
+	var t1 := Time.get_ticks_msec()
+	tracker = UiDialog.new(Game.storage, ui)
+	for n in TRACKER_HIDDEN:
+		tracker.hidden[n] = true
+	tracker_root = tracker.build(TRACKER)
+	UiDialog.prof_report("hud: tracker")
+	add_child(tracker_root)
+	var t2 := Time.get_ticks_msec()
+	minimap = UiDialog.new(Game.storage, ui)
+	for n in MINIMAP_HIDDEN:
+		minimap.hidden[n] = true
+	minimap.patch = MINIMAP_PATCH.duplicate(true)
+	minimap_root = minimap.build(MINIMAP)
+	UiDialog.prof_report("hud: minimap")
+	# the screen's other branches (the big map's overlay, toasts, event trackers: Helltide, seasonal
+	# events, PvP...) are the game's own to turn on during their events; at the start none is
+	if minimap.main != null:
+		for ch in minimap.main.get_children():
+			if ch is Control and ch.has_meta("ui_style") and not String(ch.name) in MINIMAP_SHOWN:
+				ch.visible = false
+	add_child(minimap_root)
+	var host = minimap.nodes.get("minimap_pve_main_world")
+	if host is Control:
+		# the map window is an instance of the Map dialog's map layer: its pins and event icons are
+		# filled by the game at run time (none at the start); our drawing takes their place
+		for ch in host.get_children():
+			if ch is CanvasItem:
+				ch.visible = false
+		map_draw = Control.new()
+		map_draw.name = "map_draw"
+		map_draw.clip_contents = true
+		map_draw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		map_draw.set_anchors_preset(Control.PRESET_FULL_RECT)
+		map_draw.draw.connect(_draw_map)
+		host.add_child(map_draw)
+	var t3 := Time.get_ticks_msec()
+	bar = UiDialog.new(Game.storage, ui)
+	bar.patch = ACTIONBAR_PATCH.duplicate(true)
+	bar.templates_by_hash = true
+	bar.root_only = [ACTIONBAR_LAYOUT]   # the other layouts are never shown: not built
+	for n in ACTIONBAR_HIDDEN:
+		bar.hidden[n] = true
+	bar_root = bar.build(ACTIONBAR)
+	UiDialog.prof_report("hud: action bar")
+	var parts := [["the bar's build", Time.get_ticks_msec() - t3]]   # for the log: where the time after it goes
+	var part_from := Time.get_ticks_msec()
+	if bar.main != null:
+		for part in bar.main.get_children():
+			if not (part is Control) or not part.has_meta("ui_style"):
+				continue
+			if String(part.name) != ACTIONBAR_LAYOUT:
+				part.visible = false
+				continue
+			for ch in part.get_children():
+				if ch is Control and ch.has_meta("ui_style") and not String(ch.name) in ACTIONBAR_SHOWN:
+					ch.visible = false
+			_build_prompts(part)
+	parts.append(["layouts hidden and the key prompts", Time.get_ticks_msec() - part_from])
+	part_from = Time.get_ticks_msec()
+	# after the layouts are chosen: only the shown one gets the liquid and the round cuts
+	var round := Shader.new()
+	round.code = ROUND_SHADER
+	for n in bar_root.find_children("HealthBallBackground", "Control", true, false):
+		if _shown_in(n, bar_root) and _life_mat == null:
+			var disc := ColorRect.new()
+			disc.name = "life_disc"
+			disc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			disc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			var ls := Shader.new()
+			ls.code = LIFE_SHADER
+			_life_mat = ShaderMaterial.new()
+			_life_mat.shader = ls
+			_life_mat.set_shader_parameter("fill", life)
+			disc.material = _life_mat
+			n.add_child(disc)
+	for n in bar_root.find_children("*", "Control", true, false):
+		if String(n.name) in ROUND_PARTS and _shown_in(n, bar_root):
+			for t in n.get_children():
+				if t is TextureRect:
+					var m := ShaderMaterial.new()
+					m.shader = round
+					(t as TextureRect).material = m
+	parts.append(["shaders", Time.get_ticks_msec() - part_from])
+	part_from = Time.get_ticks_msec()
+	_build_resource()
+	parts.append(["resource", Time.get_ticks_msec() - part_from])
+	part_from = Time.get_ticks_msec()
+	add_child(bar_root)
+	world_draw = Control.new()
+	world_draw.name = "world_draw"
+	world_draw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	world_draw.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	world_draw.draw.connect(_draw_world)
+	add_child(world_draw)
+	move_child(world_draw, 0)   # under the tracker and the minimap
+	parts.append(["the bar added to the tree", Time.get_ticks_msec() - part_from])
+	part_from = Time.get_ticks_msec()
+	_read_tiles()
+	parts.append(["map tiles", Time.get_ticks_msec() - part_from])
+	part_from = Time.get_ticks_msec()
+	resized.connect(_layout)
+	_layout()
+	parts.append(["layout", Time.get_ticks_msec() - part_from])
+	var t4 := Time.get_ticks_msec()
+	var part_texts: PackedStringArray = []
+	for e in parts:
+		part_texts.append("%s %d" % [e[0], int(e[1])])
+	print("hud: action bar and the rest: %s (ms)" % ", ".join(part_texts))
+	UiDialog.prof_report("hud: after the action bar's build")
+	print("hud: built in %d ms (frames %d, tracker %d, minimap %d, action bar and the rest %d)" % [t4 - t0, t1 - t0, t2 - t1, t3 - t2, t4 - t3])
+	return true
+
+
+# Whether `n` and everything up to `top` is set visible (the dialog is not in the tree yet).
+# The experience bar: the action bar's "ExperienceProgress", a UIProgressBarStyle, which the
+# dialog builder does not draw. Its pictures are the style's own
+# (tProgressBarBase.hOptionalUIProgressBarBaseFields: hProgressBackgroundImage,
+# hProgressForegroundImage), found in the dialog's record by the control's name; the foreground is
+# cut to the part of the level the hero has (hero.gd `experience` of stats.gd xp_to_next: the
+# game's ExperienceTable.nDeltaXP). Ours: the foreground taken as the fill, cut from the left;
+# hProgressFillLineImage (the bright line at the fill's end) and the smoothing (eSmoothing) are
+# not drawn.
+var _xp_clip: Control = null
+var _xp_built := false
+var experience := 0.0:
+	set(v):
+		experience = clampf(v, 0.0, 1.0)
+		if _xp_clip != null and is_instance_valid(_xp_clip):
+			_xp_clip.anchor_right = experience
+
+
+static func _style_named(v, name: String):
+	if v is Dictionary:
+		if String(v.get("szName", "")) == name and v.get("ptInlineStyle") is Array:
+			return v
+		for x in v.values():
+			var r = _style_named(x, name)
+			if r != null:
+				return r
+	elif v is Array:
+		for x in v:
+			var r = _style_named(x, name)
+			if r != null:
+				return r
+	return null
+
+
+# Reads of the game's files for the bar go through the one worker (game.gd run): the storage
+# is one for both threads. The worker is seldom idle while the world streams in (each job's end
+# starts the next), so a job that was refused waits here and is started the moment the worker
+# falls free (Game.busy_changed), ahead of the stream's next job, which then asks again.
+var _worker_jobs: Array = []   # [work, done] waiting
+func _on_worker(work: Callable, done: Callable) -> void:
+	if Game.run(work, done):
+		return
+	_worker_jobs.append([work, done])
+	if not Game.busy_changed.is_connected(_worker_free):
+		Game.busy_changed.connect(_worker_free)
+
+
+func _worker_free(is_busy: bool) -> void:
+	if is_busy or _worker_jobs.is_empty() or not is_inside_tree():
+		return
+	var j: Array = _worker_jobs[0]
+	if Game.run(j[0], j[1]):
+		_worker_jobs.pop_front()
+
+
+func _read_experience() -> Array:
+	const NAME := "ExperienceProgress"
+	var w = _style_named(JSON.parse_string(Game.storage.record_json(ACTIONBAR)), NAME)
+	var f: Dictionary = {}
+	if w is Dictionary and not (w.ptInlineStyle as Array).is_empty() and w.ptInlineStyle[0] is Dictionary:
+		f = w.ptInlineStyle[0].get("tProgressBarBase", {}).get("hOptionalUIProgressBarBaseFields", {})
+	var out := []
+	for key in ["hProgressBackgroundImage", "hProgressForegroundImage"]:
+		var h = f.get(key, {})
+		out.append(bar.image(int(h.get("hImageHandle", 0))) if h is Dictionary and int(h.get("hImageHandle", 0)) != 0 else null)
+	return out
+
+
+func _build_experience(pictures: Array) -> void:
+	const NAME := "ExperienceProgress"
+	if bar_root == null or not is_instance_valid(bar_root):
+		return
+	var host: Control = null
+	for n in bar_root.find_children(NAME, "Control", true, false):
+		if _shown_in(n, bar_root):
+			host = n
+			break
+	if host == null:
+		return
+	var back: Texture2D = pictures[0] if pictures.size() > 0 else null
+	var fore: Texture2D = pictures[1] if pictures.size() > 1 else null
+	if back != null:
+		var b := TextureRect.new()
+		b.texture = back
+		b.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		b.stretch_mode = TextureRect.STRETCH_SCALE
+		b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		host.add_child(b)
+	_xp_clip = Control.new()
+	_xp_clip.name = "experience_fill"
+	_xp_clip.clip_contents = true
+	_xp_clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_xp_clip.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_xp_clip.anchor_right = experience
+	host.add_child(_xp_clip)
+	var fill: Control
+	if fore != null:
+		var t := TextureRect.new()
+		t.texture = fore
+		t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		t.stretch_mode = TextureRect.STRETCH_SCALE
+		fill = t
+	else:
+		var cr := ColorRect.new()
+		cr.color = Color(Rules.text("hud.experience_color", "d9a633"))   # ours: a plain bar when the record names no picture
+		fill = cr
+	fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_xp_clip.add_child(fill)
+	# the fill keeps the whole bar's size while its window narrows
+	var fit := func(): fill.size = host.size
+	host.resized.connect(fit)
+	fit.call()
+	print("hud: experience bar, background %s, foreground %s" % [back != null, fore != null])
+
+
+# The resource globe: a flat disc in "ResourceBackground", as the life globe's, filled to the
+# hero's resource (hero.gd resource of resource_max). Ours: the disc and its colour
+# (hud.resource_color in rules.gd; the game shows the class's own 3D liquid, the class record's
+# snoActorResourceGlobe, which is not made here).
+var _resource_mat: ShaderMaterial = null
+func _build_resource() -> void:
+	for n in bar_root.find_children("ResourceBackground", "Control", true, false):
+		if _shown_in(n, bar_root) and _resource_mat == null:
+			var disc := ColorRect.new()
+			disc.name = "resource_disc"
+			disc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			disc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			var col := Color(Rules.text("hud.resource_color", "2a4fb0"))
+			var sh := Shader.new()
+			sh.code = LIFE_SHADER.replace("vec3(0.55, 0.03, 0.03)", "vec3(%f, %f, %f)" % [col.r, col.g, col.b]).replace("vec3(0.25, 0.0, 0.0)", "vec3(%f, %f, %f)" % [col.r * 0.4, col.g * 0.4, col.b * 0.4])
+			_resource_mat = ShaderMaterial.new()
+			_resource_mat.shader = sh
+			_resource_mat.set_shader_parameter("fill", 0.0)
+			disc.material = _resource_mat
+			n.add_child(disc)
+
+
+# The skills' pictures on the bar: each power's own icon (PowerDefinition.hIconNormal, an image
+# handle; stats.gd power_use "icon") in the bar's slot buttons, "SkillButton1".."SkillButton4"
+# for the hero's bar slots (hero.gd skills) and "SkillButtonLeft" for the basic attack. A slot
+# that cannot be used now (hero.skill_block: level, cooldown, resource) is dimmed.
+# Ours: which slot shows what (the game's bar is the player's own arrangement), the dimming
+# (hud.skill_dim), and the picture laid over the whole button.
+const SKILL_SLOTS := ["SkillButton1", "SkillButton2", "SkillButton3", "SkillButton4"]
+var _skill_dimmed := {}    # slot -> the last skill_block answer shown
+var _skill_icons := {}     # slot (-1: the basic attack) -> TextureRect
+var _skills_shown = null   # the hero's skills the icons were made for
+func _skill_icon(button: String, tex: Texture2D) -> TextureRect:
+	if tex == null:
+		# an emptied slot: the picture it had goes
+		for n in bar_root.find_children(button, "Control", true, false):
+			var was = n.get_node_or_null("skill_icon")
+			if was != null:
+				was.free()
+		return null
+	for n in bar_root.find_children(button, "Control", true, false):
+		if _shown_in(n, bar_root):
+			var old = n.get_node_or_null("skill_icon")
+			if old != null:
+				old.free()
+			var t := TextureRect.new()
+			t.name = "skill_icon"
+			t.texture = tex
+			t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			t.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			n.add_child(t)   # over the button's own (empty slot) picture
+			# the key's label stays over the picture
+			for lab in n.find_children(button + "_Text", "Control", true, false):
+				lab.get_parent().move_child(lab, -1)
+				(lab as Control).z_index = 1
+			# ours: the seconds left of the cooldown, over the dimmed picture
+			var left := Label.new()
+			left.name = "cooldown_left"
+			left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			left.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			left.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			left.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			left.add_theme_font_size_override("font_size", 18)
+			left.add_theme_color_override("font_outline_color", Color.BLACK)
+			left.add_theme_constant_override("outline_size", 4)
+			t.add_child(left)
+			return t
+	return null
+
+
+func _skills_tick(hero) -> void:
+	if bar_root == null or not ("skills" in hero):
+		return
+	if not (_skills_shown is Array) or _skills_shown != hero.skills:
+		# the pictures are read from the game's files on the worker (_on_worker)
+		_skills_shown = (hero.skills as Array).duplicate()
+		_skill_icons.clear()
+		var handles := [int(hero.basic_attack.get("icon", 0)) if "basic_attack" in hero else 0]
+		for i in mini(SKILL_SLOTS.size(), hero.skills.size()):
+			handles.append(int(hero.skills[i].get("icon", 0)))
+		_on_worker(func():
+			var out := []
+			for h in handles:
+				out.append(bar.image(int(h)) if int(h) != 0 else null)
+			return out,
+			func(texs):
+				if bar_root == null or not is_instance_valid(bar_root) or not (texs is Array):
+					return
+				var shown := 0
+				for i in range(1, (texs as Array).size()):
+					var t := _skill_icon(SKILL_SLOTS[i - 1], texs[i])
+					if t != null:
+						_skill_icons[i - 1] = t
+						shown += 1
+				var b := _skill_icon("SkillButtonLeft", texs[0])
+				if b != null:
+					_skill_icons[-1] = b
+				print("hud: %d of %d skill icons on the bar, basic attack %s" % [shown, handles.size() - 1, b != null]))
+	var dim := Rules.num("hud.skill_dim", 0.35)
+	for i in _skill_icons:
+		if i >= 0 and is_instance_valid(_skill_icons[i]):
+			var why: String = hero.skill_block(i)
+			var t := _skill_icons[i] as TextureRect
+			var off := why in ["level", "cooldown", "resource"]
+			# self_modulate: the picture alone is dimmed, the seconds over it stay bright
+			t.self_modulate = Color(dim, dim, dim) if off else Color.WHITE
+			var left = t.get_node_or_null("cooldown_left")
+			if left is Label:
+				var s := float(hero.skill_waits.get(i, 0.0)) if "skill_waits" in hero else 0.0
+				(left as Label).text = str(int(ceil(s))) if s > 0.0 else ""
+			if _skill_dimmed.get(i, false) != off:
+				_skill_dimmed[i] = off
+				print("hud: bar slot %d %s" % [i, ("dimmed (%s)" % why) if off else "bright"])
+
+
+func _shown_in(n: Node, top: Node) -> bool:
+	while n != null and n != top:
+		if n is CanvasItem and not (n as CanvasItem).visible:
+			return false
+		n = n.get_parent()
+	return true
+
+
+func _layout() -> void:
+	var k := size.y / UiDialog.DESIGN.y if size.y > 0 else 1.0
+	for pair in [[tracker, tracker_root], [minimap, minimap_root], [bar, bar_root]]:
+		if pair[1] == null:
+			continue
+		(pair[1] as Control).scale = Vector2(k, k)
+		(pair[0] as UiDialog).relayout(pair[1], Vector2(size.x / k, UiDialog.DESIGN.y))
+	if map_draw != null:
+		map_draw.size = (map_draw.get_parent() as Control).size
+		map_draw.position = Vector2.ZERO
+	_show_prompts()
+
+
+# The tracked quest: its name and the current objective (empty: none).
+func set_quest(title: String, objective: String) -> void:
+	if tracker == null:
+		return
+	var stack = tracker.nodes.get("quest_stackpanel")
+	if not (stack is Control):
+		return
+	# A new phase changes the texts only: the entry made from the template stays, and only the
+	# tracker is laid out again (making the entry anew and laying out the map and the action bar
+	# with it held a frame for 0.5 to 1.9 s at every phase).
+	var ts := Time.get_ticks_usec()
+	var had_objective := quest_entry != null and is_instance_valid(quest_entry) and quest_entry.find_child("objective_0", true, false) != null
+	if quest_entry != null and (title == "" or had_objective != (objective != "")):
+		quest_entry.queue_free()
+		quest_entry = null
+	if title == "":
+		_layout_tracker()
+		return
+	if quest_entry == null:
+		quest_entry = tracker.instance_template("quest_template", "quest_entry")
+		if quest_entry == null:
+			return
+		stack.add_child(quest_entry)
+		var lines = quest_entry.find_child("event_entries_stack", true, false)
+		if lines is Control and objective != "":
+			var o := tracker.instance_template("objective_template", "objective_0")
+			if o != null:
+				lines.add_child(o)
+	ts = Game.slow("hud: the quest's entry made", ts)
+	var nm = quest_entry.find_child("event_name", true, false)
+	if nm is Label:
+		nm.text = GameText.plain(title)
+	var tx = quest_entry.find_child("objectiveText", true, false)
+	if tx is Label:
+		tx.text = GameText.plain(objective)
+	_layout_tracker()
+	Game.slow("hud: the tracker laid out", ts)
+
+
+func _layout_tracker() -> void:
+	if tracker_root == null:
+		return
+	var k := size.y / UiDialog.DESIGN.y if size.y > 0 else 1.0
+	(tracker_root as Control).scale = Vector2(k, k)
+	tracker.relayout(tracker_root, Vector2(size.x / k, UiDialog.DESIGN.y))
+
+
+# The area's name at the top of the minimap.
+func set_area(name: String) -> void:
+	var l = minimap.nodes.get("area_name") if minimap != null else null
+	if l is Label:
+		l.text = name
+		# the name's own window alone is laid out again (all three were: 0.14 s of the start)
+		if minimap_root != null and size.y > 0:
+			minimap.relayout(minimap_root, Vector2(size.x / (size.y / UiDialog.DESIGN.y), UiDialog.DESIGN.y))
+		else:
+			_layout()
+
+
+# Over the world: the phase's mark above each place it points at (quest_runner.gd `indicators`), and
+# the name and prompt of the actor the hero can use now (ambient.gd `focus`: a person the quest
+# waits for, a closed door), from the game's texts: the actor's Name (string list Actor_<name>) and
+# InteractOptions "Interact".
+# Ours: the drawing (a diamond PIN_RISE m over the place, text NAME_RISE m over the actor's feet),
+# its font and colours; the game's own nameplate dialog and pin icon are not read yet.
+# The quest's marks are the game's: GlobalUIData.arPrioritySideQuestIcons holds, per kind of quest,
+# the map icons (hIconAvailable / hIconTracked / hIconUntracked) and the effects shown over a
+# person or place (snoParticleOverheadQuest...). The tracked quest's objective takes hIconTracked on
+# the minimap and snoParticleOverheadQuestProgressTracked over the place.
+# Ours: which entry a quest takes. The entries' keys are hashes not read yet; entry QUEST_ICONS_MAIN
+# is the campaign's by its effects' names (NPC_MainQuest...), and every quest played so far is one.
+# Ours too: the icon's size on the minimap and the effect's height over the marker.
+const QUEST_ICONS_MAIN := 4
+const QUEST_ICON_PX := 26.0
+var _quest_icons = null
+var _quest_tex = null
+var _over := {}   # place -> the effect's holder
+func _quest_entry() -> Dictionary:
+	if _quest_icons == null:
+		_quest_icons = {}
+		var arr = _ui_globals().get("arPrioritySideQuestIcons", [])
+		if arr is Array and arr.size() > QUEST_ICONS_MAIN and arr[QUEST_ICONS_MAIN] is Dictionary:
+			_quest_icons = arr[QUEST_ICONS_MAIN]
+	return _quest_icons
+
+
+# The interface's globals (GlobalUIData: the record named "ui" among the globals), read once.
+var _globals = null
+func _ui_globals() -> Dictionary:
+	if _globals == null:
+		_globals = {}
+		for e in Game.storage.toc_entries(GLOBALS_GROUP):
+			if String(e.name) == "ui":
+				var j = JSON.parse_string(Game.storage.record_json(int(e.id)))
+				if j is Dictionary and j.get("ptContent") is Array and (j.ptContent as Array).size() > 0:
+					_globals = j.ptContent[0]
+	return _globals
+
+
+func _quest_icon() -> Texture2D:
+	if _quest_tex == null:
+		var t: Texture2D = minimap.image(int(_quest_entry().get("hIconTracked", 0))) if minimap != null else null
+		_quest_tex = t if t != null else false
+	return _quest_tex if _quest_tex is Texture2D else null
+
+
+# The effect over each place the phase points at, made when the place appears and freed with it.
+func _overhead_marks() -> void:
+	var places: Array = goal_from.indicators if goal_from != null and is_instance_valid(goal_from) else []
+	# a place that moved a little is the same mark going with its person (a led phase): the
+	# effect goes along instead of being made anew
+	for k in _over.keys():
+		if k in places:
+			continue
+		var moved := false
+		for p: Vector3 in places:
+			if not _over.has(p) and p.distance_to(k) < 1.0 and is_instance_valid(_over[k]):
+				(_over[k] as Node3D).position += p - (k as Vector3)
+				_over[p] = _over[k]
+				moved = true
+				break
+		if not moved and is_instance_valid(_over[k]):
+			_over[k].queue_free()
+		_over.erase(k)
+	var fx = _quest_entry().get("snoParticleOverheadQuestProgressTracked")
+	var sno := int(fx.get("sno", -1)) if fx is Dictionary else -1
+	if sno <= 0 or view == null or not view.has_method("spawn_particle") or view.get("world") == null:
+		return
+	for p: Vector3 in places:
+		if not _over.has(p):
+			var holder := Node3D.new()
+			holder.name = "quest_mark"
+			(view.world as Node3D).add_child(holder)
+			view.spawn_particle(sno, p + Vector3(0, 0, PIN_RISE), holder)
+			_over[p] = holder
+			print("hud: quest mark effect %d over %s, %d nodes" % [sno, p, holder.get_child_count()])
+
+
+const INTERACT_TEXTS := 557647
+const PIN_RISE := 3.1
+const NAME_RISE := 2.3
+var world_draw: Control
+func _to_screen(p: Vector3):
+	var cam = view.camera
+	if cam == null or view.world == null or not (cam is Camera3D):
+		return null
+	var w: Vector3 = (view.world as Node3D).global_transform * p
+	if (cam as Camera3D).is_position_behind(w):
+		return null
+	return (cam as Camera3D).unproject_position(w)
+
+
+func _draw_world() -> void:
+	if view == null or view.hero == null or not visible:
+		return
+	for gt: Vector3 in (goal_from.indicators if goal_from != null and is_instance_valid(goal_from) else []):
+		var s = _to_screen(gt + Vector3(0, 0, PIN_RISE))
+		if s == null or (_over.has(gt) and is_instance_valid(_over[gt]) and _over[gt].get_child_count() > 0):
+			continue   # the game's effect stands there
+		var c: Vector2 = s
+		# the effect's kind is not drawn yet (its emitter comes back empty): the same quest's map
+		# icon stands in its place
+		var qi := _quest_icon()
+		if qi != null:
+			var qs := Vector2(QUEST_ICON_PX, QUEST_ICON_PX) * 1.6
+			world_draw.draw_texture_rect(qi, Rect2(c - qs * 0.5, qs), false)
+			continue
+		var d := 9.0
+		var dia := PackedVector2Array([c + Vector2(0, -d * 1.4), c + Vector2(d, 0), c + Vector2(0, d * 1.4), c + Vector2(-d, 0)])
+		world_draw.draw_colored_polygon(dia, GOAL_COLOR)
+		dia.append(dia[0])
+		world_draw.draw_polyline(dia, Color(0.1, 0.08, 0.06), 2.0)
+	var hero = view.hero
+	_draw_target()
+	_draw_talk_marks(hero)
+	if hero.get("ambient") == null or not hero.ambient.has_method("focus"):
+		return
+	var a: Dictionary = hero.ambient.focus(hero.position, hero.talk_spots)
+	if a.is_empty():
+		return
+	var at = _to_screen((a.node as Node3D).position + Vector3(0, 0, NAME_RISE))
+	if at == null:
+		return
+	var font := get_theme_default_font()
+	# The storage is not for two threads: the two texts are read once and kept, and only while the
+	# worker is idle (a frame drawn while it reads shows the name a frame later).
+	var key := int(a.actor)
+	if not _focus_names.has(key) or _focus_prompt == "":
+		if Game.busy:
+			return
+		_focus_names[key] = Game.shown_text(String(Game.storage.text(key, "Name")))
+		_focus_prompt = GameText.plain(String(Game.storage.text(INTERACT_TEXTS, "Interact")))
+	var name: String = _focus_names[key]
+	var prompt := _focus_prompt
+	var y := 0.0
+	for line in [[name, 18, Color(0.95, 0.92, 0.85)], [prompt, 15, Color(0.75, 0.85, 0.6)]]:
+		if String(line[0]) == "":
+			continue
+		var w := font.get_string_size(line[0], HORIZONTAL_ALIGNMENT_LEFT, -1, line[1]).x
+		var pos := Vector2((at as Vector2).x - w * 0.5, (at as Vector2).y + y)
+		world_draw.draw_string_outline(font, pos, line[0], HORIZONTAL_ALIGNMENT_LEFT, -1, line[1], 4, Color(0, 0, 0, 0.85))
+		world_draw.draw_string(font, pos, line[0], HORIZONTAL_ALIGNMENT_LEFT, -1, line[1], line[2])
+		y += line[1] + 4.0
+
+
+var _focus_names := {}     # actor sno -> the name shown over the one in focus
+var _focus_prompt := ""    # the "Interact" line
+
+
+# The target's bar: the name and life of the monster hit last, at the top's middle for TARGET_STAYS s.
+# Ours: its look and place (the game's own target frame dialog is not built yet).
+const TARGET_STAYS := 4.0
+# A person with talks of their own (talks.gd) carries a mark over the head; the game's is a small
+# light plate with three dots. Ours: the plate is drawn here, not the game's picture, and its
+# height and the distance it shows from.
+# Rules "hud.talk_mark_rise", "hud.talk_mark_far", "hud.talk_map_mark", "hud.talk_map_gap".
+var TALK_MARK_RISE: float:
+	get: return preload("res://viewer/rules.gd").num("hud.talk_mark_rise", 2.3)
+var TALK_MARK_FAR: float:
+	get: return preload("res://viewer/rules.gd").num("hud.talk_mark_far", 30.0)
+func _draw_talk_marks(hero) -> void:
+	if hero.get("ambient") == null or not hero.ambient.has_method("has_talks"):
+		return
+	for a in hero.ambient.actors:
+		if not is_instance_valid(a.node) or not (a.node as Node3D).visible:
+			continue
+		var p: Vector3 = (a.node as Node3D).position
+		if p.distance_to(hero.position) > TALK_MARK_FAR:
+			continue
+		# a person of service carries its service's mark instead (_service_icon)
+		var mark := _service_icon(a)
+		if mark == null and not hero.ambient.has_talks(a):
+			continue
+		var at = _to_screen(p + Vector3(0, 0, TALK_MARK_RISE))
+		if at == null:
+			continue
+		if mark != null:
+			var mark_px: float = preload("res://viewer/rules.gd").num("hud.service_mark_px", 40.0)
+			var ms := Vector2(mark_px, mark_px)
+			# above the place of the name and the prompt of a pointed person (_draw_world writes them
+			# from the same height down), which covered the mark
+			world_draw.draw_texture_rect(mark, Rect2((at as Vector2) - Vector2(ms.x * 0.5, ms.y + preload("res://viewer/rules.gd").num("hud.service_mark_gap", 22.0)), ms), false)
+			continue
+		var r := Rect2((at as Vector2) - Vector2(13, 9), Vector2(26, 15))
+		world_draw.draw_rect(r, Color(0.93, 0.92, 0.88))
+		world_draw.draw_rect(r, Color(0.1, 0.1, 0.1), false, 1.5)
+		for i in 3:
+			world_draw.draw_circle(r.position + Vector2(7 + 6 * i, 7.5), 1.6, Color(0.15, 0.15, 0.15))
+
+
+# The mark of an actor that offers a service (vendors.gd mark(): ActorServiceDefinition.hIconImage,
+# hLockedIconImage while one of its arLockConditions does not hold, none while snoVisibleCondition
+# does not hold), or null. HYPOTHESIS: the same picture stands over the head and on the minimap
+# (the Stash carries it in its own ptUIData.hMinimapIcon; persons have 0 there).
+# Ours: the sizes on screen.
+# rules "hud.service_mark_px" (40), "hud.service_mark_gap" (22: the mark's foot over the name's
+# line), "hud.service_map_px" (24)
+var vendors = null       # vendors.gd (the prologue sets it)
+var _service_icons := {}
+func _service_icon(a: Dictionary) -> Texture2D:
+	if vendors == null or minimap == null or a.get("dead", false):
+		return null
+	var actor := int(a.get("actor", -1))
+	# an actor not asked about yet is read from the records: not beside a job of the worker
+	# (the mark then comes a frame later)
+	if Game.busy and not vendors.knows(actor):
+		return null
+	if vendors.category(actor) == "":
+		return null
+	var m: Dictionary = vendors.mark(actor)
+	if not bool(m.get("visible", true)):
+		return null
+	var h := int(m.get("locked_icon", 0)) if bool(m.get("locked", false)) and int(m.get("locked_icon", 0)) != 0 else int(m.get("icon", 0))
+	if not _service_icons.has(h):
+		var t: Texture2D = minimap.image(h)
+		_service_icons[h] = t if t != null else false
+	return _service_icons[h] if _service_icons[h] is Texture2D else null
+
+
+func _draw_target() -> void:
+	var amb = view.hero.get("ambient")
+	if amb == null or not ("last_hit" in amb) or (amb.last_hit as Dictionary).is_empty():
+		return
+	if Time.get_ticks_msec() / 1000.0 - float(amb.last_hit_at) > TARGET_STAYS:
+		return
+	var a: Dictionary = amb.last_hit
+	var k := size.y / UiDialog.DESIGN.y
+	var w := 420.0 * k
+	var h := 14.0 * k
+	var at := Vector2((size.x - w) * 0.5, 96.0 * k)
+	var font := get_theme_default_font()
+	var tk := int(a.actor)
+	if not _focus_names.has(tk):
+		if Game.busy:
+			return
+		_focus_names[tk] = Game.shown_text(String(Game.storage.text(tk, "Name")))
+	var nm: String = _focus_names[tk]
+	var fs := maxi(12, int(26.0 * k))
+	var tw := font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	world_draw.draw_string_outline(font, Vector2((size.x - tw) * 0.5, at.y - 8.0 * k), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, 0.85))
+	world_draw.draw_string(font, Vector2((size.x - tw) * 0.5, at.y - 8.0 * k), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.95, 0.92, 0.85))
+	world_draw.draw_rect(Rect2(at - Vector2(2, 2), Vector2(w + 4, h + 4)), Color(0, 0, 0, 0.8))
+	var part := clampf(float(a.life) / maxf(1.0, float(a.life_max)), 0.0, 1.0)
+	world_draw.draw_rect(Rect2(at, Vector2(w * part, h)), Color(0.62, 0.06, 0.05))
+
+
+func _process(dt: float) -> void:
+	if _later_from > 0:
+		_later_worst = maxf(_later_worst, dt)
+	if view != null and view.hero != null and "life_max" in view.hero and float(view.hero.life_max) > 0.0:
+		life = float(view.hero.life) / float(view.hero.life_max)
+	# the experience bar reads the bar's record and its pictures: not while the loading thread
+	# reads the game's files (the storage is one for both)
+	if not _xp_built and bar_root != null:
+		_xp_built = true
+		_on_worker(_read_experience, _build_experience)
+	if view != null and view.hero != null:
+		if _resource_mat != null and "resource_max" in view.hero:
+			_resource_mat.set_shader_parameter("fill", float(view.hero.resource) / float(view.hero.resource_max) if float(view.hero.resource_max) > 0.0 else 0.0)
+		_skills_tick(view.hero)
+	# the part of his level the hero has (combat.gd gain; the scene's `combat` holds stats.gd)
+	if _xp_clip != null and view != null and view.hero != null and "experience" in view.hero and view.get("combat") != null:
+		var need: int = view.combat.stats.xp_to_next(int(view.hero.level))
+		experience = float(view.hero.experience) / float(need) if need > 0 else 0.0
+	if world_draw != null:
+		world_draw.queue_redraw()
+		_overhead_marks()
+	_clock_t -= dt
+	if _clock_t <= 0.0 and minimap != null:
+		_clock_t = 1.0
+		var t := Time.get_time_dict_from_system()
+		var c = minimap.nodes.get("clock")
+		if c is Label:
+			c.text = "%d:%02d" % [int(t.hour), int(t.minute)]
+		# the time-of-day icon (ours: sunrise and sunset round the weather's 6:00 and 18:00 change)
+		var tod := Weather.time_of_day()
+		var which := "timeofday_night"
+		if tod >= 0.23 and tod < 0.27:
+			which = "timeofday_sunrise"
+		elif tod >= 0.27 and tod < 0.73:
+			which = "timeofday_day"
+		elif tod >= 0.73 and tod < 0.77:
+			which = "timeofday_sunset"
+		for n in ["timeofday_night", "timeofday_day", "timeofday_sunset", "timeofday_sunrise"]:
+			var w = minimap.nodes.get(n)
+			if w is Control:
+				w.visible = n == which
+	if map_draw != null:
+		map_draw.queue_redraw()
+
+
+# ---- the map ----
+
+# Each loaded scene's minimap mask: the scene viewer's prop holders carry the scene's name and origin.
+func _read_tiles() -> void:
+	if view == null or view.world == null:
+		return
+	# The first scenes' tiles were a second of the HUD's build (the list of map textures, each
+	# tile's texture read, its painting a pixel at a time): all of it is one job of the game's
+	# worker now (_first_tiles_read), and the tiles are there when it ends; the loading picture
+	# waits for them (loading_gone). The cover is made now, over the squares of all the scenes
+	# (one without a map texture is under it too: the same closed colour as beside the map).
+	var squares: Array = []
+	var wanted: Array = []
+	for h in view.world.get_children():
+		if not h.has_meta("scene_name"):
+			continue
+		var o: Vector3 = (h as Node3D).position
+		var at := Vector2(o.x, o.y)
+		var side := float(h.get_meta("scene_size", 96.0))
+		squares.append(Rect2(at, Vector2(side, side)))
+		wanted.append([String(h.get_meta("scene_name")), at, side, h.get_instance_id()])
+		_first_tiles[h.get_instance_id()] = true
+	if not wanted.is_empty():
+		var known: Dictionary = _mmaps
+		_first_tiles_work = func(): return _first_tiles_read(Game.storage, wanted, known)
+		_on_worker(_first_tiles_work, _first_tiles_taken)
+	print("hud: %d scenes' minimap tiles asked of the worker" % wanted.size())
+	if view.has_signal("chunks_changed") and not view.chunks_changed.is_connected(_on_chunks_changed):
+		view.chunks_changed.connect(_on_chunks_changed)
+	if squares.is_empty():
+		return
+	_reveal_r = float(_ui_globals().get("flMinimapRevealRadius", _reveal_r))
+	for r in squares:
+		_fog_rect = r if _fog_rect.size == Vector2.ZERO else _fog_rect.merge(r)
+	_fog = Image.create(maxi(1, int(_fog_rect.size.x / FOG_M)), maxi(1, int(_fog_rect.size.y / FOG_M)), false, Image.FORMAT_RGBA8)
+	_fog.fill(CLOSED_COLOR)
+	_fog_tex = ImageTexture.create_from_image(_fog)
+	print("hud: the map uncovers %.0f m round the hero" % _reveal_r)
+
+
+# On the worker: the map textures by scene name (when not known yet) and each wanted scene's
+# tile, read and painted. `wanted`: [scene name, origin, side, the holder's id].
+var _first_tiles := {}               # the holders whose first tile is with the worker
+var _first_tiles_work := Callable()  # the job, until it is taken
+func _first_tiles_read(st, wanted: Array, known: Dictionary) -> Dictionary:
+	var from := Time.get_ticks_msec()
+	var maps: Dictionary = known.duplicate()
+	if maps.is_empty():
+		for e in st.toc_entries(MMAP_GROUP):
+			var n := String(e.name)
+			if n.begins_with("mmap_"):
+				maps[n.trim_prefix("mmap_")] = int(e.id)
+	var made: Array = []
+	for w in wanted:
+		var sno := int(maps.get(String(w[0]), -1))
+		if sno <= 0:
+			continue
+		var d: Dictionary = st.texture_image(sno, 1)
+		if d.is_empty():
+			d = st.texture_image(sno, 0)
+		if d.is_empty():
+			continue
+		var img := Image.create_from_data(int(d.width), int(d.height), false, Image.FORMAT_RGBA8, d.rgba)
+		made.append([_parchment(img), w[1], w[2], w[3]])
+	return {"maps": maps, "tiles": made, "ms": Time.get_ticks_msec() - from}
+
+
+func _first_tiles_taken(got) -> void:
+	_first_tiles_work = Callable()
+	_first_tiles = {}
+	if not (got is Dictionary):
+		return
+	_mmaps = got.maps
+	for t in got.tiles:
+		if not is_instance_id_valid(int(t[3])):
+			continue   # left behind meanwhile
+		_tiles.append([ImageTexture.create_from_image(t[0]), t[1], t[2], int(t[3])])
+		_grow_fog(Rect2(t[1], Vector2(t[2], t[2])))
+	print("hud: %d minimap tiles (read and painted on the worker in %d ms)" % [(got.tiles as Array).size(), int(got.ms)])
+	if map_draw != null:
+		map_draw.queue_redraw()
+
+
+# The world comes and goes by chunks (scenes.gd): the tiles of chunks left behind go, and a chunk
+# that came gets its tile. Its mask is the one the scene viewer read for the walk grid (the holder's
+# "map_mask": bytes, width, height, metres), at half size as the tiles read here (the texture's
+# level 1), painted off the main thread.
+var _tile_jobs := {}
+func _on_chunks_changed() -> void:
+	if view == null or view.world == null:
+		return
+	var live := {}
+	for h in view.world.get_children():
+		if h.has_meta("scene_name"):
+			live[h.get_instance_id()] = h
+	_tiles = _tiles.filter(func(t): return live.has(t[3]))
+	var have := {}
+	for t in _tiles:
+		have[t[3]] = true
+	for id in live:
+		var h: Node3D = live[id]
+		if have.has(id) or _tile_jobs.has(id) or _first_tiles.has(id) or not h.has_meta("map_mask"):
+			continue
+		var m: Array = h.get_meta("map_mask")
+		var at := Vector2(h.position.x, h.position.y)
+		_tile_jobs[id] = WorkerThreadPool.add_task(func():
+			var img := Image.create_from_data(int(m[1]), int(m[2]), false, Image.FORMAT_L8, m[0])
+			img.resize(maxi(1, int(m[1]) / 2), maxi(1, int(m[2]) / 2), Image.INTERPOLATE_BILINEAR)
+			_tile_made.call_deferred(id, _parchment(img), at, float(m[3])))
+	if map_draw != null:
+		map_draw.queue_redraw()
+
+
+# The loading picture has left (prologue.gd): the sheets of pictures the windows asked for by
+# now are the ones to read under the picture next time, the rest of the list is read in the
+# background (ui_dialog.gd read_ahead): a short job whenever the worker is idle, so the world's
+# stream is not held.
+var _later_asked := false
+var _later_from := 0        # for the log: when the reading began, its jobs, the longest frame meanwhile
+var _later_jobs := 0
+var _later_worst := 0.0
+func loading_gone() -> void:
+	if _later_asked:
+		return
+	_later_asked = true
+	# the first map tiles are read and painted on the worker (_read_tiles): the picture leaves
+	# with them in place. A job not begun yet (the worker had another) is done here instead; one
+	# in flight is waited for, and its tiles are taken by the deferred call that follows it, later
+	# in this same frame, before it is drawn.
+	var wait_from := Time.get_ticks_msec()
+	var how := "in place before"
+	if _first_tiles_work.is_valid():
+		var queued := -1
+		for i in _worker_jobs.size():
+			if _worker_jobs[i][0] == _first_tiles_work:
+				queued = i
+		Game.wait_worker()
+		if queued >= 0:
+			how = "read here, the worker had not begun them"
+			var work := _first_tiles_work
+			_worker_jobs.remove_at(queued)
+			_first_tiles_taken(work.call())
+		else:
+			how = "waited for on the worker"
+	print("hud: the loading picture leaves: %d map tiles, %s (%d ms)" % [_tiles.size(), how, Time.get_ticks_msec() - wait_from])
+	UiDialog.shown()
+	_later_from = Time.get_ticks_msec()
+	_read_later()
+
+
+# Whether sounds wait to be read (prologue.gd sets it: the clip sounds' line). They are wanted from
+# the play's first frame, the late sheets only when a window is opened: a job of the late sheets
+# does not start while it says true. Ours (rule ui.read_later_sounds_wait): for no longer than
+# this many seconds in all, so that a line that never empties does not hold the sheets for good.
+var sounds_waiting := Callable()
+var _later_waited := 0.0
+
+
+func _read_later() -> void:
+	if sounds_waiting.is_valid() and bool(sounds_waiting.call()) and _later_waited < Rules.num("ui.read_later_sounds_wait", 30.0):
+		_later_waited += 0.2
+		if is_inside_tree():
+			get_tree().create_timer(0.2).timeout.connect(_read_later)
+		return
+	var budget: int = Rules.whole("ui.read_later_job_usec", 40000)   # ours (rule ui.read_later_job_usec)
+	_on_worker(func(): return UiDialog.read_later(Game.storage, budget), func(done):
+		_later_jobs += 1
+		var made := UiDialog.adopt_later()
+		if done:
+			print("hud: the late sheets of pictures read in %d ms after the loading picture left, %d jobs (the last made %d textures), the longest frame meanwhile %d ms" % [
+				Time.get_ticks_msec() - _later_from, _later_jobs, made, int(_later_worst * 1000.0)])
+			_later_from = 0
+			UiDialog.drop_ahead()
+		elif is_inside_tree():
+			_read_later())
+
+
+# A tile still being painted runs this node's code: it ends before the node goes.
+func _exit_tree() -> void:
+	UiDialog.note_used()   # the sheets asked for in the whole run, for the next run's list
+	for id in _tile_jobs:
+		WorkerThreadPool.wait_for_task_completion(int(_tile_jobs[id]))
+	_tile_jobs = {}
+
+
+func _tile_made(id: int, img: Image, at: Vector2, size: float) -> void:
+	if _tile_jobs.has(id):
+		WorkerThreadPool.wait_for_task_completion(int(_tile_jobs[id]))   # ended: the pool lets it go
+	_tile_jobs.erase(id)
+	if not is_instance_id_valid(id):
+		return   # left behind meanwhile
+	_tiles.append([ImageTexture.create_from_image(img), at, size, id])
+	_grow_fog(Rect2(at, Vector2(size, size)))
+	if map_draw != null:
+		map_draw.queue_redraw()
+
+
+# The cover grows to hold a new tile; what was uncovered stays so.
+func _grow_fog(r: Rect2) -> void:
+	if _fog == null:
+		return
+	var nr := _fog_rect.merge(r)
+	if nr.is_equal_approx(_fog_rect):
+		return
+	var img := Image.create(maxi(1, int(nr.size.x / FOG_M)), maxi(1, int(nr.size.y / FOG_M)), false, Image.FORMAT_RGBA8)
+	img.fill(CLOSED_COLOR)
+	img.blit_rect(_fog, Rect2i(0, 0, _fog.get_width(), _fog.get_height()), Vector2i((_fog_rect.position - nr.position) / FOG_M))
+	_fog = img
+	_fog_rect = nr
+	_fog_tex = ImageTexture.create_from_image(_fog)
+
+
+# Uncovers the map round the hero's place (when he has moved 2 m since the last time).
+func _uncover(at: Vector2) -> void:
+	if _fog == null or at.distance_to(_fog_at) < 2.0:
+		return
+	_fog_at = at
+	var c := (at - _fog_rect.position) / FOG_M
+	var r := _reveal_r / FOG_M
+	for y in range(maxi(0, int(c.y - r)), mini(_fog.get_height(), int(c.y + r) + 1)):
+		for x in range(maxi(0, int(c.x - r)), mini(_fog.get_width(), int(c.x + r) + 1)):
+			var d := Vector2(x + 0.5, y + 0.5).distance_to(c)
+			if d >= r:
+				continue
+			var a := clampf((d - (r - FOG_EDGE / FOG_M)) / (FOG_EDGE / FOG_M), 0.0, 1.0)
+			var px := _fog.get_pixel(x, y)
+			if px.a > a:
+				px.a = a
+				_fog.set_pixel(x, y, px)
+	_fog_tex.update(_fog)
+
+
+# The mask coloured: open way, rock, and a darker line where they meet.
+func _parchment(mask: Image) -> Image:
+	var w := mask.get_width()
+	var h := mask.get_height()
+	var out := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	for y in h:
+		for x in w:
+			var v := mask.get_pixel(x, y).r
+			var c := CLOSED_COLOR.lerp(OPEN_COLOR, smoothstep(0.35, 0.65, v))
+			var edge := 1.0 - absf(v - 0.5) * 2.0
+			out.set_pixel(x, y, c.lerp(EDGE_COLOR, clampf(edge * 1.4 - 0.4, 0.0, 1.0)))
+	return out
+
+
+# World (scene space, Z up) to the map window: the hero in the middle, the camera's forward up.
+func _draw_map() -> void:
+	if view == null or view.hero == null:
+		return
+	var sz: Vector2 = map_draw.size
+	var px := sz.x / MAP_METRES             # map pixels per metre
+	var hero: Vector3 = view.hero.position
+	var fwd := _camera_forward()
+	var ang := atan2(fwd.x, fwd.y)          # turn so that `fwd` points up
+	map_draw.draw_rect(Rect2(Vector2.ZERO, sz), CLOSED_COLOR)
+	map_draw.draw_set_transform(sz * 0.5, 0.0, Vector2.ONE)
+	for t in _tiles:
+		# a scene's mask: its x across from the scene's origin, its rows along +y (MASK_* below)
+		var o: Vector2 = t[1]
+		var s: float = t[2]
+		var corners := [Vector2(0, 0), Vector2(s, 0), Vector2(s, s), Vector2(0, s)]
+		var pts := PackedVector2Array()
+		var uvs := PackedVector2Array()
+		for c in corners:
+			var wpt: Vector2 = o + c - Vector2(hero.x, hero.y)
+			pts.append(_screen(wpt, ang, px))
+			uvs.append(_mask_uv(c / s))
+		map_draw.draw_colored_polygon(pts, Color.WHITE, uvs, t[0])
+	if _fog_tex != null:
+		_uncover(Vector2(hero.x, hero.y))
+		var fp := PackedVector2Array()
+		var fu := PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)])
+		for c in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]:
+			fp.append(_screen(_fog_rect.position + c * _fog_rect.size - Vector2(hero.x, hero.y), ang, px))
+		map_draw.draw_colored_polygon(fp, Color.WHITE, fu, _fog_tex)
+	for gt: Vector3 in (goal_from.indicators if goal_from != null and is_instance_valid(goal_from) else []):
+		var gp := _screen(Vector2(gt.x - hero.x, gt.y - hero.y), ang, px)
+		var lim := sz * 0.5 - Vector2(8, 8)
+		var k := maxf(absf(gp.x) / lim.x, absf(gp.y) / lim.y)
+		if k > 1.0:
+			gp /= k
+		var icon := _quest_icon()
+		if icon != null:
+			var isz := Vector2(QUEST_ICON_PX, QUEST_ICON_PX)
+			map_draw.draw_texture_rect(icon, Rect2(gp - isz * 0.5, isz), false)
+		else:
+			var d := 6.0
+			var dia := PackedVector2Array([gp + Vector2(0, -d), gp + Vector2(d, 0), gp + Vector2(0, d), gp + Vector2(-d, 0)])
+			map_draw.draw_colored_polygon(dia, GOAL_COLOR)
+			dia.append(dia[0])
+			map_draw.draw_polyline(dia, Color(0.1, 0.08, 0.06), 1.5)
+	# the persons and things of service within the map window: their service's mark; a person with
+	# talks of their own (talks.gd, as _draw_talk_marks over the head): the plate with three dots,
+	# small (ours: the game's picture for it is not found in its records)
+	# Ours: a plate that would stand on a mark already drawn is left out (people at one table are
+	# one dot at the map's scale: rule hud.talk_map_gap, px between marks' middles), the services'
+	# marks first; rule hud.talk_map_mark turns the plates off altogether.
+	if view.hero.get("ambient") != null:
+		var amb = view.hero.ambient
+		var plates: bool = preload("res://viewer/rules.gd").flag("hud.talk_map_mark", true)
+		var gap: float = preload("res://viewer/rules.gd").num("hud.talk_map_gap", 16.0)
+		var drawn: Array[Vector2] = []
+		var talkers: Array[Vector2] = []
+		for a in amb.actors:
+			if not is_instance_valid(a.node) or not (a.node as Node3D).visible:
+				continue
+			var ap: Vector3 = (a.node as Node3D).position
+			var sp := _screen(Vector2(ap.x - hero.x, ap.y - hero.y), ang, px)
+			if absf(sp.x) > sz.x * 0.5 or absf(sp.y) > sz.y * 0.5:
+				continue
+			var st := _service_icon(a)
+			if st != null:
+				var map_px: float = preload("res://viewer/rules.gd").num("hud.service_map_px", 24.0)
+				var ss := Vector2(map_px, map_px)
+				map_draw.draw_texture_rect(st, Rect2(sp - ss * 0.5, ss), false)
+				drawn.append(sp)
+			elif plates and amb.has_method("has_talks") and amb.has_talks(a):
+				talkers.append(sp)
+		for tp in talkers:
+			var free := true
+			for d in drawn:
+				if d.distance_to(tp) < gap:
+					free = false
+					break
+			if not free:
+				continue
+			drawn.append(tp)
+			var pr := Rect2(tp - Vector2(7, 5), Vector2(14, 9))
+			map_draw.draw_rect(pr, Color(0.93, 0.92, 0.88))
+			map_draw.draw_rect(pr, Color(0.1, 0.1, 0.1), false, 1.0)
+			for i in 3:
+				map_draw.draw_circle(pr.position + Vector2(3.5 + 3.5 * i, 4.5), 0.9, Color(0.15, 0.15, 0.15))
+	# the hero's arrow (ours), turned with the hero's facing
+	var face := Vector2(cos(view.hero.rotation.z), sin(view.hero.rotation.z))
+	var f := _screen(face, ang, 1.0).normalized() * 9.0
+	var r := Vector2(-f.y, f.x) * 0.6
+	map_draw.draw_colored_polygon(PackedVector2Array([f, -f * 0.6 + r, -f * 0.3, -f * 0.6 - r]), Color(0.97, 0.95, 0.9))
+	map_draw.draw_polyline(PackedVector2Array([f, -f * 0.6 + r, -f * 0.3, -f * 0.6 - r, f]), Color(0.1, 0.08, 0.06), 1.5)
+	map_draw.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+# A world offset (metres, x east-ish, y north-ish of the scene space) on the map, before the centre.
+func _screen(w: Vector2, ang: float, px: float) -> Vector2:
+	var r := w.rotated(ang)
+	return Vector2(r.x, -r.y) * px
+
+
+# The mask is the scene transposed: its rows run along the scene's +x, its columns along +y (fitted
+# against the places the hero can reach in Sanctuary_Eastern_Continent_N10_E01: 0.40, the next of the
+# eight turns 0.24). Scenes are placed unturned here (the chunk's rotation is not applied).
+const MASK_SWAP := true
+const MASK_FLIP_U := false
+const MASK_FLIP_V := false
+func _mask_uv(c: Vector2) -> Vector2:
+	var u := c.y if MASK_SWAP else c.x
+	var v := c.x if MASK_SWAP else c.y
+	return Vector2(1.0 - u if MASK_FLIP_U else u, 1.0 - v if MASK_FLIP_V else v)
+
+
+# The camera's forward on the ground, in scene space.
+func _camera_forward() -> Vector2:
+	var cam = view.camera
+	if cam == null or view.world == null:
+		return Vector2(0, 1)
+	var inv: Basis = (view.world as Node3D).global_transform.basis.inverse()
+	var f: Vector3 = inv * (-(cam as Node3D).global_transform.basis.z)
+	var g := Vector2(f.x, f.y)
+	return g.normalized() if g.length() > 1e-3 else Vector2(0, 1)
+
+
+# ---- saving (save_game.gd's "map" part) ----
+# The minimap's cover (what the hero has uncovered), by world: its square in world metres, its
+# grain and its pixels (RGBA8, zstd, base64; only the alpha is read back). A cover of another
+# square of the same world is laid over this one where they meet; another grain is not read.
+var save_world := -1            # the world's SNO (the prologue sets it)
+var _saved_map := {}
+
+
+func to_save() -> Dictionary:
+	var out: Dictionary = _saved_map.duplicate(true)
+	if _fog == null or save_world <= 0:
+		return out
+	if not (out.get("worlds") is Dictionary):
+		out["worlds"] = {}
+	var raw := _fog.get_data()
+	out.worlds[str(save_world)] = {"rect": [_fog_rect.position.x, _fog_rect.position.y, _fog_rect.size.x, _fog_rect.size.y],
+		"m": FOG_M, "w": _fog.get_width(), "h": _fog.get_height(),
+		"cover": Marshalls.raw_to_base64(raw.compress(FileAccess.COMPRESSION_ZSTD))}
+	return out
+
+
+func from_save(d: Dictionary) -> void:
+	_saved_map = d
+	var e = (d.get("worlds", {}) as Dictionary).get(str(save_world)) if d.get("worlds") is Dictionary else null
+	if _fog == null or not (e is Dictionary) or not is_equal_approx(float(e.get("m", 0.0)), FOG_M):
+		return
+	var w := int(e.get("w", 0))
+	var h := int(e.get("h", 0))
+	var rect = e.get("rect")
+	if w <= 0 or h <= 0 or not (rect is Array) or rect.size() < 4:
+		return
+	var raw := Marshalls.base64_to_raw(String(e.get("cover", ""))).decompress(w * h * 4, FileAccess.COMPRESSION_ZSTD)
+	if raw.size() != w * h * 4:
+		return
+	var off := Vector2i(((Vector2(rect[0], rect[1]) - _fog_rect.position) / FOG_M).round())
+	var n := 0
+	for y in h:
+		var ty := y + off.y
+		if ty < 0 or ty >= _fog.get_height():
+			continue
+		for x in w:
+			var a := raw[(y * w + x) * 4 + 3]
+			var tx := x + off.x
+			if a == 255 or tx < 0 or tx >= _fog.get_width():
+				continue
+			var px := _fog.get_pixel(tx, ty)
+			if px.a > a / 255.0:
+				px.a = a / 255.0
+				_fog.set_pixel(tx, ty, px)
+				n += 1
+	_fog_tex.update(_fog)
+	print("hud: from the save: %d m² of the map uncovered" % int(n * FOG_M * FOG_M))

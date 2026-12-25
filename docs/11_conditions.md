@@ -1,0 +1,74 @@
+# 11. File survey, part 4: group 51, conditions
+
+Group 51 (`ConditionDefinition`) has 7,476 SNOs. Quests, conversations, markers, level areas, items, recipes and UI point at them to decide whether something is active. Measured on build 3.3.1.74542 with `swsurvey <game> shape 51 <defs>` over all 7,476 records (all read) and `swsurvey <game> cond <id> <defs>`.
+
+**CD1. Tree.** `ptRootCondition` is a polymorphic array with exactly one element in every record: the root node. A node is either
+
+- a **logic node**: `AllLogicSubcondition` (all children true), `AnyLogicSubcondition` (any), `AtLeastLogicSubcondition` (at least `nMinimum` children), `NotLogicSubcondition`; the children are in `arConditions`, another polymorphic array; or
+- a **test**: any other type, whose other fields are its parameters (`snoQuest`, `eState`, `snoWorldState`, `nValue`, `eComparisonOp`, `gbidDesignerVariable`, …).
+
+Every node has `dwType`, `bNegate` and `nMaxDepth`; many tests also have `eActorToEvaluate`. Children nest at most 4 levels below the root in this build.
+
+**CD2. Fields common to all nodes.**
+
+- `dwType` is the type hash of the node's own type, the same value as the type's `hash` in the type table (104 of 104 types). For the 101 types with a name it is also DJB2 of the name (03 H1); 3 types are known only by hash (`Type_42976773`, `Type_2e2f8b65`, `Type_7c03beb5`). So `dwType` alone identifies the node type.
+- `bNegate` 1 inverts the node's result. It is set on logic and test nodes alike.
+- `nMaxDepth` is 12 in all nodes but some with 11. HYPOTHESIS: an evaluation depth limit written by the editor.
+
+**CD3. Node types.** 24,739 nodes of 104 types over all records. The most used:
+
+| Count | Type |
+|---:|---|
+| 8,290 | `QuestSubcondition` |
+| 5,253 | `AnyLogicSubcondition` |
+| 2,998 | `AllLogicSubcondition` |
+| 485 | `PlayerCollectiblePowerLevelSubcondition` |
+| 481 | `PlayerVariableIsSetSubcondition` |
+| 406 | `WorldStateSubcondition` |
+| 374 | `QuestChainSubcondition` |
+| 355 | `PrivateGameSubcondition` |
+| 330 | `AttributeSubcondition` |
+| 306 | `DungeonStateSubcondition` |
+| 293 | `QuestCallbackSubcondition` |
+| 284 | `SeasonSubcondition` |
+| 243 | `PlayerHasEarnedAchievementSubcondition` |
+| 235 | `PlayerTalentRankSubcondition` |
+| 234 | `PlayerHasFoundHiddenCacheSubcondition` |
+| 222 | `GameVariableIsSetSubcondition` |
+| 211 | `CurrentWorldSubcondition` |
+| 192 | `GameVariableValueSubcondition` |
+| 190 | `CurrentLevelAreaSubcondition` |
+| 188 | `PublicGameSubcondition` |
+| 184 | `WorldTierSubcondition` |
+| 181 | `PlayerLevelSubcondition` |
+| 161 | `DungeonAffixSubcondition` |
+| 154 | `KeyedDungeonTypeSubcondition` |
+| 138 | `BuffSubcondition` |
+| 131 | `LevelAreaTagSubcondition` |
+| 125 | `ItemCountSubcondition` |
+| 113 | `PlayerClassSubcondition` |
+| 107 | `MonsterFamilySubcondition` |
+| 104 | `PostCampaignCompleteSubcondition` |
+
+The other 74 types, with fewer than 104 nodes each: `PlayerVariableValueSubcondition` (99), `ActiveSubzoneModifierSubcondition` (92), `LocalCoopPlayerSubcondition` (87), `PlayerCollectiblePowerIsEquippedSubcondition` (77), `DifficultyTierSubcondition` (76), `PlayerVariableStringSubcondition` (72), `ReputationLevelSubcondition` (71), `CurrentZoneSubcondition` (70), `ItemSourceWorldTierSubcondition` (70), `CommunityModifierSubcondition` (69), `MonsterExtRaritySubcondition` (67), `GameVariableStringSubcondition` (66), `QuestItemCountSubcondition` (51), `KeyedDungeonTierSubcondition` (44), `MonsterSubcondition` (40), `PlayerWorldTierSubcondition` (40), `UpgradedItemLabelSubcondition` (39), `LooteeLevelRangeSubcondition` (36), `KeyedDungeonIsActiveSubcondition` (34), `ItemQualityModifierSubcondition` (33), `PlayerMercenaryClassUnlocked` (30), `PlayerLevelRangeSubcondition` (27), `PlayerSeasonalRankingSubcondition` (27), `AlwaysFalseSubcondition` (25), `DungeonSigilTierSubcondition` (25), `QuestPartyWideSubcondition` (25), `BuffStackCountSubcondition` (24), `PTRSubcondition` (24), `PlayerAPSActivityTypeCompletion` (21), `CampaignCallbackSubcondition` (20), `ItemPowerSubcondition` (20), `PlayerMercenaryClassIsEquipped` (20), `QuestPartyWideCallbackSubcondition` (20), `AtLeastLogicSubcondition` (19), `PlayerHasContentLicenseSubcondition` (18), `PlayerOwnsExpansionSubcondition` (17), `PlayerTrackedRewardSubcondition` (16), `PartyHasTrackedSubzoneSubcondition` (16), `DesignerWorldFeatureFlagSubcondition` (14), `Type_42976773` (12), `PlayerIsInLocalCoopSubcondition` (12), `MonsterRaritySubcondition` (11), `EventCallbackSubcondition` (9), `PlayerHasFollowerSubcondition` (8), `ItemQualitySubcondition` (7), `PlayerIsMaxLevelSubcondition` (7), `PlayerPotionDosesSubcondition` (7), `SeasonalSubcondition` (6), `PlayerHealthSubcondition` (4), `BlizzconSubcondition` (4), `PlayerAPSNodeRarityCompletion` (4), `PlayerCurrentLevelAreaSubcondition` (4), `NotLogicSubcondition` (3), `SalvagedItemLabelSubcondition` (3), `MaxKeyedDungeonCompletedSubcondition` (3), `MonsterTagSubcondition` (2), `PlayerCurrentWorldSubcondition` (2), `SubzoneTypeSubcondition` (2), `Type_2e2f8b65` (2), `PlayerCodexUnlockCountSubcondition` (2), `PlayerFlagSubcondition` (2), `PlayerHasUnlockedMountsSubcondition` (2), `HardcoreSubcondition` (1), `ItemLabelSubcondition` (1), `PVPGameSubcondition` (1), `PartySizeSubcondition` (1), `PlayerClassIsInGameSubcondition` (1), `PlayerHasUnlockedSpiritBondSubcondition` (1), `PlayerPlayingChallengerRift` (1), `SoloSelfFoundSubcondition` (1), `Type_7c03beb5` (1), `ActorGroupSubcondition` (1), `NonPremiumGameSubcondition` (1), `PlayerOwnsAMountSubcondition` (1).
+
+Root nodes: `AnyLogic` 4,813, `AllLogic` 2,602, `AtLeastLogic` 10, `NotLogic` 1, and 50 tests used alone (`PlayerClass` 29, `Quest` 6, and 10 other types).
+
+**CD4. Examples** (`swsurvey cond`):
+
+```
+1308890 51:Bounty_Assassinate_Tier1_Scos_MaggotMelee
+  AllLogic
+    WorldState eComparisonOp=0 snoWorldState=1308887:Bounty_Assassinate_Tier1_Scos_MaggotMelee nValue=1
+    NOT Season eComparisonOp=0 snoSeason=2059810:Season 7
+1051569 51:Gulyas_Base_Phasing
+  AllLogic
+    NOT Quest snoQuest=1004266:QST_Hawe_Coast_PoisonedHearts eState=2 eStepComparison=0 nStepUID=34
+    (three more NOT Quest nodes on the same quest, steps 13, 47, 80)
+```
+
+`QuestSubcondition` (a third of all nodes) tests a quest's state (`eState`, values 1–3 seen) and, with `nStepUID`, one of its phases (the `dwUID` of a `QuestPhase` in group 31; −1 for the quest as a whole). This ties conditions to the quest phase graph. HYPOTHESIS: `eState` 1 not started, 2 in progress, 3 completed; the counts behind it are in `10_actors.md` (phasing conditions).
+
+**CD5. What a re-implementation needs.** The logic nodes are complete as read. Each test reads game state: quest progress, world states (group 86), player and game variables (balance type 45 `DesignerVariable`), seasons, classes, levels, buffs, items, dungeons. Many of these states are kept by the game's servers, so a re-implementation decides itself which tests it can answer; the tree shape and parameters are all in the client files.
+
+**CD6. Reader.** The generic record reader (04) reads the tree; `swsurvey cond <id> <defs>` prints it indented, with SNO names, without `dwType`, `nMaxDepth` and padding.

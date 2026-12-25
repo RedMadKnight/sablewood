@@ -1,0 +1,536 @@
+# 09. World: scenes, props, terrain (S7)
+
+Checked on build 3.3.1.74542. Every rule here is our own reading of the records, measured with `swprobe`; the commands are named with each rule.
+
+## W1. Groups
+
+| Group | Type | Count |
+|---|---|---|
+| 24 | MarkerSetDefinition | 69,437 |
+| 33 | SceneDefinition | 4,044 |
+| 48 | WorldDefinition | 882 |
+| 22 | LevelAreaDefinition | 2,732 |
+
+A scene (`SceneDefinition`) has:
+
+- `snoAppearance`: its own appearance. On `Scos_RockyPine_NSEW_01` this has no chunks, so it draws nothing;
+- `flTileX`, `flTileY`: the tile size, 32 × 32 m for dungeon tiles;
+- `aabbBounds`;
+- `ptAIPathData`: navigation cells, not read yet;
+- `arLayers[].snoLayerMarkerset`: one marker set per layer. The layers are named after the scene: `(Merged)`, `(Terrain)`, `(Lighting)`, `(Game)`, `(Theme_Druid)` and others. Some layers named in the TOC (`(Props)`, `(Population)`) are not in `arLayers`.
+
+Scene space is Z up, in metres; the origin is the tile's corner.
+
+## W2. Instances
+
+A marker set's `ptChunks[]` (an external array, read from the payload, 04 R3a) hold `ptInstanceGroups[]`. Each group has an appearance (`snoAppearance`), a look (`szLookName`, a hash) and `ptInstances[]`. Each instance has a transform `{q {x,y,z,w}, wp, vScale}` in scene space. These are the props: trees, bushes, rocks, cliffs.
+
+Measured over 800 scenes (`swprobe scenes <defs> 800`):
+
+- all 800 read, 799 with an appearance;
+- 5,898,116 instances, all inside the scene's bounds (+1 m) and all with a unit rotation;
+- 17,906 distinct appearances; 2,000 of them checked, all stored.
+
+**W2a. Looks.** An instance's `szLookName` is one of its appearance's `ptAppearanceLooks[].szLookName` hashes. Its index there is the look to draw. On `Scos_Rock_Large_A2`, look 0 draws only a shadow proxy (A9f), and the scenes ask for look 2. Foliage uses 0 (default).
+
+## W3. Markers
+
+`tMarkerSet[]` holds markers: `eType`, a `PRTransform`, `vecScale`, `snoname` (group and SNO) and polymorphic `ptBase` data. In the 800 scenes, 180,100 markers name an SNO, among them:
+
+| Group | Markers |
+|---|---|
+| 57, materials | 62,888 |
+| 24, nested marker sets | 50,799 |
+| 1, actors | 37,271 |
+| 14, effect groups | 14,824 |
+| 23, lights | 8,236 |
+| 76 | 3,860 |
+
+**W3a. Actors.** A marker naming an actor (group 1) is drawn as the actor's `snoAppearance` at the marker's transform. Its look and animation are not applied yet.
+
+**W3c. Actors not drawn in play.** An actor whose `dwFlags` has bit `0x01000000` is not drawn: triggers, start locations, spawners, location gizmos, invisible collision (measured over the prologue's layers, docs/10 M17). Its marker is kept and its model is not placed.
+
+**World layers.** `SwStorage.marker_sets_layout(ids)` lays out marker sets with no scene record, such as a subzone's world layers (`SubzoneDefinition.arWorldMarkerSets`). Their transforms are world positions. Markers carry `id` (`nID`) and `layer` (their set).
+
+**Locators.** A marker with `eType` 10, no `snoname` and a non-zero `dwHash` is a named place. `dwHash` is the `gbid_hash` of its lowercased name. Cutscenes put their objects and camera rig there (docs/10 M18). Scenes keep them in layers such as `(Cameras)` and `(IGC)`. Scene layouts list them as `locators`: hash, layer, position and rotation.
+
+**W3b. Nested marker sets.** A marker naming a marker set (group 24) places that set: its instances, and in turn its own markers, up to depth 4. Each placed item takes the marker's transform:
+
+- p′ = P + R (S ∘ p);
+- r′ = R r;
+- s′ = S ∘ s.
+
+Here P, R and S are the marker's position, rotation and scale, and ∘ multiplies component by component.
+
+The same 800 scenes now give:
+
+- 6,018,546 instances, with 58,141 nested sets and 120,430 actors placed among them;
+- 6,018,442 instances inside the scene's bounds (+1 m). Before nesting the count was 5,898,116, all inside. The nested and actor items add 120,430, of which 104 fall outside;
+- all rotations are unit quaternions.
+
+These measurements back the composition rule. Markers of the other groups are not drawn: lights, effect groups, materials and sounds.
+
+## W4. Terrain
+
+The `(Terrain)` layer has a marker of type 8 with `MarkerHeightFieldData` in `ptBase`. Its `vecScale` is (32, 32, 1), the tile's size. It holds:
+
+- `nHeightSampleDensity`: 2 samples per metre;
+- `snoBaseMaterial`;
+- `arAtlasTextures[]`: `{nWidth, nHeight, eFormat, arTexels}`. The texels are external bytes, 4 per texel;
+- `arLines[].arSections[]`: a line is a row of sections. Each section is `nWidth` × `nHeight` cells (32 × 32), with:
+  - `tBakedHeightTextureInfo {nTextureIndex, nXOffset, nWidth}`: where its heights are in the atlas, side by side;
+  - baked material layers (`arBakedLayers`, group 57), mask texture infos, biomes and clutter;
+  - index ranges per LOD.
+
+A height texel is a 32-bit little-endian number around 0x800000, so raw = (texel − 0x800000) / 256. On the first scene, the largest raw value (547) equals the section's `nMaxHeight`.
+
+**W4a. Layout and unit.** A section's region in the atlas has a border of 4 samples on each side. Sample (i, j) of section (line L, section S) is at atlas (`nXOffset` + 4 + i, 4 + j), and lies at the marker's position + ((32·S + i), (32·L + j)) / density. Neighbouring sections repeat their shared edge. Height in metres = marker z + raw × 0.01 (centimetres).
+
+Both were fitted to foliage standing on the ground (`swprobe terrains <defs> 120`): 120 scenes with one terrain, 109,259 trees, bushes and grass over it. Median |instance z − ground|:
+
+| Border | 1/64 m | 1/100 m | 1/128 m | 1/256 m |
+|---|---|---|---|---|
+| 3 | 37.6 | 0.180 | 14.5 | 40.5 |
+| 4 | 37.4 | **0.080** | 14.6 | 40.6 |
+| 5 | 37.3 | 0.181 | 14.7 | 40.6 |
+
+With border 4 and centimetres, 62,895 of them are within 0.1 m.
+
+**W4b. Layer mask.** Each section has its own `arBakedLayers` (in `IGC_POP_Temp_N01_W01`: 1 to 10 layers a section) and ceil(n / 4) entries in `arBakedMaskTexturesInfo`, each placing a mask in atlas texture 0 the same way: border 4, here 128 × 128 texels per section, 4 texels per cell. Mask *k* weighs layers 4k..4k+3 in R, G, B, A, the texel's bytes stored B, G, R, A: a 2-layer section weighs only byte 2 (HYPOTHESIS: our reading from the bytes). The last layer takes what the others leave of 255. Raw weights can exceed 255 together (9 layers: 255 + 6 + 37); the reader keeps each texel's four heaviest layers and rescales them to 255. The field's layers are listed once each, and the reader gives per texel their indices (`mask_ids`) and weights (`mask`).
+
+Each baked layer is a material (shader `terrain_pbr`) with its colour and height (alpha) in slot 1, normal (BC5 X and Y) in slot 3, roughness in slot 62 and AO in slot 81, e.g. `Frac_Terrain_Snow`. Rock is its own layer (`Frac_Terrain_Rock_Height`, `MudRocks_Height`), not a slope rule. The viewer repeats a layer every 4 m (ours) times the colour's `flUScale`, `flVScale` and the material's `scale` value, and blends the four layers by weight and height (the blend width 0.25 is ours).
+
+**W4c. Water.** A marker of type 9 with the same `MarkerHeightFieldData` is a water surface, with a water material (`S15_Tristram_River_Water_01`). Its atlas holds textures of format 42 and 9 next to format 0. The format-0 texels do not read as heights: raw values reach 1.6·10⁷. The viewer draws water flat, at the marker's height, in a plain translucent colour. Heights are read only from format-0 textures.
+
+A scene can have several height fields: the terrain, a water surface under it (z −0.97 in the Tristram scenes) and small water pieces (0.5 × 1.1 m).
+
+Not read yet: the index buffers, fog, ocean and flow maps, biomes and clutter.
+
+## W5. Worlds
+
+`WorldDefinition.ptServerData[].ptSceneChunks[]` places scenes: `snoname` (group 33), a `PRTransform` and `tSceneSpec` (level area, weather, subzones). Measured over all 882 worlds (`swprobe worlds <defs>`): all read, and 77 have scene chunks, 1,555 in all. Examples:
+
+- `Sanctuary_Eastern_Continent` (69068), the open world: 1,220 chunks;
+- `S15_Tristram`: 9 chunks of 96 × 96 m at (−96, 0, 96) × (−96, 0, 96).
+
+The other worlds, such as dungeons (`DGN_...`), have none: their layout is built at run time.
+
+**W5a. Level areas.** In the open world, `tSceneSpec.snoLevelArea` is empty. Each scene's `tLevelAreaGrid.arSnos` names the level areas painted on it. `swprobe areas <world> <defs> [filter]` lists them with the centre of their chunks: in 69068, 972 level areas, e.g. `Frac_Kyovashad` on 6 chunks around (−1456, 112).
+
+## W6. Navigation (measured, not read)
+
+A scene's `ptAIPathData[]` holds, on `Scos_RockyPine_NSEW_01`, one entry with:
+
+- `m_cellWidth`, `m_cellHeight`: 32 × 32;
+- `m_cellData[]`, 2 cells. Each cell has walkable bounds and prevent-walkable bounds, and an `m_cellId`. In these bounds Y is the vertical axis: centre (16, 1, 16), half-extent (16, 1, 16);
+- `m_cellBytes[]`: 24,088 and 9,984 bytes. They begin with a table of 64-bit offsets;
+- a list of detail entries. Each has `m_detailGrid`: 4,608 64-bit words of 4-bit values, mostly 0, also 1, 3, 7, 8, 12, 13, 14 and 15. It also has `m_detailGridWalkable`, `m_slicesInternal` and `m_slicesExtents`.
+
+The grid's size and meaning are not worked out yet.
+
+**W6a.** On a Tristram town scene (2591584) the data is laid out differently:
+
+- `m_cellData[]` holds 18 cells with bounds only. Y is again the vertical axis, for example centre (16, 30, 16) with half-extent (16, 2, 16).
+- Each cell's `m_cellBytes` blob is 5–30 KB. It starts with 17 little-endian 64-bit section offsets and a short tail (2^55, a count, −1, 2^32 + n).
+- The sections hold bit fields and small integers, almost no floats. Two sections repeat 4-bit values (0x3333…), matching the detail grid above.
+
+This looks like a packed walkable grid per cell.
+
+**W6b. What is known of a cell blob.** These findings come from the 18 cells of scene 2591584; `swprobe navcells` checks the layout over 300 scenes.
+
+- **Cells.** A 96 m scene has 18 cells of 32 × 32 m. The cell id's top byte (0x80, 0x7f and others) probably gives a level. On scene 2591584, the 0x80 cells lie near ground height (Y about 0.5–1) and the 0x7f cells near Y 30 m. Over 300 scenes, of 5,432 cells, 1,719 have top byte 0x80, 1,339 have 0x7f and 2,374 have other values. The rest of the id is not worked out.
+- **Offsets.** The blob starts with 17 section offsets, the first always 168. This holds in 5,141 of the 5,432 cells; the other 291 do not follow it.
+- **Section 10, block table.** One 64-bit record per 4 × 4 m block (64 records, 8 × 8 blocks). In ground cells it is longer (up to 81 records), and those extra records are not understood. Two fields vary:
+  - bits 20–27, values like 1, 37, 37, 71, 5, 41, …;
+  - bits 36–44, steps of 9 and 81.
+
+  Neighbouring blocks share values in pairs, so these look like indices of shared corner or edge data: a 4 m block at 0.5 m has 9 × 9 corner samples, hence the 9 and 81. This reading is a HYPOTHESIS.
+- **Section 11.** Groups of a 0x00ff marker followed by 8 small indices, such as 0–7 or 2, 3, 2, 3, 6, 7, 6, 7.
+- **Sections 15 and 16, pattern dictionary** (confirmed on all 5,141 cells). Section 15 is a list of 64-bit words, each 16 values of 4 bits (mostly 0, 1, 3, 7 and f). Section 16 repeats each word as a 24-byte record {word, 0, count}.
+  - The counts add up to far more than a cell's grid: 8,000–13,700 in ground cells, against 64 × 64 = 4,096 samples at 0.5 m.
+  - So sections 13 and 14 most likely hold a stream of references into the dictionary, with the counts as frequencies for an entropy coder (HYPOTHESIS).
+  - The 4-bit values looked like per-square flags, as in Diablo III (W6d). That was wrong: they are voxels (W6j).
+
+**W6c. A tree of nodes.** Taken further on scene 2591584:
+
+- **Section 12, node table.** Records {u16 offset, u16 child mask}. The offset counts 32-bit entries into section 13. Mask 255 means all 8 children are present (49 of 50 nodes on a small cell). Other masks occur too, such as 0x11, 0x22, 0x33, 0x44, 0x55, 0x88 and 0xcc, and then the node has fewer entries. On the small cell the entries add up exactly: 49 × 8 = 392. The table ends with {0, 0}.
+- **Section 11, parents.** Groups of a 0x00ff marker and 8 indices into the section 12 nodes; the highest index is the last node. The 8 indices often repeat in pairs, such as 2, 3, 2, 3, 6, 7, 6, 7. That fits a tree where identical subtrees are stored once. Which index is which child (2 × 2 × 2 or 2 × 2 times 2 levels) is not settled.
+- **Section 10's bits 20–27** point into section 11 in u16 units: for example, 37 is the first index after the marker of group 4. (Wrong: they point into section 14, W6k.)
+- **Section 13, leaf entries** (u32):
+  - bits 0–13: an index into section 14 as 64-bit words, always below its length on the four cells checked;
+  - bits 14 and 15: flags;
+  - bits 16–19: a 4-bit value;
+  - bits 20–31: 0x800 plus a small number (0–12).
+- **Section 14** reads best as 32-bit words in 16-byte records {previous record's last word, 0x00400801, a, b}, so each record repeats the one before it. a and b look like bit masks (for example 0x001101ff and 0x03eefe00). They are not decoded.
+
+**W6d. The 4-bit values, compared with Diablo III (superseded by W6j).** D3CPKUnpack decoded Diablo III's navigation (`D3_opis/06_animation_navigation.md`). There, each grid square has u16 flags: bit 0 walk, bit 1 flier, bit 2 spider and so on, plus a 4-bit special-flags nibble per square. A border's sides are 4 bits too.
+
+The D4 values fit flags better than connections to neighbours:
+
+- the dictionary words are mostly 3, 7, 1 and f, as in 0x3333 and 0x7777;
+- the leaf values are mostly 13, 10, 5 and 12.
+
+So we now read bit 0 as walk, bit 1 as flier and bit 2 as spider, by analogy with D3. This is a HYPOTHESIS, not yet checked against D4 collision. Checking it needs the tile placement, which the sections 13 and 14 stream should give.
+
+**W6e. Leaves point into the dictionary, not into section 14.** In section 13, bits 0–13 of a leaf entry are an index into the dictionary of 4 × 4 patterns (sections 15 and 16).
+
+- On the small cell (0x7f801801) the 392 entries use exactly the dictionary's 52 patterns. Pattern 7 (all f) is used 268 times.
+- Over the 18 cells of scene 2591584, every index lies inside the dictionary in 9 cells. In the other 9 some indices go past its end, so either the field is narrower than 14 bits or another table is involved.
+- The third field of a section 16 record is not the number of uses: pattern 7 has 22 against 268 uses.
+
+**Placement, tried and not confirmed.** We placed tiles with this guess:
+
+1. block b of section 10 (row-major, 8 × 8, 4 m each);
+2. its bits 20–27 as a section 11 index;
+3. the next four u16 as the 2 × 2 quadrants, each a section 12 node;
+4. the node's first section 13 entry as a 4 × 4 tile.
+
+We scored all 9 positions × 8 orientations of each ground cell against the collision walls (W9; side-facing triangles within 3 m of the ground, rasterised at 0.5 m). The best agreement was 0.74–0.87, but for 8 of the 9 cells it was the scene's middle square, whatever the cell's id. That is the square with the fewest walls, so the score does not tell placements apart, and the guess stays unconfirmed.
+
+Still open:
+
+- section 14;
+- how the 8 entries of a node split, whether into levels or sub-squares;
+- the meaning of the cell id's x and y bytes;
+- the index width in section 13.
+
+**W6f. Further checks on scene 2591584.**
+
+- **Cell id.** Bits 12–15 are the cell's x and bits 0–7 its y, both 0–2 on a 96 m scene. Bits 8–11 are always 8. The top byte is 0x80 or 0x7f, and each (x, y) has one cell of each.
+- **The 0x7f cells look like ground walkability.** Per square, the share of f values among the tile samples of the 0x7f cells falls as the share of collision walls rises:
+
+  | Wall share | f share |
+  |---|---|
+  | 0.075 | 0.684 |
+  | 0.10 | 0.641 |
+  | 0.152 | 0.707 |
+  | 0.202 | 0.648 and 0.625 |
+  | 0.243 | 0.652 and 0.598 |
+  | 0.272 | 0.601 |
+  | 0.284 | 0.592 |
+
+  Apart from the emptiest square, more walls go with fewer f values. The 0x80 cells show no such link (0.67–0.74 everywhere), and about 10–14% of their values are 0.
+- **Section 10 is not where the data sits.** Its varying fields (bits 20–27 and 36–44) are identical in different cells, for example in cells 7, 8 and 17. They are a fixed template, not pointers into the cell's data. Placing tiles through them gives no match with the collision walls: in 16 variants (block order row-major or Morton, tile order row-major or Morton, 0.5 m or 0.25 m, value 0 or "not f" as blocked), the mean φ correlation at the cell's own square is 0.00–0.013.
+
+So how a cell's tiles are placed is still unknown. It has to come from sections 11–14 themselves, for example a tree with its root in section 11 or the bits 20–31 of the section 13 entries (0x800 + 0–12).
+
+**W6g. A 3D tree (HYPOTHESIS).** On scene 2591584 the cell looks like a three-level tree:
+
+1. **Section 10:** the first 64 records are a 4 × 4 × 4 grid of 8 m blocks, four layers deep. The 64 = 4 × 4 × 4 count fits this, and rows of B repeat where layers are empty.
+2. **Bits 36–44 of a record (B):** in 5 of 18 cells every B is a section 11 group start (a multiple of 9: the marker plus 8 children). In the rest, not all are.
+3. **The group's 8 children:** 2 × 2 × 2 at 4 m, each a section 12 node.
+4. **The node's entries:** 2 × 2 × 2 at 2 m, each a 4 × 4 tile at 0.5 m.
+
+Projected flat, with value 0 read as blocked, this gives a mean φ of 0.16–0.19 against the collision walls on the 9 ground cells. The earlier guesses scored 0.00–0.013. But the best orientation differs from cell to cell, and the best square is the cell's own in only 3 of 9 cells, so the bit order is still not settled.
+
+**W6h. The tree decoded.** The axis order was found by how well tile edges continue into their neighbours, not by collision:
+
+| Level | Bits | Size | Best order: edges that match | Next best |
+|---|---|---|---|---|
+| Entries of a node (section 13) | bit 1 = x, bit 0 = y, bit 2 = layer | 2 m | 88.5% | 68% |
+| Children of a group (section 11) | the same | 4 m | 89% | 67% |
+| 64 blocks (section 10) | bits 2–3 = x, bits 4–5 = y, bits 0–1 = layer (all 720 orders tried) | 8 m | 64% | 55% |
+
+Inside a tile, the 16 nibbles run x fastest: 4 × 4 samples over 2 m. A sample at (X, Y) lies at the cell's origin (x · 32, y · 32 from the id) plus (X, Y) · 0.5 m, in the scene's own axes, unrotated.
+
+**Check against collision.** We projected the layers flat and counted value 0 in any layer as blocked. On scene 2591584 the best of 9 squares × 8 orientations was the cell's own square, unrotated, in 7 of 9 ground cells; the centre cell scored φ 0.51. Drawn side by side, the map and the collision walls show the same building, posts and objects.
+
+**Over 300 scenes** (`swprobe navgrid`): 5,141 cells decoded (the other 291 have invalid offsets, W6b).
+
+- 8 m blocks: 303,842 read and 25,171 skipped, so 92% are read.
+- Samples with a tile: 20.9 M, of which 2.02 M are blocked.
+- Ground cells compared in place with the walls (no search): 939, mean φ 0.142, with φ > 0.05 in 671 (71%).
+
+The wall raster is crude (triangle bounding boxes within 3 m of the ground, layers merged), so φ stays moderate.
+
+**W6i. Groups have a child mask.** A section 11 group is not always 0x00ff plus 8 nodes. It is a child mask (u16) followed by one node per set bit, the same way section 12 nodes hold their entries. Masks seen include 0xff, 0x88, 0xbb, 0xaa and 0x08. That is why the earlier reading found pointers landing mid-group: those groups are shorter than 9 entries. Over 300 scenes, 328,664 blocks are now read and 349 skipped (99.9%).
+
+**W6j. The values are voxels, not flags.** The four bits of a nibble are four voxels of 0.5 m, stacked upwards (bit 0 lowest): 1 means free space, 0 means solid. So a 2 m cube (an entry) is 4 × 4 columns × 4 voxels, and a cell is a 32 m cube of 64 × 64 × 64 voxels.
+
+- The 4-bit values form steps: in 0x80 cells 15, 14, 12, 8 and 0 (1111, 1110, 1100, 1000, 0000); in 0x7f cells 15, 7, 3 and 1. They are solid-to-free boundaries, not independent flags. The D3 flag analogy (W6d) was wrong.
+- **Levels:** the id's top byte is the vertical cell. 0x80 runs from 0 to 32 m, 0x7f from −32 to 0. On Tristram the 0x7f cells are free except their top 2 m, which is solid: the underside of the ground shell.
+- **On Tristram:** in the centre cell, the lowest free voxel above a solid one lies 0.5–1.0 m above the collision ground height in most columns. The second peak, 8–8.5 m up, is the roofs. Solid voxels form a shell about 1 m thick around the collision geometry. Below the ground is free, because the height field is a surface, not a volume.
+- **Over 300 scenes** (`swprobe navgrid`), 6.78 M ground columns compared with the ground height field at the same place:
+  - The lowest surface lies 0.5–1.0 m above the ground in 669,356 columns, the largest bucket by far.
+  - Within 0–1.5 m: 1,185,305 of 2,926,867 columns with a surface (40%).
+  - The rest spread both ways. These are scenes whose walking surface is collision meshes (bridges, buildings, dungeons) or lies outside the 0–32 m cell. We did not separate these cases.
+  - Columns with a solid voxel 1.5–2.5 m above the ground against the collision walls: mean φ 0.140, φ > 0.05 in 536 of 885 ground cells.
+
+Still open:
+
+- section 14 (perhaps links or regions between surfaces);
+- the records after the first 64 in section 10, and its other fields (bits 20–27, the low 20 bits);
+- the exact vertical zero (surfaces sit 0.5–1 m above the ground; this may be the agent's clearance);
+- the 291 cells whose offsets are invalid.
+
+**W6k. Section 14: how each block connects.**
+
+- **The link.** Bits 20–27 of a section 10 record are the position of a record in section 14, in 32-bit words. On cell 0x7f800801 the pointers (1, 5, 9, …, 104) are exactly where the headers begin. This is the field W6c had pointing at section 11, which was wrong.
+- **Header and count.** A record starts with 0x00400800 | (0x800 | n) in its low 12 bits. n is 1 in 783 of 877 blocks on Tristram, and 2–5 in the rest. Section 13's top bits use the same 0x800 + k form.
+- **Words.** When n is 1, a record is header, links, exits and a copy of exits. When n is 2 or more, an extra word comes between links and exits (W6l).
+- **Bit order of the 26-bit masks.** Bit k stands for a neighbour 8 m block in direction NAV_DIRECTIONS[k], in blocks (x, y, z):
+
+  | Bits | Directions |
+  |---|---|
+  | 0–3 | (1,0,0) (1,1,0) (0,1,0) (−1,1,0) |
+  | 4–8 | (0,0,1) (1,0,1) (1,1,1) (0,1,1) (−1,1,1) |
+  | 9–12 | (1,0,−1) (1,1,−1) (0,1,−1) (−1,1,−1) |
+  | 13–16 | (1,−1,0) (0,−1,0) (−1,−1,0) (−1,0,0) |
+  | 17–20 | (1,−1,1) (0,−1,1) (−1,−1,1) (−1,0,1) |
+  | 21–25 | (0,0,−1) (1,−1,−1) (0,−1,−1) (−1,−1,−1) (−1,0,−1) |
+
+  This was solved from free blocks (≥ 99.5% free voxels) on scene 2591584. Their first mask depends only on where the block sits in the cell: low edge, middle or high edge on each axis. All 26 position classes agree with exactly one direction per bit.
+- **Meaning, checked on the 783 blocks with n = 1 on scene 2591584:**
+  - **links** (first word): the region reaches that neighbour block inside the cell. Where free voxels touch across the shared face, edge or corner, the bit is set in 9,662 of 9,732 cases. Where they do not touch, it is clear in 153 of 210.
+  - **exits** (second word): the block is open towards that direction outside the cell. Where its boundary there has a free voxel, the bit is set in 8,953 of 9,100. Where the boundary is solid, it is clear in 1,287 of 1,316.
+- **Still open:** see W6l.
+
+**W6l. n is not a region count (checked, the hypothesis rejected).** We had guessed that n counts the free regions of a block, and that the small numbers (1–4) in bits 26 and up point at another region of the same block. On scene 2591584 this does not hold:
+
+- **n.** We split each block with n ≥ 2 into 6-connected components of free voxels. The free space is one piece in 67 of 70 blocks with n = 2, in 17 of 17 with n = 3, in 4 of 4 with n = 4 and in 3 of 3 with n = 5. So n does not count regions.
+- **The extra word.** With n ≥ 2, the second word is not an exit mask but an extra word:
+  - its low bits hold 1–4 directions (one in 61 of 95 blocks);
+  - its bits 26 and up hold a small number (1 in 76 of 95).
+
+  Exits come after it. For example, 0x04000004 means "1, direction (0, 1, 0)".
+- **Other records.** Not every block points at a header. In 270 blocks the word at the pointer is 0, 1, 2 or 3. Such records hold short lists such as (1, mask), (2, mask, 0x04…) and are not decoded.
+
+**More checks on scene 2591584** (walkable surface = a solid voxel with a free one above):
+
+| Hypothesis | Result |
+|---|---|
+| n ≥ 2 marks blocks with something to walk on | Mostly yes. 85 of 94 blocks with n ≥ 2 have a walkable surface; of 783 with n = 1, only 82 do. But that is a tendency, not a rule. |
+| n − 1 counts the walkable patches in the block (8-connected, a step of at most 1 or 2 voxels) | No. With n = 2 there is 1 patch in 32–33 blocks and 2 in 19, the rest 0, 3 or 4. |
+| The extra word's directions are where the walkable surface crosses into the neighbour block | No. The surface crosses in 21 of 133 extra directions and in 175 of 1,346 other directions (16% against 13%). |
+
+The same check shows that, for n ≥ 2, the links and exits words are not as clean as for n = 1:
+
+- 51 directions outside the cell have the link bit set;
+- 69 directions inside the cell have the exit bit set.
+
+So the word order for n ≥ 2 may be different from what the core reads now.
+
+What the extra word and these lists mean is open. A guess: links that hold only partly, such as a narrow passage or a step up. That is not checked.
+
+
+**W6m. Section 14 is a run of records, one per region.** This supersedes W6k's word order and W6l's reading of n.
+
+- **Records.** A record starts with either a header (≥ 0x800) or a word count c (< 0x800).
+  - A header holds three list lengths: bits 22–31 (l1), bits 11–21 (l2) and bits 0–10 (n). The lists follow in the order links (n words), exits (l1) and exits2 (l2). For example, 0x00400801 is l1 = 1, l2 = 1, n = 1; 0x00c01800 is l1 = 3, l2 = 3, n = 0.
+  - A count record holds c link words.
+- **Split.** Over 300 scenes the section splits into records with nothing left over in **5,141 of 5,141** cells. On scene 2591584, all 1,152 section 10 pointers land on a record start.
+- **Regions.** Section 10 records 0–63 point at each block's first region. Records after the first 64 point at further regions (104,349 over 300 scenes).
+
+  We assume a further region belongs to the block whose record comes last before it in the run. This is a HYPOTHESIS; the record's own fields that name the block are not found.
+- **Words.** Every list word is a 26-bit direction mask (W6k's bit order) plus a tag in bits 26–31.
+  - **Tag = position.** Word j of a list is tagged j in 407,762 of 471,914 link words (86%).
+  - **Meaning.** Word j holds the directions in which this region reaches region j of the neighbour block. That neighbour has at least j + 1 regions for 3,711,418 of 3,995,328 link bits inside the cell (92.9%); 302,216 bits point outside the cell.
+
+  So W6l's extra word is word 1 of the links list (links to second regions), and n is the length of that list, not a region count. The small numbers 1–4 are these tags.
+- **Exits.** The two exit lists are equal in most blocks. What tells them apart is open.
+
+**W6n. Paths (our own design, not the game's).** `core/src/game/pathfind.h` builds a `NavGrid` from a scene's navigation cells. The same 0.5 m voxels serve every level: the 0x80 and 0x7f cells meet at 0 m.
+
+- **Standing place.** A free voxel with a solid voxel below and at least 4 free voxels (2 m) above.
+- **Search.** A* over standing places. A step goes to one of the 8 neighbouring columns, up or down by at most 1 voxel. No corner cutting: a diagonal step needs a standing place in both side columns. The first height that stands is taken.
+- **Ends.** Each end snaps to the nearest standing place within 3 m.
+- **Not used yet:** the section 14 regions (W6m). They could serve as a coarse graph for long searches.
+
+On scene 2591584, the path from (8, 88, 1) to (88, 8, 1) has 175 steps and 118.8 m and takes 107 ms. It runs almost straight and goes round a house at the end.
+
+- The unit test covers a detour round a wall, a 1-voxel step (allowed) and a 3-voxel step (refused).
+- In the viewer, `--path=x,y,z:x,y,z` draws the path in magenta.
+
+**W6o. Several scenes in one grid.** `NavGrid::add(cells, position, rotation)` places a scene's cells as a world chunk gives them (`WorldChunk`, W5). The position is rounded to whole voxels. The rotation is taken only as a quarter turn about Z; other rotations are refused. Where chunks overlap, the column added first wins.
+
+Two more rules:
+
+- **Snapping.** An end snaps to the nearest standing place at any height within 3 m across, with height weighed lightly. A rough z is enough.
+- **Headroom.** Voxels the data leaves out count as air above a floor.
+
+The unit test puts two copies side by side, the second turned a quarter and raised 0.5 m, and finds a path across the seam. A 45° turn is refused.
+
+**Open world: the voxels are not the whole floor.** In world 69068 near (−1456, 112), the 3 chunks (scenes 75520, 75718, 75727) have navigation cells on levels 1–4 (32–160 m). Only 23–56% of their columns have a standing place. Drawn (`--navigation`), the floors are scattered patches round props and buildings, not a continuous ground. Every path tried there failed; the search expanded 37 places from the start.
+
+HYPOTHESIS: on terrain, walkable ground comes from the terrain heightfield (W4), and the voxels add only what stands on it. Paths in the open world need the two combined. Not done yet.
+
+- Native: `find_path_chunks(chunks, from, to)`.
+- Viewer: with `--world`, `--path` searches all loaded chunks.
+- Probe: `swprobe navpath <defs> <world> <cx> <cy> <radius> <from> <to>`.
+
+**W6p. Terrain as ground (our own design).** `NavGrid::add_terrain(terrain, position, rotation)` adds a scene's terrain height field (W4) under the same placement as `add`. For each 0.5 m column it makes 4 voxels solid below the ground (height rounded to a voxel face) and 8 free above it. It fills only voxels that nothing earlier has set, so navigation cells win where they speak. Water is refused. The viewer (`find_path_chunks`) and `swprobe navpath` add every chunk's terrains after its cells.
+
+**W6q. Obstacles from collision meshes (our own design, S9).** The navigation cells leave out the props a scene's layers place, and a subzone's world layers are not in any scene's cells, so a scripted walk crossed rocks, logs and fences. `NavGrid::add_obstacles` lays a scene's own collision meshes (W9) into the grid, and `add_obstacles_placed` lays a placed prop's meshes, placed by its instance transform and then its chunk's. Only steep triangles count: |normal z| < 0.7, after placing. Of those, only triangles whose game flags carry bit 64 (solid) or bit 8 (blocking) count (W9a). Every voxel such a triangle passes through becomes solid. Upward faces are left to the cells and the terrain.
+
+The flags matter. In the prologue's 21 layers, 815,330 steep triangles have game flags 0, against about 360,000 with bit 64 or 8. When flags 0 counted too, they closed the way to the second objective: no path, after 137,596 places were expanded.
+
+`nav_build(chunks, marker_sets)` adds every chunk scene's own meshes, its props' meshes and the props of the world layers named, so the grid is built once. With them, the first quest's paths keep out of rocks and logs. `--path-check` lists the models whose triangles a path crosses at knee height (0.5 m) or chest height (1.2 m). It found 6 on the first path (tree crowns, a bush, a clicky) and 1 to 2 on the next ones (a hay pile, the NPC being walked to), where it found 47 boxes before. A hero held up by an actor's body for 0.6 s passes through it for 1 s.
+
+Unit test: a flat 4 × 4 m field at 1 m gives floors at 1 m and a path across it.
+
+Result in world 69068 near (−1456, 112). Columns with a standing place, before → after:
+
+| Scene | Before | After |
+|---|---|---|
+| 75520 | 16,256 | 21,275 |
+| 75718 | 18,685 | 31,605 (86%) |
+| 75727 | 8,160 | 10,143 |
+
+Paths between the scenes still fail, even with steps up to 2 m. The part reachable from (−1392, 144) has about 18,000 places, and its edge is a straight line at x ≈ −1408 m.
+
+Column dumps (`SW_COL=x,y swprobe navpath ...`) show why. Some columns have floors where the terrain is (99–100.5 m). Others nearby are known-free from 64 m to 122 m, with one 2 m solid slab at 122 m and nothing under it, while the terrain there is about 100 m. Known-free voxels keep the terrain out, so such columns have no floor.
+
+HYPOTHESIS: some blocks are placed at the wrong height, so W6h's layer bits are not the whole story in these cells.
+
+A side finding from the same area: leaves whose pattern is all free all have bit 31 set (199,778 of 199,778). Mixed leaves have it in 16,736 of 17,344. Bits 14–30 vary and are not a height (cubes 8 m above the ground carry values 262–2169). Their meaning is open.
+
+**W6q. Blocks without a tree.** Some section 10 block records have nothing above bit 35: `0000000N 000000YY`, with N small (2–b) and YY rising from block to block (0x40, 0x44, 0x4f, …). Their group field (bits 36–44) reads 0. The decoder used to follow it into group 0, which belongs to another block. That copied foreign voxels into these blocks: the same surfaces repeated every 16 voxels up the layers (+3, +19, +35 above the terrain). The floating slabs and sky-high free columns of W6p came from this.
+
+Such blocks are now left unknown (`NavCell::blocks_plain`), and the terrain fills them. Scene 75718 has 113 of them in 395 blocks. Every real record there has bits 45 and up set.
+
+`swprobe navfit <defs> <scene>...` fits each block's surfaces against the terrain under them. Real blocks that hold the ground sit +2 or +3 voxels (1–1.5 m) above it. That is the same offset as on Tristram (W6g), not a misplacement.
+
+Result in world 69068 near (−1456, 112):
+
+| Scene | Columns with a standing place | Before (W6p) |
+|---|---|---|
+| 75520 | 35,934 of 36,864 | 21,275 |
+| 75718 | 36,859 | 31,605 |
+| 75727 | 36,823 | 10,143 |
+
+- The path from (−1392, 144) to (−1380, 205) crosses from scene 75718 into 75727: 135 steps, 76.9 m, 4.4 s in the viewer.
+- The part reachable from the start is now about 46,000 places. On a map its edge follows the land, a cliff line and a hill, not straight lines.
+- Goals on the plateau beyond the cliff stay unreachable. That is likely right, but it is not checked against the game.
+- Tristram is unchanged: 118.8 m.
+- Open: N and YY in plain records. YY may be the block's section 14 record; N's meaning is unknown.
+
+**W6r. What a plain block record holds.** A plain record (W6q) is a span of section 14: bits 32–35 are a word count N and bits 0–31 the first word. Both were measured with `swprobe navplain` on 31 scenes of world 69068 within 300 m of (−1456, 112).
+
+- **Counts:** 30,901 real records and 6,795 plain ones.
+- **Spans follow each other.** Within a cell, a plain record's start minus the previous one's equals the previous N in 6,320 of 6,349 cases.
+- **They fit.** All 6,795 spans lie inside section 14. In the cell checked they start at word 64, after a first run of 64 words.
+- **The words are link words** (26-bit direction mask plus tag, W6k), such as `03e00200`, `04200806`, `04000800`. So a plain block carries connectivity but no voxels.
+- **N is not a fill state.** For each N, the blocks are spread alike over three cases: under the ground, holding the ground and above it. For N = 2 that is 695, 1,885 and 526. N is not "solid" or "air".
+
+HYPOTHESIS: a plain block is uniform space with no obstacle detail (no voxel tree), described only by its links. We leave its voxels unknown: the terrain fills them, and unknown counts as air for headroom.
+
+Over 300 scenes: 279,978 blocks read, 349 invalid, and 48,686 plain (15%). The share of columns whose lowest surface lies within 1.5 m above the collision ground rose from 40.5% (1,185,305 of 2,926,867) to 43.4% (940,237 of 2,168,886). Columns that were filled only by copied voxels now have none.
+
+**Speed.** Each column now works out its standing places once, as one 64-bit word per level: free, solid below, no solid in the headroom. A* keeps one map for cost and parent. The 76.9 m path in world 69068 takes 13 ms. Searching all 46,131 places reachable from (−1392, 144) without finding the goal takes 93 ms.
+
+**In code.** `core/src/game/navigation.h` (`decode_nav_cell`, `load_navigation`; per column a 64-bit free mask and known mask, `surfaces()`; `regions`, each with tagged links, exits and exits2 lists, `links_parsed`, `NAV_DIRECTIONS`); `swprobe navgrid <defs> [n]`; in the viewer, `--navigation` draws each surface (a solid voxel with a free one above) as a small square at its height: green with 2 m or more of free space above it, orange with less. The game's collision (W9) shows where things stand and what blocks movement.
+
+## W7. Lights
+
+A light is a marker whose `ptBase` holds `MarkerLightData`; its `snoname` is a LightDefinition (group 23). `tInstanceData` (LightInstanceData) gives:
+
+- `eType`: 1 point, 2 spot, 3 not known yet (75 of 13,793);
+- `tStateA`: curves, of which we take each one's first key:
+  - `pathRadius` (metres);
+  - `pathIntensity`;
+  - `pathColor` (0–255);
+  - `pathFalloff` and `pathHotspot` (spot cone angles, radians);
+  - `pathLightFalloffExponent`.
+
+Lights in nested marker sets are moved like instances (W3b).
+
+**W7a, spot direction.** Spots point along the marker's local +Z. This is a HYPOTHESIS: in one Tristram set, +Z points down for 78 of 107 spots, the most of any axis.
+
+Over 800 scenes there are 13,793 lights; 13,755 lie inside the scene bounds and have a radius.
+
+## W8. Effects
+
+An effect group marker (group 14) names an EffectGroupDefinition. Its `ptEffects[]` items each hold `tMsgTriggeredEvents.ptTriggerEvent[]`. A `TriggerEventAddObject` event adds a particle system (group 27) or a light (group 23, or inline `ptLightInstanceData`) at the event's `transform` and `flScale`.
+
+When every item has `dwWeight` 0, all items play. Otherwise the items are alternatives and we take the first (HYPOTHESIS: the game picks one by weight). A campfire (`environmentVFX_fire_source_small`) has four items, one particle system each: a centre, embers, flame billboards and smoke.
+
+Over 800 scenes, 18,643 effect group markers give 19,430 particle placements, with 331 distinct particle systems. Of 323 read:
+
+- 171 emit by rate or count; the rest are driven by bursts or later curve keys, not read yet;
+- none are mesh particles;
+- 208 have a mask texture (material slot 12) and 174 a colour gradient (slot 11);
+- emitters: point 197, box 91, cylinder 30, spherical cap 5.
+
+**W8a. Particles.** From a ParticleDefinition we read the first key of:
+
+- `pathSystemSpawnRate`, `pathSystemCount` and `pathParticleDuration`;
+- `pathInitialScale` and `pathParticleScale` (first and last key);
+- the highest `pathParticleAlpha` key;
+- `pathParticleColorIntensity` and `pathParticleColor`;
+- the initial velocities;
+- the first emitter's radius and height.
+
+**W8b. Flipbooks.** A TextureDefinition's `ptFrame[]` holds one UV rectangle per frame. Columns and rows are the distinct U0 and V0 values. For example, `vfx_smallFlameShapes_torch_Mask` is 2 × 3, with 6 frames. The material's `TexAnimFrameByFrame` gives the playback mode and the start-frame range.
+
+**W8c. Size and motion.** Three more values change how a particle looks:
+
+- `pathSystemScale` multiplies every particle's size. Campfire embers have 0.08, flames 0.2 and smoke 1.2. Without it the embers drew as a soft square about 1 m across.
+- `unk_b92bb9a` (a vector path) is the particle's x and y size factors. Embers have about (0.6, 1.05) and smoke (1, 1.2). We take it as the width and height of the sprite, times the frame's own aspect (HYPOTHESIS).
+- `pathMotionWorldVel` is a world-space velocity (Z up), a range per axis. Flames rise at 0.6–0.9 m/s, embers at 1.1–2.2 m/s and smoke at about 0.5 m/s.
+
+A spherical-cap emitter's `pathCone` (embers: π/2) and `pathNoiseAmplitude` (embers: up to 0.6) widen the spread. The viewer has no turbulence, so noise becomes a wider cone; that is our choice.
+
+## W9. Collision
+
+An appearance's `tStructure` holds `ptCollisionMeshes[]` (CollisionMesh). A scene's own appearance carries the collision of the whole scene. In 300 scenes, 268 have collision meshes, and 258 of them span at least 90% of the tile.
+
+**Meshes.** Each mesh has:
+
+- `ptDominoVertices[]`: x, y, z, with w always 0, in scene space (Z up), the same space as the props;
+- `ptDominoTriangles[]`: i1–i3 (vertex indices), w1–w3 (the neighbouring triangles' indices), `dwMaterialId`, `dwGameFlags` and `dwIncludeMask`;
+- `ptDominoNodes[]`: a bounding-box tree (lower and upper corner, index, axis, triangle count). We do not need it to draw.
+
+Over 300 scenes (874 meshes, 20.4 M triangles), the meshes' `uFlags` are 64, 96, 256, 320 and 352. The triangles' game flags combine bits 4, 8, 64 and 256. The commonest are:
+
+| Game flags | Side | Up | Down |
+|---|---|---|---|
+| 72 (64 + 8) | 7.06 M | 1.77 M | 0.96 M |
+| 68 (64 + 4) | 3.76 M | 2.15 M | 0.67 M |
+| 8 | 2.59 M | 69 k | 68 k |
+
+**W9a. Flags, a HYPOTHESIS.** Bit 8 alone, almost always on walls (2.59 M side against 69 k up), marks something that only blocks movement, such as an invisible wall along a path. Bit 64 is solid scene geometry. The viewer colours a triangle by its normal and flags:
+
+- facing up: green;
+- facing sideways with bit 8: red (blocks);
+- other walls: grey;
+- facing down: dark.
+
+**W9b. Height fields.** `tStructure.ptSceneData[].ptCollisionHeightFields[]` (CollisionHeightField) is the ground. Each has:
+
+- a transform (q, wp), `fWater` and `fLandscape`;
+- `heightDataMirror` {countX, countY, cellWidth, scale};
+- `ptDominoHeightSamples[]` {height, material, gameFlags, a byte we call sample flags}.
+
+Sample (i, j) lies at transform · (i × cell, j × cell, height × scale), with i along x. **The file stores the samples column-major** (index `i × countY + j`, i along x), so reading them as `heights[j × countX + i]` must transpose (`heights[j*count_x + i]` = sample `i*count_y + j`); `collision.cpp` does this. A whole 96 m scene has 193 × 193 samples at 0.5 m, and scale 0.01, so heights are in centimetres. On the Tristram scene the collision ground lies within centimetres of the drawn terrain: the overlay and the terrain show through each other in patches.
+
+Over 300 scenes there are 846 fields: 218 are water and 298 are full 193 × 193 ground. Of 18.4 M samples, 2.49 M carry bit 128 of the sample flags. On the Tristram river's water field, 32,523 of 37,249 samples carry it, and the rest trace the river. We take bit 128 as a hole, where there is no ground or water (HYPOTHESIS). Sample game flags seen are 0, 4 and 16.
+
+## X1. Viewer
+
+`viewer/scenes.tscn` (button **Scenes** in the main scene) lists group 33 by name. A scene draws:
+
+- its own appearance;
+- every instance, as its appearance's GLB at LOD 1 in its look (W2a), read once per appearance and look and copied;
+- its terrain, as a grid mesh in one plain colour.
+
+Its terrain draws as its layers blended by the mask (W4b), and water flat (W4c). The whole scene is turned once from Z up to Y up.
+
+`--collision` draws the scene's collision over it: meshes coloured as in W9a, and height fields as a see-through grid, yellow-green for ground and blue for water, with hole cells left out.
+
+Lights (W7) draw as Godot omni and spot lights, without shadows. The game's intensity scale is not known: energy = intensity / 50, clamped, is our choice.
+
+Particles (W8a–c) draw as CPUParticles3D billboards with alpha blending. The sprite is the mask's red channel as alpha, tinted by the gradient's mean colour. Each particle starts on a random flipbook frame and plays the sequence once over its life. That is our approximation, not the game's shader: the game also erodes the mask with noise textures (slots 94, 97 and 105), which we do not.
+
+Billboard particles need `billboard_keep_scale`: without it Godot ignores each particle's scale and draws every quad at full size, which made 8 cm sparks look about half a metre tall. A campfire now shows a small flame in the pot, small sparks and faint smoke. `--only-particle` also prints each emitter's settings to the log. `--only-particle=<id>` draws one particle system alone, for checks. `--night` dims the sun so lights show; `--no-effects` skips particles.
+
+`--world=<id>` draws a world's fixed layout (W5), each scene at its chunk's transform. `--around=x,y --radius=m` keeps the chunks whose position lies within the radius.
+
+```
+Godot --path <repo> res://viewer/scenes.tscn -- --game=<dir> --defs=<definitions.json> --scene=<id> [--lod=N] [--view=top] --shot=<file.png>
+Godot --path <repo> res://viewer/scenes.tscn -- --game=<dir> --defs=<definitions.json> --world=<id> [--around=x,y --radius=m] --shot=<file.png>
+   camera for shots: [--aim=x,y,z] (a scene-space point) [--zoom=F] (distance after framing, times F) [--yaw=radians] [--night] [--no-effects] [--only-particle=id] [--collision]
+```
+
+`Scos_RockyPine_NSEW_01` (411491): 337 instances of 88 appearance-and-look pairs, with the terrain under them.
+
+Scenes hold many models, so their textures are read at most 512 texels on a side (`--tex=N`, 0 for full size; `SwStorage.set_texture_max_size`). Without the limit, three scenes of the open world around `Frac_Kyovashad` ran the GPU out of memory: Vulkan error −2, then a crash. With it they draw: 79,678 instances of 2,713 models, read and placed in about 6 minutes. Snow roof edges (`Frac_Buildings_Snow_Roof_Edge_*`, shader `scene_def_gsoft_basic`) draw pale blue; this was not compared with the game.

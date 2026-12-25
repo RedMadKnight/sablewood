@@ -1,0 +1,255 @@
+#pragma once
+// S7. A scene (group 33): its own appearance and the props its layers place (docs/09_world.md).
+
+#include <set>
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "../bytes.h"
+#include "../json.h"
+
+namespace sw::game {
+
+class SnoStore;
+class TypeDefs;
+
+const int32_t SCENE_GROUP = 33, MARKER_SET_GROUP = 24, WORLD_GROUP = 48, ACTOR_MARKER_GROUP = 1, EFFECT_GROUP_GROUP = 14,
+			  PARTICLE_GROUP = 27, LIGHT_GROUP = 23;
+
+// W2. One placed copy of an appearance, in scene space (Z up, metres).
+struct SceneInstance {
+	int32_t appearance = -1;
+	uint32_t look = 0;                    // szLookName (a look hash), 0 for the default
+	int look_index = 0;                   // W2a: its index in the appearance's ptAppearanceLooks, or 0
+	std::array<float, 3> position{};
+	std::array<float, 4> rotation{0, 0, 0, 1};  // x, y, z, w
+	std::array<float, 3> scale{1, 1, 1};
+	int32_t layer = -1;                   // the marker set it came from
+	int32_t actor = -1;                   // W3a: placed for this actor marker, else -1
+	int32_t condition = -1;               // G8: the marker's snoPhasingVisibilityCondition, else -1
+	// G7: the marker it was made from (InstanceGroupInstance.snoDebugMarkerSet, nDebugMarkerIndex)
+	int32_t source_set = -1, source_index = -1;
+	int fade_group = 0;                   // G7: that marker's tPrefabData.nFadeGroup when eFadeMethod is 4, else 0
+	int fade_method = 0;                  // that marker's tPrefabData.eFadeMethod (0 when there is none)
+	int hide_group = 0;                   // tIGCHideSettings.nHideGroup
+};
+
+// W3. A marker that names an actor or appearance (snoname), placed like an instance.
+struct SceneMarker {
+	int32_t group = -1, sno = -1;
+	int type = -1;                        // eType
+	int32_t id = -1;                      // nID: the marker's number in its set (quests name markers by set and number)
+	std::array<float, 3> position{};
+	std::array<float, 4> rotation{0, 0, 0, 1};
+	std::array<float, 3> scale{1, 1, 1};
+	int32_t layer = -1;
+	int32_t condition = -1;               // G8: ptBase[].ptServerData[].snoPhasingVisibilityCondition, else -1
+	int32_t set_condition = -1;           // G8a: its marker set's snoCampaignEnableCondition, else -1
+};
+
+// S9 G6. A named locator: a marker of eType 10 with no actor, its dwHash the gbid_hash of its name
+// ("pop_origin", "cpd_origin", "pop_origin_1010"). In-game cutscenes place their camera rig, actors
+// and props at locators (szSpawnLocatorName); they stand in the scene's "(Cameras)" layer (docs/10 M18).
+struct SceneLocator {
+	uint32_t hash = 0;
+	std::array<float, 3> position{};
+	std::array<float, 4> rotation{0, 0, 0, 1};
+	int32_t layer = -1;
+	int32_t kind = 10;   // eType: 10 a place, 2 a camera (MarkerCameraData), 13 a path (MarkerBakedSplineData)
+	float fov = 0;       // a camera's aFOV, radians
+	struct Node {
+		std::array<float, 3> position{};
+		std::array<float, 4> rotation{0, 0, 0, 1};
+	};
+	std::vector<Node> nodes;   // a path's nodes, from the marker
+};
+
+// W4. A terrain height field (a MarkerHeightFieldData marker in the "(Terrain)" layer): a grid of
+// samples over the marker's vecScale (x, y metres), `density` samples per metre, as raw heights
+// (texel - 0x800000) / 256; metres = raw * unit. Sample (0, 0) is at the marker's position.
+struct SceneTerrain {
+	std::array<float, 3> position{};
+	std::array<float, 4> rotation{0, 0, 0, 1};   // the marker's quaternion (x,y,z,w); W4: the grid is in its frame
+	float size_x = 0, size_y = 0;
+	int density = 0;
+	int samples_x = 0, samples_y = 0;      // grid points (cells + 1)
+	std::vector<float> raw;               // samples_y rows of samples_x
+	int material = -1;                    // snoBaseMaterial
+	bool water = false;                   // W4c: a marker of type 9, a water surface
+	// W4e: the triangles the game draws, as indices into the samples (three a triangle); read only
+	// when has_triangles (an empty list then means nothing is drawn)
+	std::vector<uint32_t> triangles;
+	bool has_triangles = false;
+	bool nested = false;                  // W4d: a prefab's own field, placed by the prefab's marker (may be turned)
+	std::vector<int32_t> layers;          // W4b: every section's baked layers (materials), each once
+	// W4b: per texel over the whole field, the four heaviest layers: their weights (RGBA8,
+	// summing to 255) in mask and their indices into layers in mask_ids (RGBA8).
+	int mask_w = 0, mask_h = 0;
+	std::vector<uint8_t> mask, mask_ids;
+	float raw_at(float x, float y) const; // bilinear, scene x, y
+};
+
+// W7. A light marker (MarkerLightData in ptBase; snoname in group 23): its first key of each
+// curve in tInstanceData.tStateA. Spots shine along the marker's local +Z (W7a, HYPOTHESIS).
+struct SceneLight {
+	int32_t condition = -1;               // as SceneInstance.condition
+	int type = 0;                          // 1 point, 2 spot
+	std::array<float, 3> position{};
+	std::array<float, 4> rotation{0, 0, 0, 1};
+	std::array<float, 3> color{1, 1, 1};   // 0-1, from pathColor (0-255)
+	float intensity = 0, radius = 0;
+	float falloff = 0, hotspot = 0;        // spot cone angles, radians
+	float exponent = 0;                    // pathLightFalloffExponent
+	float bias = 0;                        // pathFalloffBias, m
+	int32_t affects = 0;                   // eAffectsGeometry
+	int32_t sno = -1;                      // the LightDefinition
+};
+
+// W8. A particle system placed by the scene: from a particle marker (group 27) or from an effect
+// group marker (group 14) whose effect items add it (TriggerEventAddObject).
+struct SceneParticle {
+	int32_t particle = -1;                 // ParticleDefinition (group 27)
+	int32_t effect_group = -1;             // the effect group it came from, or -1
+	int32_t condition = -1;                // as SceneInstance.condition
+	std::array<float, 3> position{};
+	std::array<float, 4> rotation{0, 0, 0, 1};
+	float scale = 1;
+};
+
+// W6r. A placed prop's own collision body (ActorDefinition.ptCollData[0]): a server prop (eType 4
+// or 5) with eNavBehavior 1 and eCollisionShape 1 (wcylCollision) or 2 (aabbCollision) stands in the
+// way: invisible walls (InvisibleCollider_*), snow drifts closing a road, barricades. Triggers carry
+// shape 0, doors that open are eType 2 (measured on the 60 actors of the prologue's start).
+struct SceneBlocker {
+	int32_t actor = -1, layer = -1;
+	int32_t condition = -1;                // as SceneInstance.condition
+	std::array<float, 3> position{};
+	std::array<float, 4> rotation{0, 0, 0, 1};
+	std::array<float, 3> scale{1, 1, 1};
+	int shape = 0;                         // 1 cylinder, 2 box
+	std::array<float, 3> center{};         // the cylinder's base (wpBase) or the box's middle (wp)
+	std::array<float, 3> extent{};         // cylinder: radius, radius, height; box: half sizes (wvExt)
+};
+
+// W10. A fade volume (a marker of eType 3 with MarkerFadeVolumeData): while the hero stands in it,
+// the props of fade group `group` (tPrefabData.nFadeGroup) are not drawn: the roof and walls over
+// him. HYPOTHESIS: shape 0 is a box whose half sizes are the marker's vecScale (the only shape met);
+// what eBehavior (met: 0, 1, 2) changes is not known.
+struct SceneFadeVolume {
+	std::array<float, 3> position{};
+	std::array<float, 4> rotation{0, 0, 0, 1};
+	std::array<float, 3> scale{1, 1, 1};
+	int shape = 0, behavior = 0;
+	int32_t group = 0, layer = -1, id = -1;
+};
+
+struct SceneLayer {
+	int32_t marker_set = -1;
+	std::string name;
+	size_t markers = 0, instances = 0;
+};
+
+struct SceneLayout {
+	int32_t id = -1;
+	std::string name;
+	int32_t appearance = -1;              // snoAppearance, the scene's own mesh
+	float tile_x = 0, tile_y = 0, grid = 0;
+	std::array<float, 3> bounds_center{}, bounds_extent{};
+	std::vector<SceneLayer> layers;
+	std::vector<SceneInstance> instances;
+	std::vector<SceneMarker> markers;
+	std::vector<SceneLocator> locators;   // G6
+	std::vector<SceneTerrain> terrains;
+	std::vector<SceneLight> lights;
+	std::vector<SceneParticle> particles;
+	std::vector<SceneBlocker> blockers;    // W6r
+	std::vector<SceneFadeVolume> fade_volumes;   // W10
+	// W6t: the bodies of doors (actors with DoorGizmoData and a box body): where one walks through
+	// a wall. The grid opens a floor there (the door itself is kept out of the grid: it opens).
+	std::vector<SceneBlocker> passages;
+	size_t effect_groups = 0;              // W8: effect group markers expanded
+	size_t nested = 0, actors_placed = 0;  // W3a, W3b
+};
+
+// W4a. Border of each section's region in the height atlas (samples on each side), and the
+// height unit (metres per raw step) - both measured, see docs/09.
+extern int terrain_border;
+extern float terrain_unit;
+
+// W5. A world's fixed layout (WorldDefinition.ptServerData[].ptSceneChunks): scenes placed by a
+// transform. Worlds built at run time (random dungeons) have none.
+struct WorldChunk {
+	int32_t scene = -1;
+	std::array<float, 3> position{};
+	std::array<float, 4> rotation{0, 0, 0, 1};
+	int32_t level_area = -1;
+};
+struct WorldLayout {
+	int32_t id = -1;
+	std::string name;
+	std::vector<WorldChunk> chunks;
+};
+WorldLayout world_from_record(int32_t id, const std::string &name, const json::Value &world);
+WorldLayout load_world(SnoStore &store, const TypeDefs &defs, int32_t id);
+
+// A scene's layers by label. A layer's marker set may carry a label (MarkerSetDefinition.nLabel,
+// a row of the LabelsGlobal table: "Theme_Fire", "Lighting_Dark", a quest's own): the layers of
+// one tile for every dungeon that uses it. The client's files do not say which labels a world
+// turns on (the server does), so the caller does: while `on`, a scene's labelled layer is read
+// only when its label is among `labels`. Off (as it begins): every layer is read. Layers
+// without a label are always read. Not for extra marker sets (a world's own layers).
+struct LayerLabels {
+	bool on = false;
+	std::set<uint32_t> labels;
+};
+extern LayerLabels layer_labels;
+
+// From a SceneDefinition and its layers' MarkerSetDefinitions (already read).
+SceneLayout scene_from_records(int32_t id, const std::string &name, const json::Value &scene,
+							   const std::vector<std::pair<int32_t, json::Value>> &marker_sets);
+void add_marker_set(SceneLayout &s, int32_t marker_set, const json::Value &ms, const Bytes *payload = nullptr);
+SceneLayout load_scene(SnoStore &store, const TypeDefs &defs, int32_t id);
+// A layout of marker sets alone (no scene record), their markers expanded as a scene's: a world's
+// or subzone's own layers, whose positions are world positions (10 M17).
+SceneLayout load_marker_sets(SnoStore &store, const TypeDefs &defs, const std::vector<int32_t> &marker_sets);
+// Both: a scene (id > 0) with more marker sets on top.
+SceneLayout load_layout(SnoStore &store, const TypeDefs &defs, int32_t id, const std::vector<int32_t> &extra_sets);
+
+// W8a. A particle system's first keys (ParticleDefinition, group 27), enough for a billboard
+// emitter. Each value is the first key of its curve; *_min/_max are that key's random range.
+struct ParticleInfo {
+	int32_t id = -1, material = -1;
+	int32_t color_texture = -1;    // material slot 11: a colour gradient (HYPOTHESIS)
+	int32_t mask_texture = -1;     // material slot 12: the sprite's shape and alpha
+	// Material slots 14 (a second mask), 97 and 98 (noise): multiplied into the shape's alpha (a
+	// snow wisp's smoke shape broken up by its noise), each with its ptTexAnim flUScale (our reading).
+	std::vector<std::pair<int32_t, float>> alpha_layers;
+	int32_t appearance = -1;       // a mesh particle (snoAppearance), else a billboard
+	float duration = 0;            // tSystemDuration, seconds
+	float spawn_rate = 0;          // pathSystemSpawnRate: particles a second
+	int count = 0;                 // pathSystemCount
+	float lifetime = 1;            // pathParticleDuration, seconds
+	float scale_min = 1, scale_max = 1;  // pathInitialScale
+	float scale_start = 1, scale_end = 1; // pathParticleScale at the first and last key
+	float alpha = 1;               // highest pathParticleAlpha key
+	float intensity = 1;           // pathParticleColorIntensity
+	std::array<float, 4> color{1, 1, 1, 1};  // pathParticleColor, 0-1, when there is one
+	std::array<float, 3> velocity{}; // pathInitialWorldRelativeVelocity + source relative + pathMotionWorldVel, mean of the key's range
+	std::array<float, 3> velocity_spread{}; // half the key's range, per axis
+	float system_scale = 1;        // W8c: pathSystemScale, multiplies every particle's size
+	std::array<float, 2> aspect{1, 1}; // W8c: unk_b92bb9a's first key (x, y): the sprite's width and height factors
+	std::string emitter;           // the first ptEmitter's type, e.g. EmitterCylinderData
+	float emitter_radius = 0, emitter_height = 0;
+	float emitter_cone = 0;        // W8c: pathCone (radians) of a spherical-cap emitter
+	float noise = 0;               // W8c: pathNoiseAmplitude, first key's max (metres?)
+	// W8b. The mask texture's frame grid: TextureDefinition.ptFrame holds one UV rectangle per
+	// frame; columns and rows are the distinct U0 and V0 values (1 x 1 for a plain sprite).
+	int frames_x = 1, frames_y = 1, frames = 1;
+};
+ParticleInfo load_particle(SnoStore &store, const TypeDefs &defs, int32_t id);
+// W2a. The index of `look_hash` in an appearance record's ptAppearanceLooks, or -1.
+int look_index_of(const json::Value &appearance, uint32_t look_hash);
+
+}  // namespace sw::game

@@ -1,0 +1,3771 @@
+# Scene viewer (stage S7, docs/09): the scenes of the game folder (SNO group 33), searchable by
+# name. A scene is drawn from its own appearance and the appearance instances its marker-set
+# layers place (W1-W2), through the native module's GLB (SwStorage.model_glb), each distinct
+# appearance read once and copied for every instance.
+#
+# For checks without a person: -- --scene=<id> [--lod=N] --shot=<file.png> [--view=top] loads that
+# scene as soon as the folder is open, saves a screenshot and quits. --world=<id> [--around=x,y
+# --radius=m] loads a world's fixed layout (W5), or the scenes within the radius. --path=x,y,z:x,y,z
+# finds and draws a path (09 W6n-q); --walker=<appearance>[:<clip name part>] runs a model along it
+# (S8), --walk-time=<s> poses it at that time for the screenshot and aims the camera at it.
+# --dungeon=<world>[,seed[,length]] draws a layout of our dungeon generator (docs/11_dungeons.md,
+# SwStorage.dungeon_layout), its chunks like a world's (W5), the perimeter blocks left out unless
+# --dungeon-perimeter; --dungeon-file=<txt> draws a list saved from `swsurvey ... dungeon` instead.
+extends Control
+
+const ClipAnim = preload("res://viewer/clip_anim.gd")
+const HeroScript = preload("res://viewer/hero.gd")
+const AmbientScript = preload("res://viewer/ambient.gd")
+const AreaSound = preload("res://viewer/area_sound.gd")
+const ClipSound = preload("res://viewer/clip_sound.gd")
+const StepSound = preload("res://viewer/step_sound.gd")
+const AMBIENT_MAX := 60        # distinct marker actors read for play (M13)
+const HeroBody = preload("res://viewer/hero_body.gd")
+
+const SCENE_GROUP := 33
+const LIST_LIMIT := 3000
+const OrbitCameraScript := preload("res://viewer/orbit_camera.gd")
+
+var entries: Array = []
+var current_id := -1
+var shot_path := ""
+var auto_scene := -1
+var auto_world := -1
+var auto_dungeon := []           # [world, seed, length] (--dungeon=)
+var dungeon_file := ""
+var dungeon_perimeter := false
+var dungeon_chunks := []         # the tiles of auto_dungeon, when the caller has built them already (prologue.gd: world_gates.gd read_tiles)
+var spawn_ahead := []            # the monsters the loaded layers' spawners put out (warm_spawners)
+var around := Vector2.ZERO
+var route := []                  # --route=x1,y1,x2,y2: with --radius, the chunks within it of this way
+# ours: the points of the way tried against each chunk
+var ROUTE_STEPS: int:
+	get: return Rules.whole("load.route_steps", 16)
+var radius := 0.0
+var top_view := false
+var night := false            # --night: dim the sun and ambient light so scene lights show (W7)
+var sun: DirectionalLight3D
+var particle_defs := {}       # W8a: particle id -> SwStorage.particle()
+var no_effects := false       # --no-effects: skip particles
+var walker_app := -1           # --walker=<appearance>[:<animation name part>]: a model that runs the path (S8)
+var walker_anim := "run"
+var walker_actor := -1         # --actor=<ActorDefinition>[:<AnimKey_...>] (10 M5)
+var walker_keys := {}          # the actor's animations by key
+var walk_time := -1.0          # --walk-time=<s>: with --shot, the walker's time when the picture is taken
+var walker: Node3D = null
+var walker_player: AnimationPlayer = null
+var walker_pts := PackedVector3Array()
+var walker_len := PackedFloat32Array()  # distance along the path at each point
+var walker_t := 0.0
+var walker_root := {}          # M4: the clip's root motion, when it has any: {"offset", "yaw", "fps", "length"}
+var walk_speed := 0.0          # --walk-speed=<m/s>; 0: the clip's wvAvgVel (10 M2)
+var path_ends: Array = []  # --path=x,y,z:x,y,z: find and draw a path in the scene (W6n)
+var play := false             # --play[=x,y]: steer a hero (10 M6): left click to run there, WASD
+var play_at := Vector2.INF
+var play_z := 1.0              # --play=x,y,z: the start floor nearest this height
+var play_actor := 176832       # the hero's actor (--actor= with --play): barbarianM by default (10 M8)
+var play_hold := ""            # --hold=<w|a|s|d...>:<s>: scripted keys for checks
+var play_hold_time := 0.0
+var play_goto := Vector3.INF   # --goto=x,y,z: scripted click target for checks
+var layer_sets := PackedInt32Array()  # --layers=<marker set>,...: a world's own layers (a subzone's), placed in world space (10 M17)
+var play_experience := 0       # --experience=<n>: for checks, the experience the hero starts the play with
+var play_attack := 0.0         # --attack=<s>: for checks, the hero's basic attack pressed every <s> seconds
+var play_time := 3.0           # --play-time=<s>: with --shot, how long to play before the picture
+var hero: Node3D = null
+var area_sound = null          # area_sound.gd: music and ambience where the hero stands
+var clip_sound = null          # clip_sound.gd: the voices, foley and blows of the clips that play
+var step_sound = null          # step_sound.gd: the hero's footsteps
+var ambient: Node3D = null     # M13: the markers' actors, idle and wandering (play only)
+var no_ambient := false        # --no-ambient: leave them as still models
+var show_navigation := false  # --navigation: draw the navigation voxels' surfaces over it (W6j)
+var show_collision := false  # --collision: draw the scene's collision meshes over it (W9)
+var only_particle := -1       # --only-particle=<id>: draw this particle system alone (for checks)
+var env_node: WorldEnvironment
+var zoom := 1.0               # --zoom=F: the camera's distance after framing, times F
+var aim := Vector3.INF        # --aim=x,y,z: look at this scene-space point (Z up) instead of the middle
+var yaw := INF                # --yaw=radians
+var level_area := -1          # --level-area=<LevelAreaDefinition>: its snoObserverOverride, if any, is the play camera
+# The play camera is an ObserverDefinition: the camera stands at the hero + wvCameraOffsetVector *
+# flCameraOffsetScalar (world axes, so its turn is the same everywhere), looks at the hero +
+# wvLookAtOffsetVector, with aFOV and flZFar. A level area may name its own (snoObserverOverride).
+# Ours: the default is the observer named "observer" (1526: offset (9.56, 9.56, 14.5) * 0.9,
+# 35 degrees); no record found that names the default.
+const DEFAULT_OBSERVER := 1526
+var lod := 1
+var tex_max := -1     # largest texture side for scenes (GPU memory): Game.scene_texture_size(); --tex=N, 0 for full size
+
+var dir_edit: LineEdit
+var status: Label
+var search: LineEdit
+var list: ItemList
+var count_label: Label
+var info: RichTextLabel
+var viewport: SubViewport
+var camera
+var world: Node3D = null       # scene space (Z up) turned to Godot's Y up
+var camera_markers := {}       # named camera markers: hash -> {"at": Transform3D (X forward, Z up), "fov": radians}
+var camera_paths := {}         # named paths: hash -> [Transform3D]
+var locators := {}             # S9 G6: named locator hash -> Transform3D in scene space (cutscene origins)
+# G7 (Claude): placed props by fade group and by IGC hide group (layout instance_fades /
+# instance_hides), for cutscenes' TriggerEventFadeGroup (igc_player.gd)
+var fade_nodes := {}
+var hide_nodes := {}
+# G8 (Claude): placed props and actors by their marker's visibility condition (instance_conditions);
+# hidden while Game.storage.condition_holds() is false, shown again by show_conditions()
+var cond_nodes := {}
+# 10 M12: the menu's backdrop: {"scene": id, "camera": [x, y, z, qx, qy, qz, qw] (a camera
+# marker, scene space), "fov": degrees, "skip": appearances not to place}. Set before the node enters the tree; the viewer's own
+# controls are hidden and `backdrop_ready(world)` is sent once the scene is shown.
+var backdrop := {}
+signal backdrop_ready(world: Node3D)
+# --game-view (the menu's Play): only the 3D view, full size, no lists or panels; `world_shown`
+# once the world and the hero stand (the menu's loading screen waits for it).
+var game_view := false
+signal world_shown
+var cmdline_args := true       # false: Game.extra_args only (a second viewer: a cutscene's stage, 10 M18)
+
+
+func _ready() -> void:
+	_build_ui()
+	if not backdrop.is_empty():
+		_backdrop_ready()
+		return
+	Game.opened.connect(_on_opened)
+	Game.busy_changed.connect(func(b): status.modulate = Color(1, 0.85, 0.4) if b else Color.WHITE)
+	for a in (OS.get_cmdline_user_args() if cmdline_args else PackedStringArray()) + Game.extra_args:
+		if a.begins_with("--scene="):
+			auto_scene = int(a.trim_prefix("--scene="))
+		elif a.begins_with("--world="):
+			auto_world = int(a.trim_prefix("--world="))
+		elif a.begins_with("--dungeon="):
+			var q := a.trim_prefix("--dungeon=").split(",")
+			auto_dungeon = [int(q[0]), int(q[1]) if q.size() > 1 else 1, int(q[2]) if q.size() > 2 else 10]
+		elif a.begins_with("--dungeon-file="):
+			dungeon_file = a.trim_prefix("--dungeon-file=")
+		elif a == "--dungeon-perimeter":
+			dungeon_perimeter = true
+		elif a == "--game-view":
+			game_view = true
+		elif a.begins_with("--around="):
+			var p := a.trim_prefix("--around=").split(",")
+			around = Vector2(float(p[0]), float(p[1]))
+		elif a.begins_with("--route="):
+			var p := a.trim_prefix("--route=").split(",")
+			if p.size() >= 4:
+				route = [Vector2(float(p[0]), float(p[1])), Vector2(float(p[2]), float(p[3]))]
+		elif a.begins_with("--radius="):
+			radius = float(a.trim_prefix("--radius="))
+		elif a.begins_with("--tex="):
+			tex_max = int(a.trim_prefix("--tex="))
+		elif a.begins_with("--lod="):
+			lod = int(a.trim_prefix("--lod="))
+		elif a.begins_with("--zoom="):
+			zoom = float(a.trim_prefix("--zoom="))
+		elif a.begins_with("--level-area="):
+			level_area = int(a.trim_prefix("--level-area="))
+		elif a.begins_with("--yaw="):
+			yaw = float(a.trim_prefix("--yaw="))
+		elif a.begins_with("--aim="):
+			var q := a.trim_prefix("--aim=").split(",")
+			aim = Vector3(float(q[0]), float(q[1]), float(q[2]))
+		elif a.begins_with("--only-particle="):
+			only_particle = int(a.trim_prefix("--only-particle="))
+		elif a == "--collision":
+			show_collision = true
+		elif a == "--navigation":
+			show_navigation = true
+		elif a == "--play" or a.begins_with("--play="):
+			play = true
+			if a.begins_with("--play="):
+				var q := a.trim_prefix("--play=").split(",")
+				play_at = Vector2(float(q[0]), float(q[1]))
+				if q.size() > 2:
+					play_z = float(q[2])
+		elif a.begins_with("--hold="):
+			var h := a.trim_prefix("--hold=").split(":")
+			play_hold = h[0]
+			play_hold_time = float(h[1]) if h.size() > 1 else 1.0
+		elif a.begins_with("--goto="):
+			var q := a.trim_prefix("--goto=").split(",")
+			play_goto = Vector3(float(q[0]), float(q[1]), float(q[2]))
+		elif a.begins_with("--attack="):
+			play_attack = float(a.trim_prefix("--attack="))
+		elif a.begins_with("--experience="):
+			play_experience = int(a.trim_prefix("--experience="))
+		elif a.begins_with("--play-time="):
+			play_time = float(a.trim_prefix("--play-time="))
+		elif a.begins_with("--layers="):
+			for q in a.trim_prefix("--layers=").split(","):
+				layer_sets.append(int(q))
+		elif a == "--check-hold-chunks":
+			chunks_hold = true          # for checks: the chunks of the start stay, none comes or goes
+		elif a == "--check-keep-chunks":
+			_check_keep_chunks = true   # for checks: chunks come, none is let go
+		elif a == "--check-keep-models":
+			_check_keep_models = true   # for checks: chunks are let go, their models are kept
+		elif a == "--check-models-on-worker":
+			_check_models_on_worker = true   # for checks: no model's nodes made on the main thread
+		elif a == "--no-ambient":
+			no_ambient = true
+		elif a.begins_with("--actor="):
+			# M5: an actor: its appearance, and its clip by anim set key (default AnimKey_Run)
+			var w := a.trim_prefix("--actor=").split(":")
+			walker_actor = int(w[0])
+			walker_anim = "AnimKey_Run" if w.size() < 2 else w[1]
+		elif a.begins_with("--walker="):
+			var w := a.trim_prefix("--walker=").split(":")
+			walker_app = int(w[0])
+			if w.size() > 1:
+				walker_anim = w[1]
+		elif a.begins_with("--walk-speed="):
+			walk_speed = float(a.trim_prefix("--walk-speed="))
+		elif a.begins_with("--walk-time="):
+			walk_time = float(a.trim_prefix("--walk-time="))
+		elif a.begins_with("--path="):
+			for e in a.trim_prefix("--path=").split(":"):
+				var q: PackedStringArray = e.split(",")
+				path_ends.append(Vector3(float(q[0]), float(q[1]), float(q[2])))
+		elif a == "--no-effects":
+			no_effects = true
+		elif a == "--night":
+			night = true
+		elif a == "--view=top":
+			top_view = true
+		elif a.begins_with("--shot="):
+			shot_path = a.trim_prefix("--shot=")
+	if shot_path != "":
+		list.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if game_view:
+		_full_view()
+	if Game.native_missing():
+		status.text = "The native module is not built: run setup.ps1 (or build native/ with CMake)."
+		return
+	dir_edit.text = Game.game_dir
+	if Game.is_open:
+		_on_opened(true, "")
+	elif dir_edit.text != "":
+		Game.open(dir_edit.text)
+
+
+func _build_ui() -> void:
+	var root := VBoxContainer.new()
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 6)
+	add_child(root)
+	var top := HBoxContainer.new()
+	root.add_child(top)
+	var back := Button.new()
+	back.text = "Back"
+	back.pressed.connect(func(): get_tree().change_scene_to_file("res://viewer/main.tscn"))
+	top.add_child(back)
+	dir_edit = LineEdit.new()
+	dir_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dir_edit.placeholder_text = "Game folder"
+	top.add_child(dir_edit)
+	var open := Button.new()
+	open.text = "Open"
+	open.pressed.connect(func(): Game.open(dir_edit.text))
+	top.add_child(open)
+	status = Label.new()
+	root.add_child(status)
+
+	var split := HSplitContainer.new()
+	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root.add_child(split)
+	var left := VBoxContainer.new()
+	left.custom_minimum_size.x = 300
+	split.add_child(left)
+	search = LineEdit.new()
+	search.placeholder_text = "Search scenes"
+	search.text_changed.connect(func(_t): _fill_list())
+	left.add_child(search)
+	count_label = Label.new()
+	left.add_child(count_label)
+	list = ItemList.new()
+	list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	list.item_selected.connect(func(i): _load(int(list.get_item_metadata(i))))
+	left.add_child(list)
+
+	var mid := HSplitContainer.new()
+	mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	split.add_child(mid)
+	var vpc := SubViewportContainer.new()
+	vpc.stretch = true
+	vpc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vpc.gui_input.connect(func(e):
+		# play: a left click sends the hero there; the camera keeps the right drag and the wheel
+		if hero != null and e is InputEventMouseButton and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			if (e as InputEventMouseButton).pressed:
+				hero.click((e as InputEventMouseButton).position)
+			vpc.accept_event()
+			return
+		if hero != null and e is InputEventMouseButton and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT and (e as InputEventMouseButton).pressed:
+			hero.attack()   # B.2: a right click hits the nearest enemy
+			vpc.accept_event()
+			return
+		# Ours: the middle button uses the bar's first skill, until the HUD's bar takes the
+		# game's own keys (hud.gd: the skills' input is not done)
+		if hero != null and e is InputEventMouseButton and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_MIDDLE and (e as InputEventMouseButton).pressed:
+			hero.skill()
+			vpc.accept_event()
+			return
+		if camera and camera.handle(e):
+			vpc.accept_event())
+	mid.add_child(vpc)
+	viewport = SubViewport.new()
+	viewport.own_world_3d = true
+	var hw: Dictionary = Game.check_hardware()   # the drawing fitted to the machine (game.gd)
+	viewport.scaling_3d_scale = float(hw.get("render_scale", 1.0))
+	RenderingServer.directional_shadow_atlas_set_size(int(hw.get("sun_atlas", 4096)), true)
+	vpc.add_child(viewport)
+	var env := WorldEnvironment.new()
+	env_node = env
+	env.environment = Environment.new()
+	env.environment.background_mode = Environment.BG_COLOR
+	env.environment.background_color = Color(0.16, 0.17, 0.2)
+	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.environment.ambient_light_color = Color(0.55, 0.57, 0.6)
+	env.environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	viewport.add_child(env)
+	sun = DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-55, 35, 0)
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 200.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if int(hw.get("sun_splits", 4)) <= 2 else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	viewport.add_child(sun)
+	camera = OrbitCameraScript.new()
+	viewport.add_child(camera)
+	camera.current = true
+	info = RichTextLabel.new()
+	info.custom_minimum_size.x = 280
+	info.bbcode_enabled = true
+	mid.add_child(info)
+
+
+func _on_opened(ok: bool, message: String) -> void:
+	if not ok:
+		status.text = message
+		return
+	status.text = "Reading the list of scenes..."
+	Game.run(func():
+		var s: Array = Game.storage.toc_entries(SCENE_GROUP)
+		s.sort_custom(func(a, b): return String(a.name).naturalnocasecmp_to(String(b.name)) < 0)
+		return s,
+		func(s):
+			entries = s
+			status.text = "%d scenes. %s" % [entries.size(), message if message != "" else "Pick one on the left."]
+			_fill_list()
+			if not auto_dungeon.is_empty() or dungeon_file != "":
+				_load_dungeon()
+			elif auto_world >= 0:
+				_load_world(auto_world, around, radius)
+			elif auto_scene >= 0:
+				_load(auto_scene))
+
+
+func _fill_list() -> void:
+	list.clear()
+	var q := search.text.strip_edges().to_lower()
+	var shown := 0
+	var found := 0
+	for e in entries:
+		if q != "" and not String(e.name).to_lower().contains(q):
+			continue
+		found += 1
+		if shown < LIST_LIMIT:
+			var i := list.add_item("%s  (%d)" % [e.name, e.id])
+			list.set_item_metadata(i, e.id)
+			shown += 1
+	count_label.text = "%d found%s" % [found, (", first %d shown" % LIST_LIMIT) if found > LIST_LIMIT else ""]
+
+
+func _trace(what: String) -> void:
+	if shot_path != "":
+		print("[scenes %d ms] %s" % [Time.get_ticks_msec(), what])
+
+
+func _fail(what: String) -> void:
+	status.text = what
+	if shot_path != "":
+		printerr(what)
+		get_tree().quit(1)
+
+
+func _load(id: int) -> void:
+	_load_many(id, [{"scene": id, "position": Vector3.ZERO, "rotation": Quaternion.IDENTITY}], "")
+
+
+# W5: a world's fixed layout, all of it or the chunks within `radius` of `around` (scene space).
+func _load_world(world: int, around: Vector2, radius: float) -> void:
+	if not Game.has_definitions:
+		status.text = "Worlds need the definitions table (--defs= or SW_DEFS)."
+		return
+	status.text = "Reading world %d..." % world
+	Game.run(func(): return [Game.storage.world_layout(world), Game.storage.get_error()],
+		func(r):
+			var w: Dictionary = r[0]
+			if w.is_empty() or w.chunks.is_empty():
+				_fail("World %d: %s" % [world, r[1] if r[1] != "" else "no fixed layout (built at run time)"])
+				return
+			# A chunk is picked by its whole square, not by its corner (its position): the square
+			# from its position, as wide as the world's chunks stand apart (the least step between
+			# their positions: 96 m in Sanctuary). With --route the reach is counted from the way
+			# start - objective, not from one point: a chunk whose corner lay far, but whose ground
+			# began 6 m from the way, was left out and the ground ended in a straight edge.
+			var cell := INF
+			for c in w.chunks:
+				for o in w.chunks:
+					for d in [absf(c.position.x - o.position.x), absf(c.position.y - o.position.y)]:
+						if d > 1.0 and d < cell:
+							cell = d
+				if cell < INF:
+					break
+			var picked := []
+			# in play the world comes by chunks as the hero nears them (_chunk_stream): at the start
+			# only those within CHUNK_FIRST of him, whatever --around and --radius say
+			var by_reach := play and play_at != Vector2.INF and backdrop.is_empty()
+			if by_reach:
+				world_chunks = w.chunks
+				chunk_size = _chunk_step(world_chunks)
+				for i in world_chunks.size():
+					world_chunks[i]["index"] = i
+					world_chunks[i]["rect"] = _chunk_rect(world_chunks[i])
+			for c in w.chunks:
+				var p: Vector3 = c.position
+				if by_reach:
+					if _chunk_dist(c, play_at) <= CHUNK_FIRST:
+						picked.append(c)
+					continue
+				var near := true
+				if radius > 0 and cell < INF:
+					var lo := Vector2(p.x, p.y)
+					var hi := lo + Vector2(cell, cell)
+					if route.size() == 2:
+						near = false
+						for k in ROUTE_STEPS + 1:
+							var q: Vector2 = (route[0] as Vector2).lerp(route[1], float(k) / ROUTE_STEPS)
+							if q.clamp(lo, hi).distance_to(q) <= radius:
+								near = true
+								break
+					else:
+						near = around.clamp(lo, hi).distance_to(around) <= radius
+				elif radius > 0:
+					near = Vector2(p.x, p.y).distance_to(around) <= radius
+				if near:
+					picked.append(c)
+			_trace("world %d %s: %d chunks, %d picked" % [world, w.name, w.chunks.size(), picked.size()])
+			if picked.is_empty():
+				_fail("World %s: no chunks within %.0f m of %s" % [w.name, radius, around])
+				return
+			_load_many(-world, picked, "%s: %d of %d scenes" % [w.name, picked.size(), w.chunks.size()]))
+
+
+# W6s: where one walks is the game's own map: each scene's minimap mask (texture mmap_<scene name>,
+# white where the way is open; the HUD draws the same, hud.gd) goes with its chunk to the path grid,
+# which gives no standing place under its dark pixels (cliffs, roofs, ground behind fences). A scene
+# without a mask is left as its cells and terrain say.
+const MASK_GROUP := 44          # textures
+# ours: a mask byte from this up is open way (0.3; its edges are soft)
+var MASK_OPEN: int:
+	get: return Rules.whole("world.mask_open", 77)
+static var _mask_ids := {}
+func _walk_masks(chunks: Array, layouts: Array) -> void:
+	if _mask_ids.is_empty():
+		for e in Game.storage.toc_entries(MASK_GROUP):
+			var n := String(e.name)
+			if n.begins_with("mmap_"):
+				_mask_ids[n.trim_prefix("mmap_")] = int(e.id)
+	var by_scene := {}
+	for layout in layouts:
+		if layout.has("chunk"):
+			by_scene[int(layout.chunk.scene)] = layout
+	var n := 0
+	for c in chunks:
+		var layout: Dictionary = by_scene.get(int(c.scene), {})
+		var sno := int(_mask_ids.get(String(layout.get("name", "")), -1))
+		if sno <= 0:
+			continue
+		var d: Dictionary = Game.storage.texture_image(sno, 0)
+		if d.is_empty():
+			continue
+		var rgba: PackedByteArray = d.rgba
+		var m := PackedByteArray()
+		m.resize(int(d.width) * int(d.height))
+		for i in m.size():
+			m[i] = rgba[i * 4]
+		c["mask"] = m
+		c["mask_w"] = int(d.width)
+		c["mask_h"] = int(d.height)
+		# the mask covers the scene's own square: a dungeon tile's (SceneLayout tile, 32 or 64 m),
+		# else the world's grid. Laid over the grid's 96 m, a tile's mask closed the floor the
+		# hero was to stand on (no hero in the dungeon).
+		var tile = layout.get("tile")
+		var side := float(tile.x) if (tile is Vector2 or tile is Vector3) and float(tile.x) > 0.0 else 0.0
+		c["mask_size"] = side if side > 0.0 else float(layout.get("grid", 96.0))
+		c["mask_open"] = MASK_OPEN
+		n += 1
+	print("scenes: %d of %d scenes with a minimap mask for the path grid" % [n, chunks.size()])
+
+
+# A generated dungeon: the chunk lines of `swsurvey <game> dungeon <world> <defs> <seed> <length>`
+# ("scene  name  role  mask  x y z", after the line "chunks (scene, ..."), each tile's corner at
+# (x, y), not turned.
+func _load_dungeon() -> void:
+	status.text = "Generating the dungeon..."
+	var file := dungeon_file
+	var args: Array = auto_dungeon
+	var perimeter := dungeon_perimeter
+	var given := dungeon_chunks
+	Game.run(func():
+		if not given.is_empty():
+			return [given, "", "seed %d: tiles given" % int(args[1])]
+		if file == "":
+			var dl: Dictionary = Game.storage.dungeon_layout(int(args[0]), int(args[1]), int(args[2]), perimeter, MASK_OPEN, Rules.num("world.tile_rise_min", 2.0))
+			if dl.is_empty() or (dl.chunks as Array).is_empty():
+				return [[], Game.storage.get_error() if Game.storage.get_error() != "" else "no tiles", ""]
+			return [dl.chunks, "", "seed %d: %s, %s" % [int(args[1]), "ok" if dl.ok else "FAILED", dl.note]]
+		var text := FileAccess.get_file_as_string(file)
+		var chunks := []
+		var head := ""
+		var on := false
+		for line in text.split("\n"):
+			if line.begins_with("seed ") and head == "":
+				head = line.strip_edges()
+			if line.begins_with("chunks (scene"):
+				on = true
+				continue
+			if not on:
+				continue
+			var f := line.strip_edges().split("\t")
+			if f.size() < 5:
+				continue
+			if f[2] == "perimeter" and not perimeter:
+				continue
+			var p := f[4].split(" ")
+			chunks.append({"scene": int(f[0]), "position": Vector3(float(p[0]), float(p[1]), float(p[2]) if p.size() > 2 else 0.0),
+				"rotation": Quaternion.IDENTITY, "role": f[2], "name": f[1]})
+		return [chunks, "" if not chunks.is_empty() else "no chunks in the generator's output", head],
+		func(r):
+			if (r[0] as Array).is_empty():
+				_fail("Dungeon: " + String(r[1]))
+				return
+			_trace("dungeon %s: %d tiles (%s)" % [str(args), (r[0] as Array).size(), r[2]])
+			_load_many(-(int(args[0]) if not args.is_empty() else 1), r[0], "Dungeon %s: %d tiles, %s" % [
+				str(args[0]) if not args.is_empty() else file.get_file(), (r[0] as Array).size(), r[2]]))
+
+
+func _load_many(id: int, chunks: Array, title: String) -> void:
+	if not Game.has_definitions:
+		status.text = "Scenes need the definitions table (--defs= or SW_DEFS)."
+		return
+	current_id = id
+	status.text = "Reading %d scene(s)..." % chunks.size()
+	var l := lod
+	var tex := tex_max if tex_max >= 0 else Game.scene_texture_size()
+	if _t_asked == 0:
+		_t_asked = Time.get_ticks_msec()
+	# Where a loading screen stands (not a menu's backdrop, which comes behind a live screen) the
+	# models' nodes are made on the main thread from the bytes the worker read:
+	# every render resource a worker makes waits for the main loop's next turn, and 900 models took
+	# 33 s to parse there against 6 s here. Chunks and cells that come in play stay on the worker.
+	var on_main: bool = backdrop.is_empty() and not _check_models_on_worker
+	var started := Game.run(func():
+		var t_work := Time.get_ticks_msec()
+		Game.storage.set_texture_max_size(tex)
+		var layouts := []
+		var keys := {}
+		var colors := {}
+		var errors := []
+		var tp := Time.get_ticks_usec()
+		for c in chunks:
+			var layout: Dictionary = Game.storage.scene_layout(int(c.scene))
+			if layout.is_empty():
+				errors.append("%d: %s" % [int(c.scene), Game.storage.get_error()])
+				continue
+			layout["chunk"] = c
+			layouts.append(layout)
+		Game.prof("scene worker: scene layouts", tp)
+		tp = Time.get_ticks_usec()
+		if not layer_sets.is_empty():
+			# M17: the world's layers: their markers are world positions (a chunk at the origin)
+			var ll: Dictionary = Game.storage.marker_sets_layout(layer_sets)
+			if ll.is_empty():
+				errors.append("layers: %s" % Game.storage.get_error())
+			else:
+				ll["chunk"] = {"scene": -1, "position": Vector3.ZERO, "rotation": Quaternion.IDENTITY}
+				ll["world_layers"] = true
+				layouts.append(ll)
+		Game.prof("scene worker: world layers' layout", tp)
+		for layout in layouts:
+			# One GLB per appearance and look (W2a), keyed "appearance:look".
+			if int(layout.appearance) > 0:
+				keys["%d:0" % int(layout.appearance)] = true
+			var ia: PackedInt32Array = layout.instances
+			var il: PackedInt32Array = layout.looks
+			var own_keys := {}   # every model the layout names (what a chunk left behind lets go of)
+			for i in ia.size():
+				var key := "%d:%d" % [ia[i], il[i]]
+				own_keys[key] = true
+				if _stream_later(layout, i):
+					continue
+				keys[key] = true
+			layout["keys"] = own_keys
+			_read_pictures(layout, colors)
+		# the ground fields' meshes and materials, off the main thread (every layer is known by now:
+		# one set of layer arrays for the load)
+		tp = Time.get_ticks_usec()
+		for layout in layouts:
+			layout["terrain_nodes"] = (layout.get("terrains", []) as Array).map(func(t): return _terrain_mesh(t, colors))
+		Game.prof("scene worker: ground fields", tp)
+		if show_collision:
+			for layout in layouts:
+				if int(layout.appearance) > 0:
+					layout["collision"] = Game.storage.collision(int(layout.appearance))
+		if show_navigation:
+			for layout in layouts:
+				layout["navigation"] = Game.storage.navigation(int(layout.id))
+		if play and layouts.size() > 0:
+			var t0 := Time.get_ticks_msec()
+			tp = Time.get_ticks_usec()
+			_walk_masks(chunks, layouts)
+			Game.prof("scene worker: walk masks", tp)
+			tp = Time.get_ticks_usec()
+			var cols: int = Game.storage.nav_build(chunks, layer_sets)   # the world's layers' props block the paths too (docs/09 W6q)
+			print("scenes: walk grid at the start: %d columns (%s)" % [cols, Game.storage.get_error()])
+			Game.prof("scene worker: path grid", tp)
+			tp = Time.get_ticks_usec()
+			if walker_actor > 0:
+				play_actor = walker_actor
+			var info: Dictionary = Game.storage.actor_animations(play_actor)
+			var keys_of: Dictionary = info.get("animations", {})
+			var app := int(info.get("appearance", -1))
+			var clips := {}
+			for k in [["idle", "AnimKey_Neutral"], ["run", "AnimKey_Run"]]:
+				clips[k[0]] = Game.storage.animation_clip(int(keys_of[k[1]]), app) if keys_of.has(k[1]) else {}
+			# the hero's fall (combat.gd _hero_falls): the death clip of his own anim sets
+			var fall := Stats.death_key(keys_of, 0)
+			if fall != "":
+				clips["death"] = Game.storage.animation_clip(int(keys_of[fall]), app)
+			# A player's "Death" is one frame (0.03 s: the game lets the body fall by physics,
+			# which is not made here), so he would stay standing. Ours (fight.fall_by_knockdown):
+			# such a clip, shorter than fight.fall_clip_least s, gives way to the knockdown clip of
+			# his sets (KEY_KNOCKDOWN), which lays him down and holds its last frame.
+			# The same death's effects and his bones' solids (combat.gd deaths, ragdoll.gd): where
+			# his death clip's effect group hands the body to physics (TriggerEventEnableRagdoll)
+			# and his appearance has solids, he falls by them, as the game's player does, and the
+			# knockdown clip is not needed. OURS (fight.hero_ragdoll): whether he does.
+			_hero_fall = {}
+			var hero_fight := Combat.new(Game.storage)
+			var hero_deaths: Dictionary = hero_fight.deaths(keys_of, hero_fight.topology_of(play_actor))
+			var hero_fx: Dictionary = (hero_deaths.get(-1, {}) as Dictionary).get("fx", {})
+			if (Rules.flag("fight.hero_ragdoll", true) or Ragdoll.hero_check) and hero_fx.get("ragdoll", false):
+				var solids: Dictionary = Ragdoll.read(Game.storage, app)
+				if not solids.is_empty():
+					_hero_fall = {"ragdoll": solids, "physics": Ragdoll.physics(Game.storage, play_actor), "fx": hero_fx}
+			if _hero_fall.is_empty() and Rules.flag("fight.fall_by_knockdown", true) and keys_of.has(Combat.KEY_KNOCKDOWN) \
+					and float((clips.get("death", {}) as Dictionary).get("length", 0.0)) < Rules.num("fight.fall_clip_least", 0.2):
+				clips["death"] = Game.storage.animation_clip(int(keys_of[Combat.KEY_KNOCKDOWN]), app)
+			# the class's basic attack (combat.gd hero_attack): its clip is the entry of the actor's
+			# anim sets under the power, the female's own where the set names one; the clip's
+			# contact frame goes along as "hit_at"
+			var fight := Combat.new(Game.storage)
+			var basic: Dictionary = fight.hero_attack(play_actor)
+			fight.potion_part()   # read here, on the worker (combat.gd drink)
+			if int(basic.get("anim", -1)) > 0:
+				clips["attack"] = Game.storage.animation_clip(int(basic.anim), app)
+			_hero_basic = basic
+			_hero_app = app
+			# the skill of the bar's first slot: the first power of the class kit's default
+			# loadout (stats.gd skills: SkillKitDefinition.arDefaultSkillLoadout), its clip as "skill"
+			# and the rest of the bar (hero.gd skills): the loadout's other powers, then the kit's
+			# skills in the order of their nLevelReq, fight.bar_skills in all (ours: the game's bar
+			# holds what the player put there). A skill's clip is "skill<slot>".
+			_hero_skill = {}
+			_hero_skills = []
+			var kit: Dictionary = fight.stats.skills(play_actor)
+			_hero_resource = int(kit.get("resource", -1))
+			var wanted: Array = []
+			var req := {}
+			for sk in kit.get("skills", []):
+				req[int(sk.power)] = int(sk.level)
+			for pw in kit.get("loadout", []):
+				if int(pw) > 0 and not wanted.has(int(pw)):
+					wanted.append(int(pw))
+			var by_level: Array = (kit.get("skills", []) as Array).duplicate()
+			by_level.sort_custom(func(x, y): return int(x.level) < int(y.level))
+			for sk in by_level:
+				if not wanted.has(int(sk.power)) and int(sk.power) != int(basic.get("power", -1)):
+					wanted.append(int(sk.power))
+			for pw in wanted:
+				if _hero_skills.size() >= Rules.whole("fight.bar_skills", 4):
+					break
+				var use: Dictionary = fight.hero_skill(play_actor, int(pw))
+				# a place on the bar for what the scene can show and count: a power with a clip
+				# in the sets held and a share of the weapon's damage
+				if use.is_empty() or int(use.get("anim", -1)) <= 0 or float(use.get("scalar", 0.0)) <= 0.0:
+					continue
+				use["level"] = int(req.get(int(pw), 0))
+				var slot := _hero_skills.size()
+				clips["skill" if slot == 0 else "skill%d" % slot] = Game.storage.animation_clip(int(use.anim), app)
+				_hero_skills.append(use)
+				print("play: bar slot %d: %s from level %d, share %.2f, reach %.1f, cooldown %.1f, costs %s" % [slot, use.get("name", "?"),
+					int(use.level), float(use.scalar), float(use.get("reach", 0.0)), float(use.get("cooldown", 0.0)), use.get("costs", [])])
+			if not _hero_skills.is_empty():
+				_hero_skill = _hero_skills[0]
+			print("play: basic attack %s, clip %s" % [basic, clips.has("attack") and not (clips.attack as Dictionary).is_empty()])
+			if app > 0:
+				keys["%d:0" % app] = true
+			_trace("play: grid %d columns (%s), actor %d %s, appearance %d, %d ms" % [cols, Game.storage.get_error(), play_actor,
+				info.get("name", "?"), app, Time.get_ticks_msec() - t0])
+			# M8: a player's body from its parts; other actors use their appearance alone
+			var hero_parts: Array = info.get("hero_parts", [])
+			var hero_glbs := HeroBody.load_glbs(Game.storage, hero_parts) if hero_parts.size() > 1 else []
+			if not hero_glbs.is_empty():
+				info["cloth_parts"] = HeroBody.load_cloth(Game.storage, hero_parts)
+			if not hero_glbs.is_empty():
+				_trace("play: hero body %s" % ", ".join(hero_parts.map(func(q): return String(q.name))))
+			layouts[0]["hero"] = {"app": app, "clips": clips, "glbs": hero_glbs, "info": info}
+			# sound (area_sound.gd, step_sound.gd): what the records say, read here on the worker
+			layouts[0]["area_sound"] = AreaSound.read(Game.storage, layouts, -id if id < 0 else -1)
+			layouts[0]["step_sound"] = StepSound.read(Game.storage, play_actor, {"idle": int(keys_of.get("AnimKey_Neutral", -1)), "run": int(keys_of.get("AnimKey_Run", -1)), "attack": int(basic.get("anim", -1))})
+			# the sounds of the hero's own clips and their files, as the monsters' in _read_ambient
+			# (his steps are step_sound.gd's)
+			if play_actor > 0:
+				var t_hs := Time.get_ticks_msec()
+				var hero_snd_anims := {}
+				for cn in layouts[0].step_sound.get("clips", {}):
+					hero_snd_anims[cn] = int(layouts[0].step_sound.clips[cn].anim)
+				var hero_snd: Dictionary = ClipSound.read(Game.storage, play_actor, hero_snd_anims)
+				var hero_streams := {}
+				for snd in ClipSound.sounds_ahead(hero_snd, 0, true)[0]:
+					var got: Array = AreaSound.read_shot(Game.storage, int(snd))
+					if got[0] != null:
+						hero_streams[int(snd)] = got[0]
+				layouts[0]["hero_clip_sound"] = {"actor": play_actor, "data": hero_snd, "streams": hero_streams, "ms": Time.get_ticks_msec() - t_hs}
+			Game.prof("scene worker: hero", tp)
+			# M13: the markers' actors: their idle and walk clips, for those placed as their own
+			# appearance (an "Arrangement" actor places other models)
+			if not no_ambient:
+				var t1 := Time.get_ticks_msec()
+				var amb := {}
+				_read_ambient(layouts, {}, amb, l, tex)
+				layouts[0]["ambient"] = amb
+				# the monsters the layers' spawners put out later, for warm_spawners
+				var sets := Array(layer_sets)
+				for layout in layouts:
+					for la in layout.get("layers", []):
+						if int(la.get("instances", 0)) == 0:
+							sets.append(int(la.get("marker_set", -1)))
+				layouts[0]["spawn_ahead"] = _spawner_actors(sets)
+				Game.prof("scene worker: marker actors", t1 * 1000)
+				_trace("ambient: %d marker actors read, %d with an idle clip, %d ms" % [amb.size(),
+					amb.values().filter(func(v): return not v.is_empty()).size(), Time.get_ticks_msec() - t1])
+		if path_ends.size() == 2 and layouts.size() > 0:
+			var t0 := Time.get_ticks_msec()
+			var pts: PackedVector3Array = Game.storage.find_path_chunks(chunks, path_ends[0], path_ends[1])
+			var length := 0.0
+			for i in range(1, pts.size()):
+				length += pts[i].distance_to(pts[i - 1])
+			_trace("path: %d steps, %.1f m, %d ms (%s)" % [pts.size(), length, Time.get_ticks_msec() - t0, Game.storage.get_error()])
+			layouts[0]["path"] = pts
+			if walker_actor > 0:
+				var info: Dictionary = Game.storage.actor_animations(walker_actor)
+				walker_app = int(info.get("appearance", -1))
+				walker_keys = info.get("animations", {})
+				_trace("actor %d %s: appearance %d, %d animation keys" % [walker_actor, info.get("name", "?"), walker_app, walker_keys.size()])
+			if walker_app > 0 and pts.size() > 1:
+				keys["%d:0" % walker_app] = true
+				# the clip whose name has the asked part as a whole word ("_run" not "_attk_run" first:
+				# fewest other words), else any that contains it
+				var pick := -1
+				var pick_name := ""
+				var pick_score := 1 << 20
+				var names := []
+				for an in Game.storage.model_animations(walker_app):
+					var nm := String(an.name).to_lower()
+					if not nm.contains(walker_anim.to_lower()):
+						continue
+					names.append(nm)
+					var score := nm.split("_").size() * 100 + nm.length()
+					for bad in ["attk", "attack", "stunned", "injured", "spawn", "death"]:
+						if nm.contains(bad):
+							score += 10000
+					if score < pick_score:
+						pick = int(an.id)
+						pick_name = nm
+						pick_score = score
+				_trace("walker candidates: %s" % ", ".join(names))
+				if walker_keys.has(walker_anim):
+					pick = int(walker_keys[walker_anim])
+					pick_name = "%s (key %s)" % [pick, walker_anim]
+				var clip: Dictionary = Game.storage.animation_clip(pick, walker_app) if pick >= 0 else {}
+				_trace("walker %d: animation %s (%d)" % [walker_app, pick_name, pick])
+				layouts[0]["walker"] = {"app": walker_app, "clip": clip}
+				if walk_speed <= 0.0:
+					# M2: clips play in place; wvAvgVel is how fast the actor moves (along +X)
+					var v: Vector3 = clip.get("velocity", Vector3.ZERO)
+					walk_speed = v.length() if v.length() > 0.1 else (5.0 if pick_name.contains("run") else 2.0)
+		tp = Time.get_ticks_usec()
+		var parts := {}
+		if not no_effects:
+			for layout in layouts:
+				for p in layout.get("particles", []):
+					if not parts.has(int(p.particle)):
+						parts[int(p.particle)] = Game.storage.particle(int(p.particle))
+		Game.prof("scene worker: particles", tp)
+		tp = Time.get_ticks_usec()
+		var glbs := {}   # "appearance:look" -> the model's nodes (null: unreadable)
+		_models_read(keys.keys(), l, tex, glbs, on_main)
+		Game.save_flags()
+		Game.prof("scene worker: models (%d)" % keys.size(), tp)
+		Game.storage.set_texture_max_size(0)
+		_t_work = [t_work, Time.get_ticks_msec()]
+		return [layouts, glbs, colors, errors, parts],
+		func(r):
+			if id != current_id or r[0].is_empty():
+				for t in (r[1] as Dictionary).values():
+					if t is Node:
+						t.free()
+			if id != current_id:
+				return
+			if r[0].is_empty():
+				_fail("Scene %d: %s" % [id, ", ".join(r[3])])
+				return
+			if on_main:
+				var tm := Time.get_ticks_usec()
+				Game.storage.set_texture_max_size(tex)   # as on the worker: the second layers' pictures
+				var models: Dictionary = r[1]
+				for k in models:
+					models[k] = _model_scene(models[k])
+				Game.storage.set_texture_max_size(0)
+				Game.save_flags()
+				Game.prof("scene main: models' nodes (%d)" % models.size(), tm)
+			particle_defs = r[4]
+			_show(r[0], r[1], r[2], title))
+	if not started:
+		if not backdrop.is_empty() or game_view:
+			# a menu backdrop or the menu's world waits its turn (the menu reads ahead)
+			get_tree().create_timer(0.5).timeout.connect(func(): _load_many(id, chunks, title))
+			return
+		status.text = "Busy; try again in a moment."
+
+
+# Worker: the clips (idle, walk, death, a door's opening) and a generated NPC's parts of the layouts'
+# marker actors, into `amb` (actor -> its entry, {} for one with nothing to play); those in `known`
+# were read before.
+func _read_ambient(layouts: Array, known: Dictionary, amb: Dictionary, l: int, tex: int, no_cap := false) -> void:
+	# the world's layers first (M17: the quest's people), then the scenes' own
+	# (the layers' people, actors named "NPC_...", before their props and past the limit)
+	var fight := Combat.new(Game.storage)
+	var order := []
+	var people := {}
+	for layout in layouts.filter(func(x): return x.get("world_layers", false)):
+		for act in (layout.get("instance_actors", PackedInt32Array()) as PackedInt32Array):
+			if act > 0 and String(Game.storage.sno_info(act).get("name", "")).begins_with("NPC_"):
+				people[act] = true
+	order.append_array(people.keys())
+	for layout in layouts.filter(func(x): return x.get("world_layers", false)) + layouts.filter(func(x): return not x.get("world_layers", false)):
+		order.append_array(Array(layout.get("instance_actors", PackedInt32Array())))
+	for act in order:
+		if act <= 0 or amb.has(act) or known.has(act):
+			continue
+		# past the cap only people and doors (actors with DoorGizmoData: the hero's way
+		# through walls, operated by the player) are still read
+		if not no_cap and amb.size() + known.size() >= AMBIENT_MAX and not people.has(act) and not Game.storage.record_json(act).contains("DoorGizmoData"):
+			amb[act] = _body_alone(act)
+			continue
+		var ai: Dictionary = Game.storage.actor_animations(act)
+		var an: Dictionary = ai.get("animations", {})
+		var aapp := int(ai.get("appearance", -1))
+		var e := {"app": aapp}
+		var sound_anims := {}   # slot -> animation, for the monster's clip sounds below
+		# a monster's own clips beside them (combat.gd clip_slots: its hit reaction, its run, its attack)
+		for k in [["idle", "AnimKey_Neutral"], ["walk", "AnimKey_Walk"], ["death", Stats.death_key(an, int(_hero_basic.get("damage_type", 0)))]] + fight.clip_slots(act, an):
+			if an.has(k[1]):
+				sound_anims[k[0]] = int(an[k[1]])
+				var c: Dictionary = Game.storage.animation_clip(int(an[k[1]]), aapp)
+				if not c.is_empty():
+					e[k[0]] = c
+		# a monster's clips' sounds (clip_sound.gd take): read here with the world, once for the kind
+		# of actor; in play the worker is busy with the world and they came after his first step
+		if not fight.monster(act).is_empty():
+			sound_anims.merge(ClipSound.death_anims(an))   # every death he has a clip for (ambient.gd plays the blow's kind)
+			e["clip_sound"] = ClipSound.read(Game.storage, act, sound_anims)
+			# and those sounds' files (area_sound.gd read_shot), so that none waits for the worker in
+			# play. OURS (sound.clip_ahead_step_sounds): how many of the steps' grounds at most.
+			var t_snd := Time.get_ticks_msec()
+			var ahead: Array = ClipSound.sounds_ahead(e.clip_sound, Rules.whole("sound.clip_ahead_step_sounds", 24))
+			var streams := {}
+			for snd in ahead[0]:
+				var got: Array = AreaSound.read_shot(Game.storage, int(snd))
+				if got[0] != null:   # (one not read is left to the play's own reading, which says why)
+					streams[int(snd)] = got[0]
+			e["clip_streams"] = streams
+			e["clip_streams_note"] = "%d sound files (%d of them steps' grounds) in %d ms" % [streams.size(), int(ahead[1]), Time.get_ticks_msec() - t_snd]
+		# the deaths by the kind of damage that kills (combat.gd deaths: each kind's own clip and
+		# what its effect group does to the body), and, where a death hands the body to physics,
+		# the solids and joints of its bones (ragdoll.gd)
+		var dd: Dictionary = fight.deaths(an, fight.topology_of(act))
+		if not dd.is_empty():
+			var kinds := {}
+			var falls := false
+			for kind in dd:
+				var dc: Dictionary = e["death"] if e.has("death") and int(an.get(Stats.death_key(an, int(_hero_basic.get("damage_type", 0))), -1)) == int(dd[kind].anim) \
+					else Game.storage.animation_clip(int(dd[kind].anim), aapp)
+				if not dc.is_empty():
+					kinds[kind] = {"clip": dc, "fx": dd[kind].fx, "key": dd[kind].key}
+					falls = falls or bool((dd[kind].fx as Dictionary).get("ragdoll", false))
+			# the look a death changes the body to (its effect group's TriggerEventChangeLook: the
+			# warg's "Death" names a look of its appearance): that look's model, for ambient.gd
+			# to put on the body's bones as it dies. OURS (fight.dead_look): whether it is read.
+			if Rules.flag("fight.dead_look", true):
+				for kind in kinds:
+					var dead: int = fight.look_index(aapp, int((kinds[kind].fx as Dictionary).get("look", -1)))
+					if dead >= 0:
+						var dapp := aapp
+						kinds[kind]["look"] = dead
+						kinds[kind]["look_glb"] = Game.glb_cached("s_%d_%d_%d_%d" % [dapp, dead, l, tex], func(): return Game.storage.model_glb(dapp, l, dead))
+			e["deaths"] = kinds
+			if falls:
+				if not _rag_read.has(aapp):
+					_rag_read[aapp] = Ragdoll.read(Game.storage, aapp)
+				if not (_rag_read[aapp] as Dictionary).is_empty():
+					e["ragdoll"] = _rag_read[aapp]
+					e["physics"] = Ragdoll.physics(Game.storage, act)
+		# a thing that breaks into another look (combat.gd break_look: a barrel's pieces are a
+		# skinned mesh its placed look hides): that look's model, for ambient.gd to show as the
+		# death plays on it
+		if e.has("death"):
+			var broken: int = fight.break_look(act, aapp)
+			if broken >= 0:
+				var bapp := aapp
+				e["break_look"] = broken
+				e["corpse"] = fight.corpse_times(act)   # how long its pieces lie and fade
+				e["break_glb"] = Game.glb_cached("s_%d_%d_%d_%d" % [bapp, broken, l, tex], func(): return Game.storage.model_glb(bapp, l, broken))
+		# a door (DoorGizmoData actor): its AnimKey_Opening clip plays when the hero interacts
+		if an.has("AnimKey_Opening"):
+			var c: Dictionary = Game.storage.animation_clip(int(an["AnimKey_Opening"]), aapp)
+			if not c.is_empty():
+				e["open"] = c
+				e["door"] = true
+				e["actor"] = act
+		# M17: a generated NPC (its appearance an invisible base body): its parts'
+		# models, worn on the base's skeleton (docs/07 A14)
+		if String(Game.storage.sno_info(aapp).get("name", "")).ends_with("_invisible"):
+			var nb: Dictionary = Game.storage.npc(act, 0)
+			var pg := []
+			for part in nb.get("parts", []):
+				pg.append(Game.glb_cached("s_%d_0_%d_%d" % [int(part.appearance), l, tex], func(): return Game.storage.model_glb(int(part.appearance), l, 0)))
+			e["parts"] = pg
+		amb[act] = e if e.has("idle") or e.has("open") or not (e.get("parts", []) as Array).is_empty() else _body_alone(act)
+
+
+# Worker: a gizmo with no clips read (past AMBIENT_MAX, or it has none) whose record stands in the
+# way as the walk grid's blockers do (docs/09 W6r: ptCollData eNavBehavior 1, a cylinder or a box;
+# those of eType 4 and 5 are in the grid): its body alone (bodies.gd), so that it is not walked through
+# (a barricade), and whether a blow destroys it (DestroyableObjectGizmoData). {} for any other; a door
+# whose clip is not read stays open, or it would close its doorway for good.
+func _body_alone(act: int) -> Dictionary:
+	if not Rules.flag("play.bodies_from_record", true):
+		return {}
+	var rec = JSON.parse_string(Game.storage.record_json(act))
+	if not rec is Dictionary or int(rec.get("eType", -1)) != 2 or not rec.get("snoAppearance") is Dictionary:
+		return {}
+	var coll = rec.get("ptCollData")
+	if not coll is Array or (coll as Array).is_empty() or int(coll[0].get("eNavBehavior", 0)) != 1 \
+			or not (int(coll[0].get("eCollisionShape", 0)) in [1, 2]):
+		return {}
+	var breaks := false
+	for g in rec.get("ptGizmoData", []):
+		if g is Dictionary and String(g.get("__type", "")) == "DoorGizmoData":
+			return {}
+		breaks = breaks or (g is Dictionary and String(g.get("__type", "")) == "DestroyableObjectGizmoData")
+	var e := {"app": int(rec.snoAppearance.get("sno", -1)), "destroyable": breaks}
+	if int(coll[0].eCollisionShape) == 1:
+		e["body"] = float(coll[0].wcylCollision.wdRadius)
+	else:
+		# seen from above: the box's middle and half sides, and the circle round the actor that holds it
+		var at: Array = coll[0].aabbCollision.wp
+		var half: Array = coll[0].aabbCollision.wvExt
+		e["box"] = [Vector2(at[0], at[1]), Vector2(half[0], half[1])]
+		e["tall"] = float(at[2]) + float(half[2])
+		e["body"] = (e.box[0] as Vector2).length() + (e.box[1] as Vector2).length()
+	return e if float(e.body) > 0.0 else {}
+
+
+# Worker: a layout's pictures into the load's `colors`: its ground decals' (W11) and its terrain
+# layers' colours, once per material (W4b).
+func _read_pictures(layout: Dictionary, colors: Dictionary) -> void:
+	if not colors.has("decals"):
+		colors["decals"] = {}
+	var tp := Time.get_ticks_usec()
+	Decals.read(Game.storage, layout, colors["decals"])
+	if not colors.has("decals_made"):
+		colors["decals_made"] = {}
+	Decals.textures(layout, colors["decals"], colors["decals_made"])
+	Game.prof("scene worker: decal pictures", tp)
+	tp = Time.get_ticks_usec()
+	var tex := tex_max if tex_max >= 0 else Game.scene_texture_size()
+	for t in layout.get("terrains", []):
+		for m in t.layers:
+			if not colors.has(m):
+				# kept on the disk once worked out (a load's layers took 10 to 14 s), the normal and
+				# AO pictures at the size the layer arrays take them (_layer_image makes them so anyway)
+				var kept: Dictionary = Game.kept_var("layer_%d_%d_%d" % [m, tex, LAYER_SIZE], func():
+					var li := _layer_info(m)
+					return {"color": Game.img_pack(Game.storage.material_color(m)), "normal": Game.img_pack(_layer_fit(li.get("normal"))),
+						"ao": Game.img_pack(_layer_fit(li.get("ao"))), "uv": li.get("uv")})
+				colors[m] = Game.img_unpack(kept.get("color"))
+				var info := {}
+				if kept.get("uv") != null:
+					info["uv"] = kept.uv
+				for k in ["normal", "ao"]:
+					var img: Image = Game.img_unpack(kept.get(k))
+					if img != null:
+						info[k] = img
+				colors["info:%d" % m] = info
+	Game.prof("scene worker: terrain layer pictures", tp)
+
+
+# Worker: a model's nodes from its GLB, or null when it cannot be read. The GLB turns the model's Z
+# up into glTF's Y up on its root children; the whole scene is turned once, on `world` (_model_up),
+# so each model goes back to model space. Its layered materials get their second layer, its small
+# and huge meshes cast no shadow, and one without a skeleton is marked "still" (placed in batches).
+# ours: kept models read together (their bytes are held until parsed)
+var MODELS_AT_ONCE: int:
+	get: return Rules.whole("load.models_at_once", 48)
+func _models_read(keys: Array, l: int, tex: int, into: Dictionary, bytes := false) -> void:
+	for from in range(0, keys.size(), MODELS_AT_ONCE):
+		var part: Array = keys.slice(from, from + MODELS_AT_ONCE)
+		var names: Array = part.map(func(k):
+			var p: PackedStringArray = String(k).split(":")
+			return "s_%d_%d_%d_%d" % [int(p[0]), int(p[1]), l, tex])
+		var kept: Array = Game.glbs_kept(names)
+		for j in part.size():
+			var glb: PackedByteArray = kept[j]
+			if glb.is_empty():
+				var p: PackedStringArray = String(part[j]).split(":")
+				var app := int(p[0]); var look := int(p[1])
+				glb = Game.glb_cached(names[j], func(): return Game.storage.model_glb(app, l, look))
+			if not backdrop.is_empty():
+				_fx_read_ahead(glb)
+			into[part[j]] = glb if bytes else _model_scene(glb)
+
+
+var _model_up := Transform3D.IDENTITY
+var _have_up := false
+var _models_snowy := 0
+var _models_small := 0
+func _model_scene(glb: PackedByteArray) -> Node3D:
+	if glb.is_empty():
+		return null
+	var tp := Time.get_ticks_usec()
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	if doc.append_from_buffer(glb, "", state) != OK:
+		return null
+	Game.prof("scene worker: models parsed", tp)
+	tp = Time.get_ticks_usec()
+	var scene := doc.generate_scene(state) as Node3D
+	Game.prof("scene worker: models' nodes made", tp)
+	if scene == null:
+		return null
+	Game.made_node(scene)
+	tp = Time.get_ticks_usec()
+	Game.share_textures(scene)
+	Game.prof("scene worker: textures shared", tp)
+	tp = Time.get_ticks_usec()
+	for c in scene.get_children():
+		if c is Node3D:
+			if not _have_up:
+				_model_up = (c as Node3D).transform
+				_have_up = true
+			(c as Node3D).transform = Transform3D.IDENTITY
+	_models_snowy += _layered_snow(scene, _model_up.basis)
+	Game.prof("scene worker: snow layers", tp)
+	tp = Time.get_ticks_usec()
+	_models_small += _no_small_shadows(scene)
+	if _is_still(scene):
+		scene.set_meta("still", true)
+	Game.prof("scene worker: shadow flags", tp)
+	return scene
+
+
+# W4: the height field as a grid mesh in scene space: sample (i, j) at position + (i, j) / density,
+# height position.z + raw * unit. Drawn from above only (cull_back): seen from below, as by the
+# opening cutscene's camera standing under IGC_POP_Temp's ground, its underside showed as a white
+# sheet crossed by black lines.
+const TERRAIN_SHADER := """
+shader_type spatial;
+render_mode cull_back;
+// W4b: the field's layers as texture arrays (colour with height in alpha, normal X and Y, AO);
+// per texel the four heaviest layers: weights in mask, their indices in ids
+uniform sampler2D mask : filter_linear, repeat_disable;
+uniform sampler2D ids : filter_nearest, repeat_disable;
+uniform sampler2DArray colors : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2DArray normals : filter_linear_mipmap, repeat_enable;
+uniform sampler2DArray aos : filter_linear_mipmap, repeat_enable;
+uniform int slot[32];        // each layer's place in the arrays (shared by the fields of a load)
+uniform vec2 uv_scale[32];   // each layer's repeats per tile_m (its colour's flU/VScale x "scale")
+uniform vec2 size_m = vec2(32.0);
+uniform float tile_m = 4.0;
+uniform float height_blend = 0.25;   // ours: how far a layer's height (colour alpha) wins the blend
+void fragment() {
+	vec4 w = texture(mask, UV);
+	vec4 id = floor(texture(ids, UV) * 255.0 + 0.5);
+	vec2 t = UV * size_m / tile_m;
+	vec4 c[4]; vec2 n[4]; float o[4];
+	for (int k = 0; k < 4; k++) {
+		vec3 uvw = vec3(t * uv_scale[int(id[k])], float(slot[int(id[k])]));
+		c[k] = texture(colors, uvw);
+		n[k] = texture(normals, uvw).rg;
+		o[k] = texture(aos, uvw).r;
+	}
+	// height blend (ours): the layer standing higher in its own height map shows through
+	vec4 h = w + vec4(c[0].a, c[1].a, c[2].a, c[3].a) * height_blend * step(0.001, w);
+	float top = max(max(h.x, h.y), max(h.z, h.w));
+	vec4 b = max(h - (top - height_blend), vec4(0.0));
+	b /= max(b.x + b.y + b.z + b.w, 0.0001);
+	ALBEDO = c[0].rgb * b.x + c[1].rgb * b.y + c[2].rgb * b.z + c[3].rgb * b.w;
+	// normal maps: BC5 X and Y (model_export A9c), Z made here
+	vec2 xy = (n[0] * b.x + n[1] * b.y + n[2] * b.z + n[3] * b.w) * 2.0 - 1.0;
+	NORMAL_MAP = vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy)))) * 0.5 + 0.5;
+	AO = o[0] * b.x + o[1] * b.y + o[2] * b.z + o[3] * b.w;
+	ROUGHNESS = 0.9;
+}
+"""
+
+
+func _terrain_material(t: Dictionary, colors: Dictionary) -> Material:
+	var layers: PackedInt32Array = t.get("layers", PackedInt32Array())
+	if t.get("water", false):
+		var w := StandardMaterial3D.new()
+		w.albedo_color = Color(0.12, 0.22, 0.28, 0.75)
+		w.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		w.roughness = 0.1
+		w.cull_mode = BaseMaterial3D.CULL_DISABLED
+		return w
+	if not t.has("mask") or not t.has("mask_ids") or layers.is_empty():
+		var plain := StandardMaterial3D.new()
+		plain.albedo_color = Color(0.36, 0.33, 0.25)
+		plain.roughness = 0.95
+		plain.cull_mode = BaseMaterial3D.CULL_DISABLED
+		return plain
+	var m := ShaderMaterial.new()
+	m.shader = _terrain_shader()
+	m.set_shader_parameter("mask", ImageTexture.create_from_image(t.mask))
+	m.set_shader_parameter("ids", ImageTexture.create_from_image(t.mask_ids))
+	m.set_shader_parameter("size_m", t.size)
+	# The layers' pictures as three arrays shared by all the fields of a load: every layer once, and
+	# each field's own list of slots into them. Each field made its own arrays before (up to 32
+	# layers of 512 x 512 three times, ~100 MB a field: 2 GB over the opening's 19 fields, whose
+	# layer lists differ in 18, and the machine ran out of memory).
+	var lset := _layer_set(colors, layers)
+	var slots := PackedInt32Array()
+	var uvs := PackedVector2Array()
+	for k in mini(layers.size(), 32):
+		slots.append(int((lset.index as Dictionary).get(layers[k], 0)))
+		uvs.append((colors.get("info:%d" % layers[k], {}) as Dictionary).get("uv", Vector2.ONE))
+	slots.resize(32)
+	uvs.resize(32)
+	m.set_shader_parameter("slot", slots)
+	m.set_shader_parameter("uv_scale", uvs)
+	m.set_shader_parameter("colors", lset.tex[0])
+	m.set_shader_parameter("normals", lset.tex[1])
+	m.set_shader_parameter("aos", lset.tex[2])
+	return m
+
+
+# The arrays of a load's layers (kept in its `colors` under "layer_set"): slot 0 a plain layer for
+# those without a picture, then every layer read. Made again when a field names a layer the set has
+# not (the fields made before keep theirs).
+var layer_sets_made := 0
+var decals_placed := 0   # W11
+func _layer_set(colors: Dictionary, layers: PackedInt32Array) -> Dictionary:
+	var lset: Dictionary = colors.get("layer_set", {})
+	var complete := not lset.is_empty()
+	if complete:
+		for k in mini(layers.size(), 32):
+			if colors.get(layers[k]) != null and not (lset.index as Dictionary).has(layers[k]):
+				complete = false
+				break
+	if complete:
+		return lset
+	var cols: Array[Image] = [_layer_image(null, Color(0.36, 0.33, 0.25))]
+	var nors: Array[Image] = [_layer_image(null, Color(0.5, 0.5, 1.0))]
+	var aos: Array[Image] = [_layer_image(null, Color.WHITE)]
+	var index := {}
+	for id in colors:
+		if not (id is int) or colors[id] == null:
+			continue
+		index[id] = cols.size()
+		var info: Dictionary = colors.get("info:%d" % id, {})
+		cols.append(_layer_image(colors[id], Color(0.36, 0.33, 0.25)))
+		nors.append(_layer_image(info.get("normal"), Color(0.5, 0.5, 1.0)))
+		aos.append(_layer_image(info.get("ao"), Color.WHITE))
+	var tex := []
+	for imgs in [cols, nors, aos]:
+		var arr := Texture2DArray.new()
+		arr.create_from_images(imgs)
+		tex.append(arr)
+	lset = {"index": index, "tex": tex}
+	colors["layer_set"] = lset
+	layer_sets_made += 1
+	print("scenes: terrain layer set %d: %d layers in 3 arrays of %d x %d" % [layer_sets_made, cols.size(), LAYER_SIZE, LAYER_SIZE])
+	return lset
+
+
+func layer_stats() -> Array:
+	return [layer_sets_made, 0]
+
+
+static var _shader: Shader
+
+
+static func _terrain_shader() -> Shader:
+	if _shader == null:
+		_shader = Shader.new()
+		_shader.code = TERRAIN_SHADER
+	return _shader
+
+
+const LAYER_SIZE := 512   # ours: a texture array needs one size; layers are read at most 512 anyway
+
+
+# A layer texture at LAYER_SIZE with mipmaps (a texture array needs one size and format), or a
+# plain one of `fill` when the layer has none.
+static func _layer_image(src: Image, fill: Color) -> Image:
+	var img: Image
+	if src == null:
+		img = Image.create(LAYER_SIZE, LAYER_SIZE, false, Image.FORMAT_RGBA8)
+		img.fill(fill)
+	else:
+		img = src.duplicate()
+		if img.is_compressed():
+			img.decompress()
+		img.convert(Image.FORMAT_RGBA8)
+		img.clear_mipmaps()
+		if img.get_width() != LAYER_SIZE or img.get_height() != LAYER_SIZE:
+			img.resize(LAYER_SIZE, LAYER_SIZE, Image.INTERPOLATE_BILINEAR)
+	img.generate_mipmaps()
+	return img
+
+
+# A layer's picture at the arrays' size, as _layer_image turns it (the same steps, without the mipmaps).
+static func _layer_fit(src: Image) -> Image:
+	if src == null:
+		return null
+	var img: Image = src.duplicate()
+	if img.is_compressed():
+		img.decompress()
+	img.convert(Image.FORMAT_RGBA8)
+	img.clear_mipmaps()
+	if img.get_width() != LAYER_SIZE or img.get_height() != LAYER_SIZE:
+		img.resize(LAYER_SIZE, LAYER_SIZE, Image.INTERPOLATE_BILINEAR)
+	return img
+
+
+static var _layer_cache := {}   # layer material -> _layer_info
+
+
+# The ground layers whose normal and AO pictures are kept, and those not in `keep` let go (a
+# cutscene's stage's, once it is over; read again when asked). Not while the worker reads.
+static func layers_kept() -> Dictionary:
+	var ids := {}
+	for id in _layer_cache:
+		ids[id] = true
+	return ids
+
+
+static func forget_layers(keep: Dictionary) -> int:
+	var n := 0
+	for id in _layer_cache.keys():
+		if not keep.has(id):
+			_layer_cache.erase(id)
+			n += 1
+	return n
+
+
+# W4b: a terrain layer material's (shader terrain_pbr) normal map (slot 3: BC5 X and Y; Z is made
+# in the shader, green not flipped, as model_export A9c), its AO (slot 81) and its repeats: the colour's
+# flUScale, flVScale times the material's "scale" value (our reading of them).
+static func _layer_info(id: int) -> Dictionary:
+	if _layer_cache.has(id):
+		return _layer_cache[id]
+	var out := {}
+	var r = JSON.parse_string(Game.storage.record_json(id))
+	if r is Dictionary and r.has("tUberMaterial"):
+		var um: Dictionary = r.tUberMaterial
+		var sc := 1.0
+		for rv in um.get("ptRunTimeMaterialValues", []):
+			for k in rv:
+				if rv[k] is Array:
+					for e in rv[k]:
+						var tv: Dictionary = e.get("tValue", {})
+						if tv.get("snoMaterialValue") is Dictionary and String(tv.snoMaterialValue.name) == "scale":
+							sc = float(tv.value)
+		for tx in um.get("ptMatTexList", []):
+			var slot := int(tx.eShaderTex)
+			if not (tx.tMatTex.get("snoTex") is Dictionary):
+				continue
+			var an: Array = tx.tMatTex.get("ptTexAnim", [])
+			if slot == 1 and not an.is_empty():
+				out.uv = Vector2(float(an[0].get("flUScale", 1)), float(an[0].get("flVScale", 1))) * sc
+			if slot != 3 and slot != 81:
+				continue
+			var d: Dictionary = Game.storage.texture_image(int(tx.tMatTex.snoTex.sno), 0)
+			if d.is_empty():
+				continue
+			out["normal" if slot == 3 else "ao"] = Image.create_from_data(int(d.width), int(d.height), false, Image.FORMAT_RGBA8, d.rgba)
+	_layer_cache[id] = out
+	return out
+
+
+# W7: point and spot lights. The game's intensity scale is not known; energy = intensity / 50,
+# clamped, is our choice. Spots shine along the marker's local +Z (W7a); Godot's along -Z.
+func _light(l: Dictionary) -> Light3D:
+	var t := int(l.type)
+	var node: Light3D
+	if t == 1:
+		var o := OmniLight3D.new()
+		o.omni_range = maxf(float(l.radius), 0.1)
+		o.omni_attenuation = clampf(float(l.exponent) / 4.0, 0.5, 3.0)
+		node = o
+	elif t == 2:
+		var s := SpotLight3D.new()
+		s.spot_range = maxf(float(l.radius), 0.1)
+		s.spot_angle = clampf(rad_to_deg(float(l.falloff)), 1.0, 89.0)
+		s.spot_attenuation = clampf(float(l.exponent) / 4.0, 0.5, 3.0)
+		node = s
+	else:
+		return null
+	node.light_color = l.color
+	node.light_energy = clampf(float(l.intensity) / 50.0, 0.05, 8.0)
+	node.shadow_enabled = false
+	var b := Basis(l.rotation)
+	if t == 2:
+		b = b * Basis(Vector3.RIGHT, PI)  # local -Z becomes the marker's +Z
+	node.transform = Transform3D(b, l.position)
+	return node
+
+
+# W9: a collision mesh, one colour per triangle (from SwStorage.collision), drawn see-through and
+# unshaded, lifted 2 cm so it shows over the ground it matches.
+func _collision_mesh(cm: Dictionary) -> MeshInstance3D:
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = cm.vertices
+	arrays[Mesh.ARRAY_COLOR] = cm.colors
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.vertex_color_use_as_albedo = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.no_depth_test = false
+	mesh.surface_set_material(0, m)
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	node.position = Vector3(0, 0, 0.02)
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return node
+
+
+# W9b: a collision height field as a grid, cells with a hole corner left out; ground green-yellow,
+# water blue.
+func _collision_field(hf: Dictionary) -> MeshInstance3D:
+	var size: Vector2i = hf.size
+	var h: PackedFloat32Array = hf.heights
+	var holes: PackedByteArray = hf.holes
+	var c := float(hf.cell)
+	var col := Color(0.2, 0.5, 1.0, 0.45) if hf.water else Color(0.75, 0.9, 0.2, 0.35)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_color(col)
+	for j in size.y - 1:
+		for i in size.x - 1:
+			var a := j * size.x + i
+			var idx := [a, a + 1, a + size.x, a + size.x + 1]
+			if holes[idx[0]] or holes[idx[1]] or holes[idx[2]] or holes[idx[3]]:
+				continue
+			var p := [Vector3(i * c, j * c, h[idx[0]]), Vector3((i + 1) * c, j * c, h[idx[1]]),
+				Vector3(i * c, (j + 1) * c, h[idx[2]]), Vector3((i + 1) * c, (j + 1) * c, h[idx[3]])]
+			for k in [0, 1, 2, 1, 3, 2]:
+				st.add_vertex(p[k])
+	var mesh := st.commit()
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.vertex_color_use_as_albedo = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if mesh.get_surface_count() > 0:
+		mesh.surface_set_material(0, m)
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	node.transform = Transform3D(Basis(hf.rotation), hf.position + Vector3(0, 0, 0.03))
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return node
+
+
+# W6h, W6j: a navigation cell's voxel surfaces, a small square each at its own height (green
+# with 2 m of free space above, orange with less), drawn see-through.
+func _navigation_cell(nc: Dictionary) -> MeshInstance3D:
+	var v: PackedVector3Array = nc.vertices
+	var node := MeshInstance3D.new()
+	if v.is_empty():
+		return node
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = v
+	arrays[Mesh.ARRAY_COLOR] = nc.colors
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.vertex_color_use_as_albedo = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh.surface_set_material(0, m)
+	node.mesh = mesh
+	node.position = Vector3(0, 0, 0.05)
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return node
+
+
+# M6: the hero at --play=x,y (else the middle of what was loaded), on the floor there.
+func _make_hero(node: Node3D, clips: Dictionary, box: AABB, p_up: Transform3D) -> void:
+	var at := play_at
+	if at == Vector2.INF:
+		var c := p_up.affine_inverse() * box.get_center()
+		at = Vector2(c.x, c.y)
+	var f = Game.storage.nav_floor(Vector3(at.x, at.y, play_z), 12)
+	if f == null:
+		_trace("play: no floor near %s" % at)
+		return
+	hero = HeroScript.new()
+	world.add_child(hero)
+	hero.setup(Game.storage, node, clips, f, camera, p_up)
+	if not _hero_fall.is_empty():
+		hero.set_meta("fall", _hero_fall)   # combat.gd _hero_falls: his body goes to physics
+	hero.basic_attack = _hero_basic
+	hero.skills = _hero_skills
+	hero.skill_use = _hero_skill
+	if _hero_resource >= 0:
+		hero.set_resource(_hero_resource)
+	hero.experience = play_experience
+	if not world_chunks.is_empty():
+		hero.chunks = self
+		chunks_changed.connect(hero._on_chunks_changed)
+	_trace("play: hero at %s, speed %.2f m/s" % [f, hero.speed])
+
+
+# For checks without a person: scripted keys or a scripted click, play, then the picture.
+func _play_check() -> void:
+	if play_goto != Vector3.INF:
+		hero.go_to(play_goto)
+	if play_hold != "":
+		var d := Vector2.ZERO
+		for ch in play_hold:
+			d += {"w": Vector2(0, 1), "s": Vector2(0, -1), "a": Vector2(-1, 0), "d": Vector2(1, 0)}.get(ch, Vector2.ZERO)
+		hero.held = d
+		get_tree().create_timer(play_hold_time).timeout.connect(func(): hero.held = Vector2.ZERO)
+	var start: Vector3 = hero.position
+	if play_attack > 0.0:
+		var presses := Timer.new()
+		presses.wait_time = play_attack
+		# every other press is the bar's skill, when the hero has one he can use
+		var press_n := [0]
+		presses.timeout.connect(func():
+			press_n[0] += 1
+			# the bar's slots in turn, the first that can be used
+			if press_n[0] % 2 == 0:
+				for sl in hero.skills.size():
+					if hero.skill((press_n[0] / 2 + sl) % hero.skills.size()):
+						return
+			hero.attack())
+		add_child(presses)
+		presses.start()
+	await get_tree().create_timer(play_time).timeout
+	_trace("play: after %.1f s the hero is at %s (%.1f m from the start), %s" % [play_time, hero.position,
+		hero.position.distance_to(start), "running" if hero.moving else "standing"])
+	if ambient != null:
+		_trace("ambient: " + ambient.report())
+	await RenderingServer.frame_post_draw
+	# the game view: the whole window (subtitles, a cutscene's stage over this view)
+	(get_viewport() if game_view else viewport).get_texture().get_image().save_png(shot_path)
+	print("screenshot: ", shot_path)
+	get_tree().quit()
+
+
+# S8: a model running along the path at walk_speed, its clip looping, turned to face the way.
+func _make_walker(node: Node3D, clip: Dictionary, pts: PackedVector3Array) -> void:
+	walker = node
+	world.add_child(walker)
+	walker_pts = pts
+	walker_len = PackedFloat32Array([0.0])
+	for i in range(1, pts.size()):
+		walker_len.append(walker_len[i - 1] + pts[i].distance_to(pts[i - 1]))
+	walker_t = 0.0
+	var ro: PackedVector3Array = clip.get("root_offset", PackedVector3Array())
+	var fy: PackedFloat32Array = clip.get("facing_yaw", PackedFloat32Array())
+	if ro.size() > 1 or fy.size() > 1:
+		walker_root = {"offset": ro, "yaw": fy, "fps": float(clip.fps), "length": float(clip.length)}
+		_trace("walker: root motion over %.2f s: offset %s, yaw %.3f rad" % [clip.length,
+			ro[ro.size() - 1] if ro.size() > 0 else Vector3.ZERO, fy[fy.size() - 1] if fy.size() > 0 else 0.0])
+	var skel: Skeleton3D = walker.find_children("*", "Skeleton3D", true, false).front() if not walker.find_children("*", "Skeleton3D", true, false).is_empty() else null
+	if skel != null and not clip.is_empty():
+		var built := ClipAnim.build(clip, walker, skel)
+		var anim: Animation = built[0]
+		anim.loop_mode = Animation.LOOP_LINEAR
+		walker_player = AnimationPlayer.new()
+		walker.add_child(walker_player)
+		var lib := AnimationLibrary.new()
+		lib.add_animation("walk", anim)
+		walker_player.add_animation_library("", lib)
+		walker_player.play("walk")
+		_trace("walker: %d bones driven, clip %.2f s" % [built[1], anim.length])
+		_trace("walker: clip velocity %s" % [clip.get("velocity", Vector3.ZERO)])
+	_walk(0.0)
+
+
+func _walk(dt: float) -> void:
+	if walker == null or walker_pts.size() < 2:
+		return
+	walker_t += dt
+	if not walker_root.is_empty():
+		_root_walk()
+		return
+	var total: float = walker_len[walker_len.size() - 1]
+	var d := fmod(walker_t * walk_speed, total)
+	var p := _along(d)
+	# M3: face a point a little ahead, so the turn at a corner is spread over it
+	var ahead := _along(minf(d + 0.75, total)) - p
+	if Vector2(ahead.x, ahead.y).length() < 0.05:
+		ahead = p - _along(maxf(d - 0.75, 0.0))
+	walker.transform = Transform3D(Basis(Vector3(0, 0, 1), atan2(ahead.y, ahead.x) + WALKER_FACING), p)
+
+
+# M4: a clip that moves by itself plays from the path's start, facing along the path's first
+# step: the clip's offsets (model space, from the start) and facing yaw are added on top.
+func _root_walk() -> void:
+	var length: float = walker_root.length
+	var t := fmod(walker_t, length + 0.5)  # a short pause at the end before it starts again
+	var f := clampf(t, 0.0, length) * float(walker_root.fps)
+	var i := int(floor(f))
+	var w := f - i
+	var ro: PackedVector3Array = walker_root.offset
+	var fy: PackedFloat32Array = walker_root.yaw
+	var off := Vector3.ZERO
+	if ro.size() > 0:
+		off = ro[mini(i, ro.size() - 1)].lerp(ro[mini(i + 1, ro.size() - 1)], w)
+	var yaw := 0.0
+	if fy.size() > 0:
+		yaw = lerpf(fy[mini(i, fy.size() - 1)], fy[mini(i + 1, fy.size() - 1)], w)
+	var dir := walker_pts[1] - walker_pts[0]
+	var base := atan2(dir.y, dir.x) + WALKER_FACING
+	var start := Transform3D(Basis(Vector3(0, 0, 1), base), walker_pts[0])
+	walker.transform = start * Transform3D(Basis(Vector3(0, 0, 1), yaw), off)
+
+
+func _along(d: float) -> Vector3:
+	var i := clampi(walker_len.bsearch(d), 1, walker_pts.size() - 1)
+	var seg := maxf(walker_len[i] - walker_len[i - 1], 1e-4)
+	return walker_pts[i - 1].lerp(walker_pts[i], clampf((d - walker_len[i - 1]) / seg, 0.0, 1.0))
+
+
+const WALKER_FACING := 0.0     # the model's forward is +X (S8, checked by eye)
+
+
+# Vertex animation texture effects (a fire column, a torch flame: a mesh whose material record has
+# a VAT lookup) drawn with their animated material, as the cutscenes do (igc_materials.gd
+# vat_pass); without it they stood as still, faceted shapes (the class lairs of the character
+# select). The material records are read a few a frame while the worker is idle (ours: rule
+# world.vat_reads_per_frame); asked again whenever the world shows or a chunk comes.
+const IgcMat = preload("res://viewer/igc_materials.gd")
+var _vat_ids := {}
+var _vat_mats := {}
+var _vat_todo: Array = []
+var _vat_scan := false
+var _vat_apply := false
+
+# A menu scene's glowing blend surfaces are read with its models, on the worker, so the scene
+# shows with them (waiting for an idle worker left the still shapes up while the menu read its
+# other scenes). Ours: only menu scenes (backdrops); the open world's thousands of materials would
+# add their records to every load, so the world keeps the idle-time pass below.
+var _fx_found := {"ids": {}, "mats": {}}
+
+func _fx_read_ahead(glb: PackedByteArray) -> void:
+	for id in IgcMat.glb_materials(glb):
+		if (_fx_found.ids as Dictionary).has(id):
+			continue
+		var k := IgcMat.effect_kind(Game.storage, id)
+		if k == 2:
+			_fx_found.mats["b%d" % id] = IgcMat.blend_unlit_material(Game.storage, id)
+		_fx_found.ids[id] = k
+
+
+# On the main thread once the worker is done: what it read, onto the world's surfaces.
+func _fx_apply_found() -> void:
+	if (_fx_found.ids as Dictionary).is_empty() or world == null:
+		return
+	_vat_ids.merge(_fx_found.ids, true)
+	_vat_mats.merge(_fx_found.mats, true)
+	_fx_found = {"ids": {}, "mats": {}}
+	var n := IgcMat.vat_pass(null, world, _vat_ids, _vat_mats, true)
+	if n > 0:
+		print("scenes: %d glowing blend surfaces dressed as the scene shows" % n)
+
+
+func _vat_step() -> void:
+	if world == null or not is_instance_valid(world):
+		return
+	if _vat_scan:
+		_vat_scan = false
+		var seen := {}
+		for mi: MeshInstance3D in world.find_children("*", "MeshInstance3D", true, false):
+			if mi.mesh == null:
+				continue
+			for i in mi.mesh.get_surface_count():
+				var sm := mi.mesh.surface_get_material(i)
+				if sm != null and sm.resource_name.begins_with("material_"):
+					var id := int(sm.resource_name.trim_prefix("material_"))
+					if id > 0 and not _vat_ids.has(id) and not seen.has(id):
+						seen[id] = true
+		_vat_todo = seen.keys()
+		_vat_apply = true
+	if (_vat_todo.is_empty() and not _vat_apply) or Game.busy or Game.storage == null:
+		return
+	var left := int(Rules.num("world.vat_reads_per_frame", 4.0))
+	while left > 0 and not _vat_todo.is_empty():
+		var id: int = _vat_todo.pop_back()
+		_vat_ids[id] = IgcMat.effect_kind(Game.storage, id)
+		left -= 1
+	if _vat_todo.is_empty() and _vat_apply:
+		_vat_apply = false
+		if _vat_ids.values().any(func(k): return int(k) > 0):
+			var n := IgcMat.vat_pass(Game.storage, world, _vat_ids, _vat_mats)
+			if n > 0:
+				print("scenes: %d effect surfaces animated (vertex animation textures, glowing blend surfaces)" % n)
+
+
+func _process(delta: float) -> void:
+	_vat_step()
+	if _weather_vfx != null and is_instance_valid(_weather_vfx) and world != null:
+		# each effect is born flDistanceFromCamera before the camera
+		var cam: Camera3D = camera as Camera3D if camera is Camera3D else get_viewport().get_camera_3d()
+		if cam != null:
+			for e in _weather_vfx.get_children():
+				(e as Node3D).global_position = cam.global_position - cam.global_basis.z * float(e.get_meta("before_camera", 0.0))
+	_walk(delta)
+	if combat != null and hero != null and is_instance_valid(ambient):
+		combat.tick(delta)
+	if hero != null and world != null:
+		_roof_t -= delta
+		if _roof_t <= 0.0:
+			_roof_t = 0.2
+			_cut_over_hero()
+			_fade_by_volumes()
+		_stream(delta)
+		_chunk_stream(delta)
+
+
+# In play the world's meshes between the camera and the hero are hidden (a rock in front, a cave's
+# mouth, a roof), as the game fades what hides its hero; shown again once they no longer do.
+# Ours: which of the game's rules fades them (eFadeMethod, a mesh flag) is not read yet; this hides
+# a mesh whose triangles cross the line from the camera to the hero's feet, waist or head.
+# ours: heights over the hero's feet the lines start from (m)
+var OCCLUDE_RISE: Array:
+	get: return [Rules.num("world.occlude_rise_low", 0.3), Rules.num("world.occlude_rise_mid", 1.0), Rules.num("world.occlude_rise_high", 1.8)]
+const Decals = preload("res://viewer/decals.gd")
+const Stats = preload("res://viewer/stats.gd")
+const Rules = preload("res://viewer/rules.gd")
+const Combat = preload("res://viewer/combat.gd")
+const Ragdoll = preload("res://viewer/ragdoll.gd")
+const Bodies = preload("res://viewer/bodies.gd")
+var bodies: Node = null     # the things that only stand in the way (bodies.gd), looked through by the hero alone
+var _hero_fall := {}   # the hero's {ragdoll, physics, fx} when his death hands him to physics
+var _rag_read := {}   # appearance -> ragdoll.gd read(): the worker's, kept for the session
+var combat: Combat = null   # the scene's fights (made with the ambient actors, play only)
+var _hero_app := -1         # the play actor's appearance (the bar's clips are read with it)
+
+# -- the bar in play ---------------------------------------------------------------------------
+# The load fills the bar once with the class's set (above: the kit's default loadout, then its
+# skills by level). In play the bar is what the hero's skills say (skills.gd bar()):
+# set_bar() reads the powers' uses and clips on the worker and gives them to
+# the hero (hero.gd set_skills); the HUD draws the pictures anew when hero.skills changes.
+
+## The powers on the bar by slot, 0 for an empty one.
+func bar_powers() -> Array:
+	var out: Array = []
+	if hero != null:
+		for u in hero.skills:
+			out.append(int(u.get("power", 0)) if u is Dictionary else 0)
+	return out
+
+
+## Sets the bar to `powers` by slot (0: an empty slot). A power the scene cannot play (no clip
+## in the sets held) or count (no share of the weapon's damage) keeps its slot and picture; its
+## use does nothing and says so (hero.gd skill_block "unusable").
+var _bar_wanted = null   # the powers asked for, until the worker takes them
+func set_bar(powers: Array) -> void:
+	if hero == null:
+		return
+	var now := bar_powers()
+	while now.size() < powers.size():
+		now.append(0)
+	if now == powers and _bar_wanted == null:
+		return
+	_bar_wanted = powers.duplicate()
+	if not Game.busy_changed.is_connected(_bar_try):
+		Game.busy_changed.connect(_bar_try)
+	_bar_try(Game.busy)
+
+
+func _bar_try(is_busy: bool) -> void:
+	if is_busy or _bar_wanted == null or hero == null:
+		return
+	var powers: Array = _bar_wanted
+	if Game.run(func(): return _bar_read(powers), func(got): _bar_apply(powers, got)):
+		_bar_wanted = null
+
+
+# On the worker: the uses and clips of the powers, by slot.
+func _bar_read(powers: Array) -> Dictionary:
+	var fight := Combat.new(Game.storage)
+	var req := {}
+	for sk in (fight.stats.skills(play_actor) as Dictionary).get("skills", []):
+		req[int(sk.power)] = int(sk.level)
+	var uses: Array = []
+	var clips := {}
+	for slot in powers.size():
+		var pw := int(powers[slot])
+		if pw <= 0:
+			uses.append({})
+			continue
+		var use: Dictionary = fight.hero_skill(play_actor, pw)
+		if use.is_empty():
+			use = {"power": pw, "name": String(Game.storage.sno_info(pw).get("name", str(pw))), "unusable": "its record gives no use"}
+		elif int(use.get("anim", -1)) <= 0:
+			use["unusable"] = "no clip of it in the sets held"
+		elif float(use.get("scalar", 0.0)) <= 0.0:
+			use["unusable"] = "no share of the weapon's damage"
+		else:
+			clips["skill" if slot == 0 else "skill%d" % slot] = Game.storage.animation_clip(int(use.anim), _hero_app)
+		use["power"] = pw
+		use["level"] = int(req.get(pw, 0))
+		uses.append(use)
+	return {"uses": uses, "clips": clips}
+
+
+func _bar_apply(powers: Array, got) -> void:
+	if hero == null or not (got is Dictionary):
+		return
+	hero.set_skills(got.uses, got.clips)
+	_hero_skills = got.uses
+	for slot in (got.uses as Array).size():
+		var u: Dictionary = got.uses[slot]
+		if not u.is_empty():
+			print("play: bar slot %d now %s%s" % [slot, u.get("name", "?"), (" (unusable: %s)" % u.unusable) if u.has("unusable") else ""])
+	print("play: the bar is %s" % [powers])
+	if _bar_wanted != null:
+		_bar_try(Game.busy)
+var _hero_basic := {}   # the play actor's basic attack (stats.gd), given to the hero
+func _combat_meets(is_busy: bool) -> void:
+	if not is_busy and combat != null:
+		combat.meet_waiting()
+
+
+var _hero_skills: Array = []   # the bar's skills (hero.gd skills)
+var _hero_resource := -1       # the class's resource (PlayerClassDefinition.tPrimaryResource.eType)
+var _hero_skill := {}   # the first skill of its kit's default loadout (stats.gd skills)
+var roof_debug := OS.get_cmdline_user_args().has("--roof-debug")
+# ours, as igc_player.gd CUT_HEIGHT
+var ROOF_CUT_HEIGHT: float:
+	get: return Rules.num("cutscene.roof_cut_height", 2.2)
+# ours
+var ROOF_MID_HEIGHT: float:
+	get: return Rules.num("world.roof_mid_height", 2.6)
+# ours: a roof's overhang past the room (m)
+var ROOF_MARGIN: float:
+	get: return Rules.num("world.roof_margin", 3.0)
+var _roof_t := 0.0
+var _roof_cells := {}      # 8 m cell -> the entries of _roof_cell
+var _roof_hidden := {}      # what is hidden now: key -> its entry
+var _tri_meshes := {}      # Mesh -> TriangleMesh
+
+
+# W10: the game's own roofs. Props of one fade group (tPrefabData.nFadeGroup, eFadeMethod 4, kept
+# in fade_nodes) go out together: a building's roof and walls. A group goes
+#  - while the hero stands in a fade volume that names it (a marker with MarkerFadeVolumeData, a
+#    box whose half sizes are its scale), and
+#  - while one of its props hides the hero from the camera (_cut_over_hero's test). Ours: in the
+#    prologue's inn (group 10) no volume names the group; a cutscene's TriggerEventFadeGroup does.
+# They come back when neither holds. At once, not faded (ours).
+# Ours: group numbers repeat from scene to scene, so only the group's props within FADE_NEAR m of
+# the hero go; the hero's point tested against a volume is FADE_RISE over his feet.
+const FADE_NEAR := 48.0
+const FADE_RISE := 0.5
+var fade_volumes := []
+var _inside_volumes := []   # the fade volumes the hero stands in (from the last tick)
+var _fade_out := {}   # group -> the nodes hidden for it
+func _fade_by_volumes() -> void:
+	var p: Vector3 = hero.position
+	var want := {}
+	var inside := []
+	for v in fade_volumes:
+		var l: Vector3 = (v.inv as Transform3D) * (p + Vector3(0, 0, FADE_RISE))
+		var h: Vector3 = v.half
+		if absf(l.x) <= h.x and absf(l.y) <= h.y and absf(l.z) <= h.z:
+			want[int(v.group)] = "volume %d" % int(v.id)
+			inside.append(v)
+	_inside_volumes = inside
+	for k in _roof_hidden:
+		var n = _roof_hidden[k].node
+		if is_instance_valid(n) and (n as Node).has_meta("fade_group"):
+			want[int((n as Node).get_meta("fade_group"))] = "a prop before the hero"
+	for g in want:
+		# every tick: props that streamed in since, and those the line-of-sight cut showed again
+		var out: Array = _fade_out.get(g, [])
+		var fresh := not _fade_out.has(g)
+		for n in fade_nodes.get(g, []):
+			if is_instance_valid(n) and ((n as Node3D).get_meta("fade_at", p) as Vector3).distance_to(p) <= FADE_NEAR:
+				(n as Node3D).visible = false
+				if not (n in out):
+					out.append(n)
+		_fade_out[g] = out
+		if fresh:
+			print("scenes: fade group %d out (%s): %d props" % [g, want[g], out.size()])
+	for g in _fade_out.keys():
+		if want.has(g):
+			continue
+		for n in _fade_out[g]:
+			if is_instance_valid(n) and not _roof_hidden.has(Vector2i((n as Node).get_instance_id() % 2147483647, -1)):
+				(n as Node3D).visible = true
+		print("scenes: fade group %d back: %d props" % [g, (_fade_out[g] as Array).size()])
+		_fade_out.erase(g)
+
+
+func _cut_over_hero() -> void:
+	var inv := world.global_transform.affine_inverse()
+	if _roof_cells.is_empty():
+		for n in world.find_children("*", "MeshInstance3D", true, false):
+			var mi := n as MeshInstance3D
+			if mi.mesh == null or hero.is_ancestor_of(mi) or mi.has_meta("terrain"):
+				continue
+			_roof_cell(mi, mi.mesh, inv * mi.global_transform)
+		for mm: MultiMeshInstance3D in world.find_children("*", "MultiMeshInstance3D", true, false):
+			_roof_add_many(mm, inv)
+	var p: Vector3 = hero.position
+	var cam: Vector3 = inv * camera.global_position
+	var seen := {}
+	var over := {}   # [node, instance or -1] -> its entry
+	# the cells under the lines: from the hero's cell towards the camera's
+	var steps := ceili(Vector2(cam.x - p.x, cam.y - p.y).length() / 4.0) + 1
+	for s in steps + 1:
+		var q := p.lerp(cam, float(s) / steps)
+		for dx in [-1, 0, 1]:
+			for dy in [-1, 0, 1]:
+				for e in _roof_cells.get(Vector2i(floori(q.x / 8.0) + dx, floori(q.y / 8.0) + dy), []):
+					if not is_instance_valid(e.node) or seen.has(e.key):
+						continue
+					seen[e.key] = true
+					if _hides_hero(e, p, cam, inv):
+						over[e.key] = e
+	# Indoors: the hero stands in a fade volume (a building's inside, _fade_by_volumes). The volume's
+	# fade group goes there; here goes what stands over him and is in no group (in the prologue's
+	# shed the roof's boards: only the snow on it carries the group): every mesh that starts
+	# ROOF_CUT_HEIGHT m over his feet and whose middle lies over the volume's box grown by
+	# ROOF_MARGIN m. Ours: the heights and the margin (the cutscene player cuts the same way,
+	# igc_player.gd CUT_HEIGHT); what hides those pieces in the game is not found in the data.
+	for v in _inside_volumes:
+		var h: Vector3 = v.half
+		var reach := maxf(h.x, h.y) + ROOF_MARGIN
+		var at: Vector3 = v.at
+		for cx in range(floori((at.x - reach) / 8.0), floori((at.x + reach) / 8.0) + 1):
+			for cy in range(floori((at.y - reach) / 8.0), floori((at.y + reach) / 8.0) + 1):
+				for e in _roof_cells.get(Vector2i(cx, cy), []):
+					if over.has(e.key) or not is_instance_valid(e.node):
+						continue
+					var b: AABB = e.box
+					# a roof's slope comes down to the wall's top: it counts by its middle's height
+					# (ROOF_MID_HEIGHT), a flat piece by where it starts
+					if b.position.z < p.z + ROOF_CUT_HEIGHT and b.get_center().z < p.z + ROOF_MID_HEIGHT:
+						continue
+					# over the volume: the piece's box reaches the volume's box grown by the margin
+					# (a long roof side has its middle outside it)
+					var l: Vector3 = (v.inv as Transform3D) * b.get_center()
+					var half := maxf(b.size.x, b.size.y) * 0.5
+					if absf(l.x) <= h.x + ROOF_MARGIN + half and absf(l.y) <= h.y + ROOF_MARGIN + half:
+						over[e.key] = e
+	if roof_debug and not _inside_volumes.is_empty() and over.size() != _roof_hidden.size():
+		for v in _inside_volumes:
+			var h2: Vector3 = v.half
+			print("roofdbg: volume at %s half %s, hero %s, hidden %d" % [(v.at as Vector3).snapped(Vector3.ONE * 0.1), h2.snapped(Vector3.ONE * 0.1), p.snapped(Vector3.ONE * 0.1), over.size()])
+			var told := {}
+			for cell in _roof_cells:
+				for e in _roof_cells[cell]:
+					if told.has(e.key) or not is_instance_valid(e.node):
+						continue
+					told[e.key] = true
+					var b2: AABB = e.box
+					var l2: Vector3 = (v.inv as Transform3D) * b2.get_center()
+					if absf(l2.x) > h2.x + 6.0 or absf(l2.y) > h2.y + 6.0 or b2.end.z < p.z + 1.5:
+						continue
+					var nm := String((e.node as Node).name)
+					var par := (e.node as Node).get_parent()
+					print("roofdbg:   %s %s/%s i%d z %.1f..%.1f mid %.1f size %s local %s" % ["HID" if over.has(e.key) else "   ", par.name if par != null else "", nm, int(e.i), b2.position.z - p.z, b2.end.z - p.z, b2.get_center().z - p.z, b2.size.snapped(Vector3.ONE * 0.1), l2.snapped(Vector3.ONE * 0.1)])
+	for k in _roof_hidden:
+		if not over.has(k) and is_instance_valid(_roof_hidden[k].node):
+			_roof_show(_roof_hidden[k], true)
+	for k in over:
+		if not _roof_hidden.has(k):
+			_roof_show(over[k], false)
+	_roof_hidden = over
+
+
+# A mesh that may stand before the hero, under the 8 m cells of its box: a node (i < 0) or one instance
+# of a MultiMesh, with its place in the scene.
+func _roof_cell(node: GeometryInstance3D, mesh: Mesh, xf: Transform3D, i := -1, local := Transform3D.IDENTITY) -> void:
+	var box: AABB = xf * mesh.get_aabb()
+	var e := {"node": node, "mesh": mesh, "xf": xf, "i": i, "local": local, "box": box, "key": Vector2i(node.get_instance_id() % 2147483647, i)}
+	for cx in range(floori(box.position.x / 8.0), floori(box.end.x / 8.0) + 1):
+		for cy in range(floori(box.position.y / 8.0), floori(box.end.y / 8.0) + 1):
+			var k := Vector2i(cx, cy)
+			if not _roof_cells.has(k):
+				_roof_cells[k] = []
+			_roof_cells[k].append(e)
+
+
+func _roof_show(e: Dictionary, on: bool) -> void:
+	if int(e.i) < 0:
+		(e.node as Node3D).visible = on
+	else:   # one of a MultiMesh: shrunk to nothing where it stands
+		var at: Transform3D = e.local
+		(e.node as MultiMeshInstance3D).multimesh.set_instance_transform(int(e.i), at if on else Transform3D(Basis.from_scale(Vector3.ONE * 1e-5), at.origin))
+
+
+# An object placed later joins the meshes that may stand before the hero.
+func _roof_add(node: Node3D) -> void:
+	if _roof_cells.is_empty():
+		return   # not gathered yet: it will be found with the rest
+	var inv := world.global_transform.affine_inverse()
+	for mi: MeshInstance3D in node.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh != null:
+			_roof_cell(mi, mi.mesh, inv * mi.global_transform)
+
+
+func _roof_add_many(node: MultiMeshInstance3D, inv: Transform3D) -> void:
+	if not node.has_meta("places"):
+		return   # small ones: they do not hide a hero
+	var places: Array = node.get_meta("places")
+	var at := inv * node.global_transform
+	for k in places.size():
+		_roof_cell(node, node.multimesh.mesh, at * places[k], k, places[k])
+
+
+func _hides_hero(e: Dictionary, p: Vector3, cam: Vector3, inv: Transform3D) -> bool:
+	var box: AABB = e.box
+	var mesh: Mesh = e.mesh
+	var hit_box := false
+	for r in OCCLUDE_RISE:
+		if box.intersects_segment(p + Vector3(0, 0, r), cam):
+			hit_box = true
+	if not hit_box:
+		return false
+	if not _tri_meshes.has(mesh):
+		_tri_meshes[mesh] = mesh.generate_triangle_mesh()
+	var tm: TriangleMesh = _tri_meshes[mesh]
+	if tm == null:
+		return false
+	# a node may have moved since (a door); a MultiMesh stands
+	var to_local := (inv * (e.node as Node3D).global_transform if int(e.i) < 0 else e.xf as Transform3D).affine_inverse()
+	for r in OCCLUDE_RISE:
+		if not tm.intersect_segment(to_local * (p + Vector3(0, 0, r)), to_local * cam).is_empty():
+			return true
+	return false
+
+
+# W6n: a found path as a thick magenta ribbon a little above the floor, drawn on top.
+func _path_line(pts: PackedVector3Array, width := 0.2) -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	if pts.size() < 2:
+		return node
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_color(Color(1.0, 0.1, 0.9))
+	for i in range(1, pts.size()):
+		var a := pts[i - 1] + Vector3(0, 0, 0.3)
+		var b := pts[i] + Vector3(0, 0, 0.3)
+		var side := (b - a).cross(Vector3(0, 0, 1)).normalized() * width
+		for v in [a - side, a + side, b + side, a - side, b + side, b - side]:
+			st.add_vertex(v)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.vertex_color_use_as_albedo = true
+	m.no_depth_test = true
+	m.render_priority = 20
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mesh := st.commit()
+	mesh.surface_set_material(0, m)
+	node.mesh = mesh
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return node
+
+
+var _sprite_mats := {}
+
+# W8a: a billboard emitter from a particle's first keys. Mesh particles (snoAppearance) and every
+# curve past its first key are left out; alpha blending, colour times intensity clamped to 0.5-1.5 (our choice).
+func _emitter(p: Dictionary) -> CPUParticles3D:
+	if only_particle > 0 and int(p.particle) != only_particle:
+		return null
+	var d: Dictionary = particle_defs.get(int(p.particle), {})
+	if d.is_empty() or int(d.get("appearance", -1)) > 0 or not d.has("sprite"):
+		return null
+	var x := _particle_extra(d)
+	var rate := float(d.spawn_rate)
+	var count := int(d.count)
+	var life := maxf(float(d.lifetime), 0.05)
+	var amount := clampi(int(ceil(rate * life)) + count, 0, 200)
+	if amount <= 0:
+		return null
+	var e := CPUParticles3D.new()
+	e.amount = amount
+	e.lifetime = life
+	e.preprocess = life
+	e.local_coords = false
+	e.gravity = Vector3.ZERO
+	# Velocities are in the scene's Z-up space; the emitter sits under the Z-up -> Y-up turn, so
+	# direction is given as is, in the emitter's parent frame (world-relative: local_coords off).
+	var v: Vector3 = d.velocity
+	var vs: Vector3 = d.get("velocity_spread", Vector3.ZERO)
+	if v.length() > 0.001:
+		e.direction = (Basis(p.rotation).inverse() * v).normalized()
+		e.initial_velocity_min = maxf(v.length() - vs.length(), 0.0)
+		e.initial_velocity_max = v.length() + vs.length()
+		# W8c: the spread is the widest of the velocity range, the emitter's cone and the noise
+		# amplitude (CPUParticles3D has no turbulence, so noise becomes a wider cone: our choice).
+		var sp := rad_to_deg(atan2(Vector2(vs.x, vs.y).length() + float(d.get("noise", 0.0)), v.length()))
+		sp = maxf(sp, rad_to_deg(float(d.get("emitter_cone", 0.0))) * 0.5)
+		e.spread = clampf(sp, 2.0, 90.0)
+	else:
+		e.initial_velocity_min = 0.0
+		e.initial_velocity_max = 0.0
+	# pathMotionRelativeCartesianVel/Acc (the emitter's own axes): wisps that wander off
+	var rv: Array = _particle_extra(d).rel_vel
+	var rmid: Vector3 = (rv[0] + rv[1]) * 0.5
+	if v.length() <= 0.001 and rmid.length() > 0.001:
+		e.direction = rmid.normalized()
+		e.initial_velocity_min = (rv[0] as Vector3).length()
+		e.initial_velocity_max = (rv[1] as Vector3).length()
+		e.spread = 25.0   # ours: the curve's range is along one axis
+		# the acceleration (rel_acc) is left out: CPUParticles3D's gravity is in global axes, not the emitter's
+	var spin := float(_particle_extra(d).spin)
+	if spin > 0.0:
+		e.angular_velocity_min = -rad_to_deg(spin)
+		e.angular_velocity_max = rad_to_deg(spin)
+		e.angle_min = -180.0
+		e.angle_max = 180.0
+	var s := float(p.scale) * float(d.get("system_scale", 1.0))  # W8c
+	e.scale_amount_min = float(d.scale_min) * float(d.scale_start) * s
+	e.scale_amount_max = float(d.scale_max) * float(d.scale_start) * s
+	var sk: Array = x.scale
+	if sk.size() >= 2:
+		# pathParticleScale over life (a wisp grows from nothing, then shrinks): the curve divided by
+		# its first key's size, which scale_amount already holds
+		var top := 0.0
+		for k in sk:
+			top = maxf(top, float(k[1]))
+		var base := maxf(float(d.scale_start), 1e-3)
+		e.scale_amount_min = float(d.scale_min) * base * s
+		e.scale_amount_max = float(d.scale_max) * base * s
+		var c := Curve.new()
+		c.max_value = maxf(1.0, top / base)
+		for k in sk:
+			c.add_point(Vector2(float(k[0]), float(k[1]) / base))
+		e.scale_amount_curve = c
+	elif float(d.scale_start) > 0.0 and absf(float(d.scale_end) - float(d.scale_start)) > 0.01:
+		var c := Curve.new()
+		c.max_value = maxf(1.0, float(d.scale_end) / float(d.scale_start))
+		c.add_point(Vector2(0, 1))
+		c.add_point(Vector2(1, float(d.scale_end) / float(d.scale_start)))
+		e.scale_amount_curve = c
+	var r := float(d.emitter_radius) * s
+	var h := float(d.emitter_height) * s
+	if r > 0.01 or h > 0.01:
+		e.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+		e.emission_box_extents = Vector3(maxf(r, 0.01), maxf(r, 0.01), maxf(h * 0.5, 0.01))
+	var ramp := Gradient.new()
+	var keys: Array = x.alpha.map(func(k): return [k[0], float(k[1]) * float(x.system_alpha)])
+	if keys.size() >= 2:
+		# the record's pathParticleAlpha over the particle's life (each key the middle of its range)
+		ramp.set_offset(0, 0.0)
+		ramp.set_offset(1, 1.0)
+		ramp.set_color(0, Color(1, 1, 1, _alpha_at(keys, 0.0)))
+		ramp.set_color(1, Color(1, 1, 1, _alpha_at(keys, 1.0)))
+		for k in keys:
+			if float(k[0]) > 0.001 and float(k[0]) < 0.999:
+				ramp.add_point(float(k[0]), Color(1, 1, 1, clampf(float(k[1]), 0.0, 1.0)))
+	else:
+		var a := clampf(float(d.alpha), 0.05, 1.0)
+		ramp.set_color(0, Color(1, 1, 1, 0))
+		ramp.set_color(1, Color(1, 1, 1, 0))
+		ramp.add_point(0.25, Color(1, 1, 1, a))
+		ramp.add_point(0.7, Color(1, 1, 1, a))
+	e.color_ramp = ramp
+	if int(d.get("frames", 1)) > 1:
+		# W8b: each particle starts on a random frame and plays the flipbook once over its life.
+		e.anim_offset_min = 0.0
+		e.anim_offset_max = 1.0
+		e.anim_speed_min = 1.0
+		e.anim_speed_max = 1.0
+	var q := QuadMesh.new()
+	var asp: Vector2 = d.get("aspect", Vector2.ONE)
+	var img: Image = d.sprite
+	var fw := float(img.get_width()) / maxf(float(d.get("frames_x", 1)), 1.0)
+	var fh := float(img.get_height()) / maxf(float(d.get("frames_y", 1)), 1.0)
+	q.size = Vector2(asp.x * fw / maxf(fw, fh), asp.y * fh / maxf(fw, fh))
+	if int(x.facing) == 2 and q.size.y > q.size.x * 1.5:
+		# nFacing 2 with a long sprite (a blizzard's flakes, 0.9 x 2.4): a streak drawn along the
+		# flake's motion. Ours: Godot has no velocity-aligned card, and upright the streaks were
+		# falling icicles; drawn square at the short side instead.
+		q.size = Vector2(q.size.x, q.size.x) * FLAKE_SIZE
+	q.material = _sprite_material(d)
+	if bool(q.material.get_meta("lit", false)):
+		e.add_to_group("lit_particles")   # igc_player.gd _light_particles
+	e.mesh = q
+	e.transform = Transform3D(Basis(p.rotation), p.position)
+	if only_particle > 0:
+		_trace("particle %d: amount %d, life %.2f, scale %.3f-%.3f, quad %s, placement scale %.3f, speed %.2f-%.2f, spread %.0f" % [
+			int(p.particle), e.amount, e.lifetime, e.scale_amount_min, e.scale_amount_max, q.size, float(p.scale),
+			e.initial_velocity_min, e.initial_velocity_max, e.spread])
+	return e
+
+
+# A particle read and its sprite's material made before it is needed (a cutscene's, while it loads:
+# at a cut each cost its share of a stall).
+func warm_particle(particle_sno: int) -> void:
+	if not particle_defs.has(particle_sno):
+		particle_defs[particle_sno] = Game.storage.particle(particle_sno)
+	var d: Dictionary = particle_defs[particle_sno]
+	if not d.is_empty() and int(d.get("appearance", -1)) <= 0 and d.has("sprite"):
+		_sprite_material(d)
+
+
+# Particles read for a cutscene alone are let go (igc_player.gd release); one asked for again is
+# read again. Emitters that stand keep their own material.
+func forget_particles(snos: Array) -> void:
+	for sno in snos:
+		var d: Dictionary = particle_defs.get(sno, {})
+		if d.has("id"):
+			_sprite_mats.erase(int(d.id))
+		particle_defs.erase(sno)
+
+
+# An actor's own particle (its ptMsgTriggeredEvents, e.g. a torch's fire): load on demand and place it.
+func spawn_particle(particle_sno: int, at: Vector3, into: Node3D) -> void:
+	if not particle_defs.has(particle_sno):
+		particle_defs[particle_sno] = Game.storage.particle(particle_sno)
+	var e := _emitter({"particle": particle_sno, "position": at, "rotation": Quaternion.IDENTITY, "scale": 1.0})
+	if e != null:
+		into.add_child(e)
+
+
+# The weather's own particles (weather.gd: the blizzard's flakes, the flurries), kept around the
+# hero. Each record holds no emitter shape and no speed of its own: flDistanceFromCamera and
+# wdBoundingRadius say where they are born, flWindFactor how much of the weather's wind carries
+# them, its physics record (flGravityMultiplier) how they fall. Ours: born in a box of the
+# bounding radius (the game's shape is not known), the speed = wind * factor, the
+# fall WEATHER_GRAVITY * multiplier, the noise as a spread (CPUParticles3D has no turbulence).
+# ours: m/s2 at a gravity multiplier of 1
+var WEATHER_GRAVITY: float:
+	get: return Rules.num("weather.gravity", 9.8)
+# ours: the most particles of one weather effect
+var WEATHER_VFX_MOST: int:
+	get: return Rules.whole("weather.most_particles", 400)
+# ours: the share of a weather sprite's alpha drawn
+var WEATHER_VFX_LIGHT: float:
+	get: return Rules.num("weather.sprite_alpha", 1.0)
+# ours: m; a weather sprite smaller than this is a flake
+var WEATHER_FLAKE_UNDER: float:
+	get: return Rules.num("weather.flake_under", 0.5)
+var _weather_vfx: Node3D = null
+var _weather_vfx_key := ""
+func weather_particles(snos: Array, wind: Vector3) -> void:
+	var key := "%s %s" % [snos, wind]
+	if key == _weather_vfx_key and _weather_vfx != null and is_instance_valid(_weather_vfx):
+		return
+	if _weather_vfx != null and is_instance_valid(_weather_vfx):
+		_weather_vfx.queue_free()
+	_weather_vfx = null
+	_weather_vfx_key = key
+	if snos.is_empty() or world == null:
+		return
+	_weather_vfx = Node3D.new()
+	_weather_vfx.name = "WeatherVfx"
+	world.add_child(_weather_vfx)
+	for sno in snos:
+		if not particle_defs.has(int(sno)):
+			particle_defs[int(sno)] = Game.storage.particle(int(sno))
+		var e := _emitter({"particle": int(sno), "position": Vector3.ZERO, "rotation": Quaternion.IDENTITY, "scale": 1.0})
+		if e == null:
+			continue
+		var r = JSON.parse_string(Game.storage.record_json(int(sno)))
+		if not (r is Dictionary):
+			r = {}
+		var d: Dictionary = particle_defs[int(sno)]
+		var rad := maxf(float(r.get("wdBoundingRadius", 10.0)), 1.0)
+		e.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+		e.emission_box_extents = Vector3(rad, rad, rad * 0.5)   # ours: half as high, so that little of it lies under the ground
+		e.set_meta("before_camera", float(r.get("flDistanceFromCamera", 0.0)))
+		e.amount = clampi(int(ceil(float(d.spawn_rate) * float(d.lifetime))), 1, WEATHER_VFX_MOST)
+		var v := wind * float(r.get("flWindFactor", 1.0))
+		var grav := 0.0
+		var ph = r.get("snoPhysics")
+		if ph is Dictionary and int(ph.get("sno", -1)) > 0:
+			var pr = JSON.parse_string(Game.storage.record_json(int(ph.sno)))
+			if pr is Dictionary:
+				grav = float(pr.get("flGravityMultiplier", 0.0)) * WEATHER_GRAVITY
+		e.gravity = Vector3(0, 0, -grav)
+		if v.length() > 0.01:
+			e.direction = v.normalized()
+			e.initial_velocity_min = v.length() * 0.7
+			e.initial_velocity_max = v.length() * 1.3
+			e.spread = clampf(rad_to_deg(atan2(float(d.get("noise", 0.0)), v.length())), 2.0, 60.0)
+		# Ours: its own card and material. A flake (nFacing 2) is drawn at its whole size (the
+		# cutscenes' FLAKE_SIZE made it 2 cm, under a pixel from play's camera); the light is the
+		# hero's, the same at every hour (weather.gd: the lights count in stops of the exposure), so
+		# the sprite keeps its whole alpha times WEATHER_VFX_LIGHT instead of the cutscenes' rule.
+		var q: QuadMesh = (e.mesh as QuadMesh).duplicate()
+		if int(_particle_extra(d).facing) == 2 and is_equal_approx(q.size.x, q.size.y) and v.length() > 0.01:
+			# nFacing 2: the card lies along the flake's motion. All of one effect's flakes go with
+			# the wind, so the card is turned once, by the wind's direction on the screen (play's
+			# camera does not turn), and keeps the sprite's own long shape.
+			var asp: Vector2 = d.get("aspect", Vector2.ONE)
+			var img: Image = d.sprite
+			var fw := float(img.get_width()) / maxf(float(d.get("frames_x", 1)), 1.0)
+			var fh := float(img.get_height()) / maxf(float(d.get("frames_y", 1)), 1.0)
+			q.size = Vector2(asp.x * fw / maxf(fw, fh), asp.y * fh / maxf(fw, fh))
+			var cam: Camera3D = camera as Camera3D if camera is Camera3D else get_viewport().get_camera_3d()
+			if cam != null:
+				var vc: Vector3 = cam.global_basis.inverse() * (world.global_basis * v)
+				var turn := rad_to_deg(atan2(vc.x, vc.y))
+				e.angle_min = turn
+				e.angle_max = turn
+				e.angular_velocity_min = 0.0
+				e.angular_velocity_max = 0.0
+		var m: StandardMaterial3D = (q.material as StandardMaterial3D).duplicate()
+		if m.has_meta("base_alpha"):
+			m.albedo_color.a = float(m.get_meta("base_alpha")) * WEATHER_VFX_LIGHT
+		if e.scale_amount_max < WEATHER_FLAKE_UNDER:
+			m.albedo_color.a = 1.0   # ours: a flake of a few pixels keeps its whole alpha
+		q.material = m
+		e.mesh = q
+		e.remove_from_group("lit_particles")
+		_weather_vfx.add_child(e)
+		print("scenes: weather effect %s: %d particles, life %.1f s, speed %.1f m/s, fall %.2f m/s2, box %.0f m, size %.2f-%.2f m x %s, alpha %.2f" % [
+			Game.storage.sno_info(int(sno)).get("name", str(sno)), e.amount, e.lifetime, v.length(), grav, rad,
+			e.scale_amount_min, e.scale_amount_max, q.size, m.albedo_color.a])
+
+
+# What the particle's record holds beyond SwStorage.particle(): its alpha keys over life and its
+# material's shader map, whose name says how it draws: "_add" adds light (fire, sparks), "_lit"
+# without "unlit" takes the scene's light (snow, smoke; drawn unshaded here all the same), the rest blend unlit.
+func _particle_extra(d: Dictionary) -> Dictionary:
+	if d.has("extra"):
+		return d.extra
+	var x := {"alpha": [], "shader": "", "facing": 0, "system_alpha": 1.0, "scale": [], "rel_vel": [Vector3.ZERO, Vector3.ZERO],
+		"rel_acc": [Vector3.ZERO, Vector3.ZERO], "spin": 0.0, "brightness": 1.0}
+	var r = JSON.parse_string(Game.storage.record_json(int(d.id)))
+	if r is Dictionary:
+		x.facing = int(r.get("nFacing", 0))
+		var sa = _first_key(r.get("pathSystemAlpha", []))
+		if sa != null:
+			x.system_alpha = clampf((float(sa[0]) + float(sa[1])) * 0.5, 0.0, 1.0)
+		var ci = _first_key(r.get("pathParticleColorIntensity", []))
+		if ci != null and (ci[0] is float or ci[0] is int):
+			x.brightness = (float(ci[0]) + float(ci[1])) * 0.5
+		var ps: Array = r.get("pathParticleScale", [])
+		if not ps.is_empty() and ps[0] is Dictionary:
+			for nd in (ps[0] as Dictionary).get("ptArrayNodes", []):
+				var lo = nd.get("tValueMin", 0)
+				if lo is float or lo is int:
+					x.scale.append([clampf(float(nd.get("tTime", 0.0)), 0.0, 1.0), (float(lo) + float(nd.get("tValueMax", lo))) * 0.5])
+		for k in [["pathMotionRelativeCartesianVel", "rel_vel"], ["pathMotionRelativeCartesianAcc", "rel_acc"]]:
+			var v = _first_key(r.get(k[0], []))
+			if v != null and v[0] is Array and (v[0] as Array).size() >= 3:
+				x[k[1]] = [Vector3(float(v[0][0]), float(v[0][1]), float(v[0][2])), Vector3(float(v[1][0]), float(v[1][1]), float(v[1][2]))]
+		var av = _first_key(r.get("pathAngularVelocity", []))
+		if av != null and (av[0] is float or av[0] is int):
+			x.spin = maxf(absf(float(av[0])), absf(float(av[1])))
+		var pa: Array = r.get("pathParticleAlpha", [])
+		if not pa.is_empty() and pa[0] is Dictionary:
+			for nd in (pa[0] as Dictionary).get("ptArrayNodes", []):
+				var lo = nd.get("tValueMin", 0)
+				var hi = nd.get("tValueMax", lo)
+				if lo is float or lo is int:
+					x.alpha.append([clampf(float(nd.get("tTime", 0.0)), 0.0, 1.0), (float(lo) + float(hi)) * 0.5])
+	if int(d.get("material", -1)) > 0:
+		var mr = JSON.parse_string(Game.storage.record_json(int(d.material)))
+		if mr is Dictionary:
+			x.shader = String(mr.get("tUberMaterial", {}).get("snoShaderMap", {}).get("name", "")).to_lower()
+	d["extra"] = x
+	return x
+
+
+# A curve's first key as [min, max] (a path array's first entry, plain or under tPathData), or null.
+static func _first_key(path: Array):
+	if path.is_empty() or not (path[0] is Dictionary):
+		return null
+	var pd: Dictionary = path[0].get("tPathData", path[0])
+	var nodes: Array = pd.get("ptArrayNodes", [])
+	if nodes.is_empty():
+		return null
+	var lo = nodes[0].get("tValueMin", 0)
+	return [lo, nodes[0].get("tValueMax", lo)]
+
+
+static func _alpha_at(keys: Array, at: float) -> float:
+	if at <= float(keys[0][0]):
+		return clampf(float(keys[0][1]), 0.0, 1.0)
+	for i in range(1, keys.size()):
+		if at <= float(keys[i][0]):
+			var a = keys[i - 1]
+			var b = keys[i]
+			var f := (at - float(a[0])) / maxf(float(b[0]) - float(a[0]), 1e-5)
+			return clampf(lerpf(float(a[1]), float(b[1]), f), 0.0, 1.0)
+	return clampf(float(keys[-1][1]), 0.0, 1.0)
+
+
+# ours, see _sprite_material
+var TRANSPARENT_SPRITE_ALPHA: float:
+	get: return Rules.num("effects.transparent_sprite_alpha", 0.16)
+# How strongly a blended (not adding) sprite shows. The record's pathParticleColorIntensity runs over
+# three orders: the opening's flakes have 0.07-1 by day and 0.005-0.01 by night, its snow wisps
+# 0.006-0.05; raised to at least 0.5, as before, they were thick white blobs. HYPOTHESIS: it is a
+# brightness under the weather's exposure: an unlit sprite's intensity * 2^exposure, a lit one's also
+# times the sun's intensity. Ours: that brightness thins the sprite instead of darkening it (a dark
+# flake on a bright sky looked like soot), with these factors, floor and the light of a torch or
+# lamp (PARTICLE_LAMP) where the sun gives less.
+const PARTICLE_UNLIT := 15.0
+const PARTICLE_LIT := 1.2
+const PARTICLE_FLOOR := 0.08
+const PARTICLE_LAMP := 3.5
+# ours: the flakes' size (the user: finer snow)
+var FLAKE_SIZE: float:
+	get: return Rules.num("weather.flake_size", 0.6)
+# ours, m: "fakeDoF" sprites fade in between, for the game's blur
+var FAKE_DOF_NEAR: Vector2:
+	get: return Vector2(Rules.num("effects.fake_dof_from", 1.0), Rules.num("effects.fake_dof_to", 5.0))
+var _particle_ev := 0.0
+var _particle_sun := 13.0            # the sun's intensity * 2^exposure
+
+
+# The weather's light on the particles (weather.gd apply), new and already drawn.
+func set_particle_light(exposure: float, sun_intensity: float) -> void:
+	_particle_ev = exposure
+	_particle_sun = sun_intensity * pow(2.0, exposure)
+	for id in _sprite_mats:
+		_light_sprite(_sprite_mats[id])
+
+
+func _light_sprite(m: StandardMaterial3D) -> void:
+	if not m.has_meta("base_alpha"):
+		return
+	var b := float(m.get_meta("brightness"))
+	m.set_meta("sun", _particle_sun)
+	m.set_meta("light_consts", Vector3(PARTICLE_LAMP, PARTICLE_LIT, PARTICLE_FLOOR))
+	if bool(m.get_meta("lit")):
+		b *= maxf(_particle_sun, PARTICLE_LAMP) * PARTICLE_LIT
+	else:
+		b *= pow(2.0, _particle_ev) * PARTICLE_UNLIT
+	m.albedo_color.a = float(m.get_meta("base_alpha")) * clampf(b, PARTICLE_FLOOR, 1.0)
+
+
+func _sprite_material(d: Dictionary) -> StandardMaterial3D:
+	var id := int(d.id)
+	if _sprite_mats.has(id):
+		return _sprite_mats[id]
+	var sh: String = _particle_extra(d).shader
+	var m := StandardMaterial3D.new()
+	# ours: unshaded even for "_lit" shaders: a flat card lit by our sun came out dark grey (the
+	# game lights it as a soft volume); the record's colour (near white for snow) stands as it is
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD if sh.contains("_add") or sh.begins_with("particle_add") else BaseMaterial3D.BLEND_MODE_MIX
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.billboard_keep_scale = true  # without it Godot drops each particle's scale and draws the quad at full size
+	m.vertex_color_use_as_albedo = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.albedo_texture = ImageTexture.create_from_image(d.sprite)
+	# W8b: a flipbook (frame grid from the mask texture's ptFrame).
+	m.particles_anim_h_frames = maxi(int(d.get("frames_x", 1)), 1)
+	m.particles_anim_v_frames = maxi(int(d.get("frames_y", 1)), 1)
+	m.particles_anim_loop = true
+	m.albedo_color = Color(1, 1, 1) * clampf(float(d.intensity), 0.5, 1.5)
+	if sh.contains("_transparent"):
+		# ours: the game's transparent particle shaders thin the sprite with soft depth and noise
+		# we do not draw; at full alpha a snow wisp was a white blob. 0.35 picked on the opening's
+		# wisps (variants 1, 0.6, 0.35 side by side).
+		m.albedo_color.a *= TRANSPARENT_SPRITE_ALPHA
+	if m.blend_mode == BaseMaterial3D.BLEND_MODE_MIX:
+		m.albedo_color = Color(1, 1, 1, m.albedo_color.a)
+		m.set_meta("base_alpha", m.albedo_color.a)
+		m.set_meta("lit", sh.contains("_lit"))
+		m.set_meta("brightness", float(_particle_extra(d).brightness))
+		_light_sprite(m)
+	if sh.contains("fakedof"):
+		m.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA
+		m.distance_fade_min_distance = FAKE_DOF_NEAR.x
+		m.distance_fade_max_distance = FAKE_DOF_NEAR.y
+	_sprite_mats[id] = m
+	return m
+
+
+func _terrain_mesh(t: Dictionary, colors: Dictionary = {}) -> MeshInstance3D:
+	var n: Vector2i = t.samples
+	var raw: PackedFloat32Array = t.raw
+	var d := float(t.density)
+	var p: Vector3 = t.position
+	var rot: Quaternion = t.get("rotation", Quaternion.IDENTITY)
+	var unit := float(t.unit)
+	var verts := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	verts.resize(n.x * n.y)
+	uvs.resize(n.x * n.y)
+	# a sample far out of the others' range (seen: raw 1.57e7 in FrontEnd_CharacterCreate_X1, a
+	# spike kilometres high) is taken as its row neighbour's height (our own fix: what the game does
+	# with it is not known)
+	var sorted := raw.duplicate()
+	sorted.sort()
+	var lo := sorted[int(sorted.size() * 0.01)] if sorted.size() > 0 else 0.0
+	var hi := sorted[int(sorted.size() * 0.99)] if sorted.size() > 0 else 0.0
+	var margin := maxf(hi - lo, 1.0 / maxf(unit, 1e-6)) * 2.0
+	var last := 0.0
+	for j in n.y:
+		for i in n.x:
+			var r := raw[j * n.x + i]
+			if r > hi + margin or r < lo - margin:
+				r = last
+			last = r
+			verts[j * n.x + i] = p + rot * Vector3(i / d, j / d, r * unit)
+			uvs[j * n.x + i] = Vector2(float(i) / (n.x - 1), float(j) / (n.y - 1))
+	var idx := PackedInt32Array()
+	if t.has("triangles"):
+		# W4e: the triangles the game draws (a building's floor keeps to its outline, the ground has
+		# holes); the game's order is counter-clockwise from above, ours the other way (below)
+		var tri: PackedInt32Array = t.triangles
+		for k in range(0, tri.size() - 2, 3):
+			idx.append_array([tri[k], tri[k + 2], tri[k + 1]])
+	else:
+		for j in n.y - 1:
+			for i in n.x - 1:
+				var a := j * n.x + i
+				# clockwise seen from above (+Z), Godot's front face: the other way round the field
+				# was culled from above and only its underside drew (the prologue's ground was missing)
+				idx.append_array([a, a + n.x, a + 1, a + 1, a + n.x, a + n.x + 1])
+	if idx.is_empty():
+		return MeshInstance3D.new()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in idx:
+		st.set_uv(uvs[k])
+		st.add_vertex(verts[k])
+	st.generate_normals()
+	st.generate_tangents()   # the layers' normal maps (W4b) need them; without, the ground went dark
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = _terrain_material(t, colors)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # over BIG_CASTER, see _no_small_shadows
+	Game.made_node(mi)
+	mi.set_meta("terrain", true)   # never hidden as an occluder (_cut_over_hero)
+	mi.layers |= 1 << (Decals.GROUND_LAYER - 1)   # W11: ground decals fall on the fields
+	return mi
+
+
+# The backdrop: only the 3D view, full size, the scene loaded at once (no list).
+func _backdrop_ready() -> void:
+	_full_view()
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	viewport.get_parent().mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if Game.is_open and Game.has_definitions:
+		_load(int(backdrop.scene))
+	else:
+		Game.opened.connect(func(ok, _m):
+			if ok and Game.has_definitions:
+				_load(int(backdrop.scene)), CONNECT_ONE_SHOT)
+
+
+var _backdrop_cam: Camera3D = null
+
+
+# The 3D view alone, over the whole control (backdrops and --game-view).
+func _full_view() -> void:
+	var vpc: Control = viewport.get_parent()
+	vpc.reparent(self, false)
+	vpc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	vpc.size_flags_horizontal = Control.SIZE_FILL
+	for c in get_children():
+		if c != vpc:
+			c.visible = false
+
+
+# Moves the backdrop's camera to another camera marker (scene space) once the scene is shown.
+func backdrop_view(c: Array, fov: float) -> void:
+	backdrop.camera = c
+	backdrop.fov = fov
+	if _backdrop_cam == null:
+		return
+	var q := Quaternion(c[3], c[4], c[5], c[6]).normalized()
+	var fwd := q * Vector3(1, 0, 0)
+	var upv := q * Vector3(0, 0, 1)
+	var right := fwd.cross(upv).normalized()
+	_backdrop_cam.fov = fov
+	_backdrop_cam.transform = Transform3D(Basis(right, right.cross(fwd), -fwd), Vector3(c[0], c[1], c[2]))
+
+
+# The camera at the backdrop's camera marker: the marker's +X is the view direction, +Z up
+# (our reading: its yaw points at the scene's hero spots).
+#
+# The play camera from the level area's observer or the default one (see DEFAULT_OBSERVER).
+func _play_camera(up: Transform3D) -> void:
+	var id := DEFAULT_OBSERVER
+	if level_area > 0:
+		var la = JSON.parse_string(Game.storage.record_json(level_area))
+		if la is Dictionary and la.get("snoObserverOverride") is Dictionary:
+			id = int(la.snoObserverOverride.sno)
+	var o = JSON.parse_string(Game.storage.record_json(id))
+	if not (o is Dictionary and o.get("wvCameraOffsetVector") is Array):
+		push_warning("no observer %d: %s" % [id, Game.storage.get_error()])
+		camera.pitch = -0.95
+		camera.distance = 7.0 * zoom
+		return
+	var v: Array = o.wvCameraOffsetVector
+	# flCameraOffsetScalar is the default zoom (flMaximumCameraOffsetScalar, 1.15, the farthest the
+	# player may zoom out); the user's comparison with the game's own picture: the camera stands nearer
+	var off := Vector3(v[0], v[1], v[2]) * float(o.get("flCameraOffsetScalar", 1.0))
+	var d := up.basis * off
+	var dir := d.normalized()
+	camera.yaw = atan2(dir.x, dir.z)
+	camera.pitch = -asin(dir.y)
+	camera.distance = d.length() * zoom
+	camera.fov = rad_to_deg(float(o.get("aFOV", deg_to_rad(camera.fov))))
+	camera.far = maxf(float(o.get("flZFar", camera.far)), camera.distance * 4.0)
+	var la_off: Array = o.get("wvLookAtOffsetVector", [0, 0, 0])
+	hero.look_offset = Vector3(la_off[0], la_off[1], la_off[2])
+	print("play camera: observer %d (%s), %.1f m, fov %.1f" % [id, (Game.storage.sno_info(id) as Dictionary).get("name", "?"), camera.distance, camera.fov])
+func _backdrop_camera() -> void:
+	_backdrop_cam = Camera3D.new()
+	world.add_child(_backdrop_cam)
+	_backdrop_cam.current = true
+	backdrop_view(backdrop.camera, float(backdrop.get("fov", 40.0)))
+	# the game's scene is dim and hazy (its weather, 1683634, is not read): our own fog and light
+	var e: Environment = env_node.environment
+	e.background_color = Color(0.1, 0.1, 0.1)
+	e.ambient_light_color = Color(0.35, 0.33, 0.3)
+	e.fog_enabled = true
+	e.fog_light_color = backdrop.get("fog_color", Color(0.3, 0.33, 0.35))
+	e.fog_density = float(backdrop.get("fog_density", 0.03))
+	e.fog_sky_affect = 1.0
+	sun.light_energy = 0.7
+	if camera != null:
+		camera.queue_free()
+		camera = null
+
+
+var _t_asked := 0       # menu backdrop timing: asked, worker start/end (ms)
+var _t_work := [0, 0]
+
+
+# One instance of a layout: its model placed, and listed under its fade group, condition and hide group.
+func _place_instance(layout: Dictionary, holder: Node3D, i: int, model: Node3D) -> Node3D:
+	var node: Node3D = model.duplicate()
+	node.transform = _instance_transform(layout, i)
+	holder.add_child(node)
+	_register_instance(layout, i, node)
+	return node
+
+
+func _instance_transform(layout: Dictionary, i: int) -> Transform3D:
+	var xf: PackedFloat32Array = layout.transforms
+	var k := i * 10
+	var q := Quaternion(xf[k + 3], xf[k + 4], xf[k + 5], xf[k + 6])
+	var b := Basis(q) * Basis.from_scale(Vector3(xf[k + 7], xf[k + 8], xf[k + 9]))
+	return Transform3D(b, Vector3(xf[k], xf[k + 1], xf[k + 2]))
+
+
+func _register_instance(layout: Dictionary, i: int, node: Node3D) -> void:
+	var fades: PackedInt32Array = layout.get("instance_fades", PackedInt32Array())
+	var hides: PackedInt32Array = layout.get("instance_hides", PackedInt32Array())
+	var conds: PackedInt32Array = layout.get("instance_conditions", PackedInt32Array())
+	if i < fades.size() and fades[i] != 0:
+		if not fade_nodes.has(fades[i]):
+			fade_nodes[fades[i]] = []
+		fade_nodes[fades[i]].append(node)
+		# where it stands in the world (a batch's node stands at its holder's origin), and its group
+		var par := node.get_parent() as Node3D
+		node.set_meta("fade_at", (par.transform if par != null else Transform3D.IDENTITY) * _instance_transform(layout, i).origin)
+		node.set_meta("fade_group", int(fades[i]))
+	if i < conds.size():
+		_by_condition(node, conds[i])
+	if i < hides.size() and hides[i] != 0:
+		if not hide_nodes.has(hides[i]):
+			hide_nodes[hides[i]] = []
+		hide_nodes[hides[i]].append(node)
+
+
+# Streaming (the user, 2026-12-22: what the hero cannot reach or see yet is not read). The game's
+# server sends the world by scene chunks of 96 m (PrefetchSceneMessage, PreloadSceneDataMessage); no
+# distance for it stands in the data, so ours: in play the objects within STREAM_NEAR of the hero
+# are read before the start; the others wait by cells of STREAM_CELL and are read (on the worker)
+# and placed (a few ms a frame) once the hero comes within STREAM_NEAR of them. The camera sees some
+# 25 m round the hero. Actors (people, doors) stand from the start: the quest works with them.
+const STREAM_NEAR := 60.0
+const STREAM_CELL := 16.0
+const STREAM_SINGLE := 25.0
+const STREAM_MS := 4.0
+const STREAM_CELLS := 8       # cells read at a time
+var _stream_cells := {}      # Vector2i -> [{key, layout, holder, i}]
+var _stream_count := 0
+var _stream_models := {}     # "appearance:look" -> its model (kept, for the objects still to come)
+var _stream_up := Transform3D.IDENTITY
+var _stream_queue := []      # what is in reach, to be placed
+var _stream_reading := false
+var _stream_from := 0
+var _stream_t := 0.0
+
+
+func _stream_later(layout: Dictionary, i: int) -> bool:
+	if not play or play_at == Vector2.INF or not backdrop.is_empty():
+		return false
+	var acts: PackedInt32Array = layout.get("instance_actors", PackedInt32Array())
+	if i < acts.size() and acts[i] > 0:
+		return false
+	var xf: PackedFloat32Array = layout.transforms
+	var c: Dictionary = layout.chunk
+	var at: Vector3 = Basis(c.rotation) * Vector3(xf[i * 10], xf[i * 10 + 1], xf[i * 10 + 2]) + c.position
+	return Vector2(at.x, at.y).distance_to(play_at) > STREAM_NEAR
+
+
+func _stream_wait(at: Vector3, e: Dictionary) -> void:
+	var cell := Vector2i(floori(at.x / STREAM_CELL), floori(at.y / STREAM_CELL))
+	if not _stream_cells.has(cell):
+		_stream_cells[cell] = []
+	_stream_cells[cell].append(e)
+	_stream_count += 1
+
+
+func _stream(delta: float) -> void:
+	_stream_t -= delta
+	if _stream_t <= 0.0 and not _stream_cells.is_empty() and not _stream_reading and _stream_queue.is_empty():
+		_stream_t = 0.2
+		var p := Vector2(hero.position.x, hero.position.y)
+		var due := []
+		for cell: Vector2i in _stream_cells:
+			var near := p.clamp(Vector2(cell) * STREAM_CELL, Vector2(cell + Vector2i.ONE) * STREAM_CELL)
+			var d := near.distance_to(p)
+			if d <= STREAM_NEAR:
+				due.append([d, cell])
+		due.sort_custom(func(x, y): return x[0] < y[0])
+		if not due.is_empty():
+			_stream_read(due.slice(0, STREAM_CELLS).map(func(x): return x[1]))
+	# what the worker made goes into the world, a few ms a frame, the nearest first
+	var t0 := Time.get_ticks_usec()
+	var had := _stream_queue.size()
+	while not _stream_queue.is_empty() and Time.get_ticks_usec() - t0 < STREAM_MS * 1000.0:
+		var e: Dictionary = _stream_queue.pop_front()
+		if not is_instance_valid(e.holder):
+			continue
+		if _stream_models.get(e.key) == null:
+			continue
+		if e.has("all"):
+			_place_many(e)
+		else:
+			_roof_add(_place_instance(e.layout, e.holder, int(e.i), _stream_models[e.key]))
+	if had > 0 and _stream_queue.is_empty():
+		print("scenes: those in reach placed, %.1f s after they were read" % ((Time.get_ticks_msec() - _stream_from) / 1000.0))
+
+
+# What the cells hold, for placing: the objects of one model in a cell together as one MultiMesh (a node
+# each took some 0.5 ms, and thousands come into reach at once), apart by fade group, condition and
+# cutscene hide group; what has a skeleton, one by one.
+func _stream_units(cells: Array) -> Array:
+	var out := []
+	for list: Array in cells:
+		var groups := {}
+		for e in list:
+			if not is_instance_valid(e.holder):
+				continue   # its chunk was left behind meanwhile
+			var model: Node3D = _stream_models.get(e.key)
+			if model == null:
+				continue
+			var i := int(e.i)
+			if not model.has_meta("still"):
+				out.append(e)
+				continue
+			# together only what comes and goes together
+			var g := "%s@%d" % [e.key, (e.holder as Node).get_instance_id()]
+			for k in ["instance_fades", "instance_hides", "instance_conditions"]:
+				var v: PackedInt32Array = e.layout.get(k, PackedInt32Array())
+				g += ":%d" % (v[i] if i < v.size() else 0)
+			if not groups.has(g):
+				groups[g] = {"key": e.key, "holder": e.holder, "layout": e.layout, "i": i, "all": []}
+				out.append(groups[g])
+			(groups[g].all as Array).append(_instance_transform(e.layout, i))
+	return out
+
+
+const HERO_COVER := 2.0   # metres; a smaller mesh does not hide the hero
+func _place_many(e: Dictionary) -> void:
+	var model: Node3D = _stream_models[e.key]
+	var all: Array = e.all
+	for mi: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null or not mi.visible:
+			continue
+		var own := mi.transform
+		var up_node := mi.get_parent()
+		while up_node != null and up_node != model and up_node is Node3D:
+			own = (up_node as Node3D).transform * own
+			up_node = up_node.get_parent()
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mi.mesh
+		mm.instance_count = all.size()
+		var places := []
+		for k in all.size():
+			places.append(all[k] * own)
+			mm.set_instance_transform(k, places[k])
+		var node := MultiMeshInstance3D.new()
+		node.multimesh = mm
+		node.cast_shadow = mi.cast_shadow
+		node.material_override = mi.material_override
+		(e.holder as Node3D).add_child(node)
+		_register_instance(e.layout, int(e.i), node)
+		if mi.get_aabb().get_longest_axis_size() >= HERO_COVER:
+			node.set_meta("places", places)
+			if not _roof_cells.is_empty():
+				_roof_add_many(node, world.global_transform.affine_inverse())
+
+
+func _is_still(model: Node3D) -> bool:
+	return model.find_children("*", "Skeleton3D", true, false).is_empty() and model.find_children("*", "AnimationPlayer", true, false).is_empty()
+
+
+# The nearest cells: their models not read yet are read, on the worker.
+func _stream_read(cells: Array) -> void:
+	var l := lod
+	var tex := tex_max if tex_max >= 0 else Game.scene_texture_size()
+	var t0 := Time.get_ticks_msec()
+	var todo := []
+	var lists := []
+	for cell in cells:
+		todo.append_array(_stream_cells[cell])
+		lists.append(_stream_cells[cell])
+	var models := _stream_models   # touched by the worker alone while _stream_reading
+	_stream_reading = Game.run(func():
+		Game.storage.set_texture_max_size(tex)
+		var want := {}
+		for e in todo:
+			if not models.has(e.key):
+				want[e.key] = true
+		var read := want.size()
+		_models_read(want.keys(), l, tex, models)
+		Game.save_flags()
+		Game.storage.set_texture_max_size(0)
+		return read,
+		func(read: int):
+			_stream_reading = false
+			_stream_queue = _stream_units(lists)
+			_stream_from = Time.get_ticks_msec()
+			print("scenes: %d cells in reach: %d objects as %d, %d new models, %d ms; %d objects wait" % [cells.size(), todo.size(), _stream_queue.size(), read, Time.get_ticks_msec() - t0, _stream_count]))
+	if _stream_reading:
+		for cell in cells:
+			_stream_cells.erase(cell)
+		_stream_count -= todo.size()
+
+
+# ---- the world by chunks (the user, 2026-12-23: the world is read and let go as the hero comes
+# near and moves away; later in the game almost every way is open) ----
+# A world is a grid of scene chunks (world 69068: 1220 of 96 m). In play only those near the hero
+# stand. Ours (no distances for it stand in the data): the chunks whose square lies within
+# CHUNK_FIRST m of the hero are read before the start; one within CHUNK_NEAR is read on the worker
+# (its layout, pictures, ground, actors and the walk grid with it) and added; one past CHUNK_FAR is
+# let go: its nodes, its objects waiting in cells, and the models, meshes and textures nothing else
+# uses. The walk grid is built again beside the one in use for the chunks that stand (nav_swap).
+# The world's layers (a subzone's marker sets, in world space) are not per chunk: they stay.
+# ours; the camera sees some 25 m round the hero
+var CHUNK_FIRST: float:
+	get: return Rules.num("world.chunk_first", 48.0)
+# ours; past STREAM_NEAR, so the objects in reach have their chunk
+var CHUNK_NEAR: float:
+	get: return Rules.num("world.chunk_near", 72.0)
+# ours
+var CHUNK_FAR: float:
+	get: return Rules.num("world.chunk_far", 110.0)
+# ours: seconds between looks at the chunks
+var CHUNK_TICK: float:
+	get: return Rules.num("world.chunk_tick", 0.5)
+const CHUNK_SIZE := 96.0      # the game's scene grid, for a world of one chunk (else from the chunks' places)
+signal chunks_changed          # a chunk came or went (the HUD's map, hero.gd's far targets)
+var world_chunks := []         # every chunk of the world in play: {scene, position, rotation, index, rect}
+var chunk_size := CHUNK_SIZE
+var _chunks := {}              # index -> {"holder": Node3D, "layout": Dictionary}: the chunks that stand
+var _chunk_reading := false
+var _chunk_bad := {}           # index -> true: unreadable, not asked for again
+var _chunk_t := 0.0
+var _chunks_let_go := false    # models to let go and the grid to build again, once the worker is free
+var _colors := {}              # the load's pictures (terrain layers, decals): chunks to come add theirs
+var _amb_clips := {}           # marker actor -> its clips, as read
+var _always_keys := {}         # models not of a chunk (the world's layers', the hero's): never let go
+
+
+# The world's grid: the least step between two chunks' places along x or y.
+func _chunk_step(chunks: Array) -> float:
+	var best := INF
+	for axis in 2:
+		var v := {}
+		for c in chunks:
+			v[snappedf((c.position as Vector3)[axis], 0.01)] = true
+		var k := v.keys()
+		k.sort()
+		for i in range(1, k.size()):
+			if k[i] - k[i - 1] > 0.5:
+				best = minf(best, k[i] - k[i - 1])
+	return best if best < INF else CHUNK_SIZE
+
+
+# A chunk's square on the ground (its corner at its place, turned with it).
+func _chunk_rect(c: Dictionary) -> Rect2:
+	var b := Basis(c.rotation)
+	var o: Vector3 = c.position
+	var r := Rect2(Vector2(o.x, o.y), Vector2.ZERO)
+	for k in [Vector3(chunk_size, 0, 0), Vector3(0, chunk_size, 0), Vector3(chunk_size, chunk_size, 0)]:
+		var q: Vector3 = o + b * k
+		r = r.expand(Vector2(q.x, q.y))
+	return r
+
+
+func _chunk_dist(c: Dictionary, p: Vector2) -> float:
+	var r: Rect2 = c.rect
+	return p.clamp(r.position, r.end).distance_to(p)
+
+
+# Whether the ground under `p` (scene space) belongs to a chunk that does not stand yet (hero.gd: a
+# target there is walked towards, and asked for again once the chunk stands).
+func chunk_missing_at(p: Vector3) -> bool:
+	for i in world_chunks.size():
+		if (world_chunks[i].rect as Rect2).has_point(Vector2(p.x, p.y)):
+			return not _chunks.has(i) and not _chunk_bad.has(i)
+	return false
+
+
+# While a cutscene plays (set by who plays it, prologue.gd) the chunks stay as they are: the
+# cutscene moves the hero about its own places, and the play world's chunks were let go and others
+# read after him, then read again at its end.
+var chunks_hold := false
+var _check_models_on_worker := false
+var _check_keep_chunks := false
+var _check_keep_models := false
+func _chunk_stream(delta: float) -> void:
+	if world_chunks.is_empty():
+		return
+	_chunks_dying()
+	if chunks_hold:
+		return
+	_chunk_t -= delta
+	if _chunk_t > 0.0 or _chunk_reading:
+		return
+	_chunk_t = CHUNK_TICK
+	var p := Vector2(hero.position.x, hero.position.y)
+	var best := -1
+	var best_d := CHUNK_NEAR
+	var far := []
+	for i in world_chunks.size():
+		var d := _chunk_dist(world_chunks[i], p)
+		if _chunks.has(i):
+			if d > CHUNK_FAR:
+				far.append(i)
+		elif d <= best_d and not _chunk_bad.has(i):
+			best = i
+			best_d = d
+	if _check_keep_chunks:
+		far = []
+	for i in far:
+		_chunk_free(i)
+	if _grid_stale:
+		_grid_again()
+	elif best >= 0:
+		_chunk_read(best)
+	elif _chunks_let_go and _dying.is_empty() and not _stream_reading and _stream_queue.is_empty():
+		_models_let_go()
+
+
+# Worker: the chunk's layout, pictures and ground, its actors' models and clips (its other objects
+# wait in their cells), and the walk grid with it. Then, on the main thread, its nodes.
+func _chunk_read(index: int) -> void:
+	var c: Dictionary = world_chunks[index]
+	var l := lod
+	var tex := tex_max if tex_max >= 0 else Game.scene_texture_size()
+	var t0 := Time.get_ticks_msec()
+	var colors := _colors            # touched by the worker alone while _chunk_reading
+	var known := _stream_models.duplicate()
+	var amb_known := _amb_clips.duplicate()
+	_chunk_reading = Game.run(func():
+		Game.storage.set_texture_max_size(tex)
+		var tp := Time.get_ticks_usec()
+		var layout: Dictionary = Game.storage.scene_layout(int(c.scene))
+		if layout.is_empty():
+			Game.storage.set_texture_max_size(0)
+			return [{}, {}, {}, Game.storage.get_error()]
+		layout["chunk"] = c
+		Game.prof("chunk worker: layout", tp)
+		_read_pictures(layout, colors)
+		tp = Time.get_ticks_usec()
+		layout["terrain_nodes"] = (layout.get("terrains", []) as Array).map(func(t): return _terrain_mesh(t, colors))
+		Game.prof("chunk worker: ground fields", tp)
+		tp = Time.get_ticks_usec()
+		var models := {}
+		var keys := {}
+		var ia: PackedInt32Array = layout.instances
+		var il: PackedInt32Array = layout.looks
+		var acts: PackedInt32Array = layout.get("instance_actors", PackedInt32Array())
+		for k in ia.size():
+			var key := "%d:%d" % [ia[k], il[k]]
+			keys[key] = true
+			if k < acts.size() and acts[k] > 0 and not known.has(key) and not models.has(key):
+				var app := ia[k]
+				var look := il[k]
+				models[key] = _model_scene(Game.glb_cached("s_%d_%d_%d_%d" % [app, look, l, tex], func(): return Game.storage.model_glb(app, l, look)))
+		var own := "%d:0" % int(layout.appearance)
+		if int(layout.appearance) > 0 and not known.has(own) and not models.has(own):
+			var app := int(layout.appearance)
+			models[own] = _model_scene(Game.glb_cached("s_%d_0_%d_%d" % [app, l, tex], func(): return Game.storage.model_glb(app, l, 0)))
+			keys[own] = true
+		layout["keys"] = keys
+		var amb := {}
+		if not no_ambient:
+			_read_ambient([layout], amb_known, amb, l, tex)
+		Game.prof("chunk worker: actors", tp)
+		_walk_masks([c], [layout])
+		Game.save_flags()
+		Game.storage.set_texture_max_size(0)
+		# area_sound.gd: the chunk's level areas, audio volumes, emitters and ground surfaces
+		layout["area_sound"] = AreaSound.read(Game.storage, [layout])
+		return [layout, models, amb, ""],
+		func(r):
+			_chunk_reading = false
+			var layout: Dictionary = r[0]
+			if layout.is_empty() or world == null:
+				_chunk_bad[index] = true
+				print("scenes: chunk %d cannot be read: %s" % [int(c.scene), r[3]])
+				return
+			if area_sound != null and is_instance_valid(area_sound) and layout.has("area_sound"):
+				area_sound.add(layout.area_sound)
+			var t1 := Time.get_ticks_msec()
+			for k in r[1]:
+				if _stream_models.get(k) == null:
+					_stream_models[k] = r[1][k]
+				elif r[1][k] != null:
+					r[1][k].free()
+			for a in r[2]:
+				_amb_clips[a] = r[2][a]
+				if area_sound != null and is_instance_valid(area_sound) and (r[2][a] as Dictionary).has("clip_streams"):
+					print("scenes: actor %d's clip sounds read with the chunk: %s, %d new" % [int(a), String(r[2][a].get("clip_streams_note", "")), area_sound.take_streams(r[2][a].clip_streams)])
+				if clip_sound != null and is_instance_valid(clip_sound) and (r[2][a] as Dictionary).has("clip_sound"):
+					clip_sound.take(int(a), r[2][a].clip_sound)
+			var st := _new_stats()
+			_build_layout(layout, _stream_models, colors, st, true, false, true)
+			var tq := Time.get_ticks_usec()
+			_ambient_add(st.amb)
+			_bodies_add(st.bodies)
+			Game.prof("scene main: marker actors", tq)
+			_grid_stale = true   # the walk grid next (_grid_again): the ground is seen before it is walked
+			print("scenes: chunk %s came into reach: read in %d ms, placed in %d ms, %d objects wait in cells; %d chunks stand" % [
+				String(layout.get("name", "")), t1 - t0, Time.get_ticks_msec() - t1, _stream_count, _chunks.size()])
+			Game.prof_dump("chunk ")
+			Game.prof_dump("scene ")
+			Game.prof_dump("models: ")
+			_vat_scan = true
+			chunks_changed.emit())
+
+
+# A chunk left behind: its nodes go, with what waited for it and what was listed of it.
+func _chunk_free(index: int) -> void:
+	var e: Dictionary = _chunks[index]
+	_chunks.erase(index)
+	var holder: Node3D = e.holder
+	holder.remove_meta("scene_name")   # no longer a tile of the HUD's map
+	if ambient != null:
+		ambient.drop_holder(holder)
+	if bodies != null and is_instance_valid(bodies):
+		bodies.drop_holder(holder)
+	for cell in _stream_cells.keys():
+		var list: Array = _stream_cells[cell]
+		var keep := list.filter(func(x): return x.holder != holder)
+		_stream_count -= list.size() - keep.size()
+		if keep.is_empty():
+			_stream_cells.erase(cell)
+		else:
+			_stream_cells[cell] = keep
+	_stream_queue = _stream_queue.filter(func(x): return x.holder != holder)
+	fade_volumes = fade_volumes.filter(func(v): return v.get("holder") != holder)
+	_inside_volumes = []
+	# its nodes go a few ms a frame (_chunks_dying): freeing thousands at once held a frame for 0.5 s
+	holder.visible = false
+	_dying.append(holder)
+	_chunks_let_go = true
+	_grid_stale = true
+	print("scenes: chunk %s left behind; %d chunks stand" % [String((e.layout as Dictionary).get("name", "")), _chunks.size()])
+	chunks_changed.emit()
+
+
+var _dying := []   # the holders of chunks left behind, their children still to free
+func _chunks_dying() -> void:
+	if _dying.is_empty():
+		return
+	var t0 := Time.get_ticks_usec()
+	var holder: Node3D = _dying[0]
+	while holder.get_child_count() > 0 and Time.get_ticks_usec() - t0 < STREAM_MS * 1000.0:
+		holder.get_child(holder.get_child_count() - 1).free()
+	if holder.get_child_count() > 0:
+		return
+	holder.free()
+	_dying.pop_front()
+	t0 = Time.get_ticks_usec()
+	for reg in [fade_nodes, hide_nodes, cond_nodes, _fade_out]:
+		for k in reg.keys():
+			reg[k] = (reg[k] as Array).filter(func(n): return is_instance_valid(n))
+	for k in _roof_cells.keys():
+		var keep: Array = (_roof_cells[k] as Array).filter(func(x): return is_instance_valid(x.node))
+		if keep.is_empty():
+			_roof_cells.erase(k)
+		else:
+			_roof_cells[k] = keep
+	for k in _roof_hidden.keys():
+		if not is_instance_valid(_roof_hidden[k].node):
+			_roof_hidden.erase(k)
+	print("scenes: a chunk's nodes are gone; the lists cleared of them in %.1f ms" % ((Time.get_ticks_usec() - t0) / 1000.0))
+
+
+# The walk grid built again (on the worker, beside the one in use) for the chunks that stand now.
+var _grid_stale := false
+func _grid_again() -> void:
+	var grid_chunks := []
+	for k in _chunks:
+		grid_chunks.append(world_chunks[k])
+	var t0 := Time.get_ticks_msec()
+	_chunk_reading = Game.run(func():
+		var cols: int = Game.storage.nav_rebuild_chunks(grid_chunks)
+		return "%d columns (%s)" % [cols, Game.storage.get_error()],
+		func(text):
+			_chunk_reading = false
+			Game.storage.nav_swap()
+			print("scenes: walk grid for %d chunks in %d ms: %s" % [grid_chunks.size(), Time.get_ticks_msec() - t0, text])
+			_vat_scan = true
+			chunks_changed.emit())
+	if _chunk_reading:
+		_grid_stale = false
+
+
+# After chunks were let go, with the worker free: the models no chunk that stands names are freed
+# (their meshes and textures with them).
+func _models_let_go() -> void:
+	_chunks_let_go = false
+	if _check_keep_models:
+		return
+	var used := _always_keys.duplicate()
+	for e in _chunks.values():
+		used.merge((e.layout as Dictionary).get("keys", {}))
+	for cell in _stream_cells:
+		for x in _stream_cells[cell]:
+			used[x.key] = true   # the layers' objects still waiting
+	var freed := 0
+	for k in _stream_models.keys():
+		if not used.has(k):
+			if _stream_models[k] != null:
+				_stream_models[k].free()
+				freed += 1
+			_stream_models.erase(k)
+	# The triangle lists kept for the line-of-sight cut (_tri_meshes) stay: dropping those of meshes
+	# nothing else held (the last reference to the mesh went with the entry) ended every session of
+	# play with a crash when the game closed. They are let go with the view.
+	print("scenes: %d models let go with the chunks left behind, %d kept" % [freed, _stream_models.size()])
+
+
+func _exit_tree() -> void:
+	Game.wait_worker()   # a read in flight uses this view and its models
+	print("scenes: leaving, %d models kept" % _stream_models.size())
+	for t in _stream_models.values():
+		if t != null and is_instance_valid(t):
+			t.free()
+	_stream_models = {}
+	print("scenes: left")
+
+
+# ---------------------------------------------------------------- actors put down in play
+# What the load pipeline does for the actors a layout names (their models, their clips, their
+# entries in ambient.gd and combat.gd), for actors that come later: a spawner's monsters, a quest's
+# boss, a prefab the game's server would put down.
+
+const Gates = preload("res://viewer/world_gates.gd")
+# ours: how many times a read ahead waits a second for the worker
+var WARM_TRIES: int:
+	get: return Rules.whole("load.warm_tries", 20)
+var _placed: Node3D = null      # holds the actors put down in play (scene space)
+
+
+# Worker: the monsters the spawner markers of `sets` put out (combat.gd placements: the spawner
+# actor's ptGizmoData[0].snoSpawnActor), each once.
+func _spawner_actors(sets: Array) -> Array:
+	var out := []
+	var fight := Combat.new(Game.storage)
+	for ms in sets:
+		if int(ms) <= 0:
+			continue
+		var text: String = Game.storage.record_json(int(ms))
+		if not text.contains("eGizmoType"):
+			continue
+		var rec = JSON.parse_string(text)
+		if not (rec is Dictionary):
+			continue
+		for sp in fight.placements(rec).spawners:
+			if int(sp.actor) > 0 and not (int(sp.actor) in out):
+				out.append(int(sp.actor))
+	return out
+
+
+# Worker: the models and clips of `actors` not known yet: [models by "appearance:0", clips by actor].
+func _actors_read(actors: Array, known: Dictionary, amb_known: Dictionary, l: int, tex: int) -> Array:
+	Game.storage.set_texture_max_size(tex)
+	var amb := {}
+	_read_ambient([{"instance_actors": PackedInt32Array(actors), "world_layers": true}], amb_known, amb, l, tex, true)
+	var models := {}
+	for a in actors:
+		var e: Dictionary = amb.get(a, amb_known.get(a, {}))
+		var app := int(e.get("app", -1))
+		var key := "%d:0" % app
+		if app > 0 and not known.has(key) and not models.has(key):
+			models[key] = _model_scene(Game.glb_cached("s_%d_0_%d_%d" % [app, l, tex], func(): return Game.storage.model_glb(app, l, 0)))
+	Game.storage.set_texture_max_size(0)
+	return [models, amb]
+
+
+func _actors_keep(r: Array) -> void:
+	for k in r[0]:
+		if _stream_models.get(k) == null:
+			_stream_models[k] = r[0][k]
+		elif r[0][k] != null:
+			r[0][k].free()
+	for a in r[1]:
+		_amb_clips[a] = r[1][a]
+
+
+## Reads the models and clips of `actors` (SNOs) ahead, so that place_actors puts them down at
+## once. False when the worker is busy (nothing is read).
+func warm_actors(actors: Array) -> bool:
+	var need := actors.filter(func(a): return int(a) > 0 and not _amb_clips.has(int(a)))
+	if need.is_empty() or world == null:
+		return true
+	var l := lod
+	var tex := tex_max if tex_max >= 0 else Game.scene_texture_size()
+	var known := _stream_models.duplicate()
+	var amb_known := _amb_clips.duplicate()
+	return Game.run(func(): return _actors_read(need, known, amb_known, l, tex), func(r):
+		if world == null:
+			return
+		_actors_keep(r)
+		print("scenes: %d actors read ahead (%d models)" % [need.size(), (r[0] as Dictionary).size()]))
+
+
+## The loaded layers' spawners: their monsters read ahead (the caller picks a quiet moment: the
+## worker is shared). Tried again each second while the worker is busy.
+func warm_spawners(tries := -1) -> void:
+	if tries < 0:
+		tries = WARM_TRIES
+	if spawn_ahead.is_empty() or world == null or "--check-no-warm" in OS.get_cmdline_user_args():
+		return
+	if not warm_actors(spawn_ahead) and tries > 0:
+		get_tree().create_timer(1.0).timeout.connect(warm_spawners.bind(tries - 1))
+
+
+## Puts actors down in the world in play, each with its model and clips, alive as the layouts'
+## own (ambient.gd, combat.gd). `items`: [{"actor": SNO, "position": Vector3 and "rotation":
+## Quaternion in scene space (metres, Z up), "scale": Vector3 (optional)}]; any other key stays on
+## the entry handed to `done` (Callable(entries): the ambient items placed, each with "node").
+## An actor without a model or clips of its own (a trigger, a location marker) is left out.
+## False when the worker is busy: nothing is placed, ask again.
+func place_actors(items: Array, done := Callable()) -> bool:
+	if world == null or items.is_empty():
+		return false
+	var actors := []
+	for it in items:
+		if not (int(it.actor) in actors):
+			actors.append(int(it.actor))
+	var l := lod
+	var tex := tex_max if tex_max >= 0 else Game.scene_texture_size()
+	var known := _stream_models.duplicate()
+	var amb_known := _amb_clips.duplicate()
+	return Game.run(func(): return _actors_read(actors, known, amb_known, l, tex), func(r):
+		if world == null:
+			return
+		_actors_keep(r)
+		if _placed == null or not is_instance_valid(_placed):
+			_placed = Node3D.new()
+			_placed.name = "PlacedInPlay"
+			world.add_child(_placed)
+		var out := []
+		var stand := []
+		for it in items:
+			var ac: Dictionary = _amb_clips.get(int(it.actor), {})
+			var model: Node3D = _stream_models.get("%d:0" % int(ac.get("app", -1))) if not ac.is_empty() else null
+			if model == null:
+				continue
+			var node: Node3D = model.duplicate()
+			var sc: Vector3 = it.get("scale", Vector3.ONE)
+			node.transform = Transform3D(Basis(it.get("rotation", Quaternion.IDENTITY) as Quaternion) * Basis.from_scale(sc), it.position as Vector3)
+			_placed.add_child(node)
+			var e: Dictionary = (it as Dictionary).duplicate()
+			e["node"] = node
+			e["holder"] = _placed
+			if ac.has("body"):   # nothing to play, but it stands in the way (bodies.gd)
+				stand.append({"node": node, "holder": _placed, "body": ac, "actor": int(it.actor)})
+				continue
+			e["clips"] = ac
+			out.append(e)
+		_ambient_add(out)
+		_bodies_add(stand)
+		print("scenes: %d of %d actors put down in play" % [out.size(), items.size()])
+		if done.is_valid():
+			done.call(out))
+
+
+## A prefab (a marker set, group 24) put down at `at` (scene space): its actors with a model come
+## to life (place_actors), and everything it holds is handed to `done` as
+## {"actors": the entries placed, "all": every actor marker of the prefab {id, sno, position,
+## rotation, actor_type, gizmo, groups, links} (triggers and location markers too: a boss's
+## trigger box and the points it is linked to), "portals", "starts", "areas"}.
+## False when the worker is busy.
+func place_prefab(prefab: int, at: Transform3D, done := Callable()) -> bool:
+	if world == null or prefab <= 0:
+		return false
+	var l := lod
+	var tex := tex_max if tex_max >= 0 else Game.scene_texture_size()
+	var known := _stream_models.duplicate()
+	var amb_known := _amb_clips.duplicate()
+	return Game.run(func():
+		var d := Gates.blank()
+		Gates.collect(Game.storage, prefab, at, d, {}, {}, 1)
+		var actors := []
+		for a in d.actors:
+			# monsters and people (eActorType 1); a gizmo with clips of its own is read as well
+			if int(a.sno) > 0 and not (int(a.sno) in actors) and int(a.actor_type) != 4:
+				actors.append(int(a.sno))
+		return [d, _actors_read(actors, known, amb_known, l, tex)],
+		func(r):
+			if world == null:
+				return
+			var d: Dictionary = r[0]
+			_actors_keep(r[1])
+			if _placed == null or not is_instance_valid(_placed):
+				_placed = Node3D.new()
+				_placed.name = "PlacedInPlay"
+				world.add_child(_placed)
+			var out := []
+			var stand := []
+			for a in d.actors:
+				var ac: Dictionary = _amb_clips.get(int(a.sno), {})
+				var model: Node3D = _stream_models.get("%d:0" % int(ac.get("app", -1))) if not ac.is_empty() else null
+				if model == null:
+					continue
+				var node: Node3D = model.duplicate()
+				node.transform = Transform3D(Basis(a.rotation as Quaternion) * Basis.from_scale(a.get("scale", Vector3.ONE) as Vector3), a.position as Vector3)
+				_placed.add_child(node)
+				var e: Dictionary = (a as Dictionary).duplicate()
+				e["actor"] = int(a.sno)
+				e["node"] = node
+				e["holder"] = _placed
+				if ac.has("body"):
+					stand.append({"node": node, "holder": _placed, "body": ac, "actor": int(a.sno)})
+					continue
+				e["clips"] = ac
+				e["prefab"] = prefab
+				out.append(e)
+			_ambient_add(out)
+			_bodies_add(stand)
+			print("scenes: prefab %d put down: %d of its %d actor markers stand" % [prefab, out.size(), (d.actors as Array).size()])
+			if done.is_valid():
+				done.call({"actors": out, "all": d.actors, "portals": d.portals, "starts": d.starts, "areas": d.areas}))
+
+
+func _new_stats() -> Dictionary:
+	return {"first_cells": {}, "placed": 0, "total": 0, "amb": [], "bodies": [], "lights": 0, "effects": 0, "nav_cells": 0, "nav_surfaces": 0,
+		"collision_tris": 0, "collision_fields": 0, "box": AABB(), "first": true, "text": ""}
+
+
+# One layout in the world: its holder with its own model, objects, decals, ground fields, lights and
+# effects; its fade volumes and locators. `st` (_new_stats) counts what was made. `late`: a chunk
+# that came into reach in play: its objects but the actors wait in their cells (_stream).
+func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary, st: Dictionary, streaming: bool, single: bool, late: bool) -> Node3D:
+	var up := _model_up
+	var c: Dictionary = layout.chunk
+	var holder := Node3D.new()
+	holder.transform = Transform3D(Basis(c.rotation), c.position)
+	world.add_child(holder)
+	holder.set_meta("scene_name", String(layout.get("name", "")))   # the HUD's minimap (hud.gd)
+	if late and c.has("mask"):
+		holder.set_meta("map_mask", [c.mask, int(c.mask_w), int(c.mask_h), float(c.mask_size)])
+	for fv in layout.get("fade_volumes", []):
+		var at := holder.transform * Transform3D(Basis(fv.rotation), fv.position)
+		fade_volumes.append({"inv": at.affine_inverse(), "at": at.origin, "half": fv.scale, "group": int(fv.group),
+			"behavior": int(fv.behavior), "id": int(fv.id), "hidden": [], "holder": holder})
+	for lc in layout.get("locators", []):
+		var at := holder.transform * Transform3D(Basis(lc.rotation), lc.position)
+		match int(lc.kind):
+			2: camera_markers[int(lc.hash)] = {"at": at, "fov": float(lc.fov)}
+			13: camera_paths[int(lc.hash)] = (lc.nodes as Array).map(func(n): return at * (n as Transform3D))
+			_: locators[int(lc.hash)] = at
+	var own := "%d:0" % int(layout.appearance)
+	if templates.get(own) != null:
+		holder.add_child(templates[own].duplicate())
+	var apps: PackedInt32Array = layout.instances
+	var looks: PackedInt32Array = layout.looks
+	var xf: PackedFloat32Array = layout.transforms
+	var acts: PackedInt32Array = layout.get("instance_actors", PackedInt32Array())
+	st.total += apps.size()
+	var tq := Time.get_ticks_usec()
+	var skip: Array = backdrop.get("skip", [])
+	for i in apps.size():
+		var key := "%d:%d" % [apps[i], looks[i]]
+		if not skip.is_empty() and apps[i] in skip:
+			continue
+		var actor := i < acts.size() and acts[i] > 0
+		if (late and not actor) or _stream_later(layout, i):
+			var at: Vector3 = holder.transform * Vector3(xf[i * 10], xf[i * 10 + 1], xf[i * 10 + 2])
+			_stream_wait(at, {"key": key, "layout": layout, "holder": holder, "i": i})
+			continue
+		if templates.get(key) == null:
+			continue
+		if streaming and not actor:
+			# in reach from the start, but not where the opening cutscene hides single meshes
+			var at: Vector3 = holder.transform * Vector3(xf[i * 10], xf[i * 10 + 1], xf[i * 10 + 2])
+			if Vector2(at.x, at.y).distance_to(play_at) > STREAM_SINGLE:
+				var cell := Vector2i(floori(at.x / STREAM_CELL), floori(at.y / STREAM_CELL))
+				if not st.first_cells.has(cell):
+					st.first_cells[cell] = []
+				st.first_cells[cell].append({"key": key, "layout": layout, "holder": holder, "i": i})
+				st.placed += 1
+				continue
+		var node := _place_instance(layout, holder, i, templates[key])
+		st.placed += 1
+		if actor and _amb_clips.has(acts[i]):
+			var ac: Dictionary = _amb_clips[acts[i]]
+			if ac.has("body"):
+				if int(ac.app) == apps[i]:
+					st.bodies.append({"node": node, "holder": holder, "body": ac, "actor": acts[i]})
+			elif not ac.is_empty() and int(ac.app) == apps[i]:
+				st.amb.append({"node": node, "holder": holder, "clips": ac, "actor": acts[i]})
+	Game.prof("scene main: objects placed", tq)
+	tq = Time.get_ticks_usec()
+	if not colors.has("decals_made"):
+		colors["decals_made"] = {}
+	decals_placed += Decals.build(holder, layout, colors.get("decals", {}), colors["decals_made"])
+	Game.prof("scene main: decals", tq)
+	tq = Time.get_ticks_usec()
+	var made: Array = layout.get("terrain_nodes", [])   # the worker's
+	var fields: Array = layout.get("terrains", [])
+	for k in fields.size():
+		var t: Dictionary = fields[k]
+		holder.add_child(made[k] if k < made.size() else _terrain_mesh(t, colors))
+		if "--diag-world" in OS.get_cmdline_user_args() and (t.get("water", false) or not t.has("mask")):
+			var wp: Vector3 = holder.transform * Vector3(t.position)
+			print("diag: terrain %s water %s at %s size %s material %d %s layers %d" % [String(layout.get("name", "")), str(t.get("water", false)), wp, t.size,
+				int(t.get("material", 0)), String(Game.storage.sno_info(int(t.get("material", 0))).get("name", "")), PackedInt32Array(t.get("layers", PackedInt32Array())).size()])
+	layout.erase("terrain_nodes")
+	Game.prof("scene main: ground fields", tq)
+	tq = Time.get_ticks_usec()
+	var coll: Dictionary = layout.get("collision", {})
+	for cm in coll.get("meshes", []):
+		holder.add_child(_collision_mesh(cm))
+		st.collision_tris += int(cm.triangles)
+	for hf in coll.get("heightfields", []):
+		holder.add_child(_collision_field(hf))
+		st.collision_fields += 1
+	if layout.has("path"):
+		world.add_child(_path_line(layout.path, 0.2 if single else 1.0))  # world metres, not the chunk's
+	for nc in layout.get("navigation", []):
+		holder.add_child(_navigation_cell(nc))
+		st.nav_cells += 1
+		st.nav_surfaces += int(nc.surfaces)
+	for l in layout.get("lights", []):
+		var n := _light(l)
+		if n != null:
+			holder.add_child(n)
+			_by_condition(n, int(l.get("condition", -1)))
+			st.lights += 1
+	for p in layout.get("particles", []):
+		var e := _emitter(p)
+		if e != null:
+			holder.add_child(e)
+			_by_condition(e, int(p.get("condition", -1)))
+			st.effects += 1
+	Game.prof("scene main: lights, effects, the rest", tq)
+	if c.has("index") and streaming:
+		_chunks[int(c.index)] = {"holder": holder, "layout": layout}
+	if layout.get("world_layers", false):
+		return holder  # no bounds of their own: the chunks frame the view
+	var ce: Vector3 = layout.bounds[0]
+	var ex: Vector3 = layout.bounds[1]
+	var sb := up * (holder.transform * AABB(ce - ex, ex * 2.0))
+	st.box = sb if st.first else (st.box as AABB).merge(sb)
+	st.first = false
+	if single:
+		st.text = "[b]%s[/b] (%d)\nappearance %d, tile %s\n%d markers naming an SNO, %d terrain(s)\n%d nested marker sets and %d actors placed (W3)\n\n[b]Layers[/b]\n" % [
+			layout.name, layout.id, layout.appearance, layout.tile, layout.markers.size(), layout.terrains.size(), layout.get("nested", 0), layout.get("actors", 0)]
+		for l in layout.layers:
+			st.text += "%s: %d instances, %d markers\n" % [l.name, l.instances, l.markers]
+	return holder
+
+
+# The marker actors placed (`items`, _build_layout's) come to life: idle clips, strolls, doors.
+func _bodies_add(items: Array) -> void:
+	if items.is_empty() or hero == null or ambient == null or not ("bodies" in hero):
+		return
+	if bodies == null or not is_instance_valid(bodies):
+		bodies = Bodies.new()
+		world.add_child(bodies)
+	bodies.ambient = ambient
+	hero.set("bodies", bodies)
+	bodies.add(items)
+
+
+func _ambient_add(items: Array) -> void:
+	if items.is_empty():
+		return
+	if ambient == null:
+		ambient = AmbientScript.new()
+		world.add_child(ambient)
+		var st: Dictionary = ambient.setup(Game.storage, items, hero)
+		_trace("ambient: %d actors placed, %d posed, %d wander, %d NPCs dressed" % [items.size(), st.posed, st.wanderers, int(st.get("dressed", 0))])
+		# the fights of the scene's monsters with the hero (combat.gd), run each frame in _process
+		combat = null
+		if hero != null and "combat" in hero:
+			combat = Combat.new(Game.storage)
+			combat.attach(ambient, hero)
+			combat.busy = func(): return Game.busy
+			if not Game.busy_changed.is_connected(_combat_meets):
+				Game.busy_changed.connect(_combat_meets)
+			hero.set("combat", combat)
+	else:
+		ambient.add(items)
+
+
+func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: String) -> void:
+	var t_show := Time.get_ticks_msec()
+	if world != null:
+		world.queue_free()
+	world = Node3D.new()
+	viewport.add_child(world)
+	var unreadable := 0
+	for a in templates.keys():
+		if templates[a] == null:
+			templates.erase(a)
+			unreadable += 1
+	var glbs := templates
+	var up := _model_up
+	world.transform = up
+	print("scenes: read in %d ms on the worker, %d models" % [_t_work[1] - _t_work[0], templates.size()])
+	print("scenes: %d meshes cast no shadow (under %.1f m or over %.0f m)" % [_models_small, SMALL_CASTER, BIG_CASTER])
+	if _models_snowy > 0:
+		print("scenes: %d layered materials given their second layer (directional)" % _models_snowy)
+	var streaming := play and play_at != Vector2.INF and backdrop.is_empty()
+	var st := _new_stats()
+	_chunks = {}
+	_amb_clips = layouts[0].get("ambient", {}) if not layouts.is_empty() else {}
+	_colors = colors
+	_stream_models = templates if streaming else {}
+	for layout in layouts:
+		_build_layout(layout, templates, colors, st, streaming, layouts.size() == 1, false)
+		if streaming and not (layout.chunk as Dictionary).has("index"):
+			_always_keys.merge(layout.get("keys", {}))   # the world's layers: theirs stay
+	var box: AABB = st.box
+	var first: bool = st.first
+	var placed: int = st.placed
+	var total: int = st.total
+	var text: String = st.text
+	var lights_placed: int = st.lights
+	var effects_placed: int = st.effects
+	var nav_cells: int = st.nav_cells
+	var nav_surfaces: int = st.nav_surfaces
+	var collision_tris: int = st.collision_tris
+	var collision_fields: int = st.collision_fields
+	var tq := Time.get_ticks_usec()
+	for layout in layouts:
+		if layout.has("hero") and not (layout.hero.glbs as Array).is_empty():
+			# the parts' GLBs keep their Y-up turn (the templates' is undone above): turned back
+			# here, or the world's turn tips the hero over
+			var body := Node3D.new()
+			var parts := HeroBody.assemble(layout.hero.glbs, layout.hero.info)
+			parts.transform = up.affine_inverse()
+			body.add_child(parts)
+			_make_hero(body, layout.hero.clips, box if not first else AABB(), up)
+		elif layout.has("hero") and templates.has("%d:0" % int(layout.hero.app)):
+			_make_hero(templates["%d:0" % int(layout.hero.app)].duplicate(), layout.hero.clips, box if not first else AABB(), up)
+		if layout.has("hero"):
+			_always_keys["%d:0" % int(layout.hero.app)] = true
+		if layout.has("walker") and templates.has("%d:0" % int(layout.walker.app)):
+			_make_walker(templates["%d:0" % int(layout.walker.app)].duplicate(), layout.walker.clip, layout.path)
+	# sound in play: the music and ambience of the place (area_sound.gd), the hero's steps (step_sound.gd)
+	for old in [area_sound, step_sound, clip_sound]:
+		if old != null and is_instance_valid(old):
+			old.queue_free()
+	area_sound = null
+	step_sound = null
+	clip_sound = null
+	if hero != null and layouts[0].has("area_sound"):
+		Game.setup_audio()   # the Music and SFX buses (also made by the menu)
+		area_sound = AreaSound.new()
+		area_sound.run_async = Game.run
+		add_child(area_sound)
+		area_sound.setup(Game.storage, layouts[0].area_sound, hero)
+		step_sound = StepSound.new()
+		add_child(step_sound)
+		step_sound.setup(Game.storage, hero, layouts[0].step_sound, area_sound)
+		# the sounds of the clips the hero and the monsters play, and of blows (clip_sound.gd)
+		clip_sound = ClipSound.new()
+		clip_sound.run_async = Game.run
+		add_child(clip_sound)
+		var hero_anims := {}
+		for cn in layouts[0].step_sound.get("clips", {}):
+			hero_anims[cn] = int(layouts[0].step_sound.clips[cn].anim)
+		clip_sound.setup(Game.storage, area_sound, hero, self, int(layouts[0].step_sound.get("actor", -1)), hero_anims)
+		var hcs: Dictionary = layouts[0].get("hero_clip_sound", {})
+		if not hcs.is_empty() and int(hcs.actor) == int(clip_sound.hero_actor):
+			print("scenes: the hero's clip sounds read with the world: %d sound files, %d ms with their data, %d new" % [(hcs.streams as Dictionary).size(), int(hcs.ms), area_sound.take_streams(hcs.streams)])
+			clip_sound.take(int(hcs.actor), hcs.data)
+		# the monsters' clip sounds read with the world (_read_ambient)
+		for act in _amb_clips:
+			if (_amb_clips[act] as Dictionary).has("clip_streams"):
+				print("scenes: actor %d's clip sounds read with the world: %s, %d new" % [int(act), String(_amb_clips[act].get("clip_streams_note", "")), area_sound.take_streams(_amb_clips[act].clip_streams)])
+			if (_amb_clips[act] as Dictionary).has("clip_sound"):
+				clip_sound.take(int(act), _amb_clips[act].clip_sound)
+	Game.prof("scene main: hero", tq)
+	tq = Time.get_ticks_usec()
+	_ambient_add(st.amb)
+	spawn_ahead = layouts[0].get("spawn_ahead", []) if not layouts.is_empty() else []
+	_bodies_add(st.bodies)
+	Game.prof("scene main: marker actors", tq)
+	tq = Time.get_ticks_usec()
+	if not (st.first_cells as Dictionary).is_empty():
+		for u in _stream_units((st.first_cells as Dictionary).values()):
+			if u.has("all"):
+				_place_many(u)
+			else:
+				_place_instance(u.layout, u.holder, int(u.i), templates[u.key])
+	Game.prof("scene main: objects placed", tq)
+	print("scenes: load of %d scenes, %d ms since asked" % [layouts.size(), Time.get_ticks_msec() - _t_asked])
+	Game.prof_dump("scene ")
+	Game.prof_dump("models: ")
+	if not streaming:
+		for t in templates.values():
+			t.free()
+	else:
+		_stream_up = up
+		print("scenes: %d fade volumes; fade groups with props %s" % [fade_volumes.size(), fade_nodes.keys()])
+		print("scenes: shown in %d ms: %d objects placed, %d wait in %d cells until the hero comes within %.0f m; %d of the world's %d chunks" % [
+			Time.get_ticks_msec() - t_show, placed, _stream_count, _stream_cells.size(), STREAM_NEAR, _chunks.size(), world_chunks.size()])
+	if not backdrop.is_empty():
+		_backdrop_camera()
+		var t_end := Time.get_ticks_msec()
+		print("backdrop %d: waited %d ms, read %d ms (worker), built %d ms (main), %d models, %d placed" % [int(backdrop.scene),
+			_t_work[0] - _t_asked, _t_work[1] - _t_work[0], t_end - t_show, glbs.size(), placed])
+		_fx_apply_found()
+		_vat_scan = true
+		backdrop_ready.emit(world)
+		return
+	_vat_scan = true
+	if night:
+		sun.light_energy = 0.04
+		env_node.environment.ambient_light_color = Color(0.06, 0.07, 0.1)
+	if top_view:
+		camera.pitch = -1.45
+	if yaw != INF:
+		camera.yaw = yaw
+	camera.frame(box)
+	if aim != Vector3.INF:
+		camera.target = up * aim
+	camera.distance *= zoom
+	if hero != null:
+		# M7: the follow camera, placed by the game's observer
+		_play_camera(up)
+		if yaw != INF:
+			camera.yaw = yaw
+		hero._follow()
+	camera._apply()
+	world_shown.emit()
+	var head := title if title != "" else String(layouts[0].name)
+	info.text = "[b]%s[/b]\n%d of %d instances placed, %d distinct models, %d unreadable\n%d lights, %d particle emitters\n\n" % [head, placed, total, glbs.size(), unreadable, lights_placed, effects_placed] + text
+	status.text = "%s: %d models placed." % [head, placed]
+	_trace("%s: %d placed, %d distinct, %d unreadable" % [head, placed, glbs.size(), unreadable])
+	_trace("%d lights, %d particle emitters (%d particle systems read)" % [lights_placed, effects_placed, particle_defs.size()])
+	if show_navigation:
+		_trace("navigation: %d cells, %d voxel surfaces" % [nav_cells, nav_surfaces])
+	if show_collision:
+		_trace("collision: %d triangles, %d height fields" % [collision_tris, collision_fields])
+	if shot_path != "" and hero != null:
+		await _play_check()
+		return
+	if shot_path != "":
+		if walker != null and walk_time >= 0.0:
+			walker_t = walk_time
+			_walk(0.0)
+			if walker_player != null:
+				walker_player.seek(minf(walk_time, walker_player.current_animation_length) if not walker_root.is_empty() else fmod(walk_time, walker_player.current_animation_length), true)
+			if aim == Vector3.INF:
+				camera.target = up * (walker.position + Vector3(0, 0, 1))
+				camera._apply()
+		await get_tree().process_frame
+		await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		var img := viewport.get_texture().get_image()
+		img.save_png(shot_path)
+		print("screenshot: ", shot_path)
+		get_tree().quit()
+
+
+# G8 (Claude): after the quest progress changed (Game.storage.set_quest_progress), shows the props
+# and actors whose condition now holds and hides the others. Returns {"shown": n, "hidden": n}.
+func show_conditions() -> Dictionary:
+	var r := {"shown": 0, "hidden": 0}
+	for c in cond_nodes:
+		var on: bool = Game.storage.condition_holds(int(c))
+		for n in cond_nodes[c]:
+			if is_instance_valid(n) and (n as Node3D).visible != on:
+				(n as Node3D).visible = on
+				r["shown" if on else "hidden"] += 1
+	return r
+
+
+# Layered world materials with a directional second layer (scene_def_global_layered_2_
+# directional_blend: Frac_Rock_Edge_B_Snowy's snow on its upper faces). The model's material
+# is layer 1 alone (A9g); layer 2 (slot 13) goes on as a next pass, weighted by the face's
+# turn towards layered_directional_vector (game axes, turned by `up` into the world's).
+const LayeredSnowShader = preload("res://viewer/layered_snow.gdshader")
+var _layer2 := {}   # material id -> ShaderMaterial, or null
+var _layer2_tex := {}   # hash of a second layer's picture -> WeakRef of its one texture
+
+# G8: a node there only while its condition holds (its marker's, its layer's, or both)
+func _by_condition(node: Node3D, cond: int) -> void:
+	if cond <= 0:
+		return
+	if not cond_nodes.has(cond):
+		cond_nodes[cond] = []
+	cond_nodes[cond].append(node)
+	node.visible = Game.storage.condition_holds(cond)
+
+
+# Ours: a mesh whose box is under SMALL_CASTER metres on its longest side (bushes, rocks, snow
+# piles, grass) casts no shadow. The forest of the opening put 28 000 objects and 11 million
+# triangles into the sun's shadow each frame (13 frames a second); the trees' and the riders'
+# shadows are what shows.
+# So do sheets over BIG_CASTER metres (the ground itself): without them the opening's shot with
+# the raven looks the same and the graphics card needs 62 ms a frame, not 79.
+const SMALL_CASTER := 2.0
+const BIG_CASTER := 50.0
+static func _no_small_shadows(root: Node) -> int:
+	var n := 0
+	var list: Array = root.find_children("*", "MeshInstance3D", true, false)
+	if root is MeshInstance3D:
+		list.append(root)
+	for mi: MeshInstance3D in list:
+		var size := mi.get_aabb().get_longest_axis_size() if mi.mesh != null else 0.0
+		if mi.mesh != null and (size < SMALL_CASTER or size >= BIG_CASTER) and mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if size < SMALL_CASTER:
+				mi.add_to_group("small_casters", true)   # back on beside a cutscene's light (igc_player.gd _light_casters)
+			n += 1
+	return n
+
+
+func _layered_snow(scene: Node, up: Basis) -> int:
+	var n := 0
+	for node in scene.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for i in mi.mesh.get_surface_count():
+			var m := mi.mesh.surface_get_material(i) as BaseMaterial3D
+			if m == null or not m.resource_name.begins_with("material_") or m.next_pass != null:
+				continue
+			var id := int(m.resource_name.trim_prefix("material_"))
+			if not _layer2.has(id):
+				_layer2[id] = _layer2_material(id, up)
+			if _layer2[id] != null:
+				m.next_pass = _layer2[id]
+				n += 1
+	return n
+
+
+func _layer2_material(id: int, up: Basis) -> ShaderMaterial:
+	# Most materials are not of this shader, and reading every material's record took 14 to 20 s of
+	# a load: the answer is kept on the disk, and so is what the second layer is made of.
+	if not Game.kept_flag("directional_blend_%d" % id, func(): return String(Game.storage.record_json(id)).contains("directional_blend")):
+		return null
+	var k: Dictionary = Game.kept_var("layer2_%d" % id, func(): return _layer2_data(id))
+	var img: Image = Game.img_unpack(k.get("layer2"))
+	if img == null:
+		return null
+	var sm := ShaderMaterial.new()
+	sm.shader = LayeredSnowShader
+	# One texture for the materials whose second layer is the same picture (a load's 241 materials
+	# each made their own of a few pictures of snow, a megabyte each): found by the picture's bytes.
+	var key := hash((k.get("layer2") as Dictionary).get("data"))
+	var held: Texture2D = (_layer2_tex[key] as WeakRef).get_ref() if _layer2_tex.has(key) else null
+	if held == null:
+		held = ImageTexture.create_from_image(img)
+		_layer2_tex[key] = weakref(held)
+	sm.set_shader_parameter("layer2", held)
+	sm.set_shader_parameter("tiling", float(k.tiling))
+	sm.set_shader_parameter("dir", (up * (k.dir as Vector3)).normalized())
+	sm.set_shader_parameter("bias", float(k.bias))
+	sm.set_shader_parameter("power", float(k.power))
+	sm.set_shader_parameter("opacity", float(k.opacity))
+	return sm
+
+
+# From the material's record: the second layer's picture (slot 13, with mipmaps) and its values; {}
+# when the material has none.
+func _layer2_data(id: int) -> Dictionary:
+	var r = JSON.parse_string(Game.storage.record_json(id))
+	if not (r is Dictionary):
+		return {}
+	var u: Dictionary = r.get("tUberMaterial", {})
+	if not String(u.get("snoShaderMap", {}).get("name", "")).contains("directional_blend"):
+		return {}
+	var tex := -1
+	for e in u.get("ptMatTexList", []):
+		if int(e.get("eShaderTex", -1)) == 13 and e.get("tMatTex", {}).get("snoTex") is Dictionary:
+			tex = int(e.tMatTex.snoTex.get("sno", -1))
+	if tex <= 0:
+		return {}
+	var v := {}
+	for blk in u.get("ptRunTimeMaterialValues", []):
+		for arr in (blk as Dictionary).values():
+			if arr is Array:
+				for e in arr:
+					var tv: Dictionary = e.get("tValue", e) if e is Dictionary else {}
+					var nm = tv.get("snoMaterialValue")
+					if nm is Dictionary:
+						v[String(nm.get("name", ""))] = tv.get("value")
+	var d: Dictionary = Game.storage.texture_image(tex, 2)
+	if d.is_empty():
+		d = Game.storage.texture_image(tex, 0)
+	if d.is_empty():
+		return {}
+	var img := Image.create_from_data(int(d.width), int(d.height), false, Image.FORMAT_RGBA8, d.rgba)
+	img.generate_mipmaps()
+	return {"layer2": Game.img_pack(img), "tiling": float(v.get("layered_tiling_2", 1.0)),
+		"dir": Vector3(float(v.get("layered_directional_vector_x", 0.0)), float(v.get("layered_directional_vector_y", 0.0)),
+			float(v.get("layered_directional_vector_z", 1.0))),
+		"bias": float(v.get("layered_directional_bias", 0.0)), "power": float(v.get("layered_directional_power", 1.0)),
+		"opacity": float(v.get("layered_directional_opacity", 1.0))}
+

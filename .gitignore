@@ -1,0 +1,27 @@
+# Godot
+.godot/
+*.import
+export_presets.cfg
+
+# Game content never goes into this repository.
+export/
+*.dat
+*.idx
+data.[0-9][0-9][0-9]
+
+# build output
+core/build/
+native/build/
+bin/
+*.log
+
+# setup: the downloaded Godot and definitions, what setup remembers, and the launchers (they hold
+# your game folder's path)
+tools/
+start.cmd
+start.sh
+native/godot-cpp.zip
+native/godot-cpp-unpack/
+
+# pictures a test run leaves in the root
+_0_*.png

@@ -1,0 +1,122 @@
+#pragma once
+// S7. Paths over the navigation voxels (docs/09_world.md W6n). Our own design, not the game's:
+// A* over standing places, each a free voxel with a solid one below it and enough free voxels
+// above it, stepping to the 8 neighbouring columns up or down by at most one voxel.
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <unordered_map>
+#include <vector>
+
+#include "navigation.h"
+#include <unordered_set>
+
+#include "collision.h"
+
+namespace sw::game {
+
+struct SceneTerrain;
+
+class NavGrid {
+public:
+	// cells: one scene's cells (any levels). headroom: free voxels needed above the floor (4 =
+	// 2 m). climb: how many voxels a step may rise or fall.
+	explicit NavGrid(const std::vector<NavCell> &cells, int headroom = 4, int climb = 1);
+	NavGrid(int headroom = 4, int climb = 1) : headroom_(headroom), climb_(climb) {}
+
+	// W6o. Adds a scene's cells placed in a world: `position` in metres (rounded to whole voxels)
+	// and `rotation` (a quaternion; only turns about Z by multiples of 90 degrees are taken).
+	// Returns false (and adds nothing) for any other rotation. Where scenes overlap, the column
+	// added first wins.
+	bool add(const std::vector<NavCell> &cells, const std::array<float, 3> &position, const std::array<float, 4> &rotation);
+	size_t columns() const { return cols_.size(); }
+
+	// W6p. Adds a scene's terrain height field as ground, placed like `add`: per 0.5 m column,
+	// `depth` solid voxels under the ground and `height` free ones from it up. Only fills voxels
+	// nothing added before has set, so add the scene's navigation cells first. Water and
+	// rotations other than quarter turns about Z are refused.
+	bool add_terrain(const SceneTerrain &terrain, const std::array<float, 3> &position, const std::array<float, 4> &rotation,
+					 int depth = 4, int height = 8);
+
+	// S9 (docs/09 W6q): obstacles from collision meshes (W9), placed like `add`: every voxel a
+	// steep triangle (|normal z| < 0.7: walls, rocks' sides, trunks) passes through becomes solid,
+	// whatever was there. Upward faces are left to the cells and terrain. Returns the voxels set.
+	size_t add_obstacles(const std::vector<CollisionMesh> &meshes, const std::array<float, 3> &position,
+						 const std::array<float, 4> &rotation);
+	// The same for a placed prop: its meshes in its own space, placed by (ipos, irot, iscale) in
+	// the scene, the scene placed by (position, rotation) as in `add`.
+	size_t add_obstacles_placed(const std::vector<CollisionMesh> &meshes, const std::array<float, 3> &ipos,
+								const std::array<float, 4> &irot, const std::array<float, 3> &iscale,
+								const std::array<float, 3> &position, const std::array<float, 4> &rotation);
+
+	// W6s. The game's own map of where one walks: a scene's minimap mask (texture mmap_<scene>,
+	// white where the way is open), w x h bytes, over the square of `size` metres whose corner is
+	// `origin`. The mask is the scene transposed (its rows run along +x, its columns along +y,
+	// docs/11 HUD). Columns under a pixel below `open_from` take no standing place, whatever the
+	// cells, terrain or props' floors say (cliffs, roofs, ground behind fences). Returns the
+	// columns closed. Scenes placed unturned only.
+	size_t close_by_mask(const std::array<float, 2> &origin, float size, int w, int h, const uint8_t *mask, uint8_t open_from);
+
+	// W6t. A door's box (centre and half sizes in the door's space, placed as a prop is): the
+	// columns under it get a floor at the box's bottom and free headroom, whatever stood there (the
+	// wall's own collision closes the doorway). The box's width (y) is taken less `jamb` each side;
+	// its depth (x) is at least `depth`, to reach the floors on both sides of the wall. Returns the
+	// columns opened.
+	size_t open_passage(const std::array<float, 3> &center, const std::array<float, 3> &extent, const std::array<float, 3> &ipos,
+						const std::array<float, 4> &irot, const std::array<float, 3> &iscale, const std::array<float, 3> &position,
+						const std::array<float, 4> &rotation, float depth, float jamb);
+
+	// Voxel z counts from 0 m in the scene (level 0x80's floor); it may be negative.
+	bool free(int x, int y, int z) const;   // false when unknown
+	bool solid(int x, int y, int z) const;  // false when unknown
+	bool standable(int x, int y, int z) const;
+
+	// The standing place nearest to a point in metres: up to `reach` columns away across, at any
+	// height (nearness across weighs far more than height). Returns false when there is none.
+	bool snap(const std::array<float, 3> &p, std::array<int, 3> &out, int reach = 6) const;
+
+	// A path between two points in metres: the centre of the floor of each standing place on it,
+	// start and goal included. Empty when there is no path (or either end has no standing place).
+	// max_nodes bounds the search.
+	std::vector<std::array<float, 3>> find_path(const std::array<float, 3> &from, const std::array<float, 3> &to,
+												size_t max_nodes = 2000000) const;
+
+	// S8 M3. Straightens a path from find_path: from each point, the farthest later point (up to 80
+	// on) that can
+	// be walked to in a straight line (a standing place every quarter voxel along it, each within
+	// `climb` of the last) replaces the points between. The result is sampled again every 0.5 m,
+	// each sample on its floor, so slopes are followed.
+	std::vector<std::array<float, 3>> smooth(const std::vector<std::array<float, 3>> &path) const;
+
+	static constexpr float STEP = NavCell::STEP;
+	static constexpr float STEP_OVER = 0.3f;  // ours: a placed prop's mesh lower than this is stepped over (W6u)
+	std::map<uint32_t, size_t> obstacle_flags;  // (mesh uFlags << 16 | triangle game flags) -> steep triangles laid as obstacles
+	size_t floor_voxels = 0;  // W6q: floor samples laid from props' upward collision
+	mutable size_t last_expanded = 0;                         // standing places the last find_path expanded
+	std::vector<std::array<int, 3>> *reached_out = nullptr;  // when set, find_path fills it with every place it reached
+
+private:
+	struct Column {
+		std::vector<std::pair<int, std::pair<uint64_t, uint64_t>>> levels;  // (level - 0x80, (free, known))
+		// standing places per level, worked out on first use (put_bits clears them)
+		mutable std::vector<std::pair<int, uint64_t>> stand;
+		mutable bool stand_ok = false;
+	};
+	void make_stand(const Column &col) const;
+	// Walks the straight line a -> b (floor points, metres); on success fills `out` (if given)
+	// with floor points every quarter voxel, b included.
+	bool line(const std::array<float, 3> &a, const std::array<float, 3> &b, std::vector<std::array<float, 3>> *out) const;
+	const Column *column(int x, int y) const;
+	std::unordered_map<uint64_t, Column> cols_;
+	std::unordered_set<uint64_t> closed_;   // W6s: columns the minimap mask closes
+	static void put_bits(Column &col, int level, uint64_t f, uint64_t k);
+	static void put_solid(Column &col, int z);
+	size_t rasterize(const std::vector<CollisionMesh> &meshes, const std::function<std::array<float, 3>(std::array<float, 3>)> &place,
+					 bool floors = false);
+	static bool quarter_turns(const std::array<float, 4> &rotation, int &turns);
+	int headroom_, climb_;
+};
+
+}  // namespace sw::game

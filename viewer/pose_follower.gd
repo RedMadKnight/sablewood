@@ -1,0 +1,49 @@
+# Makes an add-on's own skeleton follow the model's (docs/07 A12, A14): after the model's
+# skeleton is posed, every bone with the same name takes the same local pose. Bones only the
+# add-on has (cloth bones of a coat, say) keep their rest pose relative to their parent, so they
+# move along with it.
+extends Node
+
+var source: Skeleton3D
+var target: Skeleton3D
+var _pairs := PackedInt32Array()  # source bone, target bone, ...
+
+
+func setup(from: Skeleton3D, to: Skeleton3D) -> int:
+	source = from
+	target = to
+	var missing := 0
+	for b in target.get_bone_count():
+		var s := source.find_bone(target.get_bone_name(b))
+		if s >= 0:
+			_pairs.append(s)
+			_pairs.append(b)
+		else:
+			missing += 1
+	source.skeleton_updated.connect(_follow)
+	_follow()
+	return missing
+
+
+func _follow() -> void:
+	if not is_instance_valid(source) or not is_instance_valid(target):
+		return
+	for i in range(0, _pairs.size(), 2):
+		var s := _pairs[i]
+		var t := _pairs[i + 1]
+		target.set_bone_pose_position(t, source.get_bone_pose_position(s))
+		target.set_bone_pose_rotation(t, source.get_bone_pose_rotation(s))
+		target.set_bone_pose_scale(t, source.get_bone_pose_scale(s))
+
+
+# The model may be moved to another parent (a cutscene takes the hero onto its stage): leaving the
+# tree drops the link, coming back makes it again, or the add-on stays in its last pose.
+func _enter_tree() -> void:
+	if is_instance_valid(source) and not source.skeleton_updated.is_connected(_follow):
+		source.skeleton_updated.connect(_follow)
+		_follow()
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(source) and source.skeleton_updated.is_connected(_follow):
+		source.skeleton_updated.disconnect(_follow)

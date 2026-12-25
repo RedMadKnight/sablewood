@@ -1,0 +1,2920 @@
+# S9 G1-G3 (docs/00, docs/10 M17): the campaign from its first scene. The quest record gives the
+# start (world, marker, position) and the first phase's objective (a marker to reach); the start
+# marker's set names the subzone, whose world layers place the quest's people and props. The scene
+# viewer shows the world round both points (game view, the hero in play), the world layers on top.
+#
+# The player steers the hero from the start, as in the game (the objective shows where to go).
+# With --auto the hero walks every phase's target by itself (for checks).
+#
+#   --quest=<QuestDefinition>  (default: 449536, QST_Frac_Prologue_Taiga_00)
+#   --actor=<ActorDefinition>  the hero (default: the scene viewer's, barbarianM)
+#   --auto                     the hero walks every phase's target by itself (for checks)
+#   --female                   the hero's lines in their female form
+#   --igc=<EffectGroupDefinition>  an in-game cutscene played before the quest (igc_player.gd, 10 M18);
+#                              default for the first quest: the game's opening IGC_POP_Main, 0 for none
+#   --igc-shot=<s>,<png>       for checks: a picture of the window at that cutscene time, then quit
+#   --igc-axis=-x|x|y|z|-z  for checks: the camera hardpoint's forward axis (default x, its Z up: measured, 10 M18)
+#   --shot=<png> --play-time=<s>  for checks: a picture after that long in play (the scene viewer's)
+extends Control
+
+signal world_shown   # the world stands and the opening begins (the menu lifts its loading screen)
+
+const FIRST_QUEST := 449536
+const InventoryLook = preload("res://viewer/inventory_look.gd")
+const AreaSoundRead = preload("res://viewer/area_sound.gd")   # its static read of a sound's file
+const HeroRise = preload("res://viewer/hero_rise.gd")   # the hero rises and draws his weapons after a cutscene
+const PROLOGUE_CHAIN := 449532   # QuestChainDefinition Frac_Prologue_Taiga: its arSteps in order (G9)
+# The game's opening cutscene (the rider in the snow, the narrator): IGC_POP_Main. It ends at the
+# locator pop_origin, which is the first quest's start. Playing it before that quest is ours: the
+# files do not say what starts it (10 M18).
+const OPENING_IGC := 1039727
+const EVENT_REACH_MARKER := 52   # quest callback event: the player reaches a marker (10 M17)
+const ROUTE_REACH := 50.0        # ours: metres of world loaded to each side of the way start - objective (at 70 the prologue took 9 chunks and four minutes to load; at 50, 4 chunks)
+const MARGIN := 70.0             # metres of world loaded round the start and the objective
+# Subzone layers left out: an expansion's variant of the area, a portal event, a vista test
+# (our choice: the base campaign's layers only).
+const SKIP_LAYERS := ["X1_", "Uber", "VistaTest"]
+const QuestRunner = preload("res://viewer/quest_runner.gd")
+const IgcPlayer = preload("res://viewer/igc_player.gd")
+const Weather = preload("res://viewer/weather.gd")
+const Hud = preload("res://viewer/hud.gd")
+const TalkUi = preload("res://viewer/talk_ui.gd")
+var talk = null                  # talk_ui.gd, or null: lines fall back to the plain subtitle
+const UiDialog = preload("res://viewer/ui_dialog.gd")
+const LOADING_DIALOG := 394611   # LoadingScreen_Default: its tip over our picture (as in menu.gd)
+const LOADING_HIDDEN := ["Loading_StaticImageContainer", "Vignette", "Actor_HoradricSymbol", "Loading_Progress"]
+var hud = null                   # the game's objective tracker and minimap (hud.gd); the label when it fails
+# The hero's things (items.gd, inventory.gd), their screen (ui_inventory.gd: its own keys open and
+# close it), the persons of service (vendors.gd) and their screen (ui_vendor.gd).
+const ItemsScript = preload("res://viewer/items.gd")
+const InventoryScript = preload("res://viewer/inventory.gd")
+const UiInventory = preload("res://viewer/ui_inventory.gd")
+const Vendors = preload("res://viewer/vendors.gd")
+const Rules = preload("res://viewer/rules.gd")
+const UiVendor = preload("res://viewer/ui_vendor.gd")
+const UiStash = preload("res://viewer/ui_stash.gd")
+const ItemSound = preload("res://viewer/item_sound.gd")
+var items = null
+var inventory = null
+var bag = null
+var fight_look := ""             # --fight-look=<folder>[,<monster>]: checks/fight_look.gd
+var fight_low_life := 1.0        # --hero-life=<n>: the life that run leaves the hero after his first kill
+var loot = null   # loot.gd: what kills leave
+var skills = null   # skills.gd: the skills learned and the bar, the save part "skills"
+var vendors = null
+var shop = null
+var _vendors_ready := false      # the shops' reading ahead is done (vendors.warm, vendors.prime)
+var shop_open := ""              # --shop-open=<actor sno>[:<service kind>]: for pictures, that person's window opened at the start, wherever the hero is
+var _shop_open_asked := false
+var _shop_open_wait := 60        # frames of play before it opens
+var service_check := false       # --service-check: for checks, the persons of service used as a player would once the quest is done; then the run quits
+var talk_shots := ""             # --talk-shots=<folder>: for checks, pictures of the talks with people during the quest and once it is done (checks/talk_pictures.gd); the chain goes on after them
+var dress_check := ""            # --dress-check=<png prefix>[,<s before>[,<s between>]]: for checks, armour put on the hero in play and taken off, with pictures (inventory_look.gd check_in_play)
+var shop_shot := ""              # --shop-shot=<png>: for checks, the shop of the nearest vendor once the quest is done; then the run quits
+const WEATHER_EVERY := 20.0      # ours: seconds between readings of the level area's weather at the time of day
+
+var quest := FIRST_QUEST
+var actor := -1
+var status: Label
+var objective: Label
+var view = null                  # the scene viewer (scenes.tscn)
+var plan := {}                   # what the quest record gave
+var auto := false
+var female := false
+var runner = null
+const Talks = preload("res://viewer/talks.gd")
+var talks = null   # the persons' own talks, read once
+var subtitle: Label
+var igc := -1
+var igc_axis := "x"
+var igc_player = null
+var igc_plan := ""             # --igc-plan=<json>: for checks, pictures at several times and variants (igc_player.gd)
+var igc_shot := ""             # --igc-shot=<s>,<png>: for checks, a picture at that cutscene time
+var done_quests := []          # G9: quests of the chain finished in this run (state 3 for conditions)
+var area_mid := Vector3.ZERO     # the loaded world's centre and radius (scene space)
+var area_r := 0.0
+var stage: Control = null      # the IGC's stage world (10 M18)
+# The game in play is kept on disk (save_game.gd; nothing is kept when the run has no save in play:
+# a check started with --quest). This scene gives the "campaign" part (to_save, at the file's end)
+# and hands the others' objects over as they are made.
+const SaveGame = preload("res://viewer/save_game.gd")
+const Loot = preload("res://viewer/loot.gd")
+const SkillsScript = preload("res://viewer/skills.gd")
+var played_igcs := []          # the cutscenes played (effect group SNOs): a continued game does not play them again
+var world_from := Vector3.INF  # the part of the world that stands: round the way between these two
+var world_layers := []   # the marker sets of the world that stands
+var world_to := Vector3.INF
+var _resume := {}              # the saved "campaign" part, until the world is built from it
+var _left := false             # the game was saved at the window's closing
+
+
+func _ready() -> void:
+	var bg := ColorRect.new()
+	bg.color = Color.BLACK
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+	status = Label.new()
+	status.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	status.text = "Wczytywanie..."
+	add_child(status)
+	for a in OS.get_cmdline_user_args() + Game.extra_args:
+		if a.begins_with("--quest="):
+			quest = int(a.trim_prefix("--quest="))
+		elif a.begins_with("--actor="):
+			actor = int(a.trim_prefix("--actor="))
+		elif a == "--auto":
+			auto = true
+		elif a == "--female":
+			female = true
+		elif a.begins_with("--igc="):
+			igc = int(a.trim_prefix("--igc="))
+		elif a.begins_with("--igc-plan="):
+			igc_plan = a.trim_prefix("--igc-plan=")
+		elif a.begins_with("--igc-shot="):
+			igc_shot = a.trim_prefix("--igc-shot=")
+		elif a.begins_with("--shots-every="):
+			# for checks: a picture of the window every N seconds into a folder (shot_0000.png, ...)
+			var v := a.trim_prefix("--shots-every=").split(",", true, 1)
+			if v.size() == 2:
+				_shots_every(float(v[0]), v[1])
+		elif a.begins_with("--shop-open="):
+			shop_open = a.trim_prefix("--shop-open=")
+			_shop_open_asked = true
+		elif a == "--service-check":
+			service_check = true
+		elif a.begins_with("--fight-look="):
+			# for checks: a fight to look at, with pictures (checks/fight_look.gd)
+			fight_look = a.trim_prefix("--fight-look=")
+		elif a.begins_with("--hero-life="):
+			fight_low_life = float(a.trim_prefix("--hero-life="))
+		elif a.begins_with("--shop-shot="):
+			shop_shot = a.trim_prefix("--shop-shot=")
+		elif a.begins_with("--dress-check="):
+			dress_check = a.trim_prefix("--dress-check=")
+		elif a.begins_with("--talk-shots="):
+			talk_shots = a.trim_prefix("--talk-shots=")
+		elif a.begins_with("--igc-axis="):
+			igc_axis = a.trim_prefix("--igc-axis=")
+		elif a.begins_with("--dungeon-seed="):
+			dungeon_seed = int(a.trim_prefix("--dungeon-seed="))
+		elif a.begins_with("--quit-after="):
+			# for checks: the frames that took too long so far (Game.watch_stalls), then quit
+			var quit_s := float(a.trim_prefix("--quit-after="))
+			var quit_state := {"asked": false, "left": false}
+			get_tree().create_timer(quit_s).timeout.connect(func():
+				quit_state.asked = true
+				Game.watch_stalls(false)
+				Game.orphans_report()
+				get_tree().quit())
+			# A run that does not end by itself holds the one Godot slot of every other check: a guard
+			# on its own thread (wall clock, so a stalled main thread or a hanging exit cannot stop it)
+			# says which of the two it was and ends the process.
+			var grace := Rules.num("checks.quit_guard_seconds", 30.0)
+			var guard := Thread.new()
+			var tree := get_tree()
+			guard.start(func():
+				# (the tree timer counts game time, which falls behind the wall clock in stalls: the guard asks for the quit
+				# itself, on the main thread, before it falls back to ending the process)
+				# (slept in short steps: the thread ends as soon as the scene has left, so the engine
+				# never tears down while it still sleeps)
+				var until := Time.get_ticks_msec() + int((quit_s + 3.0) * 1000.0)
+				while Time.get_ticks_msec() < until:
+					if quit_state.left:
+						return
+					OS.delay_msec(100)
+				if not quit_state.asked:
+					print("quit guard: the quit timer did not fire; quit asked by the guard")
+					quit_state.asked = true
+					tree.call_deferred("quit")
+				until = Time.get_ticks_msec() + int(maxf(grace - 3.0, 1.0) * 1000.0)
+				while Time.get_ticks_msec() < until:
+					if quit_state.left:
+						return
+					OS.delay_msec(100)
+				print("quit guard: the run did not end %d s after --quit-after (%s); process ended" % [
+					int(grace), "quit was asked, the exit hung" if quit_state.asked else "the quit timer never fired"])
+				OS.kill(OS.get_process_id()))
+			tree_exiting.connect(func():
+				quit_state.left = true
+				guard.wait_to_finish())
+	_t_ready = Time.get_ticks_msec()
+	if Game.native_missing():
+		status.text = "The native module is not built: run setup.ps1 (or build native/ with CMake)."
+		return
+	# --save-dir=<folder>: for checks without the menu, a game saved there is continued, else begun
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--save-dir="):
+			SaveGame.dir = a.trim_prefix("--save-dir=")
+			var have: Array = SaveGame.slots()
+			var slot: String = String(have[0]) if not have.is_empty() else SaveGame.create({"actor": actor})
+			print("prologue: save check: %s %s, parts %s" % ["continues" if not have.is_empty() else "begins", slot, str(SaveGame.load(slot).get("parts", {}).keys())])
+	SaveGame.attach("campaign", self)   # a continued game: its quest, the quests done, the cutscenes played
+	Game.opened.connect(_on_opened)
+	if Game.is_open:
+		_on_opened(true, "")
+	elif Game.game_dir != "":
+		Game.open(Game.game_dir)
+	else:
+		status.text = "No game folder (--game= or SW_GAME_DIR)."
+
+
+var _t_ready := 0
+func _on_opened(ok: bool, message: String) -> void:
+	if not ok:
+		status.text = message
+		return
+	print("prologue: the game's files opened, %d ms since the scene began" % (Time.get_ticks_msec() - _t_ready))
+	if not Game.has_definitions:
+		status.text = "The prologue needs the definitions table (--defs= or SW_DEFS)."
+		return
+	_show_loading(true)   # the game's loading picture over the plain status while the world builds
+	# with the plan, on the worker: the records the character's panel is built from (ui_inventory.gd)
+	var sheets_mark := "%s|%s" % [Game.cache_dir().get_file(), Game.locale]   # the game's build and the texts' language
+	var sheets_noted: String = Game.cache_dir().path_join("ui_sheets_used.json")   # asked here: the worker does not touch the tree
+	# the hero's actor when it is known already (scenes.gd sets view.play_actor in its own job):
+	# with it the items module also reads his class's starting things ahead (0: the lists alone)
+	var ahead_actor: int = int(view.play_actor) if view != null and int(view.play_actor) > 0 else actor
+	var work := func():
+		UiInventory.read_records(Game.storage)
+		UiDialog.read_ahead(Game.storage, [Hud.TRACKER, Hud.MINIMAP, Hud.ACTIONBAR, UiInventory.DIALOG, TalkUi.PANEL, UiVendor.DIALOG], {Hud.ACTIONBAR: [Hud.ACTIONBAR_LAYOUT]}, sheets_noted, sheets_mark, [Hud.KEY_NAMES, UiInventory.NO_TITLE[0]])
+		ItemsScript.read_ahead(Game.storage, InventoryScript.class_of_actor(Game.storage, ahead_actor) if ahead_actor > 0 else 0)
+		var read = _read_plan(quest)
+		# the level area's name: its first text read is 0.25 s of the HUD's step (the storage
+		# keeps the record's texts once read)
+		if read is Dictionary and int(read.get("level_area", -1)) > 0:
+			Game.storage.text(int(read.level_area), "Name")
+		return read
+	var started := Game.run(work, _start)
+	if not started:
+		get_tree().create_timer(0.5).timeout.connect(func(): _on_opened(true, ""))
+
+
+static func _sno(v) -> int:
+	return int(v.sno) if v is Dictionary and v.has("sno") else -1
+
+
+static func _marker_sets_in(v, out: Array = []) -> Array:
+	if v is Dictionary:
+		if v.has("snoMarkerSet") and _sno(v.snoMarkerSet) > 0 and not (_sno(v.snoMarkerSet) in out):
+			out.append(_sno(v.snoMarkerSet))
+		for x in v.values():
+			_marker_sets_in(x, out)
+	elif v is Array:
+		for x in v:
+			_marker_sets_in(x, out)
+	return out
+
+
+# Worker: the quest's start and first objective, and the subzone's world layers.
+static func _read_plan(id: int) -> Dictionary:
+	var q = JSON.parse_string(Game.storage.record_json(id))
+	if not (q is Dictionary) or q.get("__type", "") != "QuestDefinition":
+		return {"error": "SNO %d is not a quest (%s)" % [id, Game.storage.get_error()]}
+	var p := {"quest": id, "record": q, "world": _sno(q.get("snoWorldStartLocation")), "level_area": _sno(q.get("snoLevelArea"))}
+	var v: Array = q.get("vecStartLocation", [0, 0, 0])
+	p.start = Vector3(v[0], v[1], v[2])
+	var h: Dictionary = q.get("tMarkerHandleStartLocation", {})
+	p.start_set = _sno(h.get("snoMarkerSet"))
+	p.start_id = int(h.get("nID", -1))
+	# the first phase's first "reach a marker" callback: its marker handle
+	p.goal_set = -1
+	p.goal_id = -1
+	var phases: Array = q.get("arQuestPhases", [])
+	if not phases.is_empty():
+		p.phase = int(phases[0].get("dwUID", -1))
+		for cs in phases[0].get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				var mm: Dictionary = cb.get("tScriptMessageMap", {})
+				if int(mm.get("eEventType", -1)) != EVENT_REACH_MARKER or p.goal_set > 0:
+					continue
+				for f in mm.get("arEventFilters", []):
+					for pf in f.get("pMessageFilter", []):
+						if pf is Dictionary and pf.has("tMarkerHandle"):
+							p.goal_set = _sno(pf.tMarkerHandle.get("snoMarkerSet"))
+							p.goal_id = int(pf.tMarkerHandle.get("nID", -1))
+	# the subzone: the start marker set is named "<subzone> (<layer>)"
+	var set_name := ""
+	var e: Dictionary = Game.storage.sno_info(p.start_set)
+	set_name = String(e.get("name", ""))
+	var zone_name := set_name.substr(0, set_name.find(" (")) if set_name.find(" (") > 0 else set_name
+	p.subzone = -1
+	for x in Game.storage.toc_entries(80):
+		if String(x.name) == zone_name:
+			p.subzone = int(x.id)
+			break
+	var layers := PackedInt32Array()
+	var names := []
+	if p.subzone > 0:
+		var z = JSON.parse_string(Game.storage.record_json(p.subzone))
+		if z is Dictionary:
+			for w in z.get("arWorldMarkerSets", []):
+				if _sno(w.get("snoWorld")) != p.world:
+					continue
+				var nm := String(w.snoMarkerSet.get("name", "")) if w.get("snoMarkerSet") is Dictionary else ""
+				if SKIP_LAYERS.any(func(s): return nm.contains(s)):
+					continue
+				layers.append(_sno(w.get("snoMarkerSet")))
+				names.append(nm)
+	# and every marker set the quest itself names (its people's layers, e.g. "(Frac_Prologue_Village_A)",
+	# are not among the subzone's)
+	for ms in _marker_sets_in(q):
+		if not (ms in layers):
+			layers.append(ms)
+			names.append(String(Game.storage.sno_info(ms).get("name", "")))
+	p.layers = layers
+	# every layer marker by "set:id" (quests name markers so)
+	var mk := {}
+	var all: Dictionary = Game.storage.marker_sets_layout(layers)
+	if "--diag-world" in OS.get_cmdline_user_args():
+		var acts: PackedInt32Array = all.get("instance_actors", PackedInt32Array())
+		var apps: PackedInt32Array = all.get("instances", PackedInt32Array())
+		var conds: PackedInt32Array = all.get("instance_conditions", PackedInt32Array())
+		var xf: PackedFloat32Array = all.get("transforms", PackedFloat32Array())
+		var seen := {}
+		for i in apps.size():
+			var pos := Vector3(xf[i * 10], xf[i * 10 + 1], xf[i * 10 + 2])
+			if Vector2(pos.x - p.start.x, pos.y - p.start.y).length() > 120.0:
+				continue
+			var nm := String(Game.storage.sno_info(apps[i]).get("name", ""))
+			var an := String(Game.storage.sno_info(acts[i]).get("name", "")) if i < acts.size() and acts[i] > 0 else ""
+			var c := conds[i] if i < conds.size() else 0
+			if an == "" and c <= 0:
+				continue
+			print("diag: inst %s actor %s cond %d holds %s at %s" % [nm, an, c, str(Game.storage.condition_holds(c)) if c > 0 else "-", pos])
+		for m in all.get("markers", []):
+			var pos: Vector3 = m.position
+			if Vector2(pos.x - p.start.x, pos.y - p.start.y).length() > 120.0:
+				continue
+			var nm := String(Game.storage.sno_info(int(m.sno)).get("name", ""))
+			var key := "%s:%d:%d" % [nm, int(m.group), int(m.type)]
+			seen[key] = int(seen.get(key, 0)) + 1
+		for ms in layers:
+			var lr = JSON.parse_string(Game.storage.record_json(ms))
+			var lc := _sno(lr.get("snoCampaignEnableCondition")) if lr is Dictionary else -1
+			print("diag: layer %d %s condition %d %s" % [ms, String(Game.storage.sno_info(ms).get("name", "")), lc,
+				"holds " + str(Game.storage.condition_holds(lc)) if lc > 0 else "none"])
+		for k in seen:
+			print("diag: marker %s x%d" % [k, seen[k]])
+	for m in all.get("markers", []):
+		var key := "%d:%d" % [int(m.layer), int(m.id)]
+		if not mk.has(key):
+			mk[key] = {"position": m.position, "sno": int(m.sno), "name": String(Game.storage.sno_info(int(m.sno)).get("name", ""))}
+	p.markers = mk
+	# the quest's texts (its string list, in the chosen language): name, objective, description
+	p.texts = Game.storage.texts(id)
+	p.layer_names = names
+	# the objective's position: its marker in its set
+	p.goal = Vector3.INF
+	if p.goal_set > 0:
+		var gl: Dictionary = Game.storage.marker_sets_layout(PackedInt32Array([p.goal_set]))
+		for m in gl.get("markers", []):
+			if int(m.id) == p.goal_id:
+				p.goal = m.position
+				p.goal_name = String(Game.storage.sno_info(int(m.sno)).get("name", ""))
+				break
+	return p
+
+
+func _start(p: Dictionary) -> void:
+	plan = p
+	print("prologue: the quest's plan read, %d ms since the scene began" % (Time.get_ticks_msec() - _t_ready))
+	if p.has("error"):
+		status.text = p.error
+		return
+	# a continued game saved in a world of tiles (a dungeon): that world again, built from its seed
+	if _resume_tiles(p):
+		return
+	# a continued game: the part of the world that stood when it was saved, the hero where he was
+	var place := _saved_place(p)
+	if not _place_next.is_empty():   # back from a world of tiles: where the hero left this one
+		place = _place_next
+		_place_next = {}
+	# a game begun at a quest whose first phase names no marker to reach (it waits for a world
+	# entered, a kill, a talk): the world round the quest's own start (vecStartLocation)
+	if p.goal == Vector3.INF and place.is_empty() and int(p.world) > 0 and (p.record as Dictionary).has("vecStartLocation") and p.start != Vector3.ZERO:
+		p.goal = p.start
+		p["goal_name"] = "the quest's start"
+	if p.goal == Vector3.INF and place.is_empty():
+		status.text = "Quest %d: no objective marker found (set %d, id %d)" % [quest, p.goal_set, p.goal_id]
+		return
+	# the world that stood may be an earlier quest's (this one went on in it): its layers too
+	var with_saved := PackedInt32Array(p.layers)
+	for x in (place.get("layers", []) as Array):
+		if not (int(x) in with_saved):
+			with_saved.append(int(x))
+	p.layers = with_saved
+	var ws: Vector3 = place.get("from", p.start)
+	var wg: Vector3 = place.get("to", p.goal)
+	var at: Vector3 = place.get("at", p.start)
+	world_from = ws
+	world_to = wg
+	world_layers = Array(p.layers)
+	var mid: Vector3 = (ws + wg) * 0.5
+	var r: float = Vector2(ws.x - wg.x, ws.y - wg.y).length() * 0.5 + MARGIN
+	area_mid = mid
+	area_r = r
+	print("prologue: quest %d, world %d, start %s (set %d id %d), objective %s (set %d id %d, %s), subzone %d, %d layers" % [
+		quest, p.world, p.start, p.start_set, p.start_id, p.goal, p.goal_set, p.goal_id, p.get("goal_name", "?"), p.subzone, p.layers.size()])
+	# the world within ROUTE_REACH of the way from the start to the objective (scenes.gd _load_world)
+	var args := PackedStringArray(["--world=%d" % p.world, "--around=%f,%f" % [mid.x, mid.y], "--radius=%f" % ROUTE_REACH,
+		"--route=%f,%f,%f,%f" % [ws.x, ws.y, wg.x, wg.y],
+		"--play=%f,%f,%f" % [at.x, at.y, at.z], "--layers=" + ",".join(Array(p.layers).map(func(x): return str(x))),
+		"--game-view", "--no-effects", "--level-area=%d" % int(p.get("level_area", -1))])
+	if actor > 0:
+		args.append("--actor=%d" % actor)
+	# G8: markers' visibility conditions see the game's start: only this quest, in progress at its
+	# first phase (Lorath at the gates, the monk after the barn, herbs for later tutorials stay hidden)
+	Game.storage.set_quest_progress(_progress(int(p.get("phase", -1))))
+	if "--diag-world" in OS.get_cmdline_user_args():
+		for ms in p.layers:
+			var lr = JSON.parse_string(Game.storage.record_json(ms))
+			var lc := _sno(lr.get("snoCampaignEnableCondition")) if lr is Dictionary else -1
+			print("diag: at the start layer %s %s" % [String(Game.storage.sno_info(ms).get("name", "")), "on" if Game.storage.condition_holds(lc) else "off"])
+	Game.extra_args = args
+	view = load("res://viewer/scenes.tscn").instantiate()
+	view.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(view)
+	move_child(status, -1)
+	view.world_shown.connect(_opening, CONNECT_ONE_SHOT)
+
+
+# For checks: a line of the log a step of the building after "the world stands" (_opening,
+# _setup_things), with the step's time.
+var _step_at := 0
+func _step(what: String) -> void:
+	print("prologue: build step: %s %d ms" % [what, Time.get_ticks_msec() - _step_at])
+	_step_at = Time.get_ticks_msec()
+
+
+# The scripted opening and the quest: its phases in order (quest_runner.gd), the objective at the
+# top left, conversations as subtitles at the bottom.
+func _opening() -> void:
+	print("prologue: the world stands, %d ms since the scene began" % (Time.get_ticks_msec() - _t_ready))
+	Game.watch_stalls(true)
+	status.visible = false
+	var stood := Time.get_ticks_msec()
+	_step_at = stood
+	var hero = view.hero
+	if hero == null:
+		_show_loading(false)
+		world_shown.emit()
+		status.text = "No floor at the start: the hero is not placed."
+		status.visible = true
+		return
+	var hr: float = view.ambient.body_radius(Game.storage, int(view.play_actor)) if view.ambient != null else -1.0
+	if hr > 0.0:
+		hero.radius = hr   # the hero actor's own body (barbarianM: 0.38 m)
+	SaveGame.attach("body", hero)   # level, life, facing (the place was the world's start, above)
+	if view.ambient != null:
+		view.ambient.save_world = int(plan.get("world", -1))
+		SaveGame.attach("objects", view.ambient)   # doors opened, actors felled
+	_step("hero's body and save parts")
+	objective = _label(20)
+	objective.position = Vector2(24, 24)
+	var hud_from := Time.get_ticks_msec()
+	hud = Hud.new()
+	add_child(hud)
+	if hud.setup(view):
+		var hud_set := Time.get_ticks_msec()
+		objective.visible = false
+		hud.set_area(_area_name())
+		var hud_area := Time.get_ticks_msec()
+		hud.save_world = int(plan.get("world", -1))
+		# the late sheets of pictures give way to the sounds waiting to be read (hud.gd _read_later)
+		hud.sounds_waiting = func() -> bool:
+			var cs = view.get("clip_sound") if view != null and is_instance_valid(view) else null
+			return cs != null and is_instance_valid(cs) and cs.has_method("warming") and bool(cs.warming())
+		SaveGame.attach("map", hud)   # the minimap's uncovered area
+		print("prologue: the hud's step: setup %d ms, the area's name %d ms, the map from the save %d ms" % [hud_set - hud_from, hud_area - hud_set, Time.get_ticks_msec() - hud_area])
+	else:
+		hud.queue_free()
+		hud = null
+	_step("hud")
+	subtitle = _label(22)
+	# its own layer over a cutscene's (5: its fades and black bars), so a line stays readable
+	var sub_layer := CanvasLayer.new()
+	sub_layer.layer = 6
+	add_child(sub_layer)
+	subtitle.reparent(sub_layer)
+	subtitle.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	subtitle.position.y -= 90
+	# the game's ways of showing a line (talk_ui.gd); the plain subtitle stays for cutscenes
+	# a world loaded anew: the former world's talk screen goes (it stood under the new one, its
+	# log's lines under the new log's), and its log goes on in the new one
+	var log_before := []
+	if talk != null and is_instance_valid(talk):
+		log_before = talk.log_texts()
+		talk.queue_free()
+	talk = null
+	if hud != null:
+		talk = TalkUi.new()
+		sub_layer.add_child(talk)
+		if not talk.setup(view, hud.ui):
+			talk.queue_free()
+			talk = null
+		else:
+			talk.restore_log(log_before)
+	_step("talk screen")
+	_setup_things()
+	# The loading picture stays over the bar's, the talks' and the panels' building (seconds in one
+	# frame) and goes two frames after it: a frame that follows a long one is told the whole of
+	# that time, and the menu's fade of its own loading screen (world_shown) would be over in it.
+	_step("the rest of the things' setup")
+	var built := Time.get_ticks_msec()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	# The quest first: it says whether a cutscene comes before the play (_igc_pending). Then the
+	# loading picture stays until the cutscene's first frame (_start_igc takes it down): the world
+	# with the hero standing in it was seen for seconds before the cutscene that wakes him.
+	_run_quest(true)
+	_loading_held = _igc_pending   # (started from the menu the picture is the menu's: it fades on world_shown, told later too)
+	if _loading_held:
+		# told now: the menu's own loading screen fades on it, unseen under this picture (told at
+		# the cutscene's start, it faded over the cutscene's first second)
+		world_shown.emit()
+		print("prologue: the loading picture stays for the cutscene (%d ms of building after the world stood)" % (built - stood))
+	else:
+		_show_loading(false)   # the world stands and its screens are built; the picture goes
+		world_shown.emit()
+		if hud != null:
+			hud.loading_gone()   # the late sheets of pictures are read in the background from now (hud.gd)
+		print("prologue: the loading picture goes %d ms after the world stood (%d ms of building, the frame before it %d ms)" % [Time.get_ticks_msec() - stood, built - stood, int(get_process_delta_time() * 1000.0)])
+	get_tree().process_frame.connect(func(): print("prologue: the world's first frame took %d ms" % int(get_process_delta_time() * 1000.0)), CONNECT_ONE_SHOT)
+	_weather_tick()
+	if fight_look != "":
+		var look = load("res://viewer/checks/fight_look.gd").new()
+		var fl := fight_look.split(",", false)
+		look.folder = fl[0]
+		look.monster_sno = int(fl[1]) if fl.size() > 1 else -1
+		look.low_life = fight_low_life
+		look.view = view
+		add_child(look)
+	_autosave.call_deferred("entering a world")
+
+
+# The hero's bag with his class's starting things (inventory.fill_starting: items.starting_items)
+# and the screens over the play: the character panel and the shop. The class is the one the
+# hero's actor belongs to (Inventory.class_of_actor).
+func _setup_things() -> void:
+	var hero = view.hero
+	var ui = hud.ui if hud != null else null
+	items = ItemsScript.new(Game.storage, ui)
+	items.warm_up()   # its one-off reads under the loading screen, not at the first thing shown
+	_step("items")
+	var class_sno: int = InventoryScript.class_of_actor(Game.storage, int(view.play_actor))
+	inventory = InventoryScript.new(Game.storage, items, class_sno, int(hero.level))
+	inventory.hero_id = SaveGame.current   # the hero's slot in the save
+	if SaveGame.current != "":
+		inventory.purse()   # asked for before the bag is read: the currencies are the account's, not the bag's
+	if not SaveGame.attach("bag", inventory):   # a continued game's things, else a new hero's
+		inventory.fill_starting(0)
+	SaveGame.attach_account("purse", inventory.purse())   # ours: one purse for all the account's heroes
+	# The hero's body follows what he wears (inventory_look.gd: the armour's parts, the weapon in
+	# the hand): now, and at every change. The character panel copies that body (bag.set_model).
+	var dress := func(_slot := "", _thing := {}):
+		if view.hero != null and view.hero.get("model") != null:
+			InventoryLook.follow(Game.storage, int(view.play_actor), inventory, view.hero.model, Game.run)   # read on the one worker
+	inventory.slot_changed.connect(dress)
+	dress.call()
+	# The hero's numbers the things show: the level (inventory.gd: what may be worn) and the
+	# weapon's damage in the items' texts ("Owner.Weapon_Damage_Min_Total", "..._Delta_Total":
+	# items.gd `owner`), now and at every level gained (combat.gd `levelled`). Ours: that damage
+	# is stats.gd weapon_damage, our stand-in, spread by the game's flDefaultDamageVariance.
+	# The skills learned (skills.gd: the nodes bought and the bar): the class's tree is read on
+	# the worker when it is free.
+	_step("inventory")
+	skills = SkillsScript.new()
+	skills.level = int(hero.level)
+	var had_skills: bool = SaveGame.attach("skills", skills)
+	var tree_job := [Callable()]
+	var tree_asked := [false]   # the job is with the worker (asked once)
+	tree_job[0] = func(is_busy: bool):
+		if is_busy:
+			return
+		if skills.ready() or tree_asked[0]:
+			if Game.busy_changed.is_connected(tree_job[0]):
+				Game.busy_changed.disconnect(tree_job[0])
+			return
+		tree_asked[0] = Game.run(func():
+				var rec = JSON.parse_string(Game.storage.record_json(class_sno))
+				var kit_ref = rec.get("snoSkillKit") if rec is Dictionary else null
+				return SkillsScript.read_tree(Game.storage, int(kit_ref.get("sno", -1)) if kit_ref is Dictionary else -1),
+			func(tree):
+				if tree is Dictionary and not (tree as Dictionary).is_empty():
+					skills.set_tree(tree)
+					print("play: skill tree of kit %d, %d nodes; %d points, %d spent" % [skills.kit, skills.nodes.size(), skills.points_total(), skills.points_spent()])
+					# The bar in play is the one the skills hold (skills.gd bar()). A game without
+					# the part (a new hero, an older file) takes the set the scene filled the bar
+					# with, so the save has it (ours: skills.assign forced, the powers of that set
+					# are not all bought in the tree).
+					if not had_skills and skills.slots.is_empty() and view != null:
+						var first: Array = view.bar_powers()
+						for slot in first.size():
+							if int(first[slot]) > 0:
+								skills.assign(int(first[slot]), slot, true)
+					skills.changed.connect(func():
+						if view != null:
+							view.set_bar(skills.bar()))
+					if view != null:
+						view.set_bar(skills.bar())
+				if Game.busy_changed.is_connected(tree_job[0]):
+					Game.busy_changed.disconnect(tree_job[0]))
+	Game.busy_changed.connect(tree_job[0])
+	tree_job[0].call(Game.busy)
+	var fight = view.combat
+	if fight != null:
+		var numbers := func(_level := 0):
+			inventory.level = int(hero.level)
+			# who reads a tooltip (items.gd: the required-level line turns red above his level)
+			items.owner_level = int(hero.level)
+			items.owner_class = class_sno
+			items.owner_female = female or String(Game.storage.sno_info(int(view.play_actor)).get("name", "")).ends_with("F")
+			skills.level = int(hero.level)   # the skill points of his level (skills.gd)
+			# the weapon held (items.gd weapon_hit), for stats.gd weapon_damage
+			fight.stats.weapon_hit = items.weapon_hit(inventory.weapon()) if items.has_method("weapon_hit") else Vector2.ZERO
+			var w: float = fight.stats.weapon_damage(int(hero.level))
+			var v: float = fight.stats.damage_variance
+			# the hero's numbers a text asks for as "Owner.<attribute>" (items.gd owner_numbers):
+			# the weapon held and the lines of the things worn; bare-handed, the fight's stand-in
+			items.owner = items.owner_numbers(inventory.equipped.values(), inventory.weapon(), Vector2(w * (1.0 - v), w * (1.0 + v)),
+				inventory.core_owns())   # his own core numbers: OURS (inventory.core_*), not the game's
+			if bag != null:
+				bag.set_stats({"hitpoints": float(hero.life_max)})
+		numbers.call()
+		fight.levelled.connect(numbers)
+		inventory.slot_changed.connect(func(_slot, _inst): numbers.call())
+	_step("skills and the fight's links")
+	vendors = Vendors.new(Game.storage, items)
+	vendors.cache_path = Game.cache_dir().path_join("vendor_item_types.json")   # read a part per frame in _process
+	# the chest, the craftsmen and the unlocked looks are the account's (save_game.gd: the
+	# account's file), the buy-back row and what is left in the shops the hero's
+	for field in vendors.ACCOUNT_FIELDS:
+		if field != "looks_known":
+			SaveGame.attach_account(field, vendors.account_field(field))
+	# the looks, pets and mounts the account has are kept in one place, the wardrobe's (its
+	# account_part()); the vendors' list of unlocked looks is filled from it and adds to it
+	var wardrobe_script = load("res://viewer/wardrobe.gd")
+	var known = wardrobe_script.account_part()
+	if not SaveGame.attach_account("looks_known", known):
+		known.from_save({})   # the list is one for the program: empty for an account that has none
+	vendors.unlocked_transmogs = (known.held.looks as Array).duplicate()
+	vendors.transmog_unlocked_now.connect(func(item): wardrobe_script.unlock_look(int(item)))
+	SaveGame.attach("shops", vendors)
+	# what a kill leaves (loot.gd: our stand-in for the server's draw): gold to the purse, a
+	# thing to the bag
+	if view.combat != null:
+		loot = Loot.new(vendors, inventory, class_sno)
+		loot.items = items
+		items.drop_class = class_sno
+		# the list of all items, for items.drop(): read on the worker the moment it is free
+		# (the storage is one for both threads)
+		# (items.index_job: a slice a job, so other jobs get the worker between two of them)
+		var index_job := [Callable()]
+		index_job[0] = func(is_busy: bool):
+			if is_busy:
+				return
+			if items.index_ready():
+				if Game.busy_changed.is_connected(index_job[0]):
+					Game.busy_changed.disconnect(index_job[0])
+				return
+			Game.run(func(): return items.index_job(), func(whole):
+				if bool(whole):
+					print("play: the list of all items is read (loot's things)")
+					if Game.busy_changed.is_connected(index_job[0]):
+						Game.busy_changed.disconnect(index_job[0]))
+		Game.busy_changed.connect(index_job[0])
+		index_job[0].call(Game.busy)
+		view.combat.killed.connect(func(a): loot.on_killed(a, int(hero.level)))
+		# the potion key (hero.gd potion_asked): a healing charge of the bag is drunk
+		hero.potion_asked.connect(func():
+			view.combat.potion_tier = int(vendors.potion_tier)   # the alchemist's upgrades (vendors.gd)
+			view.combat.drink(inventory))
+		# the potions' numbers by tier (combat.gd potion_uses), read on the worker when it is free
+		# The potion of each tier is items.gd potions() (index = nPotionTier); it needs the list
+		# of all items, so the job runs once that is read.
+		var potion_job := [Callable()]
+		potion_job[0] = func(is_busy: bool):
+			if is_busy or not items.index_ready():
+				return
+			if not view.combat.potion_uses.is_empty():
+				if Game.busy_changed.is_connected(potion_job[0]):
+					Game.busy_changed.disconnect(potion_job[0])
+				return
+			Game.run(func():
+					var uses := {}
+					var tiers: Array = items.potions()
+					for t in tiers.size():
+						uses[t] = view.combat.potion_use_of(items.potion(t))
+					return uses,
+				func(uses):
+					if uses is Dictionary and not (uses as Dictionary).is_empty() and view != null and view.combat != null:
+						view.combat.potion_uses = uses
+						print("play: potions by tier %s" % [uses])
+						if Game.busy_changed.is_connected(potion_job[0]):
+							Game.busy_changed.disconnect(potion_job[0]))
+		Game.busy_changed.connect(potion_job[0])
+		potion_job[0].call(Game.busy)
+		# the hero's death (combat.gd _hero_falls): what he wears loses durability (vendors.gd wear)
+		view.combat.hero_died.connect(func():
+			print("play: the hero died, %d worn things lose durability" % int(vendors.wear(inventory)))
+			SaveGame.note_death(int(plan.get("world", -1)), view.hero.position if view.hero != null else Vector3.ZERO))
+	if view.ambient != null:
+		view.ambient.vendors = vendors
+	_step("vendors and loot")
+	print("prologue: class %d, %d starting things worn" % [class_sno, inventory.equipped.size()])
+	if ui == null:
+		return
+	hud.vendors = vendors
+	var woman: bool = female or String(Game.storage.sno_info(int(view.play_actor)).get("name", "")).ends_with("F")
+	var layer := CanvasLayer.new()
+	layer.layer = 4   # under a cutscene's layer (5)
+	add_child(layer)
+	bag = UiInventory.new()
+	layer.add_child(bag)
+	if not bag.setup(Game.storage, ui, items, inventory, {"female": woman, "name": String(SaveGame.part("hero").get("name", ""))}):
+		bag.queue_free()
+		bag = null
+	else:
+		if hero.get("model") != null:
+			bag.set_model(hero.model)   # the hero's model in the character panel
+		bag.set_stats({"hitpoints": float(hero.life_max)})
+		if skills != null and bag.has_method("set_skills"):
+			bag.set_skills(skills)   # the Abilities page spends and gives back points through skills.gd
+	# the things' own sounds (item_sound.gd): put on, picked up, dropped, used, bought, sold, made
+	_step("character panel")
+	var item_sound := ItemSound.new()
+	add_child(item_sound)
+	item_sound.clip_sound_of = func(): return view.get("clip_sound") if view != null else null
+	item_sound.fight_of = func(): return view.get("combat") if view != null else null
+	item_sound.setup(Game.storage, inventory, bag, null, loot)
+	if dress_check != "":
+		InventoryLook.check_in_play(self, Game.storage, int(view.play_actor), inventory, items, Game.run, bag, dress_check)
+	_step("item sounds")
+	shop = UiVendor.new()
+	layer.add_child(shop)
+	if not shop.setup(Game.storage, ui, items, inventory, vendors, {"level": int(hero.level), "class_sno": class_sno, "female": woman}):
+		shop.queue_free()
+		shop = null
+		return
+	# the shop stands with the bag beside it (things are sold by dragging them over)
+	_step("shop window")
+	shop.opened.connect(func(_who):
+		if bag != null:
+			bag.open())
+	shop.closed.connect(func(_who):
+		if bag != null:
+			bag.close())
+	# a tab that takes the hero's gear turns the open bag to it
+	shop.bag_tab_wanted.connect(func(tab):
+		if bag != null and bag.is_open() and int(bag.tab) != int(tab):
+			bag.show_tab(int(tab)))
+	item_sound.add_shop(shop)
+	# a healer restores that part of the hero's life (vendors.heal)
+	shop.healed.connect(func(res):
+		if is_instance_valid(view.hero) and float(view.hero.life_max) > 0.0:
+			view.hero.life = maxf(float(view.hero.life), float(view.hero.life_max) * float(res.get("life", 0.0)))
+		print("prologue: healed: %s" % str(res)))
+	# the person's words at an event of the shop (VendorDefinition.arEventConversations)
+	shop.said.connect(func(conv):
+		if runner != null and is_instance_valid(runner) and not runner.talking and int(conv) > 0:
+			runner._talk(int(conv), ""))
+
+
+# For checks (--shop-shot): the shop of the nearest person who sells, and a picture of the window.
+func _shop_picture() -> void:
+	if shop == null or view.ambient == null:
+		print("prologue: shop picture: no shop screen")
+		return
+	var best := {}
+	for a in view.ambient.actors:
+		if is_instance_valid(a.node) and vendors.category(int(a.get("actor", -1))) == "vendor":
+			if best.is_empty() or (a.node as Node3D).position.distance_to(view.hero.position) < (best.node as Node3D).position.distance_to(view.hero.position):
+				best = a
+	if best.is_empty():
+		print("prologue: shop picture: no vendor among the %d actors" % view.ambient.actors.size())
+		return
+	print("prologue: shop picture: actor %d at %.1f m" % [int(best.actor), (best.node as Node3D).position.distance_to(view.hero.position)])
+	if not shop.open(int(best.actor)):
+		print("prologue: shop picture: the shop did not open")
+		return
+	for i in 40:
+		await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(shop_shot)
+	print("prologue: shop picture saved: %s" % shop_shot)
+	shop.close()
+
+
+# For pictures (--shop-open=<actor sno>[:<service kind>][,<actor sno>...]): the window of any person of service by
+# its actor record, opened once the play stands and the shops' reading ahead is done, without
+# walking to the person (a blacksmith's tabs: --shop-open=1221314:repair). So that the tabs have
+# something to show, the hero gets gold, a few drawn things in the bag and worn things worn down
+# by two deaths: for the picture only, nothing of it is a rule. With --shop-shot the window's
+# picture is saved and the run quits. A person the records keep closed for the hero (the
+# jeweller before level 20) opens all the same here.
+func _shop_at_start() -> void:
+	if shop_open == "" or shop == null or not _vendors_ready or _loading != null or UiStash.to_adopt():
+		return
+	_shop_open_wait -= 1
+	if _shop_open_wait > 0:
+		return
+	# the check gives gold, things and wear: only a check's own save folder (--save-dir) takes them,
+	# never the player's hero and account
+	if SaveGame.dir == SaveGame.DEFAULT_DIR and SaveGame.current != "":
+		print("prologue: --shop-open is left out: it changes the save, and this is the player's own (give --save-dir)")
+		shop_open = ""
+		return
+	var asked := shop_open.split(",", false)
+	shop_open = ""
+	inventory.add_currency(0, 100000)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3
+	for kinds in [["weapon"], ["armor"], ["jewelry"], ["weapon"], ["armor"]]:
+		var inst: Dictionary = vendors.draw(kinds, int(view.hero.level), int(inventory.class_sno), rng)
+		if not inst.is_empty():
+			inventory.add(inst, 1)
+	vendors.wear(inventory)
+	vendors.wear(inventory)
+	inventory.add_currency(3, 500)   # the gambler's counter (eCurrency 3)
+	# gems of the first steps, for the jeweller's taking apart
+	for gem_name in ["Gem_Amethyst_01", "Gem_Amethyst_02", "Gem_Ruby_02", "Gem_Ruby_03", "Gem_Skull_04"]:
+		var gem_sno: int = vendors._item_named(gem_name)
+		if gem_sno > 0:
+			var stone: Dictionary = items.roll(gem_sno, int(view.hero.level), 0)
+			if not stone.is_empty():
+				var put: int = inventory.add(stone, 2)
+				print("prologue: shop at start: %s x2 put in the bag (%s): step %d, gives %s" % [gem_name, str(put), int(vendors.gem_step(stone)), str(vendors.gem_salvage_yield(stone))])
+	# a thing with more lines, for the occultist's entries. items.roll draws
+	# arAffixCountPerQuality lines less the rules "items.temper_slots_*": a magic thing 1, a
+	# rare 2, a legendary 3. A legendary is an item record of its own (eMagicType 1; the
+	# shops' draw leaves them out), so the first of them the hero may use that rolls 3 lines
+	vendors._read_pools()
+	var class_bit: int = 1 << int(items.class_index(int(inventory.class_sno))) if int(inventory.class_sno) > 0 else 0
+	var tried := 0
+	for cand_sno in vendors._item_facts:
+		var cf: Array = vendors._item_facts[cand_sno]
+		if cf.size() < 7 or int(cf[1]) != 1 or (int(cf[0]) & int(items.ITEM_FLAGS_NOT_FOUND)) != 0 or (class_bit != 0 and (int(cf[2]) & class_bit) == 0):
+			continue
+		tried += 1
+		if tried > 40:
+			break
+		var rich: Dictionary = items.roll(int(cand_sno), int(view.hero.level), 7, int(items.QUALITY_LEGENDARY))
+		if rich.is_empty() or vendors.enchant_choices(rich).size() < 3:
+			continue
+		inventory.add(rich, 1)
+		print("prologue: shop at start: a legendary \"%s\" (item %d, quality %d) put in the bag at try %d: %d lines may be changed" % [String(rich.get("name", "")), int(cand_sno), int(rich.get("quality", -1)), tried, vendors.enchant_choices(rich).size()])
+		break
+	if tried > 0:
+		print("prologue: shop at start: legendary items tried for three lines: %d" % tried)
+	# a sigil, for the occultist's taking apart
+	var sigil_sno: int = vendors._item_named("DungeonSigil_FracturedPeaks")
+	for sigil_seed in ([0, 1] if sigil_sno > 0 else []):
+		var sigil: Dictionary = items.roll(sigil_sno, int(view.hero.level), int(sigil_seed))
+		if not sigil.is_empty():
+			var put_s: int = inventory.add(sigil, 1)
+			print("prologue: shop at start: a sigil \"%s\" put in the bag (%s), tab %d, quality %d, gives %s" % [String(sigil.get("name", "")), str(put_s), int(inventory.tab_of(sigil)), int(sigil.get("quality", 0)), str(vendors.salvage_yield(sigil))])
+	if vendors.stash_count(0) == 0:
+		# something for the chest's picture: three tabs, drawn things of several kinds in the first
+		while vendors.stash_tabs.size() < 3:
+			vendors.stash_tabs.append({"name": "", "cells": []})
+		var cells: Array = vendors.stash_cells(0)
+		for i in 14:
+			var kept: Dictionary = vendors.draw([["weapon"], ["armor"], ["jewelry"]][i % 3], int(view.hero.level) + i * 3, int(inventory.class_sno), rng)
+			if not kept.is_empty() and i < cells.size():
+				cells[i] = kept
+	# several persons, one after another ("a:kind,b:kind"): each one's picture gets the actor's
+	# number before ".png"
+	for one in asked:
+		var parts := one.split(":")
+		var actor := int(parts[0])
+		var kind := String(parts[1]) if parts.size() > 1 else ""
+		# "a:kind:level": the window as a hero of that level sees it (a craftsman closed by level)
+		if not shop.hero.has("level_own"):
+			shop.hero["level_own"] = shop._level()
+		shop.hero["level"] = int(parts[2]) if parts.size() > 2 else int(shop.hero.level_own)
+		if shop.is_open():
+			shop.close()
+		var ok: bool = shop.open(actor, -1, kind, true)
+		print("prologue: shop at start: actor %d (%s, %s), tab \"%s\": %s, %d rows" % [actor, String(Game.storage.sno_info(actor).get("name", "?")), vendors.kind(actor), kind, "open" if ok else "did not open", shop._rows.get_child_count() if ok else 0])
+		if kind == "clicks":
+			# a craftsman's tabs pressed one after another with the mouse's own events, a picture
+			# of each, then the frame's cross
+			for i in 30:
+				await get_tree().process_frame
+			for e in shop._service_buttons.duplicate():
+				var tab_button: Button = e.button
+				if not is_instance_valid(tab_button) or tab_button.disabled:
+					continue
+				# "a:clicks:level:kind": only the tabs of that kind, for a short run
+				if parts.size() > 3 and String(e.service.get("kind", "")) != String(parts[3]):
+					continue
+				await _shop_click(tab_button)
+				var now := String(shop._service.get("kind", ""))
+				print("prologue: shop at start: a press on the tab \"%s\" (%s): the tab shown is \"%s\", %d rows, %d buttons" % [String(e.service.get("name", "")), String(e.service.get("kind", "")), now, shop._rows.get_child_count(), shop._tab_buttons.size()])
+				if shop_shot != "":
+					# a craftsman may have several tabs of one kind: the tab's place is in the name
+					get_viewport().get_texture().get_image().save_png("%s_%d_%d_%s.png" % [shop_shot.trim_suffix(".png"), actor, shop._service_buttons.find(e), now])
+				if now == "craft":                               # why a tab of recipes may stand empty
+					var hid := 0
+					var off := 0
+					var high := 0
+					var all_rc: Array = vendors.recipes(shop._service)
+					for rc in all_rc:
+						hid += 1 if bool(rc.get("hidden", false)) else 0
+						off += 1 if not bool(rc.get("active", true)) else 0
+						high += 1 if int(rc.get("required_level", 0)) > int(shop._level()) else 0
+					print("prologue: shop at start: the tab's %d recipes: %d hidden, %d not active, %d over the hero's level %d" % [all_rc.size(), hid, off, high, int(shop._level())])
+					# the list under the mouse's wheel: how far it goes and whether its last row is reached
+					var sc: ScrollContainer = shop._scroll
+					var bar := sc.get_v_scroll_bar()
+					var far := int(bar.max_value - bar.page)
+					print("prologue: shop at start: the list %.0f wide, its bar %.0f (shown: %s), a row %.0f" % [sc.size.x, bar.size.x, str(bar.visible), (shop._rows.get_child(0) as Control).size.x if shop._rows.get_child_count() > 0 else 0.0])
+					var over: Vector2 = sc.get_global_transform_with_canvas() * (sc.size * 0.5)
+					var mv := InputEventMouseMotion.new()
+					mv.position = over
+					mv.global_position = over
+					Input.parse_input_event(mv)
+					await get_tree().process_frame
+					var was := sc.scroll_vertical
+					for turn in 40:
+						for down in [true, false]:
+							var wheel := InputEventMouseButton.new()
+							wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+							wheel.pressed = down
+							wheel.position = over
+							wheel.global_position = over
+							Input.parse_input_event(wheel)
+						await get_tree().process_frame
+					print("prologue: shop at start: the wheel over the list (%d px high, rows %d px): from %d to %d of %d, the bar %s" % [int(sc.size.y), int(shop._rows.size.y), was, sc.scroll_vertical, far, "shown" if bar.visible else "not shown"])
+					if sc.scroll_vertical == was and int(shop._rows.size.y) > int(sc.size.y):
+						# why a list longer than its box does not move
+						var kids: Array = []
+						for ch in sc.get_children(true):
+							kids.append("%s %s min %s" % [ch.get_class(), ch.name, str((ch as Control).get_combined_minimum_size()) if ch is Control else ""])
+						sc.notification(Container.NOTIFICATION_SORT_CHILDREN)
+						await get_tree().process_frame
+						print("prologue: shop at start: the list sorted by hand: the bar's max %.0f page %.0f, the box %s, in the tree's sight %s" % [bar.max_value, bar.page, str(sc.size), str(sc.is_visible_in_tree())])
+						sc.scroll_vertical = 100
+						await get_tree().process_frame
+						print("prologue: shop at start: the list stands: the bar's max %.0f page %.0f, mode %d, set to 100 by hand -> %d; children: %s" % [bar.max_value, bar.page, sc.vertical_scroll_mode, sc.scroll_vertical, ", ".join(kids)])
+					if shop_shot != "" and sc.scroll_vertical != was:
+						get_viewport().get_texture().get_image().save_png("%s_%d_%d_%s_scrolled.png" % [shop_shot.trim_suffix(".png"), actor, shop._service_buttons.find(e), now])
+					await _shop_wheel("%d_%d_%s" % [actor, shop._service_buttons.find(e), now])
+					await _shop_bar_sounds(sc, "%d_%s" % [actor, now])
+					if bar.visible:
+						# the bar's handle dragged by the mouse: from its top part 60 down
+						sc.scroll_vertical = 0
+						await get_tree().process_frame
+						var track_box := bar.get_theme_stylebox("scroll")
+						var cuts := "no picture"
+						if track_box is StyleBoxTexture:
+							cuts = "%.0f %.0f %.0f %.0f" % [track_box.texture_margin_left, track_box.texture_margin_top, track_box.texture_margin_right, track_box.texture_margin_bottom]
+						var from: Vector2 = bar.get_global_transform_with_canvas() * Vector2(bar.size.x * 0.5, track_box.get_margin(SIDE_TOP) + 20.0)
+						var to: Vector2 = bar.get_global_transform_with_canvas() * Vector2(bar.size.x * 0.5, track_box.get_margin(SIDE_TOP) + 80.0)
+						for step in 4:                                # over it, pressed, moved, let go
+							var mev: InputEventMouse
+							if step == 1 or step == 3:
+								var grip := InputEventMouseButton.new()
+								grip.button_index = MOUSE_BUTTON_LEFT
+								grip.pressed = step == 1
+								mev = grip
+							else:
+								var pull := InputEventMouseMotion.new()
+								pull.relative = to - from if step == 2 else Vector2.ZERO
+								mev = pull
+							mev.button_mask = MOUSE_BUTTON_MASK_LEFT if step == 1 or step == 2 else 0
+							mev.position = from if step < 2 else to
+							mev.global_position = mev.position
+							Input.parse_input_event(mev)
+							await get_tree().process_frame
+						await get_tree().process_frame
+						print("prologue: shop at start: after the drag the mouse is on the bar, the tooltip is %s" % ("shown" if shop._tip.visible else "hidden"))
+						print("prologue: shop at start: the bar's handle dragged 60 down: the list from 0 to %d of %d; the track's cuts (left top right bottom) %s" % [sc.scroll_vertical, far, cuts])
+						if shop_shot != "":
+							get_viewport().get_texture().get_image().save_png("%s_%d_%d_%s_dragged.png" % [shop_shot.trim_suffix(".png"), actor, shop._service_buttons.find(e), now])
+						sc.scroll_vertical = was
+				if now == "unsocket":
+					# a gem set in the first thing that holds a socket, then the thing picked
+					# as the bag's right click does
+					for ci in inventory.cells(int(inventory.TAB_GEAR)).size():
+						var held: Dictionary = inventory.cell(int(inventory.TAB_GEAR), ci)
+						if held.is_empty() or int(items.max_sockets(held)) <= 0:
+							continue
+						if int(held.get("sockets", 0)) <= 0:
+							items.add_socket(held)
+						var set_ok: bool = items.set_gem(held, 0, int(vendors._item_named("Gem_Ruby_02")))
+						var took: String = shop.sell_cell(int(inventory.TAB_GEAR), ci)
+						print("prologue: shop at start: unsocket: a gem set in \"%s\" (%s), the pick answers \"%s\", its gems now %s; %s" % [String(held.get("name", "")), str(set_ok), took, str(held.get("gems", [])), _shop_state()])
+						break
+				if now == "add_socket" and shop._tab_slot_icon != null:
+					# the slot tab: a thing picked in the bag, paid as the hero stands, then with the materials
+					for ci in inventory.cells(int(inventory.TAB_GEAR)).size():
+						if shop.sell_cell(int(inventory.TAB_GEAR), ci) != "":
+							continue
+						for i in 10:
+							await get_tree().process_frame
+						var into: Dictionary = shop._socket_on
+						var had := int(into.get("sockets", 0))
+						print("prologue: shop at start: add socket: \"%s\" in the slot (%d / %d sockets), pay disabled: %s, button \"%s\", line \"%s\"" % [String(into.get("name", "")), had, int(items.max_sockets(into)), str(shop._pay_button.disabled), String(shop._pay_button.text).replace("\n", " | "), String(shop._pay_line.text).replace("\n", " | ")])
+						for nd in vendors.needs(vendors.service_recipe(shop._service), inventory, int(into.get("power", 0)), into):
+							inventory.add_currency(int(nd.item), int(nd.need))
+						shop._fill_things()
+						shop._layout()
+						for i in 10:
+							await get_tree().process_frame
+						if shop_shot != "":
+							get_viewport().get_texture().get_image().save_png("%s_%d_socket_chosen.png" % [shop_shot.trim_suffix(".png"), actor])
+						var gold_was := int(inventory.gold())
+						var off: bool = shop._pay_button.disabled
+						shop._pay_button.pressed.emit()
+						for i in 10:
+							await get_tree().process_frame
+						print("prologue: shop at start: add socket with the materials: pay disabled: %s, sockets %d -> %d, gold %d -> %d, the slot %s" % [str(off), had, int(into.get("sockets", 0)), gold_was, int(inventory.gold()), "kept" if not (shop._socket_on as Dictionary).is_empty() else "free"])
+						if shop_shot != "":
+							get_viewport().get_texture().get_image().save_png("%s_%d_socket_paid.png" % [shop_shot.trim_suffix(".png"), actor])
+						break
+				var picked_at := -1
+				if now in ["enchant", "imprint"] and shop._rows.get_child_count() == 0:
+					var order: Array = range(inventory.cells(int(inventory.TAB_GEAR)).size())
+					if now == "enchant":                             # the thing with the most lines first
+						order.sort_custom(func(x, y): return vendors.enchant_choices(inventory.cell(int(inventory.TAB_GEAR), x)).size() > vendors.enchant_choices(inventory.cell(int(inventory.TAB_GEAR), y)).size())
+					for ci in order:
+						if picked_at < 0 and shop.sell_cell(int(inventory.TAB_GEAR), ci) == "":
+							picked_at = ci
+					for i in 10:
+						await get_tree().process_frame
+				if now in ["enchant", "imprint"] and (picked_at >= 0 or shop._rows.get_child_count() > 0):
+					# the first thing chosen, then its first line (or the first aspect) taken
+					var first_row = shop._rows.get_child(0) if picked_at < 0 else null
+					var thing: Dictionary = first_row.payload.get("instance", {}) if picked_at < 0 else inventory.cell(int(inventory.TAB_GEAR), picked_at)
+					var lines_before := PackedStringArray()
+					for af in thing.get("affixes", []):
+						lines_before.append(String(af.get("text", "")))
+					var gold_before := int(inventory.gold())
+					if first_row != null:
+						shop._act(first_row)
+					for i in 10:
+						await get_tree().process_frame
+					var offered := PackedStringArray()
+					for rw in shop._rows.get_children():
+						if "name_label" in rw:
+							offered.append("%s [%s | %s]" % [String(rw.name_label.text), String(rw.needs_label.text), String(rw.price_label.text)])
+						else:
+							for part in rw.get_children():
+								if part is Label:
+									offered.append(String((part as Label).text))
+					print("prologue: shop at start: %s: \"%s\" chosen, %d rows: %s" % [now, String(thing.get("name", "")), offered.size(), " ; ".join(offered).left(600)])
+					if shop_shot != "":
+						get_viewport().get_texture().get_image().save_png("%s_%d_%d_%s_chosen.png" % [shop_shot.trim_suffix(".png"), actor, shop._service_buttons.find(e), now])
+					if shop._tab_slot_icon != null:
+						# a click on the slot empties it; the thing is then picked again
+						var click := InputEventMouseButton.new()
+						click.button_index = MOUSE_BUTTON_LEFT
+						click.pressed = true
+						shop._tab_slot_icon.gui_input.emit(click)
+						for i in 6:
+							await get_tree().process_frame
+						var left: Dictionary = shop._enchant_on if now == "enchant" else shop._imprint_on
+						print("prologue: shop at start: %s: a click on the slot: the slot is %s, picture %s, %d rows" % [now, "empty" if left.is_empty() else "NOT empty", str(shop._tab_slot_icon.texture != null), shop._rows.get_child_count()])
+						for ti in inventory.cells(inventory.TAB_GEAR).size():
+							if is_same(inventory.cell(inventory.TAB_GEAR, ti), thing):
+								shop.sell_cell(inventory.TAB_GEAR, ti)
+								break
+						for i in 6:
+							await get_tree().process_frame
+					if now == "enchant" and shop._affix_button != null:
+						shop._affix_button.pressed.emit()
+						for i in 10:
+							await get_tree().process_frame
+						print("prologue: shop at start: possible affixes: window %s, %d lines" % [str(shop._codex_veil != null), int(shop._affix_lines)])
+						if shop_shot != "":
+							get_viewport().get_texture().get_image().save_png("%s_%d_affixes.png" % [shop_shot.trim_suffix(".png"), actor])
+						shop._codex_close()
+					if now == "imprint" and shop._codex_on():
+						# the codex: opened by its button, the first aspect taken, paid by the foot's button
+						shop._codex_button.pressed.emit()
+						for i in 10:
+							await get_tree().process_frame
+						print("prologue: shop at start: codex open: %s, %d aspects, the button disabled: %s; a row %.0f high, the list %.0f" % [str(shop._codex_veil != null), shop._codex_entries.size(), str(shop._codex_button.disabled), (shop._codex_entries[0] as Control).size.y if not shop._codex_entries.is_empty() else 0.0, ((shop._codex_entries[0] as Control).get_parent().get_parent() as Control).size.y if not shop._codex_entries.is_empty() else 0.0])
+						if shop._codex_entries.size() > 2:
+							# the wheel: two rows down, one up - the list's top must be a row's top each time
+							var csc: ScrollContainer = (shop._codex_entries[0] as Control).get_parent().get_parent()
+							var tops := PackedStringArray()
+							for wheel in [MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_UP]:
+								var wev := InputEventMouseButton.new()
+								wev.button_index = wheel
+								wev.pressed = true
+								csc.gui_input.emit(wev)
+								await get_tree().process_frame
+								tops.append(str(csc.scroll_vertical))
+							print("prologue: shop at start: codex wheel down, down, up: the list at %s; the rows' tops %d, %d, %d" % [", ".join(tops), int((shop._codex_entries[0] as Control).position.y), int((shop._codex_entries[1] as Control).position.y), int((shop._codex_entries[2] as Control).position.y)])
+							if shop_shot != "":
+								get_viewport().get_texture().get_image().save_png("%s_%d_codex_scrolled.png" % [shop_shot.trim_suffix(".png"), actor])
+							await _shop_bar_sounds(csc, "codex")
+							csc.scroll_vertical = 0
+							await get_tree().process_frame
+						if not shop._codex_entries.is_empty() and items.has_method("aspect_ranks"):
+							var ar: Dictionary = items.aspect_ranks(int(vendors.imprint_choices(thing)[0].affix), thing)
+							print("prologue: shop at start: codex first row: %.0f high; ranks %s, highest %d by %s, by rank %s, line \"%s\"" % [(shop._codex_entries[0] as Control).size.y, str(ar.get("ranks", [])), int(ar.get("max_rank", 0)), String(ar.get("max_rank_by", "")), str(ar.get("by_rank", false)), String(ar.get("text", "")).left(200)])
+						if shop_shot != "":
+							get_viewport().get_texture().get_image().save_png("%s_%d_codex.png" % [shop_shot.trim_suffix(".png"), actor])
+						if not shop._codex_entries.is_empty():
+							(shop._codex_entries[0] as Button).pressed.emit()
+						for i in 10:
+							await get_tree().process_frame
+						print("prologue: shop at start: codex picked: aspect %d, open: %s, pay disabled: %s, line \"%s\"" % [int(shop._codex_affix), str(shop._codex_veil != null), str(shop._pay_button.disabled), String(shop._pay_line.text).replace("\n", " | ")])
+						for nd in vendors.needs(vendors.imprint_recipe(shop._service), inventory, int(thing.get("power", 0)), thing):
+							inventory.add_currency(int(nd.item), int(nd.need))
+						shop._fill_things()
+						shop._layout()
+						for i in 10:
+							await get_tree().process_frame
+						if shop_shot != "":
+							get_viewport().get_texture().get_image().save_png("%s_%d_codex_picked.png" % [shop_shot.trim_suffix(".png"), actor])
+						var seen := shop._codex_preview() as Dictionary
+						var cats := {}
+						for ca in vendors.imprint_choices(thing):
+							var cat := int((items._aspect_affixes.get(int(ca.affix), {}) as Dictionary).get("eCategory", -1))
+							cats[cat] = int(cats.get(cat, 0)) + 1
+						print("prologue: shop at start: codex preview: quality %d, aspect \"%s\", slot picture: %s; the fitting aspects by eCategory: %s" % [int(seen.get("quality", -1)), String((seen.get("aspect", {}) as Dictionary).get("name", "")), str(shop._tab_slot_made.texture != null), str(cats)])
+						shop._show_tip(shop._tab_slot_made, seen)
+						for i in 10:
+							await get_tree().process_frame
+						if shop_shot != "":
+							get_viewport().get_texture().get_image().save_png("%s_%d_codex_preview.png" % [shop_shot.trim_suffix(".png"), actor])
+						shop._tip.visible = false
+						print("prologue: shop at start: codex with the materials: pay disabled: %s, line \"%s\"" % [str(shop._pay_button.disabled), String(shop._pay_line.text).replace("\n", " | ")])
+						shop._pay_button.pressed.emit()
+						for i in 10:
+							await get_tree().process_frame
+						print("prologue: shop at start: codex paid: gold %d -> %d, aspect \"%s\"" % [gold_before, int(inventory.gold()), String((thing.get("aspect", {}) as Dictionary).get("name", ""))])
+					if now == "enchant" and not shop._enchant_radios.is_empty():
+						print("prologue: shop at start: enchant entries: the bag shows tab %d (gear is %d); an entry is %.0f high, the list %.0f" % [int(bag.tab) if bag != null else -1, int(inventory.TAB_GEAR), ((shop._enchant_radios[0].button as Button).get_parent() as Control).size.y, shop._scroll.size.y])
+						# the game's entries: nothing chosen, then the first line's radio, the
+						# foot's button as the hero stands and with the materials
+						var asked_e: Dictionary = vendors.enchant_recipe(shop._service, thing)
+						print("prologue: shop at start: enchant entries: %d, chosen line %d, pay disabled: %s, button \"%s\", line \"%s\"" % [shop._enchant_radios.size(), int(shop._enchant_line), str(shop._pay_button.disabled), String(shop._pay_button.text).replace("\n", " | "), String(shop._pay_line.text).replace("\n", " | ")])
+						(shop._enchant_radios[0].button as Button).pressed.emit()
+						for i in 6:
+							await get_tree().process_frame
+						print("prologue: shop at start: enchant entries: the first radio pressed: chosen line %d, radio on: %s, pay disabled: %s, line \"%s\"" % [int(shop._enchant_line), str((shop._enchant_radios[0].button as Button).button_pressed), str(shop._pay_button.disabled), String(shop._pay_line.text).replace("\n", " | ")])
+						for nd in vendors.needs(asked_e, inventory, int(thing.get("power", 0)), thing):
+							inventory.add_currency(int(nd.item), int(nd.need))
+						shop._fill_things()
+						shop._layout()
+						for i in 10:
+							await get_tree().process_frame
+						if shop_shot != "":
+							get_viewport().get_texture().get_image().save_png("%s_%d_enchant_entries.png" % [shop_shot.trim_suffix(".png"), actor])
+						var off_e: bool = shop._pay_button.disabled
+						var gold_e := int(inventory.gold())
+						shop._pay_button.pressed.emit()
+						for i in 10:
+							await get_tree().process_frame
+						var after_e := PackedStringArray()
+						for af in thing.get("affixes", []):
+							after_e.append(String(af.get("text", "")))
+						print("prologue: shop at start: enchant entries paid: pay disabled before: %s, gold %d -> %d, entries now %d, chosen line %d; lines before: %s; after: %s" % [str(off_e), gold_e, int(inventory.gold()), shop._enchant_radios.size(), int(shop._enchant_line), " / ".join(lines_before).left(200), " / ".join(after_e).left(200)])
+						if shop_shot != "":
+							get_viewport().get_texture().get_image().save_png("%s_%d_enchant_entries_paid.png" % [shop_shot.trim_suffix(".png"), actor])
+					elif shop._rows.get_child_count() > 0:
+						# first as the hero stands (the row may be short of a material), then
+						# with what the recipe asks put in his purse
+						var asked_of: Dictionary = vendors.enchant_recipe(shop._service, thing) if now == "enchant" else vendors.imprint_recipe(shop._service)
+						var short_why := String(shop._rows.get_child(0).payload.get("short", ""))
+						shop._act(shop._rows.get_child(0))
+						for i in 10:
+							await get_tree().process_frame
+						print("prologue: shop at start: %s as the hero stands: the row is short of \"%s\", gold %d -> %d, aspect \"%s\"" % [now, short_why, gold_before, int(inventory.gold()), String((thing.get("aspect", {}) as Dictionary).get("name", ""))])
+						if short_why != "":
+							for nd in vendors.needs(asked_of, inventory, int(thing.get("power", 0)), thing):
+								inventory.add_currency(int(nd.item), int(nd.need))
+							shop._fill_things()
+							shop._layout()
+							for i in 10:
+								await get_tree().process_frame
+							if shop_shot != "":
+								get_viewport().get_texture().get_image().save_png("%s_%d_%d_%s_paid.png" % [shop_shot.trim_suffix(".png"), actor, shop._service_buttons.find(e), now])
+							if shop._rows.get_child_count() > 0:
+								print("prologue: shop at start: %s with the materials: the row is short of \"%s\"" % [now, String(shop._rows.get_child(0).payload.get("short", ""))])
+								shop._act(shop._rows.get_child(0))
+								for i in 10:
+									await get_tree().process_frame
+						var lines_after := PackedStringArray()
+						for af in thing.get("affixes", []):
+							lines_after.append(String(af.get("text", "")))
+						print("prologue: shop at start: %s done: gold %d -> %d; lines before: %s; after: %s; aspect: %s" % [now, gold_before, int(inventory.gold()), " / ".join(lines_before), " / ".join(lines_after), String((thing.get("aspect", {}) as Dictionary).get("name", ""))])
+				await _shop_press_tab_buttons(actor, now)
+			var cross: Button = null
+			if shop._frame != null:
+				for ch in shop._frame.get_children():
+					if ch is Button:
+						cross = ch
+			if cross != null:
+				await _shop_click(cross)
+			print("prologue: shop at start: a press on the frame's cross: the window is %s" % ("still open" if shop.is_open() else "closed"))
+			continue
+		if shop_shot != "":
+			for i in 40:
+				await get_tree().process_frame
+			var path := shop_shot if asked.size() == 1 else "%s_%d.png" % [shop_shot.trim_suffix(".png"), actor]
+			get_viewport().get_texture().get_image().save_png(path)
+			print("prologue: shop at start: picture saved: %s" % path)
+		await _shop_wheel(str(actor))
+		if vendors.category(actor) == "stash":
+			await _shop_chest_buttons()
+	if shop_shot != "":
+		get_tree().quit()
+
+
+# For the run --shop-open=<actor>:clicks: the open tab's own buttons and its anvil pressed with
+# the mouse's events, and what that did to the bag, the purse and the save.
+func _shop_state() -> String:
+	var gear := 0
+	for c in inventory.cells(int(inventory.TAB_GEAR)):
+		if not (c as Dictionary).is_empty():
+			gear += 1
+	var stones := 0
+	for c in inventory.cells(int(inventory.TAB_SOCKETABLES)):
+		if not (c as Dictionary).is_empty():
+			stones += int((c as Dictionary).get("count", 1))
+	var bits := PackedStringArray()
+	for frag in ["GemMaterial_Amethyst", "GemMaterial_Ruby", "GemMaterial_Skull"]:
+		bits.append(str(int(inventory.currencies.get(int(vendors._item_named(frag)), 0))))
+	var keys := 0
+	for c in inventory.cells(int(inventory.TAB_KEYS)):
+		if not (c as Dictionary).is_empty():
+			keys += 1
+	bits.append("keys %d, powder %d" % [keys, int(inventory.currencies.get(int(vendors._item_named("CraftingMaterial_Salvage_Nightmare_Sigil_Powder")), 0))])
+	return "%d things in the bag, %d gems, fragments (amethyst/ruby/skull) %s, %d gold, %d things want repair" % [gear, stones, "/".join(bits), int(inventory.gold()), (vendors.repairable(inventory) as Array).size()]
+
+
+func _shop_cells(n: Node, out: Array) -> void:
+	if n is Control and "slot" in n and "tab" in n and "index" in n and (n as Control).is_visible_in_tree():
+		out.append(n)
+	for ch in n.get_children():
+		_shop_cells(ch, out)
+
+
+func _shop_press_tab_buttons(actor: int, tab_kind: String) -> void:
+	# the anvil pressed in, then a press on a thing of the bag
+	var anvil: Button = shop._tab_toggle
+	if anvil != null and is_instance_valid(anvil):
+		await _shop_click(anvil)
+		if tab_kind == "salvage" and bag != null:
+			print("prologue: shop at start: salvage: the bag shows tab %d, the panel takes tab %d" % [int(bag.tab), int(shop._salvage_tab())])
+		if tab_kind == "salvage" and bag != null and bag.is_open() and int(bag.tab) != int(shop._salvage_tab()):
+			bag.show_tab(int(shop._salvage_tab()))               # gems lie in the bag's other tab
+			for i in 10:
+				await get_tree().process_frame
+		var cells: Array = []
+		_shop_cells(get_tree().root, cells)
+		for c in cells:
+			if shop.is_ancestor_of(c):
+				continue
+			var inst = inventory.equipped.get(String(c.slot)) if String(c.slot) != "" else inventory.cell(int(c.tab), int(c.index))
+			if not (inst is Dictionary) or (inst as Dictionary).is_empty():
+				continue
+			var fits: bool = int(vendors.repair_cost(inst)) > 0 if tab_kind == "repair" else (String(c.slot) == "" and int(c.tab) == int(shop._salvage_tab()) and not (shop._salvages(inst) as Array).is_empty())
+			if not fits:
+				continue
+			var before := _shop_state()
+			await _shop_click(c)
+			print("prologue: shop at start: the anvil is %s; a press on \"%s\" in the bag: before %s; after %s" % ["pressed in" if anvil.button_pressed else "NOT pressed in", String((inst as Dictionary).get("name", "")), before, _shop_state()])
+			break
+		if shop_shot != "":
+			get_viewport().get_texture().get_image().save_png("%s_%d_%s_after.png" % [shop_shot.trim_suffix(".png"), actor, tab_kind])
+		if is_instance_valid(anvil) and anvil.button_pressed:
+			await _shop_click(anvil)
+	var first := true
+	var order: Array = shop._tab_buttons.duplicate()
+	order.sort_custom(func(x, y): return int(String(x.what).ends_with("_all")) < int(String(y.what).ends_with("_all")))   # "all" last
+	var whats: Array = []
+	for o in order:
+		whats.append(String(o.what))
+	for what_now in whats:
+		# a press builds the tab anew: the button is looked up again by what it does
+		var e = null
+		for o in shop._tab_buttons:
+			if String(o.what) == String(what_now) and is_instance_valid(o.button):
+				e = o
+		if e == null:
+			continue
+		var b: Button = e.button
+		if b.disabled or not (String(e.what) in ["repair_all", "salvage_0", "salvage_1", "gems_2", "gems_3", "gems_4", "gems_all"]):
+			continue
+		var before := _shop_state()
+		var said := b.text                               # the press may build the tab anew
+		await _shop_click(b)
+		var q: Control = shop._stash.asking()
+		var asked_now := q != null
+		if q != null:
+			if shop_shot != "" and first:
+				get_viewport().get_texture().get_image().save_png("%s_%d_%s_question.png" % [shop_shot.trim_suffix(".png"), actor, tab_kind])
+			if first:                                        # first "no": nothing may change
+				await _shop_click(q.find_child("No", true, false))
+				print("prologue: shop at start: \"%s\" then \"no\": before %s; after %s; the question is %s" % [said, before, _shop_state(), "gone" if shop._stash.asking() == null else "still there"])
+				if not is_instance_valid(b):
+					break
+				await _shop_click(b)
+				q = shop._stash.asking()
+			first = false
+			if q != null:
+				await _shop_click(q.find_child("Yes", true, false))
+		print("prologue: shop at start: a press on \"%s\" (%s)%s: before %s; after %s" % [said, String(e.what), " (asked, \"yes\")" if asked_now else " (not asked)", before, _shop_state()])
+	if shop_shot != "":
+		for i in 5:
+			await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png("%s_%d_%s_buttons_after.png" % [shop_shot.trim_suffix(".png"), actor, tab_kind])
+	# the save: written, read back, and the bag in it as it stands
+	if SaveGame.current != "" and SaveGame.save("", "the shop check"):
+		var body: Dictionary = SaveGame.read(SaveGame.current)
+		var want: String = JSON.stringify(JSON.parse_string(JSON.stringify(inventory.to_save())))
+		print("prologue: shop at start: saved after the tab \"%s\": the file read back holds the bag as it stands: %s (%s)" % [tab_kind, str(_shop_holds(body, want)), _shop_state()])
+
+
+func _shop_holds(v, want: String) -> bool:
+	if v is Dictionary:
+		if JSON.stringify(v) == want:
+			return true
+		for k in v:
+			if _shop_holds(v[k], want):
+				return true
+	elif v is Array:
+		for x in v:
+			if _shop_holds(x, want):
+				return true
+	return false
+
+
+# For checks: the chest's buttons pressed one after another, none that spends or loses anything;
+# what each sounded is printed by _shop_click.
+func _shop_chest_buttons() -> void:
+	var st = shop._stash
+	print("prologue: shop at start: the chest: the chosen tab, the button of one more tab, the first tab again")
+	await _shop_click(st._tabs_row.get_child(int(vendors.stash_tab)))
+	if st._tabs_row.get_child_count() > int(vendors.stash_tab_count()):
+		await _shop_click(st._tabs_row.get_child(st._tabs_row.get_child_count() - 1))
+		await _shop_click(st._tabs_row.get_child(0))
+	print("prologue: shop at start: the chest: a filter's box ticked, cleared; the filters cleared; the name's edit")
+	if not st._filter_buttons.is_empty():
+		await _shop_click(st._filter_buttons[0].button)
+		await _shop_click(st._filter_buttons[0].button)
+	if st._clear != null and st._clear.is_visible_in_tree():
+		await _shop_click(st._clear)
+	if st._edit_button != null and st._edit_button.is_visible_in_tree():
+		await _shop_click(st._edit_button)
+
+
+# For checks: a list's scroll bar under the mouse and pressed; whether the style's two sounds play.
+func _shop_bar_sounds(sc: ScrollContainer, tag: String) -> void:
+	var bar := sc.get_v_scroll_bar()
+	if not bar.is_visible_in_tree():
+		print("prologue: shop at start: %s: no bar to sound" % tag)
+		return
+	sc.scroll_vertical = 0
+	await get_tree().process_frame
+	var sounds = load("res://viewer/ui_sound.gd")
+	var style: int = sounds.name_hash("Scrollbar")
+	var on: Vector2 = bar.get_global_transform_with_canvas() * Vector2(bar.size.x * 0.5, 30.0)
+	var off: Vector2 = sc.get_global_transform_with_canvas() * (sc.size * 0.5)
+	var told := PackedStringArray()
+	for kind in ["scroll_over", "scroll_click"]:
+		if kind == "scroll_over":
+			for at in [off, on]:
+				var mv := InputEventMouseMotion.new()
+				mv.position = at
+				mv.global_position = at
+				Input.parse_input_event(mv)
+				await get_tree().process_frame
+		else:
+			for down in [true, false]:
+				var press := InputEventMouseButton.new()
+				press.button_index = MOUSE_BUTTON_LEFT
+				press.pressed = down
+				press.position = on
+				press.global_position = on
+				Input.parse_input_event(press)
+		var sound := -1
+		var heard := 0                               # the most voices with this sound at once
+		var from := Time.get_ticks_msec()
+		while Time.get_ticks_msec() - from < 1500:
+			await get_tree().process_frame
+			sound = sounds.sound_of(Game.storage, sounds._dialogs, 468977, style, kind)
+			var voices := 0
+			for p in sounds._players:
+				if is_instance_valid(p) and p.playing and p.stream != null and is_same(p.stream, sounds._streams.get(sound)):
+					voices += 1
+			heard = maxi(heard, voices)
+		told.append("%s: sound %d, voices %d" % [kind, sound, heard])
+	print("prologue: shop at start: %s: the bar's sounds: %s; the bar's enter signal has %d listeners" % [tag, "; ".join(told), bar.mouse_entered.get_connections().size()])
+
+
+# For checks: the open window's list under the mouse's wheel, two rows down and one up - a row's
+# top must stand at the list's top each time. The list is left at its start.
+func _shop_wheel(tag: String) -> void:
+	var sc: ScrollContainer = shop._scroll
+	if not shop.is_open() or not sc.get_v_scroll_bar().visible or shop._rows.get_child_count() < 3:
+		print("prologue: shop at start: %s: no list to scroll" % tag)
+		return
+	sc.scroll_vertical = 0
+	var over: Vector2 = sc.get_global_transform_with_canvas() * (sc.size * 0.5)
+	var hover := InputEventMouseMotion.new()
+	hover.position = over
+	hover.global_position = over
+	Input.parse_input_event(hover)
+	await get_tree().process_frame
+	var stops := PackedStringArray()
+	for way in [MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_UP]:
+		for down in [true, false]:
+			var notch := InputEventMouseButton.new()
+			notch.button_index = way
+			notch.pressed = down
+			notch.position = over
+			notch.global_position = over
+			Input.parse_input_event(notch)
+		for i in 2:
+			await get_tree().process_frame
+		stops.append(str(sc.scroll_vertical))
+	var tops := PackedStringArray()
+	for i in 3:
+		tops.append(str(int((shop._rows.get_child(i) as Control).position.y)))
+	print("prologue: shop at start: %s: the list's wheel down, down, up: at %s; the rows' tops %s" % [tag, ", ".join(stops), ", ".join(tops)])
+	if shop_shot != "":
+		get_viewport().get_texture().get_image().save_png("%s_%s_by_row.png" % [shop_shot.trim_suffix(".png"), tag])
+	# the tooltip after a turn of the wheel with the mouse at rest: first as the engine leaves it
+	# (the rule off for this run only, not written), then with the rule; after 2 frames and
+	# after half a second
+	const TIP_RULE := "vendors.tip_follows_scroll"
+	var had = Rules._own.get(TIP_RULE)
+	var named := func(r) -> String: return String(r.name_label.text) if r != null and is_instance_valid(r) else "none"
+	for follows in [false, true]:
+		Rules._own[TIP_RULE] = follows
+		sc.scroll_vertical = 0
+		await get_tree().process_frame
+		for x in [1.0, 0.0]:                                 # a real move, so that the start is right
+			var nudge := InputEventMouseMotion.new()
+			nudge.position = over + Vector2(x, 0)
+			nudge.global_position = nudge.position
+			nudge.relative = Vector2(1.0 - 2.0 * x, 0)
+			Input.parse_input_event(nudge)
+			await get_tree().process_frame
+			await get_tree().process_frame
+		var said := PackedStringArray(["before: tip \"%s\", under the mouse \"%s\"" % [named.call(shop._tip_row) if shop._tip.visible else "hidden", named.call(shop._row_under(over))]])
+		for down in [true, false]:
+			var turn := InputEventMouseButton.new()
+			turn.button_index = MOUSE_BUTTON_WHEEL_DOWN
+			turn.pressed = down
+			turn.position = over
+			turn.global_position = over
+			Input.parse_input_event(turn)
+		for wait in ["2 frames", "0.5 s"]:
+			if wait == "2 frames":
+				await get_tree().process_frame
+				await get_tree().process_frame
+			else:
+				await get_tree().create_timer(0.5).timeout
+			said.append("%s: tip \"%s\", under the mouse \"%s\"" % [wait, named.call(shop._tip_row) if shop._tip.visible else "hidden", named.call(shop._row_under(over))])
+		print("prologue: shop at start: %s: the tooltip %s: %s" % [tag, "with the rule" if follows else "without the rule", "; ".join(said)])
+	if had == null:
+		Rules._own.erase(TIP_RULE)
+	else:
+		Rules._own[TIP_RULE] = had
+	if shop_shot != "":
+		get_viewport().get_texture().get_image().save_png("%s_%s_tip.png" % [shop_shot.trim_suffix(".png"), tag])
+	sc.scroll_vertical = 0
+
+
+# A press of the left mouse button on a control's middle, as the mouse sends it; some frames after.
+var _shop_heard: Array = []      # the button sounds asked for since the last _shop_click
+func _shop_hear(kind: String, sound: int) -> void:
+	_shop_heard.append("%s %d" % [kind, sound])
+
+func _shop_click(c: Control) -> void:
+	if shop._stash != null and not shop._stash.button_sounded.is_connected(_shop_hear):
+		shop._stash.button_sounded.connect(_shop_hear)
+	_shop_heard.clear()
+	var at: Vector2 = c.get_global_transform_with_canvas() * (c.size * 0.5)
+	var move := InputEventMouseMotion.new()
+	move.position = at
+	move.global_position = at
+	Input.parse_input_event(move)
+	await get_tree().process_frame
+	for down in [true, false]:
+		var press := InputEventMouseButton.new()
+		press.button_index = MOUSE_BUTTON_LEFT
+		press.pressed = down
+		press.position = at
+		press.global_position = at
+		Input.parse_input_event(press)
+		await get_tree().process_frame
+	for i in 20:
+		await get_tree().process_frame
+	print("prologue: shop at start: a click at %.0f, %.0f: button sounds: %s" % [at.x, at.y, ", ".join(_shop_heard) if not _shop_heard.is_empty() else "none"])
+
+
+# For checks (--service-check): what a player's use of the persons of service does, without a
+# picture (it runs without a window too). The hero's "interacted" is sent as when he reaches a
+# clicked person; the goods are bought and sold with mouse presses on the screen's rows.
+func _service_check() -> void:
+	var bad := 0
+	var say := func(what: String, ok: bool) -> int:
+		print("service check: %s %s" % ["ok  " if ok else "FAIL", what])
+		return 0 if ok else 1
+	var hero = view.hero
+	for i in 900:                     # the quest's last words first
+		if runner == null or not is_instance_valid(runner) or not runner.talking:
+			break
+		await get_tree().process_frame
+	var near := {}                    # category -> the nearest actor of it
+	for a in view.ambient.actors:
+		var cat: String = vendors.category(int(a.get("actor", -1)))
+		if cat == "" or not is_instance_valid(a.node):
+			continue
+		if not near.has(cat) or (a.node as Node3D).position.distance_to(hero.position) < (near[cat].node as Node3D).position.distance_to(hero.position):
+			near[cat] = a
+	print("service check: persons of service here: %s; the list of items by type whole: %s" % [str(near.keys()), str(vendors.warm(0))])
+	for cat in near:
+		var a: Dictionary = near[cat]
+		bad += say.call("%s %d can be used (ambient.usable)" % [cat, int(a.actor)], view.ambient.usable(a, []))
+		bad += say.call("%s %d has a mark for the map and over the head (hud._service_icon)" % [cat, int(a.actor)], hud._service_icon(a) != null)
+	if near.has("healer"):
+		var h: Dictionary = near["healer"]
+		hero.life = maxf(1.0, float(hero.life_max) * 0.25)
+		inventory.use_potion()
+		var charges := int(inventory.potions)
+		hero.interacted.emit(h)
+		await get_tree().process_frame
+		bad += say.call("the healer fills the life (%.0f of %.0f) and the charges (%d -> %d of %d), with no screen" % [float(hero.life), float(hero.life_max), charges, int(inventory.potions), int(inventory.potions_max)],
+			is_equal_approx(float(hero.life), float(hero.life_max)) and int(inventory.potions) == int(inventory.potions_max) and not shop.is_open())
+		while runner != null and is_instance_valid(runner) and runner.talking:
+			await get_tree().process_frame
+	if near.has("vendor"):
+		var v: Dictionary = near["vendor"]
+		var from: Vector3 = hero.position
+		# the player's own click: the place of the vendor's body on the screen, hero.click there,
+		# the hero walks up and uses the vendor
+		var body: Vector3 = (v.node as Node3D).position
+		var sp = hud._to_screen(body + Vector3(0, 0, 1.0))
+		var steered: bool = hero.controlled
+		hero.controlled = true
+		var dist: float = hero.position.distance_to(body)
+		var clicked: bool = sp != null and get_viewport().get_visible_rect().has_point(sp) and hero.click(sp)
+		var frames := 0
+		while clicked and not shop.is_open() and frames < 900:
+			frames += 1
+			await get_tree().process_frame
+		hero.controlled = steered
+		bad += say.call("a click on the vendor at %s on the screen (%.1f m away, steering was %s) walks the hero up and opens the shop and the bag (after %d frames, %.1f m away)" % [str(sp), dist, str(steered), frames, hero.position.distance_to(body)],
+			clicked and shop.is_open() and bag != null and bag.is_open())
+		if not shop.is_open():        # the rest is checked all the same
+			hero.position = body + Vector3(1.5, 0, 0)
+			hero.interacted.emit(v)
+		for i in 5:
+			await get_tree().process_frame
+		var rows: Array = shop._rows.get_children()
+		bad += say.call("the shop shows goods (%d rows)" % rows.size(), not rows.is_empty())
+		if not rows.is_empty():
+			var row = rows[0]
+			var inst: Dictionary = row.payload.get("instance", {})
+			var price: int = vendors.price_buy(inst, int(v.actor))
+			var press := func(control: Control, button: int) -> void:
+				var mv := InputEventMouseMotion.new()
+				mv.position = control.get_global_rect().get_center()
+				mv.global_position = mv.position
+				get_viewport().push_input(mv)
+				var under := get_viewport().gui_get_hovered_control()
+				print("service check: the mouse at %s is over %s" % [str(mv.position), str(under.get_path()) if under != null else "nothing"])
+				var e := InputEventMouseButton.new()
+				e.button_index = button
+				e.pressed = true
+				e.position = control.get_global_rect().get_center()
+				e.global_position = e.position
+				get_viewport().push_input(e)
+			press.call(row, MOUSE_BUTTON_RIGHT)
+			await get_tree().process_frame
+			bad += say.call("a right press on %s (price %d) with %d gold buys nothing" % [String(inst.get("name", "?")), price, inventory.gold()], inventory.gold() >= price or shop._rows.get_child_count() == rows.size())
+			inventory.add_currency(vendors.currency(int(v.actor)), price + 7)
+			shop._fill()
+			await get_tree().process_frame
+			if shop_shot != "":           # with --shop-shot: the picture of the shop the player opened
+				for i in 40:
+					await get_tree().process_frame
+				get_viewport().get_texture().get_image().save_png(shop_shot)
+				print("service check: picture saved: %s" % shop_shot)
+			var n: int = shop._rows.get_child_count()
+			press.call(shop._rows.get_child(0), MOUSE_BUTTON_RIGHT)
+			await get_tree().process_frame
+			await get_tree().process_frame
+			bad += say.call("a right press with the gold buys it: 7 gold left (%d), one row fewer (%d -> %d)" % [inventory.gold(), n, shop._rows.get_child_count()],
+				inventory.gold() == 7 and shop._rows.get_child_count() == n - 1)
+			var tab: int = inventory.tab_of(inst)
+			var at := -1
+			var cells: Array = inventory.cells(tab)
+			for i in cells.size():
+				if not (cells[i] as Dictionary).is_empty() and int(cells[i].get("sno", 0)) == int(inst.get("sno", -1)):
+					at = i
+			var gets: int = vendors.price_sell(inst)
+			# the bought thing dragged with the mouse from its cell of the bag onto the shop's first row
+			var cell: Control = null
+			var stack: Array = [bag]
+			while not stack.is_empty():
+				var node: Node = stack.pop_back()
+				if node is Control and ("tab" in node) and ("index" in node) and ("slot" in node) and int(node.get("tab")) == tab and int(node.get("index")) == at and (node as Control).is_visible_in_tree():
+					cell = node
+				stack.append_array(node.get_children())
+			if cell != null and at >= 0 and shop._rows.get_child_count() > 0:
+				var a0: Vector2 = cell.get_global_rect().get_center()
+				var a1: Vector2 = (shop._rows.get_child(0) as Control).get_global_rect().get_center()
+				var mouse := func(pos: Vector2, pressed, moved: Vector2) -> void:
+					var e: InputEvent
+					if pressed == null:
+						e = InputEventMouseMotion.new()
+						e.relative = moved
+						e.button_mask = MOUSE_BUTTON_MASK_LEFT
+					else:
+						e = InputEventMouseButton.new()
+						e.button_index = MOUSE_BUTTON_LEFT
+						e.pressed = pressed
+					e.position = pos
+					e.global_position = pos
+					get_viewport().push_input(e)
+				mouse.call(a0, true, Vector2.ZERO)
+				await get_tree().process_frame
+				for k in 6:
+					mouse.call(a0.lerp(a1, (k + 1) / 6.0), null, (a1 - a0) / 6.0)
+					await get_tree().process_frame
+				var dragging: bool = get_viewport().gui_is_dragging()
+				mouse.call(a1, false, Vector2.ZERO)
+				await get_tree().process_frame
+				await get_tree().process_frame
+				bad += say.call("the thing dragged from the bag's cell %s onto the shop at %s is sold for %d (dragging %s, gold %d, buy-back %d)" % [str(a0), str(a1), gets, str(dragging), inventory.gold(), vendors.buyback.size()],
+					inventory.gold() == 7 + gets and vendors.buyback.size() == 1)
+				if inventory.gold() == 7 + gets:
+					at = -1
+			else:
+				bad += say.call("the bag's cell of the bought thing is on the screen (tab %d, cell %d)" % [tab, at], false)
+			if at >= 0:
+				bad += say.call("the bought thing is sold back for %d (it was bought for %d)" % [gets, price], at >= 0 and vendors.sell(int(v.actor), inventory, tab, at) == "" and inventory.gold() == 7 + gets and gets < price)
+		hero.position += Vector3(float(vendors.service(int(v.actor)).get("reach", 2.5)) + 6.0, 0, 0)
+		for i in 5:
+			await get_tree().process_frame
+		bad += say.call("walking away closes the shop and the bag", not shop.is_open() and not bag.is_open())
+		hero.position = from
+	print("service check: %d failed" % bad)
+
+
+const SUB_OVER_BAR := 0.2
+# The HUD (minimap, objective tracker) stands only while the player steers: not over a cutscene.
+func _process(_dt: float) -> void:
+	_world_watch(_dt)
+	if vendors != null:
+		vendors.tick(_dt)   # the clock the shops' goods change by
+		# What the first shop reads (the list of items by type, the pools, a thing of each kind
+		# described) is read ahead on the worker, a part per job, whenever no other job runs and
+		# no loading screen stands: never on this thread beside a job.
+		if not _vendors_ready and not Game.busy and _loading == null and (shop == null or not shop.is_open()) and view != null and view.hero != null and inventory != null:
+			var lv := int(view.hero.level)
+			var cls := int(inventory.class_sno)
+			var v = vendors
+			var pictures = shop.ui if shop != null else null   # the SwUi with its frames built
+			Game.run(func():
+				if not v.warm(Rules.whole("vendors.warm_job_usec", 40000)):
+					return false
+				# the chest's window: its records, sheets of pictures and plates, a part per job
+				if not UiStash.read_ahead(v.storage, pictures, Rules.whole("vendors.warm_job_usec", 40000)):
+					return false
+				if not v.prime(lv, cls, Rules.whole("vendors.warm_job_usec", 40000)):
+					return false
+				# the sheets of the craftsmen's tab pictures
+				if not UiStash.read_sheets(v.storage, pictures, v.tab_pictures(), Rules.whole("vendors.warm_job_usec", 40000)):
+					return false
+				# the craftsmen's tab panels: their dialogs, pictures and plates
+				return UiStash.read_panels(v.storage, pictures, v.tab_panels(), Rules.whole("vendors.warm_job_usec", 40000)),
+				func(r): _vendors_ready = bool(r))
+		# what the shops' reading ahead left as images becomes textures, a sheet per frame
+		if _vendors_ready and shop != null and UiStash.to_adopt() and _loading == null and not shop.is_open():
+			shop.take_read_ahead(Rules.whole("vendors.adopt_frame_usec", 3000))
+		# the names of the persons of service met since (the first text of a record costs most of
+		# a second): read on the worker, so a window opens without waiting for them
+		if _vendors_ready and not Game.busy and _loading == null and vendors.names_todo() > 0 and (shop == null or not shop.is_open()):
+			var named = vendors
+			Game.run(func():
+				named.read_names()
+				return true,
+				func(_r): pass)
+		_shop_at_start()
+	# a cutscene plays its own music and voices: the area's sound and the steps are silent meanwhile
+	var in_igc: bool = igc_player != null and is_instance_valid(igc_player) and bool(igc_player.get("playing"))
+	if in_igc:
+		_igc_pending = false   # its first frame is here
+	# for checks (--rise-check): what the screen shows while a cutscene is awaited with no loading picture
+	if _igc_pending and _loading == null:
+		_gap_frames += 1
+		if _gap_frames == 20:
+			# (the option is read here: its own reading comes with the cutscene's start)
+			for a in OS.get_cmdline_user_args():
+				if a.begins_with("--rise-check="):
+					var gap_png := "%s_gap.png" % a.trim_prefix("--rise-check=").split(",")[0]
+					get_viewport().get_texture().get_image().save_png(gap_png)
+					print("prologue: rise check: 20 frames without a loading picture before the cutscene: picture %s" % gap_png)
+	in_igc = in_igc or _igc_pending   # nor while one is asked for and not playing yet
+	in_igc = in_igc or _loading != null   # nor under a loading screen (the world is not standing yet)
+	if view != null and view.get("area_sound") != null and is_instance_valid(view.area_sound):
+		view.area_sound.muted = in_igc
+		if not (igc_player != null and is_instance_valid(igc_player) and bool(igc_player.get("playing"))):
+			view.area_sound.cutscene_music = -1   # the cutscene is over: its music gives way
+		if view.get("step_sound") != null and is_instance_valid(view.step_sound):
+			view.step_sound.muted = in_igc
+	if hud != null and is_instance_valid(hud):
+		hud.visible = not (igc_player != null and is_instance_valid(igc_player) and igc_player.get("playing")) and not (talk != null and talk.panel_open)
+		# a cutscene closes the bag and the shop
+		if igc_player != null and is_instance_valid(igc_player) and igc_player.get("playing"):
+			if shop != null and shop.is_open():
+				shop.close()
+			if bag != null and bag.is_open():
+				bag.close()
+		if talk != null:
+			talk.visible = not (igc_player != null and is_instance_valid(igc_player) and igc_player.get("playing"))
+			talk.log_covered = shop != null and is_instance_valid(shop) and shop.is_open()   # the shop's goods stand there
+		# ours: over the bottom bar (the ActionBar's template is 505 of the 1200 design rows high,
+		# its standing parts the lowest SUB_OVER_BAR of the screen) the subtitle stands higher
+		if subtitle != null and hud.get("bar_root") != null:
+			var vh := float(get_viewport().get_visible_rect().size.y)
+			subtitle.offset_bottom = -(vh * SUB_OVER_BAR if hud.visible else 90.0)
+			subtitle.offset_top = subtitle.offset_bottom - subtitle.size.y
+
+
+# The area's name over the minimap: the level area's own name text, else its fog of war's
+# szUITextName (HYPOTHESIS: the label the game shows there; the game's picture shows the zone).
+func _area_name() -> String:
+	var la := int(plan.get("level_area", -1))
+	if la <= 0:
+		return ""
+	var s: String = Game.storage.text(la, "Name")
+	print("prologue: area name of %d: \"%s\"" % [la, s])
+	if s != "":
+		return s
+	var r = JSON.parse_string(Game.storage.record_json(la))
+	if r is Dictionary and r.get("snoFogOfWar") is Dictionary:
+		var f = JSON.parse_string(Game.storage.record_json(int(r.snoFogOfWar.sno)))
+		if f is Dictionary:
+			print("prologue: fog of war %s: %s" % [r.snoFogOfWar.get("name", "?"), f.get("szUITextName", "")])
+			var key := String(f.get("szUITextName", ""))
+			if key != "":
+				return key
+	return ""
+
+
+# The weather of a part of the story. No record names it (0 records point to
+# weather_FracturedPeaks_prologue, a night at every hour with its own snowfall: the server sets it),
+# so ours, by the names: while the quest's name holds STORY_WORDS' word, the weather named as the
+# level area's with that word added ("weather_FracturedPeaks_Cave" -> "..._Cave_prologue"), or as
+# its region's ("weather_FracturedPeaks_Nevesk" -> "weather_FracturedPeaks_prologue").
+const STORY_WORDS := ["prologue"]   # ours
+const WEATHER_GROUP := 47
+var _weather_names := {}
+func _story_weather(sno: int, wname: String) -> int:
+	var qn := String(Game.storage.sno_info(quest).get("name", "")).to_lower()
+	for word in STORY_WORDS:
+		if not qn.contains(word):
+			continue
+		if _weather_names.is_empty():
+			for e in Game.storage.toc_entries(WEATHER_GROUP):
+				_weather_names[String(e.name).to_lower()] = int(e.id)
+		var parts := wname.split("_")
+		var tries := [wname + "_" + word]
+		if parts.size() >= 2:
+			tries.append(parts[0] + "_" + parts[1] + "_" + word)
+		for t in tries:
+			if _weather_names.has(String(t).to_lower()):
+				return int(_weather_names[String(t).to_lower()])
+	return sno
+
+
+# Play's light: the level area's weather (snoWeather) at the time of day (weather.gd), again every
+# WEATHER_EVERY s (night falls at 18:00); not while a cutscene plays its own weather.
+var _weather_fogs := {}
+func _weather_tick() -> void:
+	if not is_inside_tree():
+		return
+	get_tree().create_timer(WEATHER_EVERY).timeout.connect(_weather_tick)
+	if view == null or (igc_player != null and is_instance_valid(igc_player) and igc_player.get("playing")):
+		return
+	var la_id := int(plan.get("level_area", -1))
+	var la = JSON.parse_string(Game.storage.record_json(la_id)) if la_id > 0 else null
+	if not (la is Dictionary and la.get("snoWeather") is Dictionary) and not tiles.is_empty():
+		# a world of tiles: the world's own weather (WorldDefinition.tEnvironment.snoWeather)
+		var wr = JSON.parse_string(Game.storage.record_json(int(tiles.world)))
+		la = wr.get("tEnvironment") if wr is Dictionary else null
+	if not (la is Dictionary and la.get("snoWeather") is Dictionary):
+		return
+	var tod := Weather.time_of_day()
+	var wsno := _story_weather(int(la.snoWeather.sno), String(la.snoWeather.get("name", "")))
+	var w := Weather.read(Game.storage, wsno, tod)
+	Weather.apply(view, w, _weather_fogs)
+	Weather.hero_light(view.hero, w)
+	print("prologue: weather %s at %02d:%02d: sun x%.1f, fog %s, hero light %.0f" % [Game.storage.sno_info(wsno).get("name", "?"),
+		int(tod * 24.0), int(fposmod(tod * 1440.0, 60.0)), float(w.get("sun_intensity", 0.0)), w.get("fog_color"), float(w.get("hero_intensity", 0.0))])
+
+
+# The quest of `plan` with a new runner; `first`: the world was just loaded (its props become
+# obstacles, the opening cutscene may play).
+func _run_quest(first := false) -> void:
+	var hero = view.hero
+	var t: Dictionary = plan.get("texts", {})
+	# the talks heard go on from the quest before (ours: quest_runner.gd `heard`)
+	var heard_before: Dictionary = runner.heard.duplicate() if runner != null and is_instance_valid(runner) else {}
+	var book_before: Dictionary = runner.book if runner != null and is_instance_valid(runner) else {}   # the hero's quest book (quest_ledger.gd)
+	runner = QuestRunner.new()
+	runner.heard = heard_before
+	runner.book = book_before
+	runner.inventory = inventory   # a quest's reward: gold and the item
+	runner.items = items
+	runner.auto = auto
+	runner.female = female or String(Game.storage.sno_info(int(view.play_actor)).get("name", "")).ends_with("F")
+	runner.hero_class = _class_tag(int(view.play_actor))
+	runner.vendors = vendors
+	runner.shop = shop
+	runner.quest_id = int(quest)
+	if not _carried.is_empty():   # a change of world within the quest: it goes on where it stood (before the file's: the book is taken once)
+		runner.from_save(_carried)
+		_carried = {}
+	SaveGame.attach("quests", runner)   # a continued game: the phase it stood at (the runner takes its own quest's only)
+	runner.world = int(plan.get("world", -1))
+	runner.outer_world = int(came_from.get("world", -1))
+	runner.outer_markers = (came_from.plan as Dictionary).get("markers", {}) if came_from.get("plan") is Dictionary else {}
+	runner.area_spots = {}
+	for v in tiles.get("areas", []):
+		if not runner.area_spots.has(int(v.level_area)):
+			runner.area_spots[int(v.level_area)] = v.position
+	runner.areas_now = _areas_in.duplicate()
+	runner.world_wanted.connect(_on_world_wanted)
+	runner.monster_wanted.connect(_on_monster_wanted)
+	if SaveGame.current != "":
+		runner.hero_name = String(SaveGame.part("hero").get("name", ""))
+	# the hero's life at his level (stats.gd)
+	if "life_max" in hero and float(hero.life_max) <= 0.0:
+		var st = load("res://viewer/stats.gd").new(Game.storage)
+		hero.life_max = st.player_life(int(hero.level))
+		hero.life = hero.life_max
+		if "saved_life" in hero and float(hero.saved_life) > 0.0:   # a continued game's
+			hero.life = minf(float(hero.saved_life), hero.life_max)
+		print("prologue: hero life %.0f at level %d" % [hero.life_max, int(hero.level)])
+	add_child(runner)
+	var title := String(t.get("Name", "Prolog"))
+	if hud != null:
+		hud.goal_from = runner   # the objective's place on the minimap
+	runner.phase_changed.connect(func(_uid, head):
+		var ts := Time.get_ticks_usec()
+		objective.text = "%s\n• %s" % [Game.shown_text(title), Game.shown_text(head)]
+		if hud != null:
+			hud.set_quest(title, head)
+		Game.slow("phase: the tracker's entry", ts))
+	runner.phase_changed.connect(_on_phase)
+	runner.phase_changed.connect(func(_uid, _head): _autosave.call_deferred("quest phase"))
+	# QuestPhase.snoAudioContext: the phase's own audio context (area_sound.gd, source 1)
+	runner.phase_changed.connect(func(uid, _head):
+		if view != null and view.get("area_sound") != null and is_instance_valid(view.area_sound):
+			var ph = runner.phases.get(uid)
+			var ctx = ph.get("snoAudioContext") if ph is Dictionary else null
+			view.area_sound.override_context = int(ctx.sno) if ctx is Dictionary else -1)
+	runner.cutscene.connect(func(eg):
+		if eg in played_igcs:   # a continued game: played before the save
+			runner.cutscene_done(eg)
+		else:
+			_play_igc(eg, func(): runner.cutscene_done(eg)))
+	runner.finished.connect(func():
+		objective.text = "%s\n✓" % title
+		if hud != null:
+			hud.set_quest("", ""))
+	if service_check and first:
+		runner.finished.connect(func():
+			await _service_check()
+			get_tree().quit(), CONNECT_ONE_SHOT)
+	if shop_shot != "" and first and not service_check and not _shop_open_asked:
+		runner.finished.connect(func():
+			await _shop_picture()
+			get_tree().quit(), CONNECT_ONE_SHOT)
+	if talk_shots != "" and first:
+		# the next quest would walk the hero away: the run ends with the pictures
+		# and with pictures of the quest's own talks while they run; after the pictures the chain
+		# goes on (the run ends by --quit-after), with a picture now and then: the log after a reload
+		load("res://viewer/checks/talk_pictures.gd").during(self, talk_shots)
+		runner.finished.connect(func():
+			await load("res://viewer/checks/talk_pictures.gd").run(self, talk_shots)
+			load("res://viewer/checks/talk_pictures.gd").later(self, talk_shots)
+			_next_quest(), CONNECT_ONE_SHOT)
+	elif not (service_check and first):   # the service check stays in this quest's world too
+		runner.finished.connect(_next_quest, CONNECT_ONE_SHOT)
+	runner.line.connect(func(who, text):
+		if talk == null:
+			subtitle.text = Game.shown_text(("%s: %s" % [who, text]) if who != "" else text))
+	runner.said.connect(func(kind, who, text, at):
+		if talk != null:
+			talk.say(kind, who, text, at))
+	runner.fade.connect(func(out_s, hold, back_s):
+		if talk != null:
+			talk.fade(out_s, hold, back_s))
+	# the line's voice, and the music down under it (area_sound.gd say_line, voice_lines.gd)
+	runner.spoken.connect(func(c, n):
+		if view != null and view.get("area_sound") != null and is_instance_valid(view.area_sound):
+			view.area_sound.say_line(c, n))
+	if talks == null:
+		talks = Talks.new(Game.storage)
+		talks.start()
+	runner.talks = talks
+	if view.ambient != null:
+		view.ambient.talks = talks
+	runner.choices.connect(func(who, labels, convs):
+		if talk != null:
+			talk.choose(who, labels, func(i): runner.pick(int(convs[i]))))
+	if igc < 0 and quest == FIRST_QUEST:
+		igc = OPENING_IGC
+	if igc in played_igcs:
+		igc = 0
+	var begin := func():
+		runner.setup(Game.storage, hero, plan.record, t, plan.markers)
+		_world_stands()
+	if not first:
+		Game.storage.set_quest_progress(_progress(-1))
+		begin.call()
+		return
+	var cut := igc
+	igc = 0   # a cutscene plays once: a later reload (the next quest elsewhere) does not repeat it
+	_opening_cut = cut if quest == FIRST_QUEST else 0   # the cutscene before the first quest (hero_rise.gd)
+	_igc_pending = cut > 0
+	# deferred: _opening goes on from here (the loading picture, the weather) before the quest starts
+	(func():
+		if cut > 0:
+			_play_igc(cut, begin)
+		else:
+			begin.call()).call_deferred()
+
+
+# G6: a cutscene (igc_player.gd), then `after`.
+# A cutscene asked for and not playing yet (its records are being read, the worker is awaited):
+# the play's sounds are as silent as under the cutscene itself (the mute in _process), or the
+# world's actors were heard for seconds before its first frame.
+var _igc_pending := false
+var _loading_held := false   # the world's own loading picture kept for a cutscene asked at the start
+var _gap_frames := 0   # --rise-check: frames the world stood without a loading picture before the cutscene
+
+
+func _play_igc(id: int, after: Callable) -> void:
+	_igc_pending = true
+	view.chunks_hold = true   # until _igc_done: the world's chunks do not follow the cutscene's hero
+	var hero_actor := int(view.play_actor)
+	var tex := Game.scene_texture_size()
+	objective.text = ""
+	_show_loading(true)
+	var started := Game.run(func(): return IgcPlayer.prepare(Game.storage, id, hero_actor, tex), func(p):
+		if int(p.stage_world) > 0 and stage == null:
+			_load_stage(int(p.stage_world), func(): _start_igc(id, p, after))
+		else:
+			_start_igc(id, p, after))
+	if not started:
+		get_tree().create_timer(0.5).timeout.connect(func(): _play_igc(id, after))
+
+
+# 10 M18: the IGC's stage world in a second, hidden scene viewer; `done` once it is shown.
+func _load_stage(w: int, done: Callable) -> void:
+	var args := PackedStringArray(["--world=%d" % w, "--game-view", "--no-effects"])
+	if int(view.tex_max) >= 0:
+		args.append("--tex=%d" % int(view.tex_max))
+	if _layers_before == null:
+		_layers_before = Scenes.layers_kept()
+	var keep = Game.extra_args
+	Game.extra_args = args
+	stage = load("res://viewer/scenes.tscn").instantiate()
+	stage.cmdline_args = false
+	stage.set_anchors_preset(Control.PRESET_FULL_RECT)
+	stage.visible = false
+	add_child(stage)
+	move_child(stage, view.get_index() + 1)
+	Game.extra_args = keep
+	print("prologue: loading the stage world %d" % w)
+	stage.world_shown.connect(done, CONNECT_ONE_SHOT)
+
+
+func _start_igc(id: int, p: Dictionary, after: Callable) -> void:
+	_show_loading(false)
+	if _loading_held:   # the world's loading picture went only now: what follows its going
+		_loading_held = false
+		if hud != null and is_instance_valid(hud):
+			hud.loading_gone()
+		print("prologue: the loading picture went with the cutscene's start")
+	if igc_player != null and is_instance_valid(igc_player):
+		igc_player.queue_free()   # the cutscene before, let go of already (_igc_done)
+	igc_player = IgcPlayer.new()
+	# the cutscene's music through the play's music player (area_sound.gd): the bank's own track and rules
+	igc_player.music_through = func(m: int, prepare: bool) -> bool:
+		return view != null and view.get("area_sound") != null and is_instance_valid(view.area_sound) and view.area_sound.cutscene(m, prepare)
+	igc_player.audio_state = func(group: int, value: int):
+		if view != null and view.get("area_sound") != null and is_instance_valid(view.area_sound):
+			view.area_sound.set_audio_state(group, value)
+	igc_player.storage = Game.storage
+	igc_player.view = view
+	igc_player.stage = stage
+	igc_player.world = view.world
+	igc_player.locators = view.locators
+	igc_player.camera_markers = view.camera_markers
+	igc_player.camera_paths = view.camera_paths
+	igc_player.fallback = Transform3D(Basis.IDENTITY, plan.start)
+	igc_player.hero = view.hero
+	igc_player.hero_actor = int(view.play_actor)
+	igc_player.ambient = view.ambient
+	igc_player.female = runner.female
+	igc_player.hero_class = runner.hero_class
+	igc_player.view_camera = view.camera
+	igc_player.shots_dir = shots_dir
+	igc_player.camera_fix = _axis(igc_axis)
+	if igc_shot != "":
+		igc_player.shot_at = float(igc_shot.get_slice(",", 0))
+		igc_player.shot_path = igc_shot.get_slice(",", 1)
+		for i in range(2, igc_shot.get_slice_count(","), 2):   # then pairs of window fractions to name
+			igc_player.shot_pick.append(Vector2(float(igc_shot.get_slice(",", i)), float(igc_shot.get_slice(",", i + 1))))
+	if igc_plan != "":
+		var pj = JSON.parse_string(FileAccess.get_file_as_string(igc_plan))
+		if pj is Dictionary:
+			igc_player.plan = pj.get("shots", [])
+			igc_player.plan.sort_custom(func(a, b): return float(a.get("t", 0)) < float(b.get("t", 0)))
+	add_child(igc_player)
+	igc_player.line.connect(func(who, text): subtitle.text = Game.shown_text(("%s: %s" % [who, text]) if who != "" else text))
+	igc_player.finished.connect(func():
+		if not (id in played_igcs):
+			played_igcs.append(id), CONNECT_ONE_SHOT)
+	# the hero's hands are empty in a cutscene unless its records put something there
+	if view.hero != null and view.hero.get("model") != null:
+		InventoryLook.show_held(view.hero.model, false)
+	# the power the cutscene leaves the player in (hero_rise.gd wake_of: he lies and rises when it
+	# ends); OURS for the opening, whose records name none: the rule's power. Its clips are read
+	# while the cutscene plays; the hands stay empty until he has drawn his weapons (_rise_then).
+	_rise_wake = ""
+	_rise_data = null
+	if Rules.flag("play.rise_after_cutscene", true) and view.hero != null:
+		var wakes := []
+		if HeroRise.wake_of(p) != "":
+			wakes.append(HeroRise.wake_of(p))
+		if id == _opening_cut:
+			wakes.append(Rules.text("play.opening_wake_power", "Player_Event_Faint_WakeUp"))
+		if not wakes.is_empty():
+			_rise_ask(wakes)
+	# for checks: --rise-check=<png prefix>[,<s>]: pictures of the rising and the draw, then quit;
+	# with <s> the cutscene is ended after that long (as its own end does)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--rise-check="):
+			var rc := a.trim_prefix("--rise-check=").split(",")
+			_rise_shots = rc[0]
+			if rc.size() > 3:
+				_rise_stay = float(rc[3])   # a fourth field: seconds the play goes on after the last picture
+			if rc.size() > 2 and rc[2] != "":
+				_rise_pitch = float(rc[2])   # a third field: the camera's pitch for the pictures (a low camera, near)
+			if rc.size() > 1 and float(rc[1]) > 0.0:
+				get_tree().create_timer(float(rc[1])).timeout.connect(func():
+					if igc_player != null and is_instance_valid(igc_player) and bool(igc_player.get("playing")):
+						igc_player.stop())
+	igc_player.finished.connect(func():
+		if _rise_wake == "" and view != null and view.hero != null and view.hero.get("model") != null:
+			InventoryLook.show_held(view.hero.model, true), CONNECT_ONE_SHOT)
+	igc_player.finished.connect(_igc_done.bind(after), CONNECT_ONE_SHOT)
+	print("prologue: igc %d, %d locators in the loaded scenes" % [id, view.locators.size()])
+	igc_player.start(p)
+
+
+# What a cutscene leaves behind is let go (it stayed for as long as the game ran, and each cutscene
+# added its own): the player with all it read (igc_player.gd release), its clips on the hero's and
+# the actors' players, and its stage's ground pictures.
+const Scenes = preload("res://viewer/scenes.gd")
+var _layers_before = null   # the ground layers kept when the stage was asked for (scenes.gd), until the stage's are let go
+
+
+func _forget_layers() -> void:
+	if _layers_before == null or stage != null:
+		return   # another cutscene's stage is up already: its end lets go of both
+	if Game.busy:   # the worker may be reading them
+		get_tree().create_timer(0.5).timeout.connect(_forget_layers)
+		return
+	print("prologue: %d ground layers of the cutscene's stage let go" % Scenes.forget_layers(_layers_before))
+	_layers_before = null
+
+
+# The clips are taken off when their players play something else, some time after (the change
+# from one clip to the next blends both).
+func _drop_clips(lent: Array, tries: int) -> void:
+	if lent.is_empty() or tries >= Rules.whole("cutscene.drop_clips_tries", 10):
+		return
+	get_tree().create_timer(Rules.num("cutscene.drop_clips_after", 2.0)).timeout.connect(func():
+		if igc_player != null and is_instance_valid(igc_player) and bool(igc_player.get("playing")):
+			_drop_clips(lent, tries)   # another cutscene may be using them
+			return
+		var left: Array = IgcPlayer.drop_clips(lent)
+		print("prologue: the cutscene's clips taken off %d players, %d still hold one" % [lent.size() - left.size(), left.size()])
+		_drop_clips(left, tries + 1))
+
+
+func _igc_done(after: Callable) -> void:
+	if view != null and is_instance_valid(view):
+		view.chunks_hold = false
+	if stage != null:
+		stage.queue_free()
+		stage = null
+		_forget_layers.call_deferred()   # its ground's pictures, once its nodes have left
+	if igc_player != null and is_instance_valid(igc_player):
+		_drop_clips(igc_player.release(), 0)
+	if _rise_wake != "":
+		_rise_then(after)
+	else:
+		after.call()
+
+
+# ---- the hero rises and draws his weapons after a cutscene (hero_rise.gd) ----
+var _opening_cut := 0     # the cutscene played before the first quest
+var _rise_wake := ""      # the power the cutscene in play leaves the hero in ("": none)
+var _rise_data = null     # hero_rise.gd read()'s answer for it, once the worker has read it
+
+
+# The clips are read on the game's one worker (asked again while it is busy).
+func _rise_ask(wakes: Array) -> void:
+	var wake := ",".join(PackedStringArray(wakes))
+	_rise_wake = wake
+	# what is in his hands, the right hand's first (inventory_look.gd held(): the weapon of the
+	# basic attack, and the off hand's thing when that weapon leaves the hand free)
+	var worn := []
+	if inventory != null:
+		var main: Dictionary = inventory.weapon()
+		if int(main.get("sno", 0)) > 0:
+			worn.append(int(main.sno))
+		if not bool(main.get("two_handed", false)):
+			for slot in InventoryLook.OFF_SLOTS:
+				var inst = inventory.equipped.get(slot)
+				if inst is Dictionary and int(inst.get("sno", 0)) > 0 and not is_same(inst, main) and worn.size() < 2:
+					worn.append(int(inst.sno))
+	var actor := int(view.play_actor)
+	var female: bool = runner != null and bool(runner.female)
+	var draw := Rules.flag("play.draw_after_wake", true)
+	var share := Rules.num("play.draw_show_share", 0.35)
+	_rise_read(wake, wakes, actor, female, worn, draw, share)
+
+
+func _rise_read(wake: String, wakes: Array, actor: int, female: bool, worn: Array, draw: bool, share: float) -> void:
+	if _rise_wake != wake or _rise_data != null:
+		return
+	# its sounds' files are read in the same job (area_sound.gd read_shot), not one by one in play
+	var cs0 = view.get("clip_sound") if view != null and is_instance_valid(view) else null
+	var of_hero: Dictionary = cs0.data_of(int(cs0.get("hero_actor"))) if cs0 != null and is_instance_valid(cs0) and cs0.has_method("data_of") else {}
+	var taken := Game.run(func():
+		var got = HeroRise.read(Game.storage, actor, female, wakes, worn, draw, share)
+		var streams := {}
+		var t0 := Time.get_ticks_msec()
+		if got is Dictionary and not of_hero.is_empty():   # (his tables not read yet: the line below, as before)
+			for snd in HeroRise.sound_ids(got, of_hero):
+				var r: Array = AreaSoundRead.read_shot(Game.storage, int(snd))
+				if r[0] != null:
+					streams[int(snd)] = r[0]
+		return [got, streams, Time.get_ticks_msec() - t0], func(res):
+		var d = res[0]
+		if _rise_wake == wake:
+			_rise_data = d
+			var area = view.get("area_sound") if view != null and is_instance_valid(view) else null
+			if area != null and is_instance_valid(area) and not (res[1] as Dictionary).is_empty():
+				print("prologue: the rise's sounds read with its clips: %d sound files in %d ms, %d new" % [(res[1] as Dictionary).size(), int(res[2]), area.take_streams(res[1])])
+			# its sounds are read ahead while the cutscene plays
+			var cs = view.get("clip_sound") if view != null and is_instance_valid(view) else null
+			# (first in the line: the film's end leaves the worker busy for seconds)
+			if cs != null and is_instance_valid(cs) and cs.has_method("warm") and d is Dictionary:
+				cs.warm(HeroRise.sound_ids(d, cs.data_of(int(cs.get("hero_actor"))) if cs.has_method("data_of") else {}), true))
+	if not taken:
+		get_tree().create_timer(0.5).timeout.connect(func(): _rise_read(wake, wakes, actor, female, worn, draw, share))
+
+
+# The cutscene is over: the hero lies, rises, draws; the keys are his and `after` runs (the quest
+# begins) when he stands. Clips not read by now (a cutscene skipped at once) are waited for, for
+# RISE_WAIT frames at most.
+const RISE_WAIT := 180   # ours: frames
+var _rise_shots := ""    # --rise-check: the pictures' path prefix
+var _rise_note := {}     # hero_rise.gd play()'s notes for the pictures
+var _rise_stay := 0.0    # --rise-check: seconds in play after the last picture, before the game quits
+var _rise_far := 0.0     # --rise-check: the play camera's own distance (the last two pictures)
+var _rise_pitch := NAN   # --rise-check: the camera's pitch for the pictures (NAN: the play's own)
+
+
+# For checks: a picture in the middle of every step, at the draw's frame and after it, and of the
+# hero standing; then the game quits.
+func _rise_pictures(d: Dictionary) -> void:
+	if view.camera != null and "distance" in view.camera:
+		_rise_far = float(view.camera.distance)
+		view.camera.distance = minf(float(view.camera.distance), 6.0)
+		if not is_nan(_rise_pitch) and "pitch" in view.camera:
+			view.camera.pitch = _rise_pitch
+			view.camera.distance = 3.0
+	var marks := []
+	var t := 0.0
+	for st in d.get("steps", []):
+		if String(st.what) == "draw":
+			marks.append([t + float(st.show_at) - 0.1, "before_draw"])
+			marks.append([t + float(st.show_at) + 0.07, "draw"])
+		else:
+			marks.append([t + float(st.seconds) * 0.5, "lying" if bool(st.loop) else "rising"])
+		t += float(st.seconds)
+	marks.append([t + 1.0, "standing"])
+	# then, standing, the weapons sheathed again: from the play's camera and from behind
+	marks.append([t + 2.0, "sheathed"])
+	marks.append([t + 2.5, "sheathed_back"])
+	# and as the play shows him: from behind and from the front at the play camera's own distance
+	marks.append([t + 3.0, "sheathed_back_far"])
+	marks.append([t + 3.5, "sheathed_far"])
+	var now := 0.0
+	var lay := 0.0   # the first step's length: the marks after it wait for the lying's real end
+	for st in d.get("steps", []):
+		if bool(st.loop) and lay == 0.0:
+			lay = float(st.seconds)
+	for m in marks:
+		if float(m[0]) > lay and lay > 0.0:
+			while not bool(_rise_note.get("risen", false)):
+				await get_tree().process_frame
+			now = maxf(now, lay)   # the marks after the lying count from its real end
+			lay = 0.0
+		if String(m[1]) == "sheathed" and view.hero != null and view.hero.get("model") != null:
+			InventoryLook.sheathe(view.hero.model, true)
+		if String(m[1]) == "sheathed_back" and view.camera != null and "yaw" in view.camera:
+			view.camera.yaw += PI
+			# the check's own light, at the camera: from behind he stands in his own shadow
+			var lamp := OmniLight3D.new()
+			lamp.name = "rise_check_lamp"
+			lamp.omni_range = 14.0
+			lamp.light_energy = 3.0
+			(view.camera as Node3D).add_child(lamp)
+		if String(m[1]) == "sheathed_back_far" and view.camera != null and _rise_far > 0.0:
+			view.camera.distance = _rise_far
+			var lamp = view.camera.get_node_or_null("rise_check_lamp")
+			if lamp != null:
+				lamp.queue_free()
+		if String(m[1]) == "sheathed_far" and view.camera != null and "yaw" in view.camera:
+			view.camera.yaw -= PI
+		await get_tree().create_timer(maxf(0.01, float(m[0]) - now)).timeout
+		now = float(m[0])
+		await RenderingServer.frame_post_draw
+		var img := get_viewport().get_texture().get_image()
+		img.save_png("%s_%s.png" % [_rise_shots, String(m[1])])
+		img.convert(Image.FORMAT_RGBF)
+		img.adjust_bcs(12.0, 1.0, 1.0)   # a night scene: a second picture made brighter, to see the pose by
+		img.convert(Image.FORMAT_RGB8)
+		img.save_png("%s_%s_bright.png" % [_rise_shots, String(m[1])])
+		print("prologue: rise picture %s at %.2f s" % [String(m[1]), now])
+	if _rise_stay > 0.0:
+		print("prologue: rise check: the play goes on for %.0f s" % _rise_stay)
+		await get_tree().create_timer(_rise_stay).timeout
+	get_tree().quit()
+func _rise_then(after: Callable) -> void:
+	var frames := 0
+	while _rise_data == null and frames < RISE_WAIT:
+		await get_tree().process_frame
+		frames += 1
+	var d = _rise_data
+	_rise_wake = ""
+	_rise_data = null
+	var hero = view.hero if view != null and is_instance_valid(view) else null
+	if hero != null and is_instance_valid(hero):
+		if d is Dictionary:
+			for l in d.get("log", []):
+				print("prologue: rise: %s" % String(l))
+			if _rise_shots != "":
+				_rise_pictures(d)
+			_rise_note = {}
+			await HeroRise.play(hero, d, view.get("clip_sound") if view != null else null, _rise_note)
+		elif hero.get("model") != null:
+			InventoryLook.show_held(hero.model, true)
+	after.call()
+
+
+# The camera's turn on its hardpoint: Godot's camera looks down -Z with +Y up.
+static func _axis(a: String) -> Basis:
+	match a:
+		"-x":
+			return Basis.looking_at(Vector3(-1, 0, 0), Vector3(0, 0, 1))
+		"-z":
+			return Basis.IDENTITY
+		"x":
+			return Basis.looking_at(Vector3(1, 0, 0), Vector3(0, 0, 1))
+		"y":
+			return Basis.looking_at(Vector3(0, 1, 0), Vector3(0, 0, 1))
+		"z":
+			return Basis.looking_at(Vector3(0, 0, 1), Vector3(0, 1, 0))
+	return Basis.looking_at(Vector3(1, 0, 0), Vector3(0, 0, 1))
+
+
+func _label(size: int) -> Label:
+	var l := Label.new()
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_outline_color", Color.BLACK)
+	l.add_theme_constant_override("outline_size", 6)
+	add_child(l)
+	return l
+
+
+# The class tag of the hero's lines (".Bar.M"): from the actor's name.
+static func _class_tag(actor_id: int) -> String:
+	var n := String(Game.storage.sno_info(actor_id).get("name", "")).to_lower()
+	for k in [["barb", "Bar"], ["druid", "Dru"], ["necro", "Nec"], ["rogue", "Rog"], ["sorc", "Sor"], ["spirit", "Spi"], ["paladin", "Pal"], ["warlock", "War"]]:
+		if n.begins_with(k[0]):
+			return k[1]
+	return "Bar"
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and not _left:
+		_autosave("quit")
+		_left = true
+
+
+func _exit_tree() -> void:
+	if not _left:
+		_autosave("leaving")   # to the menu, or the run ends
+	SaveGame.close()
+	if Game.storage != null:
+		Game.storage.set_quest_progress({})   # the viewers show every actor again
+
+
+# G8: a new phase: markers' visibility conditions are decided again (who stands where).
+func _on_phase(uid: int, _head: String) -> void:
+	var ts := Time.get_ticks_usec()
+	Game.storage.set_quest_progress(_progress(uid))
+	ts = Game.slow("phase: quest progress set", ts)
+	if view != null and view.has_method("show_conditions"):
+		var r: Dictionary = view.show_conditions()
+		print("prologue: phase %d: %d actors and props shown, %d hidden by their conditions" % [uid, r.shown, r.hidden])
+	ts = Game.slow("phase: conditions shown", ts)
+	_refresh_obstacles()
+	Game.slow("phase: obstacles looked at", ts)
+
+
+# W6r: blockers that this phase opened or closed: the grid is built again beside the one in use.
+func _refresh_obstacles() -> void:
+	if not Game.storage.nav_stale():
+		return
+	var t0 := Time.get_ticks_msec()
+	if not Game.run(func(): return Game.storage.nav_rebuild(), func(_n):
+		if Game.storage.nav_swap():
+			print("prologue: blockers changed with the quest, the grid built again in %d ms; %s" % [Time.get_ticks_msec() - t0, Game.storage.get_error()])):
+		get_tree().create_timer(0.5).timeout.connect(_refresh_obstacles)
+
+
+# G8/G9: quest progress for conditions: the quests done (3), this one in progress (2) at `phase`.
+func _progress(phase: int) -> Dictionary:
+	var d := {}
+	for q in done_quests:
+		d[q] = [3, -1]
+	d[quest] = [2, phase]
+	return d
+
+
+# G9: the chain's next quest (QuestChainDefinition.arSteps), after this one is done.
+func _next_quest() -> void:
+	if not (quest in done_quests):
+		done_quests.append(quest)
+	var chain = JSON.parse_string(Game.storage.record_json(PROLOGUE_CHAIN))
+	var ids := []
+	if chain is Dictionary:
+		for st in chain.get("arSteps", []):
+			ids.append(_sno(st.get("snoQuest")))
+	var i := ids.find(quest)
+	if i < 0 or i + 1 >= ids.size():
+		print("prologue: chain done (%d quests)" % done_quests.size())
+		return
+	var next: int = ids[i + 1]
+	print("prologue: quest %d done; next in the chain: %d" % [quest, next])
+	if not Game.run(func(): return _read_plan(next), _continue_with):
+		get_tree().create_timer(0.5).timeout.connect(func():
+			done_quests.erase(quest)
+			_next_quest())
+
+
+func _continue_with(p: Dictionary) -> void:
+	if p.has("error"):
+		print("prologue: quest %d cannot start: %s" % [int(p.get("quest", -1)), p.error])
+		objective.text += "\n(%s)" % p.error
+		return
+	if not tiles.is_empty():
+		# the next quest begins where the hero stands, in the world of tiles; its own world is the
+		# one left for it, and the way out leads there
+		print("prologue: quest %d goes on in the world of tiles %d" % [int(p.quest), int(tiles.world)])
+		quest = int(p.quest)
+		came_from["plan"] = p
+		plan = _tiles_plan(p, tiles.start)
+		runner.queue_free()
+		_run_quest()
+		return
+	var hero = view.hero
+	var here: Vector3 = hero.position if hero != null else p.start
+	var inside := func(v: Vector3): return v == Vector3.INF or Vector2(v.x - area_mid.x, v.y - area_mid.y).length() < area_r - 10.0
+	var new_layers := []
+	for x in (p.layers as PackedInt32Array):
+		if not (x in (plan.layers as PackedInt32Array)):
+			new_layers.append(x)
+	if not new_layers.is_empty():
+		# their markers serve as walk targets; their actors are not drawn in this world (ours)
+		print("prologue: quest %d names %d layers not loaded: %s" % [int(p.quest), new_layers.size(), new_layers])
+	if inside.call(here) and inside.call(p.goal):
+		# the same world: the next quest goes on from where the hero stands
+		print("prologue: quest %d goes on in the loaded world" % int(p.quest))
+		quest = int(p.quest)
+		plan = p
+		runner.queue_free()
+		_run_quest()
+	else:
+		print("prologue: quest %d's objective %s is outside the loaded world; loading round it" % [int(p.quest), p.goal])
+		quest = int(p.quest)
+		# the things, the map and the quests done go on into the new world through the save
+		plan = p
+		world_from = Vector3.INF
+		_autosave("leaving a world")
+		for n in [runner, objective, subtitle, view]:
+			if n != null and is_instance_valid(n):
+				n.queue_free()
+		runner = null
+		view = null
+		status.text = "Wczytywanie..."
+		status.visible = true
+		_start(p)
+
+
+var shots_dir := ""
+
+
+func _shots_every(every: float, folder: String) -> void:
+	shots_dir = folder
+	DirAccess.make_dir_recursive_absolute(folder)
+	var n := [0]
+	var t := Timer.new()
+	t.wait_time = maxf(1.0, every)
+	t.autostart = true
+	add_child(t)
+	t.timeout.connect(func():
+		var img := get_viewport().get_texture().get_image()
+		img.resize(img.get_width() / 2, img.get_height() / 2)
+		img.save_png("%s/shot_%04d.png" % [folder, n[0]])
+		n[0] += 1)
+
+
+# While a cutscene and its stage world are read (tens of seconds; building their nodes holds the
+# main thread), a loading screen stands over the view instead of a still, half-built frame. Its
+# picture is the game's own, picked at random (loading_pictures.gd).
+var _loading: CanvasLayer = null
+const LoadingPictures = preload("res://viewer/loading_pictures.gd")
+
+
+# A random loading picture as a texture, or null when none is read.
+func _random_loading_picture() -> Texture2D:
+	var sno := LoadingPictures.pick(Game.storage)
+	if sno < 0:
+		print("prologue: no loading pictures")
+		return null
+	var img := Game.picture(Game.storage, sno, 1)
+	if img == null:
+		print("prologue: loading picture %d has no image" % sno)
+		return null
+	print("prologue: loading picture %d (%s), %dx%d" % [sno, String(Game.storage.sno_info(sno).get("name", "")), img.get_width(), img.get_height()])
+	return ImageTexture.create_from_image(img)
+
+
+# The game's loading screen dialog over the picture, for its tip (a random one of the game's).
+func _loading_tip() -> void:
+	if not Game.is_open:
+		return
+	var ui = UiDialog.shared_reader(Game.storage)   # the one reader of the picture frames
+	if ui == null:
+		return
+	var ld := UiDialog.new(Game.storage, ui)
+	for n in LOADING_HIDDEN:
+		ld.hidden[n] = true
+	var root := ld.build(LOADING_DIALOG)
+	ld.random_tip()
+	var holder := Control.new()
+	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	holder.add_child(root)
+	_loading.add_child(holder)
+	var fit := func():
+		var sz := get_viewport().get_visible_rect().size
+		var k := sz.y / UiDialog.DESIGN.y
+		root.scale = Vector2(k, k)
+		ld.relayout(root, Vector2(sz.x / k, UiDialog.DESIGN.y))
+	fit.call()
+	if igc_plan != "":
+		# for checks: the plan's "loading_png", a picture of this screen once its tip is shown
+		var pj = JSON.parse_string(FileAccess.get_file_as_string(igc_plan))
+		if pj is Dictionary and pj.has("loading_png"):
+			if bool(pj.get("loading_tip_longest", false)):   # the longest of the game's tips, to see it wrap
+				var all: Dictionary = Game.storage.texts(UiDialog.LOADING_TIPS)
+				var longest := ""
+				for k in all:
+					if String(all[k]).length() > longest.length():
+						longest = String(all[k])
+				if ld.nodes.get("TipText") is Label:
+					(ld.nodes["TipText"] as Label).text = UiDialog._plain(longest)
+					fit.call()
+			for i in 30:
+				await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png(String(pj.loading_png))
+			print("prologue: loading picture saved ", pj.loading_png)
+			if bool(pj.get("quit_after_loading", false)):
+				get_tree().quit()
+
+
+func _show_loading(on: bool) -> void:
+	if not on:
+		if _loading != null:
+			_loading.queue_free()
+			_loading = null
+		return
+	if _loading != null:
+		return
+	_loading = CanvasLayer.new()
+	_loading.layer = 20
+	var bg := ColorRect.new()
+	bg.color = Color.BLACK
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_loading.add_child(bg)
+	# The storage is not for two threads: the picture, the frames and the tip are read here, on the
+	# main thread, so a worker's job in flight (a cutscene met in play starts beside the stream's
+	# reads) is waited for first.
+	if Game.busy:
+		Game.wait_worker()
+	var pic := _random_loading_picture()
+	if pic != null:
+		var tr := TextureRect.new()
+		tr.texture = pic
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		tr.set_anchors_preset(Control.PRESET_FULL_RECT)
+		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_loading.add_child(tr)
+	_loading_tip()
+	add_child(_loading)
+
+
+# ---- saving (save_game.gd's "campaign" part) ----
+# The quest in play, the quests done, the cutscenes played, the world and the part of it that
+# stands (the two ends of the way it was loaded round: `_start` builds the same part again and puts
+# the hero where the "body" part says). Record ids only.
+func to_save() -> Dictionary:
+	if plan.is_empty() or plan.has("error"):
+		return {}
+	var d := {"quest": quest, "done_quests": done_quests.duplicate(), "cutscenes": played_igcs.duplicate(),
+		"world": int(plan.get("world", -1)), "level_area": int(plan.get("level_area", -1)), "subzone": int(plan.get("subzone", -1))}
+	if world_from != Vector3.INF and world_to != Vector3.INF:
+		d["area_from"] = [world_from.x, world_from.y, world_from.z]
+		d["area_to"] = [world_to.x, world_to.y, world_to.z]
+		d["layers"] = world_layers.duplicate()   # the loaded world's marker sets (an earlier quest's, when this one went on in it)
+	if not tiles.is_empty() and not came_from.is_empty():
+		# a world of tiles is built again from its seed (ours: the game keeps a dungeon on its
+		# server); "inside": the hero's saved position is a place in it. The world named above
+		# stays the one left for it.
+		var arr := func(v: Vector3): return [v.x, v.y, v.z] if v != Vector3.INF else null
+		var out_plan: Dictionary = came_from.plan
+		d["world"] = int(came_from.world)
+		d["level_area"] = int(out_plan.get("level_area", -1))
+		d["subzone"] = int(out_plan.get("subzone", -1))
+		d["tiles"] = {"world": int(tiles.world), "seed": int(tiles.seed), "length": int(tiles.length), "inside": not _changing}
+		d["back"] = {"world": int(came_from.world), "at": arr.call(came_from.at), "from": arr.call(came_from.from), "to": arr.call(came_from.to),
+			"layers": (came_from.layers as Array).duplicate()}
+		d.erase("area_from")
+		d.erase("area_to")
+		d.erase("layers")
+	return d
+
+
+func from_save(d: Dictionary) -> void:
+	_resume = d
+	quest = int(d.get("quest", quest))
+	done_quests = []
+	played_igcs = []
+	for q in (d.get("done_quests") if d.get("done_quests") is Array else []):
+		done_quests.append(int(q))
+	for c in (d.get("cutscenes") if d.get("cutscenes") is Array else []):
+		played_igcs.append(int(c))
+	print("prologue: from the save: quest %d, %d quests done, %d cutscenes played" % [quest, done_quests.size(), played_igcs.size()])
+
+
+# Where a continued game stood: {from, to, at}, {} when the save names no place in this quest's
+# world (a new game, a save written between two worlds). Used once: a later world of this run is
+# its quest's own.
+func _saved_place(p: Dictionary) -> Dictionary:
+	var d := _resume
+	_resume = {}
+	var vec := func(v) -> Vector3:
+		return Vector3(v[0], v[1], v[2]) if v is Array and v.size() == 3 else Vector3.INF
+	var from: Vector3 = vec.call(d.get("area_from"))
+	var to: Vector3 = vec.call(d.get("area_to"))
+	var at: Vector3 = vec.call(SaveGame.part("body").get("position"))
+	# a quest that names no world of its own goes on in the saved one
+	if int(p.get("world", -1)) <= 0 and int(d.get("world", -1)) > 0 and int(d.get("quest", -1)) == int(p.get("quest", -2)):
+		p["world"] = int(d.world)
+		p["level_area"] = int(d.get("level_area", -1))
+	if int(d.get("quest", -1)) != int(p.get("quest", -2)) or int(d.get("world", -1)) != int(p.get("world", -2)) \
+			or from == Vector3.INF or to == Vector3.INF or at == Vector3.INF:
+		return {}
+	print("prologue: from the save: the hero at %s" % at.snapped(Vector3.ONE * 0.1))
+	return {"from": from, "to": to, "at": at, "layers": d.get("layers") if d.get("layers") is Array else []}
+
+
+# Writes the game in play. Not while a cutscene plays (it moves the hero about: the save before
+# it stays) and not without a hero in the world.
+func _autosave(why: String) -> void:
+	if SaveGame.current == "" or view == null or not is_instance_valid(view) or view.hero == null or not is_instance_valid(view.hero):
+		return
+	if igc_player != null and is_instance_valid(igc_player) and bool(igc_player.get("playing")):
+		return
+	if not SaveGame.save("", why):
+		print("prologue: the game was not saved: ", SaveGame.last_error)
+
+
+# ---------------------------------------------------------------- other worlds of a quest
+# A quest's way may lead into another world: each of its events names the world it happens in
+# (QuestCallback.snoWorld), and "entered world W" is an event of its own (49, with
+# ScriptEventParamWorld). A world of tiles (WorldDefinition.eLayoutType 2: a dungeon) has no layout
+# in its record: world_gates.gd builds it (storage.dungeon_layout) and reads from the tiles' marker
+# sets where the hero comes in, where he leaves and which level area a room is. The quest goes on
+# through the change of world (quest_runner.gd to_save / from_save), then hears event 49.
+# Ours, where the game's server decides:
+#   - which dungeon: its seed is drawn when the hero first walks in (1 with --auto, so checks
+#     repeat; --dungeon-seed=N) and kept in the save; DUNGEON_LENGTH tiles on the way;
+#   - when the hero goes in: quest_runner.gd `world_wanted`;
+#   - the way out: a portal that leads to "the world the player came from" (world_gates.gd) is
+#     used by walking into its reach, after the hero has once stood outside that reach (he comes
+#     in beside it); he stands again where he left the outer world.
+# A world of a fixed layout as a quest's other world is not done yet (nothing says where its
+# player start is read from); the hero stays and the log says so.
+
+const Gates = preload("res://viewer/world_gates.gd")
+# ours: tiles on the way from the entrance to the boss room
+var DUNGEON_LENGTH: int:
+	get: return Rules.whole("world.dungeon_length", 10)
+# ours: seconds between looks at the hero's level areas and the ways out
+var WORLD_TICK: float:
+	get: return Rules.num("world.watch_every", 0.25)
+var dungeon_seed := 0          # --dungeon-seed=<n>: the seed of the next world of tiles (0: drawn)
+var tiles := {}                # the world of tiles in play (world_gates.gd read_tiles); {} in a world of a fixed layout
+var came_from := {}            # the world left for it: {world, at, from, to, layers, plan (the quest's plan there)}
+var _carried := {}             # the quest runner's state across a change of world
+var _place_next := {}          # where the next _start stands the hero: {from, to, at, layers}
+var _enter_event := -1         # the world whose "entered" event the quest hears once it stands
+var _areas_in := []            # the level areas the hero stands in
+var _changing := false         # a change of world is under way
+var _way_out_armed := false    # the hero has stood outside every way out's reach since he came in
+var _world_wait := 0.0
+
+
+# The quest's plan as it stands in the world of tiles: the tiles' markers in the dungeon's space,
+# no world layers (each tile brings its own marker sets), no objective place of the outer world.
+func _tiles_plan(p: Dictionary, at: Vector3) -> Dictionary:
+	var q := p.duplicate()
+	q["world"] = int(tiles.world)
+	q["markers"] = tiles.markers
+	q["layers"] = PackedInt32Array()
+	q["start"] = at
+	q["goal"] = Vector3.INF
+	q["level_area"] = -1
+	return q
+
+
+func _on_world_wanted(w: int) -> void:
+	if _changing or view == null or not is_instance_valid(view) or view.hero == null:
+		return
+	if not came_from.is_empty() and w == int(came_from.world):
+		_leave_tiles()
+		return
+	if w == int(plan.get("world", -1)) or not tiles.is_empty():
+		return
+	_changing = true
+	var seed := dungeon_seed if dungeon_seed > 0 else (1 if auto else randi_range(1, 0x3fffffff))
+	print("prologue: the quest's way leads into world %d (seed %d, %d tiles long)" % [w, seed, DUNGEON_LENGTH])
+	_read_tiles_then(w, seed, DUNGEON_LENGTH, func(d: Dictionary):
+		if not bool(d.ok) or d.start == Vector3.INF:
+			# a world of a fixed layout, or tiles without a player start: not entered
+			print("prologue: world %d is not entered: %s" % [w, "no player start among its tiles" if bool(d.ok) else "no tiles (%s)" % String(d.note)])
+			_changing = false
+			if runner != null and is_instance_valid(runner):
+				runner.world_refused(w)
+			return
+		var hero = view.hero
+		came_from = {"world": int(plan.get("world", -1)), "at": hero.position, "from": world_from, "to": world_to,
+			"layers": world_layers.duplicate(), "plan": plan}
+		_swap_to_tiles(d, d.start, int(d.world)))
+
+
+# The quest waits for the death of an actor no layer places. The game's server puts down a prefab
+# that holds it (for the prologue's miniboss: Prologue_ManualBossFight, with its trigger and
+# its points); no record points to that prefab, so the standalone marker sets naming the actor are
+# looked for (SwStorage.prefabs_naming) and the first that places it is put down at `at`. Ours:
+# the place (where the phase before led) and the prefab unturned.
+func _on_monster_wanted(actor: int, at: Vector3, tries := 0) -> void:
+	var done := func():
+		if runner != null and is_instance_valid(runner):
+			runner.monster_placed()
+	if view == null or not is_instance_valid(view) or not view.has_method("place_prefab") or not Game.storage.has_method("prefabs_naming"):
+		done.call()
+		return
+	var started := Game.run(func():
+		var t0 := Time.get_ticks_msec()
+		var found := -1
+		var sets: PackedInt32Array = Game.storage.prefabs_naming(actor)
+		for ms in sets:
+			var d := Gates.blank()
+			Gates.collect(Game.storage, int(ms), Transform3D.IDENTITY, d, {}, {}, 1)
+			for a in d.actors:
+				if int(a.sno) == actor:
+					found = int(ms)
+					break
+			if found > 0:
+				break
+		return [found, sets.size(), Time.get_ticks_msec() - t0],
+		func(r):
+			print("prologue: actor %d is placed by prefab %d (%d marker sets name it, looked for in %d ms)" % [actor, int(r[0]), int(r[1]), int(r[2])])
+			if int(r[0]) <= 0 or view == null or not is_instance_valid(view):
+				done.call()
+				return
+			_put_prefab(int(r[0]), at, done, 0))
+	if not started:
+		if tries < 40:
+			get_tree().create_timer(0.5).timeout.connect(func(): _on_monster_wanted(actor, at, tries + 1))
+		else:
+			done.call()
+
+
+func _put_prefab(prefab: int, at: Vector3, done: Callable, tries: int) -> void:
+	if view == null or not is_instance_valid(view):
+		done.call()
+		return
+	if not view.place_prefab(prefab, Transform3D(Basis.IDENTITY, at), func(res):
+			# the prefab's markers with actor groups (its trigger) are told to the quest
+			if runner != null and is_instance_valid(runner):
+				for a in res.get("all", []):
+					if not (a.get("groups", []) as Array).is_empty():
+						runner.placed_markers.append({"position": a.position, "groups": a.groups, "name": String(Game.storage.sno_info(int(a.sno)).get("name", ""))})
+				print("prologue: prefab %d: %d of its markers carry actor groups (told to the quest)" % [prefab, runner.placed_markers.size()])
+			done.call()):
+		if tries < 40:
+			get_tree().create_timer(0.5).timeout.connect(func(): _put_prefab(prefab, at, done, tries + 1))
+		else:
+			done.call()
+
+
+# Worker: the world of tiles and its ways; `then` on the main thread. Waits for the worker.
+func _read_tiles_then(w: int, seed: int, length: int, then: Callable) -> void:
+	if not Game.run(func(): return Gates.read_tiles(Game.storage, w, seed, length), then):
+		get_tree().create_timer(0.5).timeout.connect(func(): _read_tiles_then(w, seed, length, then))
+
+
+# The world that stands goes; the world of tiles `d` comes with the hero at `at`. `entered`: the
+# world whose event 49 the quest hears there (-1 for a continued game: he was inside already).
+func _swap_to_tiles(d: Dictionary, at: Vector3, entered: int) -> void:
+	_changing = true
+	tiles = d
+	_enter_event = entered
+	var phase := -1
+	if runner != null and is_instance_valid(runner):
+		_carried = runner.to_save()
+		phase = int(runner.current)
+	plan = _tiles_plan(came_from.plan, at)
+	print("prologue: world of tiles %d: %d tiles (%s), %d ways out, %d level area volumes, %d markers; the hero at %s" % [int(d.world),
+		(d.chunks as Array).size(), String(d.note), (d.portals as Array).size(), (d.areas as Array).size(), (d.markers as Dictionary).size(), at.snapped(Vector3.ONE * 0.1)])
+	print("prologue: the tiles' labelled layers on: %s" % [str((d.get("labels", {}) as Dictionary).values())])
+	_autosave("leaving a world")
+	for n in [runner, objective, subtitle, view]:
+		if n != null and is_instance_valid(n):
+			n.queue_free()
+	runner = null
+	view = null
+	_areas_in = []
+	_way_out_armed = false
+	status.text = "Wczytywanie..."
+	status.visible = true
+	world_from = at
+	world_to = at
+	world_layers = []
+	var args := PackedStringArray(["--dungeon=%d,%d,%d" % [int(d.world), int(d.seed), int(d.length)],
+		"--play=%f,%f,%f" % [at.x, at.y, at.z], "--game-view", "--no-effects"])
+	if actor > 0:
+		args.append("--actor=%d" % actor)
+	Game.storage.set_quest_progress(_progress(phase))
+	Game.extra_args = args
+	view = load("res://viewer/scenes.tscn").instantiate()
+	view.dungeon_chunks = d.chunks   # built once, by read_tiles
+	view.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(view)
+	move_child(status, -1)
+	view.world_shown.connect(_opening, CONNECT_ONE_SHOT)
+
+
+# Through a way out: the world left for the tiles stands again, the hero where he left it.
+func _leave_tiles() -> void:
+	if _changing or tiles.is_empty() or came_from.is_empty():
+		return
+	_changing = true
+	var back := came_from
+	var p: Dictionary = back.plan
+	print("prologue: the hero leaves the world of tiles %d for world %d at %s" % [int(tiles.world), int(back.world), (back.at as Vector3).snapped(Vector3.ONE * 0.1)])
+	if runner != null and is_instance_valid(runner):
+		_carried = runner.to_save()
+	_enter_event = int(back.world)
+	if Game.storage.has_method("set_layer_labels"):
+		Game.storage.set_layer_labels(false, PackedInt64Array())   # the outer world: every layer of its scenes
+	tiles = {}
+	came_from = {}
+	plan = p
+	# the part of the outer world that stood; a later quest's objective, where it has one
+	_place_next = {"from": back.from if back.from != Vector3.INF else back.at, "to": p.goal if p.get("goal", Vector3.INF) != Vector3.INF else back.to,
+		"at": back.at, "layers": back.layers}
+	if _place_next.to == Vector3.INF:
+		_place_next.to = back.at
+	world_from = Vector3.INF
+	_autosave("leaving a world")
+	for n in [runner, objective, subtitle, view]:
+		if n != null and is_instance_valid(n):
+			n.queue_free()
+	runner = null
+	view = null
+	_areas_in = []
+	status.text = "Wczytywanie..."
+	status.visible = true
+	_start(p)
+
+
+# The quest runner is set up in the world that stands: the "entered world" event of a change of
+# world, the loaded layers' spawners' monsters read ahead (scenes.gd warm_spawners).
+func _world_stands() -> void:
+	_changing = false
+	_world_wait = 0.0
+	if view != null and is_instance_valid(view) and view.has_method("warm_spawners"):
+		view.warm_spawners()
+	var w := _enter_event
+	_enter_event = -1
+	if w > 0 and runner != null and is_instance_valid(runner):
+		runner.entered_world(w)
+
+
+# Each WORLD_TICK: the level areas the hero stands in (the tiles' MarkerLevelAreaVolumeData
+# volumes and the scenes' own area grids, area_sound.gd area_at) are told to the quest when they
+# change (events 50 and 72), and a way out the hero walks into is taken.
+func _world_watch(dt: float) -> void:
+	_world_wait -= dt
+	if _world_wait > 0.0 or _changing or runner == null or not is_instance_valid(runner) or int(runner.current) < 0 and tiles.is_empty():
+		return
+	if view == null or not is_instance_valid(view) or view.hero == null or not is_instance_valid(view.hero):
+		return
+	if igc_player != null and is_instance_valid(igc_player) and bool(igc_player.get("playing")):
+		return
+	_world_wait = WORLD_TICK
+	var p: Vector3 = view.hero.position
+	var now: Array = Gates.areas_at(tiles.get("areas", []), p)
+	if view.get("area_sound") != null and is_instance_valid(view.area_sound):
+		var grid := int(view.area_sound.area_at(p))
+		if grid > 0 and not (grid in now):
+			now.append(grid)
+	var left := _areas_in.filter(func(a): return not (a in now))
+	var entered := now.filter(func(a): return not (a in _areas_in))
+	_areas_in = now
+	if not left.is_empty() or not entered.is_empty():
+		runner.area_changed(left, entered)
+	if tiles.is_empty() or came_from.is_empty() or _changing:
+		return
+	var g: Dictionary = Gates.portal_at(tiles.portals, p, func(c: int): return Game.storage.condition_holds(c))
+	if g.is_empty():
+		_way_out_armed = true
+	elif _way_out_armed and (int(g.world_to_choose) == Gates.WORLD_CAME_FROM or int(g.world) == int(came_from.world)):
+		_leave_tiles()
+
+
+# A continued game saved in a world of tiles: true when it is being built again (from its seed);
+# the hero stands where he was saved, or at the entrance for a save written on the way in.
+func _resume_tiles(p: Dictionary) -> bool:
+	var d := _resume
+	if not (d.get("tiles") is Dictionary) or not (d.get("back") is Dictionary) or int(d.get("quest", -1)) != int(p.get("quest", -2)):
+		return false
+	_resume = {}
+	var t: Dictionary = d.tiles
+	var b: Dictionary = d.back
+	var vec := func(v) -> Vector3:
+		return Vector3(v[0], v[1], v[2]) if v is Array and v.size() == 3 else Vector3.INF
+	var at: Vector3 = vec.call(SaveGame.part("body").get("position")) if bool(t.get("inside", false)) else Vector3.INF
+	var back_at: Vector3 = vec.call(b.get("at"))
+	if back_at == Vector3.INF:
+		back_at = p.start
+	plan = p
+	came_from = {"world": int(b.get("world", p.get("world", -1))), "at": back_at, "from": vec.call(b.get("from")), "to": vec.call(b.get("to")),
+		"layers": b.get("layers") if b.get("layers") is Array else [], "plan": p}
+	status.text = "Wczytywanie..."
+	print("prologue: from the save: the world of tiles %d, seed %d" % [int(t.get("world", -1)), int(t.get("seed", 1))])
+	_read_tiles_then(int(t.get("world", -1)), int(t.get("seed", 1)), int(t.get("length", DUNGEON_LENGTH)), func(r: Dictionary):
+		if not bool(r.ok) or r.start == Vector3.INF:
+			print("prologue: the saved world of tiles cannot be built (%s); the quest goes on outside" % String(r.note))
+			came_from = {}
+			_place_next = {"from": back_at, "to": p.goal if p.goal != Vector3.INF else back_at, "at": back_at, "layers": b.get("layers") if b.get("layers") is Array else []}
+			_start(p)
+			return
+		_swap_to_tiles(r, at if at != Vector3.INF else r.start, -1))
+	return true

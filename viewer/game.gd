@@ -1,0 +1,724 @@
+# The game folder, opened once for every scene (autoload "Game"), by analogy with arpg-engine's
+# viewer/globals.gd. Opening reads the whole storage (one to two minutes), so it runs on a thread;
+# `opened` tells when it is done. Later native calls that take long go through `run`, one at a time.
+#
+# Where things come from, first found wins:
+#   game folder:  -- --game=<dir>, SW_GAME_DIR, the field in a scene
+#   definitions:  -- --defs=<definitions.json>, SW_DEFS
+#   locale:       -- --locale=<plpl|enus|...>, SW_LOCALE, the menu's Options (user://settings.cfg), plpl
+extends Node
+
+signal opened(ok: bool, message: String)
+signal busy_changed(busy: bool)
+
+var storage = null  # SwStorage, or null when the native module is missing
+var game_dir := ""
+var defs_path := ""
+var locale := "plpl"
+var is_open := false
+var has_definitions := false
+var busy := false
+var extra_args := PackedStringArray()  # viewer arguments set by the menu (10 M9), read like the command line
+
+var _thread: Thread = null
+
+# The menu's Options, kept between runs: [game] locale, [quality] hero_tex and scene_tex
+# (-1 for the machine check's choice).
+const SETTINGS_PATH := "user://settings.cfg"
+var settings := ConfigFile.new()
+# The text languages in the game's files (every one has its texts; the speech is only the
+# installed one): code and own name.
+const LOCALES := [["plpl", "Polski"], ["enus", "English"], ["dede", "Deutsch"], ["frfr", "Français"],
+	["eses", "Español (España)"], ["esmx", "Español (Latinoamérica)"], ["itit", "Italiano"], ["ptbr", "Português (Brasil)"],
+	["ruru", "Русский"], ["trtr", "Türkçe"], ["kokr", "한국어"], ["jajp", "日本語"], ["zhcn", "简体中文"], ["zhtw", "繁體中文"]]
+
+
+func save_setting(section: String, key: String, value) -> void:
+	settings.set_value(section, key, value)
+	settings.save(SETTINGS_PATH)
+	if section == "quality":
+		hardware = {}  # worked out again with the new choice
+
+
+# A text as shown: without the grammar tags the game's sentence building reads and never shows
+# ("[fs]Vani", "[ms]Katedralny Mnich": gender and number, in square brackets at the start of a
+# name in the languages that decline).
+const AttributeTable = preload("res://viewer/attribute_table.gd")
+const GameTextScript = preload("res://viewer/game_text.gd")
+const Rules = preload("res://viewer/rules.gd")
+var _tag_re: RegEx = null
+func shown_text(s: String) -> String:
+	if _tag_re == null:
+		_tag_re = RegEx.create_from_string("^(\\[[A-Za-z0-9]{1,4}\\])+")
+	# then without the game's text markup ({b}, {c_...}, {icon:...}, |5form:form): game_text.gd
+	return GameTextScript.plain(_tag_re.sub(s, ""))
+
+
+# Full screen (ours: the game's own video options are not read): kept in the settings as
+# [display] fullscreen, switched in every scene with F11 or Alt+Enter and in the menu's Options.
+func is_fullscreen() -> bool:
+	var m := DisplayServer.window_get_mode()
+	return m == DisplayServer.WINDOW_MODE_FULLSCREEN or m == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
+
+
+func set_fullscreen(on: bool, keep := true) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if on != is_fullscreen():
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if on else DisplayServer.WINDOW_MODE_WINDOWED)
+	if keep:
+		save_setting("display", "fullscreen", on)
+
+
+func _input(e: InputEvent) -> void:
+	if e is InputEventKey and e.pressed and not e.echo:
+		if e.keycode == KEY_F11 or ((e.keycode == KEY_ENTER or e.keycode == KEY_KP_ENTER) and e.alt_pressed):
+			set_fullscreen(not is_fullscreen())
+			get_viewport().set_input_as_handled()
+
+
+func _ready() -> void:
+	if ClassDB.class_exists("SwStorage"):
+		storage = ClassDB.instantiate("SwStorage")
+		if storage.has_method("watch_reads"):
+			storage.watch_reads(_read_beside_worker)
+	# models' pictures kept in the game's own blocks (viewer/glb_blocks.gd), for every GLTFDocument
+	GLTFDocument.register_gltf_document_extension(preload("res://viewer/glb_blocks.gd").new(), true)
+	settings.load(SETTINGS_PATH)
+	if bool(settings.get_value("display", "fullscreen", false)):
+		set_fullscreen(true, false)
+	locale = String(settings.get_value("game", "locale", locale))
+	game_dir = OS.get_environment("SW_GAME_DIR")
+	defs_path = OS.get_environment("SW_DEFS")
+	if OS.has_environment("SW_LOCALE"):
+		locale = OS.get_environment("SW_LOCALE")
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--game="):
+			game_dir = a.trim_prefix("--game=")
+		elif a.begins_with("--defs="):
+			defs_path = a.trim_prefix("--defs=")
+		elif a.begins_with("--locale="):
+			locale = a.trim_prefix("--locale=")
+		elif a.begins_with("--mem-report="):
+			# for checks: what the process holds, every so many seconds (viewer/mem_report.gd)
+			var mr: Node = preload("res://viewer/mem_report.gd").new()
+			mr.every = maxf(1.0, float(a.trim_prefix("--mem-report=")))
+			add_child(mr)
+
+
+# The machine, checked once (at the start's first screen) and the reading quality fitted to it:
+# the largest texture side read for heroes and for scenes. A hero fills at most the screen's
+# height (the current screen, or the window when larger), so its textures need not be larger;
+# a scene's many textures stay small. An integrated GPU or under 8 GB of memory gets half.
+# --hero-tex=N and --tex=N (scenes) set them; 0 is full size.
+var hardware := {}
+
+
+func check_hardware() -> Dictionary:
+	if not hardware.is_empty():
+		return hardware
+	var screen := DisplayServer.screen_get_size(DisplayServer.window_get_current_screen())
+	var win := DisplayServer.window_get_size()
+	var height := maxi(screen.y, win.y)
+	var integrated: bool = RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU
+	var mem := int(OS.get_memory_info().get("physical", 0))
+	var low: bool = integrated or (mem > 0 and mem < 8 * 1024 * 1024 * 1024)
+	var hero := 512 if height <= 900 else (1024 if height <= 1600 else 2048)
+	var scene := 512
+	if low:
+		hero /= 2
+		scene /= 2
+	var h_set := int(settings.get_value("quality", "hero_tex", -1))
+	var s_set := int(settings.get_value("quality", "scene_tex", -1))
+	if h_set >= 0:
+		hero = h_set
+	if s_set >= 0:
+		scene = s_set
+	# Ours, measured on an Intel UHD 620 over the opening cutscene (forest by day 76 -> 47 ms a frame,
+	# by night 91-101 -> 54-59): a weak machine draws the 3D view at 0.7 of the window's size and the
+	# sun's shadow in 2 steps on a 2048 map, not 4 on 4096. --render-scale=N sets the first.
+	var render_scale := 0.7 if low else 1.0
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--render-scale="):
+			render_scale = clampf(float(a.trim_prefix("--render-scale=")), 0.25, 1.0)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--hero-tex="):
+			hero = maxi(0, int(a.trim_prefix("--hero-tex=")))
+		elif a.begins_with("--tex="):
+			scene = maxi(0, int(a.trim_prefix("--tex=")))
+	hardware = {"screen": screen, "window": win, "gpu": RenderingServer.get_video_adapter_name(),
+		"integrated": integrated, "memory_gb": mem / 1073741824.0, "cores": OS.get_processor_count(),
+		"hero_tex": hero, "scene_tex": scene, "render_scale": render_scale, "sun_splits": 2 if low else 4, "sun_atlas": 2048 if low else 4096}
+	print("hardware: ", hardware)
+	return hardware
+
+
+# One line for the start screen: what was found and what was chosen.
+func hardware_line() -> String:
+	var h := check_hardware()
+	return "%s%s, %d×%d, %.0f GB, %d rdzeni → tekstury postaci %s, scen %s" % [h.gpu,
+		" (zintegrowana)" if h.integrated else "", h.screen.x, h.screen.y, h.memory_gb, h.cores,
+		str(h.hero_tex) if int(h.hero_tex) > 0 else "pełne", str(h.scene_tex) if int(h.scene_tex) > 0 else "pełne"]
+
+
+func hero_texture_size() -> int:
+	return int(check_hardware().hero_tex)
+
+
+# One copy of a picture for all the models that use it. Each model's GLB brings its own copy of its
+# materials' textures: the opening cutscene held 4426 textures of 898 pictures (1.1 GB for 0.4), and
+# the machine ran out of memory. A material's pictures follow from its record alone
+# (model_export.cpp draw_material; the GLB names it "material_<sno>"), so the same material in
+# another model, at the same size, has the same ones: its textures are the first model's.
+const TEXTURE_SLOTS := ["albedo_texture", "normal_texture", "roughness_texture", "metallic_texture", "emission_texture", "ao_texture"]
+var _shared_textures := {}   # "material|slot|WxH" -> WeakRef of the Texture2D
+var shared_stats := [0, 0]   # textures seen, of them replaced by a copy already held
+func share_textures(root: Node) -> void:
+	var list: Array = root.find_children("*", "MeshInstance3D", true, false)
+	if root is MeshInstance3D:
+		list.append(root)
+	var done := {}
+	for mi: MeshInstance3D in list:
+		if mi.mesh == null:
+			continue
+		for i in mi.mesh.get_surface_count():
+			var m := mi.mesh.surface_get_material(i) as BaseMaterial3D
+			if m == null or done.has(m) or not String(m.resource_name).begins_with("material_"):
+				continue
+			done[m] = true
+			for slot in TEXTURE_SLOTS:
+				var tx := m.get(slot) as Texture2D
+				if tx == null:
+					continue
+				shared_stats[0] += 1
+				var key := "%s|%s|%dx%d" % [m.resource_name, slot, tx.get_width(), tx.get_height()]
+				var held: Texture2D = (_shared_textures[key] as WeakRef).get_ref() if _shared_textures.has(key) else null
+				if held == null:
+					_shared_textures[key] = weakref(tx)
+				elif held != tx:
+					m.set(slot, held)
+					shared_stats[1] += 1
+
+
+# --- the game's pictures as the graphics card reads them ---
+# A texture of blocks (BC1, 2, 3, 7) is handed over as the file holds it: a quarter of the memory
+# of the same picture unpacked to RGBA8, or an eighth (BC1), and nothing is lost on the way.
+# Rule memory.texture_blocks (ours) turns it off. Unpacked instead: a BC1 level with pixels cut
+# out (the engine reads BC1 as opaque), a size that is not whole blocks, any other format.
+const BLOCK_FORMATS := {"BC1": Image.FORMAT_DXT1, "BC2": Image.FORMAT_DXT3, "BC3": Image.FORMAT_DXT5, "BC7": Image.FORMAT_BPTC_RGBA}
+
+
+# The picture of texture `id` at `level` (null for none). From any thread that may read `st`.
+func picture(st, id: int, level := 0) -> Image:
+	if Rules.flag("memory.texture_blocks", true) and st.has_method("texture_blocks"):
+		var b: Dictionary = st.texture_blocks(id, level, false)
+		if not b.is_empty() and BLOCK_FORMATS.has(String(b.kind)) and not bool(b.cut_out) and int(b.width) % 4 == 0 and int(b.height) % 4 == 0:
+			return Image.create_from_data(int(b.width), int(b.height), false, BLOCK_FORMATS[String(b.kind)], b.data)
+	var d: Dictionary = st.texture_image(id, level)
+	if d.is_empty():
+		return null
+	return Image.create_from_data(int(d.width), int(d.height), false, Image.FORMAT_RGBA8, d.rgba)
+
+
+# One texture of a sheet of the interface for all the windows that show it (each window made its
+# own of the same sheet, 15 to 30 MB each). `img`: the sheet when it is read already.
+var _sheets := {}   # texture SNO -> WeakRef of its texture
+var _sheets_lock := Mutex.new()
+func sheet_texture(st, id: int, img: Image = null) -> Texture2D:
+	_sheets_lock.lock()
+	var held: Texture2D = (_sheets[id] as WeakRef).get_ref() if _sheets.has(id) else null
+	_sheets_lock.unlock()
+	if held != null:
+		return held
+	if img == null and st != null:
+		img = picture(st, id)
+	if img == null:
+		return null
+	var tex := ImageTexture.create_from_image(img)
+	_sheets_lock.lock()
+	_sheets[id] = weakref(tex)
+	_sheets_lock.unlock()
+	return tex
+
+
+# A texture's pixels as RGBA8, to cut or join pictures: a sheet held in blocks is unpacked first,
+# a piece of a sheet is cut out of it after. The sheet unpacked last is kept until the frame ends
+# (a window cuts many pieces of one sheet in a row).
+var _plain_of: Texture2D = null
+var _plain: Image = null
+func pixels(tex: Texture2D) -> Image:
+	if tex == null:
+		return null
+	if tex is AtlasTexture:
+		var whole := pixels((tex as AtlasTexture).atlas)
+		return whole.get_region(Rect2i((tex as AtlasTexture).region)) if whole != null else null
+	if tex == _plain_of and _plain != null:
+		return _plain.duplicate()
+	var img := tex.get_image()
+	if img == null:
+		return null
+	if img.is_compressed():
+		img.decompress()
+	img.convert(Image.FORMAT_RGBA8)
+	if _plain_of == null:
+		_forget_plain.call_deferred()
+	_plain_of = tex
+	_plain = img
+	return img.duplicate()
+
+
+func _forget_plain() -> void:
+	_plain_of = null
+	_plain = null
+
+
+func scene_texture_size() -> int:
+	return int(check_hardware().scene_tex)
+
+
+# Models read once are kept on disk: user://cache/<the game's version>/<key>.glbz (zstd), so
+# the next run reads them instead of building them again. The version (.build.info) keeps an
+# update's models apart. Our own derived files, on this machine only.
+var _cache_dir := ""
+# Raised when the exporter's output changes (models kept on the disk are then read again).
+# 2: jewelry, eyes, makeup, markings, the eye shadow blended. 3: hair coloured at its alpha's size.
+# 4: a texture with no level within the size limit gives its smallest (the hero's eyes in play).
+const CACHE_REVISION := 4
+# The kept models' file ending. Changed (not the revision, which would also drop the kept films
+# and answers) when the exporter's models change: "glbz" held every picture as a PNG; in "glb2z"
+# the pictures the exporter does not change are the game's own blocks.
+const GLB_KEPT := ".glb2z"
+
+
+func cache_dir() -> String:
+	if _cache_dir == "":
+		var ver := "unknown"
+		var f := FileAccess.open(game_dir.path_join(".build.info"), FileAccess.READ)
+		if f != null:
+			var head := f.get_line().split("|")
+			var row := f.get_line().split("|")
+			for i in head.size():
+				if head[i].begins_with("Version!") and i < row.size() and row[i] != "":
+					ver = row[i]
+		_cache_dir = "user://cache/%s_r%d" % [ver.validate_filename(), CACHE_REVISION]
+		DirAccess.make_dir_recursive_absolute(_cache_dir)
+	return _cache_dir
+
+
+# A model's GLB by `key`: from the disk when kept, else `make` (on the worker) and kept.
+func glb_cached(key: String, make: Callable) -> PackedByteArray:
+	var path := cache_dir().path_join(key.validate_filename() + GLB_KEPT)
+	var tp := Time.get_ticks_usec()
+	if FileAccess.file_exists(path):
+		var f := FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
+		if f != null:
+			var b := f.get_buffer(f.get_length())
+			if not b.is_empty():
+				prof("models: kept on the disk, read", tp)
+				return b
+	var glb: PackedByteArray = make.call()
+	prof("models: made from the game's files", tp)
+	if not glb.is_empty():
+		var w := FileAccess.open_compressed(path, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
+		if w != null:
+			w.store_buffer(glb)
+	return glb
+
+
+# --- timing (ours, for the load report): time summed by stage, from any thread ---
+# `Game.prof("scene worker: layouts", t0)` adds the time since t0 (Time.get_ticks_usec()) to that
+# stage; prof_dump prints the stages whose name starts with `prefix`, the longest first, and
+# forgets them. A frame over STALL_MS in play is printed with what the scene said it was doing.
+const STALL_MS := 100.0   # ours
+var _prof := {}
+var _prof_mutex := Mutex.new()
+var stall_watch := false   # set by a scene once its world stands
+var _stall_t0 := 0
+var _stall_last := 0
+var stalls := []           # [seconds since the watch began, ms]
+
+
+func prof(tag: String, t0: int) -> void:
+	var d := Time.get_ticks_usec() - t0
+	_prof_mutex.lock()
+	var e: Array = _prof.get(tag, [0, 0])
+	_prof[tag] = [int(e[0]) + d, int(e[1]) + 1]
+	_prof_mutex.unlock()
+
+
+# A step on the main thread that took over SLOW_MS (ours) is printed; returns the time now, for the next.
+const SLOW_MS := 30.0
+func slow(what: String, t0: int) -> int:
+	var now := Time.get_ticks_usec()
+	if (now - t0) / 1000.0 > SLOW_MS:
+		print("slow: %s, %.0f ms" % [what, (now - t0) / 1000.0])
+	return now
+
+
+func prof_dump(prefix: String) -> void:
+	_prof_mutex.lock()
+	var rows := []
+	for k: String in _prof.keys():
+		if k.begins_with(prefix):
+			rows.append([int(_prof[k][0]), k, int(_prof[k][1])])
+			_prof.erase(k)
+	_prof_mutex.unlock()
+	rows.sort_custom(func(a, b): return a[0] > b[0])
+	for r in rows:
+		print("prof: %-44s %8.1f ms  x%d" % [r[1], r[0] / 1000.0, r[2]])
+
+
+# For checks (--quit-after): the nodes outside the tree with nobody over them, counted by class and
+# by what made them, with how many mesh nodes each kind holds. The engine lists them in its debug
+# builds only. (Freeing them all when the game closes was tried against the crash at the end of a
+# session and is not done: some belong to the engine's own objects.)
+func orphans_report() -> void:
+	var kinds := {}
+	for id in Node.get_orphan_node_ids():
+		var n := instance_from_id(id) as Node
+		if n == null or n.get_parent() != null:
+			continue
+		var sc: Script = n.get_script()
+		var key := "%s %s%s" % [n.get_class(), sc.resource_path.get_file() if sc != null else "", " (made on the worker)" if _made_nodes.has(id) else ""]
+		var e: Array = kinds.get(key, [0, 0, String(n.name)])
+		e[0] += 1
+		e[1] += 1 if n is GeometryInstance3D else 0
+		kinds[key] = e
+	for key in kinds:
+		print("orphans: %d x %s, %d drawn themselves, e.g. \"%s\"" % [kinds[key][0], key, kinds[key][1], kinds[key][2]])
+
+
+func watch_stalls(on: bool) -> void:
+	if on and not stall_watch:
+		_stall_t0 = Time.get_ticks_usec()
+		_stall_last = 0
+		stalls = []
+	elif not on and stall_watch:
+		stall_report()
+	stall_watch = on
+
+
+func stall_report() -> void:
+	var worst := 0.0
+	var sum := 0.0
+	for s in stalls:
+		worst = maxf(worst, s[1])
+		sum += s[1]
+	print("stalls: %d frames over %.0f ms in %.0f s of play, %.0f ms in all, the longest %.0f ms" % [stalls.size(), STALL_MS,
+		(Time.get_ticks_usec() - _stall_t0) / 1e6, sum, worst])
+
+
+func _process(_delta: float) -> void:
+	if not stall_watch:
+		return
+	var now := Time.get_ticks_usec()
+	if _stall_last > 0 and (now - _stall_last) / 1000.0 > STALL_MS:
+		var ms := (now - _stall_last) / 1000.0
+		stalls.append([(now - _stall_t0) / 1e6, ms])
+		print("stall: %.0f ms at %.1f s" % [ms, (now - _stall_t0) / 1e6])
+	_stall_last = now
+
+
+# Several models' kept GLBs at once, read on the pool's threads (no game file is touched: 900
+# kept models took 10 to 30 s one after another). Empty where none is kept: glb_cached makes it.
+func glbs_kept(keys: Array) -> Array:
+	var dir := cache_dir()
+	var out := []
+	out.resize(keys.size())
+	var tp := Time.get_ticks_usec()
+	var id := WorkerThreadPool.add_group_task(func(i: int):
+		var path := dir.path_join(String(keys[i]).validate_filename() + GLB_KEPT)
+		var b := PackedByteArray()
+		if FileAccess.file_exists(path):
+			var f := FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
+			if f != null:
+				b = f.get_buffer(f.get_length())
+		out[i] = b, keys.size())
+	WorkerThreadPool.wait_for_group_task_completion(id)
+	prof("models: kept on the disk, read together", tp)
+	return out
+
+
+# What we worked out of the game's records, kept on the disk like the models (ours, this machine
+# only): <key>.varz holds a value without objects; `make` gives it the first time.
+func kept_var(key: String, make: Callable):
+	var path := cache_dir().path_join(key.validate_filename() + ".varz")
+	if FileAccess.file_exists(path):
+		var f := FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
+		if f != null:
+			var b := f.get_buffer(f.get_length())
+			if not b.is_empty():
+				return bytes_to_var(b)
+	var v = make.call()
+	var w := FileAccess.open_compressed(path, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
+	if w != null:
+		w.store_buffer(var_to_bytes(v))
+	return v
+
+
+# A picture as a value kept_var can keep, and back (null for none).
+func img_pack(img: Image) -> Dictionary:
+	if img == null or img.is_empty():
+		return {}
+	return {"w": img.get_width(), "h": img.get_height(), "mips": img.has_mipmaps(), "format": img.get_format(), "data": img.get_data()}
+
+
+func img_unpack(d) -> Image:
+	if not (d is Dictionary) or (d as Dictionary).is_empty():
+		return null
+	return Image.create_from_data(int(d.w), int(d.h), bool(d.mips), int(d.format), d.data)
+
+
+# Yes-or-no answers about records (is this material of that shader?), kept in one file: flags.json.
+var _flags := {}
+var _flags_read := false
+var _flags_new := false
+var _flags_mutex := Mutex.new()
+func kept_flag(key: String, make: Callable) -> bool:
+	_flags_mutex.lock()
+	if not _flags_read:
+		_flags_read = true
+		var path := cache_dir().path_join("flags.json")
+		var v = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null
+		if v is Dictionary:
+			_flags = v
+	var known := _flags.has(key)
+	var val := bool(_flags.get(key, false))
+	_flags_mutex.unlock()
+	if known:
+		return val
+	val = bool(make.call())
+	_flags_mutex.lock()
+	_flags[key] = val
+	_flags_new = true
+	_flags_mutex.unlock()
+	return val
+
+
+func save_flags() -> void:
+	_flags_mutex.lock()
+	if _flags_new:
+		_flags_new = false
+		var f := FileAccess.open(cache_dir().path_join("flags.json"), FileAccess.WRITE)
+		if f != null:
+			f.store_string(JSON.stringify(_flags))
+	_flags_mutex.unlock()
+
+
+func native_missing() -> bool:
+	return storage == null
+
+
+## Opens `dir` (and the definitions, when known) on a thread; `opened` follows.
+func open(dir: String) -> void:
+	if storage == null or busy:
+		return
+	game_dir = dir
+	run(func():
+		var ok: bool = storage.open(dir)
+		var msg := ""
+		var defs_ok := false
+		if not ok:
+			msg = "Cannot open: " + storage.get_error()
+		else:
+			storage.set_locale(locale)
+			if defs_path != "":
+				defs_ok = storage.load_definitions(defs_path)
+				if not defs_ok:
+					msg = "Definitions: " + storage.get_error()
+				else:
+					# once for every version of the game: what we work out from its files
+					AttributeTable.path(storage)
+					AttributeTable.file_index(storage)
+			else:
+				msg = "No definitions (--defs= or SW_DEFS): records, texts and models are off."
+		return [ok, defs_ok, msg],
+		func(r):
+			is_open = r[0]
+			has_definitions = r[1]
+			opened.emit(r[0], r[2]))
+
+
+## Runs `work` on a thread, then `done.call(result)` on the main thread. One job at a time:
+## returns false when another is running.
+func run(work: Callable, done: Callable = Callable()) -> bool:
+	if busy:
+		return false
+	busy = true
+	busy_changed.emit(true)
+	_thread = Thread.new()
+	_thread.start(func():
+		# the storage serves one thread at a time: reads from elsewhere while this job runs are
+		# reported (_read_beside_worker)
+		var watched: bool = storage != null and storage.has_method("worker_reads")
+		if watched:
+			storage.worker_reads(true)
+		var r = work.call()
+		if watched:
+			storage.worker_reads(false)
+		_unclaimed = r
+		_finish.call_deferred(r, done))
+	return true
+
+
+# Waits until the worker's job in flight has ended (its `done` still comes, deferred). A view that
+# leaves the tree calls it first: the job runs the view's own code and makes nodes for it, and the
+# view freed under it took the engine down when the game was closed in play.
+func wait_worker() -> void:
+	if _thread != null and _thread.is_started():
+		_thread.wait_to_finish()
+		_thread = Thread.new()   # joined: _finish and _exit_tree have nothing to wait for
+
+
+# A script read the storage on the main thread while the worker's job ran (SwStorage watch_reads):
+# said once per place in the scripts, with how often at the game's end. Such a read took the game
+# down more than once (exit code 139: the vendors' warm-up, the music's read ahead, the
+# inventory's look reader); it belongs on the worker (run) or behind `if not Game.busy`.
+var _beside_worker := {}   # "file:line function" -> times
+func _read_beside_worker() -> void:
+	var where := "?"
+	var via := []
+	for f in get_stack():
+		if String(f.source).ends_with("game.gd"):
+			continue
+		var at := "%s:%d %s" % [String(f.source).get_file(), int(f.line), String(f.function)]
+		if where == "?":
+			where = at
+		elif via.size() < 3:
+			via.append(at)
+	if _beside_worker.has(where):
+		_beside_worker[where] += 1
+		return
+	_beside_worker[where] = 1
+	print("storage: read on the main thread while the worker reads: %s%s" % [where, (" < " + " < ".join(via)) if not via.is_empty() else ""])
+
+
+func reads_beside_worker_report() -> void:
+	if storage == null or not storage.has_method("foreign_reads") or int(storage.foreign_reads()) == 0:
+		return
+	print("storage: %d reads beside the worker in this run, from %d places on the main thread:" % [int(storage.foreign_reads()), _beside_worker.size()])
+	for k in _beside_worker:
+		print("  %6d  %s" % [int(_beside_worker[k]), k])
+
+
+func _finish(result, done: Callable) -> void:
+	_unclaimed = null
+	if _thread != null and _thread.is_started():
+		_thread.wait_to_finish()
+	_thread = null
+	busy = false
+	busy_changed.emit(false)
+	if done.is_valid():
+		done.call(result)
+
+
+# What a job made that nobody took (the game was closed while it ran): the nodes in it are freed.
+# Models' nodes are made on the worker; left alone at the end they took the engine down with them
+# (instances outliving their meshes).
+var _unclaimed = null
+# Nodes made on the worker (models, ground fields), by instance id: those still outside the tree
+# when the game closes are freed (a job in flight leaves them with nobody).
+var _made_nodes := {}
+var _made_mutex := Mutex.new()
+func made_node(n: Node) -> void:
+	_made_mutex.lock()
+	_made_nodes[n.get_instance_id()] = true
+	_made_mutex.unlock()
+
+
+static func _free_nodes(v) -> void:
+	if v is Node:
+		if is_instance_valid(v) and not (v as Node).is_inside_tree() and (v as Node).get_parent() == null:
+			(v as Node).free()
+	elif v is Array:
+		for x in v:
+			_free_nodes(x)
+	elif v is Dictionary:
+		for x in (v as Dictionary).values():
+			_free_nodes(x)
+
+
+func _exit_tree() -> void:
+	print("game: closing")
+	reads_beside_worker_report()
+	if _thread != null and _thread.is_started():
+		_thread.wait_to_finish()
+	_free_nodes(_unclaimed)
+	_unclaimed = null
+	for id in _made_nodes:
+		if is_instance_id_valid(id):
+			var n := instance_from_id(id) as Node
+			# (one with a parent goes with it: at the end every node is outside the tree)
+			if n != null and not n.is_inside_tree() and n.get_parent() == null:
+				n.free()
+	_made_nodes = {}
+	print("game: closed")
+
+
+# --- audio (12 M): the Music and SFX buses, their levels kept between runs ---
+var _music_player: AudioStreamPlayer = null
+var _sfx_player: AudioStreamPlayer = null
+
+# The Music and SFX buses (children of Master) and the saved levels. Called once, from the menu.
+func setup_audio() -> void:
+	for b in ["Music", "SFX"]:
+		if AudioServer.get_bus_index(b) < 0:
+			AudioServer.add_bus()
+			var i := AudioServer.bus_count - 1
+			AudioServer.set_bus_name(i, b)
+			AudioServer.set_bus_send(i, "Master")
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index("Music"), music_volume_db())
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index("SFX"), sfx_volume_db())
+
+
+func music_volume_db() -> float:
+	return float(settings.get_value("audio", "music", 0.0))
+
+
+func sfx_volume_db() -> float:
+	return float(settings.get_value("audio", "sfx", 0.0))
+
+
+func set_music_volume_db(v: float) -> void:
+	settings.set_value("audio", "music", v)
+	settings.save(SETTINGS_PATH)
+	if AudioServer.get_bus_index("Music") >= 0:
+		AudioServer.set_bus_volume_db(AudioServer.get_bus_index("Music"), v)
+
+
+func set_sfx_volume_db(v: float) -> void:
+	settings.set_value("audio", "sfx", v)
+	settings.save(SETTINGS_PATH)
+	if AudioServer.get_bus_index("SFX") >= 0:
+		AudioServer.set_bus_volume_db(AudioServer.get_bus_index("SFX"), v)
+
+
+# Plays an Ogg Vorbis stream on the Music bus (looping). A null/empty stream is ignored.
+func play_music(ogg: PackedByteArray, loop := true) -> void:
+	if ogg.is_empty():
+		return
+	var stream := AudioStreamOggVorbis.load_from_buffer(ogg)
+	if stream == null:
+		return
+	stream.loop = loop
+	if _music_player == null:
+		_music_player = AudioStreamPlayer.new()
+		_music_player.bus = "Music"
+		add_child(_music_player)
+	_music_player.stream = stream
+	_music_player.play()
+
+
+# Plays a short Ogg Vorbis stream on the SFX bus (one-shot).
+func play_sfx(ogg: PackedByteArray) -> void:
+	if ogg.is_empty():
+		return
+	var stream := AudioStreamOggVorbis.load_from_buffer(ogg)
+	if stream == null:
+		return
+	if _sfx_player == null:
+		_sfx_player = AudioStreamPlayer.new()
+		_sfx_player.bus = "SFX"
+		add_child(_sfx_player)
+	_sfx_player.stream = stream
+	_sfx_player.play()

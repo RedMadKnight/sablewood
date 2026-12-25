@@ -1,0 +1,94 @@
+# 11. File survey, part 5: quests (group 31) and quest chains (group 96)
+
+Group 31 (`QuestDefinition`) has 3,750 SNOs: campaign quests (`QST_*`), side quests, dungeon quests (`DSQ_*`), vignettes (`*_VGN_*`), bounties, events and seasonal content. Group 96 (`QuestChainDefinition`) has 94 SNOs that order quests into chains. Measured on build 3.3.1.74542 with `swsurvey <game> shape 31|96 <defs>` (all records read, 0 failures), `swsurvey <game> quests <defs>` (counts and phase-graph checks over every quest) and `swsurvey <game> quest <id> <defs>` (one quest, readable).
+
+Meanings of enum values are not in the type table, which gives only their numbers. Every meaning given for a number below is a HYPOTHESIS unless the text says how it was checked.
+
+## QD1. A quest record
+
+Top-level fields with how many of the 3,750 records set them (non-zero):
+
+- **Kind:** `eQuestType` (0: 1,904, 1: 1,050, 2: 795), `ePlayerQuestType`, `eEventQuestType` (188 set), `eVignetteType` (317), `eBountyType` and `eBountyTier` (set in 1,194 quests: bounties), `eRepeatType` (15), `eInstanceQuestType` (584), `ePersistentEventType`, `fPrioritySideQuest` (193), `dwFlags`.
+- **Where and when:** `snoLevelArea` (681), `snoWorldStartLocation` (1,475) with `tMarkerHandleStartLocation` and `vecStartLocation`, `snoBountySubzone` (1,263), `snoBountyDungeonSubzone` (326), `snoStartCondition` (278, a group 51 condition: `11_conditions.md`), `arRequiredCompletedQuests` (173 quests), `tRequirementsToBeActive`, `flParticipationRadius`.
+- **Items and followers:** `arQuestItems` (210), `arAllReferencedItems` (413), `arFollowers` (289).
+- **Balance links:** `gbidBountyDefinition` (1,263), `gbidSurveyType` (291), `gbidZoneEventConfig`, `gbidPartyFinderTag`.
+- **Flow:** `arQuestPhases`, set in all but one record: 19,829 phases, at most 51 in one quest. `nPhasePreloadDepth` and `dwRegionSourceCallbackUID` are set in every record.
+
+## QD2. Phases
+
+A `QuestPhase` has `dwUID` (unique inside its quest), `eType`, `dwFlags`, `dwAlternateTextPhaseUID`, progress bar sources, and `arCallbackSets`.
+
+**Order.** The array order is not the order of play. The first phase in the array has `dwUID` 0 in 2,515 quests and another value in 1,235. In `QST_Hawe_Coast_PoisonedHearts` (1004266) the array runs 0, 3, 10, 13, 16, …, but the quest starts in phase 3, the one waiting for the previous quest.
+
+**`eType`**, counts over all phases and how many a quest can have:
+
+| eType | Phases | Per quest | Callback sets | Measured | HYPOTHESIS |
+|---:|---:|---|---|---|---|
+| 0 | 14,224 | any | 0–26 | the ordinary phases; 12,233 reachable by links | a step of the quest |
+| 1 | 392 | at most 1 | 1–3 | never the target of a link | the start: waits for what activates the quest (a quest done, a conversation) |
+| 2 | 895 | at most 1 | 0–3 | 851 never the target of a link | failure or abandon |
+| 3 | 4,222 | 0–many | none, in all 4,222 | 4,213 never the target of a link | a final state (quest complete) |
+| 4 | 96 | at most 1 | 1–3 | 91 never the target of a link | unknown |
+
+## QD3. Callback sets, objectives and links
+
+A phase holds 0–26 **callback sets** (27,324 in all); 5,970 phases have more than one. A set holds:
+
+- `arCallbacks`: the **objectives** (31,595 in all, at most 29 in one set);
+- `ptLink`: zero or one link, `eLinkType` always 1, with `dwDestinationPhaseUID`;
+- `tFirstTimeReward` (a reward; balance type `TrackedReward`) and `bGiveFirstTimeReward` (599 sets), `snoFirstTimeRewardDisplayItem`, `arQuestItemsToRemove` (324 sets).
+
+HYPOTHESIS, from the examples: a set is one way out of its phase. When all its objectives reach their counts, the quest goes to the linked phase. Sets with several objectives (eight marker events in one set of 1004266, phase 34) fit this reading.
+
+**Links.** 12,502 links, all to a phase of the same quest; 53 point back to their own phase. 270 quests have a cycle (a phase that can be reached again). 14,822 sets have no link. HYPOTHESIS: such a set ends the quest or only moves a progress counter; this is open.
+
+**Reachability.** Starting from the `eType` 1 phase (or, without one, the first phase in the array) and following links, 7,146 of 19,829 phases are not reachable. Most are `eType` 3 (4,213) and `eType` 2 (851), which links never target, and 1,991 are `eType` 0. HYPOTHESIS: the game enters those phases directly (on completion, failure, or a jump that a script or another quest makes), not through a link.
+
+## QD4. Objectives
+
+An objective (an element of `arCallbacks`) has:
+
+- `dwUID` (shares the numbering with phases and sets inside the quest: phase 0, set 1, objective 2 in 1943562);
+- `nNeeded`: how many times the event must happen (1 in most; 3 and 4 in two objectives of 1004266);
+- `snoWorld` (12,154 objectives), `arLevelAreas` (5,391), `arSubzones` (1,029): where it counts;
+- `eIndicatorType` (how the map shows it), `eProgressDisplayStyle`, `tRegionDefault`, `arRegionOverrides`, `vecPositionOffset`;
+- `tScriptMessageMap`: the event that counts.
+
+**Event map.** `tScriptMessageMap` has `eEventType`, `snoCondition` (1,513 objectives, a group 51 condition that must also hold), `flCooldownSeconds`, `dwListenerFlags`, and `arEventFilters` (56,842 filters, up to 4 per objective). A filter has `tKey` (a hash naming the event's parameter, e.g. `52bb1af3`) and `pMessageFilter`, a polymorphic one-element array that says which values pass: `ScriptEventParamAllowAny` (12,856), `Player` (8,947), `MarkerHandle` (6,632), `Self` (5,902), `Actor` (3,655), `String` (3,316), `ActorGroup`, `Conversation`, `LevelArea`, `Quest`, `Item`, `World`, `Subzone`, `GameTime`, `TimeInterval`, `FloatRangeEntered`, `MonsterRarity`, `Power`, `Achievement` and more (57 types). The type names are those of the type table; the `ScriptEventParam` prefix is left out below.
+
+**Event types.** 81 values of `eEventType` are used. Their names are not in the client files we read; the meanings below come from the filters each one carries (HYPOTHESIS):
+
+| eEventType | Objectives | Usual filters | Reading |
+|---:|---:|---|---|
+| 74 | 5,700 | none | a step with nothing to wait for, or one the server completes |
+| 36 | 3,325 | String, AllowAny | a named script message |
+| 52 | 3,212 | MarkerHandle, Player | a player reaches a marker |
+| 32 | 2,857 | Player, MarkerHandle, Actor | a player interacts with an actor or marker |
+| 11 | 2,420 | Conversation, MarkerHandle | a conversation ends |
+| 0 | 2,100 | AllowAny, Actor, ActorGroup | an actor dies (kill objectives) |
+| 41 | 1,071 | Quest | another quest completes (checked on 1004266, phase 3: the required quest) |
+| 50 | 754 | Player, LevelArea | a player enters a level area |
+| 89 | 742 | Actor, MonsterFamilyArchetypeRarity | a kill of a kind of monster |
+| 66 | 673 | GameTime | a game time is reached |
+| 13 | 514 | TimeInterval | a timer runs out |
+| 18 | 430 | Item, Player | an item is picked up or used |
+| 49 | 479 | World, Player | a player enters a world |
+| 87 | 381 | Subzone | a subzone event |
+
+## QD5. Quest chains (group 96)
+
+A `QuestChainDefinition` has:
+
+- `arSteps` (211 steps in 93 chains, up to 13 in one): `snoQuest` and `dwID`; every step's quest exists in CoreTOC;
+- `eQuestChainType` (1: 72 chains, 2: 22);
+- `arRequiredCompletedQuestChains` (76 links in 70 chains): the chain graph;
+- `snoSubzone`, `vecMarkerLocation`, `vecFlipLocation`, `dwPortalPortToDestination` (88 chains have −1);
+- two unnamed SNO arrays (`unk_87e63cb`, 110 entries; `unk_ae5705a`, 132), not yet resolved.
+
+## QD6. What a re-implementation needs
+
+The client files hold the whole quest graph: phases, the ways out of each phase, what each objective waits for and how many times, where it counts, the conditions and the rewards. The game keeps quest progress on its servers and decides there when an event counted. A re-implementation runs the graph itself: it raises events (kill, reach a marker, end a conversation, complete a quest) and moves the phases. The open points above (sets with no link, phases that links never reach, the event names) are the parts to settle by watching the game played, not by reading its memory or traffic.
+
+## QD7. Reader
+
+The generic record reader (04) reads both groups. `swsurvey quest <id>` prints a quest as phases, sets, links and objectives with their event types and filters. `swsurvey quests` gives the counts above and the graph checks (links, reachability, cycles) over all quests and chains.

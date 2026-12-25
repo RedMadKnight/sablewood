@@ -1,0 +1,1001 @@
+#include "model_export.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <limits>
+#include <string>
+
+#include "../json.h"
+#include "../png.h"
+#include "record.h"
+#include "texture.h"
+
+namespace sw::game {
+
+// ---- matrices ----
+
+Mat4 transform_matrix(const Transform &t) {
+	float x = t.q[0], y = t.q[1], z = t.q[2], w = t.q[3];
+	Mat4 m{};
+	m[0] = (1 - 2 * (y * y + z * z)) * t.s[0];
+	m[1] = (2 * (x * y + z * w)) * t.s[0];
+	m[2] = (2 * (x * z - y * w)) * t.s[0];
+	m[4] = (2 * (x * y - z * w)) * t.s[1];
+	m[5] = (1 - 2 * (x * x + z * z)) * t.s[1];
+	m[6] = (2 * (y * z + x * w)) * t.s[1];
+	m[8] = (2 * (x * z + y * w)) * t.s[2];
+	m[9] = (2 * (y * z - x * w)) * t.s[2];
+	m[10] = (1 - 2 * (x * x + y * y)) * t.s[2];
+	m[12] = t.p[0], m[13] = t.p[1], m[14] = t.p[2], m[15] = 1;
+	return m;
+}
+
+Mat4 mat_mul(const Mat4 &a, const Mat4 &b) {
+	Mat4 r{};
+	for (int c = 0; c < 4; ++c)
+		for (int rr = 0; rr < 4; ++rr) {
+			float s = 0;
+			for (int k = 0; k < 4; ++k) s += a[k * 4 + rr] * b[c * 4 + k];
+			r[c * 4 + rr] = s;
+		}
+	return r;
+}
+
+Mat4 mat_inverse(const Mat4 &m) {
+	// Gauss-Jordan on a row-major copy.
+	double a[4][8];
+	for (int r = 0; r < 4; ++r)
+		for (int c = 0; c < 4; ++c) a[r][c] = m[c * 4 + r], a[r][c + 4] = r == c;
+	for (int c = 0; c < 4; ++c) {
+		int piv = c;
+		for (int r = c + 1; r < 4; ++r)
+			if (std::fabs(a[r][c]) > std::fabs(a[piv][c])) piv = r;
+		if (std::fabs(a[piv][c]) < 1e-12) {
+			Mat4 id{};
+			id[0] = id[5] = id[10] = id[15] = 1;
+			return id;
+		}
+		std::swap(a[c], a[piv]);
+		double d = a[c][c];
+		for (int k = 0; k < 8; ++k) a[c][k] /= d;
+		for (int r = 0; r < 4; ++r)
+			if (r != c) {
+				double f = a[r][c];
+				for (int k = 0; k < 8; ++k) a[r][k] -= f * a[c][k];
+			}
+	}
+	Mat4 out{};
+	for (int r = 0; r < 4; ++r)
+		for (int c = 0; c < 4; ++c) out[c * 4 + r] = float(a[r][c + 4]);
+	return out;
+}
+
+std::vector<Mat4> bone_world_matrices(const Appearance &a) {
+	std::vector<Mat4> w(a.bones.size());
+	std::vector<char> done(a.bones.size(), 0);
+	// Parents may come after children: resolve with a few passes.
+	for (size_t pass = 0; pass <= a.bones.size(); ++pass) {
+		bool all = true;
+		for (size_t i = 0; i < a.bones.size(); ++i) {
+			if (done[i]) continue;
+			int32_t p = a.bones[i].parent;
+			Mat4 local = transform_matrix(a.bones[i].parent_relative);
+			if (p < 0) w[i] = local, done[i] = 1;
+			else if (done[p]) w[i] = mat_mul(w[p], local), done[i] = 1;
+			else all = false;
+		}
+		if (all) break;
+	}
+	return w;
+}
+
+// ---- GLB ----
+
+namespace {
+
+struct Bin {
+	Bytes data;
+	json::Value views = json::make_array(), accessors = json::make_array();
+	size_t add_view(const void *p, size_t n, int target) {
+		while (data.size() % 4) data.push_back(0);
+		json::Value v = json::make_object();
+		v.fields.emplace_back("buffer", json::make_int(0));
+		v.fields.emplace_back("byteOffset", json::make_int(int64_t(data.size())));
+		v.fields.emplace_back("byteLength", json::make_int(int64_t(n)));
+		if (target) v.fields.emplace_back("target", json::make_int(target));
+		const uint8_t *b = static_cast<const uint8_t *>(p);
+		data.insert(data.end(), b, b + n);
+		views.items.push_back(std::move(v));
+		return views.items.size() - 1;
+	}
+	size_t add_accessor(const void *p, size_t count, int comps, int ctype, size_t elem_bytes, int target, const char *type,
+						const float *mn = nullptr, const float *mx = nullptr, bool normalized = false) {
+		size_t view = add_view(p, count * elem_bytes, target);
+		json::Value a = json::make_object();
+		a.fields.emplace_back("bufferView", json::make_int(int64_t(view)));
+		a.fields.emplace_back("componentType", json::make_int(ctype));
+		a.fields.emplace_back("count", json::make_int(int64_t(count)));
+		a.fields.emplace_back("type", json::make_string(type));
+		if (normalized) a.fields.emplace_back("normalized", json::make_bool(true));
+		if (mn && mx) {
+			json::Value lo = json::make_array(), hi = json::make_array();
+			for (int i = 0; i < comps; ++i) lo.items.push_back(json::make_number(mn[i])), hi.items.push_back(json::make_number(mx[i]));
+			a.fields.emplace_back("min", std::move(lo));
+			a.fields.emplace_back("max", std::move(hi));
+		}
+		accessors.items.push_back(std::move(a));
+		return accessors.items.size() - 1;
+	}
+};
+
+json::Value num_array(const float *v, int n) {
+	json::Value a = json::make_array();
+	for (int i = 0; i < n; ++i) a.items.push_back(json::make_number(v[i]));
+	return a;
+}
+
+
+}  // namespace
+
+const char *const BLOCKS_MIME = "image/x-sablewood-blocks";
+
+uint64_t pixel_sum(const std::vector<uint8_t> &rgba) {
+	uint64_t h = 1469598103934665603ull;  // FNV-1a over the pixels, eight bytes a step
+	size_t i = 0;
+	for (; i + 8 <= rgba.size(); i += 8) {
+		uint64_t v;
+		std::memcpy(&v, rgba.data() + i, 8);
+		h = (h ^ v) * 1099511628211ull;
+	}
+	for (; i < rgba.size(); ++i) h = (h ^ rgba[i]) * 1099511628211ull;
+	return h;
+}
+
+bool blocks_stand(const RgbaImage &img) {
+	return img.block_kind != 0 && !img.blocks.empty() && pixel_sum(img.rgba) == img.rgba_sum;
+}
+
+bool is_cutout(const RgbaImage &img) {
+	size_t n = size_t(img.width) * img.height, low = 0;
+	for (size_t i = 0; i < n && i * 4 + 3 < img.rgba.size(); ++i) low += img.rgba[i * 4 + 3] < 128;
+	return n && low * 200 > n;
+}
+
+std::string bone_name(const Bone &b, size_t i) {
+	char buf[32];
+	std::snprintf(buf, sizeof buf, "bone_%zu_%08x", i, b.hash);
+	return buf;
+}
+
+Bytes export_glb(const Appearance &a, const std::vector<Mesh> &meshes, const std::map<int32_t, DrawMaterial> &draw,
+				 const std::vector<Clip> &clips) {
+	Bin bin;
+	json::Value nodes = json::make_array(), gl_meshes = json::make_array(), materials = json::make_array(), textures = json::make_array(),
+				images = json::make_array(), skins = json::make_array();
+	std::map<int32_t, size_t> material_index;
+	bool any_unlit = false, any_transform = false;
+	auto material_for = [&](int32_t sno) -> int64_t {
+		auto it = material_index.find(sno);
+		if (it != material_index.end()) return int64_t(it->second);
+		json::Value m = json::make_object();
+		char name[24];
+		std::snprintf(name, sizeof name, "material_%d", sno);
+		m.fields.emplace_back("name", json::make_string(name));
+		json::Value pbr = json::make_object();
+		bool used_unlit = false;
+		auto image = [&](const RgbaImage &img) -> int64_t {
+			if (img.rgba.empty()) return -1;
+			json::Value im = json::make_object();
+			if (blocks_stand(img)) {
+				// the file's own blocks: nothing unpacked, a quarter or an eighth of the memory
+				Bytes b(16 + img.blocks.size());
+				std::memcpy(b.data(), "SWBC", 4);
+				b[4] = img.block_kind, b[5] = b[6] = b[7] = 0;
+				for (int k = 0; k < 4; ++k) b[8 + k] = uint8_t(img.width >> (8 * k)), b[12 + k] = uint8_t(img.height >> (8 * k));
+				std::memcpy(b.data() + 16, img.blocks.data(), img.blocks.size());
+				size_t view = bin.add_view(b.data(), b.size(), 0);
+				im.fields.emplace_back("bufferView", json::make_int(int64_t(view)));
+				im.fields.emplace_back("mimeType", json::make_string(BLOCKS_MIME));
+			} else {
+				Bytes png_bytes = png::encode_rgba(img.rgba.data(), img.width, img.height);
+				size_t view = bin.add_view(png_bytes.data(), png_bytes.size(), 0);
+				im.fields.emplace_back("bufferView", json::make_int(int64_t(view)));
+				im.fields.emplace_back("mimeType", json::make_string("image/png"));
+			}
+			images.items.push_back(std::move(im));
+			json::Value tex = json::make_object();
+			tex.fields.emplace_back("source", json::make_int(int64_t(images.items.size() - 1)));
+			textures.items.push_back(std::move(tex));
+			return int64_t(textures.items.size() - 1);
+		};
+		auto info = [](int64_t t) {
+			json::Value i = json::make_object();
+			i.fields.emplace_back("index", json::make_int(t));
+			return i;
+		};
+		auto d = draw.find(sno);
+		if (d != draw.end()) {
+			const DrawMaterial &dm = d->second;
+			if (dm.tint != std::array<float, 4>{1, 1, 1, 1}) pbr.fields.emplace_back("baseColorFactor", num_array(dm.tint.data(), 4));
+			if (int64_t t = image(dm.color); t >= 0) {
+				json::Value ti = info(t);
+				if (dm.uv_scale != 1) {
+					// A9g: KHR_texture_transform's scale multiplies the UVs.
+					json::Value tr = json::make_object(), ext = json::make_object();
+					float sc[2] = {dm.uv_scale, dm.uv_scale};
+					tr.fields.emplace_back("scale", num_array(sc, 2));
+					ext.fields.emplace_back("KHR_texture_transform", std::move(tr));
+					ti.fields.emplace_back("extensions", std::move(ext));
+					any_transform = true;
+				}
+				pbr.fields.emplace_back("baseColorTexture", std::move(ti));
+			}
+			if (int64_t t = image(dm.orm); t >= 0) {
+				pbr.fields.emplace_back("metallicRoughnessTexture", info(t));
+				m.fields.emplace_back("occlusionTexture", info(t));
+				pbr.fields.emplace_back("metallicFactor", json::make_number(1));
+				pbr.fields.emplace_back("roughnessFactor", json::make_number(1));
+			} else {
+				pbr.fields.emplace_back("metallicFactor", json::make_number(0));
+				pbr.fields.emplace_back("roughnessFactor", json::make_number(0.8));
+			}
+			if (int64_t t = image(dm.normal); t >= 0) m.fields.emplace_back("normalTexture", info(t));
+			if (int64_t t = image(dm.emissive); t >= 0) {
+				m.fields.emplace_back("emissiveTexture", info(t));
+				float one[3] = {1, 1, 1};
+				m.fields.emplace_back("emissiveFactor", num_array(one, 3));
+			}
+			if (dm.alpha == AlphaMode::Mask) {
+				m.fields.emplace_back("alphaMode", json::make_string("MASK"));
+				m.fields.emplace_back("alphaCutoff", json::make_number(dm.cutoff));
+			} else if (dm.alpha == AlphaMode::Blend) {
+				m.fields.emplace_back("alphaMode", json::make_string("BLEND"));
+			}
+			if (dm.double_sided) m.fields.emplace_back("doubleSided", json::make_bool(true));
+			if (dm.unlit) {
+				json::Value ext = json::make_object();
+				ext.fields.emplace_back("KHR_materials_unlit", json::make_object());
+				m.fields.emplace_back("extensions", std::move(ext));
+				used_unlit = true;
+			}
+		} else {
+			pbr.fields.emplace_back("metallicFactor", json::make_number(0));
+			pbr.fields.emplace_back("roughnessFactor", json::make_number(0.8));
+		}
+		any_unlit |= used_unlit;
+		m.fields.emplace_back("pbrMetallicRoughness", std::move(pbr));
+		materials.items.push_back(std::move(m));
+		material_index[sno] = materials.items.size() - 1;
+		return int64_t(materials.items.size() - 1);
+	};
+
+	// Root node: Z-up to Y-up.
+	json::Value root = json::make_object();
+	root.fields.emplace_back("name", json::make_string(a.name.empty() ? "appearance" : a.name));
+	float rot[4] = {-0.70710678f, 0, 0, 0.70710678f};
+	root.fields.emplace_back("rotation", num_array(rot, 4));
+	json::Value root_children = json::make_array();
+	nodes.items.push_back(std::move(root));
+
+	// Bones.
+	bool any_skinned = false;
+	for (auto &m : meshes) any_skinned |= m.visible && !m.joints.empty();
+	// A7a: a model with bones and nothing to draw (e.g. npcM_base_invisible, the skeleton NPC
+	// bodies are put on) still gets its skin, so that a glTF reader builds the skeleton.
+	bool drawn = false;
+	for (auto &m : meshes) drawn |= m.visible && !m.indices.empty();
+	if (!drawn) any_skinned = true;
+	size_t first_bone = nodes.items.size();
+	int64_t skin = -1;
+	if (any_skinned && !a.bones.empty()) {
+		for (size_t i = 0; i < a.bones.size(); ++i) {
+			const Bone &b = a.bones[i];
+			json::Value n = json::make_object();
+			n.fields.emplace_back("name", json::make_string(bone_name(b, i)));
+			n.fields.emplace_back("translation", num_array(b.parent_relative.p.data(), 3));
+			n.fields.emplace_back("rotation", num_array(b.parent_relative.q.data(), 4));
+			n.fields.emplace_back("scale", num_array(b.parent_relative.s.data(), 3));
+			json::Value kids = json::make_array();
+			for (size_t k = 0; k < a.bones.size(); ++k)
+				if (a.bones[k].parent == int32_t(i)) kids.items.push_back(json::make_int(int64_t(first_bone + k)));
+			if (!kids.items.empty()) n.fields.emplace_back("children", std::move(kids));
+			nodes.items.push_back(std::move(n));
+			if (b.parent < 0) root_children.items.push_back(json::make_int(int64_t(first_bone + i)));
+		}
+		auto world = bone_world_matrices(a);
+		std::vector<float> ibm;
+		for (auto &w : world) {
+			Mat4 inv = mat_inverse(w);
+			ibm.insert(ibm.end(), inv.begin(), inv.end());
+		}
+		json::Value s = json::make_object();
+		s.fields.emplace_back("inverseBindMatrices", json::make_int(int64_t(bin.add_accessor(ibm.data(), world.size(), 16, 5126, 64, 0, "MAT4"))));
+		json::Value joints = json::make_array();
+		for (size_t i = 0; i < a.bones.size(); ++i) joints.items.push_back(json::make_int(int64_t(first_bone + i)));
+		s.fields.emplace_back("joints", std::move(joints));
+		skins.items.push_back(std::move(s));
+		skin = 0;
+	}
+
+	for (size_t mi = 0; mi < meshes.size(); ++mi) {
+		const Mesh &m = meshes[mi];
+		if (!m.visible) continue;
+		size_t nv = m.positions.size() / 3;
+		float mn[3] = {std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()},
+			  mx[3] = {-mn[0], -mn[1], -mn[2]};
+		for (size_t v = 0; v < nv; ++v)
+			for (int k = 0; k < 3; ++k) mn[k] = std::min(mn[k], m.positions[v * 3 + k]), mx[k] = std::max(mx[k], m.positions[v * 3 + k]);
+		json::Value attrs = json::make_object();
+		attrs.fields.emplace_back("POSITION", json::make_int(int64_t(bin.add_accessor(m.positions.data(), nv, 3, 5126, 12, 34962, "VEC3", mn, mx))));
+		if (m.normals.size() == nv * 3)
+			attrs.fields.emplace_back("NORMAL", json::make_int(int64_t(bin.add_accessor(m.normals.data(), nv, 3, 5126, 12, 34962, "VEC3"))));
+		if (m.tangents.size() == nv * 4 && m.normals.size() == nv * 3)
+			attrs.fields.emplace_back("TANGENT", json::make_int(int64_t(bin.add_accessor(m.tangents.data(), nv, 4, 5126, 16, 34962, "VEC4"))));
+		if (m.uv0.size() == nv * 2)
+			attrs.fields.emplace_back("TEXCOORD_0", json::make_int(int64_t(bin.add_accessor(m.uv0.data(), nv, 2, 5126, 8, 34962, "VEC2"))));
+		bool skinned = skin >= 0 && m.joints.size() == nv * 4;
+		if (skinned) {
+			attrs.fields.emplace_back("JOINTS_0", json::make_int(int64_t(bin.add_accessor(m.joints.data(), nv, 4, 5123, 8, 34962, "VEC4"))));
+			attrs.fields.emplace_back("WEIGHTS_0", json::make_int(int64_t(bin.add_accessor(m.weights.data(), nv, 4, 5126, 16, 34962, "VEC4"))));
+		}
+		json::Value prim = json::make_object();
+		prim.fields.emplace_back("attributes", std::move(attrs));
+		prim.fields.emplace_back("indices", json::make_int(int64_t(bin.add_accessor(m.indices.data(), m.indices.size(), 1, 5125, 4, 34963, "SCALAR"))));
+		prim.fields.emplace_back("material", json::make_int(material_for(m.material)));
+		json::Value prims = json::make_array();
+		prims.items.push_back(std::move(prim));
+		json::Value gm = json::make_object();
+		char name[48];
+		std::snprintf(name, sizeof name, "chunk%d_sub%d", m.chunk, m.sub_object);
+		gm.fields.emplace_back("name", json::make_string(name));
+		gm.fields.emplace_back("primitives", std::move(prims));
+		gl_meshes.items.push_back(std::move(gm));
+		json::Value n = json::make_object();
+		n.fields.emplace_back("name", json::make_string(name));
+		n.fields.emplace_back("mesh", json::make_int(int64_t(gl_meshes.items.size() - 1)));
+		if (skinned) n.fields.emplace_back("skin", json::make_int(skin));
+		nodes.items.push_back(std::move(n));
+		root_children.items.push_back(json::make_int(int64_t(nodes.items.size() - 1)));
+	}
+	if (!root_children.items.empty()) nodes.items[0].fields.emplace_back("children", std::move(root_children));
+
+	json::Value doc = json::make_object();
+	json::Value asset = json::make_object();
+	asset.fields.emplace_back("version", json::make_string("2.0"));
+	asset.fields.emplace_back("generator", json::make_string("sablewood"));
+	doc.fields.emplace_back("asset", std::move(asset));
+	if (any_unlit || any_transform) {
+		json::Value used = json::make_array();
+		if (any_unlit) used.items.push_back(json::make_string("KHR_materials_unlit"));
+		if (any_transform) used.items.push_back(json::make_string("KHR_texture_transform"));
+		doc.fields.emplace_back("extensionsUsed", std::move(used));
+	}
+	doc.fields.emplace_back("scene", json::make_int(0));
+	json::Value scene = json::make_object(), scene_nodes = json::make_array();
+	scene_nodes.items.push_back(json::make_int(0));
+	scene.fields.emplace_back("nodes", std::move(scene_nodes));
+	json::Value scenes = json::make_array();
+	scenes.items.push_back(std::move(scene));
+	doc.fields.emplace_back("scenes", std::move(scenes));
+	doc.fields.emplace_back("nodes", std::move(nodes));
+	doc.fields.emplace_back("meshes", std::move(gl_meshes));
+	doc.fields.emplace_back("materials", std::move(materials));
+	if (!textures.items.empty()) {
+		doc.fields.emplace_back("textures", std::move(textures));
+		doc.fields.emplace_back("images", std::move(images));
+	}
+	if (!skins.items.empty()) doc.fields.emplace_back("skins", std::move(skins));
+	// Animations (08 N6): one per clip, each track a bone node's rotation, translation (and scale).
+	json::Value anims = json::make_array();
+	for (const Clip &c : (skin >= 0 ? clips : std::vector<Clip>{})) {
+		if (c.times.empty() || c.tracks.empty()) continue;
+		float t0 = c.times.front(), t1 = c.times.back();
+		size_t input = bin.add_accessor(c.times.data(), c.times.size(), 1, 5126, 4, 0, "SCALAR", &t0, &t1);
+		json::Value samplers = json::make_array(), channels = json::make_array();
+		auto add = [&](const std::vector<float> &v, int comps, const char *type, const char *path, int32_t bone) {
+			if (v.size() != c.times.size() * size_t(comps)) return;
+			json::Value smp = json::make_object();
+			smp.fields.emplace_back("input", json::make_int(int64_t(input)));
+			smp.fields.emplace_back("output", json::make_int(int64_t(bin.add_accessor(v.data(), c.times.size(), comps, 5126, size_t(comps) * 4, 0, type))));
+			smp.fields.emplace_back("interpolation", json::make_string("LINEAR"));
+			samplers.items.push_back(std::move(smp));
+			json::Value ch = json::make_object(), target = json::make_object();
+			ch.fields.emplace_back("sampler", json::make_int(int64_t(samplers.items.size() - 1)));
+			target.fields.emplace_back("node", json::make_int(int64_t(first_bone + size_t(bone))));
+			target.fields.emplace_back("path", json::make_string(path));
+			ch.fields.emplace_back("target", std::move(target));
+			channels.items.push_back(std::move(ch));
+		};
+		for (const ClipTrack &t : c.tracks) {
+			if (t.bone < 0 || size_t(t.bone) >= a.bones.size()) continue;
+			add(t.rotation, 4, "VEC4", "rotation", t.bone);
+			add(t.translation, 3, "VEC3", "translation", t.bone);
+			add(t.scale, 3, "VEC3", "scale", t.bone);
+		}
+		json::Value an = json::make_object();
+		an.fields.emplace_back("name", json::make_string(c.name));
+		an.fields.emplace_back("samplers", std::move(samplers));
+		an.fields.emplace_back("channels", std::move(channels));
+		anims.items.push_back(std::move(an));
+	}
+	if (!anims.items.empty()) doc.fields.emplace_back("animations", std::move(anims));
+	if (bin.data.empty()) bin.data.resize(4, 0);  // glTF needs byteLength >= 1
+	while (bin.data.size() % 4) bin.data.push_back(0);
+	json::Value buffers = json::make_array(), buffer = json::make_object();
+	buffer.fields.emplace_back("byteLength", json::make_int(int64_t(bin.data.size())));
+	buffers.items.push_back(std::move(buffer));
+	doc.fields.emplace_back("buffers", std::move(buffers));
+	doc.fields.emplace_back("bufferViews", std::move(bin.views));
+	doc.fields.emplace_back("accessors", std::move(bin.accessors));
+
+	std::string js;
+	json::write(js, doc, -1);
+	while (js.size() % 4) js.push_back(' ');
+	Bytes out;
+	auto u32 = [&](uint32_t v) {
+		for (int i = 0; i < 4; ++i) out.push_back(uint8_t(v >> (8 * i)));
+	};
+	u32(0x46546C67), u32(2), u32(uint32_t(12 + 8 + js.size() + 8 + bin.data.size()));
+	u32(uint32_t(js.size())), u32(0x4E4F534A);
+	out.insert(out.end(), js.begin(), js.end());
+	u32(uint32_t(bin.data.size())), u32(0x004E4942);
+	out.insert(out.end(), bin.data.begin(), bin.data.end());
+	return out;
+}
+
+// ---- preview ----
+
+RgbaImage render_preview(const std::vector<Mesh> &meshes, const std::map<int32_t, RgbaImage> &color, uint32_t size) {
+	RgbaImage img;
+	img.width = img.height = size;
+	img.rgba.assign(size_t(size) * size * 4, 0);
+	for (size_t i = 0; i < size_t(size) * size; ++i) img.rgba[i * 4] = 40, img.rgba[i * 4 + 1] = 44, img.rgba[i * 4 + 2] = 52, img.rgba[i * 4 + 3] = 255;
+	// View: azimuth -35 deg (front-left, looking along +y), elevation 25 deg; Z up.
+	const float az = -0.61f, el = 0.44f;
+	const float right[3] = {std::cos(az), std::sin(az), 0};
+	const float fwd[3] = {-std::sin(az) * std::cos(el), std::cos(az) * std::cos(el), -std::sin(el)};
+	const float up[3] = {right[1] * fwd[2] - right[2] * fwd[1], right[2] * fwd[0] - right[0] * fwd[2], right[0] * fwd[1] - right[1] * fwd[0]};  // right x fwd
+	auto dot = [](const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+	float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
+	for (auto &m : meshes) {
+		if (!m.visible) continue;
+		for (size_t v = 0; v + 2 < m.positions.size(); v += 3) {
+			float x = dot(&m.positions[v], right), y = dot(&m.positions[v], up);
+			lo[0] = std::min(lo[0], x), hi[0] = std::max(hi[0], x), lo[1] = std::min(lo[1], y), hi[1] = std::max(hi[1], y);
+		}
+	}
+	if (lo[0] > hi[0]) return img;
+	float span = std::max(hi[0] - lo[0], hi[1] - lo[1]) * 1.08f;
+	if (span <= 0) span = 1;
+	float cx = (lo[0] + hi[0]) / 2, cy = (lo[1] + hi[1]) / 2, scale = size / span;
+	std::vector<float> depth(size_t(size) * size, std::numeric_limits<float>::max());
+	const float light[3] = {-fwd[0] * 0.6f + up[0] * 0.5f - right[0] * 0.3f, -fwd[1] * 0.6f + up[1] * 0.5f - right[1] * 0.3f,
+							-fwd[2] * 0.6f + up[2] * 0.5f - right[2] * 0.3f};
+	float ll = std::sqrt(dot(light, light));
+	for (auto &m : meshes) {
+		if (!m.visible) continue;
+		auto ci = color.find(m.material);
+		const RgbaImage *tex = ci != color.end() && ci->second.width ? &ci->second : nullptr;
+		for (size_t t = 0; t + 2 < m.indices.size(); t += 3) {
+			uint32_t ix[3] = {m.indices[t], m.indices[t + 1], m.indices[t + 2]};
+			float sx[3], sy[3], sz[3];
+			for (int k = 0; k < 3; ++k) {
+				const float *p = &m.positions[size_t(ix[k]) * 3];
+				sx[k] = (dot(p, right) - cx) * scale + size / 2.f;
+				sy[k] = size / 2.f - (dot(p, up) - cy) * scale;
+				sz[k] = dot(p, fwd);
+			}
+			// Face normal for light; use vertex normals when present.
+			const float *p0 = &m.positions[size_t(ix[0]) * 3], *p1 = &m.positions[size_t(ix[1]) * 3], *p2 = &m.positions[size_t(ix[2]) * 3];
+			float e1[3] = {p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]}, e2[3] = {p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+			float fn[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+			float fl = std::sqrt(dot(fn, fn));
+			if (fl > 0) fn[0] /= fl, fn[1] /= fl, fn[2] /= fl;
+			int x0 = std::max(0, int(std::floor(std::min({sx[0], sx[1], sx[2]})))), x1 = std::min(int(size) - 1, int(std::ceil(std::max({sx[0], sx[1], sx[2]}))));
+			int y0 = std::max(0, int(std::floor(std::min({sy[0], sy[1], sy[2]})))), y1 = std::min(int(size) - 1, int(std::ceil(std::max({sy[0], sy[1], sy[2]}))));
+			float area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]);
+			if (std::fabs(area) < 1e-9f) continue;
+			for (int y = y0; y <= y1; ++y)
+				for (int x = x0; x <= x1; ++x) {
+					float px = x + 0.5f, py = y + 0.5f;
+					float w0 = ((sx[1] - px) * (sy[2] - py) - (sx[2] - px) * (sy[1] - py)) / area;
+					float w1 = ((sx[2] - px) * (sy[0] - py) - (sx[0] - px) * (sy[2] - py)) / area;
+					float w2 = 1 - w0 - w1;
+					if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+					float z = w0 * sz[0] + w1 * sz[1] + w2 * sz[2];
+					size_t at = size_t(y) * size + x;
+					if (z >= depth[at]) continue;
+					float n[3] = {fn[0], fn[1], fn[2]};
+					if (m.normals.size() == m.positions.size()) {
+						for (int k = 0; k < 3; ++k)
+							n[k] = w0 * m.normals[size_t(ix[0]) * 3 + k] + w1 * m.normals[size_t(ix[1]) * 3 + k] + w2 * m.normals[size_t(ix[2]) * 3 + k];
+						float nl = std::sqrt(dot(n, n));
+						if (nl > 0) n[0] /= nl, n[1] /= nl, n[2] /= nl;
+					}
+					float shade = 0.3f + 0.7f * std::fabs(dot(n, light) / ll);  // two-sided
+					float c[3] = {170, 170, 170};
+					if (tex && m.uv0.size() * 3 == m.positions.size() * 2) {
+						float u = w0 * m.uv0[ix[0] * 2] + w1 * m.uv0[ix[1] * 2] + w2 * m.uv0[ix[2] * 2];
+						float v = w0 * m.uv0[ix[0] * 2 + 1] + w1 * m.uv0[ix[1] * 2 + 1] + w2 * m.uv0[ix[2] * 2 + 1];
+						u -= std::floor(u), v -= std::floor(v);
+						uint32_t tx = std::min(tex->width - 1, uint32_t(u * tex->width)), ty = std::min(tex->height - 1, uint32_t(v * tex->height));
+						const uint8_t *s = &tex->rgba[(size_t(ty) * tex->width + tx) * 4];
+						if (s[3] < 128) continue;  // alpha test (leaves, hair)
+						c[0] = s[0], c[1] = s[1], c[2] = s[2];
+					}
+					depth[at] = z;
+					uint8_t *d = &img.rgba[at * 4];
+					for (int k = 0; k < 3; ++k) d[k] = uint8_t(std::min(255.f, c[k] * shade));
+					d[3] = 255;
+				}
+		}
+	}
+	return img;
+}
+
+// ---- loading ----
+
+Appearance load_appearance(SnoStore &st, const TypeDefs &defs, int32_t id, Bytes &payload) {
+	auto rec = st.record(id);
+	if (!rec) throw NotFoundError("no record for SNO " + std::to_string(id));
+	auto pl = st.try_read(Part::Payload, id);
+	if (!pl) throw NotFoundError("no payload for SNO " + std::to_string(id));
+	payload = std::move(*pl);
+	RecordReader rr(defs);
+	rr.external = &payload;
+	auto e = st.toc().by_id(id);
+	return Appearance::from_record(id, e ? e->name : std::string(), rr.read_record(*rec, st.record_format_hash(id)));
+}
+
+uint32_t texture_max_size = 0;
+std::array<std::array<uint8_t, 3>, 3> hero_hair_color{{{32, 15, 4}, {45, 22, 6}, {82, 46, 20}}};  // 002DarkBrown, root, mid, tip (HAIR_STOPS)
+SkinTint hero_skin_tint;
+HeroLooks hero_looks;
+Dye chosen_dye;
+
+std::optional<Dye> read_dye(SnoStore &st, const TypeDefs &defs, int32_t id) {
+	try {
+		auto rec = st.record(id);
+		if (!rec) return std::nullopt;
+		RecordReader rr(defs);
+		auto r = rr.read_record(*rec, st.record_format_hash(id));
+		auto s = r.find("arColorSamples");
+		if (!s || !s->is_array() || s->items.size() < 30) return std::nullopt;
+		Dye d;
+		d.id = id;
+		if (auto e = st.toc().by_id(id)) d.name = e->name;
+		if (auto h = r.find("fHiddenFromUI")) d.hidden = h->as_int() != 0;
+		for (size_t i = 0; i < 30; ++i)
+			for (size_t k = 0; k < 3 && k < s->items[i].items.size(); ++k) d.samples[i][k] = float(s->items[i].items[k].num);
+		if (auto w = r.find("rgbaWardrobeColorSwatch"); w && w->is_array())
+			for (size_t i = 0; i < 4 && i < w->items.size(); ++i)
+				for (size_t k = 0; k < 3 && k < w->items[i].items.size(); ++k) d.swatch[i][k] = uint8_t(w->items[i].items[k].as_int());
+		return d;
+	} catch (const std::exception &) {
+		return std::nullopt;
+	}
+}
+
+std::vector<Dye> all_dyes(SnoStore &st, const TypeDefs &defs) {
+	std::vector<Dye> out;
+	for (auto &e : st.toc().entries())
+		if (e.group == DYE_GROUP)
+			if (auto d = read_dye(st, defs, e.id)) out.push_back(std::move(*d));
+	return out;
+}
+
+std::optional<RgbaImage> texture_rgba(SnoStore &st, const TypeDefs &defs, int32_t tex) {
+	try {
+		if (tex <= 0) return std::nullopt;
+		auto trec = st.record(tex);
+		if (!trec) return std::nullopt;
+		RecordReader rr(defs);
+		auto t = Texture::from_record(tex, rr.read_record(*trec, st.record_format_hash(tex)), *trec);
+		// The first level within texture_max_size; a texture with no level that small (the hero's
+		// iris and sclera have one level only: under the scenes' limit the eyes had no texture and
+		// drew white) gives its smallest level instead of nothing.
+		for (int pass = 0; pass < 2; ++pass) {
+			const decltype(t.levels.data()) smallest = [&]() -> decltype(t.levels.data()) {
+				decltype(t.levels.data()) best = nullptr;
+				for (auto &lv : t.levels)
+					if (!lv.face && (!best || std::max(lv.width, lv.height) < std::max(best->width, best->height))) best = &lv;
+				return best;
+			}();
+			for (auto &lv : t.levels) {
+				if (lv.face) continue;
+				if (pass == 0 && texture_max_size && std::max(lv.width, lv.height) > texture_max_size) continue;
+				if (pass == 1 && &lv != smallest) continue;
+				std::optional<Bytes> part;
+				try {
+					part = st.try_read(lv.part, tex);
+				} catch (const std::exception &) {
+				}
+				if (!part) continue;
+				RgbaImage img;
+				img.width = lv.width, img.height = lv.height, img.rgba = decode_level(t, lv, *part);
+				// The level's own blocks beside the pixels, for a format the engine reads as it is and
+				// a size of whole blocks. Not a BC1 level with pixels cut out (read as opaque there).
+				// BC4 (one channel, read as red alone) is left out: unpacked it is grey.
+				if (auto f = tex_format(t.format); f && lv.width % 4 == 0 && lv.height % 4 == 0) {
+					using K = TexFormat::Kind;
+					uint8_t kind = f->kind == K::BC1 ? 1 : f->kind == K::BC2 ? 2 : f->kind == K::BC3 ? 3 : f->kind == K::BC5 ? 5 : f->kind == K::BC7 ? 7 : 0;
+					if (kind) {
+						bool cut = false;
+						img.blocks = level_blocks(t, lv, *part, &cut);
+						if (cut || img.blocks.empty()) img.blocks.clear();
+						else img.block_kind = kind, img.rgba_sum = pixel_sum(img.rgba);
+					}
+				}
+				return img;
+			}
+			if (!texture_max_size) break;
+		}
+	} catch (const std::exception &) {
+	}
+	return std::nullopt;
+}
+
+static bool has(const std::string &s, const char *part) {
+	std::string a = s, b = part;
+	for (auto &c : a) c = char(std::tolower(uint8_t(c)));
+	for (auto &c : b) c = char(std::tolower(uint8_t(c)));
+	return a.find(b) != std::string::npos;
+}
+
+void shader_draw_mode(const std::string &sh, DrawMaterial &m) {
+	// A9a: our reading of the shader map names (1,442 names over 104,630 materials).
+	if (has(sh, "alphatest") || has(sh, "_alpha") || has(sh, "cutout") || has(sh, "hair")) m.alpha = AlphaMode::Mask;
+	else if (has(sh, "_blend") && (has(sh, "vfx") || has(sh, "unlit"))) m.alpha = AlphaMode::Blend;
+	// 10 M12: actor_transparent_pbr (the heroes' eye shadow: black, its alpha the shade)
+	else if (has(sh, "actor_transparent")) m.alpha = AlphaMode::Blend;
+	m.double_sided = has(sh, "twosided") || has(sh, "speed_tree") || has(sh, "hair") || m.alpha == AlphaMode::Mask;
+	m.unlit = has(sh, "unlit");
+}
+
+// Nearest-texel sample of channel `ch` at (x, y) of a w x h grid.
+static uint8_t sample(const RgbaImage &img, uint32_t x, uint32_t y, uint32_t w, uint32_t h, int ch) {
+	uint32_t tx = uint32_t(uint64_t(x) * img.width / w), ty = uint32_t(uint64_t(y) * img.height / h);
+	return img.rgba[(size_t(ty) * img.width + tx) * 4 + ch];
+}
+
+static float srgb_to_linear(float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); }
+static float linear_to_srgb(float v) {
+	v = std::clamp(v, 0.f, 1.f);
+	return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1 / 2.4f) - 0.055f;
+}
+
+// 10 M11: the skin colour choice on a hero_opaque_skin material (see SkinTint in the header).
+static void apply_skin_tint(SnoStore &st, const TypeDefs &defs, const MaterialParams &mp, RgbaImage &color) {
+	static const int32_t base_slot[4] = {SLOT_COLOR, SLOT_SKIN_COLOR2, SLOT_SKIN_FRECKLE, SLOT_SKIN_VITILIGO};
+	const SkinTint &t = hero_skin_tint;
+	int b = std::clamp(t.base, 0, 3);
+	if (b != 0)
+		if (auto c = texture_rgba(st, defs, mp.texture(base_slot[b]))) color = std::move(*c);
+	if (color.rgba.empty()) return;
+	auto mask = texture_rgba(st, defs, mp.texture(SLOT_SKIN_MASK));
+	for (uint32_t y = 0; y < color.height; ++y)
+		for (uint32_t x = 0; x < color.width; ++x) {
+			uint8_t *p = &color.rgba[(size_t(y) * color.width + x) * 4];
+			float r = p[0] / 255.f, g = p[1] / 255.f, bl = p[2] / 255.f;
+			// RGB -> HSV, hue in turns
+			float mx = std::max({r, g, bl}), mn = std::min({r, g, bl}), dl = mx - mn, h = 0;
+			if (dl > 0) {
+				if (mx == r) h = std::fmod((g - bl) / dl, 6.f);
+				else if (mx == g) h = (bl - r) / dl + 2;
+				else h = (r - g) / dl + 4;
+				h /= 6;
+			}
+			float s = mx > 0 ? dl / mx : 0, v = mx;
+			h = h + t.hue, h -= std::floor(h);
+			s = std::clamp(s + t.saturation, 0.f, 1.f), v = std::clamp(v + t.value, 0.f, 1.f);
+			// HSV -> RGB
+			float hh = h * 6, c = v * s, xx = c * (1 - std::fabs(std::fmod(hh, 2.f) - 1)), m = v - c, o[3];
+			int sec = int(hh) % 6;
+			const float tab[6][3] = {{c, xx, 0}, {xx, c, 0}, {0, c, xx}, {0, xx, c}, {xx, 0, c}, {c, 0, xx}};
+			float w = mask ? sample(*mask, x, y, color.width, color.height, 0) / 255.f : 1.f;
+			for (int k = 0; k < 3; ++k) {
+				o[k] = linear_to_srgb(srgb_to_linear(tab[sec][k] + m) * t.darken);
+				float base = p[k] / 255.f;
+				p[k] = uint8_t(std::lround(std::clamp(base + (o[k] - base) * w, 0.f, 1.f) * 255));
+			}
+		}
+}
+
+// 10 M12 (see HeroLooks): the eye, makeup and markings.
+static void bake_eye(SnoStore &st, const TypeDefs &defs, const MaterialParams &mp, RgbaImage &color) {
+	// a Hero_Eye material without textures (global_eyeball_mat) takes the base eye's
+	auto sclera = texture_rgba(st, defs, mp.texture(SLOT_LAYER1_COLOR) > 0 ? mp.texture(SLOT_LAYER1_COLOR) : EYE_SCLERA);
+	if (color.rgba.empty())
+		if (auto c = texture_rgba(st, defs, EYE_IRIS)) color = std::move(*c);
+	if (color.rgba.empty() || !sclera) return;
+	const RgbaImage iris = color;  // the iris texture fills the UVs; the eyeball's UVs are wider
+	std::optional<RgbaImage> mask;
+	if (hero_looks.eye) mask = texture_rgba(st, defs, EYE_IRIS_MASK);
+	for (uint32_t y = 0; y < color.height; ++y)
+		for (uint32_t x = 0; x < color.width; ++x) {
+			uint8_t *p = &color.rgba[(size_t(y) * color.width + x) * 4];
+			// the iris at EYE_IRIS_SCALE of the eyeball's UVs, around their middle
+			float u = 0.5f + ((x + 0.5f) / color.width - 0.5f) / EYE_IRIS_SCALE, v = 0.5f + ((y + 0.5f) / color.height - 0.5f) / EYE_IRIS_SCALE;
+			float a = 0, c[3] = {0, 0, 0};
+			if (u >= 0 && u < 1 && v >= 0 && v < 1) {
+				uint32_t ix = uint32_t(u * iris.width), iy = uint32_t(v * iris.height);
+				const uint8_t *q = &iris.rgba[(size_t(iy) * iris.width + ix) * 4];
+				a = q[3] / 255.f;
+				for (int k = 0; k < 3; ++k) c[k] = q[k] / 255.f;
+				if (hero_looks.eye) {
+					// the grey iris (about 0.45 on average) carries the chosen colour
+					float g = (c[0] + c[1] + c[2]) / 3 / 0.45f;
+					float t = mask ? mask->rgba[(size_t(uint32_t(v * mask->height)) * mask->width + uint32_t(u * mask->width)) * 4] / 255.f : 0.5f;
+					for (int k = 0; k < 3; ++k)
+						c[k] = std::clamp((hero_looks.iris_inner[k] + (hero_looks.iris_outer[k] - hero_looks.iris_inner[k]) * t) * g, 0.f, 1.f);
+				}
+			}
+			for (int k = 0; k < 3; ++k) {
+				float s = sample(*sclera, x, y, color.width, color.height, k) / 255.f;
+				p[k] = uint8_t(std::lround((s + (c[k] - s) * a) * 255));
+			}
+			p[3] = 255;
+		}
+}
+
+static void bake_makeup(SnoStore &st, const TypeDefs &defs, RgbaImage &color) {
+	auto m = texture_rgba(st, defs, hero_looks.makeup);
+	if (!m) return;
+	for (uint32_t y = 0; y < color.height; ++y)
+		for (uint32_t x = 0; x < color.width; ++x) {
+			uint8_t *p = &color.rgba[(size_t(y) * color.width + x) * 4];
+			float a = std::clamp(sample(*m, x, y, color.width, color.height, 3) / 255.f * hero_looks.makeup_intensity, 0.f, 1.f);
+			for (int k = 0; k < 3; ++k) {
+				float s = sample(*m, x, y, color.width, color.height, k);
+				p[k] = uint8_t(std::lround(p[k] + (s - p[k]) * a));
+			}
+		}
+}
+
+static void bake_marking(SnoStore &st, const TypeDefs &defs, int32_t tex, RgbaImage &color) {
+	if (tex <= 0) return;
+	auto m = texture_rgba(st, defs, tex);
+	if (!m || m->width < 16) return;  // the 4 x 4 stand-ins: no marking on this part
+	const auto &pt = hero_looks.mark_paint;
+	for (uint32_t y = 0; y < color.height; ++y)
+		for (uint32_t x = 0; x < color.width; ++x) {
+			float w = sample(*m, x, y, color.width, color.height, 0) / 255.f;
+			if (w <= 0) continue;
+			uint8_t *p = &color.rgba[(size_t(y) * color.width + x) * 4];
+			// along the samples: 0 at the mask's edge, 2 at its full value
+			float f = w * 2;
+			int i = std::min(int(f), 1);
+			for (int k = 0; k < 3; ++k) {
+				float lin = pt[i][k] + (pt[i + 1][k] - pt[i][k]) * (f - i);
+				float s = linear_to_srgb(lin) * 255;
+				p[k] = uint8_t(std::lround(p[k] + (s - p[k]) * std::min(w * 1.25f, 0.95f)));
+			}
+		}
+}
+
+// 07 A15: the chosen dye over the colour texture where the dye mask names a zone.
+static void bake_dye(SnoStore &st, const TypeDefs &defs, const MaterialParams &mp, RgbaImage &color) {
+	auto mask = texture_rgba(st, defs, mp.texture(SLOT_DYE_MASK));
+	auto ramp = texture_rgba(st, defs, mp.texture(SLOT_DYE_RAMP));
+	if (!mask || !ramp || mask->width < 8) return;
+	const auto &sm = chosen_dye.samples;
+	for (uint32_t y = 0; y < color.height; ++y)
+		for (uint32_t x = 0; x < color.width; ++x) {
+			int zone = int(std::lround(sample(*mask, x, y, color.width, color.height, 0) * 10.f / 255.f));
+			if (zone <= 0) continue;
+			zone = std::min(zone, 9);
+			float t = sample(*ramp, x, y, color.width, color.height, 0) / 255.f;
+			const auto &lo = sm[zone * 3], &md = sm[zone * 3 + 1], &hi = sm[zone * 3 + 2];
+			uint8_t *p = &color.rgba[(size_t(y) * color.width + x) * 4];
+			for (int k = 0; k < 3; ++k) {
+				float v = t < 0.5f ? lo[k] + (md[k] - lo[k]) * t * 2 : md[k] + (hi[k] - md[k]) * (t - 0.5f) * 2;
+				p[k] = uint8_t(std::lround(std::clamp(linear_to_srgb(v), 0.f, 1.f) * 255));
+			}
+		}
+}
+
+DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material, bool pbr) {
+	DrawMaterial d;
+	MaterialParams mp;
+	try {
+		auto mrec = st.record(material);
+		if (!mrec) return d;
+		RecordReader rr(defs);
+		rr.sno_name = [&](int32_t id) {
+			auto e = st.toc().by_id(id);
+			return e ? e->name : std::string();
+		};
+		mp = material_params(rr.read_record(*mrec, st.record_format_hash(material)));
+	} catch (const std::exception &) {
+		return d;
+	}
+	d.shader = mp.shader_name;
+	if (auto e = st.toc().by_id(material)) d.name = e->name;
+	shader_draw_mode(d.shader, d);
+	if (auto t = mp.vector(MV_COLOR_GLOBAL_TINT)) d.tint = *t;
+	if (auto c = texture_rgba(st, defs, mp.texture(SLOT_COLOR))) d.color = std::move(*c);
+	// A9g: layered world materials ("..._layered_..." shaders) have no colour of their own: slot 11
+	// is layer 1's tileable colour, repeated `layered_tiling_1` times over the UVs (our reading;
+	// layer 2, the mask in slot 108 and the edge and cavity colours are not used).
+	if (d.color.rgba.empty() && mp.texture(SLOT_LAYER1_COLOR) > 0)
+		if (auto c = texture_rgba(st, defs, mp.texture(SLOT_LAYER1_COLOR))) {
+			d.color = std::move(*c);
+			for (auto &kv : mp.value_names)
+				if (kv.second == "layered_tiling_1")
+					if (auto s = mp.scalars.find(kv.first); s != mp.scalars.end() && s->second > 0) d.uv_scale = s->second;
+		}
+	// 10 M11 (HYPOTHESIS): a hero's skin colour choice (see SkinTint).
+	if (hero_skin_tint.on && is_hero_skin_shader(d.shader)) apply_skin_tint(st, defs, mp, d.color);
+	if (has(d.shader, "hero_eye")) bake_eye(st, defs, mp, d.color);
+	if (chosen_dye.id > 0 && !d.color.rgba.empty() && mp.texture(SLOT_DYE_MASK) > 0 && mp.texture(SLOT_DYE_RAMP) > 0)
+		bake_dye(st, defs, mp, d.color);
+	if (is_hero_skin_shader(d.shader) && !d.color.rgba.empty()) {
+		if (has(d.name, "_hed")) {
+			if (hero_looks.makeup > 0) bake_makeup(st, defs, d.color);
+			bake_marking(st, defs, hero_looks.mark_face, d.color);
+		} else if (has(d.name, "_bod")) {
+			bake_marking(st, defs, hero_looks.mark_body, d.color);
+		}
+	}
+	// A9b: hair. The colour texture is grey strands, slot 96 a root-to-tip gradient; the albedo is
+	// the grey times the gradient's colour: root, mid and tip values (our reading).
+	const auto *root = mp.vector(MV_HAIR_ROOT), *mid = mp.vector(MV_HAIR_MID), *tip = mp.vector(MV_HAIR_TIP);
+	// 10 M12: a hero's hair with grey strands but no root or tip values of its own (the druids'
+	// hero_hair, e.g. druF_H01's 1449031) takes the chosen hair colour (hero_hair_color) instead;
+	// without it the strands stayed white.
+	std::array<float, 4> chosen[3];
+	if (!d.color.rgba.empty() && has(d.shader, "hero_hair") && !root && !tip) {
+		auto lin = [](uint8_t b) {
+			float v = b / 255.f;
+			return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+		};
+		for (int i = 0; i < 3; ++i) chosen[i] = {lin(hero_hair_color[i][0]), lin(hero_hair_color[i][1]), lin(hero_hair_color[i][2]), 1.f};
+		root = &chosen[0], mid = &chosen[1], tip = &chosen[2];
+	}
+	if (!d.color.rgba.empty() && root && tip) {
+		auto grad = texture_rgba(st, defs, mp.texture(SLOT_HAIR_GRADIENT));
+		auto to_srgb = [](float v) {
+			v = std::clamp(v, 0.f, 1.f);
+			return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1 / 2.4f) - 0.055f;
+		};
+		for (uint32_t y = 0; y < d.color.height; ++y)
+			for (uint32_t x = 0; x < d.color.width; ++x) {
+				float t = grad ? sample(*grad, x, y, d.color.width, d.color.height, 0) / 255.f : 0.5f;
+				float c[3];
+				for (int k = 0; k < 3; ++k) {
+					float lo = (*root)[k], hi = (*tip)[k], md = mid ? (*mid)[k] : (lo + hi) * 0.5f;
+					c[k] = t < 0.5f ? lo + (md - lo) * t * 2 : md + (hi - md) * (t - 0.5f) * 2;
+				}
+				uint8_t *p = &d.color.rgba[(size_t(y) * d.color.width + x) * 4];
+				// The grey is treated as linear brightness, doubled so mid-grey keeps the colour.
+				float g = std::min(p[0] / 255.f * 2.f, 1.5f);
+				for (int k = 0; k < 3; ++k) p[k] = uint8_t(std::lround(to_srgb(c[k] * g) * 255));
+			}
+	}
+	// 10 M10: a hero's hair has no colour of its own: slot 96 is the root-to-tip gradient, slot 19
+	// the strands' alpha (red channel). The colour is the chosen hair colour along the gradient.
+	if (d.color.rgba.empty() && has(d.shader, "hair") && !root && !tip) {
+		auto grad = texture_rgba(st, defs, mp.texture(SLOT_HAIR_GRADIENT)), alpha = texture_rgba(st, defs, mp.texture(SLOT_HAIR_ALPHA));
+		// At the larger of the two sizes: the gradient is often 256 wide and the strands' alpha 1024,
+		// and the strands taken at the gradient's size broke into specks (barM_H11's dreadlocks).
+		const RgbaImage *ref = grad ? &*grad : alpha ? &*alpha : nullptr;
+		if (grad && alpha && size_t(alpha->width) * alpha->height > size_t(grad->width) * grad->height) ref = &*alpha;
+		if (ref) {
+			auto &hc = hero_hair_color;
+			d.color.width = ref->width, d.color.height = ref->height;
+			d.color.rgba.assign(size_t(ref->width) * ref->height * 4, 255);
+			for (uint32_t y = 0; y < ref->height; ++y)
+				for (uint32_t x = 0; x < ref->width; ++x) {
+					float t = grad ? sample(*grad, x, y, ref->width, ref->height, 0) / 255.f : 0.5f;
+					uint8_t *p = &d.color.rgba[(size_t(y) * ref->width + x) * 4];
+					for (int k = 0; k < 3; ++k) {
+						float c = t < 0.5f ? hc[0][k] + (hc[1][k] - hc[0][k]) * t * 2 : hc[1][k] + (hc[2][k] - hc[1][k]) * (t - 0.5f) * 2;
+						p[k] = uint8_t(std::lround(std::clamp(c, 0.f, 255.f)));
+					}
+					p[3] = alpha ? sample(*alpha, x, y, ref->width, ref->height, 0) : 255;
+				}
+		}
+	}
+	if (!pbr) return d;
+	if (auto n = texture_rgba(st, defs, mp.texture(SLOT_NORMAL))) {
+		// A9c: BC5 holds X and Y; Z = sqrt(1 - X^2 - Y^2). Green is not flipped (A2b).
+		for (size_t i = 0; i + 3 < n->rgba.size(); i += 4) {
+			float x = n->rgba[i] / 127.5f - 1, y = n->rgba[i + 1] / 127.5f - 1;
+			float z = std::sqrt(std::max(0.f, 1 - x * x - y * y));
+			n->rgba[i + 2] = uint8_t(std::lround((z * 0.5f + 0.5f) * 255)), n->rgba[i + 3] = 255;
+		}
+		// BC5's own blocks stand for the normal with its Z rebuilt: the engine rebuilds Z from X and
+		// Y of a normal map itself. Blocks of another format do not (their third channel is drawn).
+		if (n->block_kind == 5) n->rgba_sum = pixel_sum(n->rgba);
+		else n->blocks.clear(), n->block_kind = 0;
+		d.normal = std::move(*n);
+	}
+	auto ao = texture_rgba(st, defs, mp.texture(SLOT_AO)), rough = texture_rgba(st, defs, mp.texture(SLOT_ROUGHNESS)),
+		 metal = texture_rgba(st, defs, mp.texture(SLOT_METALNESS));
+	if (rough || metal || ao) {
+		const RgbaImage *ref = rough ? &*rough : metal ? &*metal : &*ao;
+		d.orm.width = ref->width, d.orm.height = ref->height, d.orm.rgba.assign(size_t(ref->width) * ref->height * 4, 255);
+		for (uint32_t y = 0; y < ref->height; ++y)
+			for (uint32_t x = 0; x < ref->width; ++x) {
+				uint8_t *p = &d.orm.rgba[(size_t(y) * ref->width + x) * 4];
+				p[0] = ao ? sample(*ao, x, y, ref->width, ref->height, 0) : 255;
+				p[1] = rough ? sample(*rough, x, y, ref->width, ref->height, 0) : 204;
+				p[2] = metal ? sample(*metal, x, y, ref->width, ref->height, 0) : 0;
+			}
+	}
+	if (auto e = texture_rgba(st, defs, mp.texture(SLOT_EMISSIVE))) {
+		bool any = false;
+		for (size_t i = 0; i + 3 < e->rgba.size() && !any; i += 4) any = e->rgba[i] > 8 || e->rgba[i + 1] > 8 || e->rgba[i + 2] > 8;
+		if (any) d.emissive = std::move(*e);
+	}
+	return d;
+}
+
+std::optional<RgbaImage> material_color(SnoStore &st, const TypeDefs &defs, int32_t material) {
+	auto d = draw_material(st, defs, material, false);
+	if (d.color.rgba.empty()) return std::nullopt;
+	return d.color;
+}
+
+// A hero's skin: hero_opaque_skin, or hero_opaque_alphatest_skin (the druids' bodies and heads).
+bool is_hero_skin_shader(const std::string &shader) {
+	return shader.find("hero_opaque_skin") != std::string::npos || shader.find("hero_opaque_alphatest_skin") != std::string::npos;
+}
+
+bool is_shadow_proxy(const DrawMaterial &m) { return m.shader.rfind("shadowProxy", 0) == 0; }
+
+bool is_invisible(const DrawMaterial &m) {
+	const std::string suf = "_Invisible";
+	return m.name.size() >= suf.size() && m.name.compare(m.name.size() - suf.size(), suf.size(), suf) == 0;
+}
+
+bool is_shadow_blocker(const std::string &n) { return n.rfind("ShadowBlocker", 0) == 0; }
+
+bool is_effect_overlay(const DrawMaterial &m) { return m.shader.rfind("vfx_", 0) == 0 && m.color.rgba.empty(); }
+
+// A druid's base model also holds its animal forms (werebear, werewolf), drawn by druid_wereform_*
+// shaders, and death shells over the body (druid_*_deathMesh_*), which overlap the skin. The game
+// shows them only when the druid shapeshifts or dies, which we do not do yet.
+bool is_shape_form(const DrawMaterial &m) {
+	return m.shader.find("_wereform_") != std::string::npos || m.shader.find("_deathMesh_") != std::string::npos;
+}
+
+Bytes appearance_glb(SnoStore &st, const TypeDefs &defs, int32_t id, size_t lod, size_t look, MeshStats *stats, bool pbr,
+					 const std::vector<int32_t> &animations) {
+	Bytes payload;
+	Appearance a = load_appearance(st, defs, id, payload);
+	auto meshes = build_meshes(a, payload, lod, look, stats);
+	std::map<int32_t, DrawMaterial> draw;
+	for (auto &m : meshes)
+		if (m.material > 0 && !draw.count(m.material)) draw[m.material] = draw_material(st, defs, m.material, pbr);
+	// A9e: overlays are left out only next to a real model; a model that is all effect stays.
+	auto own = st.toc().by_id(id);
+	bool blocker = own && is_shadow_blocker(own->name);
+	for (auto &m : meshes)
+		if (m.visible && (blocker || (m.material > 0 && (is_shadow_proxy(draw[m.material]) || is_invisible(draw[m.material]) ||
+																		   is_shape_form(draw[m.material]))))) {
+			m.visible = false;
+			if (stats) ++stats->effects;
+		}
+	bool solid = false;
+	for (auto &m : meshes) solid |= m.visible && (m.material <= 0 || !is_effect_overlay(draw[m.material]));
+	if (solid)
+		for (auto &m : meshes)
+			if (m.visible && m.material > 0 && is_effect_overlay(draw[m.material])) {
+				m.visible = false;
+				if (stats) ++stats->effects;
+			}
+	std::vector<Clip> clips;
+	for (int32_t an : animations) {
+		try {
+			clips.push_back(make_clip(load_animation(st, defs, an), 0, a));
+		} catch (const std::exception &) {
+			// not stored here or unreadable: left out
+		}
+	}
+	return export_glb(a, meshes, draw, clips);
+}
+
+}  // namespace sw::game

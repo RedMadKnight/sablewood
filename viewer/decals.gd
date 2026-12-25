@@ -1,0 +1,166 @@
+extends RefCounted
+# W11: ground decals. A marker that names a material (group 57) with MarkerDecalData in its base is
+# a decal: the material projected down the marker's local Z onto what lies in its box (wagon ruts
+# and mud on roads, footprints, stains and torn ground on floors).
+#
+# From the files: the marker's place, turn and scale; the material's shader and textures: colour
+# with the opacity in its alpha (slot 1) and normal X and Y (slot 3), or for the "colorPick" shader
+# an opacity picture (slot 19) and a picture whose red and green pick between the material's values
+# "color" and "color2" (slot 108).
+#
+# Ours (not in the files, marked below): the box is BOX m a side per unit of scale (measured: of 174
+# decals of Sanctuary_Eastern_Continent_N11_E02 the deepest lies 0.94 of its scale under the ground);
+# the decals fall on the ground fields only; they fade out past FAR m; pictures over TEX_MAX are
+# made smaller; how red and green mix the two colours.
+
+const Rules = preload("res://viewer/rules.gd")
+const MATERIAL_GROUP := 57
+static var BOX: float = Rules.num("decals.box", 2.0)            # ours (rule decals.box): metres a side per unit of the marker's scale
+static var FAR: float = Rules.num("decals.far", 45.0)           # ours (rule decals.far): a decal starts to fade at this distance from the camera
+static var FAR_FADE: float = Rules.num("decals.far_fade", 10.0)      # ours (rule decals.far_fade)
+static var TEX_MAX: int = Rules.whole("decals.tex_max", 512)        # ours (rule decals.tex_max)
+const GROUND_LAYER := 2     # ours: the render layer the ground fields carry, the one decals fall on
+const SLOT_COLOR := 1
+const SLOT_NORMAL := 3
+const SLOT_PICK_ALPHA := 19
+const SLOT_PICK := 108
+
+
+# Worker: the pictures of every decal material the layout's markers name, into `into` (material ->
+# {"albedo": Image, "normal": Image or null}, or {} when it has none).
+static func read(storage, layout: Dictionary, into: Dictionary) -> void:
+	for m in layout.get("markers", []):
+		if int(m.get("group", -1)) != MATERIAL_GROUP or into.has(int(m.sno)):
+			continue
+		# kept on the disk once worked out (a load's decal pictures took 6 to 9 s)
+		var id := int(m.sno)
+		var kept: Dictionary = Game.kept_var("decal_%d_%d" % [id, TEX_MAX], func():
+			var p := _pictures(storage, id)
+			return {"albedo": Game.img_pack(p.get("albedo")), "normal": Game.img_pack(p.get("normal"))})
+		var pic := {}
+		for k in ["albedo", "normal"]:
+			var img: Image = Game.img_unpack(kept.get(k))
+			if img != null:
+				pic[k] = img
+		into[id] = pic
+
+
+static func _image(storage, tex: int) -> Image:
+	var d: Dictionary = storage.texture_image(tex, 0)
+	if d.is_empty():
+		return null
+	var img := Image.create_from_data(int(d.width), int(d.height), false, Image.FORMAT_RGBA8, d.rgba)
+	if img.get_width() > TEX_MAX or img.get_height() > TEX_MAX:
+		var k := float(TEX_MAX) / maxf(img.get_width(), img.get_height())
+		img.resize(maxi(1, int(img.get_width() * k)), maxi(1, int(img.get_height() * k)), Image.INTERPOLATE_BILINEAR)
+	return img
+
+
+static func _pictures(storage, material: int) -> Dictionary:
+	var r = JSON.parse_string(storage.record_json(material))
+	if not (r is Dictionary) or not (r.get("tUberMaterial") is Dictionary):
+		return {}
+	var um: Dictionary = r.tUberMaterial
+	var shader := String(um.snoShaderMap.get("name", "")) if um.get("snoShaderMap") is Dictionary else ""
+	if not shader.contains("decal"):
+		return {}
+	var tex := {}
+	for t in um.get("ptMatTexList", []):
+		if t.tMatTex.get("snoTex") is Dictionary:
+			tex[int(t.eShaderTex)] = int(t.tMatTex.snoTex.sno)
+	var out := {}
+	if tex.has(SLOT_COLOR):
+		var c := _image(storage, int(tex[SLOT_COLOR]))
+		if c != null:
+			out["albedo"] = c
+	elif tex.has(SLOT_PICK) and tex.has(SLOT_PICK_ALPHA):
+		var pick := _image(storage, int(tex[SLOT_PICK]))
+		var alpha := _image(storage, int(tex[SLOT_PICK_ALPHA]))
+		if pick != null and alpha != null:
+			if alpha.get_size() != pick.get_size():
+				alpha.resize(pick.get_width(), pick.get_height(), Image.INTERPOLATE_BILINEAR)
+			var cols := [Color.WHITE, Color.WHITE]
+			for rv in um.get("ptRunTimeMaterialValues", []):
+				for v in rv.get("arMaterialVectorValues", []):
+					var tv: Dictionary = v.get("tValue", {})
+					if not (tv.get("snoMaterialValue") is Dictionary):
+						continue
+					var at := ["color", "color2"].find(String(tv.snoMaterialValue.name))
+					if at >= 0:
+						cols[at] = Color(float(tv.value[0]), float(tv.value[1]), float(tv.value[2]))
+			var pb := pick.get_data()
+			var ab := alpha.get_data()
+			# ours: red weighs "color", green "color2"; where neither speaks, "color"
+			for i in pb.size() / 4:
+				var wr := float(pb[i * 4]) + 1.0
+				var wg := float(pb[i * 4 + 1])
+				var c: Color = (cols[0] * wr + cols[1] * wg) / (wr + wg)
+				c = c.linear_to_srgb()
+				pb[i * 4] = int(clampf(c.r, 0, 1) * 255.0)
+				pb[i * 4 + 1] = int(clampf(c.g, 0, 1) * 255.0)
+				pb[i * 4 + 2] = int(clampf(c.b, 0, 1) * 255.0)
+				pb[i * 4 + 3] = ab[i * 4]
+			out["albedo"] = Image.create_from_data(pick.get_width(), pick.get_height(), false, Image.FORMAT_RGBA8, pb)
+	if out.has("albedo") and tex.has(SLOT_NORMAL):
+		var n := _image(storage, int(tex[SLOT_NORMAL]))
+		if n != null:
+			# BC5: X and Y; the engine's decals make Z from them
+			out["normal"] = n
+	return out
+
+
+# Worker: the textures of the layout's decal pictures into `made` (material -> [albedo, normal]),
+# so that build only places nodes (making them on the main thread held a frame for 0.6 s).
+static func textures(layout: Dictionary, pictures: Dictionary, made: Dictionary) -> void:
+	for m in layout.get("markers", []):
+		if int(m.get("group", -1)) != MATERIAL_GROUP:
+			continue
+		var id := int(m.sno)
+		var pic: Dictionary = pictures.get(id, {})
+		if made.has(id) or not pic.has("albedo"):
+			continue
+		var a: Image = pic.albedo
+		a.generate_mipmaps()
+		var nt: Texture2D = null
+		if pic.get("normal") != null:
+			(pic.normal as Image).generate_mipmaps()
+			nt = ImageTexture.create_from_image(pic.normal)
+		made[id] = [ImageTexture.create_from_image(a), nt]
+
+
+# Main thread: the layout's decals under `holder` (the layout's place in the world). `pictures` is
+# read()'s; `made` keeps a load's textures (material -> [albedo, normal]). Returns how many.
+static func build(holder: Node3D, layout: Dictionary, pictures: Dictionary, made: Dictionary) -> int:
+	var n := 0
+	for m in layout.get("markers", []):
+		if int(m.get("group", -1)) != MATERIAL_GROUP:
+			continue
+		var id := int(m.sno)
+		var pic: Dictionary = pictures.get(id, {})
+		if not pic.has("albedo"):
+			continue
+		if not made.has(id):
+			var a: Image = pic.albedo
+			a.generate_mipmaps()
+			var nt: Texture2D = null
+			if pic.get("normal") != null:
+				(pic.normal as Image).generate_mipmaps()
+				nt = ImageTexture.create_from_image(pic.normal)
+			made[id] = [ImageTexture.create_from_image(a), nt]
+		var sc: Vector3 = m.get("scale", Vector3.ONE)
+		var d := Decal.new()
+		# the engine's decal lies on its local X and Z and falls down its Y: the marker's Z
+		d.transform = Transform3D(Basis(m.get("rotation", Quaternion.IDENTITY)) * Basis(Vector3(1, 0, 0), Vector3(0, 0, 1), Vector3(0, -1, 0)), m.position)
+		d.size = Vector3(absf(sc.x), absf(sc.z), absf(sc.y)) * BOX
+		d.texture_albedo = made[id][0]
+		if made[id][1] != null:
+			d.texture_normal = made[id][1]
+		d.cull_mask = 1 << (GROUND_LAYER - 1)
+		d.distance_fade_enabled = true
+		d.distance_fade_begin = FAR
+		d.distance_fade_length = FAR_FADE
+		d.upper_fade = 0.0001
+		d.lower_fade = 0.0001
+		holder.add_child(d)
+		n += 1
+	return n

@@ -1,0 +1,509 @@
+# 07. Appearances: meshes, skeletons, materials
+
+Stage S5. An appearance is a SNO of group 9 (`AppearanceDefinition`). It is the model of an actor, a prop, a piece of terrain or a tree. Checked on build 3.3.1.74542.
+
+Modules:
+
+- `core/src/game/appearance.*` reads appearances;
+- `core/src/game/model_export.*` loads, exports to glTF and renders previews.
+
+They follow arpg-engine's `d3/appearance` and `d3/gltf`.
+
+## A1. Buffers live in the payload
+
+The record holds the structure. Vertex bytes (`ptChunkVertices`), indices (`pdwChunkIndices`), bones (`ptBoneStructure`), collision meshes and similar large arrays are external arrays (04, R3): `{offset, size}` into the SNO's **payload**.
+
+- Offsets count from the payload's first byte. The payload has no SNO header; it starts with the SNO id.
+- Checked on the barrel `ScosglenHU_Blacksmith_Barrel_01`: the buffers fill the payload end to end, 16-aligned.
+- **R3a.** `RecordReader::external` makes the reader take external arrays of structs from the payload. Arrays of plain values stay ranges.
+
+## A2. Vertex buffers
+
+A chunk has vertex buffers with these fields:
+
+- `eVBFormat`;
+- `dwVertStride`;
+- `fOptional`, set on the high-detail buffer that LOD 0 uses;
+- `ptVertexElems`, each element holding `eSemantic`, `eFormat` and `nOffset`.
+
+Semantics, checked against the shapes of the data:
+
+- 0 position;
+- 1–6 UV0–UV5;
+- 7–8 colours;
+- 9 normal;
+- 10 tangent;
+- 11 blend indices;
+- 12 blend weights.
+
+Formats (the DXGI names):
+
+| Code | Format | Bytes |
+|---|---|---|
+| 0 | RGBA32F | 16 |
+| 1 | RGB32F | 12 |
+| 2 | RG32F | 8 |
+| 3 | RGBA16 snorm | 8 |
+| 4 | RGBA8 uint | 4 |
+| 5 | RGBA8 unorm | 4 |
+| 6 | R32F | 4 |
+| 7 | RG16F | 4 |
+| 8 | RGBA8 snorm | 4 |
+| 9 | R32 uint | 4 |
+| 10 | RGBA16F | 8 |
+
+Layouts measured over 602 appearances (X5) and 1,349 buffers:
+
+| `eVBFormat` | Stride | Elements (semantic/format) | Buffers |
+|---|---|---|---|
+| 4 (static) | 36 | 0/1, 9/8, 7/5, 8/5, 1/7, 2/7, 10/8 | 886 |
+| 6 (skinned) | 44 | as 4, plus 11/4 and 12/5 | 419 |
+| 29, 30 (SpeedTree) | 24, 28 | 0/10, 1/10, 2/4, 3/5 (and 4/5) | 36 |
+| 27 | 44 | as 4, but UVs as RG32F | 6 |
+| 19 | 52 | as 6, plus UV2 and UV3 | 2 |
+
+**A2a.** SpeedTree buffers (29, 30) pack differently.
+
+- The UV is (position.w, UV0.w).
+- Byte 0 of UV1 indexes a spherical Fibonacci set of 256 normals.
+- UV0.xyz is a LOD-collapse target, not drawn.
+
+Checked: the dead pine `Frac_Foliage_Tree_Pine_Dead_Snowy_Large_01` is textured correctly with this rule, and was not before.
+
+**A2b. Tangents.** Semantic 10 is a tangent: xyz plus a sign in w. Measured over 602 appearances (3,040,259 triangles with a usable UV area):
+
+- T runs along +U in 99.7% of triangles;
+- w · (N × T) runs along −V in 98.8%.
+
+This is glTF's own convention, so the export passes the tangents through and does not flip the normal map's green channel. It assumes the game's shader builds the bitangent the same way; nothing visible in Godot contradicts that (X8).
+
+**A2c. The normal maps' green points up (OpenGL), checked against ambient occlusion.** The maps themselves can be read without any model: where the surface bulges, AO is bright, and the slope of the normals there says which way green points. Over a normal map and the AO map of the same stem, at 256 px, we take the correlation of AO with
+
+- `cx`: d(red)/d(column), which is positive on a bump whatever the green convention (the check that AO follows the relief at all);
+- `cy`: d(green)/d(row, downward), which is negative on a bump if green points up (OpenGL) and positive if it points down (DirectX).
+
+Over 40 random pairs (both above 0.05 in size): **19 OpenGL, 0 DirectX**, 21 too weak to say. In all 19, `cx` is positive and `cy` negative, e.g. `scos_terrain_rocky_scree_a` +0.373 / −0.421, `sightless_skovos_terrain_alluvials_dry_01` +0.447 / −0.499, `offhandssorc_stor022` +0.202 / −0.255. So the export keeps the green channel as it is, as A2b found from the tangents.
+
+## A3. Levels of detail, sub-objects, segments
+
+`ptLODs` is a list of LODs, each with `flLODDistance` and `ptSubObjects`. A sub-object has:
+
+- `nMaterialIndex`, an index into `ptAppearanceMaterials`;
+- `nVertBufferIndex` and `nIndexBufferIndex`;
+- `nSubObjectBoneParentIndex`;
+- `ptSegments`.
+
+A segment has `pBoneIDs`, `nVertCount`, `nVertOffset`, `nIndexCount` and `nIndexOffset`:
+
+- `nVertOffset` is in bytes; divided by the stride it gives the first vertex. Measured: always a whole vertex.
+- Indices are 16-bit and count from the segment's first vertex. Measured: no index outside its segment in the sample (X5).
+
+The barrel shows the scheme. LOD 0 uses the optional buffer pair (1,180 vertices). LODs 1–4 share one buffer pair and differ in segment offsets.
+
+## A4. Skinning
+
+Blend indices (RGBA8 uint) index the segment's bone palette `pBoneIDs`, which indexes the skeleton. Blend weights (RGBA8 unorm) sum to 255.
+
+- A segment with an empty palette is rigid: it follows `nSubObjectBoneParentIndex`, else bone 0.
+- Measured: no palette entry outside the skeleton (X5).
+
+## A5. Skeleton
+
+`tStructure.ptBoneData[0].ptBoneStructure` (external, A1) lists the bones. Each bone has:
+
+- `dwHash`;
+- `nParentIndex`, where 0xFFFF means a root;
+- four transforms (`PRSTransform`: quaternion x, y, z, w, then position and scale): `transform`, `transformInv`, `transformParentRel` and `transformSkinningInv`.
+
+**Measured:** in every bone of the sample (33,037 bones), composing `transformParentRel` from the root gives `transform`, the bone's model-space bind pose, to 1e-3. Quaternions use the usual convention (the matrix of `q` rotates column vectors).
+
+The glTF export builds the bone nodes from `transformParentRel`, and the inverse bind matrices as inverses of the composed matrices. Godot then shows the skinned goatman in its bind pose without distortion (X6). The comparison with `transformSkinningInv` is not made yet.
+
+## A6. Looks and materials
+
+- `ptAppearanceLooks` lists look name hashes.
+- `ptAppearanceMaterials[i].ptSOAs[look]` gives, for sub-objects with material index i, the material SNO (group 57) of each look. Bit 0 of `dwFlags` means the sub-object is drawn in that look. The goatman has 23 looks over 25 sub-objects, and look 0 draws only a few of them.
+- **A6a.** A sub-object whose material is empty in a look is not drawn. Measured:
+  - among 602 appearances at LOD 0 and look 0, 116 sub-objects have no material and 173 are hidden by bit 0;
+  - the horse's three such sub-objects carry `ptClothData`, so they are cloth simulation proxies;
+  - before this rule they drew as grey slabs by the mane.
+
+  The GLB leaves both kinds out.
+- A material (`MaterialDefinition`) lists its textures in `tUberMaterial.ptMatTexList`: `eShaderTex`, a slot, and `tMatTex.snoTex`. Slots read from texture names: 1 colour, 3 normal, 62 roughness, 63 metalness, 81 ambient occlusion.
+
+## A7. Exports
+
+- **GLB.** One LOD and one look; sub-objects not drawn are left out (A6a). It holds:
+  - positions, normals and tangents (A2b);
+  - UV0;
+  - the material's images as PNG (A9);
+  - for skinned models, joints, weights and a skin.
+
+  Z-up turns to Y-up at the root node.
+- **A7a. Cut-out (superseded by A9a).** The first rule: a colour texture with more than 0.5% of its pixels below alpha 128 made its material MASK. `is_cutout()` keeps it for tools.
+- **Software preview.** An orthographic view from the front-left and above, with the colour texture, an alpha test at 128 and simple lighting.
+- Texture levels missing locally fall back to the largest stored level (05), so textures are often low-resolution without the HD pack.
+
+## A8. Material parameters
+
+`tUberMaterial` holds three things.
+
+- **Shader:** `snoShaderMap`, a SNO whose name says what the shader is.
+- **Textures:** `ptMatTexList`, each texture in a slot (A6).
+- **Values:** `ptRunTimeMaterialValues[].arMaterialScalarValues` and `arMaterialVectorValues`. Each entry is `{snoMaterialValue, value}`. The SNO names the value (e.g. "Hair Root Color"); the value is a float or an RGBA vector.
+
+Measured with `swprobe <game> materials <defs>` over all of group 57: 104,630 materials, 0 failed, and 656 unreadable (encrypted, content not yet released).
+
+- **Shaders:** 1,442 shader map names. The most common:
+  - `scene_def_global_layered_2_directional_blend` (7,683);
+  - `vfx_particle_blend_uber_unlit` (6,729);
+  - `hero_opaque_alphatest` (4,334);
+  - `speed_tree_8_alpha` (1,715).
+- **Values:** 2,614 distinct names. Layered terrain values are the most common (about 22,000 each). Then come "Color Global Tint" (7,875), "emissive color" (6,785) and the hair colours.
+- **Texture slots:** 92 distinct slots. These are read from texture names and are the ones used here:
+
+| Slot | Texture |
+|---|---|
+| 1 | colour |
+| 3 | normal (BC5) |
+| 62 | roughness |
+| 63 | metalness |
+| 81 | ambient occlusion |
+| 86 | emission |
+| 96 | hair gradient (BC4), on hair shaders |
+
+- **`dwFlags`:** bits 11 (84,542) and 0 (62,526) are the most common. Their meaning is not known yet.
+
+## A9. Drawing a material (ours)
+
+`draw_material()` turns a material into what glTF can carry. Every rule here is our own reading, made to look right in Godot, not taken from the game's shaders.
+
+- **A9a. Alpha, sides and light come from the shader name:**
+  - "alphatest", "_alpha", "cutout" or "hair" in the name: alpha MASK (cutoff 0.5), double-sided;
+  - "_blend" in a vfx or unlit shader: alpha BLEND;
+  - "twoSided", "speed_tree" or "hair": double-sided;
+  - "unlit": `KHR_materials_unlit`.
+
+  This replaces A7a's guess from the texture.
+- **A9b. Hair.** In hair shaders (e.g. `mount_hair`):
+  - the colour texture holds grey strands with alpha;
+  - slot 96 holds a root-to-tip gradient, BC4: dark at the root, light at the tip;
+  - the values "Hair Root Color", "Hair Mid Color" and "Hair Tip Color" are linear RGB.
+
+  The colour is computed as grey × 2 × the gradient's colour (root, then mid, then tip), and stored as sRGB. The horse's mane turns light beige, as its tip colour says.
+- **A9c. Normal map.** BC5 holds X and Y; Z = √(1 − X² − Y²).
+- **ORM.** One image packs, the way glTF wants:
+  - R: ambient occlusion (81);
+  - G: roughness (62);
+  - B: metalness (63).
+
+  It also serves as glTF's occlusion texture.
+- **Emission.** Slot 86, unless it is black.
+- **Tint.** "Color Global Tint" becomes `baseColorFactor`.
+- **Not used yet:**
+  - emissive colour and multiplier;
+  - layered terrain materials (their layers, `layered_*`);
+  - subsurface and translucency;
+  - VFX values.
+
+**A9e. Effect overlays.** A mesh with a `vfx_` shader and no colour texture is an effect overlay, e.g. `vfx_actor_weaponShell`, the enchantment shell around a weapon. The game draws it only while its effect runs.
+
+In the sample (`swprobe attach`), 226 of 2,717 drawn meshes at LOD 0, look 0 have a `vfx_` shader, and 225 of them have no colour texture. 38 of those are `weaponShell` and 14 are weapon trails.
+
+`appearance_glb` leaves these meshes out when the model also has ordinary meshes. A model that is all effect still draws: plain, because its look comes from shaders that are not read. Before this rule, the shell drew as an opaque white skin over the shield and the sword's blade.
+
+**A9f. Shadow proxies.** World props often carry a second, rough hull with a `shadowProxy...` shader (material `Global_Shadow_Proxy_Shrink_70`, shader `shadowProxyIndent`). The game draws it only into shadow maps, so `appearance_glb` always leaves it out. Without this rule, every rock of a scene drew a white box around itself.
+
+**A9g. Layered world materials.** Rocks and cliffs use `scene_def_global_layered_*` shaders. These have no colour texture of their own (slot 1), only:
+
+- slot 3: the mesh's own normal map;
+- slots 11, 47, 112: layer 1's tileable colour, normal and roughness;
+- slots 13, 48, 113: the same for layer 2;
+- slot 108: a mask.
+
+Scalars such as `layered_tiling_1` (3 on `Scos_Rock_Large_A2`) set the tiling. Our reading: the colour is layer 1's slot 11, repeated `layered_tiling_1` times over the UVs (written as `KHR_texture_transform`). Layer 2, the mask and the edge and cavity colours are not used yet.
+
+**A9h. Level helpers.** Two kinds of model are never drawn:
+
+- **Invisible materials.** Scenes ask `UberKit_Cube_4m`, a grey-box cube, for its look 8, whose material is `UberKit_WallABlue_Invisible`. A material named `..._Invisible` is not drawn. Before this rule, 226 such cubes in one town scene drew as blue grid boxes over the houses.
+- **Shadow blockers.** An appearance named `ShadowBlocker...` only casts shadows, so it is left out whole.
+
+## A10. Cloth
+
+A sub-object with `ptClothData` (an external array, one entry) is a cloth proxy. It is not drawn: rule A6a hides it, because it has no material. It holds particles for a cloth solver.
+
+**Particles:**
+
+- `clothDataMirror.vertexCount` and `kinematicCount`, and `name` as bytes, e.g. `goatman_melee_loin`;
+- `ptBindVertices` are model space, xyz plus w (unused); `ptInvMasses` is 0 for kinematic particles;
+- the arrays are `vertexCapacity` long: only the first `vertexCount` are used.
+
+**Kinematic particles** come first and follow the skeleton:
+
+- `ptDriverMap[skeleton bone]` gives a driver index, or 0xFFFF for none;
+- `ptDriverInfluences` gives 4 drivers per particle, with `ptWeights` (4 per particle).
+
+**Constraints:** `ptConstraintIndices` holds pairs of particles, with `ptConstraintLengths` one length per pair. The warp, weft, shear and bend clusters (`start` and `endIndex`) cut that list into groups. Each group is filled up to a multiple of 8 with the pair (vertexCount, vertexCount). These padding pairs are skipped. The goatman's loin has 37 of 96, its skulls 10 of 16.
+
+**Skeleton bones that follow particles:**
+
+- `ptFollowerIndices[particle]` is the bone, or 0xFFFF for none; these bones skin the visible cloth;
+- `ptTangentIndices[particle]` is a neighbouring particle, which gives the bone's direction (our reading).
+
+**A10c. Tethers.** Each simulated particle has a chain:
+
+- `ptParentIndices[particle]` is the next particle towards the kinematic ones, or 0xFFFF;
+- `ptKinematicRoots[particle]` is the kinematic particle at the end of that chain;
+- `ptAttachmentLengths[particle]` is the length of that chain at bind;
+- `ptLevels` counts the steps.
+
+This holds for 7,780 of 7,780 particles with a root in the sample. Our reading: the particle may not move farther from its root than that length. That is a long-range tether, and it keeps a long skirt from stretching under the game's strong gravity: Lilith's skirt has gravity −25 and stretching stiffness 0.25.
+
+**Collision:** `ptCapsuleDefs` and `ptPlaneDefs` sit on skeleton bones (`boneIndex`, `localTransform`, radii, height). **A10b. Capsules.** In `localTransform` the two fields are stored the other way round:
+
+- `q` holds the centre in the bone's space (xyz, w = 0);
+- `p` holds the rotation, a unit quaternion.
+
+The capsule is a segment along its local X, `height` long. `radius1` is at its −X end and `radius2` at its +X end.
+
+On Lilith's skirt, the thigh capsules show this:
+
+- the centre sits half way down the 1.0-long thigh bone;
+- X points down the bone;
+- `radius1` = 0.25 is at the hip and `radius2` = 0.2 at the knee.
+
+Over the sample, X lies along the bone (|cos| > 0.9 towards its longest child) for 796 of 1,100 capsules on bones with children. The other 304 were not looked at one by one; on Lilith, the misses are on bones whose only children are short helper bones.
+
+**Tuning:** the sub-object's material, for a given look, names a `snoCloth`. That is a ClothDefinition (group 11), holding only `tClothTuning`: gravity, stiffnesses, iterations, damping, drag and wind. The goatman's loin cloth has gravity (0, 0, −31), 1 iteration, drag 0.2 and stretching 0.72.
+
+Measured (`swprobe attach`, a sample of 1,490 appearances; 14 unreadable):
+
+- 132 have cloth: 223 pieces, 10,123 particles;
+- in all 223, the kinematic particles are exactly the first `kinematicCount`, the ones with inverse mass 0;
+- 27,189 of 29,018 constraint lengths equal the bind distance of their pair (within 1%); the rest are rest lengths that differ from the bind pose;
+- 6,969 of 7,048 follower bones sit on their particle at bind;
+- 19,932 of 19,932 weighted drivers and 1,144 of 1,144 capsules name skeleton bones;
+- all 223 proxies have a ClothDefinition in at least one look (276 look slots in all).
+
+On the goatman (`Goatman_melee`):
+
+- the 18 bones that no animation drives (`nClothBoneCount` 18, indices 83–100) are exactly the follower bones of its two pieces;
+- the loin piece drives 15 of them and the skulls piece 3.
+
+SOURCE: definitions.json field names. The meanings are ours, from these measurements.
+
+## A11. Hardpoints
+
+`tStructure.ptBoneData[0].ptHardpoints[]` holds:
+
+- `tInfo.dwHash`: the name's hash;
+- `nBoneIndex`;
+- `transform` (`q`, `wp`) in model space at bind;
+- `bIgnoreParentOrientation`.
+
+Of the 964 hardpoints in the sample that sit on a bone, 871 lie within 0.5 of that bone's bind position. Model space fits that; bone-relative space would not.
+
+**A11a. Names.** The hash is DJB2 of the lower-cased name, as for GBIDs. 118 known `hp_` names, kept in `core/src/game/hardpoint_names.h` (names only). In the sample they name 2,654 of 3,981 hardpoints. The most common are `hp_chest`, `hp_ui`, the weapon's blade and handle points (base, centre, tip), `hp_head`, `hp_center`, the hands, feet and weapons. Some distinct hashes stay unnamed (57 in a first sample of 1,361). On the goatman, 47 of 52 are named.
+
+## A12. Actors and add-ons
+
+An actor (group 1, ActorDefinition) shows `snoAppearance`. `arActorAppearanceAddOnEntries[]` (`gbidAddOnType`, `snoAppearance`, `dwShaderMapOverride`) adds further appearances. Measured on the goatman's add-ons (`_malignant`, `_hatred`, `_brambles`): each has a skeleton of 101 bones, so it is drawn on the model's skeleton. In `_malignant`, 18 of them have other names than the model's cloth bones (83–100). Its mesh is an effect shell around the body; with our material it draws as an opaque white overlay.
+
+Over all of group 1 (`swprobe attach … actors`, 40 s):
+
+- 61,821 actors over 31,639 appearances;
+- 1,212 actors have add-ons, 2,865 add-ons in all;
+- `Goatman_melee` is shown by 31 actors.
+
+The actor also has `flAttachmentScaleFactor`, and its trigger events carry `tHardpointLinks`: that is where effects and attachments meet hardpoints. Not read yet.
+
+SOURCE: definitions.json field names; the measurements are ours.
+
+## A13. Weapons
+
+**A13a. From item to model.** An item (group 73, ItemDefinition) names:
+
+- `snoActor`, its actor (group 1);
+- `snoItemType`, e.g. `Sword` or `Shield`, with `eWeaponClass`.
+
+That actor's `snoAppearance` is the weapon's model.
+
+NPC actors list what they hold in `ptNPCData[0].ptLoadOuts[]` (`snoMainHand`, `snoOffHand`). Over all of group 1 (`swprobe attach … actors`):
+
+- 787 actors have loadouts, naming 174 distinct items;
+- all 174 resolve through their actor to an appearance.
+
+Most of these NPCs show `npcM_base_invisible`: their body is built from NPC components (A14). Monsters such as the goatman have no loadouts.
+
+**A13b. Where a weapon is held.** A weapon model has no skeleton of its own: 2 bones on the staff, 0 on the shield. Its hardpoints sit along +X from the origin, which is the grip. For example, `2HStaff_Unique_AF_001` has `hp_handlebase` at x = −1.33 and `hp_bladetip` at x = 0.95.
+
+The weapon is placed with its origin and axes on the holder's hand hardpoint:
+
+- the main hand on `hp_rightweapon`;
+- the off hand on `hp_leftweapon`, then `hp_lefthand`.
+
+The goatman's `hp_rightweapon` and `hp_leftweapon` sit on weapon bones (68, 43) with an identity local transform. Those bones rest at the origin; the animation brings them to the hands.
+
+`hp_shield` exists too. Placed there, the goatman's shield (`1HShield_Rare_Generic_004`) turns its straps outward; on `hp_leftweapon` its face (+Z) looks outward. So shields go on `hp_leftweapon`, with `hp_shield` only as a fallback. This was checked on two models:
+
+- the goatman;
+- the Scosglen guard (A14) in `npcM_combat_1HSSHD_attk_idle`, where the shield sits on the left forearm, face out.
+
+Weapon bones move only in animations made for that weapon. In the one-handed sword idle (`npcM_combat_1HS_attk_idle`), the guard's left weapon bone stays at the origin, so the shield lies at his feet.
+
+The item type and the item's actor have hardpoint offsets (`tHardpointOffsets`, male and female per class). For the staff and shield types and the shield's actor they are empty, so they are not applied yet.
+
+## A14. NPC bodies
+
+An NPC actor's `snoAppearance` is often a bare skeleton, e.g. `npcM_base_invisible` with 186 bones and nothing to draw. `ptNPCData[0]` holds:
+
+- `snoNPCComponentSet`: group 2, NPCComponentSetDefinition;
+- `tGeneratedLooks[]`: each look has `arComponents`, one component id per type.
+
+The set holds:
+
+- `arAppearances`: the parts, named `<set>_<NN>_<TYPE>`, e.g. `npcM_scos_hunter_01_HED`;
+- for 4 component types, `arNPCComponentIdsPerType` and `arNPCComponentStylesPerType`, in step.
+
+**Types.** 0 is the head (`HED`), 1 the torso (`TRS`), 2 the legs (`LEG`) and 3 the helm (`HLM`). Measured over all 255 sets (`swprobe npcsets`): where exactly one part's set of `NN` numbers equals a type's styles, the match is
+
+- type 0 → `HED` 30 times (2 others);
+- type 1 → `TRS` 17 times (1 other);
+- type 2 → `LEG` 9 times (1 other);
+- type 3 → `HLM` 28 times (2 others).
+
+The other sets are ambiguous: many have only style 1 for each type.
+
+**A body:**
+
+- for each type, take the look's component, or with no look the type's first one; a component of 0 means none;
+- its index in the type's id list gives its style;
+- the part is the appearance of that type whose `NN` is the style, else the first of that type.
+
+Measured on 600 NPC actors (`swprobe attach … actors`):
+
+- 2,099 parts (heads 524, torsos 549, legs 516, helms 510);
+- every component id is in its set;
+- for 2,082 parts the `NN` is the style.
+
+Over all of group 1, 3,405 actors have a component set, and 1,435 of them generated looks (2,195 looks, all with 4 components).
+
+**A7a.** A model with bones and nothing to draw still gets its glTF skin (and a non-empty buffer), so a reader builds its skeleton.
+
+**Parts on the skeleton.** A part does not always have the same bones as the skeleton: the guard's legs bring 99 bones of their own, a coat's. Each part therefore keeps its own skeleton, and its bones follow the model's by name (`viewer/pose_follower.gd`).
+
+## A15. Dyes
+
+NPC and hero armour materials (`npc_opaque_alphatest`, `hero_opaque_alphatest`) carry a dye mask (slot 54, BC4) and a dye ramp (slot 56, BC4) next to their colour texture. A generated look's colour set names dyes (group 122) and skin and hair colour indices.
+
+A dye (`DyeDefinition`, 92 records) holds:
+
+- 30 colour samples (`arColorSamples`, linear RGB);
+- 8 roughness values (all 0 in the records read);
+- 4 wardrobe swatches (`rgbaWardrobeColorSwatch`, 8-bit sRGB);
+- `fHiddenFromUI`.
+
+**Masks.** On the Scosglen guard's torso the mask has five flat levels: 0, about 20, 51, 76 and 112 of 255. On the barbarian's `barF_base01_TRS` they are 0, 51, 87, 153, 184 and 212. Times 10/255 these are 0, 2, 3.4, 6, 7.2 and 8.3: a zone number 0–9, rounded. Zone 0 is not dyed.
+
+**Samples (our reading, 2026-12-19).** The 30 samples are 10 zones of three colours, dark, middle and bright. Grouped this way, 833 of the 920 triples (92 dyes × 10) rise in luminance; grouped as three blocks of ten only 482 do. The hue spread within a group is 0.12 against 0.27.
+
+**Ramp.** The ramp follows the colour texture's luminance within a zone (correlation 0.83–0.97 on the larger zones of `barF_base01_TRS`; 0.27 on zone 6, a grey zone). It is the place along the zone's three colours: 0 dark, 0.5 middle, 1 bright.
+
+**Applied.** `chosen_dye` (`model_export.h`) replaces the colour texture where the mask names a zone: the zone's three samples, blended by the ramp, to sRGB. The roughness values and any colour the shader keeps from the texture are not used. Fitting each dye to `barF_base01_TRS`'s stored colour gave a mean error of about 0.10 per channel at best (`X1_Jungle`), so the stored texture is not one of the dyes as read, or the shader mixes in more than the ramp. With Red and Green the leather turns red and green and the chain takes the dye of its own zone (picture viewed).
+
+## X5. Measurement
+
+`swprobe <game> models <defs> 600 <out_dir>` (an even sample of group 9):
+
+- 602 appearances tried: 575 built meshes (214 skinned), 25 had no meshes at LOD 0, 2 had no payload here, 0 failed;
+- unknown formats 0, bad ranges 0, bad indices 0, bad bones 0;
+- bones: 33,037, all A5-consistent.
+
+Previews viewed, all right:
+
+- the barrel;
+- the goatman (`Goatman_melee`);
+- Lilith with wings;
+- a horse;
+- the dead pine (SpeedTree);
+- terrain pieces (`Sanctuary_Eastern_Continent_*`).
+
+## X6. Godot
+
+`viewer/checks/check_native.gd` runs in Godot (allowed on the laptop since 2026-12-17):
+
+```
+Godot --path <repo> --script res://viewer/checks/check_native.gd -- <game dir> <definitions.json> <out dir> [model id]
+```
+
+It checks:
+
+- a texture (S4);
+- a Polish text and the links of a record (S3);
+- `model_info`;
+- `model_glb` read by `GLTFDocument` (mesh instances, a skeleton with the right number of bones);
+- a render of the model to PNG.
+
+On Godot 4.7.2 (Vulkan, Intel UHD 620): 13 checks, 0 failed. The goatman renders textured and undistorted.
+
+## X7. Model viewer
+
+`viewer/models.tscn`, reached from the storage browser's Models button, is laid out like this:
+
+- **Left:** the list of group 9, searchable by name. There are 69,177 entries; 388 whose names are only spaces are listed at the end as "(no name)".
+- **Middle:** the model, through `model_glb`, with an orbit camera (`viewer/orbit_camera.gd`, by analogy with arpg-engine's).
+- **Right:** the level of detail and look, a "Show bones" overlay of the skeleton (its current pose), a screenshot button, and facts: LODs, looks, bones, meshes, vertices, size, load time and material names.
+
+The game folder is opened once, on a thread, by the `Game` autoload (`viewer/game.gd`). Loading a model also runs on a thread, so the window does not freeze.
+
+```
+Godot --path <repo> res://viewer/models.tscn -- --game=<dir> --defs=<definitions.json> [--model=<id> [--lod=N] [--look=N] [--bones] --shot=<file.png>]
+```
+
+With `--shot`, the viewer saves the model view to `<file.png>` and the whole window to `<file>_window.png`, then quits. Checked this way:
+
+- the goatman with bones (a model loads in about 1.4 s);
+- the horse (the mane cuts out, A7a);
+- the dead pine.
+
+## X8. Materials in Godot
+
+The viewer's "Material maps" switch (`--flat` turns it off) chooses between full materials (A9) and colour only. Viewed with full materials:
+
+- **goatman:** skin with normal detail, metallic chains, the skull, horns;
+- **horse:** coat with normal detail, a tinted mane, no cloth proxies;
+- **Lilith:** dress, gilded fittings, wing membranes;
+- **dead pine:** as before.
+
+## X9. Hardpoints, cloth and add-ons in the viewer
+
+**Show hardpoints.** Draws each hardpoint as a dot with its name, or its hash if unnamed. A `BoneAttachment3D` keeps it on its bone, so it follows the animation.
+
+**Simulate cloth** (`viewer/cloth_modifier.gd`, a `SkeletonModifier3D` run after the animation):
+
+- kinematic particles are skinned from their drivers;
+- the rest fall under the ClothDefinition's gravity, with its drag, and keep their constraint lengths (Verlet);
+- simulated particles keep their tethers (A10c) and are pushed out of the capsules (A10b);
+- the distance constraints are kept hard: the game's stiffness values belong to its own solver;
+- each follower bone is placed on its particle and turned towards its tangent particle.
+
+It is on by default. Without it, cloth bones stay at their bind pose relative to their parent, so the legs pass through a long skirt.
+
+Checked on Lilith (`lilith`, walk `Lilith_p1_nav_walk`):
+
+- with capsules alone, the skirt particles drifted up to 1.4 from their skinned place, and a calf came through the back of the skirt;
+- with tethers they stay within 0.77, and at 0.84 s and 1.25 s into the walk the skirt lies over the legs. It does not use the game's solver: there are no clusters, planes or wind yet.
+
+**Find add-ons** lists the add-on appearances of the actors that show the model, their weapon loadouts, and their NPC bodies (one entry per generated look). Each add-on or body part keeps its own skeleton, which copies the model's pose bone by bone name. A part's extra bones follow their parents. Godot's skins bind by bone index, so moving the meshes onto the model's skeleton breaks when the bones differ.
+
+`--npc=<actor> [--npc-look=N]` opens the actor's skeleton and puts on its body and its first loadout.
+
+**Weapons.** A field takes an item SNO or name, with buttons for the main hand and the off hand (A13b). Loadouts of NPC actors also appear in the add-on list, after "Find add-ons".
+
+From the command line: `--hardpoints`, `--cloth` / `--no-cloth`, `--addon=<appearance>`, `--weapon=<item>` and `--offhand=<item>`, and `--wait=<s>` (play the animation that long before the screenshot).
+
+## Use
+
+- `swprobe <game> model <id> <defs> <out_prefix> [lod] [look]` writes `<out_prefix>.glb` and `<out_prefix>.png`.
+- `swprobe <game> models <defs> [count] [out_dir]` runs the measurement of X5.
+- In Godot: `SwStorage.model_glb(id, lod, look, pbr=true)` returns the GLB bytes, and `SwStorage.model_info(id)` returns a summary.

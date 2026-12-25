@@ -1,0 +1,1025 @@
+// Tests of the core readers on synthetic data built by fixture.cpp. Run: swcore_tests
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <functional>
+#include <iostream>
+#include <string>
+#include <thread>
+
+#include "blte.h"
+#include "config.h"
+#include "fixture.h"
+#include "game/hash.h"
+#include "game/record.h"
+#include "game/sno_store.h"
+#include "json.h"
+#include "bcn.h"
+#include "bc6h_tables.h"
+#include "png.h"
+#include "game/texture.h"
+#include "game/text.h"
+#include "game/links.h"
+#include "game/appearance.h"
+#include "game/model_export.h"
+#include "game/animation.h"
+#include "game/actor.h"
+#include "game/scene.h"
+#include "game/collision.h"
+#include "game/navigation.h"
+#include "game/pathfind.h"
+#include "game/ui.h"
+#include "storage.h"
+
+using namespace sw;
+using namespace fixture;
+namespace fs = std::filesystem;
+
+static int failures = 0, checks = 0;
+#define CHECK(cond)                                                                    \
+	do {                                                                               \
+		++checks;                                                                      \
+		if (!(cond)) {                                                                 \
+			++failures;                                                                \
+			std::cerr << __FILE__ << ":" << __LINE__ << ": CHECK failed: " #cond "\n"; \
+		}                                                                              \
+	} while (0)
+
+template <class E>
+static bool throws(const std::function<void()> &fn) {
+	try {
+		fn();
+	} catch (const E &) {
+		return true;
+	} catch (...) {
+		return false;
+	}
+	return false;
+}
+
+static Bytes pattern(size_t n, int seed) {
+	Bytes b(n);
+	for (size_t i = 0; i < n; ++i) b[i] = uint8_t((i * 7 + seed * 13 + (i >> 8)) & 0xFF);
+	return b;
+}
+
+static void test_blte() {
+	Bytes data = pattern(300, 1);
+	CHECK(blte_decode(blte_single_n(data)) == data);
+
+	Bytes a = pattern(70000, 2), b = pattern(10, 3);
+	Bytes rep;
+	for (int i = 0; i < 100; ++i) rep.insert(rep.end(), {1, 2, 3, 4});
+	BlteInfo info;
+	Bytes out = blte_decode(blte_chunks({chunk_z(a), chunk_n(b), chunk_lz4(rep)}), 0, &info);
+	Bytes want = a;
+	want.insert(want.end(), b.begin(), b.end());
+	want.insert(want.end(), rep.begin(), rep.end());
+	CHECK(out == want);
+	CHECK(info.modes == "ZN4");
+	CHECK(throws<FormatError>([&] { blte_decode(blte_single_n(data), 299); }));
+
+	Bytes enc = blte_chunks({chunk_n(b), chunk_e(Bytes{1, 2, 3, 4, 5, 6, 7, 8})});
+	bool got = false;
+	try {
+		blte_decode(enc);
+	} catch (const EncryptedError &e) {
+		got = e.key_name == "0102030405060708";
+	}
+	CHECK(got);
+
+	Bytes bad = blte_single_n(data);
+	bad[0] = 'X';
+	CHECK(throws<FormatError>([&] { blte_decode(bad); }));
+	Bytes cut = blte_chunks({chunk_n(b)});
+	cut.pop_back();
+	CHECK(throws<FormatError>([&] { blte_decode(cut); }));
+}
+
+static void test_config() {
+	auto bi = BuildInfo::parse("A!STRING:0|Active!DEC:1|Build Key!HEX:16\nx|0|aa\ny|1|bb\n");
+	CHECK(bi.rows.size() == 2);
+	CHECK(bi.active().at("Build Key") == "bb");
+	auto kv = KeyValueConfig::parse("# c\n\nencoding = 11 22\nvfs-root = 33 44\nbuild-name = X\n");
+	CHECK(kv.get("encoding")->size() == 2);
+	CHECK(kv.first("vfs-root") == "33");
+	CHECK(kv.get("nope") == nullptr);
+	CHECK(config_path("G", "ABCDEF") == "G/Data/config/ab/cd/abcdef");
+}
+
+static void test_hash() {
+	// Value published with the hash rules (docs/03, H1).
+	CHECK(game::gbid_hash("ParagonNodeCoreStat_Normal") == 0x42C16A1Bu);
+	CHECK(game::djb2_0("") == 0);
+	CHECK(game::djb2_0("a") == 97);
+	CHECK(game::field_hash("x") == (game::djb2_0("x") & 0x0FFFFFFFu));
+}
+
+static Bytes coretoc() {
+	// 3 groups; group 0 empty, group 1 two entries, group 2 one entry
+	struct E { int g, id; std::string name; };
+	std::vector<std::vector<E>> groups = {{}, {{1, 7, "Hero_A"}, {1, 8, "Hero_B"}}, {{2, 9, "Tex_C"}}};
+	Bytes blocks;
+	std::vector<uint32_t> counts, offsets;
+	for (auto &g : groups) {
+		offsets.push_back(uint32_t(blocks.size()));
+		counts.push_back(uint32_t(g.size()));
+		Bytes names;
+		for (auto &e : g) {
+			put_u32le(blocks, uint32_t(e.g));
+			put_u32le(blocks, uint32_t(e.id));
+			put_u32le(blocks, uint32_t(names.size()));
+			names.insert(names.end(), e.name.begin(), e.name.end());
+			names.push_back(0);
+		}
+		blocks.insert(blocks.end(), names.begin(), names.end());
+	}
+	Bytes b;
+	put_u32le(b, 0xBCDE6611);
+	put_u32le(b, 3);
+	for (auto v : counts) put_u32le(b, v);
+	for (auto v : offsets) put_u32le(b, v);
+	for (auto v : counts) put_u32le(b, v);
+	for (uint32_t g = 0; g < 3; ++g) put_u32le(b, 0xA0000000u + g);  // format hashes
+	put_u32le(b, 0);
+	b.insert(b.end(), blocks.begin(), blocks.end());
+	return b;
+}
+
+static void test_storage() {
+	fs::path dir = fs::temp_directory_path() / "swcore_test_game";
+	fs::remove_all(dir);
+
+	GameFolder g;
+	int next = 1;
+	auto add = [&](const Bytes &content, Bytes blte) {
+		Bytes ek = key16(next++);
+		g.add_blob(ek, blte);
+		return Span{ek, 0, uint32_t(content.size())};
+	};
+
+	Bytes meta7;
+	put_u32le(meta7, 0xDEADBEEF);
+	put_u32le(meta7, 0x11223344);
+	put_u32le(meta7, 0);
+	put_u32le(meta7, 0x55667788);
+	Bytes body = pattern(40, 9);
+	meta7.insert(meta7.end(), body.begin(), body.end());
+	Bytes payload8 = pattern(5000, 4);
+	Bytes toc = coretoc();
+	Bytes shared;
+	put_u32le(shared, 0xABBA0003);
+	put_u32le(shared, 1);
+	put_u32le(shared, 7);  // SNO 7 shares the payload of SNO 8
+	put_u32le(shared, 8);
+	Bytes part1 = pattern(100, 5), part2 = pattern(60, 6);
+
+	Span s_meta7 = add(meta7, blte_chunks({chunk_z(meta7)}));
+	Span s_meta8 = add(meta7, blte_single_n(meta7));
+	Span s_pay8 = add(payload8, blte_chunks({chunk_z(Bytes(payload8.begin(), payload8.begin() + 3000)), chunk_n(Bytes(payload8.begin() + 3000, payload8.end()))}));
+	Span s_toc = add(toc, blte_single_n(toc));
+	Span s_shared = add(shared, blte_single_n(shared));
+	Span s_p1 = add(part1, blte_single_n(part1));
+	Span s_p2 = add(part2, blte_single_n(part2));
+	s_p2.offset = 100;
+	Bytes secret = pattern(16, 7);
+	Span s_secret = add(secret, blte_chunks({chunk_e(Bytes{9, 9, 9, 9, 9, 9, 9, 9})}));
+
+	// nested manifest with base/payload/8
+	Bytes nested = tvfs({PathNode{"base", {PathNode{"payload", {PathNode{"8", {}, 0}}}}}}, {{s_pay8}});
+	Span s_nested = add(nested, blte_single_n(nested));
+
+	std::vector<std::vector<Span>> vfs = {{s_toc}, {s_shared}, {s_meta7}, {s_meta8}, {s_p1, s_p2}, {s_secret}, {s_nested}};
+	Bytes root = tvfs({PathNode{"base", {PathNode{"CoreTOC.dat", {}, 0}, PathNode{"CoreTOCSharedPayloadsMapping.dat", {}, 1},
+									  PathNode{"meta", {PathNode{"7", {}, 2}, PathNode{"8", {}, 3}}}, PathNode{"split.bin", {}, 4},
+									  PathNode{"secret.bin", {}, 5}}},
+						  PathNode{"vfs1", {}, 6}},
+		vfs);
+	Bytes root_ek = key16(100);
+	g.add_blob(root_ek, blte_single_n(root));
+
+	Bytes enc_ek = key16(101), root_ck = key16(200), enc_ck = key16(201), meta7_ck = key16(202);
+	Bytes enc = GameFolder::encoding({{root_ck, root_ek, root.size()}, {meta7_ck, s_meta7.ekey, meta7.size()}});
+	g.add_blob(enc_ek, blte_chunks({chunk_z(enc)}));
+	g.set_config("encoding", to_hex(enc_ck.data(), 16) + " " + to_hex(enc_ek.data(), 16));
+	g.set_config("vfs-root", to_hex(root_ck.data(), 16) + " " + to_hex(root_ek.data(), 16));
+	g.set_config("vfs-1", to_hex(key16(203).data(), 16) + " " + to_hex(s_nested.ekey.data(), 16));
+	g.set_config("root", std::string(32, '0'));
+	g.write(dir.string());
+
+	{
+	Storage st(dir.string());
+	CHECK(st.build_row().at("Version") == "1.2.3.45678");
+	CHECK(st.nested_manifests() == 1);
+	CHECK(st.exists("base/meta/7"));
+	CHECK(st.exists("BASE\\Meta\\7"));
+	CHECK(st.exists("vfs1/base/payload/8"));
+	CHECK(st.read("base/meta/7") == meta7);
+	CHECK(st.read("vfs1/base/payload/8") == payload8);
+	Bytes joined = part1;
+	joined.insert(joined.end(), part2.begin(), part2.end());
+	CHECK(st.read("base/split.bin") == joined);
+	CHECK(throws<EncryptedError>([&] { st.read("base/secret.bin"); }));
+	CHECK(throws<NotFoundError>([&] { st.read("base/meta/999"); }));
+	CHECK(st.read_ckey(meta7_ck.data()) == meta7);
+	CHECK(st.encoding().entry_count() == 2);
+	CHECK(st.local().header_key_reversed_matches > 0);
+
+	game::SnoStore sno(st);
+	CHECK(sno.toc().entries().size() == 3);
+	CHECK(sno.has(game::Part::Meta, 7));
+	CHECK(sno.read(game::Part::Meta, 8) == meta7);
+	}  // closes the archives before the folder is removed
+
+	game::CoreToc t = game::CoreToc::parse(toc);
+	CHECK(t.group_count() == 3);
+	CHECK(t.entries().size() == 3);
+	CHECK(t.by_id(8) && t.by_id(8)->name == "Hero_B");
+	CHECK(t.by_name(2, "Tex_C") && t.by_name(2, "Tex_C")->id == 9);
+	CHECK(t.format_hashes().size() == 3 && t.format_hash(2) == 0xA0000002u && t.format_hash(7) == 0);
+	{
+		Bytes wrong = toc;  // a record whose group differs from its block's group
+		size_t first_record = 8 + 16 * 3 + 4;
+		wrong[first_record] = 2;  // low byte of the first record's group (1 -> 2)
+		CHECK(throws<FormatError>([&] { game::CoreToc::parse(wrong); }));
+	}
+
+	auto h = game::SnoHeader::parse(meta7);
+	CHECK(h.format_hash == 0x11223344 && h.xml_hash == 0x55667788);
+	CHECK(throws<FormatError>([&] { game::SnoHeader::parse(payload8); }));
+
+	auto sp = game::SharedPayloads::parse(shared);
+	CHECK(sp.map.at(7) == 8);
+
+	fs::remove_all(dir);
+}
+
+
+// A combined meta file (03 S6) of the records given: each starts with its id, at a multiple of 8.
+static Bytes combined_file(const std::vector<std::pair<int32_t, Bytes>> &records) {
+	Bytes b;
+	put_u32le(b, game::COMBINED_META_SIGNATURE);
+	put_u32le(b, uint32_t(records.size()));
+	for (auto &r : records) put_u32le(b, uint32_t(r.first)), put_u32le(b, uint32_t(r.second.size()));
+	for (auto &r : records) {
+		b.resize((b.size() + 7) & ~size_t(7), 0);
+		b.insert(b.end(), r.second.begin(), r.second.end());
+	}
+	return b;
+}
+
+// Two threads ask one SnoStore for records of two combined files, of which it keeps the last read
+// one: every record must be its own bytes, also when the first questions make the index.
+static void test_sno_store_threads() {
+	fs::path dir = fs::temp_directory_path() / "swcore_test_threads";
+	fs::remove_all(dir);
+	std::vector<std::pair<int32_t, Bytes>> records[2];
+	for (int f = 0; f < 2; ++f)
+		for (int i = 0; i < 4; ++i) {
+			Bytes r;
+			int32_t id = 1000 * (f + 1) + i;
+			put_u32le(r, uint32_t(id));
+			// the second file is much the longer: its places lie past the first one's end
+			Bytes body = pattern(size_t(f ? 40000 : 500) + size_t(i) * 11, 20 + f * 10 + i);
+			r.insert(r.end(), body.begin(), body.end());
+			records[f].push_back({id, r});
+		}
+	GameFolder g;
+	int next = 1;
+	auto add = [&](const Bytes &content) {
+		Bytes ek = key16(next++);
+		g.add_blob(ek, blte_single_n(content));
+		return Span{ek, 0, uint32_t(content.size())};
+	};
+	Span s_toc = add(coretoc()), s_a = add(combined_file(records[0])), s_b = add(combined_file(records[1]));
+	Bytes root = tvfs({PathNode{"base", {PathNode{"CoreTOC.dat", {}, 0}, PathNode{"StringList-Text-enUS.dat", {}, 1},
+											PathNode{"Texture2D-Base-Global.dat", {}, 2}}}},
+		{{s_toc}, {s_a}, {s_b}});
+	Bytes root_ek = key16(100), enc_ek = key16(101), root_ck = key16(200), enc_ck = key16(201);
+	g.add_blob(root_ek, blte_single_n(root));
+	g.add_blob(enc_ek, blte_single_n(GameFolder::encoding({{root_ck, root_ek, root.size()}})));
+	g.set_config("encoding", to_hex(enc_ck.data(), 16) + " " + to_hex(enc_ek.data(), 16));
+	g.set_config("vfs-root", to_hex(root_ck.data(), 16) + " " + to_hex(root_ek.data(), 16));
+	g.set_config("root", std::string(32, '0'));
+	g.write(dir.string());
+	{
+		Storage st(dir.string());
+		std::atomic<int> wrong{0}, right{0};
+		const int ROUNDS = 20, READS = 40;
+		for (int round = 0; round < ROUNDS; ++round) {
+			game::SnoStore sno(st);   // a new one each round: its index is made by the two together
+			std::atomic<int> ready{0};
+			auto work = [&](int f) {
+				++ready;
+				while (ready < 2) std::this_thread::yield();
+				for (int i = 0; i < READS; ++i) {
+					auto &want = records[f][size_t(i) % records[f].size()];
+					try {
+						auto got = sno.record(want.first);
+						if (got && *got == want.second) ++right;
+						else ++wrong;
+					} catch (const std::exception &) {
+						++wrong;
+					}
+				}
+			};
+			std::thread a(work, 0), b(work, 1);
+			a.join(), b.join();
+			CHECK(sno.combined_files_read() == 2);
+		}
+		CHECK(wrong == 0);
+		CHECK(right == 2 * ROUNDS * READS);
+	}
+	fs::remove_all(dir);
+}
+
+static void test_tvfs_fragments() {
+	// T3: an entry without a node value continues the path ("foo" + implied separator + "bar");
+	// the next sibling starts again from the folder ("baz").
+	Bytes path;
+	path.push_back(3), path.insert(path.end(), {'f', 'o', 'o'});
+	path.push_back(3), path.insert(path.end(), {'b', 'a', 'r'});
+	path.push_back(0xFF), put_u32be(path, 0);
+	path.push_back(0), path.push_back(3), path.insert(path.end(), {'b', 'a', 'z'});
+	path.push_back(0xFF), put_u32be(path, 10);
+	Bytes vfs;
+	for (int i = 0; i < 2; ++i) {
+		vfs.push_back(1), put_u32be(vfs, 0), put_u32be(vfs, 5), vfs.push_back(uint8_t(i * 17));
+	}
+	Bytes cft;
+	for (int i = 0; i < 2; ++i) {
+		Bytes k = key16(i + 1);
+		cft.insert(cft.end(), k.begin(), k.begin() + 9);
+		put_u32be(cft, 35), put_u32be(cft, 5);
+	}
+	Bytes b = str("TVFS");
+	b.push_back(1), b.push_back(0x26), b.push_back(9), b.push_back(9);
+	put_u32be(b, 0);
+	uint32_t po = 0x26, vo = po + uint32_t(path.size()), co = vo + uint32_t(vfs.size());
+	put_u32be(b, po), put_u32be(b, uint32_t(path.size()));
+	put_u32be(b, vo), put_u32be(b, uint32_t(vfs.size()));
+	put_u32be(b, co), put_u32be(b, uint32_t(cft.size()));
+	put_u16be(b, 4);
+	b.insert(b.end(), path.begin(), path.end());
+	b.insert(b.end(), vfs.begin(), vfs.end());
+	b.insert(b.end(), cft.begin(), cft.end());
+	std::vector<std::string> got;
+	std::vector<Key9> keys;
+	tvfs_parse(b, [&](TvfsFile &&f) { got.push_back(f.path), keys.push_back(f.spans[0].ekey); });
+	CHECK(got.size() == 2);
+	CHECK(got.size() == 2 && got[0] == "foo/bar" && got[1] == "baz");
+	CHECK(keys.size() == 2 && keys[1] == key9(key16(2).data()));
+	Bytes cut = b;
+	cut[0x10 + 3] = 0xFF;  // path table size past the end
+	CHECK(throws<FormatError>([&] { tvfs_parse(cut, [](TvfsFile &&) {}); }));
+}
+
+static void test_json() {
+	std::string text = R"({"a": [1, -2, 3.5, "xé\n"], "b": {"c": true, "d": null}})";
+	json::Value v = json::parse(text.data(), text.size());
+	CHECK(v.is_object() && v.find("a") && v.find("a")->items.size() == 4);
+	CHECK(v.find("a")->items[1].as_int() == -2 && v.find("a")->items[2].num == 3.5);
+	CHECK(v.find("a")->items[3].str == "x\xc3\xa9\n");
+	CHECK(v.find("b")->find("c")->b && v.find("b")->find("d")->is_null());
+	std::string out;
+	json::write(out, v, -1);
+	CHECK(out == "{\"a\":[1,-2,3.5,\"x\xc3\xa9\\n\"],\"b\":{\"c\":true,\"d\":null}}");
+	CHECK(throws<FormatError>([] { json::parse("{\"a\": }", 7); }));
+	CHECK(throws<FormatError>([] { json::parse("[1, 2", 5); }));
+}
+
+static void put_f32(Bytes &b, float f) {
+	uint32_t u;
+	std::memcpy(&u, &f, 4);
+	put_u32le(b, u);
+}
+
+static void test_records() {
+	// Basic types by name (hashes are arbitrary here), one element type, one root type.
+	const char *defs_text = R"({
+ "1": {"type": "basic", "hash": 1, "name": "DT_INT", "flags": 0, "fields": [], "size": 4},
+ "2": {"type": "basic", "hash": 2, "name": "DT_FLOAT", "flags": 0, "fields": [], "size": 4},
+ "3": {"type": "basic", "hash": 3, "name": "DT_CSTRING", "flags": 32768, "fields": [], "size": 16},
+ "4": {"type": "basic", "hash": 4, "name": "DT_VARIABLEARRAY", "flags": 32768, "fields": [], "size": 16},
+ "5": {"type": "basic", "hash": 5, "name": "DT_SNO", "flags": 0, "fields": [], "size": 4},
+ "6": {"type": "basic", "hash": 6, "name": "DT_NULL", "flags": 0, "fields": [], "size": 0},
+ "7": {"type": "basic", "hash": 7, "name": "DT_TIME", "flags": 0, "fields": [], "size": 4},
+ "100": {"type": "complex", "hash": 100, "name": "Inner", "flags": 0, "size": 8, "fields": [
+   {"type": [1, 6, 6], "hash": 11, "name": "a", "flags": 1, "offset": 0, "arrayLength": -1, "group": -1, "serializedBitCount": 0},
+   {"type": [2, 6, 6], "hash": 12, "name": "b", "flags": 1, "offset": 4, "arrayLength": -1, "group": -1, "serializedBitCount": 0}]},
+ "200": {"type": "complex", "hash": 200, "name": "RootDefinition", "flags": 0, "size": 48, "dwFormatHash": 4660, "snoGroup": 9, "fields": [
+   {"type": [1, 6, 6], "hash": 21, "name": "id", "flags": 1, "offset": 0, "arrayLength": -1, "group": -1, "serializedBitCount": 0},
+   {"type": [7, 6, 6], "hash": 22, "name": "when", "flags": 1, "offset": 4, "arrayLength": -1, "group": -1, "serializedBitCount": 0},
+   {"type": [3, 6, 6], "hash": 23, "name": "name", "flags": 1, "offset": 8, "arrayLength": -1, "group": -1, "serializedBitCount": 0},
+   {"type": [4, 100, 6], "hash": 24, "name": "items", "flags": 1, "offset": 24, "arrayLength": -1, "group": -1, "serializedBitCount": 0},
+   {"type": [5, 6, 6], "hash": 25, "name": "ref", "flags": 1, "offset": 40, "arrayLength": -1, "group": 9, "serializedBitCount": 0}]}
+})";
+	std::string dt(defs_text);
+	game::TypeDefs defs = game::TypeDefs::load(Bytes(dt.begin(), dt.end()));
+	CHECK(defs.size() == 9);
+	CHECK(defs.by_format_hash(4660) && defs.by_format_hash(4660)->name == "RootDefinition");
+	CHECK(defs.field_name(24) && *defs.field_name(24) == "items");
+
+	Bytes meta;
+	put_u32le(meta, 0xDEADBEEF);
+	for (int i = 0; i < 3; ++i) put_u32le(meta, 0);  // format hash 0: the caller gives the group's
+	Bytes d;
+	put_u32le(d, 5);                                   // id
+	put_u32le(d, 0xAABBCCDD);                          // when (DT_TIME: read as raw bytes)
+	put_u32le(d, 0), put_u32le(d, 0), put_u32le(d, 48), put_u32le(d, 6);   // name -> "hello"
+	put_u32le(d, 0), put_u32le(d, 0), put_u32le(d, 56), put_u32le(d, 16);  // items -> 2 x Inner
+	put_u32le(d, 7);                                   // ref
+	put_u32le(d, 0);                                   // padding to 48
+	for (char ch : std::string("hello")) d.push_back(uint8_t(ch));
+	d.push_back(0), d.push_back(0), d.push_back(0);    // to 56
+	put_u32le(d, 1), put_f32(d, 1.5f), put_u32le(d, 2), put_f32(d, 2.5f);
+	meta.insert(meta.end(), d.begin(), d.end());
+
+	game::RecordReader rr(defs);
+	rr.sno_name = [](int32_t id) { return id == 7 ? std::string("Target") : std::string(); };
+	game::RecordStats st;
+	json::Value v = rr.read_meta(meta, 4660, &st);
+	std::string out;
+	json::write(out, v, -1);
+	CHECK(out == "{\"__type\":\"RootDefinition\",\"id\":5,\"when\":\"ddccbbaa\",\"name\":\"hello\",\"items\":[{\"a\":1,\"b\":1.5},{\"a\":2,\"b\":2.5}],"
+				 "\"ref\":{\"sno\":7,\"name\":\"Target\"}}");
+	CHECK(st.other_kinds["DT_TIME"] == 1);
+
+	// A combined meta file (03 S6): two records, the second 8 bytes after its aligned start.
+	Bytes cm;
+	put_u32le(cm, game::COMBINED_META_SIGNATURE);
+	put_u32le(cm, 2);
+	put_u32le(cm, 41), put_u32le(cm, 12);
+	put_u32le(cm, 42), put_u32le(cm, 8);
+	put_u32le(cm, 41), put_u32le(cm, 1), put_u32le(cm, 2);  // record 41 at 24
+	put_u32le(cm, 0), put_u32le(cm, 0), put_u32le(cm, 0);   // to 40, then 8 prefix bytes
+	put_u32le(cm, 42), put_u32le(cm, 3);                     // record 42 at 48
+	auto m = game::CombinedMeta::parse(cm);
+	CHECK(m.entries.size() == 2 && m.entries[0].offset == 24 && m.entries[1].offset == 48 && m.prefixed == 1);
+	cm[48] = 9;  // id no longer matches
+	CHECK(throws<FormatError>([&] { game::CombinedMeta::parse(cm); }));
+
+	Bytes bad = meta;
+	bad[16 + 24 + 12] = 0xFF;  // items size far past the end
+	CHECK(throws<FormatError>([&] { rr.read_meta(bad, 4660); }));
+	CHECK(throws<FormatError>([&] { rr.read_meta(meta, 999); }));  // no type for this format hash
+}
+
+static void test_bcn() {
+	uint8_t px[64];
+	// BC1: c0 red, c1 blue, all indices 0 -> red; index 1 -> blue.
+	uint8_t bc1[8] = {0x00, 0xF8, 0x1F, 0x00, 0x00, 0x00, 0x00, 0x40};
+	bcn::decode_block(bcn::Kind::BC1, bc1, px);
+	CHECK(px[0] == 255 && px[1] == 0 && px[2] == 0 && px[3] == 255);
+	CHECK(px[15 * 4] == 0 && px[15 * 4 + 2] == 255);  // pixel 15 has index 1
+
+	// BC7 mode 6: R0 = 127, G0 = B0 = 0, A0 = 127, end point p-bit 1, all indices 0.
+	uint8_t bc7[16] = {};
+	unsigned pos = 0;
+	auto put = [&](unsigned v, unsigned n) {
+		for (unsigned i = 0; i < n; ++i, ++pos)
+			if (v >> i & 1) bc7[pos >> 3] |= uint8_t(1u << (pos & 7));
+	};
+	put(1u << 6, 7);                                   // mode 6
+	put(127, 7), put(0, 7), put(0, 7), put(0, 7), put(0, 7), put(0, 7), put(127, 7), put(0, 7);
+	put(1, 1), put(0, 1);                              // p-bits
+	CHECK(pos == 65);  // 7 mode bits, 8 x 7 end point bits, 2 p-bits
+	bcn::decode_block(bcn::Kind::BC7, bc7, px);
+	CHECK(px[0] == 255 && px[1] == 1 && px[2] == 1 && px[3] == 255);
+	CHECK(px[60] == 255 && px[63] == 255);
+	uint8_t zero[16] = {};
+	bcn::decode_block(bcn::Kind::BC7, zero, px);  // reserved mode: transparent black
+	CHECK(px[0] == 0 && px[3] == 0);
+
+	// Halves.
+	CHECK(bcn::half_to_float(0x3C00) == 1.0f && bcn::half_to_float(0xC000) == -2.0f);
+	CHECK(bcn::half_to_float(0x0001) == 1.0f / 16777216.0f && bcn::half_to_float(0x7BFF) == 65504.0f);
+
+	// BC6H mode 0x03 (one region, 10-bit end points, not transformed): R of end point A = 495,
+	// which unquantizes to the half 0x3C00 = 1.0; all indices 0.
+	{
+		uint8_t blk[16] = {};
+		unsigned at = 0;
+		auto set = [&](unsigned bitpos) { blk[bitpos >> 3] |= uint8_t(1u << (bitpos & 7)); };
+		set(0), set(1);  // mode bits 0b00011
+		for (unsigned k = 0; k < 10; ++k)
+			if (495 >> k & 1)
+				for (at = 0; at < 65; ++at)
+					if (bc6h::LAYOUT[10][at].field == bc6h::RW && bc6h::LAYOUT[10][at].bit == k) set(at);
+		float f[64];
+		bcn::decode_bc6h_block(blk, false, f);
+		CHECK(f[0] == 1.0f && f[1] == 0.0f && f[2] == 0.0f && f[3] == 1.0f);
+		CHECK(f[60] == 1.0f);
+		uint8_t bad[16] = {0x13};  // reserved mode 0x13: black
+		bcn::decode_bc6h_block(bad, false, f);
+		CHECK(f[0] == 0.0f && f[3] == 1.0f);
+	}
+
+	// PNG: signature, IHDR size, IEND at the end.
+	uint8_t img[2 * 2 * 4] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
+	Bytes p = png::encode_rgba(img, 2, 2);
+	CHECK(p.size() > 50 && p[1] == 'P' && p[15] == 'R' && rd_u32be(p.data() + 16) == 2);
+	CHECK(std::string(p.end() - 8, p.end() - 4) == "IEND");
+
+	// Formats and stored mip counts.
+	CHECK(game::tex_format(48) && game::tex_format(48)->kind == game::TexFormat::Kind::BC2 && game::tex_format(48)->srgb);
+	CHECK(!game::tex_format(99));
+	CHECK(game::stored_mip_count(*game::tex_format(44), 16, 16, 0, 10) == 3);  // 16, 8, 4
+}
+
+static void test_texts() {
+	// T1: hLabel values seen in the game.
+	CHECK(game::label_hash("AreaTracker") == 3242365733u);
+	CHECK(game::label_hash("phtitle") == 2827075546u);
+	CHECK(game::label_hash("Name") == 4062401u);
+
+	std::string src = R"({"__type":"StringListDefinition","arStrings":[{"szLabel":"Name","szText":"Topór","hLabel":4062401},)"
+					  R"({"szLabel":"name","szText":"second","hLabel":4062401}],"ptMapStringTable":0})";
+	auto v = json::parse(src.c_str(), src.size());
+	auto t = game::string_table_from_record(7, "Item_Axe", v);
+	CHECK(t.entries.size() == 2);
+	CHECK(t.find("NAME") && *t.find("NAME") == "Topór");  // case does not matter, first entry wins
+	CHECK(!t.find("Description"));
+	bool threw = false;
+	try {
+		game::string_table_from_record(7, "x", json::parse(std::string(R"({"__type":"ActorDefinition"})").c_str(), 27));
+	} catch (const FormatError &) {
+		threw = true;
+	}
+	CHECK(threw);
+
+	game::LinkGraph g;
+	game::RecordLinks l;
+	l.snos = {{1, 10}, {1, 10}, {-1, 11}};
+	g.add(5, l);
+	g.add(6, l);
+	CHECK(g.edge_count() == 4 && g.out(5).size() == 2 && g.in(10).size() == 2 && g.in(99).empty());
+}
+
+static void test_appearance() {
+	float f[4];
+	uint8_t sn[4] = {127, 0x81, 0, 0x80};  // R8G8B8A8_SNORM: 1, -1, 0, -1 (clamped)
+	CHECK(game::decode_vertex_element(sn, 8, f) && f[0] == 1 && f[1] == -1 && f[2] == 0 && f[3] == -1);
+	uint8_t h[4] = {0x00, 0x3C, 0x00, 0xC0};  // R16G16_FLOAT: 1, -2
+	CHECK(game::decode_vertex_element(h, 7, f) && f[0] == 1 && f[1] == -2 && f[2] == 0 && f[3] == 1);
+	CHECK(!game::decode_vertex_element(h, 99, f) && game::vertex_format_size(99) == 0 && game::vertex_format_size(1) == 12);
+
+	// A synthetic appearance: one chunk, one triangle in a 2-vertex-offset segment, one bone.
+	Bytes payload(64 + 3 * 12 + 16, 0);
+	auto putf = [&](size_t at, float v) { std::memcpy(&payload[at], &v, 4); };
+	for (int v = 0; v < 3; ++v) putf(64 + v * 12, float(v)), putf(64 + v * 12 + 4, v == 2 ? 1.f : 0.f), putf(64 + v * 12 + 8, 0.5f);
+	uint16_t idx[3] = {0, 1, 2};
+	std::memcpy(&payload[64 + 36], idx, 6);
+	std::string src = R"({"__type":"AppearanceDefinition","tStructure":{"aabbBounds":{"wp":[1,0,0],"wvExt":[1,1,1]},"ptChunks":[{)"
+					  R"("ptChunkVertexBuffers":[{"eVBFormat":4,"dwVertStride":12,"fOptional":0,"ptVertexElems":[{"eSemantic":0,"eFormat":1,"nOffset":0}],)"
+					  R"("ptChunkVertices":{"external_offset":64,"external_size":36}}],)"
+					  R"("ptChunkIndexBuffers":[{"fOptional":0,"pdwChunkIndices":{"external_offset":100,"external_size":6}}],)"
+					  R"("ptLODs":[{"flLODDistance":10,"ptSubObjects":[{"dwFlags":0,"dwSubObjectHash":1,"nMaterialIndex":0,"nVertBufferIndex":0,)"
+					  R"("nIndexBufferIndex":0,"nSubObjectBoneParentIndex":-1,"ptSegments":[{"pBoneIDs":[],"nVertCount":3,"nVertOffset":0,)"
+					  R"("nIndexCount":3,"nIndexOffset":0}]}]}]}],"ptBoneData":[{"ptBoneStructure":[{"dwHash":7,"nParentIndex":65535,)"
+					  R"("transformParentRel":{"q":{"x":0,"y":0,"z":0,"w":1},"wp":[1,2,3],"vScale":[1,1,1]}}]}]},)"
+					  R"("ptAppearanceLooks":[{"szLookName":5}],"ptAppearanceMaterials":[{"dwMaterialHash":9,"ptSOAs":[{"dwFlags":1,"snoMaterial":{"sno":77,"name":"m"}}]}]})";
+	auto a = game::Appearance::from_record(3, "t", json::parse(src.c_str(), src.size()));
+	CHECK(a.chunks.size() == 1 && a.bones.size() == 1 && a.bones[0].parent == -1 && a.bones[0].parent_relative.p[2] == 3);
+	CHECK(a.materials.size() == 1 && a.materials[0].looks[0].material == 77 && a.lod_count() == 1);
+	game::MeshStats ms;
+	auto meshes = game::build_meshes(a, payload, 0, 0, &ms);
+	CHECK(meshes.size() == 1 && meshes[0].positions.size() == 9 && meshes[0].indices.size() == 3 && meshes[0].material == 77);
+	CHECK(meshes[0].positions[3] == 1 && meshes[0].positions[7] == 1 && ms.bad_indices == 0 && ms.bad_ranges == 0);
+	Bytes glb = game::export_glb(a, meshes, {});
+	{
+		// A7a: no meshes, one bone: still a skin, and a buffer of at least 4 bytes.
+		Bytes bare = game::export_glb(a, {}, {});
+		std::string js(reinterpret_cast<const char *>(bare.data()) + 20, rd_u32le(bare.data() + 12));
+		CHECK(js.find("\"skins\"") != std::string::npos && js.find("\"byteLength\":0") == std::string::npos);
+	}
+	CHECK(glb.size() > 20 && rd_u32le(glb.data()) == 0x46546C67 && rd_u32le(glb.data() + 8) == glb.size());
+
+	// A9a: draw modes from shader names; A6a: a mesh without material is not exported.
+	game::DrawMaterial dm;
+	game::shader_draw_mode("hero_opaque_alphatest", dm);
+	CHECK(dm.alpha == game::AlphaMode::Mask && dm.double_sided && !dm.unlit);
+	game::DrawMaterial db;
+	game::shader_draw_mode("vfx_actor_blend_uber_unlit_twoSided", db);
+	CHECK(db.alpha == game::AlphaMode::Blend && db.double_sided && db.unlit);
+	game::DrawMaterial shell;
+	shell.shader = "vfx_actor_weaponShell";
+	CHECK(game::is_effect_overlay(shell));
+	shell.color.width = shell.color.height = 1, shell.color.rgba = {1, 2, 3, 4};
+	CHECK(!game::is_effect_overlay(shell));
+	game::DrawMaterial dop;
+	game::shader_draw_mode("prop_def_gbuff_basic", dop);
+	CHECK(dop.alpha == game::AlphaMode::Opaque && !dop.double_sided);
+	auto hidden = meshes;
+	hidden[0].visible = false;
+	Bytes empty_glb = game::export_glb(a, hidden, {});
+	CHECK(empty_glb.size() < glb.size() && std::string(empty_glb.begin(), empty_glb.end()).find("chunk0_sub0") == std::string::npos);
+
+	{
+		// A picture with the file's own blocks is written as blocks while its pixels are as read,
+		// and as a PNG once something was baked into them.
+		game::DrawMaterial bm;
+		bm.color.width = bm.color.height = 4;
+		bm.color.rgba.assign(64, 200);
+		bm.color.blocks.assign(8, 0x55);
+		bm.color.block_kind = 1;
+		bm.color.rgba_sum = game::pixel_sum(bm.color.rgba);
+		CHECK(game::blocks_stand(bm.color));
+		Bytes with = game::export_glb(a, meshes, {{77, bm}});
+		std::string wj(with.begin(), with.end());
+		CHECK(wj.find(game::BLOCKS_MIME) != std::string::npos && wj.find("image/png") == std::string::npos && wj.find("SWBC") != std::string::npos);
+		bm.color.rgba[5] = 1;
+		CHECK(!game::blocks_stand(bm.color));
+		Bytes baked = game::export_glb(a, meshes, {{77, bm}});
+		std::string bj(baked.begin(), baked.end());
+		CHECK(bj.find(game::BLOCKS_MIME) == std::string::npos && bj.find("image/png") != std::string::npos);
+	}
+
+	// Matrices: a transform times its inverse is the identity.
+	game::Transform t;
+	t.q = {0, 0, 0.70710678f, 0.70710678f}, t.p = {1, 2, 3}, t.s = {2, 2, 2};
+	auto m = game::transform_matrix(t);
+	auto id = game::mat_mul(m, game::mat_inverse(m));
+	float err = 0;
+	for (int i = 0; i < 16; ++i) err = std::max(err, std::fabs(id[i] - ((i % 5) == 0 ? 1.f : 0.f)));
+	CHECK(err < 1e-5f);
+	CHECK(std::fabs(m[4] + 2) < 1e-5f);  // 90 degrees about Z: the Y axis turns to -X, scaled by 2
+}
+
+static void test_attachments() {
+	// A10, A11: a hardpoint and a cloth piece of 3 vertices (1 kinematic) on a 2-bone skeleton.
+	std::string src = R"({"__type":"AppearanceDefinition","tStructure":{"ptChunks":[{"ptChunkVertexBuffers":[],"ptChunkIndexBuffers":[],)"
+					  R"("ptLODs":[{"ptSubObjects":[{"dwFlags":0,"nMaterialIndex":0,"ptSegments":[],"ptClothData":[{)"
+					  R"("clothDataMirror":{"name":[108,111,105,110,0],"vertexCount":3,"kinematicCount":1},)"
+					  R"("ptBindVertices":[[0,0,2,0],[0,0,1.5,0],[0,0,1,0],[9,9,9,0]],"ptInvMasses":[0,1,1,0],)"
+					  R"("ptWeights":[[1,0,0,0],[1,0,0,0],[1,0,0,0]],"ptDriverInfluences":[0,0,0,0,0,0,0,0,0,0,0,0],)"
+					  R"("ptDriverMap":[0,65535],"ptFollowerIndices":[65535,1,65535],"ptParentIndices":[65535,0,1],"ptKinematicRoots":[65535,0,0],"ptAttachmentLengths":[0,0.5,1],"ptTangentIndices":[1,0,1],)"
+					  R"("ptConstraintIndices":[0,1,1,2,3,3],"ptConstraintLengths":[0.5,0.5,0],"ptTriangles":[],)"
+					  R"("ptCapsuleDefs":[{"localTransform":{"q":[0,0.5,0,0],"p":[0,0,0,1]},"scale":[1,1,1,0],"radius1":0.2,"radius2":0.1,"height":0.4,"boneIndex":0}]}]}]}]}],)"
+					  R"("ptBoneData":[{"ptBoneStructure":[{"dwHash":7,"nParentIndex":65535},{"dwHash":8,"nParentIndex":0}],)"
+					  R"("ptHardpoints":[{"tInfo":{"dwHash":1373392553,"dwHashFlag":0},"nBoneIndex":1,"transform":{"q":{"x":0,"y":0,"z":0,"w":1},"wp":[0,0,1.5]},"bIgnoreParentOrientation":1},)"
+					  R"({"tInfo":{"dwHash":5},"nBoneIndex":40}]}]},)"
+					  R"("ptAppearanceLooks":[],"ptAppearanceMaterials":[{"dwMaterialHash":9,"ptSOAs":[{"dwFlags":1,"snoMaterial":null,"snoCloth":{"sno":128164,"name":"c"}}]}]})";
+	auto a = game::Appearance::from_record(3, "t", json::parse(src.c_str(), src.size()));
+	CHECK(a.hardpoints.size() == 2 && a.hardpoints[0].bone == 1 && a.hardpoints[0].ignore_parent_orientation && a.hardpoints[0].transform.p[2] == 1.5f);
+	CHECK(a.hardpoints[1].bone == -1 && std::string(game::hardpoint_name(a.hardpoints[0].hash)) == "hp_head" && *game::hardpoint_name(5) == 0);
+	CHECK(game::gbid_hash("hp_head") == 1373392553u);
+	CHECK(a.cloth.size() == 1 && a.chunks[0].lods[0].sub_objects[0].cloth == 0 && a.materials[0].looks[0].cloth == 128164);
+	auto &c = a.cloth[0];
+	CHECK(c.name == "loin" && c.vertex_count == 3 && c.kinematic_count == 1 && c.bind.size() == 9 && c.bind[5] == 1.5f);
+	CHECK(c.inv_mass[0] == 0 && c.inv_mass[1] == 1 && c.drivers[0] == 0 && c.drivers[1] == 0 && c.weights[0] == 1);
+	CHECK(c.follower[1] == 1 && c.parent[0] == -1 && c.parent[2] == 1 && c.root[2] == 0 && c.tether[2] == 1 && c.follower[0] == -1 && c.tangent[1] == 0 && c.constraints.size() == 4 && c.lengths[1] == 0.5f);
+	CHECK(c.capsules.size() == 1 && c.capsules[0].bone == 0 && c.capsules[0].local.p[1] == 0.5f && c.capsules[0].local.q[3] == 1 && c.capsules[0].radius1 == 0.2f);
+	std::string bad = src;
+	bad.replace(bad.find("[0,1,1,2,3,3]"), 13, "[0,1,1,7,3,3]");
+	CHECK(throws<FormatError>([&] { game::Appearance::from_record(3, "t", json::parse(bad.c_str(), bad.size())); }));
+
+	// A12: an actor's appearance and add-ons.
+	std::string act = R"({"__type":"ActorDefinition","snoAppearance":{"sno":111885,"name":"g"},"arActorAppearanceAddOnEntries":[)"
+					  R"({"gbidAddOnType":"0x97f06a3e","snoAppearance":{"sno":1469518,"name":"m"}},{"gbidAddOnType":"0x1","snoAppearance":null}]})";
+	auto ac = game::actor_from_record(1, "a", json::parse(act.c_str(), act.size()));
+	{
+		// 10 M5: anim sets in order, and a set's power -> animation entries
+		std::string a5 = R"({"snoAppearance": {"sno": 7}, "arAnimSets": [{"sno": 11}, null, {"sno": 12}]})";
+		auto a = game::actor_from_record(3, "x", json::parse(a5.c_str(), a5.size()));
+		CHECK(a.anim_sets == (std::vector<int32_t>{11, 12}));
+		std::string set = R"({"ptPowerEntryList": [{"snoPower": {"sno": 42815}, "snoAnim": {"sno": 119429}},
+			{"snoPower": {"sno": 1}, "snoAnim": null}, {"snoPower": {"sno": 42754}, "snoAnim": {"sno": 116412}}]})";
+		auto en = game::anim_set_entries(json::parse(set.c_str(), set.size()));
+		CHECK(en.size() == 2 && en[0].first == 42815 && en[0].second == 119429 && en[1].second == 116412);
+	}
+
+	// A14: an NPC body from a component set: style 4 picks _04_ for the torso; a look with 0 skips the helm.
+	std::string set = R"({"arAppearances":[{"sno":10,"name":"npcM_x_01_HED"},{"sno":11,"name":"npcM_x_01_TRS"},{"sno":14,"name":"npcM_x_04_TRS"},)"
+					  R"({"sno":12,"name":"npcM_x_01_LEG"},{"sno":13,"name":"npcM_x_01_HLM"}],)"
+					  R"("arNPCComponentIdsPerType":[[100],[100,103],[100],[100]],"arNPCComponentStylesPerType":[[1],[1,4],[1],[1]]})";
+	auto sv = json::parse(set.c_str(), set.size());
+	auto body = game::npc_body_from_set(sv, 2, nullptr);
+	CHECK(body.parts.size() == 4 && body.parts[0].appearance == 10 && body.parts[1].appearance == 11 && body.parts[3].appearance == 13);
+	game::NpcLook look;
+	look.components = {100, 103, 100, 0};
+	auto body2 = game::npc_body_from_set(sv, 2, &look);
+	CHECK(body2.parts.size() == 3 && body2.parts[1].appearance == 14 && body2.parts[1].style == 4 && body2.parts[1].by_style);
+	CHECK(std::string(game::npc_part_suffix(2)) == "LEG" && *game::npc_part_suffix(7) == 0);
+	std::string npc = R"({"snoAppearance":{"sno":471505,"name":"b"},"ptNPCData":[{"tGeneratedLooks":[{"sName":5,"arComponents":[1,2,3,0]}],)"
+					  R"("snoNPCComponentSet":{"sno":557705,"name":"s"},"ptLoadOuts":[{"snoMainHand":{"sno":143276,"name":"w"},"snoOffHand":null}]}]})";
+	auto na = game::actor_from_record(2, "n", json::parse(npc.c_str(), npc.size()));
+	CHECK(na.npc_set == 557705 && na.npc_looks.size() == 1 && na.npc_looks[0].components.size() == 4 && na.loadouts.size() == 1 && na.loadouts[0].off_hand == -1);
+	CHECK(ac.appearance == 111885 && ac.addons.size() == 1 && ac.addons[0].appearance == 1469518 && ac.addons[0].type == 0x97f06a3eu);
+}
+
+static void test_animation() {
+	// N2 rotation: count 2 (w 1), frames 0 and 4, keys from (1*3+1)&~1 = 4: identity, then 90 deg about Z.
+	uint8_t rot[4 + 16] = {2, 0, 4, 0};
+	auto put16 = [](uint8_t *p, int16_t v) { std::memcpy(p, &v, 2); };
+	put16(rot + 4 + 6, 32767);
+	put16(rot + 12 + 4, 23170), put16(rot + 12 + 6, 23170);
+	auto rc = game::decode_rotation_curve(rot, sizeof rot, 10);
+	CHECK(rc.frames.size() == 2 && rc.frames[1] == 4 && std::fabs(rc.values[0][3] - 1) < 1e-4f && std::fabs(rc.values[1][2] - 0.70710678f) < 1e-4f);
+	// N2 translation: count 2, elem 1, base at (1+4)&~3 = 4, frames at 16, values at 18 (aligned to 1).
+	uint8_t tr[18 + 6] = {2, 1};
+	float base[3] = {1, 2, 3};
+	std::memcpy(tr + 4, base, 12);
+	tr[16] = 0, tr[17] = 9;
+	tr[18] = 127, tr[19] = 127, tr[20] = 127;  // 0, 0, 0
+	tr[21] = 254, tr[22] = 0, tr[23] = 127;    // 1, -1, 0
+	auto tc = game::decode_vector_curve(tr, sizeof tr, 10, true);
+	CHECK(tc.frames.size() == 2 && tc.values[0][0] == 1 && tc.values[0][2] == 3 && tc.values[1][0] == 2 && tc.values[1][1] == 1);
+	bool threw = false;
+	try {
+		uint8_t bad[3] = {1, 3, 0};
+		game::decode_vector_curve(bad, sizeof bad, 10, false);
+	} catch (const FormatError &) {
+		threw = true;
+	}
+	CHECK(threw);
+	// N3 sampling halfway: rotation 45 deg about Z, translation halfway between the keys.
+	game::Permutation p;
+	p.keyframes = 10, p.bone_hashes = {5};
+	p.rotation = {rc}, p.translation = {tc};
+	auto pose = p.sample(2);
+	CHECK(std::fabs(pose[0].q[2] - 0.38268343f) < 1e-3f && std::fabs(pose[0].t[0] - (1 + 2.f / 9)) < 1e-4f && pose[0].has_rotation && !pose[0].has_scale);
+	// N4 binding by hash.
+	game::Appearance a;
+	a.bones.resize(2);
+	a.bones[1].hash = 5;
+	CHECK(game::bind_bones(p, a) == std::vector<int32_t>{1});
+	auto clipped = p.sample(100);  // past the end: the last key
+	CHECK(std::fabs(clipped[0].t[1] - 1) < 1e-5f);
+	// M4 root motion: linear interpolation of offset / yaw / scale.
+	game::Permutation rm;
+	rm.keyframes = 2;
+	rm.root_offset = {{0, 0, 0}, {4, 0, 0}};
+	rm.facing_yaw = {0, 4.71238898f};
+	rm.root_scale = {1, 2};
+	auto m0 = rm.sample_root_motion(0.f), m1 = rm.sample_root_motion(1.f), mh = rm.sample_root_motion(0.5f);
+	CHECK(m0.offset[0] == 0 && m0.yaw == 0 && m0.scale == 1);
+	CHECK(m1.offset[0] == 4 && std::fabs(m1.yaw - 4.71238898f) < 1e-5f && m1.scale == 2);
+	CHECK(std::fabs(mh.offset[0] - 2) < 1e-5f && std::fabs(mh.yaw - 2.35619449f) < 1e-5f && std::fabs(mh.scale - 1.5f) < 1e-5f);
+	// Clip::sample_root_motion by time (seconds).
+	game::Clip clip;
+	clip.times = {0.f, 0.5f};
+	clip.root_offset = {{0, 0, 0}, {4, 0, 0}};
+	clip.facing_yaw = {0, 4.71238898f};
+	clip.root_scale = {1, 2};
+	auto cq = clip.sample_root_motion(0.25f);
+	CHECK(std::fabs(cq.offset[0] - 2) < 1e-5f && std::fabs(cq.yaw - 2.35619449f) < 1e-5f && std::fabs(cq.scale - 1.5f) < 1e-5f);
+}
+
+// S7 (docs/09 W1-W4): scene layouts from synthetic records.
+static void test_scenes() {
+	std::string sc = R"({"snoAppearance":{"sno":7,"name":"s"},"flTileX":32,"flTileY":32,"flGridSize":96,)"
+					 R"("aabbBounds":{"wp":[16,16,0],"wvExt":[16,16,5]}})";
+	std::string ms = R"({"tMarkerSet":[{"eType":0,"snoname":{"sno":42,"group":1},"transform":{"q":{"x":0,"y":0,"z":0,"w":1},"wp":[1,2,3]},)"
+					 R"("vecScale":[2,2,2]},{"eType":50,"snoname":null}],)"
+					 R"("ptChunks":[{"ptInstanceGroups":[{"snoAppearance":{"sno":9,"name":"rock"},"szLookName":777,"ptInstances":[)"
+					 R"({"transform":{"q":{"x":0,"y":0,"z":0.70710678,"w":0.70710678},"wp":[4,5,6],"vScale":[1,1,3]}},)"
+					 R"({"transform":{"q":{"x":0,"y":0,"z":0,"w":1},"wp":[7,8,9],"vScale":[1,1,1]}}]}]}]})";
+	auto layout = game::scene_from_records(5, "s", json::parse(sc.c_str(), sc.size()), {{11, json::parse(ms.c_str(), ms.size())}});
+	CHECK(layout.appearance == 7 && layout.tile_x == 32 && layout.instances.size() == 2 && layout.markers.size() == 1);
+	CHECK(layout.instances[0].appearance == 9 && layout.instances[0].look == 777 && layout.instances[0].position[2] == 6 &&
+		  layout.instances[0].scale[2] == 3 && std::abs(layout.instances[0].rotation[3] - 0.70710678f) < 1e-6f);
+	CHECK(layout.markers[0].group == 1 && layout.markers[0].sno == 42 && layout.markers[0].scale[0] == 2 && layout.layers[0].instances == 2);
+	std::string app = R"({"ptAppearanceLooks":[{"szLookName":1},{"szLookName":777}]})";
+	CHECK(game::look_index_of(json::parse(app.c_str(), app.size()), 777) == 1 && game::look_index_of(json::parse(app.c_str(), app.size()), 5) == -1);
+
+	// W9: a collision mesh (one up-facing triangle, one wall, one bad index) and a 2x2 height field
+	// with one hole sample.
+	std::string cr = R"({"tStructure":{"ptCollisionMeshes":[{"uFlags":320,"ptDominoVertices":[{"x":0,"y":0,"z":0,"w":0},)"
+					 R"({"x":1,"y":0,"z":0,"w":0},{"x":0,"y":1,"z":0,"w":0},{"x":0,"y":0,"z":1,"w":0}],"ptDominoTriangles":[)"
+					 R"({"i1":0,"i2":1,"i3":2,"dwGameFlags":72,"dwMaterialId":0,"dwIncludeMask":65519},)"
+					 R"({"i1":0,"i2":1,"i3":3,"dwGameFlags":8,"dwMaterialId":1,"dwIncludeMask":65535},)"
+					 R"({"i1":0,"i2":1,"i3":9,"dwGameFlags":8,"dwMaterialId":1,"dwIncludeMask":65535}]}],)"
+					 R"("ptSceneData":[{"ptCollisionHeightFields":[{"transform":{"q":{"x":0,"y":0,"z":0,"w":1},"wp":[1,2,3]},"fWater":1,"fLandscape":0,)"
+					 R"("heightDataMirror":{"countX":2,"countY":2,"cellWidth":0.5,"scale":0.01},"ptDominoHeightSamples":[)"
+					 R"({"height":77,"gameFlags":16,"unk_38adf8e":4},{"height":-100,"gameFlags":0,"unk_38adf8e":4},)"
+					 R"({"height":0,"gameFlags":0,"unk_38adf8e":196},{"height":5,"gameFlags":4,"unk_38adf8e":4}]}]}]}})";
+	auto crv = json::parse(cr.c_str(), cr.size());
+	auto cms = game::collision_from_record(crv);
+	CHECK(cms.size() == 1 && cms[0].flags == 320 && cms[0].vertices.size() == 4 && cms[0].triangles.size() == 2);
+	if (cms.size() == 1 && cms[0].triangles.size() == 2) {
+		CHECK(game::collision_normal_z(cms[0], 0) == 1.0f && std::abs(game::collision_normal_z(cms[0], 1)) < 1e-6f);
+		CHECK(cms[0].game_flags[0] == 72 && cms[0].game_flags[1] == game::COLLISION_BLOCK && cms[0].include_mask[0] == 65519);
+	}
+	auto hfs = game::heightfields_from_record(crv);
+	CHECK(hfs.size() == 1);
+	if (hfs.size() == 1) {
+		auto &f = hfs[0];
+		CHECK(f.water && f.count_x == 2 && f.count_y == 2 && f.position[2] == 3 && std::abs(f.heights[0] - 0.77f) < 1e-6f &&
+			  std::abs(f.heights[2] + 1.0f) < 1e-6f);  // stored column by column, kept row by row
+		CHECK(!f.hole(0) && f.hole(1) && !f.hole(2) && f.game_flags[0] == 16);
+	}
+
+	// W7: a light marker: the first key of each tStateA curve; pathColor 0-255 becomes 0-1.
+	std::string lm = R"({"tMarkerSet":[{"eType":0,"snoname":{"sno":44410,"group":23},"transform":{"q":{"x":0,"y":0,"z":0,"w":1},"wp":[3,4,5]},)"
+					 R"("vecScale":[1,1,1],"ptBase":[{"__type":"MarkerLightData","tInstanceData":{"eType":2,"tStateA":{)"
+					 R"("pathRadius":{"ptArrayNodes":[{"tValueMin":13,"tValueMax":13}]},"pathIntensity":{"ptArrayNodes":[{"tValueMin":150,"tValueMax":150}]},)"
+					 R"("pathFalloff":{"ptArrayNodes":[{"tValueMin":0.4,"tValueMax":0.4}]},)"
+					 R"("pathColor":{"ptArrayNodes":[{"tValueMin":[255,51,0,255],"tValueMax":[255,51,0,255]}]}}}}]}],"ptChunks":[]})";
+	game::SceneLayout ll;
+	game::add_marker_set(ll, 13, json::parse(lm.c_str(), lm.size()), nullptr);
+	CHECK(ll.lights.size() == 1);
+	if (!ll.lights.empty()) {
+		auto &l = ll.lights[0];
+		CHECK(l.type == 2 && l.radius == 13 && l.intensity == 150 && std::abs(l.falloff - 0.4f) < 1e-6f && l.position[2] == 5);
+		CHECK(l.color[0] == 1 && std::abs(l.color[1] - 0.2f) < 1e-6f && l.color[2] == 0 && l.sno == 44410);
+	}
+
+	// W4: one line, one section of 2x2 cells, atlas 8x8 texels at payload 0, border 4: raw = 100 (x + y).
+	Bytes payload(8 * 8 * 4, 0);
+	for (int y = 0; y < 8; ++y)
+		for (int x = 0; x < 8; ++x) {
+			uint32_t v = 0x800000u + uint32_t(256 * 100 * ((x - 4) + (y - 4)) & 0xffffffff);
+			if (x < 4 || y < 4) v = 0x800000u;
+			for (int k = 0; k < 4; ++k) payload[size_t((y * 8 + x) * 4 + k)] = uint8_t(v >> (8 * k));
+		}
+	std::string hf = R"({"tMarkerSet":[{"eType":8,"snoname":null,"transform":{"q":{"x":0,"y":0,"z":0,"w":1},"wp":[10,20,1]},"vecScale":[1,1,1],)"
+					 R"("ptBase":[{"__type":"MarkerHeightFieldData","nHeightSampleDensity":2,"snoBaseMaterial":{"sno":3,"name":"m"},)"
+					 R"("arAtlasTextures":[{"nWidth":8,"nHeight":8,"arTexels":{"external_offset":0,"external_size":256}}],)"
+					 R"("arLines":[{"arSections":[{"nWidth":2,"nHeight":2,"arBakedLayers":[{"sno":4,"name":"l"}],)"
+					 R"("tBakedHeightTextureInfo":{"nTextureIndex":0,"nXOffset":0,"nWidth":8}}]}]}]}]})";
+	std::string wd = R"({"ptServerData":[{"ptSceneChunks":[{"snoname":{"sno":33,"name":"a"},"transform":{"q":{"x":0,"y":0,"z":0,"w":1},"wp":[96,-96,0]},)"
+					 R"("tSceneSpec":{"snoLevelArea":{"sno":22,"name":"t"}}},{"snoname":null}]}]})";
+	auto wl = game::world_from_record(48, "w", json::parse(wd.c_str(), wd.size()));
+	CHECK(wl.chunks.size() == 1 && wl.chunks[0].scene == 33 && wl.chunks[0].position[0] == 96 && wl.chunks[0].level_area == 22);
+	game::SceneLayout tl;
+	game::add_marker_set(tl, 12, json::parse(hf.c_str(), hf.size()), &payload);
+	CHECK(tl.terrains.size() == 1);
+	if (!tl.terrains.empty()) {
+		auto &t = tl.terrains[0];
+		CHECK(t.samples_x == 3 && t.samples_y == 3 && t.raw[8] == 400 && t.raw[1] == 100 && t.layers.size() == 1);
+		CHECK(std::abs(t.raw_at(10.5f, 20.25f) - 150) < 1e-3f && std::abs(t.raw_at(9, 19) - 0) < 1e-3f);
+	}
+}
+
+// W6h: a navigation blob with one 8 m block. Block 4 (x 1, y 0, layer 0) points at a section 11
+// group whose children are all node 0; node 0 has entries 0 and 2 (mask 0x05), which point at
+// pattern 1 (its first column solid at the bottom) and pattern 0 (all f).
+void test_navigation() {
+	std::vector<uint8_t> b(168, 0);
+	auto put = [&](size_t at, uint64_t v, int n) {
+		if (b.size() < at + size_t(n)) b.resize(at + size_t(n), 0);
+		for (int k = 0; k < n; ++k) b[at + size_t(k)] = uint8_t(v >> (8 * k));
+	};
+	size_t s10 = 168, s11 = s10 + 64 * 8, s12 = s11 + 9 * 2, s13 = s12 + 8, s14 = s13 + 8, s15 = s14 + 16, s16 = s15 + 16, end = s16 + 48;
+	// block 4 also points (bits 20-27) at a section 14 record at word 0: one region
+	for (size_t b10 = 0; b10 < 64; ++b10) put(s10 + b10 * 8, b10 == 4 ? uint64_t(1) << 45 : (uint64_t(0x1ff) << 36 | uint64_t(0xff) << 20), 8);
+	put(s14, 0x00400801, 4), put(s14 + 4, 0x000000f7, 4), put(s14 + 8, 0x07ffff08, 4), put(s14 + 12, 0x03ffff08, 4);
+	put(s11, 0x00ff, 2);
+	for (int c = 0; c < 8; ++c) put(s11 + 2 + size_t(c) * 2, 0, 2);
+	put(s12, 0, 2), put(s12 + 2, 0x05, 2), put(s12 + 4, 0, 4);
+	put(s13, 0x80000001u, 4), put(s13 + 4, 0x80000000u, 4);
+	put(s15, ~uint64_t(0), 8), put(s15 + 8, ~uint64_t(1), 8);  // first column 0xe: voxel 0 solid
+	put(s16, 0, 48);
+	size_t offs[17] = {168, 168, 168, 168, 168, 168, 168, 168, 168, 168, s10, s11, s12, s13, s14, s15, s16};
+	for (size_t k = 0; k < 17; ++k) put(k * 8, offs[k], 8);
+	b.resize(end, 0);
+	game::NavCell c;
+	CHECK(game::decode_nav_cell(b, 0x80801802u, c));
+	CHECK(c.x == 1 && c.y == 2 && c.level == 0x80 && c.origin[0] == 32.0f && c.origin[1] == 64.0f && c.origin[2] == 0.0f);
+	CHECK(c.blocks == 1 && c.blocks_skipped == 63);
+	{
+		// W6q: a record with nothing above bit 35 has no tree: the block stays unknown
+		auto plain = b;
+		for (int k = 0; k < 8; ++k) plain[s10 + 4 * 8 + size_t(k)] = k == 0 ? 0x40 : k == 4 ? 2 : 0;
+		game::NavCell q;
+		CHECK(game::decode_nav_cell(plain, 0x80000000u, q) && q.blocks == 0 && q.blocks_plain == 1 && q.known[16] == 0);
+	}
+	// block x 1 starts at column 16; entry 0 is (x 0, y 0), entry 2 is (x 1, y 0) of each child.
+	// Children 0-3 are the lower 4 m (voxels 0-7), children 4-7 the upper (voxels 8-15); entries
+	// 0 and 2 are the lower 2 m of each child.
+	CHECK(c.known[16] == 0x0f0f && c.free[16] == 0x0e0e);  // voxels 0 and 8 solid
+	CHECK(c.surfaces(16) == (std::vector<float>{0.5f, 4.5f}));
+	CHECK(c.free[17] == 0x0f0f && c.surfaces(17).empty());
+	CHECK(c.free[20] == 0x0f0f);
+	CHECK(c.known[16 + 4 * 64] == 0 && c.known[0] == 0);  // entry 1 (y) and block 0 are absent
+	CHECK(c.links_parsed && c.regions.size() == 1 && c.regions[0].block == 4 && c.regions[0].index == 0 && c.regions[0].header);
+	CHECK(c.regions[0].links == std::vector<uint32_t>{0xf7} && c.regions[0].exits == std::vector<uint32_t>{0x07ffff08} &&
+		  c.regions[0].exits2 == std::vector<uint32_t>{0x03ffff08});
+	CHECK(game::NAV_DIRECTIONS[0][0] == 1 && game::NAV_DIRECTIONS[21][2] == -1 && game::NAV_DIRECTIONS[16][0] == -1);
+	std::vector<uint8_t> bad(b);
+	bad[0] = 0;
+	CHECK(!game::decode_nav_cell(bad, 0, c));
+}
+
+// W6n: paths on a synthetic cell. Floor: voxel 0 solid, the rest free. A wall (solid up to voxel
+// 10) along x = 20 for y 0-49 forces a detour; a 1-voxel step is climbable, a 3-voxel one is not.
+void test_pathfind() {
+	game::NavCell c;
+	c.id = 0x80800800u, c.level = 0x80;
+	c.free.assign(64 * 64, ~uint64_t(1));
+	c.known.assign(64 * 64, ~uint64_t(0));
+	for (int y = 0; y < 50; ++y) c.free[size_t(y * 64 + 20)] = ~uint64_t(0x7ff);
+	game::NavGrid g({c});
+	CHECK(g.standable(5, 5, 1) && !g.standable(5, 5, 2) && !g.standable(20, 5, 1) && g.standable(20, 5, 11));
+	auto p = g.find_path({2.5f, 2.5f, 0.5f}, {15.0f, 2.5f, 0.5f});
+	CHECK(!p.empty());
+	if (!p.empty()) {
+		bool around = false, on_wall = false;
+		for (auto &q : p) around |= q[1] >= 25.0f, on_wall |= int(q[0] / 0.5f) == 20 && int(q[1] / 0.5f) < 50;
+		CHECK(around && !on_wall && std::abs(p.back()[0] - 15.25f) < 0.01f && p.front()[2] == 0.5f);
+	}
+	// a 1-voxel step at x >= 40, y >= 55: still reachable; a 3-voxel step everywhere at y >= 60: not
+	game::NavCell d = c;
+	for (int y = 55; y < 64; ++y)
+		for (int x = 40; x < 64; ++x) d.free[size_t(y * 64 + x)] = ~uint64_t(3);
+	game::NavGrid g2({d});
+	CHECK(!g2.find_path({2.5f, 2.5f, 0.5f}, {25.0f, 30.0f, 1.0f}).empty());
+	// W6o: two copies side by side (the second turned a quarter about its origin at x = 64 m and
+	// raised 0.5 m): a path from one to the other crosses the seam with a 1-voxel step.
+	{
+		game::NavGrid w;
+		CHECK(w.add({c}, {0, 0, 0}, {0, 0, 0, 1}));
+		CHECK(w.add({c}, {64.0f, 0, 0.5f}, {0, 0, 0.70710678f, 0.70710678f}));
+		CHECK(!w.add({c}, {0, 0, 0}, {0, 0, 0.38268343f, 0.92387953f}));  // 45 degrees refused
+		CHECK(w.standable(127, 10, 2) && w.standable(100, 10, 2));         // turned copy, floor 1 m
+		auto p2 = w.find_path({30.0f, 5.0f, 0.5f}, {50.0f, 5.0f, 1.0f});
+		CHECK(!p2.empty() && p2.back()[2] == 1.0f);
+	}
+	// W6p: a flat terrain, 4 m x 4 m at 1 m height, and no cells: the floor is at 1 m (voxel 2).
+	{
+		game::SceneTerrain t;
+		t.size_x = t.size_y = 4, t.density = 2, t.samples_x = t.samples_y = 9;
+		t.raw.assign(81, 100.0f / game::terrain_unit / 100.0f);  // 1 m
+		game::NavGrid w;
+		CHECK(w.add_terrain(t, {0, 0, 0}, {0, 0, 0, 1}));
+		CHECK(w.standable(3, 3, 2) && !w.standable(3, 3, 3) && !w.standable(3, 3, 1));
+		auto p3 = w.find_path({0.3f, 0.3f, 1.0f}, {3.7f, 3.7f, 1.0f});
+		CHECK(!p3.empty() && p3.back()[2] == 1.0f);
+		// S8 M3: on open ground a smoothed path is about as long as the straight line
+		{
+			auto raw = w.find_path({0.3f, 0.3f, 1.0f}, {3.7f, 1.3f, 1.0f});
+			auto sm = w.smooth(raw);
+			auto length = [](const std::vector<std::array<float, 3>> &p) {
+				float l = 0;
+				for (size_t i = 1; i < p.size(); ++i) l += std::hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]);
+				return l;
+			};
+			float straight = std::hypot(3.5f, 1.0f);  // floor centres of the two ends
+			CHECK(!sm.empty() && length(sm) < length(raw) && std::abs(length(sm) - straight) < 0.2f);
+			CHECK(sm.front() == raw.front() && sm.back() == raw.back());
+		}
+		t.water = true;
+		CHECK(!w.add_terrain(t, {0, 0, 0}, {0, 0, 0, 1}));
+	}
+	game::NavCell e = c;
+	for (int y = 58; y < 64; ++y)
+		for (int x = 0; x < 64; ++x) e.free[size_t(y * 64 + x)] = ~uint64_t(15);
+	game::NavGrid g3({e});
+	CHECK(g3.find_path({2.5f, 2.5f, 0.5f}, {5.0f, 30.5f, 2.0f}).empty() || g3.find_path({2.5f, 2.5f, 0.5f}, {5.0f, 30.5f, 2.0f}).back()[1] < 29.0f);
+}
+
+// 10 M12: a UI style's optional fields flattened, bindable values taken as their value.
+static void test_ui_style() {
+	std::string t = R"({"__type":"UIStackPanelStyle","hParentStyle":{"snoUI":{"sno":3944},"szControlName":1706977219},
+		"hOptionalUIControlFields":{"nLeft":{"value":40},"eHorizontalAnchoring":1,"bHorizontal":true,
+		"hImageFrame":{"value":{"hImageHandle":2507514401}},"snoTiledStyle":{"value":{"sno":478976}},
+		"rgbaTint":[255,0,0,255],"tMargins":{"flTop":12},"hTemplate":{"snoUI":1698080,"szControlName":3871624396}},
+		"tFont":{"hOptionalUIControlFontFields":{"dwFontSize":{"value":24},"snoFont":1302}}})";
+	auto v = sw::json::parse(t.data(), t.size());
+	auto s = sw::game::ui_style_from(v);
+	CHECK(s.type == "StackPanel");
+	CHECK(s.num["nLeft"] == 40 && s.num["eHorizontalAnchoring"] == 1 && s.num["bHorizontal"] == 1);
+	CHECK(s.num["dwFontSize"] == 24 && s.num["tMargins.flTop"] == 12);
+	CHECK(s.images["hImageFrame"] == 2507514401u);
+	CHECK(s.snos["snoTiledStyle"] == 478976 && s.snos["snoFont"] == 1302);
+	CHECK(s.colors["rgbaTint"][0] == 1.0f && s.colors["rgbaTint"][1] == 0.0f);
+	CHECK(s.parent_ui == 3944 && s.parent_hash == 1706977219u);
+	CHECK(s.template_ui == 1698080 && s.template_hash == 3871624396u);
+}
+
+int ui_icons_test_run();
+
+int main() {
+	test_blte();
+	test_config();
+	test_hash();
+	test_tvfs_fragments();
+	try {
+		test_json();
+		test_records();
+		test_bcn();
+		test_texts();
+		test_appearance();
+		test_animation();
+		test_attachments();
+		test_scenes();
+		test_navigation();
+		test_pathfind();
+		test_ui_style();
+	} catch (const std::exception &e) {
+		++failures;
+		std::cerr << "record tests threw: " << e.what() << "\n";
+	}
+	try {
+		test_storage();
+		test_sno_store_threads();
+	} catch (const std::exception &e) {
+		++failures;
+		std::cerr << "test_storage threw: " << e.what() << "\n";
+	}
+	failures += ui_icons_test_run();
+	std::cout << checks << " checks, " << failures << " failed\n";
+	return failures ? 1 : 0;
+}

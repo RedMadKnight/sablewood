@@ -1,0 +1,711 @@
+# 10. Actors in motion
+
+Stage S8, first step: a model that moves through a scene along a found path. Everything here is our own design, built on S6 (animations, 08) and S7 (paths, 09 W6n–W6r). Nothing of the game's movement rules is decoded yet.
+
+## M1. A walker on a path
+
+`viewer/scenes.gd`, with `--path=x,y,z:x,y,z --walker=<appearance>[:<clip name part>]`:
+
+- **Model.** The appearance is loaded like a scene prop: its GLB, in the scene's Z-up space.
+- **Clip.** It comes from `model_animations` and `animation_clip`. The clip's name must contain the given part (default `run`). Among those that do, the one with the fewest words wins, and names with `attk`, `attack`, `stunned`, `injured`, `spawn` or `death` count as worse. The bones are bound by `viewer/clip_anim.gd`, the same code the model viewer uses, and the clip loops.
+- **Motion.** The model moves along the path's floor points at a constant speed, looping at the end. The speed is the clip's own (M2). `--walk-speed=` sets another.
+- **Facing.** The model turns about Z to face a point 0.75 m ahead on the path (M3). The model's forward is +X: on Tristram the goatman faces the way it goes. This was checked by eye only.
+- **Pictures.** `--walk-time=<s>` with `--shot` poses the walker at that time and aims the camera at it.
+
+The goatman (appearance 111885) has no plain run clip. Its locomotion clips are named `goatman_melee_attk_run`, `_run_left`, `_run_right`, `_running_loop`, and the same for `walk`. So `run` picks `goatman_melee_attk_run` (119429, 0.67 s). It drives 83 bones.
+
+Checked on Tristram (2591584), on the path from (8, 88, 1) to (88, 8, 1), 118.8 m. At 3.3 s and 6.2 s the goatman stands on the path, mid-stride, facing along it.
+
+## M2. Speed from the clip
+
+The clips play in place: no bone travels over the run clip except one small bone. Each permutation's `wvAvgVel` (08) is the speed the actor moves at, along the model's +X. `animation_clip` now returns it as `velocity`, and the walker moves at its length.
+
+| Clip | `wvAvgVel` | Length | Distance per cycle |
+|---|---|---|---|
+| `goatman_melee_attk_run` | (4.14, 0, 0) m/s | 0.67 s | 2.8 m |
+| `goatman_melee_attk_walk` | (2.05, 0, 0) m/s | 0.97 s | 2.0 m |
+
+That the velocity points along +X agrees with the facing found by eye in M1.
+
+## M3. Straighter paths
+
+`NavGrid::smooth(path)` is our own design. From each point it takes the farthest later point, up to 80 ahead, that can be walked to in a straight line. Along that line there must be a standing place every quarter voxel, each within `climb` of the last, and diagonal column changes need both side columns. That point replaces the points between. The result is sampled again every 0.5 m, each sample on its floor, so slopes are still followed.
+
+`find_path` and `find_path_chunks` in the native module return the smoothed path.
+
+| Path | Grid path | Smoothed | Smoothing time |
+|---|---|---|---|
+| World 69068, (−1392, 144) → (−1380, 205) | 135 steps, 76.9 m with height | 113 points, 69.4 m across | under 1 ms |
+| Tristram, (8, 88) → (88, 8) | | 117.6 m, drawn as straight runs | |
+
+Unit test: on flat ground, a smoothed path is shorter than the grid path and within 0.2 m of the straight line, with the same ends.
+
+## M4. Root motion
+
+`AnimPayloadData` (08) holds per-keyframe arrays beside the curves. `swprobe animroot <defs> [limit] [name part]` sweeps them. Of the 519 goatman animations, 32 have `pwvNonlinearOffset` (and the two unnamed arrays beside it) and 8 have `pflFacingYaw`. The rest have none: they play in place.
+
+- **`pwvNonlinearOffset`**: one vector per keyframe. It is the actor's offset from where the clip started, in model space (+X forward). It starts at (0, 0, 0). The last value divided by the clip's length is `wvAvgVel`:
+  - running loop: 2.759 m over 20/30 s = 4.138 m/s;
+  - `GoatMan_Abom_attk_10m_dash`: 12.02 m over 50/30 s = 7.21 m/s;
+  - backpedal: −2 m;
+  - get-hits: 0.25 m away from the blow (backward −X, left +Y, right −Y).
+- **`unk_5cd81c8`, `unk_fa7ecfb`** (HYPOTHESIS): the offset still to come, split by sign. The first holds the positive parts and the second the negative ones. A forward clip starts the first at its total and runs it down to 0. A backward clip does the same in the second.
+- **`pflFacingYaw`**: radians per keyframe, from 0, counter-clockwise:
+  - `TurnL_90` ends at π/2;
+  - `TurnR_90` at 3π/2, which is −π/2;
+  - `navi_turnL_180` at π.
+
+  The melee goatman's own `navi_turn_left/right` have no yaw array. They turn some other way, still open.
+- **`pflRootScale`**: empty in every goatman clip.
+
+The clip (`make_clip`, native `animation_clip`) now carries `velocity`, `root_offset` and `facing_yaw`, one per key. In the viewer, a walker whose clip has root motion plays it from the path's start, facing the path's first step, with the clip's offset and yaw on top. Checked from above on Tristram:
+
+- **Brute, `goatman_brute_attk_turnl_90`:** at 1.8 s the body is turned a quarter from its start. The bones do not turn it a second time.
+- **Abomination, `goatman_abom_attk_10m_dash`:** at 1.66 s it is about 12 m along the path from where it started.
+
+## M5. Clips from the actor's anim sets
+
+An `ActorDefinition` (group 1) lists `arAnimSets`: `AnimSetDefinition` SNOs, in order. Each set's `ptPowerEntryList` pairs a power (`snoPower`) with an animation (`snoAnim`); `snoFemaleOverrideAnim` is null in the goatman's. The movement and pose keys are powers named `AnimKey_*`. Other entries are real powers (attacks, deaths by element, get-hits).
+
+`Goatman_melee_cold` (111886) has appearance 111885 and three sets: `Goatman_melee_death` (293629), `goatman_melee` (111935) and `Events_goatman_melee` (513139). Together they give 84 keys. From `goatman_melee`:
+
+| Key | Animation |
+|---|---|
+| `AnimKey_Neutral` | 116412 `GoatMan_Melee_attk_idle` |
+| `AnimKey_Walk` | 116368 `GoatMan_Melee_attk_walk` |
+| `AnimKey_Run` | 119429 `GoatMan_Melee_attk_run` |
+| `AnimKey_Sprint` | 119429 (the same) |
+| `AnimKey_Backpedal` | 207968 `…attk_backpedal` |
+| `AnimKey_Walk_Strafe_Left` / `Right` | 275273 / 275271 |
+| `AnimKey_Run_Left` / `Right` | 364319 / 364318 |
+| `AnimKey_Neutral_TurnLeft` / `Right` | 435188 / 435187 |
+| `AnimKey_Dead` | 283311 `…dead_pose` |
+| `Goatman_melee_attk` | 124132 `…attk_basic` |
+
+The set also has `ptPowersOverrideList` (8 blend overrides, `snoPowerFrom` → `snoPowerTo` with `flBlendTimeOverride`) and an empty `ptPowersToMovementOverrideList`.
+
+- Core: `ActorInfo::anim_sets`, `anim_set_entries(set)`, `actor_animations(store, defs, actor)` (power name → animation; the first set that names a power wins).
+- Native: `actor_animations(actor)`.
+- Viewer: `--actor=<id>[:<key>]` takes the appearance and the clip (default `AnimKey_Run`) from the actor.
+
+Checked: `--actor=111886` runs Tristram's path with clip 119429, as `AnimKey_Run` says.
+
+## M6, M7. Play: a hero you steer
+
+`--play[=x,y[,z]]` in the scene viewer puts a hero on the floor nearest (x, y, z) (default: the middle of what was loaded, z = 1). The hero is an actor (`--actor=<id>`, default `Goatman_melee_cold` 111886, until a player body is built). It plays its `AnimKey_Run` while it moves and `AnimKey_Neutral` when it stands. It runs at the run clip's `wvAvgVel` (4.14 m/s for the goatman). The rules are our own, not the game's.
+
+- **Left click** on the ground: the click's ray is walked in 0.5 m steps until it meets a floor. The hero runs there along `nav_path` (found and smoothed, W6n and M3).
+- **W, A, S, D** (or the arrows): run that way, relative to the camera. Each frame the hero steps only onto a floor within 0.6 m of its own height. If the step is blocked, it tries the x part and the y part alone, so it slides along walls. Keys cancel a click's path.
+- **Camera:** it follows the hero from 11 m away, looking down at 54°. The right drag turns it and the wheel zooms.
+
+The native module now keeps one grid between calls:
+- `nav_build(chunks)` reads the cells and terrains once: 0.9–1.3 s for a scene, 11 s for 4 world chunks;
+- `nav_path(from, to)`;
+- `nav_floor(p, reach)`: the floor in p's column nearest p.z, or null.
+
+`find_path_chunks` uses the same grid. `swprobe navscene <defs> <scene> <from> <to>` checks a path in one scene.
+
+Checks without a person use `--goto=x,y,z` (a scripted click), `--hold=<keys>:<s>` (scripted keys) and `--play-time=<s>`, then the picture. On Tristram (2591584), from (40, 50):
+
+| Input | After 3 s |
+|---|---|
+| `--goto=60,30,1` | path of 47 points; 12.6 m from the start (4.14 m/s × 3 s), running |
+| `--hold=w:2` | 8.4 m, then standing with the idle clip |
+
+A first start took the floor nearest z = 200. That was an 18-place top of a prop at 9 m, from which no path leaves. The start now looks for the floor nearest z = 1.
+
+`launch.ps1 -Extra "<args>"` passes viewer arguments; the desktop shortcut "Sablewood - gra" opens Tristram in play.
+
+## M8. A player hero's body
+
+Each class has a player actor per sex (group 1), with `ptPlayerData` (class, 32 skin colour choices, passives) and about 50 anim sets. Its `snoAppearance` is the class's bare body `<prefix>_base00`, and `arAppearanceSets` lists one appearance set (group 152, e.g. `BarbM_Armor`: 843 appearances). The look of a real hero lives on the account, not in the files.
+
+| Class | Male | Female | Prefix |
+|---|---|---|---|
+| Barbarian | 176832 `barbarianM` | 232657 `barbarianF` | `barM`, `barF` |
+| Druid | 338122 | 421560 | `druM`, `druF` |
+| Necromancer | 430081 | 502576 | `necM`, `necF` |
+| Rogue | 486910 | 223602 | `rogM`, `rogF` |
+| Sorcerer | 220940 | 72908 | `sorM`, `sorF` |
+| Spiritborn | 1256872 | 1241729 | `spiM`, `spiF` |
+| Paladin | 2081670 | 2131351 | `palM`, `palF` |
+| Warlock | 2212714 | 2257570 | `warM`, `warF` |
+
+The group 9 names of a class's parts are `<prefix>_P##` (face), `_H##` (hair), `_B##` (beard, men only), and armour pieces `_<set>##_TRS|LEG|GLV|BTS|HLM`. The sets include `base`, `sets`, `crft`, `stor`, `uniq` and `gnrc`.
+
+**Our rule** (`hero_body`): base00, P01, H01, B02 and the base01 armour (TRS, GLV, LEG, BTS); a missing part is left out.
+- The barbarian has 8 parts.
+- The paladin has 3: base, face and hair. It has no base01 armour and no beard B02.
+
+`swprobe hero <defs> <actor> [key part]` lists the parts and keys. In the viewer, `hero_body.gd` draws each part's GLB, and its skeleton follows the base's (A14).
+
+The movement keys come from the first set that has them. For the barbarian:
+- `AnimKey_Neutral`: `barM_DW_nav_idle`;
+- `AnimKey_Run`: `barM_DW_nav_run`, 4.50 m/s.
+
+The front-end set `bar_ui_frontEnd` (365851) has:
+- `AnimKey_FrontEnd_Create_unalert_idle`: `barM_ui_create_idle`;
+- `…_look_intro`, `…_look_idle`, `…_look_outro`: hover;
+- `AnimKey_PaperDoll`;
+- `AnimKey_Selection_Screen_waiting`.
+
+`--play` now uses `barbarianM` by default. Checked: the barbarian runs 9.0 m in 2 s on Tristram's path.
+
+## M9. The start menu and the class choice
+
+`viewer/menu.tscn` is our own screen, not the game's: a title menu (new character, the model and scene viewers, quit), then the class choice.
+- **Class list:** all eight classes, male or female. The titles are the game's own, from the `FrontEnd` string list (477790, `<Class>Title`) in the opened locale. In Polish: Barbarzyńca, Druid, Nekromanta, Łotr, Czarodziej, Spirytysta, Paladyn, Czarnoksiężnik.
+- **Preview:** the hero's body in 3D, playing its `AnimKey_FrontEnd_Create_unalert_idle` (else `…_look_idle`, else `AnimKey_Neutral`).
+- **Play:** sets `Game.extra_args` (`--scene=2591584 --play=40,50 --actor=<id>`) and opens the scene viewer, which reads them like its command line.
+
+The desktop shortcut "Sablewood - gra" opens the menu. For checks: `--menu-class=<n> [--menu-female] --menu-shot=<png> [--menu-play]`.
+
+The game's own class choice screen is `Frontend_Character_Selection` (1698080, docs/11_ui.md); drawing it is the next step for the menu.
+
+## M10. Skin and hair on hero bodies
+
+**Skin.** Every class's base body has some meshes with stand-in material 399607 (`hero_opaque`, colour texture `black`, "Enable Recolor Chr" 0). The rest of the skin comes in one of two ways:
+- In the barbarian, the base body itself has a skin material: 664835, `hero_opaque_skin` with `barM_P00_BOD_*` textures.
+- In the others, the face part has it on a quad of 2 triangles, 4 vertices:
+  - Spiritborn: 1656778, `spiM_P00_BOD_*`;
+  - Sorceress: 668252;
+  - Paladin: 2230234;
+  - Warlock: 2264301.
+
+The skin material has these slots:
+- colour (1), normal (3), roughness (62), AO (81);
+- translucency (104);
+- skin mask (145);
+- a second colour (234), freckles (235), vitiligo (236).
+
+Our reading: the game puts the skin material on the stand-in meshes. `hero_skin` finds both (a part's carrier wins over the base's own skin), and the viewer gives the stand-in surfaces the carrier's material and hides the quad. The 32 `arSkinColorChoices` are applied from M11 on, when one is picked.
+
+**Hair.** A hero's hair and beard (`hero_hair` shader) have no colour texture and no root or tip colour of their own; the player picks them. They have:
+- the strands' alpha in slot 19 (red channel);
+- the root-to-tip gradient in slot 96.
+
+The choices are `HairColorDefinition` (group 134, 32 records, e.g. 1292297 `001DeepBrown` … `015White`). Each record has `fUsableByClass[8]`, `rgbaColors[3]`, `rgbaColors2[3]` and `flHairColorInfluence`.
+
+The exporter colours such hair along the gradient with `rgbaColors` in sRGB (`rgbaColors2` unused). The three colours are stored dark, brightest, middle: over all 32 records, by luminance the order is item 0 < item 2 < item 1 in 30 and 0 < 1 < 2 in 2. So root, mid and tip are items 0, 2 and 1 (`HAIR_STOPS`); before, the brightest colour was in the middle of the strand. The default is `002DarkBrown`; native `set_hair_color(id)` picks another.
+
+**Parts, refined.**
+- Names are matched without case: the paladin's faces are `palM_p00…p03`.
+- A class with no `base01` armour takes its first full set (lowest SNO). The paladin has `PalM_base01`, under a capital P.
+
+Checked in the class choice: the barbarian with no black patches, the Spiritborn with skin, the paladin in armour, all with dark brown hair and beards.
+
+Not done here: makeup and markings (`GlobalCustomizationData`). Skin and hair colour choices: M11.
+
+## M11. Skin and hair colour choices
+
+**Skin colour.** A player actor's `ptPlayerData[0]` holds `ePlayerClass`, `eGender` and 32 `arSkinColorChoices`. Each choice has:
+- `eBase` (0 to 3);
+- `flHue`, `flSaturation`, `flValue`, `flDarken`;
+- `rgbaUIDisplayColor` (the swatch);
+- `szLabel`, a designer's label, e.g. `5-Ivory STANDARD-European`, `10-Freckle STANDARD`, `VirtiligoDark`.
+
+The labels run from light to dark. `eBase` groups them: 0 for the light ones, 2 for the freckled ones, 1 for the dark ones, 3 for the vitiligo ones.
+
+**HYPOTHESIS (our own reading), applied by the exporter to every `hero_opaque_skin` material:**
+1. `eBase` picks the colour texture:
+   - 0: slot 1;
+   - 1: slot 234, a darker body (`barM_p02_BOD_color`);
+   - 2: slot 235, freckles;
+   - 3: slot 236, vitiligo.
+
+   A missing texture falls back to slot 1.
+2. Each texel is shifted in HSV (sRGB):
+   - hue + `flHue` turns (1 is a full turn, so no change);
+   - saturation + `flSaturation`;
+   - value + `flValue`;
+
+   each clamped to 0–1.
+3. The linear colour is multiplied by `flDarken`.
+4. The skin mask (slot 145, red) blends the result over the base texture.
+
+A check on the barbarian: for all 32 choices, we compared the median of the recoloured skin (where the mask is white) with `rgbaUIDisplayColor`. They differ by about 9 of 255 on average, and the order and trend match. The alternatives fit worse:
+- saturation times (1 + `flSaturation`): 9.6;
+- `flDarken` on the sRGB colour: 16.4.
+
+`SkinTint` / `hero_skin_tint` in `model_export.h` hold the choice. Native:
+- `skin_colors(actor)`: the choices, each with its swatch `color`, `label` and values;
+- `set_skin_color(actor, index)`: picks one; -1 leaves the textures as they are, the default.
+
+**Hair colour.** Native `hair_colors(actor)` lists the `HairColorDefinition` records:
+- in `nSortOrder`;
+- only those whose `fUsableByClass[ePlayerClass]` is set;
+- each with `id`, `name`, and `root`, `color` (mid), `tip`.
+
+`set_hair_color(id)` (M10) picks one.
+
+**Menu.** `viewer/hero_colors.gd` adds two rows of swatches at the bottom left of the class choice: skin, then hair.
+- Picking one re-exports the hero's GLBs.
+- A second click on the chosen skin swatch goes back to the textures as they are.
+- For checks: `--menu-skin=<index> --menu-hair=<id>`.
+
+Checked: `--menu-class=0` (barbarian), with no choice and with choices 5 (Ivory), 27 (Expresso) and 9 (FreckleLight). The skin changes from pale to very dark, and the face and body stay alike. The Spiritborn (skin carried by the face part) with choice 24 and `009SunflowerBlonde`: dark skin, blond hair and beard.
+
+Not done: `rgbaColors2` and `flHairColorInfluence` of hair colours; eye colour.
+
+**Hair strands, sharpness and drawing.**
+- The colour of a hero's hair is baked at the larger of the gradient (slot 96, often 256²) and the strands' alpha (slot 19, often 1024²). At the gradient's size the thin strands broke into specks.
+- `hero_body.gd` draws alpha-tested hero materials (hair, beards, lashes) with Godot's alpha hash, a dithered alpha like the game's (its hair materials carry `Dithered Alpha Noise Range Scale`). Blending them out of order made the dreadlocks of `barM_H11` (`rogF_H11_mat`, `hero_hair_2uv`) blotchy, with the scalp showing through.
+- The second UV set of `hero_hair_2uv` meshes (vertex element Uv1) reads as zero in every vertex we looked at, so it is not exported.
+
+Not done:
+- turning in place for clips with no yaw array; (`pwvNonlinearOffset`, `pflFacingYaw`): used by clips that do move, such as turns and attacks;
+- slopes (the model stays upright);
+- other actors and their movement data.
+
+## M12. The game's class choice screen
+
+The class choice is the game's own screen, `Frontend_Character_Selection` (UI dialog 1698080), read from its data (docs/11_ui.md) and drawn over the 3D hero. `--menu-own` keeps our own list.
+
+**Reading** (`core/src/game/ui.h`; native `SwUi`):
+- `load_ui_dialog` gives the control tree: name, type, the style's optional fields flattened (numbers, image handles, SNOs, colours, `tMargins.*`), the text in the store's locale, the parent style, template handles and overrides.
+- `ui_frame_index` maps image handles to atlas frames. It covers the frames of the textures named `2D*`: 29,820 frames. 11 handles of the dialog are not among them.
+- `load_tiled_style` reads the first piece of a group 103 style.
+- `SwUi.font` cuts the TrueType file out of a font's payload. The file starts at the first sfnt header whose `numTables` and `searchRange` agree; the payload has its own short header before it, which also starts with 0x00010000. SansSerif 1300 and Serif 1302 load in Godot.
+
+**Drawing** (`viewer/ui_dialog.gd`). Our own rules, HYPOTHESIS until checked against the game:
+- Units are pixels at 1920×1200, scaled to the window height and stretched in width.
+- Anchoring (UI3): 0 left/top, 1 centre, 2 right/bottom, 3 stretch with the `n*` values as insets.
+- A missing size is the content's: text by its font, stacks by their children, windows by their largest child.
+- `StackPanel` children follow each other along `bHorizontal`, with `nStackSpacing` gaps and `tMargins` padding.
+- Template instances in the same dialog take the template whose tree holds every override path; the instance's own position and size win.
+- Atlas frames are `AtlasTexture` regions.
+- `NSlice` is a nine-patch. Its two arrays are read as cut positions in the frame's pixels, x then y (e.g. `[20, 340]`, `[50, 320]`), and the image is drawn at `flImageScale`.
+- `TiledWindowPieces` are corners, edges and background; `Vert/HorizontalTiledWindowPieces` draw their middle piece.
+- Text markup tags and icons are dropped.
+
+**Not followed:**
+- parent styles and templates in other dialogs (their name hash is unknown, UI5);
+- data bindings and visibility conditions;
+- movies.
+
+**Filled at run time, as the game does.** The menu (`viewer/menu.gd`):
+- shows the chosen class's selection frame, large icon (`Class_Icon_<Class>`) and detail icon (`ClassDetail_<Xyz>`);
+- writes the title into `Class_Name`;
+- fills the "Playstyle" panel from the FrontEnd texts (477790): `<Class>Overview` in `Overview_Text`, then one `Class_Skill_Template` entry per `<Class>Playstyle<n>Title`/`Desc`, with the icon hidden.
+
+States the game shows only sometimes are hidden: locks, offers, trailers, gamepad prompts, the class movie.
+
+**Our own fixes:**
+- the legend (its template is in `ButtonLegend`) goes to the bottom right as a row of Confirm and Back;
+- the playstyle text column is 360 wide.
+
+The class buttons pick the class, Confirm opens the body type and Back returns to the title menu. ESC goes back one screen.
+
+**The backdrop.** Every class stands in the same 3D scene, `FrontEnd_CharacterCreate_X2_N01_W01` (2400335), a rocky gorge:
+- The view is camera marker 2 of its Camera marker set (2400329, the same markers as X1's 1788399): at (85.36, 46.85, 1.07), looking down the gorge.
+- The hero stands at the Game layer spot (79.48, 47.95), facing the camera.
+- Not drawn: the cloud cards `FrontEnd_CharacterCreate_Clouds_A` (582077) and the level-building shape `UberKit_Cylinder_Str_4m` (38590). As plain models, both block the camera.
+- Our own choices (the scene's weather is not read): a 26° view, so the hero fills the height as in the game's pictures; grey-blue fog; warm ambient light.
+- A terrain sample far outside the others' range (raw 1.57e7 in the X1 and X2 terrains) takes its row neighbour's height.
+- The hero stands in `AnimKey_FrontEnd_Select_idle`. The `FrontEnd_Create_*` clips (`unalert_idle`, `look_idle`) sit by the fire.
+- A druid's base model (`druF_base00`, `druM_base00`) also holds its animal forms (`druid_wereform_*` shaders) and death shells (`*_deathMesh_*`). Model export leaves them out (`is_shape_form`); the game shows them only when the druid shapeshifts or dies.
+- The druids' skin shader is `hero_opaque_alphatest_skin` (body `DruF_P00_BOD_Color`), not `hero_opaque_skin`. Both count as hero skin, for the skin carrier (M10) and for skin colours (M11). Without this, the druid's black stand-in kept its black patches.
+
+The other scenes: `FrontEnd_Character_Select_*_Background_Scene` (2120927, 2120944) hold only a lighting layer. X1 (1683591) is an older jungle path.
+
+**Our own fixes, from the game's pictures:**
+- class and section titles in capitals;
+- class buttons are toggles; the chosen one is tinted red;
+- buttons with no image get a red box;
+- labels measure their text in the game's font and wrap within their own width.
+
+**Check:**
+- renders of the paladin (M) and the sorceress (F), `--menu-class=<n> [--menu-female] --menu-shot=<png>`;
+- the barbarian (M) and the druid (F) on the X2 backdrop. `--menu-dump` prints the layout of the details panel.
+- Dialog and frame index take 3–15 s on the laptop.
+
+### Title and character select
+
+**Title screen:** four modes.
+- DevTools: the model and scene viewers, and "Dane gry i eksport" (the data browser, below); import is still to come.
+- Single Player: the character select, with the character creation behind "Stwórz nową postać".
+- Adventure Mode: still to come.
+- Exit.
+
+Its picture is the game's login screen:
+- The login dialog (`Login`, 51689) gives the logo and vignette. Its sign-in parts, version lines and publisher's mark are hidden: we sign in nowhere.
+- Behind it, the character select dialog (477785) is built with only its Lord of Hatred splash (`X2_SplashContainer`: sky, island, statues).
+- The splash's six VFX windows have no image, only a material each, all on the shader map `vfx_ui_glow` (1942499): clouds 2448879, water 2448663 and its front 2543487, fog 2449042 and its front 2543455, lighting 2543682 (`hOptionalUIWindowStyleFields.snoMaterial`).
+  - We do not read the game's shader. `viewer/ui_glow.gd` reads each `MaterialDefinition` and drives our `viewer/ui_glow.gdshader`, additively.
+  - Our reading of the slots: 108/109 are the two layers' shapes (alpha, or red when the image has none); 97/98 their noise; 105/106 their distortion; 19 a mask with Mask 1 Min/Max.
+  - Each noise and distortion moves by its `TexAnimTranslation`: UV scale `flUScale`/`flVScale`, velocity U `unk_803e8a7[0]`, V `unk_42b1708[0]`. Our reading of the speeds' unit (per 5 s, `time_scale` 0.2) is a guess.
+  - The values used, per layer n: Alpha, Scale UV, Distortion Map Global/Noise/Mask Mul, Noise Color/Alpha Contribution, Gradient Color Bottom/Mid/Top and Mid Pos, Layer 2.
+  - Each noise is turned by its `aRotationInitial` about the centre (the water's first layer by 90°).
+  - The clouds seemed to change direction: measured frame to frame, their drift went from −17 px to +10 px per 0.5 s. The cause is their distortion map, which scrolls five times faster than their noise and pushes the shape and noise back and forth. Our fix: the distortion field rides with the noise, at its speed on screen (velocity ÷ UV scale), and its own scroll is a share `dist_evolve`, 0 for the clouds. The drift is now 0 to −3 px, always the same way. The water keeps its own scroll, which is what makes it shimmer.
+  - The water, as read, adds at most about 0.1: its noise lies between 0.36 and 1, its colours are dark and its alphas are 0.3 and 0.2. The game probably brightens it with bloom. Ours draws both water windows 4× (`gain`, `SPLASH_VFX_TUNE` in `menu.gd`).
+- Centred windows (`eVerticalAnchoring` 1) with a negative `nBottom` are offset by `nTop` alone. The water's (nTop 385, nBottom −1800, 4800 high) then meets the water line of the picture.
+- The buttons wear the game's `LargeFramed_Button` look. It is in StyleButtons (3944) `ptStyles`: `snoBtnTiledStyle{Normal,MouseOver,Pressed,Disabled}`, tiled styles 606807/606808/606809/606810. Each is one NSlice image, drawn at its `flImageScale` (`UiDialog.tiled_stylebox`).
+- The login's own buttons point to `SmallFramed_Secondary_Button` there: `hParentStyle.szControlName` is the style's `nKey`, not a control's name.
+
+**Gates loading picture:** in the game it is still, and nothing in its files moves it. Ours brings it to life in `viewer/loading_fx.gdshader`, on the picture's own pixels, with noise textures from the game's files (`curlyFire_noise` 138116, `weatherVFX_heatDistortion_UVDistortion` 440728, `uvDist_noise_softClouds_24_Color` 40617):
+- the flames of the two braziers and of the two lights in the statues rise and sway (pushed by a rising fire noise), flicker, and light their surroundings with a warm pulse;
+- below the water line (picture y 0.845) the picture ripples sideways, more toward the bottom, and the light on the water shimmers;
+- the gate's crack breathes;
+- a faint mist drifts over the ground.
+
+The places were read from the picture by eye, in its UV. Frames 0.15 s apart differ at the fires, lights and water and not in the sky.
+
+**Start:** black while the game's files open, then the login dialog's logo alone on black, static, while the dialogs, the title's background and effects and the loading picture are read (at least 2.5 s). The title then fades in. `LoadingScreen_D4Logo` (367035) would be the game's own, but its logo comes with a storyboard we do not play. `--menu-film=<prefix>` saves a picture every 1.5 s for 30 s and one of the logo (`<prefix>_boot.png`).
+
+**Machine check:** the start's first screen checks the machine once (`Game.check_hardware`): the current screen's and the window's size, the GPU and whether it is integrated, memory and cores. It fits the reading to them, and its status line says what it found and chose.
+- Hero textures: up to 512 px for a screen up to 900 high, 1024 up to 1600, 2048 above (a hero fills at most the screen's height).
+- Scene textures: 512.
+- An integrated GPU or under 8 GB of memory halves both.
+- `--hero-tex=N` and `--tex=N` set them; 0 is full size.
+
+**Options** (title, "Opcje"), kept in `user://settings.cfg`:
+- Text language: the game's files hold the texts of 14 languages (plPL, enUS, deDE, frFR, esES, esMX, itIT, ptBR, ruRU, trTR, koKR, jaJP, zhCN, zhTW); the speech is only the installed one (`.build.info`). A new language opens the menu again in it.
+- Hero and scene texture sizes: Auto (the machine check's choice), 256 to 2048, or full.
+
+**Model cache:** each model's GLB, once built, is kept zstd-compressed in `user://cache/<game version>/` (`Game.glb_cached`), keyed by appearance, look, LOD and texture size for scenes, and appearance, actor, colours and texture size for hero parts. The next run reads it instead of building it again. A game update has a new version, so it gets a new folder. On the laptop (Intel UHD 620): crypt scene 504482 took 5.4 s on the first run and 1.0 s from the cache; gorge 2400335 took 15 s and 1.9 s; a hero took 2.7 s and 1.0 s. All the menu's models take about 240 MB. The class choice's gorge is read only when that screen is shown, not at the start.
+
+**What Single Player reads first:**
+- The loading screen stands until the saved heroes (in their looks) and their select scenes are read. With none saved it waits for the class choice's scene and the shown class's hero, so the class choice opens with its hero standing. It has no time limit: it ends when all is read on this machine, after at least 3 s.
+- Then, behind the list, each class's woman and man in its first look are read, with armour (class and body type screens) and without (customization).
+- The class choice's scene is read right behind the saved heroes' scenes and goes before the heroes read ahead. The other creation scenes (customization, body type stages, about 5 s each on the worker) wait until every class's hero for the class choice is read. Before, they took the worker first, and a class clicked meanwhile waited up to 8 s; now about 1 s.
+- A scene waiting for the worker goes first: heroes read ahead wait while any scene is pending, and a menu scene that finds the worker busy tries again (`scenes.gd`).
+- Each part's GLB is kept per actor, colours and texture size, and the pose clip per actor. The hero with and without armour shares its body.
+- A hero already standing in place with the same look is not built again.
+- The body type screen shows the class's first look per gender. The customization starts from the same look, so the hero is read once.
+
+**Read ahead, in the order asked for:** after the saved heroes, each class's hero of the chosen body type (the class choice), then the other body type (the body type screen), then both without armour (the customization). They are read behind the loading screen too; only the scenes someone waits for go first. Scenes read ahead share the worker with the heroes.
+
+**The other body type:** both body types show the class's look with the same number among their gender's looks (the first until another is chosen). Going to the other body type takes that look and resets the other picks (they index other lists).
+
+**Beard:** FacialHairDefinition `unk_2ab2122` names the hero's beard part `B##` (2 to 9; 0 none: Clean, Average_Stubble, the face's own shell). Before, every hero had B02 (Fu Manchu). 
+
+**Jewelry:** JewelryDefinition `dwSubObjectStyle` nn names the appearance `jwl<nn>_<prefix>` (group 9: 32 per class and body type, e.g. `jwl00_rogF`; the name puts the number first). Its sub-objects have `tNameInfo.eType` 6 (and 7 on some) and `dwStyle` nn. Sub-object types seen on hero parts: 1 hair (style H##), 2 beard (B##), 3, 4, 9, 10 the face part's pieces, 5 the body, 6 and 7 jewelry. The empty record ("Axe Bad Data") has style 0 too, but no icon: none. Almost every class template wears jewelry (Global_NN).
+
+**Eyes, makeup, markings** (our own reading; the shaders are not followed, the result is baked into the colour textures):
+- Hero_Eye: the iris (slot 1, its alpha the disc) over the sclera (slot 11). EyeColorDefinition `rgbaIrisInner` → `rgbaIrisOuter` colours the iris's grey along `base_eyes_irisMask` (392603, white at the rim).
+- MakeupDefinition `snoMakeup`: a colour texture in the head's UVs, laid over the `_HED_` skin material by its alpha times `flIntensity`.
+- MarkingShapeDefinition `snoMaskFace` / `snoMaskBody`: masks (red) for the `_HED_` and `_BOD_` skin materials (a 4 × 4 texture: none there). The paint is MarkingColorDefinition `arPaintColorSamples` (three linear colours, taken along the mask's value); with no colour chosen, the shape's `snoDefaultColor`.
+- Native `set_hero_looks(eye, makeup, marking, marking_color)` takes the record ids; the hero's cache keys carry them.
+
+**Play:** the world (Tristram) is read under the loading screen. The scene viewer runs in `--game-view` (the 3D view only, no lists or panels) and sends `world_shown`; the loading screen then fades. The hero's parts keep their GLB Y-up turn, so the viewer turns them back (before, the world's turn tipped the hero over).
+
+**Loading:** Single Player first shows the game's loading dialog (`LoadingScreen_Default`, 394611), with its tip, over `2DUI_LoadingScreen_Rivergate` (2105201, read at level 1: 3840×2160). The picture is our choice among the game's loading pictures. The picture is read at the start. The screen stays at least 3 s and until the select scene and its heroes stand, then fades.
+
+**Character select** (`viewer/hero_select.gd`), as in the game's pictures. The game's dialog `FrontEnd_CharacterSelect` (477785) lays its stacks out badly in our reading, so we draw our own in its texts (FrontEnd list 477790: `NavCharacterSelect`, `NavShop`, `NavGame`, `CreateNewCharacter`, `CharacterListSlots`, `StartGame`, `NoCharactersCreated`, `DeleteCharacter`, `SkipCampaign`, `Seasonal`, `Eternal`, `Hardcore`).
+- Top bar: Graj, Sklep (off), Gra. Gra (or ESC) opens the game menu: Wróć do gry, Opcje (off), Wyjdź z Diablo IV.
+- Left: the Lord of Hatred logo, "Stwórz nową postać", the slots used (n/16) and the hero list.
+- Bottom middle: the chosen hero's name, realm and campaign, class (per gender, from the General list 4118, `PlayerClass<Class>` "|5male:female"), level and difficulty. Bottom right: Graj. Legend: D deletes the hero.
+- The heroes: the game keeps them on its servers, which we do not contact. Ours are our own, in `user://heroes.json`: the customization's Start adds one (name, class, gender, look, options) and plays. `--menu-heroes=<file>` reads another file (for pictures).
+- The 3D view: the hero in its class's select scene (`snoCharacterSelectUIWorld`) on the Game layer's hardpoint 3376031437, seen from the class's `szCharacterSelectCameraName` camera. Its aFOV (0.42–0.45) fits the game's pictures as the height's angle (the whole hero), unlike the customization camera's.
+  - Spiritborn, Paladin, Warlock and Druid have the camera on the Game layer.
+  - Barbarian, Necromancer, Rogue and Sorcerer have it in a nested set, `FrontEnd_CharacterSelect_<Class>_CameraRig`.
+- With no hero yet, the class choice's gorge stands behind the list.
+- Play: the hero keeps its look in the game (the exporter's face, hair, skin and hair colour stay set) and wears its armour.
+
+### Body type and customization
+
+As in the game's pictures, gender, skin and hair are chosen on the screens after the class, not on the class choice.
+
+**The dialog.** Both screens use `FrontEnd_CharacterCreate_Overlay` (479521) and its texts, `FrontEnd_CharacterCreate` (479540).
+- Shown from it: the body type's heading `BodyTypeInfo` ("Wybierz i spersonalizuj typ sylwetki.", label `BodyText_Info`), its two halves `BodyTypeFemale/Male_Rotate_DummyWindow_KBM` (0–960 and 960–1920), and the logo on the customization.
+- Hidden: the templates screen's own controls (`Character_Presets_Left/Right`; we draw our own in its texts `Presets`, `CharacterPresetsInfo`, `Finalize`, `Customize`, `BackButton`), the top menu (its radio buttons take their look from other dialogs), the difficulty and realm modals, the start queue.
+- The panels of the customization (`Customization_Face`, `Customization_Hairstyles`, `Customization_Accessories`) are the template `FrontEnd_CharacterCreate_Tab_Container`. Their sizes and looks come from other dialogs, so we draw our own panel with the game's texts: `ColorSkinTone`, `ColorHair`, `Appearance`, `Hair`, `Accessories`, `Finalize`, `TutorialAccept` ("Dalej"), `BackToClassSelect`, `BackToBodyType`.
+- The texts say the female body type is on the left and the male on the right (`SelectBodyType`, `BodyTypeA/B`).
+
+**The scene.** Both screens stand in `FrontEnd_CharacterCustomization_New_N01_W01` (603625), the swamp.
+- Its Game layer (603618) holds one marker set, `FrontEnd_CharacterCustomization_ClassTemplate_Master` (665089), at (79.96, 48.07).
+- In it, each base class has a marker set at (−1.13, 0.14): Barbarian 665097, Druid 665098, Necromancer 665103, Rogue 665096, Sorcerer 665099. Spiritborn's (1779561) is not in the master. The later classes use the Barbarian's.
+- A class set holds camera markers (eType 10) and spots (eType 13). We use camera 101, the whole body, for the body type and camera 96, close up, for the customization.
+- The heroes: the male stands at the class set's origin (our reading). The female stands mirrored across the camera's line of sight, which puts the two the same distance left and right of the middle. Both face the camera.
+- The swamp's own spots and the spots of eType 13 are not used yet.
+- Spiritborn, Paladin and Warlock stand in their own class-select scenes (PlayerClassDefinition `snoCharacterSelectUIWorld`: `Character_Select_Spiritborn` 1769092, `Character_Select_Knight` 2178599, `Character_Select_Warlock` 2301388; the warlock's is the red one of the game's pictures).
+  - Body type: the `BodyType_Screen` layer's hardpoints 3161717080 (female) and 2527281869 (male) and its camera 2628699608.
+  - Customization: the hero at the Game layer's hardpoint (80, 48); the camera is the class's `szCharacterCustomizationCameraName` marker (Paladin 2802817861, Warlock 3260681663, both at (83.04, 47.78, 1.64)). The spiritborn's comes from its customization set (1779561, nested at (80, 48), turned 0.019).
+  - The camera marker's `MarkerCameraData`: `aFOV` 0.593 (34°), which we read as the picture's width angle (it fits the pictures), and `flFocalPlane` 2.65. At the marker's height (1.64) the face is in the picture's middle; in the game's pictures it is in the upper third, so our camera stands 0.24 lower (the game's camera paths, `snoCharacterCustomization_*`, are not read).
+- Our own choices: green-grey fog, thicker than on the class choice (0.09), as in the game's pictures; the Vessel of Hatred logo (`X1Logo`, as in those pictures) moved to the bottom right, since its stack's own place covers the hero.
+
+**The flow.** Class (Confirm) → body type (click the left or right half) → templates → customization.
+- Templates: the chosen hero alone; on the other side the class's eight looks (PlayerClassDefinition `tIconicLooks.arCompleteLooks[].tIconicLook`), Finalizuj (to the last tab), Personalizacja (to the first), Powrót. The tiles show the look's skin and hair colour; the game's face portraits are not drawn.
+- The customization starts from the class's first look for the body type, as the game does.
+- Tab 1, face and body: face variants (stepper `n / 4`), skin colours (31), eye colours.
+- Tab 2, hair: hair style (stepper with icon and name), facial hair, hair colours.
+- Tab 3, accessories: makeup, jewelry, markings (steppers with icon and name), marking colours.
+- Tab 4, finalize: the recommended campaign, the gameplay options (seasonal, solo, hardcore), the name (at most 12 characters; the random button takes one from the class's name lists `snoNamesMale/Female`) and Start, which plays.
+- Wróć and Dalej move between the tabs. ESC and the red button at the top right go back one screen.
+- Legend: zoom, `E` armour on/off, `R` random everything, ESC. The finalize tab shows only zoom and ESC.
+
+**The options** (`viewer/hero_custom.gd`), from the game's lists:
+
+| Option | Group | Kept for the class |
+|---|---|---|
+| Face | FaceDefinition (140) | `dwSubObjectStyle` 0..3 → the hero's `<prefix>_P00..P03` |
+| Hair style | HairStyleDefinition (138) | `fUsableByClass`; `dwSubObjectStyle` → `<prefix>_H<nn>`; icon per gender `tIcons[class]` |
+| Facial hair | FacialHairDefinition (139) | `fUsableByClass`; the name `male : female` |
+| Eye colour | EyeColorDefinition (131) | `fUsableByClass` (14 for the warlock); `rgbaUIDisplayColor` |
+| Makeup, jewelry | MakeupDefinition (132), JewelryDefinition (119) | `fUsableByClass` or `eClassRestriction`; 23 and 33, as in the game |
+| Markings | MarkingShapeDefinition (115) | `eClassRestriction`; no store items (`_stor`, `_lte`, unnamed) |
+| Marking colour | MarkingColorDefinition (133) | the base set (before the list's placeholder) and the class's markings' `snoDefaultColor` |
+
+- Each list has one empty record (no mesh, mask or icon; the toc names it "Axe Bad Data"): the "none" choice, shown first ("Brak", "Usuń: Wzory"). With it the counts are the game's: 20 hair styles, 11 facial hair, 23 makeup, 33 jewelry, 26 markings, 15 marking colours. The eye colours' empty record is not offered (14).
+- The game's order within a list is not known: we sort by `nSortOrder`, else the style number, else the SNO.
+- Names come from each option's string list (label `Name`).
+- On the hero (native `set_hero_style(face, hair, armour)`, `set_skin_color`, `set_hair_color`): face, hair style, skin, hair colour, and the armour. Without armour the hero wears only its body (`b02`, the underclothes of the game's pictures).
+- All choices are drawn: face, hair style and colour, skin, beard, jewelry, eye colour, makeup, markings and their colour. ↑ ↓ or the wheel zoom toward the face (`--menu-zoom=0..1` for pictures).
+- The skin list is the player actor's 32 `arSkinColorChoices` without the last, `HairStylePreviewColor`; the pale `0-dead` is the first of the game's 31.
+
+The 3D view loads each hero once per actor and colour choice, on the worker thread, one after another. The scene viewer's backdrop camera can move to another marker (`backdrop_view`).
+
+**Druid hair.** The druids' hair material (`hero_hair`, e.g. 1449031 of `druF_H01`) has grey strands and no `Hair Root/Tip Color` of its own (the barbarians' has). Model export now tints such strands with the chosen hair colour along the gradient (slot 96), as for materials with their own root and tip. Before, the strands stayed white.
+
+**Not yet:** the templates' face portraits; the class emblem on the panel; the campaign choice; emissive markings and eyes (`flEmissiveStrength`).
+
+**Check:**
+- `--menu-screen=title|title-dev|title-loading|heroes|body|presets|custom[0-3]` with `--menu-shot` takes the picture of those screens: the barbarians (F and M) on the body type, the druid (F) on the customization.
+- `--ui-dump=<dialog>` prints a dialog's control tree and its templates.
+
+## M13. The markers' actors come alive (plan M8, M9)
+
+In play (`--play`, and the menu's Play), the actors that a scene's markers place (W3a) are no longer still models. The rules are our own; the game runs its creatures on its servers.
+- **Which:** an actor placed as its own appearance (`snoAppearance` equal to the instance's; "Arrangement" actors place other models and stay still). Native `scene_layout` now gives `instance_actors`, the actor of each instance (-1 for none). At most 60 distinct actors are read.
+- **Idle:** an actor with an `AnimKey_Neutral` clip plays it, looping, each copy from its own random moment.
+- **Wander:** one that also has `AnimKey_Walk` and a floor under it rests 3 to 9 s. Then it walks to a floor point 1.5 to 6 m from its home, along `nav_path`, at its walk clip's `wvAvgVel`. Paths longer than 12 m are refused.
+- **Apart (M9):** each frame a wanderer within the sum of two radii of another actor or of the hero (0.45 m) is pushed out, only onto a floor within 0.6 m of its height. A radius is half the model's widest ground side, 0.2 to 1.5 m.
+- `--no-ambient` leaves them still.
+
+In Tristram (2591584) there are 27 marker actors:
+- animals with Neutral, Walk and Run: cows, frogs, a dog, rabbits, a raven, cats;
+- banners and crop bundles with Neutral alone (they sway);
+- props with no clips.
+
+Townsfolk are not among them: the game's server places them.
+
+Check, `--play=40,50 --play-time=20`:
+- 26 actors placed, 23 posed, 17 wander;
+- after 20 s, 16 had left home (farthest 6.2 m);
+- the closest two walkers stayed 0.26 m apart beyond their radii, so none overlapped.
+
+With `--play=12,66` the picture shows the cows standing and walking on the field.
+
+
+**Bodies (ours, 2026-12-20).** The hero keeps out of every actor's body as walkers do (`hero.gd`). A step that would end inside two radii (the hero's 0.45 m plus the actor's) is pushed out round the actor, a little to the side, so that an actor standing on the path is walked round. A path whose end lies inside an actor ends once the hero stands against it. Resting actors are not pushed. The radii are the actors' own: `ActorDefinition.wcylBounds.wdRadius` (equal to `ptCollData[].wcylCollision.wdRadius` when `eCollisionShape` is 1, a cylinder), times the marker's scale. Examples: barbarianM 0.38 m, high 1.5 m; the prologue's NPCs 0.30 m, 1.7 m; a goatman 0.65 m. Actors without one keep the model's bounds. Which actors pass through which is in `ptCollData[].tCollisionSettings.tCustomCollFlags` (`uDynamicMyFlags`, `uDynamicFlagsNoOverlap`; player 1 / 0x223b, prologue NPCs 0 / 0x2230); what the bits mean is not known yet, so every actor blocks. Checked: the first quest still runs to its end (`--igc=0 --auto`).
+
+## M14. DevTools: the data browser and exports
+
+`viewer/browser.tscn` ("Dane gry i eksport" in DevTools) shows what the game's files hold, with an export for each. Exports go to `--export-dir=<dir>`, else `user://export`; the top bar shows the folder and opens it.
+
+| Tab | Shows | Exports |
+|---|---|---|
+| Pliki | the CoreTOC groups (with the record type of each, read from its first records) and their SNOs, filtered by name or wildcard; a SNO's record as JSON | the record, or every listed record, as JSON |
+| Teksty | the string lists (group 42) in any of 14 locales; search over labels and texts | the list, or all lists of the locale, as TSV (sno, list, label, text) |
+| Tekstury | any texture at a chosen mip level, its format, full size and atlas pieces (`ptFrame`); one channel at a time (R, G, B, A, or RGB without alpha) | PNG; the atlas pieces as separate PNGs; every listed texture as PNG. A BC5 texture named `*normal*` gets its Z back, `sqrt(1 − X² − Y²)` (as model export does, 07 A9c) |
+| Mapa świata | the map backgrounds: textures `zmap_<map>_<x>_<y>` laid out by x and y, 32–256 px per tile; zoom and drag | the whole map as one PNG |
+| Wyzwania | the challenge trees (group 114, `ChallengeDefinition`): categories named by the challenge's own string list (`Challenge_Category_<dwID>`), achievements with their name and description | the record as JSON |
+| Katalog | 32 groups as lists with their name and description in the chosen locale: powers, aspects, affixes, items, item types, quests and quest chains, actors, monster families and affixes, recipes, achievements, player titles, Paragon nodes, boards and glyphs, emotes, seasons, skill kits, store products, dyes, emblems, the character creator's choices and mount profiles. A SNO without texts of its own takes those of the first SNO its record names in `snoAffix`, `snoPower`, `snoItem`, `snoActor`, `snoQuest`, `snoSkill` or `snoPlayerTitle` (an aspect's name is its affix's). The first 3,000 entries of a large group get their texts at once; the rest show their file name | the listed entries as TSV (sno, file, name, description) |
+
+The model viewer has "Eksport glTF": the shown model as glTF 2.0 binary (GLB), with meshes, skin, materials and textures as `SwStorage.model_glb` makes them. `--export` with `--model=` does it from the command line.
+
+**Checked** (laptop, `--tab= --select= --export --shot=`):
+- the 2DUIBreathMeter atlas (400×32, BC2 sRGB) exports, and so do its 2 pieces;
+- `Sanctuary_Eastern_Continent`: 4,096 tiles, 64×64, make a 2048×2048 map at 32 px per tile with no seams between tiles;
+- the challenge tree "Global": 86 categories and 982 achievements, in Polish;
+- Lilith (622477) exports as a 23.9 MB GLB, which reads back with 12 meshes, 9 materials, 17 images and 1 skin.
+
+Tiles named `zmap_<map>_<x>_<y>_cc<n>` (or `_ccnot<n>`) are left out: they swap in for a tile under a condition.
+
+## M15. DevTools: the wardrobe
+
+A hero's armour is five parts, named `<prefix>_<family><nn>_<slot>`: slots HLM, TRS, GLV, LEG and BTS, families `base`, `sets`, `crft`, `uniq`, `gnrc`, `pvpa`, `dlux`, `test` and `stor` (store cosmetics). The barbarian (`barF`) has about 150 of each.
+
+**Item to part.** An armour item (`ItemDefinition`, group 73) says its slot by `snoItemType` (Helm, ChestArmor, Gloves, Legs, Boots) and its part by `dwComponentStyle`: the number `nn` alone. For `barF` each style number names exactly one family: of 3,774 armour items, 3,246 have their part and 528 name a style this hero does not have; none is ambiguous (2026-12-19). Its actor's name agrees (`TRS_base02` for style 2), and store items name theirs (`Chest_Cosmetic_Rogue_150_stor`). An item also lists its starting dyes (`ptInitialDyes`, four after an empty first).
+
+**Engine.** `wardrobe()` (core `actor.h`, native `SwStorage.wardrobe(actor)`) lists per slot one item for each style the hero has, with the part's appearance; `HeroStyle.armour_style` (native `set_hero_armour`) picks a style per slot: 0 the class's default set (no helm), below 0 nothing. `set_hero_style` resets it to the defaults.
+
+**Screen.** DevTools → Przebieralnia (`viewer/wardrobe.tscn`): class and body type, the five slots with the items' names in the chosen locale, a dye (07 A15), and an export of every part as its own GLB (`<export dir>/wardrobe/<hero>/`). Command line: `--class=<0-7> [--male] [--styles=h,c,g,l,b] [--gear=<main>,<off>,<back>] [--dye=<SNO>] [--yaw=<degrees>] [--export] [--shot=<file>]`. Viewed: the barbarian in `stor150` with Red, the male paladin in `sets51`.
+
+**Held and worn items.** `wardrobe_gear()` (native `wardrobe_gear(actor)`) reads every item once per storage (12,501 records: type, actor, `fUsableByClass`) and lists, for the hero's class (`ePlayerClass`, the index into `fUsableByClass`: 0 sorcerer, 1 druid, 2 barbarian, 3 rogue, 4 necromancer, 5 spiritborn, 6 paladin, 7 warlock), one item per item actor: main hand (one- and two-handed weapon types), off hand (Shield, Focus, OffHandTotem, FocusBookOffHand, DaggerOffHand and the one-handed types) and back (`CosmeticBack`, 129 items, actors `trophy_<class><nn>_stor` and the like). Swords are usable by every class but the spiritborn.
+
+Placing them (our reading, 2026-12-19):
+
+- The back item goes at `hp_chestback` (bone 5), with the hardpoint's own place and turn; the barbarian's `trophy_bar005_stor` sits on the back (picture viewed).
+- The weapon hardpoints (`hp_rightweapon` on bone 109, `hp_leftweapon` and `hp_shield` on bone 142) are on weapon bones that rest at the model's origin, under the hands. Only clips made for a weapon move them to the hands: in the barbarian's `DW` clips bone 109 sits 0.1 from the hand in every key; in the character select clip it is parked 1.3 away.
+- **The game's wardrobe poses.** Each class has AnimSetDefinitions `<cls>_<code>_ui_wardrobe` (48 sets: `bar_dw`, `bar_2hs`, `pal_1hsOh`, `rog_bow`, `sor_stf`, …). Each lists `ptWeaponClasses` and a `ui_wardrobe_idle` entry with `snoAnim` and `snoFemaleOverrideAnim`. An item type has `eWeaponClass`: 1 one-handed (sword, axe, mace, flail, scythe), 2 dagger, 3 two-handed sword, 4 polearm, 5 staff, 6 bow, 7 crossbow, 8 wand, 13 two-handed mace and axe, 14 shield, 15 Amazon shield, 16 hand-to-hand shield, 31 focus, 32 totem, 33 glaive.
+- **The pair's class (our reading of which set lists what).** 0 nothing; one item alone, its own class; 9 two one-handed weapons (`bar_dw`, `rog_dw`); 14/15 a one-handed weapon with a shield (`pal_1hsOh` lists 14 and 15, `nec_1hsShd` 14, 28 and 15); 16 a shield alone (`nec_hthShd`, `pal_oh`); 25 an off hand alone (`sor_oh`, `nec_hthOh`); 26, 30 and 27 a sword, dagger or wand with a focus or totem (`sor_1hsOh` 30 and 26, `sor_wndOh` 27). `wardrobe_pose()` (native `wardrobe_pose(actor, main, off)`) picks the first set of the class listing the pair's class and returns its clip.
+- With that clip the weapon bones are keyed, and an item is placed on its hardpoint as in the model viewer (A13b); a bow goes in the left hand. Viewed: the barbarian with two swords (`barF_DW_ui_wardrobe_idle`) and with a two-handed sword (`barM_2HS_…`), the paladin with sword and shield (`palM_ui_wardrobe_1hsShd`), the rogue with a bow and the sorcerer with a staff. Without a fitting set (a class with no set for the pair), the hero takes the class choice's pose and the items hang from the hands as a stand-in.
+
+- **The dyes an armour item lists.** `ptInitialDyes` is not one starting dye but a short pool: 3 to 5 DyeDefinitions (Green, Blue, Purple, Red, Yellow on the generic rares). Of the barbarian's 719 wardrobe items, 102 have one and 617 none. Our reading: the colours a dropped item may come in. The wardrobe keeps one chosen dye for all parts.
+
+## M16. DevTools: the stable (mounts, their armour and trophies, companions)
+
+DevTools → "Stajnia" (`viewer/mounts.gd`) shows a mount in its armour with a trophy, or a companion, from the items. `mount_gear()` (native `mount_gear()`) reads them in one pass over the items (the same cached rows as the wardrobe's gear):
+
+- **Mounts.** A `MountItem` (the reins) names its mount in `snoMount`: an ActorDefinition of type 14 with its own appearance (`mnt_base00_horseNN`, `mnt_storNNN_horse`, …), the anim set `mount_horse` or `mount_cat` and the anim tree `Mount_AnimTree`. The body (horse, cat or chimera) is read from the appearance's name. 161 mounts: 103 horses, 44 cats, 14 chimeras.
+- **Armour.** `HorseArmor` and `CatArmor` items: their own actor shows only the dropped item (a saddle on the ground). The model worn is the appearance named as that actor (`mnt_amor01_horse`: actor 426371, appearance 425533). It has its own skeleton with the mount's bones (the same name hashes), so it follows the mount's pose by bone names, like a hero's armour parts. 176 armours: 138 for horses, 38 for cats. An armour is listed only for its own body.
+- **Trophies.** `Trophy` items, 347: the appearance named as the item's actor, with 2 bones and its own `hp_attach`. A horse has three trophy points (`hp_trophy1`–`3`, on bones behind the saddle, along the back and at the neck). The viewer hangs a trophy at `hp_trophy1`; which point the game uses for which trophy is not read yet. Looked for and not found: every mount but one has the same three points (`hp_trophy1`–`3`, 160 of 161); the trophy items, their item type (`Trophy`: `tHardpointOffsetsForMounts` empty) and their actors name no point, and the trophy models are centred on their own origin (no shared placement, their hardpoints vary: some carry the horse's own set). Three armours (of 176) carry their own trophy points (two `hp_trophy1`, one all three), which suggests the armour can move them.
+- **Companions.** `CompanionItem` items, 64, name their actor in `snoCompanion` (type 1, `cmp_base000_dogLarge` with the anim set `CMP_dogLarge`).
+- **Pose and gaits.** The mount's anim set (`mount_horse`, `mount_cat`, `mount_chimera`) keys `AnimKey_Neutral`, `AnimKey_Walk`, `AnimKey_Trot`, `AnimKey_Cantor` and `AnimKey_Gallop` (with `_Left`/`_Right` turns) to `mount_<body>_nav_idle`, `_walk`, `_trot`, `_cantor`, `_gallop`. The viewer plays a chosen gait in place; a companion stands in `AnimKey_Neutral` (`CMP_dogLarge_nav_idle`).
+- **The rider.** A hero has its own riding clips: `AnimKey_Neutral_Mount`, `AnimKey_Walk_Mount` (with `_Left`/`_Right`), `AnimKey_RunStop_Mount`, `Mount_MountUp_Right`, the dismounts and `Mount_Traversal_Jump`, paired with the mount's `AnimKey_Neutral`, `AnimKey_Walk`, `AnimKey_Trot`, `AnimKey_Cantor` and `AnimKey_Gallop`. The rider clips are keyed for a hero standing at the mount's origin: played there, the hero's pelvis lands in the saddle (about 1.5 m up on a horse, where the mount's `hp_attach` is). So the viewer puts the hero (its class's default armour) in the mount's frame and runs both clips together.
+- **The rider's clips per kind of mount.** Each class has riding AnimSetDefinitions `<cls>_mount` (or `pal_mount_horse`), `<cls>_mount_cat` and `<cls>_mount_chimera`, `eAnimsetType` 2, told apart by `eActorMountType`: 0 horse, 1 cat, 2 chimera. Each keys the same powers as the mount (`AnimKey_Neutral_Mount`, `AnimKey_Walk_Mount`, `AnimKey_Trot`, `AnimKey_Cantor`, `AnimKey_Gallop`, turns, run stop, jump, dismount) to `<cls>M_mount_<body>_nav_<gait>` with a female override (`barF_mount_horse_trot`, `rogF_mount_cat_nav_gallop`). `rider_anims()` (native `rider_anims(actor, mount_type)`) reads the set; the viewer pairs the mount's gait key with the rider's.
+- **Riding along: the gait's pace.** The mount's gait clips have no root motion (in `mount_horse`, `mount_cat` and `mount_chimera` only the jumps and `mount_horse_nav_gallop_carrot` carry one), and the mount profiles (group 143, `MountProfileDefinition`) hold only the type and the default carrot power. So the viewer reads the pace from the clip: over one cycle (64 samples) it takes the limb tips that move (bones with no children, not the root; helpers and hardpoints stay put), at each sample the lowest of them, and where that tip stays the lowest and stands at the ground (within 5 cm of the lower quartile of those heights; a swinging claw may dip lower for a moment), its backward speed under the body is the pace. The median of those speeds is the pace and the opposite of their direction the heading. Measured: horse walk 1.2 m/s, trot 4.0, canter 6.7, gallop 8.8; cat 1.8, 5.3, 8.3, 11.5; chimera (no walk of its own: trot) 4.0, 6.8, 9.1. With "jedzie" on, the mount (and its rider) moves at that pace over a checkered floor (2 m squares, at the soles) and the camera follows. The game's own movement table agrees: DynamicMovementData (GameBalance `DynamicMovementData`, 163 rows) has `MOUNT_UPDATED` and `Cat_Mount` with `tDynamicRunSpeeds` 0.1 to 8.9 m/s (the horse's gallop measured 8.8), a sprint of 9 m/s; `NPC_Mount_Trot` 5.4. The class's own run speed (PlayerClassDefinition `flAttributesRunSpeed`) is 4.5, its walk 1.2 (as the horse's walk). No link from the mount actor, profile or carrot power to a row was found; the viewer uses `MOUNT_UPDATED`.
+- **Turning.** Each gait has turning clips: the mount's `AnimKey_<gait>_Left`/`_Right` (`mount_horse_nav_gallop_L`; standing `AnimKey_Neutral_TurnLeft` → `mount_horse_nav_turn_L`), the rider's the same for trot, canter and gallop, `AnimKey_Walk_Left_Mount` at a walk and `AnimKey_Neutral_Mount_Left` standing. They bend the neck and lean the body; the feet keep going straight (a fit of the planted feet for a turn about the up axis gives the same small value, about -0.45 rad/s, for left and right), so the turn's speed is not in them. It is in the movement row: `tDynamicTurnSpeeds` over `tDynamicFacingTolerances`, for `MOUNT_UPDATED` 18.85 rad/s at no facing error down to 0 at pi (read here as linear between). In the viewer, A/D (or the arrows) swing the way to go at 90°/s (the viewer's own input, at most a quarter turn ahead), the mount turns after it at that speed, and mount and rider switch to the turning clips (crossfaded at the same point of the cycle) while it turns faster than 0.3 rad/s.
+- **Cloth while riding.** The mount's cloth pieces and the rider's (each hero part's, on its own skeleton) run in the viewer's cloth simulation (`cloth_modifier.gd`, docs/07 A10) with their tuning: the dark horse has `mnt_mane` (112 particles) and `mnt_base00_tail` (24), the chimera `chestLeath`, `cloth` and `crown`, the base cat none; a paladin seven (`palm_base01_TRS_cape`, skirts, chainmail, loincloth). New in the simulation: the tuning's `flActorTrackingFactor` (tail 0.3, mane 0.5, cape 0.6, skirts 0.7-1.0) is the share of the actor's move in the world its free particles take; the rest they keep where they were, so at a gallop the tail and mane stream back and a cape swings out in a turn. The pieces called `*_BDY_globalCapsule` (4 particles, a small quad on a spine bone, no capsules) are left out: whatever body collision they stand for is not read, so the rider's cloth would fall through the mount's back. The viewer gives it its own stand-in instead: a capsule along the heading under the saddle (`hp_attach`), 1.2 m long, as thick as 0.4 of the mount's width there, on the saddle's bone.
+
+Viewed: the dark horse bare and in `mnt_amor01_horse` with `mnt_uniq01_trophy`, the albino cat in `mnt_amor01_cat` with `mnt_chal003_trophy`, the large dog; a barbarian sitting the horse, a paladin riding it at a walk (`palM_mount_horse_nav_walk` with `mount_horse_nav_walk`) and at a gallop, a barbarian at a trot (`barF_mount_horse_trot`) and a rogue galloping on the cat (`rogF_mount_cat_nav_gallop`). For checks: `-- --mount=<actor> --armour=<appearance> --trophy=<appearance> --pet=<actor> --rider=<class> --male --gait=<0 stand, 1 walk, 2 trot, 3 canter, 4 gallop> --still --ride-time=<seconds ridden before the shot> --turn=L|R --yaw= --shot=`. A paladin galloping on the dark horse, seen from the side after 0.5 s and 0.75 s (6.5 m and 8.8 m ridden), keeps its hooves at the floor and goes head first. With cloth, a paladin's cape at a gallop lies on the horse's back and streams behind the rider, the tail lifts and streams back, the mane flows (standing, the cape hangs down the rider's back onto the saddle). Galloping with `--turn=L` for 1.5 s it turns 158° at 90°/s with the neck bent to its left; standing with `--turn=R` it turns on the spot (`mount_horse_nav_turn_R`).
+
+Not yet: which movement row the game gives a mount, the mount's own body collision for its rider's cloth (and the game's cloth solver: no wind, lift or bending here), the mount dyes and the trophy point per trophy.
+
+## M17. The campaign from its first scene (plan S9 G1-G5)
+
+`viewer/prologue.tscn` starts the campaign: `--quest=<id>` (default 449536), `--actor=`, `--auto`, `--female`, and the scene viewer's `--shot= --play-time=` for checks.
+
+What the files give:
+- **The first quest.** `QST_Frac_Prologue_Taiga_00` (449536, "Dusk on the Mountain" / „Zmierzch nad Górą") is the first step of the chain `Frac_Prologue_Taiga` (group 96, 449532). Its record gives:
+  - the start: `snoWorldStartLocation` 69068 `Sanctuary_Eastern_Continent`, `tMarkerHandleStartLocation` (marker set 487411 `Frac_Taiga_S (Game)`, nID 35) and `vecStartLocation` (−923.2, 71.2, 81.3);
+  - the level area `Frac_Taiga_S_Prologue_Village`.
+- **The world's layers.** A marker set named `<subzone> (<layer>)` belongs to the subzone of that name: `Frac_Taiga_S` (445427). Its `arWorldMarkerSets` lists 30 (world, marker set) pairs, the layers placed in the open world: `(Game)`, `(Frac_Prologue_Village_A)` (Vani, Oswen, the door), `(Frac_Prologue_Villagers)`, `(Frac_Prologue_BarnCultists)`, lighting, props, …. Their positions are world positions. `SwStorage.marker_sets_layout(ids)` lays them out like a scene. Markers now carry `id` (nID) and `layer` (their set), because quests name markers by (set, nID). We leave out the layers named `X1_` (an expansion's variant of the area), `Uber` and `VistaTest`: that choice is ours. The quest's own people are in layers the subzone does not list, e.g. `(Frac_Prologue_Village_A)`. Every marker set the quest record names is loaded too.
+- **Not drawn in play (W3c).** ActorDefinition `dwFlags` bit `0x01000000` is set on all 24 actors of the prologue's layers that the game does not draw: trigger spheres and boxes (`Symbol_TriggerGizmo`), start locations, spawners (`Symbol_SpawnerGizmo`), location gizmos and invisible collision cubes. It is set on no visible actor there. Scene layouts no longer place a model for such actors; their markers stay.
+- **Generated NPCs.** The village's people (`NPC_Frac_Prologue_Vani`, `…_Masha`, the vendors) have an invisible base appearance (`npcF_base_invisible`, `npcM_base_invisible`): a skeleton and no body. Their bodies are their NPC parts (`SwStorage.npc`, docs/07 A14). In play, each part wears the base's skeleton pose (`ambient.gd`).
+- **Phases.** `arQuestPhases` holds phases; each has callback sets:
+  - a set with `ptLink.dwDestinationPhaseUID` moves the quest on once each of its callbacks has had `nNeeded` matching events;
+  - sets without a link are what the objective shows.
+  - A callback is `tScriptMessageMap`: `eEventType` plus filters (a marker handle, a level area, a conversation, a script string, the player).
+  - Event types seen: 52 reach a marker, 50 enter a level area, 32 interact, 11 a conversation ended, 36 a named script message, 74 (no filters), 84, 49, 2, 60, 75, 13.
+- **The first quest's phases:**
+  - 103: shown, "reach marker 111" (a `Trigger_Sphere_8m` by the village); moves on with "enter the level area" + the script message `VoiceDone`;
+  - 130: shown, the door 48; moves on with "reach sphere 45";
+  - 133: the conversation `Frac_Prologue_Monk01a` at Oswen's marker;
+  - 145: `VaniReachedTheFireplace`;
+  - 142: the conversation `Frac_Prologue_Village_08` at Vani.
+- **Texts.** The quest's string list holds `Name`, `BreadcrumbHeader`, `Phase<uid>Description`, `Phase<uid>OutsideSubzoneHeader` and `Callback<uid>Header`; the objective is the phase's `Callback<uid>Header`.
+- **Conversations (group 12).** A chain of `ConversationLineSetNode` (`dwNodeID`, `dwNextNodeID`, `snoSpeaker`, an optional `snonameAnim`) with `ConversationLineNode` children (`tDisplayTimes`). The texts are `Line<node>.<hash>`, with `.F` for the female hero's form and `.<Bar|Dru|Nec|Pal|Rog|…>.<M|F>` for the hero's own lines. The hero's speaker is named `Player`.
+
+Ours (the game runs these on its servers):
+- **The opening.** The hero walks without control from the start to the first phase's marker (`hero.controlled` false), then gets control.
+- **Raising events.** Event 52 fires within 8 m of a `Trigger_Sphere_8m` and within 3 m of other markers. Event 50 fires for the quest's own level area as each phase starts. Event 74 fires as each phase starts. Each event 36 message is sent once the phase's walk target is reached, or 4 s after the phase starts when it has none.
+- **Conversations.** A conversation starts when the hero comes within 4 m of its speaker's marker and plays as subtitles at 14 characters a second. The records' display times are not understood yet.
+- `--auto` walks every phase's target, for checks.
+
+Checked (`--auto --play-time=150`): the whole first quest runs in order, 103 → 130 → 133 (`Frac_Prologue_Monk01a`, 5 lines) → 145 → 142 (`Frac_Prologue_Village_08`, 3 lines) → done, its Polish texts on screen. Eight village NPCs are dressed from their parts. They stand indoors under roofs, so the camera above does not show them yet.
+
+Not yet:
+- roofs cut away over the hero (the conversations happen in a shed);
+- per-place level areas;
+- interactions (doors);
+- what event 84 is (Vani's walk to the fireplace);
+- the NPCs' own scripted moves (the in-game cutscenes: M18);
+- voice;
+- the conversation's speaker turning to the hero.
+
+## M18. In-game cutscenes and their camera (plan S9 G7)
+
+`viewer/igc_player.gd` plays an in-game cutscene (IGC) in the prologue. `viewer/prologue.tscn --igc=<id>` plays a chosen one before the quest. The first quest plays the game's opening by default; `--igc=0` plays none.
+
+What the files give:
+- **An IGC is an `EffectGroupDefinition` (group 14).** Its main group is `IGC_<code>_Main` or `Conv_<conversation>`. Each entry of `ptEffects[].tMsgTriggeredEvents.ptTriggerEvent[]` is a `TriggerEvent*` item that starts at `tConditions.tDelay`. `AddEffectGroup` starts a shot group (`IGC_<code>_<shot>`), whose own times are added to its start.
+- **The opening.** `IGC_POP_Main` (1039727, 211.6 s, 40 shots) is the game's opening: a rider in the snow, and the narrator's lines from the conversation `QST_Frac_Pro_Taiga_Cine_POP` (990263): „Sanktuarium nie było przeznaczone ludzkości…”. It ends at the locator `pop_origin`, the first quest's start (−923.2, 71.2, 81.3).
+- **Cutscenes with a conversation.** For example `Conv_QST_Frac_Pro_Taiga_Cine_CPD` (957326, 248.5 s) is the tavern scene. The quest `QST_Frac_Prologue_Taiga_02` (449858) waits for event 73 with `snoEffectGroup` 957326, the end of that cutscene. The conversation is named by the group (`Conv_` + its name) or by `snoConversation`.
+- **Objects.** `AddObject` places `dwID` at `szSpawnLocatorName` with its own local transform. `eAddType` 1 is the player's hero and 3 is an actor already in the world, for example `NPC_Frac_Prologue_Vani`. With no `eAddType`, a new object is made from `snoname`. Later shots reuse the object numbers.
+- **Scenery.** A shot also adds marker sets (group 24) as objects: `BG_POP_Mountains`, `POP_8510_Rocks`, `POP_8560_Cave`, the shots' lighting prefabs. Each is laid out with `marker_sets_layout` and its models are placed at the object's locator. The horse rides on that scenery, not on the stage world's own ground.
+- **The shot's origin.** An object with no `szSpawnLocatorName` stands at its shot group's `szOriginLocatorName`.
+- **The hero's cutscene clips.** The hero plays `AnimKey_IGC_<code><shot>` keys (group 29, e.g. `AnimKey_IGC_pop1010`). The hero's anim set does not map them; the clip is named for the class and sex: `IGC_POP_t3barbarianm_1010`, `IGC_POP_t3roguef_1010`, …. With it the hero sits on the horse.
+- **Clips.** `ActorPlayAnimation` (`dwActorID`, `snonameAnim`, `eAnimLoopMode`, `flOverriddenBlendTime`, `flAnimSpeedScale`). The hero's clips are named `AnimKey_IGC_*` and resolved through the hero actor's animation map.
+- **Locators.** A `sz*LocatorName` is a `gbid_hash` of the lowercased name, for example `pop_origin` = 1064635158 and `cpd_origin` = 1817322206.
+  - They are markers with `eType` 10 and no actor. `dwHash` is the name hash and the position is in the scene's own space.
+  - They are in the scenes' `(Cameras)` and `(IGC)` layers, for example `Sanctuary_Eastern_Continent_N11_E02 (Cameras)`.
+  - Scene layouts now list them (`locators`: hash, layer, position, rotation; 09).
+  - **The stage world.** The opening's shots 1010 to 5630 stand on locators `pop_origin_<shot>` that are only in the world `IGC_POP_Temp` (741094, 16 scenes; for example `pop_origin_1010` at (50, 50, 0) in `IGC_POP_Temp_S01_E01 (Game)`). That world is the opening's stage: mountains (`BG_POP_Mountains`), sky planes and snow. The prologue loads it in a second, hidden scene viewer, the world `IGC_<code>_Temp` of an `IGC_<code>_Main`. Objects whose locator is there are placed there, the hero included, and while the camera is on the stage, the stage is shown instead of the game's world. Only the last shots (7010 onwards) stand on `pop_origin` in the game's world.
+- **The camera.**
+  - `AddObject camera_rig` (actor 214045, appearance 214044) is a model with one bone and no mesh. `ActorPlayAnimation IGC_<code>_camera_<shot>` moves that bone at 30 fps.
+  - `AttachCamera` (`dwObjectID`, hardpoint 775886752 on bone 0, `fUseAnimationFieldOfView`) puts the camera on it.
+  - We measured the hardpoint's axes: the camera looks along its **+X**, with its +Z up. In the first CPD shot, +X points from the camera to `cpd_origin`, where the people stand.
+  - `CameraChangeFieldOfView` gives `aBeginFOV`/`aEndFOV` in radians, for example 0.314 (18°).
+- **Between shots.** The game cuts: each shot has one camera and lasts until the next one starts. At 201.7 s `PlayMovie` plays `RTC_POP_insert` (group 102, 1246701): a Bink 2 video in `base/child/1246701-0` (11 G102). We cannot play it yet.
+- **Fades.** `ScreenFade` (`tDuration`, `rgbaFadeColor`): with `dwTriggerFlags` 32 it fades to the colour, otherwise it fades back from it.
+- **Not yet read:** `CameraTransitionToObserver`, `CameraMoveToCameraMarker`, `ObjectFollowSpline`, `ObjectKeyFrame`, `Fade` (one added object: `dwObjectID` is the `dwID` of a `TriggerEventAddObject` in the same shot group, in all 27 `TriggerEventFade` events of the 640 shot groups read, for example 684558), `SetIGCMusic`, `IGCLightMode`, `PlayMovie`, `ShowCaptionUI`, `ObjectLookAt`.
+
+Ours:
+- **Hidden parts.** HYPOTHESIS: the game hides the parts of buildings in a shot's way by fade group. What the records hold: a shot group's `TriggerEventFadeGroup` names an `nFadeGroup` (620 events in the 640 shot groups read), and a prop's `tPrefabData` holds `eFadeMethod` and `nFadeGroup` (in `Frac_Buildings_Nevesk_Chapel_01`, 691392: method 4 and group 10 on 26 markers; also `Scos_Buildings_Tavern_01`, 623095). We read method 4 as "fades with its group"; the inn's walls and roof are group 10, 32 props. A layer's placed instance (`InstanceGroupInstance`) names the marker it was made from: `snoDebugMarkerSet` and `nDebugMarkerIndex`. `load_layout` reads that marker's `tPrefabData`, and layouts give `instance_fades` (and `instance_hides`, its `tIGCHideSettings.nHideGroup`).
+
+  The scene viewer keeps the placed props by group (`fade_nodes`). The cutscene player runs `TriggerEventFadeGroup {nFadeGroup, eBehavior}`: 0 hides the group, 1 shows it. Both take effect at once, which is our choice. Everything shows again at the end. In the tavern scene, group 10 goes out at 0.1 s, and groups 19 and 3443 have no props in the loaded layers.
+
+  The snow lying on the inn's roof is in no group, and the camera looked through it. So our own cut stays as well: the world's meshes that start more than 2.2 m above the cutscene's origin, within 14 m of it, are hidden while it plays. What hides such pieces in the game is OPEN.
+- **Cards.** `igc_snow_planeDrift_*` are drawn see-through (alpha 0.15) and `IGC_POP_Sky_Plain` is left out until their materials are read: drawn opaque, they hid the shot.
+- **Order.** Events are played in frames of 1/30 s, objects first, so that a clip or the camera finds the object added in the same frame.
+- **Lines.** A line is shown for `tDuration`, at least 1.5 s. A speaker without a name takes the last part of the conversation node's name.
+- **After the cutscene.** The hero's place and control are restored, and the quest starts.
+
+Checked:
+- **CPD (`--igc=957326`).** 263 events, 35 actors, 34 clips.
+  - The camera rides the rig's clip.
+  - At 14 s the picture shows the hero and Vani in the inn, from above, with the roof hidden.
+  - The Polish lines show, with Vani named.
+- **POP (`--igc=1039727`).** 887 events, 38 actors, 50 clips.
+  - The narrator's lines show in Polish.
+  - The camera changes with each shot.
+
+Not yet:
+- the stage's sky planes and snow drift planes are drawn white or grey: their materials are not read;
+- the movie `RTC_POP_insert`;
+- the hero riding the horse (`ObjectFollowSpline`, the horse's clips with the hero on it);
+- sky planes, snow particles, music and voice;
+- the game's own fade groups;
+- what starts the opening in the game;
+- the field of view from the camera clip.
+
+**M18a. A shot's weather.** A weather change (`WeatherDefinition`, group 47) gives the fog: `pathFogColor`, `pathFogStart` (m), `pathFogExponent` (density per m), `pathFogMaxOpacity` and `pathHeightFogStart` (m). In `IGC_POP_Weather_1010` (1197720) these are (156, 186, 202), 40, 0.004, 1 and 0. HYPOTHESIS: the game's fog thins with height (the record's only sign of it is `pathHeightFogStart`), so valleys are misty and peaks stay clear. Godot's own fog cannot do that, so the player draws it in a full-frame pass from the depth buffer (`viewer/height_fog.gdshader`). The fog builds up as exp(−d · exponent) from the start distance, times the mean of exp(−h / 100 m) along the ray, where h is the height above the height-fog start. The 100 m falloff is ours: the weather has no such value.
+
+**M18b. Vertex animation textures.** The opening's torch fires (`IGC_POP5510_torchFire_optimized_mesh` and its kin in shots 4030 to 6570) are meshes animated by textures (VAT), not particles. The player recognises them by their material: a lookup in slot 97, positions in slot 149, the value `Vert Anim VAT Use Auto Playback`. It draws them with `viewer/vfx_vat.gdshader`. What the data showed (1272004, 1272005, mesh 1271993):
+- each vertex's UV is the centre of its texel in the lookup (2048 × 702);
+- one frame takes ceil(vertices / 2048) rows, here 3, so the lookup holds 234 frames;
+- a lookup texel gives the data texel: u = (R · 256 + G) / 65535, v = (B · 256 + A) / 65535;
+- the position texel (RGBA16F, 1024 × 224) is the vertex in model space, in centimetres; the colour texel (slot 17) is HDR orange;
+- the mesh's last two triangles (UV (0, 1), at its box's corners) are not in the lookup; they are collapsed.
+
+Ours: 30 frames a second, additive blending, brightness = emissive multiplier × 0.001.
+
+## M19. Which actors show: visibility conditions (plan S9 G8)
+
+A marker can name a condition in `ptBase[].ptServerData[].snoPhasingVisibilityCondition` (a ConditionDefinition). The actor shows only while the condition holds. A condition's `ptRootCondition` is a tree:
+
+- `AnyLogicSubcondition` (or), `AllLogicSubcondition` (and), `NotLogicSubcondition`, each with `bNegate`;
+- leaves `QuestSubcondition {snoQuest, eState, nStepUID, eStepComparison}`.
+
+HYPOTHESIS: `eState` 1 is not started, 2 is in progress, at step `nStepUID` (-1 for any step), and 3 is completed. No field says so; the reading rests on counts over the 8,315 `QuestSubcondition` nodes of all 7,476 ConditionDefinition records (group 51):
+
+- states 1, 2 and 3 occur 433, 6,377 and 1,505 times, and 0 never does;
+- state 2 names a step in 5,652 of its 6,377 nodes, state 3 in 360 of 1,505, state 1 in 129 of 433;
+- of the conditions that are one un-negated quest leaf, those named "complete", "finished" or "done" use state 3 in 90 of 95, those named "active" or "in progress" use state 2 in 47 of 52, those named "available" use state 1 in 18 of 30.
+
+Not explained: what a step means with state 3 or 1. `eStepComparison` is 0 (7,987 times; taken as "equal") or 1 (328 times; not known, also taken as equal).
+
+`condition_holds` (core `game/condition.h`) decides a tree from quest progress (quest -> state, step). Leaves of any other type count as false and are counted as unknown.
+
+`SwStorage.set_quest_progress({quest: [state, step]})` makes layouts leave out the actors whose condition does not hold. An empty dictionary turns this off, which is what the viewers use. The prologue sets its quest in progress at its first phase.
+
+The prologue's layers name 11 such conditions:
+
+- Lorath at the gates, at the cross and in the house (`QST_Frac_Prologue_Ridge_02` at steps 20, 39, 170 or 174);
+- the monk after the barn;
+- the tower gate and portal;
+- herb and ore nodes for later tutorials;
+- penitent knights (`Campaign_Hell_NotComplete`, which holds: `QST_Hell_Lilith_01` not completed).
+
+At the game's start, the 3 Loraths, the monk and the tower gate are gone.
+
+`QST_Frac_Prologue_VaniCorpse` (1230326) has no condition. What keeps it out of view is its appearance: the actor's `snoAppearance` is `npcF_base_invisible` (471726), a blockout stand-in (its material is `Character_Blockout_Example_DUPLICATETHIS`, 425467). HYPOTHESIS: quest 449860 swaps in the corpse later (in the record, its third phase only names the actor as the target of an interaction, callback 122). Actors with an `*_invisible` appearance are not placed (W3d). An actor's own `ptServerData` condition counts when its marker names none.
+
+**Wargs.** The 30 `wildlife_warg_frac_prologue` markers in `Frac_Prologue_Base_Markers` have no condition: monsters by the road (team 19), there from the start. We place 28 of them in the walk's area. In the game they would attack. We have no fighting yet, so they stand or wander.
+
+Several opening shots (7xxx) are set in the world at `pop_origin`, by that road, so the wargs stood in every one of them. Now the world's actors are hidden while a cutscene plays, except those the cutscene takes itself (eAddType 3); they show again when it ends. The opening's only wolf-like creature is its own `IGC_POP_HeraldOfHatred` (object 8018, clip `IGC_POP_t3wolf_6550`, shot 6550 only).
+
+**Walk or run.** Nothing in the data forces walking at the start. The reverse links of all records that can be read (`swprobe refs`, 869,460 records scanned) say: no record points to `Player_Force_Walk` (652677), and only that power points to `Player_Walk` (139109). The player runs: `PlayerClassDefinition.flAttributesRunSpeed` is 4.5 m/s, and walking is 1.2 m/s.
+
+**Phases and the chain (G9).** Conditions are decided again at each quest phase (`SwStorage.condition_holds`, `scenes.gd show_conditions()`). Actors and props whose condition fails are placed hidden rather than left out, so that a later phase can show them. Hidden actors do not wander and do not block the hero. A cutscene hides only the world actors that were visible, and shows only those again.
+
+The prologue runs the chain `Frac_Prologue_Taiga` (QuestChainDefinition 449532, `arSteps`):
+
+449536 → 449539 → 449858 → 449860 → 652901 (`_03b`) → 449862 (`Ridge_01`) → 669615 (`Ridge_02`).
+
+A finished quest counts as completed (state 3) in the conditions.
+
+When the next quest's objective and the hero lie inside the loaded world, and the quest names no new layer, it goes on there. Otherwise the world is loaded again round the new quest's start; that is our simplification, since the game streams its world. A cutscene plays only once.
+

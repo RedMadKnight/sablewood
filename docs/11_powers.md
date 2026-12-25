@@ -1,0 +1,149 @@
+# 11. File survey, part 8: powers (group 29) and effect groups (group 14)
+
+Group 29 (`PowerDefinition`) has 10,321 SNOs: player skills, passives, legendary and paragon powers, monster attacks, item and shrine effects. Group 14 (`EffectGroupDefinition`) has 35,471 SNOs: the visual and audio side of casts, hits, deaths and scripted moments.
+
+Measured on build 3.3.1.74542 with these `swsurvey` commands, reading from disk only:
+
+- `shape 29` and `shape 14`, over all records;
+- `formulas 29`, which reads every text formula of the group;
+- `rec <id>`, one record as JSON.
+
+10,308 powers and 35,340 effect groups read; the 13 and 131 that do not are exactly the encrypted SNOs of these groups (`11_helper_tables.md` EN1). Meanings of enum numbers are HYPOTHESIS unless stated.
+
+## PW1. A power record
+
+A `PowerDefinition` has 217 fields. Grouped by role, with examples from `Sorcerer_FireBolt` (153249):
+
+- **Identity and tags.** `szInternalName`, `tPrimaryTag` and `arSkillTags`, whose skill tags are GBIDs; `eSkillCat`, `eCategory`, `bIsBasicAttack`, `bIsPassive`, `snoClassRequirement`, `bMustBeLearned`.
+- **Use.** `ePowerTargetingType`, `bCastTargetEnemies`, `bCastTargetAllies`, `bRequiresActorTarget`, `bWalksCloserIfOutOfRange`, `bRequiresPathToTarget`, `eLOSCheck`, `bUsableInTown`, `bUsableInCombat`, `ePowerCancelCapability`.
+- **Costs and timing**, all text formulas (PW2): `tAttackSpeed`, `tCooldownTime`, `tMaxCharges`, `tRechargeTime`, `tChargeCost`, `tHealthCost`, `arResourceCosts` (`tMinRequired`, `tInitialCost`, `tChannellingCost`), `tAttackRadius`, `tCombatEffectChance`.
+- **State during the cast.** `bInvulnerableDuring`, `bUntargetableDuring`, `bCannotBeInterruptedDuring`, `bIgnoreGravityDuring`, and `arCCInfo`: 14 crowd-control entries, each with `tUsableDuringCC`, `tImmuneToCCDuring` and `tBreaksCC`.
+- **Animation.** `ePowerAnimPriority`, `eAnimationLayer`, `eAnimationBoneMasking`, `bPreplayAnimation`, `snoPowerAnimationOverride`. `arPhases` is set in 4,566 powers, mostly monster powers: `PowerPhaseOneShot` (3,442) and `PowerPhaseLoop` (885), with phase jumps such as `PhaseJumpAnimEnd` (1,899) and `PhaseJumpDurationReached` (151). Player skills take their clips from the actor's anim sets (10 S8).
+- **Effects.** `snoCastingEffectGroup` (e.g. `Sorc_fireBolt_cast`), `snoEffectGroupCastConfirmation`, the hit sounds `onHitSounds`, and per-payload hit effects (PW3).
+- **UI.** The icons `hIconNormal`, `hIconMouseover`, `hIconPushed` and `hIconInactive`, image handles in the atlas frame index (`11_ui.md` UI4); `bVisibleInUI`.
+- **Rules.** `ptScriptFormulas`, the numbered formulas `SF_0`, `SF_1`, …; `arPayloads`, what a hit does; `arBuffs`, effects over time; `arMods`, the upgrade choices of a skill; `arPetSpawns`.
+
+## PW2. Formulas
+
+Every `DT_STRING_FORMULA` field holds the formula as text and the size of a compiled form (`compiled_size`); the compiled bytes are not used here. Over all powers there are 987,701 formula fields:
+
+- 1,952 are empty;
+- 944,675 are a plain number;
+- 41,074 are expressions.
+
+Most expressions are in `ptScriptFormulas` (14,614), `tAttackSpeed` (9,683), buff durations (6,764), payload damage (`tDamage.tHitpointScalar`, 4,675), DoT damage (1,022), stack counts, CC timings, cooldowns, radii and resource costs.
+
+**What an expression can name** (counts of references):
+
+| Kind | Count | Examples and meaning |
+|---|---:|---|
+| `SF_n` | 25,761 | another script formula of the same power; 130 point past the power's own list |
+| attribute names | 12,263 | `Attacks_Per_Second_Total` (9,696), `sLevel` (skill rank, 1,096), `Level`, `Paragon_Level`, `Weapon_Damage_Min_Total`, `Hitpoints_Max_Total`, `Resistance_Total` |
+| `name#parameter` | 2,269 | a parametrized attribute: `AoE_Size_Bonus_Per_Power#Sorcerer_FireBolt`, `Resource_Cur#Fury`, `Resistance_Total#Cold`, `Affix_Value_1#Gloves_Unique_Sorc_101` |
+| function calls | 2,834 | 57 functions (below) |
+| `PowerTag.<power>."<name>"` | 2,726 | a value of another power, e.g. `PowerTag.SystemsTuningGlobals."Script Formula 0"` |
+| `Affix.<affix>."<name>"` | 1,599 | an affix's value, e.g. `Affix.S05_BSK_Generic_004."Static Value 1"` |
+| `Mod.<name>` | 805 | whether a skill upgrade is taken, e.g. `Mod.Upgrade3`, `Mod.UpgradeC` |
+| `SNO.<group>.<name>` | 717 | a SNO by name, e.g. `SNO.Affix.S05_BSK_Generic_004` |
+| `Owner.<…>` | 144 | the owner's attributes, for pets |
+| `DesignerVar.<…>` | 3 | a designer variable |
+
+376 distinct attribute names are used.
+
+**Functions.** The most used are:
+
+- `Table` (802 calls);
+- `RandomFloat` (377), `RandomInt`;
+- `AffixIsEquipped` (263), `ItemIsEquipped`;
+- `GetCollectiblePowerLevel` (166);
+- `Min`, `Max`, `Floor`, `Ceil`, `Round`, `POW` (in several spellings);
+- `TableHealthToFlat`;
+- paragon and glyph tests such as `ParagonGlyphAffixIsActive` and `ParagonNodeIsPurchased`;
+- class mechanics such as `RogueComboPointsEnabled` and `NecroPetPassiveIsActive`;
+- `SkillRank`;
+- `ComputeCritChance`, `ComputeArmorDamageReduction`, `ComputeResistanceDamageReduction`.
+
+Operators include `+ - * /`, comparisons and `? :`.
+
+**`Table(n, x)`** reads row n of the balance table `PowerFormulaTables` (SNO 1342, balance type 17), at column x. The table has 40 rows of 151 values, and the rows have no names. Only rows 23 and 32–39 are used: row 34 in 619 calls, 36 in 68, 37 in 59, 35 in 42. HYPOTHESIS: x is the skill rank or level (`sLevel` in most calls), so row 34 is a scaling curve that runs from 1 at rank 0 to 17.4 at the last column.
+
+**Example**, from `Sorcerer_FireBolt`:
+
+- `tAttackSpeed = Attacks_Per_Second_Total*1.25`;
+- `SF_4 = SF_13 * Table(34,sLevel)` with `SF_13 = 0.18`;
+- payload 0 deals `tDamage.tHitpointScalar = SF_4` and applies a buff whose duration is `SF_0`;
+- `SF_12 = Min(1.5, 1 + (AoE_Size_Bonus_Per_Power#Sorcerer_FireBolt / 2) + SF_11)`.
+
+So a re-implementation needs a small expression evaluator, the attribute names, and the tables. It does not need compiled code.
+
+## PW3. Payloads, buffs, mods
+
+**Payloads.** There are 6,229 payloads in 3,431 powers, up to 25 in one. Each has:
+
+- `dwID` and `dwPayloadId`;
+- `tDamage` (`eType`, `tHitpointScalar`, `tFlatLevel`), `tDamageVariance`, `eForcedDamageType` (values 0–6: physical and the elements, HYPOTHESIS);
+- `eClassBaseDamageScalar`, per class 0–7;
+- `tHeal`, `tFortifiedHealth`, `tApplyFreeze`, `tApplyChillAmount`, `bApplyVulnerableDebuff`;
+- `arBuffsToApply`, whose `dwBuffToUseDataID` is the `dwID` of a buff of the same power (checked on `Sorcerer_FireBolt`: both payloads point at their buffs);
+- hit effects `snoNormalHitEffectGroup` (e.g. `actor_getHit_firebolt`) and `snoTargetImpactEffectGroup`.
+
+**Buffs.** There are 20,055 buffs in 7,256 powers, up to 65 in one. Each has:
+
+- `dwID` and `dwBuffId`;
+- `tDuration`, `bInfinite` (9,634), `tMaxStackCount`, `tMaxExtendDuration`;
+- `tDOT`, `tDamageShield`, `tCrowdControl` (`tSlowAmount`, `tChillAmount`, `tStaggerMultiplier`);
+- `bHarmful`, `bDealsDOT`;
+- `bVisibleInUI`, `hIcon`, `bShowDuration`, and shader map overrides.
+
+**Mods.** `arMods` holds a skill's upgrades: `szName` (a label hash), `dwModId`, `dwModMask`, `nMaxPoints`, `eModType`, skill tags to add or remove, and icon overrides. Formulas test them as `Mod.<name>`.
+
+## PW4. Effect groups
+
+An `EffectGroupDefinition` has:
+
+- `flDuration` and `dwEffectFlags`;
+- `ptEffects`, its items (361,093 in all);
+- `arSortedEffectIndices`, `nEffectWeightMethod`;
+- `tFallbackEffect`, always empty (`TriggerEventNull`);
+- `snoPower`, `snoPowerEffectParam`, `snoConversation`;
+- `ptHardpoints`, `szOriginLocatorName`, `tLoopDelay`.
+
+An item can be limited to surfaces (`snoSurfaces`), weapon item types, actor variants or monster archetypes, so a hit plays the right sound on stone or flesh. HYPOTHESIS: `dwWeight` picks one of several at random.
+
+Each item holds one `MsgTriggeredEvent`: a message key (`dwMsgKey`, 5000 in 329,014 items) and one trigger event. The event types are:
+
+| Event | Count | What it does |
+|---|---:|---|
+| `AddObject` | 107,384 | attaches an object at a hardpoint: particles (group 27, 66,965), actors (11,283), sounds (10,248), lights (23, 5,635), weather (47, 5,166), marker sets, explosions, shakes, ambient sounds, fog volumes, crowds, vibration |
+| `SpawnObject` | 48,781 | places an object in the world: sounds (29,338), particles (14,536), explosions, actors, lights, shakes |
+| `Foley` | 43,393 | a foley sound from a sound table (group 79) |
+| `ActorPlayAnimation` | 19,784 | plays an animation on the actor |
+| `ObjectLookAt`, `ObjectTurnToFace`, `ObjectTurnToOriginalFacing` | 43,135 | turns actors |
+| `AddEffectGroup` | 14,942 | starts another effect group |
+| `CameraTransitionToObserver`, `AttachCamera`, `CameraChangeNearFarPlanes` | 15,125 | camera work in scripted scenes |
+| `PlayConversationLine` | 12,864 | plays a conversation node (`dwConversationNodeID`, `11_conversations.md`) |
+| `Footstep`, `Voice`, `SetAudioState` | 23,826 | sound |
+| `FadeOtherPlayers`, `Fade`, `HitFlash`, `ChangeLook`, `AddTrail`, `AddRope`, `EnableRagdoll`, `DisableConstraint`, `ActorMovement` | | presentation |
+
+So effect groups are also the track format of in-game cutscenes: camera, animation, conversation lines and fades in one group.
+
+## PW5. Links
+
+- A power points to effect groups (cast, cast confirmation, hits), sounds, conversations, linked passive powers, enchantment and mount powers, requirements (class, skill, item, condition in group 51), and GBIDs (skill tags, seasonal tags).
+- An effect group points back to its power, and to particles, actors, sounds, lights, weather, explosions, shakes, sound tables and animations by name.
+- Formulas reach affixes (group 104), other powers, attributes and balance tables by name (PW2).
+- Actors carry their power lists. Classes carry skill kits (group 39) and skill trees.
+
+## PW6. What a re-implementation needs
+
+- An expression evaluator for PW2 formulas.
+- An attribute store with the 376 names.
+- `PowerFormulaTables`.
+- The rules that turn a payload into damage. They are in the game's code, not in the files: the formulas give the inputs; crits, resistances and armor come from functions such as `ComputeCritChance`.
+- Playback of effect groups: one handler per trigger event type, starting with `AddObject`, `SpawnObject`, `ActorPlayAnimation` and the sounds.
+
+## PW7. Reader
+
+- `swsurvey formulas <group> <defs>` gives the counts in PW2 for any group with formulas, e.g. 29 or 104 (affixes).
+- `swsurvey rec <id> <defs>` prints a power or an effect group.
+- `swsurvey shape 29|14 <defs>` lists every field path.

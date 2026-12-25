@@ -1,0 +1,127 @@
+# 11. File survey, part 9: worlds, zones, subzones, level areas, dungeon tiles
+
+`09_world.md` describes how one scene is drawn: instances, markers, terrain, navigation, lights. This part covers how scenes make up worlds, and how worlds group into zones, subzones and level areas. It also covers how dungeons are built from tiles.
+
+Measured on build 3.3.1.74542 with these `swsurvey` commands, reading from disk only:
+
+- `dumpgroup <group>`, every record of a group as JSON lines;
+- `shape <group>`;
+- `depedges`, every DependencyTable edge.
+
+All records of groups 22, 33, 48, 80, 86, 92 and 158 read, none fail. Enum meanings are HYPOTHESIS unless stated.
+
+## WD1. The hierarchy
+
+| Group | Type | Count | Holds |
+|---|---|---:|---|
+| 158 | `ZoneDefinition` | 13 | a region of the map: `Scosglen`, `Fractured_Peaks`, `Dry_Steppes`, `Kehjistan`, `Hawezar`, `Skovos`, `Nahantu`, `Hell`, two hubs, and `Teganze_Plains` and `Jakarta`, which have one subzone each. A zone has loading images, `snoRaid` and `snoNightmareSigil` |
+| 80 | `SubzoneDefinition` | 730 | a part of a zone, or one dungeon |
+| 92 | `TerritoryDefinition` | 102 | a colour only (`color`); 111 open-world subzones name one, e.g. `Frac_Glacier` |
+| 22 | `LevelAreaDefinition` | 2,732 | a named area: its weather, audio, fog of war, services |
+| 48 | `WorldDefinition` | 882 | a world: the open world, a dungeon, a town interior, a front-end scene |
+| 33 | `SceneDefinition` | 4,044 | a scene or tile (`09_world.md` W1) |
+| 86 | `WorldStateDefinition` | 868 | a named state with flags, e.g. `DailyReset`, `DGN_DailyDungeon`, `Bounty_WE_Tier3_Step_Ashava` |
+
+**Subzones.**
+
+- A subzone names:
+  - its zone (`snoZoneParent`): 728 of 730 do;
+  - its main world (`snoPrimaryWorld`): 727;
+  - its level areas (`arLevelAreas`);
+  - its territory;
+  - its marker sets per world (`arWorldMarkerSets`).
+- Measured:
+  - `eType` 0, 122 subzones: all have an open-world kind of main world (layout 1, WD2), e.g. `Scos_Strand`;
+  - `eType` 2, 608 subzones: all have a dungeon main world (layout 2), e.g. `DGN_Scos_Oldstones`.
+- 1,040 level areas belong to some subzone, and 262 of them to more than one. These are mostly the transfer areas between two subzones (`Frac_Transfer_Tundra_N_Glacier_01`). The other 1,692 are reached only through worlds (WD3) or scene grids (09 W5a).
+
+**Marker set layers.** A subzone's `arWorldMarkerSets` are marker sets placed on its world. They are named `<subzone> (<layer>)`: `Game`, `Ambient`, `Events`, `Game_Public`, `Game_Private`, a quest (`QST_Frac_Ancients_Call`), a season (`S15_NightmareRifts`), a town state (`Town_Yelesna_Base`), a door state (`Frac_GV_MinesDoors_Open`). Across 730 subzones there are 917 such entries. HYPOTHESIS: the server turns layers on and off by quest, season and world state. 14 layer names equal a world state's name, and world states are named by group 21 (756 edges), group 87 (780, server) and subzones (112).
+
+**Level areas.** A level area has:
+
+- `dwFlags`;
+- `snoWeather` (994 areas), `snoAudioContext` (1,467), `snoFogOfWar` (1,009, group 123);
+- `rgbaDebugColor`, `rgbaMapTextColor`;
+- `tServices.arVendors`: 20 flags for which vendor services the area offers;
+- `arActorServices` (group 167, in 93 areas), e.g. `Frac_Kyovashad` lists `Stash`, `Healer`, `Vendor_Weapons`, `Crafter_Blacksmith`;
+- `snoCampaignTownCondition` (a condition, group 51, in 5 areas);
+- `tRequirementsToBeActive.arSeasons`.
+
+## WD2. Worlds
+
+`eLayoutType` splits the worlds:
+
+| Value | Worlds | What |
+|---|---:|---|
+| 0 | 42 | no layout: `Limbo`, `PaperDoll_<class>` and tests |
+| 1 | 36 | fixed scene chunks: `Sanctuary_Eastern_Continent` (69068), `Frac_Underworld`, the character select and wardrobe worlds |
+| 2 | 804 | dungeons built from tiles at run time (WD3) |
+
+Other world fields:
+
+- `flGridSize` is 96 in all worlds;
+- `snoSubzoneDefault`;
+- `gbidDungeonArchetype` (803 worlds);
+- `arDesignerFeatureFlags`;
+- `nMonsterLevelOverride`;
+- `bRandomDungeonWorld` (86);
+- `tEnvironment` and cloud textures;
+- `arRegionBoundaries` (305 in 4 worlds).
+
+Scene chunks (09 W5) are only in layout 1 worlds and a few others: 77 worlds, 1,555 chunks.
+
+In the open world, each chunk's `tSceneSpec` sets only `arSubzones` (1,153 of 1,220 chunks). The subzones a chunk belongs to are listed there with `eRelationType`. Level areas come from the scene's own grid (09 W5a).
+
+## WD3. Dungeon tiles
+
+**Tile exits.** `SceneDefinition.eDRLGTileType` is a 4-bit mask of a tile's exits: N = 1, S = 2, E = 4, W = 8. This was checked against scene names that end in exit letters (`ProtoDun_Crypt_NSE_01` has 7): 1,739 match. The 27 that differ are special pieces, for example an end cap or a flexible POI with value 15.
+
+- 2,383 scenes set the field.
+- 1,661 have 0: open-world chunks, interiors, menus.
+- All 15 masks occur; the most common is 15 (four exits, 451 scenes).
+- Most tiles are 32 × 32 m (3,671 scenes); bigger pieces are 64 or 96 m.
+
+**`arLevelAreaEdges`** (793 scenes) lists pairs of level areas that meet in the scene, with point groups along the edge.
+
+**Tile sets are on the server.** A layout 2 world holds:
+
+- `arDRLGFloors`: its floors, which are worlds. 718 list themselves first, and other floors follow, e.g. `CSD_Hawe_SailtoSkovos_Boat` with `_02` and `_03`;
+- `arDRLGLevelAreas`;
+- no tile list.
+
+The tile list is in group 83, which has no records in the client (`11_helper_tables.md` DT5). The DependencyTable still gives its edges:
+
+- every layout 2 world depends on 1 to 59 group 83 ids. No other world does;
+- the 993 group 83 ids depend on scenes (4,030 edges) and on other group 83 ids (1,955).
+
+On `DGN_Scos_Oldstones` (159379) the group 83 ids are pools of tiles by role:
+
+| Group 83 id | Scenes | Exit masks |
+|---|---|---|
+| 489507 | `ProtoDun_Root_{N,S,E,W}_Entrance_01` | 1, 2, 4, 8 |
+| 489651 | `ProtoDun_Root_<exits>_01`, one of each | all 15 |
+| 489701 | `ProtoDun_Root_{N,S,E,W}_Arena_01` | 1, 2, 4, 8 |
+| 489714 | `ProtoDun_Root_FLEX_POI_BossRoom` | 6 |
+| 490237 | `ProtoDun_Root_{NS,EW}_TR8_01/02` | 3, 12 |
+| 765482 | `ProtoDun_Root_{NS,EW}_POI_HoldoutTunnel_01` | 3, 12 |
+
+869 of the 993 ids name only tiles with an exit mask.
+
+HYPOTHESIS: the server picks an entrance, then fills a grid with tiles whose exits match their neighbours. It adds arenas, transitions and a boss room from their pools, and sends the client the resulting chunks.
+
+So the client files hold every tile and its exits, but not the rules that join them. A re-implementation must write its own generator over these pools. The pools are known from the DependencyTable, but the role of each pool is known only by its scene names.
+
+## WD4. Links
+
+- zone → loading images, raid (group 156), nightmare sigil (item, group 73);
+- subzone → zone, territory, main and secondary worlds, level areas, marker sets per world, destination level area and entrance name (`dwEntranceNameToFind`, a `DT_STARTLOC_NAME`);
+- world → default subzone, level areas, floors, dungeon archetype (GBID), spawning preset (group 153, server), required materials, and group 83 (server) through the DependencyTable;
+- scene chunk → scene, subzones, and in dungeons the previous world, level area and entrance;
+- scene → appearance, layers, level area grid, audio grid, fog mask, navigation (09 W6);
+- level area → weather, audio context, fog of war, observer, services.
+
+## WD5. Reader
+
+- `swsurvey dumpgroup <group> <defs> [locale]` writes every record of a group as one JSON line, `{"id","name","r"}`, for scripts like the ones that produced WD1–WD3.
+- `swsurvey depedges [locale]` writes every DependencyTable edge as `group sno group sno`.
+- `swprobe worlds` and `swprobe areas` (09 W5) list scene chunks and level areas.

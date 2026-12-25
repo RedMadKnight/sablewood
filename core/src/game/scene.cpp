@@ -1,0 +1,1029 @@
+#include "scene.h"
+#include "condition.h"
+
+#include <algorithm>
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <cmath>
+
+#include "../bytes.h"
+#include "appearance.h"
+#include "record.h"
+#include "sno_store.h"
+#include "types.h"
+
+namespace sw::game {
+
+using json::Value;
+
+namespace {
+
+int32_t sno_of(const Value *v) {
+	if (!v || v->is_null()) return -1;
+	if (v->is_object()) {
+		auto s = v->find("sno");
+		return s ? int32_t(s->as_int(-1)) : -1;
+	}
+	return int32_t(v->as_int(-1));
+}
+
+std::array<float, 3> vec3(const Value *v, std::array<float, 3> def) {
+	if (!v || !v->is_array() || v->items.size() < 3) return def;
+	return {float(v->items[0].num), float(v->items[1].num), float(v->items[2].num)};
+}
+
+// PRTransform {q {x,y,z,w}, wp [3]}
+void transform_of(const Value *t, std::array<float, 3> &p, std::array<float, 4> &q) {
+	if (!t) return;
+	p = vec3(t->find("wp"), p);
+	if (auto r = t->find("q"); r && r->is_object()) {
+		const char *k[] = {"x", "y", "z", "w"};
+		for (int i = 0; i < 4; ++i)
+			if (auto c = r->find(k[i])) q[size_t(i)] = float(c->num);
+	}
+}
+
+SceneTerrain terrain_of(const Value &hf, const Value &marker, const Bytes &payload) {
+	SceneTerrain t;
+	transform_of(marker.find("transform"), t.position, t.rotation);
+	auto sc = vec3(marker.find("vecScale"), {0, 0, 0});
+	t.size_x = sc[0], t.size_y = sc[1];
+	if (auto d = hf.find("nHeightSampleDensity")) t.density = int(d->as_int());
+	if (auto ty = marker.find("eType")) t.water = ty->as_int() == 9;
+	// W4c: a water surface's height texels do not read as terrain heights (values up to 1.6e7);
+	// it is drawn flat at the marker's height, so only its grid size is taken.
+	t.material = sno_of(hf.find("snoBaseMaterial"));
+	auto tex = hf.find("arAtlasTextures");
+	auto lines = hf.find("arLines");
+	if (!tex || !tex->is_array() || !lines || !lines->is_array() || lines->items.empty()) return t;
+	// Section sizes: each line is one row of sections, the same heights across a line.
+	std::vector<int> row_h, col_w;
+	for (auto &l : lines->items) {
+		auto secs = l.find("arSections");
+		if (!secs || !secs->is_array() || secs->items.empty()) return t;
+		row_h.push_back(int(secs->items[0].find("nHeight") ? secs->items[0].find("nHeight")->as_int() : 0));
+		if (col_w.empty())
+			for (auto &sct : secs->items) col_w.push_back(int(sct.find("nWidth") ? sct.find("nWidth")->as_int() : 0));
+	}
+	int cells_x = 0, cells_y = 0;
+	for (int w : col_w) cells_x += w;
+	for (int h : row_h) cells_y += h;
+	t.samples_x = cells_x + 1, t.samples_y = cells_y + 1;
+	t.raw.assign(size_t(t.samples_x) * size_t(t.samples_y), 0);
+	// W4b: each section has its own baked layers; the field's list holds each material once.
+	auto palette_of = [&](const Value &sec) {
+		std::vector<int> ids;
+		if (auto bl = sec.find("arBakedLayers"); bl && bl->is_array())
+			for (auto &x : bl->items) {
+				int32_t m = sno_of(&x);
+				auto it = std::find(t.layers.begin(), t.layers.end(), m);
+				if (it == t.layers.end()) t.layers.push_back(m), it = t.layers.end() - 1;
+				ids.push_back(int(it - t.layers.begin()));
+			}
+		return ids;
+	};
+	for (auto &l : lines->items)
+		if (auto secs = l.find("arSections"); secs && secs->is_array())
+			for (auto &sct : secs->items) palette_of(sct);
+	int y0 = 0;
+	for (size_t li = 0; li < lines->items.size(); ++li) {
+		auto &secs = lines->items[li].find("arSections")->items;
+		// A section's place is the sum of the widths before it, whether those have heights or not:
+		// one without a height texture (nTextureIndex -1, flat at 0) kept its place empty, and the
+		// sections after it in the line must not move into it (they were drawn one section to the
+		// left: a 5 m pit under the prologue's fleeing horse).
+		int next_x = 0;
+		for (size_t si = 0; si < secs.size() && si < col_w.size(); ++si) {
+			const int x0 = next_x;
+			next_x += col_w[si];
+			auto info = secs[si].find("tBakedHeightTextureInfo");
+			if (!info) continue;
+			int ti = int(info->find("nTextureIndex") ? info->find("nTextureIndex")->as_int(-1) : -1);
+			int xo = int(info->find("nXOffset") ? info->find("nXOffset")->as_int() : 0);
+			if (ti < 0 || size_t(ti) >= tex->items.size() || t.water) continue;
+			auto &tx = tex->items[size_t(ti)];
+			// W4c: heights are format 0 (4 bytes a texel); other formats (e.g. 42 on water) are not read.
+			if (auto f = tx.find("eFormat"); f && f->as_int() != 0) continue;
+			int aw = int(tx.find("nWidth")->as_int()), ah = int(tx.find("nHeight")->as_int());
+			auto texels = tx.find("arTexels");
+			int64_t off = texels && texels->find("external_offset") ? texels->find("external_offset")->as_int() : -1;
+			if (off < 0 || size_t(off) + size_t(aw) * size_t(ah) * 4 > payload.size()) continue;
+			// The last section of a row and column also gives the closing sample.
+			int nx = col_w[si] + (si + 1 == col_w.size() ? 1 : 0), ny = row_h[li] + (li + 1 == row_h.size() ? 1 : 0);
+			for (int y = 0; y < ny; ++y)
+				for (int x = 0; x < nx; ++x) {
+					int ax = xo + terrain_border + x, ay = terrain_border + y;
+					if (ax >= aw || ay >= ah) continue;
+					uint32_t v = rd_u32le(payload.data() + off + (size_t(ay) * size_t(aw) + size_t(ax)) * 4);
+					t.raw[size_t(y0 + y) * size_t(t.samples_x) + size_t(x0 + x)] = float(int64_t(v) - 0x800000) / 256.0f;
+				}
+		}
+		y0 += row_h[li];
+	}
+	// W4e: the triangles the game draws (tIndicesInfo into arIndices, 16-bit). A section's vertices
+	// are its samples in rows of 33 (a section is at most 32 cells wide; a narrower one keeps the
+	// row length: measured on sections 10, 18 and 32 wide); a field leaves out the cells outside its
+	// outline (a building's floor: 321 of the inn's 768 cells). Kept only when every section's list
+	// reads as triangles inside one cell each; otherwise the whole grid is drawn, as before.
+	if (auto ia = hf.find("arIndices"); ia && !t.water) {
+		int64_t ioff = ia->find("external_offset") ? ia->find("external_offset")->as_int(-1) : -1;
+		int64_t isize = ia->find("external_size") ? ia->find("external_size")->as_int(0) : 0;
+		bool ok = ioff >= 0 && isize > 0 && size_t(ioff + isize) <= payload.size();
+		std::vector<uint32_t> tris;
+		const int ROW = 33;
+		int sy0 = 0;
+		for (size_t li = 0; ok && li < lines->items.size(); ++li) {
+			auto &secs = lines->items[li].find("arSections")->items;
+			int sx0 = 0;
+			for (size_t si = 0; ok && si < secs.size() && si < col_w.size(); ++si) {
+				const int w = col_w[si], h = row_h[li];
+				auto info = secs[si].find("tIndicesInfo");
+				int64_t first = info && info->find("nIndexOffset") ? info->find("nIndexOffset")->as_int(-1) : -1;
+				int64_t count = info && info->find("nIndexCount") ? info->find("nIndexCount")->as_int(0) : 0;
+				if (first < 0 || count % 3 != 0 || (first + count) * 2 > isize) {
+					ok = false;
+					break;
+				}
+				for (int64_t k = 0; ok && k < count; k += 3) {
+					int vx[3], vy[3];
+					for (int c = 0; c < 3; ++c) {
+						const uint8_t *q = payload.data() + ioff + (first + k + c) * 2;
+						int v = int(q[0]) | (int(q[1]) << 8);
+						vx[c] = v % ROW, vy[c] = v / ROW;
+						if (vx[c] > w || vy[c] > h) ok = false;
+					}
+					int dx = std::max({vx[0], vx[1], vx[2]}) - std::min({vx[0], vx[1], vx[2]});
+					int dy = std::max({vy[0], vy[1], vy[2]}) - std::min({vy[0], vy[1], vy[2]});
+					if (dx != 1 || dy != 1) ok = false;
+					for (int c = 0; ok && c < 3; ++c) tris.push_back(uint32_t((sy0 + vy[c]) * t.samples_x + sx0 + vx[c]));
+				}
+				sx0 += w;
+			}
+			sy0 += row_h[li];
+		}
+		if (ok) t.triangles = std::move(tris), t.has_triangles = true;
+	}
+	// W4b: the mask atlas, by the same layout (border 4 texels), at its own resolution. A section
+	// with n layers has ceil((n - 1) / 4) masks: mask k holds layers 4k+1..4k+4 in R, G, B, A, the
+	// texel's bytes stored B, G, R, A; the FIRST layer takes what the others leave of 255. Measured:
+	// neighbouring sections overlap by their borders, and read so their weights agree there to 0.005
+	// (of 2), against 1.0 with the last layer as the rest. Each texel keeps its four heaviest layers,
+	// rescaled to sum 255.
+	{
+		// a section with one layer has no mask of its own (its layer covers it): the mask size and
+		// atlas come from the first section that has one, or a tile whose corner section has a
+		// single layer was drawn without any texture
+		const Value *mi = nullptr;
+		for (auto &l : lines->items) {
+			for (auto &sct : l.find("arSections")->items)
+				if (auto m = sct.find("arBakedMaskTexturesInfo"); m && m->is_array() && !m->items.empty()) {
+					mi = m;
+					break;
+				}
+			if (mi) break;
+		}
+		if (mi && mi->is_array() && !mi->items.empty()) {
+			int ti = int(mi->items[0].find("nTextureIndex")->as_int(-1));
+			if (ti >= 0 && size_t(ti) < tex->items.size()) {
+				auto &tx = tex->items[size_t(ti)];
+				bool fmt0 = !tx.find("eFormat") || tx.find("eFormat")->as_int() == 0;
+				int aw = fmt0 ? int(tx.find("nWidth")->as_int()) : 0, ah = int(tx.find("nHeight")->as_int());
+				int sw_ = int(mi->items[0].find("nWidth")->as_int()) - 2 * terrain_border, sh = ah - 2 * terrain_border;
+				auto texels = tx.find("arTexels");
+				int64_t off = texels && texels->find("external_offset") ? texels->find("external_offset")->as_int() : -1;
+				if (sw_ > 0 && sh > 0 && off >= 0 && size_t(off) + size_t(aw) * size_t(ah) * 4 <= payload.size()) {
+					t.mask_w = sw_ * int(col_w.size()), t.mask_h = sh * int(row_h.size());
+					t.mask.assign(size_t(t.mask_w) * size_t(t.mask_h) * 4, 0);
+					t.mask_ids.assign(t.mask.size(), 0);
+					for (size_t li = 0; li < lines->items.size(); ++li) {
+						auto &secs = lines->items[li].find("arSections")->items;
+						for (size_t si = 0; si < secs.size() && si < col_w.size(); ++si) {
+							std::vector<int> ids = palette_of(secs[si]);
+							auto m = secs[si].find("arBakedMaskTexturesInfo");
+							if (ids.empty()) continue;
+							if (!m || !m->is_array() || m->items.empty()) {  // one layer, no mask
+								for (int y = 0; y < sh; ++y)
+									for (int x = 0; x < sw_; ++x) {
+										size_t dst = ((size_t(li) * size_t(sh) + size_t(y)) * size_t(t.mask_w) + si * size_t(sw_) + size_t(x)) * 4;
+										t.mask[dst] = 255, t.mask_ids[dst] = uint8_t(std::min(ids[0], 255));
+									}
+								continue;
+							}
+							std::vector<int> xos;
+							for (auto &e : m->items) xos.push_back(int(e.find("nXOffset")->as_int()));
+							std::vector<std::pair<int, int>> w(ids.size());
+							for (int y = 0; y < sh; ++y)
+								for (int x = 0; x < sw_; ++x) {
+									int ay = terrain_border + y;
+									static const int byte_of[4] = {2, 1, 0, 3};
+									int taken = 0;
+									for (size_t i = 1; i < ids.size(); ++i) {
+										size_t c = i - 1;
+										int ax = (c / 4 < xos.size() ? xos[c / 4] : -aw) + terrain_border + x;
+										int v = 0;
+										if (ax >= 0 && ax < aw && ay < ah) v = payload[size_t(off) + (size_t(ay) * size_t(aw) + size_t(ax)) * 4 + size_t(byte_of[c % 4])];
+										taken += v;
+										w[i] = {v, ids[i]};
+									}
+									w[0] = {std::max(0, 255 - taken), ids[0]};
+									std::partial_sort(w.begin(), w.begin() + std::min<size_t>(4, w.size()), w.end(),
+													  [](auto &a, auto &b) { return a.first > b.first; });
+									int sum = 0;
+									for (size_t k = 0; k < 4 && k < w.size(); ++k) sum += w[k].first;
+									size_t dst = ((size_t(li) * size_t(sh) + size_t(y)) * size_t(t.mask_w) + si * size_t(sw_) + size_t(x)) * 4;
+									for (size_t k = 0; k < 4 && k < w.size(); ++k) {
+										t.mask[dst + k] = uint8_t(sum > 0 ? (w[k].first * 255 + sum / 2) / sum : (k == 0 ? 255 : 0));
+										t.mask_ids[dst + k] = uint8_t(std::min(w[k].second, 255));
+									}
+								}
+						}
+					}
+				}
+			}
+		}
+	}
+	return t;
+}
+
+using V3 = std::array<float, 3>;
+using Q4 = std::array<float, 4>;  // x, y, z, w
+
+Q4 qmul(const Q4 &a, const Q4 &b) {
+	return {a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+			a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]};
+}
+
+V3 qrot(const Q4 &q, const V3 &v) {
+	Q4 p{v[0], v[1], v[2], 0}, c{-q[0], -q[1], -q[2], q[3]};
+	auto r = qmul(qmul(q, p), c);
+	return {r[0], r[1], r[2]};
+}
+
+// W3b: a nested marker set's content, placed by its marker: p' = P + R (S p), r' = R r, s' = S s.
+struct Frame {
+	V3 p{0, 0, 0};
+	Q4 q{0, 0, 0, 1};
+	V3 s{1, 1, 1};
+	void apply(V3 &pos, Q4 &rot, V3 &scale) const {
+		V3 sp{pos[0] * s[0], pos[1] * s[1], pos[2] * s[2]};
+		auto r = qrot(q, sp);
+		pos = {p[0] + r[0], p[1] + r[1], p[2] + r[2]};
+		rot = qmul(q, rot);
+		scale = {scale[0] * s[0], scale[1] * s[1], scale[2] * s[2]};
+	}
+};
+
+struct EffectPart {
+	V3 position{0, 0, 0};
+	Q4 rotation{0, 0, 0, 1};
+	float scale = 1;
+	int32_t particle = -1;  // else a light
+	SceneLight light;
+};
+
+}  // namespace
+
+int terrain_border = 4;
+float terrain_unit = 0.01f;  // W4a: centimetres
+
+float SceneTerrain::raw_at(float x, float y) const {
+	if (raw.empty() || density <= 0) return 0;
+	float fx = (x - position[0]) * float(density), fy = (y - position[1]) * float(density);
+	fx = std::clamp(fx, 0.0f, float(samples_x - 1)), fy = std::clamp(fy, 0.0f, float(samples_y - 1));
+	int ix = std::min(int(fx), samples_x - 2), iy = std::min(int(fy), samples_y - 2);
+	float tx = fx - float(ix), ty = fy - float(iy);
+	auto at = [&](int a, int b) { return raw[size_t(b) * size_t(samples_x) + size_t(a)]; };
+	return (at(ix, iy) * (1 - tx) + at(ix + 1, iy) * tx) * (1 - ty) + (at(ix, iy + 1) * (1 - tx) + at(ix + 1, iy + 1) * tx) * ty;
+}
+
+namespace {
+
+// The first key's value of an InterpolationPath (ptArrayNodes[0].tValueMin), or null.
+const Value *first_key(const Value *path) {
+	if (!path) return nullptr;
+	auto n = path->find("ptArrayNodes");
+	if (!n || !n->is_array() || n->items.empty()) return nullptr;
+	return n->items[0].find("tValueMin");
+}
+
+float first_float(const Value *path, float def) {
+	auto v = first_key(path);
+	return v && v->kind == Value::Kind::Number ? float(v->num) : def;
+}
+
+bool light_from_instance(const Value *t, SceneLight &l);
+
+bool light_of(const Value &base, const Value &marker, SceneLight &l) {
+	transform_of(marker.find("transform"), l.position, l.rotation);
+	l.sno = sno_of(marker.find("snoname"));
+	return light_from_instance(base.find("tInstanceData"), l);
+}
+
+// W7: LightInstanceData (in a light marker, a LightDefinition, or an effect's AddObject event).
+bool light_from_instance(const Value *t, SceneLight &l) {
+	if (!t) return false;
+	if (auto e = t->find("eType")) l.type = int(e->as_int());
+	auto st = t->find("tStateA");
+	if (!st) return false;
+	l.radius = first_float(st->find("pathRadius"), 0);
+	l.intensity = first_float(st->find("pathIntensity"), 0);
+	l.falloff = first_float(st->find("pathFalloff"), 0);
+	l.hotspot = first_float(st->find("pathHotspot"), 0);
+	l.exponent = first_float(st->find("pathLightFalloffExponent"), 0);
+	l.bias = first_float(st->find("pathFalloffBias"), 0);
+	if (auto e = t->find("eAffectsGeometry")) l.affects = int32_t(e->as_int());
+	if (auto c = first_key(st->find("pathColor")); c && c->is_array() && c->items.size() >= 3)
+		for (int k = 0; k < 3; ++k) l.color[size_t(k)] = float(c->items[size_t(k)].num) / 255.0f;
+	return true;
+}
+
+}  // namespace
+
+void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const Bytes *payload) {
+	SceneLayer layer;
+	layer.marker_set = marker_set;
+	// G8a: the whole set is there only while this holds (the blockers of one part of the story, the
+	// town before and after it)
+	const int32_t enable = sno_of(ms.find("snoCampaignEnableCondition"));
+	if (auto ch = ms.find("ptChunks"); ch && ch->is_array())
+		for (auto &c : ch->items) {
+			auto groups = c.find("ptInstanceGroups");
+			if (!groups || !groups->is_array()) continue;
+			for (auto &g : groups->items) {
+				int32_t app = sno_of(g.find("snoAppearance"));
+				if (app <= 0) continue;
+				uint32_t look = 0;
+				if (auto l = g.find("szLookName")) look = uint32_t(l->as_int());
+				auto ins = g.find("ptInstances");
+				if (!ins || !ins->is_array()) continue;
+				for (auto &i : ins->items) {
+					SceneInstance x;
+					x.appearance = app, x.look = look, x.layer = marker_set, x.condition = enable;
+					auto t = i.find("transform");
+					transform_of(t, x.position, x.rotation);
+					if (t) x.scale = vec3(t->find("vScale"), x.scale);
+					x.source_set = sno_of(i.find("snoDebugMarkerSet"));
+					if (auto n = i.find("nDebugMarkerIndex")) x.source_index = int32_t(n->as_int(-1));
+					// W10a: a baked instance's fade settings, packed in unk_334eb2d: the fade group in
+					// the high 16 bits (0x7fff: none), eFadeMethod in the low ones. Measured on
+					// Sanctuary_Eastern_Continent_N11_E02 (Merged): 28 pieces of the shed's roof carry
+					// group 12, the group its MarkerFadeVolumeData names, with method 4 (one with 3);
+					// the inn's 803 carry 10; 53519 of the set's others have 0x7fff0000.
+					if (auto pv = i.find("unk_334eb2d")) {
+						const uint32_t v = uint32_t(pv->as_int(0));
+						if ((v >> 16) != 0x7fff && (v & 0xffff) != 0) {
+							x.fade_method = int(v & 0xffff);
+							x.fade_group = int(v >> 16);
+						}
+					}
+					if (auto h = i.find("tIGCHideSettings"))
+						if (auto g2 = h->find("nHideGroup")) x.hide_group = int(g2->as_int(0));
+					s.instances.push_back(x);
+					++layer.instances;
+				}
+			}
+		}
+	if (auto mk = ms.find("tMarkerSet"); mk && mk->is_array())
+		for (auto &m : mk->items) {
+			if (auto base = m.find("ptBase"); base && base->is_array())
+				for (auto &b : base->items)
+					if (auto ty = b.find("__type"); ty && ty->as_string() == "MarkerLightData") {
+						SceneLight l;
+						l.condition = enable;
+						if (light_of(b, m, l)) s.lights.push_back(l);
+					} else if (ty && ty->as_string() == "MarkerFadeVolumeData") {
+						SceneFadeVolume fv;   // W10
+						transform_of(m.find("transform"), fv.position, fv.rotation);
+						fv.scale = vec3(m.find("vecScale"), fv.scale);
+						if (auto v = b.find("eFadeVolumeShape")) fv.shape = int(v->as_int(0));
+						if (auto v = b.find("eBehavior")) fv.behavior = int(v->as_int(0));
+						if (auto v = b.find("nFadeGroup")) fv.group = int32_t(v->as_int(0));
+						if (auto v = m.find("nID")) fv.id = int32_t(v->as_int(-1));
+						fv.layer = marker_set;
+						s.fade_volumes.push_back(fv);
+					}
+			if (payload)
+				if (auto base = m.find("ptBase"); base && base->is_array())
+					for (auto &b : base->items)
+						if (auto ty = b.find("__type"); ty && ty->as_string() == "MarkerHeightFieldData") {
+							auto t = terrain_of(b, m, *payload);
+							if (!t.raw.empty()) s.terrains.push_back(std::move(t));
+						}
+			if (auto ty = m.find("eType"); ty && (ty->as_int(-1) == 10 || ty->as_int(-1) == 2 || ty->as_int(-1) == 13))
+				if (auto hh = m.find("dwHash"); hh && hh->as_int(0) != 0) {
+					SceneLocator lc;
+					lc.hash = uint32_t(hh->as_int(0));
+					transform_of(m.find("transform"), lc.position, lc.rotation);
+					lc.layer = marker_set;
+					lc.kind = int32_t(ty->as_int(10));
+					if (auto base = m.find("ptBase"); base && base->is_array())
+						for (auto &b : base->items) {
+							if (auto v = b.find("aFOV"); v && lc.kind == 2) lc.fov = float(v->num);
+							if (auto ns = b.find("arBakedSplineNodes"); ns && ns->is_array() && lc.kind == 13)
+								for (auto &nd : ns->items) {
+									SceneLocator::Node k;
+									transform_of(nd.find("transform"), k.position, k.rotation);
+									lc.nodes.push_back(k);
+								}
+						}
+					s.locators.push_back(lc);
+				}
+			auto sn = m.find("snoname");
+			if (!sn || !sn->is_object()) continue;
+			SceneMarker x;
+			if (auto g = sn->find("group")) x.group = int32_t(g->as_int(-1));
+			x.sno = sno_of(sn);
+			if (x.sno <= 0) continue;
+			if (auto t = m.find("eType")) x.type = int(t->as_int(-1));
+			if (auto n = m.find("nID")) x.id = int32_t(n->as_int(-1));
+			transform_of(m.find("transform"), x.position, x.rotation);
+			x.scale = vec3(m.find("vecScale"), x.scale);
+			x.layer = marker_set, x.set_condition = enable;
+			if (auto base = m.find("ptBase"); base && base->is_array())
+				for (auto &b : base->items)
+					if (auto sd = b.find("ptServerData"); sd && sd->is_array())
+						for (auto &d : sd->items)
+							if (int32_t c = sno_of(d.find("snoPhasingVisibilityCondition")); c > 0) x.condition = c;
+			s.markers.push_back(x);
+			++layer.markers;
+		}
+	// The set's merged props keep their effects here: ptMergedMsgTriggeredEvents[]
+	// .ptMsgTriggeredEvents[].ptTriggerEvent[] of type TriggerEventAddEffectGroup, each with the
+	// effect group, its transform and vecScale (the 68 candle flames of the sorcerer's character
+	// select scene, frontEnd_characterSelection_candle). Placed as effect group markers are.
+	if (auto mm = ms.find("ptMergedMsgTriggeredEvents"); mm && mm->is_array())
+		for (auto &grp : mm->items)
+			if (auto me = grp.find("ptMsgTriggeredEvents"); me && me->is_array())
+				for (auto &k : me->items)
+					if (auto evs = k.find("ptTriggerEvent"); evs && evs->is_array())
+						for (auto &ev : evs->items) {
+							auto ty = ev.find("__type");
+							if (!ty || ty->as_string() != "TriggerEventAddEffectGroup") continue;
+							SceneMarker x;
+							x.group = EFFECT_GROUP_GROUP;
+							x.sno = sno_of(ev.find("snoEffectGroup"));
+							if (x.sno <= 0) continue;
+							transform_of(ev.find("transform"), x.position, x.rotation);
+							x.scale = vec3(ev.find("vecScale"), x.scale);
+							x.layer = marker_set, x.set_condition = enable;
+							s.markers.push_back(x);
+							++layer.markers;
+						}
+	s.layers.push_back(layer);
+}
+
+SceneLayout scene_from_records(int32_t id, const std::string &name, const Value &r,
+							   const std::vector<std::pair<int32_t, Value>> &marker_sets) {
+	SceneLayout s;
+	s.id = id, s.name = name;
+	s.appearance = sno_of(r.find("snoAppearance"));
+	if (auto v = r.find("flTileX")) s.tile_x = float(v->num);
+	if (auto v = r.find("flTileY")) s.tile_y = float(v->num);
+	if (auto v = r.find("flGridSize")) s.grid = float(v->num);
+	if (auto b = r.find("aabbBounds")) {
+		s.bounds_center = vec3(b->find("wp"), {});
+		s.bounds_extent = vec3(b->find("wvExt"), {});
+	}
+	for (auto &kv : marker_sets) add_marker_set(s, kv.first, kv.second);
+	return s;
+}
+
+WorldLayout world_from_record(int32_t id, const std::string &name, const Value &w) {
+	WorldLayout out;
+	out.id = id, out.name = name;
+	if (auto sd = w.find("ptServerData"); sd && sd->is_array())
+		for (auto &d : sd->items)
+			if (auto ch = d.find("ptSceneChunks"); ch && ch->is_array())
+				for (auto &c : ch->items) {
+					WorldChunk x;
+					x.scene = sno_of(c.find("snoname"));
+					transform_of(c.find("transform"), x.position, x.rotation);
+					if (auto spec = c.find("tSceneSpec")) x.level_area = sno_of(spec->find("snoLevelArea"));
+					if (x.scene > 0) out.chunks.push_back(x);
+				}
+	return out;
+}
+
+WorldLayout load_world(SnoStore &st, const TypeDefs &defs, int32_t id) {
+	RecordReader rr(defs);
+	auto rec = st.record(id);
+	if (!rec) throw FormatError("SNO " + std::to_string(id) + " is not in the storage");
+	auto payload = st.try_read(Part::Payload, id);
+	rr.external = payload ? &*payload : nullptr;
+	auto w = rr.read_record(*rec, st.record_format_hash(id));
+	auto e = st.toc().by_id(id);
+	return world_from_record(id, e ? e->name : std::string(), w);
+}
+
+int look_index_of(const Value &app, uint32_t hash) {
+	auto ls = app.find("ptAppearanceLooks");
+	if (!ls || !ls->is_array()) return -1;
+	for (size_t i = 0; i < ls->items.size(); ++i)
+		if (auto n = ls->items[i].find("szLookName"); n && uint32_t(n->as_int()) == hash) return int(i);
+	return -1;
+}
+
+namespace {
+
+void effect_events(const Value &evs, std::vector<EffectPart> &out, const std::function<Value(int32_t)> &read);
+
+// W8: what an effect group's items add: particles (group 27) and lights (group 23, or
+// inline ptLightInstanceData), each at the event's transform and flScale.
+void effect_parts(const Value &eg, std::vector<EffectPart> &out, const std::function<Value(int32_t)> &read) {
+	auto items = eg.find("ptEffects");
+	if (!items || !items->is_array() || items->items.empty()) return;
+	// W8: items with weight 0 all play; when some carry a weight they are alternatives, and the
+	// first is taken (HYPOTHESIS: the game draws one by weight).
+	bool weighted = false;
+	for (auto &it : items->items)
+		if (auto w = it.find("dwWeight"); w && w->as_int() > 0) weighted = true;
+	for (size_t i = 0; i < items->items.size(); ++i) {
+		if (weighted && i > 0) break;
+		auto mt = items->items[i].find("tMsgTriggeredEvents");
+		auto evs = mt ? mt->find("ptTriggerEvent") : nullptr;
+		if (!evs || !evs->is_array()) continue;
+		effect_events(*evs, out, read);
+	}
+}
+
+void effect_events(const Value &evs, std::vector<EffectPart> &out, const std::function<Value(int32_t)> &read) {
+	for (auto &ev : evs.items) {
+		auto ty = ev.find("__type");
+		if (!ty || ty->as_string() != "TriggerEventAddObject") continue;
+		EffectPart base;
+		transform_of(ev.find("transform"), base.position, base.rotation);
+		if (auto f = ev.find("flScale"); f && f->kind == Value::Kind::Number && f->num > 0) base.scale = float(f->num);
+		if (auto li = ev.find("ptLightInstanceData"); li && li->is_array())
+			for (auto &x : li->items) {
+				EffectPart p = base;
+				if (light_from_instance(&x, p.light)) out.push_back(p);
+			}
+		auto sn = ev.find("snoname");
+		if (!sn || !sn->is_object()) continue;
+		int32_t grp = sn->find("group") ? int32_t(sn->find("group")->as_int(-1)) : -1, id = sno_of(sn);
+		if (id <= 0) continue;
+		if (grp == PARTICLE_GROUP) {
+			EffectPart p = base;
+			p.particle = id;
+			out.push_back(p);
+		} else if (grp == LIGHT_GROUP) {
+			try {
+				auto ld = read(id);
+				EffectPart p = base;
+				p.light.sno = id;
+				if (light_from_instance(ld.find("tInstanceData"), p.light)) out.push_back(p);
+			} catch (const std::exception &) {
+			}
+		}
+	}
+}
+
+}  // namespace
+
+LayerLabels layer_labels;
+
+SceneLayout load_scene(SnoStore &st, const TypeDefs &defs, int32_t id) { return load_layout(st, defs, id, {}); }
+
+SceneLayout load_marker_sets(SnoStore &st, const TypeDefs &defs, const std::vector<int32_t> &marker_sets) {
+	return load_layout(st, defs, -1, marker_sets);
+}
+
+SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const std::vector<int32_t> &extra_sets) {
+	RecordReader rr(defs);
+	rr.sno_name = [&](int32_t sno) {
+		auto e = st.toc().by_id(sno);
+		return e ? e->name : std::string();
+	};
+	// Marker sets keep their instance chunks in external arrays, read from the payload (04 R3a).
+	auto read = [&](int32_t sno) {
+		auto rec = st.record(sno);
+		if (!rec) throw FormatError("SNO " + std::to_string(sno) + " is not in the storage");
+		auto payload = st.try_read(Part::Payload, sno);
+		rr.external = payload ? &*payload : nullptr;
+		auto v = rr.read_record(*rec, st.record_format_hash(sno));
+		rr.external = nullptr;
+		return v;
+	};
+	Value r;
+	if (id > 0) {
+		r = read(id);
+		auto t = r.find("__type");
+		if (!t || t->as_string() != "SceneDefinition") throw FormatError("SNO " + std::to_string(id) + " is not a scene");
+	}
+	std::vector<std::pair<int32_t, Value>> sets;
+	std::vector<std::string> names;
+	std::vector<std::optional<Bytes>> payloads;
+	bool by_label = false;
+	auto add_set = [&](int32_t ms) {
+		if (ms <= 0) return;
+		try {
+			sets.emplace_back(ms, read(ms));
+		} catch (const std::exception &) {
+			return;  // a layer that is not stored (e.g. an unreleased theme) is skipped
+		}
+		if (by_label && layer_labels.on) {
+			// a labelled layer whose label is not turned on is left out (LayerLabels, scene.h)
+			if (auto lb = sets.back().second.find("nLabel"); lb && !lb->is_null()) {
+				uint32_t label = 0;
+				if (lb->kind == Value::Kind::Number) label = uint32_t(lb->integer);
+				else {
+					try {
+						label = uint32_t(std::stoul(lb->as_string(), nullptr, 16));
+					} catch (const std::exception &) {
+					}
+				}
+				if (label != 0 && !layer_labels.labels.count(label)) {
+					sets.pop_back();
+					return;
+				}
+			}
+		}
+		payloads.push_back(st.try_read(Part::Payload, ms));
+		auto e = st.toc().by_id(ms);
+		names.push_back(e ? e->name : std::string());
+	};
+	if (auto ls = r.find("arLayers"); ls && ls->is_array())
+	{
+		by_label = true;
+		for (auto &l : ls->items) add_set(sno_of(l.find("snoLayerMarkerset")));
+		by_label = false;
+	}
+	for (int32_t ms : extra_sets) add_set(ms);
+	SceneLayout s;
+	if (id > 0) {
+		auto e = st.toc().by_id(id);
+		s = scene_from_records(id, e ? e->name : std::string(), r, {});
+	}
+	for (size_t i = 0; i < sets.size(); ++i) add_marker_set(s, sets[i].first, sets[i].second, payloads[i] ? &*payloads[i] : nullptr);
+	for (size_t i = 0; i < s.layers.size() && i < names.size(); ++i) s.layers[i].name = names[i];
+	// W3b: markers naming a marker set (group 24) place its instances (and its own nested sets)
+	// by the marker's transform; W3a: markers naming an actor (group 1) place the actor's
+	// appearance. Depth up to 4; records read once.
+	std::map<int32_t, std::optional<std::pair<Value, std::optional<Bytes>>>> sets_cache;
+	std::map<int32_t, int32_t> actor_app;
+	std::map<int32_t, int32_t> actor_cond;  // G8: actor -> its ptServerData visibility condition
+	std::map<int32_t, SceneBlocker> actor_body;  // W6r: actor -> its body, when it blocks the way
+	std::map<int32_t, SceneBlocker> actor_door;  // W6t: actor -> its box, when it is a door
+	std::map<int32_t, int32_t> actor_prefab;     // actor -> snoPrefabAttachment, the marker set it wears
+	std::map<int32_t, std::vector<EffectPart>> effects;
+	std::function<void(const std::vector<SceneMarker> &, const Frame &, int)> expand = [&](const std::vector<SceneMarker> &marks, const Frame &f,
+																						   int depth) {
+		for (auto &m : marks) {
+			const int32_t mcond = condition_and(m.condition, m.set_condition);
+			Frame mf;
+			mf.p = m.position, mf.q = m.rotation, mf.s = m.scale;
+			Frame g = f;
+			{
+				V3 p = mf.p;
+				Q4 q = mf.q;
+				V3 sc = mf.s;
+				f.apply(p, q, sc);
+				g.p = p, g.q = q, g.s = sc;
+			}
+			if (m.group == EFFECT_GROUP_GROUP || m.group == PARTICLE_GROUP) {
+				if (m.group == PARTICLE_GROUP) {
+					SceneParticle p;
+					p.particle = m.sno, p.position = g.p, p.rotation = g.q, p.scale = g.s[0], p.condition = mcond;
+					s.particles.push_back(p);
+					continue;
+				}
+				auto it = effects.find(m.sno);
+				if (it == effects.end()) {
+					std::vector<EffectPart> parts;
+					try {
+						auto eg = read(m.sno);
+						effect_parts(eg, parts, read);
+					} catch (const std::exception &) {
+					}
+					it = effects.emplace(m.sno, std::move(parts)).first;
+				}
+				++s.effect_groups;
+				for (auto &part : it->second) {
+					V3 p = part.position;
+					Q4 q = part.rotation;
+					V3 sc{part.scale, part.scale, part.scale};
+					g.apply(p, q, sc);
+					if (part.particle > 0) {
+						SceneParticle x;
+						x.particle = part.particle, x.effect_group = m.sno, x.position = p, x.rotation = q, x.scale = sc[0];
+						x.condition = mcond;
+						s.particles.push_back(x);
+					} else {
+						SceneLight l = part.light;
+						l.position = p, l.rotation = q, l.condition = mcond;
+						s.lights.push_back(l);
+					}
+				}
+			} else if (m.group == ACTOR_MARKER_GROUP) {
+				auto it = actor_app.find(m.sno);
+				if (it == actor_app.end()) {
+					int32_t app = -1;
+					try {
+						if (auto rec = st.record(m.sno)) {
+							auto ar = rr.read_record(*rec, st.record_format_hash(m.sno));
+							app = sno_of(ar.find("snoAppearance"));
+							// W3c: dwFlags 0x01000000 marks an actor not drawn in play: trigger spheres,
+							// start locations, spawners, location gizmos, invisible collision (all 24
+							// such actors of the prologue's layers; measured, docs/10 M17)
+							if (auto f = ar.find("dwFlags"); f && (uint32_t(f->as_int(0)) & 0x01000000u)) app = -1;
+							// W3d: an "*_invisible" appearance is a bare skeleton. A living being on it
+							// (ptMonsterData: the village's people, NPC_Frac_Prologue_Vani) is a
+							// generated NPC, its body made of its NPC parts (docs/07 A14), and is placed.
+							// A gizmo on it (QST_Frac_Prologue_VaniCorpse, a chest gizmo that quest
+							// 449860 shows later) is not: ours, what shows it is not found in the data.
+							// Dropping every such actor (the rule before) left the village empty.
+							if (app > 0)
+								if (auto e = st.toc().by_id(app); e && e->name.find("_invisible") != std::string::npos) {
+									auto md = ar.find("ptMonsterData");
+									if (!md || !md->is_array() || md->items.empty()) app = -1;
+								}
+							if (int32_t pre = sno_of(ar.find("snoPrefabAttachment")); pre > 0) actor_prefab[m.sno] = pre;
+							// W6t: a door (DoorGizmoData) with a box body: a way through the wall it stands in
+							if (auto gd = ar.find("ptGizmoData"); gd && gd->is_array() && !gd->items.empty())
+								if (auto ty = gd->items[0].find("__type"); ty && ty->as_string() == "DoorGizmoData")
+									if (auto cd = ar.find("ptCollData"); cd && cd->is_array() && !cd->items.empty())
+										if (auto bx = cd->items[0].find("aabbCollision")) {
+											SceneBlocker b;
+											b.shape = 2;
+											b.center = vec3(bx->find("wp"), {});
+											b.extent = vec3(bx->find("wvExt"), {});
+											if (b.extent[1] > 0 && b.extent[2] > 0) actor_door[m.sno] = b;
+										}
+							int etype = ar.find("eType") ? int(ar.find("eType")->as_int(-1)) : -1;
+							if (auto cd = ar.find("ptCollData"); (etype == 4 || etype == 5) && cd && cd->is_array() && !cd->items.empty()) {
+								auto &c = cd->items[0];
+								auto in = [&](const char *k) { return c.find(k) ? int(c.find(k)->as_int(0)) : 0; };
+								SceneBlocker b;
+								b.shape = in("eCollisionShape");
+								if (auto cy = c.find("wcylCollision"); cy && b.shape == 1) {
+									b.center = vec3(cy->find("wpBase"), {});
+									float r = cy->find("wdRadius") ? float(cy->find("wdRadius")->num) : 0;
+									b.extent = {r, r, cy->find("wdHeight") ? float(cy->find("wdHeight")->num) : 0};
+								} else if (auto bx = c.find("aabbCollision"); bx && b.shape == 2) {
+									b.center = vec3(bx->find("wp"), {});
+									b.extent = vec3(bx->find("wvExt"), {});
+								}
+								if (in("eNavBehavior") == 1 && b.extent[0] > 0 && b.extent[2] > 0) actor_body[m.sno] = b;
+							}
+							// G8: the actor's own visibility condition, for markers without one
+							if (auto sd = ar.find("ptServerData"); sd && sd->is_array())
+								for (auto &d : sd->items)
+									if (int32_t c = sno_of(d.find("snoPhasingVisibilityCondition")); c > 0) actor_cond[m.sno] = c;
+						}
+					} catch (const std::exception &) {
+					}
+					it = actor_app.emplace(m.sno, app).first;
+				}
+				int32_t cond = m.condition;
+				if (cond <= 0)
+					if (auto c = actor_cond.find(m.sno); c != actor_cond.end()) cond = c->second;
+				cond = condition_and(cond, m.set_condition);
+				if (auto b = actor_body.find(m.sno); b != actor_body.end()) {
+					SceneBlocker x = b->second;
+					x.actor = m.sno, x.layer = m.layer, x.condition = cond;
+					x.position = g.p, x.rotation = g.q, x.scale = g.s;
+					s.blockers.push_back(x);
+				}
+				if (auto b = actor_door.find(m.sno); b != actor_door.end()) {
+					SceneBlocker x = b->second;
+					x.actor = m.sno, x.layer = m.layer, x.condition = cond;
+					x.position = g.p, x.rotation = g.q, x.scale = g.s;
+					s.passages.push_back(x);
+				}
+				// the actor's prefab: a marker set placed where the actor stands (its drift, barrels, table)
+				if (auto pre = actor_prefab.find(m.sno); pre != actor_prefab.end() && depth < 4) {
+					SceneMarker pm;
+					pm.group = MARKER_SET_GROUP, pm.sno = pre->second, pm.layer = m.layer, pm.condition = cond;
+					expand({pm}, g, depth + 1);
+				}
+				if (it->second > 0) {
+					SceneInstance x;
+					x.appearance = it->second, x.layer = m.layer, x.actor = m.sno, x.condition = cond;
+					x.position = g.p, x.rotation = g.q, x.scale = g.s;
+					s.instances.push_back(x);
+					++s.actors_placed;
+				}
+			} else if (m.group == MARKER_SET_GROUP && depth < 4) {
+				auto it = sets_cache.find(m.sno);
+				if (it == sets_cache.end()) {
+					std::optional<std::pair<Value, std::optional<Bytes>>> v;
+					try {
+						auto rec = read(m.sno);
+						v = std::make_pair(std::move(rec), st.try_read(Part::Payload, m.sno));
+					} catch (const std::exception &) {
+					}
+					it = sets_cache.emplace(m.sno, std::move(v)).first;
+				}
+				if (!it->second) continue;
+				SceneLayout sub;
+				add_marker_set(sub, m.sno, it->second->first, it->second->second ? &*it->second->second : nullptr);
+				++s.nested;
+				// W4d: a prefab's own height fields (a building's floor: Frac_Buildings_Inn_01_A lays
+				// 16 x 12 m of Frac_Terrain_Wood_Floor_*), placed as its instances are
+				for (auto &x : sub.terrains) {
+					SceneTerrain y = x;
+					V3 one{1, 1, 1};
+					g.apply(y.position, y.rotation, one);
+					y.size_x *= one[0], y.size_y *= one[1];
+					y.nested = true;
+					s.terrains.push_back(std::move(y));
+				}
+				for (auto &x : sub.instances) {
+					SceneInstance y = x;
+					y.layer = m.layer, y.condition = condition_and(y.condition, mcond);
+					g.apply(y.position, y.rotation, y.scale);
+					s.instances.push_back(y);
+				}
+				// W10: a prefab's own fade volume (a building's inside: Frac_Buildings_Shed_01)
+				for (auto &x : sub.fade_volumes) {
+					SceneFadeVolume y = x;
+					g.apply(y.position, y.rotation, y.scale);
+					y.layer = m.layer;
+					s.fade_volumes.push_back(y);
+				}
+				for (auto &x : sub.lights) {
+					SceneLight y = x;
+					V3 sc{1, 1, 1};
+					g.apply(y.position, y.rotation, sc);
+					y.condition = condition_and(y.condition, mcond);
+					s.lights.push_back(y);
+				}
+				for (auto &x : sub.markers) x.set_condition = condition_and(x.set_condition, mcond);
+				expand(sub.markers, g, depth + 1);
+			}
+		}
+	};
+	{
+		auto top = s.markers;
+		expand(top, Frame{}, 0);
+	}
+	// G7: fade groups. An instance names the marker it was made from; that marker's tPrefabData
+	// gives eFadeMethod and nFadeGroup (eFadeMethod 4: faded by group, as the inn's walls and roof).
+	{
+		std::map<int32_t, std::vector<std::pair<int, int>>> groups;  // marker set -> (fade method, fade group) per marker
+		for (auto &i : s.instances) {
+			if (i.source_set <= 0 || i.source_index < 0 || i.fade_method != 0) continue;
+			auto it = groups.find(i.source_set);
+			if (it == groups.end()) {
+				std::vector<std::pair<int, int>> g;
+				try {
+					auto rec = st.record(i.source_set);
+					if (rec) {
+						Value v = rr.read_record(*rec, st.record_format_hash(i.source_set));
+						if (auto ms = v.find("tMarkerSet"); ms && ms->is_array())
+							for (auto &m : ms->items) {
+								int fg = 0, method = 0;
+								if (auto pd = m.find("tPrefabData")) {
+									auto fm = pd->find("eFadeMethod");
+									auto ng = pd->find("nFadeGroup");
+									if (fm) method = int(fm->as_int(0));
+									if (method == 4 && ng) fg = int(ng->as_int(0));
+								}
+								g.push_back({method, fg});
+							}
+					}
+				} catch (const std::exception &) {
+				}
+				it = groups.emplace(i.source_set, std::move(g)).first;
+			}
+			if (size_t(i.source_index) < it->second.size()) {
+				i.fade_method = it->second[size_t(i.source_index)].first;
+				i.fade_group = it->second[size_t(i.source_index)].second;
+			}
+		}
+	}
+	// W2a: look hashes to look indices, one appearance record read per distinct appearance.
+	std::map<int32_t, Value> apps;
+	for (auto &i : s.instances) {
+		if (i.look == 0) continue;
+		auto it = apps.find(i.appearance);
+		if (it == apps.end()) {
+			Value v;
+			try {
+				auto rec = st.record(i.appearance);
+				if (rec) v = rr.read_record(*rec, st.record_format_hash(i.appearance));
+			} catch (const std::exception &) {
+			}
+			it = apps.emplace(i.appearance, std::move(v)).first;
+		}
+		i.look_index = std::max(0, look_index_of(it->second, i.look));
+	}
+	return s;
+}
+
+namespace {
+
+const Value *path_nodes(const Value *v) {
+	if (!v) return nullptr;
+	if (v->is_array()) {
+		if (v->items.empty()) return nullptr;
+		v = &v->items[0];
+	}
+	if (auto pd = v->find("tPathData")) v = pd;
+	auto n = v->find("ptArrayNodes");
+	return n && n->is_array() && !n->items.empty() ? n : nullptr;
+}
+
+float key_num(const Value &node, const char *k, float def) {
+	auto v = node.find(k);
+	return v && v->kind == Value::Kind::Number ? float(v->num) : def;
+}
+
+}  // namespace
+
+ParticleInfo load_particle(SnoStore &st, const TypeDefs &defs, int32_t id) {
+	RecordReader rr(defs);
+	auto rec = st.record(id);
+	if (!rec) throw FormatError("SNO " + std::to_string(id) + " is not in the storage");
+	Value p = rr.read_record(*rec, st.record_format_hash(id));
+	ParticleInfo info;
+	info.id = id;
+	info.material = sno_of(p.find("snoMaterial"));
+	info.appearance = sno_of(p.find("snoAppearance"));
+	if (auto d = p.find("tSystemDuration"); d && d->kind == Value::Kind::Number) info.duration = float(d->num);
+	if (auto n = path_nodes(p.find("pathSystemSpawnRate"))) info.spawn_rate = key_num(n->items[0], "tValueMax", 0);
+	if (auto n = path_nodes(p.find("pathSystemCount"))) info.count = int(key_num(n->items[0], "tValueMax", 0));
+	if (auto n = path_nodes(p.find("pathParticleDuration"))) info.lifetime = key_num(n->items[0], "tValueMax", 1);
+	if (auto n = path_nodes(p.find("pathInitialScale"))) {
+		info.scale_min = key_num(n->items[0], "tValueMin", 1);
+		info.scale_max = key_num(n->items[0], "tValueMax", info.scale_min);
+	}
+	if (auto n = path_nodes(p.find("pathParticleScale"))) {
+		info.scale_start = key_num(n->items.front(), "tValueMax", 1);
+		info.scale_end = key_num(n->items.back(), "tValueMax", info.scale_start);
+	}
+	if (auto n = path_nodes(p.find("pathParticleAlpha"))) {
+		float a = 0;
+		for (auto &k : n->items) a = std::max(a, key_num(k, "tValueMax", 0));
+		info.alpha = a;
+	}
+	if (auto n = path_nodes(p.find("pathParticleColorIntensity"))) info.intensity = key_num(n->items[0], "tValueMax", 1);
+	if (auto n = path_nodes(p.find("pathParticleColor")))
+		if (auto c = n->items[0].find("tValueMax"); c && c->is_array() && c->items.size() >= 4)
+			for (size_t k = 0; k < 4; ++k) info.color[k] = float(c->items[k].num) / 255.0f;
+	for (const char *name : {"pathInitialWorldRelativeVelocity", "pathInitialSourceRelativeVelocity", "pathMotionWorldVel"})
+		if (auto n = path_nodes(p.find(name))) {
+			auto lo = n->items[0].find("tValueMin"), hi = n->items[0].find("tValueMax");
+			if (lo && hi && lo->is_array() && hi->is_array() && lo->items.size() >= 3 && hi->items.size() >= 3)
+				for (size_t k = 0; k < 3; ++k) {
+					info.velocity[k] += float(lo->items[k].num + hi->items[k].num) * 0.5f;
+					info.velocity_spread[k] += float(std::abs(hi->items[k].num - lo->items[k].num)) * 0.5f;
+				}
+		}
+	if (auto n = path_nodes(p.find("pathNoiseAmplitude"))) info.noise = key_num(n->items[0], "tValueMax", 0);
+	if (auto n = path_nodes(p.find("pathSystemScale"))) info.system_scale = key_num(n->items[0], "tValueMax", 1);
+	if (auto n = path_nodes(p.find("unk_b92bb9a")))
+		if (auto lo = n->items[0].find("tValueMin"), hi = n->items[0].find("tValueMax");
+			lo && hi && lo->is_array() && hi->is_array() && lo->items.size() >= 2 && hi->items.size() >= 2)
+			for (size_t k = 0; k < 2; ++k) info.aspect[k] = float(lo->items[k].num + hi->items[k].num) * 0.5f;
+	if (auto em = p.find("ptEmitter"); em && em->is_array() && !em->items.empty()) {
+		auto &e = em->items[0];
+		if (auto t = e.find("__type")) info.emitter = t->as_string();
+		if (auto n = path_nodes(e.find("pathRadius"))) info.emitter_radius = key_num(n->items[0], "tValueMax", 0);
+		if (auto n = path_nodes(e.find("pathHeight"))) info.emitter_height = key_num(n->items[0], "tValueMax", 0);
+		if (auto n = path_nodes(e.find("pathCone"))) info.emitter_cone = key_num(n->items[0], "tValueMax", 0);
+	}
+	if (info.material > 0)
+		if (auto mrec = st.record(info.material)) {
+			Value m = rr.read_record(*mrec, st.record_format_hash(info.material));
+			for (auto &t : material_textures(m)) {
+				if (t.slot == 11) info.color_texture = t.texture;
+				if (t.slot == 12) info.mask_texture = t.texture;
+			}
+			if (auto u = m.find("tUberMaterial"))
+				if (auto list = u->find("ptMatTexList"); list && list->is_array())
+					for (auto &e : list->items) {
+						auto s = e.find("eShaderTex");
+						auto mt = e.find("tMatTex");
+						if (!s || !mt) continue;
+						int slot = int(s->num);
+						if (slot != 14 && slot != 97 && slot != 98) continue;
+						auto tex = mt->find("snoTex");
+						int32_t id = -1;
+						if (tex && tex->is_object())
+							if (auto sn = tex->find("sno")) id = int32_t(sn->num);
+						if (id <= 0) continue;
+						float us = 1;
+						if (auto an = mt->find("ptTexAnim"); an && an->is_array() && !an->items.empty())
+							if (auto f = an->items[0].find("flUScale"); f && f->num > 0) us = float(f->num);
+						info.alpha_layers.push_back({id, us});
+					}
+		}
+	if (info.mask_texture > 0)
+		if (auto trec = st.record(info.mask_texture)) {
+			Value t = rr.read_record(*trec, st.record_format_hash(info.mask_texture));
+			if (auto fr = t.find("ptFrame"); fr && fr->is_array() && fr->items.size() > 1) {
+				std::set<int> us, vs;
+				for (auto &f : fr->items) {
+					us.insert(int(std::lround(key_num(f, "flU0", 0) * 4096)));
+					vs.insert(int(std::lround(key_num(f, "flV0", 0) * 4096)));
+				}
+				info.frames_x = int(us.size()), info.frames_y = int(vs.size()), info.frames = int(fr->items.size());
+			}
+		}
+	return info;
+}
+
+}  // namespace sw::game

@@ -1,0 +1,72 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://viewer/main.gd" id="1"]
+
+[node name="Main" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+
+[node name="V" type="VBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 8.0
+offset_top = 8.0
+offset_right = -8.0
+offset_bottom = -8.0
+
+[node name="Top" type="HBoxContainer" parent="V"]
+layout_mode = 2
+
+[node name="Dir" type="LineEdit" parent="V/Top"]
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "Game folder (the one with .build.info)"
+
+[node name="Open" type="Button" parent="V/Top"]
+layout_mode = 2
+text = "Open"
+
+[node name="Prefix" type="LineEdit" parent="V/Top"]
+custom_minimum_size = Vector2(240, 0)
+layout_mode = 2
+placeholder_text = "Path prefix, e.g. base/meta/"
+
+[node name="List" type="Button" parent="V/Top"]
+layout_mode = 2
+text = "List"
+
+[node name="Toc" type="Button" parent="V/Top"]
+layout_mode = 2
+text = "CoreTOC"
+
+[node name="Models" type="Button" parent="V/Top"]
+layout_mode = 2
+text = "Models"
+
+[node name="Scenes" type="Button" parent="V/Top"]
+layout_mode = 2
+text = "Scenes"
+
+[node name="Status" type="Label" parent="V"]
+layout_mode = 2
+text = "No folder open."
+
+[node name="H" type="HSplitContainer" parent="V"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="Paths" type="ItemList" parent="V/H"]
+custom_minimum_size = Vector2(420, 0)
+layout_mode = 2
+
+[node name="Details" type="TextEdit" parent="V/H"]
+layout_mode = 2
+size_flags_horizontal = 3
+editable = false

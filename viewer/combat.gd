@@ -1,0 +1,1127 @@
+# Basic combat in play, from the game's records: the hero's basic attack (its clip, the moment
+# of the hit, the effect on the one hit), a monster's reaction (hit, death, the body), a
+# monster's own attack, and where a scene's marker sets put monsters and their spawners.
+#
+# The chain of records, each link checked on all eight player classes and on the warg and the
+# skeleton of the prologue:
+#   PlayerClassDefinition (group 74).snoDefaultBasicAttack      -> PowerDefinition   (stats.gd basic_attack)
+#   ActorDefinition.arAnimSets[]                                -> AnimSetDefinition
+#   AnimSetDefinition.ptPowerEntryList[] {snoPower, snoAnim, snoFemaleOverrideAnim}
+#                                                               a power is the key of its clip;
+#                                                               the "AnimKey_..." keys, "GetHit",
+#                                                               "Death" are powers too
+#   AnimSetDefinition.ptWeaponClasses[]                         the held weapon classes the set is for
+#                                                               (ItemTypeDefinition.eWeaponClass; 9 two
+#                                                               one-handed, the barbarian's only set
+#                                                               with a basic attack)
+#   AnimationDefinition.ptPermutations[] {flFrameRate, nKeyframeCount, arContactFrames[0].nFrameNumber,
+#                                         arInterruptFrames, snoEffectGroup}
+#                                                               the frame the blow lands on; the
+#                                                               swing's own effect
+#   PowerDefinition.arPayloads[0] {tDamage.tHitpointScalar, snoTargetImpactEffectGroup}
+#   EffectGroupDefinition.ptEffects[].tMsgTriggeredEvents.ptTriggerEvent[] (TriggerEventSpawnObject.snoname)
+#   ActorDefinition.ptMonsterData[0] {snoMonsterFamily, szArchetype, flDamageScalarOverride}
+#   MonsterFamilyDefinition.arArchetypes[] {szArchetypeName, flSpeedWalking, flSpeedRunning, flSpeedSprinting}
+#   ActorDefinition {flFadeCorpseTimeUntilFade, flFadeCorpseTime}, ptCombatData[0].arJitterJoints
+#   MarkerSetDefinition.tMarkerSet[] MarkerActorData {eActorType 1, ptMonsterActorData}   a monster, placed
+#                                    MarkerActorData {eGizmoType 28, ptSpawnerGizmoData}  a spawner
+#   ActorDefinition.ptGizmoData[0] (SpawnerGizmoData) {snoSpawnActor, tInstanceData}
+#
+# The file has two halves: the records read into plain dictionaries (no scene needed, the
+# headless check viewer/checks/check_combat.gd prints them), and the play itself (attach, tick,
+# strike), which works on ambient.gd's actor entries and on the hero's life.
+extends RefCounted
+
+const Stats = preload("res://viewer/stats.gd")
+
+var storage
+var stats: Stats = null
+var _recs := {}       # SNO -> parsed record (the small ones: powers, anim sets, animations)
+var _sets := {}       # actor SNO -> [anim set SNO]
+var _monsters := {}   # actor SNO -> monster()
+var _timings := {}    # "anim:permutation" -> clip_timing()
+
+
+func _init(p_storage, p_stats: Stats = null) -> void:
+	storage = p_storage
+	stats = p_stats if p_stats != null else Stats.new(p_storage)
+
+
+static func _sno(v) -> int:
+	if v is Dictionary:
+		return int(v.get("sno", -1))
+	return int(v) if (v is float or v is int) else -1
+
+
+func _rec(id: int) -> Dictionary:
+	if id <= 0:
+		return {}
+	if not _recs.has(id):
+		var text: String = storage.record_json(id)   # "" for a SNO with no record (some keys are names only)
+		var r = JSON.parse_string(text) if not text.is_empty() else null
+		_recs[id] = r if r is Dictionary else {}
+	return _recs[id]
+
+
+# An actor's anim sets, in the record's order (ActorDefinition.arAnimSets).
+func anim_sets(actor: int) -> Array:
+	if not _sets.has(actor):
+		var out := []
+		var r = JSON.parse_string(storage.record_json(actor)) if actor > 0 else null
+		if r is Dictionary:
+			for s in r.get("arAnimSets", []):
+				if _sno(s) > 0:
+					out.append(_sno(s))
+		_sets[actor] = out
+	return _sets[actor]
+
+
+# The clip an actor plays a power with: the entry of its anim sets whose snoPower is the power.
+# Among several sets the one made for what is held (ptWeaponClasses holds one of
+# `weapon_classes`); none held or none fitting: the first set that has the power (ours: the
+# hero in play holds nothing yet). `female`: the entry's snoFemaleOverrideAnim when it has one.
+# {} when no set names the power.
+func power_clip(actor: int, power: int, weapon_classes := [], female := false) -> Dictionary:
+	var first := {}
+	for set_id in anim_sets(actor):
+		var s := _rec(set_id)
+		for e in s.get("ptPowerEntryList", []):
+			if not (e is Dictionary) or _sno(e.get("snoPower")) != power:
+				continue
+			var anim := _sno(e.get("snoAnim"))
+			if female and _sno(e.get("snoFemaleOverrideAnim")) > 0:
+				anim = _sno(e.get("snoFemaleOverrideAnim"))
+			if anim <= 0:
+				continue
+			var found := {"anim": anim, "set": set_id, "weapon_classes": s.get("ptWeaponClasses", [])}
+			for wc in weapon_classes:
+				if (found.weapon_classes as Array).has(float(wc)) or (found.weapon_classes as Array).has(int(wc)):
+					return found
+			if first.is_empty():
+				first = found
+	return first
+
+
+# When a clip's blow lands and when its actor is free again, from the animation's own marks:
+#   ptPermutations[p].arContactFrames[0].nFrameNumber / flFrameRate   the hit (frame 9 of the
+#       barbarian's and the paladin's swing, 7 of every other class's, 10 of the warg's bite; -1
+#       on clips with no blow, e.g. a hit reaction)
+#   ptPermutations[p].arInterruptFrames[0] / flFrameRate              "recover": the first frame
+#       another action may cut in (14 the barbarian's, 45 the warg's). HYPOTHESIS: its meaning is read from
+#       the numbers alone, not confirmed; the last entry repeats the contact frame.
+#   nKeyframeCount, snoEffectGroup (the swing's trail), bAlternatesAnims (the record has one
+#       permutation per hand and takes them in turn).
+# Times are in seconds of the clip at its own speed; -1.0 where the clip has no such mark.
+func clip_timing(anim: int, permutation := 0) -> Dictionary:
+	var key := "%d:%d" % [anim, permutation]
+	if _timings.has(key):
+		return _timings[key]
+	var out := {"anim": anim, "hit_at": -1.0, "recover": -1.0, "length": 0.0, "fps": 0.0, "effect": -1, "permutations": 0, "alternates": false}
+	var r := _rec(anim)
+	var perms: Array = r.get("ptPermutations", [])
+	out.permutations = perms.size()
+	out.alternates = int(r.get("bAlternatesAnims", 0)) != 0
+	if permutation >= 0 and permutation < perms.size() and perms[permutation] is Dictionary:
+		var p: Dictionary = perms[permutation]
+		var fps := float(p.get("flFrameRate", 0.0))
+		out.fps = fps
+		if fps > 0.0:
+			out.length = maxf(0.0, float(p.get("nKeyframeCount", 1)) - 1.0) / fps
+			var cf: Array = p.get("arContactFrames", [])
+			if not cf.is_empty() and cf[0] is Dictionary and int(cf[0].get("nFrameNumber", -1)) >= 0:
+				out.hit_at = float(cf[0].nFrameNumber) / fps
+			var inf: Array = p.get("arInterruptFrames", [])
+			if not inf.is_empty() and int(inf[0]) >= 0:
+				out.recover = float(inf[0]) / fps
+		out.effect = _sno(p.get("snoEffectGroup"))
+	_timings[key] = out
+	return out
+
+
+# What an effect group puts into the world: the objects of its TriggerEventSpawnObject events
+# (ptEffects[].tMsgTriggeredEvents.ptTriggerEvent[].snoname, with flScale). Each as
+# {sno, group, name, scale}; group 27 is a particle (scenes.gd spawn_particle plays it). The
+# basic attacks' impacts name group-17 objects (barb_light_forward_melee): not played yet.
+func effect_objects(effect_group: int) -> Array:
+	var out := []
+	for fx in _rec(effect_group).get("ptEffects", []):
+		if not (fx is Dictionary):
+			continue
+		for ev in fx.get("tMsgTriggeredEvents", {}).get("ptTriggerEvent", []):
+			if ev is Dictionary and String(ev.get("__type", "")) == "TriggerEventSpawnObject" and ev.get("snoname") is Dictionary:
+				out.append({"sno": _sno(ev.snoname), "group": int(ev.snoname.get("group", -1)), "name": String(ev.snoname.get("name", "")), "scale": float(ev.get("flScale", 1.0))})
+	return out
+
+
+# The hero's basic attack, whole: stats.gd basic_attack (the class's power: share of the
+# weapon's damage, reach, kind of damage, impact) with its clip (power_clip, for the weapon
+# classes held and the actor's sex) and the clip's marks (clip_timing) under
+#   "anim", "hit_at", "recover", "clip_length", "swing_effect", "alternates", "permutations",
+#   "impact_objects" (effect_objects of the impact effect group).
+# {} when the actor is no player class.
+func hero_attack(actor: int, weapon_classes := []) -> Dictionary:
+	return _with_clip(actor, stats.basic_attack(actor), weapon_classes)
+
+
+# The same for any power of the class (a skill of its kit, stats.skills): stats.power_use at the
+# skill's rank, with the clip its name keys in the actor's anim sets. "anim" is -1 for a power
+# the sets held have no clip for (another weapon's).
+func hero_skill(actor: int, power: int, rank := 1, weapon_classes := []) -> Dictionary:
+	return _with_clip(actor, stats.power_use(actor, power, rank), weapon_classes)
+
+
+func _with_clip(actor: int, b: Dictionary, weapon_classes: Array) -> Dictionary:
+	if b.is_empty():
+		return b
+	var c := power_clip(actor, int(b.power), weapon_classes, bool(b.get("female", false)))
+	b["anim"] = int(c.get("anim", -1))
+	b["anim_set"] = int(c.get("set", -1))
+	b["weapon_classes"] = c.get("weapon_classes", [])
+	var t := clip_timing(int(b.anim))
+	b["hit_at"] = t.hit_at
+	b["recover"] = t.recover
+	b["clip_length"] = t.length
+	b["swing_effect"] = t.effect
+	b["alternates"] = t.alternates
+	b["permutations"] = t.permutations
+	b["impact_objects"] = effect_objects(int(b.get("impact", -1)))
+	return b
+
+
+# A power's number given as text (stats.gd formula_value: a number, "SF_n", another power's formula).
+func _value(p: Dictionary, text: String):
+	return stats.formula_value(p, text)
+
+
+# The keys every monster's anim sets use for what is done to it (powers of the game, the same
+# SNOs in the warg's set and the skeleton's): the hit reaction from the front and, where the set
+# has them, from the other sides; the death is stats.gd death_key.
+const Rules = preload("res://viewer/rules.gd")
+const Ragdoll = preload("res://viewer/ragdoll.gd")
+const KEY_HIT := "GetHit"
+const KEY_HIT_SIDES := {"back": "GetHit_Back", "left": "GetHit_Left", "right": "GetHit_Right"}
+const KEY_RUN := "AnimKey_Run"
+const KEY_STUNNED := "AnimKey_Stunned"
+const KEY_KNOCKDOWN := "CrowdControl_Knockdown"   # a body thrown down (a player's: 0.67 s)
+
+# How long what is left of an actor lies and how long it fades: ActorDefinition
+# flFadeCorpseTimeUntilFade and flFadeCorpseTime (10 s and 2 s on the barrel and the snow pile,
+# as on the warg). {corpse_stay, corpse_fade}; reads the record: for the worker.
+func corpse_times(actor: int) -> Dictionary:
+	var r = JSON.parse_string(storage.record_json(actor)) if actor > 0 else null
+	if not (r is Dictionary):
+		return {}
+	return {"corpse_stay": float(r.get("flFadeCorpseTimeUntilFade", 0.0)), "corpse_fade": float(r.get("flFadeCorpseTime", 0.0))}
+
+
+# What an effect group does to the body of the one that dies, with the groups it adds
+# (TriggerEventAddEffectGroup.snoEffectGroup, to any depth: the warg's death_physical_default
+# clip names werewolf_warg_death_physical_default, which adds actor_death_physical_default,
+# where the ragdoll event is). From EffectGroupDefinition.ptEffects[].tMsgTriggeredEvents
+# .ptTriggerEvent[]:
+#   TriggerEventEnableRagdoll   "ragdoll" true, "velocity" tRagdollParams.flRagdollVelocityFactor,
+#                               "delay" its tConditions.tDelay (0 on all read)
+#   TriggerEventChangeLook      "look": tLookLink.dwLookHash (the szLookName of a look)
+#   TriggerEventDisableConstraint  "loose": the tConstraintLink.dwHash of each joint let go (a
+#                               frozen or a torn body falls apart)
+#   TriggerEventFade            "fade": tDuration, "fade_delay": its tConditions.tDelay (the
+#                               barrel's group death_ragdoll_lookswitch_AtoB: after 5 s, over 2 s,
+#                               fFadeOwner 1: what is left of the actor itself fades)
+# An effect that lists topologies (ptEffects[].arTopology, not empty) counts only for an actor
+# of one of them (ActorDefinition.eTopology: the warg's 11; the group
+# global_death_physical_default_look_picker gives each topology its look this way); with
+# `topology` below 0 every effect counts. HYPOTHESIS: that arTopology is matched against the
+# actor's eTopology (the names and the values agree on the records read).
+# Cached by group and topology. Reads records: for the worker.
+var _fx := {}
+func death_effects(group: int, depth := 0, topology := -1) -> Dictionary:
+	if group <= 0:
+		return {}
+	var fx_key := "%d:%d" % [group, topology]
+	if _fx.has(fx_key):
+		return _fx[fx_key]
+	var out := {"ragdoll": false, "velocity": 1.0, "delay": 0.0, "look": -1, "loose": [], "fade": 0.0, "fade_delay": 0.0}
+	_fx[fx_key] = out
+	var fx := _rec(group)
+	for ef in (fx.get("ptEffects", []) if fx.get("ptEffects") is Array else []):
+		if topology >= 0 and ef is Dictionary and ef.get("arTopology") is Array and not (ef.arTopology as Array).is_empty():
+			var mine := false
+			for tp in ef.arTopology:
+				mine = mine or int(tp) == topology
+			if not mine:
+				continue
+		var events = ef.get("tMsgTriggeredEvents", {}).get("ptTriggerEvent", []) if ef is Dictionary and ef.get("tMsgTriggeredEvents") is Dictionary else []
+		for t in (events if events is Array else []):
+			if not (t is Dictionary):
+				continue
+			match String(t.get("__type", "")):
+				"TriggerEventEnableRagdoll":
+					out.ragdoll = true
+					if t.get("tConditions") is Dictionary and not (t.tConditions.get("tDelay") is Dictionary):
+						out.delay = float(t.tConditions.get("tDelay", 0.0))
+					if t.get("tRagdollParams") is Dictionary:
+						out.velocity = float(t.tRagdollParams.get("flRagdollVelocityFactor", 1.0))
+				"TriggerEventChangeLook":
+					if int(out.look) < 0 and t.get("tLookLink") is Dictionary:
+						out.look = int(t.tLookLink.get("dwLookHash", -1))
+				"TriggerEventDisableConstraint":
+					if t.get("tConstraintLink") is Dictionary:
+						(out.loose as Array).append(int(t.tConstraintLink.get("dwHash", 0)))
+				"TriggerEventFade":
+					out.fade = float(t.get("tDuration", 0.0)) if not (t.get("tDuration") is Dictionary) else 0.0
+					if t.get("tConditions") is Dictionary and not (t.tConditions.get("tDelay") is Dictionary):
+						out.fade_delay = float(t.tConditions.get("tDelay", 0.0))
+				"TriggerEventAddEffectGroup":
+					if depth < 6:
+						var more := death_effects(_sno(t.get("snoEffectGroup")), depth + 1, topology)
+						if more.get("ragdoll", false) and not out.ragdoll:
+							out.ragdoll = true
+							out.velocity = more.velocity
+							out.delay = more.delay
+						if int(out.look) < 0:
+							out.look = int(more.get("look", -1))
+						for h in more.get("loose", []):
+							if not (out.loose as Array).has(h):
+								(out.loose as Array).append(h)
+						if float(out.fade) <= 0.0:
+							out.fade = float(more.get("fade", 0.0))
+							out.fade_delay = float(more.get("fade_delay", 0.0))
+	return out
+
+
+# The actor's topology (ActorDefinition.eTopology); -1 when its record has none. Reads the
+# record: for the worker.
+func topology_of(actor: int) -> int:
+	var r := _rec(actor)
+	return int(r.get("eTopology", -1)) if r.has("eTopology") else -1
+
+
+# The effects of a death clip: death_effects of the effect group of the clip's first
+# permutation that names one (AnimationDefinition.ptPermutations[].snoEffectGroup).
+func clip_death_effects(anim: int, topology := -1) -> Dictionary:
+	var clip := _rec(anim)
+	for perm in (clip.get("ptPermutations", []) if clip.get("ptPermutations") is Array else []):
+		if perm is Dictionary and _sno(perm.get("snoEffectGroup")) > 0:
+			return death_effects(_sno(perm.get("snoEffectGroup")), 0, topology)
+	return {}
+
+
+# The deaths an actor has clips for, by the kind of damage of the blow that kills it:
+# eDamageType -> {"key", "anim", "fx" (clip_death_effects)}, for each of stats.gd DEATH_KEYS its
+# anim sets (`animations`: key -> clip SNO) have, and under -1 the plain one (stats.death_key
+# of kind 0: the physical death, else "Death"). A kind with no clip of its own is not listed:
+# the plain one stands for it. Reads records: for the worker.
+# Not done: the overkill deaths (the "death_gib_...", "..._cutInHalf_...", "..._decapitate_..."
+# keys: which blow asks for them is not in the records read) and the "_muscle" / "_skeleton" forms.
+func deaths(animations: Dictionary, topology := -1) -> Dictionary:
+	var out := {}
+	var plain := Stats.death_key(animations, 0)
+	if plain != "":
+		out[-1] = {"key": plain, "anim": int(animations[plain]), "fx": clip_death_effects(int(animations[plain]), topology)}
+	for i in Stats.DEATH_KEYS.size():
+		var k: String = Stats.DEATH_KEYS[i]
+		if animations.has(k) and k != plain:
+			out[i] = {"key": k, "anim": int(animations[k]), "fx": clip_death_effects(int(animations[k]), topology)}
+	return out
+
+
+# The look a thing changes to as it breaks (a barrel: whole in the look the scene places, its
+# skinned pieces in another): the TriggerEventChangeLook of its death clip's effects
+# (death_effects; the barrel's and the snow pile's death clips both name
+# death_ragdoll_lookswitch_AtoB: a change to look 98, the second of their looks), whose
+# dwLookHash is the szLookName of one of the appearance's ptAppearanceLooks. The look's index
+# (SwStorage.model_glb's); -1 when the death changes no look or the look is not the
+# appearance's. Reads records: for the worker.
+func break_look(actor: int, appearance: int) -> int:
+	var want := -1
+	var keys: Array = Array(Stats.DEATH_KEYS) + ["Death"]
+	for set_id in anim_sets(actor):
+		for e in _rec(set_id).get("ptPowerEntryList", []):
+			if want >= 0 or not (e is Dictionary) or not (e.get("snoPower") is Dictionary) or not keys.has(String(e.snoPower.get("name", ""))):
+				continue
+			want = int(clip_death_effects(_sno(e.get("snoAnim")), topology_of(actor)).get("look", -1))
+	return look_index(appearance, want)
+
+
+# The index of the appearance's look named `want` (AppearanceDefinition.ptAppearanceLooks[]
+# .szLookName, the hash a TriggerEventChangeLook carries); -1 when it has none. Reads the
+# record: for the worker.
+func look_index(appearance: int, want: int) -> int:
+	if want < 0:
+		return -1
+	var ap = JSON.parse_string(storage.record_json(appearance)) if appearance > 0 else null
+	if not (ap is Dictionary) or not (ap.get("ptAppearanceLooks") is Array):
+		return -1
+	for i in (ap.ptAppearanceLooks as Array).size():
+		var lk = ap.ptAppearanceLooks[i]
+		if lk is Dictionary and int(lk.get("szLookName", -1)) == want:
+			return i
+	return -1
+
+
+# A monster's fighting data, by actor (cached). {} for an actor with no ptMonsterData or a person
+# (fIsNPC). Fields:
+#   "attacks"  its damaging powers, in the order of its anim sets: every ptPowerEntryList entry
+#              whose power has a payload with a damage share (tDamage.tHitpointScalar not 0) and
+#              bCastTargetEnemies. Each {power, name, scalar, reach (tAttackRadius), start
+#              (tMovementPowerData.tPowerStartDistance: where it begins the move in), damage_type,
+#              anim, hit_at, recover, clip_length, impact}.
+#              Each also "cooldown" (the power's tCooldownTime, s; 0: none) and "slot" (the
+#              name of its clip on the actor: "attack" the first, "attack1", "attack2"... the rest).
+#   "attack"   the first of them: the plain bite or blow on the warg (Warg_Attack) and the
+#              skeleton (skeleton_melee_attack). Which one a monster uses: _pick_attack.
+#   "walk", "run", "sprint"  m/s, the archetype of its family (MonsterFamilyDefinition.arArchetypes
+#              whose szArchetypeName is ptMonsterData.szArchetype): the warg's 2, 5, 7.
+#   "corpse_stay", "corpse_fade"  ActorDefinition.flFadeCorpseTimeUntilFade / flFadeCorpseTime:
+#              the body lies 10 s, then fades over 2 s (the warg's and the skeleton's).
+#   "jitter"   ptCombatData[0].arJitterJoints[0]: the shake of a joint when hit {strength, speed,
+#              duration, blend_out} (the warg's 0.1, 5, 0.4 s, 0.15 s); {} when it has none.
+#   "damage_scalar"  ptMonsterData.flDamageScalarOverride, read and not applied (stats.gd).
+#   "rarity"   ptMonsterData.eOverriddenMonsterRarity, the rank the record fixes (4 on the
+#              prologue's miniboss; -1, "not fixed", on a warg, a skeleton: 0 here, a common
+#              monster). A kill carries it (the scene actor's "rarity") for items.gd drop().
+#              Not read: the ranks a pack's monsters get (champion, elite: not in the records read), and
+#              their affixes: tFixedAffixData names none on the monsters read (snoAffix null).
+#   "family"   snoMonsterFamily (a quest's kill callback may ask for the family).
+func monster(actor: int) -> Dictionary:
+	if _monsters.has(actor):
+		return _monsters[actor]
+	var out := {}
+	var r = JSON.parse_string(storage.record_json(actor)) if actor > 0 else null
+	if actor > 0 and not (r is Dictionary):
+		return out   # not read this time: asked again, not kept as "no monster"
+	var md = r.get("ptMonsterData") if r is Dictionary else null
+	if md is Array and not md.is_empty() and md[0] is Dictionary and int(md[0].get("fIsNPC", 0)) == 0:
+		var m: Dictionary = md[0]
+		out = {"actor": actor, "attacks": [], "attack": {}, "walk": 0.0, "run": 0.0, "sprint": 0.0,
+			"corpse_stay": float(r.get("flFadeCorpseTimeUntilFade", 0.0)), "corpse_fade": float(r.get("flFadeCorpseTime", 0.0)),
+			"rarity": maxi(0, int(m.get("eOverriddenMonsterRarity", -1))), "jitter": {}, "damage_scalar": float(m.get("flDamageScalarOverride", 0.0)), "family": _sno(m.get("snoMonsterFamily"))}
+		var fam := _rec(int(out.family))
+		for a in fam.get("arArchetypes", []):
+			if a is Dictionary and int(a.get("szArchetypeName", -1)) == int(m.get("szArchetype", -2)):
+				out.walk = float(a.get("flSpeedWalking", 0.0))
+				out.run = float(a.get("flSpeedRunning", 0.0))
+				out.sprint = float(a.get("flSpeedSprinting", 0.0))
+				break
+		var cd = r.get("ptCombatData")
+		if cd is Array and not cd.is_empty() and cd[0] is Dictionary:
+			var jj: Array = cd[0].get("arJitterJoints", [])
+			if not jj.is_empty() and jj[0] is Dictionary:
+				out.jitter = {"strength": float(jj[0].get("flJitterStrength", 0.0)), "speed": float(jj[0].get("flJitterSpeed", 0.0)),
+					"duration": float(jj[0].get("flDuration", 0.0)), "blend_out": float(jj[0].get("flBlendOutTime", 0.0))}
+		_sets[actor] = []
+		for s in r.get("arAnimSets", []):
+			if _sno(s) > 0:
+				(_sets[actor] as Array).append(_sno(s))
+		var seen := {}
+		for set_id in _sets[actor]:
+			for e in _rec(set_id).get("ptPowerEntryList", []):
+				if not (e is Dictionary):
+					continue
+				var power := _sno(e.get("snoPower"))
+				var anim := _sno(e.get("snoAnim"))
+				if power <= 0 or anim <= 0 or seen.has(power):
+					continue
+				seen[power] = true
+				var p := _rec(power)
+				var pl: Array = p.get("arPayloads", [])
+				if pl.is_empty() or not (pl[0] is Dictionary) or int(p.get("bCastTargetEnemies", 0)) == 0:
+					continue
+				var share = _value(p, String(pl[0].get("tDamage", {}).get("tHitpointScalar", {}).get("formula", "")))
+				if share == null or float(share) <= 0.0:
+					continue
+				var reach = _value(p, String(p.get("tAttackRadius", {}).get("formula", "")))
+				var start = _value(p, String(p.get("tMovementPowerData", {}).get("tPowerStartDistance", {}).get("formula", "")))
+				var t := clip_timing(anim)
+				var cool = _value(p, String(p.get("tCooldownTime", {}).get("formula", "")))
+				var nth := (out.attacks as Array).size()
+				(out.attacks as Array).append({"cooldown": float(cool) if cool != null else 0.0, "slot": "attack" if nth == 0 else "attack%d" % nth, "power": power, "name": String(e.snoPower.get("name", "")) if e.snoPower is Dictionary else "",
+					"scalar": float(share), "reach": float(reach) if reach != null else 0.0, "start": float(start) if start != null else 0.0,
+					"damage_type": int(p.get("eDamageType", 0)), "anim": anim, "hit_at": t.hit_at, "recover": t.recover,
+					"clip_length": t.length, "impact": _sno(pl[0].get("snoTargetImpactEffectGroup"))})
+		if not (out.attacks as Array).is_empty():
+			out.attack = out.attacks[0]
+	_monsters[actor] = out
+	return out
+
+
+# The clips a scene should load for an actor beside idle, walk and death, as [slot, key] pairs
+# for the loader's own table (scenes.gd: `animations` is actor_animations(actor).animations, a
+# key is the power's name): "hit" (KEY_HIT), "run" (KEY_RUN), "attack" (the name of
+# monster(actor).attack) and "attack1"... for its further attacks, fight.monster_attacks_most
+# in all (ours: a bound on what a scene loads). Only the keys the actor's sets have.
+func clip_slots(actor: int, animations: Dictionary) -> Array:
+	var out := []
+	var m := monster(actor)
+	if m.is_empty():
+		return out
+	var slots := [["hit", KEY_HIT], ["run", KEY_RUN]]
+	var most := Rules.whole("fight.monster_attacks_most", 4)
+	for at in (m.attacks as Array).slice(0, maxi(1, most)):
+		slots.append([String(at.slot), String(at.name)])
+	for k in slots:
+		if k[1] != "" and animations.has(k[1]):
+			out.append(k)
+	return out
+
+
+# Which of its attacks a monster uses next. OURS. HYPOTHESIS: the game picks by the monster's AI behaviour
+# (ptMonsterData.arAIBehaviors: ids of no record the client holds). Its powers' own
+# tCooldownTime is 0 on every monster read, so nothing in the records orders them. Here: a
+# draw among the attacks whose clip the scene loaded, whose reach (tAttackRadius) covers the
+# gap to the hero and whose cooldown (when the record gives one) has run out; the first attack
+# weighs fight.attack_weight_first, each other fight.attack_weight_other. The draw is kept
+# (fight "next") until that blow is struck. With none in reach the monster comes on for its
+# first attack.
+var _rng := RandomNumberGenerator.new()
+func _pick_attack(a: Dictionary, m: Dictionary, gap := 0.0) -> Dictionary:
+	var f: Dictionary = a.fight
+	if f.has("next"):
+		return f.next
+	if not Rules.flag("fight.monster_attack_variety", true):
+		return m.attack
+	# drawn only once the hero is within the plain attack's reach (fight.attack_draw_in_plain_reach):
+	# else a longer attack (the warg's moving bite, 5 m) is the only one in reach as the monster
+	# comes on and wins every time
+	if Rules.flag("fight.attack_draw_in_plain_reach", true) and gap > float((m.attack as Dictionary).get("reach", 0.0)):
+		return m.attack
+	var cool: Dictionary = f.get("cool", {})
+	var player: AnimationPlayer = a.get("player")
+	var can: Array = []
+	var total := 0.0
+	for at in m.attacks:
+		if float(cool.get(int(at.power), 0.0)) > 0.0 or float(at.reach) <= 0.0 or gap > float(at.reach):
+			continue
+		if player == null or not player.has_animation(String(at.slot)):
+			continue
+		var w := Rules.num("fight.attack_weight_first", 3.0) if String(at.slot) == "attack" else Rules.num("fight.attack_weight_other", 1.0)
+		if w > 0.0:
+			can.append([at, w])
+			total += w
+	if can.is_empty():
+		return m.attack
+	var at_w := _rng.randf() * total
+	for c in can:
+		at_w -= float(c[1])
+		if at_w < 0.0:
+			f.next = c[0]
+			return c[0]
+	f.next = can[-1][0]
+	return f.next
+
+
+# Where a marker set puts monsters and spawners. `set_record`: the parsed MarkerSetDefinition.
+#   "condition"  snoCampaignEnableCondition: the whole set stands only while it holds (the
+#                prologue's base markers: until QST_Prologue_Kyovashad_01 is done).
+#   "monsters"   markers with MarkerActorData.eActorType 1 and ptMonsterActorData whose actor is
+#                a monster (monster(): not fIsNPC): there from the start. Each {id (nID), actor, position, rotation, team (eTeamIndex), condition
+#                (ptServerData[0].snoPhasingVisibilityCondition), groups (arActorGroups),
+#                links (ptMarkerLinks' nMarkerID)}.
+#   "spawners"   markers whose actor is a spawner gizmo (eGizmoType 28). Each {id, position,
+#                actor (the monster: the spawner actor's ptGizmoData[0].snoSpawnActor), radius
+#                (ptProxData[0].flRadius: how near the player comes to set it off), trigger
+#                (eSpawnTriggerType, not understood: 2 on the actor, 3 or absent on the markers),
+#                summon_key (snoPowerSummoned: the anim key the monster appears with, e.g.
+#                Summoned_Animating_DashIn), delay / every / quantity (tSpawnInitialDelayRange,
+#                tSpawnTimeRange, tSpawnQuantityRange as [least, spread]: the second number is
+#                smaller than the first on some, so it is no upper end), most_alive
+#                (nSpawnMaxCount), most_total (nSpawnMaxGenerated), at_links
+#                (fUseLinkedMarkersForLocation: the linked markers are where they appear), links}.
+#                The marker's ptSpawnerGizmoData[0] stands in place of the actor's tInstanceData.
+# Not read: MarkerSpawnLocData (gbidSpawnLocType; HYPOTHESIS: places for encounters made at run time) and
+# prefab markers (group 24: "SMP_..._Ambush" sets, to be read as marker sets of their own).
+func placements(set_record: Dictionary) -> Dictionary:
+	var out := {"condition": _sno(set_record.get("snoCampaignEnableCondition")), "monsters": [], "spawners": []}
+	for mk in set_record.get("tMarkerSet", []):
+		if not (mk is Dictionary) or not (mk.get("snoname") is Dictionary) or int(mk.snoname.get("group", -1)) != 1:
+			continue
+		var base: Array = mk.get("ptBase", [])
+		if base.is_empty() or not (base[0] is Dictionary) or String(base[0].get("__type", "")) != "MarkerActorData":
+			continue
+		var b: Dictionary = base[0]
+		var wp: Array = mk.get("transform", {}).get("wp", [0, 0, 0])
+		var q: Dictionary = mk.get("transform", {}).get("q", {})
+		var entry := {"id": int(mk.get("nID", -1)), "position": Vector3(float(wp[0]), float(wp[1]), float(wp[2])),
+			"rotation": Quaternion(float(q.get("x", 0)), float(q.get("y", 0)), float(q.get("z", 0)), float(q.get("w", 1))), "links": []}
+		for l in mk.get("ptMarkerLinks", []):
+			if l is Dictionary:
+				(entry.links as Array).append(int(l.get("nMarkerID", -1)))
+		var server: Array = b.get("ptServerData", [])
+		entry["condition"] = _sno(server[0].get("snoPhasingVisibilityCondition")) if not server.is_empty() and server[0] is Dictionary else -1
+		entry["groups"] = server[0].get("arActorGroups", []) if not server.is_empty() and server[0] is Dictionary else []
+		var mon: Array = b.get("ptMonsterActorData", [])
+		if int(b.get("eActorType", -1)) == 1 and not mon.is_empty() and mon[0] is Dictionary:
+			# people are placed the same way (the prologue's monk, Lorath): fIsNPC keeps them out
+			if monster(_sno(mk.snoname)).is_empty():
+				continue
+			entry["actor"] = _sno(mk.snoname)
+			entry["team"] = int(mon[0].get("eTeamIndex", -1))
+			(out.monsters as Array).append(entry)
+			continue
+		if int(b.get("eGizmoType", -1)) != 28:
+			continue
+		var gd = JSON.parse_string(storage.record_json(_sno(mk.snoname)))
+		var g = gd.get("ptGizmoData") if gd is Dictionary else null
+		if not (g is Array) or g.is_empty() or not (g[0] is Dictionary) or _sno(g[0].get("snoSpawnActor")) <= 0:
+			continue
+		var inst: Dictionary = g[0].get("tInstanceData", {})
+		var gz: Array = b.get("ptActorGizmoData", [])
+		if not gz.is_empty() and gz[0] is Dictionary:
+			var sp: Array = gz[0].get("ptSpawnerGizmoData", [])
+			if not sp.is_empty() and sp[0] is Dictionary:
+				inst = sp[0]
+		var prox: Array = inst.get("ptProxData", [])
+		entry["actor"] = _sno(g[0].snoSpawnActor)
+		entry["radius"] = float(prox[0].get("flRadius", 0.0)) if not prox.is_empty() and prox[0] is Dictionary else 0.0
+		entry["trigger"] = int(inst.get("eSpawnTriggerType", 0))
+		entry["summon_key"] = String(inst.snoPowerSummoned.get("name", "")) if inst.get("snoPowerSummoned") is Dictionary else ""
+		entry["delay"] = inst.get("tSpawnInitialDelayRange", [0, 0])
+		entry["every"] = inst.get("tSpawnTimeRange", [0, 0])
+		entry["quantity"] = inst.get("tSpawnQuantityRange", [1, 0])
+		entry["most_alive"] = int(inst.get("nSpawnMaxCount", 0))
+		entry["most_total"] = int(inst.get("nSpawnMaxGenerated", 0))
+		entry["at_links"] = int(inst.get("fUseLinkedMarkersForLocation", 0)) != 0
+		(out.spawners as Array).append(entry)
+	return out
+
+
+# ------------------------------------------------------------------------------------------
+# The play. `ambient` is ambient.gd (its actor entries: node, player, actor, radius, life,
+# dead, held, walk, speed, path, path_i), `hero` is hero.gd (position, radius, life, life_max,
+# level). Nothing here is tied to one monster or class: every number comes from monster() and
+# hero_attack() above, and the constants marked "ours" stand where no record was found.
+
+signal hero_hurt(damage: float, by: Dictionary)   # a monster's blow landed
+# A healing charge (inventory.gd potions): what one gives back, as a part of the hero's whole
+# life. From the globals record "health_potions" (GlobalHealthPotionData.arHealthPotions[0]):
+# its one unnamed number between 0 and 1 (unk_fb41b90: 0.35). OURS: reading that number as the
+# healed part (the field has no name; HYPOTHESIS: the game's potion heals a part of the life at once and
+# 0.35 is the only part the entry holds), the heal given at once, and fight.potion_heal used
+# when the record gives none. Read once (potion_part(), by the scene's worker).
+const HEALTH_POTIONS := 1307046
+static var _potion_part := -1.0
+func potion_part() -> float:
+	if _potion_part < 0.0:
+		var part := 0.0
+		var r = JSON.parse_string(storage.record_json(HEALTH_POTIONS))
+		if r is Dictionary:
+			for c in r.get("ptContent", []):
+				for e in (c.get("arHealthPotions", []) if c is Dictionary else []):
+					for k in e:
+						if String(k).begins_with("unk_") and (e[k] is float) and float(e[k]) > 0.0 and float(e[k]) < 1.0:
+							part = float(e[k])
+					break
+		_potion_part = part if part > 0.0 else Rules.num("fight.potion_heal", 0.35)
+	return _potion_part
+
+
+## The hero drinks: one charge of `inventory` gives potion_part() of his life back. False when
+## he is down, whole, or has no charge.
+func drink(inventory) -> bool:
+	if hero == null or inventory == null or _hero_down >= 0.0 or not ("life_max" in hero):
+		return false
+	if float(hero.life) <= 0.0 or float(hero.life) >= float(hero.life_max) or _potion_part < 0.0:
+		return false
+	if not inventory.use_potion():
+		return false
+	var before := float(hero.life)
+	var whole := float(hero.life_max)
+	# what the potion of the hero's tier gives (potion_uses, from the potion items' own
+	# attributes): at once, and the rest over its seconds; without it the globals' part
+	var use: Dictionary = potion_uses.get(potion_tier, potion_uses.get(0, {}))
+	var now := whole * _potion_part
+	_heal_left = 0.0
+	if not use.is_empty():
+		now = float(use.get("flat", 0.0)) + whole * float(use.get("share", 0.0))
+		_heal_left = float(use.get("over_flat", 0.0)) + whole * float(use.get("over_share", 0.0))
+		_heal_rate = _heal_left / maxf(0.1, float(use.get("seconds", 1.0)))
+	hero.life = minf(whole, before + now)
+	print("combat: the hero drinks a tier %d potion (%.0f -> %.0f of %.0f, then %.0f more over %.1f s), %d charges left" % [potion_tier, before,
+		float(hero.life), whole, _heal_left, _heal_left / maxf(0.001, _heal_rate) if _heal_left > 0.0 else 0.0, int(inventory.potions)])
+	return true
+
+
+# The potions' numbers by tier, set by the play scene (prologue.gd reads them on the worker):
+# tier -> {share, flat (given at once: the item's attribute Flat_Hitpoints_Granted, a share of
+# the life by szAttributeFormula and a flat amount by szFlatAttribLevelFormula), over_share,
+# over_flat (the attribute ..._Over_Time_Granted) and seconds (..._Duration)}, as items.gd
+# reads an item's ptAttributes (base.use). Tier 0 is GlobalHealthPotionData's snoPotionItem.
+# The tier's item is items.gd potions()[tier] (nPotionTier). OURS: the over-time part given evenly.
+var potion_uses := {}
+var potion_tier := 0
+var _heal_left := 0.0
+var _heal_rate := 0.0
+static func potion_use_of(item: Dictionary) -> Dictionary:
+	var out := {"share": 0.0, "flat": 0.0, "over_share": 0.0, "over_flat": 0.0, "seconds": 0.0}
+	var use: Dictionary = (item.get("base", {}) as Dictionary).get("use", {})
+	for an in use:
+		var u: Dictionary = use[an]
+		var share := float(u.share) if u.get("share") != null else 0.0
+		var flat := float(u.flat) if u.get("flat") != null else 0.0
+		if String(an) == "Flat_Hitpoints_Granted":
+			out.share = share if flat <= 0.0 else 0.0
+			out.flat = flat
+		elif String(an).contains("Over_Time_Granted") and not String(an).contains("Duration"):
+			out.over_share = share
+			out.over_flat = flat
+		elif String(an).ends_with("Duration"):
+			out.seconds = share
+	return out if not use.is_empty() else {}
+
+
+var busy := Callable()   # true while another thread reads the storage (scenes.gd: Game.busy)
+var _met := {}           # actors whose records were read
+## The actors not met yet are read now, MEET_AT_ONCE at most: for the scene to call the moment
+## the loading thread's job ends (Game.busy_changed false, before its next job starts), since
+## while a world streams in that thread is hardly ever idle at a frame's time.
+const MEET_AT_ONCE := 6   # ours: a bound on the main thread's time spent in one go
+func meet_waiting() -> void:
+	if ambient == null or not is_instance_valid(ambient):
+		return
+	var n := 0
+	for a in ambient.actors:
+		var met := int(a.get("actor", -1))
+		if _met.has(met) or a.get("player") == null:
+			continue
+		monster(met)
+		ambient.life_of(a)
+		_met[met] = true
+		n += 1
+		if n >= MEET_AT_ONCE:
+			break
+
+
+signal hero_died                                  # the hero's life ran out
+signal hero_revived                               # he stands again (_hero_rises)
+signal killed(a: Dictionary)                      # a monster died: for the quest's kill events
+                                                  # (event type 0; filters snoActor,
+                                                  # snoMonsterFamily, gbidActorGroup)
+
+# Ours, kept in rules.gd (section "fight"), read once when the fights are set up:
+var AGGRO := Rules.num("fight.aggro", 12.0)                # m at which a monster turns on the hero (its targeting style, eAITargetStyleNormal, is not read)
+var LEASH := Rules.num("fight.leash", 30.0)                # m from its place past which it gives up and walks home
+var REPATH := Rules.num("fight.repath", 0.5)               # s between two searches of the way to the hero
+var HIT_CLIP_MOST := Rules.num("fight.hit_clip_most", 0.6) # s of a hit reaction shown when the clip has no interrupt frame
+
+var ambient = null
+var hero = null
+var rng := RandomNumberGenerator.new()
+
+
+func attach(p_ambient, p_hero) -> void:
+	ambient = p_ambient
+	hero = p_hero
+	_revive_at = hero.position if hero != null and "position" in hero else Vector3.ZERO
+	_hero_down = -1.0
+
+
+# What the hero's blow takes from `a`, and what `a` then does. To be called at the clip's
+# contact time (hero_attack().hit_at) in place of ambient.hurt's plain subtraction: the damage
+# is stats.hit_damage (the power's share of the weapon's damage, the class scalar, the spread);
+# ambient.hurt keeps the life and plays the death; then the hit reaction or the body's fading
+# is started here. Returns the damage dealt.
+func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
+	if ambient == null or a.is_empty() or a.get("dead", false):
+		return 0.0
+	var damage: float = stats.hit_damage(basic, level, rng.randf())
+	if damage <= 0.0:
+		return 0.0   # a power that deals no damage (a shout, a guard) does nothing to it
+	# the blow's kind of damage picks the death (ambient.gd hurt), the hero's place its push
+	ambient.hurt(a, damage, int(basic.get("damage_type", 0)), (hero as Node3D).position if hero is Node3D else Vector3.INF)
+	if a.get("dead", false):
+		_died(a)
+	else:
+		react(a)
+	return damage
+
+
+# A hit reaction: the "hit" clip (KEY_HIT) once, then back to what it was doing after the
+# clip's interrupt frame (clip_timing.recover; HIT_CLIP_MOST when it has none). A monster that
+# was not fighting turns on the hero.
+func react(a: Dictionary) -> void:
+	var player: AnimationPlayer = a.get("player")
+	var f := _fight(a)
+	if f.is_empty():
+		return
+	if player != null and player.has_animation("hit"):
+		player.play("hit", 0.05)
+		player.seek(0.0, true)
+		var t := HIT_CLIP_MOST
+		var c := power_clip(int(a.get("actor", -1)), _key_power(int(a.get("actor", -1)), KEY_HIT))
+		if not c.is_empty() and clip_timing(int(c.anim)).recover > 0.0:
+			t = clip_timing(int(c.anim)).recover
+		f.state = "hit"
+		f.t = t
+		f.blow = -1.0
+		print("combat: %d reels (hit clip, free again in %.2f s)" % [int(a.get("actor", -1)), t])
+	elif f.state == "idle":
+		f.state = "chase"
+
+
+# The power an actor's sets list under a key's name (a key is a power's name).
+var _key_powers := {}
+func _key_power(actor: int, key: String) -> int:
+	var k := "%d:%s" % [actor, key]
+	if not _key_powers.has(k):
+		var found := -1
+		for set_id in anim_sets(actor):
+			for e in _rec(set_id).get("ptPowerEntryList", []):
+				if e is Dictionary and e.get("snoPower") is Dictionary and String(e.snoPower.get("name", "")) == key:
+					found = _sno(e.snoPower)
+					break
+			if found > 0:
+				break
+		_key_powers[k] = found
+	return _key_powers[k]
+
+
+func _died(a: Dictionary) -> void:
+	var m := monster(int(a.get("actor", -1)))
+	# a thing that broke (no monster): its pieces lie and fade by its own record's times, which
+	# the scene read with its clips (corpse_times: the actor's entry "corpse")
+	var times: Dictionary = m if not m.is_empty() else (a.get("corpse", {}) as Dictionary)
+	# a thing whose break clip has a fade event (TriggerEventFade of its effect group) fades by
+	# that event: after its delay, over its duration. A monster's body keeps its actor's times.
+	if m.is_empty():
+		var plain: Dictionary = (a.get("deaths", {}) as Dictionary).get(-1, {})
+		var fx: Dictionary = plain.get("fx", {})
+		if float(fx.get("fade", 0.0)) > 0.0:
+			times = {"corpse_stay": float(fx.get("fade_delay", 0.0)), "corpse_fade": float(fx.fade)}
+	a["fight"] = {"state": "dead", "t": float(times.get("corpse_stay", 0.0)), "fade": float(times.get("corpse_fade", 0.0)), "fade_left": float(times.get("corpse_fade", 0.0))}
+	a["rarity"] = int(m.get("rarity", 0))
+	print("combat: %d %s; its %s %.0f s and fades over %.0f s" % [int(a.get("actor", -1)), "dies" if not m.is_empty() else "breaks",
+		"body lies" if not m.is_empty() else "pieces lie", float(a.fight.t), float(a.fight.fade)])
+	killed.emit(a)
+	# OURS (fight.thing_xp): a thing that breaks is no kill, it gives no experience
+	if m.is_empty() and not Rules.flag("fight.thing_xp", false):
+		return
+	# the kill's experience (stats.kill_xp: a monster stands at the hero's level, as its life does)
+	if hero != null and "level" in hero:
+		gain(stats.kill_xp(int(hero.get("level"))))
+
+
+# Experience for the hero, and the levels it brings: while he has what his level needs
+# (stats.xp_to_next: ExperienceTable.nDeltaXP) and is below the table's last level, the level
+# rises and the rest is carried over. Each level sets his life to that level's
+# (stats.player_life: flHealthBase x LevelScaling.flHPScalar) and to the full of it (ours: the
+# game's own gifts of a level, the skill point among them, are not given yet). Returns the
+# levels gained.
+signal experience_gained(amount: int, total: int, needed: int)
+signal levelled(level: int)
+func gain(amount: int) -> int:
+	if hero == null or amount <= 0 or not ("experience" in hero) or not ("level" in hero):
+		return 0
+	var level := int(hero.get("level"))
+	var have := int(hero.get("experience")) + amount
+	var cap := stats.level_cap()
+	var gained := 0
+	while level < cap and stats.xp_to_next(level) > 0 and have >= stats.xp_to_next(level):
+		have -= stats.xp_to_next(level)
+		level += 1
+		gained += 1
+	if level >= cap:
+		have = 0   # nothing is counted past the last level
+	hero.set("experience", have)
+	experience_gained.emit(amount, have, stats.xp_to_next(level))
+	if gained > 0:
+		hero.set("level", level)
+		if "life_max" in hero and float(hero.get("life_max")) > 0.0:
+			hero.set("life_max", stats.player_life(level))
+			hero.set("life", float(hero.get("life_max")))
+		if ambient != null and "level" in ambient:
+			ambient.level = level   # the monsters stand at his level (ambient.gd life_of)
+			# Ours: those already in the scene rise with him when they are unhurt (their life is
+			# counted again at the new level, stats.actor_life); a wounded one keeps the fight
+			# it is in. HYPOTHESIS: the game sets a monster's level as it appears, by the players near.
+			if "actors" in ambient:
+				for a in ambient.actors:
+					if a.has("life_max") and not a.get("dead", false) and float(a.life_max) > 0.0 and float(a.get("life", 0.0)) >= float(a.life_max):
+						a.erase("life_max")
+						a.erase("life")
+		print("combat: level %d (experience %d of %d)" % [level, have, stats.xp_to_next(level)])
+		levelled.emit(level)
+	return gained
+
+
+# A monster's fighting state, made on first need; {} for what is no monster (a person, a thing).
+## A placed fight's ground, for a monster a prefab sets with points of its own (the prologue's
+## miniboss: prefab Prologue_ManualBossFight, the boss's marker linked to seven MarkerLocation
+## points, and a Trigger_Box_2m linked to the boss; scenes.gd place_prefab gives them as `all`,
+## with "links"). `points`: the linked points' places; `trigger`: the linked trigger's place
+## (Vector3.INF: none) and `trigger_radius` its reach.
+## OURS, what the records do not say the points are for:
+##   - the monster sleeps (no AGGRO) until the hero comes within the trigger (fight.arena_wakes);
+##   - its home is the middle of the points and it lets go only when the hero has left the
+##     ring round them: the farthest point's distance plus fight.arena_margin (in place of LEASH).
+## Call it once the actor stands (before or after it was first met).
+func arena(a: Dictionary, points: Array, trigger := Vector3.INF, trigger_radius := 2.0) -> void:
+	if a.is_empty() or a.get("node") == null:
+		return
+	var here: Vector3 = (a.node as Node3D).position
+	var mid := here
+	var far := 0.0
+	if not points.is_empty():
+		mid = Vector3.ZERO
+		for p in points:
+			mid += p
+		mid /= float(points.size())
+		for p in points:
+			far = maxf(far, (p as Vector3).distance_to(mid))
+	a["arena"] = {"points": points, "home": mid, "leash": (far + Rules.num("fight.arena_margin", 6.0)) if far > 0.0 else -1.0,
+		"trigger": trigger, "trigger_radius": trigger_radius, "awake": trigger == Vector3.INF or not Rules.flag("fight.arena_wakes", true)}
+	print("combat: %d fights on a ground of %d points, leash %.1f m, %s" % [int(a.get("actor", -1)), points.size(), float(a.arena.leash),
+		"awake" if a.arena.awake else "asleep until the hero is within %.1f m of %s" % [trigger_radius, trigger]])
+
+
+func _fight(a: Dictionary) -> Dictionary:
+	if a.has("fight"):
+		return a.fight
+	var m := monster(int(a.get("actor", -1)))
+	if m.is_empty() or (m.attack as Dictionary).is_empty():
+		return {}
+	a["fight"] = {"state": "idle", "t": 0.0, "blow": -1.0, "repath": 0.0, "home": (a.node as Node3D).position, "was_walk": bool(a.get("walk", false)), "was_speed": float(a.get("speed", 1.2))}
+	return a.fight
+
+
+# One frame of every monster's fight. To be called from the scene each frame while the hero is
+# in play (after ambient's own _process). A monster stands (ambient's wandering) until the hero
+# comes within AGGRO; then it runs at him at its family's run speed along the walk grid's path,
+# and within its attack's reach (tAttackRadius, counted from the two bodies) plays the attack
+# clip; the blow lands at the clip's contact frame if the hero is still in reach, taking
+# stats.monster_damage of the power's share; it is free again at the clip's interrupt frame.
+# A dead one lies for corpse_stay s, fades over corpse_fade s and is hidden.
+func tick(dt: float) -> void:
+	if ambient == null or hero == null:
+		return
+	if _heal_left > 0.0 and "life" in hero and float(hero.life) > 0.0:
+		var given := minf(_heal_left, _heal_rate * dt)
+		_heal_left -= given
+		hero.life = minf(float(hero.life_max), float(hero.life) + given)
+	if _hero_down >= 0.0:
+		_hero_down -= dt
+		if _hero_down < 0.0:
+			_hero_rises()
+	var hero_at: Vector3 = hero.position
+	# a hero whose life was never set (life_max 0: a scene without stats) counts as alive
+	var hero_alive := true
+	if "life" in hero and "life_max" in hero and float(hero.get("life_max")) > 0.0:
+		hero_alive = float(hero.get("life")) > 0.0
+	# Ours: a hero the player does not steer (hero.gd `controlled` false: a talk, a cutscene, a
+	# scripted walk) is left alone, as a dead one is: no monster turns on him, and those after
+	# him walk home.
+	if "controlled" in hero and not bool(hero.get("controlled")):
+		hero_alive = false
+	for a in ambient.actors:
+		if a.get("held", false) or not is_instance_valid(a.node) or not (a.node as Node3D).visible:
+			continue
+		# An actor's records (monster(), stats.gd actor_life) are read the first time it is met:
+		# not while the loading thread reads the game's files (`busy`, set by the scene: the
+		# storage is one for both threads); it is met a tick later.
+		var met := int(a.get("actor", -1))
+		if not _met.has(met):
+			if busy.is_valid() and busy.call():
+				continue   # meet_waiting() reads it when that thread's job ends
+			_met[met] = true
+		if a.get("dead", false):
+			if (not a.has("fight") or a.fight.state != "dead") and not monster(int(a.get("actor", -1))).is_empty():
+				_died(a)   # killed by something else than strike()
+			if a.has("fight"):
+				_corpse(a, dt)
+			continue
+		if a.get("player") == null or ambient.life_of(a) <= 0.0:
+			continue
+		var f := _fight(a)
+		if f.is_empty():
+			continue
+		var m := monster(int(a.actor))
+		# the attacks' own cooldowns run in every state
+		if f.has("cool"):
+			for pw in f.cool:
+				f.cool[pw] = maxf(0.0, float(f.cool[pw]) - dt)
+		var atk: Dictionary = f.atk if String(f.state) == "swing" and f.has("atk") else {}
+		var node: Node3D = a.node
+		var gap: float = node.position.distance_to(hero_at) - float(a.get("radius", 0.0)) - float(hero.get("radius") if "radius" in hero else 0.0)
+		if atk.is_empty():
+			atk = _pick_attack(a, m, gap) if String(f.state) == "chase" else m.attack
+		match String(f.state):
+			"idle":
+				# a placed fight (arena()): asleep until the hero steps into its trigger
+				if a.has("arena") and not bool(a.arena.awake):
+					if hero_alive and hero_at.distance_to(a.arena.trigger) <= float(a.arena.trigger_radius) + float(hero.get("radius") if "radius" in hero else 0.0):
+						a.arena.awake = true
+						print("combat: %d wakes (the hero stepped into its trigger)" % int(a.get("actor", -1)))
+						f.state = "chase"
+						f.repath = 0.0
+					continue
+				if hero_alive and gap <= AGGRO:
+					f.state = "chase"
+					f.repath = 0.0
+			"hit":
+				f.t -= dt
+				if f.t <= 0.0:
+					f.state = "chase"
+					f.repath = 0.0
+			"swing":
+				f.t -= dt
+				if float(f.blow) >= 0.0:
+					f.blow -= dt
+					if float(f.blow) < 0.0 and hero_alive and gap <= float(atk.reach):
+						_blow(a, atk)
+				if f.t <= 0.0:
+					f.state = "chase"
+					f.repath = 0.0
+			"home":
+				a.walk = false
+				if a.path_i < (a.path as PackedVector3Array).size():
+					ambient._step(a, dt)
+				else:
+					f.state = "idle"
+					a.walk = f.was_walk
+					a.speed = f.was_speed
+					ambient._play(a, "idle")
+			"chase":
+				a.walk = false   # ambient's wandering leaves it alone while it fights
+				var let_go: bool = node.position.distance_to(f.home) > LEASH
+				if a.has("arena") and float(a.arena.leash) > 0.0:
+					let_go = hero_at.distance_to(a.arena.home) > float(a.arena.leash)
+				if not hero_alive or let_go:
+					a.path = ambient._route(node.position, f.home)
+					a.path_i = 1
+					a.speed = float(m.walk) if float(m.walk) > 0.0 else float(f.was_speed)
+					f.state = "home"
+					ambient._play(a, "walk")
+				elif gap <= float(atk.reach):
+					var to := hero_at - node.position
+					if Vector2(to.x, to.y).length() > 1e-3:
+						ambient._face(a, Vector3(to.x, to.y, 0).normalized())
+					var player: AnimationPlayer = a.player
+					var length := float(atk.clip_length)
+					var slot := String(atk.get("slot", "attack"))
+					if player.has_animation(slot):
+						player.play(slot, 0.08)
+						player.seek(0.0, true)
+						length = player.get_animation(slot).length
+					f.state = "swing"
+					f.atk = atk
+					f.erase("next")
+					# Ours: a far attack (reach from fight.ranged_from: a bow, a bolt) lands after its
+					# missile's flight, the gap at fight.projectile_speed m/s (the missile's actor and
+					# its speed are not read: the power names neither in its record)
+					if float(atk.reach) >= Rules.num("fight.ranged_from", 3.0):
+						f.blow = float(f.blow) + maxf(0.0, gap) / maxf(1.0, Rules.num("fight.projectile_speed", 20.0))
+					if float(atk.get("cooldown", 0.0)) > 0.0:
+						if not f.has("cool"):
+							f.cool = {}
+						f.cool[int(atk.power)] = float(atk.cooldown)
+					f.t = float(atk.recover) if float(atk.recover) > 0.0 else length
+					f.blow = float(atk.hit_at) if float(atk.hit_at) >= 0.0 else length * Rules.num("fight.blow_at", 0.5)   # ours: the middle, for a clip with no contact frame
+				else:
+					f.repath -= dt
+					if f.repath <= 0.0:
+						f.repath = REPATH
+						a.path = ambient._route(node.position, hero_at)
+						a.path_i = 1
+					a.speed = float(m.run) if float(m.run) > 0.0 else float(f.was_speed)
+					if a.path_i < (a.path as PackedVector3Array).size():
+						ambient._step(a, dt)
+						ambient._play(a, "run" if (a.player as AnimationPlayer).has_animation("run") else "walk")
+					else:
+						ambient._play(a, "idle")
+
+
+func _blow(a: Dictionary, atk: Dictionary) -> void:
+	var level: int = int(hero.get("level")) if "level" in hero else 1
+	var damage: float = stats.monster_damage(float(atk.scalar), level)
+	var had: float = float(hero.get("life")) if "life" in hero else 0.0
+	if "life" in hero and had > 0.0:
+		hero.set("life", maxf(0.0, had - damage))
+	print("combat: %d hits the hero with %s for %.1f, life %.0f of %.0f" % [int(a.get("actor", -1)), String(atk.name), damage,
+		float(hero.get("life")) if "life" in hero else -1.0, float(hero.get("life_max")) if "life_max" in hero else -1.0])
+	hero_hurt.emit(damage, a)
+	if had > 0.0 and float(hero.get("life")) <= 0.0:
+		_hero_falls(a)
+
+
+# The hero's death and return. OURS throughout (the game's server decides both; the client
+# holds the clip and, for the gear, GlobalData.flDurabilityLossPercent, taken by vendors.gd
+# wear() which the play scene calls on `hero_died`):
+#   - he falls: his death clip plays (scenes.gd loads it by stats.death_key from his anim sets),
+#     keys and clicks do nothing (hero.gd `down`), the monsters let go and walk home (tick);
+#   - after fight.revive_seconds he stands again with fight.revive_life of his life, at the
+#     place he had when the scene began (fight.revive_at_start) or where he fell.
+# HYPOTHESIS, the game's own: a "revive at checkpoint" prompt, the checkpoint set by the server, and
+# monsters that keep their wounds; none of these is read here.
+var _hero_down := -1.0          # s until he rises; < 0: he stands
+var _hero_was_controlled := true
+var _revive_at := Vector3.ZERO
+func _hero_falls(by: Dictionary = {}) -> void:
+	_hero_down = Rules.num("fight.revive_seconds", 5.0)
+	if "attack_target" in hero:
+		hero.set("attack_target", null)   # the foe a click named is let go
+	if "down" in hero:
+		_hero_was_controlled = bool(hero.get("controlled")) if "controlled" in hero else true
+		hero.set("down", true)
+		if "attacking" in hero:
+			hero.set("attacking", 0.0)
+		if "path" in hero:
+			hero.set("path", PackedVector3Array())
+		if hero.has_method("_play"):
+			hero.call("_play", "death")
+	# his body to physics, where his death's effects say so and his bones have solids (the
+	# meta "fall", scenes.gd; ragdoll.gd). The push is away from the one that felled him; the
+	# floor is the walk grid's.
+	var fall: Dictionary = hero.get_meta("fall", {}) if hero is Node else {}
+	if not fall.is_empty() and "model" in hero and is_instance_valid(hero.get("model")):
+		var model: Node3D = hero.get("model")
+		var skels := model.find_children("*", "Skeleton3D", true, false)
+		var up: Transform3D = hero.get("up") if "up" in hero else Transform3D.IDENTITY
+		var push := Vector3.ZERO
+		if is_instance_valid(by.get("node")):
+			push = up.basis * ((hero as Node3D).position - (by.node as Node3D).position)
+		var store = hero.get("storage") if "storage" in hero else null
+		var ground := func(at: Vector3):
+			var f = store.nav_floor(up.affine_inverse() * at + Vector3(0, 0, 0.25), 0) if store != null else null
+			return up * (f as Vector3) if f is Vector3 else null
+		if not skels.is_empty():
+			var n: int = Ragdoll.start(skels[0], fall.ragdoll, fall.get("physics", {}), push, fall.get("fx", {}), model.global_position, {"ground": ground})
+			print("combat: the hero falls by physics: %d bodies of %d bones" % [n, (skels[0] as Skeleton3D).get_bone_count()])
+			if n > 0 and hero.get("player") != null and is_instance_valid(hero.get("player")):
+				(hero.get("player") as AnimationPlayer).pause()
+	print("combat: the hero falls; he rises in %.0f s" % _hero_down)
+	hero_died.emit()
+
+
+func _hero_rises() -> void:
+	_hero_down = -1.0
+	if "life_max" in hero:
+		hero.set("life", maxf(1.0, float(hero.get("life_max")) * Rules.num("fight.revive_life", 1.0)))
+	if Rules.flag("fight.revive_at_start", true) and "position" in hero:
+		hero.position = _revive_at
+	if "model" in hero and is_instance_valid(hero.get("model")):
+		Ragdoll.clear(hero.get("model"))   # his bones are the clips' again
+	if "down" in hero:
+		hero.set("down", false)
+		if hero.has_method("_play"):
+			hero.call("_play", "idle")
+	print("combat: the hero rises at %s with life %.0f" % [hero.position if "position" in hero else Vector3.ZERO, float(hero.get("life")) if "life" in hero else 0.0])
+	hero_revived.emit()
+
+
+# The body: left lying while "t" runs, then its meshes fade (GeometryInstance3D.transparency)
+# over the fade time and the node is hidden. Ours: the fade as a plain transparency (the
+# game's own way of dissolving a corpse is not read).
+func _corpse(a: Dictionary, dt: float) -> void:
+	var f: Dictionary = a.fight
+	if float(f.t) > 0.0:
+		f.t -= dt
+		return
+	if float(f.fade) <= 0.0:
+		return   # an actor with no fade time keeps its body
+	f.fade_left -= dt
+	var k := clampf(1.0 - float(f.fade_left) / float(f.fade), 0.0, 1.0)
+	for mi in (a.node as Node3D).find_children("*", "GeometryInstance3D", true, false):
+		(mi as GeometryInstance3D).transparency = k
+	if float(f.fade_left) <= 0.0:
+		(a.node as Node3D).visible = false
+		Ragdoll.clear(a.node)   # its physics goes with it
+		print("combat: the body of %d is gone" % int(a.get("actor", -1)))
