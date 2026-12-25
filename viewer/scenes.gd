@@ -4909,8 +4909,16 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 # and actors whose condition now holds and hides the others. Returns {"shown": n, "hidden": n}.
 # The conditions are read by the worker, whose turn this may not be: `done` is told then, with that
 # dictionary and "stale": whether an obstacle of the walk grid is decided otherwise (SwStorage.nav_stale).
-func show_conditions(done := Callable()) -> void:
+# `progress` is that quest progress and `next` those that may come after it (the quest's other phases): what they
+# show is read ahead while nobody waits for the worker, and shown at once when it comes; the answers of then follow.
+func show_conditions(done := Callable(), progress := {}, next := []) -> void:
 	conditions_changed()
+	var ahead: Dictionary = _cond_ahead.get(str(progress), {})
+	_cond_ahead = {}
+	_cond_next = next
+	if not ahead.is_empty():
+		_cond_known = ahead.duplicate()
+		_conditions_shown(ahead)
 	for c in cond_nodes:
 		_cond_ask[int(c)] = true
 	_cond_done = done
@@ -4930,6 +4938,8 @@ var _cond_ask := {}        # those to ask
 var _cond_turn := 0        # goes up with the quest progress: an answer for the former one is asked again
 var _cond_all := false     # show_conditions waits to tell
 var _cond_done := Callable()
+var _cond_next := []       # quest progresses to read ahead for
+var _cond_ahead := {}      # a quest progress as text -> {condition -> whether it holds with it}
 var _particle_ask := {}    # particle -> [[place, into]]
 var _asked_on := false     # the worker reads them
 # As soon as the worker is free and before all others: looked at in the frames alone, those who take it at that very
@@ -4940,7 +4950,11 @@ func _asked_turn() -> void:
 
 
 func _asked_tick() -> void:
-	if _asked_on or (_cond_ask.is_empty() and _particle_ask.is_empty() and not _cond_all):
+	if _asked_on:
+		return
+	if _cond_ask.is_empty() and _particle_ask.is_empty() and not _cond_all:
+		if not _cond_next.is_empty() and Game.worker_free():
+			_read_next_conditions()
 		return
 	if not Game.worker_free():
 		Game.wanted = true
@@ -4978,6 +4992,22 @@ func _asked_tick() -> void:
 				n["stale"] = r[2]
 				if _cond_done.is_valid():
 					_cond_done.call(n))
+
+
+# One of the quest progresses that may come next, for the conditions of what stands now.
+func _read_next_conditions() -> void:
+	if cond_nodes.is_empty() or not Game.storage.has_method("conditions_with"):
+		_cond_next = []
+		return
+	var progress: Dictionary = _cond_next[0]
+	var conds := PackedInt32Array(cond_nodes.keys())
+	var turn := _cond_turn
+	_asked_on = Game.run(func(): return Game.storage.conditions_with(conds, progress),
+		func(r: Dictionary):
+			_asked_on = false
+			if turn == _cond_turn:
+				_cond_ahead[str(progress)] = r
+				_cond_next.pop_front())
 
 
 # The conditions of a layout just read, asked at once: known when its objects come into reach.

@@ -2091,13 +2091,18 @@ const std::vector<sw::game::CollisionMesh> &SwStorage::collision_of(int32_t appe
 
 // S9 G8: quest progress for markers' visibility conditions: {quest: [state, step uid]}. Empty
 // turns the check off (every actor shows, as in the viewers).
-void SwStorage::set_quest_progress(Dictionary progress) {
+static sw::game::QuestProgress progress_of(const Dictionary &progress) {
 	sw::game::QuestProgress next;
 	Array keys = progress.keys();
 	for (int64_t i = 0; i < keys.size(); ++i) {
 		Array v = progress[keys[i]];
 		next.quests[int32_t(int64_t(keys[i]))] = {v.size() > 0 ? int(v[0]) : 0, v.size() > 1 ? int(v[1]) : -1};
 	}
+	return next;
+}
+
+void SwStorage::set_quest_progress(Dictionary progress) {
+	sw::game::QuestProgress next = progress_of(progress);
 	std::lock_guard<std::mutex> lock(condition_lock_);
 	progress_ = std::move(next);
 	condition_cache_.clear();
@@ -2113,6 +2118,16 @@ bool SwStorage::condition_holds(int id) {
 	auto it = condition_cache_.find(id);
 	if (it == condition_cache_.end()) it = condition_cache_.emplace(id, sw::game::condition_holds(*sno(), *defs_, id, progress_)).first;
 	return it->second;
+}
+
+Dictionary SwStorage::conditions_with(const PackedInt32Array &conditions, Dictionary progress) {
+	Dictionary out;
+	const sw::game::QuestProgress with = progress_of(progress);
+	for (int64_t i = 0; i < conditions.size(); ++i) {
+		const int32_t id = conditions[i];
+		out[id] = id <= 0 || !sno() || !defs_ || with.quests.empty() || sw::game::condition_holds(*sno(), *defs_, id, with);
+	}
+	return out;
 }
 
 // The same for an obstacle of the grid being built, kept for nav_stale. The first answer stays: when
@@ -2651,6 +2666,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_as_whole"), &SwStorage::nav_as_whole);
 	ClassDB::bind_method(D_METHOD("set_quest_progress", "progress"), &SwStorage::set_quest_progress);
 	ClassDB::bind_method(D_METHOD("condition_holds", "condition"), &SwStorage::condition_holds);
+	ClassDB::bind_method(D_METHOD("conditions_with", "conditions", "progress"), &SwStorage::conditions_with);
 	ClassDB::bind_method(D_METHOD("nav_floor", "p", "reach"), &SwStorage::nav_floor, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("watch_reads", "report"), &SwStorage::watch_reads);
 	ClassDB::bind_method(D_METHOD("prefabs_naming", "sno"), &SwStorage::prefabs_naming);
