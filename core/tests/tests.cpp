@@ -1141,6 +1141,124 @@ static void test_nav_build() {
 	CHECK(a->fingerprint() != game::NavGrid(cells).fingerprint());
 }
 
+// A grid put together from its parts is the one laid whole: neighbouring chunks that overlap, whose walls and doors
+// reach over the seams, with the world's layers over them; a chunk added, taken away, come back, a condition changed.
+static void test_nav_pieces() {
+	unsigned seed = 7;
+	auto rnd = [&](float a, float b) {
+		seed = seed * 1103515245u + 12345u;
+		return a + (b - a) * float((seed >> 16) & 0x7fff) / 32767.0f;
+	};
+	const int CHUNKS = 6;   // three by two, 32 m apart, of 40 m: 8 m lie over each other
+	std::map<int32_t, std::vector<game::NavCell>> cells;
+	std::map<int32_t, std::shared_ptr<const game::SceneLayout>> scenes;
+	std::map<int32_t, std::vector<game::CollisionMesh>> solids;
+	auto box = [](float x, float y, float z, uint16_t flags) {
+		game::CollisionMesh m;
+		m.flags = 64;
+		for (int i = 0; i < 8; ++i) m.vertices.push_back({i & 1 ? x : -x, i & 2 ? y : -y, i & 4 ? z : 0.0f});
+		m.triangles = {{4, 5, 7}, {4, 7, 6}, {0, 1, 5}, {0, 5, 4}, {2, 7, 3}, {2, 6, 7}, {0, 6, 2}, {0, 4, 6}, {1, 3, 7}, {1, 7, 5}};
+		m.game_flags.assign(m.triangles.size(), flags);
+		return m;
+	};
+	solids[1] = {box(6, 0.6f, 4, 64), box(0.7f, 5, 34, 72)};   // (the last over a level's edge at 32 m)
+	solids[2] = {box(2.5f, 1.2f, 1.1f, 0), box(2, 2, 0.2f, 0)};
+	auto things = [&](game::SceneLayout &s, float size, int n) {
+		for (int i = 0; i < n; ++i) {
+			game::SceneInstance in;
+			float a = rnd(0, 3);
+			in.appearance = 2, in.condition = i % 3 == 0 ? 9 : i % 3 == 1 ? 8 : -1;
+			in.position = {rnd(-3, size + 3), rnd(-3, size + 3), rnd(-1, 3)}, in.rotation = {0, 0, std::sin(a), std::cos(a)};
+			s.instances.push_back(in);
+		}
+		for (int i = 0; i < n; ++i) {
+			game::SceneBlocker b;
+			b.shape = 1 + i % 2, b.condition = i % 3 == 0 ? 9 : 8;
+			b.position = {rnd(-2, size + 2), rnd(-2, size + 2), rnd(-1, 2)}, b.extent = {1, 1.5f, 2};
+			(i % 2 ? s.passages : s.blockers).push_back(b);
+		}
+	};
+	for (int s = 0; s < CHUNKS; ++s) {
+		game::NavCell c;
+		c.id = 0x80800800u, c.level = 0x80;
+		for (int i = 0; i < 64 * 64; ++i) {
+			int floor = 1 + int(rnd(0, 6));
+			c.known.push_back(i % 7 == s ? 0 : ~uint64_t(0) >> (i % 5));
+			c.free.push_back(~uint64_t(0) << floor);
+		}
+		cells[s] = {c};
+		auto l = std::make_shared<game::SceneLayout>();
+		l->appearance = 1;
+		game::SceneTerrain t;
+		t.size_x = t.size_y = 40, t.density = 2, t.samples_x = t.samples_y = 81;
+		for (int i = 0; i < 81 * 81; ++i) t.raw.push_back(rnd(0.5f, 2.5f) / game::terrain_unit);
+		l->terrains.push_back(t);
+		things(*l, 40, 14);
+		scenes[s] = l;
+	}
+	auto over = std::make_shared<game::SceneLayout>();
+	things(*over, 100, 30);
+	std::shared_ptr<const game::SceneLayout> layers = over;
+	bool nine = false;
+	game::NavPieces pieces;
+	auto build = [&](const std::vector<int> &which, bool whole) {
+		std::vector<game::NavChunk> chunks;
+		for (int s : which) {
+			game::NavChunk c;
+			c.scene = s, c.position = {float(s % 3) * 32, float(s / 3) * 32, float(s % 2)};
+			if (s == 4) c.position = {72, 32, 0}, c.rotation = {0, 0, 0.70710678f, 0.70710678f};
+			c.mask = {255, uint8_t(s % 2 ? 0 : 255), 255, 0}, c.mask_w = c.mask_h = 2, c.mask_size = 40, c.mask_open = 77;
+			chunks.push_back(c);
+		}
+		game::NavSources src;
+		src.cells = [&](int32_t s) { return s == 9 ? nullptr : &cells[s]; };
+		src.scene = [&](int32_t s) { return scenes[s]; };
+		src.collision = [&](int32_t a) -> const std::vector<game::CollisionMesh> & { return solids[a]; };
+		src.condition = [&](int32_t c) { return c != 9 || nine; };
+		src.layers = [&] { return layers; };
+		return game::NavBuild(std::move(chunks), std::move(src), whole ? nullptr : &pieces);
+	};
+	// builds both; the parts laid anew must be as many as `laid`
+	auto alike = [&](const std::vector<int> &which, size_t laid, double ms = 0) {
+		auto a = build(which, true), b = build(which, false);
+		a.step();
+		int n = 0;
+		while (!b.step(ms) && n < 1000000) ++n;
+		bool counts = a.obstacles == b.obstacles && a.layer_obstacles == b.layer_obstacles && a.closed == b.closed && a.blockers == b.blockers &&
+					  a.passages == b.passages && a.failed == b.failed && a.skipped == b.skipped;
+		auto x = a.take(), y = b.take();
+		if (b.pieces_laid != laid) std::printf("nav pieces: %zu laid, %zu awaited\n", b.pieces_laid, laid);
+		return counts && b.pieces_laid == laid && x->columns() > 0 && x->same(*y) && y->same(*x) && x->fingerprint() == y->fingerprint() &&
+			   x->floor_voxels == y->floor_voxels && x->obstacle_flags == y->obstacle_flags;
+	};
+	CHECK(alike({0, 1, 3}, 4));              // three and the layers
+	CHECK(alike({0, 1, 3}, 0));
+	CHECK(alike({0, 1, 3, 4}, 1));           // one comes
+	CHECK(alike({0, 1, 3, 4, 2}, 1, 1e-6));  // another, a stretch at a time
+	CHECK(alike({1, 3, 4, 2}, 0));           // one goes: what it lay over shows again
+	CHECK(alike({3, 4, 2, 5}, 1));           // one goes, one comes
+	CHECK(alike({2, 5, 4, 3}, 0));           // in another order
+	CHECK(alike({3, 4, 2, 5, 0}, 1));        // one that was there comes back
+	CHECK(alike({3, 4, 9, 5}, 1));           // one that cannot be read
+	CHECK(alike({3, 4, 9, 5}, 1));           // is tried again
+	nine = true;
+	CHECK(alike({3, 4, 5}, 4));              // a condition holds now: whatever asked for it is laid again
+	CHECK(alike({3, 4, 5}, 0));
+	layers = std::make_shared<game::SceneLayout>(*over);
+	CHECK(alike({3, 4, 5}, 1));              // other layers
+	layers = nullptr;
+	CHECK(alike({3, 4, 5}, 0));              // none
+	CHECK(pieces.kept.size() == 3 && pieces.bytes() > 0);
+	{
+		auto b = build({3, 4, 0, 1}, false);   // dropped on its way
+		for (int i = 0; i < 40; ++i) b.step(1e-6);
+	}
+	CHECK(alike({3, 4, 5}, 0));
+	auto x = build({3, 4}, true), y = build({4, 3}, true);
+	x.step(), y.step();
+	CHECK(!x.take()->same(*y.take()));       // (the seams do tell the order)
+}
+
 // 10 M12: a UI style's optional fields flattened, bindable values taken as their value.
 static void test_ui_style() {
 	std::string t = R"({"__type":"UIStackPanelStyle","hParentStyle":{"snoUI":{"sno":3944},"szControlName":1706977219},
@@ -1179,6 +1297,7 @@ int main() {
 		test_navigation();
 		test_pathfind();
 		test_nav_build();
+		test_nav_pieces();
 		test_ui_style();
 	} catch (const std::exception &e) {
 		++failures;

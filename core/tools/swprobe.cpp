@@ -45,6 +45,7 @@
 #include "game/scene.h"
 #include "game/collision.h"
 #include "game/navigation.h"
+#include "game/nav_build.h"
 #include "game/pathfind.h"
 #include "game/hash.h"
 #include "game/links.h"
@@ -793,6 +794,80 @@ int main(int argc, char **argv) {
 			auto path = g.find_path(a, b);
 			std::printf("columns %zu; start snaps %d (%d %d %d), goal snaps %d (%d %d %d); path %zu steps, expanded %zu\n", g.columns(), sa, ca[0], ca[1],
 						ca[2], sb, cb[0], cb[1], cb[2], path.size(), g.last_expanded);
+		} else if (cmd == "navpieces") {
+			// A world's grid put together from its parts against the one laid whole, as chunks come and go:
+			// navpieces <defs> <world> <cx> <cy> <radius> [<marker set>...]: the last two chunks come one by one, the first
+			// goes and comes back
+			game::SnoStore st(s);
+			game::TypeDefs defs = game::TypeDefs::load(read_file(arg(3)));
+			float cx = std::stof(arg(5)), cy = std::stof(arg(6)), rad = std::stof(arg(7));
+			std::vector<int32_t> sets;
+			for (int i = 8; i < argc; ++i) sets.push_back(std::stoi(argv[i]));
+			std::vector<game::NavChunk> all;
+			for (auto &c : game::load_world(st, defs, std::stoi(arg(4))).chunks) {
+				float dx = c.position[0] + 48 - cx, dy = c.position[1] + 48 - cy;
+				if (dx * dx + dy * dy > rad * rad) continue;
+				game::NavChunk n;
+				n.scene = c.scene, n.position = c.position, n.rotation = c.rotation;
+				all.push_back(n);
+			}
+			std::map<int32_t, std::vector<game::NavCell>> cells;
+			std::map<int32_t, std::shared_ptr<const game::SceneLayout>> scenes;
+			std::map<int32_t, std::vector<game::CollisionMesh>> solids;
+			std::shared_ptr<const game::SceneLayout> layers;
+			if (!sets.empty()) layers = std::make_shared<const game::SceneLayout>(game::load_layout(st, defs, -1, sets));
+			game::NavSources src;
+			src.cells = [&](int32_t id) -> const std::vector<game::NavCell> * {
+				if (!cells.count(id)) cells[id] = game::load_navigation(st, defs, id);
+				return &cells[id];
+			};
+			src.scene = [&](int32_t id) {
+				if (!scenes.count(id)) scenes[id] = std::make_shared<const game::SceneLayout>(game::load_scene(st, defs, id));
+				return scenes[id];
+			};
+			src.collision = [&](int32_t id) -> const std::vector<game::CollisionMesh> & {
+				auto it = solids.find(id);
+				if (it != solids.end()) return it->second;
+				try {
+					return solids[id] = game::load_collision(st, defs, id);
+				} catch (const std::exception &) {
+					return solids[id];
+				}
+			};
+			src.condition = [](int32_t) { return true; };
+			src.layers = [&] { return layers; };
+			game::NavPieces pieces;
+			auto now = [] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+			bool good = all.size() > 3;
+			auto tell = [&](const char *what, const std::vector<game::NavChunk> &chunks) {
+				game::NavBuild a(chunks, src), b(chunks, src, &pieces);
+				a.step();   // the first: it reads the files for both
+				double t0 = now();
+				game::NavBuild again(chunks, src);
+				again.step();
+				double t1 = now();
+				b.step();
+				double t2 = now();
+				auto x = a.take(), y = b.take();
+				bool same = x->same(*y);
+				good = good && same;
+				std::printf("%-22s %zu chunks, %zu columns: %s; whole %.0f ms, from parts %.0f ms (%zu laid, %zu kept, joined in %.0f ms), %zu MB kept\n", what, chunks.size(),
+							x->columns(), same ? "the same" : "OTHERWISE", t1 - t0, t2 - t1, b.pieces_laid, b.pieces_kept, b.ms_join, pieces.bytes() >> 20);
+			};
+			if (good) {
+				std::vector<game::NavChunk> some(all.begin(), all.end() - 2);
+				tell("begun", some);
+				some.push_back(all[all.size() - 2]);
+				tell("one comes", some);
+				some.push_back(all.back());
+				tell("another comes", some);
+				some.erase(some.begin());
+				tell("the first goes", some);
+				some.push_back(all.front());
+				tell("and comes back", some);
+			}
+			std::printf("%s\n", good ? "all the same" : "NOT ALL THE SAME");
+			return good ? 0 : 1;
 		} else if (cmd == "navpath") {
 			// W6o: a path over a world's chunks within a radius: navpath <defs> <world> <cx> <cy> <radius> <x0> <y0> <z0> <x1> <y1> <z1>
 			game::SnoStore st(s);

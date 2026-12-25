@@ -201,6 +201,7 @@ void SwStorage::set_layer_labels(bool on, const PackedInt64Array &labels) {
 	nav_making_.reset();   // it holds what the caches hold
 	nav_layers_layout_.reset();
 	nav_cells_cache_.clear();
+	nav_pieces_.clear();
 }
 
 // The marker sets that stand on their own (prefabs: not a scene's or a subzone's layer, whose
@@ -1843,6 +1844,8 @@ PackedVector3Array SwStorage::find_path(int scene, Vector3 from, Vector3 to) {
 int64_t SwStorage::nav_build(Array chunks, const PackedInt32Array &marker_sets) {
 	nav_layers_.assign(marker_sets.ptr(), marker_sets.ptr() + marker_sets.size());
 	nav_layers_layout_.reset();   // read anew: the scenes' labels may be others now
+	nav_making_.reset();
+	nav_pieces_.clear();
 	nav_begin(chunks);
 	if (!nav_making_) return 0;
 	nav_making_->step();
@@ -1910,9 +1913,22 @@ std::string SwStorage::nav_told(const sw::game::NavBuild &b, const sw::game::Nav
 	return n(g.columns()) + " columns, not turned by quarter turns " + n(b.skipped) + ", unreadable " + n(b.failed) + ", obstacle voxels " + n(b.obstacles) +
 		   " and " + n(b.layer_obstacles) + " from " + n(nav_layers_.size()) + " world layers, columns closed by minimap masks " + n(b.closed) +
 		   "; ms: cells read " + n(b.ms_cells) + ", scenes read " + n(b.ms_scene) + ", cells and ground added " + n(b.ms_add) + ", scene collision " +
-		   n(b.ms_collision) + ", props and blockers " + n(b.ms_props) + ", world layers " + n(b.ms_layers) + "; " + n(b.steps) + " steps, the longest " +
+		   n(b.ms_collision) + ", props and blockers " + n(b.ms_props) + ", world layers " + n(b.ms_layers) + ", joined " + n(b.ms_join) + "; parts laid " + n(b.pieces_laid) + ", kept from before " +
+		   n(b.pieces_kept) + ", " + n(nav_pieces_.bytes() >> 20) + " MB; " + n(b.steps) + " steps, the longest " +
 		   n(b.longest) + " ms (" + b.longest_in + "); blocking bodies " + n(b.blockers) + "; door columns opened " + n(b.passages) + "; floor samples " +
 		   n(g.floor_voxels) + "; obstacle triangles by mesh flags/game flags:" + f;
+}
+
+bool SwStorage::nav_as_whole() {
+	std::shared_ptr<sw::game::NavGrid> now;
+	{
+		std::lock_guard<std::mutex> lock(nav_next_lock_);
+		now = nav_;
+	}
+	if (!now || !sno() || !defs_) return false;
+	auto b = nav_of(nav_chunks_, true, true);
+	b->step();
+	return b->take()->same(*now);
 }
 
 bool SwStorage::nav_swap() {
@@ -1972,7 +1988,7 @@ int64_t SwStorage::nav_grid_of(const Array &chunks, std::unique_ptr<sw::game::Na
 }
 
 // A build of `chunks` (with the world's layers when `layers`), its reads kept as before.
-std::unique_ptr<sw::game::NavBuild> SwStorage::nav_of(const Array &chunks, bool layers) {
+std::unique_ptr<sw::game::NavBuild> SwStorage::nav_of(const Array &chunks, bool layers, bool whole) {
 	std::vector<sw::game::NavChunk> list;
 	std::map<int32_t, bool> used;
 	for (int64_t i = 0; i < chunks.size(); ++i) {
@@ -2032,7 +2048,7 @@ std::unique_ptr<sw::game::NavBuild> SwStorage::nav_of(const Array &chunks, bool 
 			}
 			return nav_layers_layout_;
 		};
-	return std::make_unique<sw::game::NavBuild>(std::move(list), std::move(src));
+	return std::make_unique<sw::game::NavBuild>(std::move(list), std::move(src), layers && !whole ? &nav_pieces_ : nullptr);
 }
 
 // An appearance's collision meshes, read once (none when it has none, or cannot be read).
@@ -2578,6 +2594,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_step", "ms"), &SwStorage::nav_step);
 	ClassDB::bind_method(D_METHOD("nav_fingerprint"), &SwStorage::nav_fingerprint);
 	ClassDB::bind_method(D_METHOD("nav_swap"), &SwStorage::nav_swap);
+	ClassDB::bind_method(D_METHOD("nav_as_whole"), &SwStorage::nav_as_whole);
 	ClassDB::bind_method(D_METHOD("set_quest_progress", "progress"), &SwStorage::set_quest_progress);
 	ClassDB::bind_method(D_METHOD("condition_holds", "condition"), &SwStorage::condition_holds);
 	ClassDB::bind_method(D_METHOD("nav_floor", "p", "reach"), &SwStorage::nav_floor, DEFVAL(0));

@@ -19,6 +19,25 @@ namespace sw::game {
 
 struct SceneTerrain;
 
+// What one part of a world (a chunk, or the world's layers) lays in a grid, by itself, so that a grid
+// can be put together again without laying the parts that stayed. A voxel's fate over a part's work is one
+// of three, whatever stood there before: nothing; `known` but not `forced`: it gets the part's value
+// where nothing said otherwise (cells, terrain, floors' headroom); `forced`: the part's value wins (floors,
+// walls, passages). So parts added in the order they would have been laid in give the same grid.
+struct NavPiece {
+	struct Level {
+		int level;
+		uint64_t free, known, forced;
+	};
+	std::vector<uint64_t> keys;      // the columns
+	std::vector<uint32_t> from;      // where each one's levels begin, and the end of the last
+	std::vector<Level> levels;       // of a column in the order they were first met
+	std::vector<uint64_t> closed;    // the columns its mask closes
+	std::map<uint32_t, size_t> obstacle_flags;
+	size_t floor_voxels = 0;
+	size_t bytes() const { return keys.capacity() * 8 + from.capacity() * 4 + levels.capacity() * sizeof(Level) + closed.capacity() * 8; }
+};
+
 class NavGrid {
 public:
 	// cells: one scene's cells (any levels). headroom: free voxels needed above the floor (4 =
@@ -72,6 +91,14 @@ public:
 	// For checks: one number of every column's voxels and every closed column; the same for two
 	// grids that hold the same.
 	uint64_t fingerprint() const;
+	// The same column by column, with the order of each one's levels (a tie between two heights is told by it).
+	bool same(const NavGrid &o) const;
+
+	// All that was laid in this grid as a part, and a part laid in this grid: from its column `at` on, until
+	// it is done (true) or `enough` says to stop. `closed` counts the columns newly closed.
+	NavPiece piece() const;
+	bool add_piece(const NavPiece &p, size_t &at, size_t &closed, const std::function<bool()> &enough = {});
+	void expect(size_t columns) { cols_.reserve(columns); }
 
 	// W6s. The game's own map of where one walks: a scene's minimap mask (texture mmap_<scene>,
 	// white where the way is open), w x h bytes, over the square of `size` metres whose corner is
@@ -137,8 +164,13 @@ public:
 	std::vector<std::array<int, 3>> *reached_out = nullptr;  // when set, find_path fills it with every place it reached
 
 private:
+	struct Level {
+		int first;                             // level - 0x80
+		std::pair<uint64_t, uint64_t> second;  // free, known
+		uint64_t forced = 0;                   // set whatever was there (NavPiece)
+	};
 	struct Column {
-		std::vector<std::pair<int, std::pair<uint64_t, uint64_t>>> levels;  // (level - 0x80, (free, known))
+		std::vector<Level> levels;
 		// standing places per level, worked out on first use (put_bits clears them)
 		mutable std::vector<std::pair<int, uint64_t>> stand;
 		mutable bool stand_ok = false;
