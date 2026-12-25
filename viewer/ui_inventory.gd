@@ -172,7 +172,7 @@ static var COMPARE_WORN: bool = Rules.flag("inventory.compare_worn", true)
 static var COMPARE_BETTER: Color = _rule_color("inventory.compare_color_better", "4dd959")
 static var COMPARE_WORSE: Color = _rule_color("inventory.compare_color_worse", "e04a3a")
 const TEXT_TOOLTIPS := 4280                  # string list UIToolTips (as items.gd)
-const COMPARE_LABELS := ["Equipped", "ComparisonDamage", "ComparisonDamageReduction"]
+const COMPARE_LABELS := ["Equipped", "ComparisonDamage", "ComparisonDamageReduction", "QuickSocket", "Jeweler_Unsocket"]
 static var TIP_COLOR: Color = _rule_color("inventory.tip_color_text", "dbd1bd")
 # Ours: the dark ground under the panel (how much of the world it hides), the wash and the rim
 # of a quality's colour behind an item's picture, how dim a tab not chosen is when the record
@@ -328,7 +328,10 @@ class ItemCell extends Control:
 
 	func _gui_input(e: InputEvent) -> void:
 		if screen != null and e is InputEventMouseButton and e.pressed:
-			if e.button_index == MOUSE_BUTTON_RIGHT or (e.button_index == MOUSE_BUTTON_LEFT and e.double_click):
+			if e.button_index == MOUSE_BUTTON_RIGHT and e.ctrl_pressed:
+				screen._take_gem(self)
+				accept_event()
+			elif e.button_index == MOUSE_BUTTON_RIGHT or (e.button_index == MOUSE_BUTTON_LEFT and e.double_click):
 				screen._act(self)
 				accept_event()
 
@@ -1236,6 +1239,12 @@ func _make_cells() -> void:
 				continue
 			_tab_buttons[value] = b
 			(b as Button).text = ""
+			# OURS: a gem dragged over a tab opens it, so it can be let go on a thing lying there
+			var opens := func(_at, data) -> bool:
+				if data is Dictionary and data.has("inventory_cell") and tab != value and inventory.cells(value).any(func(there): return inventory.why_not_gem(there, instance_of(data.inventory_cell)) == ""):
+					show_tab.call_deferred(value)
+				return false
+			(b as Button).set_drag_forwarding(Callable(), opens, Callable())
 			# Ours: the tab's plates (TabSmall's BtnTab_* tiled styles) ask for their edges' width
 			# as the button's least size, wider than the tab (161 against 56), and a button laid
 			# out again was put that far from the one before it; the plates keep their edges but
@@ -1644,7 +1653,9 @@ func _clicked(control_name: String, control) -> void:
 # Ours, as the game plays (its buttons' actions are numbers with no names in the record: the
 # cell's tOnClick / tOnDragTargetRelease 1407, tOnDragStart 1410, tOnTooltip 1416,
 # tOnRightClick 1424): drag an item onto a slot, a cell or out of the panel; right click or
-# double click wears it, takes it off, or uses it.
+# double click wears it, takes it off, or uses it. A gem is dragged onto a thing with a free socket, or right
+# clicked: into the first worn thing that takes it (HYPOTHESIS: the game's "QuickSocket"). Ctrl and the right
+# click take a thing's last gem out (OURS: inventory.gd take_gem).
 
 func _hovered(c: Control) -> void:
 	_hover = c
@@ -1667,15 +1678,32 @@ func _act(c: ItemCell) -> void:
 		inventory.unequip(c.slot)
 	elif inventory.can_equip(inst):
 		inventory.equip_from(c.tab, c.index)
+	elif _gem_taker(inst) != "":
+		inventory.put_gem(inventory.equipped[_gem_taker(inst)], c.tab, c.index)
 	elif String(inst.get("kind", "")) in ["potion", "consumable"]:
 		# what the use does is the caller's (the item's base.use: items.gd)
 		used.emit(inventory.remove(c.tab, c.index, 1))
+
+
+# The first worn thing's slot, in the paper doll's order, that takes the gem; "" none does.
+func _gem_taker(gem: Dictionary) -> String:
+	for slot in inventory.slots():
+		if inventory.equipped.has(slot) and inventory.why_not_gem(inventory.equipped[slot], gem) == "":
+			return slot
+	return ""
+
+
+func _take_gem(c: ItemCell) -> void:
+	if Rules.flag("inventory.unsocket_in_bag", true):
+		inventory.take_gem(instance_of(c))
 
 
 func _can_put(from: ItemCell, to: ItemCell) -> bool:
 	var inst := instance_of(from)
 	if inst.is_empty() or from == to:
 		return false
+	if from.slot == "" and inventory.why_not_gem(instance_of(to), inst) == "":
+		return true
 	if to.slot != "":
 		return inventory.can_equip(inst, to.slot)
 	if from.slot != "":
@@ -1690,7 +1718,9 @@ func _can_put(from: ItemCell, to: ItemCell) -> bool:
 func _put(from: ItemCell, to: ItemCell) -> void:
 	if not _can_put(from, to):
 		return
-	if to.slot != "":
+	if from.slot == "" and inventory.why_not_gem(instance_of(to), instance_of(from)) == "":
+		inventory.put_gem(instance_of(to), from.tab, from.index)
+	elif to.slot != "":
 		if from.slot != "":
 			# from one slot to another (a ring to the other finger): through the bag
 			var inst: Dictionary = inventory.take_off(from.slot)
@@ -1804,7 +1834,7 @@ func _show_tip(c: Control) -> void:
 	if _lines_of(inst) == null or (not worn.is_empty() and _lines_of(worn) == null):
 		get_tree().process_frame.connect(_show_tip_later.bind(c), CONNECT_ONE_SHOT)
 		return
-	_fill_tip(_tip_box, inst, k, "", _compare_lines(inst, worn) if not worn.is_empty() else [])
+	_fill_tip(_tip_box, inst, k, "", (_compare_lines(inst, worn) if not worn.is_empty() else []) + _gem_hints(inst))
 	_tip.visible = true
 	_tip.reset_size()
 	_tip_worn.visible = not worn.is_empty()
@@ -1824,6 +1854,17 @@ func _compare_lines(inst: Dictionary, worn: Dictionary) -> Array:
 			continue
 		var number := ("%+.*f" % [int(p[2]), by]).replace(".", ",")
 		out.append(["%s: %s" % [_compare_texts[p[0]], number], COMPARE_BETTER if by > 0.0 else COMPARE_WORSE])
+	return out
+
+
+# What the mouse does with gems here, told under the thing: the game's words (UIToolTips "QuickSocket",
+# "Jeweler_Unsocket"), the keys OURS.
+func _gem_hints(inst: Dictionary) -> Array:
+	var out := []
+	if _gem_taker(inst) != "":
+		out.append(["%s: %s" % [Rules.text("inventory.key_socket", "PPM"), _compare_texts.get("QuickSocket", "")], TIP_COLOR])
+	if Rules.flag("inventory.unsocket_in_bag", true) and (inst.get("gems", []) as Array).any(func(g): return int(g) > 0):
+		out.append(["%s: %s" % [Rules.text("inventory.key_unsocket", "Ctrl + PPM"), _compare_texts.get("Jeweler_Unsocket", "")], TIP_COLOR])
 	return out
 
 

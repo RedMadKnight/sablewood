@@ -641,7 +641,7 @@ func _setup_things() -> void:
 			# the hero's numbers a text asks for as "Owner.<attribute>" (items.gd owner_numbers):
 			# the weapon held and the lines of the things worn; bare-handed, the fight's stand-in
 			var owner_of := func(given: Dictionary) -> Dictionary:
-				return items.owner_numbers(inventory.equipped.values() + [given], inventory.weapon(), Vector2(w * (1.0 - v), w * (1.0 + v)),
+				return items.owner_numbers(inventory.worn_things() + [given], inventory.weapon(), Vector2(w * (1.0 - v), w * (1.0 + v)),
 					inventory.core_owns())   # his own core numbers: OURS (inventory.core_*), not the game's
 			var given := {}
 			if bag != null:
@@ -655,7 +655,7 @@ func _setup_things() -> void:
 			inventory.extra = [given] if not given.is_empty() else []
 			# what the things worn and the nodes give in the fight (stats.gd wear), and the hero's life with it
 			inventory.fight = fight.stats   # the panel's numbers are the fight's
-			fight.stats.wear(inventory.equipped.values() + inventory.extra, inventory.core_owns(), class_sno)
+			fight.stats.wear(inventory.worn_things() + inventory.extra, inventory.core_owns(), class_sno)
 			fight.stats.hold(inventory.weapon(), inventory.equipped.values())
 			fight.worn_changed()
 			if bag != null:
@@ -664,6 +664,7 @@ func _setup_things() -> void:
 		fight.levelled.connect(_hero_numbers)
 		fight.paragon_levelled.connect(_hero_numbers)
 		inventory.slot_changed.connect(func(_slot, _inst): _hero_numbers.call())
+		inventory.socketed.connect(func(_thing, _gem, _put): _hero_numbers.call())
 	_step("skills and the fight's links")
 	vendors = Vendors.new(Game.storage, items)
 	vendors.cache_path = Game.cache_dir().path_join("vendor_item_types.json")   # read a part per frame in _process
@@ -774,6 +775,7 @@ func _setup_things() -> void:
 	item_sound.clip_sound_of = func(): return view.get("clip_sound") if view != null else null
 	item_sound.fight_of = func(): return view.get("combat") if view != null else null
 	item_sound.setup(Game.storage, inventory, bag, null, loot)
+	inventory.socketed.connect(func(_thing, gem, put): item_sound.act(gem, "socket" if put else "unsocket"))
 	if dress_check != "":
 		InventoryLook.check_in_play(self, Game.storage, int(view.play_actor), inventory, items, Game.run, bag, dress_check)
 	_step("item sounds")
@@ -796,6 +798,10 @@ func _setup_things() -> void:
 		if bag != null and bag.is_open() and int(bag.tab) != int(tab):
 			bag.show_tab(int(tab)))
 	item_sound.add_shop(shop)
+	# the jeweller changes a worn thing's gems himself, without the bag's signal
+	shop.did.connect(func(what, _thing):
+		if what in ["socket", "unsocket"] and _hero_numbers.is_valid():
+			_hero_numbers.call())
 	# a healer restores that part of the hero's life (vendors.heal)
 	shop.healed.connect(func(res):
 		if is_instance_valid(view.hero) and float(view.hero.life_max) > 0.0:

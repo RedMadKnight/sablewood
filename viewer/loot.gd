@@ -22,6 +22,7 @@ extends RefCounted
 signal dropped(actor: int, gold: int, item: Dictionary)
 
 const Rules = preload("res://viewer/rules.gd")
+const Gems = preload("res://viewer/gems.gd")
 # ours, kept in rules.gd (section "loot"), read at each kill
 var GOLD_CHANCE: float:
 	get: return Rules.num("loot.gold_chance", 0.6)
@@ -67,6 +68,7 @@ func on_killed(a: Dictionary, level: int) -> void:
 		if items != null and items.has_method("drop"):
 			if items.index_ready():
 				item = items.drop(maxi(1, level), a, class_sno, int(rng.randi() & 0x7fffffff))
+				Gems.give_sockets(items, item, rng)
 		elif vendors != null and vendors.has_method("draw"):
 			item = vendors.draw(KINDS, maxi(1, level), class_sno, rng)
 	if true:
@@ -76,6 +78,13 @@ func on_killed(a: Dictionary, level: int) -> void:
 			else:
 				print("loot: no room in the bag for %s" % String(item.get("name", "?")))
 				item = {}
+	# a gem beside the thing (ours: gems.gd)
+	var gem: Dictionary = Gems.draw(items, maxi(1, level), rng) if items != null and items.has_method("index_ready") and items.index_ready() else {}
+	if not gem.is_empty() and inventory != null and int(inventory.add(gem, 1)) == 0:
+		given_items += 1
+		print("loot: %d leaves the gem %s" % [actor, String(gem.get("name", "?"))])
+		if item.is_empty():
+			item = gem
 	# a healing charge (ours: loot.potion_chance of the kills, taken at once when the hero has room)
 	if rng.randf() < Rules.num("loot.potion_chance", 0.1) and inventory != null and inventory.has_method("add_potions"):
 		if int(inventory.add_potions(1)) > 0:
