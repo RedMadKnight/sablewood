@@ -16,6 +16,12 @@ const RULES := "rules.json"
 
 static var _on = null        # the folders that are on, in order; null: not asked yet
 static var _print = null     # their fingerprint
+static var _plain_models := false   # none of them can change a model or a film (lay)
+
+# The groups of records no model and no film is made from: conversations, balance tables, powers,
+# quests, skill kits, texts, dialogs, recipes, affixes, reputations, paragon's nodes, boards and
+# glyphs. Any other group may tell in a model.
+const NOT_IN_MODELS := [12, 20, 29, 31, 39, 42, 46, 49, 104, 105, 106, 108, 111, 112]
 
 
 ## Every mod there is: [{"folder", "name", "version", "game", "text", "on"}], those chosen for the
@@ -109,6 +115,7 @@ static func differ(saved: Array) -> String:
 static func lay(storage, locale := "enus") -> PackedStringArray:
 	var wrong := PackedStringArray()
 	var patches := []
+	var laid := false
 	for d in on():
 		var given := DIR.path_join(d).path_join(PATCHES)
 		if DirAccess.dir_exists_absolute(given):
@@ -120,6 +127,7 @@ static func lay(storage, locale := "enus") -> PackedStringArray:
 		var files := DIR.path_join(d).path_join(FILES)
 		if not DirAccess.dir_exists_absolute(files):
 			continue
+		laid = true
 		var r: Dictionary = storage.add_overlay(ProjectSettings.globalize_path(files))
 		if r.is_empty():
 			wrong.append("%s: %s" % [d, storage.get_error()])
@@ -132,7 +140,35 @@ static func lay(storage, locale := "enus") -> PackedStringArray:
 		var not_made: PackedStringArray = storage.set_patches(patches)
 		print("mods: %d patch files, %d changes cannot be made" % [patches.size(), not_made.size()])
 		wrong.append_array(not_made)
+	_plain_models = not laid and Array(storage.patched_groups()).all(func(g): return NOT_IN_MODELS.has(g))
 	return wrong
+
+
+## True when the models and films made without mods hold with those that are on too (after lay()).
+static func plain_models() -> bool:
+	return on().is_empty() or _plain_models
+
+
+## Of the folders kept for sets of mods in `dir` (their names have "_m" and a fingerprint), all but
+## the `most` used last are taken away with what we worked out in them; `now` is marked as used.
+static func drop_old_kept(dir: String, now: String, most: int) -> void:
+	var f := FileAccess.open(dir.path_join(now).path_join("used"), FileAccess.WRITE)
+	if f != null:
+		f.store_string(str(int(Time.get_unix_time_from_system())))
+		f.close()
+	var name_of := RegEx.create_from_string("_r\\d+_m[0-9a-f]{12}$")
+	var kept := []
+	for d in DirAccess.get_directories_at(dir):
+		if d != now and name_of.search(d) != null:
+			var used := dir.path_join(d).path_join("used")
+			kept.append([int(FileAccess.get_file_as_string(used)) if FileAccess.file_exists(used) else 0, d])
+	kept.sort()
+	while kept.size() > maxi(0, most - 1):
+		var old := dir.path_join(kept.pop_front()[1])
+		for n in DirAccess.get_files_at(old):
+			DirAccess.remove_absolute(old.path_join(n))
+		DirAccess.remove_absolute(old)
+		print("mods: %s is no longer used, taken away" % old)
 
 
 ## Short text that changes with the mods on, their order and their files ("" with none): kept

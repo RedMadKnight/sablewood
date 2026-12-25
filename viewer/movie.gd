@@ -16,7 +16,7 @@ const MAGIC := "SWMOVIE1"
 
 
 static func cache_path(movie: int) -> String:
-	return Game.cache_dir().path_join("movie_%d_%d.swm" % [movie, Rules.whole("movie.shrink", 2)])
+	return Game.models_dir().path_join("movie_%d_%d.swm" % [movie, Rules.whole("movie.shrink", 2)])
 
 
 # Worker: the cache of the movie, made when missing. {} when the movie cannot be had;
@@ -38,7 +38,7 @@ static func ensure(storage, movie: int) -> Dictionary:
 	if bytes.size() < 64 or bytes.slice(0, 3).get_string_from_ascii() != "KB2":
 		print("movie: %d left out: no Bink 2 file at %s (%d bytes)" % [movie, child, bytes.size()])
 		return {}
-	var tmp := Game.cache_dir().path_join("movie_%d.bk2" % movie)
+	var tmp := Game.models_dir().path_join("movie_%d.bk2" % movie)
 	var tf := FileAccess.open(tmp, FileAccess.WRITE)
 	if tf == null:
 		return {}

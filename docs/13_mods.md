@@ -70,7 +70,10 @@ What cannot be done is left out and named in the log; the rest is done.
 5. Patches are made over the whole files, those of all mods; of two changes of one field the later
    one wins.
 6. What the engine works out once and keeps on disk is kept apart for every set of mods (by the
-   folders' names, order, and their files' sizes and times). The attribute table and the file index
+   folders' names, order, and their files' sizes and times). Models and films made without mods
+   serve too while the mods change no files and only records that tell in neither (`mods.gd`
+   `NOT_IN_MODELS`: texts, powers, quests, balance tables ...). The kept files of the two sets of
+   mods used last stay (rule `mods.kept_sets`), older ones are taken away. The attribute table and the file index
    in `user://index/` are always made from the game without mods.
 
 ## Where it is done

@@ -75,6 +75,7 @@ func _patches(s, was) -> void:
 	var example := "res://examples/mods/example/patches/texts.json"
 	var told: PackedStringArray = s.set_patches([["example", FileAccess.get_file_as_string(example)]])
 	ok(told.is_empty(), "the example mod's changes are made %s" % str(told))
+	ok(Array(s.patched_groups()) == [STRINGS], "its records are of group %s" % str(s.patched_groups()))
 	# every number of one power that stands alone in the record, one after another
 	var power := -1
 	for e in s.toc_entries(POWER).slice(0, 20):
