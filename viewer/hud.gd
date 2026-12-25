@@ -492,24 +492,55 @@ func _skill_icon(button: String, tex: Texture2D) -> TextureRect:
 			for lab in n.find_children(button + "_Text", "Control", true, false):
 				lab.get_parent().move_child(lab, -1)
 				(lab as Control).z_index = 1
-			# ours: the seconds left of the cooldown, over the dimmed picture
-			var left := Label.new()
-			left.name = "cooldown_left"
-			left.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			left.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-			left.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			left.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-			left.add_theme_font_size_override("font_size", 18)
-			left.add_theme_color_override("font_outline_color", Color.BLACK)
-			left.add_theme_constant_override("outline_size", 4)
-			t.add_child(left)
+			_left_label(t)
 			return t
 	return null
+
+
+# Ours: the seconds left of a cooldown, over the dimmed picture.
+func _left_label(over: Control) -> Label:
+	var left := Label.new()
+	left.name = "cooldown_left"
+	left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	left.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	left.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	left.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	left.add_theme_font_size_override("font_size", 18)
+	left.add_theme_color_override("font_outline_color", Color.BLACK)
+	left.add_theme_constant_override("outline_size", 4)
+	over.add_child(left)
+	return left
+
+
+# The evade's button (hero.gd): the bar's dialog has its picture (the control Evade_Icon); it is dimmed, with the seconds
+# left over the button, as a skill's.
+var _evade_bar := 0          # the bar (its instance id) these are of
+var _evade_icon = null
+var _evade_left = null
+func _evade_tick(hero) -> void:
+	if not ("evade_use" in hero) or (hero.evade_use as Dictionary).is_empty():
+		return
+	if _evade_bar != bar_root.get_instance_id():
+		_evade_bar = bar_root.get_instance_id()
+		_evade_icon = null
+		for n in bar_root.find_children("Evade_Icon", "Control", true, false):
+			if _shown_in(n, bar_root) and n.get_parent() is Control:
+				_evade_icon = n
+				_evade_left = _left_label(n.get_parent())
+				break
+		print("hud: the evade's picture on the bar: %s" % (_evade_icon != null))
+	if _evade_icon == null or not is_instance_valid(_evade_icon):
+		return
+	var dim := Rules.num("hud.skill_dim", 0.35)
+	var off: bool = hero.evade_block() == "cooldown"
+	(_evade_icon as Control).modulate = Color(dim, dim, dim) if off else Color.WHITE
+	(_evade_left as Label).text = str(int(ceil(hero.evade_wait))) if off and hero.evade_wait > 0.0 else ""
 
 
 func _skills_tick(hero) -> void:
 	if bar_root == null or not ("skills" in hero):
 		return
+	_evade_tick(hero)
 	if not (_skills_shown is Array) or _skills_shown != hero.skills:
 		# the pictures are read from the game's files on the worker (_on_worker)
 		_skills_shown = (hero.skills as Array).duplicate()

@@ -155,7 +155,7 @@ static func wait(stats, use: Dictionary, seconds: float) -> float:
 static func gain(stats, use: Dictionary, type: int) -> Dictionary:
 	var out := {"use": 0.0, "foe": 0.0, "second": 0.0}
 	for g in use.get("gives", []):
-		if int(g.type) == type:
+		if int(g.type) == type and not g.has("every"):      # each so many hits: combat.gd _hits_give
 			out[g.per if g.per != "" else "use"] += float(g.v)
 	var by_powers: Array = stats._told_gives("gain", use, {}, int(use.get("damage_type", 0)))
 	var k: float = (1.0 + by_powers[0] + stats._gives("Resource_Gain_Bonus_Percent", type) + stats._gives("Resource_Gain_Bonus_Percent")

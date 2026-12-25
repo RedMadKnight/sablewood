@@ -554,7 +554,9 @@ func _ready() -> void:
 	_lays_count(c, st, arena, hero, classes, monster_actor, clips)
 	_passives_count(st, classes)
 	_ranks_count(c, st, classes)
+	_upgrades_count(c, st, classes)
 	_texts_count(c, st, classes)
+	_evade_count(c, st, arena, hero, classes, monster_actor, clips)
 	_no_reads(c, arena, hero, first, [monster_actor] + more_monsters, clips)
 	print("check: %s" % ("all passed" if failed == 0 else "%d FAILED" % failed))
 	get_tree().quit(0 if failed == 0 else 1)
@@ -1362,6 +1364,110 @@ func _marks_left(s: String) -> bool:
 
 
 # 18. the bar's skills count at the ranks bought in the tree and given by things
+# 18: the upgrades bought in the tree: every one of every class, by the numbers of its skill that it changes.
+func _upgrades_count(c: Combat, st, classes: Array) -> void:
+	const SkillsOf = preload("res://viewer/skills.gd")
+	for t in [["2 * (1 + Mod.UpgradeA ? 0.5 : 0)", 2.0, 3.0], ["5 - Mod.UpgradeA ? 2 : 0", 5.0, 3.0], ["Mod.UpgradeA ? 4 : 1 + 1", 2.0, 4.0], ["(1 + Mod.UpgradeA ? 1 : 0 + 3)", 4.0, 5.0]]:
+		var got := []
+		for bought in [{}, {5: [st.GameText.token_hash("UpgradeA")]}]:
+			st.learn({}, bought)
+			got.append(st.formula_value({"__sno": 5}, t[0]))
+		_say(got == [t[1], t[2]], "\"%s\": %s, with the upgrade %s" % [t[0], got[0], got[1]])
+	st.wear([])
+	st.hold({})
+	st.learn({})
+	var ground := Ground.new()
+	add_child(ground)
+	var h = load("res://viewer/hero.gd").new()
+	h.ambient = ground
+	h.combat = c
+	h.level = 60
+	h.life_max = st.player_life(60)
+	h.life = h.life_max
+	var of := func(u: Dictionary) -> Dictionary:
+		var out := {}
+		for k in ["scalar", "variance", "reach", "cooldown", "charges", "recharge", "costs", "gives", "lays", "by_points"]:
+			out[k] = u.get(k)
+		return out
+	var kits := {}
+	for cl in classes:
+		var actor := int(cl[1])
+		var kit := int(st.skills(actor).get("kit", -1))
+		if kits.has(kit):      # the man and the woman of a class have one tree
+			continue
+		kits[kit] = true
+		var sk = SkillsOf.new()
+		sk.set_tree(SkillsOf.read_tree(st.storage, kit))
+		sk.level = 60
+		var bare := {}
+		var all := 0
+		var changed := {}
+		var shown := []
+		var one := {}
+		var by_hits := {}
+		for n in sk.nodes:
+			var r: Dictionary = n.reward
+			if int(r.get("type", -1)) != 1:
+				continue
+			var pw := int(r.power)
+			if not bare.has(pw):
+				bare[pw] = st.power_use(actor, pw)
+			if (bare[pw] as Dictionary).is_empty():
+				continue
+			all += 1
+			st.learn({}, {pw: [int(r.mod)]})
+			var with: Dictionary = st.power_use(actor, pw)
+			st.learn({})
+			var was: Dictionary = of.call(bare[pw])
+			var now: Dictionary = of.call(with)
+			var how := []
+			for k in now:
+				if str(now[k]) != str(was[k]):
+					how.append(k)
+					changed[k] = int(changed.get(k, 0)) + 1
+			if how.has("scalar") and one.is_empty() and float(with.scalar) > 0.0 and float(was.scalar) > 0.0:
+				one = {"power": pw, "node": n, "was": float(was.scalar), "now": float(with.scalar)}
+			for g in with.gives:
+				if g.has("every"):
+					by_hits = {"use": with, "g": g}
+			if not how.is_empty() and shown.size() < 6:
+				shown.append("%s: %s" % [with.name, ", ".join(how.map(func(k): return "%s %s -> %s" % [k, str(was[k]).left(60), str(now[k]).left(60)]))])
+			if float(was.scalar) > 0.0 and float(now.scalar) / float(was.scalar) > 5.0:
+				print("  look at: %s, its blow x%.1f by one upgrade" % [with.name, float(now.scalar) / float(was.scalar)])
+		_say(all > 0 and not changed.is_empty(), "%s: %d upgrades of %d skills; what they change: %s" % [cl[0], all, bare.size(), changed])
+		for s in shown:
+			print("    ", s)
+		var again := true
+		for pw in bare:
+			again = again and str(of.call(st.power_use(actor, pw))) == str(of.call(bare[pw]))
+		_say(again, "%s: with none bought the numbers are as they were" % cl[0])
+		if not one.is_empty():
+			# bought in the tree, as a save gives it, by the bar of a hero in play
+			c.attach(ground, h)
+			h.set_skills([c.hero_skill(actor, int(one.power))], {})
+			sk.from_save({"tree": [{"node": int(one.node.id), "rank": 1}], "bar": []})
+			c.learned(sk.power_ranks(), sk.power_upgrades())
+			var bought := float(h.skills[0].scalar)
+			c.learned({}, {})
+			_say(is_equal_approx(bought, one.now) and is_equal_approx(float(h.skills[0].scalar), one.was), "%s: %s on the bar: %.3f, with the upgrade %.3f, given back %.3f" % [cl[0], h.skills[0].name, one.was, bought, float(h.skills[0].scalar)])
+		if not by_hits.is_empty():
+			var u: Dictionary = by_hits.use
+			c.attach(ground, h)
+			h.set_skills([u], {})
+			c.second_changed()
+			h.second = 0.0
+			var had := []
+			for i in int(by_hits.g.every) * 2:
+				c._hits_give(u)
+				had.append(h.second)
+			var e := int(by_hits.g.every)
+			_say(float(h.second_max) > 0.0 and is_equal_approx(had[e - 1], float(by_hits.g.v)) and (e < 2 or had[e - 2] == 0.0) and is_equal_approx(had.back(), 2.0 * float(by_hits.g.v)),
+				"%s: %s gives %.0f of the second resource each %d hits: after %d of them %.0f" % [cl[0], u.name, by_hits.g.v, e, had.size(), had.back()])
+	st.learn({})
+	h.free()
+	ground.queue_free()
+
+
 func _ranks_count(c: Combat, st, classes: Array) -> void:
 	const SkillsOf = preload("res://viewer/skills.gd")
 	st.wear([])
@@ -1539,6 +1645,130 @@ func _no_reads(c: Combat, arena: Arena, hero: Hero, first: Dictionary, monsters:
 	arena.stats = c.stats
 	hero.combat = c
 	c.attach(arena, hero)
+
+
+# A flat floor for the real hero script: none from y = `wall` on.
+class Floor extends RefCounted:
+	var wall := INF
+	func nav_floor(p: Vector3, _levels := 0): return Vector3(p.x, p.y, 0) if p.y < wall else null
+	func nav_path(a: Vector3, b: Vector3) -> PackedVector3Array: return PackedVector3Array([a, b]) if b.y < wall else PackedVector3Array()
+
+
+class Field extends Arena:      # the arena, for the real hero script
+	func target_near(_p, _r) -> Dictionary: return {}
+	func harmable(a) -> bool: return not a.get("dead", false)
+
+
+# 17: the evade of every class with the real hero script: its way and time by the class's clip, a wall, a blow under way,
+# the cooldown and the charges, a monster's blow in the middle of it.
+func _evade_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, monster_actor: int, clips: Array) -> void:
+	st.wear([])
+	st.hold({})
+	var field := Field.new()
+	add_child(field)
+	field.stats = st
+	var ground := Floor.new()
+	var dodged := [0]
+	var count := func(_a): dodged[0] += 1
+	c.hero_dodged.connect(count)
+	var atk: Dictionary = c.monster(monster_actor).get("attack", {})
+	const DT := 1.0 / 60.0
+	for cl in classes:
+		var actor := int(cl[1])
+		var clip: Dictionary = c.hero_evade(actor, int(st.storage.actor_animations(actor).get("appearance", -1)))
+		_say(not clip.is_empty(), "%s: an evade with a clip of its own" % cl[0])
+		if clip.is_empty():
+			continue
+		var use: Dictionary = clip.use
+		var way: PackedVector3Array = clip.root_offset
+		var h = load("res://viewer/hero.gd").new()
+		h.storage = ground
+		h.life_max = 1.0e6
+		h.life = 1.0e6
+		c.attach(field, h)
+		h.combat = c
+		h.ambient = field
+		h.take_evade(clip)
+		h.basic_attack = c.hero_attack(actor)
+		var now: Dictionary = h.evade_now()
+		_say(int(now.most) == 1 and float(now.one) > 0.0 and float(now.seconds) > 0.0, "  %d in a row, the next after %.1f s, %.2f s of evading; \"%s\", permutation %d" % [now.most, now.one, now.seconds, use.name, use.permutation])
+		# the way
+		c.on_hero.clear()
+		ground.wall = INF
+		h.position = Vector3.ZERO
+		var went: bool = h.evade(Vector3(0, 3, 0))
+		var t := 0.0
+		var early := 0.0
+		while h.evading > 0.0 and t < 10.0:
+			h._process(DT)
+			t += DT
+			if t <= float(use.recover) + 0.001:
+				early = h.position.length()
+		var whole: float = (way[way.size() - 1] - way[0]).length() if way.size() > 1 else 0.0
+		_say(went and absf(h.position.y - whole) < 0.05 and absf(h.position.x) < 0.05 and whole > 1.0 and absf(t - float(use.clip_length)) < 0.05,
+			"  %.2f m in %.2f s (the clip: %.2f m, %.2f s; the power's reach %.1f); %.2f m by its mark at %.2f s" % [h.position.y, t, whole, use.clip_length, use.reach, early, use.recover])
+		# the wait
+		var why: String = h.evade_block()
+		var again: bool = h.evade(Vector3(0, 1, 0))
+		while h.evade_block() == "cooldown" and t < 60.0:
+			h._process(DT)
+			t += DT
+		_say(why == "cooldown" and not again and absf(t - float(now.one)) < 0.05 and h.evade_block() == "", "  not again (%s) until %.2f s after its start" % [why, t])
+		# a wall
+		ground.wall = 2.0
+		h.position = Vector3.ZERO
+		h.evade(Vector3(0, 1, 0))
+		while h.evading > 0.0:
+			h._process(DT)
+		_say(h.position.y < 2.0 and h.position.y > 1.7, "  a wall 2 m off: he stops at %.2f m" % h.position.y)
+		# a blow under way
+		ground.wall = INF
+		h.hurry_evade(100.0)
+		h.attack()
+		var cut: float = float(h.basic_attack.get("cancel", -1.0)) / float(st.attack_speed(h.basic_attack))
+		var swing: float = h.attacking
+		h.evade(Vector3(1, 0, 0))
+		var waited: bool = h.evading <= 0.0
+		t = 0.0
+		while h.evading <= 0.0 and t < 5.0:
+			h._process(DT)
+			t += DT
+		_say(h.attacking <= 0.0 and t < swing + 0.05 and (waited == (cut > 0.0)) and absf(t - minf(maxf(cut, 0.0), swing)) < 0.05, "  in a swing of %.2f s he breaks off after %.2f s (the clip's mark: %.2f s)" % [swing, t, cut])
+		# a monster's blow while he evades, and after
+		if not atk.is_empty():
+			var a := field.add(monster_actor, h.position + Vector3(1, 0, 0), clips)
+			dodged[0] = 0
+			c._blow(a, atk)
+			var kept: float = h.life
+			while h.evades_blows():
+				h._process(DT)
+			c._blow(a, atk)
+			_say(dodged[0] == 1 and kept == h.life_max and h.life < kept, "  a blow in the middle misses (told %d time(s)), the one after takes %.1f" % [dodged[0], kept - h.life])
+			field.actors.clear()
+			a.node.free()
+		# who does not steer him, what holds him
+		h.hurry_evade(100.0)
+		h.evading = 0.0
+		h.controlled = false
+		var off: String = h.evade_block()
+		h.controlled = true
+		h.can_act = false
+		_say(off == "busy" and h.evade_block() == "held", "  none while he is not steered (%s), nor while he is held (%s)" % [off, h.evade_block()])
+		h.can_act = true
+		h.free()
+	c.hero_dodged.disconnect(count)
+	c.on_hero.clear()
+	# what is worn
+	var one: Dictionary = st.evade(int(classes[0][1]))
+	var plain: Dictionary = st.evade_now(one)
+	st.wear([_thing([["Evade_Max_Charges", 1.0], ["Evade_Movement_Speed", 0.5], ["Evade_Movement_Speed_Duration", 1.5]])])
+	var more: Dictionary = st.evade_now(one)
+	_say(int(more.most) == 2 and is_equal_approx(float(more.one), float(plain.one)) and is_equal_approx(float(more.faster), 0.5) and is_equal_approx(float(more.faster_for), 1.5),
+		"\"Evade_Max_Charges\" 1: %d in a row, each back after %.1f s; +%.0f %% speed for %.1f s" % [more.most, more.one, 100.0 * more.faster, more.faster_for])
+	st.wear([])
+	c.attach(arena, hero)
+	hero.combat = c
+	field.queue_free()
 
 
 func _passives_count(st, classes: Array) -> void:

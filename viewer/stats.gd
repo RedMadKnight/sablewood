@@ -32,7 +32,7 @@ static var _actors := {}    # actor SNO -> {npc, scalar, monster}; one for every
 static var _base := {}
 static var _lock := Mutex.new()
 const BASE := ["health_base", "damage_variance", "crit_damage", "most_armor", "most_block", "most_attack_speed", "most_resistance", "most_less_wait",
-	"hit_gap", "state_numbers", "_rows", "_xp", "paragon_xp"]
+	"hit_gap", "evade_zone", "state_numbers", "_rows", "_xp", "paragon_xp"]
 
 
 func _init(p_storage) -> void:
@@ -70,6 +70,7 @@ func _read_base() -> void:
 		var of: Dictionary = g.ptContent[0]
 		most_less_wait = float(of.get("flCooldownReductionPercentageCap", 1.0))
 		hit_gap = float(of.get("flResourceOnHitCooldown", 0.0))
+		evade_zone = float(of.get("flControllerEvadeZone", 0.0))
 		for k in [["chill_least", "flMinChillSlowAmount"], ["chill_most", "flMaxChillSlowAmount"], ["chill_seconds", "flChillDuration"], ["freeze_seconds", "flFrozenDuration"],
 				["vulnerable", "flVulnerableDamageBonus"], ["vulnerable_seconds", "flVulnerableDurationSeconds"]]:
 			state_numbers[k[0]] = float(of.get(k[1], 0.0))
@@ -239,6 +240,7 @@ func weapon_damage(level: int) -> float:
 # `roll` in 0..1 picks the place in the spread (0.5: the middle).
 var damage_variance := 0.0
 var most_less_wait := 1.0        # flCooldownReductionPercentageCap (hero_resource.gd)
+var evade_zone := 0.0            # flControllerEvadeZone (hero.gd): HYPOTHESIS, how far the pad's stick is pushed to name a way
 var hit_gap := 0.0               # flResourceOnHitCooldown, s
 # The states' numbers of the globals (states.gd), and the most a body is slowed: Movement_Scalar_Reduction_Total's
 # "Min(0.8, ...)" in the attribute table (slow_most).
@@ -995,7 +997,7 @@ static func _tags_of(p: Dictionary) -> Array:
 # OURS: there is no choosing of a specialization here: he has that one from its level on (rule fight.combo_points); the most
 #   of dominance and what a second gives (fight.second_resource_max, fight.second_resource_regen): no record read holds
 #   them, the text says "Regenerated slowly over time".
-# NOT COUNTED: what points give besides damage (more arrows, speed, lucky hits); dominance by upgrades, soul shards and Metamorphosis.
+# NOT COUNTED: what points give besides damage (more arrows, speed, lucky hits); dominance by soul shards and Metamorphosis.
 const POINTS_ON := "RogueComboPointsEnabled"      # the function the records ask by
 static var seconds := {}         # eType -> second_of's answer, of the classes read
 func second_of(c: Dictionary) -> Dictionary:
@@ -1057,7 +1059,7 @@ func _by_points(p: Dictionary, sno: int, rank: int) -> Array:
 const AT_ONE := {"Attacks_Per_Second_Total": 1.0, "PowerFinalizedAttackSpeed": 1.0}
 func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 	var c := class_of(actor)
-	var p = JSON.parse_string(storage.record_json(sno)) if sno > 0 and not c.is_empty() else null
+	var p = power_record(sno) if sno > 0 and not c.is_empty() else null
 	if not (p is Dictionary):
 		return {}
 	var read_by := rank_key
@@ -1067,15 +1069,21 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 		"damage_type": int(p.get("eDamageType", 0)), "female": bool(c.female), "class_scalar": 0, "variance": 0.0, "cast": -1, "class": int(c.id),
 		"cooldown": 0.0, "charges": 0, "recharge": 0.0, "costs": [], "learned": int(p.get("bMustBeLearned", 0)) != 0}
 	out["tags"] = _tags_of(p)
-	out["speed_from"] = {"tAttackSpeed": p.get("tAttackSpeed", {}).get("formula", ""), "ptScriptFormulas": p.get("ptScriptFormulas", [])}
+	out["speed_from"] = {"__sno": sno, "tAttackSpeed": p.get("tAttackSpeed", {}).get("formula", ""), "ptScriptFormulas": p.get("ptScriptFormulas", [])}
 	if p.get("snoCastingEffectGroup") is Dictionary:
 		out.cast = int(p.snoCastingEffectGroup.get("sno", -1))
 	var value := func(d, key: String):   # the number of a formula field, or null
 		return formula_value(p, String(d.get(key, {}).get("formula", "")), 0, rank) if d is Dictionary and d.get(key) is Dictionary else null
 	out.scalar = 0.0
-	for pl in p.get("arPayloads", []):
-		if not (pl is Dictionary):
-			continue
+	# the blow is the first payload that does damage. OURS: with upgrades bought, the first that does it without them too, so
+	# that an upgrade's own payload (a second burst) does not stand for the skill's blow; else the first that does any.
+	var blows: Array = p.get("arPayloads", []).filter(func(x): return x is Dictionary)
+	if mods.has(sno):
+		var own := blows.filter(func(x):
+			var bare = formula_value(p, String((x.get("tDamage", {}) as Dictionary).get("tHitpointScalar", {}).get("formula", "")), 0, rank, BARE) if x.get("tDamage") is Dictionary else null
+			return bare != null and float(bare) > 0.0)
+		blows = own + blows.filter(func(x): return not own.has(x))
+	for pl in blows:
 		var s = value.call(pl.get("tDamage", {}), "tHitpointScalar")
 		if s == null or float(s) <= 0.0:
 			continue
@@ -1128,14 +1136,70 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 		out[k[0]] = clampf(float(v), 0.0, 1.0) if v != null else 1.0
 	out["gives"] = []
 	for g in PowerLines.gains(storage).get(sno, []):
+		if g.has("mod") and not (mods.get(sno, {}) as Dictionary).has(int(g.mod)):
+			continue
 		var holds = formula_value(p, String(g["if"]), 0, rank, {POINTS_ON: 1.0}) if String(g["if"]) != "" else 1.0
 		var v = formula_value(p, String(g.f), 0, rank, {"PowerFinalizedAttackSpeed": 1.0})
 		if holds != null and float(holds) != 0.0 and v != null:
 			(out.gives as Array).append({"type": int(g.type) if int(g.type) != PowerLines.SECOND else int(c.record.get("tSecondaryResource", {}).get("eType", -1)), "v": float(v), "per": String(g.per)})
+			var every = formula_value(p, String(g.every), 0, rank) if g.has("every") else null      # each so many hits
+			if every != null:
+				(out.gives as Array).back()["every"] = maxi(1, int(every))
 	out["lays"] = _lays_of(p, PowerLines.lays(storage).get(sno, []), rank)
 	out["second"] = second_of(c)
 	out["by_points"] = _by_points(p, sno, rank) if out.second.get("points", false) else []
 	return out
+
+
+# The evade: the power named "Evade" (group 29), one for every class. As power_use, with
+#   "evade": {cooldown (tCooldownTime), charges (tMaxCharges), recharge (tRechargeTime), seconds (the first arBuffs'
+#       tDuration: 0.4 s), ptScriptFormulas}: the formulas, worked out by evade_now() as he is dressed then
+#   "phase": the phase it begins with (ptPhaseInitialization[0].arPhaseJumps[0].tPhaseToJumpTo), which the clip's
+#       permutations are named by (tPhaseName).
+# HYPOTHESIS: the first buff is the evade's own time.
+const EVADE := "Evade"
+func evade(actor: int) -> Dictionary:
+	var out := power_use(actor, power_named(EVADE))
+	if out.is_empty():
+		return {}
+	var p = JSON.parse_string(storage.record_json(int(out.power)))
+	var of := {"ptScriptFormulas": p.get("ptScriptFormulas", [])}
+	for k in [["cooldown", "tCooldownTime"], ["charges", "tMaxCharges"], ["recharge", "tRechargeTime"]]:
+		of[k[0]] = String(p.get(k[1], {}).get("formula", ""))
+	var buffs: Array = p.get("arBuffs", [])
+	of["seconds"] = String((buffs[0] as Dictionary).get("tDuration", {}).get("formula", "")) if not buffs.is_empty() else ""
+	out["evade"] = of
+	out["phase"] = -1
+	for i in p.get("ptPhaseInitialization", []):
+		for j in i.get("arPhaseJumps", []):
+			if int(out.phase) < 0:
+				out.phase = int(j.get("tPhaseToJumpTo", -1))
+	return out
+
+
+## What an evade is now: {most (how many in a row), one (s till the next one is back), seconds, faster, faster_for (s)}.
+## Reads no record. NOT COUNTED: things that change the power itself (ItemIsEquipped, AffixIsEquipped), the attack
+## speed, unhindered and lessened damage it gives (Evade_Grants_AttackSpeed, Generic_Evade_Unhindered,
+## Damage_Reduction_During_Evade), Evade_Movement_Dodge_Chance.
+func evade_now(use: Dictionary) -> Dictionary:
+	var of: Dictionary = use.get("evade", {})
+	var known := {"ItemIsEquipped": 0.0}
+	for n in ["Evade_Max_Charges", "Evade_Movement_Speed", "Evade_Movement_Speed_Duration", "Evade_Reduce_Cooldown_On_Attack"]:
+		known[n] = _gives(n)
+	var value := func(k: String) -> float:
+		var v = formula_value(of, String(of.get(k, "")), 0, 1, known)
+		return float(v) if v != null else 0.0
+	var charges := int(value.call("charges"))
+	return {"most": maxi(1, charges), "one": HeroResource.wait(self, use, value.call("recharge" if charges > 0 else "cooldown")),
+		"seconds": value.call("seconds"), "faster": known.Evade_Movement_Speed, "faster_for": known.Evade_Movement_Speed_Duration}
+
+
+# The power of that name; -1 when there is none.
+func power_named(name: String) -> int:
+	if _power_names.is_empty():
+		for e in storage.toc_entries(POWERS):
+			_power_names[String(e.name)] = int(e.id)
+	return int(_power_names.get(name, -1))
 
 
 # The states a skill's description names (power_lines.gd lays), with the record's numbers: [{cc, seconds, v} | {dot,
@@ -1233,29 +1297,36 @@ func skills(actor: int) -> Dictionary:
 #       Druid_Passive_Wolf_04, which makes its skills' forms last longer) not learned is of rank 0.
 #       OURS: a skill whose rank is not told counts at the rank of the one that asks;
 #   + - * /, brackets, comparisons, && || !, "c ? a : b", Min, Max, Floor, Ceil, Abs.
-# Ours: "Mod.<name>" (an upgrade of the skill tree), "Affix..." and "AffixIsEquipped(...)" (a
-# legendary affix) and "Talent..." count as 0: the hero has learned and wears none of them yet.
+# "Mod.<name>" (an upgrade of the skill tree) is 1 when it is bought of the power whose formula it is, else 0: `mods` has
+#   the hashes of the names (arMods[].szName, SkillTreeRewards.szPowerMod; GameText.token_hash).
+# Ours: "Affix..." and "AffixIsEquipped(...)" (a legendary affix) and "Talent..." count as 0.
 # null for anything that asks for what is not known here (an attribute of the hero in play,
 # e.g. "Attacks_Per_Second_Total", or a function of the game's code).
 const POWERS := 29
 const FORMULA_TABLES := 1342
-const NOT_HELD := ["Mod.", "Affix", "Talent"]   # ours: names that count as 0 (above)
+const NOT_HELD := ["Affix", "Talent"]   # ours: names that count as 0 (above)
 var _power_names := {}
 # Kept for every Stats alike, as `given` is.
 static var ranks := {}          # power SNO -> the rank bought of it (skills.gd power_ranks)
-static var rank_key := 0        # other when the ranks bought or given are other; a use tells the one it was read at
+static var mods := {}           # power SNO -> {hash of an upgrade's name: true}, those bought of it (skills.gd power_upgrades)
+static var rank_key := 0        # other when the ranks or upgrades bought or the ranks given are other; a use tells the one it was read at
 
 
-# The ranks the hero has bought.
-func learn(bought: Dictionary) -> void:
+# The ranks the hero has bought, and the upgrades (power SNO -> [hashes]).
+func learn(bought: Dictionary, upgrades := {}) -> void:
 	ranks = bought.duplicate()
+	var by := {}
+	for pw in upgrades if Rules.flag("fight.skill_upgrades", true) else {}:
+		for h in upgrades[pw]:
+			(by.get_or_add(int(pw), {}) as Dictionary)[int(h) & 0xFFFFFFFF] = true
+	mods = by
 	rank_key = _rank_key()
 
 
 static func _rank_key() -> int:
 	var of := given.keys().filter(func(k): return String(k).begins_with("Skill_Rank_"))
 	of.sort()
-	return 0 if of.is_empty() and ranks.is_empty() else hash([ranks, of.map(func(k): return [k, given[k]])])
+	return 0 if of.is_empty() and ranks.is_empty() and mods.is_empty() else hash([ranks, mods, of.map(func(k): return [k, given[k]])])
 
 
 # The rank a power counts at: what is bought of it and what the things worn add by Skill_Rank_Bonus (its parameter: the
@@ -1272,6 +1343,19 @@ func rank_of(power: int, tags := [], passive := false) -> int:
 		for t in tags:
 			more += float(given.get(_key("Skill_Rank_Skill_Tag_Bonus", t), 0.0))
 	return maxi(0 if passive else 1, int(ranks.get(power, 0)) + floori(more + 0.001))
+# A power's record; "__sno" says which it is, for the upgrades its formulas name. null when there is none.
+func power_record(sno: int):
+	var p = JSON.parse_string(storage.record_json(sno))
+	if p is Dictionary:
+		p["__sno"] = sno
+	return p
+
+
+func has_upgrade(p: Dictionary, name: String) -> bool:
+	return (mods.get(int(p.get("__sno", -1)), {}) as Dictionary).has(GameText.token_hash(name.replace("\"", "")))
+
+
+const BARE := {"Mod.": 0.0}      # as `known`: the upgrades do not count
 var _tables = null
 func formula_value(p: Dictionary, text: String, depth := 0, rank := 1, known := {}):   # known: names -> numbers
 	text = text.strip_edges()
@@ -1367,7 +1451,7 @@ func _f_binary(st: Dictionary, level: int):
 				break
 		if op == "":
 			return a
-		var b = _f_binary(st, level + 1)
+		var b = _f_binary(st, level + 1) if level < 3 or not _f_upgrade_next(st) else _f_upgrade(st)
 		if a == null or b == null:
 			# "0 && x" and "x * 0" are known whatever x is
 			if (op == "&&" or op == "*") and ((a != null and float(a) == 0.0) or (b != null and float(b) == 0.0)):
@@ -1391,6 +1475,26 @@ func _f_binary(st: Dictionary, level: int):
 			"*": a = x * y
 			"/": a = (x / y) if y != 0.0 else null
 	return a
+
+
+# "1 + Mod.UpgradeA ? SF_20 : 0" is 1 + (Mod.UpgradeA ? SF_20 : 0): behind + - * / an upgrade's choice is one operand, up to
+# the first operand after its ":". HYPOTHESIS, by the upgrades' own descriptions ("deals [SF_20*100|%x|] increased damage"):
+# of 44 such places 41 come right so and 6 the other way (28 powers of four classes).
+func _f_upgrade_next(st: Dictionary) -> bool:
+	var t: Array = st.t
+	var i := int(st.i)
+	return i + 1 < t.size() and t[i][0] == "id" and String(t[i][1]).begins_with("Mod.") and t[i + 1][0] == "o" and t[i + 1][1] == "?"
+
+
+func _f_upgrade(st: Dictionary):
+	var has = _f_unary(st)
+	_f_is(st, "?")
+	var a = _f_ternary(st)
+	if not _f_is(st, ":"):
+		st.bad = true
+		return null
+	var b = _f_unary(st)
+	return a if float(has) != 0.0 else b
 
 
 func _f_unary(st: Dictionary):
@@ -1428,6 +1532,8 @@ func _f_unary(st: Dictionary):
 				if not _f_is(st, ","):
 					st.bad = true
 					return null
+	if name.begins_with("Mod."):
+		return 1.0 if not (st.get("known", {}) as Dictionary).has("Mod.") and has_upgrade(st.p, name.substr(4)) else 0.0
 	for h in NOT_HELD:
 		if name.begins_with(h):
 			return 0.0
@@ -1460,7 +1566,7 @@ func _f_unary(st: Dictionary):
 			if _power_names.is_empty():
 				for e in storage.toc_entries(POWERS):
 					_power_names[String(e.name)] = int(e.id)
-			var other = JSON.parse_string(storage.record_json(int(_power_names.get(other_name, -1)))) if _power_names.has(other_name) else null
+			var other = power_record(int(_power_names[other_name])) if _power_names.has(other_name) else null
 			if other is Dictionary:
 				var its: int = rank_of(int(_power_names[other_name]), _tags_of(other), int(other.get("bIsPassive", 0)) != 0)
 				if int(other.get("bIsPassive", 0)) == 0 and not ranks.has(int(_power_names[other_name])):

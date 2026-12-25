@@ -646,11 +646,11 @@ func _setup_things() -> void:
 					skills.changed.connect(func():
 						if view != null:
 							if view.combat != null:
-								view.combat.learned(skills.power_ranks())
+								view.combat.learned(skills.power_ranks(), skills.power_upgrades())
 							view.set_bar(skills.bar()))
 					if view != null:
 						if view.combat != null:
-							view.combat.learned(skills.power_ranks())
+							view.combat.learned(skills.power_ranks(), skills.power_upgrades())
 						view.set_bar(skills.bar())
 				if Game.busy_changed.is_connected(tree_job[0]):
 					Game.busy_changed.disconnect(tree_job[0]))

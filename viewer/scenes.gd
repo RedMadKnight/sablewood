@@ -690,6 +690,9 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 			fight.potion_part()   # read here, on the worker (combat.gd drink)
 			if int(basic.get("anim", -1)) > 0:
 				clips["attack"] = Game.storage.animation_clip(int(basic.anim), app)
+			var evade: Dictionary = fight.hero_evade(play_actor, app)      # with its power's numbers under "use" (hero.gd setup)
+			if not evade.is_empty():
+				clips["evade"] = evade
 			_hero_basic = basic
 			_hero_app = app
 			# the skill of the bar's first slot: the first power of the class kit's default

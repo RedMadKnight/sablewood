@@ -368,6 +368,16 @@ func power_mods(power: int) -> Array:
 	return out
 
 
+## Every power's upgrades, as power_mods() tells them: power SNO -> [hashes], for the fight (combat.gd learned).
+func power_upgrades() -> Dictionary:
+	var out := {}
+	for id in ranks:
+		var e := node(int(id))
+		if not e.is_empty() and int((e.reward as Dictionary).get("type", -1)) == 1 and int(ranks[id]) > 0:
+			(out.get_or_add(int(e.reward.power), []) as Array).append(int(e.reward.mod))
+	return out
+
+
 ## The unlock node's id of a power in the tree (0 when the tree has none).
 func node_of_power(power: int) -> int:
 	for e in nodes:

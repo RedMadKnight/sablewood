@@ -23,7 +23,7 @@ const GameText = preload("res://viewer/game_text.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 
 const PLAYER_CLASSES := 74
-const REVISION := 6                  # raised when this file reads more
+const REVISION := 7                  # raised when this file reads more
 const LANGUAGE := "enus"
 const POWERS := 29
 const KITS := 39
@@ -182,7 +182,7 @@ static func make(storage) -> Dictionary:
 			kept.append(g)
 		if not kept.is_empty():
 			out[l[0]] = kept
-	return {"lines": out, "read": looked, "gains": with._gains(storage), "held": with._held(storage), "points": with._points(storage), "from": with._from(storage), "runes": with._runes(storage), "lays": with._lays(storage)}
+	return {"lines": out, "read": looked, "gains": with._upgrade_gains(storage, with._gains(storage)), "held": with._held(storage), "points": with._points(storage), "from": with._from(storage), "runes": with._runes(storage), "lays": with._lays(storage)}
 
 
 static func _labelled(texts: Dictionary, label: String) -> String:
@@ -902,6 +902,70 @@ func _gains(storage) -> Dictionary:
 	return out
 
 
+# What an upgrade gives back, by a whole sentence of its description (Mod<dwModId>_Description, arMods[].szName the hash
+# SkillTreeRewards buys it by): the same entries with "mod", and "every" (a formula) for "Every n times you hit enemies with ..".
+# One whose formula the skill's own gain already asks for ("20 + (Mod.Upgrade2 ? SF_11 : 0)") is counted there.
+# NOT COUNTED: what asks for more (the first enemy hit, a state of the foe, a kill, some seconds, a guard that stands).
+const _UPGRADE_GIVES := [
+	["", "(?:casting )?@S (?:now )?(?:generates|restores|grants) (?:an )?(?:additional )?@N (?:additional |more )?(\\w+)(?: and [^.]*)?\\.?"],
+	["foe", "gain @N (\\w+) when @S (?:hits|damages) an enemy(?: and an additional [^.]*)?\\.?"],
+	["foe", "@S (?:generates|restores) @N (\\w+) (?:for each enemy it hits|each time it hits an enemy)\\.?"],
+	["every", "every @N times you hit enemies with @S you gain @N (\\w+)\\.?"]]
+func _upgrade_gains(storage, out: Dictionary) -> Dictionary:
+	var kinds := {}
+	for type in RESOURCE_KINDS:
+		kinds[String(RESOURCE_KINDS[type]).to_lower()] = type
+	for n in names:
+		for id in names[n]:
+			var texts: Dictionary = storage.texts(id)
+			var p = null
+			var said := "\\Q%s\\E" % n
+			for k in texts:
+				var no := _rx("(?i)^Mod(\\d+)_Description$").search(String(k))
+				if no == null or String(texts[k]).contains("{if:"):
+					continue
+				var text := _rx("\\{/?(?:c_\\w+|c|u|b)\\}|\\{/c\\w*\\}").sub(String(texts[k]), "", true)
+				text = _rx("\\s+").sub(_rx("(?i)Script Formula (\\d+)").sub(text, "SF_$1", true), " ", true).strip_edges()
+				for s in _split("(?<=\\.) ", text):
+					for w in _UPGRADE_GIVES:
+						var m := _all("(?i)" + String(w[1]).replace("@S", said).replace("@N", "[\\[{]+(SF_\\d+)[\\]}]+"), s.strip_edges())
+						if m == null or not kinds.has(m.get_string(m.get_group_count()).to_lower()):
+							continue
+						if p == null:
+							p = JSON.parse_string(storage.record_json(id))
+						if not (p is Dictionary):
+							break
+						var f := m.get_string(m.get_group_count() - 1)
+						var asked := {}
+						for g in out.get(id, []):
+							if not g.has("mod"):
+								_asks(p, String(g.f), asked)
+						if asked.has(f):
+							break
+						for mod in p.get("arMods", []):
+							if mod is Dictionary and int(mod.get("dwModId", -1)) == int(no.get_string(1)):
+								var one := {"type": kinds[m.get_string(m.get_group_count()).to_lower()], "f": f, "if": "", "per": "foe" if w[0] == "every" else w[0], "mod": int(mod.get("szName", 0)) & 0xFFFFFFFF}
+								if w[0] == "every":
+									one["every"] = m.get_string(1)
+								if not out.has(id):
+									out[id] = []
+								out[id].append(one)
+						break
+	return out
+
+
+# The script formulas a formula asks for, and those they ask for: {"SF_n": true}.
+static func _asks(p: Dictionary, f: String, into: Dictionary) -> void:
+	for m in _rx("SF_(\\d+)").search_all(f):
+		if into.has(m.get_string()):
+			continue
+		into[m.get_string()] = true
+		var all: Array = p.get("ptScriptFormulas", [])
+		var k := int(m.get_string(1))
+		if k < all.size() and all[k] is Dictionary:
+			_asks(p, String(all[k].get("tFormula", {}).get("formula", "")), into)
+
+
 # "Generated when using certain Skills or taking damage." (Fury), "... and over time" (Essence, Wrath), "... automatically
 # regenerates" (Faith, Mana, Energy), "... and moving" (Vigor): the lists UIToolTips' ResourceDesc_<kind>.
 const RESOURCE_WORDS := 4280
@@ -1154,6 +1218,9 @@ static func _keep_rest(file: String, got: Dictionary) -> void:
 	for id in got.get("gains", {}):
 		out.gains[int(id)] = got.gains[id]
 		for g in got.gains[id]:
+			if g.has("mod"):
+				g["mod"] = int(g.mod)      # JSON has fractions only
+				continue
 			if String(g["if"]) == "" and int(g.type) >= 0 and not out.types.has(int(g.type)):
 				out.types.append(int(g.type))
 	for id in got.get("lays", {}):
