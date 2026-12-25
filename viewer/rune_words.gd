@@ -3,9 +3,13 @@
 # From the game: dwRunicPowerAmount (what a condition gives, what an effect asks for), flICDOverrideSeconds (the
 #   effect's wait), and the runes' descriptions, read by power_lines.gd rune_table(): no field of a rune or of its
 #   power names the event or the effect.
-# HYPOTHESIS: with more offering than asked the effect comes as many times over ("Increased Resource Restored",
-#   "Gain Multiple Stacks"); "while fighting" is while some monster is after him; crowd control, which the hero here
-#   never suffers, does not count; the first fall below "injured" is the event, not every blow after it.
+#   The effect comes once in its wait. What more offering than it asks for does is said by the effect's own words
+#   (label RuneOverflowBehavior: "Increased Resource Restored", "Increased Duration", "Gain Multiple Stacks"; and of one
+#   alone "Store Excess Offering"): power_lines.gd rune_over.
+# HYPOTHESIS: the effect takes all the offering there is (that it is stored is said of one alone), and is stronger by as
+#   many times as there is of what it asks for; stacks by whole times; "while fighting" is while some monster is after
+#   him; the first fall below "injured" is the event, not every blow after it.
+# OURS: the excess of an effect with no such words is lost.
 # OURS: the offering is not saved, and is lost with the hero's fall and in another world.
 # NOT COUNTED: words with a rune the table does not understand (rune_table's "why": calls of another class's skill,
 #   summons, movement, ranks of skills, lucky hits).
@@ -58,6 +62,10 @@ func happened(fight, event: String, basic := {}, state := {}) -> void:
 	for w in words:
 		var c: Dictionary = w.condition["is"]
 		match c.kind:
+			"injured":
+				if event == "controlled" and float(w.rest) <= 0.0:
+					w.rest = float(c.rest)
+					w.have += float(w.condition.amount)
 			"event", "store":
 				if float(w.rest) > 0.0 or not (c.on as Array).any(func(e): return e.event == event and fight.powers.fits(fight.stats, e, basic, state)):
 					continue
@@ -70,7 +78,8 @@ func happened(fight, event: String, basic := {}, state := {}) -> void:
 					w.have += float(w.store)
 					w.store = 0.0
 				else:
-					w.have += float(w.condition.amount)
+					var but: Array = c.on[0].get("twice_but", [])      # "double offering if it isn't a slow or chill"
+					w.have += float(w.condition.amount) * (2.0 if not but.is_empty() and not but.has(int(basic.get("cc", -1))) else 1.0)
 			"spend":
 				if event == "cast" and fight.hero != null and "resource_max" in fight.hero and float(fight.hero.resource_max) > 0.0:
 					_sum(w, 100.0 * float(basic.get("spent", 0.0)) / float(fight.hero.resource_max))
@@ -130,8 +139,9 @@ func tick(fight, dt: float) -> void:
 				w.low = low
 		var asked := maxf(1.0, float(w.effect.amount))
 		if float(w.have) >= asked and float(w.wait) <= 0.0:
-			var times := int(float(w.have) / asked)
-			w.have -= times * asked
+			var over := String(w.effect.get("over", ""))
+			var much := float(w.have) / asked if over in ["amount", "seconds", "stacks"] else 1.0
+			w.have = float(w.have) - asked if over == "store" else 0.0
 			w.wait = float(w.effect.wait)
-			print("combat: the runes %s, x%d: %s" % [w.name, times, ", ".join(PackedStringArray((w.effect.lines as Array).map(func(l): return "%s %.3f" % [l.what, float(l.v)])))])
-			fight.powers.begin(fight.stats, w.key, w.effect.lines, times)
+			print("combat: the runes %s, x%.2f (%s): %s" % [w.name, much, over, ", ".join(PackedStringArray((w.effect.lines as Array).map(func(l): return "%s %.3f" % [l.what, float(l.v)])))])
+			fight.powers.begin(fight.stats, w.key, w.effect.lines, much, over)

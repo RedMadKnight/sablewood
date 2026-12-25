@@ -29,6 +29,9 @@ var path_i := 0
 var held := Vector2.ZERO     # scripted key direction (x right, y forward), for checks
 var moving := false
 var down := false            # fallen (combat.gd _hero_falls): he lies until he is raised, nothing moves him
+var can_move := true         # false while a control holds him (combat.gd _bind_hero): stunned, frozen, immobilized ...
+var can_act := true          # false while he cannot strike: stunned, frozen, dazed ...
+var pace := 1.0              # the share of his speed a slow leaves him
 var controlled := true       # false: keys and clicks do nothing, only go_to moves the hero (M17)
 var camera                   # the viewer's orbit camera
 var up := Transform3D.IDENTITY  # scene space (Z up) to Godot space
@@ -354,6 +357,8 @@ func skill_block(slot := 0) -> String:
 	var c := skill_cost(slot)
 	if float(c.least) > 0.0 and resource < float(c.least):
 		return "resource"
+	if not can_act:
+		return "held"
 	if not controlled or ambient == null or attacking > 0.0:
 		return "busy"
 	return ""
@@ -403,7 +408,7 @@ func skill(slot := 0) -> bool:
 
 
 func attack(use := {}, clip := "attack", at := {}) -> bool:
-	if not controlled or ambient == null or attacking > 0.0:
+	if not controlled or not can_act or ambient == null or attacking > 0.0:
 		return false
 	if use.is_empty():
 		use = basic_attack
@@ -639,8 +644,21 @@ func _process(dt: float) -> void:
 	if down:
 		_follow()
 		return
+	if not can_act and attacking > 0.0:      # his blow is broken off
+		attacking = 0.0
+		_hit_in = -1.0
+		_play("idle")
 	if attacking > 0.0:
 		_attack_tick(dt)
+		_follow()
+		return
+	if not can_move:
+		path = PackedVector3Array()
+		if moving:
+			moving = false
+			_play("idle")
+		if can_act:
+			_strike_if_near()
 		_follow()
 		return
 	var dir := held
@@ -684,7 +702,7 @@ func _key_step(dir: Vector2, dt: float) -> bool:
 	var right := up.basis.inverse() * cam.global_transform.basis.x
 	fwd = Vector3(fwd.x, fwd.y, 0).normalized()
 	right = Vector3(right.x, right.y, 0).normalized()
-	var move := (right * dir.x + fwd * dir.y).normalized() * speed * dt
+	var move := (right * dir.x + fwd * dir.y).normalized() * speed * pace * dt
 	# straight on, else slide along x or y alone
 	for m: Vector3 in [move, Vector3(move.x, 0, 0), Vector3(0, move.y, 0)]:
 		if m.length() < 1e-4:
@@ -926,7 +944,7 @@ func _edge_of_box(b: Dictionary, p: Vector3) -> Vector3:
 
 
 func _path_step(dt: float) -> bool:
-	var left := speed * dt
+	var left := speed * pace * dt
 	var was := position
 	while left > 0.0 and path_i < path.size():
 		var to := path[path_i]
@@ -951,7 +969,7 @@ func _path_step(dt: float) -> bool:
 		position = Vector3(aim.x, aim.y, (f as Vector3).z) if f != null and absf((f as Vector3).z - position.z) <= CLIMB else was
 	# held up (an actor stands where the way is too narrow to go round): after 0.6 s the hero
 	# passes through for 1 s (ours)
-	if position.distance_to(was) < speed * dt * 0.2:
+	if position.distance_to(was) < speed * pace * dt * 0.2:
 		stuck += dt
 		var who = _body_at(position, 0.1)
 		# round it where there is room (asked once each time he is held up); a closed door is no

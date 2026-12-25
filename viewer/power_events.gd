@@ -7,7 +7,7 @@
 extends RefCounted
 
 var clock := 0.0
-var does := Callable()      # combat.gd: does(line, times), for what is given at once
+var does := Callable()      # combat.gd: does(line, how many times over), for what is given at once
 var _own := {}         # "<power>:<sentence>" -> {until, stacks, marks, lines, by}
 var _by := [get_instance_id(), 0]   # this fight, and how many times all has ended: what a foe keeps of another is over
 var _spent := {}       # the same key -> resource spent towards the next time
@@ -46,16 +46,24 @@ func happened(stats, event: String, basic := {}, state := {}, foe := {}) -> void
 		_tell(stats)
 
 
-## Lines begin that no power of a thing holds (rune_words.gd), `times` stacks at once, under a `key` of their own
-## ("rune:..."): they last their time whatever is worn, or until end().
-func begin(stats, key: String, lines: Array, times := 1) -> void:
+## Lines begin that no power of a thing holds (rune_words.gd), under a `key` of their own ("rune:..."): they last
+## their time whatever is worn, or until end(). `much` times as strong, in what `over` says (power_lines.gd
+## rune_over): "seconds", "stacks" (whole ones) or "amount"; what is given at once, in its amount.
+func begin(stats, key: String, lines: Array, much := 1.0, over := "") -> void:
 	var lasting := []
 	for l in lines:
 		if not l.get("now", false):
 			lasting.append(l)
 		elif does.is_valid():
-			does.call(l, times)
-	if not lasting.is_empty() and _start(_own, key, lasting, times, {}, key, false):
+			does.call(l, much)
+	if over == "seconds":
+		for i in lasting.size():
+			lasting[i] = (lasting[i] as Dictionary).merged({"seconds": float(lasting[i].seconds) * much}, true)
+	elif over == "amount":
+		for i in lasting.size():
+			var v := float(lasting[i].v) * much
+			lasting[i] = (lasting[i] as Dictionary).merged({"v": minf(v, float(lasting[i].total)) if lasting[i].has("total") else v}, true)
+	if not lasting.is_empty() and _start(_own, key, lasting, int(much) if over == "stacks" else 1, {}, key, false):
 		_tell(stats)
 
 
@@ -71,6 +79,7 @@ func _start(to: Dictionary, key: String, lines: Array, times: int, basic: Dictio
 	if now.is_empty() or not _lasts(now):
 		now = {"stacks": 0, "marks": {}}
 	var had := int(now.stacks)
+	var same: bool = now.get("lines", lines) == lines
 	if first.has("per"):
 		now.marks[int(basic.get("damage_type" if first.per == "element" else "power", 0))] = true
 		now.stacks = (now.marks as Dictionary).size()
@@ -83,7 +92,7 @@ func _start(to: Dictionary, key: String, lines: Array, times: int, basic: Dictio
 	if int(now.stacks) != had:
 		print("combat: %s: %s x%d for %.1f s%s" % [why, ", ".join(PackedStringArray(lines.map(func(l): return "%s %.3f" % [l.what, float(l.v)]))),
 			int(now.stacks), float(first.seconds), " on the foe" if on_foe else ""])
-	return int(now.stacks) != had
+	return int(now.stacks) != had or not same
 
 
 ## Whether an event's words fit the blow or the skill: whose it is, the state, a cooldown, a cost.
@@ -93,6 +102,8 @@ func fits(stats, e: Dictionary, basic: Dictionary, state: Dictionary) -> bool:
 
 func _asked(stats, key: String, on: Array, event: String, basic: Dictionary, state: Dictionary) -> bool:
 	for e in on:
+		if e.has("cc") and not (e.cc as Array).has(int(basic.get("cc", -1))):
+			continue
 		if e.event != event or not stats._fits(e, basic, state, int(basic.get("damage_type", 0))):
 			continue
 		if e.get("cooldown", false) and float(basic.get("cooldown", 0.0)) <= 0.0 and int(basic.get("charges", 0)) <= 0:

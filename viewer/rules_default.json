@@ -59,6 +59,8 @@
 	"fight.resource_regen": {"value": 0.0, "min": -50, "max": 50, "step": 0.5, "text": "Zasób klasy: ile przybywa (lub ubywa) na sekundę, gdy zasób dają umiejętności (furia, duch, esencja…)."},
 	"fight.resource_regen_self": {"value": 10.0, "min": 0, "max": 100, "step": 0.5, "text": "Zasób klasy: ile przybywa na sekundę, gdy żadna umiejętność go nie daje (mana, energia)."},
 	"fight.resource_start_self": {"value": 1.0, "min": 0, "max": 1, "step": 0.05, "text": "Zasób klasy: jaka część jest na początku, gdy żadna umiejętność go nie daje (mana, energia)."},
+	"fight.states": {"value": true, "text": "Stany w walce: ogłuszenie, spowolnienie, unieruchomienie, schłodzenie i zamrożenie, podatność, obrażenia w czasie. Czasy i siłę podaje gra."},
+	"fight.dot_tick": {"value": 0.5, "min": 0.05, "max": 5, "step": 0.05, "text": "Obrażenia w czasie (krwawienie, podpalenie, trucizna): co ile sekund schodzi życie. Suma się nie zmienia."},
 	"fight.attack_weight_first": {"value": 3.0, "min": 0, "max": 20, "step": 0.5, "text": "Potwory: waga pierwszego (zwykłego) ataku w losowaniu spośród ataków w zasięgu."},
 	"fight.attack_weight_other": {"value": 1.0, "min": 0, "max": 20, "step": 0.5, "text": "Potwory: waga każdego innego ataku w losowaniu."},
 	"fight.weapon_damage_from_item": {"value": true, "text": "Obrażenia bohatera liczone z trzymanej broni (wyłączone lub bez broni: zastępstwo z życia potwora)."},
