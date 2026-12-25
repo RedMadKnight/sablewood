@@ -52,12 +52,17 @@ const DROPPED := ["creditee", "role", "group", "thirdparty", "list", "else", "/i
 static var _colors := {}             # token hash -> Color
 static var _colors_from = null       # the storage they were read from
 static var _re := {}                 # compiled patterns
+static var _lock := Mutex.new()      # both memories are asked by the picture's thread and by the worker's
 
 
 static func _rx(key: String, pattern: String) -> RegEx:
-	if not _re.has(key):
-		_re[key] = RegEx.create_from_string(pattern)
-	return _re[key]
+	_lock.lock()
+	var known: RegEx = _re.get(key)
+	if known == null:
+		known = RegEx.create_from_string(pattern)
+		_re[key] = known
+	_lock.unlock()
+	return known
 
 
 ## The game's GBID hash: DJB2 from 0. Colour tokens hash the lower-cased name, icon frames the
@@ -73,10 +78,12 @@ static func token_hash(s: String, lower := true) -> int:
 static func font_colors(storage) -> Dictionary:
 	if storage == null:
 		return {}
-	if _colors_from == storage:
-		return _colors
-	_colors = {}
-	_colors_from = storage
+	_lock.lock()
+	var known = _colors if _colors_from == storage else null
+	_lock.unlock()
+	if known != null:
+		return known
+	var made := {}
 	for e in storage.toc_entries(GLOBALS_GROUP):
 		if String(e.name) != "ui":
 			continue
@@ -85,9 +92,13 @@ static func font_colors(storage) -> Dictionary:
 			continue
 		for c in (j.ptContent[0] as Dictionary).get("arFontColorsExt", []):
 			var v: Array = c.get("rgbaColor", [])
-			if v.size() >= 3 and not _colors.has(int(c.szToken)):   # the first of a token wins
-				_colors[int(c.szToken)] = Color8(int(v[0]), int(v[1]), int(v[2]), int(v[3]) if v.size() > 3 else 255)
-	return _colors
+			if v.size() >= 3 and not made.has(int(c.szToken)):   # the first of a token wins
+				made[int(c.szToken)] = Color8(int(v[0]), int(v[1]), int(v[2]), int(v[3]) if v.size() > 3 else 255)
+	_lock.lock()
+	_colors = made                       # whole, for the other thread
+	_colors_from = storage
+	_lock.unlock()
+	return made
 
 
 ## Whether `text` holds any markup the converter changes.

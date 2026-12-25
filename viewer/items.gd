@@ -104,6 +104,7 @@ extends RefCounted
 const GameText = preload("res://viewer/game_text.gd")
 const Rules = preload("res://viewer/rules.gd")
 const Runes = preload("res://viewer/runes.gd")
+const Gems = preload("res://viewer/gems.gd")
 
 const SLOT_HELM := "helm"
 const SLOT_CHEST := "chest"
@@ -284,6 +285,29 @@ var _formulas := {}      # formula text -> tokens
 var _ev := {}            # the evaluator's state
 
 
+# What was read is asked by the picture's thread (a tooltip) and kept by the worker's (a kill's things, loot.gd): each look
+# into these memories and each change of them is made under one lock. The reading itself is not: nobody waits for the files.
+var _kept_lock := Mutex.new()
+
+
+func _kept(from: Dictionary, key):                     # null when it was not read yet
+	_kept_lock.lock()
+	var v = from.get(key)
+	_kept_lock.unlock()
+	return v
+
+
+# Keeps it and gives what is kept: the first one read, when both threads read the same.
+func _keep(into: Dictionary, key, v):
+	_kept_lock.lock()
+	if into.has(key):
+		v = into[key]
+	else:
+		into[key] = v
+	_kept_lock.unlock()
+	return v
+
+
 # What read_ahead() left for the next Items made on the same storage: an Items whose reads are
 # done (no pictures: it has no SwUi). Taken once.
 static var _ahead = null
@@ -356,8 +380,9 @@ func _init(p_storage, p_ui = null, take := true) -> void:
 # ======================================================================================
 
 func item(sno: int) -> Dictionary:
-	if _items.has(sno):
-		return _items[sno]
+	var had = _kept(_items, sno)
+	if had != null:
+		return had
 	var r := _json(sno)
 	if r.get("__type", "") != "ItemDefinition":
 		return {}
@@ -496,8 +521,7 @@ func item(sno: int) -> Dictionary:
 	var power: int = d.fixed_power if d.fixed_power > 0 else level_power(1)
 	_describe(d, r, t, 1, power, null)
 	d["socket_effects"] = _socket_effects(r, power)
-	_items[sno] = d
-	return d
+	return _keep(_items, sno, d)
 
 
 func _qualities(r: Dictionary) -> Array:
@@ -1065,12 +1089,13 @@ func _text_by_hash(list: int, h: int) -> String:
 	if h == 0:
 		return ""
 	var key := "hash:%d" % list
-	if not _records.has(key):
-		var by := {}
+	var by = _kept(_records, key)
+	if by == null:
+		by = {}
 		for label in _list(list):
 			by[GameText.token_hash(String(label))] = label
-		_records[key] = by
-	return _text(list, String((_records[key] as Dictionary).get(h & 0xFFFFFFFF, "")))
+		by = _keep(_records, key, by)
+	return _text(list, String((by as Dictionary).get(h & 0xFFFFFFFF, "")))
 
 
 ## What a gem gives an item of the kind `target` (item().socket_target), {} when nothing.
@@ -1328,15 +1353,24 @@ func warm_up(index := false) -> void:
 # The picture frames (SwUi), made when the game gave none.
 func _frames():
 	if ui == null and ClassDB.class_exists("SwUi"):
-		ui = ClassDB.instantiate("SwUi")
-		ui.build_frames(storage)
+		var made = ClassDB.instantiate("SwUi")
+		made.build_frames(storage)
+		ui = made                            # whole, for the other thread
 	return ui
 
 
 func _read_pool() -> void:
 	if _pool_ready:
 		return
-	_pool_ready = true
+	_pool_lock.lock()
+	if not _pool_ready:
+		_read_pool_records()
+		_pool_ready = true
+	_pool_lock.unlock()
+
+
+var _pool_lock := Mutex.new()
+func _read_pool_records() -> void:
 	var off := AFFIX_FLAG_OFF | (0 if Rules.flag("items.roll_given_affixes", false) else AFFIX_FLAG_GIVEN)
 	var n := 0
 	for g in _global(GLOBAL_AFFIXES).get("arSortedAffixGroups", []):
@@ -1609,11 +1643,12 @@ func _formula_row(gbid) -> Dictionary:
 	var key := String(gbid) if gbid is String else "0x%08x" % int(gbid)
 	if key == "" or key == "0x00000000" or key == "0xffffffff":
 		return {}
-	if not _records.has(key):
-		var text: String = storage.balance_row_json(key)
-		var row = JSON.parse_string(text) if text != "" else null
-		_records[key] = row if row is Dictionary else {}
-	return _records[key]
+	var had = _kept(_records, key)
+	if had != null:
+		return had
+	var text: String = storage.balance_row_json(key)
+	var row = JSON.parse_string(text) if text != "" else null
+	return _keep(_records, key, row if row is Dictionary else {})
 
 
 # ======================================================================================
@@ -1870,9 +1905,10 @@ func _e_call(f: String, a: Array) -> float:
 func starting_items(class_sno: int) -> Array:
 	# kept by class and by the rules the answer goes by (a rule changed in play gives a new answer)
 	var key := "%d|%s|%s" % [class_sno, str(Rules.flag("items.starting_pair", true)), str(Rules.flag("items.starting_off_hand", true))]
-	if not _starting.has(key):
-		_starting[key] = _read_starting(class_sno)
-	return (_starting[key] as Array).duplicate(true)
+	var had = _kept(_starting, key)
+	if had == null:
+		had = _keep(_starting, key, _read_starting(class_sno))
+	return (had as Array).duplicate(true)
 
 
 func _read_starting(class_sno: int) -> Array:
@@ -2019,6 +2055,11 @@ func index_step(budget_usec := 0) -> bool:
 		elif _aspect_list == null:
 			_read_aspects()
 		_index_ready = _list_ready and _drop_pool_ready and _aspect_list != null
+		if _index_ready:
+			# what a kill may leave besides: its first draw finds them read
+			Gems.kinds(self)
+			Runes.all(self)
+			Runes.unlock_level(self)
 		if budget_usec >= 0:
 			break
 	_index_lock.unlock()
@@ -2262,12 +2303,16 @@ func _read_drop_pool() -> void:
 ## Of two items with one key the lower SNO is taken (ours; the other is the globals' copy or a
 ## test item). Needs the list of all items (index_step).
 func potions() -> Array:
-	if _potions != null:
-		return _potions
-	_potions = []
+	if _potions == null:
+		_potions = _read_potions()            # whole, for the other thread
+	return _potions
+
+
+func _read_potions() -> Array:
+	var out: Array = []
 	var base := _json(_potion_item)
 	if base.is_empty():
-		return _potions
+		return out
 	var flags := int(base.get("dwFlags", 0))
 	var by_key := {}
 	for sno in items_of_type(_ref(base.get("snoItemType"))):
@@ -2283,8 +2328,8 @@ func potions() -> Array:
 	var own := int(base.get(FIELD_IMAGE_HANDLE, 0))
 	var at := keys.find(own)
 	if at < 0:
-		_potions.append(_potion_item)
-		return _potions
+		out.append(_potion_item)
+		return out
 	var first := at
 	while first > 0 and int(keys[first - 1]) == int(keys[first]) - 1:
 		first -= 1
@@ -2292,8 +2337,8 @@ func potions() -> Array:
 	while last + 1 < keys.size() and int(keys[last + 1]) == int(keys[last]) + 1:
 		last += 1
 	for i in range(first, last + 1):
-		_potions.append(int(by_key[keys[i]]))
-	return _potions
+		out.append(int(by_key[keys[i]]))
+	return out
 
 
 ## The item() of the potion of `tier` (the nearest tier there is; {} when there is no potion).
@@ -2632,10 +2677,11 @@ func _icon(r: Dictionary, class_idx: int, female: bool) -> Dictionary:
 	if handle == 0:
 		var actor := _ref(r.get("snoActor"))
 		if actor > 0:
-			if not _icons.has(actor):
+			var known = _kept(_icons, actor)
+			if known == null:
 				var idata = _json(actor).get("ptItemData")
-				_icons[actor] = int(idata[0].get("hDefaultImage", 0)) if idata is Array and not idata.is_empty() and idata[0] is Dictionary else 0
-			handle = int(_icons[actor])
+				known = _keep(_icons, actor, int(idata[0].get("hDefaultImage", 0)) if idata is Array and not idata.is_empty() and idata[0] is Dictionary else 0)
+			handle = int(known)
 	if handle == 0:
 		return {}
 	_frames()
@@ -2655,13 +2701,14 @@ func _icon(r: Dictionary, class_idx: int, female: bool) -> Dictionary:
 var _image_table = null              # handle -> [texture, frame]
 func _table_frame(handle: int) -> Dictionary:
 	if _image_table == null:
-		_image_table = {}
+		var table := {}
 		var b: PackedByteArray = storage.read("base/misc/2d_table.dat")
 		if b.size() >= 4 and b.decode_u32(0) == 0xBBCC0005:
 			for o in range(4, b.size() - 11, 12):
 				var h := b.decode_u32(o)
-				if not _image_table.has(h):
-					_image_table[h] = [b.decode_s32(o + 4), b.decode_s32(o + 8)]
+				if not table.has(h):
+					table[h] = [b.decode_s32(o + 4), b.decode_s32(o + 8)]
+		_image_table = table                 # whole, for the other thread
 	var e = _image_table.get(handle & 0xFFFFFFFF)
 	if e == null:
 		return {}
@@ -2794,13 +2841,14 @@ func _json(sno: int) -> Dictionary:
 func _record(sno: int) -> Dictionary:
 	if sno <= 0:
 		return {}
-	if not _records.has(sno):
-		var r := _json(sno)
-		if not r.is_empty():
-			r["sno"] = sno
-			r["name"] = String(storage.sno_info(sno).get("name", ""))
-		_records[sno] = r
-	return _records[sno]
+	var had = _kept(_records, sno)
+	if had != null:
+		return had
+	var r := _json(sno)
+	if not r.is_empty():
+		r["sno"] = sno
+		r["name"] = String(storage.sno_info(sno).get("name", ""))
+	return _keep(_records, sno, r)
 
 
 # The first content of the globals' record of that name.
@@ -2814,9 +2862,8 @@ func _global(name: String) -> Dictionary:
 
 
 func _list(sno: int) -> Dictionary:
-	if not _texts.has(sno):
-		_texts[sno] = storage.texts(sno)
-	return _texts[sno]
+	var had = _kept(_texts, sno)
+	return had if had != null else _keep(_texts, sno, storage.texts(sno))
 
 
 func _text(list: int, label: String) -> String:
@@ -2871,9 +2918,8 @@ func _form_of(s) -> String:
 
 
 func _rx(key: String, pattern: String) -> RegEx:
-	if not _records.has("rx:" + key):
-		_records["rx:" + key] = RegEx.create_from_string(pattern)
-	return _records["rx:" + key]
+	var had = _kept(_records, "rx:" + key)
+	return had if had != null else _keep(_records, "rx:" + key, RegEx.create_from_string(pattern))
 
 
 # ======================================================================================

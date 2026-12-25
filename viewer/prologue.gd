@@ -2480,12 +2480,16 @@ static func _class_tag(actor_id: int) -> String:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and not _left:
+		if loot != null:
+			loot.settle()        # what kills still have to leave goes into the last save
 		_autosave("quit")
 		_left = true
 
 
 func _exit_tree() -> void:
 	if not _left:
+		if loot != null:
+			loot.settle()
 		_autosave("leaving")   # to the menu, or the run ends
 	SaveGame.close()
 	if Game.storage != null:

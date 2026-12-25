@@ -14,9 +14,15 @@
 #     with a beam and a name plate: not made here).
 # The draws come from one generator seeded by the game in play, so a save does not repeat them.
 #
+# A thing's records are read by the game's worker (Game.run), never on the main thread beside it (reading.gd): a kill that
+# leaves a thing, a gem or a rune is drawn by the worker's next job and falls when that job ends. The kills after it wait
+# their turn, so the same seed gives the same things however long the worker was at something else, and none is lost: also
+# not while the list of all items is still being read. Gold comes at once unless an earlier kill waits.
+#
 #   var loot := Loot.new(vendors, inventory, class_sno)
 #   combat.killed.connect(func(a): loot.on_killed(a, hero.level))
-#   loot.dropped(actor, gold, item)      for the HUD: what a kill gave ({} when no thing)
+#   loot.dropped(actor, gold, item)      for the HUD: what a kill gave ({} when no thing); a kill's gold and its thing may come apart
+#   loot.settle()                        before the last save: what is still to come is handed over now
 extends RefCounted
 
 signal dropped(actor: int, gold: int, item: Dictionary)
@@ -38,10 +44,13 @@ var vendors
 var items = null         # items.gd, for drop(); null: the shops' draw (vendors.draw)
 var inventory
 var class_sno := -1
-var rng := RandomNumberGenerator.new()
+var rng := RandomNumberGenerator.new()   # the worker's while _drawing is not null
 var given_gold := 0      # since the scene began (for checks)
 var given_items := 0
 var given_potions := 0
+
+var _waiting: Array = []     # kills not drawn yet, in their order: {monster, level, gold (when given already)}
+var _drawing = null          # the worker's job: {kills, left: what each leaves, whole: all of them drawn}
 
 
 func _init(p_vendors, p_inventory, p_class_sno: int) -> void:
@@ -52,41 +61,163 @@ func _init(p_vendors, p_inventory, p_class_sno: int) -> void:
 
 
 func on_killed(a: Dictionary, level: int) -> void:
-	var actor := int(a.get("actor", -1))
-	var gold := 0
-	var item := {}
-	if rng.randf() < GOLD_CHANCE:
-		gold = rng.randi_range(GOLD_LEAST, GOLD_MOST) * maxi(1, level)
+	var kill := {"monster": {"actor": int(a.get("actor", -1))}, "level": maxi(1, level)}
+	if a.has("rarity"):
+		kill.monster["rarity"] = a.rarity
+	kill["sure"] = _worker() != null      # its thing waits for the list of all items; with no worker there is none without the list
+	if not waits():
+		# the gold's draw comes first and reads nothing, so it never waits behind the kill's own thing
+		kill["gold"] = _draw_gold(kill.level)
+		if not kill.sure or not _asks_records():
+			_hand(kill, _draw_kill(kill))
+			return
+		if int(kill.gold) > 0:
+			_hand(kill, {"gold": kill.gold})
+			kill["gold"] = 0
+	_waiting.append(kill)
+	_next()
+
+
+## Whether a kill's things are still to come.
+func waits() -> bool:
+	return _drawing != null or not _waiting.is_empty()
+
+
+## Hands over all that is still to come, here and now: for the play's end, before the last save. Waits for the worker's job.
+func settle() -> void:
+	if not waits():
+		return
+	var worker := _worker()
+	if worker != null:
+		worker.wait_worker()      # from here on nobody else reads: its next job cannot begin before this returns
+	if _drawing != null and bool(_drawing.get("whole", false)):
+		_done(_drawing)
+	if _drawing == null and not _waiting.is_empty():
+		if items != null and items.has_method("index_step"):
+			items.index_step(-1)
+		var kills := _waiting
+		_waiting = []
+		for kill in kills:
+			_hand(kill, _draw_kill(kill))
+
+
+# The game's worker (Game.run), when it reads the storage our things come from; null in a check with a storage of its own:
+# there everything is drawn at the kill. No autoload is named, as in reading.gd.
+func _worker() -> Node:
+	var loop = Engine.get_main_loop()
+	var game: Node = loop.root.get_node_or_null("Game") if loop is SceneTree and loop.root != null else null
+	if game == null or items == null or not game.has_method("wait_worker") or game.storage == null or game.storage != items.storage:
+		return null
+	return game
+
+
+# Whether the kill's things need the records: the same draws made ahead by a copy of the generator, up to the first that
+# leaves something. Most kills leave gold or nothing, and those never wait.
+func _asks_records() -> bool:
+	var ahead := RandomNumberGenerator.new()
+	ahead.state = rng.state
+	return ahead.randf() < ITEM_CHANCE or Gems.leaves(ahead)
+
+
+# The kills that wait are drawn by the worker's next job, all of them, once the list of all items is read.
+func _next() -> void:
+	if _drawing != null or _waiting.is_empty():
+		return
+	var worker := _worker()
+	if worker == null:
+		settle()
+		return
+	if not worker.busy_changed.is_connected(_turn):
+		worker.busy_changed.connect(_turn)
+	if not items.index_ready() or worker.busy:       # (asked so, a long job ends early)
+		return
+	var job := {"kills": _waiting, "left": [], "whole": false}
+	_waiting = []
+	_drawing = job
+	var work := func():
+		for kill in job.kills:
+			job.left.append(_draw_kill(kill))
+		job["whole"] = true
+		return job
+	if not worker.run(work, _done):
+		_waiting = job.kills
+		_drawing = null
+
+
+# The worker's job began or ended (Game.busy_changed; the end is told before the next job starts).
+func _turn(is_busy: bool) -> void:
+	if not is_busy:
+		_next()
+	elif _drawing == null and not _waiting.is_empty() and items.index_ready():
+		var worker := _worker()
+		if worker != null and worker.busy:           # the question is the wish: that job lets others in sooner
+			return
+
+
+func _done(job) -> void:
+	if not is_same(job, _drawing):
+		return                                         # settle() took it already
+	_drawing = null
+	for i in (job.kills as Array).size():
+		_hand(job.kills[i], job.left[i])
+	if _waiting.is_empty():
+		var worker := _worker()
+		if worker != null and worker.busy_changed.is_connected(_turn):
+			worker.busy_changed.disconnect(_turn)
+	else:
+		_next()
+
+
+func _draw_gold(level: int) -> int:
+	return rng.randi_range(GOLD_LEAST, GOLD_MOST) * level if rng.randf() < GOLD_CHANCE else 0
+
+
+# What a kill leaves: {gold, item, gem, potion}. By the worker or, with none, here; nothing of the hero's is touched. The
+# order of the draws is the generator's order: another order gives other things for the same seed.
+func _draw_kill(kill: Dictionary) -> Dictionary:
+	var level := int(kill.level)
+	var out := {"gold": int(kill.gold) if kill.has("gold") else _draw_gold(level), "item": {}, "gem": {}}
+	var listed: bool = kill.sure or (items != null and items.has_method("index_ready") and items.index_ready())
+	if rng.randf() < ITEM_CHANCE:
+		# the thing: items.gd drop() (its own rules "items.drop_*": kind, quality, class; the
+		# monster's "rarity", when it carries one, raises the better qualities). Without items (a
+		# check): the shops' draw.
+		if items != null and items.has_method("drop"):
+			if listed:
+				out["item"] = items.drop(level, kill.monster, class_sno, int(rng.randi() & 0x7fffffff))
+				Gems.give_sockets(items, out.item, rng)
+		elif vendors != null and vendors.has_method("draw"):
+			out["item"] = vendors.draw(KINDS, level, class_sno, rng)
+	# a gem beside the thing (ours: gems.gd)
+	if listed:
+		out["gem"] = Gems.draw(items, level, rng)
+	out["potion"] = rng.randf() < Rules.num("loot.potion_chance", 0.1)
+	return out
+
+
+# Gives the hero what a kill left him.
+func _hand(kill: Dictionary, left: Dictionary) -> void:
+	var actor := int(kill.monster.actor)
+	var gold := int(left.get("gold", 0))
+	var item: Dictionary = left.get("item", {})
+	var gem: Dictionary = left.get("gem", {})
+	if gold > 0:
 		if inventory != null:
 			inventory.add_currency(inventory.CURRENCY_GOLD, gold)
 		given_gold += gold
-	if rng.randf() < ITEM_CHANCE:
-		# the thing: items.gd drop() (its own rules "items.drop_*": kind, quality, class; the
-		# monster's "rarity", when it carries one, raises the better qualities). While the list
-		# of all items is still being read (items.index_ready()) the kill leaves no thing: the
-		# draw would read it on the main thread. Without items (a check): the shops' draw.
-		if items != null and items.has_method("drop"):
-			if items.index_ready():
-				item = items.drop(maxi(1, level), a, class_sno, int(rng.randi() & 0x7fffffff))
-				Gems.give_sockets(items, item, rng)
-		elif vendors != null and vendors.has_method("draw"):
-			item = vendors.draw(KINDS, maxi(1, level), class_sno, rng)
-	if true:
-		if not item.is_empty() and inventory != null:
-			if Rules.flag("loot.items_to_bag", true) and int(inventory.add(item)) == 0:   # add() returns what did not fit
-				given_items += 1
-			else:
-				print("loot: no room in the bag for %s" % String(item.get("name", "?")))
-				item = {}
-	# a gem beside the thing (ours: gems.gd)
-	var gem: Dictionary = Gems.draw(items, maxi(1, level), rng) if items != null and items.has_method("index_ready") and items.index_ready() else {}
+	if not item.is_empty() and inventory != null:
+		if Rules.flag("loot.items_to_bag", true) and int(inventory.add(item)) == 0:   # add() returns what did not fit
+			given_items += 1
+		else:
+			print("loot: no room in the bag for %s" % String(item.get("name", "?")))
+			item = {}
 	if not gem.is_empty() and inventory != null and int(inventory.add(gem, 1)) == 0:
 		given_items += 1
 		print("loot: %d leaves the gem %s" % [actor, String(gem.get("name", "?"))])
 		if item.is_empty():
 			item = gem
 	# a healing charge (ours: loot.potion_chance of the kills, taken at once when the hero has room)
-	if rng.randf() < Rules.num("loot.potion_chance", 0.1) and inventory != null and inventory.has_method("add_potions"):
+	if bool(left.get("potion", false)) and inventory != null and inventory.has_method("add_potions"):
 		if int(inventory.add_potions(1)) > 0:
 			given_potions += 1
 			print("loot: %d leaves a healing charge (%d of %d)" % [actor, int(inventory.potions), int(inventory.potions_max)])
