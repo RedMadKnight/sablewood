@@ -2664,8 +2664,10 @@ func _autosave(why: String) -> void:
 		return
 	if igc_player != null and is_instance_valid(igc_player) and bool(igc_player.get("playing")):
 		return
+	var ts := Time.get_ticks_usec()
 	if not SaveGame.save("", why):
 		print("prologue: the game was not saved: ", SaveGame.last_error)
+	Game.slow("prologue: the game saved", ts)
 
 
 # ---------------------------------------------------------------- other worlds of a quest

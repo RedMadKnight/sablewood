@@ -185,8 +185,20 @@ func _stand_people() -> void:
 	if amb == null or not is_instance_valid(amb) or amb.has_meta("townsfolk"):
 		return
 	amb.set_meta("townsfolk", true)
-	_townsfolk = Townsfolk.new(storage)
-	var n: int = _townsfolk.apply(markers, amb.actors)
+	var folk := Townsfolk.new(storage)
+	_townsfolk = folk
+	var plan: Dictionary = folk.plan(markers, amb.actors)
+	var found: Array = await _on_worker(func(): return folk.matches(plan))
+	var n := 0
+	for m: Dictionary in found:
+		m["entry"] = plan.entries[int(m.at)]
+		if not folk.bones(m):
+			continue
+		var made: Dictionary = await _on_worker(func(): return folk.clips(m))
+		var ts := Time.get_ticks_usec()
+		if folk.take(m, made):
+			n += 1
+		Game.slow("quest: a person takes the marker's state", ts)
 	print("quest: %d people stand as their markers say" % n)
 
 
@@ -1214,6 +1226,20 @@ static func _storage_now() -> void:
 
 # No storage read beside the worker's (game.gd run(): the storage is not for two threads): what
 # reads here waits until the worker is free.
+# What `work` gives, done by the game's one worker when its turn comes (here, when there is none).
+func _on_worker(work: Callable):
+	var loop = Engine.get_main_loop()
+	var g = (loop as SceneTree).root.get_node_or_null("Game") if loop is SceneTree else null
+	if g == null:
+		return work.call()
+	var got := []
+	while not g.run(work, func(r): got.append(r)):
+		await (loop as SceneTree).process_frame
+	while got.is_empty():
+		await (loop as SceneTree).process_frame
+	return got[0]
+
+
 func _storage_free() -> void:
 	var loop = Engine.get_main_loop()
 	var g = (loop as SceneTree).root.get_node_or_null("Game") if loop is SceneTree else null

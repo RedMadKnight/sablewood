@@ -55,11 +55,21 @@ static func cloth_of(storage, minfo: Dictionary) -> Array:
 	return out
 
 
+# A part's nodes from its GLB, or null; on the worker too.
+static func scene_of(glb: PackedByteArray) -> Node3D:
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	if doc.append_from_buffer(glb, "", state) != OK:
+		return null
+	return doc.generate_scene(state) as Node3D
+
+
 # On the main thread: one Node3D holding the base model and the parts that follow it. `info`:
 # actor_animations() of the hero, for its skin (10 M10): the stand-in materials take the carrier's.
 # `keys`: each GLB's key (marked on its part as "part_key"); `reuse`: key -> a part already made
-# (from a body being replaced), taken over instead of made again.
-static func assemble(glbs: Array, info := {}, keys := [], reuse := {}) -> Node3D:
+# (from a body being replaced), taken over instead of made again; `made`: key -> its nodes, made
+# ahead on the worker (scene_of).
+static func assemble(glbs: Array, info := {}, keys := [], reuse := {}, made := {}) -> Node3D:
 	var root := Node3D.new()
 	root.name = "HeroBody"
 	var base: Skeleton3D = null
@@ -81,12 +91,13 @@ static func assemble(glbs: Array, info := {}, keys := [], reuse := {}) -> Node3D
 				if f.get_script() == ClothModifierScript:
 					f.get_parent().remove_child(f)
 					f.free()
+		elif key != "" and made.has(key):
+			scene = made[key]
+			made.erase(key)
 		else:
-			var doc := GLTFDocument.new()
-			var state := GLTFState.new()
-			if doc.append_from_buffer(glb, "", state) != OK:
+			scene = scene_of(glb)
+			if scene == null:
 				continue
-			scene = doc.generate_scene(state)
 		if key != "":
 			scene.set_meta("part_key", key)
 		root.add_child(scene)

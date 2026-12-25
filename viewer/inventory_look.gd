@@ -268,7 +268,7 @@ static func redress(holder: Node3D, data: Dictionary) -> Node3D:
 	var name := old.name
 	var skeleton: Skeleton3D = (reuse[String(keys[0])] as Node).find_children("*", "Skeleton3D", true, false)[0]
 	var path_before := String(holder.get_path_to(skeleton)) if holder.is_ancestor_of(skeleton) else ""
-	var body := HeroBody.assemble(glbs, data.get("info", {}), keys, reuse)
+	var body := HeroBody.assemble(glbs, data.get("info", {}), keys, reuse, data.get("made", {}))
 	holder.remove_child(old)
 	old.free()
 	body.name = name
@@ -329,11 +329,10 @@ static func hold(body: Node3D, data: Dictionary) -> Array:
 		var g: Dictionary = things[k]
 		if g.is_empty() or (g.glb as PackedByteArray).is_empty():
 			continue
-		var doc := GLTFDocument.new()
-		var state := GLTFState.new()
-		if doc.append_from_buffer(g.glb, "", state) != OK:
+		var scene: Node = g.get("made") if g.get("made") != null else HeroBody.scene_of(g.glb)
+		g.erase("made")
+		if scene == null:
 			continue
-		var scene := doc.generate_scene(state)
 		var kind := String(g.look.get("type_name", ""))
 		var own := scene.find_children("*", "Skeleton3D", true, false)
 		if not own.is_empty() and (own[0] as Skeleton3D).get_bone_count() > 3:
@@ -413,6 +412,44 @@ static func follow(storage, actor: int, inventory, holder: Node3D, run: Callable
 	_ask(id)
 
 
+# The keys of the parts the holder's body has on.
+static func _part_keys(holder: Node) -> Dictionary:
+	var out := {}
+	for n in holder.find_children("*", "Node3D", true, false):
+		if n.has_meta("part_key"):
+			out[String(n.get_meta("part_key"))] = true
+	return out
+
+
+# Worker: the nodes of the parts the body has not (`has`) and of the held things, for redress(): made
+# on the main thread they held the picture 0.3 to 0.4 s. The base part is always the body's own.
+static func _make_ahead(data: Dictionary, has: Dictionary) -> void:
+	var made := {}
+	for i in range(1, mini((data.keys as Array).size(), (data.glbs as Array).size())):
+		var key := String(data.keys[i])
+		if not has.has(key) and not made.has(key) and not (data.glbs[i] as PackedByteArray).is_empty():
+			var scene := HeroBody.scene_of(data.glbs[i])
+			if scene != null:
+				made[key] = scene
+	data["made"] = made
+	for g: Dictionary in data.held:
+		if not g.is_empty() and not (g.glb as PackedByteArray).is_empty():
+			g["made"] = HeroBody.scene_of(g.glb)
+
+
+# What _make_ahead made and no body took.
+static func _free_made(data) -> void:
+	if not (data is Dictionary):
+		return
+	for scene in (data.get("made", {}) as Dictionary).values():
+		scene.free()
+	data["made"] = {}
+	for g: Dictionary in data.get("held", []):
+		if g.get("made") != null:
+			g.made.free()
+		g.erase("made")
+
+
 # Hands the read to the worker, or waits a frame and asks again while it is busy.
 static func _ask(id: int) -> void:
 	var w: Dictionary = _work.get(id, {})
@@ -428,7 +465,12 @@ static func _ask(id: int) -> void:
 	var worn := _Worn.new(w.inventory)
 	var storage = w.storage
 	var actor: int = w.actor
-	var taken: bool = (w.run as Callable).call(func(): return read(storage, actor, worn), func(data): _followed(id, data))
+	var has := _part_keys(holder)
+	var taken: bool = (w.run as Callable).call(func():
+		var data := read(storage, actor, worn)
+		_make_ahead(data, has)
+		return data,
+		func(data): _followed(id, data))
 	if not taken:
 		(holder as Node).get_tree().process_frame.connect(func(): _ask(id), CONNECT_ONE_SHOT)
 
@@ -471,15 +513,21 @@ static func _apply_shown(holder: Node3D) -> void:
 static func _followed(id: int, data) -> void:
 	var w: Dictionary = _work.get(id, {})
 	if w.is_empty():
+		_free_made(data)
 		return
 	if not is_instance_valid(w.holder) or not (data is Dictionary):
+		_free_made(data)
 		_work.erase(id)
 		return
 	if w.again:
+		_free_made(data)
 		_ask(id)
 		return
 	_work.erase(id)
+	var ts := Time.get_ticks_usec()
 	var body := redress(w.holder, data)
+	_free_made(data)
+	print("look: the hero dressed in %.0f ms" % ((Time.get_ticks_usec() - ts) / 1000.0))
 	_apply_shown(w.holder)
 	print("look: styles %s, %d parts, held %s, dressed %s; no part for %s" % [str(data.styles), (data.parts as Array).size(),
 		str((data.held as Array).map(func(g): return String(g.get("slot", "")))), str(body != null), str(data.missing)])
