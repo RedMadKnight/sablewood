@@ -62,16 +62,26 @@ func _init(p_storage) -> void:
 
 # The table is read once (a second on a thread) and what it says of the lists is kept on disk, by
 # the table's size.
-func start() -> void:
+# `run` (Game.run): the whole is read on the game's worker; the table alone is some 50 MB, and read on the main
+# thread it held the play's first frame. Without it, at once. False: the worker is busy, ask again.
+func start(run := Callable()) -> bool:
+	if run.is_valid():
+		return run.call(_read, func(_r): pass)
+	_read()
+	return true
+
+
+func _read() -> void:
 	var bytes: PackedByteArray = storage.read(TABLE)
 	_path = "user://talk_lists_%d.json" % bytes.size()
 	if FileAccess.file_exists(_path):
 		var d = JSON.parse_string(FileAccess.get_file_as_string(_path))
 		if d is Dictionary and d.get("lists") is Dictionary and d.get("sets") is Dictionary:
-			lists = d.lists
-			set_lists = d.sets
-			ready = true
-			print("talks: %d lists, %d marker sets with lists, from %s" % [lists.size(), set_lists.size(), _path])
+			print("talks: %d lists, %d marker sets with lists, from %s" % [d.lists.size(), d.sets.size(), _path])
+			if OS.get_thread_caller_id() == OS.get_main_thread_id():
+				_done(d.lists, d.sets)
+			else:
+				_done.call_deferred(d.lists, d.sets)
 			return
 	if bytes.size() < 8:
 		print("talks: no dependency table (%s); nobody has talks of their own" % TABLE)

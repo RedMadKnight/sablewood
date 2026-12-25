@@ -9,6 +9,9 @@
 #  - the skeleton bones that follow particles are moved onto them and turned towards the
 #    particle's tangent neighbour, so the visible cloth, skinned to those bones, moves.
 # Not the game's solver: no bending clusters, planes or wind yet.
+# The step is done by the native module (sw_pose.h) where the library has it: the script below took most of
+# what the skeletons cost in a frame. The script stays for an older library, and check_pose.gd compares the two.
+# The cloth of a model that is not shown rests, and starts anew from the pose when it is shown again.
 extends SkeletonModifier3D
 
 const Rules = preload("res://viewer/rules.gd")
@@ -28,6 +31,8 @@ var _rest_inv := {}                 # Skeleton3D bone -> inverse global rest
 var _pos := PackedVector3Array()
 var _prev := PackedVector3Array()
 var _started := false
+static var spent := 0               # microseconds, all pieces together (frame_report.gd tells it)
+var _native = null                  # SwPose, once the piece is given to it; false: the script does it
 var _last_xf := Transform3D.IDENTITY   # the skeleton's world transform last step
 
 
@@ -79,6 +84,50 @@ func _process_modification() -> void:
 	var skel := get_skeleton()
 	if skel == null or cloth.is_empty():
 		return
+	if not skel.is_visible_in_tree():
+		_started = false
+		return
+	var t0 := Time.get_ticks_usec()
+	if _native == null:
+		_native = _given(skel)
+	if _native is Object:
+		hits = _native.cloth_step(skel, clampf(get_process_delta_time(), 0.0, 1.0 / 20.0), gravity, drag, iterations, stiffness, actor_tracking, _extra(skel), not _started)
+		_started = true
+	else:
+		_step(skel)
+	spent += Time.get_ticks_usec() - t0
+
+
+# The piece given to the native module; false when the library has none, or does not take it.
+func _given(skel: Skeleton3D):
+	if not ClassDB.class_exists("SwPose"):
+		return false
+	var made = ClassDB.instantiate("SwPose")
+	var of := func(list) -> PackedInt32Array:
+		var out := PackedInt32Array()
+		for b in list:
+			out.append(_bone(int(b)))
+		return out
+	return made if made.cloth_setup(cloth, of.call(cloth.drivers), of.call(cloth.follower), of.call((cloth.get("capsules", []) as Array).map(func(c): return c.bone))) else false
+
+
+# extra_caps where they are now, skeleton space: 7 numbers each.
+func _extra(skel: Skeleton3D) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	if extra_caps.is_empty():
+		return out
+	var to_here := skel.global_transform.affine_inverse()
+	for e in extra_caps:
+		if not is_instance_valid(e[0]):
+			continue
+		var at: Transform3D = to_here * (e[0] as Skeleton3D).global_transform * (e[0] as Skeleton3D).get_bone_global_pose(int(e[1]))
+		var a: Vector3 = at * (e[2] as Vector3)
+		var b: Vector3 = at * (e[3] as Vector3)
+		out.append_array([a.x, a.y, a.z, b.x, b.y, b.z, float(e[4])])
+	return out
+
+
+func _step(skel: Skeleton3D) -> void:
 	var n: int = cloth.vertices
 	var inv_mass: PackedFloat32Array = cloth.inv_mass
 	var dt := clampf(get_process_delta_time(), 0.0, 1.0 / 20.0)
@@ -206,7 +255,7 @@ func _move_followers(skel: Skeleton3D) -> void:
 
 # Where the particles are now (skeleton space), for drawing.
 func particles() -> PackedVector3Array:
-	return _pos
+	return _native.cloth_particles() if _native is Object else _pos
 
 
 # For checks: how far the simulated particles are from their skinned place, and how many were
@@ -219,8 +268,10 @@ func stats() -> Dictionary:
 	var dyn := 0
 	if skel != null and _started:
 		var inv_mass: PackedFloat32Array = cloth.inv_mass
-		for v in _pos.size():
+		var at := particles()
+		for v in at.size():
 			if inv_mass[v] > 0.0:
 				dyn += 1
-				far = maxf(far, _pos[v].distance_to(_skinned(skel, v)))
-	return {"name": cloth.name, "particles": _pos.size(), "simulated": dyn, "farthest": far, "capsules": _caps.size(), "hits": hits}
+				far = maxf(far, at[v].distance_to(_skinned(skel, v)))
+	return {"name": cloth.name, "particles": particles().size(), "simulated": dyn, "farthest": far,
+		"capsules": _native.cloth_capsules() if _native is Object else _caps.size(), "hits": hits}

@@ -530,7 +530,9 @@ func _opening() -> void:
 	# The quest first: it says whether a cutscene comes before the play (_igc_pending). Then the
 	# loading picture stays until the cutscene's first frame (_start_igc takes it down): the world
 	# with the hero standing in it was seen for seconds before the cutscene that wakes him.
+	var ts := Time.get_ticks_usec()   # the steps that make the play's first frame long are told from here on
 	_run_quest(true)
+	ts = Game.slow("prologue: the quest begun", ts)
 	_loading_held = _igc_pending   # (started from the menu the picture is the menu's: it fades on world_shown, told later too)
 	if _loading_held:
 		# told now: the menu's own loading screen fades on it, unseen under this picture (told at
@@ -544,7 +546,9 @@ func _opening() -> void:
 			hud.loading_gone()   # the late sheets of pictures are read in the background from now (hud.gd)
 		print("prologue: the loading picture goes %d ms after the world stood (%d ms of building, the frame before it %d ms)" % [Time.get_ticks_msec() - stood, built - stood, int(get_process_delta_time() * 1000.0)])
 	get_tree().process_frame.connect(func(): print("prologue: the world's first frame took %d ms" % int(get_process_delta_time() * 1000.0)), CONNECT_ONE_SHOT)
+	ts = Game.slow("prologue: the loading picture let go", ts)
 	_weather_tick()
+	Game.slow("prologue: the weather", ts)
 	if fight_look != "":
 		var look = load("res://viewer/checks/fight_look.gd").new()
 		var fl := fight_look.split(",", false)
@@ -1879,7 +1883,9 @@ func _run_quest(first := false) -> void:
 	if not _carried.is_empty():   # a change of world within the quest: it goes on where it stood (before the file's: the book is taken once)
 		runner.from_save(_carried)
 		_carried = {}
+	var tq := Time.get_ticks_usec()
 	SaveGame.attach("quests", runner)   # a continued game: the phase it stood at (the runner takes its own quest's only)
+	tq = Game.slow("prologue: the quest's save", tq)
 	runner.world = int(plan.get("world", -1))
 	runner.outer_world = int(came_from.get("world", -1))
 	runner.outer_markers = (came_from.plan as Dictionary).get("markers", {}) if came_from.get("plan") is Dictionary else {}
@@ -1894,12 +1900,13 @@ func _run_quest(first := false) -> void:
 		runner.hero_name = String(SaveGame.part("hero").get("name", ""))
 	# the hero's life at his level (stats.gd)
 	if "life_max" in hero and float(hero.life_max) <= 0.0:
-		var st = load("res://viewer/stats.gd").new(Game.storage)
-		hero.life_max = st.hero_life(int(hero.level))   # with what he wears, when that is known by now
+		var st = view.combat.stats if view.get("combat") != null else load("res://viewer/stats.gd").new(Game.storage)   # the fight's, read already
+		hero.life_max = st.player_life(int(hero.level))   # (what he wears is counted by combat.gd worn_changed)
 		hero.life = hero.life_max
 		if "saved_life" in hero and float(hero.saved_life) > 0.0:   # a continued game's
 			hero.life = minf(float(hero.saved_life), hero.life_max)
 		print("prologue: hero life %.0f at level %d" % [hero.life_max, int(hero.level)])
+	tq = Game.slow("prologue: the hero's life", tq)
 	add_child(runner)
 	var title := String(t.get("Name", "Prolog"))
 	if hud != null:
@@ -1961,7 +1968,13 @@ func _run_quest(first := false) -> void:
 			view.area_sound.say_line(c, n))
 	if talks == null:
 		talks = Talks.new(Game.storage)
-		talks.start()
+		var ask := [Callable()]
+		ask[0] = func(is_busy: bool):
+			if not is_busy and talks.start(Game.run) and Game.busy_changed.is_connected(ask[0]):
+				Game.busy_changed.disconnect(ask[0])
+		Game.busy_changed.connect(ask[0])
+		ask[0].call(Game.busy)
+	tq = Game.slow("prologue: the talks", tq)
 	runner.talks = talks
 	if view.ambient != null:
 		view.ambient.talks = talks
