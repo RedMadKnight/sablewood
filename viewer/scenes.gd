@@ -3092,6 +3092,15 @@ const STREAM_CELLS := 8       # cells read at a time
 # ours
 var URGENT_CELLS: int:
 	get: return Rules.whole("load.urgent_cells", 2)
+# While the chunk before the hero or its walk grid waits for the worker (_chunk_urgent), no model is made for what is
+# farther than HOLD_WITHIN from him and from where he runs: 125 new models of eight cells, begun just before, went on
+# for 36.9 s beside the ground, and he stood 8.2 s at its edge. Each cell and each kind of actor is held for
+# HOLD_MOST at the longest, counted from when it was first held; what needs no new model is not held. All ours.
+var HOLD_WITHIN: float:
+	get: return Rules.num("load.hold_far_within", 30.0)
+var HOLD_MOST: float:          # s; 0: nothing is held
+	get: return Rules.num("load.hold_far_most", 20.0)
+var _held_cells := {}        # Vector2i -> when (ms) it was first held
 var _stream_cells := {}      # Vector2i -> [{key, layout, holder, i}]
 var _stream_count := 0
 var _stream_models := {}     # "appearance:look" -> its model (kept, for the objects still to come)
@@ -3122,17 +3131,69 @@ func _stream_wait(at: Vector3, e: Dictionary) -> void:
 	_stream_count += 1
 
 
+# Whether what was first held at `from` (ms) is held still.
+func _held_still(from: int) -> bool:
+	return _chunk_urgent and Time.get_ticks_msec() - from < HOLD_MOST * 1000.0
+
+
+# Whether a cell waits for the ground before the hero (HOLD_WITHIN). Not while the worker reads cells: it writes
+# _stream_models.
+func _cell_held(cell: Vector2i, list: Array) -> bool:
+	if not _chunk_urgent or HOLD_MOST <= 0.0:
+		return false
+	var p := Vector2(hero.position.x, hero.position.y)
+	for q: Vector2 in [p, p + _head * LATE_AHEAD]:
+		if q.clamp(Vector2(cell) * STREAM_CELL, Vector2(cell + Vector2i.ONE) * STREAM_CELL).distance_to(q) <= HOLD_WITHIN:
+			return false
+	if not list.any(func(e): return not _stream_models.has(e.key)):
+		return false
+	if not _held_cells.has(cell):
+		_held_cells[cell] = Time.get_ticks_msec()
+	return _held_still(_held_cells[cell])
+
+
+# The cells being read that are to wait now go back among those waiting (the models made for them stay).
+func _stream_give_back() -> void:
+	var job := _stream_job
+	var back := []
+	for cell in (job.lists as Dictionary).keys():
+		if _cell_held(cell, job.lists[cell]):
+			back.append(cell)
+	if back.is_empty():
+		return
+	for cell in back:
+		var list: Array = (job.lists[cell] as Array).filter(func(x): return is_instance_valid(x.holder) and not _dying.has(x.holder))
+		job.lists.erase(cell)
+		if not list.is_empty():
+			_stream_cells[cell] = list + (_stream_cells.get(cell, []) as Array)
+			_stream_count += list.size()
+	job.cells = (job.lists as Dictionary).size()
+	job.objects = []
+	for list in (job.lists as Dictionary).values():
+		job.objects.append_array(list)
+	print("scenes: %d cells far from the hero wait for the ground before him, %d are read on; %d new models made of them so far" % [back.size(), job.cells, job.read])
+	if job.cells == 0:
+		_stream_job = {}
+		_stream_reading = false
+
+
 func _stream(delta: float) -> void:
 	_stream_t -= delta
 	# (whether anything is due is looked up first: only then is the worker asked for, Game.busy)
 	if _stream_t <= 0.0 and not _stream_cells.is_empty() and not _stream_reading and _stream_queue.is_empty():
 		var p := Vector2(hero.position.x, hero.position.y)
 		var due := []
+		var reach := {}
 		for cell: Vector2i in _stream_cells:
 			var near := p.clamp(Vector2(cell) * STREAM_CELL, Vector2(cell + Vector2i.ONE) * STREAM_CELL)
 			var d := near.distance_to(p)
 			if d <= STREAM_NEAR:
-				due.append([d, cell])
+				reach[cell] = true
+				if not _cell_held(cell, _stream_cells[cell]):
+					due.append([d, cell])
+		for cell in _held_cells.keys():
+			if not reach.has(cell):
+				_held_cells.erase(cell)
 		if due.is_empty():
 			_stream_t = 0.2
 		elif _ground_due == NOTHING_DUE and not Game.busy:
@@ -3228,10 +3289,10 @@ func _stream_read(cells: Array) -> void:
 	var tex := tex_max if tex_max >= 0 else Game.scene_texture_size()
 	var t0 := Time.get_ticks_msec()
 	var todo := []
-	var lists := []
+	var lists := {}
 	for cell in cells:
 		todo.append_array(_stream_cells[cell])
-		lists.append(_stream_cells[cell])
+		lists[cell] = _stream_cells[cell]
 	_stream_job = {"cells": cells.size(), "objects": todo, "lists": lists, "lod": l, "tex": tex, "t0": t0, "read": 0, "jobs": 0, "on": false, "idle": 0}
 	_stream_reading = _stream_stretch()
 	if _stream_reading:
@@ -3274,7 +3335,7 @@ func _stream_stretch() -> bool:
 			_stream_job = {}
 			_stream_reading = false
 			# (without those of a chunk let go meanwhile)
-			_stream_queue = _stream_units((job.lists as Array).map(func(list): return (list as Array).filter(func(x): return is_instance_valid(x.holder) and not _dying.has(x.holder))))
+			_stream_queue = _stream_units((job.lists as Dictionary).values().map(func(list): return (list as Array).filter(func(x): return is_instance_valid(x.holder) and not _dying.has(x.holder))))
 			_stream_from = Time.get_ticks_msec()
 			print("scenes: %d cells in reach: %d objects as %d, %d new models, %d ms in %d jobs; %d objects wait" % [job.cells, (job.objects as Array).size(), _stream_queue.size(), job.read, Time.get_ticks_msec() - int(job.t0), job.jobs, _stream_count]))
 	return job.on
@@ -3289,7 +3350,9 @@ func _stream_tick() -> void:
 		return
 	_stream_job.idle += 1
 	if int(_stream_job.idle) > GRID_GAP:
-		_stream_stretch()
+		_stream_give_back()
+		if not _stream_job.is_empty():
+			_stream_stretch()
 
 
 # ---- the world by chunks (the user, 2026-12-23: the world is read and let go as the hero comes
@@ -3867,6 +3930,29 @@ func _late_near(u: Dictionary, p: Vector2, ahead: Vector2) -> float:
 	return sqrt(d)
 
 
+# Whether a kind of actor waits for the ground before the hero (HOLD_WITHIN); not those the quest shows now.
+func _late_held(u: Dictionary, d: float) -> bool:
+	if not _chunk_urgent or HOLD_MOST <= 0.0 or d <= HOLD_WITHIN or _stream_models.has(u.key):
+		return false
+	var conds: PackedInt32Array = u.layout.get("instance_conditions", PackedInt32Array())
+	for i in u.all:
+		if i < conds.size() and conds[i] > 0 and _cond_known.get(conds[i], true):
+			return false
+	if not u.has("held"):
+		u["held"] = Time.get_ticks_msec()
+	return _held_still(u.held)
+
+
+# Whether one of them stands where the quest's phase waits for a talk or an interaction (quest_runner.gd).
+const SPOT_NEAR := 3.0         # ours, m
+func _late_quest(u: Dictionary) -> bool:
+	for s: Vector3 in hero.talk_spots:
+		for q: Vector2 in u.at:
+			if q.distance_to(Vector2(s.x, s.y)) <= SPOT_NEAR:
+				return true
+	return false
+
+
 func _late_tick(delta: float) -> void:
 	_late_put()
 	if _late.is_empty() or not _late_job.is_empty():
@@ -3894,7 +3980,13 @@ func _late_tick(delta: float) -> void:
 			continue
 		keep.append(u)
 		var d := _late_near(u, p, ahead)
-		if d <= LATE_WITHIN or not (pressing or short):
+		if _late_quest(u):
+			due.append([d, u])
+			continue
+		if _late_held(u, d):
+			continue
+		var held_out: bool = u.has("held") and Time.get_ticks_msec() - int(u.held) >= HOLD_MOST * 1000.0   # it has waited long enough
+		if d <= LATE_WITHIN or not (short or (pressing and not held_out)):
 			due.append([d, u])
 	_late = keep
 	if due.is_empty():
@@ -4730,6 +4822,7 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 	_ground_due = NOTHING_DUE
 	_stream_job = {}
 	_stream_reading = false
+	_held_cells = {}
 	_grid_new = {}
 	_grid_building = {}
 	_head_at = Vector2.INF
