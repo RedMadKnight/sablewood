@@ -18,6 +18,7 @@ add_library(swnative SHARED
     src/sw_storage.cpp src/sw_storage.h
     src/sw_ui.cpp src/sw_ui.h
     src/sw_movie.cpp src/sw_movie.h
+    src/sw_pose.cpp src/sw_pose.h
 )
 target_include_directories(swnative PRIVATE src)
 target_link_libraries(swnative PRIVATE godot-cpp swcore)

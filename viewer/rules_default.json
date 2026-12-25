@@ -103,6 +103,8 @@
 	"hud.service_mark_px": {"value": 40.0, "min": 8, "max": 128, "step": 1, "text": "Znak usługi nad głową osoby: rozmiar w pikselach."},
 	"hud.service_mark_gap": {"value": 22.0, "min": 0, "max": 120, "step": 1, "text": "Znak usługi nad głową: odstęp w pikselach nad linią imienia."},
 	"hud.service_map_px": {"value": 24.0, "min": 6, "max": 96, "step": 1, "text": "Znak usługi na minimapie: rozmiar w pikselach."},
+	"actors.unseen_each": {"value": 0.2, "min": 0, "max": 2, "step": 0.05, "text": "Postacie poza ekranem: co ile sekund przesuwa się ich animacja (0 = co klatkę, jak na ekranie)."},
+	"actors.unseen_margin": {"value": 4.0, "min": 0, "max": 30, "step": 0.5, "text": "Postacie poza ekranem: ile metrów za brzegiem obrazu animacja idzie jeszcze zwyczajnie."},
 	"hud.talk_mark_rise": {"value": 2.3, "min": 0, "max": 6, "step": 0.1, "text": "Znak rozmowy nad głową osoby: wysokość nad stopami w metrach."},
 	"hud.talk_mark_far": {"value": 30.0, "min": 1, "max": 200, "step": 1, "text": "Znak rozmowy nad głową: z ilu metrów od bohatera jest jeszcze rysowany."},
 	"hud.talk_map_mark": {"value": true, "text": "Minimapa: pokazuj tabliczkę osoby, która ma własne rozmowy."},

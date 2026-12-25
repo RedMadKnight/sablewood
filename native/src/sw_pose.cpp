@@ -1,0 +1,191 @@
+#include "sw_pose.h"
+
+#include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/array.hpp>
+#include <godot_cpp/variant/quaternion.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+using namespace godot;
+
+void SwPose::follow(Skeleton3D *from, Skeleton3D *to, const PackedInt32Array &pairs) const {
+	if (!from || !to) return;
+	const int32_t *p = pairs.ptr();
+	for (int64_t i = 0; i + 1 < pairs.size(); i += 2) {
+		to->set_bone_pose_position(p[i + 1], from->get_bone_pose_position(p[i]));
+		to->set_bone_pose_rotation(p[i + 1], from->get_bone_pose_rotation(p[i]));
+		to->set_bone_pose_scale(p[i + 1], from->get_bone_pose_scale(p[i]));
+	}
+}
+
+bool SwPose::cloth_setup(const Dictionary &cloth, const PackedInt32Array &drivers, const PackedInt32Array &followers, const PackedInt32Array &capsule_bones) {
+	auto ints = [&](const char *k) {
+		PackedInt32Array a = cloth.get(k, PackedInt32Array());
+		return std::vector<int>(a.ptr(), a.ptr() + a.size());
+	};
+	auto numbers = [&](const char *k) {
+		PackedFloat32Array a = cloth.get(k, PackedFloat32Array());
+		return std::vector<double>(a.ptr(), a.ptr() + a.size());
+	};
+	PackedVector3Array b = cloth.get("bind", PackedVector3Array());
+	const size_t n = size_t(int64_t(cloth.get("vertices", 0)));
+	bind_.assign(b.ptr(), b.ptr() + b.size());
+	inv_mass_ = numbers("inv_mass"), weights_ = numbers("weights"), lengths_ = numbers("lengths"), tether_ = numbers("tether");
+	constraints_ = ints("constraints"), tangent_ = ints("tangent"), roots_ = ints("roots");
+	drivers_.assign(drivers.ptr(), drivers.ptr() + drivers.size());
+	followers_.assign(followers.ptr(), followers.ptr() + followers.size());
+	pos_.clear(), prev_.clear();
+	// a record whose parts do not fit each other is left to the script
+	if (!n || bind_.size() != n || inv_mass_.size() != n || weights_.size() != n * 4 || drivers_.size() != n * 4 || constraints_.size() < lengths_.size() * 2 ||
+			followers_.size() > n || tangent_.size() < followers_.size() || roots_.size() > n || tether_.size() < roots_.size())
+		return false;
+	for (int v : constraints_)
+		if (v < 0 || size_t(v) >= n) return false;
+	for (int v : roots_)
+		if (v >= int(n)) return false;
+	for (int v : tangent_)
+		if (v >= int(n)) return false;
+	on_bones_.clear();
+	Array caps = cloth.get("capsules", Array());
+	if (caps.size() != capsule_bones.size()) return false;
+	for (int64_t i = 0; i < caps.size(); ++i) {
+		Dictionary c = caps[i];
+		CapsuleOnBone o;
+		o.bone = capsule_bones[i];
+		if (o.bone < 0) continue;
+		o.at = Transform3D(Basis(Quaternion(c["rotation"])), Vector3(c["position"]));
+		o.height = c["height"], o.r1 = c["radius1"], o.r2 = c["radius2"];
+		on_bones_.push_back(o);
+	}
+	return true;
+}
+
+const Transform3D &SwPose::pose(Skeleton3D *s, int bone) {
+	if (!posed_[size_t(bone)]) poses_[size_t(bone)] = s->get_bone_global_pose(bone), posed_[size_t(bone)] = 1;
+	return poses_[size_t(bone)];
+}
+
+Vector3 SwPose::skinned(Skeleton3D *s, size_t v) {
+	Vector3 out;
+	double total = 0;
+	for (size_t k = v * 4; k < v * 4 + 4; ++k) {
+		const double w = weights_[k];
+		const int b = drivers_[k];
+		if (w <= 0 || b < 0) continue;
+		if (!rested_[size_t(b)]) rest_inv_[size_t(b)] = s->get_bone_global_rest(b).affine_inverse(), rested_[size_t(b)] = 1;
+		out += pose(s, b).xform(rest_inv_[size_t(b)].xform(bind_[v])) * real_t(w);
+		total += w;
+	}
+	return total > 0 ? out / real_t(total) : bind_[v];
+}
+
+int SwPose::cloth_step(Skeleton3D *s, double dt, const Vector3 &gravity, double drag, int iterations, double stiffness, double tracking,
+		const PackedFloat32Array &extra, bool fresh) {
+	if (!s || bind_.empty()) return 0;
+	const size_t n = bind_.size(), bones = size_t(s->get_bone_count());
+	for (int b : drivers_)
+		if (b >= int(bones)) return 0;
+	if (rested_.size() != bones) rested_.assign(bones, 0), rest_inv_.resize(bones), poses_.resize(bones);
+	posed_.assign(bones, 0);
+	const Transform3D xf = s->get_global_transform();
+	if (fresh || pos_.size() != n) {
+		pos_.resize(n);
+		for (size_t v = 0; v < n; ++v) pos_[v] = skinned(s, v);
+		prev_ = pos_;
+		last_ = xf;
+	}
+	if (tracking < 1.0 && !xf.is_equal_approx(last_)) {
+		const Transform3D carry = xf.affine_inverse() * last_;
+		for (size_t v = 0; v < n; ++v)
+			if (inv_mass_[v] > 0) {
+				pos_[v] = carry.xform(pos_[v]).lerp(pos_[v], real_t(tracking));
+				prev_[v] = carry.xform(prev_[v]).lerp(prev_[v], real_t(tracking));
+			}
+	}
+	last_ = xf;
+
+	caps_.clear();
+	for (auto &o : on_bones_) {
+		if (o.bone >= int(bones)) continue;
+		const Transform3D at = pose(s, o.bone) * o.at;
+		const Vector3 half = at.basis.get_column(0).normalized() * real_t(o.height * 0.5);
+		caps_.push_back({at.origin - half, at.origin + half, o.r1, o.r2});
+	}
+	const float *e = extra.ptr();
+	for (int64_t i = 0; i + 6 < extra.size(); i += 7)
+		caps_.push_back({Vector3(e[i], e[i + 1], e[i + 2]), Vector3(e[i + 3], e[i + 4], e[i + 5]), e[i + 6], e[i + 6]});
+
+	const double keep = std::pow(1.0 - drag, dt);
+	const Vector3 fall = gravity * real_t(dt) * real_t(dt);
+	for (size_t v = 0; v < n; ++v) {
+		const Vector3 p = pos_[v];
+		pos_[v] = inv_mass_[v] <= 0 ? skinned(s, v) : p + (p - prev_[v]) * real_t(keep) + fall;
+		prev_[v] = p;
+	}
+	int hits = 0;
+	for (int it = 0; it < iterations; ++it) {
+		for (size_t c = 0; c < lengths_.size(); ++c) {
+			const size_t a = size_t(constraints_[c * 2]), b = size_t(constraints_[c * 2 + 1]);
+			const double wa = inv_mass_[a], wb = inv_mass_[b];
+			if (wa + wb <= 0) continue;
+			const Vector3 d = pos_[b] - pos_[a];
+			const double len = d.length();
+			if (len < 1e-6) continue;
+			const Vector3 corr = d * real_t((len - lengths_[c]) / (len * (wa + wb)) * stiffness);
+			pos_[a] += corr * real_t(wa);
+			pos_[b] -= corr * real_t(wb);
+		}
+		for (size_t v = 0; v < roots_.size(); ++v) {
+			const int r = roots_[v];
+			if (r < 0 || inv_mass_[v] <= 0) continue;
+			const Vector3 d = pos_[v] - pos_[size_t(r)];
+			const double len = d.length();
+			if (len > tether_[v] && len > 1e-6) pos_[v] = pos_[size_t(r)] + d * real_t(tether_[v] / len);
+		}
+		for (size_t v = 0; v < n; ++v) {
+			if (inv_mass_[v] <= 0) continue;
+			Vector3 p = pos_[v];
+			for (auto &cap : caps_) {
+				const Vector3 ab = cap.b - cap.a;
+				const double t = std::clamp(double((p - cap.a).dot(ab)) / std::max(double(ab.length_squared()), 1e-8), 0.0, 1.0);
+				const Vector3 q = cap.a + ab * real_t(t);
+				const double r = cap.r1 + (cap.r2 - cap.r1) * t;
+				const Vector3 d = p - q;
+				const double len = d.length();
+				if (len < r) {
+					++hits;
+					p = q + (len > 1e-6 ? d / real_t(len) : Vector3(0, 1, 0)) * real_t(r);
+				}
+			}
+			pos_[v] = p;
+		}
+	}
+
+	for (size_t v = 0; v < followers_.size(); ++v) {
+		const int b = followers_[v];
+		if (b < 0 || b >= int(bones)) continue;
+		Basis basis = s->get_bone_global_rest(b).basis;
+		if (tangent_[v] >= 0) {
+			const size_t t = size_t(tangent_[v]);
+			const Vector3 was = bind_[t] - bind_[v], now = pos_[t] - pos_[v];
+			if (was.length() > 1e-6 && now.length() > 1e-6) basis = Basis(Quaternion(was.normalized(), now.normalized())) * basis;
+		}
+		s->set_bone_global_pose(b, Transform3D(basis, pos_[v]));
+	}
+	return hits;
+}
+
+PackedVector3Array SwPose::cloth_particles() const {
+	PackedVector3Array out;
+	for (auto &p : pos_) out.push_back(p);
+	return out;
+}
+
+void SwPose::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("follow", "from", "to", "pairs"), &SwPose::follow);
+	ClassDB::bind_method(D_METHOD("cloth_setup", "cloth", "drivers", "followers", "capsule_bones"), &SwPose::cloth_setup);
+	ClassDB::bind_method(D_METHOD("cloth_step", "skeleton", "dt", "gravity", "drag", "iterations", "stiffness", "tracking", "extra", "fresh"), &SwPose::cloth_step);
+	ClassDB::bind_method(D_METHOD("cloth_particles"), &SwPose::cloth_particles);
+	ClassDB::bind_method(D_METHOD("cloth_capsules"), &SwPose::cloth_capsules);
+}

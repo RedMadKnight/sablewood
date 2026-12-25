@@ -20,6 +20,7 @@ extends Node
 const SLOW := 100.0   # ours, ms: as Game.STALL_MS
 const PARTS := ["before", "physics", "scripts that waited for the frame", "nodes", "skeletons", "deferred calls", "timers and moved things", "drawing"]
 const Follower = preload("res://viewer/pose_follower.gd")
+const Cloth = preload("res://viewer/cloth_modifier.gd")
 var every := 10.0
 var _left := 0.0
 var _marks := {}      # of the frame under way: when each part began
@@ -159,11 +160,13 @@ func report(tag: String) -> void:
 			print("frames:   the nodes' own work, ms a frame: %s" % ", ".join(keys.slice(0, 16).map(func(k): return "%s %.2f (x%d)" % [k, _by_node[k][0] / 1000.0 / _rows.size(), roundi(float(_by_node[k][1]) / _rows.size())])))
 		var parts: Dictionary = Game.part_sums if Game.part_sums is Dictionary else {}
 		parts["poses followed (of the skeletons)"] = Follower.spent
+		parts["cloth (of the skeletons)"] = Cloth.spent
 		var named := parts.keys()
 		named.sort_custom(func(a, b): return parts[a] > parts[b])
 		print("frames:   named parts, ms a frame: %s" % ", ".join(named.slice(0, 12).map(func(k): return "%s %.2f" % [k, parts[k] / 1000.0 / _rows.size()])))
 	Game.part_sums = {}
 	Follower.spent = 0
+	Cloth.spent = 0
 	_rows = []
 	_drawn = {}
 	_by_node = {}

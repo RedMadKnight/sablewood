@@ -1,0 +1,58 @@
+// The per-bone work of a frame that a script did bone by bone: an add-on's skeleton taking the pose
+// of the model's (viewer/pose_follower.gd) and the cloth's particles (viewer/cloth_modifier.gd, which
+// says what the simulation is and keeps the same in script for a library without this class).
+#pragma once
+
+#include <godot_cpp/classes/ref_counted.hpp>
+#include <godot_cpp/classes/skeleton3d.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_float32_array.hpp>
+#include <godot_cpp/variant/packed_int32_array.hpp>
+#include <godot_cpp/variant/packed_vector3_array.hpp>
+#include <godot_cpp/variant/transform3d.hpp>
+
+#include <vector>
+
+class SwPose : public godot::RefCounted {
+	GDCLASS(SwPose, godot::RefCounted)
+
+public:
+	// pairs: source bone, target bone, ...: each target bone takes the source bone's local pose.
+	void follow(godot::Skeleton3D *from, godot::Skeleton3D *to, const godot::PackedInt32Array &pairs) const;
+
+	// The bones (of the Skeleton3D, -1: none) the piece's particles and capsules name: four drivers
+	// for each particle, a follower for each, one for each capsule.
+	bool cloth_setup(const godot::Dictionary &cloth, const godot::PackedInt32Array &drivers, const godot::PackedInt32Array &followers,
+			const godot::PackedInt32Array &capsule_bones);
+	// A step of `dt` s. `extra`: more capsules, 7 numbers each (one end, the other, the radius; skeleton
+	// space). `fresh`: the particles begin at their skinned places. Returns how many times one was pushed out.
+	int cloth_step(godot::Skeleton3D *skeleton, double dt, const godot::Vector3 &gravity, double drag, int iterations, double stiffness,
+			double tracking, const godot::PackedFloat32Array &extra, bool fresh);
+	godot::PackedVector3Array cloth_particles() const;
+	int cloth_capsules() const { return int(caps_.size()); }
+
+protected:
+	static void _bind_methods();
+
+private:
+	struct Capsule {
+		godot::Vector3 a, b;
+		double r1 = 0, r2 = 0;
+	};
+	struct CapsuleOnBone {
+		int bone = -1;
+		godot::Transform3D at;
+		double height = 0, r1 = 0, r2 = 0;
+	};
+	const godot::Transform3D &pose(godot::Skeleton3D *s, int bone);
+	godot::Vector3 skinned(godot::Skeleton3D *s, size_t v);
+
+	std::vector<godot::Vector3> bind_, pos_, prev_;
+	std::vector<double> inv_mass_, weights_, lengths_, tether_;
+	std::vector<int> drivers_, followers_, tangent_, constraints_, roots_;
+	std::vector<CapsuleOnBone> on_bones_;
+	std::vector<Capsule> caps_;
+	std::vector<godot::Transform3D> poses_, rest_inv_;   // by bone; a pose is asked once a step
+	std::vector<char> posed_, rested_;
+	godot::Transform3D last_;
+};

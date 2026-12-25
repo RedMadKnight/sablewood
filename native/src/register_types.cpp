@@ -1,4 +1,5 @@
 #include "sw_movie.h"
+#include "sw_pose.h"
 #include "sw_storage.h"
 #include "sw_ui.h"
 
@@ -14,6 +15,7 @@ static void initialize_swnative(ModuleInitializationLevel level) {
 	GDREGISTER_CLASS(SwStorage);
 	GDREGISTER_CLASS(SwUi);
 	GDREGISTER_CLASS(SwMovie);
+	GDREGISTER_CLASS(SwPose);
 }
 
 static void uninitialize_swnative(ModuleInitializationLevel level) { (void)level; }

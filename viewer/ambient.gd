@@ -13,6 +13,7 @@ const Ragdoll = preload("res://viewer/ragdoll.gd")
 const Rules = preload("res://viewer/rules.gd")
 const PoseFollowerScript = preload("res://viewer/pose_follower.gd")
 const Near = preload("res://viewer/near.gd")
+const UnseenRest = preload("res://viewer/unseen_rest.gd")
 const ClipSound = preload("res://viewer/clip_sound.gd")
 const AreaSound = preload("res://viewer/area_sound.gd")
 
@@ -1000,6 +1001,7 @@ func _break_late(a: Dictionary) -> void:
 # Where the actors stand, by cells (near.gd): put right as each frame's work here begins, or as the first asks.
 var _where := Near.new()
 var _where_frame := -1
+var _unseen := UnseenRest.new()   # the clips of those out of the picture go on by leaps
 func _look_where() -> void:
 	_where_frame = Engine.get_process_frames()
 	_where.refresh(actors)
@@ -1025,6 +1027,7 @@ func _process(dt: float) -> void:
 	if not _to_read.is_empty() or not _late.is_empty():
 		_breaking_tick()
 	_look_where()
+	_unseen.tick(actors, get_viewport(), dt)
 	var n := -1
 	for a in actors:
 		n += 1
