@@ -16,6 +16,7 @@ extends RefCounted
 const Rules = preload("res://viewer/rules.gd")
 const Reading = preload("res://viewer/reading.gd")
 const Paragon = preload("res://viewer/paragon.gd")
+const GameText = preload("res://viewer/game_text.gd")
 const GLOBALS := 1360
 const LEVEL_SCALING := 206158
 const EXPERIENCE := 1309   # the balance table "ExperienceTable"
@@ -266,7 +267,7 @@ func suffers(kind: int) -> float:
 # What an entry of power_use's "lays" with a "dot" deals in a second. HYPOTHESIS: worked out as it is laid, from the
 # foe's and the hero's state then; it is never a critical blow; the lines of damage over time add into the plain group.
 func dot_damage(l: Dictionary, basic: Dictionary, level: int, state := {}) -> float:
-	return hit_damage(basic.merged({"scalar": l.scalar, "class_scalar": l.class_scalar, "damage_type": l.damage_type, "dot": true}, true), level, 0.5, state)
+	return hit_damage(basic.merged({"scalar": l.scalar, "class_scalar": l.class_scalar, "damage_type": l.damage_type, "dot": true, "points_times": 1.0}, true), level, 0.5, state)
 
 
 func hit_damage(basic: Dictionary, level: int, roll := 0.5, state := {}) -> float:
@@ -277,7 +278,7 @@ func hit_damage(basic: Dictionary, level: int, roll := 0.5, state := {}) -> floa
 	var v := float(basic.get("variance", 0.0))
 	if v <= 0.0:
 		v = damage_variance
-	return float(basic.get("scalar", 1.0)) * weapon_damage(level) * k * (1.0 + v * (2.0 * clampf(roll, 0.0, 1.0) - 1.0)) * damage_factor(basic, level, state) \
+	return float(basic.get("scalar", 1.0)) * float(basic.get("points_times", 1.0)) * weapon_damage(level) * k * (1.0 + v * (2.0 * clampf(roll, 0.0, 1.0) - 1.0)) * damage_factor(basic, level, state) \
 		* (1.0 + (float(state_numbers.vulnerable) if _is(state, "vulnerable") else 0.0))      # flVulnerableDamageBonus, a factor of its own
 
 
@@ -476,7 +477,7 @@ func attribute(asked: String, level: int, param := -1, depth := 0):
 		param = int(written) if written.is_valid_int() else -1
 	match name:
 		"Hitpoints_Max": return player_life(level)
-		"Resource_Max": return Rules.num("fight.resource_max", 100.0)   # ours (hero_resource.gd), as what comes by itself
+		"Resource_Max": return HeroResource.own_most(self, param)   # ours (hero_resource.gd), as what comes by itself
 		"Item_Durability_Effectiveness": return 1.0   # ours, as in items.gd: things do not wear out here
 		"Core_Stat_Minor_Benefit_Scalar_Strength": return Rules.num("fight.core_armor_per_point", 0.0)
 		"Core_Stat_Minor_Benefit_Scalar_Intelligence": return Rules.num("fight.core_resistance_per_point", 0.0)
@@ -492,7 +493,9 @@ func attribute(asked: String, level: int, param := -1, depth := 0):
 	var key := name if String(row.param) == "" else _key(name, param)
 	var from: float = float(row.default) if String(row.default).is_valid_float() else 0.0
 	var sum := float(given.get(key, from)) + float(running_given.get(key, 0.0)) + float(core.get(name, 0.0))
-	if RESOURCE_TOO.has(name) and param >= 0:
+	if RESOURCE_TOO.has(name) and param >= 0 and seconds.has(param):
+		sum += HeroResource.own_regen(self, param) if name == "Resource_Regen_Per_Second" else 0.0
+	elif RESOURCE_TOO.has(name) and param >= 0:
 		for also in RESOURCE_TOO[name]:      # lines for the hero's own resource, whichever it is
 			sum += _gives(also)
 		if name == "Resource_Regen_Per_Second":
@@ -524,6 +527,8 @@ func damage_factor(basic: Dictionary, level: int, state := {}) -> float:
 	if given.is_empty() and told.is_empty() and timed.is_empty() and running.is_empty():
 		return 1.0
 	var t := int(basic.get("damage_type", 0))
+	# "+x% Damage per Combo Point Spent" (AttributeDescriptions): HYPOTHESIS, in the plain group, as its "+" says
+	var by_points := _gives("Damage_Bonus_Percent_Per_Combo_Point") * float(basic.get("points", 0))
 	var by_powers := _told_gives("damage", basic, state, t)
 	var power := int(basic.get("power", -1))
 	var plain := _gives("Damage_Percent_All_From_Skills") + _gives("Damage_Type_Percent_Bonus", t)
@@ -554,7 +559,7 @@ func damage_factor(basic: Dictionary, level: int, state := {}) -> float:
 		var total = attribute(core_main + "_Total", level)
 		if total != null:
 			k *= (1.0 + per * float(total)) / (1.0 + per * float(core.get(core_main, 0.0)))
-	return maxf(0.0, (1.0 + plain + by_powers[0]) * k * by_powers[1])
+	return maxf(0.0, (1.0 + plain + by_points + by_powers[0]) * k * by_powers[1])
 
 
 # The chance (0..1) that a blow is a critical one, and what it is multiplied by then.
@@ -963,9 +968,11 @@ static func _tags_of(p: Dictionary) -> Array:
 #   "cooldown"      tCooldownTime, s; "charges": tMaxCharges, "recharge": tRechargeTime
 #   "costs"         arResourceCosts as [{type (eType: the resource, as the class's
 #                   tPrimaryResource.eType), cost (tInitialCost), least (tMinRequired)}], those
-#                   that come to more than 0. HYPOTHESIS: a skill held down (tChannellingCost, no tInitialCost;
-#                   Whirlwind: "Fury Cost: {Resource Cost} per second") takes its tMinRequired for a use, as
-#                   a use is one swing here
+#                   that come to more than 0. A skill held down (tChannellingCost, no tInitialCost) has "second" too:
+#                   what a second of it takes, by its description's own formula (power_lines.gd held). The text's
+#                   {Resource Cost} is tMinRequired there: all six such texts come right so, by the second where
+#                   tChannellingCost is a beat's (Whirlwind 15, a beat of 0.43 s 6.5) and by the beat where the text
+#                   divides by it (Incinerate). One without such a text takes its tMinRequired for a use
 #   "cost_share", "wait_share"   tResourceCostReductionCoefficient, tCooldownReductionCoefficient: how much of
 #                   the reductions counts for it
 #   "gives"         what it gives back, by its description (power_lines.gd gains): [{type, v, per}]. HYPOTHESIS:
@@ -978,6 +985,76 @@ static func _tags_of(p: Dictionary) -> Array:
 #   "female"        the actor is the class's snoActorFemale (an anim set's entry may name another
 #                   clip for her, snoFemaleOverrideAnim); "class": the class record
 # Not read: the other payloads (a second hit, fortify), the buffs it lays, its channelling.
+# ---- the class's second resource -------------------------------------------------------------------
+# PlayerClassDefinition.tSecondaryResource.eType: the rogue's combo points (4), the warlock's dominance (11), -1 of the others.
+#   {type, name (UIToolTips ResourceDesc_<kind>, its title), points, most, level}
+# points: it is given by a power of the class's own data (arRogueSpecData[].snoSpecPower) whose text says that the basic
+#   skills now generate it (power_lines.gd _points), from its nUnlockLevel on; the most is what the skills' texts tell of (3).
+# HYPOTHESIS: all the points are spent by a skill that tells of them; that skill's blow is as many times stronger as the
+#   payload its text names for so many points is than its own.
+# OURS: there is no choosing of a specialization here: he has that one from its level on (rule fight.combo_points); the most
+#   of dominance and what a second gives (fight.second_resource_max, fight.second_resource_regen): no record read holds
+#   them, the text says "Regenerated slowly over time".
+# NOT COUNTED: what points give besides damage (more arrows, speed, lucky hits); dominance by upgrades, soul shards and Metamorphosis.
+const POINTS_ON := "RogueComboPointsEnabled"      # the function the records ask by
+static var seconds := {}         # eType -> second_of's answer, of the classes read
+func second_of(c: Dictionary) -> Dictionary:
+	if c.is_empty():
+		return {}
+	if c.has("second"):
+		return c.second
+	var type := int(c.record.get("tSecondaryResource", {}).get("eType", -1)) if c.record.get("tSecondaryResource") is Dictionary else -1
+	if type >= 0 and PowerLines.comes_from(storage, type).is_empty():
+		return {}                   # the texts are not read (no English ones): not known, and not kept as an answer
+	var out := {}
+	if type >= 0:
+		var said := GameText.plain(String(storage.text(PowerLines.RESOURCE_WORDS, "ResourceDesc_" + String(PowerLines.RESOURCE_KINDS.get(type, "")))))
+		out = {"type": type, "name": said.get_slice(":", 0).strip_edges(), "points": false, "most": 0, "level": 1}
+		var by := PowerLines.points_by(storage)
+		for part in c.record.values():
+			for list in (part as Dictionary).values() if part is Dictionary else []:
+				for e in list if list is Array else []:
+					if e is Dictionary and e.get("snoSpecPower") is Dictionary and by.has(int(e.snoSpecPower.get("sno", -1))):
+						out.points = true
+						out.level = int(e.get("nUnlockLevel", 1))
+						out.most = PowerLines.points_most(storage)
+		_lock.lock()
+		var all := seconds.duplicate()
+		all[type] = out
+		seconds = all
+		_lock.unlock()
+	c["second"] = out
+	return out
+
+
+# [how many times stronger the blow is with 1, 2, 3 points]; [] for a skill that spends none.
+func _by_points(p: Dictionary, sno: int, rank: int) -> Array:
+	var told_of: Dictionary = PowerLines.points(storage).get(sno, {})
+	var known := AT_ONE.merged({"attributes": 0.0, POINTS_ON: 1.0})
+	for on in told_of.get("if", []):
+		var v = formula_value(p, String(on), 0, rank, known)
+		if v == null or float(v) == 0.0:
+			return []
+	var scalar := func(n: String):
+		var id := GameText.token_hash(n)
+		for pl in p.get("arPayloads", []):
+			if pl is Dictionary and (int(pl.get("dwID", 0)) & 0xFFFFFFFF) == id and pl.get("tDamage") is Dictionary:
+				return formula_value(p, String((pl.tDamage.get("tHitpointScalar", {}) as Dictionary).get("formula", "")), 0, rank, known)
+		return null
+	var out := []
+	for i in (told_of.get("by", []) as Array).size():
+		var n := String(told_of.by[i])
+		var bare = scalar.call(n.trim_suffix("_%dCP" % (i + 1)))
+		if bare == null:
+			bare = scalar.call(String(told_of.first))
+		var with = scalar.call(n)
+		if bare == null or with == null or float(bare) <= 0.0:
+			return []
+		out.append(float(with) / float(bare))
+	return out
+
+
+const AT_ONE := {"Attacks_Per_Second_Total": 1.0, "PowerFinalizedAttackSpeed": 1.0}
 func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 	var c := class_of(actor)
 	var p = JSON.parse_string(storage.record_json(sno)) if sno > 0 and not c.is_empty() else null
@@ -1031,9 +1108,17 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 	for rc in p.get("arResourceCosts", []):
 		if not (rc is Dictionary):
 			continue
-		var cost = value.call(rc, "tInitialCost")
-		var least = value.call(rc, "tMinRequired")
-		var held = value.call(rc, "tChannellingCost")
+		# a beat's length and its cost both go by the hero's speed, a second's cost does not: at the speed 1
+		var beat := func(key: String): return formula_value(p, String(rc.get(key, {}).get("formula", "")), 0, rank, AT_ONE) if rc.get(key) is Dictionary else null
+		var cost = beat.call("tInitialCost")
+		var least = beat.call("tMinRequired")
+		var held = beat.call("tChannellingCost")
+		var by_second := String(PowerLines.held(storage).get(sno, ""))
+		if by_second != "" and (cost == null or float(cost) <= 0.0) and held != null and float(held) > 0.0 and least != null:
+			var second = formula_value(p, by_second, 0, rank, AT_ONE.merged({"RESOURCE_COST": float(least)}))
+			if second != null and float(second) > 0.0:
+				(out.costs as Array).append({"type": int(rc.get("eType", -1)), "cost": 0.0, "least": float(least), "second": float(second)})
+				continue
 		if cost != null and float(cost) <= 0.0 and held != null and float(held) > 0.0 and least != null:
 			cost = least
 		if cost != null and float(cost) > 0.0:
@@ -1043,11 +1128,13 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 		out[k[0]] = clampf(float(v), 0.0, 1.0) if v != null else 1.0
 	out["gives"] = []
 	for g in PowerLines.gains(storage).get(sno, []):
-		var holds = formula_value(p, String(g["if"]), 0, rank) if String(g["if"]) != "" else 1.0
+		var holds = formula_value(p, String(g["if"]), 0, rank, {POINTS_ON: 1.0}) if String(g["if"]) != "" else 1.0
 		var v = formula_value(p, String(g.f), 0, rank, {"PowerFinalizedAttackSpeed": 1.0})
 		if holds != null and float(holds) != 0.0 and v != null:
-			(out.gives as Array).append({"type": int(g.type), "v": float(v), "per": String(g.per)})
+			(out.gives as Array).append({"type": int(g.type) if int(g.type) != PowerLines.SECOND else int(c.record.get("tSecondaryResource", {}).get("eType", -1)), "v": float(v), "per": String(g.per)})
 	out["lays"] = _lays_of(p, PowerLines.lays(storage).get(sno, []), rank)
+	out["second"] = second_of(c)
+	out["by_points"] = _by_points(p, sno, rank) if out.second.get("points", false) else []
 	return out
 
 
@@ -1345,16 +1432,16 @@ func _f_unary(st: Dictionary):
 		if name.begins_with(h):
 			return 0.0
 	var p: Dictionary = st.p
+	if not st.has("attribute") and (st.get("known", {}) as Dictionary).has(name):
+		return float(st.known[name])
 	if (st.get("known", {}) as Dictionary).has("attributes"):      # _lays_of: such names are bonuses he has not
 		if name == "GetCollectiblePowerEquippedSlotIndex":
 			return -1.0
-		if name == "ParagonGlyphAffixIsActive" or (args == null and not name.begins_with("SF_") and not name.begins_with("PowerTag.") and name != "sLevel"):
+		if name in ["ParagonGlyphAffixIsActive", "ParagonNodeIsPurchased"] or (args == null and not name.begins_with("SF_") and not name.begins_with("PowerTag.") and name != "sLevel"):
 			return 0.0
 	if args == null:
 		if st.has("attribute"):   # an attribute's formula (attribute())
 			return st.attribute.call(name)
-		if (st.get("known", {}) as Dictionary).has(name):
-			return float(st.known[name])
 		if name == "sLevel":
 			return float(st.rank)
 		if name.begins_with("SF_") and name.substr(3).is_valid_int():

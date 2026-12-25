@@ -77,6 +77,9 @@ func _ready() -> void:
 		_states_look()
 	if "--fight-look-tips" in OS.get_cmdline_user_args():
 		_tips_look()
+	if "--fight-look-second" in OS.get_cmdline_user_args():
+		_second_look()
+		return
 	if "--fight-look-resource" in OS.get_cmdline_user_args():
 		_resource_look()
 	DirAccess.make_dir_recursive_absolute(folder)
@@ -1089,7 +1092,14 @@ func _states_look() -> void:
 	a.life_max = 1.0e6
 	a.life = 1.0e6
 	var kinds := {"slowed": {"cc": 0, "v": 0.5}, "immobilized": {"cc": 1}, "stunned": {"cc": 2}, "dazed": {"cc": 7}, "chilled": {"cc": 9, "v": 0.5},
-		"frozen": {"cc": 10}, "feared": {"cc": 13}, "bleeding": {"dot": 0}, "burning": {"dot": 1}, "cold": {"dot": 3}, "poisoned": {"dot": 4}, "shadow": {"dot": 5}}
+		"frozen": {"cc": 10}, "feared": {"cc": 13}, "bleeding": {"dot": 0}, "burning": {"dot": 1}, "cold": {"dot": 3}, "poisoned": {"dot": 4}, "shadow": {"dot": 5}, "holy": {"dot": 6}, "weakened": {"cc": 5, "v": 0.2}}
+	# --fight-look-only=<name>,...: these alone
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--fight-look-only="):
+			var some := {}
+			for n in arg.trim_prefix("--fight-look-only=").split(",", false):
+				some[n] = kinds[n]
+			kinds = some
 	for n in kinds:
 		var l: Dictionary = kinds[n].merged({"seconds": 30.0})
 		for on in [a, fight.on_hero]:
@@ -1381,6 +1391,7 @@ func _tips_look() -> void:
 		get_viewport().push_input(e)
 		await get_tree().create_timer(0.5).timeout
 		var by_mouse: bool = not tip._on.is_empty()
+		print("tips look: the bar's picture at %s, the mouse at %s (the last event %s), over %s" % [r, get_viewport().get_mouse_position(), tip._mouse, get_viewport().gui_get_hovered_control()])
 		if not by_mouse:
 			tip.held = [[int(view.hero.skills[i].power), 0, sk.node_of_power(int(view.hero.skills[i].power))], r, play.hud._skill_icons[i], ""]
 		await _tip_shown(tip, "bar_%d" % i, "by the mouse %s" % by_mouse)
@@ -1434,6 +1445,100 @@ func _tip_shown(tip, name: String, said: String) -> void:
 		await get_tree().process_frame
 		t += get_process_delta_time()
 	print("tips look: %s: shown %s after %.2f s, %s" % [name, tip.tip != null and tip.tip.visible, t, said])
+	if tip.tip != null and tip.tip.visible:
+		var b: Rect2 = tip._box()
+		var box := Rect2(tip.tip.position + b.position * tip.tip.scale, b.size * tip.tip.scale)
+		var out := []
+		for l in tip.tip.find_children("*", "Label", true, false):
+			if (l as Control).is_visible_in_tree() and l.has_meta("rich") and not box.grow(0.5).encloses((l as Control).get_global_rect()):
+				out.append("%s %s" % [l.name, (l as Control).get_global_rect()])
+		var on_bar: Array = tip.hud._skill_icons.values().filter(func(p): return is_instance_valid(p) and (p as Control).is_visible_in_tree() and (p as Control).get_global_rect().intersects(box))
+		print("tips look: %s %s: box %s, texts out of it %s, on %d of the bar's pictures" % ["ok  " if out.is_empty() and on_bar.is_empty() else "FAIL", name, box, out, on_bar.size()])
 	await get_tree().create_timer(0.2).timeout
 	_shot(name)
 	await get_tree().create_timer(0.5).timeout
+
+
+# --fight-look-second: a skill held down, a blow taken, and the class's second resource: gathered and spent, or too little of it.
+func _second_look() -> void:
+	set_process(false)
+	while view == null or view.get("hero") == null or view.hero == null or view.get("combat") == null or view.combat == null or view.ambient == null or float(view.hero.life_max) <= 0.0 or view.hero.skills.is_empty() or Game.busy:
+		await get_tree().process_frame
+	var h = view.hero
+	var fight = view.combat
+	fight.AGGRO = 0.0
+	h.level = maxi(int(h.level), 60)
+	await get_tree().create_timer(2.5).timeout
+	print("second look: resource %d: %.1f of %.0f, %.1f a second, %.2f a metre; the second %s" % [h.resource_type, h.resource, h.resource_max, h.resource_regen, h.resource_metre, h.second_resource()])
+	Game.wait_worker()      # (the trial's own reading)
+	var uses: Array = fight.stats.skills(int(view.play_actor)).get("skills", []).map(func(k): return fight.stats.power_use(int(view.play_actor), int(k.power)))
+	uses = uses.filter(func(u): return not u.is_empty())
+	var held: Array = uses.filter(func(u): return (u.costs as Array).any(func(c): return c.has("second")))
+	if not held.is_empty():
+		await _second_bar(h, [held[0]])
+		h.resource = h.resource_max
+		await _free(h)
+		var had: float = h.resource
+		var did: bool = h.skill(0)
+		print("second look: %s used %s: %.1f, then %.1f after a swing of %.2f s (%s)" % [held[0].name, did, had, h.resource, h.attacking, h.skill_cost(0)])
+		await get_tree().create_timer(0.3).timeout
+		_shot("held")
+	await _free(h)
+	h.resource = 0.0
+	h.path = PackedVector3Array()
+	var before: float = h.resource
+	fight._tell("hurt", {"damage_type": 0, "part": 0.2}, {}, {})
+	print("second look: a fifth of his life taken: resource %.1f, was %.1f" % [h.resource, before])
+	await get_tree().create_timer(0.3).timeout
+	_shot("hurt")
+	var kind: Dictionary = h.second_resource()
+	if kind.is_empty():
+		print("second look: done, no second resource")
+		return
+	var HeroRes = preload("res://viewer/hero_resource.gd")
+	if kind.points:
+		var makes: Array = uses.filter(func(u): return HeroRes.points(u, int(kind.type)) > 0)
+		var spends: Array = uses.filter(func(u): return not (u.by_points as Array).is_empty())
+		await _second_bar(h, [makes[0], spends[0]])
+		for i in 3:
+			await _free(h)
+			h.resource = h.resource_max
+			h.skill_waits = {}
+			var did: bool = h.skill(0)
+			print("second look: %s used %s: %s" % [makes[0].name, did, h.second_resource()])
+		_shot("points_full")
+		await _free(h)
+		h.resource = h.resource_max
+		var spent: bool = h.skill(1)
+		print("second look: %s used %s with %d points, x%.2f: %s" % [spends[0].name, spent, int(h._use.get("points", 0)), float(h._use.get("points_times", 1.0)), h.second_resource()])
+		_shot("points_spent")
+	else:
+		var pays: Array = uses.filter(func(u): return float(HeroRes.cost(fight.stats, u, int(kind.type)).cost) > 0.0)
+		await _second_bar(h, [pays[0]])
+		await _free(h)
+		h.second = h.second_max
+		h.resource = h.resource_max
+		var can: String = h.skill_block(0)
+		var did: bool = h.skill(0)
+		print("second look: %s asks %.0f: with all \"%s\", used %s, then %s" % [pays[0].name, float(h.second_cost(0).cost), can, did, h.second_resource()])
+		await get_tree().create_timer(2.0).timeout      # a level gained by the kill lays the bar anew
+		await _second_bar(h, [pays[0]])
+		await _free(h)
+		h.skill_waits = {}
+		h.resource = h.resource_max
+		h.second = 0.0
+		print("second look: with none \"%s\", used %s" % [h.skill_block(0), h.skill(0)])
+		await get_tree().create_timer(0.3).timeout
+		_shot("too_little")
+		await get_tree().create_timer(2.0).timeout
+		print("second look: two seconds later %s" % h.second_resource())
+	print("second look: done")
+
+
+func _second_bar(h, uses: Array) -> void:
+	view.set_bar(uses.map(func(u): return int(u.power)))
+	var t := 0.0
+	while t < 20.0 and not range(uses.size()).all(func(i): return i < h.skills.size() and int((h.skills[i] as Dictionary).get("power", 0)) == int(uses[i].power)):
+		await get_tree().process_frame
+		t += get_process_delta_time()
+	print("second look: on the bar after %.1f s: %s" % [t, h.skills.map(func(u): return "%s %s" % [u.get("name", ""), u.get("unusable", "")])])

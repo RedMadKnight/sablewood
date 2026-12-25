@@ -13,10 +13,15 @@
 #   Resource_Regen_Per_Second are 0 in the table. A resource no skill of any class gives without a condition
 #   (mana, energy) comes by itself, fight.resource_regen_self a second, and is full at the start
 #   (fight.resource_start_self); the others by fight.resource_regen and fight.resource_start.
+#   A class's second resource: stats.gd second_of.
+#   What else a resource comes from its own text says (power_lines.gd comes_from), and no record how much: the attribute
+#   Resource_Gained_Per_Percent_Damage_Taken is 0 in the table, no class or global has a number. So, where the text says it:
+#   taking damage (Fury): fight.resource_hurt for each hundredth of his life; over time besides the skills (Essence,
+#   Faith, Wrath): fight.resource_regen_also a second; moving (Vigor): fight.resource_moving a metre.
 # HYPOTHESIS: reductions multiply what they leave, whichever their names; the lines of more gain add up; what a kill
 #   or a blow gives by a line of its own is not made more by them; the "..._All_Primary" lines join the sums of the
 #   hero's own resource.
-# NOT COUNTED: lucky hits, evade's cooldown (no evade here), a class's second resource, seasons' kill streaks.
+# NOT COUNTED: lucky hits, evade's cooldown (no evade here), seasons' kill streaks.
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
@@ -34,7 +39,31 @@ static func most(stats, type: int, level: int) -> float:
 	return maxf(0.0, float(got)) if got != null else Rules.num("fight.resource_max", 100.0)      # without the table
 
 
+# Resource_Max of a hero with nothing worn (stats.gd attribute).
+static func own_most(stats, type: int) -> float:
+	var second: Dictionary = stats.seconds.get(type, {})
+	if second.is_empty():
+		return Rules.num("fight.resource_max", 100.0)
+	return float(second.most) if second.points else Rules.num("fight.second_resource_max", 100.0)
+
+
+## Whether the hero has his class's second resource (stats.gd second_of) at `level`.
+static func has_second(second: Dictionary, level: int) -> bool:
+	return not second.is_empty() and level >= int(second.level) and (not second.points or Rules.flag("fight.combo_points", true))
+
+
+## How many points a skill gives at its use: whole, whatever makes more of the other resources.
+static func points(use: Dictionary, type: int) -> int:
+	var sum := 0.0
+	for g in use.get("gives", []):
+		if int(g.type) == type and String(g.per) == "":
+			sum += float(g.v)
+	return roundi(sum)
+
+
 static func start(stats, type: int) -> float:
+	if (stats.seconds.get(type, {}) as Dictionary).get("points", false):
+		return 0.0
 	return Rules.num("fight.resource_start_self", 1.0) if by_itself(stats, type) else Rules.num("fight.resource_start", 0.0)
 
 
@@ -46,7 +75,22 @@ static func regen(stats, type: int, level: int) -> float:
 
 # Resource_Regen_Per_Second of a hero with nothing worn (stats.gd attribute).
 static func own_regen(stats, type: int) -> float:
-	return Rules.num("fight.resource_regen_self", 10.0) if by_itself(stats, type) else Rules.num("fight.resource_regen", 0.0)
+	var second: Dictionary = stats.seconds.get(type, {})
+	if not second.is_empty():
+		return 0.0 if second.points else Rules.num("fight.second_resource_regen", 3.0)
+	if by_itself(stats, type):
+		return Rules.num("fight.resource_regen_self", 10.0)
+	return Rules.num("fight.resource_regen", 0.0) + (Rules.num("fight.resource_regen_also", 2.0) if PowerLines.comes_from(stats.storage, type).get("time", false) else 0.0)
+
+
+## What a hundredth of his life taken gives, and what a metre walked does.
+static func by_hurt(stats, type: int) -> float:
+	return stats._gives("Resource_Gained_Per_Percent_Damage_Taken", type) \
+		+ (Rules.num("fight.resource_hurt", 0.25) if PowerLines.comes_from(stats.storage, type).get("hurt", false) else 0.0)
+
+
+static func by_metre(stats, type: int) -> float:
+	return Rules.num("fight.resource_moving", 0.3) if PowerLines.comes_from(stats.storage, type).get("moving", false) else 0.0
 
 
 static func _left(stats, names: Array) -> float:
@@ -68,18 +112,20 @@ static func _zero(stats, name: String, use: Dictionary) -> bool:
 		or (use.get("tags", []) as Array).any(func(t): return stats._gives(name + "_Per_Skill_Tag", t) > 0.0)
 
 
-## {cost, least} of a skill now.
+## {cost, least, second} of a skill now: at its use, what he must have for it, and what each second of it takes.
+## HYPOTHESIS: the lines of less cost count for a second's as for a use's.
 static func cost(stats, use: Dictionary, type: int) -> Dictionary:
-	var out := {"cost": 0.0, "least": 0.0}
+	var out := {"cost": 0.0, "least": 0.0, "second": 0.0}
 	for c in use.get("costs", []):
 		var of := int(c.get("type", -1))
 		if of == type or of < 0:
 			out.cost += float(c.get("cost", 0.0))
 			out.least = maxf(out.least, float(c.get("least", 0.0)))
+			out.second += float(c.get("second", 0.0))
 	if out.cost <= 0.0 and out.least <= 0.0:
 		return out
 	if _zero(stats, "Zero_Resource_Cost", use):
-		return {"cost": 0.0, "least": 0.0}
+		return {"cost": 0.0, "least": 0.0, "second": 0.0}
 	var power := int(use.get("power", 0))
 	var flat: float = stats._gives("Resource_Cost_Reduction_Amount", type) + stats._gives("Power_Resource_Cost_Reduction_Amount", power)
 	var k := _left(stats, [["Resource_Cost_Reduction_Percent", type], ["Resource_Cost_Reduction_Percent_All", -1],
@@ -87,6 +133,7 @@ static func cost(stats, use: Dictionary, type: int) -> Dictionary:
 		* _tags_left(stats, "Skill_Tag_Resource_Cost_Reduction_Percent", use) * float(stats._told_gives("cost", use, {}, int(use.get("damage_type", 0)))[1])
 	k = 1.0 - (1.0 - k) * float(use.get("cost_share", 1.0))
 	out.cost = maxf(0.0, out.cost - flat) * k
+	out.second = maxf(0.0, out.second - flat) * k
 	out.least = maxf(out.cost, maxf(0.0, out.least - flat) * k)
 	return out
 
@@ -135,7 +182,7 @@ static func at(stats, event: String, basic: Dictionary, state: Dictionary, type:
 		"cast":
 			return stats._gives("Primary_Resource_On_Cast_Per_Power", int(basic.get("power", 0))) + stats._tag_gives("Primary_Resource_On_Cast_Per_Skill_Tag", basic)
 		"hurt":
-			return stats._gives("Resource_Gained_Per_Percent_Damage_Taken", type) * 100.0 * float(basic.get("part", 0.0))
+			return by_hurt(stats, type) * 100.0 * float(basic.get("part", 0.0))
 		"potion":   # "While Injured, Your Potion Also Restores [{VALUE2}|%|] Resource": HYPOTHESIS, of the most
 			return stats._gives("Potion_Use_Granted_Primary_Resource_Amount") / 100.0 * whole if state.get("own_low", false) else 0.0
 	return 0.0

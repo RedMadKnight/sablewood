@@ -49,6 +49,7 @@ static func _text(storage, power: int, label: String) -> String:
 static func read(st, actor: int, power: int, level: int, bought := 0, most := 0, mod := 0) -> Dictionary:
 	var p = JSON.parse_string(st.storage.record_json(power))
 	var use: Dictionary = st.power_use(actor, power)
+	use["points_on"] = (use.get("second", {}) as Dictionary).get("points", false) and HeroResource.has_second(use.second, level)
 	if not (p is Dictionary) or use.is_empty():
 		return {}
 	var type := int(st.skills(actor).get("resource", -1))
@@ -66,6 +67,7 @@ static func read(st, actor: int, power: int, level: int, bought := 0, most := 0,
 	out["body"] = fill(st, p, use, desc, level, type, out.missing)
 	if bought > 0 and bought < most:
 		var then: Dictionary = st.power_use(actor, power, int(use.rank) + 1)
+		then["points_on"] = use.points_on
 		var told := fill(st, p, then, String(_text(st.storage, power, "rankup_desc")), level, type, out.missing)
 		# a cost, a cooldown or charges that change with the rank, which that text does not say: the description's own lines
 		for line in _conditioned(st, p, then, desc).split("\n"):
@@ -85,7 +87,7 @@ static func _conditioned(st, p: Dictionary, use: Dictionary, raw: String) -> Str
 	var conds := {}
 	for m in _rx("\\{if:([^}]*)\\}").search_all(raw):
 		var c := m.get_string(1)
-		var v = st.formula_value(p, c, 0, int(use.rank), {"attributes": 0.0}) if c != "ADVANCED_TOOLTIP" else null
+		var v = st.formula_value(p, c, 0, int(use.rank), {"attributes": 0.0, st.POINTS_ON: 1.0 if use.get("points_on", false) else 0.0}) if c != "ADVANCED_TOOLTIP" else null
 		conds[c] = Rules.flag("skills.tip_advanced", false) if c == "ADVANCED_TOOLTIP" else v != null and float(v) != 0.0
 	return GameText._conditions(raw, {"conds": conds})
 
@@ -110,7 +112,7 @@ static func fill(st, p: Dictionary, use: Dictionary, raw: String, level: int, ty
 			whole = whole and v != null
 			x = x.replace(q.get_string(), "(%s)" % String.num(float(v), 6) if v != null else "0")
 		x = x.replace("PlayerHealthMax()", "(%s)" % String.num(st.hero_life(level), 3))
-		var got = st.formula_value(p, x if more == "" else "(%s)%s" % [x, more], 0, int(use.rank)) if whole else null
+		var got = st.formula_value(p, x if more == "" else "(%s)%s" % [x, more], 0, int(use.rank), st.AT_ONE if whole and inner.to_lower().contains("{resource cost}") else {}) if whole else null
 		if got == null and whole:       # a bonus named in it (an attribute) is nothing; a number of that alone is not known
 			got = st.formula_value(p, x if more == "" else "(%s)%s" % [x, more], 0, int(use.rank), {"attributes": 0.0})
 			got = got if got != null and float(got) != 0.0 else null
@@ -154,6 +156,10 @@ static func _damage(v: float) -> String:
 static func _blow(st, p: Dictionary, use: Dictionary, name: String) -> Dictionary:
 	var id := GameText.token_hash(name.strip_edges())
 	var first := true
+	# "1 Point: ... damage": the skill's own blow with so many points, as the fight has it
+	var at: int = (PowerLines.points(st.storage).get(int(use.power), {}) as Dictionary).get("by", []).find(name.strip_edges())
+	if at >= 0 and at < (use.get("by_points", []) as Array).size():
+		return use.merged({"points": at + 1, "points_times": use.by_points[at]}, true)
 	for pl in p.get("arPayloads", []):
 		if not (pl is Dictionary):
 			continue
@@ -208,7 +214,8 @@ static func _number(st, p: Dictionary, use: Dictionary, name: String, level: int
 		"resource cost":
 			var costs: Array = use.costs
 			var of := type if costs.is_empty() or costs.any(func(c): return int(c.type) == type or int(c.type) < 0) else int(costs[0].type)
-			return HeroResource.cost(st, use, of).cost
+			var asks: Dictionary = HeroResource.cost(st, use, of)
+			return asks.cost if float(asks.cost) > 0.0 else asks.least      # a skill held down: stats.gd power_use, "costs"
 		"combat effect chance": return st.formula_value(p, String((p.get("tCombatEffectChance", {}) as Dictionary).get("formula", "")), 0, rank)
 	if low.begins_with("combat_effect_chance_script_formula_override:"):
 		return st.formula_value(p, "SF_%d" % int(low.get_slice(":", 1)), 0, rank)

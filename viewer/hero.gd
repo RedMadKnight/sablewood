@@ -273,13 +273,38 @@ var skill_waits := {}        # slot -> s left of its cooldown
 var resource := 0.0
 var resource_max := 0.0      # 0: not counted (a scene without the class's kit)
 var resource_type := -1      # PlayerClassDefinition.tPrimaryResource.eType
+var resource_metre := 0.0    # what a metre walked gives (combat.gd resource_changed)
+var _walked_from := Vector3.INF
 var resource_regen := 0.0    # what a second gives (combat.gd resource_changed)
 var skill_charges := {}      # slot -> [charges left, s to the next one, s one takes now]
 var resource_fresh := false  # as a new hero's: its start is the fight's to say (combat.gd resource_changed)
 const HeroResource = preload("res://viewer/hero_resource.gd")
 
 
+# The class's second resource (combo points, dominance; stats.gd second_of): combat.gd second_changed says what it is and
+# its most, once the class is read; second_max 0: he has none.
+var second := 0.0
+var second_max := 0.0
+var second_regen := 0.0
+var second_kind := {}          # {type, name, points, most, level}
+var second_fresh := true       # as a new hero's
+
+## For the bar: {now, most, name, points (whole ones, else a globe's part), type (eType)}, {} when he has none. Reads no record.
+func second_resource() -> Dictionary:
+	if second_max <= 0.0 or second_kind.is_empty():
+		return {}
+	return {"now": second, "most": second_max, "name": second_kind.name, "points": second_kind.points, "type": second_kind.type}
+
+
+# What a use of slot `slot` takes of it. Points are never asked for: a skill spends those he has.
+func second_cost(slot: int) -> Dictionary:
+	if second_max <= 0.0 or combat == null or slot < 0 or slot >= skills.size():
+		return {"cost": 0.0, "least": 0.0, "second": 0.0}
+	return HeroResource.cost(combat.stats, skills[slot], int(second_kind.type))
+
+
 func set_resource(type: int) -> void:
+	second_fresh = true
 	resource_type = type
 	resource_max = Rules.num("fight.resource_max", 100.0)
 	resource = resource_max * Rules.num("fight.resource_start", 0.0)
@@ -371,6 +396,9 @@ func skill_block(slot := 0) -> String:
 	var c := skill_cost(slot)
 	if float(c.least) > 0.0 and resource < float(c.least):
 		return "resource"
+	var d := second_cost(slot)
+	if float(d.least) > 0.0 and second < float(d.least):
+		return "resource"
 	if not can_act:
 		return "held"
 	if not controlled or ambient == null or attacking > 0.0:
@@ -400,9 +428,23 @@ func skill(slot := 0) -> bool:
 		return false
 	var use: Dictionary = skills[slot]
 	use = use.duplicate()
-	use["spent"] = minf(resource, float(skill_cost(slot).cost))      # for the powers and runes that ask what he spends
+	var clip := "skill" if slot == 0 else "skill%d" % slot
+	var pays := skill_cost(slot)
+	# a skill held down takes its cost by the second: here the seconds of its one swing (ours: a use is one swing)
+	use["spent"] = minf(resource, float(pays.cost) + float(pays.get("second", 0.0)) * swing_time(use, clip))      # for the powers and runes that ask what he spends
 	resource = maxf(0.0, resource - float(use.spent))
-	attack(use, "skill" if slot == 0 else "skill%d" % slot)
+	var also := second_cost(slot)
+	second = maxf(0.0, second - float(also.cost) - float(also.second) * swing_time(use, clip))
+	var by_points: Array = use.get("by_points", []) if second_max > 0.0 else []
+	var points := mini(int(second), by_points.size())
+	if points > 0:
+		use["points"] = points
+		use["points_times"] = by_points[points - 1]
+		second -= points
+		print("hero: %s with %d points, its blow x%.2f" % [String(use.get("name", "")), points, float(use.points_times)])
+	if second_max > 0.0 and second_kind.points:
+		second = minf(second_max, second + HeroResource.points(use, int(second_kind.type)))
+	attack(use, clip)
 	var wait := float(use.get("cooldown", 0.0))
 	var one := float(use.get("recharge", 0.0))
 	if combat != null:
@@ -419,6 +461,17 @@ func skill(slot := 0) -> bool:
 	if slot == 0:
 		skill_wait = float(skill_waits[slot])
 	return true
+
+
+# How long the swing of `use` by `clip` takes, as attack() plays it.
+func swing_time(use: Dictionary, clip: String) -> float:
+	var length := NO_CLIP_TIME
+	if player != null:
+		for c in [clip, "attack"]:
+			if player.has_animation(c):
+				length = player.get_animation(c).length
+				break
+	return length / (combat.stats.attack_speed(use) if combat != null else 1.0)
 
 
 func attack(use := {}, clip := "attack", at := {}) -> bool:
@@ -728,8 +781,15 @@ func _process(dt: float) -> void:
 		_charge(sl, dt)
 		if skill_charges.has(sl) and int(skill_charges[sl][0]) <= 0:
 			skill_waits[sl] = maxf(float(skill_waits.get(sl, 0.0)), float(skill_charges[sl][1]))      # what the bar shows
+	if resource_metre > 0.0 and _walked_from.is_finite():
+		var metres := _walked_from.distance_to(position)
+		if metres <= speed * dt * 3.0 + 0.1:       # no more than walking makes: not a way through a portal
+			give_resource(metres * resource_metre)
+	_walked_from = position
 	if resource_max > 0.0 and not down:
 		give_resource((resource_regen if combat != null else Rules.num("fight.resource_regen", 0.0)) * dt)
+	if second_max > 0.0 and not down:
+		second = clampf(second + second_regen * dt, 0.0, second_max)
 	if down:
 		_follow()
 		return
@@ -1145,7 +1205,7 @@ func _follow() -> void:
 # with no life left comes back with all of it (where the game puts a fallen hero is the server's).
 var saved_life := -1.0       # the life a save gave (< 0: none)
 func to_save() -> Dictionary:
-	return {"level": level, "experience": experience, "paragon_level": paragon_level, "paragon_experience": paragon_experience, "life": life, "life_max": life_max, "resource": resource,
+	return {"level": level, "experience": experience, "paragon_level": paragon_level, "paragon_experience": paragon_experience, "life": life, "life_max": life_max, "resource": resource, "second_resource": second,
 		"position": [position.x, position.y, position.z], "facing": rotation.z}
 
 
@@ -1156,6 +1216,9 @@ func from_save(d: Dictionary) -> void:
 	paragon_experience = maxi(0, int(d.get("paragon_experience", 0)))
 	resource = clampf(float(d.get("resource", resource)), 0.0, maxf(resource_max, 0.0))
 	resource_fresh = resource_fresh and not d.has("resource")
+	# a save without it is a new hero's in this; cut to the most once that is known (combat.gd second_changed)
+	second = maxf(0.0, float(d.get("second_resource", 0.0)))
+	second_fresh = not d.has("second_resource")
 	rotation.z = float(d.get("facing", rotation.z))
 	saved_life = float(d.get("life", -1.0))
 	if saved_life <= 0.0:
