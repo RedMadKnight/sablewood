@@ -12,6 +12,10 @@ extends Node
 #    calls and triangles, the picture's own and the shadows';
 #  - with nodes_on(), the nodes' own work by script or class.
 # Averages of all the window's frames, then of those over SLOW ms alone.
+# To measure, let the log go to a file by the engine's own --log-file <path> (before the scene's name), and the
+# output nowhere (NUL): with the output sent to a file, the engine's debug builds write that file through to the
+# disk after every print (windows_terminal_logger.cpp FlushFileBuffers), some 5 to 12 ms each on the main thread.
+# The log of --log-file is handed to the system at each print too, so a crash loses none of it.
 
 const SLOW := 100.0   # ours, ms: as Game.STALL_MS
 const PARTS := ["before", "physics", "scripts that waited for the frame", "nodes", "skeletons", "deferred calls", "timers and moved things", "drawing"]
