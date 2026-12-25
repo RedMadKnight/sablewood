@@ -1,9 +1,19 @@
 # Sablewood (working name)
 
 An engine for an isometric action RPG, built in [Godot 4](https://godotengine.org) on a plain C++
-core. It reads the game files of a copy you own, from the installed game folder. Today it opens
-the storage, names every file and reads it; a small browser scene shows paths, CoreTOC groups and
-SNO records. See `docs/00_PLAN.md` for the stages.
+core. It reads the game files of a copy you own, from the installed game folder. It is work in
+progress. What runs today:
+
+- the menu: a hero made or chosen, options, 14 text languages (speech in the installed one);
+- the prologue's world, streamed round the hero: terrain, props, weather, sound and music, people
+  with their talks, and the first quests up to the first dungeon;
+- the hero's walking, basic attacks and skills, monsters that fight back, experience and loot;
+- the bag, worn things, tooltips with affix texts, shops, crafters and the chest;
+- saving and loading, on this machine only.
+
+What the game leaves to its servers is played by simple rules of our own, kept in
+`viewer/rules_default.json` and changeable in the running game. Much is still missing or only
+close to the game; see `docs/00_PLAN.md`.
 
 This repository holds code and documentation. No game files are included, and the project is not
 affiliated with or endorsed by any game publisher. The engine only reads files on disk: it never
@@ -13,9 +23,9 @@ writes to the game folder, never touches the running game and never contacts any
 
 | Folder | Content |
 |---|---|
-| `core/` | C++17 library with no Godot: storage (`.build.info`, configs, index files, archives, BLTE, encoding, TVFS) and the game layer (`game/`: SNO paths, header, CoreTOC, shared payloads, hashes). `tests/` builds a synthetic game folder; `tools/swprobe` checks the readers on a real one |
+| `core/` | C++17 library with no Godot: storage (`.build.info`, configs, index files, archives, BLTE, encoding, TVFS) and the game layer (`game/`: records, texts, textures, models, animations, worlds, navigation, dungeons). `tests/` builds a synthetic game folder; `tools/swprobe` checks the readers on a real one |
 | `native/` | GDExtension (`SwStorage`) over the core; godot-cpp as a submodule |
-| `viewer/` | the browser scene |
+| `viewer/` | the game itself (`menu.tscn`, `prologue.tscn`), viewers of single files, and `checks/` that run without a window |
 | `docs/` | the formats, with the status of every rule, and the sources |
 
 ## How to start
