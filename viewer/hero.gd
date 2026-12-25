@@ -462,9 +462,9 @@ func _towards(target: Vector3) -> PackedVector3Array:
 		var f = storage.nav_floor(position + d * (float(k) / float(n + 1)) + Vector3(0, 0, 0.25), 8)
 		if f == null:
 			continue
-		var p := _nav(position, f)
-		if p.size() >= 2:
-			return p
+		# One search: when that place cannot be reached, the way to the reached one nearest to it. A
+		# search for every k that failed went over all the open ground each time: 3 to 5 s a call.
+		return _nav(position, f, position.distance_to(f))
 	return PackedVector3Array()
 
 

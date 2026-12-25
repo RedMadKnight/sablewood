@@ -445,6 +445,17 @@ func watch_stalls(on: bool) -> void:
 	stall_watch = on
 
 
+const STALL_TOLD := 300.0   # ours, ms: a longer stall says what the engine counted
+var _pipelines := 0
+# The drawing pipelines the engine compiled so far (a material's or a mesh's first drawing).
+func _pipelines_made() -> int:
+	var n := 0
+	for m in [Performance.PIPELINE_COMPILATIONS_CANVAS, Performance.PIPELINE_COMPILATIONS_MESH, Performance.PIPELINE_COMPILATIONS_SURFACE,
+			Performance.PIPELINE_COMPILATIONS_DRAW, Performance.PIPELINE_COMPILATIONS_SPECIALIZATION]:
+		n += int(Performance.get_monitor(m))
+	return n
+
+
 func stall_report() -> void:
 	var worst := 0.0
 	var sum := 0.0
@@ -462,7 +473,10 @@ func _process(_delta: float) -> void:
 	if _stall_last > 0 and (now - _stall_last) / 1000.0 > STALL_MS:
 		var ms := (now - _stall_last) / 1000.0
 		stalls.append([(now - _stall_t0) / 1e6, ms])
-		print("stall: %.0f ms at %.1f s" % [ms, (now - _stall_t0) / 1e6])
+		var made := _pipelines_made()
+		print("stall: %.0f ms at %.1f s%s" % [ms, (now - _stall_t0) / 1e6, "" if ms < STALL_TOLD else " (the scripts and physics of the frame before %.0f ms, %d pipelines made since the last stall)" % [
+			(Performance.get_monitor(Performance.TIME_PROCESS) + Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)) * 1000.0, made - _pipelines]])
+		_pipelines = made
 	_stall_last = now
 
 

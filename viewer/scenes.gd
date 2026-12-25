@@ -2895,6 +2895,9 @@ const STREAM_CELL := 16.0
 const STREAM_SINGLE := 25.0
 const STREAM_MS := 4.0
 const STREAM_CELLS := 8       # cells read at a time
+# ours
+var URGENT_CELLS: int:
+	get: return Rules.whole("load.urgent_cells", 2)
 var _stream_cells := {}      # Vector2i -> [{key, layout, holder, i}]
 var _stream_count := 0
 var _stream_models := {}     # "appearance:look" -> its model (kept, for the objects still to come)
@@ -2941,7 +2944,8 @@ func _stream(delta: float) -> void:
 		elif not Game.busy:
 			_stream_t = 0.2
 			due.sort_custom(func(x, y): return x[0] < y[0])
-			_stream_read(due.slice(0, STREAM_CELLS).map(func(x): return x[1]))
+			# (a few at a time while the chunk or the grid before the hero waits for the worker)
+			_stream_read(due.slice(0, URGENT_CELLS if _chunk_urgent and (_chunk_reading or _grid_making) else STREAM_CELLS).map(func(x): return x[1]))
 	# what the worker made goes into the world, a few ms a frame, the nearest first
 	var t0 := Time.get_ticks_usec()
 	var had := _stream_queue.size()
@@ -3139,39 +3143,87 @@ var chunks_hold := false
 var _check_models_on_worker := false
 var _check_keep_chunks := false
 var _check_keep_models := false
+# Where the hero goes, looked at every CHUNK_TICK: a chunk he comes to within AHEAD_SECONDS that does
+# not stand yet, or is not in the walk grid yet, has the worker before the others (_chunk_urgent).
+# ours: a run of 72 m (CHUNK_NEAR) at 4.5 m/s takes 16 s, a chunk with its grid some 8 s of them
+var AHEAD_SECONDS: float:
+	get: return Rules.num("load.ahead_seconds", 12.0)
+const HEAD_MOST := 30.0        # ours, m/s: faster is no run but a jump to another place
+const HEAD_EDGE := 4.0         # ours, m: this near a chunk he is at its edge
+var _head := Vector2.ZERO      # m/s
+var _head_at := Vector2.INF
+var _head_t := 0.0
+var _chunk_urgent := false     # read by the worker's stretches too
+
+
+func _heading(delta: float) -> void:
+	_head_t += delta
+	if _head_t < CHUNK_TICK:
+		return
+	var p := Vector2(hero.position.x, hero.position.y)
+	_head = (p - _head_at) / _head_t if _head_at != Vector2.INF else Vector2.ZERO
+	_head_at = p
+	_head_t = 0.0
+	if _head.length() > HEAD_MOST:
+		_head = Vector2.ZERO
+	# he stands and waits for the ground of a far target (hero.gd far_target): towards it
+	if _head.length() < 0.5 and hero.far_target != Vector3.INF:
+		_head = (Vector2(hero.far_target.x, hero.far_target.y) - p).normalized() * float(hero.speed)
+	var urgent := false
+	for i in world_chunks.size():
+		var waits: bool = _grid_new.has(i) or _grid_building.has(i) if _chunks.has(i) else not _chunk_bad.has(i)
+		if waits and _chunk_dist(world_chunks[i], p) <= CHUNK_NEAR and _arrival(world_chunks[i], p) < AHEAD_SECONDS:
+			urgent = true
+			break
+	_chunk_urgent = urgent
+
+
+# In how many seconds the hero comes to the chunk as he goes now; AHEAD_SECONDS and the metres to it
+# when he does not within them.
+func _arrival(c: Dictionary, p: Vector2) -> float:
+	for k in 9:
+		var t := AHEAD_SECONDS * k / 9.0
+		if _chunk_dist(c, p + _head * t) <= HEAD_EDGE:
+			return t
+	return AHEAD_SECONDS + _chunk_dist(c, p)
+
+
 func _chunk_stream(delta: float) -> void:
 	if world_chunks.is_empty():
 		return
 	_chunks_dying()
 	if chunks_hold:
+		_chunk_urgent = false
 		return
+	_heading(delta)
 	_chunk_t -= delta
 	if _chunk_t > 0.0 or _chunk_reading or _grid_making:
 		return
 	_chunk_t = CHUNK_TICK
 	var p := Vector2(hero.position.x, hero.position.y)
 	var best := -1
-	var best_d := CHUNK_NEAR
+	var best_t := INF
 	var far := []
 	for i in world_chunks.size():
 		var d := _chunk_dist(world_chunks[i], p)
 		if _chunks.has(i):
 			if d > CHUNK_FAR:
 				far.append(i)
-		elif d <= best_d and not _chunk_bad.has(i):
-			best = i
-			best_d = d
+		elif d <= CHUNK_NEAR and not _chunk_bad.has(i):
+			var t := _arrival(world_chunks[i], p)
+			if t < best_t:
+				best = i
+				best_t = t
 	if _check_keep_chunks:
 		far = []
 	for i in far:
 		_chunk_free(i)
-	# Which first, the walk grid or the next chunk: what the hero comes to first. The grid after a
-	# chunk was only let go waits for the chunks to read (it held one before the hero up by 8 s).
-	var unwalked := INF   # to the nearest chunk that stands and is not in the grid
+	# Which first, the walk grid or the next chunk: what the hero comes to first.
+	var unwalked := INF   # until he comes to a chunk that stands and is not in the grid
 	for i in _grid_new:
 		if _chunks.has(i):
-			unwalked = minf(unwalked, _chunk_dist(world_chunks[i], p))
-	if _grid_stale and (best < 0 or unwalked <= best_d):
+			unwalked = minf(unwalked, _arrival(world_chunks[i], p))
+	if _grid_stale and (best < 0 or unwalked <= best_t):
 		_grid_again()
 	elif best >= 0:
 		_chunk_read(best)
@@ -3247,7 +3299,7 @@ func _chunk_stretch() -> bool:
 			if took > job.longest:
 				job.longest = took
 				job.longest_in = most_in
-			if (job.parts as Array).is_empty() or Game.wanted or not go_on or Time.get_ticks_usec() - began > most_ms * 1000.0:
+			if (job.parts as Array).is_empty() or (Game.wanted and not _chunk_urgent) or not go_on or Time.get_ticks_usec() - began > most_ms * 1000.0:
 				break
 		Game.storage.set_texture_max_size(0)
 		return true,
@@ -3464,7 +3516,10 @@ func _chunk_free(index: int) -> void:
 	holder.visible = false
 	_dying.append(holder)
 	_chunks_let_go = true
-	_grid_stale = true
+	# The walk grid keeps its columns until it is next built, for a chunk that comes: built again for
+	# this alone it held the chunk before the hero up by 8 s. The hero is CHUNK_FAR from them.
+	_grid_new.erase(index)
+	_grid_stale = not _grid_new.is_empty()
 	print("scenes: chunk %s left behind; %d chunks stand" % [String((e.layout as Dictionary).get("name", "")), _chunks.size()])
 	chunks_changed.emit()
 
@@ -3511,11 +3566,13 @@ var GRID_GAP: int:
 # chunk took 5 to 10 s and its walk grid 16 to 21 s, longer than the hero's run to it (72 m at 3.9 m/s).
 var GO_ON: bool:
 	get: return Rules.flag("load.go_on_unasked", true)
-# ours: but for no longer than this, for those who only look whether the worker is free
+# ours: but for no longer than this, for those who only look whether the worker is free; and the
+# chunk before the hero (_chunk_urgent) lets others in only then, one job of theirs each time
 var GO_ON_MS: float:
 	get: return Rules.num("load.go_on_ms", 600.0)
 var _grid_stale := false        # the chunks that stand changed
 var _grid_new := {}             # of them those come since the grid was last begun: index -> true
+var _grid_building := {}        # those the build under way is for
 var _grid_blockers := false     # what blocks the way changed with the quest (prologue.gd)
 var _grid_making := false       # a build is under way
 var _grid_job := false          # one of its stretches is on the worker
@@ -3529,6 +3586,7 @@ func _grid_again() -> void:
 		grid_chunks.append(world_chunks[k])
 	if _grid_stretch(grid_chunks, true):
 		_grid_stale = false
+		_grid_building = _grid_new
 		_grid_new = {}
 		_grid_blockers = false
 
@@ -3554,7 +3612,7 @@ func _grid_stretch(grid_chunks: Array, begin: bool) -> bool:
 			steps += 1
 			all += took
 			longest = maxf(longest, took)
-			if whole or Game.wanted or not go_on or all > most_ms:
+			if whole or (Game.wanted and not _chunk_urgent) or not go_on or all > most_ms:
 				break
 			tw = Time.get_ticks_usec()
 		return [whole, Game.storage.get_error() if whole else "", all, steps, longest],
@@ -3568,6 +3626,7 @@ func _grid_stretch(grid_chunks: Array, begin: bool) -> bool:
 			if not r[0]:
 				return
 			_grid_making = false
+			_grid_building = {}
 			var swapped: bool = Game.storage.nav_swap()
 			Game.run(func(): Game.storage.nav_let_go())   # the grid before: its 300 000 columns took the main thread 50 ms
 			print("scenes: walk grid %s in %d ms, %.0f of them on the worker in %d stretches and %d jobs, the longest stretch %.0f ms: %s" % [
@@ -3591,7 +3650,7 @@ func _grid_tick() -> void:
 		_grid_idle = GRID_GAP   # as in _chunk_tick
 		return
 	if not _grid_making:
-		if _grid_blockers and not _grid_stale and not _chunk_reading and _grid_stretch([], true):
+		if _grid_blockers and not _grid_stale and not _chunk_reading and not _chunk_urgent and _grid_stretch([], true):
 			_grid_blockers = false
 		return
 	_grid_idle += 1
@@ -4031,6 +4090,8 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 	var st := _new_stats()
 	_chunks = {}
 	_grid_new = {}
+	_grid_building = {}
+	_head_at = Vector2.INF
 	_amb_clips = layouts[0].get("ambient", {}) if not layouts.is_empty() else {}
 	_colors = colors
 	_stream_models = templates if streaming else {}
