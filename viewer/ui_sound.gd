@@ -281,7 +281,10 @@ static func _next_later() -> void:
 	(loop as SceneTree).create_timer(TRY_EVERY).timeout.connect(func():
 		_waiting = false
 		if not WwiseMusic.storage_busy():
-			for sound in _queue.keys():
+			# a sound someone pressed for goes before those read ahead, the latest first
+			var order := _queue.keys()
+			order.sort_custom(func(x, y): return int(_asked.get(x, -1)) > int(_asked.get(y, -1)))
+			for sound in order:
 				var q: Array = _queue[sound]
 				if not is_instance_valid(q[0]) or _streams.has(sound):
 					_queue.erase(sound)
