@@ -198,10 +198,10 @@ Measured with `swprobe <game> materials <defs>` over all of group 57: 104,630 ma
   - B: metalness (63).
 
   It also serves as glTF's occlusion texture.
-- **Emission.** Slot 86, unless it is black.
+- **Emission.** Slot 86, unless it is black, or a crystal's mask (A9i).
 - **Tint.** "Color Global Tint" becomes `baseColorFactor`.
 - **Not used yet:**
-  - emissive colour and multiplier;
+  - an emissive multiplier above 1 (glTF's factor ends there), "Emissive Color Source", the emissive Fresnel values;
   - layered terrain materials (their layers, `layered_*`);
   - subsurface and translucency;
   - VFX values.
@@ -213,6 +213,12 @@ In the sample (`swprobe attach`), 226 of 2,717 drawn meshes at LOD 0, look 0 hav
 `appearance_glb` leaves these meshes out when the model also has ordinary meshes. A model that is all effect still draws: plain, because its look comes from shaders that are not read. Before this rule, the shell drew as an opaque white skin over the shield and the sword's blade.
 
 **A9f. Shadow proxies.** World props often carry a second, rough hull with a `shadowProxy...` shader (material `Global_Shadow_Proxy_Shrink_70`, shader `shadowProxyIndent`). The game draws it only into shadow maps, so `appearance_glb` always leaves it out. Without this rule, every rock of a scene drew a white box around itself.
+
+**A9i. Crystals.** 268 materials use one of six `*_crystal` shaders (hero, cloth, item, mount); 267 of them have a slot 86 texture, and 191 of those textures have one channel (BC4): white where the stone is. HYPOTHESIS: a grey one is a mask, not light. The values beside it are "Crystal Mask Bias", "Env Emissive - Inner/Outer", "Env Highlight …" (the surroundings' reflection) and "Sparkling Emissive Multiplier". We leave such a mask out, so the stone keeps its colour, roughness and metalness. A coloured slot 86 still glows. The reflection's strength and the sparkles are not drawn yet.
+
+**A9j. Empty shells.** The rogue's heads (`rogM_P00` to `P03`) carry a shell over the cheeks, chin and neck with the material `lambert1_skin`: shader `hero_opaque_hollow`, eleven texture slots, all empty. Other heads draw the same mesh as stubble with `hero_hair`. We leave it out.
+
+**A9k. The light's strength.** HYPOTHESIS: the factor over slot 86 is "emissive multiplier" (1 when not listed) times white led towards "emissive color" by "emissive color lerp" (0 when not listed), at most 1. Before it every slot 86 shone at full white: the rogue's starting clothes (`RogM_stor214_TRS_mat`, multiplier 0.13) had white bands. `vfx_` shaders are left as they were.
 
 **A9g. Layered world materials.** Rocks and cliffs use `scene_def_global_layered_*` shaders. These have no colour texture of their own (slot 1), only:
 

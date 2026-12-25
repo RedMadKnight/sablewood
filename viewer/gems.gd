@@ -6,6 +6,7 @@ extends RefCounted
 ##                                                 (items.max_sockets) is there by loot.socket_chance
 ##   Gems.draw(items, level, rng) -> Dictionary    a gem a kill leaves by loot.gem_chance, else a rune
 ##                                                 (runes.gd draw), {} when none
+##   Gems.leaves(rng) -> bool                      whether that draw leaves something; reads nothing
 ##
 ## From the records: the gems are the items of the type named "Gem" (group 98); the level one asks for is its
 ## nExplicitRequiredLevel; its kind and step are its record's name (Gem_Ruby_03: the ruby's third).
@@ -18,12 +19,17 @@ const Runes = preload("res://viewer/runes.gd")
 const GROUP_ITEM_TYPES := 98
 const GEM_TYPE := "Gem"
 
-static var _kinds := {}                      # kind -> {step: [item SNO, level it asks for]}
+static var _kinds := {}                      # kind -> {step: [item SNO, level it asks for]}; whole or empty
+static var _lock := Mutex.new()
 
 
-## The gems by kind and step; read once, when the list of all items is there (items.index_ready()).
+## The gems by kind and step; read once, with the end of the list of all items (items.index_step(), by the worker).
 static func kinds(items) -> Dictionary:
-	if _kinds.is_empty() and items.index_ready():
+	_lock.lock()
+	var known := _kinds
+	_lock.unlock()
+	if known.is_empty() and items.index_ready():
+		var made := {}
 		var type := -1
 		for e in items.storage.toc_entries(GROUP_ITEM_TYPES):
 			if String(e.name) == GEM_TYPE:
@@ -32,11 +38,15 @@ static func kinds(items) -> Dictionary:
 			if type > 0 and int(e[1]) == type:
 				var parts := String(items.storage.sno_info(int(e[0])).get("name", "")).split("_")
 				if parts.size() == 3 and parts[2].is_valid_int():
-					(_kinds.get_or_add(parts[1], {}) as Dictionary)[int(parts[2])] = [int(e[0]), int(e[6])]
-		for k in _kinds.keys():
-			if (_kinds[k] as Dictionary).size() < 2:
-				_kinds.erase(k)
-	return _kinds
+					(made.get_or_add(parts[1], {}) as Dictionary)[int(parts[2])] = [int(e[0]), int(e[6])]
+		for k in made.keys():
+			if (made[k] as Dictionary).size() < 2:
+				made.erase(k)
+		_lock.lock()
+		_kinds = made
+		_lock.unlock()
+		known = made
+	return known
 
 
 static func give_sockets(items, thing: Dictionary, rng: RandomNumberGenerator) -> void:
@@ -45,6 +55,11 @@ static func give_sockets(items, thing: Dictionary, rng: RandomNumberGenerator) -
 	for i in int(items.max_sockets(thing)):
 		if rng.randf() < Rules.num("loot.socket_chance", 0.35):
 			items.add_socket(thing)
+
+
+## The first draws of draw() and of runes.gd draw(), in their order.
+static func leaves(rng: RandomNumberGenerator) -> bool:
+	return rng.randf() < Rules.num("loot.gem_chance", 0.08) or rng.randf() < Rules.num("loot.rune_chance", 0.03)
 
 
 static func draw(items, level: int, rng: RandomNumberGenerator) -> Dictionary:

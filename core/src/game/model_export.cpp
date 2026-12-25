@@ -244,8 +244,7 @@ Bytes export_glb(const Appearance &a, const std::vector<Mesh> &meshes, const std
 			if (int64_t t = image(dm.normal); t >= 0) m.fields.emplace_back("normalTexture", info(t));
 			if (int64_t t = image(dm.emissive); t >= 0) {
 				m.fields.emplace_back("emissiveTexture", info(t));
-				float one[3] = {1, 1, 1};
-				m.fields.emplace_back("emissiveFactor", num_array(one, 3));
+				m.fields.emplace_back("emissiveFactor", num_array(dm.emissive_factor.data(), 3));
 			}
 			if (dm.alpha == AlphaMode::Mask) {
 				m.fields.emplace_back("alphaMode", json::make_string("MASK"));
@@ -796,6 +795,37 @@ static void bake_dye(SnoStore &st, const TypeDefs &defs, const MaterialParams &m
 		}
 }
 
+bool is_crystal_material(const MaterialParams &mp) {
+	if (mp.shader_name.find("crystal") != std::string::npos) return true;
+	if (mp.shader_name.find("emissive") != std::string::npos) return false;
+	for (auto &kv : mp.value_names)
+		if (kv.second == "Crystal Mask Bias") return true;
+	return false;
+}
+
+std::array<float, 3> emissive_factor(const MaterialParams &mp) {
+	float power = 1, lerp = 0;
+	const std::array<float, 4> *color = nullptr;
+	for (auto &kv : mp.value_names) {
+		auto s = mp.scalars.find(kv.first);
+		if (kv.second == "emissive multiplier" && s != mp.scalars.end()) power = s->second;
+		if (kv.second == "emissive color lerp" && s != mp.scalars.end()) lerp = std::clamp(s->second, 0.f, 1.f);
+		if (kv.second == "emissive color") color = mp.vector(kv.first);
+	}
+	std::array<float, 3> f;
+	for (int k = 0; k < 3; ++k) f[k] = std::clamp(power * (color ? 1 + ((*color)[k] - 1) * lerp : 1.f), 0.f, 1.f);
+	return f;
+}
+
+bool is_grey(const RgbaImage &img) {
+	// 12 of 255: BC7 holds a grey picture with a few steps between its channels.
+	for (size_t i = 0; i + 3 < img.rgba.size(); i += 4) {
+		auto [lo, hi] = std::minmax({img.rgba[i], img.rgba[i + 1], img.rgba[i + 2]});
+		if (hi - lo > 12) return false;
+	}
+	return true;
+}
+
 DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material, bool pbr) {
 	DrawMaterial d;
 	MaterialParams mp;
@@ -812,6 +842,7 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 		return d;
 	}
 	d.shader = mp.shader_name;
+	d.bare = std::none_of(mp.textures.begin(), mp.textures.end(), [](const MaterialTexture &t) { return t.texture > 0; });
 	if (auto e = st.toc().by_id(material)) d.name = e->name;
 	shader_draw_mode(d.shader, d);
 	if (auto t = mp.vector(MV_COLOR_GLOBAL_TINT)) d.tint = *t;
@@ -928,7 +959,15 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 	if (auto e = texture_rgba(st, defs, mp.texture(SLOT_EMISSIVE))) {
 		bool any = false;
 		for (size_t i = 0; i + 3 < e->rgba.size() && !any; i += 4) any = e->rgba[i] > 8 || e->rgba[i + 1] > 8 || e->rgba[i + 2] > 8;
-		if (any) d.emissive = std::move(*e);
+		// A9i (HYPOTHESIS): a crystal material's grey slot 86 says where the crystal is, not what
+		// light it gives: its values speak of the surroundings' reflection ("Env Emissive - Inner",
+		// "Env Highlight ...") and of sparkles. Taken as light it drew flat white patches. The
+		// crystal keeps its own colour, roughness and metalness; a coloured picture still glows.
+		if (any && !(is_crystal_material(mp) && is_grey(*e))) {
+			d.emissive = std::move(*e);
+			// The effects' shaders (vfx_) count their light in another measure: left as they were.
+			if (d.shader.rfind("vfx_", 0) != 0) d.emissive_factor = emissive_factor(mp);
+		}
 	}
 	return d;
 }
@@ -962,6 +1001,12 @@ bool is_shape_form(const DrawMaterial &m) {
 	return m.shader.find("_wereform_") != std::string::npos || m.shader.find("_deathMesh_") != std::string::npos;
 }
 
+bool is_empty_shell(const DrawMaterial &m) {
+	const std::string pre = "hero_", suf = "_hollow";
+	return m.bare && m.shader.rfind(pre, 0) == 0 && m.shader.size() > suf.size() &&
+		   m.shader.compare(m.shader.size() - suf.size(), suf.size(), suf) == 0;
+}
+
 Bytes appearance_glb(SnoStore &st, const TypeDefs &defs, int32_t id, size_t lod, size_t look, MeshStats *stats, bool pbr,
 					 const std::vector<int32_t> &animations) {
 	Bytes payload;
@@ -975,7 +1020,7 @@ Bytes appearance_glb(SnoStore &st, const TypeDefs &defs, int32_t id, size_t lod,
 	bool blocker = own && is_shadow_blocker(own->name);
 	for (auto &m : meshes)
 		if (m.visible && (blocker || (m.material > 0 && (is_shadow_proxy(draw[m.material]) || is_invisible(draw[m.material]) ||
-																		   is_shape_form(draw[m.material]))))) {
+																		   is_shape_form(draw[m.material]) || is_empty_shell(draw[m.material]))))) {
 			m.visible = false;
 			if (stats) ++stats->effects;
 		}

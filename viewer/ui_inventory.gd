@@ -662,29 +662,31 @@ func _build_page(screen: String) -> void:
 	var page := UiPanelPage.new()
 	var facts := _hero_facts()
 	var from := Time.get_ticks_msec()
-	var work := func(): return page.setup(storage, ui, screen, facts, run)
+	var portion := Rules.whole("panel.page_portion", 600) if run.is_valid() else 0
+	var work := func():
+		if not page.setup(storage, ui, screen, facts, run):
+			return false
+		if portion > 0:
+			page.take_apart(portion)
+		return true
 	var done := func(built):
-		_building.erase(screen)
 		if not is_instance_valid(page):
+			_building.erase(screen)
 			return
-		page.set_skills(skills)   # before it is shown: a page built after the panel got them
-		page.set_paragon(paragon)
 		print("inventory: page %s built %s in %d ms" % [screen, str(built), Time.get_ticks_msec() - from])
 		print("inventory: page %s reads: %s" % [screen, "; ".join(UiPanelPage.PanelKit.READ_LOG)])
 		UiPanelPage.PanelKit.READ_LOG.clear()
 		if not built:
+			_building.erase(screen)
 			page.free()
 			_failed[screen] = true
 			return
 		page.close_asked.connect(close)
+		page.visible = false
 		root.add_child(page)
 		if main_tabs != null:
 			root.move_child(main_tabs, -1)
-		_pages[screen] = page
-		_layout()
-		page.visible = main_screen == screen
-		if page.visible:
-			page.fill()
+		_page_in(screen, page)
 	if not run.is_valid():
 		done.call(work.call())
 		return
@@ -694,6 +696,31 @@ func _build_page(screen: String) -> void:
 		_building.erase(screen)
 		page.free()
 		get_tree().process_frame.connect(_build_page.bind(screen), CONNECT_ONE_SHOT)
+
+
+# A built page's portions, one a frame, then its first showing. Until then it is not among _pages: nobody asks a page in
+# parts for anything. Without the worker (a check) it is whole already.
+func _page_in(screen: String, page: UiPanelPage, portioned := false) -> void:
+	if not is_instance_valid(page):
+		_building.erase(screen)
+		return
+	if page.put_portion():
+		get_tree().process_frame.connect(_page_in.bind(screen, page, true), CONNECT_ONE_SHOT)
+		return
+	page.set_skills(skills)
+	page.set_paragon(paragon)
+	if get_tree() != null and portioned:
+		await get_tree().process_frame     # laying it out has a frame of its own
+		if not is_instance_valid(page):
+			_building.erase(screen)
+			return
+	_building.erase(screen)
+	_pages[screen] = page
+	page.visible = true
+	page.place(root.size)                  # in the tree and shown: outside it comes out wrong
+	page.visible = main_screen == screen
+	if page.visible:
+		page.fill()
 
 
 # What a page shows of the hero: his class, level and the skills he has (hero.skills: power SNOs).
@@ -2891,6 +2918,11 @@ func close() -> void:
 const SIDE_WINDOWS := "side_windows"
 func free_left() -> float:
 	return panel.get_global_rect().position.x if visible and panel != null and main_screen == MAIN_SCREEN else size.x
+
+
+# Whether it lies over the whole screen: a page other than the character's own panel (hud_globes.gd asks).
+func covers_all() -> bool:
+	return visible and main_screen != MAIN_SCREEN
 
 
 func toggle() -> void:

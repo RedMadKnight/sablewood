@@ -26,6 +26,7 @@ const UNLOCKED := 2088842                    # condition RunesUnlocked: PlayerLe
 const ACTIVE_WORDS := 2                      # said by the text SocketableConditionRune, in no field
 const ADVANCED := {"{if:ADVANCED_TOOLTIP}": "", "{/if}": ""}   # OURS: what the game keeps for its longer tooltip is always shown
 
+static var _lock := Mutex.new()              # the worker draws a kill's rune while a tooltip asks
 static var _infos := {}                      # item SNO -> info(), {} for no rune
 static var _all: Array = []                  # every rune's item SNO
 static var _level := -1
@@ -38,7 +39,10 @@ static func part(items, sno: int) -> String:
 static func info(items, sno: int) -> Dictionary:
 	if sno <= 0:
 		return {}
-	if not _infos.has(sno):
+	_lock.lock()
+	var known = _infos.get(sno)
+	_lock.unlock()
+	if known == null:
 		var it: Dictionary = items.item(sno)
 		var kind := String(items.storage.sno_info(int(it.get("type", 0))).get("name", "")) if not it.is_empty() else ""
 		var d := {}
@@ -54,8 +58,11 @@ static func info(items, sno: int) -> Dictionary:
 				"text": String(items.storage.text(sno, "RuneDescription")).replace("{s1}", _num(items, value)),
 				"phrase": String(items.storage.text(sno, "RunewordPhrasePrefix" if condition else "RunewordPhraseSuffix")),
 				"overflow": "" if condition else String(items.storage.text(sno, "RuneOverflowBehavior"))}
+		_lock.lock()
 		_infos[sno] = d
-	return _infos[sno]
+		_lock.unlock()
+		known = d
+	return known
 
 
 static func _num(items, v: float) -> String:
@@ -170,10 +177,12 @@ static func all(items) -> Array:
 		for t in items.storage.toc_entries(GROUP_ITEM_TYPES):
 			if PARTS.has(String(t.name)):
 				types[int(t.id)] = true
+		var made: Array = []
 		for e in items._index:
 			if types.has(int(e[1])) and part(items, int(e[0])) != "":
-				_all.append(int(e[0]))
-		_all.sort()
+				made.append(int(e[0]))
+		made.sort()
+		_all = made                              # whole, for the other thread
 	return _all
 
 

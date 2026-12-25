@@ -29,7 +29,10 @@ const ACTIONBAR := 48932
 const ACTIONBAR_LAYOUT := "PlayerAlternate"
 const ACTIONBAR_SHOWN := ["HealthBall", "ManaBall", "FrameSculptureDemon", "FrameSculptureAngel",
 	"MiniButton_Potion", "MiniButton_Evade", "SkillBarContainer", "Character"]
-const ACTIONBAR_PATCH := {"PlayerAlternate": {"eHorizontalAnchoring": 1, "nLeft": 0, "nRight": 0}}
+# The rogue's pips: the centred layout sets them level and in the middle, but the side layout's own offsets are left under
+# it (nRight -24, the marks' nBottom 8, 36, 64, a step each); ours: they count for nothing here.
+const ACTIONBAR_PATCH := {"PlayerAlternate": {"eHorizontalAnchoring": 1, "nLeft": 0, "nRight": 0}, "Rogue_Pips": {"nRight": 0},
+	"Rogue_Pip1": {"nBottom": 0}, "Rogue_Pip2": {"nBottom": 0}, "Rogue_Pip3": {"nBottom": 0}}
 # Inside the shown parts, what the game turns on by state: mount and class widgets, glows, the
 # fortify and low-resource overlays, the depth-prepass pieces (drawn for the globes' 3D liquid,
 # which is not made here), the paragon and max-level bars, the co-op player marks.

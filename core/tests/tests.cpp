@@ -674,6 +674,42 @@ static void test_appearance() {
 	CHECK(game::is_effect_overlay(shell));
 	shell.color.width = shell.color.height = 1, shell.color.rgba = {1, 2, 3, 4};
 	CHECK(!game::is_effect_overlay(shell));
+	{
+		// A9i, A9j: a crystal's grey mask and an empty shell.
+		game::MaterialParams mp;
+		mp.shader_name = "hero_opaque_alphatest_cloth";
+		CHECK(!game::is_crystal_material(mp));
+		CHECK(game::emissive_factor(mp)[0] == 1);
+		{
+			// RogM_stor214_TRS_mat's values.
+			game::MaterialParams rm;
+			rm.value_names = {{1, "emissive multiplier"}, {2, "emissive color lerp"}, {3, "emissive color"}};
+			rm.scalars = {{1, 0.13f}, {2, 0.05f}};
+			rm.vectors[3] = {0.f, 0.315762758f, 0.459079921f, 1.f};
+			auto ef = game::emissive_factor(rm);
+			CHECK(std::abs(ef[0] - 0.1235f) < 1e-4f && std::abs(ef[2] - 0.12648f) < 1e-4f);
+			rm.scalars[1] = 3.5f;
+			CHECK(game::emissive_factor(rm)[2] == 1);
+		}
+		mp.value_names[1] = "Crystal Mask Bias";
+		CHECK(game::is_crystal_material(mp));
+		mp.shader_name = "hero_opaque_alphatest_emissiveFlow";
+		CHECK(!game::is_crystal_material(mp));
+		mp.value_names.clear(), mp.shader_name = "mount_opaque_crystal";
+		CHECK(game::is_crystal_material(mp));
+		game::RgbaImage im;
+		im.width = 2, im.height = 1, im.rgba = {255, 255, 255, 255, 90, 92, 88, 255};
+		CHECK(game::is_grey(im));
+		im.rgba[4] = 140;
+		CHECK(!game::is_grey(im));
+		game::DrawMaterial hollow;
+		hollow.shader = "hero_opaque_hollow";
+		CHECK(!game::is_empty_shell(hollow));
+		hollow.bare = true;
+		CHECK(game::is_empty_shell(hollow));
+		hollow.shader = "hero_opaque";
+		CHECK(!game::is_empty_shell(hollow));
+	}
 	game::DrawMaterial dop;
 	game::shader_draw_mode("prop_def_gbuff_basic", dop);
 	CHECK(dop.alpha == game::AlphaMode::Opaque && !dop.double_sided);

@@ -196,6 +196,10 @@ MaterialParams material_params(const json::Value &material_record);
 const int32_t MV_HAIR_ROOT = 312177, MV_HAIR_MID = 860736, MV_HAIR_TIP = 312178;
 const int32_t SLOT_HAIR_ALPHA = 19, SLOT_HAIR_GRADIENT = 96, SLOT_ROUGHNESS = 62, SLOT_METALNESS = 63, SLOT_AO = 81, SLOT_EMISSIVE = 86;
 const int32_t MV_COLOR_GLOBAL_TINT = 151905;
+// A9i. A crystal material: its shader map's name says "crystal", or it lists the value "Crystal
+// Mask Bias" (a cloth twin of a crystal material: druM_stor199_TRS_cloth_mat) under a shader that
+// does not say "emissive" itself (SpiM_stor214_HLM_feather_mat keeps its light).
+bool is_crystal_material(const MaterialParams &mp);
 // 10 M10/M11. hero_opaque_skin slots: skin mask, a second (darker) colour, freckles, vitiligo.
 const int32_t SLOT_SKIN_MASK = 145, SLOT_SKIN_COLOR2 = 234, SLOT_SKIN_FRECKLE = 235, SLOT_SKIN_VITILIGO = 236;
 

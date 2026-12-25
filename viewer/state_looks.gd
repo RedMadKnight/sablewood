@@ -218,7 +218,8 @@ static func _particle(st, view: Node, sno: int) -> Dictionary:
 		x.alpha = [[0.0, a], [1.0, a]]
 	d["sys"] = sys
 	_picture(st, d)
-	d["id"] = -sno                         # a material of its own: scenes.gd keeps them by this number
+	_tint(st, d)
+	d["id"] = -sno - int(trial.get("id", 0)) * 1000000000                         # a material of its own: scenes.gd keeps them by this number
 	return d
 
 
@@ -259,6 +260,58 @@ static func _now(c: Dictionary, sys: Dictionary, age: float) -> float:
 		var section: float = float(c.to) - float(c.from)
 		u = float(c.from) + fmod(u - float(c.from), section) if section > 0.01 else float(c.to)
 	return _key_at(c.keys, clampf(u, 0.0, 1.0))
+
+
+# The material's own colour and share of alpha over the picture: "Color Global Tint" (the feared sign's glow is a white picture,
+# made olive by it), "Low EV Alpha" and "High EV Alpha". HYPOTHESIS, by the names: the alpha in the dark and in bright light.
+# OURS: which of the two, the same at every hour (rule fight.state_exposure: 0 the dark's, 1 the bright's).
+# Both the feared sign's glow (0.65, 0.72, 0.33) and the weakened's smoke (0.11, 0.14, 0.23) are blended, unlit pictures; the
+# game's light on such ones is many times ours (scenes.gd PARTICLE_UNLIT), so a dark tint is not black there. OURS: a tint
+# whose strongest colour is under fight.state_tint_least is raised to it, its hue kept.
+const GLOBAL_TINT := 151905
+const LOW_EV_ALPHA := 985328
+const HIGH_EV_ALPHA := 985329
+static var trial := {}            # {id, plain, least}: for the pictures side by side (checks/fight_look.gd), {} in play
+static func _tint(st, d: Dictionary) -> void:
+	if trial.get("plain", false) or not (d.get("sprite") is Image):
+		return
+	var u = ClipSound._record(st, int(d.get("material", -1))).get("tUberMaterial")
+	if not (u is Dictionary):
+		return
+	var by := Color.WHITE
+	var ev := [1.0, 1.0]
+	for rv in u.get("ptRunTimeMaterialValues", []):
+		if not (rv is Dictionary):
+			continue
+		for v in rv.get("arMaterialVectorValues", []) + rv.get("arMaterialScalarValues", []):
+			var tv = v.get("tValue") if v is Dictionary else null
+			if not (tv is Dictionary):
+				continue
+			var x = tv.get("value")
+			match ClipSound._sno(tv.get("snoMaterialValue")):
+				GLOBAL_TINT:
+					if x is Array and (x as Array).size() >= 3:
+						by = Color(float(x[0]), float(x[1]), float(x[2]), float(x[3]) if (x as Array).size() > 3 else 1.0)
+				LOW_EV_ALPHA:
+					ev[0] = float(x)
+				HIGH_EV_ALPHA:
+					ev[1] = float(x)
+	var top := maxf(by.r, maxf(by.g, by.b))
+	var least := float(trial.get("least", Rules.num("fight.state_tint_least", 0.7)))
+	if top > 0.0 and top < least:
+		by = Color(by.r * least / top, by.g * least / top, by.b * least / top, by.a)
+	by.a *= lerpf(ev[0], ev[1], clampf(Rules.num("fight.state_exposure", 0.0), 0.0, 1.0))
+	if by.is_equal_approx(Color.WHITE):
+		return
+	var img: Image = (d.sprite as Image).duplicate()
+	if img.is_compressed():
+		img.decompress()
+	img.clear_mipmaps()
+	img.convert(Image.FORMAT_RGBA8)
+	var px := img.get_data()
+	for i in px.size():
+		px[i] = clampi(roundi(px[i] * by[i & 3]), 0, 255)
+	d["sprite"] = Image.create_from_data(img.get_width(), img.get_height(), false, Image.FORMAT_RGBA8, px)
 
 
 # The pictures that st.particle() does not give (above, the material's).

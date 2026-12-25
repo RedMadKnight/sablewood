@@ -14,8 +14,12 @@
 # OURS (rules.gd hud.globe_*): the flat disc in place of the globe's 3D model, the light's strength, the shadow's, the
 #   flow's, the wave of the surface, the glass of the empty part tinted with the liquid (so an empty globe is seen to be
 #   a globe with 0 in it), "now/most" as the text's number, the tooltip's place.
-# NOT DONE: the second resource (rogue: combo points, warlock: dominance; it is not counted, hero_resource.gd), so the
-#   globe is whole for them too; LowResource, the fortify and barrier overlays, the injured life, the unlimited resource.
+# The second resource (hero.gd second_resource): the globe's model has a left half, a right half and a whole, and
+#   ptAppearanceMaterials[].ptSOAs[].dwFlags says which of them a look has on: the two halves for the warlock alone (the
+#   record's divider ManaBallFrame_Warlock_Divider over them), the whole for the rest. The rogue's combo points are the
+#   action bar's Rogue_Pips, Rogue_Pip1..3. HYPOTHESIS: the right half is the second resource's (SecondaryResourceTooltip
+#   stands at the globe's right edge).
+# NOT DONE: Rogue_FX_Point1..3 and the pips' sounds; LowResource, the fortify and barrier overlays, the injured life, the unlimited resource.
 extends Control
 
 const Rules = preload("res://viewer/rules.gd")
@@ -29,6 +33,8 @@ const TIP_WIDTH := 474.0         # that template's text_stack nWidth
 const TIP_SIDE := 25.0           # that template's tMargins.flLeft 10 and flTextInsetX 15, which the dialog builder leaves out at the sides
 # PlayerClassDefinition.tPrimaryResource.eType -> the end of its texts' names in UIToolTips
 const KINDS := {0: "Mana", 1: "Fury", 3: "Energy", 4: "ComboPoints", 5: "Spirit", 6: "Essence", 7: "Vigor", 9: "Faith", 10: "Wrath", 11: "Dominance"}
+const PIPS := {4: ["Rogue_Pips", "Rogue_Pip"]}      # a second resource counted in points -> its control, its marks' name
+const DIVIDER := "ManaBallFrame_Warlock_Divider"
 const SLOTS := {11: "one", 13: "two", 15: "line", 17: "shade", 43: "spot", 88: "flow"}
 const ROUND := 0.42             # the disc's radius in its square, as hud.gd's ROUND_SHADER
 const SHADER := "shader_type canvas_item;
@@ -60,6 +66,7 @@ uniform float shine = 1.0;
 uniform float shadow = 0.5;
 uniform float wave = 0.01;
 uniform float glass = 0.1;
+uniform vec2 part = vec2(0.0, 1.0);      // the slice of the globe, left to right
 vec3 lin(vec3 c) { return pow(c, vec3(2.2)); }
 void fragment() {
 	vec2 uv = (UV - 0.5) / 0.84 + 0.5;
@@ -88,11 +95,14 @@ void fragment() {
 	}
 	float bright = clamp(max(line.r, max(line.g, line.b)), 0.0, 1.0);
 	float a = max(max(full, glass), bright);
-	COLOR = vec4(pow(clamp(seen + line, 0.0, 1.0), vec3(1.0 / 2.2)), a * round_a);
+	COLOR = vec4(pow(clamp(seen + line, 0.0, 1.0), vec3(1.0 / 2.2)), a * round_a * step(part.x, uv.x) * step(uv.x, part.y));
 }"
 
 var hud = null                 # hud.gd: its view, bar_root, _life_mat, _resource_mat, _on_worker
-var words := {}                # "life", "resource" -> the game's text with {s1}
+var words := {}                # "life", "resource", "second" -> the game's text with {s1}
+var _halves := false           # the globe shows two liquids
+var _second_mat: ShaderMaterial = null
+var _pips: Control = null      # the marks of the points, when the class has them
 var kit = null
 var tip: Control = null
 var _actor := 0
@@ -123,9 +133,8 @@ static func _sno(v) -> int:
 	return int(v.get("sno", 0)) if v is Dictionary else 0
 
 
-## The material of an actor's own look. A look shows one liquid whole; the two halves some classes' globes have
-## are other parts of the model (hidden in every look but the unlimited one's).
-static func liquid_of(storage, actor: int) -> int:
+## The materials of the parts an actor's own look has on: one, a globe whole; two, its left half and its right one.
+static func liquids_of(storage, actor: int) -> Array:
 	var a := _json(storage, actor)
 	var app := _json(storage, _sno(a.get("snoAppearance")))
 	var looks: Array = app.get("ptAppearanceLooks", [])
@@ -134,15 +143,15 @@ static func liquid_of(storage, actor: int) -> int:
 	for i in looks.size():
 		if looks[i] is Dictionary and (int(looks[i].get("szLookName", 0)) & 0xffffffff) == look:
 			at = i
-	# the whole liquid: the last part that has a material in this look with the globe's two colours
-	var parts: Array = app.get("ptAppearanceMaterials", []).duplicate()
-	parts.reverse()
-	for p in parts:
+	var out := []
+	for p in app.get("ptAppearanceMaterials", []):
 		var per_look: Array = p.get("ptSOAs", [])
-		var id := _sno(per_look[at].get("snoMaterial")) if at < per_look.size() and per_look[at] is Dictionary else 0
+		if at >= per_look.size() or not (per_look[at] is Dictionary) or int(per_look[at].get("dwFlags", 0)) & 1 == 0:
+			continue
+		var id := _sno(per_look[at].get("snoMaterial"))
 		if id > 0 and _has_colours(_json(storage, id)):
-			return id
-	return 0
+			out.append(id)
+	return out
 
 
 static func _has_colours(m: Dictionary) -> bool:
@@ -219,11 +228,15 @@ static func _color(v, other: Vector3) -> Vector3:
 static func read(storage, actor: int) -> Dictionary:
 	var cls: int = load("res://viewer/inventory.gd").class_of_actor(storage, actor)
 	var c := _json(storage, cls)
-	var of := {"life": liquid_of(storage, LIFE_ACTOR), "resource": liquid_of(storage, _sno(c.get("snoActorResourceGlobe")))}
+	var of := {"life": liquids_of(storage, LIFE_ACTOR), "resource": liquids_of(storage, _sno(c.get("snoActorResourceGlobe")))}
 	var kind := int((c.get("tPrimaryResource", {}) as Dictionary).get("eType", -1))
-	return {"class": cls, "materials": of, "life": liquid(storage, of.life), "resource": liquid(storage, of.resource),
+	var second := int((c.get("tSecondaryResource", {}) as Dictionary).get("eType", -1))
+	return {"class": cls, "materials": of, "life": liquid(storage, of.life[0]) if not of.life.is_empty() else {},
+		"resource": liquid(storage, of.resource[0]) if not of.resource.is_empty() else {},
+		"second": liquid(storage, of.resource[1]) if of.resource.size() == 2 else {}, "second_type": second,
 		"words": {"life": String(storage.text(TOOLTIPS, "LifeDescription")),
-			"resource": String(storage.text(TOOLTIPS, "ResourceDesc_" + String(KINDS[kind]))) if KINDS.has(kind) else ""}}
+			"resource": String(storage.text(TOOLTIPS, "ResourceDesc_" + String(KINDS[kind]))) if KINDS.has(kind) else "",
+			"second": String(storage.text(TOOLTIPS, "ResourceDesc_" + String(KINDS[second]))) if KINDS.has(second) else ""}}
 
 
 static func dress(mat: ShaderMaterial, params: Dictionary) -> void:
@@ -259,17 +272,90 @@ func _process(dt: float) -> void:
 			words = got.words
 			dress(hud._life_mat, got.life)
 			dress(hud._resource_mat, got.resource)
+			_set_second(got)
 			print("hud: globes of class %d, materials %s, life's liquid %s, resource's %s" % [int(got["class"]), got.materials, not got.life.is_empty(), not got.resource.is_empty()]))
+	_second_tick()
 	_hover(dt)
+
+
+# The class's second resource is given its place: the globe's right half, or the marks over the bar.
+func _set_second(got: Dictionary) -> void:
+	var disc := _disc("resource")
+	_halves = disc != null and not (got.second as Dictionary).is_empty() and not (got.resource as Dictionary).is_empty()
+	var other := _disc("second") as ColorRect
+	if _halves and other == null:
+		other = ColorRect.new()
+		other.name = "second_disc"
+		other.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		other.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		disc.add_sibling(other)
+	if other != null:
+		other.visible = _halves
+	if _halves:
+		_second_mat = ShaderMaterial.new()
+		other.material = _second_mat
+		dress(_second_mat, got.second)
+		_second_mat.set_shader_parameter("part", Vector2(0.5, 1.0))
+	if hud._resource_mat != null:
+		hud._resource_mat.set_shader_parameter("part", Vector2(0.0, 0.5 if _halves else 1.0))
+	var line := _shown(DIVIDER)
+	if line != null:
+		line.visible = _halves
+	if _pips != null and is_instance_valid(_pips):
+		_pips.visible = false        # another class's
+	_pips = _shown(String(PIPS[int(got.second_type)][0])) if PIPS.has(int(got.second_type)) else null
+
+
+# A control of the layout on the screen, itself shown or not.
+func _shown(control: String) -> Control:
+	for n in hud.bar_root.find_children(control, "Control", true, false):
+		if hud._shown_in(n.get_parent(), hud.bar_root):
+			return n
+	return null
+
+
+func _second() -> Dictionary:
+	var hero = hud.view.hero
+	return hero.second_resource() if hero.has_method("second_resource") else {}
+
+
+func _second_tick() -> void:
+	if not _halves and _pips == null:
+		return
+	var s := _second()
+	if _halves and _second_mat != null:
+		_second_mat.set_shader_parameter("fill", clampf(float(s.now) / float(s.most), 0.0, 1.0) if not s.is_empty() and float(s.most) > 0.0 else 0.0)
+	if _pips != null and is_instance_valid(_pips):
+		_pips.visible = bool(s.get("points", false))
+		if _pips.visible:
+			for m in _pips.get_children():
+				var at := String(m.name).trim_prefix(String(PIPS[int(s.type)][1]))
+				if at.is_valid_int():
+					(m as Control).visible = int(at) <= int(s.now)
 
 
 func _disc(which: String) -> Control:
 	return hud.bar_root.find_child(which + "_disc", true, false) if hud.bar_root != null and is_instance_valid(hud.bar_root) else null
 
 
+# What the open windows leave free of the screen at its left (the group "side_windows", as talk_ui.gd asks it). A page over
+# the whole screen (covers_all) leaves nothing, though its free_left says the whole width.
+func _free() -> float:
+	var out := size.x
+	for n in get_tree().get_nodes_in_group("side_windows"):
+		if n.has_method("covers_all") and n.covers_all():
+			return 0.0
+		if n.has_method("free_left"):
+			out = minf(out, float(n.free_left()))
+	return out
+
+
 func _under() -> String:
 	if held != "":
 		return held
+	# a window opened under a mouse that stands still: the engine asks again what lies under it only when told to
+	if _on != "":
+		get_viewport().update_mouse_cursor_state()
 	var over := get_viewport().gui_get_hovered_control()
 	if over != null and not hud.is_ancestor_of(over) and not hud.view.is_ancestor_of(over):
 		return ""                    # a window lies over the bar (the world's picture lies under it)
@@ -277,8 +363,13 @@ func _under() -> String:
 		var c := _disc(which)
 		if c != null and c.is_visible_in_tree():
 			var r := c.get_global_rect()
+			if r.end.x > _free():
+				continue                 # a window lies over the globe
 			if get_global_mouse_position().distance_to(r.get_center()) <= r.size.x * ROUND:
-				return which
+				return "second" if which == "resource" and _halves and get_global_mouse_position().x > r.get_center().x else which
+	if _pips != null and is_instance_valid(_pips) and _pips.is_visible_in_tree() and _pips.get_global_rect().has_point(get_global_mouse_position()) \
+			and _pips.get_global_rect().end.x <= _free():
+		return "second"
 	return ""
 
 
@@ -289,6 +380,10 @@ func said(which: String) -> String:
 		return ""
 	var now := float(hero.life if which == "life" else hero.resource)
 	var most := float(hero.life_max if which == "life" else hero.resource_max)
+	if which == "second":
+		var s := _second()
+		now = float(s.get("now", 0.0))
+		most = float(s.get("most", 0.0))
 	if most <= 0.0:
 		return ""
 	# a hero alive has at least 1; of a resource only the whole points can be paid with
@@ -320,7 +415,9 @@ func _hover(dt: float) -> void:
 	if text != _said or not tip.visible:
 		_said = text
 		_fill(text)
-	_place(_disc(on).get_global_rect())
+	var by := _pips if on == "second" and not _halves else _disc(on)
+	if by != null:
+		_place(by.get_global_rect())
 
 
 func _make_tip() -> Array:
@@ -333,6 +430,7 @@ func _make_tip() -> Array:
 	var style: Dictionary = (c.get_meta("ui_style", {}) as Dictionary).duplicate()
 	var num: Dictionary = (style.get("num", {}) as Dictionary).duplicate()
 	num["nWidth"] = TIP_WIDTH - 2.0 * TIP_SIDE
+	num["nMaxWidth"] = num["nWidth"]      # the template's own is wider than the text's place in this box
 	style["num"] = num
 	c.set_meta("ui_style", style)
 	k.dlg.rich_text(c, "{icon:bullet,1.2}{b}x{/b}{i}x{/i}")      # its fonts are read here, not in a frame
@@ -353,6 +451,11 @@ func _fill(text: String) -> void:
 	for i in 2:                      # a text's height is known once its width is
 		kit.dlg._place(tip, {}, UiDialog.DESIGN)
 	c.position.x = TIP_SIDE
+	if c.has_meta("rich"):           # the drawn text as wide as the place it was measured for
+		var r: Control = c.get_meta("rich")
+		r.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		r.position = Vector2.ZERO
+		r.size = Vector2(minf(c.size.x, TIP_WIDTH - 2.0 * TIP_SIDE), c.size.y)
 
 
 func _place(by: Rect2) -> void:
@@ -367,6 +470,8 @@ func _place(by: Rect2) -> void:
 	var box: Vector2 = (stack.size if stack != null else tip.size) * k
 	var gap := 40.0 * k              # over the globe's frame
 	var p := Vector2(by.get_center().x - box.x * 0.5, by.position.y - gap - box.y)
-	p.x = clampf(p.x, 12.0 * k, maxf(12.0 * k, size.x - box.x - 12.0 * k))
+	var room := _free() - box.x - 12.0 * k
+	tip.visible = room >= 12.0 * k   # no room beside the window: not shown
+	p.x = clampf(p.x, 12.0 * k, maxf(12.0 * k, room))
 	p.y = maxf(12.0 * k, p.y)
 	tip.position = p - at * k
