@@ -577,7 +577,9 @@ func _setup_things() -> void:
 	# the hand): now, and at every change. The character panel copies that body (bag.set_model).
 	var dress := func(_slot := "", _thing := {}):
 		if view.hero != null and view.hero.get("model") != null:
-			InventoryLook.follow(Game.storage, int(view.play_actor), inventory, view.hero.model, Game.run)   # read on the one worker
+			InventoryLook.follow(Game.storage, int(view.play_actor), inventory, view.hero.model, Game.run, func():   # read on the one worker
+				if bag != null and bag.is_open():
+					bag.set_model(view.hero.model))
 	inventory.slot_changed.connect(dress)
 	dress.call()
 	# The hero's numbers the things show: the level (inventory.gd: what may be worn) and the

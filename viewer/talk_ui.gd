@@ -178,14 +178,28 @@ func _k() -> float:
 	return size.y / UiDialog.DESIGN.y if size.y > 0.0 else 1.0
 
 
+# OURS (rule "talks.beside_window"): while a window stands at the right (the character's: a node of the group
+# "side_windows" with free_left()), the panel is centred in what it leaves free, and is no wider. The
+# dialog's record gives one place only, the screen's middle, and nothing about open windows.
+var _free := -1.0                    # what is free now, in pixels; -1: not asked yet
+func _free_now() -> float:
+	var out := size.x
+	if is_inside_tree() and Rules.flag("talks.beside_window", true):
+		for n in get_tree().get_nodes_in_group("side_windows"):
+			if n.has_method("free_left"):
+				out = minf(out, float(n.free_left()))
+	return out if out > 0.0 else size.x
+
+
 # The panel's rows in the dialog's units, scaled as every dialog (1200 rows to the screen's height).
 func _place() -> void:
 	if _box == null:
 		return
 	var k := _k()
 	_box.scale = Vector2(k, k)
-	var area := Vector2(size.x / k, UiDialog.DESIGN.y)
-	var w: float = _style.width
+	_free = _free_now()
+	var area := Vector2(_free / k, UiDialog.DESIGN.y)
+	var w: float = minf(_style.width, area.x)
 	var text_w: float = minf(_style.max_w, w)
 	_text.size = Vector2(text_w - 2.0 * float(_style.pad_x), 0)
 	_text.custom_minimum_size = Vector2(_text.size.x, 0)
@@ -200,8 +214,9 @@ func _place() -> void:
 	var ty: float = _name.position.y + float(_style.name_h) + float(_style.gap)
 	_text.position = Vector2((w - _text.size.x) * 0.5, ty + float(_style.pad_y))
 	_text.size.y = text_h
-	_backing.position = Vector2((w - text_w) * 0.5 - 200.0, _name.position.y - 4.0)
-	_backing.size = Vector2(text_w + 400.0, float(_style.name_h) + float(_style.gap) + text_h + 2.0 * float(_style.pad_y) + 8.0)
+	var back_w := minf(text_w + 400.0, area.x)
+	_backing.position = Vector2((w - back_w) * 0.5, _name.position.y - 4.0)
+	_backing.size = Vector2(back_w, float(_style.name_h) + float(_style.gap) + text_h + 2.0 * float(_style.pad_y) + 8.0)
 	_place_log()
 
 
@@ -367,6 +382,8 @@ func _process(dt: float) -> void:
 		_bubble.modulate.a = shown
 	if _box != null:
 		_box.modulate.a = shown
+		if _box.visible and not is_equal_approx(_free, _free_now()):
+			_place()                 # a window was opened or shut under the line
 	if _bubble == null or not _bubble.visible:
 		return
 	if _bubble_left != INF:

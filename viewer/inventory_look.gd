@@ -401,14 +401,15 @@ static var _work := {}                   # holder's id -> {again, storage, actor
 ## `run`: the game's ONE worker (game.gd `run(work, done) -> bool`, false while it is busy). The
 ## native storage is not safe for two threads, so nothing here reads it on a thread of its own
 ## or on the main thread: the read waits, a frame at a time, until the worker takes it.
-static func follow(storage, actor: int, inventory, holder: Node3D, run: Callable) -> void:
+## `dressed`: called each time the new look is on (an open character window copies the body anew).
+static func follow(storage, actor: int, inventory, holder: Node3D, run: Callable, dressed := Callable()) -> void:
 	if holder == null or not is_instance_valid(holder) or not run.is_valid() or not Rules.flag("inventory.hero_changes_clothes", true):
 		return
 	var id := holder.get_instance_id()
 	if _work.has(id):
 		_work[id].again = true
 		return
-	_work[id] = {"again": false, "storage": storage, "actor": actor, "inventory": inventory, "holder": holder, "run": run}
+	_work[id] = {"again": false, "storage": storage, "actor": actor, "inventory": inventory, "holder": holder, "run": run, "dressed": dressed}
 	_ask(id)
 
 
@@ -531,6 +532,8 @@ static func _followed(id: int, data) -> void:
 	_apply_shown(w.holder)
 	print("look: styles %s, %d parts, held %s, dressed %s; no part for %s" % [str(data.styles), (data.parts as Array).size(),
 		str((data.held as Array).map(func(g): return String(g.get("slot", "")))), str(body != null), str(data.missing)])
+	if (w.dressed as Callable).is_valid():
+		w.dressed.call()
 
 
 # --- for checks: clothes put on and taken off in play ---------------------------------------
