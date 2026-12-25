@@ -304,6 +304,7 @@ static func game_key(text: String) -> String:
 
 
 ## The pads to ask; with none known the first device, at rest unless events were made up for it (a check).
+const MADE_UP := -7      # the device of the mouse and the keys the pad stands for (pad_windows.gd)
 static func pads() -> Array:
 	var on := Input.get_connected_joypads()
 	return on if not on.is_empty() else [0]

@@ -304,6 +304,11 @@ func fade(out_seconds: float, hold: float, back_seconds: float) -> void:
 	tw.tween_property(_black, "color:a", 0.0, back_seconds)
 
 
+# The hero stands while he chooses (hero.gd evade_wanted): the pad and the evade's key are the list's.
+func is_open() -> bool:
+	return choice_open()
+
+
 func choice_open() -> bool:
 	return _choice != null and is_instance_valid(_choice)
 

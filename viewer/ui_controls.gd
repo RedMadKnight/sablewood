@@ -24,6 +24,7 @@ var _buttons := {}             # "action.column" -> Button
 
 func setup(storage) -> void:
 	_storage = storage
+	add_to_group("binding")      # pad_windows.gd leaves the pad to it while it waits
 	add_theme_constant_override("separation", 10)
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 12)
@@ -109,6 +110,10 @@ static func shown(text: String) -> String:
 		return NAMES[text]
 	return text.replace("MOUSE1", "Lewy przycisk myszy").replace("MOUSE2", "Prawy przycisk myszy").replace("MOUSE3", "Środkowy przycisk myszy") \
 		.replace("MOUSE4", "Mysz 4").replace("MOUSE5", "Mysz 5").replace("WHEELUP", "Kółko w górę").replace("WHEELDOWN", "Kółko w dół")
+
+
+func is_waiting() -> bool:
+	return not waiting.is_empty()
 
 
 func _wait_for(action: String, column: String) -> void:

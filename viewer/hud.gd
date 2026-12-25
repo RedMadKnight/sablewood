@@ -134,7 +134,7 @@ func _show_prompts() -> void:
 
 func _input(e: InputEvent) -> void:
 	var pad := e is InputEventJoypadButton or (e is InputEventJoypadMotion and absf((e as InputEventJoypadMotion).axis_value) > 0.5)
-	var keys := e is InputEventKey or e is InputEventMouseButton
+	var keys := (e is InputEventKey or e is InputEventMouseButton) and e.device != Controls.MADE_UP
 	if (pad and not pad_mode) or (keys and pad_mode):
 		pad_mode = pad
 		_show_prompts()

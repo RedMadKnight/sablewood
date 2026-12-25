@@ -53,6 +53,15 @@ func _run() -> void:
 	_aim()
 	await _page()
 	DirAccess.remove_absolute(FILE)
+	# the pointer's way through a window: a row of two over a wide one, and one far to the side
+	var W := load("res://viewer/pad_windows.gd")
+	var some := [Rect2(0, 0, 100, 40), Rect2(110, 0, 100, 40), Rect2(0, 50, 210, 40), Rect2(600, 60, 50, 20)]
+	ok("right: the one beside", W.next(some, Vector2(50, 20), Vector2.RIGHT) == 1)
+	ok("down: the one under", W.next(some, Vector2(50, 20), Vector2.DOWN) == 2)
+	ok("up from under: one of the two over it", W.next(some, Vector2(150, 70), Vector2.UP) in [0, 1])
+	ok("nothing further left", W.next(some, Vector2(50, 20), Vector2.LEFT) == -1)
+	ok("down from a tab: the list at the side, not the button far below", W.next([Rect2(410, 137, 90, 34), Rect2(932, 219, 230, 34), Rect2(230, 690, 176, 34)], Vector2(455, 154), Vector2.DOWN) == 1)
+	ok("on none: the nearest", W.next(some, Vector2(700, 400), Vector2.UP) == 3)
 	print("check_controls: %d ok, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 

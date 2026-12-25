@@ -552,11 +552,16 @@ func _build_options(modes: Control) -> VBoxContainer:
 	for b in [["Klawisze i kontroler", func():
 				var page := UiControls.new()
 				page.setup(Game.storage)
-				opts.get_parent().add_child(page)
-				opts.visible = false
-				page.closed.connect(func():
-					page.queue_free()
-					opts.visible = true)], ["Zastosuj", func():
+				# over the whole screen, in its middle: wider and higher than the title's own column
+				var over := ColorRect.new()
+				over.color = Color(0.03, 0.03, 0.03, 0.93)
+				over.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+				var middle := CenterContainer.new()
+				middle.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+				over.add_child(middle)
+				middle.add_child(page)
+				add_child(over)
+				page.closed.connect(over.queue_free)], ["Zastosuj", func():
 				Game.save_setting("quality", "hero_tex", int(vals[hero.selected]))
 				Game.save_setting("quality", "scene_tex", int(vals[scene.selected]))
 				Game.set_fullscreen(screen.selected == 1)

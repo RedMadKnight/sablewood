@@ -2944,9 +2944,6 @@ func _unhandled_input(e: InputEvent) -> void:
 		elif visible and (e as InputEventKey).keycode == CLOSE_KEY:
 			close()
 			get_viewport().set_input_as_handled()
-	elif visible and e is InputEventJoypadButton and e.pressed and (e as InputEventJoypadButton).button_index == JOY_BUTTON_B:
-		close()          # the pad's way back, as Escape
-		get_viewport().set_input_as_handled()
 	elif not (e is InputEventMouse) and Controls.pressed(e, "equippables"):
 		toggle()
 		get_viewport().set_input_as_handled()
