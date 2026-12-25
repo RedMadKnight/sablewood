@@ -9,7 +9,8 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include <unordered_map>
+#include <optional>
+#include <vector>
 
 #include "bytes.h"
 
@@ -38,8 +39,8 @@ public:
 
 	size_t entry_count() const { return index_.size(); }
 	const std::vector<std::string> &index_files() const { return idx_names_; }
-	bool contains(const Key9 &k) const { return index_.count(k) != 0; }
-	const IndexEntry *find(const Key9 &k) const;
+	bool contains(const Key9 &k) const { return find(k).has_value(); }
+	std::optional<IndexEntry> find(const Key9 &k) const;
 
 	// The BLTE blob of a key (archive header removed). Throws NotFoundError / FormatError.
 	Bytes read_blob(const Key9 &k);
@@ -58,7 +59,15 @@ private:
 	FILE *archive(uint32_t n);
 	std::string dir_;
 	std::vector<std::string> idx_names_;
-	std::unordered_map<Key9, IndexEntry, Key9Hash> index_;
+	// The index, a million entries in the game: one row an entry, sorted by key and searched (as a hash
+	// map each was a block of its own: over three times the memory for as long as the game ran).
+	struct Row {
+		Key9 key{};
+		uint8_t offset_high = 0;
+		uint16_t archive = 0;
+		uint32_t offset_low = 0, size = 0;
+	};
+	std::vector<Row> index_;
 	std::map<uint32_t, FILE *> files_;
 	// One archive has one file handle, and a read is "seek, then read": two threads must not interleave them.
 	std::mutex read_lock_;

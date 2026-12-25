@@ -3,6 +3,7 @@
 #include <set>
 #include <chrono>
 
+#include "heap.h"
 #include "game/survey.h"
 #include "game/condition.h"
 
@@ -55,7 +56,9 @@ bool SwStorage::open(const String &dir) {
 	sno_.reset();
 	error_ = "";
 	try {
+		const int64_t was = sw::heap::mine();
 		storage_ = std::make_unique<sw::Storage>(U(dir));
+		held_open_ = sw::heap::mine() - was;
 		game_dir_ = dir;
 		return true;
 	} catch (const std::exception &e) {
@@ -198,6 +201,7 @@ void SwStorage::set_layer_labels(bool on, const PackedInt64Array &labels) {
 	sw::game::layer_labels.labels.clear();
 	for (int64_t i = 0; i < labels.size(); ++i) sw::game::layer_labels.labels.insert(uint32_t(labels[i]));
 	scene_cache_.clear();
+	scene_order_.clear();
 	nav_making_.reset();   // it holds what the caches hold
 	nav_layers_layout_.reset();
 	nav_cells_cache_.clear();
@@ -257,7 +261,9 @@ sw::game::SnoStore *SwStorage::sno() {
 	if (!storage_) return nullptr;
 	if (!sno_) {
 		try {
+			const int64_t was = sw::heap::mine();
 			sno_ = std::make_unique<sw::game::SnoStore>(*storage_);
+			held_tables_ = sw::heap::mine() - was;
 		} catch (const std::exception &e) {
 			error_ = S(e.what());
 		}
@@ -312,7 +318,9 @@ bool SwStorage::load_definitions(const String &path) {
 		anim_index_.reset();
 		actor_index_.reset();
 		if (sno_) sno_->set_patches({}, nullptr);  // they hold the definitions
+		const int64_t was = sw::heap::mine();
 		defs_ = std::make_unique<sw::game::TypeDefs>(sw::game::TypeDefs::load(sw::read_file(path.utf8().get_data())));
+		held_defs_ = sw::heap::mine() - was;
 		return true;
 	} catch (const std::exception &e) {
 		error_ = S(e.what());
@@ -1948,12 +1956,20 @@ void SwStorage::nav_let_go() {
 	}
 }
 
-// A scene's layout, read once (ours: SCENE_KEEP scenes are kept; the lowest ids go first).
+void SwStorage::scene_used(int32_t id) {
+	scene_order_.erase(std::remove(scene_order_.begin(), scene_order_.end(), id), scene_order_.end());
+	scene_order_.push_back(id);
+}
+
+// A scene's layout, read once (ours: beside those of the grid SCENE_KEEP are kept, some 6 MB each; the one not asked for the longest goes first).
 std::shared_ptr<const sw::game::SceneLayout> SwStorage::scene_of(int32_t id) {
 	{
 		std::lock_guard<std::mutex> lock(scene_cache_lock_);
 		auto it = scene_cache_.find(id);
-		if (it != scene_cache_.end()) return it->second;
+		if (it != scene_cache_.end()) {
+			scene_used(id);
+			return it->second;
+		}
 	}
 	// read outside the lock (a second reader of the same scene reads it too; the first kept wins)
 	return scene_kept(id, std::make_shared<const sw::game::SceneLayout>(sw::game::load_scene(*sno(), *defs_, id)));
@@ -1961,17 +1977,25 @@ std::shared_ptr<const sw::game::SceneLayout> SwStorage::scene_of(int32_t id) {
 
 // Puts a scene's layout among those kept; gives back the one kept (the first).
 std::shared_ptr<const sw::game::SceneLayout> SwStorage::scene_kept(int32_t id, std::shared_ptr<const sw::game::SceneLayout> made) {
-	const size_t SCENE_KEEP = 24;
+	const size_t SCENE_KEEP = 6;
 	std::lock_guard<std::mutex> lock(scene_cache_lock_);
 	auto it = scene_cache_.find(id);
 	if (it != scene_cache_.end()) return it->second;
-	if (scene_cache_.size() >= SCENE_KEEP) {
-		// not one the grid is built from: it would be read again at every build
-		auto out = scene_cache_.begin();
-		while (out != scene_cache_.end() && nav_scenes_.count(out->first)) ++out;
-		if (out != scene_cache_.end()) scene_cache_.erase(out);
-	}
 	scene_cache_.emplace(id, made);
+	scene_used(id);
+	// not one the grid is built from: it would be read again at every build
+	size_t beside = 0;
+	for (int32_t k : scene_order_) beside += nav_scenes_.count(k) ? 0 : 1;
+	for (size_t i = 0; i < scene_order_.size() && beside > SCENE_KEEP;) {
+		const int32_t k = scene_order_[i];
+		if (nav_scenes_.count(k)) {
+			++i;
+			continue;
+		}
+		scene_cache_.erase(k);
+		scene_order_.erase(scene_order_.begin() + int64_t(i));
+		--beside;
+	}
 	return made;
 }
 
@@ -2067,13 +2091,18 @@ const std::vector<sw::game::CollisionMesh> &SwStorage::collision_of(int32_t appe
 
 // S9 G8: quest progress for markers' visibility conditions: {quest: [state, step uid]}. Empty
 // turns the check off (every actor shows, as in the viewers).
-void SwStorage::set_quest_progress(Dictionary progress) {
+static sw::game::QuestProgress progress_of(const Dictionary &progress) {
 	sw::game::QuestProgress next;
 	Array keys = progress.keys();
 	for (int64_t i = 0; i < keys.size(); ++i) {
 		Array v = progress[keys[i]];
 		next.quests[int32_t(int64_t(keys[i]))] = {v.size() > 0 ? int(v[0]) : 0, v.size() > 1 ? int(v[1]) : -1};
 	}
+	return next;
+}
+
+void SwStorage::set_quest_progress(Dictionary progress) {
+	sw::game::QuestProgress next = progress_of(progress);
 	std::lock_guard<std::mutex> lock(condition_lock_);
 	progress_ = std::move(next);
 	condition_cache_.clear();
@@ -2089,6 +2118,16 @@ bool SwStorage::condition_holds(int id) {
 	auto it = condition_cache_.find(id);
 	if (it == condition_cache_.end()) it = condition_cache_.emplace(id, sw::game::condition_holds(*sno(), *defs_, id, progress_)).first;
 	return it->second;
+}
+
+Dictionary SwStorage::conditions_with(const PackedInt32Array &conditions, Dictionary progress) {
+	Dictionary out;
+	const sw::game::QuestProgress with = progress_of(progress);
+	for (int64_t i = 0; i < conditions.size(); ++i) {
+		const int32_t id = conditions[i];
+		out[id] = id <= 0 || !sno() || !defs_ || with.quests.empty() || sw::game::condition_holds(*sno(), *defs_, id, with);
+	}
+	return out;
 }
 
 // The same for an obstacle of the grid being built, kept for nav_stale. The first answer stays: when
@@ -2134,7 +2173,15 @@ PackedVector3Array SwStorage::nav_reach(Vector3 from, Vector3 to) {
 
 // For checks: the voxels of the column at (at.x, at.y), from `below` voxels under at.z to `above`
 // over it, bottom first: '#' solid, '.' free, 's' free and a standing place, '?' unknown.
-Dictionary SwStorage::memory() {
+// The bytes a copy of a thing takes: what the thing itself holds.
+template <class T>
+static int64_t held_by(const T &x) {
+	const int64_t was = sw::heap::mine();
+	const T copy(x);
+	return sw::heap::mine() - was;
+}
+
+Dictionary SwStorage::memory(bool parts) {
 	Dictionary d;
 #ifdef _WIN32
 	SwProcessMemory pm{};
@@ -2158,6 +2205,28 @@ Dictionary SwStorage::memory() {
 	d["prop_collision_bytes"] = int64_t(cb);
 	d["nav_columns"] = int64_t(nav_ ? nav_->columns() : 0);
 	d["nav_cell_scenes"] = int64_t(nav_cells_cache_.size());
+	d["library"] = sw::heap::held();
+	d["library_most"] = sw::heap::most();
+	if (!parts || worker_on_.load()) return d;
+	for (auto &kv : sw::heap::process()) d[S("process_" + kv.first)] = kv.second;
+	Dictionary by;
+	by["archives' index and path table"] = held_open_;
+	by["CoreTOC"] = held_tables_;
+	by["definitions"] = held_defs_;
+	int64_t scenes = 0;
+	{
+		std::lock_guard<std::mutex> lock(scene_cache_lock_);
+		for (auto &kv : scene_cache_) scenes += held_by(*kv.second);
+	}
+	by["scenes' layouts"] = scenes;
+	if (nav_layers_layout_) by["the world's layers' layout"] = held_by(*nav_layers_layout_);
+	by["props' collisions"] = held_by(prop_collision_);
+	by["scenes' walk cells"] = held_by(nav_cells_cache_);
+	by["walk grid's parts"] = int64_t(nav_pieces_.bytes());
+	if (nav_) by["walk grid"] = held_by(*nav_);
+	if (anim_index_) by["animations' list"] = held_by(*anim_index_);
+	if (actor_index_) by["actors' list"] = held_by(*actor_index_);
+	d["parts"] = by;
 	return d;
 }
 
@@ -2597,12 +2666,13 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_as_whole"), &SwStorage::nav_as_whole);
 	ClassDB::bind_method(D_METHOD("set_quest_progress", "progress"), &SwStorage::set_quest_progress);
 	ClassDB::bind_method(D_METHOD("condition_holds", "condition"), &SwStorage::condition_holds);
+	ClassDB::bind_method(D_METHOD("conditions_with", "conditions", "progress"), &SwStorage::conditions_with);
 	ClassDB::bind_method(D_METHOD("nav_floor", "p", "reach"), &SwStorage::nav_floor, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("watch_reads", "report"), &SwStorage::watch_reads);
 	ClassDB::bind_method(D_METHOD("prefabs_naming", "sno"), &SwStorage::prefabs_naming);
 	ClassDB::bind_method(D_METHOD("nav_reach", "from", "to"), &SwStorage::nav_reach);
 	ClassDB::bind_method(D_METHOD("nav_column", "at", "below", "above"), &SwStorage::nav_column);
-	ClassDB::bind_method(D_METHOD("memory"), &SwStorage::memory);
+	ClassDB::bind_method(D_METHOD("memory", "parts"), &SwStorage::memory, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("set_layer_labels", "on", "labels"), &SwStorage::set_layer_labels);
 	ClassDB::bind_method(D_METHOD("worker_reads", "on"), &SwStorage::worker_reads);
 	ClassDB::bind_method(D_METHOD("foreign_reads"), &SwStorage::foreign_reads);

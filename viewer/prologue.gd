@@ -564,6 +564,7 @@ func _opening() -> void:
 		world_shown.emit()
 		if hud != null:
 			hud.loading_gone()   # the late sheets of pictures are read in the background from now (hud.gd)
+		Game.drop_old_models()
 		print("prologue: the loading picture goes %d ms after the world stood (%d ms of building, the frame before it %d ms), %.1f s since the program began: the hero may go" % [Time.get_ticks_msec() - stood, built - stood, int(get_process_delta_time() * 1000.0), Time.get_ticks_msec() / 1000.0])
 	get_tree().process_frame.connect(func(): print("prologue: the world's first frame took %d ms" % int(get_process_delta_time() * 1000.0)), CONNECT_ONE_SHOT)
 	ts = Game.slow("prologue: the loading picture let go", ts)
@@ -2507,8 +2508,18 @@ func _on_phase(uid: int, _head: String) -> void:
 		view.show_conditions(func(r: Dictionary):   # once the worker has read them
 			print("prologue: phase %d: %d actors and props shown, %d hidden by their conditions" % [uid, r.shown, r.hidden])
 			if r.stale:
-				_refresh_obstacles())
+				_refresh_obstacles(),
+			_progress(uid), _next_progresses(uid))
 	Game.slow("phase: conditions asked", ts)
+
+
+# The quest progresses that may follow phase `uid`: the quest's other phases, those listed after it first.
+func _next_progresses(uid: int) -> Array:
+	if runner == null:
+		return []
+	var uids: Array = runner.phases.keys()
+	var at := uids.find(uid)
+	return (uids.slice(at + 1) + uids.slice(0, maxi(at, 0))).map(func(u): return _progress(int(u)))
 
 
 # W6r: blockers that this phase opened or closed: the grid is built again beside the one in use.

@@ -37,6 +37,7 @@
 #include <optional>
 
 #include "blte.h"
+#include "heap.h"
 #include "game/appearance.h"
 #include "game/balance.h"
 #include "game/model_export.h"
@@ -93,6 +94,42 @@ int main(int argc, char **argv) {
 			std::cout << v.size() << " paths in the root manifest\n";
 			return 0;
 		}
+		if (cmd == "memory") {
+			// What the library holds after each step of opening: memory <defs> [<scene>...]
+			auto mb = [](int64_t n) { return std::to_string(n >> 20) + " MB"; };
+			int64_t was = heap::held();
+			auto told = [&](const std::string &what) {
+				const int64_t now = heap::held();
+				std::cout << what << ": +" << mb(now - was) << ", in all " << mb(now) << ", the most " << mb(heap::most()) << std::endl;
+				was = now;
+			};
+			told("before");
+			{
+				LocalStorage l(dir + "/Data/data");
+				told("the archives' index alone (" + std::to_string(l.entry_count()) + " entries)");
+			}
+			told("let go");
+			Storage s(dir);
+			told("the storage: that index and the path table");
+			game::SnoStore st(s);
+			told("CoreTOC and the shared payloads");
+			game::TypeDefs defs = game::TypeDefs::load(read_file(arg(3)));
+			told("the definitions");
+			st.record(4);
+			for (auto &e : st.toc().entries())
+				if (e.group == 42) {
+					st.record(e.id);
+					break;
+				}
+			told("the combined files' index, what is held of them");
+			std::vector<game::SceneLayout> kept;
+			for (int i = 4; i < argc; ++i) {
+				kept.push_back(game::load_scene(st, defs, std::stoi(argv[i])));
+				told("scene " + arg(i) + ", " + std::to_string(kept.back().instances.size()) + " instances");
+			}
+			for (auto &kv : heap::process()) std::cout << "process " << kv.first << ": " << mb(kv.second) << "\n";
+			return 0;
+		}
 		Storage s(dir);
 		if (cmd == "info") {
 			for (auto &kv : s.build_row()) std::cout << ".build.info " << kv.first << " = " << kv.second << "\n";
@@ -145,7 +182,7 @@ int main(int argc, char **argv) {
 			if (!f) throw NotFoundError("no such path: " + arg(3));
 			for (auto &sp : f->spans) {
 				std::cout << "span ekey " << to_hex(sp.ekey.data(), 9) << " content size " << sp.content_size;
-				const IndexEntry *e = s.local().find(sp.ekey);
+				const std::optional<IndexEntry> e = s.local().find(sp.ekey);
 				if (!e) {
 					std::cout << ": not in the local index\n";
 					continue;

@@ -308,11 +308,13 @@ static func _read_sound(p_storage, sound: int, what: String, asked_at: int) -> b
 				ogg = p_storage.bank_file_ogg(int(se.bank), int(files[0]))
 		if ogg.is_empty():
 			ogg = p_storage.sound_ogg(sound)
-		return AudioStreamOggVorbis.load_from_buffer(ogg) if not ogg.is_empty() else null
-	var done := func(s):
+		return [AudioStreamOggVorbis.load_from_buffer(ogg) if not ogg.is_empty() else null,
+			String(p_storage.sno_info(sound).get("name", "?")) if report else ""]
+	var done := func(r: Array):
+		var s = r[0]
 		_streams[sound] = s
 		if report:
-			print("ui sound: %s -> sound %d (%s)%s" % [what, sound, p_storage.sno_info(sound).get("name", "?"), "" if s != null else ": cannot be read"])
+			print("ui sound: %s -> sound %d (%s)%s" % [what, sound, r[1], "" if s != null else ": cannot be read"])
 		if Time.get_ticks_msec() - int(_asked.get(sound, 0)) <= LATE or _game() == null:
 			_sound(s)
 	var g = _game()

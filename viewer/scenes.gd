@@ -133,6 +133,7 @@ func _ready() -> void:
 		return
 	Game.opened.connect(_on_opened)
 	Game.busy_changed.connect(func(b): status.modulate = Color(1, 0.85, 0.4) if b else Color.WHITE)
+	Game.first_turn.connect(_asked_turn)
 	for a in (OS.get_cmdline_user_args() if cmdline_args else PackedStringArray()) + Game.extra_args:
 		if a.begins_with("--scene="):
 			auto_scene = int(a.trim_prefix("--scene="))
@@ -3303,6 +3304,19 @@ var CHUNK_NEAR: float:
 # ours
 var CHUNK_FAR: float:
 	get: return Rules.num("world.chunk_far", 90.0)
+# ours: of those within CHUNK_NEAR only the ones he comes this near to as he goes now, or that the camera may see
+# (_chunk_wanted): most of the chunks that stood were beside and behind him
+var CHUNK_SIDE: float:
+	get: return Rules.num("world.chunk_side", 48.0)
+# ours: with more chunks than CHUNK_MOST standing (0: no such limit) those not wanted that he moves away from go
+# before CHUNK_FAR, the farthest first, once they are CHUNK_SPARE past CHUNK_SIDE
+var CHUNK_MOST: int:
+	get: return Rules.whole("world.chunks_most", 5)
+var CHUNK_SPARE: float:
+	get: return Rules.num("world.chunk_spare", 6.0)
+# ours, s: one let go by that limit and wanted again within this time was let go too soon: from then on it stays to CHUNK_FAR
+var CHUNK_BACK: float:
+	get: return Rules.num("world.chunk_back_seconds", 120.0)
 # ours: seconds between looks at the chunks
 var CHUNK_TICK: float:
 	get: return Rules.num("world.chunk_tick", 0.5)
@@ -3460,7 +3474,7 @@ func _ground_next(p: Vector2) -> int:
 	var best_t := INF
 	for i in world_chunks.size():
 		var d := _chunk_dist(world_chunks[i], p)
-		if not _chunks.has(i) and d <= CHUNK_NEAR and not _chunk_bad.has(i):
+		if not _chunks.has(i) and d <= CHUNK_NEAR and not _chunk_bad.has(i) and _chunk_wanted(i, p):
 			var t := _arrival(world_chunks[i], p)
 			if t < best_t:
 				best = i
@@ -3491,9 +3505,81 @@ func _chunk_far_look(delta: float, p: Vector2) -> void:
 	if _check_keep_chunks:
 		return
 	for i in _chunks:
-		if _chunk_dist(world_chunks[i], p) > CHUNK_FAR:
+		if _chunk_dist(world_chunks[i], p) > CHUNK_FAR and not _chunk_seen(i):
+			_chunk_back.erase(i)
 			_chunk_free(i)
 			return
+	if CHUNK_MOST <= 0 or _chunks.size() <= CHUNK_MOST:
+		return
+	var out := -1
+	var out_d := CHUNK_SIDE + CHUNK_SPARE
+	for i in _chunks:
+		var d := _chunk_dist(world_chunks[i], p)
+		if d > out_d and not _chunk_back.has(i) and _chunk_dist(world_chunks[i], p + _head) >= d and not _chunk_wanted(i, p) and not _chunk_seen(i):
+			out = i
+			out_d = d
+	if out >= 0:
+		print("scenes: more than %d chunks stand: the farthest behind goes, %.0f m from the hero" % [CHUNK_MOST, out_d])
+		_chunk_early[out] = Time.get_ticks_msec()
+		_chunk_free(out)
+
+
+var _chunk_early := {}   # chunk -> when (ms) the limit let it go
+var _chunk_back := {}    # those he came back to soon: the limit leaves them
+
+
+# Whether a chunk within CHUNK_NEAR is to stand (CHUNK_SIDE).
+func _chunk_wanted(i: int, p: Vector2) -> bool:
+	if _chunk_dist(world_chunks[i], p) > CHUNK_NEAR:
+		return false
+	for k in 9:
+		if _chunk_dist(world_chunks[i], p + _head * (AHEAD_SECONDS * k / 8.0)) <= CHUNK_SIDE:
+			return true
+	return _chunk_seen(i)
+
+
+# Whether the camera's view may hold something of a chunk: its square, as deep and as high as its objects stand,
+# and SEEN_DEEP and SEEN_HIGH more (ours: the ground under them, what they are high). One that does not stand is
+# taken to be as deep and as high as those that do.
+const SEEN_DEEP := 5.0
+const SEEN_HIGH := 25.0
+func _chunk_seen(i: int) -> bool:
+	if not (camera is Camera3D) or not (camera as Camera3D).is_inside_tree() or world == null:
+		return false
+	var low := INF
+	var high := -INF
+	for k in ([i] if _chunks.has(i) else _chunks.keys()):
+		var b := _chunk_box(k)
+		low = minf(low, b.position.z)
+		high = maxf(high, b.end.z)
+	if low > high:
+		return false
+	var r: Rect2 = world_chunks[i].rect
+	var box: AABB = world.global_transform * AABB(Vector3(r.position.x, r.position.y, low), Vector3(r.size.x, r.size.y, high - low))
+	for plane: Plane in (camera as Camera3D).get_frustum():
+		# (the planes look outwards: the whole box beyond one of them is out of the view)
+		if plane.is_point_over(box.get_support(-plane.normal)):
+			return false
+	return true
+
+
+# The square of a chunk that stands, with its heights.
+func _chunk_box(i: int) -> AABB:
+	var e: Dictionary = _chunks[i]
+	if not e.has("box"):
+		var low := INF
+		var high := -INF
+		var xf: PackedFloat32Array = (e.layout as Dictionary).get("transforms", PackedFloat32Array())
+		for k in range(2, xf.size(), 10):
+			low = minf(low, xf[k])
+			high = maxf(high, xf[k])
+		if low > high:
+			low = 0.0
+			high = 0.0
+		var r: Rect2 = world_chunks[i].rect
+		var z: float = (e.holder as Node3D).position.z
+		e["box"] = AABB(Vector3(r.position.x, r.position.y, z + low - SEEN_DEEP), Vector3(r.size.x, r.size.y, high - low + SEEN_DEEP + SEEN_HIGH))
+	return e.box
 
 
 # On the worker: the chunk's layout, pictures and ground (its actors come after it, _late_tick; its other
@@ -3508,6 +3594,11 @@ var _chunk_job := {}   # the read under way: {index, chunk, parts, layout, model
 
 
 func _chunk_read(index: int) -> void:
+	if _chunk_early.has(index):
+		if Time.get_ticks_msec() - int(_chunk_early[index]) < CHUNK_BACK * 1000.0:
+			_chunk_back[index] = true
+			print("scenes: chunk %d is read again %.0f s after the limit let it go: it stays now" % [int(world_chunks[index].scene), (Time.get_ticks_msec() - int(_chunk_early[index])) / 1000.0])
+		_chunk_early.erase(index)
 	_chunk_job = {"index": index, "chunk": world_chunks[index], "lod": lod, "tex": tex_max if tex_max >= 0 else Game.scene_texture_size(),
 		"t0": Time.get_ticks_msec(), "colors": _colors,   # touched by the worker alone while _chunk_reading
 		"known": {}, "layout": {}, "models": {}, "keys": {}, "error": "",
@@ -4213,7 +4304,12 @@ func _held_sizes() -> String:
 				stack.append_array(v)
 			TYPE_PACKED_BYTE_ARRAY, TYPE_PACKED_INT32_ARRAY, TYPE_PACKED_FLOAT32_ARRAY, TYPE_PACKED_VECTOR3_ARRAY, TYPE_PACKED_VECTOR4_ARRAY:
 				clips += v.to_byte_array().size() if not v is PackedByteArray else v.size()
-	return "; ground pictures %.0f MB; the actors' clips %.0f MB" % [images / 1048576.0, clips / 1048576.0]
+	var faces := 0
+	for m in _tri_meshes:
+		for s in (m as Mesh).get_surface_count() if m is ArrayMesh else 0:
+			faces += (maxi((m as ArrayMesh).surface_get_array_index_len(s), 0) if (m as ArrayMesh).surface_get_array_index_len(s) > 0 else (m as ArrayMesh).surface_get_array_len(s)) / 3
+	var sounds: int = area_sound._streams.size() if area_sound != null and is_instance_valid(area_sound) else 0
+	return "; ground pictures %.0f MB; the actors' clips %.0f MB; %d thousand faces in the triangle lists; %d sounds kept" % [images / 1048576.0, clips / 1048576.0, faces / 1000, sounds]
 
 
 func _exit_tree() -> void:
@@ -4620,6 +4716,8 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 	var streaming := play and play_at != Vector2.INF and backdrop.is_empty()
 	var st := _new_stats()
 	_chunks = {}
+	_chunk_early = {}
+	_chunk_back = {}
 	_late = []
 	_late_job = {}   # (what it still reads is dropped when it ends)
 	_late_queue = []
@@ -4808,8 +4906,16 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 # and actors whose condition now holds and hides the others. Returns {"shown": n, "hidden": n}.
 # The conditions are read by the worker, whose turn this may not be: `done` is told then, with that
 # dictionary and "stale": whether an obstacle of the walk grid is decided otherwise (SwStorage.nav_stale).
-func show_conditions(done := Callable()) -> void:
+# `progress` is that quest progress and `next` those that may come after it (the quest's other phases): what they
+# show is read ahead while nobody waits for the worker, and shown at once when it comes; the answers of then follow.
+func show_conditions(done := Callable(), progress := {}, next := []) -> void:
 	conditions_changed()
+	var ahead: Dictionary = _cond_ahead.get(str(progress), {})
+	_cond_ahead = {}
+	_cond_next = next
+	if not ahead.is_empty():
+		_cond_known = ahead.duplicate()
+		_conditions_shown(ahead)
 	for c in cond_nodes:
 		_cond_ask[int(c)] = true
 	_cond_done = done
@@ -4829,10 +4935,23 @@ var _cond_ask := {}        # those to ask
 var _cond_turn := 0        # goes up with the quest progress: an answer for the former one is asked again
 var _cond_all := false     # show_conditions waits to tell
 var _cond_done := Callable()
+var _cond_next := []       # quest progresses to read ahead for
+var _cond_ahead := {}      # a quest progress as text -> {condition -> whether it holds with it}
 var _particle_ask := {}    # particle -> [[place, into]]
 var _asked_on := false     # the worker reads them
+# As soon as the worker is free and before all others: looked at in the frames alone, those who take it at that very
+# moment one after another (the list of all items) held a phase's conditions up for 20 s.
+func _asked_turn() -> void:
+	if is_inside_tree():
+		_asked_tick()
+
+
 func _asked_tick() -> void:
-	if _asked_on or (_cond_ask.is_empty() and _particle_ask.is_empty() and not _cond_all):
+	if _asked_on:
+		return
+	if _cond_ask.is_empty() and _particle_ask.is_empty() and not _cond_all:
+		if not _cond_next.is_empty() and Game.worker_free():
+			_read_next_conditions()
 		return
 	if not Game.worker_free():
 		Game.wanted = true
@@ -4870,6 +4989,22 @@ func _asked_tick() -> void:
 				n["stale"] = r[2]
 				if _cond_done.is_valid():
 					_cond_done.call(n))
+
+
+# One of the quest progresses that may come next, for the conditions of what stands now.
+func _read_next_conditions() -> void:
+	if cond_nodes.is_empty() or not Game.storage.has_method("conditions_with"):
+		_cond_next = []
+		return
+	var progress: Dictionary = _cond_next[0]
+	var conds := PackedInt32Array(cond_nodes.keys())
+	var turn := _cond_turn
+	_asked_on = Game.run(func(): return Game.storage.conditions_with(conds, progress),
+		func(r: Dictionary):
+			_asked_on = false
+			if turn == _cond_turn:
+				_cond_ahead[str(progress)] = r
+				_cond_next.pop_front())
 
 
 # The conditions of a layout just read, asked at once: known when its objects come into reach.

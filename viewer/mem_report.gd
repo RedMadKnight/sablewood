@@ -36,10 +36,23 @@ func report(tag: String, full := true) -> void:
 		Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / mb, Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED) / mb,
 		Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / mb])
 	if Game.storage != null and Game.storage.has_method("memory"):
-		var m: Dictionary = Game.storage.memory()
+		var parted: bool = full and Game.storage.get_method_list().any(func(x): return x.name == "memory" and not (x.args as Array).is_empty())
+		var m: Dictionary = Game.storage.memory(true) if parted else Game.storage.memory()
 		print("mem report: process working set %.0f MB (peak %.0f), private %.0f MB; storage: combined file held %.0f MB, %d scenes, %d prop collisions (%.0f MB), %d scenes of nav cells, %d columns of the walk grid" % [
 			int(m.get("working_set", 0)) / mb, int(m.get("peak_working_set", 0)) / mb, int(m.get("private", 0)) / mb,
 			int(m.get("combined_cached", 0)) / mb, int(m.get("scenes", 0)), int(m.get("prop_collisions", 0)), int(m.get("prop_collision_bytes", 0)) / mb, int(m.get("nav_cell_scenes", 0)), int(m.get("nav_columns", 0))])
+		if m.has("library"):
+			# (the engine's counters, the library's and the pictures' are all part of what is private)
+			print("mem report: our library holds %.0f MB (the most %.0f); private beside the engine's memory, ours and the video memory: %.0f MB" % [
+				int(m.library) / mb, int(m.library_most) / mb,
+				(int(m.get("private", 0)) - int(m.library) - Performance.get_monitor(Performance.MEMORY_STATIC) - Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)) / mb])
+		if m.has("parts"):
+			var by: Dictionary = m.parts
+			var ks := by.keys()
+			ks.sort_custom(func(x, y): return int(by[x]) > int(by[y]))
+			print("mem report:   of the library: %s" % ", ".join(ks.map(func(k): return "%s %.0f MB" % [k, int(by[k]) / mb])))
+			print("mem report:   the process: heaps %.0f MB given out of %.0f MB; private pages %.0f MB, in regions of 64 MB and more %.0f, 16 to 64 %.0f, 1 to 16 %.0f, smaller %.0f; images %.0f, mapped %.0f" % (
+				["heaps", "heaps_committed", "private", "private_64mb", "private_16mb", "private_1mb", "private_small", "images", "mapped"].map(func(k): return int(m.get("process_" + k, 0)) / mb)))
 	for v in get_tree().get_nodes_in_group("held_report"):
 		print("mem report: %s: %s" % [v.name, v.held_report(full)])
 	if not full:

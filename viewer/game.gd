@@ -10,6 +10,7 @@ extends Node
 
 signal opened(ok: bool, message: String)
 signal busy_changed(busy: bool)
+signal first_turn     # the worker is free: for what must not wait behind the others (what a quest's phase shows), told before busy_changed
 
 var storage = null  # SwStorage, or null when the native module is missing
 var game_dir := ""
@@ -374,6 +375,15 @@ var _plain_dir := ""
 func models_dir() -> String:
 	var dir := cache_dir()
 	return _plain_dir if Mods.plain_models() else dir
+
+
+# The models kept by earlier versions go, once in a run, after the hero may go (old_models.gd).
+const OldModels = preload("res://viewer/old_models.gd")
+var _old_models = null
+func drop_old_models() -> void:
+	if _old_models == null:
+		_old_models = OldModels.new(GLB_KEPT)
+		_old_models.run(self)
 
 
 # A model's GLB by `key`: from the disk when kept, else `make` (on the worker) and kept.
@@ -772,6 +782,7 @@ func _finish(result, done: Callable) -> void:
 		_thread.wait_to_finish()
 	_thread = null
 	busy = false
+	first_turn.emit()
 	busy_changed.emit(false)
 	if done.is_valid():
 		var ts := Time.get_ticks_usec()
