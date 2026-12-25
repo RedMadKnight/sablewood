@@ -171,6 +171,7 @@ std::vector<Mesh> build_meshes(const Appearance &a, const Bytes &payload, size_t
 // A6: a material's textures by slot (eShaderTex), from a MaterialDefinition record.
 struct MaterialTexture {
 	int32_t slot = 0, texture = -1;  // texture SNO (group 44)
+	float u_scale = 1, v_scale = 1;  // tMatTex.ptTexAnim[0].flUScale, flVScale: how often it repeats
 	std::string name;
 };
 std::vector<MaterialTexture> material_textures(const json::Value &material_record);

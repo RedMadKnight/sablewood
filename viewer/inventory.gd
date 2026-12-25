@@ -243,7 +243,8 @@ func has_arsenal() -> bool:
 ## The body slots of an item: ItemTypeDefinition.arBodySlots of ItemDefinition.snoItemType.
 func body_slots(instance: Dictionary) -> Array:
 	var out: Array = []
-	var src: Array = instance.get("body_slots", _type(int(instance.get("type", 0))).get("arBodySlots", []))
+	# (the type's record is read only for a thing that does not say it: a default given to get() is worked out every time)
+	var src: Array = instance.body_slots if instance.has("body_slots") else _type(int(instance.get("type", 0))).get("arBodySlots", [])
 	for b in src:
 		out.append(int(b))
 	return out
@@ -421,7 +422,7 @@ func _to_bag(slot: String, index: int) -> void:
 
 ## The tab an item is kept on: ItemTypeDefinition.ePackSlot (see TAB_*); TAB_NONE = a counter.
 func tab_of(instance: Dictionary) -> int:
-	var pack := int(instance.get("pack_slot", _type(int(instance.get("type", 0))).get("ePackSlot", 0)))
+	var pack := int(instance.pack_slot if instance.has("pack_slot") else _type(int(instance.get("type", 0))).get("ePackSlot", 0))
 	return pack if _bags.has(pack) else (TAB_NONE if pack < 0 else TAB_GEAR)
 
 

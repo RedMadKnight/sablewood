@@ -690,6 +690,31 @@ static void test_appearance() {
 			CHECK(std::abs(ef[0] - 0.1235f) < 1e-4f && std::abs(ef[2] - 0.12648f) < 1e-4f);
 			rm.scalars[1] = 3.5f;
 			CHECK(game::emissive_factor(rm)[2] == 1);
+			// A9l. MageHalls_Base_LampGlass_A_01: no slot 1, "color" is the glass's; over 1 the hue stays.
+			game::MaterialParams lamp;
+			lamp.value_names = {{1, "emissive multiplier"}, {2, "color"}};
+			lamp.scalars = {{1, 7.f}};
+			lamp.vectors[2] = {0.0738277659f, 0.223310426f, 0.431340218f, 1.f};
+			auto lf = game::emissive_factor(lamp);
+			CHECK(lf[2] == 1 && std::abs(lf[0] - 0.17116f) < 1e-3f && std::abs(lf[1] - 0.51771f) < 1e-3f);
+			game::MaterialTexture own;
+			own.slot = game::SLOT_COLOR, own.texture = 5;
+			lamp.textures.push_back(own);
+			CHECK(game::emissive_factor(lamp)[0] == 1);
+			// Raider_acolyte_mat's values: the colour from slot 11, a tenth of the light.
+			game::MaterialParams dr;
+			dr.value_names = {{1, "Emissive Color Source"}, {2, "Emissive Texture Multiplier"}, {3, "emissive color"}, {4, "emissive color lerp"}};
+			dr.scalars = {{1, 1.f}, {2, 0.1f}, {4, 1.f}};
+			dr.vectors[3] = {0.f, 1.f, 1.f, 1.f};
+			CHECK(!game::has_emissive_source(dr) && game::emissive_factor(dr)[0] == 0);
+			own.slot = game::SLOT_LAYER1_COLOR;
+			dr.textures.push_back(own);
+			CHECK(game::has_emissive_source(dr) && std::abs(game::emissive_factor(dr)[0] - 0.1f) < 1e-6f);
+			game::RgbaImage mk, cl;
+			mk.width = 2, mk.height = 1, mk.rgba = {255, 255, 255, 255, 0, 0, 0, 255}, mk.block_kind = 4;
+			cl.width = cl.height = 1, cl.rgba = {200, 100, 0, 255};
+			game::color_emissive(mk, cl, 2, 2);
+			CHECK(mk.rgba[0] == 200 && mk.rgba[1] == 100 && mk.rgba[2] == 0 && mk.rgba[4] == 0 && mk.block_kind == 0);
 		}
 		mp.value_names[1] = "Crystal Mask Bias";
 		CHECK(game::is_crystal_material(mp));

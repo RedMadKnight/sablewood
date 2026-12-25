@@ -83,8 +83,13 @@ bool is_empty_shell(const DrawMaterial &m);
 bool is_grey(const RgbaImage &img);
 // A9k (HYPOTHESIS). The light's factor over slot 86: "emissive multiplier" (1 when not listed)
 // times white led towards "emissive color" by "emissive color lerp" (0 when not listed), within
-// glTF's 0 to 1.
+// glTF's 0 to 1; A9l: also "Emissive Texture Multiplier" and a glass's own "color".
 std::array<float, 3> emissive_factor(const MaterialParams &mp);
+// A9l (HYPOTHESIS). "Emissive Color Source" 1 with a texture in slot 11: that texture is the
+// light's colour, slot 86 only how strong it is.
+bool has_emissive_source(const MaterialParams &mp);
+// A9l. `mask` coloured by `color`, repeated u_scale by v_scale times over it.
+void color_emissive(RgbaImage &mask, const RgbaImage &color, float u_scale, float v_scale);
 
 // GLB bytes. `materials` maps a material SNO to how it draws (images become PNGs); a material
 // not in it is plain grey. The model is rotated from the game's Z-up to glTF's Y-up at the root.
