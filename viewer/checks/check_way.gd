@@ -2,7 +2,6 @@ extends SceneTree
 ## Check of the hero's way found beside the play (hero.gd _ask_way, hero_way.gd): he sets out at once, takes the
 ## way up when it is found, a later click makes the earlier one void, and he arrives once.
 ##   godot --headless --path . --script res://viewer/checks/check_way.gd
-const Hero = preload("res://viewer/hero.gd")
 const SEARCH_MS := 150
 var _fails := 0
 var _arrived := 0
@@ -75,7 +74,7 @@ func _initialize() -> void:
 
 
 func _hero(ground) -> Node3D:
-	var h = Hero.new()
+	var h = load("res://viewer/hero.gd").new()   # not preloaded: hero.gd names the autoload Game, there only later
 	h.storage = ground
 	h.set_process(false)      # driven from here
 	root.add_child(h)
