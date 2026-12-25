@@ -310,7 +310,8 @@ func offers_service(a: Dictionary) -> bool:
 	# an actor not asked about yet is read from the records: not beside a job of the worker
 	var loop = Engine.get_main_loop()
 	var game = loop.root.get_node_or_null("Game") if loop is SceneTree else null   # no autoload name when a script runs alone
-	if game != null and game.busy and not vendors.knows_service(int(a.get("actor", -1))):
+	# (known is asked first: `busy` counts as asking for the worker)
+	if game != null and not vendors.knows_service(int(a.get("actor", -1))) and game.busy:
 		return false
 	return vendors.category(int(a.get("actor", -1))) != ""
 

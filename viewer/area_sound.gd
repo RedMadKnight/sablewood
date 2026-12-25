@@ -843,7 +843,8 @@ func _process(dt: float) -> void:
 		_by_bank = false   # the bank could not be followed: the next look plays it the old way
 		_music_now = -1
 	# the worker reads the storage: no record is read here meanwhile (wwise_music.gd storage_busy)
-	var busy := WwiseMusic.storage_busy()
+	# (asked for only when a look is due)
+	var busy := WwiseMusic.storage_busy(_tick <= 0.0 or (_was_muted and not muted))
 	if muted:
 		_want_music(cutscene_music if in_cutscene else -1, true)
 		if _was_muted != muted:

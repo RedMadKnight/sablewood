@@ -1056,8 +1056,8 @@ func rich_text_timed(l: Label, text: String, opts := {}) -> void:
 # A font's record (FontDefinition): its bold and italic styles, its icons' height.
 var _font_records := {}
 func _font_record(id: int) -> Dictionary:
-	_storage_now()
 	if not _font_records.has(id):
+		_storage_now()
 		var prof_3 := Time.get_ticks_usec()
 		var j = JSON.parse_string(storage.record_json(id)) if id > 0 else null
 		prof("record_json and its parse", prof_3)
@@ -1472,9 +1472,9 @@ func _background_timed(c: Control, s: Dictionary) -> void:
 
 # An atlas frame as a texture, or null.
 func image(handle: int) -> Texture2D:
-	_storage_now()
 	if handle == 0:
 		return null
+	_storage_now()
 	var prof_6 := Time.get_ticks_usec()
 	var f: Dictionary = ui.frame(handle)
 	prof("ui.frame", prof_6)
@@ -1533,11 +1533,11 @@ func _table_frame(handle: int) -> Dictionary:
 
 
 func _texture(id: int) -> Texture2D:
-	_storage_now()
 	if for_list or (dialog is Dictionary and _ahead_listed.has(int(dialog.get("id", 0)))):
 		_ahead_used[id] = true   # for the list of sheets the next run reads ahead (note_used)
 	if _textures.has(id):
 		return _textures[id]
+	_storage_now()
 	# a sheet unpacked ahead on the worker (read_ahead) is made a texture here, on this thread
 	_ahead_lock.lock()
 	var ahead = _ahead_images.get(id)
@@ -1556,9 +1556,9 @@ func _texture(id: int) -> Texture2D:
 
 
 func font(id: int) -> Font:
-	_storage_now()
 	if _fonts.has(id):
 		return _fonts[id]
+	_storage_now()
 	var prof_10 := Time.get_ticks_usec()
 	var bytes: PackedByteArray = ui.font(storage, id)
 	prof("ui.font", prof_10)
@@ -1921,8 +1921,8 @@ func _tiled_piece(id: int) -> Control:
 
 
 func _tiled_piece_timed(id: int) -> Control:
-	_storage_now()
 	if not _tiled.has(id):
+		_storage_now()
 		var prof_11 := Time.get_ticks_usec()
 		_tiled[id] = ui.tiled_style(storage, id)
 		prof("ui.tiled_style", prof_11)

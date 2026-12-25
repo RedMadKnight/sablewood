@@ -227,9 +227,11 @@ func header() -> String:
 # taken by their order (the headers read have one of each); a placeholder left without a token,
 # or whose record has no name, stays out of the text rather than showing its braces.
 func _tokens(text: String, cb: Dictionary) -> String:
-	_storage_now()
+	# (waited for only when there is something to read: every phase's header comes here, and with the
+	# hero's new clothes under way on the worker the picture stood for 2.7 s)
 	if not text.contains("{"):
 		return text
+	_storage_now()
 	var names := []
 	for t in cb.get("arSnonameTokens", []):
 		# as game.gd shown_text: without the grammar tags a name starts with ("[ms]") and the markup
@@ -823,7 +825,6 @@ var MARKER_OF_ACTOR: float:
 	get: return Rules.num("fight.marker_of_actor", 1.0)
 var _set_groups := {}   # marker set -> {marker nID -> arActorGroups}
 func _groups_of(a: Dictionary) -> Array:
-	_storage_now()
 	var actor := int(a.get("actor", -1))
 	if actor <= 0 or not is_instance_valid(a.get("node")):
 		return []
@@ -846,6 +847,7 @@ func _groups_of(a: Dictionary) -> Array:
 	var set_id := int(best.get_slice(":", 0))
 	if not _set_groups.has(set_id):
 		var by_id := {}
+		_storage_now()
 		var rec = JSON.parse_string(storage.record_json(set_id))
 		if rec is Dictionary:
 			for mk in rec.get("tMarkerSet", []):
@@ -1285,13 +1287,13 @@ func _speaks(a: Dictionary, seconds: float, ref = null) -> void:
 # Where the one a record names as a speaker stands: the hero for "Player", else the scene's
 # actor of that speaker nearest the hero; null when the scene has none.
 func _speaker_node(ref):
-	_storage_now()
 	if not (ref is Dictionary) or String(ref.get("name", "")) == "" or hero == null:
 		return null
 	if String(ref.name) == "Player":
 		return hero
 	if hero.get("ambient") == null or not hero.ambient.has_method("speaker_actor"):
 		return null
+	_storage_now()
 	var a: Dictionary = hero.ambient.speaker_actor(int(ref.get("sno", -1)), hero.position)
 	return a.get("node") if not a.is_empty() else null
 
@@ -1340,10 +1342,11 @@ func _turn_back(turned: Dictionary) -> void:
 
 
 func _reactions(lset: Dictionary, _turned: Dictionary) -> void:
-	_storage_now()
 	var list = lset.get("arListenerReactions")
 	if not (list is Array) or hero == null or hero.get("ambient") == null or not hero.ambient.has_method("speaker_actor"):
 		return
+	if not (list as Array).is_empty():
+		_storage_now()
 	for e in list:
 		if not (e is Dictionary) or not (e.get("snoListener") is Dictionary) or not (e.get("snonameAnim") is Dictionary):
 			continue
@@ -1443,8 +1446,8 @@ func _line_text(t: Dictionary, node: int, player: bool) -> String:
 
 
 func _speaker_name(sno: int, fallback: String) -> String:
-	_storage_now()
 	if sno > 0:
+		_storage_now()
 		var n: String = GameText.plain(String(storage.text(sno, "Name")))
 		if n != "":
 			return n

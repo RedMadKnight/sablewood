@@ -463,9 +463,9 @@ func _towards(target: Vector3) -> PackedVector3Array:
 		var f = storage.nav_floor(position + d * (float(k) / float(n + 1)) + Vector3(0, 0, 0.25), 8)
 		if f == null:
 			continue
-		var p := _nav(position, f)
-		if p.size() >= 2:
-			return p
+		# One search: when that place cannot be reached, the way to the reached one nearest to it. A
+		# search for every k that failed went over all the open ground each time: 3 to 5 s a call.
+		return _nav(position, f, position.distance_to(f))
 	return PackedVector3Array()
 
 
@@ -476,7 +476,10 @@ func go_to(target: Vector3, far := false) -> void:
 	_rounds = 0
 	if far and chunks != null and chunks.chunk_missing_at(target):
 		far_target = target
+		var ts := Time.get_ticks_usec()
 		path = _towards(target)
+		if Time.get_ticks_usec() - ts > 30000:
+			print("slow: hero: the way towards a far target, %.0f ms" % ((Time.get_ticks_usec() - ts) / 1000.0))
 		path_i = 1
 		print("hero: the target %s lies in a chunk not read yet; %d points towards it" % [target, path.size()])
 		return

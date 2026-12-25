@@ -831,7 +831,8 @@ func _service_icon(a: Dictionary) -> Texture2D:
 	var actor := int(a.get("actor", -1))
 	# an actor not asked about yet is read from the records: not beside a job of the worker
 	# (the mark then comes a frame later)
-	if Game.busy and not vendors.knows(actor):
+	# (known is asked first: Game.busy counts as asking for the worker, and this runs every frame)
+	if not vendors.knows(actor) and Game.busy:
 		return null
 	if vendors.category(actor) == "":
 		return null

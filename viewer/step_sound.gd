@@ -210,8 +210,8 @@ func _step(clip: String, step: Dictionary) -> void:
 	var sound := step_sound(clip, step, surface)
 	if sound <= 0:
 		return
-	var busy: bool = load("res://viewer/wwise_music.gd").storage_busy()   # the worker reads the storage: no storage call here
-	if busy and (not _streams.has(sound) or (report and not _said.has(surface))):
+	# the worker reads the storage: no storage call here
+	if (not _streams.has(sound) or (report and not _said.has(surface))) and load("res://viewer/wwise_music.gd").storage_busy():
 		return   # this step is silent; the sound is read at a later one
 	if not _streams.has(sound):
 		var ogg: PackedByteArray = storage.sound_ogg(sound)

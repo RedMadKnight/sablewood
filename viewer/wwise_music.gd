@@ -76,9 +76,13 @@ var _primed := {}                # "bank:path" -> a voice read ahead (ready_for)
 
 # The game's worker thread is reading the storage (Game.busy): the storage is not safe for two
 # threads, so nothing here or in the sound files reads it on the main thread meanwhile.
-static func storage_busy() -> bool:
+# `ask` false: only looked at, by who does so every frame with nothing to read yet; it does not
+# count as wanting the worker (game.gd `wanted`).
+static func storage_busy(ask := true) -> bool:
 	var loop = Engine.get_main_loop()
 	var g = (loop as SceneTree).root.get_node_or_null("Game") if loop is SceneTree else null
+	if g != null and not ask and g.has_method("worker_free"):
+		return not g.worker_free()
 	return g != null and bool(g.get("busy"))
 
 
@@ -557,17 +561,16 @@ func play(sound: int, states: Dictionary = {}, fade_out := -1.0) -> void:
 func ready_for(sound: int, states: Dictionary, now := false) -> bool:
 	if failed.has(sound):
 		return false
-	var busy := storage_busy()
-	if busy and not _events.has(sound):
+	if not _events.has(sound) and storage_busy():
 		return false   # the worker reads the storage: not now (the caller asks again, or goes its own way)
 	var se := _event_of(sound)
 	if int(se.bank) <= 0:
 		return false
 	if not _banks.has(int(se.bank)) or _banks[int(se.bank)] is String:
-		if busy:
+		if storage_busy():
 			return false
 		_banks[int(se.bank)] = open(storage, int(se.bank))
-	now = now and not busy
+	now = now and not storage_busy()
 	var bank: Dictionary = _banks[int(se.bank)]
 	var event := int(se.event)
 	if not bank.items.has(event) and (bank.events as Array).size() == 1:
