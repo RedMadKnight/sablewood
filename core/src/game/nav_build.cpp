@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <utility>
 
 namespace sw::game {
 
@@ -22,9 +23,11 @@ bool NavBuild::step(double ms) {
 	if (done()) return true;
 	auto t0 = clk::now();
 	std::function<bool()> enough, late;
+	// the first asked of each goes ahead whatever the clock says: every stretch does some of the work
+	bool asked_enough = false, asked_late = false;
 	if (ms > 0) {
-		enough = [&] { return since(t0) >= ms; };
-		late = [&] { return since(t0) >= ms * READ_BY; };
+		enough = [&] { return std::exchange(asked_enough, true) && since(t0) >= ms; };
+		late = [&] { return std::exchange(asked_late, true) && since(t0) >= ms * READ_BY; };
 	}
 	Stage was = stage_;
 	while (!done()) {
