@@ -1894,6 +1894,7 @@ bool SwStorage::nav_step(double ms) {
 // The finished build's grid is handed over; what it took is told in the error text.
 int64_t SwStorage::nav_made() {
 	auto g = nav_making_->take();
+	g->stand_all();   // so that nav_search may ask it from other threads
 	int64_t n = int64_t(g->columns());
 	error_ = S(nav_told(*nav_making_, *g));
 	nav_making_.reset();
@@ -1924,7 +1925,7 @@ bool SwStorage::nav_swap() {
 
 // The grid that nav_swap took out of use is freed (on a worker: it takes a while).
 void SwStorage::nav_let_go() {
-	std::unique_ptr<sw::game::NavGrid> old;
+	std::shared_ptr<sw::game::NavGrid> old;
 	{
 		std::lock_guard<std::mutex> lock(nav_next_lock_);
 		old.swap(nav_old_);
@@ -2172,6 +2173,41 @@ PackedVector3Array SwStorage::nav_path(Vector3 from, Vector3 to, float near_by) 
 	return out;
 }
 
+Dictionary SwStorage::nav_search(Vector3 from, Vector3 to, float near_by) {
+	Dictionary out;
+	PackedVector3Array way;
+	sw::game::NavGrid::Found found;
+	String why;
+	std::shared_ptr<const sw::game::NavGrid> grid;
+	{
+		std::lock_guard<std::mutex> lock(nav_next_lock_);
+		grid = nav_;
+	}
+	if (!grid || !grid->stands_all()) {
+		why = "no navigation grid (nav_build first)";
+	} else {
+		const std::array<float, 3> a{float(from.x), float(from.y), float(from.z)}, b{float(to.x), float(to.y), float(to.z)};
+		for (auto &p : grid->smooth(grid->find_path(a, b, 2000000, near_by, &found)))
+			way.push_back(Vector3(p[0], p[1], p[2]));
+		if (way.is_empty()) {
+			std::array<int, 3> c{};
+			why = S(std::string("no path: start ") + (grid->snap(a, c) ? "snaps" : "has no standing place") + ", goal " +
+					(grid->snap(b, c) ? "snaps" : "has no standing place") + ", expanded " + std::to_string(found.expanded));
+		}
+	}
+	out["path"] = way;
+	out["expanded"] = int64_t(found.expanded);
+	out["reached"] = found.reached;
+	out["error"] = why;
+	return out;
+}
+PackedVector3Array SwStorage::nav_straight(Vector3 from, Vector3 to) {
+	PackedVector3Array out;
+	if (!nav_) return out;
+	for (auto &p : nav_->straight({float(from.x), float(from.y), float(from.z)}, {float(to.x), float(to.y), float(to.z)}))
+		out.push_back(Vector3(p[0], p[1], p[2]));
+	return out;
+}
 Array SwStorage::nav_last() const {
 	Array out;
 	out.push_back(nav_ ? int64_t(nav_->last_expanded) : int64_t(0));
@@ -2534,6 +2570,8 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_build", "chunks", "marker_sets"), &SwStorage::nav_build, DEFVAL(PackedInt32Array()));
 	ClassDB::bind_method(D_METHOD("nav_path", "from", "to", "near_by"), &SwStorage::nav_path, DEFVAL(0.0f));
 	ClassDB::bind_method(D_METHOD("nav_last"), &SwStorage::nav_last);
+	ClassDB::bind_method(D_METHOD("nav_search", "from", "to", "near_by"), &SwStorage::nav_search, DEFVAL(0.0f));
+	ClassDB::bind_method(D_METHOD("nav_straight", "from", "to"), &SwStorage::nav_straight);
 	ClassDB::bind_method(D_METHOD("nav_stale"), &SwStorage::nav_stale);
 	ClassDB::bind_method(D_METHOD("nav_begin", "chunks"), &SwStorage::nav_begin, DEFVAL(Array()));
 	ClassDB::bind_method(D_METHOD("nav_let_go"), &SwStorage::nav_let_go);

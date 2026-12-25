@@ -1049,6 +1049,29 @@ void test_pathfind() {
 		CHECK(!by.empty() && !g3.last_reached && std::abs(by.back()[0] - 5.25f) <= 1.5f && by.back()[1] == 28.75f && by.back()[2] == 0.5f);
 		CHECK(g3.find_path({2.5f, 2.5f, 0.5f}, {5.25f, 31.25f, 2.0f}, 2000000, 1.0f).empty());
 		CHECK(!g3.find_path({2.5f, 2.5f, 0.5f}, {5.25f, 20.25f, 0.5f}, 2000000, 3.0f).empty() && g3.last_reached);
+		// the same search told aside leaves the grid's own words alone, and finds the same
+		game::NavGrid::Found f;
+		CHECK(!g3.stands_all());
+		g3.stand_all();
+		CHECK(g3.stands_all());
+		CHECK(g3.find_path({2.5f, 2.5f, 0.5f}, {5.25f, 31.25f, 2.0f}, 2000000, 3.0f, &f) == by && !f.reached && f.expanded > 100 && g3.last_reached);
+		// several threads at once
+		std::vector<std::thread> many;
+		std::vector<int> same(4, 0);
+		for (int t = 0; t < 4; ++t)
+			many.emplace_back([&, t] {
+				for (int i = 0; i < 20; ++i) {
+					game::NavGrid::Found g;
+					same[t] += g3.find_path({2.5f, 2.5f, 0.5f}, {5.25f, 31.25f, 2.0f}, 2000000, 3.0f, &g) == by && !g.reached;
+				}
+			});
+		for (auto &t : many) t.join();
+		CHECK(same == std::vector<int>(4, 20));
+		// a straight walk: to the place itself over open ground, up to the wall where one stands
+		auto open_way = g3.straight({2.25f, 2.25f, 0.5f}, {5.25f, 2.25f, 0.5f});
+		CHECK(open_way.size() > 5 && std::abs(open_way.back()[0] - 5.25f) < 1e-3f);
+		auto shut_way = g3.straight({5.25f, 20.25f, 0.5f}, {5.25f, 31.25f, 0.5f});
+		CHECK(shut_way.size() > 1 && shut_way.back()[1] < 31.0f);
 	}
 	CHECK(g3.find_path({2.5f, 2.5f, 0.5f}, {5.0f, 30.5f, 2.0f}).empty() || g3.find_path({2.5f, 2.5f, 0.5f}, {5.0f, 30.5f, 2.0f}).back()[1] < 29.0f);
 }

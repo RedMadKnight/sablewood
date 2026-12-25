@@ -260,6 +260,11 @@ public:
 	// through, whether it came to the goal itself].
 	PackedVector3Array nav_path(Vector3 from, Vector3 to, float near_by = 0.0f);
 	Array nav_last() const;
+	// The same search for another thread: beside the play, beside nav_swap and others like it. It holds the
+	// grid it began with. {path, expanded, reached, error}; nav_last and get_error are not told.
+	Dictionary nav_search(Vector3 from, Vector3 to, float near_by = 0.0f);
+	// The straight walk from a floor point towards another, as far as the ground lets one go.
+	PackedVector3Array nav_straight(Vector3 from, Vector3 to);
 	// W6r: obstacles that come and go with the quest's progress: whether any changed, the grid built
 	// again beside the one in use (on a worker, in parts), and the exchange of the two.
 	bool nav_stale();
@@ -303,7 +308,7 @@ private:
 	bool reporting_ = false;
 	std::unique_ptr<sw::Storage> storage_;
 	std::unique_ptr<sw::game::SnoStore> sno_;
-	std::unique_ptr<sw::game::NavGrid> nav_;
+	std::shared_ptr<sw::game::NavGrid> nav_;       // changed on the main thread, under nav_next_lock_
 	// The locks' order, from the outside in: condition_lock_ or text_lock_ (never both), SnoStore's,
 	// LocalStorage's read lock; ErrorText's own is innermost. scene_cache_lock_ is not held over a read.
 	std::map<int32_t, std::vector<sw::game::CollisionMesh>> prop_collision_;
@@ -315,7 +320,7 @@ private:
 	bool use_progress_ = false;
 	std::map<int32_t, bool> condition_cache_;
 	size_t drop_hidden(sw::game::SceneLayout &sc);  // appearance -> its collision meshes
-	std::unique_ptr<sw::game::NavGrid> nav_old_;   // the one nav_swap took out of use, until nav_let_go
+	std::shared_ptr<sw::game::NavGrid> nav_old_;   // the one nav_swap took out of use, until nav_let_go
 	std::unique_ptr<sw::game::NavGrid> nav_next_;   // the finished one, until nav_swap
 	// Held for the hand-over alone: the next job may have started when the last one's nav_swap comes.
 	std::mutex nav_next_lock_;

@@ -99,13 +99,27 @@ public:
 	// height (nearness across weighs far more than height). Returns false when there is none.
 	bool snap(const std::array<float, 3> &p, std::array<int, 3> &out, int reach = 6) const;
 
+	struct Found;
 	// A path between two points in metres: the centre of the floor of each standing place on it,
 	// start and goal included. Empty when there is no path (or either end has no standing place).
 	// max_nodes bounds the search. With `near_by` (metres), a goal that cannot be reached gives the
 	// way to the reached place nearest to it, no farther from it than that (last_reached says
 	// which it was): the one search that found the goal closed also knows every place there is.
 	std::vector<std::array<float, 3>> find_path(const std::array<float, 3> &from, const std::array<float, 3> &to,
-												size_t max_nodes = 2000000, float near_by = 0.0f) const;
+												size_t max_nodes = 2000000, float near_by = 0.0f, Found *found = nullptr) const;
+	// How a search went. Given to find_path, it is told there alone and the grid itself is left untouched:
+	// with stand_all() done and nothing laid since, several threads may then ask one grid at once.
+	struct Found {
+		size_t expanded = 0;
+		bool reached = false;
+	};
+	// Works out every column's standing places now (else each is on its first use, which writes to the grid).
+	void stand_all();
+	bool stands_all() const { return stands_all_; }
+
+	// The straight walk from a floor point towards another, as far as the ground lets one go (as `smooth`
+	// tries it): floor points every 0.5 m and the last one reached, the start first.
+	std::vector<std::array<float, 3>> straight(const std::array<float, 3> &from, const std::array<float, 3> &to) const;
 
 	// S8 M3. Straightens a path from find_path: from each point, the farthest later point (up to 80
 	// on) that can
@@ -145,6 +159,7 @@ private:
 	};
 	static bool quarter_turns(const std::array<float, 4> &rotation, int &turns);
 	int headroom_, climb_;
+	bool stands_all_ = false;
 };
 
 }  // namespace sw::game
