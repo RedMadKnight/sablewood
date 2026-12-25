@@ -30,6 +30,7 @@ func _run() -> void:
 	var items = load("res://viewer/items.gd").new(s)
 	var Gems = load("res://viewer/gems.gd")
 	var Stats = load("res://viewer/stats.gd")
+	var Runes = load("res://viewer/runes.gd")
 	items.index_step(-1)
 	var kinds: Dictionary = Gems.kinds(items)
 	_say(kinds.size() == 7 and kinds.values().all(func(k): return k.size() == 9), "the gems by kind and step: %s" % str(kinds.keys()))
@@ -80,7 +81,7 @@ func _run() -> void:
 	_say(is_equal_approx(inv.attribute("Strength"), strength + gives) and inv.core_stat("Strength") == core + roundi(gives), "the ruby's strength is counted: %d -> %d" % [core, inv.core_stat("Strength")])
 	_say(is_equal_approx(float(Stats.gather(inv.worn_things()).get("Strength", 0.0)) - float(Stats.gather(inv.equipped.values()).get("Strength", 0.0)), gives), "and in the fight's count")
 	_say(items.tooltip(worn).any(func(l): return String(l.get("text", "")) == String(items.gem_effect(int(ruby.sno), 1).text)), "the thing's description has the line \"%s\"" % items.gem_effect(int(ruby.sno), 1).text)
-	_say(inv.put_gem(worn, tab, 0) == "no_socket", "a full thing takes no more")
+	_say(inv.put_gem(worn, tab, 0) == "same", "a full thing takes no more")
 	var back: Dictionary = items.from_save(JSON.parse_string(JSON.stringify(items.to_save(worn))))
 	_say(int(back.get("sockets", 0)) == 1 and int(back.gems[0]) == int(ruby.sno), "the save keeps it")
 	_say(inv.take_gem(worn) == "" and int(worn.gems[0]) == 0 and inv.cell(tab, 0).count == 3 and inv.take_gem(worn) == "empty" and is_equal_approx(inv.attribute("Strength"), strength), "taken out it is back in the bag, and counts no more")
@@ -93,7 +94,7 @@ func _run() -> void:
 	var many := 0
 	for i in 20000:
 		var g: Dictionary = Gems.draw(items, 60, rng)
-		if not g.is_empty():
+		if not g.is_empty() and Runes.part(items, int(g.sno)) == "":
 			many += 1
 			for k in kinds:
 				for step in kinds[k]:
@@ -137,7 +138,7 @@ func _screen(s, items, inv, worn: Dictionary, slot: String, ruby: Dictionary, fo
 	_say(screen._can_put(gem, at) and not screen._gem_hints(ruby).is_empty(), "the screen lets the gem on the thing and says how: %s" % str(screen._gem_hints(ruby).map(func(h): return h[0])))
 	screen._put(gem, at)
 	_say(int(worn.gems[0]) == int(ruby.sno), "dropped on the worn thing it is in")
-	_say(not screen._can_put(gem, at), "a second one is not let on")
+	_say(not screen._can_put(gem, at), "the same one is not let on again")
 	print("check: the hint of the thing: %s" % str(screen._gem_hints(worn).map(func(h): return h[0])))
 	var e := InputEventMouseButton.new()
 	e.button_index = MOUSE_BUTTON_RIGHT

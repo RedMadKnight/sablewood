@@ -26,7 +26,8 @@
 #   inv.armor() -> int                      the worn items' armour
 #   inv.attribute(name) -> float            the sum of an attribute over the worn items' affixes
 #   inv.worn_things() -> Array              the worn things and what their gems give, for owner_numbers and wear
-#   inv.why_not_gem(instance, gem), inv.put_gem(instance, tab, index), inv.take_gem(instance)   the sockets
+#   inv.why_not_gem(instance, gem), inv.put_gem(instance, tab, index), inv.take_gem(instance)   the sockets: gems, runes
+#   inv.rune_words() -> Array               the worn runes' words {condition, effect, active} (runes.gd)
 #   inv.worn_actors() -> Array of {slot, body, sno, actor}   for hero_body.gd
 #
 # Signals: changed (anything), slot_changed(slot, instance) ({} when emptied), bag_changed(tab),
@@ -66,6 +67,7 @@ signal socketed(instance: Dictionary, gem: Dictionary, put: bool)
 # 30 HorseArmor / CatArmor, 31 Trophy.
 # The slot names are ours; the first ten are items.gd's SLOT_* values.
 const Rules = preload("res://viewer/rules.gd")
+const Runes = preload("res://viewer/runes.gd")
 const BODY_SLOTS := {
 	7: "helm", 8: "chest", 16: "gloves", 17: "legs", 18: "boots",
 	21: "amulet", 19: "ring1", 20: "ring2",
@@ -711,59 +713,110 @@ func worn_things() -> Array:
 	return out
 
 
-## Why the gem cannot go into the thing: "" when it can.
-##   "no_gem"     it is nothing that goes into a socket, or has no effect for this kind of thing
-##   "no_socket"  the thing has no free socket
-##   "level"      the gem's nExplicitRequiredLevel is above the hero's
-func why_not_gem(instance: Dictionary, gem: Dictionary) -> String:
-	if instance.is_empty() or gem.is_empty() or gem_line(instance, int(gem.get("sno", 0))).is_empty():
+## Why the gem or rune cannot go into the thing: "" when it can.
+##   "no_gem"      it is nothing that goes into a socket, or has no effect for this kind of thing
+##   "one_socket"  a rune, and the thing has not the two sockets a word needs
+##   "no_socket"   the thing has no free socket (with `swap`: none at all)
+##   "same"        the very same lies in the socket already
+##   "level"       the gem's nExplicitRequiredLevel, or the level runes open at, is above the hero's
+func why_not_gem(instance: Dictionary, gem: Dictionary, swap := false, want := -1) -> String:
+	if instance.is_empty() or gem.is_empty():
 		return "no_gem"
-	if _free_socket(instance) < 0:
+	var sno := int(gem.get("sno", 0))
+	var rune: bool = Runes.part(items, sno) != ""
+	if not rune and gem_line(instance, sno).is_empty():
+		return "no_gem"
+	var why: String = Runes.why_not(items, instance, level) if rune else ""
+	if why == "one_socket":
+		return why
+	var at := socket_for(instance, sno, want)
+	if at < 0:
 		return "no_socket"
-	return "level" if int(gem.get("required_level", 0)) > level else ""
+	if held(instance, at) == sno:
+		return "same"
+	if held(instance, at) > 0 and not swap:
+		return "no_socket"
+	return "level" if why != "" or int(gem.get("required_level", 0)) > level else ""
 
 
-func _free_socket(instance: Dictionary) -> int:
+## What lies in the thing's socket `at`: an item's SNO, 0 nothing.
+func held(instance: Dictionary, at: int) -> int:
 	var gems: Array = instance.get("gems", [])
-	for i in int(instance.get("sockets", 0)):
-		if i >= gems.size() or int(gems[i]) == 0:
+	return int(gems[at]) if at >= 0 and at < gems.size() else 0
+
+
+## The socket a gem goes into: for a rune the one with a rune of its part (a thing takes one of each), else the
+## one asked for, else the first free one, else the last; -1 the thing has none.
+func socket_for(instance: Dictionary, sno: int, want := -1) -> int:
+	var n := int(instance.get("sockets", 0))
+	var part: String = Runes.part(items, sno)
+	if part != "":
+		for i in n:
+			if Runes.part(items, held(instance, i)) == part:
+				return i
+	if want >= 0 and want < n:
+		return want
+	for i in n:
+		if held(instance, i) == 0:
 			return i
-	return -1
+	return n - 1
 
 
-## Puts one gem of a bag's cell into the thing's first free socket. Returns why_not_gem's word.
-func put_gem(instance: Dictionary, tab: int, index: int) -> String:
+func _hold(instance: Dictionary, at: int, sno: int) -> void:
+	var gems: Array = instance.get("gems", [])
+	while gems.size() <= at:
+		gems.append(0)
+	gems[at] = sno
+	instance["gems"] = gems
+
+
+## Puts one gem or rune of a bag's cell into the thing (socket_for). With `swap` a taken socket's own goes back to
+## the bag (the game's "SocketSwap"). Returns why_not_gem's word, or "room" when the bag has none for it.
+func put_gem(instance: Dictionary, tab: int, index: int, swap := false, want := -1) -> String:
 	var gem := cell(tab, index)
-	var why := why_not_gem(instance, gem)
+	var why := why_not_gem(instance, gem, swap, want)
 	if why != "":
 		return why
-	if not items.set_gem(instance, _free_socket(instance), int(gem.sno)):
-		return "no_gem"
 	var one: Dictionary = gem.duplicate()
 	one["count"] = 1
+	var at := socket_for(instance, int(gem.sno), want)
+	var before := held(instance, at)
+	var out: Dictionary = items.roll(before, level, 0) if before > 0 else {}
 	remove(tab, index, 1)
+	if not out.is_empty() and add(out, 1) > 0:
+		add(one, 1)
+		return "room"
+	_hold(instance, at, int(one.sno))
 	socketed.emit(instance, one, true)
+	changed.emit()                           # the bag told it before the thing held the gem
 	return ""
 
 
-## Takes the thing's last gem out into the bag: "" | "empty" | "room". OURS that it is done here and for
-## nothing (rule inventory.unsocket_in_bag); the jeweller does it for the price of his recipe (vendors.gd).
-func take_gem(instance: Dictionary) -> String:
-	var gems: Array = instance.get("gems", [])
-	var at := gems.size() - 1
-	while at >= 0 and int(gems[at]) == 0:
-		at -= 1
+## Takes a gem or rune out into the bag, the one in the socket `from` or the last: "" | "empty" | "room". OURS that
+## it is done here and for nothing (rule inventory.unsocket_in_bag); the jeweller does it for the price of his
+## recipe (vendors.gd).
+func take_gem(instance: Dictionary, from := -1) -> String:
+	var at := from
 	if at < 0:
+		at = (instance.get("gems", []) as Array).size() - 1
+		while at >= 0 and held(instance, at) == 0:
+			at -= 1
+	if held(instance, at) == 0:
 		return "empty"
-	var gem: Dictionary = items.roll(int(gems[at]), level, 0)
+	var gem: Dictionary = items.roll(held(instance, at), level, 0)
 	if gem.is_empty():
 		return "empty"
-	items.take_gem(instance, at)
 	if add(gem, 1) > 0:
-		items.set_gem(instance, at, int(gem.sno))
 		return "room"
+	_hold(instance, at, 0)
 	socketed.emit(instance, gem, false)
+	changed.emit()
 	return ""
+
+
+## The words the worn things' runes make (runes.gd words), in the order of the slots.
+func rune_words() -> Array:
+	return Runes.words(items, slots().filter(func(s): return equipped.has(s)).map(func(s): return equipped[s]))
 
 
 ## The sum of an attribute (its name in the attribute table, e.g. "Strength") over the affixes

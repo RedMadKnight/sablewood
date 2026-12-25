@@ -4,7 +4,8 @@ extends RefCounted
 ##
 ##   Gems.give_sockets(items, thing, rng)          a dropped thing's sockets: each of the most it may hold
 ##                                                 (items.max_sockets) is there by loot.socket_chance
-##   Gems.draw(items, level, rng) -> Dictionary    a gem a kill leaves by loot.gem_chance, {} when none
+##   Gems.draw(items, level, rng) -> Dictionary    a gem a kill leaves by loot.gem_chance, else a rune
+##                                                 (runes.gd draw), {} when none
 ##
 ## From the records: the gems are the items of the type named "Gem" (group 98); the level one asks for is its
 ## nExplicitRequiredLevel; its kind and step are its record's name (Gem_Ruby_03: the ruby's third).
@@ -13,6 +14,7 @@ extends RefCounted
 ## is left out. The steps above are the jeweller's to make.
 
 const Rules = preload("res://viewer/rules.gd")
+const Runes = preload("res://viewer/runes.gd")
 const GROUP_ITEM_TYPES := 98
 const GEM_TYPE := "Gem"
 
@@ -47,7 +49,7 @@ static func give_sockets(items, thing: Dictionary, rng: RandomNumberGenerator) -
 
 static func draw(items, level: int, rng: RandomNumberGenerator) -> Dictionary:
 	if rng.randf() >= Rules.num("loot.gem_chance", 0.08):
-		return {}
+		return Runes.draw(items, level, rng)
 	var all := kinds(items)
 	if all.is_empty():
 		return {}

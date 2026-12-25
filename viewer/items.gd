@@ -103,6 +103,7 @@ extends RefCounted
 
 const GameText = preload("res://viewer/game_text.gd")
 const Rules = preload("res://viewer/rules.gd")
+const Runes = preload("res://viewer/runes.gd")
 
 const SLOT_HELM := "helm"
 const SLOT_CHEST := "chest"
@@ -2479,8 +2480,18 @@ func tooltip(instance: Dictionary) -> Array:
 	var gems: Array = d.get("gems", [])
 	for i in int(d.get("sockets", 0)):
 		var g := int(gems[i]) if i < gems.size() else 0
+		if Runes.part(self, g) != "":
+			continue
 		var ef := gem_effect(g, int(d.get("socket_target", -1))) if g > 0 else {}
 		_line(block, "socket", String(ef.get("markup", "")) if not ef.is_empty() else _text(TEXT_TOOLTIPS, "EmptySocket"))
+	# and the word its runes make
+	for m in Runes.lines(self, d):
+		_line(block, "socket", m)
+	_block(out, block)
+	block = []
+	# A rune by itself.
+	for m in Runes.own_lines(self, int(d.get("sno", 0))):
+		_line(block, "use", m)
 	_block(out, block)
 	block = []
 	# A gem: one line per kind of item, UIToolTips "SocketableEffectFormat" ("{s1}: {s2}"), the

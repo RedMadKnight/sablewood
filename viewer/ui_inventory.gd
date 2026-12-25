@@ -44,6 +44,7 @@ signal used(instance: Dictionary)
 const UiDialog = preload("res://viewer/ui_dialog.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const Rules = preload("res://viewer/rules.gd")       # our own rules: the DevTools screen "Reguły własne"
+const Runes = preload("res://viewer/runes.gd")
 const ItemPlate = preload("res://viewer/ui_item_plate.gd")
 const UiMainTabs = preload("res://viewer/ui_main_tabs.gd")     # the strip of main pages over the panel
 const UiPanelPage = preload("res://viewer/ui_panel_page.gd")   # the pages other than the character's
@@ -172,7 +173,9 @@ static var COMPARE_WORN: bool = Rules.flag("inventory.compare_worn", true)
 static var COMPARE_BETTER: Color = _rule_color("inventory.compare_color_better", "4dd959")
 static var COMPARE_WORSE: Color = _rule_color("inventory.compare_color_worse", "e04a3a")
 const TEXT_TOOLTIPS := 4280                  # string list UIToolTips (as items.gd)
-const COMPARE_LABELS := ["Equipped", "ComparisonDamage", "ComparisonDamageReduction", "QuickSocket", "Jeweler_Unsocket"]
+const SOCKET_PLAIN := 376327111              # frames of the texture 3042 (_socket_marks)
+const SOCKET_RUNE := 1031070640
+const COMPARE_LABELS := ["Equipped", "ComparisonDamage", "ComparisonDamageReduction", "QuickSocket", "Jeweler_Unsocket", "SocketSwap", "RuneInactive"]
 static var TIP_COLOR: Color = _rule_color("inventory.tip_color_text", "dbd1bd")
 # Ours: the dark ground under the panel (how much of the world it hides), the wash and the rim
 # of a quality's colour behind an item's picture, how dim a tab not chosen is when the record
@@ -298,6 +301,8 @@ class ItemCell extends Control:
 	var index := -1
 	var back: Panel
 	var icon: TextureRect
+	var marks: Control
+	var sockets: Array = []                  # the thing's sockets: [[frame, picture or null]]
 	var count: Label
 	var over: Panel
 
@@ -307,16 +312,38 @@ class ItemCell extends Control:
 		icon = TextureRect.new()
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		marks = Control.new()
+		marks.draw.connect(_draw_sockets)
 		count = Label.new()
 		count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		count.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 		over = Panel.new()
 		over.visible = false
-		for c in [back, icon, count, over]:
+		for c in [back, icon, marks, count, over]:
 			(c as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
 			(c as Control).set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 			add_child(c)
 		back.visible = false
+
+	# The sockets one under another in the cell's middle. OURS: the place and the size (rule
+	# inventory.socket_size, the part of the cell's width); the pictures are the game's (_socket_marks).
+	func _socket_rect(i: int) -> Rect2:
+		var side := minf(size.x * Rules.num("inventory.socket_size", 0.42), size.y / maxf(1.0, sockets.size()))
+		return Rect2((size.x - side) / 2.0, (size.y - side * sockets.size()) / 2.0 + side * i, side, side)
+
+	func _draw_sockets() -> void:
+		for i in sockets.size():
+			var r := _socket_rect(i)
+			if sockets[i][0] != null:
+				marks.draw_texture_rect(sockets[i][0], r, false)
+			if sockets[i][1] != null:
+				marks.draw_texture_rect(sockets[i][1], r.grow(-r.size.x * 0.17), false)   # OURS: inside the ring
+
+	func socket_at(at: Vector2) -> int:
+		for i in sockets.size():
+			if _socket_rect(i).has_point(at):
+				return i
+		return -1
 
 	func _notification(what: int) -> void:
 		if screen == null:
@@ -329,7 +356,7 @@ class ItemCell extends Control:
 	func _gui_input(e: InputEvent) -> void:
 		if screen != null and e is InputEventMouseButton and e.pressed:
 			if e.button_index == MOUSE_BUTTON_RIGHT and e.ctrl_pressed:
-				screen._take_gem(self)
+				screen._take_gem(self, socket_at(e.position))
 				accept_event()
 			elif e.button_index == MOUSE_BUTTON_RIGHT or (e.button_index == MOUSE_BUTTON_LEFT and e.double_click):
 				screen._act(self)
@@ -348,12 +375,12 @@ class ItemCell extends Control:
 		screen._unhovered(self)
 		return {"inventory_cell": self}
 
-	func _can_drop_data(_at: Vector2, data: Variant) -> bool:
-		return screen != null and data is Dictionary and data.has("inventory_cell") and screen._can_put(data.inventory_cell, self)
+	func _can_drop_data(at: Vector2, data: Variant) -> bool:
+		return screen != null and data is Dictionary and data.has("inventory_cell") and screen._can_put(data.inventory_cell, self, socket_at(at))
 
-	func _drop_data(_at: Vector2, data: Variant) -> void:
+	func _drop_data(at: Vector2, data: Variant) -> void:
 		if screen != null and data is Dictionary and data.has("inventory_cell"):
-			screen._put(data.inventory_cell, self)
+			screen._put(data.inventory_cell, self, socket_at(at))
 
 
 func setup(p_storage, p_ui, p_items, p_inventory, p_hero := {}) -> bool:
@@ -1241,7 +1268,7 @@ func _make_cells() -> void:
 			(b as Button).text = ""
 			# OURS: a gem dragged over a tab opens it, so it can be let go on a thing lying there
 			var opens := func(_at, data) -> bool:
-				if data is Dictionary and data.has("inventory_cell") and tab != value and inventory.cells(value).any(func(there): return inventory.why_not_gem(there, instance_of(data.inventory_cell)) == ""):
+				if data is Dictionary and data.has("inventory_cell") and tab != value and inventory.cells(value).any(func(there): return _takes(there, instance_of(data.inventory_cell))):
 					show_tab.call_deferred(value)
 				return false
 			(b as Button).set_drag_forwarding(Callable(), opens, Callable())
@@ -1378,6 +1405,8 @@ func _quality_color(q: int) -> Color:
 
 func _fill_cell(c: ItemCell) -> void:
 	var inst := instance_of(c)
+	c.sockets = _socket_marks(inst)
+	c.marks.queue_redraw()
 	if c.slot != "" and _slot_shapes.has(c.slot) and is_instance_valid(_slot_shapes[c.slot]):
 		(_slot_shapes[c.slot] as Control).visible = inst.is_empty()
 	if inst.is_empty():
@@ -1395,6 +1424,16 @@ func _fill_cell(c: ItemCell) -> void:
 		ItemPlate.dress(c.back, _quality_color(q))
 	else:
 		ItemPlate.clear(c.back)
+
+
+# The pictures of a thing's sockets: the frames of the texture 3042, the plain one from the tooltip's
+# Template_Socket (dialog 4046), and what lies in it. HYPOTHESIS: the texture's other frame is a rune's.
+func _socket_marks(inst: Dictionary) -> Array:
+	var out := []
+	for i in int(inst.get("sockets", 0)):
+		var sno: int = inventory.held(inst, i)
+		out.append([dlg.image(SOCKET_RUNE if Runes.part(items, sno) != "" else SOCKET_PLAIN), _icon(items.item(sno)) if sno > 0 else null])
+	return out
 
 
 ## Writes the inventory's state into the panel: pictures, counts, texts, the gold.
@@ -1654,8 +1693,9 @@ func _clicked(control_name: String, control) -> void:
 # cell's tOnClick / tOnDragTargetRelease 1407, tOnDragStart 1410, tOnTooltip 1416,
 # tOnRightClick 1424): drag an item onto a slot, a cell or out of the panel; right click or
 # double click wears it, takes it off, or uses it. A gem is dragged onto a thing with a free socket, or right
-# clicked: into the first worn thing that takes it (HYPOTHESIS: the game's "QuickSocket"). Ctrl and the right
-# click take a thing's last gem out (OURS: inventory.gd take_gem).
+# clicked: into the first worn thing that takes it (HYPOTHESIS: the game's "QuickSocket"). Let go on a taken
+# socket it changes places with what lies there ("SocketSwap"). Ctrl and the right click take out the gem under
+# the mouse, else the thing's last (OURS: inventory.gd take_gem). Runes go the same way.
 
 func _hovered(c: Control) -> void:
 	_hover = c
@@ -1693,16 +1733,21 @@ func _gem_taker(gem: Dictionary) -> String:
 	return ""
 
 
-func _take_gem(c: ItemCell) -> void:
+func _take_gem(c: ItemCell, socket := -1) -> void:
 	if Rules.flag("inventory.unsocket_in_bag", true):
-		inventory.take_gem(instance_of(c))
+		inventory.take_gem(instance_of(c), socket if inventory.held(instance_of(c), socket) > 0 else -1)
 
 
-func _can_put(from: ItemCell, to: ItemCell) -> bool:
+# Whether the thing takes the gem let go on it. A taken socket's gem comes out free, so that needs the same rule.
+func _takes(thing: Dictionary, gem: Dictionary, socket := -1) -> bool:
+	return inventory.why_not_gem(thing, gem, Rules.flag("inventory.unsocket_in_bag", true), socket) == ""
+
+
+func _can_put(from: ItemCell, to: ItemCell, socket := -1) -> bool:
 	var inst := instance_of(from)
 	if inst.is_empty() or from == to:
 		return false
-	if from.slot == "" and inventory.why_not_gem(instance_of(to), inst) == "":
+	if from.slot == "" and _takes(instance_of(to), inst, socket):
 		return true
 	if to.slot != "":
 		return inventory.can_equip(inst, to.slot)
@@ -1715,11 +1760,11 @@ func _can_put(from: ItemCell, to: ItemCell) -> bool:
 	return from.tab == to.tab
 
 
-func _put(from: ItemCell, to: ItemCell) -> void:
-	if not _can_put(from, to):
+func _put(from: ItemCell, to: ItemCell, socket := -1) -> void:
+	if not _can_put(from, to, socket):
 		return
-	if from.slot == "" and inventory.why_not_gem(instance_of(to), instance_of(from)) == "":
-		inventory.put_gem(instance_of(to), from.tab, from.index)
+	if from.slot == "" and _takes(instance_of(to), instance_of(from), socket):
+		inventory.put_gem(instance_of(to), from.tab, from.index, true, socket)
 	elif to.slot != "":
 		if from.slot != "":
 			# from one slot to another (a ring to the other finger): through the bag
@@ -1858,9 +1903,17 @@ func _compare_lines(inst: Dictionary, worn: Dictionary) -> Array:
 
 
 # What the mouse does with gems here, told under the thing: the game's words (UIToolTips "QuickSocket",
-# "Jeweler_Unsocket"), the keys OURS.
+# "SocketSwap", "Jeweler_Unsocket"), the keys OURS. Before them a worn word that does not work ("RuneInactive").
 func _gem_hints(inst: Dictionary) -> Array:
 	var out := []
+	var own: Dictionary = Runes.word(items, inst)
+	if not own.condition.is_empty() and inventory.equipped.values().any(func(w): return is_same(w, inst)):
+		for w in inventory.rune_words():
+			if not w.active and is_same(w.condition, own.condition) and is_same(w.effect, own.effect):
+				out.append([GameText.plain(String(_compare_texts.get("RuneInactive", "")).replace("{s1}", w.condition.name + w.effect.name)), COMPARE_WORSE])
+				break
+	if _gem_taker(inst) == "" and inventory.equipped.values().any(func(w): return _takes(w, inst)):
+		out.append(["%s: %s" % [Rules.text("inventory.key_swap", "Przeciągnij"), _compare_texts.get("SocketSwap", "")], TIP_COLOR])
 	if _gem_taker(inst) != "":
 		out.append(["%s: %s" % [Rules.text("inventory.key_socket", "PPM"), _compare_texts.get("QuickSocket", "")], TIP_COLOR])
 	if Rules.flag("inventory.unsocket_in_bag", true) and (inst.get("gems", []) as Array).any(func(g): return int(g) > 0):
