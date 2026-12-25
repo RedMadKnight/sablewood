@@ -64,6 +64,13 @@ class SwStorage : public RefCounted {
 
 public:
 	bool open(const String &dir);
+	// A mod's folder over the game's files (Storage::add_overlay): {files, unknown, replaced}, empty
+	// with an error text when the folder cannot be read. After open(), before anything reads on the worker.
+	Dictionary add_overlay(const String &dir);
+	// Changes of single fields (docs/13_mods.md), all the patch files at once: [[who gives it, its
+	// JSON text], ...] in order. Returns what cannot be done, a line each. After load_definitions()
+	// and add_overlay(), which drop them.
+	PackedStringArray set_patches(const Array &files);
 	bool is_open() const { return storage_ != nullptr; }
 	String get_error() const { return error_; }
 	Dictionary info() const;

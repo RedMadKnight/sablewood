@@ -6,6 +6,7 @@
 #include <unordered_map>
 
 #include "../storage.h"
+#include "patch.h"
 #include "toc.h"
 
 namespace sw::game {
@@ -30,7 +31,13 @@ public:
 
 	// The record of a SNO without its 16-byte header: from base/meta/<id>, or else from a combined
 	// meta file (S6) of the chosen locale or "global". nullopt when neither has it.
+	// With the changes of set_patches made.
 	std::optional<Bytes> record(int32_t id);
+	// Changes of single fields, by SNO (docs/13_mods.md), made when a record is read; a changed
+	// record is kept. `defs` must outlive this. Called before other threads read.
+	void set_patches(std::unordered_map<int32_t, std::vector<FieldPatch>> patches, const TypeDefs *defs);
+	// Makes them all, and tells which cannot be made.
+	std::vector<std::string> check_patches();
 	// The format hash to read a record with: the meta header's, or the group's from CoreTOC.
 	uint32_t record_format_hash(int32_t id);
 	void set_locale(const std::string &locale);  // e.g. "plpl", "enus"; default "enus"
@@ -41,6 +48,11 @@ public:
 	}  // bytes of the combined file held
 
 private:
+	std::optional<Bytes> own_record(int32_t id);
+	std::unordered_map<int32_t, std::vector<FieldPatch>> patches_;
+	const TypeDefs *patch_defs_ = nullptr;
+	std::mutex patched_lock_;  // patched_ alone; not held over a read
+	std::unordered_map<int32_t, Bytes> patched_;
 	void index_combined();  // with combined_lock_ held
 
 	Storage &s_;

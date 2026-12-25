@@ -1,0 +1,119 @@
+# Mods: folders of changed files laid over the game's (docs/13_mods.md). The installed game is
+# only read; a mod lies in user://mods/<folder>/ :
+#   mod.json                 {"name", "version", "game", "text"}, each may be missing
+#   files/base/meta/<id> ... read in place of the game's file of the same path
+#   patches/*.json           changed fields and texts of records, by name (core/src/game/patch.h)
+# Which are on, and in what order (the last wins): user://mods/order.json, a list of folders; or
+# for one run --mods=<folder>,<folder> (--mods= turns all off). A folder not listed is off.
+extends RefCounted
+
+const DIR := "user://mods"
+const ORDER := "order.json"
+const FILES := "files"
+const PATCHES := "patches"
+
+static var _on = null        # the folders that are on, in order; null: not asked yet
+static var _print = null     # their fingerprint
+
+
+## Every mod there is: [{"folder", "name", "version", "game", "text", "on"}], those on first, in order.
+static func all() -> Array:
+	var folders := on().duplicate()
+	for d in DirAccess.get_directories_at(DIR) if DirAccess.dir_exists_absolute(DIR) else PackedStringArray():
+		if not folders.has(d):
+			folders.append(d)
+	var out := []
+	for d in folders:
+		var about = _json(DIR.path_join(d).path_join("mod.json"))
+		var m := {"folder": d, "name": d, "version": "", "game": "", "text": "", "on": on().has(d)}
+		if about is Dictionary:
+			for k in ["name", "version", "game", "text"]:
+				if about.has(k):
+					m[k] = str(about[k])
+		out.append(m)
+	return out
+
+
+## The folders of the mods that are on, in the order they are laid.
+static func on() -> Array:
+	if _on != null:
+		return _on
+	var asked = null
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--mods="):
+			asked = Array(a.trim_prefix("--mods=").split(",", false))
+	if asked == null:
+		asked = _json(DIR.path_join(ORDER))
+	_on = []
+	for d in asked if asked is Array else []:
+		var folder := str(d)
+		if folder != folder.validate_filename() or not DirAccess.dir_exists_absolute(DIR.path_join(folder)):
+			push_warning("mods: no folder %s" % DIR.path_join(folder))
+		elif not _on.has(folder):
+			_on.append(folder)
+	return _on
+
+
+## Keeps the choice; it holds from the next start (what was read stays as it was read).
+static func keep(folders: Array) -> bool:
+	DirAccess.make_dir_recursive_absolute(DIR)
+	var f := FileAccess.open(DIR.path_join(ORDER), FileAccess.WRITE)
+	return f != null and f.store_string(JSON.stringify(folders))
+
+
+## Lays the mods that are on over the opened game: all their files, then all their patches. Returns what went wrong, a line each.
+static func lay(storage, locale := "enus") -> PackedStringArray:
+	var wrong := PackedStringArray()
+	var patches := []
+	for d in on():
+		var given := DIR.path_join(d).path_join(PATCHES)
+		if DirAccess.dir_exists_absolute(given):
+			var names := Array(DirAccess.get_files_at(given))
+			names.sort()
+			for n in names:
+				if n.get_extension().to_lower() == "json":
+					patches.append(["%s/%s" % [d, n], FileAccess.get_file_as_string(given.path_join(n))])
+		var files := DIR.path_join(d).path_join(FILES)
+		if not DirAccess.dir_exists_absolute(files):
+			continue
+		var r: Dictionary = storage.add_overlay(ProjectSettings.globalize_path(files))
+		if r.is_empty():
+			wrong.append("%s: %s" % [d, storage.get_error()])
+			continue
+		print("mods: %s: %d files, %d the game does not have, %d taken over from a mod before" % [d, r.files, r.unknown.size(), r.replaced.size()])
+		for p in r.unknown.slice(0, 10):
+			print("mods: %s: the game has no %s" % [d, p])
+	storage.set_locale(locale)   # the store of records starts anew over the mods' files
+	if not patches.is_empty():
+		var not_made: PackedStringArray = storage.set_patches(patches)
+		print("mods: %d patch files, %d changes cannot be made" % [patches.size(), not_made.size()])
+		wrong.append_array(not_made)
+	return wrong
+
+
+## Short text that changes with the mods on, their order and their files ("" with none): kept
+## results of reading the game's files go by it, so none made with a mod is used without it.
+static func fingerprint() -> String:
+	if _print != null:
+		return _print
+	_print = ""
+	var seen := PackedStringArray()
+	for d in on():
+		seen.append(d)
+		_sizes(DIR.path_join(d), seen)
+	if not seen.is_empty():
+		_print = "\n".join(seen).sha256_text().left(12)
+	return _print
+
+
+static func _sizes(dir: String, seen: PackedStringArray) -> void:
+	for n in DirAccess.get_files_at(dir):
+		var p := dir.path_join(n)
+		var f := FileAccess.open(p, FileAccess.READ)
+		seen.append("%s %d %d" % [p, f.get_length() if f != null else -1, FileAccess.get_modified_time(p)])
+	for n in DirAccess.get_directories_at(dir):
+		_sizes(dir.path_join(n), seen)
+
+
+static func _json(path: String):
+	return JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null

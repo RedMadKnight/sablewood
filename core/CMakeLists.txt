@@ -22,6 +22,7 @@ set(SWCORE_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/json.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/game/types.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/game/record.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/game/patch.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/bcn.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/png.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/game/texture.cpp

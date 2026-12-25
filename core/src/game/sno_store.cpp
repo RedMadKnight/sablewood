@@ -33,6 +33,10 @@ std::optional<Bytes> SnoStore::try_read(Part p, int32_t id) {
 }
 
 void SnoStore::set_locale(const std::string &locale) {
+	{
+		std::lock_guard<std::mutex> lock(patched_lock_);
+		patched_.clear();  // the texts of the language before
+	}
 	std::lock_guard<std::mutex> lock(combined_lock_);
 	locale_ = Storage::normalize(locale);
 	combined_indexed_ = false;
@@ -71,7 +75,43 @@ void SnoStore::index_combined() {
 	}
 }
 
+void SnoStore::set_patches(std::unordered_map<int32_t, std::vector<FieldPatch>> patches, const TypeDefs *defs) {
+	patches_ = std::move(patches);
+	patch_defs_ = defs;
+	std::lock_guard<std::mutex> lock(patched_lock_);
+	patched_.clear();
+}
+
+std::vector<std::string> SnoStore::check_patches() {
+	std::vector<std::string> wrong;
+	for (auto &p : patches_) {
+		try {
+			auto rec = own_record(p.first);
+			if (rec) patch_record(*rec, record_format_hash(p.first), *patch_defs_, p.second, wrong);
+			else wrong.push_back(p.second.front().from + ": no record for SNO " + std::to_string(p.first));
+		} catch (const std::exception &e) {
+			wrong.push_back(p.second.front().from + ": SNO " + std::to_string(p.first) + ": " + e.what());
+		}
+	}
+	return wrong;
+}
+
 std::optional<Bytes> SnoStore::record(int32_t id) {
+	auto it = patches_.find(id);
+	if (it == patches_.end()) return own_record(id);
+	{
+		std::lock_guard<std::mutex> lock(patched_lock_);
+		if (auto kept = patched_.find(id); kept != patched_.end()) return kept->second;
+	}
+	auto rec = own_record(id);
+	if (!rec) return rec;
+	std::vector<std::string> wrong;  // told by check_patches
+	Bytes b = patch_record(*rec, record_format_hash(id), *patch_defs_, it->second, wrong);
+	std::lock_guard<std::mutex> lock(patched_lock_);
+	return patched_.insert_or_assign(id, std::move(b)).first->second;
+}
+
+std::optional<Bytes> SnoStore::own_record(int32_t id) {
 	if (s_.exists(path(Part::Meta, id))) {
 		Bytes b = s_.read(path(Part::Meta, id));
 		if (b.size() < SNO_HEADER_SIZE) throw FormatError("meta of SNO " + std::to_string(id) + " is shorter than its header");

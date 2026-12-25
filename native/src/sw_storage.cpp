@@ -62,6 +62,58 @@ bool SwStorage::open(const String &dir) {
 	}
 }
 
+Dictionary SwStorage::add_overlay(const String &dir) {
+	Dictionary d;
+	if (!storage_) return d;
+	try {
+		const sw::OverlayReport r = storage_->add_overlay(U(dir));
+		// what was read without it is let go, as in open()
+		texts_.reset();
+		balance_.reset();
+		anim_index_.reset();
+		actor_index_.reset();
+		sno_.reset();
+		PackedStringArray unknown, replaced;
+		for (auto &p : r.unknown) unknown.push_back(S(p));
+		for (auto &p : r.replaced) replaced.push_back(S(p));
+		d["files"] = int64_t(r.files);
+		d["unknown"] = unknown;
+		d["replaced"] = replaced;
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return d;
+}
+
+PackedStringArray SwStorage::set_patches(const Array &files) {
+	PackedStringArray out;
+	auto *s = sno();
+	if (!s || !defs_) {
+		out.push_back("open a game folder and load definitions first");
+		return out;
+	}
+	sw::game::PatchMap patches;
+	std::vector<std::string> wrong;
+	for (int64_t i = 0; i < files.size(); ++i) {
+		const Array f = files[i];
+		if (f.size() < 2) continue;
+		const std::string from = U(f[0]), text = U(f[1]);
+		try {
+			sw::game::read_patches(sw::json::parse(text.data(), text.size()), from, s->toc(), *defs_, patches, wrong);
+		} catch (const std::exception &e) {
+			wrong.push_back(from + ": " + e.what());
+		}
+	}
+	texts_.reset();
+	balance_.reset();
+	anim_index_.reset();
+	actor_index_.reset();
+	s->set_patches(std::move(patches), defs_.get());
+	for (auto &w : s->check_patches()) wrong.push_back(w);
+	for (auto &w : wrong) out.push_back(S(w));
+	return out;
+}
+
 Dictionary SwStorage::info() const {
 	Dictionary d;
 	if (!storage_) return d;
@@ -243,6 +295,7 @@ bool SwStorage::load_definitions(const String &path) {
 		balance_.reset();
 		anim_index_.reset();
 		actor_index_.reset();
+		if (sno_) sno_->set_patches({}, nullptr);  // they hold the definitions
 		defs_ = std::make_unique<sw::game::TypeDefs>(sw::game::TypeDefs::load(sw::read_file(path.utf8().get_data())));
 		return true;
 	} catch (const std::exception &e) {
@@ -2427,6 +2480,8 @@ PackedByteArray SwStorage::bank_file_ogg(int bank, int index) {
 
 void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("open", "dir"), &SwStorage::open);
+	ClassDB::bind_method(D_METHOD("add_overlay", "dir"), &SwStorage::add_overlay);
+	ClassDB::bind_method(D_METHOD("set_patches", "files"), &SwStorage::set_patches);
 	ClassDB::bind_method(D_METHOD("is_open"), &SwStorage::is_open);
 	ClassDB::bind_method(D_METHOD("get_error"), &SwStorage::get_error);
 	ClassDB::bind_method(D_METHOD("info"), &SwStorage::info);

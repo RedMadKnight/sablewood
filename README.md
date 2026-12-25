@@ -5,11 +5,12 @@ game's files give and to build your own versions of the game. It is an engine of
 [Godot 4](https://godotengine.org) on a plain C++ core, and it reads the game files of a copy you
 own, from the installed game folder.
 
-It is work in progress. **Modding today** means the rules (`viewer/rules_default.json`, also
-changeable in the running game) and the code itself. Loading changed game files from a mod folder,
-laid over the originals, is planned and not written yet; the installed game stays untouched.
+**Mods** are folders laid over the game's files: whole files in place of the game's, or patches that
+name only the values and texts to change. The installed game stays untouched. See
+[docs/13_mods.md](docs/13_mods.md). A mod is turned on in a small file, not in the menu yet. The
+engine's own rules (`viewer/rules_default.json`) can also be changed in the running game.
 
-What runs today:
+It is work in progress. What runs today:
 
 - the menu: a hero made or chosen, options, 14 text languages (speech in the installed one);
 - the prologue's world, streamed round the hero: terrain, props, weather, sound and music, people

@@ -44,6 +44,7 @@ func save_setting(section: String, key: String, value) -> void:
 # ("[fs]Vani", "[ms]Katedralny Mnich": gender and number, in square brackets at the start of a
 # name in the languages that decline).
 const AttributeTable = preload("res://viewer/attribute_table.gd")
+const Mods = preload("res://viewer/mods.gd")
 const GameTextScript = preload("res://viewer/game_text.gd")
 const Rules = preload("res://viewer/rules.gd")
 var _tag_re: RegEx = null
@@ -301,6 +302,8 @@ func cache_dir() -> String:
 				if head[i].begins_with("Version!") and i < row.size() and row[i] != "":
 					ver = row[i]
 		_cache_dir = "user://cache/%s_r%d" % [ver.validate_filename(), CACHE_REVISION]
+		if Mods.fingerprint() != "":
+			_cache_dir += "_m" + Mods.fingerprint()   # what is made with mods is not used without them
 		DirAccess.make_dir_recursive_absolute(_cache_dir)
 	return _cache_dir
 
@@ -532,6 +535,11 @@ func open(dir: String) -> void:
 					AttributeTable.file_index(storage)
 			else:
 				msg = "No definitions (--defs= or SW_DEFS): records, texts and models are off."
+			# after the two files above, which describe the game itself
+			if not Mods.on().is_empty():
+				var wrong := Mods.lay(storage, locale)
+				if not wrong.is_empty():
+					msg = "Mods: " + "; ".join(wrong)
 		return [ok, defs_ok, msg],
 		func(r):
 			is_open = r[0]

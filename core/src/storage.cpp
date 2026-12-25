@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 
 #include "blte.h"
 
@@ -143,6 +145,29 @@ void Storage::for_each_path(const std::function<void(const std::string &, const 
 		f.spans.assign(spans_.begin() + r.span_at, spans_.begin() + r.span_at + r.span_n);
 		fn(f.path, f);
 	}
+	f.spans.clear();
+	for (const auto &o : overlay_) {
+		if (row_of(o.first)) continue;
+		f.path = o.first;
+		fn(f.path, f);
+	}
+}
+
+OverlayReport Storage::add_overlay(const std::string &folder) {
+	namespace fs = std::filesystem;
+	const fs::path root = fs::u8path(folder);
+	if (!fs::is_directory(root)) throw NotFoundError("no folder " + folder);
+	OverlayReport out;
+	for (const auto &e : fs::recursive_directory_iterator(root)) {  // links to folders are not followed
+		if (!e.is_regular_file()) continue;
+		const std::string path = normalize(e.path().lexically_relative(root).generic_u8string());
+		++out.files;
+		if (!row_of(path)) out.unknown.push_back(path);
+		if (!overlay_.insert_or_assign(path, e.path().u8string()).second) out.replaced.push_back(path);
+	}
+	std::sort(out.unknown.begin(), out.unknown.end());
+	std::sort(out.replaced.begin(), out.replaced.end());
+	return out;
 }
 
 Bytes Storage::read_ekey(const uint8_t *ekey9, size_t expected_size) {
@@ -156,7 +181,16 @@ Bytes Storage::read_ckey(const uint8_t *ckey16) {
 }
 
 Bytes Storage::read(const std::string &path) {
-	const FileRow *row = row_of(normalize(path));
+	const std::string name = normalize(path);
+	if (auto o = overlay_.find(name); o != overlay_.end()) {
+		std::ifstream in(std::filesystem::u8path(o->second), std::ios::binary | std::ios::ate);
+		if (!in) throw NotFoundError("cannot open " + o->second);
+		Bytes b(size_t(in.tellg()));
+		in.seekg(0);
+		if (!b.empty() && !in.read(reinterpret_cast<char *>(b.data()), std::streamsize(b.size()))) throw FormatError("cannot read " + o->second);
+		return b;
+	}
+	const FileRow *row = row_of(name);
 	if (!row) throw NotFoundError("no file " + path);
 	const TvfsSpan *first = spans_.data() + row->span_at, *last = first + row->span_n;
 	if (row->span_n == 1 && first->content_offset == 0) return read_ekey(first->ekey.data(), first->content_size);

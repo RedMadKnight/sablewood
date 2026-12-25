@@ -1,0 +1,11 @@
+{
+	"records": [
+		{
+			"group": "StringList",
+			"name": "AttributeDescriptions",
+			"set": {
+				"arStrings[szLabel=AoE_Size_Bonus_Per_Power#Barbarian_Rupture].szText": "This text comes from the example mod."
+			}
+		}
+	]
+}

@@ -44,6 +44,24 @@ struct RecordReader::Ctx {
 	RecordStats *st;
 	int depth = 0;
 	uint32_t poly_type_offset = 0;
+	std::string *path = nullptr;  // kept for on_place only
+
+	// A step of the path, taken back at the end of its scope.
+	struct Step {
+		std::string *path;
+		size_t was;
+		Step(const Ctx &c, const std::string &name) : path(c.path), was(c.path ? c.path->size() : 0) {
+			if (path) *path += (was ? "." : "") + name;
+		}
+		Step(const Ctx &c, size_t place) : path(c.path), was(c.path ? c.path->size() : 0) {
+			if (path) *path += "[" + std::to_string(place) + "]";
+		}
+		~Step() {
+			if (path) path->resize(was);
+		}
+		Step(const Step &) = delete;
+		Step &operator=(const Step &) = delete;
+	};
 
 	void need(size_t off, size_t k) const {
 		if (off > n || k > n - off)
@@ -94,6 +112,7 @@ Value RecordReader::complex(Ctx &c, const TypeDef &t, size_t off, size_t &len) {
 	Value o = json::make_object();
 	for (auto &f : t.fields) {
 		size_t sub = 0;
+		Ctx::Step step(c, f.name);
 		try {
 			o.fields.emplace_back(f.name, value(c, f.type.data(), f.type.size(), off + f.offset, &f, sub));
 		} catch (const FormatError &e) {
@@ -113,6 +132,7 @@ Value RecordReader::value(Ctx &c, const uint32_t *type, size_t ntype, size_t off
 	} leave{c};
 
 	const TypeDef &t = type_of(type[0]);
+	if (c.path && on_place) on_place(*c.path, off, t, field);
 	if (!t.basic) return complex(c, t, off, len);
 
 	const bool as_bool = field && field->serialized_bits == 1;
@@ -205,8 +225,10 @@ Value RecordReader::value(Ctx &c, const uint32_t *type, size_t ntype, size_t off
 		case Dt::Range: {
 			size_t sub = 0;
 			Value a = json::make_array();
-			a.items.push_back(value(c, type + 1, ntype - 1, off, field, sub));
-			a.items.push_back(value(c, type + 1, ntype - 1, off + sub, field, sub));
+			for (size_t i = 0; i < 2; ++i) {
+				Ctx::Step step(c, i);
+				a.items.push_back(value(c, type + 1, ntype - 1, off + sub, field, sub));
+			}
 			len += sub;
 			return a;
 		}
@@ -214,7 +236,10 @@ Value RecordReader::value(Ctx &c, const uint32_t *type, size_t ntype, size_t off
 			if (!field || field->array_length < 0) throw FormatError("DT_FIXEDARRAY without a length");
 			size_t sub = 0;
 			Value a = json::make_array();
-			for (int32_t i = 0; i < field->array_length; ++i) a.items.push_back(value(c, type + 1, ntype - 1, off + sub, field, sub));
+			for (int32_t i = 0; i < field->array_length; ++i) {
+				Ctx::Step step(c, size_t(i));
+				a.items.push_back(value(c, type + 1, ntype - 1, off + sub, field, sub));
+			}
 			len += sub;
 			return a;
 		}
@@ -271,6 +296,7 @@ Value RecordReader::value(Ctx &c, const uint32_t *type, size_t ntype, size_t off
 						std::vector<uint32_t> types(type, type + ntype);
 						types[0] = et;
 						size_t sub = 0;
+						Ctx::Step step(cx, size_t(i));
 						Value v = value(cx, types.data(), types.size(), p, field, sub);
 						Value tagged = json::make_object();
 						tagged.fields.emplace_back("__type", json::make_string(type_of(et).name));
@@ -282,6 +308,7 @@ Value RecordReader::value(Ctx &c, const uint32_t *type, size_t ntype, size_t off
 				} else {
 					while (p < end) {
 						size_t sub = 0;
+						Ctx::Step step(cx, a.items.size());
 						a.items.push_back(value(cx, type + 1, ntype - 1, p, field, sub));
 						if (sub == 0) break;
 						p += sub;
@@ -345,6 +372,7 @@ Value RecordReader::value(Ctx &c, const uint32_t *type, size_t ntype, size_t off
 				tf.name = nm ? *nm : hex32(e.name);
 				tf.type = e.types;
 				size_t sub = 0;
+				Ctx::Step step(c, tf.name);
 				Value v = value(c, tf.type.data(), tf.type.size(), p, &tf, sub);
 				if (sub == 0) break;
 				o.fields.emplace_back(tf.name, std::move(v));
@@ -385,10 +413,17 @@ Value RecordReader::value(Ctx &c, const uint32_t *type, size_t ntype, size_t off
 			Value o = json::make_object();
 			const uint32_t cstr = defs_.by_name("DT_CSTRING") ? defs_.by_name("DT_CSTRING")->hash : 0;
 			size_t s1 = 0, s2 = 0;
-			o.fields.emplace_back("data_store", value(c, &cstr, 1, off, nullptr, s1));
-			o.fields.emplace_back("data_path", value(c, &cstr, 1, off + 16, nullptr, s2));
+			{
+				Ctx::Step step(c, "data_store");
+				o.fields.emplace_back("data_store", value(c, &cstr, 1, off, nullptr, s1));
+			}
+			{
+				Ctx::Step step(c, "data_path");
+				o.fields.emplace_back("data_path", value(c, &cstr, 1, off + 16, nullptr, s2));
+			}
 			o.fields.emplace_back("formatter_id", json::make_int(c.u32(off + 32)));
 			size_t sub = 0;
+			Ctx::Step step(c, "value");
 			o.fields.emplace_back("value", ntype > 1 ? value(c, type + 1, ntype - 1, off + 48, field, sub) : json::make_null());
 			size_t total = 48 + sub;
 			if ((off + total) % 8) total += 4;
@@ -407,6 +442,8 @@ Value RecordReader::value(Ctx &c, const uint32_t *type, size_t ntype, size_t off
 
 Value RecordReader::read(const uint8_t *data, size_t size, const std::vector<uint32_t> &type, size_t offset, RecordStats *stats) {
 	Ctx c{data, size, stats};
+	std::string path;
+	if (on_place) c.path = &path;
 	if (const TypeDef *base = defs_.find(POLY_BASE_TYPE)) {
 		for (auto &f : base->fields)
 			if (f.name == "dwType") c.poly_type_offset = f.offset;

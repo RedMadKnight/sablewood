@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <string>
@@ -230,6 +231,37 @@ static void test_storage() {
 	CHECK(sno.toc().entries().size() == 3);
 	CHECK(sno.has(game::Part::Meta, 7));
 	CHECK(sno.read(game::Part::Meta, 8) == meta7);
+
+	// two folders laid over the game: the last wins, the rest stays the game's
+	{
+		const Bytes one = str("mod one"), two = str("mod two");
+		auto put = [&](const char *mod, const char *path, const Bytes &b) {
+			fs::path p = fs::path(dir) / mod / path;
+			fs::create_directories(p.parent_path());
+			std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char *>(b.data()), std::streamsize(b.size()));
+		};
+		put("mod1", "Base/Meta/7", one);
+		put("mod1", "base/payload/9", one);
+		put("mod2", "base/meta/7", two);
+		put("mod2", "base/empty.bin", Bytes());
+		CHECK(!st.exists("base/payload/9"));
+		const size_t own = st.file_count();
+		OverlayReport a = st.add_overlay((fs::path(dir) / "mod1").u8string());
+		CHECK(a.files == 2 && a.replaced.empty());
+		CHECK(a.unknown == std::vector<std::string>{"base/payload/9"});
+		CHECK(st.read("base/meta/7") == one);
+		OverlayReport b = st.add_overlay((fs::path(dir) / "mod2").u8string());
+		CHECK(b.files == 2 && b.replaced == std::vector<std::string>{"base/meta/7"});
+		CHECK(st.read("BASE\\Meta\\7") == two);
+		CHECK(st.read("base/payload/9") == one);
+		CHECK(st.exists("base/empty.bin") && st.read("base/empty.bin").empty());
+		CHECK(st.read("base/split.bin") == joined);
+		CHECK(sno.read(game::Part::Meta, 7) == two);
+		size_t seen = 0, sevens = 0;
+		st.for_each_path([&](const std::string &p, const TvfsFile &) { ++seen; sevens += p == "base/meta/7"; });
+		CHECK(seen == own + 2 && sevens == 1 && st.file_count() == own);
+		CHECK(throws<NotFoundError>([&] { st.add_overlay((fs::path(dir) / "no such mod").u8string()); }));
+	}
 	}  // closes the archives before the folder is removed
 
 	game::CoreToc t = game::CoreToc::parse(toc);
@@ -445,6 +477,24 @@ static void test_records() {
 	CHECK(out == "{\"__type\":\"RootDefinition\",\"id\":5,\"when\":\"ddccbbaa\",\"name\":\"hello\",\"items\":[{\"a\":1,\"b\":1.5},{\"a\":2,\"b\":2.5}],"
 				 "\"ref\":{\"sno\":7,\"name\":\"Target\"}}");
 	CHECK(st.other_kinds["DT_TIME"] == 1);
+
+	// Changes of single fields (docs/13): the record's bytes are changed, what is not named stays.
+	{
+		auto set = [](const char *path, const char *value) { return game::FieldPatch{path, json::parse(value, std::strlen(value)), "test"}; };
+		std::vector<std::string> wrong;
+		Bytes p = game::patch_record(d, 4660, defs, {set("id", "-6"), set("name", "\"a longer name\""), set("items[1].a", "9"),
+			set("items[a=1].b", "0.25"), set("ref", "8")}, wrong);
+		std::string now;
+		json::write(now, rr.read_record(p, 4660), -1);
+		CHECK(wrong.empty());
+		CHECK(now == "{\"__type\":\"RootDefinition\",\"id\":-6,\"when\":\"ddccbbaa\",\"name\":\"a longer name\",\"items\":[{\"a\":1,\"b\":0.25},{\"a\":9,\"b\":2.5}],"
+					 "\"ref\":8}");
+		// the wrong ones are left out and told, the right one between them is made
+		p = game::patch_record(d, 4660, defs, {set("nothing", "1"), set("id", "\"x\""), set("id", "1.5"), set("items[2].a", "1"), set("items[a=5].a", "1"),
+			set("items", "[]"), set("items[0]", "1"), set("when", "1"), set("id", "77"), set("items[0", "1"), set("name.x", "1")}, wrong);
+		CHECK(wrong.size() == 10);
+		CHECK(rr.read_record(p, 4660).find("id")->as_int() == 77 && p.size() == d.size());
+	}
 
 	// A combined meta file (03 S6): two records, the second 8 bytes after its aligned start.
 	Bytes cm;

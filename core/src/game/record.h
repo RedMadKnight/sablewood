@@ -26,6 +26,9 @@ public:
 	// names (-1 when it names none); `type` is the GameBalance type of a DT_GBID field.
 	std::function<void(int32_t group, int32_t id)> on_sno;
 	std::function<void(int32_t type, uint32_t gbid)> on_gbid;
+	// Optional: told where each value of the record lies: "a.b[2].c", its offset, type and field
+	// (patch.h). Not of what is read from the payload.
+	std::function<void(const std::string &path, size_t offset, const TypeDef &type, const FieldDef *field)> on_place;
 	// Optional: the SNO's payload. When set, external arrays of structs are read from it (R3a);
 	// external arrays of basic values stay {external_offset, external_size}.
 	const Bytes *external = nullptr;

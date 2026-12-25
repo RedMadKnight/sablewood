@@ -21,6 +21,13 @@ struct StorageOptions {
 	bool expand_nested = true;  // T6: read nested manifests (vfs-N) into the path map
 };
 
+// What a mod's folder laid over the game gave (Storage::add_overlay), paths as normalized.
+struct OverlayReport {
+	size_t files = 0;
+	std::vector<std::string> unknown;   // the game has no file of this path: a new one, or a wrong name
+	std::vector<std::string> replaced;  // a folder laid over before gave this path too; this one's stays
+};
+
 class Storage {
 public:
 	// Opens <game_dir> (the folder holding .build.info and Data/). Throws on failure.
@@ -35,10 +42,22 @@ public:
 
 	// Paths are compared lower-case with '/' separators; '\' in a query is accepted.
 	static std::string normalize(const std::string &path);
-	bool exists(const std::string &path) const { return row_of(normalize(path)) != nullptr; }
-	// The file of a path (its path as normalized), none when the game has no such file.
+	bool exists(const std::string &path) const {
+		const std::string p = normalize(path);
+		return overlay_.count(p) != 0 || row_of(p) != nullptr;
+	}
+	// Lays a folder on disk over the game's files: <folder>/base/meta/123 is read in place of the
+	// game's base/meta/123. Of several folders the one laid last wins. The game's own folder is
+	// only read. Not guarded: called after opening, before other threads read. What was read
+	// before (a SnoStore and what it keeps) does not change by it.
+	OverlayReport add_overlay(const std::string &folder);
+	bool overlaid(const std::string &path) const { return overlay_.count(normalize(path)) != 0; }
+	size_t overlay_count() const { return overlay_.size(); }
+	// The game's own file of a path (its path as normalized), none when it has no such file; and
+	// how many it has. An overlay does not show in either.
 	std::optional<TvfsFile> find(const std::string &path) const;
 	size_t file_count() const { return rows_.size(); }
+	// Every path that can be read; one only an overlay has comes last, without spans.
 	void for_each_path(const std::function<void(const std::string &, const TvfsFile &)> &fn) const;
 
 	Bytes read(const std::string &path);           // throws NotFoundError, FormatError, EncryptedError
@@ -69,6 +88,7 @@ private:
 	std::vector<char> names_;
 	std::vector<FileRow> rows_;
 	std::vector<TvfsSpan> spans_;
+	std::unordered_map<std::string, std::string> overlay_;  // normalized path -> file on disk (UTF-8)
 	size_t nested_read_ = 0;
 	std::mutex encoding_lock_;  // the table is made at the first question; taken before LocalStorage's read lock
 };
