@@ -47,6 +47,7 @@ enum class AlphaMode { Opaque, Mask, Blend };
 struct DrawMaterial {
 	std::string shader;      // shader map name, from the material record (A8)
 	std::string name;        // the material's own name, when the TOC has it
+	bool own_color = false;  // A9e: slot 1 holds a texture (`color` may be slot 11 standing in, A9g)
 	RgbaImage color;         // slot 1; hair shaders: tinted by the gradient (A9b); alpha as stored
 	RgbaImage normal;        // slot 3; BC5 X, Y with Z rebuilt (A9c)
 	RgbaImage orm;           // R ambient occlusion (81), G roughness (62), B metalness (63): glTF's packing
@@ -90,6 +91,17 @@ std::array<float, 3> emissive_factor(const MaterialParams &mp);
 bool has_emissive_source(const MaterialParams &mp);
 // A9l. `mask` coloured by `color`, repeated u_scale by v_scale times over it.
 void color_emissive(RgbaImage &mask, const RgbaImage &color, float u_scale, float v_scale);
+// A9m. A material's named value: a scalar, or `other`; a colour, or null.
+float named_scalar(const MaterialParams &mp, const char *name, float other);
+const std::array<float, 4> *named_vector(const MaterialParams &mp, const char *name);
+// A9m (HYPOTHESIS). `mask` coloured by a gradient: its brightness picks the column, `row` (0 the
+// top, 1 the bottom) the row.
+void gradient_emissive(RgbaImage &mask, const RgbaImage &gradient, float row);
+// Every row of the gradient is the same, so its row need not be known.
+bool rows_alike(const RgbaImage &gradient);
+// The shader's gradient colours its light: an emissive shader, and not one whose gradient serves a
+// dissolve's edge, an iridescent sheen or a colour noise.
+bool is_gradient_light(const std::string &shader);
 
 // GLB bytes. `materials` maps a material SNO to how it draws (images become PNGs); a material
 // not in it is plain grey. The model is rotated from the game's Z-up to glTF's Y-up at the root.

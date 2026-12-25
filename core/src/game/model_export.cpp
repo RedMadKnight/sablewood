@@ -853,6 +853,47 @@ void color_emissive(RgbaImage &mask, const RgbaImage &color, float u_scale, floa
 	mask.blocks.clear(), mask.block_kind = 0;  // no longer the game's own blocks
 }
 
+float named_scalar(const MaterialParams &mp, const char *name, float other) {
+	for (auto &kv : mp.value_names)
+		if (kv.second == name)
+			if (auto s = mp.scalars.find(kv.first); s != mp.scalars.end()) return s->second;
+	return other;
+}
+
+const std::array<float, 4> *named_vector(const MaterialParams &mp, const char *name) {
+	for (auto &kv : mp.value_names)
+		if (kv.second == name)
+			if (auto v = mp.vector(kv.first)) return v;
+	return nullptr;
+}
+
+void gradient_emissive(RgbaImage &mask, const RgbaImage &gradient, float row) {
+	if (mask.rgba.empty() || gradient.rgba.empty()) return;
+	uint32_t y = uint32_t(std::lround(std::clamp(row, 0.f, 1.f) * (gradient.height - 1)));
+	const uint8_t *line = &gradient.rgba[size_t(y) * gradient.width * 4];
+	for (size_t i = 0; i + 3 < mask.rgba.size(); i += 4) {
+		uint8_t *p = &mask.rgba[i];
+		uint32_t level = std::max({p[0], p[1], p[2]});
+		const uint8_t *c = line + size_t(level * (gradient.width - 1) / 255) * 4;
+		// The mask counts too: a gradient white all along (the lamps') must not light the dark parts.
+		float m = srgb_to_linear(level / 255.f);
+		for (int k = 0; k < 3; ++k) p[k] = uint8_t(std::lround(linear_to_srgb(m * srgb_to_linear(c[k] / 255.f)) * 255));
+	}
+	mask.blocks.clear(), mask.block_kind = 0;  // no longer the game's own blocks
+}
+
+bool rows_alike(const RgbaImage &g) {
+	// 16 of 255: block compression leaves small steps between equal rows.
+	size_t line = size_t(g.width) * 4;
+	for (size_t i = line; i < g.rgba.size(); ++i)
+		if (i % 4 != 3 && std::abs(int(g.rgba[i]) - int(g.rgba[i % line])) > 16) return false;
+	return !g.rgba.empty();
+}
+
+bool is_gradient_light(const std::string &shader) {
+	return has(shader, "emis") && !has(shader, "dissolve") && !has(shader, "iridescent") && !has(shader, "colornoise");
+}
+
 bool is_grey(const RgbaImage &img) {
 	// 12 of 255: BC7 holds a grey picture with a few steps between its channels.
 	for (size_t i = 0; i + 3 < img.rgba.size(); i += 4) {
@@ -882,7 +923,11 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 	if (auto e = st.toc().by_id(material)) d.name = e->name;
 	shader_draw_mode(d.shader, d);
 	if (auto t = mp.vector(MV_COLOR_GLOBAL_TINT)) d.tint = *t;
-	if (auto c = texture_rgba(st, defs, mp.texture(SLOT_COLOR))) d.color = std::move(*c);
+	if (auto c = texture_rgba(st, defs, mp.texture(SLOT_COLOR))) d.color = std::move(*c), d.own_color = !d.color.rgba.empty();
+	// A9l: a surface with no colour texture at all has its "color" (the mage halls' lamp glasses).
+	if (d.shader.rfind("vfx_", 0) != 0 && mp.texture(SLOT_COLOR) <= 0 && mp.texture(SLOT_LAYER1_COLOR) <= 0)
+		if (auto c = named_vector(mp, "color"))
+			for (int k = 0; k < 3; ++k) d.tint[k] = std::clamp(d.tint[k] * (*c)[k], 0.f, 1.f);
 	// A9g: layered world materials ("..._layered_..." shaders) have no colour of their own: slot 11
 	// is layer 1's tileable colour, repeated `layered_tiling_1` times over the UVs (our reading;
 	// layer 2, the mask in slot 108 and the edge and cavity colours are not used).
@@ -1010,6 +1055,12 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 							if (auto c = texture_rgba(st, defs, t.texture)) color_emissive(d.emissive, *c, t.u_scale, t.v_scale);
 							break;
 						}
+				// A9m: a grey light and its gradient, where the row is named or does not matter.
+				if (is_gradient_light(d.shader) && !has_emissive_source(mp) && is_grey(d.emissive))
+					if (auto c = texture_rgba(st, defs, mp.texture(SLOT_EMISSIVE_GRADIENT))) {
+						float row = named_scalar(mp, "Color Gradient V", -1);
+						if (row >= 0 || rows_alike(*c)) gradient_emissive(d.emissive, *c, std::max(row, 0.f));
+					}
 			}
 		}
 	}
@@ -1036,7 +1087,7 @@ bool is_invisible(const DrawMaterial &m) {
 
 bool is_shadow_blocker(const std::string &n) { return n.rfind("ShadowBlocker", 0) == 0; }
 
-bool is_effect_overlay(const DrawMaterial &m) { return m.shader.rfind("vfx_", 0) == 0 && m.color.rgba.empty(); }
+bool is_effect_overlay(const DrawMaterial &m) { return m.shader.rfind("vfx_", 0) == 0 && !m.own_color; }
 
 // A druid's base model also holds its animal forms (werebear, werewolf), drawn by druid_wereform_*
 // shaders, and death shells over the body (druid_*_deathMesh_*), which overlap the skin. The game

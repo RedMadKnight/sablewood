@@ -33,6 +33,7 @@ signal chosen(screen: String)
 const PanelKit = preload("res://viewer/ui_panel_kit.gd")
 const UiDialog = preload("res://viewer/ui_dialog.gd")
 const Rules = preload("res://viewer/rules.gd")
+const Controls = preload("res://viewer/controls.gd")
 
 const DIALOG := 142317                       # MainInGameMenu
 const TEMPLATE := "Template_MenuPanel"
@@ -67,11 +68,13 @@ var current := ""
 
 
 ## The key of a hotkey of the game as the rules have it ("" none): rule panel.key_<name>, e.g.
-## panel.key_equippables "C", panel.key_class_screen "Shift+C".
+## panel.key_warfronts "Shift+A"; those of controls.gd are the player's binding.
 static func key_text(hotkey: String) -> String:
 	if hotkey == "":
 		return ""
-	var defaults := {"equippables": "C", "class_screen": "Shift+C", "abilities": "A", "warfronts": "Shift+A", "mercenaries": ""}
+	if Controls.ACTIONS.has(hotkey.to_lower()):
+		return Controls.key_of(hotkey.to_lower())
+	var defaults := {"warfronts": "Shift+A", "mercenaries": ""}
 	return Rules.text("panel.key_" + hotkey.to_lower(), String(defaults.get(hotkey.to_lower(), "")))
 
 
@@ -187,7 +190,7 @@ func tab_of(screen: String) -> Dictionary:
 ## The screen whose key was pressed ("" none).
 func screen_of_key(e: InputEventKey) -> String:
 	for tab in tabs:
-		if key_matches(e, String(tab.key)):
+		if Controls.pressed(e, String(tab.hotkey).to_lower()) if Controls.ACTIONS.has(String(tab.hotkey).to_lower()) else key_matches(e, String(tab.key)):
 			return String(tab.screen)
 	return ""
 

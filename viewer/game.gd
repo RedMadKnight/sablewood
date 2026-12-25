@@ -92,6 +92,8 @@ const AttributeTable = preload("res://viewer/attribute_table.gd")
 const Mods = preload("res://viewer/mods.gd")
 const GameTextScript = preload("res://viewer/game_text.gd")
 const Rules = preload("res://viewer/rules.gd")
+const Controls = preload("res://viewer/controls.gd")       # what the keys and the pad do
+const PadWindows = preload("res://viewer/pad_windows.gd")   # the pad in windows, talks and menus
 var _tag_re: RegEx = null
 func shown_text(s: String) -> String:
 	if _tag_re == null:
@@ -131,6 +133,8 @@ func _ready() -> void:
 	# models' pictures kept in the game's own blocks (viewer/glb_blocks.gd), for every GLTFDocument
 	GLTFDocument.register_gltf_document_extension(preload("res://viewer/glb_blocks.gd").new(), true)
 	settings.load(SETTINGS_PATH)
+	Controls.setup(settings, SETTINGS_PATH)
+	add_child(PadWindows.new())
 	if bool(settings.get_value("display", "fullscreen", false)):
 		set_fullscreen(true, false)
 	locale = String(settings.get_value("game", "locale", locale))
@@ -343,7 +347,8 @@ const CACHE_REVISION := 4
 # the pictures the exporter does not change are the game's own blocks; "glb3z": a crystal's mask
 # does not glow and an empty shell over a face is left out (docs/07 A9i, A9j); "glb5z": a light has its own
 # colour (A9l; "glb4z" was only tried).
-const GLB_KEPT := ".glb5z"
+# "glb6z": effects' shells left out, a surface's own "color", a light's gradient (A9e, A9l, A9m).
+const GLB_KEPT := ".glb6z"
 
 
 func cache_dir() -> String:

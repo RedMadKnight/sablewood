@@ -14,6 +14,7 @@
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
+const Controls = preload("res://viewer/controls.gd")
 const Reading = preload("res://viewer/reading.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 const GameText = preload("res://viewer/game_text.gd")
@@ -71,6 +72,7 @@ func _read_base() -> void:
 		most_less_wait = float(of.get("flCooldownReductionPercentageCap", 1.0))
 		hit_gap = float(of.get("flResourceOnHitCooldown", 0.0))
 		evade_zone = float(of.get("flControllerEvadeZone", 0.0))
+		Controls.take_globals(of)
 		for k in [["chill_least", "flMinChillSlowAmount"], ["chill_most", "flMaxChillSlowAmount"], ["chill_seconds", "flChillDuration"], ["freeze_seconds", "flFrozenDuration"],
 				["vulnerable", "flVulnerableDamageBonus"], ["vulnerable_seconds", "flVulnerableDurationSeconds"]]:
 			state_numbers[k[0]] = float(of.get(k[1], 0.0))

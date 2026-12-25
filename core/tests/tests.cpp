@@ -673,6 +673,8 @@ static void test_appearance() {
 	shell.shader = "vfx_actor_weaponShell";
 	CHECK(game::is_effect_overlay(shell));
 	shell.color.width = shell.color.height = 1, shell.color.rgba = {1, 2, 3, 4};
+	CHECK(game::is_effect_overlay(shell));  // A9e: slot 11 standing in for the colour does not count
+	shell.own_color = true;
 	CHECK(!game::is_effect_overlay(shell));
 	{
 		// A9i, A9j: a crystal's grey mask and an empty shell.
@@ -715,6 +717,19 @@ static void test_appearance() {
 			cl.width = cl.height = 1, cl.rgba = {200, 100, 0, 255};
 			game::color_emissive(mk, cl, 2, 2);
 			CHECK(mk.rgba[0] == 200 && mk.rgba[1] == 100 && mk.rgba[2] == 0 && mk.rgba[4] == 0 && mk.block_kind == 0);
+			// A9m. The gradient's column by the mask, its row by "Color Gradient V".
+			game::RgbaImage gm, gg;
+			gm.width = 2, gm.height = 1, gm.rgba = {255, 255, 255, 255, 0, 0, 0, 255}, gm.block_kind = 4;
+			gg.width = 2, gg.height = 2, gg.rgba = {9, 9, 9, 255, 9, 9, 9, 255, 255, 255, 255, 255, 240, 120, 0, 255};
+			game::gradient_emissive(gm, gg, 1);
+			CHECK(gm.rgba[0] == 240 && gm.rgba[1] == 120 && gm.rgba[2] == 0 && gm.rgba[4] == 0 && gm.block_kind == 0);
+			CHECK(!game::rows_alike(gg));
+			gg.rgba = {240, 120, 0, 255, 9, 9, 9, 255, 236, 122, 0, 255, 9, 9, 9, 255};
+			CHECK(game::rows_alike(gg) && !game::rows_alike(game::RgbaImage()));
+			CHECK(game::is_gradient_light("scene_def_global_emissive_pulsing") && game::is_gradient_light("normalColorRoughAOEmis_decal_pbr"));
+			CHECK(!game::is_gradient_light("prop_def_gbuff_emissive_dissolve") && !game::is_gradient_light("hero_gsoft_colorNoise_emissive"));
+			CHECK(game::named_scalar(dr, "Emissive Texture Multiplier", 1) == 0.1f && game::named_scalar(dr, "none", 3) == 3);
+			CHECK(game::named_vector(lamp, "color") && !game::named_vector(lamp, "emissive color"));
 		}
 		mp.value_names[1] = "Crystal Mask Bias";
 		CHECK(game::is_crystal_material(mp));

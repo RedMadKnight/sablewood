@@ -195,7 +195,7 @@ MaterialParams material_params(const json::Value &material_record);
 
 // MaterialValue SNOs used by the viewer (names from the records, A8).
 const int32_t MV_HAIR_ROOT = 312177, MV_HAIR_MID = 860736, MV_HAIR_TIP = 312178;
-const int32_t SLOT_HAIR_ALPHA = 19, SLOT_HAIR_GRADIENT = 96, SLOT_ROUGHNESS = 62, SLOT_METALNESS = 63, SLOT_AO = 81, SLOT_EMISSIVE = 86;
+const int32_t SLOT_HAIR_ALPHA = 19, SLOT_HAIR_GRADIENT = 96, SLOT_ROUGHNESS = 62, SLOT_METALNESS = 63, SLOT_AO = 81, SLOT_EMISSIVE = 86, SLOT_EMISSIVE_GRADIENT = 89;
 const int32_t MV_COLOR_GLOBAL_TINT = 151905;
 // A9i. A crystal material: its shader map's name says "crystal", or it lists the value "Crystal
 // Mask Bias" (a cloth twin of a crystal material: druM_stor199_TRS_cloth_mat) under a shader that

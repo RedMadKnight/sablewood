@@ -294,22 +294,15 @@ func _build_ui() -> void:
 	vpc.stretch = true
 	vpc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vpc.gui_input.connect(func(e):
-		# play: a left click sends the hero there; the camera keeps the right drag and the wheel
-		if hero != null and e is InputEventMouseButton and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
-			if (e as InputEventMouseButton).pressed:
-				hero.click((e as InputEventMouseButton).position)
-			vpc.accept_event()
-			return
-		if hero != null and e is InputEventMouseButton and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT and (e as InputEventMouseButton).pressed:
-			hero.attack()   # B.2: a right click hits the nearest enemy
-			vpc.accept_event()
-			return
-		# Ours: the middle button uses the bar's first skill, until the HUD's bar takes the
-		# game's own keys (hud.gd: the skills' input is not done)
-		if hero != null and e is InputEventMouseButton and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_MIDDLE and (e as InputEventMouseButton).pressed:
-			hero.skill()
-			vpc.accept_event()
-			return
+		# play: the mouse's buttons do what they are bound to (controls.gd); the camera keeps the wheel and what is left
+		if hero != null and e is InputEventMouseButton:
+			var b := e as InputEventMouseButton
+			var action := Controls.action_of(Controls.read(b))
+			if action == "primary":
+				hero.click(b.position)
+			if action == "primary" or (action != "" and hero.act(action)) or (not b.pressed and b.button_index == MOUSE_BUTTON_LEFT):
+				vpc.accept_event()
+				return
 		if camera and camera.handle(e):
 			vpc.accept_event())
 	mid.add_child(vpc)
@@ -1875,6 +1868,7 @@ var OCCLUDE_RISE: Array:
 const Decals = preload("res://viewer/decals.gd")
 const Stats = preload("res://viewer/stats.gd")
 const Rules = preload("res://viewer/rules.gd")
+const Controls = preload("res://viewer/controls.gd")
 const Reading = preload("res://viewer/reading.gd")   # whether the records may be read here and now
 const Combat = preload("res://viewer/combat.gd")
 const Ragdoll = preload("res://viewer/ragdoll.gd")
