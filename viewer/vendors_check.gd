@@ -8,8 +8,8 @@
 # craftsman and saved as res://scratch/vendors_<actor>.png.
 extends SceneTree
 
-const VendorsScript = preload("res://viewer/vendors.gd")
-const UiVendorScript = preload("res://viewer/ui_vendor.gd")
+var VendorsScript = null
+var UiVendorScript = null
 
 const DEFAULT_ACTORS := ["NPC_Frac_Prologue_Vendor_Weapons", "NPC_Frac_Prologue_Vendor_Potions", "TWN_Frac_Nevesk_Service_Healer", "TWN_Frac_Nevesk_Crafter_Blacksmith",
 	"TWN_Frac_Nostrava_Crafter_Blacksmith", "TWN_Scos_Cerrigar_Crafter_Jeweler", "TWN_Scos_Cerrigar_Crafter_Occultist", "TWN_Scos_Cerrigar_Crafter_Alchemist", "TWN_Scos_Cerrigar_Vendor_Gambler", "Stash"]
@@ -18,7 +18,14 @@ const RECIPES_SHOWN := 6
 var failed := 0
 
 
+# The windows name Game, which stands only after _initialize: the scripts are loaded in _run.
 func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	VendorsScript = load("res://viewer/vendors.gd")
+	UiVendorScript = load("res://viewer/ui_vendor.gd")
 	var a := OS.get_cmdline_user_args()
 	var s = ClassDB.instantiate("SwStorage")
 	if a.size() < 2 or s == null or not s.open(a[0]) or not s.load_definitions(a[1]):

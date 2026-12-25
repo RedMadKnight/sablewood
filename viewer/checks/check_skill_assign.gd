@@ -4,8 +4,8 @@ extends SceneTree
 ## For each class: the skill kit's hubs give the window's rows (six at most, six skills at most
 ## in one), and together they hold the kit's arActiveSkillEntries. For the last class the window
 ## is built from the record, filled, and a skill picked in it is put on the bar.
-const Skills := preload("res://viewer/skills.gd")
-const UiSkillAssign := preload("res://viewer/ui_skill_assign.gd")
+var Skills = null
+var UiSkillAssign = null
 
 var _fails := 0
 
@@ -16,7 +16,14 @@ func _say(ok: bool, what: String) -> void:
 		_fails += 1
 
 
+# The windows name Game, which stands only after _initialize: the scripts are loaded in _run.
 func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	Skills = load("res://viewer/skills.gd")
+	UiSkillAssign = load("res://viewer/ui_skill_assign.gd")
 	var a := OS.get_cmdline_user_args()
 	var s = ClassDB.instantiate("SwStorage")
 	if a.size() < 2 or s == null or not s.open(a[0]) or not s.load_definitions(a[1]):
@@ -37,7 +44,7 @@ func _initialize() -> void:
 		if not (ref is Dictionary):
 			continue
 		var name := String(s.sno_info(int(c)).get("name", str(c)))
-		var tree := Skills.read_tree(s, int(ref.get("sno", -1)))
+		var tree = Skills.read_tree(s, int(ref.get("sno", -1)))
 		if tree.is_empty():
 			print("check: %s: no tree" % name)
 			continue
@@ -76,7 +83,7 @@ func _window(s, name: String, tree: Dictionary, active: int) -> void:
 	if _ui == null:
 		_ui = ClassDB.instantiate("SwUi")
 		_ui.build_frames(s)
-	var w := UiSkillAssign.new()
+	var w = UiSkillAssign.new()
 	var built: bool = w.build(s, _ui, int(tree.kit), tree.nodes)
 	_say(built, "%s: the window is built from the ActionBar's record" % name)
 	if not built:

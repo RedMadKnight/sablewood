@@ -6,15 +6,24 @@
 # res://scratch/inventory_<class sno>.png.
 extends SceneTree
 
-const InventoryScript = preload("res://viewer/inventory.gd")
-const UiInventoryScript = preload("res://viewer/ui_inventory.gd")
-const InventoryLook = preload("res://viewer/inventory_look.gd")
-const HeroBody = preload("res://viewer/hero_body.gd")
+var InventoryScript = null
+var UiInventoryScript = null
+var InventoryLook = null
+var HeroBody = null
 
 var failed := 0
 
 
+# The windows name Game, which stands only after _initialize: the scripts are loaded in _run.
 func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	InventoryScript = load("res://viewer/inventory.gd")
+	UiInventoryScript = load("res://viewer/ui_inventory.gd")
+	InventoryLook = load("res://viewer/inventory_look.gd")
+	HeroBody = load("res://viewer/hero_body.gd")
 	var a := OS.get_cmdline_user_args()
 	var s = ClassDB.instantiate("SwStorage")
 	if a.size() < 2 or s == null or not s.open(a[0]) or not s.load_definitions(a[1]):
@@ -61,7 +70,7 @@ func _initialize() -> void:
 		_hands(s, items, cls)
 		_counted(s, items, cls)
 		_look(inv, s, cls)
-		_screen_rules(s, items, cls)
+		await _screen_rules(s, items, cls)
 		if shown_inv == null:
 			shown_class = cls
 			shown_inv = inv
@@ -77,8 +86,8 @@ func _initialize() -> void:
 	var model: Node3D = null
 	var actor := _actor_of(s, shown_class)
 	if actor > 0:
-		var data := InventoryLook.read(s, actor, shown_inv)
-		var built := InventoryLook.make(data)
+		var data = InventoryLook.read(s, actor, shown_inv)
+		var built = InventoryLook.make(data)
 		if built != null:
 			# as the play holds it (scenes.gd): under a node of its own, turned into a Z up space
 			model = Node3D.new()
@@ -188,7 +197,7 @@ func _look(inv, s, cls: int) -> void:
 			if not piece.is_empty() and not inv.slots_for(piece).is_empty() and String(inv.slots_for(piece)[0]) in InventoryLook.SLOTS and inv.equip(piece):
 				put.append("%s %s" % [f, ref.get("name", "?")])
 	print("  look: put on %s" % ", ".join(put))
-	var st := InventoryLook.styles(s, actor, inv)
+	var st = InventoryLook.styles(s, actor, inv)
 	print("  look: actor %d styles %s, parts found for %s, none for %s" % [actor, str(st.styles), str(st.found), str(st.missing)])
 	var worn_armour := 0
 	for slot in InventoryLook.SLOTS:
@@ -201,13 +210,13 @@ func _look(inv, s, cls: int) -> void:
 	# the body in play: made bare (as scenes.gd makes it, no keys), then dressed in what is worn
 	# with the base part and its skeleton kept
 	var bare = InventoryScript.new(s, inv.items, cls, 1)
-	var plain := InventoryLook.read(s, actor, bare)
+	var plain = InventoryLook.read(s, actor, bare)
 	if (plain.glbs as Array).size() < 2:
 		print("  look: the actor has no parts of its own")
 		return
 	var holder := Node3D.new()
 	root.add_child(holder)
-	var first := HeroBody.assemble(plain.glbs, plain.info)
+	var first = HeroBody.assemble(plain.glbs, plain.info)
 	holder.add_child(first)
 	var skeleton = first.find_children("*", "Skeleton3D", true, false)[0]
 	var path := holder.get_path_to(skeleton)
@@ -219,8 +228,8 @@ func _look(inv, s, cls: int) -> void:
 	var lib := AnimationLibrary.new()
 	lib.add_animation("idle", clip)
 	player.add_animation_library("", lib)
-	var data := InventoryLook.read(s, actor, inv)
-	var body := InventoryLook.redress(holder, data)
+	var data = InventoryLook.read(s, actor, inv)
+	var body = InventoryLook.redress(holder, data)
 	var held := []
 	for n in (body.find_children("*", "Node3D", true, false) if body != null else []):
 		if n.has_meta(InventoryLook.HELD_META):
@@ -245,7 +254,7 @@ func _look(inv, s, cls: int) -> void:
 		and holder.get_node_or_null(NodePath(clip.track_get_path(0).get_concatenated_names())) == skeleton)
 	twin.free()
 	# taken off again: the same body bare, nothing held
-	var again := InventoryLook.redress(holder, plain)
+	var again = InventoryLook.redress(holder, plain)
 	var left := 0
 	for n in (again.find_children("*", "Node3D", true, false) if again != null else []):
 		left += 1 if n.has_meta(InventoryLook.HELD_META) else 0
@@ -554,10 +563,12 @@ func _screen_rules(s, items, cls: int) -> void:
 			var l = screen._sub(k, "val")
 			out.append(str(l.text) if l != null else "?")
 		return "/".join(out)
+	await _idle()
 	var before: String = shown.call()
 	var dps: float = inv.weapon_dps()
 	_expect("%s may be dragged to cell 7 of its tab" % slot, screen._can_put(from, to))
 	screen._put(from, to)
+	await _idle()
 	var bare: String = shown.call()
 	_expect("dropped there it is off (numbers %s -> %s)" % [before, bare], not inv.equipped.has(slot) and not inv.cell(tab, 7).is_empty()
 		and (is_zero_approx(dps) or bare != before))
@@ -565,6 +576,7 @@ func _screen_rules(s, items, cls: int) -> void:
 	_expect("it may not be dropped on %s" % other, not screen._can_put(to, screen._slot_cells[other]))
 	_expect("it may be dragged back onto %s" % slot, screen._can_put(to, from))
 	screen._put(to, from)
+	await _idle()
 	_expect("worn again, the numbers are as before (%s)" % shown.call(), inv.equipped.has(slot) and inv.cell(tab, 7).is_empty() and shown.call() == before)
 	for w in aside:
 		_expect("%s, laid aside for the drag, is worn again" % w, inv.equip(aside[w], w))
@@ -593,6 +605,9 @@ func _screen_rules(s, items, cls: int) -> void:
 				if free_at < 0 and int(inv.cell(tab, i).get("sno", 0)) == int(twin.get("sno", -1)):
 					free_at = i
 		if free_at >= 0:
+			await _idle()
+			screen.refresh()
+			await _idle()
 			screen._show_tip(screen._bag_cells[tab][free_at])
 			var heading := ""
 			if screen._tip_worn_box.get_child_count() > 0 and screen._tip_worn_box.get_child(0) is RichTextLabel:
@@ -605,6 +620,15 @@ func _screen_rules(s, items, cls: int) -> void:
 			print("  no room or no copy for the comparison (add left %s)" % str(twin.is_empty()))
 	screen.close()
 	screen.free()
+
+
+# Until the game's worker is free and the screen, which waits for it a frame at a time, has caught up.
+func _idle() -> void:
+	var game = root.get_node_or_null("Game")
+	for i in 2:
+		await process_frame
+		while game != null and game.busy:
+			await process_frame
 
 
 func _expect(what: String, ok: bool) -> void:
