@@ -246,6 +246,8 @@ var _line_v: Texture2D = null
 ## The hero's learned skills (viewer/skills.gd), given by set_skills(): the Abilities page
 ## spends and gives back skill points through it.
 var skills = null
+## The hero's paragon boards (viewer/paragon.gd: to_save() and from_save() for who keeps the hero).
+var paragon = UiPanelPage.Paragon.new()
 var _no_title := ""                          # the game's text for a hero without a title
 var _building := {}                          # screen -> true while its page is being built
 var _failed := {}                            # screen -> true: its dialog could not be built
@@ -627,6 +629,7 @@ func _build_page(screen: String) -> void:
 		if not is_instance_valid(page):
 			return
 		page.set_skills(skills)   # before it is shown: a page built after the panel got them
+		page.set_paragon(paragon)
 		print("inventory: page %s built %s in %d ms" % [screen, str(built), Time.get_ticks_msec() - from])
 		print("inventory: page %s reads: %s" % [screen, "; ".join(UiPanelPage.PanelKit.READ_LOG)])
 		UiPanelPage.PanelKit.READ_LOG.clear()
@@ -2096,9 +2099,81 @@ func picture_pages(prefix: String, wait_frames := 1800, bought_level := 0) -> vo
 				print("inventory: mouse on node %d at %s: rank after left click %d, after right click %d" % [int(n.id), str(at.round()), seen[0], seen[1]])
 				break
 			await _check_assign(page, "%s_page_%s_assign.png" % [prefix, screen])
+			await _check_paragon(page, "%s_page_%s_paragon" % [prefix, screen])
 			skills.level = own_level
 	show_main(MAIN_SCREEN)
 	close()
+
+
+# The paragon tab clicked with the mouse at the level it opens at, with ten points: the board shown;
+# a node beside the start clicked with the left button and with the right; then the way to the gate
+# unlocked and a board attached there, for a picture. All of it is put back after.
+func _check_paragon(page, prefix: String) -> void:
+	var press := func(at: Vector2, button: int):
+		for down in [true, false]:
+			var ev := InputEventMouseButton.new()
+			ev.button_index = button
+			ev.pressed = down
+			ev.position = at
+			ev.global_position = at
+			Input.parse_input_event(ev)
+			for i in 4:
+				await get_tree().process_frame
+	var picture := func(name: String):
+		for i in 10:
+			await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png("%s%s.png" % [prefix, name])
+	var tab := page.panel.find_child(page.TAB_PARAGON, true, false) as Control
+	if tab == null:
+		print("inventory: paragon: no tab")
+		return
+	var at: Vector2 = tab.get_global_transform_with_canvas() * (tab.size / 2.0)
+	var own_level := int(skills.level)
+	await press.call(at, MOUSE_BUTTON_LEFT)
+	if own_level < page.PARAGON_LEVEL:
+		print("inventory: paragon: at level %d the tab opens nothing: %s" % [own_level, str(page.board == null and not page._paragon_reading)])
+	skills.level = page.PARAGON_LEVEL
+	await press.call(at, MOUSE_BUTTON_LEFT)
+	for i in 1200:
+		if page._on_paragon:
+			break
+		await get_tree().process_frame
+	if not page._on_paragon:
+		print("inventory: paragon: the tab at %s opened no board" % str(at))
+		return
+	var had := int(paragon.paragon_level)
+	var held: Dictionary = paragon.to_save()
+	paragon.paragon_level = had + 10
+	await picture.call("")
+	var node: Vector2i = paragon.joined(paragon.start_place())[0]
+	var seen: Array = []
+	for button in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		await press.call(page.board.get_global_transform_with_canvas() * page.board.rect_of(node).get_center(), button)
+		seen.append(paragon.owned.has(node))
+	print("inventory: paragon: view %s, node %s unlocked after left click %s, after right click %s, points left %d" % [str(page.board.get_global_rect()), str(node), str(seen[0]), str(seen[1]), int(paragon.points_left())])
+	paragon.paragon_level = had + 200
+	var gate: Vector2i = paragon.gate_place(Vector2i.ZERO, Vector2i(0, -1))
+	for turn in 60:                          # up from the start, whatever can be unlocked nearest the gate
+		var best = null
+		for p in paragon.owned:
+			for q in paragon.joined(p):
+				if paragon.can_buy(q) == "" and (best == null or Vector2(q).distance_to(Vector2(gate)) < Vector2(best).distance_to(Vector2(gate))):
+					best = q
+		if best == null or paragon.owned.has(gate):
+			break
+		paragon.buy(best)
+	await picture.call("_gate")
+	var put: bool = paragon.attach(int(paragon.order[1]), gate, 1)
+	page.board.zoom = page.board.ZOOM_MIN
+	page.board.centre_on(gate)
+	await picture.call("_boards")
+	print("inventory: paragon: gate %s unlocked %s, second board attached %s, %d nodes unlocked" % [str(gate), str(paragon.owned.has(gate)), str(put), paragon.owned.size()])
+	paragon.paragon_level = had
+	paragon.from_save(held)
+	page.board.zoom = page.board.ZOOM
+	page.board.centre_on(paragon.start_place())
+	page.show_paragon(false)
+	print("inventory: paragon: back on the tree %s" % str(page.tree.visible))
 
 
 # The page's assign button clicked with the mouse: its window opens beside the panel; a skill

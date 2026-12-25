@@ -742,6 +742,7 @@ func _setup_things() -> void:
 		bag.set_stats({"hitpoints": float(hero.life_max)})
 		if skills != null and bag.has_method("set_skills"):
 			bag.set_skills(skills)   # the Abilities page spends and gives back points through skills.gd
+		SaveGame.attach("paragon", bag.paragon)   # its boards; a save without them: the start alone
 	# the things' own sounds (item_sound.gd): put on, picked up, dropped, used, bought, sold, made
 	_step("character panel")
 	var item_sound := ItemSound.new()

@@ -32,9 +32,10 @@
 #   the numbers: points to spend (rule panel.skill_points_per_level a level above the first),
 #     ranks (a skill the hero has: 1);
 #   a screen whose dialog has another name (rule panel.screen_alias).
-# NOT DONE: spending and refunding points, the search box, the paragon page (the tab is shown,
-#   its page is empty), assigning skills to keys, the class pages' own contents other than the
-#   necromancer's list, the activities' tree and its tabs' pages.
+# The paragon tab shows the hero's boards (paragon.gd, drawn by ui_paragon_board.gd) in the
+#   tree's place.
+# NOT DONE: the search box, the class pages' own contents other than the necromancer's list, the
+#   activities' tabs' pages, the paragon page's glyphs, statistics and choice of a board to attach.
 extends Control
 
 signal close_asked
@@ -42,6 +43,8 @@ signal close_asked
 const PanelKit = preload("res://viewer/ui_panel_kit.gd")
 const UiDialog = preload("res://viewer/ui_dialog.gd")
 const UiSkillAssign = preload("res://viewer/ui_skill_assign.gd")
+const Paragon = preload("res://viewer/paragon.gd")
+const UiParagonBoard = preload("res://viewer/ui_paragon_board.gd")
 const Rules = preload("res://viewer/rules.gd")
 
 const GROUP_UI := 46
@@ -52,6 +55,7 @@ const TREE_HOST := "SkillNodes"              # Template_SkillTree: the control t
 const TREE_WINDOW := "ZoomScrollWrapper"     # what the game scrolls and zooms
 const TREE_BACKGROUND := "Background"        # the tree's ground, 6300 x 6300 around the middle
 const POINTS_TEXT := "SkillPointsAvailable"
+const POINTS_TITLE := "SkillPointsAvailableText"
 const LEVEL_TEXT := "level_character_val"
 const UNIT_STACK := "UnitStack"              # NecromancerMechanic: the list of unit kinds
 const UNIT_TEMPLATE := "Template_UnitEntry"
@@ -128,7 +132,8 @@ const CENTRED_ROWS := ["KBM_Stack", "Tabs"]
 const TAB_TREE := "Tab_SkillTree"
 const TAB_PARAGON := "Tab_Paragon"
 const PARAGON_LOCKED := [4276, "ParagonLocked"]
-# Ours: the level the paragon board opens at (not found in a record).
+# The level the paragon board opens at. HYPOTHESIS: GlobalData's unnamed field unk_3c98a40, 70, is
+# this level: it stands right before nParagonPointsEarnedPerLevel.
 static var PARAGON_LEVEL: int = Rules.whole("panel.paragon_level", 70)
 const SKILL_TREE_DIALOG := 546515            # SkillTree
 const TREE_TEMPLATE := "Template_SkillTree"
@@ -193,6 +198,12 @@ var _assign: UiSkillAssign = null             # the window of the skills for the
 var _assign_reading := false
 var _paragon_locked := ""                     # "Mistrzostwo (poz. {s1})"
 var _paragon_open := ""                       # the tab's own text
+## The hero's paragon boards (paragon.gd), given by set_paragon().
+var paragon = null
+var board: UiParagonBoard = null              # their view, made when the tab is first opened
+var _on_paragon := false                      # the paragon tab is the one chosen
+var _paragon_reading := false
+var _points_title := ""                       # the skill points' own title
 var _area := Vector2.ZERO                     # the screen the page was last laid out on
 var plan := 0                                 # the activities' tree shown
 var _plans: Array = []                        # the activities' trees: {id, name, nodes, lines}
@@ -350,6 +361,83 @@ func _clicked(control_name: String, _control) -> void:
 		close_asked.emit()
 	elif control_name.begins_with(PLAN_TAB):
 		show_plan(int(control_name.trim_prefix(PLAN_TAB)))
+	elif control_name in [TAB_TREE, TAB_PARAGON]:
+		show_paragon(control_name == TAB_PARAGON)
+
+
+## Gives the page the hero's paragon boards.
+func set_paragon(p_paragon) -> void:
+	if paragon == p_paragon:
+		return
+	if paragon != null and paragon.changed.is_connected(_paragon_changed):
+		paragon.changed.disconnect(_paragon_changed)
+	paragon = p_paragon
+	if paragon != null:
+		paragon.changed.connect(_paragon_changed)
+	_numbers()
+
+
+func _paragon_changed() -> void:
+	if _on_paragon:
+		_numbers()
+
+
+## Chooses the paragon's tab (its boards in the tree's place) or the tree's. The boards are read on
+## the worker the first time; below the level they open at the tab does nothing.
+func show_paragon(on: bool) -> void:
+	if tree == null or paragon == null or on == _on_paragon or not _plans.is_empty():
+		return
+	if on and not paragon.is_open():
+		return
+	if on and board == null:
+		_read_paragon()
+		return
+	_on_paragon = on
+	tree.visible = not on
+	if board != null:
+		board.visible = on
+	if _assign != null and on:
+		_assign.visible = false
+	for c in panel.find_children(TAB_TREE, "Button", true, false):
+		kit.chosen(c as Button, not on)
+	for c in panel.find_children(TAB_PARAGON, "Button", true, false):
+		kit.chosen(c as Button, on)
+	_numbers()
+	_fit_tree()
+
+
+func _read_paragon() -> void:
+	if _paragon_reading:
+		return
+	var cls := int(hero.get("class", -1))
+	var had: Dictionary = {"nodes": paragon.nodes} if paragon.ready() else {}
+	var from := Time.get_ticks_msec()
+	var work := func():
+		var data: Dictionary = had if not had.is_empty() else Paragon.read_class(storage, cls)
+		var look: Dictionary = UiParagonBoard.read_look(storage, kit, _part) if not data.is_empty() else {}
+		if not look.is_empty():
+			UiParagonBoard.read_icons(kit, look, data.nodes)
+		return {"data": data, "look": look}
+	var done := func(got):
+		_paragon_reading = false
+		if not (got is Dictionary) or (got.look as Dictionary).is_empty() or panel == null or not is_instance_valid(panel):
+			return
+		if not paragon.ready():
+			paragon.set_boards(got.data)
+		if not paragon.ready():
+			return
+		board = UiParagonBoard.new(paragon, got.look)
+		tree.get_parent().add_child(board)
+		tree.get_parent().move_child(board, tree.get_index() + 1)
+		print("panel page: paragon boards read in %d ms, %d attached" % [Time.get_ticks_msec() - from, paragon.attached.size()])
+		show_paragon(true)
+	if not run.is_valid() or not is_inside_tree():
+		done.call(work.call())
+		return
+	_paragon_reading = true
+	if not run.call(work, done):
+		_paragon_reading = false
+		get_tree().process_frame.connect(_read_paragon, CONNECT_ONE_SHOT)   # the worker is busy
 
 
 # Reads a tree not read yet (through the worker when there is one) and shows it if its tab is
@@ -497,7 +585,9 @@ func _wire_skill_buttons() -> void:
 
 
 func _refund_all() -> void:
-	if _bought():
+	if _on_paragon:
+		paragon.refund_all()
+	elif _bought():
 		skills.refund_all()
 
 
@@ -511,7 +601,7 @@ func _refund_all() -> void:
 # empty slot, or to its first slot when none is empty.
 const ASSIGN_FOOT := 170.0
 func _assign_next() -> void:
-	if not _bought():
+	if not _bought() or _on_paragon:
 		return
 	if not Rules.flag("panel.assign_window", true):
 		_assigning = true
@@ -607,13 +697,29 @@ func _numbers() -> void:
 	var points := maxi(0, (level - 1) * POINTS_PER_LEVEL - maxi(0, (hero.get("skills", []) as Array).size() - 1))
 	if skills != null and skills.ready():
 		points = int(skills.points_left())   # skills.gd counts them (its rules)
+	if paragon != null:
+		paragon.level = level
+	if _on_paragon:
+		points = int(paragon.points_left())
+	for c in panel.find_children(POINTS_TITLE, "Label", true, false):
+		if _points_title == "":
+			_points_title = (c as Label).text
+		var title := String(board.look.TEXTS.title) if _on_paragon and board != null else _points_title
+		if title != "":
+			(c as Label).text = title
+	# the number takes its width from what it says (eResizeToFit): with another count of digits the
+	# page is laid out again, or "181" shows its middle digit alone
+	var longer := false
 	for c in panel.find_children(POINTS_TEXT, "Label", true, false):
+		longer = longer or (c as Label).text.length() != str(points).length()
 		(c as Label).text = str(points)
 	for c in panel.find_children(TAB_PARAGON, "Button", true, false):
 		if _paragon_open == "":
 			_paragon_open = (c as Button).text
 		(c as Button).text = _paragon_locked.replace("{s1}", str(PARAGON_LEVEL)) if _paragon_locked != "" and level < PARAGON_LEVEL else _paragon_open
 	_slots()
+	if longer and _area != Vector2.ZERO:
+		place(_area)
 
 
 # Texts the game fills at run time from what the server keeps ("{s1}/10": a weapon's
@@ -865,6 +971,11 @@ func _fit_tree() -> void:
 	tree._whole()
 	tree._arrange()
 	tree.queue_redraw()
+	if board != null:
+		board.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		board.size = tree.size
+		board.global_position = tree.global_position
+		board.queue_redraw()
 
 
 ## Reads what the page shows from the game's files, once: through the worker when there is one.
