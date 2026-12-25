@@ -2114,13 +2114,13 @@ String SwStorage::nav_column(Vector3 at, int below, int above) {
 	return S(out);
 }
 
-PackedVector3Array SwStorage::nav_path(Vector3 from, Vector3 to) {
+PackedVector3Array SwStorage::nav_path(Vector3 from, Vector3 to, float near_by) {
 	PackedVector3Array out;
 	if (!nav_) {
 		error_ = "no navigation grid (nav_build first)";
 		return out;
 	}
-	for (auto &p : nav_->smooth(nav_->find_path({float(from.x), float(from.y), float(from.z)}, {float(to.x), float(to.y), float(to.z)})))
+	for (auto &p : nav_->smooth(nav_->find_path({float(from.x), float(from.y), float(from.z)}, {float(to.x), float(to.y), float(to.z)}, 2000000, near_by)))
 		out.push_back(Vector3(p[0], p[1], p[2]));
 	if (out.is_empty()) {
 		std::array<int, 3> a{}, b{};
@@ -2129,6 +2129,13 @@ PackedVector3Array SwStorage::nav_path(Vector3 from, Vector3 to) {
 				   (sb ? "snaps to " + std::to_string(b[0]) + "," + std::to_string(b[1]) + "," + std::to_string(b[2]) : std::string("has no standing place")) +
 				   ", expanded " + std::to_string(nav_->last_expanded));
 	}
+	return out;
+}
+
+Array SwStorage::nav_last() const {
+	Array out;
+	out.push_back(nav_ ? int64_t(nav_->last_expanded) : int64_t(0));
+	out.push_back(nav_ && nav_->last_reached);
 	return out;
 }
 
@@ -2483,7 +2490,8 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("bank_file_ogg", "bank", "index"), &SwStorage::bank_file_ogg);
 	ClassDB::bind_method(D_METHOD("find_path_chunks", "chunks", "from", "to"), &SwStorage::find_path_chunks);
 	ClassDB::bind_method(D_METHOD("nav_build", "chunks", "marker_sets"), &SwStorage::nav_build, DEFVAL(PackedInt32Array()));
-	ClassDB::bind_method(D_METHOD("nav_path", "from", "to"), &SwStorage::nav_path);
+	ClassDB::bind_method(D_METHOD("nav_path", "from", "to", "near_by"), &SwStorage::nav_path, DEFVAL(0.0f));
+	ClassDB::bind_method(D_METHOD("nav_last"), &SwStorage::nav_last);
 	ClassDB::bind_method(D_METHOD("nav_stale"), &SwStorage::nav_stale);
 	ClassDB::bind_method(D_METHOD("nav_begin", "chunks"), &SwStorage::nav_begin, DEFVAL(Array()));
 	ClassDB::bind_method(D_METHOD("nav_let_go"), &SwStorage::nav_let_go);

@@ -36,6 +36,7 @@ var ambient = null           # ambient.gd: the actors whose bodies block the her
 var bodies = null            # bodies.gd: the things that only stand in the way (scenes.gd sets this)
 var stuck := 0.0             # seconds a path step has been held up by an actor's body
 var look_offset := Vector3(0, 0, 1.0)  # the observer's wvLookAtOffsetVector (scenes.gd _play_camera)
+const POCKET := 200          # ours: a search that went through no more places than this (0.5 m each way) was shut in
 const GOAL_REACH := 2.5      # ours: how far from an unreachable target the hero may stop (m); NPC actors' flNPCInteractDistance is 2.5
 const INTERACT_REACH := 1.2  # ours: how far from an actor's body the hero uses it (m); a door's flOperationRadius is 0
 var interact_with = null     # the ambient actor a click sent the hero to
@@ -434,8 +435,8 @@ func _ground_hits(o: Vector3, d: Vector3) -> Array:
 # A path that starts where the walker stands: the grid snaps a start to the nearest floor, which
 # may be one above or below (a roof over the hero: he would be lifted onto it). START_RISE ours.
 const START_RISE := 1.0
-func _nav(from: Vector3, to: Vector3) -> PackedVector3Array:
-	var p: PackedVector3Array = storage.nav_path(from, to)
+func _nav(from: Vector3, to: Vector3, near_by := 0.0) -> PackedVector3Array:
+	var p: PackedVector3Array = storage.nav_path(from, to, near_by)
 	if p.size() >= 2 and absf(p[0].z - position.z) > START_RISE:
 		return PackedVector3Array()
 	return p
@@ -478,47 +479,39 @@ func go_to(target: Vector3, far := false) -> void:
 		path_i = 1
 		print("hero: the target %s lies in a chunk not read yet; %d points towards it" % [target, path.size()])
 		return
-	path = _nav(position, target)
-	if path.size() < 2:
+	# The target itself may be where no one walks: a person stands on a stage or behind a counter
+	# (Nevesk's Vani and Oswen by the stocks, 0.8 m over the square), and the game's hero talks from
+	# where he can stand, within the NPC's interact distance: the search that finds the target
+	# closed gives the way to the nearest place by it (ours: GOAL_REACH).
+	path = _nav(position, target, GOAL_REACH)
+	var last: Array = storage.nav_last()   # [places gone through, whether the target was reached]
+	var why := "" if last[1] else str(storage.get_error())
+	if (path.size() < 2 or not last[1]) and (last[1] or int(last[0]) <= POCKET):
 		# the hero may stand in a pocket of the grid (pushed into a prop's edge): try from
 		# points round him, up to 1.5 m away (ours)
+		var out := PackedVector3Array()
+		var open_ground := false   # a search over open ground found no way: from the next point it would be the same
 		for r in [0.5, 1.0, 1.5]:
 			for k in 8:
 				var a := TAU * k / 8.0
-				var p: PackedVector3Array = _nav(position + Vector3(cos(a) * r, sin(a) * r, 0), target)
-				if p.size() >= 2:
-					path = p
+				var p := _nav(position + Vector3(cos(a) * r, sin(a) * r, 0), target, GOAL_REACH)
+				var l: Array = storage.nav_last()
+				open_ground = not l[1] and int(l[0]) > POCKET
+				if p.size() >= 2 and (l[1] or open_ground):
+					out = p
+					last = l
+				if out.size() >= 2 or open_ground:
 					break
-			if path.size() >= 2:
-				print("hero: no path from where he stands; going from %.1f m aside" % r)
+			if out.size() >= 2 or open_ground:
+				if out.size() >= 2:
+					print("hero: no path from where he stands; going from %.1f m aside" % r)
 				break
-	if path.size() < 2:
-		# the target itself may be where no one walks: a person stands on a stage or behind a
-		# counter (Nevesk's Vani and Oswen by the stocks, 0.8 m over the square), and the game's
-		# hero talks from where he can stand, within the NPC's interact distance. The nearest
-		# ring round the target that can be reached, its shortest way (ours: GOAL_REACH).
-		var why: String = str(storage.get_error())
-		var r := 0.5
-		while r <= GOAL_REACH and path.size() < 2:
-			var best := PackedVector3Array()
-			var best_len := INF
-			for k in 12:
-				var a := TAU * k / 12.0
-				var p: PackedVector3Array = _nav(position, target + Vector3(cos(a) * r, sin(a) * r, 0))
-				if p.size() < 2:
-					continue
-				var l := 0.0
-				for i in range(1, p.size()):
-					l += p[i].distance_to(p[i - 1])
-				if l < best_len:
-					best_len = l
-					best = p
-			if best.size() >= 2:
-				path = best
-				print("hero: no way onto the target itself (%s); going to %.1f m from it" % [why, r])
-			r += 0.5
+		if out.size() >= 2:
+			path = out
+	if path.size() >= 2 and not last[1]:
+		print("hero: no way onto the target itself; going to %.1f m from it" % path[-1].distance_to(target))
 	path_i = 1
-	print("hero: path to %s, %d points%s" % [target, path.size(), (" (" + storage.get_error() + ")") if path.is_empty() else ""])
+	print("hero: path to %s, %d points%s" % [target, path.size(), (" (" + why + ")") if path.is_empty() else ""])
 	if OS.get_cmdline_user_args().has("--path-check"):
 		_path_check()
 	if path.size() < 2:

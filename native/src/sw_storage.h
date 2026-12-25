@@ -252,7 +252,11 @@ public:
 	void watch_reads(const godot::Callable &report);
 	void worker_reads(bool on);
 	int64_t foreign_reads() const { return foreign_reads_.load(); }
-	PackedVector3Array nav_path(Vector3 from, Vector3 to);
+	// `near_by`: with the goal closed, the way to the place nearest to it that can be reached, at
+	// most so many metres from it (NavGrid::find_path). nav_last: [the places the last search went
+	// through, whether it came to the goal itself].
+	PackedVector3Array nav_path(Vector3 from, Vector3 to, float near_by = 0.0f);
+	Array nav_last() const;
 	// W6r: obstacles that come and go with the quest's progress: whether any changed, the grid built
 	// again beside the one in use (on a worker, in parts), and the exchange of the two.
 	bool nav_stale();

@@ -101,9 +101,11 @@ public:
 
 	// A path between two points in metres: the centre of the floor of each standing place on it,
 	// start and goal included. Empty when there is no path (or either end has no standing place).
-	// max_nodes bounds the search.
+	// max_nodes bounds the search. With `near_by` (metres), a goal that cannot be reached gives the
+	// way to the reached place nearest to it, no farther from it than that (last_reached says
+	// which it was): the one search that found the goal closed also knows every place there is.
 	std::vector<std::array<float, 3>> find_path(const std::array<float, 3> &from, const std::array<float, 3> &to,
-												size_t max_nodes = 2000000) const;
+												size_t max_nodes = 2000000, float near_by = 0.0f) const;
 
 	// S8 M3. Straightens a path from find_path: from each point, the farthest later point (up to 80
 	// on) that can
@@ -117,6 +119,7 @@ public:
 	std::map<uint32_t, size_t> obstacle_flags;  // (mesh uFlags << 16 | triangle game flags) -> steep triangles laid as obstacles
 	size_t floor_voxels = 0;  // W6q: floor samples laid from props' upward collision
 	mutable size_t last_expanded = 0;                         // standing places the last find_path expanded
+	mutable bool last_reached = false;                        // whether it reached the goal itself
 	std::vector<std::array<int, 3>> *reached_out = nullptr;  // when set, find_path fills it with every place it reached
 
 private:

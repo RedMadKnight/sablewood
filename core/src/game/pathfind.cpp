@@ -451,8 +451,11 @@ bool NavGrid::snap(const std::array<float, 3> &p, std::array<int, 3> &out, int r
 	return found;
 }
 
-std::vector<std::array<float, 3>> NavGrid::find_path(const std::array<float, 3> &from, const std::array<float, 3> &to, size_t max_nodes) const {
+std::vector<std::array<float, 3>> NavGrid::find_path(const std::array<float, 3> &from, const std::array<float, 3> &to, size_t max_nodes,
+													  float near_by) const {
 	std::vector<std::array<float, 3>> path;
+	last_expanded = 0;
+	last_reached = false;
 	std::array<int, 3> s, g;
 	if (!snap(from, s) || !snap(to, g)) return path;
 	auto h = [&](int x, int y, int z) {
@@ -522,6 +525,23 @@ std::vector<std::array<float, 3>> NavGrid::find_path(const std::array<float, 3> 
 			Node n = node_of(kv.first);
 			reached_out->push_back({n.x, n.y, n.z});
 		}
+	last_reached = reached;
+	if (!reached && near_by > 0) {
+		// by rings half a metre wide round the goal; in the nearest one, the shortest way
+		int ring = 0;
+		float cost = 0;
+		uint64_t best = 0;
+		bool any = false;
+		for (auto &kv : seen) {
+			Node n = node_of(kv.first);
+			float dx = (float(n.x) + 0.5f) * STEP - to[0], dy = (float(n.y) + 0.5f) * STEP - to[1], dz = float(n.z) * STEP - to[2];
+			if (dx * dx + dy * dy > near_by * near_by) continue;
+			int r = int(std::sqrt(dx * dx + dy * dy + dz * dz) / 0.5f);
+			if (any && (r > ring || (r == ring && (kv.second.cost > cost || (kv.second.cost == cost && kv.first > best))))) continue;
+			any = true, ring = r, cost = kv.second.cost, best = kv.first;
+		}
+		if (any && best != sk) gk = best, reached = true;
+	}
 	if (!reached) return path;
 	for (uint64_t k = gk;;) {
 		Node n = node_of(k);

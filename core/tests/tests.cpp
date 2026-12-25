@@ -1018,6 +1018,15 @@ void test_pathfind() {
 	for (int y = 58; y < 64; ++y)
 		for (int x = 0; x < 64; ++x) e.free[size_t(y * 64 + x)] = ~uint64_t(15);
 	game::NavGrid g3({e});
+	{
+		// a goal on ground 1.5 m up that nothing leads to: no way, or the way to the nearest place below it
+		auto none = g3.find_path({2.5f, 2.5f, 0.5f}, {5.25f, 31.25f, 2.0f});
+		CHECK(none.empty() && !g3.last_reached && g3.last_expanded > 100);
+		auto by = g3.find_path({2.5f, 2.5f, 0.5f}, {5.25f, 31.25f, 2.0f}, 2000000, 3.0f);
+		CHECK(!by.empty() && !g3.last_reached && std::abs(by.back()[0] - 5.25f) <= 1.5f && by.back()[1] == 28.75f && by.back()[2] == 0.5f);
+		CHECK(g3.find_path({2.5f, 2.5f, 0.5f}, {5.25f, 31.25f, 2.0f}, 2000000, 1.0f).empty());
+		CHECK(!g3.find_path({2.5f, 2.5f, 0.5f}, {5.25f, 20.25f, 0.5f}, 2000000, 3.0f).empty() && g3.last_reached);
+	}
 	CHECK(g3.find_path({2.5f, 2.5f, 0.5f}, {5.0f, 30.5f, 2.0f}).empty() || g3.find_path({2.5f, 2.5f, 0.5f}, {5.0f, 30.5f, 2.0f}).back()[1] < 29.0f);
 }
 
