@@ -718,7 +718,8 @@ func attach(p_ambient, p_hero) -> void:
 
 # What the hero's blow takes from `a`, and what `a` then does. To be called at the clip's
 # contact time (hero_attack().hit_at) in place of ambient.hurt's plain subtraction: the damage
-# is stats.hit_damage (the power's share of the weapon's damage, the class scalar, the spread);
+# is stats.hit_damage (the power's share of the weapon's damage, the class scalar, the spread, what
+# the hero wears), a critical blow by the chance and the size his things give;
 # ambient.hurt keeps the life and plays the death; then the hit reaction or the body's fading
 # is started here. Returns the damage dealt.
 func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
@@ -727,6 +728,10 @@ func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 	var damage: float = stats.hit_damage(basic, level, rng.randf())
 	if damage <= 0.0:
 		return 0.0   # a power that deals no damage (a shout, a guard) does nothing to it
+	var chance: float = stats.crit_chance(basic)
+	if chance > 0.0 and rng.randf() < chance:   # nothing is drawn without a chance
+		damage *= stats.crit_factor(basic)
+		print("combat: a critical blow, x%.2f: %.1f" % [stats.crit_factor(basic), damage])
 	# the blow's kind of damage picks the death (ambient.gd hurt), the hero's place its push
 	ambient.hurt(a, damage, int(basic.get("damage_type", 0)), (hero as Node3D).position if hero is Node3D else Vector3.INF)
 	if a.get("dead", false):
@@ -804,7 +809,7 @@ func _died(a: Dictionary) -> void:
 # Experience for the hero, and the levels it brings: while he has what his level needs
 # (stats.xp_to_next: ExperienceTable.nDeltaXP) and is below the table's last level, the level
 # rises and the rest is carried over. Each level sets his life to that level's
-# (stats.player_life: flHealthBase x LevelScaling.flHPScalar) and to the full of it (ours: the
+# (stats.hero_life: flHealthBase x LevelScaling.flHPScalar and what he wears) and to the full of it (ours: the
 # game's own gifts of a level, the skill point among them, are not given yet). Returns the
 # levels gained.
 signal experience_gained(amount: int, total: int, needed: int)
@@ -840,7 +845,7 @@ func gain(amount: int) -> int:
 	if gained > 0:
 		hero.set("level", level)
 		if "life_max" in hero and float(hero.get("life_max")) > 0.0:
-			hero.set("life_max", stats.player_life(level))
+			hero.set("life_max", stats.hero_life(level))
 			hero.set("life", float(hero.get("life_max")))
 		if ambient != null and "level" in ambient:
 			ambient.level = level   # the monsters stand at his level (ambient.gd life_of)
@@ -855,6 +860,20 @@ func gain(amount: int) -> int:
 		print("combat: level %d (experience %d of %d)" % [level, have, stats.xp_to_next(level)])
 		levelled.emit(level)
 	return gained
+
+
+# The hero's whole life counted again after what he wears has changed (stats.wear). Ours: he keeps the
+# share of it he had, so putting a thing on or off neither heals nor hurts.
+func worn_changed() -> void:
+	if hero == null or not ("life_max" in hero) or not ("level" in hero) or float(hero.get("life_max")) <= 0.0:
+		return
+	var had := float(hero.get("life_max"))
+	var most: float = stats.hero_life(int(hero.get("level")))
+	if is_equal_approx(most, had):
+		return
+	hero.set("life", most * clampf(float(hero.get("life")) / had, 0.0, 1.0))
+	hero.set("life_max", most)
+	print("combat: the hero's whole life %.1f, was %.1f" % [most, had])
 
 
 # A monster's fighting state, made on first need; {} for what is no monster (a person, a thing).
@@ -1045,7 +1064,8 @@ func tick(dt: float) -> void:
 
 func _blow(a: Dictionary, atk: Dictionary) -> void:
 	var level: int = int(hero.get("level")) if "level" in hero else 1
-	var damage: float = stats.monster_damage(float(atk.scalar), level)
+	var through: float = stats.let_through(level, int(atk.get("damage_type", 0)))
+	var damage: float = stats.monster_damage(float(atk.scalar), level) * through
 	var had: float = float(hero.get("life")) if "life" in hero else 0.0
 	if "life" in hero and had > 0.0:
 		hero.set("life", maxf(0.0, had - damage))

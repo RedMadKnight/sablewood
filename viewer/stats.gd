@@ -8,7 +8,7 @@
 #                                                              when something else asks for it)
 #                                    .fIsNPC                   a person, not to be hurt
 # Ours: how they go together (base x the level's scalar): the game's
-# formula is in its code, and gear, attributes, rarity and difficulty are not counted yet; a
+# formula is in its code; rarity and difficulty are not counted yet; a
 # monster's level taken as the hero's (HYPOTHESIS: the game reads it from MonsterLevelCurves by the player's);
 # NPCs taking no harm.
 extends RefCounted
@@ -31,6 +31,9 @@ func _init(p_storage) -> void:
 	if g is Dictionary and g.get("ptContent") is Array and not (g.ptContent as Array).is_empty():
 		health_base = float(g.ptContent[0].get("flHealthBase", 0.0))
 		damage_variance = float(g.ptContent[0].get("flDefaultDamageVariance", 0.0))
+		crit_damage = float(g.ptContent[0].get("flPlayerCritDamageScalar", 0.0))
+		most_armor = float(g.ptContent[0].get("flMaxArmorReduction", 0.0))
+		most_resistance = float(g.ptContent[0].get("flMaxResistanceReduction", 0.0))
 	var t = JSON.parse_string(storage.record_json(LEVEL_SCALING))
 	if t is Dictionary and t.get("ptData") is Array and not (t.ptData as Array).is_empty():
 		for r in t.ptData[0].get("tEntries", []):
@@ -140,7 +143,8 @@ func weapon_damage(level: int) -> float:
 #   LevelScaling row:    flClassBaseDamageScalar[8]        1 for every index at every level read
 #   globals (1360):      flDefaultDamageVariance (0.1)     the spread when the payload gives none
 # Ours: how they go together (weapon x share x class scalar x (1 +- spread)): the formula is in
-# the game's code; attributes, gear, criticals, armour and resistances are not counted.
+# the game's code; what the hero wears comes in by damage_factor (below); a critical blow is
+# combat.gd's to draw (crit_chance, crit_factor); a monster's armour is not counted.
 # `roll` in 0..1 picks the place in the spread (0.5: the middle).
 var damage_variance := 0.0
 func hit_damage(basic: Dictionary, level: int, roll := 0.5) -> float:
@@ -151,7 +155,231 @@ func hit_damage(basic: Dictionary, level: int, roll := 0.5) -> float:
 	var v := float(basic.get("variance", 0.0))
 	if v <= 0.0:
 		v = damage_variance
-	return float(basic.get("scalar", 1.0)) * weapon_damage(level) * k * (1.0 + v * (2.0 * clampf(roll, 0.0, 1.0) - 1.0))
+	return float(basic.get("scalar", 1.0)) * weapon_damage(level) * k * (1.0 + v * (2.0 * clampf(roll, 0.0, 1.0) - 1.0)) * damage_factor(basic, level)
+
+
+# ---- the hero's attributes: what the things he wears give in a fight ------------------------
+# From the game:
+#   the attribute table (attribute_table.gd: names, defaults and formulas). Worked out here as it
+#       is written there: <core>_Total, Armor_Total, Resistance_Total#<element>, Default_HP_Max_Total;
+#   the character window's own formulas (UI globals, arEntries[].arValues[].tFormula):
+#       (1 + Damage_Percent_All_From_Skills) * (1 + Multiplicative_Damage_Percent_All_From_Skills) - 1
+#       (1 + Damage_Type_Percent_Bonus#Fire + NonPhysical_Damage_Percent_Bonus) * (1 + Multiplicative_...#Fire) - 1
+#       (1 + Crit_Damage_Percent) * (1 + Multiplicative_Crit_Damage_Percent) * (1 + 0.5) - 1
+#       (Effective_Weapon_Damage_Min + ..._Delta / 2) * (1 + Main_Hand_Damage_Percent_Bonus)
+#       1 - (1 - ComputeResistanceDamageReduction(element)) * (1 - ComputeArmorDamageReduction()),
+#       for the physical element too: armour and resistance both stand against every hit;
+#   globals (1360): flPlayerCritDamageScalar (that 0.5), flMaxArmorReduction, flMaxResistanceReduction;
+#   LevelScaling row: flArmorDamageReductionScalar, nArmorDampingFactor and the two of resistance;
+#   the class's arCoreStatBenefit[1]: the core number behind its damage and flContributionScalar.
+# HYPOTHESIS:
+#   - the share armour takes is scalar x armour / (armour + damping), resistance the same: with the
+#     row's own nPlayerEstimatedArmor it is 0.50 on every row from 1 to 70, with nPlayerIdealArmor
+#     and nPlayerIdealResistance 0.51 to 0.52;
+#   - the plain damage lines add up in one group, whichever they are; every "Multiplicative_" name is a
+#     factor of its own, and several lines of one such name multiply; "Bucketed_" ones add in theirs;
+#   - several Damage_Reduction lines multiply what they let through;
+#   - TableHealthFromFlat(x, level) is x: the lines' flat life is in shown life points (1 to 4 at item
+#     power 1 against a hero's 50, 1226 to 1450 at 900 against 1526 at level 70);
+#   - a blow of the bar or the basic attack is a "skill" for Damage_Percent_All_From_Skills.
+# OURS (rules.gd): fight.core_damage_per_point, what a point of the core number adds (times the class's
+#   scalar), counted against the hero's own number, so a hero with nothing worn hits as before;
+#   fight.crit_base (Crit_Percent_Base: 0 in the table); fight.core_armor_per_point and
+#   fight.core_resistance_per_point (Core_Stat_Minor_Benefit_Scalar_...: 0 in the table).
+# NOT COUNTED: lines for a skill's tag, a weapon kind, the target's state (elite, vulnerable, near ...),
+#   gems, legendary powers, dodge, block, attack speed, and szFlatAttribLevelFormula (as in items.gd).
+# Kept for every Stats alike, as `weapon_hit` is: the scene and the play make their own.
+static var given := {}          # "<name>" or "<name>#<parameter>" -> what the things give of it
+static var core := {}           # core name -> the hero's own number, without things
+static var core_main := ""      # the core number behind his class's damage
+static var core_scalar := 0.0   # its flContributionScalar
+const AttributeTable = preload("res://viewer/attribute_table.gd")
+const CORE_NAMES := ["Strength", "Intelligence", "Willpower", "Dexterity"]   # eContributingCoreStat's order
+
+
+# What `things` give (worn items, or anything of their shape: {base: {armor}, affixes: [{attributes,
+# values, params}]}, as the paragon nodes' sum), `own` core numbers and the class SNO. To be called
+# when any of them changes. A line without `params` is taken as one without a parameter.
+func wear(things: Array, own := {}, class_sno := -1) -> void:
+	given = gather(things) if Rules.flag("fight.gear_counts", true) else {}
+	core = own.duplicate()
+	core_main = ""
+	core_scalar = 0.0
+	var b := _core_benefit(class_sno)
+	if not b.is_empty():
+		core_main = b.name
+		core_scalar = b.scalar
+
+
+var _benefits := {}   # class SNO -> {name, scalar}
+func _core_benefit(class_sno: int) -> Dictionary:
+	if class_sno <= 0 or _benefits.has(class_sno):
+		return _benefits.get(class_sno, {})
+	var r = JSON.parse_string(storage.record_json(class_sno))
+	if not (r is Dictionary):
+		return {}   # not read this time: asked again
+	var out := {}
+	var list = r.get("arCoreStatBenefit", [])
+	if list is Array and list.size() > 1 and list[1] is Dictionary:
+		for k in list[1]:
+			var rows = list[1][k]
+			if rows is Array and not rows.is_empty() and rows[0] is Dictionary and rows[0].has("eContributingCoreStat"):
+				var i := int(rows[0].eContributingCoreStat)
+				if i >= 0 and i < CORE_NAMES.size():
+					out = {"name": CORE_NAMES[i], "scalar": float(rows[0].get("flContributionScalar", 0.0))}
+	_benefits[class_sno] = out
+	return out
+
+
+static func gather(things: Array) -> Dictionary:
+	var out := {}
+	for thing in things:
+		if not (thing is Dictionary):
+			continue
+		var armor := float((thing.get("base", {}) as Dictionary).get("armor", 0.0))
+		if armor > 0.0:
+			_join(out, "Armor", armor)
+		for e in thing.get("affixes", []):
+			var names: Array = e.get("attributes", [])
+			var values: Array = e.get("values", [])
+			var params: Array = e.get("params", [])
+			for i in mini(names.size(), values.size()):
+				if String(names[i]) == "" or values[i] == null:
+					continue
+				var p := int(params[i]) if i < params.size() else -1
+				_join(out, String(names[i]) if p == -1 else "%s#%d" % [names[i], p], float(values[i]))
+	return out
+
+
+static func _join(out: Dictionary, key: String, v: float) -> void:
+	if not out.has(key):
+		out[key] = v
+	elif key.begins_with("Multiplicative_"):
+		out[key] = (1.0 + float(out[key])) * (1.0 + v) - 1.0
+	elif key.begins_with("Damage_Reduction"):
+		out[key] = 1.0 - (1.0 - float(out[key])) * (1.0 - v)
+	else:
+		out[key] = float(out[key]) + v
+
+
+static func _gives(name: String, param := -1) -> float:
+	return float(given.get(name if param == -1 else "%s#%d" % [name, param], 0.0))
+
+
+# The attribute table: name -> {default, param, formula}. A file of the player's own, no record.
+static var _attributes := {}
+func _attribute_row(name: String) -> Dictionary:
+	if _attributes.is_empty():
+		var path: String = AttributeTable.path(storage)
+		var f := FileAccess.open(path, FileAccess.READ) if path != "" else null
+		while f != null and not f.eof_reached():
+			var c := f.get_line().split("|")
+			if c.size() < 7 or not c[1].strip_edges().is_valid_int():
+				continue
+			_attributes[c[2].strip_edges().trim_prefix("`").trim_suffix("`")] = {"default": c[4].strip_edges(),
+				"param": c[5].strip_edges(), "formula": c[6].strip_edges().trim_prefix("`").trim_suffix("`")}
+		if _attributes.is_empty():
+			push_warning("stats: no table of attributes, what the things give is not counted")
+			_attributes[""] = {}
+	return _attributes.get(name, {})
+
+
+# The hero's number of an attribute at `level`: by the table's formula when it has one, else what the
+# things give and his own, else the table's default. `asked` may carry a parameter as the formulas
+# write it ("Resistance_All#NONE"); one that takes a parameter and names none has the caller's.
+# null for what is not known.
+func attribute(asked: String, level: int, param := -1, depth := 0):
+	var name := asked.get_slice("#", 0)
+	if name == "Level":
+		return float(level)
+	var row := _attribute_row(name)
+	if row.is_empty() or depth > 8:
+		return null
+	if asked.contains("#"):
+		var written := asked.get_slice("#", 1)
+		param = int(written) if written.is_valid_int() else -1
+	match name:
+		"Hitpoints_Max": return player_life(level)
+		"Item_Durability_Effectiveness": return 1.0   # ours, as in items.gd: things do not wear out here
+		"Core_Stat_Minor_Benefit_Scalar_Strength": return Rules.num("fight.core_armor_per_point", 0.0)
+		"Core_Stat_Minor_Benefit_Scalar_Intelligence": return Rules.num("fight.core_resistance_per_point", 0.0)
+	if String(row.formula) != "":
+		var toks := _formula_tokens(String(row.formula))
+		if toks.is_empty():
+			return null
+		var st := {"t": toks, "i": 0, "p": {}, "depth": 0, "rank": 1, "bad": false,
+			"attribute": func(n: String): return attribute(n, level, param, depth + 1)}
+		var v = _f_ternary(st)
+		return null if st.bad or int(st.i) < toks.size() else v
+	var key := name if param == -1 or String(row.param) == "" else "%s#%d" % [name, param]
+	var from: float = float(row.default) if String(row.default).is_valid_float() else 0.0
+	return float(given.get(key, from)) + float(core.get(name, 0.0))
+
+
+func _number(asked: String, level: int, param := -1) -> float:
+	var v = attribute(asked, level, param)
+	return float(v) if v != null else 0.0
+
+
+# The hero's whole life at `level` with what he wears; player_life with nothing worn.
+func hero_life(level: int) -> float:
+	var most := _number("Default_HP_Max_Total", level) if not given.is_empty() else 0.0
+	return most if most > 0.0 else player_life(level)
+
+
+# What the attributes make of a blow: 1 with nothing worn.
+func damage_factor(basic: Dictionary, level: int) -> float:
+	if given.is_empty():
+		return 1.0
+	var t := int(basic.get("damage_type", 0))
+	var power := int(basic.get("power", -1))
+	var plain := _gives("Damage_Percent_All_From_Skills") + _gives("Damage_Type_Percent_Bonus", t)
+	var k := (1.0 + _gives("Main_Hand_Damage_Percent_Bonus")) * (1.0 + _gives("Multiplicative_Damage_Percent_All_From_Skills")) \
+		* (1.0 + _gives("Multiplicative_Damage_Type_Percent_Bonus", t)) * (1.0 + _gives("Multiplicative_Direct_Damage_Percent_Bonus")) \
+		* (1.0 + _gives("Bucketed_Multiplicative_Damage")) * (1.0 + _gives("Bucketed_Multiplicative_Damage_Type", t))
+	if t != 0:
+		plain += _gives("NonPhysical_Damage_Percent_Bonus")
+		k *= 1.0 + _gives("Multiplicative_Nonphysical_Damage_Percent_Bonus")
+	if power > 0:
+		plain += _gives("Power_Damage_Percent_Bonus", power)
+		k *= 1.0 + _gives("Multiplicative_Power_Damage_Percent_Bonus", power)
+	if core_main != "":
+		var per := core_scalar * Rules.num("fight.core_damage_per_point", 0.001)
+		var total = attribute(core_main + "_Total", level)
+		if total != null:
+			k *= (1.0 + per * float(total)) / (1.0 + per * float(core.get(core_main, 0.0)))
+	return maxf(0.0, (1.0 + plain) * k)
+
+
+# The chance (0..1) that a blow is a critical one, and what it is multiplied by then.
+var crit_damage := 0.0   # flPlayerCritDamageScalar
+func crit_chance(basic: Dictionary) -> float:
+	return clampf(Rules.num("fight.crit_base", 0.0) + _gives("Crit_Percent_Bonus")
+		+ _gives("Damage_Type_Crit_Percent_Bonus", int(basic.get("damage_type", 0))), 0.0, 1.0)
+
+
+func crit_factor(basic: Dictionary) -> float:
+	var t := int(basic.get("damage_type", 0))
+	var k := (1.0 + _gives("Crit_Damage_Percent")) * (1.0 + _gives("Multiplicative_Crit_Damage_Percent")) * (1.0 + crit_damage) \
+		* (1.0 + _gives("Damage_Type_Crit_Damage_Percent_Bonus", t)) * (1.0 + _gives("Bucketed_Multiplicative_Crit_Damage"))
+	return k * (1.0 + _gives("Non_Physical_Crit_Damage_Percent_Bonus")) if t != 0 else k
+
+
+# The share of a hit of the kind `damage_type` that armour, resistance and the damage reduction
+# worn let through at `level`: 1 with nothing worn.
+var most_armor := 0.0        # flMaxArmorReduction
+var most_resistance := 0.0   # flMaxResistanceReduction
+func let_through(level: int, damage_type := 0) -> float:
+	if given.is_empty():
+		return 1.0
+	var row: Dictionary = _rows.get(level, {})
+	var a := _taken(_number("Armor_Total", level), float(row.get("nArmorDampingFactor", 0)), float(row.get("flArmorDamageReductionScalar", 0.0)), most_armor)
+	var r := _taken(_number("Resistance_Total", level, damage_type), float(row.get("nResistanceDampingFactor", 0)), float(row.get("flResistanceDamageReductionScalar", 0.0)), most_resistance)
+	return (1.0 - a) * (1.0 - r) * clampf(1.0 - _gives("Damage_Reduction"), 0.0, 1.0)
+
+
+static func _taken(have: float, damping: float, scalar: float, most: float) -> float:
+	return clampf(scalar * have / (have + damping), 0.0, most) if have > 0.0 and have + damping > 0.0 else 0.0
 
 
 # What a monster's power deals to the hero, from
@@ -161,7 +389,7 @@ func hit_damage(basic: Dictionary, level: int, roll := 0.5) -> float:
 # (its "weapon" is the item type Natural, with no damage of its own), so MONSTER_DAMAGE_BASE
 # times the hero's whole life at that level stands in for it; flDamageScalarOverride of
 # ptMonsterData (1.33 on the warg and on the skeleton alike) is read but not applied, as
-# flHPScalarOverride is not.
+# flHPScalarOverride is not. Before armour and resistances: combat.gd takes let_through of it.
 # ours (rules.gd fight.monster_damage_base, 2: a bite of 0.02 takes 4 % of the hero's life)
 func monster_damage(scalar: float, level: int) -> float:
 	return scalar * Rules.num("fight.monster_damage_base", 2.0) * player_life(level) * float(_rows.get(level, {}).get("flMonsterDamageScalar", 1.0))
@@ -517,6 +745,8 @@ func _f_unary(st: Dictionary):
 			return 0.0
 	var p: Dictionary = st.p
 	if args == null:
+		if st.has("attribute"):   # an attribute's formula (attribute())
+			return st.attribute.call(name)
 		if name == "sLevel":
 			return float(st.rank)
 		if name.begins_with("SF_") and name.substr(3).is_valid_int():
@@ -567,4 +797,8 @@ func _f_unary(st: Dictionary):
 			return ceilf(float(a[0])) if a.size() == 1 else null
 		"Abs":
 			return absf(float(a[0])) if a.size() == 1 else null
+		"Round":
+			return roundf(float(a[0])) if a.size() == 1 else null
+		"TableHealthFromFlat":   # (flat life, level): HYPOTHESIS, the flat life itself
+			return float(a[0]) if a.size() == 2 else null
 	return null

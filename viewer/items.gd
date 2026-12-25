@@ -1468,6 +1468,7 @@ func _affix_entry(a: Dictionary, kind: String, power: int, rng, at := -1.0) -> D
 		e["flat_levels"] = flats
 	e["values"] = values
 	e["attributes"] = names
+	e["params"] = params   # beside them: an element, a skill, ... (-1: none)
 	e["value"] = values[0] if not values.is_empty() else null
 	e["min"] = lows[0] if not lows.is_empty() else null
 	e["max"] = highs[0] if not highs.is_empty() else null
