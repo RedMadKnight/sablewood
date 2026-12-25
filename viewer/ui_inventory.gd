@@ -27,7 +27,8 @@
 #   scene and the weather weather_paperDoll_<class>) and the panel shows it through its middle,
 #   over the picture ClassBackground, which is also what a drag turns the model by (its onDrag).
 #   Here (set_model): a copy of the hero's own model in a view over ClassBackground, turned by a
-#   drag; that world's scene, light and camera are not read, the view's are ours.
+#   drag. That world is read on the game's worker the first time the panel opens (_doll_room); until
+#   it stands, and where there is none, the model has a view of our own light.
 #   The strip of main pages over the panel (the page's name and key, a tab per page) is
 #   ui_main_tabs.gd; the pages other than this panel (abilities, the class's, activities) are
 #   ui_panel_page.gd, built when their tab is first chosen (_build_page, show_main).
@@ -1625,22 +1626,7 @@ func _layout() -> void:
 		c.position = Vector2.ZERO
 		c.size = (c.get_parent() as Control).size
 	if _model_view != null and _model_view.visible:
-		# Ours: the view is the backdrop from its top down to the weapons' row, so the hero
-		# stands above the weapon slots and not behind them (where on the screen the game's
-		# camera picture lies is in its code).
-		var host := _model_view.get_parent() as Control
-		var room := host.size
-		for g in ([GROUP_ARSENAL, GROUP_ARSENAL_RANGED, GROUP_ARMS[0]] if MODEL_ABOVE_WEAPONS else []):
-			var row := _node(g)
-			if row != null and row.visible and row.get_parent() is Control:
-				var foot := (row.get_parent() as Control).position.y + row.position.y
-				if foot > 1.0 and foot < room.y:
-					room.y = foot
-				break
-		if _model_view.size != room or _model_view.position != Vector2.ZERO:
-			_model_view.position = Vector2.ZERO
-			_model_view.size = room
-			_frame_model()
+		_size_model()
 	# The bag: COLUMNS x ROWS cells across the container, CELL_GAP between two columns.
 	var cols: int = inventory.COLUMNS
 	var rows: int = inventory.ROWS
@@ -2023,8 +2009,8 @@ func _place_tip(c: Control) -> void:
 
 # ---- the hero's model ----
 
-# Ours, all of it (the game's view is the world PaperDoll_<class> with its own camera and
-# weather, not read): the camera's angle of view, the room left round the model, the light, how
+# Ours, all of it, and used only until the game's own view stands (the world PaperDoll_<class>,
+# _doll_room) or without one: the camera's angle of view, the room left round the model, the light, how
 # far a drag of one design pixel turns the model, and the way the model faces at rest.
 static var MODEL_FOV: float = Rules.num("inventory.model_fov", 30.0)
 static var MODEL_ROOM: float = Rules.num("inventory.model_room", 1.12)
@@ -2053,6 +2039,7 @@ func _show_model() -> void:
 	if host == null or source == null:
 		if _model_view != null:
 			_model_view.visible = false
+			_room_on(false)
 		return
 	if _model_view == null:
 		_model_view = SubViewportContainer.new()
@@ -2108,8 +2095,97 @@ func _show_model() -> void:
 	own_clips(source, copy)
 	_model_view.visible = true
 	_model_turn = MODEL_REST_TURN
-	_model_pivot.rotation = Vector3(0.0, _model_turn, 0.0)
+	_turn_model()
+	_room_on(true)
 	_frame_model()
+
+
+# The view's place: the whole of ClassBackground with the game's camera (so the feet stand between the
+# weapon slots, as on pictures of the game). With our own camera, ours: from its top down to the
+# weapons' row, so the hero stands above the weapon slots and not behind them.
+func _size_model() -> void:
+	var host := _model_view.get_parent() as Control
+	var area := host.size
+	var by_game: bool = _doll_view != null and not (_doll_view as Dictionary).is_empty()
+	for g in ([GROUP_ARSENAL, GROUP_ARSENAL_RANGED, GROUP_ARMS[0]] if MODEL_ABOVE_WEAPONS and not by_game else []):
+		var row := _node(g)
+		if row != null and row.visible and row.get_parent() is Control:
+			var foot := (row.get_parent() as Control).position.y + row.position.y
+			if foot > 1.0 and foot < area.y:
+				area.y = foot
+			break
+	if _model_view.size != area or _model_view.position != Vector2.ZERO:
+		_model_view.position = Vector2.ZERO
+		_model_view.size = area
+		_frame_model()
+	if _room != null:
+		_room.position = Vector2.ZERO
+		_room.size = area
+
+
+# The game's world of the doll itself: its scene (a canvas behind the hero and the lamps round him) and
+# its weather, shown by the scene viewer as a backdrop (as the menu's and the wardrobe's). It is read
+# on the game's worker, once, after the panel is open; the model then moves from our view into it.
+# The lamps shine as in every scene of the play (scenes.gd _light), times DOLL_LAMPS, ours; with a cutscene's
+# measure, by the weather's exposure (4), they burnt the canvas white against the game's picture. OURS: whether it is shown (rule inventory.doll_world).
+static var DOLL_WORLD: bool = Rules.flag("inventory.doll_world", true)
+static var DOLL_LAMPS: float = Rules.num("inventory.doll_lamps", 1.0)
+const WeatherScript = preload("res://viewer/weather.gd")
+var _room: Control = null                    # scenes.tscn as a backdrop
+var _room_world: Node3D = null               # its world, once it stands
+var _room_fogs := {}
+
+
+func _doll_room() -> void:
+	if _room != null or not DOLL_WORLD or _model_view == null or not (_doll_view is Dictionary) or int((_doll_view as Dictionary).get("scene", 0)) <= 0:
+		return
+	var g := get_node_or_null("/root/Game") if is_inside_tree() else null
+	if g == null or not bool(g.get("is_open")) or not bool(g.get("has_definitions")) or g.get("storage") != storage:
+		return
+	_room = load("res://viewer/scenes.tscn").instantiate()
+	_room.backdrop = {"scene": int(_doll_view.scene), "camera": _doll_view.camera, "fov": float(_doll_view.fov)}
+	_room.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_room.modulate.a = 0.0                   # nothing of it is seen before it stands
+	_room.backdrop_ready.connect(_on_doll_room, CONNECT_ONE_SHOT)
+	var host := _model_view.get_parent()
+	host.add_child(_room)
+	host.move_child(_room, _model_view.get_index())
+	_size_model()
+
+
+func _on_doll_room(w: Node3D) -> void:
+	_room_world = w
+	var weather: Dictionary = _doll_view.get("weather", {})
+	if not weather.is_empty():
+		WeatherScript.apply(_room, weather, _room_fogs)
+	else:
+		_room.sun.visible = false
+	for l in w.find_children("*", "Light3D", true, false):
+		(l as Light3D).light_energy *= DOLL_LAMPS
+	_room.viewport.scaling_3d_scale = 1.0    # ours: a small picture, at its whole size on every machine
+	_model_port.remove_child(_model_pivot)
+	w.add_child(_model_pivot)
+	_model_port.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_model_view.self_modulate.a = 0.0        # it stays for the mouse
+	_room.modulate.a = 1.0
+	_turn_model()
+	_room_on(visible and _model_view.visible)
+
+
+# A room not seen is neither drawn nor run.
+func _room_on(on: bool) -> void:
+	if _room != null and _room_world != null:
+		_room.visible = on
+		_room.process_mode = Node.PROCESS_MODE_INHERIT if on else Node.PROCESS_MODE_DISABLED
+
+
+# The model as the player turned it: in our view about Y; in the game's world on the hero's spot,
+# about its Z, the Y-up model turned back by the world's own turn.
+func _turn_model() -> void:
+	if _room_world != null:
+		_model_pivot.transform = Transform3D(Basis(Vector3(0, 0, 1), _model_turn), _doll_view.spot) * Transform3D(_room_world.transform.basis.inverse(), Vector3.ZERO)
+	else:
+		_model_pivot.transform = Transform3D(Basis(Vector3.UP, _model_turn), Vector3.ZERO)
 
 
 # The game's own view of the doll, from the class's paper doll world:
@@ -2121,9 +2197,11 @@ func _show_model() -> void:
 #     at his middle, 2.1 m of height in view.
 # HYPOTHESES: which camera (the scene has four; the first that the class record does not name
 # for something else: szWardrobeSnapshotCameraName is one of them); aFOV as the height's angle;
-# a camera looks along its own +X. The scene's lights and backdrop are not read.
+# a camera looks along its own +X.
 # Returns {"at": the camera from the hero's spot, "look": its direction, "fov": degrees}, in
-# the view's Y up space, or {} when the records give none.
+# the view's Y up space, and for _doll_room "scene", "spot" and "camera" (x, y, z, qx, qy, qz, qw) in the
+# scene's and "weather" (WorldDefinition.tEnvironment.snoWeather, weather.gd read); {} when the
+# records give none.
 var _doll_view = null
 var _frame_again := false
 
@@ -2507,7 +2585,13 @@ func _doll_camera() -> Dictionary:
 	var q: Dictionary = cam.transform.get("q", {})
 	var turn := Quaternion(float(q.get("x", 0)), float(q.get("y", 0)), float(q.get("z", 0)), float(q.get("w", 1))).normalized()
 	var from := _scene_point(cam.transform.get("wp", [])) - _scene_point(spot.transform.get("wp", []))
-	_doll_view = {"at": _to_view(from), "look": _to_view(turn * Vector3.RIGHT), "fov": rad_to_deg(float(cam.ptBase[0].get("aFOV", 0.0)))}
+	var place := _scene_point(cam.transform.get("wp", []))
+	var env = world.get("tEnvironment")
+	var weather := _sno_of(env.get("snoWeather")) if env is Dictionary else 0
+	_doll_view = {"at": _to_view(from), "look": _to_view(turn * Vector3.RIGHT), "fov": rad_to_deg(float(cam.ptBase[0].get("aFOV", 0.0))),
+		"scene": scene_sno, "spot": _scene_point(spot.transform.get("wp", [])),
+		"camera": [place.x, place.y, place.z, turn.x, turn.y, turn.z, turn.w],
+		"weather": WeatherScript.read(storage, weather) if weather > 0 else {}}
 	return _doll_view
 
 
@@ -2536,6 +2620,8 @@ func _frame_model() -> void:
 		_model_camera.look_at_from_position(doll.at, (doll.at as Vector3) + (doll.look as Vector3), Vector3.UP)
 		_model_camera.near = 0.1
 		_model_camera.far = (doll.at as Vector3).length() * 4.0 + 10.0
+		_size_model.call_deferred()          # the whole backdrop, now that the camera is known
+		_doll_room.call_deferred()
 		return
 	_model_camera.fov = MODEL_FOV
 	var box := AABB()
@@ -2571,7 +2657,7 @@ func _frame_model() -> void:
 func _model_input(e: InputEvent) -> void:
 	if e is InputEventMouseMotion and ((e as InputEventMouseMotion).button_mask & MOUSE_BUTTON_MASK_LEFT) != 0 and _model_pivot != null:
 		_model_turn += (e as InputEventMouseMotion).relative.x * MODEL_DRAG
-		_model_pivot.rotation = Vector3(0.0, _model_turn, 0.0)
+		_turn_model()
 
 
 func _drop_model() -> void:
@@ -2581,6 +2667,7 @@ func _drop_model() -> void:
 			old.queue_free()
 	if _model_view != null:
 		_model_view.visible = false
+	_room_on(false)
 
 
 # ---- opening ----

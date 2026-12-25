@@ -170,6 +170,8 @@
 	"inventory.model_drag": {"value": 0.012, "min": 0.001, "max": 0.1, "step": 0.001, "text": "Model w ekwipunku: obrót postaci na piksel przeciągnięcia myszą (radiany)."},
 	"inventory.model_rest_turn": {"value": 0.0, "min": -3.15, "max": 3.15, "step": 0.05, "text": "Model w ekwipunku: obrót postaci po otwarciu ekranu (radiany)."},
 	"inventory.model_above_weapons": {"value": true, "text": "Model w ekwipunku: widok kończy się nad rzędem slotów broni."},
+	"inventory.doll_world": {"value": true, "text": "Ekwipunek: za postacią tło, lampy i mgła ze świata okna postaci danej klasy (PaperDoll_*); wczytuje się w tle po pierwszym otwarciu. false: samo nasze światło."},
+	"inventory.doll_lamps": {"value": 1.0, "text": "Ekwipunek: mnożnik jasności lamp świata okna postaci (1 = jak lampy w scenach gry)."},
 	"inventory.default_part_when_unknown": {"value": true, "text": "Wygląd bohatera: przedmiot bez własnej części ciała zostawia część domyślną."},
 	"inventory.hero_changes_clothes": {"value": true, "text": "Wygląd bohatera: ciało w grze zmienia się, gdy zmienia się noszony ekwipunek."},
 	"inventory.show_held_weapons": {"value": true, "text": "Wygląd bohatera: broń podstawowego ataku w prawej dłoni i rzecz z drugiej ręki w lewej (gra pokazuje broń używanej umiejętności)."},
