@@ -133,6 +133,7 @@ func _ready() -> void:
 		return
 	Game.opened.connect(_on_opened)
 	Game.busy_changed.connect(func(b): status.modulate = Color(1, 0.85, 0.4) if b else Color.WHITE)
+	Game.first_turn.connect(_asked_turn)
 	for a in (OS.get_cmdline_user_args() if cmdline_args else PackedStringArray()) + Game.extra_args:
 		if a.begins_with("--scene="):
 			auto_scene = int(a.trim_prefix("--scene="))
@@ -4931,6 +4932,13 @@ var _cond_all := false     # show_conditions waits to tell
 var _cond_done := Callable()
 var _particle_ask := {}    # particle -> [[place, into]]
 var _asked_on := false     # the worker reads them
+# As soon as the worker is free and before all others: looked at in the frames alone, those who take it at that very
+# moment one after another (the list of all items) held a phase's conditions up for 20 s.
+func _asked_turn() -> void:
+	if is_inside_tree():
+		_asked_tick()
+
+
 func _asked_tick() -> void:
 	if _asked_on or (_cond_ask.is_empty() and _particle_ask.is_empty() and not _cond_all):
 		return
