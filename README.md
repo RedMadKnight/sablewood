@@ -1,8 +1,15 @@
 # Sablewood (working name)
 
-An engine for an isometric action RPG, built in [Godot 4](https://godotengine.org) on a plain C++
-core. It reads the game files of a copy you own, from the installed game folder. It is work in
-progress. What runs today:
+An unofficial offline, single-player way to play Diablo IV, meant to be modded: to change what the
+game's files give and to build your own versions of the game. It is an engine of its own, built in
+[Godot 4](https://godotengine.org) on a plain C++ core, and it reads the game files of a copy you
+own, from the installed game folder.
+
+It is work in progress. **Modding today** means the rules (`viewer/rules_default.json`, also
+changeable in the running game) and the code itself. Loading changed game files from a mod folder,
+laid over the originals, is planned and not written yet; the installed game stays untouched.
+
+What runs today:
 
 - the menu: a hero made or chosen, options, 14 text languages (speech in the installed one);
 - the prologue's world, streamed round the hero: terrain, props, weather, sound and music, people
@@ -16,7 +23,8 @@ What the game leaves to its servers is played by simple rules of our own, kept i
 close to the game; see `docs/00_PLAN.md`.
 
 This repository holds code and documentation. No game files are included, and the project is not
-affiliated with or endorsed by any game publisher. The engine only reads files on disk: it never
+affiliated with or endorsed by Blizzard Entertainment. Diablo is a trademark of Blizzard
+Entertainment, Inc. The engine only reads files on disk: it never
 writes to the game folder, never touches the running game and never contacts any server.
 
 ## Layout
