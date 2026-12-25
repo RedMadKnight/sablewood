@@ -201,7 +201,7 @@ Measured with `swprobe <game> materials <defs>` over all of group 57: 104,630 ma
 - **Emission.** Slot 86, unless it is black, or a crystal's mask (A9i).
 - **Tint.** "Color Global Tint" becomes `baseColorFactor`.
 - **Not used yet:**
-  - an emissive multiplier above 1 (glTF's factor ends there), "Emissive Color Source", the emissive Fresnel values;
+  - an emissive multiplier above 1 (glTF's factor ends there), the emissive colour gradient (slot 89, 721 materials), "Emissive Color Texture UV", the emissive Fresnel values;
   - layered terrain materials (their layers, `layered_*`);
   - subsurface and translucency;
   - VFX values.
@@ -219,6 +219,12 @@ In the sample (`swprobe attach`), 226 of 2,717 drawn meshes at LOD 0, look 0 hav
 **A9j. Empty shells.** The rogue's heads (`rogM_P00` to `P03`) carry a shell over the cheeks, chin and neck with the material `lambert1_skin`: shader `hero_opaque_hollow`, eleven texture slots, all empty. Other heads draw the same mesh as stubble with `hero_hair`. We leave it out.
 
 **A9k. The light's strength.** HYPOTHESIS: the factor over slot 86 is "emissive multiplier" (1 when not listed) times white led towards "emissive color" by "emissive color lerp" (0 when not listed), at most 1. Before it every slot 86 shone at full white: the rogue's starting clothes (`RogM_stor214_TRS_mat`, multiplier 0.13) had white bands. `vfx_` shaders are left as they were.
+
+**A9l. The light's colour.** HYPOTHESIS, three parts:
+
+- "Emissive Color Source" 1 with a texture in slot 11 (1,379 materials): that texture is the light's colour, repeated as its `flUScale` and `flVScale` say, and slot 86 only its strength. "Emissive Texture Multiplier" (1 when not listed) then multiplies the strength. "emissive color" is not used beside it: under a lightning's or a poison's texture it is often a leftover dark red or near black. Example: `Raider_acolyte_mat` (the drowned), `Raider_acolyte_emissiveColor`, multiplier 0.1; before, its arms shone white.
+- A material without a colour texture (slot 1) has its "color" as the light's: the mage halls' lamp glasses differ in it (blue, red, amber).
+- A factor over 1 is divided by its largest part, so a strong light keeps its hue.
 
 **A9g. Layered world materials.** Rocks and cliffs use `scene_def_global_layered_*` shaders. These have no colour texture of their own (slot 1), only:
 

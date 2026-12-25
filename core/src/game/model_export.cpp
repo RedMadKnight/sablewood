@@ -804,17 +804,53 @@ bool is_crystal_material(const MaterialParams &mp) {
 }
 
 std::array<float, 3> emissive_factor(const MaterialParams &mp) {
-	float power = 1, lerp = 0;
-	const std::array<float, 4> *color = nullptr;
+	float power = 1, lerp = 0, texture_power = 1;
+	const std::array<float, 4> *color = nullptr, *own = nullptr;
+	bool sourced = has_emissive_source(mp);
 	for (auto &kv : mp.value_names) {
 		auto s = mp.scalars.find(kv.first);
 		if (kv.second == "emissive multiplier" && s != mp.scalars.end()) power = s->second;
 		if (kv.second == "emissive color lerp" && s != mp.scalars.end()) lerp = std::clamp(s->second, 0.f, 1.f);
+		if (kv.second == "Emissive Texture Multiplier" && s != mp.scalars.end()) texture_power = s->second;
 		if (kv.second == "emissive color") color = mp.vector(kv.first);
+		if (kv.second == "color") own = mp.vector(kv.first);
 	}
+	if (sourced) power *= texture_power, color = nullptr;
+	if (mp.texture(SLOT_COLOR) > 0) own = nullptr;
 	std::array<float, 3> f;
-	for (int k = 0; k < 3; ++k) f[k] = std::clamp(power * (color ? 1 + ((*color)[k] - 1) * lerp : 1.f), 0.f, 1.f);
+	float most = 1;
+	for (int k = 0; k < 3; ++k) {
+		f[k] = std::max(0.f, power * (color ? 1 + ((*color)[k] - 1) * lerp : 1.f) * (own ? (*own)[k] : 1.f));
+		most = std::max(most, f[k]);
+	}
+	// Over 1 the whole colour is brought down, not each part cut: a strong blue stays blue.
+	for (float &v : f) v /= most;
 	return f;
+}
+
+bool has_emissive_source(const MaterialParams &mp) {
+	if (mp.texture(SLOT_LAYER1_COLOR) <= 0) return false;
+	for (auto &kv : mp.value_names)
+		if (kv.second == "Emissive Color Source")
+			if (auto s = mp.scalars.find(kv.first); s != mp.scalars.end()) return s->second == 1;
+	return false;
+}
+
+void color_emissive(RgbaImage &mask, const RgbaImage &color, float u_scale, float v_scale) {
+	if (mask.rgba.empty() || color.rgba.empty()) return;
+	float lin[256];
+	for (int i = 0; i < 256; ++i) lin[i] = srgb_to_linear(i / 255.f);
+	for (uint32_t y = 0; y < mask.height; ++y)
+		for (uint32_t x = 0; x < mask.width; ++x) {
+			uint8_t *p = &mask.rgba[(size_t(y) * mask.width + x) * 4];
+			float u = (x + 0.5f) / mask.width * u_scale, v = (y + 0.5f) / mask.height * v_scale;
+			uint32_t cx = std::min(uint32_t((u - std::floor(u)) * color.width), color.width - 1);
+			uint32_t cy = std::min(uint32_t((v - std::floor(v)) * color.height), color.height - 1);
+			const uint8_t *c = &color.rgba[(size_t(cy) * color.width + cx) * 4];
+			float m = lin[std::max({p[0], p[1], p[2]})];
+			for (int k = 0; k < 3; ++k) p[k] = uint8_t(std::lround(linear_to_srgb(m * lin[c[k]]) * 255));
+		}
+	mask.blocks.clear(), mask.block_kind = 0;  // no longer the game's own blocks
 }
 
 bool is_grey(const RgbaImage &img) {
@@ -966,7 +1002,15 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 		if (any && !(is_crystal_material(mp) && is_grey(*e))) {
 			d.emissive = std::move(*e);
 			// The effects' shaders (vfx_) count their light in another measure: left as they were.
-			if (d.shader.rfind("vfx_", 0) != 0) d.emissive_factor = emissive_factor(mp);
+			if (d.shader.rfind("vfx_", 0) != 0) {
+				d.emissive_factor = emissive_factor(mp);
+				if (has_emissive_source(mp))
+					for (auto &t : mp.textures)
+						if (t.slot == SLOT_LAYER1_COLOR && t.texture > 0) {
+							if (auto c = texture_rgba(st, defs, t.texture)) color_emissive(d.emissive, *c, t.u_scale, t.v_scale);
+							break;
+						}
+			}
 		}
 	}
 	return d;

@@ -447,6 +447,10 @@ std::vector<MaterialTexture> material_textures(const Value &r) {
 			t.texture = sno_of(tex);
 			if (tex && tex->is_object())
 				if (auto n = tex->find("name")) t.name = n->as_string();
+			if (auto &an = arr(*mt, "ptTexAnim").items; !an.empty() && an[0].is_object()) {
+				if (float u = float(num(an[0], "flUScale")); u > 0) t.u_scale = u;
+				if (float v = float(num(an[0], "flVScale")); v > 0) t.v_scale = v;
+			}
 		}
 		out.push_back(std::move(t));
 	}

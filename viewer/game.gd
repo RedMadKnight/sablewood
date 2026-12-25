@@ -340,8 +340,9 @@ const CACHE_REVISION := 4
 # The kept models' file ending. Changed (not the revision, which would also drop the kept films
 # and answers) when the exporter's models change: "glbz" held every picture as a PNG; in "glb2z"
 # the pictures the exporter does not change are the game's own blocks; "glb3z": a crystal's mask
-# does not glow and an empty shell over a face is left out (docs/07 A9i, A9j).
-const GLB_KEPT := ".glb3z"
+# does not glow and an empty shell over a face is left out (docs/07 A9i, A9j); "glb5z": a light has its own
+# colour (A9l; "glb4z" was only tried).
+const GLB_KEPT := ".glb5z"
 
 
 func cache_dir() -> String:
