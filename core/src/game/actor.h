@@ -41,11 +41,15 @@ struct ActorInfo {
 	std::vector<ActorAddOn> addons;  // arActorAppearanceAddOnEntries
 	std::vector<ActorLoadout> loadouts;
 	std::vector<int32_t> anim_sets;  // 10 M5: arAnimSets (AnimSetDefinition SNOs), in order
+	bool woman = false;               // ptMonsterData[0].eGender 1; a hero's is told by the appearance (is_woman)
 };
 
 // 10 M5. An AnimSetDefinition's ptPowerEntryList: (snoPower, snoAnim) pairs, in order. The
 // powers named AnimKey_* are the movement and pose keys (AnimKey_Neutral, _Walk, _Run, ...).
-std::vector<std::pair<int32_t, int32_t>> anim_set_entries(const json::Value &set);
+// `woman`: an entry's snoFemaleOverrideAnim is taken before its snoAnim, when it has one.
+std::vector<std::pair<int32_t, int32_t>> anim_set_entries(const json::Value &set, bool woman = false);
+// Whether the actor moves by the women's clips: eGender 1, or a hero whose body is "<cls>F_base00".
+bool is_woman(SnoStore &store, const ActorInfo &actor);
 // An actor's animations by power name, over its anim sets in order: the first set that names a
 // power wins.
 std::map<std::string, int32_t> actor_animations(SnoStore &store, const TypeDefs &defs, const ActorInfo &actor, int weapon_class = 0);

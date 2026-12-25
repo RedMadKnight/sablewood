@@ -754,6 +754,14 @@ static void test_attachments() {
 			{"snoPower": {"sno": 1}, "snoAnim": null}, {"snoPower": {"sno": 42754}, "snoAnim": {"sno": 116412}}]})";
 		auto en = game::anim_set_entries(json::parse(set.c_str(), set.size()));
 		CHECK(en.size() == 2 && en[0].first == 42815 && en[0].second == 119429 && en[1].second == 116412);
+		// a woman's clip where the entry has one, the common one where it has none
+		std::string ws = R"({"ptPowerEntryList": [{"snoPower": {"sno": 1}, "snoAnim": {"sno": 5}, "snoFemaleOverrideAnim": {"sno": 6}},
+			{"snoPower": {"sno": 2}, "snoAnim": {"sno": 7}, "snoFemaleOverrideAnim": null}]})";
+		auto wv = json::parse(ws.c_str(), ws.size());
+		CHECK(game::anim_set_entries(wv, true)[0].second == 6 && game::anim_set_entries(wv, true)[1].second == 7);
+		CHECK(game::anim_set_entries(wv)[0].second == 5);
+		std::string wo = R"({"snoAppearance": {"sno": 7}, "ptMonsterData": [{"eGender": 1}]})";
+		CHECK(game::actor_from_record(3, "x", json::parse(wo.c_str(), wo.size())).woman && !a.woman);
 	}
 
 	// A14: an NPC body from a component set: style 4 picks _04_ for the torso; a look with 0 skips the helm.

@@ -56,6 +56,8 @@ ActorInfo actor_from_record(int32_t id, const std::string &name, const Value &r)
 	if (auto as = r.find("arAnimSets"); as && as->is_array())
 		for (auto &e : as->items)
 			if (int32_t s = sno_of(&e); s > 0) a.anim_sets.push_back(s);
+	if (auto md = r.find("ptMonsterData"); md && md->is_array() && !md->items.empty())
+		if (auto g = md->items[0].find("eGender")) a.woman = g->as_int() == 1;
 	if (auto nd = r.find("ptNPCData"); nd && nd->is_array() && !nd->items.empty()) {
 		a.npc_set = sno_of(nd->items[0].find("snoNPCComponentSet"));
 		if (auto gl = nd->items[0].find("tGeneratedLooks"); gl && gl->is_array())
@@ -167,14 +169,22 @@ ActorInfo load_actor(SnoStore &st, const TypeDefs &defs, int32_t id) {
 	return actor_from_record(id, e ? e->name : std::string(), rr.read_record(*rec, st.record_format_hash(id)));
 }
 
-std::vector<std::pair<int32_t, int32_t>> anim_set_entries(const Value &set) {
+std::vector<std::pair<int32_t, int32_t>> anim_set_entries(const Value &set, bool woman) {
 	std::vector<std::pair<int32_t, int32_t>> out;
 	if (auto l = set.find("ptPowerEntryList"); l && l->is_array())
 		for (auto &e : l->items) {
 			int32_t p = sno_of(e.find("snoPower")), an = sno_of(e.find("snoAnim"));
+			if (int32_t f = woman ? sno_of(e.find("snoFemaleOverrideAnim")) : -1; f > 0) an = f;
 			if (p > 0 && an > 0) out.push_back({p, an});
 		}
 	return out;
+}
+
+bool is_woman(SnoStore &st, const ActorInfo &actor) {
+	if (actor.woman) return true;
+	auto base = st.toc().by_id(actor.appearance);
+	if (!base || base->name.size() < 5 || base->name.rfind("_base00") == std::string::npos) return false;
+	return base->name[3] == 'F' || base->name[3] == 'f';
 }
 
 // An actor's animations by key. The game picks a set by what the actor holds: first the sets
@@ -202,10 +212,11 @@ std::map<std::string, int32_t> actor_animations(SnoStore &st, const TypeDefs &de
 			if (x.as_int(-1) == weapon_class) return true;
 		return false;
 	};
+	const bool woman = is_woman(st, actor);
 	for (int pass = 0; pass < 2; ++pass)
 		for (auto &s : sets) {
 			if (fits(s.second) != (pass == 0)) continue;
-			for (auto &pe : anim_set_entries(s.second)) {
+			for (auto &pe : anim_set_entries(s.second, woman)) {
 				auto e = st.toc().by_id(pe.first);
 				std::string name = e ? e->name : std::to_string(pe.first);
 				out.emplace(name, pe.second);  // the first set wins
