@@ -247,15 +247,14 @@ func list_open(l: int) -> bool:
 	var conds: Array = e.get("conds", [])
 	if conds.is_empty():
 		return not e.is_empty()
-	var busy := storage_busy()
 	var now := Time.get_ticks_msec() / 1000.0
-	if not busy and (_open_stale or now - _open_at > Rules.num("talks.offer_refresh_seconds", 2.0)):
+	if (_open_stale or now - _open_at > Rules.num("talks.offer_refresh_seconds", 2.0)) and not storage_busy():
 		_open.clear()
 		_open_stale = false
 		_open_at = now
 	if _open.has(l):
 		return _open[l]
-	if busy:
+	if storage_busy():
 		return false
 	var holds := false
 	for c in conds:

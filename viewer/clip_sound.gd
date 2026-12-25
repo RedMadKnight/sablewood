@@ -561,7 +561,7 @@ func _process(_dt: float) -> void:
 				if not _actors.has(int(a.actor)):
 					if not _seen.has(int(a.actor)) or (near and not bool(_seen[int(a.actor)].near)):
 						_seen[int(a.actor)] = {"near": near, "player": (a.player as Object).get_instance_id()}
-					if combat != null and combat.has_method("monster") and not WwiseMusic.storage_busy() \
+					if combat != null and combat.has_method("monster") and not WwiseMusic.storage_busy(false) \
 							and not (combat.monster(int(a.actor)) as Dictionary).is_empty():
 						data_of(int(a.actor))
 				elif _actors[int(a.actor)] is Dictionary and not _stepped.has(int(a.actor)):

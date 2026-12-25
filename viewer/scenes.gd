@@ -3165,7 +3165,13 @@ func _chunk_stream(delta: float) -> void:
 		far = []
 	for i in far:
 		_chunk_free(i)
-	if _grid_stale:
+	# Which first, the walk grid or the next chunk: what the hero comes to first. The grid after a
+	# chunk was only let go waits for the chunks to read (it held one before the hero up by 8 s).
+	var unwalked := INF   # to the nearest chunk that stands and is not in the grid
+	for i in _grid_new:
+		if _chunks.has(i):
+			unwalked = minf(unwalked, _chunk_dist(world_chunks[i], p))
+	if _grid_stale and (best < 0 or unwalked <= best_d):
 		_grid_again()
 	elif best >= 0:
 		_chunk_read(best)
@@ -3200,7 +3206,7 @@ func _chunk_tick() -> void:
 	if not _chunk_reading or _chunk_job.is_empty() or _chunk_job.on:
 		return
 	if not Game.worker_free():
-		_chunk_job.idle = 0
+		_chunk_job.idle = GRID_GAP   # somebody has the turn left for them: the read goes on after it
 		return
 	_chunk_job.idle += 1
 	if int(_chunk_job.idle) > GRID_GAP:
@@ -3215,10 +3221,12 @@ func _chunk_stretch() -> bool:
 	var job := _chunk_job
 	var ms := CHUNK_STEP_MS
 	var go_on := GO_ON
+	var most_ms := GO_ON_MS
 	job.known = _stream_models.duplicate()   # with the models and clips other reads brought meanwhile
 	job.amb_known = _amb_clips.duplicate()
 	job.on = Game.run(func():
 		Game.storage.set_texture_max_size(int(job.tex))
+		var began := Time.get_ticks_usec()
 		while true:
 			var t := Time.get_ticks_usec()
 			var until := t + int(ms * 1000.0)
@@ -3239,7 +3247,7 @@ func _chunk_stretch() -> bool:
 			if took > job.longest:
 				job.longest = took
 				job.longest_in = most_in
-			if (job.parts as Array).is_empty() or Game.wanted or not go_on:
+			if (job.parts as Array).is_empty() or Game.wanted or not go_on or Time.get_ticks_usec() - began > most_ms * 1000.0:
 				break
 		Game.storage.set_texture_max_size(0)
 		return true,
@@ -3419,9 +3427,11 @@ func _chunk_place(job: Dictionary) -> void:
 	_ambient_add(st.amb)
 	_bodies_add(st.bodies)
 	Game.prof("scene main: marker actors", tq)
+	_grid_new[int(job.index)] = true
 	_grid_stale = true   # the walk grid next (_grid_again): the ground is seen before it is walked
 	print("scenes: chunk %s came into reach: read in %d ms (%.0f of them on the worker in %d stretches and %d jobs, the longest stretch %.0f ms: %s), placed in %d ms, %d objects wait in cells; %d chunks stand" % [
 		String(layout.get("name", "")), t1 - t0, job.ms, job.steps, job.turns, job.longest, job.longest_in, Time.get_ticks_msec() - t1, _stream_count, _chunks.size()])
+	print("scenes: asked for the worker first: %s" % Game.askers_told())
 	Game.prof_dump("chunk ")
 	Game.prof_dump("scene ")
 	Game.prof_dump("models: ")
@@ -3501,7 +3511,11 @@ var GRID_GAP: int:
 # chunk took 5 to 10 s and its walk grid 16 to 21 s, longer than the hero's run to it (72 m at 3.9 m/s).
 var GO_ON: bool:
 	get: return Rules.flag("load.go_on_unasked", true)
+# ours: but for no longer than this, for those who only look whether the worker is free
+var GO_ON_MS: float:
+	get: return Rules.num("load.go_on_ms", 600.0)
 var _grid_stale := false        # the chunks that stand changed
+var _grid_new := {}             # of them those come since the grid was last begun: index -> true
 var _grid_blockers := false     # what blocks the way changed with the quest (prologue.gd)
 var _grid_making := false       # a build is under way
 var _grid_job := false          # one of its stretches is on the worker
@@ -3515,6 +3529,7 @@ func _grid_again() -> void:
 		grid_chunks.append(world_chunks[k])
 	if _grid_stretch(grid_chunks, true):
 		_grid_stale = false
+		_grid_new = {}
 		_grid_blockers = false
 
 
@@ -3523,6 +3538,7 @@ func _grid_again() -> void:
 func _grid_stretch(grid_chunks: Array, begin: bool) -> bool:
 	var ms := GRID_STEP_MS
 	var go_on := GO_ON
+	var most_ms := GO_ON_MS
 	var t := Time.get_ticks_msec()
 	_grid_job = Game.run(func():
 		var tw := Time.get_ticks_usec()
@@ -3538,7 +3554,7 @@ func _grid_stretch(grid_chunks: Array, begin: bool) -> bool:
 			steps += 1
 			all += took
 			longest = maxf(longest, took)
-			if whole or Game.wanted or not go_on:
+			if whole or Game.wanted or not go_on or all > most_ms:
 				break
 			tw = Time.get_ticks_usec()
 		return [whole, Game.storage.get_error() if whole else "", all, steps, longest],
@@ -3557,6 +3573,7 @@ func _grid_stretch(grid_chunks: Array, begin: bool) -> bool:
 			print("scenes: walk grid %s in %d ms, %.0f of them on the worker in %d stretches and %d jobs, the longest stretch %.0f ms: %s" % [
 				"for %d chunks" % _grid_info.chunks if _grid_info.chunks > 0 else "again, blockers changed with the quest",
 				Time.get_ticks_msec() - int(_grid_info.t0), _grid_info.ms, _grid_info.steps, _grid_info.turns, _grid_info.longest, r[1] if swapped else "not made"])
+			print("scenes: asked for the worker first: %s" % Game.askers_told())
 			if _grid_info.chunks > 0:
 				_vat_scan = true
 				chunks_changed.emit())
@@ -3571,7 +3588,7 @@ func _grid_tick() -> void:
 	if _grid_job:
 		return
 	if not Game.worker_free():
-		_grid_idle = 0
+		_grid_idle = GRID_GAP   # as in _chunk_tick
 		return
 	if not _grid_making:
 		if _grid_blockers and not _grid_stale and not _chunk_reading and _grid_stretch([], true):
@@ -4013,6 +4030,7 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 	var streaming := play and play_at != Vector2.INF and backdrop.is_empty()
 	var st := _new_stats()
 	_chunks = {}
+	_grid_new = {}
 	_amb_clips = layouts[0].get("ambient", {}) if not layouts.is_empty() else {}
 	_colors = colors
 	_stream_models = templates if streaming else {}

@@ -22,13 +22,35 @@ var has_definitions := false
 # others in. Who can wait until there is nothing better to do asks worker_free().
 var busy: bool:
 	get:
-		if _busy:
+		if _busy and not wanted and OS.get_thread_caller_id() == OS.get_main_thread_id():
 			wanted = true
+			_note_asker()
 		return _busy
 	set(on):
 		_busy = on
 var _busy := false
 var wanted := false            # asked for since the job in flight began
+var _askers := {}              # "file:line function" -> in how many jobs it was the first to ask
+
+
+func _note_asker() -> void:
+	for f in get_stack():
+		if String(f.source).ends_with("game.gd") or String(f.function).ends_with("storage_busy"):
+			continue
+		var at := "%s:%d %s" % [String(f.source).get_file(), int(f.line), String(f.function)]
+		_askers[at] = int(_askers.get(at, 0)) + 1
+		return
+
+
+## Who asked for the worker first since the last call, the most often first (for the log).
+func askers_told() -> String:
+	var keys := _askers.keys()
+	keys.sort_custom(func(x, y): return _askers[x] > _askers[y])
+	var out := ", ".join(keys.slice(0, 5).map(func(k): return "%s x%d" % [k, _askers[k]]))
+	_askers = {}
+	return out if out != "" else "nobody"
+
+
 var extra_args := PackedStringArray()  # viewer arguments set by the menu (10 M9), read like the command line
 
 var _thread: Thread = null
