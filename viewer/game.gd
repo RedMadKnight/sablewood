@@ -379,7 +379,7 @@ const OldModels = preload("res://viewer/old_models.gd")
 var _old_models = null
 func drop_old_models() -> void:
 	if _old_models == null:
-		_old_models = OldModels.new([cache_dir(), _plain_dir], GLB_KEPT)
+		_old_models = OldModels.new(GLB_KEPT)
 		_old_models.run(self)
 
 
