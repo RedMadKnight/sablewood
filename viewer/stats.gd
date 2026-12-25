@@ -14,6 +14,7 @@
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
+const Reading = preload("res://viewer/reading.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 const GLOBALS := 1360
 const LEVEL_SCALING := 206158
@@ -22,11 +23,40 @@ const EXPERIENCE := 1309   # the balance table "ExperienceTable"
 var storage
 var health_base := 0.0
 var _rows := {}      # nLevel -> row
-var _actors := {}    # actor SNO -> {npc, scalar, monster}
+static var _actors := {}    # actor SNO -> {npc, scalar, monster}; one for every Stats: the worker reads, the play asks
+
+
+# The numbers of the globals and the tables are the same for every Stats: read by the first one, taken by the rest
+# (the scene, the world's people and the worker's jobs make their own in the middle of the play).
+static var _base := {}
+static var _lock := Mutex.new()
+const BASE := ["health_base", "damage_variance", "crit_damage", "most_armor", "most_block", "most_attack_speed", "most_resistance", "most_less_wait",
+	"hit_gap", "state_numbers", "_rows", "_xp", "paragon_xp"]
 
 
 func _init(p_storage) -> void:
 	storage = p_storage
+	_lock.lock()
+	if _base.is_empty():
+		_read_base()
+		if health_base > 0.0 and not _rows.is_empty() and not _xp.is_empty():      # else asked again by the next one
+			for k in BASE:
+				_base[k] = get(k)
+	else:
+		for k in BASE:
+			set(k, _base[k])
+	state_numbers = state_numbers.duplicate()
+	_read_named_elements()
+	_lock.unlock()
+
+
+## Whether a record may be read here and now: the storage serves one thread at a time, so on the main thread not while
+## the worker's job runs (read there more than once it took the game down).
+static func may_read() -> bool:
+	return Reading.may()
+
+
+func _read_base() -> void:
 	var g = JSON.parse_string(storage.record_json(GLOBALS))
 	if g is Dictionary and g.get("ptContent") is Array and not (g.ptContent as Array).is_empty():
 		health_base = float(g.ptContent[0].get("flHealthBase", 0.0))
@@ -51,7 +81,6 @@ func _init(p_storage) -> void:
 		for r in x.ptData[0].get("tEntries", []):
 			_xp.append(int(r.get("nDeltaXP", 0)) if r is Dictionary else 0)
 	paragon_xp = Paragon.read_experience(storage)
-	_read_named_elements()
 	print("stats: base life %s, %d levels" % [health_base, _rows.size()])
 
 
@@ -100,11 +129,33 @@ func player_life(level: int) -> float:
 
 
 func _actor(actor: int) -> Dictionary:
-	if not _actors.has(actor):
-		var e := {"npc": false, "scalar": 1.0, "monster": false}
+	_lock.lock()
+	var known = _actors.get(actor)
+	_lock.unlock()
+	if known == null:
+		# "operable": DoorGizmoData.fGizmoPlayerOperable; "others": its fDisableNonFriendlyOperation 0; "reach":
+		# flNPCInteractDistance, 0 without; "speaker": ptVOData's snoSpeaker; "radius": wcylBounds.wdRadius, -1 without (ambient.gd)
+		var e := {"npc": false, "scalar": 1.0, "monster": false, "unread": true, "operable": true, "others": true, "reach": 0.0, "speaker": -1, "radius": -1.0}
+		if actor > 0 and not may_read():
+			return e
 		var r = JSON.parse_string(storage.record_json(actor)) if actor > 0 else null
 		if actor > 0 and not (r is Dictionary):
-			return e   # not read this time (the loading thread held the storage): asked again later
+			e.erase("unread")
+			return e   # an actor without a record: a thing, not a person nobody can hurt
+		if r is Dictionary:
+			if r.get("wcylBounds") is Dictionary:
+				e.radius = float(r.wcylBounds.get("wdRadius", -1.0))
+			var g = r.get("ptGizmoData")
+			if g is Array and not (g as Array).is_empty() and g[0] is Dictionary:
+				e.operable = int(g[0].get("fGizmoPlayerOperable", 1)) != 0
+				e.others = int(g[0].get("fDisableNonFriendlyOperation", 0)) == 0
+			for k in ["ptNPCData", "ptMonsterData"]:
+				for x in (r.get(k) if r.get(k) is Array else []):
+					if x is Dictionary:
+						e.reach = maxf(float(e.reach), float(x.get("flNPCInteractDistance", 0.0)))
+			for x in (r.get("ptVOData") if r.get("ptVOData") is Array else []):
+				if x is Dictionary and x.get("snoSpeaker") is Dictionary:
+					e.speaker = int(x.snoSpeaker.get("sno", -1))
 		var md = r.get("ptMonsterData") if r is Dictionary else null
 		if md is Array and not md.is_empty() and md[0] is Dictionary:
 			e.monster = true
@@ -112,8 +163,38 @@ func _actor(actor: int) -> Dictionary:
 			var s := float(md[0].get("flHPScalarOverride", 0.0))
 			if s > 0.0:
 				e.scalar = s
+		e.erase("unread")
+		_lock.lock()
 		_actors[actor] = e
-	return _actors[actor]
+		_lock.unlock()
+		return e
+	return known
+
+
+## What the actor's record says (_actor); with "unread" while it is not known: not to be kept then.
+func facts(actor: int) -> Dictionary:
+	return _actor(actor)
+
+
+# The names of the heroes' actors: read with their class (class_of, by the worker as the hero loads).
+static var _names := {}
+static func name_of(p_storage, actor: int) -> String:
+	_lock.lock()
+	var n = _names.get(actor)
+	_lock.unlock()
+	if n == null:
+		if not may_read():
+			return ""      # not known yet
+		n = String((p_storage.sno_info(actor) as Dictionary).get("name", ""))
+		_lock.lock()
+		_names[actor] = n
+		_lock.unlock()
+	return n
+
+
+## Whether the actor's record is read (it is now, when it may be): till then its life is not known.
+func knows(actor: int) -> bool:
+	return not _actor(actor).has("unread")
 
 
 # A scene actor's life at `level`: 0 for a person (no harm comes to him), -1 for a thing that is
@@ -260,10 +341,13 @@ func wear(things: Array, own := {}, class_sno := -1) -> void:
 		core_scalar = b.scalar
 
 
-var _benefits := {}   # class SNO -> {name, scalar}
+static var _benefits := {}   # class SNO -> {name, scalar}
 func _core_benefit(class_sno: int) -> Dictionary:
-	if class_sno <= 0 or _benefits.has(class_sno):
-		return _benefits.get(class_sno, {})
+	_lock.lock()
+	var had = _benefits.get(class_sno)
+	_lock.unlock()
+	if class_sno <= 0 or had != null:
+		return had if had != null else {}
 	var r = JSON.parse_string(storage.record_json(class_sno))
 	if not (r is Dictionary):
 		return {}   # not read this time: asked again
@@ -276,7 +360,9 @@ func _core_benefit(class_sno: int) -> Dictionary:
 				var i := int(rows[0].eContributingCoreStat)
 				if i >= 0 and i < CORE_NAMES.size():
 					out = {"name": CORE_NAMES[i], "scalar": float(rows[0].get("flContributionScalar", 0.0))}
+	_lock.lock()
 	_benefits[class_sno] = out
+	_lock.unlock()
 	return out
 
 
@@ -537,17 +623,25 @@ static var held_speed := 1.0       # its attacks per second (items.gd base.speed
 static var met: Array = []         # the ItemRequirement SNOs what is held meets
 const ITEM_REQUIREMENTS := 116
 static var _needs := {}            # SNO -> its fields; read once
+func _read_needs() -> void:
+	_lock.lock()
+	if _needs.is_empty():
+		var got := {}
+		for e in storage.toc_entries(ITEM_REQUIREMENTS):
+			var r = JSON.parse_string(storage.record_json(int(e.id)))
+			if r is Dictionary:
+				got[int(e.id)] = {"any": int(r.get("bAnyWeapon", 0)) != 0, "dual": int(r.get("bDualWielding", 0)) != 0,
+					"arsenal": int(r.get("bAllArsenalSlot", 0)) != 0, "beside": int(r.get("unk_d160b0b", 0)) != 0, "all": int(r.get("bRequireAllLabels", 0)) != 0,
+					"labels": (r.get("arItemLabels", []) as Array).map(func(l): return int(l))}
+		_needs = got
+	_lock.unlock()
+
+
 func hold(weapon: Dictionary, worn: Array = []) -> void:
 	held = []
 	held_speed = 1.0
 	met = []
-	if _needs.is_empty():
-		for e in storage.toc_entries(ITEM_REQUIREMENTS):
-			var r = JSON.parse_string(storage.record_json(int(e.id)))
-			if r is Dictionary:
-				_needs[int(e.id)] = {"any": int(r.get("bAnyWeapon", 0)) != 0, "dual": int(r.get("bDualWielding", 0)) != 0,
-					"arsenal": int(r.get("bAllArsenalSlot", 0)) != 0, "beside": int(r.get("unk_d160b0b", 0)) != 0, "all": int(r.get("bRequireAllLabels", 0)) != 0,
-					"labels": (r.get("arItemLabels", []) as Array).map(func(l): return int(l))}
+	_read_needs()
 	if weapon.is_empty() or not Rules.flag("fight.gear_counts", true):
 		return
 	held.append(weapon)
@@ -826,6 +920,8 @@ var _classes := {}
 func class_of(actor: int) -> Dictionary:
 	if not _classes.has(actor):
 		_classes[actor] = {}
+		name_of(storage, actor)
+		_read_needs()      # what else the play asks of the records when he changes his things
 		for e in storage.toc_entries(PLAYER_CLASSES):
 			var c = JSON.parse_string(storage.record_json(int(e.id)))
 			if not (c is Dictionary):
@@ -833,6 +929,7 @@ func class_of(actor: int) -> Dictionary:
 			for k in ["snoActorMale", "snoActorFemale"]:
 				if c.get(k) is Dictionary and int(c[k].get("sno", -1)) == actor:
 					_classes[actor] = {"id": int(e.id), "record": c, "female": k == "snoActorFemale"}
+					_core_benefit(int(e.id))
 			if not (_classes[actor] as Dictionary).is_empty():
 				break
 	return _classes[actor]

@@ -105,6 +105,8 @@ func add(items: Array) -> Dictionary:
 				if v.length() > 0.1:
 					a.speed = v.length() * a.scale.x
 		actors.append(a)
+	if not Stats.may_read():
+		return stats      # (the names are for the log alone: not read beside the worker's job)
 	# which actors stand in the world, by name (for checks)
 	var names := {}
 	for a in actors.slice(first):
@@ -176,7 +178,6 @@ func open_door_at(pos: Vector3) -> bool:
 # others than the player operate it (the prologue's shed door has 0). Ours: the distance, the
 # person's body plus the door's plus GIZMO_REACH, and that only a person sent somewhere by the
 # quest uses doors (strollers keep to their side).
-var _others_operate := {}
 func _doors_for(walker: Dictionary) -> void:
 	var at: Vector3 = (walker.node as Node3D).position
 	for sno in doors:
@@ -185,25 +186,20 @@ func _doors_for(walker: Dictionary) -> void:
 				continue
 			if not is_instance_valid(d.node) or (d.node as Node3D).position.distance_to(at) > float(walker.radius) + float(d.radius) + GIZMO_REACH:
 				continue
-			if not _others_operate.has(sno):
-				var ok := true
-				var r = JSON.parse_string(storage.record_json(int(sno)))
-				if r is Dictionary and (r.get("ptGizmoData", []) as Array).size() > 0 and r.ptGizmoData[0] is Dictionary:
-					ok = int(r.ptGizmoData[0].get("fDisableNonFriendlyOperation", 0)) == 0
-				_others_operate[sno] = ok
-			if _others_operate[sno]:
+			var f := _facts(int(sno))
+			if not f.has("unread") and bool(f.others):
 				_open(d)
 
 
-var _person := {}
+# What an actor's record says (stats.gd facts): read by the worker with its clips; "unread" while it is not known.
+func _facts(actor: int) -> Dictionary:
+	if stats == null:
+		stats = Stats.new(storage)
+	return stats.facts(actor)
+
+
 func _is_person(actor: int) -> bool:
-	if actor <= 0:
-		return false
-	if not _person.has(actor):
-		var r = JSON.parse_string(storage.record_json(actor))
-		var md = r.get("ptMonsterData") if r is Dictionary else null
-		_person[actor] = md is Array and not md.is_empty() and md[0] is Dictionary and int(md[0].get("fIsNPC", 0)) != 0
-	return _person[actor]
+	return actor > 0 and bool(_facts(actor).npc)
 
 
 # The shown person or thing standing nearest to a place, within `reach` m; {} when none.
@@ -220,7 +216,6 @@ func actor_at(p: Vector3, reach: float) -> Dictionary:
 	return best
 
 
-var _voice := {}
 func speaker_actor(speaker: int, near := Vector3.INF) -> Dictionary:
 	var best := {}
 	var best_d := INF
@@ -228,17 +223,9 @@ func speaker_actor(speaker: int, near := Vector3.INF) -> Dictionary:
 		var actor := int(a.get("actor", -1))
 		if actor <= 0 or not is_instance_valid(a.node):
 			continue
-		if not _voice.has(actor):
-			var v := -1
-			var r = JSON.parse_string(storage.record_json(actor))
-			if r is Dictionary and r.get("ptVOData") is Array:
-				for e in r.ptVOData:
-					if e is Dictionary and e.get("snoSpeaker") is Dictionary:
-						v = int(e.snoSpeaker.get("sno", -1))
-			_voice[actor] = v
 		# several may speak one speaker (the monk stands in the scene more than once, by the
 		# story's stage): the one shown and nearest to `near`
-		if (actor == speaker or int(_voice[actor]) == speaker) and (a.node as Node3D).visible:
+		if (actor == speaker or int(_facts(actor).speaker) == speaker) and (a.node as Node3D).visible:
 			var d := (a.node as Node3D).position.distance_to(near) if near != Vector3.INF else 0.0
 			if d < best_d:
 				best_d = d
@@ -246,15 +233,9 @@ func speaker_actor(speaker: int, near := Vector3.INF) -> Dictionary:
 	return best
 
 
-var _operable := {}
 func operable(actor: int) -> bool:
-	if not _operable.has(actor):
-		var ok := true
-		var r = JSON.parse_string(storage.record_json(actor))
-		if r is Dictionary and (r.get("ptGizmoData", []) as Array).size() > 0 and r.ptGizmoData[0] is Dictionary:
-			ok = int(r.ptGizmoData[0].get("fGizmoPlayerOperable", 1)) != 0
-		_operable[actor] = ok
-	return _operable[actor]
+	var f := _facts(actor)
+	return not f.has("unread") and bool(f.operable)      # one not known yet: asked again
 
 
 # The hero operates an actor he stands by: a closed door the player may operate opens.
@@ -269,20 +250,8 @@ func operate(a: Dictionary) -> bool:
 # flOperationRadius is 0): ours, GIZMO_REACH past its body.
 const GIZMO_REACH := 1.2
 const SPOT_NEAR := 0.3
-var _reach := {}
 func interact_distance(a: Dictionary) -> float:
-	var actor := int(a.get("actor", -1))
-	if not _reach.has(actor):
-		var v := 0.0
-		var r = JSON.parse_string(storage.record_json(actor)) if actor > 0 else null
-		if r is Dictionary:
-			for k in ["ptNPCData", "ptMonsterData"]:
-				for e in (r.get(k, []) if r.get(k) is Array else []):
-					if e is Dictionary:
-						v = maxf(v, float(e.get("flNPCInteractDistance", 0.0)))
-		_reach[actor] = v
-		_reach_most = maxf(_reach_most, v)
-	var d: float = _reach[actor]
+	var d := float(_facts(int(a.get("actor", -1))).reach)
 	return d if d > 0.0 else float(a.radius) + GIZMO_REACH
 
 
@@ -427,6 +396,8 @@ func life_of(a: Dictionary) -> float:
 	if not a.has("life_max"):
 		if stats == null:
 			stats = Stats.new(storage)
+		if not stats.knows(int(a.get("actor", -1))):
+			return -1.0 if a.get("destroyable", false) else 0.0      # the worker reads its record first (combat.gd meet_waiting): asked again
 		a.life_max = stats.actor_life(int(a.get("actor", -1)), level)
 		a.life = a.life_max
 	return a.life_max
@@ -688,11 +659,8 @@ func _break(a: Dictionary) -> bool:
 # Half the model's widest side on the ground, from its meshes' boxes (0.2 to 1.5 m).
 # The actor's body radius: ActorDefinition.wcylBounds.wdRadius (10 M13; 0.38 in actors 176832, 72908 and 1230326),
 # times the marker's scale; the model's bounds when the actor has none.
-var _radii := {}
 func _body(actor: int, node: Node3D) -> float:
-	if actor > 0 and not _radii.has(actor):
-		_radii[actor] = body_radius(storage, actor)
-	var r: float = _radii.get(actor, -1.0)
+	var r := float(_facts(actor).radius)      # (-1 too while its record is not known: the model's bounds then)
 	if r <= 0.0:
 		return _radius(node)
 	var s := node.transform.basis.get_scale()

@@ -401,7 +401,13 @@ func look_index(appearance: int, want: int) -> int:
 func monster(actor: int) -> Dictionary:
 	if _monsters.has(actor):
 		return _monsters[actor]
+	var had = _known_of(actor)
+	if had != null:
+		_monsters[actor] = had.monster
+		return had.monster
 	var out := {}
+	if not Stats.may_read():
+		return out      # asked again once the worker has read it (meet_waiting)
 	var r = JSON.parse_string(storage.record_json(actor)) if actor > 0 else null
 	if actor > 0 and not (r is Dictionary):
 		return out   # not read this time: asked again, not kept as "no monster"
@@ -498,6 +504,7 @@ func _attack_lays(p: Dictionary) -> Array:
 # in all (ours: a bound on what a scene loads). Only the keys the actor's sets have.
 func clip_slots(actor: int, animations: Dictionary) -> Array:
 	var out := []
+	know(actor)      # the worker is at the actor's records: the fight will not have to ask
 	var m := monster(actor)
 	if m.is_empty():
 		return out
@@ -725,24 +732,91 @@ static func potion_use_of(item: Dictionary) -> Dictionary:
 
 var busy := Callable()   # true while another thread reads the storage (scenes.gd: Game.busy)
 var _met := {}           # actors whose records were read
-## The actors not met yet are read now, MEET_AT_ONCE at most: for the scene to call the moment
-## the loading thread's job ends (Game.busy_changed false, before its next job starts), since
-## while a world streams in that thread is hardly ever idle at a frame's time.
-const MEET_AT_ONCE := 6   # ours: a bound on the main thread's time spent in one go
+
+# ---- what the fight asks of an actor's records ----
+# Read whole at once, by the worker: with the actor's clips (clip_slots, scenes.gd), or for those that came another way by a
+# job of its own (meet_waiting). One for every Combat. An actor is met, and can be fought, once it is known.
+static var _known := {}      # actor SNO -> {"monster": monster(), "free": s till it is free again in its hit clip, -1 without}
+static var _known_lock := Mutex.new()
+
+
+static func _known_of(actor: int):
+	_known_lock.lock()
+	var e = _known.get(actor)
+	_known_lock.unlock()
+	return e
+
+
+## Reads all of it; false when the actor's record could not be read.
+func know(actor: int) -> bool:
+	if _known_of(actor) != null:
+		return true
+	var m := monster(actor)
+	if not _monsters.has(actor) or not stats.knows(actor):
+		return false
+	var free := -1.0
+	if not m.is_empty():
+		var c := power_clip(actor, _key_power(actor, KEY_HIT))
+		free = float(clip_timing(int(c.anim)).recover) if not c.is_empty() else -1.0
+	_known_lock.lock()
+	_known[actor] = {"monster": m, "free": free}
+	_known_lock.unlock()
+	return true
+
+
+const MEET_MS := 60      # ours: how long one job reads before it lets the world's reading go on
+const MEET_TRIES := 3    # ours: an actor without a record is asked for so many times
+var _meets := false
+var _tried := {}         # actor -> jobs that did not read it
+
+
+func _may_meet(actor: int) -> bool:
+	return _known_of(actor) != null or int(_tried.get(actor, 0)) >= MEET_TRIES or (not job.is_valid() and Stats.may_read() and (know(actor) or true))
+
+
+## The actors not known yet are read, those with clips first. For the scene to call the moment the loading thread's job ends
+## (Game.busy_changed false, before its next job starts), since while a world streams in that thread is hardly ever idle at a
+## frame's time; and each frame that finds some (tick). How the states look comes after those with clips, before the rest.
 func meet_waiting() -> void:
 	if ambient == null or not is_instance_valid(ambient):
 		return
-	var n := 0
+	var first := []
+	var rest := []
 	for a in ambient.actors:
-		var met := int(a.get("actor", -1))
-		if _met.has(met) or a.get("player") == null:
+		var id := int(a.get("actor", -1))
+		if _met.has(id) or first.has(id) or rest.has(id):
 			continue
-		monster(met)
-		ambient.life_of(a)
-		_met[met] = true
-		n += 1
-		if n >= MEET_AT_ONCE:
-			break
+		if _may_meet(id):
+			_met[id] = true
+		elif a.get("player") != null:
+			first.append(id)
+		else:
+			rest.append(id)
+	if first.is_empty() and (looks.waits() or rest.is_empty()):
+		looks.read_next(ambient)
+		return
+	if _meets or not job.is_valid() or not Stats.may_read():
+		return
+	var from = storage
+	var made: Script = get_script()
+	_meets = true
+	var runs: bool = job.call(func():
+			var own = made.new(from)
+			var until := Time.get_ticks_msec() + MEET_MS
+			var late := []
+			for id in first + rest:
+				if Time.get_ticks_msec() > until:
+					break
+				if not own.know(id):
+					late.append(id)
+			return late,
+		func(late):
+			_meets = false
+			_expect_in = 0.0
+			for id in late if late is Array else []:
+				_tried[id] = int(_tried.get(id, 0)) + 1)
+	if not runs:
+		_meets = false
 
 
 signal hero_died                                  # the hero's life ran out
@@ -930,7 +1004,7 @@ func _expect() -> void:
 		if asked.has(actor) or not _met.has(actor) or a.get("dead", false):
 			continue
 		asked[actor] = true
-		if stats.actor_life(actor, 1) <= 0.0:      # a person, a thing: no blow lays anything on it
+		if monster(actor).is_empty():      # a person, a thing: no blow lays anything on it
 			continue
 		looks.expect(mine.keys(), actor, false)
 		if view != null and "play_actor" in view:
@@ -1086,10 +1160,8 @@ func react(a: Dictionary) -> void:
 	if player != null and player.has_animation("hit"):
 		player.play("hit", 0.05)
 		player.seek(0.0, true)
-		var t := HIT_CLIP_MOST
-		var c := power_clip(int(a.get("actor", -1)), _key_power(int(a.get("actor", -1)), KEY_HIT))
-		if not c.is_empty() and clip_timing(int(c.anim)).recover > 0.0:
-			t = clip_timing(int(c.anim)).recover
+		var known = _known_of(int(a.get("actor", -1)))
+		var t := float(known.free) if known != null and float(known.free) > 0.0 else HIT_CLIP_MOST
 		f.state = "hit"
 		f.t = t
 		f.blow = -1.0
@@ -1296,16 +1368,16 @@ func tick(dt: float) -> void:
 	# him walk home.
 	if "controlled" in hero and not bool(hero.get("controlled")):
 		hero_alive = false
+	var strangers := false
 	for a in ambient.actors:
 		if a.get("held", false) or not is_instance_valid(a.node) or not (a.node as Node3D).visible:
 			continue
-		# An actor's records (monster(), stats.gd actor_life) are read the first time it is met:
-		# not while the loading thread reads the game's files (`busy`, set by the scene: the
-		# storage is one for both threads); it is met a tick later.
+		# an actor is met once its records are known (above)
 		var met := int(a.get("actor", -1))
-		if not _met.has(met):
-			if busy.is_valid() and busy.call():
-				continue   # meet_waiting() reads it when that thread's job ends
+		if not _met.has(met) and not a.get("dead", false):
+			if not _may_meet(met):
+				strangers = true
+				continue
 			_met[met] = true
 		if a.get("dead", false):
 			if (not a.has("fight") or a.fight.state != "dead") and not monster(int(a.get("actor", -1))).is_empty():
@@ -1422,6 +1494,8 @@ func tick(dt: float) -> void:
 						ambient._play(a, "run" if (a.player as AnimationPlayer).has_animation("run") else "walk")
 					else:
 						ambient._play(a, "idle")
+	if strangers and not (busy.is_valid() and busy.call()):      # asked for, so that the job under way ends sooner
+		meet_waiting()
 
 
 func _blow(a: Dictionary, atk: Dictionary) -> void:

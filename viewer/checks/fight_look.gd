@@ -68,10 +68,15 @@ func _ready() -> void:
 	if "--fight-look-joints-both" in OS.get_cmdline_user_args():
 		Ragdoll.alternate = true
 		print("fight look: joints by the record and pins in turn (--fight-look-joints-both)")
+	if "--fight-look-dot" in OS.get_cmdline_user_args():
+		_dot_look()
+		return
 	if "--fight-look-stun" in OS.get_cmdline_user_args():
 		_stun_look()
 	if "--fight-look-states" in OS.get_cmdline_user_args():
 		_states_look()
+	if "--fight-look-tips" in OS.get_cmdline_user_args():
+		_tips_look()
 	if "--fight-look-resource" in OS.get_cmdline_user_args():
 		_resource_look()
 	DirAccess.make_dir_recursive_absolute(folder)
@@ -98,6 +103,14 @@ func _mem(moment: String) -> void:
 
 func _exit_tree() -> void:
 	_mem("the end")
+	# reads on the main thread beside the worker's job: none is right (game.gd counts them, by the place in the scripts)
+	var places: Dictionary = Game._beside_worker
+	var all := 0
+	for k in places:
+		all += int(places[k])
+	print("check: %s the full game: %d reads beside the worker, from %d places" % ["ok  " if all == 0 else "FAIL", all, places.size()])
+	for k in places:
+		print("check:       %5d  %s" % [int(places[k]), k])
 
 
 const BODY_VIEW := 7.0   # m: a body's picture is taken from here
@@ -1105,6 +1118,19 @@ func _states_look() -> void:
 		fight._bind_hero()
 		await get_tree().process_frame
 		_shot("begin_" + n)
+		if n in ["stunned", "dazed"]:      # their flash is the same: looked at at the same moments
+			for ms in [100, 100, 150]:
+				await get_tree().create_timer(ms / 1000.0).timeout
+				var at := 0.0
+				for id in fight.looks._bodies:
+					for k in fight.looks._bodies[id].on:
+						for e in fight.looks._bodies[id].on[k]:
+							at = maxf(at, float(e.age))
+				print("states look: flash of %s %.3f s after its beginning" % [n, at])
+				get_viewport().get_texture().get_image().save_png("%s/flash_%s_%03d.png" % [folder, n, int(at * 1000.0)])
+			for d in fight.looks._kinds["%s:%d" % [s, int(a.actor)]].defs.values():      # its pictures as they were read
+				if d.has("sprite") and not (d.sys as Dictionary).get("loops", true):
+					(d.sprite as Image).save_png("%s/sprite_%d.png" % [folder, absi(int(d.id))])
 		await get_tree().create_timer(1.5).timeout
 		for on in [a, fight.on_hero]:
 			var body: Node3D = a.node if on == a else h
@@ -1132,6 +1158,83 @@ func _states_look() -> void:
 		await get_tree().create_timer(0.7).timeout
 	print("states look: done; bodies still shown %d, the overlay gone %s" % [fight.looks._bodies.size(),
 		(a.node as Node).find_children("*", "MeshInstance3D", true, false).all(func(m): return m.material_overlay == null)])
+
+
+# --fight-look-dot: a skill of his whose blow lays damage over time, truly used: the state's name and what it will still
+# take ("DamageOverTime") in the foe's bar, pictures while it runs down.
+func _dot_look() -> void:
+	set_process(false)
+	while view == null or view.get("hero") == null or view.hero == null or view.get("combat") == null or view.combat == null or view.ambient == null or float(view.hero.life_max) <= 0.0 or view.hero.skills.is_empty() or Game.busy:
+		await get_tree().process_frame
+	await get_tree().create_timer(1.0).timeout
+	var h = view.hero
+	var fight = view.combat
+	h.level = maxi(int(h.level), 60)
+	get_tree().process_frame.connect(func():
+		if is_instance_valid(h):
+			h.life_max = 1.0e6
+			h.life = 1.0e6)
+	var a := {}
+	var t := 0.0
+	while a.is_empty() and t < 20.0:
+		a = _target(fight, view.ambient, h)
+		await get_tree().process_frame
+		t += get_process_delta_time()
+	if a.is_empty():
+		print("dot look: no monster")
+		return
+	fight.AGGRO = 0.0
+	a.walk = false
+	Game.wait_worker()      # (the trial's own reading)
+	for sk in fight.stats.skills(int(view.play_actor)).get("skills", []):
+		while Game.busy:
+			await get_tree().process_frame
+		var u: Dictionary = fight.stats.power_use(int(view.play_actor), int(sk.power))
+		if not (u.get("lays", []) as Array).any(func(l): return l.has("dot")):
+			continue
+		view.set_bar([int(sk.power)])
+		t = 0.0
+		while t < 15.0 and (h.skills.is_empty() or int((h.skills[0] as Dictionary).get("power", 0)) != int(sk.power)):
+			await get_tree().process_frame
+			t += get_process_delta_time()
+		if h.skills.is_empty() or int((h.skills[0] as Dictionary).get("power", 0)) != int(sk.power) or h.skills[0].has("unusable"):
+			continue
+		await get_tree().create_timer(3.0).timeout
+		h.path = PackedVector3Array()
+		h.position = (a.node as Node3D).position + Vector3(maxf(0.8, float(h.skills[0].reach) * 0.5), 0, 0)
+		h._follow()
+		await _free(h)
+		h.skill_waits = {}
+		h.skill_charges = {}
+		h.resource = h.resource_max
+		for o in view.ambient.actors:
+			if not o.get("dead", false) and o.get("node") != null and fight._met.has(int(o.get("actor", -1))) and view.ambient.life_of(o) > 0.0:
+				o.life_max = 1.0e6
+				o.life = 1.0e6
+		var used: bool = h.skill(0)
+		t = 0.0
+		var hit := {}
+		while t < 3.0 and hit.is_empty():
+			await get_tree().process_frame
+			t += get_process_delta_time()
+			for o in view.ambient.actors:
+				if not o.get("dead", false) and o.has("states") and fight.looks.owed(o) > 0.0:
+					hit = o
+					break
+		print("dot look: %s used %s: laid %s after %.2f s" % [sk.name, used, not hit.is_empty(), t])
+		if hit.is_empty():
+			continue
+		hit.life_max = 2.5 * float(fight.looks.owed(hit))      # so that its share of the bar shows
+		hit.life = hit.life_max
+		for i in 5:
+			print("dot look: life %.0f of %.0f, owed %.0f" % [hit.life, hit.life_max, fight.looks.owed(hit)])
+			view.ambient.last_hit = hit
+			view.ambient.last_hit_at = Time.get_ticks_msec() / 1000.0
+			await get_tree().process_frame
+			await get_tree().process_frame
+			_shot("dot_%d" % i)
+			await get_tree().create_timer(1.0).timeout
+		return
 
 
 # --fight-look-stun: the hero truly stuns: a skill of his class whose blow lays a stun goes on the bar and he uses it, first from
@@ -1165,6 +1268,7 @@ func _stun_look() -> void:
 	a.life_max = 1.0e6
 	a.life = 1.0e6
 	var done := false
+	Game.wait_worker()      # (the trial's own reading)
 	for sk in fight.stats.skills(int(view.play_actor)).get("skills", []):
 		while Game.busy:
 			await get_tree().process_frame
@@ -1248,3 +1352,88 @@ func _stun_look() -> void:
 			print("stun look: %s bought: %s" % [r.name, told])
 			break
 	print("stun look: done, stunned %s" % done)
+
+
+# --fight-look-tips: the tooltips of the bar's skills and of nodes of the tree.
+func _tips_look() -> void:
+	set_process(false)
+	while view == null or view.get("hero") == null or view.hero == null or float(view.hero.life_max) <= 0.0 or view.hero.skills.is_empty() or Game.busy:
+		await get_tree().process_frame
+	var play = get_tree().current_scene
+	var t := 0.0
+	while t < 20.0 and (play.skills == null or not play.skills.ready() or play.bag == null or play.hud == null or play.hud._skill_icons.is_empty()):
+		await get_tree().process_frame
+		t += get_process_delta_time()
+	var tip = play.skill_tip
+	var sk = play.skills
+	view.hero.level = maxi(int(view.hero.level), 60)
+	sk.level = int(view.hero.level)
+	await get_tree().create_timer(1.0).timeout
+	# the bar: the mouse itself is moved there
+	for i in mini(2, view.hero.skills.size()):
+		if not is_instance_valid(play.hud._skill_icons.get(i)):
+			continue
+		var r: Rect2 = play.hud._skill_icons[i].get_global_rect()
+		var e := InputEventMouseMotion.new()
+		e.position = r.get_center()
+		e.global_position = e.position
+		Input.warp_mouse(e.position)
+		get_viewport().push_input(e)
+		await get_tree().create_timer(0.5).timeout
+		var by_mouse: bool = not tip._on.is_empty()
+		if not by_mouse:
+			tip.held = [[int(view.hero.skills[i].power), 0, sk.node_of_power(int(view.hero.skills[i].power))], r, play.hud._skill_icons[i], ""]
+		await _tip_shown(tip, "bar_%d" % i, "by the mouse %s" % by_mouse)
+		tip.held = []
+	# the tree
+	play.bag.open()
+	play.bag.show_main("Abilities")
+	var tree: Control = null
+	t = 0.0
+	while t < 40.0 and tree == null:
+		await get_tree().process_frame
+		t += get_process_delta_time()
+		for c in play.bag.find_children("Node_*", "TextureRect", true, false):
+			if c.has_meta("node") and "nodes" in c.get_parent() and (c as Control).is_visible_in_tree():
+				tree = c.get_parent()
+	if tree == null:
+		print("tips look: no tree")
+		return
+	await get_tree().create_timer(2.0).timeout
+	var done := {}
+	for c in tree.get_children():
+		if not c.has_meta("node"):
+			continue
+		var id := int(tree.nodes[int(c.get_meta("node"))].id)
+		var kind := int(sk.node(id).get("reward", {}).get("type", -1))
+		var at: Rect2 = (c as Control).get_global_rect()
+		if kind < 0 or done.has(kind) or not get_viewport().get_visible_rect().encloses(at) or (kind == 0 and sk.can_buy(id) != ""):
+			continue
+		done[kind] = true
+		for ranks in ([0, 2] if kind == 0 else [0]):
+			for i in ranks:
+				sk.buy(id)
+			var e := InputEventMouseMotion.new()
+			e.position = at.get_center()
+			e.global_position = e.position
+			Input.warp_mouse(e.position)
+			get_viewport().push_input(e)
+			await get_tree().create_timer(0.5).timeout
+			var by_mouse: bool = not tip._on.is_empty() and int(tip._on[2]) == id
+			if not by_mouse:
+				var r: Dictionary = sk.node(id).reward
+				tip.held = [[int(r.power), int(r.mod) if kind == 1 else 0, id], at, c, ""]
+			await _tip_shown(tip, "tree_%d_rank%d" % [kind, ranks], "by the mouse %s, bought %d" % [by_mouse, sk.rank_of(id)])
+			tip.held = []
+	print("tips look: done, kinds of nodes %s" % [done.keys()])
+
+
+func _tip_shown(tip, name: String, said: String) -> void:
+	var t := 0.0
+	while t < 15.0 and (tip.tip == null or not tip.tip.visible):
+		await get_tree().process_frame
+		t += get_process_delta_time()
+	print("tips look: %s: shown %s after %.2f s, %s" % [name, tip.tip != null and tip.tip.visible, t, said])
+	await get_tree().create_timer(0.2).timeout
+	_shot(name)
+	await get_tree().create_timer(0.5).timeout
