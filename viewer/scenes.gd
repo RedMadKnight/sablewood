@@ -1052,9 +1052,13 @@ func _read_pictures(layout: Dictionary, colors: Dictionary) -> void:
 # ours: kept models read together (their bytes are held until parsed)
 var MODELS_AT_ONCE: int:
 	get: return Rules.whole("load.models_at_once", 48)
-func _models_read(keys: Array, l: int, tex: int, into: Dictionary, bytes := false) -> void:
-	for from in range(0, keys.size(), MODELS_AT_ONCE):
-		var part: Array = keys.slice(from, from + MODELS_AT_ONCE)
+# `until` (Time.get_ticks_usec, 0: none): it stops then, after one model at least, and gives false when
+# some are left.
+func _models_read(keys: Array, l: int, tex: int, into: Dictionary, bytes := false, until := 0) -> bool:
+	# (few at once when it may stop: the kept ones of a part it stops in are read again)
+	var at_once := mini(MODELS_AT_ONCE, 8) if until > 0 else MODELS_AT_ONCE
+	for from in range(0, keys.size(), at_once):
+		var part: Array = keys.slice(from, from + at_once)
 		var names: Array = part.map(func(k):
 			var p: PackedStringArray = String(k).split(":")
 			return "s_%d_%d_%d_%d" % [int(p[0]), int(p[1]), l, tex])
@@ -1068,6 +1072,9 @@ func _models_read(keys: Array, l: int, tex: int, into: Dictionary, bytes := fals
 			if not backdrop.is_empty():
 				_fx_read_ahead(glb)
 			into[part[j]] = glb if bytes else _model_scene(glb)
+			if until > 0 and Time.get_ticks_usec() >= until and from + j + 1 < keys.size():
+				return false
+	return true
 
 
 var _model_up := Transform3D.IDENTITY
@@ -1730,6 +1737,7 @@ func _process(delta: float) -> void:
 			_cut_over_hero()
 			_fade_by_volumes()
 		_stream(delta)
+		_stream_tick()
 		_chunk_stream(delta)
 		_chunk_tick()
 		_grid_tick()   # after the others: they ask for the worker first
@@ -2945,7 +2953,7 @@ func _stream(delta: float) -> void:
 			_stream_t = 0.2
 			due.sort_custom(func(x, y): return x[0] < y[0])
 			# (a few at a time while the chunk or the grid before the hero waits for the worker)
-			_stream_read(due.slice(0, URGENT_CELLS if _chunk_urgent and (_chunk_reading or _grid_making) else STREAM_CELLS).map(func(x): return x[1]))
+			_stream_read(due.slice(0, URGENT_CELLS if _chunk_urgent else STREAM_CELLS).map(func(x): return x[1]))
 	# what the worker made goes into the world, a few ms a frame, the nearest first
 	var t0 := Time.get_ticks_usec()
 	var had := _stream_queue.size()
@@ -3038,27 +3046,64 @@ func _stream_read(cells: Array) -> void:
 	for cell in cells:
 		todo.append_array(_stream_cells[cell])
 		lists.append(_stream_cells[cell])
-	var models := _stream_models   # touched by the worker alone while _stream_reading
-	_stream_reading = Game.run(func():
-		Game.storage.set_texture_max_size(tex)
-		var want := {}
-		for e in todo:
-			if not models.has(e.key):
-				want[e.key] = true
-		var read := want.size()
-		_models_read(want.keys(), l, tex, models)
-		Game.save_flags()
-		Game.storage.set_texture_max_size(0)
-		return read,
-		func(read: int):
-			_stream_reading = false
-			_stream_queue = _stream_units(lists)
-			_stream_from = Time.get_ticks_msec()
-			print("scenes: %d cells in reach: %d objects as %d, %d new models, %d ms; %d objects wait" % [cells.size(), todo.size(), _stream_queue.size(), read, Time.get_ticks_msec() - t0, _stream_count]))
+	_stream_job = {"cells": cells.size(), "objects": todo, "lists": lists, "lod": l, "tex": tex, "t0": t0, "read": 0, "jobs": 0, "on": false, "idle": 0}
+	_stream_reading = _stream_stretch()
 	if _stream_reading:
 		for cell in cells:
 			_stream_cells.erase(cell)
 		_stream_count -= todo.size()
+	else:
+		_stream_job = {}
+
+
+# The cells' new models are read a stretch at a time, as a chunk is (_chunk_stretch): 196 models not
+# met before took the worker 9.9 s in one piece, and the walk grid before the hero waited for them.
+var _stream_job := {}
+func _stream_stretch() -> bool:
+	if not Game.worker_free():
+		return false
+	var job := _stream_job
+	var models := _stream_models   # touched by the worker alone while a stretch runs
+	var ms := CHUNK_STEP_MS if _chunk_urgent else GO_ON_MS
+	job.on = Game.run(func():
+		var until := Time.get_ticks_usec() + int(ms * 1000.0)
+		Game.storage.set_texture_max_size(int(job.tex))
+		var want := {}
+		for e in job.objects:
+			if not models.has(e.key):
+				want[e.key] = true
+		var had := models.size()
+		var whole := _models_read(want.keys(), int(job.lod), int(job.tex), models, false, until)
+		job.read += models.size() - had
+		if whole:
+			Game.save_flags()
+		Game.storage.set_texture_max_size(0)
+		return whole,
+		func(whole):
+			job.on = false
+			job.idle = 0
+			job.jobs += 1
+			if not whole or not is_same(job, _stream_job):
+				return
+			_stream_job = {}
+			_stream_reading = false
+			# (without those of a chunk let go meanwhile)
+			_stream_queue = _stream_units((job.lists as Array).map(func(list): return (list as Array).filter(func(x): return is_instance_valid(x.holder) and not _dying.has(x.holder))))
+			_stream_from = Time.get_ticks_msec()
+			print("scenes: %d cells in reach: %d objects as %d, %d new models, %d ms in %d jobs; %d objects wait" % [job.cells, (job.objects as Array).size(), _stream_queue.size(), job.read, Time.get_ticks_msec() - int(job.t0), job.jobs, _stream_count]))
+	return job.on
+
+
+# Every frame: the cells' read goes on when its turn comes.
+func _stream_tick() -> void:
+	if _stream_job.is_empty() or _stream_job.on:
+		return
+	if not Game.worker_free():
+		_stream_job.idle = GRID_GAP
+		return
+	_stream_job.idle += 1
+	if int(_stream_job.idle) > GRID_GAP:
+		_stream_stretch()
 
 
 # ---- the world by chunks (the user, 2026-12-23: the world is read and let go as the hero comes
@@ -4089,6 +4134,8 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 	var streaming := play and play_at != Vector2.INF and backdrop.is_empty()
 	var st := _new_stats()
 	_chunks = {}
+	_stream_job = {}
+	_stream_reading = false
 	_grid_new = {}
 	_grid_building = {}
 	_head_at = Vector2.INF
