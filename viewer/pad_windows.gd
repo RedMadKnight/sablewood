@@ -193,7 +193,12 @@ func places() -> Array:
 		for c in of:
 			stack.append([c, layer])
 	solid.sort_custom(func(a, b): return a[0] > b[0] or (a[0] == b[0] and a[1] > b[1]))
+	# the bar, the globes and the map are no part of a window: the pad steps past them (a lit globe near the
+	# pointer held it away from a talk's list)
+	var hud = get_tree().get_first_node_in_group("hud")
 	return some.filter(func(c: Control):
+		if hud != null and hud.is_ancestor_of(c):
+			return false
 		var at := c.get_global_rect().get_center()
 		for s in solid:
 			if (s[2] as Control).get_global_rect().has_point(at) and _uncut(s[2], at):

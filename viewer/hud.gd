@@ -193,6 +193,7 @@ var _clock_t := 0.0
 
 
 func setup(p_view) -> bool:
+	add_to_group("hud")      # pad_windows.gd steps past it
 	view = p_view
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
