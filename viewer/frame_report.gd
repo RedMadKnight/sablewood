@@ -2,8 +2,8 @@ extends Node
 # What the frames' time goes on, said to the log every `every` seconds of a watched play
 # (--frame-report=<s>, for checks; nothing here is part of the game's rules):
 #  - the main thread's time, part by part of the engine's loop, from one drawing's end to the next's:
-#    input and the wait before the frame, physics, the nodes' own work, what they put off (deferred
-#    calls, the renderer's queue), the drawing's preparation;
+#    input and the wait before the frame, physics, the nodes' own work, the tree's end (timers, moved
+#    things told, freed nodes), deferred calls, what is left to the drawing, the drawing's preparation;
 #  - each viewport's drawing as the renderer measured it, on the processor and on the card (the card's
 #    time comes some frames later: averages are told, not one frame's), and what was drawn in it: things,
 #    calls and triangles, the picture's own and the shadows';
@@ -11,7 +11,7 @@ extends Node
 # Averages of all the window's frames, then of those over SLOW ms alone.
 
 const SLOW := 100.0   # ours, ms: as Game.STALL_MS
-const PARTS := ["before", "physics", "nodes", "put off", "drawing"]
+const PARTS := ["before", "physics", "nodes", "the tree's end", "deferred calls", "then to the drawing", "drawing"]
 var every := 10.0
 var _left := 0.0
 var _marks := {}      # of the frame under way: when each part began
@@ -59,10 +59,21 @@ func _exit_tree() -> void:
 func _nodes_begin() -> void:
 	_last = Time.get_ticks_usec()
 	_marks["nodes"] = _last
+	_queue_begins.call_deferred()
 
 
 func _nodes_end() -> void:
 	_marks["put off"] = Time.get_ticks_usec()
+	_queue_ends.call_deferred()
+
+
+# (the first and the last of the calls the nodes put off)
+func _queue_begins() -> void:
+	_marks["queue"] = Time.get_ticks_usec()
+
+
+func _queue_ends() -> void:
+	_marks["queue done"] = Time.get_ticks_usec()
 
 
 func _physics_begins() -> void:
@@ -85,8 +96,10 @@ func _drawn_once() -> void:
 	if not m.has("before") or not m.has("nodes") or not m.has("put off") or not m.has("drawing") or not m.has("idle"):
 		return
 	var physics: int = m.get("physics", m.idle)
+	var queue: int = maxi(m.get("queue", m["put off"]), m["put off"])
+	var queued: int = maxi(m.get("queue done", queue), queue)
 	_rows.append([(physics - m.before) / 1000.0, (m.nodes - physics) / 1000.0, (m["put off"] - m.nodes) / 1000.0,
-		(m.drawing - m["put off"]) / 1000.0, (now - m.drawing) / 1000.0, (now - m.before) / 1000.0])
+		(queue - m["put off"]) / 1000.0, (queued - queue) / 1000.0, (m.drawing - queued) / 1000.0, (now - m.drawing) / 1000.0, (now - m.before) / 1000.0])
 	_setup += RenderingServer.get_frame_setup_time_cpu()
 	for rid in _views:
 		var d: Array = _drawn.get(rid, [0, 0.0, 0.0, 0, 0, 0, 0, 0, 0])
@@ -121,7 +134,7 @@ func _process(delta: float) -> void:
 ## What was gathered since the last report, under `tag`; then from nothing.
 func report(tag: String) -> void:
 	if not _rows.is_empty() and Game.stall_watch:
-		var slow := _rows.filter(func(r): return r[5] > SLOW)
+		var slow := _rows.filter(func(r): return r[-1] > SLOW)
 		print("frames%s at %.0f s: %d, %s" % [(" (" + tag + ")") if tag != "" else "", Time.get_ticks_msec() / 1000.0, _rows.size(), _told(_rows)])
 		if not slow.is_empty():
 			print("frames:   the %d over %.0f ms: %s" % [slow.size(), SLOW, _told(slow)])
@@ -143,16 +156,18 @@ func report(tag: String) -> void:
 
 
 func _told(rows: Array) -> String:
-	var all := rows.map(func(r): return r[5])
+	var all := rows.map(func(r): return r[-1])
 	all.sort()
-	var sum := [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	var sum := []
+	sum.resize(PARTS.size() + 1)
+	sum.fill(0.0)
 	for r in rows:
-		for k in 6:
+		for k in sum.size():
 			sum[k] += r[k]
 	var out := []
 	for k in PARTS.size():
 		out.append("%s %.1f" % [PARTS[k], sum[k] / rows.size()])
-	return "%.1f ms each, half under %.1f, one in twenty over %.1f: %s" % [sum[5] / rows.size(), all[all.size() / 2], all[int(all.size() * 0.95)], ", ".join(out)]
+	return "%.1f ms each, half under %.1f, one in twenty over %.1f: %s" % [sum[-1] / rows.size(), all[all.size() / 2], all[int(all.size() * 0.95)], ", ".join(out)]
 
 
 ## The nodes' own work is told apart from now on: every node that works each frame gets a hidden child
