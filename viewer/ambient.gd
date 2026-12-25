@@ -281,6 +281,7 @@ func interact_distance(a: Dictionary) -> float:
 					if e is Dictionary:
 						v = maxf(v, float(e.get("flNPCInteractDistance", 0.0)))
 		_reach[actor] = v
+		_reach_most = maxf(_reach_most, v)
 	var d: float = _reach[actor]
 	return d if d > 0.0 else float(a.radius) + GIZMO_REACH
 
@@ -335,16 +336,39 @@ func may_speak(actor: int) -> bool:
 	return _may[actor]
 
 
+# Those of the actors who may (the marks over heads and on the minimap go through them each frame). Chosen anew
+# when the actors are others, and every SPEAKERS_EACH s (ours) for what their records and the story say since.
+const SPEAKERS_EACH := 0.25
+var _speakers := []
+var _speakers_of = null
+var _speakers_n := -1
+var _speakers_at := 0
+func speakers() -> Array:
+	var now := Time.get_ticks_msec()
+	if not is_same(_speakers_of, actors) or _speakers_n != actors.size() or now - _speakers_at >= SPEAKERS_EACH * 1000.0:
+		_speakers_of = actors
+		_speakers_n = actors.size()
+		_speakers_at = now
+		_speakers = actors.filter(func(a): return may_speak(int(a.get("actor", -1))))
+	return _speakers
+
+
 var talks = null
 func has_talks(a: Dictionary) -> bool:
 	return talks != null and not a.get("leading", false) and not a.get("dead", false) and not talks.of_actor(int(a.get("actor", -1))).is_empty()
 
 
 # The usable actor nearest to `p` within its interact distance (the one the prompt names), or {}.
+# Only those by him are asked: FOCUS_WITHIN m (ours), or the farthest interact distance met with so far.
+const FOCUS_WITHIN := 12.0
+var _reach_most := 0.0
 func focus(p: Vector3, spots: Array) -> Dictionary:
+	if _where_frame != Engine.get_process_frames() or _where.other(actors):
+		_look_where()
 	var best := {}
 	var best_d := INF
-	for a in actors:
+	for i in _where.near(p, maxf(FOCUS_WITHIN, _reach_most)):
+		var a: Dictionary = actors[i]
 		if not usable(a, spots):
 			continue
 		var o: Vector3 = (a.node as Node3D).position

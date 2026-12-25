@@ -232,7 +232,7 @@ func setup(p_view) -> bool:
 		map_draw.clip_contents = true
 		map_draw.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		map_draw.set_anchors_preset(Control.PRESET_FULL_RECT)
-		map_draw.draw.connect(_draw_map)
+		map_draw.draw.connect(func(): _map_list.draw_on(map_draw))
 		host.add_child(map_draw)
 	var t3 := Time.get_ticks_msec()
 	bar = UiDialog.new(Game.storage, ui)
@@ -291,7 +291,7 @@ func setup(p_view) -> bool:
 	world_draw.name = "world_draw"
 	world_draw.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	world_draw.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	world_draw.draw.connect(_draw_world)
+	world_draw.draw.connect(func(): _over_list.draw_on(world_draw))
 	add_child(world_draw)
 	move_child(world_draw, 0)   # under the tracker and the minimap
 	parts.append(["the bar added to the tree", Time.get_ticks_msec() - part_from])
@@ -718,10 +718,21 @@ func _to_screen(p: Vector3):
 	return (cam as Camera3D).unproject_position(w)
 
 
-func _draw_world() -> void:
-	var t0 := Time.get_ticks_usec()
-	_draw_over_world()
-	Game.part("the marks over the world drawn", t0)
+const DrawList = preload("res://viewer/draw_list.gd")
+var _over_list := DrawList.new()
+var _map_list := DrawList.new()
+# After all the nodes' work of the frame (put off by _process): where the hero, the camera and the people stand
+# then is where the marks are drawn. Only what is another than before is drawn anew.
+func _gather() -> void:
+	if world_draw != null and world_draw.is_visible_in_tree():
+		var t0 := Time.get_ticks_usec()
+		_over_list.begin()
+		_draw_over_world()
+		if _over_list.changed():
+			world_draw.queue_redraw()
+		Game.part("the marks over the world drawn", t0)
+	if map_draw != null and map_draw.is_visible_in_tree():
+		_draw_map()
 
 
 func _draw_over_world() -> void:
@@ -737,13 +748,13 @@ func _draw_over_world() -> void:
 		var qi := _quest_icon()
 		if qi != null:
 			var qs := Vector2(QUEST_ICON_PX, QUEST_ICON_PX) * 1.6
-			world_draw.draw_texture_rect(qi, Rect2(c - qs * 0.5, qs), false)
+			_over_list.draw_texture_rect(qi, Rect2(c - qs * 0.5, qs), false)
 			continue
 		var d := 9.0
 		var dia := PackedVector2Array([c + Vector2(0, -d * 1.4), c + Vector2(d, 0), c + Vector2(0, d * 1.4), c + Vector2(-d, 0)])
-		world_draw.draw_colored_polygon(dia, GOAL_COLOR)
+		_over_list.draw_colored_polygon(dia, GOAL_COLOR)
 		dia.append(dia[0])
-		world_draw.draw_polyline(dia, Color(0.1, 0.08, 0.06), 2.0)
+		_over_list.draw_polyline(dia, Color(0.1, 0.08, 0.06), 2.0)
 	var hero = view.hero
 	_draw_target()
 	_draw_talk_marks(hero)
@@ -772,8 +783,8 @@ func _draw_over_world() -> void:
 			continue
 		var w := font.get_string_size(line[0], HORIZONTAL_ALIGNMENT_LEFT, -1, line[1]).x
 		var pos := Vector2((at as Vector2).x - w * 0.5, (at as Vector2).y + y)
-		world_draw.draw_string_outline(font, pos, line[0], HORIZONTAL_ALIGNMENT_LEFT, -1, line[1], 4, Color(0, 0, 0, 0.85))
-		world_draw.draw_string(font, pos, line[0], HORIZONTAL_ALIGNMENT_LEFT, -1, line[1], line[2])
+		_over_list.draw_string_outline(font, pos, line[0], HORIZONTAL_ALIGNMENT_LEFT, -1, line[1], 4, Color(0, 0, 0, 0.85))
+		_over_list.draw_string(font, pos, line[0], HORIZONTAL_ALIGNMENT_LEFT, -1, line[1], line[2])
 		y += line[1] + 4.0
 
 
@@ -796,9 +807,7 @@ func _draw_talk_marks(hero) -> void:
 	if hero.get("ambient") == null or not hero.ambient.has_method("has_talks"):
 		return
 	var far := TALK_MARK_FAR
-	for a in hero.ambient.actors:
-		if not hero.ambient.may_speak(int(a.get("actor", -1))):
-			continue   # neither a service nor a talk: no mark (most of the thousand things here)
+	for a in hero.ambient.speakers():
 		if not is_instance_valid(a.node) or not (a.node as Node3D).visible:
 			continue
 		var p: Vector3 = (a.node as Node3D).position
@@ -816,13 +825,13 @@ func _draw_talk_marks(hero) -> void:
 			var ms := Vector2(mark_px, mark_px)
 			# above the place of the name and the prompt of a pointed person (_draw_world writes them
 			# from the same height down), which covered the mark
-			world_draw.draw_texture_rect(mark, Rect2((at as Vector2) - Vector2(ms.x * 0.5, ms.y + preload("res://viewer/rules.gd").num("hud.service_mark_gap", 22.0)), ms), false)
+			_over_list.draw_texture_rect(mark, Rect2((at as Vector2) - Vector2(ms.x * 0.5, ms.y + preload("res://viewer/rules.gd").num("hud.service_mark_gap", 22.0)), ms), false)
 			continue
 		var r := Rect2((at as Vector2) - Vector2(13, 9), Vector2(26, 15))
-		world_draw.draw_rect(r, Color(0.93, 0.92, 0.88))
-		world_draw.draw_rect(r, Color(0.1, 0.1, 0.1), false, 1.5)
+		_over_list.draw_rect(r, Color(0.93, 0.92, 0.88))
+		_over_list.draw_rect(r, Color(0.1, 0.1, 0.1), false, 1.5)
 		for i in 3:
-			world_draw.draw_circle(r.position + Vector2(7 + 6 * i, 7.5), 1.6, Color(0.15, 0.15, 0.15))
+			_over_list.draw_circle(r.position + Vector2(7 + 6 * i, 7.5), 1.6, Color(0.15, 0.15, 0.15))
 
 
 # The mark of an actor that offers a service (vendors.gd mark(): ActorServiceDefinition.hIconImage,
@@ -875,11 +884,11 @@ func _draw_target() -> void:
 	var nm: String = _focus_names[tk]
 	var fs := maxi(12, int(26.0 * k))
 	var tw := font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	world_draw.draw_string_outline(font, Vector2((size.x - tw) * 0.5, at.y - 8.0 * k), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, 0.85))
-	world_draw.draw_string(font, Vector2((size.x - tw) * 0.5, at.y - 8.0 * k), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.95, 0.92, 0.85))
-	world_draw.draw_rect(Rect2(at - Vector2(2, 2), Vector2(w + 4, h + 4)), Color(0, 0, 0, 0.8))
+	_over_list.draw_string_outline(font, Vector2((size.x - tw) * 0.5, at.y - 8.0 * k), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, 0.85))
+	_over_list.draw_string(font, Vector2((size.x - tw) * 0.5, at.y - 8.0 * k), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.95, 0.92, 0.85))
+	_over_list.draw_rect(Rect2(at - Vector2(2, 2), Vector2(w + 4, h + 4)), Color(0, 0, 0, 0.8))
 	var part := clampf(float(a.life) / maxf(1.0, float(a.life_max)), 0.0, 1.0)
-	world_draw.draw_rect(Rect2(at, Vector2(w * part, h)), Color(0.62, 0.06, 0.05))
+	_over_list.draw_rect(Rect2(at, Vector2(w * part, h)), Color(0.62, 0.06, 0.05))
 
 
 func _process(dt: float) -> void:
@@ -902,8 +911,8 @@ func _process(dt: float) -> void:
 		var past: bool = int(view.hero.level) >= st.level_cap() and "paragon_level" in view.hero   # paragon's part, in the same bar
 		var need: int = st.paragon_to_next(int(view.hero.paragon_level)) if past else st.xp_to_next(int(view.hero.level))
 		experience = float(view.hero.paragon_experience if past else view.hero.experience) / float(need) if need > 0 else 0.0
+	_gather.call_deferred()
 	if world_draw != null:
-		world_draw.queue_redraw()
 		_overhead_marks()
 	_clock_t -= dt
 	if _clock_t <= 0.0 and minimap != null:
@@ -925,8 +934,6 @@ func _process(dt: float) -> void:
 			var w = minimap.nodes.get(n)
 			if w is Control:
 				w.visible = n == which
-	if map_draw != null:
-		map_draw.queue_redraw()
 
 
 # ---- the map ----
@@ -1178,7 +1185,10 @@ func _parchment(mask: Image) -> Image:
 # World (scene space, Z up) to the map window: the hero in the middle, the camera's forward up.
 func _draw_map() -> void:
 	var t0 := Time.get_ticks_usec()
+	_map_list.begin()
 	_draw_map_window()
+	if _map_list.changed():
+		map_draw.queue_redraw()
 	Game.part("the minimap drawn", t0)
 
 
@@ -1190,8 +1200,8 @@ func _draw_map_window() -> void:
 	var hero: Vector3 = view.hero.position
 	var fwd := _camera_forward()
 	var ang := atan2(fwd.x, fwd.y)          # turn so that `fwd` points up
-	map_draw.draw_rect(Rect2(Vector2.ZERO, sz), CLOSED_COLOR)
-	map_draw.draw_set_transform(sz * 0.5, 0.0, Vector2.ONE)
+	_map_list.draw_rect(Rect2(Vector2.ZERO, sz), CLOSED_COLOR)
+	_map_list.draw_set_transform(sz * 0.5, 0.0, Vector2.ONE)
 	for t in _tiles:
 		# a scene's mask: its x across from the scene's origin, its rows along +y (MASK_* below)
 		var o: Vector2 = t[1]
@@ -1203,14 +1213,14 @@ func _draw_map_window() -> void:
 			var wpt: Vector2 = o + c - Vector2(hero.x, hero.y)
 			pts.append(_screen(wpt, ang, px))
 			uvs.append(_mask_uv(c / s))
-		map_draw.draw_colored_polygon(pts, Color.WHITE, uvs, t[0])
+		_map_list.draw_colored_polygon(pts, Color.WHITE, uvs, t[0])
 	if _fog_tex != null:
 		_uncover(Vector2(hero.x, hero.y))
 		var fp := PackedVector2Array()
 		var fu := PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)])
 		for c in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]:
 			fp.append(_screen(_fog_rect.position + c * _fog_rect.size - Vector2(hero.x, hero.y), ang, px))
-		map_draw.draw_colored_polygon(fp, Color.WHITE, fu, _fog_tex)
+		_map_list.draw_colored_polygon(fp, Color.WHITE, fu, _fog_tex)
 	for gt: Vector3 in (goal_from.indicators if goal_from != null and is_instance_valid(goal_from) else []):
 		var gp := _screen(Vector2(gt.x - hero.x, gt.y - hero.y), ang, px)
 		var lim := sz * 0.5 - Vector2(8, 8)
@@ -1220,13 +1230,13 @@ func _draw_map_window() -> void:
 		var icon := _quest_icon()
 		if icon != null:
 			var isz := Vector2(QUEST_ICON_PX, QUEST_ICON_PX)
-			map_draw.draw_texture_rect(icon, Rect2(gp - isz * 0.5, isz), false)
+			_map_list.draw_texture_rect(icon, Rect2(gp - isz * 0.5, isz), false)
 		else:
 			var d := 6.0
 			var dia := PackedVector2Array([gp + Vector2(0, -d), gp + Vector2(d, 0), gp + Vector2(0, d), gp + Vector2(-d, 0)])
-			map_draw.draw_colored_polygon(dia, GOAL_COLOR)
+			_map_list.draw_colored_polygon(dia, GOAL_COLOR)
 			dia.append(dia[0])
-			map_draw.draw_polyline(dia, Color(0.1, 0.08, 0.06), 1.5)
+			_map_list.draw_polyline(dia, Color(0.1, 0.08, 0.06), 1.5)
 	# the persons and things of service within the map window: their service's mark; a person with
 	# talks of their own (talks.gd, as _draw_talk_marks over the head): the plate with three dots,
 	# small (ours: the game's picture for it is not found in its records)
@@ -1239,9 +1249,7 @@ func _draw_map_window() -> void:
 		var gap: float = preload("res://viewer/rules.gd").num("hud.talk_map_gap", 16.0)
 		var drawn: Array[Vector2] = []
 		var talkers: Array[Vector2] = []
-		for a in amb.actors:
-			if not amb.may_speak(int(a.get("actor", -1))):
-				continue
+		for a in amb.speakers():
 			if not is_instance_valid(a.node) or not (a.node as Node3D).visible:
 				continue
 			var ap: Vector3 = (a.node as Node3D).position
@@ -1252,7 +1260,7 @@ func _draw_map_window() -> void:
 			if st != null:
 				var map_px: float = preload("res://viewer/rules.gd").num("hud.service_map_px", 24.0)
 				var ss := Vector2(map_px, map_px)
-				map_draw.draw_texture_rect(st, Rect2(sp - ss * 0.5, ss), false)
+				_map_list.draw_texture_rect(st, Rect2(sp - ss * 0.5, ss), false)
 				drawn.append(sp)
 			elif plates and amb.has_method("has_talks") and amb.has_talks(a):
 				talkers.append(sp)
@@ -1266,17 +1274,17 @@ func _draw_map_window() -> void:
 				continue
 			drawn.append(tp)
 			var pr := Rect2(tp - Vector2(7, 5), Vector2(14, 9))
-			map_draw.draw_rect(pr, Color(0.93, 0.92, 0.88))
-			map_draw.draw_rect(pr, Color(0.1, 0.1, 0.1), false, 1.0)
+			_map_list.draw_rect(pr, Color(0.93, 0.92, 0.88))
+			_map_list.draw_rect(pr, Color(0.1, 0.1, 0.1), false, 1.0)
 			for i in 3:
-				map_draw.draw_circle(pr.position + Vector2(3.5 + 3.5 * i, 4.5), 0.9, Color(0.15, 0.15, 0.15))
+				_map_list.draw_circle(pr.position + Vector2(3.5 + 3.5 * i, 4.5), 0.9, Color(0.15, 0.15, 0.15))
 	# the hero's arrow (ours), turned with the hero's facing
 	var face := Vector2(cos(view.hero.rotation.z), sin(view.hero.rotation.z))
 	var f := _screen(face, ang, 1.0).normalized() * 9.0
 	var r := Vector2(-f.y, f.x) * 0.6
-	map_draw.draw_colored_polygon(PackedVector2Array([f, -f * 0.6 + r, -f * 0.3, -f * 0.6 - r]), Color(0.97, 0.95, 0.9))
-	map_draw.draw_polyline(PackedVector2Array([f, -f * 0.6 + r, -f * 0.3, -f * 0.6 - r, f]), Color(0.1, 0.08, 0.06), 1.5)
-	map_draw.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	_map_list.draw_colored_polygon(PackedVector2Array([f, -f * 0.6 + r, -f * 0.3, -f * 0.6 - r]), Color(0.97, 0.95, 0.9))
+	_map_list.draw_polyline(PackedVector2Array([f, -f * 0.6 + r, -f * 0.3, -f * 0.6 - r, f]), Color(0.1, 0.08, 0.06), 1.5)
+	_map_list.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 # A world offset (metres, x east-ish, y north-ish of the scene space) on the map, before the centre.
