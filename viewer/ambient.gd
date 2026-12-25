@@ -473,6 +473,7 @@ func hurt(a: Dictionary, damage: float, damage_type := 0, from := Vector3.INF) -
 		else:
 			a["broke_at"] = Time.get_ticks_msec()   # its breaking is still being read: it stands until then (_breaking_tick)
 			_late.append(a)
+			_ask_breaking(int(a.actor), true)
 			return
 	_come_apart(a, damage_type, from)
 
@@ -768,23 +769,47 @@ func breaking(a: Dictionary) -> void:
 	if actor <= 0 or _view() == null or _game() == null:
 		return
 	a["breaking"] = true
-	if not _broken.has(actor) and not _to_read.has(actor):
+	if not _broken.has(actor):
+		_ask_breaking(actor, false)
+
+
+# The kind waits for the worker, a struck one before the others. Its turn comes as the job in
+# flight ends (_worker_free): asked for in _process alone it came after the world's next cells and
+# chunk, which scenes.gd, the parent, asks for first in every frame.
+var _asked_at := {}      # actor -> when it was asked for (ms)
+func _ask_breaking(actor: int, first: bool) -> void:
+	if not _asked_at.has(actor):
+		_asked_at[actor] = Time.get_ticks_msec()
 		_to_read.append(actor)
+	if first and not _reading and _to_read.has(actor):
+		_to_read.erase(actor)
+		_to_read.push_front(actor)
+	var game := _game()
+	if game != null and not game.busy_changed.is_connected(_worker_free):
+		game.busy_changed.connect(_worker_free)
+
+
+# Deferred: the ended job's own `done` runs first (it may read the storage on the main thread),
+# and still before the next frame's jobs are asked for.
+func _worker_free(is_busy: bool) -> void:
+	if not is_busy and not _to_read.is_empty():
+		_breaking_tick.call_deferred()
 
 
 func _breaking_tick() -> void:
 	var game := _game()
-	if not _to_read.is_empty() and not _reading and game != null and not game.busy:
+	var view := _view()
+	if not _to_read.is_empty() and not _reading and game != null and view != null and not game.busy:
 		var actor: int = _to_read[0]
-		var view := _view()
 		var st = storage
 		var tex: int = game.scene_texture_size() if int(view.tex_max) < 0 else int(view.tex_max)
 		var t := Time.get_ticks_msec()
+		var waited: int = t - int(_asked_at.get(actor, t))
 		_reading = game.run(func(): return _breaking_read(st, view, actor, int(view.lod), tex), func(r):
 			_reading = false
 			_to_read.erase(actor)
 			_broken[actor] = r if r is Dictionary else {}
-			print("ambient: the breaking of %d read in %d ms: %s" % [actor, Time.get_ticks_msec() - t, _broken[actor].get("note", "nothing")]))
+			print("ambient: the breaking of %d waited %d ms for the worker, read in %d ms: %s" % [actor, waited, Time.get_ticks_msec() - t, _broken[actor].get("note", "nothing")]))
 	for a in _late.duplicate():
 		if not is_instance_valid(a.get("node")):
 			_late.erase(a)
@@ -923,6 +948,7 @@ func _break_particle(view: Node, sno: int, def: Dictionary, xf: Transform3D, e: 
 	if not view.particle_defs.has(sno):
 		view.particle_defs[sno] = def
 	var em: CPUParticles3D = view._emitter({"particle": sno, "position": xf * (e.at as Vector3), "rotation": xf.basis.get_rotation_quaternion(), "scale": float(e.scale)})
+	print("ambient: a breaking's particle %d: %s" % [sno, "%d at once, %.1f s" % [em.amount, em.lifetime] if em != null else "not drawn (a model's, no sprite, or no count and no rate in its record)"])
 	if em == null:
 		return
 	em.one_shot = true
