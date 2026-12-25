@@ -539,6 +539,9 @@ func _ready() -> void:
 
 	# 12: attack speed, the target's state, skill tags, weapon kinds, dodge and block
 	_states_count(c, st, arena, hero, classes, monster_actor, clips)
+
+	# 13: what the powers of things, legendary nodes and glyphs give
+	_powers_count(c, st, classes)
 	print("check: %s" % ("all passed" if failed == 0 else "%d FAILED" % failed))
 	get_tree().quit(0 if failed == 0 else 1)
 
@@ -611,6 +614,18 @@ func _attributes_count(c: Combat, st, arena: Arena, hero: Hero, first: Dictionar
 	_near(st.damage_factor(kinds[1], 1), 1.5, "the same with 10 % fire and 10 % non-physical, a fire blow")
 	st.wear([_thing([["Damage_Percent_All_From_Skills", 0.2], ["Multiplicative_Damage_Percent_All_From_Skills", 0.5]]), _thing([["Multiplicative_Damage_Percent_All_From_Skills", 0.1]])], own)
 	_near(st.damage_factor(kinds[0], 1), 1.2 * 1.5 * 1.1, "20 % added, 50 % and 10 % multiplied")
+	# attributes that name their elements: each of them alone, and beside a line of the same kind with a parameter
+	_say(not st._named_elements.is_empty(), "attributes that name their elements: %s" % st._named_elements)
+	for n in st._named_elements:
+		var base: String = st._named_elements[n][0]
+		var of: Array = st._named_elements[n][1]
+		st.wear([_thing([[n, 0.2], [base, 0.1, of[0]]])], own)
+		for t in 7:
+			_near(st._gives(base, t), (0.2 if of.has(t) else 0.0) + (0.1 if t == of[0] else 0.0), "%s on element %d" % [n, t])
+	st.wear([_thing([["Bucketed_Multiplicative_Damage_Type_FireHoly", 0.2]])], own)
+	_near(st.damage_factor({"power": 1, "damage_type": 1}, 1), 1.2, "a ruby's 20 %, a fire blow")
+	_near(st.damage_factor({"power": 1, "damage_type": 6}, 1), 1.2, "the same, a holy one")
+	_near(st.damage_factor({"power": 1, "damage_type": 0}, 1), 1.0, "the same, a physical one")
 	# the core number, by the table's formula of its total
 	st.wear([_thing([["Strength", 40.0], ["Plus_All_Stats", 10.0], ["Strength_Percent_Bonus", 0.5]])], own)
 	st.core_main = "Strength"
@@ -641,6 +656,88 @@ func _attributes_count(c: Combat, st, arena: Arena, hero: Hero, first: Dictionar
 		c._blow(a, atk)
 		lost.append(1000.0 - hero.life)
 	_near(lost[1], lost[0] * st.let_through(1, int(atk.get("damage_type", 0))), "a monster's blow of %.2f in armour 75" % lost[0])
+	st.wear([])
+
+
+# Every power whose description was read, worn alone: each of its lines must change the sums by its number
+# where it fits (made-up blow and state that have all it asks for) and by nothing where it does not.
+func _powers_count(c: Combat, st, classes: Array) -> void:
+	const Lines = preload("res://viewer/power_lines.gd")
+	st.wear([])
+	st.hold({})
+	var file: String = Lines.path(st.storage, "plpl")
+	var from: Dictionary = Lines.lines(st.storage)
+	_say(file != "" and from.size() > 100, "%d powers whose description gives something all the time" % from.size())
+	var by := {}
+	var lines := 0
+	var wrong := []
+	for id in from:
+		var is_affix := (from[id] as Array).any(func(l): return l.has("f"))
+		var thing := {"affixes": [{"sno": id, "attributes": ["Affix_Value_1", "Affix_Value_2"], "values": [0.4, 0.3], "params": [-1, -1]}]} if is_affix else {"powers": [id]}
+		st.wear([thing, thing])        # the same twice counts once
+		if st.told.size() != (from[id] as Array).size():
+			wrong.append("%d: %d lines of %d" % [id, st.told.size(), (from[id] as Array).size()])
+			continue
+		for l in st.told:
+			lines += 1
+			by[l.what] = int(by.get(l.what, 0)) + 1
+			if not is_finite(float(l.v)) or float(l.v) <= 0.0:
+				wrong.append("%d: %s %s" % [id, l.what, l.v])
+			if Lines.PLAIN.has(l.what):
+				continue
+			var t := int(l.elements[0]) if l.has("elements") else 1
+			var blow := {"power": int(l.powers[0]) if l.has("powers") else 77, "damage_type": t, "tags": [int(l.tags[0]) if l.has("tags") else 5]}
+			var state := {"near": true, "elite": false, "low": false, "high": true, "own_low": false, "own_high": false}
+			for w in l.get("when", []):
+				var one := String(w).get_slice("|", 0)
+				if one in ["far", "not_high"]:
+					state["near" if one == "far" else "high"] = false
+				else:
+					state[one] = true
+			st.met = l.get("weapons", [])
+			var got: Array = st._told_gives(l.what, blow, state, t)
+			if got == [0.0, 1.0]:
+				wrong.append("%d: %s gives nothing where it fits" % [id, l.what])
+			var other := blow.duplicate()
+			var other_state := state.duplicate()
+			if l.has("tags"):
+				other.tags = [5]
+			elif l.has("powers"):
+				other.power = 77
+			elif l.has("weapons"):
+				st.met = []
+			elif l.has("elements") or l.has("not_elements"):
+				t = 0 if l.has("not_elements") else 99
+			elif l.has("not_tags"):
+				other.tags = [int(l.not_tags[0])]
+			elif l.has("when"):
+				other_state = {}
+			else:
+				continue
+			if st.told.size() == 1 and st._told_gives(l.what, other, other_state, t) != [0.0, 1.0]:
+				wrong.append("%d: %s gives where it does not fit" % [id, l.what])
+	_say(wrong.is_empty(), "each of the %d lines gives where it fits and not elsewhere: %s %s" % [lines, by, wrong.slice(0, 6)])
+	st.met = []
+	# the sums themselves, by lines of our own
+	var use := {"power": 77, "damage_type": 1, "scalar": 1.0, "rank": 1, "tags": [5], "speed_from": {"tAttackSpeed": "Attacks_Per_Second_Total", "ptScriptFormulas": []}}
+	st.wear([_thing([["Damage_Percent_All_From_Skills", 0.5], ["Crit_Percent_Bonus", 0.1], ["Damage_Reduction", 0.2]])])
+	var was := [st.damage_factor(use, 30), st.crit_chance(use), st.crit_factor(use), st.let_through(30, 1), st.attack_speed(use)]
+	st.told = [{"what": "damage", "v": 0.3, "times": true}, {"what": "damage", "v": 0.25, "times": false}, {"what": "crit_chance", "v": 0.05}, {"what": "crit_chance", "v": 0.4, "times": true},
+		{"what": "crit_damage", "v": 0.2, "times": true}, {"what": "reduction", "v": 0.1}, {"what": "reduction", "v": 0.5, "when": ["near"]}, {"what": "speed", "v": 0.2}]
+	_near(st.damage_factor(use, 30), (float(was[0]) + 0.25) * 1.3, "a power's +25 % joins the sum, its x30 % multiplies")
+	_near(st.crit_chance(use), (float(was[1]) + 0.05) * 1.4, "critical chance +5 %, x40 %")
+	_near(st.crit_factor(use), float(was[2]) * 1.2, "critical damage x20 %")
+	_near(st.let_through(30, 1), float(was[3]) * 0.9, "10 % less damage taken")
+	_near(st.let_through(30, 1, {"near": true}), float(was[3]) * 0.45, "and 50 % less from a close foe")
+	_near(st.attack_speed(use), float(was[4]) + 0.2, "attack speed +20 %")
+	st.wear([])
+	_say(st.told.is_empty() and st.damage_factor(use, 30) == 1.0 and st.crit_chance(use) == 0.0, "taken off: as before")
+	var life: float = st.hero_life(30)
+	for id in from:
+		if from[id].size() == 1 and from[id][0].what == "life" and from[id][0].has("f"):
+			st.wear([{"affixes": [{"sno": id, "attributes": ["Affix_Value_1"], "values": [20.0], "params": [-1]}]}])
+			_say(st.hero_life(30) > life, "a power's maximum life: %.0f -> %.0f" % [life, st.hero_life(30)])
+			break
 	st.wear([])
 
 

@@ -45,6 +45,7 @@ func _init(p_storage) -> void:
 		for r in x.ptData[0].get("tEntries", []):
 			_xp.append(int(r.get("nDeltaXP", 0)) if r is Dictionary else 0)
 	paragon_xp = Paragon.read_experience(storage)
+	_read_named_elements()
 	print("stats: base life %s, %d levels" % [health_base, _rows.size()])
 
 
@@ -189,7 +190,7 @@ func hit_damage(basic: Dictionary, level: int, roll := 0.5, state := {}) -> floa
 #   fight.crit_base (Crit_Percent_Base: 0 in the table); fight.core_armor_per_point and
 #   fight.core_resistance_per_point (Core_Stat_Minor_Benefit_Scalar_...: 0 in the table).
 # Skill tags, weapon kinds, the state of the two in a fight, attack speed, dodge and block: further down.
-# NOT COUNTED: gems, legendary powers, and szFlatAttribLevelFormula (as in items.gd).
+# NOT COUNTED: gems, and szFlatAttribLevelFormula (as in items.gd).
 # Kept for every Stats alike, as `weapon_hit` is: the scene and the play make their own.
 static var given := {}          # "<name>" or "<name>#<parameter>" -> what the things give of it
 static var core := {}           # core name -> the hero's own number, without things
@@ -201,9 +202,12 @@ const CORE_NAMES := ["Strength", "Intelligence", "Willpower", "Dexterity"]   # e
 
 # What `things` give (worn items, or anything of their shape: {base: {armor}, affixes: [{attributes,
 # values, params}]}, as the paragon nodes' sum), `own` core numbers and the class SNO. To be called
-# when any of them changes. A line without `params` is taken as one without a parameter.
+# when any of them changes. A line without `params` is taken as one without a parameter. A thing may have
+# {powers: [SNO]} besides (paragon.gd worn()); an affix with a power of its own is known by its `sno`.
 func wear(things: Array, own := {}, class_sno := -1) -> void:
-	given = gather(things) if Rules.flag("fight.gear_counts", true) else {}
+	var counts := Rules.flag("fight.gear_counts", true)
+	told = PowerLines.worn(PowerLines.lines(storage), things) if counts and not things.is_empty() and Rules.flag("fight.powers_count", true) else []
+	given = gather(things if told.is_empty() else things + [PowerLines.plain(told)]) if counts else {}
 	core = own.duplicate()
 	core_main = ""
 	core_scalar = 0.0
@@ -233,6 +237,37 @@ func _core_benefit(class_sno: int) -> Dictionary:
 	return out
 
 
+# Attributes that name their elements instead of taking one as the parameter: "<name>_<elements>" beside a
+# <name> with the parameter kind Element, by the table and the attributes kept as data (DATA_ATTRIBUTES,
+# eAttribParamType 0): Bucketed_Multiplicative_Damage_Type_FireHoly (a ruby in a weapon) is
+# Bucketed_Multiplicative_Damage_Type for Fire and for Holy. Its text: "Fire and Holy Damage Multiplier".
+# HYPOTHESIS: such a line joins the same sum as the <name>'s own of that element.
+const DATA_ATTRIBUTES := 1907204
+const PARAM_ELEMENT := 0
+const ELEMENT_NAMES := ["Physical", "Fire", "Lightning", "Cold", "Poison", "Shadow", "Holy"]   # by eDamageType
+static var _named_elements := {}     # the attribute's name -> [<name>, [eDamageType]]
+func _read_named_elements() -> void:
+	if not _named_elements.is_empty():
+		return
+	_attribute_row("")
+	var names := _attributes.keys()
+	var bases := names.filter(func(n): return _attributes[n].get("param", "") == "Element")
+	var d = JSON.parse_string(storage.record_json(DATA_ATTRIBUTES))
+	if d is Dictionary and d.get("ptData") is Array and not (d.ptData as Array).is_empty():
+		for r in d.ptData[0].get("tEntries", []):
+			names.append(String(r.get("szName", "")))
+			if int(r.get("eAttribParamType", -1)) == PARAM_ELEMENT:
+				bases.append(String(r.get("szName", "")))
+	var one := "(?:%s)" % "|".join(ELEMENT_NAMES)
+	var ends := RegEx.create_from_string("^(.+)_((?:%s)(?:(?:And|Or|_)?%s)*)$" % [one, one])
+	var each := RegEx.create_from_string(one)
+	for n in names:
+		var m := ends.search(String(n))
+		if m != null and bases.has(m.get_string(1)):
+			_named_elements[String(n)] = [m.get_string(1), each.search_all(m.get_string(2)).map(func(e): return ELEMENT_NAMES.find(e.get_string()))]
+	print("stats: attributes that name their elements: %s" % _named_elements)
+
+
 static func gather(things: Array) -> Dictionary:
 	var out := {}
 	for thing in things:
@@ -249,6 +284,10 @@ static func gather(things: Array) -> Dictionary:
 				if String(names[i]) == "" or values[i] == null:
 					continue
 				var p := int(params[i]) if i < params.size() else -1
+				if _named_elements.has(String(names[i])):
+					for t in _named_elements[String(names[i])][1]:
+						_join(out, _key(_named_elements[String(names[i])][0], t), float(values[i]))
+					continue
 				_join(out, _key(String(names[i]), p), float(values[i]))
 	return out
 
@@ -337,9 +376,10 @@ func hero_life(level: int) -> float:
 
 # What the attributes make of a blow: 1 with nothing worn.
 func damage_factor(basic: Dictionary, level: int, state := {}) -> float:
-	if given.is_empty():
+	if given.is_empty() and told.is_empty():
 		return 1.0
 	var t := int(basic.get("damage_type", 0))
+	var by_powers := _told_gives("damage", basic, state, t)
 	var power := int(basic.get("power", -1))
 	var plain := _gives("Damage_Percent_All_From_Skills") + _gives("Damage_Type_Percent_Bonus", t)
 	var k := (1.0 + _gives("Main_Hand_Damage_Percent_Bonus")) * (1.0 + _gives("Multiplicative_Damage_Percent_All_From_Skills")) \
@@ -365,7 +405,7 @@ func damage_factor(basic: Dictionary, level: int, state := {}) -> float:
 		var total = attribute(core_main + "_Total", level)
 		if total != null:
 			k *= (1.0 + per * float(total)) / (1.0 + per * float(core.get(core_main, 0.0)))
-	return maxf(0.0, (1.0 + plain) * k)
+	return maxf(0.0, (1.0 + plain + by_powers[0]) * k * by_powers[1])
 
 
 # The chance (0..1) that a blow is a critical one, and what it is multiplied by then.
@@ -374,18 +414,21 @@ func crit_chance(basic: Dictionary, state := {}) -> float:
 	var asked := _tag_gives("Crit_Percent_Bonus_Per_Skill_Tag", basic) + _weapon_gives("Crit_Percent_Bonus_Per_Weapon_Requirement") + _state_gives(STATE_CRIT, state)
 	if _is(state, "elite"):
 		asked += _gives("Damage_Type_Crit_Percent_Bonus_Vs_Elites", int(basic.get("damage_type", 0)))
-	return clampf(asked + Rules.num("fight.crit_base", 0.0) + _gives("Crit_Percent_Bonus")
-		+ _gives("Damage_Type_Crit_Percent_Bonus", int(basic.get("damage_type", 0))), 0.0, 1.0)
+	var by_powers := _told_gives("crit_chance", basic, state, int(basic.get("damage_type", 0)))
+	return clampf((asked + Rules.num("fight.crit_base", 0.0) + _gives("Crit_Percent_Bonus") + by_powers[0]
+		+ _gives("Damage_Type_Crit_Percent_Bonus", int(basic.get("damage_type", 0)))) * by_powers[1], 0.0, 1.0)
 
 
 # HYPOTHESIS: the critical damage of a skill's tag, a weapon kind and a distance adds to Crit_Damage_Percent.
 func crit_factor(basic: Dictionary, state := {}) -> float:
 	var t := int(basic.get("damage_type", 0))
 	var asked := _tag_gives("Crit_Damage_Percent_Per_Skill_Tag", basic) + _weapon_gives("Crit_Damage_Percent_Per_Weapon_Requirement") + _state_gives(STATE_CRIT_DAMAGE, state)
-	var own := 1.0
+	var by_powers := _told_gives("crit_damage", basic, state, t)
+	asked += by_powers[0]
+	var own: float = by_powers[1]
 	if int(basic.get("power", -1)) > 0:
 		asked += _gives("Crit_Damage_Percent_Per_Power", int(basic.power))
-		own = 1.0 + _gives("Multiplicative_Crit_Damage_Percent_Per_Power", int(basic.power))
+		own *= 1.0 + _gives("Multiplicative_Crit_Damage_Percent_Per_Power", int(basic.power))
 	var k := own * (1.0 + _gives("Crit_Damage_Percent") + asked) * (1.0 + _tag_gives("Multiplicative_Crit_Damage_Percent_Per_Skill_Tag", basic)) * (1.0 + _gives("Multiplicative_Crit_Damage_Percent")) * (1.0 + crit_damage) \
 		* (1.0 + _gives("Damage_Type_Crit_Damage_Percent_Bonus", t)) * (1.0 + _gives("Bucketed_Multiplicative_Crit_Damage"))
 	return k * (1.0 + _gives("Non_Physical_Crit_Damage_Percent_Bonus")) if t != 0 else k
@@ -398,12 +441,12 @@ var most_resistance := 0.0   # flMaxResistanceReduction
 # `state` (fight_state) adds the lines against elites, close and far foes, and those of a hurt or a hale
 # hero, by the window's formula 1 - (1 - Damage_Reduction_From_Near) * (1 + Damage_Increase_From_Near).
 func let_through(level: int, damage_type := 0, state := {}) -> float:
-	if given.is_empty():
+	if given.is_empty() and told.is_empty():
 		return 1.0
 	var row: Dictionary = _rows.get(level, {})
 	var a := _taken(_number("Armor_Total", level), float(row.get("nArmorDampingFactor", 0)), float(row.get("flArmorDamageReductionScalar", 0.0)), most_armor)
 	var r := _taken(_number("Resistance_Total", level, damage_type), float(row.get("nResistanceDampingFactor", 0)), float(row.get("flResistanceDamageReductionScalar", 0.0)), most_resistance)
-	var more := 1.0
+	var more: float = _told_gives("reduction", {}, state, damage_type)[1]
 	for l in [["Damage_Reduction_From_Near", "near"], ["Damage_Reduction_From_Far", "far"], ["Damage_Percent_Reduction_From_Elites", "elite"],
 			["Damage_Reduction_At_Low_Health", "own_low"], ["Damage_Reduction_At_High_Health", "own_high"]]:
 		if _is(state, l[1]):
@@ -522,6 +565,8 @@ const STATE_CRIT_DAMAGE := [["Crit_Damage_Bonus_To_Near", "near"], ["Crit_Damage
 static func _is(state: Dictionary, what: String) -> bool:
 	if what == "far":
 		return state.has("near") and not state.near
+	if what == "not_high":
+		return state.has("high") and not state.high
 	return state.get(what, false)
 
 
@@ -531,6 +576,50 @@ static func _state_gives(lines: Array, state: Dictionary) -> float:
 		if _is(state, l[1]):
 			sum += _gives(l[0])
 	return sum
+
+
+# ---- what legendary powers give all the time ---------------------------------------------------
+# The powers of the things worn, of the legendary paragon nodes and of the glyphs, read out of their
+# descriptions (power_lines.gd says how, and what is hypothesis there): each line gives to every blow, or to
+# those of some tags, skills, elements or weapon kinds, in some state of the two (fight_state).
+# NOT COUNTED: what asks for a state the game here has not, and what a power does (a new blast, a summons).
+# Kept for every Stats alike, as `given` is.
+const PowerLines = preload("res://viewer/power_lines.gd")
+static var told: Array = []
+
+
+static func _fits(l: Dictionary, basic: Dictionary, state: Dictionary, damage_type: int) -> bool:
+	for w in l.get("when", []):
+		if not Array(String(w).split("|")).any(func(one): return _is(state, one)):
+			return false
+	var has: Array = basic.get("tags", [])
+	if l.has("tags") and not (l.tags as Array).any(func(t): return has.has(t)):
+		return false
+	if l.has("not_tags") and (has.is_empty() or (l.not_tags as Array).any(func(t): return has.has(t))):
+		return false
+	if l.has("powers") and not (l.powers as Array).has(int(basic.get("power", -1))):
+		return false
+	if l.has("elements") and not (l.elements as Array).has(damage_type):
+		return false
+	if l.has("not_elements") and (l.not_elements as Array).has(damage_type):
+		return false
+	return not l.has("weapons") or (l.weapons as Array).any(func(w): return met.has(w))
+
+
+# [what the lines of `what` add, what they multiply by]; for "reduction" the second is what they let through.
+static func _told_gives(what: String, basic: Dictionary, state: Dictionary, damage_type: int) -> Array:
+	var sum := 0.0
+	var k := 1.0
+	for l in told:
+		if l.what != what or not _fits(l, basic, state, damage_type):
+			continue
+		if what == "reduction":
+			k *= clampf(1.0 - float(l.v), 0.0, 1.0)
+		elif l.get("times", false):
+			k *= 1.0 + float(l.v)
+		else:
+			sum += float(l.v)
+	return [sum, k]
 
 
 # ---- attack speed ------------------------------------------------------------------------------
@@ -549,7 +638,8 @@ func attacks_per_second(basic: Dictionary) -> float:
 		+ _tag_gives("Attack_Speed_Percent_Bonus_Per_Skill_Tag", basic)
 	if int(basic.get("power", -1)) > 0:
 		up += _gives("Attack_Speed_Percent_Bonus_For_Power", int(basic.power))
-	return held_speed * maxf(0.05, 1.0 + minf(most_attack_speed, up))
+	var by_powers := _told_gives("speed", basic, {}, int(basic.get("damage_type", 0)))
+	return held_speed * maxf(0.05, 1.0 + minf(most_attack_speed, up + by_powers[0])) * by_powers[1]
 
 
 # How many times faster than its own speed the clip of a blow runs: 1 with nothing worn.

@@ -54,6 +54,7 @@ func save_setting(section: String, key: String, value) -> void:
 # A text as shown: without the grammar tags the game's sentence building reads and never shows
 # ("[fs]Vani", "[ms]Katedralny Mnich": gender and number, in square brackets at the start of a
 # name in the languages that decline).
+const PowerLines = preload("res://viewer/power_lines.gd")   # what legendary powers give (stats.gd)
 const AttributeTable = preload("res://viewer/attribute_table.gd")
 const Mods = preload("res://viewer/mods.gd")
 const GameTextScript = preload("res://viewer/game_text.gd")
@@ -555,6 +556,7 @@ func open(dir: String) -> void:
 					# once for every version of the game: what we work out from its files
 					AttributeTable.path(storage)
 					AttributeTable.file_index(storage)
+					PowerLines.path(storage, locale)
 			else:
 				msg = "No definitions (--defs= or SW_DEFS): records, texts and models are off."
 			# after the two files above, which describe the game itself
@@ -691,6 +693,8 @@ func _exit_tree() -> void:
 			if n != null and not n.is_inside_tree() and n.get_parent() == null:
 				n.free()
 	_made_nodes = {}
+	# (loaded here: let_go.gd walks the scripts, this one too)
+	print("game: %d static variables emptied" % load("res://viewer/let_go.gd").statics())
 	print("game: closed")
 
 
