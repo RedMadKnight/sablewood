@@ -51,10 +51,12 @@ struct DrawMaterial {
 	RgbaImage normal;        // slot 3; BC5 X, Y with Z rebuilt (A9c)
 	RgbaImage orm;           // R ambient occlusion (81), G roughness (62), B metalness (63): glTF's packing
 	RgbaImage emissive;      // slot 86
+	std::array<float, 3> emissive_factor{1, 1, 1};  // A9k: the light's strength and colour, linear
 	std::array<float, 4> tint{1, 1, 1, 1};  // Color Global Tint, when set
 	AlphaMode alpha = AlphaMode::Opaque;
 	float cutoff = 0.5f;
 	bool double_sided = false, unlit = false;
+	bool bare = false;       // A9j: the record names no texture in any slot
 	float uv_scale = 1;      // A9g: tiling of the colour texture (KHR_texture_transform), 1 for none
 };
 
@@ -73,6 +75,16 @@ bool is_shadow_blocker(const std::string &appearance_name);
 // out when the model also has ordinary meshes.
 bool is_effect_overlay(const DrawMaterial &m);
 bool is_shape_form(const DrawMaterial &m);
+// A9j. An empty shell: a "..._hollow" hero shader with no texture in any slot. The rogue's heads
+// (rogM_P00 to P03) carry one, lambert1_skin, over the cheeks, chin and neck, the same mesh other
+// heads draw as stubble with hero_hair. Drawn plain it was a white mask over the face.
+bool is_empty_shell(const DrawMaterial &m);
+// A9i. A picture with no colour in it: a mask, whatever format holds it.
+bool is_grey(const RgbaImage &img);
+// A9k (HYPOTHESIS). The light's factor over slot 86: "emissive multiplier" (1 when not listed)
+// times white led towards "emissive color" by "emissive color lerp" (0 when not listed), within
+// glTF's 0 to 1.
+std::array<float, 3> emissive_factor(const MaterialParams &mp);
 
 // GLB bytes. `materials` maps a material SNO to how it draws (images become PNGs); a material
 // not in it is plain grey. The model is rotated from the game's Z-up to glTF's Y-up at the root.
