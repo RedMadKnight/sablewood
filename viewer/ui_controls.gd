@@ -33,7 +33,7 @@ func setup(storage) -> void:
 		tabs.add_child(b)
 	add_child(tabs)
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(860, 460)
+	scroll.custom_minimum_size = Vector2(940, 460)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.follow_focus = true
 	_rows = VBoxContainer.new()
@@ -86,7 +86,7 @@ func show_page(pad: bool) -> void:
 			row.add_child(l)
 			for c in (["pad"] if pad else ["key", "key2"]):
 				var b := _button(shown(Controls.binding(a, c)))
-				b.custom_minimum_size.x = 190
+				b.custom_minimum_size.x = 230
 				b.pressed.connect(_wait_for.bind(a, c))
 				row.add_child(b)
 				_buttons["%s.%s" % [a, c]] = b
