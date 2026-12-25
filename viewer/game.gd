@@ -34,12 +34,22 @@ var _askers := {}              # "file:line function" -> in how many jobs it was
 
 
 func _note_asker() -> void:
-	for f in get_stack():
-		if String(f.source).ends_with("game.gd") or String(f.function).ends_with("storage_busy"):
-			continue
-		var at := "%s:%d %s" % [String(f.source).get_file(), int(f.line), String(f.function)]
+	var at := _asked_from(1)
+	if at != "?":
 		_askers[at] = int(_askers.get(at, 0)) + 1
-		return
+
+
+# The places in the scripts this was called from, `most` of them, without this file's own and the
+# helpers that only pass the question on.
+var _job_from := "?"           # who gave the worker its job
+func _asked_from(most: int) -> String:
+	var out := []
+	for f in get_stack():
+		if out.size() >= most:
+			break
+		if not (String(f.source).ends_with("viewer/game.gd") or String(f.function).ends_with("storage_busy") or String(f.function) == "_storage_now"):
+			out.append("%s:%d %s" % [String(f.source).get_file(), int(f.line), String(f.function)])
+	return " < ".join(out) if not out.is_empty() else "?"
 
 
 ## Who asked for the worker first since the last call, the most often first (for the log).
@@ -439,6 +449,9 @@ func watch_stalls(on: bool) -> void:
 	if on and not stall_watch:
 		_stall_t0 = Time.get_ticks_usec()
 		_stall_last = 0
+		if not RenderingServer.frame_pre_draw.is_connected(_draw_begins):
+			RenderingServer.frame_pre_draw.connect(_draw_begins)
+			RenderingServer.frame_post_draw.connect(_draw_ends)
 		stalls = []
 	elif not on and stall_watch:
 		stall_report()
@@ -474,10 +487,32 @@ func _process(_delta: float) -> void:
 		var ms := (now - _stall_last) / 1000.0
 		stalls.append([(now - _stall_t0) / 1e6, ms])
 		var made := _pipelines_made()
-		print("stall: %.0f ms at %.1f s%s" % [ms, (now - _stall_t0) / 1e6, "" if ms < STALL_TOLD else " (the scripts and physics of the frame before %.0f ms, %d pipelines made since the last stall)" % [
-			(Performance.get_monitor(Performance.TIME_PROCESS) + Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)) * 1000.0, made - _pipelines]])
-		_pipelines = made
+		var why := ""
+		if ms >= STALL_TOLD and _draw_from >= _stall_last and _draw_to >= _draw_from:
+			why = " (scripts and what they put off %.0f ms, %.0f of them waiting for the worker, %d reads beside it; drawing %.0f ms, %d pipelines compiled, textures %+.1f MB; input and physics after it %.0f ms)" % [
+				(_draw_from - _stall_last) / 1000.0, _frame_waited, _frame_beside, (_draw_to - _draw_from) / 1000.0, made - _pipelines,
+				(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) - _texture_mem) / 1048576.0, (now - _draw_to) / 1000.0]
+		print("stall: %.0f ms at %.1f s%s" % [ms, (now - _stall_t0) / 1e6, why])
 	_stall_last = now
+	_frame_waited = 0.0
+	_frame_beside = 0
+	_pipelines = _pipelines_made()
+	_texture_mem = Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED)
+
+
+# Of the frame under way, for a stall's line: when its drawing began and ended, how long the scripts
+# waited for the worker, how many reads they did beside it.
+var _draw_from := 0
+var _draw_to := 0
+var _frame_waited := 0.0
+var _frame_beside := 0
+var _texture_mem := 0.0
+func _draw_begins() -> void:
+	_draw_from = Time.get_ticks_usec()
+
+
+func _draw_ends() -> void:
+	_draw_to = Time.get_ticks_usec()
 
 
 # Several models' kept GLBs at once, read on the pool's threads (no game file is touched: 900
@@ -612,6 +647,7 @@ func run(work: Callable, done: Callable = Callable()) -> bool:
 	if busy:
 		return false
 	wanted = false
+	_job_from = _asked_from(1)
 	busy = true
 	busy_changed.emit(true)
 	_thread = Thread.new()
@@ -640,7 +676,12 @@ func worker_free() -> bool:
 func wait_worker() -> void:
 	wanted = true   # a job of stretches ends after the one under way
 	if _thread != null and _thread.is_started():
+		var ts := Time.get_ticks_usec()
 		_thread.wait_to_finish()
+		var ms := (Time.get_ticks_usec() - ts) / 1000.0
+		_frame_waited += ms
+		if ms > SLOW_MS:
+			print("slow: the picture stood %.0f ms for the worker's job of %s; who waited: %s" % [ms, _job_from, _asked_from(3)])
 		_thread = Thread.new()   # joined: _finish and _exit_tree have nothing to wait for
 
 
@@ -660,6 +701,7 @@ func _read_beside_worker() -> void:
 			where = at
 		elif via.size() < 3:
 			via.append(at)
+	_frame_beside += 1
 	if _beside_worker.has(where):
 		_beside_worker[where] += 1
 		return

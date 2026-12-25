@@ -476,7 +476,10 @@ func go_to(target: Vector3, far := false) -> void:
 	_rounds = 0
 	if far and chunks != null and chunks.chunk_missing_at(target):
 		far_target = target
+		var ts := Time.get_ticks_usec()
 		path = _towards(target)
+		if Time.get_ticks_usec() - ts > 30000:
+			print("slow: hero: the way towards a far target, %.0f ms" % ((Time.get_ticks_usec() - ts) / 1000.0))
 		path_i = 1
 		print("hero: the target %s lies in a chunk not read yet; %d points towards it" % [target, path.size()])
 		return
