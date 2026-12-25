@@ -634,6 +634,7 @@
 	"memory.texture_blocks": {"value": true, "text": "Pamięć: obrazki gry zapisane w blokach (BC1, BC2, BC3, BC7) trafiają do karty graficznej tak, jak leżą w plikach, bez rozpakowywania (cztery do ośmiu razy mniej pamięci). Wyłączone: rozpakowane do RGBA8, jak dawniej."},
 	"load.grid_step_ms": {"value": 150, "min": 10, "max": 5000, "step": 10, "text": "Wczytywanie: ile milisekund naraz liczona jest siatka chodzenia w marszu; potem wątek czytający jest wolny dla innych odczytów."},
 	"load.grid_gap_frames": {"value": 2, "min": 0, "max": 30, "step": 1, "text": "Wczytywanie: przez ile klatek wątek czytający jest wolny między kolejnymi częściami liczenia siatki chodzenia i wczytywania kafla świata."},
+	"load.go_on_unasked": {"value": true, "text": "Wczytywanie: gdy nikt inny nie czeka na wątek czytający, kolejna część kafla świata lub siatki chodzenia idzie od razu, bez przerwy. Wyłączone: przerwa po każdej części, jak dawniej."},
 	"load.chunk_step_ms": {"value": 100, "min": 10, "max": 5000, "step": 10, "text": "Wczytywanie: ile milisekund naraz czytany jest w marszu nowy kafel świata; potem wątek czytający jest wolny dla innych odczytów."},
 	"load.models_at_once": {"value": 48, "min": 1, "max": 512, "step": 1, "text": "Wczytywanie: ile zapamiętanych modeli czytanych jest naraz (ich bajty czekają w pamięci na przetworzenie)."},
 	"world.roof_mid_height": {"value": 2.6, "min": 0, "max": 20, "step": 0.1, "text": "Świat: element, którego środek leży niżej niż tyle metrów nad stopami bohatera, nie jest chowany jako dach."},
