@@ -17,6 +17,7 @@ extends RefCounted
 
 const HeightFogShader = preload("res://viewer/height_fog.gdshader")
 const Rules = preload("res://viewer/rules.gd")
+const Reading = preload("res://viewer/reading.gd")
 static var HEIGHT_FOG_FALLOFF: float = Rules.num("weather.height_fog_falloff", 100.0)   # ours (rule weather.height_fog_falloff): m over which the fog thins to 1/e (the weather has no such value)
 # Ours (tuned by eye on frames of the game's own cutscene, 2026-12-20): sun energy = 0.6 * intensity / 150
 # (rule weather.sun_energy_at_150).
@@ -87,18 +88,48 @@ static func _lerp(a, b, w: float):
 	return a if w < 0.5 else b
 
 
-# The record with its parents' fields filled in where it has none (null counts as none).
+# The record with its parents' fields filled in where it has none (null counts as none). Kept: a weather is read once, by
+# the worker (prologue.gd _weather_learn, area_sound.gd learn); on the main thread beside its job nothing is read, and
+# {} is for one not known yet (knows). What is given is the kept one: not to be changed.
+static var _whole := {}
+static var _white := {}      # skybox actor -> _sky_is_white
+static var _lock := Mutex.new()
+
+
+static func _kept(of: Dictionary, id: int):
+	_lock.lock()
+	var v = of.get(id)
+	_lock.unlock()
+	return v
+
+
+static func _keep(of: Dictionary, id: int, v):
+	_lock.lock()
+	of[id] = v
+	_lock.unlock()
+	return v
+
+
+static func knows(sno: int) -> bool:
+	return _kept(_whole, sno) != null
+
+
 static func _merged(p_storage, sno: int, depth := 0) -> Dictionary:
+	var had = _kept(_whole, sno)
+	if had != null:
+		return had
+	if not Reading.may():
+		return {}
 	var j: String = p_storage.record_json(sno)
-	if j == "":
-		return {}
-	var r = JSON.parse_string(j)
+	var r = JSON.parse_string(j) if j != "" else null
 	if not (r is Dictionary):
-		return {}
+		return _keep(_whole, sno, {})
 	var parent = r.get("snoParentWeather")
-	if depth < 6 and parent is Dictionary and int(parent.get("sno", -1)) > 0:
+	if parent is Dictionary and int(parent.get("sno", -1)) > 0:
+		if depth >= 6:
+			return r      # (not whole: not kept)
 		r = _fill(r, _merged(p_storage, int(parent.sno), depth + 1))
-	return r
+	return _keep(_whole, sno, r)
 
 
 static func _fill(child: Dictionary, parent: Dictionary) -> Dictionary:
@@ -178,6 +209,15 @@ static func read(p_storage, sno: int, tod := -1.0) -> Dictionary:
 static func _sky_is_white(p_storage, actor) -> bool:
 	if not (actor is Dictionary) or int(actor.get("sno", -1)) <= 0:
 		return false
+	var had = _kept(_white, int(actor.sno))
+	if had != null:
+		return had
+	if not Reading.may():
+		return false
+	return _keep(_white, int(actor.sno), _read_white(p_storage, actor))
+
+
+static func _read_white(p_storage, actor: Dictionary) -> bool:
 	var a = JSON.parse_string(p_storage.record_json(int(actor.sno)))
 	var app = a.get("snoAppearance") if a is Dictionary else null
 	if not (app is Dictionary) or int(app.get("sno", -1)) <= 0:
@@ -204,6 +244,17 @@ static func _group_refs(v, group: int, out: Dictionary, p_storage) -> void:
 	elif v is Array:
 		for x in v:
 			_group_refs(x, group, out, p_storage)
+
+
+# The weather's own particles (play's weathers), whose records are read as they are made: not beside the worker's job.
+# False: they wait, the caller asks again once that job has ended.
+static func particles(v, w: Dictionary) -> bool:
+	if v == null or not v.has_method("weather_particles") or float(w.get("tod", -1.0)) < 0.0:
+		return true
+	if not Reading.may():
+		return false
+	v.weather_particles(w.get("vfx", []), w.get("wind", Vector3.ZERO))
+	return true
 
 
 # Puts `w` on a scene viewer `v` (its env_node, sun and world): the ambient light in the fog's
@@ -241,8 +292,7 @@ static func apply(v, w: Dictionary, fogs: Dictionary) -> void:
 			e.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 			e.fog_light_color = fc
 			e.fog_density = clampf(float(w.fog_exponent), 0.0005, 0.1)
-	if v.has_method("weather_particles") and float(w.get("tod", -1.0)) >= 0.0:
-		v.weather_particles(w.get("vfx", []), w.get("wind", Vector3.ZERO))
+	particles(v, w)
 	if v.has_method("set_particle_light"):
 		# play's values are already in stops of the exposure (read)
 		v.set_particle_light(0.0 if float(w.get("tod", -1.0)) >= 0.0 else float(w.get("exposure", 0.0)), float(w.sun_intensity))

@@ -26,6 +26,8 @@
 #   an effect grows with the body's own scale;
 #   a HitFlash fades by the power 1 + eHitFlashCurve, from flHitFlashIntensity to 1 within flHitFlashIntensityDuration of its
 #       time; its fresnel: strongest at the body's edge.
+#   nFacing 1 lies in the emitter's own plane (the ring at a slowed one's feet, the weakened one's, the stunned sign's), 0 turns
+#       to the camera: of the 68 read three pictures have 1, all of them rings round the body; the rule fight.state_flat;
 #   nFacing 8 fills the screen (of 68 only g_FullScreen_playerIsBlind has it): not shown;
 #   the "DamageOverTime" picture covers the life that the damage over time on the body will still take.
 # OURS: fight.state_looks (whether), fight.state_looks_most (on how many bodies at once), fight.state_tint and
@@ -49,6 +51,9 @@ const NAMEPLATE := 57449
 const GROUP_SOUND := 40
 const GROUP_PARTICLE := 27
 const FULL_SCREEN := 8                # nFacing
+const LIES := 1
+const LIFT := 0.06                    # ours: m a lying picture stands over the ground
+const READ_MS := 100                  # ours: how long one job reads states before it lets the world's reading go on
 const GOES_ON := 1                    # ParticleDefinition.dwFlags
 const COLOR_METHOD := 196190          # the material value "zSwitch Particle Color Method": 2 is a gradient
 const BRIGHT_MOST := 1.5              # ours, above
@@ -438,32 +443,68 @@ static func _material(view: Node, d: Dictionary) -> void:
 	m.render_priority = clampi(int(d.get("order", 0)), -100, 100)
 	var sh := String((d.extra as Dictionary).shader)
 	m.no_depth_test = sh.contains("3dui") or sh.begins_with("ui_")
+	if _lies(d):
+		m.billboard_mode = BaseMaterial3D.BILLBOARD_DISABLED      # (this material is the state's alone: its number is below 0)
+
+
+# A flipbook plays on cards turned to the camera only (the engine's), so such a picture keeps to them.
+static func _lies(d: Dictionary) -> bool:
+	return int((d.extra as Dictionary).facing) == LIES and int(d.get("frames", 1)) < 2 and Rules.flag("fight.state_flat", true)
+
+
+## A turn of the worker for what waits: from combat.gd meet_waiting at the end of each of its jobs, before the world's next
+## one, and each frame (_read_next).
+func read_next(p_ambient) -> void:
+	ambient = p_ambient
+	var view := _view()
+	var game := _game()
+	if (_wanted.is_empty() and _later.is_empty()) or _reading or game == null or view == null or not Rules.flag("fight.state_looks", true) or game.busy:
+		return
+	var all := _wanted + _later
+	var st = ambient.storage
+	var tex: int = game.scene_texture_size() if int(view.tex_max) < 0 else int(view.tex_max)
+	_reading = true
+	var runs: bool = game.run(func():
+			var until := Time.get_ticks_msec() + READ_MS
+			var got := []
+			for w in all:
+				if not got.is_empty() and Time.get_ticks_msec() > until:
+					break
+				var t := Time.get_ticks_msec()
+				got.append([w, _read(st, view, w[1], w[2], w[3], tex), Time.get_ticks_msec() - t])
+			return got,
+		func(got):
+			_reading = false
+			for g in got if got is Array else []:
+				_take(g[0], g[1], g[2]))
+	if not runs:
+		_reading = false
+
+
+## Whether some state's looks are still to be read.
+func waits() -> bool:
+	return not (_wanted.is_empty() and _later.is_empty()) and _view() != null and Rules.flag("fight.state_looks", true)
+
+
+func _take(w: Array, r, ms: int) -> void:
+	for l in [_wanted, _later]:
+		for o in l.duplicate():
+			if o[0] == w[0]:
+				l.erase(o)
+	_kinds[w[0]] = r if r is Dictionary else {"items": [], "begin": [], "again": false, "defs": {}, "streams": {}, "points": {}, "color": Vector3.ZERO}
+	var k: Dictionary = _kinds[w[0]]
+	_to_warm.append_array((k.defs as Dictionary).values())
+	if k.has("bar"):
+		bar_picture = int(k.bar)
+	print("states: %s of %d read in %d ms: %d effects%s, %d at the beginning, colour %s" % [w[1], w[2], ms,
+		(k.items as Array).size(), " at each fall" if k.again else "", (k.begin as Array).size(), k.color])
 
 
 func _read_next() -> void:
-	var game := _game()
 	var view := _view()
 	if not _to_warm.is_empty() and view != null:
 		_material(view, _to_warm.pop_back())
-	if (_wanted.is_empty() and _later.is_empty()) or _reading or game == null or view == null or game.busy:
-		return
-	var w: Array = _wanted[0] if not _wanted.is_empty() else _later[0]
-	var st = ambient.storage
-	var tex: int = game.scene_texture_size() if int(view.tex_max) < 0 else int(view.tex_max)
-	var t := Time.get_ticks_msec()
-	_reading = game.run(func(): return _read(st, view, w[1], w[2], w[3], tex), func(r):
-		_reading = false
-		for l in [_wanted, _later]:
-			for o in l.duplicate():
-				if o[0] == w[0]:
-					l.erase(o)
-		_kinds[w[0]] = r if r is Dictionary else {"items": [], "begin": [], "again": false, "defs": {}, "streams": {}, "points": {}, "color": Vector3.ZERO}
-		var k: Dictionary = _kinds[w[0]]
-		_to_warm.append_array((k.defs as Dictionary).values())
-		if k.has("bar"):
-			bar_picture = int(k.bar)
-		print("states: %s of %d read in %d ms: %d effects%s, %d at the beginning, colour %s" % [w[1], w[2], Time.get_ticks_msec() - t,
-			(k.items as Array).size(), " at each fall" if k.again else "", (k.begin as Array).size(), k.color]))
+	read_next(ambient)
 
 
 ## Each frame: every body with states shows them, one whose states ended lets them go. `bodies`: [[on, node, actor, whether the hero, radius]].
@@ -579,6 +620,12 @@ func _begin(body: Dictionary, k: Dictionary, e: Dictionary, holders: Array) -> v
 			em.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
 			em.emission_sphere_radius = maxf(0.1, float(body.radius))
 		var h := {"em": em, "point": k.points.get(int(e.point), {}), "at": (e.xf as Transform3D).origin, "sys": d.sys, "age": 0.0, "least": em.scale_amount_min, "most": em.scale_amount_max}
+		if _lies(d):
+			h.at += Vector3(0, 0, LIFT)
+			em.local_coords = true      # the picture turns with its emitter
+			h["spin"] = float((d.extra as Dictionary).spin)
+			if float(h.spin) != 0.0:
+				em.rotate_object_local(Vector3(0, 0, 1), randf() * TAU)
 		if not (d.sys.life_bright as Array).is_empty():
 			em.color_ramp = _brighten(em.color_ramp, d.sys.life_bright)
 		_follow(body, h)
@@ -606,6 +653,8 @@ static func _drive(h: Dictionary, dt: float) -> void:
 	em.scale_amount_max = float(h.most) * size
 	var b := clampf(_now(h.sys.bright, h.sys, h.age), 0.0, BRIGHT_MOST)
 	em.color = Color(b, b, b, clampf(_now(h.sys.alpha, h.sys, h.age), 0.0, 1.0))
+	if float(h.get("spin", 0.0)) != 0.0:
+		em.rotate_object_local(Vector3(0, 0, 1), float(h.spin) * dt)
 
 
 # The colour over a particle's life with its intensity over the same life.

@@ -771,7 +771,7 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 			if not no_ambient:
 				var t1 := Time.get_ticks_msec()
 				var amb := {}
-				_read_ambient(layouts, {}, amb, l, tex, false, fight)
+				_read_ambient(layouts, {}, amb, l, tex)
 				layouts[0]["ambient"] = amb
 				# the monsters the layers' spawners put out later, for warm_spawners
 				var sets := Array(layer_sets)
@@ -780,7 +780,7 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 						if int(la.get("instances", 0)) == 0:
 							sets.append(int(la.get("marker_set", -1)))
 				var ts := Time.get_ticks_usec()
-				layouts[0]["spawn_ahead"] = _spawner_actors(sets, fight)
+				layouts[0]["spawn_ahead"] = _spawner_actors(sets)
 				Game.prof("scene worker: marker actors: the spawners'", ts)
 				Game.prof("scene worker: marker actors", t1 * 1000)
 				_trace("ambient: %d marker actors read, %d with an idle clip, %d ms" % [amb.size(),
@@ -910,8 +910,8 @@ func _ambient_order(layouts: Array) -> Array:
 # Worker: the clips (idle, walk, death, a door's opening) and a generated NPC's parts of the layouts'
 # marker actors, into `amb` (actor -> its entry, {} for one with nothing to play); those in `known`
 # were read before.
-func _read_ambient(layouts: Array, known: Dictionary, amb: Dictionary, l: int, tex: int, no_cap := false, by = null) -> void:
-	var fight = by if by != null else Combat.new(Game.storage)
+func _read_ambient(layouts: Array, known: Dictionary, amb: Dictionary, l: int, tex: int, no_cap := false) -> void:
+	var fight := Combat.new(Game.storage)
 	var whom := _ambient_order(layouts)
 	for act in whom[0]:
 		var tp := Time.get_ticks_usec()
@@ -4219,9 +4219,9 @@ var _placed: Node3D = null      # holds the actors put down in play (scene space
 
 # Worker: the monsters the spawner markers of `sets` put out (combat.gd placements: the spawner
 # actor's ptGizmoData[0].snoSpawnActor), each once.
-func _spawner_actors(sets: Array, by = null) -> Array:
+func _spawner_actors(sets: Array) -> Array:
 	var out := []
-	var fight = by if by != null else Combat.new(Game.storage)
+	var fight := Combat.new(Game.storage)
 	for ms in sets:
 		if int(ms) <= 0:
 			continue

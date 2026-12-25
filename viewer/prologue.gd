@@ -37,6 +37,7 @@ const SKIP_LAYERS := ["X1_", "Uber", "VistaTest"]
 const QuestRunner = preload("res://viewer/quest_runner.gd")
 const IgcPlayer = preload("res://viewer/igc_player.gd")
 const Weather = preload("res://viewer/weather.gd")
+const StatsScript = preload("res://viewer/stats.gd")
 const Hud = preload("res://viewer/hud.gd")
 const TalkUi = preload("res://viewer/talk_ui.gd")
 var talk = null                  # talk_ui.gd, or null: lines fall back to the plain subtitle
@@ -62,6 +63,7 @@ var _hero_numbers := Callable()   # counts the hero's numbers anew (level, thing
 var fight_look := ""             # --fight-look=<folder>[,<monster>]: checks/fight_look.gd
 var fight_low_life := 1.0        # --hero-life=<n>: the life that run leaves the hero after his first kill
 var loot = null   # loot.gd: what kills leave
+var skill_tip = null   # ui_skill_tip.gd: a skill's tooltip, in the tree and on the bar
 var skills = null   # skills.gd: the skills learned and the bar, the save part "skills"
 var vendors = null
 var shop = null
@@ -102,6 +104,7 @@ var stage: Control = null      # the IGC's stage world (10 M18)
 const SaveGame = preload("res://viewer/save_game.gd")
 const Loot = preload("res://viewer/loot.gd")
 const SkillsScript = preload("res://viewer/skills.gd")
+const SkillTip = preload("res://viewer/ui_skill_tip.gd")
 var played_igcs := []          # the cutscenes played (effect group SNOs): a continued game does not play them again
 var world_from := Vector3.INF  # the part of the world that stands: round the way between these two
 var world_layers := []   # the marker sets of the world that stands
@@ -255,6 +258,9 @@ func _on_opened(ok: bool, message: String) -> void:
 		if read is Dictionary and int(read.get("level_area", -1)) > 0:
 			Game.storage.text(int(read.level_area), "Name")
 		step.call("the area's name")
+		if read is Dictionary and not read.has("error"):
+			_weather_learn(int(read.get("level_area", -1)), -1, int(read.quest))
+		step.call("the weather")
 		print("prologue: read before the world, ms: %s" % ", ".join(told))
 		return read
 	var waited := Time.get_ticks_msec()
@@ -656,7 +662,7 @@ func _setup_things() -> void:
 			# who reads a tooltip (items.gd: the required-level line turns red above his level)
 			items.owner_level = int(hero.level)
 			items.owner_class = class_sno
-			items.owner_female = female or String(Game.storage.sno_info(int(view.play_actor)).get("name", "")).ends_with("F")
+			items.owner_female = female or _actor_name(int(view.play_actor)).ends_with("F")
 			skills.level = int(hero.level)   # the skill points of his level (skills.gd)
 			# the weapon held (items.gd weapon_hit), for stats.gd weapon_damage
 			fight.stats.weapon_hit = items.weapon_hit(inventory.weapon()) if items.has_method("weapon_hit") else Vector2.ZERO
@@ -772,7 +778,7 @@ func _setup_things() -> void:
 	if ui == null:
 		return
 	hud.vendors = vendors
-	var woman: bool = female or String(Game.storage.sno_info(int(view.play_actor)).get("name", "")).ends_with("F")
+	var woman: bool = female or _actor_name(int(view.play_actor)).ends_with("F")
 	var layer := CanvasLayer.new()
 	layer.layer = 4   # under a cutscene's layer (5)
 	add_child(layer)
@@ -795,6 +801,9 @@ func _setup_things() -> void:
 		_read_boards(bag.paragon, class_sno)
 	# the things' own sounds (item_sound.gd): put on, picked up, dropped, used, bought, sold, made
 	_step("character panel")
+	skill_tip = SkillTip.new()
+	layer.add_child(skill_tip)
+	skill_tip.setup(self)
 	var item_sound := ItemSound.new()
 	add_child(item_sound)
 	item_sound.clip_sound_of = func(): return view.get("clip_sound") if view != null else null
@@ -1830,9 +1839,9 @@ func _area_name() -> String:
 # its region's ("weather_FracturedPeaks_Nevesk" -> "weather_FracturedPeaks_prologue").
 const STORY_WORDS := ["prologue"]   # ours
 const WEATHER_GROUP := 47
-var _weather_names := {}
-func _story_weather(sno: int, wname: String) -> int:
-	var qn := String(Game.storage.sno_info(quest).get("name", "")).to_lower()
+static var _weather_names := {}      # (the worker's alone)
+static func _story_weather(quest_id: int, sno: int, wname: String) -> int:
+	var qn := String(Game.storage.sno_info(quest_id).get("name", "")).to_lower()
 	for word in STORY_WORDS:
 		if not qn.contains(word):
 			continue
@@ -1849,6 +1858,25 @@ func _story_weather(sno: int, wname: String) -> int:
 	return sno
 
 
+# The weather of a level area (snoWeather), else of a world (a world of tiles: WorldDefinition.tEnvironment.snoWeather), as the
+# quest has it: {"sno", "name"}, {} for none. Worker: it and all Weather.read asks are read and kept.
+static var _weather_facts := {}      # [level area, world, quest] -> that
+static var _weather_lock := Mutex.new()
+static func _weather_learn(la_id: int, world: int, quest_id: int) -> void:
+	var la = JSON.parse_string(Game.storage.record_json(la_id)) if la_id > 0 else null
+	if not (la is Dictionary and la.get("snoWeather") is Dictionary) and world > 0:
+		var wr = JSON.parse_string(Game.storage.record_json(world))
+		la = wr.get("tEnvironment") if wr is Dictionary else null
+	var got := {}
+	if la is Dictionary and la.get("snoWeather") is Dictionary:
+		var sno := _story_weather(quest_id, int(la.snoWeather.sno), String(la.snoWeather.get("name", "")))
+		Weather.read(Game.storage, sno, 0.0)
+		got = {"sno": sno, "name": String(Game.storage.sno_info(sno).get("name", "?"))}
+	_weather_lock.lock()
+	_weather_facts[[la_id, world, quest_id]] = got
+	_weather_lock.unlock()
+
+
 # Play's light: the level area's weather (snoWeather) at the time of day (weather.gd), again every
 # WEATHER_EVERY s (night falls at 18:00); not while a cutscene plays its own weather.
 var _weather_fogs := {}
@@ -1858,21 +1886,54 @@ func _weather_tick() -> void:
 	get_tree().create_timer(WEATHER_EVERY).timeout.connect(_weather_tick)
 	if view == null or (igc_player != null and is_instance_valid(igc_player) and igc_player.get("playing")):
 		return
+	_weather_now()
+
+
+func _weather_now() -> void:
+	if view == null or not is_instance_valid(view):
+		return
 	var la_id := int(plan.get("level_area", -1))
-	var la = JSON.parse_string(Game.storage.record_json(la_id)) if la_id > 0 else null
-	if not (la is Dictionary and la.get("snoWeather") is Dictionary) and not tiles.is_empty():
-		# a world of tiles: the world's own weather (WorldDefinition.tEnvironment.snoWeather)
-		var wr = JSON.parse_string(Game.storage.record_json(int(tiles.world)))
-		la = wr.get("tEnvironment") if wr is Dictionary else null
-	if not (la is Dictionary and la.get("snoWeather") is Dictionary):
+	var world := int(tiles.world) if not tiles.is_empty() else -1
+	var of := int(quest)
+	_weather_lock.lock()
+	var known = _weather_facts.get([la_id, world, of])
+	_weather_lock.unlock()
+	if known == null:
+		_flakes = {}
+		# not read yet: the worker reads it, now or as soon as its job ends, then it is put on
+		if not Game.run(func(): _weather_learn(la_id, world, of), func(_r): _weather_again()) and not Game.busy_changed.is_connected(_weather_turn):
+			Game.busy_changed.connect(_weather_turn)
+		return
+	if (known as Dictionary).is_empty():
 		return
 	var tod := Weather.time_of_day()
-	var wsno := _story_weather(int(la.snoWeather.sno), String(la.snoWeather.get("name", "")))
-	var w := Weather.read(Game.storage, wsno, tod)
+	var w := Weather.read(Game.storage, int(known.sno), tod)
 	Weather.apply(view, w, _weather_fogs)
 	Weather.hero_light(view.hero, w)
-	print("prologue: weather %s at %02d:%02d: sun x%.1f, fog %s, hero light %.0f" % [Game.storage.sno_info(wsno).get("name", "?"),
+	_flakes = {} if Weather.particles(view, w) else w
+	if not _flakes.is_empty() and not Game.busy_changed.is_connected(_weather_turn):
+		Game.busy_changed.connect(_weather_turn)
+	print("prologue: weather %s at %02d:%02d: sun x%.1f, fog %s, hero light %.0f" % [known.name,
 		int(tod * 24.0), int(fposmod(tod * 1440.0, 60.0)), float(w.get("sun_intensity", 0.0)), w.get("fog_color"), float(w.get("hero_intensity", 0.0))])
+
+
+var _flakes := {}      # the weather whose particles wait for the worker's job to end
+func _weather_turn(on: bool) -> void:
+	if on:
+		return
+	Game.busy_changed.disconnect(_weather_turn)
+	if not _flakes.is_empty() and is_instance_valid(view):
+		if Weather.particles(view, _flakes):
+			_flakes = {}
+		else:
+			Game.busy_changed.connect(_weather_turn)      # another job has begun already
+		return
+	_weather_again()
+
+
+func _weather_again() -> void:
+	if is_inside_tree() and not (igc_player != null and is_instance_valid(igc_player) and igc_player.get("playing")):
+		_weather_now()
 
 
 # The quest of `plan` with a new runner; `first`: the world was just loaded (its props become
@@ -1889,7 +1950,7 @@ func _run_quest(first := false) -> void:
 	runner.inventory = inventory   # a quest's reward: gold and the item
 	runner.items = items
 	runner.auto = auto
-	runner.female = female or String(Game.storage.sno_info(int(view.play_actor)).get("name", "")).ends_with("F")
+	runner.female = female or _actor_name(int(view.play_actor)).ends_with("F")
 	runner.hero_class = _class_tag(int(view.play_actor))
 	runner.vendors = vendors
 	runner.shop = shop
@@ -2398,9 +2459,19 @@ func _read_boards(paragon, cls: int) -> void:
 			_read_boards.call_deferred(paragon, cls)
 
 
+# The name of the hero's actor: known since the worker read his class (stats.gd name_of). One not known is waited for: a
+# wrong name would give him another class's lines.
+static func _actor_name(actor_id: int) -> String:
+	var n := StatsScript.name_of(Game.storage, actor_id)
+	if n == "" and actor_id > 0:
+		Game.wait_worker()
+		n = String(Game.storage.sno_info(actor_id).get("name", ""))
+	return n
+
+
 # The class tag of the hero's lines (".Bar.M"): from the actor's name.
 static func _class_tag(actor_id: int) -> String:
-	var n := String(Game.storage.sno_info(actor_id).get("name", "")).to_lower()
+	var n := _actor_name(actor_id).to_lower()
 	for k in [["barb", "Bar"], ["druid", "Dru"], ["necro", "Nec"], ["rogue", "Rog"], ["sorc", "Sor"], ["spirit", "Spi"], ["paladin", "Pal"], ["warlock", "War"]]:
 		if n.begins_with(k[0]):
 			return k[1]
@@ -2848,7 +2919,11 @@ func _put_prefab(prefab: int, at: Vector3, done: Callable, tries: int) -> void:
 
 # Worker: the world of tiles and its ways; `then` on the main thread. Waits for the worker.
 func _read_tiles_then(w: int, seed: int, length: int, then: Callable) -> void:
-	if not Game.run(func(): return Gates.read_tiles(Game.storage, w, seed, length), then):
+	var q := int(quest)
+	if not Game.run(func():
+			var got = Gates.read_tiles(Game.storage, w, seed, length)
+			_weather_learn(-1, w, q)      # its light, with it
+			return got, then):
 		get_tree().create_timer(0.5).timeout.connect(func(): _read_tiles_then(w, seed, length, then))
 
 

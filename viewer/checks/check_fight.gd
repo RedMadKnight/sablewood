@@ -553,6 +553,8 @@ func _ready() -> void:
 	_lays_count(c, st, arena, hero, classes, monster_actor, clips)
 	_passives_count(st, classes)
 	_ranks_count(c, st, classes)
+	_texts_count(c, st, classes)
+	_no_reads(c, arena, hero, first, [monster_actor] + more_monsters, clips)
 	print("check: %s" % ("all passed" if failed == 0 else "%d FAILED" % failed))
 	get_tree().quit(0 if failed == 0 else 1)
 
@@ -1209,6 +1211,61 @@ func _resource_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, mo
 # What a skill's blow leaves on a foe and a monster's on the hero (states.gd), with every class's own skills; then each
 # rule by lines of our own, and the runes' excess of offering by the words of each effect.
 const BodyStates = preload("res://viewer/states.gd")
+# 19. a skill's description tells the fight's numbers
+func _texts_count(c: Combat, st, classes: Array) -> void:
+	const SkillText = preload("res://viewer/skill_text.gd")
+	const HeroRes = preload("res://viewer/hero_resource.gd")
+	st.wear([])
+	st.hold({})
+	st.learn({})
+	var told := 0
+	var blows := 0
+	var bare := {}
+	var wrong := []
+	for cl in classes:
+		var actor := int(cl[1])
+		var kit: Dictionary = st.skills(actor)
+		var shown := false
+		for sk in kit.get("skills", []):
+			var pw := int(sk.power)
+			st.learn({pw: 2})
+			var d: Dictionary = SkillText.read(st, actor, pw, 60, 2, 5)
+			if d.is_empty() or String(d.body) == "":
+				wrong.append("%s: no text" % sk.name)
+				continue
+			told += 1
+			for m in d.missing:
+				bare["%s in %s" % [m, sk.name]] = true
+			if _marks_left(String(d.body) + String(d.next)):
+				wrong.append("%s: marks left: %s" % [sk.name, d.body])
+			# the blow told is the blow struck, at this rank and the next
+			var use: Dictionary = c.hero_skill(actor, pw)
+			var raw := String(st.storage.text(pw, "desc"))
+			var p = JSON.parse_string(st.storage.record_json(pw))
+			for m in RegEx.create_from_string("(?i)\\{payload:([^}]+)\\}").search_all(SkillText._conditioned(st, p, use, raw)):
+				if not is_same(SkillText._blow(st, p, use, m.get_string(1)), use):
+					continue
+				blows += 1
+				if not String(d.body).contains(SkillText._damage(st.hit_damage(use, 60, 0.0))) or not String(d.body).contains(SkillText._damage(st.hit_damage(use, 60, 1.0))):
+					wrong.append("%s: a blow %.1f to %.1f is not told: %s" % [sk.name, st.hit_damage(use, 60, 0.0), st.hit_damage(use, 60, 1.0), d.body])
+			if raw.contains("{Cooldown Time}") and SkillText._conditioned(st, p, use, raw).contains("{Cooldown Time}"):
+				var wait := preload("res://viewer/game_text.gd").format_value(HeroRes.wait(st, use, float(use.cooldown)), "")
+				if not String(d.body).contains(wait):
+					wrong.append("%s: its cooldown %s is not told: %s" % [sk.name, wait, d.body])
+			if String(st.storage.text(pw, "rankup_desc")) != "" and String(d.next) == "":
+				wrong.append("%s: nothing of the next rank" % sk.name)
+			if not shown and String(d.next) != "" and not (use.costs as Array).is_empty():
+				shown = true
+				print("check:       %s, %s of rank 2: %s | next: %s" % [cl[0], d.name, String(d.body).replace("\n", " / "), String(d.next).replace("\n", " / ")])
+	st.learn({})
+	_say(told > 100 and blows > 60 and wrong.is_empty(), "%d skills told, %d blows as the fight strikes them; not: %s" % [told, blows, wrong.slice(0, 12)])
+	print("check:       without a number: %d: %s" % [bare.size(), bare.keys().slice(0, 40)])
+
+
+func _marks_left(s: String) -> bool:
+	return not preload("res://viewer/game_text.gd").leftover_tags(preload("res://viewer/game_text.gd").plain(s)).is_empty() or RegEx.create_from_string("(?i)SF_\\d|payload|buffduration").search(s) != null
+
+
 # 18. the bar's skills count at the ranks bought in the tree and given by things
 func _ranks_count(c: Combat, st, classes: Array) -> void:
 	const SkillsOf = preload("res://viewer/skills.gd")
@@ -1304,6 +1361,91 @@ func _ranks_count(c: Combat, st, classes: Array) -> void:
 
 
 # 17. a passive's share in a skill's formula goes by the passive's own rank
+# 20. the fight reads no record while the worker reads: what it asks is known beforehand, and one not known waits
+class Counts:      # the storage, with every read counted
+	var of
+	var n := 0
+	var seen := []
+	func _init(p_of) -> void:
+		of = p_of
+	func record_json(id: int) -> String:
+		n += 1
+		seen.append(id)
+		return of.record_json(id)
+	func info() -> Dictionary:      # the open game's data, no read
+		return of.info()
+	func toc_entries(g: int) -> Array:
+		n += 1
+		seen.append("group %d" % g)
+		return of.toc_entries(g)
+
+
+func _no_reads(c: Combat, arena: Arena, hero: Hero, first: Dictionary, monsters: Array, clips: Array) -> void:
+	var game := get_node("/root/Game")
+	monsters = monsters.filter(func(x): return not (c.monster(int(x)).get("attack", {}) as Dictionary).is_empty())
+	var others := arena.actors.duplicate()
+	arena.actors.clear()
+	hero.life_max = 1.0e6
+	hero.life = 1.0e6
+	hero.controlled = true
+	Combat._known.clear()
+	c.stats._actors.clear()
+	var counts := Counts.new(c.storage)
+	var fight := Combat.new(counts)
+	_say(counts.n == 0, "a second fight takes the tables of the first: %d reads %s" % [counts.n, counts.seen])
+	arena.stats = fight.stats
+	fight.attach(arena, hero)
+	hero.combat = fight
+	fight.busy = func(): return game.busy
+	var jobs := [0]
+	fight.job = func(work: Callable, done: Callable) -> bool:
+		if game.busy:
+			return false
+		jobs[0] += 1
+		done.call(work.call())
+		return true
+	var foes := []
+	for i in monsters.size():
+		foes.append(arena.add(int(monsters[i]), hero.position + Vector3(1.0 + 0.3 * i, 0, 0), clips))
+	# the worker reads all the while: nobody is read, nobody fights, nobody is given a wrong life
+	game.busy = true
+	_run(fight, 1.0)
+	_say(counts.n == 0 and foes.all(func(a): return not a.has("fight")), "the worker reads: %d reads beside it %s, %d of %d fight" % [counts.n, counts.seen, foes.filter(func(a): return a.has("fight")).size(), foes.size()])
+	_say(not fight.stats.knows(int(monsters[0])) and fight.monster(int(monsters[0])).is_empty() and counts.n == 0, "  and asked by name they are not known yet")
+	game.busy = false
+	var t := 0
+	while t < 50 and not foes.all(func(a): return a.has("fight")):
+		fight.tick(0.01)
+		t += 1
+	_say(foes.all(func(a): return a.has("fight")) and jobs[0] > 0, "it is free: all %d met after %d frames and %d jobs" % [foes.size(), t, jobs[0]])
+	# from here on it reads again, and they fight to the end
+	counts.n = 0
+	counts.seen.clear()
+	game.busy = true
+	for a in foes:
+		var blows := 0
+		while not a.get("dead", false) and blows < 200:
+			fight.strike(a, first.merged({"lays": [{"cc": 2, "seconds": 0.2}, {"cc": 9, "seconds": 1.0, "v": 0.2}, {"vulnerable": true, "seconds": 1.0}]}, true), 1)
+			_run(fight, 0.3)
+			blows += 1
+	_run(fight, 3.0)
+	_say(counts.n == 0 and foes.all(func(a): return a.get("dead", false)), "%d kinds of foes fought, stunned and felled beside the worker: %d reads %s" % [foes.size(), counts.n, counts.seen])
+	fight.stats.wear([])
+	fight.stats.hold({})
+	fight.worn_changed()
+	_say(counts.n == 0, "  a change of what he wears: %d reads %s" % [counts.n, counts.seen])
+	# the worker's own way: the clips of an actor asked for make it known
+	Combat._known.clear()
+	game.busy = false
+	c.clip_slots(int(monsters[0]), {})
+	_say(Combat._known_of(int(monsters[0])) != null and float(Combat._known_of(int(monsters[0])).free) != 0.0, "its clips read make it known: free again %.2f s into the hit clip" % float(Combat._known_of(int(monsters[0])).free))
+	arena.actors.clear()
+	arena.actors.append_array(others)
+	arena.stats = c.stats
+	hero.combat = c
+	c.attach(arena, hero)
+
+
 func _passives_count(st, classes: Array) -> void:
 	var asks := RegEx.create_from_string("PowerTag\\.([A-Za-z0-9_]+)\\.\"Script Formula (\\d+)\"")
 	var ids := {}

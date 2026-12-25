@@ -69,6 +69,7 @@
 extends Node
 
 const Weather = preload("res://viewer/weather.gd")
+const Reading = preload("res://viewer/reading.gd")
 const Rules = preload("res://viewer/rules.gd")
 const WwiseMusic = preload("res://viewer/wwise_music.gd")
 const VoiceLines = preload("res://viewer/voice_lines.gd")
@@ -195,7 +196,38 @@ static func read_parts(p_storage, layouts: Array, world := -1) -> Array:
 			elif int(m.group) == AMBIENT_GROUP:
 				parts.append(func(): (e.emitters as Array).append({"ambient": int(m.sno), "position": m.position}))
 		(out.chunks as Array).append(e)
+		parts.append(func(): learn(p_storage, e, int(out.world_context)))
 	return [out, parts]
+
+
+# The records the play asks about a chunk (level areas, contexts, their music, ambience, reverb and weather), read here with it.
+static func learn(p_storage, e: Dictionary, world_context := -1) -> void:
+	var contexts := [world_context, int(e.scene_context), int(e.spec_context)]
+	contexts.append_array(Array((e.contexts as Dictionary).get("snos", PackedInt32Array())))
+	for a in Array((e.areas as Dictionary).get("snos", PackedInt32Array())) + [int(e.spec_area)]:
+		if int(a) > 0:
+			var r := _read_record(p_storage, int(a))
+			contexts.append(_sno(r.get("snoAudioContext")))
+			if _sno(r.get("snoWeather")) > 0:
+				Weather._merged(p_storage, _sno(r.get("snoWeather")))
+	var ambients := (e.emitters as Array).map(func(m): return int(m.ambient))
+	for v in e.volumes:
+		contexts.append(int(v.context))
+	for c in contexts:
+		if int(c) <= 0:
+			continue
+		var r := _read_record(p_storage, int(c))
+		ambients.append(_sno(r.get("snoAmbient")))
+		for k in ["snoMusic", "snoReverb"]:
+			if _sno(r.get(k)) > 0:
+				_read_record(p_storage, _sno(r.get(k)))
+	for a in ambients:
+		if int(a) <= 0:
+			continue
+		var r := _read_record(p_storage, int(a))
+		for s in [r.get("snoBackground")] + (r.get("tRandomSounds", []) as Array).map(func(x): return x.get("snoSound") if x is Dictionary else null):
+			if _sno(s) > 0:
+				_read_record(p_storage, _sno(s))
 
 
 # tLevelAreaGrid / tAudioContextGrid: {"snos", "sub", "cells"}; {} when there is none.
@@ -458,12 +490,37 @@ func stack_at(p: Vector3) -> Array:
 	return out
 
 
-var _records := {}
+# Records kept for every place alike: read with the chunks by the worker (learn); one that is not known while the worker
+# reads is left for later (`_missing`: who asked does not keep what came of it).
+static var _records := {}
+static var _records_lock := Mutex.new()
+var _missing := false
+
+
+static func _known_record(id: int):
+	_records_lock.lock()
+	var r = _records.get(id)
+	_records_lock.unlock()
+	return r
+
+
+static func _read_record(p_storage, id: int) -> Dictionary:
+	var had = _known_record(id)
+	if had != null:
+		return had
+	var r = JSON.parse_string(p_storage.record_json(id)) if id > 0 else null
+	var out: Dictionary = r if r is Dictionary else {}
+	_records_lock.lock()
+	_records[id] = out
+	_records_lock.unlock()
+	return out
+
+
 func _record(id: int) -> Dictionary:
-	if not _records.has(id):
-		var r = JSON.parse_string(storage.record_json(id)) if id > 0 else null
-		_records[id] = r if r is Dictionary else {}
-	return _records[id]
+	if id > 0 and _known_record(id) == null and not Reading.may():
+		_missing = true
+		return {}
+	return _read_record(storage, id)
 
 
 # What plays at a point: {"stack", "area", "music", "music_from", "ambient", "ambient_from",
@@ -500,7 +557,8 @@ func ambient_info(ambient: int) -> Dictionary:
 			continue
 		(out.random as Array).append({"sound": _sno(x.get("snoSound")), "radius": _range(x.get("tRadiusRange")), "height": _range(x.get("tHeightRange")),
 			"period": _range(x.get("tPeriodRange")), "time": int(x.get("eTimeOfDay", 0))})
-	_ambients[ambient] = out
+	if _known_record(ambient) != null:
+		_ambients[ambient] = out
 	return out
 
 
@@ -518,8 +576,11 @@ func sound_info(sound: int) -> Dictionary:
 	if not _sounds.has(sound):
 		var r := _record(sound)
 		var bank := _sno(r.get("snoSoundBankMetaData"))
-		_sounds[sound] = {"range": float(r.get("flMaxRange", 0.0)), "bank": bank, "media": _sno(r.get("snoSoundBankMedia")),
-			"ambiguous": bank > 0 and storage.has("base/child/%d-1" % bank)}
+		var info := {"range": float(r.get("flMaxRange", 0.0)), "bank": bank, "media": _sno(r.get("snoSoundBankMedia")), "ambiguous": bank > 0}
+		if not Reading.may():
+			return info      # whether the bank has a second file is looked at later
+		info.ambiguous = bank > 0 and storage.has("base/child/%d-1" % bank)
+		_sounds[sound] = info
 	return _sounds[sound]
 
 
@@ -620,6 +681,9 @@ func weather_sound(area: int) -> int:
 	if not _weather_of.has(area):
 		var w := _sno(_record(area).get("snoWeather"))
 		var f = Weather._merged(storage, w).get("hOptionalWeatherFields") if w > 0 else null
+		if _known_record(area) == null or (w > 0 and not Weather.knows(w)):
+			_missing = true
+			return -1
 		_weather_of[area] = _sno(f.get("snoSound")) if f is Dictionary else -1
 	return int(_weather_of[area])
 
@@ -899,7 +963,14 @@ func _level(pl: AudioStreamPlayer, gain: float, db: float) -> void:
 func _look(p: Vector3) -> void:
 	if locate(p).is_empty() and not _last.is_empty():
 		return   # no chunk read where the hero stands (it is still being read): what holds stays
+	_missing = false
 	var r := resolve(p)
+	for k in ["music", "ambient", "reverb"]:
+		if int(r[k]) > 0:
+			_record(int(r[k]))
+	var of_weather := weather_sound(int(r.area))
+	if _missing:
+		return   # a record of this place is not read yet: what holds stays, the next look asks again
 	if report and (r.stack != _last.get("stack", []) or int(r.area) != int(_last.get("area", -2))):
 		print("area sound: at %s level area %d (%s), contexts %s -> music %d (%s), ambience %d (%s), reverb %d (%s)" % [
 			p.snapped(Vector3.ONE * 0.1), int(r.area), _name(int(r.area)), (r.stack as Array).map(func(s): return "%s %s" % [_name(int(s.context)), s.from]),
@@ -910,7 +981,7 @@ func _look(p: Vector3) -> void:
 	_want_reverb(int(r.reverb))
 	_want_music(_event_music if _event_music > 0 else int(r.music))
 	_want_ambient(int(r.ambient))
-	_want_weather(weather_sound(int(r.area)))
+	_want_weather(of_weather)
 	_read_ahead()
 
 
@@ -936,6 +1007,10 @@ func _read_ahead() -> void:
 	for c in contexts:
 		var m := _sno(_record(int(c)).get("snoMusic")) if int(c) > 0 else -1
 		if m > 0 and not _ahead.has(m):
+			_missing = false
+			_record(m)
+			if _missing:
+				continue   # at a later look
 			_ahead[m] = true
 			var mi := music_info(m)
 			if wwise.ready_for(int(mi.sound), mi.states) and report:
