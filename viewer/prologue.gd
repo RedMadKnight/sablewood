@@ -654,7 +654,9 @@ func _setup_things() -> void:
 			items.owner = owner_of.call(given)
 			inventory.extra = [given] if not given.is_empty() else []
 			# what the things worn and the nodes give in the fight (stats.gd wear), and the hero's life with it
+			inventory.fight = fight.stats   # the panel's numbers are the fight's
 			fight.stats.wear(inventory.equipped.values() + inventory.extra, inventory.core_owns(), class_sno)
+			fight.stats.hold(inventory.weapon(), inventory.equipped.values())
 			fight.worn_changed()
 			if bag != null:
 				bag.set_stats({"hitpoints": float(hero.life_max)})

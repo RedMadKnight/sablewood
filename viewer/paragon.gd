@@ -37,7 +37,26 @@ extends RefCounted
 ##   - ParagonBoardEquipIndex is the board's place among the attached ones, 0 the start board;
 ##   - what several nodes give of one attribute adds up.
 ## NOT DONE: szFlatAttribLevelFormula (3 kinds of node: 40, 60; as in items.gd), what the legendary
-## powers do in a fight (worn() names them), glyphs.
+## powers and the glyphs' powers do in a fight (worn() names them).
+## Glyphs, from the records:
+##   ParagonGlyphDefinition (group 111)   fUsableByClass (by ePlayerClass, as the thresholds), arIcons (by
+##       rarity), arAffixes: its parts;
+##   ParagonGlyphAffixDefinition (group 112)   by eBonusOperation: 1 the unlocked nodes in reach give more
+##       (eAffectedNodeRarity, or the attributes of arAffectedNodeAttributeList), 2 an attribute for the
+##       points of a core number unlocked in reach (unk_e80c332), 4 an attribute (arBonusAttributes), 5 a
+##       power (snoBonusPassivePower) at a threshold; eRequiredRarity 2: for a legendary glyph alone.
+##       Read from the fields each kind fills and from its text. The size: flStartingBonusScalar +
+##       flAddedBonusScalarPerLevel x (level - 1), times the row gbidPowerBudgetFormula names;
+##       unk_12a5abd turns it into the text's number: 100 for a share told in percent, 500 where the text
+##       says "for every 5", so its hundredth is the step the points are counted in;
+##   GlobalData   arStartingParagonGlyphs, arGlyphRadiusLevels (0, 0, 0, 25, 50);
+## NOT IN THE RECORDS: a glyph's last level. ParagonGlyphExperienceTable (810212) asks for experience in 21 rows
+##   alone, while the reach grows at 25 and 50, so that table does not say it: rule paragon.glyph_level_cap.
+## HYPOTHESIS: arGlyphRadiusLevels[n] is the level the reach n + 1 comes at (3 at first, 4 at 25, 5 at 50);
+##   the reach is counted in steps up, down, left and right, as the nodes are joined, on the socket's own
+##   board; the points are the nodes' own values, without bonuses; whole steps of points count.
+## OURS (the server gives them): which glyphs the hero holds, their level and rarity. All three come from the
+##   paragon level (has_glyph, glyph_level, glyph_rarity; rules paragon.glyph_*), so nothing of them is saved.
 ## OURS (the game's server decides; no record read gives it):
 ##   - the start node is held from the start, for no point (paragon.start_free);
 ##   - every other node, gates too, costs one point (paragon.node_cost);
@@ -61,9 +80,16 @@ const EXPERIENCE := 445538    # ExperienceLevelAlt "ParagonExperienceTable"
 # 14/3, 60/3, 2/15 times it, come to round numbers with it alone); before it stand three pairs of a
 # greater and a lesser number, as the formulas have three pairs of offensive and defensive, the least
 # for the magic nodes. The rare nodes' major and minor pairs are equal, so their order changes nothing.
-# The glyphs' ones (8 to 10) are not told apart: a number that asks for one stays unknown.
+# GlyphThresholdBonusRare is the last, 0.1: a glyph's power writes "(.25 / .1) * ..." and holds it under .25.
+# GlyphStatBonusRare is the 9th or the 10th, 0.05 or 0.033; with 0.05 the glyphs' first parts are 1 % and
+# 1.5 % for every 5 points, with 0.033 0.66 % and 0.99 %: rule paragon.glyph_stat_place.
 const BUDGET := {"NodeMagicOffensive": 1, "NodeMagicDefensive": 2, "NodeRareMajorOffensive": 3, "NodeRareMajorDefensive": 4,
-	"NodeRareMinorOffensive": 5, "NodeRareMinorDefensive": 6, "NodeLegendary": 7}
+	"NodeRareMinorOffensive": 5, "NodeRareMinorDefensive": 6, "NodeLegendary": 7, "GlyphStatBonusRare": 8, "GlyphThresholdBonusRare": 10}
+const GLYPHS := 111                          # group ParagonGlyph
+const RAISES_NODES := 1                      # eBonusOperation
+const FOR_POINTS := 2
+const PLAIN := 4
+const POWER := 5
 const SIDES: Array[Vector2i] = [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]   # up, right, down, left
 
 # -- the boards (records) ------------------------------------------------------------------------
@@ -74,6 +100,12 @@ var order: Array = []         # the class's boards in the record's order
 #   power, gives: [{attribute (its name), param, value, text}], bonus: [indices of gives],
 #   needs: [{attribute, formula, text}]}
 var nodes := {}
+# glyph SNO -> {id, name, icons, affixes: [{kind, rarity, start, per_level, budget, unit, to: [{from, attribute,
+#   param}], gives: [{attribute, param}], node_rarity, node_attributes, power, needs, desc, numbers}]}
+var glyphs := {}
+var glyph_order: Array = []                  # the class's glyphs, those a hero starts with first
+var glyphs_first := 0                        # how many those are
+var glyph_reaches: Array = []                # arGlyphRadiusLevels
 var points_per_level := 1
 var refund_free := true
 var width := 0
@@ -83,6 +115,7 @@ var width := 0
 # the place on the turned board.
 var attached: Array = []      # [{board, slot: Vector2i, turn: 0..3 quarter turns clockwise}], the start board first
 var owned := {}               # place (Vector2i) -> true, in the order unlocked
+var sockets := {}             # place of an unlocked socket -> the glyph in it
 var _slots := {}              # slot -> its entry of `attached`
 var _kept := {}               # a saved part given before the boards were read
 ## The hero's numbers by attribute name (items.gd owner: "Strength_Total", ...), set by who owns the
@@ -148,7 +181,81 @@ static func read_class(storage, cls: int) -> Dictionary:
 	var f = globals.get("tFormulaParagonRefundCost")
 	if f is Dictionary:
 		out.refund = String(f.get("formula", "0"))
+	_read_glyphs(storage, globals, with, out)
 	return out
+
+
+# The class's glyphs into `out`: glyphs, glyph_order, glyphs_first, glyph_reaches.
+static func _read_glyphs(storage, globals: Dictionary, with: Dictionary, out: Dictionary) -> void:
+	var first := {}
+	for ref in globals.get("arStartingParagonGlyphs") if globals.get("arStartingParagonGlyphs") is Array else []:
+		first[_sno(ref)] = true
+	out.glyphs = {}
+	var begin: Array = []
+	var rest: Array = []
+	var at := int(with["class"])
+	for e in storage.toc_entries(GLYPHS):
+		var id := int(e.id)
+		var r = JSON.parse_string(storage.record_json(id))
+		if not (r is Dictionary) or not (r.get("fUsableByClass") is Array) or not (r.get("arAffixes") is Array) or (r.arAffixes as Array).is_empty():
+			continue
+		if at < 0 or at >= (r.fUsableByClass as Array).size() or int(r.fUsableByClass[at]) == 0:
+			continue
+		var g := {"id": id, "name": String(storage.text(id, "Name")), "icons": r.get("arIcons", []), "affixes": []}
+		for ref in r.arAffixes:
+			var a := _read_glyph_affix(storage, _sno(ref), with)
+			if not a.is_empty():
+				g.affixes.append(a)
+		out.glyphs[id] = g
+		(begin if first.has(id) else rest).append(id)
+	out.glyph_order = begin + rest
+	out.glyphs_first = begin.size()
+	out.glyph_reaches = globals.get("arGlyphRadiusLevels", [])
+
+
+static func _read_glyph_affix(storage, id: int, with: Dictionary) -> Dictionary:
+	var r = JSON.parse_string(storage.record_json(id)) if id > 0 else null
+	if not (r is Dictionary):
+		return {}
+	var named := func(a) -> Dictionary:
+		return {"attribute": with.items._attribute_name(int(a.get("eAttribute", -1))), "param": int(a.get("nParam", -1))}
+	var out := {"id": id, "kind": int(r.get("eBonusOperation", 0)), "rarity": int(r.get("eRequiredRarity", 0)),
+		"start": snappedf(float(r.get("flStartingBonusScalar", 0)), 0.000001), "per_level": snappedf(float(r.get("flAddedBonusScalarPerLevel", 0)), 0.000001),
+		"budget": 1.0, "unit": float(r.get("unk_12a5abd", 100)), "to": [], "gives": [], "node_rarity": int(r.get("eAffectedNodeRarity", 0)),
+		"node_attributes": [], "power": maxi(_sno(r.get("snoBonusPassivePower")), 0), "needs": [], "desc": String(storage.text(id, "Desc")), "numbers": {}}
+	var ranges = with.items._formula_row(r.get("gbidPowerBudgetFormula")).get("arRanges", [])
+	if ranges is Array and not ranges.is_empty():
+		out.budget = value_of(_formula_text(ranges[0], "tFormula"), with.words)       # null: not known
+	for p in r.get("unk_e80c332", []):
+		var to: Dictionary = named.call(p.get("tDestinationAttribute", {}))
+		to["from"] = (named.call(p.get("tSourceAttribute", {})) as Dictionary).attribute
+		out.to.append(to)
+	for a in r.get("arBonusAttributes", []):
+		out.gives.append(named.call(a))
+	for a in r.get("arAffectedNodeAttributeList", []):
+		out.node_attributes.append((named.call(a) as Dictionary).attribute if a is Dictionary else with.items._attribute_name(int(a)))
+	for n in _read_needs(storage, r, with):
+		out.needs.append({"attribute": n.attribute, "need": value_of(String(n.formula)), "text": n.text})
+	if int(out.power) > 0:
+		var told := _power_text(storage, int(out.power), "a%d" % id, with.words)
+		if String(told[0]) != "":
+			out.desc = told[0]
+		out.numbers = told[1]
+	return out
+
+
+# A power's text with its numbers named for whom it is told ("{n671203_1}" for SF_1), and those numbers.
+static func _power_text(storage, power: int, prefix: String, words: Dictionary) -> Array:
+	var p = JSON.parse_string(storage.record_json(power))
+	var sf: Array = p.get("ptScriptFormulas", []) if p is Dictionary else []
+	var text := String(storage.text(power, "desc"))
+	var numbers := {}
+	for m in _rx("\\bSF_(\\d+)\\b").search_all(text):
+		var n := int(m.get_string(1))
+		var v = value_of(_formula_text(sf[n], "tFormula"), words, sf) if n < sf.size() else null
+		if v != null:
+			numbers["%s_%d" % [prefix, n]] = int(v) if float(v) == floorf(float(v)) else v
+	return [_rx("\\{?\\bSF_(\\d+)\\b\\}?").sub(text, "{%s_$1}" % prefix, true), numbers]
 
 
 ## The numbers the formulas ask for by a word: {"ParagonPowerBudgetMultiplier...()": number}.
@@ -156,8 +263,9 @@ static func budget_words(globals: Dictionary) -> Dictionary:
 	var out := {}
 	var list = globals.get("arParagonPowerBudgetMultiplier")
 	for k in BUDGET:
-		if list is Array and int(BUDGET[k]) < list.size():
-			out["ParagonPowerBudgetMultiplier%s()" % k] = snappedf(float(list[BUDGET[k]]), 0.000001)   # a 32 bit number
+		var at: int = Rules.whole("paragon.glyph_stat_place", 8) if k == "GlyphStatBonusRare" else int(BUDGET[k])
+		if list is Array and at < list.size():
+			out["ParagonPowerBudgetMultiplier%s()" % k] = snappedf(float(list[at]), 0.000001)   # a 32 bit number
 	return out
 
 
@@ -258,15 +366,9 @@ static func _read_node(storage, id: int, with: Dictionary) -> Dictionary:
 		if String(out.name) == "":
 			out.name = String(storage.text(power, "name"))
 		# its numbers, "{SF_1}" or "SF_1" in the text, named by the node too: a list may show two nodes
-		var p = JSON.parse_string(storage.record_json(power))
-		var sf: Array = p.get("ptScriptFormulas", []) if p is Dictionary else []
-		var text := String(storage.text(power, "desc"))
-		out.desc = _rx("\\{?\\bSF_(\\d+)\\b\\}?").sub(text, "{n%d_$1}" % id, true)
-		for m in _rx("\\bSF_(\\d+)\\b").search_all(text):
-			var n := int(m.get_string(1))
-			var v = value_of(_formula_text(sf[n], "tFormula"), with.words, sf) if n < sf.size() else null
-			if v != null:
-				out.numbers["n%d_%d" % [id, n]] = int(v) if float(v) == floorf(float(v)) else v
+		var told := _power_text(storage, power, "n%d" % id, with.words)
+		out.desc = told[0]
+		out.numbers = told[1]
 	out.gives = _read_gives(r, id, with)
 	for i in r.get("ptBonusAttributeIndices") if r.get("ptBonusAttributeIndices") is Array else []:
 		if int(i) >= 0 and int(i) < (out.gives as Array).size():
@@ -324,6 +426,10 @@ func set_boards(data: Dictionary) -> void:
 	boards = data.boards
 	order = data.order
 	nodes = data.nodes
+	glyphs = data.get("glyphs", {})
+	glyph_order = data.get("glyph_order", [])
+	glyphs_first = int(data.get("glyphs_first", 0))
+	glyph_reaches = data.get("glyph_reaches", [])
 	points_per_level = int(data.points_per_level)
 	refund_free = String(data.refund).strip_edges() in ["", "0"]
 	_reset()
@@ -344,6 +450,7 @@ func _reset() -> void:
 	attached = []
 	_slots = {}
 	owned = {}
+	sockets = {}
 	for id in order:
 		if int(boards[id].start) >= 0:
 			width = int(boards[id].width)
@@ -519,6 +626,7 @@ func refund(place: Vector2i) -> bool:
 	if can_refund(place) != "":
 		return false
 	owned.erase(place)
+	sockets.erase(place)
 	changed.emit()
 	return true
 
@@ -550,11 +658,12 @@ func bonus_met(place: Vector2i, numbers := totals) -> bool:
 
 
 ## What all unlocked nodes give together, in the shape of a thing worn (items.gd owner_numbers,
-## inventory.gd attribute): {"affixes": [{kind: "paragon", attributes: [name], values: [sum], params: [param]}],
-## "powers": [the legendary nodes' powers]}. `numbers`: the hero's, for the thresholds.
+## inventory.gd attribute), and the glyphs in their sockets with them: {"affixes": [{kind: "paragon", attributes: [name], values: [sum], params: [param]}],
+## "powers": [the legendary nodes' and the glyphs' powers]}. `numbers`: the hero's, for the thresholds.
 func worn(numbers := totals) -> Dictionary:
 	var lines := {}
 	var powers: Array = []
+	var raised := _raised()
 	for place in owned:
 		var n := node_at(place)
 		if int(n.get("power", 0)) > 0:
@@ -570,8 +679,168 @@ func worn(numbers := totals) -> Dictionary:
 			var key := [g.attribute, g.param]
 			if not lines.has(key):
 				lines[key] = {"kind": "paragon", "attributes": [g.attribute], "values": [0.0], "params": [g.param]}
-			lines[key]["values"][0] += float(g.value) * (1 + more.count(i))
-	return {"affixes": lines.values(), "powers": powers}
+			lines[key]["values"][0] += float(g.value) * (1 + more.count(i)) * (1.0 + _raise_of(raised, place, g.attribute))
+	return {"affixes": lines.values() + _glyph_lines(powers), "powers": powers}
+
+
+# -- glyphs ----------------------------------------------------------------------------------------
+
+## OURS: the glyphs the hero holds: the ones the records start him with, then one more of the class's
+## list every paragon.glyph_new_every paragon levels (0: all at once).
+func has_glyph(id: int) -> bool:
+	var at := glyph_order.find(id)
+	var every := Rules.whole("paragon.glyph_new_every", 10)
+	return at >= 0 and is_open() and (every <= 0 or at < glyphs_first + floori(float(paragon_level) / every))
+
+
+## OURS: every glyph's level, one more every paragon.glyph_level_every paragon levels.
+func glyph_level(_id: int) -> int:
+	return clampi(1 + floori(float(paragon_level) / maxi(Rules.whole("paragon.glyph_level_every", 3), 1)), 1, maxi(Rules.whole("paragon.glyph_level_cap", 100), 1))
+
+
+## OURS: the level a glyph is legendary from (the game's text has the place for it, not the number).
+func legendary_level() -> int:
+	return Rules.whole("paragon.glyph_legendary_level", 45)
+
+
+## 1 rare, 2 legendary.
+func glyph_rarity(id: int) -> int:
+	return 2 if glyph_level(id) >= legendary_level() else 1
+
+
+func glyph_icon(id: int) -> int:
+	var icons: Array = glyphs.get(id, {}).get("icons", [])
+	var at := mini(glyph_rarity(id), icons.size() - 1)
+	return int(icons[at]) if at >= 0 else 0
+
+
+func glyph_radius(id: int) -> int:
+	var out := 0
+	for i in glyph_reaches.size():
+		if glyph_level(id) >= int(glyph_reaches[i]):
+			out = i + 1
+	return out
+
+
+## The glyph in a socket, 0 none.
+func glyph_at(place: Vector2i) -> int:
+	return int(sockets.get(place, 0))
+
+
+## The socket a glyph is in, null when in none.
+func socket_of(id: int):
+	return sockets.find_key(id)
+
+
+## Whether a place is an unlocked socket with nothing in it.
+func free_socket(place: Vector2i) -> bool:
+	return owned.has(place) and bool(node_at(place).get("socket", false)) and not sockets.has(place)
+
+
+## Puts a glyph the hero holds into an unlocked socket; one in another socket moves.
+func put_glyph(place: Vector2i, id: int) -> bool:
+	if not has_glyph(id) or not owned.has(place) or not bool(node_at(place).get("socket", false)):
+		return false
+	var from = socket_of(id)
+	if from != null:
+		sockets.erase(from)
+	sockets[place] = id
+	changed.emit()
+	return true
+
+
+func take_glyph(place: Vector2i) -> bool:
+	if not sockets.erase(place):
+		return false
+	changed.emit()
+	return true
+
+
+## The places of a socket's board within `reach` steps, the socket itself left out.
+func places_in_reach(place: Vector2i, reach: int) -> Array:
+	var out: Array = []
+	for y in range(-reach, reach + 1):
+		for x in range(absi(y) - reach, reach - absi(y) + 1):
+			var q := place + Vector2i(x, y)
+			if q != place and slot_of(q) == slot_of(place):
+				out.append(q)
+	return out
+
+
+## The points of an attribute the unlocked nodes in a glyph's reach have.
+func points_in_reach(place: Vector2i, id: int, attribute: String) -> float:
+	var out := 0.0
+	for q in places_in_reach(place, glyph_radius(id)):
+		if owned.has(q):
+			for g in node_at(q).gives:
+				if g.attribute == attribute and g.value != null:
+					out += float(g.value)
+	return out
+
+
+# A glyph part's size at the glyph's level; null when its multiplier is not known.
+func _size_of(id: int, a: Dictionary):
+	return (float(a.start) + float(a.per_level) * (glyph_level(id) - 1)) * float(a.budget) if a.budget != null else null
+
+
+## The numbers a glyph part's text asks for.
+func affix_numbers(id: int, a: Dictionary) -> Dictionary:
+	var out: Dictionary = (a.numbers as Dictionary).duplicate()
+	var v = _size_of(id, a)
+	if v != null:
+		out["GlyphAffixScalar"] = snappedf(float(v) * float(a.unit), 0.0001)
+	return out
+
+
+# What the glyphs add to nodes: place -> [[share, attributes it is for ([] all)]].
+func _raised() -> Dictionary:
+	var out := {}
+	for place in sockets:
+		var id := glyph_at(place)
+		for a in glyphs.get(id, {}).get("affixes", []):
+			var v = _size_of(id, a)
+			if int(a.kind) != RAISES_NODES or int(a.rarity) > glyph_rarity(id) or v == null:
+				continue
+			for q in places_in_reach(place, glyph_radius(id)):
+				if owned.has(q) and (not (a.node_attributes as Array).is_empty() or int(node_at(q).rarity) == int(a.node_rarity)):
+					out.get_or_add(q, []).append([float(v), a.node_attributes])
+	return out
+
+
+static func _raise_of(raised: Dictionary, place: Vector2i, attribute: String) -> float:
+	var out := 0.0
+	for r in raised.get(place, []):
+		if (r[1] as Array).is_empty() or (r[1] as Array).has(attribute):
+			out += float(r[0])
+	return out
+
+
+# The lines the glyphs give of their own, each apart (what sums and what multiplies is the reader's), and
+# their powers into `powers`.
+func _glyph_lines(powers: Array) -> Array:
+	var out: Array = []
+	for place in sockets:
+		var id := glyph_at(place)
+		for a in glyphs.get(id, {}).get("affixes", []):
+			if int(a.rarity) > glyph_rarity(id):
+				continue
+			var v = _size_of(id, a)
+			match int(a.kind):
+				FOR_POINTS:
+					var step := maxf(float(a.unit) / 100.0, 1.0)
+					for t in a.to:
+						var points := floorf(points_in_reach(place, id, t.from) / step) * step
+						if v != null and points > 0.0 and String(t.attribute) != "":
+							out.append({"kind": "glyph", "attributes": [t.attribute], "values": [float(v) * points], "params": [t.param]})
+				PLAIN:
+					for t in a.gives:
+						if v != null and String(t.attribute) != "":
+							out.append({"kind": "glyph", "attributes": [t.attribute], "values": [float(v)], "params": [t.param]})
+				POWER:
+					var met: bool = (a.needs as Array).all(func(n): return n.need != null and points_in_reach(place, id, n.attribute) >= float(n.need))
+					if met and not (a.needs as Array).is_empty() and int(a.power) > 0:
+						powers.append(int(a.power))
+	return out
 
 
 # -- boards ----------------------------------------------------------------------------------------
@@ -656,8 +925,8 @@ func detach(slot: Vector2i) -> bool:
 
 # -- the save's part -------------------------------------------------------------------------------
 
-## {boards: [{board, x, y, turn}], nodes: [{board, cell}]}: records by number, a node by its place
-## in its board's own list.
+## {boards: [{board, x, y, turn}], nodes: [{board, cell}], glyphs: [{board, cell, glyph}]}: records by
+## number, a node or a socket by its place in its board's own list.
 func to_save() -> Dictionary:
 	if not ready():
 		return _kept
@@ -668,7 +937,11 @@ func to_save() -> Dictionary:
 	for p in owned:
 		var c := _cell_at(p)
 		n.append({"board": int(c[0].board), "cell": int(c[1])})
-	return {"boards": b, "nodes": n}
+	var s: Array = []
+	for p in sockets:
+		var c := _cell_at(p)
+		s.append({"board": int(c[0].board), "cell": int(c[1]), "glyph": int(sockets[p])})
+	return {"boards": b, "nodes": n, "glyphs": s}
 
 
 ## Takes the part. What the boards read do not have, and nodes not joined to the start, are dropped.
@@ -700,6 +973,14 @@ func from_save(d: Dictionary) -> void:
 	for p in owned.keys():
 		if not reached.has(p):
 			owned.erase(p)
+	for e in d.get("glyphs") if d.get("glyphs") is Array else []:
+		if not (e is Dictionary) or not by_board.has(int(e.get("board", 0))) or not glyphs.has(int(e.get("glyph", 0))):
+			continue
+		var cell := int(e.get("cell", -1))
+		if cell >= 0 and cell < width * width and socket_of(int(e.glyph)) == null:
+			var p := place_of(by_board[int(e.board)], cell)
+			if free_socket(p):
+				sockets[p] = int(e.glyph)
 	# a board hanging on no unlocked gate goes, with those that hung on it alone
 	var dropped := true
 	while dropped:

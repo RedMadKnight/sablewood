@@ -1424,12 +1424,12 @@ func refresh() -> void:
 	# The numbers (Template_PrimaryStat / Template_SecondaryStat: the text "val"). The record has
 	# three primary ones: attack (its name is the text "weapon damage"), armor (its name is the
 	# text "toughness") and hitpoints (bActive 0: not shown), then the four core ones. Their
-	# values are inventory.gd's (weapon_dps, toughness, base_life, core_stat: each says what of it
+	# values are inventory.gd's (weapon_dps, toughness, whole_life, core_stat: each says what of it
 	# is the records' and what is ours); a caller that knows better gives its own (set_stats).
 	var shown := {
 		"attack": roundi(inventory.weapon_dps()),
 		"armor": roundi(inventory.toughness(float(stats.get("hitpoints", -1.0)))),
-		"hitpoints": roundi(inventory.base_life()),
+		"hitpoints": roundi(inventory.whole_life()),
 		"strength": inventory.core_stat("Strength"),
 		"intelligence": inventory.core_stat("Intelligence"),
 		"willpower": inventory.core_stat("Willpower"),

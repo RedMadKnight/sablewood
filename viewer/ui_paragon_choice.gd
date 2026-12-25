@@ -80,20 +80,7 @@ func build(storage, ui) -> bool:
 	add_child(window)
 	for n in window.find_children("OverlayEater", "Control", true, false):
 		(n as Control).visible = false
-	# the header's plate goes flTextInsetY over and under its text, which the layout does not do
-	var header := window.find_child(HEADER, true, false) as Label
-	if header != null and header.has_meta("ui_style"):
-		var st: Dictionary = (header.get_meta("ui_style") as Dictionary).duplicate(true)
-		st.num["nHeight"] = kit.dlg.label_size(header, 0.0).y + 2.0 * float(st.num.get("flTextInsetY", 0.0))
-		st.num["eResizeToFit"] = 0.0
-		header.set_meta("ui_style", st)
-		# black capitals on the light plate (its named style ModalHeader): the built text has neither
-		var own := kit.raw_fields(WINDOW, HEADER)
-		var ink = PanelKit._plain(own.get("rgbaForeground"))
-		if ink is Array and ink.size() >= 4:
-			header.add_theme_color_override("font_color", Color8(int(ink[0]), int(ink[1]), int(ink[2]), int(ink[3])))
-		var capitals = PanelKit._plain(own.get("bTextAllCaps"))
-		header.uppercase = capitals != null and int(capitals) != 0
+	fix_header(kit, window, WINDOW, HEADER)
 	for n in ARROWS:
 		var b := window.find_child(n, true, false) as Button
 		if b == null:
@@ -140,6 +127,35 @@ func build(storage, ui) -> bool:
 		_list.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	GameText.font_colors(storage)                        # read here: the list is filled off the worker
 	return true
+
+
+## The header of the style ModalHeader in a window of `in_template`, made as its record says.
+static func fix_header(of: PanelKit, top: Control, in_template: String, n: String) -> void:
+	# the header's plate goes flTextInsetY over and under its text, which the layout does not do
+	var header := top.find_child(n, true, false) as Label
+	if header != null and header.has_meta("ui_style"):
+		var st: Dictionary = (header.get_meta("ui_style") as Dictionary).duplicate(true)
+		st.num["nHeight"] = of.dlg.label_size(header, 0.0).y + 2.0 * float(st.num.get("flTextInsetY", 0.0))
+		st.num["eResizeToFit"] = 0.0
+		header.set_meta("ui_style", st)
+		# black capitals on the light plate (its named style ModalHeader): the built text has neither
+		var own := of.raw_fields(in_template, n)
+		var ink = PanelKit._plain(own.get("rgbaForeground"))
+		if ink is Array and ink.size() >= 4:
+			header.add_theme_color_override("font_color", Color8(int(ink[0]), int(ink[1]), int(ink[2]), int(ink[3])))
+		var capitals = PanelKit._plain(own.get("bTextAllCaps"))
+		header.uppercase = capitals != null and int(capitals) != 0
+
+
+## A tooltip's label, wrapped at the rule paragon.tooltip_width.
+static func tooltip_label(text: String) -> Label:
+	if text == "":
+		return null
+	var l := Label.new()
+	l.text = text
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size.x = Rules.num("paragon.tooltip_width", 360)
+	return l
 
 
 # A control of the boards' dialog built alone (the record has it off at rest).

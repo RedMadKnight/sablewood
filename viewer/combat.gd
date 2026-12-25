@@ -593,6 +593,7 @@ func placements(set_record: Dictionary) -> Dictionary:
 # hero_attack() above, and the constants marked "ours" stand where no record was found.
 
 signal hero_hurt(damage: float, by: Dictionary)   # a monster's blow landed
+signal hero_dodged(by: Dictionary)                 # one he dodged: it did nothing
 # A healing charge (inventory.gd potions): what one gives back, as a part of the hero's whole
 # life. From the globals record "health_potions" (GlobalHealthPotionData.arHealthPotions[0]):
 # its one unnamed number between 0 and 1 (unk_fb41b90: 0.35). OURS: reading that number as the
@@ -725,13 +726,14 @@ func attach(p_ambient, p_hero) -> void:
 func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 	if ambient == null or a.is_empty() or a.get("dead", false):
 		return 0.0
-	var damage: float = stats.hit_damage(basic, level, rng.randf())
+	var state := state_with(a)
+	var damage: float = stats.hit_damage(basic, level, rng.randf(), state)
 	if damage <= 0.0:
 		return 0.0   # a power that deals no damage (a shout, a guard) does nothing to it
-	var chance: float = stats.crit_chance(basic)
+	var chance: float = stats.crit_chance(basic, state)
 	if chance > 0.0 and rng.randf() < chance:   # nothing is drawn without a chance
-		damage *= stats.crit_factor(basic)
-		print("combat: a critical blow, x%.2f: %.1f" % [stats.crit_factor(basic), damage])
+		damage *= stats.crit_factor(basic, state)
+		print("combat: a critical blow, x%.2f: %.1f" % [stats.crit_factor(basic, state), damage])
 	# the blow's kind of damage picks the death (ambient.gd hurt), the hero's place its push
 	ambient.hurt(a, damage, int(basic.get("damage_type", 0)), (hero as Node3D).position if hero is Node3D else Vector3.INF)
 	if a.get("dead", false):
@@ -739,6 +741,19 @@ func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 	else:
 		react(a)
 	return damage
+
+
+# What the lines that ask for a state may ask of the hero and `a` (stats.gd fight_state): how far apart
+# they stand (from the hero to a's edge, as his reach is measured), a's rank, the part of life each has.
+func state_with(a: Dictionary) -> Dictionary:
+	var gap := 0.0
+	if hero is Node3D and a.get("node") is Node3D and is_instance_valid(a.node):
+		gap = maxf(0.0, (a.node as Node3D).position.distance_to((hero as Node3D).position) - float(a.get("radius", 0.0)))
+	var whole: float = ambient.life_of(a) if ambient != null and not a.is_empty() else -1.0
+	var own := -1.0
+	if hero != null and "life" in hero and "life_max" in hero and float(hero.get("life_max")) > 0.0:
+		own = float(hero.get("life")) / float(hero.get("life_max"))
+	return stats.fight_state(gap, int(monster(int(a.get("actor", -1))).get("rarity", 0)), float(a.get("life", 0.0)) / whole if whole > 0.0 else -1.0, own)
 
 
 # A hit reaction: the "hit" clip (KEY_HIT) once, then back to what it was doing after the
@@ -1064,7 +1079,17 @@ func tick(dt: float) -> void:
 
 func _blow(a: Dictionary, atk: Dictionary) -> void:
 	var level: int = int(hero.get("level")) if "level" in hero else 1
-	var through: float = stats.let_through(level, int(atk.get("damage_type", 0)))
+	var state := state_with(a)
+	var dodge: float = stats.dodge_chance(level, state.near)
+	if dodge > 0.0 and rng.randf() < dodge:   # nothing is drawn without a chance, nor below
+		print("combat: the hero dodges %s of %d (chance %.3f)" % [String(atk.name), int(a.get("actor", -1)), dodge])
+		hero_dodged.emit(a)
+		return
+	var through: float = stats.let_through(level, int(atk.get("damage_type", 0)), state)
+	var block: float = stats.block_chance()
+	if block > 0.0 and rng.randf() < block:
+		through *= 1.0 - float(stats.block_share(level))
+		print("combat: the hero blocks %s, %.0f %% of it" % [String(atk.name), 100.0 * float(stats.block_share(level))])
 	var damage: float = stats.monster_damage(float(atk.scalar), level) * through
 	var had: float = float(hero.get("life")) if "life" in hero else 0.0
 	if "life" in hero and had > 0.0:

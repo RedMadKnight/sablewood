@@ -22,6 +22,7 @@
 #   inv.potions, inv.potions_max, inv.use_potion() -> bool, inv.add_potions(n) -> int
 #   inv.weapon(slot := "") -> Dictionary    the worn weapon an attack uses ({} bare hands)
 #   inv.weapon_damage() -> Vector2          its damage (min, max) for stats.gd, ZERO when none
+#   inv.fight = stats                       viewer/stats.gd of the fight: the panel's numbers are its
 #   inv.armor() -> int                      the worn items' armour
 #   inv.attribute(name) -> float            the sum of an attribute over the worn items' affixes
 #   inv.worn_actors() -> Array of {slot, body, sno, actor}   for hero_body.gd
@@ -752,10 +753,23 @@ func core_stat(attr: String) -> int:
 
 
 ## The panel's "weapon damage": the swung weapon's damage a second, the middle of its spread
-## times its attacks a second. OURS for the way they go together.
+## times its attacks a second (OURS for the way they go together) and 1 + Main_Hand_Damage_Percent_Bonus, as
+## the character window's own formula has it (stats.gd).
 func weapon_dps(slot := "") -> float:
 	var d := weapon_damage(slot)
-	return (d.x + d.y) * 0.5 * weapon_speed(slot)
+	return (d.x + d.y) * 0.5 * weapon_speed(slot) * (1.0 + attribute("Main_Hand_Damage_Percent_Bonus"))
+
+
+## viewer/stats.gd of the fight (what the things and the nodes give told to it by wear()): armour, resistance and
+## life are then the very numbers a fight counts with. Null (a check, the menu): counted here, from
+## the armour of the things alone.
+var fight = null
+
+
+## The hero's whole armour: Armor_Total of the attribute table in the fight's count.
+func armor_total() -> float:
+	var v = fight.attribute("Armor_Total", level) if fight != null else null
+	return float(v) if v != null else float(armor())
 
 
 ## The share of a physical hit the worn armour takes away, from the level's row of LevelScaling:
@@ -765,18 +779,24 @@ func weapon_dps(slot := "") -> float:
 ## (157 at level 2, damping 126) gives 0.5 by it.
 func armor_reduction() -> float:
 	var row := _level_row()
-	var a := float(armor())
+	var a := armor_total()
 	var damping := float(row.get("nArmorDampingFactor", 0))
 	if a <= 0.0 or a + damping <= 0.0:
 		return 0.0
-	return clampf(float(row.get("flArmorDamageReductionScalar", 0.0)) * a / (a + damping), 0.0, 1.0)
+	return clampf(float(row.get("flArmorDamageReductionScalar", 0.0)) * a / (a + damping), 0.0, float(fight.most_armor) if fight != null else 1.0)
 
 
 ## The panel's "toughness" for a hero of `life` (his own at this level when none is given): the
-## harm it takes to fell him, the life over what armour lets through. OURS (the game counts
-## resistances and other reductions too).
+## harm it takes to fell him, the life over what is let through: in the fight's count (let_through) armour,
+## resistance and the reductions, of a physical hit. OURS that the panel's one number is the physical kind's.
 func toughness(life := -1.0) -> float:
-	return (life if life > 0.0 else base_life()) / maxf(1.0 - armor_reduction(), LEAST_HARM)
+	var through: float = fight.let_through(level, 0) if fight != null else 1.0 - armor_reduction()
+	return (life if life > 0.0 else whole_life()) / maxf(through, LEAST_HARM)
+
+
+## The hero's life with what he wears and his nodes give.
+func whole_life() -> float:
+	return float(fight.hero_life(level)) if fight != null else base_life()
 
 
 ## A hero's life at this level with nothing worn, as stats.gd player_life has it: the globals'

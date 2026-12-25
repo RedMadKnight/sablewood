@@ -33,6 +33,8 @@ func _init(p_storage) -> void:
 		damage_variance = float(g.ptContent[0].get("flDefaultDamageVariance", 0.0))
 		crit_damage = float(g.ptContent[0].get("flPlayerCritDamageScalar", 0.0))
 		most_armor = float(g.ptContent[0].get("flMaxArmorReduction", 0.0))
+		most_block = float(g.ptContent[0].get("flMaxBlockDamageReductionPercentCap", 0.0))
+		most_attack_speed = float(g.ptContent[0].get("flAttackSpeedBonusPassiveCap", 1.0))
 		most_resistance = float(g.ptContent[0].get("flMaxResistanceReduction", 0.0))
 	var t = JSON.parse_string(storage.record_json(LEVEL_SCALING))
 	if t is Dictionary and t.get("ptData") is Array and not (t.ptData as Array).is_empty():
@@ -147,7 +149,7 @@ func weapon_damage(level: int) -> float:
 # combat.gd's to draw (crit_chance, crit_factor); a monster's armour is not counted.
 # `roll` in 0..1 picks the place in the spread (0.5: the middle).
 var damage_variance := 0.0
-func hit_damage(basic: Dictionary, level: int, roll := 0.5) -> float:
+func hit_damage(basic: Dictionary, level: int, roll := 0.5, state := {}) -> float:
 	var row: Dictionary = _rows.get(level, {})
 	var cs: Array = row.get("flClassBaseDamageScalar", [])
 	var i := int(basic.get("class_scalar", 0))
@@ -155,7 +157,7 @@ func hit_damage(basic: Dictionary, level: int, roll := 0.5) -> float:
 	var v := float(basic.get("variance", 0.0))
 	if v <= 0.0:
 		v = damage_variance
-	return float(basic.get("scalar", 1.0)) * weapon_damage(level) * k * (1.0 + v * (2.0 * clampf(roll, 0.0, 1.0) - 1.0)) * damage_factor(basic, level)
+	return float(basic.get("scalar", 1.0)) * weapon_damage(level) * k * (1.0 + v * (2.0 * clampf(roll, 0.0, 1.0) - 1.0)) * damage_factor(basic, level, state)
 
 
 # ---- the hero's attributes: what the things he wears give in a fight ------------------------
@@ -186,8 +188,8 @@ func hit_damage(basic: Dictionary, level: int, roll := 0.5) -> float:
 #   scalar), counted against the hero's own number, so a hero with nothing worn hits as before;
 #   fight.crit_base (Crit_Percent_Base: 0 in the table); fight.core_armor_per_point and
 #   fight.core_resistance_per_point (Core_Stat_Minor_Benefit_Scalar_...: 0 in the table).
-# NOT COUNTED: lines for a skill's tag, a weapon kind, the target's state (elite, vulnerable, near ...),
-#   gems, legendary powers, dodge, block, attack speed, and szFlatAttribLevelFormula (as in items.gd).
+# Skill tags, weapon kinds, the state of the two in a fight, attack speed, dodge and block: further down.
+# NOT COUNTED: gems, legendary powers, and szFlatAttribLevelFormula (as in items.gd).
 # Kept for every Stats alike, as `weapon_hit` is: the scene and the play make their own.
 static var given := {}          # "<name>" or "<name>#<parameter>" -> what the things give of it
 static var core := {}           # core name -> the hero's own number, without things
@@ -247,7 +249,7 @@ static func gather(things: Array) -> Dictionary:
 				if String(names[i]) == "" or values[i] == null:
 					continue
 				var p := int(params[i]) if i < params.size() else -1
-				_join(out, String(names[i]) if p == -1 else "%s#%d" % [names[i], p], float(values[i]))
+				_join(out, _key(String(names[i]), p), float(values[i]))
 	return out
 
 
@@ -256,14 +258,19 @@ static func _join(out: Dictionary, key: String, v: float) -> void:
 		out[key] = v
 	elif key.begins_with("Multiplicative_"):
 		out[key] = (1.0 + float(out[key])) * (1.0 + v) - 1.0
-	elif key.begins_with("Damage_Reduction"):
+	elif key.begins_with("Damage_Reduction") or key.begins_with("Damage_Percent_Reduction"):
 		out[key] = 1.0 - (1.0 - float(out[key])) * (1.0 - v)
 	else:
 		out[key] = float(out[key]) + v
 
 
 static func _gives(name: String, param := -1) -> float:
-	return float(given.get(name if param == -1 else "%s#%d" % [name, param], 0.0))
+	return float(given.get(_key(name, param), 0.0))
+
+
+# "<name>#<parameter>"; a tag's hash is written signed in one record and unsigned in another.
+static func _key(name: String, param: int) -> String:
+	return name if param == -1 or param == 0xFFFFFFFF else "%s#%d" % [name, param & 0xFFFFFFFF]
 
 
 # The attribute table: name -> {default, param, formula}. A file of the player's own, no record.
@@ -303,6 +310,7 @@ func attribute(asked: String, level: int, param := -1, depth := 0):
 		"Item_Durability_Effectiveness": return 1.0   # ours, as in items.gd: things do not wear out here
 		"Core_Stat_Minor_Benefit_Scalar_Strength": return Rules.num("fight.core_armor_per_point", 0.0)
 		"Core_Stat_Minor_Benefit_Scalar_Intelligence": return Rules.num("fight.core_resistance_per_point", 0.0)
+		"Core_Stat_Minor_Benefit_Scalar_Dexterity": return Rules.num("fight.core_dodge_per_point", 0.0)
 	if String(row.formula) != "":
 		var toks := _formula_tokens(String(row.formula))
 		if toks.is_empty():
@@ -311,7 +319,7 @@ func attribute(asked: String, level: int, param := -1, depth := 0):
 			"attribute": func(n: String): return attribute(n, level, param, depth + 1)}
 		var v = _f_ternary(st)
 		return null if st.bad or int(st.i) < toks.size() else v
-	var key := name if param == -1 or String(row.param) == "" else "%s#%d" % [name, param]
+	var key := name if String(row.param) == "" else _key(name, param)
 	var from: float = float(row.default) if String(row.default).is_valid_float() else 0.0
 	return float(given.get(key, from)) + float(core.get(name, 0.0))
 
@@ -328,7 +336,7 @@ func hero_life(level: int) -> float:
 
 
 # What the attributes make of a blow: 1 with nothing worn.
-func damage_factor(basic: Dictionary, level: int) -> float:
+func damage_factor(basic: Dictionary, level: int, state := {}) -> float:
 	if given.is_empty():
 		return 1.0
 	var t := int(basic.get("damage_type", 0))
@@ -343,6 +351,15 @@ func damage_factor(basic: Dictionary, level: int) -> float:
 	if power > 0:
 		plain += _gives("Power_Damage_Percent_Bonus", power)
 		k *= 1.0 + _gives("Multiplicative_Power_Damage_Percent_Bonus", power)
+	plain += _tag_gives("Damage_Percent_Bonus_Per_Skill_Tag", basic) + _weapon_gives("Damage_Percent_Bonus_Per_Weapon_Requirement") + _state_gives(STATE_DAMAGE, state)
+	k *= 1.0 + _tag_gives("Multiplicative_Damage_Percent_Bonus_Per_Skill_Tag", basic)
+	for l in STATE_DAMAGE:
+		if _is(state, l[1]):
+			k *= 1.0 + _gives("Multiplicative_" + String(l[0]))
+	if _is(state, "elite"):
+		plain += _gives("Damage_Type_Percent_Bonus_Vs_Elites", t)
+	if _is(state, "high"):
+		k *= 1.0 + _tag_gives("Multiplicative_Damage_Percent_Bonus_Per_Skill_Tag_To_High_Health", basic)
 	if core_main != "":
 		var per := core_scalar * Rules.num("fight.core_damage_per_point", 0.001)
 		var total = attribute(core_main + "_Total", level)
@@ -353,14 +370,23 @@ func damage_factor(basic: Dictionary, level: int) -> float:
 
 # The chance (0..1) that a blow is a critical one, and what it is multiplied by then.
 var crit_damage := 0.0   # flPlayerCritDamageScalar
-func crit_chance(basic: Dictionary) -> float:
-	return clampf(Rules.num("fight.crit_base", 0.0) + _gives("Crit_Percent_Bonus")
+func crit_chance(basic: Dictionary, state := {}) -> float:
+	var asked := _tag_gives("Crit_Percent_Bonus_Per_Skill_Tag", basic) + _weapon_gives("Crit_Percent_Bonus_Per_Weapon_Requirement") + _state_gives(STATE_CRIT, state)
+	if _is(state, "elite"):
+		asked += _gives("Damage_Type_Crit_Percent_Bonus_Vs_Elites", int(basic.get("damage_type", 0)))
+	return clampf(asked + Rules.num("fight.crit_base", 0.0) + _gives("Crit_Percent_Bonus")
 		+ _gives("Damage_Type_Crit_Percent_Bonus", int(basic.get("damage_type", 0))), 0.0, 1.0)
 
 
-func crit_factor(basic: Dictionary) -> float:
+# HYPOTHESIS: the critical damage of a skill's tag, a weapon kind and a distance adds to Crit_Damage_Percent.
+func crit_factor(basic: Dictionary, state := {}) -> float:
 	var t := int(basic.get("damage_type", 0))
-	var k := (1.0 + _gives("Crit_Damage_Percent")) * (1.0 + _gives("Multiplicative_Crit_Damage_Percent")) * (1.0 + crit_damage) \
+	var asked := _tag_gives("Crit_Damage_Percent_Per_Skill_Tag", basic) + _weapon_gives("Crit_Damage_Percent_Per_Weapon_Requirement") + _state_gives(STATE_CRIT_DAMAGE, state)
+	var own := 1.0
+	if int(basic.get("power", -1)) > 0:
+		asked += _gives("Crit_Damage_Percent_Per_Power", int(basic.power))
+		own = 1.0 + _gives("Multiplicative_Crit_Damage_Percent_Per_Power", int(basic.power))
+	var k := own * (1.0 + _gives("Crit_Damage_Percent") + asked) * (1.0 + _tag_gives("Multiplicative_Crit_Damage_Percent_Per_Skill_Tag", basic)) * (1.0 + _gives("Multiplicative_Crit_Damage_Percent")) * (1.0 + crit_damage) \
 		* (1.0 + _gives("Damage_Type_Crit_Damage_Percent_Bonus", t)) * (1.0 + _gives("Bucketed_Multiplicative_Crit_Damage"))
 	return k * (1.0 + _gives("Non_Physical_Crit_Damage_Percent_Bonus")) if t != 0 else k
 
@@ -369,17 +395,200 @@ func crit_factor(basic: Dictionary) -> float:
 # worn let through at `level`: 1 with nothing worn.
 var most_armor := 0.0        # flMaxArmorReduction
 var most_resistance := 0.0   # flMaxResistanceReduction
-func let_through(level: int, damage_type := 0) -> float:
+# `state` (fight_state) adds the lines against elites, close and far foes, and those of a hurt or a hale
+# hero, by the window's formula 1 - (1 - Damage_Reduction_From_Near) * (1 + Damage_Increase_From_Near).
+func let_through(level: int, damage_type := 0, state := {}) -> float:
 	if given.is_empty():
 		return 1.0
 	var row: Dictionary = _rows.get(level, {})
 	var a := _taken(_number("Armor_Total", level), float(row.get("nArmorDampingFactor", 0)), float(row.get("flArmorDamageReductionScalar", 0.0)), most_armor)
 	var r := _taken(_number("Resistance_Total", level, damage_type), float(row.get("nResistanceDampingFactor", 0)), float(row.get("flResistanceDamageReductionScalar", 0.0)), most_resistance)
-	return (1.0 - a) * (1.0 - r) * clampf(1.0 - _gives("Damage_Reduction"), 0.0, 1.0)
+	var more := 1.0
+	for l in [["Damage_Reduction_From_Near", "near"], ["Damage_Reduction_From_Far", "far"], ["Damage_Percent_Reduction_From_Elites", "elite"],
+			["Damage_Reduction_At_Low_Health", "own_low"], ["Damage_Reduction_At_High_Health", "own_high"]]:
+		if _is(state, l[1]):
+			more *= clampf(1.0 - _gives(l[0]), 0.0, 1.0)
+	for l in [["Damage_Increase_From_Near", "near"], ["Damage_Increase_From_Far", "far"]]:
+		if _is(state, l[1]):
+			more *= maxf(0.0, 1.0 + _gives(l[0]))
+	return (1.0 - a) * (1.0 - r) * clampf(1.0 - _gives("Damage_Reduction"), 0.0, 1.0) * more
 
 
 static func _taken(have: float, damping: float, scalar: float, most: float) -> float:
 	return clampf(scalar * have / (have + damping), 0.0, most) if have > 0.0 and have + damping > 0.0 else 0.0
+
+
+# ---- the weapon held, and what lines with a weapon's kind ask for -----------------------------
+# "..._Per_Weapon_Requirement" lines name an ItemRequirement (group 116): bAnyWeapon, bDualWielding,
+# arItemLabels (the labels of ItemTypeDefinition.arItemLabels) with bRequireAllLabels.
+# HYPOTHESIS: such a line counts while the weapon a blow is dealt with, or the one-handed thing beside
+#   it, fits; unk_d160b0b (1 on PaladinShield alone, whose labels are the one-handed weapons') asks for a
+#   thing in the other hand; any one label is enough without bRequireAllLabels.
+# NOT COUNTED: a requirement with bAllArsenalSlot (every weapon of the arsenal at once).
+# Kept for every Stats alike, as `given` is.
+static var held: Array = []        # the weapon in hand, and the one-handed thing beside it
+static var held_speed := 1.0       # its attacks per second (items.gd base.speed); 1 with none
+static var met: Array = []         # the ItemRequirement SNOs what is held meets
+const ITEM_REQUIREMENTS := 116
+static var _needs := {}            # SNO -> its fields; read once
+func hold(weapon: Dictionary, worn: Array = []) -> void:
+	held = []
+	held_speed = 1.0
+	met = []
+	if _needs.is_empty():
+		for e in storage.toc_entries(ITEM_REQUIREMENTS):
+			var r = JSON.parse_string(storage.record_json(int(e.id)))
+			if r is Dictionary:
+				_needs[int(e.id)] = {"any": int(r.get("bAnyWeapon", 0)) != 0, "dual": int(r.get("bDualWielding", 0)) != 0,
+					"arsenal": int(r.get("bAllArsenalSlot", 0)) != 0, "beside": int(r.get("unk_d160b0b", 0)) != 0, "all": int(r.get("bRequireAllLabels", 0)) != 0,
+					"labels": (r.get("arItemLabels", []) as Array).map(func(l): return int(l))}
+	if weapon.is_empty() or not Rules.flag("fight.gear_counts", true):
+		return
+	held.append(weapon)
+	held_speed = maxf(0.01, float((weapon.get("base", {}) as Dictionary).get("speed", 1.0)))
+	if not weapon.get("two_handed", false):
+		for w in worn:
+			if w is Dictionary and not is_same(w, weapon) and String(w.get("kind", "")) in ["weapon", "offhand"] and not w.get("two_handed", false):
+				held.append(w)
+	for id in _needs:
+		if meets(_needs[id], held):
+			met.append(id)
+
+
+static func meets(need: Dictionary, things: Array) -> bool:
+	if need.get("arsenal", false):
+		return false
+	var weapons := 0
+	var fits := false
+	for t in things:
+		if String(t.get("kind", "")) == "weapon":
+			weapons += 1
+		var has := 0
+		for l in need.labels:
+			if (t.get("labels", []) as Array).has(l):
+				has += 1
+		if has > 0 and (not need.all or has == (need.labels as Array).size()):
+			fits = true
+	if (need.dual and weapons < 2) or (need.get("beside", false) and things.size() < 2):
+		return false
+	return fits or ((need.dual or need.any) and (need.labels as Array).is_empty() and weapons > 0)
+
+
+# What the lines of `name` give for the weapon kinds held, added up: the character window adds
+# Damage_Percent_Bonus_Per_Weapon_Requirement#OneHanded and #DualWield.
+static func _weapon_gives(name: String) -> float:
+	var sum := 0.0
+	for id in met:
+		sum += _gives(name, id)
+	return sum
+
+
+# The lines of `name` for the tags of a power (power_use "tags"), added up; a "Multiplicative_" name's
+# multiply. HYPOTHESIS: a tag marked bSearchOnly (Search_Damage ...) is for the skill window's search alone.
+static func _tag_gives(name: String, basic: Dictionary) -> float:
+	var sum := 0.0
+	for t in basic.get("tags", []):
+		var v := _gives(name, t)
+		sum = (1.0 + sum) * (1.0 + v) - 1.0 if name.begins_with("Multiplicative_") else sum + v
+	return sum
+
+
+# ---- what a line may ask of the two in a fight ------------------------------------------------
+# {near, elite, low, high: the foe; own_low, own_high: the hero}, for the "..._To_Near", "..._Vs_Elites",
+# "..._To_Low_Health" lines (the game's words for them: close, elites, injured, healthy).
+# HYPOTHESIS: elite from fight.elite_from of eOverriddenMonsterRarity, whose order is that of the globals'
+#   scalars (normal, champion, elite, super elite, boss, world boss, minion: 4 stands on the prologue's
+#   miniboss); a boss counts as an elite (AttributeDescriptions Necro_BloodSurge_ExtraDrainsvsBoss says "Elites").
+# The string list PowerKeywords (227393) says the two of life: POWER_KEYWORD_HEALTHY "more than 80%",
+#   POWER_KEYWORD_INJURED "less than 35%"; the numbers stand in no field read, so the rules carry them.
+# OURS: how near "close" is (fight.near_range): no record or text read says it.
+# NOT COUNTED, the game here has no such state: vulnerable, crowd controlled, damage over time, fortified,
+#   barrier, overpower, cursed or trapped, shapeshifted, berserking; nor the bonuses that last some seconds
+#   (after a dodge, an elite's kill, a weapon's change), lucky hits, a summon's lines.
+const RARITY_MINION := 6
+func fight_state(gap: float, rarity: int, foe_life: float, own_life: float) -> Dictionary:
+	var low := Rules.num("fight.low_health", 0.35)
+	var high := Rules.num("fight.high_health", 0.8)
+	return {"near": gap <= Rules.num("fight.near_range", 4.0), "elite": rarity >= Rules.whole("fight.elite_from", 1) and rarity != RARITY_MINION,
+		"low": foe_life >= 0.0 and foe_life < low, "high": foe_life > high, "own_low": own_life >= 0.0 and own_life < low, "own_high": own_life > high}
+
+
+# [line's name, what it asks]: the additive one; beside it "Multiplicative_<name>" multiplies.
+const STATE_DAMAGE := [["Damage_Percent_Bonus_Vs_Elites", "elite"], ["Damage_Bonus_To_Near", "near"], ["Damage_Bonus_To_Far", "far"],
+	["Damage_Bonus_To_Low_Health", "low"], ["Damage_Bonus_To_High_Health", "high"], ["Damage_Bonus_At_High_Health", "own_high"]]
+const STATE_CRIT := [["Crit_Chance_Bonus_To_Near", "near"], ["Crit_Chance_Bonus_To_Far", "far"],
+	["Crit_Percent_Bonus_To_Low_Health", "low"], ["Crit_Percent_Bonus_To_High_Health", "high"]]
+const STATE_CRIT_DAMAGE := [["Crit_Damage_Bonus_To_Near", "near"], ["Crit_Damage_Bonus_To_Far", "far"]]
+static func _is(state: Dictionary, what: String) -> bool:
+	if what == "far":
+		return state.has("near") and not state.near
+	return state.get(what, false)
+
+
+static func _state_gives(lines: Array, state: Dictionary) -> float:
+	var sum := 0.0
+	for l in lines:
+		if _is(state, l[1]):
+			sum += _gives(l[0])
+	return sum
+
+
+# ---- attack speed ------------------------------------------------------------------------------
+# PowerDefinition.tAttackSpeed: the formula of a power's attacks per second, "Attacks_Per_Second_Total" on
+# every weapon attack, "Attacks_Per_Second_Total * 1.25" on Bash, "1" on what no speed changes. The character
+# window's own formula for that number:
+#   (1 + Weapon_Speed_Percent_Bonus - ..._Reduction) * (1 + Min(1, Attack_Speed_Percent_Bonus - ..._Reduction) + ...)
+# (the 1: globals flAttackSpeedBonusPassiveCap). The first bracket is the weapon's base.speed.
+# HYPOTHESIS: the lines for a skill, a tag and Combined_Speed_Percent_Bonus go into the same sum, under the
+#   same cap; the clip runs at its own speed at 1 attack per second.
+# OURS: a power's own factor (Bash's 1.25) is left out while fight.power_speed is off, so that a hero with
+#   nothing worn strikes as he did.
+var most_attack_speed := 1.0   # flAttackSpeedBonusPassiveCap
+func attacks_per_second(basic: Dictionary) -> float:
+	var up := _gives("Attack_Speed_Percent_Bonus") + _gives("Combined_Speed_Percent_Bonus") - _gives("Attack_Speed_Percent_Reduction") \
+		+ _tag_gives("Attack_Speed_Percent_Bonus_Per_Skill_Tag", basic)
+	if int(basic.get("power", -1)) > 0:
+		up += _gives("Attack_Speed_Percent_Bonus_For_Power", int(basic.power))
+	return held_speed * maxf(0.05, 1.0 + minf(most_attack_speed, up))
+
+
+# How many times faster than its own speed the clip of a blow runs: 1 with nothing worn.
+func attack_speed(basic: Dictionary) -> float:
+	var from: Dictionary = basic.get("speed_from", {})
+	var text := String(from.get("tAttackSpeed", ""))
+	var rank := int(basic.get("rank", 1))
+	var bare = formula_value(from, text, 0, rank, {"Attacks_Per_Second_Total": 1.0})
+	var now = formula_value(from, text, 0, rank, {"Attacks_Per_Second_Total": attacks_per_second(basic)})
+	if bare == null or now == null or float(bare) <= 0.0 or float(now) <= 0.0:
+		return 1.0
+	return float(now) if Rules.flag("fight.power_speed", false) else float(now) / float(bare)
+
+
+# ---- dodge and block ---------------------------------------------------------------------------
+# The character window's formulas:
+#   dodge  Dodge_Chance_Bonus * (1 - Dodge_Chance_Reduction_Percent) + Dodge_Chance_Bonus_Additive
+#          + Core_Stat_Dodge_Chance_Bonus, 0 with Cannot_Dodge; against a foe close by
+#          1 - (1 - that) * (1 - Dodge_Chance_Bonus_Melee), one far off ..._Ranged
+#   block  Min(Block_Chance, 1), and Block_Damage_Percent_Total of the blow is taken off (the table's
+#          formula, its cap flMaxBlockDamageReductionPercentCap 0.8)
+# HYPOTHESIS: a dodged blow does nothing at all; a blow is first dodged, then blocked; the block's share
+#   multiplies with armour's. NOT COUNTED: Flat_Block_Amount ("Shield Block Value": what it does to a blow
+#   is nowhere written); Evade_Movement_Dodge_Chance.
+var most_block := 0.0   # flMaxBlockDamageReductionPercentCap
+func dodge_chance(level: int, near := true) -> float:
+	if _gives("Cannot_Dodge") > 0.0 or given.is_empty():
+		return 0.0
+	var plain := _gives("Dodge_Chance_Bonus") * (1.0 - _gives("Dodge_Chance_Reduction_Percent")) + _gives("Dodge_Chance_Bonus_Additive") \
+		+ _number("Core_Stat_Dodge_Chance_Bonus", level)
+	return clampf(1.0 - (1.0 - plain) * (1.0 - _gives("Dodge_Chance_Bonus_Melee" if near else "Dodge_Chance_Bonus_Ranged")), 0.0, 1.0)
+
+
+func block_chance() -> float:
+	return clampf(_gives("Block_Chance"), 0.0, 1.0)
+
+
+func block_share(level: int) -> float:   # the part of a blocked blow that is taken off
+	return clampf(_number("Block_Damage_Percent_Total", level), 0.0, 1.0)
 
 
 # What a monster's power deals to the hero, from
@@ -452,6 +661,21 @@ func class_of(actor: int) -> Dictionary:
 	return _classes[actor]
 
 
+# The tags of a power's record, as unsigned hashes (power_use "tags").
+static func _tags_of(p: Dictionary) -> Array:
+	var out := []
+	var rows: Array = (p.get("arSkillTags", []) as Array).duplicate()
+	rows.append(p.get("tPrimaryTag", {}))
+	for r in rows:
+		if not (r is Dictionary) or int(r.get("bSearchOnly", 0)) != 0 or r.get("gbidSkillTag") == null:
+			continue
+		var g = r.gbidSkillTag
+		var h := (g as String).hex_to_int() if g is String else int(g)
+		if h != 0 and h != -1 and h != 0xFFFFFFFF and not out.has(h & 0xFFFFFFFF):
+			out.append(h & 0xFFFFFFFF)
+	return out
+
+
 # What using a power (group 29) means for the hero `actor`, at the skill's `rank` (sLevel in its
 # formulas): the basic attack and every skill alike. {} when the actor is no player class or
 # the power cannot be read.
@@ -467,6 +691,9 @@ func class_of(actor: int) -> Dictionary:
 #                   tPrimaryResource.eType), cost (tInitialCost), least (tMinRequired)}], those
 #                   that come to more than 0
 #   "cast"          snoCastingEffectGroup; "damage_type": eDamageType; "learned": bMustBeLearned
+#   "tags"          the hashes of tPrimaryTag and arSkillTags (rows of the table SkillTags: Bash has
+#                   Skill_Primary_Basic, Skill_Bludgeoning, Skill_Martial), without the bSearchOnly ones
+#   "speed_from"    tAttackSpeed's formula and the script formulas it may name (attack_speed)
 #   "female"        the actor is the class's snoActorFemale (an anim set's entry may name another
 #                   clip for her, snoFemaleOverrideAnim); "class": the class record
 # Not read: what a skill gives back (a basic skill's resource gain is in its buffs' formulas),
@@ -479,6 +706,8 @@ func power_use(actor: int, sno: int, rank := 1) -> Dictionary:
 	var out := {"icon": int(p.get("hIconNormal", 0)), "power": sno, "name": String(storage.sno_info(sno).get("name", "")), "rank": rank, "scalar": 1.0, "reach": 1.0, "impact": -1, "ranged": false,
 		"damage_type": int(p.get("eDamageType", 0)), "female": bool(c.female), "class_scalar": 0, "variance": 0.0, "cast": -1, "class": int(c.id),
 		"cooldown": 0.0, "charges": 0, "recharge": 0.0, "costs": [], "learned": int(p.get("bMustBeLearned", 0)) != 0}
+	out["tags"] = _tags_of(p)
+	out["speed_from"] = {"tAttackSpeed": p.get("tAttackSpeed", {}).get("formula", ""), "ptScriptFormulas": p.get("ptScriptFormulas", [])}
 	if p.get("snoCastingEffectGroup") is Dictionary:
 		out.cast = int(p.snoCastingEffectGroup.get("sno", -1))
 	var value := func(d, key: String):   # the number of a formula field, or null
@@ -585,7 +814,7 @@ const FORMULA_TABLES := 1342
 const NOT_HELD := ["Mod.", "Affix", "Talent"]   # ours: names that count as 0 (above)
 var _power_names := {}
 var _tables = null
-func formula_value(p: Dictionary, text: String, depth := 0, rank := 1):
+func formula_value(p: Dictionary, text: String, depth := 0, rank := 1, known := {}):   # known: names -> numbers
 	text = text.strip_edges()
 	if text.is_valid_float():
 		return float(text)
@@ -594,7 +823,7 @@ func formula_value(p: Dictionary, text: String, depth := 0, rank := 1):
 	var toks := _formula_tokens(text)
 	if toks.is_empty():
 		return null
-	var st := {"t": toks, "i": 0, "p": p, "depth": depth, "rank": rank, "bad": false}
+	var st := {"t": toks, "i": 0, "p": p, "depth": depth, "rank": rank, "bad": false, "known": known}
 	var v = _f_ternary(st)
 	if st.bad or int(st.i) < toks.size():
 		return null
@@ -747,13 +976,15 @@ func _f_unary(st: Dictionary):
 	if args == null:
 		if st.has("attribute"):   # an attribute's formula (attribute())
 			return st.attribute.call(name)
+		if (st.get("known", {}) as Dictionary).has(name):
+			return float(st.known[name])
 		if name == "sLevel":
 			return float(st.rank)
 		if name.begins_with("SF_") and name.substr(3).is_valid_int():
 			var sf: Array = p.get("ptScriptFormulas", [])
 			var k := int(name.substr(3))
 			if k >= 0 and k < sf.size() and sf[k] is Dictionary:
-				return formula_value(p, String(sf[k].get("tFormula", {}).get("formula", "")), int(st.depth) + 1, int(st.rank))
+				return formula_value(p, String(sf[k].get("tFormula", {}).get("formula", "")), int(st.depth) + 1, int(st.rank), st.get("known", {}))
 			return null
 		const TAG := "PowerTag."
 		const SCRIPT := ".\"Script Formula "
@@ -799,6 +1030,8 @@ func _f_unary(st: Dictionary):
 			return absf(float(a[0])) if a.size() == 1 else null
 		"Round":
 			return roundf(float(a[0])) if a.size() == 1 else null
+		"GetGlobalBlockDamageReductionPercentCap":
+			return most_block
 		"TableHealthFromFlat":   # (flat life, level): HYPOTHESIS, the flat life itself
 			return float(a[0]) if a.size() == 2 else null
 	return null

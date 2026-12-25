@@ -908,3 +908,10 @@ func _process(dt: float) -> void:
 					_shot("skill_cooldown")
 				return
 	hero.attack()
+	# the swing as the attack speed makes it (stats.gd attack_speed): the clip's own length, what it takes
+	if not _taken.has("swing") and float(hero.attacking) > 0.0 and hero.player != null and hero.player.has_animation("attack"):
+		_taken["swing"] = true
+		var own: float = hero.player.get_animation("attack").length
+		print("fight look: a swing of %.3f s takes %.3f s: %.3f times faster (stats %.3f, the player %.3f); the blow at %.3f s, by its clip %.3f; weapon %.2f a second, %d requirements met" % [own,
+			float(hero.attacking), own / float(hero.attacking), view.combat.stats.attack_speed(hero.basic_attack), hero.player.get_playing_speed(),
+			float(hero._hit_in), float(hero.basic_attack.get("hit_at", -1.0)), view.combat.stats.held_speed, view.combat.stats.met.size()])
