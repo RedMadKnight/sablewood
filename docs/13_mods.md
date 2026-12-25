@@ -44,7 +44,19 @@ of its fields, `arStrings[szLabel=Name]`.
 | reference to a record | its number, or `null` |
 | table row reference (`0x...`) | the number as a text, `"0x1234abcd"`, or `null` |
 | vector, colour | a list with all its parts |
-| a list as a whole, a new element, what lies in the payload part | **cannot be changed yet** |
+| a list as a whole, a table of tags, what lies in the payload part | **cannot be changed yet** |
+
+Elements of a list are added and taken out:
+
+```json
+{"sno": 4080,
+ "add": [{"like": "arStrings[szLabel=<label>]", "set": {"szLabel": "<new>", "szText": "A new text"}}],
+ "remove": ["arStrings[szLabel=<other>]"]}
+```
+
+A new element is a copy of the one named by `like`, with the fields of `set` changed; it goes to
+the list's end. Of one record's changes `add` comes first, then `set`, then `remove`; each names the
+elements as they stand by then.
 
 What cannot be done is left out and named in the log; the rest is done.
 

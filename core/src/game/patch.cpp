@@ -6,6 +6,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 
 #include "record.h"
 
@@ -15,11 +16,14 @@ using json::Value;
 
 namespace {
 
+constexpr uint32_t FLAG_EXTERNAL_ARRAY = 0x200000 | 0x400000;  // record.cpp R3: data kept outside the record
+
 struct Place {
 	size_t at = 0;
 	const TypeDef *type = nullptr;
 	int32_t length = -1;  // DT_CHARARRAY's
 	int32_t group = -1;   // DT_SNO's
+	bool external = false;
 };
 
 void put(Bytes &b, size_t at, uint64_t v, size_t n) {
@@ -174,25 +178,160 @@ std::string resolved(const Value &root, const std::string &path) {
 	return out;
 }
 
+uint32_t get(const Bytes &b, size_t at) {
+	if (at > b.size() || 4 > b.size() - at) throw FormatError("the field lies outside the record");
+	return rd_u32le(b.data() + at);
+}
+
+// A record with where its values lie.
+struct Read {
+	std::map<std::string, Place> places;
+	Value root;
+	Read(const Bytes &b, uint32_t fmt, const TypeDefs &defs) {
+		RecordReader rr(defs);
+		rr.on_place = [&](const std::string &path, size_t at, const TypeDef &t, const FieldDef *f) {
+			places[path] = Place{at, &t, f ? f->array_length : -1, f ? f->group : -1, f && (f->flags & FLAG_EXTERNAL_ARRAY)};
+		};
+		root = rr.read_record(b, fmt);
+	}
+};
+
+// A list's element: the list, its elements' number, the element's place among them and its bytes.
+struct Element {
+	std::string list;
+	Place head;            // the list's own field: its data's place, size (and number) at +8, +12 (+16)
+	bool poly = false;     // R3: one 8-byte slot per element before the elements
+	size_t data = 0, size = 0, count = 0, index = 0, begin = 0, end = 0;
+};
+
+Element element(const Bytes &b, const Read &r, const std::string &asked) {
+	const std::string path = resolved(r.root, asked);
+	const size_t open = path.rfind('[');
+	if (open == std::string::npos || path.back() != ']') throw FormatError("names no element of a list");
+	Element e;
+	e.list = path.substr(0, open);
+	e.index = std::stoul(path.substr(open + 1));
+	auto head = r.places.find(e.list);
+	auto own = r.places.find(path);
+	if (head == r.places.end() || own == r.places.end()) throw FormatError("this part of a value cannot be changed alone");
+	e.head = head->second;
+	e.poly = e.head.type->dt == Dt::PolymorphicVariableArray;
+	if (!e.head.type->basic || (!e.poly && e.head.type->dt != Dt::VariableArray)) throw FormatError(e.list + " has a fixed number of elements");
+	if (e.head.external) throw FormatError(e.list + " lies in the payload");
+	e.data = get(b, e.head.at + 8), e.size = get(b, e.head.at + 12);
+	if (e.data > b.size() || e.size > b.size() - e.data) throw FormatError("the list lies outside the record");
+	while (r.places.count(e.list + "[" + std::to_string(e.count) + "]")) ++e.count;
+	if (e.poly && e.count != get(b, e.head.at + 16)) throw FormatError(e.list + " is not read whole");
+	e.begin = own->second.at;
+	auto next = r.places.find(e.list + "[" + std::to_string(e.index + 1) + "]");
+	e.end = next != r.places.end() ? next->second.at : e.data + e.size;
+	if (e.begin < e.data || e.end < e.begin || e.end > e.data + e.size) throw FormatError("the element lies outside its list");
+	return e;
+}
+
+// Copies `size` bytes at `at` behind the record's end; the copy's place.
+size_t copy_behind(Bytes &b, size_t at, size_t size) {
+	while (b.size() % 16) b.push_back(0);
+	const size_t to = b.size();
+	if (to + size > size_t(std::numeric_limits<int32_t>::max())) throw FormatError("the record grows too large");
+	b.resize(to + size);
+	std::memcpy(b.data() + to, b.data() + at, size);
+	return to;
+}
+
+// Adds the copy of an element; the new one's path.
+std::string add_element(Bytes &b, uint32_t fmt, const TypeDefs &defs, const Read &r, const std::string &like) {
+	const Element e = element(b, r, like);
+	const size_t old_end = b.size(), one = e.end - e.begin;
+	size_t to;
+	if (e.poly) {
+		// the slots, one more of them, then the elements
+		const size_t slots = e.count * 8;
+		Bytes data(b.begin() + e.data, b.begin() + e.data + slots);
+		data.insert(data.end(), b.begin() + e.data + e.index * 8, b.begin() + e.data + e.index * 8 + 8);
+		data.insert(data.end(), b.begin() + e.data + slots, b.begin() + e.data + e.size);
+		data.insert(data.end(), b.begin() + e.begin, b.begin() + e.end);
+		while (b.size() % 16) b.push_back(0);
+		to = b.size();
+		b.insert(b.end(), data.begin(), data.end());
+		put(b, e.head.at + 12, data.size(), 4);
+		put(b, e.head.at + 16, e.count + 1, 4);
+	} else {
+		const Bytes copy(b.begin() + e.begin, b.begin() + e.end);
+		to = copy_behind(b, e.data, e.size);
+		b.insert(b.end(), copy.begin(), copy.end());
+		put(b, e.head.at + 12, e.size + one, 4);
+	}
+	put(b, e.head.at + 8, to, 4);
+	// its own lists, and theirs, are still those of the element it was copied from
+	const std::string path = e.list + "[" + std::to_string(e.count) + "]";
+	for (bool shared = true; shared;) {
+		shared = false;
+		const Read now(b, fmt, defs);
+		for (auto &p : now.places) {
+			if (p.first.compare(0, path.size(), path) != 0 || p.second.external || !p.second.type->basic) continue;
+			const Dt dt = p.second.type->dt;
+			if (dt != Dt::VariableArray && dt != Dt::PolymorphicVariableArray && dt != Dt::TagMap) continue;
+			const size_t at = get(b, p.second.at + 8), size = get(b, p.second.at + 12);
+			if (int32_t(size) < 1 || at >= old_end || p.second.at < old_end) continue;  // copied, or its holder is not yet
+			if (dt == Dt::TagMap) throw FormatError(p.first + " is a table of tags, which cannot be copied");
+			put(b, p.second.at + 8, copy_behind(b, at, size), 4);
+			shared = true;
+		}
+	}
+	return path;
+}
+
+void remove_element(Bytes &b, const Read &r, const std::string &path) {
+	const Element e = element(b, r, path);
+	size_t end = e.data + e.size;
+	auto take = [&](size_t from, size_t to) {
+		std::memmove(b.data() + from, b.data() + to, end - to);
+		end -= to - from;
+	};
+	take(e.begin, e.end);
+	if (e.poly) {
+		take(e.data + e.index * 8, e.data + e.index * 8 + 8);
+		put(b, e.head.at + 16, e.count - 1, 4);
+	}
+	put(b, e.head.at + 12, end - e.data, 4);
+}
+
 }  // namespace
 
 Bytes patch_record(const Bytes &record, uint32_t fmt, const TypeDefs &defs, const std::vector<FieldPatch> &patches,
 				   std::vector<std::string> &wrong) {
 	Bytes out = record;
-	std::map<std::string, Place> places;
-	RecordReader rr(defs);
-	rr.on_place = [&](const std::string &path, size_t at, const TypeDef &t, const FieldDef *f) {
-		places[path] = Place{at, &t, f ? f->array_length : -1, f ? f->group : -1};
+	auto read = std::make_unique<Read>(record, fmt, defs);
+	auto set = [&](const std::string &path, const Value &value) {
+		auto it = read->places.find(resolved(read->root, path));
+		if (it == read->places.end()) throw FormatError("this part of a value cannot be set alone");
+		put_value(out, it->second, value);
 	};
-	const Value root = rr.read_record(record, fmt);
 	for (auto &p : patches) {
 		Bytes before = out;
 		try {
-			auto it = places.find(resolved(root, p.path));
-			if (it == places.end()) throw FormatError("this part of a value cannot be set alone");
-			put_value(out, it->second, p.value);
+			if (p.what == FieldPatch::What::Set) {
+				set(p.path, p.value);
+				continue;
+			}
+			// the elements are named as they stand after the changes before this one
+			read = std::make_unique<Read>(out, fmt, defs);
+			if (p.what == FieldPatch::What::Remove) {
+				remove_element(out, *read, p.path);
+			} else {
+				const std::string added = add_element(out, fmt, defs, *read, p.path);
+				read = std::make_unique<Read>(out, fmt, defs);
+				for (auto &f : p.value.fields) try {
+					set(added + (f.first.compare(0, 1, "[") == 0 || f.first.empty() ? "" : ".") + f.first, f.second);
+				} catch (const std::exception &x) {
+					throw FormatError("the new element's " + f.first + ": " + x.what());
+				}
+			}
+			read = std::make_unique<Read>(out, fmt, defs);
 		} catch (const std::exception &e) {
 			out = std::move(before);
+			if (p.what != FieldPatch::What::Set) read = std::make_unique<Read>(out, fmt, defs);
 			wrong.push_back(p.from + ": " + p.path + ": " + e.what());
 		}
 	}
@@ -225,11 +364,30 @@ void read_patches(const Value &file, const std::string &from, const CoreToc &toc
 			wrong.push_back(who + ": the game has no such record");
 			continue;
 		}
-		if (!set || !set->is_object()) {
-			wrong.push_back(who + ": has no \"set\"");
+		const Value *add = r.find("add"), *remove = r.find("remove");
+		if ((!set && !add && !remove) || (set && !set->is_object()) || (add && !add->is_array()) || (remove && !remove->is_array())) {
+			wrong.push_back(who + ": needs \"set\" with names and values, or a list \"add\" or \"remove\"");
 			continue;
 		}
-		for (auto &f : set->fields) out[e->id].push_back(FieldPatch{f.first, f.second, who + " (" + e->name + ")"});
+		const std::string by = who + " (" + e->name + ")";
+		std::vector<FieldPatch> given;
+		for (size_t k = 0; add && k < add->items.size(); ++k) {
+			const Value *like = add->items[k].is_object() ? add->items[k].find("like") : nullptr;
+			const Value *with = like ? add->items[k].find("set") : nullptr;
+			if (!like || like->kind != Value::Kind::String || (with && !with->is_object()))
+				wrong.push_back(by + ": add: needs \"like\", the path of an element, and \"set\" with names and values");
+			else
+				given.push_back(FieldPatch{like->str, with ? *with : json::make_object(), by + ": add", FieldPatch::What::Add});
+		}
+		if (set)
+			for (auto &f : set->fields) given.push_back(FieldPatch{f.first, f.second, by});
+		for (size_t k = 0; remove && k < remove->items.size(); ++k) {
+			if (remove->items[k].kind != Value::Kind::String) wrong.push_back(by + ": remove: needs paths of elements");
+			else given.push_back(FieldPatch{remove->items[k].str, Value(), by + ": remove", FieldPatch::What::Remove});
+		}
+		if (given.empty()) continue;
+		auto &all = out[e->id];
+		all.insert(all.end(), given.begin(), given.end());
 	}
 }
 

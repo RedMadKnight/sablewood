@@ -68,6 +68,8 @@ func _patches(s, was) -> void:
 	var old = JSON.parse_string(was.record_json(list))
 	old.arStrings[1].szText = words
 	ok(str(now) == str(old), "the list's other texts are as before")
+	_elements(s, was, list, label)
+	s.set_patches([["check", JSON.stringify(patch)]])
 	s.set_locale("enus")
 	ok(s.text(list, label) == words, "and still after the language is set again")
 	var example := "res://examples/mods/example/patches/texts.json"
@@ -92,6 +94,75 @@ func _patches(s, was) -> void:
 			tried += 1
 			right += 1 if out.is_empty() and got[k] == want and str(same) == str(before) else 0
 	ok(tried > 0 and right == tried, "power %d: %d of %d numbers changed one by one, the rest as before" % [power, right, tried])
+
+
+# Elements of lists: a text added as a copy of another and one taken out; then, over the records of
+# several groups, an element of every list that has any is added and taken out again.
+func _elements(s, was, list: int, label: String) -> void:
+	var told: PackedStringArray = s.set_patches([["check", JSON.stringify({"records": [{"sno": list,
+		"add": [{"like": "arStrings[0]", "set": {"szLabel": "ADDED_BY_CHECK", "szText": "A new text"}}],
+		"remove": ["arStrings[szLabel=%s]" % label]}]})]])
+	var now = JSON.parse_string(s.record_json(list))
+	var old = JSON.parse_string(was.record_json(list))
+	var last: Dictionary = now.arStrings.pop_back()
+	old.arStrings.remove_at(1)
+	ok(told.is_empty() and last.szLabel == "ADDED_BY_CHECK" and last.szText == "A new text" and str(now) == str(old),
+		"a text is added and one taken out, the rest as before %s" % str(told))
+	var tried := 0
+	var right := 0
+	var poly := 0
+	var refused := {}
+	for group in [29, 73, 20, 1, 46, 57, 67, 104]:
+		var n := 0
+		for e in s.toc_entries(group):
+			if n >= 6:
+				break
+			var text: String = was.record_json(int(e.id))
+			if text == "" or text.length() > 200000:
+				continue
+			var rec = JSON.parse_string(text)
+			if not (rec is Dictionary):
+				continue
+			n += 1
+			var lists := []
+			_lists(rec, "", lists)
+			for l in lists.slice(0, 12):
+				var size: int = l[1]
+				var add := {"sno": int(e.id), "add": [{"like": "%s[%d]" % [l[0], size - 1]}]}
+				told = s.set_patches([["check", JSON.stringify({"records": [add]})]])
+				if not told.is_empty():
+					var why: String = told[0].get_slice(": ", told[0].get_slice_count(": ") - 1)
+					refused[why.right(48)] = int(refused.get(why.right(48), 0)) + 1
+					continue
+				tried += 1
+				var want = JSON.parse_string(text)
+				var at: Array = _at(want, l[0])
+				at.append(at[size - 1].duplicate(true) if at[size - 1] is Dictionary or at[size - 1] is Array else at[size - 1])
+				var good: bool = s.record_json(int(e.id)) == s.record_json(int(e.id)) and str(JSON.parse_string(s.record_json(int(e.id)))) == str(want)
+				add["remove"] = ["%s[%d]" % [l[0], size]]
+				told = s.set_patches([["check", JSON.stringify({"records": [add]})]])
+				good = good and told.is_empty() and str(JSON.parse_string(s.record_json(int(e.id)))) == str(rec)
+				poly += 1 if at[0] is Dictionary and at[0].has("__type") else 0
+				right += 1 if good else 0
+				if not good:
+					print("       not as it should be: %d %s %s" % [int(e.id), l[0], str(told)])
+	ok(tried > 20 and right == tried, "%d of %d lists (%d of mixed kinds) take an element and give it back; refused: %s" % [right, tried, poly, str(refused)])
+
+
+# The lists with elements under `v`: [path, how many].
+func _lists(v, path: String, out: Array) -> void:
+	if v is Dictionary:
+		for k in v:
+			_lists(v[k], k if path == "" else path + "." + k, out)
+	elif v is Array and not v.is_empty():
+		out.append([path, v.size()])
+		_lists(v[0], path + "[0]", out)
+
+
+func _at(v, path: String):
+	for step in path.replace("[", ".[").split("."):
+		v = v[int(step.trim_prefix("[").trim_suffix("]"))] if step.begins_with("[") else v[step]
+	return v
 
 
 func _init() -> void:
