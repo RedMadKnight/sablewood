@@ -22,7 +22,7 @@ const AttributeTable = preload("res://viewer/attribute_table.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 
-const REVISION := 2                  # raised when this file reads more
+const REVISION := 3                  # raised when this file reads more
 const LANGUAGE := "enus"
 const POWERS := 29
 const KITS := 39
@@ -42,16 +42,17 @@ const KIND := {"damage": "damage", "critical strike damage": "crit_damage", "cri
 	"resistance to all elements": "resist", "all resistances": "resist", "all resistance": "resist", "dodge chance": "dodge",
 	"block chance": "block", "all stats": "all_stats", "strength": "strength", "intelligence": "intelligence",
 	"willpower": "willpower", "dexterity": "dexterity"}
-const OF_SKILLS := ["damage", "crit_damage", "crit_chance", "speed"]     # what a line may give to some blows only
+const OF_SKILLS := ["damage", "crit_damage", "crit_chance", "speed", "gain", "cost", "cooldown", "wait", "on_kill"]     # what a line may give to some blows only
 # The hero's own numbers, whatever he strikes: the attributes they go to, [a flat number, a percentage].
 const PLAIN := {"armor": ["Armor_Bonus", "Armor_Percent"], "life": ["Hitpoints_Max_Bonus", "Hitpoints_Max_Percent_Bonus"],
 	"resist": ["Resistance_All_Bonus", "Resistance_All_Bonus_Percent"], "dodge": ["Dodge_Chance_Bonus", "Dodge_Chance_Bonus"],
 	"block": ["Block_Chance", "Block_Chance"], "all_stats": ["Plus_All_Stats", "All_Stats_Percent_Bonus"],
 	"strength": ["Strength", "Strength_Percent_Bonus"], "intelligence": ["Intelligence", "Intelligence_Percent_Bonus"],
-	"willpower": ["Willpower", "Willpower_Percent_Bonus"], "dexterity": ["Dexterity", "Dexterity_Percent_Bonus"]}
+	"willpower": ["Willpower", "Willpower_Percent_Bonus"], "dexterity": ["Dexterity", "Dexterity_Percent_Bonus"],
+	"most": ["Resource_All_Primary_Max_Bonus", "Resource_Max_Percent_Bonus"], "regen": ["Resource_Regen_Per_Second", "Resource_Regen_All_Primary_Bonus_Percent"]}
 const RESIST_ONE := ["Resistance_Bonus", "Resistance_Bonus_Percent"]     # with an element
 # Numbers the sums have no place for: understood and left out; a sentence of these alone gives nothing.
-const NO_PLACE := "(?:movement speed|(?:mana|fury|spirit|energy|essence|vigor|faith|wrath|dominance|primary resource|resource) (?:regeneration|generation|cost reduction)|resource cost reduction|cooldown reduction|potion healing|thorns|life on hit|lucky hit chance)"
+const NO_PLACE := "(?:movement speed|dominance (?:regeneration|generation|cost reduction)|potion healing|thorns|life on hit|lucky hit chance)"
 const EVENT := "\\b(?:when|while|if|after|each|every|per|for|to|against|chance|up|consecutive|consumes?|until|from|during|once|first|but|over)\\b"
 
 var tags := {}       # shown name, small letters -> [the tags' hashes]
@@ -103,15 +104,14 @@ static func lines(storage) -> Dictionary:
 			var list: Array = got.lines[id]
 			for l in list:
 				for d in [l] + l.get("on", []):
-					for k in ["tags", "not_tags", "powers", "elements", "not_elements", "weapons"]:
-						if d.has(k):
-							d[k] = (d[k] as Array).map(func(x): return int(x))      # JSON has fractions only
+					_whole_numbers(d)
 			out[int(id)] = list
+		_keep_rest(file, got if got is Dictionary else {})
 		_lines[file] = out
 	return _lines[file]
 
 
-## {"lines": {SNO: [lines]}, "read": descriptions looked at}, {} without English texts.
+## {"lines": {SNO: [lines]}, "read": descriptions looked at, "gains", "runes"}, {} without English texts.
 static func make(storage) -> Dictionary:
 	var with := new()
 	var ids := {"Power_": {}, "Affix_": {}}
@@ -163,6 +163,8 @@ static func make(storage) -> Dictionary:
 						d[k] = v
 					else:
 						d[k] = _with_statics(String(d[k]), r.get("arStaticValues", []))
+						# a number the text asks for by a name no affix has ("Affix Value 0"): not counted
+						whole = whole and Paragon.value_of(d[k], {"Affix_Value_1": 1.0, "Affix_Value_2": 1.0}) != null
 			if not whole:
 				continue
 			if l[2]:
@@ -171,7 +173,7 @@ static func make(storage) -> Dictionary:
 			kept.append(g)
 		if not kept.is_empty():
 			out[l[0]] = kept
-	return {"lines": out, "read": looked}
+	return {"lines": out, "read": looked, "gains": with._gains(storage), "runes": with._runes(storage)}
 
 
 static func _labelled(texts: Dictionary, label: String) -> String:
@@ -258,6 +260,8 @@ func read_text(raw: String) -> Array:
 			l["f"] = f
 			l["times"] = shown.contains("x")
 			l["percent"] = shown.contains("%")
+			if l.what == "cooldown" and not l.percent:
+				continue         # neither a share nor seconds
 			if l.has("on"):
 				l["s"] = i
 				l["seconds"] = _written(l.seconds, numbers)
@@ -330,6 +334,9 @@ func _read_part(s: String) -> Array:
 
 
 func _read_whole(s: String) -> Array:
+	var shorter := _shorter_wait(s)
+	if not shorter.is_empty():
+		return [shorter]
 	var also := {}
 	var when := []
 	for i in 4:
@@ -451,6 +458,9 @@ func _kind(t: String) -> Dictionary:
 	if _all("(?:(?:increased|additional|bonus) )*" + NO_PLACE, t) != null:
 		return {"what": "none"}
 	t = _rx("^(?:(?:increased|additional|more|bonus|total|reduced) )+").sub(t, "")
+	var of := _kind_of_resource(t)
+	if not of.is_empty():
+		return of
 	if KIND.has(t):
 		return {"what": KIND[t]}
 	if t == "non-physical damage":
@@ -657,6 +667,7 @@ func read_timed(s: String) -> Array:
 	const CAP := ",? (?:and )?(?:stacking |stacks )?(?:up )?to (?:a max(?:imum)? of )?(<\\d+>)(?: (times|stacks))?(?= ?(?:,|$| after| when))"
 	const ONCE := ",? (?:stacking )?once per element$"
 	s = _rx("^(?:additionally|also|in addition),? ").sub(s.lstrip(" .").rstrip(" ."), "")
+	var whole := s
 	var times := _rx(TIME).search_all(s)
 	if times.size() > 1:
 		return []
@@ -719,7 +730,287 @@ func read_timed(s: String) -> Array:
 			if foe:
 				l["on_foe"] = true
 		return got[0]
+	return _read_now(whole)
+
+
+# ---- resource, costs and cooldowns; what an event gives at once ---------------------------------
+# "Your maximum Fury is increased by [n]", "Teleport's cooldown is reduced by [n] seconds"; and with an event and no
+# time: "Using a Cooldown restores [n] Energy", "Killing an Elite reduces Concealment's Cooldown by [n] seconds".
+#   what     most, regen: the hero's own numbers; gain, cost, cooldown (shares), wait (seconds), on_kill: of some skills
+#            or of all; with "now": restore (n, or with "share" that part of the most), hurry (seconds off the cooldowns
+#            that run, of the tags or powers named)
+const OF_RESOURCE := {"regeneration": "regen", "generation": "gain", "cost reduction": "cost"}
+const ANY_RESOURCE := "(?:mana|fury|spirit|energy|essence|vigor|faith|wrath|primary resource|resource)"
+
+
+func _kind_of_resource(t: String) -> Dictionary:
+	var m := _all(ANY_RESOURCE + " (regeneration|generation|cost reduction)", t)
+	if m != null:
+		return {"what": OF_RESOURCE[m.get_string(1)]}
+	if _all("maximum " + ANY_RESOURCE, t) != null:
+		return {"what": "most"}
+	if t == "cooldown reduction":
+		return {"what": "cooldown"}
+	if t == "primary resource on kill":
+		return {"what": "on_kill"}
+	m = _all("(.+?) skills? cooldown reduction", t)
+	var l := _words(m.get_string(1), tags) if m != null else []
+	return {"what": "cooldown", "tags": l} if not l.is_empty() else {}
+
+
+# Skills by "teleport", "bone skills", "ultimate": {tags} or {powers}; {} when not known.
+func _skills_named(t: String) -> Dictionary:
+	for s in [t, t + " skills"]:
+		var w = _whose(s)
+		if w != null and not (w as Dictionary).is_empty():
+			return (w as Dictionary).duplicate()
+	return {}
+
+
+func _shorter_wait(s: String) -> Dictionary:
+	var m := _all("(?:your )?(.+?)(?:'s)? cooldowns? (?:is|are) reduced by <(\\d+)>( seconds?)?", s)
+	var w := _skills_named(m.get_string(1)) if m != null else {}
+	if w.is_empty():
+		return {}
+	w["what"] = "wait" if m.get_string(3) != "" else "cooldown"
+	w["n"] = int(m.get_string(2))
+	return w
+
+
+func _at_once(t: String) -> Dictionary:
+	t = t.lstrip(" ,").rstrip(" ,")
+	var m := _all("(?:you )?(?:gains?|restores?|generates?|regains?) (?:an additional )?<(\\d+)>( of your maximum)?(?: additional)? " + ANY_RESOURCE, t)
+	if m != null:
+		return {"what": "restore", "share": m.get_string(2) != "", "n": int(m.get_string(1))}
+	m = _all("reduces? (?:all )?(?:of )?(?:your |the )?(.*?) ?cooldowns?(?: of (?:your )?(.+?))? by <(\\d+)> seconds?", t)
+	if m == null:
+		return {}
+	var who := m.get_string(2) if m.get_string(2) != "" else m.get_string(1)
+	who = _rx("^(?:active|all) ?|(?:'s)?(?: active)?$").sub(who, "", true).strip_edges()
+	var w := {}
+	if not who in ["", "skills", "your skills"]:
+		w = _skills_named(who)
+		if w.is_empty():
+			return {}
+	w["what"] = "hurry"
+	w["n"] = int(m.get_string(3))
+	return w
+
+
+func _read_now(s: String) -> Array:
+	if _rx("\\bfor (?:<\\d+>|\\d+) seconds?|up to").search(s) != null:
+		return []
+	var tries := []
+	var m := _all("(.+?),? (?:after|when|whenever|each time) (.+)", s)
+	if m != null:
+		tries.append([m.get_string(2), m.get_string(1)])
+	m = _all("(?:when|whenever|each time|every time|after) (.+?), (.+)", s)
+	if m != null:
+		tries.append([m.get_string(1), m.get_string(2)])
+	var b := _rx("^(?:each time |every time |every )").sub(s, "")
+	for v in _rx(" (generates?|restores?|grants?(?: you)?|reduces?) ").search_all(b):
+		var verb := v.get_string(1)
+		tries.append([b.left(v.get_start()), ("you gain " if verb.begins_with("gr") else verb + " ") + b.substr(v.get_end())])
+	for t in tries:
+		var on := _events(t[0])
+		var l := _at_once(t[1]) if not on.is_empty() else {}
+		if l.is_empty():
+			continue
+		l["on"] = on
+		l["seconds"] = "0"
+		l["now"] = true
+		return [l]
 	return []
+
+
+# ---- what a skill gives back, by its own description ---------------------------------------------
+# "{c_label}Generate Fury:{/c_label} {c_resource}{SF_0}{/c_resource} per enemy hit", "{if:Mod.Upgrade1}..." before it.
+# The resource's kind by its name: from the skills that say "Fury Cost: {Resource Cost}", their arResourceCosts.eType.
+func _gains(storage) -> Dictionary:
+	var said := {}       # power SNO -> its description
+	var types := {}      # "fury" -> {eType: how many skills}
+	for n in names:
+		for id in names[n]:
+			var text := _labelled(storage.texts(id), "desc")
+			if text == "":
+				continue
+			said[id] = text
+			var m := _rx("\\{c_label\\}(\\w+) Cost:?\\s*\\{/c\\w*\\}\\s*\\{c_\\w+\\}\\{Resource Cost\\}").search(text)
+			var r = JSON.parse_string(storage.record_json(id)) if m != null else null
+			for c in r.get("arResourceCosts", []) if r is Dictionary and r.get("arResourceCosts") is Array else []:
+				var by: Dictionary = types.get_or_add(m.get_string(1).to_lower(), {})
+				by[int(c.eType)] = int(by.get(int(c.eType), 0)) + 1
+	var out := {}
+	for id in said:
+		for m in _rx("(?:\\{if:([^}]*)\\})?\\{c_label\\}Generates? ([^:{]+):?\\s*\\{/c\\w*\\}\\s*\\{c_\\w+\\}(\\{[^}]*\\}|[^{]*)\\{/c\\w*\\}([^{\\r\\n]*)").search_all(said[id]):
+			var by: Dictionary = types.get(m.get_string(2).strip_edges().to_lower(), {})
+			if by.is_empty():
+				continue         # a class's second resource (combo points)
+			var type := -1
+			for t in by:
+				if type < 0 or by[t] > by[type]:
+					type = t
+			var f := _rx("[{}]").sub(m.get_string(3), "", true).strip_edges().replace("Script Formula ", "SF_")
+			var per := m.get_string(4)
+			if not out.has(id):
+				out[id] = []
+			out[id].append({"type": type, "f": f, "if": m.get_string(1), "per": "foe" if per.contains("per enemy") else "second" if per.contains("per second") else ""})
+	return out
+
+
+# ---- the runes -----------------------------------------------------------------------------------
+# What a rune's description asks or gives, {part, amount, wait, name} (its record's) with
+#   is      a condition's: {kind: event, on: [...], count, rest} | {kind: travel (m), spend, lose (% of the most),
+#           still, unhurt, unspent (s in a fight), amount} | {kind: injured, rest} | {kind: store, amount (s), most, on}
+#   lines   an effect's, as a power's timed lines, or "now" ones
+#   why     the words of one that is not understood
+const ITEMS := 73
+const NUMBER := "(\\d+(?:\\.\\d+)?)"
+
+
+static func rune_text(raw: String, value: float) -> String:
+	var t := raw.replace("{s1}", String.num(snappedf(value, 0.0001)))
+	t = _rx("\\|4\\s*(\\w+):(\\w+);").sub(t, "$2", true)
+	t = _rx("\\{[^}]*[}\\]]").sub(t, "", true)
+	return _rx("\\s+").sub(t, " ", true).strip_edges().to_lower().rstrip(". ")
+
+
+func _runes(storage) -> Dictionary:
+	var out := {}
+	for e in storage.toc_entries(ITEMS):
+		var part := "condition" if String(e.name).contains("Rune_Condition_") else "effect" if String(e.name).contains("Rune_Effect_") else ""
+		var r = JSON.parse_string(storage.record_json(int(e.id))) if part != "" else null
+		if not (r is Dictionary) or not (r.get("snoRunePower") is Dictionary):
+			continue
+		var text := rune_text(_labelled(storage.texts(int(e.id)), "runedescription"), float(r.get("flDynamicRuneValue", 0.0)))
+		if text == "":
+			continue
+		var d := {"part": part, "name": String(e.name), "amount": int(r.get("dwRunicPowerAmount", 0)), "wait": float(r.get("flICDOverrideSeconds", 0.0))}
+		var got = rune_condition(text) if part == "condition" else rune_effect(text)
+		if got.is_empty():
+			d["why"] = text
+		else:
+			d["is" if part == "condition" else "lines"] = got
+		out[int(e.id)] = d
+	return out
+
+
+func rune_condition(s: String) -> Dictionary:
+	for p in [["travel %s meters", "travel"], ["spend %s%% of your maximum resource", "spend"], ["lose %s%% of your maximum life", "lose"],
+			["stand still while fighting for %s seconds?", "still"], ["avoid health damage while fighting for %s seconds?", "unhurt"],
+			["avoid spending primary resource while fighting for %s seconds?", "unspent"]]:
+		var q := _all(p[0] % NUMBER, s)
+		if q != null:
+			return {"kind": p[1], "amount": float(q.get_string(1))}
+	var m := _all("become injured or crowd controlled\\. \\(cooldown: %s seconds\\)" % NUMBER, s)
+	if m != null:
+		return {"kind": "injured", "rest": float(m.get_string(1))}
+	var out := {"kind": "event"}
+	m = _all("stores offering every %s seconds?\\. cast an? (.+) to gain the stored offering\\. \\(up to (\\d+) offering\\)" % NUMBER, s)
+	if m != null:
+		out = {"kind": "store", "amount": float(m.get_string(1)), "most": float(m.get_string(3))}
+		s = "cast a " + m.get_string(2)
+	m = _all("(.+) then become exhausted for %s seconds" % NUMBER, s)
+	if m != null:
+		out["rest"] = float(m.get_string(2))
+		s = m.get_string(1)
+	m = _all("cast (\\d+) (.+)", s)
+	if m != null:
+		out["count"] = int(m.get_string(1))
+		s = "cast " + m.get_string(2)
+	s = _rx(" direct damage$").sub(s, " damage")
+	var not_held := false
+	m = _all("cast an? non-channeled (.+)", s)
+	if m != null:
+		not_held = true
+		s = "cast a " + m.get_string(1)
+	var e := _event(s)
+	if e.is_empty():
+		return {}
+	if not_held:
+		e["not_tags"] = (tags.get("channeled", []) as Array).duplicate()
+	out["on"] = [e]
+	return out
+
+
+func rune_effect(s: String) -> Array:
+	var values := []        # [the number, whether a percentage]
+	s = _rx("^invoke [^,]+ skill, ").sub(s, "").replace(" damage dealt", " damage")
+	var t := ""
+	var from := 0
+	for m in _rx("\\+?" + NUMBER + "(%?)").search_all(s):
+		t += s.substr(from, m.get_start() - from) + "<%d>" % values.size()
+		values.append([float(m.get_string(1)), m.get_string(2) != ""])
+		from = m.get_end()
+	t += s.substr(from)
+	var l := _at_once(t)
+	if not l.is_empty():
+		l["v"] = values[int(l.n)][0] / (100.0 if values[int(l.n)][1] else 1.0)
+		l["now"] = true
+		return [l]
+	var time := _rx(",? for <(\\d+)> seconds?").search(t)
+	if time == null:
+		return []
+	t = t.left(time.get_start()) + t.substr(time.get_end())
+	var cap := _rx(",? up to <(\\d+)>$").search(t)
+	if cap != null:
+		t = t.left(cap.get_start())
+	var got := _effect(t)
+	if got.is_empty() or got[1]:
+		return []
+	for x in got[0]:
+		var n: Array = values[int(x.n)]
+		x["percent"] = n[1]
+		x["v"] = n[0] / (100.0 if n[1] else 1.0)
+		x["seconds"] = values[int(time.get_string(1))][0]
+		x["stacks"] = 1
+		if cap != null:
+			var total: Array = values[int(cap.get_string(1))]
+			x["total"] = total[0] / (100.0 if total[1] else 1.0)
+			x["stacks"] = maxi(1, ceili(float(x.total) / maxf(0.0001, absf(float(x.v))) - 0.001))
+	return got[0]
+
+
+static var _more := {}       # the file's path -> {gains: {power SNO: [...]}, runes: {item SNO: {...}}, types: [eType]}
+static func _rest(storage) -> Dictionary:
+	lines(storage)
+	return _more.get("%s/powers_r%d.json" % [AttributeTable.folder(storage), REVISION], {})
+
+
+## A power's SNO -> [{type, f, if, per}] (_gains).
+static func gains(storage) -> Dictionary:
+	return _rest(storage).get("gains", {})
+
+
+## A rune's item SNO -> _runes' entry.
+static func rune_table(storage) -> Dictionary:
+	return _rest(storage).get("runes", {})
+
+
+## The resources some skill gives without a condition: [eType].
+static func given_types(storage) -> Array:
+	return _rest(storage).get("types", [])
+
+
+static func _keep_rest(file: String, got: Dictionary) -> void:
+	var out := {"gains": {}, "runes": {}, "types": []}
+	for id in got.get("gains", {}):
+		out.gains[int(id)] = got.gains[id]
+		for g in got.gains[id]:
+			if String(g["if"]) == "" and not out.types.has(int(g.type)):
+				out.types.append(int(g.type))
+	for id in got.get("runes", {}):
+		var d: Dictionary = got.runes[id]
+		out.runes[int(id)] = d
+		for l in d.get("lines", []) + (d.get("is", {}) as Dictionary).get("on", []):
+			_whole_numbers(l)
+	_more[file] = out
+
+
+static func _whole_numbers(d: Dictionary) -> void:
+	for k in ["tags", "not_tags", "powers", "elements", "not_elements", "weapons"]:
+		if d.has(k):
+			d[k] = (d[k] as Array).map(func(x): return int(x))      # JSON has fractions only
 
 
 # ---- worn -------------------------------------------------------------------------------------

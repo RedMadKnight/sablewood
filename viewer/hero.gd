@@ -233,8 +233,6 @@ var _use := {}           # the power the swing in progress uses (basic_attack or
 # The skill of the bar's first slot (combat.gd hero_skill of the class kit's default loadout,
 # stats.gd skills: Barbarian_Bash, Sorcerer_FrostBolt ...), its clip under "skill". skill() uses
 # it as attack() uses the basic attack, and then waits out the power's own tCooldownTime.
-# Ours: a skill that costs a resource (power_use "costs") cannot be used yet: the hero has no
-# resource (its most and its gain are not in the client's records).
 var skill_use := {}:
 	set(v):
 		skill_use = v
@@ -249,23 +247,62 @@ var skill_wait := 0.0    # s left of the first slot's cooldown (kept for checks)
 # tInitialCost).
 # OURS (rules.gd, section "fight"), for what the client's records do not hold:
 #   - a skill is open from its nLevelReq (the game: by points spent in the skill tree);
-#   - the resource: its most (resource_max), what a basic attack gives (resource_gain_basic: in
-#     the game a formula among the power's unnamed script formulas), what a second gives or
-#     takes (resource_regen), the part held at the start (resource_start).
+#   - the resource: its most, what comes by itself in a second, the part held at the start (hero_resource.gd says
+#     how), and what the weapon's plain attack gives (resource_gain_basic: its record and texts say nothing;
+#     what a skill gives is read from the game).
+# A skill with charges (tMaxCharges, tRechargeTime) can be used while one is left; they come back one by one.
 var skills: Array = []
 var skill_waits := {}        # slot -> s left of its cooldown
 var resource := 0.0
 var resource_max := 0.0      # 0: not counted (a scene without the class's kit)
 var resource_type := -1      # PlayerClassDefinition.tPrimaryResource.eType
+var resource_regen := 0.0    # what a second gives (combat.gd resource_changed)
+var skill_charges := {}      # slot -> [charges left, s to the next one, s one takes now]
+var resource_fresh := false  # as a new hero's: its start is the fight's to say (combat.gd resource_changed)
+const HeroResource = preload("res://viewer/hero_resource.gd")
 
 
 func set_resource(type: int) -> void:
 	resource_type = type
 	resource_max = Rules.num("fight.resource_max", 100.0)
 	resource = resource_max * Rules.num("fight.resource_start", 0.0)
+	resource_fresh = true
+	if combat != null:
+		combat.resource_changed()
+
+
+func give_resource(much: float) -> void:
+	if resource_max > 0.0 and not down:
+		resource = clampf(resource + much, 0.0, resource_max)
+
+
+## `seconds` off the cooldowns that run; `of`: {tags} or {powers}, whose; {} everyone's.
+func hurry(seconds: float, of := {}) -> void:
+	for slot in skills.size():
+		var use: Dictionary = skills[slot]
+		if (of.has("powers") and not (of.powers as Array).has(int(use.get("power", -1)))) \
+				or (of.has("tags") and not (of.tags as Array).any(func(t): return (use.get("tags", []) as Array).has(t))):
+			continue
+		if float(skill_waits.get(slot, 0.0)) > 0.0:
+			skill_waits[slot] = maxf(0.0, float(skill_waits[slot]) - seconds)
+		if skill_charges.has(slot):
+			_charge(slot, seconds)
+
+
+# So many seconds towards a slot's next charge.
+func _charge(slot: int, seconds: float) -> void:
+	var c: Array = skill_charges[slot]
+	c[1] -= seconds
+	while c[1] <= 0.0 and c[0] < int(skills[slot].charges):
+		c[0] += 1
+		c[1] += c[2]
+	if c[0] >= int(skills[slot].charges):
+		skill_charges.erase(slot)
 
 
 func skill_cost(slot: int) -> Dictionary:
+	if combat != null and slot >= 0 and slot < skills.size():
+		return HeroResource.cost(combat.stats, skills[slot], resource_type)
 	var cost := 0.0
 	var least := 0.0
 	if slot >= 0 and slot < skills.size():
@@ -295,6 +332,7 @@ func set_skills(uses: Array, clips: Dictionary) -> void:
 				lib.add_animation(k, anim)
 	skills = uses
 	skill_waits = {}
+	skill_charges = {}
 	skill_wait = 0.0
 	skill_use = {}
 	for u in uses:
@@ -311,7 +349,7 @@ func skill_block(slot := 0) -> String:
 		return "unusable: %s" % skills[slot].unusable
 	if int(skills[slot].get("level", 0)) > level:
 		return "level"
-	if float(skill_waits.get(slot, 0.0)) > 0.0:
+	if float(skill_waits.get(slot, 0.0)) > 0.0 or (skill_charges.has(slot) and int(skill_charges[slot][0]) <= 0):
 		return "cooldown"
 	var c := skill_cost(slot)
 	if float(c.least) > 0.0 and resource < float(c.least):
@@ -342,9 +380,23 @@ func skill(slot := 0) -> bool:
 	if skill_block(slot) != "":
 		return false
 	var use: Dictionary = skills[slot]
-	resource = maxf(0.0, resource - float(skill_cost(slot).cost))
+	use = use.duplicate()
+	use["spent"] = minf(resource, float(skill_cost(slot).cost))      # for the powers and runes that ask what he spends
+	resource = maxf(0.0, resource - float(use.spent))
 	attack(use, "skill" if slot == 0 else "skill%d" % slot)
-	skill_waits[slot] = float(use.get("cooldown", 0.0))
+	var wait := float(use.get("cooldown", 0.0))
+	var one := float(use.get("recharge", 0.0))
+	if combat != null:
+		var gives: Dictionary = HeroResource.gain(combat.stats, use, resource_type)
+		give_resource(gives.use + gives.second * attacking)      # HYPOTHESIS: at its use; "per second" of the swing
+		wait = HeroResource.wait(combat.stats, use, wait)
+		one = HeroResource.wait(combat.stats, use, one)
+	if int(use.get("charges", 0)) > 0 and one > 0.0:
+		if not skill_charges.has(slot):
+			skill_charges[slot] = [int(use.charges), one, one]
+		skill_charges[slot][0] -= 1
+		skill_charges[slot][2] = one
+	skill_waits[slot] = wait
 	if slot == 0:
 		skill_wait = float(skill_waits[slot])
 	return true
@@ -355,7 +407,7 @@ func attack(use := {}, clip := "attack", at := {}) -> bool:
 		return false
 	if use.is_empty():
 		use = basic_attack
-		# ours: a basic attack fills the resource (above)
+		# ours: the weapon's plain attack fills the resource (above)
 		if resource_max > 0.0:
 			resource = minf(resource_max, resource + Rules.num("fight.resource_gain_basic", 10.0))
 	_use = use
@@ -578,8 +630,12 @@ func _process(dt: float) -> void:
 	skill_wait = maxf(0.0, skill_wait - dt)
 	for sl in skill_waits:
 		skill_waits[sl] = maxf(0.0, float(skill_waits[sl]) - dt)
+	for sl in skill_charges.keys():
+		_charge(sl, dt)
+		if skill_charges.has(sl) and int(skill_charges[sl][0]) <= 0:
+			skill_waits[sl] = maxf(float(skill_waits.get(sl, 0.0)), float(skill_charges[sl][1]))      # what the bar shows
 	if resource_max > 0.0 and not down:
-		resource = clampf(resource + Rules.num("fight.resource_regen", 0.0) * dt, 0.0, resource_max)
+		give_resource((resource_regen if combat != null else Rules.num("fight.resource_regen", 0.0)) * dt)
 	if down:
 		_follow()
 		return
@@ -988,6 +1044,7 @@ func from_save(d: Dictionary) -> void:
 	paragon_level = maxi(0, int(d.get("paragon_level", 0)))
 	paragon_experience = maxi(0, int(d.get("paragon_experience", 0)))
 	resource = clampf(float(d.get("resource", resource)), 0.0, maxf(resource_max, 0.0))
+	resource_fresh = resource_fresh and not d.has("resource")
 	rotation.z = float(d.get("facing", rotation.z))
 	saved_life = float(d.get("life", -1.0))
 	if saved_life <= 0.0:

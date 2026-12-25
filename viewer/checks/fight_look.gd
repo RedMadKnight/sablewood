@@ -68,6 +68,8 @@ func _ready() -> void:
 	if "--fight-look-joints-both" in OS.get_cmdline_user_args():
 		Ragdoll.alternate = true
 		print("fight look: joints by the record and pins in turn (--fight-look-joints-both)")
+	if "--fight-look-resource" in OS.get_cmdline_user_args():
+		_resource_look()
 	DirAccess.make_dir_recursive_absolute(folder)
 	print("fight look: pictures to %s, monster %s, low life %.0f" % [folder, monster_sno if monster_sno > 0 else "any", low_life])
 	_mem("start")
@@ -962,3 +964,77 @@ func _next_weapon(inv) -> void:
 			inv.unequip(slot)
 	print("fight look: takes %s, %.2f a second: worn %s, the one he strikes with: %s" % [w.get("name", "?"), float(w.base.get("speed", 1.0)), worn, is_same(inv.weapon(), w)])
 	_swung = false
+
+
+# --fight-look-resource: the bar in the running game: the resource at the start and what a second gives, each slot
+# without the resource and with it, a skill with charges out of the class's kit, a walk with the runes worn.
+func _resource_look() -> void:
+	while view == null or view.get("hero") == null or view.get("combat") == null or view.hero.skills.is_empty() or Game.busy:
+		await get_tree().create_timer(0.5).timeout
+	var h = view.hero
+	var fight = view.combat
+	set_process(false)       # the rest of the look run waits
+	fight.AGGRO = 0.0
+	await get_tree().create_timer(1.5).timeout
+	print("resource look: kind %d, %.1f of %.0f, %.2f a second; words of runes: %s" % [h.resource_type, h.resource, h.resource_max, h.resource_regen, fight.runes.words.map(func(w): return w.name)])
+	h.resource = 0.0
+	await get_tree().create_timer(2.0).timeout
+	print("resource look: from nothing, after 2 s: %.1f" % h.resource)
+	# a skill that costs, out of the class's kit, where the bar has none
+	var actor := int(h.basic_attack.get("actor", view.play_actor))
+	while Game.busy:
+		await get_tree().process_frame
+	if not range(h.skills.size()).any(func(i): return not (h.skills[i] as Dictionary).is_empty() and float(h.skill_cost(i).cost) > 0.0):
+		for sk in fight.stats.skills(actor).get("skills", []):
+			var u: Dictionary = fight.stats.power_use(actor, int(sk.power))
+			if not (u.get("costs", []) as Array).is_empty():
+				h.skills[0] = u
+				break
+	for slot in h.skills.size():
+		if (h.skills[slot] as Dictionary).is_empty():
+			continue
+		await _free(h)
+		h.resource = 0.0
+		var cost: Dictionary = h.skill_cost(slot)
+		var empty: String = h.skill_block(slot)
+		var did: bool = h.skill(slot)
+		await _free(h)
+		h.skill_waits = {}
+		h.resource = h.resource_max
+		var full: String = h.skill_block(slot)
+		h.skill(slot)
+		print("resource look: slot %d %s costs %.1f: with none \"%s\" (used %s), with all \"%s\", then %.1f left, waits %.2f s, \"%s\"" % [slot, h.skills[slot].get("name", "?"), float(cost.cost), empty, did, full, h.resource, float(h.skill_waits.get(slot, 0.0)), h.skill_block(slot)])
+	_shot("resource_bar")
+	await _free(h)
+	while Game.busy:
+		await get_tree().process_frame
+	for sk in fight.stats.skills(actor).get("skills", []):
+		var u: Dictionary = fight.stats.power_use(actor, int(sk.power))
+		if int(u.get("charges", 0)) > 1 and float(u.get("recharge", 0.0)) > 0.0:
+			h.skills[0] = u
+			h.skill_waits = {}
+			var t0 := Time.get_ticks_msec()
+			for i in int(u.charges) + 1:
+				await _free(h)
+				while int(h.skill_charges.get(0, [1])[0]) > 0 and float(h.skill_waits.get(0, 0.0)) > 0.0:
+					await get_tree().process_frame
+				h.resource = h.resource_max
+				var used: bool = h.skill(0)
+				print("resource look: %s, use %d at %.1f s: %s; charges %s, the bar shows %.1f s" % [u.name, i + 1, (Time.get_ticks_msec() - t0) / 1000.0, used, h.skill_charges.get(0, []), float(h.skill_waits.get(0, 0.0))])
+			while h.skill_charges.has(0) and int(h.skill_charges[0][0]) <= 0 and Time.get_ticks_msec() - t0 < 40000:
+				await get_tree().process_frame
+			print("resource look: at %.1f s charges %s, \"%s\"" % [(Time.get_ticks_msec() - t0) / 1000.0, h.skill_charges.get(0, []), h.skill_block(0)])
+			break
+	h.resource = 0.0
+	var from: Vector3 = h.position
+	for to in [Vector3(6, 0, 0), Vector3.ZERO, Vector3(0, 6, 0), Vector3.ZERO]:
+		h.go_to(from + to)
+		await get_tree().create_timer(2.5).timeout
+	print("resource look: walked; %.1f of %.0f; words %s" % [h.resource, h.resource_max, fight.runes.words.map(func(w): return [w.name, w.have, w.wait])])
+	print("resource look: done")
+	get_tree().quit()
+
+
+func _free(h) -> void:
+	while float(h.attacking) > 0.0:
+		await get_tree().process_frame

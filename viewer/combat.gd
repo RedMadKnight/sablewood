@@ -35,10 +35,13 @@ extends RefCounted
 const Stats = preload("res://viewer/stats.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 const PowerEvents = preload("res://viewer/power_events.gd")
+const RuneWords = preload("res://viewer/rune_words.gd")
+const HeroResource = preload("res://viewer/hero_resource.gd")
 
 var storage
 var stats: Stats = null
 var powers := PowerEvents.new()   # what the hero's powers give for some seconds after an event
+var runes := RuneWords.new()      # the words his runes make: runes.wear(inventory.rune_words(), self)
 var _recs := {}       # SNO -> parsed record (the small ones: powers, anim sets, animations)
 var _sets := {}       # actor SNO -> [anim set SNO]
 var _monsters := {}   # actor SNO -> monster()
@@ -640,7 +643,7 @@ func drink(inventory) -> bool:
 		_heal_left = float(use.get("over_flat", 0.0)) + whole * float(use.get("over_share", 0.0))
 		_heal_rate = _heal_left / maxf(0.1, float(use.get("seconds", 1.0)))
 	hero.life = minf(whole, before + now)
-	powers.happened(stats, "potion")
+	_tell("potion", {}, {"own_low": before / whole < Rules.num("fight.low_health", 0.35)})
 	print("combat: the hero drinks a tier %d potion (%.0f -> %.0f of %.0f, then %.0f more over %.1f s), %d charges left" % [potion_tier, before,
 		float(hero.life), whole, _heal_left, _heal_left / maxf(0.001, _heal_rate) if _heal_left > 0.0 else 0.0, int(inventory.potions)])
 	return true
@@ -718,7 +721,10 @@ func attach(p_ambient, p_hero) -> void:
 	hero = p_hero
 	_revive_at = hero.position if hero != null and "position" in hero else Vector3.ZERO
 	_hero_down = -1.0
+	powers.does = _does
 	powers.clear(stats)   # another world: nothing that ran in the last one
+	runes.clear()
+	resource_changed()
 
 
 # What the hero's blow takes from `a`, and what `a` then does. To be called at the clip's
@@ -738,12 +744,14 @@ func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 	if chance > 0.0 and rng.randf() < chance:   # nothing is drawn without a chance
 		damage *= stats.crit_factor(basic, state)
 		print("combat: a critical blow, x%.2f: %.1f" % [stats.crit_factor(basic, state), damage])
-		powers.happened(stats, "crit", basic, state, a)
+		_tell("crit", basic, state, a)
 	# the blow's kind of damage picks the death (ambient.gd hurt), the hero's place its push
 	ambient.hurt(a, damage, int(basic.get("damage_type", 0)), (hero as Node3D).position if hero is Node3D else Vector3.INF)
-	powers.happened(stats, "hit", basic, state, a)
+	_tell("hit", basic, state, a)
+	if hero != null and hero.has_method("give_resource"):
+		hero.give_resource(HeroResource.gain(stats, basic, int(hero.resource_type)).foe)   # "Generate Fury: n per enemy hit"
 	if a.get("dead", false):
-		powers.happened(stats, "kill", basic, state, a)
+		_tell("kill", basic, state, a)
 		_died(a)
 	else:
 		react(a)
@@ -752,7 +760,47 @@ func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 
 # The hero uses a skill or his basic attack (hero.gd attack).
 func used(use: Dictionary) -> void:
-	powers.happened(stats, "cast", use)
+	_tell("cast", use)
+
+
+# An event of the fight, to all that waits for one: the powers, the runes, the lines that give resource.
+func _tell(event: String, basic := {}, state := {}, a := {}) -> void:
+	powers.happened(stats, event, basic, state, a)
+	runes.happened(self, event, basic, state)
+	if hero != null and hero.has_method("give_resource"):
+		hero.give_resource(HeroResource.at(stats, event, basic, state, int(hero.resource_type), float(hero.resource_max)))
+
+
+# What a power or a word of runes gives at once (power_lines.gd "now").
+func _does(l: Dictionary, times: int) -> void:
+	if hero == null or not hero.has_method("give_resource"):
+		return
+	if l.what == "restore":
+		hero.give_resource(float(l.v) * times * (float(hero.resource_max) if l.get("share", false) else 1.0))
+	elif l.what == "hurry":
+		hero.hurry(float(l.v) * times, l)
+	print("combat: at once: %s %.2f x%d; resource %.1f of %.0f, waits %s" % [l.what, float(l.v), times, float(hero.resource), float(hero.resource_max), hero.skill_waits])
+
+
+# Whether some monster is after the hero.
+func fighting() -> bool:
+	return ambient != null and "actors" in ambient and ambient.actors.any(func(a): return not a.get("dead", false) and a.has("fight") and a.fight.state in ["chase", "swing", "hit"])
+
+
+# The most of the hero's resource counted again; he keeps what he has of it.
+func resource_changed() -> void:
+	if hero == null or not hero.has_method("give_resource") or int(hero.resource_type) < 0:
+		return
+	var had := float(hero.resource_max)
+	hero.resource_max = HeroResource.most(stats, int(hero.resource_type), int(hero.level))
+	hero.resource_regen = HeroResource.regen(stats, int(hero.resource_type), int(hero.level))
+	_resource_in = 1.0
+	hero.resource = clampf(float(hero.resource), 0.0, float(hero.resource_max))
+	if hero.resource_fresh:
+		hero.resource_fresh = false
+		hero.resource = float(hero.resource_max) * HeroResource.start(stats, int(hero.resource_type))
+	if not is_equal_approx(had, float(hero.resource_max)):
+		print("combat: the hero's most of the resource %.1f, was %.1f" % [float(hero.resource_max), had])
 
 
 # What the lines that ask for a state may ask of the hero and `a` (stats.gd fight_state): how far apart
@@ -894,6 +942,7 @@ func gain(amount: int) -> int:
 # The hero's whole life counted again after what he wears has changed (stats.wear). Ours: he keeps the
 # share of it he had, so putting a thing on or off neither heals nor hurts.
 func worn_changed() -> void:
+	resource_changed()
 	if hero == null or not ("life_max" in hero) or not ("level" in hero) or float(hero.get("life_max")) <= 0.0:
 		return
 	var had := float(hero.get("life_max"))
@@ -952,10 +1001,19 @@ func _fight(a: Dictionary) -> Dictionary:
 # clip; the blow lands at the clip's contact frame if the hero is still in reach, taking
 # stats.monster_damage of the power's share; it is free again at the clip's interrupt frame.
 # A dead one lies for corpse_stay s, fades over corpse_fade s and is hidden.
+var _ran := {}
+var _resource_in := 0.0
 func tick(dt: float) -> void:
 	if ambient == null or hero == null:
 		return
 	powers.tick(stats, dt)
+	runes.tick(self, dt)
+	_resource_in -= dt
+	if _resource_in <= 0.0:      # ours: once a second, for a new level or a rule changed meanwhile
+		resource_changed()
+	if stats.running_given != _ran:      # a bonus of some seconds to his life or his resource began or ended
+		_ran = stats.running_given
+		worn_changed()
 	if _heal_left > 0.0 and "life" in hero and float(hero.life) > 0.0:
 		var given := minf(_heal_left, _heal_rate * dt)
 		_heal_left -= given
@@ -1098,7 +1156,7 @@ func _blow(a: Dictionary, atk: Dictionary) -> void:
 	var dodge: float = stats.dodge_chance(level, state.near)
 	if dodge > 0.0 and rng.randf() < dodge:   # nothing is drawn without a chance, nor below
 		print("combat: the hero dodges %s of %d (chance %.3f)" % [String(atk.name), int(a.get("actor", -1)), dodge])
-		powers.happened(stats, "dodge", {}, state, a)
+		_tell("dodge", {}, state, a)
 		hero_dodged.emit(a)
 		return
 	var through: float = stats.let_through(level, int(atk.get("damage_type", 0)), state)
@@ -1106,14 +1164,14 @@ func _blow(a: Dictionary, atk: Dictionary) -> void:
 	if block > 0.0 and rng.randf() < block:
 		through *= 1.0 - float(stats.block_share(level))
 		print("combat: the hero blocks %s, %.0f %% of it" % [String(atk.name), 100.0 * float(stats.block_share(level))])
-		powers.happened(stats, "block", {}, state, a)
+		_tell("block", {}, state, a)
 	var damage: float = stats.monster_damage(float(atk.scalar), level) * through
 	var had: float = float(hero.get("life")) if "life" in hero else 0.0
 	if "life" in hero and had > 0.0:
 		hero.set("life", maxf(0.0, had - damage))
 	print("combat: %d hits the hero with %s for %.1f, life %.0f of %.0f" % [int(a.get("actor", -1)), String(atk.name), damage,
 		float(hero.get("life")) if "life" in hero else -1.0, float(hero.get("life_max")) if "life_max" in hero else -1.0])
-	powers.happened(stats, "hurt", {"damage_type": int(atk.get("damage_type", 0))}, state, a)
+	_tell("hurt", {"damage_type": int(atk.get("damage_type", 0)), "part": minf(had, damage) / maxf(1.0, float(hero.get("life_max")) if "life_max" in hero else 1.0)}, state, a)
 	hero_hurt.emit(damage, a)
 	if had > 0.0 and float(hero.get("life")) <= 0.0:
 		_hero_falls(a)
@@ -1134,6 +1192,7 @@ var _revive_at := Vector3.ZERO
 func _hero_falls(by: Dictionary = {}) -> void:
 	_hero_down = Rules.num("fight.revive_seconds", 5.0)
 	powers.clear(stats)
+	runes.clear()
 	if "attack_target" in hero:
 		hero.set("attack_target", null)   # the foe a click named is let go
 	if "down" in hero:

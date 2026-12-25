@@ -545,6 +545,9 @@ func _ready() -> void:
 
 	# 14: what they give for some seconds after an event
 	_powers_last(c, st, arena, hero, first, monster_actor, clips)
+
+	# 15: the resource, costs, cooldowns and charges, and the runes' words
+	_resource_count(c, st, arena, hero, classes, monster_actor, clips)
 	print("check: %s" % ("all passed" if failed == 0 else "%d FAILED" % failed))
 	get_tree().quit(0 if failed == 0 else 1)
 
@@ -779,6 +782,8 @@ func _powers_last(c: Combat, st, arena: Arena, hero: Hero, use: Dictionary, mons
 		for l in st.timed:
 			for e in l.on:
 				var ev := Events.new()
+				var at_once := []
+				ev.does = func(x, _times): at_once.append(x.what)
 				st.run_lines([])
 				var foe := {"life": 1.0}
 				var blow := {"power": int(e.powers[0]) if e.has("powers") else 77, "tags": [int(e.tags[0])] if e.has("tags") else [5], "damage_type": int(e.elements[0]) if e.has("elements") else 1,
@@ -791,6 +796,10 @@ func _powers_last(c: Combat, st, arena: Arena, hero: Hero, use: Dictionary, mons
 				ev.happened(st, "none", blow, state, foe)
 				var before: int = st.running.size() + ev.felt(foe).size()
 				ev.happened(st, e.event, blow, state, foe)
+				if l.get("now", false) and not at_once.has(l.what):
+					wrong.append("%d: %s gives nothing at once" % [id, e.event])
+				if l.get("now", false):
+					continue         # given at once: nothing runs (part 15)
 				var on: Array = ev.felt(foe) if l.get("on_foe", false) else st.running
 				if before != 0 or not on.any(func(x): return x.what == l.what and is_finite(float(x.v)) and float(x.v) > 0.0):
 					wrong.append("%d: %s gives %s" % [id, e.event, on])
@@ -1001,3 +1010,190 @@ func _states_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, mons
 	st.wear([])
 	st.hold({})
 	print("check: attack speed  %s: its weapon attack's formula %s" % [bash_like.get("name", "?"), bash_like.get("speed_from", {}).get("tAttackSpeed", "?")])
+
+
+class Ground extends Node:      # a hero's surroundings with nobody in reach
+	var level := 1
+	var actors: Array = []
+	func target_near(_p, _r) -> Dictionary: return {}
+	func harmable(_a) -> bool: return true
+
+
+# What skills cost and give, their waits and charges, the lines and powers for these, and the runes' words, with the
+# real hero script. The numbers asked for are taken from the records' own lines, or are lines of our own.
+func _resource_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, monster_actor: int, clips: Array) -> void:
+	const Lines = preload("res://viewer/power_lines.gd")
+	const HeroRes = preload("res://viewer/hero_resource.gd")
+	st.wear([])
+	st.hold({})
+	var whole := float(Rules.num("fight.resource_max", 100.0))
+	var ground := Ground.new()
+	add_child(ground)
+	var h = load("res://viewer/hero.gd").new()
+	h.ambient = ground
+	h.combat = c
+	h.level = 100
+	h.life_max = st.player_life(100)
+	h.life = h.life_max
+	var line := func(name: String, v: float, param := -1) -> void:
+		st.wear([{"affixes": [{"attributes": [name], "values": [v], "params": [param]}]}])
+	_say(not Lines.gains(st.storage).is_empty() and not Lines.given_types(st.storage).is_empty(), "%d skills say what they give back; the resources given so: %s" % [Lines.gains(st.storage).size(), Lines.given_types(st.storage)])
+	for cl in classes:
+		var kit: Dictionary = st.skills(int(cl[1]))
+		var type := int(kit.get("resource", -1))
+		if type < 0:
+			continue
+		st.wear([])
+		c.attach(ground, h)
+		h.set_resource(type)
+		var alone: bool = HeroRes.by_itself(st, type)
+		_say(is_equal_approx(h.resource_max, whole) and is_equal_approx(h.resource, whole * HeroRes.start(st, type)) and is_equal_approx(h.resource_regen, HeroRes.own_regen(st, type)),
+			"%s, resource %d: most %.0f, at the start %.0f, %.1f a second (%s)" % [cl[0], type, h.resource_max, h.resource, h.resource_regen, "by itself" if alone else "given by skills"])
+		var pays := {}
+		var gives := {}
+		var waits := {}
+		var charged := {}
+		for sk in kit.skills:
+			var u: Dictionary = st.power_use(int(cl[1]), int(sk.power))
+			if u.is_empty():
+				continue
+			if float(HeroRes.cost(st, u, type).cost) > 0.0:
+				pays = u if pays.is_empty() else pays
+			if float(HeroRes.gain(st, u, type).use) > 0.0:
+				gives = u if gives.is_empty() else gives
+			if float(u.cooldown) > 1.0 and int(u.charges) == 0:
+				waits = u if waits.is_empty() else waits
+			if int(u.charges) > 1 and float(u.recharge) > 0.0:
+				charged = u if charged.is_empty() else charged
+		if not pays.is_empty():
+			h.set_skills([pays], {})
+			var asks := float(h.skill_cost(0).cost)
+			h.resource = whole
+			var did: bool = h.skill(0)
+			_say(did and is_equal_approx(h.resource, whole - asks + float(HeroRes.gain(st, pays, type).use) + float(HeroRes.gain(st, pays, type).second) * h.attacking), "  %s costs %.1f: %.1f left" % [pays.name, asks, h.resource])
+			h.attacking = 0.0
+			line.call("Resource_Cost_Reduction_Percent", 0.2, type)
+			_near(float(h.skill_cost(0).cost), asks * (1.0 - 0.2 * float(pays.cost_share)), "  20 % less for the resource")
+			line.call("Resource_Cost_Reduction_Percent_All", 0.25)
+			_near(float(h.skill_cost(0).cost), asks * (1.0 - 0.25 * float(pays.cost_share)), "  25 % less for all")
+		if not gives.is_empty():
+			st.wear([])
+			h.set_skills([gives], {})
+			h.resource = 0.0
+			h.skill(0)
+			var got := float(h.resource)
+			h.attacking = 0.0
+			_say(got > 0.0, "  %s gives %.1f" % [gives.name, got])
+			line.call("Resource_Gain_Bonus_Percent_All_Primary", 0.5)
+			_near(float(HeroRes.gain(st, gives, type).use), float((gives.gives as Array).filter(func(g): return g.per == "" and int(g.type) == type).reduce(func(s, g): return s + float(g.v), 0.0)) * 1.5, "  half as much again")
+		if not waits.is_empty():
+			st.wear([])
+			h.set_skills([waits], {})
+			h.resource = h.resource_max
+			h.skill(0)
+			h.attacking = 0.0
+			_say(is_equal_approx(float(h.skill_waits[0]), float(waits.cooldown)) and h.skill_block(0) == "cooldown", "  %s waits %.1f s" % [waits.name, float(h.skill_waits[0])])
+			h.hurry(1.0, {"powers": [int(waits.power)]})
+			h.hurry(1.0, {"powers": [-5]})
+			_near(float(h.skill_waits[0]), float(waits.cooldown) - 1.0, "  a second off its cooldown, none by another skill's line")
+			line.call("Power_Cooldown_Reduction_Percent", 0.1, int(waits.power))
+			_near(HeroRes.wait(st, waits, 10.0), 10.0 * (1.0 - 0.1 * float(waits.wait_share)), "  10 % by a line of its own")
+			line.call("Power_Cooldown_Reduction_Percent_All", 0.2)
+			_near(HeroRes.wait(st, waits, 10.0), 10.0 * (1.0 - 0.2 * float(waits.wait_share)), "  20 % by a line for all")
+		if not charged.is_empty():
+			st.wear([])
+			h.set_skills([charged], {})
+			var used := 0
+			for i in int(charged.charges) + 1:
+				h.resource = h.resource_max
+				h.attacking = 0.0
+				if int(h.skill_charges.get(0, [1])[0]) > 0:
+					h.skill_waits = {}      # the short wait between two charges
+				used += int(h.skill(0))
+			h.attacking = 0.0
+			var none: String = h.skill_block(0)
+			h.hurry(float(charged.recharge) + 0.01)
+			h.skill_waits = {}
+			_say(used == int(charged.charges) and none == "cooldown" and h.skill_block(0) in ["", "resource"], "  %s: %d charges used, then \"%s\"; after %.1f s one more" % [charged.name, used, none, float(charged.recharge)])
+		line.call("Resource_All_Primary_Max_Bonus", 25.0)
+		c.worn_changed()
+		_near(h.resource_max, whole + 25.0, "  25 more of the most, whichever resource")
+		line.call("Resource_Max_Bonus", 15.0, type)
+		c.worn_changed()
+		_near(h.resource_max, whole + 15.0, "  15 more of this one")
+		line.call("Resource_Regen_Per_Second", 2.0, type)
+		c.worn_changed()
+		_near(h.resource_regen, HeroRes.own_regen(st, type) + 2.0, "  2 more a second")
+		line.call("Resource_On_Kill", 7.0, type)
+		c.worn_changed()
+		h.resource = 0.0
+		c._tell("kill", {"power": 77, "tags": [], "damage_type": 1}, {})
+		_near(h.resource, 7.0, "  7 with a kill")
+	# what is given at once after an event, by lines of our own
+	st.wear([])
+	c.worn_changed()
+	st.timed = [{"id": 1, "s": 0, "what": "restore", "v": 9.0, "now": true, "on": [{"event": "crit"}], "seconds": 0.0, "stacks": 1},
+		{"id": 2, "s": 0, "what": "restore", "share": true, "v": 0.1, "now": true, "on": [{"event": "dodge"}], "seconds": 0.0, "stacks": 1}]
+	h.resource = 0.0
+	c._tell("crit", {"power": 77, "tags": [], "damage_type": 1}, {})
+	c._tell("dodge")
+	_near(h.resource, 9.0 + 0.1 * h.resource_max, "9 after a critical blow and a tenth of the most after a dodge")
+	st.timed = []
+	# the runes
+	var table: Dictionary = Lines.rune_table(st.storage)
+	var knows := table.values().filter(func(r): return not r.has("why"))
+	_say(not knows.is_empty(), "%d of %d runes are understood; not: %s" % [knows.size(), table.size(), ", ".join(PackedStringArray(table.values().filter(func(r): return r.has("why")).map(func(r): return r.name)))])
+	var wrong := []
+	var pick := {}
+	for id in table:
+		var r: Dictionary = table[id]
+		if r.has("why"):
+			continue
+		if float(r.amount) <= 0.0 or (r.has("lines") and (r.lines as Array).any(func(l): return float(l.v) <= 0.0)):
+			wrong.append(r.name)
+		if r.has("lines"):
+			pick["now" if r.lines[0].get("now", false) else r.lines[0].what] = id
+		elif r["is"].kind == "event" and not r["is"].has("rest") and (r["is"].on as Array).any(func(e): return e.event == "potion"):
+			pick["potion"] = id
+		elif r["is"].kind == "travel":
+			pick["travel"] = id
+	_say(wrong.is_empty() and pick.has("potion") and pick.has("travel"), "each has its numbers %s" % [wrong])
+	for what in pick:
+		if what in ["potion", "travel"] or not pick.has("potion"):
+			continue
+		var e: Dictionary = table[pick[what]]
+		var co: Dictionary = table[pick.potion]
+		c.attach(ground, h)
+		c.runes.wear([{"active": true, "condition": {"sno": pick.potion, "name": co.name}, "effect": {"sno": pick[what], "name": e.name}}], c)
+		var n := ceili(float(e.amount) / float(co.amount))
+		var early := false
+		for i in n:
+			early = early or not st.running.is_empty()
+			c._tell("potion")
+			if i < n - 1:
+				c.tick(0.01)
+		var life_was := float(st.hero_life(100))
+		c.tick(0.01)
+		var runs: bool = st.running.any(func(l): return l.what == what)
+		c.tick(0.01)
+		_say(not early and (runs or what == "now") and float(c.runes.words[0].have) < float(e.amount), "%s after %d potions of %d (it asks for %d): %s" % [e.name, n, int(co.amount), int(e.amount), st.running])
+		if what == "life":
+			_say(st.hero_life(100) > life_was, "  his whole life %.1f, was %.1f" % [st.hero_life(100), life_was])
+		c.runes.wear([], c)
+		_say(st.running.is_empty(), "  taken off: it ends")
+	if pick.has("travel"):
+		var co: Dictionary = table[pick.travel]
+		c.attach(ground, h)
+		var eff: int = table.keys().filter(func(id): return table[id].has("lines"))[0]
+		c.runes.wear([{"active": true, "condition": {"sno": pick.travel, "name": co.name}, "effect": {"sno": eff, "name": ""}}], c)
+		c.runes.words[0].wait = 1000.0
+		c.tick(0.05)
+		for i in 21:
+			h.position.x += float(co["is"].amount) / 10.0
+			c.tick(0.05)
+		_near(float(c.runes.words[0].have), 2.0 * float(co.amount), "twice %.0f m walked" % float(co["is"].amount))
+	c.runes.wear([], c)
+	st.wear([])
+	c.attach(arena, hero)
+	h.free()
+	ground.queue_free()

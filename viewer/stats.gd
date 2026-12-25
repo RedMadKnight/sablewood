@@ -300,7 +300,7 @@ static func _join(out: Dictionary, key: String, v: float) -> void:
 		out[key] = v
 	elif key.begins_with("Multiplicative_"):
 		out[key] = (1.0 + float(out[key])) * (1.0 + v) - 1.0
-	elif key.begins_with("Damage_Reduction") or key.begins_with("Damage_Percent_Reduction"):
+	elif key.begins_with("Damage_Reduction") or key.begins_with("Damage_Percent_Reduction") or key.contains("Cooldown_Reduction_Percent") or key.contains("Cost_Reduction_Percent"):
 		out[key] = 1.0 - (1.0 - float(out[key])) * (1.0 - v)
 	else:
 		out[key] = float(out[key]) + v
@@ -350,6 +350,7 @@ func attribute(asked: String, level: int, param := -1, depth := 0):
 		param = int(written) if written.is_valid_int() else -1
 	match name:
 		"Hitpoints_Max": return player_life(level)
+		"Resource_Max": return Rules.num("fight.resource_max", 100.0)   # ours (hero_resource.gd), as what comes by itself
 		"Item_Durability_Effectiveness": return 1.0   # ours, as in items.gd: things do not wear out here
 		"Core_Stat_Minor_Benefit_Scalar_Strength": return Rules.num("fight.core_armor_per_point", 0.0)
 		"Core_Stat_Minor_Benefit_Scalar_Intelligence": return Rules.num("fight.core_resistance_per_point", 0.0)
@@ -364,7 +365,21 @@ func attribute(asked: String, level: int, param := -1, depth := 0):
 		return null if st.bad or int(st.i) < toks.size() else v
 	var key := name if String(row.param) == "" else _key(name, param)
 	var from: float = float(row.default) if String(row.default).is_valid_float() else 0.0
-	return float(given.get(key, from)) + float(running_given.get(key, 0.0)) + float(core.get(name, 0.0))
+	var sum := float(given.get(key, from)) + float(running_given.get(key, 0.0)) + float(core.get(name, 0.0))
+	if RESOURCE_TOO.has(name) and param >= 0:
+		for also in RESOURCE_TOO[name]:      # lines for the hero's own resource, whichever it is
+			sum += _gives(also)
+		if name == "Resource_Regen_Per_Second":
+			sum += HeroResource.own_regen(self, param)
+	return sum
+
+
+# HYPOTHESIS: the lines of "all primary" resources, which the table's formulas do not name, join these sums; a
+# power's line of the hero's resource has no parameter either.
+const HeroResource = preload("res://viewer/hero_resource.gd")
+const RESOURCE_TOO := {"Resource_Max_Bonus": ["Resource_All_Primary_Max_Bonus"], "Resource_Max_Percent_Bonus": ["Resource_Max_Percent_Bonus", "Generic_ResourceGain_And_ResourceMax_Combined"],
+	"Resource_Regen_Per_Second": ["Resource_Regen_Per_Second"], "Resource_Regen_Bonus_Percent": ["Resource_Regen_All_Primary_Bonus_Percent"],
+	"Resource_Regen_Percent_Per_Second": ["Resource_Regen_Percent_Per_Second"], "Resource_Gain_And_Regen_Bonus_Percent": ["Resource_Gain_And_Regen_Bonus_Percent_All_Primary"]}
 
 
 func _number(asked: String, level: int, param := -1) -> float:
@@ -374,7 +389,7 @@ func _number(asked: String, level: int, param := -1) -> float:
 
 # The hero's whole life at `level` with what he wears; player_life with nothing worn.
 func hero_life(level: int) -> float:
-	var most := _number("Default_HP_Max_Total", level) if not given.is_empty() else 0.0
+	var most := _number("Default_HP_Max_Total", level) if not (given.is_empty() and running_given.is_empty()) else 0.0
 	return most if most > 0.0 else player_life(level)
 
 
@@ -627,7 +642,7 @@ func _told_gives(what: String, basic: Dictionary, state: Dictionary, damage_type
 	for l in told + running + state.get("felt", []):
 		if l.what != what or not _fits(l, basic, state, damage_type):
 			continue
-		if what == "reduction":
+		if what in ["reduction", "cost", "cooldown"]:
 			k *= clampf(1.0 - float(l.v), 0.0, 1.0)
 		elif l.get("times", false):
 			k *= 1.0 + float(l.v)
@@ -793,15 +808,20 @@ static func _tags_of(p: Dictionary) -> Array:
 #   "cooldown"      tCooldownTime, s; "charges": tMaxCharges, "recharge": tRechargeTime
 #   "costs"         arResourceCosts as [{type (eType: the resource, as the class's
 #                   tPrimaryResource.eType), cost (tInitialCost), least (tMinRequired)}], those
-#                   that come to more than 0
+#                   that come to more than 0. HYPOTHESIS: a skill held down (tChannellingCost, no tInitialCost;
+#                   Whirlwind: "Fury Cost: {Resource Cost} per second") takes its tMinRequired for a use, as
+#                   a use is one swing here
+#   "cost_share", "wait_share"   tResourceCostReductionCoefficient, tCooldownReductionCoefficient: how much of
+#                   the reductions counts for it
+#   "gives"         what it gives back, by its description (power_lines.gd gains): [{type, v, per}]. HYPOTHESIS:
+#                   PowerFinalizedAttackSpeed in such a number is 1, the clip's own speed
 #   "cast"          snoCastingEffectGroup; "damage_type": eDamageType; "learned": bMustBeLearned
 #   "tags"          the hashes of tPrimaryTag and arSkillTags (rows of the table SkillTags: Bash has
 #                   Skill_Primary_Basic, Skill_Bludgeoning, Skill_Martial), without the bSearchOnly ones
 #   "speed_from"    tAttackSpeed's formula and the script formulas it may name (attack_speed)
 #   "female"        the actor is the class's snoActorFemale (an anim set's entry may name another
 #                   clip for her, snoFemaleOverrideAnim); "class": the class record
-# Not read: what a skill gives back (a basic skill's resource gain is in its buffs' formulas),
-# the other payloads (a second hit, fortify), the buffs it lays, its channelling.
+# Not read: the other payloads (a second hit, fortify), the buffs it lays, its channelling.
 func power_use(actor: int, sno: int, rank := 1) -> Dictionary:
 	var c := class_of(actor)
 	var p = JSON.parse_string(storage.record_json(sno)) if sno > 0 and not c.is_empty() else null
@@ -854,8 +874,20 @@ func power_use(actor: int, sno: int, rank := 1) -> Dictionary:
 			continue
 		var cost = value.call(rc, "tInitialCost")
 		var least = value.call(rc, "tMinRequired")
+		var held = value.call(rc, "tChannellingCost")
+		if cost != null and float(cost) <= 0.0 and held != null and float(held) > 0.0 and least != null:
+			cost = least
 		if cost != null and float(cost) > 0.0:
 			(out.costs as Array).append({"type": int(rc.get("eType", -1)), "cost": float(cost), "least": float(least) if least != null else float(cost)})
+	for k in [["cost_share", "tResourceCostReductionCoefficient"], ["wait_share", "tCooldownReductionCoefficient"]]:
+		var v = value.call(p, k[1])
+		out[k[0]] = clampf(float(v), 0.0, 1.0) if v != null else 1.0
+	out["gives"] = []
+	for g in PowerLines.gains(storage).get(sno, []):
+		var holds = formula_value(p, String(g["if"]), 0, rank) if String(g["if"]) != "" else 1.0
+		var v = formula_value(p, String(g.f), 0, rank, {"PowerFinalizedAttackSpeed": 1.0})
+		if holds != null and float(holds) != 0.0 and v != null:
+			(out.gives as Array).append({"type": int(g.type), "v": float(v), "per": String(g.per)})
 	return out
 
 
