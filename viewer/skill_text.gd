@@ -13,7 +13,7 @@
 # state_seconds, formula_value; hero_resource.gd cost, wait, gain), so what is told is what is done.
 # HYPOTHESIS: "{dot:X}" is the damage of the whole time ("Bleeding damage over n seconds").
 # OURS: a blow's damage is told from its least to its most, against a foe with nothing to it and with no critical blow;
-#   the upgrades ("Mod.") count as not bought, as in the fight; {if:ADVANCED_TOOLTIP} by the rule skills.tip_advanced.
+#   the upgrades ("Mod.") count when they are bought, as in the fight; {if:ADVANCED_TOOLTIP} by the rule skills.tip_advanced.
 # What the fight does not count (a barrier, a pet's life) has no number: GameText's sign for a missing one.
 extends RefCounted
 
@@ -47,7 +47,7 @@ static func _text(storage, power: int, label: String) -> String:
 ## {name, rank (what the fight counts at), bought, most, more (ranks the things give), body, next ("" at the most or
 ## before the first), missing: [marks without a number], use, icon}; {} when it cannot be read. Reads records.
 static func read(st, actor: int, power: int, level: int, bought := 0, most := 0, mod := 0) -> Dictionary:
-	var p = JSON.parse_string(st.storage.record_json(power))
+	var p = st.power_record(power)
 	var use: Dictionary = st.power_use(actor, power)
 	use["points_on"] = (use.get("second", {}) as Dictionary).get("points", false) and HeroResource.has_second(use.second, level)
 	if not (p is Dictionary) or use.is_empty():
@@ -187,6 +187,8 @@ static func _number(st, p: Dictionary, use: Dictionary, name: String, level: int
 	if low.begins_with("sf_"):
 		# what it gives back of the resource, with what the things add to that
 		for g in PowerLines.gains(st.storage).get(int(use.power), []):
+			if g.has("mod"):
+				continue
 			if _rx("[{}()\\s]").sub(String(g.f), "", true).to_lower() == low:
 				var own = st.formula_value(p, String(g.f), 0, rank, {"PowerFinalizedAttackSpeed": 1.0})
 				if own != null and int(g.type) == type:

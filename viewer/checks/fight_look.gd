@@ -81,6 +81,9 @@ func _ready() -> void:
 		if arg.begins_with("--fight-look-tint="):
 			_tint_look(arg.trim_prefix("--fight-look-tint=").split(",", false))
 			return
+	if "--fight-look-evade" in OS.get_cmdline_user_args():
+		_evade_look()
+		return
 	if "--fight-look-second" in OS.get_cmdline_user_args():
 		_second_look()
 		return
@@ -1548,6 +1551,146 @@ func _tip_shown(tip, name: String, said: String) -> void:
 
 
 # --fight-look-second: a skill held down, a blow taken, and the class's second resource: gathered and spent, or too little of it.
+# --fight-look-evade: the evade by its key as a player presses it: with the bag open, in the open, at a wall, in a blow.
+func _space() -> void:
+	for down in [true, false]:
+		var e := InputEventKey.new()
+		e.keycode = KEY_SPACE
+		e.physical_keycode = KEY_SPACE
+		e.pressed = down
+		Input.parse_input_event(e)
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+
+func _evade_run(h, name_: String) -> void:
+	var from: Vector3 = h.position
+	var t := 0.0
+	var shot := false
+	while h.evading > 0.0 and t < 5.0:
+		await get_tree().process_frame
+		t += get_process_delta_time()
+		if not shot and t > 0.15:
+			shot = true
+			get_viewport().get_texture().get_image().save_png("%s/%s.png" % [folder, name_])
+	var to: Vector3 = h.position
+	print("evade look: %s: %.2f m in %.2f s, from %s to %s, floor there %s" % [name_, from.distance_to(to), t, from.snapped(Vector3.ONE * 0.01), to.snapped(Vector3.ONE * 0.01),
+		view.hero.storage.nav_floor(to + Vector3(0, 0, 0.25), 0) != null])
+
+
+func _evade_look() -> void:
+	set_process(false)
+	DirAccess.make_dir_recursive_absolute(folder)
+	while view == null or view.get("hero") == null or view.hero == null or view.get("combat") == null or view.combat == null or view.ambient == null or float(view.hero.life_max) <= 0.0 or Game.busy:
+		await get_tree().process_frame
+	var h = view.hero
+	await get_tree().create_timer(2.5).timeout
+	print("evade look: %s, %s, zone %.2f" % [h.evade_use.get("name", "none"), h.evade_now(), view.combat.stats.evade_zone])
+	# the way with the most room, and one that meets a wall
+	var open := Vector3.ZERO
+	var most := 0.0
+	var wall := Vector3.ZERO
+	for i in 24:
+		var d := Vector3(cos(TAU * i / 24.0), sin(TAU * i / 24.0), 0)
+		var r := 0.0
+		while r < 8.0 and h.storage.nav_floor(h.position + d * (r + 0.25) + Vector3(0, 0, 0.25), 0) != null:
+			r += 0.25
+		if r > most:
+			most = r
+			open = d
+		if r > 0.5 and r < 3.5:
+			wall = d
+	for w in get_tree().get_nodes_in_group("side_windows"):
+		w.open()
+		await get_tree().create_timer(1.0).timeout
+		await _space()
+		print("evade look: with the bag open: evading %s (%s)" % [h.evading > 0.0, "FAIL" if h.evading > 0.0 else "ok"])
+		w.close()
+	await get_tree().create_timer(1.0).timeout
+	var at: Vector3 = h.position
+	print("evade look: the cursor is towards %s" % h._evade_aim(false).snapped(Vector3.ONE * 0.1))
+	await _space()
+	print("evade look: by the key: evading %s" % (h.evading > 0.0))
+	await _evade_run(h, "by_key")
+	await get_tree().create_timer(0.5).timeout
+	_shot("cooldown")
+	await get_tree().create_timer(0.5).timeout
+	for way in [["open", open], ["wall", wall]]:
+		if way[1] == Vector3.ZERO:
+			print("evade look: no %s here" % way[0])
+			continue
+		h.position = at
+		h.hurry_evade(100.0)
+		h.evade(way[1])
+		await _evade_run(h, way[0])
+	h.position = at
+	h.hurry_evade(100.0)
+	h.attack()
+	var swing: float = h.attacking
+	h.evade(open)
+	var t := 0.0
+	while h.evading <= 0.0 and t < 3.0:
+		await get_tree().process_frame
+		t += get_process_delta_time()
+	print("evade look: a swing of %.2f s broken off after %.2f s" % [swing, t])
+	await _evade_run(h, "from_blow")
+	# all ways round: from wherever an evade ends there must be a way back, by the clip of each class played
+	Game.wait_worker()      # (the trial's own reading)
+	var own := {"use": h.evade_use}
+	own["root_offset"] = h._evade_way.offset
+	own["fps"] = h._evade_way.fps
+	for actor in [176832, 486910, 2212714]:      # the barbarian, the rogue, the warlock
+		var clip: Dictionary = view.combat.hero_evade(actor, int(h.storage.actor_animations(actor).get("appearance", -1)))
+		if clip.is_empty():
+			print("evade look: %d has no evade FAIL" % actor)
+			continue
+		h.take_evade(clip)
+		var stuck := []
+		var went := []
+		var worst := 0
+		for i in 16:
+			h.evading = 0.0
+			h.position = at
+			h.hurry_evade(100.0)
+			h.evade(Vector3(cos(TAU * i / 16.0), sin(TAU * i / 16.0), 0))
+			while h.evade_busy():
+				var began := Time.get_ticks_usec()
+				h._evade_process(1.0 / 60.0)
+				worst = maxi(worst, Time.get_ticks_usec() - began)
+			went.append(snappedf(h.position.distance_to(at), 0.1))
+			var way: PackedVector3Array = h.storage.nav_path(h.position, at)      # of one point or none within a cell of the grid
+			if h.position.distance_to(at) > 1.0 and (way.size() < 2 or way[way.size() - 1].distance_to(at) > 1.0):
+				stuck.append([i, h.position.snapped(Vector3.ONE * 0.01), way.size()])
+		h.evading = 0.0
+		h.position = at
+		print("evade look: %d, 16 ways round from %s, %s m, no way back from %s (%s); the slowest frame %.2f ms" % [actor, at.snapped(Vector3.ONE * 0.01), went, stuck, "ok" if stuck.is_empty() else "FAIL", worst / 1000.0])
+	h.take_evade(own)
+	# as in a talk or a scene: he is not steered
+	h.hurry_evade(100.0)
+	while h.evading > 0.0:
+		await get_tree().process_frame
+	h.controlled = false
+	await _space()
+	print("evade look: not steered: evading %s (%s)" % [h.evading > 0.0, "FAIL" if h.evading > 0.0 else "ok"])
+	h.controlled = true
+	# a monster's own blow, landing while he evades and after
+	var foe := _target(view.combat, view.ambient, h)
+	var atk: Dictionary = view.combat.monster(int(foe.actor)).get("attack", {}) if not foe.is_empty() else {}
+	if not atk.is_empty():
+		h.life = h.life_max
+		h.evade(open)
+		await get_tree().process_frame
+		view.combat._blow(foe, atk)
+		var after: float = h.life
+		while h.evades_blows():
+			await get_tree().process_frame
+		view.combat._blow(foe, atk)
+		print("evade look: a blow of %d while he evades takes %.1f, the one after %.1f of %.0f" % [int(foe.actor), h.life_max - after, after - h.life, h.life_max])
+		h.life = h.life_max
+	print("evade look: done")
+	get_tree().quit()
+
+
 func _second_look() -> void:
 	set_process(false)
 	while view == null or view.get("hero") == null or view.hero == null or view.get("combat") == null or view.combat == null or view.ambient == null or float(view.hero.life_max) <= 0.0 or view.hero.skills.is_empty() or Game.busy:

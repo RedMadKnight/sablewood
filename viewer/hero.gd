@@ -69,8 +69,10 @@ func setup(p_storage, node: Node3D, clips: Dictionary, start: Vector3, p_camera,
 			if clip.is_empty():
 				continue
 			var anim: Animation = ClipAnim.build(clip, model, skel)[0]
-			anim.loop_mode = Animation.LOOP_LINEAR if not (k in ["attack", "death"] or String(k).begins_with("skill")) else Animation.LOOP_NONE
+			anim.loop_mode = Animation.LOOP_LINEAR if not (k in ["attack", "death"] or k == "evade" or String(k).begins_with("skill")) else Animation.LOOP_NONE
 			lib.add_animation(k, anim)
+			if k == "evade":
+				take_evade(clip)
 			if k == "run":
 				var v: Vector3 = clip.get("velocity", Vector3.ZERO)
 				if v.length() > 0.1:
@@ -192,7 +194,7 @@ func _strike_if_near(dt := 0.0) -> bool:
 			_chasing = true
 			go_to((a.node as Node3D).position)
 		return false
-	if attacking > 0.0:
+	if attacking > 0.0 or evade_busy():
 		return false
 	var held_down: bool = hold_attack or (controlled and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
 	if not (held_down and Rules.flag("fight.hold_repeats", true)):
@@ -401,7 +403,7 @@ func skill_block(slot := 0) -> String:
 		return "resource"
 	if not can_act:
 		return "held"
-	if not controlled or ambient == null or attacking > 0.0:
+	if not controlled or ambient == null or attacking > 0.0 or evade_busy():
 		return "busy"
 	return ""
 
@@ -414,6 +416,10 @@ func _unhandled_key_input(e: InputEvent) -> void:
 		potion_asked.emit()   # ours: Q, the key the bar shows on the potion (hud.gd BAR_KEYS)
 		get_viewport().set_input_as_handled()
 		return
+	if k != null and k.pressed and not k.echo and k.keycode == KEY_SPACE and evade_wanted():      # ours: the key the bar shows on it (hud.gd BAR_KEYS)
+		evade(_evade_aim(false))
+		get_viewport().set_input_as_handled()
+		return
 	if k == null or not k.pressed or k.echo or k.keycode < KEY_1 or k.keycode > KEY_9:
 		return
 	var slot := int(k.keycode - KEY_1)
@@ -421,6 +427,224 @@ func _unhandled_key_input(e: InputEvent) -> void:
 		if not skill(slot):
 			print("hero: bar slot %d not used (%s)" % [slot, skill_block(slot)])
 		get_viewport().set_input_as_handled()
+
+
+# The pad's button the bar shows on the evade (hud.gd BAR_KEYS: button2).
+func _unhandled_input(e: InputEvent) -> void:
+	var b := e as InputEventJoypadButton
+	if b != null and b.pressed and b.button_index == JOY_BUTTON_B and evade_wanted():
+		evade(_evade_aim(true))
+		get_viewport().set_input_as_handled()
+
+
+# ---- the evade ----
+# combat.gd hero_evade: the power "Evade" (stats.gd evade) and the class's clip, whose root motion (root_offset, a place for
+# each key; 4 to 4.5 m) carries him the way he turns to at its start. The clip runs to its end unless something else is
+# asked of him after its "recover" mark (0.33 s). It breaks off a blow once the blow's "cancel" mark is past; pressed sooner,
+# it waits for that. It costs nothing; stats.gd evade_now: how many in a row and how long till the next.
+# OURS: towards the cursor, or where the pad's stick is pushed (else the way he faces); he passes through foes, but through no
+# door, person or thing; at a wall he slides along it as by the keys; what holds him ends it; a slow does not shorten it.
+var evade_use := {}
+var evading := 0.0            # s left of its clip
+var evade_spent := 0          # how many of them are to come back
+var evade_wait := 0.0         # s till the next one is back
+var _evade_way := {}          # {offset, fps, velocity} of the clip
+var _evade_t := 0.0
+var _evade_turn := 0.0        # the way it goes (rad)
+var _evade_owed := Vector3.ZERO       # a step too small to take, added to the next
+var _evade_asked := Vector3.ZERO      # pressed in a blow that may not be broken off yet
+var _swing := {"t": 0.0, "speed": 1.0}
+var _haste := 0.0             # "Evade Grants +x% Movement Speed for n Seconds"
+var _haste_for := 0.0
+var _evade_now := {}
+var _evade_worn := -1
+
+
+func take_evade(clip: Dictionary) -> void:
+	evade_use = clip.get("use", {})
+	_evade_way = {"offset": clip.get("root_offset", PackedVector3Array()), "fps": float(clip.get("fps", 30.0)), "velocity": clip.get("velocity", Vector3.ZERO)}
+
+
+## stats.gd evade_now, counted again when he changes what he wears.
+func evade_now() -> Dictionary:
+	if combat == null or evade_use.is_empty():
+		return {"most": 1, "one": 0.0, "seconds": 0.0, "faster": 0.0, "faster_for": 0.0}
+	if _evade_worn != combat.stats.worn_times or _evade_now.is_empty():
+		_evade_worn = combat.stats.worn_times
+		_evade_now = combat.stats.evade_now(evade_use)
+	return _evade_now
+
+
+## Why he cannot evade now, "" when he can: "none", "cooldown", "held", "busy".
+func evade_block() -> String:
+	if evade_use.is_empty() or not Rules.flag("fight.evade", true):
+		return "none"
+	if evade_spent >= int(evade_now().most):
+		return "cooldown"
+	if not can_act or not can_move:
+		return "held"
+	if not controlled or down or ambient == null or evade_busy():
+		return "busy"
+	return ""
+
+
+## Evading, and not to be broken off yet.
+func evade_busy() -> bool:
+	return evading > 0.0 and _evade_t < float(evade_use.get("recover", 0.0))
+
+
+## Whether a blow that lands now misses him (combat.gd _blow).
+func evades_blows() -> bool:
+	return evading > 0.0 and _evade_t <= float(evade_now().seconds) and Rules.flag("fight.evade_dodges", true)
+
+
+## So many seconds towards the next one.
+func hurry_evade(seconds: float) -> void:
+	if evade_spent <= 0 or seconds <= 0.0:
+		return
+	evade_wait -= seconds
+	while evade_wait <= 0.0 and evade_spent > 0:
+		evade_spent -= 1
+		evade_wait = evade_wait + float(evade_now().one) if evade_spent > 0 else 0.0
+
+
+## `dir`: the way (scene space). False when it cannot be; true too when it waits for the blow under way.
+func evade(dir: Vector3) -> bool:
+	var why := evade_block()
+	if why != "":
+		print("hero: no evade (%s)" % why)
+		return false
+	dir.z = 0.0
+	if dir.length() < 1e-3:
+		dir = Vector3(cos(rotation.z), sin(rotation.z), 0)
+	if attacking > 0.0 and not _may_cut():
+		_evade_asked = dir
+		return true
+	_evade_asked = Vector3.ZERO
+	attacking = 0.0
+	_hit_in = -1.0
+	attack_target = null
+	interact_with = null
+	_chasing = false
+	far_target = Vector3.INF
+	_drop_way()
+	moving = false
+	_face(dir)
+	_evade_turn = rotation.z
+	_evade_t = 0.0
+	_evade_owed = Vector3.ZERO
+	evading = maxf(0.01, float(evade_use.get("clip_length", 0.0)))
+	var now := evade_now()
+	if evade_spent == 0:
+		evade_wait = float(now.one)
+	evade_spent += 1
+	if float(now.one) <= 0.0:
+		evade_spent = 0
+	_haste = float(now.faster)
+	_haste_for = float(now.faster_for)
+	if player != null and player.has_animation("evade"):
+		player.play("evade", 0.08)
+		player.seek(0.0, true)
+	print("hero: evades towards %s, %d of %d left, the next in %.1f s" % [dir.normalized().snapped(Vector3.ONE * 0.01), int(now.most) - evade_spent, int(now.most), evade_wait])
+	return true
+
+
+# Whether the blow under way is past the frame an evade may break it off at.
+func _may_cut() -> bool:
+	var at := float(_use.get("cancel", -1.0))
+	return at < 0.0 or (float(_swing.t) * float(_swing.speed) >= at and _hit_in < 0.0)
+
+
+# Every frame: the waits, an evade that waited for a blow, and the one under way. True while it is what he does.
+func _evade_process(dt: float) -> bool:
+	hurry_evade(dt)
+	_haste_for = maxf(0.0, _haste_for - dt)
+	if down or not can_act or not can_move or not controlled:
+		_evade_asked = Vector3.ZERO
+		if evading > 0.0:
+			evading = 0.0
+			if not down:
+				_play("idle")
+		return false
+	if _evade_asked != Vector3.ZERO and (attacking <= 0.0 or _may_cut()):
+		evade(_evade_asked)
+	if evading <= 0.0:
+		return false
+	if not evade_busy() and (_keys_way() != Vector2.ZERO or path_i < path.size() or attack_target != null):
+		evading = 0.0
+		_play("idle")
+		return false
+	var was := _evade_place(_evade_t)
+	_evade_t += dt
+	var go := _evade_place(_evade_t) - was + _evade_owed
+	_evade_owed = go if go.length() < 0.01 else Vector3.ZERO      # _slide takes no step of under a millimetre
+	var parts := ceili(go.length() / 0.2) if _evade_owed == Vector3.ZERO else 0      # short steps: none goes over a wall
+	for i in parts:
+		_slide(go / parts)
+	evading -= dt
+	if evading <= 0.0:
+		evading = 0.0
+		_play("idle")
+	_follow()
+	return true
+
+
+# How far the clip has carried him after `t` s, the way he went.
+func _evade_place(t: float) -> Vector3:
+	t = minf(t, float(evade_use.get("clip_length", 0.0)))
+	var way: PackedVector3Array = _evade_way.get("offset", PackedVector3Array())
+	var at: Vector3 = _evade_way.get("velocity", Vector3.ZERO) * t
+	if way.size() > 1:
+		var f := clampf(t * float(_evade_way.fps), 0.0, way.size() - 1.0)
+		at = way[int(f)].lerp(way[mini(int(f) + 1, way.size() - 1)], f - floorf(f)) - way[0]
+	return Vector3(at.x, at.y, 0).rotated(Vector3(0, 0, 1), _evade_turn)
+
+
+# The way from him to the ground under the cursor, or the pad's stick's.
+func _evade_aim(pad: bool) -> Vector3:
+	if camera == null:
+		return Vector3.ZERO
+	if pad:
+		for id in Input.get_connected_joypads():
+			var stick := Vector2(Input.get_joy_axis(id, JOY_AXIS_LEFT_X), -Input.get_joy_axis(id, JOY_AXIS_LEFT_Y))
+			if stick.length() > maxf(0.05, combat.stats.evade_zone if combat != null else 0.0):
+				return _by_camera(stick)
+		return Vector3.ZERO
+	var cam: Camera3D = camera
+	var screen := get_viewport().get_mouse_position()
+	var o := up.affine_inverse() * cam.project_ray_origin(screen)
+	var d := up.basis.inverse() * cam.project_ray_normal(screen)
+	if absf(d.z) < 1e-4 or (position.z - o.z) / d.z <= 0.0:
+		return Vector3.ZERO
+	return o + d * ((position.z - o.z) / d.z) - position
+
+
+# Whether the evade's key is his: he is steered, no text is being written and no window is open: one of the group
+# "side_windows" (ui_inventory.gd) that shows, or a node by the scenes he stands in that says so itself (is_open()).
+func evade_wanted() -> bool:
+	if not controlled or not is_inside_tree():
+		return false
+	var writes := get_tree().root.gui_get_focus_owner()
+	if writes is LineEdit or writes is TextEdit:
+		return false
+	for n in get_tree().get_nodes_in_group("side_windows"):
+		if n is CanvasItem and (n as CanvasItem).is_visible_in_tree():
+			return false
+	var over: Node = get_parent()
+	while over != null:
+		for c in over.get_children():
+			if c is Node3D:
+				continue
+			for n in [c] + c.get_children():
+				if n.has_method("is_open") and n.is_open():
+					return false
+		over = over.get_parent()
+	return true
+
+
+# A foe he passes through while he evades.
+func _passed(a: Dictionary) -> bool:
+	return evading > 0.0 and ambient.has_method("life_of") and ambient.harmable(a) and float(ambient.life_of(a)) > 0.0
 
 
 func skill(slot := 0) -> bool:
@@ -475,8 +699,9 @@ func swing_time(use: Dictionary, clip: String) -> float:
 
 
 func attack(use := {}, clip := "attack", at := {}) -> bool:
-	if not controlled or not can_act or ambient == null or attacking > 0.0:
+	if not controlled or not can_act or ambient == null or attacking > 0.0 or evade_busy():
 		return false
+	evading = 0.0
 	if use.is_empty():
 		use = basic_attack
 		# ours: the weapon's plain attack fills the resource (above)
@@ -507,6 +732,7 @@ func attack(use := {}, clip := "attack", at := {}) -> bool:
 		player.play(clip, 0.08, speed)
 		player.seek(0.0, true)
 	attacking = length / speed
+	_swing = {"t": 0.0, "speed": speed}
 	_drop_way()
 	interact_with = null
 	_hit_on = a
@@ -531,6 +757,7 @@ func _attack_tick(dt: float) -> void:
 				combat.strike(_hit_on, _use, level)
 			else:
 				ambient.hurt(_hit_on, float(_use.get("scalar", 1.0)) * ambient.stats.weapon_damage(level), int(_use.get("damage_type", 0)))
+	_swing.t += dt
 	attacking -= dt
 	if attacking <= 0.0:
 		attacking = 0.0
@@ -790,6 +1017,8 @@ func _process(dt: float) -> void:
 		give_resource((resource_regen if combat != null else Rules.num("fight.resource_regen", 0.0)) * dt)
 	if second_max > 0.0 and not down:
 		second = clampf(second + second_regen * dt, 0.0, second_max)
+	if _evade_process(dt):
+		return
 	if down:
 		_follow()
 		return
@@ -810,11 +1039,7 @@ func _process(dt: float) -> void:
 			_strike_if_near()
 		_follow()
 		return
-	var dir := held
-	if held == Vector2.ZERO and controlled:
-		dir = Vector2(Input.get_axis("ui_left", "ui_right"), Input.get_axis("ui_down", "ui_up"))
-		dir += Vector2(float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
-			float(Input.is_key_pressed(KEY_W)) - float(Input.is_key_pressed(KEY_S)))
+	var dir := _keys_way()
 	var stepped := false
 	# A door is operated by the player (DoorGizmoData.fGizmoPlayerOperable): a click on it sends the
 	# hero there (click, _use_if_near); it no longer opens because he came near. A hero that walks by
@@ -844,15 +1069,36 @@ func _process(dt: float) -> void:
 	_follow()
 
 
+# The way the keys held down ask for (x right, y forward).
+func _keys_way() -> Vector2:
+	var dir := held
+	if held == Vector2.ZERO and controlled:
+		dir = Vector2(Input.get_axis("ui_left", "ui_right"), Input.get_axis("ui_down", "ui_up"))
+		dir += Vector2(float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
+			float(Input.is_key_pressed(KEY_W)) - float(Input.is_key_pressed(KEY_S)))
+	return dir
+
+
 # Keys: the camera's forward and right flattened onto the ground (scene space).
-func _key_step(dir: Vector2, dt: float) -> bool:
+func _by_camera(dir: Vector2) -> Vector3:
 	var cam: Camera3D = camera
 	var fwd := up.basis.inverse() * -cam.global_transform.basis.z
 	var right := up.basis.inverse() * cam.global_transform.basis.x
 	fwd = Vector3(fwd.x, fwd.y, 0).normalized()
 	right = Vector3(right.x, right.y, 0).normalized()
-	var move := (right * dir.x + fwd * dir.y).normalized() * speed * pace * dt
-	# straight on, else slide along x or y alone
+	return (right * dir.x + fwd * dir.y).normalized()
+
+
+func _key_step(dir: Vector2, dt: float) -> bool:
+	var went := _slide(_by_camera(dir) * speed * pace * (1.0 + (_haste if _haste_for > 0.0 else 0.0)) * dt)
+	if went == Vector3.ZERO:
+		return false
+	_face(went)
+	return true
+
+
+# One step over the floor: straight on, else along x or y alone. The step taken, ZERO when there is none.
+func _slide(move: Vector3) -> Vector3:
 	for m: Vector3 in [move, Vector3(move.x, 0, 0), Vector3(0, move.y, 0)]:
 		if m.length() < 1e-4:
 			continue
@@ -862,9 +1108,8 @@ func _key_step(dir: Vector2, dt: float) -> bool:
 		var f = storage.nav_floor(aim + Vector3(0, 0, 0.25), 0)
 		if f != null and absf((f as Vector3).z - position.z) <= CLIMB and (absf((f as Vector3).z - position.z) < LEVEL_STEP or _grid_allows(Vector3(aim.x, aim.y, (f as Vector3).z))):
 			position = Vector3(aim.x, aim.y, (f as Vector3).z)
-			_face(m)
-			return true
-	return false
+			return m
+	return Vector3.ZERO
 
 
 # Keys: a step that rises or falls (LEVEL_STEP m or more: the grid's levels are 0.5 m apart) must be
@@ -915,6 +1160,8 @@ func _out_of_bodies(p: Vector3) -> Vector3:
 		for a in ambient.actors:
 			if not (a.node as Node3D).visible:
 				continue   # hidden by its condition (G8)
+			if evading > 0.0 and _passed(a):
+				continue
 			var o: Vector3 = (a.node as Node3D).position
 			var reach: float = float(a.radius) + radius
 			var d := Vector2(p.x - o.x, p.y - o.y)
@@ -1093,7 +1340,7 @@ func _edge_of_box(b: Dictionary, p: Vector3) -> Vector3:
 
 
 func _path_step(dt: float) -> bool:
-	var left := speed * pace * dt
+	var left := speed * pace * (1.0 + (_haste if _haste_for > 0.0 else 0.0)) * dt
 	var was := position
 	while left > 0.0 and path_i < path.size():
 		var to := path[path_i]

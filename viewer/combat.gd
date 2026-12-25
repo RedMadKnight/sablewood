@@ -122,6 +122,9 @@ func power_clip(actor: int, power: int, weapon_classes := [], female := false) -
 #   ptPermutations[p].arInterruptFrames[0] / flFrameRate              "recover": the first frame
 #       another action may cut in (14 the barbarian's, 45 the warg's). HYPOTHESIS: its meaning is read from
 #       the numbers alone, not confirmed; the last entry repeats the contact frame.
+#   ptPermutations[p].arInterruptFrames[4] / flFrameRate              "cancel": the frame an evade may cut in. HYPOTHESIS:
+#       of all powers read the evade alone has ePowerCancelCapability 5, and this fifth entry is the last contact frame
+#       on most blows (44 of 60 read), so a blow is broken off once it has landed.
 #   nKeyframeCount, snoEffectGroup (the swing's trail), bAlternatesAnims (the record has one
 #       permutation per hand and takes them in turn).
 # Times are in seconds of the clip at its own speed; -1.0 where the clip has no such mark.
@@ -129,7 +132,7 @@ func clip_timing(anim: int, permutation := 0) -> Dictionary:
 	var key := "%d:%d" % [anim, permutation]
 	if _timings.has(key):
 		return _timings[key]
-	var out := {"anim": anim, "hit_at": -1.0, "recover": -1.0, "length": 0.0, "fps": 0.0, "effect": -1, "permutations": 0, "alternates": false}
+	var out := {"anim": anim, "hit_at": -1.0, "recover": -1.0, "cancel": -1.0, "length": 0.0, "fps": 0.0, "effect": -1, "permutations": 0, "alternates": false}
 	var r := _rec(anim)
 	var perms: Array = r.get("ptPermutations", [])
 	out.permutations = perms.size()
@@ -146,6 +149,8 @@ func clip_timing(anim: int, permutation := 0) -> Dictionary:
 			var inf: Array = p.get("arInterruptFrames", [])
 			if not inf.is_empty() and int(inf[0]) >= 0:
 				out.recover = float(inf[0]) / fps
+			if inf.size() > 4 and int(inf[4]) >= 0:
+				out.cancel = float(inf[4]) / fps
 		out.effect = _sno(p.get("snoEffectGroup"))
 	_timings[key] = out
 	return out
@@ -183,6 +188,27 @@ func hero_skill(actor: int, power: int, rank := 0, weapon_classes := []) -> Dict
 	return _with_clip(actor, stats.power_use(actor, power, rank), weapon_classes)
 
 
+# The hero's evade as a clip for hero.gd: SwStorage.animation_clip of the class's own clip for it, with "use" (stats.gd
+# evade, _with_clip). The clip has a permutation for each phase of the power: the plain 0 is the making ready alone,
+# in which he stands; the one taken is of the phase the power begins with. {} when his sets have none.
+func hero_evade(actor: int, appearance: int, weapon_classes := []) -> Dictionary:
+	var use := _with_clip(actor, stats.evade(actor), weapon_classes)
+	if use.is_empty() or int(use.anim) <= 0:
+		return {}
+	var at := 0
+	var perms: Array = _rec(int(use.anim)).get("ptPermutations", [])
+	for i in range(perms.size() - 1, -1, -1):
+		if int(perms[i].get("tPhaseName", -1)) == int(use.phase):
+			at = i
+	var t := clip_timing(int(use.anim), at)
+	use.merge({"recover": t.recover, "cancel": t.cancel, "clip_length": t.length, "permutation": at}, true)
+	var clip: Dictionary = storage.animation_clip(int(use.anim), appearance, at)
+	if clip.is_empty():
+		return {}
+	clip["use"] = use
+	return clip
+
+
 func _with_clip(actor: int, b: Dictionary, weapon_classes: Array) -> Dictionary:
 	if b.is_empty():
 		return b
@@ -193,6 +219,7 @@ func _with_clip(actor: int, b: Dictionary, weapon_classes: Array) -> Dictionary:
 	var t := clip_timing(int(b.anim))
 	b["hit_at"] = t.hit_at
 	b["recover"] = t.recover
+	b["cancel"] = t.cancel
 	b["clip_length"] = t.length
 	b["swing_effect"] = t.effect
 	b["alternates"] = t.alternates
@@ -875,6 +902,7 @@ func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 	_tell("hit", basic, state, a)
 	if hero != null and hero.has_method("give_resource"):
 		hero.give_resource(HeroResource.gain(stats, basic, int(hero.resource_type)).foe)   # "Generate Fury: n per enemy hit"
+		_hits_give(basic)
 	if a.get("dead", false):
 		_tell("kill", basic, state, a)
 		_died(a)
@@ -882,6 +910,31 @@ func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 		react(a)
 		_lay_on(a, basic, level, state)
 	return damage
+
+
+# What a hit gives besides: a line of each so many hits ("Every 15 times you hit enemies with ... you gain 1 Dominance"),
+# and what goes to the class's second resource where it is no points.
+func _hits_give(basic: Dictionary) -> void:
+	for g in basic.get("gives", []):
+		if String(g.per) != "foe":
+			continue
+		var type := int(g.type)
+		var main := type == int(hero.resource_type)
+		if g.has("every"):
+			var key := "gives:%d:%d" % [int(basic.get("power", 0)), type]
+			_every[key] = int(_every.get(key, 0)) + 1
+			if int(_every[key]) < int(g.every):
+				continue
+			_every[key] = 0
+		elif main:
+			continue
+		var one := {"type": type, "v": g.v, "per": "foe"}
+		var v: float = HeroResource.gain(stats, basic.merged({"gives": [one]}, true), type).foe
+		if main:
+			hero.give_resource(v)
+		elif "second_kind" in hero and float(hero.second_max) > 0.0 and int(hero.second_kind.type) == type and not hero.second_kind.points:
+			hero.second = minf(float(hero.second_max), float(hero.second) + v)
+			print("combat: %s gives %.1f of %s" % [String(basic.get("name", "")), v, String(hero.second_kind.name)])
 
 
 # What a skill's blow leaves on the one it hits (basic.lays, stats.gd _lays_of). HYPOTHESIS: on that one alone, as the
@@ -1045,6 +1098,8 @@ func _hero_states(dt: float) -> void:
 
 # The hero uses a skill or his basic attack (hero.gd attack).
 func used(use: Dictionary) -> void:
+	if hero != null and hero.has_method("hurry_evade"):      # "Attacks Reduce Evade's Cooldown by ...": HYPOTHESIS, each use of a skill or attack
+		hero.hurry_evade(stats._gives("Evade_Reduce_Cooldown_On_Attack"))
 	_tell("cast", use)
 
 
@@ -1076,9 +1131,10 @@ func fighting() -> bool:
 	return ambient != null and "actors" in ambient and ambient.actors.any(func(a): return not a.get("dead", false) and a.has("fight") and a.fight.state in ["chase", "swing", "hit"])
 
 
-# The ranks the hero has bought (skills.gd power_ranks): the bar's skills count at them from now on.
-func learned(bought: Dictionary) -> void:
-	stats.learn(bought)
+# The ranks the hero has bought (skills.gd power_ranks) and the upgrades (power_upgrades): the bar's skills count with them
+# from now on.
+func learned(bought: Dictionary, upgrades := {}) -> void:
+	stats.learn(bought, upgrades)
 	_ranks_follow()
 
 
@@ -1109,11 +1165,12 @@ func _ranks_follow() -> void:
 func _ranks_take(late: Array, got) -> void:
 	for i in late.size() if got is Array else 0:
 		var was := int(late[i].get("rank", 1))
+		var did := float(late[i].get("scalar", 0.0))
 		if (got[i] as Dictionary).is_empty():
 			late[i]["rank_key"] = Stats.rank_key      # not read this time: the old numbers stay
 			continue
 		(late[i] as Dictionary).merge(got[i], true)
-		if was != int(late[i].rank):
+		if was != int(late[i].rank) or not is_equal_approx(did, float(late[i].scalar)):
 			print("combat: %s now at rank %d, was %d: share %.3f of the weapon's damage" % [late[i].name, int(late[i].rank), was, float(late[i].scalar)])
 
 
@@ -1531,6 +1588,13 @@ func tick(dt: float) -> void:
 func _blow(a: Dictionary, atk: Dictionary) -> void:
 	var level: int = int(hero.get("level")) if "level" in hero else 1
 	var state := state_with(a)
+	# OURS (fight.evade_dodges): a blow that lands while he evades (the power's 0.4 s) misses. The power's record has no such
+	# word (bInvulnerableDuring and the like are 0); it counts as a dodge.
+	if hero.has_method("evades_blows") and hero.evades_blows():
+		print("combat: the hero evades %s of %d" % [String(atk.name), int(a.get("actor", -1))])
+		_tell("dodge", {}, state, a)
+		hero_dodged.emit(a)
+		return
 	var dodge: float = stats.dodge_chance(level, state.near)
 	if dodge > 0.0 and rng.randf() < dodge:   # nothing is drawn without a chance, nor below
 		print("combat: the hero dodges %s of %d (chance %.3f)" % [String(atk.name), int(a.get("actor", -1)), dodge])
