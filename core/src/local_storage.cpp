@@ -67,17 +67,31 @@ LocalStorage::LocalStorage(const std::string &data_dir) : dir_(data_dir) {
 	for (auto &kv : newest) {
 		idx_names_.push_back(kv.second.second);
 		IndexFile f = IndexFile::parse(read_file(kv.second.second), kv.second.second);
-		for (auto &e : f.entries) index_.emplace(e.first, e.second);  // the first entry of a key wins
+		index_.reserve(index_.size() + f.entries.size());
+		for (auto &e : f.entries) {
+			if (e.second.offset >> 40 || e.second.archive >> 16) throw FormatError("an index entry past what a row holds in " + kv.second.second);
+			Row r;
+			r.key = e.first, r.archive = uint16_t(e.second.archive), r.size = e.second.size;
+			r.offset_high = uint8_t(e.second.offset >> 32), r.offset_low = uint32_t(e.second.offset);
+			index_.push_back(r);
+		}
 	}
+	// the first entry of a key wins
+	std::stable_sort(index_.begin(), index_.end(), [](const Row &a, const Row &b) { return a.key < b.key; });
+	index_.erase(std::unique(index_.begin(), index_.end(), [](const Row &a, const Row &b) { return a.key == b.key; }), index_.end());
+	index_.shrink_to_fit();
 }
 
 LocalStorage::~LocalStorage() {
 	for (auto &kv : files_) std::fclose(kv.second);
 }
 
-const IndexEntry *LocalStorage::find(const Key9 &k) const {
-	auto it = index_.find(k);
-	return it == index_.end() ? nullptr : &it->second;
+std::optional<IndexEntry> LocalStorage::find(const Key9 &k) const {
+	auto it = std::lower_bound(index_.begin(), index_.end(), k, [](const Row &r, const Key9 &key) { return r.key < key; });
+	if (it == index_.end() || it->key != k) return std::nullopt;
+	IndexEntry e;
+	e.archive = it->archive, e.offset = uint64_t(it->offset_high) << 32 | it->offset_low, e.size = it->size;
+	return e;
 }
 
 FILE *LocalStorage::archive(uint32_t n) {
@@ -101,7 +115,7 @@ static bool seek64(FILE *f, uint64_t off) {
 }
 
 Bytes LocalStorage::read_blob(const Key9 &k) {
-	const IndexEntry *e = find(k);
+	const std::optional<IndexEntry> e = find(k);
 	if (!e) throw NotFoundError("key " + to_hex(k.data(), 9) + " is not in the local index");
 	if (e->size < 0x1E) throw FormatError("index entry smaller than the archive header for " + to_hex(k.data(), 9));
 	Bytes buf(e->size);

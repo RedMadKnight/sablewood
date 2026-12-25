@@ -251,7 +251,9 @@ public:
 	// For checks: what the process holds, in bytes, as the system counts it (working_set, private,
 	// peak_working_set; none where the system is not asked), and what of it this storage knows of:
 	// combined_cached (the combined record file held), scenes, prop_collisions, nav_cell_scenes.
-	godot::Dictionary memory();
+	// `parts`: also what each table and cache of ours holds, found by copying it, and the process's
+	// memory by kind (heap.h); some 100 ms, for reports, and only while the worker reads nothing.
+	godot::Dictionary memory(bool parts = false);
 	void watch_reads(const godot::Callable &report);
 	void worker_reads(bool on);
 	int64_t foreign_reads() const { return foreign_reads_.load(); }
@@ -329,8 +331,11 @@ private:
 	Array nav_chunks_;                              // what nav_ was built from
 	std::vector<int32_t> nav_layers_;
 	// Scenes read once for the grid and the layout both (a chunk's scene was read twice, and again
-	// at every rebuild); kept for the scenes of the grid's chunks, and a few more (SCENE_KEEP, ours).
+	// at every rebuild); kept for the scenes of the grid's chunks, and the SCENE_KEEP (ours) others asked for last.
 	std::map<int32_t, std::shared_ptr<const sw::game::SceneLayout>> scene_cache_;
+	int64_t held_open_ = 0, held_tables_ = 0, held_defs_ = 0;   // bytes kept by opening, by CoreTOC, by the definitions
+	std::vector<int32_t> scene_order_;     // those kept, the one asked for last at the end
+	void scene_used(int32_t id);           // (with scene_cache_lock_ held)
 	std::map<int32_t, bool> nav_scenes_;   // the scenes of the grid's chunks (under scene_cache_lock_)
 	std::mutex scene_cache_lock_;   // layouts are asked for on the worker and on the main thread
 	std::map<int32_t, std::vector<sw::game::NavCell>> nav_cells_cache_;
