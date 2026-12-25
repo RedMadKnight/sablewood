@@ -908,10 +908,44 @@ func _process(dt: float) -> void:
 					_shot("skill_cooldown")
 				return
 	hero.attack()
-	# the swing as the attack speed makes it (stats.gd attack_speed): the clip's own length, what it takes
-	if not _taken.has("swing") and float(hero.attacking) > 0.0 and hero.player != null and hero.player.has_animation("attack"):
-		_taken["swing"] = true
+	# the swing as the attack speed makes it (stats.gd attack_speed): the clip's own length, what it takes;
+	# --fight-look-weapons: then with the slowest and the fastest weapon a draw of drops gives his class
+	if not _swung and float(hero.attacking) > 0.0 and hero.player != null and hero.player.has_animation("attack"):
+		_swung = true
 		var own: float = hero.player.get_animation("attack").length
-		print("fight look: a swing of %.3f s takes %.3f s: %.3f times faster (stats %.3f, the player %.3f); the blow at %.3f s, by its clip %.3f; weapon %.2f a second, %d requirements met" % [own,
+		var inv = get_parent().get("inventory")
+		print("fight look: a swing of %.3f s takes %.3f s: %.3f times faster (stats %.3f, the player %.3f); the blow at %.3f s, by its clip %.3f; weapon %s, %.2f a second, %d requirements met" % [own,
 			float(hero.attacking), own / float(hero.attacking), view.combat.stats.attack_speed(hero.basic_attack), hero.player.get_playing_speed(),
-			float(hero._hit_in), float(hero.basic_attack.get("hit_at", -1.0)), view.combat.stats.held_speed, view.combat.stats.met.size()])
+			float(hero._hit_in), float(hero.basic_attack.get("hit_at", -1.0)), String(inv.weapon().get("name", "none")) if inv != null else "?", view.combat.stats.held_speed, view.combat.stats.met.size()])
+		if inv != null and "--fight-look-weapons" in OS.get_cmdline_user_args():
+			_next_weapon(inv)
+
+
+var _swung := false
+var _weapons_drawn := false
+var _to_hold := []
+const DRAWS := 150          # drops drawn to find the two weapons
+func _next_weapon(inv) -> void:
+	if not _weapons_drawn:
+		_weapons_drawn = true
+		while Game.busy:
+			await get_tree().process_frame     # the worker reads the storage
+		var found := []
+		for seed in DRAWS:
+			var inst: Dictionary = get_parent().items.drop(int(view.hero.level), {}, int(inv.class_sno), seed)
+			if String(inst.get("kind", "")) == "weapon" and inv.can_equip(inst):
+				found.append(inst)
+		found.sort_custom(func(a, b): return float(a.base.get("speed", 1.0)) < float(b.base.get("speed", 1.0)))
+		print("fight look: %d weapons he may hold in %d drops: %s" % [found.size(), DRAWS, found.map(func(w): return "%s %.2f" % [w.get("name", "?"), float(w.base.get("speed", 1.0))])])
+		if not found.is_empty():
+			_to_hold = [found[0], found[-1]]
+	if _to_hold.is_empty():
+		return
+	var w: Dictionary = _to_hold.pop_front()
+	var worn: bool = inv.equip(w)
+	# (a class with several weapon places strikes with the first of them: the others are emptied)
+	for slot in (inv.equipped as Dictionary).keys():
+		if not is_same(inv.equipped.get(slot, {}), w) and String(inv.equipped.get(slot, {}).get("kind", "")) == "weapon":
+			inv.unequip(slot)
+	print("fight look: takes %s, %.2f a second: worn %s, the one he strikes with: %s" % [w.get("name", "?"), float(w.base.get("speed", 1.0)), worn, is_same(inv.weapon(), w)])
+	_swung = false
