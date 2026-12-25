@@ -793,8 +793,8 @@ func put_gem(instance: Dictionary, tab: int, index: int, swap := false, want := 
 
 
 ## Takes a gem or rune out into the bag, the one in the socket `from` or the last: "" | "empty" | "room". OURS that
-## it is done here and for nothing (rule inventory.unsocket_in_bag); the jeweller does it for the price of his
-## recipe (vendors.gd).
+## it is done here (rule inventory.unsocket_in_bag); in the game it is the jeweller's work, whose recipe asks for
+## nothing (vendors.gd).
 func take_gem(instance: Dictionary, from := -1) -> String:
 	var at := from
 	if at < 0:
