@@ -138,6 +138,7 @@ var class_sno := 0
 var level := 1
 
 var equipped := {}                       # slot -> instance
+var extra: Array = []                    # what gives lines without being worn (paragon.gd worn())
 var currencies := {}                     # currency -> amount
 var potions := POTIONS_START
 var potions_max := POTIONS_START
@@ -670,11 +671,11 @@ func armor() -> int:
 
 
 ## The sum of an attribute (its name in the attribute table, e.g. "Strength") over the affixes
-## of the worn items: each affix's `attributes` and `values` side by side (items.gd).
+## of the worn items and of `extra`: each affix's `attributes` and `values` side by side (items.gd).
 func attribute(attr: String) -> float:
 	var sum := 0.0
-	for s in equipped:
-		for a in equipped[s].get("affixes", []):
+	for thing in equipped.values() + extra:
+		for a in thing.get("affixes", []):
 			var names: Array = a.get("attributes", [])
 			var values: Array = a.get("values", [])
 			for i in mini(names.size(), values.size()):
@@ -746,7 +747,7 @@ func core_stat(attr: String) -> int:
 	if CORE_STATS.find(attr) < 0:
 		return roundi(attribute(attr))
 	var own := core_own(attr)
-	var sums: Dictionary = items.owner_numbers(equipped.values(), {}, Vector2.ZERO, {attr: float(own)})
+	var sums: Dictionary = items.owner_numbers(equipped.values() + extra, {}, Vector2.ZERO, {attr: float(own)})
 	return roundi(float(sums.get(attr + "_Total", own + attribute(attr))))
 
 

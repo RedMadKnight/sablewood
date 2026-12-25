@@ -495,6 +495,21 @@ static void test_records() {
 			set("items", "[]"), set("items[0]", "1"), set("when", "1"), set("id", "77"), set("items[0", "1"), set("name.x", "1")}, wrong);
 		CHECK(wrong.size() == 10);
 		CHECK(rr.read_record(p, 4660).find("id")->as_int() == 77 && p.size() == d.size());
+		// elements of a list: added as a copy of another with changes, taken out, named as they then stand
+		using What = game::FieldPatch::What;
+		auto add = [&](const char *like, const char *with) { auto x = set(like, with); x.what = What::Add; return x; };
+		auto take = [&](const char *path) { auto x = set(path, "null"); x.what = What::Remove; return x; };
+		wrong.clear();
+		p = game::patch_record(d, 4660, defs, {add("items[a=1]", "{\"a\": 3}"), set("items[a=3].b", "8"), take("items[1]"), add("items[a=3]", "{}")}, wrong);
+		now.clear();
+		json::write(now, rr.read_record(p, 4660).find("items")[0], -1);
+		CHECK(wrong.empty() && now == "[{\"a\":1,\"b\":1.5},{\"a\":3,\"b\":8},{\"a\":3,\"b\":8}]");
+		p = game::patch_record(d, 4660, defs, {add("items[a=1]", "{\"c\": 3}"), add("items", "{}"), add("items[7]", "{}"), take("id"), take("items[0].a"), set("items[1].a", "4")}, wrong);
+		now.clear();
+		json::write(now, rr.read_record(p, 4660).find("items")[0], -1);
+		CHECK(wrong.size() == 5 && now == "[{\"a\":1,\"b\":1.5},{\"a\":4,\"b\":2.5}]");
+		p = game::patch_record(d, 4660, defs, {take("items[0]"), take("items[0]")}, wrong);
+		CHECK(wrong.size() == 5 && rr.read_record(p, 4660).find("items")->items.empty());
 	}
 
 	// A combined meta file (03 S6): two records, the second 8 bytes after its aligned start.
@@ -1085,7 +1100,8 @@ static void test_nav_build() {
 	CHECK(whole.step());
 	int n = 0;
 	while (!parts.step(1e-6) && n < 1000000) ++n;
-	CHECK(parts.done() && n > 50);
+	if (n <= 20) std::printf("nav build: %d stretches\n", n);
+	CHECK(parts.done() && n > 20 && n < 1000);   // every stretch does some of the work
 	CHECK(whole.failed == 1 && whole.closed == 32 * 32 && whole.blockers == 3 && whole.passages > 0 && whole.layer_obstacles > 0);
 	CHECK(whole.obstacles == parts.obstacles && whole.layer_obstacles == parts.layer_obstacles && whole.passages == parts.passages);
 	auto a = whole.take(), b = parts.take();

@@ -1,5 +1,6 @@
 #include "sw_storage.h"
 
+#include <set>
 #include <chrono>
 
 #include "game/survey.h"
@@ -85,6 +86,16 @@ Dictionary SwStorage::add_overlay(const String &dir) {
 		error_ = S(e.what());
 	}
 	return d;
+}
+
+PackedInt32Array SwStorage::patched_groups() {
+	std::set<int32_t> groups;
+	if (auto *s = sno())
+		for (int32_t id : s->patched_ids())
+			if (auto e = s->toc().by_id(id)) groups.insert(e->group);
+	PackedInt32Array out;
+	for (int32_t g : groups) out.push_back(g);
+	return out;
 }
 
 PackedStringArray SwStorage::set_patches(const Array &files) {
@@ -2482,6 +2493,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("open", "dir"), &SwStorage::open);
 	ClassDB::bind_method(D_METHOD("add_overlay", "dir"), &SwStorage::add_overlay);
 	ClassDB::bind_method(D_METHOD("set_patches", "files"), &SwStorage::set_patches);
+	ClassDB::bind_method(D_METHOD("patched_groups"), &SwStorage::patched_groups);
 	ClassDB::bind_method(D_METHOD("is_open"), &SwStorage::is_open);
 	ClassDB::bind_method(D_METHOD("get_error"), &SwStorage::get_error);
 	ClassDB::bind_method(D_METHOD("info"), &SwStorage::info);

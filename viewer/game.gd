@@ -301,16 +301,27 @@ func cache_dir() -> String:
 			for i in head.size():
 				if head[i].begins_with("Version!") and i < row.size() and row[i] != "":
 					ver = row[i]
-		_cache_dir = "user://cache/%s_r%d" % [ver.validate_filename(), CACHE_REVISION]
+		_plain_dir = "user://cache/%s_r%d" % [ver.validate_filename(), CACHE_REVISION]
+		DirAccess.make_dir_recursive_absolute(_plain_dir)
+		var dir := _plain_dir
 		if Mods.fingerprint() != "":
-			_cache_dir += "_m" + Mods.fingerprint()   # what is made with mods is not used without them
-		DirAccess.make_dir_recursive_absolute(_cache_dir)
+			dir += "_m" + Mods.fingerprint()   # what is made with mods is not used without them
+			DirAccess.make_dir_recursive_absolute(dir)
+		_cache_dir = dir
 	return _cache_dir
+
+
+# Where the models and films are kept: those made without mods serve too while the mods that are on
+# change neither (mods.gd plain_models: texts, powers, quests ...). Asked after the game is opened.
+var _plain_dir := ""
+func models_dir() -> String:
+	var dir := cache_dir()
+	return _plain_dir if Mods.plain_models() else dir
 
 
 # A model's GLB by `key`: from the disk when kept, else `make` (on the worker) and kept.
 func glb_cached(key: String, make: Callable) -> PackedByteArray:
-	var path := cache_dir().path_join(key.validate_filename() + GLB_KEPT)
+	var path := models_dir().path_join(key.validate_filename() + GLB_KEPT)
 	var tp := Time.get_ticks_usec()
 	if FileAccess.file_exists(path):
 		var f := FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
@@ -425,7 +436,7 @@ func _process(_delta: float) -> void:
 # Several models' kept GLBs at once, read on the pool's threads (no game file is touched: 900
 # kept models took 10 to 30 s one after another). Empty where none is kept: glb_cached makes it.
 func glbs_kept(keys: Array) -> Array:
-	var dir := cache_dir()
+	var dir := models_dir()
 	var out := []
 	out.resize(keys.size())
 	var tp := Time.get_ticks_usec()
@@ -538,6 +549,7 @@ func open(dir: String) -> void:
 			# after the two files above, which describe the game itself
 			if not Mods.on().is_empty():
 				var wrong := Mods.lay(storage, locale)
+				Mods.drop_old_kept("user://cache", cache_dir().get_file(), Rules.whole("mods.kept_sets", 2))
 				if not wrong.is_empty():
 					msg = "Mods: " + "; ".join(wrong)
 		return [ok, defs_ok, msg],

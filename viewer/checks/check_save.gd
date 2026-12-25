@@ -147,8 +147,15 @@ func _files() -> void:
 	var body: Dictionary = SaveGame.load(slot)
 	ok(not body.is_empty() and SaveGame.current == slot, "load makes it the game in play")
 	ok(int(body.get("format", 0)) == 2 and body.get("parts") is Dictionary and body.has("saves"), "the file is {format 2, saves, parts}")
-	same(_without(SaveGame.part("hero"), ["created", "played"]), hero, "the hero part comes back as written")
+	same(_without(SaveGame.part("hero"), ["created", "played", "mods"]), hero, "the hero part comes back as written")
 	ok(int(SaveGame.part("hero").get("created", 0)) > 0 and SaveGame.part("hero").has("played"), "and holds when the hero was made and how long he was played")
+
+	var on: Array = SaveGame.Mods.on()
+	ok(SaveGame.part("hero").get("mods") == on and SaveGame.mods_differ() == "", "and the mods he is played with: %s" % str(on))
+	SaveGame.state.parts.hero["mods"] = on + ["a mod that is gone"]
+	ok(SaveGame.mods_differ().contains("a mod that is gone"), "a missing one is told: %s" % SaveGame.mods_differ())
+	SaveGame.state.parts.hero.erase("mods")
+	ok(SaveGame.mods_differ() == "", "a file that says nothing of mods tells nothing")
 
 	# a part given by an object, a part with no object (kept), a giver that gives {} (kept)
 	var giver := Giver.new()
@@ -157,6 +164,7 @@ func _files() -> void:
 	ok(SaveGame.save("", "check"), "save writes")
 	ok(FileAccess.file_exists(SaveGame.path_of(slot) + ".bak") and not FileAccess.file_exists(SaveGame.path_of(slot) + ".tmp"),
 		"written beside and renamed: the file before is kept as .bak, no .tmp is left")
+	ok(SaveGame.part("hero").get("mods") == on, "a save notes the mods of this run")
 	ok(int(SaveGame.state.saves) == 1 and int(SaveGame.account().parts.hero_counts[slot]) == 1 and FileAccess.file_exists(SaveGame.dir.path_join("account.save")),
 		"the save is counted, and the account's file holds the count beside the hero's slot")
 	SaveGame.close()
@@ -165,7 +173,7 @@ func _files() -> void:
 	var taker := Giver.new()
 	ok(SaveGame.attach("body", taker), "attach hands the saved part over")
 	same(taker.d, giver.d, "the body part comes back as written")
-	same(_without(SaveGame.part("hero"), ["created", "played"]), hero, "a part with no object stays in the file")
+	same(_without(SaveGame.part("hero"), ["created", "played", "mods"]), hero, "a part with no object stays in the file")
 	taker.d = {}
 	SaveGame.save("", "check")
 	SaveGame.load(slot)
@@ -715,7 +723,7 @@ func _systems() -> void:
 	ok(not body.is_empty(), "and loaded again (%d bytes; parts: %s; the account's: %s)" % [size, ", ".join((body.parts as Dictionary).keys()), ", ".join((SaveGame.account().parts as Dictionary).keys())])
 	var first_file: Dictionary = body.duplicate(true)
 	var first_account: Dictionary = (SaveGame.account().parts as Dictionary).duplicate(true)
-	same(_without(SaveGame.part("hero"), ["created", "played"]), hero_part, "hero: the part in the file is the one written")
+	same(_without(SaveGame.part("hero"), ["created", "played", "mods"]), hero_part, "hero: the part in the file is the one written")
 	var took_campaign: bool = SaveGame.attach("campaign", again["campaign"])   # first, as in play: the world is built from it
 	for name in again:
 		var took: bool = took_campaign if name == "campaign" else SaveGame.attach(name, again[name])

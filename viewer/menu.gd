@@ -2167,12 +2167,36 @@ func _cc_text(label: String, fallback: String) -> String:
 	return UiDialog._plain(t) if t != "" else fallback
 
 
-func _play() -> void:
+# A game last played with other mods is played only once the player says so: what a missing mod
+# gave the hero may be gone after the next save.
+func _ask_mods(what: String) -> void:
+	print("menu: other mods than in the saved game: ", what)
+	var ask := ConfirmationDialog.new()
+	ask.name = "ask_mods"
+	ask.title = "Inne mody niż w zapisie"
+	ask.dialog_text = what + "\nPo następnym zapisie może zniknąć to, co bohater ma z brakujących modów."
+	ask.dialog_autowrap = true
+	ask.ok_button_text = "Graj mimo to"
+	ask.cancel_button_text = "Wróć"
+	ask.confirmed.connect(func():
+		ask.queue_free()
+		_play(true))
+	ask.canceled.connect(ask.queue_free)
+	add_child(ask)
+	ask.popup_centered(Vector2i(560, 200))
+
+
+func _play(mods_agreed := false) -> void:
 	# the hero's saved game becomes the one in play (prologue.gd continues it where it stood and
 	# saves into it); one that cannot be read is not played over
 	SaveGame.close()
 	if _play_slot != "" and SaveGame.load(_play_slot).is_empty():
 		print("menu: the saved game %s cannot be read: %s" % [_play_slot, SaveGame.last_error])
+		return
+	var other := SaveGame.mods_differ()
+	if other != "" and not mods_agreed:
+		SaveGame.close()
+		_ask_mods(other)
 		return
 	# the hero in play wears its armour and keeps its look (the exporter's settings stay set)
 	var st := _style()

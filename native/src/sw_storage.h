@@ -72,6 +72,8 @@ public:
 	// JSON text], ...] in order. Returns what cannot be done, a line each. After load_definitions()
 	// and add_overlay(), which drop them.
 	PackedStringArray set_patches(const Array &files);
+	// The groups of the records the patches change, each once.
+	PackedInt32Array patched_groups();
 	bool is_open() const { return storage_ != nullptr; }
 	String get_error() const { return error_; }
 	Dictionary info() const;

@@ -19,8 +19,9 @@ extends Control
 ##   RareNodeHeader).
 ## OURS: that a click on an unlocked gate opens the window, its place over the boards, that the
 ##   boards come in the class record's order, that Cancel in the preview goes back to the window.
-## NOT DONE: numbers inside the legendary node's text (its power's formulas), the attributes of the
-##   rare nodes, the small boards' carousel (off in the record), the window's slide and sounds.
+##   HYPOTHESIS: a rare node's line is NodeNamePH ("name: what it gives").
+## NOT DONE: a legendary text's number that asks for the hero's own (his life, a glyph's multiplier)
+##   stays "...", the small boards' carousel (off in the record), the window's slide and sounds.
 
 signal previewed(board: int)
 signal attach_asked
@@ -86,6 +87,13 @@ func build(storage, ui) -> bool:
 		st.num["nHeight"] = kit.dlg.label_size(header, 0.0).y + 2.0 * float(st.num.get("flTextInsetY", 0.0))
 		st.num["eResizeToFit"] = 0.0
 		header.set_meta("ui_style", st)
+		# black capitals on the light plate (its named style ModalHeader): the built text has neither
+		var own := kit.raw_fields(WINDOW, HEADER)
+		var ink = PanelKit._plain(own.get("rgbaForeground"))
+		if ink is Array and ink.size() >= 4:
+			header.add_theme_color_override("font_color", Color8(int(ink[0]), int(ink[1]), int(ink[2]), int(ink[3])))
+		var capitals = PanelKit._plain(own.get("bTextAllCaps"))
+		header.uppercase = capitals != null and int(capitals) != 0
 	for n in ARROWS:
 		var b := window.find_child(n, true, false) as Button
 		if b == null:
@@ -96,7 +104,7 @@ func build(storage, ui) -> bool:
 				b.add_theme_stylebox_override(state, StyleBoxEmpty.new())
 		if b.get_node_or_null(PanelKit.ICON_NAME) == null:
 			kit.add_icon(b, kit.raw_fields(WINDOW, n))
-	for t in ["LegendaryNodeHeader", "RareNodeHeader", "BoardCapReached"]:
+	for t in ["LegendaryNodeHeader", "RareNodeHeader", "BoardCapReached", "NodeNamePH"]:
 		_texts[t] = String(storage.text(STRINGS, t))
 	_numbers_text = _text_of(window, "Board_Carousel_Numbers")
 	_limit_text = _text_of(told, "BoardLimit_Text")
@@ -199,7 +207,7 @@ func refresh() -> void:
 	if _render != null:
 		_render.texture = pictures.get(int(b.get("icon", 0)))
 	if _list != null:
-		GameText.fill(_list, nodes_text(paragon, int(b.id), _texts), {})
+		GameText.fill(_list, nodes_text(paragon, int(b.id), _texts), {"values": nodes_values(paragon, int(b.id))})
 		_list.scroll_to_line(0)
 	if _rect.size != Vector2.ZERO:
 		kit.place(window, _rect)             # the name's width changed
@@ -214,7 +222,14 @@ static func nodes_text(p, board: int, texts: Dictionary) -> String:
 		if int(n.get("rarity", 0)) == 4 and String(n.name) != "":
 			legendary.append(String(n.name) + ("\n" + String(n.desc) if String(n.get("desc", "")) != "" else ""))
 		elif int(n.get("rarity", 0)) == 3 and String(n.name) != "":
-			rare[String(n.name)] = int(rare.get(String(n.name), 0)) + 1
+			var gives: PackedStringArray = []
+			for g in n.get("gives", []):
+				if String(g.text) != "":
+					gives.append(String(g.text))
+			var line := String(n.name)
+			if not gives.is_empty() and String(texts.get("NodeNamePH", "")) != "":
+				line = String(texts.NodeNamePH).replace("{s1}", line).replace("{s2}", ", ".join(gives))
+			rare[line] = int(rare.get(line, 0)) + 1
 	var out: PackedStringArray = []
 	if not legendary.is_empty():
 		out.append(String(texts.get("LegendaryNodeHeader", "")) + "{/c}\n" + "\n".join(legendary))
@@ -224,6 +239,14 @@ static func nodes_text(p, board: int, texts: Dictionary) -> String:
 			names.append(r if rare[r] == 1 else "%s (x%d)" % [r, rare[r]])
 		out.append(String(texts.get("RareNodeHeader", "")) + "{/c}\n" + "\n".join(names))
 	return "\n\n".join(out)
+
+
+## The numbers of its legendary nodes' texts.
+static func nodes_values(p, board: int) -> Dictionary:
+	var out := {}
+	for id in p.boards[board].cells:
+		out.merge(p.nodes.get(int(id), {}).get("numbers", {}))
+	return out
 
 
 ## The preview's text: the mode and how many boards of the limit there are, or that it is reached.

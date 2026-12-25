@@ -36,6 +36,11 @@ public:
 	// Changes of single fields, by SNO (docs/13_mods.md), made when a record is read; a changed
 	// record is kept. `defs` must outlive this. Called before other threads read.
 	void set_patches(std::unordered_map<int32_t, std::vector<FieldPatch>> patches, const TypeDefs *defs);
+	std::vector<int32_t> patched_ids() const {
+		std::vector<int32_t> ids;
+		for (auto &p : patches_) ids.push_back(p.first);
+		return ids;
+	}
 	// Makes them all, and tells which cannot be made.
 	std::vector<std::string> check_patches();
 	// The format hash to read a record with: the meta header's, or the group's from CoreTOC.

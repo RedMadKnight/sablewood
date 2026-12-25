@@ -12,7 +12,7 @@ No mod may hold files that are not its author's to give away: share changes, not
 | `mod.json` | `name`, `version`, `game` (the game's version it was made for), `text`; each may be missing |
 | `files/` | whole files, by the game's own paths: `files/base/meta/<SNO id>`, `files/base/payload/<SNO id>` |
 | `patches/*.json` | changed fields and texts of records, by name; taken in the order of the files' names |
-| `rules.json` | **not written yet**: values for `viewer/rules_default.json` |
+| `rules.json` | values for the project's own rules, `{"<rule>": value}`; the names are in `viewer/rules_default.json`. A value the player set in the menu ("Reguły własne") comes before a mod's |
 
 `user://mods/order.json` lists the folders that are on, for example `["first", "second"]`. For one
 run: `--mods=first,second`; `--mods=` turns all off. A folder that is not listed is off.
@@ -20,6 +20,9 @@ run: `--mods=first,second`; `--mods=` turns all off. A folder that is not listed
 An example is in `examples/mods/example`: copy the folder to `user://mods/` and add `"example"` to
 `order.json`, or turn it on in the menu, under DevTools, "Mody" (that screen writes `order.json`). A change
 of the choice holds from the next start.
+
+A saved game notes the mods it was last played with. When they differ from those that are on, the
+menu says which and asks before it plays.
 
 ## Patches
 
@@ -41,7 +44,19 @@ of its fields, `arStrings[szLabel=Name]`.
 | reference to a record | its number, or `null` |
 | table row reference (`0x...`) | the number as a text, `"0x1234abcd"`, or `null` |
 | vector, colour | a list with all its parts |
-| a list as a whole, a new element, what lies in the payload part | **cannot be changed yet** |
+| a list as a whole, a table of tags, what lies in the payload part | **cannot be changed yet** |
+
+Elements of a list are added and taken out:
+
+```json
+{"sno": 4080,
+ "add": [{"like": "arStrings[szLabel=<label>]", "set": {"szLabel": "<new>", "szText": "A new text"}}],
+ "remove": ["arStrings[szLabel=<other>]"]}
+```
+
+A new element is a copy of the one named by `like`, with the fields of `set` changed; it goes to
+the list's end. Of one record's changes `add` comes first, then `set`, then `remove`; each names the
+elements as they stand by then.
 
 What cannot be done is left out and named in the log; the rest is done.
 
@@ -55,7 +70,10 @@ What cannot be done is left out and named in the log; the rest is done.
 5. Patches are made over the whole files, those of all mods; of two changes of one field the later
    one wins.
 6. What the engine works out once and keeps on disk is kept apart for every set of mods (by the
-   folders' names, order, and their files' sizes and times). The attribute table and the file index
+   folders' names, order, and their files' sizes and times). Models and films made without mods
+   serve too while the mods change no files and only records that tell in neither (`mods.gd`
+   `NOT_IN_MODELS`: texts, powers, quests, balance tables ...). The kept files of the two sets of
+   mods used last stay (rule `mods.kept_sets`), older ones are taken away. The attribute table and the file index
    in `user://index/` are always made from the game without mods.
 
 ## Where it is done

@@ -2172,6 +2172,12 @@ func _emitter(p: Dictionary) -> CPUParticles3D:
 	if r > 0.01 or h > 0.01:
 		e.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 		e.emission_box_extents = Vector3(maxf(r, 0.01), maxf(r, 0.01), maxf(h * 0.5, 0.01))
+	# (one born on another thing's surface, whose places we do not read, stays as it was)
+	if p.get("burst", false) and String(d.get("emitter", "")) != "EmitterSubObjectData":
+		if not (x.sphere.is_empty() and x.cylinder.is_empty()):
+			_outward(e, x, Basis(p.rotation).inverse() * v, r, h, float(p.scale))
+		if world != null:   # pathMotionWorldAcc; the engine's gravity is in its own axes, not the scene's
+			e.gravity = world.global_transform.basis * (x.fall as Vector3)
 	var ramp := Gradient.new()
 	var keys: Array = x.alpha.map(func(k): return [k[0], float(k[1]) * float(x.system_alpha)])
 	if keys.size() >= 2:
@@ -2345,6 +2351,97 @@ func weather_particles(snos: Array, wind: Vector3) -> void:
 			e.scale_amount_min, e.scale_amount_max, q.size, m.albedo_color.a])
 
 
+# The keys of a curve of a ParticleDefinition or its emitter ([] when it has none); a vector's
+# curve holds them one level deeper (tPathData).
+static func _path_nodes(path) -> Array:
+	if path is Array:
+		path = path[0] if not (path as Array).is_empty() else null
+	if path is Dictionary and path.get("tPathData") is Dictionary:
+		path = path.tPathData
+	return path.ptArrayNodes if path is Dictionary and path.get("ptArrayNodes") is Array else []
+
+
+static func _vec3(v) -> Vector3:
+	return Vector3(float(v[0]), float(v[1]), float(v[2])) if v is Array and (v as Array).size() >= 3 else Vector3.ZERO
+
+
+# An emitter's particles fly apart from its middle, by pathMotionSphereRadialVel (all round) and
+# pathMotionCylinderRadialVel (square to pathMotionCylinderAxis). `along`: the velocity all of them
+# share (the emitter's own frame), added to it; `r`, `h`: a round emitter's radius and height.
+# Used where the caller asks for a burst (a thing that breaks); the standing effects are as before.
+# HYPOTHESIS: metres a second over the share of life (tTime 0 to 1), as pathMotionWorldVel; the
+# axis is Z where the record names none (12 of the 13 that name one say Z); pathBoxExtents are two
+# corners of the box, not made smaller by pathSystemScale (a factor of the particles' size); the
+# curves' scalar functions are taken as 1.
+# OURS: CPUParticles3D knows one speed range and one braking, so each particle starts at one of
+# OUTWARD_POINTS places with a direction of its own, and brakes evenly so that it comes about as
+# far as by the curve; once it stands the braking ends, or it would hold the particle up against
+# pathMotionWorldAcc.
+const OUTWARD_POINTS := 64
+func _outward(e: CPUParticles3D, x: Dictionary, along: Vector3, r: float, h: float, size: float) -> void:
+	var points := PackedVector3Array()
+	var ways := PackedVector3Array()
+	var slow := 0.0
+	var fast := 0.0
+	var s: Array = x.sphere[0] if not x.sphere.is_empty() else [0.0, 0.0, 0.0]
+	var c: Array = x.cylinder[0] if not x.cylinder.is_empty() else [0.0, 0.0, 0.0]
+	for i in OUTWARD_POINTS:
+		var at := Vector3.ZERO
+		if x.box.size() == 2:
+			var lo: Vector3 = x.box[0]
+			var hi: Vector3 = x.box[1]
+			at = Vector3(randf_range(lo.x, hi.x), randf_range(lo.y, hi.y), randf_range(lo.z, hi.z)) * size
+		else:
+			at = Vector3(randf_range(-r, r), randf_range(-r, r), randf_range(-h, h) * 0.5)
+		# born in the very middle: any way is away from it
+		var out := at.normalized() if at.length() > 0.001 else Vector3(randfn(0, 1), randfn(0, 1), randfn(0, 1)).normalized()
+		var flat: Vector3 = out - x.axis * out.dot(x.axis)
+		flat = flat.normalized() if flat.length() > 0.001 else Vector3.ZERO
+		var v0 := along + out * float(s[1]) + flat * float(c[1])
+		var v1 := along + out * float(s[2]) + flat * float(c[2])
+		var way := v0 + v1
+		points.append(at)
+		ways.append(way.normalized() if way.length() > 0.001 else Vector3(0, 0, 1))
+		slow += v0.length() / OUTWARD_POINTS
+		fast += v1.length() / OUTWARD_POINTS
+	e.emission_shape = CPUParticles3D.EMISSION_SHAPE_DIRECTED_POINTS
+	e.emission_points = points
+	e.emission_normals = ways
+	e.direction = Vector3(0, 0, 1)   # a directed point turns Z to its own way
+	e.spread = 0.0
+	e.initial_velocity_min = minf(slow, fast)
+	e.initial_velocity_max = maxf(slow, fast)
+	# the braking: `share` of the way it would come at its first speed
+	var share := _curve_share(x.sphere if absf(float(s[2])) >= absf(float(c[2])) else x.cylinder)
+	var v_mid := (slow + fast) * 0.5
+	var brake := v_mid / (2.0 * e.lifetime * share) if share < 0.5 else 2.0 * v_mid * (1.0 - share) / e.lifetime
+	e.damping_min = brake
+	e.damping_max = brake
+	if share < 0.5:
+		var hold := Curve.new()
+		hold.add_point(Vector2(0.0, 1.0), 0.0, 0.0, Curve.TANGENT_LINEAR, Curve.TANGENT_LINEAR)
+		hold.add_point(Vector2(2.0 * share, 1.0), 0.0, 0.0, Curve.TANGENT_LINEAR, Curve.TANGENT_LINEAR)
+		hold.add_point(Vector2(minf(2.0 * share + 0.02, 1.0), 0.0), 0.0, 0.0, Curve.TANGENT_LINEAR, Curve.TANGENT_LINEAR)
+		e.damping_curve = hold
+
+
+# The mean of a speed's curve over the life, as a share of its first key (0.02 to 1).
+static func _curve_share(keys: Array) -> float:
+	if keys.is_empty():
+		return 1.0
+	var first := (float(keys[0][1]) + float(keys[0][2])) * 0.5
+	if absf(first) < 0.001:
+		return 1.0
+	var area := first * float(keys[0][0])
+	var was := first
+	for i in range(1, keys.size()):
+		var now := (float(keys[i][1]) + float(keys[i][2])) * 0.5
+		area += (was + now) * 0.5 * (float(keys[i][0]) - float(keys[i - 1][0]))
+		was = now
+	area += was * (1.0 - float(keys[keys.size() - 1][0]))
+	return clampf(area / first, 0.02, 1.0)
+
+
 # What the particle's record holds beyond SwStorage.particle(): its alpha keys over life and its
 # material's shader map, whose name says how it draws: "_add" adds light (fire, sparks), "_lit"
 # without "unlit" takes the scene's light (snow, smoke; drawn unshaded here all the same), the rest blend unlit.
@@ -2352,7 +2449,8 @@ func _particle_extra(d: Dictionary) -> Dictionary:
 	if d.has("extra"):
 		return d.extra
 	var x := {"alpha": [], "shader": "", "facing": 0, "system_alpha": 1.0, "scale": [], "rel_vel": [Vector3.ZERO, Vector3.ZERO],
-		"rel_acc": [Vector3.ZERO, Vector3.ZERO], "spin": 0.0, "brightness": 1.0, "burst": []}
+		"rel_acc": [Vector3.ZERO, Vector3.ZERO], "spin": 0.0, "brightness": 1.0, "burst": [],
+		"sphere": [], "cylinder": [], "axis": Vector3(0, 0, 1), "box": [], "fall": Vector3.ZERO}
 	var r = JSON.parse_string(Game.storage.record_json(int(d.id)))
 	if r is Dictionary:
 		x.facing = int(r.get("nFacing", 0))
@@ -2361,6 +2459,25 @@ func _particle_extra(d: Dictionary) -> Dictionary:
 		if pb is Array and not (pb as Array).is_empty() and pb[0] is Dictionary:
 			for nd in (pb[0] as Dictionary).get("ptArrayNodes", []):
 				x.burst.append([float(nd.get("tTime", 0.0)), float(nd.get("tValueMin", 0.0)), float(nd.get("tValueMax", 0.0))])
+		# the speeds away from the middle (all round, and square to an axis) over a particle's life,
+		# and the box the particles are born in: for _outward
+		for k in [["pathMotionSphereRadialVel", "sphere"], ["pathMotionCylinderRadialVel", "cylinder"]]:
+			for nd in _path_nodes(r.get(k[0])):
+				if float(nd.get("tTime", 0.0)) <= 1.0:
+					x[k[1]].append([float(nd.get("tTime", 0.0)), float(nd.get("tValueMin", 0.0)), float(nd.get("tValueMax", 0.0))])
+		var axis := _path_nodes(r.get("pathMotionCylinderAxis"))
+		if not axis.is_empty():
+			var mid := (_vec3(axis[0].get("tValueMin")) + _vec3(axis[0].get("tValueMax"))) * 0.5
+			if mid.length() > 0.001:
+				x.axis = mid.normalized()
+		var pull := _path_nodes(r.get("pathMotionWorldAcc"))   # the first key, as the velocities
+		if not pull.is_empty():
+			x.fall = (_vec3(pull[0].get("tValueMin")) + _vec3(pull[0].get("tValueMax"))) * 0.5
+		var born = r.get("ptEmitter")
+		if born is Array and not (born as Array).is_empty() and born[0] is Dictionary:
+			var ends := _path_nodes(born[0].get("pathBoxExtents"))
+			if not ends.is_empty():
+				x.box = [_vec3(ends[0].get("tValueMin")), _vec3(ends[0].get("tValueMax"))]
 		var sa = _first_key(r.get("pathSystemAlpha", []))
 		if sa != null:
 			x.system_alpha = clampf((float(sa[0]) + float(sa[1])) * 0.5, 0.0, 1.0)

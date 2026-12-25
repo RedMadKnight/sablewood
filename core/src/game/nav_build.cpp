@@ -23,16 +23,16 @@ bool NavBuild::step(double ms) {
 	if (done()) return true;
 	auto t0 = clk::now();
 	std::function<bool()> enough, late;
-	// each says no when first asked: a stretch, however short, does at least one piece
-	bool asked = false, asked_late = false;
+	// the first asked of each goes ahead whatever the clock says: every stretch does some of the work
+	bool asked_enough = false, asked_late = false;
 	if (ms > 0) {
-		enough = [&] { return std::exchange(asked, true) && since(t0) >= ms; };
+		enough = [&] { return std::exchange(asked_enough, true) && since(t0) >= ms; };
 		late = [&] { return std::exchange(asked_late, true) && since(t0) >= ms * READ_BY; };
 	}
 	Stage was = stage_;
 	while (!done()) {
 		was = stage_;
-		if (!one(enough, late) || (ms > 0 && since(t0) >= ms)) break;
+		if (!one(enough, late) || (enough && enough())) break;
 	}
 	++steps;
 	if (double took = since(t0); took > longest) longest = took, longest_in = NAMES[int(was)];

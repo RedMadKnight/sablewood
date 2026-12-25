@@ -27,7 +27,8 @@
 #
 # A hero's parts (hero_<number>.save), each written by the file named:
 #   hero    hero_custom.gd   who he is and how he looks; this file adds "created" (when the file
-#                            was made) and "played" (seconds played)
+#                            was made), "played" (seconds played) and "mods" (the folders of the
+#                            mods it was last played with, in order)
 #   place   this file        "death": where the hero fell {world, x, y, z} (note_death)
 #   bag     inventory.gd     worn things, the bag's cells, healing charges (a thing: items.gd)
 #   shops   vendors.gd       what is left of each shop's goods, the buy-back row
@@ -58,6 +59,7 @@
 # not in the list and its file is left as it is.
 extends RefCounted
 
+const Mods = preload("res://viewer/mods.gd")
 const FORMAT := 2                    # OURS: the layout of opisy/zapis_gry.md
 const EXT := ".save"
 const ACCOUNT_SLOT := "account"      # the account's file is account.save: no hero's slot has this name
@@ -219,6 +221,14 @@ static func _count_time(parts: Dictionary) -> void:
 	var now := Time.get_ticks_msec()
 	parts.hero["played"] = int(parts.hero.get("played", 0)) + maxi(0, now - _played_from) / 1000
 	_played_from = now
+	parts.hero["mods"] = Mods.on().duplicate()
+
+
+## How the mods the game in play was last played with differ from this run's, "" when they do not
+## or the file does not say (one written before mods were noted).
+static func mods_differ() -> String:
+	var was = part("hero").get("mods")
+	return Mods.differ(was) if was is Array else ""
 
 
 ## Where and in which world the hero fell: the place part's "death" {world, x, y, z}, written at
@@ -323,6 +333,7 @@ static func create(hero: Dictionary) -> String:
 	var body := _blank()
 	body.parts["hero"] = hero.duplicate(true)
 	_stamp(body.parts.hero)
+	body.parts.hero["mods"] = Mods.on().duplicate()
 	return slot if _write(slot, body) else ""
 
 

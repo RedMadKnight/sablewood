@@ -8,13 +8,14 @@ extends RefCounted
 #   Rules.text("save.folder", "saves")      a text
 #
 # The value is, in this order: the user's own (user://rules.json, written by the DevTools screen
-# "Reguły własne"), the project's (res://viewer/rules_default.json: value, description, bounds),
+# "Reguły własne"), that of a mod that is on (mods.gd: rules.json; the last mod wins), the project's (res://viewer/rules_default.json: value, description, bounds),
 # then the default the caller passes. A name the project's file does not list yet is still
 # shown in DevTools once it has been asked for (with the caller's default), so a rule can be
 # added in the code first and described in the file after.
 #
 # Names are "<section>.<rule>"; the section groups the rules on the screen.
 
+const Mods = preload("res://viewer/mods.gd")
 const DEFAULTS := "res://viewer/rules_default.json"
 const USER := "user://rules.json"
 
@@ -34,10 +35,24 @@ static func _load() -> void:
 			for k in d:
 				if d[k] is Dictionary and d[k].has("value"):
 					_known[String(k)] = d[k]
+		for m in Mods.rules():
+			_take(m[0], m[1])
 		var u = JSON.parse_string(FileAccess.get_file_as_string(USER)) if FileAccess.file_exists(USER) else null
 		if u is Dictionary:
 			_own = u
 	_lock.unlock()
+
+
+# A mod's values stand in place of the project's: {name: value}, of the same kind; others are told.
+static func _take(mod: String, values: Dictionary) -> void:
+	for k in values:
+		if not _known.has(k):
+			push_warning("mods: %s: rules.json: no rule %s" % [mod, k])
+		elif typeof(values[k]) != typeof(_known[k].value):
+			push_warning("mods: %s: rules.json: %s is to be a %s" % [mod, k, type_string(typeof(_known[k].value))])
+		else:
+			_known[k].value = values[k]
+			_known[k]["text"] = "[mod: %s] %s" % [mod, _known[k].get("text", "")]
 
 
 static func value(name: String, default):
