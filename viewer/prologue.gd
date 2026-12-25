@@ -237,18 +237,32 @@ func _on_opened(ok: bool, message: String) -> void:
 	# with it the items module also reads his class's starting things ahead (0: the lists alone)
 	var ahead_actor: int = int(view.play_actor) if view != null and int(view.play_actor) > 0 else actor
 	var work := func():
+		var at := [Time.get_ticks_usec()]
+		var told := []
+		var step := func(what: String):
+			told.append("%s %d" % [what, (Time.get_ticks_usec() - at[0]) / 1000])
+			at[0] = Time.get_ticks_usec()
 		UiInventory.read_records(Game.storage)
+		step.call("the character panel's records")
 		UiDialog.read_ahead(Game.storage, [Hud.TRACKER, Hud.MINIMAP, Hud.ACTIONBAR, UiInventory.DIALOG, TalkUi.PANEL, UiVendor.DIALOG], {Hud.ACTIONBAR: [Hud.ACTIONBAR_LAYOUT]}, sheets_noted, sheets_mark, [Hud.KEY_NAMES, UiInventory.NO_TITLE[0]])
+		step.call("dialogs")
 		ItemsScript.read_ahead(Game.storage, InventoryScript.class_of_actor(Game.storage, ahead_actor) if ahead_actor > 0 else 0)
+		step.call("things")
 		var read = _read_plan(quest)
+		step.call("the quest")
 		# the level area's name: its first text read is 0.25 s of the HUD's step (the storage
 		# keeps the record's texts once read)
 		if read is Dictionary and int(read.get("level_area", -1)) > 0:
 			Game.storage.text(int(read.level_area), "Name")
+		step.call("the area's name")
+		print("prologue: read before the world, ms: %s" % ", ".join(told))
 		return read
-	var started := Game.run(work, _start)
-	if not started:
-		get_tree().create_timer(0.5).timeout.connect(func(): _on_opened(true, ""))
+	var waited := Time.get_ticks_msec()
+	var for_whom: String = Game._job_from
+	while not Game.run(work, _start):
+		await get_tree().process_frame   # as soon as the worker is free (looked at each 0.5 s, some of it was lost)
+	if Time.get_ticks_msec() - waited > 30:
+		print("prologue: waited %d ms for the worker's job of %s" % [Time.get_ticks_msec() - waited, for_whom])
 
 
 static func _sno(v) -> int:

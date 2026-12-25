@@ -569,6 +569,7 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 	# every render resource a worker makes waits for the main loop's next turn, and 900 models took
 	# 33 s to parse there against 6 s here. Chunks and cells that come in play stay on the worker.
 	var on_main: bool = backdrop.is_empty() and not _check_models_on_worker
+	var early := {"todo": {}, "made": {}}
 	var started := Game.run(func():
 		var t_work := Time.get_ticks_msec()
 		Game.storage.set_texture_max_size(tex)
@@ -613,6 +614,13 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 				keys[key] = true
 			layout["keys"] = own_keys
 			_read_pictures(layout, colors)
+		# the models first: the main thread makes their nodes while the rest is read (_early_come)
+		var glbs := {}   # "appearance:look" -> the model's nodes (null: unreadable)
+		if on_main:
+			tp = Time.get_ticks_usec()
+			_models_read(keys.keys(), l, tex, glbs, true)
+			Game.prof("scene worker: models (%d)" % keys.size(), tp)
+			_early_come.call_deferred(early, glbs.duplicate())
 		# the ground fields' meshes and materials, off the main thread (every layer is known by now:
 		# one set of layer arrays for the load)
 		tp = Time.get_ticks_usec()
@@ -642,6 +650,7 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 			var keys_of: Dictionary = info.get("animations", {})
 			var app := int(info.get("appearance", -1))
 			var clips := {}
+			var th := Time.get_ticks_usec()
 			for k in [["idle", "AnimKey_Neutral"], ["run", "AnimKey_Run"], ["stunned", Combat.KEY_STUNNED]]:
 				clips[k[0]] = Game.storage.animation_clip(int(keys_of[k[1]]), app) if keys_of.has(k[1]) else {}
 			# the hero's fall (combat.gd _hero_falls): the death clip of his own anim sets
@@ -657,8 +666,12 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 			# and his appearance has solids, he falls by them, as the game's player does, and the
 			# knockdown clip is not needed. OURS (fight.hero_ragdoll): whether he does.
 			_hero_fall = {}
-			var hero_fight := Combat.new(Game.storage)
-			var hero_deaths: Dictionary = hero_fight.deaths(keys_of, hero_fight.topology_of(play_actor))
+			Game.prof("scene worker: hero's: first clips", th)
+			th = Time.get_ticks_usec()
+			var fight := Combat.new(Game.storage)
+			Game.prof("scene worker: hero's: the fight's records", th)
+			th = Time.get_ticks_usec()
+			var hero_deaths: Dictionary = fight.deaths(keys_of, fight.topology_of(play_actor))
 			var hero_fx: Dictionary = (hero_deaths.get(-1, {}) as Dictionary).get("fx", {})
 			if (Rules.flag("fight.hero_ragdoll", true) or Ragdoll.hero_check) and hero_fx.get("ragdoll", false):
 				var solids: Dictionary = Ragdoll.read(Game.storage, app)
@@ -670,7 +683,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 			# the class's basic attack (combat.gd hero_attack): its clip is the entry of the actor's
 			# anim sets under the power, the female's own where the set names one; the clip's
 			# contact frame goes along as "hit_at"
-			var fight := Combat.new(Game.storage)
+			Game.prof("scene worker: hero's: his deaths", th)
+			th = Time.get_ticks_usec()
 			var basic: Dictionary = fight.hero_attack(play_actor)
 			fight.potion_part()   # read here, on the worker (combat.gd drink)
 			if int(basic.get("anim", -1)) > 0:
@@ -719,6 +733,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 				keys["%d:0" % app] = true
 			_trace("play: grid %d columns (%s), actor %d %s, appearance %d, %d ms" % [cols, Game.storage.get_error(), play_actor,
 				info.get("name", "?"), app, Time.get_ticks_msec() - t0])
+			Game.prof("scene worker: hero's: attack and skills", th)
+			th = Time.get_ticks_usec()
 			# M8: a player's body from its parts; other actors use their appearance alone
 			var hero_parts: Array = info.get("hero_parts", [])
 			var hero_glbs := HeroBody.load_glbs(Game.storage, hero_parts) if hero_parts.size() > 1 else []
@@ -726,9 +742,13 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 				info["cloth_parts"] = HeroBody.load_cloth(Game.storage, hero_parts)
 			if not hero_glbs.is_empty():
 				_trace("play: hero body %s" % ", ".join(hero_parts.map(func(q): return String(q.name))))
+			Game.prof("scene worker: hero's: body", th)
+			th = Time.get_ticks_usec()
 			layouts[0]["hero"] = {"app": app, "clips": clips, "glbs": hero_glbs, "info": info}
 			# sound (area_sound.gd, step_sound.gd): what the records say, read here on the worker
 			layouts[0]["area_sound"] = AreaSound.read(Game.storage, layouts, -id if id < 0 else -1)
+			Game.prof("scene worker: hero's: the world's sounds", th)
+			th = Time.get_ticks_usec()
 			layouts[0]["step_sound"] = StepSound.read(Game.storage, play_actor, {"idle": int(keys_of.get("AnimKey_Neutral", -1)), "run": int(keys_of.get("AnimKey_Run", -1)), "attack": int(basic.get("anim", -1))})
 			# the sounds of the hero's own clips and their files, as the monsters' in _read_ambient
 			# (his steps are step_sound.gd's)
@@ -744,13 +764,14 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 					if got[0] != null:
 						hero_streams[int(snd)] = got[0]
 				layouts[0]["hero_clip_sound"] = {"actor": play_actor, "data": hero_snd, "streams": hero_streams, "ms": Time.get_ticks_msec() - t_hs}
+			Game.prof("scene worker: hero's: his sounds", th)
 			Game.prof("scene worker: hero", tp)
 			# M13: the markers' actors: their idle and walk clips, for those placed as their own
 			# appearance (an "Arrangement" actor places other models)
 			if not no_ambient:
 				var t1 := Time.get_ticks_msec()
 				var amb := {}
-				_read_ambient(layouts, {}, amb, l, tex)
+				_read_ambient(layouts, {}, amb, l, tex, false, fight)
 				layouts[0]["ambient"] = amb
 				# the monsters the layers' spawners put out later, for warm_spawners
 				var sets := Array(layer_sets)
@@ -758,7 +779,9 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 					for la in layout.get("layers", []):
 						if int(la.get("instances", 0)) == 0:
 							sets.append(int(la.get("marker_set", -1)))
-				layouts[0]["spawn_ahead"] = _spawner_actors(sets)
+				var ts := Time.get_ticks_usec()
+				layouts[0]["spawn_ahead"] = _spawner_actors(sets, fight)
+				Game.prof("scene worker: marker actors: the spawners'", ts)
 				Game.prof("scene worker: marker actors", t1 * 1000)
 				_trace("ambient: %d marker actors read, %d with an idle clip, %d ms" % [amb.size(),
 					amb.values().filter(func(v): return not v.is_empty()).size(), Time.get_ticks_msec() - t1])
@@ -816,14 +839,16 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 						parts[int(p.particle)] = Game.storage.particle(int(p.particle))
 		Game.prof("scene worker: particles", tp)
 		tp = Time.get_ticks_usec()
-		var glbs := {}   # "appearance:look" -> the model's nodes (null: unreadable)
-		_models_read(keys.keys(), l, tex, glbs, on_main)
+		_models_read(keys.keys().filter(func(k): return not glbs.has(k)), l, tex, glbs, on_main)
 		Game.save_flags()
 		Game.prof("scene worker: models (%d)" % keys.size(), tp)
 		Game.storage.set_texture_max_size(0)
 		_t_work = [t_work, Time.get_ticks_msec()]
 		return [layouts, glbs, colors, errors, parts],
 		func(r):
+			if is_same(early, _early):
+				_early = {}
+			(r[1] as Dictionary).merge(early.made, true)
 			if id != current_id or r[0].is_empty():
 				for t in (r[1] as Dictionary).values():
 					if t is Node:
@@ -838,12 +863,20 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 				Game.storage.set_texture_max_size(tex)   # as on the worker: the second layers' pictures
 				var models: Dictionary = r[1]
 				for k in models:
-					models[k] = _model_scene(models[k])
+					if models[k] is PackedByteArray:
+						models[k] = _model_scene(models[k], false)
+				var ts := Time.get_ticks_usec()
+				for k in models:
+					if models[k] != null:
+						_models_snowy += _layered_snow(models[k], _model_up.basis)
+				Game.prof("scene main: snow layers", ts)
 				Game.storage.set_texture_max_size(0)
 				Game.save_flags()
 				Game.prof("scene main: models' nodes (%d)" % models.size(), tm)
 			particle_defs = r[4]
 			_show(r[0], r[1], r[2], title))
+	if started:
+		_early = early
 	if started and not _chunk_job.is_empty():
 		_chunk_let_be()   # a chunk of the world before, between two stretches of its read
 	if not started:
@@ -877,11 +910,14 @@ func _ambient_order(layouts: Array) -> Array:
 # Worker: the clips (idle, walk, death, a door's opening) and a generated NPC's parts of the layouts'
 # marker actors, into `amb` (actor -> its entry, {} for one with nothing to play); those in `known`
 # were read before.
-func _read_ambient(layouts: Array, known: Dictionary, amb: Dictionary, l: int, tex: int, no_cap := false) -> void:
-	var fight := Combat.new(Game.storage)
+func _read_ambient(layouts: Array, known: Dictionary, amb: Dictionary, l: int, tex: int, no_cap := false, by = null) -> void:
+	var fight = by if by != null else Combat.new(Game.storage)
 	var whom := _ambient_order(layouts)
 	for act in whom[0]:
+		var tp := Time.get_ticks_usec()
 		_read_ambient_one(int(act), fight, whom[1], known, amb, l, tex, no_cap)
+		if Time.get_ticks_usec() - tp > 300000:   # ours: worth a line of its own
+			print("scenes: actor %d read in %d ms" % [int(act), (Time.get_ticks_usec() - tp) / 1000])
 
 
 # Worker: one marker actor's clips, sounds, deaths and looks, into `amb`.
@@ -1085,11 +1121,34 @@ func _models_read(keys: Array, l: int, tex: int, into: Dictionary, bytes := fals
 	return true
 
 
+# A load's models as the worker hands them over: their nodes are made here, EARLY_MS a frame, while it reads
+# the rest (the walk grid, the hero, the actors: some 20 s in which this thread had nothing to do).
+# Ours; little enough for the worker's own meshes and pictures, which wait for this thread's next frame.
+const EARLY_MS := 12.0
+var _early := {}   # {todo: key -> bytes, made: key -> node}
+func _early_come(early: Dictionary, glbs: Dictionary) -> void:
+	early.todo = glbs
+
+
+func _early_tick() -> void:
+	if _early.is_empty():
+		return
+	var t0 := Time.get_ticks_usec()
+	var todo: Dictionary = _early.todo
+	for k in todo.keys():
+		if Time.get_ticks_usec() - t0 >= EARLY_MS * 1000.0:
+			break
+		_early.made[k] = _model_scene(todo[k], false)
+		todo.erase(k)
+	Game.part("a load's models", t0)
+
+
 var _model_up := Transform3D.IDENTITY
 var _have_up := false
 var _models_snowy := 0
 var _models_small := 0
-func _model_scene(glb: PackedByteArray) -> Node3D:
+# Without `snow`: the second layers (_layered_snow, which reads the game's files) are left to the caller.
+func _model_scene(glb: PackedByteArray, snow := true) -> Node3D:
 	if glb.is_empty():
 		return null
 	var tp := Time.get_ticks_usec()
@@ -1114,7 +1173,8 @@ func _model_scene(glb: PackedByteArray) -> Node3D:
 				_model_up = (c as Node3D).transform
 				_have_up = true
 			(c as Node3D).transform = Transform3D.IDENTITY
-	_models_snowy += _layered_snow(scene, _model_up.basis)
+	if snow:
+		_models_snowy += _layered_snow(scene, _model_up.basis)
 	Game.prof("scene worker: snow layers", tp)
 	tp = Time.get_ticks_usec()
 	_models_small += _no_small_shadows(scene)
@@ -1772,6 +1832,7 @@ func _vat_materials(mesh: Mesh) -> Array:
 
 
 func _process(delta: float) -> void:
+	_early_tick()
 	var tf := Time.get_ticks_usec()
 	_vat_step()
 	Game.part("effect surfaces looked for", tf)
@@ -4132,6 +4193,8 @@ func _exit_tree() -> void:
 	if not _chunk_job.is_empty():
 		_chunk_let_be()
 	_late_drop(_late_job)
+	_late_drop({"models": _early.get("made", {})})
+	_early = {}
 	_late_job = {}
 	print("scenes: leaving, %d models kept" % _stream_models.size())
 	for t in _stream_models.values() + _models_dying:
@@ -4156,9 +4219,9 @@ var _placed: Node3D = null      # holds the actors put down in play (scene space
 
 # Worker: the monsters the spawner markers of `sets` put out (combat.gd placements: the spawner
 # actor's ptGizmoData[0].snoSpawnActor), each once.
-func _spawner_actors(sets: Array) -> Array:
+func _spawner_actors(sets: Array, by = null) -> Array:
 	var out := []
-	var fight := Combat.new(Game.storage)
+	var fight = by if by != null else Combat.new(Game.storage)
 	for ms in sets:
 		if int(ms) <= 0:
 			continue
