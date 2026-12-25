@@ -22,7 +22,7 @@ const AttributeTable = preload("res://viewer/attribute_table.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 
-const REVISION := 3                  # raised when this file reads more
+const REVISION := 4                  # raised when this file reads more
 const LANGUAGE := "enus"
 const POWERS := 29
 const KITS := 39
@@ -35,14 +35,22 @@ const ELEMENTS := {"physical": 0, "fire": 1, "lightning": 2, "cold": 3, "poison"
 # What the words of a condition ask of the two in the fight (stats.gd fight_state; "|": either).
 const WHEN := {"elites": "elite", "elite enemies": "elite", "injured enemies": "low", "healthy enemies": "high",
 	"healthy and injured enemies": "low|high", "injured and healthy enemies": "low|high", "enemies that are not healthy": "not_high",
-	"close enemies": "near", "nearby enemies": "near", "distant enemies": "far"}
+	"close enemies": "near", "nearby enemies": "near", "distant enemies": "far",
+	"crowd controlled enemies": "cc", "slowed enemies": "cc0", "immobilized enemies": "cc1", "stunned enemies": "cc2", "dazed enemies": "cc7",
+	"chilled enemies": "cc9", "frozen enemies": "cc10", "knocked down enemies": "cc11", "feared enemies": "cc13", "vulnerable enemies": "vulnerable",
+	"crowd controlled or vulnerable enemies": "cc|vulnerable", "chilled or frozen enemies": "cc9|cc10", "frozen or stunned enemies": "cc10|cc2",
+	"stunned or knocked down enemies": "cc2|cc11", "bleeding enemies": "dot0", "burning enemies": "dot1", "poisoned enemies": "dot4",
+	"enemies affected by damage over time": "dot", "enemies affected by your damage over time effects": "dot", "enemies affected by your damage over time effect": "dot",
+	"enemies afflicted with any damage over time effects": "dot"}
 const KIND := {"damage": "damage", "critical strike damage": "crit_damage", "critical strike damage bonus": "crit_damage",
 	"critical strike chance": "crit_chance", "critical hit chance": "crit_chance", "attack speed": "speed",
 	"damage reduction": "reduction", "armor": "armor", "total armor": "armor", "maximum life": "life",
 	"resistance to all elements": "resist", "all resistances": "resist", "all resistance": "resist", "dodge chance": "dodge",
 	"block chance": "block", "all stats": "all_stats", "strength": "strength", "intelligence": "intelligence",
 	"willpower": "willpower", "dexterity": "dexterity"}
-const OF_SKILLS := ["damage", "crit_damage", "crit_chance", "speed", "gain", "cost", "cooldown", "wait", "on_kill"]     # what a line may give to some blows only
+# Damage over time, by the names the game has for each element's ("dot" lines: stats.gd damage_factor).
+const DOTS := {"damage over time": [], "bleeding damage": [0], "burning damage": [1], "poisoning damage": [4], "corrupting damage": [5]}
+const OF_SKILLS := ["damage", "crit_damage", "crit_chance", "speed", "gain", "cost", "cooldown", "wait", "on_kill", "dot"]     # what a line may give to some blows only
 # The hero's own numbers, whatever he strikes: the attributes they go to, [a flat number, a percentage].
 const PLAIN := {"armor": ["Armor_Bonus", "Armor_Percent"], "life": ["Hitpoints_Max_Bonus", "Hitpoints_Max_Percent_Bonus"],
 	"resist": ["Resistance_All_Bonus", "Resistance_All_Bonus_Percent"], "dodge": ["Dodge_Chance_Bonus", "Dodge_Chance_Bonus"],
@@ -111,7 +119,7 @@ static func lines(storage) -> Dictionary:
 	return _lines[file]
 
 
-## {"lines": {SNO: [lines]}, "read": descriptions looked at, "gains", "runes"}, {} without English texts.
+## {"lines": {SNO: [lines]}, "read": descriptions looked at, "gains", "runes", "lays"}, {} without English texts.
 static func make(storage) -> Dictionary:
 	var with := new()
 	var ids := {"Power_": {}, "Affix_": {}}
@@ -173,7 +181,7 @@ static func make(storage) -> Dictionary:
 			kept.append(g)
 		if not kept.is_empty():
 			out[l[0]] = kept
-	return {"lines": out, "read": looked, "gains": with._gains(storage), "runes": with._runes(storage)}
+	return {"lines": out, "read": looked, "gains": with._gains(storage), "runes": with._runes(storage), "lays": with._lays(storage)}
 
 
 static func _labelled(texts: Dictionary, label: String) -> String:
@@ -461,6 +469,8 @@ func _kind(t: String) -> Dictionary:
 	var of := _kind_of_resource(t)
 	if not of.is_empty():
 		return of
+	if DOTS.has(t):
+		return {"what": "dot"} if (DOTS[t] as Array).is_empty() else {"what": "dot", "elements": (DOTS[t] as Array).duplicate()}
 	if KIND.has(t):
 		return {"what": KIND[t]}
 	if t == "non-physical damage":
@@ -508,7 +518,15 @@ func _weapons(t: String) -> Array:
 # Left out: "Lucky Hit" and every other chance, and events the game here has not (a corpse, a form, a shield).
 const FOES := {"an enemy": "", "enemies": "", "an elite": "elite", "elites": "elite", "an elite enemy": "elite", "elite enemies": "elite",
 	"a healthy enemy": "high", "healthy enemies": "high", "an injured enemy": "low", "injured enemies": "low",
-	"a close enemy": "near", "close enemies": "near", "a distant enemy": "far", "distant enemies": "far"}
+	"a close enemy": "near", "close enemies": "near", "a distant enemy": "far", "distant enemies": "far",
+	"a crowd controlled enemy": "cc", "crowd controlled enemies": "cc", "a stunned enemy": "cc2", "a frozen enemy": "cc10", "a chilled enemy": "cc9",
+	"a vulnerable enemy": "vulnerable", "vulnerable enemies": "vulnerable", "a bleeding enemy": "dot0", "a burning enemy": "dot1", "a poisoned enemy": "dot4",
+	"frozen enemies": "cc10", "stunned enemies": "cc2", "poisoned enemies": "dot4", "burning enemies": "dot1", "bleeding enemies": "dot0",
+	"an enemy affected by a damage over time effect": "dot"}
+# What lays a state on a foe: the events "control" (its kinds; none: any), "dotted" (damage over time begins), "dot" (it
+# falls) and "vulnerable" (combat.gd _lay_on).
+const LAYING := {"crowd control": [], "crowd controlling": [], "slow": [0], "slowing": [0], "immobilize": [1], "immobilizing": [1], "stun": [2], "stunning": [2],
+	"daze": [7], "dazing": [7], "chill": [9], "chilling": [9], "freeze": [10], "freezing": [10], "knock down": [11], "knocking down": [11], "fear": [13], "fearing": [13]}
 const DAMAGE_TAKEN := "(?:(?:all )?(?:the )?(?<of>\\S+ )?damage (?:an enemy takes|the enemy takes|enemies take|they take|it takes)(?: from you)?|(?:all )?(?:the )?damage you (?:do|deal) to them)"
 const RESOURCES := "(?:mana|fury|spirit|energy|essence|vigor|faith|wrath|primary resource)"
 
@@ -550,6 +568,28 @@ func _event(t: String) -> Dictionary:
 		return {"event": "block"}
 	if _all("(?:using|use|drinking|drink) a healing potion|healing potions", t) != null:
 		return {"event": "potion"}
+	if _all("(?:dealing|deal) damage over time", t) != null:
+		return {"event": "dot"}
+	var begins := _all("(?:inflicting|inflict|applying|apply) (?:a )?damage over time(?: effects?)?(?: (?:on|to) (.+))?", t)
+	if begins != null:
+		return _foe_event("dotted", begins.get_string(1), "")
+	begins = _all("(?:making|make) (.+) vulnerable", t)
+	if begins != null:
+		return _foe_event("vulnerable", begins.get_string(1), "")
+	if _all("(?:inflicting|inflict) (?:a )?crowd control", t) != null:
+		return {"event": "control"}
+	begins = _all("([a-z ,]+?) (an enemy|enemies|an elite|elites|an elite enemy|elite enemies)", t)
+	if begins != null:
+		var kinds := []
+		var known := true
+		for w in _split(", or |, | or ", begins.get_string(1)):
+			known = known and LAYING.has(w)
+			kinds.append_array(LAYING.get(w, []))
+		if known:
+			var laid_on := _foe_event("control", begins.get_string(2), "")
+			if not kinds.is_empty() and not laid_on.is_empty():
+				laid_on["cc"] = kinds
+			return laid_on
 	if _all("(?:taking|take) (?:direct )?damage", t) != null:
 		return {"event": "hurt"}
 	if _all("(?:taking|take) (?:elemental|non-physical) damage", t) != null:
@@ -891,6 +931,11 @@ func _runes(storage) -> Dictionary:
 			d["why"] = text
 		else:
 			d["is" if part == "condition" else "lines"] = got
+		# damage over time falls without end: its rune gives once in the wait the record names
+		if part == "condition" and d.has("is") and got.get("on", [{}])[0].get("event", "") == "dot":
+			d["is"]["rest"] = d.wait
+		if part == "effect":
+			d["over"] = rune_over(_labelled(storage.texts(int(e.id)), "runeoverflowbehavior"))
 		out[int(e.id)] = d
 	return out
 
@@ -905,6 +950,8 @@ func rune_condition(s: String) -> Dictionary:
 	var m := _all("become injured or crowd controlled\\. \\(cooldown: %s seconds\\)" % NUMBER, s)
 	if m != null:
 		return {"kind": "injured", "rest": float(m.get_string(1))}
+	if _all("inflict a crowd control, gain double offering if it isn't a slow or chill", s) != null:
+		return {"kind": "event", "on": [{"event": "control", "twice_but": [0, 9]}]}
 	var out := {"kind": "event"}
 	m = _all("stores offering every %s seconds?\\. cast an? (.+) to gain the stored offering\\. \\(up to (\\d+) offering\\)" % NUMBER, s)
 	if m != null:
@@ -993,12 +1040,14 @@ static func given_types(storage) -> Array:
 
 
 static func _keep_rest(file: String, got: Dictionary) -> void:
-	var out := {"gains": {}, "runes": {}, "types": []}
+	var out := {"gains": {}, "runes": {}, "types": [], "lays": {}}
 	for id in got.get("gains", {}):
 		out.gains[int(id)] = got.gains[id]
 		for g in got.gains[id]:
 			if String(g["if"]) == "" and not out.types.has(int(g.type)):
 				out.types.append(int(g.type))
+	for id in got.get("lays", {}):
+		out.lays[int(id)] = got.lays[id]
 	for id in got.get("runes", {}):
 		var d: Dictionary = got.runes[id]
 		out.runes[int(id)] = d
@@ -1008,9 +1057,124 @@ static func _keep_rest(file: String, got: Dictionary) -> void:
 
 
 static func _whole_numbers(d: Dictionary) -> void:
-	for k in ["tags", "not_tags", "powers", "elements", "not_elements", "weapons"]:
+	for k in ["tags", "not_tags", "powers", "elements", "not_elements", "weapons", "cc", "twice_but"]:
 		if d.has(k):
 			d[k] = (d[k] as Array).map(func(x): return int(x))      # JSON has fractions only
+
+
+# ---- what a skill's blow leaves on a foe, by its own description ---------------------------------
+# "dealing {payload:STOMP} damage and Stunning surrounding enemies for {buffduration:STUN} seconds": the words name
+# the state, its numbers are the record's. A name in braces, hashed (GameText.token_hash), is the dwID of one of the
+# record's arBuffs. A skill's entry:
+#   cc          the kind of control (states.gd), with seconds and v (how much: a slow, a chill), formulas
+#   dot         the dwID of the buff whose tDOT it is
+#   vulnerable  with seconds, or without: the globals' time
+#   chance, every   "with a [n|%|] chance", "Every [n]th"
+# "@<dwID>" in place of a formula: that buff's tDuration.
+# HYPOTHESIS: the blow that is counted lays all the description names at once ("over 5 seconds", "continually").
+# Left out: "{if:...}" (the tree's upgrades), paragraphs "Passive:" and "Next, ...", sentences with a condition.
+const LAID := [[0, "slow(?:s|ed|ing)?\\b(?! moves)"], [1, "immobiliz\\w+"], [2, "stun(?:s|ned|ning)?\\b"], [7, "daz(?:es?|ed|ing)\\b"],
+	[9, "chill(?:s|ed|ing)?\\b"], [10, "fr(?:eez\\w+|ozen)\\b"], [11, "knock\\w* down"], [13, "fear(?:s|ed|ing)?\\b"]]
+const SHOWN := "(\\[+[^\\]]*\\]+|\\{[^}]*\\})"
+const HELD_BACK := "(?i)\\b(?:if|when|whenever|while(?! applying)|after|against|terrain)\\b|damage to (?:frozen|chilled|stunned|slowed)|\\bto (?:frozen|vulnerable) enemies"
+
+
+func _lays(storage) -> Dictionary:
+	var out := {}
+	for n in names:
+		for id in names[n]:
+			var got := laid(_labelled(storage.texts(id), "desc")) if not out.has(id) else []
+			if not got.is_empty():
+				out[id] = got
+	return out
+
+
+# The description of a skill with no upgrade.
+static func bare(raw: String) -> String:
+	const IN := "(?:(?!\\{if:|\\{/if\\}|\\{else\\}).)*"
+	var was := ""
+	while was != raw:
+		was = raw
+		raw = _rx("(?s)\\{if:[^{}]*\\}%s\\{else\\}(%s)\\{/if\\}" % [IN, IN]).sub(raw, "$1", true)
+		raw = _rx("(?s)\\{if:[^{}]*\\}%s\\{/if\\}" % IN).sub(raw, "", true)
+	return _rx("\\{if:[^}]*\\}|\\{else\\}|\\{/if\\}").sub(raw, "", true)
+
+
+static func _shown(x: String) -> String:
+	x = x.lstrip("[").rstrip("]")
+	var f := x.get_slice("|", 0).strip_edges()
+	var m := _all("(?i)\\{?\\s*buffduration:([^}]+)\\}?", f)
+	if m != null:
+		return "@%d" % GameText.token_hash(m.get_string(1))
+	f = _rx("[{}]").sub(f, "", true).replace("Script Formula ", "SF_").strip_edges()
+	return "(%s) / 100" % f if x.contains("|") and x.get_slice("|", 1).contains("%") or x.get_slice("|", 2).contains("%") else f
+
+
+static func laid(raw: String) -> Array:
+	var out := []
+	var s := _rx("\\{(?:/?[cub](?:_\\w+)?|c:\\w+)\\}").sub(bare(raw), "", true)
+	s = _rx("\\|4[^;]*;").sub(s, "seconds", true)
+	for q in _split("[\\r\\n]+", s):
+		if _rx("(?i)^\\s*(?:\\{icon[^}]*\\}\\s*)?(?:passive|next)\\b").search(q) != null:
+			continue
+		for p in _split("(?<=[.!])\\s+", q):
+			if _rx(HELD_BACK).search(p) != null:
+				continue
+			var also := {}
+			var m := _rx("(?i)with an? %s chance" % SHOWN).search(p)
+			if m != null:
+				also["chance"] = _shown(m.get_string(1))
+			m = _rx("(?i)every %sth " % SHOWN).search(p)
+			if m != null:
+				also["every"] = _shown(m.get_string(1))
+			for d in _rx("(?i)\\{dot:([^}]+)\\}").search_all(p):
+				out.append({"dot": GameText.token_hash(d.get_string(1))}.merged(also))
+			for w in LAID:
+				m = _rx("(?i)" + String(w[1])).search(p)
+				if m == null:
+					continue
+				var rest := p.substr(m.get_end())
+				var one := {"cc": w[0]}.merged(also)
+				var time := _rx("\\bfor %s%s" % [SHOWN, "" if w[0] == 9 else " seconds?"]).search(rest)
+				if time == null and w[0] != 9 and w[0] != 0:      # "for {n} seconds, Stunning them"
+					time = _rx("\\bfor %s seconds?" % SHOWN).search(p.left(m.get_start()))
+				if time == null:
+					continue
+				var number := _shown(time.get_string(1))
+				if w[0] == 9:
+					if not number.ends_with("/ 100"):
+						continue
+					one["v"] = number
+				else:
+					one["seconds"] = number
+				if w[0] == 0:
+					var much := _rx("\\bby %s" % SHOWN).search(rest)
+					if much == null:
+						continue
+					one["v"] = _shown(much.get_string(1))
+				out.append(one)
+			m = _rx("(?i)\\bvulnerable\\b(?: for %s seconds?)?" % SHOWN).search(p)
+			if m != null:
+				var open := {"vulnerable": true}.merged(also)
+				if m.get_string(1) != "":
+					open["seconds"] = _shown(m.get_string(1))
+				out.append(open)
+	return out
+
+
+## A power's SNO -> what its blow lays (_lays).
+static func lays(storage) -> Dictionary:
+	return _rest(storage).get("lays", {})
+
+
+# How a rune's effect takes more offering than it asks for, by its own words ("RuneOverflowBehavior"): "Increased
+# Duration", "Gain Multiple Stacks", "Store Excess Offering", "Increased Resource Restored"; "" when it says nothing.
+static func rune_over(words: String) -> String:
+	words = words.to_lower()
+	for k in [["store", "store"], ["duration", "seconds"], ["multiple", "stacks"], ["increase", "amount"], ["further", "amount"], ["more", "amount"]]:
+		if words.contains(k[0]):
+			return k[1]
+	return ""
 
 
 # ---- worn -------------------------------------------------------------------------------------

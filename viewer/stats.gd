@@ -36,6 +36,12 @@ func _init(p_storage) -> void:
 		most_block = float(g.ptContent[0].get("flMaxBlockDamageReductionPercentCap", 0.0))
 		most_attack_speed = float(g.ptContent[0].get("flAttackSpeedBonusPassiveCap", 1.0))
 		most_resistance = float(g.ptContent[0].get("flMaxResistanceReduction", 0.0))
+		var of: Dictionary = g.ptContent[0]
+		most_less_wait = float(of.get("flCooldownReductionPercentageCap", 1.0))
+		hit_gap = float(of.get("flResourceOnHitCooldown", 0.0))
+		for k in [["chill_least", "flMinChillSlowAmount"], ["chill_most", "flMaxChillSlowAmount"], ["chill_seconds", "flChillDuration"], ["freeze_seconds", "flFrozenDuration"],
+				["vulnerable", "flVulnerableDamageBonus"], ["vulnerable_seconds", "flVulnerableDurationSeconds"]]:
+			state_numbers[k[0]] = float(of.get(k[1], 0.0))
 	var t = JSON.parse_string(storage.record_json(LEVEL_SCALING))
 	if t is Dictionary and t.get("ptData") is Array and not (t.ptData as Array).is_empty():
 		for r in t.ptData[0].get("tEntries", []):
@@ -150,6 +156,38 @@ func weapon_damage(level: int) -> float:
 # combat.gd's to draw (crit_chance, crit_factor); a monster's armour is not counted.
 # `roll` in 0..1 picks the place in the spread (0.5: the middle).
 var damage_variance := 0.0
+var most_less_wait := 1.0        # flCooldownReductionPercentageCap (hero_resource.gd)
+var hit_gap := 0.0               # flResourceOnHitCooldown, s
+# The states' numbers of the globals (states.gd), and the most a body is slowed: Movement_Scalar_Reduction_Total's
+# "Min(0.8, ...)" in the attribute table (slow_most).
+var state_numbers := {"chill_least": 0.0, "chill_most": 0.0, "chill_seconds": 0.0, "freeze_seconds": 0.0, "vulnerable": 0.0, "vulnerable_seconds": 0.0, "slow_most": 1.0}
+var _slow_read := false
+func numbers_of_states() -> Dictionary:
+	if not _slow_read:
+		_slow_read = true
+		var m := RegEx.create_from_string("Min\\(([0-9.]+), *Movement_Scalar_Reduction_Percent").search(String(_attribute_row("Movement_Scalar_Reduction_Total").get("formula", "")))
+		if m != null:
+			state_numbers.slow_most = float(m.get_string(1))
+	return state_numbers
+
+
+# How long a state of `kind` lasts on a foe, laid by `basic`. HYPOTHESIS: the lines of longer control add up.
+func state_seconds(kind: int, basic: Dictionary, seconds: float) -> float:
+	return seconds * maxf(0.0, 1.0 + _gives("CC_Duration_Bonus_Percent") + _gives("CC_Duration_Bonus_Percent_Per_Type", kind)
+		+ _tag_gives("CC_Duration_Bonus_Percent_All_Per_Skill_Tag", basic) + _gives("CC_Duration_Bonus_Percent_Per_Power", int(basic.get("power", 0))))
+
+
+# The share of a control's time the hero suffers.
+func suffers(kind: int) -> float:
+	return clampf(1.0 - _gives("CC_Duration_Reduction"), 0.0, 1.0) * clampf(1.0 - _gives("CC_Duration_Reduction_Per_Type", kind), 0.0, 1.0)
+
+
+# What an entry of power_use's "lays" with a "dot" deals in a second. HYPOTHESIS: worked out as it is laid, from the
+# foe's and the hero's state then; it is never a critical blow; the lines of damage over time add into the plain group.
+func dot_damage(l: Dictionary, basic: Dictionary, level: int, state := {}) -> float:
+	return hit_damage(basic.merged({"scalar": l.scalar, "class_scalar": l.class_scalar, "damage_type": l.damage_type, "dot": true}, true), level, 0.5, state)
+
+
 func hit_damage(basic: Dictionary, level: int, roll := 0.5, state := {}) -> float:
 	var row: Dictionary = _rows.get(level, {})
 	var cs: Array = row.get("flClassBaseDamageScalar", [])
@@ -158,7 +196,8 @@ func hit_damage(basic: Dictionary, level: int, roll := 0.5, state := {}) -> floa
 	var v := float(basic.get("variance", 0.0))
 	if v <= 0.0:
 		v = damage_variance
-	return float(basic.get("scalar", 1.0)) * weapon_damage(level) * k * (1.0 + v * (2.0 * clampf(roll, 0.0, 1.0) - 1.0)) * damage_factor(basic, level, state)
+	return float(basic.get("scalar", 1.0)) * weapon_damage(level) * k * (1.0 + v * (2.0 * clampf(roll, 0.0, 1.0) - 1.0)) * damage_factor(basic, level, state) \
+		* (1.0 + (float(state_numbers.vulnerable) if _is(state, "vulnerable") else 0.0))      # flVulnerableDamageBonus, a factor of its own
 
 
 # ---- the hero's attributes: what the things he wears give in a fight ------------------------
@@ -402,19 +441,23 @@ func damage_factor(basic: Dictionary, level: int, state := {}) -> float:
 	var power := int(basic.get("power", -1))
 	var plain := _gives("Damage_Percent_All_From_Skills") + _gives("Damage_Type_Percent_Bonus", t)
 	var k := (1.0 + _gives("Main_Hand_Damage_Percent_Bonus")) * (1.0 + _gives("Multiplicative_Damage_Percent_All_From_Skills")) \
-		* (1.0 + _gives("Multiplicative_Damage_Type_Percent_Bonus", t)) * (1.0 + _gives("Multiplicative_Direct_Damage_Percent_Bonus")) \
+		* (1.0 + _gives("Multiplicative_Damage_Type_Percent_Bonus", t)) * (1.0 + (_gives("Multiplicative_Direct_Damage_Percent_Bonus") if not basic.get("dot", false) else 0.0)) \
 		* (1.0 + _gives("Bucketed_Multiplicative_Damage")) * (1.0 + _gives("Bucketed_Multiplicative_Damage_Type", t))
+	if basic.get("dot", false):
+		var over := _told_gives("dot", basic, state, t)
+		plain += _gives("DOT_DPS_Bonus_Percent") + _gives("DOT_DPS_Bonus_Percent_Per_Damage_Type", t) + over[0]
+		k *= (1.0 + _gives("Multiplicative_DOT_DPS_Bonus_Percent")) * (1.0 + _gives("Multiplicative_DOT_DPS_Bonus_Percent_Per_Damage_Type", t)) * over[1]
 	if t != 0:
 		plain += _gives("NonPhysical_Damage_Percent_Bonus")
 		k *= 1.0 + _gives("Multiplicative_Nonphysical_Damage_Percent_Bonus")
 	if power > 0:
 		plain += _gives("Power_Damage_Percent_Bonus", power)
 		k *= 1.0 + _gives("Multiplicative_Power_Damage_Percent_Bonus", power)
-	plain += _tag_gives("Damage_Percent_Bonus_Per_Skill_Tag", basic) + _weapon_gives("Damage_Percent_Bonus_Per_Weapon_Requirement") + _state_gives(STATE_DAMAGE, state)
+	plain += _tag_gives("Damage_Percent_Bonus_Per_Skill_Tag", basic) + _weapon_gives("Damage_Percent_Bonus_Per_Weapon_Requirement") + _state_gives(STATE_DAMAGE + LAID_DAMAGE, state)
 	k *= 1.0 + _tag_gives("Multiplicative_Damage_Percent_Bonus_Per_Skill_Tag", basic)
-	for l in STATE_DAMAGE:
+	for l in STATE_DAMAGE + LAID_DAMAGE:
 		if _is(state, l[1]):
-			k *= 1.0 + _gives("Multiplicative_" + String(l[0]))
+			k *= 1.0 + _gives("Multiplicative_" + String(l[0]), l[2] if l.size() > 2 else -1)
 	if _is(state, "elite"):
 		plain += _gives("Damage_Type_Percent_Bonus_Vs_Elites", t)
 	if _is(state, "high"):
@@ -430,7 +473,7 @@ func damage_factor(basic: Dictionary, level: int, state := {}) -> float:
 # The chance (0..1) that a blow is a critical one, and what it is multiplied by then.
 var crit_damage := 0.0   # flPlayerCritDamageScalar
 func crit_chance(basic: Dictionary, state := {}) -> float:
-	var asked := _tag_gives("Crit_Percent_Bonus_Per_Skill_Tag", basic) + _weapon_gives("Crit_Percent_Bonus_Per_Weapon_Requirement") + _state_gives(STATE_CRIT, state)
+	var asked := _tag_gives("Crit_Percent_Bonus_Per_Skill_Tag", basic) + _weapon_gives("Crit_Percent_Bonus_Per_Weapon_Requirement") + _state_gives(STATE_CRIT + LAID_CRIT, state)
 	if _is(state, "elite"):
 		asked += _gives("Damage_Type_Crit_Percent_Bonus_Vs_Elites", int(basic.get("damage_type", 0)))
 	var by_powers := _told_gives("crit_chance", basic, state, int(basic.get("damage_type", 0)))
@@ -441,7 +484,7 @@ func crit_chance(basic: Dictionary, state := {}) -> float:
 # HYPOTHESIS: the critical damage of a skill's tag, a weapon kind and a distance adds to Crit_Damage_Percent.
 func crit_factor(basic: Dictionary, state := {}) -> float:
 	var t := int(basic.get("damage_type", 0))
-	var asked := _tag_gives("Crit_Damage_Percent_Per_Skill_Tag", basic) + _weapon_gives("Crit_Damage_Percent_Per_Weapon_Requirement") + _state_gives(STATE_CRIT_DAMAGE, state)
+	var asked := _tag_gives("Crit_Damage_Percent_Per_Skill_Tag", basic) + _weapon_gives("Crit_Damage_Percent_Per_Weapon_Requirement") + _state_gives(STATE_CRIT_DAMAGE + LAID_CRIT_DAMAGE, state)
 	var by_powers := _told_gives("crit_damage", basic, state, t)
 	asked += by_powers[0]
 	var own: float = by_powers[1]
@@ -467,9 +510,9 @@ func let_through(level: int, damage_type := 0, state := {}) -> float:
 	var r := _taken(_number("Resistance_Total", level, damage_type), float(row.get("nResistanceDampingFactor", 0)), float(row.get("flResistanceDamageReductionScalar", 0.0)), most_resistance)
 	var more: float = _told_gives("reduction", {}, state, damage_type)[1]
 	for l in [["Damage_Reduction_From_Near", "near"], ["Damage_Reduction_From_Far", "far"], ["Damage_Percent_Reduction_From_Elites", "elite"],
-			["Damage_Reduction_At_Low_Health", "own_low"], ["Damage_Reduction_At_High_Health", "own_high"]]:
+			["Damage_Reduction_At_Low_Health", "own_low"], ["Damage_Reduction_At_High_Health", "own_high"]] + LAID_REDUCTION:
 		if _is(state, l[1]):
-			more *= clampf(1.0 - _gives(l[0]), 0.0, 1.0)
+			more *= clampf(1.0 - _gives(l[0], l[2] if l.size() > 2 else -1), 0.0, 1.0)
 	for l in [["Damage_Increase_From_Near", "near"], ["Damage_Increase_From_Far", "far"]]:
 		if _is(state, l[1]):
 			more *= maxf(0.0, 1.0 + _gives(l[0]))
@@ -593,8 +636,22 @@ func _state_gives(lines: Array, state: Dictionary) -> float:
 	var sum := 0.0
 	for l in lines:
 		if _is(state, l[1]):
-			sum += _gives(l[0])
+			sum += _gives(l[0], l[2] if l.size() > 2 else -1)
 	return sum
+
+
+# The lines that ask for what is laid on the foe (states.gd of): the parameter "CC Type" is the kind of control, the
+# parameter "Element" the kind of damage over time.
+static func _per_kind(name: String, what: String, most: int) -> Array:
+	return range(most).map(func(i): return [name, "%s%d" % [what, i], i])
+
+
+static var LAID_DAMAGE: Array = _per_kind("Damage_Percent_Bonus_Vs_CC_Target", "cc", 14) + _per_kind("Damage_Percent_Bonus_Against_Dot_Type", "dot", 7) \
+	+ [["Damage_Percent_Bonus_Vs_CC_All", "cc"], ["Vulnerable_Health_Damage_Bonus", "vulnerable"], ["Damage_Bonus_Percent_To_Weakened", "cc5"]]
+static var LAID_CRIT: Array = _per_kind("Crit_Percent_Bonus_Vs_CC_Target", "cc", 14) + [["Crit_Percent_Bonus_Vs_CC_Target_Any", "cc"], ["Crit_Percent_Bonus_To_Vulnerable", "vulnerable"]]
+static var LAID_CRIT_DAMAGE: Array = [["Crit_Damage_Percent_Bonus_Vs_CC_Target_Any", "cc"], ["Crit_Damage_Percent_Bonus_To_Vulnerable", "vulnerable"]]
+static var LAID_REDUCTION: Array = _per_kind("Damage_Percent_Reduction_From_Dotted_Enemy", "dot", 7) + _per_kind("Damage_Percent_Reduction_From_CCed_Target", "cc", 14) \
+	+ [["Damage_Percent_Reduction_From_CCed_Target_Any", "cc"], ["Damage_Percent_Reduction_From_Vulnerable_Target", "vulnerable"], ["Damage_Reduction_While_Crowd_Controlled", "own_cc"]]
 
 
 # ---- what legendary powers give all the time ---------------------------------------------------
@@ -815,6 +872,7 @@ static func _tags_of(p: Dictionary) -> Array:
 #                   the reductions counts for it
 #   "gives"         what it gives back, by its description (power_lines.gd gains): [{type, v, per}]. HYPOTHESIS:
 #                   PowerFinalizedAttackSpeed in such a number is 1, the clip's own speed
+#   "lays"          what its blow leaves on the foe (_lays_of)
 #   "cast"          snoCastingEffectGroup; "damage_type": eDamageType; "learned": bMustBeLearned
 #   "tags"          the hashes of tPrimaryTag and arSkillTags (rows of the table SkillTags: Bash has
 #                   Skill_Primary_Basic, Skill_Bludgeoning, Skill_Martial), without the bSearchOnly ones
@@ -888,6 +946,49 @@ func power_use(actor: int, sno: int, rank := 1) -> Dictionary:
 		var v = formula_value(p, String(g.f), 0, rank, {"PowerFinalizedAttackSpeed": 1.0})
 		if holds != null and float(holds) != 0.0 and v != null:
 			(out.gives as Array).append({"type": int(g.type), "v": float(v), "per": String(g.per)})
+	out["lays"] = _lays_of(p, PowerLines.lays(storage).get(sno, []), rank)
+	return out
+
+
+# The states a skill's description names (power_lines.gd lays), with the record's numbers: [{cc, seconds, v} | {dot,
+# seconds, scalar (a second's share of the weapon's damage), class_scalar, damage_type, stacks} | {vulnerable, seconds
+# (0: the globals')}], with chance and every. One whose numbers do not come out is left out.
+# HYPOTHESIS: a bonus named in such a formula (an attribute, a season's thing) is 0; a buff's eDamageType 0 is the skill's own kind.
+func _lays_of(p: Dictionary, said: Array, rank: int) -> Array:
+	var out := []
+	var buffs := {}
+	for b in p.get("arBuffs", []):
+		if b is Dictionary:
+			buffs[int(b.get("dwID", 0)) & 0xFFFFFFFF] = b
+	var value := func(text: String):
+		if text.begins_with("@"):
+			text = String((buffs.get(int(text.substr(1)), {}) as Dictionary).get("tDuration", {}).get("formula", ""))
+		return formula_value(p, text, 0, rank, {"attributes": 0.0})
+	for l in said:
+		var one := {}
+		var whole := true
+		for k in ["seconds", "v", "chance", "every"]:
+			if l.has(k):
+				var got = value.call(String(l[k]))
+				whole = whole and got != null
+				one[k] = float(got) if got != null else 0.0
+		if l.has("dot"):
+			var b: Dictionary = buffs.get(int(l.dot), {})
+			var d: Dictionary = b.get("tDOT", {})
+			var scalar = value.call(String((d.get("tDamage", {}) as Dictionary).get("tHitpointScalar", {}).get("formula", "")))
+			var lasts = value.call("@%d" % int(l.dot))
+			if scalar == null or lasts == null or float(scalar) <= 0.0:
+				continue
+			var most = value.call(String(b.get("tMaxStackCount", {}).get("formula", "1")))
+			var kind := int(d.get("eDamageType", 0))
+			one.merge({"dot": int(l.dot), "seconds": float(lasts), "scalar": float(scalar), "class_scalar": int(d.get("eClassBaseDamageScalar", 0)),
+				"damage_type": kind if kind > 0 else int(p.get("eDamageType", 0)), "stacks": maxi(1, int(most)) if most != null else 1}, true)
+		elif l.has("cc"):
+			one["cc"] = int(l.cc)
+		else:
+			one["vulnerable"] = true
+		if whole:
+			out.append(one)
 	return out
 
 
@@ -1109,6 +1210,11 @@ func _f_unary(st: Dictionary):
 		if name.begins_with(h):
 			return 0.0
 	var p: Dictionary = st.p
+	if (st.get("known", {}) as Dictionary).has("attributes"):      # _lays_of: such names are bonuses he has not
+		if name == "GetCollectiblePowerEquippedSlotIndex":
+			return -1.0
+		if name == "ParagonGlyphAffixIsActive" or (args == null and not name.begins_with("SF_") and not name.begins_with("PowerTag.") and name != "sLevel"):
+			return 0.0
 	if args == null:
 		if st.has("attribute"):   # an attribute's formula (attribute())
 			return st.attribute.call(name)
@@ -1134,7 +1240,7 @@ func _f_unary(st: Dictionary):
 					_power_names[String(e.name)] = int(e.id)
 			var other = JSON.parse_string(storage.record_json(int(_power_names.get(other_name, -1)))) if _power_names.has(other_name) else null
 			if other is Dictionary:
-				return formula_value(other, "SF_" + k2, int(st.depth) + 1, int(st.rank))
+				return formula_value(other, "SF_" + k2, int(st.depth) + 1, int(st.rank), st.known if (st.get("known", {}) as Dictionary).has("attributes") else {})
 		return null
 	var a: Array = args
 	for v in a:

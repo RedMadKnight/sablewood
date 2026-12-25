@@ -5,7 +5,9 @@
 #   PowerDefinition: arResourceCosts, tResourceCostReductionCoefficient, tCooldownTime, tRechargeTime, tMaxCharges,
 #       tCooldownReductionCoefficient (stats.gd power_use);
 #   what a skill gives back: the first lines of its description, "Generate Fury: {SF_0}" (power_lines.gd gains):
-#       at once, per enemy hit or per second.
+#       at once, per enemy hit or per second;
+#   globals (1360): flCooldownReductionPercentageCap (the most a cooldown is shortened by shares), flResourceOnHitCooldown
+#       (combat.gd _tell: what a blow gives by a line of its own comes no oftener).
 # OURS (rules.gd): a class's most (fight.resource_max) and what comes by itself in a second. No record read holds
 #   them: PlayerClassDefinition.tPrimaryResource has the kind alone, the attributes Resource_Max and
 #   Resource_Regen_Per_Second are 0 in the table. A resource no skill of any class gives without a condition
@@ -96,7 +98,7 @@ static func wait(stats, use: Dictionary, seconds: float) -> float:
 	var power := int(use.get("power", 0))
 	var k := _left(stats, [["Power_Cooldown_Reduction_Percent_All", -1], ["S14_Mythic_CooldownReductionCDR", -1], ["Power_Cooldown_Reduction_Percent", power]]) \
 		* _tags_left(stats, "Skill_Tag_Cooldown_Reduction_Percent", use) * float(stats._told_gives("cooldown", use, {}, int(use.get("damage_type", 0)))[1])
-	k = 1.0 - (1.0 - k) * float(use.get("wait_share", 1.0))
+	k = maxf(1.0 - (1.0 - k) * float(use.get("wait_share", 1.0)), 1.0 - float(stats.most_less_wait))
 	k *= (1.0 + stats._gives("Power_Cooldown_Increase_Percent", power)) * (1.0 + stats._gives("Power_Cooldown_Increase_Percent_All"))
 	var less: float = stats._told_gives("wait", use, {}, int(use.get("damage_type", 0)))[0] - stats._gives("Power_Cooldown_Flat_Second_Increase_All")
 	return maxf(stats._gives("Power_Cooldown_Min_Time"), seconds * k - less)

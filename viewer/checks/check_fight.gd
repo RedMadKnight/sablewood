@@ -548,6 +548,9 @@ func _ready() -> void:
 
 	# 15: the resource, costs, cooldowns and charges, and the runes' words
 	_resource_count(c, st, arena, hero, classes, monster_actor, clips)
+
+	# 16: what blows leave behind (states.gd), and the runes' excess
+	_lays_count(c, st, arena, hero, classes, monster_actor, clips)
 	print("check: %s" % ("all passed" if failed == 0 else "%d FAILED" % failed))
 	get_tree().quit(0 if failed == 0 else 1)
 
@@ -788,6 +791,8 @@ func _powers_last(c: Combat, st, arena: Arena, hero: Hero, use: Dictionary, mons
 				var foe := {"life": 1.0}
 				var blow := {"power": int(e.powers[0]) if e.has("powers") else 77, "tags": [int(e.tags[0])] if e.has("tags") else [5], "damage_type": int(e.elements[0]) if e.has("elements") else 1,
 					"cooldown": 9.0, "costs": [{"cost": maxf(1.0, float(e.get("amount", 1.0)))}]}
+				if e.has("cc"):
+					blow["cc"] = int(e.cc[0])
 				var state := {"near": true, "elite": true, "low": false, "high": true}
 				for w in e.get("when", []):
 					state[w] = true
@@ -1197,3 +1202,181 @@ func _resource_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, mo
 	c.attach(arena, hero)
 	h.free()
 	ground.queue_free()
+
+
+# What a skill's blow leaves on a foe and a monster's on the hero (states.gd), with every class's own skills; then each
+# rule by lines of our own, and the runes' excess of offering by the words of each effect.
+const BodyStates = preload("res://viewer/states.gd")
+func _lays_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, monster_actor: int, clips: Array) -> void:
+	const Lines = preload("res://viewer/power_lines.gd")
+	const HeroRes = preload("res://viewer/hero_resource.gd")
+	st.wear([])
+	st.hold({})
+	var n: Dictionary = st.numbers_of_states()
+	_say(n.chill_least > 0.0 and n.chill_most > n.chill_least and n.chill_seconds > 0.0 and n.freeze_seconds > 0.0 and n.vulnerable > 0.0 and n.vulnerable_seconds > 0.0 and n.slow_most > 0.0 and n.slow_most < 1.0,
+		"the states' numbers of the game: %s" % [n])
+	var said: Dictionary = Lines.lays(st.storage)
+	_say(not said.is_empty(), "%d skills' descriptions name what their blow leaves" % said.size())
+	var seen := {}
+	var wrong := []
+	for cl in classes:
+		for sk in st.skills(int(cl[1])).get("skills", []):
+			if not said.has(int(sk.power)):
+				continue
+			var u: Dictionary = st.power_use(int(cl[1]), int(sk.power))
+			if u.is_empty() or (u.lays as Array).size() != (said[int(sk.power)] as Array).size():
+				wrong.append("%s: %d of %d" % [sk.name, (u.get("lays", []) as Array).size(), (said[int(sk.power)] as Array).size()])
+			for l in u.get("lays", []):
+				print("check:       %s lays %s" % [sk.name, l])
+				if (l.has("seconds") and float(l.seconds) <= 0.0) or (l.has("v") and float(l.v) <= 0.0) or (l.has("every") and float(l.every) < 1.0) or (l.has("chance") and (float(l.chance) <= 0.0 or float(l.chance) > 1.0)):
+					wrong.append("%s: %s" % [sk.name, l])
+				seen["dot" if l.has("dot") else "vulnerable" if l.has("vulnerable") else int(l.cc)] = u
+	_say(wrong.is_empty() and seen.size() > 5, "each comes with its numbers: %s; not: %s" % [seen.keys(), wrong])
+	# a foe of our own beside the hero
+	arena.actors = []
+	c.attach(arena, hero)
+	hero.life_max = 1.0e9
+	hero.life = 1.0e9
+	hero.position = Vector3.ZERO
+	var a: Dictionary = arena.add(monster_actor, Vector3(1.0, 0, 0), clips)
+	arena.life_of(a)
+	a.life_max = 1.0e9
+	a.life = 1.0e9
+	var blow := {"power": 77, "name": "ours", "damage_type": 1, "scalar": 1.0, "rank": 1, "tags": [5]}
+	var lay := func(l: Dictionary) -> void:
+		BodyStates.clear(a)
+		c._lay_on(a, blow.merged({"lays": [l]}, true), 1, {})
+	c.react(a)
+	lay.call({"cc": 2, "seconds": 2.0})
+	_say(BodyStates.held(a) and BodyStates.quiet(a) and c.state_with(a).get("cc2", false) and c.state_with(a).get("cc", false), "stunned: it neither walks nor strikes")
+	var stood: Vector3 = a.node.position
+	hero.position = Vector3(6.0, 0, 0)
+	var had := hero.life
+	_run(c, 1.5)
+	_say(a.node.position == stood and hero.life == had, "  for 1.5 s it stands and does not strike")
+	_run(c, 1.5)
+	_say(not a.has("states") and a.node.position != stood, "  then it comes on again")
+	lay.call({"cc": 0, "seconds": 5.0, "v": 0.4})
+	_near(BodyStates.pace(a, n), 0.6, "a slow of 40 %")
+	lay.call({"cc": 0, "seconds": 5.0, "v": 1.0})
+	_near(BodyStates.pace(a, n), 1.0 - float(n.slow_most), "no slower than the table lets")
+	lay.call({"cc": 9, "v": 0.5})
+	_near(BodyStates.pace(a, n), 1.0 - lerpf(n.chill_least, n.chill_most, 0.5), "chilled by half")
+	c._lay_on(a, blow.merged({"lays": [{"cc": 9, "v": 0.5}]}, true), 1, {})
+	_say(BodyStates.frozen(a) and not c.state_with(a).get("cc9", false), "chilled in full: frozen")
+	_near(float(a.states.kinds[BodyStates.FREEZE].left), float(n.freeze_seconds), "  for")
+	a.states.kinds.clear()
+	var kept: int = c.monster(monster_actor).immune
+	c.monster(monster_actor)["immune"] = 1 << 2
+	lay.call({"cc": 2, "seconds": 2.0})
+	_say(not BodyStates.held(a), "a monster whose record says so takes no stun")
+	c.monster(monster_actor)["immune"] = kept
+	# vulnerable, and the lines that ask for a state
+	var plain: float = st.hit_damage(blow, 1, 0.5, {})
+	lay.call({"vulnerable": true})
+	_near(st.hit_damage(blow, 1, 0.5, c.state_with(a)), plain * (1.0 + float(n.vulnerable)), "a vulnerable foe takes more")
+	for t in [["Damage_Percent_Bonus_Vs_CC_Target", 2, {"cc": 2, "seconds": 9.0}], ["Damage_Percent_Bonus_Vs_CC_All", -1, {"cc": 1, "seconds": 9.0}],
+			["Damage_Percent_Bonus_Against_Dot_Type", 4, {"dot": 1, "seconds": 9.0, "scalar": 0.001, "class_scalar": 0, "damage_type": 4, "stacks": 1}]]:
+		st.wear([{"affixes": [{"attributes": [t[0]], "values": [0.5], "params": [t[1]]}]}])
+		BodyStates.clear(a)
+		var before: float = st.damage_factor(blow, 1, c.state_with(a))
+		lay.call(t[2])
+		_near(st.damage_factor(blow, 1, c.state_with(a)), before + 0.5, "%s#%d counts only then" % [t[0], t[1]])
+	st.wear([{"affixes": [{"attributes": ["CC_Duration_Bonus_Percent"], "values": [0.5], "params": [-1]}]}])
+	lay.call({"cc": 2, "seconds": 2.0})
+	_near(float(a.states.kinds[2].left), 3.0, "2 s of stun, half as long again")
+	st.wear([])
+	# damage over time: the whole of it, whatever the step
+	var over := {"dot": 1, "seconds": 3.0, "scalar": 0.2, "class_scalar": 0, "damage_type": 1, "stacks": 1}
+	var each: float = st.dot_damage(over, blow, 1, {})
+	hero.position = Vector3(500.0, 0, 0)
+	for dt in [0.05, 0.13, 0.7]:
+		a.life = 1000.0
+		lay.call(over)
+		_run(c, 5.0, dt)
+		_near(1000.0 - float(a.life), each * 3.0, "burning for 3 s, in steps of %.2f s" % dt)
+	_near(each, st.hit_damage(blow.merged({"scalar": 0.2}, true), 1, 0.5, {}), "  a second of it")
+	st.wear([{"affixes": [{"attributes": ["DOT_DPS_Bonus_Percent"], "values": [0.5], "params": [-1]}]}])
+	_near(st.dot_damage(over, blow, 1, {}), each * 1.5, "  half as much again by a line")
+	_near(st.hit_damage(blow, 1, 0.5, {}), plain, "  which is not for the blow itself")
+	st.wear([])
+	a.life = 0.5 * each
+	lay.call(over)
+	_run(c, 3.0)
+	_say(a.get("dead", false) and not a.has("states") and (a.player as AnimationPlayer).speed_scale == 1.0, "it dies of it")
+	# the hero suffers the same
+	hero.position = Vector3.ZERO
+	hero.life_max = 1000.0
+	hero.life = 1000.0
+	var foe: Dictionary = arena.add(monster_actor, Vector3(900.0, 0, 0), clips)
+	arena.life_of(foe)
+	var atk := {"power": 5, "name": "ours", "lays": [{"cc": 2, "seconds": 2.0, "v": 0.0}, {"dot": 3, "seconds": 2.0, "scalar": 0.1, "damage_type": 4, "stacks": 1}]}
+	st.wear([{"affixes": [{"attributes": ["CC_Duration_Reduction"], "values": [0.25], "params": [-1]}]}])
+	c._lay_on_hero(foe, atk, 1, {})
+	_near(float(c.on_hero.states.kinds[2].left), 1.5, "the hero is stunned for a quarter less")
+	_run(c, 2.5)
+	_near(1000.0 - hero.life, st.monster_damage(0.1, 1) * 2.0 * st.let_through(1, 4), "  and poisoned for 2 s")
+	_say(not c.on_hero.has("states"), "  then free")
+	st.wear([])
+	# a real hero's hands and feet
+	var ground := Ground.new()
+	add_child(ground)
+	var h = load("res://viewer/hero.gd").new()
+	h.ambient = ground
+	h.combat = c
+	h.life_max = 1000.0
+	h.life = 1000.0
+	c.attach(ground, h)
+	h.set_skills([{"power": 77, "scalar": 1.0}], {})
+	c._lay_on_hero({}, {"power": 5, "name": "ours", "lays": [{"cc": 2, "seconds": 1.0, "v": 0.0}]}, 1, {})
+	_say(not h.can_move and not h.can_act and h.skill_block(0) == "held" and not h.skill(0) and h.attacking == 0.0, "a stunned hero neither walks nor strikes")
+	c.tick(1.1)
+	_say(h.can_move and h.can_act and h.skill_block(0) == "", "  a second later he does")
+	# the most a cooldown is shortened by
+	st.wear([{"affixes": [{"attributes": ["Power_Cooldown_Reduction_Percent_All"], "values": [0.99], "params": [-1]}]}])
+	_near(HeroRes.wait(st, {"power": 77}, 10.0), 10.0 * (1.0 - float(st.most_less_wait)), "a cooldown of 10 s with 99 % less")
+	st.wear([])
+	# the excess of offering
+	var table: Dictionary = Lines.rune_table(st.storage)
+	var events: Array = table.keys().filter(func(id): return table[id].has("is") and table[id]["is"].kind == "event" and not table[id]["is"].has("rest"))
+	var did := []
+	for id in table:
+		if not table[id].has("lines") or events.is_empty():
+			continue
+		var e: Dictionary = table[id]
+		var over_by := String(e.over)
+		var got := []
+		for k in [1.0, 3.0]:
+			c.runes.wear([], c)
+			st.run_lines([])
+			c.runes.wear([{"active": true, "condition": {"sno": events[0], "name": "ours"}, "effect": {"sno": id, "name": e.name}}], c)
+			var given := []
+			c.powers.does = func(_l, times): given.append(times)
+			c.runes.words[0].have = float(e.amount) * k
+			c.runes.tick(c, 0.001)
+			c.runes.tick(c, 0.001)
+			var key := String(c.runes.words[0].key)
+			got.append([given.duplicate(), 0.0 if not c.powers._own.has(key) else float(c.powers._own[key].until) - c.powers.clock, 0 if not c.powers._own.has(key) else int(c.powers._own[key].stacks),
+				0.0 if st.running.is_empty() else float(st.running[0].v), float(c.runes.words[0].have)])
+		did.append("%s (%s) %s" % [e.name, over_by, got])
+		var right: bool = got[1][4] == (2.0 * float(e.amount) if over_by == "store" else 0.0)
+		if e.lines[0].get("now", false):
+			right = right and got[0][0] == [1.0] and got[1][0] == [3.0 if over_by == "amount" else 1.0]
+		elif over_by == "seconds":
+			right = right and is_equal_approx(got[1][1], 3.0 * float(got[0][1]))
+		elif over_by == "stacks":
+			right = right and got[1][2] == mini(3, int(e.lines[0].stacks))
+		elif over_by == "amount":
+			right = right and is_equal_approx(got[1][3], 3.0 * float(got[0][3]))
+		else:
+			right = right and got[0].slice(1, 4) == got[1].slice(1, 4)
+		if not right:
+			wrong.append(did[-1])
+	_say(wrong.is_empty() and not did.is_empty(), "three times the offering, one effect each: %s; wrong: %s" % [did, wrong])
+	c.powers.does = c._does
+	c.runes.wear([], c)
+	c.attach(arena, hero)
+	h.free()
+	ground.queue_free()
+	a.node.visible = false
+	foe.node.visible = false
