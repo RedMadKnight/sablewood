@@ -47,6 +47,7 @@ var hud = null                   # the game's objective tracker and minimap (hud
 # The hero's things (items.gd, inventory.gd), their screen (ui_inventory.gd: its own keys open and
 # close it), the persons of service (vendors.gd) and their screen (ui_vendor.gd).
 const ItemsScript = preload("res://viewer/items.gd")
+const Paragon = preload("res://viewer/paragon.gd")
 const InventoryScript = preload("res://viewer/inventory.gd")
 const UiInventory = preload("res://viewer/ui_inventory.gd")
 const Vendors = preload("res://viewer/vendors.gd")
@@ -57,6 +58,7 @@ const ItemSound = preload("res://viewer/item_sound.gd")
 var items = null
 var inventory = null
 var bag = null
+var _hero_numbers := Callable()   # counts the hero's numbers anew (level, things worn, paragon nodes)
 var fight_look := ""             # --fight-look=<folder>[,<monster>]: checks/fight_look.gd
 var fight_low_life := 1.0        # --hero-life=<n>: the life that run leaves the hero after his first kill
 var loot = null   # loot.gd: what kills leave
@@ -625,7 +627,7 @@ func _setup_things() -> void:
 	tree_job[0].call(Game.busy)
 	var fight = view.combat
 	if fight != null:
-		var numbers := func(_level := 0):
+		_hero_numbers = func(_level := 0):
 			inventory.level = int(hero.level)
 			# who reads a tooltip (items.gd: the required-level line turns red above his level)
 			items.owner_level = int(hero.level)
@@ -638,15 +640,25 @@ func _setup_things() -> void:
 			var v: float = fight.stats.damage_variance
 			# the hero's numbers a text asks for as "Owner.<attribute>" (items.gd owner_numbers):
 			# the weapon held and the lines of the things worn; bare-handed, the fight's stand-in
-			items.owner = items.owner_numbers(inventory.equipped.values(), inventory.weapon(), Vector2(w * (1.0 - v), w * (1.0 + v)),
-				inventory.core_owns())   # his own core numbers: OURS (inventory.core_*), not the game's
+			var owner_of := func(given: Dictionary) -> Dictionary:
+				return items.owner_numbers(inventory.equipped.values() + [given], inventory.weapon(), Vector2(w * (1.0 - v), w * (1.0 + v)),
+					inventory.core_owns())   # his own core numbers: OURS (inventory.core_*), not the game's
+			var given := {}
+			if bag != null:
+				# what the paragon nodes give, twice: a rare node's second part asks for core numbers
+				# the nodes themselves add to (paragon.gd worn)
+				bag.paragon.paragon_level = int(hero.paragon_level)
+				given = bag.paragon.worn({})
+				bag.paragon.totals = owner_of.call(given)
+				given = bag.paragon.worn()
+			items.owner = owner_of.call(given)
+			inventory.extra = [given] if not given.is_empty() else []
 			if bag != null:
 				bag.set_stats({"hitpoints": float(hero.life_max)})
-				bag.paragon.paragon_level = int(hero.paragon_level)
-		numbers.call()
-		fight.levelled.connect(numbers)
-		fight.paragon_levelled.connect(numbers)
-		inventory.slot_changed.connect(func(_slot, _inst): numbers.call())
+		_hero_numbers.call()
+		fight.levelled.connect(_hero_numbers)
+		fight.paragon_levelled.connect(_hero_numbers)
+		inventory.slot_changed.connect(func(_slot, _inst): _hero_numbers.call())
 	_step("skills and the fight's links")
 	vendors = Vendors.new(Game.storage, items)
 	vendors.cache_path = Game.cache_dir().path_join("vendor_item_types.json")   # read a part per frame in _process
@@ -746,6 +758,10 @@ func _setup_things() -> void:
 			bag.set_skills(skills)   # the Abilities page spends and gives back points through skills.gd
 		bag.paragon.paragon_level = int(hero.paragon_level)   # its points
 		SaveGame.attach("paragon", bag.paragon)   # its boards; a save without them: the start alone
+		if _hero_numbers.is_valid():
+			bag.paragon.changed.connect(func(): _hero_numbers.call())
+			_hero_numbers.call()
+		_read_boards(bag.paragon, class_sno)
 	# the things' own sounds (item_sound.gd): put on, picked up, dropped, used, bought, sold, made
 	_step("character panel")
 	var item_sound := ItemSound.new()
@@ -2316,6 +2332,25 @@ func _label(size: int) -> Label:
 	l.add_theme_constant_override("outline_size", 6)
 	add_child(l)
 	return l
+
+
+# The hero's paragon boards, read on the worker when it is free: until then a loaded game's nodes give
+# nothing (they wait in paragon.gd). The Paragon tab takes the same boards.
+func _read_boards(paragon, cls: int) -> void:
+	if paragon.ready():
+		return
+	var asked: bool = not Game.busy and Game.run(func(): return Paragon.read_class(Game.storage, cls),
+		func(data):
+			if data is Dictionary and not (data as Dictionary).is_empty() and not paragon.ready():
+				var before: Array = inventory.CORE_STATS.map(func(k): return inventory.core_stat(k))
+				paragon.set_boards(data)
+				print("play: paragon boards read, %d attached, %d nodes held, %d lines given; the hero's core numbers %s, without them %s" % [
+					paragon.attached.size(), paragon.owned.size(), (paragon.worn().affixes as Array).size(),
+					str(inventory.CORE_STATS.map(func(k): return inventory.core_stat(k))), str(before)]))
+	if not asked:
+		await Game.busy_changed
+		if is_inside_tree():
+			_read_boards.call_deferred(paragon, cls)
 
 
 # The class tag of the hero's lines (".Bar.M"): from the actor's name.

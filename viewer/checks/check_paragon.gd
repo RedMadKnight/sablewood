@@ -49,6 +49,7 @@ func _run() -> void:
 		last = data
 	_say(not last.is_empty(), "at least one class has boards")
 	_levels(s)
+	_formulas()
 	if not last.is_empty():
 		_view(s, last)
 	print("check: %d failed" % _fails)
@@ -150,6 +151,7 @@ func _play(name: String, data: Dictionary) -> void:
 	_say(bare.is_empty(), "%s: every board has a name and a picture, but %s" % [name, str(bare)])
 	var silent: Array = data.nodes.values().filter(func(n): return int(n.rarity) == 4 and (String(n.name) == "" or String(n.desc) == ""))
 	_say(silent.is_empty(), "%s: every legendary node has a name and a text, but %s" % [name, str(silent)])
+	_gives(name, data)
 	_say(p.points_left() == total - (p.owned.size() - 1) * Rules.whole("paragon.node_cost", 1), "%s: each node took its cost" % name)
 	_say(p.can_refund(first) == ("link" if p.owned.has(first) else "none") and p.can_refund(p.start_place()) == "start", "%s: a node others hang on is kept" % name)
 	_say(p.can_refund(gate) == "", "%s: the last node can be given back" % name)
@@ -186,6 +188,77 @@ func _play(name: String, data: Dictionary) -> void:
 		"%s: the saved part gives the same back (%d nodes, %d boards)" % [name, twin.owned.size(), twin.attached.size()])
 	p.refund_all()
 	_say(p.owned.size() == 1 and p.attached.size() == 1 and p.points_left() == total, "%s: every point given back" % name)
+
+
+# What the nodes give: every value known, the sum over unlocked nodes, the bonus at its threshold.
+func _gives(name: String, data: Dictionary) -> void:
+	var unknown: Array = []
+	var mute := {}
+	var rare_without: Array = []
+	var gaps := 0
+	var GameText = load("res://viewer/game_text.gd")
+	for n in data.nodes.values():
+		for g in n.gives:
+			if g.value == null or String(g.attribute) == "":
+				unknown.append([n.id, g])
+			elif String(g.text) == "":
+				mute[g.attribute] = true
+		if not n.bonus.is_empty() and n.needs.is_empty():
+			rare_without.append(n.id)
+		if int(n.rarity) == 4:
+			var told: String = GameText.plain(n.desc, {"values": n.numbers})
+			if told.contains(GameText.MISSING):
+				gaps += 1
+				print("check: %s: not all numbers: %s" % [name, told.replace("\n", " ")])
+	_say(unknown.is_empty(), "%s: every attribute of the nodes has a name and a value, but %s" % [name, str(unknown)])
+	_say(rare_without.is_empty(), "%s: every bonus has a threshold for the class, but %s" % [name, str(rare_without)])
+	print("check: %s: attributes with no text: %s; legendary texts with a gap: %d" % [name, str(mute.keys()), gaps])
+	var p = Paragon.new()
+	p.set_boards(data)
+	p.level = 100
+	p.paragon_level = 300
+	_say(p.worn().affixes.is_empty() and p.worn().powers.is_empty(), "%s: the start node gives nothing" % name)
+	var at = _walk(p, func(q): return not p.node_at(q).bonus.is_empty() and not p.node_at(q).needs.is_empty())
+	if at == null:
+		print("check: %s: no rare node in reach on the start board" % name)
+		return
+	var n: Dictionary = p.node_at(at)
+	var asked: Array = p.needs_at(at, {})
+	var enough := {}
+	for a in asked:
+		enough[a.attribute] = a.need
+	var by_hand := {}
+	for q in p.owned:
+		for g in p.node_at(q).gives:
+			by_hand[[g.attribute, g.param]] = float(by_hand.get([g.attribute, g.param], 0.0)) + float(g.value)
+	var plain := _sums(p.worn({}))
+	_say(_same(plain, by_hand), "%s: %d nodes give %s" % [name, p.owned.size(), str(plain)])
+	for i in n.bonus:
+		by_hand[[n.gives[i].attribute, n.gives[i].param]] += float(n.gives[i].value)
+	_say(not p.bonus_met(at, {}) and p.bonus_met(at, enough) and _same(_sums(p.worn(enough)), by_hand), "%s: node %d \"%s\" gives %s, its bonus at %s" % [name, n.id, n.name, str(n.gives.map(func(g): return g.text)), str(asked)])
+	var first: String = asked[0].attribute
+	enough[first] -= 1
+	_say(_same(_sums(p.worn(enough)), plain), "%s: one short of it, no bonus" % name)
+
+
+func _sums(thing: Dictionary) -> Dictionary:
+	var out := {}
+	for a in thing.affixes:
+		out[[a.attributes[0], a.params[0]]] = a["values"][0]
+	return out
+
+
+func _same(a: Dictionary, b: Dictionary) -> bool:
+	return a.size() == b.size() and a.keys().all(func(k): return b.has(k) and absf(float(a[k]) - float(b[k])) < 0.00001)
+
+
+# The formulas: words, a power's own formulas, whole numbers divided, what is not known.
+func _formulas() -> void:
+	var w := {"ParagonPowerBudgetMultiplierNodeLegendary()": 0.15}
+	var sf := [{"tFormula": {"formula": "0.15"}}, {"tFormula": {"formula": "4"}}, {"tFormula": {"formula": "MIN((SF_0 * SF_1), .5)"}}, {"tFormula": {"formula": "Crit_Damage_Percent"}}]
+	for t in [["(.3 / .15) * ParagonPowerBudgetMultiplierNodeLegendary()", 0.3], ["1.5/2 * 4", 3.0], ["1/5", 0.2], ["SF_2", 0.5], ["min(1, SF_1 / 3)", 1.0], ["SF_3", null], ["", null]]:
+		var v = Paragon.value_of(t[0], w, sf)
+		_say((v == null) == (t[1] == null) and (v == null or absf(float(v) - float(t[1])) < 0.00001), "\"%s\" is %s" % [t[0], str(v)])
 
 
 # The view: its look read from the dialog, a node under the middle of its own box, a click unlocks.
@@ -225,6 +298,14 @@ func _view(s, data: Dictionary) -> void:
 	_say(v.place_under(v.rect_of(place).get_center()) == place, "the node under its own middle is itself")
 	_say(look.BACK != null and look.BACK_SIZE.y >= 1060.0, "the ground behind the boards: %s" % str(look.BACK_SIZE))
 	_say(String(look.TEXTS.refund_all) != "", "the refund button's text: %s" % look.TEXTS.refund_all)
+	for q in data.boards[data.order[0]].cells.size():
+		var n: Dictionary = data.nodes.get(int(data.boards[data.order[0]].cells[q]), {})
+		if not n.get("bonus", []).is_empty():
+			var at: Vector2i = p.place_of(p.attached[0], q)
+			v.centre_on(at)
+			print("check: tooltip: %s" % v._get_tooltip(v.rect_of(at).get_center()).replace("\n", " / "))
+			break
+	v.centre_on(place)
 	for button in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
 		for down in [true, false]:
 			var e := InputEventMouseButton.new()

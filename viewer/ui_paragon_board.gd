@@ -25,7 +25,8 @@ extends Control
 ## OURS: the first zoom and its bounds (paragon.zoom*), that the view opens at the start node; the
 ## glow stands still (the game's blinks). OURS: a left click on an unlocked gate with no board behind
 ## it asks for one (gate_chosen: ui_paragon_choice.gd), a right click on the gate an empty board hangs
-## on takes that board off. NOT DONE: glyphs and their reach, the nodes' attributes in the tooltip,
+## on takes that board off, the tooltip's order and width. NOT DONE: glyphs and their reach, the
+## dialog's own tooltip,
 ## the boards' four edge pictures (their handles are in no picture table), the dialog's Vignette.
 ##   ContentBG (2300 x 1200, in the middle) is the ground behind the boards: it stands still while
 ##   the boards are dragged (it lies beside ParagonNodes, not in it).
@@ -34,6 +35,7 @@ signal gate_chosen(place: Vector2i)
 
 const PanelKit = preload("res://viewer/ui_panel_kit.gd")
 const UiDialog = preload("res://viewer/ui_dialog.gd")
+const GameText = preload("res://viewer/game_text.gd")
 const Rules = preload("res://viewer/rules.gd")
 
 const DIALOG := 657304
@@ -56,7 +58,8 @@ const CONNECTORS := ["Connector_Top", "Connector_Right", "Connector_Bottom", "Co
 const ARROWS := ["Arrow_Top", "Arrow_Right", "Arrow_Bottom", "Arrow_Left"]
 const TEXTS := {"normal": "NodeTypeNormal", "magic": "NodeTypeMagic", "rare": "NodeTypeRare", "legendary": "NodeTypeLegendary",
 	"buy": "Node_Purchase", "link": "Node_Locked_For_Purchase", "points": "Node_Insufficient_Points_To_Purchase",
-	"title": "ParagonPoints", "refund_all": "RefundAll"}
+	"bonus": "ThresholdBonusAttribute", "needs": "ThresholdRequirementsHeader", "met": "RequirementListThresholdMet",
+	"unmet": "RequirementListThresholdNotMet", "title": "ParagonPoints", "refund_all": "RefundAll"}
 const CLICK_SLACK := 6.0                     # ours: a press that moved less is a click
 
 static var ZOOM: float = Rules.num("paragon.zoom", 0.5)
@@ -248,11 +251,39 @@ func _get_tooltip(at: Vector2) -> String:
 	for t in [String(n.name), String(look.TEXTS.get(kind, ""))]:
 		if t != "":
 			lines.append(t)
+	if String(n.desc) != "":
+		lines.append(GameText.plain(String(n.desc), {"values": n.numbers}))
+	var more: PackedStringArray = []
+	for i in n.gives.size():
+		if String(n.gives[i].text) != "":
+			lines.append(String(n.gives[i].text))
+			for k in n.bonus.count(i):
+				more.append(String(n.gives[i].text))
+	var needs: Array = paragon.needs_at(place)
+	if not more.is_empty() and not needs.is_empty():
+		lines.append(String(look.TEXTS.bonus).replace("{s1}", ", ".join(more)))
+		lines.append(String(look.TEXTS.needs))
+		for a in needs:
+			if a.need != null:
+				# which core number: its attribute's own text with what is asked for ("+230 ...")
+				var asked := GameText.plain(String(a.text), {"values": {"VALUE": a.need}})
+				lines.append(String(look.TEXTS.met if float(a.have) >= float(a.need) else look.TEXTS.unmet)
+					.replace("{s1}", str(int(a.have))).replace("{s2}", asked if asked != "" else str(int(a.need))))
 	var why: String = paragon.can_buy(place)
 	var told := String(look.TEXTS.get("buy" if why == "" else why, ""))
 	if told != "":
 		lines.append(told)
 	return "\n".join(lines)
+
+
+func _make_custom_tooltip(text: String) -> Object:
+	if text == "":
+		return null
+	var l := Label.new()
+	l.text = text
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size.x = Rules.num("paragon.tooltip_width", 360)
+	return l
 
 
 func _gui_input(e: InputEvent) -> void:

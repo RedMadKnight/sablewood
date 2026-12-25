@@ -11,6 +11,17 @@ extends RefCounted
 ##       bHasSocket, bIsGate, hIcon, hIconMask. The start node is the one with nothing to give: no
 ##       attribute, no power, no socket, not a gate;
 ##   GlobalData (1360)   nParagonPointsEarnedPerLevel (1), tFormulaParagonRefundCost ("0": free).
+##   ParagonNodeDefinition.ptAttributes   what a node gives: eAttribute, nParam (an element, a skill, ...)
+##       and the value: the row gbidFormula names in AttributeFormulas (tFormula of its one range), else
+##       szAttributeFormula. The row goes first, as with the affixes (items.gd): 128 attributes have both,
+##       and the written one is an older number there (0.045 of a core number whose row says 10);
+##   GlobalData.arParagonPowerBudgetMultiplier   eleven numbers for the ParagonPowerBudgetMultiplier...()
+##       those formulas ask for, see BUDGET;
+##   ptBonusAttributeIndices, arThresholdSelector   a rare node's second part: the attributes given once
+##       more when the hero has enough of a core number (the texts ThresholdBonusAttribute and
+##       ThresholdRequirementsHeader of ParagonBoardUI); ParagonThresholdDefinition: arUsableByClass,
+##       ptThresholds {tThresholdAttribute (Strength_Total ...), tThresholdValueFormula};
+##   snoPassivePower   a legendary node's power: its numbers ptScriptFormulas ("SF_n" of its text).
 ## What follows from them (counted over all 80 boards with nodes):
 ##   - every node of a board is joined to every other by steps up, down, left and right;
 ##   - a gate stands in the middle of each of a board's four sides (the start board has the upper
@@ -20,6 +31,13 @@ extends RefCounted
 ## and the node's template, which has a connector and an arrow for these four sides and no other.
 ## HYPOTHESIS: two boards are joined through their gates alone ("Gate nodes allow you to attach
 ## additional paragon boards"), also where other nodes of theirs stand side by side.
+## HYPOTHESIS on what a node gives:
+##   - the bonus is the same value again; of several thresholds the first the class can use counts,
+##     and each number it asks for is needed;
+##   - ParagonBoardEquipIndex is the board's place among the attached ones, 0 the start board;
+##   - what several nodes give of one attribute adds up.
+## NOT DONE: szFlatAttribLevelFormula (3 kinds of node: 40, 60; as in items.gd), what the legendary
+## powers do in a fight (worn() names them), glyphs.
 ## OURS (the game's server decides; no record read gives it):
 ##   - the start node is held from the start, for no point (paragon.start_free);
 ##   - every other node, gates too, costs one point (paragon.node_cost);
@@ -30,18 +48,32 @@ extends RefCounted
 ##     ParagonExperienceTable's (445538), see earn(); the last level is paragon.level_cap.
 
 const Rules := preload("res://viewer/rules.gd")
+const Items := preload("res://viewer/items.gd")
+const GameText := preload("res://viewer/game_text.gd")
 
 signal changed   # a node unlocked or given back, a board attached or taken off, a level gained
 
 const GLOBALS := 1360
 const EXPERIENCE := 445538    # ExperienceLevelAlt "ParagonExperienceTable"
+# The place of "ParagonPowerBudgetMultiplier<name>()" in GlobalData.arParagonPowerBudgetMultiplier (0.01,
+# 0.025, 0.02, 0.05, 0.04, 0.05, 0.04, 0.15, 0.05, 0.033, 0.1). HYPOTHESIS, no record names the places:
+# 0.15 is the legendary nodes' (a power writes "(.3 / .15) * ...NodeLegendary()"; the others, 8/3, 20/3,
+# 14/3, 60/3, 2/15 times it, come to round numbers with it alone); before it stand three pairs of a
+# greater and a lesser number, as the formulas have three pairs of offensive and defensive, the least
+# for the magic nodes. The rare nodes' major and minor pairs are equal, so their order changes nothing.
+# The glyphs' ones (8 to 10) are not told apart: a number that asks for one stays unknown.
+const BUDGET := {"NodeMagicOffensive": 1, "NodeMagicDefensive": 2, "NodeRareMajorOffensive": 3, "NodeRareMajorDefensive": 4,
+	"NodeRareMinorOffensive": 5, "NodeRareMinorDefensive": 6, "NodeLegendary": 7}
 const SIDES: Array[Vector2i] = [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]   # up, right, down, left
 
 # -- the boards (records) ------------------------------------------------------------------------
 var class_sno := 0
 var boards := {}              # board SNO -> {id, name, width, cells: [node SNO, 0 none], start: place or -1}
 var order: Array = []         # the class's boards in the record's order
-var nodes := {}               # node SNO -> {id, name, rarity, socket, gate, start, icon}
+# node SNO -> {id, name, rarity, socket, gate, start, icon, desc, numbers (those of desc),
+#   power, gives: [{attribute (its name), param, value, text}], bonus: [indices of gives],
+#   needs: [{attribute, formula, text}]}
+var nodes := {}
 var points_per_level := 1
 var refund_free := true
 var width := 0
@@ -53,6 +85,9 @@ var attached: Array = []      # [{board, slot: Vector2i, turn: 0..3 quarter turn
 var owned := {}               # place (Vector2i) -> true, in the order unlocked
 var _slots := {}              # slot -> its entry of `attached`
 var _kept := {}               # a saved part given before the boards were read
+## The hero's numbers by attribute name (items.gd owner: "Strength_Total", ...), set by who owns the
+## hero: the thresholds of the rare nodes are held against them.
+var totals := {}
 
 ## The hero's level and his paragon level (set by who owns the hero).
 var level := 1:
@@ -78,6 +113,13 @@ static func read_class(storage, cls: int) -> Dictionary:
 	if not (c is Dictionary) or not (c.get("arAvailableParagonBoards") is Array):
 		return {}
 	var out := {"class": cls, "boards": {}, "order": [], "nodes": {}, "points_per_level": 1, "refund": "0"}
+	var g = JSON.parse_string(storage.record_json(GLOBALS))
+	var content = g.get("ptContent") if g is Dictionary else null
+	var globals: Dictionary = content[0] if content is Array and not content.is_empty() and content[0] is Dictionary else {}
+	# the attributes' names and texts, and the balance rows: items.gd's reader, one of our own (the
+	# hero's is used on the main thread meanwhile)
+	var with := {"items": Items.new(storage, null, false), "words": budget_words(globals), "class": -1, "thresholds": {}}
+	with["class"] = with.items.class_index(cls)
 	for ref in c.arAvailableParagonBoards:
 		var id := _sno(ref)
 		if id <= 0 or out.boards.has(id):
@@ -93,7 +135,7 @@ static func read_class(storage, cls: int) -> Dictionary:
 		for e in r.arEntries:
 			var n := _sno(e)
 			if n > 0 and not out.nodes.has(n):
-				out.nodes[n] = _read_node(storage, n)
+				out.nodes[n] = _read_node(storage, n, with)
 			if n > 0 and bool(out.nodes[n].start):
 				start = cells.size()
 			cells.append(maxi(n, 0))
@@ -102,19 +144,105 @@ static func read_class(storage, cls: int) -> Dictionary:
 		out.order.append(id)
 	if (out.order as Array).is_empty():
 		return {}
-	var g = JSON.parse_string(storage.record_json(GLOBALS))
-	var content = g.get("ptContent") if g is Dictionary else null
-	if content is Array and not content.is_empty() and content[0] is Dictionary:
-		out.points_per_level = int(content[0].get("nParagonPointsEarnedPerLevel", 1))
-		var f = content[0].get("tFormulaParagonRefundCost")
-		if f is Dictionary:
-			out.refund = String(f.get("formula", "0"))
+	out.points_per_level = int(globals.get("nParagonPointsEarnedPerLevel", 1))
+	var f = globals.get("tFormulaParagonRefundCost")
+	if f is Dictionary:
+		out.refund = String(f.get("formula", "0"))
 	return out
 
 
-static func _read_node(storage, id: int) -> Dictionary:
+## The numbers the formulas ask for by a word: {"ParagonPowerBudgetMultiplier...()": number}.
+static func budget_words(globals: Dictionary) -> Dictionary:
+	var out := {}
+	var list = globals.get("arParagonPowerBudgetMultiplier")
+	for k in BUDGET:
+		if list is Array and int(BUDGET[k]) < list.size():
+			out["ParagonPowerBudgetMultiplier%s()" % k] = snappedf(float(list[BUDGET[k]]), 0.000001)   # a 32 bit number
+	return out
+
+
+static var _rxs := {}
+static func _rx(pattern: String) -> RegEx:
+	if not _rxs.has(pattern):
+		_rxs[pattern] = RegEx.create_from_string(pattern)
+	return _rxs[pattern]
+
+
+## A formula of numbers, + - * / ( ), Min, Max and the given words; null when it asks for more. `sf`: a
+## power's ptScriptFormulas, which its formulas name as SF_n.
+static func value_of(formula: String, words := {}, sf := [], depth := 0):
+	var t := formula.strip_edges()
+	if t == "" or depth > 8:
+		return null
+	for w in words:
+		t = t.replace(String(w), "(%s)" % String.num(float(words[w]), 9))
+	while true:
+		var m := _rx("SF_(\\d+)").search(t)
+		if m == null:
+			break
+		var n := int(m.get_string(1))
+		var v = value_of(_formula_text(sf[n], "tFormula"), words, sf, depth + 1) if n < sf.size() else null
+		if v == null:
+			return null
+		t = t.substr(0, m.get_start()) + "(%s)" % String.num(float(v), 9) + t.substr(m.get_end())
+	t = _rx("(?i)\\b(min|max)\\s*\\(").sub(t, "$1(", true).replace("Min(", "min(").replace("MIN(", "min(").replace("Max(", "max(").replace("MAX(", "max(")
+	if _rx("^(?:[0-9.+\\-*/(), ]|min\\(|max\\()+$").search(t) == null:
+		return null
+	t = _rx("(?<![0-9])\\.([0-9])").sub(t, "0.$1", true)
+	t = _rx("(?<![0-9.])([0-9]+)(?![0-9.])").sub(t, "$1.0", true)      # whole numbers would divide whole
+	var x := Expression.new()
+	if x.parse(t) != OK:
+		return null
+	var r = x.execute([], null, false, true)
+	return null if x.has_execute_failed() or not (r is float or r is int) or is_nan(float(r)) or is_inf(float(r)) else snappedf(float(r), 0.0000001)
+
+
+static func _formula_text(d, field: String) -> String:
+	var f = d.get(field) if d is Dictionary else null
+	return String(f.get("formula", "")) if f is Dictionary else ""
+
+
+# What a node gives, once: [{attribute, param, value, text}] in the record's order.
+static func _read_gives(r: Dictionary, id: int, with: Dictionary) -> Array:
+	var out: Array = []
+	for a in r.get("ptAttributes") if r.get("ptAttributes") is Array else []:
+		var formula := _formula_text(a, "szAttributeFormula")
+		var ranges = with.items._formula_row(a.get("gbidFormula")).get("arRanges", [])
+		if ranges is Array and not ranges.is_empty():
+			formula = _formula_text(ranges[0], "tFormula")
+		var v = value_of(formula, with.words)
+		var attribute: String = with.items._attribute_name(int(a.get("eAttribute", -1)))
+		var param := int(a.get("nParam", -1))
+		out.append({"attribute": attribute, "param": param, "value": v,
+			"text": GameText.plain(with.items._affix_markup({"sno": id}, [attribute], [param], [v])) if v != null else ""})
+	return out
+
+
+# The core numbers a node's bonus asks of the class: [{attribute, formula, text}].
+static func _read_needs(storage, r: Dictionary, with: Dictionary) -> Array:
+	for ref in r.get("arThresholdSelector") if r.get("arThresholdSelector") is Array else []:
+		var id := _sno(ref)
+		if not with.thresholds.has(id):
+			var t = JSON.parse_string(storage.record_json(id)) if id > 0 else null
+			with.thresholds[id] = t if t is Dictionary else {}
+		var t: Dictionary = with.thresholds[id]
+		var usable: Array = t.get("arUsableByClass", [])
+		var at := int(with["class"])
+		if at < 0 or at >= usable.size() or int(usable[at]) == 0:
+			continue
+		var out: Array = []
+		for e in t.get("ptThresholds", []):
+			var attribute: String = with.items._attribute_name(int((e.get("tThresholdAttribute", {}) as Dictionary).get("eAttribute", -1)))
+			out.append({"attribute": attribute, "formula": _formula_text(e, "tThresholdValueFormula"),
+				"text": with.items._attribute_text(attribute, "")})
+		return out
+	return []
+
+
+static func _read_node(storage, id: int, with: Dictionary) -> Dictionary:
 	var r = JSON.parse_string(storage.record_json(id))
-	var out := {"id": id, "name": String(storage.text(id, "Name")), "rarity": 0, "socket": false, "gate": false, "start": false, "icon": 0}
+	var out := {"id": id, "name": String(storage.text(id, "Name")), "rarity": 0, "socket": false, "gate": false, "start": false, "icon": 0,
+		"desc": "", "numbers": {}, "power": 0, "gives": [], "bonus": [], "needs": []}
 	if not (r is Dictionary):
 		return out
 	out.rarity = int(r.get("eRarityOverride", 0))
@@ -125,9 +253,26 @@ static func _read_node(storage, id: int) -> Dictionary:
 	var power := _sno(r.get("snoPassivePower"))
 	out.start = not gives and power <= 0 and not out.socket and not out.gate
 	# a legendary node is named and told by its power (string list Power_<name>)
-	out["desc"] = String(storage.text(power, "desc")) if power > 0 else ""
-	if power > 0 and String(out.name) == "":
-		out.name = String(storage.text(power, "name"))
+	if power > 0:
+		out.power = power
+		if String(out.name) == "":
+			out.name = String(storage.text(power, "name"))
+		# its numbers, "{SF_1}" or "SF_1" in the text, named by the node too: a list may show two nodes
+		var p = JSON.parse_string(storage.record_json(power))
+		var sf: Array = p.get("ptScriptFormulas", []) if p is Dictionary else []
+		var text := String(storage.text(power, "desc"))
+		out.desc = _rx("\\{?\\bSF_(\\d+)\\b\\}?").sub(text, "{n%d_$1}" % id, true)
+		for m in _rx("\\bSF_(\\d+)\\b").search_all(text):
+			var n := int(m.get_string(1))
+			var v = value_of(_formula_text(sf[n], "tFormula"), with.words, sf) if n < sf.size() else null
+			if v != null:
+				out.numbers["n%d_%d" % [id, n]] = int(v) if float(v) == floorf(float(v)) else v
+	out.gives = _read_gives(r, id, with)
+	for i in r.get("ptBonusAttributeIndices") if r.get("ptBonusAttributeIndices") is Array else []:
+		if int(i) >= 0 and int(i) < (out.gives as Array).size():
+			out.bonus.append(int(i))
+	if not (out.bonus as Array).is_empty():
+		out.needs = _read_needs(storage, r, with)
 	return out
 
 
@@ -384,6 +529,49 @@ func refund_all() -> void:
 		return
 	_reset()
 	changed.emit()
+
+
+# -- what the unlocked nodes give ------------------------------------------------------------------
+
+## What the bonus of the node at a place asks for: [{attribute, need, have, text}], [] when it has none.
+func needs_at(place: Vector2i, numbers := totals) -> Array:
+	var out: Array = []
+	var index := attached.find(_slots.get(slot_of(place)))
+	for n in node_at(place).get("needs", []):
+		var need = value_of(String(n.formula), {"ParagonBoardEquipIndex": index})
+		out.append({"attribute": n.attribute, "need": need, "have": float(numbers.get(n.attribute, 0.0)), "text": n.text})
+	return out
+
+
+## Whether the hero has all that bonus asks for.
+func bonus_met(place: Vector2i, numbers := totals) -> bool:
+	var asked := needs_at(place, numbers)
+	return not asked.is_empty() and asked.all(func(n): return n.need != null and float(n.have) >= float(n.need))
+
+
+## What all unlocked nodes give together, in the shape of a thing worn (items.gd owner_numbers,
+## inventory.gd attribute): {"affixes": [{kind: "paragon", attributes: [name], values: [sum], params: [param]}],
+## "powers": [the legendary nodes' powers]}. `numbers`: the hero's, for the thresholds.
+func worn(numbers := totals) -> Dictionary:
+	var lines := {}
+	var powers: Array = []
+	for place in owned:
+		var n := node_at(place)
+		if int(n.get("power", 0)) > 0:
+			powers.append(int(n.power))
+		var gives: Array = n.get("gives", [])
+		if gives.is_empty():
+			continue
+		var more: Array = n.bonus if not (n.bonus as Array).is_empty() and bonus_met(place, numbers) else []
+		for i in gives.size():
+			var g: Dictionary = gives[i]
+			if g.value == null or String(g.attribute) == "":
+				continue
+			var key := [g.attribute, g.param]
+			if not lines.has(key):
+				lines[key] = {"kind": "paragon", "attributes": [g.attribute], "values": [0.0], "params": [g.param]}
+			lines[key]["values"][0] += float(g.value) * (1 + more.count(i))
+	return {"affixes": lines.values(), "powers": powers}
 
 
 # -- boards ----------------------------------------------------------------------------------------
