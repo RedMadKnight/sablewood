@@ -23,7 +23,8 @@ const MINIMAP := 4016
 # mount and class widgets) and stays off.
 # Ours: the choice of the centred layout, and its patch: its eHorizontalAnchoring 3 with nWidth 953
 # reads here as "stretched" and is set to centred.
-# Not done: the globes' fill by life and resource, the skills' icons, cooldowns and input.
+# The globes' liquids and what the mouse reads over them: hud_globes.gd.
+# Not done: the bar's states the game turns on by events (low resource, fortify, barrier, the injured life).
 const ACTIONBAR := 48932
 const ACTIONBAR_LAYOUT := "PlayerAlternate"
 const ACTIONBAR_SHOWN := ["HealthBall", "ManaBall", "FrameSculptureDemon", "FrameSculptureAngel",
@@ -46,9 +47,8 @@ const ACTIONBAR_HIDDEN := ["Mount_Elements", "Barbarian_Pips", "SkillGlowStack",
 # they are cut to the circle.
 const ROUND_PARTS := ["HealthBallBackground", "ResourceBackground"]
 const ROUND_SHADER := "shader_type canvas_item;\nvoid fragment() { COLOR.a *= 1.0 - smoothstep(0.40, 0.42, distance(UV, vec2(0.5))); }"
-# Ours: the globe's liquid. The game draws it with a 3D actor (HealthBallActor, ResourceBallActor),
-# not made here; a flat disc in the globe stands for it, filled from the bottom to `life` (0..1).
-# The resource globe stays empty: no resource is counted yet (the barbarian's fury starts at 0).
+# Ours: a flat disc in the globe, filled from the bottom (life: `life`, 0..1; resource: the hero's). It is seen until
+# hud_globes.gd has read the liquid of the game's globe actors (HealthBallActor, ResourceBallActor), or without one.
 const LIFE_SHADER := "shader_type canvas_item;\nuniform float fill = 1.0;\nvoid fragment() { float d = distance(UV, vec2(0.5)); float a = 1.0 - smoothstep(0.40, 0.42, d); a *= step(1.0 - (0.08 + fill * 0.84), UV.y); vec3 c = mix(vec3(0.55, 0.03, 0.03), vec3(0.25, 0.0, 0.0), d * 2.0); COLOR = vec4(c + vec3(0.25) * smoothstep(0.12, 0.0, distance(UV, vec2(0.36, 0.3))), a); }"
 var life := 1.0:
 	set(v):
@@ -287,6 +287,9 @@ func setup(p_view) -> bool:
 	parts.append(["resource", Time.get_ticks_msec() - part_from])
 	part_from = Time.get_ticks_msec()
 	add_child(bar_root)
+	globes = Globes.new()
+	add_child(globes)
+	globes.setup(self)
 	world_draw = Control.new()
 	world_draw.name = "world_draw"
 	world_draw.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -429,9 +432,10 @@ func _build_experience(pictures: Array) -> void:
 
 
 # The resource globe: a flat disc in "ResourceBackground", as the life globe's, filled to the
-# hero's resource (hero.gd resource of resource_max). Ours: the disc and its colour
-# (hud.resource_color in rules.gd; the game shows the class's own 3D liquid, the class record's
-# snoActorResourceGlobe, which is not made here).
+# hero's resource (hero.gd resource of resource_max). hud_globes.gd gives it the class's liquid (the class record's
+# snoActorResourceGlobe). Ours: the disc, and hud.resource_color when no liquid is read.
+const Globes = preload("res://viewer/hud_globes.gd")
+var globes: Control = null
 var _resource_mat: ShaderMaterial = null
 func _build_resource() -> void:
 	for n in bar_root.find_children("ResourceBackground", "Control", true, false):
