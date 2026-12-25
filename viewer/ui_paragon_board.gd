@@ -23,9 +23,14 @@ extends Control
 ##     a connector between two unlocked neighbours; an arrow from an unlocked node to a neighbour
 ##     that can be unlocked.
 ## OURS: the first zoom and its bounds (paragon.zoom*), that the view opens at the start node; the
-## glow stands still (the game's blinks). NOT DONE: glyphs and their reach, the window that chooses a
-## board to attach and turns it, the nodes' attributes in the tooltip, the boards' four edge pictures
-## (their handles are in no picture table).
+## glow stands still (the game's blinks). OURS: a left click on an unlocked gate with no board behind
+## it asks for one (gate_chosen: ui_paragon_choice.gd), a right click on the gate an empty board hangs
+## on takes that board off. NOT DONE: glyphs and their reach, the nodes' attributes in the tooltip,
+## the boards' four edge pictures (their handles are in no picture table), the dialog's Vignette.
+##   ContentBG (2300 x 1200, in the middle) is the ground behind the boards: it stands still while
+##   the boards are dragged (it lies beside ParagonNodes, not in it).
+
+signal gate_chosen(place: Vector2i)
 
 const PanelKit = preload("res://viewer/ui_panel_kit.gd")
 const UiDialog = preload("res://viewer/ui_dialog.gd")
@@ -35,6 +40,8 @@ const DIALOG := 657304
 const STRINGS := 659576                      # ParagonBoardUI
 const COMMON := "Template_Node_Common"
 const GROUND := "Template_Board_Background_Center"
+const WINDOW := "Template_ParagonBoard"
+const BACK := "ContentBG"
 const KINDS := {"normal": COMMON, "magic": "Template_Node_Magic", "rare": "Template_Node_Rare",
 	"legendary": "Template_Node_Legendary", "socket": "Template_Node_Socketable", "start": "Template_Node_Starter",
 	"gate": "Template_Node_Quest"}
@@ -49,7 +56,7 @@ const CONNECTORS := ["Connector_Top", "Connector_Right", "Connector_Bottom", "Co
 const ARROWS := ["Arrow_Top", "Arrow_Right", "Arrow_Bottom", "Arrow_Left"]
 const TEXTS := {"normal": "NodeTypeNormal", "magic": "NodeTypeMagic", "rare": "NodeTypeRare", "legendary": "NodeTypeLegendary",
 	"buy": "Node_Purchase", "link": "Node_Locked_For_Purchase", "points": "Node_Insufficient_Points_To_Purchase",
-	"title": "ParagonPoints"}
+	"title": "ParagonPoints", "refund_all": "RefundAll"}
 const CLICK_SLACK := 6.0                     # ours: a press that moved less is a click
 
 static var ZOOM: float = Rules.num("paragon.zoom", 0.5)
@@ -61,6 +68,11 @@ var paragon
 var look := {}
 var zoom := 0.5
 var middle := Vector2.ZERO                   # the point of the boards at the view's middle, in the dialog's pixels
+## A board shown where it would be attached: {board, slot, turn}, {} none.
+var preview := {}:
+	set(v):
+		preview = v
+		queue_redraw()
 var _dragging := false
 var _pressed_at := Vector2.INF
 
@@ -86,6 +98,10 @@ static func read_look(storage, kit: PanelKit, part: Callable) -> Dictionary:
 	var ground = kit.raw_fields(GROUND, GROUND, DIALOG).get("hImageFrame")
 	if ground is int or ground is float:
 		out.GROUND = kit.dlg.image(int(ground))
+	var back := kit.raw_fields(WINDOW, BACK, DIALOG)
+	var back_picture = back.get("hImageFrame")
+	out["BACK"] = kit.dlg.image(int(back_picture)) if back_picture is int or back_picture is float else null
+	out["BACK_SIZE"] = Vector2(float(back.get("nWidth", 0)), float(back.get("nHeight", 0)))
 	for t in TEXTS:
 		out.TEXTS[t] = UiDialog._plain(String(storage.text(STRINGS, TEXTS[t])))
 	return out
@@ -176,13 +192,16 @@ func _draw() -> void:
 		return
 	var view := Rect2(Vector2.ZERO, size)
 	var wide := int(paragon.width)
-	for e in paragon.attached:
+	if look.get("BACK") != null:
+		draw_texture_rect(look.BACK, Rect2((size - look.BACK_SIZE) / 2.0, look.BACK_SIZE), false)
+	var shown: Array = paragon.attached if preview.is_empty() else paragon.attached + [preview]
+	for e in shown:
 		var first := rect_of((e.slot as Vector2i) * wide)
 		var board := Rect2(first.position, first.size * wide)
 		if look.GROUND != null and view.intersects(board):
 			draw_texture_rect(look.GROUND, board, false)
 	var links: Array = []                    # drawn over all nodes: a connector lies half on its neighbour
-	for e in paragon.attached:
+	for e in shown:
 		var cells: PackedInt32Array = paragon.boards[e.board].cells
 		for cell in cells.size():
 			if cells[cell] == 0:
@@ -245,12 +264,15 @@ func _gui_input(e: InputEvent) -> void:
 			if b.pressed:
 				_pressed_at = b.position
 			elif _pressed_at != Vector2.INF:
-				if _pressed_at.distance_to(b.position) < CLICK_SLACK:
+				if _pressed_at.distance_to(b.position) < CLICK_SLACK and preview.is_empty():
 					var place := place_under(b.position)
 					if b.button_index == MOUSE_BUTTON_LEFT:
-						paragon.buy(place)
-					else:
-						paragon.refund(place)
+						if paragon.free_gate(place):
+							gate_chosen.emit(place)
+						else:
+							paragon.buy(place)
+					elif not paragon.refund(place) and paragon.can_refund(place) == "board":
+						paragon.detach(paragon.slot_behind(place))
 				_pressed_at = Vector2.INF
 			accept_event()
 		elif b.pressed and b.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:

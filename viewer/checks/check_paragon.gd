@@ -48,10 +48,26 @@ func _run() -> void:
 		_play(name, data)
 		last = data
 	_say(not last.is_empty(), "at least one class has boards")
+	_levels(s)
 	if not last.is_empty():
 		_view(s, last)
 	print("check: %d failed" % _fails)
 	quit(1 if _fails > 0 else 0)
+
+
+func _levels(s) -> void:
+	var t: PackedInt64Array = Paragon.read_experience(s)
+	var cap: int = Paragon.level_cap(t)
+	_say(t.size() > cap and cap == Rules.whole("paragon.level_cap", 300), "the experience table has %d rows, the last level is %d" % [t.size(), cap])
+	if t.size() < 3:
+		return
+	var rising := true
+	for i in range(1, cap):
+		rising = rising and t[i] >= t[i - 1] and t[i] > 0
+	_say(rising, "each level needs no less than the one before (%d at 0, %d at %d)" % [t[0], t[cap - 1], cap - 1])
+	_say(Paragon.earn(0, 0, t[0] - 1, t) == [0, t[0] - 1] and Paragon.earn(0, t[0] - 1, 1, t) == [1, 0], "a level is gained at exactly what it needs")
+	_say(Paragon.earn(0, 0, t[0] + t[1] + 5, t) == [2, 5], "the rest is carried over two levels")
+	_say(Paragon.earn(cap - 1, 0, t[cap - 1] * 3, t) == [cap, 0], "nothing is counted past the last level")
 
 
 func _shape(name: String, data: Dictionary) -> void:
@@ -127,7 +143,13 @@ func _play(name: String, data: Dictionary) -> void:
 	var gate: Vector2i = p.gate_place(Vector2i.ZERO, Vector2i(0, -1))
 	_say(p.can_buy(gate) == "link", "%s: a node with no unlocked neighbour stays locked" % name)
 	var is_gate := func(q): return bool(p.node_at(q).gate)
+	_say(not p.free_gate(gate), "%s: a locked gate offers no board" % name)
 	_say(_walk(p, is_gate) == gate, "%s: the way to the upper gate can be unlocked, %d points" % [name, p.points_spent()])
+	_say(p.free_gate(gate) and p.choices() == data.order.slice(1), "%s: the gate offers %d boards" % [name, p.choices().size()])
+	var bare: Array = p.choices().filter(func(id): return String(data.boards[id].name) == "" or int(data.boards[id].icon) == 0)
+	_say(bare.is_empty(), "%s: every board has a name and a picture, but %s" % [name, str(bare)])
+	var silent: Array = data.nodes.values().filter(func(n): return int(n.rarity) == 4 and (String(n.name) == "" or String(n.desc) == ""))
+	_say(silent.is_empty(), "%s: every legendary node has a name and a text, but %s" % [name, str(silent)])
 	_say(p.points_left() == total - (p.owned.size() - 1) * Rules.whole("paragon.node_cost", 1), "%s: each node took its cost" % name)
 	_say(p.can_refund(first) == ("link" if p.owned.has(first) else "none") and p.can_refund(p.start_place()) == "start", "%s: a node others hang on is kept" % name)
 	_say(p.can_refund(gate) == "", "%s: the last node can be given back" % name)
@@ -201,6 +223,8 @@ func _view(s, data: Dictionary) -> void:
 	v.size = Vector2(760, 900)
 	var place: Vector2i = p.joined(p.start_place())[0]
 	_say(v.place_under(v.rect_of(place).get_center()) == place, "the node under its own middle is itself")
+	_say(look.BACK != null and look.BACK_SIZE.y >= 1060.0, "the ground behind the boards: %s" % str(look.BACK_SIZE))
+	_say(String(look.TEXTS.refund_all) != "", "the refund button's text: %s" % look.TEXTS.refund_all)
 	for button in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
 		for down in [true, false]:
 			var e := InputEventMouseButton.new()
@@ -210,4 +234,39 @@ func _view(s, data: Dictionary) -> void:
 			v._gui_input(e)
 		_say(p.owned.has(place) == (button == MOUSE_BUTTON_LEFT), "a click of button %d: unlocked %s" % [button, str(p.owned.has(place))])
 	v.free()
+	_choice(s, ui, p)
 	page.free()
+
+
+# The window built from the records, gone through and closed by its buttons.
+func _choice(s, ui, p) -> void:
+	var w = load("res://viewer/ui_paragon_choice.gd").new()
+	var built: bool = w.build(s, ui)
+	_say(built, "the window of the boards is built")
+	if not built:
+		w.free()
+		return
+	root.add_child(w)
+	w.place(Rect2(0, 0, 734, 1060))
+	_say(w.open(p, p.gate_place(Vector2i.ZERO, Vector2i(0, -1)), {}), "it opens")
+	var names := {}
+	for i in w.boards.size():
+		names[w._text_of(w.window, "BoardNameText")] = true
+		if i == 0:
+			print("check: number \"%s\", list: %s" % [w._text_of(w.window, "Board_Carousel_Numbers"), w._list.get_parsed_text().replace("\n", " / ")])
+		w._clicked("Right_Arrow", null)
+	_say(names.size() == w.boards.size() and w.index == 0, "the arrow goes round %d boards" % names.size())
+	var asked: Array = []
+	w.previewed.connect(func(id): asked.append(id))
+	w._clicked("KBM_Button_Preview", null)
+	_say(asked == [w.boards[0]], "Preview gives the board shown")
+	w.tell_preview("limit")
+	var b := w.row.find_child("Button_AttachBoard", true, false) as Button
+	_say(b != null and b.disabled, "at the limit the attach button is off")
+	w.tell_preview("")
+	_say(b != null and not b.disabled, "else it is on; it says \"%s\", the text \"%s\" \"%s\"" % [b.text if b != null else "", w._text_of(w.told, "BoardPreview_Text"), w._text_of(w.told, "BoardLimit_Text")])
+	w._clicked("KBM_Button_Cancel", null)
+	_say(not w.visible, "Cancel closes it")
+	w.row.free()
+	w.told.free()
+	w.free()

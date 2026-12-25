@@ -26,13 +26,15 @@ extends RefCounted
 ##   - a board is attached at an unlocked gate, once, at any of the four turns; the most boards
 ##     at once is paragon.board_limit (the game's text has the place for the number, not the number);
 ##   - a node is given back while all others stay joined to the start and no board hangs on it;
-##   - the paragon level is given by who owns the hero; nothing earns it here yet.
+##   - the paragon level is given by who owns the hero; what a level needs is
+##     ParagonExperienceTable's (445538), see earn(); the last level is paragon.level_cap.
 
 const Rules := preload("res://viewer/rules.gd")
 
 signal changed   # a node unlocked or given back, a board attached or taken off, a level gained
 
 const GLOBALS := 1360
+const EXPERIENCE := 445538    # ExperienceLevelAlt "ParagonExperienceTable"
 const SIDES: Array[Vector2i] = [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]   # up, right, down, left
 
 # -- the boards (records) ------------------------------------------------------------------------
@@ -95,7 +97,8 @@ static func read_class(storage, cls: int) -> Dictionary:
 			if n > 0 and bool(out.nodes[n].start):
 				start = cells.size()
 			cells.append(maxi(n, 0))
-		out.boards[id] = {"id": id, "name": String(storage.text(id, "Name")), "width": side, "cells": cells, "start": start}
+		out.boards[id] = {"id": id, "name": String(storage.text(id, "Name")), "width": side, "cells": cells, "start": start,
+			"icon": int(r.get("legendaryNodeIcon", 0))}
 		out.order.append(id)
 	if (out.order as Array).is_empty():
 		return {}
@@ -119,8 +122,47 @@ static func _read_node(storage, id: int) -> Dictionary:
 	out.gate = int(r.get("bIsGate", 0)) != 0
 	out.icon = int(r.get("hIconMask", 0)) if int(r.get("hIconMask", 0)) != 0 else int(r.get("hIcon", 0))
 	var gives: bool = r.get("ptAttributes") is Array and not (r.ptAttributes as Array).is_empty()
-	out.start = not gives and _sno(r.get("snoPassivePower")) <= 0 and not out.socket and not out.gate
+	var power := _sno(r.get("snoPassivePower"))
+	out.start = not gives and power <= 0 and not out.socket and not out.gate
+	# a legendary node is named and told by its power (string list Power_<name>)
+	out["desc"] = String(storage.text(power, "desc")) if power > 0 else ""
+	if power > 0 and String(out.name) == "":
+		out.name = String(storage.text(power, "name"))
 	return out
+
+
+# -- the paragon levels ----------------------------------------------------------------------------
+
+## What each paragon level needs for the next one: ParagonExperienceTable ptData[0].tEntries[level]
+## .nDeltaXP. HYPOTHESIS: the row's number is the level held (the table has 1001 rows, 0 to 1000,
+## and paragon starts at 0; the first two rows are the same, 600000). Reads a record.
+static func read_experience(storage) -> PackedInt64Array:
+	var out := PackedInt64Array()
+	var t = JSON.parse_string(storage.record_json(EXPERIENCE)) if storage != null else null
+	if t is Dictionary and t.get("ptData") is Array and not (t.ptData as Array).is_empty():
+		for r in t.ptData[0].get("tEntries", []):
+			out.append(int(r.get("nDeltaXP", 0)) if r is Dictionary else 0)
+	return out
+
+
+## The last paragon level. OURS: no record read names it (the table goes on to 1000).
+static func level_cap(table: PackedInt64Array) -> int:
+	return mini(Rules.whole("paragon.level_cap", 300), table.size())
+
+
+## What the level held needs for the next one, 0 at the last.
+static func needed(at_level: int, table: PackedInt64Array) -> int:
+	return table[at_level] if at_level >= 0 and at_level < level_cap(table) else 0
+
+
+## Experience earned with paragon open: [level, experience towards the next one] after it. Nothing
+## is counted past the last level.
+static func earn(at_level: int, have: int, amount: int, table: PackedInt64Array) -> Array:
+	have += maxi(amount, 0)
+	while needed(at_level, table) > 0 and have >= needed(at_level, table):
+		have -= needed(at_level, table)
+		at_level += 1
+	return [at_level, have if needed(at_level, table) > 0 else 0]
 
 
 static func _sno(v) -> int:
@@ -373,6 +415,24 @@ func can_attach(board: int, gate: Vector2i) -> String:
 	if attached.size() >= Rules.whole("paragon.board_limit", 5):
 		return "limit"
 	return ""
+
+
+## Whether a place is an unlocked gate with no board behind it.
+func free_gate(place: Vector2i) -> bool:
+	return owned.has(place) and bool(node_at(place).get("gate", false)) and slot_behind(place) != slot_of(place) and not _slots.has(slot_behind(place))
+
+
+## The boards that can still be attached, in the record's order.
+func choices() -> Array:
+	var had := {}
+	for e in attached:
+		had[int(e.board)] = true
+	return order.filter(func(id): return not had.has(int(id)) and int(boards[id].start) < 0 and int(boards[id].width) == width)
+
+
+## The slot on the other side of a gate, the gate's own when it stands on no side.
+func slot_behind(gate: Vector2i) -> Vector2i:
+	return _slot_behind(gate)
 
 
 # The slot on the other side of a gate, the gate's own when it stands on no side.

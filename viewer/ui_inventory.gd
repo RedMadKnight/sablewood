@@ -2143,6 +2143,7 @@ func _check_paragon(page, prefix: String) -> void:
 		return
 	var had := int(paragon.paragon_level)
 	var held: Dictionary = paragon.to_save()
+	print("inventory: paragon: at the start %d boards, nodes %s, part %s" % [paragon.attached.size(), str(paragon.owned.keys()), JSON.stringify(held)])
 	paragon.paragon_level = had + 10
 	await picture.call("")
 	var node: Vector2i = paragon.joined(paragon.start_place())[0]
@@ -2163,7 +2164,33 @@ func _check_paragon(page, prefix: String) -> void:
 			break
 		paragon.buy(best)
 	await picture.call("_gate")
-	var put: bool = paragon.attach(int(paragon.order[1]), gate, 1)
+	# the window of the boards by the mouse: the gate, the second board, its preview turned once, attached
+	var on_page := func(b: Control): return b.get_global_transform_with_canvas() * (b.size / 2.0)
+	var click := func(top: Control, n: String):
+		var b := top.find_child(n, true, false) as Control
+		if b == null or not b.is_visible_in_tree():
+			print("inventory: paragon: no button %s" % n)
+			return
+		await press.call(on_page.call(b), MOUSE_BUTTON_LEFT)
+	page.board.centre_on(gate)
+	await press.call(page.board.get_global_transform_with_canvas() * page.board.rect_of(gate).get_center(), MOUSE_BUTTON_LEFT)
+	for i in 1200:
+		if page._choice != null and page._choice.visible:
+			break
+		await get_tree().process_frame
+	if page._choice == null or not page._choice.visible:
+		print("inventory: paragon: the gate opened no window")
+	else:
+		await picture.call("_choice")
+		await click.call(page._choice.window, "Right_Arrow")
+		print("inventory: paragon: window %s, %d boards, number %d after the arrow, screen %s" % [str(page._choice.window.get_global_rect()), page._choice.boards.size(), page._choice.index + 1, str(get_viewport().get_visible_rect().size)])
+		await click.call(page._choice.window, "KBM_Button_Preview")
+		await picture.call("_preview")
+		await click.call(page._choice.row, "Button_RotateBoard")
+		print("inventory: paragon: preview %s, its row %s" % [str(page.board.preview), str(page._choice.row.get_global_rect())])
+		await picture.call("_preview_turned")
+		await click.call(page._choice.row, "Button_AttachBoard")
+	var put: bool = paragon.attached.size() == 2 and int(paragon.attached[1].turn) == 1 and page.board.preview.is_empty()
 	page.board.zoom = page.board.ZOOM_MIN
 	page.board.centre_on(gate)
 	await picture.call("_boards")
@@ -2172,6 +2199,21 @@ func _check_paragon(page, prefix: String) -> void:
 	paragon.from_save(held)
 	page.board.zoom = page.board.ZOOM
 	page.board.centre_on(paragon.start_place())
+	# in a check's own save folder: two nodes unlocked stay so, written and read back, for a second
+	# run over the same folder to find (the line "at the start" above)
+	const SaveGame = preload("res://viewer/save_game.gd")
+	if SaveGame.current != "" and SaveGame.dir != SaveGame.DEFAULT_DIR and paragon.owned.size() == 1:
+		paragon.paragon_level = had + 2
+		for i in 2:
+			for q in paragon.joined(paragon.owned.keys()[-1]):
+				if paragon.buy(q):
+					break
+		paragon.paragon_level = had
+		var want: String = JSON.stringify(JSON.parse_string(JSON.stringify(paragon.to_save())))
+		var wrote: bool = SaveGame.save("", "the paragon check")
+		var body: Dictionary = SaveGame.read(SaveGame.current)
+		var got: String = JSON.stringify((body.get("parts", {}) as Dictionary).get("paragon"))
+		print("inventory: paragon: two nodes kept %s, saved %s, the file holds them %s" % [str(paragon.owned.keys()), str(wrote), str(got == want)])
 	page.show_paragon(false)
 	print("inventory: paragon: back on the tree %s" % str(page.tree.visible))
 

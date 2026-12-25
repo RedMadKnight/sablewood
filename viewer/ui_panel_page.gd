@@ -33,9 +33,12 @@
 #     ranks (a skill the hero has: 1);
 #   a screen whose dialog has another name (rule panel.screen_alias).
 # The paragon tab shows the hero's boards (paragon.gd, drawn by ui_paragon_board.gd) in the
-#   tree's place.
+#   tree's place; a board is chosen at a gate in ui_paragon_choice.gd's window, then previewed,
+#   turned and attached. OURS: the refund button on that tab says ParagonBoardUI's RefundAll
+#   ("EnterRespecMode", its text in the record, names the skills and a mode we do not have); the
+#   button that assigns skills is off there, as the boards' own dialog has none.
 # NOT DONE: the search box, the class pages' own contents other than the necromancer's list, the
-#   activities' tabs' pages, the paragon page's glyphs, statistics and choice of a board to attach.
+#   activities' tabs' pages, the paragon page's glyphs and statistics.
 extends Control
 
 signal close_asked
@@ -45,6 +48,7 @@ const UiDialog = preload("res://viewer/ui_dialog.gd")
 const UiSkillAssign = preload("res://viewer/ui_skill_assign.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 const UiParagonBoard = preload("res://viewer/ui_paragon_board.gd")
+const UiParagonChoice = preload("res://viewer/ui_paragon_choice.gd")
 const Rules = preload("res://viewer/rules.gd")
 
 const GROUP_UI := 46
@@ -126,7 +130,11 @@ const PLAN_TAB := "PlanTab_"                 # our name of a tab: PlanTab_<index
 # skills.gd's refund_all), SkillAssign_Button (Abilities' own legend) puts a skill on the bar.
 const REFUND_BUTTONS := ["RefundAll_Button", "EnterRespecMode_Button"]
 const ASSIGN_BUTTON := "SkillAssign_Button"
-const CENTRED_ROWS := ["KBM_Stack", "Tabs"]
+const CENTRED_ROWS := ["KBM_Stack", "KBM_Preview_Stack", "Tabs"]
+const BUTTONS_ROW := "KBM_Stack"
+# OURS: under the points' block (62 + 18 + 115 in the record); BoardPreview_Text_Container's own
+# nTop, 160, lies over it
+const PREVIEW_TEXT_TOP := 195.0
 # The skill tree's two tabs: the tree's is the one chosen (bRadioButtonDefault); the paragon's
 # reads "Mistrzostwo (poz. N)" (SkillsUI ParagonLocked) until the hero has that level.
 const TAB_TREE := "Tab_SkillTree"
@@ -204,6 +212,10 @@ var board: UiParagonBoard = null              # their view, made when the tab is
 var _on_paragon := false                      # the paragon tab is the one chosen
 var _paragon_reading := false
 var _points_title := ""                       # the skill points' own title
+var _choice: UiParagonChoice = null           # the window that chooses a board for a gate
+var _choice_reading := false
+var _rows_off: Array = []                     # the page's rows of buttons put off for the preview
+var _refund_texts := {}                       # refund button -> its own text
 var _area := Vector2.ZERO                     # the screen the page was last laid out on
 var plan := 0                                 # the activities' tree shown
 var _plans: Array = []                        # the activities' trees: {id, name, nodes, lines}
@@ -398,12 +410,148 @@ func show_paragon(on: bool) -> void:
 		board.visible = on
 	if _assign != null and on:
 		_assign.visible = false
+	_end_preview()
+	if _choice != null:
+		_choice.visible = false
+	for b in panel.find_children(ASSIGN_BUTTON, "Button", true, false):
+		(b as Button).visible = not on
+	for n in REFUND_BUTTONS:
+		for b in panel.find_children(n, "Button", true, false):
+			if not _refund_texts.has(b):
+				_refund_texts[b] = (b as Button).text
+			var other := String(board.look.TEXTS.refund_all) if on else ""
+			(b as Button).text = other if other != "" else String(_refund_texts[b])
 	for c in panel.find_children(TAB_TREE, "Button", true, false):
 		kit.chosen(c as Button, not on)
 	for c in panel.find_children(TAB_PARAGON, "Button", true, false):
 		kit.chosen(c as Button, on)
 	_numbers()
-	_fit_tree()
+	if _area != Vector2.ZERO:
+		place(_area)                         # the row of buttons has others now
+	else:
+		_fit_tree()
+
+
+# A free gate was clicked: the window of the boards to attach, made on the worker the first time.
+func _choose_board(gate: Vector2i) -> void:
+	if not _on_paragon or board == null:
+		return
+	if _choice != null:
+		_choice.place(_choice_rect())
+		_choice.open(paragon, gate, board.look.ICONS)
+		return
+	if _choice_reading:
+		return
+	var w := UiParagonChoice.new()
+	var icons: Dictionary = board.look.ICONS
+	var handles: Array = []
+	for id in paragon.order:
+		handles.append(int(paragon.boards[id].get("icon", 0)))
+	var from := Time.get_ticks_msec()
+	var work := func():
+		if not w.build(storage, ui):
+			return null
+		var got := {}
+		for h in handles:
+			if h != 0 and not icons.has(h):
+				got[h] = kit.dlg.image(h)
+		return got
+	var done := func(got):
+		_choice_reading = false
+		if not (got is Dictionary) or panel == null or not is_instance_valid(panel):
+			w.free()
+			return
+		_choice = w
+		icons.merge(got)
+		add_child(w)
+		w.visible = false
+		# the tree's own legend, off, has a row of the same name: the one that is seen
+		var buttons: Control = null
+		for c in panel.find_children(BUTTONS_ROW, "Control", true, false):
+			if buttons == null and (c as Control).is_visible_in_tree():
+				buttons = c as Control
+		if buttons != null:
+			buttons.get_parent().add_child(w.row)
+		else:
+			add_child(w.row)
+		w.row.visible = false
+		add_child(w.told)
+		w.told.visible = false
+		w.previewed.connect(func(id: int): _preview(id, 0))
+		w.turn_asked.connect(func():
+			if not board.preview.is_empty():
+				_preview(int(board.preview.board), int(board.preview.turn) + 1))
+		w.attach_asked.connect(func():
+			var p: Dictionary = board.preview
+			if not p.is_empty() and paragon.attach(int(p.board), _choice.gate, int(p.turn)):
+				_end_preview())
+		w.back_asked.connect(func():
+			_end_preview()
+			_choose_board(_choice.gate))
+		print("panel page: the window of paragon boards read in %d ms" % (Time.get_ticks_msec() - from))
+		_choose_board(gate)
+	if not run.is_valid() or not is_inside_tree():
+		done.call(work.call())
+		return
+	_choice_reading = true
+	if not run.call(work, done):
+		_choice_reading = false
+		w.free()
+		get_tree().process_frame.connect(_choose_board.bind(gate), CONNECT_ONE_SHOT)   # the worker is busy
+
+
+# The boards' view in the page's own pixels.
+func _choice_rect() -> Rect2:
+	var to_page := get_global_transform().affine_inverse() * board.get_global_transform()
+	return to_page * Rect2(Vector2.ZERO, board.size)
+
+
+# A board shown at the gate, `turn` quarter turns clockwise, with the preview's buttons in the
+# place of the page's. OURS: the view goes to the board and out far enough to show it whole.
+func _preview(id: int, turn: int) -> void:
+	if board.preview.is_empty():
+		var wide := float(paragon.width) * float(board.look.PITCH)
+		board.zoom = clampf(minf(board.size.x, board.size.y) / wide, board.ZOOM_MIN, board.ZOOM_MAX)
+		var slot: Vector2i = paragon.slot_behind(_choice.gate)
+		board.centre_on(slot * int(paragon.width) + Vector2i(int(paragon.width) / 2, int(paragon.width) / 2))
+	board.preview = {"board": id, "slot": paragon.slot_behind(_choice.gate), "turn": posmod(turn, 4)}
+	_choice.visible = false
+	_choice.tell_preview(paragon.can_attach(id, _choice.gate))
+	_choice.told.visible = true
+	_choice.row.visible = true
+	for c in panel.find_children(BUTTONS_ROW, "Control", true, false):
+		if (c as Control).visible:
+			(c as Control).visible = false
+			_rows_off.append(c)
+	_place_told()
+	_lay_preview_row()
+
+
+func _place_told() -> void:
+	var r := _choice_rect()
+	var wide := float(((_choice.told.get_meta("ui_style") as Dictionary).get("num", {}) as Dictionary).get("nWidth", 600))
+	wide = minf(wide, r.size.x)
+	var tall := float(((_choice.told.get_meta("ui_style") as Dictionary).get("num", {}) as Dictionary).get("nHeight", 90))
+	_choice.row_kit.place(_choice.told, Rect2(r.position + Vector2((r.size.x - wide) / 2.0, PREVIEW_TEXT_TOP), Vector2(wide, tall)))
+
+
+# The row laid out in its holder by the record's own place, then centred as the page's rows are.
+func _lay_preview_row() -> void:
+	var holder := _choice.row.get_parent() as Control
+	if holder != null and holder != self:
+		_choice.row_kit.dlg._place(_choice.row, {}, holder.size)
+		_recentre()
+
+
+func _end_preview() -> void:
+	if _choice == null or board == null or board.preview.is_empty():
+		return
+	board.preview = {}
+	_choice.told.visible = false
+	_choice.row.visible = false
+	for c in _rows_off:
+		(c as Control).visible = true
+	_rows_off.clear()
 
 
 func _read_paragon() -> void:
@@ -429,6 +577,7 @@ func _read_paragon() -> void:
 		board = UiParagonBoard.new(paragon, got.look)
 		tree.get_parent().add_child(board)
 		tree.get_parent().move_child(board, tree.get_index() + 1)
+		board.gate_chosen.connect(_choose_board)
 		print("panel page: paragon boards read in %d ms, %d attached" % [Time.get_ticks_msec() - from, paragon.attached.size()])
 		show_paragon(true)
 	if not run.is_valid() or not is_inside_tree():
@@ -976,6 +1125,10 @@ func _fit_tree() -> void:
 		board.size = tree.size
 		board.global_position = tree.global_position
 		board.queue_redraw()
+		if _choice != null and _choice.visible:
+			_choice.place(_choice_rect())
+		if _choice != null and not board.preview.is_empty():
+			_place_told()
 
 
 ## Reads what the page shows from the game's files, once: through the worker when there is one.
