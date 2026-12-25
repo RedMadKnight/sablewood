@@ -1883,9 +1883,9 @@ func _run_quest(first := false) -> void:
 	if not _carried.is_empty():   # a change of world within the quest: it goes on where it stood (before the file's: the book is taken once)
 		runner.from_save(_carried)
 		_carried = {}
-	var ts := Time.get_ticks_usec()
+	var tq := Time.get_ticks_usec()
 	SaveGame.attach("quests", runner)   # a continued game: the phase it stood at (the runner takes its own quest's only)
-	ts = Game.slow("prologue: the quest's save", ts)
+	tq = Game.slow("prologue: the quest's save", tq)
 	runner.world = int(plan.get("world", -1))
 	runner.outer_world = int(came_from.get("world", -1))
 	runner.outer_markers = (came_from.plan as Dictionary).get("markers", {}) if came_from.get("plan") is Dictionary else {}
@@ -1906,7 +1906,7 @@ func _run_quest(first := false) -> void:
 		if "saved_life" in hero and float(hero.saved_life) > 0.0:   # a continued game's
 			hero.life = minf(float(hero.saved_life), hero.life_max)
 		print("prologue: hero life %.0f at level %d" % [hero.life_max, int(hero.level)])
-	ts = Game.slow("prologue: the hero's life", ts)
+	tq = Game.slow("prologue: the hero's life", tq)
 	add_child(runner)
 	var title := String(t.get("Name", "Prolog"))
 	if hud != null:
@@ -1974,7 +1974,7 @@ func _run_quest(first := false) -> void:
 				Game.busy_changed.disconnect(ask[0])
 		Game.busy_changed.connect(ask[0])
 		ask[0].call(Game.busy)
-	ts = Game.slow("prologue: the talks", ts)
+	tq = Game.slow("prologue: the talks", tq)
 	runner.talks = talks
 	if view.ambient != null:
 		view.ambient.talks = talks
