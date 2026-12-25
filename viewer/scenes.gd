@@ -603,10 +603,12 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 			var ia: PackedInt32Array = layout.instances
 			var il: PackedInt32Array = layout.looks
 			var own_keys := {}   # every model the layout names (what a chunk left behind lets go of)
+			var later := _later_actors(layout)
+			layout["later_actors"] = later
 			for i in ia.size():
 				var key := "%d:%d" % [ia[i], il[i]]
 				own_keys[key] = true
-				if _stream_later(layout, i):
+				if _stream_later(layout, i) or later.has(i):
 					continue
 				keys[key] = true
 			layout["keys"] = own_keys
@@ -864,7 +866,11 @@ func _ambient_order(layouts: Array) -> Array:
 				people[act] = true
 	order.append_array(people.keys())
 	for layout in layouts.filter(func(x): return x.get("world_layers", false)) + layouts.filter(func(x): return not x.get("world_layers", false)):
-		order.append_array(Array(layout.get("instance_actors", PackedInt32Array())))
+		var acts: PackedInt32Array = layout.get("instance_actors", PackedInt32Array())
+		var later: Dictionary = layout.get("later_actors", {})
+		for i in acts.size():
+			if not later.has(i):
+				order.append(acts[i])
 	return [order, people]
 
 
@@ -1787,6 +1793,7 @@ func _process(delta: float) -> void:
 		_stream_tick()
 		tf = Game.part("objects placed", tf)
 		_chunk_stream(delta)
+		_late_tick(delta)
 		_chunk_tick()
 		_grid_tick()   # after the others: they ask for the worker first
 		Game.part("chunks", tf)
@@ -3054,7 +3061,7 @@ func _stream(delta: float) -> void:
 				due.append([d, cell])
 		if due.is_empty():
 			_stream_t = 0.2
-		elif not Game.busy:
+		elif _ground_due == NOTHING_DUE and not Game.busy:
 			_stream_t = 0.2
 			due.sort_custom(func(x, y): return x[0] < y[0])
 			# (a few at a time while the chunk or the grid before the hero waits for the worker)
@@ -3201,7 +3208,7 @@ func _stream_stretch() -> bool:
 
 # Every frame: the cells' read goes on when its turn comes.
 func _stream_tick() -> void:
-	if _stream_job.is_empty() or _stream_job.on:
+	if _stream_job.is_empty() or _stream_job.on or _ground_due != NOTHING_DUE:
 		return
 	if not Game.worker_free():
 		_stream_job.idle = GRID_GAP
@@ -3347,6 +3354,7 @@ func _chunk_stream(delta: float) -> void:
 	_chunks_dying()
 	if chunks_hold:
 		_chunk_urgent = false
+		_ground_due = NOTHING_DUE
 		return
 	_heading(delta)
 	var p := Vector2(hero.position.x, hero.position.y)
@@ -3355,9 +3363,32 @@ func _chunk_stream(delta: float) -> void:
 	if _chunks_let_go and not _chunk_reading and Game.worker_free():
 		_models_let_go()
 	_chunk_t -= delta
-	if _chunk_t > 0.0 or _chunk_reading or _grid_making:
+	if _chunk_reading or _grid_making:
+		_ground_due = NOTHING_DUE
 		return
-	_chunk_t = CHUNK_TICK
+	if _chunk_t <= 0.0:
+		_chunk_t = CHUNK_TICK
+		_ground_due = _ground_next(p)
+	if _ground_due == NOTHING_DUE:
+		return
+	if not Game.worker_free():
+		Game.wanted = true
+		return
+	var what := _ground_due
+	_ground_due = NOTHING_DUE
+	if what == GRID_DUE:
+		_grid_again()
+	elif not _chunks.has(what):
+		_chunk_read(what)
+
+
+# What the ground needs next: a chunk (its index), the walk grid (GRID_DUE) or nothing. It has the worker as
+# soon as that is free, before the objects of the cells: asked only at the ticks, a chunk the hero ran to
+# began 7 s late, as the cells' reads happened to hold the worker at each of them.
+const NOTHING_DUE := -1
+const GRID_DUE := -2
+var _ground_due := NOTHING_DUE
+func _ground_next(p: Vector2) -> int:
 	var best := -1
 	var best_t := INF
 	for i in world_chunks.size():
@@ -3373,9 +3404,8 @@ func _chunk_stream(delta: float) -> void:
 		if _chunks.has(i):
 			unwalked = minf(unwalked, _arrival(world_chunks[i], p))
 	if _grid_stale and (best < 0 or unwalked <= best_t):
-		_grid_again()
-	elif best >= 0:
-		_chunk_read(best)
+		return GRID_DUE
+	return best if best >= 0 else NOTHING_DUE
 
 
 # The chunks out of reach go also while others are read or the walk grid is made (neither holds
@@ -3399,7 +3429,7 @@ func _chunk_far_look(delta: float, p: Vector2) -> void:
 			return
 
 
-# On the worker: the chunk's layout, pictures and ground, its actors' models and clips (its other
+# On the worker: the chunk's layout, pictures and ground (its actors come after it, _late_tick; its other
 # objects wait in their cells). Then, on the main thread, its nodes; the walk grid after it. The read
 # took 2 to 3.6 s in one piece, and all else read in play waited: it is made of parts, done for about
 # CHUNK_STEP_MS at a time. When somebody asked for the worker meanwhile (Game.wanted) it is left free
@@ -3413,7 +3443,7 @@ var _chunk_job := {}   # the read under way: {index, chunk, parts, layout, model
 func _chunk_read(index: int) -> void:
 	_chunk_job = {"index": index, "chunk": world_chunks[index], "lod": lod, "tex": tex_max if tex_max >= 0 else Game.scene_texture_size(),
 		"t0": Time.get_ticks_msec(), "colors": _colors,   # touched by the worker alone while _chunk_reading
-		"known": {}, "amb_known": {}, "layout": {}, "models": {}, "keys": {}, "amb": {}, "error": "",
+		"known": {}, "layout": {}, "models": {}, "keys": {}, "error": "",
 		"parts": [], "on": false, "idle": 0, "turns": 0, "steps": 0, "ms": 0.0, "longest": 0.0, "longest_in": ""}
 	_chunk_job.parts.append_array(_chunk_parts_first(_chunk_job))
 	_chunk_reading = _chunk_stretch()
@@ -3442,8 +3472,7 @@ func _chunk_stretch() -> bool:
 	var ms := CHUNK_STEP_MS
 	var go_on := GO_ON
 	var most_ms := GO_ON_MS
-	job.known = _stream_models.duplicate()   # with the models and clips other reads brought meanwhile
-	job.amb_known = _amb_clips.duplicate()
+	job.known = _stream_models.duplicate()   # with the models other reads brought meanwhile
 	job.on = Game.run(func():
 		Game.storage.set_texture_max_size(int(job.tex))
 		var began := Time.get_ticks_usec()
@@ -3557,48 +3586,20 @@ func _chunk_parts_rest(job: Dictionary) -> Array:
 				return false
 			nodes.append(field.node)
 			return true])
-	# the models of the chunk's actors, and of its own mesh
-	var wanted := []   # [key, appearance, look]
+	# the chunk's own mesh; its actors come after it (_late_tick)
 	out.append(["models named", func(_until):
 		var ia: PackedInt32Array = layout.instances
 		var il: PackedInt32Array = layout.looks
-		var acts: PackedInt32Array = layout.get("instance_actors", PackedInt32Array())
-		var asked := {}
 		for k in ia.size():
-			var key := "%d:%d" % [ia[k], il[k]]
-			job.keys[key] = true
-			if k < acts.size() and acts[k] > 0 and not asked.has(key):
-				asked[key] = true
-				wanted.append([key, ia[k], il[k]])
+			job.keys["%d:%d" % [ia[k], il[k]]] = true
 		var own := int(layout.appearance)
+		var key := "%d:0" % own
 		if own > 0:
-			job.keys["%d:0" % own] = true
-			if not asked.has("%d:0" % own):
-				wanted.append(["%d:0" % own, own, 0])
+			job.keys[key] = true
+			if not job.known.has(key):
+				job.models[key] = _model_scene(Game.glb_cached("s_%d_0_%d_%d" % [own, l, tex], func(): return Game.storage.model_glb(own, l, 0)))
 		layout["keys"] = job.keys
 		return true])
-	out.append(["actors' models", func(until: int):
-		while not wanted.is_empty():
-			if Time.get_ticks_usec() >= until:
-				return false
-			var w: Array = wanted.pop_front()
-			if not job.known.has(w[0]):
-				var app: int = w[1]
-				var look: int = w[2]
-				job.models[w[0]] = _model_scene(Game.glb_cached("s_%d_%d_%d_%d" % [app, look, l, tex], func(): return Game.storage.model_glb(app, l, look)))
-		return true])
-	if not no_ambient:
-		var who := {}
-		out.append(["actors", func(until: int):
-			if who.is_empty():
-				var whom := _ambient_order([layout])
-				who.merge({"order": whom[0], "people": whom[1], "at": 0, "fight": Combat.new(Game.storage)})
-			while int(who.at) < (who.order as Array).size():
-				if Time.get_ticks_usec() >= until:
-					return false
-				who.at += 1
-				_read_ambient_one(int(who.order[who.at - 1]), who.fight, who.people, job.amb_known, job.amb, l, tex)
-			return true])
 	out.append(["walk mask", func(_until):
 		_walk_masks([job.chunk], [layout])
 		Game.save_flags()
@@ -3619,12 +3620,12 @@ func _chunk_place(job: Dictionary) -> void:
 	var c: Dictionary = job.chunk
 	var colors: Dictionary = job.colors
 	var t0: int = job.t0
-	var r := [job.layout, job.models, job.amb, job.error]
+	var r := [job.layout, job.models, job.error]
 	_chunk_reading = false
 	var layout: Dictionary = r[0]
 	if layout.is_empty() or world == null:
 		_chunk_bad[index] = true
-		print("scenes: chunk %d cannot be read: %s" % [int(c.scene), r[3]])
+		print("scenes: chunk %d cannot be read: %s" % [int(c.scene), r[2]])
 		return
 	if area_sound != null and is_instance_valid(area_sound) and layout.has("area_sound"):
 		area_sound.add(layout.area_sound)
@@ -3634,18 +3635,13 @@ func _chunk_place(job: Dictionary) -> void:
 			_stream_models[k] = r[1][k]
 		elif r[1][k] != null:
 			r[1][k].free()
-	for a in r[2]:
-		_amb_clips[a] = r[2][a]
-		if area_sound != null and is_instance_valid(area_sound) and (r[2][a] as Dictionary).has("clip_streams"):
-			print("scenes: actor %d's clip sounds read with the chunk: %s, %d new" % [int(a), String(r[2][a].get("clip_streams_note", "")), area_sound.take_streams(r[2][a].clip_streams)])
-		if clip_sound != null and is_instance_valid(clip_sound) and (r[2][a] as Dictionary).has("clip_sound"):
-			clip_sound.take(int(a), r[2][a].clip_sound)
 	var st := _new_stats()
 	_build_layout(layout, _stream_models, colors, st, true, false, true)
 	_layer_sets_join(colors)
 	var tq := Time.get_ticks_usec()
 	_ambient_add(st.amb)
 	_bodies_add(st.bodies)
+	_late_add(st.late)
 	Game.prof("scene main: marker actors", tq)
 	_grid_new[int(job.index)] = true
 	_grid_stale = true   # the walk grid next (_grid_again): the ground is seen before it is walked
@@ -3657,6 +3653,204 @@ func _chunk_place(job: Dictionary) -> void:
 	Game.prof_dump("models: ")
 	_vat_scan = true
 	chunks_changed.emit()
+
+
+# ---- the actors of a chunk come after its ground ----
+# A chunk stands and is walked before its actors' models and clips are read: with them it took up to 17 s
+# (8.4 s of models nobody had met before), and the hero stood at its edge. Then they come by kinds, the
+# nearest to him or to where he runs first. While the ground needs the worker only those within LATE_WITHIN
+# are read, taking turns with it. The same at the start of play, for the scenes' actors farther than that
+# (_later_actors); the world's layers' stand from the start (the quest works with them). All of it ours.
+var LATE_WITHIN: float:
+	get: return Rules.num("load.actors_first_within", 45.0)
+const LATE_AHEAD := 4.0        # s: he is looked for also where he will be then
+const LATE_LOOK := 0.25        # s between looks when none is due
+var _late := []                # [{key, holder, layout, all: [instance], acts: {}, at: [Vector2]}]
+var _late_job := {}            # what the worker reads: {on, units, models, amb}
+var _late_queue := []          # [unit, instance]: read, to be placed
+var _late_t := 0.0
+var _late_idle := 0
+var _late_gave := false        # the turn is the ground's
+var _late_fight = null         # the worker's reader of fights, its records kept
+
+
+func _late_add(list: Array) -> void:
+	var by := {}
+	for e in list:
+		var k := "%s@%d" % [e.key, (e.holder as Node).get_instance_id()]
+		if not by.has(k):
+			by[k] = {"key": e.key, "holder": e.holder, "layout": e.layout, "all": [], "acts": {}, "at": []}
+			_late.append(by[k])
+		by[k].all.append(int(e.i))
+		by[k].acts[int(e.actor)] = true
+		by[k].at.append(Vector2(e.at.x, e.at.y))
+
+
+func _late_stands(u: Dictionary) -> bool:
+	return is_instance_valid(u.holder) and not _dying.has(u.holder)
+
+
+func _late_near(u: Dictionary, p: Vector2, ahead: Vector2) -> float:
+	var d := INF
+	for q: Vector2 in u.at:
+		d = minf(d, minf(q.distance_squared_to(p), q.distance_squared_to(ahead)))
+	return sqrt(d)
+
+
+func _late_tick(delta: float) -> void:
+	_late_put()
+	if _late.is_empty() or not _late_job.is_empty():
+		return
+	if not Game.worker_free():
+		_late_idle = GRID_GAP
+		_late_gave = false
+		return
+	_late_t -= delta
+	_late_idle += 1
+	var ground := _ground_due != NOTHING_DUE or _chunk_reading or _grid_making
+	if _late_t > 0.0 or _late_idle <= GRID_GAP or _ground_due != NOTHING_DUE or (_late_gave and ground):
+		return
+	var p := Vector2(hero.position.x, hero.position.y)
+	var ahead := p + _head * LATE_AHEAD
+	var due := []
+	var keep := []
+	for u in _late:
+		if not _late_stands(u):
+			continue
+		keep.append(u)
+		var d := _late_near(u, p, ahead)
+		if not ground or d <= LATE_WITHIN:
+			due.append([d, u])
+	_late = keep
+	if due.is_empty():
+		_late_t = LATE_LOOK
+		return
+	due.sort_custom(func(x, y): return x[0] < y[0])
+	_late_read(due.map(func(x): return x[1]), CHUNK_STEP_MS if ground else GO_ON_MS)
+	_late_gave = true
+
+
+# The worker reads as many of `units` as go into `ms`, one at the least.
+func _late_read(units: Array, ms: float) -> void:
+	var l := lod
+	var tex := tex_max if tex_max >= 0 else Game.scene_texture_size()
+	var known := _stream_models.duplicate()
+	var amb_known := _amb_clips.duplicate()
+	var quiet := no_ambient
+	var job := {"units": [], "models": {}, "amb": {}}
+	var started := Game.run(func():
+		var until := Time.get_ticks_usec() + int(ms * 1000.0)
+		Game.storage.set_texture_max_size(tex)
+		for u in units:
+			var tp := Time.get_ticks_usec()
+			if not known.has(u.key) and not job.models.has(u.key):
+				var a: PackedStringArray = String(u.key).split(":")
+				var app := int(a[0])
+				var look := int(a[1])
+				job.models[u.key] = _model_scene(Game.glb_cached("s_%d_%d_%d_%d" % [app, look, l, tex], func(): return Game.storage.model_glb(app, l, look)))
+				Game.prof("chunk worker: actors' models", tp)
+			tp = Time.get_ticks_usec()
+			if not quiet:
+				if _late_fight == null:
+					_late_fight = Combat.new(Game.storage)
+				for act in u.acts:
+					_read_ambient_one(int(act), _late_fight, {}, amb_known, job.amb, l, tex)
+				Game.prof("chunk worker: actors", tp)
+			job.units.append(u)
+			if Time.get_ticks_usec() >= until:
+				break
+		Game.storage.set_texture_max_size(0)
+		return true,
+		func(_r):
+			_late_idle = 0
+			if not is_same(job, _late_job) or world == null:
+				_late_drop(job)
+				return
+			_late_job = {}
+			for k in job.models:
+				if _stream_models.get(k) == null:
+					_stream_models[k] = job.models[k]
+				elif job.models[k] != null:
+					job.models[k].free()
+			_clips_take(job.amb)
+			for u in job.units:
+				_late.erase(u)
+				if not _late_stands(u):
+					_chunks_let_go = true   # its chunk went meanwhile: what was read for it goes too
+					continue
+				for i in u.all:
+					_late_queue.append([u, i])
+			if _late.is_empty():
+				print("scenes: the last actors of the chunks that stand are read")
+				Game.prof_dump("chunk "))
+	if started:
+		_late_job = job
+
+
+func _late_drop(job: Dictionary) -> void:
+	for m in (job.get("models", {}) as Dictionary).values():
+		if m != null and is_instance_valid(m):
+			m.free()
+
+
+# Clips read with a chunk's actors, and their sounds.
+func _clips_take(amb: Dictionary) -> void:
+	for a in amb:
+		_amb_clips[a] = amb[a]
+		if area_sound != null and is_instance_valid(area_sound) and (amb[a] as Dictionary).has("clip_streams"):
+			print("scenes: actor %d's clip sounds read with the chunk: %s, %d new" % [int(a), String(amb[a].get("clip_streams_note", "")), area_sound.take_streams(amb[a].clip_streams)])
+		if clip_sound != null and is_instance_valid(clip_sound) and (amb[a] as Dictionary).has("clip_sound"):
+			clip_sound.take(int(a), amb[a].clip_sound)
+
+
+# Those read are placed, a few ms a frame.
+func _late_put() -> void:
+	if _late_queue.is_empty():
+		return
+	var t0 := Time.get_ticks_usec()
+	var st := _new_stats()
+	while not _late_queue.is_empty() and Time.get_ticks_usec() - t0 < STREAM_MS * 1000.0:
+		var e: Array = _late_queue.pop_front()
+		var u: Dictionary = e[0]
+		var model = _stream_models.get(u.key)
+		if model == null or not _late_stands(u):
+			continue
+		_roof_add(_place_actor(u.layout, u.holder, int(e[1]), model, st))
+	_ambient_add(st.amb)
+	_bodies_add(st.bodies)
+	if _late_queue.is_empty():
+		_vat_scan = true
+
+
+# An actor's node, and its entry for ambient.gd or bodies.gd (`st`, _new_stats).
+func _place_actor(layout: Dictionary, holder: Node3D, i: int, model: Node3D, st: Dictionary) -> Node3D:
+	var node := _place_instance(layout, holder, i, model)
+	var act: int = layout.instance_actors[i]
+	if _amb_clips.has(act):
+		var ac: Dictionary = _amb_clips[act]
+		if ac.has("body"):
+			if int(ac.app) == layout.instances[i]:
+				st.bodies.append({"node": node, "holder": holder, "body": ac, "actor": act})
+		elif not ac.is_empty() and int(ac.app) == layout.instances[i]:
+			st.amb.append({"node": node, "holder": holder, "clips": ac, "actor": act})
+	return node
+
+
+# At the start of play: the scene's actors farther than LATE_WITHIN from the hero, instance -> true.
+func _later_actors(layout: Dictionary) -> Dictionary:
+	var out := {}
+	if not play or play_at == Vector2.INF or not backdrop.is_empty() or layout.get("world_layers", false):
+		return out
+	var acts: PackedInt32Array = layout.get("instance_actors", PackedInt32Array())
+	var xf: PackedFloat32Array = layout.transforms
+	var c: Dictionary = layout.chunk
+	var b := Basis(c.rotation)
+	for i in acts.size():
+		if acts[i] > 0:
+			var at: Vector3 = b * Vector3(xf[i * 10], xf[i * 10 + 1], xf[i * 10 + 2]) + c.position
+			if Vector2(at.x, at.y).distance_to(play_at) > LATE_WITHIN:
+				out[i] = true
+	return out
 
 
 # A chunk left behind: its nodes go, with what waited for it and what was listed of it.
@@ -3937,6 +4131,8 @@ func _exit_tree() -> void:
 	Game.wait_worker()   # a read in flight uses this view and its models
 	if not _chunk_job.is_empty():
 		_chunk_let_be()
+	_late_drop(_late_job)
+	_late_job = {}
 	print("scenes: leaving, %d models kept" % _stream_models.size())
 	for t in _stream_models.values() + _models_dying:
 		if t != null and is_instance_valid(t):
@@ -4144,7 +4340,7 @@ func place_prefab(prefab: int, at: Transform3D, done := Callable()) -> bool:
 
 
 func _new_stats() -> Dictionary:
-	return {"first_cells": {}, "placed": 0, "total": 0, "amb": [], "bodies": [], "lights": 0, "effects": 0, "nav_cells": 0, "nav_surfaces": 0,
+	return {"first_cells": {}, "placed": 0, "total": 0, "amb": [], "bodies": [], "late": [], "lights": 0, "effects": 0, "nav_cells": 0, "nav_surfaces": 0,
 		"collision_tris": 0, "collision_fields": 0, "box": AABB(), "first": true, "text": ""}
 
 
@@ -4181,6 +4377,7 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 	st.total += apps.size()
 	var tq := Time.get_ticks_usec()
 	var skip: Array = backdrop.get("skip", [])
+	var later: Dictionary = layout.get("later_actors", {})
 	for i in apps.size():
 		var key := "%d:%d" % [apps[i], looks[i]]
 		if not skip.is_empty() and apps[i] in skip:
@@ -4189,6 +4386,10 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 		if (late and not actor) or _stream_later(layout, i):
 			var at: Vector3 = holder.transform * Vector3(xf[i * 10], xf[i * 10 + 1], xf[i * 10 + 2])
 			_stream_wait(at, {"key": key, "layout": layout, "holder": holder, "i": i})
+			continue
+		if actor and (late or later.has(i)) and not (templates.has(key) and (no_ambient or _amb_clips.has(acts[i]))):
+			st.late.append({"key": key, "layout": layout, "holder": holder, "i": i, "actor": acts[i],
+				"at": holder.transform * Vector3(xf[i * 10], xf[i * 10 + 1], xf[i * 10 + 2])})
 			continue
 		if templates.get(key) == null:
 			continue
@@ -4202,15 +4403,11 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 				st.first_cells[cell].append({"key": key, "layout": layout, "holder": holder, "i": i})
 				st.placed += 1
 				continue
-		var node := _place_instance(layout, holder, i, templates[key])
+		if actor:
+			_place_actor(layout, holder, i, templates[key], st)
+		else:
+			_place_instance(layout, holder, i, templates[key])
 		st.placed += 1
-		if actor and _amb_clips.has(acts[i]):
-			var ac: Dictionary = _amb_clips[acts[i]]
-			if ac.has("body"):
-				if int(ac.app) == apps[i]:
-					st.bodies.append({"node": node, "holder": holder, "body": ac, "actor": acts[i]})
-			elif not ac.is_empty() and int(ac.app) == apps[i]:
-				st.amb.append({"node": node, "holder": holder, "clips": ac, "actor": acts[i]})
 	Game.prof("scene main: objects placed", tq)
 	tq = Time.get_ticks_usec()
 	if not colors.has("decals_made"):
@@ -4288,8 +4485,9 @@ func _bodies_add(items: Array) -> void:
 	bodies.add(items)
 
 
-func _ambient_add(items: Array) -> void:
-	if items.is_empty():
+# (`begins`: also with nobody yet, when all come later)
+func _ambient_add(items: Array, begins := false) -> void:
+	if items.is_empty() and not (begins and ambient == null):
 		return
 	if ambient == null:
 		ambient = AmbientScript.new()
@@ -4331,6 +4529,10 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 	var streaming := play and play_at != Vector2.INF and backdrop.is_empty()
 	var st := _new_stats()
 	_chunks = {}
+	_late = []
+	_late_job = {}   # (what it still reads is dropped when it ends)
+	_late_queue = []
+	_ground_due = NOTHING_DUE
 	_stream_job = {}
 	_stream_reading = false
 	_grid_new = {}
@@ -4428,9 +4630,10 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 				clip_sound.take(int(act), _amb_clips[act].clip_sound)
 	Game.prof("scene main: hero", tq)
 	tq = Time.get_ticks_usec()
-	_ambient_add(st.amb)
+	_ambient_add(st.amb, not (st.late as Array).is_empty())
 	spawn_ahead = layouts[0].get("spawn_ahead", []) if not layouts.is_empty() else []
 	_bodies_add(st.bodies)
+	_late_add(st.late)
 	Game.prof("scene main: marker actors", tq)
 	tq = Time.get_ticks_usec()
 	if not (st.first_cells as Dictionary).is_empty():
