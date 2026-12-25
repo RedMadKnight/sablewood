@@ -22,7 +22,8 @@ const AttributeTable = preload("res://viewer/attribute_table.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 
-const REVISION := 4                  # raised when this file reads more
+const PLAYER_CLASSES := 74
+const REVISION := 6                  # raised when this file reads more
 const LANGUAGE := "enus"
 const POWERS := 29
 const KITS := 39
@@ -181,7 +182,7 @@ static func make(storage) -> Dictionary:
 			kept.append(g)
 		if not kept.is_empty():
 			out[l[0]] = kept
-	return {"lines": out, "read": looked, "gains": with._gains(storage), "runes": with._runes(storage), "lays": with._lays(storage)}
+	return {"lines": out, "read": looked, "gains": with._gains(storage), "held": with._held(storage), "points": with._points(storage), "from": with._from(storage), "runes": with._runes(storage), "lays": with._lays(storage)}
 
 
 static func _labelled(texts: Dictionary, label: String) -> String:
@@ -866,6 +867,7 @@ func _read_now(s: String) -> Array:
 # ---- what a skill gives back, by its own description ---------------------------------------------
 # "{c_label}Generate Fury:{/c_label} {c_resource}{SF_0}{/c_resource} per enemy hit", "{if:Mod.Upgrade1}..." before it.
 # The resource's kind by its name: from the skills that say "Fury Cost: {Resource Cost}", their arResourceCosts.eType.
+const SECOND := -2      # a gain of "Combo Points"
 func _gains(storage) -> Dictionary:
 	var said := {}       # power SNO -> its description
 	var types := {}      # "fury" -> {eType: how many skills}
@@ -884,9 +886,11 @@ func _gains(storage) -> Dictionary:
 	for id in said:
 		for m in _rx("(?:\\{if:([^}]*)\\})?\\{c_label\\}Generates? ([^:{]+):?\\s*\\{/c\\w*\\}\\s*\\{c_\\w+\\}(\\{[^}]*\\}|[^{]*)\\{/c\\w*\\}([^{\\r\\n]*)").search_all(said[id]):
 			var by: Dictionary = types.get(m.get_string(2).strip_edges().to_lower(), {})
-			if by.is_empty():
-				continue         # a class's second resource (combo points)
 			var type := -1
+			if by.is_empty():
+				if _rx("(?i)^combo points?$").search(m.get_string(2).strip_edges()) == null:
+					continue
+				type = SECOND        # no cost names it: the class's second resource
 			for t in by:
 				if type < 0 or by[t] > by[type]:
 					type = t
@@ -895,6 +899,79 @@ func _gains(storage) -> Dictionary:
 			if not out.has(id):
 				out[id] = []
 			out[id].append({"type": type, "f": f, "if": m.get_string(1), "per": "foe" if per.contains("per enemy") else "second" if per.contains("per second") else ""})
+	return out
+
+
+# "Generated when using certain Skills or taking damage." (Fury), "... and over time" (Essence, Wrath), "... automatically
+# regenerates" (Faith, Mana, Energy), "... and moving" (Vigor): the lists UIToolTips' ResourceDesc_<kind>.
+const RESOURCE_WORDS := 4280
+const RESOURCE_KINDS := {0: "Mana", 1: "Fury", 3: "Energy", 4: "ComboPoints", 5: "Spirit", 6: "Essence", 7: "Vigor", 9: "Faith", 10: "Wrath", 11: "Dominance"}      # eType, as the labels name it
+func _from(storage) -> Dictionary:
+	var out := {}
+	for type in RESOURCE_KINDS:
+		var t := String(storage.text(RESOURCE_WORDS, "ResourceDesc_" + String(RESOURCE_KINDS[type]))).to_lower()
+		out[RESOURCE_KINDS[type]] = {"hurt": t.contains("taking damage"), "time": t.contains("over time") or t.contains("regenerat"), "moving": _rx("\\bmoving\\b").search(t) != null}
+	return out
+
+
+# "{if:SF_14} Combo Points increase damage ...: 1 Point: {payload:DAMAGE_TOOLTIP_1CP} damage ... 2 Points: ...": the payloads
+# with the damage at each number of points, `first` the description's first payload, `if` the conditions they stand under.
+# A power whose text says that skills now generate them is kept as true.
+func _points(storage) -> Dictionary:
+	var out := {}
+	# what a class may be specialized in (PlayerClassDefinition's own data, arRogueSpecData[].snoSpecPower), besides the skills
+	var ids := {}
+	for n in names:
+		for id in names[n]:
+			ids[id] = true
+	for e in storage.toc_entries(PLAYER_CLASSES):
+		var c = JSON.parse_string(storage.record_json(int(e.id)))
+		for part in c.values() if c is Dictionary else []:
+			for list in (part as Dictionary).values() if part is Dictionary else []:
+				for s in list if list is Array else []:
+					if s is Dictionary and s.get("snoSpecPower") is Dictionary:
+						ids[int(s.snoSpecPower.get("sno", -1))] = true
+	for id in ids:
+		var text := _labelled(storage.texts(id), "desc")
+		if not text.contains("Combo Point"):
+			continue
+		if _rx("Skills?\\s*(?:\\{/c\\w*\\})?\\s*now generate").search(text) != null:
+			out[id] = true
+			continue
+		var under := []
+		var got := {"if": [], "first": "", "by": []}
+		var next := false
+		for m in _rx("\\{if:([^}]*)\\}|\\{else\\}|\\{/if\\}|\\{payload:(\\w+)\\}|\\b(\\d) Points?:").search_all(text):
+			var w := m.get_string()
+			if m.get_string(1) != "":
+				under.append(m.get_string(1).replace("Script Formula ", "SF_"))
+			elif w == "{else}" and not under.is_empty():
+				under[-1] = "!(%s)" % under[-1]
+			elif w == "{/if}":
+				under.pop_back()        # (one text closes more than it opens)
+			elif m.get_string(3) != "":
+				next = int(m.get_string(3)) == (got.by as Array).size() + 1
+			elif m.get_string(2) != "":
+				if next:
+					(got.by as Array).append(m.get_string(2))
+					got["if"] = under.duplicate()
+					next = false
+				elif got.first == "":
+					got.first = m.get_string(2)
+		if not (got.by as Array).is_empty():
+			out[id] = got
+	return out
+
+
+# A skill held down says its cost by the second: "Fury Cost: {Resource Cost} per second" (Whirlwind),
+# "Mana Cost: [{Resource Cost}/SF_2] per second" (Incinerate: its cost is a beat's, SF_2 the beat's length).
+func _held(storage) -> Dictionary:
+	var out := {}
+	for n in names:
+		for id in names[n]:
+			var m := _rx("\\{c_label\\}\\w+ Cost:?\\s*\\{/c\\w*\\}\\s*\\{c_\\w+\\}(\\[[^\\]|]*\\]|\\{[^}]*\\})\\s*(?:\\{/c\\w*\\})?\\s*per second").search(_labelled(storage.texts(id), "desc"))
+			if m != null:
+				out[id] = _rx("[\\[\\]{}]").sub(m.get_string(1).replace("{Resource Cost}", "RESOURCE_COST").replace("Script Formula ", "SF_"), "", true)
 	return out
 
 
@@ -1029,6 +1106,30 @@ static func gains(storage) -> Dictionary:
 	return _rest(storage).get("gains", {})
 
 
+## A power's SNO -> what a second of it costs, a formula in which RESOURCE_COST stands for the text's {Resource Cost} (_held).
+static func held(storage) -> Dictionary:
+	return _rest(storage).get("held", {})
+
+
+## What the text of the resource `type` (eType) says it comes from: {hurt, time, moving}, each true or false.
+static func comes_from(storage, type: int) -> Dictionary:
+	return (_rest(storage).get("from", {}) as Dictionary).get(String(RESOURCE_KINDS.get(type, "")), {})
+
+
+## A power's SNO -> {if: [conditions], first, by: [payload names for 1, 2, 3 points]} (_points).
+static func points(storage) -> Dictionary:
+	return _rest(storage).get("points", {})
+
+
+## The most points a text speaks of, and the powers that give them to a class ("Your Basic Skills now generate Combo Points").
+static func points_most(storage) -> int:
+	return int(_rest(storage).get("points_most", 0))
+
+
+static func points_by(storage) -> Array:
+	return _rest(storage).get("points_by", [])
+
+
 ## A rune's item SNO -> _runes' entry.
 static func rune_table(storage) -> Dictionary:
 	return _rest(storage).get("runes", {})
@@ -1040,11 +1141,20 @@ static func given_types(storage) -> Array:
 
 
 static func _keep_rest(file: String, got: Dictionary) -> void:
-	var out := {"gains": {}, "runes": {}, "types": [], "lays": {}}
+	var out := {"gains": {}, "held": {}, "points": {}, "points_by": [], "points_most": 0, "from": got.get("from", {}), "runes": {}, "types": [], "lays": {}}
+	for id in got.get("points", {}):
+		var one = got.points[id]
+		if one is Dictionary:
+			out.points[int(id)] = one
+			out.points_most = maxi(int(out.points_most), (one.by as Array).size())
+		else:
+			(out.points_by as Array).append(int(id))
+	for id in got.get("held", {}):
+		out.held[int(id)] = String(got.held[id])
 	for id in got.get("gains", {}):
 		out.gains[int(id)] = got.gains[id]
 		for g in got.gains[id]:
-			if String(g["if"]) == "" and not out.types.has(int(g.type)):
+			if String(g["if"]) == "" and int(g.type) >= 0 and not out.types.has(int(g.type)):
 				out.types.append(int(g.type))
 	for id in got.get("lays", {}):
 		out.lays[int(id)] = got.lays[id]

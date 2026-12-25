@@ -4,7 +4,8 @@
 #   skill_rank_items (SkillsUI RankLabel, RankLabelBonus, RankGainItem), skill_icon, stats (the description),
 #   rank_nextHeader and rank_nextDescDifference (UIToolTips SkillRank_Next), not_learned, level_required.
 # The words and numbers: skill_text.gd.
-# OURS: its place beside what the mouse is on, the wait before it shows, and that the bar's pictures have one too.
+# OURS: its place (left of the window the tree is in, as a thing's tooltip; over the bar; never on the bar), the wait
+#   before it shows, and that the bar's pictures have one too.
 # It listens to nobody: each frame it asks what the mouse is on. A tree's node is a control with the meta "node" whose
 # parent has `nodes` (ui_panel_page.gd TreeView); the bar's pictures are hud.gd's _skill_icons.
 extends Control
@@ -53,6 +54,12 @@ func setup(p_play) -> void:
 
 
 # [what, its rectangle, the control, what the page says of it]; [] when the mouse is on no skill.
+var _mouse := Vector2(-1, -1)      # where the last event had it
+func _input(e: InputEvent) -> void:
+	if e is InputEventMouse:
+		_mouse = (e as InputEventMouse).position
+
+
 var held := []       # for the checks: shown as if the mouse were there
 func _under() -> Array:
 	if not held.is_empty():
@@ -68,8 +75,8 @@ func _under() -> Array:
 			over.set_meta("said", over.tooltip_text.get_slice("\n", 1) if over.tooltip_text.contains("\n") else "")
 			over.tooltip_text = ""
 		return [[int(r.power), int(r.mod) if int(r.type) == 1 else 0, int(n.id)], over.get_global_rect(), over, String(over.get_meta("said", ""))]
-	if (over == null or over == hud) and hud != null and view != null and view.get("hero") != null and hud.is_visible_in_tree():
-		var at := get_viewport().get_mouse_position()
+	if hud != null and (over == null or over is SubViewportContainer or over == hud or hud.is_ancestor_of(over)) and view != null and view.get("hero") != null and hud.is_visible_in_tree():
+		var at := _mouse if _mouse.x >= 0.0 else get_viewport().get_mouse_position()
 		for i in hud._skill_icons:
 			var pic = hud._skill_icons[i]
 			if i >= 0 and i < view.hero.skills.size() and is_instance_valid(pic) and (pic as Control).is_visible_in_tree() and (pic as Control).get_global_rect().has_point(at):
@@ -103,7 +110,7 @@ func _process(dt: float) -> void:
 	if not tip.visible or _shown != [asked, on[3]]:
 		_shown = [asked, on[3]]
 		_fill(_read[asked], on[3])
-	_place(on[1])
+	_place(on[1], on[2])
 
 
 # What the words depend on: read again when any of it changes.
@@ -175,8 +182,43 @@ func _build(made: Array) -> void:
 		(c as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
 		if String(c.name) in LEFT_OUT:
 			(c as Control).visible = false
+	_widths(p, 0.0)
 	made[0] = k
 	made[1] = p
+
+
+# The record's own widths, told to the layout: a stack's children stand inside its side margins (main_stack 475 wide with 11
+# at each side, SkillContentStack 25), and a stretched text is as wide as that leaves, not its nWidth (290, the editor's:
+# its height was counted for that width, and a gap was left under it). `room`: the parent's width, 0 not known.
+static func _widths(c: Control, room: float) -> void:
+	var s: Dictionary = c.get_meta("ui_style", {})
+	if s.is_empty():
+		return
+	s = s.duplicate()
+	s["num"] = (s.num as Dictionary).duplicate()
+	c.set_meta("ui_style", s)
+	var n: Dictionary = s.num
+	var at := int(n.get("eHorizontalAnchoring", 0))
+	var wide := float(n.get("nWidth", 0.0))
+	if at == 3 and room > 0.0:
+		wide = maxf(1.0, room - float(n.get("nLeft", 0.0)) - float(n.get("nRight", 0.0)))
+		n["nWidth"] = wide
+	var stack: bool = String(s.type) == "StackPanel" and float(n.get("bHorizontal", 0.0)) == 0.0
+	var left := float(n.get("tMargins.flLeft", 0.0)) if stack else 0.0
+	var right := float(n.get("tMargins.flRight", 0.0)) if stack else 0.0
+	for k in c.get_children():
+		if not (k is Control) or not k.has_meta("ui_style") or k.has_meta("ui_piece"):
+			continue
+		if left != 0.0 or right != 0.0:
+			var ks: Dictionary = (k.get_meta("ui_style") as Dictionary).duplicate()
+			ks["num"] = (ks.num as Dictionary).duplicate()
+			var side := int(ks.num.get("eHorizontalAnchoring", 0))
+			if side == 0 or side == 3:
+				ks.num["nLeft"] = float(ks.num.get("nLeft", 0.0)) + left
+			if side == 2 or side == 3:
+				ks.num["nRight"] = float(ks.num.get("nRight", 0.0)) + right
+			k.set_meta("ui_style", ks)
+		_widths(k, wide)
 
 
 func _put(control: String, text: String) -> void:
@@ -233,17 +275,45 @@ func _box() -> Rect2:
 	return Rect2(at, c.size) if c != null else Rect2(Vector2.ZERO, tip.size)
 
 
-func _place(by: Rect2) -> void:
+# The window a control is in: its widest parent that is not (nearly) the whole screen.
+func _window(c: Control) -> Rect2:
+	var out := c.get_global_rect()
+	var n := c.get_parent()
+	while n is Control:
+		var r: Rect2 = (n as Control).get_global_rect()
+		if r.size.x > size.x * 0.9:
+			break
+		if r.size.x >= out.size.x:
+			out = r
+		n = n.get_parent()
+	return out
+
+
+func _place(by: Rect2, on: Control) -> void:
 	var k := size.y / UiDialog.DESIGN.y if size.y > 0.0 else 1.0
 	tip.scale = Vector2(k, k)
 	var b := _box()
 	var w := b.size * k
-	var gap := 12.0 * k
-	var p := Vector2(by.end.x + gap, by.position.y)
-	if p.x + w.x > size.x - gap:
-		p.x = by.position.x - gap - w.x
+	var gap := Rules.num("skills.tip_gap", 16.0) * k
+	var top := gap + 50.0 * k                       # the sign stands over its top edge
+	# the bar's upper edge
+	var low := size.y - gap
+	var bar := Rect2()
+	for i in hud._skill_icons if hud != null else {}:
+		var pic = hud._skill_icons[i]
+		if is_instance_valid(pic) and (pic as Control).is_visible_in_tree():
+			var r: Rect2 = (pic as Control).get_global_rect()
+			bar = r if bar.size.x <= 0.0 else bar.merge(r)
+	var p := Vector2.ZERO
+	if is_instance_valid(on) and on.has_meta("node"):
+		var win := _window(on)
+		p = Vector2(win.position.x - gap - w.x, by.position.y)
+		if p.x < gap:
+			p.x = by.end.x + gap if by.end.x + gap + w.x <= size.x - gap else by.position.x - gap - w.x
+	else:
+		p = Vector2(by.get_center().x - w.x * 0.5, by.position.y - gap - w.y)
 	p.x = clampf(p.x, gap, maxf(gap, size.x - w.x - gap))
-	p.y = clampf(p.y, gap + 50.0 * k, maxf(gap + 50.0 * k, size.y - w.y - gap))      # the sign stands over its top edge
-	if Rect2(p, w).intersects(by):       # by the bar: over it
-		p.y = maxf(gap + 50.0 * k, by.position.y - gap - w.y)
+	if bar.size.x > 0.0 and p.x < bar.end.x and p.x + w.x > bar.position.x:
+		low = bar.position.y - gap
+	p.y = clampf(p.y, top, maxf(top, low - w.y))
 	tip.position = p - b.position * k

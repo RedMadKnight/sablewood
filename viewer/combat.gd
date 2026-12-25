@@ -1034,7 +1034,10 @@ func _hero_states(dt: float) -> void:
 		hero.life = maxf(0.0, had - float(d.damage))
 		looks.fell(hero, int(d.type))
 		print("combat: %.1f damage over time to the hero, life %.0f" % [float(d.damage), float(hero.life)])
-		runes.happened(self, "hurt", {"damage_type": int(d.type), "part": minf(had, float(d.damage)) / maxf(1.0, float(hero.life_max))})
+		var lost := {"damage_type": int(d.type), "part": minf(had, float(d.damage)) / maxf(1.0, float(hero.life_max))}
+		runes.happened(self, "hurt", lost)
+		if hero.has_method("give_resource"):
+			hero.give_resource(HeroResource.by_hurt(stats, int(hero.resource_type)) * 100.0 * float(lost.part))
 		if float(hero.life) <= 0.0:
 			_hero_falls()
 	_bind_hero()
@@ -1122,6 +1125,8 @@ func resource_changed() -> void:
 	var had := float(hero.resource_max)
 	hero.resource_max = HeroResource.most(stats, int(hero.resource_type), int(hero.level))
 	hero.resource_regen = HeroResource.regen(stats, int(hero.resource_type), int(hero.level))
+	if "resource_metre" in hero:
+		hero.resource_metre = HeroResource.by_metre(stats, int(hero.resource_type))
 	_resource_in = 1.0
 	hero.resource = clampf(float(hero.resource), 0.0, float(hero.resource_max))
 	if hero.resource_fresh:
@@ -1129,6 +1134,31 @@ func resource_changed() -> void:
 		hero.resource = float(hero.resource_max) * HeroResource.start(stats, int(hero.resource_type))
 	if not is_equal_approx(had, float(hero.resource_max)):
 		print("combat: the hero's most of the resource %.1f, was %.1f" % [float(hero.resource_max), had])
+	second_changed()
+
+
+# The class's second resource, as the uses read of him tell it (stats.gd second_of): his basic attack or a skill of the bar.
+func second_changed() -> void:
+	if not ("second_kind" in hero):
+		return
+	var kind := {}
+	for u in [hero.basic_attack] + hero.skills:
+		if u is Dictionary and not (u.get("second", {}) as Dictionary).is_empty():
+			kind = u.second
+			break
+	if not HeroResource.has_second(kind, int(hero.level)):
+		hero.second_max = 0.0       # what a save gave waits: the class may not be read yet
+		return
+	var type := int(kind.type)
+	if hero.second_max <= 0.0:
+		print("combat: the hero's second resource \"%s\"%s" % [kind.name, ", in points" if kind.points else ""])
+	hero.second_kind = kind
+	hero.second_max = HeroResource.own_most(stats, type) if kind.points else HeroResource.most(stats, type, int(hero.level))
+	hero.second_regen = 0.0 if kind.points else HeroResource.regen(stats, type, int(hero.level))
+	if hero.second_fresh:
+		hero.second_fresh = false
+		hero.second = float(hero.second_max) * HeroResource.start(stats, type)
+	hero.second = clampf(float(hero.second), 0.0, float(hero.second_max))
 
 
 # What the lines that ask for a state may ask of the hero and `a` (stats.gd fight_state): how far apart

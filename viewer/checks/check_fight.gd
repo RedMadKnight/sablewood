@@ -22,6 +22,7 @@
 extends Node
 
 const Combat = preload("res://viewer/combat.gd")
+const HeroRes = preload("res://viewer/hero_resource.gd")     # (a constant of a function is not seen in its lambdas)
 const Rules = preload("res://viewer/rules.gd")
 const Runner = preload("res://viewer/quest_runner.gd")
 
@@ -1032,7 +1033,6 @@ class Ground extends Node:      # a hero's surroundings with nobody in reach
 # real hero script. The numbers asked for are taken from the records' own lines, or are lines of our own.
 func _resource_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, monster_actor: int, clips: Array) -> void:
 	const Lines = preload("res://viewer/power_lines.gd")
-	const HeroRes = preload("res://viewer/hero_resource.gd")
 	st.wear([])
 	st.hold({})
 	var whole := float(Rules.num("fight.resource_max", 100.0))
@@ -1085,6 +1085,27 @@ func _resource_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, mo
 			_near(float(h.skill_cost(0).cost), asks * (1.0 - 0.2 * float(pays.cost_share)), "  20 % less for the resource")
 			line.call("Resource_Cost_Reduction_Percent_All", 0.25)
 			_near(float(h.skill_cost(0).cost), asks * (1.0 - 0.25 * float(pays.cost_share)), "  25 % less for all")
+		# a skill held down: its words and the fight take the same by the second
+		for sk in kit.skills:
+			var by_second := String(preload("res://viewer/power_lines.gd").held(st.storage).get(int(sk.power), ""))
+			if by_second == "":
+				continue
+			st.wear([])
+			var u: Dictionary = st.power_use(int(cl[1]), int(sk.power))
+			var asks: Dictionary = HeroRes.cost(st, u, type)
+			if float(asks.second) <= 0.0:
+				_say((u.costs as Array).all(func(c): return not c.has("second")), "  %s: held down, by the second only with an upgrade or a thing (%s)" % [u.name, by_second])
+				continue
+			h.attacking = 0.0
+			h.set_skills([u], {})
+			h.resource = whole
+			var seconds: float = h.swing_time(u, "skill")
+			var used: bool = h.skill(0)
+			var back: Dictionary = HeroRes.gain(st, u, type)
+			_say(used and is_equal_approx(h.resource, minf(whole, whole - minf(whole, float(asks.second) * seconds) + float(back.use) + float(back.second) * h.attacking)), "  %s takes %.1f a second: %.1f left after a swing of %.2f s" % [u.name, float(asks.second), h.resource, seconds])
+			var words := String(preload("res://viewer/skill_text.gd").read(st, int(cl[1]), int(sk.power), 60).get("body", ""))
+			_say(words.contains(preload("res://viewer/game_text.gd").format_value(float(asks.second), "")), "  its words: %s" % words.get_slice("\n", 0))
+			h.attacking = 0.0
 		if not gives.is_empty():
 			st.wear([])
 			h.set_skills([gives], {})
@@ -1124,6 +1145,81 @@ func _resource_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, mo
 			h.hurry(float(charged.recharge) + 0.01)
 			h.skill_waits = {}
 			_say(used == int(charged.charges) and none == "cooldown" and h.skill_block(0) in ["", "resource"], "  %s: %d charges used, then \"%s\"; after %.1f s one more" % [charged.name, used, none, float(charged.recharge)])
+		# what its own text says it comes from
+		st.wear([])
+		var says: Dictionary = Lines.comes_from(st.storage, type)
+		h.resource_max = 1000.0
+		h.resource = 0.0
+		c._tell("hurt", {"damage_type": 0, "part": 0.1})
+		var by_blow: float = h.resource
+		_say(not says.is_empty() and (by_blow > 0.0) == bool(says.hurt) and is_equal_approx(by_blow, HeroRes.by_hurt(st, type) * 10.0) and (HeroRes.own_regen(st, type) > 0.0) == bool(says.time) and (HeroRes.by_metre(st, type) > 0.0) == bool(says.moving),
+			"  its text says %s: %.1f for a tenth of his life, %.1f a second, %.1f a metre" % [says, by_blow, HeroRes.own_regen(st, type), HeroRes.by_metre(st, type)])
+		c.resource_changed()
+		# the class's second resource
+		st.wear([])
+		var uses: Array = kit.skills.map(func(s): return st.power_use(int(cl[1]), int(s.power))).filter(func(u): return not u.is_empty())
+		var kind: Dictionary = uses[0].second if not uses.is_empty() else {}
+		h.set_skills([uses[0]] if not uses.is_empty() else [], {})
+		h.level = 100
+		h.second_fresh = true
+		c.resource_changed()
+		if kind.is_empty():
+			_say(h.second_resource().is_empty(), "  no second resource")
+		elif kind.points:
+			var makes: Array = uses.filter(func(u): return HeroRes.points(u, int(kind.type)) > 0)
+			var spends: Array = uses.filter(func(u): return not (u.by_points as Array).is_empty())
+			_say(h.second == 0.0 and h.second_max == float(kind.most) and int(kind.most) > 0 and not makes.is_empty() and not spends.is_empty(), "  %s: %s, given by %s, spent by %s" % [
+				kind.name, h.second_resource(), makes.map(func(u): return u.name), spends.map(func(u): return "%s %s" % [u.name, u.by_points])])
+			if not makes.is_empty() and not spends.is_empty():
+				h.set_skills([makes[0], spends[0]], {})
+				for i in int(kind.most) + 1:
+					h.resource = h.resource_max
+					h.skill_waits = {}
+					h.attacking = 0.0
+					h.skill(0)
+				var full: float = h.second
+				h.attacking = 0.0
+				h.resource = h.resource_max
+				h.skill(1)
+				var last: Dictionary = h._use
+				_say(full == h.second_max and h.second == 0.0 and int(last.get("points", 0)) == int(kind.most) and is_equal_approx(st.hit_damage(last, 100), st.hit_damage(spends[0], 100) * float(spends[0].by_points[-1])),
+					"  %d uses of %s give %.0f; %s spends them, its blow %.1f instead of %.1f" % [int(kind.most) + 1, makes[0].name, full, spends[0].name, st.hit_damage(last, 100), st.hit_damage(spends[0], 100)])
+				var by_words: Dictionary = preload("res://viewer/skill_text.gd").read(st, int(cl[1]), int(spends[0].power), 100)
+				_say(String(by_words.get("body", "")).contains(preload("res://viewer/skill_text.gd")._damage(st.hit_damage(last, 100, 1.0))), "  its words: %s, without a number %s" % [String(by_words.get("body", "")).right(260).replace("\n", " / "), by_words.get("missing", [])])
+				h.attacking = 0.0
+				h.level = int(kind.level) - 1
+				c.resource_changed()
+				_say(h.second_resource().is_empty(), "  none below level %d" % int(kind.level))
+				h.level = 100
+				c.resource_changed()
+		else:
+			var payers: Array = uses.filter(func(u): return float(HeroRes.cost(st, u, int(kind.type)).cost) > 0.0)
+			_say(h.second == h.second_max and h.second_max > 0.0 and h.second_regen > 0.0 and not payers.is_empty(), "  %s: %s, %.1f a second, paid by %s" % [kind.name, h.second_resource(), h.second_regen, payers.map(func(u): return "%s %.0f" % [u.name, HeroRes.cost(st, u, int(kind.type)).cost])])
+			if not payers.is_empty():
+				h.set_skills([payers[0]], {})
+				var asks := float(h.second_cost(0).cost)
+				h.attacking = 0.0
+				h.resource = h.resource_max
+				var did: bool = h.skill(0)
+				h.attacking = 0.0
+				var left: float = h.second
+				h.second = asks - 0.5
+				h.skill_waits = {}
+				_say(did and is_equal_approx(left, h.second_max - asks) and h.skill_block(0) == "resource", "  %s takes %.0f: %.0f left; with less than that \"%s\"" % [payers[0].name, asks, left, h.skill_block(0)])
+				h.level = 100
+		# saved and taken again; a save from before it
+		if h.second_max > 0.0:
+			h.second = h.second_max - 1.0
+			var kept: Dictionary = JSON.parse_string(JSON.stringify(h.to_save()))
+			h.second = 0.0
+			h.from_save(kept)
+			c.resource_changed()
+			var again: float = h.second
+			kept.erase("second_resource")
+			h.from_save(kept)
+			c.resource_changed()
+			_say(is_equal_approx(again, h.second_max - 1.0) and is_equal_approx(h.second, h.second_max * HeroRes.start(st, int(kind.type))), "  saved %.0f; a save from before it begins with %.0f" % [again, h.second])
+		h.attacking = 0.0
 		line.call("Resource_All_Primary_Max_Bonus", 25.0)
 		c.worn_changed()
 		_near(h.resource_max, whole + 25.0, "  25 more of the most, whichever resource")
@@ -1214,7 +1310,6 @@ const BodyStates = preload("res://viewer/states.gd")
 # 19. a skill's description tells the fight's numbers
 func _texts_count(c: Combat, st, classes: Array) -> void:
 	const SkillText = preload("res://viewer/skill_text.gd")
-	const HeroRes = preload("res://viewer/hero_resource.gd")
 	st.wear([])
 	st.hold({})
 	st.learn({})
@@ -1481,7 +1576,6 @@ func _passives_count(st, classes: Array) -> void:
 
 func _lays_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, monster_actor: int, clips: Array) -> void:
 	const Lines = preload("res://viewer/power_lines.gd")
-	const HeroRes = preload("res://viewer/hero_resource.gd")
 	st.wear([])
 	st.hold({})
 	var n: Dictionary = st.numbers_of_states()
