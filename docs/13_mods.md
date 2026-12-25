@@ -12,7 +12,7 @@ No mod may hold files that are not its author's to give away: share changes, not
 | `mod.json` | `name`, `version`, `game` (the game's version it was made for), `text`; each may be missing |
 | `files/` | whole files, by the game's own paths: `files/base/meta/<SNO id>`, `files/base/payload/<SNO id>` |
 | `patches/*.json` | changed fields and texts of records, by name; taken in the order of the files' names |
-| `rules.json` | **not written yet**: values for `viewer/rules_default.json` |
+| `rules.json` | values for the project's own rules, `{"<rule>": value}`; the names are in `viewer/rules_default.json`. A value the player set in the menu ("Reguły własne") comes before a mod's |
 
 `user://mods/order.json` lists the folders that are on, for example `["first", "second"]`. For one
 run: `--mods=first,second`; `--mods=` turns all off. A folder that is not listed is off.
@@ -20,6 +20,9 @@ run: `--mods=first,second`; `--mods=` turns all off. A folder that is not listed
 An example is in `examples/mods/example`: copy the folder to `user://mods/` and add `"example"` to
 `order.json`, or turn it on in the menu, under DevTools, "Mody" (that screen writes `order.json`). A change
 of the choice holds from the next start.
+
+A saved game notes the mods it was last played with. When they differ from those that are on, the
+menu says which and asks before it plays.
 
 ## Patches
 

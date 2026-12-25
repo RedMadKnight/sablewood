@@ -3,6 +3,7 @@
 #   mod.json                 {"name", "version", "game", "text"}, each may be missing
 #   files/base/meta/<id> ... read in place of the game's file of the same path
 #   patches/*.json           changed fields and texts of records, by name (core/src/game/patch.h)
+#   rules.json               {"<rule>": value}: values of our own rules (rules.gd)
 # Which are on, and in what order (the last wins): user://mods/order.json, a list of folders; or
 # for one run --mods=<folder>,<folder> (--mods= turns all off). A folder not listed is off.
 extends RefCounted
@@ -11,6 +12,7 @@ const DIR := "user://mods"
 const ORDER := "order.json"
 const FILES := "files"
 const PATCHES := "patches"
+const RULES := "rules.json"
 
 static var _on = null        # the folders that are on, in order; null: not asked yet
 static var _print = null     # their fingerprint
@@ -67,6 +69,40 @@ static func keep(folders: Array) -> bool:
 	DirAccess.make_dir_recursive_absolute(DIR)
 	var f := FileAccess.open(DIR.path_join(ORDER), FileAccess.WRITE)
 	return f != null and f.store_string(JSON.stringify(folders))
+
+
+## The rules' values the mods that are on give: [[folder, {rule: value}]], in order.
+static func rules() -> Array:
+	var out := []
+	for d in on():
+		var path := DIR.path_join(d).path_join(RULES)
+		if not FileAccess.file_exists(path):
+			continue
+		var r = _json(path)
+		if r is Dictionary:
+			out.append([d, r])
+		else:
+			push_warning("mods: %s: rules.json does not read" % d)
+	return out
+
+
+## How the mods of a saved game (its folders, in order) differ from this run's: "" when they do
+## not, else what to tell the player.
+static func differ(saved: Array) -> String:
+	var now := on()
+	var was := saved.map(func(m): return str(m))
+	if was == now:
+		return ""
+	var gone := was.filter(func(m): return not now.has(m))
+	var added := now.filter(func(m): return not was.has(m))
+	var out := PackedStringArray()
+	if not gone.is_empty():
+		out.append("Brakuje modów: %s." % ", ".join(gone))
+	if not added.is_empty():
+		out.append("Doszły mody: %s." % ", ".join(added))
+	if out.is_empty():
+		out.append("Mody są w innej kolejności: było %s, jest %s." % [", ".join(was), ", ".join(now)])
+	return " ".join(out)
 
 
 ## Lays the mods that are on over the opened game: all their files, then all their patches. Returns what went wrong, a line each.
