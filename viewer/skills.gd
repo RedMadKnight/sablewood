@@ -340,6 +340,14 @@ func power_rank(power: int) -> int:
 	return 0
 
 
+## Every power's rank, as power_rank() tells it: power SNO -> rank, for the fight (combat.gd learned).
+func power_ranks() -> Dictionary:
+	var out := {}
+	for pw in learned_powers():
+		out[int(pw)] = power_rank(int(pw))
+	return out
+
+
 ## The powers learned (their unlock nodes bought), in the order bought.
 func learned_powers() -> Array:
 	var out: Array = []

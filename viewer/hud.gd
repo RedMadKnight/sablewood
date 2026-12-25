@@ -746,6 +746,9 @@ func _draw_over_world() -> void:
 		world_draw.draw_polyline(dia, Color(0.1, 0.08, 0.06), 2.0)
 	var hero = view.hero
 	_draw_target()
+	if view.get("combat") != null:
+		var up := size.y / UiDialog.DESIGN.y
+		_draw_states(view.combat.on_hero, Vector2(size.x * 0.5, size.y - Rules.num("hud.hero_states_up", 190.0) * up), up)
 	_draw_talk_marks(hero)
 	if hero.get("ambient") == null or not hero.ambient.has_method("focus"):
 		return
@@ -880,6 +883,42 @@ func _draw_target() -> void:
 	world_draw.draw_rect(Rect2(at - Vector2(2, 2), Vector2(w + 4, h + 4)), Color(0, 0, 0, 0.8))
 	var part := clampf(float(a.life) / maxf(1.0, float(a.life_max)), 0.0, 1.0)
 	world_draw.draw_rect(Rect2(at, Vector2(w * part, h)), Color(0.62, 0.06, 0.05))
+	_draw_owed(a, at, w * part, w, h)
+	_draw_states(a, at + Vector2(w * 0.5, h + 22.0 * k), k)
+
+
+# The game's own picture over the part of the life that the damage over time will still take (state_looks.gd bar_picture).
+var _owed_picture = null
+func _draw_owed(a: Dictionary, at: Vector2, full: float, w: float, h: float) -> void:
+	var fight = view.get("combat")
+	if fight == null or not a.has("states") or minimap == null or int(fight.looks.bar_picture) <= 0:
+		return
+	if _owed_picture == null:
+		if Game.busy:
+			return
+		_owed_picture = minimap.image(int(fight.looks.bar_picture))
+		if _owed_picture == null:
+			_owed_picture = false
+	var owed := minf(full, w * float(fight.looks.owed(a)) / maxf(1.0, float(a.life_max)))
+	if _owed_picture is Texture2D and owed >= 1.0:
+		world_draw.draw_texture_rect(_owed_picture, Rect2(at + Vector2(full - owed, 0.0), Vector2(owed, h)), false)
+
+
+# The names of the states of a body (combat.gd state_looks.gd), under the target's bar and over the hero's own.
+# OURS: words and places; the game shows a sign over the body (its particles) and pictures by the hero's bar.
+# Rules "hud.state_names", "hud.hero_states_up".
+func _draw_states(on: Dictionary, at: Vector2, k: float) -> void:
+	var fight = view.get("combat")
+	if fight == null or not on.has("states") or not Rules.flag("hud.state_names", true):
+		return
+	var line := ", ".join(PackedStringArray(fight.looks.names(Game.storage, on)))
+	if line == "":
+		return
+	var font := get_theme_default_font()
+	var fs := maxi(11, int(20.0 * k))
+	var x := at.x - font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x * 0.5
+	world_draw.draw_string_outline(font, Vector2(x, at.y), line, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, 0.85))
+	world_draw.draw_string(font, Vector2(x, at.y), line, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.86, 0.78, 0.62))
 
 
 func _process(dt: float) -> void:

@@ -640,7 +640,7 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 			var keys_of: Dictionary = info.get("animations", {})
 			var app := int(info.get("appearance", -1))
 			var clips := {}
-			for k in [["idle", "AnimKey_Neutral"], ["run", "AnimKey_Run"]]:
+			for k in [["idle", "AnimKey_Neutral"], ["run", "AnimKey_Run"], ["stunned", Combat.KEY_STUNNED]]:
 				clips[k[0]] = Game.storage.animation_clip(int(keys_of[k[1]]), app) if keys_of.has(k[1]) else {}
 			# the hero's fall (combat.gd _hero_falls): the death clip of his own anim sets
 			var fall := Stats.death_key(keys_of, 0)
@@ -4302,6 +4302,7 @@ func _ambient_add(items: Array) -> void:
 			combat = Combat.new(Game.storage)
 			combat.attach(ambient, hero)
 			combat.busy = func(): return Game.busy
+			combat.job = Game.run   # for what it reads in play (the bar's skills at another rank)
 			if not Game.busy_changed.is_connected(_combat_meets):
 				Game.busy_changed.connect(_combat_meets)
 			hero.set("combat", combat)

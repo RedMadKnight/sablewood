@@ -80,7 +80,24 @@ func setup(p_storage, node: Node3D, clips: Dictionary, start: Vector3, p_camera,
 	_follow()
 
 
+var _stands := "idle"        # the clip he stands by: "stunned" while he is (combat.gd _bind_hero)
+var _still := false          # frozen: the clip stands too
+
+
+# How his states have him stand.
+func stand_as(clip: String, still: bool) -> void:
+	if player == null or (clip == _stands and still == _still):
+		return
+	_stands = clip if player.has_animation(clip) else "idle"
+	_still = still
+	player.speed_scale = 0.0 if still else 1.0
+	if not moving and attacking <= 0.0 and not down:
+		_play("idle")
+
+
 func _play(name: String) -> void:
+	if name == "idle":
+		name = _stands
 	if player != null and player.has_animation(name) and player.current_animation != name:
 		player.play(name, 0.15)
 

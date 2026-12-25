@@ -42,6 +42,20 @@ static func quiet(on: Dictionary) -> bool:
 	return _any(on, NO_ACT)
 
 
+static func stunned(on: Dictionary) -> bool:
+	return _has(on, 2)
+
+
+## The damage that those over time will still do.
+static func owed(on: Dictionary) -> float:
+	var out := 0.0
+	if on.has("states"):
+		for key in on.states.dots:
+			var d: Dictionary = on.states.dots[key]
+			out += float(d.owed) + float(d.each) * int(d.stacks) * maxf(0.0, float(d.left))
+	return out
+
+
 static func frozen(on: Dictionary) -> bool:
 	return _has(on, FREEZE)
 

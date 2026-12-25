@@ -68,6 +68,10 @@ func _ready() -> void:
 	if "--fight-look-joints-both" in OS.get_cmdline_user_args():
 		Ragdoll.alternate = true
 		print("fight look: joints by the record and pins in turn (--fight-look-joints-both)")
+	if "--fight-look-stun" in OS.get_cmdline_user_args():
+		_stun_look()
+	if "--fight-look-states" in OS.get_cmdline_user_args():
+		_states_look()
 	if "--fight-look-resource" in OS.get_cmdline_user_args():
 		_resource_look()
 	DirAccess.make_dir_recursive_absolute(folder)
@@ -1038,3 +1042,209 @@ func _resource_look() -> void:
 func _free(h) -> void:
 	while float(h.attacking) > 0.0:
 		await get_tree().process_frame
+
+
+# --fight-look-states: each state (states.gd) laid on the nearest monster and on the hero, a picture of each (state_looks.gd).
+func _states_look() -> void:
+	set_process(false)
+	var St = preload("res://viewer/states.gd")
+	while view == null or view.get("hero") == null or view.hero == null or view.get("combat") == null or view.combat == null or view.ambient == null or float(view.hero.life_max) <= 0.0:
+		await get_tree().process_frame
+	await get_tree().create_timer(1.0).timeout
+	var h = view.hero
+	var fight = view.combat
+	var a := _target(fight, view.ambient, h)
+	if a.is_empty():
+		print("states look: no monster")
+		return
+	fight.AGGRO = 0.0
+	a.walk = false
+	h.path = PackedVector3Array()
+	h.position = (a.node as Node3D).position + Vector3(1.8, 0, 0)
+	h.look_offset = Vector3(-0.9, 0, 0.8)
+	print("states look: camera %.1f m, clips of stun: monster %s, hero %s" % [h.camera.distance, a.player.has_animation("stunned"), h.player.has_animation("stunned")])
+	h.camera.distance = maxf(9.0, h.camera.distance * 0.7)
+	# what is read ahead waits for the loading worker
+	var wait := 0.0
+	while wait < 30.0 and not fight.looks._kinds.has("cc2:%d" % int(a.actor)):
+		h.life = h.life_max
+		await get_tree().process_frame
+		wait += get_process_delta_time()
+	print("states look: read ahead after %.1f s: %s" % [wait, fight.looks._kinds.keys()])
+	h._follow()
+	view.ambient.life_of(a)
+	a.life_max = 1.0e6
+	a.life = 1.0e6
+	var kinds := {"slowed": {"cc": 0, "v": 0.5}, "immobilized": {"cc": 1}, "stunned": {"cc": 2}, "dazed": {"cc": 7}, "chilled": {"cc": 9, "v": 0.5},
+		"frozen": {"cc": 10}, "feared": {"cc": 13}, "bleeding": {"dot": 0}, "burning": {"dot": 1}, "cold": {"dot": 3}, "poisoned": {"dot": 4}, "shadow": {"dot": 5}}
+	for n in kinds:
+		var l: Dictionary = kinds[n].merged({"seconds": 30.0})
+		for on in [a, fight.on_hero]:
+			St.clear(on)
+			if l.has("cc"):
+				St.lay(on, int(l.cc), 30.0, float(l.get("v", 0.0)), 0, fight.stats.numbers_of_states())
+			else:
+				St.burn(on, "look", 5000.0 if on == a else 1.0, 30.0, int(l.dot), 1)
+		fight._bind_hero()
+		h.life = h.life_max
+		view.ambient.last_hit = a
+		view.ambient.last_hit_at = Time.get_ticks_msec() / 1000.0
+		var s := "cc%d" % int(l.cc) if l.has("cc") else "dot%d" % int(l.dot)
+		var t := 0.0
+		while t < 12.0 and not (fight.looks._kinds.has("%s:%d" % [s, int(a.actor)]) and fight.looks._kinds.has("%s:%d" % [s, int(view.play_actor)])):
+			await get_tree().process_frame
+			t += get_process_delta_time()
+		# laid anew once all is read: the flash and the sign from their beginning
+		var was := []
+		for on in [a, fight.on_hero]:
+			was.append((on.states as Dictionary).duplicate(true) if on.has("states") else {})
+			St.clear(on)
+		await get_tree().create_timer(0.1).timeout
+		a["states"] = was[0]
+		fight.on_hero["states"] = was[1]
+		fight._bind_hero()
+		await get_tree().process_frame
+		_shot("begin_" + n)
+		await get_tree().create_timer(1.5).timeout
+		for on in [a, fight.on_hero]:
+			var body: Node3D = a.node if on == a else h
+			var cam := h.get_viewport().get_camera_3d() as Camera3D
+			var by := Vector2(get_viewport().get_visible_rect().size) / Vector2(h.get_viewport().get_visible_rect().size)
+			var foot := cam.unproject_position(body.global_position) * by
+			var top := cam.unproject_position((body.get_parent() as Node3D).to_global(body.position + Vector3(0, 0, 3.2))) * by
+			print("states look: near state_%s %.0f %.0f %.0f %.0f" % [n, foot.x, foot.y, top.x, top.y])
+		view.ambient.last_hit_at = Time.get_ticks_msec() / 1000.0
+		var ems := 0
+		for id in fight.looks._bodies:
+			for k in fight.looks._bodies[id].on:
+				ems += (fight.looks._bodies[id].on[k] as Array).size()
+		for id in fight.looks._bodies:
+			for k in fight.looks._bodies[id].on:
+				for e in (fight.looks._bodies[id].on[k] as Array).slice(0, 1):
+					if is_instance_valid(e.em):
+						print("states look:   at %s, %.2f m over the body, hardpoint %s, size %.2f" % [e.point.get("name", "?"), (e.em as Node3D).position.z - (fight.looks._bodies[id].node as Node3D).position.z, e.point.get("bone", "?"), e.em.scale_amount_max])
+		print("states look: %s: read after %.1f s, %d emitters on both, clips \"%s\" and \"%s\", names %s" % [n, t, ems, a.player.current_animation, h.player.current_animation, fight.looks.names(Game.storage, a)])
+		_shot("state_" + n)
+		await get_tree().create_timer(0.5).timeout
+		for on in [a, fight.on_hero]:
+			St.clear(on)
+		fight._bind_hero()
+		await get_tree().create_timer(0.7).timeout
+	print("states look: done; bodies still shown %d, the overlay gone %s" % [fight.looks._bodies.size(),
+		(a.node as Node).find_children("*", "MeshInstance3D", true, false).all(func(m): return m.material_overlay == null)])
+
+
+# --fight-look-stun: the hero truly stuns: a skill of his class whose blow lays a stun goes on the bar and he uses it, first from
+# out of its reach, then from just within it.
+func _stun_look() -> void:
+	set_process(false)
+	while view == null or view.get("hero") == null or view.hero == null or view.get("combat") == null or view.combat == null or view.ambient == null or float(view.hero.life_max) <= 0.0 or view.hero.skills.is_empty() or Game.busy:
+		await get_tree().process_frame
+	await get_tree().create_timer(1.0).timeout
+	var h = view.hero
+	var fight = view.combat
+	var St = preload("res://viewer/states.gd")
+	# in this trial only: the wolves round him do not end it
+	get_tree().process_frame.connect(func():
+		if is_instance_valid(h):
+			h.life_max = 1.0e6
+			h.life = 1.0e6)
+	h.level = maxi(int(h.level), 60)
+	var a := {}
+	var t := 0.0
+	while a.is_empty() and t < 20.0:
+		a = _target(fight, view.ambient, h)
+		await get_tree().process_frame
+		t += get_process_delta_time()
+	if a.is_empty():
+		print("stun look: no monster")
+		return
+	fight.AGGRO = 0.0
+	a.walk = false
+	view.ambient.life_of(a)
+	a.life_max = 1.0e6
+	a.life = 1.0e6
+	var done := false
+	for sk in fight.stats.skills(int(view.play_actor)).get("skills", []):
+		while Game.busy:
+			await get_tree().process_frame
+		var u: Dictionary = fight.stats.power_use(int(view.play_actor), int(sk.power))
+		if not (u.get("lays", []) as Array).any(func(l): return int(l.get("cc", -1)) == 2 and not l.has("every") and not l.has("chance")):
+			continue
+		view.set_bar([int(sk.power)])
+		t = 0.0
+		while t < 15.0 and (h.skills.is_empty() or int((h.skills[0] as Dictionary).get("power", 0)) != int(sk.power)):
+			await get_tree().process_frame
+			t += get_process_delta_time()
+		if h.skills.is_empty() or int((h.skills[0] as Dictionary).get("power", 0)) != int(sk.power) or h.skills[0].has("unusable"):
+			print("stun look: %s left out (%s)" % [sk.name, h.skills[0].get("unusable", "not on the bar") if not h.skills.is_empty() else "no bar"])
+			continue
+		await get_tree().create_timer(3.0).timeout       # what it lays is read ahead
+		var reach := float(h.skills[0].reach) + float(h.radius) + float(a.radius)
+		for far in [1.5, -0.15]:
+			h.path = PackedVector3Array()
+			h.position = (a.node as Node3D).position + Vector3(reach + far, 0, 0)
+			h._follow()
+			await _free(h)
+			h.skill_waits = {}
+			h.skill_charges = {}
+			h.resource = h.resource_max
+			var why: String = h.skill_block(0)
+			for o in view.ambient.actors:       # the blow may fall on another of them
+				if not o.get("dead", false) and o.get("node") != null and fight._met.has(int(o.get("actor", -1))) and view.ambient.life_of(o) > 0.0:
+					o.life_max = 1.0e6
+					o.life = 1.0e6
+			var used: bool = h.skill(0)
+			view.ambient.last_hit = a
+			view.ambient.last_hit_at = Time.get_ticks_msec() / 1000.0
+			t = 0.0
+			while t < 3.0 and not St.stunned(a):
+				await get_tree().process_frame
+				t += get_process_delta_time()
+				for o in view.ambient.actors:
+					if not o.get("dead", false) and o.get("node") != null and o.has("states") and St.stunned(o):
+						a = o
+						break
+			var on: bool = St.stunned(a)
+			print("stun look: %s used %s (\"%s\") from %.2f m, reach %.2f m: stunned %s after %.2f s, for %.1f s" % [sk.name, used, why, reach + far, reach, on, t, float(a.states.kinds[2].left) if on else 0.0])
+			if on:
+				await get_tree().create_timer(0.1).timeout
+				_shot("stun_begins")
+				await get_tree().create_timer(0.9).timeout
+				_shot("stun_stands")
+				print("stun look: the monster's clip \"%s\", signs %d" % [a.player.current_animation, fight.looks._bodies.values().reduce(func(n, b): return n + b.on.values().reduce(func(m, l): return m + (l as Array).size(), 0), 0)])
+				var had: Vector3 = (a.node as Node3D).position
+				while St.stunned(a):
+					await get_tree().process_frame
+				await get_tree().create_timer(0.6).timeout
+				print("stun look: over; it moved %.2f m meanwhile, clip now \"%s\", signs left %d" % [had.distance_to((a.node as Node3D).position), a.player.current_animation, fight.looks._bodies.size()])
+				_shot("stun_over")
+				done = true
+		if done:
+			break
+	# a point spent in the tree counts in the fight at once
+	var scene = get_tree().current_scene
+	var tree = scene.get("skills") if scene != null else null
+	if tree != null and tree.ready():
+		tree.level = maxi(int(tree.level), 60)
+		for n in tree.nodes:
+			var r: Dictionary = n.reward
+			if int(r.get("type", -1)) != 0 or int(r.max_rank) < 2 or tree.rank_of(int(n.id)) > 0 or tree.can_buy(int(n.id)) != "" or not tree.buy(int(n.id)):
+				continue
+			tree.assign(int(r.power), 0, true)
+			t = 0.0
+			while t < 15.0 and (h.skills.is_empty() or int((h.skills[0] as Dictionary).get("power", 0)) != int(r.power)):
+				await get_tree().process_frame
+				t += get_process_delta_time()
+			var told := []
+			for i in 2:
+				if i == 1 and not tree.buy(int(n.id)):
+					break
+				t = 0.0
+				while t < 10.0 and int(h.skills[0].get("rank", 0)) != i + 1:
+					await get_tree().process_frame
+					t += get_process_delta_time()
+				told.append("rank %d in the tree, %d in the fight after %.2f s: a hit of %.1f" % [tree.rank_of(int(n.id)), int(h.skills[0].get("rank", 0)), t, fight.stats.hit_damage(h.skills[0], int(h.level), 0.5) if h.skills[0].has("rank") else 0.0])
+			print("stun look: %s bought: %s" % [r.name, told])
+			break
+	print("stun look: done, stunned %s" % done)
