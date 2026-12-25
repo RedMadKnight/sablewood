@@ -1699,7 +1699,7 @@ func _process(_dt: float) -> void:
 		# What the first shop reads (the list of items by type, the pools, a thing of each kind
 		# described) is read ahead on the worker, a part per job, whenever no other job runs and
 		# no loading screen stands: never on this thread beside a job.
-		if not _vendors_ready and not Game.busy and _loading == null and (shop == null or not shop.is_open()) and view != null and view.hero != null and inventory != null:
+		if not _vendors_ready and Game.worker_free() and _loading == null and (shop == null or not shop.is_open()) and view != null and view.hero != null and inventory != null:
 			var lv := int(view.hero.level)
 			var cls := int(inventory.class_sno)
 			var v = vendors
@@ -1723,7 +1723,7 @@ func _process(_dt: float) -> void:
 			shop.take_read_ahead(Rules.whole("vendors.adopt_frame_usec", 3000))
 		# the names of the persons of service met since (the first text of a record costs most of
 		# a second): read on the worker, so a window opens without waiting for them
-		if _vendors_ready and not Game.busy and _loading == null and vendors.names_todo() > 0 and (shop == null or not shop.is_open()):
+		if _vendors_ready and _loading == null and vendors.names_todo() > 0 and (shop == null or not shop.is_open()) and not Game.busy:
 			var named = vendors
 			Game.run(func():
 				named.read_names()
@@ -2669,8 +2669,10 @@ func _autosave(why: String) -> void:
 		return
 	if igc_player != null and is_instance_valid(igc_player) and bool(igc_player.get("playing")):
 		return
+	var ts := Time.get_ticks_usec()
 	if not SaveGame.save("", why):
 		print("prologue: the game was not saved: ", SaveGame.last_error)
+	Game.slow("prologue: the game saved", ts)
 
 
 # ---------------------------------------------------------------- other worlds of a quest

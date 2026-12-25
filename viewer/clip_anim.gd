@@ -5,15 +5,27 @@ extends RefCounted
 
 # Returns [Animation, bones driven].
 static func build(clip: Dictionary, root: Node, skeleton: Skeleton3D) -> Array:
+	return build_for(clip, root.get_path_to(skeleton), bones_of(skeleton))
+
+
+# The names of a skeleton's bones, as build_for asks for them.
+static func bones_of(skeleton: Skeleton3D) -> Dictionary:
+	var out := {}
+	for i in skeleton.get_bone_count():
+		out[skeleton.get_bone_name(i)] = true
+	return out
+
+
+# build() without the nodes, for the worker: the skeleton's path under the root and its bones' names.
+static func build_for(clip: Dictionary, skel_path: NodePath, bones: Dictionary) -> Array:
 	var fps: float = clip.fps
 	var keys: int = clip.keys
 	var anim := Animation.new()
 	anim.length = maxf(clip.length, 1.0 / fps)
 	anim.loop_mode = Animation.LOOP_LINEAR if clip.loop else Animation.LOOP_NONE
-	var skel_path := root.get_path_to(skeleton)
 	var bound := 0
 	for t in clip.tracks:
-		if skeleton.find_bone(t.bone) < 0:
+		if not bones.has(String(t.bone)):
 			continue
 		bound += 1
 		var path := NodePath("%s:%s" % [skel_path, t.bone])

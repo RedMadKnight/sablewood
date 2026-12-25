@@ -17,7 +17,18 @@ var defs_path := ""
 var locale := "plpl"
 var is_open := false
 var has_definitions := false
-var busy := false
+# Whether the worker has a job. Whoever asks and hears yes wants it: a long job made of stretches
+# (scenes.gd: a chunk's read, the walk grid) looks at `wanted` between two of them, and ends to let
+# others in. Who can wait until there is nothing better to do asks worker_free().
+var busy: bool:
+	get:
+		if _busy:
+			wanted = true
+		return _busy
+	set(on):
+		_busy = on
+var _busy := false
+var wanted := false            # asked for since the job in flight began
 var extra_args := PackedStringArray()  # viewer arguments set by the menu (10 M9), read like the command line
 
 var _thread: Thread = null
@@ -564,6 +575,7 @@ func open(dir: String) -> void:
 func run(work: Callable, done: Callable = Callable()) -> bool:
 	if busy:
 		return false
+	wanted = false
 	busy = true
 	busy_changed.emit(true)
 	_thread = Thread.new()
@@ -581,10 +593,16 @@ func run(work: Callable, done: Callable = Callable()) -> bool:
 	return true
 
 
+# `busy` turned round, without asking for the worker's turn.
+func worker_free() -> bool:
+	return not _busy
+
+
 # Waits until the worker's job in flight has ended (its `done` still comes, deferred). A view that
 # leaves the tree calls it first: the job runs the view's own code and makes nodes for it, and the
 # view freed under it took the engine down when the game was closed in play.
 func wait_worker() -> void:
+	wanted = true   # a job of stretches ends after the one under way
 	if _thread != null and _thread.is_started():
 		_thread.wait_to_finish()
 		_thread = Thread.new()   # joined: _finish and _exit_tree have nothing to wait for
@@ -661,6 +679,7 @@ static func _free_nodes(v) -> void:
 func _exit_tree() -> void:
 	print("game: closing")
 	reads_beside_worker_report()
+	wanted = true
 	if _thread != null and _thread.is_started():
 		_thread.wait_to_finish()
 	_free_nodes(_unclaimed)

@@ -38,20 +38,41 @@ static func _sno(v) -> int:
 	return int(v.get("sno", -1)) if v is Dictionary else -1
 
 
+# Who stands on which marker, and how, is read and made on the worker, a person at a time: the clips
+# of the village's six took the main thread a second. plan() on the main thread, matches() and then
+# clips() for each of them on the worker, take() on the main thread again.
+
 # `markers`: "set:id" -> {position, sno, ...} (quest_runner.gd's); `actors`: ambient.gd's entries.
-# Returns how many people took their marker's state.
-func apply(markers: Dictionary, actors: Array) -> int:
+# What the worker needs of them, copied.
+func plan(markers: Dictionary, actors: Array) -> Dictionary:
 	# the people that stand in the scene, and the marker sets that place one of them
 	var people := {}
+	var standing := []
+	var entries := []
 	for a in actors:
-		if a.get("player") != null and int(a.get("actor", -1)) > 0 and is_instance_valid(a.get("node")):
-			people[int(a.actor)] = true
-	var wanted := {}
+		if a.get("player") == null or int(a.get("actor", -1)) <= 0 or not is_instance_valid(a.get("node")):
+			continue
+		people[int(a.actor)] = true
+		if not a.has("idle_own") and not a.get("left_marker", false):
+			standing.append({"at": entries.size(), "actor": int(a.actor), "home": a.home})
+			entries.append(a)
+	var sets := {}   # marker set -> {"set:id": position}, those of the sets that place one of them
 	for k in markers:
 		if people.has(int(markers[k].get("sno", -1))):
-			wanted[int(String(k).get_slice(":", 0))] = true
-	var done := 0
-	for ms in wanted:
+			sets[int(String(k).get_slice(":", 0))] = {}
+	for k in markers:
+		var ms := int(String(k).get_slice(":", 0))
+		if sets.has(ms):
+			sets[ms][k] = markers[k].position
+	return {"sets": sets, "standing": standing, "entries": entries}
+
+
+# Worker: [{at, actor, key, anim_set, name, set_name}], a person with a marker's state each; `at`: the place in
+# plan().entries (no entry itself: what a job leaves at the game's end is searched for nodes to free).
+func matches(p: Dictionary) -> Array:
+	var out := []
+	var standing: Array = p.standing
+	for ms in p.sets:
 		var r = JSON.parse_string(storage.record_json(int(ms)))
 		if not (r is Dictionary):
 			continue
@@ -63,20 +84,82 @@ func apply(markers: Dictionary, actors: Array) -> int:
 				continue
 			var anim_set := _sno(mad[0].get("snoStartingAnimSetOverride"))
 			var key := "%d:%d" % [int(ms), int(m.get("nID", -1))]
-			if anim_set <= 0 or not markers.has(key):
+			if anim_set <= 0 or not p.sets[ms].has(key):
 				continue
 			var actor := _sno(m.get("snoname"))
-			for a in actors:
-				if int(a.get("actor", -1)) != actor or a.get("player") == null or a.has("idle_own") or a.get("left_marker", false) or not is_instance_valid(a.get("node")):
+			for i in standing.size():
+				var a: Dictionary = standing[i]
+				if int(a.actor) != actor or (a.home as Vector3).distance_to(p.sets[ms][key]) > AT_MARKER:
 					continue
-				if (a.home as Vector3).distance_to(markers[key].position) > AT_MARKER:
-					continue
-				if _take(a, anim_set):
-					done += 1
-					print("townsfolk: %s at marker %s stands as %s" % [String(storage.sno_info(actor).get("name", actor)), key,
-						String(storage.sno_info(anim_set).get("name", anim_set))])
+				out.append({"at": int(a.at), "actor": actor, "key": key, "anim_set": anim_set,
+					"name": str(storage.sno_info(actor).get("name", actor)), "set_name": str(storage.sno_info(anim_set).get("name", anim_set))})
+				standing.remove_at(i)
 				break
-	return done
+	return out
+
+
+# Main thread: where a match's skeleton is and what bones it has, for clips(); false when the person
+# has none, or is gone, or has left the marker.
+func bones(m: Dictionary) -> bool:
+	var a: Dictionary = m.entry
+	if a.get("player") == null or not is_instance_valid(a.player) or not is_instance_valid(a.get("node")) or a.has("idle_own") or a.get("left_marker", false):
+		return false
+	var node: Node3D = a.node
+	var found := node.find_children("*", "Skeleton3D", true, false)
+	if found.is_empty() or not (a.player as AnimationPlayer).has_animation_library(""):
+		return false
+	m["path"] = node.get_path_to(found[0])
+	m["bones"] = ClipAnim.bones_of(found[0] as Skeleton3D)
+	return true
+
+
+# Worker: a match's clips as animations, "idle" and "talk", those there are.
+func clips(m: Dictionary) -> Dictionary:
+	var actor: int = m.actor
+	if not _appearance.has(actor):
+		_appearance[actor] = int((storage.actor_animations(actor) as Dictionary).get("appearance", -1))
+		var r = JSON.parse_string(storage.record_json(actor))
+		var md = r.get("ptMonsterData") if r is Dictionary else null
+		_female[actor] = md is Array and not md.is_empty() and md[0] is Dictionary and int(md[0].get("eGender", 0)) == 1
+	var keys := _keys(int(m.anim_set))
+	var out := {}
+	for k in ["idle", "talk"]:
+		var clip_id := int(keys.get(k + "_f", -1)) if _female[actor] and int(keys.get(k + "_f", -1)) > 0 else int(keys.get(k, -1))
+		if clip_id <= 0:
+			continue
+		var clip: Dictionary = storage.animation_clip(clip_id, int(_appearance[actor]))
+		if clip.is_empty():
+			continue
+		var anim: Animation = ClipAnim.build_for(clip, m.path, m.bones)[0]
+		anim.loop_mode = Animation.LOOP_LINEAR
+		out[k] = anim
+	return out
+
+
+# Main thread: the person takes the marker's state; whether they did.
+func take(m: Dictionary, made: Dictionary) -> bool:
+	if not bones(m):   # gone or led away meanwhile
+		return false
+	var a: Dictionary = m.entry
+	var player: AnimationPlayer = a.player
+	var lib: AnimationLibrary = player.get_animation_library("")
+	if made.has("talk") and not lib.has_animation("talk"):
+		lib.add_animation("talk", made.talk)
+	if not made.has("idle"):
+		return false
+	var anim: Animation = made.idle
+	var before := player.current_animation
+	if lib.has_animation("idle"):
+		a["idle_own"] = lib.get_animation("idle")
+		lib.remove_animation("idle")
+	else:
+		a["idle_own"] = null
+	lib.add_animation("idle", anim)
+	if before == "" or before == "idle":   # (one who speaks meanwhile goes on)
+		player.play("idle")
+		player.seek(randf() * anim.length, true)
+	print("townsfolk: %s at marker %s stands as %s" % [m.name, m.key, m.set_name])
+	return true
 
 
 func _keys(anim_set: int) -> Dictionary:
@@ -100,48 +183,12 @@ func _keys(anim_set: int) -> Dictionary:
 	return _sets[anim_set]
 
 
-func _take(a: Dictionary, anim_set: int) -> bool:
-	var actor := int(a.actor)
-	if not _appearance.has(actor):
-		_appearance[actor] = int((storage.actor_animations(actor) as Dictionary).get("appearance", -1))
-		var r = JSON.parse_string(storage.record_json(actor))
-		var md = r.get("ptMonsterData") if r is Dictionary else null
-		_female[actor] = md is Array and not md.is_empty() and md[0] is Dictionary and int(md[0].get("eGender", 0)) == 1
-	var keys := _keys(anim_set)
-	var player: AnimationPlayer = a.player
-	var node: Node3D = a.node
-	var found := node.find_children("*", "Skeleton3D", true, false)
-	if found.is_empty() or not player.has_animation_library(""):
-		return false
-	var lib: AnimationLibrary = player.get_animation_library("")
-	var took := false
-	for k in ["idle", "talk"]:
-		var clip_id := int(keys.get(k + "_f", -1)) if _female[actor] and int(keys.get(k + "_f", -1)) > 0 else int(keys.get(k, -1))
-		if clip_id <= 0:
-			continue
-		var clip: Dictionary = storage.animation_clip(clip_id, int(_appearance[actor]))
-		if clip.is_empty():
-			continue
-		var anim: Animation = ClipAnim.build(clip, node, found[0] as Skeleton3D)[0]
-		anim.loop_mode = Animation.LOOP_LINEAR
-		if k == "idle":
-			if lib.has_animation("idle"):
-				a["idle_own"] = lib.get_animation("idle")
-				lib.remove_animation("idle")
-			else:
-				a["idle_own"] = null
-			lib.add_animation("idle", anim)
-			player.play("idle")
-			player.seek(randf() * anim.length, true)
-			took = true
-		elif not lib.has_animation("talk"):
-			lib.add_animation("talk", anim)
-	return took
-
-
 # The actor's own Neutral again, for a person who leaves their marker.
 static func own(a: Dictionary) -> void:
-	if not a.has("idle_own") or a.get("player") == null:
+	if a.get("player") == null:
+		return
+	if not a.has("idle_own"):
+		a["left_marker"] = true   # the marker's state may still be on its way (take)
 		return
 	var player: AnimationPlayer = a.player
 	var lib: AnimationLibrary = player.get_animation_library("")

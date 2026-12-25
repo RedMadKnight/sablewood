@@ -2927,9 +2927,8 @@ func _stream_wait(at: Vector3, e: Dictionary) -> void:
 
 func _stream(delta: float) -> void:
 	_stream_t -= delta
-	# (asked in the first frame the worker is free: between two stretches of the walk grid it is so for a few)
-	if _stream_t <= 0.0 and not _stream_cells.is_empty() and not _stream_reading and _stream_queue.is_empty() and not Game.busy:
-		_stream_t = 0.2
+	# (whether anything is due is looked up first: only then is the worker asked for, Game.busy)
+	if _stream_t <= 0.0 and not _stream_cells.is_empty() and not _stream_reading and _stream_queue.is_empty():
 		var p := Vector2(hero.position.x, hero.position.y)
 		var due := []
 		for cell: Vector2i in _stream_cells:
@@ -2937,8 +2936,11 @@ func _stream(delta: float) -> void:
 			var d := near.distance_to(p)
 			if d <= STREAM_NEAR:
 				due.append([d, cell])
-		due.sort_custom(func(x, y): return x[0] < y[0])
-		if not due.is_empty():
+		if due.is_empty():
+			_stream_t = 0.2
+		elif not Game.busy:
+			_stream_t = 0.2
+			due.sort_custom(func(x, y): return x[0] < y[0])
 			_stream_read(due.slice(0, STREAM_CELLS).map(func(x): return x[1]))
 	# what the worker made goes into the world, a few ms a frame, the nearest first
 	var t0 := Time.get_ticks_usec()
@@ -3174,7 +3176,8 @@ func _chunk_stream(delta: float) -> void:
 # On the worker: the chunk's layout, pictures and ground, its actors' models and clips (its other
 # objects wait in their cells). Then, on the main thread, its nodes; the walk grid after it. The read
 # took 2 to 3.6 s in one piece, and all else read in play waited: it is made of parts, done for about
-# CHUNK_STEP_MS at a time, and between two such stretches the worker is free for GRID_GAP frames.
+# CHUNK_STEP_MS at a time. When somebody asked for the worker meanwhile (Game.wanted) it is left free
+# after such a stretch for GRID_GAP frames, else the next follows at once (GO_ON).
 # ours
 var CHUNK_STEP_MS: float:
 	get: return Rules.num("load.chunk_step_ms", 100.0)
@@ -3185,7 +3188,7 @@ func _chunk_read(index: int) -> void:
 	_chunk_job = {"index": index, "chunk": world_chunks[index], "lod": lod, "tex": tex_max if tex_max >= 0 else Game.scene_texture_size(),
 		"t0": Time.get_ticks_msec(), "colors": _colors,   # touched by the worker alone while _chunk_reading
 		"known": {}, "amb_known": {}, "layout": {}, "models": {}, "keys": {}, "amb": {}, "error": "",
-		"parts": [], "on": false, "idle": 0, "steps": 0, "ms": 0.0, "longest": 0.0, "longest_in": ""}
+		"parts": [], "on": false, "idle": 0, "turns": 0, "steps": 0, "ms": 0.0, "longest": 0.0, "longest_in": ""}
 	_chunk_job.parts.append_array(_chunk_parts_first(_chunk_job))
 	_chunk_reading = _chunk_stretch()
 	if not _chunk_reading:
@@ -3196,7 +3199,7 @@ func _chunk_read(index: int) -> void:
 func _chunk_tick() -> void:
 	if not _chunk_reading or _chunk_job.is_empty() or _chunk_job.on:
 		return
-	if Game.busy:
+	if not Game.worker_free():
 		_chunk_job.idle = 0
 		return
 	_chunk_job.idle += 1
@@ -3207,37 +3210,43 @@ func _chunk_tick() -> void:
 # The next parts of the read, on the worker; false when it is taken. A part is [its name, a
 # func(until)]: it gives false when it stopped at `until` (Time.get_ticks_usec) and is to be called again.
 func _chunk_stretch() -> bool:
-	if Game.busy:
+	if not Game.worker_free():
 		return false
 	var job := _chunk_job
 	var ms := CHUNK_STEP_MS
+	var go_on := GO_ON
 	job.known = _stream_models.duplicate()   # with the models and clips other reads brought meanwhile
 	job.amb_known = _amb_clips.duplicate()
 	job.on = Game.run(func():
 		Game.storage.set_texture_max_size(int(job.tex))
-		var t := Time.get_ticks_usec()
-		var until := t + int(ms * 1000.0)
-		var most := 0
-		var most_in := ""
-		while not (job.parts as Array).is_empty() and Time.get_ticks_usec() < until:
-			var part: Array = job.parts.pop_front()
-			var tp := Time.get_ticks_usec()
-			if part[1].call(until) == false:
-				job.parts.push_front(part)
-			Game.prof("chunk worker: " + String(part[0]), tp)
-			if Time.get_ticks_usec() - tp > most:
-				most = Time.get_ticks_usec() - tp
-				most_in = part[0]
+		while true:
+			var t := Time.get_ticks_usec()
+			var until := t + int(ms * 1000.0)
+			var most := 0
+			var most_in := ""
+			while not (job.parts as Array).is_empty() and Time.get_ticks_usec() < until:
+				var part: Array = job.parts.pop_front()
+				var tp := Time.get_ticks_usec()
+				if part[1].call(until) == false:
+					job.parts.push_front(part)
+				Game.prof("chunk worker: " + String(part[0]), tp)
+				if Time.get_ticks_usec() - tp > most:
+					most = Time.get_ticks_usec() - tp
+					most_in = part[0]
+			var took := (Time.get_ticks_usec() - t) / 1000.0
+			job.steps += 1
+			job.ms += took
+			if took > job.longest:
+				job.longest = took
+				job.longest_in = most_in
+			if (job.parts as Array).is_empty() or Game.wanted or not go_on:
+				break
 		Game.storage.set_texture_max_size(0)
-		return [(Time.get_ticks_usec() - t) / 1000.0, most_in],
-		func(r):
+		return true,
+		func(_r):
 			job.on = false
 			job.idle = 0
-			job.steps += 1
-			job.ms += r[0]
-			if r[0] > job.longest:
-				job.longest = r[0]
-				job.longest_in = r[1]
+			job.turns += 1
 			if job.has("dropped"):
 				_chunk_drop(job)
 			elif (job.parts as Array).is_empty():
@@ -3411,8 +3420,8 @@ func _chunk_place(job: Dictionary) -> void:
 	_bodies_add(st.bodies)
 	Game.prof("scene main: marker actors", tq)
 	_grid_stale = true   # the walk grid next (_grid_again): the ground is seen before it is walked
-	print("scenes: chunk %s came into reach: read in %d ms (%.0f of them on the worker in %d stretches, the longest %.0f ms: %s), placed in %d ms, %d objects wait in cells; %d chunks stand" % [
-		String(layout.get("name", "")), t1 - t0, job.ms, job.steps, job.longest, job.longest_in, Time.get_ticks_msec() - t1, _stream_count, _chunks.size()])
+	print("scenes: chunk %s came into reach: read in %d ms (%.0f of them on the worker in %d stretches and %d jobs, the longest stretch %.0f ms: %s), placed in %d ms, %d objects wait in cells; %d chunks stand" % [
+		String(layout.get("name", "")), t1 - t0, job.ms, job.steps, job.turns, job.longest, job.longest_in, Time.get_ticks_msec() - t1, _stream_count, _chunks.size()])
 	Game.prof_dump("chunk ")
 	Game.prof_dump("scene ")
 	Game.prof_dump("models: ")
@@ -3480,14 +3489,18 @@ func _chunks_dying() -> void:
 
 # The walk grid built again (on the worker, beside the one in use) for the chunks that stand now. It
 # takes seconds, and everything else that is read in play waits for the same worker: it is built a
-# stretch at a time (GRID_STEP_MS), and between two stretches the worker is left free for GRID_GAP
-# frames, for whoever asks. No chunk is read or let go until it is whole.
+# stretch at a time (GRID_STEP_MS), and after a stretch in which somebody asked for the worker it is
+# left free for GRID_GAP frames. No chunk is read or let go until it is whole.
 # ours
 var GRID_STEP_MS: float:
 	get: return Rules.num("load.grid_step_ms", 150.0)
 # ours
 var GRID_GAP: int:
 	get: return Rules.whole("load.grid_gap_frames", 2)
+# ours: the next stretch follows at once when nobody asked for the worker. With a gap after each, a
+# chunk took 5 to 10 s and its walk grid 16 to 21 s, longer than the hero's run to it (72 m at 3.9 m/s).
+var GO_ON: bool:
+	get: return Rules.flag("load.go_on_unasked", true)
 var _grid_stale := false        # the chunks that stand changed
 var _grid_blockers := false     # what blocks the way changed with the quest (prologue.gd)
 var _grid_making := false       # a build is under way
@@ -3509,33 +3522,47 @@ func _grid_again() -> void:
 # when the worker is taken.
 func _grid_stretch(grid_chunks: Array, begin: bool) -> bool:
 	var ms := GRID_STEP_MS
+	var go_on := GO_ON
 	var t := Time.get_ticks_msec()
 	_grid_job = Game.run(func():
 		var tw := Time.get_ticks_usec()
 		if begin:
 			Game.storage.nav_begin(grid_chunks)
-		var whole: bool = Game.storage.nav_step(ms)
-		return [whole, Game.storage.get_error() if whole else "", (Time.get_ticks_usec() - tw) / 1000.0],
+		var whole := false
+		var steps := 0
+		var all := 0.0
+		var longest := 0.0
+		while true:
+			whole = Game.storage.nav_step(ms)
+			var took := (Time.get_ticks_usec() - tw) / 1000.0
+			steps += 1
+			all += took
+			longest = maxf(longest, took)
+			if whole or Game.wanted or not go_on:
+				break
+			tw = Time.get_ticks_usec()
+		return [whole, Game.storage.get_error() if whole else "", all, steps, longest],
 		func(r):
 			_grid_job = false
 			_grid_idle = 0
-			_grid_info.steps += 1
+			_grid_info.turns += 1
+			_grid_info.steps += r[3]
 			_grid_info.ms += r[2]
-			_grid_info.longest = maxf(_grid_info.longest, r[2])
+			_grid_info.longest = maxf(_grid_info.longest, r[4])
 			if not r[0]:
 				return
 			_grid_making = false
 			var swapped: bool = Game.storage.nav_swap()
 			Game.run(func(): Game.storage.nav_let_go())   # the grid before: its 300 000 columns took the main thread 50 ms
-			print("scenes: walk grid %s in %d ms, %.0f of them on the worker in %d stretches, the longest %.0f ms: %s" % [
+			print("scenes: walk grid %s in %d ms, %.0f of them on the worker in %d stretches and %d jobs, the longest stretch %.0f ms: %s" % [
 				"for %d chunks" % _grid_info.chunks if _grid_info.chunks > 0 else "again, blockers changed with the quest",
-				Time.get_ticks_msec() - int(_grid_info.t0), _grid_info.ms, _grid_info.steps, _grid_info.longest, r[1] if swapped else "not made"])
+				Time.get_ticks_msec() - int(_grid_info.t0), _grid_info.ms, _grid_info.steps, _grid_info.turns, _grid_info.longest, r[1] if swapped else "not made"])
 			if _grid_info.chunks > 0:
 				_vat_scan = true
 				chunks_changed.emit())
 	if _grid_job and begin:
 		_grid_making = true
-		_grid_info = {"t0": t, "chunks": grid_chunks.size(), "steps": 0, "ms": 0.0, "longest": 0.0}
+		_grid_info = {"t0": t, "chunks": grid_chunks.size(), "turns": 0, "steps": 0, "ms": 0.0, "longest": 0.0}
 	return _grid_job
 
 
@@ -3543,7 +3570,7 @@ func _grid_stretch(grid_chunks: Array, begin: bool) -> bool:
 func _grid_tick() -> void:
 	if _grid_job:
 		return
-	if Game.busy:
+	if not Game.worker_free():
 		_grid_idle = 0
 		return
 	if not _grid_making:
