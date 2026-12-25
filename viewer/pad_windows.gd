@@ -196,7 +196,16 @@ func places() -> Array:
 	# the bar, the globes and the map are no part of a window: the pad steps past them (a lit globe near the
 	# pointer held it away from a talk's list)
 	var hud = get_tree().get_first_node_in_group("hud")
+	# a board that only holds what can be clicked (the skill tree under its nodes) is no place itself
+	var holds := {}
+	for c: Control in some:
+		var over := c.get_parent()
+		while over != null:
+			holds[over] = true
+			over = over.get_parent()
 	return some.filter(func(c: Control):
+		if holds.has(c) and not c is BaseButton:
+			return false
 		if hud != null and hud.is_ancestor_of(c):
 			return false
 		var at := c.get_global_rect().get_center()
