@@ -11,6 +11,7 @@
 extends Node3D
 
 const Rules = preload("res://viewer/rules.gd")
+const Controls = preload("res://viewer/controls.gd")
 signal arrived
 signal potion_asked   # the potion key was pressed (the play scene drinks: combat.gd drink)
 signal interacted(a: Dictionary)   # the hero reached the actor he was sent to and used it (a door, a person)
@@ -196,7 +197,7 @@ func _strike_if_near(dt := 0.0) -> bool:
 		return false
 	if attacking > 0.0 or evade_busy():
 		return false
-	var held_down: bool = hold_attack or (controlled and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
+	var held_down: bool = hold_attack or (controlled and Controls.held("primary"))
 	if not (held_down and Rules.flag("fight.hold_repeats", true)):
 		attack_target = null
 	_chasing = false
@@ -408,33 +409,122 @@ func skill_block(slot := 0) -> String:
 	return ""
 
 
-# Ours: keys 1 to 9 use the bar's slots (the game binds its slots to keys and mouse buttons by
-# the player's options, which are not read).
-func _unhandled_key_input(e: InputEvent) -> void:
-	var k := e as InputEventKey
-	if k != null and k.pressed and not k.echo and k.keycode == KEY_Q and controlled:
-		potion_asked.emit()   # ours: Q, the key the bar shows on the potion (hud.gd BAR_KEYS)
-		get_viewport().set_input_as_handled()
-		return
-	if k != null and k.pressed and not k.echo and k.keycode == KEY_SPACE and evade_wanted():      # ours: the key the bar shows on it (hud.gd BAR_KEYS)
-		evade(_evade_aim(false))
-		get_viewport().set_input_as_handled()
-		return
-	if k == null or not k.pressed or k.echo or k.keycode < KEY_1 or k.keycode > KEY_9:
-		return
-	var slot := int(k.keycode - KEY_1)
-	if slot < skills.size():
-		if not skill(slot):
-			print("hero: bar slot %d not used (%s)" % [slot, skill_block(slot)])
-		get_viewport().set_input_as_handled()
-
-
-# The pad's button the bar shows on the evade (hud.gd BAR_KEYS: button2).
+# The keys and the pad's buttons (controls.gd). The mouse's come from the picture's own place (scenes.gd).
 func _unhandled_input(e: InputEvent) -> void:
-	var b := e as InputEventJoypadButton
-	if b != null and b.pressed and b.button_index == JOY_BUTTON_B and evade_wanted():
-		evade(_evade_aim(true))
+	if e is InputEventMouse:
+		return
+	var r := Controls.read(e)
+	var action := Controls.action_of(r)
+	if action != "" and act(action, r[0] == "pad"):
 		get_viewport().set_input_as_handled()
+
+
+## Does what a key or button is bound to; false when it is nothing of his (a window's key).
+## The pad's buttons are the windows' while one is open.
+func act(action: String, pad := false) -> bool:
+	if not controlled or (pad and not evade_wanted()):
+		return false
+	if pad and (action in ["primary", "strike"] or action.begins_with("skill")):
+		_pad_held = action
+	_by_pad = pad
+	match action:
+		"primary":
+			if pad:
+				_pad_primary()
+			else:
+				click(get_viewport().get_mouse_position())
+		"strike":
+			attack()
+		"skill1", "skill2", "skill3", "skill4":
+			var slot := int(action.trim_prefix("skill")) - 1
+			if slot >= skills.size():
+				return false
+			if not skill(slot):
+				print("hero: bar slot %d not used (%s)" % [slot, skill_block(slot)])
+		"potion":
+			potion_asked.emit()
+		"evade":
+			if not evade_wanted():
+				return false
+			evade(_evade_aim(pad))
+		"target_lock":
+			var on := _aimed(Controls.lock_reach()) if _locked.is_empty() else {}
+			_locked = on
+		_:
+			return false
+	return true
+
+
+# ---- the pad's blows ----
+# A pad has no cursor: a blow is for the foe in front of him (controls.gd aim), the way the stick is pushed or he faces.
+# The lower button also uses what is beside him (a door, a person), when no foe is near. A button held repeats.
+var _by_pad := false         # the blow under way was asked for by the pad
+var _pad_held := ""          # the button's action, while it is down
+var _locked := {}            # the foe he keeps to (the action target_lock)
+var _aimed_at := {}          # the foe of the last blow
+
+func _aimed(reach: float) -> Dictionary:
+	if ambient == null or not ambient.has_method("near"):
+		return {}
+	if not _locked.is_empty():
+		if ambient.harmable(_locked) and _gap(_locked) <= maxf(reach, Controls.lock_reach()):
+			return _locked
+		_locked = {}
+	var foes := []
+	var things := []
+	for a in ambient.near(position, reach):
+		if ambient.harmable(a):
+			(foes if float(ambient.life_of(a)) > 0.0 else things).append(a)
+	var push := Controls.stick()
+	var way := _by_camera(push) if push.length() >= Controls.dead_zone else Vector3(cos(rotation.z), sin(rotation.z), 0)
+	for some in [foes, things]:      # a thing that breaks only when no foe is there
+		var i := Controls.aim(some.map(func(a): return {"at": (a.node as Node3D).position, "radius": float(a.radius)}), position, way, reach, some.find(_aimed_at))
+		if i >= 0:
+			_aimed_at = some[i]
+			return _aimed_at
+	_aimed_at = {}
+	return {}
+
+
+func _gap(a: Dictionary) -> float:
+	return (a.node as Node3D).position.distance_to(position) - float(a.radius)
+
+
+func _pad_primary() -> void:
+	if ambient == null:
+		return
+	var foe := _aimed(maxf(float(basic_attack.get("reach", 1.0)) + radius, Controls.lock_reach()))
+	if foe.is_empty() or _gap(foe) > Controls.close_range:
+		var best := {}
+		for a in ambient.near(position, Controls.close_range) if ambient.has_method("usable") else []:
+			if ambient.usable(a, talk_spots) and _gap(a) <= Controls.close_range and (best.is_empty() or _gap(a) < _gap(best)):
+				best = a
+		if not best.is_empty():
+			_pad_held = ""       # one press uses it once
+			attack_target = null
+			interact_with = best
+			if not _use_if_near():
+				_face_actor(best)
+				go_to((best.node as Node3D).position)
+			return
+	if foe.is_empty():
+		attack()
+		return
+	interact_with = null
+	attack_target = foe
+	if not _strike_if_near() and attack_target != null and attacking <= 0.0:
+		_chasing = true
+		_chase_in = 0.0
+
+
+# Every frame: a button of the pad kept down asks again once he is free.
+func _pad_repeat() -> void:
+	if _pad_held == "":
+		return
+	if not Controls.pad_held(_pad_held) or not Rules.flag("fight.hold_repeats", true):
+		_pad_held = ""
+	elif attacking <= 0.0 and attack_target == null and not evade_busy() and (not _pad_held.begins_with("skill") or skill_block(int(_pad_held.trim_prefix("skill")) - 1) == ""):
+		act(_pad_held, true)
 
 
 # ---- the evade ----
@@ -605,11 +695,8 @@ func _evade_aim(pad: bool) -> Vector3:
 	if camera == null:
 		return Vector3.ZERO
 	if pad:
-		for id in Input.get_connected_joypads():
-			var stick := Vector2(Input.get_joy_axis(id, JOY_AXIS_LEFT_X), -Input.get_joy_axis(id, JOY_AXIS_LEFT_Y))
-			if stick.length() > maxf(0.05, combat.stats.evade_zone if combat != null else 0.0):
-				return _by_camera(stick)
-		return Vector3.ZERO
+		var push := Controls.stick()
+		return _by_camera(push) if push.length() > maxf(0.05, combat.stats.evade_zone if combat != null else 0.0) else Vector3.ZERO
 	var cam: Camera3D = camera
 	var screen := get_viewport().get_mouse_position()
 	var o := up.affine_inverse() * cam.project_ray_origin(screen)
@@ -713,6 +800,8 @@ func attack(use := {}, clip := "attack", at := {}) -> bool:
 	if "level" in ambient:
 		ambient.level = level
 	var reach := float(use.get("reach", 1.0)) + radius
+	if at.is_empty() and _by_pad:
+		at = _aimed(reach)
 	var a: Dictionary = ambient.target_near(position, reach)
 	# the foe a click named, when it is in reach, rather than the nearest one
 	if not at.is_empty() and ambient.harmable(at) and (at.node as Node3D).position.distance_to(position) - float(at.radius) <= reach:
@@ -1046,6 +1135,7 @@ func _process(dt: float) -> void:
 	# himself uses the doors that stop him (_path_step).
 	_use_if_near()
 	_strike_if_near(dt)
+	_pad_repeat()
 	if dir != Vector2.ZERO:
 		interact_with = null
 		attack_target = null
@@ -1069,14 +1159,17 @@ func _process(dt: float) -> void:
 	_follow()
 
 
-# The way the keys held down ask for (x right, y forward).
+# The way the keys held down or the stick ask for (x right, y forward); _push: how fast, 0 to only turn.
+var _push := 1.0
 func _keys_way() -> Vector2:
-	var dir := held
-	if held == Vector2.ZERO and controlled:
-		dir = Vector2(Input.get_axis("ui_left", "ui_right"), Input.get_axis("ui_down", "ui_up"))
-		dir += Vector2(float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
-			float(Input.is_key_pressed(KEY_W)) - float(Input.is_key_pressed(KEY_S)))
-	return dir
+	_push = 1.0
+	if held != Vector2.ZERO or not controlled:
+		return held
+	var w := Controls.way()
+	if w.way != Vector2.ZERO and w.pad and not evade_wanted():
+		return Vector2.ZERO       # the stick is the open window's
+	_push = float(w.speed)
+	return w.way
 
 
 # Keys: the camera's forward and right flattened onto the ground (scene space).
@@ -1090,7 +1183,10 @@ func _by_camera(dir: Vector2) -> Vector3:
 
 
 func _key_step(dir: Vector2, dt: float) -> bool:
-	var went := _slide(_by_camera(dir) * speed * pace * (1.0 + (_haste if _haste_for > 0.0 else 0.0)) * dt)
+	if _push <= 0.0:
+		_face(_by_camera(dir))
+		return false
+	var went := _slide(_by_camera(dir) * speed * pace * _push * (1.0 + (_haste if _haste_for > 0.0 else 0.0)) * dt)
 	if went == Vector3.ZERO:
 		return false
 	_face(went)

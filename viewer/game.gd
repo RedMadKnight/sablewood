@@ -91,6 +91,7 @@ const AttributeTable = preload("res://viewer/attribute_table.gd")
 const Mods = preload("res://viewer/mods.gd")
 const GameTextScript = preload("res://viewer/game_text.gd")
 const Rules = preload("res://viewer/rules.gd")
+const Controls = preload("res://viewer/controls.gd")       # what the keys and the pad do
 var _tag_re: RegEx = null
 func shown_text(s: String) -> String:
 	if _tag_re == null:
@@ -130,6 +131,7 @@ func _ready() -> void:
 	# models' pictures kept in the game's own blocks (viewer/glb_blocks.gd), for every GLTFDocument
 	GLTFDocument.register_gltf_document_extension(preload("res://viewer/glb_blocks.gd").new(), true)
 	settings.load(SETTINGS_PATH)
+	Controls.setup(settings, SETTINGS_PATH)
 	if bool(settings.get_value("display", "fullscreen", false)):
 		set_fullscreen(true, false)
 	locale = String(settings.get_value("game", "locale", locale))

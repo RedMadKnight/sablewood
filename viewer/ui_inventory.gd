@@ -6,7 +6,7 @@
 #   var screen := UiInventory.new()
 #   add_child(screen)
 #   screen.setup(storage, ui, items, inventory, {"name": "...", "female": false})
-#   screen.toggle()           # or open() / close(); it also listens for its own key (see KEYS)
+#   screen.toggle()           # or open() / close(); it also listens for its own key (controls.gd)
 #
 # Signals: opened, closed, dropped(instance) (an item let go outside the panel: the caller puts
 # it on the ground), used(instance) (a consumable used from the bag).
@@ -44,6 +44,7 @@ signal used(instance: Dictionary)
 
 const UiDialog = preload("res://viewer/ui_dialog.gd")
 const GameText = preload("res://viewer/game_text.gd")
+const Controls = preload("res://viewer/controls.gd")
 const Rules = preload("res://viewer/rules.gd")       # our own rules: the DevTools screen "Reguły własne"
 const Runes = preload("res://viewer/runes.gd")
 const ItemPlate = preload("res://viewer/ui_item_plate.gd")
@@ -146,9 +147,7 @@ const MAIN_SCREEN := "Inventory"             # the main tab's name of this panel
 # (hud.gd says the same of its prompts); the panel's own hotkeys (Hotkey_closePanel: eHotkey 136)
 # name actions whose keys are not in the record. As played: I and C open it, Escape closes it,
 # the pad's Start opens it.
-static var KEYS: Array = _keys_of(Rules.text("inventory.keys", "I,C"))
 static var CLOSE_KEY: int = OS.find_keycode_from_string(Rules.text("inventory.close_key", "Escape"))
-static var PAD_BUTTON: int = Rules.whole("inventory.pad_button", JOY_BUTTON_START)
 # Ours: the tooltip's box (the game's own is the dialogs ToolTip 4046 / ItemTooltipTemplate 49777,
 # not read yet): width, text sizes, margins, in design pixels.
 static var TIP_WIDTH: float = Rules.num("inventory.tip_width", 440.0)
@@ -194,15 +193,6 @@ static var THOUSANDS: String = Rules.text("inventory.thousands_separator", "\u00
 static func _rule_color(name: String, default: String) -> Color:
 	return Color.html(Rules.text(name, default))
 
-
-# The keys of a rule's text: key names apart by commas ("I,C").
-static func _keys_of(text: String) -> Array:
-	var out := []
-	for part in text.split(",", false):
-		var code := OS.find_keycode_from_string(part.strip_edges())
-		if code != KEY_NONE:
-			out.append(code)
-	return out
 
 var storage
 var ui                                       # SwUi with its frames built
@@ -2946,7 +2936,7 @@ func _unhandled_input(e: InputEvent) -> void:
 				open()
 				show_main(screen)
 			get_viewport().set_input_as_handled()
-		elif (e as InputEventKey).keycode in KEYS and not (e as InputEventKey).shift_pressed:
+		elif Controls.pressed(e, "equippables"):
 			toggle()
 			if visible:
 				show_main(MAIN_SCREEN)
@@ -2954,6 +2944,9 @@ func _unhandled_input(e: InputEvent) -> void:
 		elif visible and (e as InputEventKey).keycode == CLOSE_KEY:
 			close()
 			get_viewport().set_input_as_handled()
-	elif e is InputEventJoypadButton and e.pressed and (e as InputEventJoypadButton).button_index == PAD_BUTTON:
+	elif visible and e is InputEventJoypadButton and e.pressed and (e as InputEventJoypadButton).button_index == JOY_BUTTON_B:
+		close()          # the pad's way back, as Escape
+		get_viewport().set_input_as_handled()
+	elif not (e is InputEventMouse) and Controls.pressed(e, "equippables"):
 		toggle()
 		get_viewport().set_input_as_handled()

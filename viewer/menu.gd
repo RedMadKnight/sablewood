@@ -24,6 +24,7 @@ const SaveGame = preload("res://viewer/save_game.gd")   # the characters' saved 
 const UiDialog = preload("res://viewer/ui_dialog.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const Rules = preload("res://viewer/rules.gd")
+const UiControls = preload("res://viewer/ui_controls.gd")
 
 # Player actors (group 1), male and female, as the game names them.
 # Player actors (group 1), male and female; "label": the class's title in the FrontEnd string
@@ -548,7 +549,14 @@ func _build_options(modes: Control) -> VBoxContainer:
 	var screen: OptionButton = pick.call("Ekran (F11)", [[0, "W oknie"], [1, "Pełny ekran"]], 1 if Game.is_fullscreen() else 0)
 	var music: HSlider = slide.call("Głośność muzyki", Game.music_volume_db())
 	var sfx: HSlider = slide.call("Głośność dźwięków", Game.sfx_volume_db())
-	for b in [["Zastosuj", func():
+	for b in [["Klawisze i kontroler", func():
+				var page := UiControls.new()
+				page.setup(Game.storage)
+				opts.get_parent().add_child(page)
+				opts.visible = false
+				page.closed.connect(func():
+					page.queue_free()
+					opts.visible = true)], ["Zastosuj", func():
 				Game.save_setting("quality", "hero_tex", int(vals[hero.selected]))
 				Game.save_setting("quality", "scene_tex", int(vals[scene.selected]))
 				Game.set_fullscreen(screen.selected == 1)

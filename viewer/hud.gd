@@ -12,6 +12,7 @@ extends Control
 const UiDialog = preload("res://viewer/ui_dialog.gd")
 const Weather = preload("res://viewer/weather.gd")
 const Rules = preload("res://viewer/rules.gd")
+const Controls = preload("res://viewer/controls.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const TRACKER := 271765
 const MINIMAP := 4016
@@ -65,17 +66,17 @@ var _life_mat: ShaderMaterial = null
 # a pad button (atlas 2DUIFontIcons_XB1: frames "<button>_xb1", button1..4 = A B X Y, l1 r1 = LB RB,
 # l2 r2 = LT RT). With a pad plugged in the pad's pictures show; the last device used wins (a key
 # or mouse button brings the keys back).
-# Ours: the bindings themselves (the game keeps them in the player's settings, not in its data;
-# these are its defaults, the pad's as on the game's screen), the pad pictures' size, their place
-# (the label's; the game moves them under the slots), and the Xbox pictures for every pad.
-const BAR_KEYS := [["SkillButton1_Text", "1", "button4"], ["SkillButton2_Text", "2", "r1"], ["SkillButton3_Text", "3", "l2"],
-	["SkillButton4_Text", "4", "r2"], ["SkillButtonLeft_Text", "MOUSE1", "button1"], ["SkillButtonRight_Text", "MOUSE2", "button3"],
-	["Potion_Text", "Q", "l1"], ["Evade_Text", "SPACE", "button2"]]
+# What each is bound to: controls.gd, the action named in BAR_KEYS.
+# Ours: the pad pictures' size, their place (the label's; the game moves them under the slots), and the Xbox pictures for
+# every pad.
+const BAR_KEYS := [["SkillButton1_Text", "skill1"], ["SkillButton2_Text", "skill2"], ["SkillButton3_Text", "skill3"],
+	["SkillButton4_Text", "skill4"], ["SkillButtonLeft_Text", "primary"], ["SkillButtonRight_Text", "strike"],
+	["Potion_Text", "potion"], ["Evade_Text", "evade"]]
 const KEY_NAMES := 4132
 const PAD_SUFFIX := "_xb1"
 const KEY_ICON_PX := 34.0
 var pad_mode := false
-var _key_labels := []   # [label, picture, key, pad button]
+var _key_labels := []   # [label, picture, action]
 func _build_prompts(layout: Node) -> void:
 	for e in BAR_KEYS:
 		for l in layout.find_children(e[0], "Label", true, false):
@@ -86,7 +87,7 @@ func _build_prompts(layout: Node) -> void:
 			pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			pic.size = Vector2(KEY_ICON_PX, KEY_ICON_PX)
 			(l as Label).get_parent().add_child(pic)
-			_key_labels.append([l, pic, e[1], e[2]])
+			_key_labels.append([l, pic, e[1]])
 	# for checks without a pad: -- --pad-prompts
 	pad_mode = not Input.get_connected_joypads().is_empty() or "--pad-prompts" in OS.get_cmdline_user_args()
 	Input.joy_connection_changed.connect(func(_id, on):
@@ -99,7 +100,9 @@ func _icon_named(n: String) -> Texture2D:
 	return bar.image(UiDialog.name_hash(n)) if bar != null else null
 
 
+var _prompts_of := -1       # the bindings shown (controls.gd changes)
 func _show_prompts() -> void:
+	_prompts_of = Controls.changes
 	for e in _key_labels:
 		var l := e[0] as Label
 		var pic := e[1] as TextureRect
@@ -108,17 +111,20 @@ func _show_prompts() -> void:
 		var tex: Texture2D = null
 		var text := ""
 		if pad_mode:
-			tex = _icon_named(String(e[3]) + PAD_SUFFIX)
-		if tex == null:
+			tex = _icon_named(Controls.pad_of(e[2]) + PAD_SUFFIX)
+		var key := Controls.key_of(e[2])
+		if key == "":
+			key = Controls.key_of(e[2], true)
+		if tex == null and key != "":
 			# the key's shown name: "{icon:<frame>, <scale>}" or a plain text; an icon without a
 			# frame (the KeyPrompt_ key caps are not pictures in the atlases read) shows the key
-			var shown := String(Game.storage.text(KEY_NAMES, String(e[2])))
+			var shown := String(Game.storage.text(KEY_NAMES, Controls.game_key(key)))
 			if shown.begins_with("{icon:"):
 				tex = _icon_named(shown.trim_prefix("{icon:").get_slice(",", 0).strip_edges().trim_suffix("}"))
-				text = "" if tex != null else String(e[2]).capitalize()
+				text = "" if tex != null else key.capitalize() if not key.contains("+") else key
 			else:
 				shown = GameText.plain(shown)
-				text = shown if shown != "" else String(e[2]).capitalize()
+				text = shown if shown != "" else key
 		l.text = text
 		l.visible = tex == null
 		pic.texture = tex
@@ -978,6 +984,8 @@ func _draw_states(on: Dictionary, at: Vector2, k: float) -> void:
 
 
 func _process(dt: float) -> void:
+	if _prompts_of != Controls.changes and not _key_labels.is_empty():
+		_show_prompts()
 	if _later_from > 0:
 		_later_worst = maxf(_later_worst, dt)
 	if view != null and view.hero != null and "life_max" in view.hero and float(view.hero.life_max) > 0.0:
