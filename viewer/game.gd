@@ -374,6 +374,15 @@ func models_dir() -> String:
 	return _plain_dir if Mods.plain_models() else dir
 
 
+# The models kept by earlier versions go, once in a run, after the hero may go (old_models.gd).
+const OldModels = preload("res://viewer/old_models.gd")
+var _old_models = null
+func drop_old_models() -> void:
+	if _old_models == null:
+		_old_models = OldModels.new([cache_dir(), _plain_dir], GLB_KEPT)
+		_old_models.run(self)
+
+
 # A model's GLB by `key`: from the disk when kept, else `make` (on the worker) and kept.
 func glb_cached(key: String, make: Callable) -> PackedByteArray:
 	var path := models_dir().path_join(key.validate_filename() + GLB_KEPT)
