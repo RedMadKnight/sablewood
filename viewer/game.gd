@@ -144,6 +144,11 @@ func _ready() -> void:
 			defs_path = a.trim_prefix("--defs=")
 		elif a.begins_with("--locale="):
 			locale = a.trim_prefix("--locale=")
+		elif a.begins_with("--frame-report="):
+			# for checks: what the frames' time goes on (viewer/frame_report.gd)
+			var fr: Node = preload("res://viewer/frame_report.gd").new()
+			fr.every = maxf(1.0, float(a.trim_prefix("--frame-report=")))
+			add_child(fr)
 		elif a.begins_with("--mem-report="):
 			# for checks: what the process holds, every so many seconds (viewer/mem_report.gd)
 			var mr: Node = preload("res://viewer/mem_report.gd").new()

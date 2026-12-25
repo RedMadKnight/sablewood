@@ -1781,12 +1781,8 @@ func _process(delta: float) -> void:
 		combat.tick(delta)
 	tf = Game.part("the walk and the fight", tf)
 	if hero != null and world != null:
-		_roof_t -= delta
-		if _roof_t <= 0.0:
-			_roof_t = 0.2
-			_cut_over_hero()
-			_fade_by_volumes()
-			tf = Game.part("what hides the hero", tf)
+		_cut_tick(delta)
+		tf = Game.part("what hides the hero", tf)
 		_stream(delta)
 		_stream_tick()
 		tf = Game.part("objects placed", tf)
@@ -1915,7 +1911,6 @@ var ROOF_MID_HEIGHT: float:
 # ours: a roof's overhang past the room (m)
 var ROOF_MARGIN: float:
 	get: return Rules.num("world.roof_margin", 3.0)
-var _roof_t := 0.0
 var _roof_cells := {}      # 8 m cell -> the entries of _roof_cell
 var _roof_hidden := {}      # what is hidden now: key -> its entry
 var _tri_meshes := {}      # Mesh -> TriangleMesh
@@ -1925,7 +1920,7 @@ var _tri_meshes := {}      # Mesh -> TriangleMesh
 # in fade_nodes) go out together: a building's roof and walls. A group goes
 #  - while the hero stands in a fade volume that names it (a marker with MarkerFadeVolumeData, a
 #    box whose half sizes are its scale), and
-#  - while one of its props hides the hero from the camera (_cut_over_hero's test). Ours: in the
+#  - while one of its props hides the hero from the camera (_cut_tick's test). Ours: in the
 #    prologue's inn (group 10) no volume names the group; a cutscene's TriggerEventFadeGroup does.
 # They come back when neither holds. At once, not faded (ours).
 # Ours: group numbers repeat from scene to scene, so only the group's props within FADE_NEAR m of
@@ -1972,7 +1967,38 @@ func _fade_by_volumes() -> void:
 		_fade_out.erase(g)
 
 
-func _cut_over_hero() -> void:
+# Every frame: looked at anew at most every CUT_TICK, when the hero or the camera went CUT_MOVED or the
+# meshes round him are others, and else every CUT_AGAIN seconds (a door between them opens); CUT_MS a
+# frame. In one piece five times a second it held the frame for 50 to 75 ms each time. Ours, all four.
+const CUT_TICK := 0.2
+const CUT_MOVED := 0.05
+const CUT_AGAIN := 1.0
+var CUT_MS: float:
+	get: return Rules.num("world.cut_ms", 2.0)
+var _cut := {}              # the look under way: {p, cam, inv, lists, at, seen, over}
+var _cut_changed := true    # objects were placed or volumes came since the last look began
+var _cut_since := 0.0
+var _cut_p := Vector3.INF
+var _cut_cam := Vector3.INF
+func _cut_tick(delta: float) -> void:
+	_cut_since += delta
+	if _cut.is_empty():
+		if _cut_since < CUT_TICK:
+			return
+		var cam: Vector3 = camera.global_position
+		if not _cut_changed and _cut_since < CUT_AGAIN and _cut_p.distance_to(hero.position) < CUT_MOVED and _cut_cam.distance_to(cam) < CUT_MOVED:
+			return
+		_cut_changed = false
+		_cut_since = 0.0
+		_cut_p = hero.position
+		_cut_cam = cam
+		_cut_begin()
+	if _cut_step(Time.get_ticks_usec() + int(CUT_MS * 1000.0)):
+		_cut_done()
+		_fade_by_volumes()
+
+
+func _cut_begin() -> void:
 	var inv := world.global_transform.affine_inverse()
 	if _roof_cells.is_empty():
 		for n in world.find_children("*", "MeshInstance3D", true, false):
@@ -1984,20 +2010,42 @@ func _cut_over_hero() -> void:
 			_roof_add_many(mm, inv)
 	var p: Vector3 = hero.position
 	var cam: Vector3 = inv * camera.global_position
-	var seen := {}
-	var over := {}   # [node, instance or -1] -> its entry
-	# the cells under the lines: from the hero's cell towards the camera's
-	var steps := ceili(Vector2(cam.x - p.x, cam.y - p.y).length() / 4.0) + 1
-	for s in steps + 1:
-		var q := p.lerp(cam, float(s) / steps)
-		for dx in [-1, 0, 1]:
-			for dy in [-1, 0, 1]:
-				for e in _roof_cells.get(Vector2i(floori(q.x / 8.0) + dx, floori(q.y / 8.0) + dy), []):
-					if not is_instance_valid(e.node) or seen.has(e.key):
-						continue
-					seen[e.key] = true
-					if _hides_hero(e, p, cam, inv):
-						over[e.key] = e
+	_cut = {"p": p, "cam": cam, "inv": inv, "lists": [], "at": 0, "seen": {}, "over": {}}
+	# the cells the line from the hero to the camera goes over: a mesh it meets is listed in one of them
+	var a := Vector2i(floori(minf(p.x, cam.x) / 8.0), floori(minf(p.y, cam.y) / 8.0))
+	var b := Vector2i(floori(maxf(p.x, cam.x) / 8.0), floori(maxf(p.y, cam.y) / 8.0))
+	for cx in range(a.x, b.x + 1):
+		for cy in range(a.y, b.y + 1):
+			var cell := AABB(Vector3(cx * 8.0 - 0.1, cy * 8.0 - 0.1, -1.0), Vector3(8.2, 8.2, 2.0))
+			if _roof_cells.has(Vector2i(cx, cy)) and cell.intersects_segment(Vector3(p.x, p.y, 0), Vector3(cam.x, cam.y, 0)):
+				_cut.lists.append(_roof_cells[Vector2i(cx, cy)])
+
+
+# The look goes on until `until`; true once every mesh near the line was looked at.
+func _cut_step(until: int) -> bool:
+	var seen: Dictionary = _cut.seen
+	while not (_cut.lists as Array).is_empty():
+		var list: Array = _cut.lists[-1]
+		while int(_cut.at) < list.size():
+			if Time.get_ticks_usec() >= until:
+				return false
+			var e: Dictionary = list[_cut.at]
+			_cut.at += 1
+			if not is_instance_valid(e.node) or seen.has(e.key):
+				continue
+			seen[e.key] = true
+			if _hides_hero(e, _cut.p, _cut.cam, _cut.inv):
+				_cut.over[e.key] = e
+		_cut.lists.pop_back()
+		_cut.at = 0
+	return true
+
+
+# What was found is hidden, and what hides him no longer is shown.
+func _cut_done() -> void:
+	var p: Vector3 = _cut.p
+	var over: Dictionary = _cut.over   # [node, instance or -1] -> its entry
+	_cut = {}
 	# Indoors: the hero stands in a fade volume (a building's inside, _fade_by_volumes). The volume's
 	# fade group goes there; here goes what stands over him and is in no group (in the prologue's
 	# shed the roof's boards: only the snow on it carries the group): every mesh that starts
@@ -2044,8 +2092,10 @@ func _cut_over_hero() -> void:
 	for k in _roof_hidden:
 		if not over.has(k) and is_instance_valid(_roof_hidden[k].node):
 			_roof_show(_roof_hidden[k], true)
-	for k in over:
-		if not _roof_hidden.has(k):
+	for k in over.keys():
+		if not is_instance_valid(over[k].node):
+			over.erase(k)   # its chunk was left behind during the look
+		elif not _roof_hidden.has(k):
 			_roof_show(over[k], false)
 	_roof_hidden = over
 
@@ -2073,6 +2123,7 @@ func _roof_show(e: Dictionary, on: bool) -> void:
 
 # An object placed later joins the meshes that may stand before the hero.
 func _roof_add(node: Node3D) -> void:
+	_cut_changed = true
 	if _roof_cells.is_empty():
 		return   # not gathered yet: it will be found with the rest
 	var inv := world.global_transform.affine_inverse()
@@ -2082,6 +2133,7 @@ func _roof_add(node: Node3D) -> void:
 
 
 func _roof_add_many(node: MultiMeshInstance3D, inv: Transform3D) -> void:
+	_cut_changed = true
 	if not node.has_meta("places"):
 		return   # small ones: they do not hide a hero
 	var places: Array = node.get_meta("places")
@@ -2808,7 +2860,7 @@ func _terrain_step(s: Dictionary, t: Dictionary, colors: Dictionary, until: int)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # over BIG_CASTER, see _no_small_shadows
 	Game.made_node(mi)
 	mi.add_to_group("ground_fields")
-	mi.set_meta("terrain", true)   # never hidden as an occluder (_cut_over_hero)
+	mi.set_meta("terrain", true)   # never hidden as an occluder (_cut_begin)
 	mi.layers |= 1 << (Decals.GROUND_LAYER - 1)   # W11: ground decals fall on the fields
 	s.node = mi
 	return true
@@ -3627,6 +3679,7 @@ func _chunk_free(index: int) -> void:
 			_stream_cells[cell] = keep
 	_stream_queue = _stream_queue.filter(func(x): return x.holder != holder)
 	fade_volumes = fade_volumes.filter(func(v): return v.get("holder") != holder)
+	_cut_changed = true
 	_inside_volumes = []
 	# its nodes go a few ms a frame (_chunks_dying): freeing thousands at once held a frame for 0.5 s
 	holder.visible = false
@@ -3644,6 +3697,7 @@ var _dying := []   # the holders of chunks left behind, their children still to 
 func _chunks_dying() -> void:
 	var t0 := Time.get_ticks_usec()
 	if _dying.is_empty():
+		_sweep(t0 + int(STREAM_MS * 1000.0))
 		while not _models_dying.is_empty() and Time.get_ticks_usec() - t0 < STREAM_MS * 1000.0:
 			_models_dying.pop_back().free()
 		return
@@ -3654,20 +3708,32 @@ func _chunks_dying() -> void:
 		return
 	holder.free()
 	_dying.pop_front()
-	t0 = Time.get_ticks_usec()
-	for reg in [fade_nodes, hide_nodes, cond_nodes, _fade_out]:
-		for k in reg.keys():
-			reg[k] = (reg[k] as Array).filter(func(n): return is_instance_valid(n))
-	for k in _roof_cells.keys():
-		var keep: Array = (_roof_cells[k] as Array).filter(func(x): return is_instance_valid(x.node))
-		if keep.is_empty():
-			_roof_cells.erase(k)
-		else:
-			_roof_cells[k] = keep
 	for k in _roof_hidden.keys():
 		if not is_instance_valid(_roof_hidden[k].node):
 			_roof_hidden.erase(k)
-	print("scenes: a chunk's nodes are gone; the lists cleared of them in %.1f ms" % ((Time.get_ticks_usec() - t0) / 1000.0))
+	_sweeping = []
+	for reg in [fade_nodes, hide_nodes, cond_nodes, _fade_out, _roof_cells]:
+		for k in reg:
+			_sweeping.append([reg, k])
+
+
+# The lists of what stands in the world are cleared of a chunk's nodes that are gone, a few a frame (all
+# at once took 40 to 50 ms); until then who reads them asks whether a node is there still.
+var _sweeping := []   # [the dictionary, its key]
+func _sweep(until: int) -> void:
+	while not _sweeping.is_empty() and Time.get_ticks_usec() < until:
+		var x: Array = _sweeping.pop_back()
+		var reg: Dictionary = x[0]
+		if not reg.has(x[1]):
+			continue
+		if is_same(reg, _roof_cells):
+			var keep: Array = (reg[x[1]] as Array).filter(func(e): return is_instance_valid(e.node))
+			if keep.is_empty():
+				reg.erase(x[1])
+			else:
+				reg[x[1]] = keep
+		else:
+			reg[x[1]] = (reg[x[1]] as Array).filter(func(n): return is_instance_valid(n))
 
 
 # The walk grid built again (on the worker, beside the one in use) for the chunks that stand now. It
@@ -3845,7 +3911,7 @@ func held_report(sizes := false) -> String:
 		(_colors.get("decals", {}) as Dictionary).size(), _amb_clips.size(), particle_defs.size()] + (_held_sizes() if sizes else "")
 
 
-# The same in bytes, as far as it can be counted: pictures kept beside their textures, the clips' keys.
+# The same in bytes, as far as it can be counted: pictures kept beside their textures, the clips.
 func _held_sizes() -> String:
 	var images := 0
 	for k in _colors:
@@ -3853,20 +3919,18 @@ func _held_sizes() -> String:
 		for img in of:
 			if img is Image:
 				images += (img as Image).get_data_size()
-	var met := {}
-	var keys := 0
+	var clips := 0
 	var stack: Array = _amb_clips.values()
 	while not stack.is_empty():
 		var v = stack.pop_back()
-		if v is Dictionary:
-			stack.append_array((v as Dictionary).values())
-		elif v is Array:
-			stack.append_array(v)
-		elif v is Animation and not met.has(v):
-			met[v] = true
-			for t in (v as Animation).get_track_count():
-				keys += (v as Animation).track_get_key_count(t)
-	return "; ground pictures %.0f MB; %d clips of %.1f million keys" % [images / 1048576.0, met.size(), keys / 1e6]
+		match typeof(v):
+			TYPE_DICTIONARY:
+				stack.append_array((v as Dictionary).values())
+			TYPE_ARRAY:
+				stack.append_array(v)
+			TYPE_PACKED_BYTE_ARRAY, TYPE_PACKED_INT32_ARRAY, TYPE_PACKED_FLOAT32_ARRAY, TYPE_PACKED_VECTOR3_ARRAY, TYPE_PACKED_VECTOR4_ARRAY:
+				clips += v.to_byte_array().size() if not v is PackedByteArray else v.size()
+	return "; ground pictures %.0f MB; the actors' clips %.0f MB" % [images / 1048576.0, clips / 1048576.0]
 
 
 func _exit_tree() -> void:
@@ -4096,6 +4160,7 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 	holder.set_meta("scene_name", String(layout.get("name", "")))   # the HUD's minimap (hud.gd)
 	if late and c.has("mask"):
 		holder.set_meta("map_mask", [c.mask, int(c.mask_w), int(c.mask_h), float(c.mask_size)])
+	_cut_changed = true
 	for fv in layout.get("fade_volumes", []):
 		var at := holder.transform * Transform3D(Basis(fv.rotation), fv.position)
 		fade_volumes.append({"inv": at.affine_inverse(), "at": at.origin, "half": fv.scale, "group": int(fv.group),
@@ -4276,6 +4341,9 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 	_vat_at = 0
 	_vat_apply = false
 	_vat_of_mesh = {}
+	_cut = {}
+	_cut_changed = true
+	_sweeping = []
 	for t in _models_dying:
 		t.free()
 	_models_dying = []
