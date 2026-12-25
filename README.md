@@ -1,5 +1,9 @@
 # Sablewood (working name)
 
+> **This project is for people who have bought Diablo IV.** It contains no game files and does not
+> work without your own installed copy. If you enjoy the game and want to support the people who
+> made it, [buy the original](https://diablo4.blizzard.com): they earned it.
+
 An unofficial offline, single-player way to play Diablo IV, meant to be modded: to change what the
 game's files give and to build your own versions of the game. It is an engine of its own, built in
 [Godot 4](https://godotengine.org) on a plain C++ core, and it reads the game files of a copy you
