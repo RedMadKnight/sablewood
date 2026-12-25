@@ -542,6 +542,9 @@ func _ready() -> void:
 
 	# 13: what the powers of things, legendary nodes and glyphs give
 	_powers_count(c, st, classes)
+
+	# 14: what they give for some seconds after an event
+	_powers_last(c, st, arena, hero, first, monster_actor, clips)
 	print("check: %s" % ("all passed" if failed == 0 else "%d FAILED" % failed))
 	get_tree().quit(0 if failed == 0 else 1)
 
@@ -675,8 +678,8 @@ func _powers_count(c: Combat, st, classes: Array) -> void:
 		var is_affix := (from[id] as Array).any(func(l): return l.has("f"))
 		var thing := {"affixes": [{"sno": id, "attributes": ["Affix_Value_1", "Affix_Value_2"], "values": [0.4, 0.3], "params": [-1, -1]}]} if is_affix else {"powers": [id]}
 		st.wear([thing, thing])        # the same twice counts once
-		if st.told.size() != (from[id] as Array).size():
-			wrong.append("%d: %d lines of %d" % [id, st.told.size(), (from[id] as Array).size()])
+		if st.told.size() + st.timed.size() != (from[id] as Array).size():
+			wrong.append("%d: %d lines of %d" % [id, st.told.size() + st.timed.size(), (from[id] as Array).size()])
 			continue
 		for l in st.told:
 			lines += 1
@@ -739,6 +742,149 @@ func _powers_count(c: Combat, st, classes: Array) -> void:
 			_say(st.hero_life(30) > life, "a power's maximum life: %.0f -> %.0f" % [life, st.hero_life(30)])
 			break
 	st.wear([])
+
+
+class NoTexts:
+	var of
+	var asked := []
+	func info() -> Dictionary: return {"Version": "check_no_texts"}
+	func set_locale(l: String) -> void: asked.append(l)
+	func toc_entries(g: int) -> Array: return of.toc_entries(g)
+	func texts(_id: int) -> Dictionary: return {}
+	func record_json(id: int) -> String: return of.record_json(id)
+
+
+# Every power with an event, worn alone: its event (made up, with all it asks for) must start its lines, another
+# event must not, and they must end by themselves; then stacks, caps and a foe's own, by lines of our own.
+func _powers_last(c: Combat, st, arena: Arena, hero: Hero, use: Dictionary, monster_actor: int, clips: Array) -> void:
+	const Lines = preload("res://viewer/power_lines.gd")
+	const Events = preload("res://viewer/power_events.gd")
+	st.wear([])
+	st.hold({})
+	var from: Dictionary = Lines.lines(st.storage)
+	# a game installed without English texts: no file, its language given back, the rest goes on
+	var none := NoTexts.new()
+	none.of = st.storage
+	_say(Lines.path(none, "plpl") == "" and none.asked == ["enus", "plpl"] and Lines.lines(none).is_empty() and Lines.worn(Lines.lines(none), [{"powers": from.keys()}]).is_empty(),
+		"without English texts nothing is given by the powers, and the language is as it was: %s" % [none.asked])
+	var by := {}
+	var wrong := []
+	for id in from:
+		if not (from[id] as Array).any(func(l): return l.has("on")):
+			continue
+		var is_affix := (from[id] as Array).any(func(l): return l.has("f"))
+		st.wear([{"affixes": [{"sno": id, "attributes": ["Affix_Value_1", "Affix_Value_2"], "values": [40.0, 30.0], "params": [-1, -1]}]} if is_affix else {"powers": [id]}])
+		if st.timed.is_empty():
+			wrong.append("%d: its numbers are not known" % id)
+		for l in st.timed:
+			for e in l.on:
+				var ev := Events.new()
+				st.run_lines([])
+				var foe := {"life": 1.0}
+				var blow := {"power": int(e.powers[0]) if e.has("powers") else 77, "tags": [int(e.tags[0])] if e.has("tags") else [5], "damage_type": int(e.elements[0]) if e.has("elements") else 1,
+					"cooldown": 9.0, "costs": [{"cost": maxf(1.0, float(e.get("amount", 1.0)))}]}
+				var state := {"near": true, "elite": true, "low": false, "high": true}
+				for w in e.get("when", []):
+					state[w] = true
+					if w == "far":
+						state.near = false
+				ev.happened(st, "none", blow, state, foe)
+				var before: int = st.running.size() + ev.felt(foe).size()
+				ev.happened(st, e.event, blow, state, foe)
+				var on: Array = ev.felt(foe) if l.get("on_foe", false) else st.running
+				if before != 0 or not on.any(func(x): return x.what == l.what and is_finite(float(x.v)) and float(x.v) > 0.0):
+					wrong.append("%d: %s gives %s" % [id, e.event, on])
+				ev.tick(st, float(l.seconds) + 0.1)
+				if float(l.seconds) > 0.0 and not (st.running.is_empty() and ev.felt(foe).is_empty()):
+					wrong.append("%d: does not end after %.1f s" % [id, float(l.seconds)])
+				by[e.event] = int(by.get(e.event, 0)) + 1
+	_say(wrong.is_empty() and not by.is_empty(), "powers with an event start by it alone and end: %s %s" % [by, wrong.slice(0, 6)])
+	st.wear([])
+	st.run_lines([])
+	var line := func(id: int, what: String, v: float, on: Dictionary, more: Dictionary) -> Dictionary:
+		var l := {"id": id, "s": 0, "what": what, "v": v, "on": [on], "seconds": 4.0, "stacks": 1}
+		l.merge(more, true)
+		return l
+	var ev := Events.new()
+	var blow := {"power": 77, "damage_type": 1, "scalar": 1.0, "rank": 1, "tags": [5]}
+	st.timed = [line.call(1, "damage", 0.04, {"event": "hit"}, {"stacks": 3, "total": 0.1}), line.call(2, "armor", 50.0, {"event": "dodge"}, {}),
+		line.call(3, "damage", 0.2, {"event": "hit"}, {"on_foe": true, "times": true}), line.call(4, "crit_chance", 0.1, {"event": "cast", "cost": true, "amount": 50.0}, {})]
+	var one := {"life": 1.0}
+	var other := {"life": 1.0}
+	var sums := []
+	for i in 4:
+		ev.happened(st, "hit", blow, {}, one)
+		sums.append(st.damage_factor(blow, 30, {}))
+	_near(sums[0], 1.04, "one stack of 4 %")
+	_near(sums[1], 1.08, "two")
+	_near(sums[3], 1.1, "four blows: no more than 10 %")
+	_near(st.damage_factor(blow, 30, {"felt": ev.felt(one)}), 1.1 * 1.2, "x20 % on the foe that was hit")
+	_near(st.damage_factor(blow, 30, {"felt": ev.felt(other)}), 1.1, "and none on another")
+	ev.tick(st, 3.0)
+	ev.happened(st, "hit", blow, {}, other)
+	ev.tick(st, 3.0)
+	_near(st.damage_factor(blow, 30, {"felt": ev.felt(one)}), 1.1, "a new blow starts his own time anew; the first foe's has run out")
+	var bare: float = st.let_through(30)
+	ev.happened(st, "dodge")
+	_say(st.let_through(30) < bare, "armour after a dodge: %.4f of a blow instead of %.4f" % [st.let_through(30), bare])
+	var paid := blow.duplicate()
+	paid["costs"] = [{"cost": 30.0}]
+	ev.happened(st, "cast", paid)
+	var c1: float = st.crit_chance(blow)
+	ev.happened(st, "cast", paid)
+	_near(st.crit_chance(blow), c1 + 0.1, "50 of the resource spent by two skills of 30")
+	ev.happened(st, "hit", blow, {}, one)
+	var ran := [st.running.size(), ev.felt(one).size()]
+	ev.clear(st)
+	_say(ran[0] > 0 and ran[1] == 1 and st.running.is_empty() and ev.felt(one).is_empty() and is_equal_approx(st.let_through(30), bare), "all ended at once: %s ran, none is left on him or on the foe" % [ran])
+	# without "up to": one stack however many blows; "once per element": one for each kind
+	st.timed = [line.call(5, "damage", 0.1, {"event": "hit"}, {}), line.call(6, "crit_chance", 0.1, {"event": "hit"}, {"per": "element"})]
+	c1 = st.crit_chance(blow)
+	for t in [1, 1, 3]:
+		ev.happened(st, "hit", {"power": 77, "damage_type": t, "tags": [5]}, {}, one)
+	_near(st.damage_factor(blow, 30), 1.1, "three blows of a line without a cap")
+	_near(st.crit_chance(blow), c1 + 0.2, "fire, fire and cold: two stacks")
+	ev.clear(st)
+	# attack speed: the next swing is faster, and as before when the time is over
+	var swing: Dictionary = blow.duplicate()
+	swing["speed_from"] = {"tAttackSpeed": "Attacks_Per_Second_Total", "ptScriptFormulas": []}
+	st.timed = [line.call(7, "speed", 0.2, {"event": "cast"}, {"stacks": 2})]
+	var pace := [st.attack_speed(swing)]
+	for i in 3:
+		ev.happened(st, "cast", swing)
+		pace.append(st.attack_speed(swing))
+	ev.tick(st, 4.1)
+	pace.append(st.attack_speed(swing))
+	_say(is_equal_approx(pace[1], pace[0] * 1.2) and is_equal_approx(pace[2], pace[0] * 1.4) and is_equal_approx(pace[3], pace[2]) and is_equal_approx(pace[4], pace[0]), "attack speed 20 %%, at most twice, then over: %s" % [pace])
+	# the thing taken off: what it began ends with the next frame
+	ev.happened(st, "cast", swing)
+	st.wear([])
+	ev.tick(st, 0.01)
+	_say(st.running.is_empty(), "the thing taken off: its bonus ends")
+	st.timed = [line.call(1, "damage", 0.04, {"event": "hit"}, {}), line.call(3, "damage", 0.2, {"event": "hit"}, {"on_foe": true, "times": true})]
+	# the fight itself: a blow tells its events
+	var a := arena.add(monster_actor, Vector3(1, 0, 0), clips)
+	arena.life_of(a)
+	a.life_max = 1e9
+	a.life = 1e9
+	c.strike(a, use, 1)
+	_say(c.powers.felt(a).size() == 1 and st.running.any(func(l): return l.what == "damage"), "a blow in the fight starts them: %d on the foe, %d on the hero" % [c.powers.felt(a).size(), st.running.size()])
+	# another fight (a game read from its save, another world) knows nothing of it, nor of the foe's
+	var c2 := Combat.new(st.storage)
+	c2.attach(arena, hero)
+	_say(c2.stats.running.is_empty() and c2.powers.felt(a).is_empty() and st.running.size() == 1, "another fight: nothing runs in it, the first's goes on")
+	c._hero_falls(a)
+	_say(st.running.is_empty() and c.powers.felt(a).is_empty(), "he falls: all of it ends")
+	c.strike(a, use, 1)
+	c._hero_rises()
+	_say(st.running.is_empty() and c.powers.felt(a).is_empty(), "he rises: nothing of what was struck meanwhile")
+	c.strike(a, use, 1)
+	var struck: int = st.running.size()
+	c.attach(arena, hero)
+	_say(struck == 1 and st.running.is_empty() and c.powers.felt(a).is_empty(), "another world: all of it ends")
+	(a.node as Node3D).visible = false
+	st.wear([])
+	_say(st.timed.is_empty() and st.running.is_empty() and st.damage_factor(blow, 30) == 1.0, "taken off: as before")
 
 
 func _states_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, monster_actor: int, clips: Array) -> void:

@@ -206,7 +206,10 @@ const CORE_NAMES := ["Strength", "Intelligence", "Willpower", "Dexterity"]   # e
 # {powers: [SNO]} besides (paragon.gd worn()); an affix with a power of its own is known by its `sno`.
 func wear(things: Array, own := {}, class_sno := -1) -> void:
 	var counts := Rules.flag("fight.gear_counts", true)
-	told = PowerLines.worn(PowerLines.lines(storage), things) if counts and not things.is_empty() and Rules.flag("fight.powers_count", true) else []
+	var lines := PowerLines.worn(PowerLines.lines(storage), things) if counts and not things.is_empty() and Rules.flag("fight.powers_count", true) else []
+	told = lines.filter(func(l): return not l.has("on"))
+	timed = lines.filter(func(l): return l.has("on")) if Rules.flag("fight.timed_powers", true) else []
+	worn_times += 1
 	given = gather(things if told.is_empty() else things + [PowerLines.plain(told)]) if counts else {}
 	core = own.duplicate()
 	core_main = ""
@@ -303,8 +306,9 @@ static func _join(out: Dictionary, key: String, v: float) -> void:
 		out[key] = float(out[key]) + v
 
 
-static func _gives(name: String, param := -1) -> float:
-	return float(given.get(_key(name, param), 0.0))
+func _gives(name: String, param := -1) -> float:
+	var key := _key(name, param)
+	return float(given.get(key, 0.0)) + float(running_given.get(key, 0.0))
 
 
 # "<name>#<parameter>"; a tag's hash is written signed in one record and unsigned in another.
@@ -360,7 +364,7 @@ func attribute(asked: String, level: int, param := -1, depth := 0):
 		return null if st.bad or int(st.i) < toks.size() else v
 	var key := name if String(row.param) == "" else _key(name, param)
 	var from: float = float(row.default) if String(row.default).is_valid_float() else 0.0
-	return float(given.get(key, from)) + float(core.get(name, 0.0))
+	return float(given.get(key, from)) + float(running_given.get(key, 0.0)) + float(core.get(name, 0.0))
 
 
 func _number(asked: String, level: int, param := -1) -> float:
@@ -376,7 +380,7 @@ func hero_life(level: int) -> float:
 
 # What the attributes make of a blow: 1 with nothing worn.
 func damage_factor(basic: Dictionary, level: int, state := {}) -> float:
-	if given.is_empty() and told.is_empty():
+	if given.is_empty() and told.is_empty() and timed.is_empty() and running.is_empty():
 		return 1.0
 	var t := int(basic.get("damage_type", 0))
 	var by_powers := _told_gives("damage", basic, state, t)
@@ -441,7 +445,7 @@ var most_resistance := 0.0   # flMaxResistanceReduction
 # `state` (fight_state) adds the lines against elites, close and far foes, and those of a hurt or a hale
 # hero, by the window's formula 1 - (1 - Damage_Reduction_From_Near) * (1 + Damage_Increase_From_Near).
 func let_through(level: int, damage_type := 0, state := {}) -> float:
-	if given.is_empty() and told.is_empty():
+	if given.is_empty() and told.is_empty() and timed.is_empty() and running.is_empty():
 		return 1.0
 	var row: Dictionary = _rows.get(level, {})
 	var a := _taken(_number("Armor_Total", level), float(row.get("nArmorDampingFactor", 0)), float(row.get("flArmorDamageReductionScalar", 0.0)), most_armor)
@@ -519,7 +523,7 @@ static func meets(need: Dictionary, things: Array) -> bool:
 
 # What the lines of `name` give for the weapon kinds held, added up: the character window adds
 # Damage_Percent_Bonus_Per_Weapon_Requirement#OneHanded and #DualWield.
-static func _weapon_gives(name: String) -> float:
+func _weapon_gives(name: String) -> float:
 	var sum := 0.0
 	for id in met:
 		sum += _gives(name, id)
@@ -528,7 +532,7 @@ static func _weapon_gives(name: String) -> float:
 
 # The lines of `name` for the tags of a power (power_use "tags"), added up; a "Multiplicative_" name's
 # multiply. HYPOTHESIS: a tag marked bSearchOnly (Search_Damage ...) is for the skill window's search alone.
-static func _tag_gives(name: String, basic: Dictionary) -> float:
+func _tag_gives(name: String, basic: Dictionary) -> float:
 	var sum := 0.0
 	for t in basic.get("tags", []):
 		var v := _gives(name, t)
@@ -570,7 +574,7 @@ static func _is(state: Dictionary, what: String) -> bool:
 	return state.get(what, false)
 
 
-static func _state_gives(lines: Array, state: Dictionary) -> float:
+func _state_gives(lines: Array, state: Dictionary) -> float:
 	var sum := 0.0
 	for l in lines:
 		if _is(state, l[1]):
@@ -582,10 +586,20 @@ static func _state_gives(lines: Array, state: Dictionary) -> float:
 # The powers of the things worn, of the legendary paragon nodes and of the glyphs, read out of their
 # descriptions (power_lines.gd says how, and what is hypothesis there): each line gives to every blow, or to
 # those of some tags, skills, elements or weapon kinds, in some state of the two (fight_state).
+# Those that last some seconds after an event wait in `timed`; power_events.gd says which of them run.
 # NOT COUNTED: what asks for a state the game here has not, and what a power does (a new blast, a summons).
 # Kept for every Stats alike, as `given` is.
 const PowerLines = preload("res://viewer/power_lines.gd")
 static var told: Array = []
+static var timed: Array = []     # those that begin with an event (power_events.gd): what may begin, not what runs
+static var worn_times := 0       # how many times wear() was called
+
+# What runs now on the hero, of one fight alone: combat.gd's `powers` holds it and tells it here.
+var running: Array = []
+var running_given := {}          # its armour, resistance, dodge ...: as `given`
+func run_lines(lines: Array) -> void:
+	running = lines
+	running_given = gather([PowerLines.plain(lines)]) if not lines.is_empty() else {}
 
 
 static func _fits(l: Dictionary, basic: Dictionary, state: Dictionary, damage_type: int) -> bool:
@@ -607,10 +621,10 @@ static func _fits(l: Dictionary, basic: Dictionary, state: Dictionary, damage_ty
 
 
 # [what the lines of `what` add, what they multiply by]; for "reduction" the second is what they let through.
-static func _told_gives(what: String, basic: Dictionary, state: Dictionary, damage_type: int) -> Array:
+func _told_gives(what: String, basic: Dictionary, state: Dictionary, damage_type: int) -> Array:
 	var sum := 0.0
 	var k := 1.0
-	for l in told:
+	for l in told + running + state.get("felt", []):
 		if l.what != what or not _fits(l, basic, state, damage_type):
 			continue
 		if what == "reduction":
@@ -666,7 +680,7 @@ func attack_speed(basic: Dictionary) -> float:
 #   is nowhere written); Evade_Movement_Dodge_Chance.
 var most_block := 0.0   # flMaxBlockDamageReductionPercentCap
 func dodge_chance(level: int, near := true) -> float:
-	if _gives("Cannot_Dodge") > 0.0 or given.is_empty():
+	if _gives("Cannot_Dodge") > 0.0 or (given.is_empty() and running_given.is_empty()):
 		return 0.0
 	var plain := _gives("Dodge_Chance_Bonus") * (1.0 - _gives("Dodge_Chance_Reduction_Percent")) + _gives("Dodge_Chance_Bonus_Additive") \
 		+ _number("Core_Stat_Dodge_Chance_Bonus", level)

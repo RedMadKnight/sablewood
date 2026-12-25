@@ -28,6 +28,7 @@
 	"fight.high_health": {"value": 0.8, "min": 0, "max": 1, "step": 0.05, "text": "Walka: powyżej jakiej części życia ktoś jest „zdrowy” (80% podaje tekst gry)."},
 	"fight.elite_from": {"value": 1, "min": 1, "max": 6, "step": 1, "text": "Walka: od której rangi potwór jest elitą dla premii (1 czempion, 2 elita, 3 superelita, 4 boss, 5 boss świata)."},
 	"fight.powers_count": {"value": true, "text": "Walka: moce legendarne (z rzeczy, legendarnych węzłów mistrzostwa i glifów) dodają to, co według swojego opisu dają stale, np. „zadajesz x% zwiększone obrażenia elitom”. Działań wymagających stanów, których gra tu nie ma, to nie obejmuje."},
+	"fight.timed_powers": {"value": true, "text": "Walka: moce legendarne, które po zdarzeniu (cios, trafienie krytyczne, zabicie, unik, blok, użycie umiejętności, mikstura) dają premię na kilka sekund, także z ładunkami. Działa tylko razem z fight.powers_count."},
 	"fight.power_speed": {"value": false, "text": "Walka: czy ruch umiejętności ma też jej własny mnożnik szybkości z rekordu (np. 1,25 u Uderzenia barbarzyńcy). Włączone zmienia tempo także bez żadnych rzeczy."},
 	"fight.gear_counts": {"value": true, "text": "Walka: czy liczą się cechy z założonych rzeczy (życie, pancerz, odporności, obrażenia, trafienia krytyczne)."},
 	"fight.core_damage_per_point": {"value": 0.001, "min": 0, "max": 0.05, "step": 0.0005, "text": "Walka: o jaką część rosną obrażenia za każdy punkt głównej cechy klasy ponad własną cechę bohatera (razy mnożnik klasy z rekordu gry; samej tej liczby nie ma w plikach)."},
