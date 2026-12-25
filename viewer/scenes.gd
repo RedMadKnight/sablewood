@@ -1159,7 +1159,14 @@ func _terrain_material(t: Dictionary, colors: Dictionary) -> Material:
 	# each field's own list of slots into them. Each field made its own arrays before (up to 32
 	# layers of 512 x 512 three times, ~100 MB a field: 2 GB over the opening's 19 fields, whose
 	# layer lists differ in 18, and the machine ran out of memory).
-	var lset := _layer_set(colors, layers)
+	m.set_meta("layers", layers)
+	_layers_of(m, _layer_set(colors, layers), colors)
+	return m
+
+
+# A ground field's material takes its layers from the set `lset`: the arrays and its slots in them.
+func _layers_of(m: ShaderMaterial, lset: Dictionary, colors: Dictionary) -> void:
+	var layers: PackedInt32Array = m.get_meta("layers")
 	var slots := PackedInt32Array()
 	var uvs := PackedVector2Array()
 	for k in mini(layers.size(), 32):
@@ -1172,12 +1179,30 @@ func _terrain_material(t: Dictionary, colors: Dictionary) -> Material:
 	m.set_shader_parameter("colors", lset.tex[0])
 	m.set_shader_parameter("normals", lset.tex[1])
 	m.set_shader_parameter("aos", lset.tex[2])
-	return m
+
+
+# Main thread, a chunk just placed: the ground fields that stand take their layers from the set made
+# last, which holds theirs too. Each chunk that brought a new layer left the set before it held by the
+# fields made with it: four sets, some 500 MB, after eight chunks of a walk.
+func _layer_sets_join(colors: Dictionary) -> void:
+	var lset: Dictionary = colors.get("layer_set", {})
+	if lset.is_empty() or world == null:
+		return
+	var moved := 0
+	for f in get_tree().get_nodes_in_group("ground_fields"):
+		var m := (f as MeshInstance3D).material_override as ShaderMaterial
+		if m == null or not m.has_meta("layers") or not world.is_ancestor_of(f) or m.get_shader_parameter("colors") == lset.tex[0]:
+			continue
+		_layers_of(m, lset, colors)
+		moved += 1
+	if moved > 0:
+		print("scenes: %d ground fields take their layers from set %d; the set before is let go" % [moved, layer_sets_made])
 
 
 # The arrays of a load's layers (kept in its `colors` under "layer_set"): slot 0 a plain layer for
 # those without a picture, then every layer read. Made again when a field names a layer the set has
-# not (the fields made before keep theirs).
+# not (the fields that stand are moved to it, _layer_sets_join). The shader takes a normal's X and Y
+# and the AO's one number: the arrays hold no more (7 bytes a texel in all, not 12).
 var layer_sets_made := 0
 var decals_placed := 0   # W11
 func _layer_set(colors: Dictionary, layers: PackedInt32Array) -> Dictionary:
@@ -1191,8 +1216,8 @@ func _layer_set(colors: Dictionary, layers: PackedInt32Array) -> Dictionary:
 	if complete:
 		return lset
 	var cols: Array[Image] = [_layer_image(null, Color(0.36, 0.33, 0.25))]
-	var nors: Array[Image] = [_layer_image(null, Color(0.5, 0.5, 1.0))]
-	var aos: Array[Image] = [_layer_image(null, Color.WHITE)]
+	var nors: Array[Image] = [_layer_image(null, Color(0.5, 0.5, 1.0), Image.FORMAT_RG8)]
+	var aos: Array[Image] = [_layer_image(null, Color.WHITE, Image.FORMAT_R8)]
 	var index := {}
 	for id in colors:
 		if not (id is int) or colors[id] == null:
@@ -1200,8 +1225,8 @@ func _layer_set(colors: Dictionary, layers: PackedInt32Array) -> Dictionary:
 		index[id] = cols.size()
 		var info: Dictionary = colors.get("info:%d" % id, {})
 		cols.append(_layer_image(colors[id], Color(0.36, 0.33, 0.25)))
-		nors.append(_layer_image(info.get("normal"), Color(0.5, 0.5, 1.0)))
-		aos.append(_layer_image(info.get("ao"), Color.WHITE))
+		nors.append(_layer_image(info.get("normal"), Color(0.5, 0.5, 1.0), Image.FORMAT_RG8))
+		aos.append(_layer_image(info.get("ao"), Color.WHITE, Image.FORMAT_R8))
 	var tex := []
 	for imgs in [cols, nors, aos]:
 		var arr := Texture2DArray.new()
@@ -1233,7 +1258,7 @@ const LAYER_SIZE := 512   # ours: a texture array needs one size; layers are rea
 
 # A layer texture at LAYER_SIZE with mipmaps (a texture array needs one size and format), or a
 # plain one of `fill` when the layer has none.
-static func _layer_image(src: Image, fill: Color) -> Image:
+static func _layer_image(src: Image, fill: Color, format := Image.FORMAT_RGBA8) -> Image:
 	var img: Image
 	if src == null:
 		img = Image.create(LAYER_SIZE, LAYER_SIZE, false, Image.FORMAT_RGBA8)
@@ -1246,6 +1271,7 @@ static func _layer_image(src: Image, fill: Color) -> Image:
 		img.clear_mipmaps()
 		if img.get_width() != LAYER_SIZE or img.get_height() != LAYER_SIZE:
 			img.resize(LAYER_SIZE, LAYER_SIZE, Image.INTERPOLATE_BILINEAR)
+	img.convert(format)
 	img.generate_mipmaps()
 	return img
 
@@ -1667,6 +1693,7 @@ func _process(delta: float) -> void:
 			_fade_by_volumes()
 		_stream(delta)
 		_chunk_stream(delta)
+		_grid_tick()   # after the others: they ask for the worker first
 
 
 # In play the world's meshes between the camera and the hero are hidden (a rock in front, a cave's
@@ -2494,6 +2521,7 @@ func _terrain_mesh(t: Dictionary, colors: Dictionary = {}) -> MeshInstance3D:
 	mi.material_override = _terrain_material(t, colors)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # over BIG_CASTER, see _no_small_shadows
 	Game.made_node(mi)
+	mi.add_to_group("ground_fields")
 	mi.set_meta("terrain", true)   # never hidden as an occluder (_cut_over_hero)
 	mi.layers |= 1 << (Decals.GROUND_LAYER - 1)   # W11: ground decals fall on the fields
 	return mi
@@ -2673,7 +2701,8 @@ func _stream_wait(at: Vector3, e: Dictionary) -> void:
 
 func _stream(delta: float) -> void:
 	_stream_t -= delta
-	if _stream_t <= 0.0 and not _stream_cells.is_empty() and not _stream_reading and _stream_queue.is_empty():
+	# (asked in the first frame the worker is free: between two stretches of the walk grid it is so for a few)
+	if _stream_t <= 0.0 and not _stream_cells.is_empty() and not _stream_reading and _stream_queue.is_empty() and not Game.busy:
 		_stream_t = 0.2
 		var p := Vector2(hero.position.x, hero.position.y)
 		var due := []
@@ -2807,7 +2836,7 @@ func _stream_read(cells: Array) -> void:
 # CHUNK_FIRST m of the hero are read before the start; one within CHUNK_NEAR is read on the worker
 # (its layout, pictures, ground, actors and the walk grid with it) and added; one past CHUNK_FAR is
 # let go: its nodes, its objects waiting in cells, and the models, meshes and textures nothing else
-# uses. The walk grid is built again beside the one in use for the chunks that stand (nav_swap).
+# uses. The walk grid is built again beside the one in use for the chunks that stand (_grid_again).
 # The world's layers (a subzone's marker sets, in world space) are not per chunk: they stay.
 # ours; the camera sees some 25 m round the hero
 var CHUNK_FIRST: float:
@@ -2889,7 +2918,7 @@ func _chunk_stream(delta: float) -> void:
 	if chunks_hold:
 		return
 	_chunk_t -= delta
-	if _chunk_t > 0.0 or _chunk_reading:
+	if _chunk_t > 0.0 or _chunk_reading or _grid_making:
 		return
 	_chunk_t = CHUNK_TICK
 	var p := Vector2(hero.position.x, hero.position.y)
@@ -2991,6 +3020,7 @@ func _chunk_read(index: int) -> void:
 					clip_sound.take(int(a), r[2][a].clip_sound)
 			var st := _new_stats()
 			_build_layout(layout, _stream_models, colors, st, true, false, true)
+			_layer_sets_join(colors)
 			var tq := Time.get_ticks_usec()
 			_ambient_add(st.amb)
 			_bodies_add(st.bodies)
@@ -3063,24 +3093,87 @@ func _chunks_dying() -> void:
 	print("scenes: a chunk's nodes are gone; the lists cleared of them in %.1f ms" % ((Time.get_ticks_usec() - t0) / 1000.0))
 
 
-# The walk grid built again (on the worker, beside the one in use) for the chunks that stand now.
-var _grid_stale := false
+# The walk grid built again (on the worker, beside the one in use) for the chunks that stand now. It
+# takes seconds, and everything else that is read in play waits for the same worker: it is built a
+# stretch at a time (GRID_STEP_MS), and between two stretches the worker is left free for GRID_GAP
+# frames, for whoever asks. No chunk is read or let go until it is whole.
+# ours
+var GRID_STEP_MS: float:
+	get: return Rules.num("load.grid_step_ms", 150.0)
+# ours
+var GRID_GAP: int:
+	get: return Rules.whole("load.grid_gap_frames", 2)
+var _grid_stale := false        # the chunks that stand changed
+var _grid_blockers := false     # what blocks the way changed with the quest (prologue.gd)
+var _grid_making := false       # a build is under way
+var _grid_job := false          # one of its stretches is on the worker
+var _grid_idle := 0             # frames the worker has been free since the last stretch
+var _grid_info := {}            # of the build under way: {t0, chunks, steps, ms, longest}
+
+
 func _grid_again() -> void:
 	var grid_chunks := []
 	for k in _chunks:
 		grid_chunks.append(world_chunks[k])
-	var t0 := Time.get_ticks_msec()
-	_chunk_reading = Game.run(func():
-		var cols: int = Game.storage.nav_rebuild_chunks(grid_chunks)
-		return "%d columns (%s)" % [cols, Game.storage.get_error()],
-		func(text):
-			_chunk_reading = false
-			Game.storage.nav_swap()
-			print("scenes: walk grid for %d chunks in %d ms: %s" % [grid_chunks.size(), Time.get_ticks_msec() - t0, text])
-			_vat_scan = true
-			chunks_changed.emit())
-	if _chunk_reading:
+	if _grid_stretch(grid_chunks, true):
 		_grid_stale = false
+		_grid_blockers = false
+
+
+# A build begins (`begin`: for `grid_chunks`, none: those of the grid in use) or goes on; false
+# when the worker is taken.
+func _grid_stretch(grid_chunks: Array, begin: bool) -> bool:
+	var ms := GRID_STEP_MS
+	var t := Time.get_ticks_msec()
+	_grid_job = Game.run(func():
+		var tw := Time.get_ticks_usec()
+		if begin:
+			Game.storage.nav_begin(grid_chunks)
+		var whole: bool = Game.storage.nav_step(ms)
+		return [whole, Game.storage.get_error() if whole else "", (Time.get_ticks_usec() - tw) / 1000.0],
+		func(r):
+			_grid_job = false
+			_grid_idle = 0
+			_grid_info.steps += 1
+			_grid_info.ms += r[2]
+			_grid_info.longest = maxf(_grid_info.longest, r[2])
+			if not r[0]:
+				return
+			_grid_making = false
+			var swapped: bool = Game.storage.nav_swap()
+			Game.run(func(): Game.storage.nav_let_go())   # the grid before: its 300 000 columns took the main thread 50 ms
+			print("scenes: walk grid %s in %d ms, %.0f of them on the worker in %d stretches, the longest %.0f ms: %s" % [
+				"for %d chunks" % _grid_info.chunks if _grid_info.chunks > 0 else "again, blockers changed with the quest",
+				Time.get_ticks_msec() - int(_grid_info.t0), _grid_info.ms, _grid_info.steps, _grid_info.longest, r[1] if swapped else "not made"])
+			if _grid_info.chunks > 0:
+				_vat_scan = true
+				chunks_changed.emit())
+	if _grid_job and begin:
+		_grid_making = true
+		_grid_info = {"t0": t, "chunks": grid_chunks.size(), "steps": 0, "ms": 0.0, "longest": 0.0}
+	return _grid_job
+
+
+# Every frame: the build under way goes on when its turn comes.
+func _grid_tick() -> void:
+	if _grid_job:
+		return
+	if Game.busy:
+		_grid_idle = 0
+		return
+	if not _grid_making:
+		if _grid_blockers and not _grid_stale and _grid_stretch([], true):
+			_grid_blockers = false
+		return
+	_grid_idle += 1
+	if _grid_idle > GRID_GAP:
+		_grid_stretch([], false)
+
+
+# What blocks the way is no longer what the grid was built with (prologue.gd, a quest's phase): the
+# grid is built again, after the build under way when there is one.
+func grid_blockers_changed() -> void:
+	_grid_blockers = true
 
 
 # After chunks were let go, with the worker free: the models no chunk that stands names are freed
@@ -3106,6 +3199,16 @@ func _models_let_go() -> void:
 	# nothing else held (the last reference to the mesh went with the entry) ended every session of
 	# play with a crash when the game closed. They are let go with the view.
 	print("scenes: %d models let go with the chunks left behind, %d kept" % [freed, _stream_models.size()])
+
+
+# For checks (mem_report.gd): what this view keeps between reads, by number.
+func held_report() -> String:
+	var layers := 0
+	for k in _colors:
+		layers += 1 if k is int else 0
+	return "%d chunks stand, %d objects wait, %d models kept, %d triangle lists, %d ground layers in %d sets made, %d decal pictures, %d actors' clips, %d particle systems" % [
+		_chunks.size(), _stream_count, _stream_models.size(), _tri_meshes.size(), layers, layer_sets_made,
+		(_colors.get("decals", {}) as Dictionary).size(), _amb_clips.size(), particle_defs.size()]
 
 
 func _exit_tree() -> void:

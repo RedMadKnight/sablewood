@@ -1,0 +1,194 @@
+#include "nav_build.h"
+
+#include <chrono>
+#include <cmath>
+
+namespace sw::game {
+
+namespace {
+using clk = std::chrono::steady_clock;
+double since(clk::time_point t) { return std::chrono::duration<double, std::milli>(clk::now() - t).count(); }
+// ours: a read begins only in the first part of a stretch, else it waits for the next
+const double READ_BY = 0.25;
+const char *const NAMES[] = {"cells", "scene", "ground", "scene collision read", "scene collision", "props", "blockers", "passages", "layers read", "end"};
+}  // namespace
+
+NavBuild::NavBuild(std::vector<NavChunk> chunks, NavSources sources)
+	: chunks_(std::move(chunks)), src_(std::move(sources)), grid_(std::make_unique<NavGrid>()), stage_(Stage::Cells) {
+	if (chunks_.empty()) stage_ = Stage::LayersRead;
+}
+
+bool NavBuild::step(double ms) {
+	if (done()) return true;
+	auto t0 = clk::now();
+	std::function<bool()> enough, late;
+	if (ms > 0) {
+		enough = [&] { return since(t0) >= ms; };
+		late = [&] { return since(t0) >= ms * READ_BY; };
+	}
+	Stage was = stage_;
+	while (!done()) {
+		was = stage_;
+		if (!one(enough, late) || (enough && enough())) break;
+	}
+	++steps;
+	if (double took = since(t0); took > longest) longest = took, longest_in = NAMES[int(was)];
+	return done();
+}
+
+void NavBuild::next_chunk() {
+	layout_.reset();
+	item_ = 0;
+	stage_ = ++chunk_ < chunks_.size() ? Stage::Cells : Stage::LayersRead;
+}
+
+// One piece of the work; false: the stretch is over (the piece goes on in the next).
+bool NavBuild::one(const std::function<bool()> &enough, const std::function<bool()> &late) {
+	auto t0 = clk::now();
+	auto too_late = [&] { return late && late(); };
+	switch (stage_) {
+	case Stage::Cells: {
+		if (too_late()) return false;
+		const NavChunk &c = chunks_[chunk_];
+		pos_ = c.position, rot_ = c.rotation;
+		// W6s: the scene's minimap mask closes what the game's map shows as no way (a turned scene's is left out)
+		if (!c.mask.empty() && std::abs(c.rotation[3]) > 0.9999f && c.mask_w > 0 && c.mask_h > 0 && c.mask.size() >= size_t(c.mask_w) * size_t(c.mask_h))
+			closed += grid_->close_by_mask({c.position[0], c.position[1]}, c.mask_size, c.mask_w, c.mask_h, c.mask.data(), c.mask_open);
+		const std::vector<NavCell> *cells = src_.cells(c.scene);
+		ms_cells += since(t0);
+		if (!cells) {
+			++failed;
+			next_chunk();
+			return true;
+		}
+		t0 = clk::now();
+		if (!grid_->add(*cells, pos_, rot_)) ++skipped;
+		ms_add += since(t0);
+		stage_ = Stage::Scene;
+		return true;
+	}
+	case Stage::Scene:
+		if (too_late()) return false;
+		layout_ = src_.scene(chunks_[chunk_].scene);
+		ms_scene += since(t0);
+		item_ = 0;
+		if (layout_) stage_ = Stage::Ground;
+		else next_chunk();
+		return true;
+	case Stage::Ground:   // W6p: the scene's terrain as ground where the voxels say nothing
+		if (item_ < layout_->terrains.size()) grid_->add_terrain(layout_->terrains[item_++], pos_, rot_);
+		else stage_ = Stage::OwnRead;
+		ms_add += since(t0);
+		return true;
+	case Stage::OwnRead:   // S9: the scene's collision meshes as obstacles (rocks, trunks, walls)
+		if (layout_->appearance > 0) {
+			if (too_late()) return false;
+			own_ = &src_.collision(layout_->appearance);
+			laying_on_ = grid_->begin_obstacles(laying_, *own_, pos_, rot_);
+		}
+		ms_collision += since(t0);
+		stage_ = Stage::Own;
+		return true;
+	case Stage::Own: {
+		bool whole = !laying_on_ || grid_->lay(laying_, enough);
+		ms_collision += since(t0);
+		if (!whole) return false;
+		if (laying_on_) obstacles += laying_.set;
+		laying_on_ = false;
+		item_ = 0;
+		stage_ = Stage::Props;
+		return true;
+	}
+	case Stage::Props: {
+		bool whole = props(enough, late, in_layers_ ? layer_obstacles : obstacles);
+		(in_layers_ ? ms_layers : ms_props) += since(t0);
+		if (!whole) return false;
+		item_ = 0;
+		stage_ = Stage::Blockers;
+		return true;
+	}
+	case Stage::Blockers:
+		if (item_ < layout_->blockers.size()) blocker(layout_->blockers[item_++]);
+		else item_ = 0, stage_ = Stage::Passages;
+		(in_layers_ ? ms_layers : ms_props) += since(t0);
+		return true;
+	case Stage::Passages: {
+		// W6t: doors are ways through the walls they stand in (the wall's collision closes the doorway;
+		// the door itself is an actor, kept out of the hero's way by its body until it opens).
+		// Ours: the floor reaches PASSAGE_DEPTH m to each side of the door, the jambs take PASSAGE_JAMB m.
+		const float PASSAGE_DEPTH = 1.0f, PASSAGE_JAMB = 0.25f;
+		if (item_ < layout_->passages.size()) {
+			auto &b = layout_->passages[item_++];
+			passages += grid_->open_passage(b.center, b.extent, b.position, b.rotation, b.scale, pos_, rot_, PASSAGE_DEPTH, PASSAGE_JAMB);
+		} else if (in_layers_) stage_ = Stage::Done;
+		else next_chunk();
+		(in_layers_ ? ms_layers : ms_props) += since(t0);
+		return true;
+	}
+	case Stage::LayersRead:   // S9: the world's layers' props (a subzone's marker sets), at world positions
+		if (too_late()) return false;
+		layout_ = src_.layers ? src_.layers() : nullptr;
+		in_layers_ = true;
+		pos_ = {0, 0, 0}, rot_ = {0, 0, 0, 1};
+		item_ = 0;
+		stage_ = layout_ ? Stage::Props : Stage::Done;
+		if (layout_) {
+			shown_.clear();
+			for (auto &in : layout_->instances) shown_.push_back(src_.condition(in.condition));
+		}
+		ms_layers += since(t0);
+		return true;
+	case Stage::Done: break;
+	}
+	return true;
+}
+
+// S9: the placed props' own collision (rocks, logs). Actors (doors and gates that open, people) are
+// not fixed obstacles: their bodies are kept apart on their own.
+bool NavBuild::props(const std::function<bool()> &enough, const std::function<bool()> &late, size_t &laid) {
+	for (; item_ < layout_->instances.size(); ++item_) {
+		if (!laying_on_) {
+			auto &in = layout_->instances[item_];
+			if (in.appearance <= 0 || in.actor > 0 || (in_layers_ && !shown_[item_])) continue;
+			if (enough && enough()) return false;
+			auto it = known_.find(in.appearance);
+			if (it == known_.end()) {
+				if (late && late()) return false;   // it may have to be read
+				it = known_.emplace(in.appearance, &src_.collision(in.appearance)).first;
+			}
+			if (it->second->empty() || !grid_->begin_obstacles_placed(laying_, *it->second, in.position, in.rotation, in.scale, pos_, rot_)) continue;
+			laying_on_ = true;
+		}
+		if (!grid_->lay(laying_, enough)) return false;
+		laid += laying_.set;
+		laying_on_ = false;
+	}
+	return true;
+}
+
+// W6r: a prop's own body (an invisible wall, a drift, a barricade) as an obstacle; one whose
+// visibility condition does not hold is left out.
+void NavBuild::blocker(const SceneBlocker &b) {
+	if (!src_.condition(b.condition)) return;
+	std::vector<CollisionMesh> one(1);
+	CollisionMesh &m = one[0];
+	const int N = b.shape == 1 ? 16 : 4;
+	float z0 = b.shape == 1 ? b.center[2] : b.center[2] - b.extent[2], z1 = b.center[2] + b.extent[2];
+	for (int k = 0; k < N; ++k) {
+		float a = (float(k) + 0.5f) * 6.2831853f / float(N);
+		float x = b.shape == 1 ? std::cos(a) * b.extent[0] : (std::cos(a) > 0 ? b.extent[0] : -b.extent[0]);
+		float y = b.shape == 1 ? std::sin(a) * b.extent[1] : (std::sin(a) > 0 ? b.extent[1] : -b.extent[1]);
+		m.vertices.push_back({b.center[0] + x, b.center[1] + y, z0});
+		m.vertices.push_back({b.center[0] + x, b.center[1] + y, z1});
+	}
+	for (int k = 0; k < N; ++k) {
+		uint32_t i = uint32_t(k * 2), j = uint32_t(((k + 1) % N) * 2);
+		m.triangles.push_back({i, j, j + 1});
+		m.triangles.push_back({i, j + 1, i + 1});
+	}
+	m.game_flags.assign(m.triangles.size(), COLLISION_BLOCK);
+	(in_layers_ ? layer_obstacles : obstacles) += grid_->add_obstacles_placed(one, b.position, b.rotation, b.scale, pos_, rot_);
+	++blockers;
+}
+
+}  // namespace sw::game

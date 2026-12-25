@@ -32,6 +32,9 @@ func report(tag: String) -> void:
 		print("mem report: process working set %.0f MB (peak %.0f), private %.0f MB; storage: combined file held %.0f MB, %d scenes, %d prop collisions (%.0f MB), %d scenes of nav cells, %d columns of the walk grid" % [
 			int(m.get("working_set", 0)) / mb, int(m.get("peak_working_set", 0)) / mb, int(m.get("private", 0)) / mb,
 			int(m.get("combined_cached", 0)) / mb, int(m.get("scenes", 0)), int(m.get("prop_collisions", 0)), int(m.get("prop_collision_bytes", 0)) / mb, int(m.get("nav_cell_scenes", 0)), int(m.get("nav_columns", 0))])
+	for v in get_tree().root.find_children("*", "", true, false):
+		if v.has_method("held_report"):
+			print("mem report: %s: %s" % [v.name, v.held_report()])
 	# The renderer's own list of textures is not given to scripts: the textures are found by
 	# walking the tree (materials of meshes, shader parameters, pictures of the interface).
 	var seen := {}

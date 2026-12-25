@@ -30,6 +30,7 @@
 #include "game/collision.h"
 #include "game/navigation.h"
 #include "game/pathfind.h"
+#include "game/nav_build.h"
 #include "game/ui.h"
 #include "storage.h"
 
@@ -1020,6 +1021,70 @@ void test_pathfind() {
 	CHECK(g3.find_path({2.5f, 2.5f, 0.5f}, {5.0f, 30.5f, 2.0f}).empty() || g3.find_path({2.5f, 2.5f, 0.5f}, {5.0f, 30.5f, 2.0f}).back()[1] < 29.0f);
 }
 
+// A grid built in the shortest steps is the one built at once: two chunks (one turned), a collision
+// with floors and walls, props, blockers (one whose condition does not hold), a door, world layers.
+static void test_nav_build() {
+	std::vector<game::NavCell> cells(1);
+	cells[0].id = 0x80800800u, cells[0].level = 0x80;
+	cells[0].free.assign(64 * 64, ~uint64_t(1));
+	cells[0].known.assign(64 * 64, ~uint64_t(0));
+	auto box = [](float x, float y, float z, uint16_t flags) {
+		game::CollisionMesh m;
+		m.flags = 64;
+		for (int i = 0; i < 8; ++i) m.vertices.push_back({i & 1 ? x : -x, i & 2 ? y : -y, i & 4 ? z : 0.0f});
+		m.triangles = {{4, 5, 7}, {4, 7, 6}, {0, 1, 5}, {0, 5, 4}, {2, 7, 3}, {2, 6, 7}, {0, 6, 2}, {0, 4, 6}, {1, 3, 7}, {1, 7, 5}};
+		m.game_flags.assign(m.triangles.size(), flags);
+		return m;
+	};
+	std::map<int32_t, std::vector<game::CollisionMesh>> solids;
+	solids[1] = {box(9, 0.6f, 4, 64), box(0.7f, 8, 3, 72)};
+	solids[2] = {box(1.5f, 1.2f, 1.1f, 0), box(2, 2, 0.2f, 0)};
+	solids[3] = {};
+	auto scene = std::make_shared<game::SceneLayout>();
+	scene->appearance = 1;
+	game::SceneTerrain t;
+	t.size_x = t.size_y = 40, t.density = 2, t.samples_x = t.samples_y = 81;
+	t.raw.assign(81 * 81, 1.0f / game::terrain_unit);
+	scene->terrains.push_back(t);
+	for (int i = 0; i < 12; ++i) {
+		game::SceneInstance in;
+		in.appearance = i % 4 == 3 ? 3 : 2, in.actor = i == 5 ? 77 : -1, in.condition = i == 6 ? 9 : -1;
+		in.position = {3.0f + float(i) * 2.3f, 20.0f - float(i), 0.4f * float(i % 3)};
+		in.rotation = {0, 0, std::sin(float(i) * 0.3f), std::cos(float(i) * 0.3f)};
+		scene->instances.push_back(in);
+	}
+	for (int i = 0; i < 3; ++i) {
+		game::SceneBlocker b;
+		b.shape = 1 + i % 2, b.condition = i == 2 ? 9 : 8;
+		b.position = {6.0f + 5.0f * float(i), 6, 0.5f}, b.extent = {1, 1.5f, 2};
+		(i == 0 ? scene->passages : scene->blockers).push_back(b);
+	}
+	auto build = [&] {
+		std::vector<game::NavChunk> chunks(3);
+		chunks[0].scene = chunks[1].scene = 5, chunks[2].scene = 6;   // 6 cannot be read
+		chunks[0].mask = {255, 0, 255, 255}, chunks[0].mask_w = chunks[0].mask_h = 2, chunks[0].mask_size = 32, chunks[0].mask_open = 77;
+		chunks[1].position = {60, 3, 1}, chunks[1].rotation = {0, 0, 0.70710678f, 0.70710678f};
+		game::NavSources src;
+		src.cells = [&](int32_t s) { return s == 5 ? &cells : nullptr; };
+		src.scene = [&](int32_t) { return scene; };
+		src.collision = [&](int32_t a) -> const std::vector<game::CollisionMesh> & { return solids[a]; };
+		src.condition = [](int32_t c) { return c != 9; };
+		src.layers = [&] { return scene; };
+		return game::NavBuild(std::move(chunks), std::move(src));
+	};
+	auto whole = build(), parts = build();
+	CHECK(whole.step());
+	int n = 0;
+	while (!parts.step(1e-6) && n < 1000000) ++n;
+	CHECK(parts.done() && n > 50);
+	CHECK(whole.failed == 1 && whole.closed == 32 * 32 && whole.blockers == 3 && whole.passages > 0 && whole.layer_obstacles > 0);
+	CHECK(whole.obstacles == parts.obstacles && whole.layer_obstacles == parts.layer_obstacles && whole.passages == parts.passages);
+	auto a = whole.take(), b = parts.take();
+	CHECK(a->columns() == b->columns() && a->floor_voxels == b->floor_voxels && a->obstacle_flags == b->obstacle_flags);
+	CHECK(a->fingerprint() == b->fingerprint());
+	CHECK(a->fingerprint() != game::NavGrid(cells).fingerprint());
+}
+
 // 10 M12: a UI style's optional fields flattened, bindable values taken as their value.
 static void test_ui_style() {
 	std::string t = R"({"__type":"UIStackPanelStyle","hParentStyle":{"snoUI":{"sno":3944},"szControlName":1706977219},
@@ -1057,6 +1122,7 @@ int main() {
 		test_scenes();
 		test_navigation();
 		test_pathfind();
+		test_nav_build();
 		test_ui_style();
 	} catch (const std::exception &e) {
 		++failures;

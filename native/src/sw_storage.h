@@ -16,6 +16,7 @@
 #include <thread>
 
 #include "game/pathfind.h"
+#include "game/nav_build.h"
 #include "game/scene.h"
 #include "game/condition.h"
 
@@ -253,11 +254,14 @@ public:
 	int64_t foreign_reads() const { return foreign_reads_.load(); }
 	PackedVector3Array nav_path(Vector3 from, Vector3 to);
 	// W6r: obstacles that come and go with the quest's progress: whether any changed, the grid built
-	// again beside the one in use (on a worker), and the exchange of the two.
+	// again beside the one in use (on a worker, in parts), and the exchange of the two.
 	bool nav_stale();
-	int64_t nav_rebuild();
+	void nav_begin(Array chunks = Array());
+	bool nav_step(double ms);
+	void nav_let_go();
 	bool nav_swap();
-	int64_t nav_rebuild_chunks(Array chunks);
+	// For checks: one number of the grid in use (NavGrid::fingerprint).
+	int64_t nav_fingerprint() const { return nav_ ? int64_t(nav_->fingerprint()) : 0; }
 	// S9 G8: quest progress ({quest: [state, step uid]}) for markers' visibility conditions; layouts
 	// leave out the actors whose condition does not hold. An empty dictionary turns this off.
 	void set_quest_progress(Dictionary progress);
@@ -304,7 +308,8 @@ private:
 	bool use_progress_ = false;
 	std::map<int32_t, bool> condition_cache_;
 	size_t drop_hidden(sw::game::SceneLayout &sc);  // appearance -> its collision meshes
-	std::unique_ptr<sw::game::NavGrid> nav_next_;   // nav_rebuild's, until nav_swap
+	std::unique_ptr<sw::game::NavGrid> nav_old_;   // the one nav_swap took out of use, until nav_let_go
+	std::unique_ptr<sw::game::NavGrid> nav_next_;   // the finished one, until nav_swap
 	// Held for the hand-over alone: the next job may have started when the last one's nav_swap comes.
 	std::mutex nav_next_lock_;
 	Array nav_chunks_;                              // what nav_ was built from
@@ -312,19 +317,19 @@ private:
 	// Scenes read once for the grid and the layout both (a chunk's scene was read twice, and again
 	// at every rebuild); kept for the scenes of the grid's chunks, and a few more (SCENE_KEEP, ours).
 	std::map<int32_t, std::shared_ptr<const sw::game::SceneLayout>> scene_cache_;
+	std::map<int32_t, bool> nav_scenes_;   // the scenes of the grid's chunks (under scene_cache_lock_)
 	std::mutex scene_cache_lock_;   // layouts are asked for on the worker and on the main thread
 	std::map<int32_t, std::vector<sw::game::NavCell>> nav_cells_cache_;
 	std::shared_ptr<const sw::game::SceneLayout> scene_of(int32_t id);
 	bool nav_condition(int32_t id);
 	std::map<int32_t, bool> nav_conditions_;        // the conditions that decided its obstacles
-	int64_t blockers_ = 0;
-	int64_t passages_ = 0;                          // W6t: columns opened under doors
+	std::shared_ptr<const sw::game::SceneLayout> nav_layers_layout_;   // the world's layers, read once for the grid
+	std::unique_ptr<sw::game::NavBuild> nav_making_;                   // the build under way: the worker's alone
+	std::unique_ptr<sw::game::NavBuild> nav_of(const Array &chunks, bool layers);
+	int64_t nav_made();
+	std::string nav_told(const sw::game::NavBuild &b, const sw::game::NavGrid &g) const;
+	const std::vector<sw::game::CollisionMesh> &collision_of(int32_t appearance);
 	int64_t nav_grid_of(const Array &chunks, std::unique_ptr<sw::game::NavGrid> &out);
-	int64_t nav_layers_into(sw::game::NavGrid &g, const std::vector<int32_t> &ids);
-	size_t add_blockers(sw::game::NavGrid &g, const sw::game::SceneLayout &sc, const std::array<float, 3> &pos,
-						const std::array<float, 4> &rot);
-	size_t add_prop_obstacles(sw::game::NavGrid &g, const sw::game::SceneInstance &in, const std::array<float, 3> &pos,
-							  const std::array<float, 4> &rot);
 	String game_dir_;
 	std::unique_ptr<sw::game::TypeDefs> defs_;
 	std::mutex text_lock_;   // texts_ and balance_: made and filled at the first question for them

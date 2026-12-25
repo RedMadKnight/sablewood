@@ -38,6 +38,7 @@ set(SWCORE_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/game/collision.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/game/navigation.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/game/pathfind.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/game/nav_build.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/game/condition.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/game/ui_icons.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/game/wem_vorbis.cpp

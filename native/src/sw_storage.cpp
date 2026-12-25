@@ -185,6 +185,8 @@ void SwStorage::set_layer_labels(bool on, const PackedInt64Array &labels) {
 	sw::game::layer_labels.labels.clear();
 	for (int64_t i = 0; i < labels.size(); ++i) sw::game::layer_labels.labels.insert(uint32_t(labels[i]));
 	scene_cache_.clear();
+	nav_making_.reset();   // it holds what the caches hold
+	nav_layers_layout_.reset();
 	nav_cells_cache_.clear();
 }
 
@@ -1803,22 +1805,14 @@ PackedVector3Array SwStorage::find_path(int scene, Vector3 from, Vector3 to) {
 // `marker_sets`: world layers (a subzone's marker sets, at world positions), whose props and blockers
 // are obstacles too (S9); a grid built again keeps them.
 int64_t SwStorage::nav_build(Array chunks, const PackedInt32Array &marker_sets) {
-	std::unique_ptr<sw::game::NavGrid> g;
-	{
-		// before the build: what the build itself decides is what nav_stale asks about
-		std::lock_guard<std::mutex> lock(condition_lock_);
-		nav_conditions_.clear();
-	}
-	int64_t n = nav_grid_of(chunks, g);
-	nav_chunks_ = chunks.duplicate();
 	nav_layers_.assign(marker_sets.ptr(), marker_sets.ptr() + marker_sets.size());
-	if (g && !nav_layers_.empty()) {
-		String of_chunks = error_;
-		int64_t voxels = nav_layers_into(*g, nav_layers_);
-		String of_layers = error_;
-		error_ = of_chunks + "; " + String::num_int64(voxels) + " obstacle voxels from " + String::num_int64(marker_sets.size()) + " world layers; " + of_layers;
-	}
-	if (g) nav_ = std::move(g);
+	nav_layers_layout_.reset();   // read anew: the scenes' labels may be others now
+	nav_begin(chunks);
+	if (!nav_making_) return 0;
+	nav_making_->step();
+	int64_t n = nav_made();
+	std::lock_guard<std::mutex> lock(nav_next_lock_);
+	if (nav_next_) nav_ = std::move(nav_next_);
 	return n;
 }
 
@@ -1834,36 +1828,74 @@ bool SwStorage::nav_stale() {
 	return false;
 }
 
-// The grid built again for the present quest progress, beside the one in use (call on a worker);
-// nav_swap puts it in its place (call where paths are asked for).
-int64_t SwStorage::nav_rebuild() {
-	std::unique_ptr<sw::game::NavGrid> g;
+// The grid built again beside the one in use, in parts, on a worker: nav_begin says for which chunks
+// (none: those of the last time) and drops a build not finished; nav_step goes on with it for about
+// `ms` ms (0: to the end) and is true once the grid waits for nav_swap, which puts it in its place
+// (call where paths are asked for).
+void SwStorage::nav_begin(Array chunks) {
+	auto s = sno();
+	nav_making_.reset();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return;
+	}
+	if (!chunks.is_empty()) nav_chunks_ = chunks.duplicate();
 	{
+		// before the build: what the build itself decides is what nav_stale asks about
 		std::lock_guard<std::mutex> lock(condition_lock_);
 		nav_conditions_.clear();
 	}
-	int64_t n = nav_grid_of(nav_chunks_, g);
-	if (g) nav_layers_into(*g, nav_layers_);
+	nav_making_ = nav_of(nav_chunks_, true);
+}
+
+bool SwStorage::nav_step(double ms) {
+	if (!nav_making_) return true;
+	if (!nav_making_->step(ms)) return false;
+	nav_made();
+	return true;
+}
+
+// The finished build's grid is handed over; what it took is told in the error text.
+int64_t SwStorage::nav_made() {
+	auto g = nav_making_->take();
+	int64_t n = int64_t(g->columns());
+	error_ = S(nav_told(*nav_making_, *g));
+	nav_making_.reset();
 	std::lock_guard<std::mutex> lock(nav_next_lock_);
 	nav_next_ = std::move(g);
 	return n;
 }
 
+std::string SwStorage::nav_told(const sw::game::NavBuild &b, const sw::game::NavGrid &g) const {
+	auto n = [](auto v) { return std::to_string(int64_t(v)); };
+	std::string f;
+	for (auto &kv : g.obstacle_flags) f += " " + n(kv.first >> 16) + "/" + n(kv.first & 0xffff) + ":" + n(kv.second);
+	return n(g.columns()) + " columns, not turned by quarter turns " + n(b.skipped) + ", unreadable " + n(b.failed) + ", obstacle voxels " + n(b.obstacles) +
+		   " and " + n(b.layer_obstacles) + " from " + n(nav_layers_.size()) + " world layers, columns closed by minimap masks " + n(b.closed) +
+		   "; ms: cells read " + n(b.ms_cells) + ", scenes read " + n(b.ms_scene) + ", cells and ground added " + n(b.ms_add) + ", scene collision " +
+		   n(b.ms_collision) + ", props and blockers " + n(b.ms_props) + ", world layers " + n(b.ms_layers) + "; " + n(b.steps) + " steps, the longest " +
+		   n(b.longest) + " ms (" + b.longest_in + "); blocking bodies " + n(b.blockers) + "; door columns opened " + n(b.passages) + "; floor samples " +
+		   n(g.floor_voxels) + "; obstacle triangles by mesh flags/game flags:" + f;
+}
+
 bool SwStorage::nav_swap() {
 	std::lock_guard<std::mutex> lock(nav_next_lock_);
 	if (!nav_next_) return false;
+	nav_old_ = std::move(nav_);
 	nav_ = std::move(nav_next_);
 	return true;
 }
 
-// The grid built again for another list of chunks (a chunk came into reach or was left behind),
-// beside the one in use; nav_swap puts it in its place.
-int64_t SwStorage::nav_rebuild_chunks(Array chunks) {
-	nav_chunks_ = chunks.duplicate();
-	return nav_rebuild();
+// The grid that nav_swap took out of use is freed (on a worker: it takes a while).
+void SwStorage::nav_let_go() {
+	std::unique_ptr<sw::game::NavGrid> old;
+	{
+		std::lock_guard<std::mutex> lock(nav_next_lock_);
+		old.swap(nav_old_);
+	}
 }
 
-// A scene's layout, read once (ours: SCENE_KEEP scenes are kept; the oldest ids go first).
+// A scene's layout, read once (ours: SCENE_KEEP scenes are kept; the lowest ids go first).
 std::shared_ptr<const sw::game::SceneLayout> SwStorage::scene_of(int32_t id) {
 	const size_t SCENE_KEEP = 24;
 	{
@@ -1876,99 +1908,104 @@ std::shared_ptr<const sw::game::SceneLayout> SwStorage::scene_of(int32_t id) {
 	std::lock_guard<std::mutex> lock(scene_cache_lock_);
 	auto it = scene_cache_.find(id);
 	if (it != scene_cache_.end()) return it->second;
-	if (scene_cache_.size() >= SCENE_KEEP) scene_cache_.erase(scene_cache_.begin());
+	if (scene_cache_.size() >= SCENE_KEEP) {
+		// not one the grid is built from: it would be read again at every build
+		auto out = scene_cache_.begin();
+		while (out != scene_cache_.end() && nav_scenes_.count(out->first)) ++out;
+		if (out != scene_cache_.end()) scene_cache_.erase(out);
+	}
 	scene_cache_.emplace(id, made);
 	return made;
 }
 
+// The grid of `chunks` alone, at once (find_path_chunks, dungeon tiles).
 int64_t SwStorage::nav_grid_of(const Array &chunks, std::unique_ptr<sw::game::NavGrid> &out) {
-	auto s = sno();
-	if (!s || !defs_) {
+	if (!sno() || !defs_) {
 		error_ = "open a game folder and load definitions first";
 		return 0;
 	}
-	auto g = std::make_unique<sw::game::NavGrid>();
-	blockers_ = 0;
-	passages_ = 0;
-	auto &cache = nav_cells_cache_;
-	{
-		// the cells of scenes no longer among the chunks are let go
-		std::map<int32_t, bool> used;
-		for (int64_t i = 0; i < chunks.size(); ++i) used[int(Dictionary(chunks[i])["scene"])] = true;
-		for (auto it = cache.begin(); it != cache.end();) it = used.count(it->first) ? std::next(it) : cache.erase(it);
-	}
-	int64_t skipped = 0, failed = 0, obstacles = 0, closed = 0;
-	using clk = std::chrono::steady_clock;
-	double ms_cells = 0, ms_scene = 0, ms_add = 0, ms_coll = 0, ms_props = 0;
-	auto since = [](clk::time_point t) { return std::chrono::duration<double, std::milli>(clk::now() - t).count(); };
+	auto b = nav_of(chunks, false);
+	b->step();
+	out = b->take();
+	return int64_t(out->columns());
+}
+
+// A build of `chunks` (with the world's layers when `layers`), its reads kept as before.
+std::unique_ptr<sw::game::NavBuild> SwStorage::nav_of(const Array &chunks, bool layers) {
+	std::vector<sw::game::NavChunk> list;
+	std::map<int32_t, bool> used;
 	for (int64_t i = 0; i < chunks.size(); ++i) {
 		Dictionary c = chunks[i];
-		int scene = int(c["scene"]);
+		sw::game::NavChunk n;
+		n.scene = int(c["scene"]);
 		Vector3 p = c["position"];
 		Quaternion q = c["rotation"];
-		// W6s: the scene's minimap mask closes what the game's map shows as no way (scenes.gd
-		// passes it with the chunk; a turned scene's is left out)
-		if (c.has("mask") && Math::abs(q.w) > 0.9999f) {
+		n.position = {float(p.x), float(p.y), float(p.z)};
+		n.rotation = {float(q.x), float(q.y), float(q.z), float(q.w)};
+		// W6s: the scene's minimap mask (scenes.gd passes it with the chunk)
+		if (c.has("mask")) {
 			PackedByteArray m = c["mask"];
-			int mw = int(c["mask_w"]), mh = int(c["mask_h"]);
-			if (mw > 0 && mh > 0 && m.size() >= int64_t(mw) * mh)
-				closed += int64_t(g->close_by_mask({float(p.x), float(p.y)}, float(double(c["mask_size"])), mw, mh, m.ptr(), uint8_t(int(c["mask_open"]))));
+			n.mask.assign(m.ptr(), m.ptr() + m.size());
+			n.mask_w = int(c["mask_w"]), n.mask_h = int(c["mask_h"]);
+			n.mask_size = float(double(c["mask_size"]));
+			n.mask_open = uint8_t(int(c["mask_open"]));
 		}
-		auto t0 = clk::now();
-		auto it = cache.find(scene);
-		if (it == cache.end()) {
+		used[n.scene] = true;
+		list.push_back(std::move(n));
+	}
+	// the cells of scenes no longer among the chunks are let go
+	auto &cache = nav_cells_cache_;
+	for (auto it = cache.begin(); it != cache.end();) it = used.count(it->first) ? std::next(it) : cache.erase(it);
+	if (layers) {
+		std::lock_guard<std::mutex> lock(scene_cache_lock_);
+		nav_scenes_ = used;
+	}
+	sw::game::NavSources src;
+	src.cells = [this](int32_t scene) -> const std::vector<sw::game::NavCell> * {
+		auto it = nav_cells_cache_.find(scene);
+		if (it == nav_cells_cache_.end()) {
 			try {
-				it = cache.emplace(scene, sw::game::load_navigation(*s, *defs_, scene)).first;
+				it = nav_cells_cache_.emplace(scene, sw::game::load_navigation(*sno(), *defs_, scene)).first;
 			} catch (const std::exception &) {
-				++failed;
-				continue;
+				return nullptr;
 			}
 		}
-		ms_cells += since(t0);
-		t0 = clk::now();
-		std::array<float, 3> pos{float(p.x), float(p.y), float(p.z)};
-		std::array<float, 4> rot{float(q.x), float(q.y), float(q.z), float(q.w)};
-		if (!g->add(it->second, pos, rot)) ++skipped;
-		ms_add += since(t0);
-		// W6p: the scene's terrain as ground where the voxels say nothing
+		return &it->second;
+	};
+	src.scene = [this](int32_t scene) -> std::shared_ptr<const sw::game::SceneLayout> {
 		try {
-			t0 = clk::now();
-			auto kept = scene_of(scene);
-			const auto &layout = *kept;
-			ms_scene += since(t0);
-			t0 = clk::now();
-			for (auto &t : layout.terrains) g->add_terrain(t, pos, rot);
-			ms_add += since(t0);
-			t0 = clk::now();
-			// S9: the scene's collision meshes as obstacles (rocks, trunks, walls), docs/09 W6q
-			if (layout.appearance > 0) {
-				auto pc = prop_collision_.find(layout.appearance);
-				if (pc == prop_collision_.end()) {
-					std::vector<sw::game::CollisionMesh> m;
-					try {
-						m = sw::game::load_collision(*s, *defs_, layout.appearance);
-					} catch (const std::exception &) {
-					}
-					pc = prop_collision_.emplace(layout.appearance, std::move(m)).first;
+			return scene_of(scene);
+		} catch (const std::exception &) {
+			return nullptr;
+		}
+	};
+	src.collision = [this](int32_t appearance) -> const std::vector<sw::game::CollisionMesh> & { return collision_of(appearance); };
+	src.condition = [this](int32_t id) { return nav_condition(id); };
+	if (layers && !nav_layers_.empty())
+		src.layers = [this]() -> std::shared_ptr<const sw::game::SceneLayout> {
+			if (!nav_layers_layout_) {
+				try {
+					nav_layers_layout_ = std::make_shared<const sw::game::SceneLayout>(sw::game::load_layout(*sno(), *defs_, -1, nav_layers_));
+				} catch (const std::exception &) {
 				}
-				obstacles += int64_t(g->add_obstacles(pc->second, pos, rot));
 			}
-			ms_coll += since(t0);
-			t0 = clk::now();
-			// and its props' own collision (rocks, logs placed by the scene's layers)
-			for (auto &in : layout.instances) obstacles += int64_t(add_prop_obstacles(*g, in, pos, rot));
-			obstacles += int64_t(add_blockers(*g, layout, pos, rot));
-			ms_props += since(t0);
+			return nav_layers_layout_;
+		};
+	return std::make_unique<sw::game::NavBuild>(std::move(list), std::move(src));
+}
+
+// An appearance's collision meshes, read once (none when it has none, or cannot be read).
+const std::vector<sw::game::CollisionMesh> &SwStorage::collision_of(int32_t appearance) {
+	auto it = prop_collision_.find(appearance);
+	if (it == prop_collision_.end()) {
+		std::vector<sw::game::CollisionMesh> m;
+		try {
+			m = sw::game::load_collision(*sno(), *defs_, appearance);
 		} catch (const std::exception &) {
 		}
+		it = prop_collision_.emplace(appearance, std::move(m)).first;
 	}
-	int64_t n = int64_t(g->columns());
-	out = std::move(g);
-	error_ = S("chunks " + std::to_string(chunks.size()) + ", not turned by quarter turns " + std::to_string(skipped) + ", unreadable " +
-			   std::to_string(failed) + ", obstacle voxels " + std::to_string(obstacles) + ", columns closed by minimap masks " + std::to_string(closed) + "; ms: cells read " +
-			   std::to_string(int(ms_cells)) + ", scenes read " + std::to_string(int(ms_scene)) + ", cells and ground added " + std::to_string(int(ms_add)) +
-			   ", scene collision " + std::to_string(int(ms_coll)) + ", props and blockers " + std::to_string(int(ms_props)));
-	return n;
+	return it->second;
 }
 
 // S9 G8: quest progress for markers' visibility conditions: {quest: [state, step uid]}. Empty
@@ -2022,79 +2059,6 @@ size_t SwStorage::drop_hidden(sw::game::SceneLayout &sc) {
 	}
 	sc.instances = std::move(keep);
 	return before - sc.instances.size();
-}
-
-// S9: a placed prop's collision meshes as obstacles; meshes read once per appearance.
-size_t SwStorage::add_prop_obstacles(sw::game::NavGrid &g, const sw::game::SceneInstance &in, const std::array<float, 3> &pos,
-									 const std::array<float, 4> &rot) {
-	// actors (doors and gates that open, people) are not fixed obstacles: their bodies are kept apart
-	// on their own (ambient.gd, hero.gd)
-	if (in.appearance <= 0 || in.actor > 0) return 0;
-	auto it = prop_collision_.find(in.appearance);
-	if (it == prop_collision_.end()) {
-		std::vector<sw::game::CollisionMesh> m;
-		try {
-			m = sw::game::load_collision(*sno(), *defs_, in.appearance);
-		} catch (const std::exception &) {
-		}
-		it = prop_collision_.emplace(in.appearance, std::move(m)).first;
-	}
-	if (it->second.empty()) return 0;
-	return g.add_obstacles_placed(it->second, in.position, in.rotation, in.scale, pos, rot);
-}
-
-// W6r: the props' own bodies (invisible walls, drifts, barricades) as obstacles; those whose
-// visibility condition does not hold are left out.
-size_t SwStorage::add_blockers(sw::game::NavGrid &g, const sw::game::SceneLayout &sc, const std::array<float, 3> &pos,
-							   const std::array<float, 4> &rot) {
-	size_t n = 0;
-	for (auto &b : sc.blockers) {
-		if (!nav_condition(b.condition)) continue;
-		sw::game::CollisionMesh m;
-		const int N = b.shape == 1 ? 16 : 4;
-		float z0 = b.shape == 1 ? b.center[2] : b.center[2] - b.extent[2], z1 = b.center[2] + b.extent[2];
-		for (int k = 0; k < N; ++k) {
-			float a = (float(k) + 0.5f) * 6.2831853f / float(N);
-			float x = b.shape == 1 ? std::cos(a) * b.extent[0] : (std::cos(a) > 0 ? b.extent[0] : -b.extent[0]);
-			float y = b.shape == 1 ? std::sin(a) * b.extent[1] : (std::sin(a) > 0 ? b.extent[1] : -b.extent[1]);
-			m.vertices.push_back({b.center[0] + x, b.center[1] + y, z0});
-			m.vertices.push_back({b.center[0] + x, b.center[1] + y, z1});
-		}
-		for (int k = 0; k < N; ++k) {
-			uint32_t i = uint32_t(k * 2), j = uint32_t(((k + 1) % N) * 2);
-			m.triangles.push_back({i, j, j + 1});
-			m.triangles.push_back({i, j + 1, i + 1});
-		}
-		m.game_flags.assign(m.triangles.size(), sw::game::COLLISION_BLOCK);
-		n += g.add_obstacles_placed({m}, b.position, b.rotation, b.scale, pos, rot);
-		++blockers_;
-	}
-	// W6t: doors are ways through the walls they stand in (the wall's collision closes the doorway;
-	// the door itself is an actor, kept out of the hero's way by its body until it opens).
-	// Ours: the floor reaches PASSAGE_DEPTH m to each side of the door, the jambs take PASSAGE_JAMB m.
-	const float PASSAGE_DEPTH = 1.0f, PASSAGE_JAMB = 0.25f;
-	for (auto &b : sc.passages) passages_ += int64_t(g.open_passage(b.center, b.extent, b.position, b.rotation, b.scale, pos, rot, PASSAGE_DEPTH, PASSAGE_JAMB));
-	return n;
-}
-
-// S9: world layers' props (a subzone's marker sets, at world positions) as obstacles in a grid being
-// built. Returns the voxels set.
-int64_t SwStorage::nav_layers_into(sw::game::NavGrid &g, const std::vector<int32_t> &ids) {
-	int64_t n = 0;
-	try {
-		auto sc = sw::game::load_layout(*sno(), *defs_, -1, ids);
-		for (auto &in : sc.instances)
-			if (in.actor <= 0) nav_condition(in.condition);
-		drop_hidden(sc);
-		for (auto &in : sc.instances) n += int64_t(add_prop_obstacles(g, in, {0, 0, 0}, {0, 0, 0, 1}));
-		n += int64_t(add_blockers(g, sc, {0, 0, 0}, {0, 0, 0, 1}));
-	} catch (const std::exception &e) {
-		error_ = S(e.what());
-	}
-	std::string f;
-	for (auto &kv : g.obstacle_flags) f += " " + std::to_string(kv.first >> 16) + "/" + std::to_string(kv.first & 0xffff) + ":" + std::to_string(kv.second);
-	error_ = S("blocking bodies " + std::to_string(blockers_) + "; door columns opened " + std::to_string(passages_) + "; floor samples " + std::to_string(g.floor_voxels) + "; obstacle triangles by mesh flags/game flags:" + f);
-	return n;
 }
 
 // For checks: every standing place the search from `from` towards `to` reached (metres), to see
@@ -2521,9 +2485,11 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_build", "chunks", "marker_sets"), &SwStorage::nav_build, DEFVAL(PackedInt32Array()));
 	ClassDB::bind_method(D_METHOD("nav_path", "from", "to"), &SwStorage::nav_path);
 	ClassDB::bind_method(D_METHOD("nav_stale"), &SwStorage::nav_stale);
-	ClassDB::bind_method(D_METHOD("nav_rebuild"), &SwStorage::nav_rebuild);
+	ClassDB::bind_method(D_METHOD("nav_begin", "chunks"), &SwStorage::nav_begin, DEFVAL(Array()));
+	ClassDB::bind_method(D_METHOD("nav_let_go"), &SwStorage::nav_let_go);
+	ClassDB::bind_method(D_METHOD("nav_step", "ms"), &SwStorage::nav_step);
+	ClassDB::bind_method(D_METHOD("nav_fingerprint"), &SwStorage::nav_fingerprint);
 	ClassDB::bind_method(D_METHOD("nav_swap"), &SwStorage::nav_swap);
-	ClassDB::bind_method(D_METHOD("nav_rebuild_chunks", "chunks"), &SwStorage::nav_rebuild_chunks);
 	ClassDB::bind_method(D_METHOD("set_quest_progress", "progress"), &SwStorage::set_quest_progress);
 	ClassDB::bind_method(D_METHOD("condition_holds", "condition"), &SwStorage::condition_holds);
 	ClassDB::bind_method(D_METHOD("nav_floor", "p", "reach"), &SwStorage::nav_floor, DEFVAL(0));
