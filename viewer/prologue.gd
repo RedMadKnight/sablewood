@@ -657,6 +657,7 @@ func _setup_things() -> void:
 			inventory.fight = fight.stats   # the panel's numbers are the fight's
 			fight.stats.wear(inventory.worn_things() + inventory.extra, inventory.core_owns(), class_sno)
 			fight.stats.hold(inventory.weapon(), inventory.equipped.values())
+			fight.runes.wear(inventory.rune_words(), fight)   # the words of his runes (rune_words.gd)
 			fight.worn_changed()
 			if bag != null:
 				bag.set_stats({"hitpoints": float(hero.life_max)})

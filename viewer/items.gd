@@ -1634,7 +1634,17 @@ func _formula_row(gbid) -> Dictionary:
 #                                             tempering or greater affixes)
 #   ROUND, FLOOR, Min, Max, Pin(x, lo, hi), Pow, Abs; + - * /, comparisons, c ? a : b
 #   Owner.<attribute>                         `vars` (lower case), else the text is left as it is
+# One at a time: its state is one for the whole list, and the worker (a shop's recipes) and the picture's
+# thread (the hero's numbers) both ask.
+var _ev_lock := Mutex.new()
 func _eval(formula: String, power: int, at: float, rng, vars := {}):
+	_ev_lock.lock()
+	var v = _eval_alone(formula, power, at, rng, vars)
+	_ev_lock.unlock()
+	return v
+
+
+func _eval_alone(formula: String, power: int, at: float, rng, vars: Dictionary):
 	if formula.strip_edges() == "":
 		return null
 	if not _formulas.has(formula):

@@ -7,6 +7,7 @@
 extends RefCounted
 
 var clock := 0.0
+var does := Callable()      # combat.gd: does(line, times), for what is given at once
 var _own := {}         # "<power>:<sentence>" -> {until, stacks, marks, lines, by}
 var _by := [get_instance_id(), 0]   # this fight, and how many times all has ended: what a foe keeps of another is over
 var _spent := {}       # the same key -> resource spent towards the next time
@@ -34,26 +35,60 @@ func happened(stats, event: String, basic := {}, state := {}, foe := {}) -> void
 			continue
 		if on_foe and not foe.has("felt"):
 			foe["felt"] = {}
-		var to: Dictionary = foe.felt if on_foe else _own
-		var now: Dictionary = to.get(key, {})
-		if now.is_empty() or not _lasts(now):
-			now = {"stacks": 0, "marks": {}}
-		var had := int(now.stacks)
-		if first.has("per"):
-			now.marks[int(basic.get("damage_type" if first.per == "element" else "power", 0))] = true
-			now.stacks = (now.marks as Dictionary).size()
-		else:
-			now.stacks = mini(had + 1, int(first.get("stacks", 1)))
-		now["until"] = clock + float(first.seconds) if float(first.seconds) > 0.0 else INF
-		now["lines"] = groups[key]
-		now["by"] = _by.duplicate()
-		to[key] = now
-		if int(now.stacks) != had:
-			print("combat: power %d after a %s: %s x%d for %.1f s%s" % [int(first.id), event, ", ".join(PackedStringArray((groups[key] as Array).map(func(l): return "%s %.3f" % [l.what, float(l.v)]))),
-				int(now.stacks), float(first.seconds), " on the foe" if on_foe else ""])
+		if first.get("now", false):
+			for l in groups[key]:
+				if does.is_valid():
+					does.call(l, 1)
+			continue
+		if _start(foe.felt if on_foe else _own, key, groups[key], 1, basic, "power %d after a %s" % [int(first.id), event], on_foe):
 			changed = changed or not on_foe
 	if changed:
 		_tell(stats)
+
+
+## Lines begin that no power of a thing holds (rune_words.gd), `times` stacks at once, under a `key` of their own
+## ("rune:..."): they last their time whatever is worn, or until end().
+func begin(stats, key: String, lines: Array, times := 1) -> void:
+	var lasting := []
+	for l in lines:
+		if not l.get("now", false):
+			lasting.append(l)
+		elif does.is_valid():
+			does.call(l, times)
+	if not lasting.is_empty() and _start(_own, key, lasting, times, {}, key, false):
+		_tell(stats)
+
+
+func end(stats, key: String) -> void:
+	if _own.erase(key):
+		_tell(stats)
+
+
+# True when the stacks are not what they were.
+func _start(to: Dictionary, key: String, lines: Array, times: int, basic: Dictionary, why: String, on_foe: bool) -> bool:
+	var first: Dictionary = lines[0]
+	var now: Dictionary = to.get(key, {})
+	if now.is_empty() or not _lasts(now):
+		now = {"stacks": 0, "marks": {}}
+	var had := int(now.stacks)
+	if first.has("per"):
+		now.marks[int(basic.get("damage_type" if first.per == "element" else "power", 0))] = true
+		now.stacks = (now.marks as Dictionary).size()
+	else:
+		now.stacks = mini(had + times, int(first.get("stacks", 1)))
+	now["until"] = clock + float(first.seconds) if float(first.seconds) > 0.0 else INF
+	now["lines"] = lines
+	now["by"] = _by.duplicate()
+	to[key] = now
+	if int(now.stacks) != had:
+		print("combat: %s: %s x%d for %.1f s%s" % [why, ", ".join(PackedStringArray(lines.map(func(l): return "%s %.3f" % [l.what, float(l.v)]))),
+			int(now.stacks), float(first.seconds), " on the foe" if on_foe else ""])
+	return int(now.stacks) != had
+
+
+## Whether an event's words fit the blow or the skill: whose it is, the state, a cooldown, a cost.
+func fits(stats, e: Dictionary, basic: Dictionary, state: Dictionary) -> bool:
+	return _asked(stats, "", [e], e.event, basic, state)
 
 
 func _asked(stats, key: String, on: Array, event: String, basic: Dictionary, state: Dictionary) -> bool:
@@ -63,8 +98,8 @@ func _asked(stats, key: String, on: Array, event: String, basic: Dictionary, sta
 		if e.get("cooldown", false) and float(basic.get("cooldown", 0.0)) <= 0.0 and int(basic.get("charges", 0)) <= 0:
 			continue
 		if e.get("cost", false):
-			var cost := 0.0
-			for c in basic.get("costs", []):
+			var cost := float(basic.get("spent", 0.0))      # what it took of his resource (hero.gd skill)
+			for c in basic.get("costs", []) if not basic.has("spent") else []:
 				cost += float(c.cost)
 			if cost <= 0.0:
 				continue
@@ -87,7 +122,7 @@ func tick(stats, dt: float) -> void:
 		for l in stats.timed:
 			worn["%d:%d" % [int(l.id), int(l.s)]] = true
 		for key in _own.keys():
-			if not worn.has(key):
+			if not worn.has(key) and not String(key).begins_with("rune:"):
 				_own.erase(key)
 				changed = true
 	for key in _own.keys():
