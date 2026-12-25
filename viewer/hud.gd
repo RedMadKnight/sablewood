@@ -888,8 +888,10 @@ func _process(dt: float) -> void:
 		_skills_tick(view.hero)
 	# the part of his level the hero has (combat.gd gain; the scene's `combat` holds stats.gd)
 	if _xp_clip != null and view != null and view.hero != null and "experience" in view.hero and view.get("combat") != null:
-		var need: int = view.combat.stats.xp_to_next(int(view.hero.level))
-		experience = float(view.hero.experience) / float(need) if need > 0 else 0.0
+		var st = view.combat.stats
+		var past: bool = int(view.hero.level) >= st.level_cap() and "paragon_level" in view.hero   # paragon's part, in the same bar
+		var need: int = st.paragon_to_next(int(view.hero.paragon_level)) if past else st.xp_to_next(int(view.hero.level))
+		experience = float(view.hero.paragon_experience if past else view.hero.experience) / float(need) if need > 0 else 0.0
 	if world_draw != null:
 		world_draw.queue_redraw()
 		_overhead_marks()

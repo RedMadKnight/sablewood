@@ -16,16 +16,18 @@ static var _on = null        # the folders that are on, in order; null: not aske
 static var _print = null     # their fingerprint
 
 
-## Every mod there is: [{"folder", "name", "version", "game", "text", "on"}], those on first, in order.
+## Every mod there is: [{"folder", "name", "version", "game", "text", "on"}], those chosen for the
+## next start (order.json) first, in order.
 static func all() -> Array:
-	var folders := on().duplicate()
+	var chosen := _there(_json(DIR.path_join(ORDER)))
+	var folders := chosen.duplicate()
 	for d in DirAccess.get_directories_at(DIR) if DirAccess.dir_exists_absolute(DIR) else PackedStringArray():
 		if not folders.has(d):
 			folders.append(d)
 	var out := []
 	for d in folders:
 		var about = _json(DIR.path_join(d).path_join("mod.json"))
-		var m := {"folder": d, "name": d, "version": "", "game": "", "text": "", "on": on().has(d)}
+		var m := {"folder": d, "name": d, "version": "", "game": "", "text": "", "on": chosen.has(d)}
 		if about is Dictionary:
 			for k in ["name", "version", "game", "text"]:
 				if about.has(k):
@@ -34,7 +36,7 @@ static func all() -> Array:
 	return out
 
 
-## The folders of the mods that are on, in the order they are laid.
+## The folders of the mods this run has on, in the order they are laid.
 static func on() -> Array:
 	if _on != null:
 		return _on
@@ -44,14 +46,20 @@ static func on() -> Array:
 			asked = Array(a.trim_prefix("--mods=").split(",", false))
 	if asked == null:
 		asked = _json(DIR.path_join(ORDER))
-	_on = []
+	_on = _there(asked)
+	return _on
+
+
+# The folders of a list that are there, each once.
+static func _there(asked) -> Array:
+	var out := []
 	for d in asked if asked is Array else []:
 		var folder := str(d)
 		if folder != folder.validate_filename() or not DirAccess.dir_exists_absolute(DIR.path_join(folder)):
 			push_warning("mods: no folder %s" % DIR.path_join(folder))
-		elif not _on.has(folder):
-			_on.append(folder)
-	return _on
+		elif not out.has(folder):
+			out.append(folder)
+	return out
 
 
 ## Keeps the choice; it holds from the next start (what was read stays as it was read).

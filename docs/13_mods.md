@@ -18,7 +18,8 @@ No mod may hold files that are not its author's to give away: share changes, not
 run: `--mods=first,second`; `--mods=` turns all off. A folder that is not listed is off.
 
 An example is in `examples/mods/example`: copy the folder to `user://mods/` and add `"example"` to
-`order.json`.
+`order.json`, or turn it on in the menu, under DevTools, "Mody" (that screen writes `order.json`). A change
+of the choice holds from the next start.
 
 ## Patches
 

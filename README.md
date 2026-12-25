@@ -7,7 +7,7 @@ own, from the installed game folder.
 
 **Mods** are folders laid over the game's files: whole files in place of the game's, or patches that
 name only the values and texts to change. The installed game stays untouched. See
-[docs/13_mods.md](docs/13_mods.md). A mod is turned on in a small file, not in the menu yet. The
+[docs/13_mods.md](docs/13_mods.md). Mods are turned on and ordered in the menu. The
 engine's own rules (`viewer/rules_default.json`) can also be changed in the running game.
 
 It is work in progress. What runs today:

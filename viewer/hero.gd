@@ -213,6 +213,9 @@ var life_max := 0.0
 var life := 0.0
 # Experience towards the next level (combat.gd gain(): stats.gd xp_to_next says how much it takes).
 var experience := 0
+# Past the last level the experience counts here: the paragon level, and what he has towards the next.
+var paragon_level := 0
+var paragon_experience := 0
 # The class's basic attack (stats.gd basic_attack: the power's share of the weapon's damage, its
 # reach, its clip under "attack"). A press faces the nearest foe in reach and plays the clip; the
 # hit lands HIT_AT into it and the hero stands until the clip ends.
@@ -976,13 +979,15 @@ func _follow() -> void:
 # with no life left comes back with all of it (where the game puts a fallen hero is the server's).
 var saved_life := -1.0       # the life a save gave (< 0: none)
 func to_save() -> Dictionary:
-	return {"level": level, "experience": experience, "life": life, "life_max": life_max, "resource": resource,
+	return {"level": level, "experience": experience, "paragon_level": paragon_level, "paragon_experience": paragon_experience, "life": life, "life_max": life_max, "resource": resource,
 		"position": [position.x, position.y, position.z], "facing": rotation.z}
 
 
 func from_save(d: Dictionary) -> void:
 	level = maxi(1, int(d.get("level", level)))
 	experience = maxi(0, int(d.get("experience", experience)))
+	paragon_level = maxi(0, int(d.get("paragon_level", 0)))
+	paragon_experience = maxi(0, int(d.get("paragon_experience", 0)))
 	resource = clampf(float(d.get("resource", resource)), 0.0, maxf(resource_max, 0.0))
 	rotation.z = float(d.get("facing", rotation.z))
 	saved_life = float(d.get("life", -1.0))

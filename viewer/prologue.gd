@@ -642,8 +642,10 @@ func _setup_things() -> void:
 				inventory.core_owns())   # his own core numbers: OURS (inventory.core_*), not the game's
 			if bag != null:
 				bag.set_stats({"hitpoints": float(hero.life_max)})
+				bag.paragon.paragon_level = int(hero.paragon_level)
 		numbers.call()
 		fight.levelled.connect(numbers)
+		fight.paragon_levelled.connect(numbers)
 		inventory.slot_changed.connect(func(_slot, _inst): numbers.call())
 	_step("skills and the fight's links")
 	vendors = Vendors.new(Game.storage, items)
@@ -742,6 +744,7 @@ func _setup_things() -> void:
 		bag.set_stats({"hitpoints": float(hero.life_max)})
 		if skills != null and bag.has_method("set_skills"):
 			bag.set_skills(skills)   # the Abilities page spends and gives back points through skills.gd
+		bag.paragon.paragon_level = int(hero.paragon_level)   # its points
 		SaveGame.attach("paragon", bag.paragon)   # its boards; a save without them: the start alone
 	# the things' own sounds (item_sound.gd): put on, picked up, dropped, used, bought, sold, made
 	_step("character panel")

@@ -381,6 +381,7 @@ func _build() -> void:
 			["Dane gry i eksport", func(): get_tree().change_scene_to_file("res://viewer/browser.tscn"), true],
 			["Przebieralnia", func(): get_tree().change_scene_to_file("res://viewer/wardrobe.tscn"), true],
 			["Stajnia", func(): get_tree().change_scene_to_file("res://viewer/mounts.tscn"), true],
+			["Mody", func(): get_tree().change_scene_to_file("res://viewer/mods_screen.tscn"), true],
 			["Reguły własne", func(): get_tree().change_scene_to_file("res://viewer/rules_screen.tscn"), true],
 			["Import (TODO)", null, false], ["Wróć", func():
 				dev.visible = false

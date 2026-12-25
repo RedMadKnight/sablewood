@@ -14,6 +14,7 @@
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
+const Paragon = preload("res://viewer/paragon.gd")
 const GLOBALS := 1360
 const LEVEL_SCALING := 206158
 const EXPERIENCE := 1309   # the balance table "ExperienceTable"
@@ -38,6 +39,7 @@ func _init(p_storage) -> void:
 	if x is Dictionary and x.get("ptData") is Array and not (x.ptData as Array).is_empty():
 		for r in x.ptData[0].get("tEntries", []):
 			_xp.append(int(r.get("nDeltaXP", 0)) if r is Dictionary else 0)
+	paragon_xp = Paragon.read_experience(storage)
 	print("stats: base life %s, %d levels" % [health_base, _rows.size()])
 
 
@@ -59,16 +61,26 @@ func xp_to_next(level: int) -> int:
 	return _xp[level - 1] if level >= 1 and level <= _xp.size() else 0
 
 
-# The last level: the first whose row asks for nothing more.
+# The last level: the first whose row asks for nothing more, or the rule fight.level_cap when that
+# comes first. HYPOTHESIS: 70. GlobalData holds an unnamed 70 beside the paragon points' number,
+# and from row 70 on every level needs the same.
 func level_cap() -> int:
+	var last := maxi(1, _xp.size())
 	for i in _xp.size():
 		if _xp[i] <= 0:
-			return i + 1
-	return maxi(1, _xp.size())
+			last = i + 1
+			break
+	return mini(last, Rules.whole("fight.level_cap", 70))
+
+
+# From the last level on, experience counts towards paragon levels (paragon.gd earn).
+var paragon_xp := PackedInt64Array()
+func paragon_to_next(paragon_level: int) -> int:
+	return Paragon.needed(paragon_level, paragon_xp)
 
 
 func kill_xp(level: int) -> int:
-	return int(ceil(float(xp_to_next(level)) / Rules.num("fight.kills_for_level", 10.0)))
+	return int(ceil(float(xp_to_next(mini(level, level_cap()))) / Rules.num("fight.kills_for_level", 10.0)))
 
 
 func player_life(level: int) -> float:

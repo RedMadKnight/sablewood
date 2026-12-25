@@ -33,6 +33,7 @@
 extends RefCounted
 
 const Stats = preload("res://viewer/stats.gd")
+const Paragon = preload("res://viewer/paragon.gd")
 
 var storage
 var stats: Stats = null
@@ -808,6 +809,7 @@ func _died(a: Dictionary) -> void:
 # levels gained.
 signal experience_gained(amount: int, total: int, needed: int)
 signal levelled(level: int)
+signal paragon_levelled(level: int)
 func gain(amount: int) -> int:
 	if hero == null or amount <= 0 or not ("experience" in hero) or not ("level" in hero):
 		return 0
@@ -819,10 +821,22 @@ func gain(amount: int) -> int:
 		have -= stats.xp_to_next(level)
 		level += 1
 		gained += 1
+	var paragon := []   # [paragon level, experience towards the next]: past the last level
 	if level >= cap:
-		have = 0   # nothing is counted past the last level
+		if "paragon_level" in hero:
+			paragon = Paragon.earn(int(hero.paragon_level), int(hero.paragon_experience), have, stats.paragon_xp)
+		have = 0
 	hero.set("experience", have)
-	experience_gained.emit(amount, have, stats.xp_to_next(level))
+	if paragon.is_empty():
+		experience_gained.emit(amount, have, stats.xp_to_next(level))
+	else:
+		var before := int(hero.paragon_level)
+		hero.paragon_level = paragon[0]
+		hero.paragon_experience = paragon[1]
+		experience_gained.emit(amount, paragon[1], stats.paragon_to_next(paragon[0]))
+		if int(paragon[0]) > before:
+			print("combat: paragon level %d (experience %d of %d)" % [paragon[0], paragon[1], stats.paragon_to_next(paragon[0])])
+			paragon_levelled.emit(int(paragon[0]))
 	if gained > 0:
 		hero.set("level", level)
 		if "life_max" in hero and float(hero.get("life_max")) > 0.0:

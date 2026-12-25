@@ -93,6 +93,8 @@ class Hero extends Node3D:
 	var life_max := 0.0
 	var level := 1
 	var experience := 0
+	var paragon_level := 0
+	var paragon_experience := 0
 	var controlled := true
 	var down := false
 	var combat = null
@@ -333,8 +335,18 @@ func _ready() -> void:
 	(hurt_one.node as Node3D).visible = false
 	hero.level = st.level_cap() - 1
 	hero.experience = 0
-	c.gain(st.xp_to_next(hero.level) * 3)
-	_say(hero.level == st.level_cap() and hero.experience == 0, "at the last level nothing more is counted: level %d, experience %d" % [hero.level, hero.experience])
+	c.gain(st.xp_to_next(hero.level))
+	_say(hero.level == st.level_cap() and hero.experience == 0 and hero.paragon_level == 0 and hero.paragon_experience == 0, "the last level is reached: %d, experience %d" % [hero.level, hero.experience])
+	var told := []
+	c.paragon_levelled.connect(func(l): told.append(l))
+	c.gain(st.paragon_to_next(0) + 5)
+	_say(hero.level == st.level_cap() and hero.experience == 0 and hero.paragon_level == 1 and hero.paragon_experience == 5 and told == [1], "past it paragon counts: level 1 needed %d, now paragon %d, experience %d, told %s" % [st.paragon_to_next(0), hero.paragon_level, hero.paragon_experience, told])
+	hero.level = st.level_cap() - 1
+	hero.paragon_level = 0
+	hero.paragon_experience = 0
+	c.gain(st.xp_to_next(hero.level) + 7)
+	_say(hero.level == st.level_cap() and hero.paragon_level == 0 and hero.paragon_experience == 7, "what is left over at the last level goes to paragon: %d" % hero.paragon_experience)
+	_say(st.kill_xp(100) == st.kill_xp(st.level_cap()) and st.kill_xp(100) > 0, "a hero saved above the last level still earns: %d a kill" % st.kill_xp(100))
 
 	# 6: skills
 	var seen_class := {}
