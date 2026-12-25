@@ -373,20 +373,21 @@ func attack(use := {}, clip := "attack", at := {}) -> bool:
 				a = bodies.wake(b)
 				break
 	var length := NO_CLIP_TIME
+	var speed: float = combat.stats.attack_speed(use) if combat != null else 1.0   # what he wears hastens the swing
 	if player != null and not player.has_animation(clip):
 		clip = "attack"   # ours: a power with no clip of its own in the sets held swings as the basic attack
 	if player != null and player.has_animation(clip):
 		length = player.get_animation(clip).length
-		player.play(clip, 0.08)
+		player.play(clip, 0.08, speed)
 		player.seek(0.0, true)
-	attacking = length
+	attacking = length / speed
 	path = PackedVector3Array()
 	interact_with = null
 	_hit_on = a
 	# the hit lands at the clip's contact frame (combat.gd clip_timing: "hit_at", s); HIT_AT of
 	# the clip only where the clip has none
 	var hit_at := float(use.get("hit_at", -1.0))
-	_hit_in = (hit_at if hit_at >= 0.0 else length * HIT_AT) if not a.is_empty() else -1.0
+	_hit_in = (hit_at if hit_at >= 0.0 else length * HIT_AT) / speed if not a.is_empty() else -1.0
 	if not a.is_empty():
 		var to: Vector3 = (a.node as Node3D).position - position
 		if Vector2(to.x, to.y).length() > 1e-3:

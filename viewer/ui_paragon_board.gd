@@ -25,17 +25,22 @@ extends Control
 ## OURS: the first zoom and its bounds (paragon.zoom*), that the view opens at the start node; the
 ## glow stands still (the game's blinks). OURS: a left click on an unlocked gate with no board behind
 ## it asks for one (gate_chosen: ui_paragon_choice.gd), a right click on the gate an empty board hangs
-## on takes that board off, the tooltip's order and width. NOT DONE: glyphs and their reach, the
-## dialog's own tooltip,
+## on takes that board off, the tooltip's order and width. A left click on an unlocked socket asks for
+## its glyphs (socket_chosen: ui_paragon_glyph.gd), a right click takes the glyph out first. HYPOTHESIS: the reach of a
+## glyph in a socket is always shown (Template_GlyphAura_Tile, place by place). NOT DONE: the dialog's own
+## tooltip, the glow of the nodes in reach,
 ## the boards' four edge pictures (their handles are in no picture table), the dialog's Vignette.
 ##   ContentBG (2300 x 1200, in the middle) is the ground behind the boards: it stands still while
 ##   the boards are dragged (it lies beside ParagonNodes, not in it).
 
 signal gate_chosen(place: Vector2i)
+signal socket_chosen(place: Vector2i)
 
 const PanelKit = preload("res://viewer/ui_panel_kit.gd")
 const UiDialog = preload("res://viewer/ui_dialog.gd")
 const GameText = preload("res://viewer/game_text.gd")
+const UiParagonChoice = preload("res://viewer/ui_paragon_choice.gd")
+const UiParagonGlyph = preload("res://viewer/ui_paragon_glyph.gd")
 const Rules = preload("res://viewer/rules.gd")
 
 const DIALOG := 657304
@@ -44,6 +49,7 @@ const COMMON := "Template_Node_Common"
 const GROUND := "Template_Board_Background_Center"
 const WINDOW := "Template_ParagonBoard"
 const BACK := "ContentBG"
+const AURA := "Template_GlyphAura_Tile"
 const KINDS := {"normal": COMMON, "magic": "Template_Node_Magic", "rare": "Template_Node_Rare",
 	"legendary": "Template_Node_Legendary", "socket": "Template_Node_Socketable", "start": "Template_Node_Starter",
 	"gate": "Template_Node_Quest"}
@@ -59,7 +65,11 @@ const ARROWS := ["Arrow_Top", "Arrow_Right", "Arrow_Bottom", "Arrow_Left"]
 const TEXTS := {"normal": "NodeTypeNormal", "magic": "NodeTypeMagic", "rare": "NodeTypeRare", "legendary": "NodeTypeLegendary",
 	"buy": "Node_Purchase", "link": "Node_Locked_For_Purchase", "points": "Node_Insufficient_Points_To_Purchase",
 	"bonus": "ThresholdBonusAttribute", "needs": "ThresholdRequirementsHeader", "met": "RequirementListThresholdMet",
-	"unmet": "RequirementListThresholdNotMet", "title": "ParagonPoints", "refund_all": "RefundAll"}
+	"unmet": "RequirementListThresholdNotMet", "reach_met": "RequirementListThresholdMetInRange",
+	"reach_unmet": "RequirementListThresholdNotMetInRange", "glyph_socket": "GlyphSocket", "glyph_in": "GlyphSocketed",
+	"glyph_rare": "GlyphRarity_Rare", "glyph_legendary": "GlyphRarity_Legendary", "glyph_level": "GlyphLevel", "glyph_reach": "GlyphSizeName",
+	"glyph_locked": "GlyphLocked", "glyph_bonus": "LegendaryGlyphBonus", "glyph_upgrade": "RarityRequirement",
+	"title": "ParagonPoints", "refund_all": "RefundAll"}
 const CLICK_SLACK := 6.0                     # ours: a press that moved less is a click
 
 static var ZOOM: float = Rules.num("paragon.zoom", 0.5)
@@ -75,6 +85,11 @@ var middle := Vector2.ZERO                   # the point of the boards at the vi
 var preview := {}:
 	set(v):
 		preview = v
+		queue_redraw()
+## The socket whose glyphs are being chosen, null none: its reach is shown also while it is empty.
+var chosen = null:
+	set(v):
+		chosen = v
 		queue_redraw()
 var _dragging := false
 var _pressed_at := Vector2.INF
@@ -105,6 +120,7 @@ static func read_look(storage, kit: PanelKit, part: Callable) -> Dictionary:
 	var back_picture = back.get("hImageFrame")
 	out["BACK"] = kit.dlg.image(int(back_picture)) if back_picture is int or back_picture is float else null
 	out["BACK_SIZE"] = Vector2(float(back.get("nWidth", 0)), float(back.get("nHeight", 0)))
+	out["AURA"] = _layer(kit, kit.raw_fields(AURA, AURA, DIALOG), side)
 	for t in TEXTS:
 		out.TEXTS[t] = UiDialog._plain(String(storage.text(STRINGS, TEXTS[t])))
 	return out
@@ -138,7 +154,11 @@ static func _span(anchoring: int, near: float, far: float, length: float, side: 
 
 
 ## On the worker: the pictures of the nodes a class's boards use, into the look.
-static func read_icons(kit: PanelKit, p_look: Dictionary, nodes: Dictionary) -> void:
+static func read_icons(kit: PanelKit, p_look: Dictionary, nodes: Dictionary, glyphs := {}) -> void:
+	for id in glyphs:
+		for h in glyphs[id].icons:
+			if int(h) != 0 and not p_look.ICONS.has(int(h)):
+				p_look.ICONS[int(h)] = kit.dlg.image(int(h))
 	for id in nodes:
 		var h := int(nodes[id].icon)
 		if h != 0 and not p_look.ICONS.has(h):
@@ -203,6 +223,13 @@ func _draw() -> void:
 		var board := Rect2(first.position, first.size * wide)
 		if look.GROUND != null and view.intersects(board):
 			draw_texture_rect(look.GROUND, board, false)
+	var reaches: Dictionary = paragon.sockets.duplicate()
+	if chosen != null and not reaches.has(chosen):
+		reaches[chosen] = 0
+	for socket in reaches:
+		for q in paragon.places_in_reach(socket, paragon.glyph_radius(int(reaches[socket]))):
+			if view.intersects(rect_of(q)):
+				_put(look.AURA, rect_of(q))
 	var links: Array = []                    # drawn over all nodes: a connector lies half on its neighbour
 	for e in shown:
 		var cells: PackedInt32Array = paragon.boards[e.board].cells
@@ -227,6 +254,12 @@ func _draw() -> void:
 				_put(parts[GLOW], box)
 			if bool(parts[SIGN].on):
 				_put(parts[SIGN], box, look.ICONS.get(int(n.icon)))
+			var glyph: int = paragon.glyph_at(place)
+			if glyph != 0 and look.ICONS.get(paragon.glyph_icon(glyph)) != null:
+				# Node_Glyph has no size of its own (0 x 0): the picture as large as it is, within the node
+				var pic: Texture2D = look.ICONS[paragon.glyph_icon(glyph)]
+				var big := pic.get_size() * minf(1.0, float(look.PITCH) / maxf(pic.get_width(), pic.get_height())) * zoom
+				draw_texture_rect(pic, Rect2(box.get_center() - big / 2.0, big), false)
 			if has:
 				links.append([place, box, parts])
 	for l in links:
@@ -251,6 +284,11 @@ func _get_tooltip(at: Vector2) -> String:
 	for t in [String(n.name), String(look.TEXTS.get(kind, ""))]:
 		if t != "":
 			lines.append(t)
+	if bool(n.socket):
+		lines.append(String(look.TEXTS.glyph_socket))
+		if paragon.glyph_at(place) != 0:
+			lines.append(String(look.TEXTS.glyph_in))
+			lines.append(UiParagonGlyph.tell(paragon, paragon.glyph_at(place), place, look.TEXTS))
 	if String(n.desc) != "":
 		lines.append(GameText.plain(String(n.desc), {"values": n.numbers}))
 	var more: PackedStringArray = []
@@ -277,13 +315,7 @@ func _get_tooltip(at: Vector2) -> String:
 
 
 func _make_custom_tooltip(text: String) -> Object:
-	if text == "":
-		return null
-	var l := Label.new()
-	l.text = text
-	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	l.custom_minimum_size.x = Rules.num("paragon.tooltip_width", 360)
-	return l
+	return UiParagonChoice.tooltip_label(text)
 
 
 func _gui_input(e: InputEvent) -> void:
@@ -300,9 +332,11 @@ func _gui_input(e: InputEvent) -> void:
 					if b.button_index == MOUSE_BUTTON_LEFT:
 						if paragon.free_gate(place):
 							gate_chosen.emit(place)
+						elif paragon.owned.has(place) and bool(paragon.node_at(place).get("socket", false)):
+							socket_chosen.emit(place)
 						else:
 							paragon.buy(place)
-					elif not paragon.refund(place) and paragon.can_refund(place) == "board":
+					elif not paragon.take_glyph(place) and not paragon.refund(place) and paragon.can_refund(place) == "board":
 						paragon.detach(paragon.slot_behind(place))
 				_pressed_at = Vector2.INF
 			accept_event()

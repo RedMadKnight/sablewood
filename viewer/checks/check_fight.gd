@@ -9,6 +9,9 @@
 #      phases matched against monsters (quest_runner._matches, _groups_of)
 #   5  experience and levels (stats.xp_to_next, kill_xp; combat.gain)
 #   7  what kills leave (loot.gd), with `loot`
+#  11  what the hero wears (stats.wear): none of it leaves every number as it was; life, armour,
+#      resistances, damage, the core number and critical blows by made-up things
+#  12  attack speed, the target's state, skill tags, weapon kinds, dodge, block
 #   6  every class's skills: its kit's default loadout, and each skill's share, reach, cooldown,
 #      costs and clip (stats.skills, combat.hero_skill)
 #
@@ -531,5 +534,227 @@ func _ready() -> void:
 			loot.on_killed({"actor": monster_actor}, 1)
 		_say(inv.gold() == loot.given_gold and loot.given_gold > 0 and loot.given_items > 0, "%d kills at level 1 leave %d gold (the purse holds %d) and %d things in the bag: %s" % [
 			n_kills, loot.given_gold, inv.gold(), loot.given_items, ", ".join(names.slice(0, 8))])
+	# 11: what the hero wears counts (stats.wear): made-up things with round numbers, the game's formulas
+	_attributes_count(c, st, arena, hero, first, monster_actor, clips)
+
+	# 12: attack speed, the target's state, skill tags, weapon kinds, dodge and block
+	_states_count(c, st, arena, hero, classes, monster_actor, clips)
 	print("check: %s" % ("all passed" if failed == 0 else "%d FAILED" % failed))
 	get_tree().quit(0 if failed == 0 else 1)
+
+
+func _thing(lines: Array, armor := 0) -> Dictionary:   # lines: [name, value, parameter]
+	var e := {"attributes": [], "values": [], "params": []}
+	for l in lines:
+		e.attributes.append(l[0])
+		e.values.append(l[1])
+		e.params.append(l[2] if l.size() > 2 else -1)
+	return {"base": {"armor": armor} if armor > 0 else {}, "affixes": [e]}
+
+
+func _near(got: float, want: float, text: String) -> void:
+	_say(absf(got - want) <= 1e-3 * maxf(1.0, absf(want)), "%s: %.4f (wanted %.4f)" % [text, got, want])
+
+
+func _attributes_count(c: Combat, st, arena: Arena, hero: Hero, first: Dictionary, monster_actor: int, clips: Array) -> void:
+	var own := {"Strength": 10.0, "Intelligence": 7.0, "Willpower": 7.0, "Dexterity": 8.0}
+	var kinds := [{"damage_type": 0, "scalar": 1.0}, {"damage_type": 1, "scalar": 1.0}]
+	var plain := []
+	for level in [1, 30, 70]:
+		st.given = {}
+		st.core = {}
+		st.core_main = ""
+		plain.append([st.hit_damage(first, level, 0.3), st.hero_life(level), st.monster_damage(0.02, level) * st.let_through(level, 1)])
+	var classes := 0
+	for e in st.storage.toc_entries(74):
+		st.wear([], own, int(e.id))
+		classes += 1 if st.core_main != "" else 0
+		var same := true
+		for i in 3:
+			var level: int = [1, 30, 70][i]
+			same = same and st.hit_damage(first, level, 0.3) == plain[i][0] and st.hero_life(level) == plain[i][1] and st.hero_life(level) == st.player_life(level) \
+				and st.monster_damage(0.02, level) * st.let_through(level, 1) == plain[i][2] and st.crit_chance(first) == 0.0
+		if not same:
+			_say(false, "class %d with nothing worn: the numbers differ from those without attributes" % int(e.id))
+	_say(classes >= 8, "nothing worn: blow, life and hurt as before, with no critical ones; %d classes name the core number of their damage" % classes)
+	# life: (50 + 6 + 4) * 1.1 * 1 by Default_HP_Max_Total
+	st.wear([_thing([["Flat_Hitpoints_Max_Bonus", 6.0]]), _thing([["Flat_Hitpoints_Max_Bonus_Unscaled_By_Player_Health", 4.0], ["Hitpoints_Max_Percent_Bonus", 0.1]])], own)
+	_near(st.hero_life(1), (st.player_life(1) + 10.0) * 1.1, "life with +6, +4 and 10 %")
+	hero.level = 1
+	hero.life_max = st.player_life(1)
+	hero.life = hero.life_max * 0.5
+	c.worn_changed()
+	_near(hero.life, st.hero_life(1) * 0.5, "a hero at half his life stays at half when his things change")
+	# armour: the level row's own expected armour takes half; by two things, one with a percentage
+	for level in [1, 30, 70]:
+		var row: Dictionary = st._rows[level]
+		var want := int(row.nPlayerEstimatedArmor)
+		st.wear([_thing([], want - want / 2), _thing([], want / 2)], own)
+		_say(absf(st.let_through(level, 0) - 0.5) < 0.005 and is_equal_approx(st.let_through(level, 0), st.let_through(level, 3)),
+			"level %d, the row's expected armour %d: a hit of any kind goes through at %.3f" % [level, want, st.let_through(level, 0)])
+	var damp := float(st._rows[1].nArmorDampingFactor)
+	st.wear([_thing([["Armor_Bonus", 20.0], ["Armor_Percent", 0.5]], 60)], own)
+	_near(st.let_through(1), 1.0 - 0.9 * 120.0 / (120.0 + damp), "armour (60 + 20) * 1.5")
+	# resistance: fire alone, and all together with a percentage
+	var rdamp := float(st._rows[1].nResistanceDampingFactor)
+	st.wear([_thing([["Resistance", 12.0, 1]])], own)
+	_near(st.let_through(1, 1), 1.0 - 0.9 * 12.0 / (12.0 + rdamp), "fire resistance 12 against fire")
+	_near(st.let_through(1, 3), 1.0, "fire resistance against cold")
+	st.wear([_thing([["Resistance", 10.0, 1], ["Resistance_All", 4.0], ["Resistance_All_Bonus", 6.0], ["Resistance_Bonus_Percent", 0.5, 1]])], own)
+	_near(st.let_through(1, 1), 1.0 - 0.9 * 30.0 / (30.0 + rdamp), "resistance (10 + 4 + 6) * 1.5 against fire")
+	_near(st.let_through(1, 3), 1.0 - 0.9 * 10.0 / (10.0 + rdamp), "resistance 4 + 6 against cold")
+	st.wear([_thing([["Damage_Reduction", 0.1]]), _thing([["Damage_Reduction", 0.2]], 75)], own)
+	_near(st.let_through(1), 0.9 * 0.8 * (1.0 - 0.9 * 75.0 / (75.0 + damp)), "two reductions and armour")
+	# damage: plain lines add, multiplying ones multiply
+	st.wear([_thing([["Damage_Percent_All_From_Skills", 0.2]]), _thing([["Damage_Percent_All_From_Skills", 0.1], ["Damage_Type_Percent_Bonus", 0.1, 1], ["NonPhysical_Damage_Percent_Bonus", 0.1]])], own)
+	_near(st.damage_factor(kinds[0], 1), 1.3, "20 % and 10 % of all damage, a physical blow")
+	_near(st.damage_factor(kinds[1], 1), 1.5, "the same with 10 % fire and 10 % non-physical, a fire blow")
+	st.wear([_thing([["Damage_Percent_All_From_Skills", 0.2], ["Multiplicative_Damage_Percent_All_From_Skills", 0.5]]), _thing([["Multiplicative_Damage_Percent_All_From_Skills", 0.1]])], own)
+	_near(st.damage_factor(kinds[0], 1), 1.2 * 1.5 * 1.1, "20 % added, 50 % and 10 % multiplied")
+	# the core number, by the table's formula of its total
+	st.wear([_thing([["Strength", 40.0], ["Plus_All_Stats", 10.0], ["Strength_Percent_Bonus", 0.5]])], own)
+	st.core_main = "Strength"
+	st.core_scalar = 1.25
+	var per: float = 1.25 * Rules.num("fight.core_damage_per_point", 0.001)
+	_near(st.damage_factor(kinds[0], 1), (1.0 + per * 90.0) / (1.0 + per * 10.0), "strength (10 + 40 + 10) * 1.5 against his own 10")
+	# critical blows: always one with a chance of 1, none without
+	st.wear([_thing([["Crit_Percent_Bonus", 0.25], ["Crit_Damage_Percent", 0.5]])], own)
+	_near(st.crit_chance(kinds[0]), 0.25 + Rules.num("fight.crit_base", 0.0), "the chance of a critical blow")
+	_near(st.crit_factor(kinds[0]), 1.5 * (1.0 + st.crit_damage), "its size")
+	st.wear([_thing([["Crit_Percent_Bonus", 1.0]])], own)
+	var a := arena.add(monster_actor, Vector3(1, 0, 0), clips)
+	arena.life_of(a)
+	a.life_max = 1e9
+	a.life = 1e9
+	var least := INF
+	for i in 20:
+		least = minf(least, c.strike(a, first, 1))
+	_say(least > st.hit_damage(first, 1, 0.0) * (1.0 + st.crit_damage) - 1e-3, "20 blows with a chance of 1: the least %.1f, a plain one is at least %.1f" % [least, st.hit_damage(first, 1, 0.0)])
+	(a.node as Node3D).visible = false
+	# the monster's blow in the fight itself: the armour takes its share of the life lost
+	var atk: Dictionary = c.monster(monster_actor).attack
+	var lost := []
+	for things in [[], [_thing([], 75)]]:
+		st.wear(things, own)
+		hero.life_max = 1000.0
+		hero.life = 1000.0
+		c._blow(a, atk)
+		lost.append(1000.0 - hero.life)
+	_near(lost[1], lost[0] * st.let_through(1, int(atk.get("damage_type", 0))), "a monster's blow of %.2f in armour 75" % lost[0])
+	st.wear([])
+
+
+func _states_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, monster_actor: int, clips: Array) -> void:
+	var on := {"near": true, "elite": true, "low": true, "high": true, "own_low": true, "own_high": true}
+	var far := {"near": false}
+	st.wear([])
+	st.hold({})
+	# nothing worn: no state, tag or speed changes a number; every basic attack and first skills of each class
+	var same := true
+	var seen := 0
+	var tagged := 0
+	var timed := 0
+	var bash_like := {}
+	for cl in classes:
+		var uses := [c.hero_attack(int(cl[1]))]
+		for e in (st.skills(int(cl[1])) as Dictionary).get("skills", []).slice(0, 4):
+			uses.append(st.power_use(int(cl[1]), int(e.power)))
+		for u in uses:
+			if u.is_empty():
+				continue
+			seen += 1
+			tagged += 1 if not (u.tags as Array).is_empty() else 0
+			timed += 1 if String(u.speed_from.tAttackSpeed).contains("Attacks_Per_Second_Total") else 0
+			if String(u.speed_from.tAttackSpeed) == "Attacks_Per_Second_Total":
+				bash_like = u
+			same = same and st.attack_speed(u) == 1.0 and st.hit_damage(u, 30, 0.3, on) == st.hit_damage(u, 30, 0.3) and st.crit_chance(u, on) == 0.0
+	_say(same and seen > 8 and st.let_through(30, 1, on) == 1.0 and st.dodge_chance(30) == 0.0 and st.block_chance() == 0.0,
+		"nothing worn: %d powers strike as before in every state, no dodge, no block; %d have tags, %d follow the attack speed" % [seen, tagged, timed])
+	# attack speed: the weapon's, the lines' sum under the cap, a skill's and a tag's own
+	var use := {"power": 77, "damage_type": 1, "scalar": 1.0, "rank": 1, "tags": [0xC71462A3], "speed_from": {"tAttackSpeed": "Attacks_Per_Second_Total * 1.25", "ptScriptFormulas": []}}
+	st.wear([_thing([["Attack_Speed_Percent_Bonus", 0.1]]), _thing([["Attack_Speed_Percent_Bonus", 0.05], ["Attack_Speed_Percent_Bonus_Per_Skill_Tag", 0.2, -954965341], ["Attack_Speed_Percent_Bonus_For_Power", 0.15, 77]])])
+	var own_part := 1.25 if Rules.flag("fight.power_speed", false) else 1.0
+	_near(st.attack_speed(use), 1.5 * own_part, "attack speed 10 + 5 + 20 (the tag, written signed) + 15 % (the skill)")
+	st.hold({"kind": "weapon", "two_handed": true, "labels": [], "base": {"speed": 0.9}})
+	_near(st.attack_speed(use), 0.9 * 1.5 * own_part, "with a weapon of 0.9 a second")
+	st.wear([_thing([["Attack_Speed_Percent_Bonus", 3.0]])])
+	_near(st.attack_speed(use), 0.9 * (1.0 + st.most_attack_speed) * own_part, "300 % is cut at the cap")
+	_near(st.attack_speed({"speed_from": {"tAttackSpeed": "1"}}), 1.0, "a power of fixed speed")
+	st.hold({})
+	# damage: a state's line counts in its state alone, adds; its twin multiplies
+	st.wear([_thing([["Damage_Percent_All_From_Skills", 0.2], ["Damage_Bonus_To_Near", 0.1], ["Damage_Percent_Bonus_Vs_Elites", 0.3], ["Multiplicative_Damage_Bonus_To_Near", 0.5], ["Damage_Bonus_To_Far", 0.7], ["Damage_Bonus_To_Low_Health", 0.05]])])
+	_near(st.damage_factor(use, 1), 1.2, "no state known: the plain line alone")
+	_near(st.damage_factor(use, 1, {"near": true, "elite": true}), (1.0 + 0.2 + 0.1 + 0.3) * 1.5, "a close elite")
+	_near(st.damage_factor(use, 1, {"near": false, "low": true}), 1.0 + 0.2 + 0.7 + 0.05, "a far hurt one")
+	st.wear([_thing([["Damage_Percent_Bonus_Per_Skill_Tag", 0.2, 0xC71462A3], ["Damage_Percent_Bonus_Per_Skill_Tag", 0.9, 5], ["Multiplicative_Damage_Percent_Bonus_Per_Skill_Tag", 0.1, 0xC71462A3]])])
+	_near(st.damage_factor(use, 1), 1.2 * 1.1, "the tag's lines, another tag's not")
+	st.wear([_thing([["Crit_Percent_Bonus", 0.1], ["Crit_Chance_Bonus_To_Far", 0.2], ["Crit_Percent_Bonus_Per_Skill_Tag", 0.05, 0xC71462A3], ["Crit_Damage_Bonus_To_Near", 0.4]])])
+	_near(st.crit_chance(use, far), 0.35 + Rules.num("fight.crit_base", 0.0), "critical chance against a far one")
+	_near(st.crit_factor(use, {"near": true}), 1.4 * (1.0 + st.crit_damage), "critical damage to a close one")
+	# weapon kinds, by the game's requirement records
+	var one := {}
+	var two := {}
+	for id in st._needs:
+		var n: Dictionary = st._needs[id]
+		if n.arsenal or n.beside or n.dual or n.any or (n.labels as Array).size() != 1:
+			continue
+		if one.is_empty():
+			one = {"id": id, "label": n.labels[0]}
+		elif two.is_empty() and n.labels[0] != one.label:
+			two = {"id": id, "label": n.labels[0]}
+	_say(st._needs.size() > 20 and not two.is_empty(), "%d weapon requirements read" % st._needs.size())
+	if not two.is_empty():
+		var a1 := {"kind": "weapon", "two_handed": false, "labels": [one.label], "base": {}}
+		var a2 := {"kind": "weapon", "two_handed": false, "labels": [two.label], "base": {}}
+		var lines := _thing([["Damage_Percent_Bonus_Per_Weapon_Requirement", 0.1, one.id], ["Damage_Percent_Bonus_Per_Weapon_Requirement", 0.2, two.id]])
+		var got := []
+		for h in [[{}, []], [a1, [a1]], [a1, [a1, a2]]]:
+			st.wear([lines])
+			st.hold(h[0], h[1])
+			got.append(snappedf(st.damage_factor(use, 1), 0.001))
+		_say(got == [1.0, 1.1, 1.3], "weapon kinds: none held, one, both: %s" % str(got))
+		var duals: Array = st._needs.keys().filter(func(i): return st._needs[i].dual)
+		_say(duals.all(func(i): return st.met.has(i)) and not duals.is_empty(), "two one-handed weapons meet the %d requirements of two" % duals.size())
+		st.hold(a1, [a1])
+		_say(not duals.any(func(i): return st.met.has(i)), "one does not")
+	st.hold({})
+	# dodge and block by the window's formulas
+	st.wear([_thing([["Dodge_Chance_Bonus", 0.1], ["Dodge_Chance_Bonus_Additive", 0.1], ["Dodge_Chance_Bonus_Melee", 0.5]])])
+	_near(st.dodge_chance(1, true), 0.6, "dodge close by")
+	_near(st.dodge_chance(1, false), 0.2, "dodge from afar")
+	st.wear([_thing([["Block_Chance", 0.25], ["Block_Damage_Percent", 0.5], ["Block_Damage_Percent_Bonus", 0.2]])])
+	_near(st.block_share(1), 0.7, "a block takes")
+	st.wear([_thing([["Block_Chance", 0.25], ["Block_Damage_Percent", 0.95]])])
+	_near(st.block_share(1), st.most_block, "a block's cap")
+	st.wear([_thing([["Damage_Percent_Reduction_From_Elites", 0.2], ["Damage_Reduction_From_Near", 0.1], ["Damage_Increase_From_Near", 0.5]])])
+	_near(st.let_through(1, 0, {"near": true, "elite": true}), 0.8 * 0.9 * 1.5, "from a close elite")
+	_near(st.let_through(1, 0, far), 1.0, "from a far common one")
+	# the fight itself: every blow dodged, every blow blocked; a state as the scene stands
+	var a := arena.add(monster_actor, Vector3(1, 0, 0), clips)
+	arena.life_of(a)
+	var atk: Dictionary = c.monster(monster_actor).attack
+	var lost := []
+	var dodged := [0]
+	var count := func(_by): dodged[0] += 1
+	c.hero_dodged.connect(count)
+	for things in [[], [_thing([["Block_Chance", 1.0], ["Block_Damage_Percent", 0.5]])], [_thing([["Dodge_Chance_Bonus", 1.0]])]]:
+		st.wear(things)
+		hero.life_max = 1000.0
+		hero.life = 1000.0
+		c._blow(a, atk)
+		lost.append(1000.0 - hero.life)
+	c.hero_dodged.disconnect(count)
+	_near(lost[1], lost[0] * 0.5, "a blocked blow of %.2f" % lost[0])
+	_say(lost[0] > 0.0 and lost[2] == 0.0 and dodged[0] == 1, "a dodged one takes nothing; told %d time" % dodged[0])
+	hero.position = Vector3.ZERO
+	var s1: Dictionary = c.state_with(a)
+	a.life = float(a.life_max) * 0.1
+	hero.position = Vector3(12, 0, 0)
+	hero.life = 100.0
+	var s2: Dictionary = c.state_with(a)
+	_say(s1.near and s1.high and not s1.low and s1.own_high and not s2.near and s2.low and not s2.high and s2.own_low, "1 m off and whole %s; 11 m off, both hurt %s" % [s1, s2])
+	hero.position = Vector3.ZERO
+	(a.node as Node3D).visible = false
+	st.wear([])
+	st.hold({})
+	print("check: attack speed  %s: its weapon attack's formula %s" % [bash_like.get("name", "?"), bash_like.get("speed_from", {}).get("tAttackSpeed", "?")])

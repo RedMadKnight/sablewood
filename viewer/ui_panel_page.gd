@@ -38,7 +38,7 @@
 #   ("EnterRespecMode", its text in the record, names the skills and a mode we do not have); the
 #   button that assigns skills is off there, as the boards' own dialog has none.
 # NOT DONE: the search box, the class pages' own contents other than the necromancer's list, the
-#   activities' tabs' pages, the paragon page's glyphs and statistics.
+#   activities' tabs' pages, the paragon page's statistics.
 extends Control
 
 signal close_asked
@@ -49,6 +49,11 @@ const UiSkillAssign = preload("res://viewer/ui_skill_assign.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 const UiParagonBoard = preload("res://viewer/ui_paragon_board.gd")
 const UiParagonChoice = preload("res://viewer/ui_paragon_choice.gd")
+const UiParagonGlyph = preload("res://viewer/ui_paragon_glyph.gd")
+# OURS: where the window of the glyphs stands over the boards (from their left and lower edge; the record's
+# own place, 10 and 70, is a whole screen's), and how far from the top the socket is shown then.
+const GLYPHS_AT := Vector2(10, 10)
+const SOCKET_AT := 290.0
 const Rules = preload("res://viewer/rules.gd")
 
 const GROUP_UI := 46
@@ -214,6 +219,8 @@ var _paragon_reading := false
 var _points_title := ""                       # the skill points' own title
 var _choice: UiParagonChoice = null           # the window that chooses a board for a gate
 var _choice_reading := false
+var _glyphs: UiParagonGlyph = null            # the window of the glyphs for a socket
+var _glyphs_reading := false
 var _rows_off: Array = []                     # the page's rows of buttons put off for the preview
 var _refund_texts := {}                       # refund button -> its own text
 var _area := Vector2.ZERO                     # the screen the page was last laid out on
@@ -413,6 +420,8 @@ func show_paragon(on: bool) -> void:
 	_end_preview()
 	if _choice != null:
 		_choice.visible = false
+	if _glyphs != null:
+		_glyphs.visible = false
 	for b in panel.find_children(ASSIGN_BUTTON, "Button", true, false):
 		(b as Button).visible = not on
 	for n in REFUND_BUTTONS:
@@ -432,10 +441,57 @@ func show_paragon(on: bool) -> void:
 		_fit_tree()
 
 
+# An unlocked socket was clicked: the window of the glyphs, made on the worker the first time. A click on the
+# same socket closes it.
+func _choose_glyph(socket: Vector2i) -> void:
+	if not _on_paragon or board == null or not board.preview.is_empty():
+		return
+	if _glyphs != null:
+		if _glyphs.visible and _glyphs.socket == socket:
+			_glyphs.visible = false
+			return
+		var r := _choice_rect()
+		var own := _glyphs.own_size().min(r.size)
+		_glyphs.place(Rect2(Vector2(r.position.x + GLYPHS_AT.x, r.end.y - own.y - GLYPHS_AT.y), own))
+		_glyphs.open(paragon, socket, board.look)
+		board.centre_on(socket)
+		board.middle.y += (board.size.y / 2.0 - SOCKET_AT) / board.zoom
+		board.chosen = socket
+		return
+	if _glyphs_reading:
+		return
+	var w := UiParagonGlyph.new()
+	var from := Time.get_ticks_msec()
+	var done := func(got):
+		_glyphs_reading = false
+		if got != true or panel == null or not is_instance_valid(panel):
+			w.free()
+			return
+		_glyphs = w
+		w.visible = false
+		add_child(w)
+		w.visibility_changed.connect(func():
+			if board != null and not w.visible:
+				board.chosen = null)
+		print("panel page: the window of glyphs read in %d ms" % (Time.get_ticks_msec() - from))
+		_choose_glyph(socket)
+	var work := func(): return w.build(storage, ui)
+	if not run.is_valid() or not is_inside_tree():
+		done.call(work.call())
+		return
+	_glyphs_reading = true
+	if not run.call(work, done):
+		_glyphs_reading = false
+		w.free()
+		get_tree().process_frame.connect(_choose_glyph.bind(socket), CONNECT_ONE_SHOT)   # the worker is busy
+
+
 # A free gate was clicked: the window of the boards to attach, made on the worker the first time.
 func _choose_board(gate: Vector2i) -> void:
 	if not _on_paragon or board == null:
 		return
+	if _glyphs != null:
+		_glyphs.visible = false
 	if _choice != null:
 		_choice.place(_choice_rect())
 		_choice.open(paragon, gate, board.look.ICONS)
@@ -558,13 +614,13 @@ func _read_paragon() -> void:
 	if _paragon_reading:
 		return
 	var cls := int(hero.get("class", -1))
-	var had: Dictionary = {"nodes": paragon.nodes} if paragon.ready() else {}
+	var had: Dictionary = {"nodes": paragon.nodes, "glyphs": paragon.glyphs} if paragon.ready() else {}
 	var from := Time.get_ticks_msec()
 	var work := func():
 		var data: Dictionary = had if not had.is_empty() else Paragon.read_class(storage, cls)
 		var look: Dictionary = UiParagonBoard.read_look(storage, kit, _part) if not data.is_empty() else {}
 		if not look.is_empty():
-			UiParagonBoard.read_icons(kit, look, data.nodes)
+			UiParagonBoard.read_icons(kit, look, data.nodes, data.get("glyphs", {}))
 		return {"data": data, "look": look}
 	var done := func(got):
 		_paragon_reading = false
@@ -578,6 +634,7 @@ func _read_paragon() -> void:
 		tree.get_parent().add_child(board)
 		tree.get_parent().move_child(board, tree.get_index() + 1)
 		board.gate_chosen.connect(_choose_board)
+		board.socket_chosen.connect(_choose_glyph)
 		print("panel page: paragon boards read in %d ms, %d attached" % [Time.get_ticks_msec() - from, paragon.attached.size()])
 		show_paragon(true)
 	if not run.is_valid() or not is_inside_tree():

@@ -653,6 +653,11 @@ func _setup_things() -> void:
 				given = bag.paragon.worn()
 			items.owner = owner_of.call(given)
 			inventory.extra = [given] if not given.is_empty() else []
+			# what the things worn and the nodes give in the fight (stats.gd wear), and the hero's life with it
+			inventory.fight = fight.stats   # the panel's numbers are the fight's
+			fight.stats.wear(inventory.equipped.values() + inventory.extra, inventory.core_owns(), class_sno)
+			fight.stats.hold(inventory.weapon(), inventory.equipped.values())
+			fight.worn_changed()
 			if bag != null:
 				bag.set_stats({"hitpoints": float(hero.life_max)})
 		_hero_numbers.call()
@@ -1877,7 +1882,7 @@ func _run_quest(first := false) -> void:
 	# the hero's life at his level (stats.gd)
 	if "life_max" in hero and float(hero.life_max) <= 0.0:
 		var st = load("res://viewer/stats.gd").new(Game.storage)
-		hero.life_max = st.player_life(int(hero.level))
+		hero.life_max = st.hero_life(int(hero.level))   # with what he wears, when that is known by now
 		hero.life = hero.life_max
 		if "saved_life" in hero and float(hero.saved_life) > 0.0:   # a continued game's
 			hero.life = minf(float(hero.saved_life), hero.life_max)
