@@ -2,9 +2,12 @@ extends Node
 # What the process holds, said to the log every `every` seconds (--mem-report=<s>, for checks;
 # nothing here is part of the game's rules): Godot's own counters, then the textures the renderer
 # found in the tree (materials, shader parameters, the interface's pictures), grouped by what
-# uses them, size and format, the largest groups first.
+# uses them, size and format, the largest groups first. That walk over the tree holds a frame for 0.5
+# to 1.2 s: with --mem-full-at=<s> it is done once, at that second of the run, and the other reports
+# are the counters alone, so that one run tells the memory and the smoothness both.
 
 var every := 10.0
+var full_at := -1.0
 var _left := 0.0
 var _mats := {}
 const GROUPS := 14   # lines of groups printed
@@ -15,10 +18,15 @@ func _process(delta: float) -> void:
 	if _left > 0.0:
 		return
 	_left = every
-	report("")
+	var now := Time.get_ticks_msec() / 1000.0
+	var full := full_at < 0.0
+	if full_at > 0.0 and now >= full_at:
+		full = true
+		full_at = INF
+	report("", full)
 
 
-func report(tag: String) -> void:
+func report(tag: String, full := true) -> void:
 	var mb := 1048576.0
 	print("mem report%s at %.0f s: static %.0f MB (peak %.0f), objects %d, nodes %d, orphan nodes %d, textures %.0f MB, buffers %.0f MB, video %.0f MB" % [
 		(" (" + tag + ")") if tag != "" else "", Time.get_ticks_msec() / 1000.0,
@@ -32,9 +40,10 @@ func report(tag: String) -> void:
 		print("mem report: process working set %.0f MB (peak %.0f), private %.0f MB; storage: combined file held %.0f MB, %d scenes, %d prop collisions (%.0f MB), %d scenes of nav cells, %d columns of the walk grid" % [
 			int(m.get("working_set", 0)) / mb, int(m.get("peak_working_set", 0)) / mb, int(m.get("private", 0)) / mb,
 			int(m.get("combined_cached", 0)) / mb, int(m.get("scenes", 0)), int(m.get("prop_collisions", 0)), int(m.get("prop_collision_bytes", 0)) / mb, int(m.get("nav_cell_scenes", 0)), int(m.get("nav_columns", 0))])
-	for v in get_tree().root.find_children("*", "", true, false):
-		if v.has_method("held_report"):
-			print("mem report: %s: %s" % [v.name, v.held_report()])
+	for v in get_tree().get_nodes_in_group("held_report"):
+		print("mem report: %s: %s" % [v.name, v.held_report(full)])
+	if not full:
+		return
 	# The renderer's own list of textures is not given to scripts: the textures are found by
 	# walking the tree (materials of meshes, shader parameters, pictures of the interface).
 	var seen := {}

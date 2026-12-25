@@ -499,13 +499,13 @@ func _nav(from: Vector3, to: Vector3, near_by := 0.0) -> PackedVector3Array:
 
 # A target whose ground is not read yet (scenes.gd reads the world by chunks as the hero nears
 # them): the hero goes towards it as far as the walk grid reaches, and the way is asked for again
-# each time a chunk comes (chunks_changed), until the grid holds the target. FAR_STEP ours.
+# each time the walk grid is another (grid_changed), until the grid holds the target. FAR_STEP ours.
 const FAR_STEP := 8.0
 var chunks = null                 # the scene viewer (scenes.gd), when the world comes by chunks
 var far_target := Vector3.INF     # the target still out of the grid
 
 
-func _on_chunks_changed() -> void:
+func _on_grid_changed() -> void:
 	if far_target != Vector3.INF:
 		go_to(far_target, true)
 
