@@ -947,8 +947,8 @@ func _break_shown(a: Dictionary) -> void:
 func _break_particle(view: Node, sno: int, def: Dictionary, xf: Transform3D, e: Dictionary) -> void:
 	if not view.particle_defs.has(sno):
 		view.particle_defs[sno] = def
-	var em: CPUParticles3D = view._emitter({"particle": sno, "position": xf * (e.at as Vector3), "rotation": xf.basis.get_rotation_quaternion(), "scale": float(e.scale)})
-	print("ambient: a breaking's particle %d: %s" % [sno, "%d at once, %.1f s" % [em.amount, em.lifetime] if em != null else "not drawn (a model's, no sprite, or no count and no rate in its record)"])
+	var em: CPUParticles3D = view._emitter({"particle": sno, "position": xf * (e.at as Vector3), "rotation": xf.basis.get_rotation_quaternion(), "scale": float(e.scale), "burst": true})
+	print("ambient: a breaking's particle %d: %s" % [sno, "%d at once, %.1f s" % [em.amount, em.lifetime] if em != null else "not drawn (a model's, no sprite, or no count, rate or burst in its record)"])
 	if em == null:
 		return
 	em.one_shot = true

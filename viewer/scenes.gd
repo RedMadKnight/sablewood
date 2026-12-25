@@ -2026,11 +2026,22 @@ func _emitter(p: Dictionary) -> CPUParticles3D:
 	var rate := float(d.spawn_rate)
 	var count := int(d.count)
 	var life := maxf(float(d.lifetime), 0.05)
-	var amount := clampi(int(ceil(rate * life)) + count, 0, 200)
+	# The bursts, only where the caller asks for them (ambient.gd, a thing that breaks): whether a
+	# standing effect's burst comes again its record does not tell us. HYPOTHESIS: each key of the
+	# curve is one burst of between its least and its most (37 of 40 records with a burst have one
+	# key); all are given at once. The curve's scalar function (17 on
+	# the snow's, a range of 0.5 to 2.5) has an input we do not know: taken as 1.
+	var burst := 0
+	if p.get("burst", false):
+		for k in x.burst:
+			burst += roundi(randf_range(float(k[1]), float(k[2])))
+	var amount := clampi(int(ceil(rate * life)) + count + burst, 0, 200)
 	if amount <= 0:
 		return null
 	var e := CPUParticles3D.new()
 	e.amount = amount
+	if burst > 0 and rate <= 0.0:
+		e.explosiveness = 1.0
 	e.lifetime = life
 	e.preprocess = life
 	e.local_coords = false
@@ -2275,10 +2286,15 @@ func _particle_extra(d: Dictionary) -> Dictionary:
 	if d.has("extra"):
 		return d.extra
 	var x := {"alpha": [], "shader": "", "facing": 0, "system_alpha": 1.0, "scale": [], "rel_vel": [Vector3.ZERO, Vector3.ZERO],
-		"rel_acc": [Vector3.ZERO, Vector3.ZERO], "spin": 0.0, "brightness": 1.0}
+		"rel_acc": [Vector3.ZERO, Vector3.ZERO], "spin": 0.0, "brightness": 1.0, "burst": []}
 	var r = JSON.parse_string(Game.storage.record_json(int(d.id)))
 	if r is Dictionary:
 		x.facing = int(r.get("nFacing", 0))
+		# pathSystemBurst: [time, least, most] of each key (a thing's splinters, its snow and dust)
+		var pb = r.get("pathSystemBurst")
+		if pb is Array and not (pb as Array).is_empty() and pb[0] is Dictionary:
+			for nd in (pb[0] as Dictionary).get("ptArrayNodes", []):
+				x.burst.append([float(nd.get("tTime", 0.0)), float(nd.get("tValueMin", 0.0)), float(nd.get("tValueMax", 0.0))])
 		var sa = _first_key(r.get("pathSystemAlpha", []))
 		if sa != null:
 			x.system_alpha = clampf((float(sa[0]) + float(sa[1])) * 0.5, 0.0, 1.0)
