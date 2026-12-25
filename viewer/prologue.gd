@@ -2065,6 +2065,8 @@ func _run_quest(first := false) -> void:
 		_world_stands()
 	if not first:
 		Game.storage.set_quest_progress(_progress(-1))
+		if view != null and is_instance_valid(view) and view.has_method("conditions_changed"):
+			view.conditions_changed()
 		begin.call()
 		return
 	var cut := igc
@@ -2502,17 +2504,15 @@ func _on_phase(uid: int, _head: String) -> void:
 	Game.storage.set_quest_progress(_progress(uid))
 	ts = Game.slow("phase: quest progress set", ts)
 	if view != null and view.has_method("show_conditions"):
-		var r: Dictionary = view.show_conditions()
-		print("prologue: phase %d: %d actors and props shown, %d hidden by their conditions" % [uid, r.shown, r.hidden])
-	ts = Game.slow("phase: conditions shown", ts)
-	_refresh_obstacles()
-	Game.slow("phase: obstacles looked at", ts)
+		view.show_conditions(func(r: Dictionary):   # once the worker has read them
+			print("prologue: phase %d: %d actors and props shown, %d hidden by their conditions" % [uid, r.shown, r.hidden])
+			if r.stale:
+				_refresh_obstacles())
+	Game.slow("phase: conditions asked", ts)
 
 
 # W6r: blockers that this phase opened or closed: the grid is built again beside the one in use.
 func _refresh_obstacles() -> void:
-	if not Game.storage.nav_stale():
-		return
 	if view != null and is_instance_valid(view) and view.has_method("grid_blockers_changed"):
 		view.grid_blockers_changed()
 

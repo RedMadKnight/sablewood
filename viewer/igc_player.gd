@@ -1426,8 +1426,8 @@ func _add(e: Dictionary) -> void:
 		holder.name = "p%d" % int(ev.snoname.sno)
 		holder.transform = attach_xf * Transform3D(Basis.from_scale(Vector3.ONE * float(ev.get("flScale", 1.0))), Vector3.ZERO)
 		attach.add_child(holder)
-		view.spawn_particle(int(ev.snoname.sno), Vector3.ZERO, holder)
-		if holder.get_child_count() == 0:   # a mesh particle or one without a sprite: not drawn yet
+		var later: bool = view.spawn_particle(int(ev.snoname.sno), Vector3.ZERO, holder)
+		if holder.get_child_count() == 0 and not later:   # a mesh particle or one without a sprite: not drawn yet
 			holder.queue_free()
 			stats["particles not drawn"] = int(stats.get("particles not drawn", 0)) + 1
 			return
