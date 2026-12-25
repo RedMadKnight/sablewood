@@ -551,6 +551,8 @@ func _ready() -> void:
 
 	# 16: what blows leave behind (states.gd), and the runes' excess
 	_lays_count(c, st, arena, hero, classes, monster_actor, clips)
+	_passives_count(st, classes)
+	_ranks_count(c, st, classes)
 	print("check: %s" % ("all passed" if failed == 0 else "%d FAILED" % failed))
 	get_tree().quit(0 if failed == 0 else 1)
 
@@ -1207,6 +1209,134 @@ func _resource_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, mo
 # What a skill's blow leaves on a foe and a monster's on the hero (states.gd), with every class's own skills; then each
 # rule by lines of our own, and the runes' excess of offering by the words of each effect.
 const BodyStates = preload("res://viewer/states.gd")
+# 18. the bar's skills count at the ranks bought in the tree and given by things
+func _ranks_count(c: Combat, st, classes: Array) -> void:
+	const SkillsOf = preload("res://viewer/skills.gd")
+	st.wear([])
+	st.hold({})
+	st.learn({})
+	var ground := Ground.new()
+	add_child(ground)
+	var h = load("res://viewer/hero.gd").new()
+	h.ambient = ground
+	h.combat = c
+	h.level = 60
+	h.life_max = st.player_life(60)
+	h.life = h.life_max
+	for cl in classes:
+		var actor := int(cl[1])
+		var sk = SkillsOf.new()
+		sk.set_tree(SkillsOf.read_tree(st.storage, int(st.skills(actor).get("kit", -1))))
+		sk.level = 60
+		var pick := {}
+		var text := ""
+		var p := {}
+		for n in sk.nodes:
+			var r: Dictionary = n.reward
+			if int(r.get("type", -1)) != 0 or int(r.max_rank) < 5:
+				continue
+			p = JSON.parse_string(st.storage.record_json(int(r.power)))
+			for pl in p.get("arPayloads", []):
+				text = String(((pl as Dictionary).get("tDamage", {}) as Dictionary).get("tHitpointScalar", {}).get("formula", "")) if pl is Dictionary else ""
+				var one = st.formula_value(p, text, 0, 1)
+				if one != null and float(one) > 0.0:
+					break
+				text = ""
+			var five = st.formula_value(p, text, 0, 5) if text != "" else null
+			if five != null and float(five) > float(st.formula_value(p, text, 0, 1)):
+				pick = n
+				break
+		if pick.is_empty():
+			_say(false, "%s: no skill of five ranks whose damage grows" % cl[0])
+			continue
+		var pw := int(pick.reward.power)
+		var use: Dictionary = c.hero_skill(actor, pw)
+		c.attach(ground, h)
+		h.set_skills([use], {})
+		h.skill_waits = {0: 3.0}
+		var hits := {}
+		var shown := {}
+		for r in [0, 1, 5]:
+			# as a save read, then as the tree's signal gives it to the fight
+			sk.from_save({"tree": [{"node": int(pick.id), "rank": r}] if r > 0 else [], "bar": []})
+			c.learned(sk.power_ranks())
+			hits[r] = st.hit_damage(h.skills[0], 60, 0.5)
+			shown[r] = [sk.rank_of(int(pick.id)), sk.power_rank(pw), int(h.skills[0].rank)]
+		var ones: float = float(st.formula_value(p, text, 0, 1))
+		var fives: float = float(st.formula_value(p, text, 0, 5))
+		_say(is_equal_approx(hits[0], hits[1]) and absf(hits[5] / hits[1] - fives / ones) < 0.001 and is_same(h.skills[0], use) and float(h.skill_waits.get(0, 0.0)) > 0.0,
+			"%s %s: %.1f at rank 1 (%.1f not bought), %.1f at rank 5; its formula \"%s\" gives %.3f and %.3f" % [cl[0], use.name, hits[1], hits[0], hits[5], text, ones, fives])
+		_say(shown == {0: [0, 0, 1], 1: [1, 1, 1], 5: [5, 5, 5]}, "%s: the rank the tree shows, the skills hold and the fight counts at: %s" % [cl[0], shown])
+		# a rank given back in the tree
+		sk.changed.connect(func(): c.learned(sk.power_ranks()))
+		var back: bool = sk.refund(int(pick.id))
+		_say(back and int(h.skills[0].rank) == 4, "%s: a rank given back: the fight counts at %d" % [cl[0], int(h.skills[0].rank)])
+		# what things add
+		var tag := int(use.tags[0]) if not (use.tags as Array).is_empty() else 0
+		var got := []
+		for line in [["Skill_Rank_Bonus", pw, 2.0], ["Skill_Rank_Bonus", pw + 1, 2.0], ["Skill_Rank_All_Bonus", -1, 1.0], ["Skill_Rank_Skill_Tag_Bonus", tag, 3.0]]:
+			st.wear([{"affixes": [{"attributes": [line[0]], "values": [line[2]], "params": [line[1]]}]}])
+			c.worn_changed()
+			got.append(int(h.skills[0].rank))
+		st.wear([])
+		c.worn_changed()
+		got.append(int(h.skills[0].rank))
+		_say(got == [6, 4, 5, 7 if tag != 0 else 4, 4], "%s: with +2 to it, +2 to another, +1 to all, +3 to its tag, nothing: %s" % [cl[0], got])
+		st.learn({})
+	# a way found on the other thread after he was stunned is not taken up
+	h.can_move = true
+	h.can_act = true
+	h.ambient = null
+	h._way_no += 1
+	h._way_waits = true
+	var asked := {"no": h._way_no, "from": h.position, "to": h.position + Vector3(30, 0, 0)}
+	h.can_move = false
+	h.can_act = false
+	h._process(0.01)
+	h._way_jobs.append({"q": asked, "task": -1, "out": [{"path": PackedVector3Array([h.position, h.position + Vector3(30, 0, 0)]), "reached": true, "target": h.position + Vector3(30, 0, 0), "error": "", "expanded": 1}]})
+	h._process(0.01)
+	h.can_move = true
+	h.can_act = true
+	h._process(0.01)
+	_say(h.path.is_empty() and not h._way_waits and h._way_jobs.is_empty(), "a way found while he was stunned is let go: %d points" % h.path.size())
+	h.free()
+	ground.queue_free()
+
+
+# 17. a passive's share in a skill's formula goes by the passive's own rank
+func _passives_count(st, classes: Array) -> void:
+	var asks := RegEx.create_from_string("PowerTag\\.([A-Za-z0-9_]+)\\.\"Script Formula (\\d+)\"")
+	var ids := {}
+	for e in st.storage.toc_entries(29):
+		ids[String(e.name)] = int(e.id)
+	var found := 0
+	var wrong := []
+	for cl in classes:
+		for sk in st.skills(int(cl[1])).get("skills", []):
+			var p = JSON.parse_string(st.storage.record_json(int(sk.power)))
+			var sfs: Array = p.get("ptScriptFormulas", []) if p is Dictionary else []
+			for i in sfs.size():
+				var m := asks.search(String(sfs[i].get("tFormula", {}).get("formula", "")))
+				if m == null or not ids.has(m.get_string(1)):
+					continue
+				var id: int = ids[m.get_string(1)]
+				var o = JSON.parse_string(st.storage.record_json(id))
+				var its: Array = o.get("ptScriptFormulas", []) if o is Dictionary else []
+				var k := int(m.get_string(2))
+				if int(o.get("bIsPassive", 0)) == 0 or k >= its.size() or not String(its[k].get("tFormula", {}).get("formula", "")).contains("* sLevel"):
+					continue
+				var got := []
+				for r in [0, 1, 3]:
+					st.ranks = {} if r == 0 else {id: r}
+					got.append([st.formula_value(p, "SF_%d" % i, 0, 1), st.formula_value(p, "SF_%d" % i, 0, 5)])
+				st.ranks = {}
+				found += 1
+				print("check:       %s SF_%d by %s: %s, at rank 1 %s, at rank 3 %s" % [sk.name, i, m.get_string(1), got[0][0], got[1][0], got[2][0]])
+				if got.any(func(g): return g[0] == null or g[0] != g[1]) or not (float(got[0][0]) < float(got[1][0]) and float(got[1][0]) < float(got[2][0])):
+					wrong.append("%s SF_%d: %s" % [sk.name, i, got])
+	_say(found > 3 and wrong.is_empty(), "%d formulas take a passive at its own rank, nothing when it is not learned; not: %s" % [found, wrong])
+
+
 func _lays_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, monster_actor: int, clips: Array) -> void:
 	const Lines = preload("res://viewer/power_lines.gd")
 	const HeroRes = preload("res://viewer/hero_resource.gd")

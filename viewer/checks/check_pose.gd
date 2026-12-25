@@ -193,6 +193,32 @@ func _rests() -> void:
 		was = now
 	_say(rest.of == 2 and rest.resting == 1, "one of two rests (%d of %d)" % [rest.resting, rest.of])
 	_say(leaps < 60, "its clip went on in %d frames of 90" % leaps)
+	# frozen (combat.gd: speed_scale 0) and stunned (a short clip that goes round) out of the picture
+	var far: AnimationPlayer = actors[1].player
+	for step in [[0.0, "idle"], [1.0, "stunned"]]:
+		if step[1] == "stunned":
+			var short: Animation = far.get_animation("idle").duplicate()
+			short.length = 0.5
+			short.loop_mode = Animation.LOOP_LINEAR
+			far.get_animation_library("").add_animation("stunned", short)
+			far.play("stunned")
+		await process_frame
+		far.speed_scale = step[0]
+		var began: float = far.current_animation_position
+		var round := 0
+		var before := began
+		var t0 := Time.get_ticks_msec()
+		while Time.get_ticks_msec() - t0 < 1500:
+			await process_frame
+			rest.tick(actors, root, root.get_process_delta_time())
+			round += 1 if far.current_animation_position < before else 0
+			before = far.current_animation_position
+		if step[0] == 0.0:
+			_say(before == began and rest.resting == 1, "frozen, its clip stands still")
+		else:
+			_say(far.is_playing() and round >= 2, "stunned, its clip goes round (%d times)" % round)
+	far.play("idle")
+	far.seek(actors[0].player.current_animation_position, true)
 	(actors[1].node as Node3D).position = Vector3(1, 0, -10)
 	await process_frame
 	rest.tick(actors, root, root.get_process_delta_time())

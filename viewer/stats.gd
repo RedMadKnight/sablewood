@@ -250,6 +250,7 @@ func wear(things: Array, own := {}, class_sno := -1) -> void:
 	timed = lines.filter(func(l): return l.has("on")) if Rules.flag("fight.timed_powers", true) else []
 	worn_times += 1
 	given = gather(things if told.is_empty() else things + [PowerLines.plain(told)]) if counts else {}
+	rank_key = _rank_key()
 	core = own.duplicate()
 	core_main = ""
 	core_scalar = 0.0
@@ -816,7 +817,7 @@ func basic_attack(actor: int) -> Dictionary:
 	var c := class_of(actor)
 	if c.is_empty() or not (c.record.get("snoDefaultBasicAttack") is Dictionary):
 		return {}
-	return power_use(actor, int(c.record.snoDefaultBasicAttack.get("sno", -1)))
+	return power_use(actor, int(c.record.snoDefaultBasicAttack.get("sno", -1)), 1)
 
 
 # The PlayerClass (group 74) whose snoActorMale or snoActorFemale is `actor`:
@@ -853,7 +854,7 @@ static func _tags_of(p: Dictionary) -> Array:
 
 
 # What using a power (group 29) means for the hero `actor`, at the skill's `rank` (sLevel in its
-# formulas): the basic attack and every skill alike. {} when the actor is no player class or
+# formulas; 0: the hero's own, rank_of; "rank_key" tells what it was read by): the basic attack and every skill alike. {} when the actor is no player class or
 # the power cannot be read.
 #   "scalar"        the share of the weapon's damage one hit deals: tDamage.tHitpointScalar of the
 #                   first of arPayloads that deals damage (Bash: "SF_1" = 0.9 x SkillRankBonus)
@@ -880,12 +881,15 @@ static func _tags_of(p: Dictionary) -> Array:
 #   "female"        the actor is the class's snoActorFemale (an anim set's entry may name another
 #                   clip for her, snoFemaleOverrideAnim); "class": the class record
 # Not read: the other payloads (a second hit, fortify), the buffs it lays, its channelling.
-func power_use(actor: int, sno: int, rank := 1) -> Dictionary:
+func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 	var c := class_of(actor)
 	var p = JSON.parse_string(storage.record_json(sno)) if sno > 0 and not c.is_empty() else null
 	if not (p is Dictionary):
 		return {}
-	var out := {"icon": int(p.get("hIconNormal", 0)), "power": sno, "name": String(storage.sno_info(sno).get("name", "")), "rank": rank, "scalar": 1.0, "reach": 1.0, "impact": -1, "ranged": false,
+	var read_by := rank_key
+	if rank <= 0:
+		rank = rank_of(sno, _tags_of(p))
+	var out := {"icon": int(p.get("hIconNormal", 0)), "power": sno, "rank_key": read_by, "actor": actor, "name": String(storage.sno_info(sno).get("name", "")), "rank": rank, "scalar": 1.0, "reach": 1.0, "impact": -1, "ranged": false,
 		"damage_type": int(p.get("eDamageType", 0)), "female": bool(c.female), "class_scalar": 0, "variance": 0.0, "cast": -1, "class": int(c.id),
 		"cooldown": 0.0, "charges": 0, "recharge": 0.0, "costs": [], "learned": int(p.get("bMustBeLearned", 0)) != 0}
 	out["tags"] = _tags_of(p)
@@ -1041,6 +1045,9 @@ func skills(actor: int) -> Dictionary:
 #       sorcerer's reach is SystemsTuningGlobals' formula 0 = its formula 1 = 15 m);
 #   "Table(t, i)": PowerFormulaTables (1342) ptData[0].tEntries[t].flValue[i] (table 34 is
 #       SkillRankBonus: 1 at rank 1, 1.1 at rank 2 ...); "sLevel": the skill's rank (`rank`);
+#       In another power's formula it is that power's own rank (`ranks`): a passive ("0.35 * sLevel" of
+#       Druid_Passive_Wolf_04, which makes its skills' forms last longer) not learned is of rank 0.
+#       OURS: a skill whose rank is not told counts at the rank of the one that asks;
 #   + - * /, brackets, comparisons, && || !, "c ? a : b", Min, Max, Floor, Ceil, Abs.
 # Ours: "Mod.<name>" (an upgrade of the skill tree), "Affix..." and "AffixIsEquipped(...)" (a
 # legendary affix) and "Talent..." count as 0: the hero has learned and wears none of them yet.
@@ -1050,6 +1057,37 @@ const POWERS := 29
 const FORMULA_TABLES := 1342
 const NOT_HELD := ["Mod.", "Affix", "Talent"]   # ours: names that count as 0 (above)
 var _power_names := {}
+# Kept for every Stats alike, as `given` is.
+static var ranks := {}          # power SNO -> the rank bought of it (skills.gd power_ranks)
+static var rank_key := 0        # other when the ranks bought or given are other; a use tells the one it was read at
+
+
+# The ranks the hero has bought.
+func learn(bought: Dictionary) -> void:
+	ranks = bought.duplicate()
+	rank_key = _rank_key()
+
+
+static func _rank_key() -> int:
+	var of := given.keys().filter(func(k): return String(k).begins_with("Skill_Rank_"))
+	of.sort()
+	return 0 if of.is_empty() and ranks.is_empty() else hash([ranks, of.map(func(k): return [k, given[k]])])
+
+
+# The rank a power counts at: what is bought of it and what the things worn add by Skill_Rank_Bonus (its parameter: the
+# power), Skill_Rank_Skill_Tag_Bonus (a tag of its record) and Skill_Rank_All_Bonus.
+# OURS: a skill with neither counts at rank 1 (the starting bar's are not bought).
+# HYPOTHESIS: the things' ranks count for what is not bought too; "all skills" and the tags' are not for passives; a bonus
+#   of some seconds adds no rank.
+func rank_of(power: int, tags := [], passive := false) -> int:
+	if not Rules.flag("fight.skill_ranks", true):
+		return 0 if passive else 1
+	var more := float(given.get(_key("Skill_Rank_Bonus", power), 0.0))
+	if not passive:
+		more += float(given.get("Skill_Rank_All_Bonus", 0.0))
+		for t in tags:
+			more += float(given.get(_key("Skill_Rank_Skill_Tag_Bonus", t), 0.0))
+	return maxi(0 if passive else 1, int(ranks.get(power, 0)) + floori(more + 0.001))
 var _tables = null
 func formula_value(p: Dictionary, text: String, depth := 0, rank := 1, known := {}):   # known: names -> numbers
 	text = text.strip_edges()
@@ -1240,7 +1278,10 @@ func _f_unary(st: Dictionary):
 					_power_names[String(e.name)] = int(e.id)
 			var other = JSON.parse_string(storage.record_json(int(_power_names.get(other_name, -1)))) if _power_names.has(other_name) else null
 			if other is Dictionary:
-				return formula_value(other, "SF_" + k2, int(st.depth) + 1, int(st.rank), st.known if (st.get("known", {}) as Dictionary).has("attributes") else {})
+				var its: int = rank_of(int(_power_names[other_name]), _tags_of(other), int(other.get("bIsPassive", 0)) != 0)
+				if int(other.get("bIsPassive", 0)) == 0 and not ranks.has(int(_power_names[other_name])):
+					its = maxi(its, int(st.rank))
+				return formula_value(other, "SF_" + k2, int(st.depth) + 1, its, st.known if (st.get("known", {}) as Dictionary).has("attributes") else {})
 		return null
 	var a: Array = args
 	for v in a:

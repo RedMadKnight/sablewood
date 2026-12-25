@@ -80,9 +80,9 @@ func add(items: Array) -> Dictionary:
 			# "hit", "attack", "run": a monster's own (combat.gd clip_slots)
 			# "attack1", "attack2"...: its further attacks (combat.gd monster().attacks' "slot")
 			for k in clips:
-				if k in ["idle", "walk", "run", "open", "death", "hit"] or String(k).begins_with("attack"):
+				if k in ["idle", "walk", "run", "open", "death", "hit", "stunned"] or String(k).begins_with("attack"):
 					var anim: Animation = ClipAnim.build(clips[k], node, skel)[0]
-					anim.loop_mode = Animation.LOOP_LINEAR if k in ["idle", "walk", "run"] else Animation.LOOP_NONE
+					anim.loop_mode = Animation.LOOP_LINEAR if k in ["idle", "walk", "run", "stunned"] else Animation.LOOP_NONE
 					lib.add_animation(k, anim)
 			player.add_animation_library("", lib)
 			if lib.has_animation("idle"):

@@ -38,11 +38,13 @@ const PowerEvents = preload("res://viewer/power_events.gd")
 const RuneWords = preload("res://viewer/rune_words.gd")
 const HeroResource = preload("res://viewer/hero_resource.gd")
 const States = preload("res://viewer/states.gd")
+const StateLooks = preload("res://viewer/state_looks.gd")
 
 var storage
 var stats: Stats = null
 var powers := PowerEvents.new()   # what the hero's powers give for some seconds after an event
 var runes := RuneWords.new()      # the words his runes make: runes.wear(inventory.rune_words(), self)
+var looks := StateLooks.new()        # how the states are seen
 var on_hero := {}                 # the states laid on the hero (states.gd)
 var _free := 0.0                  # s in which no control takes hold of him ("Unstoppable")
 var _every := {}                  # "<power>:<nth state>" -> blows since it was laid ("Every 4th Bash")
@@ -175,9 +177,9 @@ func hero_attack(actor: int, weapon_classes := []) -> Dictionary:
 
 
 # The same for any power of the class (a skill of its kit, stats.skills): stats.power_use at the
-# skill's rank, with the clip its name keys in the actor's anim sets. "anim" is -1 for a power
+# skill's rank (0: the hero's own, stats.gd rank_of), with the clip its name keys in the actor's anim sets. "anim" is -1 for a power
 # the sets held have no clip for (another weapon's).
-func hero_skill(actor: int, power: int, rank := 1, weapon_classes := []) -> Dictionary:
+func hero_skill(actor: int, power: int, rank := 0, weapon_classes := []) -> Dictionary:
 	return _with_clip(actor, stats.power_use(actor, power, rank), weapon_classes)
 
 
@@ -499,7 +501,7 @@ func clip_slots(actor: int, animations: Dictionary) -> Array:
 	var m := monster(actor)
 	if m.is_empty():
 		return out
-	var slots := [["hit", KEY_HIT], ["run", KEY_RUN]]
+	var slots := [["hit", KEY_HIT], ["run", KEY_RUN], ["stunned", KEY_STUNNED]]
 	var most := Rules.whole("fight.monster_attacks_most", 4)
 	for at in (m.attacks as Array).slice(0, maxi(1, most)):
 		slots.append([String(at.slot), String(at.name)])
@@ -768,6 +770,7 @@ func attach(p_ambient, p_hero) -> void:
 	powers.does = _does
 	powers.clear(stats)   # another world: nothing that ran in the last one
 	runes.clear()
+	looks.clear()
 	resource_changed()
 
 
@@ -851,11 +854,14 @@ func _states_tick(a: Dictionary, dt: float) -> bool:
 	for d in States.tick(a, dt):
 		var state := state_with(a)
 		ambient.hurt(a, float(d.damage), int(d.type), (hero as Node3D).position if hero is Node3D else Vector3.INF)
+		looks.fell(a.node, int(d.type))
 		_tell("dot", d.source, state, a)
 		if a.get("dead", false):
 			_tell("kill", d.source, state, a)
 			_died(a)
 			return true
+	if (a.player as AnimationPlayer).current_animation == "stunned" and not States.stunned(a):
+		ambient._play(a, "idle")
 	var walks: bool = a.has("fight") and a.fight.state in ["chase", "home"]
 	(a.player as AnimationPlayer).speed_scale = 0.0 if States.frozen(a) else maxf(0.05, States.pace(a, stats.numbers_of_states())) if walks else 1.0
 	return false
@@ -864,7 +870,8 @@ func _states_tick(a: Dictionary, dt: float) -> bool:
 # It cannot take a step, or cannot strike: it stands; a frozen one as it was.
 func _stand(a: Dictionary) -> void:
 	if not States.frozen(a):
-		ambient._play(a, "idle")
+		var stunned: bool = States.stunned(a) and a.player != null and (a.player as AnimationPlayer).has_animation("stunned")
+		ambient._play(a, "stunned" if stunned else "idle")
 
 
 # What a monster's blow leaves on the hero.
@@ -889,12 +896,57 @@ func _lay_on_hero(a: Dictionary, atk: Dictionary, level: int, state: Dictionary)
 	_bind_hero()
 
 
+# The bodies with states show them (state_looks.gd).
+func _look(dt: float) -> void:
+	var bodies := []
+	if hero is Node3D and on_hero.has("states"):
+		bodies.append([on_hero, hero, -1, true, float(hero.radius) if "radius" in hero else 0.45])
+	for a in ambient.actors:
+		if a.has("states") and not a.get("dead", false):
+			if States.stunned(a):
+				_stand(a)
+			bodies.append([a, a.node, int(a.get("actor", -1)), false, float(a.get("radius", 0.45))])
+	looks.tick(ambient, bodies, dt)
+	_expect_in -= dt
+	if _expect_in <= 0.0:
+		_expect_in = 1.0
+		_expect()
+
+
+# What the hero's bar may lay on the monsters met and they on him is read before the first blow.
+var _expect_in := 0.0
+func _expect() -> void:
+	if not Rules.flag("fight.state_looks", true) or not Rules.flag("fight.states", true):
+		return
+	var mine := {}
+	for u in (hero.skills if hero != null and "skills" in hero else []) + ([hero.basic_attack] if hero != null and "basic_attack" in hero else []):
+		for l in (u as Dictionary).get("lays", []):
+			for s in StateLooks.seen_of(l):
+				mine[s] = true
+	var view: Node = ambient._view() if ambient.has_method("_view") else null
+	var asked := {}
+	for a in ambient.actors:
+		var actor := int(a.get("actor", -1))
+		if asked.has(actor) or not _met.has(actor) or a.get("dead", false):
+			continue
+		asked[actor] = true
+		if stats.actor_life(actor, 1) <= 0.0:      # a person, a thing: no blow lays anything on it
+			continue
+		looks.expect(mine.keys(), actor, false)
+		if view != null and "play_actor" in view:
+			for at in monster(actor).get("attacks", []):
+				for l in at.get("lays", []):
+					looks.expect(StateLooks.seen_of(l), int(view.play_actor), true)
+
+
 # What the states forbid the hero (hero.gd can_move, can_act, pace).
 func _bind_hero() -> void:
 	if hero != null and "can_move" in hero:
 		hero.can_move = not States.held(on_hero)
 		hero.can_act = not States.quiet(on_hero)
 		hero.pace = States.pace(on_hero, stats.numbers_of_states())
+		if hero.has_method("stand_as"):
+			hero.stand_as("stunned" if States.stunned(on_hero) else "idle", States.frozen(on_hero))
 
 
 func _hero_states(dt: float) -> void:
@@ -906,6 +958,7 @@ func _hero_states(dt: float) -> void:
 			break
 		var had := float(hero.life)
 		hero.life = maxf(0.0, had - float(d.damage))
+		looks.fell(hero, int(d.type))
 		print("combat: %.1f damage over time to the hero, life %.0f" % [float(d.damage), float(hero.life)])
 		runes.happened(self, "hurt", {"damage_type": int(d.type), "part": minf(had, float(d.damage)) / maxf(1.0, float(hero.life_max))})
 		if float(hero.life) <= 0.0:
@@ -946,8 +999,50 @@ func fighting() -> bool:
 	return ambient != null and "actors" in ambient and ambient.actors.any(func(a): return not a.get("dead", false) and a.has("fight") and a.fight.state in ["chase", "swing", "hit"])
 
 
+# The ranks the hero has bought (skills.gd power_ranks): the bar's skills count at them from now on.
+func learned(bought: Dictionary) -> void:
+	stats.learn(bought)
+	_ranks_follow()
+
+
+# The bar's skills whose numbers were read at other ranks than the hero has now are read again: on the worker when the scene
+# gives one (`job`: Game.run), and no sooner than it is free (asked once a second). Their clips, waits and charges stay.
+var job := Callable()
+var _ranks_run := false
+func _ranks_follow() -> void:
+	if _ranks_run or hero == null or not is_instance_valid(hero) or not ("skills" in hero):
+		return
+	var late: Array = hero.skills.filter(func(u): return u is Dictionary and u.has("rank_key") and int(u.rank_key) != Stats.rank_key)
+	if late.is_empty():
+		return
+	var actor := int(late[0].get("actor", -1))
+	var powers := late.map(func(u): return int(u.power))
+	if job.is_valid():
+		var from = storage
+		_ranks_run = job.call(func():
+				var own := Stats.new(from)
+				return powers.map(func(pw): return own.power_use(actor, pw)),
+			func(got):
+				_ranks_run = false
+				_ranks_take(late, got))
+	elif not busy.is_valid() or not busy.call():
+		_ranks_take(late, powers.map(func(pw): return stats.power_use(actor, pw)))
+
+
+func _ranks_take(late: Array, got) -> void:
+	for i in late.size() if got is Array else 0:
+		var was := int(late[i].get("rank", 1))
+		if (got[i] as Dictionary).is_empty():
+			late[i]["rank_key"] = Stats.rank_key      # not read this time: the old numbers stay
+			continue
+		(late[i] as Dictionary).merge(got[i], true)
+		if was != int(late[i].rank):
+			print("combat: %s now at rank %d, was %d: share %.3f of the weapon's damage" % [late[i].name, int(late[i].rank), was, float(late[i].scalar)])
+
+
 # The most of the hero's resource counted again; he keeps what he has of it.
 func resource_changed() -> void:
+	_ranks_follow()
 	if hero == null or not hero.has_method("give_resource") or int(hero.resource_type) < 0:
 		return
 	var had := float(hero.resource_max)
@@ -1176,6 +1271,7 @@ func tick(dt: float) -> void:
 	runes.tick(self, dt)
 	_on_hit_in = maxf(0.0, _on_hit_in - dt)
 	_hero_states(dt)
+	_look(dt)
 	_resource_in -= dt
 	if _resource_in <= 0.0:      # ours: once a second, for a new level or a rule changed meanwhile
 		resource_changed()
