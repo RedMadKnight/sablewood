@@ -1780,7 +1780,7 @@ func _clear_rows() -> void:
 # its quality's colour, the price (vendors.price_buy), red when the hero has not enough.
 func _fill_goods() -> void:
 	_clear_rows()
-	var goods: Array = vendors.stock(actor, _level(), _class(), restock)
+	var goods: Array = vendors.quest_goods(actor, _level(), inventory) + vendors.stock(actor, _level(), _class(), restock)
 	var have := int(inventory.currencies.get(vendors.currency(actor), 0))
 	for inst in goods:
 		var r := _new_row({"instance": inst})

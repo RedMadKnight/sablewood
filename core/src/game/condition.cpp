@@ -52,8 +52,12 @@ bool condition_tree_holds(const json::Value &n, const QuestProgress &progress, s
 		// the first minute. A quest not listed is 0.
 		int have = it == progress.quests.end() ? 0 : it->second.first;
 		int at = it == progress.quests.end() ? -1 : it->second.second;
-		// eStepComparison 0 (410 of 426): the step equals; 1 (16): not known, taken as equal too
-		r = have == want && (step == -1 || step == at);
+		// eStepComparison 0: the step is that one; 1: it is another. QST_Scos_TendingNature_FollowerPhase asks
+		// for steps 3, 8, 14, 51 and 60 at once with 1, which only "not that one" can meet; the chapel's
+		// door (Frac_Prologue_ChapelDoor) stands in every step of its quest but 77.
+		auto cmp = n.find("eStepComparison");
+		bool other = cmp && cmp->as_int(0) == 1;
+		r = have == want && (step == -1 || (step == at) != other);
 	} else if (t == "PrivateGameSubcondition") {
 		r = true;  // a campaign played alone: the layers of the story are those of a private game
 	} else if (t == "PublicGameSubcondition") {

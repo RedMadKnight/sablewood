@@ -30,6 +30,10 @@ A `QuestPhase` has `dwUID` (unique inside its quest), `eType`, `dwFlags`, `dwAlt
 | 3 | 4,222 | 0–many | none, in all 4,222 | 4,213 never the target of a link | a final state (quest complete) |
 | 4 | 96 | at most 1 | 1–3 | 91 never the target of a link | unknown |
 
+**`dwFlags`: where a quest starts and ends.** Bit 2 marks the start phase and bit 4 an end phase. Checked on the 211 quests of all chains (QD5): each has exactly one phase with bit 2 and one to four with bit 4, and in every one of them links lead from the first to at least one of the second. In 82 of them the start phase is not the first in the array. The viewer starts there (`viewer/quest_chains.gd`).
+
+An end phase can hold several sets. The one that gives the quest's reward (`bGiveFirstTimeReward`) usually stands beside hidden ones (`eIndicatorType` 3). HYPOTHESIS: the set with the reward ends the quest.
+
 ## QD3. Callback sets, objectives and links
 
 A phase holds 0–26 **callback sets** (27,324 in all); 5,970 phases have more than one. A set holds:
@@ -84,6 +88,8 @@ A `QuestChainDefinition` has:
 - `arRequiredCompletedQuestChains` (76 links in 70 chains): the chain graph;
 - `snoSubzone`, `vecMarkerLocation`, `vecFlipLocation`, `dwPortalPortToDestination` (88 chains have −1);
 - two unnamed SNO arrays (`unk_87e63cb`, 110 entries; `unk_ae5705a`, 132), not yet resolved.
+
+**The campaign's order.** Type 1 chains are the campaign's, type 2 the strongholds'. Following `arRequiredCompletedQuestChains` gives one order: the prologue (7 quests), Kyovashad, then three acts in any order (Fractured Peaks, Dry Steppes, Scosglen), which all have to be done before `Conv_Kehj1`, and from there a single line through the rest of the campaign and both expansions. `viewer/quest_chains.gd` follows it; which of the three acts comes first is the player's choice in the game, and the lowest id in ours.
 
 ## QD6. What a re-implementation needs
 

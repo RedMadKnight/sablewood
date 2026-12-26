@@ -928,9 +928,9 @@ func _read_ambient(layouts: Array, known: Dictionary, amb: Dictionary, l: int, t
 func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, amb: Dictionary, l: int, tex: int, no_cap := false) -> void:
 	if act <= 0 or amb.has(act) or known.has(act):
 		return
-	# past the cap only people and doors (actors with DoorGizmoData: the hero's way
+	# past the cap only people, monsters (a quest wants them dead: the villagers of quest 449860) and doors (actors with DoorGizmoData: the hero's way
 	# through walls, operated by the player) are still read
-	if not no_cap and amb.size() + known.size() >= AMBIENT_MAX and not people.has(act) and not Game.storage.record_json(act).contains("DoorGizmoData"):
+	if not no_cap and amb.size() + known.size() >= AMBIENT_MAX and not people.has(act) and fight.monster(act).is_empty() and not Game.storage.record_json(act).contains("DoorGizmoData"):
 		amb[act] = _body_alone(act)
 		return
 	var ai: Dictionary = Game.storage.actor_animations(act)

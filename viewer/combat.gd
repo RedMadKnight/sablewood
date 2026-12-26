@@ -439,7 +439,7 @@ func monster(actor: int) -> Dictionary:
 	if actor > 0 and not (r is Dictionary):
 		return out   # not read this time: asked again, not kept as "no monster"
 	var md = r.get("ptMonsterData") if r is Dictionary else null
-	if md is Array and not md.is_empty() and md[0] is Dictionary and int(md[0].get("fIsNPC", 0)) == 0:
+	if md is Array and not md.is_empty() and md[0] is Dictionary and not Stats.is_person(r):
 		var m: Dictionary = md[0]
 		out = {"actor": actor, "attacks": [], "attack": {}, "walk": 0.0, "run": 0.0, "sprint": 0.0,
 			"corpse_stay": float(r.get("flFadeCorpseTimeUntilFade", 0.0)), "corpse_fade": float(r.get("flFadeCorpseTime", 0.0)),

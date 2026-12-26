@@ -1,0 +1,282 @@
+extends SceneTree
+## Check of side_quests.gd on made-up records: a small quest runs beside the main one and the main one hears 41.
+##   godot --headless --path . --script res://viewer/checks/check_side_quests.gd
+## No game files are read. The runner's three hooks (signal posted, its emission, snoQuest in _matches) are put
+## in here while quest_runner.gd does not have them.
+var passed := 0
+var failed := 0
+var Runner
+var Sides
+
+
+class Store extends RefCounted:
+	var records := {}
+	func record_json(id: int) -> String:
+		return JSON.stringify(records.get(id, null))
+	func texts(_id: int) -> Dictionary:
+		return {}
+	func text(_id: int, _label: String) -> String:
+		return ""
+	func sno_info(id: int) -> Dictionary:
+		return {"name": str(id)}
+	func toc_entries(group: int) -> Array:
+		return [{"id": 500}] if group == 96 else []
+
+
+class Folk extends Node:
+	var actors: Array = []
+	var doors := {}
+
+
+class Hero extends Node3D:
+	signal arrived
+	signal interacted(a: Dictionary)
+	var controlled := true
+	var ambient = null
+	var combat = null
+	var talk_spots: Array = []
+	var level := 1
+
+
+func ok(cond: bool, what: String) -> void:
+	if cond:
+		passed += 1
+		print("  ok    ", what)
+	else:
+		failed += 1
+		print("  FAIL  ", what)
+
+
+# ---- made-up records ----
+var _uid := 1000
+
+func flt(kind: String, more := {}) -> Dictionary:
+	var d := {"__type": "ScriptEventParam" + kind}
+	d.merge(more)
+	return d
+
+func cb(type: int, filters := [], shown := false, need := 1) -> Dictionary:
+	_uid += 1
+	return {"dwUID": _uid, "nNeeded": need, "eIndicatorType": 2 if shown else 3, "arSnonameTokens": [],
+		"tScriptMessageMap": {"eEventType": type, "arEventFilters": filters.map(func(f): return {"pMessageFilter": [f]})}}
+
+func way(callbacks: Array, to := -1) -> Dictionary:
+	return {"arCallbacks": callbacks, "ptLink": [{"dwDestinationPhaseUID": to}] if to >= 0 else []}
+
+func phase(uid: int, flags: int, sets: Array) -> Dictionary:
+	return {"dwUID": uid, "dwFlags": flags, "eType": 0, "arCallbackSets": sets}
+
+func quest(phases: Array) -> Dictionary:
+	return {"arQuestPhases": phases, "eRepeatType": 0}
+
+func done_of(id: int) -> Dictionary:
+	return cb(41, [flt("Quest", {"snoQuest": {"sno": id, "name": ""}})])
+
+func says(text: String) -> Dictionary:
+	return cb(36, [flt("String", {"szString": text}), flt("AllowAny")])
+
+func group(type: int, shown := false, need := 1) -> Dictionary:
+	return cb(type, [flt("ActorGroup", {"gbidActorGroup": "0xa"})], shown, need)
+
+
+func _initialize() -> void:
+	create_timer(60.0).timeout.connect(func(): print("check: time limit, quitting"); quit(3))
+	_run()
+
+
+# The main runner of a made-up quest with its small ones beside it.
+func _play(store, id: int, markers := {}, book := {}) -> Array:
+	var hero := Hero.new()
+	root.add_child(hero)
+	var folk := Folk.new()
+	folk.set_meta("townsfolk", true)   # nobody to stand
+	hero.add_child(folk)
+	hero.ambient = folk
+	var r = Runner.new()
+	r.quest_id = id
+	r.book = book
+	root.add_child(r)
+	r.setup(store, hero, store.records[id], {}, markers)
+	var s = Sides.new()
+	r.add_child(s)
+	s.attach(r)
+	await _frames(5)
+	var tries := 0   # the records are read by the worker
+	while tries < 2000 and (not s._reading.is_empty() or s.sides.values().any(func(q): return q.links == null)):
+		tries += 1
+		await process_frame
+	await _frames(3)
+	return [r, s, hero, folk]
+
+
+func _frames(n: int) -> void:
+	for i in n:
+		await process_frame
+
+
+func _hooked():
+	var base = load("res://viewer/quest_runner.gd")
+	var has := false
+	for sg in base.get_script_signal_list():
+		has = has or String(sg.name) == "posted"
+	if has:
+		print("the runner has its hooks")
+		return base
+	print("the runner has no hooks yet: put in here")
+	var g := GDScript.new()
+	g.source_code = """extends "res://viewer/quest_runner.gd"
+signal posted(type: int, params: Dictionary)
+func _post(type: int, params: Dictionary) -> void:
+	if current >= 0:
+		posted.emit(type, params)
+	super(type, params)
+func _matches(mm: Dictionary, params: Dictionary) -> bool:
+	for f in mm.get("arEventFilters", []):
+		for pf in f.get("pMessageFilter", []):
+			if pf is Dictionary and pf.has("snoQuest") and _sno(pf.snoQuest) != int(params.get("quest", -2)):
+				return false
+	return super(mm, params)
+"""
+	return g if g.reload() == OK else null
+
+
+func _run() -> void:
+	await process_frame
+	# loaded here: these name the autoload Game, which stands only now
+	load("res://viewer/voice_lines.gd").finding = true   # no read of the voice's language
+	Runner = _hooked()
+	Sides = load("res://viewer/side_quests.gd")
+	if Runner == null or Sides == null:
+		print("check_side_quests: a script did not load")
+		quit(2)
+		return
+	var store := Store.new()
+	store.records[500] = {"arSteps": [{"snoQuest": {"sno": 300}}], "arRequiredCompletedQuestChains": [], "eQuestChainType": 1}
+	# 200: a message, a group to fall, a countdown, the end
+	store.records[200] = quest([phase(9, 4, [way([cb(74)])]), phase(0, 2, [way([says("GO")], 5)]),
+		phase(5, 0, [way([group(0)]), way([group(45, true)], 7), way([says("AGAIN")], 0)]),
+		phase(7, 16, [way([cb(66, [flt("GameTime", {"flTime": 10})])]), way([cb(66, [flt("GameTime", {"flTime": 0})])], 9)])])
+	store.records[100] = quest([phase(0, 2, [way([done_of(200)], 10), way([done_of(300)], 11)]), phase(10, 4, [way([says("never")])]), phase(11, 0, [way([says("never")])])])
+
+	print("a small quest from its start to event 41")
+	var p: Array = await _play(store, 100)
+	var r = p[0]
+	var s = p[1]
+	ok(s.sides.has(200) and s.sides.size() == 1, "the small quest runs; the chain's quest does not")
+	if not s.sides.has(200):
+		_end()
+		return
+	var q = s.sides[200]
+	ok(q.current == 0, "it starts in the phase its record marks")
+	ok(int(r.book.tracked) == 100, "the book tracks the main quest")
+	var foe := {"actor": 7, "node": Node3D.new(), "player": self, "dead": false, "actor_groups": ["0xa"]}
+	root.add_child(foe.node)
+	p[3].actors.append(foe)
+	q._process(1.0)
+	ok(q.current == 0, "no message before its time")
+	q._process(100.0)
+	ok(q.current == 5, "the start's message is stood in for")
+	q._process(100.0)
+	q._process(100.0)
+	ok(q.current == 5, "a living group holds it, and the message that leads back is not sent")
+	r._post(0, {"actor": 7, "groups": ["0xa"]})
+	var hit := 0
+	for k in q.counts:
+		hit += int(q.counts[k])
+	ok(hit == 1, "a kill told to the main quest is counted")
+	foe.dead = true
+	r._post(45, {"groups": ["0xa"]})   # quest_runner.gd _kill_posted tells it at the last one's death
+	q._process(1.0)
+	ok(q.current == 7, "the group has fallen")
+	q._process(q.countdown() - 5.0)
+	ok(q.current == 7 and q.counts.size() == 1, "ten seconds left are counted, the phase goes on")
+	ok(r.current == 0, "the main quest still waits")
+	q._process(6.0)
+	await _frames(3)
+	ok(r.current == 10, "the countdown over, the small quest ends and the main one goes on (41)")
+	ok(s.sides.is_empty() and 200 in r.book.done and not (100 in r.book.done), "the book has the small quest as completed")
+	ok(not r.book.active.any(func(a): return int(a.quest) == 200), "and no longer as taken")
+
+	print("completed before")
+	p = await _play(store, 100, {}, {"done": [300], "active": [], "tracked": -1})
+	ok(p[0].current == 11, "a completed quest is told of at once, by its own number")
+
+	print("markers, linked markers, filters we cannot judge")
+	# marker 1 places the quest and is linked to 2 (a trigger) and 3
+	store.records[600] = {"tMarkerSet": [{"nID": 1, "ptMarkerLinks": [{"nMarkerID": 2}, {"nMarkerID": 3}]}, {"nID": 2}, {"nID": 3}]}
+	var linked := flt("LinkedMarkerInGroup", {"szGroup": "Trigger", "idValue": 0})
+	store.records[201] = quest([phase(0, 2, [way([cb(52, [flt("Player"), linked])], 1)]),
+		phase(1, 0, [way([cb(51, [flt("FloatRangeInside", {"flRange": 6}), linked])], 2)]),
+		phase(2, 0, [way([cb(0, [linked])], 3)]), phase(3, 0, [way([cb(46, [])], 4)]), phase(4, 4, [way([cb(18)])])])
+	store.records[101] = quest([phase(0, 2, [way([done_of(201)], 1)]), phase(1, 4, [way([says("never")])])])
+	var marks := {"600:1": {"position": Vector3(50, 0, 0), "sno": 201, "name": "q"},
+		"600:2": {"position": Vector3(30, 0, 0), "sno": 9, "name": "Trigger_Sphere_8m"}, "600:3": {"position": Vector3.ZERO, "sno": 8, "name": "Spawner"}}
+	p = await _play(store, 101, marks)
+	r = p[0]
+	s = p[1]
+	q = s.sides.get(201)
+	ok(q != null and q.links != null and q.links.to == ["600:2", "600:3"], "the linked markers are found")
+	if q == null or q.links == null:
+		_end()
+		return
+	q._process(1.0)
+	ok(q.current == 0, "a linked marker that is no trigger does not count")
+	p[2].position = Vector3(24, 0, 0)
+	q._process(1.0)
+	ok(q.current == 1, "the linked trigger is reached")
+	p[2].position = Vector3(45, 0, 0)
+	q._process(1.0)
+	ok(q.current == 2, "within the range of the quest's own marker")
+	r._post(0, {"actor": 7, "groups": []})
+	q._process(100.0)
+	ok(q.current == 2, "a kill of a linked marker's monster is not guessed")
+	var w: Array = s.waits()
+	ok(w.size() == 1 and not w[0].seen and w[0].ahead and int(w[0].type) == 0, "waits() names it as not seen")
+	ok(s.push(201) == "0" and q.current == 3, "push() takes it on")
+	ok(s.push(201) == "46" and q.current == 4, "and again")
+	s.push(201)
+	await _frames(3)
+	ok(r.current == 1, "pushed past its end phase, the main quest hears of it")
+
+	print("the hero's use, a message at a trigger, a phase from the book")
+	store.records[202] = quest([phase(0, 2, [way([cb(52, [flt("MarkerHandle", {"eParamType": 34, "tMarkerHandle": {"snoMarkerSet": {"sno": 600}, "nID": 3}})])]), way([says("GO")], 1)]),
+		phase(1, 0, [way([cb(32, [flt("Actor", {"snoActor": {"sno": 77}})], true, 2)], 2)]), phase(2, 4, [])])
+	store.records[102] = quest([phase(0, 2, [way([done_of(202)], 1)]), phase(1, 4, [way([says("never")])])])
+	marks = {"600:3": {"position": Vector3(100, 0, 0), "sno": 9, "name": "Trigger_Sphere_8m"}, "600:5": {"position": Vector3(5, 0, 0), "sno": 77, "name": "Lever"}}
+	p = await _play(store, 102, marks)
+	r = p[0]
+	s = p[1]
+	q = s.sides.get(202)
+	if q == null:
+		ok(false, "the third small quest runs")
+		_end()
+		return
+	q._process(100.0)
+	ok(q.current == 0, "the message waits for the hero at the trigger")
+	p[2].position = Vector3(97, 0, 0)
+	q._process(1.0)
+	ok(q.current == 1, "and goes out once he is there")
+	await _frames(2)
+	ok(Vector3(5, 0, 0) in p[2].talk_spots, "what is to be used can be clicked")
+	var lever := {"actor": 77, "node": Node3D.new()}
+	root.add_child(lever.node)
+	lever.node.position = Vector3(5, 0, 0)
+	p[2].interacted.emit({"actor": 78, "node": lever.node})
+	p[2].interacted.emit(lever)
+	await _frames(3)
+	ok(q.current == 1 and int(q.counts.values().max()) == 1, "one of two uses, another actor's not counted")
+	var kept: Dictionary = r.to_save()
+	r.queue_free()
+	await _frames(3)
+	p = await _play(store, 102, marks, kept)
+	q = p[1].sides.get(202)
+	ok(q != null and q.current == 1 and int(q.counts.values().max()) == 1, "a new runner takes it up where the book has it")
+	p[2].interacted.emit(lever)
+	await _frames(4)
+	ok(p[0].current == 1, "the second use ends it")
+	_end()
+
+
+func _end() -> void:
+	print("side quests: %d passed, %d failed" % [passed, failed])
+	quit(1 if failed > 0 else 0)

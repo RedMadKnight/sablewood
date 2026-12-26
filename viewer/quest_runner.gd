@@ -33,6 +33,7 @@ const Rules = preload("res://viewer/rules.gd")
 const Talks = preload("res://viewer/talks.gd")
 const GameText = preload("res://viewer/game_text.gd")   # the game's text markup, made plain
 const Townsfolk = preload("res://viewer/townsfolk.gd")
+const Chains = preload("res://viewer/quest_chains.gd")   # the phase a quest starts in
 const Ledger = preload("res://viewer/quest_ledger.gd")   # the hero's quest book (its shape is ours)
 const VoiceLines = preload("res://viewer/voice_lines.gd")   # a line's length from its record
 
@@ -45,7 +46,8 @@ var STAND_IN: float:      # s after which the server's messages of a phase are s
 	get: return Rules.num("quests.stand_in_seconds", 4.0)
 var FORCE_AFTER: float:   # s a phase waits after its walk before auto takes its way on
 	get: return Rules.num("quests.force_after", 6.0)
-const EVENT_NAMES := {0: "kill", 11: "conversation", 32: "interact", 36: "script message", 49: "enter world",
+const USES := [32, 78]   # the player uses an actor (HYPOTHESIS for 78: its filters name a gizmo by its marker or its actor)
+const EVENT_NAMES := {0: "kill", 11: "conversation", 23: "buy an item", 32: "interact", 45: "group fallen", 51: "within a distance", 78: "use", 36: "script message", 49: "enter world",
 	50: "in area", 52: "reach marker", 60: "marker event", 72: "area event", 74: "phase start"}
 # subtitles: reading time (ours: the records' display times are not understood)
 var CHARS_PER_SECOND: float:
@@ -55,6 +57,8 @@ var LINE_LEAST: float:    # ours: s the shortest line stays
 
 signal phase_changed(uid: int, header: String)
 signal finished
+signal posted(type: int, params: Dictionary)   # every event, for side_quests.gd
+var side = null          # side_quests.gd: the small quests inside this one (the prologue sets it)
 signal cutscene(effect_group: int)   # G9: play this in-game cutscene, then call cutscene_done
 signal line(speaker: String, text: String)   # "" when a conversation ends
 # The same line with what its showing needs (talk_ui.gd): the conversation's eConvType, the shown
@@ -151,11 +155,9 @@ func setup(p_storage, p_hero: Node3D, p_quest: Dictionary, p_texts: Dictionary, 
 	texts = p_texts
 	markers = p_markers
 	level_area = _sno(quest.get("snoLevelArea"))
-	var first := -1
 	for ph in quest.get("arQuestPhases", []):
 		phases[int(ph.dwUID)] = ph
-		if first < 0:
-			first = int(ph.dwUID)
+	var first: int = Chains.start_phase(quest)
 	hero.arrived.connect(_on_arrived)
 	# a monster's death (combat.gd `killed`) is the quest's kill event, type 0
 	if hero.get("combat") != null:
@@ -259,6 +261,8 @@ func _enter(uid: int) -> void:
 		return
 	current = uid
 	counts.clear()
+	_goods_asked(uid)
+	_message_waits = false
 	var h := header()
 	print("quest: phase %d \"%s\"" % [uid, h])
 	var ts := Time.get_ticks_usec()
@@ -329,13 +333,18 @@ func _enter(uid: int) -> void:
 	# actor. A click on that actor sends the hero there (hero.gd); _on_interacted then counts it.
 	if hero != null and "talk_spots" in hero:
 		var spots := []
+		var things := []
 		for cs in phases[uid].get("arCallbackSets", []):
 			for cb in cs.get("arCallbacks", []):
 				var ty := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
 				var mk2 := _marker_of(cb)
-				if (ty == 11 or ty == 32) and markers.has(mk2):
+				if (ty == 11 or ty in USES) and markers.has(mk2):
 					spots.append(markers[mk2].position)
+					if ty in USES:
+						things.append({"at": markers[mk2].position, "actor": int(markers[mk2].get("sno", -1))})
 		hero.talk_spots = spots
+		if hero.get("ambient") != null and is_instance_valid(hero.ambient) and hero.ambient.has_method("set_spot_things"):
+			hero.ambient.set_spot_things(things)
 		if hero.has_signal("interacted") and not hero.interacted.is_connected(_on_interacted):
 			hero.interacted.connect(_on_interacted)
 	_log_offers(uid)
@@ -462,7 +471,7 @@ func _marker_of(cb: Dictionary) -> String:
 	# G9: an interaction (eEventType 32) with an actor names the actor alone
 	# (ScriptEventParamActor.snoActor, no tMarkerHandle: quest 449860, callback 122). Ours: its
 	# place is the marker that places that actor
-	if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 32:
+	if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in USES:
 		var a := _actor_of(cb)
 		if a > 0:
 			for k in markers:
@@ -490,6 +499,57 @@ func _on_arrived() -> void:
 	_stand_in_messages(current)
 
 
+# Ours: a message comes after what the player himself is shown to do in the phase (eIndicatorType 2: a talk, an
+# item taken or bought, an interaction): "HasKey" (quest 449860, phase 105) not before the key is his. One such thing
+# is enough: phase 39 of quest 669615 shows five talks, one for each sin he may burn (HYPOTHESIS: he picks one).
+const OWN_DOINGS := [11, 18, 23, 32, 78]
+var _message_waits := false
+
+func _own_doing(uid: int) -> bool:
+	var any := false
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			if int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in OWN_DOINGS:
+				if int(counts.get(int(cb.dwUID), 0)) > 0:
+					return true
+				any = true
+	return not any
+
+
+# Event 18, an item obtained ("Zabierz ze zwłok Vani: ..."): no record says where the item lies. OURS: the thing used
+# in a phase that waits for an item gives it.
+func _hand_items() -> void:
+	for cs in phases[current].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) != 18 or int(counts.get(int(cb.dwUID), 0)) > 0:
+				continue
+			for f in cb.tScriptMessageMap.get("arEventFilters", []):
+				for pf in f.get("pMessageFilter", []):
+					var sno: int = _sno(pf.get("snoItem")) if pf is Dictionary else -1
+					if sno <= 0 or items == null or inventory == null or _has_item(sno):
+						continue
+					var inst: Dictionary = items.roll(sno, int(hero.get("level")), hash([quest_id, sno]))
+					var left := int(inventory.add(inst)) if not inst.is_empty() else 1
+					print("quest: item %d (%s) %s" % [sno, String(inst.get("name", "?")), "taken" if left == 0 else "could not be taken"])
+
+
+func _has_item(sno: int) -> bool:
+	return inventory.TABS.any(func(tab): return inventory.cells(tab).any(func(c): return c is Dictionary and int(c.get("sno", 0)) == sno))
+
+
+# The items the phase waits for (event 18) that are in his bag, looked at now and then.
+func _items_had() -> bool:
+	for cs in phases[current].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 18 and int(counts.get(int(cb.dwUID), 0)) == 0:
+				for f in cb.tScriptMessageMap.get("arEventFilters", []):
+					for pf in f.get("pMessageFilter", []):
+						if pf is Dictionary and _sno(pf.get("snoItem")) > 0 and _has_item(_sno(pf.snoItem)):
+							_post(18, {"item": _sno(pf.snoItem)})
+							return true
+	return false
+
+
 # Ours: the script messages the phase waits for (the game's server scripts send them).
 func _stand_in_messages(uid: int) -> void:
 	if uid != current or uid == _led_uid:
@@ -497,6 +557,10 @@ func _stand_in_messages(uid: int) -> void:
 	_want_monsters(uid)
 	if auto:
 		get_tree().create_timer(FORCE_AFTER).timeout.connect(_force_on.bind(uid))
+	if not auto and not _own_doing(uid):
+		_message_waits = true   # _process asks again
+		return
+	_message_waits = false
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			var mm: Dictionary = cb.get("tScriptMessageMap", {})
@@ -613,6 +677,9 @@ func _auto_fells(uid: int) -> bool:
 func _post(type: int, params: Dictionary) -> void:
 	if current < 0:
 		return
+	posted.emit(type, params)
+	if current < 0:
+		return
 	for cs in phases[current].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			var mm: Dictionary = cb.get("tScriptMessageMap", {})
@@ -641,12 +708,102 @@ func _post(type: int, params: Dictionary) -> void:
 			return
 	# a phase with no way on (the last, dwFlags 4 in the first quest) ends the quest once each of
 	# its callbacks has had its events
-	if linked == 0:
-		for cs in phases[current].get("arCallbackSets", []):
-			for cb in cs.get("arCallbacks", []):
-				if int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)):
-					return
+	if linked == 0 and _ended():
 		_enter(-1)
+
+
+# Whether a phase with no way on has had what ends the quest: every callback of its sets, or a set that gives the
+# quest's reward (bGiveFirstTimeReward), once no talk (11) or interaction (32) shown to the player (eIndicatorType 2)
+# waits. HYPOTHESIS, from the campaign's end phases: beside the set with the reward they hold hidden ones (a sphere to
+# leave, a person to follow) that may never be had.
+func _ended() -> bool:
+	var all := true
+	var gave := false
+	var waits := false
+	for cs in phases[current].get("arCallbackSets", []):
+		var had := true
+		for cb in cs.get("arCallbacks", []):
+			if int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)):
+				had = false
+				if int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [11, 32]:
+					waits = true
+		all = all and had
+		if had and int(cs.get("bGiveFirstTimeReward", 0)) != 0:
+			gave = true
+	return all or gave and not waits
+
+
+# Event 23 (its filters: a shopkeeper's marker and an item): the item is bought there ("Kup: ..." in Kyovashad, quest
+# 654109, phase 5). The shop has it among its goods while the phase lasts (vendors.gd quest_goods).
+func _goods_asked(uid: int) -> void:
+	if vendors == null:
+		return
+	var goods := {}
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var mk := _marker_of(cb)
+			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) != 23 or not markers.has(mk) or int(counts.get(int(cb.dwUID), 0)) > 0:
+				continue
+			for f in cb.tScriptMessageMap.get("arEventFilters", []):
+				for pf in f.get("pMessageFilter", []):
+					if pf is Dictionary and _sno(pf.get("snoItem")) > 0:
+						goods.get_or_add(int(markers[mk].sno), []).append(_sno(pf.snoItem))
+	vendors.quest_wants = goods
+	if not goods.is_empty() and shop != null and not shop.bought.is_connected(_on_bought):
+		shop.bought.connect(_on_bought)
+
+
+func _on_bought(inst: Dictionary) -> void:
+	if current < 0:
+		return
+	for cs in phases[current].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var mk := _marker_of(cb)
+			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 23 and markers.has(mk) and int(markers[mk].sno) == int(shop.actor):
+				_post(23, {"item": int(inst.get("sno", 0)), "marker": mk})
+				return
+
+
+# Event 51: the hero is within ScriptEventParamFloatRangeInside.flRange of a marker, an actor or an actor of a group.
+func _within(cb: Dictionary, at: Vector3) -> bool:
+	var far := 0.0
+	var spots := []
+	for f in cb.tScriptMessageMap.get("arEventFilters", []):
+		for pf in f.get("pMessageFilter", []):
+			if not (pf is Dictionary):
+				continue
+			if pf.has("flRange"):
+				far = float(pf.flRange)
+			elif pf.has("gbidActorGroup") and not Game.busy:
+				spots = group_living(pf.gbidActorGroup).map(func(a): return (a.node as Node3D).position)
+			elif pf.has("tMarkerHandle") and markers.has(_key(pf.tMarkerHandle)):
+				spots = [markers[_key(pf.tMarkerHandle)].position]
+			elif pf.has("snoActor"):
+				for k in markers:
+					if int(markers[k].get("sno", -1)) == _sno(pf.snoActor):
+						spots.append(markers[k].position)
+	return spots.any(func(p): return at.distance_to(p) <= far)
+
+
+# Event 45 (a filter names an actor group, ScriptEventParamActorGroup): HYPOTHESIS, the last living actor of the group
+# has died. The groups are those of the markers that placed the actors (_groups_of). Asked at each death.
+var _look51 := 0.0       # s until distances are looked at again
+
+
+## The scene's living actors of an actor group.
+func group_living(group) -> Array:
+	var out := []
+	var amb = hero.get("ambient") if hero != null else null
+	if amb == null or not is_instance_valid(amb):
+		return out
+	for a in amb.actors:
+		if a.get("dead", false) or a.get("held", false) or a.get("player") == null or not is_instance_valid(a.get("node")) or not (a.node as Node3D).visible:
+			continue
+		if not a.has("actor_groups"):
+			a["actor_groups"] = _groups_of(a)
+		if (a.actor_groups as Array).has(group):
+			out.append(a)
+	return out
 
 
 # The world a phase waits to be entered (event 49 with ScriptEventParamWorld, not had yet) when
@@ -773,7 +930,11 @@ func _matches(mm: Dictionary, params: Dictionary) -> bool:
 				return false
 			if pf.has("gbidActorGroup") and not (params.get("groups", []) as Array).has(pf.gbidActorGroup):
 				return false
+			if pf.has("snoItem") and params.has("item") and _sno(pf.snoItem) != int(params.item):
+				return false
 			if pf.has("snoEffectGroup") and _sno(pf.snoEffectGroup) != int(params.get("effect_group", -2)):
+				return false
+			if pf.has("snoQuest") and _sno(pf.snoQuest) != int(params.get("quest", -2)):
 				return false
 			if pf.has("szString") and String(pf.szString) != String(params.get("string", "\u0001")):
 				return false
@@ -812,7 +973,12 @@ func _kill_posted(a: Dictionary) -> void:
 	var family := -1
 	if hero != null and hero.get("combat") != null:
 		family = int(hero.combat.monster(actor).get("family", -1))
-	_post(0, {"actor": actor, "family": family, "groups": _groups_of(a)})
+	var groups := _groups_of(a)
+	_post(0, {"actor": actor, "family": family, "groups": groups})
+	for g in groups:
+		if not group_living(g).any(func(o): return o != a):
+			print("quest: the group %s has fallen" % str(g))
+			_post(45, {"groups": [g]})
 
 
 # The actor groups of a scene actor: MarkerActorData.ptServerData[0].arActorGroups of the marker
@@ -876,11 +1042,12 @@ func _on_interacted(a: Dictionary) -> void:
 			for cb in cs.get("arCallbacks", []):
 				var mm: Dictionary = cb.get("tScriptMessageMap", {})
 				var mk := _marker_of(cb)
-				if int(mm.get("eEventType", -1)) != 32 or not markers.has(mk) or (markers[mk].position as Vector3).distance_to(pos) > AT_MARKER:
+				if not (int(mm.get("eEventType", -1)) in USES) or not stands_at(a, mk):
 					continue
 				if int(counts.get(int(cb.dwUID), 0)) == 0:
 					print("quest: the player interacted with %s" % String(markers[mk].name))
-					_post(32, {"actor": _actor_of(cb), "marker": mk})
+					_hand_items()
+					_post(int(mm.eEventType), {"actor": _actor_of(cb), "marker": mk})
 					return
 	var on_offer := _talks_of(a)
 	# a person of service (vendors.gd) opens its screen (ui_vendor.gd), unless a talk of a quest
@@ -937,6 +1104,19 @@ func _log_offers(uid: int) -> void:
 # ours (rule talks.at_marker): m within which an actor stands on a marker (the stocks' monk is 0.9 m from Oswen)
 var AT_MARKER: float:
 	get: return Rules.num("talks.at_marker", 0.3)
+# ours (rule talks.own_marker): the same for the very actor the marker places: a gate's middle is 0.36 m from its marker
+var OWN_MARKER: float:
+	get: return Rules.num("talks.own_marker", 1.0)
+
+
+## Whether a scene actor stands on the marker `mk` ("set:id").
+func stands_at(a: Dictionary, mk: String) -> bool:
+	if not markers.has(mk) or not is_instance_valid(a.get("node")):
+		return false
+	var own: bool = int(markers[mk].get("sno", -2)) == int(a.get("actor", -1))
+	return (markers[mk].position as Vector3).distance_to((a.node as Node3D).position) <= (maxf(OWN_MARKER, AT_MARKER) if own else AT_MARKER)
+
+
 func _talks_of(a: Dictionary) -> Array:
 	var out := []
 	if not is_instance_valid(a.get("node")):
@@ -947,12 +1127,14 @@ func _talks_of(a: Dictionary) -> Array:
 			for cb in cs.get("arCallbacks", []):
 				var mm: Dictionary = cb.get("tScriptMessageMap", {})
 				var mk := _marker_of(cb)
-				if int(mm.get("eEventType", -1)) != 11 or not markers.has(mk) or (markers[mk].position as Vector3).distance_to(pos) > AT_MARKER:
+				if int(mm.get("eEventType", -1)) != 11 or not stands_at(a, mk):
 					continue
 				for f in mm.get("arEventFilters", []):
 					for pf in f.get("pMessageFilter", []):
 						if pf is Dictionary and pf.has("snoConversation") and not talked.has(_sno(pf.snoConversation)):
 							out.append({"conv": _sno(pf.snoConversation), "marker": mk, "quest": true})
+	if side != null:
+		out.append_array(side.talks_at(pos))
 	if talks != null and not a.get("leading", false) and not a.get("dead", false):
 		for conv in talks.of_actor(int(a.get("actor", -1))):
 			var have := false
@@ -1003,10 +1185,28 @@ func _process(_dt: float) -> void:
 	if current < 0 or hero == null or talking:
 		return
 	var at: Vector3 = hero.position
+	_look51 = 0.25 if _look51 <= 0.0 else _look51 - _dt
+	if _look51 <= 0.0:
+		if inventory != null and _items_had():
+			return
+		if _message_waits and _own_doing(current):
+			_stand_in_messages(current)
+			return
 	for cs in phases[current].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			var mm: Dictionary = cb.get("tScriptMessageMap", {})
 			var type := int(mm.get("eEventType", -1))
+			if type == 51 and int(counts.get(int(cb.dwUID), 0)) == 0:
+				if _look51 <= 0.0 and _within(cb, at):
+					var pm := {}
+					for f in mm.get("arEventFilters", []):
+						for pf in f.get("pMessageFilter", []):
+							if pf is Dictionary and pf.has("gbidActorGroup"):
+								pm["groups"] = [pf.gbidActorGroup]
+					pm["marker"] = _marker_of(cb)
+					_post(51, pm)
+					return
+				continue
 			if type != 52 and type != 60 and type != 11 and type != 32 and type != 10:
 				continue
 			var mk := _marker_of(cb)

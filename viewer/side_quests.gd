@@ -1,0 +1,745 @@
+extends Node
+# The small quests inside the main one. A phase of the quest in play can wait for event 41, "quest X is complete"
+# (ScriptEventParamQuest.snoQuest), where X is no step of any chain: a holdout, an ambush, a boss's fight. This node
+# (a child of quest_runner.gd's runner) runs those X beside the main quest:
+#   - X starts when the main quest's phase waits for it, in the phase its record starts in (quest_chains.gd), or
+#     where the hero's quest book has it;
+#   - it hears the main quest's events (`posted`) and sees for itself what the runner looks for only on behalf of
+#     its own phase: markers reached, clicks, groups fallen, time;
+#   - past its end phase it goes into the book as completed and the main quest hears 41 with its number. A quest
+#     the book has as completed already, of a chain or not, is told of at once.
+#
+# Each small quest is a runner of the same script (Side below extends quest_runner.gd), so counting, filters, groups
+# (45) and texts are the main quest's own code.
+#
+# Beyond the runner's events. HYPOTHESES, read from the filters and from how the phases are linked:
+#   13  ScriptEventParamTimeInterval.flTimeInterval: every that many seconds of the phase;
+#   14  ScriptEventParamGameTime.flTime: the phase has lasted that many seconds;
+#   66  ScriptEventParamGameTime.flTime: that many seconds are left of the phase's countdown, 0: it is over. The
+#       phases that ask for 66 are those with bit 16 in QuestPhase.dwFlags (66 of the 67 with the bit, in the
+#       records of the chains' quests and the small ones). No field with the countdown's length was found: OURS,
+#       the rule quests.timed_phase_seconds, or the longest time the phase names if that is longer;
+#   51  ScriptEventParamFloatRangeInside.flRange: the hero is within that many metres of the marker, actor or group
+#       named, else of the quest's own marker;
+#   ScriptEventParamLinkedMarkerInGroup.szGroup: a marker linked to the quest's own (the marker that places the
+#       quest, ptMarkerLinks). The markers read do not say which link is of which group: OURS, for "reach a marker"
+#       any linked marker whose actor is a trigger will do.
+# A filter none of this can judge lets nothing through (the runner alone would let everything): the phase then waits,
+# and push() takes it on (the bot's way, or a player's in the tools).
+#
+# OURS, in place of the game's server (rule quests.side_messages): the script messages (36) a small quest waits for.
+#   - In the start phase: after quests.stand_in_seconds; where the phase also names a trigger's marker that stands
+#     in the world, once the hero has reached it.
+#   - Later: only when no way ahead is one we can see happen, and nothing the phase wants dead lives in the scene.
+#   Of several ways the one nearest the quest's end is taken, never one that leads back.
+# HYPOTHESIS: an end phase (dwFlags 4) is over when all its sets shown to the player (eIndicatorType 2) that we can
+# judge have had their events; with none such, when any other set has.
+
+const Rules = preload("res://viewer/rules.gd")
+const Chains = preload("res://viewer/quest_chains.gd")
+const Ledger = preload("res://viewer/quest_ledger.gd")
+
+const QUEST_DONE := 41
+# events passed on from the main quest; the rest a small quest sees for itself
+const PASSED := [0, 10, 11, 18, 36, 45, 49, 50, 72, 73]
+
+signal started(quest: int)
+signal phase_changed(quest: int, uid: int, header: String)
+signal finished(quest: int)
+
+var main = null          # the main quest's runner
+var sides := {}          # quest -> Side
+var _reading := {}       # quest -> true while its record is read
+var _asked := {}         # quests taken for this main quest
+
+
+## Runs beside `runner` from now on.
+func attach(runner) -> void:
+	main = runner
+	main.posted.connect(_on_posted)
+	main.phase_changed.connect(func(_uid, _head): _look())
+	main.finished.connect(_over)
+	if main.hero != null and main.hero.has_signal("interacted"):
+		main.hero.interacted.connect(_on_used)
+	_look()
+
+
+# The quests a phase of `runner` waits for (event 41) and has not had.
+static func wanted(runner) -> Array:
+	var out := []
+	for cs in runner.phases.get(runner.current, {}).get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			if int(mm.get("eEventType", -1)) != QUEST_DONE or int(runner.counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
+				continue
+			for f in mm.get("arEventFilters", []):
+				for pf in f.get("pMessageFilter", []):
+					if pf is Dictionary and pf.has("snoQuest"):
+						var id := int(pf.snoQuest.sno) if pf.snoQuest is Dictionary and pf.snoQuest.has("sno") else -1
+						if id > 0 and not (id in out):
+							out.append(id)
+	return out
+
+
+# The main quest's phase changed: those it waits for run, the others stop (the book keeps where they stood).
+func _look() -> void:
+	if main == null or not is_instance_valid(main):
+		return
+	var want := wanted(main)
+	for id in sides.keys():
+		if not (id in want):
+			_drop(id)
+	for id in want:
+		if Ledger.is_completed(main.book, id):
+			_tell.call_deferred(id)
+		elif not sides.has(id) and not _reading.has(id):
+			_start(id)
+
+
+func _start(id: int) -> void:
+	_reading[id] = true
+	var st = main.storage
+	var got = await main._on_worker(func():
+		for c in Chains.read(st).values():
+			if id in c.steps:
+				return null   # a chain's quest: played as a main one
+		return [JSON.parse_string(st.record_json(id)), st.texts(id)])
+	_reading.erase(id)
+	if main == null or not is_instance_valid(main) or not (id in wanted(main)) or sides.has(id):
+		return
+	if got == null or not (got[0] is Dictionary):
+		print("side quest: %d is %s: not run beside" % [id, "a chain's" if got == null else "not read"])
+		return
+	begin(id, got[0], got[1])
+
+
+## Starts quest `id` of record `record` (read already).
+func begin(id: int, record: Dictionary, texts: Dictionary) -> void:
+	var s := Side.new()
+	s.name = "quest_%d" % id
+	s.owner_node = self
+	s.main = main
+	s.quest_id = id
+	s.quest = record
+	s.texts = texts
+	s.storage = main.storage
+	s.hero = main.hero
+	s.book = main.book
+	s.markers = main.markers               # the same dictionaries: what changes there changes here
+	s.placed_markers = main.placed_markers
+	s._set_groups = main._set_groups
+	for ph in record.get("arQuestPhases", []):
+		s.phases[int(ph.dwUID)] = ph
+	s.monster_wanted.connect(func(actor, at): main.monster_wanted.emit(actor, at))
+	sides[id] = s
+	_asked[id] = true
+	add_child(s)
+	started.emit(id)
+	s.begin()
+
+
+func _drop(id: int) -> void:
+	var s = sides.get(id)
+	sides.erase(id)
+	if s != null and is_instance_valid(s):
+		s.current = -1
+		s.queue_free()
+
+
+# The main quest is over: what was not completed of its small ones is no longer in the book.
+func _over() -> void:
+	for id in sides.keys():
+		_drop(id)
+	for id in _asked:
+		if not Ledger.is_completed(main.book, id):
+			var act: Array = main.book.get("active", [])
+			for i in range(act.size() - 1, -1, -1):
+				if int(act[i].get("quest", -1)) == id:
+					act.remove_at(i)
+	_asked.clear()
+
+
+# A small quest passed its end phase.
+func _done(s) -> void:
+	var id: int = s.quest_id
+	_drop(id)
+	var hero = main.hero
+	var level := int(hero.get("level")) if hero != null and "level" in hero else 1
+	var fight = hero.get("combat") if hero != null else null
+	var need := int(fight.stats.xp_to_next(level)) if fight != null and fight.get("stats") != null else 0
+	var qc: Dictionary = Ledger.complete(main.book, s.quest, id, level, need)
+	print("side quest: %d is complete" % id)
+	for rw in qc.rewards:
+		main._give(rw, level)
+	finished.emit(id)
+	_tell.call_deferred(id)
+
+
+# Event 41 to the main quest and to the small ones. Always deferred: a small quest can end within the main quest's
+# own _post, which must first be through with its event.
+func _tell(id: int) -> void:
+	if main == null or not is_instance_valid(main):
+		return
+	for s in sides.values():
+		if id in wanted(s):
+			s._post(QUEST_DONE, {"quest": id})
+	if id in wanted(main):
+		main._post(QUEST_DONE, {"quest": id})
+
+
+func _on_posted(type: int, params: Dictionary) -> void:
+	if not (type in PASSED):
+		return
+	# the runner also posts its quest's own level area as each phase begins (ours there); here only the real ones
+	if type == 50 and not (int(params.get("level_area", -1)) in main.areas_now):
+		return
+	for s in sides.values():
+		if is_instance_valid(s) and s.current >= 0:
+			s._post(type, params)
+
+
+# The hero used an actor (hero.gd): event 32 for the small quests.
+func _on_used(a: Dictionary) -> void:
+	await main._storage_free()   # the actor's groups may be read
+	if main == null or not is_instance_valid(main) or main.talking or not is_instance_valid(a.get("node")):
+		return
+	for s in sides.values():
+		if is_instance_valid(s) and s.current >= 0:
+			s.used(a)
+
+
+## The talks of small quests with the person at `pos` ([{conv, marker, quest}], as quest_runner.gd _talks_of).
+func talks_at(pos: Vector3) -> Array:
+	var out := []
+	for s in sides.values():
+		for w in s.waits():
+			if int(w.type) == 11 and w.at != null and (w.at as Vector3).distance_to(pos) <= main.AT_MARKER and not main.talked.has(int(w.conversation)):
+				out.append({"conv": int(w.conversation), "marker": String(w.marker), "quest": true})
+	return out
+
+
+## What the small quests wait for now (the bot, the screen): each quest_runner callback not had yet as
+## {quest, phase, callback, type, shown, ahead (its set leads on or ends the quest), seen (we can judge it), have, need,
+## marker, at (Vector3 or null), actor, groups, conversation}.
+func waits() -> Array:
+	var out := []
+	for s in sides.values():
+		out.append_array(s.waits())
+	return out
+
+
+## Takes a small quest's phase on as if its nearest way to the end had been had; the events stood in for, "" if none.
+func push(id: int) -> String:
+	return sides[id].push() if sides.has(id) else ""
+
+
+func _process(_dt: float) -> void:
+	# where the hero can use or talk to something for a small quest (the runner sets the list anew with its phases)
+	if main == null or not is_instance_valid(main) or main.hero == null or not is_instance_valid(main.hero) or not ("talk_spots" in main.hero):
+		return
+	for s in sides.values():
+		for at in s.spots:
+			if not (at in main.hero.talk_spots):
+				main.hero.talk_spots.append(at)
+
+
+# ---- one small quest ----
+
+class Side extends "res://viewer/quest_runner.gd":
+	const SEEN := [0, 10, 11, 13, 14, 18, 32, 36, 41, 45, 49, 50, 51, 52, 60, 66, 72, 73, 74]
+	const REACHES := [52, 60]
+	# what _matches can judge; a filter of another kind lets nothing through
+	const JUDGED := ["AllowAny", "Item", "Player", "Self", "MarkerHandle", "LevelArea", "World", "Conversation", "Actor",
+		"MonsterFamilyArchetypeRarity", "ActorGroup", "EffectGroup", "String", "Quest", "GameTime", "TimeInterval"]
+	const LINKED := "LinkedMarkerInGroup"
+	const INSIDE := "FloatRangeInside"
+	const PRE := "ScriptEventParam"
+
+	var owner_node = null
+	var main = null
+	var spots := []            # where the phase waits for a talk or a use
+	var links = null           # {at, to}: the quest's own marker and those linked to it; null: not read
+	var _in_phase := 0.0
+	var _sent := false         # this phase's stand-in messages went out
+	var _ends := {}            # phase -> links to the nearest end phase
+	const EVERY := 0.2         # ours: s between looks round
+	var _gone := 0.0
+
+	func begin() -> void:
+		_ends = distances(phases)
+		_read_links()
+		var from: int = Chains.start_phase(quest)
+		var st: Dictionary = Ledger.state_of(book, quest_id)
+		if phases.has(int(st.get("phase", -1))):
+			from = int(st.phase)
+		var had: Dictionary = Ledger.counts_of(st)
+		print("side quest: %d starts in phase %d" % [quest_id, from])
+		_enter(from)
+		if current == from and not had.is_empty():
+			for k in had:
+				counts[int(k)] = maxi(int(counts.get(int(k), 0)), int(had[k]))
+			_post(-1, {})
+
+	# Links to an end phase, by phase.
+	static func distances(all: Dictionary) -> Dictionary:
+		var out := {}
+		for u in all:
+			if int(all[u].get("dwFlags", 0)) & Chains.ENDS:
+				out[u] = 0
+		var more := true
+		while more:
+			more = false
+			for u in all:
+				for cs in all[u].get("arCallbackSets", []):
+					for l in cs.get("ptLink", []):
+						var d := int(out.get(int(l.dwDestinationPhaseUID), 1 << 20)) + 1
+						if d < int(out.get(u, 1 << 20)):
+							out[u] = d
+							more = true
+		return out
+
+	# The quest's own marker and the markers linked to it, by the world's marker keys.
+	func _read_links() -> void:
+		var own := ""
+		for k in markers:
+			if int(markers[k].get("sno", -1)) == quest_id:
+				own = String(k)
+				break
+		if own == "":
+			links = {"at": null, "to": []}
+			return
+		var set_id := int(own.get_slice(":", 0))
+		var nid := int(own.get_slice(":", 1))
+		var st = storage
+		var ids = await _on_worker(func():
+			var r = JSON.parse_string(st.record_json(set_id))
+			var out := []
+			for m in (r.get("tMarkerSet", []) if r is Dictionary else []):
+				if int(m.get("nID", -1)) == nid:
+					for l in m.get("ptMarkerLinks", []):
+						out.append(int(l.get("nMarkerID", -1)))
+			return out)
+		var keys := []
+		for i in ids:
+			if markers.has("%d:%d" % [set_id, i]):
+				keys.append("%d:%d" % [set_id, i])
+		links = {"at": markers[own].position, "to": keys}
+		print("side quest: %d stands at marker %s, %d of its %d linked markers are in the world" % [quest_id, own, keys.size(), ids.size()])
+		_spots()
+
+	func _enter(uid: int) -> void:
+		if not phases.has(uid):
+			current = -1
+			spots = []
+			owner_node._done(self)
+			return
+		current = uid
+		counts.clear()
+		_in_phase = 0.0
+		_sent = false
+		_keep()
+		_spots()
+		var h := header()
+		print("side quest: %d phase %d \"%s\"" % [quest_id, uid, h])
+		owner_node.phase_changed.emit(quest_id, uid, h)
+		_post(74, {})
+		# where the hero is already (the events tell only of a change): his world and his level areas
+		if current == uid and int(main.world) > 0:
+			_post(49, {"world": int(main.world)})
+		for a in main.areas_now.duplicate():
+			if current == uid:
+				_post(50, {"level_area": int(a)})
+		if current == uid:
+			for id in owner_node.wanted(self):
+				if Ledger.is_completed(book, id):
+					owner_node._tell.call_deferred(id)
+
+	func _post(type: int, params: Dictionary) -> void:
+		var uid := current
+		var before := counts.hash()
+		super(type, params)
+		if current == uid and current >= 0 and counts.hash() != before:
+			_keep()
+
+	# Where it stands goes into the hero's book; the quest tracked stays the main one.
+	func _keep() -> void:
+		var tracked := Ledger.tracked_of(book)
+		if Ledger.state_of(book, quest_id).is_empty():
+			Ledger.assign(book, quest_id, current)
+		var needed := {}
+		for cb in _callbacks():
+			needed[int(cb.dwUID)] = int(cb.get("nNeeded", 1))
+		Ledger.set_phase(book, quest_id, current, counts, [], needed)
+		book.tracked = tracked
+
+	func _callbacks() -> Array:
+		var out := []
+		for cs in phases.get(current, {}).get("arCallbackSets", []):
+			out.append_array(cs.get("arCallbacks", []))
+		return out
+
+	static func _type(cb: Dictionary) -> int:
+		return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
+
+	static func _filters(mm: Dictionary) -> Array:
+		var out := []
+		for f in mm.get("arEventFilters", []):
+			for pf in f.get("pMessageFilter", []):
+				if pf is Dictionary:
+					out.append(pf)
+		return out
+
+	static func _kind(pf: Dictionary) -> String:
+		return String(pf.get("__type", "")).trim_prefix(PRE)
+
+	func _had(cb: Dictionary) -> bool:
+		return int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1))
+
+	func _matches(mm: Dictionary, params: Dictionary) -> bool:
+		if not super(mm, params):
+			return false
+		var names_one: bool = int(mm.get("eEventType", -1)) in [0, 32, 45, 51, 52, 60]
+		for pf in _filters(mm):
+			var k := _kind(pf)
+			if k == LINKED:
+				if not params.get("linked", false):
+					return false
+			elif k == INSIDE:
+				if not params.has("inside"):
+					return false
+			elif not (k in JUDGED):
+				return false
+			if pf.has("snoQuest") and _sno(pf.snoQuest) != int(params.get("quest", -2)):
+				return false
+			# who did it: another than the hero may be asked for (a light led to a marker)
+			if names_one and pf.has("snoActor") and _sno(pf.snoActor) != int(params.get("actor", -2)):
+				return false
+		return true
+
+	# Whether we could ever see this callback happen.
+	func _seen(cb: Dictionary) -> bool:
+		var type := _type(cb)
+		if not (type in SEEN):
+			return false
+		var place := false
+		var own := type == 51      # measured from the quest's own marker
+		for pf in _filters(cb.get("tScriptMessageMap", {})):
+			var k := _kind(pf)
+			if k == LINKED:
+				if type in REACHES and not _triggers().is_empty():
+					place = true
+				elif type != 51:
+					return false
+			elif k == INSIDE:
+				if type != 51:
+					return false
+			elif not (k in JUDGED):
+				return false
+			elif k == "MarkerHandle":
+				if type == 0:
+					return false   # a kill does not say which marker placed the dead
+				place = true
+				own = false
+			elif k == "ActorGroup":
+				place = true
+				own = false
+			elif k == "Actor":
+				if type in REACHES:
+					return false   # another than the hero is to reach it
+				own = false
+		if own:
+			return links != null and links.at != null
+		return place or not (type in REACHES)
+
+	func _triggers() -> Array:
+		var out := []
+		if links != null:
+			for k in links.to:
+				if markers.has(k) and String(markers[k].get("name", "")).to_lower().contains("trigger"):
+					out.append(k)
+		return out
+
+	func _judged(cs: Dictionary) -> bool:
+		return cs.get("arCallbacks", []).all(func(cb): return _seen(cb))
+
+	func _set_had(cs: Dictionary) -> bool:
+		return cs.get("arCallbacks", []).all(func(cb): return _had(cb))
+
+	func _ended() -> bool:
+		if not (int(phases[current].get("dwFlags", 0)) & Chains.ENDS):
+			return super()
+		var others := false
+		var shown := []
+		var any := false
+		for cs in phases[current].get("arCallbackSets", []):
+			if cs.get("arCallbacks", []).all(func(cb): return _type(cb) == 74):
+				continue
+			others = true
+			if not _judged(cs):
+				continue
+			if cs.arCallbacks.any(func(cb): return int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER):
+				shown.append(cs)
+			any = any or _set_had(cs)
+		if not others:
+			return true
+		return any if shown.is_empty() else shown.all(func(cs): return _set_had(cs))
+
+	func _process(dt: float) -> void:
+		if current < 0 or hero == null or not is_instance_valid(hero) or main == null or not is_instance_valid(main) or main.talking or links == null:
+			return
+		_gone += dt
+		if _gone < EVERY:
+			return
+		dt = _gone
+		_gone = 0.0
+		_in_phase += dt
+		for step in [_time_passes, _reached, _inside]:
+			var uid := current
+			step.call()
+			if current != uid or current < 0:
+				return
+		if current >= 0:
+			_messages()
+
+	func _count(cb: Dictionary, n := 1) -> void:
+		counts[int(cb.dwUID)] = int(counts.get(int(cb.dwUID), 0)) + n
+
+	# Events 13, 14 and 66 (see the head).
+	func _time_passes() -> void:
+		var length := -1.0
+		var hit := false
+		for cb in _callbacks():
+			var type := _type(cb)
+			if not (type in [13, 14, 66]) or _had(cb):
+				continue
+			for pf in _filters(cb.tScriptMessageMap):
+				if type == 13 and pf.has("flTimeInterval"):
+					var n := int(_in_phase / maxf(float(pf.flTimeInterval), 0.1)) - int(counts.get(int(cb.dwUID), 0))
+					if n > 0:
+						_count(cb, n)
+						hit = true
+				elif type != 13 and pf.has("flTime"):
+					if length < 0.0:
+						length = countdown()
+					var at := float(pf.flTime) if type == 14 else length - float(pf.flTime)
+					if _in_phase >= at:
+						_count(cb)
+						hit = true
+		if hit:
+			_keep()
+			_post(-1, {})
+
+	## Seconds the phase's countdown lasts.
+	func countdown() -> float:
+		var length: float = Rules.num("quests.timed_phase_seconds", 30.0)
+		for cb in _callbacks():
+			if _type(cb) == 66:
+				for pf in _filters(cb.tScriptMessageMap):
+					length = maxf(length, float(pf.get("flTime", 0.0)))
+		return length
+
+	func _flat(at: Vector3) -> float:
+		return Vector2(hero.position.x - at.x, hero.position.y - at.y).length()
+
+	# Events 52 and 60: the hero within reach of a marker (the runner looks only for its own phase's).
+	func _reached() -> void:
+		for cb in _callbacks():
+			var type := _type(cb)
+			if not (type in REACHES) or _had(cb) or not _seen(cb):
+				continue
+			var tries := []   # [position, name, params]
+			var mk := _marker_of(cb)
+			if markers.has(mk):
+				tries.append([markers[mk].position, markers[mk].name, {"marker": mk}])
+			if _filters(cb.tScriptMessageMap).any(func(pf): return _kind(pf) == LINKED):
+				for k in _triggers():
+					tries.append([markers[k].position, markers[k].name, {"marker": k, "linked": true}])
+			if _names_group(cb):
+				for pm in placed_markers:
+					tries.append([pm.position, pm.get("name", ""), {"groups": pm.get("groups", [])}])
+			for t in tries:
+				if _flat(t[0]) <= (8.0 if String(t[1]).contains("8m") else REACH) and _matches(cb.tScriptMessageMap, t[2]):
+					# (once a phase for each callback: standing there is no second time)
+					_count(cb)
+					_keep()
+					_post(-1, {})
+					return
+
+	# Event 51: the hero within flRange of what is named.
+	func _inside() -> void:
+		for cb in _callbacks():
+			if _type(cb) != 51 or _had(cb) or not _seen(cb):
+				continue
+			var range_m := 0.0
+			for pf in _filters(cb.tScriptMessageMap):
+				range_m = maxf(range_m, float(pf.get("flRange", 0.0)))
+			if _places(cb).any(func(at): return _flat(at) <= range_m):
+				_count(cb)
+				_keep()
+				_post(-1, {})
+				return
+
+	# Where a callback's marker, actor or group stands; the quest's own marker for a linked one or none named.
+	func _places(cb: Dictionary) -> Array:
+		var mk := _marker_of(cb)
+		if mk != "":
+			return [markers[mk].position] if markers.has(mk) else []
+		var actor := _actor_of(cb)
+		if actor > 0:
+			return _standing(actor).map(func(a): return (a.node as Node3D).position)
+		for pf in _filters(cb.tScriptMessageMap):
+			if pf.has("gbidActorGroup"):
+				return group_living(pf.gbidActorGroup).map(func(a): return (a.node as Node3D).position)
+		if _type(cb) in REACHES:
+			return _triggers().map(func(k): return markers[k].position)
+		return [links.at] if links != null and links.at != null else []
+
+	func _standing(actor: int) -> Array:
+		var amb = hero.get("ambient") if hero != null else null
+		if amb == null or not is_instance_valid(amb):
+			return []
+		return amb.actors.filter(func(a): return int(a.get("actor", -1)) == actor and not a.get("dead", false) and is_instance_valid(a.get("node")))
+
+	## The hero used an actor: event 32.
+	func used(a: Dictionary) -> void:
+		var pos: Vector3 = (a.node as Node3D).position
+		for cb in _callbacks():
+			if _type(cb) != 32 or _had(cb):
+				continue
+			var mk := _marker_of(cb)
+			var near: bool = markers.has(mk) and (markers[mk].position as Vector3).distance_to(pos) <= AT_MARKER
+			var params := {"actor": int(a.get("actor", -1)), "marker": mk if near else ""}
+			if _names_group(cb):
+				params["groups"] = _groups_of(a)
+			if _matches(cb.tScriptMessageMap, params):
+				print("side quest: %d: the player used actor %d" % [quest_id, int(params.actor)])
+				_post(32, params)
+				return
+
+	func _spots() -> void:
+		spots = []
+		for cb in _callbacks():
+			if not (_type(cb) in [11, 32]):
+				continue
+			var mk := _marker_of(cb)
+			if markers.has(mk):
+				spots.append(markers[mk].position)
+			if _type(cb) == 32 and _actor_of(cb) > 0:
+				for k in markers:
+					if int(markers[k].get("sno", -1)) == _actor_of(cb):
+						spots.append(markers[k].position)
+
+	# The set to go on by: the linked one whose phase is nearest the end, and nearer than this one; {} if none.
+	func _ahead() -> Dictionary:
+		var best := {}
+		var best_d := int(_ends.get(current, 1 << 20))
+		for cs in phases[current].get("arCallbackSets", []):
+			for l in cs.get("ptLink", []):
+				var d := int(_ends.get(int(l.dwDestinationPhaseUID), 1 << 20))
+				if d < best_d:
+					best_d = d
+					best = cs
+		return best
+
+	# The server's script messages, stood in for (see the head).
+	func _messages() -> void:
+		if _sent or _in_phase < STAND_IN or not Game.worker_free():
+			return
+		var ph: Dictionary = phases[current]
+		var flags := int(ph.get("dwFlags", 0))
+		_want_monsters(current)
+		if not Rules.flag("quests.side_messages", true):
+			_sent = true
+			return
+		var sets := []
+		if flags & Chains.ENDS:
+			sets = ph.get("arCallbackSets", [])
+		else:
+			var cs := _ahead()
+			if not cs.is_empty():
+				sets = [cs]
+		var asks: Array = sets.filter(func(cs): return cs.arCallbacks.any(func(cb): return _type(cb) == 36 and not _had(cb)))
+		if asks.is_empty():
+			_sent = true
+			return
+		if flags & Chains.STARTS:
+			for cb in _callbacks():   # a trigger's marker in the world: the messages wait for the hero there
+				if _type(cb) in REACHES and markers.has(_marker_of(cb)) and _seen(cb) and not _had(cb):
+					return
+		else:
+			for cs in ph.get("arCallbackSets", []):
+				if not (cs.get("ptLink", []) as Array).is_empty() and _leads_ahead(cs) and _judged(cs) \
+						and not cs.arCallbacks.any(func(cb): return _type(cb) == 36):
+					return   # there is a way the player can take himself
+			if _something_lives():
+				return
+		_sent = true
+		var uid := current
+		for cs in asks:
+			for cb in cs.arCallbacks:
+				if _type(cb) != 36 or _had(cb):
+					continue
+				for pf in _filters(cb.tScriptMessageMap):
+					if String(pf.get("szString", "")) != "" and current == uid:
+						print("side quest: %d: the message \"%s\" stood in for" % [quest_id, String(pf.szString)])
+						counts[int(cb.dwUID)] = int(cb.get("nNeeded", 1))   # all it needs at once
+		if current == uid:
+			_keep()
+			_post(-1, {})
+
+	func _leads_ahead(cs: Dictionary) -> bool:
+		return cs.get("ptLink", []).any(func(l): return int(_ends.get(int(l.dwDestinationPhaseUID), 1 << 20)) < int(_ends.get(current, 1 << 20)))
+
+	# Whether something the phase wants dead (events 0 and 45) lives in the scene.
+	func _something_lives() -> bool:
+		for cb in _callbacks():
+			if not (_type(cb) in [0, 45]):
+				continue
+			if _actor_of(cb) > 0 and not _standing(_actor_of(cb)).is_empty():
+				return true
+			for pf in _filters(cb.tScriptMessageMap):
+				if pf.has("gbidActorGroup") and not group_living(pf.gbidActorGroup).is_empty():
+					return true
+		return false
+
+	func waits() -> Array:
+		var out := []
+		if current < 0:
+			return out
+		for cs in phases[current].get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				if _had(cb):
+					continue
+				var places := _places(cb)
+				var w := {"quest": quest_id, "phase": current, "callback": int(cb.dwUID), "type": _type(cb),
+					"shown": int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER,
+					"ahead": _leads_ahead(cs) or (int(phases[current].get("dwFlags", 0)) & Chains.ENDS) != 0,
+					"seen": _seen(cb), "have": int(counts.get(int(cb.dwUID), 0)), "need": int(cb.get("nNeeded", 1)),
+					"marker": _marker_of(cb), "at": places[0] if not places.is_empty() else null, "actor": _actor_of(cb),
+					"groups": [], "conversation": -1}
+				for pf in _filters(cb.tScriptMessageMap):
+					if pf.has("gbidActorGroup"):
+						w.groups.append(pf.gbidActorGroup)
+					if pf.has("snoConversation"):
+						w.conversation = _sno(pf.snoConversation)
+				out.append(w)
+		return out
+
+	func push() -> String:
+		if current < 0:
+			return ""
+		var names := []
+		var cs := _ahead()
+		if cs.is_empty():
+			if int(phases[current].get("dwFlags", 0)) & Chains.ENDS:
+				names = _callbacks().filter(func(cb): return not _had(cb)).map(func(cb): return _type(cb))
+				print("side quest: %d ended by push, stood in for %s" % [quest_id, names])
+				_enter(-1)
+			return ", ".join(names.map(func(t): return str(t)))
+		for cb in cs.arCallbacks:
+			if not _had(cb):
+				names.append(_type(cb))
+				counts[int(cb.dwUID)] = int(cb.get("nNeeded", 1))
+		print("side quest: %d phase %d pushed on, stood in for %s" % [quest_id, current, names])
+		_post(-1, {})
+		return ", ".join(names.map(func(t): return str(t)))

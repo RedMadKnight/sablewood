@@ -824,6 +824,26 @@ func worth(instance: Dictionary) -> float:
 	return base * maxf(1.0, f)
 
 
+# What the running quest wants bought: {shopkeeper's actor SNO: [item SNOs]} (quest_runner.gd _goods_asked).
+var quest_wants := {}
+var _quest_things := {}   # item SNO -> its instance
+
+
+## The goods a shop has only for the running quest, first in its list; the ones the hero has are left out.
+func quest_goods(actor_sno: int, level: int, inventory) -> Array:
+	var out := []
+	for sno in quest_wants.get(actor_sno, []):
+		if inventory.TABS.any(func(tab): return inventory.cells(tab).any(func(c): return c is Dictionary and int(c.get("sno", 0)) == int(sno))):
+			continue
+		if not _quest_things.has(sno):
+			_quest_things[sno] = items.roll(int(sno), level, hash([actor_sno, int(sno)]))
+		var inst: Dictionary = _quest_things[sno]
+		if not inst.is_empty():
+			inst["price"] = price_buy(inst, actor_sno)
+			out.append(inst)
+	return out
+
+
 ## What one of the instance costs at a shop:
 ##     worth(instance)
 ##   x VendorDefinition.flPriceMarkup of the shop (0.1 at the weapon, armour and jewelry shops,

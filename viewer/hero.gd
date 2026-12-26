@@ -13,6 +13,7 @@ extends Node3D
 const Rules = preload("res://viewer/rules.gd")
 const Controls = preload("res://viewer/controls.gd")
 signal arrived
+signal stopped_by(a: Dictionary)   # his way ended at a closed door or a thing that breaks (quest_bot.gd: what the player would click)
 signal potion_asked   # the potion key was pressed (the play scene drinks: combat.gd drink)
 signal interacted(a: Dictionary)   # the hero reached the actor he was sent to and used it (a door, a person)
 
@@ -501,6 +502,9 @@ func _pad_primary() -> void:
 	if foe.is_empty() or _gap(foe) > Controls.close_range:
 		var best := {}
 		for a in ambient.near(position, Controls.close_range) if ambient.has_method("usable") else []:
+			if ambient.usable(a, talk_spots) and _gap(a) <= Controls.close_range and (best.is_empty() or _gap(a) < _gap(best)):
+				best = a
+		for a in ambient.get("spot_things") if ambient.get("spot_things") is Array else []:
 			if ambient.usable(a, talk_spots) and _gap(a) <= Controls.close_range and (best.is_empty() or _gap(a) < _gap(best)):
 				best = a
 		if best.is_empty() and ambient.has_method("traversal_near"):
@@ -1587,6 +1591,7 @@ func _path_step(dt: float) -> bool:
 				if controlled:
 					print("hero: the way ends at a closed door at %s" % (who.node as Node3D).position.snapped(Vector3.ONE * 0.1))
 					path_i = path.size()
+					stopped_by.emit(who)
 					return false
 				print("hero: uses the door on his way at %s" % (who.node as Node3D).position.snapped(Vector3.ONE * 0.1))
 				var keep := path
@@ -1612,6 +1617,7 @@ func _path_step(dt: float) -> bool:
 					_stops[id] = int(_stops.get(id, 0)) + 1
 					print("hero: the way ends at a thing that breaks at %s" % _middle(who).snapped(Vector3.ONE * 0.1))
 					path_i = path.size()
+					stopped_by.emit(who)
 					return false
 				if not controlled and combat != null:
 					combat.strike(who, basic_attack, level)

@@ -1,0 +1,510 @@
+extends Node
+# A player that is not there: goes through the campaign's quests one after another on foot, for finding what stops one.
+#   the play scene's --bot                      (viewer/prologue.gd; with --quest=<id> from that quest on)
+#   --bot-shots=<folder>                        a picture where he got stuck
+#   --bot-quests=<n>                            leaves after so many quests done
+#   --bot-speed=<x>                             the game's clock runs so many times faster
+#   --bot-points=<folder>                       a copy of his save at each phase (q<quest>_p<phase>.save), to go on from there
+#
+# He does only what a player can: walks (hero.gd go_to, as a click on the ground), uses doors and people (interact_with,
+# as a click on them), strikes and uses skills and potions, picks a talk of a person's list. The quest runner is as in
+# play (its `auto` is off): nothing is counted for him.
+#
+# Stuck: STUCK_AFTER s in one phase with no step nearer, no blow struck, no talk and nothing counted. He then says in the
+# log what the phase waits for and what stands there ("bot: STUCK ..."), and tries again from another side. After TRIES
+# he is helped, so the rest can be looked at too: carried to the place, then the phase is stood in for (quest_runner.gd
+# _force_on). Each help is a fault to mend: "bot: HELP ...". At each quest's end, "bot: QUEST ..." sums it up.
+
+const Rules = preload("res://viewer/rules.gd")
+const SaveGame = preload("res://viewer/save_game.gd")
+const TICK := 0.25
+var STUCK_AFTER: float:
+	get: return Rules.num("bot.stuck_seconds", 25.0)
+var TRIES: int:
+	get: return Rules.whole("bot.tries", 2)
+var FOE_NEAR: float:       # m at which he turns on a foe on his way
+	get: return Rules.num("bot.foe_near", 9.0)
+var DRINK_AT: float:       # share of life under which he drinks
+	get: return Rules.num("bot.drink_at", 0.45)
+
+var play                   # prologue.gd
+var shots := ""
+var leave_after := 0
+var points := ""
+var _wait := 0.0
+var _runner = null
+var _uid := -2
+var _still := 0.0          # s without anything gained
+var _tried := 0
+var _best := INF           # the nearest he has been to the present target
+var _aim := Vector3.INF    # the present target
+var _asked := 0.0          # s until the way is asked for again
+var _counted := 0
+var _foe = null
+var _foe_life := 0.0
+var _foe_still := 0.0
+var _left_foes := {}       # foes he gave up on (node ids)
+var _down := false
+var _walked := 0.0
+var _last := Vector3.INF
+var _quest := -1
+var _began := 0
+var _sum := {}
+var _done := 0
+var _idle_told := 0.0
+var _side := 0
+
+
+func _say(s: String) -> void:
+	print("bot: " + s)
+
+
+func _blank() -> Dictionary:
+	return {"stuck": 0, "carried": 0, "stood_in": 0, "deaths": 0, "kills": 0, "phases": 0}
+
+
+func _process(dt: float) -> void:
+	_wait -= dt
+	if _wait > 0.0:
+		return
+	_wait = TICK
+	_tick(TICK)
+
+
+func _tick(dt: float) -> void:
+	var r = play.runner
+	if r == null or not is_instance_valid(r) or play.view == null or not is_instance_valid(play.view) or play.view.hero == null or not is_instance_valid(play.view.hero):
+		_idle(dt, "no world stands")
+		return
+	var hero = play.view.hero
+	if r != _runner:
+		_runner = r
+		_uid = -2
+		r.choices.connect(_on_choices)
+		r.finished.connect(_on_finished)
+		if not hero.stopped_by.is_connected(_on_stopped):
+			hero.stopped_by.connect(_on_stopped)
+		if hero.get("combat") != null and not hero.combat.killed.is_connected(_on_killed):
+			hero.combat.killed.connect(_on_killed)
+	if int(r.quest_id) != _quest:
+		_quest = int(r.quest_id)
+		_began = Time.get_ticks_msec()
+		_sum = _blank()
+		_walked = 0.0
+		_say("QUEST %d \"%s\" begins, %s in world %d" % [_quest, String(r.texts.get("Name", "?")), hero.position.snapped(Vector3.ONE * 0.1), int(r.world)])
+	if int(r.current) != _uid:
+		_uid = int(r.current)
+		_sum.phases += 1
+		_fresh()
+		_tried = 0
+		_left_foes.clear()
+		if _uid >= 0:
+			_keep_point(_quest, _uid)
+	if _uid < 0:
+		_idle(dt, "the quest is over")
+		return
+	if hero.down:
+		if not _down:
+			_down = true
+			_sum.deaths += 1
+			_say("fell at %s in phase %d" % [hero.position.snapped(Vector3.ONE * 0.1), _uid])
+		return
+	_down = false
+	if _last != Vector3.INF:
+		_walked += minf(_last.distance_to(hero.position), 5.0)
+	_last = hero.position
+	if r.talking or not hero.controlled or not hero._crossing.is_empty():
+		_idle(dt, "talking %s, controlled %s" % [r.talking, hero.controlled])
+		return
+	_idle_told = 0.0
+	var got := 0
+	for k in r.counts:
+		got += int(r.counts[k])
+	if got != _counted:
+		_counted = got
+		_fresh()
+	if hero.life_max > 0.0 and hero.life < hero.life_max * DRINK_AT:
+		hero.act("potion")
+	if _buy(r) or _fight(hero, r, dt) or _clear_way(hero, dt):
+		return
+	_walk(hero, r, dt)
+
+
+func _fresh() -> void:
+	_still = 0.0
+	_best = INF
+	_aim = Vector3.INF
+	_asked = 0.0
+	_side = 0
+
+
+# Nothing can be done now (a cutscene, a talk, a world being read): said when it lasts.
+func _idle(dt: float, why: String) -> void:
+	var before := _idle_told
+	_idle_told += dt
+	if int(before / 60.0) != int(_idle_told / 60.0):
+		_say("waits %d s: %s" % [int(_idle_told), why])
+
+
+# ---- the fight ----
+
+# The callbacks that lead on and are not had yet, those of the set nearest to its end first.
+# With `beside`: then what is shown to the player beside them (the gate of the world a phase waits to be entered).
+func _wanted(r, beside := false) -> Array:
+	var sets := []
+	var into_world: bool = r._wanted_world(_uid) > 0
+	var for_item: bool = r.phases[_uid].get("arCallbackSets", []).any(func(cs): return cs.get("arCallbacks", []).any(func(c): return _type(c) == 18 and int(r.counts.get(int(c.dwUID), 0)) == 0))
+	for cs in r.phases[_uid].get("arCallbackSets", []):
+		var open := []
+		for cb in cs.get("arCallbacks", []):
+			if int(r.counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)):
+				open.append(cb)
+		if not open.is_empty():
+			var shown := open.any(func(c): return int(c.get("eIndicatorType", -1)) == 2)
+			# (a gate beside "enter the world W" is not shown itself: the mark is on that)
+			if beside and not shown and (cs.get("ptLink", []) as Array).is_empty() and not open.any(func(c): return _type(c) == 32 and (into_world or for_item)):
+				continue
+			sets.append({"cbs": open, "rank": (0 if not (cs.get("ptLink", []) as Array).is_empty() else 100) + (0 if shown else 10) + open.size()})
+	sets.sort_custom(func(a, b): return a.rank < b.rank)
+	var out := []
+	for s in sets:
+		if int(s.rank) >= 100 and not out.is_empty() and not beside:
+			break        # what does not lead on is left alone while something does
+		out.append_array(s.cbs)
+	return out
+
+
+func _type(cb: Dictionary) -> int:
+	return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
+
+
+func _is_foe(hero, a: Dictionary) -> bool:
+	return hero.ambient.harmable(a) and not a.has("breaks") and a.get("player") != null and float(hero.ambient.life_of(a)) > 0.0 \
+		and not (hero.combat.monster(int(a.get("actor", -1))) as Dictionary).is_empty()
+
+
+# The foe to turn on: one the phase asks for, wherever it stands; else one near.
+func _choose_foe(hero, r):
+	var kills := []
+	var groups := []
+	for cb in _wanted(r):
+		if _type(cb) == 0:
+			kills.append(cb)
+		elif _type(cb) == 45:
+			for f in cb.tScriptMessageMap.get("arEventFilters", []):
+				for pf in f.get("pMessageFilter", []):
+					if pf is Dictionary and pf.has("gbidActorGroup"):
+						groups.append(pf.gbidActorGroup)
+	var best = null
+	var best_d := INF
+	for a in hero.ambient.actors:
+		if not is_instance_valid(a.get("node")) or _left_foes.has((a.node as Node3D).get_instance_id()):
+			continue
+		var d: float = (a.node as Node3D).position.distance_to(hero.position)
+		if d >= best_d or d > FOE_NEAR and kills.is_empty() and groups.is_empty() or not _is_foe(hero, a):
+			continue
+		if d > FOE_NEAR and not Game.busy:
+			var g: Array = r._groups_of(a) if not a.has("actor_groups") else a.actor_groups
+			a["actor_groups"] = g
+			var asked := groups.any(func(x): return g.has(x)) or kills.any(func(cb):
+				return r._matches(cb.tScriptMessageMap, {"actor": int(a.actor), "family": int(hero.combat.monster(int(a.actor)).get("family", -1)), "groups": g}))
+			if not asked:
+				continue
+		elif d > FOE_NEAR:
+			continue
+		best = a
+		best_d = d
+	return best
+
+
+func _fight(hero, r, dt: float) -> bool:
+	if hero.get("combat") == null or hero.ambient == null:
+		return false
+	if _foe != null and (not is_instance_valid(_foe.get("node")) or not _is_foe(hero, _foe)):
+		_foe = null
+	if _foe == null:
+		_foe = _choose_foe(hero, r)
+		if _foe == null:
+			hero.hold_attack = false
+			return false
+		_foe_life = hero.ambient.life_of(_foe)
+		_foe_still = 0.0
+		hero.interact_with = null
+	var life: float = hero.ambient.life_of(_foe)
+	if life < _foe_life:
+		_foe_life = life
+		_foe_still = 0.0
+		_still = 0.0
+	else:
+		_foe_still += dt
+	if _foe_still > STUCK_AFTER:
+		var n: Node3D = _foe.node
+		_say("STUCK on a foe: actor %d (%s) at %s, %.1f m away, life %.0f: left alone" % [int(_foe.actor), String(r.storage.sno_info(int(_foe.actor)).get("name", "?")),
+			n.position.snapped(Vector3.ONE * 0.1), n.position.distance_to(hero.position), life])
+		_sum.stuck += 1
+		_left_foes[n.get_instance_id()] = true
+		_foe = null
+		hero.hold_attack = false
+		hero.attack_target = null
+		return true
+	hero.hold_attack = true
+	if hero._in_reach(_foe) and hero.attacking <= 0.0:
+		for slot in hero.skills.size():
+			if hero.skill_block(slot) == "":
+				hero.act("skill%d" % (slot + 1))
+				return true
+	if hero.attack_target != _foe:
+		hero.attack_target = _foe
+	return true
+
+
+# ---- what stands in his way ----
+# A closed door is used and a thing that breaks is struck, as the player clicks them.
+var _in_way = null
+var _in_way_for := 0.0
+
+func _on_stopped(a: Dictionary) -> void:
+	_in_way = a
+	_in_way_for = 0.0
+
+
+func _clear_way(hero, dt: float) -> bool:
+	if _in_way == null:
+		return false
+	var a: Dictionary = _in_way
+	var door: bool = a.get("door", false)
+	# a door still ahead: he walks on to it (the way ends there)
+	if door and is_instance_valid(a.get("node")) and not a.get("opened", false) and hero.moving \
+			and Vector2(hero.position.x - a.node.position.x, hero.position.y - a.node.position.y).length() > hero.ambient.interact_distance(a):
+		return false
+	_in_way_for += dt
+	if not is_instance_valid(a.get("node")) or _in_way_for > 5.0 or (a.get("opened", false) if door else not hero.ambient.harmable(a)):
+		if _in_way_for > 5.0:
+			_say("what stands in the way stays: %s %d (%s) at %s%s" % ["door" if door else "thing", int(a.get("actor", -1)), String(_runner.storage.sno_info(int(a.get("actor", -1))).get("name", "?")),
+				hero.position.snapped(Vector3.ONE * 0.1), ", not one the player may open" if door and not hero.ambient.operable(int(a.actor)) else ""])
+		_in_way = null
+		hero.hold_attack = false
+		_asked = 0.0
+		return false
+	if door:
+		if fmod(_in_way_for, 1.0) < dt:   # (whatever he was on his way to use: that comes after)
+			hero.interact_with = a
+			if not hero._use_if_near():
+				hero.go_to((a.node as Node3D).position)
+	else:
+		hero.hold_attack = true
+		if hero.attack_target == null:
+			hero.attack_target = a
+	return true
+
+
+# A shop opened for him: what the phase wants bought is bought, by the shop's own row, then it is closed.
+func _buy(r) -> bool:
+	if r.shop == null or not r.shop.is_open():
+		return false
+	for inst in r.vendors.quest_goods(int(r.shop.actor), int(play.hero.get("level")), r.inventory):
+		if inst.has("bot_tried"):
+			continue
+		inst["bot_tried"] = true
+		var why: String = r.vendors.buy(int(r.shop.actor), inst, r.inventory)
+		_say("buys item %d for %d: %s" % [int(inst.sno), int(inst.price), why if why != "" else "done"])
+		if why == "":
+			r.shop.bought.emit(inst)
+			return true
+	r.shop.close()
+	return true
+
+
+# ---- the way ----
+
+# What he goes for now: {at, actor (an entry to use, or null), why}; {} when nothing in the scene says where.
+func _goal(hero, r) -> Dictionary:
+	if int(r._led_uid) == _uid and r._led is Dictionary and is_instance_valid(r._led.get("node")):
+		return {"at": (r._led.node as Node3D).position, "actor": null, "why": "follows the one who leads", "keep": 3.0}
+	for cb in _wanted(r, true):
+		var type := _type(cb)
+		var mk: String = r._marker_of(cb)
+		if mk != "" and r.markers.has(mk):
+			var at: Vector3 = r.markers[mk].position
+			if type in [11, 23, 32, 78, 84]:
+				return {"at": at, "actor": _actor_at(hero, r, mk), "why": "%d at %s" % [type, String(r.markers[mk].name)], "use": true}
+			return {"at": at, "actor": null, "why": "%d at %s" % [type, String(r.markers[mk].name)]}
+	if r.target != Vector3.INF:
+		return {"at": r.target, "actor": null, "why": "the phase's target"}
+	if r._outer_target and not play.tiles.is_empty():
+		for p in play.tiles.portals:
+			if p.get("position") is Vector3:
+				return {"at": p.position, "actor": null, "why": "the way out"}
+	return {}
+
+
+# The actor at a marker one can use, as the quest finds it (quest_runner.gd stands_at).
+func _actor_at(hero, r, mk: String):
+	var best = null
+	var best_d := INF
+	var at: Vector3 = r.markers[mk].position
+	for a in hero.ambient.actors:
+		if not is_instance_valid(a.get("node")) or not (a.node as Node3D).visible:
+			continue
+		var d: float = (a.node as Node3D).position.distance_to(at)
+		if d < best_d and r.stands_at(a, mk):
+			best_d = d
+			best = a
+	if best == null:
+		for a in hero.ambient.spot_things:
+			if hero.ambient.usable(a, hero.talk_spots) and r.stands_at(a, mk):
+				return a
+	return best
+
+
+func _walk(hero, r, dt: float) -> void:
+	_still += dt
+	_asked -= dt
+	var g := _goal(hero, r)
+	if g.is_empty():
+		if _still > STUCK_AFTER:
+			_stuck(hero, r, g)
+		return
+	var at: Vector3 = g.at
+	if _aim == Vector3.INF or _aim.distance_to(at) > 2.0:
+		_aim = at
+		_best = INF
+		_asked = 0.0
+	var d: float = hero.position.distance_to(at)
+	if d < _best - 1.0:
+		_best = d
+		_still = 0.0
+	if g.has("keep") and d < float(g.keep):
+		return
+	if _asked <= 0.0 and not hero.moving:
+		_asked = 1.5
+		if g.get("actor") != null:
+			hero.interact_with = g.actor
+			if hero._use_if_near():
+				_asked = 4.0
+			else:
+				hero.go_to((g.actor.node as Node3D).position)
+		else:
+			hero.go_to(at, r.target_world > 0 and r.target_world == int(play.view.auto_world))
+	if _still > STUCK_AFTER:
+		_stuck(hero, r, g)
+
+
+# ---- stuck ----
+
+func _stuck(hero, r, g: Dictionary) -> void:
+	_tried += 1
+	_sum.stuck += 1
+	_say("STUCK quest %d phase %d \"%s\", try %d: hero %s, goal %s" % [_quest, _uid, r.header(), _tried, hero.position.snapped(Vector3.ONE * 0.1),
+		"none" if g.is_empty() else "%s %s, %.1f m away%s" % [g.why, (g.at as Vector3).snapped(Vector3.ONE * 0.1), hero.position.distance_to(g.at),
+			"" if not g.get("use", false) else ", nobody stands there" if g.actor == null else ", actor %d there" % int(g.actor.actor)]])
+	if _tried == 1:
+		for cs in r.phases[_uid].get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				_say("  %s event %d, %d of %d, marker %s, world %d, filters %s" % ["leads on:" if not (cs.get("ptLink", []) as Array).is_empty() else "beside:  ", _type(cb),
+					int(r.counts.get(int(cb.dwUID), 0)), int(cb.get("nNeeded", 1)), r._marker_of(cb), r._sno(cb.get("snoWorld")), _filters(cb)])
+		_tell_foes(hero, r)
+		_picture()
+	if _tried <= TRIES:
+		# another side: a few metres off, then the way anew
+		_still = 0.0
+		_best = INF
+		_side += 1
+		var turn := Vector3(cos(_side * 2.4), sin(_side * 2.4), 0) * 5.0
+		hero.go_to(hero.position + turn)
+		_asked = 3.0
+		return
+	_still = 0.0
+	if _tried == TRIES + 1 and not g.is_empty() and hero.position.distance_to(g.at) > 4.0:
+		var f = r.storage.nav_floor((g.at as Vector3) + Vector3(0, 0, 0.5), 8)
+		_sum.carried += 1
+		_say("HELP quest %d phase %d: carried %.1f m to %s" % [_quest, _uid, hero.position.distance_to(g.at), (f if f != null else g.at).snapped(Vector3.ONE * 0.1)])
+		hero._drop_way()
+		hero.position = f if f != null else g.at
+		_best = INF
+		return
+	_sum.stood_in += 1
+	_say("HELP quest %d phase %d: stood in for" % [_quest, _uid])
+	_tried = 0
+	r._force_on(_uid)
+
+
+# Who the phase wants dead: each marker of the group it names and the actor that stands for it.
+func _tell_foes(hero, r) -> void:
+	if Game.busy:
+		return
+	for cb in _wanted(r):
+		if _type(cb) != 45 and _type(cb) != 0:
+			continue
+		for f in cb.tScriptMessageMap.get("arEventFilters", []):
+			for pf in f.get("pMessageFilter", []):
+				if not (pf is Dictionary) or not pf.has("gbidActorGroup"):
+					continue
+				_say("  of the group %s: %d alive" % [pf.gbidActorGroup, r.group_living(pf.gbidActorGroup).size()])
+	for a in hero.ambient.actors:
+		if is_instance_valid(a.get("node")) and int(a.get("actor", -1)) > 0 and (a.node as Node3D).position.distance_to(hero.position) < 60.0:
+			var foe: Dictionary = hero.combat.monster(int(a.actor)) if hero.get("combat") != null else {}
+			if not foe.is_empty():
+				_say("  near: %d %s at %s, seen %s, held %s, dead %s, life %.0f, groups %s" % [int(a.actor), String(r.storage.sno_info(int(a.actor)).get("name", "?")),
+					(a.node as Node3D).position.snapped(Vector3.ONE * 0.1), (a.node as Node3D).visible, a.get("held", false), a.get("dead", false), hero.ambient.life_of(a), r._groups_of(a)])
+
+
+# The save of a phase's beginning, once the play scene has written it.
+func _keep_point(quest: int, uid: int) -> void:
+	if points == "" or SaveGame.current == "":
+		return
+	await get_tree().create_timer(1.5, true, false, true).timeout
+	if quest != _quest or uid != _uid:
+		return
+	DirAccess.make_dir_recursive_absolute(points)
+	var e := DirAccess.copy_absolute(ProjectSettings.globalize_path(SaveGame.dir.path_join(SaveGame.current + ".save")), points.path_join("q%d_p%d.save" % [quest, uid]))
+	if e != OK:
+		_say("the save of phase %d is not kept: %s" % [uid, error_string(e)])
+
+
+func _filters(cb: Dictionary) -> String:
+	var out := []
+	for f in cb.get("tScriptMessageMap", {}).get("arEventFilters", []):
+		for pf in f.get("pMessageFilter", []):
+			if pf is Dictionary:
+				var e := []
+				for k in pf:
+					if not (k in ["__type", "dwType", "eParamType"]):
+						e.append("%s %s" % [k, String(pf[k].get("name", "")) if pf[k] is Dictionary and pf[k].has("name") else str(pf[k])])
+				out.append("%s(%s)" % [String(pf.get("__type", "")).trim_prefix("ScriptEventParam"), ", ".join(e)])
+	return "; ".join(out).left(400)
+
+
+func _picture() -> void:
+	if shots == "" or DisplayServer.get_name() == "headless":
+		return
+	DirAccess.make_dir_recursive_absolute(shots)
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_jpg("%s/q%d_p%d.jpg" % [shots, _quest, _uid], 0.8)
+
+
+# ---- what is said to him ----
+
+func _on_choices(_who: String, labels: Array, convs: Array) -> void:
+	if convs.is_empty():
+		return
+	var i := 0
+	for k in labels.size():
+		if labels[k] is Dictionary and bool(labels[k].get("quest", false)):
+			i = k
+			break
+	_runner.pick.call_deferred(int(convs[i]))
+
+
+func _on_killed(_a: Dictionary) -> void:
+	_sum.kills += 1
+	_still = 0.0
+
+
+func _on_finished() -> void:
+	_done += 1
+	_say("QUEST %d done in %d s: %d phases, %.0f m walked, %d kills, %d deaths, %d times stuck, %d carried, %d stood in for" % [_quest, (Time.get_ticks_msec() - _began) / 1000,
+		_sum.phases, _walked, _sum.kills, _sum.deaths, _sum.stuck, _sum.carried, _sum.stood_in])
+	if leave_after > 0 and _done >= leave_after:
+		_say("DONE")
+		get_tree().quit()

@@ -275,12 +275,14 @@ func usable(a: Dictionary, spots: Array) -> bool:
 		return false
 	if a.has("traversal"):
 		return true
+	if a.has("spot"):
+		return (a.spot in spots) and _spot_bare(a)
 	if a.get("door", false) and not a.get("opened", false) and operable(int(a.actor)):
 		return true
 	# the actor placed by the quest's marker stands on it (SPOT_NEAR m: the monk in the stocks
 	# stands 0.9 m from Oswen)
 	for s in spots:
-		if n.position.distance_to(s) <= SPOT_NEAR:
+		if n.position.distance_to(s) <= (Rules.num("talks.own_marker", 1.0) if a.get("door", false) else SPOT_NEAR):   # a gate's middle is off its marker, and one that stands open is used all the same
 			return true
 	if not may_speak(int(a.get("actor", -1))):
 		return false
@@ -359,7 +361,38 @@ func focus(p: Vector3, spots: Array) -> Dictionary:
 		if d <= interact_distance(a) and absf(p.z - o.z) <= 2.5 and d < best_d:
 			best_d = d
 			best = a
+	for a in spot_things:
+		var o: Vector3 = (a.node as Node3D).position
+		var d := Vector2(p.x - o.x, p.y - o.y).length()
+		if d <= interact_distance(a) and absf(p.z - o.z) <= 2.5 and d < best_d and usable(a, spots):
+			best_d = d
+			best = a
 	return best if not best.is_empty() else traversal_near(p)
+
+
+# What the quest waits to be used and the scene shows no actor for: a thing that is only an effect or a light (the
+# blood petals in the chapel, quest 652901, phase 74: Frac_Prologue_BloodPetals_NoSymbol). It is used at its marker, by a click or
+# the key, as any other; while an actor one can use stands there, that one is.
+var spot_things := []
+
+func set_spot_things(things: Array) -> void:   # [{"at", "actor"}]
+	for a in spot_things:
+		(a.node as Node).queue_free()
+	spot_things = []
+	for t in things:
+		var n := Node3D.new()
+		n.name = "QuestSpot"
+		add_child(n)
+		n.position = t.at
+		spot_things.append({"node": n, "player": null, "radius": 0.0, "actor": int(t.actor), "spot": t.at, "walk": false, "held": false})
+
+
+func _spot_bare(s: Dictionary) -> bool:
+	for a in actors:
+		if int(a.get("actor", -1)) == int(s.actor) and is_instance_valid(a.get("node")) and (a.node as Node3D).visible \
+				and (a.node as Node3D).position.distance_to(s.spot) <= Rules.num("talks.own_marker", 1.0):
+			return false
+	return true
 
 
 ## The traversal one can use from `p`, {} when there is none.
@@ -386,6 +419,7 @@ func pick(o: Vector3, d: Vector3, spots: Array) -> Dictionary:
 	for a in actors:
 		if usable(a, spots):
 			cands.append(a)
+	cands.append_array(spot_things.filter(func(a): return usable(a, spots)))
 	if traversal != null:
 		cands.append_array(traversal.gizmos(self))
 	if cands.is_empty():

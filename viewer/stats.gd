@@ -132,6 +132,16 @@ func player_life(level: int) -> float:
 	return health_base * float(_rows.get(level, {}).get("flHPScalar", 1.0))
 
 
+## Whether an actor's record is a person nobody can hurt: ptMonsterData.fIsNPC, unless its eDefaultTeam is 19, the
+## monsters' own. Over 508 records: 19 at 63 of 68 monsters and at 10 with fIsNPC, each a foe by its name
+## (Monster_Frac_Prologue_Vani, NPC_QST_Step_Nonbeliever_Hostile); townsfolk have 0, those who fight at his side 1 or 2.
+const TEAM_FOES := 19
+
+static func is_person(r: Dictionary) -> bool:
+	var md = r.get("ptMonsterData")
+	return md is Array and not md.is_empty() and md[0] is Dictionary and int(md[0].get("fIsNPC", 0)) != 0 and int(r.get("eDefaultTeam", 0)) != TEAM_FOES
+
+
 func _actor(actor: int) -> Dictionary:
 	_lock.lock()
 	var known = _actors.get(actor)
@@ -163,7 +173,7 @@ func _actor(actor: int) -> Dictionary:
 		var md = r.get("ptMonsterData") if r is Dictionary else null
 		if md is Array and not md.is_empty() and md[0] is Dictionary:
 			e.monster = true
-			e.npc = int(md[0].get("fIsNPC", 0)) != 0
+			e.npc = is_person(r)
 			var s := float(md[0].get("flHPScalarOverride", 0.0))
 			if s > 0.0:
 				e.scalar = s

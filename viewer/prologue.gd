@@ -8,6 +8,7 @@
 #
 #   --quest=<QuestDefinition>  (default: 449536, QST_Frac_Prologue_Taiga_00)
 #   --actor=<ActorDefinition>  the hero (default: the scene viewer's, barbarianM)
+#   --bot                      a bot plays the quests on foot, one after another (quest_bot.gd)
 #   --auto                     the hero walks every phase's target by itself (for checks)
 #   --female                   the hero's lines in their female form
 #   --igc=<EffectGroupDefinition>  an in-game cutscene played before the quest (igc_player.gd, 10 M18);
@@ -23,7 +24,7 @@ const FIRST_QUEST := 449536
 const InventoryLook = preload("res://viewer/inventory_look.gd")
 const AreaSoundRead = preload("res://viewer/area_sound.gd")   # its static read of a sound's file
 const HeroRise = preload("res://viewer/hero_rise.gd")   # the hero rises and draws his weapons after a cutscene
-const PROLOGUE_CHAIN := 449532   # QuestChainDefinition Frac_Prologue_Taiga: its arSteps in order (G9)
+const Chains = preload("res://viewer/quest_chains.gd")   # which quest follows which (G9)
 # The game's opening cutscene (the rider in the snow, the narrator): IGC_POP_Main. It ends at the
 # locator pop_origin, which is the first quest's start. Playing it before that quest is ours: the
 # files do not say what starts it (10 M18).
@@ -90,6 +91,7 @@ var objective: Label
 var view = null                  # the scene viewer (scenes.tscn)
 var plan := {}                   # what the quest record gave
 var auto := false
+var bot = null                   # quest_bot.gd, with --bot
 var female := false
 var runner = null
 const Talks = preload("res://viewer/talks.gd")
@@ -137,6 +139,20 @@ func _ready() -> void:
 			auto = true
 		elif a == "--female":
 			female = true
+		elif a == "--bot" or a.begins_with("--bot-"):
+			# for checks: a player that goes through the quests by himself (quest_bot.gd)
+			if bot == null:
+				bot = load("res://viewer/quest_bot.gd").new()
+				bot.play = self
+				add_child(bot)
+			if a.begins_with("--bot-shots="):
+				bot.shots = a.trim_prefix("--bot-shots=")
+			elif a.begins_with("--bot-points="):
+				bot.points = a.trim_prefix("--bot-points=")
+			elif a.begins_with("--bot-speed="):
+				Engine.time_scale = clampf(float(a.trim_prefix("--bot-speed=")), 0.1, 4.0)
+			elif a.begins_with("--bot-quests="):
+				bot.leave_after = int(a.trim_prefix("--bot-quests="))
 		elif a.begins_with("--igc="):
 			igc = int(a.trim_prefix("--igc="))
 		elif a.begins_with("--igc-plan="):
@@ -309,8 +325,9 @@ static func _read_plan(id: int) -> Dictionary:
 	p.goal_id = -1
 	var phases: Array = q.get("arQuestPhases", [])
 	if not phases.is_empty():
-		p.phase = int(phases[0].get("dwUID", -1))
-		for cs in phases[0].get("arCallbackSets", []):
+		p.phase = Chains.start_phase(q)
+		var opens: Dictionary = phases.filter(func(ph): return int(ph.get("dwUID", -2)) == p.phase)[0]
+		for cs in opens.get("arCallbackSets", []):
 			for cb in cs.get("arCallbacks", []):
 				var mm: Dictionary = cb.get("tScriptMessageMap", {})
 				if int(mm.get("eEventType", -1)) != EVENT_REACH_MARKER or p.goal_set > 0:
@@ -349,6 +366,24 @@ static func _read_plan(id: int) -> Dictionary:
 		if not (ms in layers):
 			layers.append(ms)
 			names.append(String(Game.storage.sno_info(ms).get("name", "")))
+	# and those the chain's next quests name in this subzone (the chapel's door, quest 652901): the next quest goes on in
+	# the loaded world, so they stand in it already, hidden by their own condition (snoCampaignEnableCondition) until
+	# then; one without a condition is left to its quest. OURS (rule quests.layers_ahead): how many quests ahead.
+	var chains := Chains.read(Game.storage)
+	for c in chains:
+		var i: int = (chains[c].steps as Array).find(id)
+		if i < 0:
+			continue
+		for nq in (chains[c].steps as Array).slice(i + 1, i + 1 + Rules.whole("quests.layers_ahead", 6)):
+			for ms in _marker_sets_in(JSON.parse_string(Game.storage.record_json(int(nq)))):
+				var nm := String(Game.storage.sno_info(ms).get("name", ""))
+				if ms in layers or not nm.begins_with(zone_name + " ("):
+					continue
+				var lr = JSON.parse_string(Game.storage.record_json(ms))
+				if lr is Dictionary and _sno(lr.get("snoCampaignEnableCondition")) > 0:
+					layers.append(ms)
+					names.append(nm)
+		break
 	p.layers = layers
 	# every layer marker by "set:id" (quests name markers so)
 	var mk := {}
@@ -2073,7 +2108,9 @@ func _run_quest(first := false) -> void:
 		if eg in played_igcs:   # a continued game: played before the save
 			runner.cutscene_done(eg)
 		else:
-			_play_igc(eg, func(): runner.cutscene_done(eg)))
+			_play_igc(eg, func():
+				_film_ended = Time.get_ticks_msec()
+				runner.cutscene_done(eg)))
 	runner.finished.connect(func():
 		objective.text = "%s\n✓" % title
 		if hud != null:
@@ -2131,6 +2168,9 @@ func _run_quest(first := false) -> void:
 		igc = 0
 	var begin := func():
 		runner.setup(Game.storage, hero, plan.record, t, plan.markers)
+		runner.side = load("res://viewer/side_quests.gd").new()
+		runner.add_child(runner.side)
+		runner.side.attach(runner)
 		_world_stands()
 	if not first:
 		Game.storage.set_quest_progress(_progress(-1))
@@ -2605,25 +2645,29 @@ func _progress(phase: int) -> Dictionary:
 	return d
 
 
+# A quest that ends with a cutscene: the next one begins at its own start marker (tMarkerHandleStartLocation), as the
+# hero wakes on the cart in the barn after the inn (quests 449858, 449860). OURS: no record says who moves him there.
+var _film_ended := 0       # msec, the last cutscene's end
+var _by_film := false      # the quest just done ended within rule quests.film_moves_within s of it
+
+
 # G9: the chain's next quest (QuestChainDefinition.arSteps), after this one is done.
 func _next_quest() -> void:
 	if not (quest in done_quests):
 		done_quests.append(quest)
-	var chain = JSON.parse_string(Game.storage.record_json(PROLOGUE_CHAIN))
-	var ids := []
-	if chain is Dictionary:
-		for st in chain.get("arSteps", []):
-			ids.append(_sno(st.get("snoQuest")))
-	var i := ids.find(quest)
-	if i < 0 or i + 1 >= ids.size():
-		print("prologue: chain done (%d quests)" % done_quests.size())
-		return
-	var next: int = ids[i + 1]
-	print("prologue: quest %d done; next in the chain: %d" % [quest, next])
-	if not Game.run(func(): return _read_plan(next), _continue_with):
-		get_tree().create_timer(0.5).timeout.connect(func():
-			done_quests.erase(quest)
-			_next_quest())
+		_by_film = _film_ended > 0 and Time.get_ticks_msec() - _film_ended < Rules.num("quests.film_moves_within", 5.0) * 1000.0
+	var from := int(quest)
+	var done := done_quests.duplicate()
+	if not Game.run(func():
+			var next: int = Chains.next(Chains.read(Game.storage), done, from)
+			return _read_plan(next) if next > 0 else {},
+		func(p: Dictionary):
+			if p.is_empty():
+				print("prologue: the campaign is done (%d quests)" % done_quests.size())
+				return
+			print("prologue: quest %d done; next in the chain: %d" % [from, int(p.get("quest", -1))])
+			_continue_with(p)):
+		get_tree().create_timer(0.5).timeout.connect(_next_quest)
 
 
 func _continue_with(p: Dictionary) -> void:
@@ -2654,6 +2698,11 @@ func _continue_with(p: Dictionary) -> void:
 	if inside.call(here) and inside.call(p.goal):
 		# the same world: the next quest goes on from where the hero stands
 		print("prologue: quest %d goes on in the loaded world" % int(p.quest))
+		if _by_film and hero != null and p.start is Vector3 and p.start != Vector3.INF and p.start != Vector3.ZERO and inside.call(p.start):
+			var f = Game.storage.nav_floor((p.start as Vector3) + Vector3(0, 0, 0.5), 8)
+			hero._drop_way()
+			hero.position = f if f != null else p.start
+			print("prologue: after the cutscene the hero stands at the quest's start %s" % hero.position)
 		quest = int(p.quest)
 		plan = p
 		runner.queue_free()

@@ -675,7 +675,7 @@ HYPOTHESIS: `eState` 1 is not started, 2 is in progress, at step `nStepUID` (-1 
 - state 2 names a step in 5,652 of its 6,377 nodes, state 3 in 360 of 1,505, state 1 in 129 of 433;
 - of the conditions that are one un-negated quest leaf, those named "complete", "finished" or "done" use state 3 in 90 of 95, those named "active" or "in progress" use state 2 in 47 of 52, those named "available" use state 1 in 18 of 30.
 
-Not explained: what a step means with state 3 or 1. `eStepComparison` is 0 (7,987 times; taken as "equal") or 1 (328 times; not known, also taken as equal).
+Not explained: what a step means with state 3 or 1. `eStepComparison` is 0 (7,987 times): the step is that one; or 1 (328 times): it is another one. `QST_Scos_TendingNature_FollowerPhase` asks for steps 3, 8, 14, 51 and 60 at once, each with 1, which only "another than" can meet; the chapel's door (`Frac_Prologue_ChapelDoor`) stands in every step of quest 652901 but 77.
 
 `condition_holds` (core `game/condition.h`) decides a tree from quest progress (quest -> state, step). Leaves of any other type count as false and are counted as unknown.
 
