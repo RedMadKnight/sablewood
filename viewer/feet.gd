@@ -1,4 +1,4 @@
-extends RefCounted
+extends Node
 # Ours. Feet on the ground: who walks is moved over the walk grid, whose floors lie every half metre, while the
 # ground drawn under him is up to a quarter off them. The grid knows the ground's own height beside its floors
 # (storage.nav_ground: terrain, a building's field, a prop's upward face); here the model alone is shifted to it.
@@ -6,8 +6,15 @@ extends RefCounted
 # the game's data puts them and are left alone.
 
 const Rules = preload("res://viewer/rules.gd")
-const SETTLE := 14.0     # ours, 1/s: how fast the shift follows
+const SETTLE := 14.0     # ours, 1/s: how fast he takes a height that is not come by walking (a step, a board's edge)
+const STEEP := 2.0       # ours: metres up or down a metre walked that he follows at once
+const LAST := 900         # ours: after the hero, the people and the fight have moved in this frame
+var storage = null       # ambient.gd sets it
 var _of := {}            # the walker's instance id -> {node, child, base, at, want, now}
+
+
+func _init() -> void:
+	process_priority = LAST
 
 
 # He was moved over the grid. `entry`: ambient.gd's own of him ("held", "crossing"), none for the hero.
@@ -23,12 +30,12 @@ func walked(node: Node3D, entry := {}) -> void:
 	while child != null and child.get_parent() != node:
 		child = child.get_parent()
 	if child is Node3D:
-		_of[id] = {"node": node, "entry": entry, "child": child, "base": (child as Node3D).position, "at": Vector3.INF, "want": 0.0, "now": 0.0}
+		_of[id] = {"node": node, "entry": entry, "child": child, "base": (child as Node3D).position, "at": Vector3.INF, "want": 0.0, "now": 0.0, "z": 0.0}
 
 
 # Every frame. One whom another drives now (a cutscene, a traversal) stands unshifted.
-func tick(storage, dt: float) -> void:
-	if _of.is_empty():
+func _process(dt: float) -> void:
+	if _of.is_empty() or storage == null or not storage.has_method("nav_ground"):
 		return
 	var most := Rules.num("play.feet_shift_most", 0.5)
 	for id in _of.keys():
@@ -45,16 +52,26 @@ func tick(storage, dt: float) -> void:
 			continue
 		if not node.visible:
 			continue
+		var walked_now := 0.0
 		if node.position != e.at:
+			# the grid's height goes up by half metres while the ground does not: what follows is the height he is
+			# seen at, not the shift
+			walked_now = Vector2(node.position.x, node.position.y).distance_to(Vector2(e.at.x, e.at.y)) if e.at != Vector3.INF else INF
 			e.at = node.position
 			var z = storage.nav_ground(node.position + Vector3(0, 0, 0.25)) if most > 0.0 else null
 			var d := float(z) - node.position.z if z != null else 0.0
 			e.want = d if absf(d) <= most else 0.0
-		if e.now == e.want:
+		elif e.now == e.want:
 			continue
-		e.now = lerpf(e.now, e.want, 1.0 - exp(-SETTLE * dt))
-		if absf(e.now - e.want) < 0.002:
-			e.now = e.want
+		var to: float = node.position.z + e.want
+		if walked_now > 1.0:      # put there
+			e.z = to
+		else:
+			e.z = move_toward(e.z, to, STEEP * walked_now)
+			e.z = lerpf(e.z, to, 1.0 - exp(-SETTLE * dt))
+			if absf(e.z - to) < 0.002:
+				e.z = to
+		e.now = e.z - node.position.z
 		(e.child as Node3D).position = e.base + node.basis.inverse() * Vector3(0, 0, e.now)
 
 

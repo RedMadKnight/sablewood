@@ -1041,7 +1041,9 @@ func _look_where() -> void:
 
 
 # The actor `a`, the list's `n` when the look at them all began, went on; the list may be another since.
-var feet := Feet.new()
+var feet := Feet.new()   # its own node: it looks after everyone has been moved in the frame
+func _init() -> void:
+	add_child(feet)
 
 
 func _went(a: Dictionary, n: int) -> void:
@@ -1112,8 +1114,7 @@ func _process(dt: float) -> void:
 	_separate(dt)
 	if hero != null and is_instance_valid(hero):
 		feet.walked(hero)
-	if storage != null and storage.has_method("nav_ground"):
-		feet.tick(storage, dt)
+	feet.storage = storage
 
 
 func _play(a: Dictionary, name: String) -> void:
