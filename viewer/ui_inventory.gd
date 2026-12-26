@@ -1727,9 +1727,17 @@ func _unhovered(c: Control) -> void:
 		_hide_tip()
 
 
+# Beside an open shop, chest or craftsman a thing of the bag goes there instead: the tooltip's texts name that
+# click ("QuickSell", "QuickMoveToStash", "QuickSalvage"). Set by the caller: func(tab, index) -> bool, whether
+# such a window is open.
+var hand_over := Callable()
+
+
 func _act(c: ItemCell) -> void:
 	var inst := instance_of(c)
 	if inst.is_empty():
+		return
+	if c.slot == "" and hand_over.is_valid() and hand_over.call(c.tab, c.index):
 		return
 	if c.slot != "":
 		inventory.unequip(c.slot)

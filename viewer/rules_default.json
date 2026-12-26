@@ -609,6 +609,7 @@
 	"text.box_slack": {"value": 4, "min": 0, "max": 40, "step": 1, "text": "Teksty okien: zapas (piksele) doliczany do zmierzonego rozmiaru napisu, żeby zaokrąglenie go nie zawijało."},
 	"text.line_slack": {"value": 2, "min": 0, "max": 40, "step": 1, "text": "Teksty okien: zapas wysokości napisu jednowierszowego (piksele)."},
 	"text.unknown_condition": {"value": false, "text": "Teksty gry: którą gałąź {if:…} pokazać, gdy nie znamy warunku (tak = pierwszą)."},
+	"vendors.click_sells": {"value": true, "text": "Handlarze: prawy klik (na padzie X) na rzeczy w torbie obok otwartego sklepu sprzedaje ją, przy skrzyni odkłada, u rzemieślnika oddaje do wybranej zakładki."},
 	"vendors.stock_count": {"value": 12, "min": 1, "max": 40, "step": 1, "text": "Handlarze: ile towarów losuje się do sklepu."},
 	"vendors.stock_tries": {"value": 60, "min": 5, "max": 400, "step": 5, "text": "Handlarze: ile prób losowania przypada na jeden towar, zanim losowanie się podda."},
 	"vendors.stock_weight_normal": {"value": 2.0, "min": 0, "max": 20, "step": 0.5, "text": "Handlarze: waga zwykłej jakości towaru w losowaniu."},

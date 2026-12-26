@@ -825,6 +825,12 @@ func _setup_things() -> void:
 	shop.opened.connect(func(_who):
 		if bag != null:
 			bag.open())
+	if bag != null:
+		bag.hand_over = func(tab: int, index: int) -> bool:
+			if not shop.is_open() or not Rules.flag("vendors.click_sells", true):
+				return false
+			shop.sell_cell(tab, index)
+			return true
 	shop.closed.connect(func(_who):
 		if bag != null:
 			bag.close())
