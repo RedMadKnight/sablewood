@@ -684,6 +684,14 @@ static void test_appearance() {
 	CHECK(game::is_effect_overlay(shell));  // its shape mask did not read
 	shell.painted = true, shell.shader = "vfx_actor_blend_uber_unlit";
 	CHECK(!game::is_effect_overlay(shell));  // drawn with its mask and gradient
+	// A9e: an effect by its record's values, whatever its shader is called (a boss's skirt)
+	shell.shader = "worldboss_x_skirt", shell.painted = false;
+	CHECK(!game::is_effect_overlay(shell));
+	shell.effect = true;
+	CHECK(game::is_effect_overlay(shell));
+	shell.painted = true;
+	CHECK(!game::is_effect_overlay(shell));
+	shell.effect = false, shell.shader = "vfx_actor_blend_uber_unlit";
 	shell.painted = shell.shaped = false;
 	{
 		game::RgbaImage mask, ramp, noise;

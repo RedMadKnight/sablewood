@@ -351,7 +351,8 @@ const CACHE_REVISION := 4
 # "glb7z": vfx_ parts are drawn by their masks and gradients (A9n), opaque ones without a mask too (A9e).
 # "glb8z": a light has its record's colour and texture multiplier (A9k); what an effect's record leaves out is its
 # shader's own default, and the noise multipliers move its colour too (A9n); a mask of zones gets the zones' colours (A9o).
-const GLB_KEPT := ".glb8z"
+# "glb9z": an effect is known by its record's values too, not only by its shader's name (A9e).
+const GLB_KEPT := ".glb9z"
 
 
 func cache_dir() -> String:
