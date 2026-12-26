@@ -550,15 +550,8 @@ func chosen(b: Button, on: bool) -> void:
 
 # ---- the record itself: pictures of buttons, ids ----
 
-# Kept for every kit (a record's text is parsed once: StyleWindows and StyleButtons are large).
-static var RAW := {}
 func raw(p_id: int) -> Dictionary:
-	if not RAW.has(p_id):
-		var from := Time.get_ticks_msec()
-		var j = JSON.parse_string(storage.record_json(p_id))
-		RAW[p_id] = j if j is Dictionary else {}
-		READ_LOG.append("raw %d %d ms" % [p_id, Time.get_ticks_msec() - from])
-	return RAW[p_id]
+	return UiDialog.raw_record(storage, p_id)   # one copy for every window
 
 
 ## A named style of a dialog (ptStyles, by the hash of its name) as the record has it, flat.
@@ -585,17 +578,8 @@ static func _raw_control(c: Dictionary, n: String) -> Dictionary:
 
 
 ## A template of a dialog as the record has it, by the hash of its name.
-static var RAW_TEMPLATES := {}               # dialog id -> {template name hash: template}
 func raw_template(p_id: int, name_hash: int) -> Dictionary:
-	if not RAW_TEMPLATES.has(p_id):
-		var by_hash := {}
-		for t in raw(p_id).get("tTemplates", []):
-			if t is Dictionary:
-				var h := UiDialog.name_hash(String(t.get("szName", "")))
-				if not by_hash.has(h):
-					by_hash[h] = t
-		RAW_TEMPLATES[p_id] = by_hash
-	return (RAW_TEMPLATES[p_id] as Dictionary).get(name_hash, {})
+	return UiDialog.raw_template(storage, p_id, name_hash)
 
 
 # Every optional field of a style, flat: {field name: value}; a bound value ({value: ...}) is

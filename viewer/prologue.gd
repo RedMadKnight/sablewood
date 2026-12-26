@@ -68,6 +68,12 @@ var skills = null   # skills.gd: the skills learned and the bar, the save part "
 var vendors = null
 var shop = null
 var _vendors_ready := false      # the shops' reading ahead is done (vendors.warm, vendors.prime)
+var _shops_wanted := false       # a person of service came near once: that reading may begin
+var _crafters_wanted := false    # a craftsman came near once: his part (recipes, panels) may be read too
+var _crafters_ready := false
+var _shops_near := false         # one is near now (_look_for_service)
+var _shops_look := 0.0           # s until the next look
+var _shops_from := 0             # for the log: when the reading began (ms)
 var shop_open := ""              # --shop-open=<actor sno>[:<service kind>]: for pictures, that person's window opened at the start, wherever the hero is
 var _shop_open_asked := false
 var _shop_open_wait := 60        # frames of play before it opens
@@ -886,7 +892,7 @@ func _shop_picture() -> void:
 # picture is saved and the run quits. A person the records keep closed for the hero (the
 # jeweller before level 20) opens all the same here.
 func _shop_at_start() -> void:
-	if shop_open == "" or shop == null or not _vendors_ready or _loading != null or UiStash.to_adopt():
+	if shop_open == "" or shop == null or not _vendors_ready or not _crafters_ready or _loading != null or UiStash.to_adopt():
 		return
 	_shop_open_wait -= 1
 	if _shop_open_wait > 0:
@@ -1737,6 +1743,54 @@ func _service_check() -> void:
 	print("service check: %d failed" % bad)
 
 
+# OURS. What the windows of service read ahead (their records, 100 MB of memory and more with the
+# pictures, most of it the craftsmen's: that part waits for a craftsman) is read when the hero comes within "vendors.ahead_reach" m of a person or a chest of
+# service, not from the start (0: from the start). And while memory is short (less free than
+# "memory.windows_free" MB), what no window shows and nobody asked for in "memory.windows_keep" s is
+# let go: the dialogs' records and the sheets of pictures. The shops' own sheets stay while one of
+# service is near, and are read again on the worker when the hero comes back.
+func _look_for_service(dt: float) -> void:
+	_shops_look -= dt
+	if _shops_look > 0.0 or _loading != null or view == null or view.hero == null:
+		return
+	_shops_look = 0.5
+	var reach := Rules.num("vendors.ahead_reach", 45.0)
+	var all := reach <= 0.0 or shop_open != ""
+	var crafter: bool = all or (shop != null and shop.is_open() and vendors.category(int(shop.actor)) == "crafter")
+	_shops_near = all or (shop != null and shop.is_open())
+	if not all and view.ambient != null:
+		for a in view.ambient.actors:
+			if is_instance_valid(a.node) and (a.node as Node3D).position.distance_to(view.hero.position) <= reach \
+					and view.ambient.offers_service(a):
+				var cat: String = vendors.category(int(a.actor))
+				_shops_near = _shops_near or cat in ["vendor", "crafter", "stash"]
+				crafter = crafter or cat == "crafter"
+	if (_shops_near and not _shops_wanted) or (crafter and not _crafters_wanted):
+		_shops_from = Time.get_ticks_msec()
+		_shops_wanted = true
+		_crafters_wanted = _crafters_wanted or crafter
+	if _shops_near and _vendors_ready and shop != null and not shop.is_open() and not UiStash.to_adopt() and Game.worker_free():
+		var again: Array = []
+		for id in UiStash.sheets():
+			if UiDialog.sheet_kept(int(id)) == null:
+				again.append(id)
+		if not again.is_empty():
+			var st = Game.storage
+			_shops_look = 0.0
+			Game.run(func(): return UiStash.read_again(st, again, Rules.whole("vendors.warm_job_usec", 40000)), func(_r): pass)
+			return
+	if float(OS.get_memory_info().get("free", INF)) >= Rules.num("memory.windows_free", 1500.0) * 1048576.0 or (shop != null and shop.is_open()) or Game.busy:
+		return
+	var keep := int(Rules.num("memory.windows_keep", 60.0) * 1000.0)
+	if shop != null and not _shops_near:
+		shop.let_go_pictures()
+	var records := UiDialog.let_go_records(keep)
+	var sheets := UiDialog.let_go_sheets(keep, UiStash.sheets() if _shops_near else {})
+	if records + int(sheets[0]) > 0:
+		print("prologue: memory is short: %d dialogs' records and %d sheets of pictures (%.1f MB) no window shows let go, %d sheets left; %d read again so far" % [
+			records, sheets[0], sheets[1], sheets[2], UiDialog.sheets_again])
+
+
 const SUB_OVER_BAR := 0.2
 # The HUD (minimap, objective tracker) stands only while the player steers: not over a cutscene.
 func _process(_dt: float) -> void:
@@ -1746,10 +1800,12 @@ func _process(_dt: float) -> void:
 		# What the first shop reads (the list of items by type, the pools, a thing of each kind
 		# described) is read ahead on the worker, a part per job, whenever no other job runs and
 		# no loading screen stands: never on this thread beside a job.
-		if not _vendors_ready and Game.worker_free() and _loading == null and (shop == null or not shop.is_open()) and view != null and view.hero != null and inventory != null:
+		_look_for_service(_dt)
+		if ((_shops_wanted and not _vendors_ready) or (_crafters_wanted and not _crafters_ready)) and Game.worker_free() and _loading == null and (shop == null or not shop.is_open()) and view != null and view.hero != null and inventory != null:
 			var lv := int(view.hero.level)
 			var cls := int(inventory.class_sno)
 			var v = vendors
+			var crafters := _crafters_wanted
 			var pictures = shop.ui if shop != null else null   # the SwUi with its frames built
 			Game.run(func():
 				if not v.warm(Rules.whole("vendors.warm_job_usec", 40000)):
@@ -1757,20 +1813,26 @@ func _process(_dt: float) -> void:
 				# the chest's window: its records, sheets of pictures and plates, a part per job
 				if not UiStash.read_ahead(v.storage, pictures, Rules.whole("vendors.warm_job_usec", 40000)):
 					return false
-				if not v.prime(lv, cls, Rules.whole("vendors.warm_job_usec", 40000)):
+				if not v.prime(lv, cls, Rules.whole("vendors.warm_job_usec", 40000), crafters):
 					return false
+				if not crafters:
+					return true
 				# the sheets of the craftsmen's tab pictures
 				if not UiStash.read_sheets(v.storage, pictures, v.tab_pictures(), Rules.whole("vendors.warm_job_usec", 40000)):
 					return false
 				# the craftsmen's tab panels: their dialogs, pictures and plates
 				return UiStash.read_panels(v.storage, pictures, v.tab_panels(), Rules.whole("vendors.warm_job_usec", 40000)),
-				func(r): _vendors_ready = bool(r))
+				func(r):
+					if bool(r):
+						_vendors_ready = true
+						_crafters_ready = _crafters_ready or crafters
+						print("prologue: the shops' records and pictures read%s, %d ms since one came near" % [", the craftsmen's too" if crafters else "", Time.get_ticks_msec() - _shops_from]))
 		# what the shops' reading ahead left as images becomes textures, a sheet per frame
 		if _vendors_ready and shop != null and UiStash.to_adopt() and _loading == null and not shop.is_open():
 			shop.take_read_ahead(Rules.whole("vendors.adopt_frame_usec", 3000))
 		# the names of the persons of service met since (the first text of a record costs most of
 		# a second): read on the worker, so a window opens without waiting for them
-		if _vendors_ready and _loading == null and vendors.names_todo() > 0 and (shop == null or not shop.is_open()) and not Game.busy:
+		if (_vendors_ready or not _shops_wanted) and _loading == null and vendors.names_todo() > 0 and (shop == null or not shop.is_open()) and not Game.busy:
 			var named = vendors
 			Game.run(func():
 				named.read_names()

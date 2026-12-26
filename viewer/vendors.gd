@@ -174,7 +174,7 @@ func service(actor_sno: int) -> Dictionary:
 	if _services.has(actor_sno):
 		return _services[actor_sno]
 	var out := {}
-	var a := _record(actor_sno)
+	var a := _read_record(actor_sno)          # asked of every actor met: what it says is kept, not the record
 	if a.get("__type", "") == "ActorDefinition":
 		var sd := {}
 		var reach := 0.0
@@ -552,6 +552,7 @@ func _pool_step() -> bool:
 		_pool_entries = storage.toc_entries(GROUP_ITEM_TYPES)
 	if _pool_at >= _pool_entries.size():
 		_pools_ready = true
+		_pool_entries = null
 		return true
 	var id := int(_pool_entries[_pool_at].id)
 	_pool_at += 1
@@ -597,6 +598,7 @@ func warm(budget_usec := -1) -> bool:
 		_warm_entries = storage.toc_entries(int(items.GROUP_ITEMS))
 		if _warm_from_disk():
 			_warm_done = true
+			_warm_entries = null       # 12,501 entries with their names: 10 MB nobody asks for again
 			return _pools_ready
 	var until := Time.get_ticks_usec() + budget_usec
 	while _warm_at < _warm_entries.size():
@@ -623,6 +625,7 @@ func warm(budget_usec := -1) -> bool:
 			return false
 	_warm_done = true
 	_warm_to_disk()
+	_warm_entries = null
 	return _pools_ready
 
 
@@ -650,7 +653,8 @@ func _cut(text: String, key: String) -> int:
 ##      services() and recipes() of any actor of that craft then find kept)
 var _prime_at := 0
 var _prime_crafters: Array = []
-func prime(level: int, class_sno: int, budget_usec := 40000) -> bool:
+## `crafters`: false reads the shops' part alone (0) and is true then; the rest waits for a call with true.
+func prime(level: int, class_sno: int, budget_usec := 40000, crafters := true) -> bool:
 	if _prime_at == 0:
 		_read_pools()
 		var rng := RandomNumberGenerator.new()
@@ -661,7 +665,9 @@ func prime(level: int, class_sno: int, budget_usec := 40000) -> bool:
 				if not inst.is_empty():
 					items.tooltip_lines(inst)
 		_prime_at = 1
-		return false
+		return not crafters
+	if not crafters:
+		return true
 	if _prime_at == 1:
 		if _read_typed(budget_usec):
 			_prime_at = 2
@@ -1168,7 +1174,7 @@ func services(actor_sno: int) -> Array:
 ##   tier costs), arRecipes[] -> RecipeDefinition (group 49).
 ##   Which tab a recipe belongs to is in no field; it is matched:
 ##     a tab that makes things ("craft"): the recipes of kind "craft" whose made item's type
-##       (items.item(result).type) is in the tab's arCraftableItemTypes, and the tab's own
+##       (items.brief(result).type) is in the tab's arCraftableItemTypes, and the tab's own
 ##       arRecipesToDisplay;
 ##     the tabs of TAB_RECIPES: the recipes of that kind (EnchantItems: Recipe_Enchant, ...);
 ##     a service without a tab: the recipes of its kind.
@@ -1193,7 +1199,7 @@ func recipes(svc: Dictionary) -> Array:
 			fits = false
 		elif k == "craft" and int(svc.get("tab", -1)) > 0:
 			var result := int(r.result)
-			fits = result > 0 and types.has(int(items.item(result).get("type", -1)))
+			fits = result > 0 and types.has(int(items.brief(result).get("type", -1)))
 		else:
 			fits = true
 		if fits:
@@ -1201,10 +1207,16 @@ func recipes(svc: Dictionary) -> Array:
 	return out
 
 
-# Every recipe of a craftsman's tiers, described, with its tier's level and cost. Kept.
+# Every recipe of a craftsman's tiers, described, with its tier's level and cost. Kept; only
+# whether each is active is asked again for another class or level (_recipes_asked).
 var _recipe_lists := {}
+var _recipes_asked := {}                 # the craftsmen whose recipes' "active" is of this class and level
 func _crafter_recipes(crafter: int) -> Array:
 	if _recipe_lists.has(crafter):
+		if not _recipes_asked.has(crafter):
+			for r in _recipe_lists[crafter]:
+				r["active"] = _holds(int(r.active_if))
+			_recipes_asked[crafter] = true
 		return _recipe_lists[crafter]
 	var out: Array = []
 	var tier_at := -1
@@ -1222,6 +1234,7 @@ func _crafter_recipes(crafter: int) -> Array:
 			r["crafter"] = crafter
 			out.append(r)
 	_recipe_lists[crafter] = out
+	_recipes_asked[crafter] = true
 	return out
 
 
@@ -1238,9 +1251,12 @@ func _crafter_recipes(crafter: int) -> Array:
 #     counter: CraftingMaterial_Herb_Common 401891 is currency 4, CraftingMaterial_Ore_Common
 #     442084 is 14)
 #   bRecipeIsHidden -> hidden; snoActiveCondition holds -> active (Eternal_Only, a season)
+#     (active_if: that condition)
 #   name: the made item's name, else the recipe's own text "Name", else the record's name.
+# The record itself is not kept: of its 235 values these are the ones used, and the 1,555
+# recipes of the craftsmen took 81 MB whole. Nor are the items it names made (items.brief).
 func _recipe(sno: int) -> Dictionary:
-	var r := _record(sno)
+	var r := _read_record(sno)
 	if r.get("__type", "") != "RecipeDefinition":
 		return {}
 	var result := -1
@@ -1251,7 +1267,7 @@ func _recipe(sno: int) -> Dictionary:
 		result = _ref(r.get("snoItem"))
 	var name := ""
 	if result > 0:
-		name = String(items.item(result).get("name", ""))
+		name = String(items.brief(result).get("name", ""))
 	if name == "":
 		name = _shown(storage.text(sno, "Name"))
 	if name == "":
@@ -1261,7 +1277,7 @@ func _recipe(sno: int) -> Dictionary:
 		if not (ing is Dictionary):
 			continue
 		var item_sno := _ref(ing.get("snoItem"))
-		var it: Dictionary = items.item(item_sno) if item_sno > 0 else {}
+		var it: Dictionary = items.brief(item_sno) if item_sno > 0 else {}
 		ingredients.append({
 			"item": item_sno,
 			"name": String(it.get("name", "")),
@@ -1285,6 +1301,7 @@ func _recipe(sno: int) -> Dictionary:
 		"ingredients": ingredients,
 		"hidden": int(r.get("bRecipeIsHidden", 0)) != 0,
 		"active": _holds(_ref(r.get("snoActiveCondition"))),
+		"active_if": _ref(r.get("snoActiveCondition")),
 	}
 
 
@@ -1964,7 +1981,10 @@ var _typed_recipes = null          # [eCrafterType, eRecipeType] -> the first re
 # socket tab open a second late), `budget_usec` at a time (< 0: all); true when whole.
 var _typed_list = null
 var _typed_at := 0
+var _typed_done := false
 func _read_typed(budget_usec: int) -> bool:
+	if _typed_done:
+		return true
 	if _typed_list == null:
 		_typed_list = storage.toc_entries(GROUP_RECIPES)
 		_typed_recipes = {}
@@ -1978,7 +1998,10 @@ func _read_typed(budget_usec: int) -> bool:
 		_typed_at += 1
 		if budget_usec >= 0 and Time.get_ticks_usec() - t0 >= budget_usec:
 			break
-	return _typed_at >= _typed_list.size()
+	_typed_done = _typed_at >= _typed_list.size()
+	if _typed_done:
+		_typed_list = null
+	return _typed_done
 
 
 func service_recipe(svc: Dictionary) -> Dictionary:
@@ -2421,14 +2444,14 @@ var hero_class := -1:
 		if v != hero_class:
 			hero_class = v
 			_held = {}
-			_recipe_lists = {}                               # their "active" was answered for another class
+			_recipes_asked = {}                              # their "active" was answered for another class
 ## The hero's level, for the conditions that ask it; the window sets it.
 var hero_level := 0:
 	set(v):
 		if v != hero_level:
 			hero_level = v
 			_held = {}
-			_recipe_lists = {}
+			_recipes_asked = {}
 func _holds(condition: int) -> bool:
 	if condition <= 0:
 		return true
@@ -2549,14 +2572,18 @@ func _record(sno: int) -> Dictionary:
 	if sno <= 0:
 		return {}
 	if not _records.has(sno):
-		var text: String = storage.record_json(sno)
-		var r = JSON.parse_string(text) if text != "" else null
-		if r is Dictionary:
-			r["name"] = String(storage.sno_info(sno).get("name", ""))
-			_records[sno] = r
-		else:
-			_records[sno] = {}
+		_records[sno] = _read_record(sno)
 	return _records[sno]
+
+
+# A record read and not kept.
+func _read_record(sno: int) -> Dictionary:
+	var text: String = storage.record_json(sno) if sno > 0 else ""
+	var r = JSON.parse_string(text) if text != "" else null
+	if not (r is Dictionary):
+		return {}
+	r["name"] = String(storage.sno_info(sno).get("name", ""))
+	return r
 
 
 func _ref(v) -> int:

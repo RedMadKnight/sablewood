@@ -379,6 +379,27 @@ func _init(p_storage, p_ui = null, take := true) -> void:
 # The item
 # ======================================================================================
 
+## What a list names of an item, without making it (item() takes some 40 KB and 2 ms, and a
+## craftsman's lists name hundreds): {name, type, currency}, the same values as item()'s; {}
+## when `sno` is no item.
+var _briefs := {}
+func brief(sno: int) -> Dictionary:
+	var had = _kept(_briefs, sno)
+	if had != null:
+		return had
+	var whole = _kept(_items, sno)
+	if whole != null:
+		return whole
+	var text: String = storage.record_json(sno) if sno > 0 else ""
+	if text.find("\"__type\":\"ItemDefinition\"") < 0:
+		return {}
+	var name := _shown(storage.text(sno, "Name"))
+	if name == "":
+		name = String(storage.sno_info(sno).get("name", ""))
+	return _keep(_briefs, sno, {"name": name, "type": _cut_int(text, "\"snoItemType\":{\"sno\":"),
+		"currency": maxi(0, _cut_int(text, "\"eCurrencyType\":"))})
+
+
 func item(sno: int) -> Dictionary:
 	var had = _kept(_items, sno)
 	if had != null:

@@ -98,6 +98,100 @@ func _init(p_storage, p_ui) -> void:
 # storage, which one thread uses at a time already (_storage_now), so two threads do not call
 # them at once; frame() from two threads reads a finished index. Made anew for another storage.
 static var _reader = null
+# ---- a dialog's record as it is, for every window ----
+
+# The windows read some fields the native module does not hand over (pictures of buttons, styles)
+# from the record itself. One copy for all of them, by the dialog; nothing writes into it. A
+# record nobody asked for in `keep_ms` is let go (let_go_records): it is read again in 7 to 35 ms,
+# and kept it takes 1.3 to 4.6 MB.
+static var _raws := {}                       # dialog SNO -> [record, {template name's hash: template} or null, ms it was asked for]
+static var _raws_lock := Mutex.new()
+static func raw_record(st, id: int) -> Dictionary:
+	_raws_lock.lock()
+	var had = _raws.get(id)
+	if had != null:
+		had[2] = Time.get_ticks_msec()
+	_raws_lock.unlock()
+	if had != null:
+		return had[0]
+	if st == null:
+		return {}
+	var j = JSON.parse_string(st.record_json(id))
+	var r: Dictionary = j if j is Dictionary else {}
+	_raws_lock.lock()
+	if _raws.has(id):
+		r = _raws[id][0]
+	else:
+		_raws[id] = [r, null, Time.get_ticks_msec()]
+	_raws_lock.unlock()
+	return r
+
+
+## A template of a dialog's record by the hash of its name ({} when there is none).
+static func raw_template(st, id: int, name_hash_wanted: int) -> Dictionary:
+	var r := raw_record(st, id)
+	_raws_lock.lock()
+	var kept = _raws.get(id)
+	var by = kept[1] if kept != null else null
+	_raws_lock.unlock()
+	if by == null:
+		by = {}
+		for t in r.get("tTemplates", []):
+			if t is Dictionary:
+				var h := name_hash(String(t.get("szName", "")))
+				if not by.has(h):
+					by[h] = t
+		_raws_lock.lock()
+		if _raws.has(id):
+			_raws[id][1] = by
+		_raws_lock.unlock()
+	return (by as Dictionary).get(name_hash_wanted, {})
+
+
+## Lets go of the records nobody asked for in `keep_ms`; how many.
+static func let_go_records(keep_ms: int) -> int:
+	var gone: Array = []                      # freed after the lock is given back
+	var now := Time.get_ticks_msec()
+	_raws_lock.lock()
+	for id in _raws.keys():
+		if now - int(_raws[id][2]) >= keep_ms:
+			gone.append(_raws[id])
+			_raws.erase(id)
+	_raws_lock.unlock()
+	return gone.size()
+
+
+## Lets go of the sheets of pictures that nothing shows (only the list of sheets holds them) and
+## nobody asked for in `keep_ms`, but for those of `but`: [how many, MB, how many are left]. On the main
+## thread, with the worker idle.
+## A sheet asked for later is read again (4 to 80 ms).
+static var _sheet_asked := {}                 # texture SNO -> ms it was last asked for
+static var _sheets_gone := {}                 # texture SNO -> true: let go once
+static var sheets_again := 0                  # for the log: sheets let go and then read again
+static func let_go_sheets(keep_ms: int, but := {}) -> Array:
+	var now := Time.get_ticks_msec()
+	var n := 0
+	var bytes := 0.0
+	_ahead_lock.lock()
+	for id in _textures.keys():
+		var tex: Texture2D = _textures[id]
+		if but.has(id) or tex == null:
+			continue
+		if not _sheet_asked.has(id):
+			_sheet_asked[id] = now              # made ahead, never asked for: counted from now
+		if now - int(_sheet_asked[id]) < keep_ms or tex.get_reference_count() > 2:   # 2: the list and `tex` here
+			continue
+		n += 1
+		var fmt: int = (tex as ImageTexture).get_format() if tex is ImageTexture else Image.FORMAT_RGBA8
+		bytes += float(tex.get_width() * tex.get_height()) * (0.5 if fmt == Image.FORMAT_DXT1 else (1.0 if fmt in [Image.FORMAT_DXT3, Image.FORMAT_DXT5, Image.FORMAT_BPTC_RGBA] else 4.0))
+		_sheets_gone[id] = true
+		_textures.erase(id)
+		_sheet_asked.erase(id)
+	var left := _textures.size()
+	_ahead_lock.unlock()
+	return [n, bytes / 1048576.0, left]
+
+
 static var _reader_of := 0                   # the storage it was built from (instance id)
 static var _reader_lock := Mutex.new()
 static var reader_frames := 0                # the frames in its index
@@ -443,8 +537,8 @@ static func adopt_later() -> int:
 			_ahead_images.erase(tex)
 	_ahead_lock.unlock()
 	for tex in got:
-		if not _textures.has(tex):
-			_textures[tex] = Game.sheet_texture(null, int(tex), got[tex])
+		if sheet_kept(int(tex)) == null:
+			keep_sheet(int(tex), Game.sheet_texture(null, int(tex), got[tex]))
 	return got.size()
 
 
@@ -1532,11 +1626,33 @@ func _table_frame(handle: int) -> Dictionary:
 	return {"texture": tex, "frame": i, "uv": Rect2(u0, v0, float(fr.get("flU1", 1.0)) - u0, float(fr.get("flV1", 1.0)) - v0)}
 
 
+## The list of sheets is asked by the main thread and by the worker (a page is built there), so
+## each look into it and each change of it is under the lock.
+static func sheet_kept(id: int) -> Texture2D:
+	_ahead_lock.lock()
+	var tex: Texture2D = _textures.get(id)
+	_ahead_lock.unlock()
+	return tex
+
+
+static func keep_sheet(id: int, tex: Texture2D) -> void:
+	_ahead_lock.lock()
+	_textures[id] = tex
+	_ahead_lock.unlock()
+
+
 func _texture(id: int) -> Texture2D:
+	_ahead_lock.lock()
 	if for_list or (dialog is Dictionary and _ahead_listed.has(int(dialog.get("id", 0)))):
 		_ahead_used[id] = true   # for the list of sheets the next run reads ahead (note_used)
-	if _textures.has(id):
-		return _textures[id]
+	_sheet_asked[id] = Time.get_ticks_msec()
+	var known := _textures.has(id)
+	var held: Texture2D = _textures.get(id)
+	if not known and _sheets_gone.has(id):
+		sheets_again += 1
+	_ahead_lock.unlock()
+	if known:
+		return held
 	_storage_now()
 	# a sheet unpacked ahead on the worker (read_ahead) is made a texture here, on this thread
 	_ahead_lock.lock()
@@ -1545,13 +1661,14 @@ func _texture(id: int) -> Texture2D:
 	_ahead_lock.unlock()
 	if ahead is Image:
 		var prof_a := Time.get_ticks_usec()
-		_textures[id] = Game.sheet_texture(null, id, ahead)
+		held = Game.sheet_texture(null, id, ahead)
+		keep_sheet(id, held)
 		prof("a sheet unpacked ahead made a texture", prof_a)
-		return _textures[id]
+		return held
 	var prof_8 := Time.get_ticks_usec()
 	var tex: Texture2D = Game.sheet_texture(storage, id)   # in the game's blocks, one for all windows
 	prof("a sheet read and made a texture", prof_8)
-	_textures[id] = tex
+	keep_sheet(id, tex)
 	return tex
 
 
