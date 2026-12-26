@@ -2251,8 +2251,6 @@ Dictionary SwStorage::memory(bool parts) {
 	return d;
 }
 
-int64_t SwStorage::memory_give_back() { return sw::heap::give_back(); }
-
 String SwStorage::nav_column(Vector3 at, int below, int above) {
 	if (!nav_) return String();
 	const float st = sw::game::NavGrid::STEP;
@@ -2735,7 +2733,6 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("prefabs_naming", "sno"), &SwStorage::prefabs_naming);
 	ClassDB::bind_method(D_METHOD("nav_reach", "from", "to"), &SwStorage::nav_reach);
 	ClassDB::bind_method(D_METHOD("nav_column", "at", "below", "above"), &SwStorage::nav_column);
-	ClassDB::bind_method(D_METHOD("memory_give_back"), &SwStorage::memory_give_back);
 	ClassDB::bind_method(D_METHOD("memory", "parts"), &SwStorage::memory, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("set_layer_labels", "on", "labels"), &SwStorage::set_layer_labels);
 	ClassDB::bind_method(D_METHOD("worker_reads", "on"), &SwStorage::worker_reads);

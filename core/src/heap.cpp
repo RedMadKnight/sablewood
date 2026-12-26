@@ -53,29 +53,7 @@ int64_t most() { return g_most.load(std::memory_order_relaxed); }
 int64_t most_from_now() { return g_most.exchange(g_held.load(std::memory_order_relaxed), std::memory_order_relaxed); }
 int64_t mine() { return t_mine; }
 
-int64_t give_back() {
-#ifdef _WIN32
-	auto committed = [] {
-		for (auto &p : process(true))
-			if (p.first == "heaps_committed") return p.second;
-		return int64_t(0);
-	};
-	const int64_t before = committed();
-	HANDLE heaps[256];
-	const DWORD n = GetProcessHeaps(256, heaps);
-	for (DWORD i = 0; i < n && i < 256; ++i) HeapCompact(heaps[i], 0);
-	// the caches of the small sizes, which HeapCompact leaves (HeapOptimizeResources, Windows 8.1 on)
-	struct {
-		DWORD version, flags;
-	} ask{1, 0};
-	HeapSetInformation(nullptr, HEAP_INFORMATION_CLASS(3), &ask, sizeof ask);
-	return before - committed();
-#else
-	return 0;
-#endif
-}
-
-std::vector<std::pair<std::string, int64_t>> process(bool heaps_only) {
+std::vector<std::pair<std::string, int64_t>> process() {
 	std::vector<std::pair<std::string, int64_t>> out;
 #ifdef _WIN32
 	struct Summary {
@@ -93,8 +71,6 @@ std::vector<std::pair<std::string, int64_t>> process(bool heaps_only) {
 				s.cb = sizeof s;
 				if (ask(heaps[i], 0, &s)) used += int64_t(s.allocated), committed += int64_t(s.committed);
 			}
-	out = {{"heaps", used}, {"heaps_committed", committed}};
-	if (heaps_only) return out;
 	int64_t priv = 0, image = 0, mapped = 0, by[4] = {0, 0, 0, 0};
 	char *at = nullptr;
 	void *base = nullptr;
