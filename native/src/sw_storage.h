@@ -264,7 +264,13 @@ public:
 	Array nav_last() const;
 	// The same search for another thread: beside the play, beside nav_swap and others like it. It holds the
 	// grid it began with. {path, expanded, reached, error}; nav_last and get_error are not told.
-	Dictionary nav_search(Vector3 from, Vector3 to, float near_by = 0.0f);
+	// `links`: over traversals too (docs/09 W6v); "crossings" then tells which steps of the path go over one:
+	// [{at (the step from path[at] to path[at + 1]), kind (eTraversalType), actor, radius, from, to, way}].
+	Dictionary nav_search(Vector3 from, Vector3 to, float near_by = 0.0f, bool links = false);
+	// The traversals of the grid in use that lead somewhere, each as one of the crossings (no "at"), and a
+	// number that is another whenever the grid is.
+	Array nav_links() const;
+	int64_t nav_version() const { return nav_version_; }
 	// The straight walk from a floor point towards another, as far as the ground lets one go.
 	PackedVector3Array nav_straight(Vector3 from, Vector3 to);
 	// W6r: obstacles that come and go with the quest's progress: whether any changed, the grid built
@@ -327,6 +333,7 @@ private:
 	bool use_progress_ = false;
 	std::map<int32_t, bool> condition_cache_;
 	size_t drop_hidden(sw::game::SceneLayout &sc);  // appearance -> its collision meshes
+	int64_t nav_version_ = 0;
 	std::shared_ptr<sw::game::NavGrid> nav_old_;   // the one nav_swap took out of use, until nav_let_go
 	std::unique_ptr<sw::game::NavGrid> nav_next_;   // the finished one, until nav_swap
 	// Held for the hand-over alone: the next job may have started when the last one's nav_swap comes.

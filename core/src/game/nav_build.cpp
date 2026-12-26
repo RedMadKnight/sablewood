@@ -199,6 +199,8 @@ bool NavBuild::one(const std::function<bool()> &enough, const std::function<bool
 		if (item_ < layout_->passages.size()) {
 			auto &b = layout_->passages[item_++];
 			passages += grid_->open_passage(b.center, b.extent, b.position, b.rotation, b.scale, pos_, rot_, PASSAGE_DEPTH, PASSAGE_JAMB);
+		} else if (item_ < layout_->passages.size() + layout_->traversals.size()) {
+			traverse(layout_->traversals[item_++ - layout_->passages.size()]);
 		} else if (in_layers_) {
 			if (part_) end_piece(true);
 			stage_ = pieces_ ? Stage::Join : Stage::Done;
@@ -270,6 +272,17 @@ bool NavBuild::props(const std::function<bool()> &enough, const std::function<bo
 		laying_on_ = false;
 	}
 	return true;
+}
+
+// W6v: a traversal as a link between two places, one whose conditions do not hold left out.
+void NavBuild::traverse(const SceneTraversal &t) {
+	if (!holds(t.condition)) return;
+	NavLink l;
+	l.kind = t.kind, l.actor = t.actor, l.radius = t.radius;
+	// a chunk is turned about the upright alone (NavGrid::add refuses others)
+	const float s = 2 * rot_[2] * rot_[3], c = 1 - 2 * rot_[2] * rot_[2];
+	for (auto &p : t.way) l.way.push_back({c * p[0] - s * p[1] + pos_[0], s * p[0] + c * p[1] + pos_[1], p[2] + pos_[2]});
+	grid_->add_link(l);
 }
 
 // W6r: a prop's own body (an invisible wall, a drift, a barricade) as an obstacle; one whose

@@ -420,6 +420,15 @@ Over 300 scenes: 279,978 blocks read, 349 invalid, and 48,686 plain (15%). The s
 
 **In code.** `core/src/game/navigation.h` (`decode_nav_cell`, `load_navigation`; per column a 64-bit free mask and known mask, `surfaces()`; `regions`, each with tagged links, exits and exits2 lists, `links_parsed`, `NAV_DIRECTIONS`); `swprobe navgrid <defs> [n]`; in the viewer, `--navigation` draws each surface (a solid voxel with a free one above) as a small square at its height: green with 2 m or more of free space above it, orange with less. The game's collision (W9) shows where things stand and what blocks movement.
 
+**W6v. Traversals.** A way crossed by a deed, not by walking, is a marker of `eGizmoType` 30 whose actor carries `TraversalGizmoData`. Most come in prefabs (`Traversal_DuckUnder_2m_Gizmo`, `Traversal_FreeClimb_5m_Gizmo`, ...).
+
+- **Kind:** `ptBase[0].ptActorGizmoData[0].ptTraversalInstanceData[0].eTraversalType`: 0 jump, 1 duck under, 2 climb up, 3 climb down, 4 hand over hand, 5 slide, 6 ladder up, 7 ladder down.
+- **Way:** `ptMarkerLinks[].nMarkerID`, in order, name markers of the same set. The last one's actor has `ptPropData[0].fIsTraversalExit` 1. The way leads from the gizmo to that exit only; a way there and back is two gizmos. A slide has one.
+- **Reach:** `flOperationRadius` of the actor (1 m). `tConditionData.snoGizmoCondition` and the marker's own conditions decide whether it is there.
+- **Clips:** the anim sets name a clip for each of the powers `Player_Traversal_Jump`, `_Crawl`, `_ClimbUp`, `_ClimbDown`, `_Zipline`, `_Slide`, `_LadderUp`, `_LadderDown`. It has one permutation for each stretch of the way. HYPOTHESIS: which power goes with which kind is read from the names.
+
+`NavGrid` holds them as links. A search goes over them only when asked to (`nav_search` with `links`): the hero and a person who leads him do, all others do not. Ours: an end is the nearest standing place within 2 m, nearer to its own end than to the other; one moves straight from place to place (`viewer/traversal.gd`).
+
 ## W7. Lights
 
 A light is a marker whose `ptBase` holds `MarkerLightData`; its `snoname` is a LightDefinition (group 23). `tInstanceData` (LightInstanceData) gives:

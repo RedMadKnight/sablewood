@@ -4786,6 +4786,7 @@ func _ambient_add(items: Array, begins := false) -> void:
 		ambient = AmbientScript.new()
 		world.add_child(ambient)
 		var st: Dictionary = ambient.setup(Game.storage, items, hero)
+		ambient.traversal.hero_actor = play_actor
 		_trace("ambient: %d actors placed, %d posed, %d wander, %d NPCs dressed" % [items.size(), st.posed, st.wanderers, int(st.get("dressed", 0))])
 		# the fights of the scene's monsters with the hero (combat.gd), run each frame in _process
 		combat = null

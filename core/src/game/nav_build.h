@@ -67,6 +67,7 @@ public:
 	size_t skipped = 0, failed = 0;                      // chunks turned otherwise, chunks not read
 	size_t obstacles = 0, layer_obstacles = 0;           // voxels laid of the chunks, of the layers
 	size_t closed = 0, blockers = 0, passages = 0;
+	size_t traversals() const { return grid_ ? grid_->links().size() : 0; }   // W6v
 	double ms_cells = 0, ms_scene = 0, ms_add = 0, ms_collision = 0, ms_props = 0, ms_layers = 0;
 	double ms_join = 0;
 	size_t pieces_laid = 0, pieces_kept = 0;             // with NavPieces: laid now, taken as they were
@@ -84,6 +85,7 @@ private:
 	void end_piece(bool keep);
 	bool holds(int32_t condition);
 	void blocker(const SceneBlocker &b);
+	void traverse(const SceneTraversal &t);
 
 	std::vector<NavChunk> chunks_;
 	NavSources src_;

@@ -13,11 +13,12 @@ static func beside(storage) -> bool:
 	return storage != null and storage.has_method("nav_search")
 
 
-## {path, expanded, reached, error}; `near_by` as nav_path's.
-static func search(storage, from: Vector3, to: Vector3, near_by := 0.0) -> Dictionary:
+## {path, expanded, reached, error}; `near_by` as nav_path's. `over`: over traversals too (traversal.gd), those of the
+## path under "crossings".
+static func search(storage, from: Vector3, to: Vector3, near_by := 0.0, over := false) -> Dictionary:
 	var r := {}
 	if beside(storage):
-		r = storage.nav_search(from, to, near_by)
+		r = storage.nav_search(from, to, near_by, true) if over else storage.nav_search(from, to, near_by)
 	else:
 		r["path"] = storage.nav_path(from, to, near_by)
 		var last: Array = storage.nav_last()   # [places gone through, whether the target was reached]
@@ -30,20 +31,21 @@ static func search(storage, from: Vector3, to: Vector3, near_by := 0.0) -> Dicti
 	return r
 
 
-## The way `q` asks for: {from, targets, near_by}, and with `each` the first of the targets that a way leads to
+## The way `q` asks for: {from, targets, near_by, over (search)}, and with `each` the first of the targets that a way leads to
 ## (the floors under the cursor), else the first target. With `far` one search only (hero.gd _far_place).
 static func find(storage, q: Dictionary) -> Dictionary:
 	var from: Vector3 = q.from
+	var over: bool = q.get("over", false)
 	if q.get("far", false):
-		return search(storage, from, q.targets[0], q.near_by)
+		return search(storage, from, q.targets[0], q.near_by, over)
 	if q.get("each", false):
 		for t: Vector3 in q.targets:
-			var r := search(storage, from, t)
+			var r := search(storage, from, t, 0.0, over)
 			if (r.path as PackedVector3Array).size() >= 2:
 				r["target"] = t
 				return r
 	var target: Vector3 = q.targets[0]
-	var out := search(storage, from, target, q.near_by)
+	var out := search(storage, from, target, q.near_by, over)
 	if ((out.path as PackedVector3Array).size() < 2 or not out.reached) and (out.reached or int(out.expanded) <= POCKET):
 		# the hero may stand in a pocket of the grid (pushed into a prop's edge): try from
 		# points round him, up to 1.5 m away (ours)
@@ -53,7 +55,7 @@ static func find(storage, q: Dictionary) -> Dictionary:
 			var found := {}
 			for k in 8:
 				var a := TAU * k / 8.0
-				var one := search(storage, from + Vector3(cos(a) * r, sin(a) * r, 0), target, q.near_by)
+				var one := search(storage, from + Vector3(cos(a) * r, sin(a) * r, 0), target, q.near_by, over)
 				open_ground = not one.reached and int(one.expanded) > POCKET
 				if (one.path as PackedVector3Array).size() >= 2 and (one.reached or open_ground):
 					found = one
