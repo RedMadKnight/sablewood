@@ -195,6 +195,15 @@ struct MaterialParams {
 };
 MaterialParams material_params(const json::Value &material_record);
 
+// What a shader takes for a material value the material leaves out, by the value's name: one number
+// or up to four. From ShaderDefinition.ptPasses[]: tUsedScalarMaterialValues,
+// tUsedVectorMaterialValues and tUsedStaticBranchMaterialValues (snoMaterialValue, flDefaultValue or
+// vDefaultValue); the first pass that names a value counts.
+using ShaderDefaults = std::map<std::string, std::vector<float>>;
+ShaderDefaults shader_defaults(const json::Value &shader_record);
+// The shader of a shader map: hOptionalShaderMapFields' snoHighDefault, else Med, else Min; or -1.
+int32_t shader_of_map(const json::Value &shader_map_record);
+
 // MaterialValue SNOs used by the viewer (names from the records, A8).
 const int32_t MV_HAIR_ROOT = 312177, MV_HAIR_MID = 860736, MV_HAIR_TIP = 312178;
 const int32_t SLOT_HAIR_ALPHA = 19, SLOT_HAIR_GRADIENT = 96, SLOT_ROUGHNESS = 62, SLOT_METALNESS = 63, SLOT_AO = 81, SLOT_EMISSIVE = 86, SLOT_EMISSIVE_GRADIENT = 89;

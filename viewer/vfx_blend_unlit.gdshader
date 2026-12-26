@@ -6,6 +6,9 @@
 // Alpha Brightness Global * Alpha Noise Multiplier; with "zSwitch Actor Color Method" 2 the colour
 // is slot 11's at (level, Color Gradient V), else slot 11 as a picture; times Color Intensity, and
 // over 1 the whole colour is brought down; then times Color Global Tint. Not lit by the scene.
+// With `noise_gain` (rule effects.blend_unlit_noise_gain) the level is first times Alpha Noise
+// Multiplier and Alpha Shape-Noise Multiplier, so they move the colour along the gradient too
+// (HYPOTHESIS: nearer the items' own icons; with the level alone the fires stayed dark red).
 // Here the noises also move, and the distortion texture pushes the UVs (rules
 // effects.blend_unlit_motion and _distort; both 0: the models' still picture).
 // `by_mask` false (rule effects.blend_unlit_by_mask) is the reading before it: slot 11 always a
@@ -34,6 +37,9 @@ uniform float white2 = 0.0;               // Noise 2 - Alpha lerp to white
 uniform float alpha_brightness = 1.0;
 uniform float color_intensity = 1.0;
 uniform float alpha_noise = 1.0;          // Alpha Noise Multiplier
+uniform float shape_noise = 1.0;          // Alpha Shape-Noise Multiplier
+uniform bool noise_gain = false;          // ours (rule effects.blend_unlit_noise_gain)
+uniform float distort_noise2 = 1.0;       // UV Distortion Noise2 Strength
 uniform vec4 tint = vec4(1.0);             // Color Global Tint, linear as stored
 uniform bool along = false;               // zSwitch Actor Color Method 2: slot 11 is a gradient
 uniform float row = 0.0;                  // Color Gradient V
@@ -53,15 +59,15 @@ void fragment() {
 	n1 = mix(n1, 1.0, clamp(white1, 0.0, 1.0));
 	float n2 = 1.0;
 	if (has_noise2) {
-		n2 = mix(texture(noise2, UV * noise2_xf.xy + noise2_xf.zw * time + d).r, 1.0, clamp(white2, 0.0, 1.0));
+		n2 = mix(texture(noise2, UV * noise2_xf.xy + noise2_xf.zw * time + d * distort_noise2).r, 1.0, clamp(white2, 0.0, 1.0));
 	}
 	vec2 at = UV + d * distort_shape;
 	if (by_mask) {
-		float level = texture(mask, at * mask_xf.xy + mask_xf.zw * time).r * n1 * n2;
+		float level = texture(mask, at * mask_xf.xy + mask_xf.zw * time).r * n1 * n2 * (noise_gain ? alpha_noise * shape_noise : 1.0);
 		vec3 c = along ? textureLod(gradient_edge, vec2(level, row), 0.0).rgb : texture(gradient, at).rgb;
 		c *= max(color_intensity, 0.0);
 		ALBEDO = c / max(1.0, max(c.r, max(c.g, c.b))) * tint.rgb * colour_gain;
-		ALPHA = clamp(level * alpha_brightness * alpha_noise * tint.a * COLOR.a, 0.0, 1.0);
+		ALPHA = clamp(level * alpha_brightness * (noise_gain ? 1.0 : alpha_noise) * tint.a * COLOR.a, 0.0, 1.0);
 	} else {
 		float a = texture(mask_edge, at).r * n1 * n2 * alpha_brightness;
 		ALBEDO = texture(gradient_edge, at).rgb * color_intensity * colour_gain;

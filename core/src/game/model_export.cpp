@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <mutex>
 #include <string>
 
 #include "../json.h"
@@ -811,23 +812,23 @@ bool is_crystal_material(const MaterialParams &mp) {
 }
 
 std::array<float, 3> emissive_factor(const MaterialParams &mp) {
-	float power = 1, lerp = 0, texture_power = 1;
+	float power = 1, texture_power = 1;
 	const std::array<float, 4> *color = nullptr, *own = nullptr;
 	bool sourced = has_emissive_source(mp);
 	for (auto &kv : mp.value_names) {
 		auto s = mp.scalars.find(kv.first);
 		if (kv.second == "emissive multiplier" && s != mp.scalars.end()) power = s->second;
-		if (kv.second == "emissive color lerp" && s != mp.scalars.end()) lerp = std::clamp(s->second, 0.f, 1.f);
 		if (kv.second == "Emissive Texture Multiplier" && s != mp.scalars.end()) texture_power = s->second;
 		if (kv.second == "emissive color") color = mp.vector(kv.first);
 		if (kv.second == "color") own = mp.vector(kv.first);
 	}
-	if (sourced) power *= texture_power, color = nullptr;
+	power *= texture_power;
+	if (sourced) color = nullptr;
 	if (mp.texture(SLOT_COLOR) > 0) own = nullptr;
 	std::array<float, 3> f;
 	float most = 1;
 	for (int k = 0; k < 3; ++k) {
-		f[k] = std::max(0.f, power * (color ? 1 + ((*color)[k] - 1) * lerp : 1.f) * (own ? (*own)[k] : 1.f));
+		f[k] = std::max(0.f, power * (color ? (*color)[k] : 1.f) * (own ? (*own)[k] : 1.f));
 		most = std::max(most, f[k]);
 	}
 	// Over 1 the whole colour is brought down, not each part cut: a strong blue stays blue.
@@ -865,6 +866,36 @@ float named_scalar(const MaterialParams &mp, const char *name, float other) {
 		if (kv.second == name)
 			if (auto s = mp.scalars.find(kv.first); s != mp.scalars.end()) return s->second;
 	return other;
+}
+
+const ShaderDefaults &map_defaults(SnoStore &st, const TypeDefs &defs, int32_t shader_map) {
+	static std::mutex lock;
+	static std::map<int32_t, ShaderDefaults> known;  // a map's nodes stay where they are
+	std::lock_guard<std::mutex> hold(lock);
+	auto it = known.find(shader_map);
+	if (it != known.end()) return it->second;
+	ShaderDefaults found;
+	try {
+		RecordReader rr(defs);
+		rr.sno_name = [&](int32_t id) {
+			auto e = st.toc().by_id(id);
+			return e ? e->name : std::string();
+		};
+		int32_t shader = -1;
+		if (shader_map > 0)
+			if (auto m = st.record(shader_map)) shader = shader_of_map(rr.read_record(*m, st.record_format_hash(shader_map)));
+		// Only the lists of values: the record also holds the compiled programs.
+		rr.keep = [](const TypeDef &, const FieldDef &f) {
+			for (const char *n : {"ptPasses", "tUsedScalarMaterialValues", "tUsedVectorMaterialValues", "tUsedStaticBranchMaterialValues",
+								  "snoMaterialValue", "flDefaultValue", "vDefaultValue"})
+				if (f.name == n) return true;
+			return false;
+		};
+		if (shader > 0)
+			if (auto r = st.record(shader)) found = shader_defaults(rr.read_record(*r, st.record_format_hash(shader)));
+	} catch (const std::exception &) {
+	}
+	return known.emplace(shader_map, std::move(found)).first->second;
 }
 
 const std::array<float, 4> *named_vector(const MaterialParams &mp, const char *name) {
@@ -938,11 +969,37 @@ RgbaImage effect_picture(const EffectPaint &e) {
 					float s = sample_at(*n.image, u * n.u_scale, v * n.v_scale, 0, true);
 					level *= s + (1 - s) * std::clamp(n.to_white, 0.f, 1.f);
 				}
+			level *= std::max(e.gain, 0.f);
 			auto c = e.along ? line[size_t(std::lround(std::clamp(level, 0.f, 1.f) * 1023))] : tone(u, v, true);
 			uint8_t *p = &out.rgba[(size_t(y) * w + x) * 4];
 			std::copy(c.begin(), c.end(), p);
 			p[3] = uint8_t(std::lround(std::clamp(level * e.alpha, 0.f, 1.f) * 255));
 		}
+	return out;
+}
+
+RgbaImage zone_colors(const RgbaImage &mask, const std::array<std::array<float, 3>, 5> &colors) {
+	RgbaImage out;
+	out.width = mask.width, out.height = mask.height, out.rgba.resize(mask.rgba.size());
+	for (size_t i = 0; i + 3 < mask.rgba.size(); i += 4) {
+		auto c = colors[0];
+		for (int z = 0; z < 4; ++z)
+			for (int k = 0; k < 3; ++k) c[k] += (colors[z + 1][k] - c[k]) * (mask.rgba[i + z] / 255.f);
+		for (int k = 0; k < 3; ++k) out.rgba[i + k] = uint8_t(std::lround(linear_to_srgb(std::clamp(c[k], 0.f, 1.f)) * 255));
+		out.rgba[i + 3] = 255;
+	}
+	return out;
+}
+
+RgbaImage zone_values(const RgbaImage &mask, const std::array<float, 5> &values) {
+	RgbaImage out;
+	out.width = mask.width, out.height = mask.height, out.rgba.resize(mask.rgba.size());
+	for (size_t i = 0; i + 3 < mask.rgba.size(); i += 4) {
+		float v = values[0];
+		for (int z = 0; z < 4; ++z) v += (values[z + 1] - v) * (mask.rgba[i + z] / 255.f);
+		uint8_t b = uint8_t(std::lround(std::clamp(v, 0.f, 1.f) * 255));
+		out.rgba[i] = out.rgba[i + 1] = out.rgba[i + 2] = b, out.rgba[i + 3] = 255;
+	}
 	return out;
 }
 
@@ -989,6 +1046,28 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 	if (auto t = mp.vector(MV_COLOR_GLOBAL_TINT)) d.tint = *t;
 	if (auto c = texture_rgba(st, defs, mp.texture(SLOT_COLOR))) d.color = std::move(*c), d.own_color = !d.color.rgba.empty();
 	d.shaped = mp.texture(SLOT_SHAPE_MASK) > 0;
+	// A9o: slot 1 holds zones, not colours.
+	std::optional<RgbaImage> zone_rough, zone_metal;
+	if (d.own_color && has(d.shader, "multimat")) {
+		const auto &defaults = map_defaults(st, defs, mp.shader);
+		if (defaults.count("MultiMat_Albedo_00")) {
+			std::array<std::array<float, 3>, 5> colors;
+			std::array<float, 5> rough, metal;
+			for (int z = 0; z < 5; ++z) {
+				std::string n = "_0" + std::to_string(z);
+				auto number = [&](const std::string &name) {
+					auto k = defaults.find(name);
+					return named_scalar(mp, name.c_str(), k != defaults.end() && k->second.size() == 1 ? k->second[0] : 0.f);
+				};
+				rough[z] = number("MultiMat_Roughness" + n), metal[z] = number("MultiMat_Metallic" + n);
+				auto c = named_vector(mp, ("MultiMat_Albedo" + n).c_str());
+				auto k = defaults.find("MultiMat_Albedo" + n);
+				for (int i = 0; i < 3; ++i) colors[z][i] = c ? (*c)[i] : k != defaults.end() && k->second.size() >= 3 ? k->second[i] : 1.f;
+			}
+			zone_rough = zone_values(d.color, rough), zone_metal = zone_values(d.color, metal);
+			d.color = zone_colors(d.color, colors);
+		}
+	}
 	// A9l: a surface with no colour texture at all has its "color" (the mage halls' lamp glasses).
 	if (d.shader.rfind("vfx_", 0) != 0 && mp.texture(SLOT_COLOR) <= 0 && mp.texture(SLOT_LAYER1_COLOR) <= 0)
 		if (auto c = named_vector(mp, "color"))
@@ -1014,6 +1093,12 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 			for (auto &t : mp.textures)
 				if (t.slot == slots[i] && t.texture > 0 && !place[i]) place[i] = &t;
 		}
+		// What the material leaves out is its shader's default; `other` when the shader has none.
+		const auto &defaults = map_defaults(st, defs, mp.shader);
+		auto value = [&](const char *name, float other) {
+			auto k = defaults.find(name);
+			return named_scalar(mp, name, k != defaults.end() && k->second.size() == 1 ? k->second[0] : other);
+		};
 		EffectPaint e;
 		e.color = &d.color;
 		if (image[0]) e.mask = &*image[0];
@@ -1021,12 +1106,13 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 		const char *white[2] = {"Noise 1 - Alpha lerp to white", "Noise 2 - Alpha lerp to white"};
 		for (int k = 0; k < 2; ++k) {
 			int i = k ? 3 : image[1] ? 1 : 2;
-			if (image[i] && place[i]) e.noise[k] = {&*image[i], place[i]->u_scale, place[i]->v_scale, named_scalar(mp, white[k], 0)};
+			if (image[i] && place[i]) e.noise[k] = {&*image[i], place[i]->u_scale, place[i]->v_scale, value(white[k], 0)};
 		}
-		e.along = named_scalar(mp, "zSwitch Actor Color Method", 0) == 2;
-		e.row = named_scalar(mp, "Color Gradient V", 0);
-		e.alpha = named_scalar(mp, "Alpha Brightness Global", 1) * named_scalar(mp, "Alpha Noise Multiplier", 1);
-		e.intensity = named_scalar(mp, "Color Intensity", 1);
+		e.along = value("zSwitch Actor Color Method", 0) == 2;
+		e.row = value("Color Gradient V", 0);
+		e.alpha = value("Alpha Brightness Global", 1);
+		e.gain = value("Alpha Noise Multiplier", 1) * value("Alpha Shape-Noise Multiplier", 1);
+		e.intensity = value("Color Intensity", 1);
 		if (auto p = effect_picture(e); !p.rgba.empty()) d.color = std::move(p), d.painted = true, d.uv_scale = 1, d.alpha = AlphaMode::Blend;
 	}
 	// 10 M11 (HYPOTHESIS): a hero's skin colour choice (see SkinTint).
@@ -1117,6 +1203,8 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 	}
 	auto ao = texture_rgba(st, defs, mp.texture(SLOT_AO)), rough = texture_rgba(st, defs, mp.texture(SLOT_ROUGHNESS)),
 		 metal = texture_rgba(st, defs, mp.texture(SLOT_METALNESS));
+	if (!rough) rough = std::move(zone_rough);
+	if (!metal) metal = std::move(zone_metal);
 	if (rough || metal || ao) {
 		const RgbaImage *ref = rough ? &*rough : metal ? &*metal : &*ao;
 		d.orm.width = ref->width, d.orm.height = ref->height, d.orm.rgba.assign(size_t(ref->width) * ref->height * 4, 255);
@@ -1136,6 +1224,11 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 		// light it gives: its values speak of the surroundings' reflection ("Env Emissive - Inner",
 		// "Env Highlight ...") and of sparkles. Taken as light it drew flat white patches. The
 		// crystal keeps its own colour, roughness and metalness; a coloured picture still glows.
+		// A9k: a light whose record says 0 is none (the spider hosts' slot 86 is their skin's translucency).
+		if (d.shader.rfind("vfx_", 0) != 0) {
+			auto f = emissive_factor(mp);
+			any = any && std::max({f[0], f[1], f[2]}) > 0;
+		}
 		if (any && !(is_crystal_material(mp) && is_grey(*e))) {
 			d.emissive = std::move(*e);
 			// The effects' shaders (vfx_) count their light in another measure: left as they were.

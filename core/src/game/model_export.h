@@ -85,8 +85,8 @@ bool is_empty_shell(const DrawMaterial &m);
 // A9i. A picture with no colour in it: a mask, whatever format holds it.
 bool is_grey(const RgbaImage &img);
 // A9k (HYPOTHESIS). The light's factor over slot 86: "emissive multiplier" (1 when not listed)
-// times white led towards "emissive color" by "emissive color lerp" (0 when not listed), within
-// glTF's 0 to 1; A9l: also "Emissive Texture Multiplier" and a glass's own "color".
+// times "emissive color" (white when not listed), whatever "emissive color lerp" says, within
+// glTF's 0 to 1; also times "Emissive Texture Multiplier" (1 when not listed); A9l: a glass's own "color".
 std::array<float, 3> emissive_factor(const MaterialParams &mp);
 // A9l (HYPOTHESIS). "Emissive Color Source" 1 with a texture in slot 11: that texture is the
 // light's colour, slot 86 only how strong it is.
@@ -95,6 +95,9 @@ bool has_emissive_source(const MaterialParams &mp);
 void color_emissive(RgbaImage &mask, const RgbaImage &color, float u_scale, float v_scale);
 // A9m. A material's named value: a scalar, or `other`; a colour, or null.
 float named_scalar(const MaterialParams &mp, const char *name, float other);
+// The defaults of a shader map's shader, read once each and kept (safe from any thread that may read
+// the store). Empty when there is none.
+const ShaderDefaults &map_defaults(SnoStore &store, const TypeDefs &defs, int32_t shader_map);
 const std::array<float, 4> *named_vector(const MaterialParams &mp, const char *name);
 // A9m (HYPOTHESIS). `mask` coloured by a gradient: its brightness picks the column, `row` (0 the
 // top, 1 the bottom) the row.
@@ -111,8 +114,14 @@ struct EffectPaint {
 	EffectNoise noise[2];
 	bool along = false;
 	float row = 0, alpha = 1, intensity = 1;
+	float gain = 1;  // times the level: it moves the colour along the gradient and the opacity
 };
 RgbaImage effect_picture(const EffectPaint &e);
+// A9o (HYPOTHESIS). A "multimat" mask: zone 0 where it is black, 1 to 4 where red, green, blue and
+// alpha are; each is laid over the ones before it. The zones' colours (linear) in one picture, and
+// one number a zone as grey.
+RgbaImage zone_colors(const RgbaImage &mask, const std::array<std::array<float, 3>, 5> &colors);
+RgbaImage zone_values(const RgbaImage &mask, const std::array<float, 5> &values);
 // Every row of the gradient is the same, so its row need not be known.
 bool rows_alike(const RgbaImage &gradient);
 // The shader's gradient colours its light: an emissive shader, and not one whose gradient serves a

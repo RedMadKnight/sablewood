@@ -704,6 +704,28 @@ static void test_appearance() {
 		e.intensity = 4;
 		p = game::effect_picture(e);
 		CHECK(p.rgba[2 * 4] == 255 && p.rgba[2 * 4 + 1] == 120);  // too strong a colour keeps its hue
+		mask.rgba[2 * 4] = 64, e.intensity = 1;
+		int before = game::effect_picture(e).rgba[2 * 4];
+		e.gain = 2;  // the noise multipliers: further along the gradient, and more opaque
+		p = game::effect_picture(e);
+		CHECK(p.rgba[2 * 4] > before && std::abs(int(p.rgba[2 * 4 + 3]) - 128) <= 1);
+		e.gain = 1, mask.rgba[2 * 4] = 255;
+		{
+			game::RgbaImage zones;  // A9o: none, red, green, alpha over blue
+			zones.width = 4, zones.height = 1, zones.rgba = {0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 255};
+			auto c = game::zone_colors(zones, {{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 1}}});
+			CHECK(c.rgba[0] == 0 && c.rgba[4] == 255 && c.rgba[5] == 0 && c.rgba[9] == 255 && c.rgba[12] == 255 && c.rgba[13] == 255 && c.rgba[3] == 255);
+			CHECK(game::zone_values(zones, {0.f, 0.2f, 0.4f, 0.6f, 0.8f}).rgba[12] == 204);
+		}
+		{
+			auto read = [](const std::string &t) { return json::parse(t.data(), t.size()); };
+			auto r = read(R"({"ptPasses":[{"tUsedScalarMaterialValues":[{"snoMaterialValue":{"sno":1,"name":"Alpha Noise Multiplier"},"flDefaultValue":2}],
+				"tUsedVectorMaterialValues":[{"snoMaterialValue":{"sno":2,"name":"Color Global Tint"},"vDefaultValue":[1,1,1,1]}]},
+				{"tUsedScalarMaterialValues":[{"snoMaterialValue":{"sno":1,"name":"Alpha Noise Multiplier"},"flDefaultValue":5}]}]})");
+			auto k = game::shader_defaults(r);
+			CHECK(k.size() == 2 && k["Alpha Noise Multiplier"] == std::vector<float>{2} && k["Color Global Tint"].size() == 4);
+			CHECK(game::shader_of_map(read(R"({"hOptionalShaderMapFields":{"snoHighDefault":-1,"snoMedDefault":{"sno":7,"name":"x"}}})")) == 7);
+		}
 		e.noise[0].image = &noise;
 		CHECK(game::effect_picture(e).rgba[2 * 4 + 3] == 0);  // a black noise hides
 		e.noise[0].to_white = 0.5f;
@@ -728,7 +750,7 @@ static void test_appearance() {
 			rm.scalars = {{1, 0.13f}, {2, 0.05f}};
 			rm.vectors[3] = {0.f, 0.315762758f, 0.459079921f, 1.f};
 			auto ef = game::emissive_factor(rm);
-			CHECK(std::abs(ef[0] - 0.1235f) < 1e-4f && std::abs(ef[2] - 0.12648f) < 1e-4f);
+			CHECK(ef[0] == 0 && std::abs(ef[2] - 0.05968f) < 1e-4f);
 			rm.scalars[1] = 3.5f;
 			CHECK(game::emissive_factor(rm)[2] == 1);
 			// A9l. MageHalls_Base_LampGlass_A_01: no slot 1, "color" is the glass's; over 1 the hue stays.
@@ -748,6 +770,10 @@ static void test_appearance() {
 			dr.scalars = {{1, 1.f}, {2, 0.1f}, {4, 1.f}};
 			dr.vectors[3] = {0.f, 1.f, 1.f, 1.f};
 			CHECK(!game::has_emissive_source(dr) && game::emissive_factor(dr)[0] == 0);
+			CHECK(std::abs(game::emissive_factor(dr)[1] - 0.1f) < 1e-6f);
+			dr.scalars[2] = 0;  // spider_hostM_A_mat: its slot 86 gives no light
+			CHECK(game::emissive_factor(dr)[1] == 0);
+			dr.scalars[2] = 0.1f;
 			own.slot = game::SLOT_LAYER1_COLOR;
 			dr.textures.push_back(own);
 			CHECK(game::has_emissive_source(dr) && std::abs(game::emissive_factor(dr)[0] - 0.1f) < 1e-6f);

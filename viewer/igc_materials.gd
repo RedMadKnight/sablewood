@@ -48,6 +48,19 @@ static func _values(m: Dictionary) -> Dictionary:
 	return vals
 
 
+# What a material's record leaves out: {value name: default} of its shader (A9n), from the shader's
+# own record, read once for a shader by the storage. Call it where the material itself is read.
+static func shader_defaults(storage, m: Dictionary) -> Dictionary:
+	var sm = m.get("snoShaderMap", m.tUberMaterial.get("snoShaderMap"))
+	var id := int(sm.get("sno", -1)) if sm is Dictionary else -1
+	var out := {}
+	if id > 0 and storage.has_method("shader_defaults"):
+		var known: Dictionary = storage.shader_defaults(id)
+		for k in known:
+			out[String(k).lstrip("_")] = known[k]
+	return out
+
+
 # A drifting snow card's material from material record `id`, or null when its shader is not
 # vfx_actor_blend_uber* or its noise texture does not read.
 static func drift_material(storage, id: int) -> ShaderMaterial:
@@ -326,7 +339,20 @@ static func blend_unlit_material(storage, id: int) -> ShaderMaterial:
 		mat.set_shader_parameter("distort_xf", _slot_xf(_tex(m, 105)))
 		mat.set_shader_parameter("has_distort", true)
 	var v := _values(m)
-	mat.set_shader_parameter("distort_uv", Vector2(float(v.get("UV Distortion 1 U Strength", 0.0)), float(v.get("UV Distortion 1 V Strength", 0.0))))
+	# a value the record leaves out is the shader's default (rule effects.blend_unlit_noise_gain);
+	# the UV distortion's on a rule of its own: it moves surfaces that stood still
+	var gain := Rules.flag("effects.blend_unlit_noise_gain", true)
+	var sway := Rules.flag("effects.blend_unlit_distort_default", false)
+	if gain or sway:
+		var known := shader_defaults(storage, m)
+		for k in known:
+			if not v.has(k) and (sway if String(k).begins_with("UV Distortion") else gain):
+				v[k] = known[k]
+	mat.set_shader_parameter("noise_gain", gain)
+	mat.set_shader_parameter("shape_noise", float(v.get("Alpha Shape-Noise Multiplier", 1.0)))
+	var sway_all := float(v.get("UV Distortion Global Strength", 1.0)) if sway else 1.0
+	mat.set_shader_parameter("distort_noise2", float(v.get("UV Distortion Noise2 Strength", 1.0)) if sway else 1.0)
+	mat.set_shader_parameter("distort_uv", sway_all * Vector2(float(v.get("UV Distortion 1 U Strength", 0.0)), float(v.get("UV Distortion 1 V Strength", 0.0))))
 	mat.set_shader_parameter("distort_shape", float(v.get("UV Distortion Shape Strength", 0.0)))
 	mat.set_shader_parameter("distort_noise1", float(v.get("UV Distortion Noise1 Strength", 0.0)))
 	if t1 != null:

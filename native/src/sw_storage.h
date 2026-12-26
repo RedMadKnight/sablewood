@@ -94,6 +94,7 @@ public:
 	bool load_definitions(const String &path);
 	void set_locale(const String &locale);
 	String record_json(int id);
+	Dictionary shader_defaults(int shader_map);  // {value name: number or array}, what a material leaves out
 	String record_json_whole(int id);   // as record_json, with the arrays of the payload part
 	// Textures (docs/05): the first stored level at or below `level`, decoded to RGBA8:
 	// {"width", "height", "level", "format", "rgba": PackedByteArray, "full_width", "full_height",
