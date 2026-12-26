@@ -736,6 +736,9 @@
 	"cutscene.drop_clips_after": {"value": 2.0, "min": 0.5, "max": 30, "step": 0.5, "text": "Przerywniki: ile sekund po przerywniku jego animacje są zdejmowane z bohatera i postaci (gdy odtwarzają już coś innego)."},
 	"cutscene.drop_clips_tries": {"value": 10, "min": 1, "max": 100, "step": 1, "text": "Przerywniki: ile razy próbować zdjąć animacje przerywnika z postaci, która wciąż stoi w jego pozie."},
 	"memory.texture_blocks": {"value": true, "text": "Pamięć: obrazki gry zapisane w blokach (BC1, BC2, BC3, BC7) trafiają do karty graficznej tak, jak leżą w plikach, bez rozpakowywania (cztery do ośmiu razy mniej pamięci). Wyłączone: rozpakowane do RGBA8, jak dawniej."},
+	"load.grid_kept": {"value": true, "text": "Wczytywanie: siatka chodzenia policzona dla kafla świata zostaje na dysku. Następnym razem jest wczytywana z niego, jeszcze przed obrazem kafla, więc bohater nie czeka na grunt. Wyłączone: siatka liczona za każdym razem od nowa."},
+	"load.grid_kept_wait": {"value": 5.0, "min": 0.0, "max": 60.0, "step": 0.5, "text": "Wczytywanie: po ilu sekundach najpóźniej policzona siatka chodzenia kafla jest zapisywana na dysk, także gdy wątek czytający ma inną pracę. Wcześniej, gdy wątek jest wolny."},
+	"load.grid_kept_mb": {"value": 300, "min": 0, "max": 4000, "step": 50, "text": "Wczytywanie: ile megabajtów najwyżej zajmują na dysku siatki chodzenia kafli. Ponad to znikają najdawniej używane. Jeden kafel to około 0,7 MB."},
 	"load.grid_step_ms": {"value": 150, "min": 10, "max": 5000, "step": 10, "text": "Wczytywanie: ile milisekund naraz liczona jest siatka chodzenia w marszu; potem wątek czytający jest wolny dla innych odczytów."},
 	"load.grid_gap_frames": {"value": 2, "min": 0, "max": 30, "step": 1, "text": "Wczytywanie: przez ile klatek wątek czytający jest wolny między kolejnymi częściami liczenia siatki chodzenia i wczytywania kafla świata."},
 	"load.go_on_unasked": {"value": true, "text": "Wczytywanie: gdy nikt inny nie czeka na wątek czytający, kolejna część kafla świata lub siatki chodzenia idzie od razu, bez przerwy. Wyłączone: przerwa po każdej części, jak dawniej."},
@@ -784,6 +787,10 @@
 	"world.prefab_depth": {"value": 4, "min": 0, "max": 10, "step": 1, "text": "Świat: jak głęboko rozwijane są prefaby umieszczone w prefabach."},
 	"world.portal_reach": {"value": 1.5, "min": 0.1, "max": 20, "step": 0.1, "text": "Przejścia: na ile metrów bohater musi podejść do portalu, żeby przez niego przejść (gdy aktor portalu podaje mniej)."},
 	"world.tile_label_by_world_name": {"value": true, "text": "Lochy: warstwa kafla z etykietą (np. Theme_Fire) jest rysowana, gdy nazwa z etykiety występuje w nazwie świata lochu. Gra zostawia ten wybór serwerowi."},
+	"world.cloth": {"value": true, "text": "Świat: grzywy, przepaski i płaszcze postaci oraz potworów poruszają się (symulacja tkaniny z danych modelu). Działa po ponownym wczytaniu świata."},
+	"world.cloth_within": {"value": 20.0, "min": 0, "max": 100, "step": 1, "text": "Świat: do ilu metrów od bohatera poruszają się tkaniny postaci i potworów. Dalej są nieruchome."},
+	"world.cloth_most": {"value": 4, "min": 0, "max": 100, "step": 1, "text": "Świat: u ilu najbliższych postaci i potworów naraz poruszają się tkaniny. Mniej oszczędza czas klatki."},
+	"world.cloth_blend": {"value": 0.5, "min": 0.05, "max": 5, "step": 0.05, "text": "Świat: przez ile sekund tkanina postaci zaczyna i przestaje się poruszać, żeby nie szarpała."},
 	"world.tile_labels_on": {"value": "", "text": "Lochy: etykiety warstw kafli włączone zawsze, po przecinku (np. Lighting_Dark,Theme_Bone)."},
 	"world.tile_rise_min": {"value": 2.0, "min": 0.5, "max": 8, "step": 0.5, "text": "Lochy: od ilu metrów różnicy podłóg przy połączonych wyjściach następny kafel staje na innej wysokości (kafle przejściowe podnoszą o 8 m). Mniejsza różnica to próg albo zaokrąglenie i kafel zostaje na wysokości sąsiada."}
 }

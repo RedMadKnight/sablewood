@@ -36,6 +36,7 @@ __declspec(dllimport) int __stdcall K32GetProcessMemoryInfo(void *process, SwPro
 #endif
 
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/variant/array.hpp>
 
 using namespace godot;
@@ -200,6 +201,14 @@ void SwStorage::set_layer_labels(bool on, const PackedInt64Array &labels) {
 	sw::game::layer_labels.on = on;
 	sw::game::layer_labels.labels.clear();
 	for (int64_t i = 0; i < labels.size(); ++i) sw::game::layer_labels.labels.insert(uint32_t(labels[i]));
+	{
+		std::vector<uint32_t> of(sw::game::layer_labels.labels.begin(), sw::game::layer_labels.labels.end());
+		std::sort(of.begin(), of.end());
+		uint64_t h = on ? 14695981039346656037ull : 0;
+		if (on)
+			for (uint32_t l : of) h = (h ^ l) * 1099511628211ull;
+		nav_store_.scenes_as = h;
+	}
 	scene_cache_.clear();
 	scene_order_.clear();
 	nav_making_.reset();   // it holds what the caches hold
@@ -1942,7 +1951,7 @@ std::string SwStorage::nav_told(const sw::game::NavBuild &b, const sw::game::Nav
 		   " and " + n(b.layer_obstacles) + " from " + n(nav_layers_.size()) + " world layers, columns closed by minimap masks " + n(b.closed) +
 		   "; ms: cells read " + n(b.ms_cells) + ", scenes read " + n(b.ms_scene) + ", cells and ground added " + n(b.ms_add) + ", scene collision " +
 		   n(b.ms_collision) + ", props and blockers " + n(b.ms_props) + ", world layers " + n(b.ms_layers) + ", joined " + n(b.ms_join) + "; parts laid " + n(b.pieces_laid) + ", kept from before " +
-		   n(b.pieces_kept) + ", " + n(nav_pieces_.bytes() >> 20) + " MB; " + n(b.steps) + " steps, the longest " +
+		   n(b.pieces_kept) + ", read from the disk " + n(b.pieces_read) + ", there but conditions are others now " + n(b.stored_otherwise) + ", in " + n(b.ms_stored) + " ms, " + n(nav_pieces_.bytes() >> 20) + " MB; " + n(b.steps) + " steps, the longest " +
 		   n(b.longest) + " ms (" + b.longest_in + "); blocking bodies " + n(b.blockers) + "; door columns opened " + n(b.passages) + "; traversals " + n(g.links().size()) + "; floor samples " +
 		   n(g.floor_voxels) + "; obstacle triangles by mesh flags/game flags:" + f;
 }
@@ -1967,6 +1976,65 @@ bool SwStorage::nav_swap() {
 	++nav_version_;
 	return true;
 }
+
+// A chunk as the viewer has it: {scene, position, rotation}, with its mask {mask, mask_w, mask_h, mask_size, mask_open} or none.
+static sw::game::NavChunk nav_chunk(const Dictionary &c) {
+	sw::game::NavChunk n;
+	n.scene = int(c["scene"]);
+	Vector3 p = c["position"];
+	Quaternion q = c["rotation"];
+	n.position = {float(p.x), float(p.y), float(p.z)};
+	n.rotation = {float(q.x), float(q.y), float(q.z), float(q.w)};
+	// W6s: the scene's minimap mask (scenes.gd passes it with the chunk)
+	if (c.has("mask")) {
+		PackedByteArray m = c["mask"];
+		n.mask.assign(m.ptr(), m.ptr() + m.size());
+		n.mask_w = int(c["mask_w"]), n.mask_h = int(c["mask_h"]);
+		n.mask_size = float(double(c["mask_size"]));
+		n.mask_open = uint8_t(int(c["mask_open"]));
+	}
+	return n;
+}
+
+void SwStorage::nav_store_in(const String &folder) {
+	nav_store_.folder = folder.utf8().get_data();
+	nav_pieces_.store = !nav_store_.folder.empty();
+	nav_store_.pack = [](const std::vector<uint8_t> &b) {
+		PackedByteArray a;
+		a.resize(int64_t(b.size()));
+		std::copy(b.begin(), b.end(), a.ptrw());
+		a = a.compress(FileAccess::COMPRESSION_ZSTD);
+		return std::vector<uint8_t>(a.ptr(), a.ptr() + a.size());
+	};
+	nav_store_.unpack = [](const uint8_t *p, size_t n, size_t whole) {
+		PackedByteArray a;
+		a.resize(int64_t(n));
+		std::copy(p, p + n, a.ptrw());
+		a = a.decompress(int64_t(whole), FileAccess::COMPRESSION_ZSTD);
+		return std::vector<uint8_t>(a.ptr(), a.ptr() + a.size());
+	};
+}
+
+bool SwStorage::nav_stored(const Dictionary &chunk) { return nav_store_.has(nav_chunk(chunk)); }
+
+int64_t SwStorage::nav_store_one() {
+	auto &made = nav_pieces_.made;
+	if (made.empty()) return 0;
+	auto k = std::move(made.back());
+	made.pop_back();
+	// one that cannot be written is laid again the next time
+	++(nav_store_.write(*k) ? nav_store_wrote_ : nav_store_failed_);
+	return int64_t(made.size());
+}
+
+String SwStorage::nav_store_told() const {
+	std::string s = std::to_string(nav_store_wrote_) + " written, " + std::to_string(nav_store_failed_) + " could not be written, refused:";
+	for (auto &r : nav_store_refused_) s += " " + r.first + " " + std::to_string(r.second) + ",";
+	if (nav_store_refused_.empty()) s += " none,";
+	return S(s + " in " + nav_store_.folder);
+}
+
+int64_t SwStorage::nav_store_trim(int64_t most) { return int64_t(nav_store_.trim(uint64_t(std::max<int64_t>(most, 0)))); }
 
 // The grid that nav_swap took out of use is freed (on a worker: it takes a while).
 void SwStorage::nav_let_go() {
@@ -2037,21 +2105,7 @@ std::unique_ptr<sw::game::NavBuild> SwStorage::nav_of(const Array &chunks, bool 
 	std::vector<sw::game::NavChunk> list;
 	std::map<int32_t, bool> used;
 	for (int64_t i = 0; i < chunks.size(); ++i) {
-		Dictionary c = chunks[i];
-		sw::game::NavChunk n;
-		n.scene = int(c["scene"]);
-		Vector3 p = c["position"];
-		Quaternion q = c["rotation"];
-		n.position = {float(p.x), float(p.y), float(p.z)};
-		n.rotation = {float(q.x), float(q.y), float(q.z), float(q.w)};
-		// W6s: the scene's minimap mask (scenes.gd passes it with the chunk)
-		if (c.has("mask")) {
-			PackedByteArray m = c["mask"];
-			n.mask.assign(m.ptr(), m.ptr() + m.size());
-			n.mask_w = int(c["mask_w"]), n.mask_h = int(c["mask_h"]);
-			n.mask_size = float(double(c["mask_size"]));
-			n.mask_open = uint8_t(int(c["mask_open"]));
-		}
+		sw::game::NavChunk n = nav_chunk(chunks[i]);
 		used[n.scene] = true;
 		list.push_back(std::move(n));
 	}
@@ -2093,6 +2147,12 @@ std::unique_ptr<sw::game::NavBuild> SwStorage::nav_of(const Array &chunks, bool 
 			}
 			return nav_layers_layout_;
 		};
+	if (nav_pieces_.store) src.stored = [this](const sw::game::NavChunk &c) {
+		std::string why;
+		auto k = nav_store_.read(c, &why);
+		if (!why.empty()) ++nav_store_refused_[why];
+		return k;
+	};   // (asked with parts alone)
 	return std::make_unique<sw::game::NavBuild>(std::move(list), std::move(src), layers && !whole ? &nav_pieces_ : nullptr);
 }
 
@@ -2734,6 +2794,11 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_quest_progress", "progress"), &SwStorage::set_quest_progress);
 	ClassDB::bind_method(D_METHOD("condition_holds", "condition"), &SwStorage::condition_holds);
 	ClassDB::bind_method(D_METHOD("conditions_with", "conditions", "progress"), &SwStorage::conditions_with);
+	ClassDB::bind_method(D_METHOD("nav_store_in", "folder"), &SwStorage::nav_store_in);
+	ClassDB::bind_method(D_METHOD("nav_stored", "chunk"), &SwStorage::nav_stored);
+	ClassDB::bind_method(D_METHOD("nav_store_one"), &SwStorage::nav_store_one);
+	ClassDB::bind_method(D_METHOD("nav_store_told"), &SwStorage::nav_store_told);
+	ClassDB::bind_method(D_METHOD("nav_store_trim", "most"), &SwStorage::nav_store_trim);
 	ClassDB::bind_method(D_METHOD("nav_ground", "p"), &SwStorage::nav_ground);
 	ClassDB::bind_method(D_METHOD("nav_floor", "p", "reach"), &SwStorage::nav_floor, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("watch_reads", "report"), &SwStorage::watch_reads);

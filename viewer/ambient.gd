@@ -12,6 +12,7 @@ const ClipAnim = preload("res://viewer/clip_anim.gd")
 const Ragdoll = preload("res://viewer/ragdoll.gd")
 const Rules = preload("res://viewer/rules.gd")
 const PoseFollowerScript = preload("res://viewer/pose_follower.gd")
+const ClothModifierScript = preload("res://viewer/cloth_modifier.gd")
 const Near = preload("res://viewer/near.gd")
 const Feet = preload("res://viewer/feet.gd")
 const UnseenRest = preload("res://viewer/unseen_rest.gd")
@@ -74,8 +75,12 @@ func add(items: Array) -> Dictionary:
 			a["corpse"] = clips.get("corpse", {})   # combat.gd _died: its pieces lie, then fade
 		if skel != null:
 			# M17: a generated NPC's parts follow its base skeleton
+			var worn: Array = clips.get("parts_cloth", [])
+			var gi := 0
 			for glb in clips.get("parts", []):
-				_wear(node, skel, glb)
+				_cloth_on(a, _wear(node, skel, glb), worn[gi] if gi < worn.size() else [])
+				gi += 1
+			_cloth_on(a, skel, clips.get("cloth", []))
 			if not (clips.get("parts", []) as Array).is_empty():
 				stats["dressed"] = int(stats.get("dressed", 0)) + 1
 			var player := AnimationPlayer.new()
@@ -1061,7 +1066,78 @@ func near(p: Vector3, r: float) -> Array:
 	return _where.near(p, r + Near.CELL).map(func(n): return actors[n])
 
 
+# The cloth pieces of a model (hero_body.gd cloth_of) on its skeleton; at rest until _cloth_tick wakes them.
+func _cloth_on(a: Dictionary, skel: Skeleton3D, pieces: Array) -> void:
+	if skel == null:
+		return
+	for pc in pieces:
+		var m = ClothModifierScript.new()
+		m.setup(pc[0], skel, pc[1])
+		m.active = false
+		skel.add_child(m)
+		if not a.has("cloth"):
+			a["cloth"] = []
+		a.cloth.append(m)
+
+
+# Which cloth moves: that of the actors shown within "world.cloth_within" m of the hero, the "world.cloth_most"
+# nearest of them, looked at twice a second; it comes and goes over "world.cloth_blend" s, so nothing jerks.
+# OURS, all of it: where the game stops its cloth is not in the records. The dead keep theirs still (physics or
+# the death's clip has the body). One put elsewhere in a frame (over a metre: OURS) begins anew where it stands.
+const CLOTH_JUMP := 1.0
+var _cloth_look := 0.0
+var _cloth_live := {}      # node -> {a, on, at}: those whose cloth moves or is on its way to rest
+func _cloth_tick(dt: float) -> void:
+	_cloth_look -= dt
+	if _cloth_look <= 0.0:
+		_cloth_look = 0.5
+		var within := Rules.num("world.cloth_within", 20.0)
+		var close := []
+		if hero != null and is_instance_valid(hero):
+			for a in actors:
+				if a.has("cloth") and not a.get("dead", false) and is_instance_valid(a.node) and (a.node as Node3D).is_visible_in_tree():
+					var far: float = (a.node as Node3D).position.distance_to(hero.position)
+					if far < within:
+						close.append([far, a])
+		close.sort_custom(func(x, y): return x[0] < y[0])
+		for n in _cloth_live:
+			_cloth_live[n].on = false
+		for c in close.slice(0, maxi(0, Rules.whole("world.cloth_most", 4))):
+			var a: Dictionary = c[1]
+			if not _cloth_live.has(a.node):
+				_cloth_live[a.node] = {"a": a, "at": (a.node as Node3D).global_position}
+				for m in a.cloth:
+					if is_instance_valid(m):
+						m.reset()
+						m.influence = 0.0
+						m.active = true
+			_cloth_live[a.node]["on"] = true
+	var step := dt / maxf(0.01, Rules.num("world.cloth_blend", 0.5))
+	for n in _cloth_live.keys():
+		if not is_instance_valid(n):
+			_cloth_live.erase(n)
+			continue
+		var e: Dictionary = _cloth_live[n]
+		var at: Vector3 = (n as Node3D).global_position
+		var jumped: bool = at.distance_to(e.at) > CLOTH_JUMP
+		e.at = at
+		var rests := true
+		for m in e.a.cloth:
+			if not is_instance_valid(m):
+				continue
+			if jumped:
+				m.reset()
+			m.influence = move_toward(m.influence, 1.0 if e.on and not e.a.get("dead", false) else 0.0, step)
+			if m.influence > 0.0 or e.on:
+				rests = false
+			else:
+				m.active = false
+		if rests:
+			_cloth_live.erase(n)
+
+
 func _process(dt: float) -> void:
+	_cloth_tick(dt)
 	if not _to_read.is_empty() or not _late.is_empty():
 		_breaking_tick()
 	_look_where()
@@ -1259,18 +1335,18 @@ func report() -> String:
 
 
 # A part model (GLB bytes) under the actor, its skeleton following `skel` by bone name.
-func _wear(node: Node3D, skel: Skeleton3D, glb: PackedByteArray) -> void:
+func _wear(node: Node3D, skel: Skeleton3D, glb: PackedByteArray) -> Skeleton3D:
 	if glb.is_empty():
-		return
+		return null
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
 	if doc.append_from_buffer(glb, "", state) != OK:
-		return
+		return null
 	var scene := doc.generate_scene(state)
 	var own := scene.find_children("*", "Skeleton3D", true, false)
 	if own.is_empty():
 		scene.free()
-		return
+		return null
 	# as the scene viewer's templates: the GLB's Y-up turn undone (the world node turns it all)
 	for c in scene.get_children():
 		if c is Node3D:
@@ -1279,6 +1355,7 @@ func _wear(node: Node3D, skel: Skeleton3D, glb: PackedByteArray) -> void:
 	var follow = PoseFollowerScript.new()
 	scene.add_child(follow)
 	follow.setup(skel, own[0])
+	return own[0]
 
 
 # ---- saving (save_game.gd's "objects" part) ----

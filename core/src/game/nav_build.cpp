@@ -62,19 +62,35 @@ bool NavBuild::holds(int32_t condition) {
 bool NavBuild::take_kept(const NavChunk *chunk) {
 	for (auto &k : pieces_->kept) {
 		if (chunk ? k->layers || !same_place(k->chunk, *chunk) : k->layers != layout_) continue;
-		// every one is asked, also past the first that changed: the caller notes what a grid stands on
-		bool as_then = true;
-		for (auto &c : k->conditions)
-			if (src_.condition(c.first) != c.second) as_then = false;
-		if (!as_then) return false;
-		parts_.push_back(k);
-		keep_.push_back(true);
-		(chunk ? obstacles : layer_obstacles) += k->obstacles;
-		blockers += k->blockers, passages += k->passages, skipped += k->skipped;
+		if (!as_then(*k)) break;
+		take(k, chunk != nullptr);
 		++pieces_kept;
 		return true;
 	}
-	return false;
+	if (!chunk || !src_.stored) return false;
+	auto t0 = clk::now();
+	auto k = src_.stored(*chunk);
+	const bool as_it_was = !k || as_then(*k);
+	const bool good = k && !k->layers && same_place(k->chunk, *chunk) && as_it_was;
+	if (!as_it_was) ++stored_otherwise;
+	if (good) take(std::move(k), true), ++pieces_read;
+	ms_stored += since(t0);
+	return good;
+}
+
+bool NavBuild::as_then(const NavPieces::Kept &k) {
+	// every one is asked, also past the first that changed: the caller notes what a grid stands on
+	bool same = true;
+	for (auto &c : k.conditions)
+		if (src_.condition(c.first) != c.second) same = false;
+	return same;
+}
+
+void NavBuild::take(std::shared_ptr<const NavPieces::Kept> k, bool chunk) {
+	(chunk ? obstacles : layer_obstacles) += k->obstacles;
+	blockers += k->blockers, passages += k->passages, skipped += k->skipped;
+	parts_.push_back(std::move(k));
+	keep_.push_back(true);
 }
 
 void NavBuild::begin_piece() {
@@ -99,6 +115,7 @@ void NavBuild::end_piece(bool keep) {
 		for (size_t i = kept.size(); i-- > 0;)
 			if (in_layers_ ? bool(kept[i]->layers) : !kept[i]->layers && same_place(kept[i]->chunk, part_->chunk)) kept.erase(kept.begin() + std::ptrdiff_t(i));
 		kept.push_back(part_);
+		if (pieces_->store && !in_layers_) pieces_->made.push_back(part_);
 	}
 	parts_.push_back(std::move(part_));
 	keep_.push_back(keep);

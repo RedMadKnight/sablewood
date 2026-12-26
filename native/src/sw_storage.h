@@ -17,6 +17,7 @@
 
 #include "game/pathfind.h"
 #include "game/nav_build.h"
+#include "game/nav_store.h"
 #include "game/scene.h"
 #include "game/condition.h"
 
@@ -280,6 +281,14 @@ public:
 	void nav_begin(Array chunks = Array());
 	bool nav_step(double ms);
 	void nav_let_go();
+	// Ours: where the parts of chunks are stored between runs ("": nowhere), a folder of their own beside others like
+	// it. nav_store_one, on the worker while nothing waits for it: writes one part laid since; the number still to
+	// be written. nav_store_trim: the longest unused go until `most` bytes stay (NavStore::trim); how many stay.
+	void nav_store_in(const String &folder);
+	bool nav_stored(const Dictionary &chunk);   // whether that chunk's part is there (its mask with it)
+	int64_t nav_store_one();
+	String nav_store_told() const;              // for the log: the folder, what was written, what was refused and why
+	int64_t nav_store_trim(int64_t most);
 	bool nav_swap();
 	// For checks, on the worker: whether the grid in use is the one laid whole for the same chunks.
 	bool nav_as_whole();
@@ -360,6 +369,9 @@ private:
 	std::shared_ptr<const sw::game::SceneLayout> nav_layers_layout_;   // the world's layers, read once for the grid
 	std::unique_ptr<sw::game::NavBuild> nav_making_;                   // the build under way: the worker's alone
 	sw::game::NavPieces nav_pieces_;                                   // its parts, kept for the next one: the worker's alone
+	sw::game::NavStore nav_store_;                                     // the worker's alone
+	int64_t nav_store_wrote_ = 0, nav_store_failed_ = 0;               // parts
+	std::map<std::string, int64_t> nav_store_refused_;                 // files, by the reason
 	std::unique_ptr<sw::game::NavBuild> nav_of(const Array &chunks, bool layers, bool whole = false);
 	int64_t nav_made();
 	std::string nav_told(const sw::game::NavBuild &b, const sw::game::NavGrid &g) const;
