@@ -1512,6 +1512,14 @@ func take_read_ahead(budget_usec: int) -> bool:
 	return dlg == null or UiStash.adopt(dlg, budget_usec)
 
 
+## Lets go of the rows' pictures while the screen is closed (each holds its whole sheet); they are
+## cut anew at the next opening.
+func let_go_pictures() -> void:
+	if not visible:
+		_icons.clear()
+		_clear_rows()
+
+
 func open(actor_sno: int, seed := -1, service_kind := "", even_locked := false) -> bool:
 	if vendors == null or _root == null:
 		return false
@@ -1917,7 +1925,7 @@ func _pick_service(s: Dictionary) -> void:
 		var r := _new_row({"recipe": rc})
 		var result := int(rc.get("result", -1))
 		if result > 0:
-			r.icon.texture = _icon(items.item(result))
+			r.icon.texture = _icon({"sno": result})      # the item itself is made when its tooltip is asked for
 		r.name_label.text = String(rc.get("name", ""))
 		r.name_label.add_theme_color_override("font_color", DIM_COLOR if locked else TEXT_COLOR)
 		var cost: int = vendors.recipe_cost(rc, power) + vendors.crafter_tier_cost(rc)   # with the tier's price while it is owed

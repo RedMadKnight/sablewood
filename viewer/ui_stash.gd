@@ -104,16 +104,10 @@ var _missing := {}
 
 # ---- the records ----
 # Read as they are (record_json), since the pictures of a button (tIcon) and a check box's states
-# are not in what the native module hands over. Parsed once; read_ahead is for the worker.
-
-static var _records := {}                     # dialog -> its record
-
+# are not in what the native module hands over. read_ahead is for the worker.
 
 static func record(st, id: int) -> Dictionary:
-	if not _records.has(id):
-		var j = JSON.parse_string(st.record_json(id)) if st != null else null
-		_records[id] = j if j is Dictionary else {}
-	return _records[id]
+	return UiDialog.raw_record(st, id)        # one copy for every window
 
 
 # The controls the window reads (_s), for reading ahead.
@@ -394,6 +388,26 @@ static func adopt(d: UiDialog, budget_usec := -1) -> bool:
 		if budget_usec >= 0 and Time.get_ticks_usec() - t0 >= budget_usec:
 			return false
 	return true
+
+
+## The sheets read ahead (texture SNO -> true): let go when memory is short and nobody of service
+## is near (ui_dialog.gd let_go_sheets), read again by read_again when the hero comes near.
+static func sheets() -> Dictionary:
+	return _ahead.seen
+
+
+## On the worker: reads again the sheets of `ids`, a part per call as read_ahead; what is read is
+## taken out of `ids`. adopt() makes the textures. True when none is left.
+static func read_again(st, ids: Array, budget_usec: int) -> bool:
+	var t0 := Time.get_ticks_usec()
+	while not ids.is_empty():
+		var id := int(ids.pop_back())
+		var pic: Image = Game.picture(st, id)
+		if pic != null:
+			_ahead.images[id] = pic
+		if Time.get_ticks_usec() - t0 >= budget_usec:
+			break
+	return ids.is_empty()
 
 
 ## Whether anything read ahead still waits to become textures and fonts.

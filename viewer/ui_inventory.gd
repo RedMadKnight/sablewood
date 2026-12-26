@@ -1097,13 +1097,9 @@ func _style_button(b: Button, s: Dictionary, added: Dictionary) -> void:
 static var TILED_BOXES := {}                 # tiled style -> its style box
 
 
-# A dialog's whole record as JSON, read and parsed once for the program (the panel asked for
-# its own twice a build, and StyleWindows' is long). Nothing writes into what it returns.
-static var RAW_RECORDS := {}
+# A dialog's whole record (one copy for every window). Nothing writes into what it returns.
 func _raw_record(id: int):
-	if not RAW_RECORDS.has(id):
-		RAW_RECORDS[id] = JSON.parse_string(storage.record_json(id))
-	return RAW_RECORDS[id]
+	return UiDialog.raw_record(storage, id)
 
 
 # The pictures of the tabs. They are in the tIcon group of a style (hOptionalUIControlIconFields),

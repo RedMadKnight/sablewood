@@ -98,6 +98,91 @@ func _init(p_storage, p_ui) -> void:
 # storage, which one thread uses at a time already (_storage_now), so two threads do not call
 # them at once; frame() from two threads reads a finished index. Made anew for another storage.
 static var _reader = null
+# ---- a dialog's record as it is, for every window ----
+
+# The windows read some fields the native module does not hand over (pictures of buttons, styles)
+# from the record itself. One copy for all of them, by the dialog; nothing writes into it. A
+# record nobody asked for in `keep_ms` is let go (let_go_records): it is read again in 7 to 35 ms,
+# and kept it takes 1.3 to 4.6 MB.
+static var _raws := {}                       # dialog SNO -> [record, {template name's hash: template} or null, ms it was asked for]
+static var _raws_lock := Mutex.new()
+static func raw_record(st, id: int) -> Dictionary:
+	_raws_lock.lock()
+	var had = _raws.get(id)
+	if had != null:
+		had[2] = Time.get_ticks_msec()
+	_raws_lock.unlock()
+	if had != null:
+		return had[0]
+	if st == null:
+		return {}
+	var j = JSON.parse_string(st.record_json(id))
+	var r: Dictionary = j if j is Dictionary else {}
+	_raws_lock.lock()
+	if _raws.has(id):
+		r = _raws[id][0]
+	else:
+		_raws[id] = [r, null, Time.get_ticks_msec()]
+	_raws_lock.unlock()
+	return r
+
+
+## A template of a dialog's record by the hash of its name ({} when there is none).
+static func raw_template(st, id: int, name_hash_wanted: int) -> Dictionary:
+	var r := raw_record(st, id)
+	_raws_lock.lock()
+	var kept = _raws.get(id)
+	var by = kept[1] if kept != null else null
+	_raws_lock.unlock()
+	if by == null:
+		by = {}
+		for t in r.get("tTemplates", []):
+			if t is Dictionary:
+				var h := name_hash(String(t.get("szName", "")))
+				if not by.has(h):
+					by[h] = t
+		_raws_lock.lock()
+		if _raws.has(id):
+			_raws[id][1] = by
+		_raws_lock.unlock()
+	return (by as Dictionary).get(name_hash_wanted, {})
+
+
+## Lets go of the records nobody asked for in `keep_ms`; how many.
+static func let_go_records(keep_ms: int) -> int:
+	var gone: Array = []                      # freed after the lock is given back
+	var now := Time.get_ticks_msec()
+	_raws_lock.lock()
+	for id in _raws.keys():
+		if now - int(_raws[id][2]) >= keep_ms:
+			gone.append(_raws[id])
+			_raws.erase(id)
+	_raws_lock.unlock()
+	return gone.size()
+
+
+## Lets go of the sheets of pictures that nothing shows (only the list of sheets holds them) and
+## nobody asked for in `keep_ms`, but for those of `but`; how many. On the main thread.
+## A sheet asked for later is read again (4 to 80 ms).
+static var _sheet_asked := {}                 # texture SNO -> ms it was last asked for
+static func let_go_sheets(keep_ms: int, but := {}) -> int:
+	var now := Time.get_ticks_msec()
+	var n := 0
+	_ahead_lock.lock()
+	for id in _textures.keys():
+		if but.has(id) or not (_textures[id] is Texture2D):
+			continue
+		if not _sheet_asked.has(id):
+			_sheet_asked[id] = now              # made ahead, never asked for: counted from now
+		if now - int(_sheet_asked[id]) < keep_ms or (_textures[id] as Texture2D).get_reference_count() > 1:
+			continue
+		n += 1
+		_textures.erase(id)
+		_sheet_asked.erase(id)
+	_ahead_lock.unlock()
+	return n
+
+
 static var _reader_of := 0                   # the storage it was built from (instance id)
 static var _reader_lock := Mutex.new()
 static var reader_frames := 0                # the frames in its index
@@ -1535,6 +1620,7 @@ func _table_frame(handle: int) -> Dictionary:
 func _texture(id: int) -> Texture2D:
 	if for_list or (dialog is Dictionary and _ahead_listed.has(int(dialog.get("id", 0)))):
 		_ahead_used[id] = true   # for the list of sheets the next run reads ahead (note_used)
+	_sheet_asked[id] = Time.get_ticks_msec()
 	if _textures.has(id):
 		return _textures[id]
 	_storage_now()
