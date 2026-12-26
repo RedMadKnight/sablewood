@@ -187,36 +187,52 @@ bool NavStore::has(const NavChunk &c) const {
 }
 
 // A file: MARK, revision, scenes_as, the body's bytes unpacked, those packed, their sum; the body.
-std::shared_ptr<const NavPieces::Kept> NavStore::read(const NavChunk &c) const {
+std::shared_ptr<const NavPieces::Kept> NavStore::read(const NavChunk &c, std::string *why) const {
+	auto refuse = [&](const char *what) {
+		if (why) *why = what;
+		return std::shared_ptr<const NavPieces::Kept>();
+	};
 	if (folder.empty()) return nullptr;
 	try {
 		const fs::path at = path_of(folder) / file(c);
 		std::ifstream f(at, std::ios::binary);
-		if (!f) return nullptr;
+		if (!f) {
+			// (the name goes by the place, mask and layers: another's of the same scene is told of)
+			std::error_code no;
+			const std::string scene = std::to_string(c.scene) + "_";
+			if (why)
+				for (fs::directory_iterator d(path_of(folder), no), end; !no && d != end; d.increment(no))
+					if (d->path().filename().u8string().compare(0, scene.size(), scene) == 0) return refuse("another place, mask or layers");
+			return nullptr;
+		}
 		std::error_code none;
 		const uint64_t size = fs::file_size(at, none);
-		if (none || size > (uint64_t(1) << 28)) return nullptr;   // ours: a part is some 4 MB, packed less than one
+		if (none || size > (uint64_t(1) << 28)) return refuse("its size");   // ours: a part is some 4 MB, packed less than one
 		std::vector<uint8_t> all(static_cast<size_t>(size));
 		f.read(reinterpret_cast<char *>(all.data()), std::streamsize(size));
-		if (uint64_t(f.gcount()) != size) return nullptr;
+		if (uint64_t(f.gcount()) != size) return refuse("not read to its end");
 		f.close();
 		In i{all.data(), all.data() + all.size()};
 		uint32_t mark = 0, revision = 0;
 		uint64_t as = 0, whole = 0, packed = 0, sum = 0;
 		i.one(mark), i.one(revision), i.one(as), i.one(whole), i.one(packed), i.one(sum);
-		if (!i.good || mark != MARK || revision != NAV_STORE_REVISION || as != scenes_as || packed != uint64_t(i.end - i.p) || fnv(i.p, size_t(packed)) != sum) return nullptr;
-		if (whole > (uint64_t(1) << 28)) return nullptr;   // ours: a part is some 4 MB
+		if (!i.good || mark != MARK) return refuse("not such a file");
+		if (revision != NAV_STORE_REVISION) return refuse("another revision");
+		if (as != scenes_as) return refuse("other layers of the scenes");
+		if (packed != uint64_t(i.end - i.p) || fnv(i.p, size_t(packed)) != sum) return refuse("cut or damaged");
+		if (whole > (uint64_t(1) << 28)) return refuse("its size unpacked");   // ours: a part is some 4 MB
 		std::shared_ptr<const NavPieces::Kept> k;
 		if (unpack) {
 			auto body = unpack(i.p, size_t(packed), size_t(whole));
 			if (body.size() == whole) k = nav_part_of(body.data(), body.size());
 		} else if (whole == packed) k = nav_part_of(i.p, size_t(packed));
-		if (!k || !alike(k->chunk, c)) return nullptr;
+		if (!k) return refuse("not unpacked or not whole");
+		if (!alike(k->chunk, c)) return refuse("another place or mask");
 		std::error_code no;   // used now (trim)
 		fs::last_write_time(at, fs::file_time_type::clock::now(), no);
 		return k;
 	} catch (const std::exception &) {
-		return nullptr;
+		return refuse("not read");
 	}
 }
 

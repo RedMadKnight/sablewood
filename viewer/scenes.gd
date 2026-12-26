@@ -4321,7 +4321,11 @@ func _grid_again() -> void:
 var GRID_KEPT: bool:
 	get: return Rules.flag("load.grid_kept", true) and Game.storage.has_method("nav_store_in")
 const GRIDS := "user://cache/grids"
-const STORE_AFTER := 10         # ours, frames the worker has been free
+const STORE_AFTER := 2          # ours, frames the worker is free past those left between two stretches
+const STORE_GAP := 250          # ours, ms between two late ones: the others have the worker meanwhile
+const STORE_LEAVING := 1000     # ours, ms at the most for those left when the world is left
+var STORE_WAIT: float:
+	get: return Rules.num("load.grid_kept_wait", 5.0)
 var _grid_has := {}             # the chunks of the build begun last
 var _early_there := {}                # chunks that do not stand, whose part is on the disk
 var _early_new := {}            # of them those no build was begun with
@@ -4332,6 +4336,7 @@ var _early_t := 0.0
 var _store_idle := 0
 var _store_left := false        # there may be parts to write
 var _store_job := false
+var _store_due := 0             # ms, when they are written whoever wants the worker
 static var _scene_names := {}
 
 
@@ -4387,21 +4392,25 @@ func _early_grid(p: Vector2) -> bool:
 				_early_there[i] = true
 				if not _grid_has.has(i):
 					_early_new[i] = true
-			if not (there as Array).is_empty():
-				print("scenes: %d of %d chunks to come have their walk grid on the disk" % [there.size(), ask.size()]))
+			print("scenes: %d of %d chunks to come have their walk grid on the disk" % [there.size(), ask.size()]))
 	return _early_job
 
 
-# Every frame, after all who may want the worker: a part laid since is written while nobody does.
+# Every frame, after all who may want the worker: a part laid since is written (some 20 ms) once nobody has taken the
+# worker for a few frames, at the latest STORE_WAIT after the grid: then the job of stretches under way lets it in too.
 func _store_tick() -> void:
 	if not _store_left or _store_job:
 		return
-	# (Game.wanted says nothing here: it stays set from the last job until the next begins)
-	if not Game.worker_free() or _ground_due != NOTHING_DUE or _chunk_reading or _grid_making or not _early_new.is_empty():
+	var now := Time.get_ticks_msec()
+	var late := now >= _store_due
+	if not Game.worker_free():
 		_store_idle = 0
+		if late:
+			Game.wanted = true
 		return
+	# (Game.wanted says nothing here: it stays set from the last job until the next begins)
 	_store_idle += 1
-	if _store_idle < STORE_AFTER:
+	if not late and (_store_idle <= GRID_GAP + STORE_AFTER or _ground_due != NOTHING_DUE or _chunk_reading or _grid_making or not _early_new.is_empty()):
 		return
 	_store_idle = 0
 	var most := int(Rules.num("load.grid_kept_mb", 300.0) * 1048576.0)
@@ -4409,12 +4418,31 @@ func _store_tick() -> void:
 		var t := Time.get_ticks_usec()
 		var left: int = Game.storage.nav_store_one()
 		var stay: int = Game.storage.nav_store_trim(most) if left == 0 else -1
-		return [left, stay, (Time.get_ticks_usec() - t) / 1000.0],
+		return [left, stay, (Time.get_ticks_usec() - t) / 1000.0, Game.storage.nav_store_told() if left == 0 else ""],
 		func(r):
 			_store_job = false
+			_store_due = maxi(_store_due, Time.get_ticks_msec() + STORE_GAP)
 			_store_left = int(r[0]) > 0
 			if not _store_left:
-				print("scenes: the walk grids' parts are written, %.1f MB of them on the disk (the last in %.0f ms)" % [int(r[1]) / 1048576.0, r[2]]))
+				print("scenes: the walk grids' parts are written, %.1f MB of them on the disk (the last in %.0f ms): %s" % [int(r[1]) / 1048576.0, r[2], r[3]]))
+
+
+func _store_more() -> void:
+	if not _store_left:
+		_store_due = Time.get_ticks_msec() + int(STORE_WAIT * 1000.0)
+	_store_left = GRID_KEPT
+
+
+# The world is left, for the menu or with the game; the worker has nothing under way.
+func _store_rest() -> void:
+	if not _store_left or not GRID_KEPT:
+		return
+	var from := Time.get_ticks_msec()
+	var left := 1
+	while left > 0 and Time.get_ticks_msec() - from < STORE_LEAVING:
+		left = Game.storage.nav_store_one()
+	_store_left = false
+	print("scenes: the walk grids' parts at the leaving: %d ms, %d not written; %s" % [Time.get_ticks_msec() - from, left, Game.storage.nav_store_told()])
 
 
 # A build begins (`begin`: for `grid_chunks`, none: those of the grid in use) or goes on; false
@@ -4455,7 +4483,7 @@ func _grid_stretch(grid_chunks: Array, begin: bool) -> bool:
 			_grid_making = false
 			_grid_building = {}
 			_early_making = false
-			_store_left = GRID_KEPT
+			_store_more()
 			var swapped: bool = Game.storage.nav_swap()
 			Game.run(func(): Game.storage.nav_let_go())   # the grid before: its 300 000 columns took the main thread 50 ms
 			print("scenes: walk grid %s in %d ms, %.0f of them on the worker in %d stretches and %d jobs, the longest stretch %.0f ms: %s" % [
@@ -4596,6 +4624,7 @@ func _held_sizes() -> String:
 
 func _exit_tree() -> void:
 	Game.wait_worker()   # a read in flight uses this view and its models
+	_store_rest()
 	if not _chunk_job.is_empty():
 		_chunk_let_be()
 	_late_drop(_late_job)
@@ -5016,7 +5045,8 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 	_early_new = {}
 	_early_asked = {}
 	_early_making = false
-	_store_left = GRID_KEPT
+	_store_left = false
+	_store_more()
 	_head_at = Vector2.INF
 	_always_acts = {}
 	_always_layouts = []

@@ -75,6 +75,7 @@ public:
 	double ms_join = 0;
 	size_t pieces_laid = 0, pieces_kept = 0;             // with NavPieces: laid now, taken as they were
 	size_t pieces_read = 0;                              // and those an earlier run had stored
+	size_t stored_otherwise = 0;                         // stored, but a condition is answered otherwise now
 	double ms_stored = 0;                                // looking for them
 	int steps = 0;
 	double longest = 0;                                  // the longest step, ms

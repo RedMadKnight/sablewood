@@ -70,7 +70,9 @@ bool NavBuild::take_kept(const NavChunk *chunk) {
 	if (!chunk || !src_.stored) return false;
 	auto t0 = clk::now();
 	auto k = src_.stored(*chunk);
-	const bool good = k && !k->layers && same_place(k->chunk, *chunk) && as_then(*k);
+	const bool as_it_was = !k || as_then(*k);
+	const bool good = k && !k->layers && same_place(k->chunk, *chunk) && as_it_was;
+	if (!as_it_was) ++stored_otherwise;
 	if (good) take(std::move(k), true), ++pieces_read;
 	ms_stored += since(t0);
 	return good;

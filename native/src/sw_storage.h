@@ -287,6 +287,7 @@ public:
 	void nav_store_in(const String &folder);
 	bool nav_stored(const Dictionary &chunk);   // whether that chunk's part is there (its mask with it)
 	int64_t nav_store_one();
+	String nav_store_told() const;              // for the log: the folder, what was written, what was refused and why
 	int64_t nav_store_trim(int64_t most);
 	bool nav_swap();
 	// For checks, on the worker: whether the grid in use is the one laid whole for the same chunks.
@@ -369,6 +370,8 @@ private:
 	std::unique_ptr<sw::game::NavBuild> nav_making_;                   // the build under way: the worker's alone
 	sw::game::NavPieces nav_pieces_;                                   // its parts, kept for the next one: the worker's alone
 	sw::game::NavStore nav_store_;                                     // the worker's alone
+	int64_t nav_store_wrote_ = 0, nav_store_failed_ = 0;               // parts
+	std::map<std::string, int64_t> nav_store_refused_;                 // files, by the reason
 	std::unique_ptr<sw::game::NavBuild> nav_of(const Array &chunks, bool layers, bool whole = false);
 	int64_t nav_made();
 	std::string nav_told(const sw::game::NavBuild &b, const sw::game::NavGrid &g) const;

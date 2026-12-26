@@ -1543,7 +1543,8 @@ static void test_nav_pieces() {
 	nine = !nine;
 	auto one = first.made[0]->chunk;
 	one.mask[1] ^= 255;
-	CHECK(store.read(first.made[0]->chunk) && !store.read(one));
+	std::string why;
+	CHECK(store.read(first.made[0]->chunk, &why) && why.empty() && !store.read(one, &why) && why == "another place, mask or layers");
 	store.scenes_as = 5;
 	CHECK(!store.read(first.made[0]->chunk));
 	store.scenes_as = 0;
@@ -1556,6 +1557,9 @@ static void test_nav_pieces() {
 	}
 	auto put = [&](const std::vector<char> &b) { std::ofstream(at, std::ios::binary | std::ios::trunc).write(b.data(), std::streamsize(b.size())); };
 	bool refused = true;
+	put({whole.begin(), whole.end() - 1});
+	why.clear();
+	CHECK(!store.read(first.made[0]->chunk, &why) && why == "cut or damaged");
 	for (size_t n : {size_t(0), size_t(3), size_t(39), size_t(60), whole.size() / 2, whole.size() - 1}) {
 		put({whole.begin(), whole.begin() + std::ptrdiff_t(n)});
 		refused = refused && !store.read(first.made[0]->chunk);

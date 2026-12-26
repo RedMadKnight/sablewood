@@ -1951,7 +1951,7 @@ std::string SwStorage::nav_told(const sw::game::NavBuild &b, const sw::game::Nav
 		   " and " + n(b.layer_obstacles) + " from " + n(nav_layers_.size()) + " world layers, columns closed by minimap masks " + n(b.closed) +
 		   "; ms: cells read " + n(b.ms_cells) + ", scenes read " + n(b.ms_scene) + ", cells and ground added " + n(b.ms_add) + ", scene collision " +
 		   n(b.ms_collision) + ", props and blockers " + n(b.ms_props) + ", world layers " + n(b.ms_layers) + ", joined " + n(b.ms_join) + "; parts laid " + n(b.pieces_laid) + ", kept from before " +
-		   n(b.pieces_kept) + ", read from the disk " + n(b.pieces_read) + " in " + n(b.ms_stored) + " ms, " + n(nav_pieces_.bytes() >> 20) + " MB; " + n(b.steps) + " steps, the longest " +
+		   n(b.pieces_kept) + ", read from the disk " + n(b.pieces_read) + ", there but conditions are others now " + n(b.stored_otherwise) + ", in " + n(b.ms_stored) + " ms, " + n(nav_pieces_.bytes() >> 20) + " MB; " + n(b.steps) + " steps, the longest " +
 		   n(b.longest) + " ms (" + b.longest_in + "); blocking bodies " + n(b.blockers) + "; door columns opened " + n(b.passages) + "; traversals " + n(g.links().size()) + "; floor samples " +
 		   n(g.floor_voxels) + "; obstacle triangles by mesh flags/game flags:" + f;
 }
@@ -2022,8 +2022,16 @@ int64_t SwStorage::nav_store_one() {
 	if (made.empty()) return 0;
 	auto k = std::move(made.back());
 	made.pop_back();
-	nav_store_.write(*k);   // one that cannot be written is laid again the next time
+	// one that cannot be written is laid again the next time
+	++(nav_store_.write(*k) ? nav_store_wrote_ : nav_store_failed_);
 	return int64_t(made.size());
+}
+
+String SwStorage::nav_store_told() const {
+	std::string s = std::to_string(nav_store_wrote_) + " written, " + std::to_string(nav_store_failed_) + " could not be written, refused:";
+	for (auto &r : nav_store_refused_) s += " " + r.first + " " + std::to_string(r.second) + ",";
+	if (nav_store_refused_.empty()) s += " none,";
+	return S(s + " in " + nav_store_.folder);
 }
 
 int64_t SwStorage::nav_store_trim(int64_t most) { return int64_t(nav_store_.trim(uint64_t(std::max<int64_t>(most, 0)))); }
@@ -2139,7 +2147,12 @@ std::unique_ptr<sw::game::NavBuild> SwStorage::nav_of(const Array &chunks, bool 
 			}
 			return nav_layers_layout_;
 		};
-	if (nav_pieces_.store) src.stored = [this](const sw::game::NavChunk &c) { return nav_store_.read(c); };   // (asked with parts alone)
+	if (nav_pieces_.store) src.stored = [this](const sw::game::NavChunk &c) {
+		std::string why;
+		auto k = nav_store_.read(c, &why);
+		if (!why.empty()) ++nav_store_refused_[why];
+		return k;
+	};   // (asked with parts alone)
 	return std::make_unique<sw::game::NavBuild>(std::move(list), std::move(src), layers && !whole ? &nav_pieces_ : nullptr);
 }
 
@@ -2784,6 +2797,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_store_in", "folder"), &SwStorage::nav_store_in);
 	ClassDB::bind_method(D_METHOD("nav_stored", "chunk"), &SwStorage::nav_stored);
 	ClassDB::bind_method(D_METHOD("nav_store_one"), &SwStorage::nav_store_one);
+	ClassDB::bind_method(D_METHOD("nav_store_told"), &SwStorage::nav_store_told);
 	ClassDB::bind_method(D_METHOD("nav_store_trim", "most"), &SwStorage::nav_store_trim);
 	ClassDB::bind_method(D_METHOD("nav_ground", "p"), &SwStorage::nav_ground);
 	ClassDB::bind_method(D_METHOD("nav_floor", "p", "reach"), &SwStorage::nav_floor, DEFVAL(0));

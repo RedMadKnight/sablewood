@@ -29,7 +29,8 @@ struct NavStore {
 
 	std::string file(const NavChunk &c) const;   // its name, without the folder
 	bool has(const NavChunk &c) const;           // whether there is such a file (read tells whether it is whole)
-	std::shared_ptr<const NavPieces::Kept> read(const NavChunk &c) const;   // null: not kept
+	// null: not kept. `why`: what was wrong with a file that is there, empty when there is none
+	std::shared_ptr<const NavPieces::Kept> read(const NavChunk &c, std::string *why = nullptr) const;
 	bool write(const NavPieces::Kept &k) const;  // under another name first, then renamed
 	// The files used the longest ago go until no more than `most` bytes stay, in this folder and those beside it (other
 	// versions', other mods'); files of an interrupted write go too. Only files with our ending, only in folders right in
