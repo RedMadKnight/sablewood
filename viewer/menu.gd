@@ -257,7 +257,9 @@ func _ready() -> void:
 		if a.begins_with("--ui-dump="):
 			_ui_dump(int(a.trim_prefix("--ui-dump=")))
 			return
-	if not Game.is_open and Game.game_dir != "":
+	if not Game.is_open and Game.missing_in(Game.game_dir) != "" and DisplayServer.get_name() != "headless":
+		_ask_folder(Game.game_dir)
+	elif not Game.is_open and Game.game_dir != "":
 		status.text = "Otwieram pliki gry…"
 		Game.open(Game.game_dir)
 	elif not Game.is_open:
@@ -266,6 +268,49 @@ func _ready() -> void:
 		_title_shot()
 	elif shot != "":
 		_to_select()
+
+
+# The folder given is not the game's (moved, removed, another game's): says what it lacks and lets the player choose
+# another, which is kept in the settings. Without one only the title stands.
+func _ask_folder(dir: String) -> void:
+	var pl := OS.get_locale_language() == "pl"
+	var why: String = Game.missing_in(dir)
+	print("menu: the game's files are not in \"%s\": %s" % [dir, why])
+	var box := ConfirmationDialog.new()
+	box.title = "Sablewood"
+	box.dialog_text = ("Nie znaleziono plików gry Diablo IV.\n\nKatalog: %s\nPowód: %s\n\nWskaż katalog, w którym jest zainstalowana gra." if pl
+		else "The files of Diablo IV were not found.\n\nFolder: %s\nReason: %s\n\nChoose the folder the game is installed in.") % [dir if dir != "" else "-", why]
+	box.ok_button_text = "Wybierz katalog…" if pl else "Choose a folder…"
+	box.cancel_button_text = "Anuluj" if pl else "Cancel"
+	box.canceled.connect(func():
+		box.queue_free()
+		status.text = why
+		_end_boot())
+	box.confirmed.connect(func():
+		var pick := FileDialog.new()
+		pick.file_mode = FileDialog.FILE_MODE_OPEN_DIR
+		pick.access = FileDialog.ACCESS_FILESYSTEM
+		pick.use_native_dialog = true
+		pick.title = "Katalog gry Diablo IV" if pl else "The folder of Diablo IV"
+		if DirAccess.dir_exists_absolute(dir):
+			pick.current_dir = dir
+		pick.canceled.connect(func():
+			pick.queue_free()
+			_ask_folder(dir))
+		pick.dir_selected.connect(func(to: String):
+			pick.queue_free()
+			if Game.missing_in(to) != "":
+				_ask_folder(to)
+				return
+			Game.settings.set_value("game", "dir", to)
+			Game.settings.save(Game.SETTINGS_PATH)
+			status.text = "Otwieram pliki gry…"
+			Game.open(to))
+		add_child(pick)
+		pick.popup_centered(Vector2i(900, 600))
+		box.queue_free())
+	add_child(box)
+	box.popup_centered()
 
 
 # The title's music (Play_Music_FrontEnd), looped, once the folder is open.

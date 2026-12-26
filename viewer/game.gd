@@ -162,6 +162,10 @@ func _ready() -> void:
 				if b.begins_with("--mem-full-at="):   # the walk over the tree once, at this second; counters alone else
 					mr.full_at = float(b.trim_prefix("--mem-full-at="))
 			add_child(mr)
+	# the folder the player chose himself when the one given had gone (menu.gd _ask_folder)
+	var chosen := String(settings.get_value("game", "dir", ""))
+	if chosen != "" and missing_in(game_dir) != "" and missing_in(chosen) == "":
+		game_dir = chosen
 
 
 # The machine, checked once (at the start's first screen) and the reading quality fitted to it:
@@ -663,6 +667,29 @@ func save_flags() -> void:
 
 func native_missing() -> bool:
 	return storage == null
+
+
+## What the folder `dir` lacks to be the game's, "" when it has all that is read from it (setup.ps1 Get-Missing asks the same).
+static func missing_in(dir: String) -> String:
+	var pl := OS.get_locale_language() == "pl"
+	if dir.strip_edges() == "":
+		return "nie podano katalogu" if pl else "no folder given"
+	if not DirAccess.dir_exists_absolute(dir):
+		return "nie ma takiego katalogu" if pl else "there is no such folder"
+	var info := dir.path_join(".build.info")
+	var data := dir.path_join("Data/data")
+	if not FileAccess.file_exists(info):
+		return "brakuje w nim pliku .build.info" if pl else "no .build.info in it"
+	if not DirAccess.dir_exists_absolute(data):
+		return "brakuje w nim katalogu Data/data" if pl else "no Data/data in it"
+	var files := DirAccess.get_files_at(data)
+	if not Array(files).any(func(f: String): return f.ends_with(".idx")):
+		return "w Data/data brakuje plików indeksu (*.idx)" if pl else "no index files (*.idx) in Data/data"
+	if not Array(files).any(func(f: String): return f.begins_with("data.")):
+		return "w Data/data brakuje archiwów (data.000, ...)" if pl else "no archives (data.000, ...) in Data/data"
+	if not FileAccess.file_exists(dir.path_join("Diablo IV.exe")) and not FileAccess.get_file_as_string(info).contains("fenris"):
+		return "to katalog innej gry" if pl else "it belongs to another game"
+	return ""
 
 
 ## Opens `dir` (and the definitions, when known) on a thread; `opened` follows.
