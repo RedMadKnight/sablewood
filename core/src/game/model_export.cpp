@@ -882,6 +882,63 @@ void gradient_emissive(RgbaImage &mask, const RgbaImage &gradient, float row) {
 	mask.blocks.clear(), mask.block_kind = 0;  // no longer the game's own blocks
 }
 
+// Linear sample of channel `ch` (0..1) at (u, v); `wrap` repeats the picture.
+static float sample_at(const RgbaImage &img, float u, float v, int ch, bool wrap) {
+	auto place = [wrap](float t, uint32_t size, uint32_t &a, uint32_t &b) {
+		float p = (wrap ? t - std::floor(t) : std::clamp(t, 0.f, 1.f)) * float(size) - 0.5f, lo = std::floor(p);
+		int n = int(size), i = int(lo), k = i + 1;
+		a = uint32_t(wrap ? (i + n) % n : std::clamp(i, 0, n - 1)), b = uint32_t(wrap ? (k + n) % n : std::clamp(k, 0, n - 1));
+		return p - lo;
+	};
+	uint32_t x0, x1, y0, y1;
+	float fx = place(u, img.width, x0, x1), fy = place(v, img.height, y0, y1);
+	auto at = [&](uint32_t x, uint32_t y) { return img.rgba[(size_t(y) * img.width + x) * 4 + ch] / 255.f; };
+	return (at(x0, y0) * (1 - fx) + at(x1, y0) * fx) * (1 - fy) + (at(x0, y1) * (1 - fx) + at(x1, y1) * fx) * fy;
+}
+
+RgbaImage effect_picture(const EffectPaint &e) {
+	RgbaImage out;
+	if (!e.mask || !e.color || e.mask->rgba.empty() || e.color->rgba.empty()) return out;
+	// OURS: up to 256 a side. 512 made the kept models a quarter larger and twice as long to make.
+	uint32_t w = e.mask->width, h = e.mask->height;
+	for (auto &n : e.noise)
+		if (n.image && !n.image->rgba.empty()) {
+			w = std::max(w, uint32_t(n.image->width * std::max(n.u_scale, 1.f)));
+			h = std::max(h, uint32_t(n.image->height * std::max(n.v_scale, 1.f)));
+		}
+	w = std::clamp(w, 4u, 256u), h = std::clamp(h, 4u, 256u);
+	out.width = w, out.height = h, out.rgba.resize(size_t(w) * h * 4);
+	auto tone = [&e](float u, float v, bool wrap) {
+		float c[3], most = 1;
+		for (int k = 0; k < 3; ++k) {
+			c[k] = srgb_to_linear(sample_at(*e.color, u, v, k, wrap)) * std::max(e.intensity, 0.f);
+			most = std::max(most, c[k]);
+		}
+		// Over 1 the whole colour is brought down, as the light is (A9k).
+		std::array<uint8_t, 3> t;
+		for (int k = 0; k < 3; ++k) t[k] = uint8_t(std::lround(linear_to_srgb(c[k] / most) * 255));
+		return t;
+	};
+	std::vector<std::array<uint8_t, 3>> line;  // the gradient's row, once for every level
+	if (e.along)
+		for (int i = 0; i < 1024; ++i) line.push_back(tone(i / 1023.f, e.row, false));
+	for (uint32_t y = 0; y < h; ++y)
+		for (uint32_t x = 0; x < w; ++x) {
+			float u = (x + 0.5f) / w, v = (y + 0.5f) / h;
+			float level = sample_at(*e.mask, u * e.mask_u, v * e.mask_v, 0, true);
+			for (auto &n : e.noise)
+				if (n.image && !n.image->rgba.empty()) {
+					float s = sample_at(*n.image, u * n.u_scale, v * n.v_scale, 0, true);
+					level *= s + (1 - s) * std::clamp(n.to_white, 0.f, 1.f);
+				}
+			auto c = e.along ? line[size_t(std::lround(std::clamp(level, 0.f, 1.f) * 1023))] : tone(u, v, true);
+			uint8_t *p = &out.rgba[(size_t(y) * w + x) * 4];
+			std::copy(c.begin(), c.end(), p);
+			p[3] = uint8_t(std::lround(std::clamp(level * e.alpha, 0.f, 1.f) * 255));
+		}
+	return out;
+}
+
 bool rows_alike(const RgbaImage &g) {
 	// 16 of 255: block compression leaves small steps between equal rows.
 	size_t line = size_t(g.width) * 4;
@@ -924,6 +981,7 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 	shader_draw_mode(d.shader, d);
 	if (auto t = mp.vector(MV_COLOR_GLOBAL_TINT)) d.tint = *t;
 	if (auto c = texture_rgba(st, defs, mp.texture(SLOT_COLOR))) d.color = std::move(*c), d.own_color = !d.color.rgba.empty();
+	d.shaped = mp.texture(SLOT_SHAPE_MASK) > 0;
 	// A9l: a surface with no colour texture at all has its "color" (the mage halls' lamp glasses).
 	if (d.shader.rfind("vfx_", 0) != 0 && mp.texture(SLOT_COLOR) <= 0 && mp.texture(SLOT_LAYER1_COLOR) <= 0)
 		if (auto c = named_vector(mp, "color"))
@@ -938,6 +996,32 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 				if (kv.second == "layered_tiling_1")
 					if (auto s = mp.scalars.find(kv.first); s != mp.scalars.end() && s->second > 0) d.uv_scale = s->second;
 		}
+	// A9n (HYPOTHESIS): an effect surface with a shape mask (slot 12) and no colour of its own.
+	if (d.shader.rfind("vfx_", 0) == 0 && d.shaped && !d.own_color && !d.color.rgba.empty()) {
+		const int32_t slots[4] = {SLOT_SHAPE_MASK, SLOT_EFFECT_NOISE1, SLOT_EFFECT_NOISE1B, SLOT_EFFECT_NOISE2};
+		std::optional<RgbaImage> image[4];
+		const MaterialTexture *place[4] = {};
+		for (int i = 0; i < 4; ++i) {
+			if (i == 2 && image[1]) continue;  // slot 94 stands in for slot 97
+			image[i] = texture_rgba(st, defs, mp.texture(slots[i]));
+			for (auto &t : mp.textures)
+				if (t.slot == slots[i] && t.texture > 0 && !place[i]) place[i] = &t;
+		}
+		EffectPaint e;
+		e.color = &d.color;
+		if (image[0]) e.mask = &*image[0];
+		if (place[0]) e.mask_u = place[0]->u_scale, e.mask_v = place[0]->v_scale;
+		const char *white[2] = {"Noise 1 - Alpha lerp to white", "Noise 2 - Alpha lerp to white"};
+		for (int k = 0; k < 2; ++k) {
+			int i = k ? 3 : image[1] ? 1 : 2;
+			if (image[i] && place[i]) e.noise[k] = {&*image[i], place[i]->u_scale, place[i]->v_scale, named_scalar(mp, white[k], 0)};
+		}
+		e.along = named_scalar(mp, "zSwitch Actor Color Method", 0) == 2;
+		e.row = named_scalar(mp, "Color Gradient V", 0);
+		e.alpha = named_scalar(mp, "Alpha Brightness Global", 1) * named_scalar(mp, "Alpha Noise Multiplier", 1);
+		e.intensity = named_scalar(mp, "Color Intensity", 1);
+		if (auto p = effect_picture(e); !p.rgba.empty()) d.color = std::move(p), d.painted = true, d.uv_scale = 1, d.alpha = AlphaMode::Blend;
+	}
 	// 10 M11 (HYPOTHESIS): a hero's skin colour choice (see SkinTint).
 	if (hero_skin_tint.on && is_hero_skin_shader(d.shader)) apply_skin_tint(st, defs, mp, d.color);
 	if (has(d.shader, "hero_eye")) bake_eye(st, defs, mp, d.color);
@@ -1037,7 +1121,8 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 				p[2] = metal ? sample(*metal, x, y, ref->width, ref->height, 0) : 0;
 			}
 	}
-	if (auto e = texture_rgba(st, defs, mp.texture(SLOT_EMISSIVE))) {
+	// A painted effect (A9n) keeps slot 86 out: there it is one more noise, not a picture of light.
+	if (auto e = d.painted ? std::optional<RgbaImage>() : texture_rgba(st, defs, mp.texture(SLOT_EMISSIVE))) {
 		bool any = false;
 		for (size_t i = 0; i + 3 < e->rgba.size() && !any; i += 4) any = e->rgba[i] > 8 || e->rgba[i + 1] > 8 || e->rgba[i + 2] > 8;
 		// A9i (HYPOTHESIS): a crystal material's grey slot 86 says where the crystal is, not what
@@ -1087,7 +1172,13 @@ bool is_invisible(const DrawMaterial &m) {
 
 bool is_shadow_blocker(const std::string &n) { return n.rfind("ShadowBlocker", 0) == 0; }
 
-bool is_effect_overlay(const DrawMaterial &m) { return m.shader.rfind("vfx_", 0) == 0 && !m.own_color; }
+bool is_effect_overlay(const DrawMaterial &m) {
+	if (m.shader.rfind("vfx_", 0) != 0 || m.own_color) return false;
+	// HYPOTHESIS: a surface drawn opaque ("gbuffer") is a part of the thing, such as a blade; one
+	// blended over the picture is a shell, unless its mask and gradient are drawn (A9n).
+	if (m.color.rgba.empty()) return true;
+	return !m.painted && (m.shaped || !has(m.shader, "gbuff"));
+}
 
 // A druid's base model also holds its animal forms (werebear, werewolf), drawn by druid_wereform_*
 // shaders, and death shells over the body (druid_*_deathMesh_*), which overlap the skin. The game
@@ -1120,7 +1211,9 @@ Bytes appearance_glb(SnoStore &st, const TypeDefs &defs, int32_t id, size_t lod,
 			if (stats) ++stats->effects;
 		}
 	bool solid = false;
-	for (auto &m : meshes) solid |= m.visible && (m.material <= 0 || !is_effect_overlay(draw[m.material]));
+	// An opaque vfx_ part does not make a real model of an effect: a portal keeps its other parts.
+	auto ordinary = [](const DrawMaterial &d) { return d.shader.rfind("vfx_", 0) != 0 || d.own_color; };
+	for (auto &m : meshes) solid |= m.visible && (m.material <= 0 || ordinary(draw[m.material]));
 	if (solid)
 		for (auto &m : meshes)
 			if (m.visible && m.material > 0 && is_effect_overlay(draw[m.material])) {

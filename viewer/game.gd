@@ -348,7 +348,8 @@ const CACHE_REVISION := 4
 # does not glow and an empty shell over a face is left out (docs/07 A9i, A9j); "glb5z": a light has its own
 # colour (A9l; "glb4z" was only tried).
 # "glb6z": effects' shells left out, a surface's own "color", a light's gradient (A9e, A9l, A9m).
-const GLB_KEPT := ".glb6z"
+# "glb7z": vfx_ parts are drawn by their masks and gradients (A9n), opaque ones without a mask too (A9e).
+const GLB_KEPT := ".glb7z"
 
 
 func cache_dir() -> String:

@@ -48,6 +48,8 @@ struct DrawMaterial {
 	std::string shader;      // shader map name, from the material record (A8)
 	std::string name;        // the material's own name, when the TOC has it
 	bool own_color = false;  // A9e: slot 1 holds a texture (`color` may be slot 11 standing in, A9g)
+	bool shaped = false;     // A9e: slot 12 holds a shape mask
+	bool painted = false;    // A9n: `color` is the effect's mask, noises and gradient put together
 	RgbaImage color;         // slot 1; hair shaders: tinted by the gradient (A9b); alpha as stored
 	RgbaImage normal;        // slot 3; BC5 X, Y with Z rebuilt (A9c)
 	RgbaImage orm;           // R ambient occlusion (81), G roughness (62), B metalness (63): glTF's packing
@@ -97,6 +99,20 @@ const std::array<float, 4> *named_vector(const MaterialParams &mp, const char *n
 // A9m (HYPOTHESIS). `mask` coloured by a gradient: its brightness picks the column, `row` (0 the
 // top, 1 the bottom) the row.
 void gradient_emissive(RgbaImage &mask, const RgbaImage &gradient, float row);
+// A9n (HYPOTHESIS). An effect surface's picture: alpha is the mask times two noises, the colour comes
+// from the gradient along that product (or, without `along`, from `color` as a picture).
+struct EffectNoise {
+	const RgbaImage *image = nullptr;
+	float u_scale = 1, v_scale = 1, to_white = 0;
+};
+struct EffectPaint {
+	const RgbaImage *mask = nullptr, *color = nullptr;
+	float mask_u = 1, mask_v = 1;
+	EffectNoise noise[2];
+	bool along = false;
+	float row = 0, alpha = 1, intensity = 1;
+};
+RgbaImage effect_picture(const EffectPaint &e);
 // Every row of the gradient is the same, so its row need not be known.
 bool rows_alike(const RgbaImage &gradient);
 // The shader's gradient colours its light: an emissive shader, and not one whose gradient serves a

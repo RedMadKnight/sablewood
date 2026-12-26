@@ -176,7 +176,9 @@ struct MaterialTexture {
 };
 std::vector<MaterialTexture> material_textures(const json::Value &material_record);
 // Slots measured from texture names (A6): 1 colour, 3 normal, 62 roughness, 63 metalness, 81 AO.
-const int32_t SLOT_COLOR = 1, SLOT_NORMAL = 3, SLOT_LAYER1_COLOR = 11;
+const int32_t SLOT_COLOR = 1, SLOT_NORMAL = 3, SLOT_LAYER1_COLOR = 11, SLOT_SHAPE_MASK = 12;
+// A9n: an effect surface's two noises; 94 stands in for an empty 97.
+const int32_t SLOT_EFFECT_NOISE1 = 97, SLOT_EFFECT_NOISE1B = 94, SLOT_EFFECT_NOISE2 = 98;
 
 // A8. A material's shader and run-time values (tUberMaterial): the shader map SNO (group 56?) and
 // named values, each a SNO of MaterialValue (the name says what it is): scalars and RGBA vectors.

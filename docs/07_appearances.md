@@ -206,7 +206,7 @@ Measured with `swprobe <game> materials <defs>` over all of group 57: 104,630 ma
   - subsurface and translucency;
   - VFX values.
 
-**A9e. Effect overlays.** A mesh with a `vfx_` shader and no colour texture in slot 1 (slot 11 standing in for it, A9g, does not count) is an effect overlay, e.g. `vfx_actor_weaponShell`, the enchantment shell around a weapon. The game draws it only while its effect runs.
+**A9e. Effect overlays.** A mesh with a `vfx_` shader and no colour texture in slot 1 (slot 11 standing in for it, A9g, does not count) is an effect overlay, unless slot 11 colours it and its shader draws it opaque ("gbuffer") and slot 12 (the shape mask) is empty: then it is a part of the thing, such as the frame of `portal_glo012_stor` (HYPOTHESIS: 17 of the 1,442 materials the rule met). Opaque ones with a shape mask come out as plain sheets without it (`S05_WellofHatred_Skull_FX` covered the whole skull). Some blended ones are parts too (the mane of `mnt_stor065_horse`, the cape of `palM_stor189_TRS`, `lycander_WNG_mat_TEMP`), but neither the light in the shader's name ("_lit"), the materials' values nor how the mesh lies against the body tells them from shells, so they are drawn by their masks and gradients (A9n), or stay out where those do not read. An overlay is e.g. `vfx_actor_weaponShell`, the enchantment shell around a weapon. The game draws it only while its effect runs.
 
 In the sample (`swprobe attach`), 226 of 2,717 drawn meshes at LOD 0, look 0 have a `vfx_` shader, and 225 of them have no colour texture. 38 of those are `weaponShell` and 14 are weapon trails.
 
@@ -227,6 +227,14 @@ In the sample (`swprobe attach`), 226 of 2,717 drawn meshes at LOD 0, look 0 hav
 - A factor over 1 is divided by its largest part, so a strong light keeps its hue.
 
 **A9m. The light's gradient.** HYPOTHESIS: slot 89 holds a colour gradient, read along by the grey slot 86; "Color Gradient V" is its row. `DrySteppesHUBrazierStonePillarCoal` names row 1 of `witch_fireWave_fireOrange_gradient`, whose rows brighten downwards and run black, orange, white. Where no row is named, the gradient is used only if all its rows are the same (`Step_Lava_Gradient_Emissive`); if they differ, the light stays as it was. Shaders with a dissolve, an iridescent sheen or a colour noise are left out. The mask's own brightness is multiplied in as well, as the lamp glasses' gradient is white all along.
+
+**A9n. Effect surfaces.** HYPOTHESIS: a `vfx_` material without slot 1 holds its shape in slot 12 (a grey mask), noises in slots 97 (or 94) and 98, and its colours in slot 11. How often each repeats is the slot's `flUScale`, `flVScale`.
+
+- **Alpha** = mask x noise 1 x noise 2 x "Alpha Brightness Global" x "Alpha Noise Multiplier"; "Noise 1 - Alpha lerp to white" and "Noise 2 - ..." bring each noise nearer to white.
+- **Colour.** With "zSwitch Actor Color Method" = 2, slot 11 is a gradient: the column is mask x noises, the row "Color Gradient V". Of 5,654 such materials 90% name a gradient there; with other values 21% of 730 do, and slot 11 is drawn as a picture. "Color Intensity" multiplies it, and over 1 the whole colour is brought down.
+- `appearance_glb` puts these together into one picture, up to 256 a side, which does not move.
+- **Blending.** The shader record says how it is mixed: `ShaderMapDefinition.hOptionalShaderMapFields.snoMedDefault` names a `ShaderDefinition`, whose `ptPasses[].tRenderParams.arAlphaBlend` holds it. All ten `vfx_actor_blend_uber_*` shaders read have `eBlendOp` 1, `eSrcBlendFactor` 5, `eDestBlendFactor` 6. We read that as ordinary transparency, not added light (the numbers are those of Direct3D: HYPOTHESIS).
+- **Not used:** the scroll of the noises, the UV distortion (105), the Fresnel values, "Alpha Dissolve" (as a threshold it ate the mane of `mnt_stor065_horse`) and the emissive multiplier.
 
 **A9g. Layered world materials.** Rocks and cliffs use `scene_def_global_layered_*` shaders. These have no colour texture of their own (slot 1), only:
 
