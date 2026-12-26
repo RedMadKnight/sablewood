@@ -1258,6 +1258,53 @@ static void test_nav_build() {
 
 // A grid put together from its parts is the one laid whole: neighbouring chunks that overlap, whose walls and doors
 // reach over the seams, with the world's layers over them; a chunk added, taken away, come back, a condition changed.
+// W6v: a wall across the ground from edge to edge, and a traversal over it, one way.
+static void test_nav_links() {
+	game::NavCell c;
+	c.id = 0x80800800u, c.level = 0x80;
+	for (int i = 0; i < 64 * 64; ++i) {
+		const int d = i % 64 + i / 64;
+		c.known.push_back(~uint64_t(0));
+		c.free.push_back(d >= 60 && d < 68 ? 0 : ~uint64_t(0) << 4);   // the floor at 2 m
+	}
+	const std::vector<game::NavCell> cells{c};
+	game::NavGrid g(cells);
+	const std::array<float, 3> a{5.25f, 5.25f, 2}, b{25.25f, 25.25f, 2}, near_a{12.25f, 6.25f, 2};
+	std::vector<game::NavGrid::Crossing> over;
+	CHECK(g.find_path(a, b).empty());
+	CHECK(g.find_path(a, b, 2000000, 0, nullptr, &over).empty());
+	game::NavLink l;
+	l.kind = 1, l.radius = 1, l.way = {{12.3f, 12.3f, 2.2f}, {15, 15, 2}, {19.3f, 19.3f, 1.8f}};
+	g.add_link(l);
+	CHECK(g.find_path(a, b).empty());   // only for one who asks for it
+	for (int all = 0; all < 2; ++all) {
+		if (all) g.stand_all();
+		game::NavGrid::Found found;
+		auto p = g.find_path(a, b, 2000000, 0, &found, &over);
+		CHECK(found.reached && over.size() == 1);
+		if (over.size() != 1) return;
+		auto s = g.smooth(p, &over);
+		const size_t at = over[0].at;
+		CHECK(over.size() == 1 && over[0].link == 0 && at > 0 && at + 2 < s.size());
+		CHECK(std::hypot(s[at][0] - 12.25f, s[at][1] - 12.25f) < 0.01f && std::hypot(s[at + 1][0] - 19.25f, s[at + 1][1] - 19.25f) < 0.01f);
+		CHECK(std::hypot(s.back()[0] - b[0], s.back()[1] - b[1]) < 0.01f);
+		CHECK(g.find_path(b, a, 2000000, 0, nullptr, &over).empty() && over.empty());   // no way back
+		CHECK(!g.find_path(a, near_a, 2000000, 0, nullptr, &over).empty() && over.empty());
+	}
+	l.way = {{12.3f, 12.3f, 40}, {19.3f, 19.3f, 2}};   // no ground where it begins
+	std::array<int, 3> from{}, to{};
+	CHECK(!g.link_ends(l, from, to));
+	// a shelf of nine places 1 m over the ground, right where it begins: the ground beside it is its beginning
+	for (int y = 23; y <= 25; ++y)
+		for (int x = 23; x <= 25; ++x) c.free[size_t(y) * 64 + x] = ~uint64_t(0) << 6;
+	const std::vector<game::NavCell> shelf{c};
+	game::NavGrid h(shelf);
+	l.way = {{12.3f, 12.3f, 3}, {19.3f, 19.3f, 2}};
+	h.add_link(l);
+	CHECK(h.standable(24, 24, 6) && h.link_ends(l, from, to) && from[2] == 4 && to[2] == 4);
+	CHECK(!h.find_path(a, b, 2000000, 0, nullptr, &over).empty() && over.size() == 1);
+}
+
 static void test_nav_pieces() {
 	unsigned seed = 7;
 	auto rnd = [&](float a, float b) {
@@ -1291,6 +1338,10 @@ static void test_nav_pieces() {
 			b.shape = 1 + i % 2, b.condition = i % 3 == 0 ? 9 : 8;
 			b.position = {rnd(-2, size + 2), rnd(-2, size + 2), rnd(-1, 2)}, b.extent = {1, 1.5f, 2};
 			(i % 2 ? s.passages : s.blockers).push_back(b);
+			game::SceneTraversal t;
+			t.kind = i % 8, t.condition = i % 3 == 0 ? 9 : 8, t.radius = 1;
+			t.way = {b.position, {rnd(0, size), rnd(0, size), rnd(-1, 2)}};
+			s.traversals.push_back(t);
 		}
 	};
 	for (int s = 0; s < CHUNKS; ++s) {
@@ -1412,6 +1463,7 @@ int main() {
 		test_navigation();
 		test_pathfind();
 		test_nav_build();
+		test_nav_links();
 		test_nav_pieces();
 		test_ui_style();
 	} catch (const std::exception &e) {

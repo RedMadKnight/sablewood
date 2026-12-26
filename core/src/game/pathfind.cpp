@@ -3,6 +3,7 @@
 #include "scene.h"
 #include "collision.h"
 
+#include <unordered_set>
 #include <algorithm>
 #include <functional>
 #include <climits>
@@ -375,7 +376,7 @@ uint64_t NavGrid::fingerprint() const {
 }
 
 bool NavGrid::same(const NavGrid &o) const {
-	if (cols_.size() != o.cols_.size() || closed_ != o.closed_) return false;
+	if (cols_.size() != o.cols_.size() || closed_ != o.closed_ || links_ != o.links_) return false;
 	for (auto &c : cols_) {
 		auto it = o.cols_.find(c.first);
 		if (it == o.cols_.end() || it->second.levels.size() != c.second.levels.size()) return false;
@@ -401,6 +402,7 @@ NavPiece NavGrid::piece() const {
 	p.closed.assign(closed_.begin(), closed_.end());
 	p.obstacle_flags = obstacle_flags;
 	p.floor_voxels = floor_voxels;
+	p.links = links_;
 	return p;
 }
 
@@ -427,6 +429,7 @@ bool NavGrid::add_piece(const NavPiece &p, size_t &at, size_t &closed, const std
 	for (uint64_t k : p.closed) closed += closed_.insert(k).second;
 	for (auto &kv : p.obstacle_flags) obstacle_flags[kv.first] += kv.second;
 	floor_voxels += p.floor_voxels;
+	for (auto &l : p.links) add_link(l);
 	return true;
 }
 
@@ -475,8 +478,70 @@ void NavGrid::make_stand(const Column &col) const {
 void NavGrid::stand_all() {
 	for (auto &kv : cols_)
 		if (!kv.second.stand_ok) make_stand(kv.second);
+	ends_ = all_ends();
 	stands_all_ = true;
 }
+
+bool NavGrid::roomy(const std::array<int, 3> &from, size_t enough, std::unordered_set<uint64_t> &narrow) const {
+	if (narrow.count(key3(from[0], from[1], from[2]))) return false;
+	std::unordered_set<uint64_t> met{key3(from[0], from[1], from[2])};
+	std::vector<std::array<int, 3>> open{from};
+	for (size_t i = 0; i < open.size(); ++i) {
+		if (open.size() >= enough) return true;
+		const auto n = open[i];
+		for (auto &d : {std::array<int, 2>{1, 0}, {-1, 0}, {0, 1}, {0, -1}})
+			for (int dz = -climb_; dz <= climb_; ++dz) {
+				const std::array<int, 3> q{n[0] + d[0], n[1] + d[1], n[2] + dz};
+				if (standable(q[0], q[1], q[2]) && met.insert(key3(q[0], q[1], q[2])).second) open.push_back(q);
+			}
+	}
+	narrow.insert(met.begin(), met.end());
+	return false;
+}
+
+bool NavGrid::link_ends(const NavLink &l, std::array<int, 3> &from, std::array<int, 3> &to) const {
+	if (l.way.size() < 2) return false;
+	auto flat = [](const std::array<float, 3> &a, const std::array<float, 3> &b) {
+		return (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]);
+	};
+	auto nearest = [&](const std::array<float, 3> &p, const std::array<float, 3> &other, std::array<int, 3> &out) {
+		const int cx = int(std::floor(p[0] / STEP)), cy = int(std::floor(p[1] / STEP)), cz = int(std::lround(p[2] / STEP));
+		// a ladder's two ends may stand over one another: there the height alone tells them apart
+		const bool apart = flat(p, other) > STEP * STEP;
+		// by height first: half a metre to the side is a step, half a metre up may be the top of what one crawls under
+		std::vector<std::pair<std::array<float, 2>, std::array<int, 3>>> places;
+		for (int dy = -LINK_REACH; dy <= LINK_REACH; ++dy)
+			for (int dx = -LINK_REACH; dx <= LINK_REACH; ++dx)
+				for (int dz = -LINK_RISE; dz <= LINK_RISE; ++dz) {
+					if (!standable(cx + dx, cy + dy, cz + dz)) continue;
+					auto q = place({cx + dx, cy + dy, cz + dz});
+					if (apart && flat(q, p) >= flat(q, other)) continue;
+					places.push_back({{std::round(std::fabs(q[2] - p[2]) / STEP), flat(q, p)}, {cx + dx, cy + dy, cz + dz}});
+				}
+		if (places.empty()) return false;
+		std::stable_sort(places.begin(), places.end(), [](auto &x, auto &y) { return x.first < y.first; });
+		out = places[0].second;
+		std::unordered_set<uint64_t> narrow;   // the places of the shelves met already
+		for (auto &c : places)
+			if (roomy(c.second, LINK_ROOM, narrow)) {
+				out = c.second;
+				break;
+			}
+		return true;
+	};
+	return nearest(l.way.front(), l.way.back(), from) && nearest(l.way.back(), l.way.front(), to) && from != to;
+}
+
+std::vector<NavGrid::Ends> NavGrid::all_ends() const {
+	std::vector<Ends> out;
+	for (size_t i = 0; i < links_.size(); ++i) {
+		Ends e;
+		e.link = i;
+		if (link_ends(links_[i], e.from, e.to)) out.push_back(e);
+	}
+	return out;
+}
+
 std::vector<std::array<float, 3>> NavGrid::straight(const std::array<float, 3> &from, const std::array<float, 3> &to) const {
 	std::vector<std::array<float, 3>> dense, out{from};
 	line(from, to, &dense);   // (where it fails, what was walked till then is there)
@@ -520,13 +585,14 @@ bool NavGrid::snap(const std::array<float, 3> &p, std::array<int, 3> &out, int r
 }
 
 std::vector<std::array<float, 3>> NavGrid::find_path(const std::array<float, 3> &from, const std::array<float, 3> &to, size_t max_nodes,
-													  float near_by, Found *found) const {
+													  float near_by, Found *found, std::vector<Crossing> *over) const {
 	std::vector<std::array<float, 3>> path;
 	auto tell = [&](size_t went, bool there) {
 		if (found) found->expanded = went, found->reached = there;
 		else last_expanded = went, last_reached = there;
 	};
 	tell(0, false);
+	if (over) over->clear();
 	std::array<int, 3> s, g;
 	if (!snap(from, s) || !snap(to, g)) return path;
 	auto h = [&](int x, int y, int z) {
@@ -548,6 +614,9 @@ std::vector<std::array<float, 3>> NavGrid::find_path(const std::array<float, 3> 
 	auto node_of = [](uint64_t k) {
 		return Node{int((k >> 42) & 0x1fffff) - (1 << 20), int((k >> 21) & 0x1fffff) - (1 << 20), int(k & 0x1fffff) - (1 << 20)};
 	};
+	std::unordered_multimap<uint64_t, Ends> leads;   // W6v: from which places a traversal leads, and where to
+	if (over)
+		for (auto &e : stands_all_ ? ends_ : all_ends()) leads.emplace(key3(e.from[0], e.from[1], e.from[2]), e);
 	uint64_t sk = key3(s[0], s[1], s[2]), gk = key3(g[0], g[1], g[2]);
 	seen[sk] = {0, sk};
 	open.push({h(s[0], s[1], s[2]), sk});
@@ -589,6 +658,23 @@ std::vector<std::array<float, 3>> NavGrid::find_path(const std::array<float, 3> 
 					break;  // one height per column and direction: the first that stands
 				}
 			}
+		if (leads.empty()) continue;
+		for (auto r = leads.equal_range(cur.k); r.first != r.second; ++r.first) {
+			// as far as its way is long, and never less than walking there straight would cost (the search counts on that)
+			auto &e = r.first->second;
+			auto &way = links_[e.link].way;
+			float step = 0;
+			for (size_t i = 1; i < way.size(); ++i)
+				step += std::hypot(way[i][0] - way[i - 1][0], way[i][1] - way[i - 1][1], way[i][2] - way[i - 1][2]) / STEP;
+			const float ax = float(std::abs(e.to[0] - n.x)), ay = float(std::abs(e.to[1] - n.y));
+			step = std::max(step, std::max(ax, ay) + 0.41421356f * std::min(ax, ay) + 0.5f * float(std::abs(e.to[2] - n.z)));
+			uint64_t k = key3(e.to[0], e.to[1], e.to[2]);
+			float c1 = c0 + step;
+			auto it = seen.find(k);
+			if (it != seen.end() && it->second.cost <= c1) continue;
+			seen[k] = {c1, cur.k};
+			open.push({c1 + h(e.to[0], e.to[1], e.to[2]), k});
+		}
 	}
 	tell(expanded, reached);
 	if (reached_out && !found)
@@ -617,9 +703,23 @@ std::vector<std::array<float, 3>> NavGrid::find_path(const std::array<float, 3> 
 		Node n = node_of(k);
 		path.push_back({(float(n.x) + 0.5f) * STEP, (float(n.y) + 0.5f) * STEP, float(n.z) * STEP});
 		if (k == sk) break;
-		k = seen[k].came;
+		uint64_t came = seen[k].came;
+		if (!leads.empty()) {
+			Node m = node_of(came);
+			if (std::abs(m.x - n.x) > 1 || std::abs(m.y - n.y) > 1 || std::abs(m.z - n.z) > climb_)   // no step of walking
+				for (auto r = leads.equal_range(came); r.first != r.second; ++r.first)
+					if (auto &e = r.first->second; key3(e.to[0], e.to[1], e.to[2]) == k) {
+						over->push_back({path.size(), e.link});   // counted from the end, turned about below
+						break;
+					}
+		}
+		k = came;
 	}
 	std::reverse(path.begin(), path.end());
+	if (over) {
+		std::reverse(over->begin(), over->end());
+		for (auto &c : *over) c.at = path.size() - 1 - c.at;
+	}
 	return path;
 }
 
@@ -659,7 +759,21 @@ bool NavGrid::line(const std::array<float, 3> &a, const std::array<float, 3> &b,
 	return int(std::lround(b[2] / STEP)) == z;
 }
 
-std::vector<std::array<float, 3>> NavGrid::smooth(const std::vector<std::array<float, 3>> &path) const {
+std::vector<std::array<float, 3>> NavGrid::smooth(const std::vector<std::array<float, 3>> &path, std::vector<Crossing> *over) const {
+	if (!over || over->empty()) return smooth_stretch(path);
+	std::vector<std::array<float, 3>> out;   // each stretch between two traversals by itself
+	size_t from = 0;
+	for (size_t i = 0; i <= over->size(); ++i) {
+		const size_t to = i < over->size() ? (*over)[i].at + 1 : path.size();
+		auto s = smooth_stretch({path.begin() + std::ptrdiff_t(from), path.begin() + std::ptrdiff_t(to)});
+		out.insert(out.end(), s.begin(), s.end());
+		if (i < over->size()) (*over)[i].at = out.size() - 1;
+		from = to;
+	}
+	return out;
+}
+
+std::vector<std::array<float, 3>> NavGrid::smooth_stretch(const std::vector<std::array<float, 3>> &path) const {
 	if (path.size() < 3) return path;
 	std::vector<std::array<float, 3>> dense{path.front()};
 	size_t i = 0;

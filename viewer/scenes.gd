@@ -414,6 +414,9 @@ func _load_world(world: int, around: Vector2, radius: float) -> void:
 							cell = d
 				if cell < INF:
 					break
+			if cell < INF:
+				for c in w.chunks:
+					c["by_grid"] = true   # they stand on the world's grid (_walk_masks)
 			var picked := []
 			# in play the world comes by chunks as the hero nears them (_chunk_stream): at the start
 			# only those within CHUNK_FIRST of him, whatever --around and --radius say
@@ -492,8 +495,11 @@ func _walk_masks(chunks: Array, layouts: Array) -> void:
 		c["mask_h"] = int(d.height)
 		# the mask covers the scene's own square: a dungeon tile's (SceneLayout tile, 32 or 64 m),
 		# else the world's grid. Laid over the grid's 96 m, a tile's mask closed the floor the
-		# hero was to stand on (no hero in the dungeon).
-		var tile = layout.get("tile")
+		# hero was to stand on (no hero in the dungeon). A chunk of a world laid out on its grid
+		# (WorldDefinition ptSceneChunks, more than one) covers SceneDefinition.flGridSize, 96 m: its flTileX
+		# is 32 there too, but means nothing. Laid over those 32 m, the mask closed wrong places in the
+		# chunk's corner and none in the rest: he walked onto rocks and stood in pockets without a way out.
+		var tile = null if c.get("by_grid", false) else layout.get("tile")
 		var side := float(tile.x) if (tile is Vector2 or tile is Vector3) and float(tile.x) > 0.0 else 0.0
 		c["mask_size"] = side if side > 0.0 else float(layout.get("grid", 96.0))
 		c["mask_open"] = MASK_OPEN
@@ -4780,6 +4786,7 @@ func _ambient_add(items: Array, begins := false) -> void:
 		ambient = AmbientScript.new()
 		world.add_child(ambient)
 		var st: Dictionary = ambient.setup(Game.storage, items, hero)
+		ambient.traversal.hero_actor = play_actor
 		_trace("ambient: %d actors placed, %d posed, %d wander, %d NPCs dressed" % [items.size(), st.posed, st.wanderers, int(st.get("dressed", 0))])
 		# the fights of the scene's monsters with the hero (combat.gd), run each frame in _process
 		combat = null

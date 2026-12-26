@@ -50,6 +50,8 @@ struct SceneMarker {
 	int32_t layer = -1;
 	int32_t condition = -1;               // G8: ptBase[].ptServerData[].snoPhasingVisibilityCondition, else -1
 	int32_t set_condition = -1;           // G8a: its marker set's snoCampaignEnableCondition, else -1
+	int traversal = -1;                   // W6v: ptTraversalInstanceData[0].eTraversalType of a marker of eGizmoType 30, else -1
+	std::vector<int32_t> links;           // W6v: such a marker's ptMarkerLinks[].nMarkerID
 };
 
 // S9 G6. A named locator: a marker of eType 10 with no actor, its dwHash the gbid_hash of its name
@@ -136,6 +138,19 @@ struct SceneBlocker {
 	std::array<float, 3> extent{};         // cylinder: radius, radius, height; box: half sizes (wvExt)
 };
 
+// W6v. A traversal: a way one crosses by a deed of one's own, not by walking (a heap to crawl under, a gap
+// to jump, a cliff or a ladder to climb, a slope to slide down, a rope to go along by hand). A marker of
+// eGizmoType 30 whose actor carries TraversalGizmoData; its ptMarkerLinks name markers of the same set: places
+// on the way (none for a jump), and last the one whose actor has ptPropData[0].fIsTraversalExit. It leads one
+// way only; one that goes both ways is two of them.
+struct SceneTraversal {
+	int32_t actor = -1, layer = -1;
+	int32_t condition = -1;                // as SceneInstance.condition, with the gizmo's own snoGizmoCondition
+	int kind = -1;                         // eTraversalType: 0 jump, 1 crawl, 2 climb up, 3 climb down, 4 hand over hand, 5 slide, 6 ladder up, 7 ladder down
+	float radius = 0;                      // TraversalGizmoData.flOperationRadius
+	std::vector<std::array<float, 3>> way; // the gizmo's place, those on the way, the exit
+};
+
 // W10. A fade volume (a marker of eType 3 with MarkerFadeVolumeData): while the hero stands in it,
 // the props of fade group `group` (tPrefabData.nFadeGroup) are not drawn: the roof and walls over
 // him. HYPOTHESIS: shape 0 is a box whose half sizes are the marker's vecScale (the only shape met);
@@ -172,6 +187,7 @@ struct SceneLayout {
 	// W6t: the bodies of doors (actors with DoorGizmoData and a box body): where one walks through
 	// a wall. The grid opens a floor there (the door itself is kept out of the grid: it opens).
 	std::vector<SceneBlocker> passages;
+	std::vector<SceneTraversal> traversals;   // W6v
 	size_t effect_groups = 0;              // W8: effect group markers expanded
 	size_t nested = 0, actors_placed = 0;  // W3a, W3b
 };

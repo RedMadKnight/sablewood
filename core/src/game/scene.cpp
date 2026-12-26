@@ -343,6 +343,11 @@ bool light_from_instance(const Value *t, SceneLight &l) {
 
 }  // namespace
 
+namespace {
+const int64_t TRAVERSAL_GIZMO = 30;   // W6v: eGizmoType of a marker whose actor carries TraversalGizmoData
+const Value *first_of(const Value *list) { return list && list->is_array() && !list->items.empty() ? &list->items[0] : nullptr; }
+}  // namespace
+
 void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const Bytes *payload, LayoutReads *so_far) {
 	SceneLayer layer;
 	layer.marker_set = marker_set;
@@ -459,6 +464,16 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 					if (auto sd = b.find("ptServerData"); sd && sd->is_array())
 						for (auto &d : sd->items)
 							if (int32_t c = sno_of(d.find("snoPhasingVisibilityCondition")); c > 0) x.condition = c;
+			if (auto base = m.find("ptBase"); base && base->is_array() && !base->items.empty())   // W6v
+				if (auto gt = base->items[0].find("eGizmoType"); gt && gt->as_int(-1) == TRAVERSAL_GIZMO) {
+					x.traversal = 0;
+					if (auto gd = first_of(base->items[0].find("ptActorGizmoData")))
+						if (auto ti = first_of(gd->find("ptTraversalInstanceData")))
+							if (auto k = ti->find("eTraversalType")) x.traversal = int(k->as_int(0));
+					if (auto ls = m.find("ptMarkerLinks"); ls && ls->is_array())
+						for (auto &l : ls->items)
+							if (auto n = l.find("nMarkerID")) x.links.push_back(int32_t(n->as_int(-1)));
+				}
 			s.markers.push_back(x);
 			++layer.markers;
 		}
@@ -599,8 +614,9 @@ void effect_events(const Value &evs, std::vector<EffectPart> &out, const std::fu
 const std::unordered_set<std::string> LAYOUT_FIELDS = {
 	"aFOV", "aabbBounds", "aabbCollision", "arAtlasTextures", "arBakedLayers", "arBakedMaskTexturesInfo",
 	"arBakedSplineNodes", "arIndices", "arLayers", "arLines", "arSections", "arTexels", "dwFlags", "dwHash", "dwWeight",
-	"eAffectsGeometry", "eBehavior", "eCollisionShape", "eFadeMethod", "eFadeVolumeShape", "eFormat", "eNavBehavior",
-	"eType", "flGridSize", "flScale", "flTileX", "flTileY", "nDebugMarkerIndex", "nFadeGroup", "nHeight",
+	"eAffectsGeometry", "eBehavior", "eCollisionShape", "eFadeMethod", "eFadeVolumeShape", "eFormat", "eGizmoType", "eNavBehavior",
+	"eTraversalType", "eType", "fIsTraversalExit", "flOperationRadius", "nMarkerID", "ptActorGizmoData", "ptMarkerLinks", "ptPropData",
+	"ptTraversalInstanceData", "snoGizmoCondition", "tConditionData", "flGridSize", "flScale", "flTileX", "flTileY", "nDebugMarkerIndex", "nFadeGroup", "nHeight",
 	"nHeightSampleDensity", "nHideGroup", "nID", "nIndexCount", "nIndexOffset", "nLabel", "nTextureIndex", "nWidth",
 	"nXOffset", "pathColor", "pathFalloff", "pathFalloffBias", "pathHotspot", "pathIntensity",
 	"pathLightFalloffExponent", "pathRadius", "ptAppearanceLooks", "ptArrayNodes", "ptBase", "ptChunks", "ptCollData",
@@ -719,6 +735,20 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 	std::map<int32_t, int32_t> actor_cond;  // G8: actor -> its ptServerData visibility condition
 	std::map<int32_t, SceneBlocker> actor_body;  // W6r: actor -> its body, when it blocks the way
 	std::map<int32_t, SceneBlocker> actor_door;  // W6t: actor -> its box, when it is a door
+	struct Traverse {
+		float radius = 0;
+		int32_t condition = -1;
+	};
+	std::map<int32_t, Traverse> actor_traverse;  // W6v: actor -> its TraversalGizmoData
+	auto is_exit = [&](int32_t actor) {          // W6v: ptPropData[0].fIsTraversalExit
+		try {
+			if (auto got = get(ALONE, actor).value)
+				if (auto pd = first_of(got->find("ptPropData")))
+					if (auto e = pd->find("fIsTraversalExit")) return e->as_int(0) != 0;
+		} catch (const std::exception &) {
+		}
+		return false;
+	};
 	std::map<int32_t, int32_t> actor_prefab;     // actor -> snoPrefabAttachment, the marker set it wears
 	std::map<int32_t, std::vector<EffectPart>> effects;
 	std::function<void(const std::vector<SceneMarker> &, const Frame &, int)> expand = [&](const std::vector<SceneMarker> &marks, const Frame &f,
@@ -804,6 +834,14 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 											b.extent = vec3(bx->find("wvExt"), {});
 											if (b.extent[1] > 0 && b.extent[2] > 0) actor_door[m.sno] = b;
 										}
+							// W6v: a traversal's reach and what lets one use it
+							if (auto gd = first_of(ar.find("ptGizmoData")))
+								if (auto ty = gd->find("__type"); ty && ty->as_string() == "TraversalGizmoData") {
+									Traverse t;
+									if (auto r = gd->find("flOperationRadius")) t.radius = float(r->num);
+									if (auto c = gd->find("tConditionData")) t.condition = sno_of(c->find("snoGizmoCondition"));
+									actor_traverse[m.sno] = t;
+								}
 							int etype = ar.find("eType") ? int(ar.find("eType")->as_int(-1)) : -1;
 							if (auto cd = ar.find("ptCollData"); (etype == 4 || etype == 5) && cd && cd->is_array() && !cd->items.empty()) {
 								auto &c = cd->items[0];
@@ -844,6 +882,24 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 					x.actor = m.sno, x.layer = m.layer, x.condition = cond;
 					x.position = g.p, x.rotation = g.q, x.scale = g.s;
 					s.passages.push_back(x);
+				}
+				if (auto t = actor_traverse.find(m.sno); m.traversal >= 0 && t != actor_traverse.end()) {
+					SceneTraversal x;
+					x.actor = m.sno, x.layer = m.layer, x.kind = m.traversal, x.radius = t->second.radius;
+					x.condition = condition_and(cond, t->second.condition);
+					x.way.push_back(g.p);
+					bool out = false;
+					for (int32_t id : m.links)
+						for (auto &o : marks)
+							if (o.id == id && o.layer == m.layer && !out) {
+								V3 p = o.position, sc = o.scale;
+								Q4 q = o.rotation;
+								f.apply(p, q, sc);
+								x.way.push_back(p);
+								out = is_exit(o.sno);
+								break;
+							}
+					if (out) s.traversals.push_back(std::move(x));
 				}
 				// the actor's prefab: a marker set placed where the actor stands (its drift, barrels, table)
 				if (auto pre = actor_prefab.find(m.sno); pre != actor_prefab.end() && depth < 4) {

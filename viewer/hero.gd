@@ -107,7 +107,7 @@ func _play(name: String) -> void:
 
 # A click at a viewport position: the ground point under it, then a path there.
 func click(screen: Vector2) -> bool:
-	if not controlled:
+	if not controlled or not _crossing.is_empty():
 		return false
 	var cam: Camera3D = camera
 	var o := up.affine_inverse() * cam.project_ray_origin(screen)
@@ -220,6 +220,9 @@ func _use_if_near() -> bool:
 		return false
 	interact_with = null
 	_drop_way()
+	if a.has("traversal"):
+		_cross(a.traversal)
+		return true
 	_face(Vector3(o.x - position.x, o.y - position.y, 0))
 	if ambient != null and ambient.has_method("operate"):
 		ambient.operate(a)
@@ -404,7 +407,7 @@ func skill_block(slot := 0) -> String:
 		return "resource"
 	if not can_act:
 		return "held"
-	if not controlled or ambient == null or attacking > 0.0 or evade_busy():
+	if not controlled or ambient == null or attacking > 0.0 or evade_busy() or not _crossing.is_empty():
 		return "busy"
 	return ""
 
@@ -491,7 +494,7 @@ func _gap(a: Dictionary) -> float:
 
 
 func _pad_primary() -> void:
-	if ambient == null:
+	if ambient == null or not _crossing.is_empty():
 		return
 	var foe := _aimed(maxf(float(basic_attack.get("reach", 1.0)) + radius, Controls.lock_reach()))
 	if foe.is_empty() or _gap(foe) > Controls.close_range:
@@ -499,6 +502,8 @@ func _pad_primary() -> void:
 		for a in ambient.near(position, Controls.close_range) if ambient.has_method("usable") else []:
 			if ambient.usable(a, talk_spots) and _gap(a) <= Controls.close_range and (best.is_empty() or _gap(a) < _gap(best)):
 				best = a
+		if best.is_empty() and ambient.has_method("traversal_near"):
+			best = ambient.traversal_near(position)
 		if not best.is_empty():
 			_pad_held = ""       # one press uses it once
 			attack_target = null
@@ -573,7 +578,7 @@ func evade_block() -> String:
 		return "cooldown"
 	if not can_act or not can_move:
 		return "held"
-	if not controlled or down or ambient == null or evade_busy():
+	if not controlled or down or ambient == null or evade_busy() or not _crossing.is_empty():
 		return "busy"
 	return ""
 
@@ -786,7 +791,7 @@ func swing_time(use: Dictionary, clip: String) -> float:
 
 
 func attack(use := {}, clip := "attack", at := {}) -> bool:
-	if not controlled or not can_act or ambient == null or attacking > 0.0 or evade_busy():
+	if not controlled or not can_act or ambient == null or attacking > 0.0 or evade_busy() or not _crossing.is_empty():
 		return false
 	evading = 0.0
 	if use.is_empty():
@@ -929,6 +934,55 @@ func go_to(target: Vector3, far := false) -> void:
 # the walk make the one asked for before void. All of it ours, and the rules "play.way_beside_from" (a nearer
 # target's way is found at once, as before) and "play.way_run_on".
 const HeroWay = preload("res://viewer/hero_way.gd")
+
+# ---- the ways crossed by a deed of one's own (traversal.gd) ----
+# His way may go over one (a heap to crawl under, a cliff to climb): there he goes along it by himself. One is used by a
+# click on its place or the pad's lower button too, as a door is. Till he is through, he does nothing else.
+const Traversal = preload("res://viewer/traversal.gd")
+var _over := []              # those of the path: nav_search's "crossings"
+var _crossing := {}          # the one under way (traversal.gd begin)
+var _crossing_then := false  # his path goes on behind it
+var _crossing_next = null    # the way asked for meanwhile: found from its end
+
+
+func _cross(c: Dictionary, on_way := false) -> void:
+	if ambient == null or ambient.traversal == null:
+		return
+	_crossing = ambient.traversal.begin(c, self, player, model, ambient.traversal.hero_actor)
+	_crossing_then = on_way
+	moving = true
+
+
+# True while he is on one.
+func _crossing_tick(dt: float) -> bool:
+	if _crossing.is_empty():
+		return false
+	if ambient == null or ambient.traversal == null:
+		_crossing = {}
+		return false
+	if down:
+		position = _crossing.of.to   # he does not lie on a wall: at its end
+		_crossing = {}
+		return false
+	var put: bool = position.distance_to(_crossing.last) > 0.01
+	if ambient.traversal.step(_crossing, self, dt, _face):
+		if not put:
+			position = _crossing.of.to
+		_crossing = {}
+		moving = false
+		_play("idle")
+		if _crossing_next != null:
+			var q: Dictionary = _crossing_next
+			_crossing_next = null
+			_ask_way(q)
+		elif _crossing_then and not put:
+			path_i += 1
+			if path_i >= path.size():
+				arrived.emit()
+		else:
+			_drop_way()
+	_follow()
+	return true
 const WAYS_AT_ONCE := 2      # ours: searches under way together; of those asked for meanwhile the last one waits
 var _way_no := 0             # the way asked for last; a found one of another number is void
 var _way_waits := false      # it is not found yet
@@ -939,12 +993,16 @@ var _way_next = null
 
 func _drop_way() -> void:
 	path = PackedVector3Array()
+	_over = []
 	_way_no += 1
 	_way_waits = false
 	_way_next = null
 
 
 func _ask_way(q: Dictionary) -> void:
+	if not _crossing.is_empty():
+		_crossing_next = q
+		return
 	# a chase asks again every fight.chase_repath s: the search under way for about the same place goes on, else
 	# one that takes longer than that would never be used
 	if _way_waits and attack_target != null and not q.get("far", false) and _way_to.distance_to(q.to) < GOAL_REACH:
@@ -953,6 +1011,8 @@ func _ask_way(q: Dictionary) -> void:
 	_way_next = null
 	q["no"] = _way_no
 	q["from"] = position
+	# over traversals too, but not after a foe
+	q["over"] = attack_target == null and Traversal.on(storage)
 	var to: Vector3 = q.to
 	var beside: bool = HeroWay.beside(storage) and is_inside_tree() \
 		and (q.get("far", false) or position.distance_to(to) >= Rules.num("play.way_beside_from", 20.0))
@@ -966,6 +1026,7 @@ func _ask_way(q: Dictionary) -> void:
 		var ahead := Vector3(to.x - position.x, to.y - position.y, 0).limit_length(Rules.num("play.way_run_on", 6.0))
 		path = storage.nav_straight(position, position + ahead)
 		path_i = 1
+		_over = []
 	_start_way(q)
 
 
@@ -1021,6 +1082,7 @@ func _take_way(r: Dictionary, q: Dictionary) -> void:
 			print("slow: hero: the way taken up, %.0f ms" % ((Time.get_ticks_usec() - t0) / 1000.0))
 	path = found
 	path_i = 1
+	_over = r.get("crossings", [])
 	if q.get("far", false):
 		print("hero: the target %s lies in a chunk not read yet; %d points towards it" % [q.to, path.size()])
 		return
@@ -1106,6 +1168,8 @@ func _process(dt: float) -> void:
 		give_resource((resource_regen if combat != null else Rules.num("fight.resource_regen", 0.0)) * dt)
 	if second_max > 0.0 and not down:
 		second = clampf(second + second_regen * dt, 0.0, second_max)
+	if _crossing_tick(dt):
+		return
 	if _evade_process(dt):
 		return
 	if down:
@@ -1329,6 +1393,8 @@ func _walk_round(a: Dictionary) -> bool:
 	var keep := radius + gap
 	var j := path_i
 	while j < path.size():
+		if not Traversal.ahead(_over, path, j).is_empty():
+			return false   # no way round into the middle of a traversal
 		if _body_at(path[j], gap) == null and (j + 1 >= path.size() or not _passes(a, path[j], path[j + 1])):
 			break
 		j += 1
@@ -1439,6 +1505,10 @@ func _path_step(dt: float) -> bool:
 	var left := speed * pace * (1.0 + (_haste if _haste_for > 0.0 else 0.0)) * dt
 	var was := position
 	while left > 0.0 and path_i < path.size():
+		var c := Traversal.ahead(_over, path, path_i)
+		if not c.is_empty():
+			_cross(c, true)
+			return true
 		var to := path[path_i]
 		var delta := to - position
 		var d := Vector2(delta.x, delta.y).length()
@@ -1548,8 +1618,10 @@ func _follow() -> void:
 # with no life left comes back with all of it (where the game puts a fallen hero is the server's).
 var saved_life := -1.0       # the life a save gave (< 0: none)
 func to_save() -> Dictionary:
+	# on a traversal there is no ground under him: a save then has its end, where he would be next
+	var at: Vector3 = _crossing.of.to if not _crossing.is_empty() else position
 	return {"level": level, "experience": experience, "paragon_level": paragon_level, "paragon_experience": paragon_experience, "life": life, "life_max": life_max, "resource": resource, "second_resource": second,
-		"position": [position.x, position.y, position.z], "facing": rotation.z}
+		"position": [at.x, at.y, at.z], "facing": rotation.z}
 
 
 func from_save(d: Dictionary) -> void:

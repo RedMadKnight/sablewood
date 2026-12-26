@@ -1859,7 +1859,7 @@ int64_t SwStorage::nav_build(Array chunks, const PackedInt32Array &marker_sets) 
 	nav_making_->step();
 	int64_t n = nav_made();
 	std::lock_guard<std::mutex> lock(nav_next_lock_);
-	if (nav_next_) nav_ = std::move(nav_next_);
+	if (nav_next_) nav_ = std::move(nav_next_), ++nav_version_;
 	return n;
 }
 
@@ -1923,7 +1923,7 @@ std::string SwStorage::nav_told(const sw::game::NavBuild &b, const sw::game::Nav
 		   "; ms: cells read " + n(b.ms_cells) + ", scenes read " + n(b.ms_scene) + ", cells and ground added " + n(b.ms_add) + ", scene collision " +
 		   n(b.ms_collision) + ", props and blockers " + n(b.ms_props) + ", world layers " + n(b.ms_layers) + ", joined " + n(b.ms_join) + "; parts laid " + n(b.pieces_laid) + ", kept from before " +
 		   n(b.pieces_kept) + ", " + n(nav_pieces_.bytes() >> 20) + " MB; " + n(b.steps) + " steps, the longest " +
-		   n(b.longest) + " ms (" + b.longest_in + "); blocking bodies " + n(b.blockers) + "; door columns opened " + n(b.passages) + "; floor samples " +
+		   n(b.longest) + " ms (" + b.longest_in + "); blocking bodies " + n(b.blockers) + "; door columns opened " + n(b.passages) + "; traversals " + n(g.links().size()) + "; floor samples " +
 		   n(g.floor_voxels) + "; obstacle triangles by mesh flags/game flags:" + f;
 }
 
@@ -1944,6 +1944,7 @@ bool SwStorage::nav_swap() {
 	if (!nav_next_) return false;
 	nav_old_ = std::move(nav_);
 	nav_ = std::move(nav_next_);
+	++nav_version_;
 	return true;
 }
 
@@ -2258,9 +2259,38 @@ PackedVector3Array SwStorage::nav_path(Vector3 from, Vector3 to, float near_by) 
 	return out;
 }
 
-Dictionary SwStorage::nav_search(Vector3 from, Vector3 to, float near_by) {
+namespace {
+// A traversal for the scripts; false when it leads nowhere.
+bool link_told(const sw::game::NavGrid &g, const sw::game::NavLink &l, Dictionary &d) {
+	std::array<int, 3> a{}, b{};
+	if (!g.link_ends(l, a, b)) return false;
+	auto v = [](const std::array<float, 3> &p) { return Vector3(p[0], p[1], p[2]); };
+	PackedVector3Array way;
+	for (auto &p : l.way) way.push_back(v(p));
+	d["kind"] = l.kind;
+	d["actor"] = l.actor;
+	d["radius"] = l.radius;
+	d["from"] = v(g.place(a));
+	d["to"] = v(g.place(b));
+	d["way"] = way;
+	return true;
+}
+}  // namespace
+
+Array SwStorage::nav_links() const {
+	Array out;
+	if (!nav_) return out;
+	for (auto &l : nav_->links()) {
+		Dictionary d;
+		if (link_told(*nav_, l, d)) out.push_back(d);
+	}
+	return out;
+}
+
+Dictionary SwStorage::nav_search(Vector3 from, Vector3 to, float near_by, bool links) {
 	Dictionary out;
 	PackedVector3Array way;
+	Array crossings;
 	sw::game::NavGrid::Found found;
 	String why;
 	std::shared_ptr<const sw::game::NavGrid> grid;
@@ -2272,8 +2302,15 @@ Dictionary SwStorage::nav_search(Vector3 from, Vector3 to, float near_by) {
 		why = "no navigation grid (nav_build first)";
 	} else {
 		const std::array<float, 3> a{float(from.x), float(from.y), float(from.z)}, b{float(to.x), float(to.y), float(to.z)};
-		for (auto &p : grid->smooth(grid->find_path(a, b, 2000000, near_by, &found)))
+		std::vector<sw::game::NavGrid::Crossing> over;
+		for (auto &p : grid->smooth(grid->find_path(a, b, 2000000, near_by, &found, links ? &over : nullptr), &over))
 			way.push_back(Vector3(p[0], p[1], p[2]));
+		for (auto &c : over) {
+			Dictionary d;
+			if (!link_told(*grid, grid->links()[c.link], d)) continue;
+			d["at"] = int64_t(c.at);
+			crossings.push_back(d);
+		}
 		if (way.is_empty()) {
 			std::array<int, 3> c{};
 			why = S(std::string("no path: start ") + (grid->snap(a, c) ? "snaps" : "has no standing place") + ", goal " +
@@ -2284,6 +2321,7 @@ Dictionary SwStorage::nav_search(Vector3 from, Vector3 to, float near_by) {
 	out["expanded"] = int64_t(found.expanded);
 	out["reached"] = found.reached;
 	out["error"] = why;
+	out["crossings"] = crossings;
 	return out;
 }
 PackedVector3Array SwStorage::nav_straight(Vector3 from, Vector3 to) {
@@ -2655,7 +2693,9 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_build", "chunks", "marker_sets"), &SwStorage::nav_build, DEFVAL(PackedInt32Array()));
 	ClassDB::bind_method(D_METHOD("nav_path", "from", "to", "near_by"), &SwStorage::nav_path, DEFVAL(0.0f));
 	ClassDB::bind_method(D_METHOD("nav_last"), &SwStorage::nav_last);
-	ClassDB::bind_method(D_METHOD("nav_search", "from", "to", "near_by"), &SwStorage::nav_search, DEFVAL(0.0f));
+	ClassDB::bind_method(D_METHOD("nav_search", "from", "to", "near_by", "links"), &SwStorage::nav_search, DEFVAL(0.0f), DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("nav_links"), &SwStorage::nav_links);
+	ClassDB::bind_method(D_METHOD("nav_version"), &SwStorage::nav_version);
 	ClassDB::bind_method(D_METHOD("nav_straight", "from", "to"), &SwStorage::nav_straight);
 	ClassDB::bind_method(D_METHOD("nav_stale"), &SwStorage::nav_stale);
 	ClassDB::bind_method(D_METHOD("nav_begin", "chunks"), &SwStorage::nav_begin, DEFVAL(Array()));

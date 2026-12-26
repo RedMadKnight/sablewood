@@ -19,6 +19,15 @@ namespace sw::game {
 
 struct SceneTerrain;
 
+// W6v. A traversal in the world (SceneTraversal): from the first place of `way` to the last, no other way about.
+struct NavLink {
+	int kind = -1;
+	int32_t actor = -1;
+	float radius = 0;
+	std::vector<std::array<float, 3>> way;
+	bool operator==(const NavLink &o) const { return kind == o.kind && actor == o.actor && radius == o.radius && way == o.way; }
+};
+
 // What one part of a world (a chunk, or the world's layers) lays in a grid, by itself, so that a grid
 // can be put together again without laying the parts that stayed. A voxel's fate over a part's work is one
 // of three, whatever stood there before: nothing; `known` but not `forced`: it gets the part's value
@@ -35,6 +44,7 @@ struct NavPiece {
 	std::vector<uint64_t> closed;    // the columns its mask closes
 	std::map<uint32_t, size_t> obstacle_flags;
 	size_t floor_voxels = 0;
+	std::vector<NavLink> links;      // W6v
 	size_t bytes() const { return keys.capacity() * 8 + from.capacity() * 4 + levels.capacity() * sizeof(Level) + closed.capacity() * 8; }
 };
 
@@ -117,6 +127,23 @@ public:
 						const std::array<float, 4> &irot, const std::array<float, 3> &iscale, const std::array<float, 3> &position,
 						const std::array<float, 4> &rotation, float depth, float jamb);
 
+	// W6v. A traversal. Its ends are the standing places nearest to them, at most LINK_REACH columns off and
+	// LINK_RISE voxels up or down, each nearer to its own end than to the other (ours); one with no such place at
+	// either end leads nowhere (false).
+	static constexpr int LINK_REACH = 4, LINK_RISE = 3;
+	// Of these the one nearest in height, then across, from which one can walk on, to LINK_ROOM places at least (ours).
+	// The top of the very heap one crawls under stands nearer to the gizmo than the ground before it does, and leads
+	// nowhere. Where none leads on, the nearest in height.
+	static constexpr size_t LINK_ROOM = 400;
+	void add_link(const NavLink &l) { links_.push_back(l), stands_all_ = false; }
+	const std::vector<NavLink> &links() const { return links_; }
+	bool link_ends(const NavLink &l, std::array<int, 3> &from, std::array<int, 3> &to) const;
+	std::array<float, 3> place(const std::array<int, 3> &c) const { return {(float(c[0]) + 0.5f) * STEP, (float(c[1]) + 0.5f) * STEP, float(c[2]) * STEP}; }
+	// A path's step from point `at` to the next one is links()[link].
+	struct Crossing {
+		size_t at = 0, link = 0;
+	};
+
 	// Voxel z counts from 0 m in the scene (level 0x80's floor); it may be negative.
 	bool free(int x, int y, int z) const;   // false when unknown
 	bool solid(int x, int y, int z) const;  // false when unknown
@@ -133,7 +160,9 @@ public:
 	// way to the reached place nearest to it, no farther from it than that (last_reached says
 	// which it was): the one search that found the goal closed also knows every place there is.
 	std::vector<std::array<float, 3>> find_path(const std::array<float, 3> &from, const std::array<float, 3> &to,
-												size_t max_nodes = 2000000, float near_by = 0.0f, Found *found = nullptr) const;
+												size_t max_nodes = 2000000, float near_by = 0.0f, Found *found = nullptr,
+												std::vector<Crossing> *over = nullptr) const;
+	// (`over`: traversals are ways too (W6v), and which steps of the path go over one is told there, in order.)
 	// How a search went. Given to find_path, it is told there alone and the grid itself is left untouched:
 	// with stand_all() done and nothing laid since, several threads may then ask one grid at once.
 	struct Found {
@@ -152,8 +181,9 @@ public:
 	// on) that can
 	// be walked to in a straight line (a standing place every quarter voxel along it, each within
 	// `climb` of the last) replaces the points between. The result is sampled again every 0.5 m,
-	// each sample on its floor, so slopes are followed.
-	std::vector<std::array<float, 3>> smooth(const std::vector<std::array<float, 3>> &path) const;
+	// each sample on its floor, so slopes are followed. The steps of `over` stay as they are, and their
+	// numbers are those of the new path afterwards.
+	std::vector<std::array<float, 3>> smooth(const std::vector<std::array<float, 3>> &path, std::vector<Crossing> *over = nullptr) const;
 
 	static constexpr float STEP = NavCell::STEP;
 	static constexpr float STEP_OVER = 0.3f;  // ours: a placed prop's mesh lower than this is stepped over (W6u)
@@ -164,6 +194,8 @@ public:
 	std::vector<std::array<int, 3>> *reached_out = nullptr;  // when set, find_path fills it with every place it reached
 
 private:
+	// Whether `enough` places can be walked to from here; those of a shelf that is too small are told in `narrow`.
+	bool roomy(const std::array<int, 3> &from, size_t enough, std::unordered_set<uint64_t> &narrow) const;
 	struct Level {
 		int first;                             // level - 0x80
 		std::pair<uint64_t, uint64_t> second;  // free, known
@@ -181,6 +213,14 @@ private:
 	bool line(const std::array<float, 3> &a, const std::array<float, 3> &b, std::vector<std::array<float, 3>> *out) const;
 	const Column *column(int x, int y) const;
 	std::unordered_map<uint64_t, Column> cols_;
+	std::vector<NavLink> links_;            // W6v
+	struct Ends {
+		std::array<int, 3> from, to;
+		size_t link;
+	};
+	std::vector<Ends> ends_;                // of those that lead somewhere (stand_all)
+	std::vector<Ends> all_ends() const;
+	std::vector<std::array<float, 3>> smooth_stretch(const std::vector<std::array<float, 3>> &path) const;
 	std::unordered_set<uint64_t> closed_;   // W6s: columns the minimap mask closes
 	static void put_bits(Column &col, int level, uint64_t f, uint64_t k);
 	static void put_solid(Column &col, int z);

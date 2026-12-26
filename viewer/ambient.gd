@@ -16,6 +16,7 @@ const Near = preload("res://viewer/near.gd")
 const UnseenRest = preload("res://viewer/unseen_rest.gd")
 const ClipSound = preload("res://viewer/clip_sound.gd")
 const AreaSound = preload("res://viewer/area_sound.gd")
+const Traversal = preload("res://viewer/traversal.gd")
 
 const WANDER := 6.0          # metres from home a wanderer may go
 const CLIMB := 0.6           # metres a push may rise or fall
@@ -24,6 +25,7 @@ const HERO_RADIUS := 0.45
 var storage                  # SwStorage
 var hero: Node3D = null      # the hero (its position in scene space), or null
 var actors := []             # {node, player, walk, speed, radius, home, path, path_i, rest, actor, held}
+var traversal: Traversal = null   # the ways crossed by a deed of one's own, for the hero and those who lead him
 var doors := {}              # actor SNO -> the actor entry (a DoorGizmoData with an AnimKey_Opening clip)
 
 
@@ -31,6 +33,7 @@ var doors := {}              # actor SNO -> the actor entry (a DoorGizmoData wit
 func setup(p_storage, items: Array, p_hero: Node3D) -> Dictionary:
 	storage = p_storage
 	hero = p_hero
+	traversal = Traversal.new(storage)
 	if hero != null and "ambient" in hero:
 		hero.set("ambient", self)   # the hero's steps keep out of the actors' bodies (hero.gd)
 	return add(items)
@@ -251,6 +254,8 @@ func operate(a: Dictionary) -> bool:
 const GIZMO_REACH := 1.2
 const SPOT_NEAR := 0.3
 func interact_distance(a: Dictionary) -> float:
+	if a.has("traversal"):
+		return float(a.traversal.radius)   # TraversalGizmoData.flOperationRadius
 	var d := float(_facts(int(a.get("actor", -1))).reach)
 	return d if d > 0.0 else float(a.radius) + GIZMO_REACH
 
@@ -261,6 +266,8 @@ func usable(a: Dictionary, spots: Array) -> bool:
 	var n := a.node as Node3D
 	if not is_instance_valid(n) or not n.visible:
 		return false
+	if a.has("traversal"):
+		return true
 	if a.get("door", false) and not a.get("opened", false) and operable(int(a.actor)):
 		return true
 	# the actor placed by the quest's marker stands on it (SPOT_NEAR m: the monk in the stocks
@@ -345,6 +352,19 @@ func focus(p: Vector3, spots: Array) -> Dictionary:
 		if d <= interact_distance(a) and absf(p.z - o.z) <= 2.5 and d < best_d:
 			best_d = d
 			best = a
+	return best if not best.is_empty() else traversal_near(p)
+
+
+## The traversal one can use from `p`, {} when there is none.
+func traversal_near(p: Vector3) -> Dictionary:
+	var best := {}
+	var best_d := INF
+	for a in traversal.gizmos(self) if traversal != null else []:
+		var o: Vector3 = (a.node as Node3D).position
+		var d := Vector2(p.x - o.x, p.y - o.y).length()
+		if d <= interact_distance(a) and absf(p.z - o.z) <= 2.5 and d < best_d:
+			best_d = d
+			best = a
 	return best
 
 
@@ -359,6 +379,8 @@ func pick(o: Vector3, d: Vector3, spots: Array) -> Dictionary:
 	for a in actors:
 		if usable(a, spots):
 			cands.append(a)
+	if traversal != null:
+		cands.append_array(traversal.gizmos(self))
 	if cands.is_empty():
 		return {}
 	for i in 1200:
@@ -694,6 +716,7 @@ signal led(a: Dictionary)
 # `via`: a place on the way (a door she goes through): when no way is found in one piece, the way
 # there and the way on from there are joined.
 func lead(a: Dictionary, dest: Vector3, via = null) -> bool:
+	_route_over = []
 	var path := _route((a.node as Node3D).position, dest)
 	if path.size() < 2 and via != null:
 		var p1 := _route((a.node as Node3D).position, via)
@@ -706,13 +729,28 @@ func lead(a: Dictionary, dest: Vector3, via = null) -> bool:
 		return false
 	a.path = path
 	a.path_i = 1
+	a["crossings"] = _route_over
+	if traversal != null:
+		traversal.want(int(a.actor), _route_over)
 	a.leading = true
 	_play(a, "walk")
 	return true
 
 
+var _route_over := []    # the traversals of the ways lead() has taken
+var _tried_over := []    # those of the way _route_path found last
+func _route_path(from: Vector3, dest: Vector3) -> PackedVector3Array:
+	_tried_over = []
+	if not Traversal.on(storage):
+		return storage.nav_path(from, dest)
+	var r: Dictionary = storage.nav_search(from, dest, 0.0, true)
+	_tried_over = r.get("crossings", [])
+	return r.path
+
+
 func _route(from: Vector3, dest: Vector3) -> PackedVector3Array:
-	var path: PackedVector3Array = storage.nav_path(from, dest)
+	var path := _route_path(from, dest)
+	var over := _tried_over
 	# the person or the place may be in a pocket of the grid (as the hero, hero.gd go_to): from
 	# and to points round them, up to 1.5 m away (ours), the shortest way
 	var best_len := INF
@@ -728,7 +766,7 @@ func _route(from: Vector3, dest: Vector3) -> PackedVector3Array:
 				if fl == null or absf((fl as Vector3).z - dest.z) > LEVEL:
 					continue
 				e = fl
-				var p: PackedVector3Array = storage.nav_path(s, e)
+				var p := _route_path(s, e)
 				if p.size() < 2:
 					continue
 				var l := 0.0
@@ -737,8 +775,10 @@ func _route(from: Vector3, dest: Vector3) -> PackedVector3Array:
 				if l < best_len:
 					best_len = l
 					path = p
+					over = _tried_over
 		if best_len < INF:
 			break
+	_route_over.append_array(over)
 	return path
 
 
@@ -1020,10 +1060,16 @@ func _process(dt: float) -> void:
 		_breaking_tick()
 	_look_where()
 	_unseen.tick(actors, get_viewport(), dt)
+	if traversal != null and get_tree() != null:
+		traversal.tick(get_tree().root.get_node_or_null("Game"))
 	var n := -1
 	for a in actors:
 		n += 1
 		if a.get("leading", false) and not a.held:
+			if a.has("crossing") or not _crossing_ahead(a).is_empty():
+				_cross(a, dt)
+				_went(a, n)
+				continue
 			_doors_for(a)
 			_step(a, dt)
 			_went(a, n)
@@ -1092,6 +1138,21 @@ func _pick_goal(a: Dictionary) -> void:
 	a.rest = randf_range(2.0, 5.0)
 
 
+func _crossing_ahead(a: Dictionary) -> Dictionary:
+	return Traversal.ahead(a.get("crossings", []), a.path, a.path_i)
+
+
+# One who leads goes over a traversal on his way.
+func _cross(a: Dictionary, dt: float) -> void:
+	if not a.has("crossing"):
+		a["crossing"] = traversal.begin(_crossing_ahead(a), a.node, a.player, a.node, int(a.actor))
+	if traversal.step(a.crossing, a.node, dt, func(m: Vector3): _face(a, m.normalized())):
+		a.erase("crossing")
+		(a.node as Node3D).position = (a.path as PackedVector3Array)[a.path_i]
+		a.path_i += 1
+		_play(a, "walk")
+
+
 func _step(a: Dictionary, dt: float) -> void:
 	var node: Node3D = a.node
 	var left: float = a.speed * dt
@@ -1104,6 +1165,8 @@ func _step(a: Dictionary, dt: float) -> void:
 			node.position = to
 			left -= d
 			a.path_i += 1
+			if not _crossing_ahead(a).is_empty():
+				return
 		else:
 			var flat := Vector3(delta.x, delta.y, 0) / d
 			node.position += flat * left + Vector3(0, 0, delta.z * left / d)
@@ -1124,7 +1187,7 @@ func _separate(dt: float) -> void:
 		_look_where()   # some came or went since the frame's work began
 	for n in actors.size():
 		var a: Dictionary = actors[n]
-		if not a.walk or a.held or not (a.node as Node3D).visible:   # held: a cutscene drives it (S9 G6); hidden: G8
+		if not a.walk or a.held or a.has("crossing") or not (a.node as Node3D).visible:   # held: a cutscene drives it (S9 G6); hidden: G8
 			continue
 		var node: Node3D = a.node
 		var push := _pushed(n)

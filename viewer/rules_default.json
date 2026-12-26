@@ -497,6 +497,8 @@
 	"play.bodies_log_every": {"value": 30, "min": 0, "max": 600, "step": 10, "text": "Ciała rzeczy stojących na drodze: co ile sekund wpis w logu z ich liczbą i kosztem na klatkę (0 = bez wpisu)."},
 	"play.way_beside_from": {"value": 20.0, "min": 0, "max": 500, "step": 1, "text": "Droga bohatera: od ilu metrów do celu drogi szuka się na osobnym wątku, a bohater rusza od razu prosto w jego stronę (bliżej: droga liczona od razu)."},
 	"play.way_run_on": {"value": 6.0, "min": 0, "max": 30, "step": 0.5, "text": "Droga bohatera: ile metrów najwyżej biegnie prosto w stronę celu, zanim droga zostanie znaleziona."},
+	"play.traversals": {"value": true, "text": "Przejścia (czołganie pod zwaliskiem, skok przez szczelinę, wspinaczka, drabina, zjazd, lina): czy droga bohatera i postaci, która go prowadzi, może przez nie iść i czy da się ich użyć kliknięciem."},
+	"play.traversal_speed": {"value": 3.0, "min": 0.5, "max": 15, "step": 0.5, "text": "Przejścia: ile metrów na sekundę postać pokonuje tam, gdzie nie ma dla niej animacji albo animacja nie podaje prędkości."},
 	"play.walk_round_after": {"value": 0.15, "min": 0, "max": 0.5, "step": 0.05, "text": "Droga bohatera: po ilu sekundach zatrzymania na czyimś ciele albo rzeczy (barykada, beczka) szuka obejścia."},
 	"play.break_stops": {"value": 2, "min": 0, "max": 20, "step": 1, "text": "Droga bohatera: ile razy zatrzyma się przed tą samą rzeczą do rozbicia, zanim jednak przez nią przejdzie (żeby zadanie nie utknęło)."},
 	"play.break_wait": {"value": 2.0, "min": 0, "max": 10, "step": 0.5, "text": "Rozbicie rzeczy (barykada, skrzynia): ile sekund najdłużej stoi ona po ciosie, gdy jej części jeszcze się wczytują; potem znika bez nich."},
