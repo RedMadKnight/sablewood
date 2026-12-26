@@ -1786,6 +1786,7 @@ func _fill_goods() -> void:
 		_rows.add_child(r)
 	if goods.is_empty():
 		_note.text = _text_of("CannotPurchase_Text")      # the record's text for a list with nothing to buy
+	_layout()                                            # new rows have no size of their own: a purchase, a sale and new goods make them anew
 
 
 func _fill_buyback() -> void:
