@@ -4168,10 +4168,6 @@ func _chunks_dying() -> void:
 		_sweep(t0 + int(STREAM_MS * 1000.0))
 		while not _models_dying.is_empty() and Time.get_ticks_usec() - t0 < STREAM_MS * 1000.0:
 			_models_dying.pop_back().free()
-		if _give_back and _models_dying.is_empty() and not _chunk_reading and Game.worker_free():
-			_give_back = false
-			if Rules.flag("world.memory_give_back", false):
-				_memory_give_back()
 		return
 	var holder: Node3D = _dying[0]
 	while holder.get_child_count() > 0 and Time.get_ticks_usec() - t0 < STREAM_MS * 1000.0:
@@ -4321,22 +4317,12 @@ func grid_blockers_changed() -> void:
 	_grid_blockers = true
 
 
-# Ours (rule world.memory_give_back): what the freed models held goes back to the system, on the
-# worker; the heaps else keep hundreds of MB of empty pages for later.
-func _memory_give_back() -> void:
-	var t0 := Time.get_ticks_usec()
-	Game.run(func(): return Game.storage.memory_give_back(),
-		func(bytes): print("memory: %.0f MB of empty pages given back, %.0f ms" % [int(bytes) / 1048576.0, (Time.get_ticks_usec() - t0) / 1000.0]))
-
-
 # After chunks were let go, with the worker free: the models no chunk that stands names are freed
 # (their meshes and textures with them, a few ms a frame), and so are the clips of their actors and
 # the pictures of their decals and ground layers. What is kept on the disk is read again when needed.
 var _models_dying := []
-var _give_back := false    # models went: the heaps' empty pages are for the system, once they are all freed
 func _models_let_go() -> void:
 	_chunks_let_go = false
-	_give_back = true
 	if _check_keep_models:
 		return
 	var used := _always_keys.duplicate()
