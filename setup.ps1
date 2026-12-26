@@ -54,10 +54,22 @@ function Ask($question) {
 }
 # [IO.Path] and [IO.File] rather than Join-Path and Test-Path: those fail on a drive that is not there and read
 # [ and ] in a name as a pattern
-function Is-GameDir($dir) {
-    if ([string]::IsNullOrWhiteSpace($dir)) { return $false }
-    try { return [IO.File]::Exists([IO.Path]::Combine($dir, ".build.info")) -and [IO.Directory]::Exists([IO.Path]::Combine($dir, "Data\data")) } catch { return $false }
+# What a folder lacks to be the game's, "" when it has all that is read from it.
+function Get-Missing($dir) {
+    if ([string]::IsNullOrWhiteSpace($dir)) { return "no folder given" }
+    try {
+        if (-not [IO.Directory]::Exists($dir)) { return "there is no such folder" }
+        $info = [IO.Path]::Combine($dir, ".build.info")
+        $data = [IO.Path]::Combine($dir, "Data\data")
+        if (-not [IO.File]::Exists($info)) { return "no .build.info in it" }
+        if (-not [IO.Directory]::Exists($data)) { return "no Data\data in it" }
+        if ([IO.Directory]::GetFiles($data, "*.idx").Count -eq 0) { return "no index files (*.idx) in Data\data" }
+        if ([IO.Directory]::GetFiles($data, "data.*").Count -eq 0) { return "no archives (data.000, ...) in Data\data" }
+        if (-not [IO.File]::Exists([IO.Path]::Combine($dir, "Diablo IV.exe")) -and [IO.File]::ReadAllText($info) -notmatch "fenris") { return "it belongs to another game" }
+        return ""
+    } catch { return $_.Exception.Message }
 }
+function Is-GameDir($dir) { return (Get-Missing $dir) -eq "" }
 
 # Where the game is installed: the folders worth looking at, the likeliest first.
 function Get-GameCandidates {
@@ -136,7 +148,7 @@ if (Test-Path $Settings) {
 }
 $given = $GameDir.Trim().Trim('"')
 if ($given -ne "" -and -not (Is-GameDir $given)) {
-    Write-Host "No .build.info and Data\data in: $given" -ForegroundColor Yellow
+    Write-Host "Not a folder of the game: $given ($(Get-Missing $given))" -ForegroundColor Yellow
     $given = ""
 }
 if ($given -ne "") {
@@ -158,7 +170,7 @@ if ($given -ne "") {
             $GameDir = ([string](Read-Host $question)).Trim().Trim('"')
             if ($GameDir -eq "" -and $found -ne "") { $GameDir = $found }
             if (Is-GameDir $GameDir) { break }
-            if ($GameDir -ne "") { Write-Host "No .build.info and Data\data in: $GameDir" -ForegroundColor Yellow }
+            if ($GameDir -ne "") { Write-Host "Not a folder of the game: $GameDir ($(Get-Missing $GameDir))" -ForegroundColor Yellow }
         }
     }
 }
