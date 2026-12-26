@@ -640,6 +640,7 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 			_walk_masks(chunks, layouts)
 			Game.prof("scene worker: walk masks", tp)
 			tp = Time.get_ticks_usec()
+			_grids_kept_in()
 			var cols: int = Game.storage.nav_build(chunks, layer_sets)   # the world's layers' props block the paths too (docs/09 W6q)
 			print("scenes: walk grid at the start: %d columns (%s)" % [cols, Game.storage.get_error()])
 			Game.prof("scene worker: path grid", tp)
@@ -1861,6 +1862,7 @@ func _process(delta: float) -> void:
 		_late_tick(delta)
 		_chunk_tick()
 		_grid_tick()   # after the others: they ask for the worker first
+		_store_tick()
 		Game.part("chunks", tf)
 
 
@@ -3496,7 +3498,7 @@ func _chunk_dist(c: Dictionary, p: Vector2) -> float:
 func chunk_missing_at(p: Vector3) -> bool:
 	for i in world_chunks.size():
 		if (world_chunks[i].rect as Rect2).has_point(Vector2(p.x, p.y)):
-			return not _chunk_bad.has(i) and (not _chunks.has(i) or _grid_new.has(i) or _grid_building.has(i))
+			return not _chunk_bad.has(i) and (_grid_new.has(i) or _grid_building.has(i) if _chunks.has(i) else not _grid_holds(i))
 	return false
 
 
@@ -3566,6 +3568,8 @@ func _chunk_stream(delta: float) -> void:
 	# (between two reads of a chunk and with no job on the worker: nothing under way names them)
 	if _chunks_let_go and not _chunk_reading and Game.worker_free():
 		_models_let_go()
+	if _early_grid(p):
+		return
 	_chunk_t -= delta
 	if _chunk_reading or _grid_making:
 		_ground_due = NOTHING_DUE
@@ -3625,6 +3629,11 @@ func _chunk_far_look(delta: float, p: Vector2) -> void:
 		print("scenes: chunk %d is out of reach again, its read is given up" % int(_chunk_job.chunk.scene))
 		_chunk_let_be()
 		_chunks_let_go = true   # the pictures it had read
+	for i in _early_asked.keys():
+		if _chunk_dist(world_chunks[i], p) > CHUNK_FAR:
+			_early_asked.erase(i)
+			_early.erase(i)
+			_early_new.erase(i)
 	if _check_keep_chunks:
 		return
 	for i in _chunks:
@@ -3734,6 +3743,8 @@ func _chunk_read(index: int) -> void:
 
 # Every frame: the read under way goes on when its turn comes.
 func _chunk_tick() -> void:
+	if _early_making and _grid_making:   # a grid with a part from the disk: a fifth of a second, then the look goes on
+		return
 	if not _chunk_reading or _chunk_job.is_empty() or _chunk_job.on:
 		return
 	if not Game.worker_free():
@@ -3927,8 +3938,11 @@ func _chunk_place(job: Dictionary) -> void:
 	_bodies_add(st.bodies)
 	_late_add(st.late)
 	Game.prof("scene main: marker actors", tq)
-	_grid_new[int(job.index)] = true
-	_grid_stale = true   # the walk grid next (_grid_again): the ground is seen before it is walked
+	_early.erase(index)
+	_early_new.erase(index)
+	if not _grid_has.has(index):
+		_grid_new[index] = true
+		_grid_stale = true   # the walk grid next (_grid_again): the ground is seen before it is walked
 	print("scenes: chunk %s came into reach: read in %d ms (%.0f of them on the worker in %d stretches and %d jobs, the longest stretch %.0f ms: %s), placed in %d ms, %d objects wait in cells; %d chunks stand" % [
 		String(layout.get("name", "")), t1 - t0, job.ms, job.steps, job.turns, job.longest, job.longest_in, Time.get_ticks_msec() - t1, _stream_count, _chunks.size()])
 	print("scenes: asked for the worker first: %s" % Game.askers_told())
@@ -4283,13 +4297,123 @@ var _grid_info := {}            # of the build under way: {t0, chunks, steps, ms
 
 func _grid_again() -> void:
 	var grid_chunks := []
-	for k in _chunks:
-		grid_chunks.append(world_chunks[k])
+	var has := {}
+	for k in _chunks.keys() + _early.keys():
+		if not has.has(k):
+			grid_chunks.append(world_chunks[k])
+		has[k] = true
 	if _grid_stretch(grid_chunks, true):
+		_grid_has = has
+		_early_making = not _early_new.is_empty()
+		_grid_new.merge(_early_new)
+		_early_new = {}
 		_grid_stale = false
 		_grid_building = _grid_new
 		_grid_new = {}
 		_grid_blockers = false
+
+
+# ---- the walk grid's parts kept on the disk (core nav_store.h) ----
+# Laid from the game's files a chunk's part of the grid takes 1.6 s, read from our disk 15 ms: so a chunk whose part is
+# there is in the grid before its look is read, and the hero never waits for its ground. One that is not there comes
+# after its look as ever, and its part is written once the worker has nothing to do. A folder a version and set of
+# mods, beside the models' (Game.models_dir), of nothing else. Ours: how long the worker is to be free, and the limit.
+var GRID_KEPT: bool:
+	get: return Rules.flag("load.grid_kept", true) and Game.storage.has_method("nav_store_in")
+const GRIDS := "user://cache/grids"
+const STORE_AFTER := 10         # ours, frames the worker has been free
+var _grid_has := {}             # the chunks of the build begun last
+var _early := {}                # chunks that do not stand, whose part is on the disk
+var _early_new := {}            # of them those no build was begun with
+var _early_making := false      # the build under way has one of them
+var _early_asked := {}          # chunks looked for on the disk
+var _early_job := false
+var _early_t := 0.0
+var _store_idle := 0
+var _store_left := false        # there may be parts to write
+var _store_job := false
+static var _scene_names := {}
+
+
+# Worker: before the first grid of a world.
+func _grids_kept_in() -> void:
+	if Game.storage.has_method("nav_store_in"):
+		Game.storage.nav_store_in(ProjectSettings.globalize_path(GRIDS.path_join(Game.models_dir().get_file())) if GRID_KEPT else "")
+
+
+# Whether one can walk on chunk `i` by the grid in use, whatever stands of it.
+func _grid_holds(i: int) -> bool:
+	return _grid_has.has(i) and not _grid_building.has(i)
+
+
+# Every frame of play: true when the grid with a part from the disk is due, before any chunk is read.
+func _early_grid(p: Vector2) -> bool:
+	if not GRID_KEPT or _grid_making:
+		return false
+	if not _early_new.is_empty():
+		if Game.worker_free():
+			_grid_again()
+		else:
+			Game.wanted = true
+		return true
+	_early_t -= get_process_delta_time()
+	if _early_job or _early_t > 0.0 or not Game.worker_free():
+		return false
+	_early_t = CHUNK_TICK
+	var ask := []
+	for i in world_chunks.size():
+		if not _chunks.has(i) and not _early_asked.has(i) and not _chunk_bad.has(i) and _chunk_dist(world_chunks[i], p) <= CHUNK_NEAR and _chunk_wanted(i, p):
+			ask.append(i)
+	if ask.is_empty():
+		return false
+	var of := world_chunks
+	_early_job = Game.run(func():
+		if _scene_names.is_empty():
+			for e in Game.storage.toc_entries(SCENE_GROUP):
+				_scene_names[int(e.id)] = String(e.name)
+		# (a scene of another size than 96 m gets its mask's right size as it is read: here it is not found, no more)
+		var bare := ask.filter(func(i): return not of[i].has("mask")).map(func(i): return of[i])
+		_walk_masks(bare, bare.map(func(c): return {"chunk": c, "name": _scene_names.get(int(c.scene), "")}))
+		return ask.filter(func(i): return Game.storage.nav_stored(of[i])),
+		func(there):
+			_early_job = false
+			if not is_same(of, world_chunks):   # another world meanwhile
+				return
+			for i in ask:
+				_early_asked[i] = true
+			for i in there:
+				if _chunks.has(i):
+					continue
+				_early[i] = true
+				if not _grid_has.has(i):
+					_early_new[i] = true
+			if not (there as Array).is_empty():
+				print("scenes: %d of %d chunks to come have their walk grid on the disk" % [there.size(), ask.size()]))
+	return _early_job
+
+
+# Every frame, after all who may want the worker: a part laid since is written while nobody does.
+func _store_tick() -> void:
+	if not _store_left or _store_job:
+		return
+	if not Game.worker_free() or Game.wanted or _ground_due != NOTHING_DUE or _chunk_reading or _grid_making or not _early_new.is_empty():
+		_store_idle = 0
+		return
+	_store_idle += 1
+	if _store_idle < STORE_AFTER:
+		return
+	_store_idle = 0
+	var most := int(Rules.num("load.grid_kept_mb", 300.0) * 1048576.0)
+	_store_job = Game.run(func():
+		var t := Time.get_ticks_usec()
+		var left: int = Game.storage.nav_store_one()
+		var stay: int = Game.storage.nav_store_trim(most) if left == 0 else -1
+		return [left, stay, (Time.get_ticks_usec() - t) / 1000.0],
+		func(r):
+			_store_job = false
+			_store_left = int(r[0]) > 0
+			if not _store_left:
+				print("scenes: the walk grids' parts are written, %.1f MB of them on the disk (the last in %.0f ms)" % [int(r[1]) / 1048576.0, r[2]]))
 
 
 # A build begins (`begin`: for `grid_chunks`, none: those of the grid in use) or goes on; false
@@ -4329,6 +4453,8 @@ func _grid_stretch(grid_chunks: Array, begin: bool) -> bool:
 				return
 			_grid_making = false
 			_grid_building = {}
+			_early_making = false
+			_store_left = GRID_KEPT
 			var swapped: bool = Game.storage.nav_swap()
 			Game.run(func(): Game.storage.nav_let_go())   # the grid before: its 300 000 columns took the main thread 50 ms
 			print("scenes: walk grid %s in %d ms, %.0f of them on the worker in %d stretches and %d jobs, the longest stretch %.0f ms: %s" % [
@@ -4884,6 +5010,12 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 	_stream_reading = false
 	_grid_new = {}
 	_grid_building = {}
+	_grid_has = {}
+	_early = {}
+	_early_new = {}
+	_early_asked = {}
+	_early_making = false
+	_store_left = GRID_KEPT
 	_head_at = Vector2.INF
 	_always_acts = {}
 	_always_layouts = []

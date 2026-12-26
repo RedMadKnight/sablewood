@@ -1,0 +1,40 @@
+#pragma once
+// Ours. The walk grid's parts kept on the disk between runs: a chunk that stands as it stood when its part was laid
+// (scene, place, mask, the layers its scene draws, the answers to the conditions asked) needs none of the game's files
+// read for it again. One file a chunk, in a folder of our own; what is damaged, cut or another's is as if it were not there.
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "nav_build.h"
+
+namespace sw::game {
+
+// Raised whenever NavBuild or NavGrid lays a part otherwise than before, or the file is written otherwise.
+constexpr uint32_t NAV_STORE_REVISION = 1;
+
+// A part as bytes, and back; null: not one (nothing is thrown).
+std::vector<uint8_t> nav_part_bytes(const NavPieces::Kept &k);
+std::shared_ptr<const NavPieces::Kept> nav_part_of(const uint8_t *data, size_t size);
+
+struct NavStore {
+	std::string folder;      // UTF-8, ends in no slash; empty: nothing is kept. It holds nothing but these files
+	uint64_t scenes_as = 0;  // how scenes read now (which of their layers), 0: whole
+	// how a file's body is packed and unpacked; none: as it is
+	std::function<std::vector<uint8_t>(const std::vector<uint8_t> &)> pack;
+	std::function<std::vector<uint8_t>(const uint8_t *, size_t, size_t whole)> unpack;
+
+	std::string file(const NavChunk &c) const;   // its name, without the folder
+	bool has(const NavChunk &c) const;           // whether there is such a file (read tells whether it is whole)
+	std::shared_ptr<const NavPieces::Kept> read(const NavChunk &c) const;   // null: not kept
+	bool write(const NavPieces::Kept &k) const;  // under another name first, then renamed
+	// The files used the longest ago go until no more than `most` bytes stay, in this folder and those beside it (other
+	// versions', other mods'); files of an interrupted write go too. Only files with our ending, only in folders right in
+	// the one this folder is in. The bytes that stay.
+	uint64_t trim(uint64_t most) const;
+};
+
+}  // namespace sw::game

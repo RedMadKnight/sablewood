@@ -28,15 +28,6 @@ struct NavChunk {
 	uint8_t mask_open = 0;
 };
 
-// Where the build takes what it lays. What is answered must stay in place until the build is over.
-struct NavSources {
-	std::function<const std::vector<NavCell> *(int32_t scene)> cells;             // null: cannot be read
-	std::function<std::shared_ptr<const SceneLayout>(int32_t scene)> scene;       // null: cannot be read
-	std::function<const std::vector<CollisionMesh> &(int32_t appearance)> collision;
-	std::function<bool(int32_t condition)> condition;                              // whether it holds
-	std::function<std::shared_ptr<const SceneLayout>()> layers;                    // the world's layers; null: none
-};
-
 // What builds leave to the next one: the parts of the last grid. A chunk that stands as it stood (its scene, place,
 // mask, and the conditions asked for it hold as they did) is not laid again; so with the world's layers.
 // Let go (clear) when a scene, a cell or a collision may read otherwise than before.
@@ -49,8 +40,20 @@ struct NavPieces {
 		NavPiece piece;
 	};
 	std::vector<std::shared_ptr<const Kept>> kept;
-	void clear() { kept.clear(); }
+	std::vector<std::shared_ptr<const Kept>> made;   // chunks' parts laid from the game's files and not yet stored (nav_store.h)
+	bool store = false;                              // whether `made` is wanted
+	void clear() { kept.clear(), made.clear(); }
 	size_t bytes() const;
+};
+
+// Where the build takes what it lays. What is answered must stay in place until the build is over.
+struct NavSources {
+	std::function<const std::vector<NavCell> *(int32_t scene)> cells;             // null: cannot be read
+	std::function<std::shared_ptr<const SceneLayout>(int32_t scene)> scene;       // null: cannot be read
+	std::function<const std::vector<CollisionMesh> &(int32_t appearance)> collision;
+	std::function<bool(int32_t condition)> condition;                              // whether it holds
+	std::function<std::shared_ptr<const SceneLayout>()> layers;                    // the world's layers; null: none
+	std::function<std::shared_ptr<const NavPieces::Kept>(const NavChunk &)> stored;   // a part laid in an earlier run; null: none
 };
 
 class NavBuild {
@@ -71,6 +74,8 @@ public:
 	double ms_cells = 0, ms_scene = 0, ms_add = 0, ms_collision = 0, ms_props = 0, ms_layers = 0;
 	double ms_join = 0;
 	size_t pieces_laid = 0, pieces_kept = 0;             // with NavPieces: laid now, taken as they were
+	size_t pieces_read = 0;                              // and those an earlier run had stored
+	double ms_stored = 0;                                // looking for them
 	int steps = 0;
 	double longest = 0;                                  // the longest step, ms
 	const char *longest_in = "";                         // and what it ended in
@@ -81,6 +86,8 @@ private:
 	bool props(const std::function<bool()> &enough, const std::function<bool()> &late, size_t &laid);
 	void next_chunk(bool read);
 	bool take_kept(const NavChunk *chunk);               // a part laid before: null: the layers
+	bool as_then(const NavPieces::Kept &k);              // whether the conditions asked for it hold as they did
+	void take(std::shared_ptr<const NavPieces::Kept> k, bool chunk);
 	void begin_piece();
 	void end_piece(bool keep);
 	bool holds(int32_t condition);
