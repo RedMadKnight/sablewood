@@ -1618,8 +1618,10 @@ func _follow() -> void:
 # with no life left comes back with all of it (where the game puts a fallen hero is the server's).
 var saved_life := -1.0       # the life a save gave (< 0: none)
 func to_save() -> Dictionary:
+	# on a traversal there is no ground under him: a save then has its end, where he would be next
+	var at: Vector3 = _crossing.of.to if not _crossing.is_empty() else position
 	return {"level": level, "experience": experience, "paragon_level": paragon_level, "paragon_experience": paragon_experience, "life": life, "life_max": life_max, "resource": resource, "second_resource": second,
-		"position": [position.x, position.y, position.z], "facing": rotation.z}
+		"position": [at.x, at.y, at.z], "facing": rotation.z}
 
 
 func from_save(d: Dictionary) -> void:
