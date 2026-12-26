@@ -362,6 +362,25 @@ String SwStorage::record_json(int id) {
 	}
 }
 
+Dictionary SwStorage::shader_defaults(int shader_map) {
+	Dictionary out;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return out;
+	}
+	for (auto &kv : sw::game::map_defaults(*s, *defs_, shader_map)) {
+		auto &v = kv.second;
+		if (v.size() == 1) out[S(kv.first)] = v[0];
+		else {
+			Array a;
+			for (float x : v) a.push_back(x);
+			out[S(kv.first)] = a;
+		}
+	}
+	return out;
+}
+
 String SwStorage::record_json_whole(int id) {
 	auto s = sno();
 	if (!s || !defs_) {
@@ -2668,6 +2687,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("load_definitions", "path"), &SwStorage::load_definitions);
 	ClassDB::bind_method(D_METHOD("set_locale", "locale"), &SwStorage::set_locale);
 	ClassDB::bind_method(D_METHOD("record_json", "id"), &SwStorage::record_json);
+	ClassDB::bind_method(D_METHOD("shader_defaults", "shader_map"), &SwStorage::shader_defaults);
 	ClassDB::bind_method(D_METHOD("record_json_whole", "id"), &SwStorage::record_json_whole);
 	ClassDB::bind_method(D_METHOD("model_glb", "id", "lod", "look", "pbr"), &SwStorage::model_glb, DEFVAL(0), DEFVAL(0), DEFVAL(true));
 	ClassDB::bind_method(D_METHOD("model_info", "id"), &SwStorage::model_info);

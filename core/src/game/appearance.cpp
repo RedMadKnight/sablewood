@@ -495,6 +495,31 @@ MaterialParams material_params(const Value &r) {
 	return p;
 }
 
+ShaderDefaults shader_defaults(const Value &r) {
+	ShaderDefaults out;
+	for (auto &pass : arr(r, "ptPasses").items)
+		for (const char *list : {"tUsedScalarMaterialValues", "tUsedVectorMaterialValues", "tUsedStaticBranchMaterialValues"})
+			for (auto &e : arr(pass, list).items) {
+				auto mv = e.find("snoMaterialValue");
+				auto n = mv && mv->is_object() ? mv->find("name") : nullptr;
+				if (!n) continue;
+				std::vector<float> v;
+				if (auto f = e.find("flDefaultValue")) v.push_back(float(f->num));
+				else if (auto c = e.find("vDefaultValue"); c && c->is_array())
+					for (auto &x : c->items) v.push_back(float(x.num));
+				if (!v.empty()) out.emplace(n->as_string(), std::move(v));
+			}
+	return out;
+}
+
+int32_t shader_of_map(const Value &r) {
+	auto f = r.find("hOptionalShaderMapFields");
+	if (!f || !f->is_object()) return -1;
+	for (const char *k : {"snoHighDefault", "snoMedDefault", "snoMinDefault"})
+		if (int32_t id = sno_of(f->find(k)); id > 0) return id;
+	return -1;
+}
+
 int32_t MaterialParams::texture(int32_t slot) const {
 	for (auto &t : textures)
 		if (t.slot == slot && t.texture > 0) return t.texture;
