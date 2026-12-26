@@ -37,7 +37,7 @@ func walked(node: Node3D, entry := {}) -> void:
 func _process(dt: float) -> void:
 	if _of.is_empty() or storage == null or not storage.has_method("nav_ground"):
 		return
-	var most := Rules.num("play.feet_shift_most", 0.5)
+	var most := Rules.num("play.feet_shift_most", 0.75)
 	for id in _of.keys():
 		var e: Dictionary = _of[id]
 		if not is_instance_valid(e.node) or not is_instance_valid(e.child):
@@ -60,7 +60,7 @@ func _process(dt: float) -> void:
 			e.at = node.position
 			var z = storage.nav_ground(node.position + Vector3(0, 0, 0.25)) if most > 0.0 else null
 			var d := float(z) - node.position.z if z != null else 0.0
-			e.want = d if absf(d) <= most else 0.0
+			e.want = clampf(d, -most, most)
 		elif e.now == e.want:
 			continue
 		var to: float = node.position.z + e.want

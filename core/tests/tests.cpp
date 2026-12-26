@@ -1197,6 +1197,15 @@ void test_pathfind() {
 			game::NavGrid g3;
 			CHECK(g3.add_piece(g2.piece(), at, closed) && g3.ground_at({1.25f, 3.25f, 2}, z3) && z3 == z2);
 			CHECK(!g1.ground_at({50, 50, 2}, z3));
+			// the game's own floor half a metre under the ground: the ground is found; one 2.5 m over it is not this floor's
+			game::NavCell low;
+			low.level = 0x80;
+			low.free.assign(64 * 64, ~uint64_t(1)), low.known.assign(64 * 64, ~uint64_t(0));
+			game::SceneTerrain high = t;
+			high.position[2] = 2;
+			game::NavGrid g4({low}), g5({low});
+			CHECK(g4.add_terrain(t, {0, 0, 0}, {0, 0, 0, 1}) && g4.standable(3, 3, 1) && g4.ground_at({1.75f, 1.75f, 0.75f}, z3) && std::abs(z3 - 1) < 0.01f);
+			CHECK(g5.add_terrain(high, {0, 0, 0}, {0, 0, 0, 1}) && g5.ground_at({1.75f, 1.75f, 0.75f}, z3) && z3 == 0.5f);
 		}
 		// W6t: a door whose box reaches 4 m under it (a town's gate) stands on its own place, 3 m up here
 		CHECK(w.open_passage({0, 0, 0}, {0.25f, 1, 4}, {2, 6, 3}, {0, 0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0, 1}, 1, 0.25f) > 0);

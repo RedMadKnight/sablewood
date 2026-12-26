@@ -494,7 +494,7 @@
 	"quests.stand_in_seconds": {"value": 4.0, "min": 0, "max": 60, "step": 0.5, "text": "Zadania: po ilu sekundach etapu wysyłane są zastępczo komunikaty, które w grze wysyła serwer."},
 	"quests.force_after": {"value": 6.0, "min": 0, "max": 120, "step": 1, "text": "Tryb automatyczny: po ilu sekundach czekania etap sam przechodzi dalej."},
 	"quests.past_door": {"value": 12.0, "min": 1, "max": 60, "step": 1, "text": "Zadania: do ilu metrów za drzwiami szukane jest miejsce dla osoby, która prowadzi bohatera."},
-	"play.feet_shift_most": {"value": 0.5, "min": 0, "max": 1, "step": 0.05, "text": "Postacie: o ile metrów najwyżej przesuwać sam model w górę albo w dół, żeby stopy stały na widocznym gruncie (siatka chodzenia ma podłogi co pół metra). 0 = nie przesuwać."},
+	"play.feet_shift_most": {"value": 0.75, "min": 0, "max": 1, "step": 0.05, "text": "Postacie: o ile metrów najwyżej przesuwać sam model w górę albo w dół, żeby stopy stały na widocznym gruncie (siatka chodzenia ma podłogi co pół metra). 0 = nie przesuwać."},
 	"play.bodies_from_record": {"value": true, "text": "Rzeczy bez animacji, które według rekordu stoją na drodze (barykady, skrzynie, wozy), mają ciało i zatrzymują bohatera. Działa od następnego wczytania świata."},
 	"play.bodies_add_ms": {"value": 1.0, "min": 0.1, "max": 20, "step": 0.1, "text": "Ciała rzeczy stojących na drodze: ile milisekund klatki najwyżej zajmuje dopisywanie ich do listy."},
 	"play.bodies_log_every": {"value": 30, "min": 0, "max": 600, "step": 10, "text": "Ciała rzeczy stojących na drodze: co ile sekund wpis w logu z ich liczbą i kosztem na klatkę (0 = bez wpisu)."},

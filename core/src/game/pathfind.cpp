@@ -459,14 +459,23 @@ void NavGrid::note_height(int x, int y, int z, float height) {
 }
 
 float NavGrid::height_of(int x, int y, int z) const {
-	const uint64_t k = height_key(x, y, z);
-	int best = INT_MIN;
-	if (auto it = own_heights_.find(k); it != own_heights_.end()) best = it->second;
-	for (auto &h : heights_) {
-		auto it = std::lower_bound(h->places.begin(), h->places.end(), k);
-		if (it != h->places.end() && *it == k) best = std::max(best, int(h->off[size_t(it - h->places.begin())]));
+	// The game's own floor may lie a voxel off the ground's: the noted height nearest to this one, no farther than a
+	// voxel and a half. Up to it all is air (one stands here: no ceiling lies between); down, only the floor's own voxel.
+	const float MOST = 1.5f;
+	float nearest = 0;
+	bool any = false;
+	for (int dz : {0, 1, -1, 2}) {
+		const uint64_t k = height_key(x, y, z + dz);
+		int best = INT_MIN;
+		if (auto it = own_heights_.find(k); it != own_heights_.end()) best = it->second;
+		for (auto &h : heights_) {
+			auto it = std::lower_bound(h->places.begin(), h->places.end(), k);
+			if (it != h->places.end() && *it == k) best = std::max(best, int(h->off[size_t(it - h->places.begin())]));
+		}
+		const float off = float(dz) + float(best) / 127;
+		if (best != INT_MIN && std::abs(off) <= MOST && (!any || std::abs(off) < std::abs(nearest))) nearest = off, any = true;
 	}
-	return (float(z) + (best == INT_MIN ? 0.0f : float(best) / 127)) * STEP;
+	return (float(z) + nearest) * STEP;
 }
 
 bool NavGrid::ground_at(const std::array<float, 3> &p, float &z) const {
