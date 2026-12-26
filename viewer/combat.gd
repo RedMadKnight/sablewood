@@ -1518,6 +1518,8 @@ func tick(dt: float) -> void:
 					if float(f.blow) < 0.0 and hero_alive and gap <= float(atk.reach):
 						_blow(a, atk)
 				if f.t <= 0.0:
+					# OURS (fight.attack_rest): a breath before the next blow, half to one and a half times the rule's seconds
+					f["rest"] = Rules.num("fight.attack_rest", 1.0) * rng.randf_range(0.5, 1.5)
 					f.state = "chase"
 					f.repath = 0.0
 			"home":
@@ -1536,6 +1538,7 @@ func tick(dt: float) -> void:
 					ambient._play(a, "idle")
 			"chase":
 				a.walk = false   # ambient's wandering leaves it alone while it fights
+				f["rest"] = float(f.get("rest", 0.0)) - dt
 				var let_go: bool = node.position.distance_to(f.home) > LEASH
 				if a.has("arena") and float(a.arena.leash) > 0.0:
 					let_go = hero_at.distance_to(a.arena.home) > float(a.arena.leash)
@@ -1546,7 +1549,7 @@ func tick(dt: float) -> void:
 					a.speed = float(m.walk) if float(m.walk) > 0.0 else float(f.was_speed)
 					f.state = "home"
 					ambient._play(a, "walk")
-				elif gap <= float(atk.reach) and not States.quiet(a):
+				elif gap <= float(atk.reach) and not States.quiet(a) and float(f.rest) <= 0.0:
 					var to := hero_at - node.position
 					if Vector2(to.x, to.y).length() > 1e-3:
 						ambient._face(a, Vector3(to.x, to.y, 0).normalized())
@@ -1661,7 +1664,7 @@ func _blow(a: Dictionary, atk: Dictionary) -> void:
 		through *= 1.0 - float(stats.block_share(level))
 		print("combat: the hero blocks %s, %.0f %% of it" % [String(atk.name), 100.0 * float(stats.block_share(level))])
 		_tell("block", {}, state, a)
-	var damage: float = stats.monster_damage(float(atk.scalar), level) * through
+	var damage: float = stats.monster_damage(float(atk.scalar), level) * stats.blow_share(int(a.get("actor", -1))) * through
 	var had: float = float(hero.get("life")) if "life" in hero else 0.0
 	if "life" in hero and had > 0.0:
 		hero.set("life", maxf(0.0, had - damage))

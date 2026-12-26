@@ -177,12 +177,54 @@ func _actor(actor: int) -> Dictionary:
 			var s := float(md[0].get("flHPScalarOverride", 0.0))
 			if s > 0.0:
 				e.scalar = s
+			e["role"] = _role(md[0])
 		e.erase("unread")
 		_lock.lock()
 		_actors[actor] = e
 		_lock.unlock()
 		return e
 	return known
+
+
+# A foe's role: the marks of its family's archetype (MonsterFamilyDefinition.arArchetypes[].unk_301c43c, the one named
+# by ptMonsterData.szArchetype). Read over all 149 families by the archetypes' names (HYPOTHESIS, the names are plain):
+# 64 those that come in swarms (the spiders' mini, the fallen's grunt and lunatic, swarmers, bats, flies), 1 the big
+# ones (brutes, champions, minibosses), 4 those who strike from afar, 32 those who strike near, 128 the harmless.
+# OURS: what a role's life and blow are of a plain foe's (rules fight.swarm_life ...): the game has it on its servers.
+const ROLE_BIG := 1
+const ROLE_SWARM := 64
+
+func _role(md: Dictionary) -> int:
+	var fam := int(md.snoMonsterFamily.get("sno", -1)) if md.get("snoMonsterFamily") is Dictionary else -1
+	_lock.lock()
+	var kinds = _families.get(fam)
+	_lock.unlock()
+	if kinds == null:
+		kinds = {}
+		var r = JSON.parse_string(storage.record_json(fam)) if fam > 0 else null
+		for a in (r.get("arArchetypes", []) if r is Dictionary else []):
+			if a is Dictionary:
+				kinds[int(a.get("szArchetypeName", -1))] = int(a.get("unk_301c43c", 0))
+		_lock.lock()
+		_families[fam] = kinds
+		_lock.unlock()
+	return int(kinds.get(int(md.get("szArchetype", -2)), 0))
+
+
+static var _families := {}   # monster family -> {archetype's name hash: its marks}
+
+func _of_role(actor: int, what: String) -> float:
+	var role := int(_actor(actor).get("role", 0))
+	if role & ROLE_SWARM:
+		return Rules.num("fight.swarm_" + what, 0.35 if what == "life" else 0.5)
+	if role & ROLE_BIG:
+		return Rules.num("fight.big_" + what, 2.0 if what == "life" else 1.5)
+	return 1.0
+
+
+## What part of a plain foe's blow this one's is (its role).
+func blow_share(actor: int) -> float:
+	return _of_role(actor, "blow")
 
 
 ## What the actor's record says (_actor); with "unread" while it is not known: not to be kept then.
@@ -219,7 +261,7 @@ func actor_life(actor: int, level: int) -> float:
 		return -1.0
 	if e.npc:
 		return 0.0
-	return health_base * float(_rows.get(level, {}).get("flMonsterHPScalar", 1.0))
+	return health_base * float(_rows.get(level, {}).get("flMonsterHPScalar", 1.0)) * _of_role(actor, "life")
 
 
 # The damage a weapon hit is scaled from. Ours, until the hero's weapon is read from the items:

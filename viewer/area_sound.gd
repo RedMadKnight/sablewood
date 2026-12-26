@@ -116,6 +116,7 @@ var report := true               # a line when what plays changes
 
 var chunks: Array = []           # read() entries, with "inv" (world -> scene)
 var world_context := -1
+var level_areas: Array = []      # the open world's level area volumes, in the shape world_gates.gd areas_at takes
 var _volumes: Array = []         # {"inv": world -> the volume's frame, "half", "shape", "context", "weather", "size"}
 var _emitters: Array = []        # {"ambient", "at": world position, "next": [s until each random sound]}
 var _last := {}                  # what the last look resolved
@@ -173,7 +174,7 @@ static func read_parts(p_storage, layouts: Array, world := -1) -> Array:
 		var pos: Vector3 = c.get("position", Vector3.ZERO)
 		var e := {"scene": int(c.get("scene", -1)), "position": pos, "rotation": c.get("rotation", Quaternion.IDENTITY),
 			"grid_size": 0.0, "scene_context": -1, "areas": {}, "contexts": {}, "surface": {},
-			"spec_area": int(c.get("level_area", -1)), "volumes": [], "emitters": []}
+			"spec_area": int(c.get("level_area", -1)), "volumes": [], "emitters": [], "level_areas": []}
 		e["spec_context"] = int(spec.get("%d:%d:%d" % [int(e.scene), roundi(pos.x), roundi(pos.y)], -1))
 		if int(e.scene) > 0:
 			parts.append(func():
@@ -329,6 +330,10 @@ static func _collect(p_storage, set_sno: int, xf: Transform3D, scale: Vector3, d
 					var ctx := _sno(b.get("snoContext"))
 					if ctx > 0:
 						(e.volumes as Array).append({"position": pos, "rotation": rot, "half": sc, "shape": int(b.get("eAudioVolumeShape", 1)), "context": ctx, "weather": -1})
+				"MarkerLevelAreaVolumeData":
+					# a level area of its own inside the grid's (the hermit's hut, 462900): for the quests
+					if _sno(b.get("snoLevelArea")) > 0:
+						(e.level_areas as Array).append({"position": pos, "rotation": rot, "half": sc, "shape": int(b.get("eLevelAreaVolumeShape", 1)), "level_area": _sno(b.get("snoLevelArea"))})
 				"MarkerWeatherVolumeData":
 					if int(b.get("fDisabled", 0)) != 0:
 						continue
@@ -351,6 +356,7 @@ func setup(p_storage, data: Dictionary, p_hero: Node3D = null) -> void:
 	hero = p_hero
 	chunks = []
 	_volumes = []
+	level_areas = []
 	_emitters = []
 	add(data)
 
@@ -377,6 +383,9 @@ func add(data: Dictionary) -> void:
 			var vat := at * Transform3D(Basis(v.rotation as Quaternion), v.position)
 			_volumes.append({"inv": vat.affine_inverse(), "at": vat.origin, "half": h, "shape": int(v.shape), "context": int(v.context),
 				"weather": int(v.weather), "size": absf(h.x * h.y * h.z)})
+		for v in e.get("level_areas", []):
+			var lat := at * Transform3D(Basis(v.rotation as Quaternion), v.position)
+			level_areas.append({"inv": lat.affine_inverse(), "position": lat.origin, "half": v.half, "shape": int(v.shape), "level_area": int(v.level_area)})
 		for m in e.emitters:
 			_emitters.append({"ambient": int(m.ambient), "at": at * (m.position as Vector3), "next": []})
 	_volumes.sort_custom(func(a, b): return float(a.size) < float(b.size))

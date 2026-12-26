@@ -115,6 +115,7 @@ var phases := {}         # uid -> phase
 var current := -1
 var counts := {}         # callback uid -> events had
 var target := Vector3.INF
+var _target_kept := false   # the target is the place the phase keeps, nothing better is known
 var target_world := -1   # the world the target's callback names, or -1
 # Other worlds of the quest (prologue.gd loads them; world_gates.gd reads their ways in and out).
 signal world_wanted(world: int)
@@ -263,6 +264,7 @@ func _enter(uid: int) -> void:
 	counts.clear()
 	_goods_asked(uid)
 	_message_waits = false
+	_own_started.clear()
 	var h := header()
 	print("quest: phase %d \"%s\"" % [uid, h])
 	var ts := Time.get_ticks_usec()
@@ -318,6 +320,21 @@ func _enter(uid: int) -> void:
 					for pf in f.get("pMessageFilter", []):
 						if pf is Dictionary and pf.has("snoLevelArea") and area_spots.has(_sno(pf.snoLevelArea)) and target == Vector3.INF:
 							target = area_spots[_sno(pf.snoLevelArea)]
+	# Nothing of the loaded world says where it is: the place the phase itself keeps (QuestPhase.unk_47f8481, in the world
+	# unk_ed8215b), as "find the hermit's hut" (449862, phase 0), whose area lies in chunks not read yet. 563 phases of all
+	# quests keep one and name no marker. The hero walks towards it as to a target of a chunk not read.
+	_target_kept = false
+	if target == Vector3.INF and not _outer_target:
+		var ground = hero.get("chunks") if hero != null else null
+		var here_world := int(ground.auto_world) if ground != null else -1
+		var kept = phases[uid].get("unk_47f8481")
+		var in_world := _sno(phases[uid].get("unk_ed8215b"))
+		if kept is Array and kept.size() == 3 and in_world > 0 and in_world == here_world \
+				and Vector3(kept[0], kept[1], kept[2]) != Vector3.ZERO:
+			target = Vector3(kept[0], kept[1], kept[2])
+			target_world = in_world
+			_target_kept = true
+			print("quest: phase %d keeps its place: %s" % [uid, target.snapped(Vector3.ONE * 0.1)])
 	# a led phase has no walk target of the hero's own: the player follows the person himself;
 	# with `auto` the hero waits and goes to her in the next phase, so he never stands in her way
 	if led_to != null:
@@ -514,6 +531,36 @@ func _own_doing(uid: int) -> bool:
 					return true
 				any = true
 	return not any
+
+
+# A talk (11) whose filter names no marker is nobody's to click: the game starts it itself, as the vision after the
+# blood petals (quest 652901, phase 74: event 32 and the conversation of its cutscene in one set). 125 of the chains'
+# phases lead on by such a talk. OURS, when: the rest of its set is had, and nothing the player is shown to do is left in the
+# other sets (a foe to kill, a place to reach). Of the sets that lead nowhere only an end phase's start one (the prologue's
+# last, 654109 phase 56).
+var _own_started := {}   # conversations started so in this phase
+
+func _own_talk() -> bool:
+	var ends := int(phases[current].get("dwFlags", 0)) & Chains.ENDS
+	var sets: Array = phases[current].get("arCallbackSets", [])
+	var left := func(cb): return int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1))
+	for cs in sets:
+		if (cs.get("ptLink", []) as Array).is_empty() and not ends:
+			continue
+		var open: Array = (cs.get("arCallbacks", []) as Array).filter(left)
+		if open.is_empty() or not open.all(func(cb): return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 11 and _marker_of(cb) == ""):
+			continue
+		if sets.any(func(o): return o != cs and (o.get("arCallbacks", []) as Array).any(func(cb): return int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and left.call(cb))):
+			continue
+		for f in open[0].tScriptMessageMap.get("arEventFilters", []):
+			for pf in f.get("pMessageFilter", []):
+				var conv: int = _sno(pf.get("snoConversation")) if pf is Dictionary else -1
+				if conv > 0 and not _own_started.has(conv):
+					_own_started[conv] = true
+					print("quest: phase %d starts conversation %d itself" % [current, conv])
+					_talk(conv, "")
+					return true
+	return false
 
 
 # Event 18, an item obtained ("Zabierz ze zwłok Vani: ..."): no record says where the item lies. OURS: the thing used
@@ -907,6 +954,30 @@ func area_changed(left: Array, entered: Array) -> void:
 		_post(50, {"level_area": int(a)})
 
 
+## The volumes of level areas read as the hero walks: the one the phase waits for, once it is among them, is where the
+## phase is, more exact than the place it keeps.
+var _areas_told := 0
+func areas_known(volumes: Array) -> void:
+	if volumes.size() == _areas_told:
+		return
+	_areas_told = volumes.size()
+	for v in volumes:
+		if not area_spots.has(int(v.level_area)):
+			area_spots[int(v.level_area)] = v.position
+	if not _target_kept or not phases.has(current):
+		return
+	for cs in phases[current].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			for f in (mm.get("arEventFilters", []) if int(mm.get("eEventType", -1)) == 50 else []):
+				for pf in f.get("pMessageFilter", []):
+					if pf is Dictionary and pf.has("snoLevelArea") and area_spots.has(_sno(pf.snoLevelArea)):
+						_target_kept = false
+						target = area_spots[_sno(pf.snoLevelArea)]
+						print("quest: the level area %d the phase waits for lies at %s" % [_sno(pf.snoLevelArea), target.snapped(Vector3.ONE * 0.1)])
+						return
+
+
 func _matches(mm: Dictionary, params: Dictionary) -> bool:
 	for f in mm.get("arEventFilters", []):
 		for pf in f.get("pMessageFilter", []):
@@ -1187,6 +1258,8 @@ func _process(_dt: float) -> void:
 	var at: Vector3 = hero.position
 	_look51 = 0.25 if _look51 <= 0.0 else _look51 - _dt
 	if _look51 <= 0.0:
+		if not auto and _own_talk():
+			return
 		if inventory != null and _items_had():
 			return
 		if _message_waits and _own_doing(current):
@@ -1324,6 +1397,8 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 	var turned := {}   # node id -> [node, the basis it had]: who turned in this conversation
 	var kind := int(c.get("eConvType", 0)) if c is Dictionary else 0
 	var panel := kind in Talks.PANEL_KINDS
+	if c is Dictionary and int(c.get(CONV_IS_FILM, 0)) != 0 and await _film_of(conv, marker):
+		return
 	talked[conv] = true
 	_asides += 1
 	var mine := _asides
@@ -1720,6 +1795,38 @@ func _speaker_name(sno: int, fallback: String) -> String:
 	return fallback.trim_prefix("NPC_").get_slice("_", fallback.trim_prefix("NPC_").get_slice_count("_") - 1)
 
 
+# A conversation that is a cutscene's: its lines are said in the film, the effect group "Conv_<its name>", as the vision
+# after the blood petals (813403 QST_Frac_Pro_Taiga_Cine_PFV, group 939058, 240 s). ConversationDefinition.unk_e1d8535 marks
+# them: 1 for all 89 with "Cine" in the name, for 4 of 300 others looked at. False when there is no film: it is said as any other.
+const CONV_IS_FILM := "unk_e1d8535"
+signal _film_over
+
+func _film_of(conv: int, marker: String) -> bool:
+	if cutscene.get_connections().is_empty():
+		return false
+	var st = storage
+	talking = true
+	var eg: int = await _on_worker(func():
+		var named := "Conv_" + String(st.sno_info(conv).get("name", "?"))
+		for x in st.toc_entries(14):
+			if String(x.name) == named:
+				return int(x.id)
+		return -1)
+	if eg <= 0:
+		talking = false
+		return false
+	print("quest: conversation %d is the cutscene %d" % [conv, eg])
+	talked[conv] = true
+	var was: bool = hero.controlled
+	hero.controlled = false   # while the film is read too
+	cutscene.emit.call_deferred(eg)
+	await _film_over
+	hero.controlled = was if not auto else false
+	heard[conv] = true
+	_post(11, {"conversation": conv, "marker": marker})
+	return true
+
+
 # G9: a cinematic conversation (event 10): its cutscene is the effect group the phase's event-73
 # callback waits for; the prologue plays it (cutscene signal) and calls cutscene_done.
 func _start_cutscene(cb: Dictionary, mk: String) -> void:
@@ -1751,6 +1858,7 @@ func cutscene_done(eg: int) -> void:
 	talking = false
 	var at_phase := current
 	_post(73, {"effect_group": eg})
+	_film_over.emit()
 	if auto and current == at_phase and current >= 0:
 		get_tree().create_timer(FORCE_AFTER).timeout.connect(_force_on.bind(current))
 

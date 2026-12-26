@@ -341,7 +341,7 @@ func _on_opened(ok: bool, message: String) -> void:
 		status.text = message
 		return
 	status.text = "Reading the list of scenes..."
-	Game.run(func():
+	Game.run_soon(self, func():
 		var s: Array = Game.storage.toc_entries(SCENE_GROUP)
 		s.sort_custom(func(a, b): return String(a.name).naturalnocasecmp_to(String(b.name)) < 0)
 		return s,
@@ -395,7 +395,7 @@ func _load_world(world: int, around: Vector2, radius: float) -> void:
 		status.text = "Worlds need the definitions table (--defs= or SW_DEFS)."
 		return
 	status.text = "Reading world %d..." % world
-	Game.run(func(): return [Game.storage.world_layout(world), Game.storage.get_error()],
+	Game.run_soon(self, func(): return [Game.storage.world_layout(world), Game.storage.get_error()],
 		func(r):
 			var w: Dictionary = r[0]
 			if w.is_empty() or w.chunks.is_empty():
@@ -516,7 +516,7 @@ func _load_dungeon() -> void:
 	var args: Array = auto_dungeon
 	var perimeter := dungeon_perimeter
 	var given := dungeon_chunks
-	Game.run(func():
+	Game.run_soon(self, func():
 		if not given.is_empty():
 			return [given, "", "seed %d: tiles given" % int(args[1])]
 		if file == "":

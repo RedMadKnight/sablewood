@@ -2,6 +2,7 @@ extends Node
 # A player that is not there: goes through the campaign's quests one after another on foot, for finding what stops one.
 #   the play scene's --bot                      (viewer/prologue.gd; with --quest=<id> from that quest on)
 #   --bot-shots=<folder>                        a picture where he got stuck
+#   --bot-films=<s>                             only so many seconds of a cutscene are watched
 #   --bot-quests=<n>                            leaves after so many quests done
 #   --bot-speed=<x>                             the game's clock runs so many times faster
 #   --bot-points=<folder>                       a copy of his save at each phase (q<quest>_p<phase>.save), to go on from there
@@ -31,6 +32,7 @@ var play                   # prologue.gd
 var shots := ""
 var leave_after := 0
 var points := ""
+var films := INF            # --bot-films=<s>: how much of a cutscene is watched; the rest is cut off
 var _wait := 0.0
 var _runner = null
 var _uid := -2
@@ -113,6 +115,10 @@ func _tick(dt: float) -> void:
 	if _last != Vector3.INF:
 		_walked += minf(_last.distance_to(hero.position), 5.0)
 	_last = hero.position
+	if play.igc_player != null and is_instance_valid(play.igc_player) and play.igc_player.playing and float(play.igc_player.t) > films:
+		_say("cuts the cutscene off at %.0f s" % float(play.igc_player.t))
+		play.igc_player.stop()
+		return
 	if r.talking or not hero.controlled or not hero._crossing.is_empty():
 		_idle(dt, "talking %s, controlled %s" % [r.talking, hero.controlled])
 		return
@@ -125,6 +131,7 @@ func _tick(dt: float) -> void:
 		_fresh()
 	if hero.life_max > 0.0 and hero.life < hero.life_max * DRINK_AT:
 		hero.act("potion")
+	_better(hero, dt)
 	if _buy(r) or _fight(hero, r, dt) or _clear_way(hero, dt):
 		return
 	_walk(hero, r, dt)
@@ -136,6 +143,49 @@ func _fresh() -> void:
 	_aim = Vector3.INF
 	_asked = 0.0
 	_side = 0
+
+
+# As a player between fights: a thing of the bag stronger than the worn one is put on, the skills' points are spent
+# (first on what the bar holds), a skill learned takes a free place of the bar.
+var _better_in := 0.0
+
+func _better(hero, dt: float) -> void:
+	_better_in -= dt
+	if _better_in > 0.0 or hero.attack_target != null:
+		return
+	_better_in = 5.0
+	var inv = play.inventory
+	if inv != null and play.items != null:
+		for i in inv.cells(inv.TAB_GEAR).size():
+			var inst: Dictionary = inv.cell(inv.TAB_GEAR, i)
+			var slot: String = inv._pick_slot(inst) if not inst.is_empty() else ""
+			if slot == "" or inv.why_not(inst, slot) != "":
+				continue
+			var now: Dictionary = inv.equipped.get(slot, {})
+			if not now.is_empty() and _worth(inst) <= _worth(now):
+				continue
+			if inv.equip_from(inv.TAB_GEAR, i, slot):
+				_say("puts on %s (%s, item power %d)" % [String(inst.get("name", "?")), slot, int(_worth(inst))])
+				break
+	var sk = play.skills
+	if sk == null or not sk.ready() or sk.points_left() <= 0:
+		return
+	var bar: Array = sk.bar()
+	var pick: Dictionary = {}
+	for n in sk.nodes:
+		if int(n.get("id", 0)) != 0 and sk.can_buy(int(n.id)) == "" and (pick.is_empty() or int((n.reward as Dictionary).get("power", 0)) in bar):
+			pick = n
+	if not pick.is_empty() and sk.buy(int(pick.id)):
+		_better_in = 0.0
+		var power := int((pick.reward as Dictionary).get("power", 0))
+		_say("learns node %d (power %d), %d points left" % [int(pick.id), power, sk.points_left()])
+		if int(pick.reward.get("type", -1)) == 0 and power > 0 and not (power in bar) and bar.has(0):
+			sk.assign(power, bar.find(0))
+
+
+# Its item power, then its quality.
+func _worth(inst: Dictionary) -> float:
+	return float(play.items._power_of(inst)) + 0.01 * float(inst.get("quality", 0))
 
 
 # Nothing can be done now (a cutscene, a talk, a world being read): said when it lasts.

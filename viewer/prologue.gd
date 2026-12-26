@@ -151,6 +151,8 @@ func _ready() -> void:
 				bot.points = a.trim_prefix("--bot-points=")
 			elif a.begins_with("--bot-speed="):
 				Engine.time_scale = clampf(float(a.trim_prefix("--bot-speed=")), 0.1, 4.0)
+			elif a.begins_with("--bot-films="):
+				bot.films = float(a.trim_prefix("--bot-films="))
 			elif a.begins_with("--bot-quests="):
 				bot.leave_after = int(a.trim_prefix("--bot-quests="))
 		elif a.begins_with("--igc="):
@@ -563,6 +565,10 @@ func _opening() -> void:
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	subtitle.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	subtitle.position.y -= 90
+	# a long line is broken, not wider than the picture
+	subtitle.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	subtitle.custom_minimum_size.x = get_viewport().get_visible_rect().size.x * 0.8
 	# the game's ways of showing a line (talk_ui.gd); the plain subtitle stays for cutscenes
 	# a world loaded anew: the former world's talk screen goes (it stood under the new one, its
 	# log's lines under the new log's), and its log goes on in the new one
@@ -2758,7 +2764,10 @@ func _continue_with(p: Dictionary) -> void:
 	if not new_layers.is_empty():
 		# their markers serve as walk targets; their actors are not drawn in this world (ours)
 		print("prologue: quest %d names %d layers not loaded: %s" % [int(p.quest), new_layers.size(), new_layers])
-	if inside.call(here) and inside.call(p.goal):
+	# An open world is read on as the hero walks: its next quest needs no loading, wherever it leads, when no layers are
+	# missing. (Loading round it stays for the others.)
+	var walks_on: bool = new_layers.is_empty() and hero != null and int(view.auto_world) > 0 and int(p.get("world", -1)) == int(view.auto_world)
+	if walks_on or (inside.call(here) and inside.call(p.goal)):
 		# the same world: the next quest goes on from where the hero stands
 		print("prologue: quest %d goes on in the loaded world" % int(p.quest))
 		if _by_film and hero != null and p.start is Vector3 and p.start != Vector3.INF and p.start != Vector3.ZERO and inside.call(p.start):
@@ -3225,6 +3234,11 @@ func _world_watch(dt: float) -> void:
 	var p: Vector3 = view.hero.position
 	var now: Array = Gates.areas_at(tiles.get("areas", []), p)
 	if view.get("area_sound") != null and is_instance_valid(view.area_sound):
+		var volumes: Array = view.area_sound.level_areas
+		for a in Gates.areas_at(volumes, p):
+			if not (a in now):
+				now.append(a)
+		runner.areas_known(volumes)
 		var grid := int(view.area_sound.area_at(p))
 		if grid > 0 and not (grid in now):
 			now.append(grid)

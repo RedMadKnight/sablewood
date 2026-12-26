@@ -34,6 +34,10 @@ A `QuestPhase` has `dwUID` (unique inside its quest), `eType`, `dwFlags`, `dwAlt
 
 An end phase can hold several sets. The one that gives the quest's reward (`bGiveFirstTimeReward`) usually stands beside hidden ones (`eIndicatorType` 3). HYPOTHESIS: the set with the reward ends the quest.
 
+**Where a phase is.** `unk_47f8481` (three numbers) with `unk_ed8215b` (a world) is the phase's place; 1,068 of the 1,995 phases in the records read have one, 563 of them with no marker in a leading set. Where a marker is named too the place lies by it (652901 phase 74: 1.5 m from the blood petals). `Find the hermit's hut` (449862 phase 0) waits for a level area only, and this place is what says which way it is. The viewer walks there when nothing in the loaded world gives a target.
+
+**A talk without a marker.** 249 callback sets wait for a conversation's end (event 11) without naming a marker: nobody is there to be clicked, the game starts the talk itself. OURS: once the rest of the set is had and the phase shows the player nothing else to do.
+
 ## QD3. Callback sets, objectives and links
 
 A phase holds 0–26 **callback sets** (27,324 in all); 5,970 phases have more than one. A set holds:
@@ -75,7 +79,11 @@ An objective (an element of `arCallbacks`) has:
 | 89 | 742 | Actor, MonsterFamilyArchetypeRarity | a kill of a kind of monster |
 | 66 | 673 | GameTime | a game time is reached |
 | 13 | 514 | TimeInterval | a timer runs out |
-| 18 | 430 | Item, Player | an item is picked up or used |
+| 18 | 430 | Item, Player | an item is had: picked up, or given by the thing that is used |
+| 23 | | Item, MarkerHandle | an item is bought from the vendor at the marker (654109 phase 5, whose text says "buy") |
+| 45 | | ActorGroup | the last living member of an actor group falls |
+| 51 | | MarkerHandle, FloatRangeEntered | the player comes within a distance |
+| 78 | | MarkerHandle, Player | a gizmo is used, as 32 (HYPOTHESIS) |
 | 49 | 479 | World, Player | a player enters a world |
 | 87 | 381 | Subzone | a subzone event |
 

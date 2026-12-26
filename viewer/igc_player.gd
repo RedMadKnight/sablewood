@@ -1938,9 +1938,7 @@ func _say(e: Dictionary) -> void:
 	var who := ""
 	if not player_line and not sp.is_empty():
 		who = String(prep.speakers.get(int(sp.sno), ""))
-		if who == "":
-			var n := String(sp.get("name", "")).trim_prefix("NPC_").trim_prefix("QST_")
-			who = n.get_slice("_", n.get_slice_count("_") - 1)
+		# (a speaker whose record has no name text, the priest of the vision, is shown without one)
 	print("igc: %.1f s line %d %s: %s" % [t, node, who if who != "" else ("(hero)" if player_line else "(narrator)"), text])
 	line.emit(who, text)
 	var line_idx := int(sp.get("line", -1))
@@ -1975,10 +1973,11 @@ func _line_text(texts: Dictionary, node: int, player: bool) -> String:
 func _remove(id: int) -> void:
 	var o: Dictionary = objects[id]
 	objects.erase(id)
-	if camera != null and o.node != null and camera.is_inside_tree() and (o.node as Node).is_ancestor_of(camera):
+	if camera != null and is_instance_valid(o.node) and camera.is_inside_tree() and (o.node as Node).is_ancestor_of(camera):
 		camera.get_parent().remove_child(camera)
 	if o.get("owned", false):
-		(o.node as Node).queue_free()
+		if is_instance_valid(o.node):   # else gone with the object it hung on
+			(o.node as Node).queue_free()
 	elif o.has("held"):
 		o.held.held = false
 	if o.get("attach") != null and is_instance_valid(o.attach):

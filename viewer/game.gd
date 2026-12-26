@@ -731,6 +731,15 @@ func run(work: Callable, done: Callable = Callable()) -> bool:
 	return true
 
 
+## The same for what is asked once and must not be lost: when the worker is taken, asked again each frame while `asker` is
+## in the tree. (A world loaded in play asked for its list while the worker ended a job of the world before: refused,
+## it was never asked again, and the loading picture stayed for good.)
+func run_soon(asker: Node, work: Callable, done: Callable = Callable()) -> void:
+	while is_instance_valid(asker) and not asker.is_queued_for_deletion() and not run(work, done):
+		wanted = true
+		await get_tree().process_frame
+
+
 # `busy` turned round, without asking for the worker's turn.
 func worker_free() -> bool:
 	return not _busy
