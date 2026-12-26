@@ -5196,7 +5196,12 @@ func _layered_snow(scene: Node, up: Basis) -> int:
 			if not _layer2.has(id):
 				_layer2[id] = _layer2_material(id, up)
 			if _layer2[id] != null:
-				m.next_pass = _layer2[id]
+				var sm: ShaderMaterial = _layer2[id]
+				# the mesh's own normal map (slot 3) is the model's already
+				if sm.get_shader_parameter("mesh_normal") == null and m.normal_texture != null and Rules.flag("world.layer2_normals", true):
+					sm.set_shader_parameter("mesh_normal", m.normal_texture)
+					sm.set_shader_parameter("has_mesh_normal", 1.0)
+				m.next_pass = sm
 				n += 1
 	return n
 
@@ -5206,30 +5211,54 @@ func _layer2_material(id: int, up: Basis) -> ShaderMaterial:
 	# a load: the answer is kept on the disk, and so is what the second layer is made of.
 	if not Game.kept_flag("directional_blend_%d" % id, func(): return String(Game.storage.record_json(id)).contains("directional_blend")):
 		return null
-	var k: Dictionary = Game.kept_var("layer2_%d" % id, func(): return _layer2_data(id))
-	var img: Image = Game.img_unpack(k.get("layer2"))
-	if img == null:
+	var k: Dictionary = Game.kept_var("layer2n_%d" % id, func(): return _layer2_data(id))
+	# a layer that covers nothing is not drawn (most of a place's rocks: 542 of the 608 of Ridge)
+	if k.is_empty() or float(k.opacity) <= 0.0 or (1.0 + float(k.bias)) * float(k.power) <= 0.0:
+		return null
+	var held := _layer2_picture(k.get("layer2"))
+	if held == null:
 		return null
 	var sm := ShaderMaterial.new()
 	sm.shader = LayeredSnowShader
-	# One texture for the materials whose second layer is the same picture (a load's 241 materials
-	# each made their own of a few pictures of snow, a megabyte each): found by the picture's bytes.
-	var key := hash((k.get("layer2") as Dictionary).get("data"))
-	var held: Texture2D = (_layer2_tex[key] as WeakRef).get_ref() if _layer2_tex.has(key) else null
-	if held == null:
-		held = ImageTexture.create_from_image(img)
-		_layer2_tex[key] = weakref(held)
 	sm.set_shader_parameter("layer2", held)
 	sm.set_shader_parameter("tiling", float(k.tiling))
 	sm.set_shader_parameter("dir", (up * (k.dir as Vector3)).normalized())
 	sm.set_shader_parameter("bias", float(k.bias))
 	sm.set_shader_parameter("power", float(k.power))
 	sm.set_shader_parameter("opacity", float(k.opacity))
+	sm.set_shader_parameter("weight_by_normal", 1.0 if Rules.flag("world.layer2_weight_by_normals", true) else 0.0)
+	if Rules.flag("world.layer2_normals", true):
+		sm.set_shader_parameter("overwrite", float(k.overwrite))
+		sm.set_shader_parameter("rough_mult", float(k.rough_mult))
+		for e in [["layer2_normal", "normal"], ["layer2_rough", "rough"]]:
+			var t := _layer2_picture(k.get(e[1]))
+			if t != null:
+				sm.set_shader_parameter(e[0], t)
+				sm.set_shader_parameter("has_" + String(e[0]), 1.0)
+		var hollows := _layer2_picture(k.get("mask"))
+		if hollows != null:
+			sm.set_shader_parameter("mask", hollows)
+			sm.set_shader_parameter("ao_influence", clampf(float(k.ao), 0.0, 1.0))
 	return sm
 
 
-# From the material's record: the second layer's picture (slot 13, with mipmaps) and its values; {}
-# when the material has none.
+# One texture for the materials whose second layer is the same picture (a load's 241 materials
+# each made their own of a few pictures of snow, a megabyte each): found by the picture's bytes.
+func _layer2_picture(d) -> Texture2D:
+	var img: Image = Game.img_unpack(d)
+	if img == null:
+		return null
+	var key := hash((d as Dictionary).get("data"))
+	var held: Texture2D = (_layer2_tex[key] as WeakRef).get_ref() if _layer2_tex.has(key) else null
+	if held == null:
+		held = ImageTexture.create_from_image(img)
+		_layer2_tex[key] = weakref(held)
+	return held
+
+
+# From the material's record: the second layer's pictures (colour 13, normal 48, roughness 113, the mask's
+# green of 108; with mipmaps) and its values; {} when the material has none. A value the material leaves
+# out is its shader's default (scene_def_gbuff_layered_2_directional_blend, 227500: tUsed*MaterialValues).
 func _layer2_data(id: int) -> Dictionary:
 	var r = JSON.parse_string(Game.storage.record_json(id))
 	if not (r is Dictionary):
@@ -5237,10 +5266,11 @@ func _layer2_data(id: int) -> Dictionary:
 	var u: Dictionary = r.get("tUberMaterial", {})
 	if not String(u.get("snoShaderMap", {}).get("name", "")).contains("directional_blend"):
 		return {}
-	var tex := -1
+	var slots := {}
 	for e in u.get("ptMatTexList", []):
-		if int(e.get("eShaderTex", -1)) == 13 and e.get("tMatTex", {}).get("snoTex") is Dictionary:
-			tex = int(e.tMatTex.snoTex.get("sno", -1))
+		if e.get("tMatTex", {}).get("snoTex") is Dictionary:
+			slots[int(e.get("eShaderTex", -1))] = int(e.tMatTex.snoTex.get("sno", -1))
+	var tex := int(slots.get(13, -1))
 	if tex <= 0:
 		return {}
 	var v := {}
@@ -5252,16 +5282,44 @@ func _layer2_data(id: int) -> Dictionary:
 					var nm = tv.get("snoMaterialValue")
 					if nm is Dictionary:
 						v[String(nm.get("name", ""))] = tv.get("value")
-	var d: Dictionary = Game.storage.texture_image(tex, 2)
-	if d.is_empty():
-		d = Game.storage.texture_image(tex, 0)
-	if d.is_empty():
+	if float(v.get("layered_directional_opacity", 1.0)) <= 0.0:
+		return {"opacity": 0.0, "bias": 0.0, "power": 0.0}   # covers nothing: its pictures are not read
+	var img := _layer2_image(tex, 2, Image.FORMAT_RGBA8)
+	if img == null:
 		return {}
-	var img := Image.create_from_data(int(d.width), int(d.height), false, Image.FORMAT_RGBA8, d.rgba)
-	img.generate_mipmaps()
-	return {"layer2": Game.img_pack(img), "tiling": float(v.get("layered_tiling_2", 1.0)),
+	return {"layer2": Game.img_pack(img), "normal": Game.img_pack(_layer2_image(int(slots.get(48, -1)), 2, Image.FORMAT_RG8)),
+		"rough": Game.img_pack(_layer2_image(int(slots.get(113, -1)), 2, Image.FORMAT_R8)),
+		"mask": Game.img_pack(_layer2_image(int(slots.get(108, -1)), 3, Image.FORMAT_R8, true)),
+		"ao": float(v.get("Env AO from Mask 1 Influence", 0.0)), "overwrite": float(v.get("Env Normal Blend Overwrite Strength", 0.0)),
+		"rough_mult": float(v.get("layered_roughness_multiplier", 1.0)), "tiling": float(v.get("layered_tiling_2", 1.0)),
 		"dir": Vector3(float(v.get("layered_directional_vector_x", 0.0)), float(v.get("layered_directional_vector_y", 0.0)),
 			float(v.get("layered_directional_vector_z", 1.0))),
 		"bias": float(v.get("layered_directional_bias", 0.0)), "power": float(v.get("layered_directional_power", 1.0)),
 		"opacity": float(v.get("layered_directional_opacity", 1.0))}
+
+
+# A picture of the layer at its mip `from` (ours: 2, the mask 3), kept in `format`; with `green` its
+# green alone (the mask's hollows). null when there is none.
+func _layer2_image(tex: int, from: int, format: int, green := false) -> Image:
+	if tex <= 0:
+		return null
+	var d: Dictionary = Game.storage.texture_image(tex, from)
+	if d.is_empty():
+		d = Game.storage.texture_image(tex, 0)
+	if d.is_empty():
+		return null
+	var px: PackedByteArray = d.rgba
+	var img := Image.create_from_data(int(d.width), int(d.height), false, Image.FORMAT_RGBA8, px)
+	if green:
+		# the green in the place of the red: read as two channels, then the second kept
+		img.convert(Image.FORMAT_RG8)
+		var two := img.get_data()
+		var one := PackedByteArray()
+		one.resize(two.size() / 2)
+		for i in one.size():
+			one[i] = two[i * 2 + 1]
+		img = Image.create_from_data(int(d.width), int(d.height), false, Image.FORMAT_R8, one)
+	img.convert(format)
+	img.generate_mipmaps()
+	return img
 

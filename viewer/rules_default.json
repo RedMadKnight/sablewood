@@ -753,6 +753,8 @@
 	"load.chunk_step_ms": {"value": 100, "min": 10, "max": 5000, "step": 10, "text": "Wczytywanie: ile milisekund naraz czytany jest w marszu nowy kafel świata; potem wątek czytający jest wolny dla innych odczytów."},
 	"load.models_at_once": {"value": 48, "min": 1, "max": 512, "step": 1, "text": "Wczytywanie: ile zapamiętanych modeli czytanych jest naraz (ich bajty czekają w pamięci na przetworzenie)."},
 	"world.roof_mid_height": {"value": 2.6, "min": 0, "max": 20, "step": 0.1, "text": "Świat: element, którego środek leży niżej niż tyle metrów nad stopami bohatera, nie jest chowany jako dach."},
+	"world.layer2_normals": {"value": true, "text": "Świat: druga warstwa skał (śnieg, mech) ze swoją rzeźbą, szorstkością i cieniem we wgłębieniach; wyłączone: gładka."},
+	"world.layer2_weight_by_normals": {"value": true, "text": "Świat: śnieg i mech na skałach układają się według drobnej rzeźby skały (nasze odczytanie); wyłączone: według samego kształtu bryły."},
 	"world.roof_margin": {"value": 3.0, "min": 0, "max": 20, "step": 0.1, "text": "Świat: o ile metrów dach może wystawać poza pomieszczenie i nadal być chowany razem z nim."},
 	"weather.gravity": {"value": 9.8, "min": 0, "max": 50, "step": 0.1, "text": "Pogoda: przyspieszenie opadania cząstek (m/s²) przy mnożniku grawitacji 1."},
 	"weather.most_particles": {"value": 400, "min": 1, "max": 5000, "step": 10, "text": "Pogoda: najwięcej cząstek jednego efektu pogody."},

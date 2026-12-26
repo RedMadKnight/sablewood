@@ -246,7 +246,7 @@ In the sample (`swprobe attach`), 226 of 2,717 drawn meshes at LOD 0, look 0 hav
 - slots 13, 48, 113: the same for layer 2;
 - slot 108: a mask.
 
-Scalars such as `layered_tiling_1` (3 on `Scos_Rock_Large_A2`) set the tiling. Our reading: the colour is layer 1's slot 11, repeated `layered_tiling_1` times over the UVs (written as `KHR_texture_transform`). Layer 2, the mask and the edge and cavity colours are not used yet.
+Scalars such as `layered_tiling_1` (3 on `Scos_Rock_Large_A2`) set the tiling. Our reading: the colour is layer 1's slot 11, repeated `layered_tiling_1` times over the UVs (written as `KHR_texture_transform`). Layer 2 is drawn over it by the player (`viewer/layered_snow.gdshader`): its weight by the direction the face is turned to, its own normal (slot 48) and roughness (113). HYPOTHESIS: the mesh's own normal (slot 3) turns the weight too and stays under the layer; the mask's red is the curvature (edges and hollows), its green the hollows' shade. Layer 1's own normal and roughness (47, 112) and the edge and cavity colours are not used yet.
 
 **A9h. Level helpers.** Two kinds of model are never drawn:
 
