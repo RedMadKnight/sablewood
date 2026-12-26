@@ -1185,6 +1185,19 @@ void test_pathfind() {
 		CHECK(!w.add_terrain(f, {0, 0, 0}, {0, 0, 0, 1}) && w.add_field(f, {0, 0, 0}, {0, 0, 0, 1}));
 		CHECK(w.standable(2, 6, 4) && w.standable(2, 2, 4) && !w.standable(2, 6, 2));   // (its x runs along y, its y against x)
 		CHECK(!w.standable(6, 1, 4) && w.standable(6, 1, 2));                           // the corner left out
+		// Ours: the ground's own height beside the voxels'; a part laid in another grid says the same
+		{
+			game::SceneTerrain s = f;
+			s.position = {4, 0, 1.15f};
+			game::NavGrid g1, g2;
+			size_t at = 0, closed = 0;
+			float z1 = 0, z2 = 0, z3 = 0;
+			CHECK(g1.add_field(f, {0, 0, 0}, {0, 0, 0, 1}) && g2.add_field(s, {0, 0, 0}, {0, 0, 0, 1}));
+			CHECK(g1.ground_at({1.25f, 3.25f, 2}, z1) && g2.ground_at({1.25f, 3.25f, 2}, z2) && std::abs(z2 - z1 - 0.15f) < 0.01f);
+			game::NavGrid g3;
+			CHECK(g3.add_piece(g2.piece(), at, closed) && g3.ground_at({1.25f, 3.25f, 2}, z3) && z3 == z2);
+			CHECK(!g1.ground_at({50, 50, 2}, z3));
+		}
 		// W6t: a door whose box reaches 4 m under it (a town's gate) stands on its own place, 3 m up here
 		CHECK(w.open_passage({0, 0, 0}, {0.25f, 1, 4}, {2, 6, 3}, {0, 0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0, 1}, 1, 0.25f) > 0);
 		CHECK(w.standable(4, 12, 6) && !w.standable(4, 12, -2));

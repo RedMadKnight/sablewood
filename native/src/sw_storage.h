@@ -292,6 +292,7 @@ public:
 	// Whether each of them would hold for another quest progress (as set_quest_progress takes it), which
 	// is not set by this: condition -> bool. What the next phase shows is read ahead with it.
 	godot::Dictionary conditions_with(const godot::PackedInt32Array &conditions, godot::Dictionary progress);
+	Variant nav_ground(Vector3 p);   // the height of the ground itself there (NavGrid::ground_at), or null
 	Variant nav_floor(Vector3 p, int reach = 0);
 	// Animations (docs/08): those naming appearance `id`, [{"id", "name"}] by name. The first call
 	// indexes group 6 (a few seconds).

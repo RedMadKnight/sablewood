@@ -13,6 +13,7 @@ const Ragdoll = preload("res://viewer/ragdoll.gd")
 const Rules = preload("res://viewer/rules.gd")
 const PoseFollowerScript = preload("res://viewer/pose_follower.gd")
 const Near = preload("res://viewer/near.gd")
+const Feet = preload("res://viewer/feet.gd")
 const UnseenRest = preload("res://viewer/unseen_rest.gd")
 const ClipSound = preload("res://viewer/clip_sound.gd")
 const AreaSound = preload("res://viewer/area_sound.gd")
@@ -1040,7 +1041,11 @@ func _look_where() -> void:
 
 
 # The actor `a`, the list's `n` when the look at them all began, went on; the list may be another since.
+var feet := Feet.new()
+
+
 func _went(a: Dictionary, n: int) -> void:
+	feet.walked(a.node, a)
 	if _where.other(actors) or n >= actors.size() or not is_same(actors[n], a):
 		_look_where()
 	else:
@@ -1106,6 +1111,10 @@ func _process(dt: float) -> void:
 			if a.rest <= 0.0:
 				_pick_goal(a)
 	_separate(dt)
+	if hero != null and is_instance_valid(hero):
+		feet.walked(hero)
+	if storage != null and storage.has_method("nav_ground"):
+		feet.tick(storage, dt)
 
 
 func _play(a: Dictionary, name: String) -> void:
@@ -1201,6 +1210,7 @@ func _separate(dt: float) -> void:
 		if f != null and absf((f as Vector3).z - node.position.z) <= CLIMB:
 			node.position = Vector3(aim.x, aim.y, (f as Vector3).z)
 			_where.moved(n)
+			feet.walked(a.node, a)
 
 
 # How the others' bodies push the actor `n` of the list (checks/check_near.gd holds it against a look at all).
