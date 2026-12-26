@@ -1,18 +1,26 @@
 // A glowing effect surface (shader vfx_actor_blend_uber_unlit, read by igc_materials.gd
 // blend_unlit_material): the flame planes by the warlock's sword in the character select.
-// The textures, their scroll and the values are the material's; how they combine is ours (the
-// game's shader is not read): the UVs are pushed by the distortion texture, alpha = mask * noise 1
-// * noise 2 (each lerped to white by its value) * Alpha Brightness Global * the rule's gain, colour =
-// the colour texture at the surface's own UVs (war_base_ColorGradient is a picture, not a lookup
-// strip) times Color Intensity. Not lit by the scene.
+// The textures, their scroll and the values are the material's; how they combine is a HYPOTHESIS
+// (docs/07 A9n), the same as in the models' still pictures (model_export.cpp effect_picture):
+// level = mask * noise 1 * noise 2 (each noise lerped to white by its value), alpha = level *
+// Alpha Brightness Global * Alpha Noise Multiplier; with "zSwitch Actor Color Method" 2 the colour
+// is slot 11's at (level, Color Gradient V), else slot 11 as a picture; times Color Intensity, and
+// over 1 the whole colour is brought down; then times Color Global Tint. Not lit by the scene.
+// Here the noises also move, and the distortion texture pushes the UVs (rules
+// effects.blend_unlit_motion and _distort; both 0: the models' still picture).
+// `by_mask` false (rule effects.blend_unlit_by_mask) is the reading before it: slot 11 always a
+// picture, the alpha times our gain.
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_disabled, unshaded, shadows_disabled;
 
-uniform sampler2D gradient : source_color, filter_linear_mipmap, repeat_disable;
-uniform sampler2D mask : filter_linear_mipmap, repeat_disable;
+uniform sampler2D gradient : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D mask : filter_linear_mipmap, repeat_enable;
+uniform sampler2D gradient_edge : source_color, filter_linear_mipmap, repeat_disable;   // the same two, ending at their edges
+uniform sampler2D mask_edge : filter_linear_mipmap, repeat_disable;
 uniform sampler2D noise1 : filter_linear_mipmap, repeat_enable;
 uniform sampler2D noise2 : filter_linear_mipmap, repeat_enable;
 uniform sampler2D distort : filter_linear_mipmap, repeat_enable;
+uniform vec4 mask_xf = vec4(1.0, 1.0, 0.0, 0.0);
 uniform vec4 noise1_xf = vec4(1.0, 1.0, 0.0, 0.0);   // u scale, v scale, u speed, v speed
 uniform vec4 noise2_xf = vec4(1.0, 1.0, 0.0, 0.0);
 uniform vec4 distort_xf = vec4(1.0, 1.0, 0.0, 0.0);
@@ -25,23 +33,38 @@ uniform float white1 = 0.0;               // Noise 1 - Alpha lerp to white
 uniform float white2 = 0.0;               // Noise 2 - Alpha lerp to white
 uniform float alpha_brightness = 1.0;
 uniform float color_intensity = 1.0;
+uniform float alpha_noise = 1.0;          // Alpha Noise Multiplier
+uniform vec4 tint = vec4(1.0);             // Color Global Tint, linear as stored
+uniform bool along = false;               // zSwitch Actor Color Method 2: slot 11 is a gradient
+uniform float row = 0.0;                  // Color Gradient V
+uniform bool by_mask = true;              // ours (rule effects.blend_unlit_by_mask)
+uniform float motion = 1.0;               // ours (rule effects.blend_unlit_motion)
+uniform float distort_gain = 1.0;         // ours (rule effects.blend_unlit_distort)
 uniform float alpha_gain = 1.0;           // ours (rule effects.blend_unlit_alpha)
 uniform float colour_gain = 1.0;          // ours (rule effects.blend_unlit_colour)
 
 void fragment() {
+	float time = TIME * (by_mask ? motion : 1.0);
 	vec2 d = vec2(0.0);
 	if (has_distort) {
-		d = (texture(distort, UV * distort_xf.xy + distort_xf.zw * TIME).rg - 0.5) * 2.0 * distort_uv;
+		d = (texture(distort, UV * distort_xf.xy + distort_xf.zw * time).rg - 0.5) * 2.0 * distort_uv * (by_mask ? distort_gain : 1.0);
 	}
-	float n1 = texture(noise1, UV * noise1_xf.xy + noise1_xf.zw * TIME + d * distort_noise1).r;
+	float n1 = texture(noise1, UV * noise1_xf.xy + noise1_xf.zw * time + d * distort_noise1).r;
 	n1 = mix(n1, 1.0, clamp(white1, 0.0, 1.0));
 	float n2 = 1.0;
 	if (has_noise2) {
-		n2 = mix(texture(noise2, UV * noise2_xf.xy + noise2_xf.zw * TIME + d).r, 1.0, clamp(white2, 0.0, 1.0));
+		n2 = mix(texture(noise2, UV * noise2_xf.xy + noise2_xf.zw * time + d).r, 1.0, clamp(white2, 0.0, 1.0));
 	}
-	float m = texture(mask, UV + d * distort_shape).r;
-	float a = m * n1 * n2 * alpha_brightness;
-	vec3 c = texture(gradient, UV + d * distort_shape).rgb;
-	ALBEDO = c * color_intensity * colour_gain;
-	ALPHA = clamp(a * alpha_gain * COLOR.a, 0.0, 1.0);
+	vec2 at = UV + d * distort_shape;
+	if (by_mask) {
+		float level = texture(mask, at * mask_xf.xy + mask_xf.zw * time).r * n1 * n2;
+		vec3 c = along ? textureLod(gradient_edge, vec2(level, row), 0.0).rgb : texture(gradient, at).rgb;
+		c *= max(color_intensity, 0.0);
+		ALBEDO = c / max(1.0, max(c.r, max(c.g, c.b))) * tint.rgb * colour_gain;
+		ALPHA = clamp(level * alpha_brightness * alpha_noise * tint.a * COLOR.a, 0.0, 1.0);
+	} else {
+		float a = texture(mask_edge, at).r * n1 * n2 * alpha_brightness;
+		ALBEDO = texture(gradient_edge, at).rgb * color_intensity * colour_gain;
+		ALPHA = clamp(a * alpha_gain * COLOR.a, 0.0, 1.0);
+	}
 }
