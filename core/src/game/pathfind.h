@@ -124,7 +124,8 @@ public:
 	size_t close_by_mask(const std::array<float, 2> &origin, float size, int w, int h, const uint8_t *mask, uint8_t open_from);
 
 	// W6t. A door's box (centre and half sizes in the door's space, placed as a prop is): the
-	// columns under it get a floor at the box's bottom and free headroom, whatever stood there (the
+	// columns under it get a floor at the box's bottom (at the door's own place, when the box
+	// reaches below it) and free headroom, whatever stood there (the
 	// wall's own collision closes the doorway). The box's width (y) is taken less `jamb` each side;
 	// its depth (x) is at least `depth`, to reach the floors on both sides of the wall. Returns the
 	// columns opened.

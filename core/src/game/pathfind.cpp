@@ -250,11 +250,14 @@ size_t NavGrid::open_passage(const std::array<float, 3> &center, const std::arra
 		return std::array<float, 3>{p[0] + position[0], p[1] + position[1], p[2] + position[2]};
 	};
 	float hx = std::max(extent[0], depth), hy = std::max(0.25f, extent[1] - jamb);
+	// A box may reach under the ground (nine of the game's doors, by 0.5 to 5 m: a town's gate): the
+	// door then stands on its own place, not on the box's bottom.
+	const float bottom = center[2] - extent[2], sill = center[2] + extent[2] > 0 ? std::max(bottom, 0.0f) : bottom;
 	std::unordered_set<uint64_t> done;
 	size_t n = 0;
 	for (float lx = -hx; lx <= hx + 1e-3f; lx += STEP * 0.4f)
 		for (float ly = -hy; ly <= hy + 1e-3f; ly += STEP * 0.4f) {
-			auto w = place({center[0] + lx, center[1] + ly, center[2] - extent[2]});
+			auto w = place({center[0] + lx, center[1] + ly, sill});
 			int x = int(std::floor(w[0] / STEP)), y = int(std::floor(w[1] / STEP)), g = int(std::lround(w[2] / STEP));
 			if (!done.insert(key2(x, y)).second) continue;
 			auto &col = cols_[key2(x, y)];

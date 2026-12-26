@@ -255,6 +255,7 @@ public:
 	// `parts`: also what each table and cache of ours holds, found by copying it, and the process's
 	// memory by kind (heap.h); some 100 ms, for reports, and only while the worker reads nothing.
 	godot::Dictionary memory(bool parts = false);
+	int64_t memory_give_back();   // the heaps' empty pages to the system; the bytes given (any thread)
 	void watch_reads(const godot::Callable &report);
 	void worker_reads(bool on);
 	int64_t foreign_reads() const { return foreign_reads_.load(); }
