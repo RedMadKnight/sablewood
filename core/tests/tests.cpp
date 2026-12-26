@@ -1,11 +1,13 @@
 // Tests of the core readers on synthetic data built by fixture.cpp. Run: swcore_tests
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <thread>
 
@@ -31,6 +33,7 @@
 #include "game/navigation.h"
 #include "game/pathfind.h"
 #include "game/nav_build.h"
+#include "game/nav_store.h"
 #include "game/ui.h"
 #include "storage.h"
 
@@ -1492,6 +1495,97 @@ static void test_nav_pieces() {
 	auto x = build({3, 4}, true), y = build({4, 3}, true);
 	x.step(), y.step();
 	CHECK(!x.take()->same(*y.take()));       // (the seams do tell the order)
+
+	// the parts stored on the disk and read by another run
+	namespace fs = std::filesystem;
+	const fs::path top = fs::temp_directory_path() / "sw_nav_store_test";
+	fs::remove_all(top);
+	game::NavStore store;
+	store.folder = (top / "one").u8string();
+	game::NavPieces first, second;
+	first.store = second.store = true;
+	auto with = [&](const std::vector<int> &which, game::NavPieces *p) {
+		std::vector<game::NavChunk> chunks;
+		for (int s : which) {
+			game::NavChunk c;
+			c.scene = s, c.position = {float(s % 3) * 32, float(s / 3) * 32, float(s % 2)};
+			c.mask = {255, uint8_t(s % 2 ? 0 : 255), 255, 0}, c.mask_w = c.mask_h = 2, c.mask_size = 40, c.mask_open = 77;
+			chunks.push_back(c);
+		}
+		game::NavSources src;
+		src.cells = [&](int32_t s) { return &cells[s]; };
+		src.scene = [&](int32_t s) { return scenes[s]; };
+		src.collision = [&](int32_t a) -> const std::vector<game::CollisionMesh> & { return solids[a]; };
+		src.condition = [&](int32_t c) { return c != 9 || nine; };
+		if (p) src.stored = [&](const game::NavChunk &c) { return store.read(c); };
+		return game::NavBuild(std::move(chunks), std::move(src), p);
+	};
+	auto as_laid = [&](const std::vector<int> &which, size_t read, game::NavPieces &p) {
+		auto a = with(which, nullptr), b = with(which, &p);
+		a.step(), b.step();
+		auto g = a.take(), h = b.take();
+		return b.pieces_read == read && b.pieces_laid == which.size() - read && g->same(*h) && h->same(*g) && g->fingerprint() == h->fingerprint() && a.obstacles == b.obstacles &&
+			   a.closed == b.closed && g->obstacle_flags == h->obstacle_flags && g->links() == h->links();
+	};
+	scenes[3] = std::make_shared<game::SceneLayout>();   // no condition is asked for this one
+	CHECK(as_laid({0, 1, 3}, 0, first) && first.made.size() == 3);
+	bool written = true, bytes_alike = true;
+	for (auto &k : first.made) {
+		written = store.write(*k) && written;
+		auto r = store.read(k->chunk);
+		bytes_alike = bytes_alike && r && game::nav_part_bytes(*r) == game::nav_part_bytes(*k) && !r->piece.keys.empty();
+	}
+	CHECK(written && bytes_alike);
+	CHECK(as_laid({0, 1, 3}, 3, second) && second.made.empty());
+	nine = !nine;                                        // a condition answers otherwise: those that asked it are laid
+	second.clear();
+	CHECK(as_laid({0, 1, 3}, 1, second) && second.made.size() == 2);
+	nine = !nine;
+	auto one = first.made[0]->chunk;
+	one.mask[1] ^= 255;
+	std::string why;
+	CHECK(store.read(first.made[0]->chunk, &why) && why.empty() && !store.read(one, &why) && why == "another place, mask or layers");
+	store.scenes_as = 5;
+	CHECK(!store.read(first.made[0]->chunk));
+	store.scenes_as = 0;
+	// cut anywhere, or one byte otherwise: as if it were not there; written again, it is
+	const fs::path at = fs::u8path(store.folder) / store.file(first.made[0]->chunk);
+	std::vector<char> whole;
+	{
+		std::ifstream f(at, std::ios::binary);
+		whole.assign(std::istreambuf_iterator<char>(f), {});
+	}
+	auto put = [&](const std::vector<char> &b) { std::ofstream(at, std::ios::binary | std::ios::trunc).write(b.data(), std::streamsize(b.size())); };
+	bool refused = true;
+	put({whole.begin(), whole.end() - 1});
+	why.clear();
+	CHECK(!store.read(first.made[0]->chunk, &why) && why == "cut or damaged");
+	for (size_t n : {size_t(0), size_t(3), size_t(39), size_t(60), whole.size() / 2, whole.size() - 1}) {
+		put({whole.begin(), whole.begin() + std::ptrdiff_t(n)});
+		refused = refused && !store.read(first.made[0]->chunk);
+	}
+	for (size_t n : {size_t(0), size_t(5), size_t(10), size_t(20), size_t(30), size_t(50), whole.size() - 1}) {
+		auto b = whole;
+		b[n] = char(b[n] ^ 1);
+		put(b);
+		refused = refused && !store.read(first.made[0]->chunk);
+	}
+	CHECK(refused);
+	auto body = game::nav_part_bytes(*first.made[0]);
+	bool none = true;
+	for (size_t n = 0; n < body.size(); n += 1 + body.size() / 300) none = none && !game::nav_part_of(body.data(), n);
+	CHECK(none && store.write(*first.made[0]) && store.read(first.made[0]->chunk));
+	// the longest unused goes first, and nothing that is not ours
+	std::ofstream(top / "one" / "a.txt") << "mine";
+	fs::create_directories(top / "other");
+	fs::copy_file(at, top / "other" / "7_0.navz");
+	fs::last_write_time(top / "other" / "7_0.navz", fs::file_time_type::clock::now() - std::chrono::hours(48));
+	std::ofstream(top / "one" / "9_0.navz.tmp") << "cut";
+	const uint64_t sum = store.trim(~uint64_t(0));
+	CHECK(!fs::exists(top / "one" / "9_0.navz.tmp") && fs::exists(top / "other" / "7_0.navz"));
+	CHECK(store.trim(sum - 1) == sum - whole.size() && !fs::exists(top / "other" / "7_0.navz") && fs::exists(at));
+	CHECK(store.trim(0) == 0 && !fs::exists(at) && fs::exists(top / "one" / "a.txt"));
+	fs::remove_all(top);
 }
 
 // 10 M12: a UI style's optional fields flattened, bindable values taken as their value.
