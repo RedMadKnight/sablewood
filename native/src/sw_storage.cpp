@@ -2358,6 +2358,12 @@ Array SwStorage::nav_last() const {
 	return out;
 }
 
+Variant SwStorage::nav_ground(Vector3 p) {
+	float z = 0;
+	if (!nav_ || !nav_->ground_at({float(p.x), float(p.y), float(p.z)}, z)) return Variant();
+	return z;
+}
+
 Variant SwStorage::nav_floor(Vector3 p, int reach) {
 	std::array<int, 3> c;
 	if (!nav_ || !nav_->snap({float(p.x), float(p.y), float(p.z)}, c, reach)) return Variant();
@@ -2728,6 +2734,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_quest_progress", "progress"), &SwStorage::set_quest_progress);
 	ClassDB::bind_method(D_METHOD("condition_holds", "condition"), &SwStorage::condition_holds);
 	ClassDB::bind_method(D_METHOD("conditions_with", "conditions", "progress"), &SwStorage::conditions_with);
+	ClassDB::bind_method(D_METHOD("nav_ground", "p"), &SwStorage::nav_ground);
 	ClassDB::bind_method(D_METHOD("nav_floor", "p", "reach"), &SwStorage::nav_floor, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("watch_reads", "report"), &SwStorage::watch_reads);
 	ClassDB::bind_method(D_METHOD("prefabs_naming", "sno"), &SwStorage::prefabs_naming);

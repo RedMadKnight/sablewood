@@ -107,12 +107,18 @@ bool NavGrid::lay(Laying &l, const std::function<bool()> &enough) {
 				}
 				int n = std::max(1, int(std::ceil(longest / (STEP * 0.4f))));
 				if (n > 400) continue;
+				int hx = INT_MIN, hy = 0, hg = 0;   // the place whose height was noted last
 				for (int i = 0; i <= n; ++i)
 					for (int j = 0; i + j <= n; ++j) {
 						float fa = float(i) / float(n), fb = float(j) / float(n), fc = 1 - fa - fb;
 						int x = int(std::floor((v[0][0] * fc + v[1][0] * fa + v[2][0] * fb) / STEP));
 						int y = int(std::floor((v[0][1] * fc + v[1][1] * fa + v[2][1] * fb) / STEP));
 						int g = int(std::lround((v[0][2] * fc + v[1][2] * fa + v[2][2] * fb) / STEP));  // first air voxel
+						if (x != hx || y != hy || g != hg) {
+							// the triangle's plane at the column's middle
+							hx = x, hy = y, hg = g;
+							note_height(x, y, g, v[0][2] - (nx * ((float(x) + 0.5f) * STEP - v[0][0]) + ny * ((float(y) + 0.5f) * STEP - v[0][1])) / nz);
+						}
 						auto &col = near.at(*this, x, y);
 						put_solid(col, g - 1);
 						for (int z = g; z < g + headroom_; ++z) {
@@ -262,6 +268,7 @@ size_t NavGrid::open_passage(const std::array<float, 3> &center, const std::arra
 			if (!done.insert(key2(x, y)).second) continue;
 			auto &col = cols_[key2(x, y)];
 			put_solid(col, g - 1);
+			note_height(x, y, g, w[2]);
 			for (int z = g; z < g + headroom_ + 1; ++z) {
 				int lv = floor_div(z, 64);
 				uint64_t bit = uint64_t(1) << (z - lv * 64);
@@ -304,6 +311,7 @@ bool NavGrid::add_terrain(const SceneTerrain &t, const std::array<float, 3> &pos
 				wx = rx, wy = ry;
 			}
 			auto &col = cols_[key2(wx + ox, wy + oy)];
+			note_height(wx + ox, wy + oy, g, h);
 			for (int z = g - depth; z < g + height; ++z) {
 				int lv = floor_div(z, 64), v = z - lv * 64;
 				put_bits(col, lv, z >= g ? uint64_t(1) << v : 0, uint64_t(1) << v);
@@ -433,7 +441,61 @@ NavPiece NavGrid::piece() const {
 	p.obstacle_flags = obstacle_flags;
 	p.floor_voxels = floor_voxels;
 	p.links = links_;
+	if (!own_heights_.empty()) {
+		std::vector<std::pair<uint64_t, int8_t>> all(own_heights_.begin(), own_heights_.end());
+		std::sort(all.begin(), all.end());
+		auto h = std::make_shared<NavHeights>();
+		h->places.reserve(all.size()), h->off.reserve(all.size());
+		for (auto &a : all) h->places.push_back(a.first), h->off.push_back(a.second);
+		p.heights = std::move(h);
+	}
 	return p;
+}
+
+void NavGrid::note_height(int x, int y, int z, float height) {
+	const float off = std::clamp(height / STEP - float(z), -1.0f, 1.0f);
+	auto at = own_heights_.emplace(height_key(x, y, z), int8_t(-127)).first;
+	at->second = std::max(at->second, int8_t(std::lround(off * 127)));   // boards on the ground: the upper one is stood on
+}
+
+float NavGrid::height_of(int x, int y, int z) const {
+	// The game's own floor may lie a voxel off the ground's: the noted height nearest to this one, no farther than a
+	// voxel and a half. Up to it all is air (one stands here: no ceiling lies between); down, only the floor's own voxel.
+	const float MOST = 1.5f;
+	float nearest = 0;
+	bool any = false;
+	for (int dz : {0, 1, -1, 2}) {
+		const uint64_t k = height_key(x, y, z + dz);
+		int best = INT_MIN;
+		if (auto it = own_heights_.find(k); it != own_heights_.end()) best = it->second;
+		for (auto &h : heights_) {
+			auto it = std::lower_bound(h->places.begin(), h->places.end(), k);
+			if (it != h->places.end() && *it == k) best = std::max(best, int(h->off[size_t(it - h->places.begin())]));
+		}
+		const float off = float(dz) + float(best) / 127;
+		if (best != INT_MIN && std::abs(off) <= MOST && (!any || std::abs(off) < std::abs(nearest))) nearest = off, any = true;
+	}
+	return (float(z) + nearest) * STEP;
+}
+
+bool NavGrid::ground_at(const std::array<float, 3> &p, float &z) const {
+	std::array<int, 3> c;
+	if (!snap(p, c, 0)) return false;
+	const float own = height_of(c[0], c[1], c[2]);
+	const float fx = p[0] / STEP - 0.5f, fy = p[1] / STEP - 0.5f;
+	const int x0 = int(std::floor(fx)), y0 = int(std::floor(fy));
+	z = 0;
+	for (int k = 0; k < 4; ++k) {
+		const int x = x0 + (k & 1), y = y0 + (k >> 1);
+		float h = own;   // (nobody stands there: a wall, an edge)
+		for (int dz : {0, 1, -1})
+			if (standable(x, y, c[2] + dz)) {
+				h = height_of(x, y, c[2] + dz);
+				break;
+			}
+		z += h * ((k & 1) ? fx - float(x0) : 1 - fx + float(x0)) * ((k >> 1) ? fy - float(y0) : 1 - fy + float(y0));
+	}
+	return true;
 }
 
 bool NavGrid::add_piece(const NavPiece &p, size_t &at, size_t &closed, const std::function<bool()> &enough) {
@@ -460,6 +522,7 @@ bool NavGrid::add_piece(const NavPiece &p, size_t &at, size_t &closed, const std
 	for (auto &kv : p.obstacle_flags) obstacle_flags[kv.first] += kv.second;
 	floor_voxels += p.floor_voxels;
 	for (auto &l : p.links) add_link(l);
+	if (p.heights) heights_.push_back(p.heights);
 	return true;
 }
 

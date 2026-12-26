@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <unordered_map>
 #include <vector>
 
@@ -28,6 +29,14 @@ struct NavLink {
 	bool operator==(const NavLink &o) const { return kind == o.kind && actor == o.actor && radius == o.radius && way == o.way; }
 };
 
+// Ours: how high the ground itself lies at a column's middle, beside the voxel's face its standing place has:
+// one entry a (column, first air voxel), sorted. For what is drawn alone: no way and no place depends on it.
+struct NavHeights {
+	std::vector<uint64_t> places;    // NavGrid::height_key
+	std::vector<int8_t> off;         // of the voxel's face, in 1/127 of a voxel
+	size_t bytes() const { return places.capacity() * 8 + off.capacity(); }
+};
+
 // What one part of a world (a chunk, or the world's layers) lays in a grid, by itself, so that a grid
 // can be put together again without laying the parts that stayed. A voxel's fate over a part's work is one
 // of three, whatever stood there before: nothing; `known` but not `forced`: it gets the part's value
@@ -45,7 +54,8 @@ struct NavPiece {
 	std::map<uint32_t, size_t> obstacle_flags;
 	size_t floor_voxels = 0;
 	std::vector<NavLink> links;      // W6v
-	size_t bytes() const { return keys.capacity() * 8 + from.capacity() * 4 + levels.capacity() * sizeof(Level) + closed.capacity() * 8; }
+	std::shared_ptr<const NavHeights> heights;   // shared with the grids it is laid in
+	size_t bytes() const { return (heights ? heights->bytes() : 0) + keys.capacity() * 8 + from.capacity() * 4 + levels.capacity() * sizeof(Level) + closed.capacity() * 8; }
 };
 
 class NavGrid {
@@ -114,6 +124,10 @@ public:
 	NavPiece piece() const;
 	bool add_piece(const NavPiece &p, size_t &at, size_t &closed, const std::function<bool()> &enough = {});
 	void expect(size_t columns) { cols_.reserve(columns); }
+
+	// Ours: the height of the ground itself (terrain, a field, a prop's upward face) where one stands at a point, even
+	// between the columns' middles; false where nobody stands. The voxel's face where the ground is not known.
+	bool ground_at(const std::array<float, 3> &p, float &z) const;
 
 	// W6s. The game's own map of where one walks: a scene's minimap mask (texture mmap_<scene>,
 	// white where the way is open), w x h bytes, over the square of `size` metres whose corner is
@@ -220,6 +234,13 @@ private:
 	const Column *column(int x, int y) const;
 	std::unordered_map<uint64_t, Column> cols_;
 	std::vector<NavLink> links_;            // W6v
+	static uint64_t height_key(int x, int y, int z) {
+		return uint64_t(uint32_t(x + (1 << 21)) & 0x3FFFFF) << 42 | uint64_t(uint32_t(y + (1 << 21)) & 0x3FFFFF) << 20 | (uint32_t(z + (1 << 19)) & 0xFFFFF);
+	}
+	void note_height(int x, int y, int z, float height);
+	float height_of(int x, int y, int z) const;
+	std::unordered_map<uint64_t, int8_t> own_heights_;                // of what is laid in this grid itself
+	std::vector<std::shared_ptr<const NavHeights>> heights_;          // of the parts laid in it
 	struct Ends {
 		std::array<int, 3> from, to;
 		size_t link;
