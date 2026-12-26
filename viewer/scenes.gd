@@ -4314,7 +4314,7 @@ func _grid_again() -> void:
 
 
 # ---- the walk grid's parts kept on the disk (core nav_store.h) ----
-# Laid from the game's files a chunk's part of the grid takes 1.6 s, read from our disk 15 ms: so a chunk whose part is
+# Laid from the game's files a chunk's part of the grid takes 1.6 s, read from our disk 18 ms (not packed, 22 chunks): so a chunk whose part is
 # there is in the grid before its look is read, and the hero never waits for its ground. One that is not there comes
 # after its look as ever, and its part is written once the worker has nothing to do. A folder a version and set of
 # mods, beside the models' (Game.models_dir), of nothing else. Ours: how long the worker is to be free, and the limit.
