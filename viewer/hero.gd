@@ -1610,8 +1610,31 @@ func _face(m: Vector3) -> void:
 func _follow() -> void:
 	if camera == null:
 		return
-	camera.target = up * (position + look_offset)
+	_followed = Engine.get_process_frames()
+	camera.target = up * (Vector3(position.x, position.y, _camera_z if _camera_z != INF else position.z) + look_offset)
 	camera._apply()
+
+
+# His model is shown this much over his place in the walk grid, whose floors lie every half metre (feet.gd, at the
+# frame's end). The camera goes after the height he is seen at, eased: after the grid it jumped half a metre at a time,
+# and right after him it shook wherever he steps over a stone. Put elsewhere, he has it there at once.
+const CAMERA_BEHIND := 0.6   # ours, metres: no farther from his height than this (a fall, a climb)
+var shown_off := 0.0
+var _followed := -1          # the frame the camera last went after him in; else another has it
+var _camera_z := INF         # the height it has him at, scene space; INF: his own
+var _camera_at := Vector2.INF
+func seen_at(off: float, dt: float) -> void:
+	shown_off = off
+	var z := position.z + off
+	var at := Vector2(position.x, position.y)
+	var ease_by := Rules.num("play.camera_height_ease", 6.0)
+	if _camera_z == INF or ease_by <= 0.0 or at.distance_to(_camera_at) > 1.5:
+		_camera_z = z
+	else:
+		_camera_z = clampf(lerpf(_camera_z, z, 1.0 - exp(-ease_by * minf(dt, 0.1))), z - CAMERA_BEHIND, z + CAMERA_BEHIND)
+	_camera_at = at
+	if _followed == Engine.get_process_frames():
+		_follow()
 
 
 # ---- saving (save_game.gd's "body" part) ----
