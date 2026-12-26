@@ -968,6 +968,9 @@ func _crossing_tick(dt: float) -> bool:
 	if ambient.traversal.step(_crossing, self, dt, _face):
 		if not put:
 			position = _crossing.of.to
+			# he was sent to the one that leads back from here, and came to it over this one: he is where he was sent
+			if interact_with != null and interact_with.has("traversal") and Traversal.back(_crossing.of, interact_with.traversal):
+				interact_with = null
 		_crossing = {}
 		moving = false
 		_play("idle")

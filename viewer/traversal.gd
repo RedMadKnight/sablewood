@@ -79,6 +79,12 @@ static func ahead(crossings: Array, path: PackedVector3Array, i: int) -> Diction
 	return {}
 
 
+## Whether `b` leads back where `a` came from: a way there and back is two of them. The ends of the two lie by one another,
+## as far off as the grid lets an end lie from its place (pathfind.h LINK_REACH).
+static func back(a: Dictionary, b: Dictionary) -> bool:
+	return (a.to as Vector3).distance_to(b.from) <= 2.0 and (a.from as Vector3).distance_to(b.to) <= 2.0
+
+
 ## The clips a walker needs for the crossings of the way he took are read beside the play.
 func want(actor: int, crossings: Array) -> void:
 	for c: Dictionary in crossings:
