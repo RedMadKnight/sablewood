@@ -1,6 +1,7 @@
 extends RefCounted
 # Kept models of earlier versions (game.gd GLB_KEPT) are taken away: nothing reads them any more, and each new
-# version of the exporter's models left the former ones on the disk. In play, by the worker, a portion at a time;
+# version of the exporter's models left the former ones on the disk. In play, on a thread of its own (it reads nothing
+# of the game's files, and the worker is hardly ever free as the hero walks), a portion at a time;
 # looking through a folder is done in portions too (with the disk busy it takes minutes).
 # Only in the folders the game makes in its cache ("<version>_r<number>", with mods "_m" and their 12 signs more),
 # only files right in them that end in ".glbz" (the first version) or ".glb<number>z" with a number lower than the
@@ -70,9 +71,7 @@ func portion(ms: float) -> bool:
 
 
 func _take(path: String) -> void:
-	var f := FileAccess.open(path, FileAccess.READ)
-	var size := f.get_length() if f != null else 0
-	f = null   # closed: an open file is not taken away
+	var size := maxi(FileAccess.get_size(path), 0)   # (not opened: that took 6 ms a file, to take it away 0.4)
 	if DirAccess.remove_absolute(path) == OK:
 		files += 1
 		bytes += size
@@ -84,19 +83,28 @@ func told() -> String:
 	return "%d kept models of earlier versions taken away, %.0f MB, of %d files looked at%s" % [files, bytes / 1048576.0, looked, ", %d could not be" % failed if failed > 0 else ""]
 
 
-# In play: from "load.old_models_after" seconds on, a portion each "load.old_models_every" seconds, when the
-# worker is free and nobody waits for it. What the run did not come to goes in the next one.
+# In play: from "load.old_models_after" seconds on, a portion each "load.old_models_every" seconds. What the run
+# did not come to goes in the next one.
+var _task := -1
+
+
+func _ended_task() -> void:
+	if _task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+
+
 func run(game: Node) -> void:
+	game.tree_exiting.connect(_ended_task)   # a portion under way ends before the game closes
 	await game.get_tree().create_timer(maxf(0.1, Rules.num("load.old_models_after", 60.0))).timeout
 	while true:
 		await game.get_tree().create_timer(maxf(0.1, Rules.num("load.old_models_every", 1.0))).timeout
-		if not game.worker_free() or game.wanted:
-			continue
+		var ms := Rules.num("load.old_models_ms", 50.0)
 		var whole := []
-		if not game.run(func(): return portion(Rules.num("load.old_models_ms", 50.0)), func(r): whole.append(r)):
-			continue
-		while whole.is_empty():
+		_task = WorkerThreadPool.add_task(func(): whole.append(portion(ms)), false, "old kept models")
+		while not WorkerThreadPool.is_task_completed(_task):
 			await game.get_tree().process_frame
+		_ended_task()
 		if whole[0]:
 			if files + failed > 0:
 				print("game: " + told())
