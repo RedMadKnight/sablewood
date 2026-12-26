@@ -1294,6 +1294,15 @@ static void test_nav_links() {
 	l.way = {{12.3f, 12.3f, 40}, {19.3f, 19.3f, 2}};   // no ground where it begins
 	std::array<int, 3> from{}, to{};
 	CHECK(!g.link_ends(l, from, to));
+	// a shelf of nine places 1 m over the ground, right where it begins: the ground beside it is its beginning
+	for (int y = 23; y <= 25; ++y)
+		for (int x = 23; x <= 25; ++x) c.free[size_t(y) * 64 + x] = ~uint64_t(0) << 6;
+	const std::vector<game::NavCell> shelf{c};
+	game::NavGrid h(shelf);
+	l.way = {{12.3f, 12.3f, 3}, {19.3f, 19.3f, 2}};
+	h.add_link(l);
+	CHECK(h.standable(24, 24, 6) && h.link_ends(l, from, to) && from[2] == 4 && to[2] == 4);
+	CHECK(!h.find_path(a, b, 2000000, 0, nullptr, &over).empty() && over.size() == 1);
 }
 
 static void test_nav_pieces() {

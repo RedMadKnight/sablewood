@@ -26,6 +26,8 @@ var _gizmos := []
 var _version := -1
 var _clips := {}         # "actor:kind" -> [{name, clip, seconds, speed}] of its stretches; [] while it is read, and when there is none
 var _wanted := []        # [actor, kind] to read
+var _told_free := false
+var _fight = null        # combat.gd, for the anim sets it has read: kept while there are clips to read (the worker's)
 
 
 func _init(p_storage) -> void:
@@ -84,24 +86,40 @@ func want(actor: int, crossings: Array) -> void:
 			_wanted.append([actor, int(c.kind)])
 
 
-## Every frame: the next clip asked for is read when the worker is free (`game`: game.gd).
+## Every frame: the next clip asked for is read when the worker is free (`game`: game.gd). Asked at the frames alone,
+## the ground took the worker back each time a job of it ended, and the clips came after 50 s: so at a job's end too.
+## No job is cut short for them (worker_free asks for no turn).
 func tick(game) -> void:
-	if _wanted.is_empty() or game == null or game.busy:
+	if _wanted.is_empty() or game == null:
+		return
+	if not _told_free:
+		_told_free = true
+		game.busy_changed.connect(_worker_turn.bind(game))
+	if not game.worker_free():
 		return
 	var w: Array = _wanted[0]
 	var st = storage
 	if game.run(func(): return _read(st, w[0], w[1]), func(r):
 			_clips["%d:%d" % [w[0], w[1]]] = r if r is Array else []
+			if _wanted.is_empty():
+				_fight = null
 			print("traversal: %d clips of actor %d for kind %d" % [(r as Array).size() if r is Array else 0, w[0], w[1]])):
 		_wanted.remove_at(0)
 
 
+func _worker_turn(is_busy: bool, game) -> void:
+	if not is_busy:
+		tick(game)
+
+
 # On the worker.
-static func _read(st, actor: int, kind: int) -> Array:
+func _read(st, actor: int, kind: int) -> Array:
 	var out := []
 	if kind < 0 or kind >= POWERS.size():
 		return out
-	var fight = load("res://viewer/combat.gd").new(st)
+	if _fight == null:
+		_fight = load("res://viewer/combat.gd").new(st)
+	var fight = _fight
 	var power: int = fight.stats.power_named(POWERS[kind])
 	if power <= 0:
 		return out

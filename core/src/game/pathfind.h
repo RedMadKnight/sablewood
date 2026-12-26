@@ -131,6 +131,10 @@ public:
 	// LINK_RISE voxels up or down, each nearer to its own end than to the other (ours); one with no such place at
 	// either end leads nowhere (false).
 	static constexpr int LINK_REACH = 4, LINK_RISE = 3;
+	// Of these the one nearest in height, then across, from which one can walk on, to LINK_ROOM places at least (ours).
+	// The top of the very heap one crawls under stands nearer to the gizmo than the ground before it does, and leads
+	// nowhere. Where none leads on, the nearest in height.
+	static constexpr size_t LINK_ROOM = 400;
 	void add_link(const NavLink &l) { links_.push_back(l), stands_all_ = false; }
 	const std::vector<NavLink> &links() const { return links_; }
 	bool link_ends(const NavLink &l, std::array<int, 3> &from, std::array<int, 3> &to) const;
@@ -190,6 +194,8 @@ public:
 	std::vector<std::array<int, 3>> *reached_out = nullptr;  // when set, find_path fills it with every place it reached
 
 private:
+	// Whether `enough` places can be walked to from here; those of a shelf that is too small are told in `narrow`.
+	bool roomy(const std::array<int, 3> &from, size_t enough, std::unordered_set<uint64_t> &narrow) const;
 	struct Level {
 		int first;                             // level - 0x80
 		std::pair<uint64_t, uint64_t> second;  // free, known

@@ -3,6 +3,7 @@
 #include "scene.h"
 #include "collision.h"
 
+#include <unordered_set>
 #include <algorithm>
 #include <functional>
 #include <climits>
@@ -481,6 +482,23 @@ void NavGrid::stand_all() {
 	stands_all_ = true;
 }
 
+bool NavGrid::roomy(const std::array<int, 3> &from, size_t enough, std::unordered_set<uint64_t> &narrow) const {
+	if (narrow.count(key3(from[0], from[1], from[2]))) return false;
+	std::unordered_set<uint64_t> met{key3(from[0], from[1], from[2])};
+	std::vector<std::array<int, 3>> open{from};
+	for (size_t i = 0; i < open.size(); ++i) {
+		if (open.size() >= enough) return true;
+		const auto n = open[i];
+		for (auto &d : {std::array<int, 2>{1, 0}, {-1, 0}, {0, 1}, {0, -1}})
+			for (int dz = -climb_; dz <= climb_; ++dz) {
+				const std::array<int, 3> q{n[0] + d[0], n[1] + d[1], n[2] + dz};
+				if (standable(q[0], q[1], q[2]) && met.insert(key3(q[0], q[1], q[2])).second) open.push_back(q);
+			}
+	}
+	narrow.insert(met.begin(), met.end());
+	return false;
+}
+
 bool NavGrid::link_ends(const NavLink &l, std::array<int, 3> &from, std::array<int, 3> &to) const {
 	if (l.way.size() < 2) return false;
 	auto flat = [](const std::array<float, 3> &a, const std::array<float, 3> &b) {
@@ -490,17 +508,26 @@ bool NavGrid::link_ends(const NavLink &l, std::array<int, 3> &from, std::array<i
 		const int cx = int(std::floor(p[0] / STEP)), cy = int(std::floor(p[1] / STEP)), cz = int(std::lround(p[2] / STEP));
 		// a ladder's two ends may stand over one another: there the height alone tells them apart
 		const bool apart = flat(p, other) > STEP * STEP;
-		float best = 1e30f;
+		// by height first: half a metre to the side is a step, half a metre up may be the top of what one crawls under
+		std::vector<std::pair<std::array<float, 2>, std::array<int, 3>>> places;
 		for (int dy = -LINK_REACH; dy <= LINK_REACH; ++dy)
 			for (int dx = -LINK_REACH; dx <= LINK_REACH; ++dx)
 				for (int dz = -LINK_RISE; dz <= LINK_RISE; ++dz) {
 					if (!standable(cx + dx, cy + dy, cz + dz)) continue;
 					auto q = place({cx + dx, cy + dy, cz + dz});
 					if (apart && flat(q, p) >= flat(q, other)) continue;
-					float d = flat(q, p) + (q[2] - p[2]) * (q[2] - p[2]);
-					if (d < best) best = d, out = {cx + dx, cy + dy, cz + dz};
+					places.push_back({{std::round(std::fabs(q[2] - p[2]) / STEP), flat(q, p)}, {cx + dx, cy + dy, cz + dz}});
 				}
-		return best < 1e30f;
+		if (places.empty()) return false;
+		std::stable_sort(places.begin(), places.end(), [](auto &x, auto &y) { return x.first < y.first; });
+		out = places[0].second;
+		std::unordered_set<uint64_t> narrow;   // the places of the shelves met already
+		for (auto &c : places)
+			if (roomy(c.second, LINK_ROOM, narrow)) {
+				out = c.second;
+				break;
+			}
+		return true;
 	};
 	return nearest(l.way.front(), l.way.back(), from) && nearest(l.way.back(), l.way.front(), to) && from != to;
 }

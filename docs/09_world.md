@@ -427,7 +427,7 @@ Over 300 scenes: 279,978 blocks read, 349 invalid, and 48,686 plain (15%). The s
 - **Reach:** `flOperationRadius` of the actor (1 m). `tConditionData.snoGizmoCondition` and the marker's own conditions decide whether it is there.
 - **Clips:** the anim sets name a clip for each of the powers `Player_Traversal_Jump`, `_Crawl`, `_ClimbUp`, `_ClimbDown`, `_Zipline`, `_Slide`, `_LadderUp`, `_LadderDown`. It has one permutation for each stretch of the way. HYPOTHESIS: which power goes with which kind is read from the names.
 
-`NavGrid` holds them as links. A search goes over them only when asked to (`nav_search` with `links`): the hero and a person who leads him do, all others do not. Ours: an end is the nearest standing place within 2 m, nearer to its own end than to the other; one moves straight from place to place (`viewer/traversal.gd`).
+`NavGrid` holds them as links. A search goes over them only when asked to (`nav_search` with `links`): the hero and a person who leads him do, all others do not. Ours: an end is the standing place within 2 m that is nearest in height, then across, nearer to its own end than to the other, and from which one can walk on to 400 places (the top of a heap to crawl under is none); one moves straight from place to place (`viewer/traversal.gd`).
 
 ## W7. Lights
 
