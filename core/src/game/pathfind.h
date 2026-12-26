@@ -188,6 +188,7 @@ public:
 	struct Found {
 		size_t expanded = 0;
 		bool reached = false;
+		bool cut = false;   // max_nodes ended it: there may be a way all the same
 	};
 	// Works out every column's standing places now (else each is on its first use, which writes to the grid).
 	void stand_all();

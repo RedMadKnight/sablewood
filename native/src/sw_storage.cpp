@@ -2367,7 +2367,7 @@ Array SwStorage::nav_links() const {
 	return out;
 }
 
-Dictionary SwStorage::nav_search(Vector3 from, Vector3 to, float near_by, bool links) {
+Dictionary SwStorage::nav_search(Vector3 from, Vector3 to, float near_by, bool links, int64_t most) {
 	Dictionary out;
 	PackedVector3Array way;
 	Array crossings;
@@ -2383,7 +2383,7 @@ Dictionary SwStorage::nav_search(Vector3 from, Vector3 to, float near_by, bool l
 	} else {
 		const std::array<float, 3> a{float(from.x), float(from.y), float(from.z)}, b{float(to.x), float(to.y), float(to.z)};
 		std::vector<sw::game::NavGrid::Crossing> over;
-		for (auto &p : grid->smooth(grid->find_path(a, b, 2000000, near_by, &found, links ? &over : nullptr), &over))
+		for (auto &p : grid->smooth(grid->find_path(a, b, most > 0 ? size_t(most) : 2000000, near_by, &found, links ? &over : nullptr), &over))
 			way.push_back(Vector3(p[0], p[1], p[2]));
 		for (auto &c : over) {
 			Dictionary d;
@@ -2400,6 +2400,7 @@ Dictionary SwStorage::nav_search(Vector3 from, Vector3 to, float near_by, bool l
 	out["path"] = way;
 	out["expanded"] = int64_t(found.expanded);
 	out["reached"] = found.reached;
+	out["cut"] = found.cut;
 	out["error"] = why;
 	out["crossings"] = crossings;
 	return out;
@@ -2780,7 +2781,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_build", "chunks", "marker_sets"), &SwStorage::nav_build, DEFVAL(PackedInt32Array()));
 	ClassDB::bind_method(D_METHOD("nav_path", "from", "to", "near_by"), &SwStorage::nav_path, DEFVAL(0.0f));
 	ClassDB::bind_method(D_METHOD("nav_last"), &SwStorage::nav_last);
-	ClassDB::bind_method(D_METHOD("nav_search", "from", "to", "near_by", "links"), &SwStorage::nav_search, DEFVAL(0.0f), DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("nav_search", "from", "to", "near_by", "links", "most"), &SwStorage::nav_search, DEFVAL(0.0f), DEFVAL(false), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("nav_links"), &SwStorage::nav_links);
 	ClassDB::bind_method(D_METHOD("nav_version"), &SwStorage::nav_version);
 	ClassDB::bind_method(D_METHOD("nav_straight", "from", "to"), &SwStorage::nav_straight);

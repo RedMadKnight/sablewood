@@ -1456,6 +1456,7 @@ func tick(dt: float) -> void:
 	if "controlled" in hero and not bool(hero.get("controlled")):
 		hero_alive = false
 	var strangers := false
+	_places_left = int(Rules.num("fight.way_places", 4000))
 	for a in ambient.actors:
 		if a.get("held", false) or not is_instance_valid(a.node) or not (a.node as Node3D).visible:
 			continue
@@ -1526,6 +1527,8 @@ func tick(dt: float) -> void:
 					continue
 				if a.path_i < (a.path as PackedVector3Array).size():
 					ambient._step(a, dt)
+				elif float(f.get("home_left", 0.0)) > 1.0:   # the way ended before his place
+					_go_home(a, f)
 				else:
 					f.state = "idle"
 					a.walk = f.was_walk
@@ -1537,8 +1540,9 @@ func tick(dt: float) -> void:
 				if a.has("arena") and float(a.arena.leash) > 0.0:
 					let_go = hero_at.distance_to(a.arena.home) > float(a.arena.leash)
 				if not hero_alive or let_go:
-					a.path = ambient._route(node.position, f.home)
-					a.path_i = 1
+					f["home_left"] = INF     # not asked yet
+					a.path = PackedVector3Array()
+					_go_home(a, f)
 					a.speed = float(m.walk) if float(m.walk) > 0.0 else float(f.was_speed)
 					f.state = "home"
 					ambient._play(a, "walk")
@@ -1571,10 +1575,16 @@ func tick(dt: float) -> void:
 					_stand(a)
 				else:
 					f.repath -= dt
-					if f.repath <= 0.0:
-						f.repath = REPATH
-						a.path = ambient._route(node.position, hero_at)
-						a.path_i = 1
+					if f.repath <= 0.0 and _places_left > 0 and not _shut_off(a, f, hero_at):
+						var way := _way(a, hero_at)
+						f.repath = REPATH if way.reached else maxf(REPATH, Rules.num("fight.repath_shut", 2.0))
+						if way.reached:
+							f.erase("shut")
+						else:
+							if not f.has("shut"):
+								print("combat: %d has no way to the hero from %s to %s (%s, %d places); it goes as near as it can, %d points" % [int(a.get("actor", -1)),
+									node.position.snapped(Vector3.ONE * 0.1), hero_at.snapped(Vector3.ONE * 0.1), "cut short" if way.get("cut", false) else "closed", int(way.expanded), (way.path as PackedVector3Array).size()])
+							f["shut"] = {"to": hero_at, "from": node.position, "grid": _grid_no()}
 					a.speed = (float(m.run) if float(m.run) > 0.0 else float(f.was_speed)) * States.pace(a, stats.numbers_of_states())
 					if a.path_i < (a.path as PackedVector3Array).size():
 						ambient._step(a, dt)
@@ -1583,6 +1593,50 @@ func tick(dt: float) -> void:
 						ambient._play(a, "idle")
 	if strangers and not (busy.is_valid() and busy.call()):      # asked for, so that the job under way ends sooner
 		meet_waiting()
+
+
+# ---- the monsters' ways ----
+# All of it ours. A search is held to fight.way_places places, and once so many were gone through in a frame the other
+# monsters ask in the next ones. That nothing leads to the hero is kept till he has moved by 1 m, the monster has (once
+# it is as near as it can come), or the walk grid is another: a goal that is closed sends a search over all the ground.
+var _places_left := 0
+
+
+func _grid_no() -> int:
+	var store = ambient.get("storage")
+	return int(store.nav_version()) if store != null and store.has_method("nav_version") else 0
+
+
+func _way(a: Dictionary, to: Vector3) -> Dictionary:
+	var way: Dictionary = ambient.way_near((a.node as Node3D).position, to, int(Rules.num("fight.way_places", 4000)))
+	_places_left -= int(way.expanded)
+	a.path = way.path
+	a.path_i = 1
+	return way
+
+
+func _shut_off(a: Dictionary, f: Dictionary, to: Vector3) -> bool:
+	if not f.has("shut"):
+		return false
+	var s: Dictionary = f.shut
+	return s.grid == _grid_no() and (s.to as Vector3).distance_to(to) < 1.0 \
+		and (a.path_i < (a.path as PackedVector3Array).size() or (s.from as Vector3).distance_to((a.node as Node3D).position) < 1.0)
+
+
+# Home, by stretches where the way is longer than a search is held to. When a stretch brings it no nearer (1 m), its
+# place is from now on where it stands: else it would turn on the hero and let go of him again, a search each time.
+func _go_home(a: Dictionary, f: Dictionary) -> void:
+	if _places_left <= 0:
+		return   # in the next frame
+	var at: Vector3 = (a.node as Node3D).position
+	var left := at.distance_to(f.home)
+	if float(f.home_left) < INF and left > float(f.home_left) - 1.0:
+		print("combat: %d has no way home from %s to %s; it stays" % [int(a.get("actor", -1)), at.snapped(Vector3.ONE * 0.1), (f.home as Vector3).snapped(Vector3.ONE * 0.1)])
+		f.home = at
+		f.home_left = 0.0
+		return
+	var way := _way(a, f.home)
+	f.home_left = 0.0 if way.reached else left
 
 
 func _blow(a: Dictionary, atk: Dictionary) -> void:

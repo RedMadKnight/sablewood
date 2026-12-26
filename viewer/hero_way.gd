@@ -14,10 +14,13 @@ static func beside(storage) -> bool:
 
 
 ## {path, expanded, reached, error}; `near_by` as nav_path's. `over`: over traversals too (traversal.gd), those of the
-## path under "crossings".
-static func search(storage, from: Vector3, to: Vector3, near_by := 0.0, over := false) -> Dictionary:
+## path under "crossings". `most`: no more places gone through than this (0: to the end). A goal that nothing leads to
+## sends a search over all the ground that stands, 30 to 400 ms of it; "cut" tells that it ended before that.
+static func search(storage, from: Vector3, to: Vector3, near_by := 0.0, over := false, most := 0) -> Dictionary:
 	var r := {}
-	if beside(storage):
+	if most > 0 and beside(storage) and storage.get_method_argument_count("nav_search") >= 5:
+		r = storage.nav_search(from, to, near_by, over, most)
+	elif beside(storage):
 		r = storage.nav_search(from, to, near_by, true) if over else storage.nav_search(from, to, near_by)
 	else:
 		r["path"] = storage.nav_path(from, to, near_by)
@@ -32,20 +35,26 @@ static func search(storage, from: Vector3, to: Vector3, near_by := 0.0, over := 
 
 
 ## The way `q` asks for: {from, targets, near_by, over (search)}, and with `each` the first of the targets that a way leads to
-## (the floors under the cursor), else the first target. With `far` one search only (hero.gd _far_place).
+## (the floors under the cursor), else the first target. With `far` one search only (hero.gd _far_place). With `most` a
+## search that is cut short (see search) ends it all, and is given back as it is.
 static func find(storage, q: Dictionary) -> Dictionary:
 	var from: Vector3 = q.from
 	var over: bool = q.get("over", false)
+	var most: int = q.get("most", 0)
 	if q.get("far", false):
 		return search(storage, from, q.targets[0], q.near_by, over)
 	if q.get("each", false):
 		for t: Vector3 in q.targets:
-			var r := search(storage, from, t, 0.0, over)
+			var r := search(storage, from, t, 0.0, over, most)
+			if r.get("cut", false):
+				return r
 			if (r.path as PackedVector3Array).size() >= 2:
 				r["target"] = t
 				return r
 	var target: Vector3 = q.targets[0]
-	var out := search(storage, from, target, q.near_by, over)
+	var out := search(storage, from, target, q.near_by, over, most)
+	if out.get("cut", false):
+		return out
 	if ((out.path as PackedVector3Array).size() < 2 or not out.reached) and (out.reached or int(out.expanded) <= POCKET):
 		# the hero may stand in a pocket of the grid (pushed into a prop's edge): try from
 		# points round him, up to 1.5 m away (ours)
@@ -55,7 +64,7 @@ static func find(storage, q: Dictionary) -> Dictionary:
 			var found := {}
 			for k in 8:
 				var a := TAU * k / 8.0
-				var one := search(storage, from + Vector3(cos(a) * r, sin(a) * r, 0), target, q.near_by, over)
+				var one := search(storage, from + Vector3(cos(a) * r, sin(a) * r, 0), target, q.near_by, over, most)
 				open_ground = not one.reached and int(one.expanded) > POCKET
 				if (one.path as PackedVector3Array).size() >= 2 and (one.reached or open_ground):
 					found = one

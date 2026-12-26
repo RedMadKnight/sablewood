@@ -681,7 +681,7 @@ std::vector<std::array<float, 3>> NavGrid::find_path(const std::array<float, 3> 
 													  float near_by, Found *found, std::vector<Crossing> *over) const {
 	std::vector<std::array<float, 3>> path;
 	auto tell = [&](size_t went, bool there) {
-		if (found) found->expanded = went, found->reached = there;
+		if (found) found->expanded = went, found->reached = there, found->cut = false;
 		else last_expanded = went, last_reached = there;
 	};
 	tell(0, false);
@@ -770,6 +770,7 @@ std::vector<std::array<float, 3>> NavGrid::find_path(const std::array<float, 3> 
 		}
 	}
 	tell(expanded, reached);
+	if (found) found->cut = !reached && !open.empty();
 	if (reached_out && !found)
 		for (auto &kv : seen) {
 			Node n = node_of(kv.first);

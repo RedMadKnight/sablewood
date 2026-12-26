@@ -153,7 +153,7 @@ func click(screen: Vector2) -> bool:
 		return false
 	far_target = Vector3.INF
 	_rounds = 0
-	_ask_way({"targets": hits, "each": true, "near_by": GOAL_REACH, "to": hits[0]})
+	_ask_way({"targets": hits, "each": true, "near_by": _as_near(hits[0]), "to": hits[0]})
 	return true
 
 
@@ -193,7 +193,8 @@ func _strike_if_near(dt := 0.0) -> bool:
 		if dt > 0.0 and _chase_in <= 0.0 and attacking <= 0.0:
 			_chase_in = Rules.num("fight.chase_repath", 0.4)
 			_chasing = true
-			go_to((a.node as Node3D).position)
+			if not _closed((a.node as Node3D).position):
+				go_to((a.node as Node3D).position)
 		return false
 	if attacking > 0.0 or evade_busy():
 		return false
@@ -923,8 +924,26 @@ func go_to(target: Vector3, far := false) -> void:
 	# The target itself may be where no one walks: a person stands on a stage or behind a counter
 	# (Nevesk's Vani and Oswen by the stocks, 0.8 m over the square), and the game's hero talks from
 	# where he can stand, within the NPC's interact distance: the search that finds the target
-	# closed gives the way to the nearest place by it (ours: GOAL_REACH).
-	_ask_way({"targets": [target], "near_by": GOAL_REACH, "to": target})
+	# closed gives the way to the nearest place by it.
+	_ask_way({"targets": [target], "near_by": _as_near(target), "to": target})
+
+
+# How far from a target that nothing leads to he may still be brought: OURS, anywhere nearer to it than he stands
+# (rule play.go_as_near), else GOAL_REACH.
+func _as_near(target: Vector3) -> float:
+	return maxf(GOAL_REACH, position.distance_to(target)) if Rules.flag("play.go_as_near", true) else GOAL_REACH
+
+
+# The last target no way was found to, kept so that a chase does not look for the same again and again: till it has
+# moved, or he has, by 1 m (ours), or the walk grid is another.
+var _shut := {}
+func _closed(to: Vector3) -> bool:
+	return not _shut.is_empty() and _shut.grid == _grid_no() and (_shut.to as Vector3).distance_to(to) < 1.0 \
+		and (_shut.from as Vector3).distance_to(position) < 1.0
+
+
+func _grid_no() -> int:
+	return int(storage.nav_version()) if storage != null and storage.has_method("nav_version") else 0
 
 
 # ---- the way, found beside the play ----
@@ -1023,8 +1042,14 @@ func _ask_way(q: Dictionary) -> void:
 	_way_to = to
 	_way_waits = beside
 	if not beside:
-		_take_way(HeroWay.find(storage, q), q)
-		return
+		# a near one at once, but no longer than so many places take: past that it is looked for beside the play too
+		q["most"] = int(Rules.num("play.way_places", 4000)) if HeroWay.beside(storage) and is_inside_tree() else 0
+		var r := HeroWay.find(storage, q)
+		q.erase("most")
+		if not r.get("cut", false):
+			_take_way(r, q)
+			return
+		_way_waits = true
 	if not same:
 		var ahead := Vector3(to.x - position.x, to.y - position.y, 0).limit_length(Rules.num("play.way_run_on", 6.0))
 		path = storage.nav_straight(position, position + ahead)
@@ -1099,6 +1124,7 @@ func _take_way(r: Dictionary, q: Dictionary) -> void:
 	if OS.get_cmdline_user_args().has("--path-check"):
 		_path_check()
 	if path.size() < 2:
+		_shut = {"to": target, "from": position, "grid": _grid_no()}
 		# no way there (another world, no floor): the walk ends at once
 		path = PackedVector3Array()
 		arrived.emit.call_deferred()
@@ -1283,6 +1309,7 @@ func _slide(move: Vector3) -> Vector3:
 # any side at all) the old rule holds, so that he is never held there.
 const LEVEL_STEP := 0.25
 const ASK_AGAIN := 2000
+const STEP_PLACES := 1000     # ours
 var _step_ok := {}
 func _grid_allows(to: Vector3) -> bool:
 	var key := "%d:%d:%d>%d:%d:%d" % [roundi(position.x * 2), roundi(position.y * 2), roundi(position.z * 2), roundi(to.x * 2), roundi(to.y * 2), roundi(to.z * 2)]
@@ -1306,7 +1333,8 @@ func _grid_allows(to: Vector3) -> bool:
 
 
 func _short_way(a: Vector3, b: Vector3) -> bool:
-	var p: PackedVector3Array = storage.nav_path(a, b)
+	# so short a way is found among few places; without an end a step to where no way leads sent the search over all the ground
+	var p: PackedVector3Array = HeroWay.search(storage, a, b, 0.0, false, STEP_PLACES).path
 	if p.size() < 2:
 		return false
 	var l := 0.0

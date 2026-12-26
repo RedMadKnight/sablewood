@@ -21,6 +21,7 @@ const AreaSound = preload("res://viewer/area_sound.gd")
 const Traversal = preload("res://viewer/traversal.gd")
 
 const WANDER := 6.0          # metres from home a wanderer may go
+const WANDER_PLACES := 2000  # ours: a way no longer than twice that is found among so many
 const CLIMB := 0.6           # metres a push may rise or fall
 const HERO_RADIUS := 0.45
 
@@ -744,48 +745,26 @@ func lead(a: Dictionary, dest: Vector3, via = null) -> bool:
 
 
 var _route_over := []    # the traversals of the ways lead() has taken
-var _tried_over := []    # those of the way _route_path found last
-func _route_path(from: Vector3, dest: Vector3) -> PackedVector3Array:
-	_tried_over = []
-	if not Traversal.on(storage):
-		return storage.nav_path(from, dest)
-	var r: Dictionary = storage.nav_search(from, dest, 0.0, true)
-	_tried_over = r.get("crossings", [])
-	return r.path
-
-
+const HeroWay = preload("res://viewer/hero_way.gd")
+# The way to the place `dest`, or, when the person or the place is in a pocket of the grid, to the nearest place by it
+# (LEAD_REACH m, ours; hero_way.gd find). (The place itself may lie under a prop, where the grid's nearest floor is the
+# prop's top: the way must end at the place's own height, LEVEL m.) Every pair of 8 points round the one and 9 round the
+# other used to be tried, each a search over all the ground when nothing leads there: 28 to 40 ms, 360 times.
 func _route(from: Vector3, dest: Vector3) -> PackedVector3Array:
-	var path := _route_path(from, dest)
-	var over := _tried_over
-	# the person or the place may be in a pocket of the grid (as the hero, hero.gd go_to): from
-	# and to points round them, up to 1.5 m away (ours), the shortest way
-	var best_len := INF
-	# (the place itself may lie under a prop, where the grid's nearest floor is the prop's top:
-	# a goal is taken only where the floor is at the place's own height, LEVEL m)
 	const LEVEL := 0.5
-	for r in ([] if path.size() >= 2 else [0.5, 1.0, 1.5, 2.0, 2.5]):
-		for i in 8:
-			for j in 9:
-				var s: Vector3 = from + Vector3(cos(TAU * i / 8.0), sin(TAU * i / 8.0), 0) * minf(r, 1.5)
-				var e: Vector3 = dest + (Vector3(cos(TAU * j / 8.0), sin(TAU * j / 8.0), 0) * r if j < 8 else Vector3.ZERO)
-				var fl = storage.nav_floor(e, 0)
-				if fl == null or absf((fl as Vector3).z - dest.z) > LEVEL:
-					continue
-				e = fl
-				var p := _route_path(s, e)
-				if p.size() < 2:
-					continue
-				var l := 0.0
-				for q in range(1, p.size()):
-					l += p[q].distance_to(p[q - 1])
-				if l < best_len:
-					best_len = l
-					path = p
-					over = _tried_over
-		if best_len < INF:
-			break
-	_route_over.append_array(over)
+	const LEAD_REACH := 2.5
+	var r := HeroWay.find(storage, {"from": from, "targets": [dest], "near_by": LEAD_REACH, "over": Traversal.on(storage)})
+	var path: PackedVector3Array = r.path
+	if path.size() < 2 or (not r.reached and absf(path[-1].z - dest.z) > LEVEL):
+		return PackedVector3Array()
+	_route_over.append_array(r.get("crossings", []))
 	return path
+
+
+## A monster's way (combat.gd): one search, held to `most` places; where none leads to `dest` or it was cut short, the way
+## to the place nearest to it that was come to. {path, reached, cut, expanded}.
+func way_near(from: Vector3, dest: Vector3, most: int) -> Dictionary:
+	return HeroWay.search(storage, from, dest, from.distance_to(dest), Traversal.on(storage), most)
 
 
 # ---------------------------------------------------------------- the breaking of a thing of bodies.gd
@@ -1208,7 +1187,7 @@ func _pick_goal(a: Dictionary) -> void:
 		var f = storage.nav_floor(aim, 2)
 		if f == null or absf((f as Vector3).z - (a.home as Vector3).z) > 2.0:
 			continue
-		var path: PackedVector3Array = storage.nav_path(node.position, f)
+		var path: PackedVector3Array = HeroWay.search(storage, node.position, f, 0.0, false, WANDER_PLACES).path
 		if path.size() < 2:
 			continue
 		var length := 0.0
