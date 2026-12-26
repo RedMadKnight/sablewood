@@ -380,10 +380,11 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 					// the inn's 803 carry 10; 53519 of the set's others have 0x7fff0000.
 					if (auto pv = i.find("unk_334eb2d")) {
 						const uint32_t v = uint32_t(pv->as_int(0));
-						if ((v >> 16) != 0x7fff && (v & 0xffff) != 0) {
-							x.fade_method = int(v & 0xffff);
-							x.fade_group = int(v >> 16);
-						}
+						// The method stands without a group too (three cedars of N12_E03: 0x7fff0001), and
+						// "none" is an answer: the marker is not asked then (four hay bales of N13_E02).
+						x.fade_baked = true;
+						x.fade_method = int(v & 0xffff);
+						if ((v >> 16) != 0x7fff && x.fade_method != 0) x.fade_group = int(v >> 16);
 					}
 					if (auto h = i.find("tIGCHideSettings"))
 						if (auto g2 = h->find("nHideGroup")) x.hide_group = int(g2->as_int(0));
@@ -964,11 +965,11 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 		expand(top, Frame{}, 0);
 	}
 	// G7: fade groups. An instance names the marker it was made from; that marker's tPrefabData
-	// gives eFadeMethod and nFadeGroup (eFadeMethod 4: faded by group, as the inn's walls and roof).
+	// gives eFadeMethod and nFadeGroup (3 and 4: the methods the baked things with a group have).
 	{
 		std::map<int32_t, std::vector<std::pair<int, int>>> groups;  // marker set -> (fade method, fade group) per marker
 		for (auto &i : s.instances) {
-			if (i.source_set <= 0 || i.source_index < 0 || i.fade_method != 0) continue;
+			if (i.source_set <= 0 || i.source_index < 0 || i.fade_baked) continue;
 			auto it = groups.find(i.source_set);
 			if (it == groups.end()) {
 				std::vector<std::pair<int, int>> g;
@@ -981,7 +982,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 									auto fm = pd->find("eFadeMethod");
 									auto ng = pd->find("nFadeGroup");
 									if (fm) method = int(fm->as_int(0));
-									if (method == 4 && ng) fg = int(ng->as_int(0));
+									if ((method == 3 || method == 4) && ng) fg = int(ng->as_int(0));
 								}
 								g.push_back({method, fg});
 							}

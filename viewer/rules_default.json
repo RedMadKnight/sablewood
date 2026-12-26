@@ -755,6 +755,8 @@
 	"world.roof_mid_height": {"value": 2.6, "min": 0, "max": 20, "step": 0.1, "text": "Świat: element, którego środek leży niżej niż tyle metrów nad stopami bohatera, nie jest chowany jako dach."},
 	"world.layer2_normals": {"value": true, "text": "Świat: druga warstwa skał (śnieg, mech) ze swoją rzeźbą, szorstkością i cieniem we wgłębieniach; wyłączone: gładka."},
 	"world.layer2_weight_by_normals": {"value": true, "text": "Świat: śnieg i mech na skałach układają się według drobnej rzeźby skały (nasze odczytanie); wyłączone: według samego kształtu bryły."},
+	"world.hide_mode": {"value": 1, "min": 0, "max": 2, "step": 1, "text": "Świat: co znika przed bohaterem. 0: tylko rzeczy z grupą zanikania z plików gry; 1: tak samo, a gdy bohater jest cały zasłonięty, także to, co go zasłania; 2: wszystko, co stoi na linii kamery (dotychczasowe)."},
+	"world.hide_over_volumes": {"value": false, "text": "Świat: w strefie zanikania chować też rzeczy bez grupy, które wiszą nad bohaterem (np. deski dachu); wyłączenie działa przy world.hide_mode 0 i 1."},
 	"world.roof_margin": {"value": 3.0, "min": 0, "max": 20, "step": 0.1, "text": "Świat: o ile metrów dach może wystawać poza pomieszczenie i nadal być chowany razem z nim."},
 	"weather.gravity": {"value": 9.8, "min": 0, "max": 50, "step": 0.1, "text": "Pogoda: przyspieszenie opadania cząstek (m/s²) przy mnożniku grawitacji 1."},
 	"weather.most_particles": {"value": 400, "min": 1, "max": 5000, "step": 10, "text": "Pogoda: najwięcej cząstek jednego efektu pogody."},

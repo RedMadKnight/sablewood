@@ -2019,6 +2019,8 @@ func _fade_by_volumes() -> void:
 		var n = _roof_hidden[k].node
 		if is_instance_valid(n) and (n as Node).has_meta("fade_group"):
 			want[int((n as Node).get_meta("fade_group"))] = "a prop before the hero"
+		elif is_instance_valid(n) and Rules.whole("world.hide_mode", 1) < 2 and _fade_group_of(n) != 0:
+			want[_fade_group_of(n)] = "a prop before the hero"
 	for g in want:
 		# every tick: props that streamed in since, and those the line-of-sight cut showed again
 		var out: Array = _fade_out.get(g, [])
@@ -2119,6 +2121,9 @@ func _cut_step(until: int) -> bool:
 func _cut_done() -> void:
 	var p: Vector3 = _cut.p
 	var over: Dictionary = _cut.over   # [node, instance or -1] -> its entry
+	var mode := Rules.whole("world.hide_mode", 1)
+	if mode < 2:
+		over = _by_records(over, mode)
 	_cut = {}
 	# Indoors: the hero stands in a fade volume (a building's inside, _fade_by_volumes). The volume's
 	# fade group goes there; here goes what stands over him and is in no group (in the prologue's
@@ -2126,7 +2131,7 @@ func _cut_done() -> void:
 	# ROOF_CUT_HEIGHT m over his feet and whose middle lies over the volume's box grown by
 	# ROOF_MARGIN m. Ours: the heights and the margin (the cutscene player cuts the same way,
 	# igc_player.gd CUT_HEIGHT); what hides those pieces in the game is not found in the data.
-	for v in _inside_volumes:
+	for v in _inside_volumes if mode >= 2 or Rules.flag("world.hide_over_volumes", false) else []:
 		var h: Vector3 = v.half
 		var reach := maxf(h.x, h.y) + ROOF_MARGIN
 		var at: Vector3 = v.at
@@ -2172,6 +2177,50 @@ func _cut_done() -> void:
 		elif not _roof_hidden.has(k):
 			_roof_show(over[k], false)
 	_roof_hidden = over
+
+
+# The fade group a mesh was placed under (0: none): on the placed thing, which may hold the mesh.
+func _fade_group_of(n: Node) -> int:
+	while n != null and n != world:
+		if n.has_meta("fade_group"):
+			return int(n.get_meta("fade_group"))
+		n = n.get_parent()
+	return 0
+
+
+# Rule world.hide_mode below 2. Of what stands before the hero, only a thing with a fade group goes.
+# HYPOTHESIS: a baked thing without one (unk_334eb2d 0x7fff0000, eFadeMethod 0: 9000 of the 9932
+# things of N12_E03) is never faded. OURS, mode 1: when such things cover all three points of him,
+# the ones on those lines go too, so that he is not lost behind a rock.
+func _by_records(over: Dictionary, mode: int) -> Dictionary:
+	var out := {}
+	var loose := {}
+	var covered := 0
+	for k in over:
+		var e: Dictionary = over[k]
+		if not is_instance_valid(e.node):
+			continue
+		if _fade_group_of(e.node) != 0:
+			out[k] = e
+		elif mode == 1:
+			loose[k] = e
+			covered |= _lines_hidden(e, _cut.p, _cut.cam, _cut.inv)
+	if covered == 7:
+		out.merge(loose)
+	return out
+
+
+# Which of the three lines to the hero (OCCLUDE_RISE; bits 1, 2 and 4) a mesh _hides_hero found stands in.
+func _lines_hidden(e: Dictionary, p: Vector3, cam: Vector3, inv: Transform3D) -> int:
+	var tm: TriangleMesh = _tri_meshes.get(e.mesh)
+	if tm == null:
+		return 0
+	var to_local := (inv * (e.node as Node3D).global_transform if int(e.i) < 0 else e.xf as Transform3D).affine_inverse()
+	var out := 0
+	for i in 3:
+		if not tm.intersect_segment(to_local * (p + Vector3(0, 0, float(OCCLUDE_RISE[i]))), to_local * cam).is_empty():
+			out |= 1 << i
+	return out
 
 
 # A mesh that may stand before the hero, under the 8 m cells of its box: a node (i < 0) or one instance
