@@ -260,7 +260,8 @@ static func effect_kind(storage, id: int) -> int:
 	if not _tex(m, 97).is_empty() and not _tex(m, 149).is_empty():
 		return 1
 	if _shader_name(m).begins_with("vfx_actor_blend_uber_unlit") and not _tex(m, 11).is_empty() and not _tex(m, 12).is_empty():
-		return 2
+		# one with a colour texture of its own (slot 1) keeps the model's material, as A9n does
+		return 2 if _tex(m, 1).is_empty() or not Rules.flag("effects.blend_unlit_by_mask", true) else 0
 	return 0
 
 
@@ -303,6 +304,9 @@ static func blend_unlit_material(storage, id: int) -> ShaderMaterial:
 	mat.shader = preload("res://viewer/vfx_blend_unlit.gdshader")
 	mat.set_shader_parameter("gradient", grad)
 	mat.set_shader_parameter("mask", mask)
+	mat.set_shader_parameter("gradient_edge", grad)
+	mat.set_shader_parameter("mask_edge", mask)
+	mat.set_shader_parameter("mask_xf", _slot_xf(_tex(m, 12)))
 	var n1 := _tex(m, 97) if not _tex(m, 97).is_empty() else _tex(m, 94)
 	var t1 := _slot_texture(storage, n1)
 	if t1 != null:
@@ -330,6 +334,15 @@ static func blend_unlit_material(storage, id: int) -> ShaderMaterial:
 	mat.set_shader_parameter("white2", float(v.get("Noise 2 - Alpha lerp to white", 0.0)))
 	mat.set_shader_parameter("alpha_brightness", float(v.get("Alpha Brightness Global", 1.0)))
 	mat.set_shader_parameter("color_intensity", float(v.get("Color Intensity", 1.0)))
+	mat.set_shader_parameter("alpha_noise", float(v.get("Alpha Noise Multiplier", 1.0)))
+	var tint = v.get("Color Global Tint", [1, 1, 1, 1])   # a Vector4, not a Color: linear already
+	if tint is Array and (tint as Array).size() >= 4:
+		mat.set_shader_parameter("tint", Vector4(float(tint[0]), float(tint[1]), float(tint[2]), float(tint[3])))
+	mat.set_shader_parameter("along", int(v.get("zSwitch Actor Color Method", 0)) == 2)
+	mat.set_shader_parameter("row", float(v.get("Color Gradient V", 0.0)))
+	mat.set_shader_parameter("by_mask", Rules.flag("effects.blend_unlit_by_mask", true))
+	mat.set_shader_parameter("motion", Rules.num("effects.blend_unlit_motion", 1.0))
+	mat.set_shader_parameter("distort_gain", Rules.num("effects.blend_unlit_distort", 1.0))
 	mat.set_shader_parameter("alpha_gain", Rules.num("effects.blend_unlit_alpha", 4.0))
 	mat.set_shader_parameter("colour_gain", Rules.num("effects.blend_unlit_colour", 1.0))
 	return mat

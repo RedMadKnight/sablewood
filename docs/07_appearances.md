@@ -233,8 +233,9 @@ In the sample (`swprobe attach`), 226 of 2,717 drawn meshes at LOD 0, look 0 hav
 - **Alpha** = mask x noise 1 x noise 2 x "Alpha Brightness Global" x "Alpha Noise Multiplier"; "Noise 1 - Alpha lerp to white" and "Noise 2 - ..." bring each noise nearer to white.
 - **Colour.** With "zSwitch Actor Color Method" = 2, slot 11 is a gradient: the column is mask x noises, the row "Color Gradient V". Of 5,654 such materials 90% name a gradient there; with other values 21% of 730 do, and slot 11 is drawn as a picture. "Color Intensity" multiplies it, and over 1 the whole colour is brought down.
 - `appearance_glb` puts these together into one picture, up to 256 a side, which does not move.
+- In play the unlit ones (`vfx_actor_blend_uber_unlit*`) get a material that does move: `viewer/vfx_blend_unlit.gdshader`, the same rule, with each slot's speed from its `ptTexAnim[0]` (`unk_803e8a7` along U, `unk_42b1708` along V; repeats a second: HYPOTHESIS) and the UV distortion of slot 105. "Color Global Tint" multiplies the colour in both. `effects.blend_unlit_by_mask` off brings back the reading before it. The lit ones (manes, capes) stand still.
 - **Blending.** The shader record says how it is mixed: `ShaderMapDefinition.hOptionalShaderMapFields.snoMedDefault` names a `ShaderDefinition`, whose `ptPasses[].tRenderParams.arAlphaBlend` holds it. All ten `vfx_actor_blend_uber_*` shaders read have `eBlendOp` 1, `eSrcBlendFactor` 5, `eDestBlendFactor` 6. We read that as ordinary transparency, not added light (the numbers are those of Direct3D: HYPOTHESIS).
-- **Not used:** the scroll of the noises, the UV distortion (105), the Fresnel values, "Alpha Dissolve" (as a threshold it ate the mane of `mnt_stor065_horse`) and the emissive multiplier.
+- **Not used in the picture:** the scroll of the noises and the UV distortion (105). **Not used anywhere:** the Fresnel values, "Alpha Dissolve" (as a threshold it ate the mane of `mnt_stor065_horse`) and the emissive multiplier.
 
 **A9g. Layered world materials.** Rocks and cliffs use `scene_def_global_layered_*` shaders. These have no colour texture of their own (slot 1), only:
 

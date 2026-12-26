@@ -28,6 +28,7 @@ extends RefCounted
 
 const HeroBody = preload("res://viewer/hero_body.gd")
 const Rules = preload("res://viewer/rules.gd")
+const IgcMat = preload("res://viewer/igc_materials.gd")
 const SaveGame = preload("res://viewer/save_game.gd")
 
 # inventory.gd's slot for each of the wardrobe's five lists, in the native call's order.
@@ -119,9 +120,41 @@ static func read(storage, actor: int, inventory) -> Dictionary:
 	var keys := []
 	for p in parts:
 		keys.append(str(int(p.appearance)))
+	var hands := held(storage, inventory)
 	return {"info": info, "parts": parts, "glbs": glbs, "keys": keys, "styles": st.styles, "found": st.found, "missing": st.missing,
-		"hardpoints": storage.model_info(int(info.get("appearance", -1))).get("hardpoints", []), "held": held(storage, inventory),
+		"fx": _effects(storage, glbs + hands.map(func(h): return h.get("glb", PackedByteArray()))),
+		"hardpoints": storage.model_info(int(info.get("appearance", -1))).get("hardpoints", []), "held": hands,
 		"class_slot": _class_slot(storage, actor), "female": String(storage.sno_info(actor).get("name", "")).ends_with("F")}
+
+
+# The glowing blend surfaces of these models (igc_materials.gd effect_kind 2) with their moving
+# material, as the world's look gives them (scenes.gd _vat_step): {"ids", "mats"} for vat_pass.
+# Without it a thing put on in play kept the model's still picture until the next such look.
+# Called where read() is: on the one worker.
+static var _fx_ids := {}                 # material record -> effect_kind, read once
+static var _fx_mats := {}                # "b<record>" -> its material
+
+static func _effects(storage, glbs: Array) -> Dictionary:
+	var out := {"ids": {}, "mats": {}}
+	if not Rules.flag("effects.blend_unlit_by_mask", true):
+		return out
+	for glb: PackedByteArray in glbs:
+		for id in IgcMat.glb_materials(glb):
+			var key := "b%d" % id
+			if not _fx_ids.has(id):
+				_fx_ids[id] = IgcMat.effect_kind(storage, id)
+				if int(_fx_ids[id]) == 2:
+					_fx_mats[key] = IgcMat.blend_unlit_material(storage, id)
+			if int(_fx_ids[id]) == 2:
+				out.ids[id] = 2
+				out.mats[key] = _fx_mats[key]
+	return out
+
+
+static func _show_effects(body: Node3D, data: Dictionary) -> void:
+	var fx: Dictionary = data.get("fx", {})
+	if not (fx.get("ids", {}) as Dictionary).is_empty():
+		IgcMat.vat_pass(null, body, fx.ids, fx.mats, true)
 
 
 # ActorDefinition.ptPlayerData[0].ePlayerClass of a hero's actor: the class's place in the
@@ -234,6 +267,7 @@ static func make(data: Dictionary) -> Node3D:
 		return null
 	var body := HeroBody.assemble(glbs, data.get("info", {}), data.get("keys", []))
 	hold(body, data)
+	_show_effects(body, data)
 	return body
 
 
@@ -276,6 +310,7 @@ static func redress(holder: Node3D, data: Dictionary) -> Node3D:
 	holder.add_child(body)
 	holder.move_child(body, 0)
 	hold(body, data)
+	_show_effects(body, data)
 	# The clips' tracks name the skeleton by its path under the holder (clip_anim.gd). The base
 	# part's node may come back under another name (a node with an engine-given name, "@Node3D@12",
 	# is named anew when it enters another parent), so the tracks are pointed at where the
