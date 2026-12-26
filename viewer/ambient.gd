@@ -1045,7 +1045,6 @@ var feet := Feet.new()
 
 
 func _went(a: Dictionary, n: int) -> void:
-	feet.walked(a.node, a)
 	if _where.other(actors) or n >= actors.size() or not is_same(actors[n], a):
 		_look_where()
 	else:
@@ -1164,6 +1163,7 @@ func _cross(a: Dictionary, dt: float) -> void:
 
 func _step(a: Dictionary, dt: float) -> void:
 	var node: Node3D = a.node
+	feet.walked(node, a)   # (a monster that fights is stepped by combat.gd)
 	var left: float = a.speed * dt
 	var path: PackedVector3Array = a.path
 	while left > 0.0 and a.path_i < path.size():
