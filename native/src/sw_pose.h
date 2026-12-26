@@ -7,6 +7,7 @@
 #include <godot_cpp/classes/skeleton3d.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
+#include <godot_cpp/variant/packed_float64_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
 #include <godot_cpp/variant/transform3d.hpp>
@@ -30,6 +31,8 @@ public:
 			double tracking, const godot::PackedFloat32Array &extra, bool fresh);
 	godot::PackedVector3Array cloth_particles() const;
 	int cloth_capsules() const { return int(caps_.size()); }
+	// All pieces' milliseconds since it was last asked: the places taken from the bones, the solving, the bones set.
+	godot::PackedFloat64Array cloth_times() const;
 
 protected:
 	static void _bind_methods();
@@ -46,6 +49,7 @@ private:
 	};
 	const godot::Transform3D &pose(godot::Skeleton3D *s, int bone);
 	godot::Vector3 skinned(godot::Skeleton3D *s, size_t v);
+	void place_followers(godot::Skeleton3D *s);
 
 	std::vector<godot::Vector3> bind_, pos_, prev_;
 	std::vector<double> inv_mass_, weights_, lengths_, tether_;
@@ -55,4 +59,11 @@ private:
 	std::vector<godot::Transform3D> poses_, rest_inv_;   // by bone; a pose is asked once a step
 	std::vector<char> posed_, rested_;
 	godot::Transform3D last_;
+	// each follower's bone's parent and whether that is a follower too; `plain_`: no follower hangs under one by way
+	// of another bone, so that every parent's place is known without asking the engine
+	std::vector<int> parent_of_;
+	std::vector<char> follows_;
+	std::vector<godot::Transform3D> placed_;
+	bool plain_ = false;
+	static double times_[3];
 };

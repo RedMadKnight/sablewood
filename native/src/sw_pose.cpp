@@ -5,9 +5,13 @@
 #include <godot_cpp/variant/quaternion.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 using namespace godot;
+
+double SwPose::times_[3] = {0, 0, 0};
+static double now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 void SwPose::follow(Skeleton3D *from, Skeleton3D *to, const PackedInt32Array &pairs) const {
 	if (!from || !to) return;
@@ -35,7 +39,7 @@ bool SwPose::cloth_setup(const Dictionary &cloth, const PackedInt32Array &driver
 	constraints_ = ints("constraints"), tangent_ = ints("tangent"), roots_ = ints("roots");
 	drivers_.assign(drivers.ptr(), drivers.ptr() + drivers.size());
 	followers_.assign(followers.ptr(), followers.ptr() + followers.size());
-	pos_.clear(), prev_.clear();
+	pos_.clear(), prev_.clear(), parent_of_.clear();
 	// a record whose parts do not fit each other is left to the script
 	if (!n || bind_.size() != n || inv_mass_.size() != n || weights_.size() != n * 4 || drivers_.size() != n * 4 || constraints_.size() < lengths_.size() * 2 ||
 			followers_.size() > n || tangent_.size() < followers_.size() || roots_.size() > n || tether_.size() < roots_.size())
@@ -83,6 +87,7 @@ Vector3 SwPose::skinned(Skeleton3D *s, size_t v) {
 int SwPose::cloth_step(Skeleton3D *s, double dt, const Vector3 &gravity, double drag, int iterations, double stiffness, double tracking,
 		const PackedFloat32Array &extra, bool fresh) {
 	if (!s || bind_.empty()) return 0;
+	const double t0 = now_ms();
 	const size_t n = bind_.size(), bones = size_t(s->get_bone_count());
 	for (int b : drivers_)
 		if (b >= int(bones)) return 0;
@@ -123,6 +128,7 @@ int SwPose::cloth_step(Skeleton3D *s, double dt, const Vector3 &gravity, double 
 		pos_[v] = inv_mass_[v] <= 0 ? skinned(s, v) : p + (p - prev_[v]) * real_t(keep) + fall;
 		prev_[v] = p;
 	}
+	const double t1 = now_ms();
 	int hits = 0;
 	for (int it = 0; it < iterations; ++it) {
 		for (size_t c = 0; c < lengths_.size(); ++c) {
@@ -162,18 +168,56 @@ int SwPose::cloth_step(Skeleton3D *s, double dt, const Vector3 &gravity, double 
 		}
 	}
 
+	const double t2 = now_ms();
+	place_followers(s);
+	const double t3 = now_ms();
+	times_[0] += t1 - t0, times_[1] += t2 - t1, times_[2] += t3 - t2;
+	return hits;
+}
+
+void SwPose::place_followers(Skeleton3D *s) {
+	const int bones = s->get_bone_count();
+	if (parent_of_.size() != followers_.size()) {
+		follows_.assign(size_t(bones), 0), placed_.assign(size_t(bones), Transform3D());
+		parent_of_.assign(followers_.size(), -1);
+		plain_ = true;
+		for (int b : followers_)
+			if (b >= 0 && b < bones) plain_ = plain_ && !follows_[size_t(b)], follows_[size_t(b)] = 1;
+		for (size_t v = 0; v < followers_.size(); ++v) {
+			const int b = followers_[v];
+			if (b < 0 || b >= bones) continue;
+			const int p = parent_of_[v] = s->get_bone_parent(b);
+			if (p >= 0 && !follows_[size_t(p)])
+				for (int up = s->get_bone_parent(p); up >= 0; up = s->get_bone_parent(up))
+					if (follows_[size_t(up)]) plain_ = false;
+		}
+	}
 	for (size_t v = 0; v < followers_.size(); ++v) {
 		const int b = followers_[v];
-		if (b < 0 || b >= int(bones)) continue;
+		if (b < 0 || b >= bones) continue;
 		Basis basis = s->get_bone_global_rest(b).basis;
 		if (tangent_[v] >= 0) {
 			const size_t t = size_t(tangent_[v]);
 			const Vector3 was = bind_[t] - bind_[v], now = pos_[t] - pos_[v];
 			if (was.length() > 1e-6 && now.length() > 1e-6) basis = Basis(Quaternion(was.normalized(), now.normalized())) * basis;
 		}
-		s->set_bone_global_pose(b, Transform3D(basis, pos_[v]));
+		placed_[size_t(b)] = Transform3D(basis, pos_[v]);
+		if (!plain_) s->set_bone_global_pose(b, placed_[size_t(b)]);
 	}
-	return hits;
+	if (!plain_) return;
+	for (size_t v = 0; v < followers_.size(); ++v) {   // (a parent that follows nothing is moved by none of these)
+		const int b = followers_[v];
+		if (b < 0 || b >= bones) continue;
+		const int p = parent_of_[v];
+		const Transform3D &at = placed_[size_t(b)];
+		s->set_bone_pose(b, p < 0 ? at : (follows_[size_t(p)] ? placed_[size_t(p)] : pose(s, p)).affine_inverse() * at);
+	}
+}
+
+PackedFloat64Array SwPose::cloth_times() const {
+	PackedFloat64Array out;
+	for (double &t : times_) out.push_back(t), t = 0;
+	return out;
 }
 
 PackedVector3Array SwPose::cloth_particles() const {
@@ -188,4 +232,5 @@ void SwPose::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("cloth_step", "skeleton", "dt", "gravity", "drag", "iterations", "stiffness", "tracking", "extra", "fresh"), &SwPose::cloth_step);
 	ClassDB::bind_method(D_METHOD("cloth_particles"), &SwPose::cloth_particles);
 	ClassDB::bind_method(D_METHOD("cloth_capsules"), &SwPose::cloth_capsules);
+	ClassDB::bind_method(D_METHOD("cloth_times"), &SwPose::cloth_times);
 }
