@@ -19,6 +19,7 @@ static var BOX: float = Rules.num("decals.box", 2.0)            # ours (rule dec
 static var FAR: float = Rules.num("decals.far", 45.0)           # ours (rule decals.far): a decal starts to fade at this distance from the camera
 static var FAR_FADE: float = Rules.num("decals.far_fade", 10.0)      # ours (rule decals.far_fade)
 static var TEX_MAX: int = Rules.whole("decals.tex_max", 512)        # ours (rule decals.tex_max)
+static var BLOCKS: bool = Rules.flag("memory.decal_blocks", true) and Rules.flag("memory.texture_blocks", true)   # ours: pictures kept in the game's own blocks (_blocks)
 const GROUND_LAYER := 2     # ours: the render layer the ground fields carry, the one decals fall on
 const SLOT_COLOR := 1
 const SLOT_NORMAL := 3
@@ -34,7 +35,7 @@ static func read(storage, layout: Dictionary, into: Dictionary) -> void:
 			continue
 		# kept on the disk once worked out (a load's decal pictures took 6 to 9 s)
 		var id := int(m.sno)
-		var kept: Dictionary = Game.kept_var("decal_%d_%d" % [id, TEX_MAX], func():
+		var kept: Dictionary = Game.kept_var(("decalb_%d_%d" if BLOCKS else "decal_%d_%d") % [id, TEX_MAX], func():
 			var p := _pictures(storage, id)
 			return {"albedo": Game.img_pack(p.get("albedo")), "normal": Game.img_pack(p.get("normal"))})
 		var pic := {}
@@ -43,6 +44,63 @@ static func read(storage, layout: Dictionary, into: Dictionary) -> void:
 			if img != null:
 				pic[k] = img
 		into[id] = pic
+
+
+const BLOCK_FORMATS := {"BC1": Image.FORMAT_DXT1, "BC2": Image.FORMAT_DXT3, "BC3": Image.FORMAT_DXT5, "BC5": Image.FORMAT_RGTC_RG, "BC7": Image.FORMAT_BPTC_RGBA}
+const BLOCK_BYTES := {"BC1": 8, "BC2": 16, "BC3": 16, "BC5": 16, "BC7": 16}
+
+
+# Texture `tex` as the file's own blocks with the file's own smaller levels: a quarter of the memory of the same
+# picture unpacked (an eighth for BC1), nothing lost. Null when it cannot be: another format, BC1 with pixels cut out
+# (the engine reads BC1 as opaque), a side that is not whole blocks, a level missing on the way.
+# The files' levels end at 4 x 4 pixels (docs/05 X2) and the engine wants them down to 1 x 1: those after the last
+# are blocks of the last again (ours; they are drawn only where the whole picture is a pixel or two).
+static func _blocks(storage, tex: int) -> Image:
+	if not storage.has_method("texture_blocks"):
+		return null
+	var first: Dictionary = storage.texture_blocks(tex, 0, false)
+	while not first.is_empty() and maxi(int(first.width), int(first.height)) > TEX_MAX:
+		var next: Dictionary = storage.texture_blocks(tex, int(first.level) + 1, false)
+		first = next if not next.is_empty() and int(next.level) > int(first.level) else {}
+	if first.is_empty() or not BLOCK_FORMATS.has(String(first.kind)) or int(first.width) % 4 != 0 or int(first.height) % 4 != 0:
+		return null
+	var size: int = BLOCK_BYTES[String(first.kind)]
+	var data := PackedByteArray()
+	var level := first
+	var w := int(first.width)
+	var h := int(first.height)
+	var last := PackedByteArray()   # the level before, and its blocks a row and rows
+	var lw := 0
+	var lh := 0
+	while true:
+		var bw := maxi(1, (w + 3) / 4)
+		var bh := maxi(1, (h + 3) / 4)
+		var bytes := PackedByteArray()
+		if not level.is_empty():
+			if bool(level.cut_out) or int(level.width) != w or int(level.height) != h or (level.data as PackedByteArray).size() != bw * bh * size:
+				return null
+			bytes = level.data
+		elif mini(w, h) >= 4:
+			return null
+		else:
+			for y in bh:
+				for x in bw:
+					var at := (y * lh / bh * lw + x * lw / bw) * size
+					bytes.append_array(last.slice(at, at + size))
+		data.append_array(bytes)
+		if w == 1 and h == 1:
+			break
+		last = bytes
+		lw = bw
+		lh = bh
+		w = maxi(1, w >> 1)
+		h = maxi(1, h >> 1)
+		if not level.is_empty():
+			var n := int(level.level) + 1
+			level = storage.texture_blocks(tex, n, false)
+			if not level.is_empty() and int(level.level) != n:
+				level = {}
+	return Image.create_from_data(int(first.width), int(first.height), true, BLOCK_FORMATS[String(first.kind)], data)
 
 
 static func _image(storage, tex: int) -> Image:
@@ -70,7 +128,9 @@ static func _pictures(storage, material: int) -> Dictionary:
 			tex[int(t.eShaderTex)] = int(t.tMatTex.snoTex.sno)
 	var out := {}
 	if tex.has(SLOT_COLOR):
-		var c := _image(storage, int(tex[SLOT_COLOR]))
+		var c := _blocks(storage, int(tex[SLOT_COLOR])) if BLOCKS else null
+		if c == null:
+			c = _image(storage, int(tex[SLOT_COLOR]))
 		if c != null:
 			out["albedo"] = c
 	elif tex.has(SLOT_PICK) and tex.has(SLOT_PICK_ALPHA):
@@ -102,7 +162,9 @@ static func _pictures(storage, material: int) -> Dictionary:
 				pb[i * 4 + 3] = ab[i * 4]
 			out["albedo"] = Image.create_from_data(pick.get_width(), pick.get_height(), false, Image.FORMAT_RGBA8, pb)
 	if out.has("albedo") and tex.has(SLOT_NORMAL):
-		var n := _image(storage, int(tex[SLOT_NORMAL]))
+		var n := _blocks(storage, int(tex[SLOT_NORMAL])) if BLOCKS else null
+		if n == null:
+			n = _image(storage, int(tex[SLOT_NORMAL]))
 		if n != null:
 			# BC5: X and Y; the engine's decals make Z from them
 			out["normal"] = n
@@ -145,7 +207,8 @@ static func _texture(img: Image, made: Dictionary) -> Texture2D:
 	var held: Texture2D = ref.get_ref() if ref != null else null
 	if held != null:
 		return held
-	img.generate_mipmaps()
+	if not img.has_mipmaps():
+		img.generate_mipmaps()
 	held = ImageTexture.create_from_image(img)
 	made.shared[key] = weakref(held)
 	return held
