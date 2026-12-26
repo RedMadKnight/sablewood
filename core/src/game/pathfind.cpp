@@ -286,7 +286,7 @@ bool NavGrid::quarter_turns(const std::array<float, 4> &rotation, int &turns) {
 bool NavGrid::add_terrain(const SceneTerrain &t, const std::array<float, 3> &position, const std::array<float, 4> &rotation, int depth,
 						  int height) {
 	int turns;
-	// W4d: a prefab's field may be turned in the scene; its building's collision gives the floor
+	// W4d: a prefab's field may be turned in the scene: add_field lays it
 	if (t.water || t.nested || t.raw.empty() || !quarter_turns(rotation, turns)) return false;
 	int ox = int(std::lround(position[0] / STEP)), oy = int(std::lround(position[1] / STEP));
 	int x0 = int(std::floor(t.position[0] / STEP)), y0 = int(std::floor(t.position[1] / STEP));
@@ -307,6 +307,33 @@ bool NavGrid::add_terrain(const SceneTerrain &t, const std::array<float, 3> &pos
 			}
 		}
 	return true;
+}
+
+bool NavGrid::add_field(const SceneTerrain &t, const std::array<float, 3> &position, const std::array<float, 4> &rotation) {
+	if (t.water || t.density <= 0 || t.samples_x < 2 || t.samples_y < 2 || t.raw.size() < size_t(t.samples_x) * size_t(t.samples_y)) return false;
+	std::vector<CollisionMesh> one(1);
+	CollisionMesh &m = one[0];
+	for (int j = 0; j < t.samples_y; ++j)
+		for (int i = 0; i < t.samples_x; ++i)
+			m.vertices.push_back({float(i) / float(t.density), float(j) / float(t.density), t.raw[size_t(j) * size_t(t.samples_x) + size_t(i)] * terrain_unit});
+	auto face = [&](uint32_t a, uint32_t b, uint32_t c) {
+		if (a >= m.vertices.size() || b >= m.vertices.size() || c >= m.vertices.size()) return;
+		auto &p = m.vertices[a], &q = m.vertices[b], &r = m.vertices[c];
+		if ((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]) < 0) std::swap(b, c);   // its upper side up
+		m.triangles.push_back({a, b, c});
+	};
+	if (t.has_triangles)
+		for (size_t k = 0; k + 2 < t.triangles.size(); k += 3) face(t.triangles[k], t.triangles[k + 1], t.triangles[k + 2]);
+	else
+		for (int j = 0; j + 1 < t.samples_y; ++j)
+			for (int i = 0; i + 1 < t.samples_x; ++i) {
+				const uint32_t a = uint32_t(j * t.samples_x + i), b = a + uint32_t(t.samples_x);
+				face(a, a + 1, b), face(a + 1, b + 1, b);
+			}
+	m.game_flags.assign(m.triangles.size(), COLLISION_SOLID);
+	Laying l;
+	if (!begin_obstacles_placed(l, one, t.position, t.rotation, {1, 1, 1}, position, rotation)) return false;
+	return lay(l);
 }
 
 bool NavGrid::add(const std::vector<NavCell> &cells, const std::array<float, 3> &position, const std::array<float, 4> &rotation) {

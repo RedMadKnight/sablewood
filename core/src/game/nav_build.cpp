@@ -155,9 +155,14 @@ bool NavBuild::one(const std::function<bool()> &enough, const std::function<bool
 		else next_chunk(false);
 		return true;
 	case Stage::Ground:   // W6p: the scene's terrain as ground where the voxels say nothing
-		if (item_ < layout_->terrains.size()) grid_->add_terrain(layout_->terrains[item_++], pos_, rot_);
-		else stage_ = Stage::OwnRead;
-		ms_add += since(t0);
+		// W6w: and prefabs' own fields, the floors of buildings (of the world's layers those alone)
+		if (item_ < layout_->terrains.size()) {
+			auto &t = layout_->terrains[item_++];
+			if (t.nested) {
+				if (holds(t.condition)) grid_->add_field(t, pos_, rot_);
+			} else if (!in_layers_) grid_->add_terrain(t, pos_, rot_);
+		} else item_ = 0, stage_ = in_layers_ ? Stage::Props : Stage::OwnRead;
+		(in_layers_ ? ms_layers : ms_add) += since(t0);
 		return true;
 	case Stage::OwnRead:   // S9: the scene's collision meshes as obstacles (rocks, trunks, walls)
 		if (layout_->appearance > 0) {
@@ -214,7 +219,7 @@ bool NavBuild::one(const std::function<bool()> &enough, const std::function<bool
 		in_layers_ = true;
 		pos_ = {0, 0, 0}, rot_ = {0, 0, 0, 1};
 		item_ = 0;
-		stage_ = layout_ ? Stage::Props : pieces_ ? Stage::Join : Stage::Done;
+		stage_ = layout_ ? Stage::Ground : pieces_ ? Stage::Join : Stage::Done;
 		if (layout_ && pieces_ && take_kept(nullptr)) stage_ = Stage::Join;
 		else if (layout_) {
 			if (pieces_) begin_piece();

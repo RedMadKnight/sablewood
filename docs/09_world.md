@@ -429,6 +429,8 @@ Over 300 scenes: 279,978 blocks read, 349 invalid, and 48,686 plain (15%). The s
 
 `NavGrid` holds them as links. A search goes over them only when asked to (`nav_search` with `links`): the hero and a person who leads him do, all others do not. Ours: an end is the standing place within 2 m that is nearest in height, then across, nearer to its own end than to the other, and from which one can walk on to 400 places (the top of a heap to crawl under is none); one moves straight from place to place (`viewer/traversal.gd`).
 
+**W6w. The floors of buildings.** A building's marker set may hold a height field of its own (a marker of `eType` 8, W4d) with materials such as `Frac_Terrain_Wood_Floor_A`: the boards of its inside. The hut `Frac_Building_Loraths_House_01` lays 11.7 x 14.7 m of them, 2.08 m over its origin, and has no other floor. `NavGrid::add_field` lays the triangles the game draws of such a field as floor, turned as the prefab is, before the walls, which win. The conditions of the prefab's marker decide whether it is there. HYPOTHESIS: what is drawn of the field is what one walks on.
+
 ## W7. Lights
 
 A light is a marker whose `ptBase` holds `MarkerLightData`; its `snoname` is a LightDefinition (group 23). `tInstanceData` (LightInstanceData) gives:

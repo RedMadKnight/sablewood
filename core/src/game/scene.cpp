@@ -931,7 +931,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 					V3 one{1, 1, 1};
 					g.apply(y.position, y.rotation, one);
 					y.size_x *= one[0], y.size_y *= one[1];
-					y.nested = true;
+					y.nested = true, y.condition = condition_and(y.condition, mcond);
 					s.terrains.push_back(std::move(y));
 				}
 				for (auto &x : sub.instances) {
