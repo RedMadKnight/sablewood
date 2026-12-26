@@ -674,6 +674,45 @@ static void test_appearance() {
 	CHECK(game::is_effect_overlay(shell));
 	shell.color.width = shell.color.height = 1, shell.color.rgba = {1, 2, 3, 4};
 	CHECK(game::is_effect_overlay(shell));  // A9e: slot 11 standing in for the colour does not count
+	for (const char *over : {"vfx_actor_blend_uber_unlit_skinEnabled", "vfx_actor_blend_uber_lit_pbr_skinEnabled"}) {
+		shell.shader = over;
+		CHECK(game::is_effect_overlay(shell));  // blended over the picture
+	}
+	shell.shader = "vfx_actor_gBuffer_uber_lit_pbr";
+	CHECK(!game::is_effect_overlay(shell));  // drawn opaque: a part of the thing
+	shell.shaped = true;
+	CHECK(game::is_effect_overlay(shell));  // its shape mask did not read
+	shell.painted = true, shell.shader = "vfx_actor_blend_uber_unlit";
+	CHECK(!game::is_effect_overlay(shell));  // drawn with its mask and gradient
+	shell.painted = shell.shaped = false;
+	{
+		game::RgbaImage mask, ramp, noise;
+		mask.width = 4, mask.height = 4;
+		for (int i = 0; i < 16; ++i) {
+			uint8_t v = i % 4 < 2 ? 0 : 255;
+			mask.rgba.insert(mask.rgba.end(), {v, v, v, 255});
+		}
+		ramp.width = 2, ramp.height = 1, ramp.rgba = {0, 0, 0, 255, 255, 120, 0, 255};
+		noise.width = noise.height = 1, noise.rgba = {0, 0, 0, 255};
+		game::EffectPaint e;
+		CHECK(game::effect_picture(e).rgba.empty());
+		e.mask = &mask, e.color = &ramp, e.along = true;
+		auto p = game::effect_picture(e);
+		CHECK(p.width == 4 && p.height == 4);
+		CHECK(p.rgba[1 * 4 + 3] == 0 && p.rgba[2 * 4 + 3] == 255);  // the mask cuts the shape
+		CHECK(p.rgba[2 * 4] == 255 && p.rgba[2 * 4 + 1] == 120 && p.rgba[1 * 4] == 0);  // the gradient's two ends
+		e.intensity = 4;
+		p = game::effect_picture(e);
+		CHECK(p.rgba[2 * 4] == 255 && p.rgba[2 * 4 + 1] == 120);  // too strong a colour keeps its hue
+		e.noise[0].image = &noise;
+		CHECK(game::effect_picture(e).rgba[2 * 4 + 3] == 0);  // a black noise hides
+		e.noise[0].to_white = 0.5f;
+		CHECK(std::abs(int(game::effect_picture(e).rgba[2 * 4 + 3]) - 128) <= 1);
+	}
+	auto color = shell.color;
+	shell.color.rgba.clear();
+	CHECK(game::is_effect_overlay(shell));  // the same with nothing to colour it by
+	shell.color = color, shell.shader = "vfx_actor_weaponShell";
 	shell.own_color = true;
 	CHECK(!game::is_effect_overlay(shell));
 	{
