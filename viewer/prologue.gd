@@ -890,9 +890,9 @@ func _setup_things() -> void:
 			view.hero.life = maxf(float(view.hero.life), float(view.hero.life_max) * float(res.get("life", 0.0)))
 		print("prologue: healed: %s" % str(res)))
 	# the person's words at an event of the shop (VendorDefinition.arEventConversations)
-	shop.said.connect(func(conv):
+	shop.said.connect(func(conv, who):
 		if runner != null and is_instance_valid(runner) and not runner.talking and int(conv) > 0:
-			runner._talk(int(conv), ""))
+			runner._talk(int(conv), "", maxi(0, _speaker_of(int(who)))))
 
 
 # For checks (--shop-shot): the shop of the nearest person who sells, and a picture of the window.
@@ -1784,6 +1784,65 @@ func _service_check() -> void:
 # "memory.windows_free" MB), what no window shows and nobody asked for in "memory.windows_keep" s is
 # let go: the dialogs' records and the sheets of pictures. The shops' own sheets stay while one of
 # service is near, and are read again on the worker when the hero comes back.
+# The speaker (ActorDefinition.ptVOData[].snoSpeaker) of a person, -1 when not known.
+func _speaker_of(actor: int) -> int:
+	return int(view.ambient._facts(actor).get("speaker", -1)) if view != null and view.ambient != null else -1
+
+
+# What the persons of service who stand in the scene say, and the goods the shops will show, read
+# before they are asked for: a conversation (its record is one for all persons, a third of a second:
+# quest_runner.gd read_talk) or one shop's goods per job. True when a job was given.
+# OURS: the reading ahead as a whole.
+const TALK_EVENTS := ["greeting", "goodbye", "bought", "sold", "buyback", "crafted", "salvaged"]
+var _goods_read := {}            # "actor:level:class:seed" -> true
+func _service_ahead() -> bool:
+	if view.ambient == null or inventory == null or not Game.worker_free():
+		return false
+	var asked := {}                  # conversation -> {speaker: true}
+	var first := -1
+	for a in view.ambient.actors:
+		var actor := int(a.get("actor", -1))
+		if not is_instance_valid(a.node) or not vendors.knows_service(actor) or not (vendors.category(actor) in ["vendor", "crafter", "healer"]):
+			continue
+		var speaker := _speaker_of(actor)
+		if speaker <= 0:
+			continue
+		for i in TALK_EVENTS.size():
+			var conv: int = vendors.talk(actor, TALK_EVENTS[i])
+			if conv > 0 and not QuestRunner.talk_kept(conv, speaker):
+				if not asked.has(conv):
+					asked[conv] = {"at": i, "speakers": {}}
+				asked[conv].speakers[speaker] = true
+				if first < 0 or i < int(asked[first].at):
+					first = conv
+	var st = Game.storage
+	if first > 0:
+		var who: Array = asked[first].speakers.keys()
+		return Game.run(func(): return QuestRunner.read_talk(st, first, who), func(r):
+			QuestRunner.keep_talk(first, r)
+			print("prologue: the words of %d persons of service read ahead (conversation %d)" % [who.size(), first]))
+	if UiStash.to_adopt():
+		return false
+	var lv: int = shop._level()              # as the window will ask
+	var cls: int = shop._class()
+	var reach := Rules.num("vendors.ahead_reach", 45.0)
+	for a in view.ambient.actors:
+		var actor := int(a.get("actor", -1))
+		if not is_instance_valid(a.node) or not vendors.knows_service(actor) or vendors.category(actor) != "vendor" \
+				or (reach > 0.0 and (a.node as Node3D).position.distance_to(view.hero.position) > reach):
+			continue
+		var seed: int = vendors.restock_seed(actor)
+		var key := "%d:%d:%d:%d" % [actor, lv, cls, seed]
+		if _goods_read.has(key):
+			continue
+		var v = vendors
+		var female := bool(shop.hero.get("female", false))
+		return Game.run(func():
+			return UiStash.read_again(st, UiStash.not_read(v.read_goods(actor, lv, cls, female, seed)), 1 << 30),
+			func(_r): _goods_read[key] = true)
+	return false
+
+
 func _look_for_service(dt: float) -> void:
 	_shops_look -= dt
 	if _shops_look > 0.0 or _loading != null or view == null or view.hero == null:
@@ -1814,6 +1873,8 @@ func _look_for_service(dt: float) -> void:
 			_shops_look = 0.0
 			Game.run(func(): return UiStash.read_again(st, again, Rules.whole("vendors.warm_job_usec", 40000)), func(_r): pass)
 			return
+	if _shops_near and _vendors_ready and shop != null and not shop.is_open() and _service_ahead():
+		return
 	if float(OS.get_memory_info().get("free", INF)) >= Rules.num("memory.windows_free", 1500.0) * 1048576.0 or (shop != null and shop.is_open()) or Game.busy:
 		return
 	var keep := int(Rules.num("memory.windows_keep", 60.0) * 1000.0)
@@ -1861,6 +1922,8 @@ func _process(_dt: float) -> void:
 					if bool(r):
 						_vendors_ready = true
 						_crafters_ready = _crafters_ready or crafters
+						if shop != null and is_instance_valid(shop):
+							shop.crafters_read = _crafters_ready
 						print("prologue: the shops' records and pictures read%s, %d ms since one came near" % [", the craftsmen's too" if crafters else "", Time.get_ticks_msec() - _shops_from]))
 		# what the shops' reading ahead left as images becomes textures, a sheet per frame
 		if _vendors_ready and shop != null and UiStash.to_adopt() and _loading == null and not shop.is_open():
