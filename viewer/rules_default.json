@@ -783,6 +783,10 @@
 	"world.prefab_depth": {"value": 4, "min": 0, "max": 10, "step": 1, "text": "Świat: jak głęboko rozwijane są prefaby umieszczone w prefabach."},
 	"world.portal_reach": {"value": 1.5, "min": 0.1, "max": 20, "step": 0.1, "text": "Przejścia: na ile metrów bohater musi podejść do portalu, żeby przez niego przejść (gdy aktor portalu podaje mniej)."},
 	"world.tile_label_by_world_name": {"value": true, "text": "Lochy: warstwa kafla z etykietą (np. Theme_Fire) jest rysowana, gdy nazwa z etykiety występuje w nazwie świata lochu. Gra zostawia ten wybór serwerowi."},
+	"world.cloth": {"value": true, "text": "Świat: grzywy, przepaski i płaszcze postaci oraz potworów poruszają się (symulacja tkaniny z danych modelu). Działa po ponownym wczytaniu świata."},
+	"world.cloth_within": {"value": 20.0, "min": 0, "max": 100, "step": 1, "text": "Świat: do ilu metrów od bohatera poruszają się tkaniny postaci i potworów. Dalej są nieruchome."},
+	"world.cloth_most": {"value": 4, "min": 0, "max": 100, "step": 1, "text": "Świat: u ilu najbliższych postaci i potworów naraz poruszają się tkaniny. Mniej oszczędza czas klatki."},
+	"world.cloth_blend": {"value": 0.5, "min": 0.05, "max": 5, "step": 0.05, "text": "Świat: przez ile sekund tkanina postaci zaczyna i przestaje się poruszać, żeby nie szarpała."},
 	"world.tile_labels_on": {"value": "", "text": "Lochy: etykiety warstw kafli włączone zawsze, po przecinku (np. Lighting_Dark,Theme_Bone)."},
 	"world.tile_rise_min": {"value": 2.0, "min": 0.5, "max": 8, "step": 0.5, "text": "Lochy: od ilu metrów różnicy podłóg przy połączonych wyjściach następny kafel staje na innej wysokości (kafle przejściowe podnoszą o 8 m). Mniejsza różnica to próg albo zaokrąglenie i kafel zostaje na wysokości sąsiada."}
 }

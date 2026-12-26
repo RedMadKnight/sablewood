@@ -1015,6 +1015,11 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 		for part in nb.get("parts", []):
 			pg.append(Game.glb_cached("s_%d_0_%d_%d" % [int(part.appearance), l, tex], func(): return Game.storage.model_glb(int(part.appearance), l, 0)))
 		e["parts"] = pg
+		if Rules.flag("world.cloth", true):
+			e["parts_cloth"] = HeroBody.load_cloth(Game.storage, nb.get("parts", []))
+	# its own cloth (docs/07 A10: a mane, a loincloth), for ambient.gd to run on its bones
+	if Rules.flag("world.cloth", true) and aapp > 0:
+		e["cloth"] = HeroBody.load_cloth(Game.storage, [{"appearance": aapp}])[0]
 	amb[act] = e if e.has("idle") or e.has("open") or not (e.get("parts", []) as Array).is_empty() else _body_alone(act)
 
 
