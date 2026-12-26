@@ -1046,6 +1046,12 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 	if (auto t = mp.vector(MV_COLOR_GLOBAL_TINT)) d.tint = *t;
 	if (auto c = texture_rgba(st, defs, mp.texture(SLOT_COLOR))) d.color = std::move(*c), d.own_color = !d.color.rgba.empty();
 	d.shaped = mp.texture(SLOT_SHAPE_MASK) > 0;
+	// A9e: an effect by its shader's name, or (HYPOTHESIS) by its record: the effects' way of colouring
+	// ("zSwitch Actor Color Method") with a shape mask and no colour texture. 278 materials of 20
+	// shaders with names of their own: the wandering death's skirt, Inarius's wings, steam, god rays.
+	d.effect = d.shader.rfind("vfx_", 0) == 0;
+	if (!d.effect && d.shaped && mp.texture(SLOT_COLOR) <= 0)
+		for (auto &kv : mp.value_names) d.effect |= kv.second == "zSwitch Actor Color Method";
 	// A9o: slot 1 holds zones, not colours.
 	std::optional<RgbaImage> zone_rough, zone_metal;
 	if (d.own_color && has(d.shader, "multimat")) {
@@ -1069,7 +1075,7 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 		}
 	}
 	// A9l: a surface with no colour texture at all has its "color" (the mage halls' lamp glasses).
-	if (d.shader.rfind("vfx_", 0) != 0 && mp.texture(SLOT_COLOR) <= 0 && mp.texture(SLOT_LAYER1_COLOR) <= 0)
+	if (!d.effect && mp.texture(SLOT_COLOR) <= 0 && mp.texture(SLOT_LAYER1_COLOR) <= 0)
 		if (auto c = named_vector(mp, "color"))
 			for (int k = 0; k < 3; ++k) d.tint[k] = std::clamp(d.tint[k] * (*c)[k], 0.f, 1.f);
 	// A9g: layered world materials ("..._layered_..." shaders) have no colour of their own: slot 11
@@ -1083,7 +1089,7 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 					if (auto s = mp.scalars.find(kv.first); s != mp.scalars.end() && s->second > 0) d.uv_scale = s->second;
 		}
 	// A9n (HYPOTHESIS): an effect surface with a shape mask (slot 12) and no colour of its own.
-	if (d.shader.rfind("vfx_", 0) == 0 && d.shaped && !d.own_color && !d.color.rgba.empty()) {
+	if (d.effect && d.shaped && !d.own_color && !d.color.rgba.empty()) {
 		const int32_t slots[4] = {SLOT_SHAPE_MASK, SLOT_EFFECT_NOISE1, SLOT_EFFECT_NOISE1B, SLOT_EFFECT_NOISE2};
 		std::optional<RgbaImage> image[4];
 		const MaterialTexture *place[4] = {};
@@ -1225,14 +1231,14 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 		// "Env Highlight ...") and of sparkles. Taken as light it drew flat white patches. The
 		// crystal keeps its own colour, roughness and metalness; a coloured picture still glows.
 		// A9k: a light whose record says 0 is none (the spider hosts' slot 86 is their skin's translucency).
-		if (d.shader.rfind("vfx_", 0) != 0) {
+		if (!d.effect) {
 			auto f = emissive_factor(mp);
 			any = any && std::max({f[0], f[1], f[2]}) > 0;
 		}
 		if (any && !(is_crystal_material(mp) && is_grey(*e))) {
 			d.emissive = std::move(*e);
 			// The effects' shaders (vfx_) count their light in another measure: left as they were.
-			if (d.shader.rfind("vfx_", 0) != 0) {
+			if (!d.effect) {
 				d.emissive_factor = emissive_factor(mp);
 				if (has_emissive_source(mp))
 					for (auto &t : mp.textures)
@@ -1273,7 +1279,7 @@ bool is_invisible(const DrawMaterial &m) {
 bool is_shadow_blocker(const std::string &n) { return n.rfind("ShadowBlocker", 0) == 0; }
 
 bool is_effect_overlay(const DrawMaterial &m) {
-	if (m.shader.rfind("vfx_", 0) != 0 || m.own_color) return false;
+	if ((!m.effect && m.shader.rfind("vfx_", 0) != 0) || m.own_color) return false;
 	// HYPOTHESIS: a surface drawn opaque ("gbuffer") is a part of the thing, such as a blade; one
 	// blended over the picture is a shell, unless its mask and gradient are drawn (A9n).
 	if (m.color.rgba.empty()) return true;
@@ -1312,7 +1318,7 @@ Bytes appearance_glb(SnoStore &st, const TypeDefs &defs, int32_t id, size_t lod,
 		}
 	bool solid = false;
 	// An opaque vfx_ part does not make a real model of an effect: a portal keeps its other parts.
-	auto ordinary = [](const DrawMaterial &d) { return d.shader.rfind("vfx_", 0) != 0 || d.own_color; };
+	auto ordinary = [](const DrawMaterial &d) { return (!d.effect && d.shader.rfind("vfx_", 0) != 0) || d.own_color; };
 	for (auto &m : meshes) solid |= m.visible && (m.material <= 0 || ordinary(draw[m.material]));
 	if (solid)
 		for (auto &m : meshes)

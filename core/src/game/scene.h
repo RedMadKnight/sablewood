@@ -34,7 +34,8 @@ struct SceneInstance {
 	int32_t condition = -1;               // G8: the marker's snoPhasingVisibilityCondition, else -1
 	// G7: the marker it was made from (InstanceGroupInstance.snoDebugMarkerSet, nDebugMarkerIndex)
 	int32_t source_set = -1, source_index = -1;
-	int fade_group = 0;                   // G7: that marker's tPrefabData.nFadeGroup when eFadeMethod is 4, else 0
+	bool fade_baked = false;              // it says itself how it fades (unk_334eb2d), also "in no group"
+	int fade_group = 0;                   // G7: its fade group, else that marker's tPrefabData.nFadeGroup (eFadeMethod 3 or 4), else 0
 	int fade_method = 0;                  // that marker's tPrefabData.eFadeMethod (0 when there is none)
 	int hide_group = 0;                   // tIGCHideSettings.nHideGroup
 };

@@ -49,6 +49,7 @@ struct DrawMaterial {
 	std::string name;        // the material's own name, when the TOC has it
 	bool own_color = false;  // A9e: slot 1 holds a texture (`color` may be slot 11 standing in, A9g)
 	bool shaped = false;     // A9e: slot 12 holds a shape mask
+	bool effect = false;     // A9e: an effect's surface: a "vfx_" shader, or an effect's own values
 	bool painted = false;    // A9n: `color` is the effect's mask, noises and gradient put together
 	RgbaImage color;         // slot 1; hair shaders: tinted by the gradient (A9b); alpha as stored
 	RgbaImage normal;        // slot 3; BC5 X, Y with Z rebuilt (A9c)
