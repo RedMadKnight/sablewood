@@ -653,7 +653,8 @@ func _cut(text: String, key: String) -> int:
 ##      services() and recipes() of any actor of that craft then find kept)
 var _prime_at := 0
 var _prime_crafters: Array = []
-func prime(level: int, class_sno: int, budget_usec := 40000) -> bool:
+## `crafters`: false reads the shops' part alone (0) and is true then; the rest waits for a call with true.
+func prime(level: int, class_sno: int, budget_usec := 40000, crafters := true) -> bool:
 	if _prime_at == 0:
 		_read_pools()
 		var rng := RandomNumberGenerator.new()
@@ -664,7 +665,9 @@ func prime(level: int, class_sno: int, budget_usec := 40000) -> bool:
 				if not inst.is_empty():
 					items.tooltip_lines(inst)
 		_prime_at = 1
-		return false
+		return not crafters
+	if not crafters:
+		return true
 	if _prime_at == 1:
 		if _read_typed(budget_usec):
 			_prime_at = 2
