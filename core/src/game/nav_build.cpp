@@ -175,8 +175,8 @@ bool NavBuild::one(const std::function<bool()> &enough, const std::function<bool
 		// W6w: and prefabs' own fields, the floors of buildings (of the world's layers those alone)
 		if (item_ < layout_->terrains.size()) {
 			auto &t = layout_->terrains[item_++];
-			if (t.nested) {
-				if (holds(t.condition)) grid_->add_field(t, pos_, rot_);
+			if (t.nested || t.turned()) {
+				if ((t.nested || !in_layers_) && holds(t.condition)) grid_->add_field(t, pos_, rot_);
 			} else if (!in_layers_) grid_->add_terrain(t, pos_, rot_);
 		} else item_ = 0, stage_ = in_layers_ ? Stage::Props : Stage::OwnRead;
 		(in_layers_ ? ms_layers : ms_add) += since(t0);

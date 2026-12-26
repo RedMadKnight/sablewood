@@ -2142,8 +2142,10 @@ func _run_quest(first := false) -> void:
 		if not runner.area_spots.has(int(v.level_area)):
 			runner.area_spots[int(v.level_area)] = v.position
 	runner.areas_now = _areas_in.duplicate()
+	runner.areas_watched = view.get("area_sound") != null and is_instance_valid(view.area_sound)
 	runner.world_wanted.connect(_on_world_wanted)
 	runner.monster_wanted.connect(_on_monster_wanted)
+	runner.groups_wanted.connect(_on_groups_wanted)
 	if SaveGame.current != "":
 		runner.hero_name = String(SaveGame.part("hero").get("name", ""))
 	# the hero's life at his level (stats.gd)
@@ -2711,6 +2713,7 @@ func _progress(phase: int) -> Dictionary:
 	for q in done_quests:
 		d[q] = [3, -1]
 	d[quest] = [2, phase]
+	d.merge(Chains.states(done_quests, quest))
 	return d
 
 
@@ -2759,14 +2762,13 @@ func _continue_with(p: Dictionary) -> void:
 	var inside := func(v: Vector3): return v == Vector3.INF or Vector2(v.x - area_mid.x, v.y - area_mid.y).length() < area_r - 10.0
 	var new_layers := []
 	for x in (p.layers as PackedInt32Array):
-		if not (x in (plan.layers as PackedInt32Array)):
+		if not (x in (view.layer_sets as PackedInt32Array)):
 			new_layers.append(x)
 	if not new_layers.is_empty():
-		# their markers serve as walk targets; their actors are not drawn in this world (ours)
 		print("prologue: quest %d names %d layers not loaded: %s" % [int(p.quest), new_layers.size(), new_layers])
-	# An open world is read on as the hero walks: its next quest needs no loading, wherever it leads, when no layers are
-	# missing. (Loading round it stays for the others.)
-	var walks_on: bool = new_layers.is_empty() and hero != null and int(view.auto_world) > 0 and int(p.get("world", -1)) == int(view.auto_world)
+	# An open world is read on as the hero walks: its next quest needs no loading, wherever it leads; its layers are put
+	# down in play.
+	var walks_on: bool = hero != null and int(view.auto_world) > 0 and int(p.get("world", -1)) == int(view.auto_world)
 	if walks_on or (inside.call(here) and inside.call(p.goal)):
 		# the same world: the next quest goes on from where the hero stands
 		print("prologue: quest %d goes on in the loaded world" % int(p.quest))
@@ -2777,6 +2779,7 @@ func _continue_with(p: Dictionary) -> void:
 			print("prologue: after the cutscene the hero stands at the quest's start %s" % hero.position)
 		quest = int(p.quest)
 		plan = p
+		view.add_layers(new_layers)
 		runner.queue_free()
 		_run_quest()
 	else:
@@ -3101,6 +3104,18 @@ func _on_monster_wanted(actor: int, at: Vector3, tries := 0) -> void:
 			get_tree().create_timer(0.5).timeout.connect(func(): _on_monster_wanted(actor, at, tries + 1))
 		else:
 			done.call()
+
+
+# A phase waits for an actor group nobody of stands: the layers' spawners put it out.
+func _on_groups_wanted(groups: Array) -> void:
+	var who = runner
+	var v = view
+	while who != null and is_instance_valid(who) and v != null and is_instance_valid(v) and v == view:
+		if v.spawn_groups(Array(plan.layers), groups, func(_made):
+				if is_instance_valid(who):
+					who.monster_placed()):
+			return
+		await get_tree().process_frame
 
 
 func _put_prefab(prefab: int, at: Vector3, done: Callable, tries: int) -> void:

@@ -63,10 +63,12 @@ bool condition_tree_holds(const json::Value &n, const QuestProgress &progress, s
 	} else if (t == "PublicGameSubcondition") {
 		r = false;
 	} else if (t == "QuestChainSubcondition") {
-		// our reading: no chain but the one played is kept, so another counts as not started (1)
+		// eState 1: the chain is under way (QST_Skov_Athulua_Campaign_ArcActive), 2: it is done (the 172 with 2 are
+		// ..._Complete, ..._Post, ..._Finished); no other is in the data. One not begun is neither.
 		auto es = n.find("eState");
 		int want = es ? int(es->as_int(-1)) : -1;
-		r = want == 1 || want == 0;
+		auto it = progress.quests.find(ref(n.find("snoQuestChain")));
+		r = want == (it == progress.quests.end() ? 0 : it->second.first);
 	} else {
 		if (unknown) ++*unknown;
 		return false;

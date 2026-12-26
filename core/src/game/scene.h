@@ -6,6 +6,7 @@
 #include <memory>
 #include <set>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -95,7 +96,10 @@ struct SceneTerrain {
 	// summing to 255) in mask and their indices into layers in mask_ids (RGBA8).
 	int mask_w = 0, mask_h = 0;
 	std::vector<uint8_t> mask, mask_ids;
-	float raw_at(float x, float y) const; // bilinear, scene x, y
+	float raw_at(float x, float y) const; // bilinear, scene x, y (of a field that is not turned)
+	// Whether its own marker turns or tilts it: a scene's field may be so without a prefab (the ramp and the walk before
+	// Kyovashad's cathedral), and is then laid by its triangles as a prefab's is.
+	bool turned() const { return std::abs(rotation[0]) > 1e-3f || std::abs(rotation[1]) > 1e-3f || std::abs(rotation[2]) > 1e-3f; }
 };
 
 // W7. A light marker (MarkerLightData in ptBase; snoname in group 23): its first key of each

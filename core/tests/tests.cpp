@@ -1223,6 +1223,14 @@ void test_pathfind() {
 		CHECK(!w.add_terrain(f, {0, 0, 0}, {0, 0, 0, 1}) && w.add_field(f, {0, 0, 0}, {0, 0, 0, 1}));
 		CHECK(w.standable(2, 6, 4) && w.standable(2, 2, 4) && !w.standable(2, 6, 2));   // (its x runs along y, its y against x)
 		CHECK(!w.standable(6, 1, 4) && w.standable(6, 1, 2));                           // the corner left out
+		// a scene's own field turned without a prefab lies the same, and not as if it were not turned
+		{
+			game::SceneTerrain own = f;
+			own.nested = false;
+			game::NavGrid g;
+			CHECK(!g.add_terrain(own, {0, 0, 0}, {0, 0, 0, 1}) && g.add_field(own, {0, 0, 0}, {0, 0, 0, 1}));
+			CHECK(g.columns() > 0 && !own.nested && own.turned() && !t.turned());
+		}
 		// Ours: the ground's own height beside the voxels'; a part laid in another grid says the same
 		{
 			game::SceneTerrain s = f;

@@ -709,3 +709,6 @@ A finished quest counts as completed (state 3) in the conditions.
 
 When the next quest's objective and the hero lie inside the loaded world, and the quest names no new layer, it goes on there. Otherwise the world is loaded again round the new quest's start; that is our simplification, since the game streams its world. A cutscene plays only once.
 
+**Teams (`eDefaultTeam`).** 19 is the monsters': all 135 foes taken at random have it, five of them with `fIsNPC`. Townsfolk and town horses have 0; dogs, cows, chickens, mounts and companions 1; a few allies 2. A foe is an actor of team 19.
+
+**A foe's role.** `MonsterFamilyDefinition.arArchetypes[].unk_301c43c`, read over all 149 families by the archetypes' names (HYPOTHESIS): 64 those that come in swarms (mini, grunt, lunatic, bats, flies), 1 the big ones (brute, champion, miniboss), 4 those who strike from afar, 32 those who strike near, 128 the harmless.

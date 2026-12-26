@@ -15,6 +15,7 @@ Meanings of enum numbers are HYPOTHESIS unless the text says how they were check
 The top-level fields are:
 
 - `eConvType`, with values 0: 2,742, 1: 1,330, 2: 859, 3: 2,510, 4: 63, 5: 922, 6: 16. Examples: `HRO_SorcF_NotEnoughResource` is 1 and `QST_Hawe_PoisonedHearts_02` is 3. HYPOTHESIS: 1 are hero lines and 3 quest dialogue.
+- `unk_e1d8535` = 1: the conversation is a cutscene. It is set in 89 of 89 conversations with "Cine" in their name and in 4 of 300 others. Its film is the effect group (group 14) named `Conv_<the conversation's name>`: conversation 813403, group 939058, 240 s.
 - `dwFlags`, `dwNextNodeID` (the next free node id), `tRequirementsToBeActive`, `bFadeAtStart`, `bFadeAtEnd`, `bJournalVO`, `bBookendConversation`.
 - `arRootNodes`: the node tree. It is set in 8,288 conversations, with up to 43 root nodes.
 

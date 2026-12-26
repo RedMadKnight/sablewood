@@ -439,7 +439,7 @@ func monster(actor: int) -> Dictionary:
 	if actor > 0 and not (r is Dictionary):
 		return out   # not read this time: asked again, not kept as "no monster"
 	var md = r.get("ptMonsterData") if r is Dictionary else null
-	if md is Array and not md.is_empty() and md[0] is Dictionary and not Stats.is_person(r):
+	if md is Array and not md.is_empty() and Stats.is_foe(r):
 		var m: Dictionary = md[0]
 		out = {"actor": actor, "attacks": [], "attack": {}, "walk": 0.0, "run": 0.0, "sprint": 0.0,
 			"corpse_stay": float(r.get("flFadeCorpseTimeUntilFade", 0.0)), "corpse_fade": float(r.get("flFadeCorpseTime", 0.0)),
@@ -642,7 +642,15 @@ func placements(set_record: Dictionary) -> Dictionary:
 			continue
 		var gd = JSON.parse_string(storage.record_json(_sno(mk.snoname)))
 		var g = gd.get("ptGizmoData") if gd is Dictionary else null
-		if not (g is Array) or g.is_empty() or not (g[0] is Dictionary) or _sno(g[0].get("snoSpawnActor")) <= 0:
+		if not (g is Array) or g.is_empty() or not (g[0] is Dictionary):
+			continue
+		var puts := _sno(g[0].get("snoSpawnActor"))
+		if puts <= 0:
+			# an encounter (group 15, eSpawnType 2): its record names one actor, its symbol. HYPOTHESIS: that kind
+			# of actor is what comes out; which others may, only the game's server knows
+			var enc = JSON.parse_string(storage.record_json(_sno(g[0].get("snoSpawnEncounter")))) if _sno(g[0].get("snoSpawnEncounter")) > 0 else null
+			puts = _sno(enc.get("snoSymbol")) if enc is Dictionary else -1
+		if puts <= 0:
 			continue
 		var inst: Dictionary = g[0].get("tInstanceData", {})
 		var gz: Array = b.get("ptActorGizmoData", [])
@@ -651,7 +659,7 @@ func placements(set_record: Dictionary) -> Dictionary:
 			if not sp.is_empty() and sp[0] is Dictionary:
 				inst = sp[0]
 		var prox: Array = inst.get("ptProxData", [])
-		entry["actor"] = _sno(g[0].snoSpawnActor)
+		entry["actor"] = puts
 		entry["radius"] = float(prox[0].get("flRadius", 0.0)) if not prox.is_empty() and prox[0] is Dictionary else 0.0
 		entry["trigger"] = int(inst.get("eSpawnTriggerType", 0))
 		entry["summon_key"] = String(inst.snoPowerSummoned.get("name", "")) if inst.get("snoPowerSummoned") is Dictionary else ""
@@ -660,6 +668,7 @@ func placements(set_record: Dictionary) -> Dictionary:
 		entry["quantity"] = inst.get("tSpawnQuantityRange", [1, 0])
 		entry["most_alive"] = int(inst.get("nSpawnMaxCount", 0))
 		entry["most_total"] = int(inst.get("nSpawnMaxGenerated", 0))
+		entry["spawn_groups"] = inst.get("arActorGroups", []) if inst.get("arActorGroups") is Array else []   # the actor groups those it puts out belong to
 		entry["at_links"] = int(inst.get("fUseLinkedMarkersForLocation", 0)) != 0
 		(out.spawners as Array).append(entry)
 	return out

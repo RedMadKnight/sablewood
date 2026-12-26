@@ -17,6 +17,7 @@ class TypeDefs;
 // Quest progress: quest -> (state, step uid). A quest not listed has not started (state 1).
 // States in the data (QuestSubcondition.eState, group 51: 1, 2 and 3 occur, 0 never).
 // HYPOTHESIS: 1 not started (our reading), 2 in progress, 3 completed.
+// A quest chain stands in the same map by its own id: state 1 under way, 2 done.
 struct QuestProgress {
 	std::map<int32_t, std::pair<int, int>> quests;
 };

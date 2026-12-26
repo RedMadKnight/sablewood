@@ -135,6 +135,8 @@ var outer_world := -1      # the world left for this one (a dungeon's outside), 
 var outer_markers := {}    # that world's markers, "set:id" -> {position, sno, name}
 var area_spots := {}       # level area -> where its volume stands in the loaded world
 var areas_now := []        # the level areas the hero stands in (area_changed)
+var areas_watched := false # somebody tells them (prologue.gd _world_watch); else the quest's own area counts as entered: the
+                           # next quest's village, 450 m off, was "reached" while he stood in the cathedral
 var _outer_target := false # the phase's objective is a marker of the world left
 var _refused := {}         # worlds the prologue could not load (world_refused): not asked for again
 # Where the phase shows its mark (the map's pin and the one over the place): the markers of its
@@ -357,8 +359,7 @@ func _enter(uid: int) -> void:
 				var mk2 := _marker_of(cb)
 				if (ty == 11 or ty in USES) and markers.has(mk2):
 					spots.append(markers[mk2].position)
-					if ty in USES:
-						things.append({"at": markers[mk2].position, "actor": int(markers[mk2].get("sno", -1))})
+					things.append({"at": markers[mk2].position, "actor": int(markers[mk2].get("sno", -1)), "talk": not (ty in USES)})
 		hero.talk_spots = spots
 		if hero.get("ambient") != null and is_instance_valid(hero.ambient) and hero.ambient.has_method("set_spot_things"):
 			hero.ambient.set_spot_things(things)
@@ -370,13 +371,14 @@ func _enter(uid: int) -> void:
 	if current != uid:
 		return
 	ts = Game.slow("phase: event 74 posted", ts)
-	_post(50, {"level_area": level_area})
+	if not areas_watched:
+		_post(50, {"level_area": level_area})
 	ts = Game.slow("phase: event 50 posted", ts)
 	if current != uid:
 		return
 	# and the level areas the hero stands in already (area_changed tells only of a change)
 	for a in areas_now.duplicate():
-		if int(a) != level_area and current == uid:
+		if (areas_watched or int(a) != level_area) and current == uid:
 			_post(50, {"level_area": int(a)})
 	if current != uid:
 		return
@@ -748,7 +750,10 @@ func _post(type: int, params: Dictionary) -> void:
 		linked += 1
 		var all := true
 		for cb in cs.get("arCallbacks", []):
-			if int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)):
+			# event 84 only shows the mark: in the chains' 211 quests it stands alone in 107 sets of 113, none of which
+			# leads on; in the 2 that do, a level area to be entered stands beside it
+			if int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)) \
+					and int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) != EVENT_BY_PERSON:
 				all = false
 		if all:
 			_enter(int(links[0].dwDestinationPhaseUID))
@@ -767,7 +772,10 @@ func _ended() -> bool:
 	var all := true
 	var gave := false
 	var waits := false
-	for cs in phases[current].get("arCallbackSets", []):
+	var sets: Array = phases[current].get("arCallbackSets", [])
+	# (a set that only shows a mark waits for nothing, beside others)
+	var real := sets.filter(func(s): return (s.get("arCallbacks", []) as Array).any(func(c): return int(c.get("tScriptMessageMap", {}).get("eEventType", -1)) != EVENT_BY_PERSON))
+	for cs in (real if not real.is_empty() else sets):
 		var had := true
 		for cb in cs.get("arCallbacks", []):
 			if int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)):
@@ -881,10 +889,13 @@ func _placed_for(uid: int) -> Dictionary:
 
 
 # A kill (event 0) of a named actor that does not stand in the scene: asked for once.
+signal groups_wanted(groups: Array)   # an actor group a phase waits for, nobody of it stands: its spawners put it out
+
 func _want_monsters(uid: int) -> void:
 	var amb = hero.get("ambient") if hero != null else null
 	if amb == null or not is_instance_valid(amb) or not phases.has(uid):
 		return
+	_want_groups(uid, amb)
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) != 0 or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
@@ -905,6 +916,33 @@ func _want_monsters(uid: int) -> void:
 			var at: Vector3 = last_target if last_target != Vector3.INF else hero.position
 			print("quest: phase %d waits for the death of actor %d, which no layer places: asked for at %s" % [uid, actor, at.snapped(Vector3.ONE * 0.1)])
 			monster_wanted.emit(actor, at)
+
+
+# A kill (0, 2) of an actor group's, or the fall of a whole one (45): when none of it stands, the spawners whose monsters
+# belong to it (SpawnerGizmoData.arActorGroups) are asked for, once a phase. In the game its server scripts start them.
+func _want_groups(uid: int, amb) -> void:
+	var want := []
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			if not (int(mm.get("eEventType", -1)) in [0, 2, 45]) or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
+				continue
+			for f in mm.get("arEventFilters", []):
+				for pf in f.get("pMessageFilter", []):
+					if pf is Dictionary and pf.has("gbidActorGroup") and pf.gbidActorGroup != null and not (pf.gbidActorGroup in want) and not _monsters_asked.has("%d:%s" % [uid, pf.gbidActorGroup]):
+						want.append(pf.gbidActorGroup)
+	if want.is_empty():
+		return
+	for a in amb.actors:
+		if not a.get("dead", false) and float(a.get("life_max", 0.0)) > 0.0:
+			for g in _groups_of(a):
+				want.erase(g)
+	for g in want:
+		_monsters_asked["%d:%s" % [uid, g]] = true
+	if not want.is_empty():
+		_monster_pending = true
+		print("quest: phase %d waits for the groups %s, none of which stands" % [uid, str(want)])
+		groups_wanted.emit(want)
 
 
 ## The actor asked for by monster_wanted stands (or cannot be put down).
@@ -1062,6 +1100,8 @@ var MARKER_OF_ACTOR: float:
 	get: return Rules.num("fight.marker_of_actor", 1.0)
 var _set_groups := {}   # marker set -> {marker nID -> arActorGroups}
 func _groups_of(a: Dictionary) -> Array:
+	if a.get("groups") is Array and not (a.groups as Array).is_empty():   # put out by a spawner, or with a prefab
+		return a.groups
 	var actor := int(a.get("actor", -1))
 	if actor <= 0 or not is_instance_valid(a.get("node")):
 		return []

@@ -40,6 +40,21 @@ static func read(storage) -> Dictionary:
 	return _chains
 
 
+## The chains begun, for the conditions (QuestChainSubcondition.eState): chain -> [1 under way or 2 done, -1]. Of the
+## chains read already; `quest` is the one under way.
+static func states(done: Array, quest: int) -> Dictionary:
+	var r := {}
+	for c in _chains:
+		var steps: Array = _chains[c].steps
+		if steps.is_empty():
+			continue
+		if steps.all(func(q): return q in done and q != quest):
+			r[c] = [2, -1]
+		elif steps.any(func(q): return q in done or q == quest):
+			r[c] = [1, -1]
+	return r
+
+
 ## The campaign's quest that comes after `quest`, with the quests `done`: the chain's next step; at its end the first
 ## step not done of a chain whose required chains are all done. Of several (the game lets the player choose his act)
 ## OURS: one that follows the chain just done first, then the lowest id. -1: none is left.

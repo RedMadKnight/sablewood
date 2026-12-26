@@ -431,6 +431,8 @@ Over 300 scenes: 279,978 blocks read, 349 invalid, and 48,686 plain (15%). The s
 
 **W6w. The floors of buildings.** A building's marker set may hold a height field of its own (a marker of `eType` 8, W4d) with materials such as `Frac_Terrain_Wood_Floor_A`: the boards of its inside. The hut `Frac_Building_Loraths_House_01` lays 11.7 x 14.7 m of them, 2.08 m over its origin, and has no other floor. `NavGrid::add_field` lays the triangles the game draws of such a field as floor, turned as the prefab is, before the walls, which win. The conditions of the prefab's marker decide whether it is there. HYPOTHESIS: what is drawn of the field is what one walks on.
 
+A scene's own smaller field may be turned and tilted as well, without a prefab: the walk before Kyovashad's cathedral (scene 75520) is one of 32 x 9 m with the rotation (-0.07, 0.19, 0.36, 0.91). `add_terrain` lays only fields that are not turned; the others go through `add_field` by their triangles.
+
 ## W7. Lights
 
 A light is a marker whose `ptBase` holds `MarkerLightData`; its `snoname` is a LightDefinition (group 23). `tInstanceData` (LightInstanceData) gives:

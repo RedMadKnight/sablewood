@@ -38,6 +38,12 @@ An end phase can hold several sets. The one that gives the quest's reward (`bGiv
 
 **A talk without a marker.** 249 callback sets wait for a conversation's end (event 11) without naming a marker: nobody is there to be clicked, the game starts the talk itself. OURS: once the rest of the set is had and the phase shows the player nothing else to do.
 
+**An actor group nobody of stands.** A phase may wait for a group to fall (event 45) whose foes no layer places: they come out of spawners. A spawner's marker (`eGizmoType` 28) names in `ptActorGizmoData[0].ptSpawnerGizmoData[0].arActorGroups` the groups of those it puts out, beside its own groups in `ptServerData[0].arActorGroups`. Quest 669615, phase 167: five spawners of group `0xc2ad63cb`. Three of them have `eSpawnType` 2 and name an encounter (`snoSpawnEncounter`, group 15), whose record holds only one actor, `snoSymbol`. HYPOTHESIS: that kind of actor comes out. OURS: they put out their first lot when the phase begins; in the game its server decides.
+
+**Event 84 only shows the mark.** In the chains' 211 quests it stands in 113 callback sets, in 107 of them alone, and none of those leads on. In the two sets that lead on it stands beside a level area to be entered (event 50), and that decides.
+
+**A next quest in the same world.** It goes on in the loaded world: the marker sets it names are put down in play, and a level area (event 50) counts only when the hero stands in it.
+
 ## QD3. Callback sets, objectives and links
 
 A phase holds 0–26 **callback sets** (27,324 in all); 5,970 phases have more than one. A set holds:

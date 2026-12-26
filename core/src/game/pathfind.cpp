@@ -296,8 +296,8 @@ bool NavGrid::quarter_turns(const std::array<float, 4> &rotation, int &turns) {
 bool NavGrid::add_terrain(const SceneTerrain &t, const std::array<float, 3> &position, const std::array<float, 4> &rotation, int depth,
 						  int height) {
 	int turns;
-	// W4d: a prefab's field may be turned in the scene: add_field lays it
-	if (t.water || t.nested || t.raw.empty() || !quarter_turns(rotation, turns)) return false;
+	// W4d: a prefab's field may be turned in the scene, and so may the scene's own smaller ones: add_field lays them
+	if (t.water || t.nested || t.turned() || t.raw.empty() || !quarter_turns(rotation, turns)) return false;
 	int ox = int(std::lround(position[0] / STEP)), oy = int(std::lround(position[1] / STEP));
 	int x0 = int(std::floor(t.position[0] / STEP)), y0 = int(std::floor(t.position[1] / STEP));
 	int nx = int(std::lround(t.size_x / STEP)), ny = int(std::lround(t.size_y / STEP));

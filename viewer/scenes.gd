@@ -894,13 +894,18 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 # The marker actors of the layouts in the order they are read in, and which of them are people.
 func _ambient_order(layouts: Array) -> Array:
 	# the world's layers first (M17: the quest's people), then the scenes' own
-	# (the layers' people, actors named "NPC_...", before their props and past the limit)
+	# (the layers' people, actors whose record says a person (stats.gd is_person), before their props and past the limit: by
+	# the name "NPC_..." alone the guard of Kyovashad's gate, Frac_Prologue_NewGuard, was never put there)
 	var order := []
 	var people := {}
+	var asked := {}
 	for layout in layouts.filter(func(x): return x.get("world_layers", false)):
 		for act in (layout.get("instance_actors", PackedInt32Array()) as PackedInt32Array):
-			if act > 0 and String(Game.storage.sno_info(act).get("name", "")).begins_with("NPC_"):
-				people[act] = true
+			if act > 0 and not asked.has(act):
+				asked[act] = true
+				var kind := _who_is(act)
+				if bool(kind.get("npc", false)) or String(Game.storage.sno_info(act).get("name", "")).begins_with("NPC_"):
+					people[act] = true
 	order.append_array(people.keys())
 	for layout in layouts.filter(func(x): return x.get("world_layers", false)) + layouts.filter(func(x): return not x.get("world_layers", false)):
 		var acts: PackedInt32Array = layout.get("instance_actors", PackedInt32Array())
@@ -924,13 +929,23 @@ func _read_ambient(layouts: Array, known: Dictionary, amb: Dictionary, l: int, t
 			print("scenes: actor %d read in %d ms" % [int(act), (Time.get_ticks_usec() - tp) / 1000])
 
 
+# Worker: what stats.gd knows of an actor (a person, a foe): those who come with a chunk or a layer in play are not
+# in _ambient_order's list, and past the limit they stood without their clips, so that nobody could talk to them.
+var _who: Stats = null
+func _who_is(act: int) -> Dictionary:
+	if _who == null:
+		_who = Stats.new(Game.storage)
+	return _who.facts(act)
+
+
 # Worker: one marker actor's clips, sounds, deaths and looks, into `amb`.
 func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, amb: Dictionary, l: int, tex: int, no_cap := false) -> void:
 	if act <= 0 or amb.has(act) or known.has(act):
 		return
 	# past the cap only people, monsters (a quest wants them dead: the villagers of quest 449860) and doors (actors with DoorGizmoData: the hero's way
 	# through walls, operated by the player) are still read
-	if not no_cap and amb.size() + known.size() >= AMBIENT_MAX and not people.has(act) and fight.monster(act).is_empty() and not Game.storage.record_json(act).contains("DoorGizmoData"):
+	if not no_cap and amb.size() + known.size() >= AMBIENT_MAX and not people.has(act) and fight.monster(act).is_empty() \
+			and not bool(_who_is(act).get("npc", false)) and not Game.storage.record_json(act).contains("DoorGizmoData"):
 		amb[act] = _body_alone(act)
 		return
 	var ai: Dictionary = Game.storage.actor_animations(act)
@@ -3958,6 +3973,85 @@ func _chunk_place(job: Dictionary) -> void:
 	chunks_changed.emit()
 
 
+# ---- world layers put down in play ----
+
+## The world's layers (marker sets) `sets` not in the scene yet: read on the worker by parts, as a chunk without ground,
+## and put down; their actors come by nearness (_late_tick), their obstacles with the next walk grid. A quest that goes on
+## in the loaded world names layers of its own (the cathedral's people, quest 454718).
+func add_layers(sets: Array) -> void:
+	var fresh := PackedInt32Array()
+	for ms in sets:
+		if int(ms) > 0 and not (int(ms) in layer_sets):
+			layer_sets.append(int(ms))
+			fresh.append(int(ms))
+	if fresh.is_empty() or world == null:
+		return
+	var here := world
+	var t0 := Time.get_ticks_msec()
+	var job := {"chunk": {"scene": -1, "position": Vector3.ZERO, "rotation": Quaternion.IDENTITY}, "lod": lod,
+		"tex": tex_max if tex_max >= 0 else Game.scene_texture_size(), "colors": _colors, "known": _stream_models.duplicate(),
+		"layout": {}, "models": {}, "keys": {}, "error": "", "parts": [], "spawn": []}
+	job.parts.append(["layers' layout", func(_until):
+		var layout: Dictionary = Game.storage.marker_sets_layout(fresh)
+		if layout.is_empty():
+			job.error = str(Game.storage.get_error())
+			return true
+		Game.storage.nav_more_layers(fresh)
+		layout["chunk"] = job.chunk
+		layout["world_layers"] = true
+		job.layout = layout
+		job.parts.append_array(_chunk_parts_rest(job).filter(func(part): return part[0] != "walk mask"))
+		job.parts.append(["layers' spawners", func(_u):
+			job.spawn = _spawner_actors(Array(fresh))
+			return true])
+		return true])
+	while not (job.parts as Array).is_empty():
+		var turn := {"ended": false}
+		Game.run_soon(self, func():
+			Game.storage.set_texture_max_size(int(job.tex))
+			var until := Time.get_ticks_usec() + int(CHUNK_STEP_MS * 1000.0)
+			while not (job.parts as Array).is_empty() and Time.get_ticks_usec() < until:
+				var part: Array = job.parts.pop_front()
+				if part[1].call(until) == false:
+					job.parts.push_front(part)
+			Game.storage.set_texture_max_size(0)
+			return true,
+			func(_r): turn.ended = true)
+		while not turn.ended:
+			await get_tree().process_frame
+	while _chunk_reading or not Game.worker_free():   # the pictures' list is the worker's while a chunk is read
+		await get_tree().process_frame
+	if (job.layout as Dictionary).is_empty() or world == null or world != here:
+		print("scenes: %d layers of the world are not put down: %s" % [fresh.size(), job.error if job.error != "" else "the world went"])
+		_chunk_drop(job)
+		return
+	var layout: Dictionary = job.layout
+	_conditions_ahead(layout)
+	if area_sound != null and is_instance_valid(area_sound) and layout.has("area_sound"):
+		area_sound.add(layout.area_sound)
+	for k in job.models:
+		if _stream_models.get(k) == null:
+			_stream_models[k] = job.models[k]
+		elif job.models[k] != null:
+			job.models[k].free()
+	_always_keys.merge(layout.get("keys", {}))
+	_always_layouts.append(layout)
+	for a in layout.get("instance_actors", PackedInt32Array()):
+		if a > 0:
+			_always_acts[int(a)] = true
+	var st := _new_stats()
+	_build_layout(layout, _stream_models, _colors, st, true, false, true)
+	_layer_sets_join(_colors)
+	_ambient_add(st.amb)
+	_bodies_add(st.bodies)
+	_late_add(st.late)
+	_vat_scan = true
+	grid_blockers_changed()
+	spawn_ahead = job.spawn
+	warm_spawners()
+	print("scenes: %d layers of the world put down in play in %d ms: %d objects, %d actors to come" % [fresh.size(), Time.get_ticks_msec() - t0, st.total, st.late.size()])
+
+
 # ---- the actors of a chunk come after its ground ----
 # A chunk stands and is walked before its actors' models and clips are read: with them it took up to 17 s
 # (8.4 s of models nobody had met before), and the hero stood at its edge. Then they come by kinds, the
@@ -4782,6 +4876,45 @@ func place_actors(items: Array, done := Callable()) -> bool:
 		print("scenes: %d of %d actors put down in play" % [out.size(), items.size()])
 		if done.is_valid():
 			done.call(out))
+
+
+## The spawners of the layers `sets` (marker sets) whose monsters belong to one of the actor groups `groups` put them out
+## at once, each its first lot (SpawnerGizmoData.tSpawnQuantityRange, at most nSpawnMaxGenerated). `done`: Callable(entries).
+## False when the worker is busy.
+func spawn_groups(sets: Array, groups: Array, done := Callable()) -> bool:
+	return Game.run(func():
+		var out := []
+		var fight := Combat.new(Game.storage)
+		for ms in sets:
+			var text: String = Game.storage.record_json(int(ms)) if int(ms) > 0 else ""
+			if not groups.any(func(g): return text.contains(String(g))):
+				continue
+			var rec = JSON.parse_string(text)
+			for sp in (fight.placements(rec).spawners if rec is Dictionary else []):
+				if not groups.any(func(g): return g in sp.spawn_groups):
+					continue
+				var q: Array = sp.quantity if sp.quantity is Array and (sp.quantity as Array).size() > 1 else [1, 0]
+				var n := maxi(1, int(q[0]) + (randi() % (int(q[1]) + 1)))
+				if int(sp.most_total) > 0:
+					n = mini(n, int(sp.most_total))
+				for i in n:
+					var at: Vector3 = sp.position
+					if i > 0:   # OURS: the others of a lot stand round it
+						at += Vector3(1.5, 0, 0).rotated(Vector3(0, 0, 1), TAU * i / n)
+					out.append({"actor": int(sp.actor), "position": at, "rotation": sp.rotation, "groups": sp.spawn_groups})
+		return out,
+		func(items):
+			print("scenes: spawners of the groups %s put out %d actors" % [str(groups), (items as Array).size()])
+			if (items as Array).is_empty():
+				if done.is_valid():
+					done.call([])
+				return
+			_place_soon(items, done))
+
+
+func _place_soon(items: Array, done: Callable) -> void:
+	while is_inside_tree() and not place_actors(items, done):
+		await get_tree().process_frame
 
 
 ## A prefab (a marker set, group 24) put down at `at` (scene space): its actors with a model come

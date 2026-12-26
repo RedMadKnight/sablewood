@@ -614,6 +614,8 @@
 	"talks.text_size": {"value": 31, "min": 8, "max": 80, "step": 1, "text": "Panel rozmowy: wielkość tekstu kwestii."},
 	"talks.panel_backing_alpha": {"value": 0.62, "min": 0, "max": 1, "step": 0.01, "text": "Panel rozmowy: krycie czarnego tła pod tekstem."},
 	"talks.log_lines": {"value": 6, "min": 0, "max": 40, "step": 1, "text": "Log rozmów: ile wpisów naraz."},
+	"talks.log_stays": {"value": 20, "min": 0, "max": 600, "step": 1, "text": "Log rozmów: po ilu sekundach bez nowej kwestii gaśnie (0: nigdy)."},
+	"talks.log_fades": {"value": 2, "min": 0, "max": 30, "step": 0.5, "text": "Log rozmów: ile sekund gaśnie."},
 	"talks.log_bottom": {"value": 0.74, "min": 0, "max": 1, "step": 0.01, "text": "Log rozmów: na jakiej części wysokości ekranu leży jego dół."},
 	"talks.log_width": {"value": 0.3, "min": 0.05, "max": 1, "step": 0.01, "text": "Log rozmów: szerokość jako część szerokości ekranu."},
 	"talks.log_text_size": {"value": 21.6, "min": 8, "max": 60, "step": 0.2, "text": "Log rozmów: wielkość tekstu (przy wysokości ekranu 1200)."},

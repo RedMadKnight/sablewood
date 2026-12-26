@@ -64,6 +64,7 @@ var _bubble_text: Label
 var _bubble_at = null        # Node3D or Vector3 (scene space)
 var _bubble_left := 0.0
 var _log: VBoxContainer
+var _log_age := 0.0          # s since the last line
 var _says := "{s1}: {s2}"
 var _style := {}             # from the dialog: sizes and colours
 
@@ -329,6 +330,7 @@ func restore_log(lines: Array) -> void:
 
 
 func _log_line(text: String) -> void:
+	_log_age = 0.0
 	var entry := Label.new()
 	entry.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	entry.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -378,7 +380,12 @@ func say(kind: int, who: String, text: String, at = null) -> void:
 
 func _process(dt: float) -> void:
 	if _log != null:
-		_log.visible = not panel_open and not log_covered
+		# OURS (rules talks.log_stays, talks.log_fades): the log goes when nothing new has been said for a while, and
+		# comes back whole with the next line
+		_log_age += dt
+		var stays := Rules.num("talks.log_stays", 20.0)
+		_log.modulate.a = 1.0 if stays <= 0.0 else clampf(1.0 - (_log_age - stays) / maxf(Rules.num("talks.log_fades", 2.0), 0.01), 0.0, 1.0)
+		_log.visible = not panel_open and not log_covered and _log.modulate.a > 0.0
 		_place_log()
 	# OURS (rule "talks.hide_under_window"; the windows' records give no layer): while a screen
 	# is open (log_covered) the bubble and the line's panel are not drawn; they go on underneath

@@ -142,6 +142,14 @@ static func is_person(r: Dictionary) -> bool:
 	return md is Array and not md.is_empty() and md[0] is Dictionary and int(md[0].get("fIsNPC", 0)) != 0 and int(r.get("eDefaultTeam", 0)) != TEAM_FOES
 
 
+## Whether an actor's record is a foe of the hero's: its eDefaultTeam is the monsters' own. Of 135 monsters taken at
+## random all have it; the horses, dogs and cows of towns, mounts and companions have 0 or 1 without being fIsNPC, and
+## the horses of Kyovashad could be killed.
+static func is_foe(r: Dictionary) -> bool:
+	var md = r.get("ptMonsterData")
+	return md is Array and not md.is_empty() and md[0] is Dictionary and int(r.get("eDefaultTeam", 0)) == TEAM_FOES
+
+
 func _actor(actor: int) -> Dictionary:
 	_lock.lock()
 	var known = _actors.get(actor)
@@ -149,7 +157,7 @@ func _actor(actor: int) -> Dictionary:
 	if known == null:
 		# "operable": DoorGizmoData.fGizmoPlayerOperable; "others": its fDisableNonFriendlyOperation 0; "reach":
 		# flNPCInteractDistance, 0 without; "speaker": ptVOData's snoSpeaker; "radius": wcylBounds.wdRadius, -1 without (ambient.gd)
-		var e := {"npc": false, "scalar": 1.0, "monster": false, "unread": true, "operable": true, "others": true, "reach": 0.0, "speaker": -1, "radius": -1.0}
+		var e := {"npc": false, "foe": false, "scalar": 1.0, "monster": false, "unread": true, "operable": true, "others": true, "reach": 0.0, "speaker": -1, "radius": -1.0}
 		if actor > 0 and not may_read():
 			return e
 		var r = JSON.parse_string(storage.record_json(actor)) if actor > 0 else null
@@ -174,6 +182,7 @@ func _actor(actor: int) -> Dictionary:
 		if md is Array and not md.is_empty() and md[0] is Dictionary:
 			e.monster = true
 			e.npc = is_person(r)
+			e.foe = is_foe(r)
 			var s := float(md[0].get("flHPScalarOverride", 0.0))
 			if s > 0.0:
 				e.scalar = s
@@ -259,7 +268,7 @@ func actor_life(actor: int, level: int) -> float:
 	var e := _actor(actor)
 	if not e.monster:
 		return -1.0
-	if e.npc:
+	if e.npc or (e.monster and not e.foe):
 		return 0.0
 	return health_base * float(_rows.get(level, {}).get("flMonsterHPScalar", 1.0)) * _of_role(actor, "life")
 

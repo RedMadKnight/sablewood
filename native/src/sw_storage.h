@@ -280,6 +280,7 @@ public:
 	// again beside the one in use (on a worker, in parts), and the exchange of the two.
 	bool nav_stale();
 	void nav_begin(Array chunks = Array());
+	void nav_more_layers(const PackedInt32Array &marker_sets);
 	bool nav_step(double ms);
 	void nav_let_go();
 	// Ours: where the parts of chunks are stored between runs ("": nowhere), a folder of their own beside others like

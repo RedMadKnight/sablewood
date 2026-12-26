@@ -72,3 +72,5 @@ Root nodes: `AnyLogic` 4,813, `AllLogic` 2,602, `AtLeastLogic` 10, `NotLogic` 1,
 **CD5. What a re-implementation needs.** The logic nodes are complete as read. Each test reads game state: quest progress, world states (group 86), player and game variables (balance type 45 `DesignerVariable`), seasons, classes, levels, buffs, items, dungeons. Many of these states are kept by the game's servers, so a re-implementation decides itself which tests it can answer; the tree shape and parameters are all in the client files.
 
 **CD6. Reader.** The generic record reader (04) reads the tree; `swsurvey cond <id> <defs>` prints it indented, with SNO names, without `dwType`, `nMaxDepth` and padding.
+
+**Quest chains (`QuestChainSubcondition`).** `eState` is 1 or 2 in all 374 uses. 2 is a chain that is done: its conditions are named `..._Complete`, `..._Post`, `..._Finished`. 1 is a chain under way (`QST_Skov_Athulua_Campaign_ArcActive`). A chain not begun is neither: the captain of Yelesna (condition 596247) stands while three later chains are not under way.

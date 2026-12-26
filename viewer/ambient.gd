@@ -57,6 +57,8 @@ func add(items: Array) -> Dictionary:
 		var a := {"node": node, "player": null, "walk": false, "speed": 1.2, "radius": _body(int(it.get("actor", -1)), node),
 			"home": xf.origin, "path": PackedVector3Array(), "path_i": 0, "rest": randf_range(1.0, 9.0),
 			"scale": xf.basis.get_scale(), "actor": int(it.get("actor", -1)), "held": false, "holder": holder.get_instance_id()}
+		if it.get("groups") is Array and not (it.groups as Array).is_empty():
+			a["groups"] = it.groups   # the actor groups it was put out with (a spawner's: scenes.gd spawn_groups)
 		var skel: Skeleton3D = null
 		var found := node.find_children("*", "Skeleton3D", true, false)
 		if not found.is_empty():
@@ -384,10 +386,14 @@ func set_spot_things(things: Array) -> void:   # [{"at", "actor"}]
 		n.name = "QuestSpot"
 		add_child(n)
 		n.position = t.at
-		spot_things.append({"node": n, "player": null, "radius": 0.0, "actor": int(t.actor), "spot": t.at, "walk": false, "held": false})
+		spot_things.append({"node": n, "player": null, "radius": 0.0, "actor": int(t.actor), "spot": t.at, "talk": t.get("talk", false), "walk": false, "held": false})
 
 
 func _spot_bare(s: Dictionary) -> bool:
+	if s.get("talk", false):   # a talk is a person's, unless its marker's actor is a thing (the board of sins, quest 669615)
+		var facts: Dictionary = stats.facts(int(s.actor)) if stats != null else {"unread": true}
+		if facts.has("unread") or facts.get("monster", false):
+			return false
 	for a in actors:
 		if int(a.get("actor", -1)) == int(s.actor) and is_instance_valid(a.get("node")) and (a.node as Node3D).visible \
 				and (a.node as Node3D).position.distance_to(s.spot) <= Rules.num("talks.own_marker", 1.0):

@@ -1892,6 +1892,13 @@ int64_t SwStorage::nav_build(Array chunks, const PackedInt32Array &marker_sets) 
 	return n;
 }
 
+// World layers put down in play (the next quest's): the next build of the grid takes them too. Call on the worker, as nav_begin.
+void SwStorage::nav_more_layers(const PackedInt32Array &marker_sets) {
+	for (int64_t i = 0; i < marker_sets.size(); ++i)
+		if (std::find(nav_layers_.begin(), nav_layers_.end(), marker_sets[i]) == nav_layers_.end()) nav_layers_.push_back(marker_sets[i]);
+	nav_layers_layout_.reset();
+}
+
 // W6r: whether a condition that decided an obstacle now holds otherwise.
 bool SwStorage::nav_stale() {
 	std::map<int32_t, bool> decided;   // a copy: the worker may be writing them, and condition_holds locks
@@ -2786,6 +2793,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_version"), &SwStorage::nav_version);
 	ClassDB::bind_method(D_METHOD("nav_straight", "from", "to"), &SwStorage::nav_straight);
 	ClassDB::bind_method(D_METHOD("nav_stale"), &SwStorage::nav_stale);
+	ClassDB::bind_method(D_METHOD("nav_more_layers", "marker_sets"), &SwStorage::nav_more_layers);
 	ClassDB::bind_method(D_METHOD("nav_begin", "chunks"), &SwStorage::nav_begin, DEFVAL(Array()));
 	ClassDB::bind_method(D_METHOD("nav_let_go"), &SwStorage::nav_let_go);
 	ClassDB::bind_method(D_METHOD("nav_step", "ms"), &SwStorage::nav_step);

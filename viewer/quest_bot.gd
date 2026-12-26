@@ -352,7 +352,7 @@ func _clear_way(hero, dt: float) -> bool:
 func _buy(r) -> bool:
 	if r.shop == null or not r.shop.is_open():
 		return false
-	for inst in r.vendors.quest_goods(int(r.shop.actor), int(play.hero.get("level")), r.inventory):
+	for inst in r.vendors.quest_goods(int(r.shop.actor), int(r.hero.get("level")), r.inventory):
 		if inst.has("bot_tried"):
 			continue
 		inst["bot_tried"] = true
@@ -492,6 +492,8 @@ func _tell_foes(hero, r) -> void:
 					continue
 				_say("  of the group %s: %d alive" % [pf.gbidActorGroup, r.group_living(pf.gbidActorGroup).size()])
 	for a in hero.ambient.actors:
+		if is_instance_valid(a.get("node")) and (a.node as Node3D).position.distance_to(hero.position) < 6.0:
+			_say("  close: %d at %s, seen %s, held %s, away %s" % [int(a.get("actor", -1)), (a.node as Node3D).position.snapped(Vector3.ONE * 0.1), (a.node as Node3D).visible, a.get("held", false), a.keys().filter(func(k): return a[k] is bool and a[k])])
 		if is_instance_valid(a.get("node")) and int(a.get("actor", -1)) > 0 and (a.node as Node3D).position.distance_to(hero.position) < 60.0:
 			var foe: Dictionary = hero.combat.monster(int(a.actor)) if hero.get("combat") != null else {}
 			if not foe.is_empty():
