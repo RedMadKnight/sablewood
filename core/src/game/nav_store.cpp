@@ -5,7 +5,6 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <type_traits>
 
 namespace sw::game {
@@ -194,7 +193,12 @@ std::shared_ptr<const NavPieces::Kept> NavStore::read(const NavChunk &c) const {
 		const fs::path at = path_of(folder) / file(c);
 		std::ifstream f(at, std::ios::binary);
 		if (!f) return nullptr;
-		std::vector<uint8_t> all((std::istreambuf_iterator<char>(f)), {});
+		std::error_code none;
+		const uint64_t size = fs::file_size(at, none);
+		if (none || size > (uint64_t(1) << 28)) return nullptr;   // ours: a part is some 4 MB, packed less than one
+		std::vector<uint8_t> all(static_cast<size_t>(size));
+		f.read(reinterpret_cast<char *>(all.data()), std::streamsize(size));
+		if (uint64_t(f.gcount()) != size) return nullptr;
 		f.close();
 		In i{all.data(), all.data() + all.size()};
 		uint32_t mark = 0, revision = 0;

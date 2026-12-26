@@ -3632,7 +3632,7 @@ func _chunk_far_look(delta: float, p: Vector2) -> void:
 	for i in _early_asked.keys():
 		if _chunk_dist(world_chunks[i], p) > CHUNK_FAR:
 			_early_asked.erase(i)
-			_early.erase(i)
+			_early_there.erase(i)
 			_early_new.erase(i)
 	if _check_keep_chunks:
 		return
@@ -3938,7 +3938,7 @@ func _chunk_place(job: Dictionary) -> void:
 	_bodies_add(st.bodies)
 	_late_add(st.late)
 	Game.prof("scene main: marker actors", tq)
-	_early.erase(index)
+	_early_there.erase(index)
 	_early_new.erase(index)
 	if not _grid_has.has(index):
 		_grid_new[index] = true
@@ -4298,7 +4298,7 @@ var _grid_info := {}            # of the build under way: {t0, chunks, steps, ms
 func _grid_again() -> void:
 	var grid_chunks := []
 	var has := {}
-	for k in _chunks.keys() + _early.keys():
+	for k in _chunks.keys() + _early_there.keys():
 		if not has.has(k):
 			grid_chunks.append(world_chunks[k])
 		has[k] = true
@@ -4323,7 +4323,7 @@ var GRID_KEPT: bool:
 const GRIDS := "user://cache/grids"
 const STORE_AFTER := 10         # ours, frames the worker has been free
 var _grid_has := {}             # the chunks of the build begun last
-var _early := {}                # chunks that do not stand, whose part is on the disk
+var _early_there := {}                # chunks that do not stand, whose part is on the disk
 var _early_new := {}            # of them those no build was begun with
 var _early_making := false      # the build under way has one of them
 var _early_asked := {}          # chunks looked for on the disk
@@ -4384,7 +4384,7 @@ func _early_grid(p: Vector2) -> bool:
 			for i in there:
 				if _chunks.has(i):
 					continue
-				_early[i] = true
+				_early_there[i] = true
 				if not _grid_has.has(i):
 					_early_new[i] = true
 			if not (there as Array).is_empty():
@@ -5011,7 +5011,7 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 	_grid_new = {}
 	_grid_building = {}
 	_grid_has = {}
-	_early = {}
+	_early_there = {}
 	_early_new = {}
 	_early_asked = {}
 	_early_making = false
