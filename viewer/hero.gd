@@ -1610,8 +1610,21 @@ func _face(m: Vector3) -> void:
 func _follow() -> void:
 	if camera == null:
 		return
-	camera.target = up * (position + look_offset)
+	_followed = Engine.get_process_frames()
+	camera.target = up * (position + look_offset + Vector3(0, 0, shown_off))
 	camera._apply()
+
+
+# His model is shown this much over his place in the walk grid, whose floors lie every half metre (feet.gd, at the
+# frame's end). The camera goes with what is seen: after the grid it jumped half a metre at a time.
+var shown_off := 0.0
+var _followed := -1          # the frame the camera last went after him in; else another has it
+func shown_at(off: float) -> void:
+	if off == shown_off:
+		return
+	shown_off = off
+	if _followed == Engine.get_process_frames():
+		_follow()
 
 
 # ---- saving (save_game.gd's "body" part) ----

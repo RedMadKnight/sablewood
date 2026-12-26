@@ -49,6 +49,7 @@ func _process(dt: float) -> void:
 			if e.now != 0.0:
 				e.now = 0.0
 				(e.child as Node3D).position = e.base
+				_told(node, 0.0)
 			continue
 		if not node.visible:
 			continue
@@ -73,6 +74,13 @@ func _process(dt: float) -> void:
 				e.z = to
 		e.now = e.z - node.position.z
 		(e.child as Node3D).position = e.base + node.basis.inverse() * Vector3(0, 0, e.now)
+		_told(node, e.now)
+
+
+# The hero's camera goes with it (hero.gd).
+func _told(node: Node3D, off: float) -> void:
+	if node.has_method("shown_at"):
+		node.call("shown_at", off)
 
 
 # For checks: how far his model is shifted now.
