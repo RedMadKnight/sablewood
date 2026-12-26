@@ -4396,7 +4396,8 @@ func _early_grid(p: Vector2) -> bool:
 func _store_tick() -> void:
 	if not _store_left or _store_job:
 		return
-	if not Game.worker_free() or Game.wanted or _ground_due != NOTHING_DUE or _chunk_reading or _grid_making or not _early_new.is_empty():
+	# (Game.wanted says nothing here: it stays set from the last job until the next begins)
+	if not Game.worker_free() or _ground_due != NOTHING_DUE or _chunk_reading or _grid_making or not _early_new.is_empty():
 		_store_idle = 0
 		return
 	_store_idle += 1
