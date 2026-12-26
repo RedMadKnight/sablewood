@@ -1242,6 +1242,12 @@ void test_pathfind() {
 		g3.stand_all();
 		CHECK(g3.stands_all());
 		CHECK(g3.find_path({2.5f, 2.5f, 0.5f}, {5.25f, 31.25f, 2.0f}, 2000000, 3.0f, &f) == by && !f.reached && f.expanded > 100 && g3.last_reached);
+		// held to so many places: cut short, with the way to the nearest place come to; a goal known to be closed is not cut
+		game::NavGrid::Found held;
+		CHECK(g3.find_path({2.5f, 2.5f, 0.5f}, {5.25f, 20.25f, 0.5f}, 5, 0, &held).empty() && held.cut && !held.reached && held.expanded == 5);
+		CHECK(!g3.find_path({2.5f, 2.5f, 0.5f}, {5.25f, 20.25f, 0.5f}, 5, 30.0f, &held).empty() && held.cut);
+		CHECK(g3.find_path({2.5f, 2.5f, 0.5f}, {5.25f, 31.25f, 2.0f}, 2000000, 0, &held).empty() && !held.cut);
+		CHECK(!g3.find_path({2.5f, 2.5f, 0.5f}, {5.25f, 20.25f, 0.5f}, 2000000, 0, &held).empty() && !held.cut && held.reached);
 		// several threads at once
 		std::vector<std::thread> many;
 		std::vector<int> same(4, 0);

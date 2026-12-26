@@ -69,8 +69,13 @@ class Arena extends Node:
 		a.radius = 0.0
 		a.walk = false
 
-	func _route(from: Vector3, dest: Vector3) -> PackedVector3Array:
-		return PackedVector3Array([from, dest])
+	var closed := false     # nothing leads anywhere: each search goes over so many places in vain
+	var searches := 0
+	func way_near(from: Vector3, dest: Vector3, most: int) -> Dictionary:
+		searches += 1
+		if closed:
+			return {"path": PackedVector3Array(), "reached": false, "cut": true, "expanded": most}
+		return {"path": PackedVector3Array([from, dest]), "reached": true, "cut": false, "expanded": 1}
 
 	func _step(a: Dictionary, dt: float) -> void:
 		var node: Node3D = a.node
@@ -185,6 +190,30 @@ func _ready() -> void:
 	_say(String(c._fight(a).state) == "home" and hero.life == life_then, "the hero taken from the player (a talk, a cutscene): 2 s later state %s, it walks back; hero life %.1f, as it was" % [c._fight(a).state, hero.life])
 	_run(c, 10.0)
 	_say(String(c._fight(a).state) == "idle" and (a.node as Node3D).position.distance_to(Vector3(6, 0, 0)) < 0.1, "10 s later: state %s, %.2f m from its place" % [c._fight(a).state, (a.node as Node3D).position.distance_to(Vector3(6, 0, 0))])
+	hero.controlled = true
+
+	# 1b: nothing leads to him: asked once while he stands, one monster a frame, and no monster turns on him and lets go in turns
+	hero.controlled = false
+	_run(c, 12.0)
+	hero.controlled = true
+	var others := [arena.add(monster_actor, Vector3(7, 3, 0), clips), arena.add(monster_actor, Vector3(7, -3, 0), clips)]
+	arena.closed = true
+	arena.searches = 0
+	var most_a_frame := 0
+	for i in 200:
+		var had := arena.searches
+		c.tick(0.05)
+		most_a_frame = maxi(most_a_frame, arena.searches - had)
+	_say(arena.searches == 3 and most_a_frame == 1, "no way to the hero, 3 monsters, 10 s: %d searches, at most %d a frame" % [arena.searches, most_a_frame])
+	arena.searches = 0
+	c._fight(a).home = Vector3(500, 0, 0)     # too far from its place, and no way back
+	_run(c, 10.0)
+	_say(arena.searches <= 3 and (c._fight(a).home as Vector3).distance_to((a.node as Node3D).position) < 0.1, "no way home either: %d searches in 10 s, its place is where it stands" % arena.searches)
+	arena.closed = false
+	hero.controlled = false
+	_run(c, 12.0)
+	for o in others:
+		(o.node as Node3D).visible = false
 	hero.controlled = true
 
 	# 2: the hit reaction, the death, the body

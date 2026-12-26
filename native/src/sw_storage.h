@@ -268,7 +268,8 @@ public:
 	// grid it began with. {path, expanded, reached, error}; nav_last and get_error are not told.
 	// `links`: over traversals too (docs/09 W6v); "crossings" then tells which steps of the path go over one:
 	// [{at (the step from path[at] to path[at + 1]), kind (eTraversalType), actor, radius, from, to, way}].
-	Dictionary nav_search(Vector3 from, Vector3 to, float near_by = 0.0f, bool links = false);
+	// `most` places are gone through at the most (0: no such end); "cut" tells that the search ended so.
+	Dictionary nav_search(Vector3 from, Vector3 to, float near_by = 0.0f, bool links = false, int64_t most = 0);
 	// The traversals of the grid in use that lead somewhere, each as one of the crossings (no "at"), and a
 	// number that is another whenever the grid is.
 	Array nav_links() const;
