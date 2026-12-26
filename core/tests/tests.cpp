@@ -1149,8 +1149,18 @@ void test_pathfind() {
 			CHECK(!sm.empty() && length(sm) < length(raw) && std::abs(length(sm) - straight) < 0.2f);
 			CHECK(sm.front() == raw.front() && sm.back() == raw.back());
 		}
-		t.water = true;
-		CHECK(!w.add_terrain(t, {0, 0, 0}, {0, 0, 0, 1}));
+		// W6w: a prefab's field, turned by a quarter, 2 m up, one corner of it not drawn: a floor over the ground
+		game::SceneTerrain f = t;
+		f.nested = true, f.position = {4, 0, 1}, f.rotation = {0, 0, 0.70710678f, 0.70710678f};
+		f.has_triangles = true;
+		for (uint32_t j = 0; j < 8; ++j)
+			for (uint32_t i = 0; i < 8; ++i)
+				if (i >= 4 || j >= 4) f.triangles.insert(f.triangles.end(), {j * 9 + i, j * 9 + i + 9, j * 9 + i + 1, j * 9 + i + 1, j * 9 + i + 9, j * 9 + i + 10});
+		CHECK(!w.add_terrain(f, {0, 0, 0}, {0, 0, 0, 1}) && w.add_field(f, {0, 0, 0}, {0, 0, 0, 1}));
+		CHECK(w.standable(2, 6, 4) && w.standable(2, 2, 4) && !w.standable(2, 6, 2));   // (its x runs along y, its y against x)
+		CHECK(!w.standable(6, 1, 4) && w.standable(6, 1, 2));                           // the corner left out
+		t.water = f.water = true;
+		CHECK(!w.add_terrain(t, {0, 0, 0}, {0, 0, 0, 1}) && !w.add_field(f, {0, 0, 0}, {0, 0, 0, 1}));
 	}
 	game::NavCell e = c;
 	for (int y = 58; y < 64; ++y)

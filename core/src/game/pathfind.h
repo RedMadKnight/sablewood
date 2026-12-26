@@ -69,6 +69,11 @@ public:
 	bool add_terrain(const SceneTerrain &terrain, const std::array<float, 3> &position, const std::array<float, 4> &rotation,
 					 int depth = 4, int height = 8);
 
+	// W6w. A prefab's own height field (SceneTerrain.nested: the boards of a building's inside) as the floor it is
+	// seen as: the triangles the game draws of it, turned as the prefab is, laid as a placed prop's upward faces are.
+	// Lay it before the walls: those win.
+	bool add_field(const SceneTerrain &terrain, const std::array<float, 3> &position, const std::array<float, 4> &rotation);
+
 	// S9 (docs/09 W6q): obstacles from collision meshes (W9), placed like `add`: every voxel a
 	// steep triangle (|normal z| < 0.7: walls, rocks' sides, trunks) passes through becomes solid,
 	// whatever was there. Upward faces are left to the cells and terrain. Returns the voxels set.

@@ -88,6 +88,7 @@ struct SceneTerrain {
 	std::vector<uint32_t> triangles;
 	bool has_triangles = false;
 	bool nested = false;                  // W4d: a prefab's own field, placed by the prefab's marker (may be turned)
+	int32_t condition = -1;               // W6w: a nested field's, as SceneInstance.condition: the prefab's marker's
 	std::vector<int32_t> layers;          // W4b: every section's baked layers (materials), each once
 	// W4b: per texel over the whole field, the four heaviest layers: their weights (RGBA8,
 	// summing to 255) in mask and their indices into layers in mask_ids (RGBA8).
