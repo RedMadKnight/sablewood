@@ -27,7 +27,9 @@ var _version := -1
 var _clips := {}         # "actor:kind" -> [{name, clip, seconds, speed}] of its stretches; [] while it is read, and when there is none
 var _wanted := []        # [actor, kind] to read
 var _told_free := false
-var _fight = null        # combat.gd, for the anim sets it has read: kept while there are clips to read (the worker's)
+# {fight: combat.gd, for the anim sets it has read}, the worker's. Let go when nothing is left to read, by putting another
+# in its place: at a job's end the next one begins before the last one's result is taken, and it goes on with its own.
+var _kept := {}
 
 
 func _init(p_storage) -> void:
@@ -99,10 +101,11 @@ func tick(game) -> void:
 		return
 	var w: Array = _wanted[0]
 	var st = storage
-	if game.run(func(): return _read(st, w[0], w[1]), func(r):
+	var kept := _kept
+	if game.run(func(): return _read(st, w[0], w[1], kept), func(r):
 			_clips["%d:%d" % [w[0], w[1]]] = r if r is Array else []
 			if _wanted.is_empty():
-				_fight = null
+				_kept = {}
 			print("traversal: %d clips of actor %d for kind %d" % [(r as Array).size() if r is Array else 0, w[0], w[1]])):
 		_wanted.remove_at(0)
 
@@ -113,13 +116,13 @@ func _worker_turn(is_busy: bool, game) -> void:
 
 
 # On the worker.
-func _read(st, actor: int, kind: int) -> Array:
+static func _read(st, actor: int, kind: int, kept: Dictionary) -> Array:
 	var out := []
 	if kind < 0 or kind >= POWERS.size():
 		return out
-	if _fight == null:
-		_fight = load("res://viewer/combat.gd").new(st)
-	var fight = _fight
+	if not kept.has("fight"):
+		kept["fight"] = load("res://viewer/combat.gd").new(st)
+	var fight = kept.fight
 	var power: int = fight.stats.power_named(POWERS[kind])
 	if power <= 0:
 		return out
