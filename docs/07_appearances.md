@@ -192,7 +192,8 @@ Measured with `swprobe <game> materials <defs>` over all of group 57: 104,630 ma
 
   The colour is computed as grey × 2 × the gradient's colour (root, then mid, then tip), and stored as sRGB. The horse's mane turns light beige, as its tip colour says.
 - **A9c. Normal map.** BC5 holds X and Y; Z = √(1 − X² − Y²).
-- **ORM.** One image packs, the way glTF wants:
+- **AO, roughness and metalness apart.** All three are BC4 in the files, often of different sizes, and the metalness is often 0 everywhere. Each stays a picture of its own: the file's blocks with the file's smaller levels (which end at 4×4 pixels; ours: the last block again down to 1×1). A map that is the same everywhere becomes a number. The GLB names them in the material's `extras.sw_maps`.
+- **ORM.** Where one of the three has no blocks of its own, one image packs them, the way glTF wants:
   - R: ambient occlusion (81);
   - G: roughness (62);
   - B: metalness (63).

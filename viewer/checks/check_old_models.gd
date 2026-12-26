@@ -1,5 +1,5 @@
 extends SceneTree
-## Check of old_models.gd on a folder made for it: only kept models of lower versions go, a portion at a time.
+## Check of old_models.gd on a folder made for it: only kept models of lower versions and unpacked decal pictures go, a portion at a time.
 ##   godot --headless --path . --script res://viewer/checks/check_old_models.gd
 const OldModels = preload("res://viewer/old_models.gd")
 const AT := "user://check_old_models"
@@ -36,8 +36,8 @@ func clear(d: String) -> void:
 func _init() -> void:
 	if DirAccess.dir_exists_absolute(AT):
 		clear(AT)
-	var go := ["1_0.glbz", "1_0.glb2z", "1_0.glb3z", "2_0.glb4z", "a.glb4z.glb3z"]
-	var stay := ["1_0.glb5z", "1_0.glb6z", "1_0.glb12z", "1_0.glb", "1_0.varz", "film.swm", "answers.json", "glb2z", "glbz", "1_0.glb2z.tmp", "1_0.glb2zx", "used"]
+	var go := ["1_0.glbz", "1_0.glb2z", "1_0.glb3z", "2_0.glb4z", "a.glb4z.glb3z", "decal_12_512.varz"]
+	var stay := ["1_0.glb5z", "1_0.glb6z", "1_0.glb12z", "1_0.glb", "1_0.varz", "film.swm", "answers.json", "glb2z", "glbz", "1_0.glb2z.tmp", "1_0.glb2zx", "used", "decalb_12_512.varz", "decal_x_512.varz"]
 	stay.sort()
 	var ours := ["3.3.1.1_r4", "3.3.1.1_r4_me58a3b2d8f4d", "unknown_r4", "3.3.0.9_r3"]
 	var others := ["", "saves", "3.3.1.1", "3.3.1.1_r4_m12", "3.3.1.1_r4_copy", "3.3.1.1_r4/inner", "3.3.1.1_r4/deep_r4"]

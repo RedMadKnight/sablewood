@@ -352,7 +352,8 @@ const CACHE_REVISION := 4
 # "glb8z": a light has its record's colour and texture multiplier (A9k); what an effect's record leaves out is its
 # shader's own default, and the noise multipliers move its colour too (A9n); a mask of zones gets the zones' colours (A9o).
 # "glb9z": an effect is known by its record's values too, not only by its shader's name (A9e).
-const GLB_KEPT := ".glb9z"
+# "glb10z": ambient occlusion, roughness and metalness are pictures of their own, blocks with their smaller levels.
+const GLB_KEPT := ".glb10z"
 
 
 func cache_dir() -> String:

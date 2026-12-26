@@ -854,6 +854,33 @@ static void test_appearance() {
 		CHECK(bj.find(game::BLOCKS_MIME) == std::string::npos && bj.find("image/png") != std::string::npos);
 	}
 
+	{
+		// A map of one channel stays blocks of its own, with its smaller levels; the same blocks as a colour do not.
+		game::DrawMaterial mm;
+		mm.apart = true, mm.metal_even = 0.25f;
+		mm.rough.width = mm.rough.height = 8;
+		mm.rough.rgba.assign(8 * 8 * 4, 90);
+		mm.rough.blocks.assign(4 * 8, 0x11);
+		mm.rough.block_kind = 4, mm.rough.rgba_sum = game::pixel_sum(mm.rough.rgba);
+		// 8 x 8 of blocks of 8 bytes: the file has 4 x 4; 2 x 2 and 1 x 1 are its block again
+		mm.rough.smaller = game::smaller_levels(8, 8, 8, mm.rough.blocks, [](uint32_t w, uint32_t) { return std::vector<uint8_t>(w == 4 ? 8 : 0, 0x22); });
+		CHECK(mm.rough.smaller == std::vector<uint8_t>(24, 0x22));
+		// a level missing before 4 x 4: none at all
+		CHECK(game::smaller_levels(16, 16, 8, std::vector<uint8_t>(128), [](uint32_t, uint32_t) { return std::vector<uint8_t>(); }).empty());
+		// 4 x 16: the file ends there; 2 x 8 is two blocks of its four
+		std::vector<uint8_t> tall(32);
+		for (int i = 0; i < 32; ++i) tall[i] = uint8_t(i / 8);
+		auto after = game::smaller_levels(4, 16, 8, tall, [](uint32_t, uint32_t) { return std::vector<uint8_t>(); });
+		CHECK(after.size() == 8 * 5 && after[0] == 0 && after[8] == 2);
+		Bytes mg = game::export_glb(a, meshes, {{77, mm}});
+		std::string mj(mg.begin(), mg.end());
+		CHECK(mj.find("sw_maps") != std::string::npos && mj.find("image/png") == std::string::npos && mj.find("occlusionTexture") == std::string::npos);
+		game::DrawMaterial grey;
+		grey.color = mm.rough;
+		Bytes gg = game::export_glb(a, meshes, {{77, grey}});
+		CHECK(std::string(gg.begin(), gg.end()).find("image/png") != std::string::npos);
+	}
+
 	// Matrices: a transform times its inverse is the identity.
 	game::Transform t;
 	t.q = {0, 0, 0.70710678f, 0.70710678f}, t.p = {1, 2, 3}, t.s = {2, 2, 2};

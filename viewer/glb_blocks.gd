@@ -4,12 +4,15 @@ extends GLTFDocumentExtension
 # reads as it is, instead of a PNG unpacked to RGBA8. Registered once by Game for every
 # GLTFDocument of the program. With rule memory.texture_blocks off the blocks are unpacked here.
 #
-# The bytes: "SWBC", the kind (1, 2, 3, 5, 7 for BC1, BC2, BC3, BC5, BC7), three zero bytes, width
-# and height (u32 little-endian), then the blocks of the one level.
+# The bytes: "SWBC", the kind (1, 2, 3, 4, 5, 7 for BC1, BC2, BC3, BC4, BC5, BC7), 1 when the smaller levels
+# follow, two zero bytes, width and height (u32 little-endian), then the blocks.
+#
+# A map of one channel (BC4: ambient occlusion, roughness, metalness) always keeps its smaller levels: without them
+# it flickers from afar. The others keep theirs by the rule memory.model_mips (a third more memory).
 
 const Rules = preload("res://viewer/rules.gd")
 const MIME := "image/x-sablewood-blocks"
-const FORMATS := {1: Image.FORMAT_DXT1, 2: Image.FORMAT_DXT3, 3: Image.FORMAT_DXT5, 5: Image.FORMAT_RGTC_RG, 7: Image.FORMAT_BPTC_RGBA}
+const FORMATS := {1: Image.FORMAT_DXT1, 2: Image.FORMAT_DXT3, 3: Image.FORMAT_DXT5, 4: Image.FORMAT_RGTC_R, 5: Image.FORMAT_RGTC_RG, 7: Image.FORMAT_BPTC_RGBA}
 
 
 func _parse_image_data(_state: GLTFState, image_data: PackedByteArray, mime_type: String, ret_image: Image) -> Error:
@@ -19,7 +22,33 @@ func _parse_image_data(_state: GLTFState, image_data: PackedByteArray, mime_type
 		return ERR_FILE_CORRUPT
 	var w := image_data.decode_u32(8)
 	var h := image_data.decode_u32(12)
-	ret_image.set_data(w, h, false, FORMATS[image_data[4]], image_data.slice(16))
+	var kind := image_data[4]
+	var levels := image_data[5] == 1
+	var data := image_data.slice(16)
+	if levels and kind != 4 and not Rules.flag("memory.model_mips", false):
+		levels = false
+		data = data.slice(0, ((w + 3) / 4) * ((h + 3) / 4) * (8 if kind == 1 else 16))
+	ret_image.set_data(w, h, levels, FORMATS[kind], data)
 	if not Rules.flag("memory.texture_blocks", true):
 		ret_image.decompress()
+	return OK
+
+
+# Roughness and metalness as pictures of their own (model_export.cpp: a material's extras "sw_maps").
+func _import_post_parse(state: GLTFState) -> Error:
+	var materials: Array = state.get_materials()
+	var textures: Array = state.get_textures()
+	var images: Array = state.get_images()
+	var all: Array = state.get_json().get("materials", [])
+	for i in mini(all.size(), materials.size()):
+		var maps = (all[i].get("extras", {}) as Dictionary).get("sw_maps") if all[i].get("extras") is Dictionary else null
+		var m := materials[i] as BaseMaterial3D
+		if not maps is Dictionary or m == null:
+			continue
+		if maps.has("rough"):
+			m.roughness_texture = images[(textures[int(maps.rough)] as GLTFTexture).src_image]
+			m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+		if maps.has("metal"):
+			m.metallic_texture = images[(textures[int(maps.metal)] as GLTFTexture).src_image]
+			m.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 	return OK

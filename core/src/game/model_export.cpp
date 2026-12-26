@@ -158,6 +158,38 @@ bool blocks_stand(const RgbaImage &img) {
 	return img.block_kind != 0 && !img.blocks.empty() && pixel_sum(img.rgba) == img.rgba_sum;
 }
 
+std::vector<uint8_t> smaller_levels(uint32_t w, uint32_t h, size_t block, const std::vector<uint8_t> &first,
+									const std::function<std::vector<uint8_t>(uint32_t w, uint32_t h)> &next) {
+	std::vector<uint8_t> out, last = first;
+	bool own = true;
+	while (w > 1 || h > 1) {
+		uint32_t lw = (w + 3) / 4, lh = (h + 3) / 4;
+		bool may_end = std::min(w, h) <= 4;
+		w = std::max(1u, w >> 1), h = std::max(1u, h >> 1);
+		uint32_t bw = (w + 3) / 4, bh = (h + 3) / 4;
+		std::vector<uint8_t> b;
+		if (own) b = next(w, h);
+		if (b.size() != size_t(bw) * bh * block) {
+			if (!may_end || last.size() != size_t(lw) * lh * block) return {};
+			own = false;
+			b.resize(size_t(bw) * bh * block);
+			for (uint32_t y = 0; y < bh; ++y)
+				for (uint32_t x = 0; x < bw; ++x)
+					std::memcpy(b.data() + (size_t(y) * bw + x) * block, last.data() + (size_t(y * lh / bh) * lw + x * lw / bw) * block, block);
+		}
+		out.insert(out.end(), b.begin(), b.end());
+		last = std::move(b);
+	}
+	return out;
+}
+
+// All pixels the same in the first channel?
+static bool is_even(const RgbaImage &img) {
+	for (size_t i = 4; i < img.rgba.size(); i += 4)
+		if (img.rgba[i] != img.rgba[0]) return false;
+	return !img.rgba.empty();
+}
+
 bool is_cutout(const RgbaImage &img) {
 	size_t n = size_t(img.width) * img.height, low = 0;
 	for (size_t i = 0; i < n && i * 4 + 3 < img.rgba.size(); ++i) low += img.rgba[i * 4 + 3] < 128;
@@ -186,16 +218,18 @@ Bytes export_glb(const Appearance &a, const std::vector<Mesh> &meshes, const std
 		m.fields.emplace_back("name", json::make_string(name));
 		json::Value pbr = json::make_object();
 		bool used_unlit = false;
-		auto image = [&](const RgbaImage &img) -> int64_t {
+		// (`one`: a picture of one channel, read as red alone; elsewhere such blocks are a grey picture and unpacked)
+		auto image = [&](const RgbaImage &img, bool one = false) -> int64_t {
 			if (img.rgba.empty()) return -1;
 			json::Value im = json::make_object();
-			if (blocks_stand(img)) {
+			if ((one || img.block_kind != 4) && blocks_stand(img)) {
 				// the file's own blocks: nothing unpacked, a quarter or an eighth of the memory
-				Bytes b(16 + img.blocks.size());
+				Bytes b(16 + img.blocks.size() + img.smaller.size());
 				std::memcpy(b.data(), "SWBC", 4);
-				b[4] = img.block_kind, b[5] = b[6] = b[7] = 0;
+				b[4] = img.block_kind, b[5] = img.smaller.empty() ? 0 : 1, b[6] = b[7] = 0;
 				for (int k = 0; k < 4; ++k) b[8 + k] = uint8_t(img.width >> (8 * k)), b[12 + k] = uint8_t(img.height >> (8 * k));
 				std::memcpy(b.data() + 16, img.blocks.data(), img.blocks.size());
+				if (!img.smaller.empty()) std::memcpy(b.data() + 16 + img.blocks.size(), img.smaller.data(), img.smaller.size());
 				size_t view = bin.add_view(b.data(), b.size(), 0);
 				im.fields.emplace_back("bufferView", json::make_int(int64_t(view)));
 				im.fields.emplace_back("mimeType", json::make_string(BLOCKS_MIME));
@@ -233,7 +267,22 @@ Bytes export_glb(const Appearance &a, const std::vector<Mesh> &meshes, const std
 				}
 				pbr.fields.emplace_back("baseColorTexture", std::move(ti));
 			}
-			if (int64_t t = image(dm.orm); t >= 0) {
+			if (dm.apart) {
+				// Each map alone: glTF has no place for that, so roughness and metalness are named in "extras"
+				// (viewer/glb_blocks.gd gives them to the material).
+				if (int64_t t = image(dm.ao, true); t >= 0) m.fields.emplace_back("occlusionTexture", info(t));
+				json::Value maps = json::make_object();
+				int64_t r = image(dm.rough, true), k = image(dm.metal, true);
+				if (r >= 0) maps.fields.emplace_back("rough", json::make_int(r));
+				if (k >= 0) maps.fields.emplace_back("metal", json::make_int(k));
+				pbr.fields.emplace_back("metallicFactor", json::make_number(k >= 0 ? 1 : dm.metal_even));
+				pbr.fields.emplace_back("roughnessFactor", json::make_number(r >= 0 ? 1 : dm.rough_even));
+				if (r >= 0 || k >= 0) {
+					json::Value ex = json::make_object();
+					ex.fields.emplace_back("sw_maps", std::move(maps));
+					m.fields.emplace_back("extras", std::move(ex));
+				}
+			} else if (int64_t t = image(dm.orm); t >= 0) {
 				pbr.fields.emplace_back("metallicRoughnessTexture", info(t));
 				m.fields.emplace_back("occlusionTexture", info(t));
 				pbr.fields.emplace_back("metallicFactor", json::make_number(1));
@@ -624,15 +673,35 @@ std::optional<RgbaImage> texture_rgba(SnoStore &st, const TypeDefs &defs, int32_
 				img.width = lv.width, img.height = lv.height, img.rgba = decode_level(t, lv, *part);
 				// The level's own blocks beside the pixels, for a format the engine reads as it is and
 				// a size of whole blocks. Not a BC1 level with pixels cut out (read as opaque there).
-				// BC4 (one channel, read as red alone) is left out: unpacked it is grey.
+				// BC4 (one channel) is read as red alone, unpacked it is grey: export_glb writes its blocks
+				// only for a map of one channel.
 				if (auto f = tex_format(t.format); f && lv.width % 4 == 0 && lv.height % 4 == 0) {
 					using K = TexFormat::Kind;
-					uint8_t kind = f->kind == K::BC1 ? 1 : f->kind == K::BC2 ? 2 : f->kind == K::BC3 ? 3 : f->kind == K::BC5 ? 5 : f->kind == K::BC7 ? 7 : 0;
+					uint8_t kind = f->kind == K::BC1 ? 1 : f->kind == K::BC2 ? 2 : f->kind == K::BC3 ? 3 : f->kind == K::BC4 ? 4 : f->kind == K::BC5 ? 5 : f->kind == K::BC7 ? 7 : 0;
 					if (kind) {
 						bool cut = false;
 						img.blocks = level_blocks(t, lv, *part, &cut);
 						if (cut || img.blocks.empty()) img.blocks.clear();
 						else img.block_kind = kind, img.rgba_sum = pixel_sum(img.rgba);
+						if (img.block_kind) {
+							uint32_t at = lv.level;
+							std::optional<Bytes> other;  // the part the smaller levels lie in, when it is another
+							img.smaller = smaller_levels(lv.width, lv.height, kind == 1 || kind == 4 ? 8 : 16, img.blocks, [&](uint32_t w, uint32_t h) {
+								++at;
+								for (auto &o : t.levels) {
+									if (o.face || o.level != at || o.width != w || o.height != h) continue;
+									if (o.part != lv.part && !other) try {
+											other = st.try_read(o.part, tex);
+										} catch (const std::exception &) {
+										}
+									if (o.part != lv.part && !other) break;
+									bool gone = false;
+									auto b = level_blocks(t, o, o.part == lv.part ? *part : *other, &gone);
+									if (!gone) return b;
+								}
+								return std::vector<uint8_t>();
+							});
+						}
 					}
 				}
 				return img;
@@ -1211,7 +1280,15 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 		 metal = texture_rgba(st, defs, mp.texture(SLOT_METALNESS));
 	if (!rough) rough = std::move(zone_rough);
 	if (!metal) metal = std::move(zone_metal);
-	if (rough || metal || ao) {
+	// Each map alone as the file has it: nothing is lost, and a map that is even is a number. Packed only when one of
+	// them has no blocks of its own (a mask of zones gives its roughness, A9o; another format).
+	auto alone = [](const std::optional<RgbaImage> &m) { return !m || is_even(*m) || (m->block_kind == 4 && blocks_stand(*m)); };
+	if ((rough || metal || ao) && alone(rough) && alone(metal) && alone(ao)) {
+		d.apart = true;
+		if (rough) is_even(*rough) ? void(d.rough_even = rough->rgba[0] / 255.f) : void(d.rough = std::move(*rough));
+		if (metal) is_even(*metal) ? void(d.metal_even = metal->rgba[0] / 255.f) : void(d.metal = std::move(*metal));
+		if (ao && !(is_even(*ao) && ao->rgba[0] == 255)) d.ao = std::move(*ao);
+	} else if (rough || metal || ao) {
 		const RgbaImage *ref = rough ? &*rough : metal ? &*metal : &*ao;
 		d.orm.width = ref->width, d.orm.height = ref->height, d.orm.rgba.assign(size_t(ref->width) * ref->height * 4, 255);
 		for (uint32_t y = 0; y < ref->height; ++y)

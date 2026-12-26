@@ -6,6 +6,8 @@ extends RefCounted
 # Only in the folders the game makes in its cache ("<version>_r<number>", with mods "_m" and their 12 signs more),
 # only files right in them that end in ".glbz" (the first version) or ".glb<number>z" with a number lower than the
 # present one: a higher one belongs to a newer build of ours. All else there (films, answers) stays.
+# With them go the decals' pictures kept unpacked ("decal_<material>_<size>.varz"), while decals.gd keeps and reads
+# blocks ("decalb_..."): with its rule off they are read, and stay.
 # Ours: when it begins, the portions and the pause between them (viewer/rules.gd "load.old_models_*").
 
 const Rules = preload("res://viewer/rules.gd")
@@ -20,6 +22,8 @@ var _in := ""            # the cache's folder
 var _folders = null      # its folders still to look through
 var _at: DirAccess = null
 var _ended := RegEx.create_from_string("\\.glb([0-9]*)z$")
+var _decal := RegEx.create_from_string("^decal_[0-9]+_[0-9]+\\.varz$")
+var decals := Rules.flag("memory.decal_blocks", true) and Rules.flag("memory.texture_blocks", true)
 var _ours := RegEx.create_from_string("^.+_r[0-9]+(_m[0-9a-f]{12})?$")
 
 
@@ -63,7 +67,8 @@ func portion(ms: float) -> bool:
 			continue
 		looked += 1
 		var k := number(n)
-		if k >= 0 and k < now and not _at.current_is_dir() and not _at.is_link(n):
+		var old := (k >= 0 and k < now) or (decals and _decal.search(n) != null)
+		if old and not _at.current_is_dir() and not _at.is_link(n):
 			_take(_at.get_current_dir().path_join(n))
 		if Time.get_ticks_usec() - t >= ms * 1000.0:
 			return false
@@ -80,7 +85,7 @@ func _take(path: String) -> void:
 
 
 func told() -> String:
-	return "%d kept models of earlier versions taken away, %.0f MB, of %d files looked at%s" % [files, bytes / 1048576.0, looked, ", %d could not be" % failed if failed > 0 else ""]
+	return "%d kept models and decal pictures of earlier versions taken away, %.0f MB, of %d files looked at%s" % [files, bytes / 1048576.0, looked, ", %d could not be" % failed if failed > 0 else ""]
 
 
 # In play: from "load.old_models_after" seconds on, a portion each "load.old_models_every" seconds. What the run

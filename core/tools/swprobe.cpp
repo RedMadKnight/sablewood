@@ -1736,7 +1736,7 @@ int main(int argc, char **argv) {
 						auto &d = draw[m.material] = game::draw_material(st, defs, m.material);
 						std::printf("  material %d: shader %s, alpha %d%s%s, colour %s, normal %s, orm %s, emissive %s\n", m.material, d.shader.c_str(), int(d.alpha),
 									d.double_sided ? ", two-sided" : "", d.unlit ? ", unlit" : "", d.color.rgba.empty() ? "-" : "yes", d.normal.rgba.empty() ? "-" : "yes",
-									d.orm.rgba.empty() ? "-" : "yes", d.emissive.rgba.empty() ? "-" : "yes");
+									d.apart ? "apart" : d.orm.rgba.empty() ? "-" : "yes", d.emissive.rgba.empty() ? "-" : "yes");
 					}
 				for (auto &m : meshes)
 					std::printf("  mesh chunk %d sub %d: %zu vertices, %zu triangles, material %d%s%s%s\n", m.chunk, m.sub_object, m.positions.size() / 3,

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <map>
 #include <optional>
 #include <vector>
@@ -20,17 +21,23 @@ struct RgbaImage {
 	uint32_t width = 0, height = 0;
 	std::vector<uint8_t> rgba;
 	// The same level as the game's file holds it, when it is of blocks a graphics card reads
-	// (texture_rgba): block_kind 1, 2, 3, 5 or 7 for BC1..BC7 (0: none), and what `rgba` summed to
+	// (texture_rgba): block_kind 1, 2, 3, 4, 5 or 7 for BC1..BC7 (0: none), and what `rgba` summed to
 	// when it was read. export_glb writes the blocks instead of a PNG while the sum still holds,
 	// that is while nothing was baked into the pixels (blocks_stand).
 	std::vector<uint8_t> blocks;
+	std::vector<uint8_t> smaller;  // the file's levels after it, down to 1 x 1 (smaller_levels); empty: not all there
 	uint8_t block_kind = 0;
 	uint64_t rgba_sum = 0;
 };
 uint64_t pixel_sum(const std::vector<uint8_t> &rgba);
 bool blocks_stand(const RgbaImage &img);
-// The MIME type export_glb gives an image of blocks, and its bytes: "SWBC", the kind (1 byte),
-// three zero bytes, width and height (u32 little-endian), then the blocks.
+// The levels of blocks after one of w x h, `block` bytes a block: `next` gives the file's own, one after another
+// (empty when there is none). The files end at 4 x 4 pixels (docs/05 X2) and an engine wants them down to 1 x 1: those
+// after the file's last are blocks of the last again (OURS). Empty when one is missing before that.
+std::vector<uint8_t> smaller_levels(uint32_t w, uint32_t h, size_t block, const std::vector<uint8_t> &first,
+									const std::function<std::vector<uint8_t>(uint32_t w, uint32_t h)> &next);
+// The MIME type export_glb gives an image of blocks, and its bytes: "SWBC", the kind (1 byte), 1 when the
+// smaller levels follow (1 byte), two zero bytes, width and height (u32 little-endian), then the blocks.
 extern const char *const BLOCKS_MIME;
 
 // 4x4 column-major matrices.
@@ -53,7 +60,12 @@ struct DrawMaterial {
 	bool painted = false;    // A9n: `color` is the effect's mask, noises and gradient put together
 	RgbaImage color;         // slot 1; hair shaders: tinted by the gradient (A9b); alpha as stored
 	RgbaImage normal;        // slot 3; BC5 X, Y with Z rebuilt (A9c)
-	RgbaImage orm;           // R ambient occlusion (81), G roughness (62), B metalness (63): glTF's packing
+	// Ambient occlusion (81), roughness (62) and metalness (63), each as the file's own one-channel blocks, or a
+	// number when it is even (`apart`); else packed as glTF does it: R, G and B of `orm`.
+	bool apart = false;
+	RgbaImage ao, rough, metal;
+	float rough_even = 0.8f, metal_even = 0;
+	RgbaImage orm;
 	RgbaImage emissive;      // slot 86
 	std::array<float, 3> emissive_factor{1, 1, 1};  // A9k: the light's strength and colour, linear
 	std::array<float, 4> tint{1, 1, 1, 1};  // Color Global Tint, when set
