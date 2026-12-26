@@ -54,7 +54,7 @@ var storage                      # SwStorage
 var run_async := Callable()      # as Game.run(work, done) -> bool
 var report := true
 
-var _convs := {}                 # conversation -> index() result
+static var _convs := {}                 # conversation -> index() result
 var _player: AudioStreamPlayer = null
 var _asked := 0                  # the newest say(): an older one read later is dropped
 var _want := []                  # [conv, node] asked for while the worker was busy: asked again each frame
@@ -77,8 +77,11 @@ static func fnv1(name: String) -> int:
 
 
 # A conversation's voice bank and each node's sample: {"bank", "nodes": {dwNodeID -> place}}.
-static func index(p_storage, conv: int) -> Dictionary:
-	var out := {"bank": -1, "nodes": {}, "lines": {}, "lengths": [], "by_class": {}}
+# Of a conversation many speakers share (a ConversationSpeakerSwitchNode with a case for each: 529
+# lines in the greeting) only the cases `keeps` says yes to are kept ("part": true); a sample's
+# place is counted over all of them. `record`: the conversation's, when it is read already.
+static func index(p_storage, conv: int, record = null, keeps := Callable()) -> Dictionary:
+	var out := {"bank": -1, "nodes": {}, "lines": {}, "lengths": {}, "by_class": {}}
 	var name := String(p_storage.sno_info(conv).get("name", ""))
 	if name == "":
 		return out
@@ -86,11 +89,49 @@ static func index(p_storage, conv: int) -> Dictionary:
 		if String(x.name) == name:
 			out.bank = int(x.id)
 			break
-	var c = JSON.parse_string(p_storage.record_json(conv))
+	var c = record if record != null else JSON.parse_string(p_storage.record_json(conv))
 	if c is Dictionary:
 		_walk(c.get("arRootNodes", []), out.nodes, [0])
-		_line_nodes(c.get("arRootNodes", []), out.lines, out.by_class)
+		var kept := []
+		for n in c.get("arRootNodes", []):
+			if keeps.is_valid() and n is Dictionary and String(n.get("__type", "")) == "ConversationSpeakerSwitchNode":
+				out["part"] = true
+				kept.append_array((n.get("arChildNodes", []) as Array).filter(keeps))
+			else:
+				kept.append(n)
+		_line_nodes(kept, out.lines, out.by_class)
+		if out.has("part"):
+			var own := {}
+			_walk(kept, own, [0])
+			for id in own:
+				own[id] = out.nodes[id]
+			out.nodes = own
 	return out
+
+
+# Whether the node of this id is `n` or under it.
+static func _holds_node(n: Dictionary, id: int) -> bool:
+	if int(n.get("dwNodeID", -1)) == id:
+		return true
+	for c in n.get("arChildNodes", []) if n.get("arChildNodes") is Array else []:
+		if c is Dictionary and _holds_node(c, id):
+			return true
+	return false
+
+
+## An index() read ahead (quest_runner.gd read_talk) or for a line said: kept for the lines to come;
+## a part of a shared conversation is added to the parts known. New dictionaries each time: the
+## worker may be reading the ones there are.
+static func keep(conv: int, ix: Dictionary) -> void:
+	var had = _convs.get(conv)
+	if had is Dictionary and not is_same(had, ix) and had.has("part") and ix.has("part"):
+		var both := ix.duplicate()
+		for k in ["nodes", "lines", "by_class"]:
+			both[k] = (had[k] as Dictionary).merged(ix[k], true)
+		if not (had.lengths as Dictionary).is_empty():
+			both.lengths = had.lengths
+		ix = both
+	_convs[conv] = ix
 
 
 # dwNodeID -> the line node (its tDisplayTimes, ePlayerClass), for every line of the tree.
@@ -400,8 +441,10 @@ func say(conv: int, node: int) -> void:
 	var mine := _asked
 	var st = storage
 	var known = _convs.get(conv)
+	if known is Dictionary and known.has("part") and not known.nodes.has(node):
+		known = null                         # another speaker's line of a shared conversation
 	var work := func():
-		var ix: Dictionary = known if known is Dictionary else index(st, conv)
+		var ix: Dictionary = known if known is Dictionary else index(st, conv, null, func(cs): return _holds_node(cs, node))
 		var place := int((ix.nodes as Dictionary).get(node, -1))
 		var ogg := PackedByteArray()
 		if int(ix.bank) > 0 and place >= 0:
@@ -421,24 +464,31 @@ func say(conv: int, node: int) -> void:
 			var fits: float = Rules.num("sound.voice_length_fits", 0.03)
 			if want > 0.0 and (stream == null or absf(stream.get_length() - want) > fits):
 				# not this line's sample: the bank's sample of the line's length
-				var lengths: Array = ix.lengths
-				if lengths.is_empty():
-					for i in Rules.whole("sound.voice_scan_most", 2048):
-						var o: PackedByteArray = st.speech_ogg(int(ix.bank), i)
-						if o.is_empty():
-							break
-						var s := AudioStreamOggVorbis.load_from_buffer(o)
-						lengths.append(s.get_length() if s != null else -1.0)
+				# the nearest to the line's own place, looked for outward from it: a bank many speakers
+				# share holds hundreds, and the first that fits is the one
+				var lengths: Dictionary = ix.lengths
 				var best := -1
-				for i in lengths.size():
-					if absf(float(lengths[i]) - want) <= fits and (best < 0 or absi(i - near) < absi(best - near)):
-						best = i
+				var last := Rules.whole("sound.voice_scan_most", 2048) - 1
+				var d := 0
+				while best < 0 and (near - d >= 0 or near + d <= last):
+					for i: int in ([near] if d == 0 else [near - d, near + d]):
+						if best >= 0 or i < 0 or i > last:
+							continue
+						if not lengths.has(i):
+							var o: PackedByteArray = st.speech_ogg(int(ix.bank), i)
+							var s: AudioStreamOggVorbis = AudioStreamOggVorbis.load_from_buffer(o) if not o.is_empty() else null
+							lengths[i] = s.get_length() if s != null else -1.0
+							if o.is_empty() and i >= near:
+								last = i - 1                 # the bank's end
+						if absf(float(lengths[i]) - want) <= fits:
+							best = i
+					d += 1
 				if best >= 0:
 					place = best
 					stream = AudioStreamOggVorbis.load_from_buffer(st.speech_ogg(int(ix.bank), best))
 		return [ix, place, stream]
 	var done := func(r):
-		_convs[conv] = r[0]
+		keep(conv, r[0])
 		if report:
 			print("voice: conversation %d node %d: %s" % [conv, node, "no voice bank of its name" if int(r[0].bank) <= 0 else ("sample %d of bank %d%s" % [int(r[1]), int(r[0].bank),
 				", %.1f s" % (r[2] as AudioStream).get_length() if r[2] != null else ": not there"])])

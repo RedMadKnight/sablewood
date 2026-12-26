@@ -318,6 +318,23 @@ func unlocked(actor_sno: int) -> bool:
 	return true
 
 
+## Whether unlocked() can be answered from what is kept, without a read.
+func knows_unlocked(actor_sno: int) -> bool:
+	if not _services.has(actor_sno):
+		return false
+	var sv := service(actor_sno)
+	for ask in [["actor_service", "arLockConditions"], ["crafter", "arCrafterInteractConditions"]]:
+		var sno := int(sv.get(ask[0], -1))
+		if sno <= 0:
+			continue
+		if not _records.has(sno):
+			return false
+		for c in _array(_record(sno).get(ask[1])):
+			if c is Dictionary and _ref(c.get("snoCondition")) > 0 and not condition_check.is_valid() and _held.get(_ref(c.snoCondition)) == null:
+				return false
+	return true
+
+
 ## The shop's record (VendorDefinition) as plain values, {} when the actor is no shop:
 ##   eCurrency -> currency, flPriceMarkup -> markup, fSupportsBuyback -> buyback,
 ##   snoRestockWorldState -> restock_state (Global_Vendor_WorldState 207020 for most; the record
@@ -736,6 +753,36 @@ func tab_panels() -> Array:
 				if panel is Dictionary and _ref(panel.get("snoUI")) > 0:
 					out[_ref(panel.get("snoUI"))] = true
 	return out.keys()
+
+
+## What one craftsman's window asks for first, read when it is opened before prime() came to it: his
+## names, the services with their recipes. Gives {dialogs: the first open tab's panel, pictures: the
+## tabs' handles} for UiStash.read_panels. For the worker's thread.
+func read_crafter(actor_sno: int) -> Dictionary:
+	_names_of(actor_sno)
+	var out := {"dialogs": [], "pictures": []}
+	for s in services(actor_sno):
+		if not bool(s.get("active", true)):
+			continue
+		if int(s.get("icon", 0)) != 0:
+			out.pictures.append(int(s.icon))
+		if (out.dialogs as Array).is_empty() and bool(s.get("unlocked", true)):
+			out.dialogs.append(int(s.get("panel_ui", -1)))
+	out.dialogs = (out.dialogs as Array).filter(func(id): return int(id) > 0)
+	return out
+
+
+## The goods a shop will show a hero of this level and class now, made ahead (they are kept: stock),
+## and the sheets of their pictures. For the worker's thread.
+func read_goods(actor_sno: int, level: int, class_sno: int, female: bool, seed: int) -> Array:
+	var sheets := {}
+	for inst in stock(actor_sno, level, class_sno, seed):
+		var ic: Dictionary = items.icon_for(int(inst.get("sno", 0)), class_sno, female)
+		if not ic.has("texture"):
+			ic = inst.get("icon", {})
+		if ic.has("texture"):
+			sheets[int(ic.texture)] = true
+	return sheets.keys()
 
 
 func _warm_stamp() -> Array:

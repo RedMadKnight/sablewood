@@ -1105,16 +1105,22 @@ func _aside(conv: int) -> void:
 # length (no voice, or the voice's language not yet found) stays for its reading time
 # (CHARS_PER_SECOND, at least LINE_LEAST). The speaking person plays the Talk
 # clip of the stance their marker gave them, else their own (townsfolk.gd), for that time.
+# `said_by` (the speaker, for a talk of a person of service: vendors.gd talk): whose part of a conversation many
+# persons share is said; its record is read by the worker (read_talk) unless kept already.
 var _starting := {}   # conversation -> true while its _talk waits for the storage: asked for again meanwhile, it is the same talk
-func _talk(conv: int, marker: String) -> void:
+func _talk(conv: int, marker: String, said_by := -1) -> void:
 	if _starting.has(conv):
 		return
 	_starting[conv] = true
 	await _storage_free()
+	if said_by >= 0 and storage != null and not talk_kept(conv, said_by):
+		var st = storage
+		keep_talk(conv, await _on_worker(func(): return read_talk(st, conv, [said_by])))
 	_starting.erase(conv)
 	if storage == null:
 		return   # asked before setup(): a window opened while the quest was still being read
-	var c = JSON.parse_string(storage.record_json(conv))
+	var own: Dictionary = _parts.get(_part_key(conv, said_by), {}) if said_by >= 0 else {}
+	var c = own.record if own.has("record") else JSON.parse_string(storage.record_json(conv))
 	var turned := {}   # node id -> [node, the basis it had]: who turned in this conversation
 	var kind := int(c.get("eConvType", 0)) if c is Dictionary else 0
 	var panel := kind in Talks.PANEL_KINDS
@@ -1125,7 +1131,7 @@ func _talk(conv: int, marker: String) -> void:
 	if panel:
 		talking = true
 		hero.controlled = false
-	var t: Dictionary = storage.texts(conv)
+	var t: Dictionary = own.texts if own.has("texts") else storage.texts(conv)
 	var nodes := {}
 	if c is Dictionary:
 		for n in c.get("arRootNodes", []):
@@ -1379,16 +1385,76 @@ func _fade() -> void:
 		await get_tree().create_timer(s).timeout
 
 
-# The lines a root node says, in order: a node with a speaker is a line; a random choice
-# (ConversationRandomChoiceNode) says one of its children, any other node all of them (a random
-# selection's line sets, a line set's lines).
+# A CONVERSATION MANY PERSONS SHARE. The words of the persons of service (NPC_Greeting 1013487,
+# NPC_Goodbye 1014503, NPC_ItemBought 1015594, ...) are one record for all: its root is a
+# ConversationSpeakerSwitchNode with a ConversationSpeakerCaseNode (snoSpeaker) per speaker, 179 of
+# them in the greeting, 6.9 MB as text. Only the case of the one who speaks is said. Such a record
+# takes a third of a second to read, so the worker reads it, and what is kept is the part of the
+# speakers asked for alone: "conversation:speaker" -> {record, texts}. A conversation without such a
+# root is every speaker's whole.
+const SWITCH := "ConversationSpeakerSwitchNode"
+const CASE := "ConversationSpeakerCaseNode"
+static var _parts := {}
+static func _part_key(conv: int, speaker: int) -> String:
+	return "%d:%d" % [conv, speaker]
+
+
+static func talk_kept(conv: int, speaker: int) -> bool:
+	return _parts.has(_part_key(conv, speaker))
+
+
+## What keep_talk() takes: the parts of `speakers` and where their voices lie. For the worker.
+static func read_talk(st, conv: int, speakers: Array) -> Dictionary:
+	var c = JSON.parse_string(st.record_json(conv))
+	var texts: Dictionary = st.texts(conv)
+	var out := {"parts": {}, "voice": VoiceLines.index(st, conv, c, func(cs): return _sno(cs.get("snoSpeaker")) in speakers)}
+	for speaker in speakers:
+		var part := {"record": c, "texts": texts}
+		if c is Dictionary and (c.get("arRootNodes", []) as Array).any(func(n): return String(n.get("__type", "")) == SWITCH):
+			part = {"record": (c as Dictionary).duplicate(), "texts": {}}
+			var ids := {}
+			var roots := []
+			for n: Dictionary in c.arRootNodes:
+				if String(n.get("__type", "")) == SWITCH:
+					n = n.duplicate()
+					n["arChildNodes"] = (n.get("arChildNodes", []) as Array).filter(func(cs): return _sno(cs.get("snoSpeaker")) == int(speaker))
+				roots.append(n)
+				_ids_of(n, ids)
+			part.record["arRootNodes"] = roots
+			for k in texts:
+				if ids.has(String(k).get_slice(".", 0)):
+					part.texts[k] = texts[k]
+		out.parts[int(speaker)] = part
+	return out
+
+
+# The labels' heads ("Line160") of a node and all under it.
+static func _ids_of(n: Dictionary, into: Dictionary) -> void:
+	into["Line%d" % int(n.get("dwNodeID", -1))] = true
+	for k in n.get("arChildNodes", []) if n.get("arChildNodes") is Array else []:
+		if k is Dictionary:
+			_ids_of(k, into)
+
+
+static func keep_talk(conv: int, read: Dictionary) -> void:
+	for speaker in read.parts:
+		_parts[_part_key(conv, int(speaker))] = read.parts[speaker]
+	VoiceLines.keep(conv, read.voice)
+
+
+# The lines a root node says, in order: a node with a speaker is a line, but for the nodes that
+# only choose (a switch's case and a random choice carry the speaker of what is under them); a
+# random choice (ConversationRandomChoiceNode) says one of its children, a switch the one case left
+# of it (read_talk; with more it is not known who speaks), any other node all of them (a case's
+# choice, a random selection's line sets, a line set's lines).
 func _lines(n: Dictionary) -> Array:
-	if n.get("snoSpeaker") is Dictionary:
+	var type := String(n.get("__type", ""))
+	if n.get("snoSpeaker") is Dictionary and type != CASE and not type.contains("RandomChoice"):
 		return [n]
 	var kids = n.get("arChildNodes")
-	if not (kids is Array) or kids.is_empty():
+	if not (kids is Array) or kids.is_empty() or (type == SWITCH and kids.size() > 1):
 		return []
-	if String(n.get("__type", "")).contains("RandomChoice"):
+	if type.contains("RandomChoice"):
 		return _lines(kids[randi() % kids.size()]) if kids[0] is Dictionary else []
 	var out := []
 	for k in kids:

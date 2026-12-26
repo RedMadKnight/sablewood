@@ -10,7 +10,7 @@
 #   shop.close()                # also Escape; the caller closes it when the hero walks away
 #
 # Signals: opened(actor), closed(actor), bought(instance), sold(instance), crafted(result),
-# healed(result), said(conversation) (a talk of the person to play: greeting, goodbye, ...).
+# healed(result), said(conversation, who) (a talk of the person to play: greeting, goodbye, ...).
 #
 # Selling: a thing dragged from the inventory screen (ui_inventory.gd: its drag carries
 # {"inventory_cell": cell with tab and index}) onto the shop's panel is sold, as in the game (the
@@ -49,7 +49,7 @@ signal bought(instance: Dictionary)
 signal sold(instance: Dictionary)
 signal crafted(result: Dictionary)
 signal healed(result: Dictionary)
-signal said(conversation: int)
+signal said(conversation: int, who: int)
 signal bag_tab_wanted(tab: int)                  # a tab that takes things of one of the bag's tabs is shown
 signal did(what: String, instance: Dictionary)   # "stash_take", "stash_put", "socket", "unsocket", "salvage", "repair", "repair_all": for item_sound.gd
 
@@ -1523,6 +1523,8 @@ func let_go_pictures() -> void:
 func open(actor_sno: int, seed := -1, service_kind := "", even_locked := false) -> bool:
 	if vendors == null or _root == null:
 		return false
+	if service_kind == "" and _unread(actor_sno):
+		return _open_unread(actor_sno, even_locked)
 	_settle()
 	var ta := Time.get_ticks_msec()
 	UiStash.adopt(dlg)                                   # the pictures and fonts the worker read ahead (nothing when none)
@@ -1539,6 +1541,7 @@ func open(actor_sno: int, seed := -1, service_kind := "", even_locked := false) 
 		return not res.is_empty()
 	if cat != "vendor" and cat != "crafter" and cat != "stash":
 		return false                                     # stable, wardrobe: screens not made here
+	_waits = 0
 	actor = actor_sno
 	_opened_seed = seed
 	restock = seed if seed >= 0 else int(vendors.restock_seed(actor_sno))   # no seed given: the goods of this period of play
@@ -1553,14 +1556,117 @@ func open(actor_sno: int, seed := -1, service_kind := "", even_locked := false) 
 				_pick_service(one)
 				break
 	var t1 := Time.get_ticks_msec()
-	_say(actor_sno, "greeting")
-	var t2 := Time.get_ticks_msec()
 	opened.emit(actor_sno)
+	var t2 := Time.get_ticks_msec()
+	_say(actor_sno, "greeting")                          # the last: the worker may have to read it, and the bag would wait for that
 	# for finding what an opening waits for: the screen's own filling, then those who listen
 	# (the bag beside it, the sound)
 	if Time.get_ticks_msec() - t0 >= 50:
-		print("shop: actor %d opened in %d ms (the screen %d ms, the greeting's talk %d ms, the listeners of `opened` %d ms)" % [actor_sno, Time.get_ticks_msec() - t0, t1 - t0, t2 - t1, Time.get_ticks_msec() - t2])
+		print("shop: actor %d opened in %d ms (the screen %d ms, the listeners of `opened` %d ms, the greeting's talk %d ms)" % [actor_sno, Time.get_ticks_msec() - t0, t1 - t0, t2 - t1, Time.get_ticks_msec() - t2])
 	return true
+
+
+# A CRAFTSMAN WHOSE DATA IS NOT READ YET (the hero ran up to him before the reading ahead was done,
+# prologue.gd _look_for_service): the window opens at once with what is known, the bag beside it, and
+# his tabs and list come when the worker has read them (vendors.read_crafter, the first tab's
+# panel). OURS as a whole: the game has its records at hand. `_waits`: 0 no, 1 to be read, 2 being
+# read, 3 read (the pictures become textures, then the window is filled).
+var crafters_read := false                    # every craftsman's data is read (the prologue says so)
+var _read_for := {}                           # the craftsmen read by this window
+var _waits := 0
+var _waits_from := 0
+var _panel_at := {}
+func _unread(actor_sno: int) -> bool:
+	return not crafters_read and not _read_for.has(actor_sno) and _game() != null and vendors.knows_service(actor_sno) \
+		and vendors.category(actor_sno) == "crafter" and Rules.flag("vendors.open_unread", false)
+
+
+func _open_unread(actor_sno: int, even_locked: bool) -> bool:
+	if not even_locked:
+		if not vendors.knows_unlocked(actor_sno):
+			_settle()
+		if not vendors.unlocked(actor_sno):
+			return false
+	actor = actor_sno
+	_opened_seed = -1
+	restock = 0
+	_service = {}
+	_recipe = {}
+	_waits = 1
+	_waits_from = Time.get_ticks_msec()
+	_panel_at = {}
+	_stash.close()
+	_panel.visible = true
+	if _shell_of != "crafter":                           # another kind's ground: the plain one until this one's is made
+		_shell_of = ""
+		for part in [_shell, _frame]:
+			if part != null and is_instance_valid(part):
+				part.visible = false
+		_backing.visible = true
+	_blank()
+	visible = true
+	opened.emit(actor_sno)
+	print("shop: actor %d opened in %d ms before the data was read" % [actor_sno, Time.get_ticks_msec() - _waits_from])
+	return true
+
+
+# Nothing of the one shown before stands in the window while the next one's data is read.
+func _blank() -> void:
+	_make_tab_panel({})
+	_clear_rows()
+	for holder in [_side, _tabs]:
+		if holder != null and is_instance_valid(holder):
+			for ch in holder.get_children():
+				holder.remove_child(ch)
+				ch.queue_free()
+	_service_buttons = []
+	for label in [_title, _head_text, _banner_text, _subtitle, _note]:
+		if label != null and is_instance_valid(label):
+			label.text = ""
+	_buyback_row.visible = false
+	_buyback_box.visible = false
+	_detail.visible = false
+
+
+# A step a frame, none of them waiting for the worker: `busy` is asked, so a long job makes room.
+func _read_on() -> void:
+	var g = _game()
+	if _waits == 2 or g == null or g.busy:
+		return
+	if _waits == 1:
+		if _shell_of != "crafter" and UiStash.own_read():
+			_make_shell("crafter")
+			_layout()
+			return
+		vendors.hero_class = _class()
+		vendors.hero_level = _level()
+		var who := actor
+		var v = vendors
+		var pics = ui
+		var at := _panel_at
+		var part: int = Rules.whole("vendors.asked_job_usec", 150000)
+		var work := func():
+			if not UiStash.read_ahead(v.storage, pics, part):
+				return false
+			if not at.has("wants"):
+				at["wants"] = v.read_crafter(who)
+				return false
+			return UiStash.read_panels(v.storage, pics, at.wants.dialogs, part, at, at.wants.pictures)
+		var done := func(all):
+			if bool(all):
+				_read_for[who] = true
+			if _waits == 2 and is_same(at, _panel_at):
+				_waits = 3 if bool(all) else 1
+		if g.run(work, done):
+			_waits = 2
+		return
+	if not take_read_ahead(Rules.whole("vendors.adopt_frame_usec", 3000)):
+		return
+	_waits = 0
+	var t0 := Time.get_ticks_msec()
+	_fill()
+	print("shop: actor %d filled in %d ms, %d ms after it was opened" % [actor, Time.get_ticks_msec() - t0, t0 - _waits_from])
+	_say(actor, "greeting")
 
 
 ## Opens for a person standing in the world and closes by itself once the hero stands farther
@@ -1595,6 +1701,8 @@ func open_for(person: Node3D, walker: Node3D, actor_sno: int, seed := -1) -> boo
 
 func _process(_dt: float) -> void:
 	_restock_tick()
+	if _waits > 0:
+		_read_on()
 	if not visible or _person == null:
 		return
 	if not is_instance_valid(_person) or not is_instance_valid(_walker):
@@ -1609,6 +1717,8 @@ func close() -> void:
 	if not visible:
 		return
 	visible = false
+	var greeted := _waits == 0
+	_waits = 0
 	_tip.visible = false
 	_stash.stop_asking()
 	if _tab_toggle != null and is_instance_valid(_tab_toggle):
@@ -1616,14 +1726,15 @@ func close() -> void:
 	_stash.close()
 	var was := actor
 	actor = -1
-	_say(was, "goodbye")
+	if greeted:
+		_say(was, "goodbye")
 	closed.emit(was)
 
 
 func _say(who: int, event: String) -> void:
 	var c: int = vendors.talk(who, event)
 	if c > 0:
-		said.emit(c)
+		said.emit(c, who)
 
 
 func _unhandled_input(e: InputEvent) -> void:
@@ -1743,6 +1854,7 @@ func _take_drops(c: Node) -> void:
 			_take_drops(ch)
 
 
+var _reset_texts: Array[String] = []
 # The restock timer, and new goods when the period turns while the shop stands open.
 func _restock_tick() -> void:
 	if not visible or actor <= 0 or vendors.category(actor) != "vendor" or _opened_seed >= 0:
@@ -1757,8 +1869,13 @@ func _restock_tick() -> void:
 		return
 	var sec := int(ceil(left))
 	var clock := "%d:%02d" % [sec / 60, sec % 60]
-	var text := "%s %s" % [GameText.plain(String(storage.text(SHOP_TEXTS, "InventoryReset_Label"))),
-		GameText.plain(String(storage.text(SHOP_TEXTS, "InventoryReset_Countdown")), {"values": {"s1": clock}})]
+	if _reset_texts.is_empty():                          # read once, not beside the worker: this is asked every frame
+		var g = _game()
+		if g != null and g.busy:
+			return
+		for label in ["InventoryReset_Label", "InventoryReset_Countdown"]:
+			_reset_texts.append(String(storage.text(SHOP_TEXTS, label)))
+	var text := "%s %s" % [GameText.plain(_reset_texts[0]), GameText.plain(_reset_texts[1], {"values": {"s1": clock}})]
 	if _note.text != text:
 		_note.text = text
 

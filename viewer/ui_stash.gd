@@ -280,16 +280,21 @@ static func _make_boxes(p_ui, st = null) -> void:
 ## Crafting_SalvageItems, ...), read ahead as the window's own: a dialog's record and its
 ## controls' fields per call, then their tiled styles and texts, then a sheet of pictures per
 ## call, then the buttons' plates; true when done. For the worker's thread.
-static func read_panels(st, p_ui, ids: Array, budget_usec := -1) -> bool:
-	if bool(_ahead.get("panels_done", false)) or p_ui == null:
+## `at`: how far it has come, kept by the caller for other dialogs than those read ahead for all
+## craftsmen (the window of one opened before that); `pictures`: more handles to read with them.
+static var _all_panels := {}
+static func read_panels(st, p_ui, ids: Array, budget_usec := -1, at := _all_panels, pictures := []) -> bool:
+	if bool(at.get("done", false)) or p_ui == null:
 		return true
 	var t0 := Time.get_ticks_usec()
-	if not _ahead.has("panels"):
-		_ahead["panels"] = ids.duplicate()
-		_ahead["panel_sheets"] = null
+	if not at.has("panels"):
+		at["panels"] = ids.duplicate()
+		at["sheets"] = null
+		for h in pictures:
+			_ahead.handles[int(h)] = true
 	while true:
-		if not (_ahead.panels as Array).is_empty():
-			var id := int((_ahead.panels as Array).pop_back())
+		if not (at.panels as Array).is_empty():
+			var id := int((at.panels as Array).pop_back())
 			var all: Array = []
 			var rec := record(st, id)
 			for tm in rec.get("tTemplates", []):
@@ -303,7 +308,7 @@ static func read_panels(st, p_ui, ids: Array, budget_usec := -1) -> bool:
 				var f := fields_of(st, id, c)
 				_ahead.styles[key] = f
 				_note(f)
-		elif _ahead.panel_sheets == null:
+		elif at.sheets == null:
 			var sheets := {}
 			for sno in _ahead.tiled:
 				if _ahead.tiled_data.has(int(sno)):
@@ -319,16 +324,16 @@ static func read_panels(st, p_ui, ids: Array, budget_usec := -1) -> bool:
 			for list in _ahead.lists:
 				if not _ahead.texts.has(int(list)):
 					_ahead.texts[int(list)] = st.texts(int(list))
-			_ahead.panel_sheets = sheets.keys()
-		elif not (_ahead.panel_sheets as Array).is_empty():
-			var sheet := int((_ahead.panel_sheets as Array).pop_back())
+			at.sheets = sheets.keys()
+		elif not (at.sheets as Array).is_empty():
+			var sheet := int((at.sheets as Array).pop_back())
 			var pic: Image = Game.picture(st, sheet)
 			_ahead.seen[sheet] = true
 			if pic != null:
 				_ahead.images[sheet] = pic
 		else:
 			_make_boxes(p_ui, st)
-			_ahead["panels_done"] = true
+			at["done"] = true
 			return true
 		if budget_usec >= 0 and Time.get_ticks_usec() - t0 >= budget_usec:
 			return false
@@ -416,6 +421,19 @@ static func read_again(st, ids: Array, budget_usec: int) -> bool:
 		if Time.get_ticks_usec() - t0 >= budget_usec:
 			break
 	return ids.is_empty()
+
+
+## Of these sheets the ones not read ahead yet: read_again takes them.
+static func not_read(ids: Array) -> Array:
+	var out := ids.filter(func(id): return not _ahead.seen.has(int(id)) and not _ahead.images.has(int(id)))
+	for id in out:
+		_ahead.seen[int(id)] = true
+	return out
+
+
+## Whether the window's own records and styles are read (read_ahead came to its end).
+static func own_read() -> bool:
+	return bool(_ahead.done)
 
 
 ## Whether anything read ahead still waits to become textures and fonts.
