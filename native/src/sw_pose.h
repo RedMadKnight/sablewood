@@ -59,6 +59,7 @@ private:
 	std::vector<godot::Transform3D> poses_, rest_inv_;   // by bone; a pose is asked once a step
 	std::vector<char> posed_, rested_;
 	godot::Transform3D last_;
+	double last_dt_ = 1.0 / 60.0;
 	// each follower's bone's parent and whether that is a follower too; `plain_`: no follower hangs under one by way
 	// of another bone, so that every parent's place is known without asking the engine
 	std::vector<int> parent_of_;

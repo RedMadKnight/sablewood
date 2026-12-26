@@ -1,6 +1,7 @@
 {
 	"checks.quit_guard_seconds": {"value": 30, "min": 5, "max": 300, "step": 5, "text": "Przebiegi sprawdzające: ile sekund po czasie z --quit-after strażnik sam kończy grę, która się nie zamknęła."},
 	"cloth.stiffness": {"value": 1.0, "min": 0.05, "max": 1, "step": 0.05, "text": "Tkaniny: sztywność połączeń między punktami materiału (1 = nie rozciąga się; mniej = materiał się wydłuża)."},
+	"cloth.air": {"value": 10.0, "min": 0.0, "max": 60, "step": 1, "text": "Tkaniny: jak mocno powietrze trzyma materiał w ruchu, razy podatność z jego rekordu (nasza liczba; więcej = ogon i peleryna mocniej odchylone do tyłu; 0 = bez powietrza)."},
 	"controls.move_forward": {"value": "W, Up, ", "text": "Sterowanie: ruch naprzód. Klawisz, drugi klawisz, przycisk pada; puste = brak. Od tego zaczyna gracz, zmienia w opcjach."},
 	"controls.move_backward": {"value": "S, Down, ", "text": "Sterowanie: ruch do tyłu. Klawisz, drugi klawisz, przycisk pada; puste = brak. Od tego zaczyna gracz, zmienia w opcjach."},
 	"controls.move_left": {"value": "A, Left, ", "text": "Sterowanie: ruch w lewo. Klawisz, drugi klawisz, przycisk pada; puste = brak. Od tego zaczyna gracz, zmienia w opcjach."},

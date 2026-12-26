@@ -20,6 +20,7 @@ const BrowserScript := preload("res://viewer/browser.gd")
 const PoseFollowerScript := preload("res://viewer/pose_follower.gd")
 const ClipAnim := preload("res://viewer/clip_anim.gd")
 const ClothModifierScript := preload("res://viewer/cloth_modifier.gd")
+const Ragdoll := preload("res://viewer/ragdoll.gd")
 const WardrobeScript := preload("res://viewer/wardrobe.gd")
 const POSE_KEYS := ["AnimKey_Neutral", "AI_Idle", "AnimKey_Mount_ReinsDroppedIdle"]
 # gaits: name, the mount's key, the rider's key (its class's riding set for that kind of mount, 10 M16)
@@ -379,7 +380,7 @@ func _show() -> void:
 				if anim > 0:
 					hclips[side] = Game.storage.animation_clip(anim, happ)
 			hinfo["cloth_parts"] = HeroBody.load_cloth(Game.storage, hparts)   # assemble() runs them
-			seat = {"info": hinfo, "glbs": HeroBody.load_glbs(Game.storage, hparts), "clips": hclips}
+			seat = {"solids": Ragdoll.read(Game.storage, app), "info": hinfo, "glbs": HeroBody.load_glbs(Game.storage, hparts), "clips": hclips}
 		var row := {}
 		var parsed = JSON.parse_string(Game.storage.balance_row_json(MOVEMENT_ROW))
 		if parsed is Dictionary:
@@ -511,7 +512,13 @@ func _seat(seat: Dictionary) -> String:
 	for m in hero.find_children("*", "SkeletonModifier3D", true, false):
 		pieces += 1 if m.get_script() == ClothModifierScript else 0
 	if pieces > 0:
-		_back_capsule(hero)
+		var solids := _solids(seat.get("solids", {}))
+		if solids.is_empty():
+			_back_capsule(hero)
+		for m in hero.find_children("*", "SkeletonModifier3D", true, false):
+			if m.get_script() == ClothModifierScript:
+				m.extra_caps.append_array(solids)
+		print("mounts: the rider's cloth meets %s" % ("%d of the mount's own solids" % solids.size() if not solids.is_empty() else "our capsule on the back: the mount's bones have no solids"))
 		clip = clip.duplicate()
 		clip["name"] = "%s, tkaniny %d" % [clip.get("name", ""), pieces]
 	return "jeździec %s (%s)" % [seat.info.get("name", ""), clip.get("name", "")]
@@ -525,7 +532,27 @@ func _add_cloth(skeleton: Skeleton3D, pieces: Array) -> int:
 	return pieces.size()
 
 
-## The mount's back for the rider's cloth to rest on. The mount's own collision for it is not read
+## The solids of the mount's bones (ptBoneStructure[].ptShapes[], ragdoll.gd read) as the rider's cloth takes
+## colliders: the balls and the capsules; convex solids are left out.
+func _solids(data: Dictionary) -> Array:
+	var out := []
+	var skels := shown.get_child(0).find_children("*", "Skeleton3D", true, false)
+	if skels.is_empty():
+		return out
+	var mount: Skeleton3D = skels[0]
+	var by_number := {}   # the number in a bone's name ("bone_<index>_<hash>") -> the bone
+	for b in mount.get_bone_count():
+		var parts := mount.get_bone_name(b).split("_")
+		if parts.size() >= 2 and parts[0] == "bone" and parts[1].is_valid_int():
+			by_number[int(parts[1])] = b
+	for b in data.get("bones", []):
+		for s in b.shapes:
+			if by_number.has(int(b.index)) and int(s.type) in [0, 1] and float(s.radius) > 0.0:
+				out.append([mount, by_number[int(b.index)], s.a, s.b if int(s.type) == 1 else s.a, float(s.radius)])
+	return out
+
+
+## Where the mount's bones have no solids: the mount's back for the rider's cloth to rest on. The mount's own cloth collision is not read
 ## (its cloth piece `*_BDY_globalCapsule` is only a 4-particle quad), so this is the viewer's
 ## stand-in: a capsule along the mount's heading under the saddle (hp_attach), as wide as the
 ## mount's body there, 1.2 m long, on the saddle's bone.

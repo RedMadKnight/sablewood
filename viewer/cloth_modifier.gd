@@ -18,7 +18,9 @@ const Rules = preload("res://viewer/rules.gd")
 
 var cloth: Dictionary
 var gravity := Vector3(0, 0, -9.8)  # skeleton space: the model's own axes, Z up
-var drag := 0.2                     # share of velocity lost per second
+var drag := 0.2                     # share of velocity lost per second (setup: by share())
+var lost := 0.2                     # the speed lost in a second, as a rate: flDampingFactor + flDragFactor
+var wind := 0.0                     # flWindFactor: how much the air takes hold of it
 var iterations := 4
 var stiffness := 1.0
 var actor_tracking := 1.0          # share of the skeleton's world move the free particles take
@@ -33,6 +35,7 @@ var _prev := PackedVector3Array()
 var _started := false
 static var spent := 0               # microseconds, all pieces together (frame_report.gd tells it)
 var _native = null                  # SwPose, once the piece is given to it; false: the script does it
+var _last_dt := 1.0 / 60.0
 var _last_xf := Transform3D.IDENTITY   # the skeleton's world transform last step
 
 
@@ -45,7 +48,12 @@ func setup(c: Dictionary, skel: Skeleton3D, tuning: Dictionary) -> void:
 	if tuning.has("vGravity"):
 		var g: Array = tuning.vGravity
 		gravity = Vector3(g[0], g[1], g[2])
-	drag = clampf(float(tuning.get("flDragFactor", drag)), 0.0, 0.99)
+	# HYPOTHESIS: flDampingFactor and flDragFactor are rates a second (a horse's mane has 2.5 and 2.0: no shares);
+	# still air holds a cloth that goes through it by its flWindFactor (the horse's tail 0.8, a skirt 0.1, a pouch 0).
+	# How hard is not in the record. OURS: rule cloth.air. Its drag alone, 0, let the tail swing on for seconds.
+	lost = maxf(0.0, float(tuning.get("flDampingFactor", 0.0))) + maxf(0.0, float(tuning.get("flDragFactor", lost)))
+	wind = maxf(0.0, float(tuning.get("flWindFactor", 0.0)))
+	drag = share(Rules.num("cloth.air", 10.0))
 	actor_tracking = clampf(float(tuning.get("flActorTrackingFactor", 1.0)), 0.0, 1.0)
 	iterations = clampi(int(tuning.get("nIterations", 1)) * 4, 4, 16)
 	# The game's stiffness (often 0.2-0.7) belongs to its own solver; with ours it lets the
@@ -54,8 +62,19 @@ func setup(c: Dictionary, skel: Skeleton3D, tuning: Dictionary) -> void:
 	stiffness = Rules.num("cloth.stiffness", 1.0)
 
 
+# The step's length: the frame's, for the way the particles go on by themselves must match the way the actor went.
+# (The fall alone is held to a twentieth of a second, in the step.)
+func _seconds() -> float:
+	return clampf(get_process_delta_time(), 0.001, 0.25)
+
+
 func reset() -> void:
 	_started = false
+
+
+# The share of its speed the cloth loses in a second, the air's hold being `air`.
+func share(air: float) -> float:
+	return minf(1.0 - exp(-lost - wind * air), 1.0 - 1e-12)
 
 
 func _bone(i: int) -> int:
@@ -91,7 +110,7 @@ func _process_modification() -> void:
 	if _native == null:
 		_native = _given(skel)
 	if _native is Object:
-		hits = _native.cloth_step(skel, clampf(get_process_delta_time(), 0.0, 1.0 / 20.0), gravity, drag, iterations, stiffness, actor_tracking, _extra(skel), not _started)
+		hits = _native.cloth_step(skel, _seconds(), gravity, drag, iterations, stiffness, actor_tracking, _extra(skel), not _started)
 		_started = true
 	else:
 		_step(skel)
@@ -130,7 +149,7 @@ func _extra(skel: Skeleton3D) -> PackedFloat32Array:
 func _step(skel: Skeleton3D) -> void:
 	var n: int = cloth.vertices
 	var inv_mass: PackedFloat32Array = cloth.inv_mass
-	var dt := clampf(get_process_delta_time(), 0.0, 1.0 / 20.0)
+	var dt := _seconds()
 	if not _started:
 		_pos.resize(n)
 		_prev.resize(n)
@@ -138,6 +157,7 @@ func _step(skel: Skeleton3D) -> void:
 			_pos[v] = _skinned(skel, v)
 			_prev[v] = _pos[v]
 		_started = true
+		_last_dt = dt
 		_last_xf = skel.global_transform
 	# the actor's move in the world since the last step: the free particles stay where they were in
 	# the world but for the tracked share, so they trail behind and swing out in a turn
@@ -151,14 +171,16 @@ func _step(skel: Skeleton3D) -> void:
 	_last_xf = xf
 	_place_capsules(skel)
 	hits = 0
-	var keep := pow(1.0 - drag, dt)
+	var keep := pow(1.0 - drag, dt) * clampf(dt / _last_dt, 0.2, 5.0)
+	_last_dt = dt
+	var fall := gravity * pow(minf(dt, 1.0 / 20.0), 2.0)
 	for v in n:
 		if inv_mass[v] <= 0.0:
 			_prev[v] = _pos[v]
 			_pos[v] = _skinned(skel, v)
 		else:
 			var p := _pos[v]
-			_pos[v] = p + (p - _prev[v]) * keep + gravity * dt * dt
+			_pos[v] = p + (p - _prev[v]) * keep + fall
 			_prev[v] = p
 	var cons: PackedInt32Array = cloth.constraints
 	var lengths: PackedFloat32Array = cloth.lengths

@@ -87,6 +87,7 @@ Vector3 SwPose::skinned(Skeleton3D *s, size_t v) {
 int SwPose::cloth_step(Skeleton3D *s, double dt, const Vector3 &gravity, double drag, int iterations, double stiffness, double tracking,
 		const PackedFloat32Array &extra, bool fresh) {
 	if (!s || bind_.empty()) return 0;
+	dt = std::max(dt, 1e-3);
 	const double t0 = now_ms();
 	const size_t n = bind_.size(), bones = size_t(s->get_bone_count());
 	for (int b : drivers_)
@@ -98,7 +99,7 @@ int SwPose::cloth_step(Skeleton3D *s, double dt, const Vector3 &gravity, double 
 		pos_.resize(n);
 		for (size_t v = 0; v < n; ++v) pos_[v] = skinned(s, v);
 		prev_ = pos_;
-		last_ = xf;
+		last_ = xf, last_dt_ = dt;
 	}
 	if (tracking < 1.0 && !xf.is_equal_approx(last_)) {
 		const Transform3D carry = xf.affine_inverse() * last_;
@@ -121,8 +122,10 @@ int SwPose::cloth_step(Skeleton3D *s, double dt, const Vector3 &gravity, double 
 	for (int64_t i = 0; i + 6 < extra.size(); i += 7)
 		caps_.push_back({Vector3(e[i], e[i + 1], e[i + 2]), Vector3(e[i + 3], e[i + 4], e[i + 5]), e[i + 6], e[i + 6]});
 
-	const double keep = std::pow(1.0 - drag, dt);
-	const Vector3 fall = gravity * real_t(dt) * real_t(dt);
+	// the way a particle went in the last step, made as long as this one: frames are not of one length
+	const double keep = std::pow(1.0 - drag, dt) * std::clamp(dt / last_dt_, 0.2, 5.0), fell = std::min(dt, 1.0 / 20.0);
+	last_dt_ = dt;
+	const Vector3 fall = gravity * real_t(fell * fell);
 	for (size_t v = 0; v < n; ++v) {
 		const Vector3 p = pos_[v];
 		pos_[v] = inv_mass_[v] <= 0 ? skinned(s, v) : p + (p - prev_[v]) * real_t(keep) + fall;
