@@ -46,12 +46,16 @@ writes to the game folder, never touches the running game and never contacts any
 **Windows**: run `setup.cmd` (or `setup.cmd -GameDir "C:\Games\<game folder>"`).
 **Linux**: run `./setup.sh` (or `./setup.sh --game <game folder>`).
 
+On Windows the script finds the installed game by itself (Battle.net, Steam, the usual folders on
+every drive) and offers that folder: press Enter to take it, or type another. It also puts a
+**Sablewood** shortcut on the desktop.
+
 The script installs and updates. The first time it asks for the game folder, downloads Godot 4.7.2
 and the type definitions (d4data's `definitions.json`, MIT) and checks their hashes, fetches
 godot-cpp, finds or offers to install the C++ tools and CMake (Windows), builds the native module,
 imports the project and writes `start.cmd` / `start.sh`. Run it again to update: it fetches the
 newest version (a git checkout with no local changes), builds the native module again when its
-sources are newer, and leaves the rest as it is. Options: `-NoUpdate`, `-NoLaunch`, `-Rebuild`,
+sources are newer, and leaves the rest as it is. Options: `-Yes` (take the folder it found), `-NoShortcut`, `-NoUpdate`, `-NoLaunch`, `-Rebuild`,
 `-Defs <file>` (on Linux `--no-update`, `--no-launch`, `--rebuild`, `--defs <file>`).
 
 By hand:

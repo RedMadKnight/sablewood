@@ -2,24 +2,29 @@
 # update: it does only the steps that are not done yet.
 #
 #   1. fetches the newest version from the repository (when this is a git checkout with no local changes)
-#   2. asks for the game folder (the one with .build.info and Data\) and remembers it
+#   2. finds the installed game (the last setup's folder, Battle.net's entry in Windows, Steam's libraries,
+#      the usual folders) and offers it: Enter takes it, or give another folder; it is remembered
 #   3. downloads Godot and checks its SHA-512
 #   4. fetches godot-cpp at the commit the repository pins
 #   5. downloads the type definitions (d4data's definitions.json, MIT) and checks their SHA-256
 #   6. finds or offers to install the C++ tools and CMake, and builds the native module when it is
 #      missing or older than its sources
-#   7. imports the project and writes start.cmd
+#   7. imports the project, writes start.cmd and puts a shortcut on the desktop
 #
 # Run it with setup.cmd (double-click), or: powershell -ExecutionPolicy Bypass -File setup.ps1
 #
-#   -GameDir <folder>   the game folder with .build.info and Data\ (else the remembered one, else asked for)
+#   -GameDir <folder>   the game folder with .build.info and Data\ (else the one found is offered)
 #   -Defs <file>        your own definitions.json (else the pinned one is downloaded to tools\d4data)
 #   -NoUpdate           do not fetch from the repository
+#   -Yes                take the game folder that was found without asking
+#   -NoShortcut         no shortcut on the desktop
 #   -NoLaunch           do not start the game at the end
 #   -Rebuild            build the native module again even when it is up to date
 param(
     [string]$GameDir = "",
     [string]$Defs = "",
+    [switch]$Yes,
+    [switch]$NoShortcut,
     [switch]$NoUpdate,
     [switch]$NoLaunch,
     [switch]$Rebuild,
@@ -47,8 +52,37 @@ function Ask($question) {
     $answer = Read-Host "$question [Y/n]"
     return ($answer -eq "" -or $answer -match "^[Yy]")
 }
+# [IO.Path] and [IO.File] rather than Join-Path and Test-Path: those fail on a drive that is not there and read
+# [ and ] in a name as a pattern
 function Is-GameDir($dir) {
-    return ($dir -ne "") -and (Test-Path (Join-Path $dir ".build.info")) -and (Test-Path (Join-Path $dir "Data\data"))
+    if ([string]::IsNullOrWhiteSpace($dir)) { return $false }
+    try { return [IO.File]::Exists([IO.Path]::Combine($dir, ".build.info")) -and [IO.Directory]::Exists([IO.Path]::Combine($dir, "Data\data")) } catch { return $false }
+}
+
+# Where the game is installed: the folders worth looking at, the likeliest first.
+function Get-GameCandidates {
+    # Battle.net's own entry under "Installed apps"
+    foreach ($key in "HKLM:\SOFTWARE\WOW6432Node", "HKLM:\SOFTWARE", "HKCU:\SOFTWARE") {
+        Get-ItemProperty "$key\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
+            Where-Object { $_.PSObject.Properties["DisplayName"] -and $_.DisplayName -like "Diablo IV*" -and $_.PSObject.Properties["InstallLocation"] } |
+            ForEach-Object { $_.InstallLocation }
+    }
+    # Steam: its library folders may lie on any drive
+    $steam = (Get-ItemProperty "HKCU:\SOFTWARE\Valve\Steam" -ErrorAction SilentlyContinue).SteamPath
+    if ($steam) {
+        $libraries = @($steam)
+        $list = [IO.Path]::Combine($steam, "steamapps\libraryfolders.vdf")
+        if ([IO.File]::Exists($list)) {
+            $libraries += [regex]::Matches([IO.File]::ReadAllText($list), '"path"\s+"([^"]+)"') | ForEach-Object { $_.Groups[1].Value -replace "\\\\", "\" }
+        }
+        foreach ($library in $libraries) { [IO.Path]::Combine($library, "steamapps\common\Diablo IV") }
+    }
+    # the usual places on every fixed drive
+    foreach ($drive in [IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq "Fixed" -and $_.IsReady }) {
+        foreach ($place in "Program Files (x86)", "Program Files", "", "Games", "Gry", "Battle.net", "Blizzard") {
+            [IO.Path]::Combine($drive.Name, $place, "Diablo IV")
+        }
+    }
 }
 
 # --- 1. the newest version ---
@@ -80,6 +114,8 @@ if ($NoUpdate -or $Restarted) {
                     $again = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $Root "setup.ps1"), "-Restarted")
                     if ($GameDir -ne "") { $again += @("-GameDir", $GameDir) }
                     if ($Defs -ne "") { $again += @("-Defs", $Defs) }
+                    if ($Yes) { $again += "-Yes" }
+                    if ($NoShortcut) { $again += "-NoShortcut" }
                     if ($NoLaunch) { $again += "-NoLaunch" }
                     if ($Rebuild) { $again += "-Rebuild" }
                     & powershell @again
@@ -98,17 +134,35 @@ $saved = @{}
 if (Test-Path $Settings) {
     try { (Get-Content $Settings -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $saved[$_.Name] = [string]$_.Value } } catch { $saved = @{} }
 }
-if ($GameDir -eq "" -and $saved.ContainsKey("game_dir") -and (Is-GameDir $saved["game_dir"])) {
-    $GameDir = $saved["game_dir"]
-    Write-Host "Remembered from the last setup"
+$given = $GameDir.Trim().Trim('"')
+if ($given -ne "" -and -not (Is-GameDir $given)) {
+    Write-Host "No .build.info and Data\data in: $given" -ForegroundColor Yellow
+    $given = ""
 }
-while ($true) {
-    $GameDir = $GameDir.Trim().Trim('"')
-    if (Is-GameDir $GameDir) { break }
-    if ($GameDir -ne "") { Write-Host "No .build.info and Data\data in: $GameDir" -ForegroundColor Yellow }
-    $GameDir = Read-Host "Game folder (the one with .build.info and Data\)"
+if ($given -ne "") {
+    $GameDir = $given
+} else {
+    $found = ""
+    if ($saved.ContainsKey("game_dir") -and (Is-GameDir $saved["game_dir"])) {
+        $found = $saved["game_dir"]
+        Write-Host "From the last setup: $found"
+    } else {
+        $found = [string](Get-GameCandidates | Where-Object { Is-GameDir $_ } | Select-Object -First 1)
+        if ($found -ne "") { Write-Host "Found: $found" } else { Write-Host "The installed game was not found by itself." -ForegroundColor Yellow }
+    }
+    if ($Yes -and $found -ne "") {
+        $GameDir = $found
+    } else {
+        while ($true) {
+            if ($found -ne "") { $question = "Press Enter to use it, or type another game folder" } else { $question = "Game folder (the one with .build.info and Data\)" }
+            $GameDir = ([string](Read-Host $question)).Trim().Trim('"')
+            if ($GameDir -eq "" -and $found -ne "") { $GameDir = $found }
+            if (Is-GameDir $GameDir) { break }
+            if ($GameDir -ne "") { Write-Host "No .build.info and Data\data in: $GameDir" -ForegroundColor Yellow }
+        }
+    }
 }
-$GameDir = (Resolve-Path $GameDir).Path
+$GameDir = (Resolve-Path -LiteralPath $GameDir).Path
 Write-Host "Game files: $GameDir"
 
 # --- 3. Godot ---
@@ -255,12 +309,31 @@ Write-Host "Done"
 
 Step "start.cmd"
 $launcher = Join-Path $Root "start.cmd"
-@(
+$lines = @(
     "@echo off",
+    "chcp 65001 >nul",   # the paths below are UTF-8
     "rem Written by setup.ps1: starts the game with your game folder. To update, run setup.cmd again.",
     "start """" ""%~dp0tools\godot\Godot_v$GodotVersion-stable_win64.exe"" --path ""%~dp0."" -- --game=""$GameDir"" --defs=""$Defs"""
-) | Set-Content -Path $launcher -Encoding ASCII
+)
+[IO.File]::WriteAllText($launcher, ($lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false))
 Write-Host "Start the game with start.cmd (double-click). To update later, run setup.cmd again."
+
+if (-not $NoShortcut) {
+    Step "Shortcut on the desktop"
+    # straight to the program: no console window opens on the way
+    try {
+        $link = Join-Path ([Environment]::GetFolderPath("Desktop")) "Sablewood.lnk"
+        $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+        $shortcut.TargetPath = $GodotExe
+        $shortcut.Arguments = "--path ""$Root"" -- --game=""$GameDir"" --defs=""$Defs"""
+        $shortcut.WorkingDirectory = $Root
+        $shortcut.Description = "Sablewood"
+        $shortcut.Save()
+        Write-Host $link
+    } catch {
+        Write-Host "It could not be made ($($_.Exception.Message)): use start.cmd." -ForegroundColor Yellow
+    }
+}
 
 if (-not $NoLaunch) {
     Step "Starting the game"
