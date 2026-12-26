@@ -544,6 +544,13 @@ Appearance load_appearance(SnoStore &st, const TypeDefs &defs, int32_t id, Bytes
 	payload = std::move(*pl);
 	RecordReader rr(defs);
 	rr.external = &payload;
+	// Of tStructure only what Appearance::from_record takes: a world chunk's collision meshes, height
+	// fields and surface trees lie there too, millions of values (half a gigabyte as a tree).
+	rr.keep = [](const TypeDef &t, const FieldDef &f) {
+		for (auto &o : t.fields)
+			if (o.name == "ptChunks") return f.name == "ptChunks" || f.name == "aabbBounds" || f.name == "ptBoneData";
+		return true;
+	};
 	auto e = st.toc().by_id(id);
 	return Appearance::from_record(id, e ? e->name : std::string(), rr.read_record(*rec, st.record_format_hash(id)));
 }

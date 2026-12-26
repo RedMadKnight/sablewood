@@ -1159,6 +1159,9 @@ void test_pathfind() {
 		CHECK(!w.add_terrain(f, {0, 0, 0}, {0, 0, 0, 1}) && w.add_field(f, {0, 0, 0}, {0, 0, 0, 1}));
 		CHECK(w.standable(2, 6, 4) && w.standable(2, 2, 4) && !w.standable(2, 6, 2));   // (its x runs along y, its y against x)
 		CHECK(!w.standable(6, 1, 4) && w.standable(6, 1, 2));                           // the corner left out
+		// W6t: a door whose box reaches 4 m under it (a town's gate) stands on its own place, 3 m up here
+		CHECK(w.open_passage({0, 0, 0}, {0.25f, 1, 4}, {2, 6, 3}, {0, 0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0, 1}, 1, 0.25f) > 0);
+		CHECK(w.standable(4, 12, 6) && !w.standable(4, 12, -2));
 		t.water = f.water = true;
 		CHECK(!w.add_terrain(t, {0, 0, 0}, {0, 0, 0, 1}) && !w.add_field(f, {0, 0, 0}, {0, 0, 0, 1}));
 	}

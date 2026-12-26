@@ -1086,6 +1086,7 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 			e["size"] = Vector2(t.size_x, t.size_y);
 			e["density"] = t.density;
 			e["nested"] = t.nested;
+			e["condition"] = t.condition;
 			if (t.has_triangles) {
 				PackedInt32Array tri;
 				tri.resize(int64_t(t.triangles.size()));
@@ -2231,6 +2232,8 @@ Dictionary SwStorage::memory(bool parts) {
 	return d;
 }
 
+int64_t SwStorage::memory_give_back() { return sw::heap::give_back(); }
+
 String SwStorage::nav_column(Vector3 at, int below, int above) {
 	if (!nav_) return String();
 	const float st = sw::game::NavGrid::STEP;
@@ -2712,6 +2715,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("prefabs_naming", "sno"), &SwStorage::prefabs_naming);
 	ClassDB::bind_method(D_METHOD("nav_reach", "from", "to"), &SwStorage::nav_reach);
 	ClassDB::bind_method(D_METHOD("nav_column", "at", "below", "above"), &SwStorage::nav_column);
+	ClassDB::bind_method(D_METHOD("memory_give_back"), &SwStorage::memory_give_back);
 	ClassDB::bind_method(D_METHOD("memory", "parts"), &SwStorage::memory, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("set_layer_labels", "on", "labels"), &SwStorage::set_layer_labels);
 	ClassDB::bind_method(D_METHOD("worker_reads", "on"), &SwStorage::worker_reads);
