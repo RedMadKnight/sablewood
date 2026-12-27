@@ -1,5 +1,7 @@
 #include "nav_store.h"
 
+#include "condition.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -85,7 +87,7 @@ std::vector<uint8_t> nav_part_bytes(const NavPieces::Kept &k) {
 	Out o;
 	put_chunk(o, k.chunk);
 	o.one(uint64_t(k.conditions.size()));
-	for (auto &c : k.conditions) o.one(c.first), o.one(uint8_t(c.second));
+	for (auto &c : k.conditions) o.many(condition_told(c.first)), o.one(uint8_t(c.second));   // (an id of two conditions is this process' own)
 	for (size_t n : {k.obstacles, k.blockers, k.passages, k.skipped, k.piece.floor_voxels}) o.one(uint64_t(n));
 	const NavPiece &p = k.piece;
 	o.many(p.keys), o.many(p.from);
@@ -129,11 +131,13 @@ std::shared_ptr<const NavPieces::Kept> nav_part_of(const uint8_t *data, size_t s
 	i.one(tile), c.tile = tile != 0;
 	c.mask_w = w, c.mask_h = h;
 	i.many(c.mask);
-	for (size_t n = i.count(5); n-- > 0 && i.good;) {
-		int32_t id = 0;
+	for (size_t n = i.count(9); n-- > 0 && i.good;) {
+		std::vector<int32_t> told;
 		uint8_t holds = 0;
-		i.one(id), i.one(holds);
-		k->conditions[id] = holds != 0;
+		i.many(told), i.one(holds);
+		const int32_t id = i.good ? condition_from(told) : 0;
+		if (id <= 0) i.good = false;
+		else k->conditions[id] = holds != 0;
 	}
 	NavPiece &p = k->piece;
 	for (size_t *to : {&k->obstacles, &k->blockers, &k->passages, &k->skipped, &p.floor_voxels}) {

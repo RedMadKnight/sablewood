@@ -2192,6 +2192,7 @@ func _run_quest(first := false) -> void:
 	runner.areas_watched = view.get("area_sound") != null and is_instance_valid(view.area_sound)
 	runner.world_wanted.connect(_on_world_wanted)
 	runner.monster_wanted.connect(_on_monster_wanted)
+	runner.foe_fell.connect(_on_foe_fell)
 	runner.thing_wanted.connect(func(actor, at): view.place_foe(actor, at, 0, Callable()))
 	runner.groups_wanted.connect(_on_groups_wanted)
 	runner.encounter_wanted.connect(_on_encounter_wanted)
@@ -2792,7 +2793,26 @@ func _progress(phase: int) -> Dictionary:
 	if runner != null and runner.current == phase and runner.quest_id == quest and not runner.counts.is_empty():
 		d[quest] = [2, phase, runner.counts.duplicate()]
 	d.merge(Chains.states(done_quests, quest))
+	# W3g: the foes of this dungeon that have fallen, by marker set, as counts
+	var fell: Dictionary = tiles.get("fallen", {})
+	for ms in fell:
+		var had := {}
+		for id in fell[ms]:
+			had[int(id)] = 1
+		d[int(ms)] = [0, -1, had]
 	return d
+
+
+func _on_foe_fell(marker_set: int, marker: int) -> void:
+	if tiles.is_empty():
+		return
+	if not tiles.has("fallen"):
+		tiles["fallen"] = {}
+	var key := str(marker_set)
+	if not tiles.fallen.has(key):
+		tiles.fallen[key] = []
+	if not (marker in tiles.fallen[key]):
+		(tiles.fallen[key] as Array).append(marker)
 
 
 # A quest that ends with a cutscene: the next one begins at its own start marker (tMarkerHandleStartLocation), as the
@@ -3086,7 +3106,7 @@ func to_save() -> Dictionary:
 		d["world"] = int(came_from.world)
 		d["level_area"] = int(out_plan.get("level_area", -1))
 		d["subzone"] = int(out_plan.get("subzone", -1))
-		d["tiles"] = {"world": int(tiles.world), "seed": int(tiles.seed), "length": int(tiles.length), "named": tiles.get("named", []), "rooms": tiles.get("rooms", []), "layout": Gates.layout_mark(tiles),
+		d["tiles"] = {"world": int(tiles.world), "seed": int(tiles.seed), "length": int(tiles.length), "named": tiles.get("named", []), "rooms": tiles.get("rooms", []), "layout": Gates.layout_mark(tiles), "fallen": tiles.get("fallen", {}),
 			"inside": not _changing}
 		d["back"] = {"world": int(came_from.world), "at": arr.call(came_from.at), "from": arr.call(came_from.from), "to": arr.call(came_from.to),
 			"layers": (came_from.layers as Array).duplicate()}
@@ -3685,6 +3705,11 @@ func _resume_tiles(p: Dictionary) -> bool:
 		if at != Vector3.INF and int(t.get("layout", 0)) != Gates.layout_mark(r):
 			print("prologue: the saved dungeon is laid out otherwise now; the hero stands at its entrance")
 			at = Vector3.INF
+		if t.get("fallen") is Dictionary:
+			var fell := {}
+			for ms in t.fallen:
+				fell[String(ms)] = (t.fallen[ms] as Array).map(func(x): return int(x))
+			r["fallen"] = fell
 		_swap_to_tiles(r, at if at != Vector3.INF else r.start, -1), (t.named as Array).map(func(x): return int(x)) if t.get("named") is Array else [],
 		(t.rooms as Array).map(func(x): return (x as Array).map(func(n): return int(n))) if t.get("rooms") is Array else null)
 	return true

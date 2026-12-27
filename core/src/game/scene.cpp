@@ -484,6 +484,13 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 						for (auto &l : ls->items)
 							if (auto n = l.find("nMarkerID")) x.links.push_back(int32_t(n->as_int(-1)));
 				}
+			if (auto base = m.find("ptBase"); base && base->is_array() && !base->items.empty())   // W3g
+				if (auto md = base->items[0].find("ptMonsterActorData"); md && md->is_array() && !md->items.empty()) {
+					x.monster = true;
+					if (auto ls = m.find("ptMarkerLinks"); ls && ls->is_array())
+						for (auto &l : ls->items)
+							if (auto n = l.find("nMarkerID")) x.links.push_back(int32_t(n->as_int(-1)));
+				}
 			s.markers.push_back(x);
 			++layer.markers;
 		}
@@ -630,7 +637,7 @@ const std::unordered_set<std::string> LAYOUT_FIELDS = {
 	"nHeightSampleDensity", "nHideGroup", "nID", "nIndexCount", "nIndexOffset", "nLabel", "nTextureIndex", "nWidth",
 	"nXOffset", "pathColor", "pathFalloff", "pathFalloffBias", "pathHotspot", "pathIntensity",
 	"pathLightFalloffExponent", "pathRadius", "ptAppearanceLooks", "ptArrayNodes", "ptBase", "ptChunks", "ptCollData",
-	"ptEffects", "ptGizmoData", "ptInstanceGroups", "ptInstances", "ptLightInstanceData", "ptMergedMsgTriggeredEvents",
+	"ptEffects", "ptGizmoData", "ptInstanceGroups", "ptInstances", "ptLightInstanceData", "ptMergedMsgTriggeredEvents", "ptMonsterActorData",
 	"ptMonsterData", "ptMsgTriggeredEvents", "ptSceneChunks", "ptServerData", "ptTriggerEvent", "q", "snoAppearance",
 	"snoBaseMaterial", "snoCampaignEnableCondition", "snoDebugMarkerSet", "snoEffectGroup", "snoLayerMarkerset",
 	"snoLevelArea", "snoPhasingVisibilityCondition", "snoPrefabAttachment", "snoname", "szLookName",
@@ -765,6 +772,31 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 		s = scene_from_records(id, e ? e->name : std::string(), r, {});
 	}
 	for (auto &x : sets) add_marker_set(s, x.first, *x.second->value, x.second->payload.get(), &done);
+	// W3g: a foe that shuts a way (the growths of the Necropolis' middle hall): its marker is linked to an invisible wall or
+	// to a climb's controller, and to the slime over the place. HYPOTHESIS: those stand while it does.
+	{
+		auto called = [&](const SceneMarker &m) {
+			auto e = m.group == ACTOR_MARKER_GROUP ? st.toc().by_id(m.sno) : nullptr;
+			return e ? e->name : std::string();
+		};
+		for (size_t f = 0; f < s.markers.size(); ++f) {
+			if (!s.markers[f].monster || s.markers[f].links.empty() || s.markers[f].id < 0) continue;
+			const int32_t layer = s.markers[f].layer, id = s.markers[f].id;
+			const std::set<int32_t> to(s.markers[f].links.begin(), s.markers[f].links.end());
+			std::vector<size_t> held;
+			bool shuts = false;
+			for (size_t k = 0; k < s.markers.size(); ++k) {
+				auto &m = s.markers[k];
+				if (m.layer != layer || m.monster || !to.count(m.id)) continue;
+				const std::string n = called(m);
+				const bool climb = n == "Traversal_Controller";
+				shuts = shuts || climb || n.rfind("InvisibleCollider", 0) == 0;
+				if (!climb) held.push_back(k);
+			}
+			if (shuts)
+				for (size_t k : held) s.markers[k].set_condition = condition_and(s.markers[k].set_condition, condition_stands(layer, id));
+		}
+	}
 	// Ours: a dungeon's own (labelled) layer may put a prefab on the ground of the tile beside its own, as that dungeon was
 	// laid out for the game: the avalanche across the neighbour's way out in Neyrelle's (1252639, on Frac_Pine_NE_01).
 	// Laid out here from the pools another tile stands there, so such a prefab is left out.

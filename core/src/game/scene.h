@@ -57,7 +57,8 @@ struct SceneMarker {
 	int32_t condition = -1;               // G8: ptBase[].ptServerData[].snoPhasingVisibilityCondition, else -1
 	int32_t set_condition = -1;           // G8a: its marker set's snoCampaignEnableCondition, else -1
 	int traversal = -1;                   // W6v: ptTraversalInstanceData[0].eTraversalType of a marker of eGizmoType 30, else -1
-	std::vector<int32_t> links;           // W6v: such a marker's ptMarkerLinks[].nMarkerID
+	std::vector<int32_t> links;           // W6v: ptMarkerLinks[].nMarkerID of such a marker and of a monster's
+	bool monster = false;                 // it has ptMonsterActorData
 };
 
 // A place where the game puts out monsters (a marker of eType 50, MarkerSpawnLocData): `kind` is the hash of a name of

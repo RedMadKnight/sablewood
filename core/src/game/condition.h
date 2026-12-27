@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <map>
+#include <vector>
 #include <utility>
 
 #include "../json.h"
@@ -40,5 +41,13 @@ bool condition_holds(SnoStore &store, const TypeDefs &defs, int32_t id, const Qu
 // CONDITION_BOTH up, which only this process knows; condition_holds takes such an id too.
 const int32_t CONDITION_BOTH = 0x40000000;
 int32_t condition_and(int32_t a, int32_t b);
+// W3g. "The foe of this marker still stands", such an id too. It has fallen when the progress counts it: counts[set][marker].
+int32_t condition_stands(int32_t marker_set, int32_t marker);
+// What such an id stands for, as numbers another process understands (any other id: itself alone), and an id for them
+// here. condition_from gives 0 for what is no such list.
+std::vector<int32_t> condition_told(int32_t id);
+int32_t condition_from(const std::vector<int32_t> &told);
+// Whether anything read so far asks for that.
+bool foe_watched(int32_t marker_set, int32_t marker);
 
 }  // namespace sw::game

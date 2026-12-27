@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <mutex>
 #include <set>
 #include <vector>
@@ -140,6 +141,61 @@ int32_t condition_and(int32_t a, int32_t b) {
 	return CONDITION_BOTH + int32_t(both.size() - 1);
 }
 
+// (kept beside the pairs, its marker set below 0)
+int32_t condition_stands(int32_t marker_set, int32_t marker) {
+	const std::pair<int32_t, int32_t> p{-marker_set, marker};
+	std::lock_guard<std::mutex> lock(both_mutex);
+	for (size_t i = 0; i < both.size(); ++i)
+		if (both[i] == p) return CONDITION_BOTH + int32_t(i);
+	both.push_back(p);
+	return CONDITION_BOTH + int32_t(both.size() - 1);
+}
+
+// CONDITION_BOTH, then either the marker set below 0 and the marker, or what both conditions are told as.
+std::vector<int32_t> condition_told(int32_t id) {
+	if (id < CONDITION_BOTH) return {id};
+	std::pair<int32_t, int32_t> p{0, 0};
+	{
+		std::lock_guard<std::mutex> lock(both_mutex);
+		if (size_t(id - CONDITION_BOTH) < both.size()) p = both[size_t(id - CONDITION_BOTH)];
+	}
+	std::vector<int32_t> out{CONDITION_BOTH};
+	if (p.first <= 0) {
+		out.push_back(p.first), out.push_back(p.second);
+		return out;
+	}
+	for (int32_t part : {p.first, p.second}) {
+		auto t = condition_told(part);
+		out.insert(out.end(), t.begin(), t.end());
+	}
+	return out;
+}
+
+namespace {
+int32_t told_at(const std::vector<int32_t> &told, size_t &at) {
+	if (at >= told.size()) return 0;
+	const int32_t v = told[at++];
+	if (v != CONDITION_BOTH) return v;
+	if (at < told.size() && told[at] < 0) {
+		const int32_t set = -told[at++];
+		return at < told.size() ? condition_stands(set, told[at++]) : 0;
+	}
+	const int32_t a = told_at(told, at), b = told_at(told, at);
+	return a > 0 && b > 0 ? condition_and(a, b) : 0;
+}
+}  // namespace
+
+int32_t condition_from(const std::vector<int32_t> &told) {
+	size_t at = 0;
+	const int32_t id = told_at(told, at);
+	return at == told.size() ? id : 0;
+}
+
+bool foe_watched(int32_t marker_set, int32_t marker) {
+	std::lock_guard<std::mutex> lock(both_mutex);
+	return std::find(both.begin(), both.end(), std::make_pair(-marker_set, marker)) != both.end();
+}
+
 bool condition_holds(SnoStore &store, const TypeDefs &defs, int32_t id, const QuestProgress &progress, size_t *unknown) {
 	if (id >= CONDITION_BOTH) {
 		std::pair<int32_t, int32_t> p;
@@ -147,6 +203,10 @@ bool condition_holds(SnoStore &store, const TypeDefs &defs, int32_t id, const Qu
 			std::lock_guard<std::mutex> lock(both_mutex);
 			if (size_t(id - CONDITION_BOTH) >= both.size()) return false;
 			p = both[size_t(id - CONDITION_BOTH)];
+		}
+		if (p.first < 0) {
+			auto set = progress.counts.find(-p.first);
+			return set == progress.counts.end() || !set->second.count(p.second);
 		}
 		return condition_holds(store, defs, p.first, progress, unknown) && condition_holds(store, defs, p.second, progress, unknown);
 	}

@@ -1652,6 +1652,19 @@ static void test_nav_pieces() {
 	bool none = true;
 	for (size_t n = 0; n < body.size(); n += 1 + body.size() / 300) none = none && !game::nav_part_of(body.data(), n);
 	CHECK(none && store.write(*first.made[0]) && store.read(first.made[0]->chunk));
+	// a condition made of others is told in full: its number is another in the next run
+	{
+		const int32_t stands = game::condition_stands(787432, 13), two = game::condition_and(game::condition_and(486212, stands), 5);
+		CHECK((game::condition_told(stands) == std::vector<int32_t>{game::CONDITION_BOTH, -787432, 13}));
+		CHECK(game::condition_told(two).size() == 7 && game::condition_from(game::condition_told(two)) == two);
+		CHECK(game::condition_from({486212}) == 486212 && game::condition_from({game::CONDITION_BOTH, 5}) == 0 && game::condition_from({}) == 0);
+		CHECK(game::foe_watched(787432, 13) && !game::foe_watched(787432, 14));
+		auto k = *first.made[0];
+		k.conditions[two] = false;
+		auto b = game::nav_part_bytes(k);
+		auto back = game::nav_part_of(b.data(), b.size());
+		CHECK(back && back->conditions == k.conditions);
+	}
 	// the longest unused goes first, and nothing that is not ours
 	std::ofstream(top / "one" / "a.txt") << "mine";
 	fs::create_directories(top / "other");

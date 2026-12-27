@@ -2392,6 +2392,8 @@ bool SwStorage::callback_watched(int quest, int callback) const {
 	return sw::game::callback_watched(quest, callback);
 }
 
+bool SwStorage::foe_watched(int marker_set, int marker) const { return sw::game::foe_watched(marker_set, marker); }
+
 PackedByteArray SwStorage::tile_mask(const PackedByteArray &mask, int w, int h, Vector2 size, int sides, int open_from) const {
 	std::vector<uint8_t> m(mask.ptr(), mask.ptr() + mask.size());
 	sw::game::NavGrid::open_unmapped(m, w, h, float(size.x), float(size.y), sides, uint8_t(open_from));
@@ -3013,6 +3015,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_as_whole"), &SwStorage::nav_as_whole);
 	ClassDB::bind_method(D_METHOD("set_quest_progress", "progress"), &SwStorage::set_quest_progress);
 	ClassDB::bind_method(D_METHOD("condition_holds", "condition"), &SwStorage::condition_holds);
+	ClassDB::bind_method(D_METHOD("foe_watched", "marker_set", "marker"), &SwStorage::foe_watched);
 	ClassDB::bind_method(D_METHOD("tile_mask", "mask", "w", "h", "size", "sides", "open_from"), &SwStorage::tile_mask);
 	ClassDB::bind_method(D_METHOD("callback_watched", "quest", "callback"), &SwStorage::callback_watched);
 	ClassDB::bind_method(D_METHOD("conditions_with", "conditions", "progress"), &SwStorage::conditions_with);

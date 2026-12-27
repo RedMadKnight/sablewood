@@ -178,7 +178,7 @@ public:
 	// W6v. A traversal. Its ends are the standing places nearest to them, at most LINK_REACH columns off and
 	// LINK_RISE voxels up or down, each nearer to its own end than to the other (ours); one with no such place at
 	// either end leads nowhere (false).
-	static constexpr int LINK_REACH = 4, LINK_RISE = 3;
+	static constexpr int LINK_REACH = 4, LINK_RISE = 4;   // (the climb of the Necropolis' middle hall hangs 1.8 m under its gallery)
 	// Of these the one nearest in height, then across, from which one can walk on, to LINK_ROOM places at least (ours).
 	// The top of the very heap one crawls under stands nearer to the gizmo than the ground before it does, and leads
 	// nowhere. Where none leads on, the nearest in height.

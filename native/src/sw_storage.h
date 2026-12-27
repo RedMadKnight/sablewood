@@ -308,6 +308,7 @@ public:
 	bool condition_holds(int condition);
 	// Whether a condition read so far asks how many events this callback of the quest has had.
 	bool callback_watched(int quest, int callback) const;
+	bool foe_watched(int marker_set, int marker) const;
 	// Whether each of them would hold for another quest progress (as set_quest_progress takes it), which
 	// is not set by this: condition -> bool. What the next phase shows is read ahead with it.
 	godot::Dictionary conditions_with(const godot::PackedInt32Array &conditions, godot::Dictionary progress);

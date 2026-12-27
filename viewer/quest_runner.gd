@@ -58,6 +58,7 @@ var LINE_LEAST: float:    # ours: s the shortest line stays
 
 signal phase_changed(uid: int, header: String)
 signal finished
+signal foe_fell(marker_set: int, marker: int)   # a foe that things of its layer stand by (core scene.cpp W3g)
 signal counted(uid: int)   # a callback has had one more event, and what stands in the world asks for its count
 signal posted(type: int, params: Dictionary)   # every event, for side_quests.gd
 signal progressed(header: String)   # the phase's line with its count, after an event that counts towards it
@@ -591,6 +592,21 @@ func _foe_mark(cb: Dictionary) -> String:
 		if best == "" or hero.position.distance_squared_to(p) < hero.position.distance_squared_to(markers[best].position):
 			best = k
 	return best
+
+
+# A foe that shuts a way has fallen: told before its kill is counted, so that the next phase knows.
+func _foe_marker_fell(actor: int, at: Vector3) -> void:
+	if storage == null or not storage.has_method("foe_watched"):
+		return
+	for k in markers:
+		if int(markers[k].get("sno", -1)) != actor or (markers[k].position as Vector3).distance_to(at) >= FOE_STRAYS:
+			continue
+		var ms := int(String(k).get_slice(":", 0))
+		var id := int(String(k).get_slice(":", 1))
+		if ms > 0 and storage.foe_watched(ms, id):
+			print("quest: foe %s has fallen, what stood by it goes" % k)
+			foe_fell.emit(ms, id)
+			_tell_counted.call_deferred(current)
 
 
 # Four times a second while a phase waits for foes the layers place.
@@ -1609,6 +1625,7 @@ func _kill_posted(a: Dictionary) -> void:
 	var groups := _groups_of(a)
 	if is_instance_valid(a.get("node")):
 		_foes_gone[actor] = _foes_gone.get(actor, []) + [(a.node as Node3D).position]
+		_foe_marker_fell(actor, (a.node as Node3D).position)
 	var phase_was := current
 	_post(0, {"actor": actor, "family": family, "groups": groups})
 	if current == phase_was and current >= 0 and markers.has(target_key) and int(markers[target_key].get("sno", -1)) == actor:
