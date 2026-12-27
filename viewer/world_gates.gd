@@ -307,7 +307,7 @@ static func _label_of(marker_set) -> int:
 ## A door (eGizmoType 0) a phase has him open is where he leaves the room when no later phase names a marker of it,
 ## else where he comes in. OURS: the order and the sides are ways the quest tells, no record says them outright.
 static func rooms(storage, world: int, ids: Array) -> Array:
-	var visits := []     # [set, marker, opened]
+	var visits := []     # [set, marker, opened]; [group, its number] for a place told by an actor group
 	var world_name := String(storage.sno_info(world).get("name", "")).to_lower()
 	for id in ids:
 		var q = JSON.parse_string(storage.record_json(int(id)))
@@ -333,17 +333,27 @@ static func rooms(storage, world: int, ids: Array) -> Array:
 						for m in f.get("pMessageFilter", []):
 							if m is Dictionary and m.get("tMarkerHandle") is Dictionary and _sno(m.tMarkerHandle.get("snoMarkerSet")) > 0:
 								visits.append([_sno(m.tMarkerHandle.snoMarkerSet), int(m.tMarkerHandle.get("nID", -1)), int(mm.get("eEventType", -1)) == EVENT_USED])
+							elif m is Dictionary and m.get("gbidActorGroup") is String and int(mm.get("eEventType", -1)) in GROUP_PLACES:
+								visits.append(["group", String(m.gbidActorGroup).hex_to_int()])
 							elif m is Dictionary and _sno(m.get("snoQuest")) > 0 and int(mm.get("eEventType", -1)) == EVENT_SMALL_DONE:
 								var hall := small_room(storage, _sno(m.snoQuest), world_name)
 								if hall > 0:
 									visits.append([hall, -1, false])
 				for l in cs.get("ptLink", []):
 					todo.append(int(l.get("dwDestinationPhaseUID", -1)))
+	visits = _group_visits(storage, world, visits)
 	var out := []
 	var at := {}         # "scene:label" -> its place in `out`
 	var last := {}       # ... -> the last visit
 	var records := {}
 	var keys := []
+	var labelled := {}   # scene -> the first label the quests name for it
+	for v in visits:
+		var of := tile_scenes(storage, [v[0]])
+		if not of.is_empty() and not labelled.has(int(of[0])):
+			var l := _label_of(JSON.parse_string(storage.record_json(int(v[0]))))
+			if l != 0:
+				labelled[int(of[0])] = l
 	for i in visits.size():
 		var ms: int = visits[i][0]
 		if not records.has(ms):
@@ -353,6 +363,9 @@ static func rooms(storage, world: int, ids: Array) -> Array:
 			keys.append("")
 			continue
 		var label := _label_of(records[ms].record)
+		# a layer every dungeon shares is of the room its scene stands for with a label of the quest's
+		if label == 0 and labelled.has(int(records[ms].scene)):
+			label = labelled[int(records[ms].scene)]
 		var key := "%d:%d" % [int(records[ms].scene), label]
 		keys.append(key)
 		last[key] = i
@@ -365,6 +378,72 @@ static func rooms(storage, world: int, ids: Array) -> Array:
 		var side := _door_side(storage, records[visits[i][0]], int(visits[i][1]))
 		if side != 0:
 			out[at[keys[i]]][2 if last[keys[i]] == i else 1] = side
+	for r in out:
+		if _by_portal_alone(storage, world, int(r[0])):
+			r[1] = int(r[1]) | APART
+	return out
+
+
+const APART := 16   # added to a room's side in (SwStorage.dungeon_layout)
+const PLAIN_START := 172   # the entrance name of a tile set's plain starts (Frac_Pine_*_Entrance_01)
+
+## Whether one comes to and leaves the tile `scene` by portals within world `world`: it holds a start with an entrance
+## name of its own and a portal into the same world (Custom_FLEX_POI_Veneration_Terror of the Shrouded Woods: the crypt
+## a portal of the woods leads to). OURS: such a room is laid by itself, joined to no other tile.
+static func _by_portal_alone(storage, world: int, scene: int) -> bool:
+	var t = JSON.parse_string(storage.record_json(scene))
+	if not (t is Dictionary) or String(storage.sno_info(scene).get("name", "")).to_lower().contains("entrance"):
+		return false
+	var got := blank()
+	var sets := {}
+	for l in t.get("arLayers", []):
+		var ms := _sno(l.get("snoLayerMarkerset"))
+		if ms > 0:
+			collect(storage, ms, Transform3D.IDENTITY, got, {}, sets)
+	return (got.starts as Array).any(func(s): return not (int(s.get("entrance", 0)) in [0, -1, PLAIN_START, 4294967295])) \
+		and (got.portals as Array).any(func(p): return int(p.get("world", -1)) == world)
+
+
+## The events whose place an actor group may tell: a talk (10, 11), a use (32, 78), a coming near (52, 60).
+const GROUP_PLACES := [10, 11, 32, 52, 60, 78]
+static var _group_layers := {}      # group -> the tiles' layers that hold it: [[set, scene], ...]
+
+## The rooms a quest tells by an actor group alone: the layer made for it holds a marker of the group, and nothing else
+## names that layer. Quest 577793 talks with the wolf of "Custom_FLEX_POI_Veneration_Terror (QST_Frac_GV2_Veneration_Terror_
+## Wolfisto)" and finds Neyrelle in one of three tiles' "(CSD_Frac_GaleValley_IllusionWoods_Neyrelle)", of which
+## the world's tile pools hold one (Frac_Pine_NE_01). OURS: of several in the pools the one whose scene the quests name
+## anyway, else the first.
+static func _group_visits(storage, world: int, visits: Array) -> Array:
+	var ask := PackedInt64Array()
+	for v in visits:
+		if v[0] is String and not _group_layers.has(v[1]) and not ask.has(v[1]):
+			ask.append(v[1])
+	if not ask.is_empty() and storage.has_method("layers_naming"):
+		var found: Dictionary = storage.layers_naming(ask)
+		for g in ask:
+			var sets := []
+			for ms in found.get(g, []):
+				for scene in tile_scenes(storage, [ms]):
+					var tile = JSON.parse_string(storage.record_json(scene))
+					if tile is Dictionary and int(tile.get("eDRLGTileType", 0)) > 0 and _label_of(JSON.parse_string(storage.record_json(int(ms)))) != 0:
+						sets.append([int(ms), scene])
+			_group_layers[g] = sets
+	var pool: PackedInt32Array = storage.dungeon_tiles(world) if storage.has_method("dungeon_tiles") and visits.any(func(v): return v[0] is String) else PackedInt32Array()
+	var scenes := {}
+	for v in visits:
+		if not (v[0] is String):
+			for scene in tile_scenes(storage, [v[0]]):
+				scenes[scene] = true
+	var out := []
+	for v in visits:
+		if not (v[0] is String):
+			out.append(v)
+			continue
+		var sets: Array = _group_layers.get(v[1], []).filter(func(s): return pool.has(s[1]))
+		if sets.is_empty():
+			continue
+		var known := sets.filter(func(s): return scenes.has(s[1]))
+		out.append([(sets if known.is_empty() else known)[0][0], -1, false])
 	return out
 
 

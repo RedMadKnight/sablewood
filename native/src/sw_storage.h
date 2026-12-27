@@ -250,6 +250,8 @@ public:
 	void set_layer_labels(bool on, const godot::PackedInt64Array &labels, const godot::Dictionary &variants = godot::Dictionary(),
 						  const godot::Dictionary &extra = godot::Dictionary());
 	godot::PackedInt32Array prefabs_naming(int sno, bool layers = false);
+	godot::PackedInt32Array dungeon_tiles(int id);
+	godot::Dictionary layers_naming(const godot::PackedInt64Array &numbers);
 	godot::PackedVector3Array nav_reach(godot::Vector3 from, godot::Vector3 to);
 	godot::String nav_column(godot::Vector3 at, int below, int above);
 	// For checks: what the process holds, in bytes, as the system counts it (working_set, private,

@@ -1216,6 +1216,15 @@ int main(int argc, char **argv) {
 				std::printf("  tiles by role:");
 				for (auto &kv : by_role) std::printf(" %s %zu", kv.first.c_str(), kv.second);
 				std::printf("\n");
+				for (auto &t : d.tiles) {
+					if (!t.joins) continue;
+					std::printf("  joins two sets: %s (%d):", t.name.c_str(), t.mask);
+					for (int s = 0; s < 4; ++s) {
+						auto se = t.exit_set[size_t(s)] ? st.toc().by_id(t.exit_set[size_t(s)]) : nullptr;
+						if (se) std::printf(" %s %s", s == 0 ? "x-" : s == 1 ? "x+" : s == 2 ? "y-" : "y+", se->name.c_str());
+					}
+					std::printf("\n");
+				}
 				dungeon::Generator gen(d.tiles, p);
 				dungeon::Layout l = gen.run(seed);
 				std::printf("seed %llu: %s, %zu tiles placed, %zu joints, %zu bad, %zu open exits", (unsigned long long)seed, l.ok ? "ok" : "FAILED",
@@ -1226,13 +1235,13 @@ int main(int argc, char **argv) {
 				std::printf("chunks (scene, name, role, mask, position in metres):\n");
 				for (auto &pl : l.placed) {
 					const auto &t = d.tiles[pl.tile];
-					std::printf("  %d\t%s\t%s\t%d\t%d %d 0\n", t.id, t.name.c_str(), dungeon::role_name(t.role), t.mask, pl.i * 32, pl.j * 32);
+					std::printf("  %d\t%s\t%s\t%d\t%d %d 0\tset %d\n", t.id, t.name.c_str(), dungeon::role_name(t.role), t.mask, pl.i * 32, pl.j * 32, t.set);
 				}
 				return 0;
 			}
 			int seeds = argc > 4 ? std::stoi(argv[4]) : 3;
 			std::map<std::string, size_t> fails, pool_roles, modes;
-			size_t worlds = 0, runs = 0, ok = 0, joints = 0, bad = 0, open = 0;
+			size_t worlds = 0, runs = 0, ok = 0, joints = 0, bad = 0, open = 0, seams = 0, joiners = 0;
 			for (auto &e : st.toc().entries()) {
 				if (e.group != 48) continue;
 				auto rg = edges.equal_range(e.id);
@@ -1243,12 +1252,16 @@ int main(int argc, char **argv) {
 				dungeon::DungeonPools d = dungeon::dungeon_pools(e.id, edges, tc);
 				for (auto &kv : d.pool_role) pool_roles[kv.second]++;
 				std::string why;
-				size_t wok = 0;
+				size_t wok = 0, wseams = 0;
+				std::string how;
 				for (int k = 1; k <= seeds; ++k) {
 					dungeon::Generator gen(d.tiles, dungeon::Params{});
 					dungeon::Layout l = gen.run(uint64_t(k));
 					++runs;
-					joints += l.joints, bad += l.bad_joints, open += l.open_exits;
+					joints += l.joints, bad += l.bad_joints, open += l.open_exits, seams += l.seams, wseams += l.seams;
+					for (auto &n : l.notes)
+						if (n.rfind("sets ", 0) == 0) how += n + " ";
+					for (auto &pl : l.placed) joiners += d.tiles[pl.tile].joins;
 					if (l.ok) {
 						++ok, ++wok;
 						for (auto &n : l.notes) modes[n]++;
@@ -1259,9 +1272,10 @@ int main(int argc, char **argv) {
 						if (why.empty()) why = n;
 					}
 				}
-				std::printf("%d\t%s\tpools %zu\ttiles %zu\tok %zu/%d\t%s\n", e.id, e.name.c_str(), d.pools.size(), d.tiles.size(), wok, seeds, why.c_str());
+				std::printf("%d\t%s\tpools %zu\ttiles %zu\tok %zu/%d\t%s\tseams %zu %s\n", e.id, e.name.c_str(), d.pools.size(), d.tiles.size(), wok, seeds, why.c_str(), wseams, how.c_str());
 			}
 			std::printf("== %zu dungeon worlds, %zu runs, %zu ok; joints %zu, bad %zu, open exits %zu\n", worlds, runs, ok, joints, bad, open);
+			std::printf("== sets of tiles: %zu joints where two meet without a tile made for it, %zu tiles that join two\n", seams, joiners);
 			std::printf("== pools by role (counted per world):");
 			for (auto &kv : pool_roles) std::printf(" %s %zu", kv.first.c_str(), kv.second);
 			std::printf("\n== notes of good runs:");

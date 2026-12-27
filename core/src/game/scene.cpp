@@ -622,9 +622,9 @@ void effect_events(const Value &evs, std::vector<EffectPart> &out, const std::fu
 // other fields of the records are not read: a tile's marker sets hold some ten thousand instances
 // with a hundred values each, and as whole trees they took half of the second a tile's layout took.
 const std::unordered_set<std::string> LAYOUT_FIELDS = {
-	"aFOV", "aabbBounds", "aabbCollision", "arAtlasTextures", "arBakedLayers", "arBakedMaskTexturesInfo",
+	"aFOV", "aabbBounds", "aabbCollision", "arAnimSets", "arAtlasTextures", "arBakedLayers", "arBakedMaskTexturesInfo",
 	"arBakedSplineNodes", "arIndices", "arLayers", "arLines", "arSections", "arTexels", "dwFlags", "dwHash", "dwMarkerFlags", "dwWeight",
-	"eAffectsGeometry", "eBehavior", "eCollisionShape", "eFadeMethod", "eFadeVolumeShape", "eFormat", "eGizmoType", "eNavBehavior",
+	"eAffectsGeometry", "eBehavior", "eCollisionShape", "eDRLGTileType", "eFadeMethod", "eFadeVolumeShape", "eFormat", "eGizmoType", "eNavBehavior",
 	"eTraversalType", "eType", "fIsTraversalExit", "flOperationRadius", "nMarkerID", "ptActorGizmoData", "ptMarkerLinks", "ptPropData",
 	"ptTraversalInstanceData", "snoGizmoCondition", "tConditionData", "flGridSize", "flScale", "gbidSpawnLocType", "flTileX", "flTileY", "nDebugMarkerIndex", "nFadeGroup", "nHeight",
 	"nHeightSampleDensity", "nHideGroup", "nID", "nIndexCount", "nIndexOffset", "nLabel", "nTextureIndex", "nWidth",
@@ -641,6 +641,27 @@ const std::unordered_set<std::string> LAYOUT_FIELDS = {
 }  // namespace
 
 LayerLabels layer_labels;
+
+int32_t prefab_core(const Value &actor, const std::function<const Value *(int32_t)> &read) {
+	auto own = actor.find("arAnimSets"), type = actor.find("eType");
+	const int32_t prefab = sno_of(actor.find("snoPrefabAttachment"));
+	if (prefab <= 0 || !type || type->as_int(0) != 1 || (own && own->is_array() && !own->items.empty())) return -1;
+	const Value *set = read(prefab);
+	auto marks = set ? set->find("tMarkerSet") : nullptr;
+	if (!marks || !marks->is_array()) return -1;
+	for (auto &m : marks->items) {
+		auto name = m.find("snoname"), at = m.find("transform");
+		auto group = name ? name->find("group") : nullptr;
+		if (!group || group->as_int(0) != ACTOR_MARKER_GROUP || !at) continue;
+		auto p = vec3(at->find("wp"), {});
+		if (std::abs(p[0]) + std::abs(p[1]) + std::abs(p[2]) > 0.1f) continue;
+		const int32_t core = sno_of(name);
+		const Value *a = core > 0 ? read(core) : nullptr;
+		auto clips = a ? a->find("arAnimSets") : nullptr;
+		if (clips && clips->is_array() && !clips->items.empty() && sno_of(a->find("snoAppearance")) > 0) return core;
+	}
+	return -1;
+}
 
 SceneLayout load_scene(SnoStore &st, const TypeDefs &defs, int32_t id) { return load_layout(st, defs, id, {}); }
 
@@ -744,6 +765,26 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 		s = scene_from_records(id, e ? e->name : std::string(), r, {});
 	}
 	for (auto &x : sets) add_marker_set(s, x.first, *x.second->value, x.second->payload.get(), &done);
+	// Ours: a dungeon's own (labelled) layer may put a prefab on the ground of the tile beside its own, as that dungeon was
+	// laid out for the game: the avalanche across the neighbour's way out in Neyrelle's (1252639, on Frac_Pine_NE_01).
+	// Laid out here from the pools another tile stands there, so such a prefab is left out.
+	if (auto kind = r.find("eDRLGTileType"); kind && kind->as_int(0) > 0 && s.tile_x > 0 && s.tile_y > 0 && layer_labels.on) {
+		std::set<int32_t> own;
+		for (auto &x : sets)
+			if (auto lb = x.second->value->find("nLabel"); lb && !lb->is_null()) own.insert(x.first);
+		auto beside = [&](const SceneMarker &m) {
+			if (!own.count(m.layer) || !prefab_beside_tile(m.position, s.tile_x, s.tile_y)) return false;
+			if (m.group == MARKER_SET_GROUP) return true;
+			if (m.group != 1) return false;
+			try {   // an actor that wears one (snoPrefabAttachment)
+				auto got = get(ALONE, m.sno).value;
+				return got && sno_of(got->find("snoPrefabAttachment")) > 0;
+			} catch (const std::exception &) {
+				return false;
+			}
+		};
+		s.markers.erase(std::remove_if(s.markers.begin(), s.markers.end(), beside), s.markers.end());
+	}
 	for (size_t i = 0; i < s.layers.size() && i < names.size(); ++i) s.layers[i].name = names[i];
 	// W3b: markers naming a marker set (group 24) place its instances (and its own nested sets)
 	// by the marker's transform; W3a: markers naming an actor (group 1) place the actor's
@@ -844,6 +885,8 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 							if (app > 0)
 								if (auto e = st.toc().by_id(app); e && e->name.rfind("Symbol_", 0) == 0) app = -1;
 							if (int32_t pre = sno_of(ar.find("snoPrefabAttachment")); pre > 0) actor_prefab[m.sno] = pre;
+							if (int32_t core = prefab_core(ar, [&](int32_t x) { return get(ALONE, x).value.get(); }); core > 0)
+								if (auto &cr = get(ALONE, core).value) app = sno_of(cr->find("snoAppearance"));
 							// W6t: a door (DoorGizmoData) with a box body: a way through the wall it stands in
 							if (auto gd = ar.find("ptGizmoData"); gd && gd->is_array() && !gd->items.empty())
 								if (auto ty = gd->items[0].find("__type"); ty && ty->as_string() == "DoorGizmoData")

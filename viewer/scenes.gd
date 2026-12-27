@@ -506,6 +506,7 @@ func _walk_masks(chunks: Array, layouts: Array) -> void:
 		# (a tile of 64 x 32 m has a mask of 64 x 128 pixels, its rows along x)
 		c["mask_size_y"] = float(tile.y) if side > 0.0 and float(tile.y) > 0.0 else float(c.mask_size)
 		c["mask_open"] = MASK_OPEN
+		c["tile"] = sides > 0 and side > 0.0   # what of it lies outside its own rectangle is not in the way of other tiles
 		if side > 0.0:
 			c["mask"] = Game.storage.tile_mask(m, int(d.width), int(d.height), Vector2(c.mask_size, c.mask_size_y), sides, MASK_OPEN)
 		n += 1

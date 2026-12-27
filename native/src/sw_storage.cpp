@@ -268,6 +268,34 @@ PackedInt32Array SwStorage::prefabs_naming(int sno_id, bool layers) {
 	return out;
 }
 
+// The scenes' layers made for one place or quest ("<scene> (<kind>_<name>)": the tag has a "_") whose records hold any of
+// `numbers`: {number: marker sets}. One pass over them however many numbers are asked for.
+Dictionary SwStorage::layers_naming(const PackedInt64Array &numbers) {
+	Dictionary out;
+	auto s = sno();
+	if (!s || numbers.is_empty()) return out;
+	std::map<uint32_t, PackedInt32Array> found;
+	for (int64_t i = 0; i < numbers.size(); ++i) found[uint32_t(numbers[i])];
+	for (auto &e : s->toc().entries()) {
+		if (e.group != sw::game::MARKER_SET_GROUP) continue;
+		size_t open = e.name.rfind('(');
+		if (open == std::string::npos || e.name.find('_', open) == std::string::npos) continue;
+		try {
+			auto b = s->try_read(sw::game::Part::Meta, e.id);
+			if (!b) continue;
+			const auto &d = *b;
+			for (size_t i = 0; i + 4 <= d.size(); i += 4) {
+				auto it = found.find(uint32_t(d[i]) | uint32_t(d[i + 1]) << 8 | uint32_t(d[i + 2]) << 16 | uint32_t(d[i + 3]) << 24);
+				if (it != found.end() && (it->second.is_empty() || it->second[it->second.size() - 1] != e.id)) it->second.push_back(e.id);
+			}
+		} catch (const std::exception &) {
+		}
+	}
+	for (auto &f : found)
+		if (!f.second.is_empty()) out[int64_t(f.first)] = f.second;
+	return out;
+}
+
 void SwStorage::watch_reads(const Callable &report) {
 	main_thread_ = std::this_thread::get_id();
 	read_report_ = report;
@@ -896,6 +924,21 @@ Dictionary SwStorage::actor_animations(int actor) {
 	try {
 		auto a = sw::game::load_actor(*s, *defs_, actor);
 		d["name"] = S(a.name);
+		{   // W3f: a foe that is a mark wearing a prefab: the looks and clips of what stands in the prefab's middle
+			sw::game::RecordReader rr(*defs_);
+			std::map<int32_t, sw::json::Value> had;
+			auto read = [&](int32_t id) -> const sw::json::Value * {
+				auto it = had.find(id);
+				if (it != had.end()) return &it->second;
+				auto rec = s->record(id);
+				return rec ? &had.emplace(id, rr.read_record(*rec, s->record_format_hash(id))).first->second : nullptr;
+			};
+			if (auto ar = read(actor))
+				if (int32_t core = sw::game::prefab_core(*ar, read); core > 0) {
+					a = sw::game::load_actor(*s, *defs_, core);
+					d["core"] = core;
+				}
+		}
 		d["appearance"] = a.appearance;
 		Dictionary an;
 		for (auto &kv : sw::game::actor_animations(*s, *defs_, a)) an[S(kv.first)] = kv.second;
@@ -1548,7 +1591,27 @@ struct DungeonCache {
 };
 }  // namespace
 
-// `must`: the quest's rooms in order, each {scene, side in, side out, variant}.
+// `must`: the quest's rooms in order, each {scene, side in (16 added: one comes there by a portal alone), side out, variant}.
+// The scenes of the tile pools of world `id`.
+PackedInt32Array SwStorage::dungeon_tiles(int id) {
+	PackedInt32Array out;
+	auto s = sno();
+	if (!s || !defs_ || !storage_) return out;
+	try {
+		if (!dungeon_) {
+			auto c = std::make_shared<DungeonCache>();
+			c->edges = sw::dungeon::dungeon_edges(*storage_);
+			c->tiles = std::make_unique<sw::dungeon::SceneTileCache>(*s, *defs_);
+			dungeon_ = c;
+		}
+		auto &c = *static_cast<DungeonCache *>(dungeon_.get());
+		for (auto &t : sw::dungeon::dungeon_pools(id, c.edges, *c.tiles).tiles) out.push_back(t.id);
+	} catch (const std::exception &e) {
+		error_ = e.what();
+	}
+	return out;
+}
+
 Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimeter, int mask_open, float rise_min, const PackedInt32Array &must) {
 	Dictionary d;
 	auto s = sno();
@@ -1572,7 +1635,7 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 		sw::dungeon::Params p;
 		std::vector<int32_t> need;
 		for (int64_t i = 0; i + 3 < must.size(); i += 4) {
-			p.rooms.push_back({must[i], must[i + 1], must[i + 2], must[i + 3]});
+			p.rooms.push_back({must[i], must[i + 1] & 15, must[i + 2], must[i + 3], (must[i + 1] & 16) != 0});
 			need.push_back(must[i]);
 		}
 		sw::dungeon::need_tiles(pools.tiles, need);
@@ -1740,9 +1803,20 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 						auto porch = [&](const Region &r) {
 							return t.role != Role::Transition && r.z[size_t(sd)].size() >= size_t(4 * deep[size_t(sd)]) && far_off(r, sd) == 0;
 						};
-						if (regions[size_t(best)].z[size_t(sd)].empty())
-							for (size_t k = 0; k < regions.size(); ++k)
-								if ((regions[k].n * 10 >= most || porch(regions[k])) && !regions[k].z[size_t(sd)].empty() && (by == best || other_off(regions[k], sd) < other_off(regions[size_t(by)], sd))) by = int(k);
+						// A gallery above the tile's zero goes before such a porch, and before what lies below: the middle hall of the
+						// Necropolis is entered at 0 from one side and at 8 and 13 m from the others, over a hollow 4 m down.
+						auto rank = [&](const Region &r) {
+							const bool scrap = r.n * 10 < most;
+							if (t.role == Role::Transition || (!scrap && far_off(r, sd) == 0)) return 0;
+							return scrap ? 2 : middle(r.z[size_t(sd)]) > 0 ? 1 : 3;
+						};
+						if (regions[size_t(best)].z[size_t(sd)].empty()) {
+							for (size_t k = 0; k < regions.size(); ++k) {
+								if (!(regions[k].n * 10 >= most || porch(regions[k])) || regions[k].z[size_t(sd)].empty()) continue;
+								const int a = rank(regions[k]), b = by == best ? 9 : rank(regions[size_t(by)]);
+								if (a < b || (a == b && other_off(regions[k], sd) < other_off(regions[size_t(by)], sd))) by = int(k);
+							}
+						}
 						const auto &v = regions[size_t(by)].z[size_t(sd)];
 						if (!v.empty()) out[size_t(sd)] = float(middle(v)) * st;
 					}
@@ -1782,7 +1856,13 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 					break;
 				}
 			if (todo.empty() && !l.placed.empty()) known[0] = 1, todo.push_back(0);
-			while (!todo.empty()) {
+			for (size_t next = 0;;) {
+				if (todo.empty()) {
+					// (what no way joins to the entrance, a room behind a portal and its ends: heights of its own, from 0)
+					while (next < l.placed.size() && (known[next] || pools.tiles[l.placed[next].tile].role == Role::Perimeter)) ++next;
+					if (next >= l.placed.size()) break;
+					known[next] = 1, todo.push_back(next);
+				}
 				size_t k = todo.back();
 				todo.pop_back();
 				const auto &pl = l.placed[k];
@@ -2091,6 +2171,7 @@ static sw::game::NavChunk nav_chunk(const Dictionary &c) {
 		n.mask_size = float(double(c["mask_size"]));
 		if (c.has("mask_size_y")) n.mask_size_y = float(double(c["mask_size_y"]));
 		n.mask_open = uint8_t(int(c["mask_open"]));
+		n.tile = bool(c.get("tile", false));
 	}
 	return n;
 }
@@ -2944,6 +3025,8 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_floor", "p", "reach"), &SwStorage::nav_floor, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("nav_stand", "p", "reach"), &SwStorage::nav_stand, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("watch_reads", "report"), &SwStorage::watch_reads);
+	ClassDB::bind_method(D_METHOD("dungeon_tiles", "id"), &SwStorage::dungeon_tiles);
+	ClassDB::bind_method(D_METHOD("layers_naming", "numbers"), &SwStorage::layers_naming);
 	ClassDB::bind_method(D_METHOD("prefabs_naming", "sno", "layers"), &SwStorage::prefabs_naming, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("nav_reach", "from", "to"), &SwStorage::nav_reach);
 	ClassDB::bind_method(D_METHOD("nav_column", "at", "below", "above"), &SwStorage::nav_column);

@@ -27,6 +27,7 @@ struct NavChunk {
 	float mask_size = 0;    // metres along x
 	float mask_size_y = 0;  // and along y, 0: as along x (a dungeon tile may be 64 x 32 m)
 	uint8_t mask_open = 0;
+	bool tile = false;      // a tile of a dungeon laid of tiles, mask_size by mask_size_y: what of it lies outside is not walked on nor in the way there
 };
 
 // What builds leave to the next one: the parts of the last grid. A chunk that stands as it stood (its scene, place,

@@ -15,7 +15,7 @@ const double READ_BY = 0.25;
 const char *const NAMES[] = {"cells", "scene", "ground", "scene collision read", "scene collision", "props", "blockers", "passages", "layers read", "parts joined", "end"};
 bool same_place(const NavChunk &a, const NavChunk &b) {
 	return a.scene == b.scene && a.position == b.position && a.rotation == b.rotation && a.mask_w == b.mask_w && a.mask_h == b.mask_h &&
-		   a.mask_size == b.mask_size && a.mask_size_y == b.mask_size_y && a.mask_open == b.mask_open && a.mask == b.mask;
+		   a.mask_size == b.mask_size && a.mask_size_y == b.mask_size_y && a.mask_open == b.mask_open && a.tile == b.tile && a.mask == b.mask;
 }
 }  // namespace
 
@@ -109,6 +109,14 @@ void NavBuild::end_piece(bool keep) {
 	part_->blockers = blockers - part_->blockers, part_->passages = passages - part_->passages, part_->skipped = skipped - part_->skipped;
 	if (in_layers_) part_->layers = layout_;
 	else part_->chunk = chunks_[chunk_];
+	// W6x: a dungeon's tile has cliffs and far scenery up to 50 m outside its own rectangle, seen from it; where another
+	// tile stands they shut that one's ways. OURS: 2 m beside it stay, for walls standing on the edge itself.
+	if (!in_layers_ && chunks_[chunk_].tile) {
+		const NavChunk &c = chunks_[chunk_];
+		const float BESIDE = 2.0f;
+		grid_->keep_within({c.position[0] - BESIDE, c.position[1] - BESIDE},
+						   {c.position[0] + c.mask_size + BESIDE, c.position[1] + (c.mask_size_y > 0 ? c.mask_size_y : c.mask_size) + BESIDE});
+	}
 	part_->piece = grid_->piece();
 	keep = keep && !mixed_;
 	// at once, so that a build that is dropped leaves what it laid
@@ -175,6 +183,8 @@ bool NavBuild::one(const std::function<bool()> &enough, const std::function<bool
 		return true;
 	case Stage::Ground:   // W6p: the scene's terrain as ground where the voxels say nothing
 		// W6w: and prefabs' own fields, the floors of buildings (of the world's layers those alone)
+		if (item_ == 0 && !in_layers_ && layout_->terrains.size() > 1)
+			for (auto &t : layout_->terrains) grid_->add_surface(t, pos_, rot_);
 		if (item_ < layout_->terrains.size()) {
 			auto &t = layout_->terrains[item_++];
 			if (t.nested || t.turned()) {

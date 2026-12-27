@@ -1192,6 +1192,7 @@ void test_pathfind() {
 		auto p2 = w.find_path({30.0f, 5.0f, 0.5f}, {50.0f, 5.0f, 1.0f});
 		CHECK(!p2.empty() && p2.back()[2] == 1.0f);
 	}
+	CHECK(game::prefab_beside_tile({-15.8f, 4.2f, 0}, 32, 32) && !game::prefab_beside_tile({31, 33, 0}, 32, 32) && game::prefab_beside_tile({8, 35, 0}, 32, 32));
 	// W6p: a flat terrain, 4 m x 4 m at 1 m height, and no cells: the floor is at 1 m (voxel 2).
 	{
 		game::SceneTerrain t;
@@ -1202,6 +1203,19 @@ void test_pathfind() {
 		CHECK(w.standable(3, 3, 2) && !w.standable(3, 3, 3) && !w.standable(3, 3, 1));
 		auto p3 = w.find_path({0.3f, 0.3f, 1.0f}, {3.7f, 3.7f, 1.0f});
 		CHECK(!p3.empty() && p3.back()[2] == 1.0f);
+		// a plate 1 m over the ground, one cell of it not drawn: its floor, not the ground's, wherever it lies
+		{
+			game::SceneTerrain plate = t;
+			plate.position = {1, 1, 1}, plate.size_x = plate.size_y = 2, plate.samples_x = plate.samples_y = 5;
+			plate.raw.assign(25, 1.0f / game::terrain_unit), plate.has_triangles = true;
+			for (uint32_t j = 0; j < 4; ++j)
+				for (uint32_t i = 0; i < 4; ++i)
+					if (i || j) plate.triangles.insert(plate.triangles.end(), {j * 5 + i, j * 5 + i + 5, j * 5 + i + 1, j * 5 + i + 1, j * 5 + i + 5, j * 5 + i + 6});
+			game::NavGrid two;
+			for (auto *f : {&t, &plate}) CHECK(two.add_surface(*f, {0, 0, 0}, {0, 0, 0, 1}));
+			for (auto *f : {&t, &plate}) CHECK(two.add_terrain(*f, {0, 0, 0}, {0, 0, 0, 1}));
+			CHECK(two.standable(0, 0, 2) && two.standable(4, 4, 4) && !two.standable(4, 4, 2) && two.standable(2, 2, 2));
+		}
 		// S8 M3: on open ground a smoothed path is about as long as the straight line
 		{
 			auto raw = w.find_path({0.3f, 0.3f, 1.0f}, {3.7f, 1.3f, 1.0f});
@@ -1550,6 +1564,14 @@ static void test_nav_pieces() {
 	auto x = build({3, 4}, true), y = build({4, 3}, true);
 	x.step(), y.step();
 	CHECK(!x.take()->same(*y.take()));       // (the seams do tell the order)
+	{   // a dungeon's tile: nothing of it further than 2 m outside its own rectangle
+		game::NavGrid g;
+		g.add(cells[0], {0, 0, 0}, {0, 0, 0, 1});
+		const size_t all = g.columns();
+		const size_t gone = g.keep_within({-2, -2}, {6, 4});
+		CHECK(gone > 0 && gone < all && g.columns() == all - gone);
+		CHECK(g.keep_within({-2, -2}, {6, 4}) == 0);
+	}
 
 	// the parts stored on the disk and read by another run
 	namespace fs = std::filesystem;
@@ -1691,6 +1713,35 @@ static void test_dungeon_rooms() {
 			if (pl.variant) ++count[pl.variant], scene[pl.variant] = tiles[pl.tile].id;
 		CHECK(count.size() == 4 && count[1] == 1 && count[2] == 1 && count[3] == 1 && count[4] == 1);
 		CHECK(scene[1] == 300 && scene[2] == 300 && scene[3] == 301 && scene[4] == 400);
+	}
+	// two sets of tiles, each in a part of its own: they meet in the tile made for it, on its right sides, or not at all;
+	// a room one comes to by a portal alone stands by itself
+	{
+		std::vector<Tile> two;
+		auto put = [&](int32_t id, int mask, Role role, int32_t set) {
+			Tile t;
+			t.id = id, t.name = "s" + std::to_string(id), t.mask = mask, t.role = role, t.pool = set, t.set = set;
+			two.push_back(t);
+		};
+		for (int m = 1; m < 16; ++m) put(100 + m, m, Role::Filler, 1), put(200 + m, m, Role::Filler, 2);
+		for (int m : {1, 2, 4, 8}) put(300 + m, m, Role::Entrance, 1), put(400 + m, m, Role::Arena, 2);
+		put(500, 15, Role::Poi, 2);
+		for (int m : {3, 12}) {
+			put(600 + m, m, Role::Filler, 0);
+			two.back().joins = true;
+			two.back().exit_set = m == 3 ? std::array<int32_t, 4>{1, 2, 0, 0} : std::array<int32_t, 4>{0, 0, 1, 2};
+		}
+		for (uint64_t seed = 1; seed <= 8; ++seed) {
+			Params q;
+			q.rooms = {{500, 0, 0, 1, true}};
+			Layout l = Generator(two, q).run(seed);
+			int joins = 0, alone = 0;
+			for (auto &pl : l.placed) joins += two[pl.tile].joins, alone += two[pl.tile].id == 500 && pl.variant == 1;
+			CHECK(l.ok && l.seams == 0 && joins == 1 && alone == 1 && l.zone.size() > 0);
+			std::vector<Tile> bare(two.begin(), two.end() - 2);
+			Layout b = Generator(bare, Params()).run(seed);
+			CHECK(b.ok && b.seams == 2);   // (one meeting, counted from both sides)
+		}
 	}
 	CHECK(sw::game::scene_sno(sw::game::scene_variant(613442, 2)) == 613442 && sw::game::variant_of(sw::game::scene_variant(613442, 2)) == 2);
 	CHECK(sw::game::scene_sno(-1) == -1 && sw::game::variant_of(-1) == 0);

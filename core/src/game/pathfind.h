@@ -88,6 +88,11 @@ public:
 	bool add_terrain(const SceneTerrain &terrain, const std::array<float, 3> &position, const std::array<float, 4> &rotation,
 					 int depth = 4, int height = 8);
 
+	// W6p. The top voxel of the field's drawn cells alone. A scene of several fields has this done for each of them
+	// before add_terrain: the free voxels that lays over the lowest would else hide a floor that lies up to 4 m over it
+	// (the hall of Veneration, 1017189: its plate at 9.15 m reaches 5 m out over the ground at 8 m).
+	bool add_surface(const SceneTerrain &terrain, const std::array<float, 3> &position, const std::array<float, 4> &rotation);
+
 	// W6w. A prefab's own height field (SceneTerrain.nested: the boards of a building's inside) as the floor it is
 	// seen as: the triangles the game draws of it, turned as the prefab is, laid as a placed prop's upward faces are.
 	// Lay it before the walls: those win.
@@ -148,6 +153,9 @@ public:
 	// cells, terrain or props' floors say (cliffs, roofs, ground behind fences). Returns the
 	// columns closed. Scenes placed unturned only.
 	size_t close_by_mask(const std::array<float, 2> &origin, const std::array<float, 2> &size, int w, int h, const uint8_t *mask, uint8_t open_from);
+
+	// Lets go of every column whose centre lies outside the rectangle (metres); returns how many.
+	size_t keep_within(const std::array<float, 2> &from, const std::array<float, 2> &to);
 
 	// A tile's mask where its map leaves out the way to one of its exits: those rows or columns are made open, so that the
 	// cells alone decide there. `sides`: the tile's exits (1 x-, 2 x+, 4 y+, 8 y-). The map of the Inarius chamber

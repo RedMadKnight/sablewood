@@ -288,6 +288,8 @@ func _enter(uid: int) -> void:
 	var led_to = _lead(uid)
 	_led_now = led_to
 	_place_triggers(uid)
+	_foes_ahead = false
+	_foes_missed = 0.0
 	_find_target(uid, led_to)
 	_look_for_groups(uid)
 	ts = Game.slow("phase: the led person and the target", ts)
@@ -337,6 +339,8 @@ func _find_target(uid: int, led_to) -> void:
 				continue
 			for cb in cs.get("arCallbacks", []):
 				var mk := _marker_of(cb)
+				if mk == "":
+					mk = _foe_mark(cb)
 				if mk != "" and markers.has(mk):
 					target_key = mk
 					target = markers[mk].position
@@ -562,6 +566,58 @@ func _marker_of(cb: Dictionary) -> String:
 	return ""
 
 
+# A kill (event 0) of a named actor that the layers place: the marker nearest to the hero where one still stands, "" for
+# none (the five growths in the Necropolis' middle hall, quest 549310, phase 77: 20 to 80 m from where the phase begins).
+func _foe_mark(cb: Dictionary) -> String:
+	if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) != 0 or hero == null or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
+		return ""
+	var actor := _actor_of(cb)
+	if actor <= 0:
+		return ""
+	var amb = hero.get("ambient")
+	var fallen := []
+	if amb != null and is_instance_valid(amb):
+		for a in amb.actors:
+			if int(a.get("actor", -1)) == actor and a.get("dead", false) and is_instance_valid(a.get("node")):
+				fallen.append((a.node as Node3D).position)
+	fallen.append_array(_foes_gone.get(actor, []))
+	var best := ""
+	for k in markers:
+		if int(markers[k].get("sno", -1)) != actor or String(k).begins_with("own:"):
+			continue
+		var p: Vector3 = markers[k].position
+		if fallen.any(func(f): return (f as Vector3).distance_to(p) < FOE_STRAYS):
+			continue
+		if best == "" or hero.position.distance_squared_to(p) < hero.position.distance_squared_to(markers[best].position):
+			best = k
+	return best
+
+
+# Four times a second while a phase waits for foes the layers place.
+func _look_foes_ahead(uid: int) -> void:
+	var near := false
+	var amb = hero.get("ambient")
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var mark := _foe_mark(cb)
+			if mark == "" or hero.position.distance_to(markers[mark].position) >= FOE_NEAR or amb == null or not is_instance_valid(amb):
+				continue
+			var actor := _actor_of(cb)
+			near = near or not amb.actors.any(func(a): return int(a.get("actor", -1)) == actor and not a.get("dead", false))
+	_foes_missed = _foes_missed + 0.25 if near else 0.0
+	if _foes_missed >= FOE_WAIT:
+		_foes_ahead = false
+		_want_monsters(uid)
+
+
+const FOE_NEAR := 15.0       # m, OURS: so near a foe's marker he would be seen
+const FOE_WAIT := 5.0        # s, OURS: for so long, before he is taken as not there
+var _foes_ahead := false
+var _foes_missed := 0.0
+const FOE_STRAYS := 1.0      # m, OURS: a fallen one this near a marker is that marker's
+var _foes_gone := {}         # actor -> places where one fell in this world, for bodies that are gone since
+
+
 # The events whose place may be told by an actor group: the hero comes to it (52, 60), uses it (32, 78), its mark (84).
 const PLACES_BY_GROUP := [11, 52, 60, 32, 78, 84]
 var _group_marks := {}      # "0x..." -> the markers ("set:id") that are of it
@@ -704,6 +760,18 @@ func _place_triggers(uid: int) -> void:
 ## and the minimap (else there was none once the hero had to come back to it).
 func foe_stands(actor: int, at: Vector3) -> void:
 	markers["own:%d" % actor] = {"position": at, "name": String(storage.sno_info(actor).get("name", "")), "sno": actor}
+	if phases.has(current):
+		_find_target(current, _led_now)
+
+
+## Whether the phase waits for the use of what stands on this marker.
+func waits_for_use(mk: String) -> bool:
+	return phases.has(current) and phases[current].get("arCallbackSets", []).any(func(cs): return cs.get("arCallbacks", []).any(func(cb):
+		return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in USES and int(counts.get(int(cb.dwUID), 0)) == 0 and _marker_of(cb) == mk))
+
+
+## The hero was put elsewhere at once (a portal within the world): the goal's way is another.
+func moved() -> void:
 	if phases.has(current):
 		_find_target(current, _led_now)
 
@@ -1221,6 +1289,12 @@ func _want_monsters(uid: int) -> void:
 			var lack := int(cb.get("nNeeded", 1)) - int(counts.get(int(cb.dwUID), 0)) - stand
 			if lack <= 0:
 				continue
+			# those the layers place come with their part of the scene (unless he stands there and there are none:
+			# a layer whose condition does not hold)
+			var mark := _foe_mark(cb)
+			if mark != "" and not (_foes_missed >= FOE_WAIT and hero.position.distance_to(markers[mark].position) < FOE_NEAR):
+				_foes_ahead = true
+				continue
 			_monsters_asked[key] = true
 			_monster_pending = true
 			var at: Vector3 = last_target if last_target != Vector3.INF else hero.position
@@ -1334,6 +1408,7 @@ func world_refused(w: int) -> void:
 ## The hero stands in world `w` now (the prologue loaded it): event 49.
 func entered_world(w: int) -> void:
 	world = w
+	_foes_gone = {}
 	print("quest: the hero entered world %d" % w)
 	_post(49, {"world": w})
 
@@ -1366,6 +1441,37 @@ func small_stands(small: int, at: Vector3) -> void:
 						target = at
 						target_world = world
 						return
+
+
+## The level areas whose volumes the tiles of this world hold; null in a world of a fixed layout.
+var tile_areas = null
+
+# A dungeon's level areas "_A".."_D" and "_Boss" are parts of the way the game's server gives the tiles it lays; the tiles hold
+# no volume of them (quest 577793, phase 71). OURS: the one the phase waits for is entered where the phase's own place is.
+func _at_unplaced_area(cb: Dictionary, at: Vector3) -> bool:
+	if _outer_target or target == Vector3.INF or target_world != world or (_sno(cb.get("snoWorld")) > 0 and _sno(cb.get("snoWorld")) != world):
+		return false
+	if at.distance_to(target) > Rules.num("quests.area_unplaced_reach", 8.0):
+		return false
+	for f in cb.get("tScriptMessageMap", {}).get("arEventFilters", []):
+		for pf in f.get("pMessageFilter", []):
+			var area: int = _sno(pf.get("snoLevelArea")) if pf is Dictionary else -1
+			if area > 0 and not (area in areas_now) and not (area in tile_areas) and not area_spots.has(area):
+				print("quest: phase %d: level area %d has no volume here, entered at the phase's place (OURS)" % [current, area])
+				_post(50, {"level_area": area})
+				return true
+	return false
+
+
+## The actors the quest has follow the hero: those its events 91 name (QuestPhase 217 of 577793: NPC_QST_Neyrelle_Follower).
+func followers() -> Array:
+	var out := []
+	for uid in phases:
+		for cs in phases[uid].get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 91 and _actor_of(cb) > 0 and not (_actor_of(cb) in out):
+					out.append(_actor_of(cb))
+	return out
 
 
 ## The volumes of level areas read as the hero walks: the one the phase waits for, once it is among them, is where the
@@ -1454,7 +1560,8 @@ func _matches(mm: Dictionary, params: Dictionary) -> bool:
 			# marker that placed the monster, _groups_of)
 			if pf.has("snoMonsterFamily") and _sno(pf.snoMonsterFamily) != int(params.get("family", -2)):
 				return false
-			if pf.has("gbidActorGroup") and not (params.get("groups", []) as Array).has(pf.gbidActorGroup):
+			# (a talk is told by its conversation; the group beside it is of the one who speaks)
+			if pf.has("gbidActorGroup") and not (int(mm.get("eEventType", -1)) in [10, 11]) and not (params.get("groups", []) as Array).has(pf.gbidActorGroup):
 				return false
 			if pf.has("snoItem") and params.has("item") and _sno(pf.snoItem) != int(params.item):
 				return false
@@ -1500,7 +1607,12 @@ func _kill_posted(a: Dictionary) -> void:
 	if hero != null and hero.get("combat") != null:
 		family = int(hero.combat.monster(actor).get("family", -1))
 	var groups := _groups_of(a)
+	if is_instance_valid(a.get("node")):
+		_foes_gone[actor] = _foes_gone.get(actor, []) + [(a.node as Node3D).position]
+	var phase_was := current
 	_post(0, {"actor": actor, "family": family, "groups": groups})
+	if current == phase_was and current >= 0 and markers.has(target_key) and int(markers[target_key].get("sno", -1)) == actor:
+		_find_target(current, _led_now)   # the next one
 	for g in groups:
 		if not group_living(g).any(func(o): return o != a):
 			print("quest: the group %s has fallen" % str(g))
@@ -1560,9 +1672,14 @@ func _groups_of(a: Dictionary) -> Array:
 #  - An interaction the phase waits for (event 32 at the marker the actor stands on) is done at once.
 #  - A person: the talks on offer (_talks_of). One starts at once; several are put to the player as
 #    a list (`choices`), and the one picked comes back through pick().
+var uses_waiting := 0       # uses not told to the quest yet (a portal takes him away only after)
+
 func _on_interacted(a: Dictionary) -> void:
+	uses_waiting += 1
 	await _storage_free()   # not beside the worker: waits a frame at a time, no stall
+	uses_waiting -= 1
 	if talking or not is_instance_valid(a.get("node")):
+		print("quest: the use of actor %d is not heard (%s)" % [int(a.get("actor", -1)), "a talk goes on" if talking else "it is gone"])
 		return
 	var pos: Vector3 = (a.node as Node3D).position
 	var sign_text := SignPanel.text_of(storage, int(a.get("actor", -1)))
@@ -1727,6 +1844,8 @@ func _process(_dt: float) -> void:
 	var at: Vector3 = hero.position
 	_look51 = 0.25 if _look51 <= 0.0 else _look51 - _dt
 	if _look51 <= 0.0:
+		if _foes_ahead:
+			_look_foes_ahead(current)
 		if not auto and _own_talk():
 			return
 		if inventory != null and _items_had():
@@ -1749,6 +1868,8 @@ func _process(_dt: float) -> void:
 					_post(51, pm)
 					return
 				continue
+			if type == 50 and tile_areas is Array and _look51 <= 0.0 and int(counts.get(int(cb.dwUID), 0)) == 0 and _at_unplaced_area(cb, at):
+				return
 			if type != 52 and type != 60 and type != 11 and type != 32 and type != 10:
 				continue
 			var mk := _marker_of(cb)

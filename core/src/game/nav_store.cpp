@@ -69,7 +69,7 @@ void put_chunk(Out &o, const NavChunk &c) {
 	o.one(c.scene);
 	for (float v : c.position) o.one(v);
 	for (float v : c.rotation) o.one(v);
-	o.one(int32_t(c.mask_w)), o.one(int32_t(c.mask_h)), o.one(c.mask_size), o.one(c.mask_size_y), o.one(c.mask_open);
+	o.one(int32_t(c.mask_w)), o.one(int32_t(c.mask_h)), o.one(c.mask_size), o.one(c.mask_size_y), o.one(c.mask_open), o.one(uint8_t(c.tile ? 1 : 0));
 	o.many(c.mask);
 }
 
@@ -125,6 +125,8 @@ std::shared_ptr<const NavPieces::Kept> nav_part_of(const uint8_t *data, size_t s
 	for (float &v : c.position) i.one(v);
 	for (float &v : c.rotation) i.one(v);
 	i.one(w), i.one(h), i.one(c.mask_size), i.one(c.mask_size_y), i.one(c.mask_open);
+	uint8_t tile = 0;
+	i.one(tile), c.tile = tile != 0;
 	c.mask_w = w, c.mask_h = h;
 	i.many(c.mask);
 	for (size_t n = i.count(5); n-- > 0 && i.good;) {

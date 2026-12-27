@@ -2876,6 +2876,10 @@ func _continue_with(p: Dictionary) -> void:
 		print("prologue: quest %d cannot start: %s" % [int(p.get("quest", -1)), p.error])
 		objective.text += "\n(%s)" % p.error
 		return
+	if _changing or view == null or not is_instance_valid(view):
+		# he is on his way into another world (out of the dungeon whose quest is done): once it stands
+		get_tree().create_timer(0.5).timeout.connect(_continue_with.bind(p))
+		return
 	var next_world := int(p.get("world", -1))
 	var other_world := false
 	if not tiles.is_empty() and next_world > 0 and next_world != int(tiles.world) and next_world != int(came_from.get("world", -1)):
@@ -2923,7 +2927,8 @@ func _continue_with(p: Dictionary) -> void:
 		quest = int(p.quest)
 		plan = p
 		view.add_layers(new_layers)
-		runner.queue_free()
+		if runner != null and is_instance_valid(runner):   # (gone already when he left a dungeon as its quest ended)
+			runner.queue_free()
 		_run_quest()
 	else:
 		print("prologue: quest %d's objective %s is outside the loaded world; loading round it" % [int(p.quest), p.goal])
@@ -3526,6 +3531,7 @@ func _world_watch(dt: float) -> void:
 	if igc_player != null and is_instance_valid(igc_player) and bool(igc_player.get("playing")):
 		return
 	_world_wait = WORLD_TICK
+	runner.tile_areas = null if tiles.is_empty() else (tiles.get("areas", []) as Array).map(func(a): return int(a.level_area))
 	var p: Vector3 = view.hero.position
 	var now := _areas_of(p)
 	if view.get("area_sound") != null and is_instance_valid(view.area_sound):
@@ -3570,11 +3576,81 @@ func _world_watch(dt: float) -> void:
 				if need > float(way.radius):
 					print("prologue: the way out at %s is reached from %.1f m" % [(way.position as Vector3).snapped(Vector3.ONE * 0.1), need])
 					way.radius = need
+	if not view.hero.interacted.is_connected(_on_inner_portal):
+		view.hero.interacted.connect(_on_inner_portal)
 	var g: Dictionary = Gates.portal_at(tiles.portals, p, func(c: int): return Game.storage.condition_holds(c))
+	# (one the phase waits to be used is clicked, else its event would be missed)
+	if not g.is_empty() and runner.waits_for_use("%d:%d" % [int(g.set), int(g.id)]):
+		return
+	if not g.is_empty() and _way_out_armed and _inner_end(g) != Vector3.INF:
+		_through_inner(g, "walked into")
+		return
 	if g.is_empty():
 		_way_out_armed = _way_out_armed or off
 	elif _way_out_armed and (int(g.world_to_choose) == Gates.WORLD_CAME_FROM or int(g.world) == int(came_from.world)):
 		_leave_tiles()
+
+
+# ---- portals within one world of tiles ----
+# A portal whose world is the one it stands in leads to the start whose dwEntranceName is its dwEntranceNameToFind: the
+# flaming portal of the Illusion Woods (235538) to the hall of Veneration, an island no exit leads to, and that hall's own
+# (235539) back. The second's start is in a layer nothing names (..._MephistoPortal_Exit), at the first portal's place:
+# OURS, without a start a portal leads to the nearest other inner one's place.
+func _inner_end(g: Dictionary) -> Vector3:
+	if tiles.is_empty() or int(g.get("world", -1)) != int(tiles.get("world", -2)) or not (int(g.get("entrance_to_find", 0)) > 0):
+		return Vector3.INF
+	for s in tiles.get("starts", []):
+		if int(s.get("entrance", 0)) == int(g.entrance_to_find):
+			return s.position
+	var best := Vector3.INF
+	for o in tiles.portals:
+		if o != g and int(o.world) == int(g.world) and int(o.entrance_to_find) > 0 \
+				and (best == Vector3.INF or (o.position as Vector3).distance_to(g.position) < best.distance_to(g.position)):
+			best = o.position
+	return best
+
+
+var _inner_asked := false
+const INNER_NEAR := 8.0      # m, OURS: farther than this from the portal he has gone through already
+
+func _on_inner_portal(a: Dictionary) -> void:
+	if tiles.is_empty() or not is_instance_valid(a.get("node")):
+		return
+	var at: Vector3 = (a.node as Node3D).position
+	for g in tiles.portals:
+		if int(g.sno) == int(a.get("actor", -1)) and at.distance_to(g.position) < 1.0 and _inner_end(g) != Vector3.INF \
+				and (int(g.condition) <= 0 or Game.storage.condition_holds(int(g.condition))):
+			if _inner_asked:
+				return
+			_inner_asked = true
+			# the quest hears of the use first (it waits for the storage)
+			await get_tree().process_frame
+			while is_instance_valid(runner) and runner.uses_waiting > 0:
+				await get_tree().process_frame
+			_inner_asked = false
+			# (he may have been taken through meanwhile by walking into it)
+			if view != null and is_instance_valid(view) and view.hero != null and (view.hero.position as Vector3).distance_to(g.position) < INNER_NEAR:
+				_through_inner(g, "used")
+			return
+
+
+func _through_inner(g: Dictionary, how: String) -> void:
+	var to := _inner_end(g)
+	if to == Vector3.INF or view == null or not is_instance_valid(view) or view.hero == null:
+		return
+	var stand = Game.storage.nav_stand(to, 8)
+	var hero = view.hero
+	hero._drop_way()
+	hero.moving = false
+	hero.interact_with = null
+	hero.position = stand if stand != null else to
+	_came_in = hero.position
+	_way_out_armed = false
+	_world_wait = WORLD_TICK
+	if view.get("combat") != null:
+		view.combat._revive_at = hero.position      # OURS: he rises where he came out, the island has no other way in
+	print("prologue: the hero goes through the portal %d:%d (%s) and comes out at %s" % [int(g.set), int(g.id), how, (hero.position as Vector3).snapped(Vector3.ONE * 0.1)])
+	runner.moved()
 
 
 # A continued game saved in a world of tiles: true when it is being built again (from its seed);

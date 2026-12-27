@@ -388,6 +388,8 @@ HYPOTHESIS: some blocks are placed at the wrong height, so W6h's layer bits are 
 
 A side finding from the same area: leaves whose pattern is all free all have bit 31 set (199,778 of 199,778). Mixed leaves have it in 16,736 of 17,344. Bits 14–30 vary and are not a height (cubes 8 m above the ground carry values 262–2169). Their meaning is open.
 
+**Several height fields in one scene.** Where a scene has two fields one over the other (the threshold of the Living Gate: 1.15 m apart), the 4 m of air the lower one clears above itself took away the ground of the upper. `NavGrid::add_surface` therefore lays the top voxel of every field's drawn cells first, and no field's air clears another's surface.
+
 **W6q. Blocks without a tree.** Some section 10 block records have nothing above bit 35: `0000000N 000000YY`, with N small (2–b) and YY rising from block to block (0x40, 0x44, 0x4f, …). Their group field (bits 36–44) reads 0. The decoder used to follow it into group 0, which belongs to another block. That copied foreign voxels into these blocks: the same surfaces repeated every 16 voxels up the layers (+3, +19, +35 above the terrain). The floating slabs and sky-high free columns of W6p came from this.
 
 Such blocks are now left unknown (`NavCell::blocks_plain`), and the terrain fills them. Scene 75718 has 113 of them in 395 blocks. Every real record there has bits 45 and up set.
@@ -441,6 +443,10 @@ Over 300 scenes: 279,978 blocks read, 349 invalid, and 48,686 plain (15%). The s
 **W6y2. What is there for its shadow.** The appearances named `ShadowBlocker...` only cast shadows (`07_appearances.md`), but they have collision meshes. One of them, 12 m wide, filled the doorway between two halls of Kor Valar's ramparts. Their collision is left out of the walk grid.
 
 **W6s2. Where a tile's map says nothing.** The map of a dungeon tile may leave out the way to one of its exits, or be empty altogether (`Protodun_Flooded_FLEX_POI_CSD_Hawe_ZakFortCrypts_DurielRoom_DownBelow`, 4 x 4 pixels). OURS (`NavGrid::open_unmapped`): where the map ends more than 10 m from an exit's edge, that end is left to the cells, and an empty map closes nothing.
+
+**W6s3. A dungeon tile ends at its rectangle.** Tiles have cliffs and far scenery outside their own rectangle, to be seen from inside. `Ancients_Blood_FLEX_POI_Underworld_01` has some 50 m away, and they shut the entrance hall of the Necropolis two tiles further on. OURS: of a dungeon's tile, the walk grid keeps what lies in the tile's rectangle and 2 m beside it (`NavGrid::keep_within`); scenes of the open world are not cut.
+
+**W3f. A foe whose looks are a prefab.** `Frac_Cursed_Tumor_01_Corner_2x2_01_Multistage` (1185647) is a monster with the appearance `MrHardpoint`, an empty mark, and with no `arAnimSets`. It wears a prefab (`snoPrefabAttachment`) of 20 things. HYPOTHESIS: the thing at the prefab's middle that has clips (`Frac_Cursed_Tumor_Core_01_Dyn`) stands for it: the foe takes that one's looks, rest and death (`prefab_core` in `scene.h`). The prefab's other things stay when it dies; how the game takes them away is not found yet. Its marker is linked (`ptMarkerLinks`) to the slime (`Ancients_FleshWebbing_...`) and to the `InvisibleCollider_Box_4x8_01_Arrangement_SP` or `Traversal_Controller` that shut the ways of the hall. HYPOTHESIS: with its death the linked things go and the way opens. Not done yet: here they stay.
 
 **W6o2. Setting someone down.** The nearest standing place to a shut gate may be the nook behind its wing. OURS: the hero is put at the nearest place from which 400 others can be walked to (`NavGrid::settle`).
 

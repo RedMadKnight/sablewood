@@ -6,6 +6,7 @@
 #include <memory>
 #include <set>
 #include <array>
+#include <functional>
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -182,6 +183,18 @@ struct SceneFadeVolume {
 	int shape = 0, behavior = 0;
 	int32_t group = 0, layer = -1, id = -1;
 };
+
+// W3f: a living being (eType 1) with no clips of its own that wears a prefab (snoPrefabAttachment) has its looks there alone;
+// its own appearance is an empty mark (Frac_Cursed_Tumor_01_Corner_2x2_01_Multistage: MrHardpoint). HYPOTHESIS: the thing
+// of that prefab at its middle that has clips stands for it (..._Core_01_Dyn). Its actor, or -1.
+// `read`: a record by its SNO, null when it cannot be read.
+int32_t prefab_core(const json::Value &actor, const std::function<const json::Value *(int32_t)> &read);
+
+// Whether a place lies more than 2 m outside a tile of this size (load_scene: a labelled layer's prefabs).
+inline bool prefab_beside_tile(const std::array<float, 3> &p, float tile_x, float tile_y) {
+	const float over = 2;
+	return p[0] < -over || p[1] < -over || p[0] > tile_x + over || p[1] > tile_y + over;
+}
 
 struct SceneLayer {
 	int32_t marker_set = -1;

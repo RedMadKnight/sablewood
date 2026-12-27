@@ -137,6 +137,7 @@ func begin(id: int, record: Dictionary, texts: Dictionary) -> void:
 	s.book = main.book
 	s.markers = main.markers               # the same dictionaries: what changes there changes here
 	s.placed_markers = main.placed_markers
+	s.companions = main.followers()
 	s._set_groups = main._set_groups
 	for ph in record.get("arQuestPhases", []):
 		s.phases[int(ph.dwUID)] = ph
@@ -440,9 +441,13 @@ class Side extends "res://viewer/quest_runner.gd":
 			if pf.has("snoQuest") and _sno(pf.snoQuest) != int(params.get("quest", -2)):
 				return false
 			# who did it: another than the hero may be asked for (a light led to a marker)
-			if names_one and pf.has("snoActor") and _sno(pf.snoActor) != int(params.get("actor", -2)):
+			# (OURS: one who follows him comes along, so where he is she is: the holdout by Neyrelle, 1287286)
+			if names_one and pf.has("snoActor") and _sno(pf.snoActor) != int(params.get("actor", -2)) \
+					and not (_sno(pf.snoActor) in companions and int(mm.get("eEventType", -1)) in REACHES):
 				return false
 		return true
+
+	var companions: Array = []      # the actors who follow the hero in the quest it stands beside
 
 	# Whether we could ever see this callback happen.
 	func _seen(cb: Dictionary) -> bool:
@@ -472,7 +477,7 @@ class Side extends "res://viewer/quest_runner.gd":
 				place = true
 				own = false
 			elif k == "Actor":
-				if type in REACHES:
+				if type in REACHES and not (_sno(pf.get("snoActor")) in companions):
 					return false   # another than the hero is to reach it
 				own = false
 		if own:
