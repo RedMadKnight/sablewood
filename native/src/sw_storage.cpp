@@ -196,17 +196,40 @@ PackedByteArray SwStorage::read(const String &path) {
 
 // Which labelled layers the scenes read from here on carry (sw::game::LayerLabels): `on` false
 // reads every layer. The scenes kept are let go, so the next read follows the new choice.
-void SwStorage::set_layer_labels(bool on, const PackedInt64Array &labels) {
+// `variants`: {a scene's variant (scene.h scene_variant): the labels on in it besides}.
+void SwStorage::set_layer_labels(bool on, const PackedInt64Array &labels, const Dictionary &variants, const Dictionary &extra) {
 	std::lock_guard<std::mutex> lock(scene_cache_lock_);
 	sw::game::layer_labels.on = on;
 	sw::game::layer_labels.labels.clear();
 	for (int64_t i = 0; i < labels.size(); ++i) sw::game::layer_labels.labels.insert(uint32_t(labels[i]));
+	sw::game::layer_labels.variants.clear();
+	Array which = variants.keys();
+	for (int64_t v = 0; v < which.size(); ++v) {
+		PackedInt64Array of = variants[which[v]];
+		for (int64_t i = 0; i < of.size(); ++i) sw::game::layer_labels.variants[int(which[v])].insert(uint32_t(of[i]));
+	}
+	sw::game::layer_labels.extra.clear();
+	which = extra.keys();
+	for (int64_t v = 0; v < which.size(); ++v) {
+		PackedInt32Array of = extra[which[v]];
+		for (int64_t i = 0; i < of.size(); ++i) sw::game::layer_labels.extra[int(which[v])].push_back(of[i]);
+	}
 	{
 		std::vector<uint32_t> of(sw::game::layer_labels.labels.begin(), sw::game::layer_labels.labels.end());
 		std::sort(of.begin(), of.end());
 		uint64_t h = on ? 14695981039346656037ull : 0;
 		if (on)
 			for (uint32_t l : of) h = (h ^ l) * 1099511628211ull;
+		if (on)
+			for (auto &v : sw::game::layer_labels.variants) {
+				h = (h ^ uint32_t(v.first)) * 1099511628211ull;
+				for (uint32_t l : v.second) h = (h ^ l) * 1099511628211ull;
+			}
+		if (on)
+			for (auto &v : sw::game::layer_labels.extra) {
+				h = (h ^ uint32_t(v.first)) * 1099511628211ull;
+				for (int32_t l : v.second) h = (h ^ uint32_t(l)) * 1099511628211ull;
+			}
 		nav_store_.scenes_as = h;
 	}
 	scene_cache_.clear();
@@ -221,13 +244,13 @@ void SwStorage::set_layer_labels(bool on, const PackedInt64Array &labels) {
 // names end in "(layer)") and whose record holds the number `sno` (an actor a quest waits for
 // that no layer places: the server puts its prefab down, and no record points to the prefab).
 // The records' bytes are searched as they are, so the caller reads the sets found to be sure.
-PackedInt32Array SwStorage::prefabs_naming(int sno_id) {
+PackedInt32Array SwStorage::prefabs_naming(int sno_id, bool layers) {
 	PackedInt32Array out;
 	auto s = sno();
 	if (!s) return out;
 	const uint32_t want = uint32_t(sno_id);
 	for (auto &e : s->toc().entries()) {
-		if (e.group != sw::game::MARKER_SET_GROUP || e.name.find('(') != std::string::npos) continue;
+		if (e.group != sw::game::MARKER_SET_GROUP || (e.name.find('(') != std::string::npos) != layers) continue;
 		try {
 			auto b = s->try_read(sw::game::Part::Meta, e.id);
 			if (!b) continue;
@@ -301,6 +324,7 @@ Array SwStorage::toc_entries(int group) {
 }
 
 Dictionary SwStorage::sno_info(int id) {
+	id = sw::game::scene_sno(id);
 	Dictionary d;
 	auto s = sno();
 	if (!s) return d;
@@ -346,6 +370,7 @@ void SwStorage::set_locale(const String &locale) {
 }
 
 String SwStorage::record_json(int id) {
+	id = sw::game::scene_sno(id);   // (a tile's may carry a variant)
 	auto s = sno();
 	if (!s || !defs_) {
 		error_ = "open a game folder and load definitions first";
@@ -1106,6 +1131,20 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 			locators.push_back(e);
 		}
 		d["locators"] = locators;
+		if (!sc.spawn_places.empty()) {   // the places of the monsters: kinds, set and marker numbers, x y z and the turn about z
+			PackedInt64Array kinds;
+			PackedInt32Array from;
+			PackedFloat32Array at;
+			for (auto &p : sc.spawn_places) {
+				kinds.push_back(p.kind);
+				from.push_back(p.layer), from.push_back(p.id), from.push_back(p.condition);
+				for (float v : p.position) at.push_back(v);
+				at.push_back(2.0f * std::atan2(p.rotation[2], p.rotation[3]));
+			}
+			d["spawn_kinds"] = kinds;
+			d["spawn_from"] = from;
+			d["spawn_at"] = at;
+		}
 		Array terrains;
 		for (auto &t : sc.terrains) {
 			Dictionary e;
@@ -1509,7 +1548,8 @@ struct DungeonCache {
 };
 }  // namespace
 
-Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimeter, int mask_open, float rise_min) {
+// `must`: the quest's rooms in order, each {scene, side in, side out, variant}.
+Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimeter, int mask_open, float rise_min, const PackedInt32Array &must) {
 	Dictionary d;
 	auto s = sno();
 	if (!s || !defs_ || !storage_) {
@@ -1530,6 +1570,12 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 			return d;
 		}
 		sw::dungeon::Params p;
+		std::vector<int32_t> need;
+		for (int64_t i = 0; i + 3 < must.size(); i += 4) {
+			p.rooms.push_back({must[i], must[i + 1], must[i + 2], must[i + 3]});
+			need.push_back(must[i]);
+		}
+		sw::dungeon::need_tiles(pools.tiles, need);
 		if (length > 0) p.main_length = length;
 		auto l = sw::dungeon::Generator(pools.tiles, p).run(uint64_t(seed));
 		auto e = s->toc().by_id(id);
@@ -1544,7 +1590,7 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 		// each next one so that the floors of the joined exits meet; a tile no exit leads to stays
 		// at 0. An exit's floor: the tile's navigation grid alone (cells, ground, collision, props),
 		// its standing places joined into regions (4-way, a step of one voxel up or down); of the
-		// regions that touch the tile's exits, the one touching the most exits (then the largest)
+		// regions that touch the tile's exits, the one nearest to the tile's zero (then touching the most exits, then the largest)
 		// gives each exit the median height of its places along that edge.
 		auto exit_z_of = [&](const sw::dungeon::Tile &t) -> std::array<float, 4> {
 			auto it = c.exit_z.find(t.id);
@@ -1552,6 +1598,9 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 			std::array<float, 4> out{NAN, NAN, NAN, NAN};
 			Array one;
 			Dictionary ch;
+			PackedByteArray map;   // the map as it is: what of the tile it shows
+			int map_w = 0, map_h = 0;
+			bool map_shows = false;
 			ch["scene"] = t.id;
 			ch["position"] = Vector3();
 			ch["rotation"] = Quaternion();
@@ -1564,8 +1613,11 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 					int mw = int(img["width"]), mh = int(img["height"]);
 					m.resize(int64_t(mw) * mh);
 					for (int64_t k = 0; k < m.size(); ++k) m[k] = rgba[k * 4];
+					map = m, map_w = mw, map_h = mh;
+					for (int64_t k = 0; k < m.size() && !map_shows; ++k) map_shows = m[k] >= mask_open;
+					m = tile_mask(m, mw, mh, Vector2(32.0f * float(t.w), 32.0f * float(t.h)), t.mask, mask_open);
 					ch["mask"] = m, ch["mask_w"] = mw, ch["mask_h"] = mh;
-					ch["mask_size"] = 32.0 * double(t.w);
+					ch["mask_size"] = 32.0 * double(t.w), ch["mask_size_y"] = 32.0 * double(t.h);
 					ch["mask_open"] = mask_open;
 				}
 			}
@@ -1606,6 +1658,13 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 					}
 				}
 				auto side_of = [&](int x, int y, int sd) { return side_in(x, y, sd, deep[size_t(sd)]); };
+				// a region counts by its places where the map shows the tile: past the 97 m it shows of the Monastery's
+				// 128 m hallway there is nothing but a backdrop, 23 m down
+				auto shown = [&](int x, int y) {
+					if (!map_shows) return true;
+					const int row = std::min(map_h - 1, int((float(x) + 0.5f) / float(nx) * float(map_h))), col = std::min(map_w - 1, int((float(y) + 0.5f) / float(ny) * float(map_w)));
+					return map[int64_t(row) * map_w + col] >= mask_open;
+				};
 				struct Region {
 					size_t n = 0;
 					std::array<std::vector<int>, 4> z;
@@ -1627,7 +1686,7 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 								auto k = stack.back();
 								stack.pop_back();
 								auto &r = regions[size_t(id)];
-								++r.n;
+								r.n += shown(k[0], k[1]);
 								for (int sd = 0; sd < 4; ++sd)
 									if ((t.mask & bit_of_side(sd)) && side_of(k[0], k[1], sd)) r.z[size_t(sd)].push_back(k[2]);
 								for (int q = 0; q < 4; ++q) {
@@ -1642,21 +1701,53 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 								}
 							}
 						}
-				int best = -1, best_sides = 0;
+				// How far from the tile's own zero a region's exits lie, in voxels; nearer than 4 m is all one. The tiles are
+				// built with their exits at 0 (a transition's one 8 m off): a hall of the Monastery has a backdrop 15 to
+				// 23 m under it, a hall of Kor Valar a walkable roof 8 m over it, each larger than the floor. (HYPOTHESIS)
+				auto middle = [](std::vector<int> v) {
+					std::nth_element(v.begin(), v.begin() + long(v.size() / 2), v.end());
+					return v[v.size() / 2];
+				};
+				auto far_off = [&](const Region &r, int side) {
+					int off = 1 << 20;
+					for (int sd = 0; sd < 4; ++sd)
+						if (!r.z[size_t(sd)].empty() && (side < 0 || sd == side)) off = std::min(off, std::abs(middle(r.z[size_t(sd)])));
+					return off * st < 4.0f ? 0 : off;
+				};
+				// (the floor a transition is left by, where it is not joined with the one it is entered by: 8 m up or down)
+				auto other_off = [&](const Region &r, int side) {
+					if (t.role != Role::Transition) return far_off(r, side);
+					return std::abs(std::abs(middle(r.z[size_t(side)])) - int(8.0f / st));
+				};
+				int best = -1, best_sides = 0, best_off = 0;
+				size_t most = 0;
+				for (auto &r : regions) most = std::max(most, r.n);
 				for (size_t k = 0; k < regions.size(); ++k) {
+					if (regions[k].n * 10 < most) continue;   // (ours: scraps)
 					int sides = 0;
 					for (int sd = 0; sd < 4; ++sd) sides += regions[k].z[size_t(sd)].empty() ? 0 : 1;
-					if (sides > best_sides || (sides == best_sides && best >= 0 && regions[k].n > regions[size_t(best)].n)) best = int(k), best_sides = sides;
+					if (sides == 0) continue;
+					const int off = far_off(regions[k], -1);
+					if (best < 0 || off < best_off || (off == best_off && (sides > best_sides || (sides == best_sides && regions[k].n > regions[size_t(best)].n))))
+						best = int(k), best_sides = sides, best_off = off;
 				}
 				if (best >= 0)
 					for (int sd = 0; sd < 4; ++sd) {
-						auto v = regions[size_t(best)].z[size_t(sd)];
-						if (v.empty()) continue;
-						std::nth_element(v.begin(), v.begin() + long(v.size() / 2), v.end());
-						out[size_t(sd)] = float(v[v.size() / 2]) * st;
+						// (a side the region does not touch is of another floor, a climb away: the nearest to 0 there; or of the
+						// same one behind a closed door: the porch of the Monastery's sermon hall, 6 by 5 m, a scrap beside the
+						// backdrop 15 m under it. Ours: at least 2 m of the exit's edge)
+						int by = best;
+						auto porch = [&](const Region &r) {
+							return t.role != Role::Transition && r.z[size_t(sd)].size() >= size_t(4 * deep[size_t(sd)]) && far_off(r, sd) == 0;
+						};
+						if (regions[size_t(best)].z[size_t(sd)].empty())
+							for (size_t k = 0; k < regions.size(); ++k)
+								if ((regions[k].n * 10 >= most || porch(regions[k])) && !regions[k].z[size_t(sd)].empty() && (by == best || other_off(regions[k], sd) < other_off(regions[size_t(by)], sd))) by = int(k);
+						const auto &v = regions[size_t(by)].z[size_t(sd)];
+						if (!v.empty()) out[size_t(sd)] = float(middle(v)) * st;
 					}
 				// an exit with no standing place along its edge (a boss room's door, closed in the
-				// map's mask): the standing place nearest to the middle of the exit, the lowest there
+				// map's mask): the standing place nearest to the middle of the exit (of the region chosen, if any), the lowest there
 				for (int sd = 0; sd < 4; ++sd) {
 					if (!(t.mask & bit_of_side(sd)) || !std::isnan(out[size_t(sd)])) continue;
 					int seg = t.exit_seg[size_t(sd)], mx, my;
@@ -1670,7 +1761,7 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 							long dd = long(x - mx) * (x - mx) + long(y - my) * (y - my);
 							if (best_d >= 0 && dd >= best_d) continue;
 							for (int z = Z0; z < Z1; ++z)
-								if (at(x, y, z) != -2) {
+								if (best >= 0 ? at(x, y, z) == best : at(x, y, z) != -2) {
 									best_d = dd, out[size_t(sd)] = float(z) * st;
 									break;
 								}
@@ -1726,7 +1817,7 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 			const auto &t = pools.tiles[pl.tile];
 			if (t.role == sw::dungeon::Role::Perimeter && !perimeter) continue;
 			Dictionary ch;
-			ch["scene"] = t.id;
+			ch["scene"] = sw::game::scene_variant(t.id, pl.variant);
 			ch["name"] = S(t.name);
 			ch["role"] = S(sw::dungeon::role_name(t.role));
 			ch["mask"] = t.mask;
@@ -1998,6 +2089,7 @@ static sw::game::NavChunk nav_chunk(const Dictionary &c) {
 		n.mask.assign(m.ptr(), m.ptr() + m.size());
 		n.mask_w = int(c["mask_w"]), n.mask_h = int(c["mask_h"]);
 		n.mask_size = float(double(c["mask_size"]));
+		if (c.has("mask_size_y")) n.mask_size_y = float(double(c["mask_size_y"]));
 		n.mask_open = uint8_t(int(c["mask_open"]));
 	}
 	return n;
@@ -2128,7 +2220,7 @@ std::unique_ptr<sw::game::NavBuild> SwStorage::nav_of(const Array &chunks, bool 
 		auto it = nav_cells_cache_.find(scene);
 		if (it == nav_cells_cache_.end()) {
 			try {
-				it = nav_cells_cache_.emplace(scene, sw::game::load_navigation(*sno(), *defs_, scene)).first;
+				it = nav_cells_cache_.emplace(scene, sw::game::load_navigation(*sno(), *defs_, sw::game::scene_sno(scene))).first;
 			} catch (const std::exception &) {
 				return nullptr;
 			}
@@ -2143,6 +2235,19 @@ std::unique_ptr<sw::game::NavBuild> SwStorage::nav_of(const Array &chunks, bool 
 		}
 	};
 	src.collision = [this](int32_t appearance) -> const std::vector<sw::game::CollisionMesh> & { return collision_of(appearance); };
+	src.drawn = [this](int32_t appearance, int look) {
+		auto key = std::make_pair(appearance, look);
+		auto it = look_draws_.find(key);
+		if (it == look_draws_.end()) {
+			bool d = true;
+			try {
+				d = sw::game::look_draws(*sno(), *defs_, appearance, look);
+			} catch (const std::exception &) {
+			}
+			it = look_draws_.emplace(key, d).first;
+		}
+		return it->second;
+	};
 	src.condition = [this](int32_t id) { return nav_condition(id); };
 	if (layers && !nav_layers_.empty())
 		src.layers = [this]() -> std::shared_ptr<const sw::game::SceneLayout> {
@@ -2185,6 +2290,11 @@ static sw::game::QuestProgress progress_of(const Dictionary &progress) {
 	for (int64_t i = 0; i < keys.size(); ++i) {
 		Array v = progress[keys[i]];
 		next.quests[int32_t(int64_t(keys[i]))] = {v.size() > 0 ? int(v[0]) : 0, v.size() > 1 ? int(v[1]) : -1};
+		if (v.size() > 2) {
+			Dictionary had = v[2];   // callback of the present step -> events had
+			Array callbacks = had.keys();
+			for (int64_t j = 0; j < callbacks.size(); ++j) next.counts[int32_t(int64_t(keys[i]))][int(callbacks[j])] = int(had[callbacks[j]]);
+		}
 	}
 	return next;
 }
@@ -2195,6 +2305,19 @@ void SwStorage::set_quest_progress(Dictionary progress) {
 	progress_ = std::move(next);
 	condition_cache_.clear();
 	use_progress_ = !progress_.quests.empty();
+}
+
+bool SwStorage::callback_watched(int quest, int callback) const {
+	return sw::game::callback_watched(quest, callback);
+}
+
+PackedByteArray SwStorage::tile_mask(const PackedByteArray &mask, int w, int h, Vector2 size, int sides, int open_from) const {
+	std::vector<uint8_t> m(mask.ptr(), mask.ptr() + mask.size());
+	sw::game::NavGrid::open_unmapped(m, w, h, float(size.x), float(size.y), sides, uint8_t(open_from));
+	PackedByteArray out;
+	out.resize(int64_t(m.size()));
+	std::copy(m.begin(), m.end(), out.ptrw());
+	return out;
 }
 
 // Whether a condition holds for the quest progress set; true when none is set.
@@ -2435,6 +2558,13 @@ Variant SwStorage::nav_ground(Vector3 p) {
 Variant SwStorage::nav_floor(Vector3 p, int reach) {
 	std::array<int, 3> c;
 	if (!nav_ || !nav_->snap({float(p.x), float(p.y), float(p.z)}, c, reach)) return Variant();
+	const float S5 = sw::game::NavGrid::STEP;
+	return Vector3((float(c[0]) + 0.5f) * S5, (float(c[1]) + 0.5f) * S5, float(c[2]) * S5);
+}
+
+Variant SwStorage::nav_stand(Vector3 p, int reach) {
+	std::array<int, 3> c;
+	if (!nav_ || !nav_->settle({float(p.x), float(p.y), float(p.z)}, c, reach)) return Variant();
 	const float S5 = sw::game::NavGrid::STEP;
 	return Vector3((float(c[0]) + 0.5f) * S5, (float(c[1]) + 0.5f) * S5, float(c[2]) * S5);
 }
@@ -2802,6 +2932,8 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_as_whole"), &SwStorage::nav_as_whole);
 	ClassDB::bind_method(D_METHOD("set_quest_progress", "progress"), &SwStorage::set_quest_progress);
 	ClassDB::bind_method(D_METHOD("condition_holds", "condition"), &SwStorage::condition_holds);
+	ClassDB::bind_method(D_METHOD("tile_mask", "mask", "w", "h", "size", "sides", "open_from"), &SwStorage::tile_mask);
+	ClassDB::bind_method(D_METHOD("callback_watched", "quest", "callback"), &SwStorage::callback_watched);
 	ClassDB::bind_method(D_METHOD("conditions_with", "conditions", "progress"), &SwStorage::conditions_with);
 	ClassDB::bind_method(D_METHOD("nav_store_in", "folder"), &SwStorage::nav_store_in);
 	ClassDB::bind_method(D_METHOD("nav_stored", "chunk"), &SwStorage::nav_stored);
@@ -2810,16 +2942,17 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_store_trim", "most"), &SwStorage::nav_store_trim);
 	ClassDB::bind_method(D_METHOD("nav_ground", "p"), &SwStorage::nav_ground);
 	ClassDB::bind_method(D_METHOD("nav_floor", "p", "reach"), &SwStorage::nav_floor, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("nav_stand", "p", "reach"), &SwStorage::nav_stand, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("watch_reads", "report"), &SwStorage::watch_reads);
-	ClassDB::bind_method(D_METHOD("prefabs_naming", "sno"), &SwStorage::prefabs_naming);
+	ClassDB::bind_method(D_METHOD("prefabs_naming", "sno", "layers"), &SwStorage::prefabs_naming, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("nav_reach", "from", "to"), &SwStorage::nav_reach);
 	ClassDB::bind_method(D_METHOD("nav_column", "at", "below", "above"), &SwStorage::nav_column);
 	ClassDB::bind_method(D_METHOD("memory", "parts"), &SwStorage::memory, DEFVAL(false));
-	ClassDB::bind_method(D_METHOD("set_layer_labels", "on", "labels"), &SwStorage::set_layer_labels);
+	ClassDB::bind_method(D_METHOD("set_layer_labels", "on", "labels", "variants", "extra"), &SwStorage::set_layer_labels, DEFVAL(Dictionary()), DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("worker_reads", "on"), &SwStorage::worker_reads);
 	ClassDB::bind_method(D_METHOD("foreign_reads"), &SwStorage::foreign_reads);
 	ClassDB::bind_method(D_METHOD("world_layout", "id"), &SwStorage::world_layout);
-	ClassDB::bind_method(D_METHOD("dungeon_layout", "id", "seed", "length", "perimeter", "mask_open", "rise_min"), &SwStorage::dungeon_layout, DEFVAL(77), DEFVAL(2.0f));
+	ClassDB::bind_method(D_METHOD("dungeon_layout", "id", "seed", "length", "perimeter", "mask_open", "rise_min", "must"), &SwStorage::dungeon_layout, DEFVAL(77), DEFVAL(2.0f), DEFVAL(PackedInt32Array()));
 	ClassDB::bind_method(D_METHOD("set_texture_max_size", "size"), &SwStorage::set_texture_max_size);
 	ClassDB::bind_method(D_METHOD("set_hair_color", "id"), &SwStorage::set_hair_color);
 	ClassDB::bind_method(D_METHOD("dyes"), &SwStorage::dyes);

@@ -1208,7 +1208,7 @@ int main(int argc, char **argv) {
 				for (int32_t pid : d.pools) {
 					std::printf("  pool %d %s:", pid, d.pool_role[pid].c_str());
 					for (auto &t : d.tiles)
-						if (t.pool == pid) std::printf(" %s(%d)", t.name.c_str(), t.mask);
+						if (t.pool == pid) std::printf(" %s(%d%s)", t.name.c_str(), t.mask, t.must ? ", its own" : "");
 					std::printf("\n");
 				}
 				std::map<std::string, size_t> by_role;

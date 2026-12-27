@@ -41,6 +41,10 @@ const Weather = preload("res://viewer/weather.gd")
 const StatsScript = preload("res://viewer/stats.gd")
 const Hud = preload("res://viewer/hud.gd")
 const TalkUi = preload("res://viewer/talk_ui.gd")
+const SignPanel = preload("res://viewer/sign_panel.gd")
+const Population = preload("res://viewer/population.gd")
+var population = null            # population.gd: the monsters of the open world and the dungeons
+var sign_panel = null            # sign_panel.gd: the text of a sign the hero reads
 var talk = null                  # talk_ui.gd, or null: lines fall back to the plain subtitle
 const UiDialog = preload("res://viewer/ui_dialog.gd")
 const LOADING_DIALOG := 394611   # LoadingScreen_Default: its tip over our picture (as in menu.gd)
@@ -311,6 +315,26 @@ static func _marker_sets_in(v, out: Array = []) -> Array:
 	return out
 
 
+# Worker: the marker sets quest `id` names and those of the next quests of its chain (rule quests.layers_ahead).
+static func _named_sets(id: int) -> Array:
+	var out := []
+	for q in _quests_ahead(id):
+		_marker_sets_in(JSON.parse_string(Game.storage.record_json(int(q))), out)
+	return out
+
+
+# Worker: the quest and the next ones of its chain.
+static func _quests_ahead(id: int) -> Array:
+	var ids := [id]
+	var chains := Chains.read(Game.storage)
+	for c in chains:
+		var i: int = (chains[c].steps as Array).find(id)
+		if i >= 0:
+			ids.append_array((chains[c].steps as Array).slice(i + 1, i + 1 + Rules.whole("quests.layers_ahead", 6)))
+			break
+	return ids
+
+
 # Worker: the quest's start and first objective, and the subzone's world layers.
 static func _read_plan(id: int) -> Dictionary:
 	var q = JSON.parse_string(Game.storage.record_json(id))
@@ -365,7 +389,8 @@ static func _read_plan(id: int) -> Dictionary:
 	# and every marker set the quest itself names (its people's layers, e.g. "(Frac_Prologue_Village_A)",
 	# are not among the subzone's)
 	for ms in _marker_sets_in(q):
-		if not (ms in layers):
+		# (a scene's own layer comes with its scene; put down here too it lay at the scene's own numbers, near 0, 0)
+		if not (ms in layers) and Gates.tile_scenes(Game.storage, [ms]).is_empty():
 			layers.append(ms)
 			names.append(String(Game.storage.sno_info(ms).get("name", "")))
 	# and those the chain's next quests name in this subzone (the chapel's door, quest 652901): the next quest goes on in
@@ -424,6 +449,7 @@ static func _read_plan(id: int) -> Dictionary:
 		var key := "%d:%d" % [int(m.layer), int(m.id)]
 		if not mk.has(key):
 			mk[key] = {"position": m.position, "sno": int(m.sno), "name": String(Game.storage.sno_info(int(m.sno)).get("name", ""))}
+	mk.merge(Gates.scene_markers(Game.storage, int(p.world), q))
 	p.markers = mk
 	# the quest's texts (its string list, in the chosen language): name, objective, description
 	p.texts = Game.storage.texts(id)
@@ -526,6 +552,13 @@ func _opening() -> void:
 		status.text = "No floor at the start: the hero is not placed."
 		status.visible = true
 		return
+	if population == null or not is_instance_valid(population):
+		population = Population.new()
+		add_child(population)
+		population.zone_entered.connect(_zone_layers)
+	population.tiles = func(): return tiles.get("chunks", [])
+	population.begin(view, func(): return runner.areas_now if runner != null and is_instance_valid(runner) else [],
+		func(): return view.hero == null or not bool(view.hero.get("controlled")))
 	var hr: float = view.ambient.body_radius(Game.storage, int(view.play_actor)) if view.ambient != null else -1.0
 	if hr > 0.0:
 		hero.radius = hr   # the hero actor's own body (barbarianM: 0.38 m)
@@ -742,8 +775,12 @@ func _setup_things() -> void:
 		_hero_numbers.call()
 		fight.levelled.connect(_hero_numbers)
 		fight.paragon_levelled.connect(_hero_numbers)
-		inventory.slot_changed.connect(func(_slot, _inst): _hero_numbers.call())
-		inventory.socketed.connect(func(_thing, _gem, _put): _hero_numbers.call())
+		inventory.slot_changed.connect(func(_slot, _inst):
+			if _hero_numbers.is_valid():
+				_hero_numbers.call())
+		inventory.socketed.connect(func(_thing, _gem, _put):
+			if _hero_numbers.is_valid():
+				_hero_numbers.call())
 	_step("skills and the fight's links")
 	vendors = Vendors.new(Game.storage, items)
 	vendors.cache_path = Game.cache_dir().path_join("vendor_item_types.json")   # read a part per frame in _process
@@ -795,8 +832,8 @@ func _setup_things() -> void:
 		# of all items, so the job runs once that is read.
 		var potion_job := [Callable()]
 		potion_job[0] = func(is_busy: bool):
-			if is_busy or not items.index_ready():
-				return
+			if is_busy or not items.index_ready() or view == null or not is_instance_valid(view) or view.combat == null:
+				return   # (a change of world is under way: the new one's fight is asked then)
 			if not view.combat.potion_uses.is_empty():
 				if Game.busy_changed.is_connected(potion_job[0]):
 					Game.busy_changed.disconnect(potion_job[0])
@@ -816,6 +853,9 @@ func _setup_things() -> void:
 		Game.busy_changed.connect(potion_job[0])
 		potion_job[0].call(Game.busy)
 		# the hero's death (combat.gd _hero_falls): what he wears loses durability (vendors.gd wear)
+		view.combat.hero_revived.connect(func():      # he may rise on a way out: it is not taken till he has walked off it
+			_way_out_armed = false
+			_came_in = Vector3.INF)
 		view.combat.hero_died.connect(func():
 			print("play: the hero died, %d worn things lose durability" % int(vendors.wear(inventory)))
 			SaveGame.note_death(int(plan.get("world", -1)), view.hero.position if view.hero != null else Vector3.ZERO))
@@ -844,7 +884,9 @@ func _setup_things() -> void:
 		bag.paragon.paragon_level = int(hero.paragon_level)   # its points
 		SaveGame.attach("paragon", bag.paragon)   # its boards; a save without them: the start alone
 		if _hero_numbers.is_valid():
-			bag.paragon.changed.connect(func(): _hero_numbers.call())
+			bag.paragon.changed.connect(func():
+				if _hero_numbers.is_valid():
+					_hero_numbers.call())
 			_hero_numbers.call()
 		_read_boards(bag.paragon, class_sno)
 	# the things' own sounds (item_sound.gd): put on, picked up, dropped, used, bought, sold, made
@@ -2117,6 +2159,10 @@ func _run_quest(first := false) -> void:
 	# the talks heard go on from the quest before (ours: quest_runner.gd `heard`)
 	var heard_before: Dictionary = runner.heard.duplicate() if runner != null and is_instance_valid(runner) else {}
 	var book_before: Dictionary = runner.book if runner != null and is_instance_valid(runner) else {}   # the hero's quest book (quest_ledger.gd)
+	if _zone_marks_of == view.get_instance_id() and tiles.is_empty() and plan.get("markers") is Dictionary:
+		(plan.markers as Dictionary).merge(_zone_marks)
+	if population != null and is_instance_valid(population):
+		population._zones_met.clear()     # a new quest: other layers' conditions may hold now
 	runner = QuestRunner.new()
 	runner.heard = heard_before
 	runner.book = book_before
@@ -2142,10 +2188,14 @@ func _run_quest(first := false) -> void:
 		if not runner.area_spots.has(int(v.level_area)):
 			runner.area_spots[int(v.level_area)] = v.position
 	runner.areas_now = _areas_in.duplicate()
+	runner.area_ground = _area_ground
 	runner.areas_watched = view.get("area_sound") != null and is_instance_valid(view.area_sound)
 	runner.world_wanted.connect(_on_world_wanted)
 	runner.monster_wanted.connect(_on_monster_wanted)
+	runner.thing_wanted.connect(func(actor, at): view.place_foe(actor, at, 0, Callable()))
 	runner.groups_wanted.connect(_on_groups_wanted)
+	runner.encounter_wanted.connect(_on_encounter_wanted)
+	_encounters = []
 	if SaveGame.current != "":
 		runner.hero_name = String(SaveGame.part("hero").get("name", ""))
 	# the hero's life at his level (stats.gd)
@@ -2167,7 +2217,20 @@ func _run_quest(first := false) -> void:
 		if hud != null:
 			hud.set_quest(title, head)
 		Game.slow("phase: the tracker's entry", ts))
+	runner.progressed.connect(func(head):
+		objective.text = "%s\n• %s" % [Game.shown_text(title), Game.shown_text(head)]
+		if hud != null:
+			hud.set_quest(title, head))
+	runner.sign_read.connect(func(node, text):
+		if hud == null:
+			return
+		if sign_panel == null or not is_instance_valid(sign_panel):
+			sign_panel = SignPanel.new()
+			hud.get_parent().add_child(sign_panel)   # over the bars
+		sign_panel.hero = view.hero
+		sign_panel.show_sign(Game.storage, hud.ui, node, text))
 	runner.phase_changed.connect(_on_phase)
+	runner.counted.connect(_on_counted)
 	runner.phase_changed.connect(func(_uid, _head): _autosave.call_deferred("quest phase"))
 	# QuestPhase.snoAudioContext: the phase's own audio context (area_sound.gd, source 1)
 	runner.phase_changed.connect(func(uid, _head):
@@ -2680,6 +2743,8 @@ func _exit_tree() -> void:
 
 # G8: a new phase: markers' visibility conditions are decided again (who stands where).
 func _on_phase(uid: int, _head: String) -> void:
+	if view != null and is_instance_valid(view):
+		view.spawn_phase = uid   # the spawners at work for the phase before stop
 	var ts := Time.get_ticks_usec()
 	Game.storage.set_quest_progress(_progress(uid))
 	ts = Game.slow("phase: quest progress set", ts)
@@ -2690,6 +2755,17 @@ func _on_phase(uid: int, _head: String) -> void:
 				_refresh_obstacles(),
 			_progress(uid), _next_progresses(uid))
 	Game.slow("phase: conditions asked", ts)
+
+
+# A callback asked for by a condition has had an event (one Vigo gives way to another once his talk has begun, 536307).
+func _on_counted(uid: int) -> void:
+	Game.storage.set_quest_progress(_progress(uid))
+	if view != null and is_instance_valid(view) and view.has_method("show_conditions"):
+		view.show_conditions(func(r: Dictionary):
+			print("prologue: phase %d, by its counts: %d actors and props shown, %d hidden" % [uid, r.shown, r.hidden])
+			if r.stale:
+				_refresh_obstacles(),
+			_progress(uid))
 
 
 # The quest progresses that may follow phase `uid`: the quest's other phases, those listed after it first.
@@ -2713,12 +2789,65 @@ func _progress(phase: int) -> Dictionary:
 	for q in done_quests:
 		d[q] = [3, -1]
 	d[quest] = [2, phase]
+	if runner != null and runner.current == phase and runner.quest_id == quest and not runner.counts.is_empty():
+		d[quest] = [2, phase, runner.counts.duplicate()]
 	d.merge(Chains.states(done_quests, quest))
 	return d
 
 
 # A quest that ends with a cutscene: the next one begins at its own start marker (tMarkerHandleStartLocation), as the
 # hero wakes on the cart in the barn after the inn (quests 449858, 449860). OURS: no record says who moves him there.
+# The hero walks into a subzone of the open world: its layers are put down in play, those its record lists for this world
+# and those named after it whose condition holds now (the way into the Orbei Monastery, "Step_WesternFlats
+# (OrbeiPrivate)", is in no list and no quest names it).
+var _zone_marks := {}      # their markers, "set:id", for the next quests of the same world
+var _zone_marks_of := 0
+func _zone_layers(zone: String) -> void:
+	if not Rules.flag("quests.zone_layers", true) or not tiles.is_empty() or view == null or not is_instance_valid(view) or int(view.auto_world) <= 0:
+		return
+	var in_world := int(view.auto_world)
+	var have := Array(view.layer_sets)
+	var of = view
+	Game.run_soon(self, func():
+		var st = Game.storage
+		var ids := []
+		for x in st.toc_entries(80):
+			if String(x.name) != zone:
+				continue
+			var z = JSON.parse_string(st.record_json(int(x.id)))
+			for w in (z.get("arWorldMarkerSets", []) if z is Dictionary else []):
+				if _sno(w.get("snoWorld")) == in_world:
+					ids.append(_sno(w.get("snoMarkerSet")))
+		for x in st.toc_entries(24):
+			var n := String(x.name)
+			if not n.begins_with(zone + " (") or n.contains("(Population") or n.contains("Graveyards)") or int(x.id) in ids or int(x.id) in have:
+				continue
+			var r = JSON.parse_string(st.record_json(int(x.id)))
+			var c := _sno(r.get("snoCampaignEnableCondition")) if r is Dictionary else -1
+			if c > 0 and st.condition_holds(c):
+				ids.append(int(x.id))
+		ids = ids.filter(func(i): return i > 0 and not (i in have) and not SKIP_LAYERS.any(func(s): return String(st.sno_info(i).get("name", "")).contains(s)))
+		var mk := {}
+		if not ids.is_empty():
+			for m in st.marker_sets_layout(PackedInt32Array(ids)).get("markers", []):
+				var key := "%d:%d" % [int(m.layer), int(m.id)]
+				if not mk.has(key):
+					mk[key] = {"position": m.position, "sno": int(m.sno), "name": String(st.sno_info(int(m.sno)).get("name", ""))}
+		return [ids, mk],
+		func(r):
+			if view != of or not is_instance_valid(view) or not tiles.is_empty() or (r[0] as Array).is_empty():
+				return
+			print("prologue: the hero comes into %s: %d layers of it are put down: %s" % [zone, (r[0] as Array).size(), str(r[0])])
+			if _zone_marks_of != view.get_instance_id():
+				_zone_marks_of = view.get_instance_id()
+				_zone_marks = {}
+			_zone_marks.merge(r[1])
+			if runner != null and is_instance_valid(runner):
+				(runner.markers as Dictionary).merge(r[1])
+				runner._loaded_sets()
+			view.add_layers(r[0]))
+
+
 var _film_ended := 0       # msec, the last cutscene's end
 var _by_film := false      # the quest just done ended within rule quests.film_moves_within s of it
 
@@ -2747,6 +2876,20 @@ func _continue_with(p: Dictionary) -> void:
 		print("prologue: quest %d cannot start: %s" % [int(p.get("quest", -1)), p.error])
 		objective.text += "\n(%s)" % p.error
 		return
+	var next_world := int(p.get("world", -1))
+	var other_world := false
+	if not tiles.is_empty() and next_world > 0 and next_world != int(tiles.world) and next_world != int(came_from.get("world", -1)):
+		# it begins in a third world (the first way down, quest 889465, in the Frac_Underworld, after the Condemned Mines'
+		# escape): straight there, to the start it names. In the game its server moves the player.
+		print("prologue: quest %d begins in world %d; the hero goes there from the world of tiles %d" % [int(p.quest), next_world, int(tiles.world)])
+		other_world = true
+		tiles = {}
+		came_from = {}
+		_areas_in = []
+		if Game.storage.has_method("set_layer_labels"):
+			Game.storage.set_layer_labels(false, PackedInt64Array())
+	elif tiles.is_empty() and next_world > 0 and int(plan.get("world", -1)) > 0 and next_world != int(plan.world):
+		other_world = true
 	if not tiles.is_empty():
 		# the next quest begins where the hero stands, in the world of tiles; its own world is the
 		# one left for it, and the way out leads there
@@ -2769,7 +2912,7 @@ func _continue_with(p: Dictionary) -> void:
 	# An open world is read on as the hero walks: its next quest needs no loading, wherever it leads; its layers are put
 	# down in play.
 	var walks_on: bool = hero != null and int(view.auto_world) > 0 and int(p.get("world", -1)) == int(view.auto_world)
-	if walks_on or (inside.call(here) and inside.call(p.goal)):
+	if not other_world and (walks_on or (inside.call(here) and inside.call(p.goal))):
 		# the same world: the next quest goes on from where the hero stands
 		print("prologue: quest %d goes on in the loaded world" % int(p.quest))
 		if _by_film and hero != null and p.start is Vector3 and p.start != Vector3.INF and p.start != Vector3.ZERO and inside.call(p.start):
@@ -2789,6 +2932,7 @@ func _continue_with(p: Dictionary) -> void:
 		plan = p
 		world_from = Vector3.INF
 		_autosave("leaving a world")
+		_hero_numbers = Callable()   # (they are of the hero who goes)
 		for n in [runner, objective, subtitle, view]:
 			if n != null and is_instance_valid(n):
 				n.queue_free()
@@ -2937,7 +3081,8 @@ func to_save() -> Dictionary:
 		d["world"] = int(came_from.world)
 		d["level_area"] = int(out_plan.get("level_area", -1))
 		d["subzone"] = int(out_plan.get("subzone", -1))
-		d["tiles"] = {"world": int(tiles.world), "seed": int(tiles.seed), "length": int(tiles.length), "inside": not _changing}
+		d["tiles"] = {"world": int(tiles.world), "seed": int(tiles.seed), "length": int(tiles.length), "named": tiles.get("named", []), "rooms": tiles.get("rooms", []), "layout": Gates.layout_mark(tiles),
+			"inside": not _changing}
 		d["back"] = {"world": int(came_from.world), "at": arr.call(came_from.at), "from": arr.call(came_from.from), "to": arr.call(came_from.to),
 			"layers": (came_from.layers as Array).duplicate()}
 		d.erase("area_from")
@@ -3026,6 +3171,8 @@ var _enter_event := -1         # the world whose "entered" event the quest hears
 var _areas_in := []            # the level areas the hero stands in
 var _changing := false         # a change of world is under way
 var _way_out_armed := false    # the hero has stood outside every way out's reach since he came in
+var _came_in := Vector3.INF     # where he stood first since then: he has to have walked off it (the ways of the world round him
+                               # are read after it stands; armed before that, he walked out of the Monastery and in again at once)
 var _world_wait := 0.0
 
 
@@ -3072,7 +3219,7 @@ func _on_world_wanted(w: int) -> void:
 # its points); no record points to that prefab, so the standalone marker sets naming the actor are
 # looked for (SwStorage.prefabs_naming) and the first that places it is put down at `at`. Ours:
 # the place (where the phase before led) and the prefab unturned.
-func _on_monster_wanted(actor: int, at: Vector3, tries := 0) -> void:
+func _on_monster_wanted(actor: int, at: Vector3, count := 1, tries := 0) -> void:
 	var done := func():
 		if runner != null and is_instance_valid(runner):
 			runner.monster_placed()
@@ -3095,25 +3242,89 @@ func _on_monster_wanted(actor: int, at: Vector3, tries := 0) -> void:
 		return [found, sets.size(), Time.get_ticks_msec() - t0],
 		func(r):
 			print("prologue: actor %d is placed by prefab %d (%d marker sets name it, looked for in %d ms)" % [actor, int(r[0]), int(r[1]), int(r[2])])
-			if int(r[0]) <= 0 or view == null or not is_instance_valid(view):
+			if view == null or not is_instance_valid(view):
 				done.call()
+				return
+			if int(r[0]) <= 0 or _encounters.any(func(e): return int(e[0]) == int(r[0])):
+				# (or of a set that stands already: its boss fell before his phase)
+				# no record says where it comes (Rohaksa of 486212, phase 341): it stands there by itself. OURS
+				if view.has_method("place_foe"):
+					view.place_foe(actor, at, count, func():
+						done.call()
+						if runner == null or not is_instance_valid(runner) or view.ambient == null or not is_instance_valid(view.ambient):
+							return
+						for a in view.ambient.actors:
+							if int(a.get("actor", -1)) == actor and not a.get("dead", false) and is_instance_valid(a.get("node")):
+								runner.foe_stands(actor, (a.node as Node3D).position)
+								break)
+				else:
+					done.call()
 				return
 			_put_prefab(int(r[0]), at, done, 0))
 	if not started:
-		if tries < 40:
-			get_tree().create_timer(0.5).timeout.connect(func(): _on_monster_wanted(actor, at, tries + 1))
+		if tries < 1200:      # (the worker may read for minutes after a save is loaded)
+			get_tree().create_timer(0.5).timeout.connect(func(): _on_monster_wanted(actor, at, count, tries + 1))
 		else:
 			done.call()
 
 
+# A small quest whose marker nothing of the world holds: the set that places it is put down with that marker at `at`,
+# unturned (OURS), and its markers are told to the quests.
+var _encounters := []   # those put down: [marker set, Transform3D]
+
+func _on_encounter_wanted(small: int, at: Vector3, done: Callable, tries := 0) -> void:
+	if view == null or not is_instance_valid(view) or tries > 2000:
+		done.call()
+		return
+	if not Game.run(func():
+			for ms in Game.storage.prefabs_naming(small):
+				var d := Gates.blank()
+				Gates.collect(Game.storage, int(ms), Transform3D.IDENTITY, d, {}, {}, 1)
+				for k in d.markers:
+					if int(d.markers[k].sno) == small:
+						return [int(ms), d.markers, d.markers[k].position]
+			return [-1],
+		func(r):
+			if int(r[0]) <= 0 or view == null or not is_instance_valid(view) or runner == null or not is_instance_valid(runner):
+				print("prologue: small quest %d has no marker set of its own" % small)
+				done.call()
+				return
+			var from: Vector3 = at - (r[2] as Vector3)
+			_encounters.append([int(r[0]), Transform3D(Basis.IDENTITY, from)])
+			for k in r[1]:
+				if not runner.markers.has(k):
+					runner.markers[k] = {"position": from + (r[1][k].position as Vector3), "sno": int(r[1][k].sno), "name": r[1][k].name}
+			print("prologue: small quest %d: its marker set %d put down at %s (OURS)" % [small, int(r[0]), at.snapped(Vector3.ONE * 0.1)])
+			_put_prefab(int(r[0]), from, done, 0)):
+		get_tree().create_timer(0.3).timeout.connect(func(): _on_encounter_wanted(small, at, done, tries + 1))
+
+
 # A phase waits for an actor group nobody of stands: the layers' spawners put it out.
-func _on_groups_wanted(groups: Array) -> void:
+func _on_groups_wanted(groups: Array, waves: bool) -> void:
 	var who = runner
 	var v = view
+	# where: the world's layers; in a world of tiles the layers the quests name, then all of its tiles'
+	var sets := [Array(plan.layers).map(func(ms): return [int(ms), Transform3D.IDENTITY])]
+	if not tiles.is_empty():
+		var chunks: Array = tiles.chunks
+		var named: Array = tiles.get("named", [])
+		var of := func(all: bool) -> Array:
+			var out := []
+			for c in chunks:
+				var at := Transform3D(Basis(c.get("rotation", Quaternion.IDENTITY) as Quaternion), c.get("position", Vector3.ZERO) as Vector3)
+				for l in Game.storage.scene_layout(int(c.scene)).get("layers", []):
+					if all or int(l.get("marker_set", -1)) in named:
+						out.append([int(l.get("marker_set", -1)), at])
+			return out
+		sets = [of.bind(false), of.bind(true)]
+	if not _encounters.is_empty():
+		sets.push_front(_encounters.duplicate())
+	v.spawn_phase = int(who.current)
 	while who != null and is_instance_valid(who) and v != null and is_instance_valid(v) and v == view:
-		if v.spawn_groups(Array(plan.layers), groups, func(_made):
+		if v.spawn_groups(sets, groups, func(made):
 				if is_instance_valid(who):
-					who.monster_placed()):
+					who.things_placed(made)
+					who.monster_placed(), waves):
 			return
 		await get_tree().process_frame
 
@@ -3130,20 +3341,23 @@ func _put_prefab(prefab: int, at: Vector3, done: Callable, tries: int) -> void:
 						runner.placed_markers.append({"position": a.position, "groups": a.groups, "name": String(Game.storage.sno_info(int(a.sno)).get("name", ""))})
 				print("prologue: prefab %d: %d of its markers carry actor groups (told to the quest)" % [prefab, runner.placed_markers.size()])
 			done.call()):
-		if tries < 40:
+		if tries < 1200:
 			get_tree().create_timer(0.5).timeout.connect(func(): _put_prefab(prefab, at, done, tries + 1))
 		else:
 			done.call()
 
 
 # Worker: the world of tiles and its ways; `then` on the main thread. Waits for the worker.
-func _read_tiles_then(w: int, seed: int, length: int, then: Callable) -> void:
+# `named`: the marker sets that were named when the world was first built (a save's), else those of the quest now in
+# play and of the next ones of its chain.
+func _read_tiles_then(w: int, seed: int, length: int, then: Callable, named = null, rooms = null) -> void:
 	var q := int(quest)
 	if not Game.run(func():
-			var got = Gates.read_tiles(Game.storage, w, seed, length)
+			var got = Gates.read_tiles(Game.storage, w, seed, length, named if named is Array else _named_sets(q),
+				rooms if rooms is Array else Gates.rooms(Game.storage, w, _quests_ahead(q)))
 			_weather_learn(-1, w, q)      # its light, with it
 			return got, then):
-		get_tree().create_timer(0.5).timeout.connect(func(): _read_tiles_then(w, seed, length, then))
+		get_tree().create_timer(0.5).timeout.connect(func(): _read_tiles_then(w, seed, length, then, named, rooms))
 
 
 # The world that stands goes; the world of tiles `d` comes with the hero at `at`. `entered`: the
@@ -3159,8 +3373,10 @@ func _swap_to_tiles(d: Dictionary, at: Vector3, entered: int) -> void:
 	plan = _tiles_plan(came_from.plan, at)
 	print("prologue: world of tiles %d: %d tiles (%s), %d ways out, %d level area volumes, %d markers; the hero at %s" % [int(d.world),
 		(d.chunks as Array).size(), String(d.note), (d.portals as Array).size(), (d.areas as Array).size(), (d.markers as Dictionary).size(), at.snapped(Vector3.ONE * 0.1)])
-	print("prologue: the tiles' labelled layers on: %s" % [str((d.get("labels", {}) as Dictionary).values())])
+	print("prologue: the tiles' labelled layers on: %s; the quests' rooms [scene, in, out, label]: %s, those standing: %s" % [str((d.get("labels", {}) as Dictionary).values()),
+		str(d.get("rooms", [])), str((d.chunks as Array).filter(func(c): return int(c.scene) >> 24 > 0).map(func(c): return [int(c.scene) >> 24, String(c.get("name", "")), c.position]))])
 	_autosave("leaving a world")
+	_hero_numbers = Callable()   # (they are of the hero who goes)
 	for n in [runner, objective, subtitle, view]:
 		if n != null and is_instance_valid(n):
 			n.queue_free()
@@ -3168,6 +3384,7 @@ func _swap_to_tiles(d: Dictionary, at: Vector3, entered: int) -> void:
 	view = null
 	_areas_in = []
 	_way_out_armed = false
+	_came_in = Vector3.INF
 	status.text = "Wczytywanie..."
 	status.visible = true
 	world_from = at
@@ -3188,6 +3405,28 @@ func _swap_to_tiles(d: Dictionary, at: Vector3, entered: int) -> void:
 
 
 # Through a way out: the world left for the tiles stands again, the hero where he left it.
+# Out through the door the quest opened: to where the chain's next quest starts in the world outside, else to where he
+# came from. OURS (quest_runner.gd _door_out).
+func _leave_ahead() -> void:
+	var done := done_quests + [quest]
+	var from := int(quest)
+	if not Game.run(func():
+			var next: int = Chains.next(Chains.read(Game.storage), done, from)
+			var q = JSON.parse_string(Game.storage.record_json(next)) if next > 0 else null
+			if not (q is Dictionary) or not (q.get("snoWorldStartLocation") is Dictionary) or not (q.get("vecStartLocation") is Array):
+				return [next, -1, null]
+			return [next, int(q.snoWorldStartLocation.get("sno", -1)), q.vecStartLocation],
+		func(r):
+			if tiles.is_empty() or came_from.is_empty():
+				return
+			if int(r[1]) == int(came_from.world) and r[2] is Array and r[2].size() == 3:
+				came_from["at"] = Vector3(r[2][0], r[2][1], r[2][2])
+				came_from["from"] = came_from.at
+				print("prologue: the way ahead comes out where quest %d starts" % int(r[0]))
+			_leave_tiles()):
+		get_tree().create_timer(0.3).timeout.connect(_leave_ahead)
+
+
 func _leave_tiles() -> void:
 	if _changing or tiles.is_empty() or came_from.is_empty():
 		return
@@ -3210,12 +3449,15 @@ func _leave_tiles() -> void:
 		_place_next.to = back.at
 	world_from = Vector3.INF
 	_autosave("leaving a world")
+	_hero_numbers = Callable()   # (they are of the hero who goes)
 	for n in [runner, objective, subtitle, view]:
 		if n != null and is_instance_valid(n):
 			n.queue_free()
 	runner = null
 	view = null
 	_areas_in = []
+	_way_out_armed = false
+	_came_in = Vector3.INF
 	status.text = "Wczytywanie..."
 	status.visible = true
 	_start(p)
@@ -3234,6 +3476,44 @@ func _world_stands() -> void:
 		runner.entered_world(w)
 
 
+func _areas_of(p: Vector3) -> Array:
+	var now: Array = Gates.areas_at(tiles.get("areas", []), p)
+	if view.get("area_sound") != null and is_instance_valid(view.area_sound):
+		for a in Gates.areas_at(view.area_sound.level_areas, p):
+			if not (a in now):
+				now.append(a)
+		var grid := int(view.area_sound.area_at(p))
+		if grid > 0 and not (grid in now):
+			now.append(grid)
+	return now
+
+
+# Places of a level area on the scenes' area grids round the hero, the nearest to their middle first (at most 12).
+const AREA_FAR := 150.0   # ours: m to each side looked at
+const AREA_STEP := 5.0
+
+func _area_ground(area: int) -> Array:
+	if view == null or not is_instance_valid(view) or view.get("area_sound") == null or not is_instance_valid(view.area_sound) or view.hero == null:
+		return []
+	var from: Vector3 = view.hero.position
+	var out := []
+	var mid := Vector3.ZERO
+	var n := int(AREA_FAR / AREA_STEP)
+	for i in range(-n, n + 1):
+		for j in range(-n, n + 1):
+			var p := from + Vector3(i, j, 0) * AREA_STEP
+			if int(view.area_sound.area_at(p)) == area:
+				var f = Game.storage.nav_floor(p, 24)
+				if f != null:
+					out.append(f)
+					mid += f
+	if out.is_empty():
+		return out
+	mid /= out.size()
+	out.sort_custom(func(a, b): return mid.distance_squared_to(a) < mid.distance_squared_to(b))
+	return out.slice(0, 12)
+
+
 # Each WORLD_TICK: the level areas the hero stands in (the tiles' MarkerLevelAreaVolumeData
 # volumes and the scenes' own area grids, area_sound.gd area_at) are told to the quest when they
 # change (events 50 and 72), and a way out the hero walks into is taken.
@@ -3247,26 +3527,52 @@ func _world_watch(dt: float) -> void:
 		return
 	_world_wait = WORLD_TICK
 	var p: Vector3 = view.hero.position
-	var now: Array = Gates.areas_at(tiles.get("areas", []), p)
+	var now := _areas_of(p)
 	if view.get("area_sound") != null and is_instance_valid(view.area_sound):
-		var volumes: Array = view.area_sound.level_areas
-		for a in Gates.areas_at(volumes, p):
-			if not (a in now):
-				now.append(a)
-		runner.areas_known(volumes)
-		var grid := int(view.area_sound.area_at(p))
-		if grid > 0 and not (grid in now):
-			now.append(grid)
+		runner.areas_known(view.area_sound.level_areas)
+		runner.portals_known(view.area_sound.portals)
 	var left := _areas_in.filter(func(a): return not (a in now))
 	var entered := now.filter(func(a): return not (a in _areas_in))
 	_areas_in = now
 	if not left.is_empty() or not entered.is_empty():
-		runner.area_changed(left, entered)
-	if tiles.is_empty() or came_from.is_empty() or _changing:
+		runner.area_changed(left, entered, _areas_of)
+	if _changing:
 		return
+	if _came_in == Vector3.INF:
+		_came_in = p
+	var off := p.distance_to(_came_in) > Rules.num("world.portal_reach", 1.5)
+	if tiles.is_empty():
+		# a way into another world, used by walking into its reach like the way out (and after he has stood outside it:
+		# he comes back beside it)
+		var ways: Array = view.area_sound.portals if view.get("area_sound") != null and is_instance_valid(view.area_sound) else []
+		var way: Dictionary = Gates.portal_at(ways, p, func(c: int): return Game.storage.condition_holds(c))
+		if way.is_empty():
+			_way_out_armed = _way_out_armed or off
+		elif _way_out_armed and int(way.world) != int(plan.get("world", -1)):
+			_way_out_armed = false
+			print("prologue: the hero walks into the way to world %d at %s" % [int(way.world), (way.position as Vector3).snapped(Vector3.ONE * 0.1)])
+			_on_world_wanted(int(way.world))
+		return
+	if came_from.is_empty():
+		return
+	if runner.way_ahead != Vector3.INF and p.distance_to(runner.way_ahead) <= Rules.num("world.portal_reach", 1.5):
+		runner.way_ahead = Vector3.INF
+		_leave_ahead()
+		return
+	# OURS: one that stands where nobody can (in the thickness of a gate: the Orbei Monastery's) is reached from the nearest
+	# place one can stand at
+	for way in tiles.portals:
+		if not way.has("fitted") and p.distance_to(way.position) < 8.0:
+			way["fitted"] = true
+			var stand = Game.storage.nav_stand(way.position, 8)
+			if stand != null:
+				var need: float = (stand as Vector3).distance_to(way.position) + 0.6
+				if need > float(way.radius):
+					print("prologue: the way out at %s is reached from %.1f m" % [(way.position as Vector3).snapped(Vector3.ONE * 0.1), need])
+					way.radius = need
 	var g: Dictionary = Gates.portal_at(tiles.portals, p, func(c: int): return Game.storage.condition_holds(c))
 	if g.is_empty():
-		_way_out_armed = true
+		_way_out_armed = _way_out_armed or off
 	elif _way_out_armed and (int(g.world_to_choose) == Gates.WORLD_CAME_FROM or int(g.world) == int(came_from.world)):
 		_leave_tiles()
 
@@ -3298,5 +3604,11 @@ func _resume_tiles(p: Dictionary) -> bool:
 			_place_next = {"from": back_at, "to": p.goal if p.goal != Vector3.INF else back_at, "at": back_at, "layers": b.get("layers") if b.get("layers") is Array else []}
 			_start(p)
 			return
-		_swap_to_tiles(r, at if at != Vector3.INF else r.start, -1))
+		# (the tiles stand elsewhere than when it was saved, by another version of the rules that lay them: his place is
+		# then under a floor or in a wall)
+		if at != Vector3.INF and int(t.get("layout", 0)) != Gates.layout_mark(r):
+			print("prologue: the saved dungeon is laid out otherwise now; the hero stands at its entrance")
+			at = Vector3.INF
+		_swap_to_tiles(r, at if at != Vector3.INF else r.start, -1), (t.named as Array).map(func(x): return int(x)) if t.get("named") is Array else [],
+		(t.rooms as Array).map(func(x): return (x as Array).map(func(n): return int(n))) if t.get("rooms") is Array else null)
 	return true

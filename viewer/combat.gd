@@ -476,7 +476,9 @@ func monster(actor: int) -> Dictionary:
 				if pl.is_empty() or not (pl[0] is Dictionary) or int(p.get("bCastTargetEnemies", 0)) == 0:
 					continue
 				var share = _value(p, String(pl[0].get("tDamage", {}).get("tHitpointScalar", {}).get("formula", "")))
-				if share == null or float(share) <= 0.0:
+				# an execution of the story (LE_Ambush_Execute_NPC, 99 times a blow, in the ghosts' own set) is no blow of a
+				# fight. OURS: from how many times on
+				if share == null or float(share) <= 0.0 or float(share) >= Rules.num("fight.execution_from", 30.0):
 					continue
 				var reach = _value(p, String(p.get("tAttackRadius", {}).get("formula", "")))
 				var start = _value(p, String(p.get("tMovementPowerData", {}).get("tPowerStartDistance", {}).get("formula", "")))
@@ -484,9 +486,14 @@ func monster(actor: int) -> Dictionary:
 				var cool = _value(p, String(p.get("tCooldownTime", {}).get("formula", "")))
 				var nth := (out.attacks as Array).size()
 				(out.attacks as Array).append({"cooldown": float(cool) if cool != null else 0.0, "slot": "attack" if nth == 0 else "attack%d" % nth, "power": power, "name": String(e.snoPower.get("name", "")) if e.snoPower is Dictionary else "",
+					"no_kind": int(p.get("eDamageType", 0)) < 0 and int(pl[0].get("eForcedDamageType", -1)) < 0,
 					"scalar": float(share), "reach": float(reach) if reach != null else 0.0, "start": float(start) if start != null else 0.0,
 					"damage_type": int(p.get("eDamageType", 0)), "anim": anim, "hit_at": t.hit_at, "recover": t.recover,
 					"lays": _attack_lays(p), "clip_length": t.length, "impact": _sno(pl[0].get("snoTargetImpactEffectGroup"))})
+		# a power without a kind of damage beside others that have one is a cure (knight_caster_heal), not a blow (HYPOTHESIS)
+		var blows: Array = (out.attacks as Array).filter(func(at): return not at.no_kind)
+		if not blows.is_empty():
+			out.attacks = blows
 		if not (out.attacks as Array).is_empty():
 			out.attack = out.attacks[0]
 	_monsters[actor] = out
@@ -669,6 +676,7 @@ func placements(set_record: Dictionary) -> Dictionary:
 		entry["most_alive"] = int(inst.get("nSpawnMaxCount", 0))
 		entry["most_total"] = int(inst.get("nSpawnMaxGenerated", 0))
 		entry["spawn_groups"] = inst.get("arActorGroups", []) if inst.get("arActorGroups") is Array else []   # the actor groups those it puts out belong to
+		entry["offset"] = inst.get("tOffsetRadius", [0, 0])
 		entry["at_links"] = int(inst.get("fUseLinkedMarkersForLocation", 0)) != 0
 		(out.spawners as Array).append(entry)
 	return out
@@ -1512,7 +1520,7 @@ func tick(dt: float) -> void:
 						f.state = "chase"
 						f.repath = 0.0
 					continue
-				if hero_alive and gap <= AGGRO:
+				if hero_alive and gap <= AGGRO and not barred(a, hero_at):
 					f.state = "chase"
 					f.repath = 0.0
 			"hit":
@@ -1524,7 +1532,11 @@ func tick(dt: float) -> void:
 				f.t -= dt
 				if float(f.blow) >= 0.0:
 					f.blow -= dt
-					if float(f.blow) < 0.0 and hero_alive and gap <= float(atk.reach):
+					# OURS (fight.area_from, fight.area_radius): a heavy blow from afar (the bone wall, 0.2 of the monster's
+					# measure, reach 30 m) falls where the hero stood as it began: who has left that place is not hit
+					var left_it: bool = float(atk.reach) >= Rules.num("fight.ranged_from", 3.0) and float(atk.scalar) >= Rules.num("fight.area_from", 0.1) \
+							and hero_at.distance_to(f.get("aim", hero_at)) > Rules.num("fight.area_radius", 3.0)
+					if float(f.blow) < 0.0 and hero_alive and gap <= float(atk.reach) and not left_it and not barred(a, hero_at):
 						_blow(a, atk)
 				if f.t <= 0.0:
 					# OURS (fight.attack_rest): a breath before the next blow, half to one and a half times the rule's seconds
@@ -1558,7 +1570,7 @@ func tick(dt: float) -> void:
 					a.speed = float(m.walk) if float(m.walk) > 0.0 else float(f.was_speed)
 					f.state = "home"
 					ambient._play(a, "walk")
-				elif gap <= float(atk.reach) and not States.quiet(a) and float(f.rest) <= 0.0:
+				elif gap <= float(atk.reach) and not States.quiet(a) and float(f.rest) <= 0.0 and not barred(a, hero_at):
 					var to := hero_at - node.position
 					if Vector2(to.x, to.y).length() > 1e-3:
 						ambient._face(a, Vector3(to.x, to.y, 0).normalized())
@@ -1571,6 +1583,7 @@ func tick(dt: float) -> void:
 						length = player.get_animation(slot).length
 					f.state = "swing"
 					f.atk = atk
+					f["aim"] = hero_at
 					f.erase("next")
 					# Ours: a far attack (reach from fight.ranged_from: a bow, a bolt) lands after its
 					# missile's flight, the gap at fight.projectile_speed m/s (the missile's actor and
@@ -1583,7 +1596,7 @@ func tick(dt: float) -> void:
 						f.cool[int(atk.power)] = float(atk.cooldown)
 					f.t = float(atk.recover) if float(atk.recover) > 0.0 else length
 					f.blow = float(atk.hit_at) if float(atk.hit_at) >= 0.0 else length * Rules.num("fight.blow_at", 0.5)   # ours: the middle, for a clip with no contact frame
-				elif States.held(a) or gap <= float(atk.reach):
+				elif States.held(a) or (gap <= float(atk.reach) and not barred(a, hero_at)):
 					_stand(a)
 				else:
 					f.repath -= dt
@@ -1605,6 +1618,32 @@ func tick(dt: float) -> void:
 						ambient._play(a, "idle")
 	if strangers and not (busy.is_valid() and busy.call()):      # asked for, so that the job under way ends sooner
 		meet_waiting()
+
+
+# ---- closed doors ----
+# A closed door stands between `a` and the place `to`: neither notices or strikes the other through it (a door is as thick
+# as its body, ambient's radius). The closed doors are looked up once in fight.doors_every seconds.
+var _doors := []
+var _doors_at := -1000.0
+
+func barred(a: Dictionary, to: Vector3) -> bool:
+	var now := Time.get_ticks_msec() * 0.001
+	if now - _doors_at > Rules.num("fight.doors_every", 0.5):
+		_doors_at = now
+		_doors = ambient.actors.filter(func(d): return d.get("door", false) and not d.get("opened", false) and float(d.get("radius", 0.0)) > 0.0 and is_instance_valid(d.get("node")))
+	if _doors.is_empty():
+		return false
+	var from: Vector3 = (a.node as Node3D).position
+	for d in _doors:
+		if d.get("opened", false) or not is_instance_valid(d.node):
+			continue
+		var at: Vector3 = (d.node as Node3D).position
+		if absf(at.z - from.z) > 3.0:
+			continue
+		var c := Vector2(at.x, at.y)
+		if Geometry2D.get_closest_point_to_segment(c, Vector2(from.x, from.y), Vector2(to.x, to.y)).distance_to(c) < float(d.radius):
+			return true
+	return false
 
 
 # ---- the monsters' ways ----
@@ -1656,6 +1695,8 @@ func _blow(a: Dictionary, atk: Dictionary) -> void:
 	var state := state_with(a)
 	# OURS (fight.evade_dodges): a blow that lands while he evades (the power's 0.4 s) misses. The power's record has no such
 	# word (bInvulnerableDuring and the like are 0); it counts as a dodge.
+	if Time.get_ticks_msec() < _safe_until:
+		return
 	if hero.has_method("evades_blows") and hero.evades_blows():
 		print("combat: the hero evades %s of %d" % [String(atk.name), int(a.get("actor", -1))])
 		_tell("dodge", {}, state, a)
@@ -1753,8 +1794,36 @@ func _hero_rises() -> void:
 		hero.set("down", false)
 		if hero.has_method("_play"):
 			hero.call("_play", "idle")
+	_foes_back()
 	print("combat: the hero rises at %s with life %.0f" % [hero.position if "position" in hero else Vector3.ZERO, float(hero.get("life")) if "life" in hero else 0.0])
 	hero_revived.emit()
+
+
+# OURS (fight.foes_back; in the game the server resets them): those who were after the fallen hero stand in their places
+# again, and he cannot be hurt for fight.revive_safe s.
+var _safe_until := 0
+func _foes_back() -> void:
+	_safe_until = Time.get_ticks_msec() + int(Rules.num("fight.revive_safe", 3.0) * 1000.0)
+	if not Rules.flag("fight.foes_back", true):
+		return
+	var n := 0
+	for a in ambient.actors:
+		if not (a.get("fight") is Dictionary) or a.get("dead", false) or not is_instance_valid(a.get("node")) or not (a.fight.get("home") is Vector3):
+			continue
+		var f: Dictionary = a.fight
+		if not (String(f.get("state", "idle")) in ["chase", "swing", "hit", "home"]):
+			continue
+		(a.node as Node3D).position = f.home
+		a.path = PackedVector3Array()
+		a.path_i = 0
+		f.state = "idle"
+		f.blow = -1.0
+		a.walk = f.get("was_walk", false)
+		a.speed = f.get("was_speed", a.get("speed", 1.2))
+		ambient._play(a, "idle")
+		n += 1
+	if n > 0:
+		print("combat: %d foes are back in their places" % n)
 
 
 # The body: left lying while "t" runs, then its meshes fade (GeometryInstance3D.transparency)

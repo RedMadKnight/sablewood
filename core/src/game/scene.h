@@ -42,6 +42,9 @@ struct SceneInstance {
 };
 
 // W3. A marker that names an actor or appearance (snoname), placed like an instance.
+// W3c. dwMarkerFlags of a marker that places a terrain stamp: a set of one height field, pressed into the scene's own.
+static const int64_t MARKER_STAMP = 4;
+
 struct SceneMarker {
 	int32_t group = -1, sno = -1;
 	int type = -1;                        // eType
@@ -54,6 +57,17 @@ struct SceneMarker {
 	int32_t set_condition = -1;           // G8a: its marker set's snoCampaignEnableCondition, else -1
 	int traversal = -1;                   // W6v: ptTraversalInstanceData[0].eTraversalType of a marker of eGizmoType 30, else -1
 	std::vector<int32_t> links;           // W6v: such a marker's ptMarkerLinks[].nMarkerID
+};
+
+// A place where the game puts out monsters (a marker of eType 50, MarkerSpawnLocData): `kind` is the hash of a name of
+// the balance record SpawnLocTypes ("World_Monster_Composition_02", "Dungeon_Monster"). What a kind holds in a zone is
+// in no record: the game's server knows it. The sets are "<subzone> (Population...)" and "<scene> (Population...)".
+struct SceneSpawnPlace {
+	uint32_t kind = 0;
+	std::array<float, 3> position{};
+	std::array<float, 4> rotation{0, 0, 0, 1};
+	int32_t layer = -1, id = -1;
+	int32_t condition = -1;               // its marker set's snoCampaignEnableCondition, else -1
 };
 
 // S9 G6. A named locator: a marker of eType 10 with no actor, its dwHash the gbid_hash of its name
@@ -185,6 +199,7 @@ struct SceneLayout {
 	std::vector<SceneInstance> instances;
 	std::vector<SceneMarker> markers;
 	std::vector<SceneLocator> locators;   // G6
+	std::vector<SceneSpawnPlace> spawn_places;
 	std::vector<SceneTerrain> terrains;
 	std::vector<SceneLight> lights;
 	std::vector<SceneParticle> particles;
@@ -225,10 +240,19 @@ WorldLayout load_world(SnoStore &store, const TypeDefs &defs, int32_t id);
 // turns on (the server does), so the caller does: while `on`, a scene's labelled layer is read
 // only when its label is among `labels`. Off (as it begins): every layer is read. Layers
 // without a label are always read. Not for extra marker sets (a world's own layers).
+// One tile may stand twice in a dungeon with other layers on: a scene's number may carry a variant in its high byte
+// (scene_variant), whose labels are on besides. No SNO of the game reaches that byte (the highest is under 2^22).
 struct LayerLabels {
 	bool on = false;
 	std::set<uint32_t> labels;
+	std::map<int, std::set<uint32_t>> variants;
+	// marker sets made for a variant's scene that its arLayers does not list
+	std::map<int, std::vector<int32_t>> extra;
 };
+constexpr int SCENE_VARIANT_BITS = 24;
+inline int32_t scene_variant(int32_t scene, int variant) { return scene | (variant << SCENE_VARIANT_BITS); }
+inline int variant_of(int32_t scene) { return scene > 0 ? scene >> SCENE_VARIANT_BITS : 0; }
+inline int32_t scene_sno(int32_t scene) { return scene > 0 ? scene & ((1 << SCENE_VARIANT_BITS) - 1) : scene; }
 extern LayerLabels layer_labels;
 
 // From a SceneDefinition and its layers' MarkerSetDefinitions (already read).

@@ -54,6 +54,15 @@ Per tile the signal is noisy. Many closed edges are also walkable, because the f
 
 For a tile larger than one cell, the exit on a side is put on the cell-sized segment of that side with the most contact.
 
+**What the tile's map says.** Every tile has a map of where one walks (texture `mmap_<scene name>`). HYPOTHESIS: a side of such a larger tile that the record gives as an exit, but whose map is open nowhere within 2 m of the edge, is no exit. Two examples from the Monastery (539728):
+
+- `Zak_Mona_FLEX_POI_IGC_FIG_InariusChamber_01` (96 x 32 m) has type 15, all four sides. At x− it has a wall with a mural; its map shows only the last 32 m.
+- `Zak_Mona_NS_POI_MonasteryHallway_02` (128 x 32 m) has type 3. Its floor and its map end at 97 m, and past that there is only a backdrop 23 m down.
+
+**The exits' heights.** A tile's floor at an exit is found on its walk grid. The standing places are joined into regions, and only places where the map shows the tile count. HYPOTHESIS: tiles are built with their exits at height 0, and a transition tile (`TR8`) is left 8 m higher or lower. So of the regions at the exits, the one nearest to 0 is the floor. This leaves out the Monastery's backdrop and the walkable roofs 8 m over the halls of Kor Valar, both larger than the floor itself. For the exit of a transition that its floor does not reach (the way there is a climb), the region nearest to 8 m off counts.
+
+**How much of a dungeon can be walked to** (13 dungeons, 2 seeds each, from the entrance to every tile): all tiles in 9 of them, and all but one to three in the others.
+
 ## DG3. The generator (our design)
 
 A grid of 32 m cells. Cell (i, j) lies at x = 32 i, y = 32 j, and tiles are placed unrotated with their corner on the cell. A layout is built in six steps:
@@ -64,6 +73,12 @@ A grid of 32 m cells. Cell (i, j) lies at x = 32 i, y = 32 j, and tiles are plac
 4. **Branches**: 3 side walks of 1–3 cells from main path cells. Half of them end in an arena when the dungeon has one.
 5. **Fill**: every reserved cell gets a one-cell tile whose mask is exactly the set of its links. A straight cell (mask 3 or 12) is a transition tile 30 % of the time, and any cell is a POI tile 20 % of the time, when the pool has one with that mask; otherwise it is a filler.
 6. **Perimeter**: perimeter tiles on every empty cell next to the dungeon.
+
+**A dungeon's own rooms.** Some worlds list a pool with a single tile beside the common pools: `CSD_Frac_GaleValley_OldMines` has pool 763488 (the ambush tunnel) and 787899 (the last room). Those rooms hold the markers its quest names. OURS: such a tile is always placed, and so is every tile whose layer the quest in play names (`must` of `dungeon_layout`). A room with one exit is the end room when the dungeon has no boss room, else it goes beside the main path; a one-cell room with more exits goes on a path cell with the same links. The first attempt has 400 tries; if none places them all, the layout is made without this rule.
+
+**The rooms a quest leads through.** A quest may name several rooms of one dungeon, and one tile twice: 486212 goes through `Ancients_Ruins_NS_POI_HoldoutTunnel_01` with the layer of the petals, later through the same tile with that of the holdout. A room is therefore a tile with one label on. OURS: the rooms stand one after another along the main path in the order the quest's phases first name their markers. The side one comes in or leaves by is that of the edge the door named in the phase stands at (a door opened with no later marker of the room behind it is the way out). Two standings of a tile are told apart by a variant in the high byte of the scene's number, which no SNO reaches.
+
+**A layer its scene does not list.** 977404, `Ancients_Ruins_EW_POI_HoldoutTunnel_01 (CSD_Frac_Underworld_AncientCity_Holdout)`, holds the person and the doors of 486212 and is not in `arLayers` of scene 613452. OURS: a marker set named "<scene> (<layer>)" with the room's label is laid with the room.
 
 **Check.** Every exit of every placed tile must open onto a tile that has the opposite exit on the same cell boundary.
 
@@ -103,12 +118,13 @@ An example from `DGN_Step_ForgottenDepths` (447131), seed 7, path length 14:
 
 `dungeons <defs> 5` runs the generator with seeds 1–5 on all 804 worlds that have tile pools:
 
-- **3,988 of 4,020 runs give a layout**, and 797 worlds succeed with every seed. Over all runs, 121,790 joints are checked: none is wrong and no exit is left open.
+- **3,993 of 4,020 runs give a layout**. Over all runs, 124,564 joints are checked: none is wrong and no exit is left open.
 - Modes of the good runs:
-  - full layout: 3,825;
+  - full layout: 3,805;
+  - without its own rooms: 25;
   - without branches: 13;
   - end room on the entrance: 150;
-  - single room: 10.
+  - single room: 15.
 - In 405 of the good runs the entrance is a dead end of another pool.
 - 7 worlds fail:
   - five have pools that lack some one-exit or straight masks, so a dead end or corridor cannot be closed. Examples are the Askari city tiles of `CSD_Skov_Temis_SmugglersRun_01`, which have no one-exit tile, and `QST_Class_Warlock_DGN_02`;
@@ -143,3 +159,7 @@ An example from `DGN_Step_ForgottenDepths` (447131), seed 7, path length 14:
 | boss room (−80, −180) | 302 m |
 
 The paths cross tile joints along the main path, a branch and into the 64 × 64 m boss room. This confirms the sides of DG2 (N = x−, S = x+, E = y+, W = y−) on these joints. Two points in the boss room (its centre and (−110, −175)) are not walkable themselves.
+
+**Exits behind a closed door.** A tile's exit can open on a porch that an inner door parts from the hall (`Zak_Mona_EW_POI_HoldoutTunnel_01`, y- side, 6 by 5 m). It is a region of its own in the tile's walk grid, small beside the backdrop 15 m under the tile. Its floor is the exit's when it is within 4 m of the tile's zero and at least 2 m of the exit's edge long; transitions are left out (their second floor is 8 m off on purpose).
+
+**Order of the quest's rooms.** OURS: a room beside the main path comes before the rooms the quest goes to after it, since a hall may be shut till its fight is over. If no layout does it, the rooms are placed in any order; only then without them.

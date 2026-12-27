@@ -54,6 +54,8 @@ Measured over 800 scenes (`swprobe scenes <defs> 800`):
 
 **Locators.** A marker with `eType` 10, no `snoname` and a non-zero `dwHash` is a named place. `dwHash` is the `gbid_hash` of its lowercased name. Cutscenes put their objects and camera rig there (docs/10 M18). Scenes keep them in layers such as `(Cameras)` and `(IGC)`. Scene layouts list them as `locators`: hash, layer, position and rotation.
 
+**W3e. The editor's signs.** Actors `NPC_Prop_*` stand as `Symbol_AIProp`, a green disc. Most have the flag of W3c, a few (933795, a rake) do not. An actor whose appearance is named `Symbol_*` is not drawn.
+
 **W3b. Nested marker sets.** A marker naming a marker set (group 24) places that set: its instances, and in turn its own markers, up to depth 4. Each placed item takes the marker's transform:
 
 - p′ = P + R (S ∘ p);
@@ -69,6 +71,8 @@ The same 800 scenes now give:
 - all rotations are unit quaternions.
 
 These measurements back the composition rule. Markers of the other groups are not drawn: lights, effect groups, materials and sounds.
+
+**W3c. Terrain stamps.** Bit 4 of `dwMarkerFlags` on a marker that names a marker set. Of 71,008 such markers in the 3,975 `(Merged)` layers 15 have it, and each of their 6 sets (`Scos_Ruins_Overgrown_04`, `Skov_Drown_Stamp_Small_B`, `Underworld2`) holds one height field and nothing else, in a scene with a field of its own. HYPOTHESIS: a pattern the scene's field was made with. It is not placed: `Underworld2` (128 x 112 m, in `Frac_Underworld_N02_W01`) would bury the stairs of the scene beside it under 6 m of sand.
 
 ## W4. Terrain
 
@@ -429,9 +433,34 @@ Over 300 scenes: 279,978 blocks read, 349 invalid, and 48,686 plain (15%). The s
 
 `NavGrid` holds them as links. A search goes over them only when asked to (`nav_search` with `links`): the hero and a person who leads him do, all others do not. Ours: an end is the standing place within 2 m that is nearest in height, then across, nearer to its own end than to the other, and from which one can walk on to 400 places (the top of a heap to crawl under is none); one moves straight from place to place (`viewer/traversal.gd`).
 
+**W6y. Undrawn helpers and the ground under the cells.** Level designers lay helpers the game never draws.
+
+- **A plate that hangs.** `UberKit_Floor_4m` asked for in look 7, which has no material, hangs 1.5 m over the way through `Ancients_Ruins_NS_POI_HoldoutTunnel_01`. As a floor it closed the passage under it. A level face of a look that draws nothing (`look_draws`) is a floor only where no floor lies more than a step under it (`Laying.helper`). HYPOTHESIS.
+- **A ramp over stairs.** At the stairs of `Ancients_Ruins_N_Entrance_01`, the only way out of the tile, the cells drop by two voxels (1 m) over the whole width. `Nav_Walkable_Ramp_A_01` and `Nav_Walkable_Cube_A_01` lie there and fall smoothly from −2.2 to −2.6 m. `NavGrid::steps` (ours) allows a step of one voxel more than the climb where the noted ground heights differ by no more than the climb.
+
+**W6y2. What is there for its shadow.** The appearances named `ShadowBlocker...` only cast shadows (`07_appearances.md`), but they have collision meshes. One of them, 12 m wide, filled the doorway between two halls of Kor Valar's ramparts. Their collision is left out of the walk grid.
+
+**W6s2. Where a tile's map says nothing.** The map of a dungeon tile may leave out the way to one of its exits, or be empty altogether (`Protodun_Flooded_FLEX_POI_CSD_Hawe_ZakFortCrypts_DurielRoom_DownBelow`, 4 x 4 pixels). OURS (`NavGrid::open_unmapped`): where the map ends more than 10 m from an exit's edge, that end is left to the cells, and an empty map closes nothing.
+
+**W6o2. Setting someone down.** The nearest standing place to a shut gate may be the nook behind its wing. OURS: the hero is put at the nearest place from which 400 others can be walked to (`NavGrid::settle`).
+
+**W6t2. Doors in no wall.** A quest's layer may hold a `DesignKit_InvisibleDoor` to shut a way for a while; Kor Valar's (543930:217) stands 0.9 m under the floor of the hall. Opened as W6t has it, it dug a ditch across the hall. OURS: a door opens nothing where a way 1 m wide leads through it already, on a floor from 1 m under its foot to 1.5 m over it. All doors are therefore opened last, on the joined grid.
+
 **W6w. The floors of buildings.** A building's marker set may hold a height field of its own (a marker of `eType` 8, W4d) with materials such as `Frac_Terrain_Wood_Floor_A`: the boards of its inside. The hut `Frac_Building_Loraths_House_01` lays 11.7 x 14.7 m of them, 2.08 m over its origin, and has no other floor. `NavGrid::add_field` lays the triangles the game draws of such a field as floor, turned as the prefab is, before the walls, which win. The conditions of the prefab's marker decide whether it is there. HYPOTHESIS: what is drawn of the field is what one walks on.
 
 A scene's own smaller field may be turned and tilted as well, without a prefab: the walk before Kyovashad's cathedral (scene 75520) is one of 32 x 9 m with the rotation (-0.07, 0.19, 0.36, 0.91). `add_terrain` lays only fields that are not turned; the others go through `add_field` by their triangles.
+
+**W6z. The way over ground not read yet.** The scenes' minimap masks (`mmap_<scene name>`) hold the whole world's roads: 64 x 64 cells of 1.5 m to a scene, open where the mask is bright. OURS (`viewer/far_way.gd`): for a goal in a chunk that is not read, the shortest way over the masks of the scenes between, and two scenes round them, is found first (80 scenes: 2 s to read once, 54 ms to search); the walk grid then gives each piece of it that stands. A dark cell costs as much as 40 bright ones, so a gate or a climb the mask leaves dark is crossed only where there is no other way. From Kyovashad's cathedral to Kor Valar: 392 cells, none dark.
+
+**W6z. Where monsters stand.** Marker sets named `<subzone> (Population...)` and `<scene> (Population...)` hold markers of `eType` 50 with `MarkerSpawnLocData`: 96,890 in 1,591 sets. `gbidSpawnLocType` is the hash of a name of the balance record 145011 (`SpawnLocTypes`): `World_Monster_Composition_01` to `_08`, `World_Wildlife_Composition_01`, `Dungeon_Monster` and others. A subzone's level areas are in its record (group 80, `arLevelAreas`); its population sets are not among its `arWorldMarkerSets` and are found by name. A set may have its own `snoCampaignEnableCondition`.
+
+One marker is one monster. In 14 subzones the markers less than 4 m apart make 1,149 groups; 1,138 of them are of one kind alone, with 1 to 6 markers, and the next group is 19 m off (median). So a group of markers is a pack and the number of its kind says which of the subzone's packs it is (HYPOTHESIS). What a pack is made of is in no record we know. OURS: `viewer/population.json` gives each subzone and each tile set its families, chosen by the monsters' names in the subzone's own layers and by the family its bounties name; `viewer/population.gd` puts the packs down round the hero, and the rules `population.*` say how many, how near and when a pack comes back.
+
+The places of a tile (`Dungeon_Monster`) lie 3 m apart over its whole floor, so they say where a monster may stand, not how many there are. OURS: groups of at most 3, at least 30 m apart.
+
+**W6z2. Graveyards.** Actor 233126 (`Graveyard`, gizmo type 86), 309 of them in the layers `<subzone> (...Graveyards)` of two regions. OURS: a hero who falls in the open world rises at the nearest.
+
+**W6z3. Layers of the subzones on the way.** The way into the Orbei Monastery stands in `Step_WesternFlats (OrbeiPrivate)`, which neither its subzone's `arWorldMarkerSets` nor any quest names. When the hero walks into a subzone the viewer puts down the sets its record lists for this world and those named `<subzone> (...)` whose `snoCampaignEnableCondition` holds.
 
 ## W7. Lights
 

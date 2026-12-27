@@ -1,0 +1,131 @@
+# The way to a place far off in an open world, over ground that is not read yet. The game's own map tells it: every
+# scene has a minimap mask (texture mmap_<scene name>, W6s in docs/09), bright where one walks. The masks of the scenes
+# between the hero and the place, and of MARGIN scenes round them, make one coarse grid; the shortest way over it is what
+# he follows, and the walk grid of the scenes that stand gives each piece of it exactly (hero.gd _far_place).
+# OURS, all of it: the server's hero walks no further than he is shown. Where the masks part two places (a climb, a gate
+# drawn shut) the way goes over dark cells all the same, each as dear as CLOSED bright ones.
+extends RefCounted
+
+const Rules = preload("res://viewer/rules.gd")
+const N := 64                  # cells to a side of a scene: 1.5 m each
+const MARGIN := 2              # scenes round those between
+const CLOSED := 40.0
+const READ_AT_ONCE := 6        # masks to one job of the worker
+
+static var _ids := {}          # scene's name -> its mask
+static var _cells := {}        # scene -> PackedByteArray of N x N, 1 where open; empty: it has no mask (all open)
+
+var to := Vector3.INF          # the place
+var route := PackedVector2Array()
+var ready := false             # `route` is the way to `to` (empty: none)
+signal found
+
+
+# The scenes in the oblong round `a` and `b`: [{scene, rect}].
+static func between(chunks: Array, a: Vector2, b: Vector2) -> Array:
+	var side := 0.0
+	for c in chunks:
+		side = maxf(side, (c.rect as Rect2).size.x)
+	var box := Rect2(a, Vector2.ZERO).expand(b).grow(side * MARGIN)
+	return chunks.filter(func(c): return box.intersects(c.rect))
+
+
+# On the storage's worker: the masks of these scenes.
+static func read(storage, scenes: Array) -> void:
+	if _ids.is_empty():
+		for e in storage.toc_entries(44):
+			if String(e.name).begins_with("mmap_"):
+				_ids[String(e.name).trim_prefix("mmap_")] = int(e.id)
+	var open: int = Rules.whole("world.mask_open", 77)
+	for scene in scenes:
+		var out := PackedByteArray()
+		var id := int(_ids.get(String(storage.sno_info(int(scene)).get("name", "")), -1))
+		var d: Dictionary = storage.texture_image(id, 0) if id > 0 else {}
+		if not d.is_empty():
+			var w := int(d.width)
+			var h := int(d.height)
+			var px: PackedByteArray = d.rgba
+			out.resize(N * N)
+			# the mask's column runs along +y, its row along +x
+			for y in N:
+				var col := mini(w - 1, int((y + 0.5) / N * w))
+				for x in N:
+					out[y * N + x] = 1 if px[(mini(h - 1, int((x + 0.5) / N * h)) * w + col) * 4] >= open else 0
+		_cells[int(scene)] = out
+
+
+## Looks for the way from `from` to `target` in the world of `chunks` ([{scene, rect}]); `found` when it is there.
+func ask(game, asker: Node, chunks: Array, from: Vector3, target: Vector3) -> void:
+	to = target
+	ready = false
+	route = PackedVector2Array()
+	var some := between(chunks, Vector2(from.x, from.y), Vector2(target.x, target.y))
+	var lack := []
+	for c in some:
+		if not _cells.has(int(c.scene)) and not (int(c.scene) in lack):
+			lack.append(int(c.scene))
+	for i in range(0, lack.size(), READ_AT_ONCE):
+		var part := lack.slice(i, i + READ_AT_ONCE)
+		var done := [false]
+		game.run_soon(asker, func():
+			read(game.storage, part)
+			return true, func(_r): done[0] = true)
+		while not done[0]:
+			await asker.get_tree().process_frame
+			if not is_instance_valid(asker) or not asker.is_inside_tree() or to != target:
+				return
+	var out := [PackedVector2Array()]
+	var task := WorkerThreadPool.add_task(func(): out[0] = way(some, _cells, Vector2(from.x, from.y), Vector2(target.x, target.y)))
+	while not WorkerThreadPool.is_task_completed(task):
+		await Engine.get_main_loop().process_frame
+	WorkerThreadPool.wait_for_task_completion(task)
+	if to != target or not is_instance_valid(asker):
+		return
+	route = out[0]
+	ready = true
+	found.emit()
+
+
+# The way over the masks, a point a cell; empty when no scene holds one of its ends.
+static func way(chunks: Array, cells: Dictionary, a: Vector2, b: Vector2) -> PackedVector2Array:
+	if chunks.is_empty():
+		return PackedVector2Array()
+	var all: Rect2 = chunks[0].rect
+	for c in chunks:
+		all = all.merge(c.rect)
+	var step: float = (chunks[0].rect as Rect2).size.x / N
+	var g := AStarGrid2D.new()
+	g.region = Rect2i(0, 0, int(round(all.size.x / step)), int(round(all.size.y / step)))
+	g.default_compute_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+	g.default_estimate_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+	g.update()
+	g.fill_solid_region(g.region, true)
+	for c in chunks:
+		var at := Vector2i(((c.rect as Rect2).position - all.position) / step + Vector2(0.5, 0.5))
+		g.fill_solid_region(Rect2i(at, Vector2i(N, N)), false)
+		var m: PackedByteArray = cells.get(int(c.scene), PackedByteArray())
+		if m.is_empty():
+			continue
+		for i in N * N:
+			if m[i] == 0:
+				g.set_point_weight_scale(at + Vector2i(i % N, i / N), CLOSED)
+	var from := Vector2i((a - all.position) / step)
+	var goal := Vector2i((b - all.position) / step)
+	if not g.is_in_boundsv(from) or not g.is_in_boundsv(goal) or g.is_point_solid(from) or g.is_point_solid(goal):
+		return PackedVector2Array()
+	var out := PackedVector2Array()
+	for p in g.get_id_path(from, goal):
+		out.append(all.position + (Vector2(p) + Vector2(0.5, 0.5)) * step)
+	return out
+
+
+## The place on the way nearest to `p`: its number, -1 when it is more than `reach` metres off.
+func near(p: Vector2, reach := 40.0) -> int:
+	var best := -1
+	var best_d := reach * reach
+	for i in route.size():
+		var d := route[i].distance_squared_to(p)
+		if d < best_d:
+			best_d = d
+			best = i
+	return best

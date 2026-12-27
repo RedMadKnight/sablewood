@@ -69,7 +69,7 @@ void put_chunk(Out &o, const NavChunk &c) {
 	o.one(c.scene);
 	for (float v : c.position) o.one(v);
 	for (float v : c.rotation) o.one(v);
-	o.one(int32_t(c.mask_w)), o.one(int32_t(c.mask_h)), o.one(c.mask_size), o.one(c.mask_open);
+	o.one(int32_t(c.mask_w)), o.one(int32_t(c.mask_h)), o.one(c.mask_size), o.one(c.mask_size_y), o.one(c.mask_open);
 	o.many(c.mask);
 }
 
@@ -104,6 +104,13 @@ std::vector<uint8_t> nav_part_bytes(const NavPieces::Kept &k) {
 		for (auto &w : l.way)
 			for (float v : w) o.one(v);
 	}
+	o.one(uint64_t(p.doors.size()));
+	for (auto &d : p.doors) {
+		for (auto *a : {&d.center, &d.extent, &d.position, &d.scale, &d.chunk})
+			for (float v : *a) o.one(v);
+		for (auto *a : {&d.rotation, &d.chunk_rotation})
+			for (float v : *a) o.one(v);
+	}
 	o.one(uint8_t(p.heights ? 1 : 0));
 	if (p.heights) o.many(p.heights->places), o.many(p.heights->off);
 	return std::move(o.b);
@@ -117,7 +124,7 @@ std::shared_ptr<const NavPieces::Kept> nav_part_of(const uint8_t *data, size_t s
 	i.one(c.scene);
 	for (float &v : c.position) i.one(v);
 	for (float &v : c.rotation) i.one(v);
-	i.one(w), i.one(h), i.one(c.mask_size), i.one(c.mask_open);
+	i.one(w), i.one(h), i.one(c.mask_size), i.one(c.mask_size_y), i.one(c.mask_open);
 	c.mask_w = w, c.mask_h = h;
 	i.many(c.mask);
 	for (size_t n = i.count(5); n-- > 0 && i.good;) {
@@ -157,6 +164,13 @@ std::shared_ptr<const NavPieces::Kept> nav_part_of(const uint8_t *data, size_t s
 		l.way.resize(i.count(12));
 		for (auto &at : l.way)
 			for (float &v : at) i.one(v);
+	}
+	p.doors.resize(i.count(92));
+	for (auto &d : p.doors) {
+		for (auto *a : {&d.center, &d.extent, &d.position, &d.scale, &d.chunk})
+			for (float &v : *a) i.one(v);
+		for (auto *a : {&d.rotation, &d.chunk_rotation})
+			for (float &v : *a) i.one(v);
 	}
 	uint8_t has = 0;
 	i.one(has);

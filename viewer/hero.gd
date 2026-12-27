@@ -891,6 +891,7 @@ func _ground_hits(o: Vector3, d: Vector3) -> Array:
 const FAR_STEP := 8.0
 var chunks = null                 # the scene viewer (scenes.gd), when the world comes by chunks
 var far_target := Vector3.INF     # the target still out of the grid
+var far_ahead := Vector3.INF      # where the way to it leaves the grid (INF: not known)
 
 
 func _on_grid_changed() -> void:
@@ -898,8 +899,32 @@ func _on_grid_changed() -> void:
 		go_to(far_target, true)
 
 
-# The place in the grid that lies farthest towards the target; null when there is none.
+const FarWay = preload("res://viewer/far_way.gd")
+var _far_way := FarWay.new()
+
+# The place in the grid that lies farthest along the way the world's map shows (far_way.gd), or farthest straight
+# towards the target where the map shows none; null when there is none, false while the way is being looked for.
 func _far_place(target: Vector3):
+	if _far_way.to != target or _far_way.ready and not _far_way.route.is_empty() and _far_way.near(Vector2(position.x, position.y)) < 0:
+		if not _far_way.found.is_connected(_on_grid_changed):
+			_far_way.found.connect(_on_grid_changed)
+		_far_way.ask(get_node("/root/Game"), self, chunks.world_chunks, position, target)
+	if not _far_way.ready:
+		return false
+	var i: int = _far_way.near(Vector2(position.x, position.y))
+	var best = null
+	far_ahead = Vector3.INF
+	while i >= 0 and i < _far_way.route.size():
+		var p := Vector3(_far_way.route[i].x, _far_way.route[i].y, position.z)
+		if chunks.chunk_missing_at(p):
+			far_ahead = p
+			break
+		var f = storage.nav_floor(p, 3)
+		if f != null:
+			best = f
+		i += 4
+	if best != null and Vector2(best.x, best.y).distance_to(Vector2(position.x, position.y)) > 1.0:
+		return best
 	var d := target - position
 	var n := int(d.length() / FAR_STEP)
 	for k in range(n, 0, -1):
@@ -917,6 +942,8 @@ func go_to(target: Vector3, far := false) -> void:
 	if far and chunks != null and chunks.chunk_missing_at(target):
 		far_target = target
 		var f = _far_place(target)
+		if f is bool:
+			return   # asked again when the way is there (_on_grid_changed)
 		if f == null:
 			_drop_way()
 			print("hero: the target %s lies in a chunk not read yet; no ground towards it" % target)

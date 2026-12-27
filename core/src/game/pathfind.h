@@ -42,6 +42,14 @@ struct NavHeights {
 // of three, whatever stood there before: nothing; `known` but not `forced`: it gets the part's value
 // where nothing said otherwise (cells, terrain, floors' headroom); `forced`: the part's value wins (floors,
 // walls, passages). So parts added in the order they would have been laid in give the same grid.
+// A door of a chunk or a layer (W6t), opened once the whole grid is laid (NavGrid::open_doors).
+struct NavDoor {
+	std::array<float, 3> center{}, extent{}, position{};
+	std::array<float, 4> rotation{0, 0, 0, 1};
+	std::array<float, 3> scale{1, 1, 1}, chunk{};
+	std::array<float, 4> chunk_rotation{0, 0, 0, 1};
+};
+
 struct NavPiece {
 	struct Level {
 		int level;
@@ -54,6 +62,7 @@ struct NavPiece {
 	std::map<uint32_t, size_t> obstacle_flags;
 	size_t floor_voxels = 0;
 	std::vector<NavLink> links;      // W6v
+	std::vector<NavDoor> doors;      // W6t
 	std::shared_ptr<const NavHeights> heights;   // shared with the grids it is laid in
 	size_t bytes() const { return (heights ? heights->bytes() : 0) + keys.capacity() * 8 + from.capacity() * 4 + levels.capacity() * sizeof(Level) + closed.capacity() * 8; }
 };
@@ -102,6 +111,9 @@ public:
 		const std::vector<CollisionMesh> *meshes = nullptr;
 		std::function<std::array<float, 3>(std::array<float, 3>)> place;
 		bool floors = false;
+		// A level-building helper nothing is drawn of: a floor where there is none, but it takes no room from over a
+		// floor more than a step under it (UberKit_Floor_4m, 1.5 m over the way through Ancients_Ruins_NS_POI_HoldoutTunnel_01).
+		bool helper = false;
 		int pass = 0;                       // 0 the floors, 1 the walls
 		size_t mesh = 0, triangle = 0;      // where the pass stands
 		size_t set = 0;                     // voxels set so far
@@ -135,7 +147,13 @@ public:
 	// docs/11 HUD). Columns under a pixel below `open_from` take no standing place, whatever the
 	// cells, terrain or props' floors say (cliffs, roofs, ground behind fences). Returns the
 	// columns closed. Scenes placed unturned only.
-	size_t close_by_mask(const std::array<float, 2> &origin, float size, int w, int h, const uint8_t *mask, uint8_t open_from);
+	size_t close_by_mask(const std::array<float, 2> &origin, const std::array<float, 2> &size, int w, int h, const uint8_t *mask, uint8_t open_from);
+
+	// A tile's mask where its map leaves out the way to one of its exits: those rows or columns are made open, so that the
+	// cells alone decide there. `sides`: the tile's exits (1 x-, 2 x+, 4 y+, 8 y-). The map of the Inarius chamber
+	// (Zak_Mona_FLEX_POI_IGC_FIG_InariusChamber_01, 96 x 32 m) shows the upper room alone, not the 70 m of stairs up to it.
+	// Ours: from UNMAPPED m between the edge and the first open place. A mask with nothing open closes nothing.
+	static void open_unmapped(std::vector<uint8_t> &mask, int w, int h, float size_x, float size_y, int sides, uint8_t open_from);
 
 	// W6t. A door's box (centre and half sizes in the door's space, placed as a prop is): the
 	// columns under it get a floor at the box's bottom (at the door's own place, when the box
@@ -143,6 +161,8 @@ public:
 	// wall's own collision closes the doorway). The box's width (y) is taken less `jamb` each side;
 	// its depth (x) is at least `depth`, to reach the floors on both sides of the wall. Returns the
 	// columns opened.
+	std::vector<NavDoor> doors;
+	size_t open_doors();   // the columns opened; `doors` are gone
 	size_t open_passage(const std::array<float, 3> &center, const std::array<float, 3> &extent, const std::array<float, 3> &ipos,
 						const std::array<float, 4> &irot, const std::array<float, 3> &iscale, const std::array<float, 3> &position,
 						const std::array<float, 4> &rotation, float depth, float jamb);
@@ -168,10 +188,18 @@ public:
 	bool free(int x, int y, int z) const;   // false when unknown
 	bool solid(int x, int y, int z) const;  // false when unknown
 	bool standable(int x, int y, int z) const;
+	// Ours (W6y): whether one steps between two places side by side `climb` voxels apart, or one more where the cells
+	// stand higher than the ground itself: the upper column's topmost noted height (a ramp laid over the stairs) is
+	// then within `climb` of the lower one's.
+	bool steps(int x, int y, int z, int x2, int y2, int z2) const;
+	bool top_height(int x, int y, int z, float &height) const;   // the topmost noted height from a voxel over z to 3 under it
 
 	// The standing place nearest to a point in metres: up to `reach` columns away across, at any
 	// height (nearness across weighs far more than height). Returns false when there is none.
 	bool snap(const std::array<float, 3> &p, std::array<int, 3> &out, int reach = 6) const;
+	// As snap, of the places from which one can walk on (LINK_ROOM of them at least); false when there is none. For
+	// setting someone down: the nearest place to a shut gate may be the nook behind its wing. Ours.
+	bool settle(const std::array<float, 3> &p, std::array<int, 3> &out, int reach) const;
 
 	struct Found;
 	// A path between two points in metres: the centre of the floor of each standing place on it,

@@ -1,5 +1,6 @@
 #include "nav_build.h"
 
+#include <cstdlib>
 #include <chrono>
 #include <cmath>
 #include <utility>
@@ -14,7 +15,7 @@ const double READ_BY = 0.25;
 const char *const NAMES[] = {"cells", "scene", "ground", "scene collision read", "scene collision", "props", "blockers", "passages", "layers read", "parts joined", "end"};
 bool same_place(const NavChunk &a, const NavChunk &b) {
 	return a.scene == b.scene && a.position == b.position && a.rotation == b.rotation && a.mask_w == b.mask_w && a.mask_h == b.mask_h &&
-		   a.mask_size == b.mask_size && a.mask_open == b.mask_open && a.mask == b.mask;
+		   a.mask_size == b.mask_size && a.mask_size_y == b.mask_size_y && a.mask_open == b.mask_open && a.mask == b.mask;
 }
 }  // namespace
 
@@ -44,6 +45,7 @@ bool NavBuild::step(double ms) {
 		was = stage_;
 		if (!one(enough, late) || (enough && enough())) break;
 	}
+	if (done()) passages += grid_->open_doors();
 	++steps;
 	if (double took = since(t0); took > longest) longest = took, longest_in = NAMES[int(was)];
 	return done();
@@ -148,7 +150,7 @@ bool NavBuild::one(const std::function<bool()> &enough, const std::function<bool
 		size_t mask_closes = 0;
 		// W6s: the scene's minimap mask closes what the game's map shows as no way (a turned scene's is left out)
 		if (!c.mask.empty() && std::abs(c.rotation[3]) > 0.9999f && c.mask_w > 0 && c.mask_h > 0 && c.mask.size() >= size_t(c.mask_w) * size_t(c.mask_h))
-			mask_closes = grid_->close_by_mask({c.position[0], c.position[1]}, c.mask_size, c.mask_w, c.mask_h, c.mask.data(), c.mask_open);
+			mask_closes = grid_->close_by_mask({c.position[0], c.position[1]}, {c.mask_size, c.mask_size_y > 0 ? c.mask_size_y : c.mask_size}, c.mask_w, c.mask_h, c.mask.data(), c.mask_open);
 		if (!pieces_) closed += mask_closes;   // (else counted as the parts are joined)
 		const std::vector<NavCell> *cells = src_.cells(c.scene);
 		ms_cells += since(t0);
@@ -216,11 +218,10 @@ bool NavBuild::one(const std::function<bool()> &enough, const std::function<bool
 	case Stage::Passages: {
 		// W6t: doors are ways through the walls they stand in (the wall's collision closes the doorway;
 		// the door itself is an actor, kept out of the hero's way by its body until it opens).
-		// Ours: the floor reaches PASSAGE_DEPTH m to each side of the door, the jambs take PASSAGE_JAMB m.
-		const float PASSAGE_DEPTH = 1.0f, PASSAGE_JAMB = 0.25f;
 		if (item_ < layout_->passages.size()) {
 			auto &b = layout_->passages[item_++];
-			passages += grid_->open_passage(b.center, b.extent, b.position, b.rotation, b.scale, pos_, rot_, PASSAGE_DEPTH, PASSAGE_JAMB);
+			// (whether it has to be opened is seen once all is joined: open_doors)
+			grid_->doors.push_back({b.center, b.extent, b.position, b.rotation, b.scale, pos_, rot_});
 		} else if (item_ < layout_->passages.size() + layout_->traversals.size()) {
 			traverse(layout_->traversals[item_++ - layout_->passages.size()]);
 		} else if (in_layers_) {
@@ -287,6 +288,8 @@ bool NavBuild::props(const std::function<bool()> &enough, const std::function<bo
 				it = known_.emplace(in.appearance, &src_.collision(in.appearance)).first;
 			}
 			if (it->second->empty() || !grid_->begin_obstacles_placed(laying_, *it->second, in.position, in.rotation, in.scale, pos_, rot_)) continue;
+			// (only another look than the first is asked about: it means reading the record)
+			laying_.helper = in.look_index > 0 && src_.drawn && !src_.drawn(in.appearance, in.look_index);
 			laying_on_ = true;
 		}
 		if (!grid_->lay(laying_, enough)) return false;

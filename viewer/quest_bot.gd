@@ -44,6 +44,9 @@ var _asked := 0.0          # s until the way is asked for again
 var _counted := 0
 var _foe = null
 var _foe_life := 0.0
+var _falls := 0            # in this phase
+var _far_counted := false  # `_best` is a length of a far way
+const KEPT_AFTER := 4      # falls in one phase after which he is no longer let fall there: the quests are tested, not his fencing
 var _foe_still := 0.0
 var _left_foes := {}       # foes he gave up on (node ids)
 var _down := false
@@ -62,7 +65,7 @@ func _say(s: String) -> void:
 
 
 func _blank() -> Dictionary:
-	return {"stuck": 0, "carried": 0, "stood_in": 0, "deaths": 0, "kills": 0, "phases": 0}
+	return {"stuck": 0, "carried": 0, "stood_in": 0, "deaths": 0, "helps": 0, "kills": 0, "phases": 0}
 
 
 func _process(dt: float) -> void:
@@ -100,6 +103,7 @@ func _tick(dt: float) -> void:
 		_fresh()
 		_tried = 0
 		_left_foes.clear()
+		_falls = 0
 		if _uid >= 0:
 			_keep_point(_quest, _uid)
 	if _uid < 0:
@@ -110,8 +114,19 @@ func _tick(dt: float) -> void:
 			_down = true
 			_sum.deaths += 1
 			_say("fell at %s in phase %d" % [hero.position.snapped(Vector3.ONE * 0.1), _uid])
+			# from the second fall in one phase on he is given his potions back, as a player would go and fetch them
+			_falls += 1
+			if _falls >= 2 and play.get("inventory") != null:
+				play.inventory.add_potions(int(play.inventory.potions_max))
+				_say("HELP quest %d phase %d: potions refilled after fall %d" % [_quest, _uid, _falls])
 		return
 	_down = false
+	if _falls >= KEPT_AFTER and hero.life < hero.life_max:   # (said once, below)
+		if _falls < 1000:
+			_falls = 1000
+			_sum.helps += 1
+			_say("HELP quest %d phase %d: his life is kept up from now on, he fell %d times here" % [_quest, _uid, KEPT_AFTER])
+		hero.life = hero.life_max
 	if _last != Vector3.INF:
 		_walked += minf(_last.distance_to(hero.position), 5.0)
 	_last = hero.position
@@ -155,6 +170,17 @@ func _better(hero, dt: float) -> void:
 		return
 	_better_in = 5.0
 	var inv = play.inventory
+	# the bag near full: what is no better than the worn is thrown out (a player would go and sell it)
+	if inv != null and play.items != null and inv.free_cells(inv.TAB_GEAR) < 4:
+		var out := 0
+		for i in inv.cells(inv.TAB_GEAR).size():
+			var it: Dictionary = inv.cell(inv.TAB_GEAR, i)
+			var s: String = inv._pick_slot(it) if not it.is_empty() else ""
+			if it.is_empty() or (s != "" and _worth(it) > _worth(inv.equipped.get(s, {}))):
+				continue
+			inv.remove(inv.TAB_GEAR, i)
+			out += 1
+		_say("the bag is full: %d things no better than the worn thrown out" % out)
 	if inv != null and play.items != null:
 		for i in inv.cells(inv.TAB_GEAR).size():
 			var inst: Dictionary = inv.cell(inv.TAB_GEAR, i)
@@ -202,9 +228,12 @@ func _idle(dt: float, why: String) -> void:
 # With `beside`: then what is shown to the player beside them (the gate of the world a phase waits to be entered).
 func _wanted(r, beside := false) -> Array:
 	var sets := []
-	var into_world: bool = r._wanted_world(_uid) > 0
-	var for_item: bool = r.phases[_uid].get("arCallbackSets", []).any(func(cs): return cs.get("arCallbacks", []).any(func(c): return _type(c) == 18 and int(r.counts.get(int(c.dwUID), 0)) == 0))
-	for cs in r.phases[_uid].get("arCallbackSets", []):
+	var uid: int = _uid if r == play.runner else int(r.current)      # (a small quest's runner has a phase of its own)
+	if not r.phases.has(uid):
+		return []
+	var into_world: bool = r._wanted_world(uid) > 0
+	var for_item: bool = r.phases[uid].get("arCallbackSets", []).any(func(cs): return cs.get("arCallbacks", []).any(func(c): return _type(c) == 18 and int(r.counts.get(int(c.dwUID), 0)) == 0))
+	for cs in r.phases[uid].get("arCallbackSets", []):
 		var open := []
 		for cb in cs.get("arCallbacks", []):
 			if int(r.counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)):
@@ -224,12 +253,29 @@ func _wanted(r, beside := false) -> Array:
 	return out
 
 
+# The runner of a small quest the phase waits to be done (event 41); null when there is none under way.
+func _small(r):
+	if r.get("side") == null or not is_instance_valid(r.side):
+		return null
+	for cb in _wanted(r):
+		if _type(cb) != 41:
+			continue
+		for f in cb.tScriptMessageMap.get("arEventFilters", []):
+			for pf in f.get("pMessageFilter", []):
+				if pf is Dictionary and pf.has("snoQuest"):
+					var s = r.side.sides.get(r._sno(pf.snoQuest))
+					if s != null and is_instance_valid(s) and int(s.current) >= 0:
+						return s
+	return null
+
+
 func _type(cb: Dictionary) -> int:
 	return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
 
 
 func _is_foe(hero, a: Dictionary) -> bool:
 	return hero.ambient.harmable(a) and not a.has("breaks") and a.get("player") != null and float(hero.ambient.life_of(a)) > 0.0 \
+		and not (a.has("life_floor") and float(a.life_floor) > 0.0 and float(a.get("life", a.life_floor + 1.0)) <= float(a.life_floor)) \
 		and not (hero.combat.monster(int(a.get("actor", -1))) as Dictionary).is_empty()
 
 
@@ -237,7 +283,8 @@ func _is_foe(hero, a: Dictionary) -> bool:
 func _choose_foe(hero, r):
 	var kills := []
 	var groups := []
-	for cb in _wanted(r):
+	var small = _small(r)
+	for cb in _wanted(r) + (_wanted(small) if small != null else []):
 		if _type(cb) == 0:
 			kills.append(cb)
 		elif _type(cb) == 45:
@@ -251,7 +298,7 @@ func _choose_foe(hero, r):
 		if not is_instance_valid(a.get("node")) or _left_foes.has((a.node as Node3D).get_instance_id()):
 			continue
 		var d: float = (a.node as Node3D).position.distance_to(hero.position)
-		if d >= best_d or d > FOE_NEAR and kills.is_empty() and groups.is_empty() or not _is_foe(hero, a):
+		if d >= best_d or d > FOE_NEAR and kills.is_empty() and groups.is_empty() or not _is_foe(hero, a) or hero.combat.barred(a, hero.position):
 			continue
 		if d > FOE_NEAR and not Game.busy:
 			var g: Array = r._groups_of(a) if not a.has("actor_groups") else a.actor_groups
@@ -267,6 +314,8 @@ func _choose_foe(hero, r):
 	return best
 
 
+var _foe_far := INF
+
 func _fight(hero, r, dt: float) -> bool:
 	if hero.get("combat") == null or hero.ambient == null:
 		return false
@@ -278,15 +327,18 @@ func _fight(hero, r, dt: float) -> bool:
 			hero.hold_attack = false
 			return false
 		_foe_life = hero.ambient.life_of(_foe)
+		_foe_far = hero.position.distance_to((_foe.node as Node3D).position)
 		_foe_still = 0.0
 		hero.interact_with = null
 	var life: float = hero.ambient.life_of(_foe)
-	if life < _foe_life:
+	var far: float = hero.position.distance_to((_foe.node as Node3D).position)
+	if life < _foe_life or far < _foe_far - 2.0:      # (a blow struck, or nearer than ever)
 		_foe_life = life
+		_foe_far = minf(_foe_far, far)
 		_foe_still = 0.0
 		_still = 0.0
 	else:
-		_foe_still += dt
+		_foe_still += dt * (0.25 if hero.moving else 1.0)      # (the way to it may be long)
 	if _foe_still > STUCK_AFTER:
 		var n: Node3D = _foe.node
 		_say("STUCK on a foe: actor %d (%s) at %s, %.1f m away, life %.0f: left alone" % [int(_foe.actor), String(r.storage.sno_info(int(_foe.actor)).get("name", "?")),
@@ -297,6 +349,16 @@ func _fight(hero, r, dt: float) -> bool:
 		hero.hold_attack = false
 		hero.attack_target = null
 		return true
+	# a heavy blow about to land (a brute's slam) is evaded, as a player would
+	if hero.evade_block() == "":
+		for a in hero.ambient.actors:
+			var f = a.get("fight")
+			if not (f is Dictionary) or String(f.get("state", "")) != "swing" or not (f.get("atk") is Dictionary) or float(f.get("blow", -1.0)) < 0.0 or float(f.blow) > 0.25 \
+					or not is_instance_valid(a.get("node")) or (a.node as Node3D).position.distance_to(hero.position) > float(f.atk.reach) + 2.0:
+				continue
+			if hero.combat.stats.monster_damage(float(f.atk.scalar), int(hero.level)) > float(hero.life_max) * 0.3:
+				hero.act("evade")
+				return true
 	hero.hold_attack = true
 	if hero._in_reach(_foe) and hero.attacking <= 0.0:
 		for slot in hero.skills.size():
@@ -371,6 +433,11 @@ func _buy(r) -> bool:
 func _goal(hero, r) -> Dictionary:
 	if int(r._led_uid) == _uid and r._led is Dictionary and is_instance_valid(r._led.get("node")):
 		return {"at": (r._led.node as Node3D).position, "actor": null, "why": "follows the one who leads", "keep": 3.0}
+	var small = _small(r) if r == play.runner else null
+	if small != null:
+		var g := _goal(hero, small)
+		if not g.is_empty():
+			return g
 	for cb in _wanted(r, true):
 		var type := _type(cb)
 		var mk: String = r._marker_of(cb)
@@ -421,6 +488,15 @@ func _walk(hero, r, dt: float) -> void:
 		_best = INF
 		_asked = 0.0
 	var d: float = hero.position.distance_to(at)
+	if hero.far_target != Vector3.INF and not hero._far_way.ready and Game.busy:
+		_still = 0.0        # the map of the way is being read
+	if hero.far_target != Vector3.INF and hero._far_way.ready:   # a far goal: how much of the way there is left
+		var i: int = hero._far_way.near(Vector2(hero.position.x, hero.position.y))
+		if i >= 0:
+			d = maxf(d, float(hero._far_way.route.size() - i) * 1.5)
+			if _best == INF or not _far_counted:
+				_best = d + 2.0
+	_far_counted = hero.far_target != Vector3.INF
 	if d < _best - 1.0:
 		_best = d
 		_still = 0.0
@@ -428,12 +504,15 @@ func _walk(hero, r, dt: float) -> void:
 		return
 	if _asked <= 0.0 and not hero.moving:
 		_asked = 1.5
-		if g.get("actor") != null:
+		if g.why == "the way out" and not play._way_out_armed and d < 4.0:
+			_side += 1      # he came in by it: a few metres off first, as a player would
+			hero.go_to(hero.position + Vector3(cos(_side * 2.4), sin(_side * 2.4), 0) * 5.0)
+		elif g.get("actor") != null:
 			hero.interact_with = g.actor
 			if hero._use_if_near():
 				_asked = 4.0
 			else:
-				hero.go_to((g.actor.node as Node3D).position)
+				hero.go_to((g.actor.node as Node3D).position, true)   # (he stands in the world in play, near or far)
 		else:
 			hero.go_to(at, r.target_world > 0 and r.target_world == int(play.view.auto_world))
 	if _still > STUCK_AFTER:
@@ -555,8 +634,8 @@ func _on_killed(_a: Dictionary) -> void:
 
 func _on_finished() -> void:
 	_done += 1
-	_say("QUEST %d done in %d s: %d phases, %.0f m walked, %d kills, %d deaths, %d times stuck, %d carried, %d stood in for" % [_quest, (Time.get_ticks_msec() - _began) / 1000,
-		_sum.phases, _walked, _sum.kills, _sum.deaths, _sum.stuck, _sum.carried, _sum.stood_in])
+	_say("QUEST %d done in %d s: %d phases, %.0f m walked, %d kills, %d deaths (life kept up in %d phases), %d times stuck, %d carried, %d stood in for" % [_quest, (Time.get_ticks_msec() - _began) / 1000,
+		_sum.phases, _walked, _sum.kills, _sum.deaths, _sum.helps, _sum.stuck, _sum.carried, _sum.stood_in])
 	if leave_after > 0 and _done >= leave_after:
 		_say("DONE")
 		get_tree().quit()

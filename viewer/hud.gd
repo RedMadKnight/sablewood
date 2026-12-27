@@ -1049,8 +1049,8 @@ func _read_tiles() -> void:
 			continue
 		var o: Vector3 = (h as Node3D).position
 		var at := Vector2(o.x, o.y)
-		var side := float(h.get_meta("scene_size", 96.0))
-		squares.append(Rect2(at, Vector2(side, side)))
+		var side: Vector2 = h.get_meta("scene_size", Vector2(96.0, 96.0))
+		squares.append(Rect2(at, side))
 		wanted.append([String(h.get_meta("scene_name")), at, side, h.get_instance_id()])
 		_first_tiles[h.get_instance_id()] = true
 	if not wanted.is_empty():
@@ -1108,7 +1108,7 @@ func _first_tiles_taken(got) -> void:
 		if not is_instance_id_valid(int(t[3])):
 			continue   # left behind meanwhile
 		_tiles.append([ImageTexture.create_from_image(t[0]), t[1], t[2], int(t[3])])
-		_grow_fog(Rect2(t[1], Vector2(t[2], t[2])))
+		_grow_fog(Rect2(t[1], t[2]))
 	print("hud: %d minimap tiles (read and painted on the worker in %d ms)" % [(got.tiles as Array).size(), int(got.ms)])
 	if map_draw != null:
 		map_draw.queue_redraw()
@@ -1139,7 +1139,7 @@ func _on_chunks_changed() -> void:
 		_tile_jobs[id] = WorkerThreadPool.add_task(func():
 			var img := Image.create_from_data(int(m[1]), int(m[2]), false, Image.FORMAT_L8, m[0])
 			img.resize(maxi(1, int(m[1]) / 2), maxi(1, int(m[2]) / 2), Image.INTERPOLATE_BILINEAR)
-			_tile_made.call_deferred(id, _parchment(img), at, float(m[3])))
+			_tile_made.call_deferred(id, _parchment(img), at, m[3]))
 	if map_draw != null:
 		map_draw.queue_redraw()
 
@@ -1216,14 +1216,14 @@ func _exit_tree() -> void:
 	_tile_jobs = {}
 
 
-func _tile_made(id: int, img: Image, at: Vector2, size: float) -> void:
+func _tile_made(id: int, img: Image, at: Vector2, size: Vector2) -> void:
 	if _tile_jobs.has(id):
 		WorkerThreadPool.wait_for_task_completion(int(_tile_jobs[id]))   # ended: the pool lets it go
 	_tile_jobs.erase(id)
 	if not is_instance_id_valid(id):
 		return   # left behind meanwhile
 	_tiles.append([ImageTexture.create_from_image(img), at, size, id])
-	_grow_fog(Rect2(at, Vector2(size, size)))
+	_grow_fog(Rect2(at, size))
 	if map_draw != null:
 		map_draw.queue_redraw()
 
@@ -1300,8 +1300,8 @@ func _draw_map_window() -> void:
 	for t in _tiles:
 		# a scene's mask: its x across from the scene's origin, its rows along +y (MASK_* below)
 		var o: Vector2 = t[1]
-		var s: float = t[2]
-		var corners := [Vector2(0, 0), Vector2(s, 0), Vector2(s, s), Vector2(0, s)]
+		var s: Vector2 = t[2]
+		var corners := [Vector2(0, 0), Vector2(s.x, 0), s, Vector2(0, s.y)]
 		var pts := PackedVector2Array()
 		var uvs := PackedVector2Array()
 		for c in corners:

@@ -1,4 +1,5 @@
 #include "collision.h"
+#include "model_export.h"
 
 #include <cmath>
 #include <cstring>
@@ -180,7 +181,27 @@ Collision load_collision_all(SnoStore &store, const TypeDefs &defs, int32_t appe
 	return {collision_from_record(a), heightfields_from_record(a)};
 }
 
+bool look_draws(SnoStore &store, const TypeDefs &defs, int32_t appearance, int look) {
+	auto rec = store.record(appearance);
+	if (!rec) return true;
+	RecordReader rr(defs);
+	rr.keep = [](const TypeDef &t, const FieldDef &f) { return !has_field(t, "ptAppearanceMaterials") || f.name == "ptAppearanceMaterials"; };
+	Value a = rr.read_record(*rec, store.record_format_hash(appearance));
+	auto ms = a.find("ptAppearanceMaterials");
+	if (!ms || !ms->is_array() || ms->items.empty()) return true;
+	for (auto &m : ms->items) {
+		auto of = m.find("ptSOAs");
+		if (!of || !of->is_array() || look < 0 || size_t(look) >= of->items.size()) return true;
+		auto &l = of->items[size_t(look)];
+		auto mat = l.find("snoMaterial");
+		if ((uint32_t(num(l, "dwFlags")) & 1) && mat && !mat->is_null()) return true;
+	}
+	return false;
+}
+
 std::vector<CollisionMesh> load_collision(SnoStore &store, const TypeDefs &defs, int32_t appearance) {
+	// (what is there for its shadow alone stops nobody: a cube of these filled the doorway of a hall of Kor Valar)
+	if (auto e = store.toc().by_id(appearance); e && is_shadow_blocker(e->name)) return {};
 	auto rec = store.record(appearance);
 	if (!rec) throw FormatError("SNO " + std::to_string(appearance) + " is not in the storage");
 	RecordReader rr(defs);

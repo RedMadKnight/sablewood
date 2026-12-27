@@ -110,6 +110,16 @@ func _start(id: int) -> void:
 	if got == null or not (got[0] is Dictionary):
 		print("side quest: %d is %s: not run beside" % [id, "a chain's" if got == null else "not read"])
 		return
+	if not main.encounter_wanted.get_connections().is_empty() and not main.markers.values().any(func(m): return int(m.get("sno", -1)) == id):
+		var stands := [false]
+		main.encounter_wanted.emit(id, main.encounter_place(got[0]), func(): stands[0] = true)
+		var until := Time.get_ticks_msec() + 600000
+		while not stands[0] and Time.get_ticks_msec() < until:
+			await get_tree().process_frame
+			if main == null or not is_instance_valid(main) or not (id in wanted(main)):
+				return
+	if sides.has(id):
+		return
 	begin(id, got[0], got[1])
 
 
@@ -130,7 +140,8 @@ func begin(id: int, record: Dictionary, texts: Dictionary) -> void:
 	s._set_groups = main._set_groups
 	for ph in record.get("arQuestPhases", []):
 		s.phases[int(ph.dwUID)] = ph
-	s.monster_wanted.connect(func(actor, at): main.monster_wanted.emit(actor, at))
+	s.monster_wanted.connect(func(actor, at, n): main.monster_wanted.emit(actor, at, n))
+	s.groups_wanted.connect(func(groups, waves): main.groups_wanted.emit(groups, waves))
 	sides[id] = s
 	_asked[id] = true
 	add_child(s)
@@ -172,7 +183,23 @@ func _done(s) -> void:
 	for rw in qc.rewards:
 		main._give(rw, level)
 	finished.emit(id)
+	_open_doors(id)
 	_tell.call_deferred(id)
+
+
+# OURS (the server's script does it): the doors of the set that holds a small quest open when it is done, as the one of the
+# Orbei Monastery's sermon hall (788581, marker 33, a door the player may not open himself).
+func _open_doors(id: int) -> void:
+	var sets := {}
+	for k in main.markers:
+		if int(main.markers[k].get("sno", -1)) == id:
+			sets[String(k).get_slice(":", 0)] = true
+	var amb = main.hero.get("ambient") if main.hero != null else null
+	if amb == null or not is_instance_valid(amb):
+		return
+	for k in main.markers:
+		if sets.has(String(k).get_slice(":", 0)) and amb.open_door_at(main.markers[k].position):
+			print("side quest: %d is done, the door at %s opens" % [id, (main.markers[k].position as Vector3).snapped(Vector3.ONE * 0.1)])
 
 
 # Event 41 to the main quest and to the small ones. Always deferred: a small quest can end within the main quest's
@@ -324,6 +351,7 @@ class Side extends "res://viewer/quest_runner.gd":
 			if markers.has("%d:%d" % [set_id, i]):
 				keys.append("%d:%d" % [set_id, i])
 		links = {"at": markers[own].position, "to": keys}
+		main.small_stands(quest_id, links.at)
 		print("side quest: %d stands at marker %s, %d of its %d linked markers are in the world" % [quest_id, own, keys.size(), ids.size()])
 		_spots()
 
@@ -493,7 +521,7 @@ class Side extends "res://viewer/quest_runner.gd":
 		dt = _gone
 		_gone = 0.0
 		_in_phase += dt
-		for step in [_time_passes, _reached, _inside]:
+		for step in [_boss_turns, _time_passes, _reached, _inside]:
 			var uid := current
 			step.call()
 			if current != uid or current < 0:
@@ -503,6 +531,67 @@ class Side extends "res://viewer/quest_runner.gd":
 
 	func _count(cb: Dictionary, n := 1) -> void:
 		counts[int(cb.dwUID)] = int(counts.get(int(cb.dwUID), 0)) + n
+
+	# A boss whose turns the quest waits for (event 36 with his actor: 976891 has two of his "phase transitions", a wave of
+	# demons after each, then his defeat). The server tells them by his life. OURS: his life in as many equal parts as
+	# there are turns and the defeat; it falls no lower than the part the quest has come to, and reaching it is the turn.
+	const TURN := "EVENT_BOSS_PHASE_TRANSITION"
+	const BEATEN := "EVENT_BOSS_DEFEATED"
+	const LEFT_AREA := 72
+	var _bosses = null         # {actor: his turns in the whole quest}; null: not looked for
+
+	func _boss_word(uid: int, word: String, actor: int) -> Dictionary:
+		for cs in phases.get(uid, {}).get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				if _type(cb) == 36 and _actor_of(cb) == actor and _filters(cb.tScriptMessageMap).any(func(pf): return String(pf.get("szString", "")) == word):
+					return cb
+		return {}
+
+	# The words of the boss still to come from `uid` on, without the ways of a hero who left: [turns, whether his defeat].
+	func _boss_ahead(uid: int, actor: int) -> Array:
+		var seen := {uid: true}
+		var line := [uid]
+		var turns := 0
+		var beaten := false
+		while not line.is_empty():
+			var u: int = line.pop_front()
+			if not _boss_word(u, TURN, actor).is_empty():
+				turns += 1
+			beaten = beaten or not _boss_word(u, BEATEN, actor).is_empty()
+			for cs in phases.get(u, {}).get("arCallbackSets", []):
+				if cs.get("arCallbacks", []).any(func(cb): return _type(cb) == LEFT_AREA):
+					continue
+				for l in cs.get("ptLink", []):
+					var to := int(l.dwDestinationPhaseUID)
+					if not seen.has(to):
+						seen[to] = true
+						line.append(to)
+		return [turns, beaten]
+
+	func _boss_turns() -> void:
+		if _bosses == null:
+			_bosses = {}
+			for u in phases:
+				for cs in phases[u].get("arCallbackSets", []):
+					for cb in cs.get("arCallbacks", []):
+						var who := _actor_of(cb)
+						if _type(cb) == 36 and who > 0 and not _boss_word(u, TURN, who).is_empty() and _boss_word(u, TURN, who) == cb:
+							_bosses[who] = int(_bosses.get(who, 0)) + 1
+		for actor in _bosses:
+			var ahead := _boss_ahead(current, actor)
+			var turn := _boss_word(current, TURN, actor)
+			var waits_now: bool = not turn.is_empty() or not _boss_word(current, BEATEN, actor).is_empty()
+			var parts: int = int(ahead[0]) + (0 if waits_now or (int(ahead[0]) == 0 and not ahead[1]) else 1)
+			for a in _standing(actor):
+				if hero.ambient.life_of(a) <= 0.0:
+					continue
+				a["life_floor"] = float(a.life_max) * minf(1.0, float(parts) / float(int(_bosses[actor]) + 1))
+				if not turn.is_empty() and not _had(turn) and float(a.life) <= float(a.life_floor) + 0.01:
+					print("side quest: %d: a turn of the boss %d at %.0f of his %.0f life (OURS)" % [quest_id, actor, float(a.life), float(a.life_max)])
+					counts[int(turn.dwUID)] = int(turn.get("nNeeded", 1))
+					_keep()
+					_post(-1, {})
+					return
 
 	# Events 13, 14 and 66 (see the head).
 	func _time_passes() -> void:
@@ -693,7 +782,7 @@ class Side extends "res://viewer/quest_runner.gd":
 	# Whether something the phase wants dead (events 0 and 45) lives in the scene.
 	func _something_lives() -> bool:
 		for cb in _callbacks():
-			if not (_type(cb) in [0, 45]):
+			if not (_type(cb) in [0, 45] or _type(cb) == 36 and _actor_of(cb) > 0):
 				continue
 			if _actor_of(cb) > 0 and not _standing(_actor_of(cb)).is_empty():
 				return true

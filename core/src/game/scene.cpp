@@ -412,6 +412,13 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 						if (auto v = m.find("nID")) fv.id = int32_t(v->as_int(-1));
 						fv.layer = marker_set;
 						s.fade_volumes.push_back(fv);
+					} else if (ty && ty->as_string() == "MarkerSpawnLocData") {
+						SceneSpawnPlace p;
+						if (auto k = b.find("gbidSpawnLocType")) p.kind = k->kind == Value::Kind::String ? uint32_t(std::stoul(k->as_string(), nullptr, 0)) : uint32_t(k->as_int(0));
+						transform_of(m.find("transform"), p.position, p.rotation);
+						if (auto v = m.find("nID")) p.id = int32_t(v->as_int(-1));
+						p.layer = marker_set, p.condition = enable;
+						s.spawn_places.push_back(p);
 					}
 			if (payload)
 				if (auto base = m.find("ptBase"); base && base->is_array())
@@ -457,6 +464,8 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 			if (x.sno <= 0) continue;
 			if (auto t = m.find("eType")) x.type = int(t->as_int(-1));
 			if (auto n = m.find("nID")) x.id = int32_t(n->as_int(-1));
+			// W3c: a terrain stamp is in the scene's own field already
+			if (auto f = m.find("dwMarkerFlags"); f && x.group == MARKER_SET_GROUP && (f->as_int(0) & MARKER_STAMP)) continue;
 			transform_of(m.find("transform"), x.position, x.rotation);
 			x.scale = vec3(m.find("vecScale"), x.scale);
 			x.layer = marker_set, x.set_condition = enable;
@@ -614,10 +623,10 @@ void effect_events(const Value &evs, std::vector<EffectPart> &out, const std::fu
 // with a hundred values each, and as whole trees they took half of the second a tile's layout took.
 const std::unordered_set<std::string> LAYOUT_FIELDS = {
 	"aFOV", "aabbBounds", "aabbCollision", "arAtlasTextures", "arBakedLayers", "arBakedMaskTexturesInfo",
-	"arBakedSplineNodes", "arIndices", "arLayers", "arLines", "arSections", "arTexels", "dwFlags", "dwHash", "dwWeight",
+	"arBakedSplineNodes", "arIndices", "arLayers", "arLines", "arSections", "arTexels", "dwFlags", "dwHash", "dwMarkerFlags", "dwWeight",
 	"eAffectsGeometry", "eBehavior", "eCollisionShape", "eFadeMethod", "eFadeVolumeShape", "eFormat", "eGizmoType", "eNavBehavior",
 	"eTraversalType", "eType", "fIsTraversalExit", "flOperationRadius", "nMarkerID", "ptActorGizmoData", "ptMarkerLinks", "ptPropData",
-	"ptTraversalInstanceData", "snoGizmoCondition", "tConditionData", "flGridSize", "flScale", "flTileX", "flTileY", "nDebugMarkerIndex", "nFadeGroup", "nHeight",
+	"ptTraversalInstanceData", "snoGizmoCondition", "tConditionData", "flGridSize", "flScale", "gbidSpawnLocType", "flTileX", "flTileY", "nDebugMarkerIndex", "nFadeGroup", "nHeight",
 	"nHeightSampleDensity", "nHideGroup", "nID", "nIndexCount", "nIndexOffset", "nLabel", "nTextureIndex", "nWidth",
 	"nXOffset", "pathColor", "pathFalloff", "pathFalloffBias", "pathHotspot", "pathIntensity",
 	"pathLightFalloffExponent", "pathRadius", "ptAppearanceLooks", "ptArrayNodes", "ptBase", "ptChunks", "ptCollData",
@@ -640,6 +649,8 @@ SceneLayout load_marker_sets(SnoStore &st, const TypeDefs &defs, const std::vect
 }
 
 SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const std::vector<int32_t> &extra_sets, LayoutReads *so_far) {
+	const int variant = variant_of(id);
+	id = scene_sno(id);
 	LayoutReads own;
 	LayoutReads &done = so_far ? *so_far : own;
 	RecordReader rr(defs);
@@ -706,7 +717,9 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 					} catch (const std::exception &) {
 					}
 				}
-				if (label != 0 && !layer_labels.labels.count(label)) {
+				auto more = layer_labels.variants.find(variant);
+				if (label != 0 && !layer_labels.labels.count(label) &&
+					!(variant && more != layer_labels.variants.end() && more->second.count(label))) {
 					sets.pop_back();
 					return;
 				}
@@ -720,6 +733,9 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 		by_label = true;
 		for (auto &l : ls->items) add_set(sno_of(l.find("snoLayerMarkerset")));
 		by_label = false;
+		if (auto more = layer_labels.extra.find(variant); variant && layer_labels.on && more != layer_labels.extra.end())
+			for (int32_t ms : more->second)
+				if (std::none_of(sets.begin(), sets.end(), [&](auto &x) { return x.first == ms; })) add_set(ms);
 	}
 	for (int32_t ms : extra_sets) add_set(ms);
 	SceneLayout s;
@@ -823,6 +839,10 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 									auto md = ar.find("ptMonsterData");
 									if (!md || !md->is_array() || md->items.empty()) app = -1;
 								}
+							// W3e: the editor's own signs (Symbol_AIProp of an NPC_Prop_* without the flag above: a
+							// green disc) are no picture of the game
+							if (app > 0)
+								if (auto e = st.toc().by_id(app); e && e->name.rfind("Symbol_", 0) == 0) app = -1;
 							if (int32_t pre = sno_of(ar.find("snoPrefabAttachment")); pre > 0) actor_prefab[m.sno] = pre;
 							// W6t: a door (DoorGizmoData) with a box body: a way through the wall it stands in
 							if (auto gd = ar.find("ptGizmoData"); gd && gd->is_array() && !gd->items.empty())

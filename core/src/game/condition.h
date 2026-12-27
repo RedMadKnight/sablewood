@@ -20,10 +20,17 @@ class TypeDefs;
 // A quest chain stands in the same map by its own id: state 1 under way, 2 done.
 struct QuestProgress {
 	std::map<int32_t, std::pair<int, int>> quests;
+	std::map<int32_t, std::map<int, int>> counts;   // quest -> callback of its present step -> events had
 };
 
+// How `have` stands to `asked` (eComparisonOp, eComp): 0 equal, 1 not equal, 2 less, 3 greater, 4 at most, 5 at least.
+bool compares(int64_t have, int op, int64_t asked);
+// Whether a condition read so far asks for this callback's count (QuestCallbackSubcondition): only then is
+// anything to be decided again when it goes up. From any thread.
+bool callback_watched(int32_t quest, int callback);
+
 // Whether a condition tree holds. Subconditions we cannot decide (any type but the logic ones and
-// QuestSubcondition) count as false and add to `unknown`.
+// those of quests, their callbacks and chains) count as false and add to `unknown`.
 bool condition_tree_holds(const json::Value &node, const QuestProgress &progress, size_t *unknown = nullptr);
 // The same for a ConditionDefinition record by id. A record that cannot be read does not hold.
 bool condition_holds(SnoStore &store, const TypeDefs &defs, int32_t id, const QuestProgress &progress, size_t *unknown = nullptr);

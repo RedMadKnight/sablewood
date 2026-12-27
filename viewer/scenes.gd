@@ -490,6 +490,7 @@ func _walk_masks(chunks: Array, layouts: Array) -> void:
 		m.resize(int(d.width) * int(d.height))
 		for i in m.size():
 			m[i] = rgba[i * 4]
+		var sides := int(c.mask) if c.get("mask") is int else 0   # a dungeon tile's exits, till the map takes the place
 		c["mask"] = m
 		c["mask_w"] = int(d.width)
 		c["mask_h"] = int(d.height)
@@ -502,7 +503,11 @@ func _walk_masks(chunks: Array, layouts: Array) -> void:
 		var tile = null if c.get("by_grid", false) else layout.get("tile")
 		var side := float(tile.x) if (tile is Vector2 or tile is Vector3) and float(tile.x) > 0.0 else 0.0
 		c["mask_size"] = side if side > 0.0 else float(layout.get("grid", 96.0))
+		# (a tile of 64 x 32 m has a mask of 64 x 128 pixels, its rows along x)
+		c["mask_size_y"] = float(tile.y) if side > 0.0 and float(tile.y) > 0.0 else float(c.mask_size)
 		c["mask_open"] = MASK_OPEN
+		if side > 0.0:
+			c["mask"] = Game.storage.tile_mask(m, int(d.width), int(d.height), Vector2(c.mask_size, c.mask_size_y), sides, MASK_OPEN)
 		n += 1
 	print("scenes: %d of %d scenes with a minimap mask for the path grid" % [n, chunks.size()])
 
@@ -1602,7 +1607,9 @@ func _make_hero(node: Node3D, clips: Dictionary, box: AABB, p_up: Transform3D) -
 	if at == Vector2.INF:
 		var c := p_up.affine_inverse() * box.get_center()
 		at = Vector2(c.x, c.y)
-	var f = Game.storage.nav_floor(Vector3(at.x, at.y, play_z), 12)
+	var f = Game.storage.nav_stand(Vector3(at.x, at.y, play_z), 12)
+	if f == null:
+		f = Game.storage.nav_floor(Vector3(at.x, at.y, play_z), 12)
 	if f == null:
 		_trace("play: no floor near %s" % at)
 		return
@@ -1858,6 +1865,7 @@ func _vat_materials(mesh: Mesh) -> Array:
 func _process(delta: float) -> void:
 	_early_tick()
 	_asked_tick()
+	_spawn_tick(delta)
 	var tf := Time.get_ticks_usec()
 	_vat_step()
 	Game.part("effect surfaces looked for", tf)
@@ -3554,7 +3562,8 @@ func _heading(delta: float) -> void:
 		_head = Vector2.ZERO
 	# he stands and waits for the ground of a far target (hero.gd far_target): towards it
 	if _head.length() < 0.5 and hero.far_target != Vector3.INF:
-		_head = (Vector2(hero.far_target.x, hero.far_target.y) - p).normalized() * float(hero.speed)
+		var on: Vector3 = hero.far_ahead if hero.far_ahead != Vector3.INF else hero.far_target
+		_head = (Vector2(on.x, on.y) - p).normalized() * float(hero.speed)
 	var urgent := false
 	for i in world_chunks.size():
 		var waits: bool = _grid_new.has(i) or _grid_building.has(i) if _chunks.has(i) else not _chunk_bad.has(i)
@@ -4477,7 +4486,7 @@ func _early_grid(p: Vector2) -> bool:
 				_scene_names[int(e.id)] = String(e.name)
 		# (a scene of another size than 96 m gets its mask's right size as it is read: here it is not found, no more)
 		var bare := ask.filter(func(i): return not of[i].has("mask")).map(func(i): return of[i])
-		_walk_masks(bare, bare.map(func(c): return {"chunk": c, "name": _scene_names.get(int(c.scene), "")}))
+		_walk_masks(bare, bare.map(func(c): return {"chunk": c, "name": _scene_names.get(int(c.scene) & 0xffffff, "")}))
 		return ask.filter(func(i): return Game.storage.nav_stored(of[i])),
 		func(there):
 			_early_job = false
@@ -4830,7 +4839,8 @@ func warm_spawners(tries := -1) -> void:
 ## Puts actors down in the world in play, each with its model and clips, alive as the layouts'
 ## own (ambient.gd, combat.gd). `items`: [{"actor": SNO, "position": Vector3 and "rotation":
 ## Quaternion in scene space (metres, Z up), "scale": Vector3 (optional)}]; any other key stays on
-## the entry handed to `done` (Callable(entries): the ambient items placed, each with "node").
+## the entry handed to `done` (Callable(entries): the ambient items placed, each with "node"); "under": the node that
+## holds it, else the one all of these share.
 ## An actor without a model or clips of its own (a trigger, a location marker) is left out.
 ## False when the worker is busy: nothing is placed, ask again.
 func place_actors(items: Array, done := Callable()) -> bool:
@@ -4855,6 +4865,9 @@ func place_actors(items: Array, done := Callable()) -> bool:
 		var out := []
 		var stand := []
 		for it in items:
+			var under = it.get("under", _placed)      # a holder of its own, which may have gone meanwhile
+			if not is_instance_valid(under):
+				continue
 			var ac: Dictionary = _amb_clips.get(int(it.actor), {})
 			var model: Node3D = _stream_models.get("%d:0" % int(ac.get("app", -1))) if not ac.is_empty() else null
 			if model == null:
@@ -4862,12 +4875,12 @@ func place_actors(items: Array, done := Callable()) -> bool:
 			var node: Node3D = model.duplicate()
 			var sc: Vector3 = it.get("scale", Vector3.ONE)
 			node.transform = Transform3D(Basis(it.get("rotation", Quaternion.IDENTITY) as Quaternion) * Basis.from_scale(sc), it.position as Vector3)
-			_placed.add_child(node)
+			(under as Node3D).add_child(node)
 			var e: Dictionary = (it as Dictionary).duplicate()
 			e["node"] = node
-			e["holder"] = _placed
+			e["holder"] = under
 			if ac.has("body"):   # nothing to play, but it stands in the way (bodies.gd)
-				stand.append({"node": node, "holder": _placed, "body": ac, "actor": int(it.actor)})
+				stand.append({"node": node, "holder": under, "body": ac, "actor": int(it.actor)})
 				continue
 			e["clips"] = ac
 			out.append(e)
@@ -4878,38 +4891,174 @@ func place_actors(items: Array, done := Callable()) -> bool:
 			done.call(out))
 
 
-## The spawners of the layers `sets` (marker sets) whose monsters belong to one of the actor groups `groups` put them out
-## at once, each its first lot (SpawnerGizmoData.tSpawnQuantityRange, at most nSpawnMaxGenerated). `done`: Callable(entries).
-## False when the worker is busy.
-func spawn_groups(sets: Array, groups: Array, done := Callable()) -> bool:
+## The spawners whose monsters belong to one of the actor groups `groups` put them out. `sets`: where they are looked for,
+## in turns (the first turn that has some ends it), each a list of [marker set, where it stands]; the prefabs in a set
+## are looked through too (DOV_CSD_OldMines_Ambush in a room of the Condemned Mines). `waves` false: each its first lot at
+## once. True: they go on by their records until the phase is another (spawn_phase): after tSpawnInitialDelayRange a lot
+## of tSpawnQuantityRange every tSpawnTimeRange (a range is its least and what may come on top), at most nSpawnMaxCount
+## alive and nSpawnMaxGenerated in all. `done`: Callable(entries). False when the worker is busy.
+func spawn_groups(sets: Array, groups: Array, done := Callable(), waves := false) -> bool:
+	var phase := spawn_phase
 	return Game.run(func():
-		var out := []
 		var fight := Combat.new(Game.storage)
-		for ms in sets:
-			var text: String = Game.storage.record_json(int(ms)) if int(ms) > 0 else ""
-			if not groups.any(func(g): return text.contains(String(g))):
-				continue
-			var rec = JSON.parse_string(text)
-			for sp in (fight.placements(rec).spawners if rec is Dictionary else []):
-				if not groups.any(func(g): return g in sp.spawn_groups):
-					continue
-				var q: Array = sp.quantity if sp.quantity is Array and (sp.quantity as Array).size() > 1 else [1, 0]
-				var n := maxi(1, int(q[0]) + (randi() % (int(q[1]) + 1)))
-				if int(sp.most_total) > 0:
-					n = mini(n, int(sp.most_total))
-				for i in n:
-					var at: Vector3 = sp.position
-					if i > 0:   # OURS: the others of a lot stand round it
-						at += Vector3(1.5, 0, 0).rotated(Vector3(0, 0, 1), TAU * i / n)
-					out.append({"actor": int(sp.actor), "position": at, "rotation": sp.rotation, "groups": sp.spawn_groups})
-		return out,
-		func(items):
-			print("scenes: spawners of the groups %s put out %d actors" % [str(groups), (items as Array).size()])
-			if (items as Array).is_empty():
+		var records := {}
+		for turn in sets:
+			var found := []
+			for s in (turn.call() if turn is Callable else turn):
+				_spawners_of(fight, int(s[0]), s[1], groups, found, records, 0)
+			if not found.is_empty():
+				return found
+		return [],
+		func(found):
+			print("scenes: %d spawners of the groups %s%s" % [(found as Array).size(), str(groups), ", in waves" if waves else ""])
+			var items := []
+			for sp in found:
+				if waves:
+					_spawn_runs.append({"sp": sp, "left": _in_range(sp.delay), "made": 0, "busy": false, "phase": phase, "id": _spawn_runs.size() + 1 + Time.get_ticks_usec()})
+				else:
+					items.append_array(_a_lot(sp, maxi(1, int(_in_range(sp.quantity, true))), 0))
+			if items.is_empty():
 				if done.is_valid():
 					done.call([])
 				return
-			_place_soon(items, done))
+			_place_soon(items, func(_out):      # (one with no body to show, an invisible corpse, is among them)
+				if done.is_valid():
+					done.call(items)))
+
+
+var spawn_phase := -1      # the quest's phase; the spawners at work for another one stop
+var _spawn_runs := []      # those at work: {sp, left: s until the next lot, made, busy, phase, id}
+
+static func _in_range(r, whole := false) -> float:
+	var a := float(r[0]) if r is Array and not (r as Array).is_empty() else 0.0
+	var b := float(r[1]) if r is Array and (r as Array).size() > 1 else 0.0
+	return a + (float(randi() % (int(b) + 1)) if whole else randf() * b)
+
+
+# Worker: the spawners of marker set `ms` standing at `at`, and of the prefabs in it, that put out one of `groups`.
+func _spawners_of(fight, ms: int, at: Transform3D, groups: Array, out: Array, records: Dictionary, depth: int) -> void:
+	if ms <= 0 or depth > Rules.whole("world.prefab_depth", 4):
+		return
+	if not records.has(ms):
+		var text: String = Game.storage.record_json(ms)
+		var has := groups.any(func(g): return text.contains(String(g)))
+		var rec = JSON.parse_string(text) if has or text.contains("MarkerPrefabData") else null
+		records[ms] = [rec if rec is Dictionary else null, fight.placements(rec).spawners if has and rec is Dictionary else []]
+	var known: Array = records[ms]
+	if known[0] == null:
+		return
+	var where := {}
+	for m in known[0].get("tMarkerSet", []):
+		if not (m is Dictionary) or not (m.get("transform") is Dictionary):
+			continue
+		var p: Array = m.transform.get("wp", [0, 0, 0])
+		var q: Dictionary = m.transform.get("q", {})
+		var here := at * Transform3D(Basis(Quaternion(float(q.get("x", 0)), float(q.get("y", 0)), float(q.get("z", 0)), float(q.get("w", 1))).normalized()), Vector3(p[0], p[1], p[2]))
+		where[int(m.get("nID", -1))] = here
+		if m.get("snoname") is Dictionary and int(m.snoname.get("group", -1)) == 24:
+			_spawners_of(fight, int(m.snoname.get("sno", -1)), here, groups, out, records, depth + 1)
+	for sp in known[1]:
+		if not groups.any(func(g): return g in sp.spawn_groups):
+			continue
+		var e: Dictionary = (sp as Dictionary).duplicate()
+		var own: Transform3D = where.get(int(sp.id), at * Transform3D(Basis(sp.rotation as Quaternion), sp.position as Vector3))
+		# fUseLinkedMarkersForLocation: they come out at the markers it is linked to
+		e["places"] = (sp.links as Array).filter(func(l): return where.has(int(l))).map(func(l): return where[int(l)]) if bool(sp.at_links) else []
+		if (e.places as Array).is_empty():
+			e.places = [own]
+		# a place in a wall or on a ledge (the ambush's vampires come down from the ceiling, Summoned_Animating_Ceiling):
+		# the nearest spot one can walk to from the spawner. OURS: 6 m at the most, else the spawner itself
+		e.places = (e.places as Array).map(func(t: Transform3D):
+			if not Game.storage.nav_path(own.origin, t.origin).is_empty():
+				return t
+			var way: PackedVector3Array = Game.storage.nav_path(own.origin, t.origin, 6.0)
+			return Transform3D(t.basis, way[-1] if not way.is_empty() else own.origin))
+		out.append(e)
+
+
+# `n` monsters of a spawner, each at one of its places, tOffsetRadius from it.
+func _a_lot(sp: Dictionary, n: int, id: int) -> Array:
+	var out := []
+	if int(sp.most_total) > 0:
+		n = mini(n, int(sp.most_total))
+	for i in n:
+		var t: Transform3D = sp.places[randi() % (sp.places as Array).size()]
+		var off := _in_range(sp.offset)
+		if i > 0 and off <= 0.0:   # OURS: the others of a lot stand round it
+			off = 1.5
+		var at := t.origin + Vector3(off, 0, 0).rotated(Vector3(0, 0, 1), randf() * TAU)
+		var f = Game.storage.nav_floor(at, 2) if Game.storage.nav_straight(t.origin, at) else null   # (else at the place itself)
+		var on: Vector3 = f if f != null else t.origin
+		# a spawner between things nobody walks through (the benches of the Orbei Monastery's sermon hall): its monster stands at
+		# the nearest place one gets out of, else it could neither be reached nor come. OURS
+		if hero != null and is_instance_valid(hero) and on.distance_to(hero.position) < 60.0:
+			var free = in_walk_of(hero.position, on)
+			if free != null:
+				on = free
+		out.append({"actor": int(sp.actor), "position": on, "rotation": t.basis.get_rotation_quaternion(), "groups": sp.spawn_groups, "spawner": id})
+	return out
+
+
+## The place at `on`, or the nearest to it (up to 6 m), to which one can walk from `from`; null when there is none.
+static func in_walk_of(from: Vector3, on: Vector3):
+	if not Game.storage.nav_path(from, on).is_empty():
+		return on
+	for near in [1.5, 3.0, 6.0]:
+		var way: PackedVector3Array = Game.storage.nav_path(from, on, near)
+		if not way.is_empty() and absf(way[-1].z - on.z) < 2.5:
+			return way[-1]
+	return null
+
+
+# OURS: `count` monsters no record places, put a few metres from `at` where one walks straight, else at `at` itself.
+func place_foe(actor: int, at: Vector3, count := 1, done := Callable()) -> void:
+	var far := Rules.num("world.foe_alone_distance", 6.0)
+	var spot = Game.storage.nav_floor(at, 2)
+	var from: Vector3 = spot if spot != null else at
+	var spots := []
+	for k in [0, 4, 2, 6, 1, 5, 3, 7]:
+		var p := from + Vector3(far, 0, 0).rotated(Vector3(0, 0, 1), TAU * k / 8.0)
+		var f = Game.storage.nav_floor(p, 2) if Game.storage.nav_straight(from, p) else null
+		if f != null:
+			spots.append(f)
+	if spots.is_empty():
+		spots.append(spot if spot != null else at)
+	var items := []
+	if count == 0:       # a thing, just there
+		_place_soon([{"actor": actor, "position": from, "rotation": Quaternion.IDENTITY, "groups": [], "spawner": 0}], done)
+		return
+	for i in maxi(1, count):
+		var to: Vector3 = spots[i % spots.size()]
+		var way := Vector2(from.x - to.x, from.y - to.y)
+		items.append({"actor": actor, "position": to, "rotation": Quaternion(Vector3(0, 0, 1), way.angle()), "groups": [], "spawner": 0})
+	print("scenes: %d of monster %d, which no record places, stand at %s (OURS)" % [items.size(), actor, str(items.map(func(e): return (e.position as Vector3).snapped(Vector3.ONE * 0.1)))])
+	_place_soon(items,
+		func(_res): if done.is_valid(): done.call())
+
+
+func _spawn_tick(dt: float) -> void:
+	if _spawn_runs.is_empty():
+		return
+	_spawn_runs = _spawn_runs.filter(func(r): return int(r.phase) == spawn_phase and (int(r.sp.most_total) <= 0 or int(r.made) < int(r.sp.most_total)))
+	for r in _spawn_runs:
+		r.left -= dt
+		if r.busy or float(r.left) > 0.0:
+			continue
+		var alive := 0
+		for a in (ambient.actors if ambient != null and is_instance_valid(ambient) else []):
+			if int(a.get("spawner", 0)) == int(r.id) and not a.get("dead", false):
+				alive += 1
+		var n := maxi(1, int(_in_range(r.sp.quantity, true)))
+		if int(r.sp.most_alive) > 0:
+			n = mini(n, int(r.sp.most_alive) - alive)
+		if int(r.sp.most_total) > 0:
+			n = mini(n, int(r.sp.most_total) - int(r.made))
+		r.left = _in_range(r.sp.every)
+		if n <= 0:
+			continue
+		r.made += n
+		r.busy = true
+		_place_soon(_a_lot(r.sp, n, int(r.id)), func(_e): r.busy = false)
 
 
 func _place_soon(items: Array, done: Callable) -> void:
@@ -4990,8 +5139,10 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 	holder.transform = Transform3D(Basis(c.rotation), c.position)
 	world.add_child(holder)
 	holder.set_meta("scene_name", String(layout.get("name", "")))   # the HUD's minimap (hud.gd)
+	if c.has("mask_size"):
+		holder.set_meta("scene_size", Vector2(c.mask_size, c.get("mask_size_y", c.mask_size)))
 	if late and c.has("mask"):
-		holder.set_meta("map_mask", [c.mask, int(c.mask_w), int(c.mask_h), float(c.mask_size)])
+		holder.set_meta("map_mask", [c.mask, int(c.mask_w), int(c.mask_h), Vector2(c.mask_size, c.get("mask_size_y", c.mask_size))])
 	_cut_changed = true
 	for fv in layout.get("fade_volumes", []):
 		var at := holder.transform * Transform3D(Basis(fv.rotation), fv.position)
@@ -5370,8 +5521,9 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 func show_conditions(done := Callable(), progress := {}, next := []) -> void:
 	conditions_changed()
 	var ahead: Dictionary = _cond_ahead.get(str(progress), {})
-	_cond_ahead = {}
-	_cond_next = next
+	if not next.is_empty():   # (none named: another count in the same phase, those read ahead stand)
+		_cond_ahead = {}
+		_cond_next = next
 	if not ahead.is_empty():
 		_cond_known = ahead.duplicate()
 		_conditions_shown(ahead)

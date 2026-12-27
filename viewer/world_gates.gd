@@ -24,6 +24,8 @@ const GIZMO_START := 20
 const MARKER_SET_GROUP := 24
 const ACTOR_GROUP := 1
 const Rules = preload("res://viewer/rules.gd")
+const Chains = preload("res://viewer/quest_chains.gd")
+const EVENT_USED := 32   # a gizmo used
 # ours (world.prefab_depth): prefabs inside prefabs followed this deep
 # PortalGizmoData.eWorldToChoose as read on the records: 2 on every dungeon's way out (the portal
 # of Portal_Dungeon_Generic_Prefab beside each entrance tile's start, the quest's exit portal in
@@ -106,16 +108,7 @@ static func collect(storage, set_sno: int, at: Transform3D, out: Dictionary, til
 				e["procedural"] = int(pd.get("bProceduralEntrance", 0)) != 0
 				(out.starts as Array).append(e)
 			elif gizmo == GIZMO_PORTAL and gz.has("ptPortalGizmoData"):
-				var pg := _first(gz.get("ptPortalGizmoData"))
-				var common: Dictionary = pg.get("tCommonPortalData", {}) if pg.get("tCommonPortalData") is Dictionary else {}
-				e["world_to_choose"] = int(pg.get("eWorldToChoose", -1))
-				# HYPOTHESIS (not met on the records read): a portal to a named world
-				e["world"] = maxi(_sno(pg.get("snoSpecifiedWorld")), _sno(common.get("snoSpecifiedWorld")))
-				e["entrance_to_find"] = int(pg.get("dwEntranceNameToFind", 0))
-				e["portal_type"] = int(pg.get("dwPortalType", -1))
-				e["condition"] = _sno(server.get("snoPhasingVisibilityCondition"))
-				e["groups"] = server.get("arActorGroups", []) if server.get("arActorGroups") is Array else []
-				e["radius"] = _portal_radius(storage, sno)
+				e.merge(portal_of(storage, b, sno))
 				(out.portals as Array).append(e)
 			elif depth > 0:
 				# an actor a prefab places (the native layout gives a scene's own actors; a prefab
@@ -136,6 +129,25 @@ static func collect(storage, set_sno: int, at: Transform3D, out: Dictionary, til
 				collect(storage, sno, xf * Transform3D(Basis.from_scale(scale), Vector3.ZERO), out, tile, sets, depth + 1)
 
 
+## What a portal's marker (its MarkerActorData) says of the way; {} for another actor. snoSpecifiedWorld names the world
+## it leads to: eWorldToChoose 7 on the entrances of the campaign's and the side dungeons (Portal_Dungeon_Generic of the
+## Condemned Mines: 479002), 0 on the way into the Frac_Underworld.
+static func portal_of(storage, b: Dictionary, sno: int) -> Dictionary:
+	if int(b.get("eGizmoType", -1)) != GIZMO_PORTAL:
+		return {}
+	var pg := _first(_first(b.get("ptActorGizmoData")).get("ptPortalGizmoData"))
+	if pg.is_empty():
+		return {}
+	var server := _first(b.get("ptServerData"))
+	var common: Dictionary = pg.get("tCommonPortalData", {}) if pg.get("tCommonPortalData") is Dictionary else {}
+	return {"world_to_choose": int(pg.get("eWorldToChoose", -1)),
+		"world": maxi(_sno(pg.get("snoSpecifiedWorld")), _sno(common.get("snoSpecifiedWorld"))),
+		"entrance_to_find": int(pg.get("dwEntranceNameToFind", 0)), "portal_type": int(pg.get("dwPortalType", -1)),
+		"condition": _sno(server.get("snoPhasingVisibilityCondition")),
+		"groups": server.get("arActorGroups", []) if server.get("arActorGroups") is Array else [],
+		"radius": _portal_radius(storage, sno)}
+
+
 static func _portal_radius(storage, actor: int) -> float:
 	var a = JSON.parse_string(storage.record_json(actor)) if actor > 0 else null
 	var r := 0.0
@@ -147,12 +159,19 @@ static func _portal_radius(storage, actor: int) -> float:
 ## A world of tiles, for play: storage.dungeon_layout and what its tiles' marker sets say.
 ## {"ok", "note", "world", "seed", "length", "chunks", "starts", "portals", "areas", "prefabs",
 ##  "markers", "start"}: `start` is where a player who walks in stands (Vector3.INF: none found).
-static func read_tiles(storage, world: int, seed: int, length: int) -> Dictionary:
-	var dl: Dictionary = storage.dungeon_layout(world, seed, length, false, Rules.whole("world.mask_open", 77), Rules.num("world.tile_rise_min", 2.0))
+## `named`: the marker sets the quests of this way name (tile_scenes): their tiles are placed and their labels are on.
+## `rooms`: those rooms in the order the quests go through them (rooms()).
+static func read_tiles(storage, world: int, seed: int, length: int, named := [], rooms := []) -> Dictionary:
+	var needed := PackedInt32Array()
+	for i in rooms.size():
+		needed.append_array(PackedInt32Array([int(rooms[i][0]), int(rooms[i][1]), int(rooms[i][2]), i + 1]))
+	var dl: Dictionary = storage.dungeon_layout(world, seed, length, false, Rules.whole("world.mask_open", 77), Rules.num("world.tile_rise_min", 2.0), needed)
 	var out := blank()
 	out["world"] = world
 	out["seed"] = seed
 	out["length"] = length
+	out["named"] = named
+	out["rooms"] = rooms
 	out["ok"] = not dl.is_empty() and not (dl.get("chunks", []) as Array).is_empty()
 	out["note"] = String(dl.get("note", storage.get_error()))
 	out["chunks"] = dl.get("chunks", [])
@@ -160,9 +179,22 @@ static func read_tiles(storage, world: int, seed: int, length: int) -> Dictionar
 	if not out.ok:
 		return out
 	# the tiles' labelled layers this world draws, before any tile is read
-	out["labels"] = tile_labels(storage, world, out.chunks)
+	# (a room that stands carries its own label; one the layout has no place for lends it to every tile, as a layer
+	# named by nobody's order does)
+	var stand := {}
+	for c in out.chunks:
+		stand[int(c.scene) >> 24] = true
+	var own := {}
+	var ordered := {}
+	for i in rooms.size():
+		if stand.has(i + 1):
+			ordered["%d:%d" % [int(rooms[i][0]), int(rooms[i][3])]] = true
+			if int(rooms[i][3]) != 0:
+				own[i + 1] = PackedInt64Array([int(rooms[i][3])])
+	out["labels"] = tile_labels(storage, world, out.chunks, named, ordered)
+	out["own_labels"] = own
 	if storage.has_method("set_layer_labels"):
-		storage.set_layer_labels(true, PackedInt64Array(out.labels.keys()))
+		storage.set_layer_labels(true, PackedInt64Array(out.labels.keys()), own, _unlisted(storage, rooms, own))
 	var sets := {}
 	for c in out.chunks:
 		var layout: Dictionary = storage.scene_layout(int(c.scene))
@@ -180,6 +212,203 @@ static func read_tiles(storage, world: int, seed: int, length: int) -> Dictionar
 	return out
 
 
+## A number for where the tiles of a world (read_tiles) stand: another one when any of them stands elsewhere.
+static func layout_mark(d: Dictionary) -> int:
+	return hash((d.get("chunks", []) as Array).map(func(c): return [int(c.scene), Vector3i((c.position as Vector3).round())]))
+
+
+## The scenes whose layers these marker sets are: a scene's layer is named "<scene> (<layer>)". The chains' quests name
+## 113 of them (90 with a label), beside 260 of the subzones' own.
+static var _scene_ids := {}
+static func tile_scenes(storage, named: Array) -> Array:
+	if _scene_ids.is_empty():
+		for e in storage.toc_entries(33):
+			_scene_ids[String(e.name)] = int(e.id)
+	var out := []
+	for ms in named:
+		var name := String(storage.sno_info(int(ms)).get("name", ""))
+		var scene := int(_scene_ids.get(name.substr(0, maxi(name.rfind(" ("), 0)), -1))
+		if scene > 0 and not (scene in out):
+			out.append(scene)
+	return out
+
+
+## The markers `record` (a quest's) names in the own layers of scenes of world `world`, by "set:id": such a layer's
+## numbers are its scene's, which stands where the world has it. The first tablet of the pilgrimage is one (536348, phase
+## 382: marker 626 of "Sanctuary_Eastern_Continent_N18_E04 (Merged_Props)", 1024801).
+static func scene_markers(storage, world: int, record) -> Dictionary:
+	var asked := {}      # marker set -> {marker id: true}
+	_handles(record, asked)
+	var of := {}         # scene -> its sets
+	for ms in asked:
+		for scene in tile_scenes(storage, [ms]):
+			of.get_or_add(scene, []).append(ms)
+	var out := {}
+	if of.is_empty() or world <= 0:
+		return out
+	for c in storage.world_layout(world).get("chunks", []):
+		for ms in of.get(int(c.scene), []):
+			var rec = JSON.parse_string(storage.record_json(ms))
+			if not rec is Dictionary:
+				continue
+			var at := Transform3D(Basis((c.get("rotation", Quaternion.IDENTITY) as Quaternion).normalized()), c.position)
+			for m in rec.get("tMarkerSet", []):
+				var key := "%d:%d" % [ms, int(m.get("nID", -1))]
+				if (asked[ms] as Dictionary).has(int(m.get("nID", -1))) and not out.has(key):
+					var sno := _sno(m.get("snoname"))
+					out[key] = {"position": at * _vec((m.transform as Dictionary).get("wp")), "sno": sno, "name": String(storage.sno_info(sno).get("name", "")) if sno > 0 else ""}
+	return out
+
+
+static func _handles(x, out: Dictionary) -> void:
+	if x is Dictionary:
+		if x.has("snoMarkerSet") and x.has("nID") and _sno(x.snoMarkerSet) > 0:
+			out.get_or_add(_sno(x.snoMarkerSet), {})[int(x.nID)] = true
+		for v in x.values():
+			_handles(v, out)
+	elif x is Array:
+		for v in x:
+			_handles(v, out)
+
+
+## The layers made for a room's scene ("<scene> (<layer>)") with the room's label that the scene's own list leaves out:
+## Ancients_Ruins_EW_POI_HoldoutTunnel_01 (CSD_Frac_Underworld_AncientCity_Holdout), 977404, whose person and doors quest
+## 486212 names. {place in `rooms` + 1: marker sets}.
+static func _unlisted(storage, rooms: Array, own: Dictionary) -> Dictionary:
+	var out := {}
+	var starts := {}      # "<scene> (": [variants]
+	for v in own:
+		var name := String(storage.sno_info(int(rooms[int(v) - 1][0])).get("name", "")) + " ("
+		starts[name] = (starts.get(name, []) as Array) + [int(v)]
+	if starts.is_empty():
+		return out
+	for e in storage.toc_entries(24):
+		var full := String(e.name)
+		var cut := full.rfind(" (")
+		if cut < 0 or not starts.has(full.substr(0, cut + 2)):
+			continue
+		var label := _label_of(JSON.parse_string(storage.record_json(int(e.id))))
+		for v in starts[full.substr(0, cut + 2)]:
+			if label != 0 and label == int(rooms[v - 1][3]):
+				var of: PackedInt32Array = out.get(v, PackedInt32Array())
+				of.append(int(e.id))
+				out[v] = of      # (one the scene does list is not laid twice)
+	return out
+
+
+static func _label_of(marker_set) -> int:
+	var label = marker_set.get("nLabel") if marker_set is Dictionary else null
+	return (label as String).hex_to_int() if label is String and (label as String).begins_with("0x") else 0
+
+
+## The rooms of world `world` the quests `ids` lead through, in the order their phases name them: [[scene, side in,
+## side out, label], ...] (sides as eDRLGTileType's bits: 1 x-, 2 x+, 4 y+, 8 y-; 0: not known). A room is a tile with one
+## label on: quest 486212 goes through Ancients_Ruins_NS_POI_HoldoutTunnel_01 twice, for the petals and for the holdout.
+## A door (eGizmoType 0) a phase has him open is where he leaves the room when no later phase names a marker of it,
+## else where he comes in. OURS: the order and the sides are ways the quest tells, no record says them outright.
+static func rooms(storage, world: int, ids: Array) -> Array:
+	var visits := []     # [set, marker, opened]
+	var world_name := String(storage.sno_info(world).get("name", "")).to_lower()
+	for id in ids:
+		var q = JSON.parse_string(storage.record_json(int(id)))
+		if not (q is Dictionary):
+			continue
+		var phases := {}
+		for ph in q.get("arQuestPhases", []):
+			phases[int(ph.get("dwUID", -1))] = ph
+		var todo := [Chains.start_phase(q)]
+		var seen := {}
+		while not todo.is_empty():
+			var uid: int = todo.pop_front()
+			if seen.has(uid) or not phases.has(uid):
+				continue
+			seen[uid] = true
+			for cs in phases[uid].get("arCallbackSets", []):
+				for cb in cs.get("arCallbacks", []):
+					var w := _sno(cb.get("snoWorld"))
+					if w > 0 and w != world:
+						continue
+					var mm: Dictionary = cb.get("tScriptMessageMap", {})
+					for f in mm.get("arEventFilters", []):
+						for m in f.get("pMessageFilter", []):
+							if m is Dictionary and m.get("tMarkerHandle") is Dictionary and _sno(m.tMarkerHandle.get("snoMarkerSet")) > 0:
+								visits.append([_sno(m.tMarkerHandle.snoMarkerSet), int(m.tMarkerHandle.get("nID", -1)), int(mm.get("eEventType", -1)) == EVENT_USED])
+							elif m is Dictionary and _sno(m.get("snoQuest")) > 0 and int(mm.get("eEventType", -1)) == EVENT_SMALL_DONE:
+								var hall := small_room(storage, _sno(m.snoQuest), world_name)
+								if hall > 0:
+									visits.append([hall, -1, false])
+				for l in cs.get("ptLink", []):
+					todo.append(int(l.get("dwDestinationPhaseUID", -1)))
+	var out := []
+	var at := {}         # "scene:label" -> its place in `out`
+	var last := {}       # ... -> the last visit
+	var records := {}
+	var keys := []
+	for i in visits.size():
+		var ms: int = visits[i][0]
+		if not records.has(ms):
+			var of := tile_scenes(storage, [ms])
+			records[ms] = {} if of.is_empty() else {"scene": int(of[0]), "record": JSON.parse_string(storage.record_json(ms))}
+		if (records[ms] as Dictionary).is_empty() or not (records[ms].record is Dictionary):
+			keys.append("")
+			continue
+		var label := _label_of(records[ms].record)
+		var key := "%d:%d" % [int(records[ms].scene), label]
+		keys.append(key)
+		last[key] = i
+		if not at.has(key):
+			at[key] = out.size()
+			out.append([int(records[ms].scene), 0, 0, label])
+	for i in visits.size():
+		if keys[i] == "" or not visits[i][2]:
+			continue
+		var side := _door_side(storage, records[visits[i][0]], int(visits[i][1]))
+		if side != 0:
+			out[at[keys[i]]][2 if last[keys[i]] == i else 1] = side
+	return out
+
+
+const EVENT_SMALL_DONE := 41
+static var _small_rooms := {}
+
+## The layer of a tile that holds a small quest a phase waits for (event 41): the one, of those named after this world, that
+## places the quest or the set made for it. "Zak_Mona_EW_POI_HoldoutTunnel_01 (CSD_Step_Orbei_OrbeiMonastery_SermonHall)"
+## places DOV_Orbei_SermonHallWaves, which holds quest 563651. -1 when there is none.
+static func small_room(storage, small: int, world_name: String) -> int:
+	var key := "%d:%s" % [small, world_name]
+	if not _small_rooms.has(key):
+		_small_rooms[key] = -1
+		var sets: Array = [small]
+		sets.append_array(Array(storage.prefabs_naming(small)).slice(0, 4))
+		for s in sets:
+			for l in storage.prefabs_naming(int(s), true):
+				var name := String(storage.sno_info(int(l)).get("name", "")).to_lower()
+				if world_name != "" and name.contains("(" + world_name) and int(_small_rooms[key]) <= 0:
+					_small_rooms[key] = int(l)
+			if int(_small_rooms[key]) > 0:
+				break
+		print("gates: small quest %d of world %s stands in layer %d" % [small, world_name, int(_small_rooms[key])])
+	return _small_rooms[key]
+
+
+# The side of its tile a door's marker stands by (eDRLGTileType's bit), 0 for no door or one in the middle.
+static func _door_side(storage, of: Dictionary, id: int) -> int:
+	for m in of.record.get("tMarkerSet", []):
+		if int(m.get("nID", -1)) != id or int(_first(m.get("ptBase")).get("eGizmoType", -1)) != 0:
+			continue
+		var tile = JSON.parse_string(storage.record_json(int(of.scene)))
+		if not (tile is Dictionary):
+			return 0
+		var half := Vector2(float(tile.get("flTileX", 32)), float(tile.get("flTileY", 32))) * 0.5
+		var p := _vec((m.get("transform", {}) as Dictionary).get("wp"))
+		var d := Vector2(p.x, p.y) / half - Vector2.ONE
+		if maxf(absf(d.x), absf(d.y)) < 0.4:   # OURS: nearer the middle than the edge
+			return 0
+		var side: int = (1 if d.x < 0.0 else 2) if absf(d.x) > absf(d.y) else (8 if d.y < 0.0 else 4)
+		return side if int(tile.get("eDRLGTileType", 0)) & side else 0
+	return 0
+
+
 ## The labelled layers of a world's tiles that are on: {label hash: name}. A tile carries layers
 ## for every dungeon built of it; a layer's marker set names its label (MarkerSetDefinition.nLabel,
 ## a row of LabelsGlobal, the hash of the tag in the layer's name: "Tile (Theme_Fire)"), and the
@@ -188,7 +417,9 @@ static func read_tiles(storage, world: int, seed: int, length: int) -> Dictionar
 ## areas', its archetype's or its quests' records names one). Ours (world.tile_label_by_world_name):
 ## a label "Kind_Name" is on when Name stands in the world's own name ("Theme_Prologue" in
 ## "CSD_Frac_Prologue_AbandonedTower"); rule world.tile_labels_on adds labels by name ("A,B").
-static func tile_labels(storage, world: int, chunks: Array) -> Dictionary:
+## A layer the quest itself names is on as well (90 labelled ones over the chains' quests: "Cave_Mine_NS_POI_
+## BlockedAmbushTunnel_01 (Quest_Frac_GV_OldMines)" of quest 480289).
+static func tile_labels(storage, world: int, chunks: Array, named := [], ordered := {}) -> Dictionary:
 	var on := {}
 	var world_name := String(storage.sno_info(world).get("name", "")).to_lower()
 	var always := {}
@@ -212,6 +443,12 @@ static func tile_labels(storage, world: int, chunks: Array) -> Dictionary:
 			var tag := full.substr(open + 1, full.length() - open - 2)
 			var cut := tag.find("_")
 			var name := tag.substr(cut + 1).to_lower() if cut >= 0 else ""
+			if int(ms.get("sno", -1)) in named:
+				# its label as its record has it: the layer's name may be a later one ("Quest_Frac_GV_OldMines_01")
+				var label := _label_of(JSON.parse_string(storage.record_json(int(ms.sno))))
+				if label != 0 and not ordered.has("%d:%d" % [int(c.scene) & 0xffffff, label]):
+					on[label] = tag
+				continue
 			if always.has(tag.to_lower()) or (by_name and name != "" and world_name.contains(name)):
 				on[label_hash(tag)] = tag
 	return on

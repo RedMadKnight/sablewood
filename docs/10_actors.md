@@ -667,7 +667,8 @@ Ours: 30 frames a second, additive blending, brightness = emissive multiplier ×
 A marker can name a condition in `ptBase[].ptServerData[].snoPhasingVisibilityCondition` (a ConditionDefinition). The actor shows only while the condition holds. A condition's `ptRootCondition` is a tree:
 
 - `AnyLogicSubcondition` (or), `AllLogicSubcondition` (and), `NotLogicSubcondition`, each with `bNegate`;
-- leaves `QuestSubcondition {snoQuest, eState, nStepUID, eStepComparison}`.
+- leaves `QuestSubcondition {snoQuest, eState, nStepUID, eStepComparison}`;
+- leaves `QuestCallbackSubcondition {snoQuest, nStepUID, nCallbackUID, eComp, nCount}` (293): how many events the callback `nCallbackUID` (`QuestCallback.dwUID`) of a step has had. `eComp` compares as `eComparisonOp` elsewhere: 0 equal, 1 not equal, 2 less, 3 greater, 4 at most, 5 at least. `QST_Frac_KorValar_Vigo_Start` 981908 hides one Vigo and `..._Vigo_Pyre_End` 1439847 shows another by the pyre once the talk with him has begun (callback 211, event 10, step 172). HYPOTHESIS: it holds in its own step alone; the conditions name the other steps beside it one by one, also where the count asked for is 0 or below 3.
 
 HYPOTHESIS: `eState` 1 is not started, 2 is in progress, at step `nStepUID` (-1 for any step), and 3 is completed. No field says so; the reading rests on counts over the 8,315 `QuestSubcondition` nodes of all 7,476 ConditionDefinition records (group 51):
 
@@ -712,3 +713,7 @@ When the next quest's objective and the hero lie inside the loaded world, and th
 **Teams (`eDefaultTeam`).** 19 is the monsters': all 135 foes taken at random have it, five of them with `fIsNPC`. Townsfolk and town horses have 0; dogs, cows, chickens, mounts and companions 1; a few allies 2. A foe is an actor of team 19.
 
 **A foe's role.** `MonsterFamilyDefinition.arArchetypes[].unk_301c43c`, read over all 149 families by the archetypes' names (HYPOTHESIS): 64 those that come in swarms (mini, grunt, lunatic, bats, flies), 1 the big ones (brute, champion, miniboss), 4 those who strike from afar, 32 those who strike near, 128 the harmless.
+
+**Closed doors in a fight.** A monster neither notices nor strikes the hero through a closed door (`combat.gd barred`; rule `fight.doors_every`). HYPOTHESIS for the game; without it the ghosts behind a quest's door shot the hero, who could not reach them. Walls are not looked at yet.
+
+**Heavy blows from afar.** A power's `tHitpointScalar` is written per monster (the ghost's blow 0.03, its circle 0.13, the skeleton boss's bone wall 0.2), so the "big" role no longer adds to the blow (`fight.big_blow` 1). OURS: a blow of 0.1 and more with a reach of 3 m and more falls where the hero stood when it began; 3 m from there it misses (`fight.area_from`, `fight.area_radius`). The powers' own shapes (the script graph) are not read.

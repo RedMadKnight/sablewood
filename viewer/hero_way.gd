@@ -42,7 +42,16 @@ static func find(storage, q: Dictionary) -> Dictionary:
 	var over: bool = q.get("over", false)
 	var most: int = q.get("most", 0)
 	if q.get("far", false):
-		return search(storage, from, q.targets[0], q.near_by, over)
+		var way := search(storage, from, q.targets[0], q.near_by, over)
+		if (way.path as PackedVector3Array).size() < 2 and int(way.expanded) <= POCKET:
+			# (in a pocket: from points round him, as below)
+			for r: float in [0.5, 1.0, 1.5]:
+				for k in 8:
+					var one := search(storage, from + Vector3(cos(TAU * k / 8.0) * r, sin(TAU * k / 8.0) * r, 0), q.targets[0], q.near_by, over)
+					if (one.path as PackedVector3Array).size() >= 2 and int(one.expanded) > POCKET:
+						one["aside"] = r
+						return one
+		return way
 	if q.get("each", false):
 		for t: Vector3 in q.targets:
 			var r := search(storage, from, t, 0.0, over, most)

@@ -71,6 +71,7 @@ extends Node
 const Weather = preload("res://viewer/weather.gd")
 const Reading = preload("res://viewer/reading.gd")
 const Rules = preload("res://viewer/rules.gd")
+const Gates = preload("res://viewer/world_gates.gd")
 const WwiseMusic = preload("res://viewer/wwise_music.gd")
 const VoiceLines = preload("res://viewer/voice_lines.gd")
 
@@ -117,6 +118,7 @@ var report := true               # a line when what plays changes
 var chunks: Array = []           # read() entries, with "inv" (world -> scene)
 var world_context := -1
 var level_areas: Array = []      # the open world's level area volumes, in the shape world_gates.gd areas_at takes
+var portals: Array = []          # the open world's ways into other worlds, in the shape world_gates.gd portal_at takes
 var _volumes: Array = []         # {"inv": world -> the volume's frame, "half", "shape", "context", "weather", "size"}
 var _emitters: Array = []        # {"ambient", "at": world position, "next": [s until each random sound]}
 var _last := {}                  # what the last look resolved
@@ -174,7 +176,7 @@ static func read_parts(p_storage, layouts: Array, world := -1) -> Array:
 		var pos: Vector3 = c.get("position", Vector3.ZERO)
 		var e := {"scene": int(c.get("scene", -1)), "position": pos, "rotation": c.get("rotation", Quaternion.IDENTITY),
 			"grid_size": 0.0, "scene_context": -1, "areas": {}, "contexts": {}, "surface": {},
-			"spec_area": int(c.get("level_area", -1)), "volumes": [], "emitters": [], "level_areas": []}
+			"spec_area": int(c.get("level_area", -1)), "volumes": [], "emitters": [], "level_areas": [], "portals": []}
 		e["spec_context"] = int(spec.get("%d:%d:%d" % [int(e.scene), roundi(pos.x), roundi(pos.y)], -1))
 		if int(e.scene) > 0:
 			parts.append(func():
@@ -306,7 +308,7 @@ static func _collect(p_storage, set_sno: int, xf: Transform3D, scale: Vector3, d
 		var text: String = p_storage.record_json(set_sno)
 		var rec = null
 		# most sets hold none of this: not parsed at all
-		if text.contains("VolumeData") or text.contains("MarkerAmbientSoundData") or text.contains("\"group\":%d" % MARKER_SET_GROUP) or text.contains("\"group\": %d" % MARKER_SET_GROUP):
+		if text.contains("VolumeData") or text.contains("snoSpecifiedWorld") or text.contains("MarkerAmbientSoundData") or text.contains("\"group\":%d" % MARKER_SET_GROUP) or text.contains("\"group\": %d" % MARKER_SET_GROUP):
 			rec = JSON.parse_string(text)
 		sets[set_sno] = rec if rec is Dictionary else null
 	var ms = sets[set_sno]
@@ -326,6 +328,12 @@ static func _collect(p_storage, set_sno: int, xf: Transform3D, scale: Vector3, d
 			if not (b is Dictionary):
 				continue
 			match String(b.get("__type", "")):
+				"MarkerActorData":
+					# a way into another world (the mine of quest 480289): for the walk of play (prologue.gd _world_watch)
+					var way: Dictionary = Gates.portal_of(p_storage, b, _sno(sn))
+					if int(way.get("world", -1)) > 0:
+						way["position"] = pos
+						(e.portals as Array).append(way)
 				"MarkerAudioVolumeData":
 					var ctx := _sno(b.get("snoContext"))
 					if ctx > 0:
@@ -357,6 +365,7 @@ func setup(p_storage, data: Dictionary, p_hero: Node3D = null) -> void:
 	chunks = []
 	_volumes = []
 	level_areas = []
+	portals = []
 	_emitters = []
 	add(data)
 
@@ -370,7 +379,7 @@ func add(data: Dictionary) -> void:
 	for e in data.get("chunks", []):
 		var known := false   # a chunk let go and read again (scenes.gd reads them as the hero walks)
 		for c in chunks:
-			if int(c.scene) == int(e.scene) and (c.position as Vector3).is_equal_approx(e.position):
+			if int(e.scene) > 0 and int(c.scene) == int(e.scene) and (c.position as Vector3).is_equal_approx(e.position):
 				known = true
 		if known:
 			continue
@@ -386,6 +395,10 @@ func add(data: Dictionary) -> void:
 		for v in e.get("level_areas", []):
 			var lat := at * Transform3D(Basis(v.rotation as Quaternion), v.position)
 			level_areas.append({"inv": lat.affine_inverse(), "position": lat.origin, "half": v.half, "shape": int(v.shape), "level_area": int(v.level_area)})
+		for w in e.get("portals", []):
+			var way: Dictionary = (w as Dictionary).duplicate()
+			way.position = at * (w.position as Vector3)
+			portals.append(way)
 		for m in e.emitters:
 			_emitters.append({"ambient": int(m.ambient), "at": at * (m.position as Vector3), "next": []})
 	_volumes.sort_custom(func(a, b): return float(a.size) < float(b.size))

@@ -24,7 +24,8 @@ struct NavChunk {
 	std::array<float, 4> rotation{0, 0, 0, 1};
 	std::vector<uint8_t> mask;   // empty: none
 	int mask_w = 0, mask_h = 0;
-	float mask_size = 0;
+	float mask_size = 0;    // metres along x
+	float mask_size_y = 0;  // and along y, 0: as along x (a dungeon tile may be 64 x 32 m)
 	uint8_t mask_open = 0;
 };
 
@@ -51,6 +52,7 @@ struct NavSources {
 	std::function<const std::vector<NavCell> *(int32_t scene)> cells;             // null: cannot be read
 	std::function<std::shared_ptr<const SceneLayout>(int32_t scene)> scene;       // null: cannot be read
 	std::function<const std::vector<CollisionMesh> &(int32_t appearance)> collision;
+	std::function<bool(int32_t appearance, int look)> drawn;                       // whether the look shows anything; null: it does
 	std::function<bool(int32_t condition)> condition;                              // whether it holds
 	std::function<std::shared_ptr<const SceneLayout>()> layers;                    // the world's layers; null: none
 	std::function<std::shared_ptr<const NavPieces::Kept>(const NavChunk &)> stored;   // a part laid in an earlier run; null: none

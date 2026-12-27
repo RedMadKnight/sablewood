@@ -59,6 +59,10 @@ func add(items: Array) -> Dictionary:
 			"scale": xf.basis.get_scale(), "actor": int(it.get("actor", -1)), "held": false, "holder": holder.get_instance_id()}
 		if it.get("groups") is Array and not (it.groups as Array).is_empty():
 			a["groups"] = it.groups   # the actor groups it was put out with (a spawner's: scenes.gd spawn_groups)
+		if int(it.get("spawner", 0)) > 0:
+			a["spawner"] = int(it.spawner)   # the one at work it came out of (scenes.gd _spawn_tick)
+		if it.has("place"):
+			a["place"] = int(it.place)   # its place in its group (population.gd)
 		var skel: Skeleton3D = null
 		var found := node.find_children("*", "Skeleton3D", true, false)
 		if not found.is_empty():
@@ -539,7 +543,7 @@ func hurt(a: Dictionary, damage: float, damage_type := 0, from := Vector3.INF) -
 	if a.is_empty() or a.get("dead", false):
 		return
 	if life_of(a) > 0.0:
-		a.life = maxf(0.0, float(a.life) - damage)
+		a.life = maxf(float(a.get("life_floor", 0.0)), float(a.life) - damage)   # (the floor: a boss before his turn, side_quests.gd)
 		last_hit = a
 		last_hit_at = Time.get_ticks_msec() / 1000.0
 		print("ambient: hit %d for %.1f, life %.0f of %.0f" % [int(a.get("actor", -1)), damage, float(a.life), float(a.life_max)])

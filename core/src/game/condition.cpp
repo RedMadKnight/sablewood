@@ -1,4 +1,5 @@
 #include <mutex>
+#include <set>
 #include <vector>
 #include "condition.h"
 
@@ -19,7 +20,27 @@ int32_t ref(const json::Value *v) {
 	}
 	return int32_t(v->as_int(-1));
 }
+
+std::mutex watched_mutex;
+std::set<std::pair<int32_t, int>> watched;
 }  // namespace
+
+bool compares(int64_t have, int op, int64_t asked) {
+	switch (op) {
+	case 0: return have == asked;
+	case 1: return have != asked;
+	case 2: return have < asked;
+	case 3: return have > asked;
+	case 4: return have <= asked;
+	case 5: return have >= asked;
+	}
+	return false;
+}
+
+bool callback_watched(int32_t quest, int callback) {
+	std::lock_guard<std::mutex> lock(watched_mutex);
+	return watched.count({quest, callback}) > 0;
+}
 
 bool condition_tree_holds(const json::Value &n, const QuestProgress &progress, size_t *unknown) {
 	auto ty = n.find("__type");
@@ -39,7 +60,14 @@ bool condition_tree_holds(const json::Value &n, const QuestProgress &progress, s
 			}
 	} else if (t == "NotLogicSubcondition") {
 		r = subs && subs->is_array() && !subs->items.empty() ? !condition_tree_holds(subs->items[0], progress, unknown) : false;
-	} else if (t == "QuestSubcondition") {
+	} else if (t == "AtLeastLogicSubcondition") {
+		// nMinimum of them hold: QST_Step_Arc_KedBardu_LorathStyStart asks for one of three steps of its quest
+		auto least = n.find("nMinimum");
+		int64_t held = 0;
+		if (subs && subs->is_array())
+			for (auto &c : subs->items) held += condition_tree_holds(c, progress, unknown);
+		r = held >= (least ? least->as_int(1) : 1);
+	} else if (t == "QuestSubcondition" || t == "QuestPartyWideSubcondition") {   // (one who plays alone is his party)
 		int32_t q = ref(n.find("snoQuest"));
 		auto es = n.find("eState");
 		auto st = n.find("nStepUID");
@@ -58,6 +86,27 @@ bool condition_tree_holds(const json::Value &n, const QuestProgress &progress, s
 		auto cmp = n.find("eStepComparison");
 		bool other = cmp && cmp->as_int(0) == 1;
 		r = have == want && (step == -1 || (step == at) != other);
+	} else if (t == "QuestCallbackSubcondition" || t == "QuestPartyWideCallbackSubcondition") {
+		// How many events a callback of a step has had. HYPOTHESIS, from how the 293 are put together: it holds in
+		// that step alone. "Any(step 47, 205, ..., callback of 172)" name the other steps one by one, also where the
+		// count is asked to be 0 or below 3, which would hold there anyway were a step not in play a count of 0.
+		int32_t q = ref(n.find("snoQuest"));
+		auto whole = [&](const char *name, int other) {
+			auto f = n.find(name);
+			return f ? int(f->as_int(other)) : other;
+		};
+		int step = whole("nStepUID", -1), callback = whole("nCallbackUID", -1);
+		{
+			std::lock_guard<std::mutex> lock(watched_mutex);
+			watched.insert({q, callback});
+		}
+		auto it = progress.quests.find(q);
+		if (it != progress.quests.end() && it->second.first == 2 && (step == -1 || it->second.second == step)) {
+			int have = 0;
+			if (auto c = progress.counts.find(q); c != progress.counts.end())
+				if (auto f = c->second.find(callback); f != c->second.end()) have = f->second;
+			r = compares(have, whole("eComp", 0), whole("nCount", 0));
+		}
 	} else if (t == "PrivateGameSubcondition") {
 		r = true;  // a campaign played alone: the layers of the story are those of a private game
 	} else if (t == "PublicGameSubcondition") {

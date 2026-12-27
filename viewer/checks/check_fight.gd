@@ -1030,6 +1030,12 @@ func _states_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, mons
 	var dodged := [0]
 	var count := func(_by): dodged[0] += 1
 	c.hero_dodged.connect(count)
+	hero.life_max = 1000.0
+	hero.life = 1000.0
+	c._safe_until = Time.get_ticks_msec() + 60000
+	c._blow(a, atk)
+	_say(hero.life == 1000.0, "no blow lands on a hero who has just risen")
+	c._safe_until = 0
 	for things in [[], [_thing([["Block_Chance", 1.0], ["Block_Damage_Percent", 0.5]])], [_thing([["Dodge_Chance_Bonus", 1.0]])]]:
 		st.wear(things)
 		hero.life_max = 1000.0

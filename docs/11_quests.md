@@ -42,7 +42,27 @@ An end phase can hold several sets. The one that gives the quest's reward (`bGiv
 
 **Event 84 only shows the mark.** In the chains' 211 quests it stands in 113 callback sets, in 107 of them alone, and none of those leads on. In the two sets that lead on it stands beside a level area to be entered (event 50), and that decides.
 
+**Layers of tiles.** Over the chains' 211 quests, 113 of the marker sets they name are layers of a scene ("scene (layer)"), 90 of them with a label (`MarkerSetDefinition.nLabel`); 260 are a subzone's. OURS: a label is on in a dungeon when the quest names its layer. The label is read from the marker set's record, because it need not be the hash of the layer's present name (787809).
+
+**Ways into other worlds.** A portal's marker names the world it leads to: `ptPortalGizmoData[0].snoSpecifiedWorld`, with `eWorldToChoose` 7 at the entrances of dungeons and 0 at the way into `Frac_Underworld`, and with the level area behind it (`snoPortalDestLevelArea`). OURS: it is used by walking into its reach. A quest that starts in a third world (`snoWorldStartLocation`) begins there at once.
+
+**Waves.** A spawner's record holds a whole wave: `tSpawnInitialDelayRange`, `tSpawnTimeRange`, `tSpawnQuantityRange` (HYPOTHESIS: the least, and what may come on top), `nSpawnMaxCount` alive at once, `nSpawnMaxGenerated` in all, and `fUseLinkedMarkersForLocation` for the places. In quest 480289, phase 149, four spawners inside a prefab of the room put out the 30 monsters asked for.
+
 **A next quest in the same world.** It goes on in the loaded world: the marker sets it names are put down in play, and a level area (event 50) counts only when the hero stands in it.
+
+**A small quest's own scene.** Of the 73 small quests the chains' quests wait for (event 41), 50 or so have exactly one standalone marker set (no "(" in its name) with a marker whose `snoname` is the small quest itself, beside its triggers, spawners, boss and summon points: 976891 stands in 976954, 789399 in 571490. No world and no scene names such a set, so the server puts it down. OURS: when the quest starts and nothing loaded holds its marker, the set is placed, unturned, with that marker in the middle of the level area its phases name (events 50 and 72), as the scenes' area grids show it, else where the main phase leads. The main phase, if it names no marker, then leads there.
+
+**Foes and triggers no layer places.** OURS: a monster a phase wants dead (event 0) and nothing places stands `world.foe_alone_distance` metres (6) from the phase's place, as many of them as are still needed (`nNeeded` less those counted and those standing).
+
+**A boss's turns.** Four quests of the 3,750 (976891, 1032731, 1634117, 1700753) wait for the messages `EVENT_BOSS_PHASE_TRANSITION` and `EVENT_BOSS_DEFEATED` with the boss's actor (event 36). In 976891: two demons, the boss's turn, three demons, his turn, five demons, his defeat. OURS: his life is cut into as many equal parts as there are turns and the defeat; it falls no lower than the part the quest has come to, and reaching it in the phase that waits for the turn is the turn.
+
+**Event 72, an area left.** 61 of its 91 uses in the chains' quests name the fight's own area: the hero ran away and the fight starts anew. 30 name any area (`AllowAny`); such a one is not counted when the foe the phase waits for stands in none of the areas left.
+
+**Markers of a scene's own layers.** A quest may name a marker of a layer that belongs to a scene, not to the subzone: the first tablet of 536348 is marker 626 of `Sanctuary_Eastern_Continent_N18_E04 (Merged_Props)`. Its position is the scene's; `world_gates.gd` `scene_markers` puts it through the scene's place in the world.
+
+**Event 10, a conversation begins.** Told when a talk opens, with the conversation and the marker of the one who speaks. A phase that waits for it needs the talk to have begun, not to have ended; only a phase that waits for event 73 starts a cutscene.
+
+**Out through a door.** A phase may end a quest inside a dungeon while the next quest of its chain starts in the world outside, with an opened door between (486212, phase 96, to 486214). OURS: the way out lies 4 m behind the door last opened, and leads to the next quest's own start.
 
 ## QD3. Callback sets, objectives and links
 
@@ -87,11 +107,25 @@ An objective (an element of `arCallbacks`) has:
 | 13 | 514 | TimeInterval | a timer runs out |
 | 18 | 430 | Item, Player | an item is had: picked up, or given by the thing that is used |
 | 23 | | Item, MarkerHandle | an item is bought from the vendor at the marker (654109 phase 5, whose text says "buy") |
+| 10 | | Conversation, MarkerHandle | a conversation begins |
+| 42 | | none | HYPOTHESIS: so many other callbacks of the phase have had their event; each of those names it in `unk_9c1ea4f` (QD4a) |
 | 45 | | ActorGroup | the last living member of an actor group falls |
 | 51 | | MarkerHandle, FloatRangeEntered | the player comes within a distance |
 | 78 | | MarkerHandle, Player | a gizmo is used, as 32 (HYPOTHESIS) |
 | 49 | 479 | World, Player | a player enters a world |
 | 87 | 381 | Subzone | a subzone event |
+
+**QD4a. A counter over several callbacks (event 42).** A callback of event 42 has no filter; other callbacks of the phase name its `dwUID` in their field `unk_9c1ea4f`. Of 362 such callbacks in all quests 279 are named so, 181 of them by at least as many as they need (`nNeeded`). In quest 447920, phase 170, three statues (event 32, each once) name a callback that needs 3 and whose header reads "({DONE}/{NEEDED})". The viewer adds each of their events, up to what they need themselves (HYPOTHESIS: 98 callbacks need more than that gives), and writes `{DONE}` and `{NEEDED}` into the header.
+
+**QD4b. A place told by an actor group.** Events 52, 60, 32, 78 and 84 may name a group (`gbidActorGroup`) in place of a marker: the place is a marker of the layers read whose `ptServerData[].arActorGroups` holds it (phase 149 of quest 577793: a trigger of 8 m in the layer of an arena). The viewer takes the nearest.
+
+**QD4c. Signs.** A gizmo of type 98 (`SignGizmoData`) shows the text `NoticeSignText` of its own string list, in the window 522411 (Signs).
+
+**QD4d. Things a phase waits for that no layer places.** A use (events 32, 78) or a talk may name a group that only a spawner carries (`SpawnerGizmoData.arActorGroups`: the corpse with the key, phase 419 of 447920): the viewer lets that spawner put its actor out when the phase begins. A `Carryable_*` actor used in a phase and placed by no layer (the skull, phase 425) lies where the phase before led (OURS: in the game the corpse drops it).
+
+**QD4f. Doors kept for a quest.** A door's marker may say `ptMarkerBaseGizmoData.fQuestRestricted` 1 and carry a group (the three doors of the monastery's cloister, group 0x8c3dcecd). No record says when they open; the server's script does it. OURS: a thing put into its holder (an actor of `eActorGizmoType` 95, `Receptacle_*`) opens those of its own layer.
+
+**QD4e. Where a small quest of a dungeon stands.** Event 41 names a quest. A layer of a tile places it, or places the marker set made for it, and carries the dungeon's name: `Zak_Mona_EW_POI_HoldoutTunnel_01 (CSD_Step_Orbei_OrbeiMonastery_SermonHall)` places `DOV_Orbei_SermonHallWaves`, which holds quest 563651. The viewer lays that tile among the quest's rooms, after those the quest comes to earlier. OURS: when the small quest is done the doors of its set open (the server's script does it in the game). Without such a layer its set is put down where the phase leads.
 
 ## QD5. Quest chains (group 96)
 

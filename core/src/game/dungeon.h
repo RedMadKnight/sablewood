@@ -58,6 +58,9 @@ struct Tile {
 	int w = 1, h = 1;  // footprint in cells (x, y)
 	Role role = Role::Filler;
 	int32_t pool = 0;  // the group 83 id it came from
+	// Its pool holds this tile alone, beside the pools of many: the room this dungeon is made for (the two of
+	// CSD_Frac_GaleValley_OldMines hold the markers its quest names). Ours: such a tile is always placed.
+	bool must = false;
 	// For a tile bigger than one cell: which segment of each side its exit is on (the segment
 	// with the most walkable edge, DG2); 0 for one-cell tiles.
 	std::array<int, 4> exit_seg{0, 0, 0, 0};
@@ -67,6 +70,15 @@ struct Tile {
 struct Placed {
 	size_t tile = 0;  // index into the tile list
 	int i = 0, j = 0; // origin cell
+	int variant = 0;  // the room's (Room), 0: none
+};
+
+// A room the quest in play needs, in the order it goes through them. One tile may be two rooms, each with other layers
+// (Ancients_Ruins_NS_POI_HoldoutTunnel_01 of quest 486212: first the petals, then the holdout): `variant` tells them apart.
+struct Room {
+	int32_t tile = 0;     // the scene
+	int in = 0, out = 0;  // sides (exit bits) he comes in by and leaves by, 0: any
+	int variant = 0;
 };
 
 struct Layout {
@@ -97,6 +109,9 @@ struct Params {
 	int poi_pct = 20;
 	int arena_branch_pct = 50;  // a branch ends in an arena when there is one
 	bool perimeter = true;
+	bool must = true;           // the tiles marked so are all placed
+	std::vector<Room> rooms;    // with `must`: placed one after another along the main path
+	bool ordered = true;        // a room beside the path comes before those the quest goes to after it
 };
 
 class Generator {
@@ -107,15 +122,21 @@ public:
 	// the entrance (for small dungeons whose pools have no corridor tiles). `mode` in the notes says
 	// which one gave the layout.
 	Layout run(uint64_t seed, int tries = 50) {
-		Params steps[3] = {p_, p_, p_};
-		steps[1].branches = 0;
-		steps[2].branches = 0, steps[2].main_length = 0;
-		const char *names[3] = {"full", "no branches", "end room on the entrance"};
+		const int STEPS = 5;
+		Params steps[STEPS] = {p_, p_, p_, p_, p_};
+		steps[1].ordered = false;
+		steps[2].must = false;
+		steps[3].must = false, steps[3].branches = 0;
+		steps[4].must = false, steps[4].branches = 0, steps[4].main_length = 0;
+		const char *names[STEPS] = {"full", "its own rooms in any order", "without its own rooms", "no branches", "end room on the entrance"};
+		bool any_must = false;
+		for (auto &t : t_) any_must |= t.must;
 		Layout first;
-		for (int m = 0; m < 3; ++m) {
+		for (int m = 0; m < STEPS; ++m) {
+			if ((m == 1 && (!any_must || p_.rooms.size() < 2)) || (m == 2 && !any_must)) continue;   // (the same as the one before)
 			Params keep = p_;
 			p_ = steps[m];
-			for (int k = 0; k < tries; ++k) {
+			for (int k = 0; k < (m <= 1 && any_must ? tries * (p_.rooms.size() > 1 ? 40 : 8) : tries); ++k) {
 				Layout l = attempt(seed * 1000 + uint64_t(k));
 				if (l.ok) {
 					p_ = keep;
@@ -136,14 +157,14 @@ private:
 	std::vector<size_t> of(Role r, int max_cells_w = 1000, int max_cells_h = 1000) const {
 		std::vector<size_t> v;
 		for (size_t k = 0; k < t_.size(); ++k)
-			if (t_[k].role == r && t_[k].w <= max_cells_w && t_[k].h <= max_cells_h) v.push_back(k);
+			if (t_[k].role == r && t_[k].w <= max_cells_w && t_[k].h <= max_cells_h && !(p_.must && t_[k].must)) v.push_back(k);
 		return v;
 	}
 	// The one-cell tile of a role with this exact mask; npos when none.
 	size_t pick_cell(Role r, int mask, Rng &rng) const {
 		std::vector<size_t> v;
 		for (size_t k = 0; k < t_.size(); ++k)
-			if (t_[k].role == r && t_[k].w == 1 && t_[k].h == 1 && t_[k].mask == mask) v.push_back(k);
+			if (t_[k].role == r && t_[k].w == 1 && t_[k].h == 1 && t_[k].mask == mask && !(p_.must && t_[k].must)) v.push_back(k);
 		return v.empty() ? size_t(-1) : v[size_t(rng.below(int(v.size())))];
 	}
 	// The cell just outside tile `k` placed at (i, j), through its exit on side s.
@@ -163,7 +184,7 @@ private:
 	}
 	static void put(Layout &l, const std::vector<Tile> &t, size_t k, int i, int j) {
 		int idx = int(l.placed.size());
-		l.placed.push_back({k, i, j});
+		l.placed.push_back({k, i, j, 0});
 		for (int a = 0; a < t[k].w; ++a)
 			for (int b = 0; b < t[k].h; ++b) l.cell_owner[{i + a, j + b}] = idx;
 	}
@@ -171,7 +192,9 @@ private:
 	// get a reserved one-cell neighbour each, linked to it, which step 5 fills with a dead end.
 	// Returns the placed index or -1.
 	int attach_end(Layout &l, std::map<std::pair<int, int>, int> &link, Role r, int pi, int pj, Rng &rng) const {
-		std::vector<size_t> c = of(r);
+		return attach_one(l, link, of(r), pi, pj, rng);
+	}
+	int attach_one(Layout &l, std::map<std::pair<int, int>, int> &link, std::vector<size_t> c, int pi, int pj, Rng &rng) const {
 		for (int n = int(c.size()); n > 1; --n) std::swap(c[size_t(n - 1)], c[size_t(rng.below(n))]);
 		std::stable_sort(c.begin(), c.end(), [&](size_t a, size_t b) { return t_[a].exits() < t_[b].exits(); });
 		for (size_t k : c) {
@@ -224,7 +247,17 @@ private:
 		// 1. entrance at (0, 0): an entrance tile with the fewest exits; without an entrance pool, a
 		// one-cell dead end of another pool. One exit starts the main path; any other exit gets a
 		// reserved cell (a dead end or more, filled in step 5).
+		// an entrance the quest names is the entrance, unless the pool of entrances has others and this one stands alone
 		std::vector<size_t> ent = of(Role::Entrance);
+		if (ent.empty() && p_.must)
+			for (size_t k = 0; k < t_.size(); ++k)
+				if (t_[k].role == Role::Entrance) ent.push_back(k);
+		// (the first room, when it is one of a pool of entrances; one alone in its pool is a room called so)
+		if (p_.must && !p_.rooms.empty())
+			for (size_t k = 0; k < t_.size(); ++k)
+				if (t_[k].role == Role::Entrance && t_[k].id == p_.rooms[0].tile &&
+					std::count_if(t_.begin(), t_.end(), [&](const Tile &o) { return o.pool == t_[k].pool; }) > 1)
+					ent = {k};
 		if (ent.empty()) {
 			for (Role r : {Role::Filler, Role::Poi, Role::Arena, Role::Transition})
 				for (size_t k : of(r, 1, 1))
@@ -301,12 +334,70 @@ private:
 			}
 		}
 
-		// 3. end room on the last path cell: a boss room, else an arena
+		// 3. end room on the last path cell: a boss room, else the dungeon's own room with one exit, else an arena
+		struct Own {
+			size_t k;
+			Room room;
+			int order = -1;  // its place among the rooms of the quest
+		};
+		std::vector<std::pair<int, size_t>> beside;  // [order, path cell] of the rooms put beside the main path
+		std::vector<Own> own_ends, own_cells;
+		if (p_.must) {
+			auto add = [&](size_t k, const Room &r, int order = -1) {
+				(t_[k].exits() == 1 || t_[k].w > 1 || t_[k].h > 1 ? own_ends : own_cells).push_back({k, r, order});
+			};
+			std::set<int32_t> had{t_[ek].id};
+			for (auto &r : p_.rooms) {
+				if (r.tile == t_[ek].id) {
+					l.placed[0].variant = r.variant;
+					continue;
+				}
+				for (size_t k = 0; k < t_.size(); ++k)
+					if (t_[k].id == r.tile && t_[k].role != Role::Perimeter) {
+						add(k, r, int(&r - p_.rooms.data())), had.insert(r.tile);
+						break;
+					}
+			}
+			for (size_t k = 0; k < t_.size(); ++k)
+				if (t_[k].must && !had.count(t_[k].id)) add(k, Room());
+		}
+		auto attach_own = [&](Layout &to, std::map<std::pair<int, int>, int> &links, const Own &own, int pi, int pj, Rng &r) {
+			int at = attach_one(to, links, {own.k}, pi, pj, r);
+			if (at >= 0) to.placed[size_t(at)].variant = own.room.variant;
+			return at;
+		};
 		{
 			auto [pi, pj] = path.back();
 			Role want = of(Role::Boss).empty() ? Role::Arena : Role::Boss;
-			if (!of(want).empty() && attach_end(l, link, want, pi, pj, rng) < 0) {
+			// (of its own rooms a boss's is the end)
+			for (size_t n = 0; n < own_ends.size(); ++n)
+				if (t_[own_ends[n].k].role == Role::Boss) std::swap(own_ends[n], own_ends.back()), want = Role::Arena;
+			if (want != Role::Boss && !own_ends.empty()) {
+				if (attach_own(l, link, own_ends.back(), pi, pj, rng) < 0) {
+					l.notes.push_back("no room for its own end room");
+					return l;
+				}
+				own_ends.pop_back();
+			} else if (!of(want).empty() && attach_end(l, link, want, pi, pj, rng) < 0) {
 				l.notes.push_back(std::string("no room for the ") + role_name(want) + " tile");
+				return l;
+			}
+		}
+
+		// the others of its own rooms that end a way, or are bigger than a cell: beside the main path
+		for (auto &own : own_ends) {
+			bool done = false;
+			for (int tries = 0; tries < 12 && !done && path.size() > 2; ++tries) {
+				// (a room to come after it needs path left: it goes beside the first half)
+				bool more = false;
+				for (auto &o : own_cells) more |= p_.ordered && own.order >= 0 && o.order > own.order;
+				size_t at = 1 + size_t(rng.below(more ? std::max(1, (int(path.size()) - 2) / 2) : int(path.size()) - 2));
+				auto [pi, pj] = path[at];
+				done = attach_own(l, link, own, pi, pj, rng) >= 0;
+				if (done && own.order >= 0) beside.push_back({own.order, at});
+			}
+			if (!done) {
+				l.notes.push_back("no room for one of its own rooms");
 				return l;
 			}
 		}
@@ -336,6 +427,36 @@ private:
 				}
 				if (!moved) break;
 			}
+		}
+
+		// its own rooms of one cell with more exits: on the main path, where the ways are the room's
+		// one after another, and none entered by the side one leaves it by
+		size_t from = 0, left = own_cells.size();
+		for (auto &own : own_cells) {
+			--left;
+			std::vector<size_t> fit;
+			// not before the way to a room beside the path that the quest comes to first (a hall may be shut till its fight is over)
+			size_t first = from;
+			for (auto &b : beside)
+				if (p_.ordered && own.order > b.first) first = std::max(first, b.second + 1);
+			for (size_t c = first; c < path.size(); ++c) {
+				if (l.cell_owner[path[c]] != -1 || link[path[c]] != t_[own.k].mask) continue;
+				int side = opposite(es);
+				if (c > 0)
+					for (int s = 0; s < 4; ++s)
+						if (path[c].first + DI[s] == path[c - 1].first && path[c].second + DJ[s] == path[c - 1].second) side = s;
+				if (own.room.out & bit_of_side(side) || (own.room.in && !(own.room.in & bit_of_side(side)))) continue;
+				fit.push_back(c);
+			}
+			if (fit.empty()) {
+				l.notes.push_back("no place on the way for one of its own rooms");
+				return l;
+			}
+			size_t at = fit[size_t(rng.below(int(fit.size() > left ? fit.size() - left : 1)))];
+			auto c = path[at];
+			l.cell_owner[c] = int(l.placed.size());
+			l.placed.push_back({own.k, c.first, c.second, own.room.variant});
+			if (own.room.variant) from = at + 1;
 		}
 
 		fill_and_check(l, link, rng);
@@ -424,6 +545,8 @@ using game::TypeDefs;
 struct EdgeContact {
 	std::array<std::vector<size_t>, 4> seg;  // per side, per segment
 	size_t cells = 0;                        // navigation cells read
+	bool map = false;                        // the tile's map was read and shows something
+	std::array<bool, 4> shown{};             // per side: the map is open somewhere within 2 m of it
 };
 inline EdgeContact tile_edge_contact(SnoStore &st, const TypeDefs &defs, int32_t id, const json::Value &r, double cell = 32) {
 	EdgeContact out;
@@ -481,11 +604,20 @@ inline EdgeContact tile_edge_contact(SnoStore &st, const TypeDefs &defs, int32_t
 				if (!part) continue;
 				auto rgba = game::decode_level(tex, lv, *part);
 				int mw = int(lv.width), mh = int(lv.height);
+				const int in = int(2.0f / game::NavGrid::STEP);
 				for (int y = 0; y < ny; ++y)
 					for (int x = 0; x < nx; ++x) {
 						int mc = std::min(mw - 1, int((float(y) + 0.5f) / float(ny) * float(mw)));
 						int mrow = std::min(mh - 1, int((float(x) + 0.5f) / float(nx) * float(mh)));
-						if (rgba[(size_t(mrow) * mw + mc) * 4] < MASK_OPEN) ok[size_t(y) * nx + x] = 0;
+						if (rgba[(size_t(mrow) * mw + mc) * 4] < MASK_OPEN) {
+							ok[size_t(y) * nx + x] = 0;
+							continue;
+						}
+						out.map = true;
+						if (x < in) out.shown[0] = true;
+						if (x >= nx - in) out.shown[1] = true;
+						if (y < in) out.shown[2] = true;
+						if (y >= ny - in) out.shown[3] = true;
 					}
 				break;
 			}
@@ -584,6 +716,11 @@ struct SceneTileCache {
 				good = t.mask >= 0 && t.mask < 16;  // 0: a filler with no exits (perimeter)
 				if (good && (t.w > 1 || t.h > 1)) {
 					EdgeContact ec = tile_edge_contact(st, defs, id, r);
+					// A side the record gives as an exit and the tile's map shows shut is none (HYPOTHESIS): the chamber
+					// of Inarius (type 15) has a wall at x-, the Monastery's hallway (type 3) nothing at x+.
+					int shown = 0;
+					for (int s = 0; s < 4; ++s) shown |= ec.map && ec.shown[size_t(s)] ? bit_of_side(s) : 0;
+					if (t.mask & shown) t.mask &= shown;
 					for (int s = 0; s < 4; ++s) {
 						if (!(t.mask & bit_of_side(s))) continue;
 						size_t best = 0;
@@ -635,7 +772,28 @@ inline DungeonPools dungeon_pools(int32_t world, const std::multimap<int32_t, ta
 		}
 	}
 	std::sort(d.pools.begin(), d.pools.end());
+	// the rooms of its own: a pool of one tile with exits, in a dungeon with fillers; the only entrance or boss room
+	// is placed as such anyway
+	std::map<int32_t, int> in_pool;
+	std::map<Role, std::set<int32_t>> pools_of;
+	size_t fillers = 0;
+	for (auto &t : d.tiles) {
+		if (t.role == Role::Perimeter) continue;
+		in_pool[t.pool]++, pools_of[t.role].insert(t.pool);
+		fillers += t.role == Role::Filler;
+	}
+	for (auto &t : d.tiles)
+		t.must = fillers > 1 && t.role != Role::Perimeter && t.role != Role::Boss && in_pool[t.pool] == 1 &&
+				 (t.role != Role::Entrance || pools_of[Role::Entrance].size() > 1);
 	return d;
+}
+// Tiles that have to be there as well: the scenes whose layers the quest in play names (a scene in two pools once).
+inline void need_tiles(std::vector<Tile> &tiles, const std::vector<int32_t> &scenes) {
+	std::set<int32_t> had;
+	for (auto &t : tiles)
+		if (t.must) had.insert(t.id);
+	for (auto &t : tiles)
+		if (t.role != Role::Perimeter && std::find(scenes.begin(), scenes.end(), t.id) != scenes.end() && had.insert(t.id).second) t.must = true;
 }
 inline std::multimap<int32_t, tables::SnoRef> dungeon_edges(Storage &s) {
 	auto dt = tables::DependencyTable::parse(s.read("base/DependencyTable.dat"));

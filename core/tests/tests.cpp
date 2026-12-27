@@ -29,6 +29,8 @@
 #include "game/animation.h"
 #include "game/actor.h"
 #include "game/scene.h"
+#include "game/condition.h"
+#include "game/dungeon.h"
 #include "game/collision.h"
 #include "game/navigation.h"
 #include "game/pathfind.h"
@@ -1252,6 +1254,14 @@ void test_pathfind() {
 			game::NavGrid g4({low}), g5({low});
 			CHECK(g4.add_terrain(t, {0, 0, 0}, {0, 0, 0, 1}) && g4.standable(3, 3, 1) && g4.ground_at({1.75f, 1.75f, 0.75f}, z3) && std::abs(z3 - 1) < 0.01f);
 			CHECK(g5.add_terrain(high, {0, 0, 0}, {0, 0, 0, 1}) && g5.ground_at({1.75f, 1.75f, 0.75f}, z3) && z3 == 0.5f);
+			// W6t: a door that stands under an open floor opens nothing
+			game::NavGrid g6({low});
+			CHECK(g6.open_passage({0, 0, 1}, {0.25f, 1, 1}, {4, 4, -0.5f}, {0, 0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0, 1}, 1, 0.25f) == 0 && g6.standable(8, 8, 1));
+			// one in a wall a single column thick does
+			game::NavCell wall = low;
+			for (int y = 0; y < 64; ++y) wall.free[size_t(y * 64 + 8)] = 0;
+			game::NavGrid g7({wall});
+			CHECK(!g7.standable(8, 8, 1) && g7.open_passage({0, 0, 1}, {0.25f, 1, 1}, {4.25f, 4, 0.5f}, {0, 0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0, 1}, 1, 0.25f) > 0 && g7.standable(8, 8, 1));
 		}
 		// W6t: a door whose box reaches 4 m under it (a town's gate) stands on its own place, 3 m up here
 		CHECK(w.open_passage({0, 0, 0}, {0.25f, 1, 4}, {2, 6, 3}, {0, 0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0, 1}, 1, 0.25f) > 0);
@@ -1340,6 +1350,7 @@ static void test_nav_build() {
 		game::SceneBlocker b;
 		b.shape = 1 + i % 2, b.condition = i == 2 ? 9 : 8;
 		b.position = {6.0f + 5.0f * float(i), 6, 0.5f}, b.extent = {1, 1.5f, 2};
+		if (i == 0) b.position[2] = 5;   // (a door over the open floor would have nothing to open)
 		(i == 0 ? scene->passages : scene->blockers).push_back(b);
 	}
 	auto build = [&] {
@@ -1416,6 +1427,9 @@ static void test_nav_links() {
 	h.add_link(l);
 	CHECK(h.standable(24, 24, 6) && h.link_ends(l, from, to) && from[2] == 4 && to[2] == 4);
 	CHECK(!h.find_path(a, b, 2000000, 0, nullptr, &over).empty() && over.size() == 1);
+	// someone set down on the shelf stands beside it; where the shelf is all there is, nowhere
+	CHECK(h.snap({12.25f, 12.25f, 3}, to, 6) && to[2] == 6 && h.settle({12.25f, 12.25f, 3}, to, 6) && to[2] == 4);
+	CHECK(!h.settle({12.25f, 12.25f, 3}, to, 1));
 }
 
 static void test_nav_pieces() {
@@ -1650,7 +1664,79 @@ static void test_ui_style() {
 
 int ui_icons_test_run();
 
+// A dungeon's rooms in the quest's order: one tile twice, each left by its own side, and a room alone in its pool
+// that is called an entrance but is not the way in.
+static void test_dungeon_rooms() {
+	using namespace sw::dungeon;
+	std::vector<Tile> tiles;
+	auto add = [&](int32_t id, int mask, Role role, int32_t pool, bool must = false) {
+		Tile t;
+		t.id = id, t.name = "t" + std::to_string(id), t.mask = mask, t.role = role, t.pool = pool, t.must = must;
+		tiles.push_back(t);
+	};
+	for (int m = 1; m < 16; ++m) add(100 + m, m, Role::Filler, 1);
+	for (int m : {1, 2, 4, 8}) add(200 + m, m, Role::Entrance, 2);
+	add(300, 3, Role::Poi, 3), add(301, 12, Role::Poi, 3);
+	add(400, 4, Role::Entrance, 4, true);
+	need_tiles(tiles, {300, 301});
+	Params p;
+	p.rooms = {{300, 0, 1, 1}, {300, 0, 1, 2}, {301, 0, 8, 3}, {400, 0, 0, 4}};
+	for (uint64_t seed = 1; seed <= 8; ++seed) {
+		Layout l = Generator(tiles, p).run(seed);
+		CHECK(l.ok && l.bad_joints == 0 && l.open_exits == 0);
+		CHECK(!l.notes.empty() && l.notes.back() == "mode: full");
+		CHECK(tiles[l.placed[0].tile].pool == 2 && l.placed[0].variant == 0);
+		std::map<int, int> count, scene;
+		for (auto &pl : l.placed)
+			if (pl.variant) ++count[pl.variant], scene[pl.variant] = tiles[pl.tile].id;
+		CHECK(count.size() == 4 && count[1] == 1 && count[2] == 1 && count[3] == 1 && count[4] == 1);
+		CHECK(scene[1] == 300 && scene[2] == 300 && scene[3] == 301 && scene[4] == 400);
+	}
+	CHECK(sw::game::scene_sno(sw::game::scene_variant(613442, 2)) == 613442 && sw::game::variant_of(sw::game::scene_variant(613442, 2)) == 2);
+	CHECK(sw::game::scene_sno(-1) == -1 && sw::game::variant_of(-1) == 0);
+}
+
+// A callback's count in a condition: in its own step alone, and by the comparison asked for.
+static void test_condition_callbacks() {
+	auto holds = [](const char *text, const game::QuestProgress &p) { return game::condition_tree_holds(json::parse(text, std::strlen(text)), p); };
+	const char *had = "{\"__type\": \"QuestCallbackSubcondition\", \"bNegate\": 0, \"snoQuest\": 7, \"nStepUID\": 3, \"nCallbackUID\": 9, \"eComp\": 0, \"nCount\": 1}";
+	const char *none = "{\"__type\": \"QuestCallbackSubcondition\", \"bNegate\": 0, \"snoQuest\": 7, \"nStepUID\": 3, \"nCallbackUID\": 9, \"eComp\": 2, \"nCount\": 1}";
+	const char *yet = "{\"__type\": \"QuestCallbackSubcondition\", \"bNegate\": 1, \"snoQuest\": 7, \"nStepUID\": 3, \"nCallbackUID\": 9, \"eComp\": 0, \"nCount\": 1}";
+	game::QuestProgress p;
+	CHECK(!holds(had, p) && !holds(none, p) && holds(yet, p));
+	p.quests[7] = {2, 3};
+	CHECK(!holds(had, p) && holds(none, p) && holds(yet, p));
+	p.counts[7][9] = 1;
+	CHECK(holds(had, p) && !holds(none, p) && !holds(yet, p));
+	p.quests[7] = {2, 4};
+	CHECK(!holds(had, p) && !holds(none, p) && holds(yet, p));
+	// at least so many of a list
+	const std::string three = R"("arConditions": [{"__type": "QuestSubcondition", "snoQuest": 7, "eState": 2, "nStepUID": 3}, {"__type": "QuestSubcondition", "snoQuest": 7, "eState": 2, "nStepUID": 4}, {"__type": "QuestPartyWideSubcondition", "snoQuest": 7, "eState": 2, "nStepUID": -1}])";
+	auto least = [&](const char *n) { return "{\"__type\": \"AtLeastLogicSubcondition\", \"nMinimum\": " + std::string(n) + ", " + three + "}"; };
+	CHECK(holds(least("0").c_str(), p) && holds(least("1").c_str(), p) && holds(least("2").c_str(), p) && !holds(least("3").c_str(), p));
+	CHECK(game::callback_watched(7, 9) && !game::callback_watched(7, 8));
+	CHECK(game::compares(3, 5, 3) && !game::compares(3, 3, 3) && game::compares(2, 1, 3) && game::compares(3, 4, 3));
+}
+
+// A map that does not reach a tile's exit: that end is left to the cells; one with nothing open closes nothing.
+static void test_open_unmapped() {
+	std::vector<uint8_t> m(8 * 32, 0), none = m;
+	for (int r = 24; r < 32; ++r)
+		for (int c = 2; c < 6; ++c) m[size_t(r * 8 + c)] = 200;
+	auto a = m, b = m, c = m;
+	game::NavGrid::open_unmapped(a, 8, 32, 96, 32, 15, 77);   // 72 m free at x-, 8 m at the sides
+	CHECK(a[0] == 255 && a[23 * 8 + 7] == 255 && a[24 * 8] == 0 && a[24 * 8 + 3] == 200);
+	game::NavGrid::open_unmapped(b, 8, 32, 96, 32, 14, 77);   // no exit there
+	CHECK(b == m);
+	game::NavGrid::open_unmapped(c, 8, 32, 32, 32, 2, 77);
+	CHECK(c == m);
+	game::NavGrid::open_unmapped(none, 8, 32, 96, 32, 0, 77);
+	CHECK(none == std::vector<uint8_t>(8 * 32, 255));
+}
+
 int main() {
+	test_open_unmapped();
+	test_condition_callbacks();
 	test_blte();
 	test_config();
 	test_hash();
@@ -1670,6 +1756,7 @@ int main() {
 		test_nav_links();
 		test_nav_pieces();
 		test_ui_style();
+		test_dungeon_rooms();
 	} catch (const std::exception &e) {
 		++failures;
 		std::cerr << "record tests threw: " << e.what() << "\n";

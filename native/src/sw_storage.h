@@ -165,7 +165,8 @@ public:
 	// world `id`'s tile pools: {"name", "ok", "note", "tiles", "chunks": [{"scene", "name", "role",
 	// "mask", "position" (the tile's corner, metres), "rotation" (identity)}]}, the perimeter blocks
 	// only with `perimeter`. `length` is the main path in cells. Empty on error.
-	Dictionary dungeon_layout(int id, int seed, int length, bool perimeter, int mask_open = 77, float rise_min = 2.0f);
+	Dictionary dungeon_layout(int id, int seed, int length, bool perimeter, int mask_open = 77, float rise_min = 2.0f,
+							  const PackedInt32Array &must = PackedInt32Array());   // must: the rooms in order, each {scene, side in, side out, variant}
 	// The largest texture side in GLBs and material colours from now on (a smaller mip is used);
 	// 0 for no limit.
 	void set_texture_max_size(int size);
@@ -246,8 +247,9 @@ public:
 	// across), or null.
 	// `marker_sets`: world layers whose props are obstacles too (S9), at world positions.
 	int64_t nav_build(Array chunks, const PackedInt32Array &marker_sets = PackedInt32Array());
-	void set_layer_labels(bool on, const godot::PackedInt64Array &labels);
-	godot::PackedInt32Array prefabs_naming(int sno);
+	void set_layer_labels(bool on, const godot::PackedInt64Array &labels, const godot::Dictionary &variants = godot::Dictionary(),
+						  const godot::Dictionary &extra = godot::Dictionary());
+	godot::PackedInt32Array prefabs_naming(int sno, bool layers = false);
 	godot::PackedVector3Array nav_reach(godot::Vector3 from, godot::Vector3 to);
 	godot::String nav_column(godot::Vector3 at, int below, int above);
 	// For checks: what the process holds, in bytes, as the system counts it (working_set, private,
@@ -299,12 +301,18 @@ public:
 	// S9 G8: quest progress ({quest: [state, step uid]}) for markers' visibility conditions; layouts
 	// leave out the actors whose condition does not hold. An empty dictionary turns this off.
 	void set_quest_progress(Dictionary progress);
+	// A tile's minimap mask as the walk grid takes it (NavGrid::open_unmapped).
+	PackedByteArray tile_mask(const PackedByteArray &mask, int w, int h, Vector2 size, int sides, int open_from) const;
 	bool condition_holds(int condition);
+	// Whether a condition read so far asks how many events this callback of the quest has had.
+	bool callback_watched(int quest, int callback) const;
 	// Whether each of them would hold for another quest progress (as set_quest_progress takes it), which
 	// is not set by this: condition -> bool. What the next phase shows is read ahead with it.
 	godot::Dictionary conditions_with(const godot::PackedInt32Array &conditions, godot::Dictionary progress);
 	Variant nav_ground(Vector3 p);   // the height of the ground itself there (NavGrid::ground_at), or null
 	Variant nav_floor(Vector3 p, int reach = 0);
+	// The same, of the places from which one can walk on (NavGrid::settle); null when there is none.
+	Variant nav_stand(Vector3 p, int reach = 0);
 	// Animations (docs/08): those naming appearance `id`, [{"id", "name"}] by name. The first call
 	// indexes group 6 (a few seconds).
 	Array model_animations(int id);
@@ -338,6 +346,7 @@ private:
 	// The locks' order, from the outside in: condition_lock_ or text_lock_ (never both), SnoStore's,
 	// LocalStorage's read lock; ErrorText's own is innermost. scene_cache_lock_ is not held over a read.
 	std::map<int32_t, std::vector<sw::game::CollisionMesh>> prop_collision_;
+	std::map<std::pair<int32_t, int>, bool> look_draws_;   // (appearance, look): whether it shows anything
 	// Guards progress_, use_progress_, condition_cache_ and nav_conditions_: the main thread sets the
 	// progress at a quest's phase while the worker builds the grid. Not recursive: condition_holds
 	// takes it, so it is not called with it held.

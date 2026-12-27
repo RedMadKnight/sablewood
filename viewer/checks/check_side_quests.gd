@@ -21,11 +21,15 @@ class Store extends RefCounted:
 		return {"name": str(id)}
 	func toc_entries(group: int) -> Array:
 		return [{"id": 500}] if group == 96 else []
+	func callback_watched(_quest: int, _uid: int) -> bool:
+		return false
 
 
 class Folk extends Node:
 	var actors: Array = []
 	var doors := {}
+	func open_door_at(_at: Vector3) -> bool:
+		return false
 
 
 class Hero extends Node3D:

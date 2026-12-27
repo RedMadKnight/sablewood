@@ -52,6 +52,8 @@ struct Collision {
 Collision load_collision_all(SnoStore &store, const TypeDefs &defs, int32_t appearance);
 // Reads the appearance record with its external arrays (the payload). Throws FormatError when the
 // record is not stored here.
+// Whether an appearance shows anything in look `look`: some material of it drawn (dwFlags bit 0) with a material set.
+bool look_draws(SnoStore &store, const TypeDefs &defs, int32_t appearance, int look);
 std::vector<CollisionMesh> load_collision(SnoStore &store, const TypeDefs &defs, int32_t appearance);
 // The unit normal's z of triangle t (0 for a degenerate triangle).
 float collision_normal_z(const CollisionMesh &m, size_t t);
