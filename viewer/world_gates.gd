@@ -534,6 +534,92 @@ static func tile_labels(storage, world: int, chunks: Array, named := [], ordered
 
 
 ## A label's number: the game's hash of a table row's name (lower case, h * 33 + c).
+# Worker: two tiles that meet with their ways not facing each other. The map of the Necropolis' last room begins at y 32 to
+# 42 m, its neighbour ends in the middle of its side, 48 m: both masks shut the other's way, and no foot got into the room
+# though its floor goes on along the seam. OURS: each map then also shows a strip `deep` metres wide along the seam, from the
+# other's opening to its own nearest. The ground and what stands on it still decide whether one can walk there.
+# `chunks` with their masks (scenes.gd _walk_masks); how many strips were opened.
+const SEAM_MEET := 1.5       # metres two openings must share
+const SEAM_LOOK := 1.5       # how deep from the edge an opening is looked for
+static func join_masks(chunks: Array, deep := 4.0) -> int:
+	var n := 0
+	if deep <= 0.0:
+		return 0
+	var tiles := chunks.filter(func(c): return bool(c.get("tile", false)) and c.get("mask") is PackedByteArray)
+	for a in tiles:
+		for b in tiles:
+			for along_x in [false, true]:      # the seam runs along y (b lies at a's +x), or along x (at its +y)
+				var pa: Vector3 = a.position
+				var pb: Vector3 = b.position
+				var end := pa.y + float(a.mask_size_y) if along_x else pa.x + float(a.mask_size)
+				if absf((pb.y if along_x else pb.x) - end) > 0.1:
+					continue
+				var a0 := pa.x if along_x else pa.y
+				var b0 := pb.x if along_x else pb.y
+				var from := maxf(a0, b0)
+				var to := minf(a0 + float(a.mask_size if along_x else a.mask_size_y), b0 + float(b.mask_size if along_x else b.mask_size_y))
+				for cell in range(0, int((to - from) / 32.0 + 0.5)):
+					var c0 := from + 32.0 * cell
+					var ra := _openings(a, along_x, true, c0)
+					var rb := _openings(b, along_x, false, c0)
+					if ra.is_empty() or rb.is_empty() or ra.any(func(x): return rb.any(func(y): return minf(x.y, y.y) - maxf(x.x, y.x) >= SEAM_MEET)):
+						continue
+					var best := []
+					for x in ra:
+						for y in rb:
+							var gap := maxf(x.x, y.x) - minf(x.y, y.y)
+							if best.is_empty() or gap < best[0]:
+								best = [gap, minf(x.x, y.x), maxf(x.y, y.y)]
+					_open_strip(a, along_x, true, best[1], best[2], deep)
+					_open_strip(b, along_x, false, best[1], best[2], deep)
+					n += 1
+	return n
+
+
+# The open stretches (from, to; metres of the world) of a tile's map along one of its edges, within the 32 m from `c0`.
+static func _openings(c: Dictionary, along_x: bool, far: bool, c0: float) -> Array:
+	var out := []
+	var start := INF
+	var step := 0.25
+	for i in int(32.0 / step) + 1:
+		var u := c0 + (i + 0.5) * step
+		var open := false
+		if i < int(32.0 / step):
+			for k in 3:
+				open = open or _mask_at(c, along_x, far, u, SEAM_LOOK * (k + 0.5) / 3.0) >= 0
+		if open and start == INF:
+			start = u - step * 0.5
+		elif not open and start != INF:
+			out.append(Vector2(start, u - step * 0.5))
+			start = INF
+	return out
+
+
+# The place in the tile's map of the point `u` along an edge and `d` inside it; -1 - place when it is shut.
+static func _mask_at(c: Dictionary, along_x: bool, far: bool, u: float, d: float) -> int:
+	var p: Vector3 = c.position
+	var x := u - p.x if along_x else (float(c.mask_size) - d if far else d)
+	var y := (float(c.mask_size_y) - d if far else d) if along_x else u - p.y
+	var row := clampi(int(x / float(c.mask_size) * int(c.mask_h)), 0, int(c.mask_h) - 1)      # (rows along x)
+	var col := clampi(int(y / float(c.mask_size_y) * int(c.mask_w)), 0, int(c.mask_w) - 1)
+	var at := row * int(c.mask_w) + col
+	return at if int((c.mask as PackedByteArray)[at]) >= int(c.mask_open) else -1 - at
+
+
+static func _open_strip(c: Dictionary, along_x: bool, far: bool, u0: float, u1: float, deep: float) -> void:
+	var m: PackedByteArray = c.mask
+	var u := u0
+	while u <= u1:
+		var d := 0.05
+		while d < deep:
+			var at := _mask_at(c, along_x, far, u, d)
+			if at < 0:
+				m[-1 - at] = 255
+			d += 0.1
+		u += 0.1
+	c["mask"] = m
+
+
 static func label_hash(name: String) -> int:
 	var h := 0
 	for b in name.to_lower().to_utf8_buffer():

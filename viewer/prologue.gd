@@ -165,6 +165,8 @@ func _ready() -> void:
 			igc_plan = a.trim_prefix("--igc-plan=")
 		elif a.begins_with("--igc-shot="):
 			igc_shot = a.trim_prefix("--igc-shot=")
+		elif a == "--walk-view":
+			_walk_view_asked = true
 		elif a.begins_with("--shots-every="):
 			# for checks: a picture of the window every N seconds into a folder (shot_0000.png, ...)
 			var v := a.trim_prefix("--shots-every=").split(",", true, 1)
@@ -566,6 +568,7 @@ func _opening() -> void:
 	if view.ambient != null:
 		view.ambient.save_world = int(plan.get("world", -1))
 		SaveGame.attach("objects", view.ambient)   # doors opened, actors felled
+	_devices_begin()
 	_step("hero's body and save parts")
 	objective = _label(20)
 	objective.position = Vector2(24, 24)
@@ -1937,8 +1940,26 @@ func _look_for_service(dt: float) -> void:
 
 const SUB_OVER_BAR := 0.2
 # The HUD (minimap, objective tracker) stands only while the player steers: not over a cutscene.
+# The walk grid drawn on the ground (walk_view.gd), for checks.
+var _walk_view_asked := false
+var _walk_view: MeshInstance3D = null
+
+func _walk_view_tick(dt: float) -> void:
+	if not _walk_view_asked and not Rules.flag("debug.walk_view", false) and _walk_view == null:
+		return
+	if view == null or not is_instance_valid(view) or view.hero == null or view.world == null:
+		return
+	if _walk_view == null or not is_instance_valid(_walk_view):
+		_walk_view = preload("res://viewer/walk_view.gd").new()
+		_walk_view.asked = _walk_view_asked
+		view.world.add_child(_walk_view)
+	_walk_view.tick(dt, Game.storage, view.hero)
+
+
 func _process(_dt: float) -> void:
+	_walk_view_tick(_dt)
 	_world_watch(_dt)
+	_devices_tick(_dt)
 	if vendors != null:
 		vendors.tick(_dt)   # the clock the shops' goods change by
 		# What the first shop reads (the list of items by type, the pools, a thing of each kind
@@ -2060,9 +2081,7 @@ static func _story_weather(quest_id: int, sno: int, wname: String) -> int:
 	for word in STORY_WORDS:
 		if not qn.contains(word):
 			continue
-		if _weather_names.is_empty():
-			for e in Game.storage.toc_entries(WEATHER_GROUP):
-				_weather_names[String(e.name).to_lower()] = int(e.id)
+		_weather_names_read()
 		var parts := wname.split("_")
 		var tries := [wname + "_" + word]
 		if parts.size() >= 2:
@@ -2077,11 +2096,77 @@ static func _story_weather(quest_id: int, sno: int, wname: String) -> int:
 # quest has it: {"sno", "name"}, {} for none. Worker: it and all Weather.read asks are read and kept.
 static var _weather_facts := {}      # [level area, world, quest] -> that
 static var _weather_lock := Mutex.new()
-static func _weather_learn(la_id: int, world: int, quest_id: int) -> void:
+# A world of tiles that names none, or the default one (674 of the 718), has the light of its tiles' set: HYPOTHESIS by the
+# names, "Tileset_Ancients_Blood" (SceneDefinition.snoAudioContext) -> "weather_dungeon_ancients_blood". The set most of
+# its tiles belong to counts; a set without a weather of its own takes that of the shorter name ("..._cave_root" ->
+# "..._cave"), then of a dungeon in general.
+const DEFAULT_WEATHER := "weather_default"
+const TILES_WEATHER := "weather_dungeon_"
+const ANY_TILES_WEATHER := "weather_dungeonbase_x1_physical"
+# OURS: the sets whose weather is named otherwise, picked by the words of its name (or by a world of that set which names
+# one: DGN_Step_BetrayersRow has weather_DrySteppes_physical).
+const TILES_WEATHER_BY_HAND := {
+	"protodun_south": "weather_dungeon_produn_south", "x1_dungeon_cavebug": "weather_dungeon_cave_bug_base",
+	"dgn_sewers_kurast": "weather_dungeon_sewers_kurast", "zigin_kurast": "weather_dungeon_zigin_interior",
+	"zigout_naha": "weather_zigout_naha_physical_densejungle_rain_drlg", "raid_khazra": "weather_dungeon_khazra_war",
+	"sightless_skovos": "weather_dungeon_sightless_skovos_player", "sightless_mephisto_skovos": "weather_dungeon_sightless_skovos_mephisto",
+	"askari_city": "weather_dungeon_askari_city_physical", "zak_palace": "weather_zak_palace_pristine",
+	"firstborn_coral": "weather_skov_firstborn_coral_natural", "firstborn_lava_standard": "weather_firstborn_lava_underground",
+	"river_lava_standard": "weather_skov_skartara_dungeon_riverlava", "river_skovos": "weather_skov_philios_physical",
+	"forest_skovos": "weather_skov_lycander_physical", "scos_rockypine": "weather_scosglen_rockypine",
+	"frac_pine": "weather_fracturedpeaks_taiga_fracpine", "kehj_oasis": "weather_kehjistan_oasis",
+	"hawe_swamp": "weather_hawezar_bog_swamp", "teg_savanna": "weather_teganzesavanna_physical",
+	"step_grassland": "weather_drysteppes_physical", "step_city": "weather_drysteppes_physical", "step_canyon": "weather_drysteppes_physical",
+}
+static func _tiles_weather(chunks: Array) -> int:
+	var count := {}
+	for c in chunks:
+		var sc = JSON.parse_string(Game.storage.record_json(int(c.scene) & 0xFFFFFF))
+		var a = sc.get("snoAudioContext") if sc is Dictionary else null
+		if a is Dictionary and String(a.get("name", "")) != "":
+			var n := String(a.name).to_lower()
+			n = n.substr(n.find("tileset_") + 8) if n.contains("tileset_") else n
+			count[n] = int(count.get(n, 0)) + 1
+	var sets := count.keys()
+	sets.sort_custom(func(a, b): return count[a] > count[b] or (count[a] == count[b] and a < b))
+	_weather_names_read()
+	for n in sets:
+		var found := _named_weather(n)
+		if found > 0:
+			return found
+	return int(_weather_names.get(ANY_TILES_WEATHER, 0))
+
+
+static func _named_weather(tile_set: String) -> int:
+	var by_hand := int(_weather_names.get(String(TILES_WEATHER_BY_HAND.get(tile_set, "")), 0))
+	if by_hand > 0:
+		return by_hand
+	var parts := tile_set.split("_")
+	while not parts.is_empty():
+		var whole := "_".join(parts)
+		for n in [whole, whole.replace("ancients_", "ancient_"), whole.trim_prefix("protodun_")]:
+			if _weather_names.has(TILES_WEATHER + n):
+				return int(_weather_names[TILES_WEATHER + n])
+		parts.remove_at(parts.size() - 1)
+	return 0
+
+
+static func _weather_names_read() -> void:
+	if _weather_names.is_empty():
+		for e in Game.storage.toc_entries(WEATHER_GROUP):
+			_weather_names[String(e.name).to_lower()] = int(e.id)
+
+
+static func _weather_learn(la_id: int, world: int, quest_id: int, chunks := []) -> void:
 	var la = JSON.parse_string(Game.storage.record_json(la_id)) if la_id > 0 else null
 	if not (la is Dictionary and la.get("snoWeather") is Dictionary) and world > 0:
 		var wr = JSON.parse_string(Game.storage.record_json(world))
 		la = wr.get("tEnvironment") if wr is Dictionary else null
+		var named = la.get("snoWeather") if la is Dictionary else null
+		if not chunks.is_empty() and (not (named is Dictionary) or String(named.get("name", "")).to_lower() == DEFAULT_WEATHER):
+			var of := _tiles_weather(chunks)
+			if of > 0:
+				la = {"snoWeather": {"sno": of, "name": String(Game.storage.sno_info(of).get("name", ""))}}
 	var got := {}
 	if la is Dictionary and la.get("snoWeather") is Dictionary:
 		var sno := _story_weather(quest_id, int(la.snoWeather.sno), String(la.snoWeather.get("name", "")))
@@ -2110,19 +2195,21 @@ func _weather_now() -> void:
 	var la_id := int(plan.get("level_area", -1))
 	var world := int(tiles.world) if not tiles.is_empty() else -1
 	var of := int(quest)
+	var chunks: Array = tiles.get("chunks", [])
 	_weather_lock.lock()
 	var known = _weather_facts.get([la_id, world, of])
 	_weather_lock.unlock()
 	if known == null:
 		_flakes = {}
 		# not read yet: the worker reads it, now or as soon as its job ends, then it is put on
-		if not Game.run(func(): _weather_learn(la_id, world, of), func(_r): _weather_again()) and not Game.busy_changed.is_connected(_weather_turn):
+		if not Game.run(func(): _weather_learn(la_id, world, of, chunks), func(_r): _weather_again()) and not Game.busy_changed.is_connected(_weather_turn):
 			Game.busy_changed.connect(_weather_turn)
 		return
 	if (known as Dictionary).is_empty():
 		return
 	var tod := Weather.time_of_day()
 	var w := Weather.read(Game.storage, int(known.sno), tod)
+	w["underground"] = not tiles.is_empty()
 	Weather.apply(view, w, _weather_fogs)
 	Weather.hero_light(view.hero, w)
 	_flakes = {} if Weather.particles(view, w) else w
@@ -2686,6 +2773,64 @@ func _label(size: int) -> Label:
 	return l
 
 
+# ---- the world's devices (devices.gd): chests, shrines, wells, waypoints ----
+
+var _device_word: Label = null
+var _device_word_left := 0.0
+
+func _devices_begin() -> void:
+	var d = view.get("devices")
+	if d == null or view.ambient == null:
+		return
+	d.world = int(plan.get("world", -1)) if tiles.is_empty() else int(tiles.world)
+	d.hero = view.hero
+	d.ambient = view.ambient
+	view.ambient.devices = d
+	SaveGame.attach("devices", d)     # used ones, and the shrine's gift he still has
+	if not tiles.is_empty() and not bool(tiles.get("resumed", false)):
+		d.forget(d.world)             # a dungeon laid anew: its chests are shut again
+		tiles["resumed"] = true
+	d.used.connect(func(_a, what):
+		if what.kind == "shrine" and not (what.buff as Dictionary).is_empty():
+			_device_says("%s\n%s" % [what.buff.name, what.buff.text])
+		elif what.kind == "waypoint" and bool(what.get("new", false)):
+			_device_says(String(Game.storage.text(int(what.level_area), "Name"))))
+	d.refused.connect(func(_a, _why, text): _device_says(text))
+
+
+func _devices_settle() -> void:
+	if view != null and is_instance_valid(view) and view.get("devices") != null:
+		view.devices.settle(Game)      # a chest opened just now
+
+
+func _devices_tick(dt: float) -> void:
+	if _device_word_left > 0.0:
+		_device_word_left -= dt
+		_device_word.modulate.a = clampf(_device_word_left, 0.0, 1.0)
+	if view == null or not is_instance_valid(view) or view.get("devices") == null or view.hero == null or _changing:
+		return
+	var d = view.devices
+	d.inventory = inventory
+	d.items = items
+	d.class_sno = int(inventory.class_sno) if inventory != null else -1
+	d.runner = runner if runner != null and is_instance_valid(runner) else null
+	d.tick(dt, Game)
+
+
+# OURS: a few words over the hero for some seconds.
+func _device_says(text: String) -> void:
+	if text.strip_edges() == "":
+		return
+	if _device_word == null:
+		_device_word = _label(20)
+		_device_word.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+		_device_word.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		_device_word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_device_word.position.y += 150
+	_device_word.text = text
+	_device_word_left = Rules.num("devices.word_seconds", 5.0)
+
+
 # The hero's paragon boards, read on the worker when it is free: until then a loaded game's nodes give
 # nothing (they wait in paragon.gd). The Paragon tab takes the same boards.
 func _read_boards(paragon, cls: int) -> void:
@@ -2728,6 +2873,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and not _left:
 		if loot != null:
 			loot.settle()        # what kills still have to leave goes into the last save
+		_devices_settle()
 		_autosave("quit")
 		_left = true
 
@@ -2736,6 +2882,7 @@ func _exit_tree() -> void:
 	if not _left:
 		if loot != null:
 			loot.settle()
+		_devices_settle()
 		_autosave("leaving")   # to the menu, or the run ends
 	SaveGame.close()
 	if Game.storage != null:
@@ -3380,7 +3527,7 @@ func _read_tiles_then(w: int, seed: int, length: int, then: Callable, named = nu
 	if not Game.run(func():
 			var got = Gates.read_tiles(Game.storage, w, seed, length, named if named is Array else _named_sets(q),
 				rooms if rooms is Array else Gates.rooms(Game.storage, w, _quests_ahead(q)))
-			_weather_learn(-1, w, q)      # its light, with it
+			_weather_learn(-1, w, q, got.get("chunks", []) if got is Dictionary else [])      # its light, with it
 			return got, then):
 		get_tree().create_timer(0.5).timeout.connect(func(): _read_tiles_then(w, seed, length, then, named, rooms))
 
@@ -3705,6 +3852,7 @@ func _resume_tiles(p: Dictionary) -> bool:
 		if at != Vector3.INF and int(t.get("layout", 0)) != Gates.layout_mark(r):
 			print("prologue: the saved dungeon is laid out otherwise now; the hero stands at its entrance")
 			at = Vector3.INF
+		r["resumed"] = true
 		if t.get("fallen") is Dictionary:
 			var fell := {}
 			for ms in t.fallen:

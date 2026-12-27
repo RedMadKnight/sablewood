@@ -35,14 +35,15 @@ static var LIGHT_UNIT: float = Rules.num("weather.light_energy_at_150", 0.5) / 1
 static var LAMP_SHARE: float = Rules.num("weather.lamp_share", 0.5)
 # Ours: the hero's light, energy = intensity * this, reaching HERO_LIGHT_RANGE m, HERO_LIGHT_HEIGHT m up
 # (rules weather.hero_light_divisor, weather.hero_light_range, weather.hero_light_height).
-static var HERO_LIGHT_PER_INTENSITY: float = 1.0 / Rules.num("weather.hero_light_divisor", 3000.0)   # by the game's pictures of the prologue at night (was 1 / 1500: the ground by the hero burnt white)
+static var HERO_LIGHT_PER_INTENSITY: float = 1.0 / Rules.num("weather.hero_light_divisor", 1500.0)   # by the game's pictures of the prologue at night (at 2.5 m height 3000; twice as high, half of that lights the ground alike)
 static var HERO_LIGHT_RANGE: float = Rules.num("weather.hero_light_range", 9.0)
-static var HERO_LIGHT_MOST: float = Rules.num("weather.hero_light_most", 3.0)   # ours (rule weather.hero_light_most): the most energy the hero's light takes
+static var HERO_LIGHT_MOST: float = Rules.num("weather.hero_light_most", 6.0)   # ours (rule weather.hero_light_most): the most energy the hero's light takes
 static var FOG_SUN_FULL: float = Rules.num("weather.fog_sun_full", 20.0)   # ours (rule weather.fog_sun_full): the sun (in stops of the exposure) at which the fog shows its whole colour
 static var NIGHT_FLOOR: float = Rules.num("weather.night_floor", 0.2)     # ours (rule weather.night_floor): the least share of the fog's colour, under no sun
 static var SUN_SHADOW_MIN: float = Rules.num("weather.sun_shadow_min", 0.05)   # ours (rule weather.sun_shadow_min): the sun's energy below which its shadow is not drawn
 static var SKY_UNDER_FOG: float = Rules.num("weather.sky_under_fog", 0.25)   # ours (rule weather.sky_under_fog): the undrawn sky's brightness, as a share of the fog colour
-static var HERO_LIGHT_HEIGHT: float = Rules.num("weather.hero_light_height", 2.5)
+static var UNDERGROUND_EMPTY: float = Rules.num("weather.underground_empty", 0.15)   # ours (rule weather.underground_empty)
+static var HERO_LIGHT_HEIGHT: float = Rules.num("weather.hero_light_height", 5.0)   # (at 2.5 m his head, 0.7 m under it, burnt white)
 static var AMBIENT_SHARE: float = Rules.num("weather.ambient_share", 0.35)   # ours (rule weather.ambient_share): the ambient light, as a share of the fog colour
 
 
@@ -174,6 +175,7 @@ static func read(p_storage, sno: int, tod := -1.0) -> Dictionary:
 	if hc is Array and hc.size() >= 3:
 		w.hero_color = Color8(int(hc[0]), int(hc[1]), int(hc[2]))
 	w.hero_intensity = float(sample(wf.get("pathHeroPointIntensity"), tod, 0.0))
+	w.hero_radius = float(sample(wf.get("pathHeroPointRadius"), tod, 0.0))
 	# The weather's own effects (hOptionalWeatherFields.unk_6a3ef4: particles, e.g. a blizzard's
 	# flakes) and its wind (pathWind; HYPOTHESIS: a vector in m/s in the world's axes).
 	w.vfx = []
@@ -285,7 +287,7 @@ static func apply(v, w: Dictionary, fogs: Dictionary) -> void:
 			# (IGC_POP_Weather_5540 has 0.08, and the sky behind the statue was a bright blue-grey).
 			# Ours: not black but SKY_UNDER_FOG of the fog colour, for the sky and clouds we do
 			# not draw (picked by eye from 0, 0.2, 0.35 and 0.5 against the game's statue shot).
-			e.background_color = fc * SKY_UNDER_FOG
+			e.background_color = Color.BLACK if bool(w.get("underground", false)) else fc * SKY_UNDER_FOG
 			height_fog(v, w, fogs)
 		else:
 			e.fog_enabled = bool(w.fogged)
@@ -337,6 +339,8 @@ static func height_fog(v, w: Dictionary, fogs: Dictionary) -> void:
 	mat.set_shader_parameter("density", float(w.fog_exponent))
 	mat.set_shader_parameter("start", float(w.get("fog_start", 0.0)))
 	mat.set_shader_parameter("max_opacity", float(w.get("fog_max", 1.0)))
+	# under the ground there is no sky behind the last wall: the dark, not a wall of fog
+	mat.set_shader_parameter("empty_share", UNDERGROUND_EMPTY if bool(w.get("underground", false)) else 1.0)
 	mat.set_shader_parameter("up", up)
 	mat.set_shader_parameter("base_h", up.dot(world.global_position) + float(w.get("height_fog_start", 0.0)))
 	mat.set_shader_parameter("falloff", HEIGHT_FOG_FALLOFF)
@@ -356,5 +360,5 @@ static func hero_light(hero: Node3D, w: Dictionary) -> void:
 		hero.add_child(l)
 	l.light_color = w.get("hero_color", Color.WHITE)
 	l.light_energy = minf(float(w.get("hero_intensity", 0.0)) * HERO_LIGHT_PER_INTENSITY, HERO_LIGHT_MOST)
-	l.omni_range = HERO_LIGHT_RANGE
+	l.omni_range = maxf(float(w.get("hero_radius", 0.0)), HERO_LIGHT_RANGE)   # (the record's, 15 m in the dungeons)
 	l.visible = l.light_energy > 0.0

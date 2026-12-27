@@ -15,6 +15,7 @@ uniform float max_opacity = 1.0;
 uniform vec3 up = vec3(0.0, 1.0, 0.0);   // the game's up (its Z) in Godot space
 uniform float base_h = 0.0;               // height fog start, along `up` from Godot's origin
 uniform float falloff = 100.0;
+uniform float empty_share = 1.0;          // ours (rule weather.underground_empty): how much of its fog an empty place gets
 uniform float sky_distance = 5000.0;      // ours: how far the empty sky counts as
 
 void vertex() {
@@ -27,8 +28,10 @@ void fragment() {
 	vec3 view_pos = v.xyz / v.w;
 	float d = length(view_pos);
 	vec3 dir = view_pos / max(d, 1e-4);
+	float share = 1.0;
 	if (depth <= 0.0 || d > sky_distance) {
 		d = sky_distance;
+		share = empty_share;
 	}
 	vec3 cam = (INV_VIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	vec3 wdir = (INV_VIEW_MATRIX * vec4(dir, 0.0)).xyz;
@@ -40,5 +43,5 @@ void fragment() {
 	float mean_k = abs(dh) > 0.01 ? clamp(falloff * (ec - ep) / dh, min(ec, ep), max(ec, ep)) : ec;
 	float travel = max(d - start, 0.0);
 	ALBEDO = fog_color;
-	ALPHA = max_opacity * (1.0 - exp(-travel * density * mean_k));
+	ALPHA = share * max_opacity * (1.0 - exp(-travel * density * mean_k));
 }

@@ -46,7 +46,7 @@ var _foe = null
 var _foe_life := 0.0
 var _falls := 0            # in this phase
 var _far_counted := false  # `_best` is a length of a far way
-const KEPT_AFTER := 4      # falls in one phase after which he is no longer let fall there: the quests are tested, not his fencing
+const KEPT_AFTER := 2      # falls in one phase after which he is no longer let fall there: the quests are tested, not his fencing
 var _foe_still := 0.0
 var _left_foes := {}       # foes he gave up on (node ids)
 var _down := false
@@ -114,12 +114,14 @@ func _tick(dt: float) -> void:
 			_down = true
 			_sum.deaths += 1
 			_say("fell at %s in phase %d" % [hero.position.snapped(Vector3.ONE * 0.1), _uid])
-			# from the second fall in one phase on he is given his potions back, as a player would go and fetch them
+			# from the first fall in a phase on he is given his potions back, as a player would go and fetch them
 			_falls += 1
-			if _falls >= 2 and play.get("inventory") != null:
+			if play.get("inventory") != null:
 				play.inventory.add_potions(int(play.inventory.potions_max))
 				_say("HELP quest %d phase %d: potions refilled after fall %d" % [_quest, _uid, _falls])
 		return
+	if _down:
+		_fresh()      # he sets out from the start again: it is not that he gets no nearer
 	_down = false
 	if _falls >= KEPT_AFTER and hero.life < hero.life_max:   # (said once, below)
 		if _falls < 1000:
@@ -160,6 +162,30 @@ func _fresh() -> void:
 	_side = 0
 
 
+# Worn things that are all but broken give nothing: a player would go to a smith. They are repaired where he stands, for
+# the smith's price; a help, said once in a phase.
+const MEND_AT := 0.25
+var _mended := ""
+
+func _mend(inv) -> void:
+	var smith = play.get("vendors")
+	if inv == null or smith == null:
+		return
+	for slot in inv.equipped:
+		var inst = inv.equipped[slot]
+		if not (inst is Dictionary) or (inst as Dictionary).is_empty() or not smith.has_durability(inst) or smith.durability(inst) > MEND_AT:
+			continue
+		var cost := int(smith.repair_all_cost(inv))
+		var why := String(smith.repair_all(inv))
+		if why == "":
+			inv.changed.emit()
+			_say("HELP quest %d phase %d: his things repaired away from a smith for %d gold" % [_quest, _uid, cost])
+		elif _mended != "%d:%d" % [_quest, _uid]:
+			_say("his things want repair, %d gold: %s" % [cost, why])
+		_mended = "%d:%d" % [_quest, _uid]
+		return
+
+
 # As a player between fights: a thing of the bag stronger than the worn one is put on, the skills' points are spent
 # (first on what the bar holds), a skill learned takes a free place of the bar.
 var _better_in := 0.0
@@ -170,6 +196,7 @@ func _better(hero, dt: float) -> void:
 		return
 	_better_in = 5.0
 	var inv = play.inventory
+	_mend(inv)
 	# the bag near full: what is no better than the worn is thrown out (a player would go and sell it)
 	if inv != null and play.items != null and inv.free_cells(inv.TAB_GEAR) < 4:
 		var out := 0
@@ -295,9 +322,12 @@ func _choose_foe(hero, r):
 	var best = null
 	var best_d := INF
 	for a in hero.ambient.actors:
-		if not is_instance_valid(a.get("node")) or _left_foes.has((a.node as Node3D).get_instance_id()):
+		if not is_instance_valid(a.get("node")):
 			continue
 		var d: float = (a.node as Node3D).position.distance_to(hero.position)
+		# one left alone is tried again once he has come half as near as he was then (a way has opened)
+		if d > float(_left_foes.get((a.node as Node3D).get_instance_id(), INF)) * 0.5:
+			continue
 		if d >= best_d or d > FOE_NEAR and kills.is_empty() and groups.is_empty() or not _is_foe(hero, a) or hero.combat.barred(a, hero.position):
 			continue
 		if d > FOE_NEAR and not Game.busy:
@@ -315,6 +345,10 @@ func _choose_foe(hero, r):
 
 
 var _foe_far := INF
+var _foe_asked := 0.0
+var _foe_to := Vector3.INF
+const FOE_WALK := 8.0        # m
+const FOE_FLOOR := 2.5       # m up or down
 
 func _fight(hero, r, dt: float) -> bool:
 	if hero.get("combat") == null or hero.ambient == null:
@@ -344,7 +378,7 @@ func _fight(hero, r, dt: float) -> bool:
 		_say("STUCK on a foe: actor %d (%s) at %s, %.1f m away, life %.0f: left alone" % [int(_foe.actor), String(r.storage.sno_info(int(_foe.actor)).get("name", "?")),
 			n.position.snapped(Vector3.ONE * 0.1), n.position.distance_to(hero.position), life])
 		_sum.stuck += 1
-		_left_foes[n.get_instance_id()] = true
+		_left_foes[n.get_instance_id()] = n.position.distance_to(hero.position)
 		_foe = null
 		hero.hold_attack = false
 		hero.attack_target = null
@@ -359,6 +393,17 @@ func _fight(hero, r, dt: float) -> bool:
 			if hero.combat.stats.monster_damage(float(f.atk.scalar), int(hero.level)) > float(hero.life_max) * 0.3:
 				hero.act("evade")
 				return true
+	# one that is far, or on another floor, is walked to first, as a player would: a chase takes no climb (hero.gd _ask_way)
+	var to: Vector3 = (_foe.node as Node3D).position - hero.position
+	if not hero._in_reach(_foe) and (Vector2(to.x, to.y).length() > FOE_WALK or absf(to.z) > FOE_FLOOR):
+		hero.hold_attack = false
+		hero.attack_target = null
+		_foe_asked -= dt
+		if hero._crossing.is_empty() and _foe_asked <= 0.0 and (not hero.moving or _foe_to.distance_to((_foe.node as Node3D).position) > 2.0):
+			_foe_asked = 1.0
+			_foe_to = (_foe.node as Node3D).position
+			hero.go_to(_foe_to)
+		return true
 	hero.hold_attack = true
 	if hero._in_reach(_foe) and hero.attacking <= 0.0:
 		for slot in hero.skills.size():

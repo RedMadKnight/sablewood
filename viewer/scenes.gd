@@ -17,6 +17,7 @@ const ClipAnim = preload("res://viewer/clip_anim.gd")
 const HeroScript = preload("res://viewer/hero.gd")
 const AmbientScript = preload("res://viewer/ambient.gd")
 const AreaSound = preload("res://viewer/area_sound.gd")
+const Devices = preload("res://viewer/devices.gd")
 const ClipSound = preload("res://viewer/clip_sound.gd")
 const StepSound = preload("res://viewer/step_sound.gd")
 const AMBIENT_MAX := 60        # distinct marker actors read for play (M13)
@@ -72,6 +73,7 @@ var play_experience := 0       # --experience=<n>: for checks, the experience th
 var play_attack := 0.0         # --attack=<s>: for checks, the hero's basic attack pressed every <s> seconds
 var play_time := 3.0           # --play-time=<s>: with --shot, how long to play before the picture
 var hero: Node3D = null
+var devices = null             # devices.gd: chests, shrines, wells, waypoints; the play scene gives it the hero and his bag
 var area_sound = null          # area_sound.gd: music and ambience where the hero stands
 var clip_sound = null          # clip_sound.gd: the voices, foley and blows of the clips that play
 var step_sound = null          # step_sound.gd: the hero's footsteps
@@ -510,7 +512,8 @@ func _walk_masks(chunks: Array, layouts: Array) -> void:
 		if side > 0.0:
 			c["mask"] = Game.storage.tile_mask(m, int(d.width), int(d.height), Vector2(c.mask_size, c.mask_size_y), sides, MASK_OPEN)
 		n += 1
-	print("scenes: %d of %d scenes with a minimap mask for the path grid" % [n, chunks.size()])
+	var strips := Gates.join_masks(chunks, Rules.num("world.mask_seam_depth", 4.0))
+	print("scenes: %d of %d scenes with a minimap mask for the path grid%s" % [n, chunks.size(), ", %d seams opened between ways that do not face each other" % strips if strips > 0 else ""])
 
 
 # A generated dungeon: the chunk lines of `swsurvey <game> dungeon <world> <defs> <seed> <length>`
@@ -759,6 +762,9 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 			layouts[0]["area_sound"] = AreaSound.read(Game.storage, layouts, -id if id < 0 else -1)
 			Game.prof("scene worker: hero's: the world's sounds", th)
 			th = Time.get_ticks_usec()
+			layouts[0]["devices"] = Devices.read(Game.storage, layouts, -id if id < 0 else -1)
+			Game.prof("scene worker: hero's: the world's devices", th)
+			th = Time.get_ticks_usec()
 			layouts[0]["step_sound"] = StepSound.read(Game.storage, play_actor, {"idle": int(keys_of.get("AnimKey_Neutral", -1)), "run": int(keys_of.get("AnimKey_Run", -1)), "attack": int(basic.get("anim", -1))})
 			# the sounds of the hero's own clips and their files, as the monsters' in _read_ambient
 			# (his steps are step_sound.gd's)
@@ -958,6 +964,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 	var an: Dictionary = ai.get("animations", {})
 	var aapp := int(ai.get("appearance", -1))
 	var e := {"app": aapp}
+	_fx_of_actor(aapp)
 	var sound_anims := {}   # slot -> animation, for the monster's clip sounds below
 	# a monster's own clips beside them (combat.gd clip_slots: its hit reaction, its run, its attack)
 	for k in [["idle", "AnimKey_Neutral"], ["walk", "AnimKey_Walk"], ["death", Stats.death_key(an, int(_hero_basic.get("damage_type", 0)))]] + fight.clip_slots(act, an):
@@ -1223,7 +1230,7 @@ shader_type spatial;
 render_mode cull_back;
 // W4b: the field's layers as texture arrays (colour with height in alpha, normal X and Y, AO);
 // per texel the four heaviest layers: weights in mask, their indices in ids
-uniform sampler2D mask : filter_linear, repeat_disable;
+uniform sampler2D mask : filter_nearest, repeat_disable;
 uniform sampler2D ids : filter_nearest, repeat_disable;
 uniform sampler2DArray colors : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2DArray normals : filter_linear_mipmap, repeat_enable;
@@ -1233,27 +1240,76 @@ uniform vec2 uv_scale[32];   // each layer's repeats per tile_m (its colour's fl
 uniform vec2 size_m = vec2(32.0);
 uniform float tile_m = 4.0;
 uniform float height_blend = 0.25;   // ours: how far a layer's height (colour alpha) wins the blend
+const int MOST = 6;                  // ours: layers met by one point (the four texels round it name four each)
 void fragment() {
-	vec4 w = texture(mask, UV);
-	vec4 id = floor(texture(ids, UV) * 255.0 + 0.5);
-	vec2 t = UV * size_m / tile_m;
-	vec4 c[4]; vec2 n[4]; float o[4];
-	for (int k = 0; k < 4; k++) {
-		vec3 uvw = vec3(t * uv_scale[int(id[k])], float(slot[int(id[k])]));
-		c[k] = texture(colors, uvw);
-		n[k] = texture(normals, uvw).rg;
-		o[k] = texture(aos, uvw).r;
+	// The four texels round the point, each with its own order of layers: a layer's weights are added up over them.
+	// (The weights alone, filtered by the card, mixed one layer's with another's: every border went in squares.)
+	ivec2 most = textureSize(mask, 0) - 1;
+	vec2 p = UV * vec2(textureSize(mask, 0)) - 0.5;
+	vec2 f = fract(p);
+	ivec2 at = ivec2(floor(p));
+	int lay[6] = {0, 0, 0, 0, 0, 0};
+	float w[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+	int met = 0;
+	for (int q = 0; q < 4; q++) {
+		ivec2 d = ivec2(q & 1, q >> 1);
+		float share = (d.x == 1 ? f.x : 1.0 - f.x) * (d.y == 1 ? f.y : 1.0 - f.y);
+		ivec2 e = clamp(at + d, ivec2(0), most);
+		vec4 tw = texelFetch(mask, e, 0) * share;
+		vec4 ti = floor(texelFetch(ids, e, 0) * 255.0 + 0.5);
+		for (int k = 0; k < 4; k++) {
+			if (tw[k] <= 0.0) {
+				continue;
+			}
+			int l = int(ti[k]);
+			int j = 0;
+			while (j < met && lay[j] != l) {
+				j++;
+			}
+			if (j < MOST) {
+				if (j == met) {
+					lay[j] = l;
+					met++;
+				}
+				w[j] += tw[k];
+			}
+		}
 	}
-	// height blend (ours): the layer standing higher in its own height map shows through
-	vec4 h = w + vec4(c[0].a, c[1].a, c[2].a, c[3].a) * height_blend * step(0.001, w);
-	float top = max(max(h.x, h.y), max(h.z, h.w));
-	vec4 b = max(h - (top - height_blend), vec4(0.0));
-	b /= max(b.x + b.y + b.z + b.w, 0.0001);
-	ALBEDO = c[0].rgb * b.x + c[1].rgb * b.y + c[2].rgb * b.z + c[3].rgb * b.w;
+	vec2 t = UV * size_m / tile_m;
+	vec2 tx = dFdx(t);
+	vec2 ty = dFdy(t);
+	vec4 c[6];
+	float h[6];
+	float top = 0.0;
+	for (int k = 0; k < met; k++) {
+		vec2 r = uv_scale[lay[k]];
+		c[k] = textureGrad(colors, vec3(t * r, float(slot[lay[k]])), tx * r, ty * r);
+		// height blend (ours): the layer standing higher in its own height map shows through
+		h[k] = w[k] + c[k].a * height_blend * min(w[k] * 8.0, 1.0);
+		top = max(top, h[k]);
+	}
+	vec3 colour = vec3(0.0);
+	vec2 bump = vec2(0.0);
+	float shade = 0.0;
+	float all = 0.0;
+	for (int k = 0; k < met; k++) {
+		float b = max(h[k] - (top - height_blend), 0.0);
+		if (b <= 0.0) {
+			continue;
+		}
+		vec2 r = uv_scale[lay[k]];
+		vec3 uvw = vec3(t * r, float(slot[lay[k]]));
+		colour += c[k].rgb * b;
+		bump += textureGrad(normals, uvw, tx * r, ty * r).rg * b;
+		shade += textureGrad(aos, uvw, tx * r, ty * r).r * b;
+		all += b;
+	}
+	all = max(all, 0.0001);
+	ALBEDO = colour / all;
 	// normal maps: BC5 X and Y (model_export A9c), Z made here
-	vec2 xy = (n[0] * b.x + n[1] * b.y + n[2] * b.z + n[3] * b.w) * 2.0 - 1.0;
+	vec2 xy = bump / all * 2.0 - 1.0;
 	NORMAL_MAP = vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy)))) * 0.5 + 0.5;
-	AO = o[0] * b.x + o[1] * b.y + o[2] * b.z + o[3] * b.w;
+	AO = shade / all;
 	ROUGHNESS = 0.9;
 }
 """
@@ -1262,6 +1318,9 @@ void fragment() {
 func _terrain_material(t: Dictionary, colors: Dictionary) -> Material:
 	var layers: PackedInt32Array = t.get("layers", PackedInt32Array())
 	if t.get("water", false):
+		var own := IgcMat.water_material(Game.storage, int(t.get("material", 0)), colors)
+		if own != null:
+			return own
 		var w := StandardMaterial3D.new()
 		w.albedo_color = Color(0.12, 0.22, 0.28, 0.75)
 		w.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -1779,8 +1838,37 @@ func _fx_read_ahead(glb: PackedByteArray) -> void:
 			continue
 		var k := IgcMat.effect_kind(Game.storage, id)
 		if k == 2:
-			_fx_found.mats["b%d" % id] = IgcMat.blend_unlit_material(Game.storage, id)
+			_fx_found.mats["b%d" % id] = IgcMat.surface_material(Game.storage, id)
 		_fx_found.ids[id] = k
+
+
+# Worker: the effect surfaces of an actor's model, read with the actor: a ghost stood for half a minute as a solid body
+# with bright green wings, until the worker was idle. The main thread takes them in _fx_take.
+var _fx_actors := {"ids": {}, "mats": {}}
+var _fx_lock := Mutex.new()
+func _fx_of_actor(app: int) -> void:
+	for id in IgcMat.appearance_materials(Game.storage, app):
+		_fx_lock.lock()
+		var had: bool = (_fx_actors.ids as Dictionary).has(id)
+		_fx_lock.unlock()
+		if had:
+			continue
+		var k := IgcMat.effect_kind(Game.storage, id)
+		var mat = IgcMat.surface_material(Game.storage, id) if k == 2 else null
+		_fx_lock.lock()
+		_fx_actors.ids[id] = k
+		if mat != null:
+			_fx_actors.mats["b%d" % id] = mat
+		_fx_lock.unlock()
+
+
+# Main thread: what the worker has read of the actors' surfaces so far.
+func _fx_take() -> void:
+	if _fx_lock.try_lock():
+		_vat_ids.merge(_fx_actors.ids)
+		_vat_mats.merge(_fx_actors.mats)
+		(_fx_actors.mats as Dictionary).clear()
+		_fx_lock.unlock()
 
 
 # On the main thread once the worker is done: what it read, onto the world's surfaces.
@@ -1799,6 +1887,7 @@ func _vat_step() -> void:
 	if world == null or not is_instance_valid(world):
 		return
 	var until := FOREVER if world_chunks.is_empty() else Time.get_ticks_usec() + int(Rules.num("world.vat_look_ms", 2.0) * 1000.0)
+	_fx_take()
 	if _vat_scan and _vat_list.is_empty() and not _vat_apply:
 		_vat_scan = false
 		_vat_list = world.find_children("*", "MeshInstance3D", true, false)
@@ -1818,6 +1907,7 @@ func _vat_step() -> void:
 			elif int(_vat_ids[id]) > 0:
 				effect = true
 		if effect:
+			IgcMat.vat_one(null, n, _vat_ids, _vat_mats, true)   # (what is read already is put on at once)
 			_vat_wait.append(n)
 	if not _vat_list.is_empty() and _vat_at >= _vat_list.size():
 		_vat_list = []
@@ -3763,7 +3853,7 @@ func _chunk_read(index: int) -> void:
 		_chunk_early.erase(index)
 	_chunk_job = {"index": index, "chunk": world_chunks[index], "lod": lod, "tex": tex_max if tex_max >= 0 else Game.scene_texture_size(),
 		"t0": Time.get_ticks_msec(), "colors": _colors,   # touched by the worker alone while _chunk_reading
-		"known": {}, "layout": {}, "models": {}, "keys": {}, "error": "",
+		"devices_known": devices.known() if devices != null else {}, "known": {}, "layout": {}, "models": {}, "keys": {}, "error": "",
 		"parts": [], "on": false, "idle": 0, "turns": 0, "steps": 0, "ms": 0.0, "longest": 0.0, "longest_in": ""}
 	_chunk_job.parts.append_array(_chunk_parts_first(_chunk_job))
 	_chunk_reading = _chunk_stretch()
@@ -3935,6 +4025,9 @@ func _chunk_parts_rest(job: Dictionary) -> Array:
 		out.append(["area sound", func(_until):
 			part.call()
 			return true])
+	out.append(["devices", func(_until):
+		layout["devices"] = Devices.read(Game.storage, [layout], -1, job.get("devices_known", {}))
+		return true])
 	return out
 
 
@@ -3954,6 +4047,8 @@ func _chunk_place(job: Dictionary) -> void:
 	_conditions_ahead(layout)
 	if area_sound != null and is_instance_valid(area_sound) and layout.has("area_sound"):
 		area_sound.add(layout.area_sound)
+	if devices != null and layout.has("devices"):
+		devices.add(layout.devices)
 	var t1 := Time.get_ticks_msec()
 	for k in r[1]:
 		if _stream_models.get(k) == null:
@@ -3999,7 +4094,7 @@ func add_layers(sets: Array) -> void:
 	var here := world
 	var t0 := Time.get_ticks_msec()
 	var job := {"chunk": {"scene": -1, "position": Vector3.ZERO, "rotation": Quaternion.IDENTITY}, "lod": lod,
-		"tex": tex_max if tex_max >= 0 else Game.scene_texture_size(), "colors": _colors, "known": _stream_models.duplicate(),
+		"tex": tex_max if tex_max >= 0 else Game.scene_texture_size(), "colors": _colors, "devices_known": devices.known() if devices != null else {}, "known": _stream_models.duplicate(),
 		"layout": {}, "models": {}, "keys": {}, "error": "", "parts": [], "spawn": []}
 	job.parts.append(["layers' layout", func(_until):
 		var layout: Dictionary = Game.storage.marker_sets_layout(fresh)
@@ -4039,6 +4134,8 @@ func add_layers(sets: Array) -> void:
 	_conditions_ahead(layout)
 	if area_sound != null and is_instance_valid(area_sound) and layout.has("area_sound"):
 		area_sound.add(layout.area_sound)
+	if devices != null and layout.has("devices"):
+		devices.add(layout.devices)
 	for k in job.models:
 		if _stream_models.get(k) == null:
 			_stream_models[k] = job.models[k]
@@ -4962,6 +5059,7 @@ func _spawners_of(fight, ms: int, at: Transform3D, groups: Array, out: Array, re
 		if not groups.any(func(g): return g in sp.spawn_groups):
 			continue
 		var e: Dictionary = (sp as Dictionary).duplicate()
+		e["set"] = ms
 		var own: Transform3D = where.get(int(sp.id), at * Transform3D(Basis(sp.rotation as Quaternion), sp.position as Vector3))
 		# fUseLinkedMarkersForLocation: they come out at the markers it is linked to
 		e["places"] = (sp.links as Array).filter(func(l): return where.has(int(l))).map(func(l): return where[int(l)]) if bool(sp.at_links) else []
@@ -4996,7 +5094,7 @@ func _a_lot(sp: Dictionary, n: int, id: int) -> Array:
 			var free = in_walk_of(hero.position, on)
 			if free != null:
 				on = free
-		out.append({"actor": int(sp.actor), "position": on, "rotation": t.basis.get_rotation_quaternion(), "groups": sp.spawn_groups, "spawner": id})
+		out.append({"actor": int(sp.actor), "position": on, "rotation": t.basis.get_rotation_quaternion(), "groups": sp.spawn_groups, "spawner": id, "marker": [int(sp.get("set", -1)), int(sp.id)]})
 	return out
 
 
@@ -5277,6 +5375,10 @@ func _bodies_add(items: Array) -> void:
 
 # (`begins`: also with nobody yet, when all come later)
 func _ambient_add(items: Array, begins := false) -> void:
+	_fx_take()
+	for it in items:
+		if is_instance_valid(it.get("node")):
+			IgcMat.vat_pass(null, it.node, _vat_ids, _vat_mats, true)
 	if items.is_empty() and not (begins and ambient == null):
 		return
 	if ambient == null:
@@ -5401,12 +5503,15 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 	area_sound = null
 	step_sound = null
 	clip_sound = null
+	devices = null
 	if hero != null and layouts[0].has("area_sound"):
 		Game.setup_audio()   # the Music and SFX buses (also made by the menu)
 		area_sound = AreaSound.new()
 		area_sound.run_async = Game.run
 		add_child(area_sound)
 		area_sound.setup(Game.storage, layouts[0].area_sound, hero)
+		devices = Devices.new(Game.storage)
+		devices.add(layouts[0].get("devices", {}))
 		step_sound = StepSound.new()
 		add_child(step_sound)
 		step_sound.setup(Game.storage, hero, layouts[0].step_sound, area_sound)

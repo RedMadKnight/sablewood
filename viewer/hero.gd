@@ -504,7 +504,7 @@ func _pad_primary() -> void:
 		for a in ambient.near(position, Controls.close_range) if ambient.has_method("usable") else []:
 			if ambient.usable(a, talk_spots) and _gap(a) <= Controls.close_range and (best.is_empty() or _gap(a) < _gap(best)):
 				best = a
-		for a in ambient.get("spot_things") if ambient.get("spot_things") is Array else []:
+		for a in ambient.extra_things() if ambient.has_method("extra_things") else []:
 			if ambient.usable(a, talk_spots) and _gap(a) <= Controls.close_range and (best.is_empty() or _gap(a) < _gap(best)):
 				best = a
 		if best.is_empty() and ambient.has_method("traversal_near"):

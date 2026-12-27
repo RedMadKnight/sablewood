@@ -65,7 +65,7 @@ static func shader_defaults(storage, m: Dictionary) -> Dictionary:
 # vfx_actor_blend_uber* or its noise texture does not read.
 static func drift_material(storage, id: int) -> ShaderMaterial:
 	var m := _material(storage, id)
-	if m.is_empty() or not _shader_name(m).begins_with("vfx_actor_blend_uber"):
+	if m.is_empty() or not _shader_name(m).contains("vfx_actor_blend_uber"):
 		return null
 	var noise := _tex(m, 97)   # environmentVFX_snow_planeDrift_Noise
 	if noise.is_empty():
@@ -189,7 +189,7 @@ static func vat_one(storage, mi: MeshInstance3D, _vat_ids: Dictionary, _vat_mats
 					continue
 				var bkey := "b%d" % id
 				if not _vat_mats.has(bkey):
-					_vat_mats[bkey] = blend_unlit_material(storage, id)
+					_vat_mats[bkey] = surface_material(storage, id)
 				if _vat_mats[bkey] != null:
 					mi.set_surface_override_material(i, _vat_mats[bkey])
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -265,17 +265,62 @@ static func _vat_corners(src: ArrayMesh) -> ArrayMesh:
 
 
 # What kind of effect surface material record `id` is: 1 a vertex animation texture effect
-# (is_vat), 2 a glowing blend surface (shader vfx_actor_blend_uber_unlit*), 0 neither.
+# (is_vat), 2 a glowing blend surface (shader vfx_actor_blend_uber_unlit*, some with a word before it: the wings of
+# Inarius' ghost) or a ghost's body, 0 neither.
 static func effect_kind(storage, id: int) -> int:
 	var m := _material(storage, id)
 	if m.is_empty():
 		return 0
 	if not _tex(m, 97).is_empty() and not _tex(m, 149).is_empty():
 		return 1
-	if _shader_name(m).begins_with("vfx_actor_blend_uber_unlit") and not _tex(m, 11).is_empty() and not _tex(m, 12).is_empty():
+	if _shader_name(m).contains("vfx_actor_blend_uber_unlit") and not _tex(m, 11).is_empty() and not _tex(m, 12).is_empty():
 		# one with a colour texture of its own (slot 1) keeps the model's material, as A9n does
 		return 2 if _tex(m, 1).is_empty() or not Rules.flag("effects.blend_unlit_by_mask", true) else 0
-	return 0
+	return 2 if is_ghost(m) else 0
+
+
+# The body of a ghost: a ghost shader whose record gives the ghost's colour.
+static func is_ghost(m: Dictionary) -> bool:
+	return _shader_name(m).contains("ghost") and _values(m).has("Ghost_Color") and Rules.flag("effects.ghosts", true)
+
+
+# The material of an effect surface of kind 2.
+static func surface_material(storage, id: int) -> ShaderMaterial:
+	var m := _material(storage, id)
+	return ghost_material(storage, m) if not m.is_empty() and is_ghost(m) else blend_unlit_material(storage, id)
+
+
+static func _four(v, d: Vector4) -> Vector4:
+	return Vector4(float(v[0]), float(v[1]), float(v[2]), float(v[3])) if v is Array and (v as Array).size() >= 4 else d
+
+
+static func ghost_material(storage, m: Dictionary) -> ShaderMaterial:
+	var v := _values(m)
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://viewer/vfx_ghost.gdshader")
+	var picture := _slot_texture(storage, _tex(m, 1))
+	mat.set_shader_parameter("has_picture", picture != null)
+	if picture != null:
+		mat.set_shader_parameter("picture", picture)
+	var bumps := _slot_texture(storage, _tex(m, 3))
+	if bumps != null:
+		mat.set_shader_parameter("bumps", bumps)
+		mat.set_shader_parameter("has_bumps", true)
+	var noise := _slot_texture(storage, _tex(m, 97))
+	if noise != null:
+		mat.set_shader_parameter("noise", noise)
+		mat.set_shader_parameter("noise_xf", _slot_xf(_tex(m, 97)))
+	mat.set_shader_parameter("ghost_color", _four(v.get("Ghost_Color"), Vector4(0.6, 0.8, 0.9, 1.0)))
+	mat.set_shader_parameter("low", _four(v.get("ramp_color_low"), Vector4(0.4, 0.6, 0.7, 1.0)))
+	mat.set_shader_parameter("high", _four(v.get("ramp_color_hi"), Vector4(0.2, 0.3, 0.4, 1.0)))
+	mat.set_shader_parameter("middle", float(v.get("ramp_color_mid_pos", 0.5)))
+	mat.set_shader_parameter("alpha_power", float(v.get("Ghost Alpha Fresnel Power", 0.25)))
+	mat.set_shader_parameter("alpha_scalar", float(v.get("Ghost Alpha Scalar", 1.0)))
+	mat.set_shader_parameter("glow_power", float(v.get("Ghost Emissive Fresnel Power", 4.0)))
+	mat.set_shader_parameter("glow", float(v.get("Ghost Emissive Intensity", 1.0)) * float(v.get("emissive multiplier", 1.0)))
+	mat.set_shader_parameter("light_gain", Rules.num("effects.ghost_light", 0.8))
+	mat.set_shader_parameter("most", Rules.num("effects.ghost_alpha", 0.6))
+	return mat
 
 
 static func _slot_texture(storage, t: Dictionary, mips := true) -> ImageTexture:
@@ -361,6 +406,8 @@ static func blend_unlit_material(storage, id: int) -> ShaderMaterial:
 	mat.set_shader_parameter("alpha_brightness", float(v.get("Alpha Brightness Global", 1.0)))
 	mat.set_shader_parameter("color_intensity", float(v.get("Color Intensity", 1.0)))
 	mat.set_shader_parameter("alpha_noise", float(v.get("Alpha Noise Multiplier", 1.0)))
+	if Rules.flag("effects.blend_unlit_alpha_multiplier", true):
+		mat.set_shader_parameter("alpha_multiplier", float(v.get("alpha multiplier", 1.0)))
 	var tint = v.get("Color Global Tint", [1, 1, 1, 1])   # a Vector4, not a Color: linear already
 	if tint is Array and (tint as Array).size() >= 4:
 		mat.set_shader_parameter("tint", Vector4(float(tint[0]), float(tint[1]), float(tint[2]), float(tint[3])))
@@ -395,3 +442,49 @@ static func glb_materials(glb: PackedByteArray) -> Array:
 			out.append(id)
 		at = text.find("material_", e)
 	return out
+
+
+# The surface of a liquid (a height field of a marker of type 9; water.gdshader): its material's colours, depths and waves.
+# `kept`: a load's made materials ("water:<id>"). Null when the material is not one of a liquid. Runs on the worker.
+static func water_material(storage, id: int, kept: Dictionary) -> ShaderMaterial:
+	var key := "water:%d" % id
+	if kept.has(key):
+		return kept[key]
+	var m := _material(storage, id) if id > 0 and Rules.flag("water.by_material", true) else {}
+	if m.is_empty() or not _shader_name(m).contains("water"):
+		kept[key] = null
+		return null
+	var v := shader_defaults(storage, m)
+	v.merge(_values(m), true)
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://viewer/water.gdshader")
+	for pair in [["bumps_a", 3], ["bumps_b", 47]]:
+		var tex := _slot_texture(storage, _tex(m, pair[1]))
+		if tex != null:
+			mat.set_shader_parameter(pair[0], tex)
+	var all := _three(v.get("water translucency"), Vector3(0.6, 0.6, 0.6))
+	mat.set_shader_parameter("shallow_through", _three(v.get("Water Albedo - Shallow Water Translucency"), all))
+	mat.set_shader_parameter("deep_through", _three(v.get("Water Albedo - Deep Water Translucency"), all))
+	# (the plain water shader has no colours of its own: then nothing covers what lies under it)
+	if v.has("Water Albedo - Deep Color Override"):
+		mat.set_shader_parameter("shallow_color", _three(v.get("Water Albedo - Shallow Color Override"), Vector3.ZERO))
+		mat.set_shader_parameter("deep_color", _three(v.get("Water Albedo - Deep Color Override"), Vector3.ZERO))
+		mat.set_shader_parameter("shallow_blend", clampf(float(v.get("Water Albedo - Shallow Blend", 0.0)), 0.0, 1.0))
+		mat.set_shader_parameter("deep_blend", clampf(float(v.get("Water Albedo - Deep Blend", 0.0)), 0.0, 1.0))
+		mat.set_shader_parameter("shallow_depth", float(v.get("Water Albedo - Shallow Depth", 0.0)))
+		mat.set_shader_parameter("deep_depth", float(v.get("Water Albedo - Deep Depth", 1.0)))
+	mat.set_shader_parameter("edge", float(v.get("Env Soft Alpha Distance", 0.33)))
+	mat.set_shader_parameter("edge_power", float(v.get("Env Soft Alpha Power", 1.0)))
+	var speed := float(v.get("flow speed", 0.05))
+	mat.set_shader_parameter("speed_a", speed)
+	mat.set_shader_parameter("speed_b", speed * float(v.get("normal 1 speed multiplier", 1.0)))
+	mat.set_shader_parameter("repeat_m", Rules.num("water.repeat", 4.0))
+	mat.set_shader_parameter("bump", Rules.num("water.bump", 0.35))
+	mat.set_shader_parameter("rough", Rules.num("water.roughness", 0.12))
+	mat.set_shader_parameter("color_gain", Rules.num("water.color", 0.45))
+	kept[key] = mat
+	return mat
+
+
+static func _three(v, d: Vector3) -> Vector3:
+	return Vector3(float(v[0]), float(v[1]), float(v[2])) if v is Array and (v as Array).size() >= 3 else d

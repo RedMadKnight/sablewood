@@ -144,6 +144,17 @@ SceneTerrain terrain_of(const Value &hf, const Value &marker, const Bytes &paylo
 				auto info = secs[si].find("tIndicesInfo");
 				int64_t first = info && info->find("nIndexOffset") ? info->find("nIndexOffset")->as_int(-1) : -1;
 				int64_t count = info && info->find("nIndexCount") ? info->find("nIndexCount")->as_int(0) : 0;
+				// no list of its own (-1) and two triangles for every cell: drawn whole, by a list all such sections share.
+				// (Read as an error, one such section filled every hole of the field: a false floor beside the ways.)
+				if (first == -1 && count == int64_t(w) * h * 6) {
+					for (int y = 0; y < h; ++y)
+						for (int x = 0; x < w; ++x) {
+							const uint32_t v = uint32_t((sy0 + y) * t.samples_x + sx0 + x), up = uint32_t(t.samples_x);
+							for (uint32_t c : {v, v + 1, v + up, v + 1, v + up + 1, v + up}) tris.push_back(c);
+						}
+					sx0 += w;
+					continue;
+				}
 				if (first < 0 || count % 3 != 0 || (first + count) * 2 > isize) {
 					ok = false;
 					break;
@@ -344,6 +355,8 @@ bool light_from_instance(const Value *t, SceneLight &l) {
 }  // namespace
 
 namespace {
+const int32_t QUEST_GROUP = 31;
+const int SPAWNER_GIZMO = 28, BREAKS_GIZMO = 48;   // eGizmoType
 const int64_t TRAVERSAL_GIZMO = 30;   // W6v: eGizmoType of a marker whose actor carries TraversalGizmoData
 const Value *first_of(const Value *list) { return list && list->is_array() && !list->items.empty() ? &list->items[0] : nullptr; }
 }  // namespace
@@ -491,6 +504,12 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 						for (auto &l : ls->items)
 							if (auto n = l.find("nMarkerID")) x.links.push_back(int32_t(n->as_int(-1)));
 				}
+			if (auto base = m.find("ptBase"); base && base->is_array() && !base->items.empty())
+				if (auto gt = base->items[0].find("eGizmoType")) x.gizmo = int(gt->as_int(-1));
+			if (x.group == QUEST_GROUP)
+				if (auto ls = m.find("ptMarkerLinks"); ls && ls->is_array())
+					for (auto &l : ls->items)
+						if (auto n = l.find("nMarkerID")) x.links.push_back(int32_t(n->as_int(-1)));
 			s.markers.push_back(x);
 			++layer.markers;
 		}
@@ -795,6 +814,26 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 			}
 			if (shuts)
 				for (size_t k : held) s.markers[k].set_condition = condition_and(s.markers[k].set_condition, condition_stands(layer, id));
+		}
+		// The last growth is put out by a spawner; that and the wall before the way on are linked to the marker of a small
+		// quest (the hall's CSD_VGN_..._CentralChamberLogic). HYPOTHESIS: so the wall stands until the spawner's foe has fallen.
+		for (size_t q = 0; q < s.markers.size(); ++q) {
+			if (s.markers[q].group != QUEST_GROUP || s.markers[q].links.empty()) continue;
+			const int32_t layer = s.markers[q].layer;
+			const std::set<int32_t> to(s.markers[q].links.begin(), s.markers[q].links.end());
+			std::vector<size_t> held;
+			std::set<int32_t> spawners;
+			bool shuts = false;
+			for (size_t k = 0; k < s.markers.size(); ++k) {
+				auto &m = s.markers[k];
+				if (m.layer != layer || m.group != ACTOR_MARKER_GROUP || !to.count(m.id)) continue;
+				if (m.gizmo == SPAWNER_GIZMO) spawners.insert(m.id);
+				if (m.monster || (m.gizmo != -1 && m.gizmo != BREAKS_GIZMO)) continue;   // (not a trigger, a climb, the spawner)
+				held.push_back(k);
+				shuts = shuts || called(m).rfind("InvisibleCollider", 0) == 0;
+			}
+			if (shuts && spawners.size() == 1)
+				for (size_t k : held) s.markers[k].set_condition = condition_and(s.markers[k].set_condition, condition_stands(layer, *spawners.begin()));
 		}
 	}
 	// Ours: a dungeon's own (labelled) layer may put a prefab on the ground of the tile beside its own, as that dungeon was

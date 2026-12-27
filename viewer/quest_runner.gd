@@ -609,6 +609,20 @@ func _foe_marker_fell(actor: int, at: Vector3) -> void:
 			_tell_counted.call_deferred(current)
 
 
+# The same for one a spawner put out, once no other of that spawner stands.
+func _spawner_fell(a: Dictionary) -> void:
+	if not a.has("spawn_marker") or storage == null or not storage.has_method("foe_watched"):
+		return
+	var ms := int(a.spawn_marker[0])
+	var id := int(a.spawn_marker[1])
+	if ms <= 0 or not storage.foe_watched(ms, id) or hero.ambient.actors.any(func(o):
+			return not is_same(o, a) and o.get("spawn_marker") == a.spawn_marker and not o.get("dead", false) and is_instance_valid(o.get("node"))):
+		return
+	print("quest: the foe of spawner %d:%d has fallen, what stood by it goes" % [ms, id])
+	foe_fell.emit(ms, id)
+	_tell_counted.call_deferred(current)
+
+
 # Four times a second while a phase waits for foes the layers place.
 func _look_foes_ahead(uid: int) -> void:
 	var near := false
@@ -1626,6 +1640,7 @@ func _kill_posted(a: Dictionary) -> void:
 	if is_instance_valid(a.get("node")):
 		_foes_gone[actor] = _foes_gone.get(actor, []) + [(a.node as Node3D).position]
 		_foe_marker_fell(actor, (a.node as Node3D).position)
+		_spawner_fell(a)
 	var phase_was := current
 	_post(0, {"actor": actor, "family": family, "groups": groups})
 	if current == phase_was and current >= 0 and markers.has(target_key) and int(markers[target_key].get("sno", -1)) == actor:

@@ -717,3 +717,21 @@ When the next quest's objective and the hero lie inside the loaded world, and th
 **Closed doors in a fight.** A monster neither notices nor strikes the hero through a closed door (`combat.gd barred`; rule `fight.doors_every`). HYPOTHESIS for the game; without it the ghosts behind a quest's door shot the hero, who could not reach them. Walls are not looked at yet.
 
 **Heavy blows from afar.** A power's `tHitpointScalar` is written per monster (the ghost's blow 0.03, its circle 0.13, the skeleton boss's bone wall 0.2), so the "big" role no longer adds to the blow (`fight.big_blow` 1). OURS: a blow of 0.1 and more with a reach of 3 m and more falls where the hero stood when it began; 3 m from there it misses (`fight.area_from`, `fight.area_radius`). The powers' own shapes (the script graph) are not read.
+
+## M20. Chests, shrines, wells, waypoints
+
+`viewer/devices.gd`. `ActorDefinition.ptGizmoData[0].__type` names the family and `eActorGizmoType` its number:
+
+| Type | Number | What it is |
+|---|---|---|
+| `ChestGizmoData`, `PvPChestGizmoData`, `QuestChestGizmoData`, `UniqueOperatorChestGizmoData`, `EventRewardChestGizmoData` | 1, 88, 105, 106, 19 | a chest; `eChestGizmoType` 1: herbs and ores |
+| `ShrineGizmoData` | 11 | a shrine; with the power `Healing_Shrine_Gizmo` a healing well |
+| `WaypointGizmoData` | 4 | a waypoint |
+| `HiddenCacheGizmoData` | 24 | an altar of Lilith |
+
+- **When it can be used:** its `snoGizmoCondition` and its marker's hold, its lock is paid for, and it is not used up. HYPOTHESIS: `fGizmoStartsDisabled` and `fQuestRestricted` leave it to a quest.
+- **What use does:** it plays `AnimKey_Opening` and stays open. A shrine casts `snoActivationPower`. A quest hears of it as event 32.
+- **OURS** (rules `devices.*`): what a chest holds and how much a well heals, as the client's files do not say.
+- **Not done:** herbs and ores give nothing, a shrine's gift does not change the fight, and there is no travel between waypoints.
+
+The check is `viewer/checks/check_devices.gd`.

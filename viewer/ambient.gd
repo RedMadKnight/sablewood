@@ -61,6 +61,8 @@ func add(items: Array) -> Dictionary:
 			a["groups"] = it.groups   # the actor groups it was put out with (a spawner's: scenes.gd spawn_groups)
 		if int(it.get("spawner", 0)) > 0:
 			a["spawner"] = int(it.spawner)   # the one at work it came out of (scenes.gd _spawn_tick)
+		if it.has("marker"):
+			a["spawn_marker"] = it.marker    # [marker set, marker] of the spawner
 		if it.has("place"):
 			a["place"] = int(it.place)   # its place in its group (population.gd)
 		var skel: Skeleton3D = null
@@ -256,6 +258,8 @@ func operable(actor: int) -> bool:
 
 # The hero operates an actor he stands by: a closed door the player may operate opens.
 func operate(a: Dictionary) -> bool:
+	if devices != null and devices.handles(a):
+		return not devices.use(a).is_empty()
 	if a.get("door", false) and not a.get("opened", false) and operable(int(a.actor)):
 		return _open(a)
 	return false
@@ -266,7 +270,14 @@ func operate(a: Dictionary) -> bool:
 # flOperationRadius is 0): ours, GIZMO_REACH past its body.
 const GIZMO_REACH := 1.2
 const SPOT_NEAR := 0.3
+var devices = null       # devices.gd (the play scene sets it)
+func extra_things() -> Array:      # what is used and is no actor of the scene
+	return spot_things if devices == null else spot_things + devices.things(self)
+
+
 func interact_distance(a: Dictionary) -> float:
+	if devices != null and devices.handles(a):
+		return devices.reach(a)
 	if a.has("traversal"):
 		return float(a.traversal.radius)   # TraversalGizmoData.flOperationRadius
 	var d := float(_facts(int(a.get("actor", -1))).reach)
@@ -283,7 +294,10 @@ func usable(a: Dictionary, spots: Array) -> bool:
 		return true
 	if a.has("spot"):
 		return (a.spot in spots) and _spot_bare(a)
-	if a.get("door", false) and not a.get("opened", false) and operable(int(a.actor)):
+	if devices != null and devices.handles(a):      # (a chest has a door's clip)
+		if devices.usable(a):
+			return true
+	elif a.get("door", false) and not a.get("opened", false) and operable(int(a.actor)):
 		return true
 	# the actor placed by the quest's marker stands on it (SPOT_NEAR m: the monk in the stocks
 	# stands 0.9 m from Oswen)
@@ -367,7 +381,7 @@ func focus(p: Vector3, spots: Array) -> Dictionary:
 		if d <= interact_distance(a) and absf(p.z - o.z) <= 2.5 and d < best_d:
 			best_d = d
 			best = a
-	for a in spot_things:
+	for a in extra_things():
 		var o: Vector3 = (a.node as Node3D).position
 		var d := Vector2(p.x - o.x, p.y - o.y).length()
 		if d <= interact_distance(a) and absf(p.z - o.z) <= 2.5 and d < best_d and usable(a, spots):
@@ -429,7 +443,7 @@ func pick(o: Vector3, d: Vector3, spots: Array) -> Dictionary:
 	for a in actors:
 		if usable(a, spots):
 			cands.append(a)
-	cands.append_array(spot_things.filter(func(a): return usable(a, spots)))
+	cands.append_array(extra_things().filter(func(a): return usable(a, spots)))
 	if traversal != null:
 		cands.append_array(traversal.gizmos(self))
 	if cands.is_empty():
@@ -1399,7 +1413,7 @@ func to_save() -> Dictionary:
 	var dead: Array = []
 	for a in actors:
 		var h: Vector3 = a.get("home", Vector3.ZERO)
-		if a.get("opened", false):
+		if a.get("opened", false) and not (devices != null and devices.handles(a)):      # (devices.gd keeps its own)
 			opened.append([int(a.get("actor", -1)), h.x, h.y, h.z])
 		if a.get("dead", false):
 			dead.append([int(a.get("actor", -1)), h.x, h.y, h.z])

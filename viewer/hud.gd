@@ -1287,6 +1287,30 @@ func _draw_map() -> void:
 	Game.part("the minimap drawn", t0)
 
 
+# The world's devices on the minimap (devices.gd marks), looked up a few times a second.
+var _device_marks := []
+var _device_marks_at := -1000
+func _draw_devices(hero: Vector3, ang: float, px: float, sz: Vector2) -> void:
+	var d = view.get("devices")
+	if d == null or minimap == null:
+		return
+	if Time.get_ticks_msec() - _device_marks_at > 300:
+		_device_marks_at = Time.get_ticks_msec()
+		_device_marks = d.marks(hero)
+	for m in _device_marks:
+		var p := _screen(Vector2(m.position.x - hero.x, m.position.y - hero.y), ang, px)
+		if absf(p.x) > sz.x * 0.5 or absf(p.y) > sz.y * 0.5:
+			continue
+		if not _service_icons.has(m.icon):
+			if Game.busy:
+				continue
+			var t: Texture2D = minimap.image(m.icon)
+			_service_icons[m.icon] = t if t != null else false
+		if _service_icons[m.icon] is Texture2D:
+			var s: Vector2 = Vector2.ONE * preload("res://viewer/rules.gd").num("hud.service_map_px", 24.0)
+			_map_list.draw_texture_rect(_service_icons[m.icon], Rect2(p - s * 0.5, s), false)
+
+
 func _draw_map_window() -> void:
 	if view == null or view.hero == null:
 		return
@@ -1316,6 +1340,7 @@ func _draw_map_window() -> void:
 		for c in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]:
 			fp.append(_screen(_fog_rect.position + c * _fog_rect.size - Vector2(hero.x, hero.y), ang, px))
 		_map_list.draw_colored_polygon(fp, Color.WHITE, fu, _fog_tex)
+	_draw_devices(hero, ang, px, sz)
 	for gt: Vector3 in (goal_from.indicators if goal_from != null and is_instance_valid(goal_from) else []):
 		var gp := _screen(Vector2(gt.x - hero.x, gt.y - hero.y), ang, px)
 		var lim := sz * 0.5 - Vector2(8, 8)

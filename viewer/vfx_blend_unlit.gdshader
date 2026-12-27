@@ -41,6 +41,7 @@ uniform float shape_noise = 1.0;          // Alpha Shape-Noise Multiplier
 uniform bool noise_gain = false;          // ours (rule effects.blend_unlit_noise_gain)
 uniform float distort_noise2 = 1.0;       // UV Distortion Noise2 Strength
 uniform vec4 tint = vec4(1.0);             // Color Global Tint, linear as stored
+uniform float alpha_multiplier = 1.0;      // alpha multiplier (0.14 on the wings of Inarius' ghost)
 uniform bool along = false;               // zSwitch Actor Color Method 2: slot 11 is a gradient
 uniform float row = 0.0;                  // Color Gradient V
 uniform bool by_mask = true;              // ours (rule effects.blend_unlit_by_mask)
@@ -67,7 +68,7 @@ void fragment() {
 		vec3 c = along ? textureLod(gradient_edge, vec2(level, row), 0.0).rgb : texture(gradient, at).rgb;
 		c *= max(color_intensity, 0.0);
 		ALBEDO = c / max(1.0, max(c.r, max(c.g, c.b))) * tint.rgb * colour_gain;
-		ALPHA = clamp(level * alpha_brightness * (noise_gain ? 1.0 : alpha_noise) * tint.a * COLOR.a, 0.0, 1.0);
+		ALPHA = clamp(level * alpha_brightness * (noise_gain ? 1.0 : alpha_noise) * tint.a * COLOR.a, 0.0, 1.0) * clamp(alpha_multiplier, 0.0, 1.0);
 	} else {
 		float a = texture(mask_edge, at).r * n1 * n2 * alpha_brightness;
 		ALBEDO = texture(gradient_edge, at).rgb * color_intensity * colour_gain;
