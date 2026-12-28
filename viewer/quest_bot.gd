@@ -555,6 +555,10 @@ func _actor_at(hero, r, mk: String):
 	return best
 
 
+const TROD := 6.0          # m: the squares he has been in on his way to a goal
+var _trod := {}
+
+
 func _walk(hero, r, dt: float) -> void:
 	_still += dt
 	_asked -= dt
@@ -568,6 +572,7 @@ func _walk(hero, r, dt: float) -> void:
 		_aim = at
 		_best = INF
 		_asked = 0.0
+		_trod.clear()
 	var d: float = hero.position.distance_to(at)
 	if hero.far_target != Vector3.INF and not hero._far_way.ready and Game.busy:
 		_still = 0.0        # the map of the way is being read
@@ -580,6 +585,12 @@ func _walk(hero, r, dt: float) -> void:
 	_far_counted = hero.far_target != Vector3.INF
 	if d < _best - 1.0:
 		_best = d
+		_still = 0.0
+	# a way round leads away from the goal for a while (the road past (-889, -317) in 485695, phase 230): ground he has not
+	# trodden on this way is a step on too, and there is only so much of it
+	var trod := Vector2i(floori(hero.position.x / TROD), floori(hero.position.y / TROD))
+	if hero.moving and not _trod.has(trod):
+		_trod[trod] = true
 		_still = 0.0
 	if g.has("keep") and d < float(g.keep):
 		return
