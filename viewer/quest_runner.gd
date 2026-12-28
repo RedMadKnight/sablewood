@@ -48,7 +48,7 @@ var STAND_IN: float:      # s after which the server's messages of a phase are s
 var FORCE_AFTER: float:   # s a phase waits after its walk before auto takes its way on
 	get: return Rules.num("quests.force_after", 6.0)
 const USES := [32, 78]   # the player uses an actor (HYPOTHESIS for 78: its filters name a gizmo by its marker or its actor)
-const EVENT_NAMES := {0: "kill", 11: "conversation", 23: "buy an item", 32: "interact", 45: "group fallen", 46: "group gone", 51: "within a distance", 78: "use", 36: "script message", 49: "enter world",
+const EVENT_NAMES := {0: "kill", 11: "conversation", 23: "buy an item", 32: "interact", 5: "come out", 45: "group fallen", 46: "group gone", 51: "within a distance", 78: "use", 36: "script message", 49: "enter world",
 	50: "in area", 52: "reach marker", 60: "marker event", 72: "area event", 74: "phase start"}
 # subtitles: reading time (ours: the records' display times are not understood)
 var CHARS_PER_SECOND: float:
@@ -621,6 +621,41 @@ func _spawner_fell(a: Dictionary) -> void:
 	print("quest: the foe of spawner %d:%d has fallen, what stood by it goes" % [ms, id])
 	foe_fell.emit(ms, id)
 	_tell_counted.call_deferred(current)
+
+
+# Event 5, HYPOTHESIS: a foe has come out of a spawner (its first filter names who, an actor or a group, the second out of
+# which: the spawner's marker, its actor, its group; phase 39 of 449617 waits for one so, the next for that foe's death).
+# OURS: one that leads on and names the actor comes once the rest of its set is had and the hero is near the spawner.
+# The game's server lets it out by the trigger linked to the spawner. True when the event was told.
+const COMES_OUT := 5
+var _comes_asked := {}
+func _comes_out(uid: int) -> bool:
+	var amb = hero.get("ambient")
+	if amb == null or not is_instance_valid(amb) or _monster_pending:
+		return false
+	for cs in phases[uid].get("arCallbackSets", []):
+		if (cs.get("ptLink", []) as Array).is_empty():
+			continue
+		for cb in cs.get("arCallbacks", []):
+			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) != COMES_OUT or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
+				continue
+			var actor := _actor_of(cb)
+			var mk := _marker_of(cb)
+			if actor <= 0 or mk != "" and (not markers.has(mk) or hero.position.distance_to(markers[mk].position) >= FOE_NEAR) \
+					or (cs.arCallbacks as Array).any(func(c): return not is_same(c, cb) and int(counts.get(int(c.dwUID), 0)) < int(c.get("nNeeded", 1))):
+				continue
+			if amb.actors.any(func(a): return int(a.get("actor", -1)) == actor and not a.get("dead", false) and not a.get("held", false) and is_instance_valid(a.get("node"))):
+				print("quest: actor %d has come out" % actor)
+				_post(COMES_OUT, {"actor": actor, "marker": mk})
+				return true
+			var key := "%d:%d" % [uid, int(cb.dwUID)]
+			if not _comes_asked.has(key):
+				_comes_asked[key] = true
+				_monster_pending = true
+				var at: Vector3 = markers[mk].position if mk != "" else last_target if last_target != Vector3.INF else hero.position
+				print("quest: phase %d waits for actor %d to come out at %s" % [uid, actor, at.snapped(Vector3.ONE * 0.1)])
+				monster_wanted.emit(actor, at, 1)
+	return false
 
 
 # Four times a second while a phase waits for foes the layers place.
@@ -1982,6 +2017,8 @@ func _process(_dt: float) -> void:
 	if _look51 <= 0.0:
 		if _foes_ahead:
 			_look_foes_ahead(current)
+		if _comes_out(current):
+			return
 		if not auto and _own_talk():
 			return
 		if inventory != null and _items_had():

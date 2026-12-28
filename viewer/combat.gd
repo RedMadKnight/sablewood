@@ -877,6 +877,7 @@ var HIT_CLIP_MOST := Rules.num("fight.hit_clip_most", 0.6) # s of a hit reaction
 
 var ambient = null
 var hero = null
+var undying := false             # no blow takes the hero's last point of life (the bot, quest_bot.gd)
 var rng := RandomNumberGenerator.new()
 
 
@@ -1101,7 +1102,7 @@ func _hero_states(dt: float) -> void:
 		if not ("life" in hero) or float(hero.life) <= 0.0:
 			break
 		var had := float(hero.life)
-		hero.life = maxf(0.0, had - float(d.damage))
+		hero.life = maxf(1.0 if undying else 0.0, had - float(d.damage))
 		looks.fell(hero, int(d.type))
 		print("combat: %.1f damage over time to the hero, life %.0f" % [float(d.damage), float(hero.life)])
 		var lost := {"damage_type": int(d.type), "part": minf(had, float(d.damage)) / maxf(1.0, float(hero.life_max))}
@@ -1721,7 +1722,7 @@ func _blow(a: Dictionary, atk: Dictionary) -> void:
 	var damage: float = stats.monster_damage(float(atk.scalar), level) * stats.blow_share(int(a.get("actor", -1))) * through
 	var had: float = float(hero.get("life")) if "life" in hero else 0.0
 	if "life" in hero and had > 0.0:
-		hero.set("life", maxf(0.0, had - damage))
+		hero.set("life", maxf(1.0 if undying else 0.0, had - damage))
 	print("combat: %d hits the hero with %s for %.1f, life %.0f of %.0f" % [int(a.get("actor", -1)), String(atk.name), damage,
 		float(hero.get("life")) if "life" in hero else -1.0, float(hero.get("life_max")) if "life_max" in hero else -1.0])
 	_tell("hurt", {"damage_type": int(atk.get("damage_type", 0)), "part": minf(had, damage) / maxf(1.0, float(hero.get("life_max")) if "life_max" in hero else 1.0)}, state, a)

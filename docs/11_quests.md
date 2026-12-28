@@ -115,6 +115,7 @@ An objective (an element of `arCallbacks`) has:
 | 23 | | Item, MarkerHandle | an item is bought from the vendor at the marker (654109 phase 5, whose text says "buy") |
 | 10 | | Conversation, MarkerHandle | a conversation begins |
 | 42 | | none | so many events of the phase's callbacks of flags 4 (QD4a) |
+| 5 | 659 | Actor or ActorGroup, AllowAny or MarkerHandle | a foe has come out of a spawner: who, out of which (449617 phase 39) |
 | 45 | | ActorGroup | the last living member of an actor group falls |
 | 46 | | ActorGroup alone | a whole actor group is gone; told together with 45 (551991 phase 61: two barricades) |
 | 92 | | World, LevelArea | the boss of the level area is beaten (HYPOTHESIS: 5 of its 7 uses in the `QST_` quests read name an area ending in `_Boss`); an area the world of tiles has no volume of is taken to be where the boss fell (ours) |

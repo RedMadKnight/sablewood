@@ -8,7 +8,8 @@
 #
 #   --quest=<QuestDefinition>  (default: 449536, QST_Frac_Prologue_Taiga_00)
 #   --actor=<ActorDefinition>  the hero (default: the scene viewer's, barbarianM)
-#   --bot                      a bot plays the quests on foot, one after another (quest_bot.gd)
+#   --bot                      a bot plays the quests on foot, one after another (quest_bot.gd); he cannot die
+#   --bot-mortal               ... unless this is given, to try the fights themselves
 #   --auto                     the hero walks every phase's target by itself (for checks)
 #   --female                   the hero's lines in their female form
 #   --igc=<EffectGroupDefinition>  an in-game cutscene played before the quest (igc_player.gd, 10 M18);
@@ -157,6 +158,8 @@ func _ready() -> void:
 				Engine.time_scale = clampf(float(a.trim_prefix("--bot-speed=")), 0.1, 4.0)
 			elif a.begins_with("--bot-films="):
 				bot.films = float(a.trim_prefix("--bot-films="))
+			elif a == "--bot-mortal":
+				bot.mortal = true
 			elif a.begins_with("--bot-quests="):
 				bot.leave_after = int(a.trim_prefix("--bot-quests="))
 		elif a.begins_with("--igc="):

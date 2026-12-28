@@ -37,6 +37,7 @@ var _wait := 0.0
 var _runner = null
 var _uid := -2
 var _still := 0.0          # s without anything gained
+var mortal := false        # the hero can fall (--bot-mortal); else no blow kills him: the quests are tested, not his fencing
 var _tried := 0
 var _best := INF           # the nearest he has been to the present target
 var _aim := Vector3.INF    # the present target
@@ -76,6 +77,12 @@ func _process(dt: float) -> void:
 	_tick(TICK)
 
 
+# What is left of a foe's life (life_of tells the whole of it).
+func _life_left(hero, a: Dictionary) -> float:
+	var whole: float = hero.ambient.life_of(a)
+	return float(a.get("life", whole))
+
+
 func _tick(dt: float) -> void:
 	var r = play.runner
 	if r == null or not is_instance_valid(r) or play.view == null or not is_instance_valid(play.view) or play.view.hero == null or not is_instance_valid(play.view.hero):
@@ -109,6 +116,10 @@ func _tick(dt: float) -> void:
 	if _uid < 0:
 		_idle(dt, "the quest is over")
 		return
+	if hero.get("combat") != null:
+		hero.combat.undying = not mortal
+		if not mortal and not hero.down and hero.life_max > 0.0 and hero.life < hero.life_max:
+			hero.life = hero.life_max
 	if hero.down:
 		if not _down:
 			_down = true
@@ -365,11 +376,11 @@ func _fight(hero, r, dt: float) -> bool:
 		if _foe == null:
 			hero.hold_attack = false
 			return false
-		_foe_life = hero.ambient.life_of(_foe)
+		_foe_life = _life_left(hero, _foe)
 		_foe_far = hero.position.distance_to((_foe.node as Node3D).position)
 		_foe_still = 0.0
 		hero.interact_with = null
-	var life: float = hero.ambient.life_of(_foe)
+	var life := _life_left(hero, _foe)
 	var far: float = hero.position.distance_to((_foe.node as Node3D).position)
 	if life < _foe_life or far < _foe_far - 2.0:      # (a blow struck, or nearer than ever)
 		_foe_life = life
@@ -508,7 +519,13 @@ func _goal(hero, r) -> Dictionary:
 			if foe != null:
 				return {"at": (foe.node as Node3D).position, "actor": null, "why": "%d: %d" % [type, int(foe.actor)]}
 	if r.target != Vector3.INF:
-		return {"at": r.target, "actor": null, "why": "the phase's target"}
+		# a shut door right there is used first, as a player would click it (the way out of the Temple of the Primes)
+		var shut = null
+		for a in hero.ambient.actors:
+			if a.get("door", false) and not a.get("opened", false) and is_instance_valid(a.get("node")) and (a.node as Node3D).visible \
+					and (a.node as Node3D).position.distance_to(r.target) <= 1.0 and hero.ambient.usable(a, hero.talk_spots):
+				shut = a
+		return {"at": r.target, "actor": shut, "why": "the phase's target"}
 	if r._outer_target and not play.tiles.is_empty():
 		for p in play.tiles.portals:
 			if p.get("position") is Vector3:
@@ -676,7 +693,7 @@ func _tell_foes(hero, r) -> void:
 			var foe: Dictionary = hero.combat.monster(int(a.actor)) if hero.get("combat") != null else {}
 			if not foe.is_empty():
 				_say("  near: %d %s at %s, seen %s, held %s, dead %s, life %.0f, groups %s" % [int(a.actor), String(r.storage.sno_info(int(a.actor)).get("name", "?")),
-					(a.node as Node3D).position.snapped(Vector3.ONE * 0.1), (a.node as Node3D).visible, a.get("held", false), a.get("dead", false), hero.ambient.life_of(a), r._groups_of(a)])
+					(a.node as Node3D).position.snapped(Vector3.ONE * 0.1), (a.node as Node3D).visible, a.get("held", false), a.get("dead", false), _life_left(hero, a), r._groups_of(a)])
 
 
 # The save of a phase's beginning, once the play scene has written it.
