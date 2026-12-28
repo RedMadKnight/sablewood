@@ -1332,6 +1332,17 @@ func _want_monsters(uid: int) -> void:
 			monster_wanted.emit(actor, at, lack)
 
 
+## The groups `groups` were asked for and no spawner puts them out. One that has fallen here already, before the phase that
+## waits for its fall began (the man eaters round the prisoner in Guulrahn, small quest 1046105, killed from afar), counts as
+## fallen then. OURS.
+var _groups_fallen := {}
+func groups_missing(groups: Array) -> void:
+	for g in groups:
+		if _groups_fallen.has(g):
+			print("quest: the group %s fell before it was waited for" % str(g))
+			_post(45, {"groups": [g]})
+
+
 # A kill (0, 2) of an actor group's, or the fall of a whole one (45): when none of it stands, the spawners whose monsters
 # belong to it (SpawnerGizmoData.arActorGroups) are asked for, once a phase. In the game its server scripts start them.
 # `waves`: so many of it are to be killed, more than one lot (30 in the Condemned Mines): they come until the phase ends.
@@ -1528,15 +1539,23 @@ func areas_known(volumes: Array) -> void:
 						return
 
 
+## The other world the phase leads to, -1 when it is this one or none.
+func world_ahead() -> int:
+	if not phases.has(current):
+		return -1
+	var w := _wanted_world(current)
+	if w <= 0:
+		w = _world_of(current)
+	return w if w > 0 and w != world else -1
+
+
 ## The ways into other worlds read as the hero walks: a phase that waits for a world entered (event 49) leads to the
 ## one of that world.
 func portals_known(ways: Array) -> void:
 	if not phases.has(current) or not (_target_kept or target == Vector3.INF):
 		return
-	var w := _wanted_world(current)
+	var w := world_ahead()
 	if w <= 0:
-		w = _world_of(current)
-	if w <= 0 or w == world:
 		return
 	for p in ways:
 		if int(p.world) == w:
@@ -1648,6 +1667,7 @@ func _kill_posted(a: Dictionary) -> void:
 	for g in groups:
 		if not group_living(g).any(func(o): return o != a):
 			print("quest: the group %s has fallen" % str(g))
+			_groups_fallen[g] = true
 			_post(45, {"groups": [g]})
 	if current == phase_was:
 		_boss_fell(a)
@@ -1714,8 +1734,8 @@ func _groups_of(a: Dictionary) -> Array:
 	if actor <= 0 or not is_instance_valid(a.get("node")):
 		return []
 	var at: Vector3 = (a.node as Node3D).position
-	if a.get("fight") is Dictionary and a.fight.get("home") is Vector3:
-		at = a.fight.home
+	if a.get("fight") is Dictionary and a.fight.get("born") is Vector3:   # (its "home" may have changed: one with no way back)
+		at = a.fight.born
 	elif a.get("home") is Vector3:
 		at = a.home
 	var best := ""

@@ -4991,6 +4991,7 @@ func _exit_tree() -> void:
 # boss, a prefab the game's server would put down.
 
 const Gates = preload("res://viewer/world_gates.gd")
+const HeroWay = preload("res://viewer/hero_way.gd")
 # ours: how many times a read ahead waits a second for the worker
 var WARM_TRIES: int:
 	get: return Rules.whole("load.warm_tries", 20)
@@ -5255,14 +5256,13 @@ static func level_floor(p: Vector3):
 
 
 ## The place at `on`, or the nearest to it (up to 6 m), to which one can walk from `from`; null when there is none.
-static func in_walk_of(from: Vector3, on: Vector3):
-	if not Game.storage.nav_path(from, on).is_empty():
-		return on
-	for near in [1.5, 3.0, 6.0]:
-		var way: PackedVector3Array = Game.storage.nav_path(from, on, near)
-		if not way.is_empty() and absf(way[-1].z - on.z) < 2.5:
-			return way[-1]
-	return null
+## One search: it ends at the nearest place it came to. It may run beside the play (`grid`: the storage).
+static func in_walk_of(from: Vector3, on: Vector3, grid = null):
+	var r := HeroWay.search(grid if grid != null else Game.storage, from, on, 6.0)
+	var way: PackedVector3Array = r.path
+	if way.is_empty():
+		return null
+	return on if r.reached else way[-1] if absf(way[-1].z - on.z) < 2.5 else null
 
 
 # OURS: `count` monsters no record places, put a few metres from `at` where one walks straight, else at `at` itself.

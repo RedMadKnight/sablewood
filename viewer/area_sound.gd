@@ -195,12 +195,32 @@ static func read_parts(p_storage, layouts: Array, world := -1) -> Array:
 		for m in layout.get("markers", []):
 			if int(m.group) == MARKER_SET_GROUP:
 				# a prefab: its own volumes and emitters, placed as the native layout places its models
-				parts.append(func(): _collect(p_storage, int(m.sno), Transform3D(Basis(m.rotation as Quaternion), m.position), m.scale, 1, e, sets, true))
+				parts.append(func():
+					var had := (e.portals as Array).size()
+					_collect(p_storage, int(m.sno), Transform3D(Basis(m.rotation as Quaternion), m.position), m.scale, 1, e, sets, true)
+					# a way out of a layer that stands only while its condition holds (Guulrahn's gate has two in one place: the
+					# campaign's, and the dungeon's that is there after it)
+					if (e.portals as Array).size() > had:
+						var under := _layer_condition(p_storage, int(m.get("layer", -1)), sets)
+						for way in (e.portals as Array).slice(had):
+							if under > 0:
+								(way.layers_if as Array).append(under))
 			elif int(m.group) == AMBIENT_GROUP:
 				parts.append(func(): (e.emitters as Array).append({"ambient": int(m.sno), "position": m.position}))
 		(out.chunks as Array).append(e)
 		parts.append(func(): learn(p_storage, e, int(out.world_context)))
 	return [out, parts]
+
+
+# The condition a marker set stands under (snoCampaignEnableCondition), -1 for none. `sets` keeps the answers of one read.
+static func _layer_condition(p_storage, set_sno: int, sets: Dictionary) -> int:
+	if set_sno <= 0:
+		return -1
+	var key := "if %d" % set_sno
+	if not sets.has(key):
+		var r = JSON.parse_string(p_storage.record_json(set_sno))
+		sets[key] = _sno(r.get("snoCampaignEnableCondition")) if r is Dictionary else -1
+	return int(sets[key])
 
 
 # The records the play asks about a chunk (level areas, contexts, their music, ambience, reverb and weather), read here with it.
@@ -333,6 +353,8 @@ static func _collect(p_storage, set_sno: int, xf: Transform3D, scale: Vector3, d
 					var way: Dictionary = Gates.portal_of(p_storage, b, _sno(sn))
 					if int(way.get("world", -1)) > 0:
 						way["position"] = pos
+						var own := _sno(ms.get("snoCampaignEnableCondition"))
+						way["layers_if"] = [own] if own > 0 else []
 						(e.portals as Array).append(way)
 				"MarkerAudioVolumeData":
 					var ctx := _sno(b.get("snoContext"))

@@ -1427,7 +1427,7 @@ func _fight(a: Dictionary) -> Dictionary:
 	var m := monster(int(a.get("actor", -1)))
 	if m.is_empty() or (m.attack as Dictionary).is_empty():
 		return {}
-	a["fight"] = {"state": "idle", "t": 0.0, "blow": -1.0, "repath": 0.0, "home": (a.node as Node3D).position, "was_walk": bool(a.get("walk", false)), "was_speed": float(a.get("speed", 1.2))}
+	a["fight"] = {"state": "idle", "t": 0.0, "blow": -1.0, "repath": 0.0, "home": (a.node as Node3D).position, "born": (a.node as Node3D).position, "was_walk": bool(a.get("walk", false)), "was_speed": float(a.get("speed", 1.2))}
 	return a.fight
 
 
@@ -1523,6 +1523,10 @@ func tick(dt: float) -> void:
 				if hero_alive and gap <= AGGRO and not barred(a, hero_at):
 					f.state = "chase"
 					f.repath = 0.0
+				# OURS (fight.stray_back): one that found no way back stands in its own place again once the hero is far
+				elif f.home != f.born and gap > Rules.num("fight.stray_back", 45.0):
+					node.position = f.born
+					f.home = f.born
 			"hit":
 				f.t -= dt
 				if f.t <= 0.0:
@@ -1811,8 +1815,9 @@ func _foes_back() -> void:
 		if not (a.get("fight") is Dictionary) or a.get("dead", false) or not is_instance_valid(a.get("node")) or not (a.fight.get("home") is Vector3):
 			continue
 		var f: Dictionary = a.fight
-		if not (String(f.get("state", "idle")) in ["chase", "swing", "hit", "home"]):
+		if not (String(f.get("state", "idle")) in ["chase", "swing", "hit", "home"]) and f.home == f.born:
 			continue
+		f.home = f.born      # (one that had found no way back has another for a while)
 		(a.node as Node3D).position = f.home
 		a.path = PackedVector3Array()
 		a.path_i = 0

@@ -315,6 +315,15 @@ func _come(at: Vector3) -> void:
 	var now := Time.get_ticks_msec() / 1000.0
 	var near := Rules.num("population.near", 45.0)
 	var least := Rules.num("population.least", 14.0)
+	if _walk != null:
+		if not WorkerThreadPool.is_task_completed(_walk.task):
+			return
+		WorkerThreadPool.wait_for_task_completion(_walk.task)
+		var w: Dictionary = _walk
+		_walk = null
+		if w.of == world_id and w.pack.holder == null:
+			_stand(w.pack, w.out, (w.pack.at as Vector3).distance_to(at))
+		return
 	var alive := 0
 	var best = null
 	var best_d := near
@@ -323,7 +332,7 @@ func _come(at: Vector3) -> void:
 			alive += (p.dead as Array).count(false)
 			continue
 		var d := (p.at as Vector3).distance_to(at)
-		if d < least or d >= best_d or now < float(p.get("wait", 0.0)):
+		if d < least or d >= best_d or now < float(p.get("wait", 0.0)) and int(p.get("grid", -1)) == _grid_no():
 			continue
 		# OURS: none by a graveyard, where the fallen hero rises
 		if graves.any(func(g): return (g as Vector3).distance_to(p.at) < Rules.num("population.clear_of_graves", 30.0)):
@@ -337,24 +346,50 @@ func _come(at: Vector3) -> void:
 		best_d = d
 	if best == null or alive >= Rules.whole("population.most", 40):
 		return
-	var items := []
+	var spots := []
 	var actors := _made_of(best)
-	var to := at        # one must be able to walk from there to the hero, the next ones to the first
-	var tried := 0
 	for i in actors.size():
 		if best.dead[i] or int(actors[i]) <= 0:
 			continue
 		var f = Game.storage.nav_floor(best.places[i], 2)
-		if f != null and tried < 2:
-			f = view.in_walk_of(to, f)
-			tried += int(f == null)
-		else:
-			f = null
 		if f != null:
-			to = f
-			items.append({"actor": actors[i], "position": f, "rotation": Quaternion(Vector3(0, 0, 1), float(best.turns[i])), "groups": [], "spawner": 0, "place": i})
+			spots.append({"actor": actors[i], "position": f, "rotation": Quaternion(Vector3(0, 0, 1), float(best.turns[i])), "groups": [], "spawner": 0, "place": i})
+	# whether one can walk from there to the hero, the next ones to the first: looked for beside the play. Where no way leads
+	# a search goes over all the ground there is (up to a second for a group between walls)
+	var out := []
+	var grid = Game.storage
+	var ways = view.get_script()
+	_walk = {"pack": best, "of": world_id, "out": out, "task": WorkerThreadPool.add_task(func():
+		var to := at
+		var tried := 0
+		for it in spots:
+			var f = ways.in_walk_of(to, it.position, grid) if tried < 2 else null
+			tried += int(f == null)
+			if f != null:
+				to = f
+				it.position = f
+				out.append(it), false, "a group's way to the hero")}
+
+
+# The version of the walk grid: a group nobody could walk to is asked about again when another one stands.
+func _grid_no() -> int:
+	return int(Game.storage.nav_version()) if Game.storage.has_method("nav_version") else 0
+
+
+var _walk = null        # {pack, of (world), out, task}: the group whose ways are looked for
+
+func _exit_tree() -> void:
+	if _walk != null:
+		WorkerThreadPool.wait_for_task_completion(_walk.task)
+		_walk = null
+
+
+# The group `best` stands up at `items`, its places that can be walked to.
+func _stand(best: Dictionary, items: Array, best_d: float) -> void:
 	if items.is_empty():
-		best["wait"] = now + 10.0      # the walk grid is not there yet, or nobody can stand there
+		# nobody can stand there, or the hero stands shut in himself
+		best["wait"] = Time.get_ticks_msec() / 1000.0 + Rules.num("population.ask_again", 60.0)
+		best["grid"] = _grid_no()
 		return
 	var holder := Node3D.new()
 	holder.name = "Population"

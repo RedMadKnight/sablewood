@@ -3342,6 +3342,8 @@ var _place_next := {}          # where the next _start stands the hero: {from, t
 var _enter_event := -1         # the world whose "entered" event the quest hears once it stands
 var _areas_in := []            # the level areas the hero stands in
 var _changing := false         # a change of world is under way
+const NO_WORLD_YET := -2
+var _ahead_first := NO_WORLD_YET   # the other world the quest led to when the hero came into this one
 var _way_out_armed := false    # the hero has stood outside every way out's reach since he came in
 var _came_in := Vector3.INF     # where he stood first since then: he has to have walked off it (the ways of the world round him
                                # are read after it stands; armed before that, he walked out of the Monastery and in again at once)
@@ -3496,7 +3498,9 @@ func _on_groups_wanted(groups: Array, waves: bool) -> void:
 		if v.spawn_groups(sets, groups, func(made):
 				if is_instance_valid(who):
 					who.things_placed(made)
-					who.monster_placed(), waves):
+					who.monster_placed()
+					if (made as Array).is_empty() and not waves:
+						who.groups_missing(groups), waves):
 			return
 		await get_tree().process_frame
 
@@ -3556,6 +3560,7 @@ func _swap_to_tiles(d: Dictionary, at: Vector3, entered: int) -> void:
 	view = null
 	_areas_in = []
 	_way_out_armed = false
+	_ahead_first = NO_WORLD_YET
 	_came_in = Vector3.INF
 	status.text = "Wczytywanie..."
 	status.visible = true
@@ -3629,6 +3634,7 @@ func _leave_tiles() -> void:
 	view = null
 	_areas_in = []
 	_way_out_armed = false
+	_ahead_first = NO_WORLD_YET
 	_came_in = Vector3.INF
 	status.text = "Wczytywanie..."
 	status.visible = true
@@ -3686,6 +3692,12 @@ func _area_ground(area: int) -> Array:
 	return out.slice(0, 12)
 
 
+# Whether the quest came to want this world while the hero already stood here: a phase that begins in the gate's reach takes
+# him in at once. (One that wanted it when he came waits till he has walked off, or he would go back in where he came out.)
+func _way_wanted_since(w: int) -> bool:
+	return w > 0 and w == runner.world_ahead() and w != _ahead_first
+
+
 # Each WORLD_TICK: the level areas the hero stands in (the tiles' MarkerLevelAreaVolumeData
 # volumes and the scenes' own area grids, area_sound.gd area_at) are told to the quest when they
 # change (events 50 and 72), and a way out the hero walks into is taken.
@@ -3713,15 +3725,19 @@ func _world_watch(dt: float) -> void:
 		return
 	if _came_in == Vector3.INF:
 		_came_in = p
+	if _ahead_first == NO_WORLD_YET:
+		_ahead_first = runner.world_ahead()
 	var off := p.distance_to(_came_in) > Rules.num("world.portal_reach", 1.5)
 	if tiles.is_empty():
 		# a way into another world, used by walking into its reach like the way out (and after he has stood outside it:
 		# he comes back beside it)
 		var ways: Array = view.area_sound.portals if view.get("area_sound") != null and is_instance_valid(view.area_sound) else []
 		var way: Dictionary = Gates.portal_at(ways, p, func(c: int): return Game.storage.condition_holds(c))
+		if way.is_empty() and runner.world_ahead() > 0:   # OURS: the way the phase leads to is open to him whatever its layer says
+			way = Gates.portal_at(ways.filter(func(g): return int(g.world) == runner.world_ahead()), p, func(_c): return true)
 		if way.is_empty():
 			_way_out_armed = _way_out_armed or off
-		elif _way_out_armed and int(way.world) != int(plan.get("world", -1)):
+		elif (_way_out_armed or _way_wanted_since(int(way.world))) and int(way.world) != int(plan.get("world", -1)):
 			_way_out_armed = false
 			print("prologue: the hero walks into the way to world %d at %s" % [int(way.world), (way.position as Vector3).snapped(Vector3.ONE * 0.1)])
 			_on_world_wanted(int(way.world))
