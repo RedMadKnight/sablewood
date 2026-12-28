@@ -56,6 +56,8 @@ struct SceneMarker {
 	int32_t layer = -1;
 	int32_t condition = -1;               // G8: ptBase[].ptServerData[].snoPhasingVisibilityCondition, else -1
 	int32_t set_condition = -1;           // G8a: its marker set's snoCampaignEnableCondition, else -1
+	int32_t without = -1;                 // of a marker set: the nID of its marker that is not placed (W3f: the foe is that one)
+	uint32_t look = 0;                    // ptBase[].szLookName of an actor's marker (a look hash), 0 or all ones: none named
 	int traversal = -1;                   // W6v: ptTraversalInstanceData[0].eTraversalType of a marker of eGizmoType 30, else -1
 	std::vector<int32_t> links;           // W6v: ptMarkerLinks[].nMarkerID of such a marker and of a monster's
 	bool monster = false;                 // it has ptMonsterActorData
@@ -188,9 +190,10 @@ struct SceneFadeVolume {
 
 // W3f: a living being (eType 1) with no clips of its own that wears a prefab (snoPrefabAttachment) has its looks there alone;
 // its own appearance is an empty mark (Frac_Cursed_Tumor_01_Corner_2x2_01_Multistage: MrHardpoint). HYPOTHESIS: the thing
-// of that prefab at its middle that has clips stands for it (..._Core_01_Dyn). Its actor, or -1.
-// `read`: a record by its SNO, null when it cannot be read.
-int32_t prefab_core(const json::Value &actor, const std::function<const json::Value *(int32_t)> &read);
+// of that prefab at its middle that has clips stands for it (..._Core_01_Dyn), and where none stands there the nearest to it
+// (the weak wall of Guulrahn's jail, Guulrahn_CrackedWall_Multistage: ten pieces). Its actor, or -1.
+// `read`: a record by its SNO, null when it cannot be read. `mark`: its marker in the prefab (id, place, turn, size).
+int32_t prefab_core(const json::Value &actor, const std::function<const json::Value *(int32_t)> &read, SceneMarker *mark = nullptr);
 
 // Whether a place lies more than 2 m outside a tile of this size (load_scene: a labelled layer's prefabs).
 inline bool prefab_beside_tile(const std::array<float, 3> &p, float tile_x, float tile_y) {

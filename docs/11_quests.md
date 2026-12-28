@@ -128,6 +128,10 @@ An objective (an element of `arCallbacks`) has:
 
 **QD4f. Doors kept for a quest.** A door's marker may say `ptMarkerBaseGizmoData.fQuestRestricted` 1 and carry a group (the three doors of the monastery's cloister, group 0x8c3dcecd). No record says when they open; the server's script does it. OURS: a thing put into its holder (an actor of `eActorGizmoType` 95, `Receptacle_*`) opens those of its own layer.
 
+**QD4g. An item a fallen one leaves.** Event 18 waits for an item. In 9 of 3750 quests the phase that waits for it follows a kill (event 0) or the fall of a group (45): the key of the jailer in Guulrahn (449298, phase 119 to 138). No record seen says where such an item comes from. OURS: it comes with the kill.
+
+**QD4h. A kill told by a marker.** Event 0 may carry a `MarkerHandle` (52 of 3750 quests): the foe that this marker placed (449298 phase 149, the weak wall 892551:3).
+
 **QD4e. Where a small quest of a dungeon stands.** Event 41 names a quest. A layer of a tile places it, or places the marker set made for it, and carries the dungeon's name: `Zak_Mona_EW_POI_HoldoutTunnel_01 (CSD_Step_Orbei_OrbeiMonastery_SermonHall)` places `DOV_Orbei_SermonHallWaves`, which holds quest 563651. The viewer lays that tile among the quest's rooms, after those the quest comes to earlier. OURS: when the small quest is done the doors of its set open (the server's script does it in the game). Without such a layer its set is put down where the phase leads.
 
 ## QD5. Quest chains (group 96)

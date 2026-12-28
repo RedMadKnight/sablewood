@@ -253,7 +253,7 @@ Scalars such as `layered_tiling_1` (3 on `Scos_Rock_Large_A2`) set the tiling. O
 
 **A9h. Level helpers.** Two kinds of model are never drawn:
 
-- **Invisible materials.** Scenes ask `UberKit_Cube_4m`, a grey-box cube, for its look 8, whose material is `UberKit_WallABlue_Invisible`. A material named `..._Invisible` is not drawn. Before this rule, 226 such cubes in one town scene drew as blue grid boxes over the houses.
+- **Invisible materials.** Scenes ask `UberKit_Cube_4m`, a grey-box cube, for its look 8, whose material is `UberKit_WallABlue_Invisible`. A material named `..._Invisible` is not drawn. Before this rule, 226 such cubes in one town scene drew as blue grid boxes over the houses. An actor can stand for the same cube: `UberKit_Invisible_Cube_4m` (50099) names that look itself, and so does its marker (docs/09 W3b).
 - **Shadow blockers.** An appearance named `ShadowBlocker...` only casts shadows, so it is left out whole.
 
 ## A10. Cloth

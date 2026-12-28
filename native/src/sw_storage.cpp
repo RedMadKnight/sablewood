@@ -943,8 +943,13 @@ Dictionary SwStorage::actor_animations(int actor) {
 				auto rec = s->record(id);
 				return rec ? &had.emplace(id, rr.read_record(*rec, s->record_format_hash(id))).first->second : nullptr;
 			};
+			sw::game::SceneMarker mark;
 			if (auto ar = read(actor))
-				if (int32_t core = sw::game::prefab_core(*ar, read); core > 0) {
+				if (int32_t core = sw::game::prefab_core(*ar, read, &mark); core > 0) {
+					const auto &p = mark.position;
+					const auto &q = mark.rotation;
+					const auto &z = mark.scale;
+					d["core_at"] = Transform3D(Basis(Quaternion(q[0], q[1], q[2], q[3]).normalized()).scaled_local(Vector3(z[0], z[1], z[2])), Vector3(p[0], p[1], p[2]));
 					a = sw::game::load_actor(*s, *defs_, core);
 					d["core"] = core;
 				}

@@ -57,6 +57,10 @@ func add(items: Array) -> Dictionary:
 		var a := {"node": node, "player": null, "walk": false, "speed": 1.2, "radius": _body(int(it.get("actor", -1)), node),
 			"home": xf.origin, "path": PackedVector3Array(), "path_i": 0, "rest": randf_range(1.0, 9.0),
 			"scale": xf.basis.get_scale(), "actor": int(it.get("actor", -1)), "held": false, "holder": holder.get_instance_id()}
+		if it.clips.has("core_at"):
+			a["marker_at"] = (xf * (it.clips.core_at as Transform3D).affine_inverse()).origin   # W3f: he stands as a piece of his prefab, off his marker
+		if it.clips.has("box"):
+			_box_on(a, xf * (it.clips.get("core_at", Transform3D.IDENTITY) as Transform3D).affine_inverse(), it.clips.box)
 		if it.get("groups") is Array and not (it.groups as Array).is_empty():
 			a["groups"] = it.groups   # the actor groups it was put out with (a spawner's: scenes.gd spawn_groups)
 		if int(it.get("spawner", 0)) > 0:
@@ -763,6 +767,17 @@ func _break(a: Dictionary) -> bool:
 	return true
 
 
+# A foe whose body is a box (scenes.gd _box_of_foe) is kept off by it as a thing of bodies.gd is: `xf` the frame of its
+# marker, `box` its middle and half sides. Its radius holds the box round the place of its node.
+func _box_on(a: Dictionary, xf: Transform3D, box: Array) -> void:
+	var mid := xf * Vector3(box[0].x, box[0].y, 0)
+	var bx := Vector2(xf.basis.x.x, xf.basis.x.y)
+	var by := Vector2(xf.basis.y.x, xf.basis.y.y)
+	var half := Vector2(box[1].x * bx.length(), box[1].y * by.length())
+	a["box"] = {"at": Vector2(mid.x, mid.y), "x": bx.normalized(), "y": by.normalized(), "half": half}
+	a["radius"] = Vector2(mid.x - a.home.x, mid.y - a.home.y).length() + half.length()
+
+
 # Half the model's widest side on the ground, from its meshes' boxes (0.2 to 1.5 m).
 # The actor's body radius: ActorDefinition.wcylBounds.wdRadius (10 M13; 0.38 in actors 176832, 72908 and 1230326),
 # times the marker's scale; the model's bounds when the actor has none.
@@ -840,9 +855,10 @@ func _route(from: Vector3, dest: Vector3) -> PackedVector3Array:
 
 
 ## A monster's way (combat.gd): one search, held to `most` places; where none leads to `dest` or it was cut short, the way
-## to the place nearest to it that was come to. {path, reached, cut, expanded}.
+## to the place nearest to it that was come to. {path, reached, cut, expanded}. Not over traversals (HYPOTHESIS): the powers
+## that cross them are the player's and his mount's (Player_Traversal_*, Mount_Traversal_Jump), a monster has none.
 func way_near(from: Vector3, dest: Vector3, most: int) -> Dictionary:
-	return HeroWay.search(storage, from, dest, from.distance_to(dest), Traversal.on(storage), most)
+	return HeroWay.search(storage, from, dest, from.distance_to(dest), false, most)
 
 
 # ---------------------------------------------------------------- the breaking of a thing of bodies.gd

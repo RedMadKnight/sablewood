@@ -957,6 +957,7 @@ func _who_is(act: int) -> Dictionary:
 # layers of a quest took 23 s at each start. Kept anew when a script that works it out changes. OURS (load.actors_kept): whether.
 const ACTOR_CODE := ["combat", "stats", "states", "clip_sound", "ragdoll", "hero_body"]
 const CLIP_FORM := "1"      # raised when SwStorage.animation_clip gives a clip another way
+const KEYS_FORM := "4"      # raised when SwStorage.actor_animations gives an actor other clips (2: a prefab foe with nothing at its middle)
 func _actor_kept(key: String, make: Callable, also := ""):
 	if not Rules.flag("load.actors_kept", true):
 		return make.call()
@@ -970,6 +971,16 @@ func _clip_of(anim: int, app: int) -> Dictionary:
 	var c: Dictionary = Game.kept_as("clip_%d_%d" % [anim, app], CLIP_FORM, make) if Rules.flag("load.actor_clips_kept", true) else make.call()
 	Game.prof("scene worker: actors': clips", tp)
 	return c
+
+
+# Worker: the look an actor wears of its appearance (mounts.gd default_look): the seasonal goblin, the white rabbit.
+func _own_look(act: int, app: int) -> int:
+	return int((_actor_kept("own_look_%d" % act, func(): return {"look": Mounts.default_look(Game.storage, act, app)}) as Dictionary).get("look", 0))
+
+
+# The key of the model of an actor put down in play, from what the worker read of it (_read_ambient_one).
+static func _body_key(ac: Dictionary) -> String:
+	return "%d:%d" % [int(ac.get("app", -1)), int(ac.get("look", 0))]
 
 
 # Worker: the cloth of appearances, known to HeroBody.load_cloth from here on.
@@ -1031,10 +1042,14 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 	tp = Time.get_ticks_usec()
 	var ai: Dictionary = _actor_kept("keys_%d" % act, func():
 		var all: Dictionary = Game.storage.actor_animations(act)
-		return {"appearance": all.appearance, "animations": all.animations} if all.has("animations") else {})
+		return {"appearance": all.appearance, "animations": all.animations, "box": _box_of_foe(act), "core": int(all.get("core", act)), "core_at": all.get("core_at", Transform3D.IDENTITY)} if all.has("animations") else {}, KEYS_FORM)
 	var an: Dictionary = ai.get("animations", {})
 	var aapp := int(ai.get("appearance", -1))
-	var e := {"app": aapp}
+	var e := {"app": aapp, "look": _own_look(act, aapp)}
+	if not (ai.get("box", []) as Array).is_empty():
+		e["box"] = ai.box
+	if int(ai.get("core", act)) != act:
+		e["core_at"] = ai.get("core_at", Transform3D.IDENTITY)
 	Game.prof("scene worker: actors': keys of their clips", tp)
 	tp = Time.get_ticks_usec()
 	_fx_of_actor(aapp)
@@ -1112,7 +1127,8 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 	# death plays on it
 	tp = Time.get_ticks_usec()
 	if e.has("death"):
-		var broken: int = _actor_kept("breaks_%d_%d" % [act, aapp], func(): return fight.break_look(act, aapp))
+		var core := int(ai.get("core", act))   # W3f: the thing of its prefab whose looks and clips it has
+		var broken: int = _actor_kept("breaks_%d_%d" % [core, aapp], func(): return fight.break_look(core, aapp))
 		if broken >= 0:
 			var bapp := aapp
 			e["break_look"] = broken
@@ -1167,6 +1183,7 @@ func _body_alone(act: int) -> Dictionary:
 			return {}
 		breaks = breaks or (g is Dictionary and String(g.get("__type", "")) == "DestroyableObjectGizmoData")
 	var e := {"app": int(rec.snoAppearance.get("sno", -1)), "destroyable": breaks}
+	e["look"] = _own_look(act, int(e.app))
 	if int(coll[0].eCollisionShape) == 1:
 		e["body"] = float(coll[0].wcylCollision.wdRadius)
 	else:
@@ -1177,6 +1194,18 @@ func _body_alone(act: int) -> Dictionary:
 		e["tall"] = float(at[2]) + float(half[2])
 		e["body"] = (e.box[0] as Vector2).length() + (e.box[1] as Vector2).length()
 	return e if float(e.body) > 0.0 else {}
+
+
+# Worker: a living being whose body is a box that shuts the way (the weak wall of Guulrahn's jail, 976098): the box seen from
+# above, its middle and half sides; [] for all others, who are kept off by their radius.
+func _box_of_foe(act: int) -> Array:
+	var rec = JSON.parse_string(Game.storage.record_json(act))
+	var coll = rec.get("ptCollData") if rec is Dictionary and int(rec.get("eType", -1)) == 1 else null
+	if not coll is Array or (coll as Array).is_empty() or int(coll[0].get("eNavBehavior", 0)) != 1 or int(coll[0].get("eCollisionShape", 0)) != 2:
+		return []
+	var at: Array = coll[0].aabbCollision.wp
+	var half: Array = coll[0].aabbCollision.wvExt
+	return [Vector2(at[0], at[1]), Vector2(half[0], half[1])] if half[0] > 0.0 and half[1] > 0.0 else []
 
 
 # Worker: a ground layer's pictures (its material `m`), into `colors`.
@@ -4992,6 +5021,7 @@ func _exit_tree() -> void:
 
 const Gates = preload("res://viewer/world_gates.gd")
 const HeroWay = preload("res://viewer/hero_way.gd")
+const Mounts = preload("res://viewer/mounts.gd")
 # ours: how many times a read ahead waits a second for the worker
 var WARM_TRIES: int:
 	get: return Rules.whole("load.warm_tries", 20)
@@ -5018,7 +5048,7 @@ func _spawner_actors(sets: Array) -> Array:
 	return out
 
 
-# Worker: the models and clips of `actors` not known yet: [models by "appearance:0", clips by actor].
+# Worker: the models and clips of `actors` not known yet: [models by "appearance:look", clips by actor].
 func _actors_read(actors: Array, known: Dictionary, amb_known: Dictionary, l: int, tex: int) -> Array:
 	Game.storage.set_texture_max_size(tex)
 	var amb := {}
@@ -5027,9 +5057,10 @@ func _actors_read(actors: Array, known: Dictionary, amb_known: Dictionary, l: in
 	for a in actors:
 		var e: Dictionary = amb.get(a, amb_known.get(a, {}))
 		var app := int(e.get("app", -1))
-		var key := "%d:0" % app
+		var look := int(e.get("look", 0))
+		var key := _body_key(e)
 		if app > 0 and not known.has(key) and not models.has(key):
-			models[key] = _model_scene(Game.glb_cached("s_%d_0_%d_%d" % [app, l, tex], func(): return Game.storage.model_glb(app, l, 0)))
+			models[key] = _model_scene(Game.glb_cached("s_%d_%d_%d_%d" % [app, look, l, tex], func(): return Game.storage.model_glb(app, l, look)))
 	Game.storage.set_texture_max_size(0)
 	return [models, amb]
 
@@ -5107,7 +5138,7 @@ func place_actors(items: Array, done := Callable()) -> bool:
 			if not is_instance_valid(under):
 				continue
 			var ac: Dictionary = _amb_clips.get(int(it.actor), {})
-			var model: Node3D = _stream_models.get("%d:0" % int(ac.get("app", -1))) if not ac.is_empty() else null
+			var model: Node3D = _stream_models.get(_body_key(ac)) if not ac.is_empty() else null
 			if model == null:
 				continue
 			var node: Node3D = model.duplicate()
@@ -5356,7 +5387,7 @@ func place_prefab(prefab: int, at: Transform3D, done := Callable()) -> bool:
 			var stand := []
 			for a in d.actors:
 				var ac: Dictionary = _amb_clips.get(int(a.sno), {})
-				var model: Node3D = _stream_models.get("%d:0" % int(ac.get("app", -1))) if not ac.is_empty() else null
+				var model: Node3D = _stream_models.get(_body_key(ac)) if not ac.is_empty() else null
 				if model == null:
 					continue
 				var node: Node3D = model.duplicate()

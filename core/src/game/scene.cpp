@@ -512,6 +512,8 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 						for (auto &l : ls->items)
 							if (auto n = l.find("nMarkerID")) x.links.push_back(int32_t(n->as_int(-1)));
 				}
+			if (auto base = m.find("ptBase"); x.group == ACTOR_MARKER_GROUP && base && base->is_array() && !base->items.empty())
+				if (auto l = base->items[0].find("szLookName")) x.look = uint32_t(l->as_int());
 			if (auto base = m.find("ptBase"); base && base->is_array() && !base->items.empty())
 				if (auto gt = base->items[0].find("eGizmoType")) x.gizmo = int(gt->as_int(-1));
 			if (x.group == QUEST_GROUP)
@@ -676,25 +678,36 @@ const std::unordered_set<std::string> LAYOUT_FIELDS = {
 
 LayerLabels layer_labels;
 
-int32_t prefab_core(const Value &actor, const std::function<const Value *(int32_t)> &read) {
+int32_t prefab_core(const Value &actor, const std::function<const Value *(int32_t)> &read, SceneMarker *mark) {
 	auto own = actor.find("arAnimSets"), type = actor.find("eType");
 	const int32_t prefab = sno_of(actor.find("snoPrefabAttachment"));
 	if (prefab <= 0 || !type || type->as_int(0) != 1 || (own && own->is_array() && !own->items.empty())) return -1;
 	const Value *set = read(prefab);
 	auto marks = set ? set->find("tMarkerSet") : nullptr;
 	if (!marks || !marks->is_array()) return -1;
+	int32_t best = -1;
+	float best_d = 0;
 	for (auto &m : marks->items) {
 		auto name = m.find("snoname"), at = m.find("transform");
 		auto group = name ? name->find("group") : nullptr;
 		if (!group || group->as_int(0) != ACTOR_MARKER_GROUP || !at) continue;
 		auto p = vec3(at->find("wp"), {});
-		if (std::abs(p[0]) + std::abs(p[1]) + std::abs(p[2]) > 0.1f) continue;
+		const float d = std::abs(p[0]) + std::abs(p[1]) + std::abs(p[2]);
+		if (best > 0 && d >= best_d) continue;
 		const int32_t core = sno_of(name);
 		const Value *a = core > 0 ? read(core) : nullptr;
 		auto clips = a ? a->find("arAnimSets") : nullptr;
-		if (clips && clips->is_array() && !clips->items.empty() && sno_of(a->find("snoAppearance")) > 0) return core;
+		if (clips && clips->is_array() && !clips->items.empty() && sno_of(a->find("snoAppearance")) > 0) {
+			best = core, best_d = d;
+			if (mark) {
+				mark->id = m.find("nID") ? int32_t(m.find("nID")->as_int(-1)) : -1;
+				transform_of(at, mark->position, mark->rotation);
+				mark->scale = vec3(m.find("vecScale"), {1, 1, 1});
+			}
+			if (d <= 0.1f) break;
+		}
 	}
-	return -1;
+	return best;
 }
 
 SceneLayout load_scene(SnoStore &st, const TypeDefs &defs, int32_t id) { return load_layout(st, defs, id, {}); }
@@ -787,6 +800,12 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 	{
 		by_label = true;
 		for (auto &l : ls->items) add_set(sno_of(l.find("snoLayerMarkerset")));
+		// W3h: the scene's own "(Game)" layer that its list leaves out. HYPOTHESIS: the game's server alone puts it down (its
+		// dwMarkerSetFlags lack the bit 0x10000 of the listed ones; it holds portals, starts, "_SP" and "ServerProp" things):
+		// the way out of Guulrahn's jail. We are the server here.
+		if (auto me = st.toc().by_id(id))
+			if (auto own = st.toc().by_name(MARKER_SET_GROUP, me->name + " (Game)"))
+				if (std::none_of(sets.begin(), sets.end(), [&](auto &x) { return x.first == own->id; })) add_set(own->id);
 		by_label = false;
 		if (auto more = layer_labels.extra.find(variant); variant && layer_labels.on && more != layer_labels.extra.end())
 			for (int32_t ms : more->second)
@@ -869,6 +888,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 	// by the marker's transform; W3a: markers naming an actor (group 1) place the actor's
 	// appearance. Depth up to 4; records read once.
 	std::map<int32_t, int32_t> actor_app;
+	std::map<int32_t, uint32_t> actor_look; // actor -> its tDefaultLook.dwLookHash, for markers that name no look
 	std::map<int32_t, int32_t> actor_cond;  // G8: actor -> its ptServerData visibility condition
 	std::map<int32_t, SceneBlocker> actor_body;  // W6r: actor -> its body, when it blocks the way
 	std::map<int32_t, SceneBlocker> actor_door;  // W6t: actor -> its box, when it is a door
@@ -886,6 +906,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 		}
 		return false;
 	};
+	std::map<int32_t, SceneMarker> actor_core;   // W3f: actor -> the marker of its prefab that stands for it
 	std::map<int32_t, int32_t> actor_prefab;     // actor -> snoPrefabAttachment, the marker set it wears
 	std::map<int32_t, std::vector<EffectPart>> effects;
 	std::function<void(const std::vector<SceneMarker> &, const Frame &, int)> expand = [&](const std::vector<SceneMarker> &marks, const Frame &f,
@@ -964,8 +985,12 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 							if (app > 0)
 								if (auto e = st.toc().by_id(app); e && e->name.rfind("Symbol_", 0) == 0) app = -1;
 							if (int32_t pre = sno_of(ar.find("snoPrefabAttachment")); pre > 0) actor_prefab[m.sno] = pre;
-							if (int32_t core = prefab_core(ar, [&](int32_t x) { return get(ALONE, x).value.get(); }); core > 0)
-								if (auto &cr = get(ALONE, core).value) app = sno_of(cr->find("snoAppearance"));
+							SceneMarker core_mark;
+							if (int32_t core = prefab_core(ar, [&](int32_t x) { return get(ALONE, x).value.get(); }, &core_mark); core > 0)
+								if (auto &cr = get(ALONE, core).value) {
+									app = sno_of(cr->find("snoAppearance"));
+									if (core_mark.id >= 0) actor_core[m.sno] = core_mark;
+								}
 							// W6t: a door (DoorGizmoData) with a box body: a way through the wall it stands in
 							if (auto gd = ar.find("ptGizmoData"); gd && gd->is_array() && !gd->items.empty())
 								if (auto ty = gd->items[0].find("__type"); ty && ty->as_string() == "DoorGizmoData")
@@ -1001,6 +1026,8 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 								}
 								if (in("eNavBehavior") == 1 && b.extent[0] > 0 && b.extent[2] > 0) actor_body[m.sno] = b;
 							}
+							if (auto l = ar.find("tDefaultLook"))
+								if (auto h = l->find("dwLookHash")) actor_look[m.sno] = uint32_t(h->as_int());
 							// G8: the actor's own visibility condition, for markers without one
 							if (auto sd = ar.find("ptServerData"); sd && sd->is_array())
 								for (auto &d : sd->items)
@@ -1048,12 +1075,24 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				if (auto pre = actor_prefab.find(m.sno); pre != actor_prefab.end() && depth < 4) {
 					SceneMarker pm;
 					pm.group = MARKER_SET_GROUP, pm.sno = pre->second, pm.layer = m.layer, pm.condition = cond;
+					if (auto c = actor_core.find(m.sno); c != actor_core.end()) pm.without = c->second.id, pm.id = m.id;
 					expand({pm}, g, depth + 1);
 				}
 				if (it->second > 0) {
 					SceneInstance x;
 					x.appearance = it->second, x.layer = m.layer, x.actor = m.sno, x.condition = cond;
 					x.position = g.p, x.rotation = g.q, x.scale = g.s;
+					if (auto c = actor_core.find(m.sno); c != actor_core.end()) {
+						V3 p = c->second.position, sc = c->second.scale;
+						Q4 q = c->second.rotation;
+						g.apply(p, q, sc);
+						x.position = p, x.rotation = q, x.scale = sc;
+					}
+					// the look its marker names, else the actor's own (UberKit_Invisible_Cube_4m, 50099: the cube
+					// in its look that is not drawn)
+					x.look = m.look;
+					if (x.look == 0 || x.look == 0xffffffffu)
+						if (auto l = actor_look.find(m.sno); l != actor_look.end() && l->second != 0xffffffffu) x.look = l->second;
 					s.instances.push_back(x);
 					++s.actors_placed;
 				}
@@ -1097,6 +1136,12 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 					y.condition = condition_and(y.condition, mcond);
 					s.lights.push_back(y);
 				}
+				if (m.without >= 0)
+					sub.markers.erase(std::remove_if(sub.markers.begin(), sub.markers.end(), [&](const SceneMarker &x) { return x.id == m.without; }), sub.markers.end());
+				// what else of it breaks goes with the foe (HYPOTHESIS: its damage stages take the pieces off one by one)
+				if (m.without >= 0 && m.id >= 0)
+					for (auto &x : sub.markers)
+						if (x.gizmo == BREAKS_GIZMO) x.set_condition = condition_and(x.set_condition, condition_stands(m.layer, m.id));
 				for (auto &x : sub.markers) x.set_condition = condition_and(x.set_condition, mcond);
 				expand(sub.markers, g, depth + 1);
 			}

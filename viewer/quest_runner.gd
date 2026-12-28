@@ -580,7 +580,7 @@ func _foe_mark(cb: Dictionary) -> String:
 	if amb != null and is_instance_valid(amb):
 		for a in amb.actors:
 			if int(a.get("actor", -1)) == actor and a.get("dead", false) and is_instance_valid(a.get("node")):
-				fallen.append((a.node as Node3D).position)
+				fallen.append(a.get("marker_at", (a.node as Node3D).position))
 	fallen.append_array(_foes_gone.get(actor, []))
 	var best := ""
 	for k in markers:
@@ -904,7 +904,8 @@ func _own_talk() -> bool:
 
 
 # Event 18, an item obtained ("Zabierz ze zwłok Vani: ..."): no record says where the item lies. OURS: the thing used
-# in a phase that waits for an item gives it.
+# in a phase that waits for an item gives it; and where a death led to that phase (9 of the 3750 quests: the key of the jailer
+# in Guulrahn, 449298 phase 119 -> 138), it was on the one who fell and comes to the bag with the rest he leaves.
 func _hand_items() -> void:
 	for cs in phases[current].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
@@ -1047,7 +1048,7 @@ func _auto_fells(uid: int) -> bool:
 					var actor := int(a.get("actor", -1))
 					if fight.monster(actor).is_empty() or amb.life_of(a) <= 0.0:
 						continue
-					if not _matches(mm, {"actor": actor, "family": int(fight.monster(actor).get("family", -1)), "groups": _groups_of(a)}):
+					if not _matches(mm, {"actor": actor, "family": int(fight.monster(actor).get("family", -1)), "groups": _groups_of(a), "marker": _placed_by(a)}):
 						continue
 					var d: float = (a.node as Node3D).position.distance_to(hero.position)
 					if d < best_d:
@@ -1657,18 +1658,24 @@ func _kill_posted(a: Dictionary) -> void:
 		family = int(hero.combat.monster(actor).get("family", -1))
 	var groups := _groups_of(a)
 	if is_instance_valid(a.get("node")):
-		_foes_gone[actor] = _foes_gone.get(actor, []) + [(a.node as Node3D).position]
-		_foe_marker_fell(actor, (a.node as Node3D).position)
+		var stood: Vector3 = a.get("marker_at", (a.node as Node3D).position)   # (a foe who is a piece of his prefab, W3f: his marker's place)
+		_foes_gone[actor] = _foes_gone.get(actor, []) + [stood]
+		_foe_marker_fell(actor, stood)
 		_spawner_fell(a)
 	var phase_was := current
-	_post(0, {"actor": actor, "family": family, "groups": groups})
+	_post(0, {"actor": actor, "family": family, "groups": groups, "marker": _placed_by(a)})
+	if current != phase_was and current >= 0:
+		_hand_items()     # what the fallen one had on him: the jailer's key
 	if current == phase_was and current >= 0 and markers.has(target_key) and int(markers[target_key].get("sno", -1)) == actor:
 		_find_target(current, _led_now)   # the next one
 	for g in groups:
 		if not group_living(g).any(func(o): return o != a):
 			print("quest: the group %s has fallen" % str(g))
 			_groups_fallen[g] = true
+			var before := current
 			_post(45, {"groups": [g]})
+			if current != before and current >= 0:
+				_hand_items()
 	if current == phase_was:
 		_boss_fell(a)
 
@@ -1730,26 +1737,12 @@ var _set_groups := {}   # marker set -> {marker nID -> arActorGroups}
 func _groups_of(a: Dictionary) -> Array:
 	if a.get("groups") is Array and not (a.groups as Array).is_empty():   # put out by a spawner, or with a prefab
 		return a.groups
-	var actor := int(a.get("actor", -1))
-	if actor <= 0 or not is_instance_valid(a.get("node")):
-		return []
-	var at: Vector3 = (a.node as Node3D).position
-	if a.get("fight") is Dictionary and a.fight.get("born") is Vector3:   # (its "home" may have changed: one with no way back)
-		at = a.fight.born
-	elif a.get("home") is Vector3:
-		at = a.home
-	var best := ""
-	var best_d := MARKER_OF_ACTOR
-	for k in markers:
-		if int(markers[k].get("sno", -1)) != actor:
-			continue
-		var d := (markers[k].position as Vector3).distance_to(at)
-		if d <= best_d:
-			best_d = d
-			best = String(k)
+	var best := _placed_by(a)
 	if best == "":
 		return []
 	var set_id := int(best.get_slice(":", 0))
+	if set_id <= 0:
+		return []     # put down by a rule of ours, by no record
 	if not _set_groups.has(set_id):
 		var by_id := {}
 		_storage_now()
@@ -1765,6 +1758,31 @@ func _groups_of(a: Dictionary) -> Array:
 					by_id[int(mk.get("nID", -1))] = server[0].arActorGroups
 		_set_groups[set_id] = by_id
 	return _set_groups[set_id].get(int(best.get_slice(":", 1)), [])
+
+
+# The marker that placed a scene actor, "set:id" ("" when none is near enough): a kill may ask for it by name
+# (event 0 with a MarkerHandle: the weak wall of Guulrahn's jail, quest 449298 phase 149).
+func _placed_by(a: Dictionary) -> String:
+	var actor := int(a.get("actor", -1))
+	if actor <= 0 or not is_instance_valid(a.get("node")):
+		return ""
+	var at: Vector3 = (a.node as Node3D).position
+	if a.has("marker_at"):
+		at = a.marker_at
+	elif a.get("fight") is Dictionary and a.fight.get("born") is Vector3:   # (its "home" may have changed: one with no way back)
+		at = a.fight.born
+	elif a.get("home") is Vector3:
+		at = a.home
+	var best := ""
+	var best_d := MARKER_OF_ACTOR
+	for k in markers:
+		if int(markers[k].get("sno", -1)) != actor:
+			continue
+		var d := (markers[k].position as Vector3).distance_to(at)
+		if d <= best_d:
+			best_d = d
+			best = String(k)
+	return best
 
 
 # The hero used an actor (a click, then the walk to it).

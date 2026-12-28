@@ -301,7 +301,7 @@ func _type(cb: Dictionary) -> int:
 
 
 func _is_foe(hero, a: Dictionary) -> bool:
-	return hero.ambient.harmable(a) and not a.has("breaks") and a.get("player") != null and float(hero.ambient.life_of(a)) > 0.0 \
+	return hero.ambient.harmable(a) and (a.has("breaks") or a.get("player") != null) and float(hero.ambient.life_of(a)) > 0.0 \
 		and not (a.has("life_floor") and float(a.life_floor) > 0.0 and float(a.get("life", a.life_floor + 1.0)) <= float(a.life_floor)) \
 		and not (hero.combat.monster(int(a.get("actor", -1))) as Dictionary).is_empty()
 
@@ -334,7 +334,7 @@ func _choose_foe(hero, r):
 			var g: Array = r._groups_of(a) if not a.has("actor_groups") else a.actor_groups
 			a["actor_groups"] = g
 			var asked := groups.any(func(x): return g.has(x)) or kills.any(func(cb):
-				return r._matches(cb.tScriptMessageMap, {"actor": int(a.actor), "family": int(hero.combat.monster(int(a.actor)).get("family", -1)), "groups": g}))
+				return r._matches(cb.tScriptMessageMap, {"actor": int(a.actor), "family": int(hero.combat.monster(int(a.actor)).get("family", -1)), "groups": g, "marker": r._placed_by(a)}))
 			if not asked:
 				continue
 		elif d > FOE_NEAR:
@@ -491,6 +491,10 @@ func _goal(hero, r) -> Dictionary:
 			if type in [11, 23, 32, 78, 84]:
 				return {"at": at, "actor": _actor_at(hero, r, mk), "why": "%d at %s" % [type, String(r.markers[mk].name)], "use": true}
 			return {"at": at, "actor": null, "why": "%d at %s" % [type, String(r.markers[mk].name)]}
+		if type in [0, 45] and mk == "":
+			var foe = _asked_foe(hero, r, cb)      # before the levers and doors that lead on to no phase
+			if foe != null:
+				return {"at": (foe.node as Node3D).position, "actor": null, "why": "%d: %d" % [type, int(foe.actor)]}
 	if r.target != Vector3.INF:
 		return {"at": r.target, "actor": null, "why": "the phase's target"}
 	if r._outer_target and not play.tiles.is_empty():
@@ -498,6 +502,33 @@ func _goal(hero, r) -> Dictionary:
 			if p.get("position") is Vector3:
 				return {"at": p.position, "actor": null, "why": "the way out"}
 	return {}
+
+
+# The nearest foe whose death a callback asks for by its kind or its group, near or far; null when none stands.
+func _asked_foe(hero, r, cb: Dictionary):
+	var groups := []
+	for f in cb.tScriptMessageMap.get("arEventFilters", []):
+		for pf in f.get("pMessageFilter", []):
+			if pf is Dictionary and pf.has("gbidActorGroup"):
+				groups.append(pf.gbidActorGroup)
+	var best = null
+	var best_d := INF
+	for a in hero.ambient.actors:
+		if not is_instance_valid(a.get("node")):
+			continue
+		var d: float = (a.node as Node3D).position.distance_to(hero.position)
+		if d >= best_d or not _is_foe(hero, a):
+			continue
+		if not a.has("actor_groups"):
+			if Game.busy:
+				continue
+			a["actor_groups"] = r._groups_of(a)
+		var g: Array = a.actor_groups
+		if (_type(cb) == 45 and groups.any(func(x): return g.has(x))) or (_type(cb) == 0 and r._matches(cb.tScriptMessageMap,
+				{"actor": int(a.actor), "family": int(hero.combat.monster(int(a.actor)).get("family", -1)), "groups": g, "marker": r._placed_by(a)})):
+			best = a
+			best_d = d
+	return best
 
 
 # The actor at a marker one can use, as the quest finds it (quest_runner.gd stands_at).
