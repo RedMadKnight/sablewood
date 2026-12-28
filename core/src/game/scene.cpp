@@ -407,6 +407,7 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 						x.fade_method = int(v & 0xffff);
 						if ((v >> 16) != 0x7fff && x.fade_method != 0) x.fade_group = int(v >> 16);
 					}
+					if (auto nb = i.find("eNavBehavior")) x.nav = int(nb->as_int(0));   // W6z
 					if (auto h = i.find("tIGCHideSettings"))
 						if (auto g2 = h->find("nHideGroup")) x.hide_group = int(g2->as_int(0));
 					s.instances.push_back(x);
@@ -1205,6 +1206,10 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 		}
 		i.look_index = std::max(0, look_index_of(it->second ? *it->second : none, i.look));
 	}
+	// W6z: a helper of the ways (Nav_NonWalkable_Cube_A_01, ...) told to leave them alone is not there for the walk grid
+	for (auto &i : s.instances)
+		if (i.nav == NAV_LEAVES_ALONE)
+			if (auto e = st.toc().by_id(i.appearance); e && e->name.rfind("Nav_", 0) == 0) i.no_ways = true;
 	return s;
 }
 

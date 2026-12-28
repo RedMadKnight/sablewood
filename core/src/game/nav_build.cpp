@@ -296,7 +296,7 @@ bool NavBuild::props(const std::function<bool()> &enough, const std::function<bo
 	for (; item_ < layout_->instances.size(); ++item_) {
 		if (!laying_on_) {
 			auto &in = layout_->instances[item_];
-			if (in.appearance <= 0 || in.actor > 0 || (in_layers_ && !shown_[item_])) continue;
+			if (in.appearance <= 0 || in.actor > 0 || in.no_ways || (in_layers_ && !shown_[item_])) continue;
 			if (enough && enough()) return false;
 			auto it = known_.find(in.appearance);
 			if (it == known_.end()) {

@@ -1131,6 +1131,11 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 			for (float v : i.rotation) xf.push_back(v);
 			for (float v : i.scale) xf.push_back(v);
 		}
+		{
+			PackedByteArray nav;   // W6z
+			for (auto &i : sc.instances) nav.push_back(uint8_t(i.nav));
+			d["instance_nav"] = nav;
+		}
 		d["instances"] = apps;
 		d["looks"] = looks;
 		d["instance_actors"] = actors;  // W3a: the actor an instance was placed for, else -1

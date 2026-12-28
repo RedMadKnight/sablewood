@@ -1392,6 +1392,25 @@ static void test_nav_build() {
 	CHECK(a->columns() == b->columns() && a->floor_voxels == b->floor_voxels && a->obstacle_flags == b->obstacle_flags);
 	CHECK(a->fingerprint() == b->fingerprint());
 	CHECK(a->fingerprint() != game::NavGrid(cells).fingerprint());
+	// W6z: a wall across the ground shuts the way, unless its instance has no say in the ways
+	solids[4] = {box(20, 0.6f, 4, 64)};
+	for (bool no_ways : {false, true}) {
+		auto one = std::make_shared<game::SceneLayout>();
+		game::SceneInstance in;
+		in.appearance = 4, in.no_ways = no_ways, in.position = {16, 16, 0};
+		one->instances.push_back(in);
+		std::vector<game::NavChunk> chunks(1);
+		chunks[0].scene = 5;
+		game::NavSources src;
+		src.cells = [&](int32_t) { return &cells; };
+		src.scene = [&](int32_t) { return one; };
+		src.collision = [&](int32_t k) -> const std::vector<game::CollisionMesh> & { return solids[k]; };
+		src.condition = [](int32_t) { return true; };
+		game::NavBuild alone(std::move(chunks), std::move(src));
+		alone.step();
+		const bool way = !alone.take()->find_path({16, 5, 0.5f}, {16, 27, 0.5f}).empty();
+		CHECK(way == no_ways);
+	}
 }
 
 // A grid put together from its parts is the one laid whole: neighbouring chunks that overlap, whose walls and doors

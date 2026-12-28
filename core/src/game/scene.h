@@ -24,6 +24,8 @@ const int32_t SCENE_GROUP = 33, MARKER_SET_GROUP = 24, WORLD_GROUP = 48, ACTOR_M
 			  PARTICLE_GROUP = 27, LIGHT_GROUP = 23;
 
 // W2. One placed copy of an appearance, in scene space (Z up, metres).
+constexpr int NAV_LEAVES_ALONE = 3;   // W6z: an eNavBehavior (HYPOTHESIS: the thing has no say in the ways)
+
 struct SceneInstance {
 	int32_t appearance = -1;
 	uint32_t look = 0;                    // szLookName (a look hash), 0 for the default
@@ -40,6 +42,8 @@ struct SceneInstance {
 	int fade_group = 0;                   // G7: its fade group, else that marker's tPrefabData.nFadeGroup (eFadeMethod 3 or 4), else 0
 	int fade_method = 0;                  // that marker's tPrefabData.eFadeMethod (0 when there is none)
 	int hide_group = 0;                   // tIGCHideSettings.nHideGroup
+	int nav = 0;                          // W6z: eNavBehavior of a baked instance (0 where the record says nothing)
+	bool no_ways = false;                 // W6z: a helper of the walk grid that has no say in it here
 };
 
 // W3. A marker that names an actor or appearance (snoname), placed like an instance.
