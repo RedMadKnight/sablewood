@@ -1026,6 +1026,16 @@ func _know(fight, act: int) -> void:
 		Combat._known_lock.unlock()
 
 
+# Whether the player uses an actor: it carries gizmo data of any kind but those that work by themselves or are only struck.
+const NOT_USED := ["DestroyableObjectGizmoData", "TriggerGizmoData", "SpawnerGizmoData"]
+static var _gizmo_type := RegEx.create_from_string("\"__type\"\\s*:\\s*\"(\\w+GizmoData)\"")
+func _is_used(act: int) -> bool:
+	for m in _gizmo_type.search_all(Game.storage.record_json(act)):
+		if not (m.get_string(1) in NOT_USED):
+			return true
+	return false
+
+
 # Worker: one marker actor's clips, sounds, deaths and looks, into `amb`.
 func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, amb: Dictionary, l: int, tex: int, no_cap := false) -> void:
 	if act <= 0 or amb.has(act) or known.has(act):
@@ -1033,10 +1043,10 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 	var tp := Time.get_ticks_usec()
 	_know(fight, act)
 	Game.prof("scene worker: actors': their fight", tp)
-	# past the cap only people, monsters (a quest wants them dead: the villagers of quest 449860) and doors (actors with DoorGizmoData: the hero's way
-	# through walls, operated by the player) are still read
+	# past the cap only people, monsters (a quest wants them dead: the villagers of quest 449860) and things one uses (doors, the
+	# hero's way through walls; the altars of quest 449510, which stood as bodies alone after a long walk) are still read
 	if not no_cap and amb.size() + known.size() >= AMBIENT_MAX and not people.has(act) and fight.monster(act).is_empty() \
-			and not bool(_who_is(act).get("npc", false)) and not Game.storage.record_json(act).contains("DoorGizmoData"):
+			and not bool(_who_is(act).get("npc", false)) and not _is_used(act):
 		amb[act] = _body_alone(act)
 		return
 	tp = Time.get_ticks_usec()

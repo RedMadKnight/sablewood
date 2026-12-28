@@ -301,8 +301,10 @@ func interact_distance(a: Dictionary) -> float:
 		return devices.reach(a)
 	if a.has("traversal"):
 		return float(a.traversal.radius)   # TraversalGizmoData.flOperationRadius
-	var d := float(_facts(int(a.get("actor", -1))).reach)
-	return d if d > 0.0 else float(a.radius) + GIZMO_REACH
+	var f := _facts(int(a.get("actor", -1)))
+	var d := float(f.reach)
+	# (a place of use, set_spot_things, has no body of its own: that of the actor it is for)
+	return d if d > 0.0 else (maxf(float(f.radius), 0.0) if a.has("spot") else float(a.radius)) + GIZMO_REACH
 
 
 # Whether one can interact with the actor now: a closed door the player may operate, or an actor
