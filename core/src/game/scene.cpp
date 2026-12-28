@@ -516,6 +516,9 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 				if (auto l = base->items[0].find("szLookName")) x.look = uint32_t(l->as_int());
 			if (auto base = m.find("ptBase"); base && base->is_array() && !base->items.empty())
 				if (auto gt = base->items[0].find("eGizmoType")) x.gizmo = int(gt->as_int(-1));
+			if (auto base = m.find("ptBase"); x.group == ACTOR_MARKER_GROUP && base && base->is_array() && !base->items.empty())
+				if (auto sd = base->items[0].find("ptServerData"); sd && sd->is_array() && !sd->items.empty())
+					if (auto gr = sd->items[0].find("arActorGroups")) x.grouped = gr->is_array() && !gr->items.empty();
 			if (x.group == QUEST_GROUP)
 				if (auto ls = m.find("ptMarkerLinks"); ls && ls->is_array())
 					for (auto &l : ls->items)
@@ -658,7 +661,7 @@ void effect_events(const Value &evs, std::vector<EffectPart> &out, const std::fu
 // other fields of the records are not read: a tile's marker sets hold some ten thousand instances
 // with a hundred values each, and as whole trees they took half of the second a tile's layout took.
 const std::unordered_set<std::string> LAYOUT_FIELDS = {
-	"aFOV", "aabbBounds", "aabbCollision", "arAnimSets", "arAtlasTextures", "arBakedLayers", "arBakedMaskTexturesInfo",
+	"aFOV", "aabbBounds", "aabbCollision", "arActorGroups", "arAnimSets", "arAtlasTextures", "arBakedLayers", "arBakedMaskTexturesInfo",
 	"arBakedSplineNodes", "arIndices", "arLayers", "arLines", "arSections", "arTexels", "dwFlags", "dwHash", "dwMarkerFlags", "dwWeight",
 	"eAffectsGeometry", "eBehavior", "eCollisionShape", "eDRLGTileType", "eFadeMethod", "eFadeVolumeShape", "eFormat", "eGizmoType", "eNavBehavior",
 	"eTraversalType", "eType", "fIsTraversalExit", "flOperationRadius", "nMarkerID", "ptActorGizmoData", "ptMarkerLinks", "ptPropData",
@@ -800,7 +803,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 	{
 		by_label = true;
 		for (auto &l : ls->items) add_set(sno_of(l.find("snoLayerMarkerset")));
-		// W3h: the scene's own "(Game)" layer that its list leaves out. HYPOTHESIS: the game's server alone puts it down (its
+		// W3i: the scene's own "(Game)" layer that its list leaves out. HYPOTHESIS: the game's server alone puts it down (its
 		// dwMarkerSetFlags lack the bit 0x10000 of the listed ones; it holds portals, starts, "_SP" and "ServerProp" things):
 		// the way out of Guulrahn's jail. We are the server here.
 		if (auto me = st.toc().by_id(id))
@@ -1041,7 +1044,10 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				if (cond <= 0)
 					if (auto c = actor_cond.find(m.sno); c != actor_cond.end()) cond = c->second;
 				cond = condition_and(cond, m.set_condition);
-				if (auto b = actor_body.find(m.sno); b != actor_body.end()) {
+				if (auto e = st.toc().by_id(m.sno); e && e->name == "MapSecret_Volume") s.secrets.push_back({g.p, g.q, g.s});
+				// W6r: one that carries an actor group is raised and taken away by a script of the server's (the barrier in the
+				// doorway of a boss's hall, DRLGKit_fxKit_harmless_barrierWall_*). OURS: it shuts no way, for no script of ours raises it.
+				if (auto b = actor_body.find(m.sno); b != actor_body.end() && !m.grouped) {
 					SceneBlocker x = b->second;
 					x.actor = m.sno, x.layer = m.layer, x.condition = cond;
 					x.position = g.p, x.rotation = g.q, x.scale = g.s;

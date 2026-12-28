@@ -62,6 +62,7 @@ struct SceneMarker {
 	std::vector<int32_t> links;           // W6v: ptMarkerLinks[].nMarkerID of such a marker and of a monster's
 	bool monster = false;                 // it has ptMonsterActorData
 	int gizmo = -1;                       // ptBase[0].eGizmoType
+	bool grouped = false;                 // ptBase[0].ptServerData[0].arActorGroups names a group: something calls it by that
 };
 
 // A place where the game puts out monsters (a marker of eType 50, MarkerSpawnLocData): `kind` is the hash of a name of
@@ -163,6 +164,14 @@ struct SceneBlocker {
 	std::array<float, 3> extent{};         // cylinder: radius, radius, height; box: half sizes (wvExt)
 };
 
+// W6s. A place the game's map does not show until one has been there (actor MapSecret_Volume, 533950): a box of one metre
+// about its marker, times the marker's scale. The minimap mask leaves it out, but one walks there.
+struct SceneSecret {
+	std::array<float, 3> position{};
+	std::array<float, 4> rotation{0, 0, 0, 1};
+	std::array<float, 3> scale{1, 1, 1};
+};
+
 // W6v. A traversal: a way one crosses by a deed of one's own, not by walking (a heap to crawl under, a gap
 // to jump, a cliff or a ladder to climb, a slope to slide down, a rope to go along by hand). A marker of
 // eGizmoType 30 whose actor carries TraversalGizmoData; its ptMarkerLinks name markers of the same set: places
@@ -221,6 +230,7 @@ struct SceneLayout {
 	std::vector<SceneTerrain> terrains;
 	std::vector<SceneLight> lights;
 	std::vector<SceneParticle> particles;
+	std::vector<SceneSecret> secrets;
 	std::vector<SceneBlocker> blockers;    // W6r
 	std::vector<SceneFadeVolume> fade_volumes;   // W10
 	// W6t: the bodies of doors (actors with DoorGizmoData and a box body): where one walks through

@@ -505,6 +505,21 @@ size_t NavGrid::close_by_mask(const std::array<float, 2> &origin, const std::arr
 	return n;
 }
 
+size_t NavGrid::open_box(const std::array<float, 3> &at, const std::array<float, 4> &q, float half_x, float half_y) {
+	if (closed_.empty()) return 0;
+	const float yaw = 2.0f * std::atan2(q[2], q[3]), c = std::cos(yaw), s = std::sin(yaw), far = std::hypot(half_x, half_y) + STEP;
+	const int x0 = int(std::floor((at[0] - far) / STEP)), x1 = int(std::ceil((at[0] + far) / STEP));
+	const int y0 = int(std::floor((at[1] - far) / STEP)), y1 = int(std::ceil((at[1] + far) / STEP));
+	size_t n = 0;
+	for (int i = x0; i <= x1; ++i)
+		for (int j = y0; j <= y1; ++j) {
+			const float dx = (float(i) + 0.5f) * STEP - at[0], dy = (float(j) + 0.5f) * STEP - at[1];
+			// half a column more: boxes set side by side leave a hand's breadth between them
+			if (std::abs(dx * c + dy * s) <= half_x + STEP * 0.5f && std::abs(dy * c - dx * s) <= half_y + STEP * 0.5f) n += closed_.erase(key2(i, j));
+		}
+	return n;
+}
+
 uint64_t NavGrid::fingerprint() const {
 	auto mix = [](uint64_t h, uint64_t v) {
 		h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);

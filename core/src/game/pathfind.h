@@ -152,6 +152,8 @@ public:
 	// docs/11 HUD). Columns under a pixel below `open_from` take no standing place, whatever the
 	// cells, terrain or props' floors say (cliffs, roofs, ground behind fences). Returns the
 	// columns closed. Scenes placed unturned only.
+	// Columns whose middle lies in the box (its middle, turn and half sides) are not closed by a mask any more; how many.
+	size_t open_box(const std::array<float, 3> &at, const std::array<float, 4> &q, float half_x, float half_y);
 	size_t close_by_mask(const std::array<float, 2> &origin, const std::array<float, 2> &size, int w, int h, const uint8_t *mask, uint8_t open_from);
 
 	// Lets go of every column whose centre lies outside the rectangle (metres); returns how many.

@@ -178,6 +178,12 @@ bool NavBuild::one(const std::function<bool()> &enough, const std::function<bool
 		layout_ = src_.scene(chunks_[chunk_].scene);
 		ms_scene += since(t0);
 		item_ = 0;
+		if (layout_ && !chunks_[chunk_].mask.empty())
+			for (auto &b : layout_->secrets) {   // W6s: the hidden places the map leaves out
+				std::array<float, 3> p = b.position;
+				p[0] += pos_[0], p[1] += pos_[1], p[2] += pos_[2];   // (a turned scene has no mask)
+				grid_->open_box(p, b.rotation, std::abs(b.scale[0]) * 0.5f, std::abs(b.scale[1]) * 0.5f);
+			}
 		if (layout_) stage_ = Stage::Ground;
 		else next_chunk(false);
 		return true;
