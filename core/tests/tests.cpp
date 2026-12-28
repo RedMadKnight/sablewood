@@ -1330,6 +1330,47 @@ void test_pathfind() {
 
 // A grid built in the shortest steps is the one built at once: two chunks (one turned), a collision
 // with floors and walls, props, blockers (one whose condition does not hold), a door, world layers.
+// W4b2: a field of sections 32, 3 and 2 cells wide: masks in two textures, the last section of one layer.
+static void test_terrain_masks() {
+	const int aw = 160, ah = 24;   // rows: 2 cells * 4 texels, made up to 16, and the borders
+	Bytes payload(size_t(aw * ah * 4) * 2, 0);
+	auto put = [&](int atlas, int x, int y, uint8_t v) { payload[size_t(atlas * aw * ah + y * aw + x) * 4 + 2] = v; };
+	for (int y = 0; y < ah; ++y) {
+		for (int x = 0; x < 136; ++x) put(0, x, y, x < 4 + 64 ? 255 : 0);     // the wide section: its left half is layer 11
+		for (int x = 0; x < 24; ++x) put(1, 8 + x, y, x < 4 + 4 ? 255 : 0);   // the narrow one: its first cell is layer 13
+	}
+	const std::string atlas = R"({"nWidth": 160, "nHeight": 24, "eFormat": 0, "arTexels": {"external_offset": )";
+	const std::string size = std::to_string(aw * ah * 4);
+	const std::string hf = R"({"nHeightSampleDensity": 2, "arAtlasTextures": [)" + atlas + "0}}, " + atlas + size + R"(}}], "arLines": [{"arSections": [
+		{"nWidth": 32, "nHeight": 2, "arBakedLayers": [10, 11], "arBakedMaskTexturesInfo": [{"nTextureIndex": 0, "nXOffset": 0, "nWidth": 136}]},
+		{"nWidth": 3, "nHeight": 2, "arBakedLayers": [12, 13], "arBakedMaskTexturesInfo": [{"nTextureIndex": 1, "nXOffset": 8, "nWidth": 24}]},
+		{"nWidth": 2, "nHeight": 2, "arBakedLayers": [14], "arBakedMaskTexturesInfo": []}]}]})";
+	const std::string marker = R"({"vecScale": [18.5, 1, 1]})";
+	auto t = game::terrain_of(json::parse(hf.data(), hf.size()), json::parse(marker.data(), marker.size()), payload);
+	CHECK(t.mask_w == 37 * 4 && t.mask_h == 2 * 4 && t.layers == (std::vector<int32_t>{10, 11, 12, 13, 14}));
+	auto at = [&](int x, int y) { return t.layers[t.mask_ids[size_t(y * t.mask_w + x) * 4]]; };
+	for (int y : {0, 7}) {
+		CHECK(at(0, y) == 11 && at(63, y) == 11 && at(64, y) == 10 && at(127, y) == 10);
+		CHECK(at(128, y) == 13 && at(131, y) == 13 && at(132, y) == 12 && at(139, y) == 12);
+		CHECK(at(140, y) == 14 && at(147, y) == 14);
+	}
+	// a field of one layer and no mask at all is that layer
+	const std::string one = R"({"nHeightSampleDensity": 2, "arAtlasTextures": [], "arLines": [{"arSections": [{"nWidth": 4, "nHeight": 3, "arBakedLayers": [15], "arBakedMaskTexturesInfo": []}]}]})";
+	auto o = game::terrain_of(json::parse(one.data(), one.size()), json::parse(marker.data(), marker.size()), payload);
+	CHECK(o.mask_w == 4 && o.mask_h == 3 && o.mask[0] == 255 && o.layers[o.mask_ids[0]] == 15);
+}
+
+// W3k: the cube over the door of quest 496206's hideout holds the door, and not the ground a step before it.
+static void test_box_holds() {
+	game::SceneBlocker b;
+	b.shape = 2, b.center = {2, 2, 2}, b.extent = {2, 2, 2};
+	b.position = {-71.918f, 94.319f, 13.726f}, b.rotation = {0, 0, 0.167274f, 0.98591f}, b.scale = {0.8f, 0.8f, 0.8f};
+	CHECK(b.box_holds({-71.31f, 96.956f, 14.226f}) && b.box_holds({-69.5f, 95.7f, 14}));
+	CHECK(!b.box_holds({-71.918f, 98.6f, 14}) && !b.box_holds({-68.5f, 95.2f, 14}) && !b.box_holds({-71.31f, 96.956f, 18}));
+	b.shape = 1;
+	CHECK(!b.box_holds({-71.31f, 96.956f, 14.226f}));
+}
+
 static void test_nav_build() {
 	std::vector<game::NavCell> cells(1);
 	cells[0].id = 0x80800800u, cells[0].level = 0x80;
@@ -1392,6 +1433,9 @@ static void test_nav_build() {
 	CHECK(a->columns() == b->columns() && a->floor_voxels == b->floor_voxels && a->obstacle_flags == b->obstacle_flags);
 	CHECK(a->fingerprint() == b->fingerprint());
 	CHECK(a->fingerprint() != game::NavGrid(cells).fingerprint());
+	// A9h: what is there only to keep light out is neither drawn nor in the way
+	CHECK(game::is_shadow_blocker("ShadowBlocker_Cube_4m") && game::is_shadow_blocker("Ambient_Light_Blocker_Directional"));
+	CHECK(!game::is_shadow_blocker("UberKit_Cube_4m"));
 	// W6z: a wall across the ground shuts the way, unless its instance has no say in the ways
 	solids[4] = {box(20, 0.6f, 4, 64)};
 	for (bool no_ways : {false, true}) {
@@ -1835,6 +1879,8 @@ int main() {
 		test_scenes();
 		test_navigation();
 		test_pathfind();
+		test_terrain_masks();
+		test_box_holds();
 		test_nav_build();
 		test_nav_links();
 		test_nav_pieces();

@@ -166,6 +166,7 @@ struct SceneBlocker {
 	int shape = 0;                         // 1 cylinder, 2 box
 	std::array<float, 3> center{};         // the cylinder's base (wpBase) or the box's middle (wp)
 	std::array<float, 3> extent{};         // cylinder: radius, radius, height; box: half sizes (wvExt)
+	bool box_holds(const std::array<float, 3> &point) const;   // a point of the scene inside the placed box
 };
 
 // W6s. A place the game's map does not show until one has been there (actor MapSecret_Volume, 533950): a box of one metre
@@ -249,6 +250,10 @@ struct SceneLayout {
 // height unit (metres per raw step) - both measured, see docs/09.
 extern int terrain_border;
 extern float terrain_unit;
+constexpr int TERRAIN_MASK_TEXELS = 4;   // W4b2: a layer mask's texels to a cell
+
+// W4. The field of a MarkerHeightFieldData `hf` on its marker; `payload` holds its atlases.
+SceneTerrain terrain_of(const json::Value &hf, const json::Value &marker, const Bytes &payload);
 
 // W5. A world's fixed layout (WorldDefinition.ptServerData[].ptSceneChunks): scenes placed by a
 // transform. Worlds built at run time (random dungeons) have none.

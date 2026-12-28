@@ -1353,7 +1353,7 @@ bool is_invisible(const DrawMaterial &m) {
 	return m.name.size() >= suf.size() && m.name.compare(m.name.size() - suf.size(), suf.size(), suf) == 0;
 }
 
-bool is_shadow_blocker(const std::string &n) { return n.rfind("ShadowBlocker", 0) == 0; }
+bool is_shadow_blocker(const std::string &n) { return n.rfind("ShadowBlocker", 0) == 0 || n.rfind("Ambient_Light_Blocker", 0) == 0; }
 
 bool is_effect_overlay(const DrawMaterial &m) {
 	if ((!m.effect && m.shader.rfind("vfx_", 0) != 0) || m.own_color) return false;

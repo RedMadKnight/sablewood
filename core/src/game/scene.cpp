@@ -47,6 +47,8 @@ void transform_of(const Value *t, std::array<float, 3> &p, std::array<float, 4> 
 	}
 }
 
+}  // namespace
+
 SceneTerrain terrain_of(const Value &hf, const Value &marker, const Bytes &payload) {
 	SceneTerrain t;
 	transform_of(marker.find("transform"), t.position, t.rotation);
@@ -186,87 +188,94 @@ SceneTerrain terrain_of(const Value &hf, const Value &marker, const Bytes &paylo
 		}
 		if (ok) t.triangles = std::move(tris), t.has_triangles = true;
 	}
-	// W4b: the mask atlas, by the same layout (border 4 texels), at its own resolution. A section
+	// W4b: the mask atlas, by the same layout (border 4 texels), 4 texels a cell. A section
 	// with n layers has ceil((n - 1) / 4) masks: mask k holds layers 4k+1..4k+4 in R, G, B, A, the
 	// texel's bytes stored B, G, R, A; the FIRST layer takes what the others leave of 255. Measured:
 	// neighbouring sections overlap by their borders, and read so their weights agree there to 0.005
 	// (of 2), against 1.0 with the last layer as the rest. Each texel keeps its four heaviest layers,
 	// rescaled to sum 255.
-	{
-		// a section with one layer has no mask of its own (its layer covers it): the mask size and
-		// atlas come from the first section that has one, or a tile whose corner section has a
-		// single layer was drawn without any texture
-		const Value *mi = nullptr;
-		for (auto &l : lines->items) {
+	// W4b2: a section takes as much of the field's mask as it has cells (the last of a row or a column is
+	// narrower; its picture is made up to 16 texels by repeating the edge), and each mask names its own
+	// texture. With every section laid as wide as the first, the picture did not lie on its ground, and
+	// two floors that meet did not match. A section with one layer has no mask: its layer covers it.
+	if (!t.water && !t.layers.empty()) {
+		bool any = false;
+		for (auto &l : lines->items)
 			for (auto &sct : l.find("arSections")->items)
-				if (auto m = sct.find("arBakedMaskTexturesInfo"); m && m->is_array() && !m->items.empty()) {
-					mi = m;
-					break;
-				}
-			if (mi) break;
-		}
-		if (mi && mi->is_array() && !mi->items.empty()) {
-			int ti = int(mi->items[0].find("nTextureIndex")->as_int(-1));
-			if (ti >= 0 && size_t(ti) < tex->items.size()) {
-				auto &tx = tex->items[size_t(ti)];
-				bool fmt0 = !tx.find("eFormat") || tx.find("eFormat")->as_int() == 0;
-				int aw = fmt0 ? int(tx.find("nWidth")->as_int()) : 0, ah = int(tx.find("nHeight")->as_int());
-				int sw_ = int(mi->items[0].find("nWidth")->as_int()) - 2 * terrain_border, sh = ah - 2 * terrain_border;
-				auto texels = tx.find("arTexels");
-				int64_t off = texels && texels->find("external_offset") ? texels->find("external_offset")->as_int() : -1;
-				if (sw_ > 0 && sh > 0 && off >= 0 && size_t(off) + size_t(aw) * size_t(ah) * 4 <= payload.size()) {
-					t.mask_w = sw_ * int(col_w.size()), t.mask_h = sh * int(row_h.size());
-					t.mask.assign(size_t(t.mask_w) * size_t(t.mask_h) * 4, 0);
-					t.mask_ids.assign(t.mask.size(), 0);
-					for (size_t li = 0; li < lines->items.size(); ++li) {
-						auto &secs = lines->items[li].find("arSections")->items;
-						for (size_t si = 0; si < secs.size() && si < col_w.size(); ++si) {
-							std::vector<int> ids = palette_of(secs[si]);
-							auto m = secs[si].find("arBakedMaskTexturesInfo");
-							if (ids.empty()) continue;
-							if (!m || !m->is_array() || m->items.empty()) {  // one layer, no mask
-								for (int y = 0; y < sh; ++y)
-									for (int x = 0; x < sw_; ++x) {
-										size_t dst = ((size_t(li) * size_t(sh) + size_t(y)) * size_t(t.mask_w) + si * size_t(sw_) + size_t(x)) * 4;
-										t.mask[dst] = 255, t.mask_ids[dst] = uint8_t(std::min(ids[0], 255));
-									}
-								continue;
+				if (auto m = sct.find("arBakedMaskTexturesInfo"); m && m->is_array() && !m->items.empty()) any = true;
+		const int k_cell = any ? TERRAIN_MASK_TEXELS : 1;
+		struct Atlas {
+			int w = 0, h = 0;
+			size_t off = 0;
+		};
+		// a mask's picture: format 0 and whole within the payload, else w stays 0 (its layers weigh nothing)
+		auto atlas_of = [&](const Value &e) {
+			Atlas a;
+			const int ti = int(e.find("nTextureIndex") ? e.find("nTextureIndex")->as_int(-1) : -1);
+			if (ti < 0 || size_t(ti) >= tex->items.size()) return a;
+			auto &tx = tex->items[size_t(ti)];
+			if (auto f = tx.find("eFormat"); f && f->as_int() != 0) return a;
+			const int64_t w = tx.find("nWidth") ? tx.find("nWidth")->as_int() : 0, h = tx.find("nHeight") ? tx.find("nHeight")->as_int() : 0;
+			auto texels = tx.find("arTexels");
+			const int64_t off = texels && texels->find("external_offset") ? texels->find("external_offset")->as_int() : -1;
+			if (w <= 0 || h <= 0 || off < 0 || size_t(off) + size_t(w) * size_t(h) * 4 > payload.size()) return a;
+			a.w = int(w), a.h = int(h), a.off = size_t(off);
+			return a;
+		};
+		t.mask_w = cells_x * k_cell, t.mask_h = cells_y * k_cell;
+		t.mask.assign(size_t(t.mask_w) * size_t(t.mask_h) * 4, 0);
+		t.mask_ids.assign(t.mask.size(), 0);
+		int cy = 0;
+		for (size_t li = 0; li < lines->items.size(); ++li) {
+			auto &secs = lines->items[li].find("arSections")->items;
+			int cx = 0;
+			for (size_t si = 0; si < secs.size() && si < col_w.size(); ++si) {
+				const int x0 = cx * k_cell, y0m = cy * k_cell, sw = col_w[si] * k_cell, sh = row_h[li] * k_cell;
+				cx += col_w[si];
+				std::vector<int> ids = palette_of(secs[si]);
+				if (ids.empty()) continue;
+				std::vector<std::pair<Atlas, int>> masks;
+				if (auto m = secs[si].find("arBakedMaskTexturesInfo"); m && m->is_array())
+					for (auto &e : m->items) masks.push_back({atlas_of(e), int(e.find("nXOffset") ? e.find("nXOffset")->as_int() : 0)});
+				std::vector<std::pair<int, int>> w(ids.size());
+				for (int y = 0; y < sh; ++y)
+					for (int x = 0; x < sw; ++x) {
+						const size_t dst = (size_t(y0m + y) * size_t(t.mask_w) + size_t(x0 + x)) * 4;
+						if (masks.empty()) {  // one layer, no mask
+							t.mask[dst] = 255, t.mask_ids[dst] = uint8_t(std::min(ids[0], 255));
+							continue;
+						}
+						static const int byte_of[4] = {2, 1, 0, 3};
+						int taken = 0;
+						for (size_t i = 1; i < ids.size(); ++i) {
+							const size_t c = i - 1;
+							int v = 0;
+							if (c / 4 < masks.size()) {
+								const Atlas &a = masks[c / 4].first;
+								const int ax = masks[c / 4].second + terrain_border + x, ay = terrain_border + y;
+								if (ax >= 0 && ax < a.w && ay < a.h) v = payload[a.off + (size_t(ay) * size_t(a.w) + size_t(ax)) * 4 + size_t(byte_of[c % 4])];
 							}
-							std::vector<int> xos;
-							for (auto &e : m->items) xos.push_back(int(e.find("nXOffset")->as_int()));
-							std::vector<std::pair<int, int>> w(ids.size());
-							for (int y = 0; y < sh; ++y)
-								for (int x = 0; x < sw_; ++x) {
-									int ay = terrain_border + y;
-									static const int byte_of[4] = {2, 1, 0, 3};
-									int taken = 0;
-									for (size_t i = 1; i < ids.size(); ++i) {
-										size_t c = i - 1;
-										int ax = (c / 4 < xos.size() ? xos[c / 4] : -aw) + terrain_border + x;
-										int v = 0;
-										if (ax >= 0 && ax < aw && ay < ah) v = payload[size_t(off) + (size_t(ay) * size_t(aw) + size_t(ax)) * 4 + size_t(byte_of[c % 4])];
-										taken += v;
-										w[i] = {v, ids[i]};
-									}
-									w[0] = {std::max(0, 255 - taken), ids[0]};
-									std::partial_sort(w.begin(), w.begin() + std::min<size_t>(4, w.size()), w.end(),
-													  [](auto &a, auto &b) { return a.first > b.first; });
-									int sum = 0;
-									for (size_t k = 0; k < 4 && k < w.size(); ++k) sum += w[k].first;
-									size_t dst = ((size_t(li) * size_t(sh) + size_t(y)) * size_t(t.mask_w) + si * size_t(sw_) + size_t(x)) * 4;
-									for (size_t k = 0; k < 4 && k < w.size(); ++k) {
-										t.mask[dst + k] = uint8_t(sum > 0 ? (w[k].first * 255 + sum / 2) / sum : (k == 0 ? 255 : 0));
-										t.mask_ids[dst + k] = uint8_t(std::min(w[k].second, 255));
-									}
-								}
+							taken += v;
+							w[i] = {v, ids[i]};
+						}
+						w[0] = {std::max(0, 255 - taken), ids[0]};
+						std::partial_sort(w.begin(), w.begin() + std::min<size_t>(4, w.size()), w.end(),
+										  [](auto &a, auto &b) { return a.first > b.first; });
+						int sum = 0;
+						for (size_t k = 0; k < 4 && k < w.size(); ++k) sum += w[k].first;
+						for (size_t k = 0; k < 4 && k < w.size(); ++k) {
+							t.mask[dst + k] = uint8_t(sum > 0 ? (w[k].first * 255 + sum / 2) / sum : (k == 0 ? 255 : 0));
+							t.mask_ids[dst + k] = uint8_t(std::min(w[k].second, 255));
 						}
 					}
-				}
 			}
+			cy += row_h[li];
 		}
 	}
 	return t;
 }
+
+namespace {
 
 using V3 = std::array<float, 3>;
 using Q4 = std::array<float, 4>;  // x, y, z, w
@@ -308,6 +317,14 @@ struct EffectPart {
 
 int terrain_border = 4;
 float terrain_unit = 0.01f;  // W4a: centimetres
+
+bool SceneBlocker::box_holds(const std::array<float, 3> &p) const {
+	if (shape != 2) return false;
+	const V3 at = qrot({-rotation[0], -rotation[1], -rotation[2], rotation[3]}, {p[0] - position[0], p[1] - position[1], p[2] - position[2]});
+	for (size_t i = 0; i < 3; ++i)
+		if (scale[i] == 0 || std::abs(at[i] / scale[i] - center[i]) > extent[i]) return false;
+	return true;
+}
 
 float SceneTerrain::raw_at(float x, float y) const {
 	if (raw.empty() || density <= 0) return 0;
@@ -1157,6 +1174,18 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 	{
 		auto top = s.markers;
 		expand(top, Frame{}, 0);
+		// W3k. Ours: an invisible cube the game's server puts over a door and takes away by a script no file holds. The
+		// door shuts the way by itself till it is opened, so the cube is left out (or it would stand behind it for good).
+		if (!s.passages.empty()) {
+			auto over_door = [&](const SceneBlocker &b) {
+				auto e = st.toc().by_id(b.actor);
+				if (!e || e->name.find("ServerProp_Collision") == std::string::npos) return false;
+				for (auto &d : s.passages)
+					if (d.layer == b.layer && b.box_holds({d.position[0], d.position[1], d.position[2] + 0.5f})) return true;
+				return false;
+			};
+			s.blockers.erase(std::remove_if(s.blockers.begin(), s.blockers.end(), over_door), s.blockers.end());
+		}
 	}
 	// G7: fade groups. An instance names the marker it was made from; that marker's tPrefabData
 	// gives eFadeMethod and nFadeGroup (3 and 4: the methods the baked things with a group have).

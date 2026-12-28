@@ -1145,8 +1145,9 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 			e["corpse"] = fight.corpse_times(act)   # how long its pieces lie and fade
 			e["break_glb"] = Game.glb_cached("s_%d_%d_%d_%d" % [bapp, broken, l, tex], func(): return Game.storage.model_glb(bapp, l, broken))
 	Game.prof("scene worker: actors': looks of the broken", tp)
-	# a door (DoorGizmoData actor): its AnimKey_Opening clip plays when the hero interacts
-	if an.has("AnimKey_Opening"):
+	# a door (DoorGizmoData actor): its AnimKey_Opening clip plays when the hero interacts. A living being may have the
+	# clip too (bandit_melee_bomb_phys, 200605: it was opened, not struck)
+	if an.has("AnimKey_Opening") and fight.monster(act).is_empty():
 		var c := _clip_of(int(an["AnimKey_Opening"]), aapp)
 		if not c.is_empty():
 			e["open"] = c

@@ -83,7 +83,7 @@ bool is_shadow_proxy(const DrawMaterial &m);
 // A9h. Level helpers the game never shows: a material named "..._Invisible" (e.g.
 // UberKit_WallABlue_Invisible, the look scenes ask of UberKit_Cube_4m).
 bool is_invisible(const DrawMaterial &m);
-// A9h. A whole appearance that only blocks shadows ("ShadowBlocker_...").
+// A9h. A whole appearance that only blocks light ("ShadowBlocker_...", "Ambient_Light_Blocker...").
 bool is_shadow_blocker(const std::string &appearance_name);
 
 // A9e. An effect overlay: a "vfx_" shader without a colour texture (e.g. vfx_actor_weaponShell,
