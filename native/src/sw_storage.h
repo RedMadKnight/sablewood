@@ -89,7 +89,8 @@ public:
 	// CoreTOC: {group: count}, and the entries of one group as [{"id", "name"}]
 	Dictionary toc_groups();
 	Array toc_entries(int group);
-	Dictionary sno_info(int id);
+	Dictionary sno_info(int id);   // its name and group, and its files' sizes: they are read for that
+	String sno_name(int id);       // the name alone, from the table of contents
 	// Records (docs/04): load a definitions table, then read a SNO's record as JSON text
 	// (empty on error; see get_error). JSON.parse_string() turns it into a Dictionary.
 	bool load_definitions(const String &path);
@@ -372,6 +373,11 @@ private:
 	std::vector<int32_t> scene_order_;     // those kept, the one asked for last at the end
 	void scene_used(int32_t id);           // (with scene_cache_lock_ held)
 	std::map<int32_t, bool> nav_scenes_;   // the scenes of the grid's chunks (under scene_cache_lock_)
+	// The appearance the last clip was made for: a monster's clips are asked for one after another, and its record with
+	// all its meshes was read again for each.
+	std::shared_ptr<const sw::game::Appearance> clip_appearance(int id);
+	std::shared_ptr<const sw::game::Appearance> clip_appearance_;
+	std::mutex clip_appearance_lock_;   // held over the read: another thread's clip waits for it
 	std::mutex scene_cache_lock_;   // layouts are asked for on the worker and on the main thread
 	std::map<int32_t, std::vector<sw::game::NavCell>> nav_cells_cache_;
 	std::shared_ptr<const sw::game::SceneLayout> scene_of(int32_t id);

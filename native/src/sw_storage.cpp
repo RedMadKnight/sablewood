@@ -48,6 +48,7 @@ static std::string U(const String &s) {
 }
 
 bool SwStorage::open(const String &dir) {
+	clip_appearance_.reset();
 	storage_.reset();
 	texts_.reset();
 	balance_.reset();
@@ -74,6 +75,7 @@ Dictionary SwStorage::add_overlay(const String &dir) {
 	try {
 		const sw::OverlayReport r = storage_->add_overlay(U(dir));
 		// what was read without it is let go, as in open()
+		clip_appearance_.reset();
 		texts_.reset();
 		balance_.reset();
 		anim_index_.reset();
@@ -125,6 +127,7 @@ PackedStringArray SwStorage::set_patches(const Array &files) {
 	balance_.reset();
 	anim_index_.reset();
 	actor_index_.reset();
+	clip_appearance_.reset();
 	s->set_patches(std::move(patches), defs_.get());
 	for (auto &w : s->check_patches()) wrong.push_back(w);
 	for (auto &w : wrong) out.push_back(S(w));
@@ -351,6 +354,12 @@ Array SwStorage::toc_entries(int group) {
 	return a;
 }
 
+String SwStorage::sno_name(int id) {
+	auto s = sno();
+	auto e = s ? s->toc().by_id(sw::game::scene_sno(id)) : nullptr;
+	return e ? S(e->name) : String();
+}
+
 Dictionary SwStorage::sno_info(int id) {
 	id = sw::game::scene_sno(id);
 	Dictionary d;
@@ -374,6 +383,7 @@ Dictionary SwStorage::sno_info(int id) {
 
 bool SwStorage::load_definitions(const String &path) {
 	try {
+		clip_appearance_.reset();
 		texts_.reset();
 		balance_.reset();
 		anim_index_.reset();
@@ -2798,6 +2808,16 @@ Array SwStorage::model_animations(int id) {
 	return out;
 }
 
+std::shared_ptr<const sw::game::Appearance> SwStorage::clip_appearance(int id) {
+	std::lock_guard<std::mutex> lock(clip_appearance_lock_);
+	if (!clip_appearance_ || clip_appearance_->id != id) {
+		clip_appearance_.reset();
+		sw::Bytes payload;
+		clip_appearance_ = std::make_shared<const sw::game::Appearance>(sw::game::load_appearance(*sno(), *defs_, id, payload));
+	}
+	return clip_appearance_;
+}
+
 Dictionary SwStorage::animation_clip(int id, int appearance, int permutation) {
 	Dictionary d;
 	auto s = sno();
@@ -2806,8 +2826,8 @@ Dictionary SwStorage::animation_clip(int id, int appearance, int permutation) {
 		return d;
 	}
 	try {
-		sw::Bytes payload;
-		auto app = sw::game::load_appearance(*s, *defs_, appearance, payload);
+		auto held = clip_appearance(appearance);
+		const sw::game::Appearance &app = *held;
 		auto anim = sw::game::load_animation(*s, *defs_, id);
 		auto clip = sw::game::make_clip(anim, size_t(std::max(0, permutation)), app);
 		d["name"] = S(clip.name);
@@ -2972,6 +2992,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("toc_groups"), &SwStorage::toc_groups);
 	ClassDB::bind_method(D_METHOD("toc_entries", "group"), &SwStorage::toc_entries);
 	ClassDB::bind_method(D_METHOD("sno_info", "id"), &SwStorage::sno_info);
+	ClassDB::bind_method(D_METHOD("sno_name", "id"), &SwStorage::sno_name);
 	ClassDB::bind_method(D_METHOD("load_definitions", "path"), &SwStorage::load_definitions);
 	ClassDB::bind_method(D_METHOD("set_locale", "locale"), &SwStorage::set_locale);
 	ClassDB::bind_method(D_METHOD("record_json", "id"), &SwStorage::record_json);
