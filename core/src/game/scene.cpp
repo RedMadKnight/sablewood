@@ -126,7 +126,8 @@ SceneTerrain terrain_of(const Value &hf, const Value &marker, const Bytes &paylo
 					int ax = xo + terrain_border + x, ay = terrain_border + y;
 					if (ax >= aw || ay >= ah) continue;
 					uint32_t v = rd_u32le(payload.data() + off + (size_t(ay) * size_t(aw) + size_t(ax)) * 4);
-					t.raw[size_t(y0 + y) * size_t(t.samples_x) + size_t(x0 + x)] = float(int64_t(v) - 0x800000) / 256.0f;
+					// W4a: 24 bits are the height; the top byte is 0 but for a few samples (0xF0), which read whole stood 157 km high
+					t.raw[size_t(y0 + y) * size_t(t.samples_x) + size_t(x0 + x)] = float(int64_t(v & 0xFFFFFF) - 0x800000) / 256.0f;
 				}
 		}
 		y0 += row_h[li];

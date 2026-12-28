@@ -801,7 +801,7 @@ bool NavGrid::settle(const std::array<float, 3> &p, std::array<int, 3> &out, int
 			for (auto &l : col->levels)
 				for (int v = 0; v < 64; ++v) {
 					const int z = l.first * 64 + v;
-					if (standable(cx + dx, cy + dy, z)) places.push_back({float(dx * dx + dy * dy) + 0.01f * float((z - cz) * (z - cz)), {cx + dx, cy + dy, z}});
+					if (standable(cx + dx, cy + dy, z)) places.push_back({float(dx * dx + dy * dy) + 0.01f * float(z - cz) * float(z - cz), {cx + dx, cy + dy, z}});
 				}
 		}
 	std::stable_sort(places.begin(), places.end(), [](auto &a, auto &b) { return a.first < b.first; });
@@ -829,7 +829,7 @@ bool NavGrid::snap(const std::array<float, 3> &p, std::array<int, 3> &out, int r
 					int z = l.first * 64 + v;
 					if (!((l.second.second >> v) & 1) || !((l.second.first >> v) & 1)) continue;
 					if (!standable(cx + dx, cy + dy, z)) continue;
-					float d = float(dx * dx + dy * dy) + 0.01f * float((z - cz) * (z - cz));
+					float d = float(dx * dx + dy * dy) + 0.01f * float(z - cz) * float(z - cz);
 					if (d < best) best = d, out = {cx + dx, cy + dy, z}, found = true;
 				}
 		}

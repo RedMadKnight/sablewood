@@ -14,7 +14,7 @@
 namespace sw::game {
 
 // Raised whenever NavBuild or NavGrid lays a part otherwise than before, or the file is written otherwise.
-constexpr uint32_t NAV_STORE_REVISION = 12;   // 2: the scenes' own turned fields lie where they are; 3: a mask's size along y; 4: helpers not drawn; 8: a dungeon tile ends at its own rectangle; 9: conditions told in full; 11: a field with whole sections keeps its holes; 12: flat sections lie at their height
+constexpr uint32_t NAV_STORE_REVISION = 14;   // 2: the scenes' own turned fields lie where they are; 3: a mask's size along y; 4: helpers not drawn; 8: a dungeon tile ends at its own rectangle; 9: conditions told in full; 11: a field with whole sections keeps its holes; 12: flat sections lie at their height; 13: 1.5 m of free voxels are enough to stand; 14: a height is 24 bits
 
 // A part as bytes, and back; null: not one (nothing is thrown).
 std::vector<uint8_t> nav_part_bytes(const NavPieces::Kept &k);

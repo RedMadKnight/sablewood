@@ -69,10 +69,10 @@ struct NavPiece {
 
 class NavGrid {
 public:
-	// cells: one scene's cells (any levels). headroom: free voxels needed above the floor (4 =
-	// 2 m). climb: how many voxels a step may rise or fall.
-	explicit NavGrid(const std::vector<NavCell> &cells, int headroom = 4, int climb = 1);
-	NavGrid(int headroom = 4, int climb = 1) : headroom_(headroom), climb_(climb) {}
+	// cells: one scene's cells (any levels). headroom: free voxels needed above the floor (3: a
+	// voxel is solid when anything stands in it, so what hangs 1.9 m up leaves only 1.5 m; the game leads one under such beams, W6o). climb: how many voxels a step may rise or fall.
+	explicit NavGrid(const std::vector<NavCell> &cells, int headroom = 3, int climb = 1);
+	NavGrid(int headroom = 3, int climb = 1) : headroom_(headroom), climb_(climb) {}
 
 	// W6o. Adds a scene's cells placed in a world: `position` in metres (rounded to whole voxels)
 	// and `rotation` (a quaternion; only turns about Z by multiples of 90 degrees are taken).

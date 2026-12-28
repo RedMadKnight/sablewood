@@ -88,7 +88,7 @@ The `(Terrain)` layer has a marker of type 8 with `MarkerHeightFieldData` in `pt
 
 A height texel is a 32-bit little-endian number around 0x800000, so raw = (texel − 0x800000) / 256. On the first scene, the largest raw value (547) equals the section's `nMaxHeight`.
 
-**W4a. Layout and unit.** A section's region in the atlas has a border of 4 samples on each side. Sample (i, j) of section (line L, section S) is at atlas (`nXOffset` + 4 + i, 4 + j), and lies at the marker's position + ((32·S + i), (32·L + j)) / density. Neighbouring sections repeat their shared edge. Height in metres = marker z + raw × 0.01 (centimetres).
+**W4a. Layout and unit.** A section's region in the atlas has a border of 4 samples on each side. Sample (i, j) of section (line L, section S) is at atlas (`nXOffset` + 4 + i, 4 + j), and lies at the marker's position + ((32·S + i), (32·L + j)) / density. Neighbouring sections repeat their shared edge. Height in metres = marker z + raw × 0.01 (centimetres). The height is the low 24 bits of the texel, less 0x800000, in 1/256. The top byte is 0 but for a few samples: four in the 24 tiles of a layout of world 480664 have 0xF0 there (its meaning is unknown), and without it they match their neighbours.
 
 Both were fitted to foliage standing on the ground (`swprobe terrains <defs> 120`): 120 scenes with one terrain, 109,259 trees, bushes and grass over it. Median |instance z − ground|:
 
@@ -358,7 +358,7 @@ On scene 2591584, the path from (8, 88, 1) to (88, 8, 1) has 175 steps and 118.8
 Two more rules:
 
 - **Snapping.** An end snaps to the nearest standing place at any height within 3 m across, with height weighed lightly. A rough z is enough.
-- **Headroom.** Voxels the data leaves out count as air above a floor.
+- **Headroom.** Voxels the data leaves out count as air above a floor. Three free voxels (1.5 m) over a floor are enough to stand there. A voxel is solid when any triangle passes through it, so a beam 1.9 m up leaves only three free ones. HYPOTHESIS, from two places in world 69068 that quest 484299 leads through and the minimap shows open, and that four voxels closed: a doorway at (−1040, −822) under fallen thatch, and a cleft under rocks at (−1045, −875).
 
 The unit test puts two copies side by side, the second turned a quarter and raised 0.5 m, and finds a path across the seam. A 45° turn is refused.
 
