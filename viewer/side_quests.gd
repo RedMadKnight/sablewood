@@ -41,7 +41,7 @@ const Ledger = preload("res://viewer/quest_ledger.gd")
 
 const QUEST_DONE := 41
 # events passed on from the main quest; the rest a small quest sees for itself
-const PASSED := [0, 10, 11, 18, 36, 45, 49, 50, 72, 73]
+const PASSED := [0, 10, 11, 18, 36, 45, 46, 49, 50, 72, 73]
 
 signal started(quest: int)
 signal phase_changed(quest: int, uid: int, header: String)
@@ -274,7 +274,7 @@ func _process(_dt: float) -> void:
 # ---- one small quest ----
 
 class Side extends "res://viewer/quest_runner.gd":
-	const SEEN := [0, 10, 11, 13, 14, 18, 32, 36, 41, 45, 49, 50, 51, 52, 60, 66, 72, 73, 74]
+	const SEEN := [0, 10, 11, 13, 14, 18, 32, 36, 41, 45, 46, 49, 50, 51, 52, 60, 66, 72, 73, 74]
 	const REACHES := [52, 60]
 	# what _matches can judge; a filter of another kind lets nothing through
 	const JUDGED := ["AllowAny", "Item", "Player", "Self", "MarkerHandle", "LevelArea", "World", "Conversation", "Actor",
@@ -427,7 +427,7 @@ class Side extends "res://viewer/quest_runner.gd":
 	func _matches(mm: Dictionary, params: Dictionary) -> bool:
 		if not super(mm, params):
 			return false
-		var names_one: bool = int(mm.get("eEventType", -1)) in [0, 32, 45, 51, 52, 60]
+		var names_one: bool = int(mm.get("eEventType", -1)) in [0, 32, 45, 46, 51, 52, 60]
 		for pf in _filters(mm):
 			var k := _kind(pf)
 			if k == LINKED:
@@ -784,10 +784,10 @@ class Side extends "res://viewer/quest_runner.gd":
 	func _leads_ahead(cs: Dictionary) -> bool:
 		return cs.get("ptLink", []).any(func(l): return int(_ends.get(int(l.dwDestinationPhaseUID), 1 << 20)) < int(_ends.get(current, 1 << 20)))
 
-	# Whether something the phase wants dead (events 0 and 45) lives in the scene.
+	# Whether something the phase wants dead (events 0, 45 and 46) lives in the scene.
 	func _something_lives() -> bool:
 		for cb in _callbacks():
-			if not (_type(cb) in [0, 45] or _type(cb) == 36 and _actor_of(cb) > 0):
+			if not (_type(cb) == 0 or _type(cb) in GROUP_FELL or _type(cb) == 36 and _actor_of(cb) > 0):
 				continue
 			if _actor_of(cb) > 0 and not _standing(_actor_of(cb)).is_empty():
 				return true

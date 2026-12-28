@@ -741,7 +741,7 @@ func evade_wanted() -> bool:
 
 # A foe he passes through while he evades.
 func _passed(a: Dictionary) -> bool:
-	return evading > 0.0 and ambient.has_method("life_of") and ambient.harmable(a) and float(ambient.life_of(a)) > 0.0
+	return evading > 0.0 and not a.has("box") and ambient.has_method("life_of") and ambient.harmable(a) and float(ambient.life_of(a)) > 0.0
 
 
 func skill(slot := 0) -> bool:
@@ -1636,11 +1636,14 @@ func _path_step(dt: float) -> bool:
 			# no way round a thing that breaks (a barricade, a barrel: its record takes no life, a blow
 			# breaks it): it is not passed through either. Ours, as at the door: the player's hero
 			# stops at it (a click strikes it); one that walks by himself breaks it and walks on.
-			if who != null and ambient.harmable(who) and ambient.life_of(who) < 0.0:
+			# A living barricade (a monster's record whose body is a box that shuts the way: 1005874 of the vision of
+			# Sescheron, the weak wall 976098) is not passed either, however often he comes to it: it falls to blows.
+			var wall: bool = who != null and who.has("box") and ambient.life_of(who) > 0.0
+			if who != null and ambient.harmable(who) and (wall or ambient.life_of(who) < 0.0):
 				# Ours (play.break_stops): after so many stops at the same thing he passes it after all, so
 				# that a thing he does not manage to break never ends the quest
 				var id := (who.node as Node).get_instance_id()
-				if controlled and int(_stops.get(id, 0)) < Rules.whole("play.break_stops", 2):
+				if controlled and (wall or int(_stops.get(id, 0)) < Rules.whole("play.break_stops", 2)):
 					_stops[id] = int(_stops.get(id, 0)) + 1
 					print("hero: the way ends at a thing that breaks at %s" % _middle(who).snapped(Vector3.ONE * 0.1))
 					path_i = path.size()

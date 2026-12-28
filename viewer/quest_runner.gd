@@ -48,7 +48,7 @@ var STAND_IN: float:      # s after which the server's messages of a phase are s
 var FORCE_AFTER: float:   # s a phase waits after its walk before auto takes its way on
 	get: return Rules.num("quests.force_after", 6.0)
 const USES := [32, 78]   # the player uses an actor (HYPOTHESIS for 78: its filters name a gizmo by its marker or its actor)
-const EVENT_NAMES := {0: "kill", 11: "conversation", 23: "buy an item", 32: "interact", 45: "group fallen", 51: "within a distance", 78: "use", 36: "script message", 49: "enter world",
+const EVENT_NAMES := {0: "kill", 11: "conversation", 23: "buy an item", 32: "interact", 45: "group fallen", 46: "group gone", 51: "within a distance", 78: "use", 36: "script message", 49: "enter world",
 	50: "in area", 52: "reach marker", 60: "marker event", 72: "area event", 74: "phase start"}
 # subtitles: reading time (ours: the records' display times are not understood)
 var CHARS_PER_SECOND: float:
@@ -1262,17 +1262,23 @@ func _within(cb: Dictionary, at: Vector3) -> bool:
 
 # Event 45 (a filter names an actor group, ScriptEventParamActorGroup): HYPOTHESIS, the last living actor of the group
 # has died. The groups are those of the markers that placed the actors (_groups_of). Asked at each death.
+# Event 46 names a group and nothing else, mostly beside a 45 of the same group (707148 phase 176, 577936 phase 8) or
+# where a group is to be wiped out (the barricades of 551991 phase 61): HYPOTHESIS, told together with 45.
+const GROUP_FELL := [45, 46]
 var _look51 := 0.0       # s until distances are looked at again
 
 
-## The scene's living actors of an actor group.
+## The scene's living actors of an actor group. One far off whose clips are not read yet lives too when he is a monster (the
+## second barricade of 551991 phase 61: without him the group fell with the first).
 func group_living(group) -> Array:
 	var out := []
 	var amb = hero.get("ambient") if hero != null else null
 	if amb == null or not is_instance_valid(amb):
 		return out
 	for a in amb.actors:
-		if a.get("dead", false) or a.get("held", false) or a.get("player") == null or not is_instance_valid(a.get("node")) or not (a.node as Node3D).visible:
+		if a.get("dead", false) or a.get("held", false) or not is_instance_valid(a.get("node")) or not (a.node as Node3D).visible:
+			continue
+		if a.get("player") == null and (hero.get("combat") == null or (hero.combat.monster(int(a.get("actor", -1))) as Dictionary).is_empty()):
 			continue
 		if not a.has("actor_groups"):
 			a["actor_groups"] = _groups_of(a)
@@ -1352,7 +1358,8 @@ func groups_missing(groups: Array) -> void:
 	for g in groups:
 		if _groups_fallen.has(g):
 			print("quest: the group %s fell before it was waited for" % str(g))
-			_post(45, {"groups": [g]})
+			for ty in GROUP_FELL:
+				_post(ty, {"groups": [g]})
 
 
 # A kill (0, 2) of an actor group's, or the fall of a whole one (45): when none of it stands, the spawners whose monsters
@@ -1364,13 +1371,13 @@ func _want_groups(uid: int, amb) -> void:
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			var mm: Dictionary = cb.get("tScriptMessageMap", {})
-			if not (int(mm.get("eEventType", -1)) in [0, 2, 45]) or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
+			if not (int(mm.get("eEventType", -1)) in [0, 2, 45, 46]) or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
 				continue
 			for f in mm.get("arEventFilters", []):
 				for pf in f.get("pMessageFilter", []):
 					if pf is Dictionary and pf.has("gbidActorGroup") and pf.gbidActorGroup != null and not (pf.gbidActorGroup in want) and not _monsters_asked.has("%d:%s" % [uid, pf.gbidActorGroup]):
 						want.append(pf.gbidActorGroup)
-						falls = falls or int(mm.eEventType) == 45
+						falls = falls or int(mm.eEventType) in GROUP_FELL
 	if want.is_empty():
 		return
 	for a in amb.actors:
@@ -1684,7 +1691,8 @@ func _kill_posted(a: Dictionary) -> void:
 			print("quest: the group %s has fallen" % str(g))
 			_groups_fallen[g] = true
 			var before := current
-			_post(45, {"groups": [g]})
+			for ty in GROUP_FELL:
+				_post(ty, {"groups": [g]})
 			if current != before and current >= 0:
 				_hand_items()
 	if current == phase_was:

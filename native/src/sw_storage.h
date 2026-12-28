@@ -10,6 +10,7 @@
 #pragma once
 
 #include <map>
+#include <set>
 #include <memory>
 #include <atomic>
 #include <mutex>
@@ -313,6 +314,7 @@ public:
 	bool foe_watched(int marker_set, int marker) const;
 	// Whether each of them would hold for another quest progress (as set_quest_progress takes it), which
 	// is not set by this: condition -> bool. What the next phase shows is read ahead with it.
+	void open_conditions(const godot::PackedInt32Array &conditions);
 	godot::Dictionary conditions_with(const godot::PackedInt32Array &conditions, godot::Dictionary progress);
 	Variant nav_ground(Vector3 p);   // the height of the ground itself there (NavGrid::ground_at), or null
 	Variant nav_floor(Vector3 p, int reach = 0);
@@ -359,6 +361,7 @@ private:
 	sw::game::QuestProgress progress_;
 	bool use_progress_ = false;
 	std::map<int32_t, bool> condition_cache_;
+	std::set<int32_t> conditions_open_;   // held whatever they ask: open_conditions
 	size_t drop_hidden(sw::game::SceneLayout &sc);  // appearance -> its collision meshes
 	int64_t nav_version_ = 0;
 	std::shared_ptr<sw::game::NavGrid> nav_old_;   // the one nav_swap took out of use, until nav_let_go

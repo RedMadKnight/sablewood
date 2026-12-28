@@ -2469,18 +2469,30 @@ bool SwStorage::condition_holds(int id) {
 	if (id <= 0 || !sno() || !defs_) return true;
 	// held over the reading too, so that an answer for the old progress is not kept for the new
 	std::lock_guard<std::mutex> lock(condition_lock_);
-	if (!use_progress_) return true;
+	if (!use_progress_ || conditions_open_.count(id)) return true;
 	auto it = condition_cache_.find(id);
 	if (it == condition_cache_.end()) it = condition_cache_.emplace(id, sw::game::condition_holds(*sno(), *defs_, id, progress_)).first;
 	return it->second;
 }
 
+// These conditions hold from now on whatever they ask (in place of those named before): what the game's server sets as the
+// play goes on, a variable the records only read, is not known here.
+void SwStorage::open_conditions(const PackedInt32Array &conditions) {
+	std::lock_guard<std::mutex> lock(condition_lock_);
+	conditions_open_ = std::set<int32_t>(conditions.ptr(), conditions.ptr() + conditions.size());
+}
+
 Dictionary SwStorage::conditions_with(const PackedInt32Array &conditions, Dictionary progress) {
 	Dictionary out;
 	const sw::game::QuestProgress with = progress_of(progress);
+	std::set<int32_t> open;
+	{
+		std::lock_guard<std::mutex> lock(condition_lock_);
+		open = conditions_open_;
+	}
 	for (int64_t i = 0; i < conditions.size(); ++i) {
 		const int32_t id = conditions[i];
-		out[id] = id <= 0 || !sno() || !defs_ || with.quests.empty() || sw::game::condition_holds(*sno(), *defs_, id, with);
+		out[id] = id <= 0 || open.count(id) || !sno() || !defs_ || with.quests.empty() || sw::game::condition_holds(*sno(), *defs_, id, with);
 	}
 	return out;
 }
@@ -3087,6 +3099,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_as_whole"), &SwStorage::nav_as_whole);
 	ClassDB::bind_method(D_METHOD("set_quest_progress", "progress"), &SwStorage::set_quest_progress);
 	ClassDB::bind_method(D_METHOD("condition_holds", "condition"), &SwStorage::condition_holds);
+	ClassDB::bind_method(D_METHOD("open_conditions", "conditions"), &SwStorage::open_conditions);
 	ClassDB::bind_method(D_METHOD("foe_watched", "marker_set", "marker"), &SwStorage::foe_watched);
 	ClassDB::bind_method(D_METHOD("tile_mask", "mask", "w", "h", "size", "sides", "open_from"), &SwStorage::tile_mask);
 	ClassDB::bind_method(D_METHOD("callback_watched", "quest", "callback"), &SwStorage::callback_watched);

@@ -3729,6 +3729,10 @@ func _world_watch(dt: float) -> void:
 		_ahead_first = runner.world_ahead()
 	var off := p.distance_to(_came_in) > Rules.num("world.portal_reach", 1.5)
 	if tiles.is_empty():
+		if not _ways_open.is_empty():
+			_ways_open = PackedInt32Array()
+			Game.storage.open_conditions(_ways_open)
+			view.show_conditions()
 		# a way into another world, used by walking into its reach like the way out (and after he has stood outside it:
 		# he comes back beside it)
 		var ways: Array = view.area_sound.portals if view.get("area_sound") != null and is_instance_valid(view.area_sound) else []
@@ -3744,6 +3748,7 @@ func _world_watch(dt: float) -> void:
 		return
 	if came_from.is_empty():
 		return
+	_open_way_out()
 	if runner.way_ahead != Vector3.INF and p.distance_to(runner.way_ahead) <= Rules.num("world.portal_reach", 1.5):
 		runner.way_ahead = Vector3.INF
 		_leave_ahead()
@@ -3772,6 +3777,25 @@ func _world_watch(dt: float) -> void:
 		_way_out_armed = _way_out_armed or off
 	elif _way_out_armed and (int(g.world_to_choose) == Gates.WORLD_CAME_FROM or int(g.world) == int(came_from.world)):
 		_leave_tiles()
+
+
+# OURS: the way out the phase leads to stands open whatever its condition asks. That of the vision of Sescheron (portal 341
+# of 1017192) wants a designers' variable (977163, GameVariableIsSet) that the game's server sets.
+var _ways_open := PackedInt32Array()
+func _open_way_out() -> void:
+	var ahead: int = runner.world_ahead()
+	var want := PackedInt32Array()
+	for g in (tiles.portals if ahead > 0 else []):
+		if int(g.world) == ahead:
+			for c in [int(g.condition)] + (g.get("layers_if", []) as Array):
+				if int(c) > 0 and (_ways_open.has(int(c)) or not Game.storage.condition_holds(int(c))):
+					want.append(int(c))
+	if want == _ways_open:
+		return
+	_ways_open = want
+	Game.storage.open_conditions(want)
+	print("prologue: the way out to world %d is open whatever the conditions %s ask (OURS)" % [ahead, want])
+	view.show_conditions()
 
 
 # ---- portals within one world of tiles ----

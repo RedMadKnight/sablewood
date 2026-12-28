@@ -319,7 +319,7 @@ func _choose_foe(hero, r):
 	for cb in _wanted(r) + (_wanted(small) if small != null else []):
 		if _type(cb) == 0:
 			kills.append(cb)
-		elif _type(cb) == 45:
+		elif _type(cb) in r.GROUP_FELL:
 			for f in cb.tScriptMessageMap.get("arEventFilters", []):
 				for pf in f.get("pMessageFilter", []):
 					if pf is Dictionary and pf.has("gbidActorGroup"):
@@ -426,6 +426,13 @@ var _in_way = null
 var _in_way_for := 0.0
 
 func _on_stopped(a: Dictionary) -> void:
+	# a living barricade is the foe to beat now, whoever stands behind it
+	if a.has("box") and _is_foe(_runner.hero, a):
+		_foe = a
+		_foe_life = INF
+		_foe_far = INF
+		_foe_still = 0.0
+		return
 	_in_way = a
 	_in_way_for = 0.0
 
@@ -496,7 +503,7 @@ func _goal(hero, r) -> Dictionary:
 			if type in [11, 23, 32, 78, 84]:
 				return {"at": at, "actor": _actor_at(hero, r, mk), "why": "%d at %s" % [type, String(r.markers[mk].name)], "use": true}
 			return {"at": at, "actor": null, "why": "%d at %s" % [type, String(r.markers[mk].name)]}
-		if type in [0, 45] and mk == "":
+		if (type == 0 or type in r.GROUP_FELL) and mk == "":
 			var foe = _asked_foe(hero, r, cb)      # before the levers and doors that lead on to no phase
 			if foe != null:
 				return {"at": (foe.node as Node3D).position, "actor": null, "why": "%d: %d" % [type, int(foe.actor)]}
@@ -529,7 +536,7 @@ func _asked_foe(hero, r, cb: Dictionary):
 				continue
 			a["actor_groups"] = r._groups_of(a)
 		var g: Array = a.actor_groups
-		if (_type(cb) == 45 and groups.any(func(x): return g.has(x))) or (_type(cb) == 0 and r._matches(cb.tScriptMessageMap,
+		if (_type(cb) in r.GROUP_FELL and groups.any(func(x): return g.has(x))) or (_type(cb) == 0 and r._matches(cb.tScriptMessageMap,
 				{"actor": int(a.actor), "family": int(hero.combat.monster(int(a.actor)).get("family", -1)), "groups": g, "marker": r._placed_by(a)})):
 			best = a
 			best_d = d
@@ -655,7 +662,7 @@ func _tell_foes(hero, r) -> void:
 	if Game.busy:
 		return
 	for cb in _wanted(r):
-		if _type(cb) != 45 and _type(cb) != 0:
+		if not (_type(cb) in r.GROUP_FELL) and _type(cb) != 0:
 			continue
 		for f in cb.tScriptMessageMap.get("arEventFilters", []):
 			for pf in f.get("pMessageFilter", []):

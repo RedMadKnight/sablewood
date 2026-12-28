@@ -92,6 +92,10 @@ An objective (an element of `arCallbacks`) has:
 
 **Event map.** `tScriptMessageMap` has `eEventType`, `snoCondition` (1,513 objectives, a group 51 condition that must also hold), `flCooldownSeconds`, `dwListenerFlags`, and `arEventFilters` (56,842 filters, up to 4 per objective). A filter has `tKey` (a hash naming the event's parameter, e.g. `52bb1af3`) and `pMessageFilter`, a polymorphic one-element array that says which values pass: `ScriptEventParamAllowAny` (12,856), `Player` (8,947), `MarkerHandle` (6,632), `Self` (5,902), `Actor` (3,655), `String` (3,316), `ActorGroup`, `Conversation`, `LevelArea`, `Quest`, `Item`, `World`, `Subzone`, `GameTime`, `TimeInterval`, `FloatRangeEntered`, `MonsterRarity`, `Power`, `Achievement` and more (57 types). The type names are those of the type table; the `ScriptEventParam` prefix is left out below.
 
+**Ways out behind a designers' variable.** OURS: a portal's `snoPhasingVisibilityCondition` may ask for a variable the server sets (`GameVariableIsSetSubcondition`: condition 977163 of portal 341 in marker set 1017192, the way out of the vision of Sescheron). Such a way out stands open, and its conditions hold, while the quest's phase leads to the world it goes to.
+
+**Living barricades.** A monster's record whose collision is a box (`eType` 1, `eCollisionShape` 2, `eNavBehavior` 1: 1005874, 976098) shuts the way until it has no life left: it is neither walked through nor evaded through.
+
 **Event types.** 81 values of `eEventType` are used. Their names are not in the client files we read; the meanings below come from the filters each one carries (HYPOTHESIS):
 
 | eEventType | Objectives | Usual filters | Reading |
@@ -112,6 +116,7 @@ An objective (an element of `arCallbacks`) has:
 | 10 | | Conversation, MarkerHandle | a conversation begins |
 | 42 | | none | so many events of the phase's callbacks of flags 4 (QD4a) |
 | 45 | | ActorGroup | the last living member of an actor group falls |
+| 46 | | ActorGroup alone | a whole actor group is gone; told together with 45 (551991 phase 61: two barricades) |
 | 92 | | World, LevelArea | the boss of the level area is beaten (HYPOTHESIS: 5 of its 7 uses in the `QST_` quests read name an area ending in `_Boss`); an area the world of tiles has no volume of is taken to be where the boss fell (ours) |
 | 51 | | MarkerHandle, FloatRangeEntered | the player comes within a distance |
 | 78 | | MarkerHandle, Player | a gizmo is used, as 32 (HYPOTHESIS) |
