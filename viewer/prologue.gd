@@ -3106,6 +3106,7 @@ func _continue_with(p: Dictionary) -> void:
 		# the things, the map and the quests done go on into the new world through the save
 		plan = p
 		world_from = Vector3.INF
+		_show_loading(true)
 		_autosave("leaving a world")
 		_hero_numbers = Callable()   # (they are of the hero who goes)
 		for n in [runner, objective, subtitle, view]:
@@ -3113,8 +3114,6 @@ func _continue_with(p: Dictionary) -> void:
 				n.queue_free()
 		runner = null
 		view = null
-		status.text = "Wczytywanie..."
-		status.visible = true
 		_start(p)
 
 
@@ -3137,7 +3136,8 @@ func _shots_every(every: float, folder: String) -> void:
 
 
 # While a cutscene and its stage world are read (tens of seconds; building their nodes holds the
-# main thread), a loading screen stands over the view instead of a still, half-built frame. Its
+# main thread), and while another part of the world comes (into a world of tiles, out of it, to a quest
+# elsewhere: until _opening is done with it), a loading screen stands over the view instead of a still, half-built frame. Its
 # picture is the game's own, picked at random (loading_pictures.gd).
 var _loading: CanvasLayer = null
 const LoadingPictures = preload("res://viewer/loading_pictures.gd")
@@ -3377,11 +3377,13 @@ func _on_world_wanted(w: int) -> void:
 	_changing = true
 	var seed := dungeon_seed if dungeon_seed > 0 else (1 if auto else randi_range(1, 0x3fffffff))
 	print("prologue: the quest's way leads into world %d (seed %d, %d tiles long)" % [w, seed, DUNGEON_LENGTH])
+	_show_loading(true)      # from the step over the threshold: its tiles take seconds to read
 	_read_tiles_then(w, seed, DUNGEON_LENGTH, func(d: Dictionary):
 		if not bool(d.ok) or d.start == Vector3.INF:
 			# a world of a fixed layout, or tiles without a player start: not entered
 			print("prologue: world %d is not entered: %s" % [w, "no player start among its tiles" if bool(d.ok) else "no tiles (%s)" % String(d.note)])
 			_changing = false
+			_show_loading(false)
 			if runner != null and is_instance_valid(runner):
 				runner.world_refused(w)
 			return
@@ -3550,6 +3552,7 @@ func _swap_to_tiles(d: Dictionary, at: Vector3, entered: int) -> void:
 		_carried = runner.to_save()
 		phase = int(runner.current)
 	plan = _tiles_plan(came_from.plan, at)
+	_show_loading(true)
 	print("prologue: world of tiles %d: %d tiles (%s), %d ways out, %d level area volumes, %d markers; the hero at %s" % [int(d.world),
 		(d.chunks as Array).size(), String(d.note), (d.portals as Array).size(), (d.areas as Array).size(), (d.markers as Dictionary).size(), at.snapped(Vector3.ONE * 0.1)])
 	print("prologue: the tiles' labelled layers on: %s; the quests' rooms [scene, in, out, label]: %s, those standing: %s" % [str((d.get("labels", {}) as Dictionary).values()),
@@ -3565,8 +3568,6 @@ func _swap_to_tiles(d: Dictionary, at: Vector3, entered: int) -> void:
 	_way_out_armed = false
 	_ahead_first = NO_WORLD_YET
 	_came_in = Vector3.INF
-	status.text = "Wczytywanie..."
-	status.visible = true
 	world_from = at
 	world_to = at
 	world_layers = []
@@ -3607,10 +3608,53 @@ func _leave_ahead() -> void:
 		get_tree().create_timer(0.3).timeout.connect(_leave_ahead)
 
 
+# A way out that names an entrance of the world he came from (dwEntranceNameToFind) comes out there, not where he went in:
+# the back door of the Temple of the Primes, 10989, beside Taissa on her ledge. The start of that name (dwEntranceName)
+# is looked for in the layers that stood there, those of the quest and those it names, prefabs and all.
+var _way_asked := false
+func _leave_by(g: Dictionary) -> void:
+	var want := int(g.get("entrance_to_find", 0))
+	if want <= 0 or int(g.world) != int(came_from.world):
+		_leave_tiles()
+		return
+	if _way_asked:
+		return
+	_show_loading(true)
+	var sets := {}
+	for l in [came_from.get("layers", []), plan.get("layers", [])]:
+		for x in l:
+			sets[int(x)] = true
+	var id := int(quest)
+	_way_asked = Game.run(func():
+			for x in _named_sets(id):
+				sets[int(x)] = true
+			var out := Gates.blank()
+			var read := {}
+			for x in sets:
+				Gates.collect(Game.storage, x, Transform3D.IDENTITY, out, {}, read)
+				for s in out.starts:
+					if int(s.get("entrance", 0)) == want:
+						return s.position
+			return Vector3.INF,
+		func(at):
+			_way_asked = false
+			if tiles.is_empty() or came_from.is_empty():
+				_show_loading(false)
+				return
+			if at is Vector3 and at != Vector3.INF:
+				came_from["at"] = at
+				came_from["from"] = at
+				print("prologue: the way out comes to entrance %d, at %s" % [want, (at as Vector3).snapped(Vector3.ONE * 0.1)])
+			else:
+				print("prologue: entrance %d is in none of %d layers: he comes out where he went in" % [want, sets.size()])
+			_leave_tiles())
+
+
 func _leave_tiles() -> void:
 	if _changing or tiles.is_empty() or came_from.is_empty():
 		return
 	_changing = true
+	_show_loading(true)
 	var back := came_from
 	var p: Dictionary = back.plan
 	print("prologue: the hero leaves the world of tiles %d for world %d at %s" % [int(tiles.world), int(back.world), (back.at as Vector3).snapped(Vector3.ONE * 0.1)])
@@ -3639,8 +3683,6 @@ func _leave_tiles() -> void:
 	_way_out_armed = false
 	_ahead_first = NO_WORLD_YET
 	_came_in = Vector3.INF
-	status.text = "Wczytywanie..."
-	status.visible = true
 	_start(p)
 
 
@@ -3779,7 +3821,7 @@ func _world_watch(dt: float) -> void:
 	if g.is_empty():
 		_way_out_armed = _way_out_armed or off
 	elif _way_out_armed and (int(g.world_to_choose) == Gates.WORLD_CAME_FROM or int(g.world) == int(came_from.world)):
-		_leave_tiles()
+		_leave_by(g)
 
 
 # OURS: the way out the phase leads to stands open whatever its condition asks. That of the vision of Sescheron (portal 341
