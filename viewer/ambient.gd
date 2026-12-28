@@ -485,6 +485,9 @@ func life_of(a: Dictionary) -> float:
 			stats = Stats.new(storage)
 		if not stats.knows(int(a.get("actor", -1))):
 			return -1.0 if a.get("destroyable", false) else 0.0      # the worker reads its record first (combat.gd meet_waiting): asked again
+		# the hero's own level, asked now: `level` came with his first blow, and a foe met before it had a life of level 1
+		if is_instance_valid(hero) and "level" in hero:
+			level = int(hero.level)
 		a.life_max = stats.actor_life(int(a.get("actor", -1)), level)
 		a.life = a.life_max
 	return a.life_max

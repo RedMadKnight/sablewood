@@ -110,6 +110,7 @@ An objective (an element of `arCallbacks`) has:
 | 10 | | Conversation, MarkerHandle | a conversation begins |
 | 42 | | none | HYPOTHESIS: so many other callbacks of the phase have had their event; each of those names it in `unk_9c1ea4f` (QD4a) |
 | 45 | | ActorGroup | the last living member of an actor group falls |
+| 92 | | World, LevelArea | the boss of the level area is beaten (HYPOTHESIS: 5 of its 7 uses in the `QST_` quests read name an area ending in `_Boss`); an area the world of tiles has no volume of is taken to be where the boss fell (ours) |
 | 51 | | MarkerHandle, FloatRangeEntered | the player comes within a distance |
 | 78 | | MarkerHandle, Player | a gizmo is used, as 32 (HYPOTHESIS) |
 | 49 | 479 | World, Player | a player enters a world |

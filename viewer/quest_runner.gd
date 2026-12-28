@@ -1649,6 +1649,53 @@ func _kill_posted(a: Dictionary) -> void:
 		if not group_living(g).any(func(o): return o != a):
 			print("quest: the group %s has fallen" % str(g))
 			_post(45, {"groups": [g]})
+	if current == phase_was:
+		_boss_fell(a)
+
+
+# Event 92: the boss of a level area is beaten (HYPOTHESIS: 5 of its 7 uses in the quests read name an area whose
+# name ends in "_Boss"; a kill of the boss beside it names the event's callback, field 9c1ea4f, as those of event 42 do).
+# Told for the areas the hero stands in, once the last boss alive there has fallen.
+const BOSS_BEATEN := 92
+const RANK_BOSS := 4      # ptMonsterData.eOverriddenMonsterRarity of a boss
+func _is_boss(a: Dictionary) -> bool:
+	var actor := int(a.get("actor", -1))
+	if hero != null and hero.get("combat") != null and int(hero.combat.monster(actor).get("rarity", 0)) >= RANK_BOSS:
+		return true
+	for cs in phases.get(current, {}).get("arCallbackSets", []):
+		var all: Array = cs.get("arCallbacks", [])
+		for cb in all:
+			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 0 and _actor_of(cb) == actor and int(cb.get("unk_9c1ea4f", 0)) > 0 \
+					and all.any(func(c): return int(c.dwUID) == int(cb.unk_9c1ea4f) and int(c.get("tScriptMessageMap", {}).get("eEventType", -1)) == BOSS_BEATEN):
+				return true
+	return false
+
+
+func _boss_fell(a: Dictionary) -> void:
+	if not _is_boss(a):
+		return
+	var amb = hero.get("ambient") if hero != null else null
+	for o in (amb.actors if amb != null and is_instance_valid(amb) else []):
+		if o != a and not o.get("dead", false) and not o.get("held", false) and is_instance_valid(o.get("node")) and (o.node as Node3D).visible and _is_boss(o):
+			return
+	var was := current
+	var areas := areas_now.duplicate()
+	if not (level_area in areas):
+		areas.append(level_area)
+	# OURS, as _at_unplaced_area: an area this world of tiles has no volume of is where the boss fell
+	if tile_areas is Array:
+		for cs in phases.get(current, {}).get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				var mm: Dictionary = cb.get("tScriptMessageMap", {})
+				for f in (mm.get("arEventFilters", []) if int(mm.get("eEventType", -1)) == BOSS_BEATEN else []):
+					for pf in f.get("pMessageFilter", []):
+						var area: int = _sno(pf.get("snoLevelArea")) if pf is Dictionary else -1
+						if area > 0 and not (area in areas) and not (area in tile_areas) and not area_spots.has(area):
+							areas.append(area)
+	print("quest: the boss %d is beaten, in the areas %s" % [int(a.get("actor", -1)), areas])
+	for area in areas:
+		if current == was:
+			_post(BOSS_BEATEN, {"level_area": int(area), "world": world})
 
 
 # The actor groups of a scene actor: MarkerActorData.ptServerData[0].arActorGroups of the marker
