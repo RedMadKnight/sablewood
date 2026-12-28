@@ -93,7 +93,7 @@ SceneTerrain terrain_of(const Value &hf, const Value &marker, const Bytes &paylo
 	for (size_t li = 0; li < lines->items.size(); ++li) {
 		auto &secs = lines->items[li].find("arSections")->items;
 		// A section's place is the sum of the widths before it, whether those have heights or not:
-		// one without a height texture (nTextureIndex -1, flat at 0) kept its place empty, and the
+		// one without a height texture (nTextureIndex -1, flat: W4f) kept its place empty, and the
 		// sections after it in the line must not move into it (they were drawn one section to the
 		// left: a 5 m pit under the prologue's fleeing horse).
 		int next_x = 0;
@@ -104,6 +104,15 @@ SceneTerrain terrain_of(const Value &hf, const Value &marker, const Bytes &paylo
 			if (!info) continue;
 			int ti = int(info->find("nTextureIndex") ? info->find("nTextureIndex")->as_int(-1) : -1);
 			int xo = int(info->find("nXOffset") ? info->find("nXOffset")->as_int() : 0);
+			// The last section of a row and column also gives the closing sample.
+			const int nx = col_w[si] + (si + 1 == col_w.size() ? 1 : 0), ny = row_h[li] + (li + 1 == row_h.size() ? 1 : 0);
+			// W4f: a section without a height texture is flat, at its nMinHeight (= nMaxHeight), 16 bits with a sign.
+			// (Left at 0 it stood as a block 17 m high in the middle of a canyon's floor.)
+			if (auto low = secs[si].find("nMinHeight"); ti < 0 && low && !t.water) {
+				const float flat = float(int16_t(uint16_t(low->as_int())));
+				for (int y = 0; y < ny; ++y)
+					for (int x = 0; x < nx; ++x) t.raw[size_t(y0 + y) * size_t(t.samples_x) + size_t(x0 + x)] = flat;
+			}
 			if (ti < 0 || size_t(ti) >= tex->items.size() || t.water) continue;
 			auto &tx = tex->items[size_t(ti)];
 			// W4c: heights are format 0 (4 bytes a texel); other formats (e.g. 42 on water) are not read.
@@ -112,8 +121,6 @@ SceneTerrain terrain_of(const Value &hf, const Value &marker, const Bytes &paylo
 			auto texels = tx.find("arTexels");
 			int64_t off = texels && texels->find("external_offset") ? texels->find("external_offset")->as_int() : -1;
 			if (off < 0 || size_t(off) + size_t(aw) * size_t(ah) * 4 > payload.size()) continue;
-			// The last section of a row and column also gives the closing sample.
-			int nx = col_w[si] + (si + 1 == col_w.size() ? 1 : 0), ny = row_h[li] + (li + 1 == row_h.size() ? 1 : 0);
 			for (int y = 0; y < ny; ++y)
 				for (int x = 0; x < nx; ++x) {
 					int ax = xo + terrain_border + x, ay = terrain_border + y;
@@ -653,7 +660,7 @@ const std::unordered_set<std::string> LAYOUT_FIELDS = {
 	"eAffectsGeometry", "eBehavior", "eCollisionShape", "eDRLGTileType", "eFadeMethod", "eFadeVolumeShape", "eFormat", "eGizmoType", "eNavBehavior",
 	"eTraversalType", "eType", "fIsTraversalExit", "flOperationRadius", "nMarkerID", "ptActorGizmoData", "ptMarkerLinks", "ptPropData",
 	"ptTraversalInstanceData", "snoGizmoCondition", "tConditionData", "flGridSize", "flScale", "gbidSpawnLocType", "flTileX", "flTileY", "nDebugMarkerIndex", "nFadeGroup", "nHeight",
-	"nHeightSampleDensity", "nHideGroup", "nID", "nIndexCount", "nIndexOffset", "nLabel", "nTextureIndex", "nWidth",
+	"nHeightSampleDensity", "nMinHeight", "nHideGroup", "nID", "nIndexCount", "nIndexOffset", "nLabel", "nTextureIndex", "nWidth",
 	"nXOffset", "pathColor", "pathFalloff", "pathFalloffBias", "pathHotspot", "pathIntensity",
 	"pathLightFalloffExponent", "pathRadius", "ptAppearanceLooks", "ptArrayNodes", "ptBase", "ptChunks", "ptCollData",
 	"ptEffects", "ptGizmoData", "ptInstanceGroups", "ptInstances", "ptLightInstanceData", "ptMergedMsgTriggeredEvents", "ptMonsterActorData",

@@ -286,7 +286,7 @@ func choose(who: String, labels: Array, picked: Callable) -> void:
 				picked.call(i))
 		_choice.add_child(b)
 	_choice.reset_size()
-	_choice.position = Vector2((size.x - _choice.size.x) * 0.5, size.y * Rules.num("talks.list_bottom", 0.62) - _choice.size.y)
+	_choice.position = Vector2((size.x - _choice.size.x) * 0.5, maxf(8.0, size.y * Rules.num("talks.list_bottom", 0.62) - _choice.size.y))   # (a long list: its head stays on the screen)
 
 
 # The picture to black and back (quest_runner.gd `fade`: a conversation's bFadeAtStart / bFadeAtEnd).

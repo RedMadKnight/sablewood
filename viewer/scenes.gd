@@ -1293,6 +1293,9 @@ func _model_scene(glb: PackedByteArray, snow := true) -> Node3D:
 	Game.prof("scene worker: models' nodes made", tp)
 	if scene == null:
 		return null
+	tp = Time.get_ticks_usec()
+	_keep_shapes(state)
+	Game.prof("scene worker: models' shapes kept", tp)
 	Game.made_node(scene)
 	tp = Time.get_ticks_usec()
 	Game.share_textures(scene)
@@ -1313,6 +1316,48 @@ func _model_scene(glb: PackedByteArray, snow := true) -> Node3D:
 		scene.set_meta("still", true)
 	Game.prof("scene worker: shadow flags", tp)
 	return scene
+
+
+# The triangles of a model's meshes, kept with each mesh as it is made (its points and their indices): what stands before
+# the hero is looked for by them (_triangles_of). Read back from the mesh in play they came from the graphics card, and each
+# mesh met first held the frame for 25 to 500 ms. OURS: a mesh under SHAPE_LEAST m hides nobody and keeps none.
+const SHAPE_LEAST := 0.5
+func _keep_shapes(state: GLTFState) -> void:
+	for g: GLTFMesh in state.get_meshes():
+		var im := g.mesh
+		if im == null:
+			continue
+		var am := im.get_mesh()
+		if am == null or am.has_meta("shape"):
+			continue
+		var parts := []
+		if am.get_aabb().get_longest_axis_size() >= SHAPE_LEAST:
+			for i in im.get_surface_count():
+				if im.get_surface_primitive_type(i) == Mesh.PRIMITIVE_TRIANGLES:
+					var arr: Array = im.get_surface_arrays(i)
+					parts.append([arr[Mesh.ARRAY_VERTEX], arr[Mesh.ARRAY_INDEX]])
+		am.set_meta("shape", parts)
+
+
+# A mesh's triangles for the line to the camera; null for one that hides nobody.
+func _triangles_of(mesh: Mesh) -> TriangleMesh:
+	if not mesh.has_meta("shape"):   # (made elsewhere than _model_scene)
+		return mesh.generate_triangle_mesh()
+	var faces := PackedVector3Array()
+	for part in mesh.get_meta("shape"):
+		var v: PackedVector3Array = part[0]
+		if part[1] == null:
+			faces.append_array(v)
+			continue
+		var idx: PackedInt32Array = part[1]
+		var at := faces.size()
+		faces.resize(at + idx.size())
+		for k in idx.size():
+			faces[at + k] = v[idx[k]]
+	if faces.is_empty():
+		return null
+	var out := TriangleMesh.new()
+	return out if out.create_from_faces(faces) else null
 
 
 # W4: the height field as a grid mesh in scene space: sample (i, j) at position + (i, j) / density,
@@ -2490,7 +2535,7 @@ func _hides_hero(e: Dictionary, p: Vector3, cam: Vector3, inv: Transform3D) -> b
 	if not hit_box:
 		return false
 	if not _tri_meshes.has(mesh):
-		_tri_meshes[mesh] = mesh.generate_triangle_mesh()
+		_tri_meshes[mesh] = _triangles_of(mesh)
 	var tm: TriangleMesh = _tri_meshes[mesh]
 	if tm == null:
 		return false
@@ -5180,7 +5225,9 @@ func _a_lot(sp: Dictionary, n: int, id: int) -> Array:
 		if i > 0 and off <= 0.0:   # OURS: the others of a lot stand round it
 			off = 1.5
 		var at := t.origin + Vector3(off, 0, 0).rotated(Vector3(0, 0, 1), randf() * TAU)
-		var f = Game.storage.nav_floor(at, 2) if Game.storage.nav_straight(t.origin, at) else null   # (else at the place itself)
+		var f = level_floor(at) if Game.storage.nav_straight(t.origin, at) else null   # (else at the place itself)
+		if f == null:
+			f = level_floor(t.origin)
 		var on: Vector3 = f if f != null else t.origin
 		# a spawner between things nobody walks through (the benches of the Orbei Monastery's sermon hall): its monster stands at
 		# the nearest place one gets out of, else it could neither be reached nor come. OURS
@@ -5190,6 +5237,21 @@ func _a_lot(sp: Dictionary, n: int, id: int) -> Array:
 				on = free
 		out.append({"actor": int(sp.actor), "position": on, "rotation": t.basis.get_rotation_quaternion(), "groups": sp.spawn_groups, "spawner": id, "marker": [int(sp.get("set", -1)), int(sp.id)]})
 	return out
+
+
+## The nearest floor to `p` at about its height: in its own column, then in rings round it (OURS: up to 6 m, 2.5 m up or
+## down). nav_floor alone weighs height little: from a marker inside a block it answers with the block's top, and a rift's
+## demons stood 17 m over the hero, out of reach for good. null when there is none.
+static func level_floor(p: Vector3):
+	for r in [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0]:
+		var best = null
+		for k in (1 if r == 0.0 else 16):
+			var f = Game.storage.nav_floor(p + Vector3(r, 0, 0).rotated(Vector3(0, 0, 1), TAU * k / 16.0), 0)
+			if f != null and absf(f.z - p.z) < 2.5 and (best == null or absf(f.z - p.z) < absf(best.z - p.z)):
+				best = f
+		if best != null:
+			return best
+	return null
 
 
 ## The place at `on`, or the nearest to it (up to 6 m), to which one can walk from `from`; null when there is none.
@@ -5206,12 +5268,12 @@ static func in_walk_of(from: Vector3, on: Vector3):
 # OURS: `count` monsters no record places, put a few metres from `at` where one walks straight, else at `at` itself.
 func place_foe(actor: int, at: Vector3, count := 1, done := Callable()) -> void:
 	var far := Rules.num("world.foe_alone_distance", 6.0)
-	var spot = Game.storage.nav_floor(at, 2)
+	var spot = level_floor(at)
 	var from: Vector3 = spot if spot != null else at
 	var spots := []
 	for k in [0, 4, 2, 6, 1, 5, 3, 7]:
 		var p := from + Vector3(far, 0, 0).rotated(Vector3(0, 0, 1), TAU * k / 8.0)
-		var f = Game.storage.nav_floor(p, 2) if Game.storage.nav_straight(from, p) else null
+		var f = level_floor(p) if Game.storage.nav_straight(from, p) else null
 		if f != null:
 			spots.append(f)
 	if spots.is_empty():

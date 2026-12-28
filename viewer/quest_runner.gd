@@ -2428,6 +2428,8 @@ var CHOICE_LEAVES: float:   # ours: m from the person at which their list closes
 
 
 func pick(conv: int) -> void:
+	if _choice_of != null:   # (picked by other than the list's own button: the list goes too)
+		choices.emit("", [], [])
 	_choice_of = null
 	if not talking:
 		_talk(conv, String(_picked_marker.get(conv, "")))

@@ -112,6 +112,8 @@ Its look comes from its material record (`viewer/water.gdshader`): the shallow a
 
 **W4e. The triangles of a ground field.** A section names its triangles by `tIndicesInfo`, a range of `arIndices` (16-bit). An offset of −1 with a count of width × height × 6 means that the section has no list of its own and is drawn whole. Read as an error, one such section made the whole field fall back to its full rectangle, which put a false floor over the holes beside the ways. In a sample of 350 terrain sets, 21 of 471 fields were drawn so, mostly large rooms, with 16 % of their area false on average and up to 62 %. What `tNoFXIndicesInfo` lists beside it is not known; it is not drawn.
 
+**W4f. A flat section.** A section whose `tBakedHeightTextureInfo.nTextureIndex` is −1 has no heights of its own: it lies flat at `nMinHeight`, which then equals `nMaxHeight` (3,397 of 3,400 such sections). Both are 16-bit numbers with a sign, in the marker's height unit, like the texels. Compared with the texels of sections that have them, the least height differs by 0 or by 65,536, never by anything else in the values met most. 194 of 404 fields sampled have a flat section. Read as height 0, one stood 17 m high in the middle of the Abahru rift's arena.
+
 A scene can have several height fields: the terrain, a water surface under it (z −0.97 in the Tristram scenes) and small water pieces (0.5 × 1.1 m).
 
 Not read yet: the index buffers, fog, ocean and flow maps, biomes and clutter.
