@@ -623,15 +623,6 @@ class Side extends "res://viewer/quest_runner.gd":
 			_keep()
 			_post(-1, {})
 
-	## Seconds the phase's countdown lasts.
-	func countdown() -> float:
-		var length: float = Rules.num("quests.timed_phase_seconds", 30.0)
-		for cb in _callbacks():
-			if _type(cb) == 66:
-				for pf in _filters(cb.tScriptMessageMap):
-					length = maxf(length, float(pf.get("flTime", 0.0)))
-		return length
-
 	func _flat(at: Vector3) -> float:
 		return Vector2(hero.position.x - at.x, hero.position.y - at.y).length()
 

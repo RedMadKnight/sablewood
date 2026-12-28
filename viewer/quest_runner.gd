@@ -271,6 +271,7 @@ func _enter(uid: int) -> void:
 		return
 	current = uid
 	counts.clear()
+	_phase_time = 0.0
 	_goods_asked(uid)
 	_message_waits = false
 	_own_started.clear()
@@ -288,6 +289,7 @@ func _enter(uid: int) -> void:
 	_led = {}
 	var led_to = _lead(uid)
 	_led_now = led_to
+	_send(uid)
 	_place_triggers(uid)
 	_foes_ahead = false
 	_foes_missed = 0.0
@@ -537,7 +539,117 @@ func _door_out() -> void:
 const DOOR_PAST := 4.0
 
 
+# QD4g. Events 14 (the phase has lasted flTime seconds) and 66 (flTime seconds are left of its countdown, 0: it is over).
+# The time stands while a talk or a film goes on.
+var _phase_time := 0.0
+
+func _time_told() -> bool:
+	for cs in phases[current].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var type := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
+			if (type != 14 and type != 66) or int(counts.get(int(cb.dwUID), 0)) > 0:
+				continue
+			for f in cb.tScriptMessageMap.get("arEventFilters", []):
+				for pf in f.get("pMessageFilter", []):
+					if pf is Dictionary and pf.has("flTime") and _phase_time >= (float(pf.flTime) if type == 14 else countdown() - float(pf.flTime)):
+						counts[int(cb.dwUID)] = 1
+						print("quest: phase %d: %s" % [current, "%.0f s have passed" % float(pf.flTime) if type == 14 else "%.0f s of its countdown are left" % float(pf.flTime)])
+						_post(-1, {})
+						return true
+	return false
+
+
+# Whether the phase goes on by a countdown that still runs (the bot waits for it).
+func counting_down() -> bool:
+	return current >= 0 and (phases[current].get("arCallbackSets", []) as Array).any(func(cs):
+		return not (cs.get("ptLink", []) as Array).is_empty() and (cs.get("arCallbacks", []) as Array).any(func(cb):
+			return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 66 and int(counts.get(int(cb.dwUID), 0)) == 0))
+
+
+## Seconds the phase's countdown lasts. No field with its length was found: OURS, the rule, or the longest time the
+## phase names if that is longer.
+func countdown() -> float:
+	var length: float = Rules.num("quests.timed_phase_seconds", 30.0)
+	for cs in phases[current].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 66:
+				for f in cb.tScriptMessageMap.get("arEventFilters", []):
+					for pf in f.get("pMessageFilter", []):
+						if pf is Dictionary:
+							length = maxf(length, float(pf.get("flTime", 0.0)))
+	return length
+
+
+# QD4f. Event 52 (a place reached) says who by its first filter and where by its second: the player, an actor, or the
+# person of a marker ("follow Meshif to the shelter", 574671 phase 452, callback 486: 580270:30 at 580270:139). The marker
+# of that person, or "".
+func _sent_to(cb: Dictionary) -> Array:
+	var mm: Dictionary = cb.get("tScriptMessageMap", {})
+	if int(mm.get("eEventType", -1)) != 52:
+		return []
+	var keys := []
+	for f in mm.get("arEventFilters", []):
+		for pf in f.get("pMessageFilter", []):
+			if pf is Dictionary and pf.has("tMarkerHandle") and int(pf.get("eParamType", 0)) == 34:
+				keys.append(_key(pf.tMarkerHandle))
+	return keys if keys.size() == 2 and keys[0] != keys[1] else []
+
+
+# OURS (the game's server walks them): each such person sets out as the phase begins. The event is posted when they are
+# there; where no way leads there, or nobody stands at the marker, when the hero is (_process).
+var _walkers := {}      # the person's marker -> the actor on their way
+func _send(uid: int) -> void:
+	_walkers = {}
+	if hero == null or hero.get("ambient") == null:
+		return
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var to := _sent_to(cb)
+			if to.is_empty() or _walkers.has(to[0]) or not markers.has(to[0]) or not markers.has(to[1]):
+				continue
+			var who: String = to[0]
+			var place: String = to[1]
+			var a: Dictionary = hero.ambient.actor_at(markers[who].position, LED_MARKER)
+			var dest: Vector3 = markers[place].position
+			if a.is_empty() or not hero.ambient.lead(a, dest):
+				print("quest: phase %d: %s does not walk to %s, %s" % [uid, who, place, "nobody stands there" if a.is_empty() else "no way"])
+				continue
+			_walkers[who] = a
+			Townsfolk.own(a)
+			print("quest: phase %d: actor %d (%s) walks to %s at %s" % [uid, int(a.actor), who, place, dest.snapped(Vector3.ONE * 0.1)])
+			var there := func(led: Dictionary) -> void:
+				if not is_same(led, a) or not is_instance_valid(a.node):
+					return
+				markers[who].position = (a.node as Node3D).position
+				_one_only(who, a, place)
+				if is_same(_walkers.get(who), a):
+					_walkers.erase(who)
+				print("quest: %s stands at %s" % [who, (a.node as Node3D).position.snapped(Vector3.ONE * 0.1)])
+				if current == uid:
+					_post(52, {"marker": place, "who": who})
+			hero.ambient.led.connect(there, CONNECT_REFERENCE_COUNTED)
+
+
+# The files may have the same person stand at the place already, in that place's own stance (577564:62, 64 and 68 at the
+# sandstorm's three shelters). OURS: that one is then the person, and who walked there goes.
+func _one_only(who: String, walker: Dictionary, place: String) -> bool:
+	var at: Vector3 = markers[place].position
+	for b in hero.ambient.actors:
+		if is_same(b, walker) or int(b.get("actor", -1)) != int(walker.actor) or not is_instance_valid(b.node) or not (b.node as Node3D).visible:
+			continue
+		if (b.node as Node3D).position.distance_to(at) <= reach_of(String(markers[place].name)):
+			markers[who].position = (b.node as Node3D).position
+			if is_instance_valid(walker.node):
+				(walker.node as Node3D).visible = false
+				walker.leading = false
+			return true
+	return false
+
+
 func _marker_of(cb: Dictionary) -> String:
+	var to := _sent_to(cb)
+	if not to.is_empty():
+		return to[1]
 	for f in cb.get("tScriptMessageMap", {}).get("arEventFilters", []):
 		for pf in f.get("pMessageFilter", []):
 			if pf is Dictionary and pf.has("tMarkerHandle"):
@@ -1647,7 +1759,8 @@ func _matches(mm: Dictionary, params: Dictionary) -> bool:
 		for pf in f.get("pMessageFilter", []):
 			if not (pf is Dictionary):
 				continue
-			if pf.has("tMarkerHandle") and int(pf.get("eParamType", 0)) == 34 and _key(pf.tMarkerHandle) != params.get("marker", ""):
+			if pf.has("tMarkerHandle") and int(pf.get("eParamType", 0)) == 34 and _key(pf.tMarkerHandle) != params.get("marker", "") \
+					and not (params.has("who") and params.who == _key(pf.tMarkerHandle)):
 				return false
 			if pf.has("snoLevelArea") and _sno(pf.snoLevelArea) != int(params.get("level_area", -2)):
 				return false
@@ -2013,6 +2126,9 @@ func _process(_dt: float) -> void:
 	if current < 0 or hero == null or talking:
 		return
 	var at: Vector3 = hero.position
+	_phase_time += _dt
+	if _time_told():
+		return
 	_look51 = 0.25 if _look51 <= 0.0 else _look51 - _dt
 	if _look51 <= 0.0:
 		if _foes_ahead:
@@ -2056,6 +2172,14 @@ func _process(_dt: float) -> void:
 				continue
 			var m: Dictionary = markers[mk]
 			var d := Vector2(at.x - m.position.x, at.y - m.position.y).length()
+			var sent := _sent_to(cb)
+			if not sent.is_empty():      # (somebody else is to come there)
+				if d <= reach_of(String(m.name)) and int(counts.get(int(cb.dwUID), 0)) == 0 \
+						and (not _walkers.has(sent[0]) or _one_only(sent[0], _walkers[sent[0]], mk) or not is_instance_valid(_walkers[sent[0]].node)):
+					_walkers.erase(sent[0])
+					_post(52, {"marker": mk, "who": sent[0]})
+					return
+				continue
 			if (type == 52 or type == 60) and d <= reach_of(String(m.name)) and int(counts.get(int(cb.dwUID), 0)) == 0:
 				_post(type, {"marker": mk, "groups": _group_marks.keys().filter(func(g): return mk in _group_marks[g])})
 				return

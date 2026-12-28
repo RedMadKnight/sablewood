@@ -584,7 +584,8 @@ var _trod := {}
 
 
 func _walk(hero, r, dt: float) -> void:
-	_still += dt
+	# (a countdown is sat out; someone who walks to a place has time to come there)
+	_still += 0.0 if r.counting_down() else dt * (0.25 if not r._walkers.is_empty() else 1.0)
 	_asked -= dt
 	var g := _goal(hero, r)
 	if g.is_empty():

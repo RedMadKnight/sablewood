@@ -172,6 +172,10 @@ func drop_holder(holder: Node3D) -> int:
 		if int(a.get("holder", 0)) != id:
 			keep.append(a)
 			continue
+		if a.get("leading", false) and is_instance_valid(a.node):   # on the way to a place the quest waits for them at
+			a.holder = 0
+			keep.append(a)
+			continue
 		n += 1
 		for sno in doors.keys():
 			if is_same(doors[sno], a):
