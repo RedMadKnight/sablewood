@@ -218,8 +218,16 @@ static func layout_mark(d: Dictionary) -> int:
 
 
 ## The scenes whose layers these marker sets are: a scene's layer is named "<scene> (<layer>)". The chains' quests name
-## 113 of them (90 with a label), beside 260 of the subzones' own.
+## 113 of them (90 with a label), beside 260 of the subzones' own. A scene named anew keeps its layers' old name
+## (TT_Step_City_to_Protodun_Jail_NSEW_01 holds "TT_StepCity_ProtoDunJail_NSEW_01 (...)"): told by the scene's list.
 static var _scene_ids := {}
+static var _renamed = null   # {a layer's name before " (", or its id: the scene}, storage.renamed_layers
+static func _renamed_of(storage) -> Dictionary:
+	if _renamed == null:
+		_renamed = storage.renamed_layers() if storage.has_method("renamed_layers") else {}
+	return _renamed
+
+
 static func tile_scenes(storage, named: Array) -> Array:
 	if _scene_ids.is_empty():
 		for e in storage.toc_entries(33):
@@ -227,7 +235,11 @@ static func tile_scenes(storage, named: Array) -> Array:
 	var out := []
 	for ms in named:
 		var name := String(storage.sno_info(int(ms)).get("name", ""))
-		var scene := int(_scene_ids.get(name.substr(0, maxi(name.rfind(" ("), 0)), -1))
+		var base := name.substr(0, maxi(name.rfind(" ("), 0))
+		var scene := int(_scene_ids.get(base, -1))
+		if scene <= 0 and name != "":
+			var others := _renamed_of(storage)
+			scene = int(others.get(int(ms), others.get(base, -1) if base != "" else -1))
 		if scene > 0 and not (scene in out):
 			out.append(scene)
 	return out
@@ -278,8 +290,10 @@ static func _unlisted(storage, rooms: Array, own: Dictionary) -> Dictionary:
 	var out := {}
 	var starts := {}      # "<scene> (": [variants]
 	for v in own:
-		var name := String(storage.sno_info(int(rooms[int(v) - 1][0])).get("name", "")) + " ("
-		starts[name] = (starts.get(name, []) as Array) + [int(v)]
+		var scene := int(rooms[int(v) - 1][0])
+		var others := _renamed_of(storage)
+		for base in [String(storage.sno_info(scene).get("name", ""))] + others.keys().filter(func(k): return k is String and int(others[k]) == scene):
+			starts[base + " ("] = (starts.get(base + " (", []) as Array) + [int(v)]
 	if starts.is_empty():
 		return out
 	for e in storage.toc_entries(24):
@@ -657,12 +671,14 @@ static func areas_at(areas: Array, p: Vector3) -> Array:
 
 ## The portal within its reach of `p` that leads out (to the world the player came from, or to a
 ## named world), {} when none. `holds`: Callable(condition sno) -> bool for a portal shown by a
-## condition.
+## condition, and for those its marker set stands under (`layers_if`).
 static func portal_at(portals: Array, p: Vector3, holds: Callable) -> Dictionary:
 	for g in portals:
 		if (g.position as Vector3).distance_to(p) > float(g.radius):
 			continue
 		if int(g.condition) > 0 and not bool(holds.call(int(g.condition))):
+			continue
+		if (g.get("layers_if", []) as Array).any(func(c): return not bool(holds.call(int(c)))):
 			continue
 		return g
 	return {}

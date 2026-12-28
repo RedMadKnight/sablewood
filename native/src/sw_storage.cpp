@@ -1622,6 +1622,52 @@ PackedInt32Array SwStorage::dungeon_tiles(int id) {
 	return out;
 }
 
+// Layers of the pools' scenes that do not bear their scene's name: TT_Step_City_to_Protodun_Jail_NSEW_01 lists
+// "TT_StepCity_ProtoDunJail_NSEW_01 (Merged)". {the name before " (", or a marker set's id: the scene}; a name that is
+// a scene's, and a set more scenes list, are left out.
+Dictionary SwStorage::renamed_layers() {
+	Dictionary d;
+	auto s = sno();
+	if (!s || !defs_ || !storage_) return d;
+	try {
+		if (!dungeon_) {
+			auto c = std::make_shared<DungeonCache>();
+			c->edges = sw::dungeon::dungeon_edges(*storage_);
+			c->tiles = std::make_unique<sw::dungeon::SceneTileCache>(*s, *defs_);
+			dungeon_ = c;
+		}
+		auto &c = *static_cast<DungeonCache *>(dungeon_.get());
+		std::map<int32_t, std::set<int32_t>> by_set;
+		std::map<std::string, std::map<int32_t, std::set<int32_t>>> by_name;
+		for (auto &kv : c.edges) {
+			if (kv.second.group != 24) continue;
+			auto scene = s->toc().by_id(kv.first), layer = s->toc().by_id(kv.second.id);
+			if (!scene || scene->group != 33 || !layer) continue;
+			by_set[kv.second.id].insert(kv.first);
+			size_t cut = layer->name.rfind(" (");
+			if (cut != std::string::npos && cut > 0) by_name[layer->name.substr(0, cut)][kv.first].insert(kv.second.id);
+		}
+		for (auto &kv : by_name) {
+			if (s->toc().by_name(33, kv.first)) continue;
+			int32_t best = 0;
+			size_t most = 0;
+			for (auto &o : kv.second)
+				if (o.second.size() > most) best = o.first, most = o.second.size();
+			d[S(kv.first)] = best;
+		}
+		for (auto &kv : by_set) {
+			if (kv.second.size() != 1) continue;
+			auto scene = s->toc().by_id(*kv.second.begin()), layer = s->toc().by_id(kv.first);
+			size_t cut = layer->name.rfind(" (");
+			std::string base = cut == std::string::npos ? layer->name : layer->name.substr(0, cut);
+			if (base != scene->name && !s->toc().by_name(33, base)) d[kv.first] = scene->id;
+		}
+	} catch (const std::exception &e) {
+		error_ = e.what();
+	}
+	return d;
+}
+
 Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimeter, int mask_open, float rise_min, const PackedInt32Array &must) {
 	Dictionary d;
 	auto s = sno();
@@ -3050,6 +3096,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_stand", "p", "reach"), &SwStorage::nav_stand, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("watch_reads", "report"), &SwStorage::watch_reads);
 	ClassDB::bind_method(D_METHOD("dungeon_tiles", "id"), &SwStorage::dungeon_tiles);
+	ClassDB::bind_method(D_METHOD("renamed_layers"), &SwStorage::renamed_layers);
 	ClassDB::bind_method(D_METHOD("layers_naming", "numbers"), &SwStorage::layers_naming);
 	ClassDB::bind_method(D_METHOD("prefabs_naming", "sno", "layers"), &SwStorage::prefabs_naming, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("nav_reach", "from", "to"), &SwStorage::nav_reach);

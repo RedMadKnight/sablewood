@@ -252,6 +252,7 @@ public:
 						  const godot::Dictionary &extra = godot::Dictionary());
 	godot::PackedInt32Array prefabs_naming(int sno, bool layers = false);
 	godot::PackedInt32Array dungeon_tiles(int id);
+	godot::Dictionary renamed_layers();
 	godot::Dictionary layers_naming(const godot::PackedInt64Array &numbers);
 	godot::PackedVector3Array nav_reach(godot::Vector3 from, godot::Vector3 to);
 	godot::String nav_column(godot::Vector3 at, int below, int above);

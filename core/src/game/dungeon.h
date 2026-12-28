@@ -128,6 +128,18 @@ public:
 	Generator(const std::vector<Tile> &tiles, const Params &p) : t_(tiles), p_(p) {
 		for (auto &t : t_)
 			if (t.set && !t.joins) sets_.insert(t.set);
+		// Two sets that only a tile bigger than a cell joins (Guulrahn's town and jail: TT_Step_City_to_Protodun_Jail_
+		// NSEW_01, 64 x 64 m): the main path leads through it (big_). With three sets or more such a tile is not used.
+		bool small = false;
+		for (size_t k = 0; k < t_.size(); ++k) {
+			if (!t_[k].joins || sets_.size() != 2) continue;
+			bool both = true;
+			for (int32_t s : sets_) both &= std::count(t_[k].exit_set.begin(), t_[k].exit_set.end(), s) > 0;
+			if (!both) continue;
+			if (t_[k].w > 1 || t_[k].h > 1) big_.push_back(k);
+			else small = true;
+		}
+		if (small) big_.clear();
 	}
 
 	// Tries the parameters as given, then without branches, then with the end room straight on
@@ -173,6 +185,7 @@ private:
 	const std::vector<Tile> &t_;
 	Params p_;
 	std::set<int32_t> sets_;
+	std::vector<size_t> big_;   // the tiles bigger than a cell that join its two sets, when no one-cell tile does
 	bool zoned_ = false;
 
 	bool in_zone(size_t k, int32_t z) const { return !zoned_ || !z || !t_[k].set || t_[k].set == z; }
@@ -219,6 +232,56 @@ private:
 	// Returns the placed index or -1.
 	int attach_end(Layout &l, std::map<std::pair<int, int>, int> &link, Role r, int pi, int pj, Rng &rng) const {
 		return attach_one(l, link, of(r), pi, pj, rng);
+	}
+	// Goes on from the path's last cell through a tile that joins its two sets: the cell behind it is the path's next,
+	// and every cell so far is of the set he comes from. The side he leaves the tile by, -1 when none fits.
+	int through_big(Layout &l, std::map<std::pair<int, int>, int> &link, std::vector<std::pair<int, int>> &path, int32_t from, size_t &placed, Rng &rng) const {
+		struct Way {
+			size_t k;
+			int in, out;
+		};
+		std::vector<Way> ways;
+		for (size_t k : big_)
+			for (int a = 0; a < 4; ++a)
+				for (int b = 0; b < 4; ++b) {
+					const Tile &t = t_[k];
+					if (a == b || !(t.mask & bit_of_side(a)) || !(t.mask & bit_of_side(b))) continue;
+					const int32_t sa = t.exit_set[size_t(a)], sb = t.exit_set[size_t(b)];
+					if (sa && sb && sa != sb && (!from || sa == from)) ways.push_back({k, a, b});
+				}
+		for (int n = int(ways.size()); n > 1; --n) std::swap(ways[size_t(n - 1)], ways[size_t(rng.below(n))]);
+		auto [pi, pj] = path.back();
+		for (auto &w : ways) {
+			const Tile &t = t_[w.k];
+			int i = pi - DI[w.in], j = pj - DJ[w.in];
+			const int seg = t.exit_seg[size_t(w.in)];
+			if (w.in == XM) j -= seg;
+			else if (w.in == XP) i -= t.w - 1, j -= seg;
+			else if (w.in == YM) i -= seg;
+			else i -= seg, j -= t.h - 1;
+			if (!free_rect(l, i, j, t.w, t.h)) continue;
+			bool room = true;
+			std::array<std::pair<int, int>, 4> outer;
+			for (int s = 0; s < 4 && room; ++s) {
+				if (!(t.mask & bit_of_side(s))) continue;
+				int a, b;
+				door(t, i, j, s, outer[size_t(s)].first, outer[size_t(s)].second, a, b);
+				if (s != w.in && l.cell_owner.count(outer[size_t(s)])) room = false;
+			}
+			if (!room) continue;
+			placed = l.placed.size();
+			put(l, t_, w.k, i, j);
+			for (auto &c : path) l.zone[c] = t.exit_set[size_t(w.in)];
+			for (int s = 0; s < 4; ++s) {
+				if (!(t.mask & bit_of_side(s))) continue;
+				l.cell_owner[outer[size_t(s)]] = -1;
+				link[outer[size_t(s)]] |= bit_of_side(opposite(s));
+				l.zone[outer[size_t(s)]] = t.exit_set[size_t(s)];
+			}
+			path.push_back(outer[size_t(w.out)]);
+			return w.out;
+		}
+		return -1;
 	}
 	int attach_one(Layout &l, std::map<std::pair<int, int>, int> &link, std::vector<size_t> c, int pi, int pj, Rng &rng) const {
 		for (int n = int(c.size()); n > 1; --n) std::swap(c[size_t(n - 1)], c[size_t(rng.below(n))]);
@@ -344,7 +407,20 @@ private:
 		l.cell_owner[{ci, cj}] = -1;  // reserved for a one-cell tile
 
 		// 2. main path: a self-avoiding random walk
+		const bool big = zoned_ && !big_.empty() && p_.main_length >= 4;
+		const int big_step = big ? 2 + rng.below(p_.main_length - 3) : -1;   // (two cells before it and two after it, at least)
+		int big_out = -1;         // the side the path leaves that tile by
+		size_t big_at = 0, big_placed = 0;   // the path's first cell behind it; its place in l.placed
 		for (int step = 1; step < p_.main_length; ++step) {
+			if (step == big_step) {
+				big_at = path.size();
+				big_out = through_big(l, link, path, t_[ek].set, big_placed, rng);
+				if (big_out < 0) {
+					l.notes.push_back("no place for the tile that joins its two sets");
+					return l;
+				}
+				continue;
+			}
 			auto [pi, pj] = path.back();
 			int order[4] = {0, 1, 2, 3};
 			for (int n = 4; n > 1; --n) std::swap(order[n - 1], order[rng.below(n)]);
@@ -354,6 +430,7 @@ private:
 				if (l.cell_owner.count({ni, nj})) continue;
 				connect(pi, pj, s);
 				l.cell_owner[{ni, nj}] = -1;
+				if (big_out >= 0) l.zone[{ni, nj}] = zone_at(l, pi, pj);
 				path.push_back({ni, nj});
 				moved = true;
 				break;
@@ -377,7 +454,12 @@ private:
 				(r.apart ? apart : t_[k].exits() == 1 || t_[k].w > 1 || t_[k].h > 1 ? own_ends : own_cells).push_back({k, r, order});
 			};
 			std::set<int32_t> had{t_[ek].id};
+			if (big_out >= 0) had.insert(t_[l.placed[big_placed].tile].id);
 			for (auto &r : p_.rooms) {
+				if (big_out >= 0 && r.tile == t_[l.placed[big_placed].tile].id) {
+					l.placed[big_placed].variant = r.variant;
+					continue;
+				}
 				if (r.tile == t_[ek].id) {
 					l.placed[0].variant = r.variant;
 					continue;
@@ -396,7 +478,7 @@ private:
 			if (at >= 0) to.placed[size_t(at)].variant = own.room.variant;
 			return at;
 		};
-		if (zoned_) {
+		if (zoned_ && big_out < 0) {
 			std::set<int32_t> need, ends;
 			bool any_end = false;
 			auto end_of = [&](size_t k) { t_[k].set ? (void)ends.insert(t_[k].set) : (void)(any_end = true); };
@@ -420,6 +502,13 @@ private:
 			// (of its own rooms a boss's is the end)
 			for (size_t n = 0; n < own_ends.size(); ++n)
 				if (t_[own_ends[n].k].role == Role::Boss) std::swap(own_ends[n], own_ends.back()), want = Role::Arena;
+			// (behind the tile that joins two sets the last room is one of the second set)
+			if (want != Role::Boss && big_out >= 0)
+				for (size_t n = own_ends.size(); n-- > 0;)
+					if (in_zone(own_ends[n].k, zone_at(l, pi, pj))) {
+						std::rotate(own_ends.begin() + long(n), own_ends.begin() + long(n) + 1, own_ends.end());
+						break;
+					}
 			if (want != Role::Boss && !own_ends.empty()) {
 				if (attach_own(l, link, own_ends.back(), pi, pj, rng) < 0) {
 					l.notes.push_back("no room for its own end room");
@@ -440,6 +529,13 @@ private:
 				bool more = false;
 				for (auto &o : own_cells) more |= p_.ordered && own.order >= 0 && o.order > own.order;
 				size_t at = 1 + size_t(rng.below(more ? std::max(1, (int(path.size()) - 2) / 2) : int(path.size()) - 2));
+				if (big_out >= 0) {   // (among the cells of its own set)
+					std::vector<size_t> fit;
+					for (size_t c = 1; c + 1 < path.size(); ++c)
+						if (in_zone(own.k, zone_at(l, path[c].first, path[c].second))) fit.push_back(c);
+					if (fit.empty()) break;
+					at = fit[size_t(rng.below(int(more ? (fit.size() + 1) / 2 : fit.size())))];
+				}
 				auto [pi, pj] = path[at];
 				if (l.cell_owner[path[at]] != -1) continue;   // (a tile that joins two sets)
 				done = attach_own(l, link, own, pi, pj, rng) >= 0;
@@ -487,13 +583,22 @@ private:
 			--left;
 			std::vector<size_t> fit;
 			// not before the way to a room beside the path that the quest comes to first (a hall may be shut till its fight is over)
-			size_t first = from;
+			// (one no quest names has no order: with a tile between two sets its own may lie before the others)
+			size_t first = big_out >= 0 && own.order < 0 ? 0 : from;
 			for (auto &b : beside)
 				if (p_.ordered && own.order > b.first) first = std::max(first, b.second + 1);
 			for (size_t c = first; c < path.size(); ++c) {
-				if (l.cell_owner[path[c]] != -1 || link[path[c]] != t_[own.k].mask) continue;
+				if (l.cell_owner[path[c]] != -1) continue;
+				// (with a tile between two sets few cells are left to each: a way more is opened where there is room)
+				bool ways = link[path[c]] == t_[own.k].mask;
+				if (!ways && big_out >= 0 && !(link[path[c]] & ~t_[own.k].mask)) {
+					ways = true;
+					for (int s = 0; s < 4; ++s)
+						if (t_[own.k].mask & ~link[path[c]] & bit_of_side(s)) ways &= !l.cell_owner.count({path[c].first + DI[s], path[c].second + DJ[s]});
+				}
+				if (!ways) continue;
 				if (!in_zone(own.k, zone_at(l, path[c].first, path[c].second))) continue;
-				int side = opposite(es);
+				int side = big_out >= 0 && c == big_at ? opposite(big_out) : opposite(es);
 				if (c > 0)
 					for (int s = 0; s < 4; ++s)
 						if (path[c].first + DI[s] == path[c - 1].first && path[c].second + DJ[s] == path[c - 1].second) side = s;
@@ -506,6 +611,13 @@ private:
 			}
 			size_t at = fit[size_t(rng.below(int(fit.size() > left ? fit.size() - left : 1)))];
 			auto c = path[at];
+			for (int s = 0; s < 4; ++s) {
+				if (!(t_[own.k].mask & ~link[c] & bit_of_side(s))) continue;
+				std::pair<int, int> o{c.first + DI[s], c.second + DJ[s]};
+				connect(c.first, c.second, s);
+				l.cell_owner[o] = -1;
+				l.zone[o] = zone_at(l, c.first, c.second);
+			}
 			l.cell_owner[c] = int(l.placed.size());
 			l.placed.push_back({own.k, c.first, c.second, own.room.variant});
 			if (own.room.variant) from = at + 1;
