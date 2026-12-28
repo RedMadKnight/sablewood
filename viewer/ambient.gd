@@ -99,7 +99,7 @@ func add(items: Array) -> Dictionary:
 			# "attack1", "attack2"...: its further attacks (combat.gd monster().attacks' "slot")
 			for k in clips:
 				if k in ["idle", "walk", "run", "open", "death", "hit", "stunned"] or String(k).begins_with("attack"):
-					var anim: Animation = ClipAnim.build(clips[k], node, skel)[0]
+					var anim := _anim_of(int(a.actor), String(k), clips[k], node, skel)
 					anim.loop_mode = Animation.LOOP_LINEAR if k in ["idle", "walk", "run", "stunned"] else Animation.LOOP_NONE
 					lib.add_animation(k, anim)
 			player.add_animation_library("", lib)
@@ -128,18 +128,35 @@ func add(items: Array) -> Dictionary:
 	# which actors stand in the world, by name (for checks)
 	var names := {}
 	for a in actors.slice(first):
-		var nm := String((storage.sno_info(int(a.actor)) as Dictionary).get("name", str(a.actor)))
+		var nm: String = storage.sno_name(int(a.actor))
+		if nm == "":
+			nm = str(a.actor)
 		names[nm] = int(names.get(nm, 0)) + 1
 	print("ambient: actors by name: ", names)
 	# the people (generated NPCs): where each stands, whether it is drawn, how much it wears
 	for a in actors.slice(first):
-		var nm := String((storage.sno_info(int(a.actor)) as Dictionary).get("name", ""))
+		var nm: String = storage.sno_name(int(a.actor))
 		if nm.begins_with("NPC_"):
 			var n: Node3D = a.node
 			print("ambient: %s at %s, %s, %d meshes, %d skeletons" % [nm, n.position.snapped(Vector3.ONE * 0.1),
 				"shown" if n.is_visible_in_tree() else "hidden", n.find_children("*", "MeshInstance3D", true, false).size(),
 				n.find_children("*", "Skeleton3D", true, false).size()])
 	return stats
+
+
+# An actor's clip as an animation: one for all of its kind that stand (18 grunts each made its own ten). None is changed
+# once made: a death by another kind of blow is put into the one body's library in its place (_death_of).
+var _anims := {}         # "actor|clip|the skeleton's path" -> WeakRef
+func _anim_of(actor: int, clip_name: String, clip: Dictionary, node: Node3D, skel: Skeleton3D) -> Animation:
+	if actor <= 0:
+		return ClipAnim.build(clip, node, skel)[0]
+	var key := "%d|%s|%s|%d" % [actor, clip_name, node.get_path_to(skel), skel.get_bone_count()]
+	var had: WeakRef = _anims.get(key)
+	var anim: Animation = had.get_ref() if had != null else null
+	if anim == null:
+		anim = ClipAnim.build(clip, node, skel)[0]
+		_anims[key] = weakref(anim)
+	return anim
 
 
 # The actors that came with `holder` (a chunk left behind, scenes.gd) are freed.

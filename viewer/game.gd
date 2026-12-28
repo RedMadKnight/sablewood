@@ -616,6 +616,44 @@ func kept_var(key: String, make: Callable):
 	return v
 
 
+# As kept_var, for what may be worked out another way later: the value is kept with `mark`, and one kept under another mark
+# is made again in its place. One with nothing in it ({}, []) is not kept: the read may have failed.
+func kept_as(key: String, mark: String, make: Callable):
+	var path := cache_dir().path_join(key.validate_filename() + ".varz")
+	if FileAccess.file_exists(path):
+		var f := FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
+		if f != null:
+			var b := f.get_buffer(f.get_length())
+			var had = bytes_to_var(b) if not b.is_empty() else null
+			if had is Array and had.size() == 2 and had[0] is String and had[0] == mark:
+				return had[1]
+	var v = make.call()
+	if (v is Dictionary or v is Array) and v.is_empty():
+		return v
+	var w := FileAccess.open_compressed(path, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
+	if w != null:
+		w.store_buffer(var_to_bytes([mark, v]))
+	return v
+
+
+# A mark for kept_as: of the scripts (of viewer/) that work the value out, so that a changed script makes it again.
+var _code_marks := {}
+var _code_lock := Mutex.new()
+func code_mark(scripts: Array) -> String:
+	var k := "|".join(scripts)
+	_code_lock.lock()
+	if not _code_marks.has(k):
+		var all := ""
+		for s in scripts:
+			for end in [".gd", ".gdc"]:   # (an exported game has the second)
+				if FileAccess.file_exists("res://viewer/" + String(s) + end):
+					all += FileAccess.get_md5("res://viewer/" + String(s) + end)
+		_code_marks[k] = all.md5_text()
+	var mark: String = _code_marks[k]
+	_code_lock.unlock()
+	return mark
+
+
 # A picture as a value kept_var can keep, and back (null for none).
 func img_pack(img: Image) -> Dictionary:
 	if img == null or img.is_empty():
