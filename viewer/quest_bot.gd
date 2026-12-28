@@ -260,17 +260,22 @@ func _wanted(r, beside := false) -> Array:
 		return []
 	var into_world: bool = r._wanted_world(uid) > 0
 	var for_item: bool = r.phases[uid].get("arCallbackSets", []).any(func(cs): return cs.get("arCallbacks", []).any(func(c): return _type(c) == 18 and int(r.counts.get(int(c.dwUID), 0)) == 0))
+	# what a counter (event 42) counts leads on as the counter does, as long as that wants more
+	var counted := func(c):
+		var sum: Dictionary = r._sum_of(c)
+		return not sum.is_empty() and int(r.counts.get(int(sum.dwUID), 0)) < int(sum.get("nNeeded", 1))
 	for cs in r.phases[uid].get("arCallbackSets", []):
 		var open := []
 		for cb in cs.get("arCallbacks", []):
 			if int(r.counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)):
 				open.append(cb)
 		if not open.is_empty():
+			var leads: bool = not (cs.get("ptLink", []) as Array).is_empty() or open.any(counted)
 			var shown := open.any(func(c): return int(c.get("eIndicatorType", -1)) == 2)
 			# (a gate beside "enter the world W" is not shown itself: the mark is on that)
-			if beside and not shown and (cs.get("ptLink", []) as Array).is_empty() and not open.any(func(c): return _type(c) == 32 and (into_world or for_item)):
+			if beside and not shown and not leads and not open.any(func(c): return _type(c) == 32 and (into_world or for_item)):
 				continue
-			sets.append({"cbs": open, "rank": (0 if not (cs.get("ptLink", []) as Array).is_empty() else 100) + (0 if shown else 10) + open.size()})
+			sets.append({"cbs": open, "rank": (0 if leads else 100) + (0 if shown else 10) + open.size()})
 	sets.sort_custom(func(a, b): return a.rank < b.rank)
 	var out := []
 	for s in sets:

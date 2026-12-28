@@ -110,7 +110,7 @@ An objective (an element of `arCallbacks`) has:
 | 18 | 430 | Item, Player | an item is had: picked up, or given by the thing that is used |
 | 23 | | Item, MarkerHandle | an item is bought from the vendor at the marker (654109 phase 5, whose text says "buy") |
 | 10 | | Conversation, MarkerHandle | a conversation begins |
-| 42 | | none | HYPOTHESIS: so many other callbacks of the phase have had their event; each of those names it in `unk_9c1ea4f` (QD4a) |
+| 42 | | none | so many events of the phase's callbacks of flags 4 (QD4a) |
 | 45 | | ActorGroup | the last living member of an actor group falls |
 | 92 | | World, LevelArea | the boss of the level area is beaten (HYPOTHESIS: 5 of its 7 uses in the `QST_` quests read name an area ending in `_Boss`); an area the world of tiles has no volume of is taken to be where the boss fell (ours) |
 | 51 | | MarkerHandle, FloatRangeEntered | the player comes within a distance |
@@ -118,7 +118,7 @@ An objective (an element of `arCallbacks`) has:
 | 49 | 479 | World, Player | a player enters a world |
 | 87 | 381 | Subzone | a subzone event |
 
-**QD4a. A counter over several callbacks (event 42).** A callback of event 42 has no filter; other callbacks of the phase name its `dwUID` in their field `unk_9c1ea4f`. Of 362 such callbacks in all quests 279 are named so, 181 of them by at least as many as they need (`nNeeded`). In quest 447920, phase 170, three statues (event 32, each once) name a callback that needs 3 and whose header reads "({DONE}/{NEEDED})". The viewer adds each of their events, up to what they need themselves (HYPOTHESIS: 98 callbacks need more than that gives), and writes `{DONE}` and `{NEEDED}` into the header.
+**QD4a. A counter over several callbacks (event 42).** A callback of event 42 has no filter. It counts the events of the phase's callbacks whose `dwFlags` hold 4. Read from all 3750 quests, 362 such counters: with that rule 135 need exactly as many as their callbacks give together, 209 fewer, 8 more, and 10 have none. `unk_9c1ea4f` only names the callback on whose line the progress is shown (HYPOTHESIS): 485695, phase 139, needs 3, has three papers to read (event 32, flags 4) that name nothing, and a sphere to enter (event 52, flags 35) that names the counter; 1004262, phase 14, has three finds with the flag that name nothing of the phase and three without it that name the counter. HYPOTHESIS: a callback counts up to its own `nNeeded`, or without end when its flags hold 1 too (the 8 that need more than the sum all have such callbacks). OURS: a counter with no callback of the flag 4 in its phase counts those that name it (3 of the 10 have such); with two counters the named one counts. The viewer writes `{DONE}` and `{NEEDED}` into the header.
 
 **QD4b. A place told by an actor group.** Events 52, 60, 32, 78 and 84 may name a group (`gbidActorGroup`) in place of a marker: the place is a marker of the layers read whose `ptServerData[].arActorGroups` holds it (phase 149 of quest 577793: a trigger of 8 m in the layer of an arena). The viewer takes the nearest.
 

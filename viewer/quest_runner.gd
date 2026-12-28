@@ -1087,11 +1087,11 @@ func _post(type: int, params: Dictionary) -> void:
 			if int(mm.get("eEventType", -1)) == type and _matches(mm, params):
 				counts[int(cb.dwUID)] = int(counts.get(int(cb.dwUID), 0)) + 1
 				asked = asked or storage.callback_watched(quest_id, int(cb.dwUID))
-				# Event 42 is no event of the world: it counts those of the callbacks that name it (field 9c1ea4f):
-				# the three statues of 447920, phase 170. HYPOTHESIS: each of their events is one, up to what they
-				# need (181 of the 362 need no more than they have such callbacks, 98 need more).
+				# Event 42 is no event of the world: it counts those of the phase's callbacks of dwFlags 4 (QD4a): the
+				# three statues of 447920, phase 170, the three papers of 485695, phase 139. HYPOTHESIS: each of their
+				# events is one, up to what they need, or without end with the flag 1.
 				var sum := _sum_of(cb)
-				if not sum.is_empty() and int(counts[int(cb.dwUID)]) <= int(cb.get("nNeeded", 1)):
+				if not sum.is_empty() and (int(cb.get("dwFlags", 0)) & 1 or int(counts[int(cb.dwUID)]) <= int(cb.get("nNeeded", 1))):
 					counts[int(sum.dwUID)] = int(counts.get(int(sum.dwUID), 0)) + 1
 					asked = asked or storage.callback_watched(quest_id, int(sum.dwUID))
 					progressed.emit(header())
@@ -1164,13 +1164,24 @@ func _open_doors_of(mk: String) -> void:
 
 # The event 42 callback of the phase that counts this one's events, or {}.
 func _sum_of(cb: Dictionary) -> Dictionary:
-	var to := int(cb.get("unk_9c1ea4f", 0))
-	if to > 0:
-		for cs in phases[current].get("arCallbackSets", []):
-			for c in cs.get("arCallbacks", []):
-				if int(c.dwUID) == to and int(c.get("tScriptMessageMap", {}).get("eEventType", -1)) == 42:
-					return c
-	return {}
+	var type := func(c): return int(c.get("tScriptMessageMap", {}).get("eEventType", -1))
+	if type.call(cb) == 42 or not phases.has(current):
+		return {}
+	var to := int(cb.get("unk_9c1ea4f", 0))      # (the callback on whose line it is shown: of two counters, that one)
+	var feeds: bool = int(cb.get("dwFlags", 0)) & 4
+	var all := []
+	for cs in phases[current].get("arCallbackSets", []):
+		all.append_array(cs.get("arCallbacks", []))
+	var first := {}
+	for c in all:
+		if type.call(c) != 42:
+			continue
+		if int(c.dwUID) == to:
+			# OURS: a counter nothing of the flag 4 feeds (10 of 362) counts those that name it
+			return c if feeds or not all.any(func(o): return int(o.get("dwFlags", 0)) & 4 and type.call(o) != 42) else {}
+		if first.is_empty():
+			first = c
+	return first if feeds else {}
 
 
 # Whether a phase with no way on has had what ends the quest: every callback of its sets, or a set that gives the
