@@ -276,6 +276,8 @@
 	"items.decimal_mark": {"value": ",", "text": "Przedmioty: znak dziesiętny w liczbach podpowiedzi."},
 	"items.save_wear_step": {"value": 0.0001, "min": 0.000001, "max": 0.01, "step": 0.0001, "text": "Zapis gry: krok, do którego zaokrągla się zużycie przedmiotu (0 = cały, 1 = zużyty) przy zapisie; dzięki niemu ta sama rzecz zapisuje się zawsze tak samo."},
 	"items.drop_legendary_level": {"value": 10, "min": 1, "max": 100, "step": 1, "text": "Łup: od którego poziomu potwora wypada rzecz legendarna (rzadka z wtłoczonym aspektem)."},
+	"items.drop_normal_least": {"value": 0.1, "min": 0, "max": 1, "step": 0.05, "text": "Łup: jaka część wagi zwykłych rzeczy zostaje na wysokich poziomach."},
+	"items.drop_normal_until": {"value": 40, "min": 1, "max": 1000, "step": 1, "text": "Łup: przez ile poziomów zwykłe rzeczy stają się coraz rzadsze (1000 = prawie wcale)."},
 	"items.drop_own_class": {"value": 0.85, "min": 0, "max": 1, "step": 0.05, "text": "Łup: jaka część rzeczy jest dla klasy bohatera (reszta: dla dowolnej klasy)."},
 	"items.drop_quality_legendary": {"value": 1.0, "min": 0, "max": 1000, "step": 1, "text": "Łup: waga jakości legendarnej."},
 	"items.drop_quality_magic": {"value": 30.0, "min": 0, "max": 1000, "step": 1, "text": "Łup: waga jakości magicznej."},

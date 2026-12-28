@@ -607,8 +607,9 @@ func kept_var(key: String, make: Callable):
 		var f := FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
 		if f != null:
 			var b := f.get_buffer(f.get_length())
-			if not b.is_empty():
-				return bytes_to_var(b)
+			var had = bytes_to_var(b) if not b.is_empty() else null
+			if had != null:      # (null: a file cut short, the game was closed while it was written; made again)
+				return had
 	var v = make.call()
 	var w := FileAccess.open_compressed(path, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
 	if w != null:

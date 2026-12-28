@@ -2146,7 +2146,7 @@ func _index_part(budget_usec: int) -> void:
 ##   - a legendary: a rare thing with one of the aspects (group 128) that fit it (aspect_fits).
 ## Ours (rules "items.drop_*"): the kind's weight (weapon, off hand, armour, jewelry), the
 ## quality's weight, how often the thing is for the hero's own class, the level legendaries
-## start at, and how a monster's rank raises the better qualities: `monster` may carry "rarity"
+## start at, how plain things grow rarer with the level, and how a monster's rank raises the better qualities: `monster` may carry "rarity"
 ## (0 a common monster; each step multiplies the weights of magic and better).
 ## `class_sno` <= 0 takes `drop_class` (set it to the hero's class); `seed` < 0 draws anew.
 func drop(level: int, monster := {}, class_sno := -1, seed := -1) -> Dictionary:
@@ -2184,7 +2184,9 @@ func drop(level: int, monster := {}, class_sno := -1, seed := -1) -> Dictionary:
 			break
 	# the quality by its weight (most items are a record per quality: dwFlags has one bit)
 	var better := 1.0 + Rules.num("items.drop_rarity_bonus", 1.0) * rank
-	var quals: Array = [[QUALITY_NORMAL, Rules.num("items.drop_quality_normal", 60.0)],
+	# plain things give way to better ones as the levels go: a hero of level 40 had met eight blows a foe with what fell
+	var plain := maxf(Rules.num("items.drop_normal_least", 0.1), 1.0 - float(level - 1) / maxf(1.0, Rules.num("items.drop_normal_until", 40.0)))
+	var quals: Array = [[QUALITY_NORMAL, Rules.num("items.drop_quality_normal", 60.0) * plain],
 		[QUALITY_MAGIC, Rules.num("items.drop_quality_magic", 30.0) * better],
 		[QUALITY_RARE, Rules.num("items.drop_quality_rare", 9.0) * better]]
 	if level >= Rules.whole("items.drop_legendary_level", 10):
