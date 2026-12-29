@@ -641,8 +641,8 @@ func _followers_ahead() -> void:
 	if not Rules.flag("followers.on", true) or quest <= 0:
 		return
 	while Game.busy:
-		await Game.first_turn
-		await get_tree().process_frame
+		Game.wanted = true
+		await Game.first_turn      # (taken at once: a frame later another job had it, and the picture stayed 17 to 30 s)
 	if view == null or not is_instance_valid(view):
 		return
 	var q = JSON.parse_string(Game.storage.record_json(quest))
@@ -2396,6 +2396,7 @@ func _run_quest(first := false) -> void:
 			runner.area_spots[int(v.level_area)] = v.position
 	runner.areas_now = _areas_in.duplicate()
 	runner.area_ground = _area_ground
+	runner.area_way = _area_way
 	runner.areas_watched = view.get("area_sound") != null and is_instance_valid(view.area_sound)
 	runner.progress = _progress
 	runner.zones = func():
@@ -3485,6 +3486,7 @@ func _autosave(why: String) -> void:
 # A world of a fixed layout as a quest's other world (593914: the Sightless Eye) is read like the quest's own, with the
 # hero at the start his portal names (_enter_fixed_or; Gates.arrival). One the quest does not lead to is not entered.
 
+const HeroWay = preload("res://viewer/hero_way.gd")
 const Gates = preload("res://viewer/world_gates.gd")
 const QuestConditions = preload("res://viewer/quest_conditions.gd")
 const FarWay = preload("res://viewer/far_way.gd")
@@ -4017,7 +4019,7 @@ func _areas_of(p: Vector3) -> Array:
 const AREA_FAR := 150.0   # ours: m to each side looked at
 const AREA_STEP := 5.0
 
-func _area_ground(area: int, nearest := false) -> Array:      # `nearest`: those nearest to the hero first
+func _area_ground(area: int) -> Array:
 	if view == null or not is_instance_valid(view) or view.get("area_sound") == null or not is_instance_valid(view.area_sound) or view.hero == null:
 		return []
 	var from: Vector3 = view.hero.position
@@ -4034,9 +4036,48 @@ func _area_ground(area: int, nearest := false) -> Array:      # `nearest`: those
 					mid += f
 	if out.is_empty():
 		return out
-	mid = from if nearest else mid / out.size()
+	mid /= out.size()
 	out.sort_custom(func(a, b): return mid.distance_squared_to(a) < mid.distance_squared_to(b))
 	return out.slice(0, 12)
+
+
+# The nearest place of a level area that can be walked to from `from`, looked for ring by ring, one a frame. Where the ground
+# that stands has no way there, the area's middle within reach: the hero goes there by the world's map (far_way.gd) as the
+# ground is read, and is in the area before he comes to it. Vector3.INF: there is nothing of the area.
+const AREA_RING := 10.0
+func _area_way(area: int, from: Vector3) -> Vector3:
+	var tried := []
+	for i in range(1, int(AREA_FAR / AREA_RING) + 1):
+		var r := AREA_RING * i
+		var n := maxi(8, int(TAU * r / AREA_RING))
+		for k in n:
+			var p := from + Vector3(r, 0, 0).rotated(Vector3(0, 0, 1), TAU * k / n)
+			if int(view.area_sound.area_at(p)) != area or tried.any(func(t): return Vector2(t.x - p.x, t.y - p.y).length() < AREA_RING * 1.5):
+				continue
+			var f = Game.storage.nav_floor(p, 24)
+			if f == null:
+				continue
+			tried.append(f)
+			if HeroWay.search(Game.storage, from, f, 0.0).reached:
+				return f
+			await get_tree().process_frame
+			if not _stands():
+				return Vector3.INF
+		await get_tree().process_frame
+		if not _stands():
+			return Vector3.INF
+	var mid := Vector3.ZERO
+	for t in tried:
+		mid += t / tried.size()
+	var best := Vector3.INF
+	for t in tried:
+		if best == Vector3.INF or mid.distance_squared_to(t) < mid.distance_squared_to(best):
+			best = t
+	return best
+
+
+func _stands() -> bool:
+	return not _changing and view != null and is_instance_valid(view) and view.get("area_sound") != null and is_instance_valid(view.area_sound)
 
 
 # Whether the quest came to want this world while the hero already stood here: a phase that begins in the gate's reach takes

@@ -188,7 +188,7 @@ An objective (an element of `arCallbacks`) has:
 
 **QD4g. An item a fallen one leaves.** Event 18 waits for an item. In 9 of 3750 quests the phase that waits for it follows a kill (event 0) or the fall of a group (45): the key of the jailer in Guulrahn (449298, phase 119 to 138). No record seen says where such an item comes from. OURS: it comes with the kill.
 
-**QD4j. An area that begins past the phase's place.** Event 50 waits for a level area. In the open world the place the phase keeps may lie outside it: 523697, phase 208, keeps the door of the dungeon, and the area 752911 begins further on, on its scenes' own grids. OURS: there the hero is led on to the nearest place of the area one can walk to; where none is read near by for `quests.area_unread_wait` seconds, the area counts as entered.
+**QD4j. An area that begins past the phase's place.** Event 50 waits for a level area. In the open world the place the phase keeps may lie outside it: 523697, phase 208, keeps the door of the dungeon, and the area 752911 begins further on, on its scenes' own grids. The area begins 5 m from the door, behind a rock. OURS: from the kept place the area is looked for in rings (`prologue.gd` `_area_way`), and the hero is led on to the first place of it he can walk to; when what is loaded has no way there, to the middle of what lies within 150 m, by the world's map. Where nothing of it lies there, the area counts as entered.
 
 **QD4h. A kill told by a marker.** Event 0 may carry a `MarkerHandle` (52 of 3750 quests): the foe that this marker placed (449298 phase 149, the weak wall 892551:3).
 

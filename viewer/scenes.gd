@@ -5450,7 +5450,8 @@ func warm_now(actors: Array) -> void:
 		if Game.busy:
 			Game.wanted = Game.wanted or not free
 			await Game.first_turn
-			await get_tree().process_frame
+			if free:
+				await get_tree().process_frame      # (its own job: what it read is taken over; another's turn is taken at once)
 		if free:
 			return      # (read, or it has nothing to show)
 
