@@ -33,6 +33,7 @@ set(SWCORE_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/game/links.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/game/appearance.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/game/model_export.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/game/vat.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/game/animation.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/game/actor.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/game/scene.cpp

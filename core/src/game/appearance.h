@@ -73,6 +73,7 @@ struct Bone {
 	uint32_t hash = 0;
 	int32_t parent = -1;
 	Transform transform, parent_relative, skinning_inverse;
+	std::string name;  // its own (a piece of a VAT model, vat.h), else empty
 };
 
 struct LookMaterial {
@@ -145,6 +146,7 @@ struct Mesh {
 	bool visible = true;    // the sub-object is drawn in the chosen look
 	std::vector<float> positions, normals, uv0;  // 3, 3 and 2 per vertex
 	std::vector<float> tangents;                 // 4 per vertex (xyz unit, w = +-1), or empty
+	std::vector<float> uv1, uv2, uv3;            // 2 per vertex, or empty: only when asked for (build_meshes)
 	std::vector<uint8_t> colors;                 // 4 per vertex, or empty
 	std::vector<uint16_t> joints;                // 4 per vertex, skeleton bone indices, or empty
 	std::vector<float> weights;                  // 4 per vertex, summing to 1, or empty
@@ -166,7 +168,8 @@ struct MeshStats {
 
 // Builds the meshes of one LOD (clamped to the chunk's last) for one look. Throws FormatError
 // when a buffer lies outside the payload.
-std::vector<Mesh> build_meshes(const Appearance &a, const Bytes &payload, size_t lod = 0, size_t look = 0, MeshStats *stats = nullptr);
+std::vector<Mesh> build_meshes(const Appearance &a, const Bytes &payload, size_t lod = 0, size_t look = 0, MeshStats *stats = nullptr,
+							   bool more_uvs = false);
 
 // A6: a material's textures by slot (eShaderTex), from a MaterialDefinition record.
 struct MaterialTexture {

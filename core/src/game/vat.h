@@ -1,0 +1,46 @@
+// Vertex animation textures of rigid pieces (docs/10_actors.md M18c): gates that swing open and things that fall apart
+// whose motion no bone of the model plays. Here each piece becomes a bone of its own and its motion a clip's track, so
+// that the material, the shadows and whatever plays clips stay what they are.
+#pragma once
+
+#include <array>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "appearance.h"
+#include "sno_store.h"
+#include "types.h"
+
+namespace sw::game {
+
+// Slots of the positions and the turns.
+const int32_t SLOT_VAT_POS = 149, SLOT_VAT_ROT = 150;
+
+// Gives each piece of the meshes drawn with such a material (in this look or another of the same part: a closed gate's
+// may have a still twin of the shader) a bone at the end of `a.bones`, at its middle, and hangs its vertices on it.
+// Triangles of no piece (two at the model's box's corners) are taken away. `shader_of`: a material's shader.
+void vat_pieces(SnoStore &st, const TypeDefs &defs, Appearance &a, const Bytes &payload, size_t lod, size_t look, std::vector<Mesh> &meshes,
+				const std::function<std::string(int32_t)> &shader_of);
+// Whether a shader (its map's name) is of this kind, a still twin ("..._noAnim") among them.
+bool is_vat_rigid(const std::string &shader);
+
+struct VatTrack {
+	std::string bone;
+	std::vector<float> rotation, translation;  // 4 and 3 a key
+};
+// Whether a material of the appearance, in any of its looks, moves its pieces so.
+bool has_vat_rigid(SnoStore &st, const TypeDefs &defs, const Appearance &a);
+
+struct VatMotion {
+	std::vector<VatTrack> tracks;  // one a piece
+	size_t keys = 0, pieces = 0;
+	std::vector<float> speed;      // per key: how far the piece that goes farthest went since the last, m
+};
+// The motion the materials of `look` play, `fps` keys a second, `keys` of them at the least. Empty when they play none.
+VatMotion vat_motion(SnoStore &st, const TypeDefs &defs, const Appearance &a, size_t look, float fps, size_t keys);
+
+// The turn a texel holds (x, y, z of its rgb, `part` the alpha of the same place's position), in the model's axes.
+std::array<float, 4> vat_turn(const float *rgb, float part);
+
+}  // namespace sw::game

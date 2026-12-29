@@ -12,6 +12,7 @@
 #include "../png.h"
 #include "record.h"
 #include "texture.h"
+#include "vat.h"
 
 namespace sw::game {
 
@@ -197,6 +198,7 @@ bool is_cutout(const RgbaImage &img) {
 }
 
 std::string bone_name(const Bone &b, size_t i) {
+	if (!b.name.empty()) return b.name;
 	char buf[32];
 	std::snprintf(buf, sizeof buf, "bone_%zu_%08x", i, b.hash);
 	return buf;
@@ -1414,6 +1416,10 @@ Bytes appearance_glb(SnoStore &st, const TypeDefs &defs, int32_t id, size_t lod,
 	std::map<int32_t, DrawMaterial> draw;
 	for (auto &m : meshes)
 		if (m.material > 0 && !draw.count(m.material)) draw[m.material] = draw_material(st, defs, m.material, pbr);
+	vat_pieces(st, defs, a, payload, lod, look, meshes, [&](int32_t m) {
+		auto d = draw.find(m);
+		return d == draw.end() ? std::string() : d->second.shader;
+	});
 	// A9e: overlays are left out only next to a real model; a model that is all effect stays.
 	auto own = st.toc().by_id(id);
 	bool blocker = own && is_shadow_blocker(own->name);

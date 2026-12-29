@@ -3142,10 +3142,15 @@ func _shots_every(every: float, folder: String) -> void:
 	t.autostart = true
 	add_child(t)
 	t.timeout.connect(func():
+		var tp := Time.get_ticks_usec()
 		var img := get_viewport().get_texture().get_image()
-		img.resize(img.get_width() / 2, img.get_height() / 2)
-		img.save_png("%s/shot_%04d.png" % [folder, n[0]])
-		n[0] += 1)
+		var path := "%s/shot_%04d.png" % [folder, n[0]]
+		n[0] += 1
+		# made small and written beside the game: done here each picture held it for 200 to 450 ms
+		WorkerThreadPool.add_task(func():
+			img.resize(img.get_width() / 2, img.get_height() / 2)
+			img.save_png(path), false, "a picture for a check")
+		Game.part("a picture for a check", tp))
 
 
 # While a cutscene and its stage world are read (tens of seconds; building their nodes holds the

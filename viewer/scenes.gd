@@ -881,7 +881,7 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 				var models: Dictionary = r[1]
 				for k in models:
 					if models[k] is PackedByteArray:
-						models[k] = _model_scene(models[k], false)
+						models[k] = _model_scene(models[k], false, String(k))
 				var ts := Time.get_ticks_usec()
 				for k in models:
 					if models[k] != null:
@@ -972,6 +972,45 @@ func _clip_of(anim: int, app: int) -> Dictionary:
 	var c: Dictionary = Game.kept_as("clip_%d_%d" % [anim, app], CLIP_FORM, make) if Rules.flag("load.actor_clips_kept", true) else make.call()
 	Game.prof("scene worker: actors': clips", tp)
 	return c
+
+
+# Worker: the clip with the motion the materials of the look it changes to play (docs/10_actors.md M18c): the pieces' tracks
+# beside the bones' own, and "passes", the second from which the pieces lie still enough to be walked through. The clip
+# itself when that look plays none. OURS (world.vat_still): how slow is still.
+const VAT_FORM := "1"      # raised when SwStorage.vat_tracks gives a motion another way
+func _with_vat(clip: Dictionary, app: int, look: int) -> Dictionary:
+	if look < 0 or clip.is_empty() or not Rules.flag("world.vat_pieces", true):
+		return clip
+	var fps := float(clip.fps)
+	var vat: Dictionary = Game.kept_as("vat_%d_%d_%s_%d" % [app, look, str(fps), int(clip.keys)], VAT_FORM, func():
+		var got: Dictionary = Game.storage.vat_tracks(app, look, fps, int(clip.keys))
+		return got if not got.is_empty() else {"keys": 0})
+	if int(vat.keys) <= 0:
+		return clip
+	var out: Dictionary = clip.duplicate()
+	var more := int(vat.keys) - int(clip.keys)
+	out["tracks"] = (clip.tracks as Array).map(func(t):
+		if more <= 0:
+			return t
+		var longer: Dictionary = (t as Dictionary).duplicate()      # the bones stay as the clip leaves them
+		for part in [["rotation", 4], ["translation", 3], ["scale", 3]]:
+			var v: PackedFloat32Array = t[part[0]]
+			if v.size() == int(clip.keys) * int(part[1]):
+				v = v.duplicate()
+				var last := v.slice(v.size() - int(part[1]))
+				for i in more:
+					v.append_array(last)
+				longer[part[0]] = v
+		return longer) + (vat.tracks as Array)
+	out["keys"] = int(vat.keys)
+	out["length"] = (int(vat.keys) - 1) / fps
+	var still := Rules.num("world.vat_still", 0.5) / fps
+	var speed: PackedFloat32Array = vat.speed
+	var k := speed.size() - 1
+	while k > 0 and speed[k] <= still:
+		k -= 1
+	out["passes"] = k / fps
+	return out
 
 
 # Worker: the look an actor wears of its appearance (mounts.gd default_look): the seasonal goblin, the white rabbit.
@@ -1140,7 +1179,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 				return got, var_to_str(poses)):
 			var glb: PackedByteArray = Game.glb_cached("s_%d_%d_%d_%d" % [int(h.app), int(h.look), l, tex], func(): return Game.storage.model_glb(int(h.app), l, int(h.look)))
 			if not glb.is_empty():
-				held.append({"glb": glb, "place": h.place, "at": h.at, "hand": h.get("hand", {})})
+				held.append({"glb": glb, "made": _packed(glb), "place": h.place, "at": h.at, "hand": h.get("hand", {})})
 		if not held.is_empty():
 			e["held"] = held
 		Game.prof("scene worker: actors': weapons", tp)
@@ -1171,6 +1210,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 				if dead >= 0:
 					var dapp := aapp
 					kinds[kind]["look"] = dead
+					kinds[kind]["clip"] = _with_vat(kinds[kind].clip, aapp, dead)
 					if not look_glbs.has(dead):
 						look_glbs[dead] = Game.glb_cached("s_%d_%d_%d_%d" % [dapp, dead, l, tex], func(): return Game.storage.model_glb(dapp, l, dead))
 					kinds[kind]["look_glb"] = look_glbs[dead]
@@ -1194,15 +1234,20 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 		if broken >= 0:
 			var bapp := aapp
 			e["break_look"] = broken
+			e["death"] = _with_vat(e.death, aapp, broken)
 			e["corpse"] = fight.corpse_times(act)   # how long its pieces lie and fade
 			e["break_glb"] = Game.glb_cached("s_%d_%d_%d_%d" % [bapp, broken, l, tex], func(): return Game.storage.model_glb(bapp, l, broken))
+			e["break_made"] = _packed(e.break_glb)
 	Game.prof("scene worker: actors': looks of the broken", tp)
 	# a door (DoorGizmoData actor): its AnimKey_Opening clip plays when the hero interacts. A living being may have the
 	# clip too (bandit_melee_bomb_phys, 200605: it was opened, not struck)
 	if an.has("AnimKey_Opening") and fight.monster(act).is_empty():
 		var c := _clip_of(int(an["AnimKey_Opening"]), aapp)
 		if not c.is_empty():
-			e["open"] = c
+			var opens := int(an["AnimKey_Opening"])
+			var look: Dictionary = _actor_kept("open_look_%d_%d" % [opens, aapp], func():
+				return {"look": fight.look_index(aapp, int(fight.clip_death_effects(opens, fight.topology_of(act)).get("look", -1)))})
+			e["open"] = _with_vat(c, aapp, int(look.look))
 			e["door"] = true
 			e["actor"] = act
 	# M17: a generated NPC (its appearance an invisible base body): its parts'
@@ -1213,6 +1258,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 		for part in nb.get("parts", []):
 			pg.append(Game.glb_cached("s_%d_0_%d_%d" % [int(part.appearance), l, tex], func(): return Game.storage.model_glb(int(part.appearance), l, 0)))
 		e["parts"] = pg
+		e["parts_made"] = pg.map(_packed)
 		if Rules.flag("world.cloth", true):
 			_cloth_ahead(nb.get("parts", []).map(func(q): return int(q.appearance)))
 			e["parts_cloth"] = HeroBody.load_cloth(Game.storage, nb.get("parts", []))
@@ -1338,7 +1384,7 @@ func _models_read(keys: Array, l: int, tex: int, into: Dictionary, bytes := fals
 				glb = Game.glb_cached(names[j], func(): return Game.storage.model_glb(app, l, look))
 			if not backdrop.is_empty():
 				_fx_read_ahead(glb)
-			into[part[j]] = glb if bytes else _model_scene(glb)
+			into[part[j]] = glb if bytes else _model_scene(glb, true, String(part[j]))
 			if until > 0 and Time.get_ticks_usec() >= until and from + j + 1 < keys.size():
 				return false
 	return true
@@ -1361,7 +1407,7 @@ func _early_tick() -> void:
 	for k in todo.keys():
 		if Time.get_ticks_usec() - t0 >= EARLY_MS * 1000.0:
 			break
-		_early.made[k] = _model_scene(todo[k], false)
+		_early.made[k] = _model_scene(todo[k], false, String(k))
 		todo.erase(k)
 	Game.part("a load's models", t0)
 
@@ -1371,7 +1417,8 @@ var _have_up := false
 var _models_snowy := 0
 var _models_small := 0
 # Without `snow`: the second layers (_layered_snow, which reads the game's files) are left to the caller.
-func _model_scene(glb: PackedByteArray, snow := true) -> Node3D:
+# `key` ("appearance:look"): what its skeleton is called is kept for _anims_ahead.
+func _model_scene(glb: PackedByteArray, snow := true, key := "") -> Node3D:
 	if glb.is_empty():
 		return null
 	var tp := Time.get_ticks_usec()
@@ -1389,6 +1436,12 @@ func _model_scene(glb: PackedByteArray, snow := true) -> Node3D:
 	_keep_shapes(state)
 	Game.prof("scene worker: models' shapes kept", tp)
 	Game.made_node(scene)
+	if key != "":
+		var skels := scene.find_children("*", "Skeleton3D", true, false)
+		if not skels.is_empty():
+			_rigs_lock.lock()
+			_rigs[key] = [scene.get_path_to(skels[0]), ClipAnim.bones_of(skels[0])]
+			_rigs_lock.unlock()
 	tp = Time.get_ticks_usec()
 	Game.share_textures(scene)
 	Game.prof("scene worker: textures shared", tp)
@@ -1408,6 +1461,51 @@ func _model_scene(glb: PackedByteArray, snow := true) -> Node3D:
 		scene.set_meta("still", true)
 	Game.prof("scene worker: shadow flags", tp)
 	return scene
+
+
+# Worker: the clips of actors just read as animations, ready for ambient.gd. Made on the main thread as the actors were
+# put down (some ten a kind, 3 to 16 ms each) they held the picture for 100 to 400 ms. Those whose model is made
+# elsewhere, with a load, are made there as before.
+var _rigs := {}                # "appearance:look" -> [the skeleton's path in the model, its bones' names]
+var _rigs_lock := Mutex.new()
+func _anims_ahead(amb: Dictionary) -> void:
+	var tp := Time.get_ticks_usec()
+	for act in amb:
+		var e: Dictionary = amb[act]
+		if e.has("body") or e.has("anims"):
+			continue
+		_rigs_lock.lock()
+		var rig: Array = _rigs.get(_body_key(e), [])
+		_rigs_lock.unlock()
+		if rig.is_empty():
+			continue
+		var made := {}
+		for k in e:
+			if AmbientScript.is_clip(String(k)) and e[k] is Dictionary and not (e[k] as Dictionary).is_empty():
+				made[k] = AmbientScript.looped(ClipAnim.build_for(e[k], rig[0], rig[1])[0], String(k))
+		var deaths := {}      # those with pieces moved by textures, which are many; the others are made as he dies
+		for kind in e.get("deaths", {}):
+			if (e.deaths[kind].clip as Dictionary).has("passes"):
+				deaths[kind] = AmbientScript.looped(ClipAnim.build_for(e.deaths[kind].clip, rig[0], rig[1])[0], "death")
+		e["anims"] = {"path": rig[0], "bones": (rig[1] as Dictionary).size(), "made": made, "deaths": deaths}
+	Game.prof("scene worker: actors': clips as animations", tp)
+
+
+# Worker: a model worn or held by an actor as a scene to make copies of (ambient.gd _made_of): read from its bytes on
+# the main thread each body put down waited for it.
+func _packed(glb: PackedByteArray) -> PackedScene:
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	if glb.is_empty() or doc.append_from_buffer(glb, "", state) != OK:
+		return null
+	var scene := doc.generate_scene(state)
+	if scene == null:
+		return null
+	Game.share_textures(scene)
+	var out := PackedScene.new()
+	var ok := out.pack(scene) == OK
+	scene.free()
+	return out if ok else null
 
 
 # The triangles of a model's meshes, kept with each mesh as it is made (its points and their indices): what stands before
@@ -4242,7 +4340,7 @@ func _chunk_parts_rest(job: Dictionary) -> Array:
 		if own > 0:
 			job.keys[key] = true
 			if not job.known.has(key):
-				job.models[key] = _model_scene(Game.glb_cached("s_%d_0_%d_%d" % [own, l, tex], func(): return Game.storage.model_glb(own, l, 0)))
+				job.models[key] = _model_scene(Game.glb_cached("s_%d_0_%d_%d" % [own, l, tex], func(): return Game.storage.model_glb(own, l, 0)), true, key)
 		layout["keys"] = job.keys
 		return true])
 	out.append(["walk mask", func(_until):
@@ -4521,7 +4619,7 @@ func _late_read(units: Array, ms: float) -> void:
 				var a: PackedStringArray = String(u.key).split(":")
 				var app := int(a[0])
 				var look := int(a[1])
-				job.models[u.key] = _model_scene(Game.glb_cached("s_%d_%d_%d_%d" % [app, look, l, tex], func(): return Game.storage.model_glb(app, l, look)))
+				job.models[u.key] = _model_scene(Game.glb_cached("s_%d_%d_%d_%d" % [app, look, l, tex], func(): return Game.storage.model_glb(app, l, look)), true, String(u.key))
 				Game.prof("chunk worker: actors' models", tp)
 			tp = Time.get_ticks_usec()
 			if not quiet:
@@ -4529,6 +4627,7 @@ func _late_read(units: Array, ms: float) -> void:
 					_late_fight = Combat.new(Game.storage)
 				for act in u.acts:
 					_read_ambient_one(int(act), _late_fight, {}, amb_known, job.amb, l, tex)
+				_anims_ahead(job.amb)
 				Game.prof("chunk worker: actors", tp)
 			job.units.append(u)
 			if Time.get_ticks_usec() >= until:
@@ -5123,8 +5222,9 @@ func _actors_read(actors: Array, known: Dictionary, amb_known: Dictionary, l: in
 		var look := int(e.get("look", 0))
 		var key := _body_key(e)
 		if app > 0 and not known.has(key) and not models.has(key):
-			models[key] = _model_scene(Game.glb_cached("s_%d_%d_%d_%d" % [app, look, l, tex], func(): return Game.storage.model_glb(app, l, look)))
+			models[key] = _model_scene(Game.glb_cached("s_%d_%d_%d_%d" % [app, look, l, tex], func(): return Game.storage.model_glb(app, l, look)), true, key)
 	Game.storage.set_texture_max_size(0)
+	_anims_ahead(amb)
 	return [models, amb]
 
 

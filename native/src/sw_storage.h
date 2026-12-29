@@ -328,6 +328,8 @@ public:
 	// PackedFloat32Array (x, y, z, w per key), "translation" (x, y, z), "scale" (or empty)}]}.
 	// Keys sit at key / fps seconds. Empty on error.
 	Dictionary animation_clip(int id, int appearance, int permutation);
+	bool vat_rigid(int appearance);
+	Dictionary vat_tracks(int appearance, int look, float fps, int keys);  // docs/10_actors.md M18c
 
 protected:
 	static void _bind_methods();

@@ -78,6 +78,9 @@ func add(items: Array) -> Dictionary:
 		# _read_ambient): the clip is made and the body handed over only as it dies (hurt)
 		if clips.has("deaths"):
 			a["deaths"] = clips.deaths
+			var ahead: Dictionary = clips.get("anims", {})
+			if not ahead.is_empty():
+				a["deaths_made"] = {"path": ahead.path, "bones": ahead.bones, "made": ahead.deaths}
 		if clips.has("ragdoll"):
 			a["ragdoll"] = clips.ragdoll
 			a["physics"] = clips.get("physics", {})
@@ -89,9 +92,10 @@ func add(items: Array) -> Dictionary:
 		if skel != null:
 			# M17: a generated NPC's parts follow its base skeleton
 			var worn: Array = clips.get("parts_cloth", [])
+			var made_parts: Array = clips.get("parts_made", [])
 			var gi := 0
 			for glb in clips.get("parts", []):
-				_cloth_on(a, _wear(node, skel, glb), worn[gi] if gi < worn.size() else [])
+				_cloth_on(a, _wear(node, skel, glb, made_parts[gi] if gi < made_parts.size() else null), worn[gi] if gi < worn.size() else [])
 				gi += 1
 			for h in clips.get("held", []):
 				var thing := _in_hand(skel, h)
@@ -108,13 +112,11 @@ func add(items: Array) -> Dictionary:
 			var player := AnimationPlayer.new()
 			node.add_child(player)
 			var lib := AnimationLibrary.new()
-			# "hit", "attack", "run": a monster's own (combat.gd clip_slots)
-			# "attack1", "attack2"...: its further attacks (combat.gd monster().attacks' "slot")
 			for k in clips:
-				if k in ["idle", "walk", "run", "sprint", "ready", "open", "death", "hit", "stunned"] or String(k).begins_with("attack"):
-					var anim := _anim_of(int(a.actor), String(k), clips[k], node, skel)
-					anim.loop_mode = Animation.LOOP_LINEAR if k in ["idle", "walk", "run", "sprint", "ready", "stunned"] else Animation.LOOP_NONE
-					lib.add_animation(k, anim)
+				if is_clip(String(k)):
+					lib.add_animation(k, looped(_anim_of(int(a.actor), String(k), clips[k], node, skel, clips.get("anims", {})), String(k)))
+			if clips.has("open"):
+				a["passes"] = float((clips.open as Dictionary).get("passes", 0.0))
 			player.add_animation_library("", lib)
 			if lib.has_animation("idle"):
 				player.play("idle")
@@ -157,10 +159,25 @@ func add(items: Array) -> Dictionary:
 	return stats
 
 
+# Whether an entry of what was read of an actor is one of the clips he plays: "hit", "attack", "run": a monster's own
+# (combat.gd clip_slots); "attack1", "attack2"...: its further attacks (combat.gd monster().attacks' "slot").
+static func is_clip(k: String) -> bool:
+	return k in ["idle", "walk", "run", "sprint", "ready", "open", "death", "hit", "stunned"] or k.begins_with("attack")
+
+
+static func looped(anim: Animation, k: String) -> Animation:
+	anim.loop_mode = Animation.LOOP_LINEAR if k in ["idle", "walk", "run", "sprint", "ready", "stunned"] else Animation.LOOP_NONE
+	return anim
+
+
 # An actor's clip as an animation: one for all of its kind that stand (18 grunts each made its own ten). None is changed
 # once made: a death by another kind of blow is put into the one body's library in its place (_death_of).
 var _anims := {}         # "actor|clip|the skeleton's path" -> WeakRef
-func _anim_of(actor: int, clip_name: String, clip: Dictionary, node: Node3D, skel: Skeleton3D) -> Animation:
+# `ahead`: made on the worker already (scenes.gd _anims_ahead), for a skeleton of this name and size.
+func _anim_of(actor: int, clip_name: String, clip: Dictionary, node: Node3D, skel: Skeleton3D, ahead := {}) -> Animation:
+	var there := _ahead(ahead, clip_name, node, skel)
+	if there != null:
+		return there
 	if actor <= 0:
 		return ClipAnim.build(clip, node, skel)[0]
 	var key := "%d|%s|%s|%d" % [actor, clip_name, node.get_path_to(skel), skel.get_bone_count()]
@@ -170,6 +187,12 @@ func _anim_of(actor: int, clip_name: String, clip: Dictionary, node: Node3D, ske
 		anim = ClipAnim.build(clip, node, skel)[0]
 		_anims[key] = weakref(anim)
 	return anim
+
+
+static func _ahead(ahead: Dictionary, name, node: Node3D, skel: Skeleton3D) -> Animation:
+	if ahead.is_empty() or not (ahead.made as Dictionary).has(name) or int(ahead.bones) != skel.get_bone_count() or ahead.path != node.get_path_to(skel):
+		return null
+	return ahead.made[name]
 
 
 # The actors that came with `holder` (a chunk left behind, scenes.gd) are freed.
@@ -528,16 +551,39 @@ func _open(a: Dictionary) -> bool:
 		_sink(a)
 		print("ambient: the gate %d at %s goes down" % [int(a.actor), (a.node as Node3D).position.snapped(Vector3.ONE * 0.1)])
 		return true
-	a.radius = 0.0   # B.1: an open door no longer blocks the hero's body
 	a.walk = false
-	a.opened = true
+	if float(a.get("passes", 0.0)) > 0.0:      # its pieces swing and fall (scenes.gd _with_vat): nobody goes through till they lie
+		a["opening"] = true
+		var tw := (a.node as Node3D).create_tween()
+		tw.tween_interval(float(a.passes))
+		tw.tween_callback(_opened.bind(a))
+		a["opens"] = tw
+	else:
+		_opened(a)
 	print("ambient: opening door %d at %s" % [int(a.actor), (a.node as Node3D).position.snapped(Vector3.ONE * 0.1)])
 	return true
 
 
-# Some gates open by no bone: ProtoDun_South_Blocker_Dyn (1247414) has the looks Closed, Opening and Open, whose material
-# plays the falling of its stones from two textures of places and turns ("Vert Anim VAT", slots 149 and 150). Those are not
-# read yet. OURS meanwhile: such a gate sinks into the ground and is gone.
+# B.1: an open door no longer blocks the hero's body (one that stays solid when used: devices.gd).
+func _opened(a: Dictionary) -> void:
+	a.opening = false
+	a.erase("opens")
+	if not a.get("solid_after", false):
+		a.radius = 0.0
+	a.opened = not a.get("again", false)
+
+
+## A door that stands open from the start, from a save: its clip at its end.
+func open_already(a: Dictionary) -> void:
+	if a.get("opens") is Tween:
+		(a.opens as Tween).kill()
+		_opened(a)
+	var player: AnimationPlayer = a.player
+	player.advance(player.get_animation("open").length)
+
+
+# A gate whose clip moves nothing: its material bends it by textures of another kind (the soft ones: Vampire_Blocker_Dyn
+# 1086083), which are not read yet, or its motion is not stored here. OURS meanwhile: it sinks into the ground and is gone.
 static func _moves_nothing(clip: Animation) -> bool:
 	for t in clip.get_track_count():
 		if not (clip.track_get_type(t) in [Animation.TYPE_POSITION_3D, Animation.TYPE_ROTATION_3D, Animation.TYPE_SCALE_3D]):
@@ -702,7 +748,10 @@ func _death_of(a: Dictionary, damage_type: int) -> Dictionary:
 	var player: AnimationPlayer = a.player
 	if skels.is_empty() or not player.has_animation_library(""):
 		return d
-	var anim: Animation = ClipAnim.build(d.clip, a.node, skels[0])[0]
+	var kind: int = damage_type if all.has(damage_type) else -1
+	var anim: Animation = _ahead(a.get("deaths_made", {}), kind, a.node, skels[0])
+	if anim == null:
+		anim = ClipAnim.build(d.clip, a.node, skels[0])[0]
 	anim.loop_mode = Animation.LOOP_NONE
 	var lib := player.get_animation_library("")
 	if lib.has_animation("death"):
@@ -806,11 +855,7 @@ func _break(a: Dictionary) -> bool:
 	var node: Node3D = a.node
 	if not is_instance_valid(node):
 		return false
-	var doc := GLTFDocument.new()
-	var state := GLTFState.new()
-	if doc.append_from_buffer(clips.break_glb, "", state) != OK:
-		return false
-	var scene := doc.generate_scene(state) as Node3D
+	var scene := _made_of(clips.get("break_made"), clips.break_glb) as Node3D
 	if scene == null:
 		return false
 	var own := scene.find_children("*", "Skeleton3D", true, false)
@@ -1485,11 +1530,7 @@ func _in_hand(skel: Skeleton3D, h: Dictionary) -> Node3D:
 	var hand: Dictionary = h.get("hand", {})      # kept to the hand (held.gd)
 	var bone := String(hand.bone) if not hand.is_empty() else String(place.bone)
 	var b := skel.find_bone(bone) if bone != "" else -1
-	var doc := GLTFDocument.new()
-	var state := GLTFState.new()
-	if b < 0 or doc.append_from_buffer(h.glb, "", state) != OK:
-		return null
-	var scene := doc.generate_scene(state)
+	var scene := _made_of(h.get("made"), h.glb) if b >= 0 else null
 	if scene == null:
 		return null
 	for c in scene.get_children():
@@ -1507,14 +1548,21 @@ func _in_hand(skel: Skeleton3D, h: Dictionary) -> Node3D:
 	return att
 
 
-func _wear(node: Node3D, skel: Skeleton3D, glb: PackedByteArray) -> Skeleton3D:
-	if glb.is_empty():
-		return null
+# A copy of a model the worker made (scenes.gd _packed), else the model from its bytes; null when it cannot be read.
+static func _made_of(made, glb: PackedByteArray) -> Node:
+	if made is PackedScene:
+		return (made as PackedScene).instantiate()
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
-	if doc.append_from_buffer(glb, "", state) != OK:
+	if glb.is_empty() or doc.append_from_buffer(glb, "", state) != OK:
 		return null
-	var scene := doc.generate_scene(state)
+	return doc.generate_scene(state)
+
+
+func _wear(node: Node3D, skel: Skeleton3D, glb: PackedByteArray, made = null) -> Skeleton3D:
+	var scene := _made_of(made, glb)
+	if scene == null:
+		return null
 	var own := scene.find_children("*", "Skeleton3D", true, false)
 	if own.is_empty():
 		scene.free()
@@ -1568,8 +1616,7 @@ func from_save(d: Dictionary) -> void:
 		hero.get("bodies").wake_saved(w.get("dead"))   # felled things that stand in bodies.gd
 	for a in actors:
 		if _saved_has(w.get("opened"), a) and _open(a):
-			# open already: the clip at its end
-			(a.player as AnimationPlayer).advance((a.player as AnimationPlayer).get_animation("open").length)
+			open_already(a)
 			n[0] += 1
 		if _saved_has(w.get("dead"), a) and not a.get("dead", false):
 			a.dead = true

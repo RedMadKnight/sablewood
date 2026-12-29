@@ -37,6 +37,7 @@
 #include "game/nav_build.h"
 #include "game/nav_store.h"
 #include "game/ui.h"
+#include "game/vat.h"
 #include "storage.h"
 
 using namespace sw;
@@ -1524,6 +1525,19 @@ static void test_nav_links() {
 	CHECK(!h.settle({12.25f, 12.25f, 3}, to, 1));
 }
 
+// M18c: a piece's turn from its texel. The leaves of the gate 1247414 in the last frame, and the identity.
+static void test_vat_turn() {
+	auto near = [](const std::array<float, 4> &q, float x, float y, float z, float w) {
+		return std::abs(std::abs(q[0] * x + q[1] * y + q[2] * z + q[3] * w) - 1.f) < 1e-3f;
+	};
+	const float none[3] = {0, 0, 0}, left[3] = {0, 0, 0.63134766f}, right[3] = {0, 0, -0.58105469f}, tilt[3] = {0.6f, 0, 0};
+	CHECK(near(game::vat_turn(none, 0), 0, 0, 0, 1));
+	CHECK(near(game::vat_turn(left, 0.5f), 0, 0, -0.7755f, 0.63135f));
+	CHECK(near(game::vat_turn(right, 0.5f), 0, 0, 0.81386f, 0.58105f));
+	CHECK(near(game::vat_turn(tilt, 0), 0, -0.6f, 0, 0.8f));  // about the texture's x: the model's y, the other way round
+	CHECK(game::is_vat_rigid("prop_def_gbuff_basic_vertAnim_vat_rigid_body_dynamic_noAnim") && !game::is_vat_rigid("prop_def_gbuff_basic"));
+}
+
 static void test_nav_pieces() {
 	unsigned seed = 7;
 	auto rnd = [&](float a, float b) {
@@ -1898,6 +1912,7 @@ int main() {
 		test_box_holds();
 		test_nav_build();
 		test_nav_links();
+		test_vat_turn();
 		test_nav_pieces();
 		test_ui_style();
 		test_dungeon_rooms();
