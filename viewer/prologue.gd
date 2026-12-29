@@ -271,6 +271,8 @@ func _on_opened(ok: bool, message: String) -> void:
 	var sheets_noted: String = Game.cache_dir().path_join("ui_sheets_used.json")   # asked here: the worker does not touch the tree
 	# the hero's actor when it is known already (scenes.gd sets view.play_actor in its own job):
 	# with it the items module also reads his class's starting things ahead (0: the lists alone)
+	# saved in another world of a fixed layout than the quest's own: the plan as it stands there
+	var saved_in := int(_resume.get("world", -1)) if int(_resume.get("quest", -1)) == int(quest) else -1
 	var ahead_actor: int = int(view.play_actor) if view != null and int(view.play_actor) > 0 else actor
 	var work := func():
 		var at := [Time.get_ticks_usec()]
@@ -284,7 +286,7 @@ func _on_opened(ok: bool, message: String) -> void:
 		step.call("dialogs")
 		ItemsScript.read_ahead(Game.storage, InventoryScript.class_of_actor(Game.storage, ahead_actor) if ahead_actor > 0 else 0)
 		step.call("things")
-		var read = _read_plan(quest)
+		var read = _read_plan(quest, saved_in)
 		step.call("the quest")
 		# the level area's name: its first text read is 0.25 s of the HUD's step (the storage
 		# keeps the record's texts once read)
@@ -356,8 +358,14 @@ static func _quests_ahead(id: int) -> Array:
 	return ids
 
 
-# Worker: the quest's start and first objective, and the subzone's world layers.
-static func _read_plan(id: int) -> Dictionary:
+# Worker: the ways between worlds (Gates.global_ways), worked out once for a build of the game: 2.7 s.
+static func _ways_known() -> Dictionary:
+	return Game.kept_as("global_ways", "1", func(): return Gates.global_ways(Game.storage))
+
+
+# Worker: the quest's start and first objective, and the subzone's world layers. `in_world`: the plan as it stands in
+# another world of a fixed layout the quest has led to (593914: the Sightless Eye), come to through the entrance `entrance`.
+static func _read_plan(id: int, in_world := -1, entrance := 0) -> Dictionary:
 	var q = JSON.parse_string(Game.storage.record_json(id))
 	if not (q is Dictionary) or q.get("__type", "") != "QuestDefinition":
 		return {"error": "SNO %d is not a quest (%s)" % [id, Game.storage.get_error()]}
@@ -367,6 +375,13 @@ static func _read_plan(id: int) -> Dictionary:
 	var h: Dictionary = q.get("tMarkerHandleStartLocation", {})
 	p.start_set = _sno(h.get("snoMarkerSet"))
 	p.start_id = int(h.get("nID", -1))
+	var ahead := Gates.worlds_ahead(q, p.world)
+	var ways := _ways_known() if int(p.world) > 0 and not ahead.is_empty() else {}
+	var home := int(p.world)
+	var to := {}
+	if in_world in ahead and not (Game.storage.world_layout(in_world).get("chunks", []) as Array).is_empty():
+		to = Gates.arrival(ways, home, in_world, entrance, func(c): return Game.storage.condition_holds(c))
+	var away := not to.is_empty()
 	# the first phase's first "reach a marker" callback: its marker handle
 	p.goal_set = -1
 	p.goal_id = -1
@@ -394,13 +409,32 @@ static func _read_plan(id: int) -> Dictionary:
 		if String(x.name) == zone_name:
 			p.subzone = int(x.id)
 			break
+	var zones := [p.subzone] if p.subzone > 0 else []
+	if away:
+		p.world = in_world
+		p.goal_set = -1
+		p.goal_id = -1
+		p.start = to.position
+		p.level_area = int(to.level_area)
+		# the subzones of that world (WorldDefinition.snoSubzoneDefault, ptSceneChunks[].tSceneSpec.arSubzones)
+		var there = JSON.parse_string(Game.storage.record_json(in_world))
+		var its := [_sno(there.get("snoSubzoneDefault"))] if there is Dictionary else []
+		for sd in (there.get("ptServerData", []) if there is Dictionary else []):
+			for c in sd.get("ptSceneChunks", []):
+				for s in (c.tSceneSpec.get("arSubzones", []) if c is Dictionary and c.get("tSceneSpec") is Dictionary else []):
+					its.append(_sno(s.get("snoSubzone")))
+		for x in its:
+			if x > 0 and not (x in zones):
+				zones.append(x)
 	var layers := PackedInt32Array()
 	var names := []
-	if p.subzone > 0:
-		var z = JSON.parse_string(Game.storage.record_json(p.subzone))
+	var other_worlds := {}      # sets the subzones list for other worlds only: not put down in this one
+	for zone in zones:
+		var z = JSON.parse_string(Game.storage.record_json(zone))
 		if z is Dictionary:
 			for w in z.get("arWorldMarkerSets", []):
 				if _sno(w.get("snoWorld")) != p.world:
+					other_worlds[_sno(w.get("snoMarkerSet"))] = true
 					continue
 				var nm := String(w.snoMarkerSet.get("name", "")) if w.get("snoMarkerSet") is Dictionary else ""
 				if SKIP_LAYERS.any(func(s): return nm.contains(s)):
@@ -410,8 +444,9 @@ static func _read_plan(id: int) -> Dictionary:
 	# and every marker set the quest itself names (its people's layers, e.g. "(Frac_Prologue_Village_A)",
 	# are not among the subzone's)
 	var elsewhere := _sets_elsewhere(q, p.world)
-	for ms in _marker_sets_in(q):
-		if ms in elsewhere:
+	# (and the sets that hold its ways into other worlds, which no subzone lists)
+	for ms in _marker_sets_in(q) + Gates.way_sets(ways, q, p.world):
+		if ms in elsewhere or other_worlds.has(ms):
 			continue
 		# (a scene's own layer comes with its scene; put down here too it lay at the scene's own numbers, near 0, 0)
 		if not (ms in layers) and Gates.tile_scenes(Game.storage, [ms]).is_empty():
@@ -428,7 +463,7 @@ static func _read_plan(id: int) -> Dictionary:
 		for nq in (chains[c].steps as Array).slice(i + 1, i + 1 + Rules.whole("quests.layers_ahead", 6)):
 			for ms in _marker_sets_in(JSON.parse_string(Game.storage.record_json(int(nq)))):
 				var nm := String(Game.storage.sno_info(ms).get("name", ""))
-				if ms in layers or not nm.begins_with(zone_name + " ("):
+				if ms in layers or other_worlds.has(ms) or not nm.begins_with(zone_name + " ("):
 					continue
 				var lr = JSON.parse_string(Game.storage.record_json(ms))
 				if lr is Dictionary and _sno(lr.get("snoCampaignEnableCondition")) > 0:
@@ -3375,8 +3410,8 @@ func _autosave(why: String) -> void:
 #   - the way out: a portal that leads to "the world the player came from" (world_gates.gd) is
 #     used by walking into its reach, after the hero has once stood outside that reach (he comes
 #     in beside it); he stands again where he left the outer world.
-# A world of a fixed layout as a quest's other world is not done yet (nothing says where its
-# player start is read from); the hero stays and the log says so.
+# A world of a fixed layout as a quest's other world (593914: the Sightless Eye) is read like the quest's own, with the
+# hero at the start his portal names (_enter_fixed_or; Gates.arrival). One the quest does not lead to is not entered.
 
 const Gates = preload("res://viewer/world_gates.gd")
 const QuestConditions = preload("res://viewer/quest_conditions.gd")
@@ -3416,7 +3451,52 @@ func _tiles_plan(p: Dictionary, at: Vector3) -> Dictionary:
 	return q
 
 
-func _on_world_wanted(w: int) -> void:
+# A world of a fixed layout the quest leads to, or its own one again: its plan there (_read_plan), the hero at the start his
+# way names; `otherwise` for any other world.
+func _enter_fixed_or(w: int, entrance: int, otherwise: Callable) -> void:
+	var id := int(quest)
+	var own := _sno((plan.get("record", {}) as Dictionary).get("snoWorldStartLocation"))
+	var from := int(plan.get("world", -1))
+	if not Game.run(func():
+			if own <= 0 or (Game.storage.world_layout(w).get("chunks", []) as Array).is_empty():
+				return {}
+			var p := _read_plan(id, w, entrance)
+			if w == own and not p.has("error"):
+				var to := Gates.arrival(_ways_known(), from, w, entrance, func(c): return Game.storage.condition_holds(c))
+				p["start"] = to.get("position", p.start)
+			return p if int(p.get("world", -1)) == w and p.get("start", Vector3.INF) != Vector3.INF else {},
+		func(p):
+			if p.is_empty() or view == null or not is_instance_valid(view):
+				otherwise.call()
+				return
+			print("prologue: the quest goes on in world %d, a fixed layout; the hero at %s" % [w, (p.start as Vector3).snapped(Vector3.ONE * 0.1)])
+			if runner != null and is_instance_valid(runner):
+				_carried = runner.to_save()
+			_enter_event = w
+			plan = p
+			_place_next = {"from": p.start, "to": p.start, "at": p.start, "layers": []}
+			_drop_world()
+			_start(p)):
+		get_tree().create_timer(0.3).timeout.connect(_enter_fixed_or.bind(w, entrance, otherwise))
+
+
+# The world that stands goes, saved without a place in it (`plan` is that of the next one already).
+func _drop_world() -> void:
+	world_from = Vector3.INF
+	_autosave("leaving a world")
+	_hero_numbers = Callable()   # (they are of the hero who goes)
+	for n in [runner, objective, subtitle, view]:
+		if n != null and is_instance_valid(n):
+			n.queue_free()
+	runner = null
+	view = null
+	_areas_in = []
+	_way_out_armed = false
+	_ahead_first = NO_WORLD_YET
+	_came_in = Vector3.INF
+
+
+func _on_world_wanted(w: int, entrance := 0) -> void:
 	if _changing or view == null or not is_instance_valid(view) or view.hero == null:
 		return
 	if not came_from.is_empty() and w == int(came_from.world):
@@ -3428,6 +3508,10 @@ func _on_world_wanted(w: int) -> void:
 	var seed := dungeon_seed if dungeon_seed > 0 else (1 if auto else randi_range(1, 0x3fffffff))
 	print("prologue: the quest's way leads into world %d (seed %d, %d tiles long)" % [w, seed, DUNGEON_LENGTH])
 	_show_loading(true)      # from the step over the threshold: its tiles take seconds to read
+	_enter_fixed_or(w, entrance, func(): _enter_tiles(w, seed))
+
+
+func _enter_tiles(w: int, seed: int) -> void:
 	_read_tiles_then(w, seed, DUNGEON_LENGTH, func(d: Dictionary):
 		if not bool(d.ok) or d.start == Vector3.INF:
 			# a world of a fixed layout, or tiles without a player start: not entered
@@ -3818,18 +3902,7 @@ func _leave_tiles() -> void:
 		"at": back.at, "layers": back.layers}
 	if _place_next.to == Vector3.INF:
 		_place_next.to = back.at
-	world_from = Vector3.INF
-	_autosave("leaving a world")
-	_hero_numbers = Callable()   # (they are of the hero who goes)
-	for n in [runner, objective, subtitle, view]:
-		if n != null and is_instance_valid(n):
-			n.queue_free()
-	runner = null
-	view = null
-	_areas_in = []
-	_way_out_armed = false
-	_ahead_first = NO_WORLD_YET
-	_came_in = Vector3.INF
+	_drop_world()
 	_start(p)
 
 
@@ -3939,7 +4012,7 @@ func _world_watch(dt: float) -> void:
 		elif (_way_out_armed or _way_wanted_since(int(way.world))) and int(way.world) != int(plan.get("world", -1)):
 			_way_out_armed = false
 			print("prologue: the hero walks into the way to world %d at %s" % [int(way.world), (way.position as Vector3).snapped(Vector3.ONE * 0.1)])
-			_on_world_wanted(int(way.world))
+			_on_world_wanted(int(way.world), int(way.get("entrance_to_find", 0)))
 		return
 	if came_from.is_empty():
 		return

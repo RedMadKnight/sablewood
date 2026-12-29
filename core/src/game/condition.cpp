@@ -87,7 +87,8 @@ bool condition_tree_holds(const json::Value &n, const QuestProgress &progress, s
 		auto cmp = n.find("eStepComparison");
 		bool other = cmp && cmp->as_int(0) == 1;
 		r = have == want && (step == -1 || (step == at) != other);
-	} else if (t == "QuestCallbackSubcondition" || t == "QuestPartyWideCallbackSubcondition") {
+	} else if (t == "QuestCallbackSubcondition" || t == "QuestPartyWideCallbackSubcondition" || t == "CampaignCallbackSubcondition") {
+		// (HYPOTHESIS: the campaign's asks the same; its fields are the same eight)
 		// How many events a callback of a step has had. HYPOTHESIS, from how the 293 are put together: it holds in
 		// that step alone. "Any(step 47, 205, ..., callback of 172)" name the other steps one by one, also where the
 		// count is asked to be 0 or below 3, which would hold there anyway were a step not in play a count of 0.

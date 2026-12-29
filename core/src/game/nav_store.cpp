@@ -237,7 +237,8 @@ std::shared_ptr<const NavPieces::Kept> NavStore::read(const NavChunk &c, std::st
 		uint64_t as = 0, whole = 0, packed = 0, sum = 0;
 		i.one(mark), i.one(revision), i.one(as), i.one(whole), i.one(packed), i.one(sum);
 		if (!i.good || mark != MARK) return refuse("not such a file");
-		if (revision != NAV_STORE_REVISION) return refuse("another revision");
+		const bool former = NAV_STORE_BEFORE > 0 && revision == NAV_STORE_BEFORE;
+		if (revision != NAV_STORE_REVISION && !(former && stands_as_before)) return refuse("another revision");
 		if (as != scenes_as) return refuse("other layers of the scenes");
 		if (packed != uint64_t(i.end - i.p) || fnv(i.p, size_t(packed)) != sum) return refuse("cut or damaged");
 		if (whole > (uint64_t(1) << 28)) return refuse("its size unpacked");   // ours: a part is some 4 MB
@@ -248,6 +249,12 @@ std::shared_ptr<const NavPieces::Kept> NavStore::read(const NavChunk &c, std::st
 		} else if (whole == packed) k = nav_part_of(i.p, size_t(packed));
 		if (!k) return refuse("not unpacked or not whole");
 		if (!alike(k->chunk, c)) return refuse("another place or mask");
+		if (former) {
+			if (!stands_as_before(c.scene)) return refuse("another revision");
+			std::fstream mark_anew(at, std::ios::binary | std::ios::in | std::ios::out);   // (asked once; not written: asked again)
+			mark_anew.seekp(sizeof mark);
+			mark_anew.write(reinterpret_cast<const char *>(&NAV_STORE_REVISION), sizeof NAV_STORE_REVISION);
+		}
 		std::error_code no;   // used now (trim)
 		fs::last_write_time(at, fs::file_time_type::clock::now(), no);
 		return k;

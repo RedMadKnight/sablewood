@@ -24,6 +24,7 @@ var quests := {}        # id -> {rec, name, type, done, world, sets, order}
 var sets := {}          # marker set -> what it holds (_read_set)
 var world_of := {}      # marker set -> {world: subzone}
 var zones := {}         # subzone -> {world: [marker sets]}
+var ways := {}          # world_gates.gd global_ways
 var chunks := {}        # world -> {scene: true}
 var found := {}         # question -> {"all": {quest: [callbacks]}, "leads": {quest: [...]}}
 var lock := Mutex.new()
@@ -50,6 +51,7 @@ func _init() -> void:
 	_say("%d storages" % stores.size())
 	_read_quests()
 	_say("%d quests" % quests.size())
+	ways = Gates.global_ways(stores[0])
 	_read_zones()
 	_say("%d subzones" % zones.size())
 	_read_sets()
@@ -178,7 +180,7 @@ func _read_zones() -> void:
 		var layers := {}
 		for ms in (zones.get(zone, {}) as Dictionary).get(q.world, []):
 			layers[ms] = true
-		for ms in q.named:
+		for ms in q.named.keys() + Gates.way_sets(ways, q.rec, q.world):
 			layers[ms] = true
 		q["layers"] = layers
 		q["scenes"] = {}
@@ -479,7 +481,9 @@ func _judge_one(st, q: Dictionary, id: int, u: int, cb: Dictionary, leads: bool,
 		else:
 			if not laid.get(ms, {}).has(key):
 				_note("marker the layout leaves out", id, u, cb, leads, [key, m.group, m.kind, m.gizmo])
-			if world_of.has(ms) and not world_of[ms].has(q.world):
+			# (a world of a fixed layout the quest leads to is entered, with its own layers: prologue.gd _enter_fixed_or)
+			if world_of.has(ms) and not world_of[ms].has(q.world) \
+					and not Gates.worlds_ahead(q.rec, q.world).any(func(w): return world_of[ms].has(w) and not (chunks.get(w, {}) as Dictionary).is_empty()):
 				_note("marker of a layer of another world", id, u, cb, leads, [key, world_of[ms].keys(), q.world])
 		if type in TALKS + USES + [0]:
 			if m.group == 1:
@@ -551,6 +555,10 @@ func _judge_body(st, id: int, u: int, cb: Dictionary, leads: bool, actor: int) -
 func _judge_way(st, q: Dictionary, id: int, u: int, cb: Dictionary, leads: bool, w: int) -> void:
 	_in_layers(q, 0)
 	var shut := []
+	# in a world of a fixed layout the way the phase leads to is open whatever its conditions (prologue.gd _world_watch), and
+	# the sets the game's own list of ways names are put down with the quest's layers (world_gates.gd way_sets)
+	if (ways.portals as Array).any(func(p): return int(p.from) == int(q.world) and int(p.to) == w):
+		return
 	for ms in q.line:
 		var s: Dictionary = sets.get(ms, {})
 		for way in s.get("ways", []):
