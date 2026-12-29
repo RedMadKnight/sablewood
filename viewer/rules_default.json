@@ -358,6 +358,7 @@
 	"loading.fade_out": {"value": 0.6, "min": 0, "max": 5, "step": 0.05, "text": "Ekran wczytywania: ile sekund trwa jego wygaszenie."},
 	"loading.fade_wait": {"value": 0.5, "min": 0, "max": 5, "step": 0.05, "text": "Ekran wczytywania: ile sekund stoi jeszcze po wczytaniu sceny, zanim zacznie gasnąć."},
 	"loading.min_ms": {"value": 3000, "min": 0, "max": 30000, "step": 100, "text": "Ekran wczytywania przed wyborem postaci: najkrócej ile milisekund jest pokazywany."},
+	"loot.by_record": {"value": true, "text": "Łupy: czy potwór lub rzecz, której rekord nie wskazuje żadnej klasy łupu (słaba ściana, barykada), nic nie zostawia."},
 	"loot.gem_chance": {"value": 0.08, "min": 0, "max": 1, "step": 0.01, "text": "Łupy: jaka część zabić zostawia klejnot (w grze losuje to serwer)."},
 	"loot.gem_first_step": {"value": 2, "min": 1, "max": 9, "step": 1, "text": "Łupy: najniższy stopień klejnotu, jaki zostawiają potwory (numer z nazwy rekordu; stopień 1 jest słabszy od 2, a wymaga wyższego poziomu)."},
 	"loot.gem_last_step": {"value": 5, "min": 1, "max": 9, "step": 1, "text": "Łupy: najwyższy stopień klejnotu, jaki zostawiają potwory; wyższe robi jubiler."},

@@ -562,6 +562,14 @@ func _ready() -> void:
 		var n_kills := 200
 		for i in n_kills:
 			loot.on_killed({"actor": monster_actor}, 1)
+		# a wall and a barricade name no treasure class; the monster of the check does
+		var had: int = loot.given_gold + loot.given_items + loot.given_potions
+		for thing in [976098, 1005874]:
+			var wall: Dictionary = c.monster(thing)
+			for i in 50:
+				loot.on_killed({"actor": thing, "gives": wall.get("gives", true)}, 1)
+			_say(not bool(wall.get("gives", true)) and loot.given_gold + loot.given_items + loot.given_potions == had, "%d (%s) leaves nothing: its record names no treasure class" % [thing, s.sno_info(thing).get("name", "")])
+		_say(bool(c.monster(monster_actor).get("gives", false)), "the monster %d names one" % monster_actor)
 		_say(inv.gold() == loot.given_gold and loot.given_gold > 0 and loot.given_items > 0, "%d kills at level 1 leave %d gold (the purse holds %d) and %d things in the bag: %s" % [
 			n_kills, loot.given_gold, inv.gold(), loot.given_items, ", ".join(names.slice(0, 8))])
 	# a shot from afar lands when its missile comes

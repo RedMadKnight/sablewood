@@ -303,7 +303,19 @@ func corpse_times(actor: int) -> Dictionary:
 	var r = JSON.parse_string(storage.record_json(actor)) if actor > 0 else null
 	if not (r is Dictionary):
 		return {}
-	return {"corpse_stay": float(r.get("flFadeCorpseTimeUntilFade", 0.0)), "corpse_fade": float(r.get("flFadeCorpseTime", 0.0))}
+	return {"corpse_stay": float(r.get("flFadeCorpseTimeUntilFade", 0.0)), "corpse_fade": float(r.get("flFadeCorpseTime", 0.0)), "gives": gives(r)}
+
+
+# Whether an actor's record names a treasure class (group 52, held by the server alone): a monster's ptMonsterData[0], a
+# container's ptGizmoData[0] (BreakableContainerGizmoData). HYPOTHESIS: one that names none leaves nothing (the weak wall
+# 976098, the barricade 1005874, the growth 1185647; the skeleton names 73701 and 127184).
+static func gives(record: Dictionary) -> bool:
+	for part in ["ptMonsterData", "ptGizmoData"]:
+		var list = record.get(part)
+		var d = list[0] if list is Array and not (list as Array).is_empty() else null
+		if d is Dictionary and ["snoTreasureClass", "snoTreasureClassElite", "snoTreasureClassSuperElite"].any(func(k): return _sno(d.get(k)) > 0):
+			return true
+	return false
 
 
 # What an effect group does to the body of the one that dies, with the groups it adds
@@ -494,6 +506,7 @@ func look_index(appearance: int, want: int) -> int:
 #   "immune"   ptMonsterData.dwCCImmunityFlags: the bits of the controls that do not take hold of it (8175 on the
 #              prologue's miniboss: all but taunt and fear; 0 on a warg)
 #   "family"   snoMonsterFamily (a quest's kill callback may ask for the family).
+#   "gives"    whether it names a treasure class (gives()): a kill carries it for loot.gd.
 # `ally`: read the same of one who is no foe (a person who goes with the hero: followers.gd); kept apart, for whom
 # monster() is empty is no foe to all who ask.
 var _allies := {}
@@ -516,7 +529,7 @@ func monster(actor: int, ally := false) -> Dictionary:
 		var m: Dictionary = md[0]
 		out = {"actor": actor, "attacks": [], "attack": {}, "casts": [], "summons": MonsterCasts.summons_of(m), "walk": 0.0, "run": 0.0, "sprint": 0.0,
 			"corpse_stay": float(r.get("flFadeCorpseTimeUntilFade", 0.0)), "corpse_fade": float(r.get("flFadeCorpseTime", 0.0)),
-			"rarity": maxi(0, int(m.get("eOverriddenMonsterRarity", -1))), "immune": int(m.get("dwCCImmunityFlags", 0)), "jitter": {}, "damage_scalar": float(m.get("flDamageScalarOverride", 0.0)), "family": _sno(m.get("snoMonsterFamily"))}
+			"rarity": maxi(0, int(m.get("eOverriddenMonsterRarity", -1))), "immune": int(m.get("dwCCImmunityFlags", 0)), "jitter": {}, "damage_scalar": float(m.get("flDamageScalarOverride", 0.0)), "family": _sno(m.get("snoMonsterFamily")), "gives": gives(r)}
 		var fam := _rec(int(out.family))
 		for a in fam.get("arArchetypes", []):
 			if a is Dictionary and int(a.get("szArchetypeName", -1)) == int(m.get("szArchetype", -2)):
@@ -1501,9 +1514,10 @@ func _died(a: Dictionary) -> void:
 		var plain: Dictionary = (a.get("deaths", {}) as Dictionary).get(-1, {})
 		var fx: Dictionary = plain.get("fx", {})
 		if float(fx.get("fade", 0.0)) > 0.0:
-			times = {"corpse_stay": float(fx.get("fade_delay", 0.0)), "corpse_fade": float(fx.fade)}
+			times = {"corpse_stay": float(fx.get("fade_delay", 0.0)), "corpse_fade": float(fx.fade), "gives": bool(times.get("gives", true))}
 	a["fight"] = {"state": "dead", "t": float(times.get("corpse_stay", 0.0)), "fade": float(times.get("corpse_fade", 0.0)), "fade_left": float(times.get("corpse_fade", 0.0))}
 	a["rarity"] = int(m.get("rarity", 0))
+	a["gives"] = bool(times.get("gives", true))      # (a thing whose record was not read: as before)
 	print("combat: %d %s; its %s %.0f s and fades over %.0f s" % [int(a.get("actor", -1)), "dies" if not m.is_empty() else "breaks",
 		"body lies" if not m.is_empty() else "pieces lie", float(a.fight.t), float(a.fight.fade)])
 	killed.emit(a)
