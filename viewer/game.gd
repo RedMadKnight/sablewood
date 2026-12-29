@@ -400,7 +400,7 @@ func drop_old_models() -> void:
 
 # Where a model's GLB is kept. One moved by textures (docs/10_actors.md M18c) has a mark more, for its pieces became bones
 # of their own, or its frames shapes of the mesh (M18d): so those few models alone are made anew. Raise the mark when vat.cpp makes the bones another way.
-const VAT_KEPT := "_vat1"
+const VAT_KEPT := "_vat2"
 func _glb_path(key: String) -> String:
 	var p := key.split("_")      # "s_<appearance>_<look>_<lod>_<textures' size>"
 	if p.size() == 5 and p[0] == "s" and storage != null and storage.has_method("vat_moves"):

@@ -141,9 +141,9 @@ func show(under: Node3D, node: Node3D, list: Array, from: Vector3, places: Dicti
 		xf.basis = xf.basis * Basis.from_scale(Vector3.ONE * maxf(0.01, float(t.scale)))
 		n += 1
 		if float(t.delay) > 0.0:
-			under.get_tree().create_timer(float(t.delay)).timeout.connect(func():
-				if is_instance_valid(under):
-					_put(under, thing, t, xf, from))
+			var tw := under.create_tween()      # (it ends with the world `under` is of)
+			tw.tween_interval(float(t.delay))
+			tw.tween_callback(_put.bind(under, thing, t, xf, from))
 		else:
 			_put(under, thing, t, xf, from)
 	return n
@@ -168,7 +168,8 @@ static func _spot(node: Node3D, places: Dictionary, hardpoint: int) -> Transform
 	return up * skel.get_bone_global_pose(b) * skel.get_bone_global_rest(b).affine_inverse() * (p[1] as Transform3D)
 
 
-# OURS: one with no life of its own given stays world.thrown_life s; no more than world.thrown_most lie about, the oldest go.
+# OURS: one with no life of its own given stays world.thrown_life s, none longer than world.thrown_longest (20.5 is the most
+# read); no more than world.thrown_most lie about, the oldest go. They are children of `under`: they go with their world.
 static func _put(under: Node3D, thing: Dictionary, t: Dictionary, xf: Transform3D, from: Vector3) -> void:
 	var scene := (thing.made as PackedScene).instantiate() as Node3D
 	if scene == null:
@@ -204,7 +205,7 @@ static func _put(under: Node3D, thing: Dictionary, t: Dictionary, xf: Transform3
 				(m as GeometryInstance3D).transparency = k, 0.0, 1.0, float(fx.fade))
 		life = minf(life, float(fx.get("fade_delay", 0.0)) + float(fx.fade)) if float(t.life) <= 0.0 else life
 	var last := scene.create_tween()
-	last.tween_interval(maxf(0.05, life))
+	last.tween_interval(clampf(life, 0.05, maxf(0.05, Rules.num("world.thrown_longest", 30.0))))
 	last.tween_callback(func():
 		Ragdoll.clear(scene)
 		scene.queue_free())

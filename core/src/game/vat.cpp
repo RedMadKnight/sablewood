@@ -194,16 +194,17 @@ Soft soft_of(SnoStore &st, const TypeDefs &defs, int32_t texture) {
 	// (behind the last vertex a frame has numbers of no meaning)
 	size_t used = 0;
 	while (used < s.size() && std::abs(s.at(0, used)[0]) + std::abs(s.at(0, used)[1]) + std::abs(s.at(0, used)[2]) < 1e-3f) ++used;
-	// OURS: a frame no vertex of which is farther than a centimetre from the even motion between its neighbours is left
-	// out, 16 in a row at the most.
-	const float CLOSE = 1.f;
+	// OURS: a frame no vertex of which is farther than a centimetre, or a twentieth of the way it has gone, from the even
+	// motion between its neighbours is left out, 16 in a row at the most.
+	const float CLOSE = 1.f, SHARE = 0.05f;
 	auto even = [&](size_t a, size_t b) {
 		for (size_t f = a + 1; f < b; ++f) {
 			const float w = float(f - a) / float(b - a);
 			for (size_t k = 0; k < used; ++k) {
 				const float *p = s.at(a, k), *q = s.at(b, k), *r = s.at(f, k);
+				const float off = std::max(CLOSE, SHARE * std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]));
 				for (int c = 0; c < 3; ++c)
-					if (std::abs(p[c] + (q[c] - p[c]) * w - r[c]) > CLOSE) return false;
+					if (std::abs(p[c] + (q[c] - p[c]) * w - r[c]) > off) return false;
 			}
 		}
 		return true;
@@ -286,6 +287,7 @@ void vat_shapes(SnoStore &st, const TypeDefs &defs, const Appearance &a, const B
 			for (size_t k = 0; k < 3; ++k) m.indices[n++] = m.indices[t + k];
 		}
 		m.indices.resize(n);
+		if (!n) m.visible = false;  // the corners alone, as a mesh of their own (1930966)
 	}
 }
 
@@ -347,6 +349,7 @@ void vat_pieces(SnoStore &st, const TypeDefs &defs, Appearance &a, const Bytes &
 			for (size_t k = 0; k < 3; ++k) m.indices[n++] = m.indices[t + k];
 		}
 		m.indices.resize(n);
+		if (!n) m.visible = false;  // the corners alone, as a mesh of their own (1930966)
 	}
 }
 

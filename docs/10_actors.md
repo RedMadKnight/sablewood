@@ -678,7 +678,7 @@ Each piece becomes a bone of the model and its motion a track of the opening (or
 - slot 150 holds a whole quaternion: it turns (0, 0, 1) into the normal and (1, 0, 0) into the tangent, both as (y, x, z) of the model;
 - what a material does not say has the shader's default: speed 1, plays by itself, no loop, from frame 0 to the end.
 
-Each frame becomes a shape (glTF morph target) of the meshes and the motion the shapes' weights in the opening or death clip. Ours: a frame whose vertices are all within 1 cm of the even motion between its neighbours is left out; between two frames the motion is even, whatever `Use Interframe Interpolation` says.
+Each frame becomes a shape (glTF morph target) of the meshes and the motion the shapes' weights in the opening or death clip. Ours: a frame whose vertices are all within 1 cm, or a twentieth of the way gone, of the even motion between its neighbours is left out; between two frames the motion is even, whatever `Use Interframe Interpolation` says.
 
 Who wears them: the sac of Kor Dragan 688557 (its model is Vampire_Blocker_Dyn 1086083; it has a life, and bursts as it dies), walls of vines that are struck down, a bat, a blood splash. The vines that fall off the walls are actors of their own (`.._Attach`), whose only look plays from the start: "What a death puts out" below. The look a vine wall's death names (99) has nothing to draw, so the wall is gone and they are seen in its place.
 
@@ -765,7 +765,7 @@ A body's model has no weapon. The actor's `ptMsgTriggeredEvents` entry with `dwM
 A thing that is struck down or opened is often replaced by another actor: the vines that fall off a wall (1929300 puts out 1930966), the broken pieces of a rack, a mast. `viewer/thrown.gd` reads and shows them.
 
 - **Where it is said.** The effect group of the death's or the opening's clip (`AnimationDefinition.ptPermutations[].snoEffectGroup`), and the groups it adds, have a `TriggerEventSpawnObject` or a `TriggerEventAddObject` whose `snoname` is an actor (group 1). It comes after `tDelay`, at `transform` from the owner's place or from the hardpoint of `tHardpointLinks[0]`, `flScale` as large, in the look of `tLookLink`.
-- **How long it stays.** `dwSpawnedActorLife`. HYPOTHESIS: seconds; it is 1 on vines that fade from 0.25 s for 0.75 s by their own record, 8 on pieces that fall. Without it, ours: `world.thrown_life`.
+- **How long it stays.** `dwSpawnedActorLife`. HYPOTHESIS: seconds; it is 1 on vines that fade from 0.25 s for 0.75 s by their own record, 8 on pieces that fall. Without it, ours: `world.thrown_life`; none longer than `world.thrown_longest`, and no more than `world.thrown_most` at once. They go with their world.
 - **What it does.** Its neutral clip once, the motion of its material (M18d), and what its own record's message 1000 says: `TriggerEventFade`, `TriggerEventEnableRagdoll`.
 - **Who does not come so.** Living beings (`eType` 1): they are the spawners' matter. Of the 5146 effect groups whose names speak of a death, a breaking or an opening thing, about 1100 events put out an actor, 41 of them a living being (cutscenes).
 - **The look with nothing to draw.** When the look a death changes to (`TriggerEventChangeLook`) has no mesh, the body is not seen from then on.

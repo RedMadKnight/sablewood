@@ -51,6 +51,8 @@ func _one(scenes, fight, act: int) -> void:
 	var t := Time.get_ticks_usec()
 	var ready = Thrown.read(scenes, fight, e.deaths, e.get("open_thrown", []), 0, 64)
 	print("        made ready in %.0f ms: %d looks, %d things" % [(Time.get_ticks_usec() - t) / 1000.0, ready.looks.size(), ready.things.size()])
+	if act in EMPTY:
+		ok(ready.things.values().all(func(x): return x.has("anim") and range(x.anim.get_track_count()).any(func(i): return x.anim.track_get_type(i) == Animation.TYPE_BLEND_SHAPE)), "what it puts out moves by its material")
 	for k in ready.things:
 		var th: Dictionary = ready.things[k]
 		ok(th.has("made"), "%s has a model; its clip: %s, fades after %s s over %s s, falls by physics: %s" % [k,
@@ -78,9 +80,22 @@ func _one(scenes, fight, act: int) -> void:
 	if longest > 0.0 and longest < 5.0:
 		await create_timer(longest + 0.4).timeout
 		ok(get_nodes_in_group("thrown").is_empty(), "%.1f s later they are gone" % (longest + 0.4))
-	for o in get_nodes_in_group("thrown"):
-		o.free()
-	amb.free()
+	# many at once: no more than the rule lets lie, and none outlives its world
+	if not list.is_empty():
+		var late: Dictionary = (list[0] as Dictionary).duplicate()
+		late.delay = 0.3
+		for i in 60:
+			ready.show(amb, node, list, Vector3.INF, {})
+		ready.show(amb, node, [late], Vector3.INF, {})
+		await process_frame
+		await process_frame
+		var most: int = load("res://viewer/rules.gd").whole("world.thrown_most", 24)
+		ok(get_nodes_in_group("thrown").size() == most, "of 60 at once %d lie" % get_nodes_in_group("thrown").size())
+		amb.free()
+		await create_timer(0.5).timeout
+		ok(get_nodes_in_group("thrown").is_empty(), "with their world they are gone, one that was still to come too")
+	else:
+		amb.free()
 	holder.free()
 	for m in r[0].values():
 		if m != null:

@@ -978,7 +978,7 @@ func _clip_of(anim: int, app: int) -> Dictionary:
 # Worker: the clip with the motion the materials of the look it changes to play (docs/10_actors.md M18c, M18d): the pieces' tracks
 # beside the bones' own, and "passes", the second from which the pieces lie still enough to be walked through. The clip
 # itself when that look plays none. OURS (world.vat_still): how slow is still.
-const VAT_FORM := "4"      # raised when SwStorage.vat_tracks gives a motion another way
+const VAT_FORM := "5"      # raised when SwStorage.vat_tracks gives a motion another way
 func _with_vat(clip: Dictionary, app: int, look: int) -> Dictionary:
 	if look < 0 or clip.is_empty() or not Rules.flag("world.vat_pieces", true):
 		return clip
