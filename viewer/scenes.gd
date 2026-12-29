@@ -974,10 +974,10 @@ func _clip_of(anim: int, app: int) -> Dictionary:
 	return c
 
 
-# Worker: the clip with the motion the materials of the look it changes to play (docs/10_actors.md M18c): the pieces' tracks
+# Worker: the clip with the motion the materials of the look it changes to play (docs/10_actors.md M18c, M18d): the pieces' tracks
 # beside the bones' own, and "passes", the second from which the pieces lie still enough to be walked through. The clip
 # itself when that look plays none. OURS (world.vat_still): how slow is still.
-const VAT_FORM := "1"      # raised when SwStorage.vat_tracks gives a motion another way
+const VAT_FORM := "2"      # raised when SwStorage.vat_tracks gives a motion another way
 func _with_vat(clip: Dictionary, app: int, look: int) -> Dictionary:
 	if look < 0 or clip.is_empty() or not Rules.flag("world.vat_pieces", true):
 		return clip
@@ -1440,7 +1440,7 @@ func _model_scene(glb: PackedByteArray, snow := true, key := "") -> Node3D:
 		var skels := scene.find_children("*", "Skeleton3D", true, false)
 		if not skels.is_empty():
 			_rigs_lock.lock()
-			_rigs[key] = [scene.get_path_to(skels[0]), ClipAnim.bones_of(skels[0])]
+			_rigs[key] = [scene.get_path_to(skels[0]), ClipAnim.bones_of(skels[0]), ClipAnim.shapes_of(scene)]
 			_rigs_lock.unlock()
 	tp = Time.get_ticks_usec()
 	Game.share_textures(scene)
@@ -1466,7 +1466,7 @@ func _model_scene(glb: PackedByteArray, snow := true, key := "") -> Node3D:
 # Worker: the clips of actors just read as animations, ready for ambient.gd. Made on the main thread as the actors were
 # put down (some ten a kind, 3 to 16 ms each) they held the picture for 100 to 400 ms. Those whose model is made
 # elsewhere, with a load, are made there as before.
-var _rigs := {}                # "appearance:look" -> [the skeleton's path in the model, its bones' names]
+var _rigs := {}                # "appearance:look" -> [the skeleton's path in the model, its bones' names, its meshes by their shapes]
 var _rigs_lock := Mutex.new()
 func _anims_ahead(amb: Dictionary) -> void:
 	var tp := Time.get_ticks_usec()
@@ -1482,11 +1482,11 @@ func _anims_ahead(amb: Dictionary) -> void:
 		var made := {}
 		for k in e:
 			if AmbientScript.is_clip(String(k)) and e[k] is Dictionary and not (e[k] as Dictionary).is_empty():
-				made[k] = AmbientScript.looped(ClipAnim.build_for(e[k], rig[0], rig[1])[0], String(k))
+				made[k] = AmbientScript.looped(ClipAnim.build_for(e[k], rig[0], rig[1], rig[2])[0], String(k))
 		var deaths := {}      # those with pieces moved by textures, which are many; the others are made as he dies
 		for kind in e.get("deaths", {}):
 			if (e.deaths[kind].clip as Dictionary).has("passes"):
-				deaths[kind] = AmbientScript.looped(ClipAnim.build_for(e.deaths[kind].clip, rig[0], rig[1])[0], "death")
+				deaths[kind] = AmbientScript.looped(ClipAnim.build_for(e.deaths[kind].clip, rig[0], rig[1], rig[2])[0], "death")
 		e["anims"] = {"path": rig[0], "bones": (rig[1] as Dictionary).size(), "made": made, "deaths": deaths}
 	Game.prof("scene worker: actors': clips as animations", tp)
 

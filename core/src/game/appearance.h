@@ -151,6 +151,11 @@ struct Mesh {
 	std::vector<uint16_t> joints;                // 4 per vertex, skeleton bone indices, or empty
 	std::vector<float> weights;                  // 4 per vertex, summing to 1, or empty
 	std::vector<uint32_t> indices;
+	struct Shape {  // how far each vertex and its normal go when the shape is whole (vat.h)
+		std::string name;
+		std::vector<float> positions, normals;  // 3 per vertex; normals or empty
+	};
+	std::vector<Shape> shapes;
 };
 
 // A2b. How tangents run against the UVs, over triangles with a usable UV area: T along +U, and

@@ -5,7 +5,9 @@ extends RefCounted
 
 # Returns [Animation, bones driven].
 static func build(clip: Dictionary, root: Node, skeleton: Skeleton3D) -> Array:
-	return build_for(clip, root.get_path_to(skeleton), bones_of(skeleton))
+	var tracks: Array = clip.tracks
+	var shaped: bool = not tracks.is_empty() and (tracks[-1] as Dictionary).has("shape")
+	return build_for(clip, root.get_path_to(skeleton), bones_of(skeleton), shapes_of(root) if shaped else {})
 
 
 # The names of a skeleton's bones, as build_for asks for them.
@@ -16,8 +18,18 @@ static func bones_of(skeleton: Skeleton3D) -> Dictionary:
 	return out
 
 
+# The meshes under a root by the names of the shapes they have (scenes.gd _with_vat): name -> [path under the root].
+static func shapes_of(root: Node) -> Dictionary:
+	var out := {}
+	for m in root.find_children("*", "MeshInstance3D", true, false):
+		var mesh := (m as MeshInstance3D).mesh as ArrayMesh
+		for i in (mesh.get_blend_shape_count() if mesh != null else 0):
+			(out.get_or_add(String(mesh.get_blend_shape_name(i)), []) as Array).append(root.get_path_to(m))
+	return out
+
+
 # build() without the nodes, for the worker: the skeleton's path under the root and its bones' names.
-static func build_for(clip: Dictionary, skel_path: NodePath, bones: Dictionary) -> Array:
+static func build_for(clip: Dictionary, skel_path: NodePath, bones: Dictionary, shapes := {}) -> Array:
 	var fps: float = clip.fps
 	var keys: int = clip.keys
 	var anim := Animation.new()
@@ -25,6 +37,14 @@ static func build_for(clip: Dictionary, skel_path: NodePath, bones: Dictionary) 
 	anim.loop_mode = Animation.LOOP_LINEAR if clip.loop else Animation.LOOP_NONE
 	var bound := 0
 	for t in clip.tracks:
+		if t.has("shape"):
+			for p in shapes.get(String(t.shape), []):
+				var bi := anim.add_track(Animation.TYPE_BLEND_SHAPE)
+				anim.track_set_path(bi, NodePath("%s:%s" % [p, t.shape]))
+				for k in (t.times as PackedFloat32Array).size():
+					anim.blend_shape_track_insert_key(bi, t.times[k], t.weights[k])
+				bound += 1
+			continue
 		if not bones.has(String(t.bone)):
 			continue
 		bound += 1

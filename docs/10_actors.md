@@ -670,7 +670,17 @@ Ours: 30 frames a second, additive blending, brightness = emissive multiplier ×
 - a turn is three parts of a quaternion; the alpha of the position (0, 0.25, 0.5, 0.75) says which part is left out: w, x, z, y. As x and y change places, the turn goes the other way round. The leaves of 1247414 then turn by 102 and 109 degrees about hinges that stay within 15 mm;
 - the looks Closed, Opening and Open of a stone gate share their surface textures and differ in `Start Frame` (0, 0 and 1000, past the end: the last row) and `Use Auto Playback`. The effect group of the clip `AnimKey_Opening` changes the look to Opening, that of `AnimKey_Open` to Open.
 
-Each piece becomes a bone of the model and its motion a track of the opening (or death) clip, so the gate ends as its look Open shows it. HYPOTHESIS: 30 rows a second at `Playback Speed` 1; the clips have 30 frames a second and one key more than the textures have rows (241 and 240). Ours: between two rows the motion is even, and one may pass once no piece goes faster than 0.5 m/s (`world.vat_still`). Not read yet: `..vat_soft_body_deformation..` (43 appearances, e.g. Vampire_Blocker_Dyn 1086083); such a gate sinks into the ground.
+Each piece becomes a bone of the model and its motion a track of the opening (or death) clip, so the gate ends as its look Open shows it. HYPOTHESIS: 30 rows a second at `Playback Speed` 1; the clips have 30 frames a second and one key more than the textures have rows (241 and 240). Ours: between two rows the motion is even, and one may pass once no piece goes faster than 0.5 m/s (`world.vat_still`). The shaders named `..vat_soft_body_deformation..` (43 appearances) move single vertices: M18d.
+
+**M18d. Soft bodies moved by textures.** Read on 1086083, 2164553, 1929297 and the textures of 23 materials:
+- slot 149 holds how far each vertex has gone from its place in the mesh, in centimetres, as (y, x, z) of the model; the first frame is zero. With it the vines of 2164553 keep the lengths of their edges within 1 to 2 %;
+- the second UV of a vertex is its texel in the first frame; a frame takes as many whole rows as its vertices need (1024 a row, or fewer in a narrower texture). The run of zeros at the texture's start ends where the vertices end, so its length, rounded up to rows, is a frame: 5 rows and 12 frames for 1086093, 18 and 31 for 1931430, 16 and 181 for 1739108. 1334130 (a blood splash) does not fit this;
+- slot 150 holds a whole quaternion: it turns (0, 0, 1) into the normal and (1, 0, 0) into the tangent, both as (y, x, z) of the model;
+- what a material does not say has the shader's default: speed 1, plays by itself, no loop, from frame 0 to the end.
+
+Each frame becomes a shape (glTF morph target) of the meshes and the motion the shapes' weights in the opening or death clip. Ours: a frame whose vertices are all within 1 cm of the even motion between its neighbours is left out; between two frames the motion is even, whatever `Use Interframe Interpolation` says.
+
+Who wears them: the sac of Kor Dragan 688557 (its model is Vampire_Blocker_Dyn 1086083; it bursts by its opening and its death), walls of vines that are struck down, a bat, a blood splash. The vines that fall off the walls are actors of their own (`.._Attach`), whose only look plays from the start; those are not spawned yet, and their models get no shapes.
 
 ## M19. Which actors show: visibility conditions (plan S9 G8)
 

@@ -582,10 +582,11 @@ func open_already(a: Dictionary) -> void:
 	player.advance(player.get_animation("open").length)
 
 
-# A gate whose clip moves nothing: its material bends it by textures of another kind (the soft ones: Vampire_Blocker_Dyn
-# 1086083), which are not read yet, or its motion is not stored here. OURS meanwhile: it sinks into the ground and is gone.
+# A gate whose clip moves nothing: its motion is not stored here, or is kept in a way not read yet. OURS meanwhile: it sinks into the ground and is gone.
 static func _moves_nothing(clip: Animation) -> bool:
 	for t in clip.get_track_count():
+		if clip.track_get_type(t) == Animation.TYPE_BLEND_SHAPE:
+			return false
 		if not (clip.track_get_type(t) in [Animation.TYPE_POSITION_3D, Animation.TYPE_ROTATION_3D, Animation.TYPE_SCALE_3D]):
 			continue
 		var first = clip.track_get_key_value(t, 0) if clip.track_get_key_count(t) > 0 else null
@@ -830,16 +831,23 @@ func _dead_look(a: Dictionary, glb: PackedByteArray, look: int) -> void:
 		scene.free()
 		return
 	var had := 0
+	var names := {}
 	for m in node.find_children("*", "MeshInstance3D", true, false):
 		# the meshes on these bones only (a person's worn parts have bones of their own)
 		if (m as MeshInstance3D).visible and (m as MeshInstance3D).get_node_or_null((m as MeshInstance3D).skeleton) == skel:
 			(m as MeshInstance3D).visible = false
 			had += 1
+			if m.get_parent() == skel:      # its name goes to the mesh in its place: the clip's shapes are found by it (clip_anim.gd)
+				names[String(m.name)] = true
+				m.name = String(m.name) + "_was"
 	for m in fresh:
 		var mi: MeshInstance3D = m
+		var called := String(mi.name)
 		mi.get_parent().remove_child(mi)
 		mi.owner = null
 		skel.add_child(mi)
+		if names.has(called):
+			mi.name = called
 		mi.transform = Transform3D.IDENTITY
 		mi.skeleton = NodePath("..")
 	scene.free()
