@@ -198,7 +198,7 @@ static func read_parts(p_storage, layouts: Array, world := -1) -> Array:
 				# a prefab: its own volumes and emitters, placed as the native layout places its models
 				parts.append(func():
 					var had := (e.portals as Array).size()
-					_collect(p_storage, int(m.sno), Transform3D(Basis(m.rotation as Quaternion), m.position), m.scale, 1, e, sets, true)
+					_collect(p_storage, int(m.sno), Transform3D(Basis(m.rotation as Quaternion), m.position), m.scale, 1, e, sets, true, _changes_of(m, sets))
 					# a way out of a layer that stands only while its condition holds (Guulrahn's gate has two in one place: the
 					# campaign's, and the dungeon's that is there after it)
 					if (e.portals as Array).size() > had:
@@ -322,7 +322,7 @@ static func surface_grid(p_storage, appearance: int) -> Dictionary:
 # A marker set's audio volumes, and with `nested` its emitters and the prefabs in it, into `e`, in the
 # frame (`xf`, `scale`) the set is placed at: a marker at p stands at xf * (scale * p), as the native
 # layout places a prefab's models (scene.cpp Frame::apply).
-static func _collect(p_storage, set_sno: int, xf: Transform3D, scale: Vector3, depth: int, e: Dictionary, sets: Dictionary, nested: bool) -> void:
+static func _collect(p_storage, set_sno: int, xf: Transform3D, scale: Vector3, depth: int, e: Dictionary, sets: Dictionary, nested: bool, custom := {}) -> void:
 	if set_sno <= 0:
 		return
 	if not sets.has(set_sno):
@@ -332,7 +332,7 @@ static func _collect(p_storage, set_sno: int, xf: Transform3D, scale: Vector3, d
 		if text.contains("VolumeData") or text.contains("snoSpecifiedWorld") or text.contains("MarkerAmbientSoundData") or text.contains("\"group\":%d" % MARKER_SET_GROUP) or text.contains("\"group\": %d" % MARKER_SET_GROUP):
 			rec = JSON.parse_string(text)
 		sets[set_sno] = rec if rec is Dictionary else null
-	var ms = sets[set_sno]
+	var ms = Gates.changed_record(p_storage, set_sno, sets[set_sno], custom)
 	if ms == null:
 		return
 	for m in ms.get("tMarkerSet", []):
@@ -377,7 +377,20 @@ static func _collect(p_storage, set_sno: int, xf: Transform3D, scale: Vector3, d
 					if nested and sn is Dictionary and int(sn.get("group", -1)) == AMBIENT_GROUP:
 						(e.emitters as Array).append({"ambient": _sno(sn), "position": pos})
 		if nested and depth < PREFAB_DEPTH and sn is Dictionary and int(sn.get("group", -1)) == MARKER_SET_GROUP:
-			_collect(p_storage, _sno(sn), Transform3D(Basis(rot), pos), sc, depth + 1, e, sets, true)
+			_collect(p_storage, _sno(sn), Transform3D(Basis(rot), pos), sc, depth + 1, e, sets, true,
+				Gates.customized(base[0], custom) if base is Array and not (base as Array).is_empty() and base[0] is Dictionary else custom)
+
+
+# The changes a prefab's marker `m` of the native layout holds (world_gates.gd customized): from its layer, where that was
+# read here (a baked layer is too large to read for them).
+static func _changes_of(m: Dictionary, sets: Dictionary) -> Dictionary:
+	var ms = sets.get(int(m.get("layer", -1)))
+	if ms is Dictionary:
+		for x in ms.get("tMarkerSet", []):
+			if x is Dictionary and int(x.get("nID", -1)) == int(m.get("id", -2)):
+				var base = x.get("ptBase")
+				return Gates.customized(base[0]) if base is Array and not (base as Array).is_empty() and base[0] is Dictionary else {}
+	return {}
 
 
 # ---------------------------------------------------------------- where the hero stands

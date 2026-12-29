@@ -145,6 +145,94 @@ static func customized(b: Dictionary, outer := {}) -> Dictionary:
 	return out
 
 
+## The record of marker set `set_sno` with the changes `custom` holds for it (customized()): a copy, for `rec` may be kept
+## for other places; `rec` itself where there are none. `rec` null (a caller that found nothing of its own in it): read here.
+static func changed_record(storage, set_sno: int, rec, custom: Dictionary):
+	var mine: Dictionary = custom.get(set_sno, {})
+	if mine.is_empty():
+		return rec
+	if not (rec is Dictionary):
+		rec = JSON.parse_string(storage.record_json(set_sno))
+	if not (rec is Dictionary):
+		return null
+	var out: Dictionary = (rec as Dictionary).duplicate()
+	out["tMarkerSet"] = (rec.get("tMarkerSet", []) as Array).map(func(m): return mine.get(int(m.get("nID", -1)), m) if m is Dictionary else m)
+	return out
+
+
+## The ways between worlds and the places one comes out at, of the whole game (docs/11 QD4o): the record `global_markers`
+## (group 21), GlobalWaypointData.arGlobalMarkerActors {snoMarkerSet, eGizmoType, snoWorld, tWorldTransform, snoLevelArea,
+## snoCampaignEnableCondition, ptData[0]}: 2 a portal (snoSpecifiedWorld, dwEntranceNameToFind), 20 a start (dwEntranceName).
+## It names the sets no subzone lists (the Orbei Monastery's door, 609873).
+## {"portals": [{from, to, set, entrance, condition, position}], "starts": [{world, entrance, position, level_area}]}
+static func global_ways(storage) -> Dictionary:
+	var out := {"portals": [], "starts": []}
+	for e in storage.toc_entries(21):
+		if String(e.name) != "global_markers":
+			continue
+		var rec = JSON.parse_string(storage.record_json(int(e.id)))
+		for m in (_first(rec.get("ptContent")).get("arGlobalMarkerActors", []) if rec is Dictionary else []):
+			var kind := int(m.get("eGizmoType", -1)) if m is Dictionary else -1
+			if kind != GIZMO_PORTAL and kind != GIZMO_START:
+				continue
+			var d := _first(m.get("ptData"))
+			var at := _vec((m.tWorldTransform as Dictionary).get("wp")) if m.get("tWorldTransform") is Dictionary else Vector3.ZERO
+			if kind == GIZMO_START:
+				(out.starts as Array).append({"world": _sno(m.get("snoWorld")), "entrance": int(d.get("dwEntranceName", 0)), "position": at, "level_area": _sno(m.get("snoLevelArea"))})
+			elif _sno(d.get("snoSpecifiedWorld")) > 0:
+				(out.portals as Array).append({"from": _sno(m.get("snoWorld")), "to": _sno(d.snoSpecifiedWorld), "set": _sno(m.get("snoMarkerSet")),
+					"entrance": int(d.get("dwEntranceNameToFind", 0)), "condition": _sno(m.get("snoCampaignEnableCondition")), "position": at})
+	return out
+
+
+## The worlds quest `record` leads to from `world`: those its callbacks name (QuestCallback.snoWorld) and those it waits to
+## be entered (event 49, ScriptEventParamWorld).
+static func worlds_ahead(record: Dictionary, world: int) -> Array:
+	var out := []
+	for ph in record.get("arQuestPhases", []):
+		for cs in ph.get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				var of := [_sno(cb.get("snoWorld"))]
+				for f in (cb.get("tScriptMessageMap", {}) as Dictionary).get("arEventFilters", []):
+					for pf in f.get("pMessageFilter", []):
+						if pf is Dictionary:
+							of.append(_sno(pf.get("snoWorld")))
+				for w in of:
+					if w > 0 and w != world and not (w in out):
+						out.append(w)
+	return out
+
+
+## The marker sets that hold the ways from `world` to the worlds `record` leads to (each stands under its own condition).
+static func way_sets(ways: Dictionary, record: Dictionary, world: int) -> Array:
+	var to := worlds_ahead(record, world)
+	var out := []
+	for p in ways.get("portals", []):
+		if int(p.from) == world and int(p.to) in to and int(p.set) > 0 and not (int(p.set) in out):
+			out.append(int(p.set))
+	return out
+
+
+## Where one who goes from world `from` to `to` comes out: the start of the name his portal looks for (`entrance`), else of
+## one of the portals between the two, those whose set stands first (`holds`: Callable(condition) -> bool). HYPOTHESIS: where
+## none is found (the hideout of the hired, 237354) the start of the name 172, Start_Location_0 of the "(Entrance)" sets;
+## else any. {} when the world has none.
+static func arrival(ways: Dictionary, from: int, to: int, entrance: int, holds: Callable) -> Dictionary:
+	var names := [entrance]
+	var between: Array = (ways.get("portals", []) as Array).filter(func(p): return int(p.from) == from and int(p.to) == to)
+	for open in [true, false]:
+		for p in between:
+			if (int(p.condition) <= 0 or bool(holds.call(int(p.condition)))) == open:
+				names.append(int(p.entrance))
+	names.append(172)
+	var there: Array = (ways.get("starts", []) as Array).filter(func(s): return int(s.world) == to)
+	for n in names:
+		for s in there:
+			if n > 0 and int(s.entrance) == n:
+				return s
+	return there[0] if not there.is_empty() else {}
+
+
 ## What a portal's marker (its MarkerActorData) says of the way; {} for another actor. snoSpecifiedWorld names the world
 ## it leads to: eWorldToChoose 7 on the entrances of the campaign's and the side dungeons (Portal_Dungeon_Generic of the
 ## Condemned Mines: 479002), 0 on the way into the Frac_Underworld.
