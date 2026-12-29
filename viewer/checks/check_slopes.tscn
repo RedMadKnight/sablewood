@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://viewer/checks/check_slopes.gd" id="1"]
+
+[node name="CheckSlopes" type="Node"]
+script = ExtResource("1")

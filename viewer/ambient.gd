@@ -16,6 +16,7 @@ const OneSkeleton = preload("res://viewer/one_skeleton.gd")
 const ClothModifierScript = preload("res://viewer/cloth_modifier.gd")
 const Near = preload("res://viewer/near.gd")
 const Feet = preload("res://viewer/feet.gd")
+const Reach = preload("res://viewer/reach.gd")
 const UnseenRest = preload("res://viewer/unseen_rest.gd")
 const ClipSound = preload("res://viewer/clip_sound.gd")
 const AreaSound = preload("res://viewer/area_sound.gd")
@@ -143,7 +144,10 @@ func add(items: Array) -> Dictionary:
 				var v: Vector3 = (clips.walk as Dictionary).get("velocity", Vector3.ZERO)
 				if v.length() > 0.1:
 					a.speed = v.length() * a.scale.x
+		if it.has("position"):
+			a["put"] = true      # (scenes.gd place_actors: by a spawner, a quest, a group; no part of the world brings it again)
 		actors.append(a)
+		_stays_felled(a)
 	if not Stats.may_read():
 		return stats      # (the names are for the log alone: not read beside the worker's job)
 	# which actors stand in the world, by name (for checks)
@@ -216,6 +220,7 @@ func drop_holder(holder: Node3D) -> int:
 			keep.append(a)
 			continue
 		n += 1
+		_note_felled(a)
 		for sno in doors.keys():
 			if is_same(doors[sno], a):
 				doors.erase(sno)
@@ -707,7 +712,7 @@ func target_near(from: Vector3, reach: float) -> Dictionary:
 	for a in actors:
 		if not is_instance_valid(a.get("node")):
 			continue
-		var d: float = (a.node as Node3D).position.distance_to(from) - float(a.radius)
+		var d: float = Reach.apart((a.node as Node3D).position, from) - float(a.radius)
 		if d > reach or not harmable(a):
 			continue
 		if life_of(a) > 0.0:
@@ -736,6 +741,7 @@ func hurt(a: Dictionary, damage: float, damage_type := 0, from := Vector3.INF) -
 	else:
 		print("ambient: broke %d" % int(a.get("actor", -1)))
 	a.dead = true
+	a["died_at"] = Felled.now()
 	if a.has("breaking"):
 		a["killed_by"] = [damage_type, from]
 		a.radius = 0.0
@@ -1749,11 +1755,36 @@ func _wear(node: Node3D, skel: Skeleton3D, glb: PackedByteArray, made = null, ki
 # ---- saving (save_game.gd's "objects" part) ----
 # What the hero changed in the world, by world: the doors opened and the actors felled or broken.
 # An actor is named by its record and the place its marker gave it (`home`): the scene's actors
-# carry no id of their own here. Ours: that the felled stay felled (when the game brings
-# monsters back is the server's), and SAVE_AT.
+# carry no id of their own here. How long the felled stay felled: felled.gd. SAVE_AT is ours.
 const SAVE_AT := 0.5             # ours: m within which a saved place is that of a scene's actor
 var save_world := -1             # the world's SNO (the prologue sets it)
 var _saved_objects := {}
+const Felled = preload("res://viewer/felled.gd")
+var felled := Felled.new()           # of this world, those of the parts left behind too
+var brings_back := Callable()        # (actor, when it fell) -> the quest wants it alive (prologue.gd)
+
+
+func _note_felled(a: Dictionary) -> void:
+	if not a.get("dead", false) or a.has("put") or a.has("summoned_by"):
+		return
+	var kind := "thing" if a.has("breaks") or a.get("destroyable", false) or float(a.get("life_max", 0.0)) <= 0.0 else "boss" if int(a.get("rarity", 0)) >= RANK_BOSS else "foe"
+	felled.note(int(a.get("actor", -1)), a.get("home", Vector3.ZERO), kind, float(a.get("died_at", INF)))
+
+signal still_felled(actor: int, at: Vector3)
+const RANK_BOSS := 4                 # ptMonsterData.eOverriddenMonsterRarity of a boss
+
+
+# One whose part of the world is read again, or a save's: its body is gone, as after the game's fade.
+func _stays_felled(a: Dictionary) -> bool:
+	if a.get("dead", false) or a.has("put") or not felled.lies(int(a.get("actor", -1)), a.get("home", Vector3.ZERO), brings_back):
+		return false
+	a.dead = true
+	a.radius = 0.0
+	a.walk = false
+	if is_instance_valid(a.node):
+		(a.node as Node3D).visible = false
+	still_felled.emit(int(a.get("actor", -1)), a.get("marker_at", a.get("home", Vector3.ZERO)))
+	return true
 
 
 func to_save() -> Dictionary:
@@ -1761,16 +1792,14 @@ func to_save() -> Dictionary:
 	if save_world <= 0:
 		return out
 	var opened: Array = []
-	var dead: Array = []
 	for a in actors:
 		var h: Vector3 = a.get("home", Vector3.ZERO)
 		if a.get("opened", false) and not (devices != null and devices.handles(a)):      # (devices.gd keeps its own)
 			opened.append([int(a.get("actor", -1)), h.x, h.y, h.z])
-		if a.get("dead", false):
-			dead.append([int(a.get("actor", -1)), h.x, h.y, h.z])
+		_note_felled(a)
 	if not (out.get("worlds") is Dictionary):
 		out["worlds"] = {}
-	out.worlds[str(save_world)] = {"opened": opened, "dead": dead}
+	out.worlds[str(save_world)] = {"opened": opened, "dead": felled.list()}
 	return out
 
 
@@ -1780,18 +1809,14 @@ func from_save(d: Dictionary) -> void:
 	if not (w is Dictionary):
 		return
 	var n := [0, 0]
+	felled.take(w.get("dead"))
 	if hero != null and "bodies" in hero and hero.get("bodies") != null:
-		hero.get("bodies").wake_saved(w.get("dead"))   # felled things that stand in bodies.gd
+		hero.get("bodies").wake_saved(felled.list())   # felled things that stand in bodies.gd
 	for a in actors:
 		if _saved_has(w.get("opened"), a) and _open(a):
 			open_already(a)
 			n[0] += 1
-		if _saved_has(w.get("dead"), a) and not a.get("dead", false):
-			a.dead = true
-			a.radius = 0.0
-			a.walk = false
-			if is_instance_valid(a.node):
-				(a.node as Node3D).visible = false   # the body is gone, as after the game's fade
+		if _stays_felled(a):
 			n[1] += 1
 	print("ambient: from the save: %d doors open, %d actors felled" % n)
 

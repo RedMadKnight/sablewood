@@ -175,7 +175,7 @@ var _chasing := false      # the path walked is the chase's own (dropped when th
 var hold_attack := false   # a scripted run's stand-in for the held button
 
 func _in_reach(a: Dictionary) -> bool:
-	return (a.node as Node3D).position.distance_to(position) - float(a.radius) <= float(basic_attack.get("reach", 1.0)) + radius
+	return Reach.apart((a.node as Node3D).position, position) - float(a.radius) <= float(basic_attack.get("reach", 1.0)) + radius
 
 
 func _strike_if_near(dt := 0.0) -> bool:
@@ -492,7 +492,7 @@ func _aimed(reach: float) -> Dictionary:
 
 
 func _gap(a: Dictionary) -> float:
-	return (a.node as Node3D).position.distance_to(position) - float(a.radius)
+	return Reach.apart((a.node as Node3D).position, position) - float(a.radius)
 
 
 func _pad_primary() -> void:
@@ -814,7 +814,7 @@ func attack(use := {}, clip := "attack", at := {}) -> bool:
 		at = _aimed(reach)
 	var a: Dictionary = ambient.target_near(position, reach)
 	# the foe a click named, when it is in reach, rather than the nearest one
-	if not at.is_empty() and ambient.harmable(at) and (at.node as Node3D).position.distance_to(position) - float(at.radius) <= reach:
+	if not at.is_empty() and ambient.harmable(at) and Reach.apart((at.node as Node3D).position, position) - float(at.radius) <= reach:
 		a = at
 	if a.is_empty() and bodies != null:
 		# no actor in reach: a thing beside him that a blow destroys (ours)
@@ -900,6 +900,7 @@ func _on_grid_changed() -> void:
 
 
 const Pool = preload("res://viewer/pool.gd")
+const Reach = preload("res://viewer/reach.gd")
 const FarWay = preload("res://viewer/far_way.gd")
 var _far_way := FarWay.new()
 
