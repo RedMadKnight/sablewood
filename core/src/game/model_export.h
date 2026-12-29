@@ -76,6 +76,8 @@ struct DrawMaterial {
 	bool bare = false;       // A9j: the record names no texture in any slot
 	float uv_scale = 1;      // A9g: tiling of the colour texture (KHR_texture_transform), 1 for none
 	float soft_near = 0;     // A9p: metres over what lies under it in which it fades out, 0 for none
+	bool by_vertex = false;  // A9q: see-through as an effect or a fog is, whose vertices say how much of it shows
+	float shown = -1;        // A9q: a fog's "Alpha Brightness Global", -1 where the record names none
 };
 
 // A9f. A shadow proxy ("shadowProxy..." shader): a rough hull the game draws only into shadow
@@ -90,6 +92,12 @@ bool is_invisible(const DrawMaterial &m);
 bool is_mark_or_ground(const DrawMaterial &m);
 // Whether a material of the appearance, in any of its looks, is such a one: its model kept by an earlier version is not right.
 bool has_mark_or_ground(SnoStore &st, const TypeDefs &defs, const Appearance &a);
+// A9q. Whether the alpha of the mesh's vertex colours is anything but whole: a fog's sheet is 0 at its edges.
+bool fades_by_vertex(const Mesh &m);
+// A9q (HYPOTHESIS). The share of its picture's alpha a fog shows, "Alpha Brightness Global"; -1 for any other surface.
+float shown_of(const MaterialParams &mp);
+// Whether a model has a see-through surface that A9q may draw another way than an earlier version did.
+bool has_faded_surface(SnoStore &st, const TypeDefs &defs, int32_t id);
 // A9h. A whole appearance that only blocks light ("ShadowBlocker_...", "Ambient_Light_Blocker...").
 bool is_shadow_blocker(const std::string &appearance_name);
 

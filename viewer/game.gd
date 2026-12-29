@@ -405,6 +405,8 @@ const VAT_KEPT := "_vat2"
 # The same for one with a part that is no longer drawn: the light round a thing pointed at, a rim in the ground's picture
 # (docs/07_appearances.md A9h). Asked only of a model an earlier version may have kept.
 const BARE_KEPT := "_a9h"
+# The same for one with a see-through surface whose edges its vertices fade, or a fog's (A9q).
+const FADE_KEPT := "_a9q"
 func _glb_path(key: String) -> String:
 	var p := key.split("_")      # "s_<appearance>_<look>_<lod>_<textures' size>"
 	if p.size() == 5 and p[0] == "s" and storage != null and storage.has_method("vat_moves"):
@@ -414,6 +416,9 @@ func _glb_path(key: String) -> String:
 		var had := models_dir().path_join(key.validate_filename() + GLB_KEPT)
 		if storage.has_method("has_mark_or_ground") and FileAccess.file_exists(had) and kept_flag("bare_%d" % app, func(): return storage.has_mark_or_ground(app)):
 			key += BARE_KEPT
+		had = models_dir().path_join(key.validate_filename() + GLB_KEPT)
+		if storage.has_method("has_faded_surface") and FileAccess.file_exists(had) and kept_flag("fade_%d" % app, func(): return storage.has_faded_surface(app)):
+			key += FADE_KEPT
 	return models_dir().path_join(key.validate_filename() + GLB_KEPT)
 
 
