@@ -1341,6 +1341,32 @@ func _sign_waits(uid: int, message: Dictionary) -> bool:
 	return had < mini(int(message.get("nNeeded", 1)), can)
 
 
+## A small quest beside this one is a part further, or done (side_quests.gd). HYPOTHESIS: a message that leads on, with "that
+## quest done" (41) shown in its place (unk_9c1ea4f), is told then: "..._AstarothEncounter_Phase1Complete" and "Phase2Complete"
+## (549187, phases 62 and 66) at the two parts of his life 1042439 looks at. 4 quests and the bounties have such a message.
+func small_told(id: int) -> void:
+	if not phases.has(current):
+		return
+	var sets: Array = phases[current].get("arCallbackSets", [])
+	for cs in sets:
+		for cb in cs.get("arCallbacks", []):
+			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			if int(mm.get("eEventType", -1)) != 41 or not mm.get("arEventFilters", []).any(func(f): return f.get("pMessageFilter", []).any(func(pf): return pf is Dictionary and _sno(pf.get("snoQuest")) == id)):
+				continue
+			for other in sets:
+				if (other.get("ptLink", []) as Array).is_empty():
+					continue
+				for m in other.get("arCallbacks", []):
+					if int(m.get("dwUID", -1)) != int(cb.get("unk_9c1ea4f", 0)) or int(m.get("tScriptMessageMap", {}).get("eEventType", -1)) != 36 or int(counts.get(int(m.dwUID), 0)) > 0:
+						continue
+					for f in m.tScriptMessageMap.get("arEventFilters", []):
+						for pf in f.get("pMessageFilter", []):
+							if pf is Dictionary and String(pf.get("szString", "")) != "":
+								print("quest: phase %d: \"%s\" is told by the small quest %d (OURS)" % [current, String(pf.szString), id])
+								_post(36, {"string": String(pf.szString)})
+								return
+
+
 # Whether one of the messages the phase still waits for may be stood in for.
 func _message_due(uid: int) -> bool:
 	for cs in phases[uid].get("arCallbackSets", []):
@@ -1908,9 +1934,20 @@ func errands() -> Dictionary:
 			for cb in cs.get("arCallbacks", []):
 				var who := _comer(cb)
 				var mk := _marker_of(cb)
-				if who > 0 and not out.has(who) and mk != "" and markers.has(mk) and int(counts.get(int(cb.dwUID), 0)) == 0 and linked:
+				if who > 0 and not out.has(who) and mk != "" and markers.has(mk) and int(counts.get(int(cb.dwUID), 0)) == 0 and (linked or _goes_on_by_talk(who)):
 					out[who] = mk
 	return out
+
+
+# Whether the phase goes on by a talk with him: then the place a callback that leads nowhere names for him is where he is
+# to stand for it (809146 phase 145: Donan at the tomb, 706996:91). HYPOTHESIS.
+func _goes_on_by_talk(who: int) -> bool:
+	for cs in phases[current].get("arCallbackSets", []):
+		if not (cs.get("ptLink", []) as Array).is_empty():
+			for cb in cs.get("arCallbacks", []):
+				if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in TALKS and _actor_of(cb) == who:
+					return true
+	return false
 
 
 # The follower who is to come to a place, -1 where it is somebody else.
@@ -2661,6 +2698,36 @@ func stands_at(a: Dictionary, mk: String) -> bool:
 	return (markers[mk].position as Vector3).distance_to((a.node as Node3D).position) <= (maxf(OWN_MARKER, AT_MARKER) if own else AT_MARKER)
 
 
+# A talk with one who goes with the hero, told by his actor alone (809146 phase 145, Donan at the tomb: event 11, no marker):
+# it is had where he stands, once he is not on his way to a place any more. The quest's mark is over him.
+func _talks_as_follower(a: Dictionary, cb: Dictionary) -> bool:
+	var who := int(a.get("actor", -1))
+	return who > 0 and a.get("with_hero", false) and _marker_of(cb) == "" and _actor_of(cb) == who and not walking_there.has(who) and not (errands().has(who))
+
+
+var _follower_spot := Vector3.INF      # where he stood when the talk's place was last set
+func _follower_talk_spot() -> void:
+	var at := Vector3.INF
+	if current >= 0 and phases.has(current) and not talking and not followers_named().is_empty() and hero != null and is_instance_valid(hero) and hero.get("ambient") != null and is_instance_valid(hero.ambient):
+		for cs in phases[current].get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) != 11 or _marker_of(cb) != "" or int(counts.get(int(cb.dwUID), 0)) > 0 or not (_actor_of(cb) in followers_named()):
+					continue
+				for a in hero.ambient.actors:
+					if a.get("with_hero", false) and is_instance_valid(a.get("node")) and (a.node as Node3D).visible and _talks_as_follower(a, cb) and allowed(cb):
+						at = (a.node as Node3D).position
+	if at == _follower_spot and (at == Vector3.INF or at in hero.talk_spots):      # (the spots are set anew as the phase's target moves on)
+		return
+	if _follower_spot == Vector3.INF:
+		print("quest: phase %d: the talk is with one who goes with the hero, at %s" % [current, at.snapped(Vector3.ONE * 0.1)])
+	hero.talk_spots = (hero.talk_spots as Array).filter(func(s): return s != _follower_spot) + ([at] if at != Vector3.INF else [])
+	indicators = indicators.filter(func(s): return s != _follower_spot) + ([at] if at != Vector3.INF else [])
+	if at != Vector3.INF:
+		target = at
+		target_world = world
+	_follower_spot = at
+
+
 func _talks_of(a: Dictionary) -> Array:
 	var out := []
 	if not is_instance_valid(a.get("node")):
@@ -2671,7 +2738,7 @@ func _talks_of(a: Dictionary) -> Array:
 			for cb in cs.get("arCallbacks", []):
 				var mm: Dictionary = cb.get("tScriptMessageMap", {})
 				var mk := _marker_of(cb)
-				if int(mm.get("eEventType", -1)) != 11 or not stands_at(a, mk) or not allowed(cb):
+				if int(mm.get("eEventType", -1)) != 11 or not (stands_at(a, mk) or _talks_as_follower(a, cb)) or not allowed(cb):
 					continue
 				for f in mm.get("arEventFilters", []):
 					for pf in f.get("pMessageFilter", []):
@@ -2910,6 +2977,7 @@ func _process(_dt: float) -> void:
 		if g2 != null and g2.has_method("run") and g2.run(func(): return Ledger.read_reputations(st2), func(r): _reputations = r):
 			_reputations_asked = true
 	_follow_led()
+	_follower_talk_spot()
 	_path_goes(_dt)
 	# the list of a person's talks is taken back when the hero leaves them or another talk begins
 	# (ours: CHOICE_LEAVES)

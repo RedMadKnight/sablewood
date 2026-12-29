@@ -3825,11 +3825,12 @@ func _on_monster_wanted(actor: int, at: Vector3, count := 1, tries := 0) -> void
 # unturned (OURS), and its markers are told to the quests.
 var _encounters := []   # those put down: [marker set, Transform3D]
 
-func _on_encounter_wanted(small: int, at: Vector3, done: Callable, tries := 0) -> void:
-	if view == null or not is_instance_valid(view) or tries > 2000:
+func _on_encounter_wanted(small: int, at: Vector3, done: Callable) -> void:
+	if view == null or not is_instance_valid(view):
 		done.call()
 		return
-	if not Game.run(func():
+	# (asked every 0.3 s it came minutes late beside the reading of the world: Astaroth, 549187)
+	Game.run_soon(self, func():
 			for ms in Game.storage.prefabs_naming(small):
 				var d := Gates.blank()
 				Gates.collect(Game.storage, int(ms), Transform3D.IDENTITY, d, {}, {}, 1)
@@ -3848,8 +3849,7 @@ func _on_encounter_wanted(small: int, at: Vector3, done: Callable, tries := 0) -
 				if not runner.markers.has(k):
 					runner.markers[k] = {"position": from + (r[1][k].position as Vector3), "sno": int(r[1][k].sno), "name": r[1][k].name}
 			print("prologue: small quest %d: its marker set %d put down at %s (OURS)" % [small, int(r[0]), at.snapped(Vector3.ONE * 0.1)])
-			_put_prefab(int(r[0]), from, done, 0)):
-		get_tree().create_timer(0.3).timeout.connect(func(): _on_encounter_wanted(small, at, done, tries + 1))
+			_put_prefab(int(r[0]), from, done, 0))
 
 
 # A phase waits for an actor group nobody of stands: the layers' spawners put it out.

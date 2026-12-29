@@ -160,9 +160,21 @@ func _tick(dt: float) -> void:
 	if hero.life_max > 0.0 and hero.life < hero.life_max * DRINK_AT:
 		hero.act("potion")
 	_better(hero, dt)
+	if hero.moving:
+		_stands = 0.0
+	_stands += dt
+	if _stands > 40.0:
+		_stands = 0.0
+		var who = play.get("_followers")
+		_say("stands 40 s at %s in phase %d: goal %s; those with him: %s" % [hero.position.snapped(Vector3.ONE * 0.1), _uid, str(_goal(hero, r).get("why", "none")),
+			"" if who == null else str(who.out.values().map(func(f): return "asked %s" % f.asked if f.a == null or not is_instance_valid(f.a.get("node")) else "%d at %s, behind %s, held %s, seen %s, leading %s, errand %s" % [int(f.a.actor),
+				(f.a.node as Node3D).position.snapped(Vector3.ONE * 0.1), f.get("behind", false), f.a.get("held", false), (f.a.node as Node3D).visible, f.a.get("leading", false), f.get("errand", "")]))])
 	if _buy(r) or _fight(hero, r, dt) or _clear_way(hero, dt):
 		return
 	_walk(hero, r, dt)
+
+
+var _stands := 0.0      # s he has not moved
 
 
 func _fresh() -> void:
@@ -517,6 +529,10 @@ func _goal(hero, r) -> Dictionary:
 			if type in [11, 23, 32, 78, 84]:
 				return {"at": at, "actor": _actor_at(hero, r, mk), "why": "%d at %s" % [type, String(r.markers[mk].name)], "use": true}
 			return {"at": at, "actor": null, "why": "%d at %s" % [type, String(r.markers[mk].name)]}
+		if type in r.TALKS and mk == "" and hero.ambient != null:      # a talk with one told by his kind alone (Donan at the tomb: 809146, phase 145)
+			for a in hero.ambient.actors:
+				if int(a.get("actor", -1)) == r._actor_of(cb) and is_instance_valid(a.get("node")) and (a.node as Node3D).visible and hero.ambient.usable(a, hero.talk_spots):
+					return {"at": (a.node as Node3D).position, "actor": a, "why": "a talk with %d" % int(a.actor), "use": true}
 		if (type == 0 or type in r.GROUP_FELL) and mk == "":
 			var foe = _asked_foe(hero, r, cb)      # before the levers and doors that lead on to no phase
 			if foe != null:

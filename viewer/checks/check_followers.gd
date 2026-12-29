@@ -74,5 +74,46 @@ func _initialize() -> void:
 	_is("20 m on along his way he is ahead", F.ahead(goes, Vector3(-20, 0, 0), Vector3.ZERO, Vector3(100, 0, 0)) > 15.0, true)
 	_is("the hero comes up to him", F.ahead(goes, Vector3(-20, 0, 0), Vector3(-14, 0, 0), Vector3(100, 0, 0)) < 8.0, true)
 	_is("off his way the place decides", F.ahead(goes, Vector3(-20, 0, 0), Vector3(0, 30, 0), Vector3(100, 0, 0)) < 0.0, true)
+	# Donan at the tomb (809146 phase 145): a talk leads on, told by his actor alone; a place named for him leads nowhere
+	const DONAN := 538156
+	var r = load("res://viewer/quest_runner.gd").new()
+	r.quest = JSON.parse_string(s.record_json(809146))
+	for p in r.quest.get("arQuestPhases", []):
+		r.phases[int(p.dwUID)] = p
+	r.current = 145
+	r.markers = {"706996:91": {"position": Vector3.ZERO, "sno": -1, "name": ""}}
+	_is("he goes to his place for the talk", r.errands(), {DONAN: "706996:91"})
+	var his_talk := {}
+	for cs in r.phases[145].arCallbackSets:
+		for cb in cs.arCallbacks:
+			if int(cb.tScriptMessageMap.eEventType) == 11:
+				his_talk = cb
+			elif r._comer(cb) == DONAN:
+				r.counts[int(cb.dwUID)] = 0
+	var he := {"actor": DONAN, "with_hero": true}
+	_is("not talked to on his way", r._talks_as_follower(he, his_talk), false)
+	for k in r.counts:
+		r.counts[k] = 1
+	_is("there he is", r._talks_as_follower(he, his_talk), true)
+	_is("one of the town is not him", r._talks_as_follower({"actor": DONAN}, his_talk), false)
+	r.free()
+	# a companion told to stand while he comes down a ledge: his way is at its end then
+	var A = load("res://viewer/ambient.gd").new()
+	var body := Node3D.new()
+	A.traversal = load("res://viewer/traversal.gd").new(s)
+	var way := PackedVector3Array([Vector3.ZERO, Vector3(0, 1, -2), Vector3(0, 5, -2)])
+	var link := {"kind": 7, "from": way[0], "to": way[1], "way": way.slice(0, 2)}
+	var one := {"node": body, "player": null, "actor": 1, "path": way, "path_i": 1, "crossings": [link]}
+	A._cross(one, 0.1)
+	one.path_i = way.size()
+	A._cross(one, 60.0)
+	_is("he comes down where the ledge ends", [one.has("crossing"), body.position, one.path_i], [false, way[1], 3])
+	one.path_i = 1
+	body.position = Vector3.ZERO
+	A._cross(one, 0.1)
+	A._cross(one, 60.0)
+	_is("not told to stand he goes on", [body.position, one.path_i], [way[1], 2])
+	body.free()
+	A.free()
 	print("followers: ok %d, fail %d" % [ok, fail])
 	quit(1 if fail > 0 else 0)

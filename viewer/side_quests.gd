@@ -218,6 +218,7 @@ func _tell(id: int) -> void:
 			s._post(QUEST_DONE, {"quest": id})
 	if id in wanted(main):
 		main._post(QUEST_DONE, {"quest": id})
+		main.small_told(id)
 
 
 func _on_posted(type: int, params: Dictionary) -> void:
@@ -344,10 +345,14 @@ class Side extends "res://viewer/quest_runner.gd":
 		var set_id := int(own.get_slice(":", 0))
 		var nid := int(own.get_slice(":", 1))
 		var st = storage
+		var boxes := {}
 		var ids = await _on_worker(func():
 			var r = JSON.parse_string(st.record_json(set_id))
 			var out := []
 			for m in (r.get("tMarkerSet", []) if r is Dictionary else []):
+				var wide := box_of(m)
+				if wide > 0.0:
+					boxes["%d:%d" % [set_id, int(m.get("nID", -1))]] = wide
 				if int(m.get("nID", -1)) == nid:
 					for l in m.get("ptMarkerLinks", []):
 						out.append(int(l.get("nMarkerID", -1)))
@@ -357,9 +362,25 @@ class Side extends "res://viewer/quest_runner.gd":
 			if markers.has("%d:%d" % [set_id, i]):
 				keys.append("%d:%d" % [set_id, i])
 		links = {"at": markers[own].position, "to": keys}
+		_boxes = boxes
 		main.small_stands(quest_id, links.at)
 		print("side quest: %d stands at marker %s, %d of its %d linked markers are in the world" % [quest_id, own, keys.size(), ids.size()])
 		_spots()
+
+	# How far a trigger's own box reaches (ptTriggerProximityGizmoData, BoxProximityData.wvOBB, a half-size: 20 by 17.5 m
+	# about Astaroth, 1008536:6), 0 without one. OURS: its narrower side all round, for how it is turned is not kept.
+	var _boxes := {}           # marker -> m
+	static func box_of(m: Dictionary) -> float:
+		for b in m.get("ptBase", []):
+			for g in (b.get("ptActorGizmoData", []) if b is Dictionary else []):
+				for t in g.get("ptTriggerProximityGizmoData", []):
+					for px in t.get("ptProxData", []):
+						if px is Dictionary and String(px.get("__type", "")) == "BoxProximityData" and px.get("wvOBB") is Array and px.wvOBB.size() == 3:
+							var sc = m.get("vecScale")
+							var x := float(sc[0]) if sc is Array and sc.size() == 3 else 1.0
+							var y := float(sc[1]) if sc is Array and sc.size() == 3 else 1.0
+							return minf(absf(float(px.wvOBB[0]) * x), absf(float(px.wvOBB[1]) * y))
+		return 0.0
 
 	func _enter(uid: int) -> void:
 		if not phases.has(uid):
@@ -422,6 +443,8 @@ class Side extends "res://viewer/quest_runner.gd":
 		var before := counts.hash()
 		if links != null and not params.has("linked") and (params.get("marker", "") in links.to or params.get("spawner", "") in links.to):
 			params = params.merged({"linked": true})
+			if type == 0 and _watched is Dictionary and _watched.has(BOSSES) and not _linked_bosses().is_empty():
+				return      # (another of the bosses lives)
 			if type == 0 and params.get("marker", "") in links.to and _callbacks().any(func(cb): return _type(cb) == 0 and _matches(cb.tScriptMessageMap, params)):
 				_counted[params.marker] = true
 		super(type, params)
@@ -652,12 +675,16 @@ class Side extends "res://viewer/quest_runner.gd":
 			for u in phases:
 				for cs in phases[u].get("arCallbackSets", []):
 					for cb in cs.get("arCallbacks", []):
-						if _type(cb) == LIFE and _marker_of(cb) != "" and not _life_range(cb).is_empty():
-							(_watched.get_or_add(_marker_of(cb), []) as Array).append(u)
+						if _type(cb) == LIFE and _life_key(cb) != "" and not _life_range(cb).is_empty():
+							(_watched.get_or_add(_life_key(cb), []) as Array).append(u)
 		if _watched.is_empty():
 			return
 		var ahead := _phases_ahead(current)
 		for mk in _watched:
+			if mk == BOSSES:
+				if _bosses_look(ahead):
+					return
+				continue
 			var foe := _foe_of(mk)
 			if foe.is_empty():
 				continue
@@ -686,6 +713,60 @@ class Side extends "res://viewer/quest_runner.gd":
 					_keep()
 					_post(-1, {})
 					return
+
+	# The same for "the linked marker of the group BOSS" (1042439: Astaroth and the beast he rides, 75 and 45 per cent, then
+	# his fall). The markers read do not say which link is of which group. OURS: the linked who are of a boss's rank. They
+	# sleep till the phase that looks at their life, each falls no lower than it asks for, and it is told when all are there.
+	# HYPOTHESIS: the fall of the last of them is the group's; each such part told is a message of the main quest too.
+	const BOSSES := "the linked bosses"
+
+	func _life_key(cb: Dictionary) -> String:
+		if _marker_of(cb) != "":
+			return _marker_of(cb)
+		return BOSSES if _filters(cb.tScriptMessageMap).any(func(pf): return _kind(pf) == LINKED and String(pf.get("szGroup", "")).to_lower().contains("boss")) else ""
+
+	func _linked_bosses() -> Array:
+		if links == null:
+			return []
+		var amb = hero.get("ambient") if hero != null else null
+		if amb == null or not is_instance_valid(amb):
+			return []
+		var fight = hero.get("combat")
+		var rank := func(a): return int(a.get("rarity", 0)) if fight == null else int(fight.monster(int(a.get("actor", -1))).get("rarity", 0))
+		return amb.actors.filter(func(a): return _placed_by(a) in links.to and rank.call(a) == RANK_BOSS and not a.get("dead", false) and is_instance_valid(a.get("node")))
+
+	func _bosses_look(ahead: Array) -> bool:
+		var foes := _linked_bosses()
+		if foes.is_empty():
+			return false
+		var sleeps: bool = not (current in _watched[BOSSES]) and _watched[BOSSES].any(func(u): return u in ahead)
+		for foe in foes:
+			if sleeps and not foe.get("peace", false):
+				foe["peace"] = true
+				foe["side_sleeps"] = quest_id
+				print("side quest: %d: %d keeps the peace till phase %s (OURS)" % [quest_id, int(foe.actor), str(_watched[BOSSES])])
+			elif not sleeps and int(foe.get("side_sleeps", -1)) == quest_id:
+				foe.erase("side_sleeps")
+				foe.erase("peace")
+				print("side quest: %d: %d wakes" % [quest_id, int(foe.actor)])
+		if sleeps:
+			return false
+		var most := 0.0
+		var asks := {}
+		for cb in _callbacks():
+			if _type(cb) == LIFE and _life_key(cb) == BOSSES and not _had(cb) and not _life_range(cb).is_empty() and float(_life_range(cb)[1]) > most:
+				most = float(_life_range(cb)[1])
+				asks = cb
+		for foe in foes:
+			foe["life_floor"] = float(hero.ambient.life_of(foe)) * most / 100.0
+		if asks.is_empty() or not foes.all(func(f): return hero.ambient.life_of(f) > 0.0 and float(f.get("life", hero.ambient.life_of(f))) <= float(f.life_floor) + 0.01):
+			return false
+		print("side quest: %d: the bosses are down to %.0f per cent" % [quest_id, most])
+		_count(asks)
+		_keep()
+		_post(-1, {})
+		main.small_told(quest_id)
+		return true
 
 	func _foe_of(mk: String) -> Dictionary:
 		if markers.has(mk):
@@ -771,7 +852,7 @@ class Side extends "res://viewer/quest_runner.gd":
 				for pm in placed_markers:
 					tries.append([pm.position, pm.get("name", ""), {"groups": pm.get("groups", [])}])
 			for t in tries:
-				if _flat(t[0]) <= (8.0 if String(t[1]).contains("8m") else REACH) and _matches(cb.tScriptMessageMap, t[2]):
+				if _flat(t[0]) <= maxf(8.0 if String(t[1]).contains("8m") else REACH, float(_boxes.get(t[2].get("marker", ""), 0.0))) and _matches(cb.tScriptMessageMap, t[2]):
 					# (once a phase for each callback: standing there is no second time)
 					_count(cb)
 					_keep()
