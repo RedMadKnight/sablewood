@@ -887,6 +887,7 @@ func wait_worker() -> void:
 	wanted = true   # a job of stretches ends after the one under way
 	if _thread != null and _thread.is_started():
 		var ts := Time.get_ticks_usec()
+		load("res://viewer/pool.gd").serve_until(func(): return not _thread.is_alive())
 		_thread.wait_to_finish()
 		var ms := (Time.get_ticks_usec() - ts) / 1000.0
 		_frame_waited += ms

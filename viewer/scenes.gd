@@ -1539,6 +1539,8 @@ var _rigs_lock := Mutex.new()
 func _anims_ahead(amb: Dictionary) -> void:
 	var tp := Time.get_ticks_usec()
 	for act in amb:
+		if _leaving:
+			return
 		var e: Dictionary = amb[act]
 		if e.has("body") or e.has("anims"):
 			continue
@@ -4064,8 +4066,8 @@ func _side_left(cell: Vector2i) -> bool:
 
 
 func _side_tick(delta: float) -> void:
-	if _side_task >= 0 and WorkerThreadPool.is_task_completed(_side_task):
-		WorkerThreadPool.wait_for_task_completion(_side_task)
+	if _side_task >= 0 and Pool.ended(_side_task):
+		Pool.take(_side_task)
 		_side_task = -1
 	_side_t -= delta
 	# (while a stretch of the cells runs it writes _stream_models)
@@ -4138,7 +4140,7 @@ func _side_go(keys: Array) -> void:
 	var tex := tex_max if tex_max >= 0 else Game.scene_texture_size()
 	var until := Time.get_ticks_usec() + int(SIDE_MS * 1000.0)
 	_side_job = job
-	_side_task = WorkerThreadPool.add_task(func():
+	_side_task = Pool.add(func():
 		for k: String in keys:
 			if _leaving or Time.get_ticks_usec() >= until:
 				return
@@ -4173,7 +4175,7 @@ func _side_take() -> void:
 # The view goes, or its world: the task is waited for (it ends after the model it is at).
 func _side_end() -> void:
 	if _side_task >= 0:
-		WorkerThreadPool.wait_for_task_completion(_side_task)
+		Pool.take(_side_task)
 		_side_task = -1
 	for m in (_side_job.get("made", {}) as Dictionary).values():
 		m.free()
@@ -4983,6 +4985,8 @@ var _late_t := 0.0
 var _late_idle := 0
 var _late_gave := false        # the turn is the ground's
 var _late_fight = null         # the worker's reader of fights, its records kept
+var _late_task := -1           # the pool's task that makes the animations of those read
+var _late_made := {}           # the job it makes them for
 
 
 func _late_add(list: Array) -> void:
@@ -5026,8 +5030,14 @@ func _late_close(u: Dictionary, d: float) -> bool:
 
 
 func _late_tick(delta: float) -> void:
+	if _late_task >= 0 and Pool.ended(_late_task):
+		Pool.take(_late_task)
+		_late_task = -1
+		var made := _late_made
+		_late_made = {}
+		_late_take(made)
 	_late_put()
-	if _late.is_empty() or not _late_job.is_empty():
+	if _late.is_empty() or not _late_job.is_empty() or _late_task >= 0:
 		return
 	if not Game.worker_free():
 		_late_idle = GRID_GAP
@@ -5075,13 +5085,16 @@ func _late_tick(delta: float) -> void:
 	_late_gave = true
 
 
-# The worker reads as many of `units` as go into `ms`, one at the least.
+# The worker reads as many of `units` as go into `ms`, one at the least. Their clips are made animations of beside it
+# (load.second_reader): that needs nothing of the game's files and took 9 of the 20 s in which a chunk's ground waited
+# for the worker behind a village's people.
 func _late_read(units: Array, ms: float) -> void:
 	var l := lod
 	var tex := tex_max if tex_max >= 0 else Game.scene_texture_size()
 	var known := _stream_models.duplicate()
 	var amb_known := _amb_clips.duplicate()
 	var quiet := no_ambient
+	var beside := Rules.flag("load.second_reader", true)
 	var job := {"units": [], "models": {}, "amb": {}}
 	var started := Game.run(func():
 		var until := Time.get_ticks_usec() + int(ms * 1000.0)
@@ -5100,7 +5113,8 @@ func _late_read(units: Array, ms: float) -> void:
 					_late_fight = Combat.new(Game.storage)
 				for act in u.acts:
 					_read_ambient_one(int(act), _late_fight, {}, amb_known, job.amb, l, tex)
-				_anims_ahead(job.amb)
+				if not beside:
+					_anims_ahead(job.amb)
 				Game.prof("chunk worker: actors", tp)
 			job.units.append(u)
 			if Time.get_ticks_usec() >= until:
@@ -5111,28 +5125,47 @@ func _late_read(units: Array, ms: float) -> void:
 			_late_idle = 0
 			_ground_turn = true
 			_cells_last = false
-			if not is_same(job, _late_job) or world == null:
-				_late_drop(job)
+			if beside and not (job.amb as Dictionary).is_empty() and is_same(job, _late_job) and world != null:
+				_late_made = job
+				_late_task = Pool.add(_anims_ahead.bind(job.amb))
 				return
-			_late_job = {}
-			for k in job.models:
-				if _stream_models.get(k) == null:
-					_stream_models[k] = job.models[k]
-				elif job.models[k] != null:
-					job.models[k].free()
-			_clips_take(job.amb)
-			for u in job.units:
-				_late.erase(u)
-				if not _late_stands(u):
-					_chunks_let_go = true   # its chunk went meanwhile: what was read for it goes too
-					continue
-				for i in u.all:
-					_late_queue.append([u, i])
-			if _late.is_empty():
-				print("scenes: the last actors of the chunks that stand are read")
-				Game.prof_dump("chunk "))
+			_late_take(job))
 	if started:
 		_late_job = job
+
+
+# Main thread: what was read for them, to be placed.
+func _late_take(job: Dictionary) -> void:
+	if not is_same(job, _late_job) or world == null:
+		_late_drop(job)
+		return
+	_late_job = {}
+	for k in job.models:
+		if _stream_models.get(k) == null:
+			_stream_models[k] = job.models[k]
+		elif job.models[k] != null:
+			job.models[k].free()
+	_clips_take(job.amb)
+	for u in job.units:
+		_late.erase(u)
+		if not _late_stands(u):
+			_chunks_let_go = true   # its chunk went meanwhile: what was read for it goes too
+			continue
+		for i in u.all:
+			_late_queue.append([u, i])
+	if _late.is_empty():
+		print("scenes: the last actors of the chunks that stand are read")
+		Game.prof_dump("chunk ")
+
+
+# The view goes: the task is waited for (it ends after the actor it is at).
+func _late_end() -> void:
+	if _late_task >= 0:
+		Pool.take(_late_task)
+		_late_task = -1
+	if not is_same(_late_made, _late_job):
+		_late_drop(_late_made)   # of a world left meanwhile
+	_late_made = {}
 
 
 func _late_drop(job: Dictionary) -> void:
@@ -5759,6 +5792,7 @@ func _exit_tree() -> void:
 	_leaving = true
 	Game.wait_worker()   # a read in flight uses this view and its models
 	_side_end()
+	_late_end()
 	if Game.storage != null:
 		Game.storage.set_texture_max_size(0)   # (a load that ended early left its own)
 	_store_rest()
@@ -5784,6 +5818,7 @@ func _exit_tree() -> void:
 
 const Gates = preload("res://viewer/world_gates.gd")
 const HeroWay = preload("res://viewer/hero_way.gd")
+const Pool = preload("res://viewer/pool.gd")
 const Mounts = preload("res://viewer/mounts.gd")
 # ours: how many times a read ahead waits a second for the worker
 var WARM_TRIES: int:
