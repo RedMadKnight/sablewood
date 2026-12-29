@@ -565,6 +565,11 @@ func _load_dungeon() -> void:
 				str(args[0]) if not args.is_empty() else file.get_file(), (r[0] as Array).size(), r[2]]))
 
 
+# The view goes: what a load still reads is for nobody, and _exit_tree waits for the worker. The load looks at this between
+# two reads and ends (a world's took minutes on a cold disk: the game, closed meanwhile, stood all that time).
+var _leaving := false
+
+
 func _load_many(id: int, chunks: Array, title: String) -> void:
 	if not Game.has_definitions:
 		status.text = "Scenes need the definitions table (--defs= or SW_DEFS)."
@@ -590,6 +595,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 		var errors := []
 		var tp := Time.get_ticks_usec()
 		for c in chunks:
+			if _leaving:
+				return [[], {}, colors, errors, {}]
 			var layout: Dictionary = Game.storage.scene_layout(int(c.scene))
 			if layout.is_empty():
 				errors.append("%d: %s" % [int(c.scene), Game.storage.get_error()])
@@ -624,6 +631,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 					continue
 				keys[key] = true
 			layout["keys"] = own_keys
+			if _leaving:
+				return [[], {}, colors, errors, {}]
 			_read_pictures(layout, colors)
 		# the models first: the main thread makes their nodes while the rest is read (_early_come)
 		var glbs := {}   # "appearance:look" -> the model's nodes (null: unreadable)
@@ -632,6 +641,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 			_models_read(keys.keys(), l, tex, glbs, true)
 			Game.prof("scene worker: models (%d)" % keys.size(), tp)
 			_early_come.call_deferred(early, glbs.duplicate())
+		if _leaving:
+			return [[], glbs, colors, errors, {}]
 		# the ground fields' meshes and materials, off the main thread (every layer is known by now:
 		# one set of layer arrays for the load)
 		tp = Time.get_ticks_usec()
@@ -645,6 +656,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 		if show_navigation:
 			for layout in layouts:
 				layout["navigation"] = Game.storage.navigation(int(layout.id))
+		if _leaving:
+			return [layouts, glbs, colors, errors, {}]
 		if play and layouts.size() > 0:
 			var t0 := Time.get_ticks_msec()
 			tp = Time.get_ticks_usec()
@@ -652,9 +665,13 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 			Game.prof("scene worker: walk masks", tp)
 			tp = Time.get_ticks_usec()
 			_grids_kept_in()
+			if _leaving:
+				return [layouts, glbs, colors, errors, {}]
 			var cols: int = Game.storage.nav_build(chunks, layer_sets)   # the world's layers' props block the paths too (docs/09 W6q)
 			print("scenes: walk grid at the start: %d columns (%s)" % [cols, Game.storage.get_error()])
 			Game.prof("scene worker: path grid", tp)
+			if _leaving:
+				return [layouts, glbs, colors, errors, {}]
 			tp = Time.get_ticks_usec()
 			if walker_actor > 0:
 				play_actor = walker_actor
@@ -760,6 +777,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 				_trace("play: hero body %s" % ", ".join(hero_parts.map(func(q): return String(q.name))))
 			Game.prof("scene worker: hero's: body", th)
 			th = Time.get_ticks_usec()
+			if _leaving:
+				return [layouts, glbs, colors, errors, {}]
 			layouts[0]["hero"] = {"app": app, "clips": clips, "glbs": hero_glbs, "info": info}
 			# sound (area_sound.gd, step_sound.gd): what the records say, read here on the worker
 			layouts[0]["area_sound"] = AreaSound.read(Game.storage, layouts, -id if id < 0 else -1)
@@ -785,6 +804,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 				layouts[0]["hero_clip_sound"] = {"actor": play_actor, "data": hero_snd, "streams": hero_streams, "ms": Time.get_ticks_msec() - t_hs}
 			Game.prof("scene worker: hero's: his sounds", th)
 			Game.prof("scene worker: hero", tp)
+			if _leaving:
+				return [layouts, glbs, colors, errors, {}]
 			# M13: the markers' actors: their idle and walk clips, for those placed as their own
 			# appearance (an "Arrangement" actor places other models)
 			if not no_ambient:
@@ -792,6 +813,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 				var amb := {}
 				_read_ambient(layouts, {}, amb, l, tex)
 				layouts[0]["ambient"] = amb
+				if _leaving:
+					return [layouts, glbs, colors, errors, {}]
 				# the monsters the layers' spawners put out later, for warm_spawners
 				var sets := Array(layer_sets)
 				for layout in layouts:
@@ -858,6 +881,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 						parts[int(p.particle)] = Game.storage.particle(int(p.particle))
 		Game.prof("scene worker: particles", tp)
 		tp = Time.get_ticks_usec()
+		if _leaving:
+			return [layouts, glbs, colors, errors, parts]
 		_models_read(keys.keys().filter(func(k): return not glbs.has(k)), l, tex, glbs, on_main)
 		Game.save_flags()
 		Game.prof("scene worker: models (%d)" % keys.size(), tp)
@@ -868,11 +893,11 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 			if is_same(early, _early):
 				_early = {}
 			(r[1] as Dictionary).merge(early.made, true)
-			if id != current_id or r[0].is_empty():
+			if id != current_id or r[0].is_empty() or _leaving:
 				for t in (r[1] as Dictionary).values():
 					if t is Node:
 						t.free()
-			if id != current_id:
+			if id != current_id or _leaving:
 				return
 			if r[0].is_empty():
 				_fail("Scene %d: %s" % [id, ", ".join(r[3])])
@@ -940,6 +965,8 @@ func _read_ambient(layouts: Array, known: Dictionary, amb: Dictionary, l: int, t
 	var whom := _ambient_order(layouts)
 	Game.prof("scene worker: actors': who they are", tw)
 	for act in whom[0]:
+		if _leaving:
+			return
 		var tp := Time.get_ticks_usec()
 		_read_ambient_one(int(act), fight, whom[1], known, amb, l, tex, no_cap)
 		if Time.get_ticks_usec() - tp > 300000:   # ours: worth a line of its own
@@ -1404,6 +1431,8 @@ func _models_read(keys: Array, l: int, tex: int, into: Dictionary, bytes := fals
 	# (few at once when it may stop: the kept ones of a part it stops in are read again)
 	var at_once := mini(MODELS_AT_ONCE, 8) if until > 0 else MODELS_AT_ONCE
 	for from in range(0, keys.size(), at_once):
+		if _leaving:
+			return false
 		var part: Array = keys.slice(from, from + at_once)
 		var names: Array = part.map(func(k):
 			var p: PackedStringArray = String(k).split(":")
@@ -5273,8 +5302,15 @@ func _held_sizes() -> String:
 	return "; ground pictures %.0f MB; the actors' clips %.0f MB; %d thousand faces in the triangle lists; %d sounds kept" % [images / 1048576.0, clips / 1048576.0, faces / 1000, sounds]
 
 
+func _enter_tree() -> void:
+	_leaving = false
+
+
 func _exit_tree() -> void:
+	_leaving = true
 	Game.wait_worker()   # a read in flight uses this view and its models
+	if Game.storage != null:
+		Game.storage.set_texture_max_size(0)   # (a load that ended early left its own)
 	_store_rest()
 	if not _chunk_job.is_empty():
 		_chunk_let_be()

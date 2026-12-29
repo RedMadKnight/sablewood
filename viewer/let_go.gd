@@ -6,7 +6,8 @@ extends RefCounted
 ## (GDScript's ~UpdatableFuncPtr), and now and then the process ended with an access violation there, after
 ## "game: closed". Emptied while all the scripts still stand, nothing is left for that.
 ##
-## Called last of all (game.gd _exit_tree): the worker has ended and the game has been saved.
+## Called last of all (game.gd _exit_tree): the worker has ended, the pool's tasks are claimed (pool.gd: the same end by
+## another way) and the game has been saved.
 
 const FOLDER := "res://viewer"
 

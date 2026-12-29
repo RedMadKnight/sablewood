@@ -899,6 +899,7 @@ func _on_grid_changed() -> void:
 		go_to(far_target, true)
 
 
+const Pool = preload("res://viewer/pool.gd")
 const FarWay = preload("res://viewer/far_way.gd")
 var _far_way := FarWay.new()
 
@@ -1098,7 +1099,7 @@ func _start_way(q: Dictionary) -> void:
 	var grid = storage
 	var finder = HeroWay
 	var out := []
-	_way_jobs.append({"q": q, "out": out, "task": WorkerThreadPool.add_task(func(): out.append(finder.find(grid, q)), false, "the hero's way")})
+	_way_jobs.append({"q": q, "out": out, "task": Pool.add(func(): out.append(finder.find(grid, q)), "the hero's way")})
 
 
 # Every frame: a way that was found is taken, unless another was asked for since.
@@ -1106,9 +1107,9 @@ func _way_tick() -> void:
 	for i in range(_way_jobs.size() - 1, -1, -1):
 		var job: Dictionary = _way_jobs[i]
 		if job.task >= 0:
-			if not WorkerThreadPool.is_task_completed(job.task):
+			if not Pool.ended(job.task):
 				continue
-			WorkerThreadPool.wait_for_task_completion(job.task)
+			Pool.take(job.task)
 		_way_jobs.remove_at(i)
 		if _way_waits and job.q.no == _way_no and not (job.out as Array).is_empty():
 			_way_waits = false
@@ -1124,7 +1125,7 @@ func _way_tick() -> void:
 func _exit_tree() -> void:
 	for job in _way_jobs:
 		if job.task >= 0:
-			WorkerThreadPool.wait_for_task_completion(job.task)
+			Pool.take(job.task)
 			job.task = -1
 
 
