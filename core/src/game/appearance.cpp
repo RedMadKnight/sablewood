@@ -306,7 +306,7 @@ size_t Appearance::lod_count() const {
 
 // ---- meshes ----
 
-std::vector<Mesh> build_meshes(const Appearance &a, const Bytes &payload, size_t lod_index, size_t look, MeshStats *st) {
+std::vector<Mesh> build_meshes(const Appearance &a, const Bytes &payload, size_t lod_index, size_t look, MeshStats *st, bool more_uvs) {
 	MeshStats local;
 	MeshStats &s = st ? *st : local;
 	std::vector<Mesh> out;
@@ -399,6 +399,12 @@ std::vector<Mesh> build_meshes(const Appearance &a, const Bytes &payload, size_t
 						decode_vertex_element(p + uv->offset, uv->format, f);
 						m.uv0.insert(m.uv0.end(), {f[0], f[1]});
 					}
+					if (more_uvs)
+						for (auto &w : {std::make_pair(VertexSemantic::Uv1, &m.uv1), std::make_pair(VertexSemantic::Uv2, &m.uv2), std::make_pair(VertexSemantic::Uv3, &m.uv3)})
+							if (const VertexElement *e = vb.element(w.first); usable(e)) {
+								decode_vertex_element(p + e->offset, e->format, f);
+								w.second->insert(w.second->end(), {f[0], f[1]});
+							}
 					if (has_c) m.colors.insert(m.colors.end(), p + col->offset, p + col->offset + 4);
 					if (skinned) {
 						float ji[4], wi[4];

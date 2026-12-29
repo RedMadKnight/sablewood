@@ -15,6 +15,7 @@
 #include "game/navigation.h"
 #include "game/pathfind.h"
 #include "game/dungeon.h"
+#include "game/vat.h"
 #include "game/wem_vorbis.h"
 #include <map>
 
@@ -2938,6 +2939,57 @@ Dictionary SwStorage::animation_clip(int id, int appearance, int permutation) {
 	return d;
 }
 
+bool SwStorage::vat_rigid(int appearance) {
+	auto s = sno();
+	if (!s || !defs_) return false;
+	try {
+		auto rec = s->record(appearance);
+		if (!rec) return false;
+		sw::game::RecordReader rr(*defs_);
+		return sw::game::has_vat_rigid(*s, *defs_, sw::game::Appearance::from_record(appearance, "", rr.read_record(*rec, s->record_format_hash(appearance))));
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return false;
+}
+
+Dictionary SwStorage::vat_tracks(int appearance, int look, float fps, int keys) {
+	Dictionary d;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return d;
+	}
+	try {
+		auto held = clip_appearance(appearance);
+		auto m = sw::game::vat_motion(*s, *defs_, *held, size_t(std::max(0, look)), fps, size_t(std::max(0, keys)));
+		if (m.tracks.empty()) return d;
+		Array tracks;
+		for (auto &t : m.tracks) {
+			Dictionary td;
+			PackedFloat32Array r, p;
+			r.resize(int64_t(t.rotation.size()));
+			std::memcpy(r.ptrw(), t.rotation.data(), t.rotation.size() * sizeof(float));
+			p.resize(int64_t(t.translation.size()));
+			std::memcpy(p.ptrw(), t.translation.data(), t.translation.size() * sizeof(float));
+			td["bone"] = S(t.bone);
+			td["rotation"] = r;
+			td["translation"] = p;
+			td["scale"] = PackedFloat32Array();
+			tracks.push_back(td);
+		}
+		d["tracks"] = tracks;
+		d["keys"] = int64_t(m.keys);
+		d["pieces"] = int64_t(m.pieces);
+		PackedFloat32Array speed;
+		for (float v : m.speed) speed.push_back(v);
+		d["speed"] = speed;
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return d;
+}
+
 PackedByteArray SwStorage::sound_ogg(int sound) {
 	PackedByteArray out;
 	auto s = sno();
@@ -3145,6 +3197,8 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("hair_colors", "actor"), &SwStorage::hair_colors);
 	ClassDB::bind_method(D_METHOD("skin_colors", "actor"), &SwStorage::skin_colors);
 	ClassDB::bind_method(D_METHOD("set_skin_color", "actor", "index"), &SwStorage::set_skin_color);
+	ClassDB::bind_method(D_METHOD("vat_rigid", "appearance"), &SwStorage::vat_rigid);
+	ClassDB::bind_method(D_METHOD("vat_tracks", "appearance", "look", "fps", "keys"), &SwStorage::vat_tracks);
 	ClassDB::bind_method(D_METHOD("animation_clip", "id", "appearance", "permutation"), &SwStorage::animation_clip, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("texts", "id"), &SwStorage::texts);
 	ClassDB::bind_method(D_METHOD("text", "id", "label"), &SwStorage::text);

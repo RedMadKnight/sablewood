@@ -398,9 +398,21 @@ func drop_old_models() -> void:
 		_old_models.run(self)
 
 
+# Where a model's GLB is kept. One moved by textures (docs/10_actors.md M18c) has a mark more, for its pieces became bones
+# of their own: so those few models alone are made anew. Raise the mark when vat.cpp makes the bones another way.
+const VAT_KEPT := "_vat1"
+func _glb_path(key: String) -> String:
+	var p := key.split("_")      # "s_<appearance>_<look>_<lod>_<textures' size>"
+	if p.size() == 5 and p[0] == "s" and storage != null and storage.has_method("vat_rigid"):
+		var app := int(p[1])
+		if kept_flag("vat_rigid_%d" % app, func(): return storage.vat_rigid(app)):
+			key += VAT_KEPT
+	return models_dir().path_join(key.validate_filename() + GLB_KEPT)
+
+
 # A model's GLB by `key`: from the disk when kept, else `make` (on the worker) and kept.
 func glb_cached(key: String, make: Callable) -> PackedByteArray:
-	var path := models_dir().path_join(key.validate_filename() + GLB_KEPT)
+	var path := _glb_path(key)
 	var tp := Time.get_ticks_usec()
 	if FileAccess.file_exists(path):
 		var f := FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
@@ -583,12 +595,14 @@ func _draw_ends() -> void:
 # Several models' kept GLBs at once, read on the pool's threads (no game file is touched: 900
 # kept models took 10 to 30 s one after another). Empty where none is kept: glb_cached makes it.
 func glbs_kept(keys: Array) -> Array:
-	var dir := models_dir()
+	var tp := Time.get_ticks_usec()
+	var paths := keys.map(func(k): return _glb_path(String(k)))      # (here: it may read the game's files)
+	prof("models: where they are kept", tp)
 	var out := []
 	out.resize(keys.size())
-	var tp := Time.get_ticks_usec()
+	tp = Time.get_ticks_usec()
 	var id := WorkerThreadPool.add_group_task(func(i: int):
-		var path := dir.path_join(String(keys[i]).validate_filename() + GLB_KEPT)
+		var path: String = paths[i]
 		var b := PackedByteArray()
 		if FileAccess.file_exists(path):
 			var f := FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
@@ -864,12 +878,12 @@ func _finish(result, done: Callable) -> void:
 	if _thread != null and _thread.is_started():
 		_thread.wait_to_finish()
 	_thread = null
+	var whose := _job_from      # (whoever takes the worker below puts his own there)
 	busy = false
 	first_turn.emit()
 	busy_changed.emit(false)
 	if done.is_valid():
 		var ts := Time.get_ticks_usec()
-		var whose := _job_from
 		done.call(result)
 		part("taken from the worker's job of " + whose, ts)
 

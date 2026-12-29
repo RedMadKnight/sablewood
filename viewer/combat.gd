@@ -241,6 +241,7 @@ const Ragdoll = preload("res://viewer/ragdoll.gd")
 const KEY_HIT := "GetHit"
 const KEY_HIT_SIDES := {"back": "GetHit_Back", "left": "GetHit_Left", "right": "GetHit_Right"}
 const KEY_RUN := "AnimKey_Run"
+const KEY_READY := "AnimKey_Neutral_Combat"     # how a person stands in a fight, his weapon in his hands
 const KEY_STUNNED := "AnimKey_Stunned"
 const KEY_KNOCKDOWN := "CrowdControl_Knockdown"   # a body thrown down (a player's: 0.67 s)
 

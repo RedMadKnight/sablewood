@@ -593,15 +593,16 @@ func _open(a: Dictionary, whole: bool) -> void:
 	if ambient == null or a.get("player") == null or bool(a.get("opened", false)):
 		return
 	var body := float(a.radius)
+	a["solid_after"] = bool(facts(int(a.actor)).get("solid_after", true))
+	a["again"] = bool(facts(int(a.actor)).get("again", false))
 	if not ambient._open(a):
 		return
-	if bool(facts(int(a.actor)).get("solid_after", true)):
+	if a.solid_after:
 		a.radius = body
-	if bool(facts(int(a.actor)).get("again", false)):
+	if a.again:
 		a.opened = false          # used as often as he likes: the clip plays each time
 	if whole:
-		var player: AnimationPlayer = a.player
-		player.advance(player.get_animation("open").length)
+		ambient.open_already(a)
 
 
 func _level() -> int:

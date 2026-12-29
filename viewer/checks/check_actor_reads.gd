@@ -36,6 +36,10 @@ func read(actors: Array, title: String) -> Dictionary:
 	for a in amb:
 		var e: Dictionary = amb[a]
 		e.erase("clip_streams_note")
+		for k in ["parts_made", "break_made"]:      # (models of their own at each read)
+			e.erase(k)
+		for h in e.get("held", []):
+			h.erase("made")
 		if e.has("clip_streams"):
 			var sizes := {}
 			for s in e.clip_streams:
