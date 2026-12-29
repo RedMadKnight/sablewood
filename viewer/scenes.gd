@@ -929,7 +929,7 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 	if not started:
 		if not backdrop.is_empty() or game_view:
 			# a menu backdrop or the menu's world waits its turn (the menu reads ahead)
-			get_tree().create_timer(0.5).timeout.connect(func(): _load_many(id, chunks, title))
+			Game.ask_again(self, func(): _load_many(id, chunks, title))
 			return
 		status.text = "Busy; try again in a moment."
 

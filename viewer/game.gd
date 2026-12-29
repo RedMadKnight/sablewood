@@ -866,13 +866,30 @@ func run(work: Callable, done: Callable = Callable()) -> bool:
 	return true
 
 
-## The same for what is asked once and must not be lost: when the worker is taken, asked again each frame while `asker` is
-## in the tree. (A world loaded in play asked for its list while the worker ended a job of the world before: refused,
+## The same for what is asked once and must not be lost: when the worker is taken, asked again as each job ends while `asker` is
+## in the tree (first_turn: looked at each frame, others who look too were often there first). (A world loaded in play asked for its list while the worker ended a job of the world before: refused,
 ## it was never asked again, and the loading picture stayed for good.)
 func run_soon(asker: Node, work: Callable, done: Callable = Callable()) -> void:
 	while is_instance_valid(asker) and not asker.is_queued_for_deletion() and not run(work, done):
 		wanted = true
-		await get_tree().process_frame
+		await first_turn
+
+
+## A request that was refused (`ask` runs something and asks for itself again when it is refused): run again as soon as the
+## worker is free (first_turn). Asked again every half second it met the worker free by chance only, and beside
+## the reading of the world that took minutes. Refused though the worker is free (what it needs does not stand yet): after
+## `every` seconds. Nothing once `asker` has gone.
+func ask_again(asker: Node, ask: Callable, every := 0.5) -> void:
+	if worker_free():
+		await get_tree().create_timer(every).timeout
+	else:
+		while not worker_free():
+			if not is_instance_valid(asker) or asker.is_queued_for_deletion():
+				return
+			wanted = true
+			await first_turn
+	if is_instance_valid(asker) and not asker.is_queued_for_deletion():
+		ask.call()
 
 
 # `busy` turned round, without asking for the worker's turn.
