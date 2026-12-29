@@ -20,6 +20,9 @@ class Stage extends Node3D:
 		a.opened = true
 		a.radius = 0.0
 		return true
+	func open_already(a: Dictionary) -> void:
+		var player: AnimationPlayer = a.player
+		player.advance(player.get_animation("open").length)
 
 
 class Hero extends RefCounted:
