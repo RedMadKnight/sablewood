@@ -1182,6 +1182,8 @@ func _lay_on(a: Dictionary, basic: Dictionary, level: int, state: Dictionary) ->
 			for got in States.lay(a, kind, stats.state_seconds(kind, basic, seconds), v, immune, mine):
 				print("combat: %d is %s for %.1f s" % [int(a.get("actor", -1)), States.NAMES[got], float(a.states.kinds[got].left) if a.states.kinds.has(got) else 0.0])
 				_tell("control", basic.merged({"cc": got}, true), state, a)
+	if a.has("states") and not a.has("fight"):
+		_fighters_of = null      # one who does not fight has a state now
 
 
 # The time of what is laid on a monster: its damage falls, its clip stands still while it is frozen and goes slower
@@ -1233,11 +1235,32 @@ func _lay_on_hero(a: Dictionary, atk: Dictionary, level: int, state: Dictionary)
 
 
 # The bodies with states show them (state_looks.gd).
+# The actors a frame of the fight has anything to do with: the monsters, those not known yet and those with a state on them.
+# A town's people are none of these, and all of them were gone through twice a frame. Chosen anew every FIGHTERS_EACH s
+# (ours), and at once when actors came or went or a state is laid.
+const FIGHTERS_EACH := 0.25
+var _fighters := []
+var _fighters_of = null
+var _fighters_n := -1
+var _fighters_at := 0
+func fighters() -> Array:
+	var all: Array = ambient.actors
+	var now := Time.get_ticks_msec()
+	if not is_same(all, _fighters_of) or all.size() != _fighters_n or now - _fighters_at >= FIGHTERS_EACH * 1000.0:
+		_fighters_of = all
+		_fighters_n = all.size()
+		_fighters_at = now
+		_fighters = all.filter(func(a):
+			var id := int(a.get("actor", -1))
+			return a.has("fight") or a.has("states") or a.has("shows") or not _met.has(id) or not monster(id).is_empty())
+	return _fighters
+
+
 func _look(dt: float) -> void:
 	var bodies := []
 	if hero is Node3D and on_hero.has("states"):
 		bodies.append([on_hero, hero, -1, true, float(hero.radius) if "radius" in hero else 0.45])
-	for a in ambient.actors:
+	for a in fighters():
 		if (a.has("states") or a.has("shows")) and not a.get("dead", false):
 			if a.has("states") and States.stunned(a):
 				_stand(a)
@@ -1674,7 +1697,7 @@ func tick(dt: float) -> void:
 	_places_left = int(Rules.num("fight.way_places", 4000))
 	casts.bring(self)
 	_fly(dt, hero_at, hero_alive)
-	for a in ambient.actors:
+	for a in fighters():
 		if a.get("held", false) or a.get("peace", false) or not is_instance_valid(a.node) or not (a.node as Node3D).visible:
 			continue
 		# an actor is met once its records are known (above)
