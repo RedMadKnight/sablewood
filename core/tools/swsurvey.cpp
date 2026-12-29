@@ -1187,6 +1187,17 @@ int main(int argc, char **argv) {
 						if (y <= 1 && mid_x) mid[2]++;
 						if (y >= ny - 2 && mid_x) mid[3]++;
 					}
+				// the sides the tile's map shows open (bits as eDRLGTileType's), -1: no map
+				int shown = -1;
+				try {
+					dungeon::EdgeContact ec = dungeon::tile_edge_contact(st, defs, e.id, r);
+					if (ec.map) {
+						shown = 0;
+						for (int s2 = 0; s2 < 4; ++s2) shown |= ec.shown[size_t(s2)] ? dungeon::bit_of_side(s2) : 0;
+					}
+				} catch (...) {
+				}
+				std::printf("map %d\t", shown);
 				std::printf("%d\t%lld\t%g\t%g\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%s\n", e.id, (long long)t->as_int(), tx, ty, cells.size(), side[0], side[1],
 							side[2], side[3], mid[0], mid[1], mid[2], mid[3], e.name.c_str());
 			}
