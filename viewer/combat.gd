@@ -347,7 +347,7 @@ func death_effects(group: int, depth := 0, topology := -1) -> Dictionary:
 	var fx_key := "%d:%d" % [group, topology]
 	if _fx.has(fx_key):
 		return _fx[fx_key]
-	var out := {"ragdoll": false, "velocity": 1.0, "delay": 0.0, "look": -1, "loose": [], "fade": 0.0, "fade_delay": 0.0}
+	var out := {"ragdoll": false, "velocity": 1.0, "delay": 0.0, "look": -1, "loose": {}, "fade": 0.0, "fade_delay": 0.0}
 	_fx[fx_key] = out
 	var fx := _rec(group)
 	for ef in (fx.get("ptEffects", []) if fx.get("ptEffects") is Array else []):
@@ -365,7 +365,7 @@ func death_effects(group: int, depth := 0, topology := -1) -> Dictionary:
 # What an actor's own record does to its body as it is made (ptMsgTriggeredEvents of message 1000), as death_effects gives it:
 # the vines thrown off a wall fade, the pieces of a rack fall by physics.
 func made_effects(actor: int) -> Dictionary:
-	var out := {"ragdoll": false, "velocity": 1.0, "delay": 0.0, "look": -1, "loose": [], "fade": 0.0, "fade_delay": 0.0}
+	var out := {"ragdoll": false, "velocity": 1.0, "delay": 0.0, "look": -1, "loose": {}, "fade": 0.0, "fade_delay": 0.0}
 	for m in _rec(actor).get("ptMsgTriggeredEvents", []):
 		if m is Dictionary and int(m.get("dwMsgKey", -1)) == MSG_MADE:
 			_body_events(out, m.get("ptTriggerEvent", []), 0, topology_of(actor))
@@ -375,6 +375,9 @@ func made_effects(actor: int) -> Dictionary:
 func _body_events(out: Dictionary, events, depth: int, topology: int) -> void:
 	for t in (events if events is Array else []):
 		if not (t is Dictionary):
+			continue
+		var cond: Dictionary = t.tConditions if t.get("tConditions") is Dictionary else {}
+		if int(cond.get("bMute", 0)) != 0:
 			continue
 		match String(t.get("__type", "")):
 			"TriggerEventEnableRagdoll":
@@ -388,7 +391,7 @@ func _body_events(out: Dictionary, events, depth: int, topology: int) -> void:
 					out.look = int(t.tLookLink.get("dwLookHash", -1))
 			"TriggerEventDisableConstraint":
 				if t.get("tConstraintLink") is Dictionary:
-					(out.loose as Array).append(int(t.tConstraintLink.get("dwHash", 0)))
+					_joint_goes(out.loose, int(t.tConstraintLink.get("dwHash", 0)), float(cond.get("flChance", 1.0)))
 			"TriggerEventFade":
 				out.fade = float(t.get("tDuration", 0.0)) if not (t.get("tDuration") is Dictionary) else 0.0
 				if t.get("tConditions") is Dictionary and not (t.tConditions.get("tDelay") is Dictionary):
@@ -402,12 +405,16 @@ func _body_events(out: Dictionary, events, depth: int, topology: int) -> void:
 						out.delay = more.delay
 					if int(out.look) < 0:
 						out.look = int(more.get("look", -1))
-					for h in more.get("loose", []):
-						if not (out.loose as Array).has(h):
-							(out.loose as Array).append(h)
+					for h in more.get("loose", {}):
+						_joint_goes(out.loose, h, float(more.loose[h]) * float(cond.get("flChance", 1.0)))
 					if float(out.fade) <= 0.0:
 						out.fade = float(more.get("fade", 0.0))
 						out.fade_delay = float(more.get("fade_delay", 0.0))
+
+
+# One more event that lets the joint of that hash go, with its own chance beside those of the others.
+static func _joint_goes(loose: Dictionary, joint: int, chance: float) -> void:
+	loose[joint] = 1.0 - (1.0 - float(loose.get(joint, 0.0))) * (1.0 - clampf(chance, 0.0, 1.0))
 
 
 # The actor's topology (ActorDefinition.eTopology); -1 when its record has none. Reads the
