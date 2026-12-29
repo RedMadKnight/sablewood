@@ -36,6 +36,7 @@ const Conditions = preload("res://viewer/quest_conditions.gd")   # the callbacks
 const GameText = preload("res://viewer/game_text.gd")   # the game's text markup, made plain
 const Townsfolk = preload("res://viewer/townsfolk.gd")
 const Acting = preload("res://viewer/talk_acting.gd")
+const Staging = preload("res://viewer/talk_staging.gd")   # a talk's effect group: pauses, camera, the hero's gestures
 const Chains = preload("res://viewer/quest_chains.gd")   # the phase a quest starts in
 const Ledger = preload("res://viewer/quest_ledger.gd")   # the hero's quest book (its shape is ours)
 const VoiceLines = preload("res://viewer/voice_lines.gd")   # a line's length from its record
@@ -2807,9 +2808,15 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 	var cast := Acting.cast(c)
 	if said_by < 0:
 		_read_talks.erase(conv)
+	var staging: Dictionary = own.get("staging", {}) if Rules.flag("talks.staged", true) else {}
+	var ins := Staging.stand_ins(staging, c)
+	_stand_ins.merge(ins, true)
 	_clips_ahead(c)      # (not waited for: who has no clip yet begins to talk when it is there)
 	var risen := _rise(cast) if panel else []
 	var guard := 0
+	if panel and Staging.lead(staging, id) > 0.0:
+		_shoot(staging, id, true)
+		await get_tree().create_timer(Staging.lead(staging, id)).timeout
 	while nodes.has(id) and guard < 64:
 		guard += 1
 		var n: Dictionary = nodes[id]
@@ -2824,6 +2831,14 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 				var lset: Dictionary = ln.get("_set", ln)   # a set said as one line is its own set
 				var seconds := voiced + float(lset.get("flDurationAdjustment", 0.0)) if voiced > 0.0 else maxf(LINE_LEAST, text.length() / CHARS_PER_SECOND)
 				var acts := voiced if voiced > 0.0 else seconds
+				var set_id := int(lset.get("dwNodeID", -1))
+				var next := int(n.get("dwNextNodeID", -1))
+				var pause := Staging.pause(staging, set_id, next)
+				if pause >= 0.0 and voiced > 0.0:
+					seconds = voiced + pause
+				if panel:
+					_shoot(staging, set_id, false)
+					_shoot(staging, next, true, seconds)
 				if speaker != "Player" and not (_names.has("%d:Name" % speaker_sno) and _people_known()):
 					await _storage_free()
 				var who := "" if speaker == "Player" else _speaker_name(speaker_sno, speaker)
@@ -2843,6 +2858,8 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 						_acts(sa, lset, acts, cast, panel, turned)
 				if speaker == "Player":
 					_acts({}, lset, acts, cast, panel, turned)
+					if panel:
+						_hero_gesture(staging, set_id, acts)
 				if panel:
 					_heed(at, lset, cast, turned)
 				_reactions(lset, turned)
@@ -2854,12 +2871,18 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 				await get_tree().create_timer(seconds).timeout
 				if not panel and mine != _asides:
 					_turn_back(turned)
+					_stood_in(ins)
 					talked.erase(conv)
 					print("quest: conversation %d cut short by a newer one" % conv)
 					return
 		id = int(n.get("dwNextNodeID", -1))
 	heard[conv] = true
 	_turn_back(turned)
+	_stood_in(ins)
+	if panel:
+		_shots += 1      # what was still to come of it is not shot
+		if hero.has_method("look_to"):
+			hero.look_to(null, 1.0, float(staging.get("back", 0.0)))
 	line.emit("", "")
 	said.emit(kind, "", "", null)
 	if c is Dictionary and int(c.get("bFadeAtEnd", 0)) != 0:
@@ -3016,7 +3039,7 @@ func _read_ahead(conv: int) -> void:
 				women[actor] = Townsfolk.read_female(st, actor)
 				for label in ["Alt", "Name"]:
 					names["%d:%s" % [actor, label]] = String(st.text(actor, label))
-		return {"record": c, "texts": st.texts(conv), "names": names, "women": women})
+		return {"record": c, "texts": st.texts(conv), "names": names, "women": women, "staging": Staging.of(st, conv, c)})
 	_reading_talks.erase(conv)
 	_names.merge(read.names, true)
 	if _townsfolk == null:
@@ -3080,6 +3103,66 @@ func _talks_ahead(uid: int) -> void:
 		await _clips_ahead((_read_talks.get(conv, {}) as Dictionary).get("record"))
 
 
+# THE STAGING (talk_staging.gd). Actors who say a speaker's lines while a talk goes on whose group names them: used where
+# nobody of that speaker stands in the scene (docs/11_conversations.md CV10).
+var _stand_ins := {}      # speaker -> actor
+func _stood_in(ins: Dictionary) -> void:
+	for s in ins:
+		if _stand_ins.get(s, -1) == ins[s]:
+			_stand_ins.erase(s)
+
+
+# The camera's shots of a line set, those before its start (`ahead`; it starts in `starts_in` s, 0: they are due) or after.
+var _shots := 0      # the running talk's number for the shots that wait
+func _shoot(staging: Dictionary, line_set: int, ahead: bool, starts_in := 0.0) -> void:
+	if not Rules.flag("talks.camera", true) or not hero.has_method("look_to"):
+		return
+	for s in (staging.get("lines", {}).get(line_set, {}) as Dictionary).get("shots", []):
+		if (float(s.off) < 0.0) == ahead:
+			_shot(s, float(staging.lengths.get(s.observer, 0.0)), maxf(0.0, starts_in + float(s.off)))
+
+
+func _shot(s: Dictionary, length: float, wait: float) -> void:
+	var mine := _shots
+	if wait > 0.0:
+		await get_tree().create_timer(wait).timeout
+	if mine != _shots or not is_instance_valid(hero):
+		return
+	var node = hero
+	if int(s.to) != Staging.PLAYER:
+		node = _staged_node(int(s.to))
+	if node == null or (node as Node3D).position.distance_to(hero.position) > Rules.num("talks.camera_farthest", 15.0):
+		node = hero
+	var own: float = hero.play_length
+	hero.look_to(node, length / own if length > 0.0 and own > 0.0 else 1.0, float(s.long))
+
+
+# The one the group means by an actor: whoever says the lines of that actor's speaker.
+func _staged_node(actor: int):
+	var amb = hero.get("ambient")
+	if amb == null or not amb.has_method("_facts"):
+		return null
+	var speaker := int(amb._facts(actor).get("speaker", -1))
+	var a := _one_who_speaks(speaker) if speaker > 0 else {}
+	if a.is_empty() and amb.has_method("speaker_actor"):
+		a = amb.speaker_actor(actor, hero.position)
+	return a.get("node") if not a.is_empty() else null
+
+
+# What the hero does as he says a line set: the clips the group gives him by it.
+var _hero_part := {}      # the hero as an actor's entry
+func _hero_gesture(staging: Dictionary, line_set: int, seconds: float) -> void:
+	var view = hero.get("chunks")
+	if view == null or not ("play_actor" in view) or hero.get("moving") == true or not is_instance_valid(hero.get("model")):
+		return
+	for c in (staging.get("lines", {}).get(line_set, {}) as Dictionary).get("clips", []):
+		if int(c.by) == Staging.PLAYER:
+			if _hero_part.get("node") != hero.model:
+				_hero_part = {"actor": int(view.play_actor), "node": hero.model, "player": hero.player}
+			_speaks(_hero_part, seconds, c.ref)
+			return
+
+
 # The scene's actor who says a speaker's lines: he who goes with the hero before another of the same person that stands in a
 # layer, unless the phase names that one; {} when nobody has them.
 func _one_who_speaks(speaker: int) -> Dictionary:
@@ -3087,6 +3170,8 @@ func _one_who_speaks(speaker: int) -> Dictionary:
 	if amb == null or not amb.has_method("speaker_actor"):
 		return {}
 	var other: Dictionary = amb.speaker_actor(speaker, hero.position)
+	if other.is_empty() and _stand_ins.has(speaker):
+		other = amb.speaker_actor(int(_stand_ins[speaker]), hero.position)
 	if not other.is_empty() and not other.get("with_hero", false) and has_to_do_with(other):
 		return other
 	for a: Dictionary in amb.actors:
@@ -3178,6 +3263,9 @@ func _turns_to(a: Dictionary, to, turned: Dictionary, told := false) -> void:
 	if Vector2(way.x, way.y).length() < 0.05:
 		return
 	var node := who as Node3D
+	# aThreshold of ObjectTurnToFace, 25 degrees in every talk's group. HYPOTHESIS: within it only the head turns
+	if absf(angle_difference(atan2(node.transform.basis.x.y, node.transform.basis.x.x), atan2(way.y, way.x))) < deg_to_rad(Rules.num("talks.turn_from", 25.0)):
+		return
 	if not turned.has(node.get_instance_id()):
 		turned[node.get_instance_id()] = [node, node.transform.basis, a.get("with_hero", false)]
 	print("quest: %s turns to %s" % ["the hero" if a.is_empty() else String(node.name), "the hero" if to == hero else String((to as Node3D).name)])
