@@ -23,6 +23,7 @@
 #   buff makes: the records hold its time, not what it gives.
 extends RefCounted
 
+const HeroWay = preload("res://viewer/hero_way.gd")
 const Rules = preload("res://viewer/rules.gd")
 const States = preload("res://viewer/states.gd")
 
@@ -406,7 +407,8 @@ func _spot(c, a: Dictionary) -> Vector3:
 			return to
 		if store.nav_straight(at, to):
 			var f = store.nav_floor(to + Vector3(0, 0, 0.5), 1)
-			if f is Vector3:
+			# (one can walk back from it: a spider host stood on a lone place in a wall, 3 m over the fight)
+			if f is Vector3 and (f as Vector3).distance_to(at) < 0.5 + to.distance_to(at) * 1.5 and (store.get_class() != "SwStorage" or HeroWay.search(store, f, at, 1.0, false, 600).reached):
 				return f
 	return at
 

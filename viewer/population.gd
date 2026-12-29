@@ -6,13 +6,15 @@
 # kind alone, 1 to 6 places each (median 3), 19 m from the next. What a kind is made of is in no record (the game's
 # server knows it): population.json, OURS. So are the numbers in rules "population.*".
 #
-# A group comes to life when the hero is near enough and leaves with him; those he killed stay dead for a while.
+# A group comes to life when the hero is near enough and leaves with him; those he killed stay dead for a while, also when
+# he leaves the world and comes back, or goes on with a save (OURS, population.back_after: from the group's last death).
 extends Node
 
 signal zone_entered(name: String)     # the hero came into a subzone not met before in this world
 
 const Rules = preload("res://viewer/rules.gd")
 const Pool = preload("res://viewer/pool.gd")
+const Felled = preload("res://viewer/felled.gd")
 const TABLE := "res://viewer/population.json"
 const SUBZONES := 80
 const SCENES := 33
@@ -44,6 +46,7 @@ var packs := []              # {kind, number, zone, places: [Vector3], turns, at
 var _grave_sets := {}        # subzone name -> its sets of graveyards
 var graves := []             # their places, of the subzones read
 var _in := 0.0
+var _gone := {}              # world -> {group (_key): [when it is whole again (felled.gd's clock), [its dead places]]}
 
 
 static func _hash(text: String) -> int:
@@ -253,6 +256,79 @@ func _process(dt: float) -> void:
 		_come(at)
 
 
+# ---- the killed, kept by world ----
+
+static func _key(p: Dictionary) -> String:
+	var at := (p.at as Vector3).snapped(Vector3.ONE * 0.1)
+	return "%s|%s|%d|%.1f|%.1f|%.1f" % [p.zone, p.kind, int(p.number), at.x, at.y, at.z]
+
+
+func _of_world() -> Dictionary:
+	var w := int(view.ambient.save_world) if view != null and is_instance_valid(view) and view.ambient != null and is_instance_valid(view.ambient) else -1
+	return _gone.get_or_add(str(w), {})
+
+
+# A group just read: those of it that were killed before.
+func _recall(p: Dictionary) -> void:
+	var had = _of_world().get(_key(p))
+	if had == null:
+		return
+	if Felled.now() >= float(had[0]):
+		_of_world().erase(_key(p))
+		return
+	p.until = float(had[0])
+	for i in had[1]:
+		if int(i) < (p.dead as Array).size():
+			p.dead[int(i)] = true
+
+
+# The dead of a group that stands are noted.
+func _note(p: Dictionary) -> void:
+	var fresh := false
+	for e in p.entries:
+		if e[1].get("dead", false) and not p.dead[e[0]]:
+			p.dead[e[0]] = true
+			fresh = true
+	if fresh:
+		p.until = Felled.now() + Rules.num("population.back_after", 600.0)
+		_of_world()[_key(p)] = [p.until, range((p.dead as Array).size()).filter(func(i): return p.dead[i])]
+
+
+# Whether a group that is away may come now; once its time is over it is whole again.
+func _whole_again(p: Dictionary) -> bool:
+	if not (p.dead as Array).has(true):
+		return true
+	if Felled.now() < float(p.until):
+		return (p.dead as Array).has(false)
+	(p.dead as Array).fill(false)
+	p.until = 0.0
+	_of_world().erase(_key(p))
+	return true
+
+
+func to_save() -> Dictionary:
+	if view != null and is_instance_valid(view) and view.world != null and view.world.get_instance_id() == world_id:
+		for p in packs:
+			if p.holder != null:
+				_note(p)
+	var out := {}
+	for w in _gone:
+		for k in _gone[w]:
+			if float(_gone[w][k][0]) > Felled.now():
+				(out.get_or_add(w, {}) as Dictionary)[k] = _gone[w][k]
+	return {"worlds": out}
+
+
+func from_save(d: Dictionary) -> void:
+	_gone = {}
+	var worlds = d.get("worlds")
+	for w in (worlds if worlds is Dictionary else {}):
+		for k in (worlds[w] if worlds[w] is Dictionary else {}):
+			var e = worlds[w][k]
+			if e is Array and e.size() == 2 and e[1] is Array:
+				(_gone.get_or_add(w, {}) as Dictionary)[k] = [minf(float(e[0]), Felled.now() + Rules.num("population.back_after", 600.0)), e[1]]
+
+
 # One source near the hero that is not read yet: true when it is being read.
 func _source(at: Vector3) -> bool:
 	var next := []
@@ -284,6 +360,7 @@ func _source(at: Vector3) -> bool:
 		if of != world_id:
 			return
 		_known[next[0]] = true
+		r.map(_recall)
 		packs.append_array(r)
 		graves.append_array(both[1])
 		print("population: %s: %d groups" % [next[3], (r as Array).size()]))
@@ -292,15 +369,10 @@ func _source(at: Vector3) -> bool:
 
 # The groups left behind go, and the dead are noted.
 func _leave(at: Vector3) -> void:
-	var now := Time.get_ticks_msec() / 1000.0
 	for p in packs:
 		if p.holder == null:
 			continue
-		for e in p.entries:
-			if e[1].get("dead", false):
-				p.dead[e[0]] = true
-		if not (p.dead as Array).has(false) and float(p.until) <= 0.0:
-			p.until = now + Rules.num("population.back_after", 600.0)
+		_note(p)
 		if (p.at as Vector3).distance_to(at) > Rules.num("population.far", 75.0):
 			if is_instance_valid(p.holder):
 				view.ambient.drop_holder(p.holder)
@@ -338,11 +410,8 @@ func _come(at: Vector3) -> void:
 		# OURS: none by a graveyard, where the fallen hero rises
 		if graves.any(func(g): return (g as Vector3).distance_to(p.at) < Rules.num("population.clear_of_graves", 30.0)):
 			continue
-		if not (p.dead as Array).has(false):
-			if now < float(p.until):
-				continue
-			(p.dead as Array).fill(false)
-			p.until = 0.0
+		if not _whole_again(p):
+			continue
 		best = p
 		best_d = d
 	if best == null or alive >= Rules.whole("population.most", 40):

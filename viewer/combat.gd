@@ -42,6 +42,7 @@ const StateLooks = preload("res://viewer/state_looks.gd")
 const MonsterCasts = preload("res://viewer/monster_casts.gd")
 const ClipPhases = preload("res://viewer/clip_phases.gd")
 const Missiles = preload("res://viewer/missiles.gd")
+const Reach = preload("res://viewer/reach.gd")
 
 var storage
 var stats: Stats = null
@@ -433,7 +434,35 @@ func clip_death_effects(anim: int, topology := -1) -> Dictionary:
 # the plain one stands for it. Reads records: for the worker.
 # Not done: the overkill deaths (the "death_gib_...", "..._cutInHalf_...", "..._decapitate_..."
 # keys: which blow asks for them is not in the records read) and the "_muscle" / "_skeleton" forms.
-func deaths(animations: Dictionary, topology := -1) -> Dictionary:
+#
+# A death may hold no ragdoll event and leave the body on its feet: the spider host's "Death" (202377) ends 2.3 m tall. Of
+# 515 monsters 26 have such a clip with a contact frame (ptPermutations[].arContactFrames[0], 35 of the host's 45) and a body
+# fall sound in their own record (message 25, by the speed of the blow on the ground); the clips called "_noRagdoll" have no such frame.
+# HYPOTHESIS: physics takes the body at that frame. "falls": the seconds until then (ragdoll.gd stands_after: only one that stands).
+func deaths(animations: Dictionary, topology := -1, actor := -1) -> Dictionary:
+	var out := deaths_listed(animations, topology)
+	if actor > 0 and _rec(actor).get("ptMsgTriggeredEvents") is Array \
+			and (_rec(actor).ptMsgTriggeredEvents as Array).any(func(m): return m is Dictionary and int(m.get("dwMsgKey", -1)) == MSG_STRUCK_GROUND):
+		for kind in out:
+			var at := contact_at(int(out[kind].anim))
+			if at >= 0.0 and not (out[kind].fx as Dictionary).get("ragdoll", false):
+				out[kind].fx = (out[kind].fx as Dictionary).merged({"falls": at})
+	return out
+
+
+const MSG_STRUCK_GROUND := 25      # a body of the actor's physics meets something (its tImpactVelocityRange)
+
+# The seconds to a clip's first contact frame, -1 when it has none. Reads the record: for the worker.
+func contact_at(anim: int) -> float:
+	for perm in (_rec(anim).get("ptPermutations", []) if _rec(anim).get("ptPermutations") is Array else []):
+		var list = perm.get("arContactFrames") if perm is Dictionary else null
+		if list is Array and not (list as Array).is_empty() and int(list[0].get("nFrameNumber", -1)) >= 0:
+			return int(list[0].nFrameNumber) / maxf(float(perm.get("flFrameRate", 30.0)), 1.0)
+		break
+	return -1.0
+
+
+func deaths_listed(animations: Dictionary, topology := -1) -> Dictionary:
 	var out := {}
 	var plain := Stats.death_key(animations, 0)
 	if plain != "":
@@ -1489,7 +1518,7 @@ func second_changed() -> void:
 func state_with(a: Dictionary) -> Dictionary:
 	var gap := 0.0
 	if hero is Node3D and a.get("node") is Node3D and is_instance_valid(a.node):
-		gap = maxf(0.0, (a.node as Node3D).position.distance_to((hero as Node3D).position) - float(a.get("radius", 0.0)))
+		gap = maxf(0.0, Reach.apart((a.node as Node3D).position, (hero as Node3D).position) - float(a.get("radius", 0.0)))
 	var whole: float = ambient.life_of(a) if ambient != null and not a.is_empty() else -1.0
 	var own := -1.0
 	if hero != null and "life" in hero and "life_max" in hero and float(hero.get("life_max")) > 0.0:
@@ -1921,7 +1950,7 @@ var _flying := []      # [{left, a, blow, aim}]
 # (`at`: where the one it fights stands; `foe`: his entry, {} for the hero)
 func _gap(a: Dictionary, at: Vector3, foe := {}) -> float:
 	var his: float = float(foe.get("radius", 0.0)) if not foe.is_empty() else float(hero.get("radius")) if "radius" in hero else 0.0
-	return (a.node as Node3D).position.distance_to(at) - float(a.get("radius", 0.0)) - his
+	return Reach.apart((a.node as Node3D).position, at) - float(a.get("radius", 0.0)) - his
 
 
 func _let_go(a: Dictionary, blow: Dictionary, aim: Vector3, at: Vector3, hero_alive: bool, foe := {}) -> void:
@@ -2082,9 +2111,41 @@ func _grid_no() -> int:
 func _way(a: Dictionary, to: Vector3) -> Dictionary:
 	var way: Dictionary = ambient.way_near((a.node as Node3D).position, to, int(Rules.num("fight.way_places", 4000)))
 	_places_left -= int(way.expanded)
+	if (way.path as PackedVector3Array).size() < 2 and not way.get("cut", false):
+		# it stands off the walk grid: a slope, a ledge
+		var from: Vector3 = (a.node as Node3D).position
+		var down = _off_slope(ambient.get("storage"), from)
+		if down != null:
+			way = ambient.way_near(down, to, int(Rules.num("fight.way_places", 4000)))
+			_places_left -= int(way.expanded)
+			if (way.path as PackedVector3Array).is_empty() and way.reached:
+				way.path = PackedVector3Array([down])
+			if not (way.path as PackedVector3Array).is_empty():
+				way.path = PackedVector3Array([from]) + (way.path as PackedVector3Array)
 	a.path = way.path
 	a.path_i = 1
 	return way
+
+
+# The nearest place of the walk grid one that stands off it can step to, null when there is none. The grid has no place on
+# steep ground, and a search from there starts at the column beside, which may lie more than a metre lower: such a way
+# is refused (hero_way.gd START_RISE). OURS: up to fight.slope_reach m aside, no steeper than fight.slope_steep (rise over run,
+# with a metre to spare), so that a roof or the floor below is not taken.
+static func _off_slope(grid, from: Vector3):
+	if grid == null or not grid.has_method("nav_floor"):
+		return null
+	var most := Rules.num("fight.slope_reach", 4.0)
+	var r := 0.0
+	while r <= most:
+		var best = null
+		for k in (1 if r == 0.0 else 16):
+			var f = grid.nav_floor(from + Vector3(r, 0, 0).rotated(Vector3(0, 0, 1), TAU * k / 16.0), 0)
+			if f != null and absf(f.z - from.z) <= 1.0 + r * Rules.num("fight.slope_steep", 1.5) and (best == null or absf(f.z - from.z) < absf(best.z - from.z)):
+				best = f
+		if best != null:
+			return best
+		r += 0.5
+	return null
 
 
 func _shut_off(a: Dictionary, f: Dictionary, to: Vector3) -> bool:

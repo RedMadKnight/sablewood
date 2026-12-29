@@ -312,6 +312,8 @@ func _enter(uid: int) -> void:
 	_read_talks.clear()
 	counts.clear()
 	_phase_time = 0.0
+	_phase_since = Felled.now()
+	_area_missed = -1
 	_goods_asked(uid)
 	_message_waits = false
 	_own_started.clear()
@@ -1231,7 +1233,8 @@ func _message_due(uid: int) -> bool:
 # blood petals (quest 652901, phase 74: event 32 and the conversation of its cutscene in one set). 125 of the chains'
 # phases lead on by such a talk. OURS, when: the rest of its set is had, and nothing the player is shown to do is left in the
 # other sets (a foe to kill, a place to reach). Of the sets that lead nowhere only an end phase's start one (the prologue's
-# last, 654109 phase 56).
+# last, 654109 phase 56) or one another callback names in its unk_9c1ea4f, as soon as that is had: 32 of the chains' talks
+# without a marker are brought about so, most by a thing used, the voice of Airidah in the fog (526162 phase 85) with no way on from its set.
 var _own_started := {}   # conversations started so in this phase
 
 func _own_talk() -> bool:
@@ -1239,13 +1242,14 @@ func _own_talk() -> bool:
 	var sets: Array = phases[current].get("arCallbackSets", [])
 	var left := func(cb): return int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1))
 	for cs in sets:
-		if (cs.get("ptLink", []) as Array).is_empty() and not ends:
+		var called: bool = (cs.get("arCallbacks", []) as Array).any(func(cb): return is_called(phases[current], int(cb.get("dwUID", -1)), counts))
+		if (cs.get("ptLink", []) as Array).is_empty() and not ends and not called:
 			continue
 		var open: Array = (cs.get("arCallbacks", []) as Array).filter(left)
 		# (its beginning, 10, may be waited for beside its end: quest 2402623, phase 276)
 		if open.is_empty() or not open.all(allowed) or not open.all(func(cb): return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [10, 11] and _marker_of(cb) == ""):
 			continue
-		if sets.any(func(o): return o != cs and (o.get("arCallbacks", []) as Array).any(func(cb): return int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and left.call(cb))):
+		if not called and sets.any(func(o): return o != cs and (o.get("arCallbacks", []) as Array).any(func(cb): return int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and left.call(cb))):
 			continue
 		for f in open[0].tScriptMessageMap.get("arEventFilters", []):
 			for pf in f.get("pMessageFilter", []):
@@ -1256,6 +1260,13 @@ func _own_talk() -> bool:
 					_talk(conv, "")
 					return true
 	return false
+
+
+## Whether what brings callback `uid` about has been done in the phase: another callback names it in its unk_9c1ea4f (the
+## thing used names the talk that follows, 526162 phase 85: 143 -> 127) and has had its event. HYPOTHESIS.
+static func is_called(phase: Dictionary, uid: int, had: Dictionary) -> bool:
+	return uid > 0 and phase.get("arCallbackSets", []).any(func(cs): return cs.get("arCallbacks", []).any(func(cb):
+		return int(cb.get("unk_9c1ea4f", 0)) == uid and int(cb.get("dwUID", -1)) != uid and int(had.get(int(cb.get("dwUID", -1)), 0)) >= maxi(1, int(cb.get("nNeeded", 1)))))
 
 
 # Event 18, an item obtained ("Zabierz ze zwłok Vani: ..."): no record says where the item lies. OURS: the thing used
@@ -2060,6 +2071,42 @@ func _at_unplaced_area(cb: Dictionary, at: Vector3) -> bool:
 	return false
 
 
+# In the open world the place a phase keeps may lie outside the level area it waits for: "enter the Wailing Hills" (523697,
+# phase 208) keeps the dungeon's door, in the Dead Valley, the area of 752911 on its scenes' own grids begins further on.
+# There the hero goes on to the nearest place of the area one can walk to (OURS); where none is read within area_ground's
+# reach for quests.area_unread_wait seconds the area is entered where he stands (OURS).
+var _area_missed := -1
+func _on_to_area(cb: Dictionary, at: Vector3) -> bool:
+	if not _target_kept or target == Vector3.INF or target_world != world or not area_ground.is_valid() \
+			or at.distance_to(target) > Rules.num("quests.area_unplaced_reach", 8.0):
+		return false
+	for f in cb.get("tScriptMessageMap", {}).get("arEventFilters", []):
+		for pf in f.get("pMessageFilter", []):
+			var area: int = _sno(pf.get("snoLevelArea")) if pf is Dictionary else -1
+			if area <= 0 or area in areas_now:
+				continue
+			var spots: Array = area_ground.call(area, true)
+			if not spots.is_empty():
+				var Walk = load("res://viewer/scenes.gd")
+				var best: Vector3 = spots[0]
+				for i in mini(spots.size(), 4):
+					var on = Walk.in_walk_of(at, spots[i])
+					if on != null:
+						best = on
+						break
+				target = best
+				_target_kept = false
+				print("quest: phase %d: level area %d begins at %s, %.0f m from the place the phase keeps" % [current, area, best.snapped(Vector3.ONE * 0.1), best.distance_to(at)])
+				return true
+			if _area_missed < 0:
+				_area_missed = Time.get_ticks_msec()
+			elif Time.get_ticks_msec() - _area_missed > Rules.num("quests.area_unread_wait", 15.0) * 1000.0:
+				print("quest: phase %d: level area %d is nowhere near, entered at the phase's place (OURS)" % [current, area])
+				_post(50, {"level_area": area})
+				return true
+	return false
+
+
 ## The actors the quest has follow the hero: those its events 91 name (QuestPhase 217 of 577793: NPC_QST_Neyrelle_Follower).
 func followers() -> Array:
 	var out := []
@@ -2136,6 +2183,21 @@ func _awaited_foes() -> Array:
 				if int(a.get("actor", -1)) == actor and not a.get("dead", false) and a.get("node") != null and is_instance_valid(a.node):
 					out.append(a.node.position)
 	return out
+
+
+## Whether the phase waits for a death that may be this actor's, and it fell (at `when`) before the phase began: it is wanted
+## alive again (felled.gd). A kill that names no actor (a family, a group) may be anyone's.
+const Felled = preload("res://viewer/felled.gd")
+var _phase_since := 0.0
+func asks_death_of(actor: int, when: float) -> bool:
+	if when >= _phase_since:
+		return false
+	for cs in phases.get(current, {}).get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var type := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
+			if (type == 0 or type in GROUP_FELL) and int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)) and _actor_of(cb) in [-1, 0, actor]:
+				return true
+	return false
 
 
 func _matches(mm: Dictionary, params: Dictionary) -> bool:
@@ -2752,6 +2814,8 @@ func _process(_dt: float) -> void:
 				continue
 			if type == 50 and tile_areas is Array and _look51 <= 0.0 and int(counts.get(int(cb.dwUID), 0)) == 0 and _at_unplaced_area(cb, at):
 				return
+			if type == 50 and tile_areas == null and _look51 <= 0.0 and int(counts.get(int(cb.dwUID), 0)) == 0 and _on_to_area(cb, at):
+				return
 			if type != 52 and type != 60 and type != 11 and not (type in USES) and type != 10 or not allowed(cb):
 				continue
 			var mk := _marker_of(cb)
@@ -2890,7 +2954,7 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 	var turned := {}   # node id -> [node, the basis it had]: who turned in this conversation
 	var kind := int(c.get("eConvType", 0)) if c is Dictionary else 0
 	var panel := kind in Talks.PANEL_KINDS
-	if c is Dictionary and int(c.get(CONV_IS_FILM, 0)) != 0 and await _film_of(conv, marker):
+	if is_film(c) and await _film_of(conv, marker):
 		return
 	talked[conv] = true
 	_post(10, {"conversation": conv, "marker": marker})
@@ -3487,7 +3551,12 @@ func _speaker_name(sno: int, fallback: String) -> String:
 # A conversation that is a cutscene's: its lines are said in the film, the effect group "Conv_<its name>", as the vision
 # after the blood petals (813403 QST_Frac_Pro_Taiga_Cine_PFV, group 939058, 240 s). ConversationDefinition.unk_e1d8535 marks
 # them: 1 for all 89 with "Cine" in the name, for 4 of 300 others looked at. False when there is no film: it is said as any other.
-const CONV_IS_FILM := "unk_e1d8535"
+# So is one that opens or closes an act (bBookendConversation: 14, 6 of them without the other field, each of those with a
+# camera of its own but one).
+const CONV_IS_FILM := ["unk_e1d8535", "bBookendConversation"]
+
+static func is_film(c) -> bool:
+	return c is Dictionary and CONV_IS_FILM.any(func(k): return int((c as Dictionary).get(k, 0)) != 0)
 signal _film_over
 
 func _film_of(conv: int, marker: String) -> bool:
@@ -3506,6 +3575,7 @@ func _film_of(conv: int, marker: String) -> bool:
 		return false
 	print("quest: conversation %d is the cutscene %d" % [conv, eg])
 	talked[conv] = true
+	_post(10, {"conversation": conv, "marker": marker})      # (it begins, as any other talk)
 	var was: bool = hero.controlled
 	hero.controlled = false   # while the film is read too
 	cutscene.emit.call_deferred(eg)

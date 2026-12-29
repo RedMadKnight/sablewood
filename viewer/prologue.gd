@@ -682,6 +682,25 @@ func _step(what: String) -> void:
 	_step_at = Time.get_ticks_msec()
 
 
+# Who goes with the hero in any phase of the quest is read under the loading picture: asked for when the world was shown, he
+# waited behind the panels' and the pictures' reading, and Yorin came 21 s after the hero, who stood at the gate by then.
+func _followers_ahead() -> void:
+	if not Rules.flag("followers.on", true) or quest <= 0:
+		return
+	while Game.busy:
+		await Game.first_turn
+		await get_tree().process_frame
+	if view == null or not is_instance_valid(view):
+		return
+	var q = JSON.parse_string(Game.storage.record_json(quest))
+	var who := {}
+	for f in (q.arFollowers if q is Dictionary and q.get("arFollowers") is Array else []):
+		if f is Dictionary and _sno(f.get("snoActor")) > 0:
+			who[_sno(f.snoActor)] = true
+	if not who.is_empty():
+		await view.warm_now(who.keys())
+
+
 # The scripted opening and the quest: its phases in order (quest_runner.gd), the objective at the
 # top left, conversations as subtitles at the bottom.
 func _opening() -> void:
@@ -701,6 +720,7 @@ func _opening() -> void:
 		population = Population.new()
 		add_child(population)
 		population.zone_entered.connect(_zone_layers)
+		SaveGame.attach("population", population)   # its groups that were killed
 	population.tiles = func(): return tiles.get("chunks", [])
 	population.begin(view, func(): return runner.areas_now if runner != null and is_instance_valid(runner) else [],
 		func(): return view.hero == null or not bool(view.hero.get("controlled")))
@@ -772,7 +792,11 @@ func _opening() -> void:
 	_step("the rest of the things' setup")
 	var built := Time.get_ticks_msec()
 	await get_tree().process_frame
+	await _followers_ahead()      # (not earlier: the screens of the world before are gone only now)
 	await get_tree().process_frame
+	if view == null or not is_instance_valid(view) or view.hero == null or not is_instance_valid(view.hero):
+		return
+	_step("those who go with the hero")
 	# The quest first: it says whether a cutscene comes before the play (_igc_pending). Then the
 	# loading picture stays until the cutscene's first frame (_start_igc takes it down): the world
 	# with the hero standing in it was seen for seconds before the cutscene that wakes him.
@@ -2431,6 +2455,10 @@ func _run_quest(first := false) -> void:
 	runner.world_wanted.connect(_on_world_wanted)
 	runner.monster_wanted.connect(_on_monster_wanted)
 	runner.foe_fell.connect(_on_foe_fell)
+	if view.ambient != null:
+		view.ambient.brings_back = func(who: int, when: float): return runner != null and is_instance_valid(runner) and runner.asks_death_of(who, when)
+		if not view.ambient.still_felled.is_connected(_on_still_felled):
+			view.ambient.still_felled.connect(_on_still_felled)
 	runner.thing_wanted.connect(func(actor, at): view.place_foe(actor, at, 0, Callable()))
 	runner.groups_wanted.connect(_on_groups_wanted)
 	runner.encounter_wanted.connect(_on_encounter_wanted)
@@ -3115,6 +3143,12 @@ func _progress(phase: int) -> Dictionary:
 			had[int(id)] = 1
 		d[int(ms)] = [0, -1, had]
 	return d
+
+
+# One who fell before lies in a part of the world read again: what stood by him (W3g) goes there too.
+func _on_still_felled(who: int, at: Vector3) -> void:
+	if runner != null and is_instance_valid(runner):
+		runner._foe_marker_fell(who, at)
 
 
 func _on_foe_fell(marker_set: int, marker: int) -> void:
@@ -4041,7 +4075,7 @@ func _areas_of(p: Vector3) -> Array:
 const AREA_FAR := 150.0   # ours: m to each side looked at
 const AREA_STEP := 5.0
 
-func _area_ground(area: int) -> Array:
+func _area_ground(area: int, nearest := false) -> Array:      # `nearest`: those nearest to the hero first
 	if view == null or not is_instance_valid(view) or view.get("area_sound") == null or not is_instance_valid(view.area_sound) or view.hero == null:
 		return []
 	var from: Vector3 = view.hero.position
@@ -4058,7 +4092,7 @@ func _area_ground(area: int) -> Array:
 					mid += f
 	if out.is_empty():
 		return out
-	mid /= out.size()
+	mid = from if nearest else mid / out.size()
 	out.sort_custom(func(a, b): return mid.distance_squared_to(a) < mid.distance_squared_to(b))
 	return out.slice(0, 12)
 

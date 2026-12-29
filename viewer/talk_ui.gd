@@ -404,7 +404,7 @@ func _process(dt: float) -> void:
 			_bubble.visible = false
 			return
 	var p = null
-	if _bubble_at is Node3D and is_instance_valid(_bubble_at):
+	if typeof(_bubble_at) == TYPE_OBJECT and is_instance_valid(_bubble_at) and _bubble_at is Node3D:
 		p = (_bubble_at as Node3D).position
 	elif _bubble_at is Vector3:
 		p = _bubble_at
