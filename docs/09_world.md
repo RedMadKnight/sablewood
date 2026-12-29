@@ -484,6 +484,8 @@ Over 300 scenes: 279,978 blocks read, 349 invalid, and 48,686 plain (15%). The s
 
 **W3h. A wall that waits for a spawner.** The last growth of that hall is put out by a spawner (`eGizmoType` 28). The spawner's marker and the wall before the way on are both linked to the marker of a small quest (group 31). HYPOTHESIS: things linked to such a marker, when an `InvisibleCollider` is among them and exactly one spawner, stand until the spawner's foe has fallen.
 
+**W3p. A barrier that no record lifts.** A shut door that starts disabled (`fGizmoStartsDisabled` in its marker or its actor), names no condition, is in no actor group and wears a prefab (`snoPrefabAttachment`) stands under `condition_stands` of its own marker, as the things of W3g stand by their foe. So do its breakable twin (same place, same prefab) and the server's props (`eType` 4, `eNavBehavior` 1) whose body holds its place. When it goes: docs/11 QD4q.
+
 **W6x. Conditions in the stored grid.** A condition made of two (a layer's and a marker's) has a number of its own, given in the order they are read, so it is another in the next run. The parts of the walk grid on the disk name such a condition by what it is made of (`condition_told`), not by that number: before, a part read from the disk did not notice that its condition had changed.
 
 **W6o2. Setting someone down.** The nearest standing place to a shut gate may be the nook behind its wing. OURS: the hero is put at the nearest place from which 400 others can be walked to (`NavGrid::settle`).

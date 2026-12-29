@@ -2493,6 +2493,9 @@ func _run_quest(first := false) -> void:
 		var kept = preload("res://viewer/quest_doors.gd").new()
 		kept.play = self
 		add_child(kept)
+		var barriers = preload("res://viewer/quest_barriers.gd").new()
+		barriers.play = self
+		add_child(barriers)
 	var title := String(t.get("Name", "Prolog"))
 	if hud != null:
 		hud.goal_from = runner   # the objective's place on the minimap
@@ -3153,7 +3156,35 @@ func _progress(phase: int) -> Dictionary:
 		for id in fell[ms]:
 			had[int(id)] = 1
 		d[int(ms)] = [0, -1, had]
+	for ms in lifted:   # W3p: the barriers that went, as the fallen
+		if not d.has(ms):
+			d[ms] = [0, -1, {}]
+		for id in lifted[ms]:
+			d[ms][2][id] = 1
 	return d
+
+
+# Barriers that went for good (quest_barriers.gd): marker set -> [marker]. Saved.
+var lifted := {}
+
+## `keys`: "set:id" each. What stands by them goes, and the walk grid is made without it.
+func lift(keys: Array) -> void:
+	for k in keys:
+		var of: Array = lifted.get_or_add(int(String(k).get_slice(":", 0)), [])
+		var id := int(String(k).get_slice(":", 1))
+		if not (id in of):
+			of.append(id)
+	if runner != null and is_instance_valid(runner):
+		_on_counted(runner.current)
+
+
+# The save's part and back: {"set": [marker]}, whatever else stands there is left out.
+static func lifted_from(d) -> Dictionary:
+	var out := {}
+	for ms in (d if d is Dictionary else {}):
+		if int(ms) > 0 and d[ms] is Array:
+			out[int(ms)] = (d[ms] as Array).filter(func(x): return x is float or x is int).map(func(x): return int(x))
+	return out
 
 
 # One who fell before lies in a part of the world read again: what stood by him (W3g) goes there too.
@@ -3458,6 +3489,8 @@ func to_save() -> Dictionary:
 		return {}
 	var d := {"quest": quest, "done_quests": done_quests.duplicate(), "cutscenes": played_igcs.duplicate(),
 		"world": int(plan.get("world", -1)), "level_area": int(plan.get("level_area", -1)), "subzone": int(plan.get("subzone", -1))}
+	if not lifted.is_empty():
+		d["lifted"] = lifted.duplicate(true)
 	if world_from != Vector3.INF and world_to != Vector3.INF:
 		d["area_from"] = [world_from.x, world_from.y, world_from.z]
 		d["area_to"] = [world_to.x, world_to.y, world_to.z]
@@ -3484,6 +3517,7 @@ func to_save() -> Dictionary:
 func from_save(d: Dictionary) -> void:
 	_resume = d
 	quest = int(d.get("quest", quest))
+	lifted = lifted_from(d.get("lifted"))
 	done_quests = []
 	played_igcs = []
 	for q in (d.get("done_quests") if d.get("done_quests") is Array else []):
