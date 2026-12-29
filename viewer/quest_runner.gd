@@ -340,6 +340,7 @@ func _enter(uid: int) -> void:
 	var led_to = _lead(uid)
 	_led_now = led_to
 	_send(uid)
+	_path_asked(uid)
 	_place_triggers(uid)
 	_foes_ahead = false
 	_foes_missed = 0.0
@@ -387,14 +388,17 @@ func _find_target(uid: int, led_to) -> void:
 		last_target = target
 	target = Vector3.INF
 	target_key = ""
-	for linked in [true, false]:
+	# (first of those that still wait for something: the second of the three growths of 875681 phase 0 once the first fell)
+	for pick in [[true, true], [false, true], [true, false], [false, false]]:
 		if target_key != "":
 			break
 		for cs in phases[uid].get("arCallbackSets", []):
-			if (not (cs.get("ptLink", []) as Array).is_empty()) != linked or target_key != "":
+			if (not (cs.get("ptLink", []) as Array).is_empty()) != pick[0] or target_key != "":
 				continue
 			for cb in cs.get("arCallbacks", []):
 				if not allowed(cb) or int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == LEFT_MARKER:
+					continue
+				if pick[1] and int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
 					continue
 				var mk := _marker_of(cb)
 				if mk == "":
@@ -562,6 +566,122 @@ func _lead(uid: int):
 			_post(36, {"string": waits})
 	amb.led.connect(done)
 	return dest
+
+
+# QD4r. Event 9: a person passes a named place of the paths linked to their marker (path_walk.gd). OURS (the game's server
+# walks them): they set out as the phase begins and stand at each such place until the hero is as near as the phase's own
+# event 51 about them asks (553247 phase 84: 4 m of the wolf), and on the way they wait for one who falls behind.
+const PathWalk = preload("res://viewer/path_walk.gd")
+var _path := {}      # {uid, who (their marker), a, legs, near, walks, stands, pace, t}
+
+func _path_asked(uid: int) -> void:
+	if not _path.is_empty() and is_instance_valid(_path.a.get("node")) and _path.a.get("leading", false):
+		_path.a.path_i = (_path.a.path as PackedVector3Array).size()     # the phase went on before they were there: they stand
+	if not _path.is_empty():
+		_path.a.speed = _path.pace
+	_path = {}
+	if hero == null or hero.get("ambient") == null or storage == null:
+		return
+	var who := ""
+	var names := []
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			if int(mm.get("eEventType", -1)) != 9 or not markers.has(_marker_of(cb)) or (who != "" and _marker_of(cb) != who):
+				continue
+			for f in mm.get("arEventFilters", []):
+				for pf in f.get("pMessageFilter", []):
+					if pf is Dictionary and String(pf.get("szString", "")) != "" and int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)):
+						who = _marker_of(cb)
+						names.append(String(pf.szString))
+	if names.is_empty():
+		return
+	var near := Rules.num("quests.path_near", 4.0)
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			if int(mm.get("eEventType", -1)) == 51 and _marker_of(cb) == who:
+				for f in mm.get("arEventFilters", []):
+					for pf in f.get("pMessageFilter", []):
+						if pf is Dictionary and float(pf.get("flRange", 0.0)) > 0.0:
+							near = float(pf.flRange)
+	var st = storage
+	var set_id := int(who.get_slice(":", 0))
+	var id := int(who.get_slice(":", 1))
+	Game.run_soon(self, func(): return PathWalk.legs(JSON.parse_string(st.record_json(set_id)), id, names),
+		func(way: Array):
+			if current == uid and hero != null and hero.get("ambient") != null:
+				_path_begins(uid, who, way, near))
+
+
+func _path_begins(uid: int, who: String, way: Array, near: float) -> void:
+	var a: Dictionary = hero.ambient.actor_at(markers[who].position, LED_MARKER)
+	if a.is_empty() or way.is_empty():
+		print("quest: phase %d: %s goes along no path, %s" % [uid, who, "nobody stands there" if a.is_empty() else "none is linked to the marker"])
+		return
+	var left: Array = PathWalk.from_here(way, (a.node as Node3D).position)
+	_path = {"uid": uid, "who": who, "a": a, "legs": left, "near": near, "walks": false, "stands": false, "pace": float(a.speed), "t": 0.0}
+	Townsfolk.own(a)
+	print("quest: phase %d: actor %d (%s) goes along %d paths, to %s" % [uid, int(a.actor), who, left.size(), ", ".join(left.map(func(l): return String(l.to)))])
+	_path_on()
+
+
+func _path_on() -> void:
+	_path.walks = true
+	_path.stands = false
+	_path.a.speed = _path.pace * Rules.num("quests.path_pace", 2.0)
+	hero.ambient.lead_along(_path.a, _path.legs[0].points)
+	_path_clip(_path.a)
+
+
+func _path_clip(a: Dictionary) -> void:
+	if a.player != null:
+		(a.player as AnimationPlayer).speed_scale = clampf(float(a.speed) / maxf(float(_path.pace), 0.1), 1.0, Rules.num("followers.clip_fastest", 2.2)) if a.speed > 0.0 else 1.0
+
+
+func _path_goes(dt: float) -> void:
+	if _path.is_empty() or current != _path.uid:
+		return
+	var a: Dictionary = _path.a
+	if hero == null or not is_instance_valid(hero) or not is_instance_valid(a.get("node")) or not markers.has(_path.who):
+		_path = {}
+		return
+	_path.t -= dt
+	if _path.t > 0.0:
+		return
+	_path.t = 0.25
+	var at: Vector3 = (a.node as Node3D).position
+	markers[_path.who].position = at
+	if not indicators.is_empty():
+		indicators = [at]
+	var off: float = at.distance_to((hero as Node3D).position)
+	if not _path.walks:
+		if off <= _path.near:
+			_path_on()
+		return
+	if a.get("leading", false):
+		# waits for one who falls behind
+		var ahead := Rules.num("quests.path_ahead", 18.0)
+		if _path.stands and off <= ahead * 0.6:
+			_path.stands = false
+			a.speed = _path.pace * Rules.num("quests.path_pace", 2.0)
+			hero.ambient._play(a, "walk")
+			_path_clip(a)
+		elif not _path.stands and off > ahead:
+			_path.stands = true
+			a.speed = 0.0
+			hero.ambient._play(a, "idle")
+			_path_clip(a)
+		return
+	var there: Dictionary = _path.legs.pop_front()
+	_path.walks = false
+	a.speed = _path.pace
+	_path_clip(a)
+	print("quest: %s stands at \"%s\", %s" % [_path.who, there.to, at.snapped(Vector3.ONE * 0.1)])
+	var who: String = _path.who
+	if _path.legs.is_empty():
+		_path = {}
+	_post(9, {"marker": who, "string": String(there.to)})
 
 
 # the quest mark follows a leading person
@@ -1468,11 +1588,13 @@ func _post(type: int, params: Dictionary) -> void:
 	if current < 0:
 		return
 	var asked := false
+	var had := false       # what the hero was on his way to is done
 	for cs in phases[current].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			var mm: Dictionary = cb.get("tScriptMessageMap", {})
 			if int(mm.get("eEventType", -1)) == type and _matches(mm, params) and allowed(cb):
 				counts[int(cb.dwUID)] = int(counts.get(int(cb.dwUID), 0)) + 1
+				had = had or (target_key != "" and _marker_of(cb) == target_key and int(counts[int(cb.dwUID)]) == int(cb.get("nNeeded", 1)))
 				asked = asked or storage.callback_watched(quest_id, int(cb.dwUID))
 				# Event 42 is no event of the world: it counts those of the phase's callbacks of dwFlags 4 (QD4a): the
 				# three statues of 447920, phase 170, the three papers of 485695, phase 139. HYPOTHESIS: each of their
@@ -1514,6 +1636,11 @@ func _post(type: int, params: Dictionary) -> void:
 	# its callbacks has had its events
 	if linked == 0 and _ended():
 		_enter(-1)
+	elif had:
+		var was := target_key
+		_find_target(current, _led_now)
+		if target_key != was:
+			print("quest: %s is done, on to %s at %s" % [was, target_key, target.snapped(Vector3.ONE * 0.1)])
 
 
 # A thing put into its holder (eActorGizmoType 95: the crusader's skull on the pedestal, quest 447920, phase 422) opens the
@@ -2783,6 +2910,7 @@ func _process(_dt: float) -> void:
 		if g2 != null and g2.has_method("run") and g2.run(func(): return Ledger.read_reputations(st2), func(r): _reputations = r):
 			_reputations_asked = true
 	_follow_led()
+	_path_goes(_dt)
 	# the list of a person's talks is taken back when the hero leaves them or another talk begins
 	# (ours: CHOICE_LEAVES)
 	if _choice_of != null:

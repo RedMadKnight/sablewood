@@ -2525,9 +2525,9 @@ func _run_quest(first := false) -> void:
 		var kept = preload("res://viewer/quest_doors.gd").new()
 		kept.play = self
 		add_child(kept)
-		var barriers = preload("res://viewer/quest_barriers.gd").new()
-		barriers.play = self
-		add_child(barriers)
+		_barriers = preload("res://viewer/quest_barriers.gd").new()
+		_barriers.play = self
+		add_child(_barriers)
 	var title := String(t.get("Name", "Prolog"))
 	if hud != null:
 		hud.goal_from = runner   # the objective's place on the minimap
@@ -3196,6 +3196,8 @@ func _progress(phase: int) -> Dictionary:
 	return d
 
 
+var _barriers = null       # quest_barriers.gd
+
 # Barriers that went for good (quest_barriers.gd): marker set -> [marker]. Saved.
 var lifted := {}
 
@@ -3226,6 +3228,8 @@ func _on_still_felled(who: int, at: Vector3) -> void:
 
 
 func _on_foe_fell(marker_set: int, marker: int) -> void:
+	if _barriers != null and is_instance_valid(_barriers):
+		_barriers.fell(marker_set, marker)
 	if tiles.is_empty():
 		return
 	if not tiles.has("fallen"):
@@ -3295,7 +3299,13 @@ var _by_film := false      # the quest just done ended within rule quests.film_m
 
 
 # G9: the chain's next quest (QuestChainDefinition.arSteps), after this one is done.
-func _next_quest() -> void:
+# Once for each: the world he was on his way into as it ended runs the ended quest once more, and that tells its end again
+# (521683 ended before the cave stood: 553247 was passed over whole).
+var _following := -1         # the quest whose next one is being read
+func _next_quest(again := false) -> void:
+	if not again and _following == int(quest):
+		return
+	_following = int(quest)
 	if not (quest in done_quests):
 		done_quests.append(quest)
 		_by_film = _film_ended > 0 and Time.get_ticks_msec() - _film_ended < Rules.num("quests.film_moves_within", 5.0) * 1000.0
@@ -3310,7 +3320,7 @@ func _next_quest() -> void:
 				return
 			print("prologue: quest %d done; next in the chain: %d" % [from, int(p.get("quest", -1))])
 			_continue_with(p)):
-		get_tree().create_timer(0.5).timeout.connect(_next_quest)
+		get_tree().create_timer(0.5).timeout.connect(_next_quest.bind(true))
 
 
 func _continue_with(p: Dictionary) -> void:
@@ -3322,6 +3332,7 @@ func _continue_with(p: Dictionary) -> void:
 		# he is on his way into another world (out of the dungeon whose quest is done): once it stands
 		get_tree().create_timer(0.5).timeout.connect(_continue_with.bind(p))
 		return
+	_following = -1
 	var next_world := int(p.get("world", -1))
 	var other_world := false
 	if not tiles.is_empty() and next_world > 0 and next_world != int(tiles.world) and next_world != int(came_from.get("world", -1)):
@@ -3548,6 +3559,7 @@ func to_save() -> Dictionary:
 
 func from_save(d: Dictionary) -> void:
 	_resume = d
+	_following = -1
 	quest = int(d.get("quest", quest))
 	lifted = lifted_from(d.get("lifted"))
 	done_quests = []
@@ -4211,6 +4223,12 @@ func _way_wanted_since(w: int) -> bool:
 	return w > 0 and w == runner.world_ahead() and w != _ahead_first
 
 
+# OURS: whether the hero only goes past a way into another world: his own way leads on, and ends out of its reach.
+func _passes_by(at: Vector3) -> bool:
+	var h = view.hero
+	return h.path_i < h.path.size() and h.path[h.path.size() - 1].distance_to(at) > Rules.num("world.portal_reach", 1.5) * 2.0
+
+
 # Each WORLD_TICK: the level areas the hero stands in (the tiles' MarkerLevelAreaVolumeData
 # volumes and the scenes' own area grids, area_sound.gd area_at) are told to the quest when they
 # change (events 50 and 72), and a way out the hero walks into is taken.
@@ -4254,6 +4272,8 @@ func _world_watch(dt: float) -> void:
 			way = Gates.portal_at(ways.filter(func(g): return int(g.world) == runner.world_ahead()), p, func(_c): return true)
 		if way.is_empty():
 			_way_out_armed = _way_out_armed or off
+		elif int(way.world) != runner.world_ahead() and _passes_by(way.position):
+			pass
 		elif (_way_out_armed or _way_wanted_since(int(way.world))) and int(way.world) != int(plan.get("world", -1)):
 			_way_out_armed = false
 			print("prologue: the hero walks into the way to world %d at %s" % [int(way.world), (way.position as Vector3).snapped(Vector3.ONE * 0.1)])

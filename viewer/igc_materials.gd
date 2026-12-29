@@ -423,6 +423,7 @@ static func blend_unlit_material(storage, id: int) -> ShaderMaterial:
 	mat.set_shader_parameter("along", int(v.get("zSwitch Actor Color Method", 0)) == 2)
 	mat.set_shader_parameter("row", float(v.get("Color Gradient V", 0.0)))
 	mat.set_shader_parameter("by_mask", Rules.flag("effects.blend_unlit_by_mask", true))
+	mat.set_shader_parameter("vertex_fade", Rules.flag("effects.vertex_fade", true))
 	mat.set_shader_parameter("motion", Rules.num("effects.blend_unlit_motion", 1.0))
 	mat.set_shader_parameter("distort_gain", Rules.num("effects.blend_unlit_distort", 1.0))
 	mat.set_shader_parameter("alpha_gain", Rules.num("effects.blend_unlit_alpha", 4.0))
