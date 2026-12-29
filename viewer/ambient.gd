@@ -166,11 +166,11 @@ func add(items: Array) -> Dictionary:
 # Whether an entry of what was read of an actor is one of the clips he plays: "hit", "attack", "run": a monster's own
 # (combat.gd clip_slots); "attack1", "attack2"...: its further attacks (combat.gd monster().attacks' "slot").
 static func is_clip(k: String) -> bool:
-	return k in ["idle", "walk", "run", "sprint", "ready", "open", "death", "hit", "stunned"] or k.begins_with("attack")
+	return k in ["idle", "walk", "run", "sprint", "ready", "open", "death", "hit", "stunned", "talk"] or k.begins_with("attack")
 
 
 static func looped(anim: Animation, k: String) -> Animation:
-	anim.loop_mode = Animation.LOOP_LINEAR if k in ["idle", "walk", "run", "sprint", "ready", "stunned"] else Animation.LOOP_NONE
+	anim.loop_mode = Animation.LOOP_LINEAR if k in ["idle", "walk", "run", "sprint", "ready", "stunned", "talk"] else Animation.LOOP_NONE
 	return anim
 
 
@@ -786,7 +786,7 @@ func _apart_tick(dt: float) -> void:
 	var tex: int = game.scene_texture_size() if int(view.tex_max) < 0 else int(view.tex_max)
 	var l := int(view.lod)
 	var t := Time.get_ticks_msec()
-	_apart_reading = game.run(func(): return Thrown.read(view, load("res://viewer/combat.gd").new(game.storage), deaths, opens, l, tex), func(r):
+	_apart_reading = game.run(func(): return Thrown.read(view, game, load("res://viewer/combat.gd").new(game.storage), deaths, opens, l, tex), func(r):
 		_apart_reading = false
 		if r is Thrown:
 			_apart[actor] = weakref(r)
@@ -1164,7 +1164,7 @@ func _breaking_tick() -> void:
 		var tex: int = game.scene_texture_size() if int(view.tex_max) < 0 else int(view.tex_max)
 		var t := Time.get_ticks_msec()
 		var waited: int = t - int(_asked_at.get(actor, t))
-		_reading = game.run(func(): return _breaking_read(st, view, actor, int(view.lod), tex), func(r):
+		_reading = game.run(func(): return _breaking_read(st, view, game, actor, int(view.lod), tex), func(r):
 			_reading = false
 			_to_read.erase(actor)
 			_broken[actor] = r if r is Dictionary else {}
@@ -1185,7 +1185,7 @@ func _breaking_tick() -> void:
 
 
 # Worker: what the records give of an actor's breaking.
-func _breaking_read(st, view: Node, actor: int, l: int, tex: int) -> Dictionary:
+func _breaking_read(st, view: Node, game: Node, actor: int, l: int, tex: int) -> Dictionary:
 	var out := {"clips": {}, "sounds": [], "streams": {}, "particles": [], "defs": {}}
 	st.set_texture_max_size(tex)
 	var amb := {}
@@ -1194,7 +1194,7 @@ func _breaking_read(st, view: Node, actor: int, l: int, tex: int) -> Dictionary:
 		out.clips = amb[actor]
 		var deaths: Dictionary = out.clips.get("deaths", {})
 		if Thrown.has_any(deaths, []):
-			out["apart"] = Thrown.read(view, load("res://viewer/combat.gd").new(st), deaths, [], l, tex)
+			out["apart"] = Thrown.read(view, game, load("res://viewer/combat.gd").new(st), deaths, [], l, tex)
 	var rec := ClipSound._record(st, actor)
 	var topology := int(rec.get("eTopology", -1))
 	for m in rec.get("ptMsgTriggeredEvents", []):

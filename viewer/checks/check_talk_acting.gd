@@ -346,6 +346,18 @@ func _records(args: PackedStringArray) -> void:
 		ok(folk.put_clip(man, job, got[0]) and man.player.has_animation("talk"), "and is his (%.1f ms on the main thread)" % ((Time.get_ticks_usec() - t0) * 0.001))
 		var twin := _real_person(447593)
 		ok(folk.want_clip(twin, "talk", Folk.TALK, true) is bool, "another like him has it at once")
+		# kept on disk: the same clip again, without the game's files
+		t0 = Time.get_ticks_usec()
+		var again = Folk.new(real).read_clip(job)
+		var ms := (Time.get_ticks_usec() - t0) * 0.001
+		ok(again is Animation and again.get_track_count() == got[0].get_track_count() and absf(again.length - got[0].length) < 0.001 and ms < 250.0, "read again in %.0f ms, the same" % ms)
+		# with a clip of his own already there the marker's goes before it, and his comes back when he leaves the marker
+		var own: Animation = man.player.get_animation("talk")
+		var theirs := own.duplicate() as Animation
+		ok(folk.take({"entry": man, "name": "he", "key": "-", "set_name": "-"}, {"talk": theirs, "idle": theirs.duplicate()}) and man.player.get_animation("talk") == theirs, "the marker's Talk before his own")
+		Folk.own(man)
+		ok(man.player.get_animation("talk") == own, "his own again once he leaves it")
+		man.erase("left_marker")
 	var none = folk.want_clip(man, "line_x", {"group": 29, "name": "AnimKey_NoSuch"}, true)
 	ok(none is Dictionary and folk.read_clip(none) == null and not folk.put_clip(man, none, null) and folk.want_clip(man, "line_x", {"group": 29, "name": "AnimKey_NoSuch"}, true) is bool, "a clip he has not is not asked for again")
 

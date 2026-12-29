@@ -85,8 +85,9 @@ static func has_any(deaths: Dictionary, opens: Array) -> bool:
 	return not opens.is_empty() or deaths.values().any(func(d): return d.has("look_glb") or not (d.get("thrown", []) as Array).is_empty())
 
 
-# Worker: everything one kind of actor needs to come apart or to open.
-static func read(view: Node, fight, deaths: Dictionary, opens: Array, l: int, tex: int):
+# Worker: everything one kind of actor needs to come apart or to open. `game`: game.gd, found by the caller on the main thread
+# (on the worker the tree gives no node).
+static func read(view: Node, game: Node, fight, deaths: Dictionary, opens: Array, l: int, tex: int):
 	var out = load("res://viewer/thrown.gd").new()
 	var lists := [opens]
 	for d in deaths.values():
@@ -96,14 +97,13 @@ static func read(view: Node, fight, deaths: Dictionary, opens: Array, l: int, te
 	for list in lists:
 		for t in list:
 			if not out.things.has(_key(t)):
-				out.things[_key(t)] = _read_one(view, fight, t, l, tex)
+				out.things[_key(t)] = _read_one(view, game, fight, t, l, tex)
 	return out
 
 
 # Worker: {made (PackedScene), anim, fx (what its own record does to it as it is made: combat.gd made_effects), ragdoll,
 # physics, places (its owner's hardpoints are looked up in show)}; {} when it has no model.
-static func _read_one(view: Node, fight, t: Dictionary, l: int, tex: int) -> Dictionary:
-	var game: Node = view.get_node("/root/Game") if view.is_inside_tree() else Engine.get_main_loop().root.get_node("Game")
+static func _read_one(view: Node, game: Node, fight, t: Dictionary, l: int, tex: int) -> Dictionary:
 	var act := int(t.actor)
 	var app: int = fight._sno(fight._rec(act).get("snoAppearance"))
 	var look: int = maxi(0, fight.look_index(app, int(t.look))) if int(t.look) != 0 else view._own_look(act, app)

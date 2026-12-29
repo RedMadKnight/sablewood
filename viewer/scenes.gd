@@ -17,6 +17,7 @@ const ClipAnim = preload("res://viewer/clip_anim.gd")
 const HeroScript = preload("res://viewer/hero.gd")
 const AmbientScript = preload("res://viewer/ambient.gd")
 const ThrownScript = preload("res://viewer/thrown.gd")
+const TownsfolkScript = preload("res://viewer/townsfolk.gd")
 const AreaSound = preload("res://viewer/area_sound.gd")
 const Devices = preload("res://viewer/devices.gd")
 const ClipSound = preload("res://viewer/clip_sound.gd")
@@ -958,8 +959,8 @@ func _who_is(act: int) -> Dictionary:
 # layers of a quest took 23 s at each start. Kept anew when a script that works it out changes. OURS (load.actors_kept): whether.
 const Held = preload("res://viewer/held.gd")
 const ACTOR_CODE := ["held", "thrown", "combat", "stats", "states", "clip_sound", "ragdoll", "hero_body"]
-const CLIP_FORM := "1"      # raised when SwStorage.animation_clip gives a clip another way
-const KEYS_FORM := "4"      # raised when SwStorage.actor_animations gives an actor other clips (2: a prefab foe with nothing at its middle)
+const CLIP_FORM := ClipAnim.CLIP_FORM
+const KEYS_FORM := ClipAnim.KEYS_FORM
 func _actor_kept(key: String, make: Callable, also := ""):
 	if not Rules.flag("load.actors_kept", true):
 		return make.call()
@@ -1113,6 +1114,12 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 			var c := _clip_of(int(an[k[1]]), aapp)
 			if not c.is_empty():
 				e[k[0]] = c
+	# how a person speaks (townsfolk.gd TALK), or his first line waited for it
+	if an.has("AnimKey_Talk") and Rules.flag("talks.clip_with_person", true) and bool(_who_is(act).get("npc", false)):
+		TownsfolkScript.keeper = Game
+		var tc := TownsfolkScript.lasting_clip(Game.storage, int(an["AnimKey_Talk"]), aapp)
+		if not tc.is_empty():
+			e["talk"] = tc
 	# a monster's clips' sounds (clip_sound.gd take): read here with the world, once for the kind
 	# of actor; in play the worker is busy with the world and they came after his first step
 	if not fight.monster(act).is_empty():

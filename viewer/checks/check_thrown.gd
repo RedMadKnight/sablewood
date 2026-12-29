@@ -49,7 +49,14 @@ func _one(scenes, fight, act: int) -> void:
 	var list: Array = (e.deaths[-1] as Dictionary).get("thrown", [])
 	print("        puts out %s" % [list.map(func(t): return [game.storage.sno_name(int(t.actor)), "after", t.delay, "life", t.life, "at", t.at.origin])])
 	var t := Time.get_ticks_usec()
-	var ready = Thrown.read(scenes, fight, e.deaths, e.get("open_thrown", []), 0, 64)
+	var got := []
+	game.run(func(): return Thrown.read(scenes, game, fight, e.deaths, e.get("open_thrown", []), 0, 64), func(v): got.append(v))      # as in play: on the worker
+	while got.is_empty():
+		await process_frame
+	var ready = got[0]
+	if not (ready is Thrown):
+		ok(false, "made ready on the worker")
+		return
 	print("        made ready in %.0f ms: %d looks, %d things" % [(Time.get_ticks_usec() - t) / 1000.0, ready.looks.size(), ready.things.size()])
 	if act in EMPTY:
 		ok(ready.things.values().all(func(x): return x.has("anim") and range(x.anim.get_track_count()).any(func(i): return x.anim.track_get_type(i) == Animation.TYPE_BLEND_SHAPE)), "what it puts out moves by its material")
