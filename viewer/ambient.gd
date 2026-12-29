@@ -65,6 +65,8 @@ func add(items: Array) -> Dictionary:
 			a["groups"] = it.groups   # the actor groups it was put out with (a spawner's: scenes.gd spawn_groups)
 		if int(it.get("spawner", 0)) > 0:
 			a["spawner"] = int(it.spawner)   # the one at work it came out of (scenes.gd _spawn_tick)
+		if int(it.get("stance", 0)) > 0:
+			a["stance"] = int(it.stance)   # the anim set his marker in a prefab gives him (townsfolk.gd)
 		if it.has("marker"):
 			a["spawn_marker"] = it.marker    # [marker set, marker] of the spawner
 		if it.has("place"):

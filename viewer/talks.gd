@@ -201,6 +201,17 @@ func _walk(nodes, into: Dictionary) -> void:
 		_walk(n.get("arChildNodes"), into)
 
 
+## Whether the actor's speaker has a line in the conversation. While the worker reads what is not known yet: null.
+func has_part(conv: int, actor: int):
+	if not _speakers.has(actor) or not _conv_speakers.has(conv):
+		if storage_busy():
+			return null
+		if not _speakers.has(actor):
+			_read_actor(actor)
+	var said := _speakers_of(conv)
+	return (_speakers[actor] as Array).any(func(s): return said.has(int(s)))
+
+
 # The lists of an actor: its own, else those of the loaded marker sets its speaker has lines in.
 func lists_of(actor: int) -> Array:
 	if not ready or actor <= 0:
