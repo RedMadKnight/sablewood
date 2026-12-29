@@ -26,6 +26,7 @@ func read(actors: Array, title: String) -> Dictionary:
 	scenes.HeroBody._cloth_cache.clear()
 	scenes._rag_read.clear()
 	scenes._shots.clear()
+	scenes._worn_parts.clear()
 	scenes._fx_actors = {"ids": {}, "mats": {}}
 	game._prof.clear()
 	var amb := {}
