@@ -927,7 +927,8 @@ struct EdgeContact {
 	std::array<std::vector<size_t>, 4> open;  // per side, per segment: the places within 2 m of it where the map is open
 	std::array<bool, 4> shown{};             // per side: the map is open somewhere within 2 m of it
 };
-inline EdgeContact tile_edge_contact(SnoStore &st, const TypeDefs &defs, int32_t id, const json::Value &r, double cell = 32) {
+// With `map_only` the navigation is not read: `map`, `open` and `shown` alone are told.
+inline EdgeContact tile_edge_contact(SnoStore &st, const TypeDefs &defs, int32_t id, const json::Value &r, double cell = 32, bool map_only = false) {
 	EdgeContact out;
 	double tx = r.find("flTileX")->num, ty = r.find("flTileY")->num;
 	int wcells = std::max(1, int(std::lround(tx / cell))), hcells = std::max(1, int(std::lround(ty / cell)));
@@ -936,7 +937,7 @@ inline EdgeContact tile_edge_contact(SnoStore &st, const TypeDefs &defs, int32_t
 	out.open = out.seg;
 	std::vector<game::NavCell> cells;
 	try {
-		cells = game::load_navigation(st, defs, id);
+		if (!map_only) cells = game::load_navigation(st, defs, id);
 	} catch (...) {
 		return out;
 	}
@@ -953,7 +954,7 @@ inline EdgeContact tile_edge_contact(SnoStore &st, const TypeDefs &defs, int32_t
 	}
 	std::vector<int> reg(size_t(nx) * ny, -1);
 	std::vector<char> ok(size_t(nx) * ny, 0);
-	for (int y = 0; y < ny; ++y)
+	for (int y = 0; y < ny && !map_only; ++y)
 		for (int x = 0; x < nx; ++x)
 			for (int z = z0; z <= z1; ++z)
 				if (g.standable(x, y, z)) {
@@ -1101,6 +1102,14 @@ struct SceneTileCache {
 				t.w = std::max(1, int(std::lround(r.find("flTileX")->num / 32)));
 				t.h = std::max(1, int(std::lround(r.find("flTileY")->num / 32)));
 				good = t.mask >= 0 && t.mask < 16;  // 0: a filler with no exits (perimeter)
+				// Of the 2015 one-cell tiles 1880 have the exits their map shows, and 23 fewer than the record says, as their names
+				// tell ("Raid_Khazra_POI_EndCap_N_01", type 15): 15 is what the field holds when nobody set it. So the map goes first.
+				if (good && t.mask && t.w == 1 && t.h == 1) {
+					EdgeContact ec = tile_edge_contact(st, defs, id, r, 32, true);
+					int shown = 0;
+					for (int s = 0; s < 4; ++s) shown |= ec.map && ec.shown[size_t(s)] ? bit_of_side(s) : 0;
+					if (t.mask & shown) t.mask &= shown;
+				}
 				if (good && (t.w > 1 || t.h > 1)) {
 					EdgeContact ec = tile_edge_contact(st, defs, id, r);
 					// A side the record gives as an exit and the tile's map shows shut is none (HYPOTHESIS): the chamber

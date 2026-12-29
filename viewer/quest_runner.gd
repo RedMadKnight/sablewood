@@ -1195,6 +1195,38 @@ func _own_doing(uid: int) -> bool:
 	return not any
 
 
+# A callback may be shown in place of another one (unk_9c1ea4f: the other's dwUID). Of the 3750 quests' phases some 190
+# show so what the player does (reaches, uses, talks to) before a message: "DoorInvest" (523697, phase 175) is sent
+# when he has come to the gate. The message is stood in for once as many such signs as it needs have been had. One whose
+# place or person is not in the world is not waited for.
+const SIGNS := [0, 11, 18, 23, 32, 52, 78]
+func _sign_waits(uid: int, message: Dictionary) -> bool:
+	var had := 0
+	var can := 0
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			if int(cb.get("unk_9c1ea4f", 0)) != int(message.dwUID) or not (int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in SIGNS) or not allowed(cb):
+				continue
+			if int(counts.get(int(cb.dwUID), 0)) > 0:
+				had += 1
+				can += 1
+				continue
+			var mk := _marker_of(cb)
+			var actor := _actor_of(cb)
+			if mk != "" and markers.has(mk) or mk == "" and actor > 0 and markers.values().any(func(m): return int(m.get("sno", -1)) == actor):
+				can += 1
+	return had < mini(int(message.get("nNeeded", 1)), can)
+
+
+# Whether one of the messages the phase still waits for may be stood in for.
+func _message_due(uid: int) -> bool:
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [36, POWER_USED] and int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)) and not _sign_waits(uid, cb):
+				return true
+	return false
+
+
 # A talk (11) whose filter names no marker is nobody's to click: the game starts it itself, as the vision after the
 # blood petals (quest 652901, phase 74: event 32 and the conversation of its cutscene in one set). 125 of the chains'
 # phases lead on by such a talk. OURS, when: the rest of its set is had, and nothing the player is shown to do is left in the
@@ -1297,10 +1329,17 @@ func _stand_in_messages(uid: int) -> void:
 				continue
 			if int(mm.get("eEventType", -1)) != 36:
 				continue
+			if not auto and _sign_waits(uid, cb):
+				if not _message_waits:
+					print("quest: phase %d: the message of callback %d waits for what is shown in its place" % [uid, int(cb.dwUID)])
+				_message_waits = true      # _process asks again
+				continue
 			for f in mm.get("arEventFilters", []):
 				for pf in f.get("pMessageFilter", []):
 					if pf is Dictionary and String(pf.get("szString", "")) != "":
 						_post(36, {"string": String(pf.szString)})
+						if current != uid:
+							return
 
 
 # G9, ours: with `auto`, a phase still waiting after its walk takes the linked set that lacks
@@ -2693,7 +2732,7 @@ func _process(_dt: float) -> void:
 			return
 		if _looked():
 			return
-		if _message_waits and _own_doing(current):
+		if _message_waits and _own_doing(current) and _message_due(current):
 			_stand_in_messages(current)
 			return
 	for cs in phases[current].get("arCallbackSets", []):
