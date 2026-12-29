@@ -42,6 +42,7 @@ struct SceneInstance {
 	int fade_group = 0;                   // G7: its fade group, else that marker's tPrefabData.nFadeGroup (eFadeMethod 3 or 4), else 0
 	int fade_method = 0;                  // that marker's tPrefabData.eFadeMethod (0 when there is none)
 	int hide_group = 0;                   // tIGCHideSettings.nHideGroup
+	bool open = false;                    // W6t: a door whose marker says it stands open (ptDoorGizmoData[0].fDoorOpen)
 	int nav = 0;                          // W6z: eNavBehavior of a baked instance (0 where the record says nothing)
 	bool no_ways = false;                 // W6z: a helper of the walk grid that has no say in it here
 };
@@ -74,6 +75,7 @@ struct SceneMarker {
 	std::vector<int32_t> links;           // W6v: ptMarkerLinks[].nMarkerID of such a marker and of a monster's
 	bool monster = false;                 // it has ptMonsterActorData
 	int gizmo = -1;                       // ptBase[0].eGizmoType
+	bool open = false;                    // W6t: ptBase[0].ptActorGizmoData[0].ptDoorGizmoData[0].fDoorOpen
 	bool grouped = false;                 // ptBase[0].ptServerData[0].arActorGroups names a group: something calls it by that
 	std::shared_ptr<const PrefabChanges> changes;   // W3n: of a marker of a prefab, null: none
 	bool changed = false;                 // W3n: a changed marker, or one within a changed prefab

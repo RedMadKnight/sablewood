@@ -95,7 +95,7 @@ static func _talk_behind(r, door: String) -> bool:
 
 func _look(view, d: Array, at: Vector3) -> void:
 	for a in view.ambient.actors:
-		if not a.get("door", false) or a.get("opened", false) or not is_instance_valid(a.get("node")) or (a.node as Node3D).position.distance_to(at) > 1.0:
+		if not a.get("door", false) or a.get("opened", false) or a.get("stands_open", false) or not is_instance_valid(a.get("node")) or (a.node as Node3D).position.distance_to(at) > 1.0:
 			continue
 		var open := int(d[1]) <= 0 or bool(Game.storage.condition_holds(int(d[1])))
 		if a.get("kept", false) != (not open):

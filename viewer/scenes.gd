@@ -2240,8 +2240,8 @@ const WALKER_FACING := 0.0     # the model's forward is +X (S8, checked by eye)
 # Vertex animation texture effects (a fire column, a torch flame: a mesh whose material record has
 # a VAT lookup) drawn with their animated material, as the cutscenes do (igc_materials.gd
 # vat_pass); without it they stood as still, faceted shapes (the class lairs of the character
-# select). The material records are read a few a frame while the worker is idle (ours: rule
-# world.vat_reads_per_frame); asked again whenever the world shows or a chunk comes. In a world of
+# select). The material records are read by the worker while it is idle, a stretch at a time (ours: rule
+# world.vat_reads_ms); asked again whenever the world shows or a chunk comes. In a world of
 # chunks its nodes are gone through a few ms a frame (ours: rule world.vat_look_ms): tens of
 # thousands of them at once held a frame for 0.3 s and more, twice for every chunk that came.
 const IgcMat = preload("res://viewer/igc_materials.gd")
@@ -2277,7 +2277,13 @@ func _fx_read_ahead(glb: PackedByteArray) -> void:
 var _fx_actors := {"ids": {}, "mats": {}}
 var _fx_lock := Mutex.new()
 func _fx_of_actor(app: int) -> void:
-	for id in IgcMat.appearance_materials(Game.storage, app):
+	_fx_read(IgcMat.appearance_materials(Game.storage, app))
+
+
+# Worker: what kind each of these materials is, taken off the list as it is known; `until` (µs): what is left then stays on it.
+func _fx_read(ids: Array, until := FOREVER) -> void:
+	while not ids.is_empty() and Time.get_ticks_usec() < until:
+		var id = ids.pop_back()
 		_fx_lock.lock()
 		var had: bool = (_fx_actors.ids as Dictionary).has(id)
 		_fx_lock.unlock()
@@ -2346,12 +2352,17 @@ func _vat_step() -> void:
 		_vat_apply = not _vat_wait.is_empty()   # else the worker is not asked for (Game.busy)
 	if not _vat_apply or Game.busy or Game.storage == null:
 		return
-	var left := int(Rules.num("world.vat_reads_per_frame", 4.0))
-	while left > 0 and not _vat_todo.is_empty():
-		var id: int = _vat_todo.pop_back()
-		_vat_ids[id] = IgcMat.effect_kind(Game.storage, id)
-		left -= 1
+	_vat_todo = _vat_todo.filter(func(id): return not _vat_ids.has(id))
 	if not _vat_todo.is_empty():
+		# on the worker: four records a frame on the main thread took 50 to 80 ms of each frame for seconds on end
+		var here := world
+		var ids := _vat_todo
+		_vat_todo = []
+		Game.run(func():
+			_fx_read(ids, Time.get_ticks_usec() + int(Rules.num("world.vat_reads_ms", 60.0) * 1000.0))
+			return ids, func(left):
+			if is_instance_valid(here) and world == here:
+				_vat_todo.append_array(left))
 		return
 	var dressed := 0
 	while not _vat_wait.is_empty():
@@ -2396,7 +2407,8 @@ func _process(delta: float) -> void:
 		var cam: Camera3D = camera as Camera3D if camera is Camera3D else get_viewport().get_camera_3d()
 		if cam != null:
 			for e in _weather_vfx.get_children():
-				(e as Node3D).global_position = cam.global_position - cam.global_basis.z * float(e.get_meta("before_camera", 0.0))
+				(e as Node3D).global_position = cam.global_position - cam.global_basis.z * float(e.get_meta("before_camera", 0.0)) \
+						+ world.global_basis * (e.get_meta("born_before", Vector3.ZERO) as Vector3)
 	tf = Time.get_ticks_usec()
 	_walk(delta)
 	if combat != null and hero != null and is_instance_valid(ambient):
@@ -3066,20 +3078,26 @@ func spawn_particle(particle_sno: int, at: Vector3, into: Node3D) -> bool:
 # hero. Each record holds no emitter shape and no speed of its own: flDistanceFromCamera and
 # wdBoundingRadius say where they are born, flWindFactor how much of the weather's wind carries
 # them, its physics record (flGravityMultiplier) how they fall. Ours: born in a box of the
-# bounding radius (the game's shape is not known), the speed = wind * factor, the
+# bounding radius (the game's shape is not known), the speed = the record's own + wind * factor, the
 # fall WEATHER_GRAVITY * multiplier, the noise as a spread (CPUParticles3D has no turbulence).
 # ours: m/s2 at a gravity multiplier of 1
 var WEATHER_GRAVITY: float:
 	get: return Rules.num("weather.gravity", 9.8)
 # ours: the most particles of one weather effect
 var WEATHER_VFX_MOST: int:
-	get: return Rules.whole("weather.most_particles", 400)
+	get: return Rules.whole("weather.most_particles", 2000)
 # ours: the share of a weather sprite's alpha drawn
 var WEATHER_VFX_LIGHT: float:
 	get: return Rules.num("weather.sprite_alpha", 1.0)
 # ours: m; a weather sprite smaller than this is a flake
 var WEATHER_FLAKE_UNDER: float:
 	get: return Rules.num("weather.flake_under", 0.5)
+# ours: how far past the picture's edge weather is born, as a share of half its width
+var WEATHER_COVER: float:
+	get: return Rules.num("weather.cover", 1.3)
+# ours: pixels; a streak drawn thinner than this would break into dots
+var WEATHER_STREAK_PIXELS: float:
+	get: return Rules.num("weather.streak_pixels", 1.5)
 var _weather_vfx: Node3D = null
 var _weather_vfx_key := ""
 func weather_particles(snos: Array, wind: Vector3) -> void:
@@ -3108,9 +3126,35 @@ func weather_particles(snos: Array, wind: Vector3) -> void:
 		var rad := maxf(float(r.get("wdBoundingRadius", 10.0)), 1.0)
 		e.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 		e.emission_box_extents = Vector3(rad, rad, rad * 0.5)   # ours: half as high, so that little of it lies under the ground
-		e.set_meta("before_camera", float(r.get("flDistanceFromCamera", 0.0)))
-		e.amount = clampi(int(ceil(float(d.spawn_rate) * float(d.lifetime))), 1, WEATHER_VFX_MOST)
-		var v := wind * float(r.get("flWindFactor", 1.0))
+		var before := float(r.get("flDistanceFromCamera", 0.0))
+		e.set_meta("before_camera", before)
+		# A rain's radius is 1 m and its emitter's box 4 m wide, a shower in one corner of the picture.
+		# HYPOTHESIS: such a box is a piece of the weather, which goes on over the whole picture as
+		# dense as in it. One whose radius fills the picture by itself (the snow's 10 m) stays.
+		var eye: Camera3D = camera as Camera3D if camera is Camera3D else get_viewport().get_camera_3d()
+		var pixel := 0.0   # metres a pixel at that distance
+		var thicker := 1.0
+		if eye != null and before > 0.0 and eye.projection == Camera3D.PROJECTION_PERSPECTIVE:
+			var screen := get_viewport().get_visible_rect().size
+			var tall := tan(deg_to_rad(eye.fov) * 0.5) * before
+			if eye.keep_aspect == Camera3D.KEEP_WIDTH:
+				tall *= screen.y / maxf(screen.x, 1.0)
+			pixel = 2.0 * tall / maxf(screen.y, 1.0)
+			var wide := tall * screen.x / maxf(screen.y, 1.0) * WEATHER_COVER
+			var own := rad
+			var em = r.get("ptEmitter")
+			if em is Array and not (em as Array).is_empty() and em[0] is Dictionary:
+				var bn := _path_nodes(em[0].get("pathBoxExtents"))
+				if not bn.is_empty():
+					var side := _vec3(bn[0].get("tValueMax")) - _vec3(bn[0].get("tValueMin"))
+					own = maxf(own, maxf(side.x, side.y) * 0.5)
+			if rad < wide * 0.5:
+				thicker = (wide * wide) / (own * own)
+				e.emission_box_extents = Vector3(wide, wide, own)
+		e.amount = clampi(int(ceil(float(d.spawn_rate) * float(d.lifetime) * thicker)), 1, WEATHER_VFX_MOST)
+		var v: Vector3 = wind * float(r.get("flWindFactor", 1.0)) + (d.velocity as Vector3)
+		if thicker > 1.0:   # born so far up its way that half its life is past in the picture's middle
+			e.set_meta("born_before", -v * float(d.lifetime) * 0.5)
 		var grav := 0.0
 		var ph = r.get("snoPhysics")
 		if ph is Dictionary and int(ph.get("sno", -1)) > 0:
@@ -3150,6 +3194,11 @@ func weather_particles(snos: Array, wind: Vector3) -> void:
 			m.albedo_color.a = float(m.get_meta("base_alpha")) * WEATHER_VFX_LIGHT
 		if e.scale_amount_max < WEATHER_FLAKE_UNDER:
 			m.albedo_color.a = 1.0   # ours: a flake of a few pixels keeps its whole alpha
+		if (_particle_extra(d).alpha as Array).size() < 2:
+			m.albedo_color.a *= float(_particle_extra(d).system_alpha)   # (with more keys the ramp holds it: _emitter)
+		var thin := q.size.x * e.scale_amount_max
+		if thin > 0.0 and thin < pixel * WEATHER_STREAK_PIXELS and q.size.y > q.size.x * 1.5:
+			q.size.x *= pixel * WEATHER_STREAK_PIXELS / thin
 		q.material = m
 		e.mesh = q
 		e.remove_from_group("lit_particles")
@@ -4913,7 +4962,8 @@ func _place_actor(layout: Dictionary, holder: Node3D, i: int, model: Node3D, st:
 			if int(ac.app) == layout.instances[i]:
 				st.bodies.append({"node": node, "holder": holder, "body": ac, "actor": act})
 		elif not ac.is_empty() and int(ac.app) == layout.instances[i]:
-			st.amb.append({"node": node, "holder": holder, "clips": ac, "actor": act})
+			st.amb.append({"node": node, "holder": holder, "clips": ac, "actor": act,
+				"open": i in (layout.get("instances_open", PackedInt32Array()) as PackedInt32Array)})
 	return node
 
 

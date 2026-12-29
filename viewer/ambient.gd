@@ -134,6 +134,9 @@ func add(items: Array) -> Dictionary:
 			if clips.has("open") and int(it.get("actor", -1)) > 0:
 				doors[int(it.actor)] = a
 				a.door = true
+				if it.get("open", false) and _open(a):      # W6t: its marker's fDoorOpen
+					open_already(a)
+					a["stands_open"] = true
 			# a wanderer needs a walk clip and a floor under it
 			# (ours: the game's own rule for who strolls is not read; a person the player talks
 			# to, ptMonsterData.fIsNPC, stays where the scene put him: Oswen by the stocks)
@@ -256,9 +259,10 @@ func open_near(p: Vector3, reach: float) -> void:
 
 
 # A door at a place (a quest's marker): two doors of one actor type are told apart by where they stand.
+# One that stands open is not it: 583128:423, of the public game's world, is at the place of the quest's 752705:51.
 func open_door_at(pos: Vector3) -> bool:
 	for a in actors:
-		if a.get("door", false) and (a.node as Node3D).position.distance_to(pos) <= 1.0:
+		if a.get("door", false) and not a.get("stands_open", false) and (a.node as Node3D).position.distance_to(pos) <= 1.0:
 			return _open(a)
 	return false
 

@@ -1137,6 +1137,10 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 			PackedByteArray nav;   // W6z
 			for (auto &i : sc.instances) nav.push_back(uint8_t(i.nav));
 			d["instance_nav"] = nav;
+			PackedInt32Array open;   // W6t: the doors that stand open from the start
+			for (size_t i = 0; i < sc.instances.size(); ++i)
+				if (sc.instances[i].open) open.push_back(int32_t(i));
+			d["instances_open"] = open;
 		}
 		d["instances"] = apps;
 		d["looks"] = looks;

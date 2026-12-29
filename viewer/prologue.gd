@@ -2366,6 +2366,11 @@ func _weather_now() -> void:
 		return
 	var la_id := int(plan.get("level_area", -1))
 	var world := int(tiles.world) if not tiles.is_empty() else -1
+	# in the open world: of the area he stands in (a quest may name none: 535877)
+	if tiles.is_empty() and view.hero != null and is_instance_valid(view.hero) and view.area_sound != null and is_instance_valid(view.area_sound):
+		var here := int(view.area_sound.area_at((view.hero as Node3D).position))
+		if here > 0:
+			la_id = here
 	var of := int(quest)
 	var chunks: Array = tiles.get("chunks", [])
 	_weather_lock.lock()
