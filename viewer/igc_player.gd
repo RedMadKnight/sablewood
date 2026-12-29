@@ -1343,6 +1343,24 @@ func _world_of(ev: Dictionary, shot := -1) -> Node3D:
 	return world
 
 
+## The one of the world's `actors` a film takes for its own (eAddType 3): one who was seen when it began (`seen`, their
+## nodes) before one hidden, then the nearest to where the film wants him. {} when the scene has none: the film adds a new
+## one then, as it does its other objects (OURS; the Lilith and the Yorin of Conv_QST_Scos_Ruins_Cine_SLY, 1391660 and
+## 662392, are made for films and stand in no scene).
+## `busy`: the nodes the film has out already (its three monks of Conv_QST_Scos_Hills_Cine_CSY are one actor, 962160).
+static func in_world(actors: Array, actor: int, at: Vector3, seen: Array, busy := []) -> Dictionary:
+	var best := {}
+	var best_far := INF
+	for a in actors:
+		if int(a.get("actor", -1)) != actor or not is_instance_valid(a.get("node")) or a.node in busy:
+			continue
+		var far := (a.node as Node3D).position.distance_to(at) + (0.0 if a.node in seen else 1e6)
+		if far < best_far:
+			best_far = far
+			best = a
+	return best
+
+
 func _add(e: Dictionary) -> void:
 	var ev: Dictionary = e.ev
 	var id := int(ev.get("dwID", -1))
@@ -1394,6 +1412,7 @@ func _add(e: Dictionary) -> void:
 			locators.has(int(ev.get("szSpawnLocatorName", 0)))])
 	var o := {"node": null, "root": null, "skel": null, "player": null, "actor": actor, "app": int(prep.apps.get(actor, -1)),
 		"kind": add, "until": until, "attach": attach if attach != into else null}
+	var there := in_world(ambient.actors, actor, xf.origin, veiled, objects.values().map(func(x): return x.node)) if add == 3 and ambient != null else {}
 	if add == 1 and hero != null:
 		var model: Node3D = hero.get("model")
 		if hero.get_parent() != into:
@@ -1403,19 +1422,16 @@ func _add(e: Dictionary) -> void:
 		o.node = hero
 		o.root = model
 		o.player = hero.get("player")
-	elif add == 3 and ambient != null:
-		for a in ambient.actors:
-			if int(a.actor) == actor:
-				a.held = true
-				(a.node as Node3D).visible = true
-				_taken[a.node] = true
-				o.node = a.node
-				o.root = a.node
-				o.player = a.player
-				o.held = a
-				if int(ev.get("szSpawnLocatorName", 0)) != 0:
-					(a.node as Node3D).transform = xf * Transform3D(Basis.from_scale(a.scale), Vector3.ZERO)
-				break
+	elif not there.is_empty():
+		there.held = true
+		(there.node as Node3D).visible = true
+		_taken[there.node] = true
+		o.node = there.node
+		o.root = there.node
+		o.player = there.player
+		o.held = there
+		if int(ev.get("szSpawnLocatorName", 0)) != 0:
+			(there.node as Node3D).transform = xf * Transform3D(Basis.from_scale(there.scale), Vector3.ZERO)
 	elif ev.get("snoname") is Dictionary and int(ev.snoname.get("group", -1)) == 27:
 		# a particle system as an object of the shot (blizzard, snow wisps, snow off a branch): the
 		# view's emitter, at the object's place and size (flScale), until the object goes
