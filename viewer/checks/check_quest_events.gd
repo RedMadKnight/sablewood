@@ -1,9 +1,9 @@
 extends SceneTree
-## Check of what docs/11 QD4m tells, on made-up records: the callbacks' own conditions (quest_conditions.gd), the one a phase
+## Check of what docs/11 QD4m and QD4p tell, on made-up records: the callbacks' own conditions (quest_conditions.gd), the one a phase
 ## waits for behind a condition, and the events quest_runner.gd sees for itself (2, 8, 13, 43, 53, 57, 71, 75, 83).
 ##   godot --headless --path . --script res://viewer/checks/check_quest_events.gd
 ## No game files are read.
-const PARTS := 12
+const PARTS := 15
 var passed := 0
 var failed := 0
 var ended := 0
@@ -28,6 +28,18 @@ class Store extends RefCounted:
 class ListStore extends Store:
 	func toc_entries(_group: int) -> Array:
 		return [{"id": 5, "name": "global_markers"}]
+
+
+# A game with one room (scene 900) that the files know under set 40, and a set 41 of no scene.
+class RoomStore extends Store:
+	func toc_entries(_group: int) -> Array:
+		return []
+	func renamed_layers() -> Dictionary:
+		return {40: 900, 43: PackedInt32Array([901, 902, 903])}
+	func dungeon_tiles(_world: int) -> PackedInt32Array:
+		return PackedInt32Array([900, 901, 902])
+	func scene_layout(_scene: int) -> Dictionary:
+		return {"layers": []}
 
 
 class Folk extends Node:
@@ -132,7 +144,7 @@ func _run() -> void:
 	Runner = load("res://viewer/quest_runner.gd")
 	load("res://viewer/voice_lines.gd").language = 0      # (nothing of the game is read here)
 	Conditions = load("res://viewer/quest_conditions.gd")
-	for part in [_trees, _opened, _branch, _signs, _left, _life, _zones, _time, _walk, _custom, _ranges, _worlds]:
+	for part in [_trees, _opened, _branch, _signs, _left, _life, _zones, _time, _walk, _custom, _ranges, _worlds, _places, _carried, _rooms]:
 		await part.call()
 	ok(ended == PARTS, "all parts ran to their end (%d of %d)" % [ended, PARTS])
 	print("quest events: %d passed, %d failed" % [passed, failed])
@@ -165,6 +177,9 @@ func _trees() -> void:
 	ok(Conditions.holds(8, {"class": 1}) == true and Conditions.holds(8, {"class": 0}) == false and Conditions.holds(8, {"class": -1}) == null, "the class")
 	ok(Conditions.holds(9, {"life": 0.5}) == true and Conditions.holds(9, {"life": 0.0}) == false and Conditions.holds(9, {}) == null, "the hero's life")
 	ok(Conditions.holds(10, {"progress": {7: [2, 4]}}) == true and Conditions.holds(10, {"progress": {7: [2, 5]}}) == false, "another step than that")
+	st.records[11] = cond(leaf("AnyLogic", {"arConditions": [leaf("Quest", {"snoQuest": {"sno": 7}, "eState": 3, "nStepUID": 5, "eStepComparison": 0})]}))
+	Conditions.know(st, 11)
+	ok(Conditions.holds(11, had) == true and Conditions.holds(11, {"progress": {7: [2, 5]}}) == false, "of a quest that is done the step says nothing")
 	ended += 1
 
 
@@ -191,6 +206,10 @@ func _opened() -> void:
 	ok(Conditions.to_open(phase, hides, held) == [], "none when another way on is free")
 	ok(Conditions.to_open({"dwFlags": 4, "arCallbackSets": [way([talk]), way([cb(52, [mark(50, 9)])])]}, hides, held) == [22], "in the phase that ends the quest every talk is there")
 	ok(Conditions.to_open({"dwFlags": 0, "arCallbackSets": [way([talk])]}, hides, held) == [], "a set that leads nowhere opens nothing")
+	var alone := {"dwFlags": 0, "arCallbackSets": [way([cb(32, [flt("Player"), flt("Actor", {"snoActor": {"sno": 77}})])], 1)]}
+	var two := {"actor:77": ["60:1", "60:2"], "60:1": {"shown": [22], "used": [], "counts": {}}}
+	ok(Conditions.to_open(alone, two, held) == [], "of a thing told by its actor one that is not hidden is enough")
+	ok(Conditions.to_open(alone, {"actor:77": ["60:1"], "60:1": two["60:1"]}, held) == [22], "the only one is shown")
 	ended += 1
 
 
@@ -388,4 +407,94 @@ func _ranges() -> void:
 	var held: bool = a.has("life_floor")
 	p[0]._post(36, {"string": "x"})
 	ok(held and p[0].current == 2 and not a.has("life_floor"), "his life is held up no longer once the phase went on by another way")
+	ended += 1
+
+
+# Where a phase leads that names no place: to those of a group that is to fall, to where the phases after an area without a
+# volume lead, else to the last room; and a talk whose beginning and end are both waited for starts by itself.
+func _places() -> void:
+	var group := flt("ActorGroup", {"gbidActorGroup": "0x0000000b"})
+	var small := quest([way([cb(41, [flt("Player"), flt("Quest", {"snoQuest": {"sno": 88}})])], 1)])
+	var s := await _play(Store.new(), small)
+	ok(s[0]._of_small_quest(77, 1) and not s[0]._of_small_quest(77, 2), "but what is used after a small quest's end is what that one leaves")
+	var st := Store.new()
+	st.records = {50: {"tMarkerSet": [{"nID": 1, "ptBase": [{"ptServerData": [{"arActorGroups": ["0x0000000b"]}]}]},
+		{"nID": 2, "ptBase": [{"ptActorGizmoData": [{"ptSpawnerGizmoData": [{"arActorGroups": ["0x0000000b"]}]}]}]}, {"nID": 3, "ptBase": [{}]}]}}
+	var marks := {"50:1": {"position": Vector3(30, 0, 0), "name": "a"}, "50:2": {"position": Vector3(9, 0, 0), "name": "b"}, "50:3": {"position": Vector3(1, 0, 0), "name": "c"}}
+	var fall := cb(45, [flt("AllowAny"), group])
+	var p := await _play(st, quest([way([fall], 1)]), marks)
+	for i in 200:
+		if p[0].target != Vector3.INF:
+			break
+		await create_timer(0.02).timeout
+	ok(p[0].target == Vector3(9, 0, 0), "the nearest spawner of the group that is to fall: %s" % str(p[0].target))
+	var area := cb(50, [flt("Player"), flt("LevelArea", {"snoLevelArea": {"sno": 9}})])
+	var tiles := func(r, _h):
+		r.tile_areas = [8]
+		r.tile_end = Vector3(5, 5, 0)
+	p = await _play(Store.new(), quest([way([area], 1)]), {}, tiles)
+	ok(p[0].target == Vector3(5, 5, 0), "an area no tile has is in the last room")
+	var q := quest([way([area], 1)])
+	q.arQuestPhases[1].arCallbackSets = [way([cb(52, [flt("Player"), mark(50, 3)])], 2)]
+	p = await _play(Store.new(), q, marks, tiles)
+	ok(p[0].target == Vector3(1, 0, 0), "or where the next phase leads")
+	p = await _play(Store.new(), quest([way([area], 1)]), {}, func(r, _h): r.tile_end = Vector3(5, 5, 0))
+	ok(p[0].target == Vector3.INF, "in a world of a fixed layout it has no such place")
+	var talk := flt("Conversation", {"snoConversation": {"sno": 33}})
+	p = await _play(Store.new(), quest([way([cb(11, [flt("Actor", {"snoActor": {"sno": 77}}), talk])], 1)]), {"50:4": {"position": Vector3(7, 0, 0), "name": "d", "sno": 77}})
+	ok(p[0].target == Vector3(7, 0, 0), "a talk that names its speaker alone leads to where a layer has him")
+	p = await _play(Store.new(), quest([way([cb(10, [flt("AllowAny"), talk]), cb(11, [flt("AllowAny"), talk])], 1)]))
+	ok(p[0].phases.has(1) and not p[0]._of_small_quest(77, 1), "a thing with no marker lies nowhere of itself")
+	ok(p[0]._own_talk() and p[0]._own_started.has(33), "a talk whose beginning and end the phase waits for starts by itself")
+	ended += 1
+
+
+# A phase that goes on in another world and names no way there (quest_runner.gd all_in_another).
+func _carried() -> void:
+	var there := func(uid: int, w: int) -> Dictionary:
+		var c := cb(52, [flt("Player"), mark(50, uid)])
+		c["snoWorld"] = {"sno": w}
+		c["dwUID"] = uid
+		return c
+	var a: Dictionary = there.call(1, 6)
+	var b: Dictionary = there.call(2, 6)
+	var c: Dictionary = there.call(3, 5)
+	ok(Runner.all_in_another([way([a, b], 1)], {}, 5) == 6, "all of it lies in one other world")
+	ok(Runner.all_in_another([way([a, c], 1)], {}, 5) == -1 and Runner.all_in_another([way([a, c], 1)], {3: 1}, 5) == 6, "not while something is left to do here")
+	ok(Runner.all_in_another([way([a, there.call(4, 7)], 1)], {}, 5) == -1, "nor when it lies in two")
+	ok(Runner.all_in_another([way([a], 1)], {}, 6) == -1 and Runner.all_in_another([], {}, 5) == -1, "nor in the world he stands in, nor of nothing")
+	var go := cb(49, [flt("Player"), flt("World", {"snoWorld": {"sno": 8}})])
+	go["snoWorld"] = {"sno": 5}
+	ok(Runner.all_in_another([way([go], 1)], {}, 5) == 8 and Runner.all_in_another([way([go], 1)], {}, 6) == 5, "a world to be entered from here is that other world")
+	ended += 1
+
+
+# A world of tiles: its last room, and the sets that nobody lists there (world_gates.gd end_room, _unlisted, place_sets).
+func _rooms() -> void:
+	var gates = load("res://viewer/world_gates.gd")
+	var tile := func(role: String, x: float, cells := Vector2i.ONE) -> Dictionary: return {"scene": 900, "role": role, "position": Vector3(x, 0, 2), "cells": cells}
+	var d := {"start": Vector3.ZERO, "chunks": [tile.call("entrance", 0.0), tile.call("arena", 32.0), tile.call("arena", 96.0), tile.call("filler", 160.0)]}
+	ok(gates.end_room(d) == Vector3(112, 16, 2), "the farthest arena is the last room: %s" % str(gates.end_room(d)))
+	d.chunks.append(tile.call("boss", 64.0, Vector2i(2, 3)))
+	ok(gates.end_room(d) == Vector3(96, 48, 2) and gates.end_room({"chunks": []}) == Vector3.INF, "a boss's room comes before it")
+	var kept = gates._renamed
+	gates._renamed = null
+	var st := RoomStore.new()
+	var at := func(id: int, x: float) -> Dictionary: return {"nID": id, "snoname": {"sno": 77}, "ptBase": [], "transform": {"wp": [x, 0, 0], "q": {"x": 0, "y": 0, "z": 0, "w": 1}}}
+	st.records = {40: {}, 41: {"tMarkerSet": [at.call(1, 0.0), at.call(2, 3.0)]}, 42: {"tMarkerSet": [at.call(1, 0.0), at.call(2, 90.0)]}}
+	ok(gates._unlisted(st, [[900, 0, 0, 0]], {1: true}, [40]) == {1: PackedInt32Array([40])} and gates._unlisted(st, [[901, 0, 0, 0]], {1: true}, [40]).is_empty(),
+		"a named set of a room's own is laid there, though the room does not list it")
+	var asks := func(ms: int) -> Array:
+		var c := cb(52, [flt("Player"), mark(ms, 2)])
+		c["snoWorld"] = {"sno": 5}
+		return [quest([way([c], 1)])]
+	d.merge({"world": 5, "markers": {}, "end": gates.end_room(d)})
+	gates.place_sets(st, d, asks.call(41))
+	gates.place_sets(st, d, asks.call(42))
+	ok(d.markers.has("41:2") and (d.markers["41:2"].position as Vector3).is_equal_approx(Vector3(99, 48, 2)) and not d.markers.has("42:2"),
+		"a small set of no place stands in the last room, one wider than a cell does not")
+	ok(gates.tile_scenes(st, [43], 5) == [902] and gates.tile_scenes(st, [43]).is_empty(),
+		"a named set that more scenes list is of the newest one among the world's tiles: %s" % str(gates.tile_scenes(st, [43], 5)))
+	gates._pools = {}
+	gates._renamed = kept
 	ended += 1

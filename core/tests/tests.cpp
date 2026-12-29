@@ -1881,6 +1881,52 @@ static void test_dungeon_rooms() {
 		CHECK(count.size() == 4 && count[1] == 1 && count[2] == 1 && count[3] == 1 && count[4] == 1);
 		CHECK(scene[1] == 300 && scene[2] == 300 && scene[3] == 301 && scene[4] == 400);
 	}
+	// three rooms with ways to all sides on one path: ways are opened for them; a room that is all there is carries its number
+	{
+		std::vector<Tile> cairn;
+		for (auto &t : tiles)
+			if (t.pool <= 2) cairn.push_back(t);
+		Params q;
+		for (int k = 0; k < 3; ++k) {
+			Tile t;
+			t.id = 700 + k, t.name = "r", t.mask = 15, t.role = Role::Poi, t.pool = 10 + k, t.must = true;
+			cairn.push_back(t);
+			q.rooms.push_back({700 + k, 0, 0, k + 1});
+		}
+		for (uint64_t seed = 1; seed <= 8; ++seed) {
+			Layout l = Generator(cairn, q).run(seed);
+			std::set<int> stand;
+			for (auto &pl : l.placed)
+				if (pl.variant && cairn[pl.tile].id == 699 + pl.variant) stand.insert(pl.variant);
+			CHECK(l.ok && l.bad_joints == 0 && l.open_exits == 0 && stand.size() == 3);
+		}
+		// floor under what a room's layer has beyond it
+		q.rooms[1].beside = {{3, 0}, {3, 1}, {-2, 2}};
+		for (uint64_t seed = 1; seed <= 8; ++seed) {
+			Layout l = Generator(cairn, q).run(seed);
+			CHECK(l.ok && l.bad_joints == 0 && l.open_exits == 0);
+			for (auto &pl : l.placed)
+				if (pl.variant == 2)
+					for (auto &b : q.rooms[1].beside) CHECK(l.cell_owner.count({pl.i + b.first, pl.j + b.second}) == 1);
+		}
+		// a town's pool without a dead end or a straight way: laid all the same, some ways end in nothing
+		std::vector<Tile> town;
+		for (auto &t : cairn)
+			if (t.id == 700 || t.id == 201 || (t.pool == 1 && t.exits() > 1 && t.mask != 3 && t.mask != 12)) town.push_back(t);
+		Params open;
+		open.rooms = {{700, 0, 0, 1}};
+		for (uint64_t seed = 1; seed <= 4; ++seed) {
+			Layout l = Generator(town, open).run(seed);
+			CHECK(l.ok && l.notes.back() == "mode: some ways end in nothing");
+			CHECK(std::count_if(l.placed.begin(), l.placed.end(), [](const Placed &p) { return p.variant == 1; }) == 1);
+		}
+		Tile hall;
+		hall.id = 800, hall.w = hall.h = 5, hall.mask = 6, hall.role = Role::Boss, hall.must = true;
+		Params one;
+		one.rooms = {{800, 0, 0, 1}};
+		Layout l = Generator({hall}, one).run(1);
+		CHECK(l.ok && l.placed.size() == 1 && l.placed[0].variant == 1);
+	}
 	// two sets of tiles, each in a part of its own: they meet in the tile made for it, on its right sides, or not at all;
 	// a room one comes to by a portal alone stands by itself
 	{
@@ -1938,6 +1984,11 @@ static void test_condition_callbacks() {
 	const std::string three = R"("arConditions": [{"__type": "QuestSubcondition", "snoQuest": 7, "eState": 2, "nStepUID": 3}, {"__type": "QuestSubcondition", "snoQuest": 7, "eState": 2, "nStepUID": 4}, {"__type": "QuestPartyWideSubcondition", "snoQuest": 7, "eState": 2, "nStepUID": -1}])";
 	auto least = [&](const char *n) { return "{\"__type\": \"AtLeastLogicSubcondition\", \"nMinimum\": " + std::string(n) + ", " + three + "}"; };
 	CHECK(holds(least("0").c_str(), p) && holds(least("1").c_str(), p) && holds(least("2").c_str(), p) && !holds(least("3").c_str(), p));
+	// a step of a quest that is done says nothing
+	const char *done = R"({"__type": "QuestSubcondition", "snoQuest": 7, "eState": 3, "nStepUID": 3, "eStepComparison": 0})";
+	CHECK(!holds(done, p));
+	p.quests[7] = {3, -1};
+	CHECK(holds(done, p));
 	CHECK(game::callback_watched(7, 9) && !game::callback_watched(7, 8));
 	CHECK(game::compares(3, 5, 3) && !game::compares(3, 3, 3) && game::compares(2, 1, 3) && game::compares(3, 4, 3));
 }

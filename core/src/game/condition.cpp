@@ -86,7 +86,10 @@ bool condition_tree_holds(const json::Value &n, const QuestProgress &progress, s
 		// door (Frac_Prologue_ChapelDoor) stands in every step of its quest but 77.
 		auto cmp = n.find("eStepComparison");
 		bool other = cmp && cmp->as_int(0) == 1;
-		r = have == want && (step == -1 || (step == at) != other);
+		// Of a quest that is done (3) the step says nothing, a leftover of the editor's (HYPOTHESIS): 260 of the 358 with one
+		// name a step no quest ends in, and QST_Scos_ASoddenPact_DruidSite asks for step 53 of three quests at once. The spirits
+		// by the beehives of quest 535877 (756824) stand once 523697 is done "in step 150".
+		r = have == want && (step == -1 || want == 3 || (step == at) != other);
 	} else if (t == "QuestCallbackSubcondition" || t == "QuestPartyWideCallbackSubcondition" || t == "CampaignCallbackSubcondition") {
 		// (HYPOTHESIS: the campaign's asks the same; its fields are the same eight)
 		// How many events a callback of a step has had. HYPOTHESIS, from how the 293 are put together: it holds in

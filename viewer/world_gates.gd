@@ -269,7 +269,7 @@ static func read_tiles(storage, world: int, seed: int, length: int, named := [],
 	var needed := PackedInt32Array()
 	for i in rooms.size():
 		needed.append_array(PackedInt32Array([int(rooms[i][0]), int(rooms[i][1]), int(rooms[i][2]), i + 1]))
-	var dl: Dictionary = storage.dungeon_layout(world, seed, length, false, Rules.whole("world.mask_open", 77), Rules.num("world.tile_rise_min", 2.0), needed)
+	var dl: Dictionary = storage.dungeon_layout(world, seed, length, false, Rules.whole("world.mask_open", 77), Rules.num("world.tile_rise_min", 2.0), needed, _cells_beside(storage, world, rooms, named))
 	var out := blank()
 	out["world"] = world
 	out["seed"] = seed
@@ -298,7 +298,7 @@ static func read_tiles(storage, world: int, seed: int, length: int, named := [],
 	out["labels"] = tile_labels(storage, world, out.chunks, named, ordered)
 	out["own_labels"] = own
 	if storage.has_method("set_layer_labels"):
-		storage.set_layer_labels(true, PackedInt64Array(out.labels.keys()), own, _unlisted(storage, rooms, stand, named))
+		storage.set_layer_labels(true, PackedInt64Array(out.labels.keys()), own, _unlisted(storage, rooms, stand, named, world))
 	var sets := {}
 	for c in out.chunks:
 		var layout: Dictionary = storage.scene_layout(int(c.scene))
@@ -313,14 +313,70 @@ static func read_tiles(storage, world: int, seed: int, length: int, named := [],
 			if not (out.markers as Dictionary).has(key):
 				out.markers[key] = {"position": at * (m.position as Vector3), "sno": int(m.sno), "name": String(storage.sno_info(int(m.sno)).get("name", ""))}
 	out["start"] = entry(out)
+	out["end"] = end_room(out)
 	_name_areas(storage, out)
 	return out
+
+
+## The cells beyond the quests' rooms that a named layer of theirs has actors in, where that layer has a name of its own:
+## [place in `rooms` + 1, x, y, ...] from the room's corner. Such a layer (a "..._BPMS") belongs to the plan of a whole part
+## of the dungeon, drawn round the room that lists it; no file has the plan's tiles. OURS: the layout gets corridors there
+## (dungeon.h cover), the nearest `world.room_cells_beside` cells of a room.
+static func _cells_beside(storage, world: int, rooms: Array, named: Array) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var most := Rules.whole("world.room_cells_beside", 40)
+	for i in rooms.size():
+		var scene := int(rooms[i][0])
+		var cells := {}
+		var size := Vector2i.ZERO
+		var its := named.duplicate()      # (with those of its own the scene lists itself)
+		for s in own_sets(storage, world):
+			if s[1] == scene and not (s[0] in its):
+				its.append(s[0])
+		for ms in its:
+			if most <= 0 or String(storage.sno_info(int(ms)).get("name", "")).contains(" (") or _set_scene(storage, int(ms), world) != scene:
+				continue
+			var rec = JSON.parse_string(storage.record_json(int(ms)))
+			if not _label_of(rec) in [0, int(rooms[i][3])]:
+				continue
+			if size == Vector2i.ZERO:
+				var tile = JSON.parse_string(storage.record_json(scene))
+				size = Vector2i(maxi(1, roundi(float(tile.get("flTileX", CELL)) / CELL)), maxi(1, roundi(float(tile.get("flTileY", CELL)) / CELL))) if tile is Dictionary else Vector2i.ONE
+			for m in _set_markers(rec):
+				var at: Vector3 = (m.xf as Transform3D).origin
+				var c := Vector2i(floori(at.x / CELL), floori(at.y / CELL))
+				if m.sno > 0 and not Rect2i(Vector2i.ZERO, size).has_point(c):
+					cells[c] = true
+		var near := cells.keys()
+		near.sort_custom(func(a, b): return a.length_squared() < b.length_squared())
+		for c in near.slice(0, most):
+			out.append_array(PackedInt32Array([i + 1, c.x, c.y]))
+	return out
+
+
+## The middle of the room a world of tiles ends in: the farthest from the way in of the bosses', else of the arenas, else
+## of all its tiles. Vector3.INF for one with no tiles.
+static func end_room(d: Dictionary) -> Vector3:
+	var from: Vector3 = d.start if d.get("start") is Vector3 and d.start != Vector3.INF else Vector3.ZERO
+	for role in ["boss", "arena", ""]:
+		var best := Vector3.INF
+		for c in d.get("chunks", []):
+			if role != "" and String(c.get("role", "")) != role:
+				continue
+			var cells: Vector2i = c.get("cells", Vector2i.ONE)
+			var at := (c.position as Vector3) + Vector3(cells.x, cells.y, 0) * CELL / 2.0
+			if best == Vector3.INF or at.distance_squared_to(from) > best.distance_squared_to(from):
+				best = at
+		if best != Vector3.INF:
+			return best
+	return Vector3.INF
 
 
 ## The level areas of a world of tiles (docs/09 W3m): `own_areas` those its record lists (arDRLGLevelAreas), `main_area` the
 ## one that holds where no volume of a tile says another. The tiles are shared by many worlds, so their volumes name a
 ## stand-in, Dungeon_LevelArea_Alternate1: here the world's second area.
 const ALTERNATE_AREA := 224599
+const CELL := 32.0        # metres of a tile's cell
 static func _name_areas(storage, out: Dictionary) -> void:
 	var names := {}
 	var rec = JSON.parse_string(storage.record_json(int(out.world)))
@@ -358,6 +414,8 @@ static func pick_areas(world_name: String, names: Dictionary) -> Array:
 ## 1. so that its actor of a point's group is on that point (elias_boss of 578414 and marker 209 of the room
 ##    ProtoDun_South_S_POI_EliasPalace are both of 0xe6ca2955), else
 ## 2. at the point of the layer another callback of the same phase names (1072731:2 beside 577907:11), else at that marker.
+## 3. in the middle of the room the world ends in (end_room), when it is no bigger than a cell and the quest names this world
+##    for it: QST_Naha_Teganze01_Cellar_Contents, 1957866, the ghosts and the trigger of quest 1478607, phase 246.
 ## It is turned as the point is (in 1. so that the actor looks as the point does), to the nearest quarter turn of the room:
 ## the trigger of 578414, 12 m wide, then lies across the passage from the room's first half to Elias' chamber.
 ## Its markers join `d.markers`; `d.set_places` {marker set: Transform3D} says where its foes are put down (prologue.gd).
@@ -381,7 +439,7 @@ static func place_sets(storage, d: Dictionary, quests: Array) -> void:
 						if standing.has(ms):
 							for id in asked[ms]:
 								beside.append("%d:%d" % [ms, id])
-						elif not String(storage.sno_info(ms).get("name", "")).contains(" (") and tile_scenes(storage, [ms]).is_empty():
+						elif not String(storage.sno_info(ms).get("name", "")).contains(" (") and tile_scenes(storage, [ms], int(d.world)).is_empty():
 							mine[ms] = bool(mine.get(ms, false)) or _sno(cb.get("snoWorld")) == int(d.world)
 			for ms in mine:
 				if mine[ms] or not beside.is_empty():
@@ -418,6 +476,9 @@ static func place_sets(storage, d: Dictionary, quests: Array) -> void:
 			if xf == null and not (loose[ms] as Array).is_empty():
 				xf = Transform3D(Basis.IDENTITY, d.markers[loose[ms][0]].position)
 				why = "at %s" % loose[ms][0]
+			if xf == null and d.get("end") is Vector3 and d.end != Vector3.INF and _span(own) <= CELL:
+				xf = Transform3D(Basis.IDENTITY, d.end)
+				why = "in the last room"
 		if xf == null:
 			print("gates: nothing says where the marker set %d (%s) stands" % [ms, storage.sno_info(ms).get("name", "")])
 			continue
@@ -431,6 +492,14 @@ static func place_sets(storage, d: Dictionary, quests: Array) -> void:
 # The turn about the height nearest to `yaw` that is a quarter turn of a room turned by `room`.
 static func _quarter(yaw: float, room: float) -> Basis:
 	return Basis(Vector3(0, 0, 1), room + roundf((yaw - room) / (PI / 2)) * (PI / 2))
+
+
+# How wide the markers lie apart, in metres.
+static func _span(own: Array) -> float:
+	var box := AABB(own[0].xf.origin, Vector3.ZERO) if not own.is_empty() else AABB()
+	for m in own:
+		box = box.expand((m.xf as Transform3D).origin)
+	return maxf(box.size.x, box.size.y)
 
 
 ## [{id, sno, groups, xf}] of a marker set's record.
@@ -466,7 +535,43 @@ static func _renamed_of(storage) -> Dictionary:
 	return _renamed
 
 
-static func tile_scenes(storage, named: Array) -> Array:
+## A set of a name of its own may be a layer of several scenes (2531300, CSD_Skov_Lycander_Spear_01_FirstWing_BPMS, of
+## Forest_Skovos_NEW_01 and Forest_Skovos_NEW_POI_Spear_01): then it is of the one among the tiles of `world`, HYPOTHESIS: of
+## several the newest, a copy made for the quest. With no world told such a set has no scene.
+static var _pools := {}      # world -> its tiles
+static func _set_scene(storage, ms: int, world: int) -> int:
+	var its = _renamed_of(storage).get(ms, -1)
+	if not (its is PackedInt32Array):
+		return int(its)
+	if world <= 0 or not storage.has_method("dungeon_tiles"):
+		return -1
+	var here := Array(its).filter(func(s): return _tiles_of(storage, world).has(s))
+	return -1 if here.is_empty() else int(here.max())
+
+
+## The sets of a name of their own that belong to the tiles of `world`: [[set, its scene, its record as text], ...].
+static var _own_sets := {}   # world -> them
+static func own_sets(storage, world: int) -> Array:
+	if not _own_sets.has(world):
+		var out := []
+		var others := _renamed_of(storage)
+		for ms in others:
+			if not (ms is int):
+				continue
+			var scene := _set_scene(storage, ms, world)
+			if scene > 0 and storage.has_method("dungeon_tiles") and (_tiles_of(storage, world)).has(scene):
+				out.append([ms, scene, storage.record_json(ms)])
+		_own_sets[world] = out
+	return _own_sets[world]
+
+
+static func _tiles_of(storage, world: int) -> PackedInt32Array:
+	if not _pools.has(world):
+		_pools[world] = storage.dungeon_tiles(world)
+	return _pools[world]
+
+
+static func tile_scenes(storage, named: Array, world := -1) -> Array:
 	if _scene_ids.is_empty():
 		for e in storage.toc_entries(33):
 			_scene_ids[String(e.name)] = int(e.id)
@@ -477,7 +582,7 @@ static func tile_scenes(storage, named: Array) -> Array:
 		var scene := int(_scene_ids.get(base, -1))
 		if scene <= 0 and name != "":
 			var others := _renamed_of(storage)
-			scene = int(others.get(int(ms), others.get(base, -1) if base != "" else -1))
+			scene = _set_scene(storage, int(ms), world) if others.has(int(ms)) else int(others.get(base, -1)) if base != "" else -1
 		if scene > 0 and not (scene in out):
 			out.append(scene)
 	return out
@@ -526,7 +631,7 @@ static func _handles(x, out: Dictionary) -> void:
 ## 486212 names. Of those without a label the ones the quests name (`named`): the petals of quest 525526 lie on
 ## "Pale_Scos_FLEX_POI_IGC_SLD_EldhaimeEstate_01 (Game_Props)", 707718. `stand`: the rooms that the layout holds.
 ## {place in `rooms` + 1: marker sets}.
-static func _unlisted(storage, rooms: Array, stand: Dictionary, named: Array) -> Dictionary:
+static func _unlisted(storage, rooms: Array, stand: Dictionary, named: Array, world := -1) -> Dictionary:
 	var out := {}
 	var starts := {}      # "<scene> (": [variants]
 	for v in stand:
@@ -538,6 +643,17 @@ static func _unlisted(storage, rooms: Array, stand: Dictionary, named: Array) ->
 			starts[base + " ("] = (starts.get(base + " (", []) as Array) + [int(v)]
 	if starts.is_empty():
 		return out
+	# (a set of a name of its own that the game's files give to the scene: the ship's middle deck of quest 2128116 is 2294182,
+	# CSD_Hawe_SailtoSkovos_Boat_02_BPMS, on Skov_Ship_POI_MiddleDeck)
+	for ms in named:
+		var its := _set_scene(storage, int(ms), world)
+		for v in (stand if its > 0 else {}):
+			if int(v) >= 1 and int(v) <= rooms.size() and int(rooms[int(v) - 1][0]) == its:
+				var label := _label_of(JSON.parse_string(storage.record_json(int(ms))))
+				if label == 0 or label == int(rooms[int(v) - 1][3]):
+					var of: PackedInt32Array = out.get(int(v), PackedInt32Array())
+					of.append(int(ms))
+					out[int(v)] = of
 	for e in storage.toc_entries(24):
 		var full := String(e.name)
 		var cut := full.rfind(" (")
@@ -547,7 +663,8 @@ static func _unlisted(storage, rooms: Array, stand: Dictionary, named: Array) ->
 		for v in starts[full.substr(0, cut + 2)]:
 			if label == int(rooms[v - 1][3]) if label != 0 else int(e.id) in named:
 				var of: PackedInt32Array = out.get(v, PackedInt32Array())
-				of.append(int(e.id))
+				if not of.has(int(e.id)):
+					of.append(int(e.id))
 				out[v] = of      # (one the scene does list is not laid twice)
 	return out
 
@@ -591,6 +708,8 @@ static func rooms(storage, world: int, ids: Array) -> Array:
 								visits.append([_sno(m.tMarkerHandle.snoMarkerSet), int(m.tMarkerHandle.get("nID", -1)), int(mm.get("eEventType", -1)) == EVENT_USED])
 							elif m is Dictionary and m.get("gbidActorGroup") is String and int(mm.get("eEventType", -1)) in GROUP_PLACES:
 								visits.append(["group", String(m.gbidActorGroup).hex_to_int()])
+							elif m is Dictionary and _sno(m.get("snoActor")) > 0 and int(mm.get("eEventType", -1)) in [10, 11, 32, 78]:
+								visits.append(["actor", _sno(m.snoActor)])
 							elif m is Dictionary and _sno(m.get("snoQuest")) > 0 and int(mm.get("eEventType", -1)) == EVENT_SMALL_DONE:
 								var hall := small_room(storage, _sno(m.snoQuest), world_name)
 								if hall > 0:
@@ -605,7 +724,7 @@ static func rooms(storage, world: int, ids: Array) -> Array:
 	var keys := []
 	var labelled := {}   # scene -> the first label the quests name for it
 	for v in visits:
-		var of := tile_scenes(storage, [v[0]])
+		var of := tile_scenes(storage, [v[0]], world)
 		if not of.is_empty() and not labelled.has(int(of[0])):
 			var l := _label_of(JSON.parse_string(storage.record_json(int(v[0]))))
 			if l != 0:
@@ -613,7 +732,7 @@ static func rooms(storage, world: int, ids: Array) -> Array:
 	for i in visits.size():
 		var ms: int = visits[i][0]
 		if not records.has(ms):
-			var of := tile_scenes(storage, [ms])
+			var of := tile_scenes(storage, [ms], world)
 			records[ms] = {} if of.is_empty() else {"scene": int(of[0]), "record": JSON.parse_string(storage.record_json(ms))}
 		if (records[ms] as Dictionary).is_empty() or not (records[ms].record is Dictionary):
 			keys.append("")
@@ -672,7 +791,7 @@ static var _group_layers := {}      # group -> the tiles' layers that hold it: [
 static func _group_visits(storage, world: int, visits: Array) -> Array:
 	var ask := PackedInt64Array()
 	for v in visits:
-		if v[0] is String and not _group_layers.has(v[1]) and not ask.has(v[1]):
+		if v[0] is String and v[0] == "group" and not _group_layers.has(v[1]) and not ask.has(v[1]):
 			ask.append(v[1])
 	if not ask.is_empty() and storage.has_method("layers_naming"):
 		var found: Dictionary = storage.layers_naming(ask)
@@ -695,7 +814,10 @@ static func _group_visits(storage, world: int, visits: Array) -> Array:
 		if not (v[0] is String):
 			out.append(v)
 			continue
-		var sets: Array = _group_layers.get(v[1], []).filter(func(s): return pool.has(s[1]))
+		var sets: Array = _group_layers.get(v[1], []).filter(func(s): return pool.has(s[1])) if v[0] == "group" else []
+		if sets.is_empty():      # in a set of a name of its own ("..._BPMS"), told by the group or by the actor
+			var word: String = "\"0x%08x\"" % int(v[1]) if v[0] == "group" else str(v[1])
+			sets = own_sets(storage, world).filter(func(s): return String(s[2]).contains(word))
 		if sets.is_empty():
 			continue
 		var known := sets.filter(func(s): return scenes.has(s[1]))

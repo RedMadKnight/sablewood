@@ -441,6 +441,15 @@ func _find_target(uid: int, led_to) -> void:
 			target_world = in_world
 			_target_kept = true
 			print("quest: phase %d keeps its place: %s" % [uid, target.snapped(Vector3.ONE * 0.1)])
+	if target == Vector3.INF and not _outer_target:
+		target = _talker_place(uid)
+		if target == Vector3.INF:
+			target = _group_place(uid)
+		if target == Vector3.INF:
+			target = _unplaced_area_place(uid)
+		if target != Vector3.INF:
+			target_world = world
+			print("quest: phase %d leads to %s, by whom it names, its group or its area" % [uid, target.snapped(Vector3.ONE * 0.1)])
 	# a led phase has no walk target of the hero's own: the player follows the person himself;
 	# with `auto` the hero waits and goes to her in the next phase, so he never stands in her way
 	if led_to != null:
@@ -868,6 +877,8 @@ var _foes_gone := {}         # actor -> places where one fell in this world, for
 # The events whose place may be told by an actor group: the hero comes to it (52, 60), uses it (32, 78), its mark (84).
 const PLACES_BY_GROUP := [11, 52, 60, 32, 78, 83, 84, 53]
 var _group_marks := {}      # "0x..." -> the markers ("set:id") that are of it
+var _group_foes := {}       # "0x..." -> the markers of those of it that can fall and of the spawners that put them out
+const FALLS := [0, 2, 45, 46]
 var _group_sets := {}       # the sets looked through for a group: "group:set"
 
 # The groups a callback names beside the player.
@@ -886,7 +897,7 @@ func _look_for_groups(uid: int) -> void:
 	var want := []
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
-			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in PLACES_BY_GROUP:
+			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in PLACES_BY_GROUP + FALLS:
 				want.append_array(_place_groups(cb))
 	if want.is_empty():
 		_want_things(uid)
@@ -902,6 +913,7 @@ func _look_for_groups(uid: int) -> void:
 	var st = storage
 	Game.run_soon(self, func():
 		var out := {}
+		var foes := {}
 		for s in sets:
 			var text: String = st.record_json(s)
 			if not want.any(func(g): return text.contains(String(g))):
@@ -915,18 +927,91 @@ func _look_for_groups(uid: int) -> void:
 								if not out.has(g):
 									out[g] = []
 								(out[g] as Array).append("%d:%d" % [s, int(mk.get("nID", -1))])
-		return out,
-		func(out):
+					var put_out := {}
+					_groups_put_out(b.get("ptActorGizmoData") if b is Dictionary else null, put_out)
+					for g in put_out:
+						if g in want:
+							foes.get_or_add(g, []).append("%d:%d" % [s, int(mk.get("nID", -1))])
+		return [out, foes],
+		func(both):
+			var out: Dictionary = both[0]
 			for g in want:
 				for s in sets:
 					_group_sets["%s:%d" % [g, s]] = true
 				for k in out.get(g, []):
 					if not (k in _group_marks.get(g, [])):
 						_group_marks[g] = _group_marks.get(g, []) + [k]
+				for k in out.get(g, []) + both[1].get(g, []):
+					if not (k in _group_foes.get(g, [])):
+						_group_foes[g] = _group_foes.get(g, []) + [k]
 			print("quest: phase %d: places by group %s" % [uid, str(out)])
 			if current == uid:
 				_find_target(uid, _led_now)
 				_want_things(uid))
+
+
+# The groups a marker's spawner puts out (SpawnerGizmoData.arActorGroups).
+static func _groups_put_out(x, into: Dictionary) -> void:
+	if x is Dictionary:
+		for g in (x.get("arActorGroups") if x.get("arActorGroups") is Array else []):
+			into[g] = true
+		for v in x.values():
+			_groups_put_out(v, into)
+	elif x is Array:
+		for v in x:
+			_groups_put_out(v, into)
+
+
+# Where those of an actor group whose fall the phase waits for stand or come out, the nearest to the hero; Vector3.INF: not
+# known. Phase 40 of quest 1478609 names the knights of "(CSD_Naha_Teganze_BurntKnightHideout)" by their group alone.
+func _group_place(uid: int) -> Vector3:
+	var best := Vector3.INF
+	var from: Vector3 = hero.position if hero != null else Vector3.ZERO
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			if not (int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in FALLS) or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)) or not allowed(cb):
+				continue
+			for g in _place_groups(cb):
+				for k in _group_foes.get(g, []):
+					if markers.has(k) and (best == Vector3.INF or from.distance_squared_to(markers[k].position) < from.distance_squared_to(best)):
+						best = markers[k].position
+	return best
+
+
+# Where the one stands whom a talk names by his actor alone, when a layer has him: the abbot's journal in his library
+# (447920, phase 309: 462038 of 831538). The nearest to the hero; one who follows him needs no place.
+func _talker_place(uid: int) -> Vector3:
+	var best := Vector3.INF
+	var from: Vector3 = hero.position if hero != null else Vector3.ZERO
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var actor := _actor_of(cb)
+			if not (int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in TALKS) or actor <= 0 or _marker_of(cb) != "" or not allowed(cb) or actor in followers_named():
+				continue
+			for k in markers:
+				if int(markers[k].get("sno", -1)) == actor and (best == Vector3.INF or from.distance_squared_to(markers[k].position) < from.distance_squared_to(best)):
+					best = markers[k].position
+	return best
+
+
+# A phase of a world of tiles that waits for a level area none of its tiles has a volume of (_at_unplaced_area) and says no
+# place. OURS: it is where the phases after it lead, else the room the world ends in ("..._Boss").
+var tile_end := Vector3.INF      # the middle of that room (world_gates.gd end_room)
+
+func _unplaced_area_place(uid: int) -> Vector3:
+	if not (tile_areas is Array):
+		return Vector3.INF
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) != 50 or _sno(cb.get("snoWorld")) > 0 and _sno(cb.get("snoWorld")) != world:
+				continue
+			for f in cb.tScriptMessageMap.get("arEventFilters", []):
+				for pf in f.get("pMessageFilter", []):
+					var area: int = _sno(pf.get("snoLevelArea")) if pf is Dictionary else -1
+					if area > 0 and not (area in areas_now) and not (area in tile_areas) and not area_spots.has(area):
+						var ahead := _place_ahead(uid)
+						return ahead if ahead != Vector3.INF else tile_end
+	return Vector3.INF
 
 
 # A use (USES) of a thing that no layer read places. By its group: the spawners that put the group out are asked for (the
@@ -947,7 +1032,7 @@ func _want_things(uid: int) -> void:
 					want.append(g)
 			var actor := _actor_of(cb)
 			var name := String(storage.sno_info(actor).get("name", "")) if actor > 0 else ""
-			if type in USES and name.begins_with("Carryable_") and last_target != Vector3.INF:
+			if type in USES and last_target != Vector3.INF and (name.begins_with("Carryable_") or _of_small_quest(actor, uid)):
 				markers["own:%d" % actor] = {"position": last_target, "name": name, "sno": actor}
 				print("quest: phase %d waits for the use of %s, which no layer places: it lies at %s (OURS)" % [uid, name, last_target.snapped(Vector3.ONE * 0.1)])
 				thing_wanted.emit(actor, last_target)
@@ -959,6 +1044,21 @@ func _want_things(uid: int) -> void:
 
 
 signal thing_wanted(actor: int, at: Vector3)     # it is to be seen there
+
+
+# Whether a used thing without a marker is what a small quest leaves behind: the phase comes after one that waited for that
+# quest's end (event 41; 2498640, the seal of Tal Rasha's wing: 2496742 lists it, and no field read tells where). OURS: it
+# lies where the phase before led, like what is carried.
+func _of_small_quest(actor: int, uid: int) -> bool:
+	if actor <= 0 or markers.values().any(func(m): return int(m.get("sno", -1)) == actor):
+		return false
+	for u in phases:
+		for cs in phases[u].get("arCallbackSets", []):
+			if (cs.get("ptLink", []) as Array).any(func(l): return int(l.get("dwDestinationPhaseUID", -1)) == uid) \
+					and (cs.get("arCallbacks", []) as Array).any(func(cb): return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 41):
+				return true
+	return false
+
 
 ## Things put out by spawners: where they are, with their groups, as if a layer had placed them.
 func things_placed(made: Array) -> void:
@@ -1110,7 +1210,8 @@ func _own_talk() -> bool:
 		if (cs.get("ptLink", []) as Array).is_empty() and not ends:
 			continue
 		var open: Array = (cs.get("arCallbacks", []) as Array).filter(left)
-		if open.is_empty() or not open.all(allowed) or not open.all(func(cb): return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 11 and _marker_of(cb) == ""):
+		# (its beginning, 10, may be waited for beside its end: quest 2402623, phase 276)
+		if open.is_empty() or not open.all(allowed) or not open.all(func(cb): return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [10, 11] and _marker_of(cb) == ""):
 			continue
 		if sets.any(func(o): return o != cs and (o.get("arCallbacks", []) as Array).any(func(cb): return int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and left.call(cb))):
 			continue
@@ -1821,6 +1922,35 @@ func _world_of(uid: int) -> int:
 			if out < 0 and w > 0 and not _refused.has(w):
 				out = w
 	return out
+
+
+## The world all that is left of the phase lies in, when nothing of it is to be done in world `here`; -1 otherwise. Sets that
+## lead nowhere count only where no set leads on.
+static func all_in_another(sets: Array, had: Dictionary, here: int) -> int:
+	var on := sets.filter(func(cs): return not (cs.get("ptLink", []) as Array).is_empty())
+	var out := -1
+	for cs in (sets if on.is_empty() else on):
+		for cb in cs.get("arCallbacks", []):
+			if int(had.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
+				continue
+			var w := _sno(cb.get("snoWorld"))
+			if w == here and int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 49:      # from here into that one
+				for f in cb.tScriptMessageMap.get("arEventFilters", []):
+					for pf in f.get("pMessageFilter", []):
+						if pf is Dictionary and _sno(pf.get("snoWorld")) > 0:
+							w = _sno(pf.snoWorld)
+			if w <= 0 or w == here or out > 0 and w != out:
+				return -1
+			out = w
+	return out
+
+
+## The world the phase goes on in though it names no way there (prologue.gd _carried_over).
+func carried_to() -> int:
+	if not phases.has(current) or talking:
+		return -1
+	var w := all_in_another(phases[current].get("arCallbackSets", []), counts, world)
+	return w if w > 0 and not _refused.has(w) else -1
 
 
 ## World `w` cannot be loaded (prologue.gd: a world of a fixed layout is not entered yet): the

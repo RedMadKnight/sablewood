@@ -1,6 +1,7 @@
 extends SceneTree
 ## What the phases of the chains' quests wait for that the game cannot give, or guesses (docs/11 QD4m), without a window.
 ##   godot --headless --path . --script res://viewer/checks/audit_quests.gd -- <game folder> <definitions.json> [out.json]
+## (Whether each phase of the campaign has its place in the world it is played in: checks/audit_goals.gd.)
 ## Every callback of a phase that can be reached is put to the questions below; a quest counts once a question. "leads":
 ## only callbacks of sets that lead on, or of the phase that ends the quest: without those the quest stands still.
 const Chains = preload("res://viewer/quest_chains.gd")
