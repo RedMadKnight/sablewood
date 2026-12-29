@@ -66,5 +66,13 @@ func _initialize() -> void:
 			if int(p.hash) == int(h.hardpoint):
 				_is("%s is kept to the hand" % p.name, not load("res://viewer/held.gd").to_hand(info, p, clips).is_empty(), int(h.hardpoint) != HAND)
 				break
+	# one who goes first on a way that winds: first away from the place (at x 100), then round to it
+	var F = load("res://viewer/followers.gd")
+	var goes := {}
+	for i in 21:
+		F.ahead(goes, Vector3(-i, 0, 0), Vector3.ZERO, Vector3(100, 0, 0))
+	_is("20 m on along his way he is ahead", F.ahead(goes, Vector3(-20, 0, 0), Vector3.ZERO, Vector3(100, 0, 0)) > 15.0, true)
+	_is("the hero comes up to him", F.ahead(goes, Vector3(-20, 0, 0), Vector3(-14, 0, 0), Vector3(100, 0, 0)) < 8.0, true)
+	_is("off his way the place decides", F.ahead(goes, Vector3(-20, 0, 0), Vector3(0, 30, 0), Vector3(100, 0, 0)) < 0.0, true)
 	print("followers: ok %d, fail %d" % [ok, fail])
 	quit(1 if fail > 0 else 0)

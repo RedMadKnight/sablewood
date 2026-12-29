@@ -693,6 +693,7 @@
 	"followers.fight": {"value": true, "text": "Towarzysze: czy walczą u boku bohatera."},
 	"followers.fight_reach": {"value": 14, "min": 0, "max": 60, "step": 1, "text": "Towarzysze: jak daleko od bohatera (w metrach) może stać wróg, na którego ruszają."},
 	"followers.damage": {"value": 1.0, "min": 0, "max": 20, "step": 0.1, "text": "Towarzysze: mnożnik siły ich ciosów (poza tym z plików)."},
+	"followers.on_trail": {"value": 5.0, "min": 1, "max": 30, "step": 0.5, "text": "Towarzysze: z ilu metrów od drogi, którą przeszedł idący przodem, bohater liczy się jako idący za nim."},
 	"followers.leads_by": {"value": 2.0, "min": 0, "max": 20, "step": 0.5, "text": "Towarzysze: o ile metrów przed bota ma się wysunąć ten, kto idzie przodem, zanim bot ruszy."},
 	"followers.first_pace": {"value": 1.1, "min": 0.5, "max": 3, "step": 0.05, "text": "Towarzysze: ten, kto idzie przodem, sprintuje z prędkością z plików, a gdy to za mało, tyle razy szybciej od bohatera."},
 	"followers.waits": {"value": 12.0, "min": 4, "max": 60, "step": 1, "text": "Towarzysze: z ilu metrów towarzysz idący przodem czeka na bohatera."},
