@@ -904,7 +904,7 @@ const FarWay = preload("res://viewer/far_way.gd")
 var _far_way := FarWay.new()
 
 # The place in the grid that lies farthest along the way the world's map shows (far_way.gd), or farthest straight
-# towards the target where the map shows none; null when there is none, false while the way is being looked for.
+# towards the target where the map shows none; null when there is none, false while the way is being looked for or the scene ahead is read.
 func _far_place(target: Vector3):
 	if _far_way.to != target or _far_way.ready and not _far_way.route.is_empty() and _far_way.near(Vector2(position.x, position.y)) < 0:
 		if not _far_way.found.is_connected(_on_grid_changed):
@@ -926,6 +926,8 @@ func _far_place(target: Vector3):
 		i += 4
 	if best != null and Vector2(best.x, best.y).distance_to(Vector2(position.x, position.y)) > 1.0:
 		return best
+	if far_ahead != Vector3.INF:
+		return false      # at the edge of what stands, and the way goes on: he waits for the scene ahead (asked again with its grid)
 	var d := target - position
 	var n := int(d.length() / FAR_STEP)
 	for k in range(n, 0, -1):
