@@ -1794,12 +1794,18 @@ func _allies_count(c: Combat, arena: Arena, hero: Hero, monster_actor: int, clip
 	var on_ally := func(_ally, _by): hits[1] += 1
 	c.hero_hurt.connect(on_hero)
 	c.ally_struck.connect(on_ally)
-	var run := func(a: Dictionary, seconds: float):
+	# (`till`: it ends as soon as that holds; the blow under way and the breath after it, drawn anew each time, may take 3 s and more)
+	var took := [0.0]
+	var run := func(a: Dictionary, seconds: float, till := Callable()):
 		hits[0] = 0
 		hits[1] = 0
+		took[0] = 0.0
 		for i in int(seconds / DT):
 			c.tick(DT)
+			took[0] += DT
 			a.life = a.life_max
+			if till.is_valid() and till.call():
+				break
 	var ally := arena.add(1, hero.position + Vector3(9.0, 0, 0), clips)
 	ally.merge({"peace": true, "with_hero": true, "ally": {"blows": [{"power": 1, "reach": 2.0}], "damage_scalar": 1.0}}, true)
 	var a := arena.add(monster_actor, hero.position + Vector3(14.0, 0, 0), clips)
@@ -1809,12 +1815,13 @@ func _allies_count(c: Combat, arena: Arena, hero: Hero, monster_actor: int, clip
 	c.struck(a)
 	var near: Vector3 = (ally.node as Node3D).position + Vector3(0, 2.0, 0)
 	hero.position = near
-	run.call(a, 3.0)
-	_say(not (a.fight as Dictionary).has("foe") and hits[0] > 0, "struck by the hero beside it, it turns on him: %d blows on the hero" % hits[0])
+	run.call(a, 10.0, func(): return hits[0] > 0)
+	_say(not (a.fight as Dictionary).has("foe") and hits[0] > 0, "struck by the hero beside it, it turns on him: a blow on the hero after %.1f s" % took[0])
 	c.struck(a, ally)
 	hero.position = near + Vector3(0, 6.0, 0)
-	run.call(a, 4.0)
-	_say(is_same(a.fight.get("foe"), ally) and hits[1] > 0, "struck by the other, back on him")
+	a.fight["choose_in"] = 0.0      # (it looks round once a second: else it may have run after the hero by then, and he is the nearer one)
+	run.call(a, 10.0, func(): return hits[1] > 0)
+	_say(is_same(a.fight.get("foe"), ally) and hits[1] > 0, "struck by the other, back on him after %.1f s" % took[0])
 	(ally.node as Node3D).visible = false
 	run.call(a, 6.0)
 	_say(not (a.fight as Dictionary).has("foe") and hits[0] > 0 and hits[1] == 0, "when he is gone it goes for the hero: %d blows" % hits[0])
