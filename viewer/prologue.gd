@@ -328,6 +328,22 @@ static func _named_sets(id: int) -> Array:
 	return out
 
 
+# Marker sets of no layer ("<subzone> (<layer>)") that all callbacks name in another world than `world`: a dungeon's, put
+# down there (Gates.place_sets). As a layer of this world they lay at their own numbers, near 0, 0, and led the hero of
+# 574680, phase 44, out of the palace.
+static func _sets_elsewhere(q: Dictionary, world: int) -> Array:
+	var here := {}
+	for ph in q.get("arQuestPhases", []):
+		for cs in ph.get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				var w := _sno(cb.get("snoWorld"))
+				var sets := []
+				_marker_sets_in(cb, sets)
+				for ms in sets:
+					here[ms] = bool(here.get(ms, false)) or w <= 0 or w == world
+	return here.keys().filter(func(ms): return not here[ms] and not String(Game.storage.sno_info(ms).get("name", "")).contains(" ("))
+
+
 # Worker: the quest and the next ones of its chain.
 static func _quests_ahead(id: int) -> Array:
 	var ids := [id]
@@ -393,7 +409,10 @@ static func _read_plan(id: int) -> Dictionary:
 				names.append(nm)
 	# and every marker set the quest itself names (its people's layers, e.g. "(Frac_Prologue_Village_A)",
 	# are not among the subzone's)
+	var elsewhere := _sets_elsewhere(q, p.world)
 	for ms in _marker_sets_in(q):
+		if ms in elsewhere:
+			continue
 		# (a scene's own layer comes with its scene; put down here too it lay at the scene's own numbers, near 0, 0)
 		if not (ms in layers) and Gates.tile_scenes(Game.storage, [ms]).is_empty():
 			layers.append(ms)
@@ -3436,11 +3455,13 @@ func _on_monster_wanted(actor: int, at: Vector3, count := 1, tries := 0) -> void
 		elif tries < 1200:
 			get_tree().create_timer(0.5).timeout.connect(func(): _on_monster_wanted(actor, at, count, tries + 1))
 		return
+	var placed: Dictionary = tiles.get("set_places", {})
 	var started := Game.run(func():
 		var t0 := Time.get_ticks_msec()
 		var found := -1
 		var sets: PackedInt32Array = Game.storage.prefabs_naming(actor)
-		for ms in sets:
+		var first := Array(sets).filter(func(ms): return placed.has(int(ms)))      # (one whose place is known before all others)
+		for ms in first + Array(sets):
 			var d := Gates.blank()
 			Gates.collect(Game.storage, int(ms), Transform3D.IDENTITY, d, {}, {}, 1)
 			for a in d.actors:
@@ -3470,7 +3491,9 @@ func _on_monster_wanted(actor: int, at: Vector3, count := 1, tries := 0) -> void
 				else:
 					done.call()
 				return
-			_put_prefab(int(r[0]), at, done, 0, actor if count == 0 else -1, actor))
+			_put_prefab(int(r[0]), at, done, 0, actor if count == 0 else -1, actor)
+			if placed.has(int(r[0])):
+				_encounters.append([int(r[0]), placed[int(r[0])]]))      # (once)
 	if not started:
 		if tries < 1200:      # (the worker may read for minutes after a save is loaded)
 			get_tree().create_timer(0.5).timeout.connect(func(): _on_monster_wanted(actor, at, count, tries + 1))
@@ -3576,7 +3599,8 @@ func _put_prefab(prefab: int, at: Vector3, done: Callable, tries: int, speaker :
 	if view == null or not is_instance_valid(view):
 		done.call()
 		return
-	if not view.place_prefab(prefab, Transform3D(Basis.IDENTITY, at), func(res):
+	var stands: Transform3D = (tiles.get("set_places", {}) as Dictionary).get(prefab, Transform3D(Basis.IDENTITY, at))
+	if not view.place_prefab(prefab, stands, func(res):
 			# the prefab's markers with actor groups (its trigger) are told to the quest
 			if runner != null and is_instance_valid(runner):
 				for a in res.get("all", []):
@@ -3611,6 +3635,8 @@ func _read_tiles_then(w: int, seed: int, length: int, then: Callable, named = nu
 	if not Game.run(func():
 			var got = Gates.read_tiles(Game.storage, w, seed, length, named if named is Array else _named_sets(q),
 				rooms if rooms is Array else Gates.rooms(Game.storage, w, _quests_ahead(q)))
+			if got is Dictionary and bool(got.get("ok", false)):
+				Gates.place_sets(Game.storage, got, _quests_ahead(q).map(func(i): return JSON.parse_string(Game.storage.record_json(int(i)))))
 			_weather_learn(-1, w, q, got.get("chunks", []) if got is Dictionary else [])      # its light, with it
 			return got, then):
 		get_tree().create_timer(0.5).timeout.connect(func(): _read_tiles_then(w, seed, length, then, named, rooms))
