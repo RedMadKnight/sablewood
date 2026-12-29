@@ -5515,8 +5515,8 @@ func place_actors(items: Array, done := Callable()) -> bool:
 ## are looked through too (DOV_CSD_OldMines_Ambush in a room of the Condemned Mines). `waves` false: each its first lot at
 ## once. True: they go on by their records until the phase is another (spawn_phase): after tSpawnInitialDelayRange a lot
 ## of tSpawnQuantityRange every tSpawnTimeRange (a range is its least and what may come on top), at most nSpawnMaxCount
-## alive and nSpawnMaxGenerated in all. `done`: Callable(entries). False when the worker is busy.
-func spawn_groups(sets: Array, groups: Array, done := Callable(), waves := false) -> bool:
+## alive and nSpawnMaxGenerated in all; with `going` for as long as it says so instead (a small quest's phase). `done`: Callable(entries). False when the worker is busy.
+func spawn_groups(sets: Array, groups: Array, done := Callable(), waves := false, going := Callable()) -> bool:
 	var phase := spawn_phase
 	return Game.run(func():
 		var fight := Combat.new(Game.storage)
@@ -5533,7 +5533,7 @@ func spawn_groups(sets: Array, groups: Array, done := Callable(), waves := false
 			var items := []
 			for sp in found:
 				if waves:
-					_spawn_runs.append({"sp": sp, "left": _in_range(sp.delay), "made": 0, "busy": false, "phase": phase, "id": _spawn_runs.size() + 1 + Time.get_ticks_usec()})
+					_spawn_runs.append({"sp": sp, "left": _in_range(sp.delay), "made": 0, "busy": false, "phase": phase, "going": going, "id": _spawn_runs.size() + 1 + Time.get_ticks_usec()})
 				else:
 					items.append_array(_a_lot(sp, maxi(1, int(_in_range(sp.quantity, true))), 0))
 			if items.is_empty():
@@ -5679,7 +5679,7 @@ func place_foe(actor: int, at: Vector3, count := 1, done := Callable()) -> void:
 func _spawn_tick(dt: float) -> void:
 	if _spawn_runs.is_empty():
 		return
-	_spawn_runs = _spawn_runs.filter(func(r): return int(r.phase) == spawn_phase and (int(r.sp.most_total) <= 0 or int(r.made) < int(r.sp.most_total)))
+	_spawn_runs = _spawn_runs.filter(func(r): return ((r.going as Callable).call() if not (r.going as Callable).is_null() else int(r.phase) == spawn_phase) and (int(r.sp.most_total) <= 0 or int(r.made) < int(r.sp.most_total)))
 	for r in _spawn_runs:
 		r.left -= dt
 		if r.busy or float(r.left) > 0.0:

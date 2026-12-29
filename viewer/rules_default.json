@@ -585,6 +585,7 @@
 	"play.way_run_on": {"value": 6.0, "min": 0, "max": 30, "step": 0.5, "text": "Droga bohatera: ile metrów najwyżej biegnie prosto w stronę celu, zanim droga zostanie znaleziona."},
 	"play.way_places": {"value": 4000, "min": 500, "max": 100000, "step": 500, "text": "Droga bohatera: ile miejsc siatki najwyżej przegląda szukanie bliskiej drogi od razu (4000 to około 6 ms); dłuższe idzie na osobny wątek."},
 	"play.go_as_near": {"value": true, "text": "Droga bohatera: gdy do wskazanego miejsca nie ma dojścia, bohater idzie do najbliższego osiągalnego. Wyłączone: tylko gdy jest ono tuż obok celu."},
+	"play.round_from": {"value": 5.0, "text": "Droga bohatera do celu zadania: gdy wczytany teren doprowadza tylko do miejsca odległego od celu o więcej niż tyle metrów, droga naokoło jest brana z mapy świata."},
 	"play.traversals": {"value": true, "text": "Przejścia (czołganie pod zwaliskiem, skok przez szczelinę, wspinaczka, drabina, zjazd, lina): czy droga bohatera i postaci, która go prowadzi, może przez nie iść i czy da się ich użyć kliknięciem."},
 	"play.traversal_speed": {"value": 3.0, "min": 0.5, "max": 15, "step": 0.5, "text": "Przejścia: ile metrów na sekundę postać pokonuje tam, gdzie nie ma dla niej animacji albo animacja nie podaje prędkości."},
 	"play.walk_round_after": {"value": 0.15, "min": 0, "max": 0.5, "step": 0.05, "text": "Droga bohatera: po ilu sekundach zatrzymania na czyimś ciele albo rzeczy (barykada, beczka) szuka obejścia."},

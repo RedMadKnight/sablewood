@@ -131,6 +131,26 @@ static func collect(storage, set_sno: int, at: Transform3D, out: Dictionary, til
 				collect(storage, sno, xf * Transform3D(Basis.from_scale(scale), Vector3.ZERO), out, tile, sets, depth + 1, customized(b, custom))
 
 
+## The marker sets that stand in `set_sno` as prefabs, and in those, as [set, ...].
+static func held_sets(storage, set_sno: int, known := {}, depth := 0) -> Array:
+	if not known.has(set_sno):
+		known[set_sno] = []
+		var text: String = storage.record_json(set_sno)
+		var rec = JSON.parse_string(text) if text.contains("MarkerPrefabData") else null
+		for m in (rec.get("tMarkerSet", []) if rec is Dictionary else []):
+			if m is Dictionary and String(_first(m.get("ptBase")).get("__type", "")) == "MarkerPrefabData" and int(m.snoname.get("group", -1)) == MARKER_SET_GROUP:
+				var held := _sno(m.snoname)
+				if held > 0 and not (held in known[set_sno]):
+					known[set_sno].append(held)
+	var out: Array = known[set_sno].duplicate()
+	if depth < Rules.whole("world.prefab_depth", 4):
+		for s in known[set_sno]:
+			for h in held_sets(storage, s, known, depth + 1):
+				if not (h in out):
+					out.append(h)
+	return out
+
+
 ## MarkerPrefabData.arPrefabCustomizations: {snoPrefab, arCustomizedMarkers: [{tMarker}]}: for this one prefab put down here
 ## these markers stand in place of its own of the same nID, whole, in the prefab's frame (docs/11 QD4m; of 13 compared all 13
 ## have another place, 4 other data). {prefab: {nID: marker}}, with those of the prefab round it (`outer`), which go before.

@@ -142,7 +142,10 @@ func begin(id: int, record: Dictionary, texts: Dictionary) -> void:
 	for ph in record.get("arQuestPhases", []):
 		s.phases[int(ph.dwUID)] = ph
 	s.monster_wanted.connect(func(actor, at, n): main.monster_wanted.emit(actor, at, n))
-	s.groups_wanted.connect(func(groups, waves): main.groups_wanted.emit(groups, waves))
+	s.groups_wanted.connect(func(groups, waves):
+		main.asks = s
+		main.groups_wanted.emit(groups, waves)
+		main.asks = null)
 	sides[id] = s
 	_asked[id] = true
 	add_child(s)
