@@ -3,7 +3,7 @@ extends SceneTree
 ## waits for behind a condition, and the events quest_runner.gd sees for itself (2, 8, 13, 43, 53, 57, 71, 75, 83).
 ##   godot --headless --path . --script res://viewer/checks/check_quest_events.gd
 ## No game files are read.
-const PARTS := 11
+const PARTS := 12
 var passed := 0
 var failed := 0
 var ended := 0
@@ -23,6 +23,11 @@ class Store extends RefCounted:
 		return {"name": str(id)}
 	func callback_watched(_quest: int, _uid: int) -> bool:
 		return false
+
+
+class ListStore extends Store:
+	func toc_entries(_group: int) -> Array:
+		return [{"id": 5, "name": "global_markers"}]
 
 
 class Folk extends Node:
@@ -127,7 +132,7 @@ func _run() -> void:
 	Runner = load("res://viewer/quest_runner.gd")
 	load("res://viewer/voice_lines.gd").language = 0      # (nothing of the game is read here)
 	Conditions = load("res://viewer/quest_conditions.gd")
-	for part in [_trees, _opened, _branch, _signs, _left, _life, _zones, _time, _walk, _custom, _ranges]:
+	for part in [_trees, _opened, _branch, _signs, _left, _life, _zones, _time, _walk, _custom, _ranges, _worlds]:
 		await part.call()
 	ok(ended == PARTS, "all parts ran to their end (%d of %d)" % [ended, PARTS])
 	print("quest events: %d passed, %d failed" % [passed, failed])
@@ -313,6 +318,37 @@ func _custom() -> void:
 	gates.collect(st, 60, Transform3D.IDENTITY, out)
 	var xs: Array = out.actors.map(func(a): return roundf(a.position.x))
 	ok(xs == [13.0, 10.0, 21.0, 20.0], "a customized marker stands elsewhere in its own prefab only: %s" % str(xs))
+	# the same in the devices' and the sounds' walks, and a kept record stays as it is
+	var rec := {"tMarkerSet": [{"nID": 1, "v": 1}, {"nID": 2, "v": 2}]}
+	var now: Dictionary = gates.changed_record(null, 5, rec, {5: {2: {"nID": 2, "v": 3}, 7: {"nID": 7}}})
+	ok(now.tMarkerSet.map(func(m): return m.v) == [1, 3] and rec.tMarkerSet[1].v == 2 and is_same(gates.changed_record(null, 6, rec, {5: {}}), rec),
+		"a changed record is a copy, and a change of no marker of it is left out")
+	ended += 1
+
+
+# The game's list of ways between worlds (world_gates.gd global_ways, way_sets, arrival).
+func _worlds() -> void:
+	var gates = load("res://viewer/world_gates.gd")
+	var one := func(kind: int, world: int, ms: int, x: float, cond: int, data: Dictionary) -> Dictionary:
+		return {"eGizmoType": kind, "snoWorld": {"sno": world}, "snoMarkerSet": {"sno": ms}, "tWorldTransform": {"wp": [x, 0, 0]},
+			"snoLevelArea": {"sno": 9}, "snoCampaignEnableCondition": {"sno": cond} if cond > 0 else null, "ptData": [data]}
+	var st := ListStore.new()
+	st.records = {5: {"ptContent": [{"arGlobalMarkerActors": [
+		one.call(2, 1, 11, 1.0, 71, {"snoSpecifiedWorld": {"sno": 2}, "dwEntranceNameToFind": 500}),
+		one.call(2, 1, 12, 2.0, 72, {"snoSpecifiedWorld": {"sno": 2}, "dwEntranceNameToFind": 600}),
+		one.call(2, 1, 13, 3.0, -1, {"snoSpecifiedWorld": {"sno": 3}, "dwEntranceNameToFind": 999}),
+		one.call(2, 3, 14, 4.0, -1, {"snoSpecifiedWorld": {"sno": 2}}),
+		one.call(4, 1, 15, 5.0, -1, {}),
+		one.call(20, 2, 21, 50.0, -1, {"dwEntranceName": 500}), one.call(20, 2, 21, 60.0, -1, {"dwEntranceName": 600}),
+		one.call(20, 3, 22, 70.0, -1, {"dwEntranceName": 5}), one.call(20, 3, 22, 80.0, -1, {"dwEntranceName": 172})]}]}}
+	var known: Dictionary = gates.global_ways(st)
+	ok(known.portals.size() == 4 and known.starts.size() == 4 and known.portals[0].condition == 71, "the list's portals and starts are read, nothing else")
+	var q := quest([way([cb(49, [flt("World", {"snoWorld": {"sno": 2}})])])])
+	ok(gates.worlds_ahead(q, 1) == [2] and gates.way_sets(known, q, 1) == [11, 12] and gates.way_sets(known, q, 2) == [], "the sets of the ways the quest needs: %s" % str(gates.way_sets(known, q, 1)))
+	var out := func(to: int, name: int, open: int) -> float:
+		return gates.arrival(known, 1, to, name, func(c): return c == open).position.x
+	ok(out.call(2, 600, 71) == 60.0 and out.call(2, 0, 72) == 60.0 and out.call(2, 0, 71) == 50.0, "he comes out at the start his portal names, or that of the way that stands")
+	ok(out.call(3, 999, 0) == 80.0 and gates.arrival(known, 1, 4, 0, func(_c): return true).is_empty(), "with no such start at the entrance's, in a world without starts nowhere")
 	ended += 1
 
 

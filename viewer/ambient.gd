@@ -12,6 +12,7 @@ const ClipAnim = preload("res://viewer/clip_anim.gd")
 const Ragdoll = preload("res://viewer/ragdoll.gd")
 const Rules = preload("res://viewer/rules.gd")
 const PoseFollowerScript = preload("res://viewer/pose_follower.gd")
+const OneSkeleton = preload("res://viewer/one_skeleton.gd")
 const ClothModifierScript = preload("res://viewer/cloth_modifier.gd")
 const Near = preload("res://viewer/near.gd")
 const Feet = preload("res://viewer/feet.gd")
@@ -99,7 +100,8 @@ func add(items: Array) -> Dictionary:
 			var made_parts: Array = clips.get("parts_made", [])
 			var gi := 0
 			for glb in clips.get("parts", []):
-				_cloth_on(a, _wear(node, skel, glb, made_parts[gi] if gi < made_parts.size() else null), worn[gi] if gi < worn.size() else [])
+				var moves: Array = worn[gi] if gi < worn.size() else []
+				_cloth_on(a, _wear(node, skel, glb, made_parts[gi] if gi < made_parts.size() else null, str(a.actor) if moves.is_empty() else ""), moves)
 				gi += 1
 			for h in clips.get("held", []):
 				var thing := _in_hand(skel, h)
@@ -924,7 +926,9 @@ func _dead_look(a: Dictionary, glb: PackedByteArray, look: int, made = null) -> 
 	if scene.find_children("*", "MeshInstance3D", true, false).is_empty():
 		scene.free()
 		for m in node.find_children("*", "MeshInstance3D", true, false):
-			(m as MeshInstance3D).visible = false
+			var bones = (m as MeshInstance3D).get_node_or_null((m as MeshInstance3D).skeleton)
+			if not m.has_meta(OneSkeleton.WORN) and not (bones is Skeleton3D and bones != skel):      # (what a person wears stays: his body is never drawn)
+				(m as MeshInstance3D).visible = false
 		print("ambient: %d is not seen any more: the look %d of its death has nothing to draw" % [int(a.get("actor", -1)), look])
 		return
 	var own := scene.find_children("*", "Skeleton3D", true, false)
@@ -940,8 +944,8 @@ func _dead_look(a: Dictionary, glb: PackedByteArray, look: int, made = null) -> 
 	var had := 0
 	var names := {}
 	for m in node.find_children("*", "MeshInstance3D", true, false):
-		# the meshes on these bones only (a person's worn parts have bones of their own)
-		if (m as MeshInstance3D).visible and (m as MeshInstance3D).get_node_or_null((m as MeshInstance3D).skeleton) == skel:
+		# the meshes on these bones only (what a person wears stays)
+		if (m as MeshInstance3D).visible and not m.has_meta(OneSkeleton.WORN) and (m as MeshInstance3D).get_node_or_null((m as MeshInstance3D).skeleton) == skel:
 			(m as MeshInstance3D).visible = false
 			had += 1
 			if m.get_parent() == skel:      # its name goes to the mesh in its place: the clip's shapes are found by it (clip_anim.gd)
@@ -1418,7 +1422,7 @@ func _cloth_tick(dt: float) -> void:
 					if is_instance_valid(m):
 						m.reset()
 						m.influence = 0.0
-						m.active = true
+						m.move(true)
 			_cloth_live[a.node]["on"] = true
 	var step := dt / maxf(0.01, Rules.num("world.cloth_blend", 0.5))
 	for n in _cloth_live.keys():
@@ -1439,7 +1443,7 @@ func _cloth_tick(dt: float) -> void:
 			if m.influence > 0.0 or e.on:
 				rests = false
 			else:
-				m.active = false
+				m.move(false)
 		if rests:
 			_cloth_live.erase(n)
 
@@ -1449,8 +1453,11 @@ func _process(dt: float) -> void:
 	_apart_tick(dt)
 	if not _to_read.is_empty() or not _late.is_empty():
 		_breaking_tick()
+	var tp := Time.get_ticks_usec()
 	_look_where()
+	tp = _told("actors: where they stand", tp)
 	_unseen.tick(actors, get_viewport(), dt)
+	tp = _told("actors: those out of the picture", tp)
 	if traversal != null and get_tree() != null:
 		traversal.tick(get_tree().root.get_node_or_null("Game"))
 	var n := -1
@@ -1496,10 +1503,17 @@ func _process(dt: float) -> void:
 			a.rest -= dt
 			if a.rest <= 0.0:
 				_pick_goal(a)
+	tp = _told("actors: their ways", tp)
 	_separate(dt)
+	_told("actors: kept apart", tp)
 	if hero != null and is_instance_valid(hero):
 		feet.walked(hero)
 	feet.storage = storage
+
+
+func _told(what: String, t0: int) -> int:
+	var game := _game()
+	return game.part(what, t0) if game != null else 0
 
 
 func _play(a: Dictionary, name: String) -> void:
@@ -1681,7 +1695,8 @@ static func _made_of(made, glb: PackedByteArray) -> Node:
 	return doc.generate_scene(state)
 
 
-func _wear(node: Node3D, skel: Skeleton3D, glb: PackedByteArray, made = null) -> Skeleton3D:
+# `kind`: the actor whose skeleton the piece may hang on (one_skeleton.gd); "": the piece keeps its own, which is given back.
+func _wear(node: Node3D, skel: Skeleton3D, glb: PackedByteArray, made = null, kind := "") -> Skeleton3D:
 	var scene := _made_of(made, glb)
 	if scene == null:
 		return null
@@ -1694,6 +1709,8 @@ func _wear(node: Node3D, skel: Skeleton3D, glb: PackedByteArray, made = null) ->
 		if c is Node3D:
 			(c as Node3D).transform = Transform3D.IDENTITY
 	node.add_child(scene)
+	if kind != "" and Rules.flag("actors.one_skeleton", true) and OneSkeleton.hang(skel, scene, own[0], kind):
+		return null
 	var follow = PoseFollowerScript.new()
 	scene.add_child(follow)
 	follow.setup(skel, own[0])

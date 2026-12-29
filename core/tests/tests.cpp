@@ -1113,6 +1113,34 @@ static void test_scenes() {
 		CHECK(t.samples_x == 3 && t.samples_y == 3 && t.raw[8] == 400 && t.raw[1] == 100 && t.layers.size() == 1);
 		CHECK(std::abs(t.raw_at(10.5f, 20.25f) - 150) < 1e-3f && std::abs(t.raw_at(9, 19) - 0) < 1e-3f);
 	}
+
+	// W3n: a prefab's markers changed for one place it is put down in
+	auto marker = [](int id, int sno, int group, float x, int flags, const std::string &base) {
+		return "{\"nID\":" + std::to_string(id) + ",\"eType\":0,\"dwMarkerFlags\":" + std::to_string(flags) + ",\"snoname\":{\"sno\":" + std::to_string(sno) + ",\"group\":" +
+			   std::to_string(group) + "},\"transform\":{\"q\":{\"x\":0,\"y\":0,\"z\":0,\"w\":1},\"wp\":[" + std::to_string(x) + ",0,0]},\"vecScale\":[1,1,1],\"ptBase\":[" + base + "]}";
+	};
+	auto change = [](int prefab, const std::string &m) {
+		return "{\"snoPrefab\":{\"sno\":" + std::to_string(prefab) + "},\"arCustomizedMarkers\":[{\"tMarker\":" + m + "}]}";
+	};
+	auto holds = [](const std::string &c) { return "{\"__type\":\"MarkerPrefabData\",\"arPrefabCustomizations\":[" + c + "]}"; };
+	auto value = [](const std::string &t) { return json::parse(t.c_str(), t.size()); };
+	const auto prefab = value("{\"tMarkerSet\":[" + marker(1, 42, 1, 1, 0, "") + "," + marker(2, 43, 1, 2, 0, "") + "," + marker(3, 51, 24, 3, 0, holds(change(51, marker(1, 44, 1, 7, 0, "")))) + "]}");
+	const auto outer = value(marker(9, 50, 24, 0, 0, holds(change(50, marker(1, 42, 1, 5, 0, "")) + "," + change(50, marker(2, 45, 1, 2, 256, "")) + "," + change(50, marker(8, 46, 1, 6, 0, "")) + "," +
+																 change(51, marker(1, 44, 1, 9, 0, "")))));
+	auto changes = game::prefab_changes(outer);
+	CHECK(changes && changes->size() == 2 && changes->at(50).size() == 3 && !game::prefab_changes(value(marker(9, 50, 24, 0, 0, ""))));
+	game::SceneLayout plain, changed, other;
+	game::add_marker_set(plain, 50, prefab);
+	game::add_marker_set(changed, 50, prefab, nullptr, nullptr, changes.get());
+	game::add_marker_set(other, 49, prefab, nullptr, nullptr, changes.get());   // (the changes name other prefabs)
+	CHECK(plain.customized == 0 && other.customized == 0 && other.markers.size() == 3 && other.markers[0].position[0] == 1);
+	CHECK(changed.customized == 2 && changed.customized_things == 2 && changed.markers.size() == 3);   // nID 8 is not the prefab's
+	CHECK(plain.markers[0].position[0] == 1 && changed.markers[0].position[0] == 5 && changed.markers[0].changed);
+	CHECK(changed.markers[1].sno == 45 && changed.markers[1].changed && !plain.markers[1].changed && !changed.markers[2].changed);
+	// the outer prefab's change goes before the inner one's own
+	CHECK(changed.markers[2].changes && changed.markers[2].changes->at(51).at(1).find("transform")->find("wp")->items[0].num == 7);
+	auto both = game::join_changes(*changed.markers[2].changes, *changes);
+	CHECK(both->at(51).at(1).find("transform")->find("wp")->items[0].num == 9 && both->at(50).size() == 3);
 }
 
 // W6h: a navigation blob with one 8 m block. Block 4 (x 1, y 0, layer 0) points at a section 11
@@ -1732,6 +1760,25 @@ static void test_nav_pieces() {
 	store.scenes_as = 5;
 	CHECK(!store.read(first.made[0]->chunk));
 	store.scenes_as = 0;
+	{   // W3n: a part of the revision before stands where the scene is as before, and is then marked anew; no other does
+		const auto c = first.made[0]->chunk;
+		const fs::path of = fs::u8path(store.folder) / store.file(c);
+		auto as_former = [&]() {
+			std::fstream f(of, std::ios::binary | std::ios::in | std::ios::out);
+			f.seekp(4);
+			f.write(reinterpret_cast<const char *>(&game::NAV_STORE_BEFORE), 4);
+		};
+		int asked = 0;
+		bool as_before = false;
+		as_former();
+		CHECK(!store.read(c, &why) && why == "another revision");
+		store.stands_as_before = [&](int32_t s) { return ++asked, s == c.scene && as_before; };
+		CHECK(!store.read(c) && asked == 1);
+		as_before = true;
+		CHECK(store.read(c) && asked == 2 && store.read(c) && asked == 2);
+		store.stands_as_before = nullptr;
+		CHECK(store.read(c));
+	}
 	// cut anywhere, or one byte otherwise: as if it were not there; written again, it is
 	const fs::path at = fs::u8path(store.folder) / store.file(first.made[0]->chunk);
 	std::vector<char> whole;
@@ -1881,6 +1928,12 @@ static void test_condition_callbacks() {
 	CHECK(holds(had, p) && !holds(none, p) && !holds(yet, p));
 	p.quests[7] = {2, 4};
 	CHECK(!holds(had, p) && !holds(none, p) && holds(yet, p));
+	std::string campaign = yet;   // the campaign's own kind (2402788) is read alike, not left unknown
+	campaign.replace(campaign.find("Quest"), 5, "Campaign");
+	CHECK(holds(campaign.c_str(), p));
+	p.quests[7] = {2, 3};
+	CHECK(!holds(campaign.c_str(), p));
+	p.quests[7] = {2, 4};
 	// at least so many of a list
 	const std::string three = R"("arConditions": [{"__type": "QuestSubcondition", "snoQuest": 7, "eState": 2, "nStepUID": 3}, {"__type": "QuestSubcondition", "snoQuest": 7, "eState": 2, "nStepUID": 4}, {"__type": "QuestPartyWideSubcondition", "snoQuest": 7, "eState": 2, "nStepUID": -1}])";
 	auto least = [&](const char *n) { return "{\"__type\": \"AtLeastLogicSubcondition\", \"nMinimum\": " + std::string(n) + ", " + three + "}"; };

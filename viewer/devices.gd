@@ -36,6 +36,7 @@ signal buffs_changed
 signal waypoint_found(level_area: int)
 
 const Rules = preload("res://viewer/rules.gd")
+const Gates = preload("res://viewer/world_gates.gd")
 const Reading = preload("res://viewer/reading.gd")
 const Gems = preload("res://viewer/gems.gd")
 const GameText = preload("res://viewer/game_text.gd")
@@ -117,7 +118,7 @@ static func read(st, layouts: Array, p_world := -1, known := {}) -> Dictionary:
 		var c: Dictionary = l.get("chunk", {})
 		var at := Transform3D(Basis(c.get("rotation", Quaternion.IDENTITY) as Quaternion), c.get("position", Vector3.ZERO) as Vector3)
 		for layer in l.get("layers", []):
-			_collect(st, int(layer.get("marker_set", -1)), at, [], sets, 0, out.places, func(m, b, xf, conds): _barrier(st, m, b, xf, conds, walls, out.barriers))
+			_collect(st, int(layer.get("marker_set", -1)), at, [], sets, 0, out.places, {}, func(m, b, xf, conds): _barrier(st, m, b, xf, conds, walls, out.barriers))
 	if p_world > 0:
 		out.places.append_array(world_waypoints(st, p_world))
 	var had: Dictionary = known.get("facts", {})
@@ -144,7 +145,7 @@ static func _barrier(st, m: Dictionary, b: Dictionary, xf: Transform3D, shown_if
 	out.append({"actor": actor, "position": xf.origin, "rotation": xf.basis.get_rotation_quaternion(), "scale": xf.basis.get_scale() * _vec(m.get("vecScale"), Vector3.ONE), "shown_if": conds}.merged(known[actor]))
 
 
-static func _collect(st, set_sno: int, at: Transform3D, shown_if: Array, sets: Dictionary, depth: int, out: Array, grouped := Callable()) -> void:
+static func _collect(st, set_sno: int, at: Transform3D, shown_if: Array, sets: Dictionary, depth: int, out: Array, custom := {}, grouped := Callable()) -> void:
 	if set_sno <= 0:
 		return
 	if not sets.has(set_sno):
@@ -154,9 +155,10 @@ static func _collect(st, set_sno: int, at: Transform3D, shown_if: Array, sets: D
 		# (most sets hold none of it and are not parsed)
 		var rec = JSON.parse_string(text) if text.contains("MarkerPrefabData") or kinds.search(text) != null or some_group.search(text) != null else null
 		sets[set_sno] = rec if rec is Dictionary else null
-	if sets[set_sno] == null:
+	var stands = Gates.changed_record(st, set_sno, sets[set_sno], custom)
+	if stands == null:
 		return
-	var ms: Dictionary = sets[set_sno]
+	var ms: Dictionary = stands
 	var conds := shown_if.duplicate()
 	_add_condition(conds, ms.get("snoCampaignEnableCondition"))
 	for m in ms.get("tMarkerSet", []):
@@ -174,7 +176,7 @@ static func _collect(st, set_sno: int, at: Transform3D, shown_if: Array, sets: D
 		var xf := at * _transform(m.get("transform"))
 		if group == GROUP_SETS:
 			if depth < Rules.whole("world.prefab_depth", 4):
-				_collect(st, sno, xf * Transform3D(Basis.from_scale(_vec(m.get("vecScale"), Vector3.ONE)), Vector3.ZERO), conds, sets, depth + 1, out, grouped)
+				_collect(st, sno, xf * Transform3D(Basis.from_scale(_vec(m.get("vecScale"), Vector3.ONE)), Vector3.ZERO), conds, sets, depth + 1, out, Gates.customized(b, custom), grouped)
 			continue
 		if number == GIZMO_WAYPOINT:
 			continue      # the global list has them all, with the level area that names each (world_waypoints)

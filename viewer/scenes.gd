@@ -1634,7 +1634,13 @@ void fragment() {
 	vec4 c[6];
 	float h[6];
 	float top = 0.0;
+	float heaviest = max(max(max(w[0], w[1]), max(w[2], w[3])), max(w[4], w[5]));
 	for (int k = 0; k < met; k++) {
+		// one that could not show through though it stood highest in its own map is not looked up
+		h[k] = 0.0;
+		if (w[k] + height_blend * min(w[k] * 8.0, 1.0) <= heaviest - height_blend) {
+			continue;
+		}
 		vec2 r = uv_scale[lay[k]];
 		c[k] = textureGrad(colors, vec3(t * r, float(slot[lay[k]])), tx * r, ty * r);
 		// height blend (ours): the layer standing higher in its own height map shows through
@@ -5445,7 +5451,7 @@ static func _in_range(r, whole := false) -> float:
 
 
 # Worker: the spawners of marker set `ms` standing at `at`, and of the prefabs in it, that put out one of `groups`.
-func _spawners_of(fight, ms: int, at: Transform3D, groups: Array, out: Array, records: Dictionary, depth: int) -> void:
+func _spawners_of(fight, ms: int, at: Transform3D, groups: Array, out: Array, records: Dictionary, depth: int, custom := {}) -> void:
 	if ms <= 0 or depth > Rules.whole("world.prefab_depth", 4):
 		return
 	if not records.has(ms):
@@ -5454,6 +5460,9 @@ func _spawners_of(fight, ms: int, at: Transform3D, groups: Array, out: Array, re
 		var rec = JSON.parse_string(text) if has or text.contains("MarkerPrefabData") else null
 		records[ms] = [rec if rec is Dictionary else null, fight.placements(rec).spawners if has and rec is Dictionary else []]
 	var known: Array = records[ms]
+	if custom.has(ms):   # this prefab with its markers changed for the place it stands at
+		var rec = Gates.changed_record(Game.storage, ms, known[0], custom)
+		known = [rec, fight.placements(rec).spawners if rec is Dictionary else []]
 	if known[0] == null:
 		return
 	var where := {}
@@ -5465,7 +5474,8 @@ func _spawners_of(fight, ms: int, at: Transform3D, groups: Array, out: Array, re
 		var here := at * Transform3D(Basis(Quaternion(float(q.get("x", 0)), float(q.get("y", 0)), float(q.get("z", 0)), float(q.get("w", 1))).normalized()), Vector3(p[0], p[1], p[2]))
 		where[int(m.get("nID", -1))] = here
 		if m.get("snoname") is Dictionary and int(m.snoname.get("group", -1)) == 24:
-			_spawners_of(fight, int(m.snoname.get("sno", -1)), here, groups, out, records, depth + 1)
+			_spawners_of(fight, int(m.snoname.get("sno", -1)), here, groups, out, records, depth + 1,
+				Gates.customized(m.ptBase[0], custom) if m.get("ptBase") is Array and not (m.ptBase as Array).is_empty() and m.ptBase[0] is Dictionary else custom)
 	for sp in known[1]:
 		if not groups.any(func(g): return g in sp.spawn_groups):
 			continue

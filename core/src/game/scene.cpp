@@ -404,7 +404,35 @@ bool is_way_or_area(const Value &marker) {
 	return false;
 }
 
-void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const Bytes *payload, LayoutReads *so_far) {
+std::shared_ptr<const PrefabChanges> join_changes(const PrefabChanges &own, const PrefabChanges &outer) {
+	auto out = std::make_shared<PrefabChanges>(own);
+	for (auto &p : outer)
+		for (auto &m : p.second) (*out)[p.first][m.first] = m.second;
+	return out;
+}
+
+std::shared_ptr<const PrefabChanges> prefab_changes(const Value &marker) {
+	std::shared_ptr<PrefabChanges> out;
+	if (auto base = marker.find("ptBase"); base && base->is_array())
+		for (auto &b : base->items)
+			if (auto cs = b.find("arPrefabCustomizations"); cs && cs->is_array())
+				for (auto &c : cs->items) {
+					const int32_t prefab = sno_of(c.find("snoPrefab"));
+					auto list = c.find("arCustomizedMarkers");
+					if (prefab <= 0 || !list || !list->is_array()) continue;
+					for (auto &cm : list->items)
+						if (auto t = cm.find("tMarker"); t && t->is_object() && t->find("nID")) {
+							if (!out) out = std::make_shared<PrefabChanges>();
+							(*out)[prefab][int32_t(t->find("nID")->as_int(-1))] = *t;
+						}
+				}
+	return out;
+}
+
+void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const Bytes *payload, LayoutReads *so_far, const PrefabChanges *changes) {
+	const std::map<int32_t, Value> *changed = nullptr;   // W3n
+	if (changes)
+		if (auto it = changes->find(marker_set); it != changes->end()) changed = &it->second;
 	SceneLayer layer;
 	layer.marker_set = marker_set;
 	// G8a: the whole set is there only while this holds (the blockers of one part of the story, the
@@ -452,7 +480,20 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 		}
 	size_t nth_field = 0;   // height fields met in the set, for so_far->terrains
 	if (auto mk = ms.find("tMarkerSet"); mk && mk->is_array())
-		for (auto &m : mk->items) {
+		for (auto &own : mk->items) {
+			const Value *stands = &own;
+			if (changed)
+				if (auto n = own.find("nID"))
+					if (auto it = changed->find(int32_t(n->as_int(-1))); it != changed->end()) {
+						stands = &it->second, ++s.customized;
+						for (auto *x : {&own, stands})
+							if (auto sn = x->find("snoname"); sn && sn->is_object() && sn->find("group"))
+								if (int64_t g = sn->find("group")->as_int(-1); g == 1 || g == MARKER_SET_GROUP) {
+									++s.customized_things;
+									break;
+								}
+					}
+			const Value &m = *stands;
 			layer.ways += is_way_or_area(m);
 			if (auto base = m.find("ptBase"); base && base->is_array())
 				for (auto &b : base->items)
@@ -478,7 +519,7 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 						p.layer = marker_set, p.condition = enable;
 						s.spawn_places.push_back(p);
 					}
-			if (payload)
+			if (payload && stands == &own)   // (a changed one's heights would lie in another record's payload; there is none)
 				if (auto base = m.find("ptBase"); base && base->is_array())
 					for (auto &b : base->items)
 						if (auto ty = b.find("__type"); ty && ty->as_string() == "MarkerHeightFieldData") {
@@ -527,6 +568,8 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 			transform_of(m.find("transform"), x.position, x.rotation);
 			x.scale = vec3(m.find("vecScale"), x.scale);
 			x.layer = marker_set, x.set_condition = enable;
+			if (x.group == MARKER_SET_GROUP) x.changes = prefab_changes(m);
+			x.changed = stands != &own;
 			if (auto base = m.find("ptBase"); base && base->is_array())
 				for (auto &b : base->items)
 					if (auto sd = b.find("ptServerData"); sd && sd->is_array())
@@ -699,7 +742,7 @@ void effect_events(const Value &evs, std::vector<EffectPart> &out, const std::fu
 // with a hundred values each, and as whole trees they took half of the second a tile's layout took.
 const std::unordered_set<std::string> LAYOUT_FIELDS = {
 	"aFOV", "aabbBounds", "aabbCollision", "arActorGroups", "arAnimSets", "arAtlasTextures", "arBakedLayers", "arBakedMaskTexturesInfo",
-	"arBakedSplineNodes", "arIndices", "arLayers", "arLines", "arSections", "arTexels", "dwFlags", "dwHash", "dwMarkerFlags", "dwWeight",
+	"arBakedSplineNodes", "arCustomizedMarkers", "arIndices", "arLayers", "arLines", "arPrefabCustomizations", "arSections", "arTexels", "dwFlags", "dwHash", "dwMarkerFlags", "dwWeight",
 	"eAffectsGeometry", "eBehavior", "eCollisionShape", "eDRLGTileType", "eFadeMethod", "eFadeVolumeShape", "eFormat", "eGizmoType", "eNavBehavior",
 	"eTraversalType", "eType", "fIsTraversalExit", "flOperationRadius", "nMarkerID", "ptActorGizmoData", "ptMarkerLinks", "ptPropData",
 	"ptTraversalInstanceData", "ptPortalGizmoData", "snoSpecifiedWorld", "tCommonPortalData", "snoGizmoCondition", "tConditionData", "flGridSize", "flScale", "gbidSpawnLocType", "flTileX", "flTileY", "nDebugMarkerIndex", "nFadeGroup", "nHeight",
@@ -709,8 +752,8 @@ const std::unordered_set<std::string> LAYOUT_FIELDS = {
 	"ptEffects", "ptGizmoData", "ptInstanceGroups", "ptInstances", "ptLightInstanceData", "ptMergedMsgTriggeredEvents", "ptMonsterActorData",
 	"ptMonsterData", "ptMsgTriggeredEvents", "ptSceneChunks", "ptServerData", "ptTriggerEvent", "q", "snoAppearance",
 	"snoBaseMaterial", "snoCampaignEnableCondition", "snoDebugMarkerSet", "snoEffectGroup", "snoLayerMarkerset",
-	"snoLevelArea", "snoPhasingVisibilityCondition", "snoPrefabAttachment", "snoname", "szLookName",
-	"tBakedHeightTextureInfo", "tIGCHideSettings", "tIndicesInfo", "tInstanceData", "tMarkerSet", "tMsgTriggeredEvents",
+	"snoLevelArea", "snoPhasingVisibilityCondition", "snoPrefab", "snoPrefabAttachment", "snoname", "szLookName",
+	"tBakedHeightTextureInfo", "tIGCHideSettings", "tIndicesInfo", "tInstanceData", "tMarker", "tMarkerSet", "tMsgTriggeredEvents",
 	"tPrefabData", "tSceneSpec", "tStateA", "tValueMin", "transform", "unk_334eb2d", "vScale", "vecScale", "w",
 	"wcylCollision", "wdHeight", "wdRadius", "wp", "wpBase", "wvExt", "x", "y", "z"};
 
@@ -949,6 +992,12 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 	std::map<int32_t, SceneMarker> actor_core;   // W3f: actor -> the marker of its prefab that stands for it
 	std::map<int32_t, int32_t> actor_prefab;     // actor -> snoPrefabAttachment, the marker set it wears
 	std::map<int32_t, std::vector<EffectPart>> effects;
+	auto baked_there = [&](const SceneInstance &x) {   // W3n
+		return std::any_of(s.instances.begin(), s.instances.end(), [&](const SceneInstance &o) {
+			return o.actor <= 0 && o.appearance == x.appearance && std::abs(o.position[0] - x.position[0]) < BAKED_NEAR &&
+				   std::abs(o.position[1] - x.position[1]) < BAKED_NEAR && std::abs(o.position[2] - x.position[2]) < BAKED_NEAR;
+		});
+	};
 	std::function<void(const std::vector<SceneMarker> &, const Frame &, int)> expand = [&](const std::vector<SceneMarker> &marks, const Frame &f,
 																						   int depth) {
 		for (auto &m : marks) {
@@ -1117,7 +1166,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				// the actor's prefab: a marker set placed where the actor stands (its drift, barrels, table)
 				if (auto pre = actor_prefab.find(m.sno); pre != actor_prefab.end() && depth < 4) {
 					SceneMarker pm;
-					pm.group = MARKER_SET_GROUP, pm.sno = pre->second, pm.layer = m.layer, pm.condition = cond;
+					pm.group = MARKER_SET_GROUP, pm.sno = pre->second, pm.layer = m.layer, pm.condition = cond, pm.changes = m.changes, pm.changed = m.changed;
 					if (auto c = actor_core.find(m.sno); c != actor_core.end()) pm.without = c->second.id, pm.id = m.id;
 					expand({pm}, g, depth + 1);
 				}
@@ -1136,8 +1185,10 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 					x.look = m.look;
 					if (x.look == 0 || x.look == 0xffffffffu)
 						if (auto l = actor_look.find(m.sno); l != actor_look.end() && l->second != 0xffffffffu) x.look = l->second;
-					s.instances.push_back(x);
-					++s.actors_placed;
+					if (!(m.changed && baked_there(x))) {
+						s.instances.push_back(x);
+						++s.actors_placed;
+					}
 				}
 			} else if (m.group == MARKER_SET_GROUP && depth < 4) {
 				const LayoutReads::Read *set = nullptr;
@@ -1147,8 +1198,13 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 					continue;
 				}
 				SceneLayout sub;
-				add_marker_set(sub, m.sno, *set->value, set->payload.get(), &done);
-				++s.nested;
+				add_marker_set(sub, m.sno, *set->value, set->payload.get(), &done, m.changes.get());
+				++s.nested, s.customized += sub.customized, s.customized_things += sub.customized_things;
+				if (m.changes)
+					for (auto &x : sub.markers) {   // (they reach the prefabs within, and go before those prefabs' own)
+						if (x.changes) x.changes = join_changes(*x.changes, *m.changes);
+						else x.changes = m.changes;
+					}
 				// W4d: a prefab's own height fields (a building's floor: Frac_Buildings_Inn_01_A lays
 				// 16 x 12 m of Frac_Terrain_Wood_Floor_*), placed as its instances are
 				for (auto &x : sub.terrains) {
@@ -1163,7 +1219,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 					SceneInstance y = x;
 					y.layer = m.layer, y.condition = condition_and(y.condition, mcond);
 					g.apply(y.position, y.rotation, y.scale);
-					s.instances.push_back(y);
+					if (!(m.changed && baked_there(y))) s.instances.push_back(y);
 				}
 				// W10: a prefab's own fade volume (a building's inside: Frac_Buildings_Shed_01)
 				for (auto &x : sub.fade_volumes) {
@@ -1185,7 +1241,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				if (m.without >= 0 && m.id >= 0)
 					for (auto &x : sub.markers)
 						if (x.gizmo == BREAKS_GIZMO) x.set_condition = condition_and(x.set_condition, condition_stands(m.layer, m.id));
-				for (auto &x : sub.markers) x.set_condition = condition_and(x.set_condition, mcond);
+				for (auto &x : sub.markers) x.set_condition = condition_and(x.set_condition, mcond), x.changed = x.changed || m.changed;
 				expand(sub.markers, g, depth + 1);
 			}
 		}

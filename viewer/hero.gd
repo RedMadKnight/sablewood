@@ -1139,6 +1139,12 @@ func _take_way(r: Dictionary, q: Dictionary) -> void:
 		found = on
 		if Time.get_ticks_usec() - t0 > 5000:
 			print("slow: hero: the way taken up, %.0f ms" % ((Time.get_ticks_usec() - t0) / 1000.0))
+	if q.get("far", false) and not r.get("reached", true) and _far_way.ready and _far_way.to == q.to:
+		var there: Vector3 = q.targets[0]
+		var end: Vector3 = found[-1] if not found.is_empty() else position
+		if _far_way.shut_gap(Vector2(position.x, position.y), Vector2(there.x, there.y), Vector2(end.x, end.y)):
+			go_to(q.to, true)
+			return
 	path = found
 	path_i = 1
 	_over = r.get("crossings", [])
