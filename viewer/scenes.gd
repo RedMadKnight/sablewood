@@ -1990,13 +1990,30 @@ func _navigation_cell(nc: Dictionary) -> MeshInstance3D:
 	return node
 
 
+# nav_stand weighs height little: from an entrance on a balcony (11440, -737.5, -4.6, 59.1, the window of Elias' palace) it
+# answers with the roof 5 m over it, from which no way leads. OURS: a floor more than 2.5 m above the asked height is taken
+# only when round it (6 m) there is none at that height, nor one below.
+func _not_above(p: Vector3, f):
+	if f == null or f.z - p.z <= 2.5:
+		return f
+	for fall in [0.0, 5.0, 10.0, 15.0]:
+		for r in [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]:
+			for k in (1 if r == 0.0 else 16):
+				var q := p + Vector3(r, 0, 0).rotated(Vector3(0, 0, 1), TAU * k / 16.0) - Vector3(0, 0, fall)
+				var g = Game.storage.nav_stand(q, 1)
+				if g != null and g.z - p.z <= 1.0 and absf(g.z - q.z) <= 2.5:
+					print("play: the floor at %s, not the one above it at %s, for %s" % [g, f, p])
+					return g
+	return f
+
+
 # M6: the hero at --play=x,y (else the middle of what was loaded), on the floor there.
 func _make_hero(node: Node3D, clips: Dictionary, box: AABB, p_up: Transform3D) -> void:
 	var at := play_at
 	if at == Vector2.INF:
 		var c := p_up.affine_inverse() * box.get_center()
 		at = Vector2(c.x, c.y)
-	var f = Game.storage.nav_stand(Vector3(at.x, at.y, play_z), 12)
+	var f = _not_above(Vector3(at.x, at.y, play_z), Game.storage.nav_stand(Vector3(at.x, at.y, play_z), 12))
 	if f == null:
 		f = Game.storage.nav_floor(Vector3(at.x, at.y, play_z), 12)
 	if f == null:
