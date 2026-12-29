@@ -199,18 +199,27 @@ static func vat_one(storage, mi: MeshInstance3D, _vat_ids: Dictionary, _vat_mats
 			# lookup is 1284 wide for 1290 vertices)
 			var verts := 0
 			var top_v := -1.0   # the lowest lookup row the mesh's UVs reach, as a share of the lookup's height
-			var uvs = (mi.mesh as ArrayMesh).surface_get_arrays(i)[Mesh.ARRAY_TEX_UV] if mi.mesh is ArrayMesh else null
-			if uvs is PackedVector2Array:
-				for uv in uvs:
-					if uv.y < 0.9999:
-						verts += 1
-						top_v = maxf(top_v, uv.y)
+			# (kept with the mesh: reading its arrays waits for the graphics card, some 40 ms of a frame each time)
+			var told := "vat_rows_%d" % i
+			if mi.mesh.has_meta(told):
+				verts = int(mi.mesh.get_meta(told)[0])
+				top_v = float(mi.mesh.get_meta(told)[1])
+			else:
+				var uvs = (mi.mesh as ArrayMesh).surface_get_arrays(i)[Mesh.ARRAY_TEX_UV] if mi.mesh is ArrayMesh else null
+				if uvs is PackedVector2Array:
+					for uv in uvs:
+						if uv.y < 0.9999:
+							verts += 1
+							top_v = maxf(top_v, uv.y)
+				mi.mesh.set_meta(told, [verts, top_v])
 			var key := "%d:%d:%.5f" % [id, verts, top_v]
 			if not _vat_mats.has(key):
 				_vat_mats[key] = vat_material(storage, id, verts, top_v)
 			if _vat_mats[key] != null:
 				if mi.mesh is ArrayMesh and not mi.has_meta("vat_corners"):
-					mi.mesh = _vat_corners(mi.mesh as ArrayMesh)
+					if not mi.mesh.has_meta("vat_corners"):
+						mi.mesh.set_meta("vat_corners", _vat_corners(mi.mesh as ArrayMesh))
+					mi.mesh = mi.mesh.get_meta("vat_corners")
 					mi.set_meta("vat_corners", true)
 				mi.set_surface_override_material(i, _vat_mats[key])
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

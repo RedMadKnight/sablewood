@@ -44,6 +44,9 @@ struct SceneInstance {
 	int hide_group = 0;                   // tIGCHideSettings.nHideGroup
 	bool open = false;                    // W6t: a door whose marker says it stands open (ptDoorGizmoData[0].fDoorOpen)
 	int nav = 0;                          // W6z: eNavBehavior of a baked instance (0 where the record says nothing)
+	uint32_t group_flags = 0;             // W3o: dwFlags of its baked group (ptInstanceGroups[]), 0 for a marker's
+	// HYPOTHESIS: bit 0x20 is "drawn". Without it: light blockers, the cylinders inside a ring of stones, a cave's roof
+	bool drawn() const { return group_flags == 0 || (group_flags & 0x20u) != 0; }
 	bool no_ways = false;                 // W6z: a helper of the walk grid that has no say in it here
 };
 

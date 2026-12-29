@@ -1718,8 +1718,9 @@ func _path_step(dt: float) -> bool:
 					if who.get("dead", false):
 						print("hero: broke what stood in his way at %s" % _middle(who).snapped(Vector3.ONE * 0.1))
 						return false
-			print("hero: held up at %s by %s; passing" % [position.snapped(Vector3.ONE * 0.1),
-				String((who.node as Node).name) if who != null else "?"])
+			print("hero: held up at %s by %s; passing" % [position.snapped(Vector3.ONE * 0.1), "%d at %s, radius %.2f, %s%s" % [int(who.get("actor", -1)),
+				_middle(who).snapped(Vector3.ONE * 0.1), float(who.get("radius", 0.0)), "a box, " if who.has("box") else "",
+				"fighting" if who.has("fight") else ("dead" if who.get("dead", false) else "standing")] if who != null else "?"])
 			ghost = 1.0
 	else:
 		stuck = 0.0

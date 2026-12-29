@@ -447,11 +447,13 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 				if (app <= 0) continue;
 				uint32_t look = 0;
 				if (auto l = g.find("szLookName")) look = uint32_t(l->as_int());
+				uint32_t flags = 0;
+				if (auto f = g.find("dwFlags")) flags = uint32_t(f->as_int(0));
 				auto ins = g.find("ptInstances");
 				if (!ins || !ins->is_array()) continue;
 				for (auto &i : ins->items) {
 					SceneInstance x;
-					x.appearance = app, x.look = look, x.layer = marker_set, x.condition = enable;
+					x.appearance = app, x.look = look, x.layer = marker_set, x.condition = enable, x.group_flags = flags;
 					auto t = i.find("transform");
 					transform_of(t, x.position, x.rotation);
 					if (t) x.scale = vec3(t->find("vScale"), x.scale);

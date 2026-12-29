@@ -1126,7 +1126,7 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 		PackedInt32Array apps, looks, actors;
 		PackedFloat32Array xf;
 		for (auto &i : sc.instances) {
-			apps.push_back(i.appearance);
+			apps.push_back(i.drawn() ? i.appearance : -1);   // W3o
 			actors.push_back(i.actor);
 			looks.push_back(i.look_index);
 			for (float v : i.position) xf.push_back(v);
@@ -1141,6 +1141,9 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 			for (size_t i = 0; i < sc.instances.size(); ++i)
 				if (sc.instances[i].open) open.push_back(int32_t(i));
 			d["instances_open"] = open;
+			PackedInt32Array flags;   // W3o
+			for (auto &i : sc.instances) flags.push_back(int32_t(i.group_flags));
+			d["instance_group_flags"] = flags;
 		}
 		d["instances"] = apps;
 		d["looks"] = looks;

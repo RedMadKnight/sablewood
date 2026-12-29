@@ -131,6 +131,9 @@ var cmdline_args := true       # false: Game.extra_args only (a second viewer: a
 
 func _ready() -> void:
 	add_to_group("held_report")   # mem_report.gd
+	get_tree().node_added.connect(func(n):
+		if n is MeshInstance3D:
+			_vat_fresh.append(n))
 	_build_ui()
 	if not backdrop.is_empty():
 		_backdrop_ready()
@@ -2244,11 +2247,14 @@ const WALKER_FACING := 0.0     # the model's forward is +X (S8, checked by eye)
 # world.vat_reads_ms); asked again whenever the world shows or a chunk comes. In a world of
 # chunks its nodes are gone through a few ms a frame (ours: rule world.vat_look_ms): tens of
 # thousands of them at once held a frame for 0.3 s and more, twice for every chunk that came.
+# Only nodes that came into the tree since the last look are gone through: the search for all the mesh nodes of the
+# world alone (find_children) took some 40 ms of every frame in which anything was put down.
 const IgcMat = preload("res://viewer/igc_materials.gd")
 var _vat_ids := {}
 var _vat_mats := {}
 var _vat_todo: Array = []
 var _vat_scan := false
+var _vat_fresh := []       # mesh nodes that came into the tree since the last look
 var _vat_apply := false
 var _vat_list := []        # the look under way: the world's mesh nodes, and how far it is
 var _vat_at := 0
@@ -2326,14 +2332,20 @@ func _vat_step() -> void:
 	_fx_take()
 	if _vat_scan and _vat_list.is_empty() and not _vat_apply:
 		_vat_scan = false
-		_vat_list = world.find_children("*", "MeshInstance3D", true, false)
+		_vat_list = _vat_fresh
+		_vat_fresh = []
 		_vat_at = 0
 		_vat_asked = {}
 		_vat_wait = []
 	while _vat_at < _vat_list.size() and Time.get_ticks_usec() < until:
 		var n = _vat_list[_vat_at]
 		_vat_at += 1
-		if not is_instance_valid(n) or (n as MeshInstance3D).mesh == null or (n as MeshInstance3D).has_meta("vat_done"):
+		if not is_instance_valid(n) or (n as MeshInstance3D).has_meta("vat_done"):
+			continue
+		if (n as MeshInstance3D).mesh == null:
+			_vat_fresh.append(n)   # (it may get one yet)
+			continue
+		if not n.is_inside_tree() or not world.is_ancestor_of(n):
 			continue
 		var effect := false
 		for id in _vat_materials((n as MeshInstance3D).mesh):

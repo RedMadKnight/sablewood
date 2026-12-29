@@ -23,7 +23,8 @@ extends Node
 #       named, else of the quest's own marker;
 #   ScriptEventParamLinkedMarkerInGroup.szGroup: a marker linked to the quest's own (the marker that places the
 #       quest, ptMarkerLinks). The markers read do not say which link is of which group: OURS, for "reach a marker"
-#       any linked marker whose actor is a trigger will do.
+#       any linked marker whose actor is a trigger will do; for a kill (0) the marker that placed the dead one, or the
+#       spawner he came out of, has to be one of the linked.
 # A filter none of this can judge lets nothing through (the runner alone would let everything): the phase then waits,
 # and push() takes it on (the bot's way, or a player's in the tools).
 #
@@ -382,13 +383,46 @@ class Side extends "res://viewer/quest_runner.gd":
 			if current == uid:
 				_post(50, {"level_area": int(a)})
 		if current == uid:
+			for cb in _callbacks():
+				var n := _fallen_links(cb)
+				if n > 0 and current == uid:
+					print("side quest: %d: %d of the linked foes had fallen before" % [quest_id, n])
+					_count(cb, n)
+					_keep()
+					_post(-1, {})
+		if current == uid:
 			for id in owner_node.wanted(self):
 				if Ledger.is_completed(book, id):
 					owner_node._tell.call_deferred(id)
 
+	# The linked markers whose foe fell in this world before the phase that counts them began (each marker's foe falls once,
+	# so the count could never be had). One that stands there again is not among them.
+	func _fallen_links(cb: Dictionary) -> int:
+		if links == null or _type(cb) != 0 or not _filters(cb.tScriptMessageMap).any(func(pf): return _kind(pf) == LINKED):
+			return 0
+		var gone: Dictionary = main._foes_gone
+		var n := 0
+		for k in links.to:
+			if not markers.has(k) or _counted.has(k):
+				continue
+			var at: Vector3 = markers[k].position
+			var actor := int(markers[k].get("sno", -1))
+			if gone.get(actor, []).any(func(f): return (f as Vector3).distance_to(at) < main.FOE_STRAYS) \
+					and not hero.ambient.actors.any(func(a): return int(a.get("actor", -1)) == actor and not a.get("dead", false) \
+					and is_instance_valid(a.get("node")) and (a.get("home", a.node.position) as Vector3).distance_to(at) < main.FOE_STRAYS):
+				_counted[k] = true
+				n += 1
+		return n
+
+	var _counted := {}         # linked markers whose foe's fall has been counted
+
 	func _post(type: int, params: Dictionary) -> void:
 		var uid := current
 		var before := counts.hash()
+		if links != null and not params.has("linked") and (params.get("marker", "") in links.to or params.get("spawner", "") in links.to):
+			params = params.merged({"linked": true})
+			if type == 0 and params.get("marker", "") in links.to and _callbacks().any(func(cb): return _type(cb) == 0 and _matches(cb.tScriptMessageMap, params)):
+				_counted[params.marker] = true
 		super(type, params)
 		if current == uid and current >= 0 and counts.hash() != before:
 			_keep()
@@ -464,6 +498,8 @@ class Side extends "res://viewer/quest_runner.gd":
 			if k == LINKED:
 				if type in REACHES and not _triggers().is_empty():
 					place = true
+				elif type == 0 and links != null and links.to.any(func(l): return not (l in _triggers())):
+					pass
 				elif type != 51:
 					return false
 			elif k == INSIDE:
@@ -472,8 +508,8 @@ class Side extends "res://viewer/quest_runner.gd":
 			elif not (k in JUDGED):
 				return false
 			elif k == "MarkerHandle":
-				if type == 0:
-					return false   # a kill does not say which marker placed the dead
+				if type == 0 and not markers.has(_marker_of(cb)):
+					return false   # (the kill names the marker that placed the dead, quest_runner.gd _placed_by)
 				place = true
 				own = false
 			elif k == "ActorGroup":

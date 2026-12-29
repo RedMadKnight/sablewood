@@ -2304,7 +2304,8 @@ func _kill_posted(a: Dictionary) -> void:
 		_post(ATTACKED, {"actor": actor, "groups": groups, "marker": _placed_by(a)})
 	if _waits_for(LIFE_WITHIN):
 		_life_fell(a, {"actor": actor, "groups": groups, "marker": _placed_by(a)})
-	_post(0, {"actor": actor, "family": family, "groups": groups, "marker": _placed_by(a)})
+	_post(0, {"actor": actor, "family": family, "groups": groups, "marker": _placed_by(a),
+			"spawner": "%d:%d" % [a.spawn_marker[0], a.spawn_marker[1]] if a.has("spawn_marker") else ""})
 	if current != phase_was and current >= 0:
 		_hand_items()     # what the fallen one had on him: the jailer's key
 	if current == phase_was and current >= 0 and markers.has(target_key) and int(markers[target_key].get("sno", -1)) == actor:
