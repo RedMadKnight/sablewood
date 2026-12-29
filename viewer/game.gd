@@ -402,12 +402,18 @@ func drop_old_models() -> void:
 # Where a model's GLB is kept. One moved by textures (docs/10_actors.md M18c) has a mark more, for its pieces became bones
 # of their own, or its frames shapes of the mesh (M18d): so those few models alone are made anew. Raise the mark when vat.cpp makes the bones another way.
 const VAT_KEPT := "_vat2"
+# The same for one with a part that is no longer drawn: the light round a thing pointed at, a rim in the ground's picture
+# (docs/07_appearances.md A9h). Asked only of a model an earlier version may have kept.
+const BARE_KEPT := "_a9h"
 func _glb_path(key: String) -> String:
 	var p := key.split("_")      # "s_<appearance>_<look>_<lod>_<textures' size>"
 	if p.size() == 5 and p[0] == "s" and storage != null and storage.has_method("vat_moves"):
 		var app := int(p[1])
 		if kept_flag("vat_kinds_%d" % app, func(): return storage.vat_moves(app)):
 			key += VAT_KEPT
+		var had := models_dir().path_join(key.validate_filename() + GLB_KEPT)
+		if storage.has_method("has_mark_or_ground") and FileAccess.file_exists(had) and kept_flag("bare_%d" % app, func(): return storage.has_mark_or_ground(app)):
+			key += BARE_KEPT
 	return models_dir().path_join(key.validate_filename() + GLB_KEPT)
 
 
@@ -930,6 +936,9 @@ func _exit_tree() -> void:
 			if n != null and not n.is_inside_tree() and n.get_parent() == null:
 				n.free()
 	_made_nodes = {}
+	var tasks: int = load("res://viewer/pool.gd").end()      # (before the statics: it keeps its tasks in one)
+	if tasks > 0:
+		print("game: %d tasks of the pool waited for" % tasks)
 	# (loaded here: let_go.gd walks the scripts, this one too)
 	print("game: %d static variables emptied" % load("res://viewer/let_go.gd").statics())
 	print("game: closed")

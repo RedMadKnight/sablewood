@@ -12,6 +12,7 @@ extends Node
 signal zone_entered(name: String)     # the hero came into a subzone not met before in this world
 
 const Rules = preload("res://viewer/rules.gd")
+const Pool = preload("res://viewer/pool.gd")
 const TABLE := "res://viewer/population.json"
 const SUBZONES := 80
 const SCENES := 33
@@ -316,9 +317,9 @@ func _come(at: Vector3) -> void:
 	var near := Rules.num("population.near", 45.0)
 	var least := Rules.num("population.least", 14.0)
 	if _walk != null:
-		if not WorkerThreadPool.is_task_completed(_walk.task):
+		if not Pool.ended(_walk.task):
 			return
-		WorkerThreadPool.wait_for_task_completion(_walk.task)
+		Pool.take(_walk.task)
 		var w: Dictionary = _walk
 		_walk = null
 		if w.of == world_id and w.pack.holder == null:
@@ -359,7 +360,7 @@ func _come(at: Vector3) -> void:
 	var out := []
 	var grid = Game.storage
 	var ways = view.get_script()
-	_walk = {"pack": best, "of": world_id, "out": out, "task": WorkerThreadPool.add_task(func():
+	_walk = {"pack": best, "of": world_id, "out": out, "task": Pool.add(func():
 		var to := at
 		var tried := 0
 		for it in spots:
@@ -368,7 +369,7 @@ func _come(at: Vector3) -> void:
 			if f != null:
 				to = f
 				it.position = f
-				out.append(it), false, "a group's way to the hero")}
+				out.append(it), "a group's way to the hero")}
 
 
 # The version of the walk grid: a group nobody could walk to is asked about again when another one stands.
@@ -380,7 +381,7 @@ var _walk = null        # {pack, of (world), out, task}: the group whose ways ar
 
 func _exit_tree() -> void:
 	if _walk != null:
-		WorkerThreadPool.wait_for_task_completion(_walk.task)
+		Pool.take(_walk.task)
 		_walk = null
 
 

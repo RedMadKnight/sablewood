@@ -899,11 +899,12 @@ func _on_grid_changed() -> void:
 		go_to(far_target, true)
 
 
+const Pool = preload("res://viewer/pool.gd")
 const FarWay = preload("res://viewer/far_way.gd")
 var _far_way := FarWay.new()
 
 # The place in the grid that lies farthest along the way the world's map shows (far_way.gd), or farthest straight
-# towards the target where the map shows none; null when there is none, false while the way is being looked for.
+# towards the target where the map shows none; null when there is none, false while the way is being looked for or the scene ahead is read.
 func _far_place(target: Vector3):
 	if _far_way.to != target or _far_way.ready and not _far_way.route.is_empty() and _far_way.near(Vector2(position.x, position.y)) < 0:
 		if not _far_way.found.is_connected(_on_grid_changed):
@@ -925,6 +926,8 @@ func _far_place(target: Vector3):
 		i += 4
 	if best != null and Vector2(best.x, best.y).distance_to(Vector2(position.x, position.y)) > 1.0:
 		return best
+	if far_ahead != Vector3.INF:
+		return false      # at the edge of what stands, and the way goes on: he waits for the scene ahead (asked again with its grid)
 	var d := target - position
 	var n := int(d.length() / FAR_STEP)
 	for k in range(n, 0, -1):
@@ -1096,7 +1099,7 @@ func _start_way(q: Dictionary) -> void:
 	var grid = storage
 	var finder = HeroWay
 	var out := []
-	_way_jobs.append({"q": q, "out": out, "task": WorkerThreadPool.add_task(func(): out.append(finder.find(grid, q)), false, "the hero's way")})
+	_way_jobs.append({"q": q, "out": out, "task": Pool.add(func(): out.append(finder.find(grid, q)), "the hero's way")})
 
 
 # Every frame: a way that was found is taken, unless another was asked for since.
@@ -1104,9 +1107,9 @@ func _way_tick() -> void:
 	for i in range(_way_jobs.size() - 1, -1, -1):
 		var job: Dictionary = _way_jobs[i]
 		if job.task >= 0:
-			if not WorkerThreadPool.is_task_completed(job.task):
+			if not Pool.ended(job.task):
 				continue
-			WorkerThreadPool.wait_for_task_completion(job.task)
+			Pool.take(job.task)
 		_way_jobs.remove_at(i)
 		if _way_waits and job.q.no == _way_no and not (job.out as Array).is_empty():
 			_way_waits = false
@@ -1122,7 +1125,7 @@ func _way_tick() -> void:
 func _exit_tree() -> void:
 	for job in _way_jobs:
 		if job.task >= 0:
-			WorkerThreadPool.wait_for_task_completion(job.task)
+			Pool.take(job.task)
 			job.task = -1
 
 
@@ -1651,6 +1654,11 @@ func _path_step(dt: float) -> bool:
 					interacted.emit(who)
 				path = keep
 				path_i = keep_i
+				return false
+			# the barrier of a boss's fight (barriers.gd) is not passed while it stands
+			if controlled and who != null and who.get("barrier", false):
+				print("hero: the way ends at a barrier at %s" % _middle(who).snapped(Vector3.ONE * 0.1))
+				path_i = path.size()
 				return false
 			if who != null and bodies != null:
 				who = bodies.wake(who)   # one that a blow destroys is an actor from here on

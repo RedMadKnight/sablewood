@@ -7,7 +7,8 @@ extends Node
 # follower is out those of his name near by are not shown, but for one the phase itself has to do with.
 # In a fight they strike the foes near the hero with the powers of their own sets (Lorath's polearm, hex and slam), at
 # their record's flDamageScalarOverride. OURS: whom they choose, and that a blow is reckoned as a foe's of the hero's level.
-# Not done: the foes do not turn on them. They say nothing on the way: which lines a quest has for it is known, not when
+# The foes turn on them too (combat.gd _foe_of). OURS: they bear the blows, without a life of their own or a clip for it.
+# Not done: they say nothing on the way: which lines a quest has for it is known, not when
 # they are said (docs/11_conversations.md CV9).
 
 const Rules = preload("res://viewer/rules.gd")
@@ -169,15 +170,26 @@ func _fights(view, f: Dictionary) -> bool:
 	var length := player.get_animation(String(b.slot)).length
 	f["swings_till"] = now + (float(b.recover) if float(b.recover) > 0.0 else length) + Rules.num("fight.attack_rest", 1.0) * randf_range(0.5, 1.5)
 	cool[int(b.power)] = now + float(b.cooldown)
-	get_tree().create_timer(float(b.hit_at) if float(b.hit_at) >= 0.0 else length * 0.5).timeout.connect(func():
+	var land := func():
 		if not is_instance_valid(view) or view.ambient == null or not is_instance_valid(foe.get("node")) or foe.get("dead", false) or not is_instance_valid(a.get("node")):
 			return
 		var scalar := float(ally.damage_scalar)
 		var damage: float = fight.stats.monster_damage(float(b.scalar), int(hero.level)) * (scalar if scalar > 0.0 else 1.0) * Rules.num("followers.damage", 1.0)
 		print("followers: %d strikes %d with %s for %.0f" % [int(a.actor), int(foe.actor), String(b.name), damage])
+		fight.struck(foe, a)
 		view.ambient.hurt(foe, fight.casts.through(foe, damage), int(b.damage_type), (a.node as Node3D).position)
 		if not foe.get("dead", false):
-			fight.react(foe))
+			fight.react(foe)
+	get_tree().create_timer(float(b.hit_at) if float(b.hit_at) >= 0.0 else length * 0.5).timeout.connect(func():
+		if not is_instance_valid(view) or not is_instance_valid(foe.get("node")) or not is_instance_valid(a.get("node")):
+			return
+		# a shot is on its way as a foe's is
+		var off := (foe.node as Node3D).position.distance_to((a.node as Node3D).position) - float(a.get("radius", 0.0)) - float(foe.get("radius", 0.0))
+		var flight: float = fight.loose(a, b, foe.node, off)
+		if flight > 0.0:
+			get_tree().create_timer(flight).timeout.connect(land)
+		else:
+			land.call())
 	return true
 
 

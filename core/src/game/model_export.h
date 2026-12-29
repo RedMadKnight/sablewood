@@ -85,6 +85,11 @@ bool is_shadow_proxy(const DrawMaterial &m);
 // A9h. Level helpers the game never shows: a material named "..._Invisible" (e.g.
 // UberKit_WallABlue_Invisible, the look scenes ask of UberKit_Cube_4m), or one with bit 8 in its dwFlags.
 bool is_invisible(const DrawMaterial &m);
+// A9h. A mesh with no picture of its own that the game draws another way: the light round a thing pointed at
+// ("..._highlight_only"), or a rim in the ground's own picture ("..._global_vtex_..."). Ours came out white.
+bool is_mark_or_ground(const DrawMaterial &m);
+// Whether a material of the appearance, in any of its looks, is such a one: its model kept by an earlier version is not right.
+bool has_mark_or_ground(SnoStore &st, const TypeDefs &defs, const Appearance &a);
 // A9h. A whole appearance that only blocks light ("ShadowBlocker_...", "Ambient_Light_Blocker...").
 bool is_shadow_blocker(const std::string &appearance_name);
 

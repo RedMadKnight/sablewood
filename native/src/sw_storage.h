@@ -329,6 +329,8 @@ public:
 	// Keys sit at key / fps seconds. Empty on error.
 	Dictionary animation_clip(int id, int appearance, int permutation);
 	bool vat_moves(int appearance);
+	// Whether a part of the model, in any of its looks, is only a mark round it or a rim in the ground's picture (A9h).
+	bool has_mark_or_ground(int appearance);
 	Dictionary vat_tracks(int appearance, int look, float fps, int keys);  // docs/10_actors.md M18c
 
 protected:

@@ -828,6 +828,13 @@ static void test_appearance() {
 		CHECK(game::is_empty_shell(hollow));
 		hollow.shader = "hero_opaque";
 		CHECK(!game::is_empty_shell(hollow));
+		CHECK(!game::is_invisible(hollow));
+		hollow.shader = "prop_highlight_only";
+		CHECK(game::is_invisible(hollow));
+		hollow.shader = "scene_def_global_vtex_defaultGBuff";
+		CHECK(game::is_invisible(hollow));
+		hollow.bare = false;   // one with pictures of its own is drawn
+		CHECK(!game::is_invisible(hollow));
 	}
 	game::DrawMaterial dop;
 	game::shader_draw_mode("prop_def_gbuff_basic", dop);

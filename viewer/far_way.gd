@@ -9,6 +9,7 @@
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
+const Pool = preload("res://viewer/pool.gd")
 const N := 64                  # cells to a side of a scene: 1.5 m each
 const MARGIN := 2              # scenes round those between
 const CLOSED := 40.0
@@ -81,10 +82,10 @@ func ask(game, asker: Node, chunks: Array, from: Vector3, target: Vector3) -> vo
 				return
 	_some = some
 	var out := [PackedVector2Array()]
-	var task := WorkerThreadPool.add_task(func(): out[0] = way(some, _cells, Vector2(from.x, from.y), Vector2(target.x, target.y)))
-	while not WorkerThreadPool.is_task_completed(task):
+	var task := Pool.add(func(): out[0] = way(some, _cells, Vector2(from.x, from.y), Vector2(target.x, target.y)))
+	while not Pool.ended(task):
 		await Engine.get_main_loop().process_frame
-	WorkerThreadPool.wait_for_task_completion(task)
+	Pool.take(task)
 	if to != target or not is_instance_valid(asker):
 		return
 	route = out[0]
