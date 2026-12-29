@@ -487,6 +487,36 @@ static func _joint(pb: PhysicalBone3D, jt: int, j: Dictionary) -> void:
 		pb.joint_type = PhysicalBone3D.JOINT_TYPE_PIN
 
 
+## Whether a clip leaves the body on its feet: its highest bone at the last key still as high as ragdoll.stands of what it was
+## at the first (OURS).
+static func stands_after(anim: Animation, skeleton: Skeleton3D) -> bool:
+	return height_at(anim, skeleton, anim.length) >= height_at(anim, skeleton, 0.0) * Rules.num("ragdoll.stands", 0.8)
+
+
+# How high the highest bone is at a time of a clip, in the skeleton's space (Z up).
+static func height_at(anim: Animation, skeleton: Skeleton3D, time: float) -> float:
+	var poses := {}      # bone -> [place, turn, scale]
+	for t in anim.get_track_count():
+		var i := skeleton.find_bone(String(anim.track_get_path(t).get_concatenated_subnames()))
+		if i < 0:
+			continue
+		var p: Array = poses.get_or_add(i, [skeleton.get_bone_pose_position(i), skeleton.get_bone_pose_rotation(i), skeleton.get_bone_pose_scale(i)])
+		match anim.track_get_type(t):
+			Animation.TYPE_POSITION_3D: p[0] = anim.position_track_interpolate(t, time)
+			Animation.TYPE_ROTATION_3D: p[1] = anim.rotation_track_interpolate(t, time)
+			Animation.TYPE_SCALE_3D: p[2] = anim.scale_track_interpolate(t, time)
+	var all := []
+	var top := 0.0
+	for i in skeleton.get_bone_count():
+		var own := skeleton.get_bone_pose(i)
+		if poses.has(i):
+			own = Transform3D(Basis((poses[i][1] as Quaternion).normalized()) * Basis.from_scale(poses[i][2]), poses[i][0])
+		var up := skeleton.get_bone_parent(i)
+		all.append((all[up] as Transform3D) * own if up >= 0 and up < i else own)
+		top = maxf(top, (all[i] as Transform3D).origin.z)
+	return top
+
+
 ## The physics of a body taken away (its node is hidden or freed).
 static func clear(node: Node) -> void:
 	if not is_instance_valid(node):

@@ -11,6 +11,7 @@ extends Node
 # Not done: they say nothing on the way: which lines a quest has for it is known, not when
 # they are said (docs/11_conversations.md CV9).
 
+const Reach = preload("res://viewer/reach.gd")
 const Rules = preload("res://viewer/rules.gd")
 const Townsfolk = preload("res://viewer/townsfolk.gd")
 const TICK := 0.25
@@ -120,7 +121,7 @@ func _fights(view, f: Dictionary) -> bool:
 				or not o.has("fight") or String(o.fight.state) in ["idle", "home", "dead"] or not view.ambient.harmable(o):
 			continue
 		var at := (o.node as Node3D).position
-		var d := at.distance_to(node.position)
+		var d: float = Reach.apart(at, node.position)
 		if d < near and at.distance_to(hero.position) < Rules.num("followers.fight_reach", 14.0) and not fight.barred(a, at):
 			near = d
 			foe = o

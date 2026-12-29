@@ -120,6 +120,7 @@ struct Params {
 	bool perimeter = true;
 	bool must = true;           // the tiles marked so are all placed
 	std::vector<Room> rooms;    // with `must`: placed one after another along the main path
+	bool widen = false;         // a one-cell room of its own may open ways the path has not there (each gets a dead end)
 	bool ordered = true;        // a room beside the path comes before those the quest goes to after it
 };
 
@@ -146,27 +147,29 @@ public:
 	// the entrance (for small dungeons whose pools have no corridor tiles). `mode` in the notes says
 	// which one gave the layout.
 	Layout run(uint64_t seed, int tries = 50) {
-		const int STEPS = 5;
-		Params steps[STEPS] = {p_, p_, p_, p_, p_};
+		const int STEPS = 6;
+		Params steps[STEPS] = {p_, p_, p_, p_, p_, p_};
 		steps[1].ordered = false;
 		steps[2].must = false;
 		steps[3].must = false, steps[3].branches = 0;
 		steps[4].must = false, steps[4].branches = 0, steps[4].main_length = 0;
-		const char *names[STEPS] = {"full", "its own rooms in any order", "without its own rooms", "no branches", "end room on the entrance"};
+		steps[5].widen = true;
+		const char *names[STEPS] = {"full", "its own rooms in any order", "without its own rooms", "no branches", "end room on the entrance", "its own rooms with ways opened for them"};
 		bool any_must = false;
 		for (auto &t : t_) any_must |= t.must;
 		Layout first;
 		// With more sets of tiles than one each stands in a part of its own; where that finds no layout they are mixed.
 		// The dungeon's own rooms matter more than whole parts.
-		const int ORDER[2 * STEPS][2] = {{0, 1}, {1, 1}, {0, 0}, {1, 0}, {2, 1}, {2, 0}, {3, 1}, {3, 0}, {4, 1}, {4, 0}};
+		// (a path crosses itself too seldom for rooms with an exit on each side)
+		const int ORDER[2 * STEPS][2] = {{0, 1}, {1, 1}, {0, 0}, {1, 0}, {5, 1}, {5, 0}, {2, 1}, {2, 0}, {3, 1}, {3, 0}, {4, 1}, {4, 0}};
 		for (auto &o : ORDER) {
 			int m = o[0];
 			if (o[1] && sets_.size() < 2) continue;
 			zoned_ = o[1] != 0;
-			if ((m == 1 && (!any_must || p_.rooms.size() < 2)) || (m == 2 && !any_must)) continue;   // (the same as the one before)
+			if ((m == 1 && (!any_must || p_.rooms.size() < 2)) || ((m == 2 || m == 5) && !any_must)) continue;   // (the same as the one before)
 			Params keep = p_;
 			p_ = steps[m];
-			for (int k = 0; k < (m <= 1 && any_must ? tries * (p_.rooms.size() > 1 ? 40 : 8) : tries); ++k) {
+			for (int k = 0; k < ((m <= 1 || m == 5) && any_must ? tries * (p_.rooms.size() > 1 ? 40 : 8) : tries); ++k) {
 				Layout l = attempt(seed * 1000 + uint64_t(k));
 				if (l.ok) {
 					p_ = keep;
@@ -591,7 +594,7 @@ private:
 				if (l.cell_owner[path[c]] != -1) continue;
 				// (with a tile between two sets few cells are left to each: a way more is opened where there is room)
 				bool ways = link[path[c]] == t_[own.k].mask;
-				if (!ways && big_out >= 0 && !(link[path[c]] & ~t_[own.k].mask)) {
+				if (!ways && (big_out >= 0 || p_.widen) && !(link[path[c]] & ~t_[own.k].mask)) {
 					ways = true;
 					for (int s = 0; s < 4; ++s)
 						if (t_[own.k].mask & ~link[path[c]] & bit_of_side(s)) ways &= !l.cell_owner.count({path[c].first + DI[s], path[c].second + DJ[s]});
@@ -846,7 +849,8 @@ struct EdgeContact {
 	std::array<std::vector<size_t>, 4> open;  // per side, per segment: the places within 2 m of it where the map is open
 	std::array<bool, 4> shown{};             // per side: the map is open somewhere within 2 m of it
 };
-inline EdgeContact tile_edge_contact(SnoStore &st, const TypeDefs &defs, int32_t id, const json::Value &r, double cell = 32) {
+// With `map_only` the navigation is not read: `map`, `open` and `shown` alone are told.
+inline EdgeContact tile_edge_contact(SnoStore &st, const TypeDefs &defs, int32_t id, const json::Value &r, double cell = 32, bool map_only = false) {
 	EdgeContact out;
 	double tx = r.find("flTileX")->num, ty = r.find("flTileY")->num;
 	int wcells = std::max(1, int(std::lround(tx / cell))), hcells = std::max(1, int(std::lround(ty / cell)));
@@ -855,7 +859,7 @@ inline EdgeContact tile_edge_contact(SnoStore &st, const TypeDefs &defs, int32_t
 	out.open = out.seg;
 	std::vector<game::NavCell> cells;
 	try {
-		cells = game::load_navigation(st, defs, id);
+		if (!map_only) cells = game::load_navigation(st, defs, id);
 	} catch (...) {
 		return out;
 	}
@@ -872,7 +876,7 @@ inline EdgeContact tile_edge_contact(SnoStore &st, const TypeDefs &defs, int32_t
 	}
 	std::vector<int> reg(size_t(nx) * ny, -1);
 	std::vector<char> ok(size_t(nx) * ny, 0);
-	for (int y = 0; y < ny; ++y)
+	for (int y = 0; y < ny && !map_only; ++y)
 		for (int x = 0; x < nx; ++x)
 			for (int z = z0; z <= z1; ++z)
 				if (g.standable(x, y, z)) {
@@ -1020,6 +1024,14 @@ struct SceneTileCache {
 				t.w = std::max(1, int(std::lround(r.find("flTileX")->num / 32)));
 				t.h = std::max(1, int(std::lround(r.find("flTileY")->num / 32)));
 				good = t.mask >= 0 && t.mask < 16;  // 0: a filler with no exits (perimeter)
+				// Of the 2015 one-cell tiles 1880 have the exits their map shows, and 23 fewer than the record says, as their names
+				// tell ("Raid_Khazra_POI_EndCap_N_01", type 15): 15 is what the field holds when nobody set it. So the map goes first.
+				if (good && t.mask && t.w == 1 && t.h == 1) {
+					EdgeContact ec = tile_edge_contact(st, defs, id, r, 32, true);
+					int shown = 0;
+					for (int s = 0; s < 4; ++s) shown |= ec.map && ec.shown[size_t(s)] ? bit_of_side(s) : 0;
+					if (t.mask & shown) t.mask &= shown;
+				}
 				if (good && (t.w > 1 || t.h > 1)) {
 					EdgeContact ec = tile_edge_contact(st, defs, id, r);
 					// A side the record gives as an exit and the tile's map shows shut is none (HYPOTHESIS): the chamber

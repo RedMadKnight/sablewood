@@ -1227,7 +1227,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 	# what its effect group does to the body), and, where a death hands the body to physics,
 	# the solids and joints of its bones (ragdoll.gd)
 	tp = Time.get_ticks_usec()
-	var dd: Dictionary = _actor_kept("deaths_%d" % act, func(): return fight.deaths(an, fight.topology_of(act)), var_to_str(an).md5_text())
+	var dd: Dictionary = _actor_kept("deaths_%d" % act, func(): return fight.deaths(an, fight.topology_of(act), act), "2:" + var_to_str(an).md5_text())
 	Game.prof("scene worker: actors': deaths", tp)
 	if not dd.is_empty():
 		var kinds := {}
@@ -1237,7 +1237,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 				else _clip_of(int(dd[kind].anim), aapp)
 			if not dc.is_empty():
 				kinds[kind] = {"clip": dc, "fx": dd[kind].fx, "key": dd[kind].key, "thrown": dd[kind].get("thrown", [])}
-				falls = falls or bool((dd[kind].fx as Dictionary).get("ragdoll", false))
+				falls = falls or bool((dd[kind].fx as Dictionary).get("ragdoll", false)) or (dd[kind].fx as Dictionary).has("falls")
 		# the look a death changes the body to (its effect group's TriggerEventChangeLook: the
 		# warg's "Death" names a look of its appearance): that look's model, for ambient.gd
 		# to put on the body's bones as it dies. OURS (fight.dead_look): whether it is read.
@@ -3674,6 +3674,7 @@ func _play_camera(up: Transform3D) -> void:
 	camera.far = maxf(float(o.get("flZFar", camera.far)), camera.distance * 4.0)
 	var la_off: Array = o.get("wvLookAtOffsetVector", [0, 0, 0])
 	hero.look_offset = Vector3(la_off[0], la_off[1], la_off[2])
+	hero.play_length = d.length()
 	print("play camera: observer %d (%s), %.1f m, fov %.1f" % [id, (Game.storage.sno_info(id) as Dictionary).get("name", "?"), camera.distance, camera.fov])
 func _backdrop_camera() -> void:
 	_backdrop_cam = Camera3D.new()
@@ -5601,6 +5602,22 @@ func warm_actors(actors: Array) -> bool:
 		print("scenes: %d actors read ahead (%d models)" % [need.size(), (r[0] as Dictionary).size()]))
 
 
+## The same, waited for: the worker's next turn is asked for, and it returns when they are read.
+func warm_now(actors: Array) -> void:
+	var here := world
+	var need := func(): return actors.filter(func(a): return int(a) > 0 and not _amb_clips.has(int(a)))
+	while is_inside_tree() and here != null and is_same(world, here) and not (need.call() as Array).is_empty():
+		var free: bool = not Game.busy
+		if free and not warm_actors(actors):
+			return
+		if Game.busy:
+			Game.wanted = Game.wanted or not free
+			await Game.first_turn
+			await get_tree().process_frame
+		if free:
+			return      # (read, or it has nothing to show)
+
+
 ## The loaded layers' spawners: their monsters read ahead (the caller picks a quiet moment: the
 ## worker is shared). Tried again each second while the worker is busy.
 func warm_spawners(tries := -1) -> void:
@@ -5678,8 +5695,8 @@ func place_actors(items: Array, done := Callable()) -> bool:
 ## are looked through too (DOV_CSD_OldMines_Ambush in a room of the Condemned Mines). `waves` false: each its first lot at
 ## once. True: they go on by their records until the phase is another (spawn_phase): after tSpawnInitialDelayRange a lot
 ## of tSpawnQuantityRange every tSpawnTimeRange (a range is its least and what may come on top), at most nSpawnMaxCount
-## alive and nSpawnMaxGenerated in all. `done`: Callable(entries). False when the worker is busy.
-func spawn_groups(sets: Array, groups: Array, done := Callable(), waves := false) -> bool:
+## alive and nSpawnMaxGenerated in all; with `going` for as long as it says so instead (a small quest's phase). `done`: Callable(entries). False when the worker is busy.
+func spawn_groups(sets: Array, groups: Array, done := Callable(), waves := false, going := Callable()) -> bool:
 	var phase := spawn_phase
 	return Game.run(func():
 		var fight := Combat.new(Game.storage)
@@ -5696,7 +5713,7 @@ func spawn_groups(sets: Array, groups: Array, done := Callable(), waves := false
 			var items := []
 			for sp in found:
 				if waves:
-					_spawn_runs.append({"sp": sp, "left": _in_range(sp.delay), "made": 0, "busy": false, "phase": phase, "id": _spawn_runs.size() + 1 + Time.get_ticks_usec()})
+					_spawn_runs.append({"sp": sp, "left": _in_range(sp.delay), "made": 0, "busy": false, "phase": phase, "going": going, "id": _spawn_runs.size() + 1 + Time.get_ticks_usec()})
 				else:
 					items.append_array(_a_lot(sp, maxi(1, int(_in_range(sp.quantity, true))), 0))
 			if items.is_empty():
@@ -5842,7 +5859,7 @@ func place_foe(actor: int, at: Vector3, count := 1, done := Callable()) -> void:
 func _spawn_tick(dt: float) -> void:
 	if _spawn_runs.is_empty():
 		return
-	_spawn_runs = _spawn_runs.filter(func(r): return int(r.phase) == spawn_phase and (int(r.sp.most_total) <= 0 or int(r.made) < int(r.sp.most_total)))
+	_spawn_runs = _spawn_runs.filter(func(r): return ((r.going as Callable).call() if not (r.going as Callable).is_null() else int(r.phase) == spawn_phase) and (int(r.sp.most_total) <= 0 or int(r.made) < int(r.sp.most_total)))
 	for r in _spawn_runs:
 		r.left -= dt
 		if r.busy or float(r.left) > 0.0:
@@ -5866,7 +5883,12 @@ func _spawn_tick(dt: float) -> void:
 
 func _place_soon(items: Array, done: Callable) -> void:
 	while is_inside_tree() and not place_actors(items, done):
-		await get_tree().process_frame
+		# (someone the play waits for: the worker's next turn is his, before the panels' and the pictures' reading)
+		if Game.busy:
+			Game.wanted = true
+			await Game.first_turn
+		else:
+			await get_tree().process_frame
 
 
 ## A prefab (a marker set, group 24) put down at `at` (scene space): its actors with a model come
@@ -6071,6 +6093,9 @@ func _bodies_add(items: Array) -> void:
 	if items.is_empty() or hero == null or ambient == null or not ("bodies" in hero):
 		return
 	bodies_here().add(items)
+	var lie: Array = ambient.felled.list()      # what was broken here before this part of the world was left
+	if not lie.is_empty():
+		bodies.wake_saved(lie)
 
 
 func bodies_here() -> Node:

@@ -36,6 +36,7 @@ const Conditions = preload("res://viewer/quest_conditions.gd")   # the callbacks
 const GameText = preload("res://viewer/game_text.gd")   # the game's text markup, made plain
 const Townsfolk = preload("res://viewer/townsfolk.gd")
 const Acting = preload("res://viewer/talk_acting.gd")
+const Staging = preload("res://viewer/talk_staging.gd")   # a talk's effect group: pauses, camera, the hero's gestures
 const Chains = preload("res://viewer/quest_chains.gd")   # the phase a quest starts in
 const Ledger = preload("res://viewer/quest_ledger.gd")   # the hero's quest book (its shape is ours)
 const VoiceLines = preload("res://viewer/voice_lines.gd")   # a line's length from its record
@@ -312,6 +313,8 @@ func _enter(uid: int) -> void:
 	_read_talks.clear()
 	counts.clear()
 	_phase_time = 0.0
+	_phase_since = Felled.now()
+	_area_missed = -1
 	_goods_asked(uid)
 	_message_waits = false
 	_own_started.clear()
@@ -1095,11 +1098,44 @@ func _own_doing(uid: int) -> bool:
 	return not any
 
 
+# A callback may be shown in place of another one (unk_9c1ea4f: the other's dwUID). Of the 3750 quests' phases some 190
+# show so what the player does (reaches, uses, talks to) before a message: "DoorInvest" (523697, phase 175) is sent
+# when he has come to the gate. The message is stood in for once as many such signs as it needs have been had. One whose
+# place or person is not in the world is not waited for.
+const SIGNS := [0, 11, 18, 23, 32, 52, 78]
+func _sign_waits(uid: int, message: Dictionary) -> bool:
+	var had := 0
+	var can := 0
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			if int(cb.get("unk_9c1ea4f", 0)) != int(message.dwUID) or not (int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in SIGNS) or not allowed(cb):
+				continue
+			if int(counts.get(int(cb.dwUID), 0)) > 0:
+				had += 1
+				can += 1
+				continue
+			var mk := _marker_of(cb)
+			var actor := _actor_of(cb)
+			if mk != "" and markers.has(mk) or mk == "" and actor > 0 and markers.values().any(func(m): return int(m.get("sno", -1)) == actor):
+				can += 1
+	return had < mini(int(message.get("nNeeded", 1)), can)
+
+
+# Whether one of the messages the phase still waits for may be stood in for.
+func _message_due(uid: int) -> bool:
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [36, POWER_USED] and int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)) and not _sign_waits(uid, cb):
+				return true
+	return false
+
+
 # A talk (11) whose filter names no marker is nobody's to click: the game starts it itself, as the vision after the
 # blood petals (quest 652901, phase 74: event 32 and the conversation of its cutscene in one set). 125 of the chains'
 # phases lead on by such a talk. OURS, when: the rest of its set is had, and nothing the player is shown to do is left in the
 # other sets (a foe to kill, a place to reach). Of the sets that lead nowhere only an end phase's start one (the prologue's
-# last, 654109 phase 56).
+# last, 654109 phase 56) or one another callback names in its unk_9c1ea4f, as soon as that is had: 32 of the chains' talks
+# without a marker are brought about so, most by a thing used, the voice of Airidah in the fog (526162 phase 85) with no way on from its set.
 var _own_started := {}   # conversations started so in this phase
 
 func _own_talk() -> bool:
@@ -1107,12 +1143,13 @@ func _own_talk() -> bool:
 	var sets: Array = phases[current].get("arCallbackSets", [])
 	var left := func(cb): return int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1))
 	for cs in sets:
-		if (cs.get("ptLink", []) as Array).is_empty() and not ends:
+		var called: bool = (cs.get("arCallbacks", []) as Array).any(func(cb): return is_called(phases[current], int(cb.get("dwUID", -1)), counts))
+		if (cs.get("ptLink", []) as Array).is_empty() and not ends and not called:
 			continue
 		var open: Array = (cs.get("arCallbacks", []) as Array).filter(left)
 		if open.is_empty() or not open.all(allowed) or not open.all(func(cb): return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 11 and _marker_of(cb) == ""):
 			continue
-		if sets.any(func(o): return o != cs and (o.get("arCallbacks", []) as Array).any(func(cb): return int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and left.call(cb))):
+		if not called and sets.any(func(o): return o != cs and (o.get("arCallbacks", []) as Array).any(func(cb): return int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and left.call(cb))):
 			continue
 		for f in open[0].tScriptMessageMap.get("arEventFilters", []):
 			for pf in f.get("pMessageFilter", []):
@@ -1123,6 +1160,13 @@ func _own_talk() -> bool:
 					_talk(conv, "")
 					return true
 	return false
+
+
+## Whether what brings callback `uid` about has been done in the phase: another callback names it in its unk_9c1ea4f (the
+## thing used names the talk that follows, 526162 phase 85: 143 -> 127) and has had its event. HYPOTHESIS.
+static func is_called(phase: Dictionary, uid: int, had: Dictionary) -> bool:
+	return uid > 0 and phase.get("arCallbackSets", []).any(func(cs): return cs.get("arCallbacks", []).any(func(cb):
+		return int(cb.get("unk_9c1ea4f", 0)) == uid and int(cb.get("dwUID", -1)) != uid and int(had.get(int(cb.get("dwUID", -1)), 0)) >= maxi(1, int(cb.get("nNeeded", 1)))))
 
 
 # Event 18, an item obtained ("Zabierz ze zwłok Vani: ..."): no record says where the item lies. OURS: the thing used
@@ -1196,10 +1240,17 @@ func _stand_in_messages(uid: int) -> void:
 				continue
 			if int(mm.get("eEventType", -1)) != 36:
 				continue
+			if not auto and _sign_waits(uid, cb):
+				if not _message_waits:
+					print("quest: phase %d: the message of callback %d waits for what is shown in its place" % [uid, int(cb.dwUID)])
+				_message_waits = true      # _process asks again
+				continue
 			for f in mm.get("arEventFilters", []):
 				for pf in f.get("pMessageFilter", []):
 					if pf is Dictionary and String(pf.get("szString", "")) != "":
 						_post(36, {"string": String(pf.szString)})
+						if current != uid:
+							return
 
 
 # G9, ours: with `auto`, a phase still waiting after its walk takes the linked set that lacks
@@ -1550,6 +1601,7 @@ func _placed_for(uid: int) -> Dictionary:
 
 
 # A kill (event 0) of a named actor that does not stand in the scene: asked for once.
+var asks = null      # the small quest that asks by groups_wanted just now (side_quests.gd); null: this one
 signal groups_wanted(groups: Array, waves: bool)   # an actor group a phase waits for, nobody of it stands: its spawners put it out
 
 func _want_monsters(uid: int) -> void:
@@ -1890,6 +1942,42 @@ func _at_unplaced_area(cb: Dictionary, at: Vector3) -> bool:
 	return false
 
 
+# In the open world the place a phase keeps may lie outside the level area it waits for: "enter the Wailing Hills" (523697,
+# phase 208) keeps the dungeon's door, in the Dead Valley, the area of 752911 on its scenes' own grids begins further on.
+# There the hero goes on to the nearest place of the area one can walk to (OURS); where none is read within area_ground's
+# reach for quests.area_unread_wait seconds the area is entered where he stands (OURS).
+var _area_missed := -1
+func _on_to_area(cb: Dictionary, at: Vector3) -> bool:
+	if not _target_kept or target == Vector3.INF or target_world != world or not area_ground.is_valid() \
+			or at.distance_to(target) > Rules.num("quests.area_unplaced_reach", 8.0):
+		return false
+	for f in cb.get("tScriptMessageMap", {}).get("arEventFilters", []):
+		for pf in f.get("pMessageFilter", []):
+			var area: int = _sno(pf.get("snoLevelArea")) if pf is Dictionary else -1
+			if area <= 0 or area in areas_now:
+				continue
+			var spots: Array = area_ground.call(area, true)
+			if not spots.is_empty():
+				var Walk = load("res://viewer/scenes.gd")
+				var best: Vector3 = spots[0]
+				for i in mini(spots.size(), 4):
+					var on = Walk.in_walk_of(at, spots[i])
+					if on != null:
+						best = on
+						break
+				target = best
+				_target_kept = false
+				print("quest: phase %d: level area %d begins at %s, %.0f m from the place the phase keeps" % [current, area, best.snapped(Vector3.ONE * 0.1), best.distance_to(at)])
+				return true
+			if _area_missed < 0:
+				_area_missed = Time.get_ticks_msec()
+			elif Time.get_ticks_msec() - _area_missed > Rules.num("quests.area_unread_wait", 15.0) * 1000.0:
+				print("quest: phase %d: level area %d is nowhere near, entered at the phase's place (OURS)" % [current, area])
+				_post(50, {"level_area": area})
+				return true
+	return false
+
+
 ## The actors the quest has follow the hero: those its events 91 name (QuestPhase 217 of 577793: NPC_QST_Neyrelle_Follower).
 func followers() -> Array:
 	var out := []
@@ -1966,6 +2054,21 @@ func _awaited_foes() -> Array:
 				if int(a.get("actor", -1)) == actor and not a.get("dead", false) and a.get("node") != null and is_instance_valid(a.node):
 					out.append(a.node.position)
 	return out
+
+
+## Whether the phase waits for a death that may be this actor's, and it fell (at `when`) before the phase began: it is wanted
+## alive again (felled.gd). A kill that names no actor (a family, a group) may be anyone's.
+const Felled = preload("res://viewer/felled.gd")
+var _phase_since := 0.0
+func asks_death_of(actor: int, when: float) -> bool:
+	if when >= _phase_since:
+		return false
+	for cs in phases.get(current, {}).get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var type := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
+			if (type == 0 or type in GROUP_FELL) and int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)) and _actor_of(cb) in [-1, 0, actor]:
+				return true
+	return false
 
 
 func _matches(mm: Dictionary, params: Dictionary) -> bool:
@@ -2562,7 +2665,7 @@ func _process(_dt: float) -> void:
 			return
 		if _looked():
 			return
-		if _message_waits and _own_doing(current):
+		if _message_waits and _own_doing(current) and _message_due(current):
 			_stand_in_messages(current)
 			return
 	for cs in phases[current].get("arCallbackSets", []):
@@ -2581,6 +2684,8 @@ func _process(_dt: float) -> void:
 					return
 				continue
 			if type == 50 and tile_areas is Array and _look51 <= 0.0 and int(counts.get(int(cb.dwUID), 0)) == 0 and _at_unplaced_area(cb, at):
+				return
+			if type == 50 and tile_areas == null and _look51 <= 0.0 and int(counts.get(int(cb.dwUID), 0)) == 0 and _on_to_area(cb, at):
 				return
 			if type != 52 and type != 60 and type != 11 and not (type in USES) and type != 10 or not allowed(cb):
 				continue
@@ -2720,7 +2825,7 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 	var turned := {}   # node id -> [node, the basis it had]: who turned in this conversation
 	var kind := int(c.get("eConvType", 0)) if c is Dictionary else 0
 	var panel := kind in Talks.PANEL_KINDS
-	if c is Dictionary and int(c.get(CONV_IS_FILM, 0)) != 0 and await _film_of(conv, marker):
+	if is_film(c) and await _film_of(conv, marker):
 		return
 	talked[conv] = true
 	_post(10, {"conversation": conv, "marker": marker})
@@ -2742,9 +2847,15 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 	var cast := Acting.cast(c)
 	if said_by < 0:
 		_read_talks.erase(conv)
+	var staging: Dictionary = own.get("staging", {}) if Rules.flag("talks.staged", true) else {}
+	var ins := Staging.stand_ins(staging, c)
+	_stand_ins.merge(ins, true)
 	_clips_ahead(c)      # (not waited for: who has no clip yet begins to talk when it is there)
 	var risen := _rise(cast) if panel else []
 	var guard := 0
+	if panel and Staging.lead(staging, id) > 0.0:
+		_shoot(staging, id, true)
+		await get_tree().create_timer(Staging.lead(staging, id)).timeout
 	while nodes.has(id) and guard < 64:
 		guard += 1
 		var n: Dictionary = nodes[id]
@@ -2759,6 +2870,14 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 				var lset: Dictionary = ln.get("_set", ln)   # a set said as one line is its own set
 				var seconds := voiced + float(lset.get("flDurationAdjustment", 0.0)) if voiced > 0.0 else maxf(LINE_LEAST, text.length() / CHARS_PER_SECOND)
 				var acts := voiced if voiced > 0.0 else seconds
+				var set_id := int(lset.get("dwNodeID", -1))
+				var next := int(n.get("dwNextNodeID", -1))
+				var pause := Staging.pause(staging, set_id, next)
+				if pause >= 0.0 and voiced > 0.0:
+					seconds = voiced + pause
+				if panel:
+					_shoot(staging, set_id, false)
+					_shoot(staging, next, true, seconds)
 				if speaker != "Player" and not (_names.has("%d:Name" % speaker_sno) and _people_known()):
 					await _storage_free()
 				var who := "" if speaker == "Player" else _speaker_name(speaker_sno, speaker)
@@ -2778,6 +2897,8 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 						_acts(sa, lset, acts, cast, panel, turned)
 				if speaker == "Player":
 					_acts({}, lset, acts, cast, panel, turned)
+					if panel:
+						_hero_gesture(staging, set_id, acts)
 				if panel:
 					_heed(at, lset, cast, turned)
 				_reactions(lset, turned)
@@ -2789,12 +2910,18 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 				await get_tree().create_timer(seconds).timeout
 				if not panel and mine != _asides:
 					_turn_back(turned)
+					_stood_in(ins)
 					talked.erase(conv)
 					print("quest: conversation %d cut short by a newer one" % conv)
 					return
 		id = int(n.get("dwNextNodeID", -1))
 	heard[conv] = true
 	_turn_back(turned)
+	_stood_in(ins)
+	if panel:
+		_shots += 1      # what was still to come of it is not shot
+		if hero.has_method("look_to"):
+			hero.look_to(null, 1.0, float(staging.get("back", 0.0)))
 	line.emit("", "")
 	said.emit(kind, "", "", null)
 	if c is Dictionary and int(c.get("bFadeAtEnd", 0)) != 0:
@@ -2951,7 +3078,7 @@ func _read_ahead(conv: int) -> void:
 				women[actor] = Townsfolk.read_female(st, actor)
 				for label in ["Alt", "Name"]:
 					names["%d:%s" % [actor, label]] = String(st.text(actor, label))
-		return {"record": c, "texts": st.texts(conv), "names": names, "women": women})
+		return {"record": c, "texts": st.texts(conv), "names": names, "women": women, "staging": Staging.of(st, conv, c)})
 	_reading_talks.erase(conv)
 	_names.merge(read.names, true)
 	if _townsfolk == null:
@@ -3015,6 +3142,66 @@ func _talks_ahead(uid: int) -> void:
 		await _clips_ahead((_read_talks.get(conv, {}) as Dictionary).get("record"))
 
 
+# THE STAGING (talk_staging.gd). Actors who say a speaker's lines while a talk goes on whose group names them: used where
+# nobody of that speaker stands in the scene (docs/11_conversations.md CV10).
+var _stand_ins := {}      # speaker -> actor
+func _stood_in(ins: Dictionary) -> void:
+	for s in ins:
+		if _stand_ins.get(s, -1) == ins[s]:
+			_stand_ins.erase(s)
+
+
+# The camera's shots of a line set, those before its start (`ahead`; it starts in `starts_in` s, 0: they are due) or after.
+var _shots := 0      # the running talk's number for the shots that wait
+func _shoot(staging: Dictionary, line_set: int, ahead: bool, starts_in := 0.0) -> void:
+	if not Rules.flag("talks.camera", true) or not hero.has_method("look_to"):
+		return
+	for s in (staging.get("lines", {}).get(line_set, {}) as Dictionary).get("shots", []):
+		if (float(s.off) < 0.0) == ahead:
+			_shot(s, float(staging.lengths.get(s.observer, 0.0)), maxf(0.0, starts_in + float(s.off)))
+
+
+func _shot(s: Dictionary, length: float, wait: float) -> void:
+	var mine := _shots
+	if wait > 0.0:
+		await get_tree().create_timer(wait).timeout
+	if mine != _shots or not is_instance_valid(hero):
+		return
+	var node = hero
+	if int(s.to) != Staging.PLAYER:
+		node = _staged_node(int(s.to))
+	if node == null or (node as Node3D).position.distance_to(hero.position) > Rules.num("talks.camera_farthest", 15.0):
+		node = hero
+	var own: float = hero.play_length
+	hero.look_to(node, length / own if length > 0.0 and own > 0.0 else 1.0, float(s.long))
+
+
+# The one the group means by an actor: whoever says the lines of that actor's speaker.
+func _staged_node(actor: int):
+	var amb = hero.get("ambient")
+	if amb == null or not amb.has_method("_facts"):
+		return null
+	var speaker := int(amb._facts(actor).get("speaker", -1))
+	var a := _one_who_speaks(speaker) if speaker > 0 else {}
+	if a.is_empty() and amb.has_method("speaker_actor"):
+		a = amb.speaker_actor(actor, hero.position)
+	return a.get("node") if not a.is_empty() else null
+
+
+# What the hero does as he says a line set: the clips the group gives him by it.
+var _hero_part := {}      # the hero as an actor's entry
+func _hero_gesture(staging: Dictionary, line_set: int, seconds: float) -> void:
+	var view = hero.get("chunks")
+	if view == null or not ("play_actor" in view) or hero.get("moving") == true or not is_instance_valid(hero.get("model")):
+		return
+	for c in (staging.get("lines", {}).get(line_set, {}) as Dictionary).get("clips", []):
+		if int(c.by) == Staging.PLAYER:
+			if _hero_part.get("node") != hero.model:
+				_hero_part = {"actor": int(view.play_actor), "node": hero.model, "player": hero.player}
+			_speaks(_hero_part, seconds, c.ref)
+			return
+
+
 # The scene's actor who says a speaker's lines: he who goes with the hero before another of the same person that stands in a
 # layer, unless the phase names that one; {} when nobody has them.
 func _one_who_speaks(speaker: int) -> Dictionary:
@@ -3022,6 +3209,8 @@ func _one_who_speaks(speaker: int) -> Dictionary:
 	if amb == null or not amb.has_method("speaker_actor"):
 		return {}
 	var other: Dictionary = amb.speaker_actor(speaker, hero.position)
+	if other.is_empty() and _stand_ins.has(speaker):
+		other = amb.speaker_actor(int(_stand_ins[speaker]), hero.position)
 	if not other.is_empty() and not other.get("with_hero", false) and has_to_do_with(other):
 		return other
 	for a: Dictionary in amb.actors:
@@ -3113,6 +3302,9 @@ func _turns_to(a: Dictionary, to, turned: Dictionary, told := false) -> void:
 	if Vector2(way.x, way.y).length() < 0.05:
 		return
 	var node := who as Node3D
+	# aThreshold of ObjectTurnToFace, 25 degrees in every talk's group. HYPOTHESIS: within it only the head turns
+	if absf(angle_difference(atan2(node.transform.basis.x.y, node.transform.basis.x.x), atan2(way.y, way.x))) < deg_to_rad(Rules.num("talks.turn_from", 25.0)):
+		return
 	if not turned.has(node.get_instance_id()):
 		turned[node.get_instance_id()] = [node, node.transform.basis, a.get("with_hero", false)]
 	print("quest: %s turns to %s" % ["the hero" if a.is_empty() else String(node.name), "the hero" if to == hero else String((to as Node3D).name)])
@@ -3317,7 +3509,12 @@ func _speaker_name(sno: int, fallback: String) -> String:
 # A conversation that is a cutscene's: its lines are said in the film, the effect group "Conv_<its name>", as the vision
 # after the blood petals (813403 QST_Frac_Pro_Taiga_Cine_PFV, group 939058, 240 s). ConversationDefinition.unk_e1d8535 marks
 # them: 1 for all 89 with "Cine" in the name, for 4 of 300 others looked at. False when there is no film: it is said as any other.
-const CONV_IS_FILM := "unk_e1d8535"
+# So is one that opens or closes an act (bBookendConversation: 14, 6 of them without the other field, each of those with a
+# camera of its own but one).
+const CONV_IS_FILM := ["unk_e1d8535", "bBookendConversation"]
+
+static func is_film(c) -> bool:
+	return c is Dictionary and CONV_IS_FILM.any(func(k): return int((c as Dictionary).get(k, 0)) != 0)
 signal _film_over
 
 func _film_of(conv: int, marker: String) -> bool:
@@ -3336,6 +3533,7 @@ func _film_of(conv: int, marker: String) -> bool:
 		return false
 	print("quest: conversation %d is the cutscene %d" % [conv, eg])
 	talked[conv] = true
+	_post(10, {"conversation": conv, "marker": marker})      # (it begins, as any other talk)
 	var was: bool = hero.controlled
 	hero.controlled = false   # while the film is read too
 	cutscene.emit.call_deferred(eg)

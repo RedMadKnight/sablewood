@@ -1,11 +1,15 @@
 extends SceneTree
 ## What the phases of the chains' quests wait for that the game cannot give, or guesses (docs/11 QD4m), without a window.
-##   godot --headless --path . --script res://viewer/checks/audit_quests.gd -- <game folder> <definitions.json> [out.json]
+##   godot --headless --path . --script res://viewer/checks/audit_quests.gd -- <game folder> <definitions.json> [out.json, - for none] [quest,quest: only those]
 ## Every callback of a phase that can be reached is put to the questions below; a quest counts once a question. "leads":
 ## only callbacks of sets that lead on, or of the phase that ends the quest: without those the quest stands still.
 const Chains = preload("res://viewer/quest_chains.gd")
 const Gates = preload("res://viewer/world_gates.gd")
 const Conditions = preload("res://viewer/quest_conditions.gd")
+const Acting = preload("res://viewer/talk_acting.gd")
+const Staging = preload("res://viewer/talk_staging.gd")
+var Followers = null    # followers.gd: loaded once the tree stands (it names the autoload Game)
+var Runner = null       # quest_runner.gd, as that
 const THREADS := 3
 # the events quest_runner.gd, side_quests.gd and prologue.gd tell the quest in play
 const TOLD := [0, 2, 5, 8, 10, 11, 13, 14, 18, 21, 23, 32, 36, 41, 42, 43, 45, 46, 49, 50, 51, 52, 53, 57, 60, 66, 71, 72, 73, 74, 75, 78, 83, 84, 92]
@@ -19,6 +23,7 @@ const FELLS := [0, 2, 5, 45, 46]
 var game := ""
 var defs := ""
 var stores := []
+var only := {}          # quests asked for by number; {}: all
 var t0 := Time.get_ticks_msec()
 var quests := {}        # id -> {rec, name, type, done, world, sets, order}
 var sets := {}          # marker set -> what it holds (_read_set)
@@ -37,10 +42,15 @@ static func _first(v) -> Dictionary:
 	return v[0] if v is Array and not v.is_empty() and v[0] is Dictionary else {}
 
 
-func _init() -> void:
+func _initialize() -> void:
+	await process_frame
+	Followers = load("res://viewer/followers.gd")
+	Runner = load("res://viewer/quest_runner.gd")
 	var a := OS.get_cmdline_user_args()
 	game = a[0]
 	defs = a[1]
+	for x in (a[3] if a.size() > 3 else "").split(",", false):
+		only[int(x)] = true
 	_each(range(THREADS), func(_s, i):
 		var s = ClassDB.instantiate("SwStorage")
 		s.open(game)
@@ -58,9 +68,10 @@ func _init() -> void:
 	_say("%d marker sets" % sets.size())
 	_places()
 	_read_bodies()
+	_read_casts()
 	for id in quests:
 		_judge(id)
-	_report(a[2] if a.size() > 2 else "")
+	_report(a[2] if a.size() > 2 and a[2] != "-" else "")
 	quit()
 
 
@@ -125,7 +136,7 @@ func _read_quests() -> void:
 			var s := int(chains[c].steps[i])
 			if s > 0 and not ids.has(s):
 				ids[s] = {"type": int(chains[c].type), "done": (chains[c].steps as Array).slice(0, i), "order": ids.size()}
-	_each(ids.keys(), func(st, id):
+	_each(ids.keys().filter(func(id): return only.is_empty() or only.has(id)), func(st, id):
 		var r = JSON.parse_string(st.record_json(id))
 		if r is Dictionary and not (r.get("arQuestPhases", []) as Array).is_empty():
 			lock.lock()
@@ -291,6 +302,7 @@ func _read_sets() -> void:
 # As the game has them: the markers of each layer (its prefabs' too) by "set:id", the scenes of the worlds, and for what
 # none of a quest's layers has the marker sets that name it.
 var laid := {}          # layer -> {"set:id": sno}
+var spots := {}         # layer -> [[set, id, sno, place]]: its actors' markers where they stand
 var needs := {}         # number (an actor's or a group's) -> [marker sets of no scene, scenes' layers]
 
 func _places() -> void:
@@ -308,10 +320,14 @@ func _places() -> void:
 						worlds[_sno(pf.snoWorld)] = true
 	_each(tops.keys(), func(st, ms):
 		var by := {}
+		var at := []
 		for m in st.marker_sets_layout(PackedInt32Array([ms])).get("markers", []):
 			by["%d:%d" % [int(m.layer), int(m.id)]] = int(m.sno)
+			if m.get("position") is Vector3:
+				at.append([int(m.layer), int(m.id), int(m.sno), m.position])
 		lock.lock()
 		laid[ms] = by
+		spots[ms] = at
 		lock.unlock())
 	_say("%d layers laid" % laid.size())
 	worlds.erase(-1)
@@ -436,6 +452,8 @@ func _judge(id: int) -> void:
 			var leads: bool = not (cs.get("ptLink", []) as Array).is_empty() or ends != 0
 			for cb in cs.get("arCallbacks", []):
 				_judge_one(st, q, id, u, cb, leads, followers)
+				if _type(cb) in TALKS:
+					_judge_cast(st, q, id, u, cb, leads)
 
 
 func _judge_one(st, q: Dictionary, id: int, u: int, cb: Dictionary, leads: bool, followers: Array) -> void:
@@ -551,6 +569,121 @@ func _judge_body(st, id: int, u: int, cb: Dictionary, leads: bool, actor: int) -
 		_note("target of event %d has %s" % [_type(cb), _bodies[actor]], id, u, cb, leads, [actor, String(st.sno_info(actor).get("name", ""))])
 
 
+# Who speaks in a talk (docs/11_conversations.md CV10): its line sets' snoSpeaker, and the actors its effect group
+# "Conv_<its name>" takes from the world (AddObject, eAddType 3) or adds itself.
+const PLAYER := 47844
+const FAR_TO_TALK := 25.0    # m (OURS)
+var seen_casts := 0
+var _casts := {}        # conversation -> {speakers: {sno: name}, film, from_world: {actor: name}, group}
+var _speaks := {}       # actor -> its speaker (ActorDefinition.ptVOData.snoSpeaker), -1: none
+func _read_casts() -> void:
+	var ask := {}
+	for id in quests:
+		for u in quests[id].reached:
+			for cb in _callbacks(quests[id].phases[u]):
+				if _type(cb) in TALKS:
+					for pf in _filters(cb):
+						if _sno(pf.get("snoConversation")) > 0:
+							ask[_sno(pf.snoConversation)] = true
+	var groups := {}
+	for e in stores[0].toc_entries(14):
+		if String(e.name).begins_with("Conv_"):
+			groups[String(e.name)] = int(e.id)
+	_each(ask.keys(), func(st, conv):
+		var out := {"speakers": {}, "film": false, "from_world": {}, "group": -1}
+		var c = JSON.parse_string(st.record_json(conv))
+		if c is Dictionary:
+			out.film = Runner.is_film(c)
+			for e in Acting.cast(c):
+				if int(e.speaker.sno) != PLAYER:
+					out.speakers[int(e.speaker.sno)] = String(e.speaker.get("name", ""))
+		out.group = int(groups.get("Conv_" + String(st.sno_info(conv).get("name", "")), -1))
+		var g = JSON.parse_string(st.record_json(out.group)) if out.group > 0 else null
+		out["ins"] = Staging.stand_ins(Staging.read(g, c), c)
+		for e in (g.get("ptEffects", []) if g is Dictionary else []):
+			for t in (e.get("tMsgTriggeredEvents", {}) as Dictionary).get("ptTriggerEvent", []):
+				if String(t.get("__type", "")) == "TriggerEventAddObject" and int(t.get("eAddType", 0)) == 3 and _sno(t.get("snoname")) > 0:
+					out.from_world[_sno(t.snoname)] = String(t.snoname.get("name", ""))
+		lock.lock()
+		_casts[conv] = out
+		lock.unlock())
+	var actors := {}
+	for id in quests:
+		var q: Dictionary = quests[id]
+		_in_layers(q, 0)
+		for n in q.have:
+			actors[n] = true
+		for f in (q.rec.get("arFollowers") if q.rec.get("arFollowers") is Array else []):
+			actors[_sno(f.get("snoActor"))] = true
+	for conv in _casts:
+		actors.merge(_casts[conv].from_world)
+	# (a person's records only: the names of the rest say what they are)
+	_each(actors.keys(), func(st, n):
+		var nm := String(st.sno_info(n).get("name", "")) if n > 0 and n < 0x80000000 else ""
+		if nm == "" or not int(st.sno_info(n).get("group", -1)) == 1 or not nm.to_lower().contains("npc") and not nm.contains("QST") and not nm.contains("_Unique") and not nm.contains("igc") and not nm.contains("IGC"):
+			return
+		var r = JSON.parse_string(st.record_json(n))
+		var says := -1
+		for x in (r.get("ptVOData") if r is Dictionary and r.get("ptVOData") is Array else []):
+			if x is Dictionary and _sno(x.get("snoSpeaker")) > 0:
+				says = _sno(x.snoSpeaker)
+		lock.lock()
+		_speaks[n] = says
+		lock.unlock())
+	_say("%d talks' casts, %d persons" % [_casts.size(), _speaks.size()])
+
+
+# Each speaker of a talk is to stand in the scene of its phase: in a layer whose condition holds, or as a follower who is
+# out in it. A film adds those it lacks (igc_player.gd in_world).
+func _judge_cast(st, q: Dictionary, id: int, u: int, cb: Dictionary, leads: bool) -> void:
+	var conv := -1
+	for pf in _filters(cb):
+		conv = maxi(conv, _sno(pf.get("snoConversation")))
+	var cast: Dictionary = _casts.get(conv, {})
+	if cast.is_empty():
+		return
+	var out: Dictionary = Followers.of_phase(q.rec, u)
+	if cast.film:
+		if cast.group <= 0:
+			_note("a film without its effect group", id, u, cb, leads, conv)
+		return
+	var at := Vector3.INF       # where the talk is
+	for k in Conditions.targets(cb):
+		for ms in q.layers:
+			for e in spots.get(ms, []):
+				if "%d:%d" % [e[0], e[1]] == k:
+					at = e[3]
+	seen_casts += 1
+	for speaker in cast.speakers:
+		var those: Array = _speaks.keys().filter(func(n): return _speaks[n] == speaker or n == speaker)
+		if (cast.ins as Dictionary).has(speaker):      # (the actor the talk's group has say those lines)
+			those.append(int(cast.ins[speaker]))
+		if those.any(func(n): return out.has(n)):
+			continue
+		var how := ""
+		var near := INF
+		for ms in q.layers:
+			for e in spots.get(ms, []):
+				if not (int(e[2]) in those):
+					continue
+				var set_of: Dictionary = sets.get(int(e[0]), {})
+				var shut := [set_of.get("condition", -1), set_of.get("markers", {}).get(int(e[1]), {}).get("shown_if", -1)].filter(func(c): return int(c) > 0 and not st.condition_holds(int(c)))
+				if shut.is_empty():
+					how = "stands"
+					if at != Vector3.INF:
+						near = minf(near, (e[3] as Vector3).distance_to(at))
+				elif how == "":
+					how = "hidden"
+		if how != "stands" and q.line.any(func(ms): return sets.get(ms, {}).get("out", {}).keys().any(func(n): return n in those)):
+			how = "put out by a spawner"
+		if how == "stands" and near < INF and near > FAR_TO_TALK:
+			_note("speaker of a talk stands far from it", id, u, cb, leads, [conv, cast.speakers[speaker], roundi(near)])
+		if how != "stands":
+			var ever := (q.rec.get("arFollowers", []) as Array).any(func(f): return _sno(f.get("snoActor")) in those) if q.rec.get("arFollowers") is Array else false
+			_note("speaker of a talk: %s%s" % ["in no layer" if how == "" else how, ", a follower not out in the phase" if ever else ""], id, u, cb, leads,
+				[conv, String(st.sno_info(conv).get("name", "")), cast.speakers[speaker], cast.from_world.values()])
+
+
 # The ways into world `w` in the quest's layers, and whether one of them is open in the phase in play (or the one before).
 func _judge_way(st, q: Dictionary, id: int, u: int, cb: Dictionary, leads: bool, w: int) -> void:
 	_in_layers(q, 0)
@@ -590,6 +723,7 @@ func _report(to: String) -> void:
 		var from: Dictionary = f.leads if not f.leads.is_empty() else f.all
 		var eg := from.keys().slice(0, 3).map(func(id): return "%d:%d:%d %s" % [id, from[id][0][0], from[id][0][1], str(from[id][0][3])])
 		print("%3d (%d) /%3d; %3d /%3d; %s; %s" % [f.leads.size(), f.leads.keys().filter(func(id): return quests[id].type == 1).size(), f.all.size(), n[0], n[1], k, " | ".join(eg)])
+	print("%d talks asked who speaks in them" % seen_casts)
 	if to != "":
 		FileAccess.open(to, FileAccess.WRITE).store_string(JSON.stringify(found, " "))
 	_say("done")

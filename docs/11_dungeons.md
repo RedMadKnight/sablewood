@@ -61,6 +61,8 @@ For a tile larger than one cell, the exit on a side is put on the cell-sized seg
 
 **Which part of a long edge is the exit.** On an edge of 64 m or more, the exit is the 32 m part with the most floor of the tile's largest region. Where that region does not come to the edge at all, the part whose map is open there is taken: the way into the Necropolis of the Firstborn (`Ancients_Blood_POI_Entrance_CSD_Frac_Underworld_AncientMausoleum`, x-) lies at 44 to 52 m, not in the first 32 m.
 
+**A one-cell tile's exits by its map.** Of the 2,015 one-cell tiles 1,880 have the exits their minimap mask shows open. 23 show fewer than the record says, and their names agree with the map: `Raid_Khazra_POI_EndCap_N_01` (type 15) shows N alone, two of the three rooms of `CSD_Scos_Hills_WeepingCairns` (type 15) show E and W. HYPOTHESIS: 15 is what the field holds when nobody set it. A side the map shows shut is no exit (`tileexits` of `swsurvey` prints both).
+
 **The exits' heights.** A tile's floor at an exit is found on its walk grid. The standing places are joined into regions, and only places where the map shows the tile count. HYPOTHESIS: tiles are built with their exits at height 0, and a transition tile (`TR8`) is left 8 m higher or lower. So of the regions at the exits, the one nearest to 0 is the floor. This leaves out the Monastery's backdrop and the walkable roofs 8 m over the halls of Kor Valar, both larger than the floor itself. For the exit of a transition that its floor does not reach (the way there is a climb), the region nearest to 8 m off counts. A side the chosen region does not touch belongs to another floor. There, a proper region at a height near 0 goes first, then a gallery above 0, then a scrap near 0 (a porch behind a closed door), and what lies below comes last (OURS). `Ancients_Blood_FLEX_POI_CentralChamber_01` shows why: it is entered at 0.5 m from x-, at 13 m from x+ and at 8.5 m from both other sides, over a hollow 4 m down. The quest's own trigger stands on the 12 m gallery.
 
 **How much of a dungeon can be walked to** (13 dungeons, 2 seeds each, from the entrance to every tile): all tiles in 9 of them, and all but one to three in the others.
@@ -88,11 +90,13 @@ A grid of 32 m cells. Cell (i, j) lies at x = 32 i, y = 32 j, and tiles are plac
 
 **A room behind a portal.** A room of the quest whose layers hold both a start with an entrance name of its own and a portal into the same world is come to by portal alone. OURS: it stands four cells beside all the rest, with dead ends of its own set behind its exits, and its heights are counted from itself. So the crypt of the Illusion Woods (536086) no longer touches the snowy wood.
 
-**A dungeon's own rooms.** Some worlds list a pool with a single tile beside the common pools: `CSD_Frac_GaleValley_OldMines` has pool 763488 (the ambush tunnel) and 787899 (the last room). Those rooms hold the markers its quest names. OURS: such a tile is always placed, and so is every tile whose layer the quest in play names (`must` of `dungeon_layout`). A room with one exit is the end room when the dungeon has no boss room, else it goes beside the main path; a one-cell room with more exits goes on a path cell with the same links. The first attempt has 400 tries; if none places them all, the layout is made without this rule.
+**A dungeon's own rooms.** Some worlds list a pool with a single tile beside the common pools: `CSD_Frac_GaleValley_OldMines` has pool 763488 (the ambush tunnel) and 787899 (the last room). Those rooms hold the markers its quest names. OURS: such a tile is always placed, and so is every tile whose layer the quest in play names (`must` of `dungeon_layout`). A room with one exit is the end room when the dungeon has no boss room, else it goes beside the main path; a one-cell room with more exits goes on a path cell with the same links. The first attempt has 400 tries; if none places them all, a room may open ways the path has not at its cell, each with a dead end behind it (a room with an exit on every side, and a path seldom crosses itself); only then is the layout made without this rule.
 
 **The rooms a quest leads through.** A quest may name several rooms of one dungeon, and one tile twice: 486212 goes through `Ancients_Ruins_NS_POI_HoldoutTunnel_01` with the layer of the petals, later through the same tile with that of the holdout. A room is therefore a tile with one label on. A place may also be told by an actor group alone (events 10, 11, 32, 52, 60 and 78): then the layers of the world's tiles that name the group are looked up, and the room is the first whose scene is in the world's pools. OURS: the rooms stand one after another along the main path in the order the quest's phases first name their markers. The side one comes in or leaves by is that of the edge the door named in the phase stands at (a door opened with no later marker of the room behind it is the way out). Two standings of a tile are told apart by a variant in the high byte of the scene's number, which no SNO reaches.
 
 **A layer its scene does not list.** 977404, `Ancients_Ruins_EW_POI_HoldoutTunnel_01 (CSD_Frac_Underworld_AncientCity_Holdout)`, holds the person and the doors of 486212 and is not in `arLayers` of scene 613452. OURS: a marker set named "<scene> (<layer>)" with the room's label is laid with the room.
+
+**A layer that places what a quest comes to.** An event 52 or 60 may name an actor alone: `CSD_Exit_Trigger` (579840) of 523697, phase 205. It stands on the four entrance tiles of the Weeping Cairns, in layers `Cave_Root_<side>_Entrance_01 (CSD_Scos_WeepingCairns_ExitTrigger)` under one label that no other record names. OURS: when all the tiles' layers that place such an actor carry one and the same label, those layers are on (`world_gates.gd` `layers_awaited`). An actor under several labels, or on a layer without one, turns nothing on. The exits of 577793 (`CSD_Frac_GaleValley_IllusionWoods_Exit`) are found by the same rule.
 
 **Prefabs beside their tile.** A labelled layer of a tile may put a prefab outside the tile: the avalanche that shuts a way beside Neyrelle's clearing stands 16 m past the edge of `Frac_Pine_NE_01`, where the layer was made for one fixed neighbour. OURS: in a world of tiles, a prefab of a labelled layer more than 2 m outside its tile is left out, else it may stand across the way of the tile that happens to be there.
 
@@ -134,10 +138,10 @@ An example from `DGN_Step_ForgottenDepths` (447131), seed 7, path length 14:
 
 `dungeons <defs> 5` runs the generator with seeds 1–5 on all 804 worlds that have tile pools:
 
-- **3,993 of 4,020 runs give a layout**. Over all runs, 124,564 joints are checked: none is wrong and no exit is left open.
+- **3,993 of 4,020 runs give a layout**. Over all runs, 123,676 joints are checked: none is wrong and no exit is left open.
 - Modes of the good runs:
-  - full layout: 3,805;
-  - without its own rooms: 25;
+  - full layout: 3,815;
+  - its own rooms with ways opened for them: 15;
   - without branches: 13;
   - end room on the entrance: 150;
   - single room: 15.

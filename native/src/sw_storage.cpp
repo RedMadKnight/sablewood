@@ -2460,6 +2460,7 @@ void SwStorage::set_quest_progress(Dictionary progress) {
 	sw::game::QuestProgress next = progress_of(progress);
 	std::lock_guard<std::mutex> lock(condition_lock_);
 	progress_ = std::move(next);
+	progress_.open = conditions_open_;
 	condition_cache_.clear();
 	use_progress_ = !progress_.quests.empty();
 }
@@ -2495,15 +2496,17 @@ bool SwStorage::condition_holds(int id) {
 void SwStorage::open_conditions(const PackedInt32Array &conditions) {
 	std::lock_guard<std::mutex> lock(condition_lock_);
 	conditions_open_ = std::set<int32_t>(conditions.ptr(), conditions.ptr() + conditions.size());
+	progress_.open = conditions_open_;
+	condition_cache_.clear();   // (one put together of two may hold now)
 }
 
 Dictionary SwStorage::conditions_with(const PackedInt32Array &conditions, Dictionary progress) {
 	Dictionary out;
-	const sw::game::QuestProgress with = progress_of(progress);
+	sw::game::QuestProgress with = progress_of(progress);
 	std::set<int32_t> open;
 	{
 		std::lock_guard<std::mutex> lock(condition_lock_);
-		open = conditions_open_;
+		open = with.open = conditions_open_;
 	}
 	for (int64_t i = 0; i < conditions.size(); ++i) {
 		const int32_t id = conditions[i];

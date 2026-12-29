@@ -326,7 +326,12 @@ static func _marker_sets_in(v, out: Array = []) -> Array:
 static func _named_sets(id: int) -> Array:
 	var out := []
 	for q in _quests_ahead(id):
-		_marker_sets_in(JSON.parse_string(Game.storage.record_json(int(q))), out)
+		var rec = JSON.parse_string(Game.storage.record_json(int(q)))
+		_marker_sets_in(rec, out)
+		var more: Dictionary = Game.kept_as("awaited_layers_%d" % int(q), "1", func(): return {"sets": Gates.layers_awaited(Game.storage, [rec])})
+		for ms in more.sets:
+			if not (ms in out):
+				out.append(ms)
 	return out
 
 
@@ -428,6 +433,7 @@ static func _read_plan(id: int, in_world := -1, entrance := 0) -> Dictionary:
 				zones.append(x)
 	var layers := PackedInt32Array()
 	var names := []
+	var listed := {}            # the sets the subzones list for this world
 	var other_worlds := {}      # sets the subzones list for other worlds only: not put down in this one
 	for zone in zones:
 		var z = JSON.parse_string(Game.storage.record_json(zone))
@@ -441,6 +447,7 @@ static func _read_plan(id: int, in_world := -1, entrance := 0) -> Dictionary:
 					continue
 				layers.append(_sno(w.get("snoMarkerSet")))
 				names.append(nm)
+				listed[_sno(w.get("snoMarkerSet"))] = true
 	# and every marker set the quest itself names (its people's layers, e.g. "(Frac_Prologue_Village_A)",
 	# are not among the subzone's)
 	var elsewhere := _sets_elsewhere(q, p.world)
@@ -470,6 +477,34 @@ static func _read_plan(id: int, in_world := -1, entrance := 0) -> Dictionary:
 					layers.append(ms)
 					names.append(nm)
 		break
+	# A set the quest names that another of these holds as a prefab stands there, turned and moved by its marker: put down by
+	# itself too it lay at its own numbers, near 0, 0 (847855, the holdout by the cairns that 547619 holds: half its ghosts
+	# came out 2 km away, and the quest's mark led there).
+	# Their markers are told to the quest from where they stand.
+	var held_read: Dictionary = Game.kept_as("held_sets_%d" % id, "2:%s:%s" % [str(layers).md5_text(), str(p.world)], func():
+		var known := {}
+		var all_held := {}
+		var marks := {}
+		for ms in layers:
+			var its: Array = Gates.held_sets(Game.storage, ms, known)
+			for one in its:
+				all_held[one] = true
+			var named := its.filter(func(one): return one in layers and not listed.has(one))
+			if named.is_empty():
+				continue
+			var d := Gates.blank()
+			Gates.collect(Game.storage, ms, Transform3D.IDENTITY, d)
+			for k in d.markers:
+				if int(String(k).get_slice(":", 0)) in named and not marks.has(k):
+					marks[k] = d.markers[k]
+		return {"held": all_held.keys(), "marks": marks})
+	var held: Array = held_read.held
+	for i in range(layers.size() - 1, -1, -1):
+		if layers[i] in held and not listed.has(layers[i]):
+			print("prologue: set %d %s stands in another as a prefab: not put down by itself" % [layers[i], names[i]])
+			layers.remove_at(i)
+			names.remove_at(i)
+	p["held_sets"] = held.filter(func(one): return not listed.has(one))
 	p.layers = layers
 	# every layer marker by "set:id" (quests name markers so)
 	var mk := {}
@@ -508,6 +543,7 @@ static func _read_plan(id: int, in_world := -1, entrance := 0) -> Dictionary:
 		var key := "%d:%d" % [int(m.layer), int(m.id)]
 		if not mk.has(key):
 			mk[key] = {"position": m.position, "sno": int(m.sno), "name": String(Game.storage.sno_info(int(m.sno)).get("name", ""))}
+	mk.merge(held_read.marks)
 	mk.merge(Gates.scene_markers(Game.storage, int(p.world), q))
 	p.markers = mk
 	# the conditions of its callbacks, and those that hide the ones it waits for (quest_conditions.gd)
@@ -553,7 +589,7 @@ func _start(p: Dictionary) -> void:
 	# the world that stood may be an earlier quest's (this one went on in it): its layers too
 	var with_saved := PackedInt32Array(p.layers)
 	for x in (place.get("layers", []) as Array):
-		if not (int(x) in with_saved):
+		if not (int(x) in with_saved) and not (int(x) in p.get("held_sets", [])):
 			with_saved.append(int(x))
 	p.layers = with_saved
 	var ws: Vector3 = place.get("from", p.start)
@@ -599,6 +635,25 @@ func _step(what: String) -> void:
 	_step_at = Time.get_ticks_msec()
 
 
+# Who goes with the hero in any phase of the quest is read under the loading picture: asked for when the world was shown, he
+# waited behind the panels' and the pictures' reading, and Yorin came 21 s after the hero, who stood at the gate by then.
+func _followers_ahead() -> void:
+	if not Rules.flag("followers.on", true) or quest <= 0:
+		return
+	while Game.busy:
+		await Game.first_turn
+		await get_tree().process_frame
+	if view == null or not is_instance_valid(view):
+		return
+	var q = JSON.parse_string(Game.storage.record_json(quest))
+	var who := {}
+	for f in (q.arFollowers if q is Dictionary and q.get("arFollowers") is Array else []):
+		if f is Dictionary and _sno(f.get("snoActor")) > 0:
+			who[_sno(f.snoActor)] = true
+	if not who.is_empty():
+		await view.warm_now(who.keys())
+
+
 # The scripted opening and the quest: its phases in order (quest_runner.gd), the objective at the
 # top left, conversations as subtitles at the bottom.
 func _opening() -> void:
@@ -618,6 +673,7 @@ func _opening() -> void:
 		population = Population.new()
 		add_child(population)
 		population.zone_entered.connect(_zone_layers)
+		SaveGame.attach("population", population)   # its groups that were killed
 	population.tiles = func(): return tiles.get("chunks", [])
 	population.begin(view, func(): return runner.areas_now if runner != null and is_instance_valid(runner) else [],
 		func(): return view.hero == null or not bool(view.hero.get("controlled")))
@@ -689,7 +745,11 @@ func _opening() -> void:
 	_step("the rest of the things' setup")
 	var built := Time.get_ticks_msec()
 	await get_tree().process_frame
+	await _followers_ahead()      # (not earlier: the screens of the world before are gone only now)
 	await get_tree().process_frame
+	if view == null or not is_instance_valid(view) or view.hero == null or not is_instance_valid(view.hero):
+		return
+	_step("those who go with the hero")
 	# The quest first: it says whether a cutscene comes before the play (_igc_pending). Then the
 	# loading picture stays until the cutscene's first frame (_start_igc takes it down): the world
 	# with the hero standing in it was seen for seconds before the cutscene that wakes him.
@@ -2346,6 +2406,10 @@ func _run_quest(first := false) -> void:
 	runner.world_wanted.connect(_on_world_wanted)
 	runner.monster_wanted.connect(_on_monster_wanted)
 	runner.foe_fell.connect(_on_foe_fell)
+	if view.ambient != null:
+		view.ambient.brings_back = func(who: int, when: float): return runner != null and is_instance_valid(runner) and runner.asks_death_of(who, when)
+		if not view.ambient.still_felled.is_connected(_on_still_felled):
+			view.ambient.still_felled.connect(_on_still_felled)
 	runner.thing_wanted.connect(func(actor, at): view.place_foe(actor, at, 0, Callable()))
 	runner.groups_wanted.connect(_on_groups_wanted)
 	runner.encounter_wanted.connect(_on_encounter_wanted)
@@ -3032,6 +3096,12 @@ func _progress(phase: int) -> Dictionary:
 	return d
 
 
+# One who fell before lies in a part of the world read again: what stood by him (W3g) goes there too.
+func _on_still_felled(who: int, at: Vector3) -> void:
+	if runner != null and is_instance_valid(runner):
+		runner._foe_marker_fell(who, at)
+
+
 func _on_foe_fell(marker_set: int, marker: int) -> void:
 	if tiles.is_empty():
 		return
@@ -3652,6 +3722,12 @@ func _on_groups_wanted(groups: Array, waves: bool, again := false) -> void:
 	if not _encounters.is_empty():
 		sets.push_front(_encounters.duplicate())
 	v.spawn_phase = int(who.current)
+	# a small quest's waves end with its own phase (848427, phase 5: ten ghosts, then those left are to fall)
+	var going := Callable()
+	if who.asks != null:
+		var small: WeakRef = weakref(who.asks)
+		var its := int(who.asks.current)
+		going = func(): return small.get_ref() != null and int(small.get_ref().current) == its
 	while who != null and is_instance_valid(who) and v != null and is_instance_valid(v) and v == view:
 		if v.spawn_groups(sets, groups, func(made):
 				if is_instance_valid(who):
@@ -3661,7 +3737,7 @@ func _on_groups_wanted(groups: Array, waves: bool, again := false) -> void:
 					who.things_placed(made)
 					who.monster_placed()
 					if (made as Array).is_empty() and not waves:
-						who.groups_missing(groups), waves):
+						who.groups_missing(groups), waves, going):
 			return
 		await get_tree().process_frame
 
@@ -3941,7 +4017,7 @@ func _areas_of(p: Vector3) -> Array:
 const AREA_FAR := 150.0   # ours: m to each side looked at
 const AREA_STEP := 5.0
 
-func _area_ground(area: int) -> Array:
+func _area_ground(area: int, nearest := false) -> Array:      # `nearest`: those nearest to the hero first
 	if view == null or not is_instance_valid(view) or view.get("area_sound") == null or not is_instance_valid(view.area_sound) or view.hero == null:
 		return []
 	var from: Vector3 = view.hero.position
@@ -3958,7 +4034,7 @@ func _area_ground(area: int) -> Array:
 					mid += f
 	if out.is_empty():
 		return out
-	mid /= out.size()
+	mid = from if nearest else mid / out.size()
 	out.sort_custom(func(a, b): return mid.distance_squared_to(a) < mid.distance_squared_to(b))
 	return out.slice(0, 12)
 

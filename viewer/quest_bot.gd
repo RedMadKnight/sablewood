@@ -606,6 +606,8 @@ func _walk(hero, r, dt: float) -> void:
 		_asked = 0.0
 		_trod.clear()
 	var d: float = hero.position.distance_to(at)
+	if play._changing:
+		_still = 0.0        # he went into a way: the world behind it is being read
 	if hero.far_target != Vector3.INF and not hero._far_way.ready and Game.busy:
 		_still = 0.0        # the map of the way is being read
 	if hero.far_target != Vector3.INF and not hero.moving and hero.far_ahead != Vector3.INF and Game.busy and hero.chunks.chunk_missing_at(hero.far_ahead):

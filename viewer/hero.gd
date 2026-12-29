@@ -175,7 +175,7 @@ var _chasing := false      # the path walked is the chase's own (dropped when th
 var hold_attack := false   # a scripted run's stand-in for the held button
 
 func _in_reach(a: Dictionary) -> bool:
-	return (a.node as Node3D).position.distance_to(position) - float(a.radius) <= float(basic_attack.get("reach", 1.0)) + radius
+	return Reach.apart((a.node as Node3D).position, position) - float(a.radius) <= float(basic_attack.get("reach", 1.0)) + radius
 
 
 func _strike_if_near(dt := 0.0) -> bool:
@@ -492,7 +492,7 @@ func _aimed(reach: float) -> Dictionary:
 
 
 func _gap(a: Dictionary) -> float:
-	return (a.node as Node3D).position.distance_to(position) - float(a.radius)
+	return Reach.apart((a.node as Node3D).position, position) - float(a.radius)
 
 
 func _pad_primary() -> void:
@@ -814,7 +814,7 @@ func attack(use := {}, clip := "attack", at := {}) -> bool:
 		at = _aimed(reach)
 	var a: Dictionary = ambient.target_near(position, reach)
 	# the foe a click named, when it is in reach, rather than the nearest one
-	if not at.is_empty() and ambient.harmable(at) and (at.node as Node3D).position.distance_to(position) - float(at.radius) <= reach:
+	if not at.is_empty() and ambient.harmable(at) and Reach.apart((at.node as Node3D).position, position) - float(at.radius) <= reach:
 		a = at
 	if a.is_empty() and bodies != null:
 		# no actor in reach: a thing beside him that a blow destroys (ours)
@@ -900,6 +900,7 @@ func _on_grid_changed() -> void:
 
 
 const Pool = preload("res://viewer/pool.gd")
+const Reach = preload("res://viewer/reach.gd")
 const FarWay = preload("res://viewer/far_way.gd")
 var _far_way := FarWay.new()
 
@@ -959,7 +960,27 @@ func go_to(target: Vector3, far := false) -> void:
 	# (Nevesk's Vani and Oswen by the stocks, 0.8 m over the square), and the game's hero talks from
 	# where he can stand, within the NPC's interact distance: the search that finds the target
 	# closed gives the way to the nearest place by it.
-	_ask_way({"targets": [target], "near_by": _as_near(target), "to": target})
+	_ask_way({"targets": [target], "near_by": _as_near(target), "to": target, "round": far})
+
+
+# The ground that stands leads only to a place some way off a quest's target (the ledge over a hollow, its way in behind a
+# scene not read yet: 521681, phase 25): the world's map tells the way round, as to a target far off. OURS (rule
+# play.round_from: from how many metres off). False: the map knows none either, or it was tried on this very grid.
+var _no_round := {}
+func _go_round(target: Vector3) -> bool:
+	if chunks == null or (chunks.world_chunks as Array).is_empty() \
+			or not _no_round.is_empty() and _no_round.grid == _grid_no() and (_no_round.to as Vector3).distance_to(target) < 1.0:
+		return false
+	var f = _far_place(target)
+	if f == null or f is Vector3 and _far_way.route.is_empty():
+		_no_round = {"to": target, "grid": _grid_no()}
+		return false
+	far_target = target
+	if f is bool:
+		_drop_way()      # asked again when the way is there, or the scene ahead (_on_grid_changed)
+	else:
+		_ask_way({"targets": [f], "far": true, "round": true, "near_by": position.distance_to(f), "to": target})
+	return true
 
 
 # How far from a target that nothing leads to he may still be brought: OURS, anywhere nearer to it than he stands
@@ -1147,6 +1168,15 @@ func _take_way(r: Dictionary, q: Dictionary) -> void:
 		var end: Vector3 = found[-1] if not found.is_empty() else position
 		if _far_way.shut_gap(Vector2(position.x, position.y), Vector2(there.x, there.y), Vector2(end.x, end.y)):
 			go_to(q.to, true)
+			return
+	if q.get("round", false):
+		if q.get("far", false):
+			if far_ahead == Vector3.INF:   # the whole way stands, and he does not come there: as near as he can
+				_no_round = {"to": q.to, "grid": _grid_no()}
+				go_to(q.to, true)
+				return
+		elif not r.get("reached", true) and found.size() >= 2 and found[-1].distance_to(q.to) > Rules.num("play.round_from", 5.0) and _go_round(q.to):
+			print("hero: what stands leads only to %.1f m from %s; the world's map is asked for the way round" % [found[-1].distance_to(q.to), q.to])
 			return
 	path = found
 	path_i = 1
@@ -1426,11 +1456,11 @@ func _out_of_one(a: Dictionary, p: Vector3) -> Vector3:
 
 
 # The actor whose body holds `p`, or null.
-func _body_at(p: Vector3, slack: float):
+func _body_at(p: Vector3, slack: float, but = null):
 	if ambient == null:
 		return null
 	for a in ambient.actors:
-		if not (a.node as Node3D).visible:
+		if not (a.node as Node3D).visible or is_same(a, but):
 			continue
 		var o: Vector3 = (a.node as Node3D).position
 		if Vector2(p.x - o.x, p.y - o.y).length() < float(a.radius) + radius + slack and absf(p.z - o.z) <= 2.0 \
@@ -1620,6 +1650,11 @@ func _path_step(dt: float) -> bool:
 	if position.distance_to(was) < speed * pace * dt * 0.2 or not _comes_nearer(dt):
 		stuck += dt
 		var who = _body_at(position, 0.1)
+		# a closed door beside him that his way leads away from does not hold him: another does (one of the ghosts round
+		# him at the chamber's door, 521681 phase 30, where he stood till he was let go)
+		if who != null and who.get("door", false) and not who.get("opened", false) and path_i < path.size() \
+				and Vector2(path[path_i].x - position.x, path[path_i].y - position.y).dot(Vector2((who.node as Node3D).position.x - position.x, (who.node as Node3D).position.y - position.y)) <= 0.0:
+			who = _body_at(position, 0.1, who)
 		# round it where there is room (asked once each time he is held up); a closed door is no
 		# body to walk round
 		if not _round_asked and stuck > Rules.num("play.walk_round_after", 0.15):
@@ -1704,8 +1739,40 @@ func _follow() -> void:
 	if camera == null:
 		return
 	_followed = Engine.get_process_frames()
-	camera.target = up * (Vector3(position.x, position.y, _camera_z if _camera_z != INF else position.z) + look_offset)
+	var at := Vector3(position.x, position.y, _camera_z if _camera_z != INF else position.z)
+	if not _shot.is_empty():
+		at = _shot_at(at)
+	camera.target = up * (at + look_offset)
 	camera._apply()
+
+
+# In a talk the camera goes to the one who speaks (quest_runner.gd _shoot, docs/11_conversations.md CV10): from what it
+# looks at to `node` within `seconds`, and to `nearer` times its distance. It comes back to the hero when the talk is over,
+# when that one is gone, or when he is steered off. The wheel and the turning of the camera work as ever.
+var play_length := 0.0       # how far off the play camera's observer stands, m (scenes.gd _play_camera); 0: not known
+var _shot := {}              # {node, home (back to the hero), from, by0, by1, since, long}
+var _shot_by := 1.0          # what the camera's distance is multiplied by now
+var _shot_looks := Vector3.INF      # what it looks at now, without look_offset
+func look_to(node, nearer: float, seconds: float) -> void:
+	if camera == null or (_shot.is_empty() and node == null):
+		return
+	_shot = {"node": node, "home": node == null, "from": _shot_looks if not _shot.is_empty() and _shot_looks != Vector3.INF else Vector3(position.x, position.y, _camera_z if _camera_z != INF else position.z),
+		"by0": _shot_by, "by1": nearer if nearer > 0.0 else 1.0, "since": Time.get_ticks_msec(), "long": seconds}
+
+
+func _shot_at(own: Vector3) -> Vector3:
+	if not _shot.home and (not is_instance_valid(_shot.node) or controlled and moving):
+		look_to(null, 1.0, Rules.num("talks.camera_back", 1.0))
+	var t := clampf((Time.get_ticks_msec() - int(_shot.since)) * 0.001 / float(_shot.long), 0.0, 1.0) if float(_shot.long) > 0.0 else 1.0
+	t = smoothstep(0.0, 1.0, t)      # OURS: eBlendEasing 30 is not read
+	var by := lerpf(_shot.by0, _shot.by1, t)
+	camera.distance *= by / _shot_by
+	_shot_by = by
+	_shot_looks = (_shot.from as Vector3).lerp(own if _shot.home else (_shot.node as Node3D).position, t)
+	if _shot.home and t >= 1.0:
+		_shot = {}
+		return own
+	return _shot_looks
 
 
 # His model is shown this much over his place in the walk grid, whose floors lie every half metre (feet.gd, at the

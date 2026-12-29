@@ -113,6 +113,10 @@ bool condition_tree_holds(const json::Value &n, const QuestProgress &progress, s
 		r = true;  // a campaign played alone: the layers of the story are those of a private game
 	} else if (t == "PublicGameSubcondition") {
 		r = false;
+	} else if (t == "GameVariableIsSetSubcondition" || t == "PlayerVariableIsSetSubcondition") {
+		// The game's server sets them and no record says when: none is set (OURS). One that asks for a variable not to
+		// be set holds then: Asgail stands in Braestaig by "not done with the quest, not the variable, a private game" (772302).
+		r = false;
 	} else if (t == "QuestChainSubcondition") {
 		// eState 1: the chain is under way (QST_Skov_Athulua_Campaign_ArcActive), 2: it is done (the 172 with 2 are
 		// ..._Complete, ..._Post, ..._Finished); no other is in the data. One not begun is neither.
@@ -198,6 +202,7 @@ bool foe_watched(int32_t marker_set, int32_t marker) {
 }
 
 bool condition_holds(SnoStore &store, const TypeDefs &defs, int32_t id, const QuestProgress &progress, size_t *unknown) {
+	if (progress.open.count(id)) return true;
 	if (id >= CONDITION_BOTH) {
 		std::pair<int32_t, int32_t> p;
 		{

@@ -142,8 +142,8 @@ func wake(b: Dictionary, breaks := true) -> Dictionary:
 	var a: Dictionary = ambient.actors[-1]
 	a["destroyable"] = true
 	a["holder"] = b.holder
-	a["radius"] = b.radius
-	if b.has("box"):
+	a["radius"] = 0.0 if a.get("dead", false) else b.radius      # (felled before: ambient.gd _stays_felled)
+	if b.has("box") and not a.get("dead", false):
 		a["box"] = b.box
 	if breaks:
 		ambient.breaking(a)   # its pieces, sound and particles are read from now on
