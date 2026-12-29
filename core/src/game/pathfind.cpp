@@ -336,7 +336,24 @@ size_t NavGrid::open_passage(const std::array<float, 3> &center, const std::arra
 		widest = std::max(widest, open);
 	}
 	if (widest >= std::min(lines, int(std::lround(WAY / (STEP * 0.4f))))) return 0;
+	// A box thicker than the floor laid through a wall is no leaf in one: it stands on the ground it shuts, which may slope
+	// (four DesignKit_InvisibleDoor of 6 m round the pillar of the Deathspeaker's temple, 1254477, on a bank that falls by
+	// 2.5 m: a level floor at their foot was a ditch there). Ours: such a one lays floor only where it finds none within
+	// its height, from 1 m under its foot.
+	const bool thick = extent[0] * std::abs(iscale[0]) > depth;
+	const int tall = int(std::lround((center[2] + extent[2] - sill) * std::abs(iscale[2]) / STEP));
 	std::unordered_set<uint64_t> done;
+	if (thick)
+		for (float lx = -hx; lx <= hx + 1e-3f; lx += STEP * 0.4f)
+			for (float ly = -hy; ly <= hy + 1e-3f; ly += STEP * 0.4f) {
+				auto w = place({center[0] + lx, center[1] + ly, sill});
+				int x = int(std::floor(w[0] / STEP)), y = int(std::floor(w[1] / STEP)), g = int(std::lround(w[2] / STEP));
+				for (int z = g - 2; z <= g + tall; ++z)
+					if (standable(x, y, z)) {
+						done.insert(key2(x, y));
+						break;
+					}
+			}
 	size_t n = 0;
 	for (float lx = -hx; lx <= hx + 1e-3f; lx += STEP * 0.4f)
 		for (float ly = -hy; ly <= hy + 1e-3f; ly += STEP * 0.4f) {

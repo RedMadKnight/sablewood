@@ -1322,6 +1322,18 @@ void test_pathfind() {
 			game::NavGrid g7({wall});
 			CHECK(!g7.standable(8, 8, 1) && g7.open_passage({0, 0, 1}, {0.25f, 1, 1}, {4.25f, 4, 0.5f}, {0, 0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0, 1}, 1, 0.25f) > 0 && g7.standable(8, 8, 1));
 		}
+		// W6t2: a box 3 m thick on a slope leaves the slope as it is, and lays a floor where there is none
+		{
+			game::SceneTerrain slope = t;
+			for (int j = 0; j < 9; ++j)
+				for (int i = 0; i < 9; ++i) slope.raw[size_t(j * 9 + i)] = (1.0f + 0.5f * float(i)) / game::terrain_unit;   // 1 to 5 m
+			game::NavGrid g8, g9;
+			CHECK(g8.add_terrain(slope, {0, 0, 0}, {0, 0, 0, 1}) && g9.add_terrain(slope, {0, 0, 0}, {0, 0, 0, 1}));
+			const bool bank = g8.standable(3, 4, 5) || g8.standable(3, 4, 6);
+			CHECK(bank && g8.open_passage({0, 0, 3}, {1.5f, 1.5f, 3}, {2, 2, 1.5f}, {0, 0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0, 1}, 1, 0.25f) == 0);
+			CHECK(g8.fingerprint() == g9.fingerprint());
+			CHECK(g8.open_passage({0, 0, 3}, {1.5f, 1.5f, 3}, {20, 20, 1.5f}, {0, 0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0, 1}, 1, 0.25f) > 0 && g8.standable(40, 40, 3));
+		}
 		// W6t: a door whose box reaches 4 m under it (a town's gate) stands on its own place, 3 m up here
 		CHECK(w.open_passage({0, 0, 0}, {0.25f, 1, 4}, {2, 6, 3}, {0, 0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0, 1}, 1, 0.25f) > 0);
 		CHECK(w.standable(4, 12, 6) && !w.standable(4, 12, -2));
