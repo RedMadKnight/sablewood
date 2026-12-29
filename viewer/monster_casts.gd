@@ -344,7 +344,11 @@ func _called(c, a: Dictionary) -> Dictionary:
 
 
 # How many more it may have. HYPOTHESIS: a limit of 0 in the record is none; fight.cast_summons_most (OURS) holds always.
+# OURS (fight.cast_summoned_call): one that was called or raised calls nobody. The maggots (351937) name themselves among those
+# they call: two and all their young went on without end.
 func _room(c, a: Dictionary, m: Dictionary, have := {}) -> int:
+	if int(a.get("summoned_by", 0)) != 0 and not Rules.flag("fight.cast_summoned_call", false):
+		return 0
 	var n := 0
 	for k in (have if not have.is_empty() else _called(c, a)).values():
 		n += int(k)

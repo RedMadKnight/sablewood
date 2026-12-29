@@ -155,6 +155,7 @@
 	"fight.cast_buff_blow": {"value": 1.25, "min": 1, "max": 5, "step": 0.05, "text": "Potwory: ile razy mocniej bije wzmocniony potwór (rekordy podają tylko czas wzmocnienia)."},
 	"fight.cast_buff_pace": {"value": 1.2, "min": 1, "max": 3, "step": 0.05, "text": "Potwory: ile razy szybciej biegnie wzmocniony potwór."},
 	"fight.cast_summons_most": {"value": 6, "min": 0, "max": 40, "step": 1, "text": "Potwory: ilu przyzwanych jednego potwora stoi najwyżej naraz (rekord może podać mniej)."},
+	"fight.cast_summoned_call": {"value": false, "text": "Potwory: czy przyzwani i wskrzeszeni sami też przyzywają (larwy przyzywają larwy, bez końca)."},
 	"fight.cast_summon_ring": {"value": 3.0, "min": 0, "max": 15, "step": 0.5, "text": "Potwory: do ilu metrów od przyzywającego stają przyzwani."},
 	"fight.cast_looks": {"value": true, "text": "Potwory: czy widać efekty umiejętności z rekordów (grupa efektów klipu i mocy)."},
 	"fight.enter_keys": {"value": "Summoned_Special, Summoned_Animating_Magical, Summoned_Animating_Ground, Summoned_Animating_FadeIdle", "text": "Potwory: którym klipem wchodzi przyzwany; pierwszy z listy, jaki ma (rekordy nie mówią, którego używa przyzwanie)."},
