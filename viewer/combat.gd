@@ -1242,13 +1242,16 @@ const FIGHTERS_EACH := 0.25
 var _fighters := []
 var _fighters_of = null
 var _fighters_n := -1
+var _fighters_last = null      # the list's last one: another may have come in the place of one that went
 var _fighters_at := 0
 func fighters() -> Array:
 	var all: Array = ambient.actors
 	var now := Time.get_ticks_msec()
-	if not is_same(all, _fighters_of) or all.size() != _fighters_n or now - _fighters_at >= FIGHTERS_EACH * 1000.0:
+	if not is_same(all, _fighters_of) or all.size() != _fighters_n or not is_same(all.back() if not all.is_empty() else null, _fighters_last) \
+			or now - _fighters_at >= FIGHTERS_EACH * 1000.0:
 		_fighters_of = all
 		_fighters_n = all.size()
+		_fighters_last = all.back() if not all.is_empty() else null
 		_fighters_at = now
 		_fighters = all.filter(func(a):
 			var id := int(a.get("actor", -1))

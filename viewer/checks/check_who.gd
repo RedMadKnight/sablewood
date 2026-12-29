@@ -60,6 +60,10 @@ func _ready() -> void:
 	_say(ids.call().has(13), "one with a state on them")
 	amb.actors = list.slice(0, 50)
 	_say(ids.call().size() == 7, "another list is looked at at once")
+	var last: Dictionary = amb.actors.pop_back()
+	amb.actors.append(list[290])
+	_say(ids.call().has(290), "one come in the place of another at once")
+	amb.actors[-1] = last
 	list[5]["fight"] = {"state": "idle"}
 	var from := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - from < 300:
