@@ -142,6 +142,8 @@ struct SceneTerrain {
 	float raw_at(float x, float y) const; // bilinear, scene x, y (of a field that is not turned)
 	// Whether its own marker turns or tilts it: a scene's field may be so without a prefab (the ramp and the walk before
 	// Kyovashad's cathedral), and is then laid by its triangles as a prefab's is.
+	// Whether the game draws something of every cell of it (W4e: two triangles a cell).
+	bool drawn_whole() const { return !has_triangles || triangles.size() >= size_t(samples_x - 1) * size_t(samples_y - 1) * 6; }
 	bool turned() const { return std::abs(rotation[0]) > 1e-3f || std::abs(rotation[1]) > 1e-3f || std::abs(rotation[2]) > 1e-3f; }
 };
 

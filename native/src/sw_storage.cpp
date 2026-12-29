@@ -2275,7 +2275,7 @@ void SwStorage::nav_store_in(const String &folder) {
 	nav_store_.stands_as_before = [this](int32_t scene) {   // W6r (the scene is kept, so its parts' own reading has it)
 		try {
 			auto l = scene_of(scene);
-			return l && l->blockers.empty();
+			return l && l->blockers.empty() && std::all_of(l->terrains.begin(), l->terrains.end(), [](auto &t) { return t.drawn_whole(); });
 		} catch (const std::exception &) {
 			return false;
 		}

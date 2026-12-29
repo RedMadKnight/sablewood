@@ -1257,6 +1257,9 @@ void test_pathfind() {
 			for (auto *f : {&t, &plate}) CHECK(two.add_surface(*f, {0, 0, 0}, {0, 0, 0, 1}));
 			for (auto *f : {&t, &plate}) CHECK(two.add_terrain(*f, {0, 0, 0}, {0, 0, 0, 1}));
 			CHECK(two.standable(0, 0, 2) && two.standable(4, 4, 4) && !two.standable(4, 4, 2) && two.standable(2, 2, 2));
+			// ground the game draws nothing of is none, alone in its scene too
+			game::NavGrid hole;
+			CHECK(hole.add_terrain(plate, {0, 0, 0}, {0, 0, 0, 1}) && !hole.standable(2, 2, 4) && hole.standable(3, 3, 4));
 		}
 		// S8 M3: on open ground a smoothed path is about as long as the straight line
 		{
