@@ -719,6 +719,24 @@ When the next quest's objective and the hero lie inside the loaded world, and th
 
 **Heavy blows from afar.** A power's `tHitpointScalar` is written per monster (the ghost's blow 0.03, its circle 0.13, the skeleton boss's bone wall 0.2), so the "big" role no longer adds to the blow (`fight.big_blow` 1). OURS: a blow of 0.1 and more with a reach of 3 m and more falls where the hero stood when it began; 3 m from there it misses (`fight.area_from`, `fight.area_radius`). The powers' own shapes (the script graph) are not read.
 
+**What monsters cast.** `viewer/monster_casts.gd`, read by `combat.gd monster()` ("casts", "summons"). Of 3653 actors of the foes' team 2812 have a blow; 688 of these also do something else (`viewer/checks/census_casts.gd`; one foe may be in several rows):
+
+| Cast | Foes | Powers | What the records give | What they do not |
+|---|---|---|---|---|
+| shield | 84 | 10 | `arBuffs[].bHasDamageShield`, `tDamageShield.tHitpointScalar` (1 the knight's), `tDuration`, `bInfinite` | what the share is of (HYPOTHESIS: the bearer's whole life) |
+| heal | 81 | 3 | the payload without a kind of damage (`knight_caster_heal` 0.17); `tHeal` is used by one power only | `vampire_caster_healing` has no amount (OURS 0.2) |
+| buff | 150 | 17 | how long it lasts | what it gives (OURS: 1.25 times the blow, 1.2 times the pace) |
+| curse | 138 | 16 | a payload without damage that applies a harmful buff: its control and time | |
+| summon | 240 | 63 | `ptMonsterData[0].arSummonActors` {`snoSummonActor`, `dwMaxConcurrentCount`, `dwWeight`, `tSummonRange`}, `nSummonMaxConcurrent`, `nSummonMaxTotal`, `flSummonLifetime`, `bKillSummonsOnDeath` | which power calls whom |
+| raise | 44 | 4 | `bAllowsDeadTargets` | |
+
+- **HYPOTHESIS:** no field says that a power heals, strengthens, calls or raises; the words of its name do. 2305 foes name whom they may call, but most have no power for it (the elite affix "Summoner" would use the list). `arPetSpawns` is filled on two of the foes' powers and is not read.
+- **OURS** (rules `fight.cast*`): the time between two casts (`tCooldownTime` is 0), when one is worth it (a heal only when somebody near is below 0.7 of his life), at most six called at once, and that those called give no experience and no loot.
+- **Further payloads** (`fight.later_payloads`). HYPOTHESIS: a power's damaging payloads land in order on its clip's `arContactFrames`. Of the 649 foes' powers with more than one, 378 further payloads have a frame and 624 have none; these are not counted, as they belong to the script (pools, bursts, choices). A power whose first payload does no damage strikes with its first one that does (42 powers).
+- **Not done:** a shield or a buff has no look of its own beside the clip, a cast in phases plays its first phase only, and those called do not come with their `Summoned_...` clip.
+
+The check is `viewer/checks/check_monster_casts.tscn`.
+
 ## M20. Chests, shrines, wells, waypoints
 
 `viewer/devices.gd`. `ActorDefinition.ptGizmoData[0].__type` names the family and `eActorGizmoType` its number:

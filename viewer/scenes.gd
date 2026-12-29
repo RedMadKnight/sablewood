@@ -5591,6 +5591,7 @@ func _ambient_add(items: Array, begins := false) -> void:
 			combat = Combat.new(Game.storage)
 			combat.attach(ambient, hero)
 			combat.busy = func(): return Game.busy
+			combat.casts.place = place_actors      # those a monster calls
 			combat.job = Game.run   # for what it reads in play (the bar's skills at another rank)
 			if not Game.busy_changed.is_connected(_combat_meets):
 				Game.busy_changed.connect(_combat_meets)

@@ -1,0 +1,82 @@
+# How many foes do what beside their blows, as combat.gd reads them (monster().casts, .summons, .attacks' "later"): every
+# actor with a monster family whose team is the foes'. No window, no world; the actors are read by three threads.
+#   Godot --headless --path <repo> res://viewer/checks/census_casts.tscn -- <game dir> <definitions.json> [part=<n>/<of>]
+# `part`: one of so many parts of the actors, for a machine that does not get through them all in a minute.
+extends Node
+
+const Combat = preload("res://viewer/combat.gd")
+const Stats = preload("res://viewer/stats.gd")
+
+var _args: PackedStringArray
+var _ids := []
+var _found := []
+var _lock := Mutex.new()
+
+
+func _read(part: int, storage) -> void:
+	var c := Combat.new(storage)
+	for i in range(part, _ids.size(), 3):
+		if not String(storage.record_json(int(_ids[i]))).contains("snoMonsterFamily"):
+			continue
+		var m: Dictionary = c.monster(int(_ids[i]))
+		if not m.is_empty():
+			_lock.lock()
+			_found.append(m)
+			_lock.unlock()
+
+
+func _ready() -> void:
+	_args = OS.get_cmdline_user_args()
+	var stores := []
+	for i in 3:
+		var s = ClassDB.instantiate("SwStorage")
+		s.open(_args[0])
+		s.load_definitions(_args[1])
+		stores.append(s)
+	var part := [0, 1]
+	for a in _args:
+		if a.begins_with("part="):
+			part = Array(a.trim_prefix("part=").split("/")).map(func(x): return int(x))
+	var all: Array = stores[0].toc_entries(1)
+	for i in range(int(part[0]), all.size(), int(part[1])):
+		_ids.append(int(all[i].id))
+	var threads := []
+	for i in 3:
+		var t := Thread.new()
+		t.start(_read.bind(i, stores[i]))
+		threads.append(t)
+	for t in threads:
+		t.wait_to_finish()
+	var kinds := {}      # kind -> [foes, {power name: foes}]
+	var fighters := 0
+	var any := 0
+	var later := {}
+	var late_foes := 0
+	var callers := 0
+	for m in _found:
+		if (m.attacks as Array).is_empty():
+			continue
+		fighters += 1
+		any += int(not (m.casts as Array).is_empty())
+		callers += int(not (m.summons.who as Array).is_empty())
+		var seen := {}
+		for k in m.casts:
+			if not kinds.has(k.cast):
+				kinds[k.cast] = [0, {}]
+			kinds[k.cast][1][k.name] = int(kinds[k.cast][1].get(k.name, 0)) + 1
+			if not seen.has(k.cast):
+				kinds[k.cast][0] += 1
+			seen[k.cast] = true
+		var has := false
+		for at in m.attacks:
+			if not (at.later as Array).is_empty():
+				later[at.name] = int(later.get(at.name, 0)) + 1
+				has = true
+		late_foes += int(has)
+	print("census: %d actors, %d foes, %d with a blow; %d of these cast something; %d name whom they may call; %d have a blow of several payloads (%d powers)" % [
+		_ids.size(), _found.size(), fighters, any, callers, late_foes, later.size()])
+	for k in kinds:
+		var names: Array = (kinds[k][1] as Dictionary).keys()
+		names.sort_custom(func(x, y): return int(kinds[k][1][x]) > int(kinds[k][1][y]))
+		print("census: %s: %d foes, %d powers: %s" % [k, kinds[k][0], names.size(), ", ".join(names.slice(0, 40).map(func(n): return "%s %d" % [n, kinds[k][1][n]]))])
+	get_tree().quit()

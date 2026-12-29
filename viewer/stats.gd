@@ -1666,6 +1666,8 @@ func _f_unary(st: Dictionary):
 			return absf(float(a[0])) if a.size() == 1 else null
 		"Round":
 			return roundf(float(a[0])) if a.size() == 1 else null
+		"RandomInt", "RandomFloat":      # only for one that asks for the middle ("random": combat.gd _cast_value)
+			return (float(a[0]) + float(a[1])) * 0.5 if a.size() == 2 and (st.get("known", {}) as Dictionary).has("random") else null
 		"GetGlobalBlockDamageReductionPercentCap":
 			return most_block
 		"TableHealthFromFlat":   # (flat life, level): HYPOTHESIS, the flat life itself
