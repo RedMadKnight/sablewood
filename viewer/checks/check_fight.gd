@@ -562,10 +562,20 @@ func _ready() -> void:
 		var n_kills := 200
 		for i in n_kills:
 			loot.on_killed({"actor": monster_actor}, 1)
+		# a wall and a barricade name no treasure class; the monster of the check does
+		var had: int = loot.given_gold + loot.given_items + loot.given_potions
+		for thing in [976098, 1005874]:
+			var wall: Dictionary = c.monster(thing)
+			for i in 50:
+				loot.on_killed({"actor": thing, "gives": wall.get("gives", true)}, 1)
+			_say(not bool(wall.get("gives", true)) and loot.given_gold + loot.given_items + loot.given_potions == had, "%d (%s) leaves nothing: its record names no treasure class" % [thing, s.sno_info(thing).get("name", "")])
+		_say(bool(c.monster(monster_actor).get("gives", false)), "the monster %d names one" % monster_actor)
 		_say(inv.gold() == loot.given_gold and loot.given_gold > 0 and loot.given_items > 0, "%d kills at level 1 leave %d gold (the purse holds %d) and %d things in the bag: %s" % [
 			n_kills, loot.given_gold, inv.gold(), loot.given_items, ", ".join(names.slice(0, 8))])
 	# a shot from afar lands when its missile comes
 	_flight_count(c, arena, hero, monster_actor, clips)
+	# those who go with the hero are struck too
+	_allies_count(c, arena, hero, monster_actor, clips)
 	# 11: what the hero wears counts (stats.wear): made-up things with round numbers, the game's formulas
 	_attributes_count(c, st, arena, hero, first, monster_actor, clips)
 
@@ -1612,6 +1622,12 @@ class Counts:      # the storage, with every read counted
 		return of.record_json(id)
 	func info() -> Dictionary:      # the open game's data, no read
 		return of.info()
+	func sno_info(id: int) -> Dictionary:      # the list of records, no read
+		return of.sno_info(id)
+	func read(path: String) -> PackedByteArray:
+		n += 1
+		seen.append(path)
+		return of.read(path)
 	func toc_entries(g: int) -> Array:
 		n += 1
 		seen.append("group %d" % g)
@@ -1755,6 +1771,63 @@ func _flight_count(c: Combat, arena: Arena, hero: Hero, monster_actor: int, clip
 		hero.position = Vector3(5000.0, 5000.0 + 500.0 * got.size(), 0)
 	_say(c._flying.is_empty(), "nothing is left in the air")
 	c.hero_hurt.disconnect(count)
+	arena.actors = others
+	hero.position = was_at
+	hero.life = life[0]
+	hero.life_max = life[1]
+
+
+# Whom a monster fights (combat.gd _foe_of): the hero, or one who goes with him.
+func _allies_count(c: Combat, arena: Arena, hero: Hero, monster_actor: int, clips: Array) -> void:
+	const DT := 0.02
+	var others: Array = arena.actors
+	arena.actors = []
+	c.attach(arena, hero)
+	var life := [hero.life, hero.life_max]
+	var was_at := hero.position
+	c._safe_until = 0
+	hero.life_max = 1.0e7
+	hero.life = 1.0e7
+	hero.position = Vector3(7000.0, 7000.0, 0)
+	var hits := [0, 0]
+	var on_hero := func(_damage, _by): hits[0] += 1
+	var on_ally := func(_ally, _by): hits[1] += 1
+	c.hero_hurt.connect(on_hero)
+	c.ally_struck.connect(on_ally)
+	var run := func(a: Dictionary, seconds: float):
+		hits[0] = 0
+		hits[1] = 0
+		for i in int(seconds / DT):
+			c.tick(DT)
+			a.life = a.life_max
+	var ally := arena.add(1, hero.position + Vector3(9.0, 0, 0), clips)
+	ally.merge({"peace": true, "with_hero": true, "ally": {"blows": [{"power": 1, "reach": 2.0}], "damage_scalar": 1.0}}, true)
+	var a := arena.add(monster_actor, hero.position + Vector3(14.0, 0, 0), clips)
+	arena.life_of(a)
+	run.call(a, 8.0)
+	_say(hits[1] > 0 and hits[0] == 0 and is_same(a.fight.get("foe"), ally), "a monster fights the nearer one, who goes with the hero: %d blows on the hero, %d on him" % hits)
+	c.struck(a)
+	var near: Vector3 = (ally.node as Node3D).position + Vector3(0, 2.0, 0)
+	hero.position = near
+	run.call(a, 3.0)
+	_say(not (a.fight as Dictionary).has("foe") and hits[0] > 0, "struck by the hero beside it, it turns on him: %d blows on the hero" % hits[0])
+	c.struck(a, ally)
+	hero.position = near + Vector3(0, 6.0, 0)
+	run.call(a, 4.0)
+	_say(is_same(a.fight.get("foe"), ally) and hits[1] > 0, "struck by the other, back on him")
+	(ally.node as Node3D).visible = false
+	run.call(a, 6.0)
+	_say(not (a.fight as Dictionary).has("foe") and hits[0] > 0 and hits[1] == 0, "when he is gone it goes for the hero: %d blows" % hits[0])
+	(ally.node as Node3D).visible = true
+	c.struck(a, ally)
+	hero.controlled = false
+	run.call(a, 2.0)
+	_say(hits == [0, 0] and not (a.fight as Dictionary).has("foe"), "while the hero is not steered neither is struck")
+	hero.controlled = true
+	c.hero_hurt.disconnect(on_hero)
+	c.ally_struck.disconnect(on_ally)
+	for x in arena.actors:
+		(x.node as Node3D).queue_free()
 	arena.actors = others
 	hero.position = was_at
 	hero.life = life[0]

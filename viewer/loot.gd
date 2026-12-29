@@ -7,6 +7,7 @@
 #   - a thing: ITEM_CHANCE of the kills leave one item, drawn as a shop's goods are (vendors.gd
 #     draw: an item of KINDS the hero's class may use at his level, its quality by the shops'
 #     weights, made at his level by items.roll);
+#   - nothing from one whose record names no treasure class (combat.gd gives: walls, barricades), nor from one a monster called;
 #   - a healing charge: loot.potion_chance of the kills (the game drops potion charges too);
 #   - where it goes: gold straight into the purse (the game picks gold up when the hero walks
 #     over it); the thing straight into the bag when there is room, and it is lost when there is
@@ -62,6 +63,8 @@ func _init(p_vendors, p_inventory, p_class_sno: int) -> void:
 
 func on_killed(a: Dictionary, level: int) -> void:
 	if a.has("summoned_by") and not Rules.flag("fight.cast_summons_give", false):      # OURS: one that a monster called leaves nothing
+		return
+	if not bool(a.get("gives", true)) and Rules.flag("loot.by_record", true):      # its record names no treasure class (combat.gd gives)
 		return
 	var kill := {"monster": {"actor": int(a.get("actor", -1))}, "level": maxi(1, level)}
 	if a.has("rarity"):

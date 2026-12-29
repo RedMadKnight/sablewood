@@ -985,7 +985,7 @@ func _who_is(act: int) -> Dictionary:
 # What the records say of an actor is worked out once and kept on the disk (game.gd kept_as): 17 kinds of monsters in the
 # layers of a quest took 23 s at each start. Kept anew when a script that works it out changes. OURS (load.actors_kept): whether.
 const Held = preload("res://viewer/held.gd")
-const ACTOR_CODE := ["held", "thrown", "combat", "monster_casts", "clip_phases", "stats", "states", "clip_sound", "ragdoll", "hero_body"]
+const ACTOR_CODE := ["held", "thrown", "combat", "monster_casts", "clip_phases", "missiles", "stats", "states", "clip_sound", "ragdoll", "hero_body"]
 const CLIP_FORM := ClipAnim.CLIP_FORM
 const KEYS_FORM := ClipAnim.KEYS_FORM
 const BOX_FORM := "a"      # raised when _box_of_foe gives another box
@@ -2400,6 +2400,9 @@ func _process(delta: float) -> void:
 	_walk(delta)
 	if combat != null and hero != null and is_instance_valid(ambient):
 		combat.tick(delta)
+		if devices != null:
+			devices.barriers.tick(self, delta, func(c): return Game.storage.condition_holds(c))
+			combat.also_seen = devices.barriers.bodies()
 	tf = Game.part("the walk and the fight", tf)
 	if hero != null and world != null:
 		_cut_tick(delta)
@@ -5903,12 +5906,16 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 func _bodies_add(items: Array) -> void:
 	if items.is_empty() or hero == null or ambient == null or not ("bodies" in hero):
 		return
+	bodies_here().add(items)
+
+
+func bodies_here() -> Node:
 	if bodies == null or not is_instance_valid(bodies):
 		bodies = Bodies.new()
 		world.add_child(bodies)
 	bodies.ambient = ambient
 	hero.set("bodies", bodies)
-	bodies.add(items)
+	return bodies
 
 
 # (`begins`: also with nobody yet, when all come later)
