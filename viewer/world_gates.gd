@@ -248,6 +248,104 @@ static func pick_areas(world_name: String, names: Dictionary) -> Array:
 	return [main if main > 0 else second, second if main > 0 else -1]
 
 
+## Marker sets of no scene's layer whose markers the quests name in this world of tiles (EliasPalace_MageHoldout, 577907, and
+## EliasPalace_OverlookFight, 578414: quest 574680, phases 49 and 44): the game's server puts them down, no record says
+## where. The rooms' own layers hold points with an actor group for it ("MarkerLocation"). OURS: such a set stands
+## 1. so that its actor of a point's group is on that point (elias_boss of 578414 and marker 209 of the room
+##    ProtoDun_South_S_POI_EliasPalace are both of 0xe6ca2955), else
+## 2. at the point of the layer another callback of the same phase names (1072731:2 beside 577907:11), else at that marker.
+## It is turned as the point is (in 1. so that the actor looks as the point does), to the nearest quarter turn of the room:
+## the trigger of 578414, 12 m wide, then lies across the passage from the room's first half to Elias' chamber.
+## Its markers join `d.markers`; `d.set_places` {marker set: Transform3D} says where its foes are put down (prologue.gd).
+const PLACE_POINT := 41245      # MarkerLocation
+static func place_sets(storage, d: Dictionary, quests: Array) -> void:
+	var places := {}
+	d["set_places"] = places
+	var standing := {}      # marker set -> true
+	for k in d.markers:
+		standing[int(String(k).get_slice(":", 0))] = true
+	var loose := {}         # marker set -> the markers of standing sets named beside it
+	for q in quests:
+		for ph in (q.get("arQuestPhases", []) if q is Dictionary else []):
+			var beside := []
+			var mine := {}
+			for cs in ph.get("arCallbackSets", []):
+				for cb in cs.get("arCallbacks", []):
+					var asked := {}
+					_handles(cb, asked)
+					for ms in asked:
+						if standing.has(ms):
+							for id in asked[ms]:
+								beside.append("%d:%d" % [ms, id])
+						elif not String(storage.sno_info(ms).get("name", "")).contains(" (") and tile_scenes(storage, [ms]).is_empty():
+							mine[ms] = bool(mine.get(ms, false)) or _sno(cb.get("snoWorld")) == int(d.world)
+			for ms in mine:
+				if mine[ms] or not beside.is_empty():
+					(loose.get_or_add(ms, []) as Array).append_array(beside)
+	if loose.is_empty():
+		return
+	var points := []        # {key, set, groups, xf}
+	for c in d.chunks:
+		var at := Transform3D(Basis((c.get("rotation", Quaternion.IDENTITY) as Quaternion).normalized()), c.get("position", Vector3.ZERO) as Vector3)
+		for l in storage.scene_layout(int(c.scene)).get("layers", []):
+			var ms := int(l.get("marker_set", -1))
+			var text: String = storage.record_json(ms) if ms > 0 else ""
+			if not text.contains("\"MarkerLocation\""):
+				continue
+			for m in _set_markers(JSON.parse_string(text)):
+				if m.sno == PLACE_POINT and not (m.groups as Array).is_empty():
+					points.append({"key": "%d:%d" % [ms, m.id], "set": ms, "groups": m.groups, "xf": at * (m.xf as Transform3D), "room": at.basis.get_euler().z})
+	for ms in loose:
+		var own := _set_markers(JSON.parse_string(storage.record_json(ms)))
+		var xf = null
+		var why := ""
+		for m in own:
+			for p in points:
+				if xf == null and (m.groups as Array).any(func(g): return g in p.groups):
+					var turn := _quarter((p.xf as Transform3D).basis.get_euler().z - (m.xf as Transform3D).basis.get_euler().z, p.room)
+					xf = Transform3D(turn, (p.xf as Transform3D).origin - turn * (m.xf as Transform3D).origin)
+					why = "its %d is of a group with %s" % [m.sno, p.key]
+		if xf == null:
+			for k in loose[ms]:
+				for p in points:
+					if xf == null and int(p.set) == int(String(k).get_slice(":", 0)):
+						xf = Transform3D(_quarter((p.xf as Transform3D).basis.get_euler().z, p.room), (p.xf as Transform3D).origin)
+						why = "at %s, beside %s" % [p.key, k]
+			if xf == null and not (loose[ms] as Array).is_empty():
+				xf = Transform3D(Basis.IDENTITY, d.markers[loose[ms][0]].position)
+				why = "at %s" % loose[ms][0]
+		if xf == null:
+			print("gates: nothing says where the marker set %d (%s) stands" % [ms, storage.sno_info(ms).get("name", "")])
+			continue
+		places[ms] = xf
+		print("gates: the marker set %d (%s) stands at %s: %s (OURS)" % [ms, storage.sno_info(ms).get("name", ""), (xf as Transform3D).origin.snapped(Vector3.ONE * 0.1), why])
+		for m in own:
+			if m.sno > 0:
+				d.markers["%d:%d" % [ms, m.id]] = {"position": (xf as Transform3D) * (m.xf as Transform3D).origin, "sno": m.sno, "name": String(storage.sno_info(m.sno).get("name", ""))}
+
+
+# The turn about the height nearest to `yaw` that is a quarter turn of a room turned by `room`.
+static func _quarter(yaw: float, room: float) -> Basis:
+	return Basis(Vector3(0, 0, 1), room + roundf((yaw - room) / (PI / 2)) * (PI / 2))
+
+
+## [{id, sno, groups, xf}] of a marker set's record.
+static func _set_markers(rec) -> Array:
+	var out := []
+	for m in (rec.get("tMarkerSet", []) if rec is Dictionary else []):
+		if not m is Dictionary or not m.get("transform") is Dictionary:
+			continue
+		var groups := []
+		for b in m.get("ptBase", []):
+			for v in (b.get("ptServerData", []) if b is Dictionary and b.get("ptServerData") is Array else []):
+				if v is Dictionary and v.get("arActorGroups") is Array:
+					groups.append_array(v.arActorGroups)
+		var q: Dictionary = m.transform.q
+		out.append({"id": int(m.get("nID", -1)), "sno": _sno(m.get("snoname")), "groups": groups,
+			"xf": Transform3D(Basis(Quaternion(q.x, q.y, q.z, q.w).normalized()), _vec(m.transform.get("wp")))})
+	return out
+
+
 ## A number for where the tiles of a world (read_tiles) stand: another one when any of them stands elsewhere.
 static func layout_mark(d: Dictionary) -> int:
 	return hash((d.get("chunks", []) as Array).map(func(c): return [int(c.scene), Vector3i((c.position as Vector3).round())]))
