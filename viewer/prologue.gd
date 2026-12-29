@@ -630,6 +630,25 @@ func _step(what: String) -> void:
 	_step_at = Time.get_ticks_msec()
 
 
+# Who goes with the hero in any phase of the quest is read under the loading picture: asked for when the world was shown, he
+# waited behind the panels' and the pictures' reading, and Yorin came 21 s after the hero, who stood at the gate by then.
+func _followers_ahead() -> void:
+	if not Rules.flag("followers.on", true) or quest <= 0:
+		return
+	while Game.busy:
+		await Game.first_turn
+		await get_tree().process_frame
+	if view == null or not is_instance_valid(view):
+		return
+	var q = JSON.parse_string(Game.storage.record_json(quest))
+	var who := {}
+	for f in (q.arFollowers if q is Dictionary and q.get("arFollowers") is Array else []):
+		if f is Dictionary and _sno(f.get("snoActor")) > 0:
+			who[_sno(f.snoActor)] = true
+	if not who.is_empty():
+		await view.warm_now(who.keys())
+
+
 # The scripted opening and the quest: its phases in order (quest_runner.gd), the objective at the
 # top left, conversations as subtitles at the bottom.
 func _opening() -> void:
@@ -661,6 +680,10 @@ func _opening() -> void:
 		SaveGame.attach("objects", view.ambient)   # doors opened, actors felled
 	_devices_begin()
 	_step("hero's body and save parts")
+	await _followers_ahead()
+	if view == null or not is_instance_valid(view) or not is_instance_valid(hero):
+		return
+	_step("those who go with the hero")
 	objective = _label(20)
 	objective.position = Vector2(24, 24)
 	var hud_from := Time.get_ticks_msec()
