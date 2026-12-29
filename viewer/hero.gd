@@ -1739,8 +1739,40 @@ func _follow() -> void:
 	if camera == null:
 		return
 	_followed = Engine.get_process_frames()
-	camera.target = up * (Vector3(position.x, position.y, _camera_z if _camera_z != INF else position.z) + look_offset)
+	var at := Vector3(position.x, position.y, _camera_z if _camera_z != INF else position.z)
+	if not _shot.is_empty():
+		at = _shot_at(at)
+	camera.target = up * (at + look_offset)
 	camera._apply()
+
+
+# In a talk the camera goes to the one who speaks (quest_runner.gd _shoot, docs/11_conversations.md CV10): from what it
+# looks at to `node` within `seconds`, and to `nearer` times its distance. It comes back to the hero when the talk is over,
+# when that one is gone, or when he is steered off. The wheel and the turning of the camera work as ever.
+var play_length := 0.0       # how far off the play camera's observer stands, m (scenes.gd _play_camera); 0: not known
+var _shot := {}              # {node, home (back to the hero), from, by0, by1, since, long}
+var _shot_by := 1.0          # what the camera's distance is multiplied by now
+var _shot_looks := Vector3.INF      # what it looks at now, without look_offset
+func look_to(node, nearer: float, seconds: float) -> void:
+	if camera == null or (_shot.is_empty() and node == null):
+		return
+	_shot = {"node": node, "home": node == null, "from": _shot_looks if not _shot.is_empty() and _shot_looks != Vector3.INF else Vector3(position.x, position.y, _camera_z if _camera_z != INF else position.z),
+		"by0": _shot_by, "by1": nearer if nearer > 0.0 else 1.0, "since": Time.get_ticks_msec(), "long": seconds}
+
+
+func _shot_at(own: Vector3) -> Vector3:
+	if not _shot.home and (not is_instance_valid(_shot.node) or controlled and moving):
+		look_to(null, 1.0, Rules.num("talks.camera_back", 1.0))
+	var t := clampf((Time.get_ticks_msec() - int(_shot.since)) * 0.001 / float(_shot.long), 0.0, 1.0) if float(_shot.long) > 0.0 else 1.0
+	t = smoothstep(0.0, 1.0, t)      # OURS: eBlendEasing 30 is not read
+	var by := lerpf(_shot.by0, _shot.by1, t)
+	camera.distance *= by / _shot_by
+	_shot_by = by
+	_shot_looks = (_shot.from as Vector3).lerp(own if _shot.home else (_shot.node as Node3D).position, t)
+	if _shot.home and t >= 1.0:
+		_shot = {}
+		return own
+	return _shot_looks
 
 
 # His model is shown this much over his place in the walk grid, whose floors lie every half metre (feet.gd, at the
