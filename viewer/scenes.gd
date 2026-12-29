@@ -3371,6 +3371,10 @@ func _terrain_mesh(t: Dictionary, colors: Dictionary = {}) -> MeshInstance3D:
 # A ground field's mesh made until `until` (Time.get_ticks_usec); `s` holds what is made so far. True
 # once s.node is whole. What cannot be stopped in the middle (the normals, the tangents, the mesh) is
 # begun only before `until`.
+# The field is made of square pieces (rule world.ground_piece_m, ours), so that the card leaves out what lies
+# beside the picture: a field was one mesh, drawn whole for a corner of it. A piece's triangles share their
+# points: each had three of its own, and the card reckoned every point of the ground some six times over. The
+# normals and the tangents are those of the whole field.
 func _terrain_step(s: Dictionary, t: Dictionary, colors: Dictionary, until: int) -> bool:
 	var n: Vector2i = t.samples
 	if s.is_empty():
@@ -3420,26 +3424,41 @@ func _terrain_step(s: Dictionary, t: Dictionary, colors: Dictionary, until: int)
 		if Time.get_ticks_usec() >= until:
 			return false
 		var idx := PackedInt32Array()
+		var each := maxi(1, int(Rules.num("world.ground_piece_m", 16.0) * float(t.density)))
+		if t.get("water", false):
+			each = maxi(n.x, n.y)   # what is seen through is drawn in the order of the pieces' middles: it stays whole
+		var across := ceili(n.x / float(each))
+		var pieces: Array[PackedInt32Array] = []
+		for k in across * ceili(n.y / float(each)):
+			pieces.append(PackedInt32Array())
 		if t.has("triangles"):
 			# W4e: the triangles the game draws (a building's floor keeps to its outline, the ground has
 			# holes); the game's order is counter-clockwise from above, ours the other way (below)
 			var tri: PackedInt32Array = t.triangles
-			idx.resize(tri.size() / 3 * 3)
 			for k in range(0, tri.size() - 2, 3):
-				idx[k] = tri[k]
-				idx[k + 1] = tri[k + 2]
-				idx[k + 2] = tri[k + 1]
+				var row := mini(mini(tri[k], tri[k + 1]), tri[k + 2]) / n.x
+				var col := mini(mini(tri[k] % n.x, tri[k + 1] % n.x), tri[k + 2] % n.x)
+				var piece := pieces[row / each * across + col / each]
+				piece.append(tri[k])
+				piece.append(tri[k + 2])
+				piece.append(tri[k + 1])
 		else:
 			for j in n.y - 1:
 				for i in n.x - 1:
 					var a := j * n.x + i
 					# clockwise seen from above (+Z), Godot's front face: the other way round the field
 					# was culled from above and only its underside drew (the prologue's ground was missing)
-					idx.append_array([a, a + n.x, a + 1, a + 1, a + n.x, a + n.x + 1])
+					pieces[j / each * across + i / each].append_array([a, a + n.x, a + 1, a + 1, a + n.x, a + n.x + 1])
+		var ends := []   # where each piece's triangles end
+		for piece in pieces:
+			if not piece.is_empty():
+				idx.append_array(piece)
+				ends.append(idx.size())
 		if idx.is_empty():
 			s.node = MeshInstance3D.new()
 			return true
 		s.idx = idx
+		s.ends = ends
 		s.at = 0
 		s.st = SurfaceTool.new()
 		(s.st as SurfaceTool).begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -3474,22 +3493,46 @@ func _terrain_step(s: Dictionary, t: Dictionary, colors: Dictionary, until: int)
 	if s.part == 5:
 		if Time.get_ticks_usec() >= until:
 			return false
-		s.mesh = st.commit()
+		s.whole = st.commit_to_arrays()
+		s.st = null
+		s.meshes = []
 		s.lset = {}
 		s.part = 6
+	while s.part == 6:   # a piece at a time
+		if Time.get_ticks_usec() >= until:
+			return false
+		var k: int = (s.meshes as Array).size()
+		var from: int = s.ends[k - 1] if k > 0 else 0
+		var own := []
+		own.resize(Mesh.ARRAY_MAX)
+		for a in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_TEX_UV]:
+			own[a] = s.whole[a].slice(from, s.ends[k])
+		own[Mesh.ARRAY_TANGENT] = s.whole[Mesh.ARRAY_TANGENT].slice(from * 4, s.ends[k] * 4)
+		var pt := SurfaceTool.new()
+		pt.create_from_arrays(own)
+		pt.index()
+		s.meshes.append(pt.commit())
+		if k + 1 == (s.ends as Array).size():
+			s.whole = []
+			s.part = 7
 	# the layers' arrays, when the field brings a layer they lack (_terrain_material takes them)
 	if not t.get("water", false) and t.has("mask") and t.has("mask_ids") and not _layer_set_whole(colors, t.get("layers", PackedInt32Array())) \
 			and not (t.get("layers", PackedInt32Array()) as PackedInt32Array).is_empty() and not _layer_set_step(s.lset, colors, until):
 		return false
-	var mi := MeshInstance3D.new()
-	mi.mesh = s.mesh
-	mi.material_override = _terrain_material(t, colors)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # over BIG_CASTER, see _no_small_shadows
-	Game.made_node(mi)
-	mi.add_to_group("ground_fields")
-	mi.set_meta("terrain", true)   # never hidden as an occluder (_cut_begin)
-	mi.layers |= 1 << (Decals.GROUND_LAYER - 1)   # W11: ground decals fall on the fields
-	s.node = mi
+	var look := _terrain_material(t, colors)
+	for mesh in s.meshes:
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.material_override = look
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # over BIG_CASTER, see _no_small_shadows
+		mi.set_meta("terrain", true)   # never hidden as an occluder (_cut_begin)
+		mi.layers |= 1 << (Decals.GROUND_LAYER - 1)   # W11: ground decals fall on the fields
+		if s.has("node"):
+			(s.node as Node).add_child(mi)   # the field's other pieces go with its first: shown, hidden and let go
+			continue
+		s.node = mi
+		Game.made_node(mi)
+		mi.add_to_group("ground_fields")
 	return true
 
 
