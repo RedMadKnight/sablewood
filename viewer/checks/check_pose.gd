@@ -6,6 +6,7 @@ const Follower = preload("res://viewer/pose_follower.gd")
 const Cloth = preload("res://viewer/cloth_modifier.gd")
 const DrawList = preload("res://viewer/draw_list.gd")
 const UnseenRest = preload("res://viewer/unseen_rest.gd")
+const Rules = preload("res://viewer/rules.gd")
 const ROWS := 12
 const COLS := 8
 var _fails := 0
@@ -65,6 +66,7 @@ func _run() -> void:
 	_say(ClassDB.class_exists("SwPose"), "the library has SwPose")
 	await _cloths()
 	_follows()
+	await _skeletons()
 	await _rests()
 	var l := DrawList.new()
 	l.begin()
@@ -160,6 +162,49 @@ func _follows() -> void:
 		s.free()
 
 
+# A skeleton is worked out when its pose changes, and each frame only while its cloth moves (skeleton_rest.gd).
+func _skeletons() -> void:
+	var skel := _skeleton()
+	var to := _skeleton()
+	var follow = Follower.new()
+	root.add_child(follow)
+	follow.setup(skel, to)
+	var worked := [0]
+	skel.skeleton_updated.connect(func(): worked[0] += 1)
+	for i in 3:
+		await process_frame
+	_say(not skel.is_processing_internal() and skel.modifier_callback_mode_process == Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_MANUAL, "a skeleton nothing of ours moves is not worked out each frame")
+	worked[0] = 0
+	skel.set_bone_pose_position(1, Vector3(0, 0, 1.5))
+	for i in 3:
+		await process_frame
+	_say(worked[0] == 1 and to.get_bone_pose_position(1).is_equal_approx(Vector3(0, 0, 1.5)), "a pose set is taken over all the same (%d times)" % worked[0])
+	var m = Cloth.new()
+	m.setup(_cloth(), skel, {"flDampingFactor": 0.2, "flDragFactor": 0.2, "nIterations": 1})
+	m.active = false
+	skel.add_child(m)
+	_say(skel.modifier_callback_mode_process == Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_MANUAL, "nor one whose cloth rests")
+	m.move(true)
+	var before: Vector3 = skel.get_bone_global_pose(40).origin
+	for i in 20:
+		await process_frame
+	var points: PackedVector3Array = m.particles()
+	_say(skel.modifier_callback_mode_process == Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_IDLE and points.size() == ROWS * COLS and points[38].distance_to(before) > 0.001, "its cloth moves once it is to")
+	m.move(false)
+	_say(skel.modifier_callback_mode_process == Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_MANUAL, "and it rests again")
+	root.remove_child(skel)
+	m.active = true
+	root.add_child(skel)
+	_say(skel.modifier_callback_mode_process == Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_IDLE, "one that comes with moving cloth works at once")
+	var sim := PhysicalBoneSimulator3D.new()
+	to.add_child(sim)
+	var was: int = to.modifier_callback_mode_process
+	sim.add_child(PhysicalBone3D.new())
+	_say(was == Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_MANUAL and to.modifier_callback_mode_process == Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_IDLE, "one that falls by physics works each frame")
+	for s in [follow, skel, to]:
+		s.free()
+
+
 # Two actors with one clip: one in the picture, one far behind the camera.
 func _rests() -> void:
 	var cam := Camera3D.new()
@@ -174,6 +219,7 @@ func _rests() -> void:
 		node.add_child(player)
 		var clip := Animation.new()
 		clip.length = 100.0
+		clip.loop_mode = Animation.LOOP_LINEAR
 		clip.track_set_path(clip.add_track(Animation.TYPE_VALUE), NodePath(".:scale"))
 		clip.track_insert_key(0, 0.0, Vector3.ONE)
 		clip.track_insert_key(0, 100.0, Vector3.ONE * 2.0)
@@ -183,6 +229,8 @@ func _rests() -> void:
 		player.play("idle")
 		actors.append({"node": node, "player": player, "radius": 0.5})
 	var rest := UnseenRest.new()
+	Rules.flag("actors.unseen_wait", true)
+	Rules._own["actors.unseen_wait"] = false
 	var leaps := 0
 	var was := 0.0
 	for i in 90:
@@ -204,6 +252,7 @@ func _rests() -> void:
 			far.play("stunned")
 		await process_frame
 		far.speed_scale = step[0]
+		rest.tick(actors, root, 0.0)      # what it was owed until now goes by at the speed it had
 		var began: float = far.current_animation_position
 		var round := 0
 		var before := began
@@ -217,11 +266,53 @@ func _rests() -> void:
 			_say(before == began and rest.resting == 1, "frozen, its clip stands still")
 		else:
 			_say(far.is_playing() and round >= 2, "stunned, its clip goes round (%d times)" % round)
+	# one who stands waits with his clip until he may be seen; a fight's clip goes on, and the time waited is not put on it
+	Rules._own["actors.unseen_wait"] = true
+	far.play("idle")
+	for i in 3:
+		await process_frame
+		rest.tick(actors, root, root.get_process_delta_time())
+	var stood: float = far.current_animation_position
+	var from := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - from < 1200:
+		await process_frame
+		rest.tick(actors, root, root.get_process_delta_time())
+	_say(far.current_animation_position == stood, "one who stands out of the picture waits")
+	var blow: Animation = far.get_animation("idle").duplicate()
+	blow.length = 1.0
+	blow.loop_mode = Animation.LOOP_NONE
+	far.get_animation_library("").add_animation("attack", blow)
+	actors[1]["fight"] = {"state": "swing"}
+	far.play("attack")
+	from = Time.get_ticks_msec()
+	while Time.get_ticks_msec() - from < 400:
+		await process_frame
+		rest.tick(actors, root, root.get_process_delta_time())
+	_say(far.current_animation == "attack" and far.current_animation_position > 0.0 and far.current_animation_position < 0.55, "his blow begins at its start (%.3f s)" % far.current_animation_position)
+	# hidden, then shown in the picture: he goes on in that very frame
+	actors[1].erase("fight")
+	far.play("idle")
+	far.seek(0.0, true)
+	(actors[1].node as Node3D).visible = false
+	(actors[1].node as Node3D).position = Vector3(1, 0, -10)
+	for i in 3:
+		await process_frame
+		rest.tick(actors, root, 0.01)
+	(actors[1].node as Node3D).visible = true
+	rest.tick(actors, root, 0.01)
+	_say(rest.resting == 0 and far.current_animation_position > 0.0 and far.current_animation_position < 0.2, "one shown in the picture goes on at once (%.3f s)" % far.current_animation_position)
+	(actors[1].node as Node3D).position = Vector3(0, 0, 60)
 	far.play("idle")
 	far.seek(actors[0].player.current_animation_position, true)
+	from = Time.get_ticks_msec()
+	while Time.get_ticks_msec() - from < 700:
+		await process_frame
+		rest.tick(actors, root, root.get_process_delta_time())
 	(actors[1].node as Node3D).position = Vector3(1, 0, -10)
-	await process_frame
-	rest.tick(actors, root, root.get_process_delta_time())
+	from = Time.get_ticks_msec()
+	while Time.get_ticks_msec() - from < 300:      # (actors.unseen_look)
+		await process_frame
+		rest.tick(actors, root, root.get_process_delta_time())
 	await process_frame
 	var apart: float = absf(actors[0].player.current_animation_position - actors[1].player.current_animation_position)
 	_say(rest.resting == 0 and apart < 0.15, "back in the picture it goes on as the other does (%.3f s apart)" % apart)

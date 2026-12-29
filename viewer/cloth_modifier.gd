@@ -15,6 +15,7 @@
 extends SkeletonModifier3D
 
 const Rules = preload("res://viewer/rules.gd")
+const SkeletonRest = preload("res://viewer/skeleton_rest.gd")
 
 var cloth: Dictionary
 var gravity := Vector3(0, 0, -9.8)  # skeleton space: the model's own axes, Z up
@@ -70,6 +71,17 @@ func _seconds() -> float:
 
 func reset() -> void:
 	_started = false
+
+
+func _enter_tree() -> void:
+	if active:
+		SkeletonRest.settle(get_parent() as Skeleton3D)
+
+
+## Moves from now on, or rests: its skeleton is worked out each frame only while it moves (skeleton_rest.gd).
+func move(on: bool) -> void:
+	active = on
+	SkeletonRest.settle(get_parent() as Skeleton3D)
 
 
 # The share of its speed the cloth loses in a second, the air's hold being `air`.

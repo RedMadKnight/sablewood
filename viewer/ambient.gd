@@ -1419,7 +1419,7 @@ func _cloth_tick(dt: float) -> void:
 					if is_instance_valid(m):
 						m.reset()
 						m.influence = 0.0
-						m.active = true
+						m.move(true)
 			_cloth_live[a.node]["on"] = true
 	var step := dt / maxf(0.01, Rules.num("world.cloth_blend", 0.5))
 	for n in _cloth_live.keys():
@@ -1440,7 +1440,7 @@ func _cloth_tick(dt: float) -> void:
 			if m.influence > 0.0 or e.on:
 				rests = false
 			else:
-				m.active = false
+				m.move(false)
 		if rests:
 			_cloth_live.erase(n)
 
@@ -1450,8 +1450,11 @@ func _process(dt: float) -> void:
 	_apart_tick(dt)
 	if not _to_read.is_empty() or not _late.is_empty():
 		_breaking_tick()
+	var tp := Time.get_ticks_usec()
 	_look_where()
+	tp = _told("actors: where they stand", tp)
 	_unseen.tick(actors, get_viewport(), dt)
+	tp = _told("actors: those out of the picture", tp)
 	if traversal != null and get_tree() != null:
 		traversal.tick(get_tree().root.get_node_or_null("Game"))
 	var n := -1
@@ -1497,10 +1500,17 @@ func _process(dt: float) -> void:
 			a.rest -= dt
 			if a.rest <= 0.0:
 				_pick_goal(a)
+	tp = _told("actors: their ways", tp)
 	_separate(dt)
+	_told("actors: kept apart", tp)
 	if hero != null and is_instance_valid(hero):
 		feet.walked(hero)
 	feet.storage = storage
+
+
+func _told(what: String, t0: int) -> int:
+	var game := _game()
+	return game.part(what, t0) if game != null else 0
 
 
 func _play(a: Dictionary, name: String) -> void:

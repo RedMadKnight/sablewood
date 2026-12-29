@@ -135,6 +135,7 @@ func _ready() -> void:
 	settings.load(SETTINGS_PATH)
 	Controls.setup(settings, SETTINGS_PATH)
 	add_child(PadWindows.new())
+	preload("res://viewer/skeleton_rest.gd").watch(get_tree())
 	if bool(settings.get_value("display", "fullscreen", false)):
 		set_fullscreen(true, false)
 	locale = String(settings.get_value("game", "locale", locale))

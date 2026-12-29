@@ -528,6 +528,7 @@ func warming(sounds: Array = []) -> bool:
 	return false
 
 
+var _ask_in := 0.0      # s until the actors are looked at for sounds to be read
 func _process(_dt: float) -> void:
 	if storage == null or area == null or not is_instance_valid(area) or hero == null or not is_instance_valid(hero):
 		return
@@ -548,7 +549,13 @@ func _process(_dt: float) -> void:
 		return
 	_follow(hero, hero.get("player"), hero_actor, true)
 	if ambient != null and is_instance_valid(ambient):
+		_ask_in -= _dt
+		var asks := _ask_in <= 0.0
+		if asks:
+			_ask_in = Rules.num("sound.clip_ask_each", 0.25)
 		for a in ambient.actors:
+			if not asks and not a.has("fight"):      # (looked at below for its sounds' reading alone)
+				continue
 			if not (a is Dictionary) or int(a.get("actor", -1)) <= 0 or a.get("node") == null or not is_instance_valid(a.node):
 				continue
 			var near: bool = (a.node as Node3D).position.distance_to(hero.position) <= NO_RANGE
@@ -557,7 +564,7 @@ func _process(_dt: float) -> void:
 			# a monster is what combat.gd monster() says of the actor's record. Asked only while the
 			# worker is free, and data_of takes the worker for one kind of actor at a time: the
 			# world's and the windows' reading is not delayed.
-			if a.get("player") != null:
+			if asks and a.get("player") != null:
 				if not _actors.has(int(a.actor)):
 					if not _seen.has(int(a.actor)) or (near and not bool(_seen[int(a.actor)].near)):
 						_seen[int(a.actor)] = {"near": near, "player": (a.player as Object).get_instance_id()}
