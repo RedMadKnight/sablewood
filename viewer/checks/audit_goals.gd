@@ -413,10 +413,12 @@ func _ask(r, rec: Dictionary, u: int, cb: Dictionary, at: Dictionary, d: Diction
 	var mk: String = r._marker_of(cb)
 	if mk == "":
 		mk = r._foe_mark(cb)
-	if mk == "" and type in Conditions.USES:
-		if not d.has("hiding"):
+	if Conditions._alone(cb) > 0:      # (as the play has it: with the markers of the world)
+		if int(d.get("hiding_of", -1)) != r.quest_id:
+			d["hiding_of"] = r.quest_id
 			d["hiding"] = Conditions.hiding(st, rec, d.markers)
-		hiding = d.hiding      # an actor alone: one of his that is not hidden, else the first
+		hiding = d.hiding
+	if mk == "" and type in Conditions.USES:      # one of his that is not hidden, else the first
 		var his: Array = d.markers.keys().filter(func(k): return int(d.markers[k].get("sno", -1)) == r._actor_of(cb)) if r._actor_of(cb) > 0 else []
 		if not his.is_empty():
 			var seen := his.filter(func(k): return _shut(r.quest_id, r.phases[u], k, done, u, hiding).is_empty())

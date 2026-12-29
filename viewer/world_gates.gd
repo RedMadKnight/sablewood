@@ -318,7 +318,7 @@ static func read_tiles(storage, world: int, seed: int, length: int, named := [],
 	out["labels"] = tile_labels(storage, world, out.chunks, named, ordered)
 	out["own_labels"] = own
 	if storage.has_method("set_layer_labels"):
-		storage.set_layer_labels(true, PackedInt64Array(out.labels.keys()), own, _unlisted(storage, rooms, stand, named, world))
+		storage.set_layer_labels(true, PackedInt64Array(out.labels.keys()), own, _unlisted_plain(storage, out.chunks, rooms, named, _unlisted(storage, rooms, stand, named, world), world))
 	var sets := {}
 	for c in out.chunks:
 		var layout: Dictionary = storage.scene_layout(int(c.scene))
@@ -689,6 +689,25 @@ static func _unlisted(storage, rooms: Array, stand: Dictionary, named: Array, wo
 	return out
 
 
+# As _unlisted, for the tiles that are no quest's room: the labelled layers of theirs that are named (or awaited,
+# layers_awaited) and that the scene's own list leaves out, by the scene: {scene: marker sets} joined to `out`.
+# "Cave_Root_E_Entrance_01 (CSD_Scos_WeepingCairns_ExitTrigger)", 580296.
+static func _unlisted_plain(storage, chunks: Array, rooms: Array, named: Array, out: Dictionary, world := -1) -> Dictionary:
+	var plain := {}
+	for c in chunks:
+		if int(c.scene) >> 24 == 0 and not rooms.any(func(r): return int(r[0]) == int(c.scene)):
+			plain[int(c.scene)] = true
+	for ms in named:
+		for scene in tile_scenes(storage, [ms], world):
+			if plain.has(scene) and _label_of(JSON.parse_string(storage.record_json(int(ms)))) != 0:
+				var of: PackedInt32Array = out.get(scene, PackedInt32Array())
+				if not of.has(int(ms)):
+					of.append(int(ms))
+				out[scene] = of
+				print("gates: layer %d %s is laid with its tile" % [int(ms), storage.sno_info(int(ms)).get("name", "")])
+	return out
+
+
 static func _label_of(marker_set) -> int:
 	var label = marker_set.get("nLabel") if marker_set is Dictionary else null
 	return (label as String).hex_to_int() if label is String and (label as String).begins_with("0x") else 0
@@ -797,6 +816,38 @@ static func _by_portal_alone(storage, world: int, scene: int) -> bool:
 			collect(storage, ms, Transform3D.IDENTITY, got, {}, sets)
 	return (got.starts as Array).any(func(s): return not (int(s.get("entrance", 0)) in [0, -1, PLAIN_START, 4294967295])) \
 		and (got.portals as Array).any(func(p): return int(p.get("world", -1)) == world)
+
+
+## The tiles' layers that place a thing a quest has the hero come to by its actor alone (events 52, 60: CSD_Exit_Trigger of
+## 523697, on four entrance tiles of the Weeping Cairns, all under one label). A thing that stands under several labels, or
+## on a layer without one, belongs to nobody's quest in particular: nothing is turned on for it (DRLG_Generic_Boss_Trigger).
+## OURS: that such a layer is on, as one the quest names itself is.
+static func layers_awaited(storage, quests: Array) -> Array:
+	var actors := {}
+	for q in quests:
+		for ph in (q.get("arQuestPhases", []) if q is Dictionary else []):
+			for cs in ph.get("arCallbackSets", []):
+				for cb in cs.get("arCallbacks", []):
+					var mm: Dictionary = cb.get("tScriptMessageMap", {})
+					var fs: Array = mm.get("arEventFilters", [])
+					if not (int(mm.get("eEventType", -1)) in [52, 60]) or fs.size() < 2:
+						continue
+					for pf in fs[1].get("pMessageFilter", []):
+						if pf is Dictionary and _sno(pf.get("snoActor")) > 0:
+							actors[_sno(pf.snoActor)] = true
+	if actors.is_empty() or not storage.has_method("layers_naming"):
+		return []
+	var found: Dictionary = storage.layers_naming(PackedInt64Array(actors.keys()))
+	var out := []
+	for a in found:
+		var labels := {}
+		for ms in found[a]:
+			labels[_label_of(JSON.parse_string(storage.record_json(int(ms))))] = true
+			if labels.size() > 1:
+				break
+		if labels.size() == 1 and not labels.has(0):
+			out.append_array(Array(found[a]))
+	return out
 
 
 ## The events whose place an actor group may tell: a talk (10, 11), a use (32, 78), a coming near (52, 60).

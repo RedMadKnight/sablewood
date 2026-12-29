@@ -296,7 +296,7 @@ struct LayerLabels {
 	bool on = false;
 	std::set<uint32_t> labels;
 	std::map<int, std::set<uint32_t>> variants;
-	// marker sets made for a variant's scene that its arLayers does not list
+	// marker sets made for a scene that its arLayers does not list: by the variant, or by the scene for one without
 	std::map<int, std::vector<int32_t>> extra;
 };
 constexpr int SCENE_VARIANT_BITS = 24;

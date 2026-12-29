@@ -98,6 +98,8 @@ A grid of 32 m cells. Cell (i, j) lies at x = 32 i, y = 32 j, and tiles are plac
 
 **A layer its scene does not list.** 977404, `Ancients_Ruins_EW_POI_HoldoutTunnel_01 (CSD_Frac_Underworld_AncientCity_Holdout)`, holds the person and the doors of 486212 and is not in `arLayers` of scene 613452. OURS: a marker set named "<scene> (<layer>)" with the room's label is laid with the room.
 
+**A layer that places what a quest comes to.** An event 52 or 60 may name an actor alone: `CSD_Exit_Trigger` (579840) of 523697, phase 205. It stands on the four entrance tiles of the Weeping Cairns, in layers `Cave_Root_<side>_Entrance_01 (CSD_Scos_WeepingCairns_ExitTrigger)` under one label that no other record names. OURS: when all the tiles' layers that place such an actor carry one and the same label, those layers are on (`world_gates.gd` `layers_awaited`). An actor under several labels, or on a layer without one, turns nothing on. The exits of 577793 (`CSD_Frac_GaleValley_IllusionWoods_Exit`) are found by the same rule.
+
 **Prefabs beside their tile.** A labelled layer of a tile may put a prefab outside the tile: the avalanche that shuts a way beside Neyrelle's clearing stands 16 m past the edge of `Frac_Pine_NE_01`, where the layer was made for one fixed neighbour. OURS: in a world of tiles, a prefab of a labelled layer more than 2 m outside its tile is left out, else it may stand across the way of the tile that happens to be there.
 
 **Check.** Every exit of every placed tile must open onto a tile that has the opposite exit on the same cell boundary.

@@ -786,6 +786,12 @@ The check is `viewer/checks/check_monster_casts.tscn`.
 
 The check is `viewer/checks/check_devices.gd`.
 
+## How a body falls
+
+- **By its clip, then by physics.** Most death clips' effect groups hold `TriggerEventEnableRagdoll`: from there the body is the ragdoll's (`viewer/ragdoll.gd`). Of 515 foes looked at 82 % have it.
+- **Without the event.** Most of the others lie down by the clip itself. The spider host (219031) does not: its clip leaves it on its feet, though its record has the message of striking the ground (25) and the clip a contact frame with the sound of a fall. OURS: a body that stands at the clip's end with more than `ragdoll.stands` of its height, and has both, falls by physics from the contact frame on.
+- **Those a monster calls** stand where one can walk back to the one who called them.
+
 ## Things in their hands
 
 A body's model has no weapon. The actor's `ptMsgTriggeredEvents` entry with `dwMsgKey` 1000 puts it out: a `TriggerEventAddObject` whose `snoname` is an actor (group 1), with the hardpoint in `tHardpointLinks[0]` (DJB2 of its name), a transform, `flScale` and the look in `tLookLink`. Of 4203 foes 1567 have one, 333 different things; most are at `hp_rightweapon` (1288 uses), `hp_leftweapon` (364) and `hp_leftshield` (81). The clips key those bones. A person who fights has his in `ptNPCData.ptLoadOuts` as items (`snoMainHand`, `snoOffHand`). The viewer (`combat.gd carried`, `ambient.gd _in_hand`) hangs them on the bone of the hardpoint; those with no hardpoint are left out. Some clips leave the bone lying: the shield of `skeleton_melee_shield_*` is at his arm in the blow, and on the ground in the clips he stands and walks with, which are the plain skeleton's. OURS (`held.gd`): such a thing is kept to the hand in all of them as the blow has it (`play.held_near`, `play.held_loose`). One who goes with the hero has his weapon in his hands in a fight alone, and stands then with `AnimKey_Neutral_Combat`.
