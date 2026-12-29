@@ -90,7 +90,9 @@ A grid of 32 m cells. Cell (i, j) lies at x = 32 i, y = 32 j, and tiles are plac
 
 **A room behind a portal.** A room of the quest whose layers hold both a start with an entrance name of its own and a portal into the same world is come to by portal alone. OURS: it stands four cells beside all the rest, with dead ends of its own set behind its exits, and its heights are counted from itself. So the crypt of the Illusion Woods (536086) no longer touches the snowy wood.
 
-**A dungeon's own rooms.** Some worlds list a pool with a single tile beside the common pools: `CSD_Frac_GaleValley_OldMines` has pool 763488 (the ambush tunnel) and 787899 (the last room). Those rooms hold the markers its quest names. OURS: such a tile is always placed, and so is every tile whose layer the quest in play names (`must` of `dungeon_layout`). A room with one exit is the end room when the dungeon has no boss room, else it goes beside the main path; a one-cell room with more exits goes on a path cell with the same links. The first attempt has 400 tries; if none places them all, a room may open ways the path has not at its cell, each with a dead end behind it (a room with an exit on every side, and a path seldom crosses itself); only then is the layout made without this rule.
+**A dungeon's own rooms.** Some worlds list a pool with a single tile beside the common pools: `CSD_Frac_GaleValley_OldMines` has pool 763488 (the ambush tunnel) and 787899 (the last room). Those rooms hold the markers its quest names. OURS: such a tile is always placed, and so is every tile whose layer the quest in play names (`must` of `dungeon_layout`). A room with one exit is the end room when the dungeon has no boss room, else it goes beside the main path; a one-cell room with more exits goes on a path cell with the same links. The first attempt has 400 tries. If none places them all, ways are opened for them (OURS, mode "its own rooms with ways opened"): the main path is of any length up to its usual one, a room may stand on a cell with fewer links than it has exits (new cells grow at the others), and where the filler has no dead end to a side an arena closes it. The Weeping Cairns (522978) list three rooms with exits to all four sides (two of them show E and W alone, see above), the Corrosive Swamp (600744) no filler that ends to the south: before, both were laid without the rooms their quests go through. Only when that fails too is the layout made without this rule. Last of all, when there is no layout at all, its own rooms are asked for again and corridors with more ways than a cell needs may be used; those ways are led on over free cells, or into others not filled yet, until they meet (OURS, mode "ways led into one another"). The Askari city tiles are made so: corners, forks and crossings, no dead end and no straight way (2236446, 2268247, 2387946). A world that is one room alone (585726, Lilith's) gives that room its number, and with it its label.
+
+**Plans laid by hand.** HYPOTHESIS: a pool that lists a marker set of its own ("..._BPMS") beside its tiles is the plan of a part of the dungeon laid by hand. All its tiles stand in one pool, so the pool's role is not given to those whose own name tells none: they are corridors (2400353 has a boss's room and 18 plain tiles). The set's markers are in the plan's coordinates, counted from the room that lists it, and reach past that room. OURS: the cells where they stand get corridors, joined by the shortest way to one that is there already, at most `world.room_cells_beside` (40) of them, the nearest first.
 
 **The rooms a quest leads through.** A quest may name several rooms of one dungeon, and one tile twice: 486212 goes through `Ancients_Ruins_NS_POI_HoldoutTunnel_01` with the layer of the petals, later through the same tile with that of the holdout. A room is therefore a tile with one label on. A place may also be told by an actor group alone (events 10, 11, 32, 52, 60 and 78): then the layers of the world's tiles that name the group are looked up, and the room is the first whose scene is in the world's pools. OURS: the rooms stand one after another along the main path in the order the quest's phases first name their markers. The side one comes in or leaves by is that of the edge the door named in the phase stands at (a door opened with no later marker of the room behind it is the way out). Two standings of a tile are told apart by a variant in the high byte of the scene's number, which no SNO reaches.
 
@@ -138,20 +140,15 @@ An example from `DGN_Step_ForgottenDepths` (447131), seed 7, path length 14:
 
 `dungeons <defs> 5` runs the generator with seeds 1–5 on all 804 worlds that have tile pools:
 
-- **3,993 of 4,020 runs give a layout**. Over all runs, 123,676 joints are checked: none is wrong and no exit is left open.
-- Modes of the good runs:
+- **All 4,020 runs give a layout**. Over all runs, 124,606 joints are checked: none is wrong and no exit is left open.
+- Modes of the runs:
   - full layout: 3,815;
-  - its own rooms with ways opened for them: 15;
-  - without branches: 13;
-  - end room on the entrance: 150;
+  - its own rooms with ways opened: 20;
+  - without branches: 11;
+  - end room on the entrance: 147;
+  - ways led into one another: 27, in six worlds whose pools lack some one-exit or straight masks (1198264, 2236446, 2268247, 2387946, 2451385, 2470277);
   - single room: 15.
-- In 405 of the good runs the entrance is a dead end of another pool.
-- 7 worlds fail:
-  - five have pools that lack some one-exit or straight masks, so a dead end or corridor cannot be closed. Examples are the Askari city tiles of `CSD_Skov_Temis_SmugglersRun_01`, which have no one-exit tile, and `QST_Class_Warlock_DGN_02`;
-  - `CSD_Scos_Moors_HeartoftheMoors` has no entrance or dead-end tile at all;
-  - `QST_Hawe_Verge_Taissa_01_Cellar` fails with 2 of 5 seeds.
-
-  A generator that chose masks from what the pools hold, instead of growing a path first, would cover these.
+- In 410 of the runs the entrance is a dead end of another pool.
 
 ## DG5. What is not done
 

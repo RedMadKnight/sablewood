@@ -1636,7 +1636,7 @@ PackedInt32Array SwStorage::dungeon_tiles(int id) {
 
 // Layers of the pools' scenes that do not bear their scene's name: TT_Step_City_to_Protodun_Jail_NSEW_01 lists
 // "TT_StepCity_ProtoDunJail_NSEW_01 (Merged)". {the name before " (", or a marker set's id: the scene}; a name that is
-// a scene's, and a set more scenes list, are left out.
+// a scene's is left out. A set of a name of its own that more scenes list has them all, in a PackedInt32Array.
 Dictionary SwStorage::renamed_layers() {
 	Dictionary d;
 	auto s = sno();
@@ -1668,7 +1668,14 @@ Dictionary SwStorage::renamed_layers() {
 			d[S(kv.first)] = best;
 		}
 		for (auto &kv : by_set) {
-			if (kv.second.size() != 1) continue;
+			if (kv.second.size() != 1) {
+				auto layer = s->toc().by_id(kv.first);
+				if (layer->name.find(" (") != std::string::npos) continue;
+				PackedInt32Array all;   // (a name of its own, as the "..._BPMS" have: the world's tiles tell which)
+				for (int32_t x : kv.second) all.push_back(x);
+				d[kv.first] = all;
+				continue;
+			}
 			auto scene = s->toc().by_id(*kv.second.begin()), layer = s->toc().by_id(kv.first);
 			size_t cut = layer->name.rfind(" (");
 			std::string base = cut == std::string::npos ? layer->name : layer->name.substr(0, cut);
@@ -1680,7 +1687,7 @@ Dictionary SwStorage::renamed_layers() {
 	return d;
 }
 
-Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimeter, int mask_open, float rise_min, const PackedInt32Array &must) {
+Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimeter, int mask_open, float rise_min, const PackedInt32Array &must, const PackedInt32Array &beside) {
 	Dictionary d;
 	auto s = sno();
 	if (!s || !defs_ || !storage_) {
@@ -1703,9 +1710,12 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 		sw::dungeon::Params p;
 		std::vector<int32_t> need;
 		for (int64_t i = 0; i + 3 < must.size(); i += 4) {
-			p.rooms.push_back({must[i], must[i + 1] & 15, must[i + 2], must[i + 3], (must[i + 1] & 16) != 0});
+			p.rooms.push_back({must[i], must[i + 1] & 15, must[i + 2], must[i + 3], (must[i + 1] & 16) != 0, {}});
 			need.push_back(must[i]);
 		}
+		for (int64_t i = 0; i + 2 < beside.size(); i += 3)   // [variant, cell x, cell y]
+			for (auto &r : p.rooms)
+				if (r.variant == beside[i]) r.beside.push_back({beside[i + 1], beside[i + 2]});
 		sw::dungeon::need_tiles(pools.tiles, need);
 		if (length > 0) p.main_length = length;
 		auto l = sw::dungeon::Generator(pools.tiles, p).run(uint64_t(seed));
@@ -1969,6 +1979,7 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 			ch["name"] = S(t.name);
 			ch["role"] = S(sw::dungeon::role_name(t.role));
 			ch["mask"] = t.mask;
+			ch["cells"] = Vector2i(t.w, t.h);
 			ch["position"] = Vector3(float(pl.i * 32), float(pl.j * 32), tile_z[size_t(&pl - &l.placed[0])]);
 			ch["rotation"] = Quaternion();
 			{
@@ -2459,10 +2470,20 @@ static sw::game::QuestProgress progress_of(const Dictionary &progress) {
 void SwStorage::set_quest_progress(Dictionary progress) {
 	sw::game::QuestProgress next = progress_of(progress);
 	std::lock_guard<std::mutex> lock(condition_lock_);
+	next.season = progress_.season;
 	progress_ = std::move(next);
 	progress_.open = conditions_open_;
 	condition_cache_.clear();
 	use_progress_ = !progress_.quests.empty();
+}
+
+// The season the hero plays in, by its record's name (group 137), for SeasonSubcondition; one not found: not known.
+void SwStorage::set_season(const String &name) {
+	auto s = sno();
+	auto e = s ? s->toc().by_name(137, std::string(name.utf8().get_data())) : nullptr;
+	std::lock_guard<std::mutex> lock(condition_lock_);
+	progress_.season = e ? e->id : 0;
+	condition_cache_.clear();
 }
 
 bool SwStorage::callback_watched(int quest, int callback) const {
@@ -2507,6 +2528,7 @@ Dictionary SwStorage::conditions_with(const PackedInt32Array &conditions, Dictio
 	{
 		std::lock_guard<std::mutex> lock(condition_lock_);
 		open = with.open = conditions_open_;
+		with.season = progress_.season;
 	}
 	for (int64_t i = 0; i < conditions.size(); ++i) {
 		const int32_t id = conditions[i];
@@ -3191,6 +3213,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_swap"), &SwStorage::nav_swap);
 	ClassDB::bind_method(D_METHOD("nav_as_whole"), &SwStorage::nav_as_whole);
 	ClassDB::bind_method(D_METHOD("set_quest_progress", "progress"), &SwStorage::set_quest_progress);
+	ClassDB::bind_method(D_METHOD("set_season", "name"), &SwStorage::set_season);
 	ClassDB::bind_method(D_METHOD("condition_holds", "condition"), &SwStorage::condition_holds);
 	ClassDB::bind_method(D_METHOD("open_conditions", "conditions"), &SwStorage::open_conditions);
 	ClassDB::bind_method(D_METHOD("foe_watched", "marker_set", "marker"), &SwStorage::foe_watched);
@@ -3217,7 +3240,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("worker_reads", "on"), &SwStorage::worker_reads);
 	ClassDB::bind_method(D_METHOD("foreign_reads"), &SwStorage::foreign_reads);
 	ClassDB::bind_method(D_METHOD("world_layout", "id"), &SwStorage::world_layout);
-	ClassDB::bind_method(D_METHOD("dungeon_layout", "id", "seed", "length", "perimeter", "mask_open", "rise_min", "must"), &SwStorage::dungeon_layout, DEFVAL(77), DEFVAL(2.0f), DEFVAL(PackedInt32Array()));
+	ClassDB::bind_method(D_METHOD("dungeon_layout", "id", "seed", "length", "perimeter", "mask_open", "rise_min", "must", "beside"), &SwStorage::dungeon_layout, DEFVAL(77), DEFVAL(2.0f), DEFVAL(PackedInt32Array()), DEFVAL(PackedInt32Array()));
 	ClassDB::bind_method(D_METHOD("set_texture_max_size", "size"), &SwStorage::set_texture_max_size);
 	ClassDB::bind_method(D_METHOD("set_hair_color", "id"), &SwStorage::set_hair_color);
 	ClassDB::bind_method(D_METHOD("dyes"), &SwStorage::dyes);

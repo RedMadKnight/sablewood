@@ -43,6 +43,19 @@ bool callback_watched(int32_t quest, int callback) {
 	return watched.count({quest, callback}) > 0;
 }
 
+bool condition_never(const std::string &type) {
+	static const std::set<std::string> never = {
+		"AlwaysFalseSubcondition",             // "Generic_Always_True" is its negation
+		"ActiveSubzoneModifierSubcondition",   // an event over a part of the world (UberSubzone_Inactive, SME_All_Inactive): the server starts them
+		"CommunityModifierSubcondition",       // one for all who play (SME_Hibernal_Inactive), likewise
+		"KeyedDungeonIsActiveSubcondition", "KeyedDungeonTypeSubcondition", "DungeonAffixSubcondition",   // a dungeon opened with a key
+		"PlayerPlayingChallengerRiftSubcondition",
+		"LocalCoopPlayerSubcondition", "PlayerIsInLocalCoopSubcondition",   // a second player at the same screen
+		"PTRSubcondition", "BlizzconSubcondition",                          // a game set up for tests or for a show
+	};
+	return never.count(type) > 0;
+}
+
 bool condition_tree_holds(const json::Value &n, const QuestProgress &progress, size_t *unknown) {
 	auto ty = n.find("__type");
 	std::string t = ty ? ty->as_string() : std::string();
@@ -86,7 +99,10 @@ bool condition_tree_holds(const json::Value &n, const QuestProgress &progress, s
 		// door (Frac_Prologue_ChapelDoor) stands in every step of its quest but 77.
 		auto cmp = n.find("eStepComparison");
 		bool other = cmp && cmp->as_int(0) == 1;
-		r = have == want && (step == -1 || (step == at) != other);
+		// Of a quest that is done (3) the step says nothing, a leftover of the editor's (HYPOTHESIS): 260 of the 358 with one
+		// name a step no quest ends in, and QST_Scos_ASoddenPact_DruidSite asks for step 53 of three quests at once. The spirits
+		// by the beehives of quest 535877 (756824) stand once 523697 is done "in step 150".
+		r = have == want && (step == -1 || want == 3 || (step == at) != other);
 	} else if (t == "QuestCallbackSubcondition" || t == "QuestPartyWideCallbackSubcondition" || t == "CampaignCallbackSubcondition") {
 		// (HYPOTHESIS: the campaign's asks the same; its fields are the same eight)
 		// How many events a callback of a step has had. HYPOTHESIS, from how the 293 are put together: it holds in
@@ -117,6 +133,12 @@ bool condition_tree_holds(const json::Value &n, const QuestProgress &progress, s
 		// The game's server sets them and no record says when: none is set (OURS). One that asks for a variable not to
 		// be set holds then: Asgail stands in Braestaig by "not done with the quest, not the variable, a private game" (772302).
 		r = false;
+	} else if (condition_never(t)) {
+		r = false;
+	} else if (t == "SeasonSubcondition" && progress.season > 0) {
+		// The season is the server's; which one it is here is told (OURS). eComparisonOp is 0 in all 283: that season is on.
+		auto op = n.find("eComparisonOp");
+		r = compares(progress.season, op ? int(op->as_int(0)) : 0, ref(n.find("snoSeason")));
 	} else if (t == "QuestChainSubcondition") {
 		// eState 1: the chain is under way (QST_Skov_Athulua_Campaign_ArcActive), 2: it is done (the 172 with 2 are
 		// ..._Complete, ..._Post, ..._Finished); no other is in the data. One not begun is neither.

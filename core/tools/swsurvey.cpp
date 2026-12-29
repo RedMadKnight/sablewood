@@ -1273,6 +1273,8 @@ int main(int argc, char **argv) {
 					for (auto &n : l.notes)
 						if (n.rfind("sets ", 0) == 0) how += n + " ";
 					for (auto &pl : l.placed) joiners += d.tiles[pl.tile].joins;
+					if (l.bad_joints || l.open_exits)
+						how += "seed " + std::to_string(k) + ": " + std::to_string(l.bad_joints) + " bad, " + std::to_string(l.open_exits) + " open (" + (l.notes.empty() ? "" : l.notes.back()) + ") ";
 					if (l.ok) {
 						++ok, ++wok;
 						for (auto &n : l.notes) modes[n]++;

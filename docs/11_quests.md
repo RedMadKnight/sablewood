@@ -79,6 +79,24 @@ Not told: 9 (a walker passes a named place of his path; leads on in 553247), 17 
 
 *A prefab changed where it is put down.* `MarkerPrefabData.arPrefabCustomizations[]` names a prefab (`snoPrefab`) and whole markers (`arCustomizedMarkers[].tMarker`) that stand in place of its own of the same `nID`, in the prefab's frame: 193 of the 211 quests have such a prefab in their layers. Of 13 compared all have another place, 3 another scale and 4 other data. `world_gates.gd` reads them for the quests, the devices, the spawners and the sounds, the core for what is seen and walked on (`09_world.md`, W3n).
 
+**QD4p. Whether each phase has somewhere to go.** `checks/audit_goals.gd` walks every quest of the campaign's chain phase by phase, without a window. For each callback that leads on it asks the play's own code for the place, in the world the phase is played in; worlds of tiles are laid with several seeds, and a place counts only if every seed has it, on a tile. It changes worlds by the ways that stand there. On build 3.3.1.74542 it looks at 1,516 phases of 189 quests, each world of tiles laid with two seeds, and finds a place for every one of them. It does not walk: that the hero can reach the place, and that the event is then told, is not checked.
+
+What was found and is now a rule for every quest:
+
+- *Rooms the layout left out.* See "A dungeon's own rooms" in `11_dungeons.md`.
+- *A named set of a tile that no list of layers has.* `CSD_Skov_Athulua_AskariDungeon_BPMS` (2401650) and its like bear no scene's name, but the dependency table lists them under scenes. They are laid with that scene's tile. HYPOTHESIS: of several scenes among the world's tiles it is the one with the highest number, a copy made for the quest (2534890 and not `Forest_Skovos_NEW_01` for set 2531300).
+- *A small set of no place.* A set the phase names, of no scene and no point, and no wider than one cell, stands in the last room: the boss's, else the farthest arena. OURS.
+- *Who has no marker.* A fall told by an actor group leads to the nearest marker of that group, a spawner before a point; a talk that names only its speaker leads to where a layer has the speaker. A level area that no tile has leads to where the next phase leads, else to the last room. OURS.
+- *A talk of nobody.* A phase that waits for a talk's beginning or end and names no speaker begins the talk itself. OURS.
+- *A subzone's layer for a group.* A layer that a subzone lists under a condition not met is laid when only it holds an actor group the quest waits for (`quests.group_layers`). OURS.
+- *From tiles to other tiles.* The ship of quest 2128116 is three worlds (2128109, 2246822, 2294170) and no portal joins them; HYPOTHESIS: the game's server moves the hero. OURS: when all that is left of a phase lies in another world and no way of these tiles leads there, the hero is taken over after `quests.carried_after` seconds (4). The way out still leads to the world outside. Not seen in play.
+
+- *The way back between tiles.* A portal "to the world one came from" leads back into the tiles he came from when the phase wants him there (2420637, phase 279), else outside. OURS.
+- *A thing told by its actor alone.* A use that names an actor and no marker counts as hidden only when every marker of that actor is; then the first one's conditions are taken as held (2420635: the statues wait for a designers' variable). A used thing with no marker, after a phase that waited for a small quest's end, lies where that phase led (2498640). OURS.
+- *Rooms told by a group or an actor in a named set.* The rooms a quest leads through are also found in the named sets of the world's tiles (2241168, 2250741).
+
+*What stays unknown.* Records of group 83 are not in the game's files; only the dependency table tells what they list. Some list tiles and one "..._BPMS" set (HYPOTHESIS: the plan of a part laid by hand). Its markers are in the plan's own coordinates, and the places of the plan's tiles are in no file. So floor is laid under them (`11_dungeons.md`), but the rooms round them are not the game's.
+
 **QD4o. The game's own list of ways.** `global_markers` (group 21, `GlobalWaypointData.arGlobalMarkerActors`) names every portal with its marker set, its world and the one it leads to, and every start (`eGizmoType` 20) with its name, `dwEntranceName`, and place. It has what no other record tells:
 
 - *The set a way stands in.* The doors of the Orbei Monastery (609873, quest 447920), the Weeping Cairns (524795 and 1294529, 523697) and Zakarum's fort (774695, 605054) are in sets that no subzone lists and no quest names. The sets with a way from the quest's world into a world it leads to are now put down with its layers; each stands under its own condition (`world_gates.gd way_sets`).

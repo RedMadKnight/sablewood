@@ -370,6 +370,52 @@ static func _ways_known() -> Dictionary:
 
 # Worker: the quest's start and first objective, and the subzone's world layers. `in_world`: the plan as it stands in
 # another world of a fixed layout the quest has led to (593914: the Sightless Eye), come to through the entrance `entrance`.
+static var _groups_of_quest := {}      # quest -> {group: [marker sets]}
+
+# The subzones' layers of world `world` that hold an actor group quest `q` waits for in it, where none of `have` does.
+static func _group_layers(q: Dictionary, world: int, have: PackedInt32Array) -> Array:
+	var out := []
+	if world <= 0 or not Rules.flag("quests.group_layers", true) or not Game.storage.has_method("layers_naming"):
+		return out
+	var id := hash(q.get("arQuestPhases", []))
+	if not _groups_of_quest.has(id):
+		var ask := {}
+		for ph in q.get("arQuestPhases", []):
+			for cs in ph.get("arCallbackSets", []):
+				for cb in cs.get("arCallbacks", []):
+					for f in cb.get("tScriptMessageMap", {}).get("arEventFilters", []):
+						for pf in f.get("pMessageFilter", []):
+							if pf is Dictionary and pf.get("gbidActorGroup") is String:
+								ask[String(pf.gbidActorGroup).hex_to_int()] = maxi(_sno(cb.get("snoWorld")), int(ask.get(String(pf.gbidActorGroup).hex_to_int(), -1)))
+		var found: Dictionary = Game.storage.layers_naming(PackedInt64Array(ask.keys())) if not ask.is_empty() else {}
+		var of := {}
+		for g in found:
+			of[g] = [ask.get(int(g), -1), Array(found[g])]
+		_groups_of_quest[id] = of
+	for g in _groups_of_quest[id]:
+		var its: Array = _groups_of_quest[id][g]
+		if int(its[0]) > 0 and int(its[0]) != world or (its[1] as Array).any(func(ms): return ms in have):
+			continue
+		for ms in its[1]:
+			var name := String(Game.storage.sno_info(int(ms)).get("name", ""))
+			if not (int(ms) in out) and not SKIP_LAYERS.any(func(s): return name.contains(s)) and _zone_world(name.substr(0, maxi(name.find(" ("), 0))) == world:
+				out.append(int(ms))
+	return out
+
+
+static var _zone_worlds := {}      # a subzone's name -> the world it lies in first
+static func _zone_world(zone: String) -> int:
+	if _zone_worlds.is_empty():
+		for x in Game.storage.toc_entries(80):
+			_zone_worlds[String(x.name)] = -int(x.id)
+	var w := int(_zone_worlds.get(zone, 0))
+	if w < 0:
+		var z = JSON.parse_string(Game.storage.record_json(-w))
+		w = maxi(0, _sno(z.get("snoPrimaryWorld"))) if z is Dictionary else 0
+		_zone_worlds[zone] = w
+	return w
+
+
 static func _read_plan(id: int, in_world := -1, entrance := 0) -> Dictionary:
 	var q = JSON.parse_string(Game.storage.record_json(id))
 	if not (q is Dictionary) or q.get("__type", "") != "QuestDefinition":
@@ -457,6 +503,12 @@ static func _read_plan(id: int, in_world := -1, entrance := 0) -> Dictionary:
 			continue
 		# (a scene's own layer comes with its scene; put down here too it lay at the scene's own numbers, near 0, 0)
 		if not (ms in layers) and Gates.tile_scenes(Game.storage, [ms]).is_empty():
+			layers.append(ms)
+			names.append(String(Game.storage.sno_info(ms).get("name", "")))
+	# and those of this world's subzones that hold a group its phases wait for, though no subzone lists them: the spawners of
+	# the demons at Caldeum's gate, 0x737d564f, stand in 736023, "Kehj_Caldeum (Prava_Intro)" (quest 590023, phase 30)
+	for ms in _group_layers(q, p.world, layers):
+		if not other_worlds.has(ms):
 			layers.append(ms)
 			names.append(String(Game.storage.sno_info(ms).get("name", "")))
 	# and those the chain's next quests name in this subzone (the chapel's door, quest 652901): the next quest goes on in
@@ -548,7 +600,7 @@ static func _read_plan(id: int, in_world := -1, entrance := 0) -> Dictionary:
 	p.markers = mk
 	# the conditions of its callbacks, and those that hide the ones it waits for (quest_conditions.gd)
 	QuestConditions.read(Game.storage, q)
-	p.hiding = QuestConditions.hiding(Game.storage, q)
+	p.hiding = QuestConditions.hiding(Game.storage, q, mk)
 	# the quest's texts (its string list, in the chosen language): name, objective, description
 	p.texts = Game.storage.texts(id)
 	p.layer_names = names
@@ -2395,6 +2447,8 @@ func _run_quest(first := false) -> void:
 		if not runner.area_spots.has(int(v.level_area)):
 			runner.area_spots[int(v.level_area)] = v.position
 	runner.areas_now = _areas_in.duplicate()
+	runner.tile_end = tiles.get("end", Vector3.INF)
+	runner.tile_areas = null if tiles.is_empty() else (tiles.get("areas", []) as Array).map(func(a): return int(a.level_area))
 	runner.area_ground = _area_ground
 	runner.area_way = _area_way
 	runner.areas_watched = view.get("area_sound") != null and is_instance_valid(view.area_sound)
@@ -3519,6 +3573,7 @@ func _tiles_plan(p: Dictionary, at: Vector3) -> Dictionary:
 	var q := p.duplicate()
 	q["world"] = int(tiles.world)
 	q["markers"] = tiles.markers
+	q["hiding"] = QuestConditions.hiding(Game.storage, p.get("record", {}), tiles.markers)
 	q["layers"] = PackedInt32Array()
 	q["start"] = at
 	q["goal"] = Vector3.INF
@@ -3548,6 +3603,10 @@ func _enter_fixed_or(w: int, entrance: int, otherwise: Callable) -> void:
 			if runner != null and is_instance_valid(runner):
 				_carried = runner.to_save()
 			_enter_event = w
+			if not tiles.is_empty() and Game.storage.has_method("set_layer_labels"):
+				Game.storage.set_layer_labels(false, PackedInt64Array())
+			tiles = {}
+			came_from = {}
 			plan = p
 			_place_next = {"from": p.start, "to": p.start, "at": p.start, "layers": []}
 			_drop_world()
@@ -3577,7 +3636,7 @@ func _on_world_wanted(w: int, entrance := 0) -> void:
 	if not came_from.is_empty() and w == int(came_from.world):
 		_leave_tiles()
 		return
-	if w == int(plan.get("world", -1)) or not tiles.is_empty():
+	if w == int(plan.get("world", -1)) or not tiles.is_empty() and w == int(tiles.get("world", -1)):
 		return
 	_changing = true
 	var seed := dungeon_seed if dungeon_seed > 0 else (1 if auto else randi_range(1, 0x3fffffff))
@@ -3597,6 +3656,10 @@ func _enter_tiles(w: int, seed: int) -> void:
 				runner.world_refused(w)
 			return
 		var hero = view.hero
+		if not came_from.is_empty():      # from one world of tiles into another: the way out still leads to where he came from
+			came_from["tiles_from"] = int(tiles.get("world", -1))
+			_swap_to_tiles(d, d.start, int(d.world))
+			return
 		came_from = {"world": int(plan.get("world", -1)), "at": hero.position, "from": world_from, "to": world_to,
 			"layers": world_layers.duplicate(), "plan": plan}
 		_swap_to_tiles(d, d.start, int(d.world)))
@@ -4155,16 +4218,45 @@ func _world_watch(dt: float) -> void:
 	if not g.is_empty() and _way_out_armed and _inner_end(g) != Vector3.INF:
 		_through_inner(g, "walked into")
 		return
+	if _carried_over():
+		return
 	if g.is_empty():
 		_way_out_armed = _way_out_armed or off
+	elif _way_out_armed and _world_beyond(g) > 0 and _world_beyond(g) != int(came_from.world) and _world_beyond(g) == runner.world_ahead():
+		_way_out_armed = false
+		_on_world_wanted(_world_beyond(g), int(g.get("entrance_to_find", 0)))
 	elif _way_out_armed and (int(g.world_to_choose) == Gates.WORLD_CAME_FROM or int(g.world) == int(came_from.world)):
 		_leave_by(g)
+
+
+# OURS: a phase all of which lies in a third world, with no way there among these tiles, begins there (the ship of quest
+# 2128116 is three worlds, 2128109, 2246822 and 2294170, and a script of the game's server takes the hero from deck to deck).
+# After `quests.carried_after` seconds, so that what is being said is heard.
+var _carry := {}      # {phase, world, since}
+func _carried_over() -> bool:
+	var after := Rules.num("quests.carried_after", 4.0)
+	var w: int = runner.carried_to() if after >= 0.0 else -1
+	if w <= 0 or w == int(came_from.get("world", -1)) or (tiles.portals as Array).any(func(g): return _world_beyond(g) == w):
+		_carry = {}
+		return false
+	if int(_carry.get("phase", -1)) != int(runner.current) or int(_carry.world) != w:
+		_carry = {"phase": int(runner.current), "world": w, "since": Time.get_ticks_msec()}
+	if Time.get_ticks_msec() - int(_carry.since) < after * 1000.0:
+		return false
+	_carry = {}
+	print("prologue: phase %d goes on in world %d, and no way of these tiles leads there: the hero is taken over (OURS)" % [int(runner.current), w])
+	_on_world_wanted(w)
+	return true
 
 
 # The world a way out of the tiles leads to: its own, or for "the world one came from" that one (quest 525526, phase 127:
 # out of the Eldhaime estate).
 func _world_beyond(g: Dictionary) -> int:
-	return int(came_from.get("world", -1)) if int(g.world_to_choose) == Gates.WORLD_CAME_FROM else int(g.world)
+	if int(g.world_to_choose) != Gates.WORLD_CAME_FROM:
+		return int(g.world)
+	# OURS: he came from other tiles, and the phase wants him there again
+	var before := int(came_from.get("tiles_from", -1))
+	return before if before > 0 and before == runner.world_ahead() else int(came_from.get("world", -1))
 
 
 # OURS: the way out the phase leads to stands open whatever its condition asks. That of the vision of Sescheron (portal 341

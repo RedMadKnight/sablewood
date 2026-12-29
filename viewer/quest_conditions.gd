@@ -8,11 +8,17 @@ extends RefCounted
 #   PlayerHealthSubcondition ("Player Is Alive")      flHeathPercent of the hero's life
 #   GameVariableIsSet, PlayerVariableIsSet            HYPOTHESIS: the server's scripts set them. OURS: nobody does here, so no
 #                                                     variable is set; of "continued" and "not continued" the second holds
-#   AlwaysFalse ("Generic_Never")                     no
 #   CurrentWorldSubcondition (snoWorld)               the world he stands in
 #   PlayerClassSubcondition                           fPlayerClass, a flag for each class in the items' order
 
+#   Season (snoSeason, eComparisonOp)                 the season the hero plays in: OURS, the rule "vendors.season"
+#   those in NEVER                                    no: OURS, one who plays the campaign alone never has them about him
+
 const Chains = preload("res://viewer/quest_chains.gd")
+const Rules = preload("res://viewer/rules.gd")
+# (as condition.cpp has it, condition_never)
+const NEVER := ["AlwaysFalse", "ActiveSubzoneModifier", "CommunityModifier", "KeyedDungeonIsActive", "KeyedDungeonType", "DungeonAffix",
+	"PlayerPlayingChallengerRift", "LocalCoopPlayer", "PlayerIsInLocalCoop", "PTR", "Blizzcon"]
 
 static var _trees := {}      # condition -> its root nodes; filled by read(), on the worker
 
@@ -78,10 +84,10 @@ static func _asked(n: Dictionary, facts: Dictionary):
 			var least: int = subs.size() if type == "AllLogic" else 1 if type == "AnyLogic" else int(n.get("nMinimum", 1))
 			return true if yes >= least else null if yes + unknown >= least else false
 		"Quest", "QuestPartyWide":
-			# (as condition.cpp has it: a quest not listed is in state 0, eStepComparison 1 asks for another step)
+			# (as condition.cpp has it: a quest not listed is in state 0, eStepComparison 1 asks for another step, of a quest done the step says nothing)
 			var at: Array = (facts.get("progress", {}) as Dictionary).get(_sno(n.get("snoQuest")), [0, -1])
 			var step := int(n.get("nStepUID", -1))
-			return int(at[0]) == int(n.get("eState", -1)) and (step == -1 or (step == int(at[1])) != (int(n.get("eStepComparison", 0)) == 1))
+			return int(at[0]) == int(n.get("eState", -1)) and (step == -1 or int(at[0]) == 3 or (step == int(at[1])) != (int(n.get("eStepComparison", 0)) == 1))
 		"QuestCallback", "QuestPartyWideCallback":
 			var at: Array = (facts.get("progress", {}) as Dictionary).get(_sno(n.get("snoQuest")), [0, -1])
 			var step := int(n.get("nStepUID", -1))
@@ -93,8 +99,11 @@ static func _asked(n: Dictionary, facts: Dictionary):
 			return int(((facts.get("progress", {}) as Dictionary).get(_sno(n.get("snoQuestChain")), [0, -1]) as Array)[0]) == int(n.get("eState", -1))
 		"PrivateGame":
 			return true
-		"PublicGame", "AlwaysFalse", "GameVariableIsSet", "PlayerVariableIsSet":
+		"PublicGame", "GameVariableIsSet", "PlayerVariableIsSet":
 			return false
+		"Season":
+			var same: bool = n.get("snoSeason") is Dictionary and String(n.snoSeason.get("name", "")) == Rules.text("vendors.season", "Eternal")
+			return same == (int(n.get("eComparisonOp", 0)) == 0)
 		"PlayerHealth":
 			return _compares(float(facts.life), int(n.get("eComparisonOp", 3)), float(n.get("flHeathPercent", 0))) if facts.has("life") else null
 		"CurrentWorld":
@@ -103,7 +112,7 @@ static func _asked(n: Dictionary, facts: Dictionary):
 			var flags = n.get("fPlayerClass")
 			var at := int(facts.get("class", -1))
 			return int(flags[at]) != 0 if flags is Array and at >= 0 and at < flags.size() else null
-	return null
+	return false if type in NEVER else null
 
 
 # ---- who a phase waits for but a condition hides ----
@@ -130,8 +139,16 @@ static func targets(cb: Dictionary) -> Array:
 
 ## Worker: marker ("set:id") the quest's talks, uses and kills name -> {"shown": its conditions, "used": the gizmo's,
 ## "counts": condition -> the callbacks whose count it asks for}.
-static func hiding(storage, record) -> Dictionary:
+## `markers` ("set:id" -> {sno}): those of the world, for the callbacks that name an actor alone: "actor:<sno>" -> its markers.
+static func hiding(storage, record, markers := {}) -> Dictionary:
 	var asked := {}
+	var by_actor := {}
+	for cb in (_callbacks(record) if record is Dictionary and not markers.is_empty() else []):
+		var a := _alone(cb)
+		if a > 0 and not by_actor.has(a):
+			by_actor[a] = markers.keys().filter(func(k): return int(markers[k].get("sno", -1)) == a and int(String(k).get_slice(":", 0)) > 0)
+			for k in by_actor[a]:
+				asked.get_or_add(int(String(k).get_slice(":", 0)), {})[int(String(k).get_slice(":", 1))] = true
 	for cb in (_callbacks(record) if record is Dictionary else []):
 		if int((cb.get("tScriptMessageMap", {}) as Dictionary).get("eEventType", -1)) in NEEDS:
 			for k in targets(cb):
@@ -153,7 +170,34 @@ static func hiding(storage, record) -> Dictionary:
 				for c in shown + used:
 					counts[c] = _counted(JSON.parse_string(storage.record_json(c)), [])
 				out["%d:%d" % [ms, int(m.nID)]] = {"shown": shown, "used": used, "counts": counts}
+	for a in by_actor:
+		if not (by_actor[a] as Array).is_empty():
+			out["actor:%d" % a] = by_actor[a]
 	return out
+
+
+# The actor a use names without a marker, -1 for none.
+static func _alone(cb: Dictionary) -> int:
+	if not int((cb.get("tScriptMessageMap", {}) as Dictionary).get("eEventType", -1)) in USES or not targets(cb).is_empty():
+		return -1
+	for f in cb.tScriptMessageMap.get("arEventFilters", []):
+		for pf in f.get("pMessageFilter", []):
+			if pf is Dictionary and _sno(pf.get("snoActor")) > 0:
+				return _sno(pf.snoActor)
+	return -1
+
+
+# The markers a callback needs: those it names, or of the actor it names alone the first, unless one of his is not hidden.
+static func _needed(cb: Dictionary, hides: Dictionary, held: Callable) -> Array:
+	var named := targets(cb)
+	var a := _alone(cb)
+	if a <= 0 or not hides.has("actor:%d" % a):
+		return named
+	for k in hides["actor:%d" % a]:
+		var h: Dictionary = hides.get(k, {})
+		if ((h.get("shown", []) as Array) + (h.get("used", []) as Array)).all(func(c): return held.call(int(c))):
+			return []
+	return [hides["actor:%d" % a][0]]
 
 
 static func _counted(x, out: Array) -> Array:
@@ -189,7 +233,7 @@ static func to_open(phase: Dictionary, hides: Dictionary, held: Callable, had :=
 			var type := int((cb.get("tScriptMessageMap", {}) as Dictionary).get("eEventType", -1))
 			if not (type in NEEDS) or had.call(cb):
 				continue
-			for k in targets(cb):
+			for k in _needed(cb, hides, held):
 				var h: Dictionary = hides.get(k, {})
 				for c in (h.get("shown", []) as Array) + ((h.get("used", []) as Array) if type in USES else []):
 					# (one that asks for the count of another callback of the phase: the phase itself brings it about)

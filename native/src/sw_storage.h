@@ -168,7 +168,7 @@ public:
 	// "mask", "position" (the tile's corner, metres), "rotation" (identity)}]}, the perimeter blocks
 	// only with `perimeter`. `length` is the main path in cells. Empty on error.
 	Dictionary dungeon_layout(int id, int seed, int length, bool perimeter, int mask_open = 77, float rise_min = 2.0f,
-							  const PackedInt32Array &must = PackedInt32Array());   // must: the rooms in order, each {scene, side in, side out, variant}
+							  const PackedInt32Array &must = PackedInt32Array(), const PackedInt32Array &beside = PackedInt32Array());   // must: the rooms in order, each {scene, side in, side out, variant}
 	// The largest texture side in GLBs and material colours from now on (a smaller mip is used);
 	// 0 for no limit.
 	void set_texture_max_size(int size);
@@ -306,6 +306,7 @@ public:
 	// S9 G8: quest progress ({quest: [state, step uid]}) for markers' visibility conditions; layouts
 	// leave out the actors whose condition does not hold. An empty dictionary turns this off.
 	void set_quest_progress(Dictionary progress);
+	void set_season(const String &name);   // the hero's season (SeasonDefinition's name), kept whatever the progress
 	// A tile's minimap mask as the walk grid takes it (NavGrid::open_unmapped).
 	PackedByteArray tile_mask(const PackedByteArray &mask, int w, int h, Vector2 size, int sides, int open_from) const;
 	bool condition_holds(int condition);

@@ -38,6 +38,7 @@
 
 #include "blte.h"
 #include "heap.h"
+#include "../src/game/dungeon.h"
 #include "game/appearance.h"
 #include "game/balance.h"
 #include "game/model_export.h"
@@ -1134,6 +1135,70 @@ int main(int argc, char **argv) {
 					std::printf("  1/%.0f %.3f (within 0.1 m %zu)", 1 / units[k], v[v.size() / 2], close);
 				}
 				std::printf("\n");
+			}
+			return 0;
+		} else if (cmd == "depends") {
+			// swprobe <game> depends <id> ...: what the dependency table (base/DependencyTable.dat) lists for a record, and
+			// which records list it; also those the core TOC does not have.
+			auto dt = tables::DependencyTable::parse(s.read("base/DependencyTable.dat"));
+			game::SnoStore st(s);
+			auto told = [&](int group, int32_t id) {
+				auto e = st.toc().by_id(id);
+				std::printf("%d:%d %s", group, id, e ? e->name.c_str() : "(not in the TOC)");
+			};
+			for (int a = 3; a < argc; ++a) {
+				const int32_t id = std::stoi(arg(a));
+				for (auto &e : dt.entries)
+					for (uint32_t k = 0; k < e.count; ++k) {
+						auto &r = dt.refs[e.first + k];
+						if (e.sno.id != id && r.id != id) continue;
+						std::printf(e.sno.id == id ? "%d lists " : "%d is listed by ", id);
+						if (e.sno.id == id) told(int(r.group), r.id);
+						else told(int(e.sno.group), e.sno.id);
+						std::printf("\n");
+					}
+			}
+			return 0;
+		} else if (cmd == "rooms") {
+			// swprobe <game> rooms <defs.json> <world>[,<scene>:<in>:<out>...] ...: whether the rooms quests go through have their
+			// place among a world's tiles (09 DG), over 8 seeds; the tiles of its pools.
+			game::SnoStore st(s);
+			game::TypeDefs defs = game::TypeDefs::load(read_file(arg(3)));
+			auto edges = dungeon::dungeon_edges(s);
+			dungeon::SceneTileCache tiles(st, defs);
+			for (int a = 4; a < argc; ++a) {
+				std::stringstream parts(argv[a]);
+				std::string part;
+				std::getline(parts, part, ',');
+				const int32_t world = std::stoi(part);
+				auto pools = dungeon::dungeon_pools(world, edges, tiles);
+				dungeon::Params p;
+				std::vector<int32_t> need;
+				while (std::getline(parts, part, ',')) {
+					int32_t scene = 0;
+					int in = 0, out = 0;
+					std::sscanf(part.c_str(), "%d:%d:%d", &scene, &in, &out);
+					need.push_back(scene);
+					p.rooms.push_back({scene, in & 15, out, int(need.size()), (in & 16) != 0, {}});
+				}
+				dungeon::need_tiles(pools.tiles, need);
+				auto named = st.toc().by_id(world);
+				std::printf("%d %s\n", world, named ? named->name.c_str() : "");
+				std::map<std::string, int> many;
+				for (auto &t : pools.tiles) {
+					if (t.must || t.role != dungeon::Role::Filler) std::printf("  %-10s %d %s, %d x %d, exits %d, pool %d, set %d%s%s\n", dungeon::role_name(t.role), t.id, t.name.c_str(), t.w, t.h, t.mask, t.pool, t.set, t.must ? ", must" : "", t.joins ? ", joins" : "");
+					else ++many[std::to_string(t.pool) + " set " + std::to_string(t.set) + " exits " + std::to_string(t.mask)];
+				}
+				for (auto &m : many) std::printf("  filler, pool %s: %d\n", m.first.c_str(), m.second);
+				for (uint64_t seed = 1; seed <= 8; ++seed) {
+					auto l = dungeon::Generator(pools.tiles, p).run(seed);
+					std::set<int> stand;
+					for (auto &x : l.placed) stand.insert(x.variant);
+					stand.erase(0);
+					std::printf("  seed %d: %s, %zu tiles, %zu of %zu rooms;", int(seed), l.ok ? "ok" : "none", l.placed.size(), stand.size(), need.size());
+					for (auto &n : l.notes) std::printf(" %s;", n.c_str());
+					std::printf("\n");
+				}
 			}
 			return 0;
 		} else if (cmd == "customs") {

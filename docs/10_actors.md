@@ -690,13 +690,15 @@ A marker can name a condition in `ptBase[].ptServerData[].snoPhasingVisibilityCo
 - leaves `QuestSubcondition {snoQuest, eState, nStepUID, eStepComparison}`;
 - leaves `QuestCallbackSubcondition {snoQuest, nStepUID, nCallbackUID, eComp, nCount}` (293): how many events the callback `nCallbackUID` (`QuestCallback.dwUID`) of a step has had. `eComp` compares as `eComparisonOp` elsewhere: 0 equal, 1 not equal, 2 less, 3 greater, 4 at most, 5 at least. `QST_Frac_KorValar_Vigo_Start` 981908 hides one Vigo and `..._Vigo_Pyre_End` 1439847 shows another by the pyre once the talk with him has begun (callback 211, event 10, step 172). HYPOTHESIS: it holds in its own step alone; the conditions name the other steps beside it one by one, also where the count asked for is 0 or below 3. `CampaignCallbackSubcondition` has the same eight fields and is read alike (HYPOTHESIS): with it the way into the vision of Lycander (2402788, quest 2401841) stands while the quest is under way.
 
+The other leaves (season, events over the world, coop and so on): `11_conditions.md`.
+
 HYPOTHESIS: `eState` 1 is not started, 2 is in progress, at step `nStepUID` (-1 for any step), and 3 is completed. No field says so; the reading rests on counts over the 8,315 `QuestSubcondition` nodes of all 7,476 ConditionDefinition records (group 51):
 
 - states 1, 2 and 3 occur 433, 6,377 and 1,505 times, and 0 never does;
 - state 2 names a step in 5,652 of its 6,377 nodes, state 3 in 360 of 1,505, state 1 in 129 of 433;
 - of the conditions that are one un-negated quest leaf, those named "complete", "finished" or "done" use state 3 in 90 of 95, those named "active" or "in progress" use state 2 in 47 of 52, those named "available" use state 1 in 18 of 30.
 
-Not explained: what a step means with state 3 or 1. `eStepComparison` is 0 (7,987 times): the step is that one; or 1 (328 times): it is another one. `QST_Scos_TendingNature_FollowerPhase` asks for steps 3, 8, 14, 51 and 60 at once, each with 1, which only "another than" can meet; the chapel's door (`Frac_Prologue_ChapelDoor`) stands in every step of quest 652901 but 77.
+HYPOTHESIS: with state 3 the step means nothing, it is left over from the editor. In 260 of 358 nodes no phase of that number ends the quest, and `QST_Scos_ASoddenPact_DruidSite` asks for step 53 of three quests at once. Not explained: what a step means with state 1. `eStepComparison` is 0 (7,987 times): the step is that one; or 1 (328 times): it is another one. `QST_Scos_TendingNature_FollowerPhase` asks for steps 3, 8, 14, 51 and 60 at once, each with 1, which only "another than" can meet; the chapel's door (`Frac_Prologue_ChapelDoor`) stands in every step of quest 652901 but 77.
 
 `condition_holds` (core `game/condition.h`) decides a tree from quest progress (quest -> state, step). Leaves of any other type count as false and are counted as unknown.
 
