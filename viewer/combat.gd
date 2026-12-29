@@ -41,6 +41,7 @@ const States = preload("res://viewer/states.gd")
 const StateLooks = preload("res://viewer/state_looks.gd")
 const MonsterCasts = preload("res://viewer/monster_casts.gd")
 const ClipPhases = preload("res://viewer/clip_phases.gd")
+const Missiles = preload("res://viewer/missiles.gd")
 
 var storage
 var stats: Stats = null
@@ -48,6 +49,7 @@ var powers := PowerEvents.new()   # what the hero's powers give for some seconds
 var runes := RuneWords.new()      # the words his runes make: runes.wear(inventory.rune_words(), self)
 var looks := StateLooks.new()        # how the states are seen
 var casts := MonsterCasts.new()      # what monsters do beside their blows: shields, heals, buffs, calls
+var missiles := Missiles.new()       # what shooters send, seen on its way
 var on_hero := {}                 # the states laid on the hero (states.gd)
 var _free := 0.0                  # s in which no control takes hold of him ("Unstoppable")
 var _every := {}                  # "<power>:<nth state>" -> blows since it was laid ("Every 4th Bash")
@@ -589,7 +591,8 @@ func monster(actor: int, ally := false) -> Dictionary:
 					"no_kind": int(p.get("eDamageType", 0)) < 0 and int(pl[first].get("eForcedDamageType", -1)) < 0,
 					"scalar": float(share), "reach": float(reach) if reach != null else 0.0, "start": float(start) if start != null else 0.0,
 					"damage_type": int(p.get("eDamageType", 0)), "anim": anim, "hit_at": t.hit_at, "recover": t.recover,
-					"lays": _attack_lays(p, first), "later": _later_payloads(p, first, t.hits), "clip_length": t.length, "impact": _sno(pl[first].get("snoTargetImpactEffectGroup"))})
+					"lays": _attack_lays(p, first), "later": _later_payloads(p, first, t.hits), "clip_length": t.length, "impact": _sno(pl[first].get("snoTargetImpactEffectGroup")),
+					"missile": Missiles.of_power(self, power, String(storage.sno_info(actor).get("name", "")), int(p.get("eDamageType", 0)))})
 		# a power without a kind of damage beside others that have one is a cure (knight_caster_heal), not a blow (HYPOTHESIS)
 		var blows: Array = (out.attacks as Array).filter(func(at): return not at.no_kind)
 		if not blows.is_empty():
@@ -1093,6 +1096,7 @@ func attach(p_ambient, p_hero) -> void:
 	runes.clear()
 	looks.clear()
 	casts.clear()
+	missiles.clear()
 	_flying.clear()
 	resource_changed()
 
@@ -1256,7 +1260,7 @@ func _look(dt: float) -> void:
 			if a.has("states") and States.stunned(a):
 				_stand(a)
 			bodies.append([a, a.node, int(a.get("actor", -1)), false, float(a.get("radius", 0.45))])
-	looks.tick(ambient, bodies, dt)
+	looks.tick(ambient, bodies + missiles.bodies(), dt)
 	_expect_in -= dt
 	if _expect_in <= 0.0:
 		_expect_in = 1.0
@@ -1275,6 +1279,9 @@ func _expect() -> void:
 				mine[s] = true
 	var view: Node = ambient._view() if ambient.has_method("_view") else null
 	var asked := {}
+	for a in _allies_out:
+		for at in a.ally.blows:
+			_expect_missile(at)
 	for a in ambient.actors:
 		var actor := int(a.get("actor", -1))
 		if asked.has(actor) or not _met.has(actor) or a.get("dead", false):
@@ -1285,10 +1292,17 @@ func _expect() -> void:
 		looks.expect(mine.keys(), actor, false)
 		for k in monster(actor).get("casts", []):
 			looks.expect((k.get("shows", []) as Array).map(func(e): return e.name), actor, false)
+		for at in monster(actor).get("attacks", []):
+			_expect_missile(at)
 		if view != null and "play_actor" in view:
 			for at in monster(actor).get("attacks", []) + monster(actor).get("casts", []):
 				for l in at.get("lays", []):
 					looks.expect(StateLooks.seen_of(l), int(view.play_actor), true)
+
+
+func _expect_missile(blow: Dictionary) -> void:
+	if float(blow.reach) >= Rules.num("fight.ranged_from", 3.0) and Rules.flag("fight.missiles", true):
+		missiles.expect(ambient, looks, blow.get("missile", {}))
 
 
 # What the states forbid the hero (hero.gd can_move, can_act, pace).
@@ -1689,6 +1703,7 @@ func tick(dt: float) -> void:
 	_places_left = int(Rules.num("fight.way_places", 4000))
 	casts.bring(self)
 	_allies_look(dt)
+	missiles.tick(dt)
 	_fly(dt, hero_at, hero_alive)
 	for a in ambient.actors:
 		if a.get("held", false) or a.get("peace", false) or not is_instance_valid(a.node) or not (a.node as Node3D).visible:
@@ -1872,8 +1887,8 @@ func _next_step(a: Dictionary, f: Dictionary, dt: float) -> void:
 
 
 # Ours: a far attack (reach from fight.ranged_from: a bow, a bolt) leaves at the clip's contact frame and lands after its missile's
-# flight, the gap at that moment at fight.projectile_speed m/s (the missile's actor and its speed are not read: the power names
-# neither in its record). The monster does not wait for it: one that falls or reels meanwhile has shot all the same.
+# flight, the gap at that moment at fight.projectile_speed m/s (no record read says how fast it is; which actor it is: missiles.gd).
+# The monster does not wait for it: one that falls or reels meanwhile has shot all the same.
 var _flying := []      # [{left, a, blow, aim}]
 
 # (`at`: where the one it fights stands; `foe`: his entry, {} for the hero)
@@ -1887,11 +1902,17 @@ func _let_go(a: Dictionary, blow: Dictionary, aim: Vector3, at: Vector3, hero_al
 	if float(blow.reach) < Rules.num("fight.ranged_from", 3.0) or blow.has("cast"):
 		_land(a, blow, aim, at, hero_alive, foe)
 	elif hero_alive and gap <= float(blow.reach) and not barred(a, at):
-		_flying.append({"left": _flight(gap), "a": a, "blow": blow, "aim": aim, "foe": foe})
+		_flying.append({"left": loose(a, blow, foe.node if not foe.is_empty() else hero, gap), "a": a, "blow": blow, "aim": aim, "foe": foe})
 
 
-func _flight(gap: float) -> float:
-	return maxf(0.0, gap) / maxf(1.0, Rules.num("fight.projectile_speed", 20.0))
+## `a` lets a blow go at `to` (a node), `gap` m off: s until it is there, 0 for one struck by hand. Its missile is seen meanwhile.
+func loose(a: Dictionary, blow: Dictionary, to, gap: float) -> float:
+	if float(blow.reach) < Rules.num("fight.ranged_from", 3.0):
+		return 0.0
+	var seconds := maxf(0.0, gap) / maxf(1.0, Rules.num("fight.projectile_speed", 20.0))
+	if to is Node3D:
+		missiles.send(ambient, blow.get("missile", {}), a.node, to, seconds)
+	return seconds
 
 
 func _land(a: Dictionary, blow: Dictionary, aim: Vector3, hero_at: Vector3, hero_alive: bool, foe := {}) -> void:

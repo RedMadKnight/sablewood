@@ -176,6 +176,8 @@
 	"fight.target_struck_for": {"value": 5.0, "min": 0, "max": 60, "step": 0.5, "text": "Potwory: przez ile sekund pamiętają, kto je uderzył."},
 	"fight.target_keep": {"value": 2.0, "min": 0, "max": 40, "step": 0.5, "text": "Potwory: o ile metrów bliżej liczy się obecny cel, żeby nie zmieniały go co chwilę."},
 	"fight.target_hero_within": {"value": 24.0, "min": 0, "max": 100, "step": 1, "text": "Potwory: atakują towarzysza tylko wtedy, gdy bohater jest nie dalej niż tyle metrów."},
+	"fight.missiles": {"value": true, "text": "Potwory i towarzysze: czy widać pociski w locie."},
+	"fight.missile_height": {"value": 1.2, "min": 0, "max": 5, "step": 0.1, "text": "Potwory i towarzysze: na jakiej wysokości (m nad ziemią) leci pocisk."},
 	"fight.fall_by_knockdown": {"value": true, "text": "Śmierć bohatera: gdy klip śmierci ma jedną klatkę, bohater pada klipem powalenia (gra używa fizyki ciała)."},
 	"fight.fall_clip_least": {"value": 0.2, "min": 0.0, "max": 2.0, "step": 0.05, "text": "Śmierć bohatera: klip śmierci krótszy niż tyle sekund zastępujemy klipem powalenia."},
 	"fight.arena_wakes": {"value": true, "text": "Walka z bossem z prefabu: boss śpi, dopóki bohater nie wejdzie w jego wyzwalacz."},

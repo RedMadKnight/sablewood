@@ -1622,6 +1622,12 @@ class Counts:      # the storage, with every read counted
 		return of.record_json(id)
 	func info() -> Dictionary:      # the open game's data, no read
 		return of.info()
+	func sno_info(id: int) -> Dictionary:      # the list of records, no read
+		return of.sno_info(id)
+	func read(path: String) -> PackedByteArray:
+		n += 1
+		seen.append(path)
+		return of.read(path)
 	func toc_entries(g: int) -> Array:
 		n += 1
 		seen.append("group %d" % g)
