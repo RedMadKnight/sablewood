@@ -4166,7 +4166,8 @@ func _leave_by(g: Dictionary) -> void:
 	# (one back to "the world one came from" names no world, and so no entrance of it)
 	var want := int(g.get("entrance_to_find", 0)) if int(g.world) == int(came_from.world) else 0
 	var areas: Array = runner.areas_awaited() if runner != null and is_instance_valid(runner) else []
-	if want <= 0 and areas.is_empty():
+	var far: bool = Gates.far_way(tiles, g)
+	if want <= 0 and areas.is_empty() and not far:
 		_leave_tiles()
 		return
 	if _way_asked:
@@ -4181,7 +4182,7 @@ func _leave_by(g: Dictionary) -> void:
 	var outer := int(came_from.world)
 	_way_asked = Game.run(func():
 			if want <= 0:
-				return Gates.back_door(Game.storage, sets.keys(), inside, outer, areas)
+				return Gates.back_door(Game.storage, sets.keys(), inside, outer, areas, far)
 			for x in _named_sets(id):
 				sets[int(x)] = true
 			var out := Gates.blank()

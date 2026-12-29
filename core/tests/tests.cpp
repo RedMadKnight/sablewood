@@ -1979,6 +1979,50 @@ static void test_dungeon_rooms() {
 		Layout l = Generator({hall}, one).run(1);
 		CHECK(l.ok && l.placed.size() == 1 && l.placed[0].variant == 1);
 	}
+	// a named one of a pool of entrances: the way in, wherever the quest names it; the far end when he leaves by it
+	{
+		Params q;
+		q.rooms = {{300, 0, 0, 1}, {204, 0, 0, 2}};
+		for (bool far : {false, true}) {
+			q.rooms[1].far = far;
+			std::vector<Tile> its(tiles.begin(), tiles.begin() + 21);
+			for (auto &t : its) t.must = false;
+			need_tiles(its, {300, 204});
+			for (uint64_t seed = 1; seed <= 8; ++seed) {
+				Layout l = Generator(its, q).run(seed);
+				size_t at = 0;
+				for (size_t n = 0; n < l.placed.size(); ++n)
+					if (l.placed[n].variant == 2) at = n;
+				CHECK(l.ok && l.placed[at].variant == 2 && its[l.placed[at].tile].id == 204 && (at > 0) == far);
+				CHECK(its[l.placed[0].tile].pool == 2);
+				if (far) CHECK(std::abs(l.placed[at].i) + std::abs(l.placed[at].j) > 1);
+			}
+		}
+	}
+	// rooms that are parts of one place, with no tiles between them (522988): put together by the openings that meet; one that
+	// fits none is left out, and where none fit one stands alone
+	{
+		auto room = [](int32_t id, int mask, int w, int h, std::array<int, 4> seg) {
+			Tile t;
+			t.id = id, t.name = "p" + std::to_string(id), t.mask = mask, t.w = w, t.h = h, t.exit_seg = seg, t.pool = id, t.must = true;
+			return t;
+		};
+		std::vector<Tile> place{room(1, 5, 2, 1, {0, 0, 0, 1}), room(2, 8, 2, 2, {0, 0, 1, 0}), room(3, 2, 3, 3, {0, 2, 0, 0})};
+		Params q;
+		q.rooms = {{3, 0, 0, 1}};
+		for (uint64_t seed = 1; seed <= 8; ++seed) {
+			Layout l = Generator(place, q).run(seed);
+			std::map<int32_t, std::pair<int, int>> at;
+			for (auto &pl : l.placed) at[place[pl.tile].id] = {pl.i, pl.j};
+			CHECK(l.ok && l.placed.size() == 3 && l.joints == 4 && l.open_exits == 0 && l.bad_joints == 0);
+			CHECK(at[2].first == at[1].first && at[2].second == at[1].second + 1 && at[3].first == at[1].first - 3 && at[3].second == at[1].second - 2);
+		}
+		place.push_back(room(4, 8, 1, 1, {0, 0, 0, 0})), place.back().mask = 15;
+		CHECK(Generator(place, q).run(1).placed.size() == 3);
+		place.erase(place.begin());
+		Layout l = Generator(place, q).run(1);
+		CHECK(l.ok && l.placed.size() == 1 && place[l.placed[0].tile].id == 3 && l.placed[0].variant == 1);
+	}
 	// three rooms with an exit on every side: the ways the path has not at them are opened
 	{
 		std::vector<Tile> cross(tiles.begin(), tiles.begin() + 19);
