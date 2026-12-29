@@ -925,7 +925,9 @@ func _dead_look(a: Dictionary, glb: PackedByteArray, look: int, made = null) -> 
 	if scene.find_children("*", "MeshInstance3D", true, false).is_empty():
 		scene.free()
 		for m in node.find_children("*", "MeshInstance3D", true, false):
-			(m as MeshInstance3D).visible = false
+			var bones = (m as MeshInstance3D).get_node_or_null((m as MeshInstance3D).skeleton)
+			if not m.has_meta(OneSkeleton.WORN) and not (bones is Skeleton3D and bones != skel):      # (what a person wears stays: his body is never drawn)
+				(m as MeshInstance3D).visible = false
 		print("ambient: %d is not seen any more: the look %d of its death has nothing to draw" % [int(a.get("actor", -1)), look])
 		return
 	var own := scene.find_children("*", "Skeleton3D", true, false)
