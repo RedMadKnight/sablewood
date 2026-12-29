@@ -1538,6 +1538,21 @@ static void test_vat_turn() {
 	CHECK(game::is_vat_rigid("prop_def_gbuff_basic_vertAnim_vat_rigid_body_dynamic_noAnim") && !game::is_vat_rigid("prop_def_gbuff_basic"));
 }
 
+// M18d: a soft body's rows a frame, from the run of zeros its first frame is, and the normal of its quaternion.
+static void test_vat_soft() {
+	std::vector<float> t(4 * 12 * 4, 0.f);  // 4 a row, 12 rows; 6 vertices: 2 rows a frame
+	for (size_t i = 6; i < 48; ++i) t[i * 4] = 1.f;
+	CHECK(game::vat_soft_rows(t.data(), 4, 12) == 2);
+	CHECK(game::vat_soft_rows(t.data(), 4, 11) == 0);
+	CHECK(game::vat_soft_rows(std::vector<float>(4 * 12 * 4, 0.f).data(), 4, 12) == 0);  // nothing moves
+	const float half = std::sqrt(0.5f), none[4] = {0, 0, 0, 1}, x90[4] = {half, 0, 0, half}, y90[4] = {0, half, 0, half};
+	auto near = [](std::array<float, 3> n, float x, float y, float z) { return std::abs(n[0] - x) + std::abs(n[1] - y) + std::abs(n[2] - z) < 1e-5f; };
+	CHECK(near(game::vat_normal(none), 0, 0, 1));
+	CHECK(near(game::vat_normal(x90), -1, 0, 0));  // (0, 0, 1) about x is (0, -1, 0): the model's -x
+	CHECK(near(game::vat_normal(y90), 0, 1, 0));
+	CHECK(game::is_vat_soft("prop_def_gbuff_basic_vertAnim_vat_soft_body_deformation_noAnim") && !game::is_vat_soft("prop_def_gbuff_basic_vertAnim_vat_rigid_body_dynamic"));
+}
+
 static void test_nav_pieces() {
 	unsigned seed = 7;
 	auto rnd = [&](float a, float b) {
@@ -1913,6 +1928,7 @@ int main() {
 		test_nav_build();
 		test_nav_links();
 		test_vat_turn();
+		test_vat_soft();
 		test_nav_pieces();
 		test_ui_style();
 		test_dungeon_rooms();

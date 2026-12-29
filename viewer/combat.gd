@@ -288,6 +288,7 @@ func _value(p: Dictionary, text: String):
 # has them, from the other sides; the death is stats.gd death_key.
 const Rules = preload("res://viewer/rules.gd")
 const Ragdoll = preload("res://viewer/ragdoll.gd")
+const Thrown = preload("res://viewer/thrown.gd")
 const KEY_HIT := "GetHit"
 const KEY_HIT_SIDES := {"back": "GetHit_Back", "left": "GetHit_Left", "right": "GetHit_Right"}
 const KEY_RUN := "AnimKey_Run"
@@ -342,42 +343,56 @@ func death_effects(group: int, depth := 0, topology := -1) -> Dictionary:
 			if not mine:
 				continue
 		var events = ef.get("tMsgTriggeredEvents", {}).get("ptTriggerEvent", []) if ef is Dictionary and ef.get("tMsgTriggeredEvents") is Dictionary else []
-		for t in (events if events is Array else []):
-			if not (t is Dictionary):
-				continue
-			match String(t.get("__type", "")):
-				"TriggerEventEnableRagdoll":
-					out.ragdoll = true
-					if t.get("tConditions") is Dictionary and not (t.tConditions.get("tDelay") is Dictionary):
-						out.delay = float(t.tConditions.get("tDelay", 0.0))
-					if t.get("tRagdollParams") is Dictionary:
-						out.velocity = float(t.tRagdollParams.get("flRagdollVelocityFactor", 1.0))
-				"TriggerEventChangeLook":
-					if int(out.look) < 0 and t.get("tLookLink") is Dictionary:
-						out.look = int(t.tLookLink.get("dwLookHash", -1))
-				"TriggerEventDisableConstraint":
-					if t.get("tConstraintLink") is Dictionary:
-						(out.loose as Array).append(int(t.tConstraintLink.get("dwHash", 0)))
-				"TriggerEventFade":
-					out.fade = float(t.get("tDuration", 0.0)) if not (t.get("tDuration") is Dictionary) else 0.0
-					if t.get("tConditions") is Dictionary and not (t.tConditions.get("tDelay") is Dictionary):
-						out.fade_delay = float(t.tConditions.get("tDelay", 0.0))
-				"TriggerEventAddEffectGroup":
-					if depth < 6:
-						var more := death_effects(_sno(t.get("snoEffectGroup")), depth + 1, topology)
-						if more.get("ragdoll", false) and not out.ragdoll:
-							out.ragdoll = true
-							out.velocity = more.velocity
-							out.delay = more.delay
-						if int(out.look) < 0:
-							out.look = int(more.get("look", -1))
-						for h in more.get("loose", []):
-							if not (out.loose as Array).has(h):
-								(out.loose as Array).append(h)
-						if float(out.fade) <= 0.0:
-							out.fade = float(more.get("fade", 0.0))
-							out.fade_delay = float(more.get("fade_delay", 0.0))
+		_body_events(out, events, depth, topology)
 	return out
+
+
+# What an actor's own record does to its body as it is made (ptMsgTriggeredEvents of message 1000), as death_effects gives it:
+# the vines thrown off a wall fade, the pieces of a rack fall by physics.
+func made_effects(actor: int) -> Dictionary:
+	var out := {"ragdoll": false, "velocity": 1.0, "delay": 0.0, "look": -1, "loose": [], "fade": 0.0, "fade_delay": 0.0}
+	for m in _rec(actor).get("ptMsgTriggeredEvents", []):
+		if m is Dictionary and int(m.get("dwMsgKey", -1)) == MSG_MADE:
+			_body_events(out, m.get("ptTriggerEvent", []), 0, topology_of(actor))
+	return out
+
+
+func _body_events(out: Dictionary, events, depth: int, topology: int) -> void:
+	for t in (events if events is Array else []):
+		if not (t is Dictionary):
+			continue
+		match String(t.get("__type", "")):
+			"TriggerEventEnableRagdoll":
+				out.ragdoll = true
+				if t.get("tConditions") is Dictionary and not (t.tConditions.get("tDelay") is Dictionary):
+					out.delay = float(t.tConditions.get("tDelay", 0.0))
+				if t.get("tRagdollParams") is Dictionary:
+					out.velocity = float(t.tRagdollParams.get("flRagdollVelocityFactor", 1.0))
+			"TriggerEventChangeLook":
+				if int(out.look) < 0 and t.get("tLookLink") is Dictionary:
+					out.look = int(t.tLookLink.get("dwLookHash", -1))
+			"TriggerEventDisableConstraint":
+				if t.get("tConstraintLink") is Dictionary:
+					(out.loose as Array).append(int(t.tConstraintLink.get("dwHash", 0)))
+			"TriggerEventFade":
+				out.fade = float(t.get("tDuration", 0.0)) if not (t.get("tDuration") is Dictionary) else 0.0
+				if t.get("tConditions") is Dictionary and not (t.tConditions.get("tDelay") is Dictionary):
+					out.fade_delay = float(t.tConditions.get("tDelay", 0.0))
+			"TriggerEventAddEffectGroup":
+				if depth < 6:
+					var more := death_effects(_sno(t.get("snoEffectGroup")), depth + 1, topology)
+					if more.get("ragdoll", false) and not out.ragdoll:
+						out.ragdoll = true
+						out.velocity = more.velocity
+						out.delay = more.delay
+					if int(out.look) < 0:
+						out.look = int(more.get("look", -1))
+					for h in more.get("loose", []):
+						if not (out.loose as Array).has(h):
+							(out.loose as Array).append(h)
+					if float(out.fade) <= 0.0:
+						out.fade = float(more.get("fade", 0.0))
+						out.fade_delay = float(more.get("fade_delay", 0.0))
 
 
 # The actor's topology (ActorDefinition.eTopology); -1 when its record has none. Reads the
@@ -398,7 +413,7 @@ func clip_death_effects(anim: int, topology := -1) -> Dictionary:
 
 
 # The deaths an actor has clips for, by the kind of damage of the blow that kills it:
-# eDamageType -> {"key", "anim", "fx" (clip_death_effects)}, for each of stats.gd DEATH_KEYS its
+# eDamageType -> {"key", "anim", "fx" (clip_death_effects), "thrown" (thrown.gd of_clip)}, for each of stats.gd DEATH_KEYS its
 # anim sets (`animations`: key -> clip SNO) have, and under -1 the plain one (stats.death_key
 # of kind 0: the physical death, else "Death"). A kind with no clip of its own is not listed:
 # the plain one stands for it. Reads records: for the worker.
@@ -408,11 +423,11 @@ func deaths(animations: Dictionary, topology := -1) -> Dictionary:
 	var out := {}
 	var plain := Stats.death_key(animations, 0)
 	if plain != "":
-		out[-1] = {"key": plain, "anim": int(animations[plain]), "fx": clip_death_effects(int(animations[plain]), topology)}
+		out[-1] = {"key": plain, "anim": int(animations[plain]), "fx": clip_death_effects(int(animations[plain]), topology), "thrown": Thrown.of_clip(self, int(animations[plain]), topology)}
 	for i in Stats.DEATH_KEYS.size():
 		var k: String = Stats.DEATH_KEYS[i]
 		if animations.has(k) and k != plain:
-			out[i] = {"key": k, "anim": int(animations[k]), "fx": clip_death_effects(int(animations[k]), topology)}
+			out[i] = {"key": k, "anim": int(animations[k]), "fx": clip_death_effects(int(animations[k]), topology), "thrown": Thrown.of_clip(self, int(animations[k]), topology)}
 	return out
 
 

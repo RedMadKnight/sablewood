@@ -1,6 +1,6 @@
-// Vertex animation textures of rigid pieces (docs/10_actors.md M18c): gates that swing open and things that fall apart
-// whose motion no bone of the model plays. Here each piece becomes a bone of its own and its motion a clip's track, so
-// that the material, the shadows and whatever plays clips stay what they are.
+// Vertex animation textures (docs/10_actors.md M18c, M18d): gates that swing open and things that fall apart whose
+// motion no bone of the model plays. Here each piece of a rigid one becomes a bone, each frame of a soft one a shape of
+// the mesh, and the motion a clip's tracks, so that the material, the shadows and whatever plays clips stay what they are.
 #pragma once
 
 #include <array>
@@ -24,18 +24,34 @@ void vat_pieces(SnoStore &st, const TypeDefs &defs, Appearance &a, const Bytes &
 				const std::function<std::string(int32_t)> &shader_of);
 // Whether a shader (its map's name) is of this kind, a still twin ("..._noAnim") among them.
 bool is_vat_rigid(const std::string &shader);
+bool is_vat_soft(const std::string &shader);
 
+// The same for soft bodies: the meshes get their frames as shapes ("vat_<position texture>_<frame>"), those an even
+// motion between their neighbours does not give.
+void vat_shapes(SnoStore &st, const TypeDefs &defs, const Appearance &a, const Bytes &payload, size_t lod, size_t look, std::vector<Mesh> &meshes,
+				const std::function<std::string(int32_t)> &shader_of);
+// How many rows a frame of a soft body's positions takes (`texels`: 4 floats each, `w` a row, `h` rows): its first frame
+// is all zeros, so their run ends where the vertices end. 0 when that does not fit the texture.
+size_t vat_soft_rows(const float *texels, size_t w, size_t h);
+// The normal a soft body's quaternion holds, in the model's axes.
+std::array<float, 3> vat_normal(const float *q);
+
+struct VatShapeTrack {
+	std::string shape;
+	std::vector<float> times, weights;
+};
 struct VatTrack {
 	std::string bone;
 	std::vector<float> rotation, translation;  // 4 and 3 a key
 };
-// Whether a material of the appearance, in any of its looks, moves its pieces so.
-bool has_vat_rigid(SnoStore &st, const TypeDefs &defs, const Appearance &a);
+// Whether a material of the appearance, in any of its looks, moves its pieces or its vertices so.
+bool has_vat(SnoStore &st, const TypeDefs &defs, const Appearance &a);
 
 struct VatMotion {
 	std::vector<VatTrack> tracks;  // one a piece
+	std::vector<VatShapeTrack> shapes;
 	size_t keys = 0, pieces = 0;
-	std::vector<float> speed;      // per key: how far the piece that goes farthest went since the last, m
+	std::vector<float> speed;      // per key: how far the piece or vertex that goes farthest went since the last, m
 };
 // The motion the materials of `look` play, `fps` keys a second, `keys` of them at the least. Empty when they play none.
 VatMotion vat_motion(SnoStore &st, const TypeDefs &defs, const Appearance &a, size_t look, float fps, size_t keys);

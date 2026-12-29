@@ -402,6 +402,21 @@ Bytes export_glb(const Appearance &a, const std::vector<Mesh> &meshes, const std
 		prim.fields.emplace_back("attributes", std::move(attrs));
 		prim.fields.emplace_back("indices", json::make_int(int64_t(bin.add_accessor(m.indices.data(), m.indices.size(), 1, 5125, 4, 34963, "SCALAR"))));
 		prim.fields.emplace_back("material", json::make_int(material_for(m.material)));
+		json::Value shape_names = json::make_array(), targets = json::make_array();
+		for (const Mesh::Shape &sh : m.shapes) {
+			if (sh.positions.size() != nv * 3) continue;
+			float lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
+			for (size_t v = 0; v < nv; ++v)
+				for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], sh.positions[v * 3 + k]), hi[k] = std::max(hi[k], sh.positions[v * 3 + k]);
+			json::Value t = json::make_object();
+			t.fields.emplace_back("POSITION", json::make_int(int64_t(bin.add_accessor(sh.positions.data(), nv, 3, 5126, 12, 34962, "VEC3", lo, hi))));
+			if (sh.normals.size() == nv * 3 && m.normals.size() == nv * 3)
+				t.fields.emplace_back("NORMAL", json::make_int(int64_t(bin.add_accessor(sh.normals.data(), nv, 3, 5126, 12, 34962, "VEC3"))));
+			targets.items.push_back(std::move(t));
+			shape_names.items.push_back(json::make_string(sh.name));
+		}
+		const bool shaped = !targets.items.empty();
+		if (shaped) prim.fields.emplace_back("targets", std::move(targets));
 		json::Value prims = json::make_array();
 		prims.items.push_back(std::move(prim));
 		json::Value gm = json::make_object();
@@ -409,6 +424,11 @@ Bytes export_glb(const Appearance &a, const std::vector<Mesh> &meshes, const std
 		std::snprintf(name, sizeof name, "chunk%d_sub%d", m.chunk, m.sub_object);
 		gm.fields.emplace_back("name", json::make_string(name));
 		gm.fields.emplace_back("primitives", std::move(prims));
+		if (shaped) {
+			json::Value ex = json::make_object();
+			ex.fields.emplace_back("targetNames", std::move(shape_names));
+			gm.fields.emplace_back("extras", std::move(ex));
+		}
 		gl_meshes.items.push_back(std::move(gm));
 		json::Value n = json::make_object();
 		n.fields.emplace_back("name", json::make_string(name));
@@ -1417,6 +1437,10 @@ Bytes appearance_glb(SnoStore &st, const TypeDefs &defs, int32_t id, size_t lod,
 	for (auto &m : meshes)
 		if (m.material > 0 && !draw.count(m.material)) draw[m.material] = draw_material(st, defs, m.material, pbr);
 	vat_pieces(st, defs, a, payload, lod, look, meshes, [&](int32_t m) {
+		auto d = draw.find(m);
+		return d == draw.end() ? std::string() : d->second.shader;
+	});
+	vat_shapes(st, defs, a, payload, lod, look, meshes, [&](int32_t m) {
 		auto d = draw.find(m);
 		return d == draw.end() ? std::string() : d->second.shader;
 	});

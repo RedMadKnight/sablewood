@@ -2939,14 +2939,14 @@ Dictionary SwStorage::animation_clip(int id, int appearance, int permutation) {
 	return d;
 }
 
-bool SwStorage::vat_rigid(int appearance) {
+bool SwStorage::vat_moves(int appearance) {
 	auto s = sno();
 	if (!s || !defs_) return false;
 	try {
 		auto rec = s->record(appearance);
 		if (!rec) return false;
 		sw::game::RecordReader rr(*defs_);
-		return sw::game::has_vat_rigid(*s, *defs_, sw::game::Appearance::from_record(appearance, "", rr.read_record(*rec, s->record_format_hash(appearance))));
+		return sw::game::has_vat(*s, *defs_, sw::game::Appearance::from_record(appearance, "", rr.read_record(*rec, s->record_format_hash(appearance))));
 	} catch (const std::exception &e) {
 		error_ = S(e.what());
 	}
@@ -2963,7 +2963,7 @@ Dictionary SwStorage::vat_tracks(int appearance, int look, float fps, int keys) 
 	try {
 		auto held = clip_appearance(appearance);
 		auto m = sw::game::vat_motion(*s, *defs_, *held, size_t(std::max(0, look)), fps, size_t(std::max(0, keys)));
-		if (m.tracks.empty()) return d;
+		if (m.tracks.empty() && m.shapes.empty()) return d;
 		Array tracks;
 		for (auto &t : m.tracks) {
 			Dictionary td;
@@ -2976,6 +2976,16 @@ Dictionary SwStorage::vat_tracks(int appearance, int look, float fps, int keys) 
 			td["rotation"] = r;
 			td["translation"] = p;
 			td["scale"] = PackedFloat32Array();
+			tracks.push_back(td);
+		}
+		for (auto &t : m.shapes) {
+			Dictionary td;
+			PackedFloat32Array at, w;
+			for (float v : t.times) at.push_back(v);
+			for (float v : t.weights) w.push_back(v);
+			td["shape"] = S(t.shape);
+			td["times"] = at;
+			td["weights"] = w;
 			tracks.push_back(td);
 		}
 		d["tracks"] = tracks;
@@ -3197,7 +3207,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("hair_colors", "actor"), &SwStorage::hair_colors);
 	ClassDB::bind_method(D_METHOD("skin_colors", "actor"), &SwStorage::skin_colors);
 	ClassDB::bind_method(D_METHOD("set_skin_color", "actor", "index"), &SwStorage::set_skin_color);
-	ClassDB::bind_method(D_METHOD("vat_rigid", "appearance"), &SwStorage::vat_rigid);
+	ClassDB::bind_method(D_METHOD("vat_moves", "appearance"), &SwStorage::vat_moves);
 	ClassDB::bind_method(D_METHOD("vat_tracks", "appearance", "look", "fps", "keys"), &SwStorage::vat_tracks);
 	ClassDB::bind_method(D_METHOD("animation_clip", "id", "appearance", "permutation"), &SwStorage::animation_clip, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("texts", "id"), &SwStorage::texts);
