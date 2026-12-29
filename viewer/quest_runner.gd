@@ -280,7 +280,11 @@ func _enter(uid: int) -> void:
 	_message_waits = false
 	_own_started.clear()
 	_allowed_now.clear()
-	_was_near.clear()
+	_life_told.clear()
+	_life_was.clear()
+	for a in _floored:      # (the phase went on by another way: nothing holds him up any more)
+		a.erase("life_floor")
+	_floored.clear()
 	var h := header()
 	print("quest: phase %d \"%s\"" % [uid, h])
 	var ts := Time.get_ticks_usec()
@@ -1936,6 +1940,8 @@ func _matches(mm: Dictionary, params: Dictionary) -> bool:
 				return false
 			if pf.has("snoQuest") and _sno(pf.snoQuest) != int(params.get("quest", -2)):
 				return false
+			if pf.has("flMaxValue") and params.has("life_range") and [float(pf.get("flMinValue", 0.0)), float(pf.flMaxValue)] != params.life_range:
+				return false
 			if pf.has("snoSubzone") and not (String((pf.snoSubzone if pf.snoSubzone is Dictionary else {}).get("name", "")) in params.get("zones", [])):
 				return false
 			# ScriptEventParamGizmoType: any gizmo of this kind (eActorGizmoType)
@@ -1987,6 +1993,8 @@ func _kill_posted(a: Dictionary) -> void:
 	var phase_was := current
 	if _waits_for(ATTACKED):      # (felled by one blow: he was attacked too)
 		_post(ATTACKED, {"actor": actor, "groups": groups, "marker": _placed_by(a)})
+	if _waits_for(LIFE_WITHIN):
+		_life_fell(a, {"actor": actor, "groups": groups, "marker": _placed_by(a)})
 	_post(0, {"actor": actor, "family": family, "groups": groups, "marker": _placed_by(a)})
 	if current != phase_was and current >= 0:
 		_hand_items()     # what the fallen one had on him: the jailer's key
@@ -2313,7 +2321,8 @@ func _names_kind() -> bool:
 
 # HYPOTHESES, from the filters each event carries and from the ways out that stand beside it:
 #   2   an actor, a group or the one of a marker is attacked (beside a trigger of the same way on: 535877 phase 137)
-#   8   an actor's life comes within flMinValue to flMaxValue per cent (bosses: 0 to 5, 0 to 50, 0 to 80)
+#   8   an actor's life comes within flMinValue to flMaxValue per cent (73 in the chains' quests: of one boss 0 to
+#       75, 50 and 25, or 60 to 80 and 25 to 40; only 7 lead on)
 #   43  the person of a marker has ended his way (Eru to be followed, 1478574 phase 59, beside "448 comes to 461")
 #   53  the hero is not, or no longer, within a marker's reach (52 turned round). OURS: one who was never within has left too
 #   71  the area of a boss's fight is entered (World, LevelArea ..._BossArena, beside its trigger; 72 is the area left)
@@ -2325,7 +2334,9 @@ const LEFT_MARKER := 53
 const POWER_USED := 57
 const FIGHT_AREA := 71
 const INTO_ZONE := 75
-var _was_near := {}
+var _life_told := {}      # [who, range] -> told in this phase
+var _life_was := {}       # the same -> his life in per cent when last looked at
+var _floored := []        # those whose life this phase holds up
 
 # Four times a second: those of these events that are a state of the world. True when the phase went on by one.
 func _looked() -> bool:
@@ -2373,27 +2384,78 @@ func _living(cb: Dictionary) -> Array:
 
 
 func _look_life(type: int, cb: Dictionary, leads: bool) -> void:
+	var range_of := _life_range(cb)
+	if type == LIFE_WITHIN and range_of.is_empty():
+		return
+	# (the hero's own life: 2418726 phase 468)
+	if type == LIFE_WITHIN and _of_player(cb):
+		if float(hero.get("life_max") if hero.get("life_max") != null else 0.0) > 0.0:
+			_told_life(cb, hero.get_instance_id(), 100.0 * float(hero.life) / float(hero.life_max), {})
+		return
 	for a in _living(cb):
 		var whole: float = hero.ambient.life_of(a)
 		if whole <= 0.0:
 			continue
 		var share := 100.0 * float(a.get("life", whole)) / whole
+		var who := {"actor": int(a.actor), "groups": a.get("actor_groups", []), "marker": _placed_by(a)}
+		var id := (a.node as Object).get_instance_id()
+		var was := current
 		if type == ATTACKED:
-			if share < 100.0:
-				_post(type, {"actor": int(a.actor), "groups": a.get("actor_groups", []), "marker": _placed_by(a)})
-				return
-			continue
-		for f in cb.tScriptMessageMap.get("arEventFilters", []):
-			for pf in f.get("pMessageFilter", []):
-				if not (pf is Dictionary) or not pf.has("flMaxValue"):
-					continue
-				# OURS: he does not fall by a blow that would carry him past what the phase goes on by
-				if leads and float(pf.flMaxValue) > 0.0 and float(pf.flMaxValue) < 100.0:
-					a["life_floor"] = whole * float(pf.flMaxValue) / 100.0 if share > float(pf.flMaxValue) else 0.0
-					share = minf(share, float(pf.flMaxValue)) if share <= float(pf.flMaxValue) + 0.01 else share
-				if share >= float(pf.get("flMinValue", 0.0)) and share <= float(pf.flMaxValue):
+			if share < 100.0 and not _life_told.has([id, ATTACKED]):
+				_life_told[[id, ATTACKED]] = true
+				_post(type, who)
+		else:
+			# OURS: he does not fall by a blow that would carry him past what the phase goes on by
+			if leads and float(range_of[1]) > 0.0 and float(range_of[1]) < 100.0:
+				if share > float(range_of[1]) + 0.01:
+					a["life_floor"] = whole * float(range_of[1]) / 100.0
+					if not _floored.any(func(o): return is_same(o, a)):
+						_floored.append(a)
+				else:
 					a.erase("life_floor")
-					_post(type, {"actor": int(a.actor), "groups": a.get("actor_groups", []), "marker": _placed_by(a)})
+			_told_life(cb, id, share, who)
+		if current != was:
+			return
+
+
+static func _life_range(cb: Dictionary) -> Array:
+	for f in cb.get("tScriptMessageMap", {}).get("arEventFilters", []):
+		for pf in f.get("pMessageFilter", []):
+			if pf is Dictionary and pf.has("flMaxValue"):
+				return [float(pf.get("flMinValue", 0.0)), float(pf.flMaxValue)]
+	return []
+
+
+func _of_player(cb: Dictionary) -> bool:
+	return cb.tScriptMessageMap.get("arEventFilters", []).any(func(f): return f.get("pMessageFilter", []).any(func(pf):
+		return pf is Dictionary and String(pf.get("__type", "")).ends_with("ParamPlayer")))
+
+
+# Event 8 is told once for each actor and range in a phase: three of a kind are asked for by one callback (496526 phase 0,
+# nNeeded 3), and a boss has several ranges in one phase (574680 phase 52: 60 to 80, 25 to 40). OURS: a range a single blow
+# carried him over is told too.
+func _told_life(cb: Dictionary, id: int, share: float, who: Dictionary) -> void:
+	var r := _life_range(cb)
+	var key := [id, r[0], r[1]]
+	var before: float = _life_was.get(key, 100.0)
+	_life_was[key] = share
+	if _life_told.has(key) or share > r[1] + 0.01 or (share < r[0] and before <= r[1]):
+		return
+	_life_told[key] = true
+	var p := who.duplicate()
+	p["life_range"] = r
+	_post(LIFE_WITHIN, p)
+
+
+# One that has fallen went through all the ranges below what he had.
+func _life_fell(a: Dictionary, who: Dictionary) -> void:
+	var uid := current
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == LIFE_WITHIN and not _life_range(cb).is_empty() and not _of_player(cb) \
+					and is_instance_valid(a.get("node")):
+				_told_life(cb, (a.node as Object).get_instance_id(), 0.0, who)
+				if current != uid:
 					return
 
 

@@ -3,7 +3,7 @@ extends SceneTree
 ## waits for behind a condition, and the events quest_runner.gd sees for itself (2, 8, 13, 43, 53, 57, 71, 75, 83).
 ##   godot --headless --path . --script res://viewer/checks/check_quest_events.gd
 ## No game files are read.
-const PARTS := 10
+const PARTS := 11
 var passed := 0
 var failed := 0
 var ended := 0
@@ -127,7 +127,7 @@ func _run() -> void:
 	Runner = load("res://viewer/quest_runner.gd")
 	load("res://viewer/voice_lines.gd").language = 0      # (nothing of the game is read here)
 	Conditions = load("res://viewer/quest_conditions.gd")
-	for part in [_trees, _opened, _branch, _signs, _left, _life, _zones, _time, _walk, _custom]:
+	for part in [_trees, _opened, _branch, _signs, _left, _life, _zones, _time, _walk, _custom, _ranges]:
 		await part.call()
 	ok(ended == PARTS, "all parts ran to their end (%d of %d)" % [ended, PARTS])
 	print("quest events: %d passed, %d failed" % [passed, failed])
@@ -313,4 +313,43 @@ func _custom() -> void:
 	gates.collect(st, 60, Transform3D.IDENTITY, out)
 	var xs: Array = out.actors.map(func(a): return roundf(a.position.x))
 	ok(xs == [13.0, 10.0, 21.0, 20.0], "a customized marker stands elsewhere in its own prefab only: %s" % str(xs))
+	ended += 1
+
+
+# Several ranges of one boss (574680 phase 52), several of a kind for one callback (496526 phase 0).
+func _ranges() -> void:
+	var within := func(lo: int, hi: int, need := 1) -> Dictionary:
+		return cb(8, [flt("Actor", {"snoActor": {"sno": 77}}), flt("FloatRangeEntered", {"flMinValue": lo, "flMaxValue": hi})], -1, need)
+	var high: Dictionary = within.call(60, 80)
+	var low: Dictionary = within.call(25, 40)
+	var p := await _play(Store.new(), quest([way([high]), way([low])]))
+	var a := _stand(p[2], 77, Vector3.ZERO)
+	var had := func(c: Dictionary, r) -> int: return int(r.counts.get(int(c.dwUID), 0))
+	_tick(p[0])
+	ok(had.call(high, p[0]) == 0 and not a.has("life_floor"), "at full life none is told, and what leads nowhere holds no life up")
+	a.life = 70.0
+	_tick(p[0])
+	_tick(p[0])
+	ok(had.call(high, p[0]) == 1 and had.call(low, p[0]) == 0, "of two ranges only the one he is in, once")
+	a.life = 10.0
+	_tick(p[0])
+	ok(had.call(low, p[0]) == 1, "one a single blow carried him over is told")
+	var three: Dictionary = within.call(0, 95, 3)
+	p = await _play(Store.new(), quest([way([three])]))
+	var all := [_stand(p[2], 77, Vector3.ZERO), _stand(p[2], 77, Vector3.ONE), _stand(p[2], 77, Vector3.LEFT)]
+	all[0].life = 90.0
+	for i in 4:
+		_tick(p[0])
+	ok(had.call(three, p[0]) == 1, "one of three counts once")
+	all[1].life = 50.0
+	_tick(p[0])
+	all[2].life = 0.0
+	p[0]._life_fell(all[2], {"actor": 77, "groups": [], "marker": ""})
+	ok(had.call(three, p[0]) == 3, "the one felled at a blow counts too")
+	p = await _play(Store.new(), quest([way([within.call(0, 5)], 1), way([cb(36, [flt("String", {"szString": "x"})])], 2)]))
+	a = _stand(p[2], 77, Vector3.ZERO)
+	_tick(p[0])
+	var held: bool = a.has("life_floor")
+	p[0]._post(36, {"string": "x"})
+	ok(held and p[0].current == 2 and not a.has("life_floor"), "his life is held up no longer once the phase went on by another way")
 	ended += 1

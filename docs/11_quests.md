@@ -59,7 +59,7 @@ An end phase can hold several sets. The one that gives the quest's reward (`bGiv
 | eEventType | Filters | Reading |
 |---:|---|---|
 | 83 | Player, MarkerHandle or Actor | a sign is read (70 of the gizmos named are signs, kind 98) |
-| 8 | Actor or MarkerHandle, FloatRangeEntered | an actor's life comes within that many per cent. OURS: he falls no lower till then |
+| 8 | Actor or MarkerHandle, FloatRangeEntered | an actor's life comes within that many per cent (see below) |
 | 2 | Player or AllowAny, ActorGroup, Actor or MarkerHandle | he is attacked |
 | 53 | Player, MarkerHandle or ActorGroup | the marker is left (52 turned round). OURS: one who was never within has left it too |
 | 43 | MarkerHandle | the person of that marker has ended his way (1478574 phase 59). Told only for those the viewer walks |
@@ -68,6 +68,10 @@ An end phase can hold several sets. The one that gives the quest's reward (`bGiv
 | 71 | World, LevelArea | the area of a boss's fight is entered |
 | 21 | Player, Item | a quest's item is had, as 18 |
 | 57 | Player or Actor, Power | a power is used. Two of its four uses that lead on ask the hero for a gesture or the town portal, which the viewer has not. OURS: those are taken as done; a foe's power is not told |
+
+*Event 8* stands 73 times in the chains' quests (camps, bosses, once the hero himself: 2418726 phase 468), only 7 of them leading on. One boss often has several ranges in a phase: 0 to 75, 50 and 25 (2401324 phase 6), or 60 to 80 and 25 to 40 (574680 phases 45, 48, 50 and 52). That fits "his life has come into the range" (HYPOTHESIS). It is told once for each actor and range in a phase, as 496526 phase 0 asks for three of a kind with one callback (`nNeeded` 3). OURS: a range that a single blow carried him over is told too, also by the blow that fells him; and while a range leads on he falls no lower than its upper end, until the phase is left.
+
+*Targets with no clips.* The uses of 33 quests that lead on are of actors with a mesh and no clips (the petals 761338, model 761337): these do not stand among the actors and are used at their marker (`ambient.gd` set_spot_things). The audit tells apart those that have no mesh either: there are none.
 
 Not told: 9 (a walker passes a named place of his path; leads on in 553247), 17 (1907899) and 91 (1478540); 7, 12, 22, 33, 54, 80 and 82 lead nowhere in the chains.
 

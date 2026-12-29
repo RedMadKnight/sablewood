@@ -534,6 +534,8 @@ func _read_bodies() -> void:
 	_each(ask.keys(), func(st, actor):
 		var d: Dictionary = st.actor_animations(actor)
 		var say := "no appearance" if int(d.get("appearance", -1)) <= 0 else "no clips" if (d.get("animations", {}) as Dictionary).is_empty() else ""
+		if say == "no clips" and int((st.model_info(int(d.appearance)) as Dictionary).get("lods", 0)) <= 0:
+			say = "no clips and no mesh"
 		lock.lock()
 		_bodies[actor] = say
 		lock.unlock())
