@@ -48,12 +48,64 @@ func _ready() -> void:
 			points += (mi.mesh as ArrayMesh).surface_get_array_len(0)
 			if mi.material_override != many.material_override or mi.layers != many.layers or not mi.has_meta("terrain"):
 				_say(false, "%s: a piece looks another way" % e[0])
+		_native(view, e)
 		_say(points < e[2] * 3 / 2, "%s: %d points for %d triangles" % [e[0], points, e[2]])
 		one.free()
 		many.free()
 	view.free()
 	print("check_ground: %d failed" % bad)
 	get_tree().quit(1 if bad > 0 else 0)
+
+
+# The library's field (sw_ground.cpp) against the script's: the same pieces, their triangles with the same corners.
+func _native(view, e: Array) -> void:
+	if not ClassDB.class_exists("SwGround"):
+		_say(false, "the library has no SwGround")
+		return
+	var took := []
+	var made := []
+	for native in [false, true]:
+		view.ground_native = native
+		var t0 := Time.get_ticks_usec()
+		made.append(view._terrain_mesh(e[1]))
+		took.append((Time.get_ticks_usec() - t0) / 1000.0)
+	var far := [0.0, 0.0, 0.0, 0.0]   # the farthest apart: place, normal, UV, tangent
+	var other := 0
+	var a := _by_place(made[0])
+	var b := _by_place(made[1])
+	for k in a:
+		if not b.has(k):
+			other += 1
+			continue
+		for c in 3:
+			for w in 4:
+				far[w] = maxf(far[w], (a[k][c][w] - b[k][c][w]).length())
+	_say(a.size() == b.size() and other == 0 and made[0].get_child_count() == made[1].get_child_count(), "%s: the library's %d triangles are the script's" % [e[0], b.size()])
+	_say(far[0] < 1e-4 and far[1] < 1e-4 and far[2] < 1e-5 and far[3] < 2e-3, "%s: place, normal, UV and tangent within %s; %.1f ms, not %.1f" % [e[0], str(far), took[1], took[0]])
+	for m in made:
+		m.free()
+
+
+# Triangle (the UVs of its corners in their order from the least) -> its corners: [place, normal, UV, tangent].
+func _by_place(first: MeshInstance3D) -> Dictionary:
+	var out := {}
+	for mi in [first] + first.get_children():
+		var arr: Array = (mi.mesh as ArrayMesh).surface_get_arrays(0)
+		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+		var ta: PackedFloat32Array = arr[Mesh.ARRAY_TANGENT]
+		for k in range(0, idx.size(), 3):
+			var t := []
+			for c in 3:
+				var i := idx[k + c]
+				var uv: Vector2 = arr[Mesh.ARRAY_TEX_UV][i]
+				t.append([arr[Mesh.ARRAY_VERTEX][i], arr[Mesh.ARRAY_NORMAL][i], uv, Vector4(ta[i * 4], ta[i * 4 + 1], ta[i * 4 + 2], ta[i * 4 + 3])])
+			var from := 0
+			for c in 3:
+				if t[c][2] < t[from][2]:
+					from = c
+			t = [t[from], t[(from + 1) % 3], t[(from + 2) % 3]]
+			out[str(t.map(func(x): return (x[2] * 10000.0).round()))] = t
+	return out
 
 
 # Every triangle with all that its corners carry, in one order.

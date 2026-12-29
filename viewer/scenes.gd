@@ -943,8 +943,11 @@ func _ambient_order(layouts: Array) -> Array:
 	var people := {}
 	var asked := {}
 	for layout in layouts.filter(func(x): return x.get("world_layers", false)):
-		for act in (layout.get("instance_actors", PackedInt32Array()) as PackedInt32Array):
-			if act > 0 and not asked.has(act):
+		var theirs: PackedInt32Array = layout.get("instance_actors", PackedInt32Array())
+		var not_yet: Dictionary = layout.get("later_actors", {})
+		for i in theirs.size():
+			var act := theirs[i]
+			if act > 0 and not asked.has(act) and not not_yet.has(i):
 				asked[act] = true
 				var kind := _who_is(act)
 				if bool(kind.get("npc", false)) or Game.storage.sno_name(act).begins_with("NPC_"):
@@ -1408,9 +1411,9 @@ func _read_pictures(layout: Dictionary, colors: Dictionary) -> void:
 	if not colors.has("decals"):
 		colors["decals"] = {}
 	var tp := Time.get_ticks_usec()
-	Decals.read(Game.storage, layout, colors["decals"])
 	if not colors.has("decals_made"):
 		colors["decals_made"] = {}
+	Decals.read(Game.storage, layout, colors["decals"], colors["decals_made"])
 	Decals.textures(layout, colors["decals"], colors["decals_made"])
 	Game.prof("scene worker: decal pictures", tp)
 	tp = Time.get_ticks_usec()
@@ -1536,6 +1539,8 @@ var _rigs_lock := Mutex.new()
 func _anims_ahead(amb: Dictionary) -> void:
 	var tp := Time.get_ticks_usec()
 	for act in amb:
+		if _leaving:
+			return
 		var e: Dictionary = amb[act]
 		if e.has("body") or e.has("anims"):
 			continue
@@ -1799,8 +1804,10 @@ func _layer_sets_join(colors: Dictionary) -> void:
 
 
 # The arrays of a load's layers (kept in its `colors` under "layer_set"): slot 0 a plain layer for
-# those without a picture, then every layer read. Made again when a field names a layer the set has
-# not (the fields that stand are moved to it, _layer_sets_join). The shader takes a normal's X and Y
+# those without a picture, then every layer read, then room for others (rule world.ground_layers_room, ours): a new layer
+# is written into a free slot of the arrays that stand. Made anew for each new one, of all the layers read, they took 0.3
+# to 1.4 s of a chunk's read. Only when the room is used up are they made again, larger, and the fields that stand are
+# moved to them (_layer_sets_join). The shader takes a normal's X and Y
 # and the AO's one number: the arrays hold no more (7 bytes a texel in all, not 12).
 var layer_sets_made := 0
 var decals_placed := 0   # W11
@@ -1827,34 +1834,59 @@ func _layer_set_whole(colors: Dictionary, layers: PackedInt32Array) -> bool:
 	return true
 
 
-# A new set of every layer read, made until `until`: a layer's three pictures or an array of them at
-# a time; `s` holds what is made so far. True once it is colors["layer_set"].
+# The layers read that the set lacks are put into it, or a new set is made of all, until `until`: a layer's three pictures
+# or an array at a time; `s` holds what is made so far. True once colors["layer_set"] holds them.
 func _layer_set_step(s: Dictionary, colors: Dictionary, until: int) -> bool:
+	var lset: Dictionary = colors.get("layer_set", {})
 	if s.is_empty():
-		var cols: Array[Image] = [_layer_image(null, Color(0.36, 0.33, 0.25))]
-		var nors: Array[Image] = [_layer_image(null, Color(0.5, 0.5, 1.0), Image.FORMAT_RG8)]
-		var aos: Array[Image] = [_layer_image(null, Color.WHITE, Image.FORMAT_R8)]
-		s.merge({"ids": colors.keys().filter(func(id): return id is int and colors[id] != null), "at": 0, "index": {}, "imgs": [cols, nors, aos], "tex": []})
+		var ids := colors.keys().filter(func(id): return id is int and colors[id] != null)
+		var taken := {}
+		for id in lset.get("index", {}):
+			taken[lset.index[id]] = true
+		var lack := ids.filter(func(id): return not (lset.get("index", {}) as Dictionary).has(id))
+		var free := []
+		for k in range(1, int(lset.get("room", 0))):
+			if not taken.has(k):
+				free.append(k)
+		if lack.size() <= free.size():
+			s.merge({"ids": lack, "at": 0, "free": free})
+		else:
+			var plain := [_layer_image(null, Color(0.36, 0.33, 0.25)), _layer_image(null, Color(0.5, 0.5, 1.0), Image.FORMAT_RG8), _layer_image(null, Color.WHITE, Image.FORMAT_R8)]
+			s.merge({"ids": ids, "at": 0, "index": {}, "plain": plain, "imgs": plain.map(func(p): return [p]), "tex": []})
 	while int(s.at) < (s.ids as Array).size():
 		if Time.get_ticks_usec() >= until:
 			return false
 		var id: int = s.ids[s.at]
 		s.at += 1
-		s.index[id] = (s.imgs[0] as Array).size()
 		var info: Dictionary = colors.get("info:%d" % id, {})
-		s.imgs[0].append(_layer_image(colors[id], Color(0.36, 0.33, 0.25)))
-		s.imgs[1].append(_layer_image(info.get("normal"), Color(0.5, 0.5, 1.0), Image.FORMAT_RG8))
-		s.imgs[2].append(_layer_image(info.get("ao"), Color.WHITE, Image.FORMAT_R8))
+		var three := [_layer_image(colors[id], Color(0.36, 0.33, 0.25)), _layer_image(info.get("normal"), Color(0.5, 0.5, 1.0), Image.FORMAT_RG8),
+			_layer_image(info.get("ao"), Color.WHITE, Image.FORMAT_R8)]
+		if s.has("free"):
+			var k: int = (s.free as Array).pop_front()
+			for a in 3:
+				(lset.tex[a] as Texture2DArray).update_layer(three[a], k)
+			lset.index[id] = k
+			continue
+		s.index[id] = (s.imgs[0] as Array).size()
+		for a in 3:
+			s.imgs[a].append(three[a])
+	if s.has("free"):
+		return true
+	var step := maxi(1, Rules.whole("world.ground_layers_room", 32))
+	var room := ceili((s.index.size() + 1) / float(step)) * step
 	while (s.tex as Array).size() < 3:
 		if Time.get_ticks_usec() >= until:
 			return false
+		var a: int = (s.tex as Array).size()
+		while (s.imgs[a] as Array).size() < room:
+			s.imgs[a].append(s.plain[a])
 		var arr := Texture2DArray.new()
-		arr.create_from_images(s.imgs[(s.tex as Array).size()])
-		(s.imgs[(s.tex as Array).size()] as Array).clear()   # the array has its own copy
+		arr.create_from_images(s.imgs[a])
+		(s.imgs[a] as Array).clear()   # the array has its own copy
 		s.tex.append(arr)
-	colors["layer_set"] = {"index": s.index, "tex": s.tex}
+	colors["layer_set"] = {"index": s.index, "tex": s.tex, "room": room}
 	layer_sets_made += 1
-	print("scenes: terrain layer set %d: %d layers in 3 arrays of %d x %d" % [layer_sets_made, (s.index as Dictionary).size() + 1, LAYER_SIZE, LAYER_SIZE])
+	print("scenes: terrain layer set %d: %d layers in 3 arrays of %d x %d, room for %d" % [layer_sets_made, (s.index as Dictionary).size() + 1, LAYER_SIZE, LAYER_SIZE, room])
 	return true
 
 
@@ -3503,9 +3535,27 @@ func _terrain_mesh(t: Dictionary, colors: Dictionary = {}) -> MeshInstance3D:
 # The field is made of square pieces (rule world.ground_piece_m, ours), so that the card leaves out what lies
 # beside the picture: a field was one mesh, drawn whole for a corner of it. A piece's triangles share their
 # points: each had three of its own, and the card reckoned every point of the ground some six times over. The
-# normals and the tangents are those of the whole field.
+# normals and the tangents are those of the whole field. SwGround (native) lays it at once, in a twentieth of the time;
+# the script does where the library has no such class (check_ground.gd holds the two against each other).
+static var ground_native := ClassDB.class_exists("SwGround")
 func _terrain_step(s: Dictionary, t: Dictionary, colors: Dictionary, until: int) -> bool:
 	var n: Vector2i = t.samples
+	if s.is_empty() and ground_native:
+		# (what is seen through is drawn in the order of the pieces' middles: it stays whole)
+		var side := 0 if t.get("water", false) else maxi(1, int(Rules.num("world.ground_piece_m", 16.0) * float(t.density)))
+		s.merge({"part": 10, "meshes": [], "lset": {}, "arrays": ClassDB.class_call_static("SwGround", "pieces", t, side)})
+		if (s.arrays as Array).is_empty():
+			s.node = MeshInstance3D.new()
+			return true
+	while s.get("part", 0) == 10:   # a piece at a time
+		if Time.get_ticks_usec() >= until:
+			return false
+		var one := ArrayMesh.new()
+		one.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, s.arrays[(s.meshes as Array).size()])
+		s.meshes.append(one)
+		if (s.meshes as Array).size() == (s.arrays as Array).size():
+			s.arrays = []
+			s.part = 7
 	if s.is_empty():
 		var raw: PackedFloat32Array = t.raw
 		var verts := PackedVector3Array()
@@ -3592,7 +3642,7 @@ func _terrain_step(s: Dictionary, t: Dictionary, colors: Dictionary, until: int)
 		s.st = SurfaceTool.new()
 		(s.st as SurfaceTool).begin(Mesh.PRIMITIVE_TRIANGLES)
 		s.part = 2
-	var st: SurfaceTool = s.st
+	var st: SurfaceTool = s.get("st")
 	if s.part == 2:
 		var idx: PackedInt32Array = s.idx
 		var verts: PackedVector3Array = s.verts
@@ -3910,6 +3960,15 @@ func _ground_has_turn() -> bool:
 		or (_look_urgent and (_chunk_reading or _ground_due != NOTHING_DUE)))
 
 
+# The same for the cells: those bare near the hero (BARE_NEAR) have every other job even while the ground is urgent. Without
+# it 2 cells with 5 new models waited 30 s behind walk grids and the looks of two chunks. Ours.
+var BARE_NEAR: float:
+	get: return Rules.num("load.bare_near", 30.0)
+var _bare := false             # something within BARE_NEAR waits for the worker
+func _cells_have_turn() -> bool:
+	return not _ground_has_turn() or (_bare and not _ground_turn)
+
+
 # Whether a cell is far (FAR_FROM) and has models to read. Not while the worker reads cells: it writes _stream_models.
 func _cell_far(cell: Vector2i, list: Array) -> bool:
 	var p := Vector2(hero.position.x, hero.position.y)
@@ -3942,15 +4001,16 @@ func _stream_apart() -> bool:
 
 
 func _stream(delta: float) -> void:
+	_side_tick(delta)
 	_stream_t -= delta
 	# (whether anything is due is looked up first: only then is the worker asked for, Game.busy)
-	if _stream_t <= 0.0 and not _stream_cells.is_empty() and not _stream_reading and _stream_queue.is_empty() and not _ground_has_turn():
+	if _stream_t <= 0.0 and not _stream_cells.is_empty() and not _stream_reading and _stream_queue.is_empty() and _cells_have_turn():
 		var p := Vector2(hero.position.x, hero.position.y)
 		var due := []
 		for cell: Vector2i in _stream_cells:
 			var near := p.clamp(Vector2(cell) * STREAM_CELL, Vector2(cell + Vector2i.ONE) * STREAM_CELL)
 			var d := near.distance_to(p)
-			if d <= STREAM_NEAR:
+			if d <= STREAM_NEAR and (not SIDE or _side_left(cell)):
 				due.append([d, cell])
 		var far := false
 		if not due.is_empty() and _ground_first():
@@ -3979,6 +4039,150 @@ func _stream(delta: float) -> void:
 			_roof_add(_place_instance(e.layout, e.holder, int(e.i), _stream_models[e.key]))
 	if had > 0 and _stream_queue.is_empty():
 		print("scenes: those in reach placed, %.1f s after they were read" % ((Time.get_ticks_msec() - _stream_from) / 1000.0))
+
+
+# ---- beside the worker ----
+# What stands in the cells in reach needs the game's files only for models that are not on the disk yet. So an object whose
+# model is there is placed at once, and the models kept on the disk are read and made on a thread of their own (one task of
+# the engine's pool at a time), while the worker is at the ground, a walk grid or a pack of monsters; what is left is the
+# worker's (_side_not). All of it waited for the worker's turn before, objects of models long read as well. Ours (rule
+# load.second_reader).
+var SIDE: bool:
+	get: return Rules.flag("load.second_reader", true)
+var SIDE_MS: float:            # ours: a task begins no model after so long
+	get: return Rules.num("load.second_reader_ms", 200.0)
+var _side_task := -1           # the pool's task under way
+var _side_job := {}            # what it works on: {keys, made, left, done}
+var _side_not := {}            # models that need the game's files
+var _side_lack := {}           # cell -> [how many models were known when it was looked through, the keys it lacks]
+var _side_t := 0.0
+var _side_told := [0, 0, 0]    # objects placed, models read, when last said
+
+
+# Whether a cell has something only the worker can read.
+func _side_left(cell: Vector2i) -> bool:
+	var l: Array = _side_lack.get(cell, [])
+	return not l.is_empty() and (l[1] as Array).any(func(k): return _side_not.has(k))
+
+
+func _side_tick(delta: float) -> void:
+	if _side_task >= 0 and Pool.ended(_side_task):
+		Pool.take(_side_task)
+		_side_task = -1
+	_side_t -= delta
+	# (while a stretch of the cells runs it writes _stream_models)
+	if not SIDE or world == null or hero == null or _stream_job.get("on", false):
+		return
+	if _side_task < 0 and not _side_job.is_empty():
+		_side_take()
+	if _side_t > 0.0 or _stream_cells.is_empty():
+		return
+	_side_t = 0.1
+	var p := Vector2(hero.position.x, hero.position.y)
+	var due := []
+	for cell: Vector2i in _stream_cells:
+		var d := p.clamp(Vector2(cell) * STREAM_CELL, Vector2(cell + Vector2i.ONE) * STREAM_CELL).distance_to(p)
+		if d <= STREAM_NEAR:
+			due.append([d, cell])
+	due.sort_custom(func(x, y): return x[0] < y[0])
+	var want := {}
+	_bare = false
+	var t0 := Time.get_ticks_usec()
+	for x in due:
+		var cell: Vector2i = x[1]
+		if int(_side_lack.get(cell, [-1])[0]) != _stream_models.size() or _side_lack[cell][2] != (_stream_cells[cell] as Array).size():
+			if Time.get_ticks_usec() - t0 > STREAM_MS * 1000.0:
+				_side_t = 0.0      # the rest in the next frame
+				break
+			_side_place(cell)
+			if not _stream_cells.has(cell):
+				continue
+		for k in _side_lack[cell][1]:
+			if _side_not.has(k):
+				_bare = _bare or (BARE_NEAR > 0.0 and x[0] <= BARE_NEAR)
+			else:
+				want[k] = true
+	if _side_task < 0 and _side_job.is_empty() and not want.is_empty():
+		_side_go(want.keys())
+	if _side_told[0] > 0 and Time.get_ticks_msec() - int(_side_told[2]) > 10000:
+		print("scenes: %d objects placed without the worker, %d models read beside it" % [_side_told[0], _side_told[1]])
+		_side_told = [0, 0, Time.get_ticks_msec()]
+
+
+# The objects of a cell whose model is there are placed; the cell keeps the others.
+func _side_place(cell: Vector2i) -> void:
+	var there := []
+	var rest := []
+	var lack := {}
+	for e in _stream_cells[cell]:
+		if _stream_models.has(e.key):
+			there.append(e)
+		else:
+			rest.append(e)
+			lack[e.key] = true
+	if not there.is_empty():
+		if _stream_queue.is_empty():
+			_stream_from = Time.get_ticks_msec()
+		_stream_queue += _stream_units([there.filter(func(x): return is_instance_valid(x.holder) and not _dying.has(x.holder))])
+		_stream_count -= there.size()
+		_side_told[0] += there.size()
+	if rest.is_empty():
+		_stream_cells.erase(cell)
+		_side_lack.erase(cell)
+		return
+	_stream_cells[cell] = rest
+	_side_lack[cell] = [_stream_models.size(), lack.keys(), rest.size()]
+
+
+func _side_go(keys: Array) -> void:
+	var job := {"keys": keys, "made": {}, "left": [], "world": world}
+	var l := lod
+	var tex := tex_max if tex_max >= 0 else Game.scene_texture_size()
+	var until := Time.get_ticks_usec() + int(SIDE_MS * 1000.0)
+	_side_job = job
+	_side_task = Pool.add(func():
+		for k: String in keys:
+			if _leaving or Time.get_ticks_usec() >= until:
+				return
+			var a := k.split(":")
+			var glb: PackedByteArray = Game.glb_beside("s_%s_%s_%d_%d" % [a[0], a[1], l, tex]) if a.size() == 2 else PackedByteArray()
+			var scene: Node3D = _model_scene(glb, false, k) if _have_up else null
+			if scene != null and not _snow_known(scene):
+				scene.free()
+				scene = null
+			if scene == null:
+				job.left.append(k)
+				continue
+			_models_snowy += _layered_snow(scene, _model_up.basis)
+			job.made[k] = scene)
+
+
+# Main thread: what the task made. (Of a world left meanwhile: nothing.)
+func _side_take() -> void:
+	var job := _side_job
+	_side_job = {}
+	for k in job.made:
+		if not is_same(job.world, world) or _stream_models.get(k) != null:
+			(job.made[k] as Node).free()
+		else:
+			_stream_models[k] = job.made[k]
+			_side_told[1] += 1
+	if is_same(job.world, world):
+		for k in job.left:
+			_side_not[k] = true
+
+
+# The view goes, or its world: the task is waited for (it ends after the model it is at).
+func _side_end() -> void:
+	if _side_task >= 0:
+		Pool.take(_side_task)
+		_side_task = -1
+	for m in (_side_job.get("made", {}) as Dictionary).values():
+		m.free()
+	_side_job = {}
+	_side_not = {}
+	_side_lack = {}
+	_bare = false
 
 
 # What the cells hold, for placing: the objects of one model in a cell together as one MultiMesh (a node
@@ -4101,7 +4305,7 @@ func _stream_stretch(far := false) -> bool:
 			_stream_job = {}
 			_stream_reading = false
 			# (without those of a chunk let go meanwhile)
-			_stream_queue = _stream_units((job.lists as Dictionary).values().map(func(list): return (list as Array).filter(func(x): return is_instance_valid(x.holder) and not _dying.has(x.holder))))
+			_stream_queue += _stream_units((job.lists as Dictionary).values().map(func(list): return (list as Array).filter(func(x): return is_instance_valid(x.holder) and not _dying.has(x.holder))))
 			_stream_from = Time.get_ticks_msec()
 			print("scenes: %d cells in reach: %d objects as %d, %d new models, %d ms in %d jobs; %d objects wait" % [job.cells, (job.objects as Array).size(), _stream_queue.size(), job.read, Time.get_ticks_msec() - int(job.t0), job.jobs, _stream_count]))
 	if job.on and far:
@@ -4117,7 +4321,7 @@ func _stream_tick() -> void:
 		_stream_job.idle = GRID_GAP
 		return
 	_stream_job.idle += 1
-	if int(_stream_job.idle) > GRID_GAP and not _ground_has_turn():
+	if int(_stream_job.idle) > GRID_GAP and _cells_have_turn():
 		var far := _ground_first() and _stream_apart()
 		if not far or _far_turn():
 			_stream_stretch(far)
@@ -4575,10 +4779,10 @@ func _chunk_parts_rest(job: Dictionary) -> Array:
 		if int(m.get("group", -1)) != Decals.MATERIAL_GROUP or seen.has(id):
 			continue
 		seen[id] = true
-		if not colors.decals.has(id) or not colors.decals_made.has(id):
-			var one := {"markers": [m]}
+		if not Decals.has(layout, id, colors.decals, colors.decals_made):
+			var one := {"markers": (layout.markers as Array).filter(func(x): return int(x.sno) == id and int(x.get("group", -1)) == Decals.MATERIAL_GROUP)}
 			out.append(["decal pictures", func(_until):
-				Decals.read(Game.storage, one, colors.decals)
+				Decals.read(Game.storage, one, colors.decals, colors.decals_made)
 				Decals.textures(one, colors.decals, colors.decals_made)
 				return true])
 	seen = {}
@@ -4764,7 +4968,7 @@ func add_layers(sets: Array) -> void:
 # (8.4 s of models nobody had met before), and the hero stood at its edge. Then they come by kinds, the
 # nearest to him or to where he runs first. While the ground needs the worker only those within LATE_WITHIN
 # are read, taking turns with it. The same at the start of play, for the scenes' actors farther than that
-# (_later_actors); the world's layers' stand from the start (the quest works with them). All of it ours.
+# (_later_actors), and the world's layers' whom the quest does not name. All of it ours.
 # When all that is left of the ground is the walk grid and he comes to none of it soon (he stands), the
 # far ones take turns with it: they waited for the whole of it, 8 of the 13 s until the last one stood.
 var LATE_WITHIN: float:
@@ -4781,6 +4985,8 @@ var _late_t := 0.0
 var _late_idle := 0
 var _late_gave := false        # the turn is the ground's
 var _late_fight = null         # the worker's reader of fights, its records kept
+var _late_task := -1           # the pool's task that makes the animations of those read
+var _late_made := {}           # the job it makes them for
 
 
 func _late_add(list: Array) -> void:
@@ -4824,8 +5030,14 @@ func _late_close(u: Dictionary, d: float) -> bool:
 
 
 func _late_tick(delta: float) -> void:
+	if _late_task >= 0 and Pool.ended(_late_task):
+		Pool.take(_late_task)
+		_late_task = -1
+		var made := _late_made
+		_late_made = {}
+		_late_take(made)
 	_late_put()
-	if _late.is_empty() or not _late_job.is_empty():
+	if _late.is_empty() or not _late_job.is_empty() or _late_task >= 0:
 		return
 	if not Game.worker_free():
 		_late_idle = GRID_GAP
@@ -4873,13 +5085,16 @@ func _late_tick(delta: float) -> void:
 	_late_gave = true
 
 
-# The worker reads as many of `units` as go into `ms`, one at the least.
+# The worker reads as many of `units` as go into `ms`, one at the least. Their clips are made animations of beside it
+# (load.second_reader): that needs nothing of the game's files and took 9 of the 20 s in which a chunk's ground waited
+# for the worker behind a village's people.
 func _late_read(units: Array, ms: float) -> void:
 	var l := lod
 	var tex := tex_max if tex_max >= 0 else Game.scene_texture_size()
 	var known := _stream_models.duplicate()
 	var amb_known := _amb_clips.duplicate()
 	var quiet := no_ambient
+	var beside := Rules.flag("load.second_reader", true)
 	var job := {"units": [], "models": {}, "amb": {}}
 	var started := Game.run(func():
 		var until := Time.get_ticks_usec() + int(ms * 1000.0)
@@ -4898,7 +5113,8 @@ func _late_read(units: Array, ms: float) -> void:
 					_late_fight = Combat.new(Game.storage)
 				for act in u.acts:
 					_read_ambient_one(int(act), _late_fight, {}, amb_known, job.amb, l, tex)
-				_anims_ahead(job.amb)
+				if not beside:
+					_anims_ahead(job.amb)
 				Game.prof("chunk worker: actors", tp)
 			job.units.append(u)
 			if Time.get_ticks_usec() >= until:
@@ -4909,28 +5125,47 @@ func _late_read(units: Array, ms: float) -> void:
 			_late_idle = 0
 			_ground_turn = true
 			_cells_last = false
-			if not is_same(job, _late_job) or world == null:
-				_late_drop(job)
+			if beside and not (job.amb as Dictionary).is_empty() and is_same(job, _late_job) and world != null:
+				_late_made = job
+				_late_task = Pool.add(_anims_ahead.bind(job.amb))
 				return
-			_late_job = {}
-			for k in job.models:
-				if _stream_models.get(k) == null:
-					_stream_models[k] = job.models[k]
-				elif job.models[k] != null:
-					job.models[k].free()
-			_clips_take(job.amb)
-			for u in job.units:
-				_late.erase(u)
-				if not _late_stands(u):
-					_chunks_let_go = true   # its chunk went meanwhile: what was read for it goes too
-					continue
-				for i in u.all:
-					_late_queue.append([u, i])
-			if _late.is_empty():
-				print("scenes: the last actors of the chunks that stand are read")
-				Game.prof_dump("chunk "))
+			_late_take(job))
 	if started:
 		_late_job = job
+
+
+# Main thread: what was read for them, to be placed.
+func _late_take(job: Dictionary) -> void:
+	if not is_same(job, _late_job) or world == null:
+		_late_drop(job)
+		return
+	_late_job = {}
+	for k in job.models:
+		if _stream_models.get(k) == null:
+			_stream_models[k] = job.models[k]
+		elif job.models[k] != null:
+			job.models[k].free()
+	_clips_take(job.amb)
+	for u in job.units:
+		_late.erase(u)
+		if not _late_stands(u):
+			_chunks_let_go = true   # its chunk went meanwhile: what was read for it goes too
+			continue
+		for i in u.all:
+			_late_queue.append([u, i])
+	if _late.is_empty():
+		print("scenes: the last actors of the chunks that stand are read")
+		Game.prof_dump("chunk ")
+
+
+# The view goes: the task is waited for (it ends after the actor it is at).
+func _late_end() -> void:
+	if _late_task >= 0:
+		Pool.take(_late_task)
+		_late_task = -1
+	if not is_same(_late_made, _late_job):
+		_late_drop(_late_made)   # of a world left meanwhile
+	_late_made = {}
 
 
 func _late_drop(job: Dictionary) -> void:
@@ -4983,10 +5218,15 @@ func _place_actor(layout: Dictionary, holder: Node3D, i: int, model: Node3D, st:
 	return node
 
 
-# At the start of play: the scene's actors farther than LATE_WITHIN from the hero, instance -> true.
+# At the start of play: the scene's actors farther than LATE_WITHIN from the hero, instance -> true. The world's layers'
+# too (rule load.layers_later): the 119 layers of quest 526162 lie over the whole of Scosglen, and all who stand in them
+# were read under the loading picture. Those the quest names stay with the start: its actors, and who stands at its markers.
+var quest_actors := {}         # actor -> true (prologue.gd _quest_needs)
+var quest_places := []         # [Vector2]
 func _later_actors(layout: Dictionary) -> Dictionary:
 	var out := {}
-	if not play or play_at == Vector2.INF or not backdrop.is_empty() or layout.get("world_layers", false):
+	var layers: bool = layout.get("world_layers", false)
+	if not play or play_at == Vector2.INF or not backdrop.is_empty() or (layers and not Rules.flag("load.layers_later", true)):
 		return out
 	var acts: PackedInt32Array = layout.get("instance_actors", PackedInt32Array())
 	var xf: PackedFloat32Array = layout.transforms
@@ -4995,8 +5235,12 @@ func _later_actors(layout: Dictionary) -> Dictionary:
 	for i in acts.size():
 		if acts[i] > 0:
 			var at: Vector3 = b * Vector3(xf[i * 10], xf[i * 10 + 1], xf[i * 10 + 2]) + c.position
-			if Vector2(at.x, at.y).distance_to(play_at) > LATE_WITHIN:
+			var p := Vector2(at.x, at.y)
+			if p.distance_to(play_at) > LATE_WITHIN and not (layers and (quest_actors.has(acts[i]) \
+					or quest_places.any(func(q): return p.distance_to(q) <= SPOT_NEAR))):
 				out[i] = true
+	if layers:
+		print("scenes: of the world's layers' %d actors %d come after the start; the quest names %d actors and %d places" % [Array(acts).filter(func(a): return a > 0).size(), out.size(), quest_actors.size(), quest_places.size()])
 	return out
 
 
@@ -5460,6 +5704,7 @@ func _models_let_go() -> void:
 				_models_dying.append(_stream_models[k])
 				freed += 1
 			_stream_models.erase(k)
+	_side_lack = {}
 	var acts := _always_acts.duplicate()
 	var decals := {}
 	var layers := {}
@@ -5478,11 +5723,12 @@ func _models_let_go() -> void:
 			_amb_clips.erase(a)
 			clips += 1
 	var pictures := Decals.let_go(decals, _colors.get("decals", {}), _colors.get("decals_made", {}))
-	# (the arrays made last keep their slots of these layers until they are made again without them)
+	# (their slots in the arrays are free for others)
 	for k in _colors.keys():
 		if k is int and not layers.has(k):
 			_colors.erase(k)
 			_colors.erase("info:%d" % k)
+			(_colors.get("layer_set", {}).get("index", {}) as Dictionary).erase(k)
 			pictures += 1
 	# The triangle lists kept for the line-of-sight cut (_tri_meshes) stay: dropping those of meshes
 	# nothing else held (the last reference to the mesh went with the entry) ended every session of
@@ -5545,6 +5791,8 @@ func _enter_tree() -> void:
 func _exit_tree() -> void:
 	_leaving = true
 	Game.wait_worker()   # a read in flight uses this view and its models
+	_side_end()
+	_late_end()
 	if Game.storage != null:
 		Game.storage.set_texture_max_size(0)   # (a load that ended early left its own)
 	_store_rest()
@@ -5570,6 +5818,7 @@ func _exit_tree() -> void:
 
 const Gates = preload("res://viewer/world_gates.gd")
 const HeroWay = preload("res://viewer/hero_way.gd")
+const Pool = preload("res://viewer/pool.gd")
 const Mounts = preload("res://viewer/mounts.gd")
 # ours: how many times a read ahead waits a second for the worker
 var WARM_TRIES: int:
@@ -6235,6 +6484,9 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 	_ground_due = NOTHING_DUE
 	_stream_job = {}
 	_stream_reading = false
+	_side_not = {}
+	_side_lack = {}
+	_bare = false
 	_grid_new = {}
 	_grid_building = {}
 	_grid_has = {}
@@ -6270,6 +6522,9 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 		if streaming and not (layout.chunk as Dictionary).has("index"):
 			_always_keys.merge(layout.get("keys", {}))   # the world's layers: theirs stay
 			_always_layouts.append(layout)
+			for a in layout.get("instance_actors", PackedInt32Array()):
+				if a > 0:
+					_always_acts[int(a)] = true      # (those still to come too)
 	if streaming:   # clips read for no chunk's own actor
 		var theirs := {}
 		for layout in layouts:
@@ -6600,7 +6855,30 @@ static func _no_small_shadows(root: Node) -> int:
 	return n
 
 
+var _layer2_lock := Mutex.new()      # two threads make models at once (_side_go)
 func _layered_snow(scene: Node, up: Basis) -> int:
+	_layer2_lock.lock()
+	var n := _layered_snow_on(scene, up)
+	_layer2_lock.unlock()
+	return n
+
+
+# Whether a model's second layers can be told without the game's files.
+func _snow_known(scene: Node) -> bool:
+	for node in scene.find_children("*", "MeshInstance3D", true, false):
+		var mesh := (node as MeshInstance3D).mesh
+		for i in (mesh.get_surface_count() if mesh != null else 0):
+			var m := mesh.surface_get_material(i) as BaseMaterial3D
+			if m == null or not m.resource_name.begins_with("material_"):
+				continue
+			var id := int(m.resource_name.trim_prefix("material_"))
+			var is_one: int = Game.flag_known("directional_blend_%d" % id)
+			if is_one < 0 or (is_one == 1 and not Game.var_known("layer2n_%d" % id)):
+				return false
+	return true
+
+
+func _layered_snow_on(scene: Node, up: Basis) -> int:
 	var n := 0
 	for node in scene.find_children("*", "MeshInstance3D", true, false):
 		var mi := node as MeshInstance3D
