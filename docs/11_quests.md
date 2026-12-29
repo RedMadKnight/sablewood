@@ -83,6 +83,8 @@ Not told: 17 (1907899) and 91 (1478540); 7, 12, 22, 33, 54, 80 and 82 lead nowhe
 
 *A prefab changed where it is put down.* `MarkerPrefabData.arPrefabCustomizations[]` names a prefab (`snoPrefab`) and whole markers (`arCustomizedMarkers[].tMarker`) that stand in place of its own of the same `nID`, in the prefab's frame: 193 of the 211 quests have such a prefab in their layers. Of 13 compared all have another place, 3 another scale and 4 other data. `world_gates.gd` reads them for the quests, the devices, the spawners and the sounds, the core for what is seen and walked on (`09_world.md`, W3n).
 
+**QD4t. A start that is a goal.** A quest whose first phase waits for the hero at the very marker it starts at (event 52 at `tMarkerHandleStartLocation`: 521679, "Return to Donan") begins where he is: he walks there, also when a cutscene ended the quest before (`prologue.gd` _start_is_goal). The jump to the start after a cutscene stays for the others (449298), under the loading picture until the ground there stands (OURS, rule `load.ground_wait`).
+
 **QD4q. Barriers that no condition opens.** Vines shut the ways round Clocheen: in phase 180 of 535877 the steps to Arlo, in phases 85 and 88 of 526162 the pass to Airidah. What the files say:
 
 - 789772 `QST_Scos_Hills_VineBarrier_Fog` ("Tangled Fog") is a door: `fGizmoStartsDisabled` 1 in its actor's record, invulnerable, no condition, no actor group. 789774 `..._Clear` ("Corrupted Roots"), mostly at the same place, is a `BreakableContainerGizmoData`: the hero can break it, with effect 657299 and sound 955716 at message 17. Both wear the prefab 789771.

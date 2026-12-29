@@ -3266,6 +3266,39 @@ var _film_ended := 0       # msec, the last cutscene's end
 var _by_film := false      # the quest just done ended within rule quests.film_moves_within s of it
 
 
+# Whether a quest's start is the place its first phase waits for him to come to (event 52 at the same marker: "Return to
+# Donan", 521679): he is to walk there, no cutscene puts him down at it.
+static func _start_is_goal(record) -> bool:
+	if record is String:
+		record = JSON.parse_string(record)
+	if not (record is Dictionary) or not (record.get("tMarkerHandleStartLocation") is Dictionary) or not (record.get("arQuestPhases") is Array) or record.arQuestPhases.is_empty():
+		return false
+	var start := QuestRunner._key(record.tMarkerHandleStartLocation)
+	for s in record.arQuestPhases[0].get("arCallbackSets", []):
+		for c in s.get("arCallbacks", []):
+			var m = c.get("tScriptMessageMap")
+			if not (m is Dictionary) or int(m.get("eEventType", -1)) != 52:
+				continue
+			for f in m.get("arEventFilters", []):
+				for x in f.get("pMessageFilter", []):
+					if x is Dictionary and x.get("tMarkerHandle") is Dictionary and QuestRunner._key(x.tMarkerHandle) == start:
+						return true
+	return false
+
+
+# The loading picture over a hero put down far off in the world that stands, until the ground under him does.
+func _ground_awaited() -> void:
+	if view == null or not view.has_method("chunk_missing_at") or not view.chunk_missing_at(view.hero.position):
+		return
+	_show_loading(true)
+	var till := Time.get_ticks_msec() + int(Rules.num("load.ground_wait", 60.0) * 1000.0)
+	while Time.get_ticks_msec() < till and not _changing and view != null and is_instance_valid(view) and view.hero != null \
+			and view.chunk_missing_at(view.hero.position):
+		await get_tree().process_frame
+	if not _changing:
+		_show_loading(false)
+
+
 # G9: the chain's next quest (QuestChainDefinition.arSteps), after this one is done.
 # Once for each: the world he was on his way into as it ended runs the ended quest once more, and that tells its end again
 # (521683 ended before the cave stood: 553247 was passed over whole).
@@ -3340,11 +3373,13 @@ func _continue_with(p: Dictionary) -> void:
 	if not other_world and (walks_on or (inside.call(here) and inside.call(p.goal))):
 		# the same world: the next quest goes on from where the hero stands
 		print("prologue: quest %d goes on in the loaded world" % int(p.quest))
-		if _by_film and hero != null and p.start is Vector3 and p.start != Vector3.INF and p.start != Vector3.ZERO and inside.call(p.start):
+		if _by_film and hero != null and p.start is Vector3 and p.start != Vector3.INF and p.start != Vector3.ZERO and inside.call(p.start) \
+				and not _start_is_goal(p.get("record")):
 			var f = Game.storage.nav_floor((p.start as Vector3) + Vector3(0, 0, 0.5), 8)
 			hero._drop_way()
 			hero.position = f if f != null else p.start
 			print("prologue: after the cutscene the hero stands at the quest's start %s" % hero.position)
+			_ground_awaited()
 		quest = int(p.quest)
 		plan = p
 		view.add_layers(new_layers)
