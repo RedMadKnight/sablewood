@@ -600,6 +600,12 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 				if (auto gd = first_of(base->items[0].find("ptActorGizmoData")))
 					if (auto dd = first_of(gd->find("ptDoorGizmoData")))
 						if (auto o = dd->find("fDoorOpen")) x.open = o->as_int(0) != 0;
+			if (auto base = m.find("ptBase"); x.gizmo == 0 && base)   // W3p
+				if (auto gd = first_of(base->items[0].find("ptActorGizmoData"))) {
+					if (auto bd = first_of(gd->find("ptMarkerBaseGizmoData")))
+						if (auto o = bd->find("fGizmoStartsDisabled")) x.disabled = o->as_int(0) != 0;
+					if (auto cd = first_of(gd->find("ptGizmoConditionData"))) x.asks = sno_of(cd->find("snoGizmoCondition")) > 0;
+				}
 			if (auto base = m.find("ptBase"); x.group == ACTOR_MARKER_GROUP && base && base->is_array() && !base->items.empty())
 				if (auto sd = base->items[0].find("ptServerData"); sd && sd->is_array() && !sd->items.empty())
 					if (auto gr = sd->items[0].find("arActorGroups")) x.grouped = gr->is_array() && !gr->items.empty();
@@ -748,7 +754,7 @@ const std::unordered_set<std::string> LAYOUT_FIELDS = {
 	"aFOV", "aabbBounds", "aabbCollision", "arActorGroups", "arAnimSets", "arAtlasTextures", "arBakedLayers", "arBakedMaskTexturesInfo",
 	"arBakedSplineNodes", "arCustomizedMarkers", "arIndices", "arLayers", "arLines", "arPrefabCustomizations", "arSections", "arTexels", "dwFlags", "dwHash", "dwMarkerFlags", "dwWeight",
 	"eAffectsGeometry", "eBehavior", "eCollisionShape", "eDRLGTileType", "eFadeMethod", "eFadeVolumeShape", "eFormat", "eGizmoType", "eNavBehavior",
-	"eTraversalType", "eType", "fDoorOpen", "fIsTraversalExit", "flOperationRadius", "nMarkerID", "ptActorGizmoData", "ptMarkerLinks", "ptPropData",
+	"eTraversalType", "eType", "fDoorOpen", "fGizmoStartsDisabled", "ptMarkerBaseGizmoData", "ptGizmoConditionData", "fIsTraversalExit", "flOperationRadius", "nMarkerID", "ptActorGizmoData", "ptMarkerLinks", "ptPropData",
 	"ptTraversalInstanceData", "ptDoorGizmoData", "ptPortalGizmoData", "snoSpecifiedWorld", "tCommonPortalData", "snoGizmoCondition", "tConditionData", "flGridSize", "flScale", "gbidSpawnLocType", "flTileX", "flTileY", "nDebugMarkerIndex", "nFadeGroup", "nHeight",
 	"nHeightSampleDensity", "nMinHeight", "nHideGroup", "nID", "nIndexCount", "nIndexOffset", "nLabel", "nTextureIndex", "nWidth",
 	"nXOffset", "pathColor", "pathFalloff", "pathFalloffBias", "pathHotspot", "pathIntensity",
@@ -951,6 +957,60 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				for (size_t k : held) s.markers[k].set_condition = condition_and(s.markers[k].set_condition, condition_stands(layer, *spawners.begin()));
 		}
 	}
+	// W3p: a barrier: a door that starts disabled, asks for nothing, is in no actor group and wears a prefab (the vines at the
+	// entrances of Clocheen, QST_Scos_Hills_VineBarrier_Fog, 789772: 43 markers of all, `swsurvey barriers`). No record says
+	// when it goes: the game's server takes it away. It stands under a condition of its own, "this marker stands", and with
+	// it go its twin (a breakable at the same place that wears the same prefab, 789774) and the server's props whose body
+	// holds its place (the fog, 753235). OURS: who lifts it, viewer/quest_barriers.gd.
+	{
+		auto record = [&](const SceneMarker &m) -> const Value * {
+			if (m.group != ACTOR_MARKER_GROUP) return nullptr;
+			try {
+				return get(ALONE, m.sno).value.get();
+			} catch (const std::exception &) {
+				return nullptr;
+			}
+		};
+		auto gizmo_of = [&](const Value *a) -> const Value * { return a ? first_of(a->find("ptGizmoData")) : nullptr; };
+		auto kind = [&](const Value *g) { return g && g->find("__type") ? g->find("__type")->as_string() : std::string(); };
+		for (size_t f = 0; f < s.markers.size(); ++f) {
+			const SceneMarker d = s.markers[f];
+			if (d.gizmo != 0 || d.open || d.asks || d.grouped || d.condition > 0 || d.id < 0) continue;
+			const Value *a = record(d), *g = gizmo_of(a);
+			if (kind(g) != "DoorGizmoData") continue;
+			const int32_t prefab = sno_of(a->find("snoPrefabAttachment"));
+			auto off = g->find("fGizmoStartsDisabled");
+			if (prefab <= 0 || !(d.disabled || (off && off->as_int(0) != 0))) continue;
+			const int32_t stands = condition_stands(d.layer, d.id);
+			for (size_t k = 0; k < s.markers.size(); ++k) {
+				auto &m = s.markers[k];
+				if (m.layer != d.layer || m.group != ACTOR_MARKER_GROUP || m.grouped) continue;
+				const V3 to{d.position[0] - m.position[0], d.position[1] - m.position[1], d.position[2] - m.position[2]};
+				const float flat = std::hypot(to[0], to[1]);
+				bool goes = k == f;
+				if (!goes && flat < 20.0f) {
+					const Value *o = record(m);
+					if (flat < 0.5f && std::abs(to[2]) < 0.5f && kind(gizmo_of(o)) == "BreakableContainerGizmoData") goes = sno_of(o->find("snoPrefabAttachment")) == prefab;
+					auto type = o ? o->find("eType") : nullptr;
+					auto body = o ? first_of(o->find("ptCollData")) : nullptr;
+					if (!goes && type && type->as_int(-1) == 4 && body && body->find("eNavBehavior") && body->find("eNavBehavior")->as_int(0) == 1) {
+						const int shape = body->find("eCollisionShape") ? int(body->find("eCollisionShape")->as_int(0)) : 0;
+						if (auto cy = body->find("wcylCollision"); shape == 1 && cy) {
+							const float r = cy->find("wdRadius") ? float(cy->find("wdRadius")->num) : 0, h = cy->find("wdHeight") ? float(cy->find("wdHeight")->num) : 0;
+							goes = flat < r * m.scale[0] && std::abs(to[2]) < h * m.scale[2];
+						} else if (auto bx = body->find("aabbCollision"); shape == 2 && bx) {
+							SceneBlocker b;
+							b.shape = 2, b.center = vec3(bx->find("wp"), {}), b.extent = vec3(bx->find("wvExt"), {});
+							b.position = m.position, b.rotation = m.rotation, b.scale = m.scale;
+							goes = b.box_holds({d.position[0], d.position[1], d.position[2] + 0.5f});
+						}
+					}
+				}
+				if (goes) m.set_condition = condition_and(m.set_condition, stands);
+			}
+			s.barriers.push_back({d.layer, d.id});
+		}
+	}
 	// Ours: a dungeon's own (labelled) layer may put a prefab on the ground of the tile beside its own, as that dungeon was
 	// laid out for the game: the avalanche across the neighbour's way out in Neyrelle's (1252639, on Frac_Pine_NE_01).
 	// Laid out here from the pools another tile stands there, so such a prefab is left out.
@@ -1148,7 +1208,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 					SceneBlocker x = b->second;
 					x.actor = m.sno, x.layer = m.layer, x.condition = cond;
 					x.position = g.p, x.rotation = g.q, x.scale = g.s;
-					s.passages.push_back(x);
+					s.passages.push_back(x);   // (W3p: of a barrier that is gone nothing is left to open)
 				}
 				if (auto t = actor_traverse.find(m.sno); m.traversal >= 0 && t != actor_traverse.end()) {
 					SceneTraversal x;

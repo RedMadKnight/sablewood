@@ -76,6 +76,8 @@ struct SceneMarker {
 	bool monster = false;                 // it has ptMonsterActorData
 	int gizmo = -1;                       // ptBase[0].eGizmoType
 	bool open = false;                    // W6t: ptBase[0].ptActorGizmoData[0].ptDoorGizmoData[0].fDoorOpen
+	bool disabled = false;                // W3p: a door's ptActorGizmoData[0].ptMarkerBaseGizmoData[0].fGizmoStartsDisabled
+	bool asks = false;                    // W3p: it names a ptGizmoConditionData[0].snoGizmoCondition
 	bool grouped = false;                 // ptBase[0].ptServerData[0].arActorGroups names a group: something calls it by that
 	std::shared_ptr<const PrefabChanges> changes;   // W3n: of a marker of a prefab, null: none
 	bool changed = false;                 // W3n: a changed marker, or one within a changed prefab
@@ -257,6 +259,7 @@ struct SceneLayout {
 	std::vector<SceneTraversal> traversals;   // W6v
 	size_t effect_groups = 0;              // W8: effect group markers expanded
 	size_t nested = 0, actors_placed = 0;  // W3a, W3b
+	std::vector<std::array<int32_t, 2>> barriers;   // W3p: {marker set, marker}: what only a condition_stands of ours lifts
 	size_t customized = 0;                 // W3n: markers of prefabs that stand changed
 	size_t customized_things = 0;          // of those the actors and prefabs: what the ways may go by
 };

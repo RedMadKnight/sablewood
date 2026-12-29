@@ -1203,6 +1203,162 @@ int main(int argc, char **argv) {
 			}
 			return 0;
 		}
+		if (cmd == "barriers") {
+			// Shut doors that nothing we read opens, and the breakable twins that stand at the same place (docs/11 QD4q).
+			SnoStore st(s);
+			TypeDefs defs = TypeDefs::load(read_file(argv[3]));
+			RecordReader rr(defs);
+			auto flag = [](const json::Value *v, const char *k) {
+				auto f = v ? v->find(k) : nullptr;
+				return f ? int(f->as_int(0)) : 0;
+			};
+			auto first = [](const json::Value *v) -> const json::Value * { return v && v->is_array() && !v->items.empty() ? &v->items[0] : nullptr; };
+			auto sno = [](const json::Value *v) -> int32_t {
+				if (!v || v->is_null()) return -1;
+				if (v->is_object()) return v->find("sno") ? int32_t(v->find("sno")->as_int(-1)) : -1;
+				return int32_t(v->as_int(-1));
+			};
+			auto name = [&](int32_t id) {
+				auto e = st.toc().by_id(id);
+				return e ? e->name : std::string("?");
+			};
+			struct Kind {
+				bool door = false, breaks = false, shuts = false, disabled = false, operable = false, guarded = false;
+				int32_t prefab = -1;
+			};
+			std::map<int32_t, Kind> kinds;
+			size_t unread = 0;
+			auto kind_of = [&](int32_t id) -> const Kind & {
+				if (auto it = kinds.find(id); it != kinds.end()) return it->second;
+				Kind k;
+				try {
+					if (auto rec = st.record(id)) {
+						auto v = rr.read_record(*rec, st.record_format_hash(id));
+						auto g = first(v.find("ptGizmoData"));
+						std::string t = g && g->find("__type") ? g->find("__type")->as_string() : std::string();
+						k.door = t == "DoorGizmoData", k.breaks = t == "BreakableContainerGizmoData";
+						k.shuts = flag(first(v.find("ptCollData")), "eNavBehavior") == 1;
+						k.disabled = flag(g, "fGizmoStartsDisabled") != 0, k.operable = flag(g, "fGizmoPlayerOperable") != 0;
+						k.guarded = flag(first(v.find("ptServerData")), "fInvulnerable") != 0;
+						k.prefab = sno(v.find("snoPrefabAttachment"));
+					}
+				} catch (const std::exception &) {
+					++unread;
+				}
+				return kinds[id] = k;
+			};
+			// what quests name: markers and actors
+			std::set<std::pair<int32_t, int32_t>> marks;
+			std::set<int32_t> actors;
+			std::function<void(const json::Value &)> gather = [&](const json::Value &v) {
+				if (v.is_object()) {
+					if (auto h = v.find("snoMarkerSet")) marks.insert({sno(h), int32_t(v.find("nID") ? v.find("nID")->as_int(-1) : -1)});
+					if (auto a = v.find("snoActor")) actors.insert(sno(a));
+					for (auto &kv : v.fields) gather(kv.second);
+				} else if (v.is_array())
+					for (auto &c : v.items) gather(c);
+			};
+			for (auto &e : st.toc().entries())
+				if (e.group == 31) try {
+						if (auto rec = st.record(e.id)) gather(rr.read_record(*rec, st.record_format_hash(e.id)));
+					} catch (const std::exception &) {
+					}
+			// The table of dependencies does not name what a marker set places: the doors' ids are looked for in the sets' bytes.
+			std::set<int32_t> doors;
+			for (auto &e : st.toc().entries())
+				if (e.group == 1 && kind_of(e.id).door && kind_of(e.id).shuts) doors.insert(e.id);
+			std::map<std::string, size_t> n;
+			for (auto &e : st.toc().entries()) {
+				if (e.group != 24) continue;
+				bool any = false;
+				try {
+					auto rec = st.record(e.id);
+					for (size_t k = 0; rec && k + 4 <= rec->size() && !any; k += 4) {
+						int32_t x;
+						std::memcpy(&x, rec->data() + k, 4);
+						any = doors.count(x) > 0;
+					}
+				} catch (const std::exception &) {
+				}
+				if (!any) continue;
+				json::Value v;
+				try {
+					auto rec = st.record(e.id);
+					if (!rec) continue;
+					v = rr.read_record(*rec, st.record_format_hash(e.id));
+				} catch (const std::exception &) {
+					continue;
+				}
+				auto ms = v.find("tMarkerSet");
+				if (!ms || !ms->is_array()) continue;
+				auto place = [](const json::Value &m, int k) {
+					auto t = m.find("transform");
+					auto w = t ? t->find("wp") : nullptr;
+					return w && w->items.size() == 3 ? w->items[size_t(k)].num : 0.0;
+				};
+				for (auto &m : ms->items) {
+					int32_t a = sno(m.find("snoname"));
+					auto b = first(m.find("ptBase"));
+					if (a <= 0 || !b || !st.toc().by_id(a) || st.toc().by_id(a)->group != 1) continue;
+					const Kind d = kind_of(a);
+					if (!d.door || !d.shuts) continue;
+					++n["doors that shut a way"];
+					auto g = first(b->find("ptActorGizmoData"));
+					auto gd = g ? first(g->find("ptDoorGizmoData")) : nullptr;
+					auto base = g ? first(g->find("ptMarkerBaseGizmoData")) : nullptr;
+					auto gc = g ? first(g->find("ptGizmoConditionData")) : nullptr;
+					auto sd = first(b->find("ptServerData"));
+					if (flag(gd, "fDoorOpen")) {
+						++n["  open"];
+						continue;
+					}
+					bool disabled = d.disabled || flag(base, "fGizmoStartsDisabled");
+					if (d.operable && !disabled) {
+						++n["  the player opens them"];
+						continue;
+					}
+					if (sno(gc ? gc->find("snoGizmoCondition") : nullptr) > 0 || sno(sd ? sd->find("snoPhasingVisibilityCondition") : nullptr) > 0) {
+						++n["  with a condition of their own"];
+						continue;
+					}
+					const int32_t id = m.find("nID") ? int32_t(m.find("nID")->as_int(-1)) : -1;
+					if (marks.count({e.id, id}) || actors.count(a)) {
+						++n["  named by a quest"];
+						continue;
+					}
+					auto gr = sd ? sd->find("arActorGroups") : nullptr;
+					const bool grouped = gr && gr->is_array() && !gr->items.empty();
+					int32_t twin = -1;
+					bool same = false;
+					for (auto &o : ms->items) {
+						int32_t t = sno(o.find("snoname"));
+						if (&o == &m || t <= 0 || !st.toc().by_id(t) || st.toc().by_id(t)->group != 1) continue;
+						double far = 0;
+						for (int k = 0; k < 3; ++k) far += (place(o, k) - place(m, k)) * (place(o, k) - place(m, k));
+						if (far > 0.25) continue;
+						if (kind_of(t).breaks) twin = t, same = kind_of(t).prefab > 0 && kind_of(t).prefab == d.prefab;
+					}
+					++n[grouped ? "  nobody opens them: with an actor group" : "  nobody opens them"];
+					if (d.prefab > 0) ++n[grouped ? "    of those with a group: wear a prefab" : "    wear a prefab"];
+					if (twin > 0) ++n[same ? "    with a breakable twin of the same prefab" : "    with another breakable at the place"];
+					std::printf("%d:%d\t%s\t%d %s\ttwin %d %s\t%s%s%s\n", e.id, id, name(e.id).c_str(), a, name(a).c_str(), twin, twin > 0 ? name(twin).c_str() : "",
+								grouped ? "grouped " : "", d.guarded ? "guarded " : "", same ? "same prefab" : d.prefab > 0 ? "wears a prefab" : "");
+				}
+			}
+			for (auto &kv : n) std::printf("== %s: %zu\n", kv.first.c_str(), kv.second);
+			// breakables that shut a way and wear a prefab, and actors made in such pairs
+			std::map<int32_t, std::pair<int32_t, int32_t>> pairs;
+			for (auto &kv : kinds) {
+				if (kv.second.prefab <= 0 || !kv.second.shuts) continue;
+				if (kv.second.door) pairs[kv.second.prefab].first = kv.first;
+				if (kv.second.breaks) pairs[kv.second.prefab].second = kv.first;
+			}
+			for (auto &kv : pairs)
+				if (kv.second.first && kv.second.second)
+					std::printf("== a prefab worn by a door and a breakable: %d %s: %s, %s\n", kv.first, name(kv.first).c_str(), name(kv.second.first).c_str(), name(kv.second.second).c_str());
+			std::printf("== %zu actors read, %zu could not be; %td shut doors\n", kinds.size(), unread, std::count_if(kinds.begin(), kinds.end(), [](auto &k) { return k.second.door && k.second.shuts; }));
+			return 0;
+		}
 		if (cmd == "dungeon" || cmd == "dungeons") {
 			SnoStore st(s);
 			TypeDefs defs = TypeDefs::load(read_file(argv[cmd == "dungeon" ? 4 : 3]));
