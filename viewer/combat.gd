@@ -1119,6 +1119,7 @@ func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 		damage *= stats.crit_factor(basic, state)
 		print("combat: a critical blow, x%.2f: %.1f" % [stats.crit_factor(basic, state), damage])
 		_tell("crit", basic, state, a)
+	struck(a)
 	# the blow's kind of damage picks the death (ambient.gd hurt), the hero's place its push
 	ambient.hurt(a, casts.through(a, damage), int(basic.get("damage_type", 0)), (hero as Node3D).position if hero is Node3D else Vector3.INF)
 	_tell("hit", basic, state, a)
@@ -1687,6 +1688,7 @@ func tick(dt: float) -> void:
 	var strangers := false
 	_places_left = int(Rules.num("fight.way_places", 4000))
 	casts.bring(self)
+	_allies_look(dt)
 	_fly(dt, hero_at, hero_alive)
 	for a in ambient.actors:
 		if a.get("held", false) or a.get("peace", false) or not is_instance_valid(a.node) or not (a.node as Node3D).visible:
@@ -1723,9 +1725,15 @@ func tick(dt: float) -> void:
 			f.repath = 0.0
 		var atk: Dictionary = f.atk if String(f.state) == "swing" and f.has("atk") else {}
 		var node: Node3D = a.node
-		var gap: float = node.position.distance_to(hero_at) - float(a.get("radius", 0.0)) - float(hero.get("radius") if "radius" in hero else 0.0)
+		var foe := _foe_of(a, f, hero_at, hero_alive, dt)      # one who goes with the hero, {} the hero himself
+		var at: Vector3 = hero_at if foe.is_empty() else (foe.node as Node3D).position
+		var gap: float = _gap(a, at, foe)
+		if String(f.state) != "swing":      # (_foe_of may have broken it off)
+			atk = {}
 		if atk.is_empty():
 			atk = casts.pick(self, a, f, m, gap, dt) if String(f.state) == "chase" and hero_alive else {}
+			if not foe.is_empty() and String(atk.get("cast", "")) == "curse":      # (it lays on the hero alone)
+				atk = {}
 			if atk.is_empty():
 				atk = _pick_attack(a, m, gap) if String(f.state) == "chase" else m.attack
 		match String(f.state):
@@ -1738,11 +1746,11 @@ func tick(dt: float) -> void:
 						f.state = "chase"
 						f.repath = 0.0
 					continue
-				if hero_alive and gap <= AGGRO and not barred(a, hero_at):
+				if hero_alive and gap <= AGGRO and not barred(a, at):
 					f.state = "chase"
 					f.repath = 0.0
 				# OURS (fight.stray_back): one that found no way back stands in its own place again once the hero is far
-				elif f.home != f.born and gap > Rules.num("fight.stray_back", 45.0):
+				elif f.home != f.born and _gap(a, hero_at) > Rules.num("fight.stray_back", 45.0):
 					node.position = f.born
 					f.home = f.born
 			"hit":
@@ -1756,12 +1764,12 @@ func tick(dt: float) -> void:
 				if float(f.blow) >= 0.0:
 					f.blow -= dt
 					if float(f.blow) < 0.0:
-						_let_go(a, atk, f.get("aim", hero_at), hero_at, hero_alive)
+						_let_go(a, atk, f.get("aim", at), at, hero_alive, foe)
 				# its further payloads, each at a contact frame of its own (_later_payloads)
 				for l in f.get("later", []):
 					l.left -= dt
 					if float(l.left) < 0.0:
-						_let_go(a, l.blow, f.get("aim", hero_at), hero_at, hero_alive)
+						_let_go(a, l.blow, f.get("aim", at), at, hero_alive, foe)
 				if f.has("later"):
 					f.later = f.later.filter(func(l): return float(l.left) >= 0.0)
 				if f.t <= 0.0:
@@ -1791,13 +1799,14 @@ func tick(dt: float) -> void:
 					let_go = hero_at.distance_to(a.arena.home) > float(a.arena.leash)
 				if not hero_alive or let_go:
 					f["home_left"] = INF     # not asked yet
+					f.erase("foe")
 					a.path = PackedVector3Array()
 					_go_home(a, f)
 					a.speed = float(m.walk) if float(m.walk) > 0.0 else float(f.was_speed)
 					f.state = "home"
 					ambient._play(a, "walk")
-				elif gap <= float(atk.reach) and not States.quiet(a) and float(f.rest) <= 0.0 and not barred(a, hero_at):
-					var to := hero_at - node.position
+				elif gap <= float(atk.reach) and not States.quiet(a) and float(f.rest) <= 0.0 and not barred(a, at):
+					var to := at - node.position
 					if Vector2(to.x, to.y).length() > 1e-3:
 						ambient._face(a, Vector3(to.x, to.y, 0).normalized())
 					var player: AnimationPlayer = a.player
@@ -1815,7 +1824,7 @@ func tick(dt: float) -> void:
 						casts.begin(a, atk)
 					f.state = "swing"
 					f.atk = atk
-					f["aim"] = hero_at
+					f["aim"] = at
 					f.erase("next")
 					if float(atk.get("cooldown", 0.0)) > 0.0:
 						if not f.has("cool"):
@@ -1827,20 +1836,20 @@ func tick(dt: float) -> void:
 					if Rules.flag("fight.later_payloads", true) and not (atk.get("later", []) as Array).is_empty():
 						f["later"] = (atk.later as Array).map(func(l): return {"left": float(f.blow) + float(l.after), "blow": (atk as Dictionary).merged(l, true)})
 						f.t = maxf(float(f.t), float(f.later[-1].left) + 0.05)      # it is not free before its last one
-				elif States.held(a) or (gap <= float(atk.reach) and not barred(a, hero_at)):
+				elif States.held(a) or (gap <= float(atk.reach) and not barred(a, at)):
 					_stand(a)
 				else:
 					f.repath -= dt
-					if f.repath <= 0.0 and _places_left > 0 and not _shut_off(a, f, hero_at):
-						var way := _way(a, hero_at)
+					if f.repath <= 0.0 and _places_left > 0 and not _shut_off(a, f, at):
+						var way := _way(a, at)
 						f.repath = REPATH if way.reached else maxf(REPATH, Rules.num("fight.repath_shut", 2.0))
 						if way.reached:
 							f.erase("shut")
 						else:
 							if not f.has("shut"):
 								print("combat: %d has no way to the hero from %s to %s (%s, %d places); it goes as near as it can, %d points" % [int(a.get("actor", -1)),
-									node.position.snapped(Vector3.ONE * 0.1), hero_at.snapped(Vector3.ONE * 0.1), "cut short" if way.get("cut", false) else "closed", int(way.expanded), (way.path as PackedVector3Array).size()])
-							f["shut"] = {"to": hero_at, "from": node.position, "grid": _grid_no()}
+									node.position.snapped(Vector3.ONE * 0.1), at.snapped(Vector3.ONE * 0.1), "cut short" if way.get("cut", false) else "closed", int(way.expanded), (way.path as PackedVector3Array).size()])
+							f["shut"] = {"to": at, "from": node.position, "grid": _grid_no()}
 					a.speed = (float(m.run) if float(m.run) > 0.0 else float(f.was_speed)) * States.pace(a, stats.numbers_of_states()) * MonsterCasts.times(a, "pace")
 					if a.path_i < (a.path as PackedVector3Array).size():
 						ambient._step(a, dt)
@@ -1867,25 +1876,35 @@ func _next_step(a: Dictionary, f: Dictionary, dt: float) -> void:
 # neither in its record). The monster does not wait for it: one that falls or reels meanwhile has shot all the same.
 var _flying := []      # [{left, a, blow, aim}]
 
-func _gap(a: Dictionary, hero_at: Vector3) -> float:
-	return (a.node as Node3D).position.distance_to(hero_at) - float(a.get("radius", 0.0)) - float(hero.get("radius") if "radius" in hero else 0.0)
+# (`at`: where the one it fights stands; `foe`: his entry, {} for the hero)
+func _gap(a: Dictionary, at: Vector3, foe := {}) -> float:
+	var his: float = float(foe.get("radius", 0.0)) if not foe.is_empty() else float(hero.get("radius")) if "radius" in hero else 0.0
+	return (a.node as Node3D).position.distance_to(at) - float(a.get("radius", 0.0)) - his
 
 
-func _let_go(a: Dictionary, blow: Dictionary, aim: Vector3, hero_at: Vector3, hero_alive: bool) -> void:
-	var gap := _gap(a, hero_at)
+func _let_go(a: Dictionary, blow: Dictionary, aim: Vector3, at: Vector3, hero_alive: bool, foe := {}) -> void:
+	var gap := _gap(a, at, foe)
 	if float(blow.reach) < Rules.num("fight.ranged_from", 3.0) or blow.has("cast"):
-		_land(a, blow, aim, hero_at, hero_alive)
-	elif hero_alive and gap <= float(blow.reach) and not barred(a, hero_at):
-		_flying.append({"left": maxf(0.0, gap) / maxf(1.0, Rules.num("fight.projectile_speed", 20.0)), "a": a, "blow": blow, "aim": aim})
+		_land(a, blow, aim, at, hero_alive, foe)
+	elif hero_alive and gap <= float(blow.reach) and not barred(a, at):
+		_flying.append({"left": _flight(gap), "a": a, "blow": blow, "aim": aim, "foe": foe})
 
 
-func _land(a: Dictionary, blow: Dictionary, aim: Vector3, hero_at: Vector3, hero_alive: bool) -> void:
+func _flight(gap: float) -> float:
+	return maxf(0.0, gap) / maxf(1.0, Rules.num("fight.projectile_speed", 20.0))
+
+
+func _land(a: Dictionary, blow: Dictionary, aim: Vector3, hero_at: Vector3, hero_alive: bool, foe := {}) -> void:
 	# OURS (fight.area_from, fight.area_radius): a heavy blow from afar (the bone wall, 0.2 of the monster's
 	# measure, reach 30 m) falls where the hero stood as it began: who has left that place is not hit
 	var left_it: bool = float(blow.reach) >= Rules.num("fight.ranged_from", 3.0) and float(blow.scalar) >= Rules.num("fight.area_from", 0.1) \
 			and hero_at.distance_to(aim) > Rules.num("fight.area_radius", 3.0)
-	if hero_alive and _gap(a, hero_at) <= float(blow.reach) and not left_it and not barred(a, hero_at):
-		_blow(a, blow)
+	if hero_alive and _gap(a, hero_at, foe) <= float(blow.reach) and not left_it and not barred(a, hero_at):
+		if foe.is_empty() or blow.has("cast"):
+			_blow(a, blow)
+		else:      # OURS: he bears it. No record read says what life one who goes with the hero has, nor what becomes of him
+			print("combat: %d strikes %d, who goes with the hero, with %s" % [int(a.get("actor", -1)), int(foe.get("actor", -1)), String(blow.name)])
+			ally_struck.emit(foe, a)
 
 
 func _fly(dt: float, hero_at: Vector3, hero_alive: bool) -> void:
@@ -1896,8 +1915,82 @@ func _fly(dt: float, hero_at: Vector3, hero_alive: bool) -> void:
 	var here := _flying.filter(func(s): return float(s.left) <= 0.0)
 	_flying = _flying.filter(func(s): return float(s.left) > 0.0) if hero_alive else []
 	for s in here:
-		if is_instance_valid(s.a.get("node")):
-			_land(s.a, s.blow, s.aim, hero_at, hero_alive and ("life" not in hero or float(hero.life_max) <= 0.0 or float(hero.life) > 0.0))
+		if is_instance_valid(s.a.get("node")) and (s.foe.is_empty() or _stands_by(s.foe)):
+			_land(s.a, s.blow, s.aim, hero_at if s.foe.is_empty() else (s.foe.node as Node3D).position, hero_alive and ("life" not in hero or float(hero.life_max) <= 0.0 or float(hero.life) > 0.0), s.foe)
+
+
+# ---- whom a monster fights ----
+# The hero, or one who goes with him and fights (followers.gd). The records only point at the answer: ptMonsterData's
+# eAITargetStyleNormal is a number without a name (9 on the skeleton's archer), its gbidAITargetingStyleNormal is of balance
+# type 42 and its arAIBehaviors of group 3, neither of which the client has (docs/11_helper_tables.md BT2, DT5). So OURS throughout: once in
+# fight.target_every s the nearest, where one who goes with the hero counts fight.target_ally_extra m farther, who struck
+# it in the last fight.target_struck_for s fight.target_struck m nearer and the one it is at fight.target_keep m nearer;
+# only the hero while he is farther than fight.target_hero_within m.
+signal ally_struck(ally: Dictionary, by: Dictionary)
+var _allies_out := []      # the entries of those who go with the hero and fight
+var _allies_in := 0.0
+
+func _allies_look(dt: float) -> void:
+	_allies_in -= dt
+	if _allies_in <= 0.0:
+		_allies_in = 0.25
+		_allies_out = ambient.actors.filter(_stands_by) if Rules.flag("fight.target_allies", true) and Rules.flag("followers.fight", true) else []
+
+
+func _stands_by(a: Dictionary) -> bool:
+	return a.get("with_hero", false) and not a.get("dead", false) and not a.get("held", false) and is_instance_valid(a.get("node")) and (a.node as Node3D).visible \
+		and not (a.get("ally", {}) as Dictionary).get("blows", []).is_empty()
+
+
+## A blow of `by` (the entry of one who goes with the hero, {} the hero) reached the monster: it may turn on him.
+func struck(a: Dictionary, by := {}) -> void:
+	a["struck"] = [Time.get_ticks_msec(), (by.node as Node).get_instance_id() if not by.is_empty() and is_instance_valid(by.get("node")) else 0]
+
+
+func _foe_of(a: Dictionary, f: Dictionary, hero_at: Vector3, hero_alive: bool, dt: float) -> Dictionary:
+	var now: Dictionary = f.get("foe", {})
+	if not now.is_empty() and not _stands_by(now):
+		f.erase("foe")
+		f["choose_in"] = 0.0
+		now = {}
+		if String(f.state) == "swing":      # its blow was his
+			f.state = "chase"
+			f.repath = 0.0
+	if not (String(f.state) in ["idle", "chase"]) or (a.has("arena") and not bool(a.arena.awake)):
+		return now
+	f["choose_in"] = float(f.get("choose_in", 0.0)) - dt
+	if float(f.choose_in) > 0.0:
+		return now
+	f.choose_in = Rules.num("fight.target_every", 1.0)
+	var best := {}
+	if not _allies_out.is_empty() and hero_alive and _gap(a, hero_at) <= Rules.num("fight.target_hero_within", 24.0):
+		var by: Array = a.get("struck", [0, -1])
+		var from := int(by[1]) if Time.get_ticks_msec() - int(by[0]) < Rules.num("fight.target_struck_for", 5.0) * 1000.0 else -1
+		var least := INF
+		for o in [{}] + _allies_out:
+			if not o.is_empty() and not _stands_by(o):
+				continue
+			var at: Vector3 = hero_at if o.is_empty() else (o.node as Node3D).position
+			var far := _gap(a, at, o) + (0.0 if o.is_empty() else Rules.num("fight.target_ally_extra", 2.0))
+			if from == (0 if o.is_empty() else (o.node as Node).get_instance_id()):
+				far -= Rules.num("fight.target_struck", 4.0)
+			if String(f.state) == "chase" and is_same(o, now) or (o.is_empty() and now.is_empty() and String(f.state) == "chase"):
+				far -= Rules.num("fight.target_keep", 2.0)
+			if barred(a, at):
+				far += 1000.0
+			if far < least:
+				least = far
+				best = o
+	if not is_same(best, now) and not (best.is_empty() and now.is_empty()):
+		f.erase("next")      # (the blow was drawn for the other's distance)
+		f.repath = 0.0
+		if String(f.state) == "chase":
+			print("combat: %d turns on %s" % [int(a.get("actor", -1)), "the hero" if best.is_empty() else "%d, who goes with him" % int(best.get("actor", -1))])
+	if best.is_empty():
+		f.erase("foe")
+	else:
+		f["foe"] = best
+	return best
 
 
 # ---- closed doors ----
@@ -2101,6 +2194,7 @@ func _foes_back() -> void:
 		var f: Dictionary = a.fight
 		if not (String(f.get("state", "idle")) in ["chase", "swing", "hit", "home"]) and f.home == f.born:
 			continue
+		f.erase("foe")
 		f.home = f.born      # (one that had found no way back has another for a while)
 		(a.node as Node3D).position = f.home
 		a.path = PackedVector3Array()
