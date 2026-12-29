@@ -27,8 +27,7 @@ bool is_vat_rigid(const std::string &shader);
 bool is_vat_soft(const std::string &shader);
 
 // The same for soft bodies: the meshes get their frames as shapes ("vat_<position texture>_<frame>"), those an even
-// motion between their neighbours does not give. Only parts that stand still in some look: what moves in every one has no
-// look to change to, and its motion is not played here.
+// motion between their neighbours does not give.
 void vat_shapes(SnoStore &st, const TypeDefs &defs, const Appearance &a, const Bytes &payload, size_t lod, size_t look, std::vector<Mesh> &meshes,
 				const std::function<std::string(int32_t)> &shader_of);
 // How many rows a frame of a soft body's positions takes (`texels`: 4 floats each, `w` a row, `h` rows): its first frame
@@ -45,8 +44,7 @@ struct VatTrack {
 	std::string bone;
 	std::vector<float> rotation, translation;  // 4 and 3 a key
 };
-// Whether a material of the appearance, in any of its looks, moves its pieces so, or its vertices from a look in which they
-// stand still.
+// Whether a material of the appearance, in any of its looks, moves its pieces or its vertices so.
 bool has_vat(SnoStore &st, const TypeDefs &defs, const Appearance &a);
 
 struct VatMotion {

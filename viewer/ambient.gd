@@ -19,6 +19,7 @@ const UnseenRest = preload("res://viewer/unseen_rest.gd")
 const ClipSound = preload("res://viewer/clip_sound.gd")
 const AreaSound = preload("res://viewer/area_sound.gd")
 const Traversal = preload("res://viewer/traversal.gd")
+const Thrown = preload("res://viewer/thrown.gd")
 
 const WANDER := 6.0          # metres from home a wanderer may go
 const WANDER_PLACES := 2000  # ours: a way no longer than twice that is found among so many
@@ -81,6 +82,7 @@ func add(items: Array) -> Dictionary:
 			var ahead: Dictionary = clips.get("anims", {})
 			if not ahead.is_empty():
 				a["deaths_made"] = {"path": ahead.path, "bones": ahead.bones, "made": ahead.deaths}
+		_apart_of(a, clips)
 		if clips.has("ragdoll"):
 			a["ragdoll"] = clips.ragdoll
 			a["physics"] = clips.get("physics", {})
@@ -545,6 +547,7 @@ func _open(a: Dictionary) -> bool:
 	if player == null or not player.has_animation("open"):
 		return false
 	player.play("open")
+	_throw(a, a.get("open_thrown", []), Vector3.INF)
 	if _moves_nothing(player.get_animation("open")):
 		a["opening"] = true      # nobody goes through till it is gone
 		a.walk = false
@@ -727,14 +730,112 @@ func _come_apart(a: Dictionary, damage_type: int, from: Vector3) -> void:
 		_break(a)
 	var death := _death_of(a, damage_type)
 	if not broke and death.has("look_glb"):
-		_dead_look(a, death.look_glb, int(death.get("look", -1)))
+		_dead_look(a, death.look_glb, int(death.get("look", -1)), a.ready.looks.get(int(death.get("look", -1))) if a.get("ready") != null else null)
 	if a.player != null and (a.player as AnimationPlayer).has_animation("death"):
 		(a.player as AnimationPlayer).play("death")
 	elif is_instance_valid(a.node):
 		(a.node as Node3D).visible = false   # no pieces to show: it is gone
+	_throw(a, death.get("thrown", []), from)
+	if not a.has("throw_late"):
+		a.erase("ready")      # (the models go with the last of its kind)
 	_fall(a, death, from)
 	a.radius = 0.0
 	a.walk = false
+
+
+# ---------------------------------------------------------------- what is made ready before one comes apart
+# The model of the look a death changes to and the things a death or an opening puts out (thrown.gd) are made on the worker,
+# but not with the world: OURS, a foe's once he fights or was struck, a thing's once the hero is within
+# world.apart_within m. All of a kind share them, and they go with the last that holds them.
+const APART_EVERY := 0.25
+var _apart := {}          # actor -> WeakRef of its Thrown
+var _apart_wait := {}     # actor -> those of the kind that wait for it
+var _apart_reading := false
+var _apart_t := 0.0
+
+
+# What `a` may need: remembered from the clips read of it.
+func _apart_of(a: Dictionary, clips: Dictionary) -> void:
+	if clips.has("open_thrown"):
+		a["open_thrown"] = clips.open_thrown
+	if clips.has("thrown_at"):
+		a["thrown_at"] = clips.thrown_at
+	if Thrown.has_any(clips.get("deaths", {}), clips.get("open_thrown", [])):
+		a["apart"] = true
+
+
+func _apart_tick(dt: float) -> void:
+	_apart_t -= dt
+	if _apart_t <= 0.0:
+		_apart_t = APART_EVERY
+		for a in actors:
+			if a.has("apart") and not a.has("ready") and not a.get("dead", false) and not a.get("opened", false) and _apart_soon(a):
+				_ask_apart(a)
+	if _apart_wait.is_empty() or _apart_reading:
+		return
+	var game := _game()
+	var view := _view()
+	if game == null or view == null or game.busy:
+		return
+	var actor: int = _apart_wait.keys()[0]
+	var one: Dictionary = _apart_wait[actor][0]
+	var deaths: Dictionary = one.get("deaths", {})
+	var opens: Array = one.get("open_thrown", [])
+	var tex: int = game.scene_texture_size() if int(view.tex_max) < 0 else int(view.tex_max)
+	var l := int(view.lod)
+	var t := Time.get_ticks_msec()
+	_apart_reading = game.run(func(): return Thrown.read(view, load("res://viewer/combat.gd").new(game.storage), deaths, opens, l, tex), func(r):
+		_apart_reading = false
+		if r is Thrown:
+			_apart[actor] = weakref(r)
+			print("ambient: %d can come apart: %d looks, %d things to put out, read in %d ms" % [actor, r.looks.size(), r.things.size(), Time.get_ticks_msec() - t])
+		for a in _apart_wait.get(actor, []):
+			a["ready"] = r if r is Thrown else null
+			if a.has("throw_late"):
+				var late: Array = a.throw_late
+				a.erase("throw_late")
+				if is_instance_valid(a.get("node")) and Time.get_ticks_msec() - int(late[2]) < Rules.num("play.break_wait", 2.0) * 1000.0:
+					_throw(a, late[0], late[1])
+				a.erase("ready")
+		_apart_wait.erase(actor))
+
+
+func _apart_soon(a: Dictionary) -> bool:
+	if not is_instance_valid(a.get("node")):
+		return false
+	if a.has("life_max") and float(a.life) < float(a.life_max):
+		return true
+	if a.has("fight") and not (String(a.fight.get("state", "idle")) in ["idle", "home", "dead"]):
+		return true
+	if hero == null or not is_instance_valid(hero) or hero.position.distance_to((a.node as Node3D).position) > Rules.num("world.apart_within", 12.0):
+		return false
+	var facts := _facts(int(a.get("actor", -1)))
+	return not facts.has("unread") and not bool(facts.get("monster", false))
+
+
+func _ask_apart(a: Dictionary) -> void:
+	var actor := int(a.get("actor", -1))
+	var had = (_apart[actor] as WeakRef).get_ref() if _apart.has(actor) else null
+	if had != null:
+		a["ready"] = had
+	elif not _apart_wait.has(actor):
+		_apart_wait[actor] = [a]
+	elif not (_apart_wait[actor] as Array).any(func(b): return is_same(a, b)):
+		_apart_wait[actor].append(a)
+
+
+# The things of a death or an opening come out; when they are not read yet, as soon as they are (play.break_wait s at the most).
+func _throw(a: Dictionary, list: Array, from: Vector3) -> void:
+	if list.is_empty() or not is_instance_valid(a.get("node")) or not Rules.flag("world.thrown", true):
+		return
+	if a.get("ready") == null:
+		a.erase("ready")
+		_ask_apart(a)
+		if not a.has("ready"):
+			a["throw_late"] = [list, from, Time.get_ticks_msec()]
+			return
+	var n: int = a.ready.show(self, a.node, list, from, a.get("thrown_at", {}))
+	print("ambient: %d puts out %d things" % [int(a.get("actor", -1)), n])
 
 
 # The death of the kind of damage that killed `a` (its own clip put in the player's "death"),
@@ -803,9 +904,10 @@ func _fall(a: Dictionary, death: Dictionary, from: Vector3) -> void:
 
 # A body takes the look its death changes it to (the death's "look_glb", scenes.gd
 # _read_ambient): that look's meshes are put on the body's own bones (the same appearance, the
-# same bones in the same order) and the meshes it had are hidden. Nothing changes when the
-# model cannot be made or has no skinned mesh.
-func _dead_look(a: Dictionary, glb: PackedByteArray, look: int) -> void:
+# same bones in the same order) and the meshes it had are hidden. A look with nothing to draw (a wall
+# of vines: 1929297's 99) leaves nothing to be seen: what its death puts out comes in its place (thrown.gd).
+# Nothing changes when the model cannot be made or its meshes have no skin. `made`: the look's model the worker made.
+func _dead_look(a: Dictionary, glb: PackedByteArray, look: int, made = null) -> void:
 	var node: Node3D = a.get("node")
 	if glb.is_empty() or not is_instance_valid(node):
 		return
@@ -813,12 +915,14 @@ func _dead_look(a: Dictionary, glb: PackedByteArray, look: int) -> void:
 	if skels.is_empty():
 		return
 	var skel: Skeleton3D = skels[0]
-	var doc := GLTFDocument.new()
-	var state := GLTFState.new()
-	if doc.append_from_buffer(glb, "", state) != OK:
-		return
-	var scene := doc.generate_scene(state) as Node3D
+	var scene := _made_of(made, glb) as Node3D
 	if scene == null:
+		return
+	if scene.find_children("*", "MeshInstance3D", true, false).is_empty():
+		scene.free()
+		for m in node.find_children("*", "MeshInstance3D", true, false):
+			(m as MeshInstance3D).visible = false
+		print("ambient: %d is not seen any more: the look %d of its death has nothing to draw" % [int(a.get("actor", -1)), look])
 		return
 	var own := scene.find_children("*", "Skeleton3D", true, false)
 	var fresh := []
@@ -1086,6 +1190,9 @@ func _breaking_read(st, view: Node, actor: int, l: int, tex: int) -> Dictionary:
 	view._read_ambient([{"instance_actors": PackedInt32Array([actor]), "world_layers": true}], {}, amb, l, tex, true)
 	if (amb.get(actor, {}) as Dictionary).has("death"):
 		out.clips = amb[actor]
+		var deaths: Dictionary = out.clips.get("deaths", {})
+		if Thrown.has_any(deaths, []):
+			out["apart"] = Thrown.read(view, load("res://viewer/combat.gd").new(st), deaths, [], l, tex)
 	var rec := ClipSound._record(st, actor)
 	var topology := int(rec.get("eTopology", -1))
 	for m in rec.get("ptMsgTriggeredEvents", []):
@@ -1156,6 +1263,9 @@ func _break_shown(a: Dictionary) -> void:
 	if clips.has("death"):
 		if clips.has("deaths"):
 			a["deaths"] = clips.deaths
+		_apart_of(a, clips)
+		if d.get("apart") != null:
+			a["ready"] = d.apart
 		if clips.has("ragdoll"):
 			a["ragdoll"] = clips.ragdoll
 			a["physics"] = clips.get("physics", {})
@@ -1333,6 +1443,7 @@ func _cloth_tick(dt: float) -> void:
 
 func _process(dt: float) -> void:
 	_cloth_tick(dt)
+	_apart_tick(dt)
 	if not _to_read.is_empty() or not _late.is_empty():
 		_breaking_tick()
 	_look_where()

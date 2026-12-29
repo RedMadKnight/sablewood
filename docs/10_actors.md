@@ -680,7 +680,7 @@ Each piece becomes a bone of the model and its motion a track of the opening (or
 
 Each frame becomes a shape (glTF morph target) of the meshes and the motion the shapes' weights in the opening or death clip. Ours: a frame whose vertices are all within 1 cm of the even motion between its neighbours is left out; between two frames the motion is even, whatever `Use Interframe Interpolation` says.
 
-Who wears them: the sac of Kor Dragan 688557 (its model is Vampire_Blocker_Dyn 1086083; it has a life, and bursts as it dies), walls of vines that are struck down, a bat, a blood splash. The vines that fall off the walls are actors of their own (`.._Attach`), whose only look plays from the start; those are not spawned yet, and their models get no shapes. The look a vine wall's death names (99) has nothing to draw, the one before it (98) shakes and comes back to rest: here the wall shakes and stays seen until its pieces are spawned.
+Who wears them: the sac of Kor Dragan 688557 (its model is Vampire_Blocker_Dyn 1086083; it has a life, and bursts as it dies), walls of vines that are struck down, a bat, a blood splash. The vines that fall off the walls are actors of their own (`.._Attach`), whose only look plays from the start: "What a death puts out" below. The look a vine wall's death names (99) has nothing to draw, so the wall is gone and they are seen in its place.
 
 ## M19. Which actors show: visibility conditions (plan S9 G8)
 
@@ -759,3 +759,17 @@ The check is `viewer/checks/check_devices.gd`.
 ## Things in their hands
 
 A body's model has no weapon. The actor's `ptMsgTriggeredEvents` entry with `dwMsgKey` 1000 puts it out: a `TriggerEventAddObject` whose `snoname` is an actor (group 1), with the hardpoint in `tHardpointLinks[0]` (DJB2 of its name), a transform, `flScale` and the look in `tLookLink`. Of 4203 foes 1567 have one, 333 different things; most are at `hp_rightweapon` (1288 uses), `hp_leftweapon` (364) and `hp_leftshield` (81). The clips key those bones. A person who fights has his in `ptNPCData.ptLoadOuts` as items (`snoMainHand`, `snoOffHand`). The viewer (`combat.gd carried`, `ambient.gd _in_hand`) hangs them on the bone of the hardpoint; those with no hardpoint are left out. Some clips leave the bone lying: the shield of `skeleton_melee_shield_*` is at his arm in the blow, and on the ground in the clips he stands and walks with, which are the plain skeleton's. OURS (`held.gd`): such a thing is kept to the hand in all of them as the blow has it (`play.held_near`, `play.held_loose`). One who goes with the hero has his weapon in his hands in a fight alone, and stands then with `AnimKey_Neutral_Combat`.
+
+## What a death puts out
+
+A thing that is struck down or opened is often replaced by another actor: the vines that fall off a wall (1929300 puts out 1930966), the broken pieces of a rack, a mast. `viewer/thrown.gd` reads and shows them.
+
+- **Where it is said.** The effect group of the death's or the opening's clip (`AnimationDefinition.ptPermutations[].snoEffectGroup`), and the groups it adds, have a `TriggerEventSpawnObject` or a `TriggerEventAddObject` whose `snoname` is an actor (group 1). It comes after `tDelay`, at `transform` from the owner's place or from the hardpoint of `tHardpointLinks[0]`, `flScale` as large, in the look of `tLookLink`.
+- **How long it stays.** `dwSpawnedActorLife`. HYPOTHESIS: seconds; it is 1 on vines that fade from 0.25 s for 0.75 s by their own record, 8 on pieces that fall. Without it, ours: `world.thrown_life`.
+- **What it does.** Its neutral clip once, the motion of its material (M18d), and what its own record's message 1000 says: `TriggerEventFade`, `TriggerEventEnableRagdoll`.
+- **Who does not come so.** Living beings (`eType` 1): they are the spawners' matter. Of the 5146 effect groups whose names speak of a death, a breaking or an opening thing, about 1100 events put out an actor, 41 of them a living being (cutscenes).
+- **The look with nothing to draw.** When the look a death changes to (`TriggerEventChangeLook`) has no mesh, the body is not seen from then on.
+
+Ours: all this and the model of the look a death changes to are made on the worker, but not with the world: a foe's once he fights or was struck, a thing's once the hero is within `world.apart_within` m. All of a kind share them, and they are let go with the last one. A thing struck down before that is gone at once, and its pieces come as soon as they are read, `play.break_wait` s later at the most.
+
+The check is `viewer/checks/check_thrown.gd`.

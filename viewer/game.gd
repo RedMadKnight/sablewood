@@ -405,7 +405,7 @@ func _glb_path(key: String) -> String:
 	var p := key.split("_")      # "s_<appearance>_<look>_<lod>_<textures' size>"
 	if p.size() == 5 and p[0] == "s" and storage != null and storage.has_method("vat_moves"):
 		var app := int(p[1])
-		if kept_flag("vat_moves_%d" % app, func(): return storage.vat_moves(app)):
+		if kept_flag("vat_kinds_%d" % app, func(): return storage.vat_moves(app)):
 			key += VAT_KEPT
 	return models_dir().path_join(key.validate_filename() + GLB_KEPT)
 

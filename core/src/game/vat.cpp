@@ -102,16 +102,6 @@ std::optional<Vat> vat_of_part(SnoStore &st, const TypeDefs &defs, const Appeara
 	return std::nullopt;
 }
 
-// Whether a part has a look in which it plays no such motion.
-bool stands_in_some(SnoStore &st, const TypeDefs &defs, const Appearance &a, int32_t part, KindOf kind) {
-	if (part < 0 || size_t(part) >= a.materials.size()) return false;
-	for (auto &l : a.materials[size_t(part)].looks) {
-		auto v = vat_of(st, defs, l.material, kind);
-		if (!v || !v->plays) return true;
-	}
-	return false;
-}
-
 struct Frames {
 	uint32_t pieces = 0, rows = 0;
 	std::vector<float> texels;  // 4 a piece, row after row
@@ -241,7 +231,7 @@ void vat_shapes(SnoStore &st, const TypeDefs &defs, const Appearance &a, const B
 		if (parts.count(p)) continue;
 		std::optional<Vat> v;
 		try {
-			if (stands_in_some(st, defs, a, p, is_vat_soft)) v = vat_of_part(st, defs, a, p, look, true, is_vat_soft);
+			v = vat_of_part(st, defs, a, p, look, true, is_vat_soft);
 		} catch (const std::exception &) {
 			// (a record not stored here: the model stands still)
 		}
@@ -363,7 +353,7 @@ void vat_pieces(SnoStore &st, const TypeDefs &defs, Appearance &a, const Bytes &
 bool has_vat(SnoStore &st, const TypeDefs &defs, const Appearance &a) {
 	for (size_t p = 0; p < a.materials.size(); ++p) {
 		if (vat_of_part(st, defs, a, int32_t(p), 0, true)) return true;
-		if (vat_of_part(st, defs, a, int32_t(p), 0, true, is_vat_soft) && stands_in_some(st, defs, a, int32_t(p), is_vat_soft)) return true;
+		if (vat_of_part(st, defs, a, int32_t(p), 0, true, is_vat_soft)) return true;
 	}
 	return false;
 }
@@ -379,7 +369,7 @@ VatMotion vat_motion(SnoStore &st, const TypeDefs &defs, const Appearance &a, si
 		if (auto v = vat_of_part(st, defs, a, int32_t(p), look, false)) played.emplace(v->pos, *v);
 	std::map<int32_t, std::pair<Vat, Soft>> soft;
 	for (size_t p = 0; p < a.materials.size(); ++p)
-		if (auto v = vat_of_part(st, defs, a, int32_t(p), look, false, is_vat_soft); v && !soft.count(v->pos) && stands_in_some(st, defs, a, int32_t(p), is_vat_soft))
+		if (auto v = vat_of_part(st, defs, a, int32_t(p), look, false, is_vat_soft); v && !soft.count(v->pos))
 			soft.emplace(v->pos, std::make_pair(*v, soft_of(st, defs, v->pos)));
 	std::vector<std::pair<Frames, Frames>> read;
 	out.keys = keys;
