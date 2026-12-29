@@ -30,8 +30,15 @@ var _female := {}        # actor sno -> bool
 var _sets := {}          # anim set sno -> {"idle": clip sno, "talk": clip sno, and "_f" forms}
 
 
+# game.gd, for what is kept on disk: found on the main thread, for on the worker the tree gives no node.
+static var keeper: Node = null
+
+
 func _init(p_storage) -> void:
 	storage = p_storage
+	var loop = Engine.get_main_loop()
+	if not is_instance_valid(keeper) and loop is SceneTree:
+		keeper = loop.root.get_node_or_null("Game")
 
 
 static func _sno(v) -> int:
@@ -139,7 +146,22 @@ func clips(m: Dictionary) -> Dictionary:
 # the prayer (ePhasePlaybackMode 2, a loop) and getting up. A stance is the loop; the first, looped, had people stand up and
 # kneel down again and again.
 func _lasting(clip_id: int, appearance: int) -> Dictionary:
-	return storage.animation_clip(clip_id, appearance, lasting_phase(storage, clip_id))
+	return lasting_clip(storage, clip_id, appearance)
+
+
+## Worker: the same, kept on disk: read from the game's files a Talk clip took a second.
+static func lasting_clip(st, clip_id: int, appearance: int) -> Dictionary:
+	return _kept("lasting_%d_%d" % [clip_id, appearance], ClipAnim.CLIP_FORM + LASTING_FORM, func():
+		return st.animation_clip(clip_id, appearance, lasting_phase(st, clip_id)))
+
+
+# Raised when lasting_phase picks a phase another way.
+const LASTING_FORM := "a"
+
+
+# What `make` gives, kept on disk (game.gd kept_as; rule load.actor_clips_kept); made each time where there is no game (a check).
+static func _kept(key: String, mark: String, make: Callable):
+	return keeper.kept_as(key, mark, make) if is_instance_valid(keeper) and Rules.flag("load.actor_clips_kept", true) else make.call()
 
 
 static func lasting_phase(st, clip_id: int) -> int:
@@ -167,8 +189,16 @@ func take(m: Dictionary, made: Dictionary) -> bool:
 	var a: Dictionary = m.entry
 	var player: AnimationPlayer = a.player
 	var lib: AnimationLibrary = player.get_animation_library("")
-	if made.has("talk") and not lib.has_animation("talk"):
-		lib.add_animation("talk", made.talk)
+	if made.has("talk"):      # before his own, which came with him (scenes.gd _read_ambient_one)
+		if lib.has_animation("talk"):
+			a["talk_own"] = lib.get_animation("talk")
+			var speaks := player.current_animation == "talk"
+			lib.remove_animation("talk")
+			lib.add_animation("talk", made.talk)
+			if speaks:
+				player.play("talk")
+		else:
+			lib.add_animation("talk", made.talk)
 	if not made.has("idle"):
 		return false
 	var anim: Animation = made.idle
@@ -316,6 +346,9 @@ static func own(a: Dictionary) -> void:
 		lib.remove_animation("talk")
 	if a.idle_own is Animation:
 		lib.add_animation("idle", a.idle_own)
+	if a.get("talk_own") is Animation:
+		lib.add_animation("talk", a.talk_own)
+	a.erase("talk_own")
 	a.erase("idle_own")
 	a.erase("talk_idle")
 	a["left_marker"] = true
@@ -356,7 +389,9 @@ func want_clip(a: Dictionary, name: String, ref, loops: bool):
 
 ## Worker: the animation, null when the person has no such clip.
 func read_clip(job: Dictionary):
-	var info: Dictionary = storage.actor_animations(int(job.actor))
+	var info: Dictionary = _kept("folkkeys_%d" % int(job.actor), ClipAnim.KEYS_FORM, func():      # (a quarter to half a second from the files)
+		var all: Dictionary = storage.actor_animations(int(job.actor))
+		return {"appearance": all.get("appearance", -1), "animations": all.animations} if all.has("animations") else {})
 	var app := int(info.get("appearance", -1))
 	var clip_id := -1
 	if int(job.ref.get("group", -1)) == KEYS:
@@ -365,7 +400,7 @@ func read_clip(job: Dictionary):
 		clip_id = int(job.ref.get("sno", -1))
 	if clip_id <= 0:
 		return null
-	var clip: Dictionary = _lasting(clip_id, app) if job.loops else storage.animation_clip(clip_id, app)
+	var clip: Dictionary = _lasting(clip_id, app) if job.loops else _kept("clip_%d_%d" % [clip_id, app], ClipAnim.CLIP_FORM, func(): return storage.animation_clip(clip_id, app))
 	if clip.is_empty():
 		return null
 	var anim: Animation = ClipAnim.build_for(clip, job.path, job.bones)[0]

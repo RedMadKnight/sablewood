@@ -2,6 +2,10 @@
 # `skeleton` (a node under `root`). Shared by the model viewer and the scene viewer.
 extends RefCounted
 
+# Marks of what is kept on disk (game.gd kept_as) by all who read clips and the keys of an actor's clips:
+const CLIP_FORM := "1"      # raised when SwStorage.animation_clip gives a clip another way
+const KEYS_FORM := "4"      # raised when SwStorage.actor_animations gives an actor other clips (2: a prefab foe with nothing at its middle)
+
 
 # Returns [Animation, bones driven].
 static func build(clip: Dictionary, root: Node, skeleton: Skeleton3D) -> Array:
