@@ -287,10 +287,18 @@ static func settle(a: Dictionary) -> void:
 ## A woman (ActorDefinition.ptMonsterData.eGender 1)? Reads the record the first time.
 func is_female(actor: int) -> bool:
 	if not _female.has(actor):
-		var r = JSON.parse_string(storage.record_json(actor))
-		var md = r.get("ptMonsterData") if r is Dictionary else null
-		_female[actor] = md is Array and not md.is_empty() and md[0] is Dictionary and int(md[0].get("eGender", 0)) == 1
+		_female[actor] = read_female(storage, actor)
 	return _female[actor]
+
+
+static func read_female(st, actor: int) -> bool:
+	var r = JSON.parse_string(st.record_json(actor))
+	var md = r.get("ptMonsterData") if r is Dictionary else null
+	return md is Array and not md.is_empty() and md[0] is Dictionary and int(md[0].get("eGender", 0)) == 1
+
+
+func know_female(actor: int, is_one: bool) -> void:
+	_female[actor] = is_one
 
 
 # The actor's own Neutral again, for a person who leaves their marker.
@@ -313,45 +321,69 @@ static func own(a: Dictionary) -> void:
 	a["left_marker"] = true
 
 
-# A person without a Talk clip from a marker's stance (none was given, its set has none, or the
-# quest led the person off the marker) speaks with their own: AnimKey_Talk of the actor's own
-# animation sets (actor_animations().animations), added as "talk" the first time they speak.
-# Returns whether the person has a "talk" clip now.
-func own_talk(a: Dictionary) -> bool:
-	return own_clip(a, "talk", {"group": KEYS, "name": "AnimKey_Talk"}, true)
-
-
-## A clip of the person's own under `name` in their player, by what a record names (`ref`: {group,
-## name, sno}, e.g. ConversationLineSetNode.snonameAnim): of group 29 an animation key, played
-## with the actor's own clip of that key (storage.actor_animations().animations[key name]); of
-## group 6 the clip itself. False when the person has no such clip (remembered, not asked again).
-## Reads the storage: the caller sees to it that the worker is not reading (quest_runner.gd).
+## A clip of the person's own under `name` in their player, by what a record names (`ref`: {group, name, sno}, e.g.
+## ConversationLineSetNode.snonameAnim): of group 29 an animation key, played with the actor's own clip of that key
+## (storage.actor_animations().animations[key name]); of group 6 the clip itself. A person without a Talk clip from a
+## marker's stance (none was given, its set has none, or the quest led the person off the marker) speaks with their own:
+## TALK. Read by the worker: half a second to two of them, and read as a line began it held the picture for as long.
+##
+## Main thread: true when the person has it (or one made for another like him), false when there is none, else what
+## read_clip() takes; put_clip() with its answer then.
 const KEYS := 29
 const CLIPS := 6
-func own_clip(a: Dictionary, name: String, ref, loops: bool) -> bool:
+const TALK := {"group": KEYS, "name": "AnimKey_Talk"}
+static var _made := {}      # what clip on what skeleton -> WeakRef of its Animation
+func want_clip(a: Dictionary, name: String, ref, loops: bool):
 	var player = a.get("player")
 	if not (ref is Dictionary) or not (player is AnimationPlayer) or not is_instance_valid(a.get("node")) or not (player as AnimationPlayer).has_animation_library(""):
 		return false
 	var lib: AnimationLibrary = (player as AnimationPlayer).get_animation_library("")
 	if lib.has_animation(name):
 		return true
-	if not a.has("no_clip"):
-		a["no_clip"] = {}
-	if a.no_clip.has(name):
+	if (a.get("no_clip", {}) as Dictionary).has(name):
 		return false
-	var info: Dictionary = storage.actor_animations(int(a.actor))
-	var clip_id := -1
-	if int(ref.get("group", -1)) == KEYS:
-		clip_id = int((info.get("animations", {}) as Dictionary).get(String(ref.get("name", "")), -1))
-	elif int(ref.get("group", -1)) == CLIPS:
-		clip_id = int(ref.get("sno", -1))
 	var found := (a.node as Node3D).find_children("*", "Skeleton3D", true, false)
-	var clip: Dictionary = (_lasting(clip_id, int(info.get("appearance", -1))) if loops else storage.animation_clip(clip_id, int(info.get("appearance", -1)))) if clip_id > 0 and not found.is_empty() else {}
-	if clip.is_empty():
-		a.no_clip[name] = true
+	if found.is_empty():
 		return false
-	var anim: Animation = ClipAnim.build(clip, a.node as Node3D, found[0] as Skeleton3D)[0]
-	anim.loop_mode = Animation.LOOP_LINEAR if loops else Animation.LOOP_NONE
-	lib.add_animation(name, anim)
-	print("townsfolk: %s has the clip %d as \"%s\" (%s)" % [String(storage.sno_info(int(a.actor)).get("name", a.actor)), clip_id, name, String(ref.get("name", ""))])
+	var job := {"actor": int(a.actor), "name": name, "ref": ref, "loops": loops, "path": (a.node as Node3D).get_path_to(found[0]), "bones": ClipAnim.bones_of(found[0] as Skeleton3D)}
+	job["key"] = "%d|%d|%s|%s|%s|%d" % [job.actor, int(ref.get("group", -1)), String(ref.get("name", ref.get("sno", ""))), loops, job.path, (job.bones as Dictionary).size()]
+	var had = _made.get(job.key)
+	if had is WeakRef and had.get_ref() != null:
+		lib.add_animation(name, had.get_ref())
+		return true
+	return job
+
+
+## Worker: the animation, null when the person has no such clip.
+func read_clip(job: Dictionary):
+	var info: Dictionary = storage.actor_animations(int(job.actor))
+	var app := int(info.get("appearance", -1))
+	var clip_id := -1
+	if int(job.ref.get("group", -1)) == KEYS:
+		clip_id = int((info.get("animations", {}) as Dictionary).get(String(job.ref.get("name", "")), -1))
+	elif int(job.ref.get("group", -1)) == CLIPS:
+		clip_id = int(job.ref.get("sno", -1))
+	if clip_id <= 0:
+		return null
+	var clip: Dictionary = _lasting(clip_id, app) if job.loops else storage.animation_clip(clip_id, app)
+	if clip.is_empty():
+		return null
+	var anim: Animation = ClipAnim.build_for(clip, job.path, job.bones)[0]
+	anim.loop_mode = Animation.LOOP_LINEAR if job.loops else Animation.LOOP_NONE
+	print("townsfolk: %s has the clip %d as \"%s\" (%s)" % [String(storage.sno_info(int(job.actor)).get("name", job.actor)), clip_id, job.name, String(job.ref.get("name", ""))])
+	return anim
+
+
+## Main thread: whether the person has the clip now.
+func put_clip(a: Dictionary, job: Dictionary, anim) -> bool:
+	if anim is Animation:
+		_made[job.key] = weakref(anim)
+	else:
+		(a.get_or_add("no_clip", {}) as Dictionary)[job.name] = true      # not asked again
+		return false
+	if not is_instance_valid(a.get("player")):
+		return false
+	var lib: AnimationLibrary = (a.player as AnimationPlayer).get_animation_library("")
+	if not lib.has_animation(job.name):
+		lib.add_animation(job.name, anim)
 	return true

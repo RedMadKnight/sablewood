@@ -24,7 +24,7 @@ static func _sno(v) -> int:
 	return int(v.get("sno", -1)) if v is Dictionary else -1
 
 
-## The line sets in the order they stand in the record: [{"node", "speaker": {sno, name}}].
+## The line sets in the order they stand in the record: [{"node", "speaker": {sno, name}, "lset"}].
 static func cast(c) -> Array:
 	var out := []
 	if c is Dictionary:
@@ -37,7 +37,7 @@ static func _walk(nodes, out: Array) -> void:
 		if not (n is Dictionary):
 			continue
 		if String(n.get("__type", "")) == "ConversationLineSetNode" and _sno(n.get("snoSpeaker")) > 0:
-			out.append({"node": int(n.get("dwNodeID", -1)), "speaker": n.snoSpeaker})
+			out.append({"node": int(n.get("dwNodeID", -1)), "speaker": n.snoSpeaker, "lset": n})
 		else:
 			_walk(n.get("arChildNodes"), out)
 

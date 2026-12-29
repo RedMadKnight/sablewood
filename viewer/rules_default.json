@@ -676,6 +676,7 @@
 	"talks.speaker_turns": {"value": true, "text": "Rozmowy: mówiący sam odwraca się do tego, do kogo mówi, także gdy rekord kwestii nikogo nie nazywa."},
 	"talks.listeners_turn": {"value": true, "text": "Rozmowy z panelem: pozostali rozmówcy i bohater odwracają się do mówiącego (poza tymi, których rekord kwestii z tego wyłącza)."},
 	"talks.stands_from": {"value": 0.85, "min": 0.1, "max": 1, "step": 0.05, "text": "Rozmowy: od jakiej części własnej wysokości głowy postać w pozie znacznika uchodzi za stojącą; niższa (siedzi, klęczy, leży) nie wstaje i nie obraca się do rozmowy."},
+	"talks.read_ahead": {"value": true, "text": "Rozmowy: teksty i animacje mówienia rozmów, na które czeka etap zadania, czytane są już na początku etapu, a nie dopiero przy kwestii."},
 	"talks.turn_seconds": {"value": 0.4, "min": 0, "max": 5, "step": 0.05, "text": "Rozmowy: ile sekund trwa obrót osoby do rozmówcy."},
 	"talks.turn_back": {"value": true, "text": "Rozmowy: po rozmowie osoba wraca do ustawienia sprzed rozmowy."},
 	"talks.hide_under_window": {"value": true, "text": "Rozmowy: czy przy otwartym oknie handlarza lub rzemieślnika chować dymek nad postacią i pasek z linią rozmowy (rekordy okien nie podają warstwy)."},

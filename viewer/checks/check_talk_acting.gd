@@ -203,7 +203,10 @@ func _run() -> void:
 	var said := []
 	r.said.connect(func(_k, _w, text, at): said.append([text, at]))
 	r._talk(900, "")
-	await process_frame
+	for i in 200:      # the record and the words are read by the worker
+		if not said.is_empty():
+			break
+		await process_frame
 	ok(said.size() == 1 and is_same(said[0][1], with_him.node), "the line is his own, not of the nearer one in the layer")
 	ok(with_him.player.assigned_animation == "idle", "he does not talk while he walks up")
 	ok(chants.player.assigned_animation == "own_idle", "who chants stands as himself while the talk lasts")
@@ -232,7 +235,7 @@ func _run() -> void:
 	store.records[901] = {"eConvType": 3, "arRootNodes": [lines(1, C, -1)]}
 	store.words[901] = {"Line1.C": "Three."}
 	r._talk(901, "")
-	await create_timer(0.6).timeout
+	await create_timer(0.8).timeout
 	ok(sits.player.assigned_animation == "idle" and absf(sits.node.basis.x.y) < 0.01, "keeps his stance and does not turn")
 	ok(looks_at(hero, sits.node), "the hero turns to him")
 
@@ -295,7 +298,7 @@ func _run() -> void:
 	r.current = -1
 	var args := OS.get_cmdline_user_args()
 	if args.size() >= 2:
-		_records(args)
+		await _records(args)
 	print("check_talk_acting: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -322,6 +325,29 @@ func _records(args: PackedStringArray) -> void:
 	ok((d.actors as Array).any(func(a): return int(a.sno) == 812864 and int(a.stance) == 1413904), "Elias's marker gives him the chant")
 	var folk = Folk.new(real)
 	ok(not folk.is_female(812864), "he is a man")
+
+	print("a clip read by the worker")
+	var man := _real_person(447593)
+	var job = folk.want_clip(man, "talk", Folk.TALK, true)
+	ok(job is Dictionary, "his Talk clip is asked for")
+	if job is Dictionary:
+		var got := []
+		var game := root.get_node("Game")
+		var t0 := Time.get_ticks_usec()
+		game.run(func(): return folk.read_clip(job), func(v): got.append(v))
+		var worst := 0.0
+		var last := Time.get_ticks_usec()
+		while got.is_empty():
+			await process_frame
+			worst = maxf(worst, (Time.get_ticks_usec() - last) * 0.001)
+			last = Time.get_ticks_usec()
+		print("  read in %.0f ms, the longest frame meanwhile %.0f ms" % [(Time.get_ticks_usec() - t0) * 0.001, worst])
+		t0 = Time.get_ticks_usec()
+		ok(folk.put_clip(man, job, got[0]) and man.player.has_animation("talk"), "and is his (%.1f ms on the main thread)" % ((Time.get_ticks_usec() - t0) * 0.001))
+		var twin := _real_person(447593)
+		ok(folk.want_clip(twin, "talk", Folk.TALK, true) is bool, "another like him has it at once")
+	var none = folk.want_clip(man, "line_x", {"group": 29, "name": "AnimKey_NoSuch"}, true)
+	ok(none is Dictionary and folk.read_clip(none) == null and not folk.put_clip(man, none, null) and folk.want_clip(man, "line_x", {"group": 29, "name": "AnimKey_NoSuch"}, true) is bool, "a clip he has not is not asked for again")
 
 	print("who stands and who sits, on real skeletons")
 	var sets := {}

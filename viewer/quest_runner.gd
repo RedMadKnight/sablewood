@@ -307,6 +307,7 @@ func _enter(uid: int) -> void:
 		finished.emit()
 		return
 	current = uid
+	_read_talks.clear()
 	counts.clear()
 	_phase_time = 0.0
 	_goods_asked(uid)
@@ -335,6 +336,7 @@ func _enter(uid: int) -> void:
 	_look_for_groups(uid)
 	ts = Game.slow("phase: the led person and the target", ts)
 	_log_offers(uid)
+	_talks_ahead.call_deferred(uid)
 	ts = Game.slow("phase: indicators and talk spots", ts)
 	_post(74, {})
 	if current != uid:
@@ -980,6 +982,7 @@ func _place_triggers(uid: int) -> void:
 func foe_stands(actor: int, at: Vector3) -> void:
 	markers["own:%d" % actor] = {"position": at, "name": String(storage.sno_info(actor).get("name", "")), "sno": actor}
 	_stand_placed.call_deferred()      # (once the prologue has told who of them keeps the peace)
+	_talks_ahead.call_deferred(current)
 	if phases.has(current):
 		_find_target(current, _led_now)
 
@@ -2386,9 +2389,11 @@ func _process(_dt: float) -> void:
 # A conversation said in passing (eConvType 0): its line sets one after another, the hero keeps
 # control and no event is posted. One line of each set is said (its first text).
 func _aside(conv: int) -> void:
-	await _storage_free()
-	var c = JSON.parse_string(storage.record_json(conv))
-	var t: Dictionary = storage.texts(conv)
+	await _read_ahead(conv)
+	var had: Dictionary = _read_talks.get(conv, {})
+	_read_talks.erase(conv)
+	var c = had.get("record")
+	var t: Dictionary = had.get("texts", {})
 	if not (c is Dictionary) or (c.get("arRootNodes", []) as Array).is_empty():
 		return
 	var nodes := {}
@@ -2400,6 +2405,7 @@ func _aside(conv: int) -> void:
 	var kind := int(c.get("eConvType", 0))
 	var cast := Acting.cast(c)
 	var turned := {}
+	_clips_ahead(c)
 	_asides += 1
 	var mine := _asides
 	while nodes.has(id) and guard < 16 and mine == _asides and not talking:
@@ -2409,7 +2415,8 @@ func _aside(conv: int) -> void:
 		var speaker := String(n.snoSpeaker.get("name", "")) if n.get("snoSpeaker") is Dictionary else ""
 		var text := GameText.plain(_line_text(t, id, speaker == "Player"), {"female": female})
 		if text != "":
-			await _storage_free()
+			if speaker != "Player" and not (_names.has("%d:Name" % speaker_sno) and _people_known()):
+				await _storage_free()
 			var who := hero_name if speaker == "Player" else _speaker_name(speaker_sno, speaker)
 			var at = hero if speaker == "Player" else null
 			# the line's time as in _talk: the record's length of its voice and its set's pause
@@ -2457,10 +2464,12 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 	if said_by >= 0 and storage != null and not talk_kept(conv, said_by):
 		var st = storage
 		keep_talk(conv, await _on_worker(func(): return read_talk(st, conv, [said_by])))
+	elif said_by < 0 and storage != null and not _read_talks.has(conv):
+		await _read_ahead(conv)
 	_starting.erase(conv)
 	if storage == null:
 		return   # asked before setup(): a window opened while the quest was still being read
-	var own: Dictionary = _parts.get(_part_key(conv, said_by), {}) if said_by >= 0 else {}
+	var own: Dictionary = _read_talks.get(conv, {}) if said_by < 0 else _parts.get(_part_key(conv, said_by), {})
 	var c = own.record if own.has("record") else JSON.parse_string(storage.record_json(conv))
 	var turned := {}   # node id -> [node, the basis it had]: who turned in this conversation
 	var kind := int(c.get("eConvType", 0)) if c is Dictionary else 0
@@ -2485,6 +2494,9 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 	if c is Dictionary and int(c.get("bFadeAtStart", 0)) != 0:
 		await _fade()
 	var cast := Acting.cast(c)
+	if said_by < 0:
+		_read_talks.erase(conv)
+	_clips_ahead(c)      # (not waited for: who has no clip yet begins to talk when it is there)
 	var risen := _rise(cast) if panel else []
 	var guard := 0
 	while nodes.has(id) and guard < 64:
@@ -2501,22 +2513,23 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 				var lset: Dictionary = ln.get("_set", ln)   # a set said as one line is its own set
 				var seconds := voiced + float(lset.get("flDurationAdjustment", 0.0)) if voiced > 0.0 else maxf(LINE_LEAST, text.length() / CHARS_PER_SECOND)
 				var acts := voiced if voiced > 0.0 else seconds
-				await _storage_free()
+				if speaker != "Player" and not (_names.has("%d:Name" % speaker_sno) and _people_known()):
+					await _storage_free()
 				var who := "" if speaker == "Player" else _speaker_name(speaker_sno, speaker)
 				var at = hero if speaker == "Player" else null
 				if speaker != "Player":
 					var sa := _one_who_speaks(speaker_sno)
 					if not sa.is_empty():
 						at = sa.node
-						_acts(sa, lset, acts, cast, panel, turned)
 						# the name of the one who speaks: the scene actor's, its "Alt" text when it has
 						# one (ours: when the game turns from Alt to Name is not known; the stocks'
 						# monk is "Majaczący Człowiek" by Alt on the game's screen of this talk)
 						for label in ["Alt", "Name"]:
-							var nm: String = GameText.plain(String(storage.text(int(sa.actor), label)))
+							var nm: String = GameText.plain(_name_text(int(sa.actor), label))
 							if nm != "":
 								who = nm
 								break
+						_acts(sa, lset, acts, cast, panel, turned)
 				if speaker == "Player":
 					_acts({}, lset, acts, cast, panel, turned)
 				if panel:
@@ -2621,25 +2634,139 @@ func _storage_free() -> void:
 func _speaks(a: Dictionary, seconds: float, ref = null) -> void:
 	if not (ref is Dictionary and String(ref.get("name", "")) != "") and a.get("stance_low", false) and not a.get("stance_talk", false):
 		return      # he sits, kneels or lies in a stance with no Talk clip: his own Talk is one of a man who stands
-	_storage_now()
+	var till := Time.get_ticks_msec() + int(seconds * 1000.0)
 	var p = a.get("player")
-	if _townsfolk == null:
-		_townsfolk = Townsfolk.new(storage)
 	var anim := "talk"
-	if ref is Dictionary and String(ref.get("name", "")) != "" and _townsfolk.own_clip(a, "line_" + String(ref.name), ref, true):
+	if ref is Dictionary and String(ref.get("name", "")) != "" and await _has_clip(a, "line_" + String(ref.name), ref, true):
 		anim = "line_" + String(ref.name)
 	else:
 		if ref is Dictionary and String(ref.get("name", "")) != "" and not a.get("told_" + String(ref.name), false):
 			a["told_" + String(ref.name)] = true
 			print("quest: the line names the animation %s, the speaker has no clip of it: Talk instead" % String(ref.name))
-		_townsfolk.own_talk(a)   # the person's own Talk clip when the marker's stance gave none
-	if not (p is AnimationPlayer) or a.get("held", false) or a.get("leading", false) or not (p as AnimationPlayer).has_animation(anim):
+		await _has_clip(a, "talk", Townsfolk.TALK, true)   # the person's own Talk clip when the marker's stance gave none
+	seconds = (till - Time.get_ticks_msec()) * 0.001
+	if seconds <= 0.0 or not is_instance_valid(p) or not (p is AnimationPlayer) or a.get("held", false) or a.get("leading", false) or not (p as AnimationPlayer).has_animation(anim):
 		return
 	(p as AnimationPlayer).play(anim, 0.2)
 	await get_tree().create_timer(seconds).timeout
 	var after := String(a.get("talk_idle", "idle"))
 	if is_instance_valid(p) and (p as AnimationPlayer).current_animation == anim and (p as AnimationPlayer).has_animation(after):
 		(p as AnimationPlayer).play(after, 0.2)
+
+
+# Whether the person has the clip, read by the worker the first time (townsfolk.gd want_clip): without a wait when he has it.
+var _clips_asked := {}
+func _has_clip(a: Dictionary, clip: String, ref, loops: bool) -> bool:
+	if _townsfolk == null:
+		_townsfolk = Townsfolk.new(storage)
+	var folk = _townsfolk
+	if not is_instance_valid(a.get("node")):
+		return false
+	var key := "%d:%s" % [(a.node as Node).get_instance_id(), clip]
+	while _clips_asked.has(key):
+		await get_tree().process_frame
+	var job = folk.want_clip(a, clip, ref, loops)
+	if job is bool:
+		return job
+	_clips_asked[key] = true
+	await get_tree().process_frame      # a line's voice, asked for in this frame, is read first
+	var anim = await _on_worker(func(): return folk.read_clip(job))
+	_clips_asked.erase(key)
+	return folk.put_clip(a, job, anim)
+
+
+# A conversation's record, its texts and its people's names, read by the worker: the first texts asked for took the main
+# thread more than a second. Kept until it is said.
+var _read_talks := {}      # conversation -> {record, texts}
+var _reading_talks := {}
+var _names := {}           # "<speaker or actor>:<label>" -> the text
+func _read_ahead(conv: int) -> void:
+	while _reading_talks.has(conv):
+		await get_tree().process_frame
+	if storage == null or _read_talks.has(conv):
+		return
+	_reading_talks[conv] = true
+	if not _people_known():
+		await _storage_free()
+	var st = storage
+	var actors := {}      # speaker -> actor, of those who stand here
+	for a in (hero.ambient.actors if hero != null and hero.get("ambient") != null and hero.ambient.has_method("_facts") else []):
+		var s := int(hero.ambient._facts(int(a.actor)).get("speaker", -1)) if int(a.get("actor", -1)) > 0 else -1
+		if s > 0:
+			(actors.get_or_add(s, {}) as Dictionary)[int(a.actor)] = true
+	var read: Dictionary = await _on_worker(func():
+		var c = JSON.parse_string(st.record_json(conv))
+		var names := {}
+		var women := {}
+		for e in Acting.cast(c):
+			var s := _sno(e.speaker)
+			names["%d:Name" % s] = String(st.text(s, "Name"))
+			for actor in actors.get(s, {}):
+				women[actor] = Townsfolk.read_female(st, actor)
+				for label in ["Alt", "Name"]:
+					names["%d:%s" % [actor, label]] = String(st.text(actor, label))
+		return {"record": c, "texts": st.texts(conv), "names": names, "women": women})
+	_reading_talks.erase(conv)
+	_names.merge(read.names, true)
+	if _townsfolk == null:
+		_townsfolk = Townsfolk.new(storage)
+	for actor in read.women:
+		_townsfolk.know_female(actor, read.women[actor])
+	_read_talks[conv] = read
+
+
+# Whether it is read of all who stand here whose lines they say: one not read yet, while the worker reads, says nobody's.
+func _people_known() -> bool:
+	if hero == null or hero.get("ambient") == null or not hero.ambient.has_method("_facts"):
+		return true
+	for a in hero.ambient.actors:
+		if int(a.get("actor", -1)) > 0 and hero.ambient._facts(int(a.actor)).has("unread"):
+			return false
+	return true
+
+
+# A name's text, read ahead or now; what is asked now waits for the worker first.
+func _name_text(sno: int, label: String) -> String:
+	var key := "%d:%s" % [sno, label]
+	if not _names.has(key):
+		_storage_now()
+		_names[key] = String(storage.text(sno, label))
+	return _names[key]
+
+
+# The clips a conversation's people talk with, those of them who stand here, one after another.
+func _clips_ahead(c) -> void:
+	if not (c is Dictionary):
+		return
+	for e in Acting.cast(c):
+		if not is_inside_tree():
+			return
+		if not _people_known():
+			await _storage_free()
+		var a := _one_who_speaks(_sno(e.speaker))
+		if a.is_empty():
+			continue
+		var ref = e.lset.get("snonameAnim")
+		var named: bool = ref is Dictionary and String(ref.get("name", "")) != ""
+		if (not named or not await _has_clip(a, "line_" + String(ref.name), ref, true)) and (named or Acting.plays(e.lset) and (not a.get("stance_low", false) or a.get("stance_talk", false))):
+			await _has_clip(a, "talk", Townsfolk.TALK, true)
+
+
+# The talks the phase waits for, and their people's clips, read as it begins and as one of them comes.
+func _talks_ahead(uid: int) -> void:
+	if not Rules.flag("talks.read_ahead", true) or not phases.has(uid):
+		return
+	var convs := {}
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var conv := _conv_of(cb)
+			if conv > 0 and int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in TALKS and not talked.has(conv):
+				convs[conv] = true
+	for conv in convs:
+		await _read_ahead(conv)
+		if not is_inside_tree() or current != uid:
+			return
+		await _clips_ahead((_read_talks.get(conv, {}) as Dictionary).get("record"))
 
 
 # The scene's actor who says a speaker's lines: he who goes with the hero before another of the same person that stands in a
@@ -2671,11 +2798,10 @@ func _acts(a: Dictionary, lset: Dictionary, seconds: float, cast: Array, panel: 
 
 func _is_woman(speaker: int) -> int:
 	var a := _one_who_speaks(speaker)
-	if a.is_empty():
-		return -1
 	if _townsfolk == null:
 		_townsfolk = Townsfolk.new(storage)
-	_storage_now()
+	if a.is_empty() or not _townsfolk._female.has(int(a.actor)) and Talks.storage_busy():
+		return -1
 	return 1 if _townsfolk.is_female(int(a.actor)) else 0
 
 
@@ -2714,7 +2840,6 @@ func _speaker_node(ref):
 		return hero
 	if hero.get("ambient") == null or not hero.ambient.has_method("speaker_actor"):
 		return null
-	_storage_now()
 	var a := _one_who_speaks(int(ref.get("sno", -1)))
 	return a.get("node") if not a.is_empty() else null
 
@@ -2777,8 +2902,6 @@ func _reactions(lset: Dictionary, _turned: Dictionary) -> void:
 	var list = lset.get("arListenerReactions")
 	if not (list is Array) or hero == null or hero.get("ambient") == null or not hero.ambient.has_method("speaker_actor"):
 		return
-	if not (list as Array).is_empty():
-		_storage_now()
 	for e in list:
 		if not (e is Dictionary) or not (e.get("snoListener") is Dictionary) or not (e.get("snonameAnim") is Dictionary):
 			continue
@@ -2787,11 +2910,9 @@ func _reactions(lset: Dictionary, _turned: Dictionary) -> void:
 		var a := _one_who_speaks(int(e.snoListener.get("sno", -1)))
 		var p = a.get("player")
 		var anim := "react_" + String(e.snonameAnim.get("name", ""))
-		if a.is_empty() or not (p is AnimationPlayer) or a.get("held", false) or a.get("leading", false):
+		if a.is_empty() or not (p is AnimationPlayer):
 			continue
-		if _townsfolk == null:
-			_townsfolk = Townsfolk.new(storage)
-		if not _townsfolk.own_clip(a, anim, e.snonameAnim, false):
+		if not await _has_clip(a, anim, e.snonameAnim, false) or not is_instance_valid(p) or a.get("held", false) or a.get("leading", false):
 			continue
 		print("quest: %s answers the line with %s" % [String(e.snoListener.get("name", "")), String(e.snonameAnim.get("name", ""))])
 		(p as AnimationPlayer).play(anim, 0.2)
@@ -2941,8 +3062,7 @@ func _line_text(t: Dictionary, node: int, player: bool) -> String:
 
 func _speaker_name(sno: int, fallback: String) -> String:
 	if sno > 0:
-		_storage_now()
-		var n: String = GameText.plain(String(storage.text(sno, "Name")))
+		var n: String = GameText.plain(_name_text(sno, "Name"))
 		if n != "":
 			return n
 	return fallback.trim_prefix("NPC_").get_slice("_", fallback.trim_prefix("NPC_").get_slice_count("_") - 1)
