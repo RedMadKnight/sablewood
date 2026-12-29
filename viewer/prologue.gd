@@ -681,10 +681,6 @@ func _opening() -> void:
 		SaveGame.attach("objects", view.ambient)   # doors opened, actors felled
 	_devices_begin()
 	_step("hero's body and save parts")
-	await _followers_ahead()
-	if view == null or not is_instance_valid(view) or not is_instance_valid(hero):
-		return
-	_step("those who go with the hero")
 	objective = _label(20)
 	objective.position = Vector2(24, 24)
 	var hud_from := Time.get_ticks_msec()
@@ -744,7 +740,11 @@ func _opening() -> void:
 	_step("the rest of the things' setup")
 	var built := Time.get_ticks_msec()
 	await get_tree().process_frame
+	await _followers_ahead()      # (not earlier: the screens of the world before are gone only now)
 	await get_tree().process_frame
+	if view == null or not is_instance_valid(view) or view.hero == null or not is_instance_valid(view.hero):
+		return
+	_step("those who go with the hero")
 	# The quest first: it says whether a cutscene comes before the play (_igc_pending). Then the
 	# loading picture stays until the cutscene's first frame (_start_igc takes it down): the world
 	# with the hero standing in it was seen for seconds before the cutscene that wakes him.
@@ -4012,7 +4012,7 @@ func _areas_of(p: Vector3) -> Array:
 const AREA_FAR := 150.0   # ours: m to each side looked at
 const AREA_STEP := 5.0
 
-func _area_ground(area: int) -> Array:
+func _area_ground(area: int, nearest := false) -> Array:      # `nearest`: those nearest to the hero first
 	if view == null or not is_instance_valid(view) or view.get("area_sound") == null or not is_instance_valid(view.area_sound) or view.hero == null:
 		return []
 	var from: Vector3 = view.hero.position
@@ -4029,7 +4029,7 @@ func _area_ground(area: int) -> Array:
 					mid += f
 	if out.is_empty():
 		return out
-	mid /= out.size()
+	mid = from if nearest else mid / out.size()
 	out.sort_custom(func(a, b): return mid.distance_squared_to(a) < mid.distance_squared_to(b))
 	return out.slice(0, 12)
 

@@ -313,6 +313,7 @@ func _enter(uid: int) -> void:
 	counts.clear()
 	_phase_time = 0.0
 	_phase_since = Felled.now()
+	_area_missed = -1
 	_goods_asked(uid)
 	_message_waits = false
 	_own_started.clear()
@@ -1940,6 +1941,42 @@ func _at_unplaced_area(cb: Dictionary, at: Vector3) -> bool:
 	return false
 
 
+# In the open world the place a phase keeps may lie outside the level area it waits for: "enter the Wailing Hills" (523697,
+# phase 208) keeps the dungeon's door, in the Dead Valley, the area of 752911 on its scenes' own grids begins further on.
+# There the hero goes on to the nearest place of the area one can walk to (OURS); where none is read within area_ground's
+# reach for quests.area_unread_wait seconds the area is entered where he stands (OURS).
+var _area_missed := -1
+func _on_to_area(cb: Dictionary, at: Vector3) -> bool:
+	if not _target_kept or target == Vector3.INF or target_world != world or not area_ground.is_valid() \
+			or at.distance_to(target) > Rules.num("quests.area_unplaced_reach", 8.0):
+		return false
+	for f in cb.get("tScriptMessageMap", {}).get("arEventFilters", []):
+		for pf in f.get("pMessageFilter", []):
+			var area: int = _sno(pf.get("snoLevelArea")) if pf is Dictionary else -1
+			if area <= 0 or area in areas_now:
+				continue
+			var spots: Array = area_ground.call(area, true)
+			if not spots.is_empty():
+				var Walk = load("res://viewer/scenes.gd")
+				var best: Vector3 = spots[0]
+				for i in mini(spots.size(), 4):
+					var on = Walk.in_walk_of(at, spots[i])
+					if on != null:
+						best = on
+						break
+				target = best
+				_target_kept = false
+				print("quest: phase %d: level area %d begins at %s, %.0f m from the place the phase keeps" % [current, area, best.snapped(Vector3.ONE * 0.1), best.distance_to(at)])
+				return true
+			if _area_missed < 0:
+				_area_missed = Time.get_ticks_msec()
+			elif Time.get_ticks_msec() - _area_missed > Rules.num("quests.area_unread_wait", 15.0) * 1000.0:
+				print("quest: phase %d: level area %d is nowhere near, entered at the phase's place (OURS)" % [current, area])
+				_post(50, {"level_area": area})
+				return true
+	return false
+
+
 ## The actors the quest has follow the hero: those its events 91 name (QuestPhase 217 of 577793: NPC_QST_Neyrelle_Follower).
 func followers() -> Array:
 	var out := []
@@ -2646,6 +2683,8 @@ func _process(_dt: float) -> void:
 					return
 				continue
 			if type == 50 and tile_areas is Array and _look51 <= 0.0 and int(counts.get(int(cb.dwUID), 0)) == 0 and _at_unplaced_area(cb, at):
+				return
+			if type == 50 and tile_areas == null and _look51 <= 0.0 and int(counts.get(int(cb.dwUID), 0)) == 0 and _on_to_area(cb, at):
 				return
 			if type != 52 and type != 60 and type != 11 and not (type in USES) and type != 10 or not allowed(cb):
 				continue
