@@ -12,6 +12,7 @@ extends Control
 const UiDialog = preload("res://viewer/ui_dialog.gd")
 const Weather = preload("res://viewer/weather.gd")
 const Rules = preload("res://viewer/rules.gd")
+const Pool = preload("res://viewer/pool.gd")
 const Controls = preload("res://viewer/controls.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const TRACKER := 271765
@@ -864,7 +865,7 @@ func _draw_talk_marks(hero) -> void:
 	if hero.get("ambient") == null or not hero.ambient.has_method("has_talks"):
 		return
 	var far := TALK_MARK_FAR
-	for a in hero.ambient.speakers():
+	for a in hero.ambient.speakers_near(hero.position, far):
 		if not is_instance_valid(a.node) or not (a.node as Node3D).visible:
 			continue
 		var p: Vector3 = (a.node as Node3D).position
@@ -1136,7 +1137,7 @@ func _on_chunks_changed() -> void:
 			continue
 		var m: Array = h.get_meta("map_mask")
 		var at := Vector2(h.position.x, h.position.y)
-		_tile_jobs[id] = WorkerThreadPool.add_task(func():
+		_tile_jobs[id] = Pool.add(func():
 			var img := Image.create_from_data(int(m[1]), int(m[2]), false, Image.FORMAT_L8, m[0])
 			img.resize(maxi(1, int(m[1]) / 2), maxi(1, int(m[2]) / 2), Image.INTERPOLATE_BILINEAR)
 			_tile_made.call_deferred(id, _parchment(img), at, m[3]))
@@ -1212,13 +1213,13 @@ func _read_later() -> void:
 func _exit_tree() -> void:
 	UiDialog.note_used()   # the sheets asked for in the whole run, for the next run's list
 	for id in _tile_jobs:
-		WorkerThreadPool.wait_for_task_completion(int(_tile_jobs[id]))
+		Pool.take(int(_tile_jobs[id]))
 	_tile_jobs = {}
 
 
 func _tile_made(id: int, img: Image, at: Vector2, size: Vector2) -> void:
 	if _tile_jobs.has(id):
-		WorkerThreadPool.wait_for_task_completion(int(_tile_jobs[id]))   # ended: the pool lets it go
+		Pool.take(int(_tile_jobs[id]))   # ended: the pool lets it go
 	_tile_jobs.erase(id)
 	if not is_instance_id_valid(id):
 		return   # left behind meanwhile
@@ -1371,7 +1372,7 @@ func _draw_map_window() -> void:
 		var gap: float = preload("res://viewer/rules.gd").num("hud.talk_map_gap", 16.0)
 		var drawn: Array[Vector2] = []
 		var talkers: Array[Vector2] = []
-		for a in amb.speakers():
+		for a in amb.speakers_near(hero, MAP_METRES * 0.75):   # (its corners lie 0.71 of its side away)
 			if not is_instance_valid(a.node) or not (a.node as Node3D).visible:
 				continue
 			var ap: Vector3 = (a.node as Node3D).position

@@ -565,6 +565,11 @@ func _load_dungeon() -> void:
 				str(args[0]) if not args.is_empty() else file.get_file(), (r[0] as Array).size(), r[2]]))
 
 
+# The view goes: what a load still reads is for nobody, and _exit_tree waits for the worker. The load looks at this between
+# two reads and ends (a world's took minutes on a cold disk: the game, closed meanwhile, stood all that time).
+var _leaving := false
+
+
 func _load_many(id: int, chunks: Array, title: String) -> void:
 	if not Game.has_definitions:
 		status.text = "Scenes need the definitions table (--defs= or SW_DEFS)."
@@ -590,6 +595,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 		var errors := []
 		var tp := Time.get_ticks_usec()
 		for c in chunks:
+			if _leaving:
+				return [[], {}, colors, errors, {}]
 			var layout: Dictionary = Game.storage.scene_layout(int(c.scene))
 			if layout.is_empty():
 				errors.append("%d: %s" % [int(c.scene), Game.storage.get_error()])
@@ -624,6 +631,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 					continue
 				keys[key] = true
 			layout["keys"] = own_keys
+			if _leaving:
+				return [[], {}, colors, errors, {}]
 			_read_pictures(layout, colors)
 		# the models first: the main thread makes their nodes while the rest is read (_early_come)
 		var glbs := {}   # "appearance:look" -> the model's nodes (null: unreadable)
@@ -632,6 +641,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 			_models_read(keys.keys(), l, tex, glbs, true)
 			Game.prof("scene worker: models (%d)" % keys.size(), tp)
 			_early_come.call_deferred(early, glbs.duplicate())
+		if _leaving:
+			return [[], glbs, colors, errors, {}]
 		# the ground fields' meshes and materials, off the main thread (every layer is known by now:
 		# one set of layer arrays for the load)
 		tp = Time.get_ticks_usec()
@@ -645,6 +656,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 		if show_navigation:
 			for layout in layouts:
 				layout["navigation"] = Game.storage.navigation(int(layout.id))
+		if _leaving:
+			return [layouts, glbs, colors, errors, {}]
 		if play and layouts.size() > 0:
 			var t0 := Time.get_ticks_msec()
 			tp = Time.get_ticks_usec()
@@ -652,9 +665,13 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 			Game.prof("scene worker: walk masks", tp)
 			tp = Time.get_ticks_usec()
 			_grids_kept_in()
+			if _leaving:
+				return [layouts, glbs, colors, errors, {}]
 			var cols: int = Game.storage.nav_build(chunks, layer_sets)   # the world's layers' props block the paths too (docs/09 W6q)
 			print("scenes: walk grid at the start: %d columns (%s)" % [cols, Game.storage.get_error()])
 			Game.prof("scene worker: path grid", tp)
+			if _leaving:
+				return [layouts, glbs, colors, errors, {}]
 			tp = Time.get_ticks_usec()
 			if walker_actor > 0:
 				play_actor = walker_actor
@@ -760,6 +777,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 				_trace("play: hero body %s" % ", ".join(hero_parts.map(func(q): return String(q.name))))
 			Game.prof("scene worker: hero's: body", th)
 			th = Time.get_ticks_usec()
+			if _leaving:
+				return [layouts, glbs, colors, errors, {}]
 			layouts[0]["hero"] = {"app": app, "clips": clips, "glbs": hero_glbs, "info": info}
 			# sound (area_sound.gd, step_sound.gd): what the records say, read here on the worker
 			layouts[0]["area_sound"] = AreaSound.read(Game.storage, layouts, -id if id < 0 else -1)
@@ -785,6 +804,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 				layouts[0]["hero_clip_sound"] = {"actor": play_actor, "data": hero_snd, "streams": hero_streams, "ms": Time.get_ticks_msec() - t_hs}
 			Game.prof("scene worker: hero's: his sounds", th)
 			Game.prof("scene worker: hero", tp)
+			if _leaving:
+				return [layouts, glbs, colors, errors, {}]
 			# M13: the markers' actors: their idle and walk clips, for those placed as their own
 			# appearance (an "Arrangement" actor places other models)
 			if not no_ambient:
@@ -792,6 +813,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 				var amb := {}
 				_read_ambient(layouts, {}, amb, l, tex)
 				layouts[0]["ambient"] = amb
+				if _leaving:
+					return [layouts, glbs, colors, errors, {}]
 				# the monsters the layers' spawners put out later, for warm_spawners
 				var sets := Array(layer_sets)
 				for layout in layouts:
@@ -858,6 +881,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 						parts[int(p.particle)] = Game.storage.particle(int(p.particle))
 		Game.prof("scene worker: particles", tp)
 		tp = Time.get_ticks_usec()
+		if _leaving:
+			return [layouts, glbs, colors, errors, parts]
 		_models_read(keys.keys().filter(func(k): return not glbs.has(k)), l, tex, glbs, on_main)
 		Game.save_flags()
 		Game.prof("scene worker: models (%d)" % keys.size(), tp)
@@ -868,11 +893,11 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 			if is_same(early, _early):
 				_early = {}
 			(r[1] as Dictionary).merge(early.made, true)
-			if id != current_id or r[0].is_empty():
+			if id != current_id or r[0].is_empty() or _leaving:
 				for t in (r[1] as Dictionary).values():
 					if t is Node:
 						t.free()
-			if id != current_id:
+			if id != current_id or _leaving:
 				return
 			if r[0].is_empty():
 				_fail("Scene %d: %s" % [id, ", ".join(r[3])])
@@ -940,6 +965,8 @@ func _read_ambient(layouts: Array, known: Dictionary, amb: Dictionary, l: int, t
 	var whom := _ambient_order(layouts)
 	Game.prof("scene worker: actors': who they are", tw)
 	for act in whom[0]:
+		if _leaving:
+			return
 		var tp := Time.get_ticks_usec()
 		_read_ambient_one(int(act), fight, whom[1], known, amb, l, tex, no_cap)
 		if Time.get_ticks_usec() - tp > 300000:   # ours: worth a line of its own
@@ -958,13 +985,16 @@ func _who_is(act: int) -> Dictionary:
 # What the records say of an actor is worked out once and kept on the disk (game.gd kept_as): 17 kinds of monsters in the
 # layers of a quest took 23 s at each start. Kept anew when a script that works it out changes. OURS (load.actors_kept): whether.
 const Held = preload("res://viewer/held.gd")
-const ACTOR_CODE := ["held", "thrown", "combat", "monster_casts", "clip_phases", "stats", "states", "clip_sound", "ragdoll", "hero_body"]
+const ACTOR_CODE := ["held", "thrown", "combat", "monster_casts", "clip_phases", "missiles", "stats", "states", "clip_sound", "ragdoll", "hero_body"]
 const CLIP_FORM := ClipAnim.CLIP_FORM
 const KEYS_FORM := ClipAnim.KEYS_FORM
-func _actor_kept(key: String, make: Callable, also := ""):
+const BOX_FORM := "a"      # raised when _box_of_foe gives another box
+# `by`: the scripts that work this value out, where it is not the fight's: a change to any of ACTOR_CODE had everything read
+# again, some 30 s of a load for what those scripts have no part in.
+func _actor_kept(key: String, make: Callable, also := "", by := ACTOR_CODE):
 	if not Rules.flag("load.actors_kept", true):
 		return make.call()
-	return Game.kept_as(key, Game.code_mark(ACTOR_CODE) + also, make)
+	return Game.kept_as(key, (Game.code_mark(by) if not by.is_empty() else "") + also, make)
 
 
 # Worker: a clip for an appearance.
@@ -1017,7 +1047,7 @@ func _with_vat(clip: Dictionary, app: int, look: int) -> Dictionary:
 
 # Worker: the look an actor wears of its appearance (mounts.gd default_look): the seasonal goblin, the white rabbit.
 func _own_look(act: int, app: int) -> int:
-	return int((_actor_kept("own_look_%d" % act, func(): return {"look": Mounts.default_look(Game.storage, act, app)}) as Dictionary).get("look", 0))
+	return int((_actor_kept("own_look_%d" % act, func(): return {"look": Mounts.default_look(Game.storage, act, app)}, "", ["mounts"]) as Dictionary).get("look", 0))
 
 
 # The key of the model of an actor put down in play, from what the worker read of it (_read_ambient_one).
@@ -1035,7 +1065,7 @@ func _cloth_ahead(apps: Array) -> void:
 			continue
 		var kept: Array = _actor_kept("cloth_%d" % int(app), func():
 			var info: Dictionary = Game.storage.model_info(int(app))
-			return [HeroBody.cloth_of(Game.storage, info)] if not info.is_empty() else [])
+			return [HeroBody.cloth_of(Game.storage, info)] if not info.is_empty() else [], "", ["hero_body"])
 		if not kept.is_empty():
 			HeroBody._cloth_lock.lock()
 			HeroBody._cloth_cache[int(app)] = kept[0]
@@ -1095,7 +1125,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 	tp = Time.get_ticks_usec()
 	var ai: Dictionary = _actor_kept("keys_%d" % act, func():
 		var all: Dictionary = Game.storage.actor_animations(act)
-		return {"appearance": all.appearance, "animations": all.animations, "box": _box_of_foe(act), "core": int(all.get("core", act)), "core_at": all.get("core_at", Transform3D.IDENTITY)} if all.has("animations") else {}, KEYS_FORM)
+		return {"appearance": all.appearance, "animations": all.animations, "box": _box_of_foe(act), "core": int(all.get("core", act)), "core_at": all.get("core_at", Transform3D.IDENTITY)} if all.has("animations") else {}, KEYS_FORM + BOX_FORM, [])
 	var an: Dictionary = ai.get("animations", {})
 	var aapp := int(ai.get("appearance", -1))
 	var e := {"app": aapp, "look": _own_look(act, aapp)}
@@ -1128,7 +1158,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 		sound_anims.merge(ClipSound.death_anims(an))   # every death he has a clip for (ambient.gd plays the blow's kind)
 		tp = Time.get_ticks_usec()
 		e["clip_sound"] = _actor_kept("clipsound_%d" % act, func(): return ClipSound.read(Game.storage, act, sound_anims),
-			var_to_str([sound_anims, ClipSound.GROUP_DEPTH, ClipSound.FALLBACK_DEPTH]).md5_text())
+			var_to_str([sound_anims, ClipSound.GROUP_DEPTH, ClipSound.FALLBACK_DEPTH]).md5_text(), ["clip_sound", "stats"])
 		Game.prof("scene worker: actors': clips' sound events", tp)
 		# and those sounds' files (area_sound.gd read_shot), so that none waits for the worker in
 		# play. OURS (sound.clip_ahead_step_sounds): how many of the steps' grounds at most.
@@ -1229,10 +1259,10 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 		tp = Time.get_ticks_usec()
 		if falls:
 			if not _rag_read.has(aapp):
-				_rag_read[aapp] = _actor_kept("solids_%d" % aapp, func(): return Ragdoll.read(Game.storage, aapp))
+				_rag_read[aapp] = _actor_kept("solids_%d" % aapp, func(): return Ragdoll.read(Game.storage, aapp), "", ["ragdoll"])
 			if not (_rag_read[aapp] as Dictionary).is_empty():
 				e["ragdoll"] = _rag_read[aapp]
-				e["physics"] = _actor_kept("physics_%d" % act, func(): return Ragdoll.physics(Game.storage, act))
+				e["physics"] = _actor_kept("physics_%d" % act, func(): return Ragdoll.physics(Game.storage, act), "", ["ragdoll"])
 		Game.prof("scene worker: actors': solids of their bones", tp)
 	# a thing that breaks into another look (combat.gd break_look: a barrel's pieces are a
 	# skinned mesh its placed look hides): that look's model, for ambient.gd to show as the
@@ -1265,16 +1295,22 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 			e["actor"] = act
 	# M17: a generated NPC (its appearance an invisible base body): its parts'
 	# models, worn on the base's skeleton (docs/07 A14)
+	tp = Time.get_ticks_usec()
 	if Game.storage.sno_name(aapp).ends_with("_invisible"):
 		var nb: Dictionary = Game.storage.npc(act, 0)
 		var pg := []
+		var made := []
 		for part in nb.get("parts", []):
-			pg.append(Game.glb_cached("s_%d_0_%d_%d" % [int(part.appearance), l, tex], func(): return Game.storage.model_glb(int(part.appearance), l, 0)))
+			var key := "s_%d_0_%d_%d" % [int(part.appearance), l, tex]
+			var had: Array = _worn_part(key, func(): return Game.storage.model_glb(int(part.appearance), l, 0))
+			pg.append(had[0])
+			made.append(had[1])
 		e["parts"] = pg
-		e["parts_made"] = pg.map(_packed)
+		e["parts_made"] = made
 		if Rules.flag("world.cloth", true):
 			_cloth_ahead(nb.get("parts", []).map(func(q): return int(q.appearance)))
 			e["parts_cloth"] = HeroBody.load_cloth(Game.storage, nb.get("parts", []))
+		Game.prof("scene worker: actors': what they are made of", tp)
 	tp = Time.get_ticks_usec()
 	# its own cloth (docs/07 A10: a mane, a loincloth), for ambient.gd to run on its bones
 	if Rules.flag("world.cloth", true) and aapp > 0:
@@ -1291,7 +1327,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 			for p in Game.storage.model_info(aapp).get("hardpoints", []):
 				if out_at.has(int(p.hash)):
 					out_at[int(p.hash)] = [String(p.bone), Transform3D(Basis((p.rotation as Quaternion).normalized()), p.position as Vector3)]
-			return out_at, var_to_str(out_at.keys()).md5_text())
+			return out_at, var_to_str(out_at.keys()).md5_text(), [])
 	amb[act] = e if e.has("idle") or e.has("open") or not (e.get("parts", []) as Array).is_empty() else _body_alone(act)
 
 
@@ -1395,6 +1431,8 @@ func _models_read(keys: Array, l: int, tex: int, into: Dictionary, bytes := fals
 	# (few at once when it may stop: the kept ones of a part it stops in are read again)
 	var at_once := mini(MODELS_AT_ONCE, 8) if until > 0 else MODELS_AT_ONCE
 	for from in range(0, keys.size(), at_once):
+		if _leaving:
+			return false
 		var part: Array = keys.slice(from, from + at_once)
 		var names: Array = part.map(func(k):
 			var p: PackedStringArray = String(k).split(":")
@@ -1532,6 +1570,22 @@ func _packed(glb: PackedByteArray) -> PackedScene:
 	return out if ok else null
 
 
+# Worker: a part people are made of (a head, a robe): [its bytes, its scene], one for all the kinds of people that wear
+# it, while one of them is held. Each kind read and made its own: most of the time a town's people took.
+var _worn_parts := {}      # name -> [WeakRef to the scene, which has its bytes with it]
+func _worn_part(name: String, make: Callable) -> Array:
+	var had: Array = _worn_parts.get(name, [])
+	var scene: PackedScene = had[0].get_ref() if not had.is_empty() else null
+	if scene == null:
+		var glb: PackedByteArray = Game.glb_cached(name, make)
+		scene = _packed(glb)
+		if scene == null:
+			return [glb, null]
+		scene.set_meta("glb", glb)
+		_worn_parts[name] = [weakref(scene)]
+	return [scene.get_meta("glb"), scene]
+
+
 # The triangles of a model's meshes, kept with each mesh as it is made (its points and their indices): what stands before
 # the hero is looked for by them (_triangles_of). Read back from the mesh in play they came from the graphics card, and each
 # mesh met first held the frame for 25 to 500 ms. OURS: a mesh under SHAPE_LEAST m hides nobody and keeps none.
@@ -1634,7 +1688,13 @@ void fragment() {
 	vec4 c[6];
 	float h[6];
 	float top = 0.0;
+	float heaviest = max(max(max(w[0], w[1]), max(w[2], w[3])), max(w[4], w[5]));
 	for (int k = 0; k < met; k++) {
+		// one that could not show through though it stood highest in its own map is not looked up
+		h[k] = 0.0;
+		if (w[k] + height_blend * min(w[k] * 8.0, 1.0) <= heaviest - height_blend) {
+			continue;
+		}
 		vec2 r = uv_scale[lay[k]];
 		c[k] = textureGrad(colors, vec3(t * r, float(slot[lay[k]])), tx * r, ty * r);
 		// height blend (ours): the layer standing higher in its own height map shows through
@@ -2340,6 +2400,9 @@ func _process(delta: float) -> void:
 	_walk(delta)
 	if combat != null and hero != null and is_instance_valid(ambient):
 		combat.tick(delta)
+		if devices != null:
+			devices.barriers.tick(self, delta, func(c): return Game.storage.condition_holds(c))
+			combat.also_seen = devices.barriers.bodies()
 	tf = Game.part("the walk and the fight", tf)
 	if hero != null and world != null:
 		_cut_tick(delta)
@@ -3365,6 +3428,10 @@ func _terrain_mesh(t: Dictionary, colors: Dictionary = {}) -> MeshInstance3D:
 # A ground field's mesh made until `until` (Time.get_ticks_usec); `s` holds what is made so far. True
 # once s.node is whole. What cannot be stopped in the middle (the normals, the tangents, the mesh) is
 # begun only before `until`.
+# The field is made of square pieces (rule world.ground_piece_m, ours), so that the card leaves out what lies
+# beside the picture: a field was one mesh, drawn whole for a corner of it. A piece's triangles share their
+# points: each had three of its own, and the card reckoned every point of the ground some six times over. The
+# normals and the tangents are those of the whole field.
 func _terrain_step(s: Dictionary, t: Dictionary, colors: Dictionary, until: int) -> bool:
 	var n: Vector2i = t.samples
 	if s.is_empty():
@@ -3414,26 +3481,41 @@ func _terrain_step(s: Dictionary, t: Dictionary, colors: Dictionary, until: int)
 		if Time.get_ticks_usec() >= until:
 			return false
 		var idx := PackedInt32Array()
+		var each := maxi(1, int(Rules.num("world.ground_piece_m", 16.0) * float(t.density)))
+		if t.get("water", false):
+			each = maxi(n.x, n.y)   # what is seen through is drawn in the order of the pieces' middles: it stays whole
+		var across := ceili(n.x / float(each))
+		var pieces: Array[PackedInt32Array] = []
+		for k in across * ceili(n.y / float(each)):
+			pieces.append(PackedInt32Array())
 		if t.has("triangles"):
 			# W4e: the triangles the game draws (a building's floor keeps to its outline, the ground has
 			# holes); the game's order is counter-clockwise from above, ours the other way (below)
 			var tri: PackedInt32Array = t.triangles
-			idx.resize(tri.size() / 3 * 3)
 			for k in range(0, tri.size() - 2, 3):
-				idx[k] = tri[k]
-				idx[k + 1] = tri[k + 2]
-				idx[k + 2] = tri[k + 1]
+				var row := mini(mini(tri[k], tri[k + 1]), tri[k + 2]) / n.x
+				var col := mini(mini(tri[k] % n.x, tri[k + 1] % n.x), tri[k + 2] % n.x)
+				var piece := pieces[row / each * across + col / each]
+				piece.append(tri[k])
+				piece.append(tri[k + 2])
+				piece.append(tri[k + 1])
 		else:
 			for j in n.y - 1:
 				for i in n.x - 1:
 					var a := j * n.x + i
 					# clockwise seen from above (+Z), Godot's front face: the other way round the field
 					# was culled from above and only its underside drew (the prologue's ground was missing)
-					idx.append_array([a, a + n.x, a + 1, a + 1, a + n.x, a + n.x + 1])
+					pieces[j / each * across + i / each].append_array([a, a + n.x, a + 1, a + 1, a + n.x, a + n.x + 1])
+		var ends := []   # where each piece's triangles end
+		for piece in pieces:
+			if not piece.is_empty():
+				idx.append_array(piece)
+				ends.append(idx.size())
 		if idx.is_empty():
 			s.node = MeshInstance3D.new()
 			return true
 		s.idx = idx
+		s.ends = ends
 		s.at = 0
 		s.st = SurfaceTool.new()
 		(s.st as SurfaceTool).begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -3468,22 +3550,46 @@ func _terrain_step(s: Dictionary, t: Dictionary, colors: Dictionary, until: int)
 	if s.part == 5:
 		if Time.get_ticks_usec() >= until:
 			return false
-		s.mesh = st.commit()
+		s.whole = st.commit_to_arrays()
+		s.st = null
+		s.meshes = []
 		s.lset = {}
 		s.part = 6
+	while s.part == 6:   # a piece at a time
+		if Time.get_ticks_usec() >= until:
+			return false
+		var k: int = (s.meshes as Array).size()
+		var from: int = s.ends[k - 1] if k > 0 else 0
+		var own := []
+		own.resize(Mesh.ARRAY_MAX)
+		for a in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_TEX_UV]:
+			own[a] = s.whole[a].slice(from, s.ends[k])
+		own[Mesh.ARRAY_TANGENT] = s.whole[Mesh.ARRAY_TANGENT].slice(from * 4, s.ends[k] * 4)
+		var pt := SurfaceTool.new()
+		pt.create_from_arrays(own)
+		pt.index()
+		s.meshes.append(pt.commit())
+		if k + 1 == (s.ends as Array).size():
+			s.whole = []
+			s.part = 7
 	# the layers' arrays, when the field brings a layer they lack (_terrain_material takes them)
 	if not t.get("water", false) and t.has("mask") and t.has("mask_ids") and not _layer_set_whole(colors, t.get("layers", PackedInt32Array())) \
 			and not (t.get("layers", PackedInt32Array()) as PackedInt32Array).is_empty() and not _layer_set_step(s.lset, colors, until):
 		return false
-	var mi := MeshInstance3D.new()
-	mi.mesh = s.mesh
-	mi.material_override = _terrain_material(t, colors)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # over BIG_CASTER, see _no_small_shadows
-	Game.made_node(mi)
-	mi.add_to_group("ground_fields")
-	mi.set_meta("terrain", true)   # never hidden as an occluder (_cut_begin)
-	mi.layers |= 1 << (Decals.GROUND_LAYER - 1)   # W11: ground decals fall on the fields
-	s.node = mi
+	var look := _terrain_material(t, colors)
+	for mesh in s.meshes:
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.material_override = look
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # over BIG_CASTER, see _no_small_shadows
+		mi.set_meta("terrain", true)   # never hidden as an occluder (_cut_begin)
+		mi.layers |= 1 << (Decals.GROUND_LAYER - 1)   # W11: ground decals fall on the fields
+		if s.has("node"):
+			(s.node as Node).add_child(mi)   # the field's other pieces go with its first: shown, hidden and let go
+			continue
+		s.node = mi
+		Game.made_node(mi)
+		mi.add_to_group("ground_fields")
 	return true
 
 
@@ -5199,8 +5305,15 @@ func _held_sizes() -> String:
 	return "; ground pictures %.0f MB; the actors' clips %.0f MB; %d thousand faces in the triangle lists; %d sounds kept" % [images / 1048576.0, clips / 1048576.0, faces / 1000, sounds]
 
 
+func _enter_tree() -> void:
+	_leaving = false
+
+
 func _exit_tree() -> void:
+	_leaving = true
 	Game.wait_worker()   # a read in flight uses this view and its models
+	if Game.storage != null:
+		Game.storage.set_texture_max_size(0)   # (a load that ended early left its own)
 	_store_rest()
 	if not _chunk_job.is_empty():
 		_chunk_let_be()
@@ -5402,8 +5515,8 @@ func place_actors(items: Array, done := Callable()) -> bool:
 ## are looked through too (DOV_CSD_OldMines_Ambush in a room of the Condemned Mines). `waves` false: each its first lot at
 ## once. True: they go on by their records until the phase is another (spawn_phase): after tSpawnInitialDelayRange a lot
 ## of tSpawnQuantityRange every tSpawnTimeRange (a range is its least and what may come on top), at most nSpawnMaxCount
-## alive and nSpawnMaxGenerated in all. `done`: Callable(entries). False when the worker is busy.
-func spawn_groups(sets: Array, groups: Array, done := Callable(), waves := false) -> bool:
+## alive and nSpawnMaxGenerated in all; with `going` for as long as it says so instead (a small quest's phase). `done`: Callable(entries). False when the worker is busy.
+func spawn_groups(sets: Array, groups: Array, done := Callable(), waves := false, going := Callable()) -> bool:
 	var phase := spawn_phase
 	return Game.run(func():
 		var fight := Combat.new(Game.storage)
@@ -5420,7 +5533,7 @@ func spawn_groups(sets: Array, groups: Array, done := Callable(), waves := false
 			var items := []
 			for sp in found:
 				if waves:
-					_spawn_runs.append({"sp": sp, "left": _in_range(sp.delay), "made": 0, "busy": false, "phase": phase, "id": _spawn_runs.size() + 1 + Time.get_ticks_usec()})
+					_spawn_runs.append({"sp": sp, "left": _in_range(sp.delay), "made": 0, "busy": false, "phase": phase, "going": going, "id": _spawn_runs.size() + 1 + Time.get_ticks_usec()})
 				else:
 					items.append_array(_a_lot(sp, maxi(1, int(_in_range(sp.quantity, true))), 0))
 			if items.is_empty():
@@ -5566,7 +5679,7 @@ func place_foe(actor: int, at: Vector3, count := 1, done := Callable()) -> void:
 func _spawn_tick(dt: float) -> void:
 	if _spawn_runs.is_empty():
 		return
-	_spawn_runs = _spawn_runs.filter(func(r): return int(r.phase) == spawn_phase and (int(r.sp.most_total) <= 0 or int(r.made) < int(r.sp.most_total)))
+	_spawn_runs = _spawn_runs.filter(func(r): return ((r.going as Callable).call() if not (r.going as Callable).is_null() else int(r.phase) == spawn_phase) and (int(r.sp.most_total) <= 0 or int(r.made) < int(r.sp.most_total)))
 	for r in _spawn_runs:
 		r.left -= dt
 		if r.busy or float(r.left) > 0.0:
@@ -5793,12 +5906,16 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 func _bodies_add(items: Array) -> void:
 	if items.is_empty() or hero == null or ambient == null or not ("bodies" in hero):
 		return
+	bodies_here().add(items)
+
+
+func bodies_here() -> Node:
 	if bodies == null or not is_instance_valid(bodies):
 		bodies = Bodies.new()
 		world.add_child(bodies)
 	bodies.ambient = ambient
 	hero.set("bodies", bodies)
-	bodies.add(items)
+	return bodies
 
 
 # (`begins`: also with nobody yet, when all come later)

@@ -91,6 +91,10 @@ What was found and is now a rule for every quest:
 - *A subzone's layer for a group.* A layer that a subzone lists under a condition not met is laid when only it holds an actor group the quest waits for (`quests.group_layers`). OURS.
 - *From tiles to other tiles.* The ship of quest 2128116 is three worlds (2128109, 2246822, 2294170) and no portal joins them; HYPOTHESIS: the game's server moves the hero. OURS: when all that is left of a phase lies in another world and no way of these tiles leads there, the hero is taken over after `quests.carried_after` seconds (4). The way out still leads to the world outside. Not seen in play.
 
+- *The way back between tiles.* A portal "to the world one came from" leads back into the tiles he came from when the phase wants him there (2420637, phase 279), else outside. OURS.
+- *A thing told by its actor alone.* A use that names an actor and no marker counts as hidden only when every marker of that actor is; then the first one's conditions are taken as held (2420635: the statues wait for a designers' variable). A used thing with no marker, after a phase that waited for a small quest's end, lies where that phase led (2498640). OURS.
+- *Rooms told by a group or an actor in a named set.* The rooms a quest leads through are also found in the named sets of the world's tiles (2241168, 2250741).
+
 *What stays unknown.* Records of group 83 are not in the game's files; only the dependency table tells what they list. Some list tiles and one "..._BPMS" set (HYPOTHESIS: the plan of a part laid by hand). Its markers are in the plan's own coordinates, and the places of the plan's tiles are in no file. So floor is laid under them (`11_dungeons.md`), but the rooms round them are not the game's.
 
 **QD4o. The game's own list of ways.** `global_markers` (group 21, `GlobalWaypointData.arGlobalMarkerActors`) names every portal with its marker set, its world and the one it leads to, and every start (`eGizmoType` 20) with its name, `dwEntranceName`, and place. It has what no other record tells:

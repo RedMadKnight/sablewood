@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <vector>
 #include <utility>
 
@@ -22,6 +23,7 @@ class TypeDefs;
 struct QuestProgress {
 	std::map<int32_t, std::pair<int, int>> quests;
 	std::map<int32_t, std::map<int, int>> counts;   // quest -> callback of its present step -> events had
+	std::set<int32_t> open;   // conditions held whatever they ask, on their own or as a part of condition_and
 };
 
 // How `have` stands to `asked` (eComparisonOp, eComp): 0 equal, 1 not equal, 2 less, 3 greater, 4 at most, 5 at least.

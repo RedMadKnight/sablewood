@@ -474,6 +474,7 @@ static func _read_plan(id: int, in_world := -1, entrance := 0) -> Dictionary:
 				zones.append(x)
 	var layers := PackedInt32Array()
 	var names := []
+	var listed := {}            # the sets the subzones list for this world
 	var other_worlds := {}      # sets the subzones list for other worlds only: not put down in this one
 	for zone in zones:
 		var z = JSON.parse_string(Game.storage.record_json(zone))
@@ -487,6 +488,7 @@ static func _read_plan(id: int, in_world := -1, entrance := 0) -> Dictionary:
 					continue
 				layers.append(_sno(w.get("snoMarkerSet")))
 				names.append(nm)
+				listed[_sno(w.get("snoMarkerSet"))] = true
 	# and every marker set the quest itself names (its people's layers, e.g. "(Frac_Prologue_Village_A)",
 	# are not among the subzone's)
 	var elsewhere := _sets_elsewhere(q, p.world)
@@ -522,6 +524,34 @@ static func _read_plan(id: int, in_world := -1, entrance := 0) -> Dictionary:
 					layers.append(ms)
 					names.append(nm)
 		break
+	# A set the quest names that another of these holds as a prefab stands there, turned and moved by its marker: put down by
+	# itself too it lay at its own numbers, near 0, 0 (847855, the holdout by the cairns that 547619 holds: half its ghosts
+	# came out 2 km away, and the quest's mark led there).
+	# Their markers are told to the quest from where they stand.
+	var held_read: Dictionary = Game.kept_as("held_sets_%d" % id, "2:%s:%s" % [str(layers).md5_text(), str(p.world)], func():
+		var known := {}
+		var all_held := {}
+		var marks := {}
+		for ms in layers:
+			var its: Array = Gates.held_sets(Game.storage, ms, known)
+			for one in its:
+				all_held[one] = true
+			var named := its.filter(func(one): return one in layers and not listed.has(one))
+			if named.is_empty():
+				continue
+			var d := Gates.blank()
+			Gates.collect(Game.storage, ms, Transform3D.IDENTITY, d)
+			for k in d.markers:
+				if int(String(k).get_slice(":", 0)) in named and not marks.has(k):
+					marks[k] = d.markers[k]
+		return {"held": all_held.keys(), "marks": marks})
+	var held: Array = held_read.held
+	for i in range(layers.size() - 1, -1, -1):
+		if layers[i] in held and not listed.has(layers[i]):
+			print("prologue: set %d %s stands in another as a prefab: not put down by itself" % [layers[i], names[i]])
+			layers.remove_at(i)
+			names.remove_at(i)
+	p["held_sets"] = held.filter(func(one): return not listed.has(one))
 	p.layers = layers
 	# every layer marker by "set:id" (quests name markers so)
 	var mk := {}
@@ -560,6 +590,7 @@ static func _read_plan(id: int, in_world := -1, entrance := 0) -> Dictionary:
 		var key := "%d:%d" % [int(m.layer), int(m.id)]
 		if not mk.has(key):
 			mk[key] = {"position": m.position, "sno": int(m.sno), "name": String(Game.storage.sno_info(int(m.sno)).get("name", ""))}
+	mk.merge(held_read.marks)
 	mk.merge(Gates.scene_markers(Game.storage, int(p.world), q))
 	p.markers = mk
 	# the conditions of its callbacks, and those that hide the ones it waits for (quest_conditions.gd)
@@ -605,7 +636,7 @@ func _start(p: Dictionary) -> void:
 	# the world that stood may be an earlier quest's (this one went on in it): its layers too
 	var with_saved := PackedInt32Array(p.layers)
 	for x in (place.get("layers", []) as Array):
-		if not (int(x) in with_saved):
+		if not (int(x) in with_saved) and not (int(x) in p.get("held_sets", [])):
 			with_saved.append(int(x))
 	p.layers = with_saved
 	var ws: Vector3 = place.get("from", p.start)
@@ -3267,9 +3298,9 @@ func _shots_every(every: float, folder: String) -> void:
 		var path := "%s/shot_%04d.png" % [folder, n[0]]
 		n[0] += 1
 		# made small and written beside the game: done here each picture held it for 200 to 450 ms
-		WorkerThreadPool.add_task(func():
+		Pool.let_run(func():
 			img.resize(img.get_width() / 2, img.get_height() / 2)
-			img.save_png(path), false, "a picture for a check")
+			img.save_png(path), "a picture for a check")
 		Game.part("a picture for a check", tp))
 
 
@@ -3278,6 +3309,7 @@ func _shots_every(every: float, folder: String) -> void:
 # elsewhere: until _opening is done with it), a loading screen stands over the view instead of a still, half-built frame. Its
 # picture is the game's own, picked at random (loading_pictures.gd).
 var _loading: CanvasLayer = null
+const Pool = preload("res://viewer/pool.gd")
 const LoadingPictures = preload("res://viewer/loading_pictures.gd")
 
 
@@ -3714,6 +3746,12 @@ func _on_groups_wanted(groups: Array, waves: bool, again := false) -> void:
 	if not _encounters.is_empty():
 		sets.push_front(_encounters.duplicate())
 	v.spawn_phase = int(who.current)
+	# a small quest's waves end with its own phase (848427, phase 5: ten ghosts, then those left are to fall)
+	var going := Callable()
+	if who.asks != null:
+		var small: WeakRef = weakref(who.asks)
+		var its := int(who.asks.current)
+		going = func(): return small.get_ref() != null and int(small.get_ref().current) == its
 	while who != null and is_instance_valid(who) and v != null and is_instance_valid(v) and v == view:
 		if v.spawn_groups(sets, groups, func(made):
 				if is_instance_valid(who):
@@ -3723,7 +3761,7 @@ func _on_groups_wanted(groups: Array, waves: bool, again := false) -> void:
 					who.things_placed(made)
 					who.monster_placed()
 					if (made as Array).is_empty() and not waves:
-						who.groups_missing(groups), waves):
+						who.groups_missing(groups), waves, going):
 			return
 		await get_tree().process_frame
 

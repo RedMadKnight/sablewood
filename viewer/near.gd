@@ -22,7 +22,12 @@ func refresh(list: Array) -> void:
 		_at = []
 		_at.resize(list.size())
 		_at.fill(null)
-	for n in list.size():
+	for n in list.size():      # (moved() for each, but for those that stand in their cell still)
+		var a: Dictionary = list[n]
+		if is_instance_valid(a.node) and a.radius <= WIDE:
+			var p: Vector3 = (a.node as Node3D).position
+			if _at[n] == Vector2i(floori(p.x / CELL), floori(p.y / CELL)):
+				continue
 		moved(n)
 
 

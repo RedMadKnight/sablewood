@@ -41,6 +41,9 @@ void fragment() {
 	// NORMAL is already right for a thing scaled unevenly or one of a MultiMesh
 	vec3 world_n = (INV_VIEW_MATRIX * vec4(mix(n, turned, weight_by_normal), 0.0)).xyz;
 	ALPHA = clamp((dot(normalize(world_n), dir) + bias) * power, 0.0, 1.0) * opacity;
+	if (ALPHA <= 0.0) {
+		discard;      // nothing of the layer here: no pictures looked up, no lights reckoned
+	}
 	ALBEDO = texture(layer2, UV * tiling).rgb * tint;
 	vec2 xy = own * (1.0 - overwrite) + slope(layer2_normal, UV * tiling, has_layer2_normal);
 	xy /= max(1.0, length(xy));

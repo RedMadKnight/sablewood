@@ -2471,6 +2471,7 @@ void SwStorage::set_quest_progress(Dictionary progress) {
 	sw::game::QuestProgress next = progress_of(progress);
 	std::lock_guard<std::mutex> lock(condition_lock_);
 	progress_ = std::move(next);
+	progress_.open = conditions_open_;
 	condition_cache_.clear();
 	use_progress_ = !progress_.quests.empty();
 }
@@ -2506,15 +2507,17 @@ bool SwStorage::condition_holds(int id) {
 void SwStorage::open_conditions(const PackedInt32Array &conditions) {
 	std::lock_guard<std::mutex> lock(condition_lock_);
 	conditions_open_ = std::set<int32_t>(conditions.ptr(), conditions.ptr() + conditions.size());
+	progress_.open = conditions_open_;
+	condition_cache_.clear();   // (one put together of two may hold now)
 }
 
 Dictionary SwStorage::conditions_with(const PackedInt32Array &conditions, Dictionary progress) {
 	Dictionary out;
-	const sw::game::QuestProgress with = progress_of(progress);
+	sw::game::QuestProgress with = progress_of(progress);
 	std::set<int32_t> open;
 	{
 		std::lock_guard<std::mutex> lock(condition_lock_);
-		open = conditions_open_;
+		open = with.open = conditions_open_;
 	}
 	for (int64_t i = 0; i < conditions.size(); ++i) {
 		const int32_t id = conditions[i];
@@ -2972,6 +2975,20 @@ bool SwStorage::vat_moves(int appearance) {
 	return false;
 }
 
+bool SwStorage::has_mark_or_ground(int appearance) {
+	auto s = sno();
+	if (!s || !defs_) return false;
+	try {
+		auto rec = s->record(appearance);
+		if (!rec) return false;
+		sw::game::RecordReader rr(*defs_);
+		return sw::game::has_mark_or_ground(*s, *defs_, sw::game::Appearance::from_record(appearance, "", rr.read_record(*rec, s->record_format_hash(appearance))));
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return false;
+}
+
 Dictionary SwStorage::vat_tracks(int appearance, int look, float fps, int keys) {
 	Dictionary d;
 	auto s = sno();
@@ -3227,6 +3244,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("skin_colors", "actor"), &SwStorage::skin_colors);
 	ClassDB::bind_method(D_METHOD("set_skin_color", "actor", "index"), &SwStorage::set_skin_color);
 	ClassDB::bind_method(D_METHOD("vat_moves", "appearance"), &SwStorage::vat_moves);
+	ClassDB::bind_method(D_METHOD("has_mark_or_ground", "appearance"), &SwStorage::has_mark_or_ground);
 	ClassDB::bind_method(D_METHOD("vat_tracks", "appearance", "look", "fps", "keys"), &SwStorage::vat_tracks);
 	ClassDB::bind_method(D_METHOD("animation_clip", "id", "appearance", "permutation"), &SwStorage::animation_clip, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("texts", "id"), &SwStorage::texts);

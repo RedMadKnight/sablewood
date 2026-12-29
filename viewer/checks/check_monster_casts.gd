@@ -234,6 +234,7 @@ func _ready() -> void:
 			kept = kept and int(each.get(int(w.actor), 0)) <= int(w.most)
 		_say(kept and placed.all(func(o): return int(o.get("summoned_by", 0)) == (a.node as Node3D).get_instance_id()), "of each kind no more than its record allows: %s" % [each])
 		_say(placed.any(func(o): return o.has("fight") and String(o.fight.state) != "idle"), "those called fight")
+		_say(c.casts._room(c, a.merged({"summoned_by": 0, "summons_made": 0}, true), m, {0: 0}) > 0 and c.casts._room(c, a.merged({"summoned_by": 1, "summons_made": 0}, true), m, {0: 0}) == 0, "one that was called calls nobody")
 		var had: int = hero.experience
 		c.strike(placed[0], {"scalar": 1e9, "damage_type": 0}, 1)
 		if not placed[0].get("dead", false):

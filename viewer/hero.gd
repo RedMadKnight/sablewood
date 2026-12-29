@@ -899,11 +899,12 @@ func _on_grid_changed() -> void:
 		go_to(far_target, true)
 
 
+const Pool = preload("res://viewer/pool.gd")
 const FarWay = preload("res://viewer/far_way.gd")
 var _far_way := FarWay.new()
 
 # The place in the grid that lies farthest along the way the world's map shows (far_way.gd), or farthest straight
-# towards the target where the map shows none; null when there is none, false while the way is being looked for.
+# towards the target where the map shows none; null when there is none, false while the way is being looked for or the scene ahead is read.
 func _far_place(target: Vector3):
 	if _far_way.to != target or _far_way.ready and not _far_way.route.is_empty() and _far_way.near(Vector2(position.x, position.y)) < 0:
 		if not _far_way.found.is_connected(_on_grid_changed):
@@ -925,6 +926,8 @@ func _far_place(target: Vector3):
 		i += 4
 	if best != null and Vector2(best.x, best.y).distance_to(Vector2(position.x, position.y)) > 1.0:
 		return best
+	if far_ahead != Vector3.INF:
+		return false      # at the edge of what stands, and the way goes on: he waits for the scene ahead (asked again with its grid)
 	var d := target - position
 	var n := int(d.length() / FAR_STEP)
 	for k in range(n, 0, -1):
@@ -956,7 +959,27 @@ func go_to(target: Vector3, far := false) -> void:
 	# (Nevesk's Vani and Oswen by the stocks, 0.8 m over the square), and the game's hero talks from
 	# where he can stand, within the NPC's interact distance: the search that finds the target
 	# closed gives the way to the nearest place by it.
-	_ask_way({"targets": [target], "near_by": _as_near(target), "to": target})
+	_ask_way({"targets": [target], "near_by": _as_near(target), "to": target, "round": far})
+
+
+# The ground that stands leads only to a place some way off a quest's target (the ledge over a hollow, its way in behind a
+# scene not read yet: 521681, phase 25): the world's map tells the way round, as to a target far off. OURS (rule
+# play.round_from: from how many metres off). False: the map knows none either, or it was tried on this very grid.
+var _no_round := {}
+func _go_round(target: Vector3) -> bool:
+	if chunks == null or (chunks.world_chunks as Array).is_empty() \
+			or not _no_round.is_empty() and _no_round.grid == _grid_no() and (_no_round.to as Vector3).distance_to(target) < 1.0:
+		return false
+	var f = _far_place(target)
+	if f == null or f is Vector3 and _far_way.route.is_empty():
+		_no_round = {"to": target, "grid": _grid_no()}
+		return false
+	far_target = target
+	if f is bool:
+		_drop_way()      # asked again when the way is there, or the scene ahead (_on_grid_changed)
+	else:
+		_ask_way({"targets": [f], "far": true, "round": true, "near_by": position.distance_to(f), "to": target})
+	return true
 
 
 # How far from a target that nothing leads to he may still be brought: OURS, anywhere nearer to it than he stands
@@ -1096,7 +1119,7 @@ func _start_way(q: Dictionary) -> void:
 	var grid = storage
 	var finder = HeroWay
 	var out := []
-	_way_jobs.append({"q": q, "out": out, "task": WorkerThreadPool.add_task(func(): out.append(finder.find(grid, q)), false, "the hero's way")})
+	_way_jobs.append({"q": q, "out": out, "task": Pool.add(func(): out.append(finder.find(grid, q)), "the hero's way")})
 
 
 # Every frame: a way that was found is taken, unless another was asked for since.
@@ -1104,9 +1127,9 @@ func _way_tick() -> void:
 	for i in range(_way_jobs.size() - 1, -1, -1):
 		var job: Dictionary = _way_jobs[i]
 		if job.task >= 0:
-			if not WorkerThreadPool.is_task_completed(job.task):
+			if not Pool.ended(job.task):
 				continue
-			WorkerThreadPool.wait_for_task_completion(job.task)
+			Pool.take(job.task)
 		_way_jobs.remove_at(i)
 		if _way_waits and job.q.no == _way_no and not (job.out as Array).is_empty():
 			_way_waits = false
@@ -1122,7 +1145,7 @@ func _way_tick() -> void:
 func _exit_tree() -> void:
 	for job in _way_jobs:
 		if job.task >= 0:
-			WorkerThreadPool.wait_for_task_completion(job.task)
+			Pool.take(job.task)
 			job.task = -1
 
 
@@ -1144,6 +1167,15 @@ func _take_way(r: Dictionary, q: Dictionary) -> void:
 		var end: Vector3 = found[-1] if not found.is_empty() else position
 		if _far_way.shut_gap(Vector2(position.x, position.y), Vector2(there.x, there.y), Vector2(end.x, end.y)):
 			go_to(q.to, true)
+			return
+	if q.get("round", false):
+		if q.get("far", false):
+			if far_ahead == Vector3.INF:   # the whole way stands, and he does not come there: as near as he can
+				_no_round = {"to": q.to, "grid": _grid_no()}
+				go_to(q.to, true)
+				return
+		elif not r.get("reached", true) and found.size() >= 2 and found[-1].distance_to(q.to) > Rules.num("play.round_from", 5.0) and _go_round(q.to):
+			print("hero: what stands leads only to %.1f m from %s; the world's map is asked for the way round" % [found[-1].distance_to(q.to), q.to])
 			return
 	path = found
 	path_i = 1
@@ -1423,11 +1455,11 @@ func _out_of_one(a: Dictionary, p: Vector3) -> Vector3:
 
 
 # The actor whose body holds `p`, or null.
-func _body_at(p: Vector3, slack: float):
+func _body_at(p: Vector3, slack: float, but = null):
 	if ambient == null:
 		return null
 	for a in ambient.actors:
-		if not (a.node as Node3D).visible:
+		if not (a.node as Node3D).visible or is_same(a, but):
 			continue
 		var o: Vector3 = (a.node as Node3D).position
 		if Vector2(p.x - o.x, p.y - o.y).length() < float(a.radius) + radius + slack and absf(p.z - o.z) <= 2.0 \
@@ -1617,6 +1649,11 @@ func _path_step(dt: float) -> bool:
 	if position.distance_to(was) < speed * pace * dt * 0.2 or not _comes_nearer(dt):
 		stuck += dt
 		var who = _body_at(position, 0.1)
+		# a closed door beside him that his way leads away from does not hold him: another does (one of the ghosts round
+		# him at the chamber's door, 521681 phase 30, where he stood till he was let go)
+		if who != null and who.get("door", false) and not who.get("opened", false) and path_i < path.size() \
+				and Vector2(path[path_i].x - position.x, path[path_i].y - position.y).dot(Vector2((who.node as Node3D).position.x - position.x, (who.node as Node3D).position.y - position.y)) <= 0.0:
+			who = _body_at(position, 0.1, who)
 		# round it where there is room (asked once each time he is held up); a closed door is no
 		# body to walk round
 		if not _round_asked and stuck > Rules.num("play.walk_round_after", 0.15):
@@ -1651,6 +1688,11 @@ func _path_step(dt: float) -> bool:
 					interacted.emit(who)
 				path = keep
 				path_i = keep_i
+				return false
+			# the barrier of a boss's fight (barriers.gd) is not passed while it stands
+			if controlled and who != null and who.get("barrier", false):
+				print("hero: the way ends at a barrier at %s" % _middle(who).snapped(Vector3.ONE * 0.1))
+				path_i = path.size()
 				return false
 			if who != null and bodies != null:
 				who = bodies.wake(who)   # one that a blow destroys is an actor from here on

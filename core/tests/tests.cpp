@@ -828,6 +828,13 @@ static void test_appearance() {
 		CHECK(game::is_empty_shell(hollow));
 		hollow.shader = "hero_opaque";
 		CHECK(!game::is_empty_shell(hollow));
+		CHECK(!game::is_invisible(hollow));
+		hollow.shader = "prop_highlight_only";
+		CHECK(game::is_invisible(hollow));
+		hollow.shader = "scene_def_global_vtex_defaultGBuff";
+		CHECK(game::is_invisible(hollow));
+		hollow.bare = false;   // one with pictures of its own is drawn
+		CHECK(!game::is_invisible(hollow));
 	}
 	game::DrawMaterial dop;
 	game::shader_draw_mode("prop_def_gbuff_basic", dop);
@@ -1927,6 +1934,23 @@ static void test_dungeon_rooms() {
 		Layout l = Generator({hall}, one).run(1);
 		CHECK(l.ok && l.placed.size() == 1 && l.placed[0].variant == 1);
 	}
+	// three rooms with an exit on every side: the ways the path has not at them are opened
+	{
+		std::vector<Tile> cross(tiles.begin(), tiles.begin() + 19);
+		for (int32_t id : {700, 701, 702}) {
+			Tile t;
+			t.id = id, t.name = "x" + std::to_string(id), t.mask = 15, t.role = Role::Poi, t.pool = id, t.must = true;
+			cross.push_back(t);
+		}
+		Params q;
+		q.rooms = {{700, 0, 0, 1}, {701, 0, 0, 2}, {702, 0, 0, 3}};
+		for (uint64_t seed = 1; seed <= 8; ++seed) {
+			Layout l = Generator(cross, q).run(seed);
+			std::set<int> stand;
+			for (auto &pl : l.placed) stand.insert(pl.variant);
+			CHECK(l.ok && l.bad_joints == 0 && l.open_exits == 0 && stand.size() == 4);
+		}
+	}
 	// two sets of tiles, each in a part of its own: they meet in the tile made for it, on its right sides, or not at all;
 	// a room one comes to by a portal alone stands by itself
 	{
@@ -1963,6 +1987,12 @@ static void test_dungeon_rooms() {
 // A callback's count in a condition: in its own step alone, and by the comparison asked for.
 static void test_condition_callbacks() {
 	auto holds = [](const char *text, const game::QuestProgress &p) { return game::condition_tree_holds(json::parse(text, std::strlen(text)), p); };
+	{	// a variable of the server's is not set, and one asked not to be holds
+		const char *unset = R"({"__type":"AllLogicSubcondition","arConditions":[{"__type":"GameVariableIsSetSubcondition","bNegate":1},{"__type":"PrivateGameSubcondition"}]})";
+		CHECK(holds(unset, {}));
+		CHECK(!holds(R"({"__type":"GameVariableIsSetSubcondition","bNegate":0})", {}));
+		CHECK(holds(R"({"__type":"PlayerVariableIsSetSubcondition","bNegate":1})", {}));
+	}
 	const char *had = "{\"__type\": \"QuestCallbackSubcondition\", \"bNegate\": 0, \"snoQuest\": 7, \"nStepUID\": 3, \"nCallbackUID\": 9, \"eComp\": 0, \"nCount\": 1}";
 	const char *none = "{\"__type\": \"QuestCallbackSubcondition\", \"bNegate\": 0, \"snoQuest\": 7, \"nStepUID\": 3, \"nCallbackUID\": 9, \"eComp\": 2, \"nCount\": 1}";
 	const char *yet = "{\"__type\": \"QuestCallbackSubcondition\", \"bNegate\": 1, \"snoQuest\": 7, \"nStepUID\": 3, \"nCallbackUID\": 9, \"eComp\": 0, \"nCount\": 1}";
