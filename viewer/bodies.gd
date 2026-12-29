@@ -93,6 +93,17 @@ func near(p: Vector3) -> Array:
 	return all.filter(func(b): return is_instance_valid(b.node) and (b.node as Node3D).visible and absf(p.z - b.at.z) <= 2.0)
 
 
+## One listed at once, and let go of again (barriers.gd).
+func put(b: Dictionary) -> void:
+	for c in _cells_of(b):
+		(_cells.get_or_add(c, []) as Array).append(b)
+	_count += 1
+
+
+func drop(b: Dictionary) -> void:
+	_drop(b)
+
+
 func _drop(b: Dictionary) -> void:
 	for c in _cells_of(b):
 		if _cells.has(c):

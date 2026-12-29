@@ -1251,6 +1251,7 @@ func _lay_on_hero(a: Dictionary, atk: Dictionary, level: int, state: Dictionary)
 
 
 # The bodies with states show them (state_looks.gd).
+var also_seen := []      # others whose effects it draws: the barriers that stand (scenes.gd)
 func _look(dt: float) -> void:
 	var bodies := []
 	if hero is Node3D and on_hero.has("states"):
@@ -1260,7 +1261,7 @@ func _look(dt: float) -> void:
 			if a.has("states") and States.stunned(a):
 				_stand(a)
 			bodies.append([a, a.node, int(a.get("actor", -1)), false, float(a.get("radius", 0.45))])
-	looks.tick(ambient, bodies + missiles.bodies(), dt)
+	looks.tick(ambient, also_seen + bodies + missiles.bodies(), dt)
 	_expect_in -= dt
 	if _expect_in <= 0.0:
 		_expect_in = 1.0

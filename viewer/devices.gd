@@ -39,6 +39,7 @@ const Rules = preload("res://viewer/rules.gd")
 const Reading = preload("res://viewer/reading.gd")
 const Gems = preload("res://viewer/gems.gd")
 const GameText = preload("res://viewer/game_text.gd")
+const Barriers = preload("res://viewer/barriers.gd")
 
 const FAMILIES := {"ChestGizmoData": "chest", "PvPChestGizmoData": "chest", "QuestChestGizmoData": "chest",
 	"UniqueOperatorChestGizmoData": "chest", "EventRewardChestGizmoData": "chest", "ShrineGizmoData": "shrine",
@@ -92,6 +93,7 @@ var _wanted := {}            # actors asked about and not read yet
 var _reading := false
 var _in_play := false        # tick() is given the game: the worker reads
 var _queue: Array = []       # chests whose goods are not drawn yet
+var barriers := Barriers.new()     # those of the bosses' fights: read here with the marker sets, scenes.gd ticks them
 var _drawing := false
 var _look_in := 0.0
 
@@ -108,13 +110,14 @@ func _init(p_storage) -> void:
 ## `known`: known() of the devices it is for, taken on the main thread before the job; what is in it is not read again.
 static func read(st, layouts: Array, p_world := -1, known := {}) -> Dictionary:
 	var texts: Dictionary = (known.get("texts", {}) as Dictionary).duplicate()
-	var out := {"places": [], "facts": {}, "texts": texts}
+	var out := {"places": [], "facts": {}, "texts": texts, "barriers": []}
 	var sets := {}
+	var walls := {}      # actor -> barriers.gd read_actor
 	for l in layouts:
 		var c: Dictionary = l.get("chunk", {})
 		var at := Transform3D(Basis(c.get("rotation", Quaternion.IDENTITY) as Quaternion), c.get("position", Vector3.ZERO) as Vector3)
 		for layer in l.get("layers", []):
-			_collect(st, int(layer.get("marker_set", -1)), at, [], sets, 0, out.places)
+			_collect(st, int(layer.get("marker_set", -1)), at, [], sets, 0, out.places, func(m, b, xf, conds): _barrier(st, m, b, xf, conds, walls, out.barriers))
 	if p_world > 0:
 		out.places.append_array(world_waypoints(st, p_world))
 	var had: Dictionary = known.get("facts", {})
@@ -127,14 +130,29 @@ static func read(st, layouts: Array, p_world := -1, known := {}) -> Dictionary:
 	return out
 
 
-static func _collect(st, set_sno: int, at: Transform3D, shown_if: Array, sets: Dictionary, depth: int, out: Array) -> void:
+# A marker of an actor group: the barrier of a boss's fight, or anything else. (Only an actor of eActorType 4 is asked for.)
+static func _barrier(st, m: Dictionary, b: Dictionary, xf: Transform3D, shown_if: Array, known: Dictionary, out: Array) -> void:
+	var actor := _sno(m.snoname)
+	if int(b.get("eActorType", -1)) != Barriers.SERVER_PROP:
+		return
+	if not known.has(actor):
+		known[actor] = Barriers.read_actor(st, actor)
+	if (known[actor] as Dictionary).is_empty():
+		return
+	var conds := shown_if.duplicate()
+	_add_condition(conds, _first(b.get("ptServerData")).get("snoPhasingVisibilityCondition"))
+	out.append({"actor": actor, "position": xf.origin, "rotation": xf.basis.get_rotation_quaternion(), "scale": xf.basis.get_scale() * _vec(m.get("vecScale"), Vector3.ONE), "shown_if": conds}.merged(known[actor]))
+
+
+static func _collect(st, set_sno: int, at: Transform3D, shown_if: Array, sets: Dictionary, depth: int, out: Array, grouped := Callable()) -> void:
 	if set_sno <= 0:
 		return
 	if not sets.has(set_sno):
 		var text: String = st.record_json(set_sno)
+		var some_group := RegEx.create_from_string("\"arActorGroups\":\\s*\\[\\s*[^\\]\\s]")
 		var kinds := RegEx.create_from_string("\"eGizmoType\":\\s*(?:%s)\\b" % "|".join(NUMBERS.map(func(n): return str(n))))
 		# (most sets hold none of it and are not parsed)
-		var rec = JSON.parse_string(text) if text.contains("MarkerPrefabData") or kinds.search(text) != null else null
+		var rec = JSON.parse_string(text) if text.contains("MarkerPrefabData") or kinds.search(text) != null or some_group.search(text) != null else null
 		sets[set_sno] = rec if rec is Dictionary else null
 	if sets[set_sno] == null:
 		return
@@ -149,12 +167,14 @@ static func _collect(st, set_sno: int, at: Transform3D, shown_if: Array, sets: D
 		var group := int(m.snoname.get("group", -1))
 		var number := int(b.get("eGizmoType", -1))
 		var kind := String(b.get("__type", ""))
+		if grouped.is_valid() and sno > 0 and kind == "MarkerActorData" and group == GROUP_ACTORS and str(_first(b.get("ptServerData")).get("arActorGroups", [])) != "[]":
+			grouped.call(m, b, at * _transform(m.get("transform")), conds)
 		if sno <= 0 or not ((kind == "MarkerPrefabData" and group == GROUP_SETS) or (kind == "MarkerActorData" and group == GROUP_ACTORS and number in NUMBERS)):
 			continue
 		var xf := at * _transform(m.get("transform"))
 		if group == GROUP_SETS:
 			if depth < Rules.whole("world.prefab_depth", 4):
-				_collect(st, sno, xf * Transform3D(Basis.from_scale(_vec(m.get("vecScale"), Vector3.ONE)), Vector3.ZERO), conds, sets, depth + 1, out)
+				_collect(st, sno, xf * Transform3D(Basis.from_scale(_vec(m.get("vecScale"), Vector3.ONE)), Vector3.ZERO), conds, sets, depth + 1, out, grouped)
 			continue
 		if number == GIZMO_WAYPOINT:
 			continue      # the global list has them all, with the level area that names each (world_waypoints)
@@ -375,6 +395,7 @@ func forget(p_world: int) -> void:
 
 ## What read() gave. A place read twice (a chunk that came back) is one.
 func add(r: Dictionary) -> void:
+	barriers.add(r.get("barriers", []))
 	_facts.merge(r.get("facts", {}))
 	_texts.merge(r.get("texts", {}))
 	for p in r.get("places", []):

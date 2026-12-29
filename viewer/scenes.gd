@@ -2340,6 +2340,9 @@ func _process(delta: float) -> void:
 	_walk(delta)
 	if combat != null and hero != null and is_instance_valid(ambient):
 		combat.tick(delta)
+		if devices != null:
+			devices.barriers.tick(self, delta, func(c): return Game.storage.condition_holds(c))
+			combat.also_seen = devices.barriers.bodies()
 	tf = Game.part("the walk and the fight", tf)
 	if hero != null and world != null:
 		_cut_tick(delta)
@@ -5789,12 +5792,16 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 func _bodies_add(items: Array) -> void:
 	if items.is_empty() or hero == null or ambient == null or not ("bodies" in hero):
 		return
+	bodies_here().add(items)
+
+
+func bodies_here() -> Node:
 	if bodies == null or not is_instance_valid(bodies):
 		bodies = Bodies.new()
 		world.add_child(bodies)
 	bodies.ambient = ambient
 	hero.set("bodies", bodies)
-	bodies.add(items)
+	return bodies
 
 
 # (`begins`: also with nobody yet, when all come later)

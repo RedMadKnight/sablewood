@@ -1646,6 +1646,11 @@ func _path_step(dt: float) -> bool:
 				path = keep
 				path_i = keep_i
 				return false
+			# the barrier of a boss's fight (barriers.gd) is not passed while it stands
+			if controlled and who != null and who.get("barrier", false):
+				print("hero: the way ends at a barrier at %s" % _middle(who).snapped(Vector3.ONE * 0.1))
+				path_i = path.size()
+				return false
 			if who != null and bodies != null:
 				who = bodies.wake(who)   # one that a blow destroys is an actor from here on
 			# no way round a thing that breaks (a barricade, a barrel: its record takes no life, a blow
