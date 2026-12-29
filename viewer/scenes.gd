@@ -3884,12 +3884,14 @@ func _far_given() -> void:
 # The chunk and the walk grid come last in a frame, and cells and actors handed the worker to one another: of 23 s in
 # which a chunk was read it had the worker for 3.5, of 26 s of a walk grid 5.4. So while the ground has work, after
 # each job of a cell or of actors the next is the ground's; the two take turns for what is between its jobs; and while
-# the walk grid is missing where the hero comes to (_grid_urgent) the ground alone has the worker. Ours.
+# the walk grid is missing where the hero comes to (_grid_urgent), or the ground itself is there or in the picture
+# (_look_urgent: he ran over nothing while objects and actors were read for 21 of 27 s), the ground alone has the worker. Ours.
 var GROUND_TURNS: bool:
 	get: return Rules.flag("load.ground_turns", true)
 var _ground_turn := false      # cells or actors had the worker last
 var _cells_last := false       # of those two it was the cells
 var _grid_urgent := false      # a chunk he comes to within AHEAD_SECONDS cannot be walked yet
+var _look_urgent := false      # such a one, or one the camera may see, does not stand yet
 
 
 # The walk grid has work: a build, one to begin, or a chunk to lay ahead.
@@ -3904,7 +3906,8 @@ func _ground_shares() -> bool:
 
 # Whether cells and actors leave the worker to the ground now.
 func _ground_has_turn() -> bool:
-	return _ground_shares() and (_ground_turn or (_grid_urgent and _grid_works()))
+	return _ground_shares() and (_ground_turn or (_grid_urgent and _grid_works())
+		or (_look_urgent and (_chunk_reading or _ground_due != NOTHING_DUE)))
 
 
 # Whether a cell is far (FAR_FROM) and has models to read. Not while the worker reads cells: it writes _stream_models.
@@ -4272,6 +4275,7 @@ func _chunk_stream(delta: float) -> void:
 	if chunks_hold:
 		_chunk_urgent = false
 		_grid_urgent = false
+		_look_urgent = false
 		_ahead_due = -1
 		_ground_due = NOTHING_DUE
 		return
@@ -4464,7 +4468,7 @@ func _chunk_tick() -> void:
 		_chunk_job.idle = GRID_GAP   # somebody has the turn left for them: the read goes on after it
 		return
 	_chunk_job.idle += 1
-	if int(_chunk_job.idle) > GRID_GAP:
+	if int(_chunk_job.idle) > (mini(GRID_GAP, 1) if _look_urgent and GROUND_TURNS else GRID_GAP):
 		_chunk_stretch()
 
 
@@ -5224,6 +5228,7 @@ var _ahead_bad := {}           # those whose layout cannot be read: their look's
 # What of the ground he comes to cannot be walked yet, looked at with his way (_heading).
 func _ahead_look(p: Vector2) -> void:
 	_grid_urgent = false
+	_look_urgent = false
 	_ahead_due = -1
 	var best := AHEAD_SECONDS
 	var unseen := INF   # until he comes to one that can be walked and does not stand
@@ -5231,6 +5236,8 @@ func _ahead_look(p: Vector2) -> void:
 		if _chunk_bad.has(i) or _chunk_dist(world_chunks[i], p) > CHUNK_NEAR or (_chunks.has(i) and _grid_under(i)):
 			continue
 		var t := _arrival(world_chunks[i], p)
+		if not _chunks.has(i) and (t < AHEAD_SECONDS or _chunk_seen(i)):
+			_look_urgent = true
 		if t >= AHEAD_SECONDS:
 			continue
 		if _grid_under(i):
@@ -5241,9 +5248,9 @@ func _ahead_look(p: Vector2) -> void:
 		if t < best and GRID_AHEAD and not _chunks.has(i) and not _early_there.has(i) and not _ahead_bad.has(i) and (_early_asked.has(i) or not GRID_KEPT):
 			best = t
 			_ahead_due = i
-	# (four grids one after another kept the look of the chunk he ran on back for 35 s: that look goes before the grid
-	# of one he comes to later, while there is half the time left for it)
-	if unseen < best and best > AHEAD_SECONDS * 0.5:
+	# Of one chunk the grid comes first, but the look of one he comes to sooner goes before the grid of the next: four grids
+	# one after another kept the look of the chunk he ran on back for 35 s, and with a grid laid under him he ran on over nothing.
+	if unseen < best:
 		_ahead_due = -1
 
 
@@ -6239,6 +6246,7 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 	_ahead_bad = {}
 	_ground_turn = false
 	_grid_urgent = false
+	_look_urgent = false
 	_store_left = false
 	_store_more()
 	_head_at = Vector2.INF
