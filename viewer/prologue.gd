@@ -797,6 +797,10 @@ func _opening() -> void:
 	_step("the rest of the things' setup")
 	var built := Time.get_ticks_msec()
 	await get_tree().process_frame
+	await _weather_stands()
+	if view == null or not is_instance_valid(view) or view.hero == null or not is_instance_valid(view.hero):
+		return
+	_step("the weather")
 	await _followers_ahead()      # (not earlier: the screens of the world before are gone only now)
 	await get_tree().process_frame
 	if view == null or not is_instance_valid(view) or view.hero == null or not is_instance_valid(view.hero):
@@ -2361,9 +2365,32 @@ func _weather_tick() -> void:
 	_weather_now()
 
 
-func _weather_now() -> void:
+# The weather's light is put on under the loading picture, in every world the hero comes to. What is read ahead with the
+# quest's plan is the weather of the area the quest names; in the area a saved hero stands in, or in a world of tiles, it
+# was asked for only once the picture had gone, waited 13 to 23 s behind the panels' and the pictures' reading, and until
+# then the world stood in the viewer's own light, with no fog. Read here, not by a job: in the worker's one free moment
+# (its next job is taken in the same frame); those who go with the hero are read in the same turn, after it.
+func _weather_stands() -> void:
+	while Game.busy:
+		Game.wanted = true
+		await Game.first_turn
 	if view == null or not is_instance_valid(view):
 		return
+	var of := _weather_place()
+	if _weather_known(of) == null:
+		_weather_learn(of[0], of[1], of[2], tiles.get("chunks", []))
+	_weather_now()
+
+
+static func _weather_known(of: Array):
+	_weather_lock.lock()
+	var known = _weather_facts.get(of)
+	_weather_lock.unlock()
+	return known
+
+
+# Whose weather it is: [level area, world of tiles or -1, quest].
+func _weather_place() -> Array:
 	var la_id := int(plan.get("level_area", -1))
 	var world := int(tiles.world) if not tiles.is_empty() else -1
 	# in the open world: of the area he stands in (a quest may name none: 535877)
@@ -2371,16 +2398,23 @@ func _weather_now() -> void:
 		var here := int(view.area_sound.area_at((view.hero as Node3D).position))
 		if here > 0:
 			la_id = here
-	var of := int(quest)
+	return [la_id, world, int(quest)]
+
+
+func _weather_now() -> void:
+	if view == null or not is_instance_valid(view):
+		return
+	var of := _weather_place()
 	var chunks: Array = tiles.get("chunks", [])
-	_weather_lock.lock()
-	var known = _weather_facts.get([la_id, world, of])
-	_weather_lock.unlock()
+	var known = _weather_known(of)
 	if known == null:
 		_flakes = {}
-		# not read yet: the worker reads it, now or as soon as its job ends, then it is put on
-		if not Game.run(func(): _weather_learn(la_id, world, of, chunks), func(_r): _weather_again()) and not Game.busy_changed.is_connected(_weather_turn):
-			Game.busy_changed.connect(_weather_turn)
+		# not read yet: the worker reads it, now or in its first free turn (told of its end with all the others, the
+		# weather found it taken again each time), then it is put on
+		if not Game.run(func(): _weather_learn(of[0], of[1], of[2], chunks), func(_r): _weather_again()):
+			Game.wanted = true
+			if not Game.first_turn.is_connected(_weather_again):
+				Game.first_turn.connect(_weather_again, CONNECT_ONE_SHOT)
 		return
 	if (known as Dictionary).is_empty():
 		return
@@ -2406,8 +2440,6 @@ func _weather_turn(on: bool) -> void:
 			_flakes = {}
 		else:
 			Game.busy_changed.connect(_weather_turn)      # another job has begun already
-		return
-	_weather_again()
 
 
 func _weather_again() -> void:
