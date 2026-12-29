@@ -68,6 +68,7 @@
 	"effects.blend_unlit_distort_default": {"value": false, "text": "Efekty: falowanie świecących płaszczyzn z domyślną siłą programu cieniującego tam, gdzie materiał jej nie podaje; wyłączone: takie płaszczyzny nie falują."},
 	"effects.ghosts": {"value": true, "text": "Efekty: zjawy rysowane jako przezroczyste, świecące na krawędziach (wyłączone: jak zwykłe postacie)."},
 	"effects.ghost_light": {"value": 0.8, "min": 0, "max": 4, "step": 0.05, "text": "Efekty: jasność ciała zjaw (bez świecących krawędzi)."},
+	"effects.volume_alpha": {"value": 1.0, "min": 0, "max": 4, "step": 0.05, "text": "Efekty: mnożnik krycia brył mgły (sale magów); 1: jak w materiale."},
 	"effects.ghost_alpha": {"value": 0.6, "min": 0, "max": 1, "step": 0.01, "text": "Efekty: największe krycie zjaw."},
 	"effects.blend_unlit_alpha_multiplier": {"value": true, "text": "Efekty: świecące płaszczyzny z kryciem zapisanym w materiale (alpha multiplier)."},
 	"effects.vertex_fade": {"value": true, "text": "Efekty: przezroczyste powierzchnie (para, chmury, płomienie) gasną ku brzegom tak, jak mówią wierzchołki ich siatki; wyłączone: kończą się ostrą krawędzią."},

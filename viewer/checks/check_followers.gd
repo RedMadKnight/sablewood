@@ -108,6 +108,20 @@ func _initialize() -> void:
 	_is("the place is still to be reached", r._own_doing(8), false)
 	r.counts = {int(r.phases[8].arCallbackSets[0].arCallbacks[0].dwUID): 1}
 	_is("it is reached", r._own_doing(8), true)
+	# the mark over one whom the phase sends somewhere goes with him
+	var walker := Node3D.new()
+	r.markers = {"1:2": {"position": Vector3(5, 0, 0), "sno": 9, "name": ""}}
+	r.indicators = [Vector3(1, 1, 1), Vector3(5, 0, 0)]
+	r._walkers = {"1:2": {"node": walker}}
+	for x in [6.0, 7.0]:
+		walker.position = Vector3(x, 0, 0)
+		r._follow_led()
+	_is("the mark goes with the walker", r.indicators, [Vector3(1, 1, 1), Vector3(7, 0, 0)])
+	r.indicators = [Vector3(5, 0, 0)]
+	r._follow_led()
+	_is("and after the marks were set anew", r.indicators, [Vector3(7, 0, 0)])
+	r._walkers = {}
+	walker.free()
 	r.free()
 	# a companion told to stand while he comes down a ledge: his way is at its end then
 	var A = load("res://viewer/ambient.gd").new()

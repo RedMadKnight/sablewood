@@ -717,8 +717,20 @@ func _path_goes(dt: float) -> void:
 	_post(9, {"marker": who, "string": String(there.to)})
 
 
-# the quest mark follows a leading person
+# the quest mark follows a leading person, and one the phase sends somewhere ("follow Donan", 577819, phase 118): it stood
+# where he had set out from till he was there
+var _walk_marks := {}      # the walker's marker -> where the mark over him was last put
 func _follow_led() -> void:
+	for who in _walkers:
+		var a: Dictionary = _walkers[who]
+		if not is_instance_valid(a.get("node")) or not markers.has(who):
+			continue
+		var i := indicators.find(_walk_marks.get(who, markers[who].position))
+		if i < 0:      # (the marks were set anew meanwhile)
+			i = indicators.find(markers[who].position)
+		if i >= 0:
+			indicators[i] = (a.node as Node3D).position
+			_walk_marks[who] = indicators[i]
 	if _led_uid == current and current >= 0 and not _led.is_empty() and is_instance_valid(_led.node) and not indicators.is_empty():
 		indicators = [(_led.node as Node3D).position]
 
@@ -827,19 +839,28 @@ func _sent_to(cb: Dictionary) -> Array:
 # OURS (the game's server walks them): each such person sets out as the phase begins. The event is posted when they are
 # there; where no way leads there, or nobody stands at the marker, when the hero is (_process).
 var _walkers := {}      # the person's marker -> the actor on their way
-func _send(uid: int) -> void:
-	_walkers = {}
+var _unsent := 0.0      # seconds till those who did not stand there yet are looked for again (0: nobody is missing)
+func _send(uid: int, again := false) -> void:
+	if not again:
+		_walkers = {}
+		_walk_marks = {}
+	_unsent = 0.0
 	if hero == null or hero.get("ambient") == null:
 		return
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			var to := _sent_to(cb)
-			if to.is_empty() or _walkers.has(to[0]) or not markers.has(to[0]) or not markers.has(to[1]):
+			if to.is_empty() or _walkers.has(to[0]) or not markers.has(to[0]) or not markers.has(to[1]) \
+					or (again and int(counts.get(int(cb.dwUID), 0)) > 0):
 				continue
 			var who: String = to[0]
 			var place: String = to[1]
 			var a: Dictionary = hero.ambient.actor_at(markers[who].position, LED_MARKER)
 			var dest: Vector3 = markers[place].position
+			if a.is_empty():      # (after a saved game is loaded the people come later than the phase)
+				_unsent = 1.0
+				if again:
+					continue
 			if a.is_empty() or not hero.ambient.lead(a, dest):
 				print("quest: phase %d: %s does not walk to %s, %s" % [uid, who, place, "nobody stands there" if a.is_empty() else "no way"])
 				continue
@@ -3029,6 +3050,10 @@ func _process(_dt: float) -> void:
 		return
 	var at: Vector3 = hero.position
 	_phase_time += _dt
+	if _unsent > 0.0:
+		_unsent -= _dt
+		if _unsent <= 0.0:
+			_send(current, true)
 	if _time_told():
 		return
 	_look51 = 0.25 if _look51 <= 0.0 else _look51 - _dt

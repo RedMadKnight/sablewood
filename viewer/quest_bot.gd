@@ -530,6 +530,8 @@ func _goal(hero, r) -> Dictionary:
 		var mk: String = r._marker_of(cb)
 		if mk != "" and r.markers.has(mk):
 			var at: Vector3 = r.markers[mk].position
+			if r._walkers.has(mk) and is_instance_valid(r._walkers[mk].get("node")):      # he is on his way: after him
+				return {"at": (r._walkers[mk].node as Node3D).position, "actor": null, "why": "follows %s" % String(r.markers[mk].name), "keep": 3.0}
 			if type in [11, 23, 32, 78, 84]:
 				return {"at": at, "actor": _actor_at(hero, r, mk), "why": "%d at %s" % [type, String(r.markers[mk].name)], "use": true}
 			return {"at": at, "actor": null, "why": "%d at %s" % [type, String(r.markers[mk].name)]}

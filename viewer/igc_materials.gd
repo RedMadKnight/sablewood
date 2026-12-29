@@ -496,5 +496,33 @@ static func water_material(storage, id: int, kept: Dictionary) -> ShaderMaterial
 	return mat
 
 
+# A block of haze (vfx_volume.gdshader): what its material says, {} when it is no such material. Plain values, to be kept
+# on the disk. Without it the mage halls stood full of solid grey boxes.
+static func volume_data(storage, id: int) -> Dictionary:
+	var m := _material(storage, id)
+	if m.is_empty() or not _shader_name(m).contains("volumetric_gradient_mesh"):
+		return {}
+	var v := shader_defaults(storage, m)
+	v.merge(_values(m), true)
+	var two := func(part: String, power: String) -> Vector2:
+		return Vector2(float(v.get(part + " Contribution", 0.0)), float(v.get(power, 1.0)))
+	return {"color": _three(v.get("color"), Vector3.ONE), "glow": float(v.get("emissive multiplier", 1.0)),
+		"brightness": float(v.get("Alpha Brightness Global", 1.0)), "soft_distance": float(v.get("Alpha Soft Distance", 1.0)),
+		"depth_fade": two.call("Depth-Fade", "Depth-Fade Power"), "fresnel": two.call("Fresnel", "Fresnel-Power"),
+		"along_x": two.call("X-Alpha", "X-Alpha Power"), "along_y": two.call("Y-Alpha", "Y-Alpha Power"),
+		"along_z": two.call("Z-Alpha", "Z-Alpha Power")}
+
+
+static func volume_material(data: Dictionary, box: AABB) -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://viewer/vfx_volume.gdshader")
+	for k in data:
+		mat.set_shader_parameter(k, data[k])
+	mat.set_shader_parameter("low", box.position)
+	mat.set_shader_parameter("size", box.size)
+	mat.set_shader_parameter("gain", Rules.num("effects.volume_alpha", 1.0))
+	return mat
+
+
 static func _three(v, d: Vector3) -> Vector3:
 	return Vector3(float(v[0]), float(v[1]), float(v[2])) if v is Array and (v as Array).size() >= 3 else d
