@@ -524,7 +524,7 @@ func _goal(hero, r) -> Dictionary:
 	if r.target != Vector3.INF:
 		# a shut door right there is used first, as a player would click it (the way out of the Temple of the Primes)
 		var shut = null
-		for a in hero.ambient.actors:
+		for a in (hero.ambient.actors if hero.ambient != null else []):      # (none yet in a world just come into)
 			if a.get("door", false) and not a.get("opened", false) and is_instance_valid(a.get("node")) and (a.node as Node3D).visible \
 					and (a.node as Node3D).position.distance_to(r.target) <= 1.0 and hero.ambient.usable(a, hero.talk_spots):
 				shut = a

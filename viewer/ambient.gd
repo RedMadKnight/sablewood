@@ -1109,6 +1109,25 @@ func lead(a: Dictionary, dest: Vector3, via = null) -> bool:
 	return true
 
 
+## The same along given places, each by the way there; where none is found (ground not in the grid yet) straight on.
+func lead_along(a: Dictionary, points: PackedVector3Array) -> void:
+	_route_over = []
+	var path := PackedVector3Array([(a.node as Node3D).position])
+	for p in points:
+		var on := _route(path[path.size() - 1], p)
+		if on.size() >= 2:
+			path.append_array(on.slice(1))
+		else:
+			path.append(p)
+	a.path = path
+	a.path_i = 1
+	a["crossings"] = _route_over
+	if traversal != null:
+		traversal.want(int(a.actor), _route_over)
+	a.leading = true
+	_play(a, "walk")
+
+
 var _route_over := []    # the traversals of the ways lead() has taken
 const HeroWay = preload("res://viewer/hero_way.gd")
 # The way to the place `dest`, or, when the person or the place is in a pocket of the grid, to the nearest place by it

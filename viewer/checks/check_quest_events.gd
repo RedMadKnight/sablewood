@@ -3,7 +3,7 @@ extends SceneTree
 ## waits for behind a condition, and the events quest_runner.gd sees for itself (2, 8, 13, 43, 53, 57, 71, 75, 83).
 ##   godot --headless --path . --script res://viewer/checks/check_quest_events.gd
 ## No game files are read.
-const PARTS := 15
+const PARTS := 16
 var passed := 0
 var failed := 0
 var ended := 0
@@ -146,7 +146,7 @@ func _run() -> void:
 	Runner = load("res://viewer/quest_runner.gd")
 	load("res://viewer/voice_lines.gd").language = 0      # (nothing of the game is read here)
 	Conditions = load("res://viewer/quest_conditions.gd")
-	for part in [_trees, _opened, _branch, _signs, _left, _life, _zones, _time, _walk, _custom, _ranges, _worlds, _places, _carried, _rooms]:
+	for part in [_trees, _opened, _branch, _signs, _left, _life, _zones, _time, _walk, _custom, _ranges, _worlds, _places, _carried, _rooms, _paths]:
 		await part.call()
 	ok(ended == PARTS, "all parts ran to their end (%d of %d)" % [ended, PARTS])
 	print("quest events: %d passed, %d failed" % [passed, failed])
@@ -473,6 +473,23 @@ func _carried() -> void:
 	var go := cb(49, [flt("Player"), flt("World", {"snoWorld": {"sno": 8}})])
 	go["snoWorld"] = {"sno": 5}
 	ok(Runner.all_in_another([way([go], 1)], {}, 5) == 8 and Runner.all_in_another([way([go], 1)], {}, 6) == 5, "a world to be entered from here is that other world")
+	ended += 1
+
+
+# QD4r: the paths linked to a person's marker, up to the places that event 9 names (path_walk.gd).
+func _paths() -> void:
+	var W = load("res://viewer/path_walk.gd")
+	ok(W.hash_of("Wolf_Wait_001") == 854837948 and W.hash_of("End Point") == 3723510113, "a name's hash is the one the records keep")
+	var node := func(n, x: float) -> Dictionary: return {"szName": W.hash_of(n) if n is String else n, "transform": {"wp": [x, 0, 0]}}
+	var spline := func(id: int, x: float, nodes: Array) -> Dictionary: return {"nID": id, "eType": 14, "transform": {"wp": [x, 0, 1]}, "vecScale": [1, 1, 1], "ptBase": [{"arBakedSplineNodes": nodes}]}
+	var rec := {"tMarkerSet": [{"nID": 1, "ptMarkerLinks": [{"nMarkerID": 3}, {"nMarkerID": 9}, {"nMarkerID": 2}]}, spline.call(2, 20.0, [node.call(5, 1.0), node.call("End", 4.0), node.call(6, 9.0)]),
+		spline.call(3, 0.0, [node.call(4, 2.0), node.call("Wait_1", 10.0)]), {"nID": 9, "snoname": {"sno": 7}}]}
+	var way: Array = W.legs(rec, 1, ["end", "Wait_1"])
+	ok(way.size() == 2 and way[0].to == "Wait_1" and way[0].points == PackedVector3Array([Vector3(2, 0, 1), Vector3(10, 0, 1)])
+		and way[1].to == "end" and way[1].points == PackedVector3Array([Vector3(21, 0, 1), Vector3(24, 0, 1)]), "stretches in the links' order, none past the last name: %s" % str(way))
+	var left: Array = W.from_here(way, Vector3(20.5, 1, 1))
+	ok(left.size() == 1 and left[0].to == "end" and left[0].points.size() == 2, "one who stands on it goes on from there")
+	ok(W.legs(rec, 9, ["end"]).is_empty() and W.legs(null, 1, ["end"]).is_empty(), "no links, no way")
 	ended += 1
 
 

@@ -73,7 +73,9 @@ An end phase can hold several sets. The one that gives the quest's reward (`bGiv
 
 *Targets with no clips.* The uses of 33 quests that lead on are of actors with a mesh and no clips (the petals 761338, model 761337): these do not stand among the actors and are used at their marker (`ambient.gd` set_spot_things). The audit tells apart those that have no mesh either: there are none.
 
-Not told: 9 (a walker passes a named place of his path; leads on in 553247), 17 (1907899) and 91 (1478540); 7, 12, 22, 33, 54, 80 and 82 lead nowhere in the chains.
+**QD4r. A person passes a named place of their path (event 9).** The filters name the person's marker and a string. The marker's `ptMarkerLinks` name splines (`eType` 14, `ptBase[0].arBakedSplineNodes[]`, places from the spline's own marker), in the order they are gone along; a node's `szName` is the hash of its name (small letters, h * 33 + c). 553247 phase 84: Nafain's wolf (555284:102) goes by "Wolf_Wait_001", "_002" and "_003" to "End Point", 155 m. OURS, for the game's server does it: the person sets out as the phase begins, stands at each named place until the hero is as near as the phase's event 51 about them asks (4 m there), and waits on the way for one who falls behind (`path_walk.gd`, `quests.path_*`). What the nodes' other fields mean is not known.
+
+Not told: 17 (1907899) and 91 (1478540); 7, 12, 22, 33, 54, 80 and 82 lead nowhere in the chains.
 
 *Groups nothing names.* A place, a talk or a use may be told by a group that only a marker set of no scene holds (`0x1028ac18`, 2401788 phase 227). OURS: that set is put down where the phase before led, unturned, as for a foe (QD4h, QD4i), and its spawners are asked.
 
