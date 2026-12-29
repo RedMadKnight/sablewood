@@ -13,7 +13,7 @@
 #   its name say it (WORDS); a call counts only for one that has arSummonActors, a raising only with bAllowsDeadTargets.
 # HYPOTHESIS (fight.casts_by_ai): it casts of its own will only what its AI names (ptMonsterData[0].arAIBehaviors, depends.gd). Its
 #   anim sets hold clips for more: spider_adult (159858) has one for Spider_SpiderHost_Summon, which no AI names; the powers that bring
-#   an adult out of a dying host do (spider_host_explode, 198625). One whose AI the table does not know casts all it has a clip for.
+#   an adult out of a dying host do (spider_host_explode, 198625). See left_out for when nothing is taken away.
 # HYPOTHESIS: a shield's tHitpointScalar is a share of its bearer's whole life, whatever its eType; one without an end
 #   stands until it is broken.
 # HYPOTHESIS: a heal's share of life is tHeal's, else that of its payload without a kind of damage (knight_caster_heal 0.17).
@@ -26,6 +26,7 @@
 #   buff makes: the records hold its time, not what it gives.
 extends RefCounted
 
+const Depends = preload("res://viewer/depends.gd")
 const HeroWay = preload("res://viewer/hero_way.gd")
 const Rules = preload("res://viewer/rules.gd")
 const States = preload("res://viewer/states.gd")
@@ -120,6 +121,26 @@ static func read(name: String, p: Dictionary, value: Callable, summons: Dictiona
 		out.cast = "buff"
 		out.seconds = lasts
 	return out if out.cast != "" else {}
+
+
+## Which of a foe's casts are not its own: power -> true. Only where its AI names others of its blows or casts, so that the table does
+## tell of it; and none that its record, a spawner's or what these lead to names (depends.gd). OURS (fight.casts_by_name): nor one
+## called after the foe itself (skeleton_boss: skeleton_boss_summon_skeletons, which nothing in the table names) or after the anim set its
+## clip is in, which is named for the kind (cultist_summoner_boss_camp_churchofkaramat, set and power cultist_summoner...).
+static func left_out(storage, actor: int, behaviours: Array, attacks: Array, casts: Array) -> Dictionary:
+	if casts.is_empty() or not Rules.flag("fight.casts_by_ai", true):
+		return {}
+	var ids := behaviours.filter(func(b): return b != null).map(func(b): return int(b.get("sno", -1)) if b is Dictionary else int(b))
+	var named: Dictionary = Depends.ai_powers(storage, ids)
+	if not (attacks + casts).any(func(k): return named.has(int(k.power))):
+		return {}
+	var beside: Dictionary = Depends.beside(storage, actor)
+	var own := String(storage.sno_info(actor).get("name", ""))
+	var out := {}
+	for k in casts:
+		if not named.has(int(k.power)) and not beside.has(int(k.power)) and not (Rules.flag("fight.casts_by_name", true) and [own, String(k.get("set", ""))].any(func(n): return n != "" and String(k.name).to_lower().begins_with(n.to_lower()))):
+			out[int(k.power)] = true
+	return out
 
 
 ## What is seen of a power as it is cast: [{"name" (state_looks.gd: "clip<group>", "fx<group>@<hardpoint>"), "at", "seconds"}].

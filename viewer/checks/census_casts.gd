@@ -7,6 +7,7 @@ extends Node
 const Combat = preload("res://viewer/combat.gd")
 const Stats = preload("res://viewer/stats.gd")
 const Rules = preload("res://viewer/rules.gd")
+const Casts = preload("res://viewer/monster_casts.gd")
 const Depends = preload("res://viewer/depends.gd")
 const StateLooks = preload("res://viewer/state_looks.gd")
 
@@ -28,43 +29,35 @@ func _read(part: int, storage) -> void:
 			_lock.unlock()
 
 
-# With casts=all (fight.casts_by_ai off): which casts no AI of the foe names, and which foes' AI the table does not know.
+# With casts=all (fight.casts_by_ai off while they are read): what the rule takes away from whom (monster_casts.gd left_out).
 func _unnamed(s) -> void:
 	if not ("casts=all" in _args):
 		return
-	var out := {}      # kind -> {power: [foes named, foes not]}
-	var unknown := 0
-	var with := 0
-	var bare := 0
-	var blows := [0, 0, 0]
+	Rules._own.erase("fight.casts_by_ai")
+	var n := {"foes": 0, "silent": 0, "some": 0, "all": 0}
+	var bosses := []
+	var others := []
 	for m in _found:
-		if (m.attacks as Array).is_empty():
+		if (m.attacks as Array).is_empty() or (m.casts as Array).is_empty():
 			continue
+		n.foes += 1
 		var r: Dictionary = JSON.parse_string(s.record_json(int(m.actor)))
-		var by: Dictionary = Depends.ai_powers(s, (r.ptMonsterData[0].get("arAIBehaviors", []) as Array).filter(func(x): return x != null).map(Combat._sno))
-		if not by.is_empty():
-			var named: int = (m.attacks as Array).filter(func(k): return by.has(int(k.power))).size()
-			blows[0] += named
-			blows[1] += (m.attacks as Array).size() - named
-			blows[2] += int(named == 0)
-		if (m.casts as Array).is_empty():
+		var ai: Array = r.ptMonsterData[0].get("arAIBehaviors", [])
+		var by: Dictionary = Depends.ai_powers(s, ai.filter(func(x): return x != null).map(Combat._sno))
+		n.silent += int(not ((m.attacks as Array) + (m.casts as Array)).any(func(k): return by.has(int(k.power))))
+		var gone: Dictionary = Casts.left_out(s, int(m.actor), ai, m.attacks, m.casts)
+		if gone.is_empty():
 			continue
-		with += 1
-		unknown += int(by.is_empty())
-		var kept := 0
-		for k in m.casts:
-			var e: Array = (out.get_or_add(k.cast, {}) as Dictionary).get_or_add(k.name, [0, 0])
-			if by.is_empty() or by.has(int(k.power)):
-				kept += 1
-				e[0] += 1
-			else:
-				e[1] += 1
-		bare += int(kept == 0)
-	print("census: AI: of %d foes with casts %d have an AI the table does not know, %d keep none" % [with, unknown, bare])
-	print("census: AI: blows: %d named, %d not; %d foes have none named" % blows)
-	for kind in out:
-		print("census: AI: %s kept: %s" % [kind, out[kind].keys().filter(func(n): return out[kind][n][0] > 0).map(func(n): return "%s %d" % [n, out[kind][n][0]])])
-		print("census: AI: %s left out: %s" % [kind, out[kind].keys().filter(func(n): return out[kind][n][1] > 0).map(func(n): return "%s %d" % [n, out[kind][n][1]])])
+		n.some += 1
+		n.all += int(gone.size() == (m.casts as Array).size())
+		var name := String(s.sno_info(int(m.actor)).get("name", ""))
+		var text := "%s (%d of %d): %s" % [name, gone.size(), (m.casts as Array).size(), ", ".join((m.casts as Array).filter(func(k): return gone.has(int(k.power))).map(func(k): return "%s of the set %s" % [k.name, k.set]))]
+		(bosses if int(m.rarity) >= 4 or name.to_lower().contains("boss") else others).append(text)
+	print("census: AI: of %d foes with casts %d have an AI that names none of their powers; %d lose something, %d all of it" % [n.foes, n.silent, n.some, n.all])
+	for t in bosses:
+		print("census: AI: boss: ", t)
+	for t in others:
+		print("census: AI: other: ", t)
 
 
 func _ready() -> void:

@@ -277,6 +277,20 @@ func _ready() -> void:
 	_until(func(): return false, 60.0)
 	_say(placed.is_empty(), "in 60 s of fight it brought nobody")
 	_say(Depends.ai_powers(s, [-5]).is_empty(), "an AI the table does not know names nothing")
+	var blow: Array = m.attacks
+	var strange := [{"power": int(ids["spider_adult"]) * -1, "name": "no_such_summon", "set": "none"}]
+	_say(Casts.left_out(s, int(a.actor), [-5], blow, strange).is_empty() and Casts.left_out(s, int(a.actor), [156785], [], strange).is_empty(), "one whose AI names none of its powers keeps all it has")
+	_say(Casts.left_out(s, int(a.actor), [156785], blow, strange).size() == 1, "one whose AI names its blows loses the cast it does not name")
+	_gone()
+	# the skeleton boss: its AI names two of its three, the third is called after it
+	a = _one("skeleton_boss")
+	m = c.monster(int(a.actor))
+	var kept_all: Array = (m.casts as Array).map(func(x): return x.name)
+	_say(["skeleton_boss_summon_skeletons", "skeleton_boss_summon_initial", "skeleton_boss_rez_skeletons"].all(func(n): return n in kept_all), "skeleton_boss keeps all its casts: %s" % [kept_all])
+	_say(range((m.casts as Array).size()).all(func(i): return m.casts[i].slot == Casts.SLOT + str(i)), "and each has a clip's place of its own")
+	placed.clear()
+	_until(func(): return not placed.is_empty(), 60.0)
+	_say(not placed.is_empty(), "it calls: %s" % [placed.map(func(o): return int(o.actor))])
 	_gone()
 
 	# who calls others is struck first

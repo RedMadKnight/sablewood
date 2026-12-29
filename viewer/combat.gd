@@ -43,7 +43,6 @@ const MonsterCasts = preload("res://viewer/monster_casts.gd")
 const ClipPhases = preload("res://viewer/clip_phases.gd")
 const Missiles = preload("res://viewer/missiles.gd")
 const Reach = preload("res://viewer/reach.gd")
-const Depends = preload("res://viewer/depends.gd")
 
 var storage
 var stats: Stats = null
@@ -579,7 +578,6 @@ func monster(actor: int, ally := false) -> Dictionary:
 		for s in r.get("arAnimSets", []):
 			if _sno(s) > 0:
 				(_sets[actor] as Array).append(_sno(s))
-		var by_ai := Depends.ai_powers(storage, m.get("arAIBehaviors", []).filter(func(x): return x != null).map(_sno)) if Rules.flag("fight.casts_by_ai", true) else {}
 		var seen := {}
 		for set_id in _sets[actor]:
 			for e in _rec(set_id).get("ptPowerEntryList", []):
@@ -597,12 +595,10 @@ func monster(actor: int, ally := false) -> Dictionary:
 				var first := _first_blow(p)
 				if first < 0 or MonsterCasts.words(name).any(func(w): return w in MonsterCasts.WORDS.heal):
 					var cast: Dictionary = MonsterCasts.read(name, p, _cast_value.bind(p), out.summons, _payload_lays(p))
-					if not cast.is_empty() and not by_ai.is_empty() and not by_ai.has(power):
-						continue      # (a clip for it alone: monster_casts.gd)
 					if not cast.is_empty():
 						var ct := phased_timing(p, anim) if not ally else clip_timing(anim)
 						cast.merge({"steps": ct.get("steps", []), "shows": MonsterCasts.shows_of(p, ct.get("steps", []) if not (ct.get("steps", []) as Array).is_empty() else [{"at": 0.0, "seconds": ct.length, "effect": ct.effect}], float(ct.length)),
-							"power": power, "name": name, "slot": MonsterCasts.SLOT + str((out.casts as Array).size()), "scalar": 0.0, "reach": INF, "anim": anim,
+							"power": power, "name": name, "set": String(storage.sno_info(int(set_id)).get("name", "")), "slot": MonsterCasts.SLOT + str((out.casts as Array).size()), "scalar": 0.0, "reach": INF, "anim": anim,
 							"hit_at": ct.hit_at, "recover": ct.recover, "clip_length": ct.length, "damage_type": int(p.get("eDamageType", 0))})
 						if float(cast.cooldown) <= 0.0:
 							cast.cooldown = Rules.num("fight.cast_every", 15.0)
@@ -626,6 +622,11 @@ func monster(actor: int, ally := false) -> Dictionary:
 					"damage_type": int(p.get("eDamageType", 0)), "anim": anim, "hit_at": t.hit_at, "recover": t.recover,
 					"lays": _attack_lays(p, first), "later": _later_payloads(p, first, t.hits), "clip_length": t.length, "impact": _sno(pl[first].get("snoTargetImpactEffectGroup")),
 					"missile": Missiles.of_power(self, power, String(storage.sno_info(actor).get("name", "")), int(p.get("eDamageType", 0)))})
+		var not_its_own := MonsterCasts.left_out(storage, actor, m.get("arAIBehaviors", []), out.attacks, out.casts)
+		if not not_its_own.is_empty():
+			out.casts = (out.casts as Array).filter(func(k): return not not_its_own.has(int(k.power)))
+			for i in (out.casts as Array).size():
+				out.casts[i].slot = MonsterCasts.SLOT + str(i)
 		# a power without a kind of damage beside others that have one is a cure (knight_caster_heal), not a blow (HYPOTHESIS)
 		var blows: Array = (out.attacks as Array).filter(func(at): return not at.no_kind)
 		if not blows.is_empty():

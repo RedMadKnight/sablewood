@@ -13,6 +13,7 @@ const AI_STATES := 4
 const POWERS := 29
 
 static var _of := {}                 # group -> {sno -> [group, sno, group, sno, ...]}
+static var _by := {}                 # actor -> [the actors that depend on it]
 static var _read := false
 static var _lock := Mutex.new()
 
@@ -21,6 +22,10 @@ static func _need(storage) -> void:      # (within the lock)
 	if not _read:
 		_read = true
 		_of = table(storage.read(TABLE)) if storage.has_method("read") else {}
+		for who in _of.get(ACTORS, {}):
+			for a in _picked(_of[ACTORS][who], ACTORS):
+				if a != who:
+					(_by.get_or_add(a, []) as Array).append(who)
 
 
 ## The actors a power depends on.
@@ -32,27 +37,50 @@ static func actors_of(storage, power: int) -> Array:
 	return out
 
 
-## The powers the AI of these behaviours names, itself or by its states, and those they set off: power -> true; {} when the table knows none of them.
+## The powers the AI of these behaviours leads to: power -> true; {} when the table knows none of them. A behaviour depends on its
+## states and powers, a state on powers; from there two steps more (HYPOTHESIS: a power that one of these depends on is set off by it,
+## vampire_brute_attk_impale -> vampire_brute_blood_frenzy; a power may also lead to another state or behaviour).
+const STEPS := 4
 static func ai_powers(storage, behaviours: Array) -> Dictionary:
 	var out := {}
 	_lock.lock()
 	_need(storage)
-	var ais: Dictionary = _of.get(AI, {})
-	var states: Dictionary = _of.get(AI_STATES, {})
-	for b in behaviours:
-		var refs: PackedInt32Array = ais.get(int(b), PackedInt32Array())
-		for p in _picked(refs, POWERS):
-			out[p] = true
-		for s in _picked(refs, AI_STATES):
-			for p in _picked(states.get(s, PackedInt32Array()), POWERS):
-				out[p] = true
-	# HYPOTHESIS: a power that one of these depends on is set off by it (vampire_brute_attk_impale -> vampire_brute_blood_frenzy);
-	# one step only
-	for p in out.keys():
-		for q in _picked((_of.get(POWERS, {}) as Dictionary).get(p, PackedInt32Array()), POWERS):
-			out[q] = true
+	_walk(behaviours.map(func(b): return [AI, int(b)]), STEPS, out)
 	_lock.unlock()
 	return out
+
+
+## The powers the actor's own record depends on, and those of the actors that depend on it (its spawners) and of their AI.
+static func beside(storage, actor: int) -> Dictionary:
+	var out := {}
+	_lock.lock()
+	_need(storage)
+	for who in [actor] + (_by.get(actor, []) as Array):
+		var refs: PackedInt32Array = (_of.get(ACTORS, {}) as Dictionary).get(who, PackedInt32Array())
+		for p in _picked(refs, POWERS):
+			out[p] = true
+		if who != actor:
+			_walk(_picked(refs, AI).map(func(b): return [AI, b]), STEPS, out)
+	_lock.unlock()
+	return out
+
+
+static func _walk(from: Array, steps: int, out: Dictionary) -> void:      # (within the lock)
+	var seen := {}
+	while steps > 0 and not from.is_empty():
+		var next := []
+		for e in from:
+			var refs: PackedInt32Array = (_of.get(e[0], {}) as Dictionary).get(e[1], PackedInt32Array())
+			for i in range(0, refs.size(), 2):
+				var to := [refs[i], refs[i + 1]]
+				if to[0] == ACTORS or seen.has(to):
+					continue
+				seen[to] = true
+				next.append(to)
+				if to[0] == POWERS:
+					out[to[1]] = true
+		from = next
+		steps -= 1
 
 
 static func _picked(refs: PackedInt32Array, group: int) -> Array:
@@ -65,8 +93,8 @@ static func _picked(refs: PackedInt32Array, group: int) -> Array:
 
 # u32 N; N x {i32 group, i32 sno, u32 count, u32 first}; u32 M; M x {i32 group, i32 sno}
 static func table(b: PackedByteArray) -> Dictionary:
-	var out := {POWERS: {}, AI: {}, AI_STATES: {}}
-	var wanted := {POWERS: [ACTORS, POWERS], AI: [AI_STATES, POWERS], AI_STATES: [POWERS]}
+	var out := {ACTORS: {}, POWERS: {}, AI: {}, AI_STATES: {}}
+	var wanted := {ACTORS: [ACTORS, AI, POWERS], POWERS: [ACTORS, AI, AI_STATES, POWERS], AI: [AI_STATES, POWERS], AI_STATES: [POWERS]}
 	if b.size() < 8:
 		return out
 	var n := int(b.decode_u32(0))
@@ -76,7 +104,7 @@ static func table(b: PackedByteArray) -> Dictionary:
 	var rows := b.slice(4, 4 + n * 16).to_int32_array()
 	for k in n:
 		var group := rows[k * 4]
-		if group != POWERS and group != AI and group != AI_STATES:
+		if group != POWERS and group != ACTORS and group != AI and group != AI_STATES:
 			continue
 		var of := PackedInt32Array()
 		var first := rows[k * 4 + 3]
