@@ -598,7 +598,7 @@ func monster(actor: int, ally := false) -> Dictionary:
 					if not cast.is_empty():
 						var ct := phased_timing(p, anim) if not ally else clip_timing(anim)
 						cast.merge({"steps": ct.get("steps", []), "shows": MonsterCasts.shows_of(p, ct.get("steps", []) if not (ct.get("steps", []) as Array).is_empty() else [{"at": 0.0, "seconds": ct.length, "effect": ct.effect}], float(ct.length)),
-							"power": power, "name": name, "slot": MonsterCasts.SLOT + str((out.casts as Array).size()), "scalar": 0.0, "reach": INF, "anim": anim,
+							"power": power, "name": name, "set": String(storage.sno_info(int(set_id)).get("name", "")), "slot": MonsterCasts.SLOT + str((out.casts as Array).size()), "scalar": 0.0, "reach": INF, "anim": anim,
 							"hit_at": ct.hit_at, "recover": ct.recover, "clip_length": ct.length, "damage_type": int(p.get("eDamageType", 0))})
 						if float(cast.cooldown) <= 0.0:
 							cast.cooldown = Rules.num("fight.cast_every", 15.0)
@@ -622,6 +622,11 @@ func monster(actor: int, ally := false) -> Dictionary:
 					"damage_type": int(p.get("eDamageType", 0)), "anim": anim, "hit_at": t.hit_at, "recover": t.recover,
 					"lays": _attack_lays(p, first), "later": _later_payloads(p, first, t.hits), "clip_length": t.length, "impact": _sno(pl[first].get("snoTargetImpactEffectGroup")),
 					"missile": Missiles.of_power(self, power, String(storage.sno_info(actor).get("name", "")), int(p.get("eDamageType", 0)))})
+		var not_its_own := MonsterCasts.left_out(storage, actor, m.get("arAIBehaviors", []), out.attacks, out.casts)
+		if not not_its_own.is_empty():
+			out.casts = (out.casts as Array).filter(func(k): return not not_its_own.has(int(k.power)))
+			for i in (out.casts as Array).size():
+				out.casts[i].slot = MonsterCasts.SLOT + str(i)
 		# a power without a kind of damage beside others that have one is a cure (knight_caster_heal), not a blow (HYPOTHESIS)
 		var blows: Array = (out.attacks as Array).filter(func(at): return not at.no_kind)
 		if not blows.is_empty():
@@ -2022,6 +2027,14 @@ func _stands_by(a: Dictionary) -> bool:
 ## A blow of `by` (the entry of one who goes with the hero, {} the hero) reached the monster: it may turn on him.
 func struck(a: Dictionary, by := {}) -> void:
 	a["struck"] = [Time.get_ticks_msec(), (by.node as Node).get_instance_id() if not by.is_empty() and is_instance_valid(by.get("node")) else 0]
+
+
+## Whether one of the hero's side who chooses a foe `d` m from himself takes this one before nearer ones: it fights and brings others
+## into the fight (monster_casts.gd brings). OURS, fight.callers_first m.
+func comes_first(a: Dictionary, d: float) -> bool:
+	if d > Rules.num("fight.callers_first", 14.0) or not (a.get("fight") is Dictionary) or String(a.fight.state) in ["idle", "home", "dead"] or not met(int(a.get("actor", -1))):
+		return false
+	return MonsterCasts.brings(a, monster(int(a.actor)))
 
 
 func _foe_of(a: Dictionary, f: Dictionary, hero_at: Vector3, hero_alive: bool, dt: float) -> Dictionary:

@@ -13,15 +13,9 @@ extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
 const MonsterCasts = preload("res://viewer/monster_casts.gd")
-const TABLE := "base/DependencyTable.dat"
-const GROUP_ACTORS := 1
-const GROUP_POWERS := 29
+const Depends = preload("res://viewer/depends.gd")
 const MSG_MADE := 1000
 const ELEMENTS := ["physical", "fire", "lightning", "cold", "poison", "shadow", "holy"]      # by eDamageType
-
-static var _sent := {}               # power -> [actors it depends on]
-static var _sent_read := false
-static var _lock := Mutex.new()
 
 var _models := {}                    # "<actor>" -> what Thrown._read_one gave, {} without a model
 var _reading := false
@@ -30,42 +24,10 @@ var _fly: Array = []                 # [{node, on (state_looks.gd "shows"), acto
 
 # ---- reading (the worker) ----
 
-## The actors a power depends on. The table (54 MB) is read once a run, and only for a foe whose record is not kept yet.
-static func sent_by(storage, power: int) -> Array:
-	_lock.lock()
-	if not _sent_read:
-		_sent_read = true
-		_sent = _table(storage.read(TABLE))
-	var out: Array = _sent.get(power, [])
-	_lock.unlock()
-	return out
-
-
-# u32 N; N x {i32 group, i32 sno, u32 count, u32 first}; u32 M; M x {i32 group, i32 sno}
-static func _table(b: PackedByteArray) -> Dictionary:
-	var out := {}
-	if b.size() < 8:
-		return out
-	var n := int(b.decode_u32(0))
-	var refs := 4 + n * 16 + 4
-	if refs > b.size():
-		return out
-	var rows := b.slice(4, 4 + n * 16).to_int32_array()
-	for k in n:
-		if rows[k * 4] != GROUP_POWERS:
-			continue
-		var first := rows[k * 4 + 3]
-		for i in rows[k * 4 + 2]:
-			var o := refs + (first + i) * 8
-			if o + 8 <= b.size() and b.decode_s32(o) == GROUP_ACTORS:
-				(out.get_or_add(rows[k * 4 + 1], []) as Array).append(b.decode_s32(o + 4))
-	return out
-
-
 ## The missile of a power as the shooter `who` (his actor's name) sends it: {actor, shows: [names for state_looks.gd], yaw, pitch}; {}.
 static func of_power(fight, power: int, who: String, damage_type: int) -> Dictionary:
 	var can := []
-	for actor in sent_by(fight.storage, power):
+	for actor in Depends.actors_of(fight.storage, power):
 		var proj = fight._rec(actor).get("ptProjData")
 		if proj is Array and not (proj as Array).is_empty() and proj[0] is Dictionary:
 			can.append(actor)

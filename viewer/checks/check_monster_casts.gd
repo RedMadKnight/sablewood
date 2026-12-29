@@ -9,6 +9,21 @@ const Casts = preload("res://viewer/monster_casts.gd")
 const Rules = preload("res://viewer/rules.gd")
 const StateLooks = preload("res://viewer/state_looks.gd")
 const Fight = preload("res://viewer/checks/check_fight.gd")
+const Depends = preload("res://viewer/depends.gd")
+const QuestBot = preload("res://viewer/quest_bot.gd")
+
+
+class Field extends Fight.Arena:
+	func harmable(a: Dictionary) -> bool:
+		return not a.get("dead", false)
+
+
+# The bot with no quest: whom he turns on by himself.
+class Bot extends QuestBot:
+	func _wanted(_r, _beside := false) -> Array:
+		return []
+	func _small(_r):
+		return null
 
 var failed := 0
 var c
@@ -81,7 +96,7 @@ func _ready() -> void:
 	for e in s.toc_entries(1):
 		ids[String(e.name)] = int(e.id)
 	c = Combat.new(s)
-	arena = Fight.Arena.new()
+	arena = Field.new()
 	arena.stats = c.stats
 	add_child(arena)
 	hero = Fight.Hero.new()
@@ -250,6 +265,54 @@ func _ready() -> void:
 		m.summons.die_with = true
 		c.casts.died(c, by)
 		_say(placed[-1].get("dead", false), "with bKillSummonsOnDeath they fall with who called them")
+	_gone()
+
+	# what its AI names (depends.gd): the clip alone is no cast
+	placed.clear()
+	var named: Dictionary = Depends.ai_powers(s, JSON.parse_string(s.record_json(int(ids["spider_adult"]))).ptMonsterData[0].arAIBehaviors.filter(func(x): return x != null))
+	a = _one("spider_adult")
+	m = c.monster(int(a.actor))
+	_say((m.attacks as Array).any(func(x): return named.has(int(x.power))) and not (m.summons.who as Array).is_empty(), "spider_adult: its AI names %d powers, its blows among them; its record says whom it may call" % named.size())
+	_say(_cast_of(a, "summon").is_empty(), "but no AI names Spider_SpiderHost_Summon: it does not call (%s)" % [(m.casts as Array).map(func(x): return x.name)])
+	_until(func(): return false, 60.0)
+	_say(placed.is_empty(), "in 60 s of fight it brought nobody")
+	_say(Depends.ai_powers(s, [-5]).is_empty(), "an AI the table does not know names nothing")
+	var blow: Array = m.attacks
+	var strange := [{"power": int(ids["spider_adult"]) * -1, "name": "no_such_summon", "set": "none"}]
+	_say(Casts.left_out(s, int(a.actor), [-5], blow, strange).is_empty() and Casts.left_out(s, int(a.actor), [156785], [], strange).is_empty(), "one whose AI names none of its powers keeps all it has")
+	_say(Casts.left_out(s, int(a.actor), [156785], blow, strange).size() == 1, "one whose AI names its blows loses the cast it does not name")
+	_gone()
+	# the skeleton boss: its AI names two of its three, the third is called after it
+	a = _one("skeleton_boss")
+	m = c.monster(int(a.actor))
+	var kept_all: Array = (m.casts as Array).map(func(x): return x.name)
+	_say(["skeleton_boss_summon_skeletons", "skeleton_boss_summon_initial", "skeleton_boss_rez_skeletons"].all(func(n): return n in kept_all), "skeleton_boss keeps all its casts: %s" % [kept_all])
+	_say(range((m.casts as Array).size()).all(func(i): return m.casts[i].slot == Casts.SLOT + str(i)), "and each has a clip's place of its own")
+	placed.clear()
+	_until(func(): return not placed.is_empty(), 60.0)
+	_say(not placed.is_empty(), "it calls: %s" % [placed.map(func(o): return int(o.actor))])
+	_gone()
+
+	# who calls others is struck first
+	a = _one("cultist_summoner_fire")
+	var near := _add("spider_adult", hero.position + Vector3(2, 0, 0))
+	var bot := Bot.new()
+	hero.ambient = arena
+	a.node.position = hero.position + Vector3(-11, 0, 0)
+	c.ambient.life_of(a)
+	c.ambient.life_of(near)
+	c._fight(a).state = "idle"
+	c._fight(near).state = "chase"
+	_say(is_same(bot._choose_foe(hero, null), near), "one who calls and does not fight yet is left alone: the bot takes the nearest")
+	a.fight.state = "chase"
+	_say(c.comes_first(a, 11.0) and not c.comes_first(near, 2.0) and is_same(bot._choose_foe(hero, null), a), "once he fights, the bot turns on him, 11 m away, before the spider at 2 m")
+	_say(not c.comes_first(a, 60.0), "not from 60 m")
+	a["summoned_by"] = 1
+	_say(not c.comes_first(a, 11.0) and is_same(bot._choose_foe(hero, null), near), "one that was called calls nobody and has no turn before others")
+	a.erase("summoned_by")
+	a["summons_made"] = int(c.monster(int(a.actor)).summons.total)
+	_say(int(a.summons_made) <= 0 or not c.comes_first(a, 11.0), "nor one who has called all he may (%d)" % int(a.summons_made))
+	bot.free()
 	_gone()
 
 	# the fallen raised

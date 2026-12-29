@@ -5,6 +5,7 @@ extends Node
 
 const Combat = preload("res://viewer/combat.gd")
 const Missiles = preload("res://viewer/missiles.gd")
+const Depends = preload("res://viewer/depends.gd")
 const Rules = preload("res://viewer/rules.gd")
 var _fails := 0
 
@@ -27,8 +28,8 @@ func _ready() -> void:
 		ids[String(e.name)] = int(e.id)
 	var c := Combat.new(s)
 	var t := Time.get_ticks_msec()
-	Missiles.sent_by(s, 187952)
-	print("check: the table of what depends on what read in %d ms: %d powers with actors" % [Time.get_ticks_msec() - t, Missiles._sent.size()])
+	Depends.actors_of(s, 187952)
+	print("check: the table of what depends on what read in %d ms: %d powers with actors or powers" % [Time.get_ticks_msec() - t, (Depends._of.get(Depends.POWERS, {}) as Dictionary).size()])
 	# whose shot is which: the archer's bolt, the goatman's spear, the shaman's ball in the colours of the three
 	for e in [["skeleton_ranged_phys", "skeleton_ranged_bolt"], ["Goatman_ranged_phys", "goatmanRanged_spear"], ["fallen_shaman", "FallenShaman_Fireball_Projectile"],
 			["fallen_shaman_cold", "fallen_shaman_projectile_cold"], ["fallen_shaman_lightning", "fallen_shaman_projectile_lightning"]]:
@@ -98,7 +99,7 @@ func _census(s, c, ids: Dictionary) -> void:
 					none[at.name] = float(at.reach)
 				else:
 					with[at.name] = String(s.sno_info(int(at.missile.actor)).get("name", ""))
-				if Missiles.sent_by(s, int(at.power)).filter(func(x): return not (c._rec(x).get("ptProjData", []) as Array).is_empty()).size() > 1:
+				if Depends.actors_of(s, int(at.power)).filter(func(x): return not (c._rec(x).get("ptProjData", []) as Array).is_empty()).size() > 1:
 					several += 1
 		if along:
 			print("census: %s: %s" % [n, (m.attacks as Array).map(func(at): return [at.name, at.reach, s.sno_info(int(at.missile.get("actor", -1))).get("name", "")])])
