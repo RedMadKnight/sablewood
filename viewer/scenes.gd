@@ -961,10 +961,13 @@ const Held = preload("res://viewer/held.gd")
 const ACTOR_CODE := ["held", "thrown", "combat", "monster_casts", "clip_phases", "stats", "states", "clip_sound", "ragdoll", "hero_body"]
 const CLIP_FORM := ClipAnim.CLIP_FORM
 const KEYS_FORM := ClipAnim.KEYS_FORM
-func _actor_kept(key: String, make: Callable, also := ""):
+const BOX_FORM := "a"      # raised when _box_of_foe gives another box
+# `by`: the scripts that work this value out, where it is not the fight's: a change to any of ACTOR_CODE had everything read
+# again, some 30 s of a load for what those scripts have no part in.
+func _actor_kept(key: String, make: Callable, also := "", by := ACTOR_CODE):
 	if not Rules.flag("load.actors_kept", true):
 		return make.call()
-	return Game.kept_as(key, Game.code_mark(ACTOR_CODE) + also, make)
+	return Game.kept_as(key, (Game.code_mark(by) if not by.is_empty() else "") + also, make)
 
 
 # Worker: a clip for an appearance.
@@ -1017,7 +1020,7 @@ func _with_vat(clip: Dictionary, app: int, look: int) -> Dictionary:
 
 # Worker: the look an actor wears of its appearance (mounts.gd default_look): the seasonal goblin, the white rabbit.
 func _own_look(act: int, app: int) -> int:
-	return int((_actor_kept("own_look_%d" % act, func(): return {"look": Mounts.default_look(Game.storage, act, app)}) as Dictionary).get("look", 0))
+	return int((_actor_kept("own_look_%d" % act, func(): return {"look": Mounts.default_look(Game.storage, act, app)}, "", ["mounts"]) as Dictionary).get("look", 0))
 
 
 # The key of the model of an actor put down in play, from what the worker read of it (_read_ambient_one).
@@ -1035,7 +1038,7 @@ func _cloth_ahead(apps: Array) -> void:
 			continue
 		var kept: Array = _actor_kept("cloth_%d" % int(app), func():
 			var info: Dictionary = Game.storage.model_info(int(app))
-			return [HeroBody.cloth_of(Game.storage, info)] if not info.is_empty() else [])
+			return [HeroBody.cloth_of(Game.storage, info)] if not info.is_empty() else [], "", ["hero_body"])
 		if not kept.is_empty():
 			HeroBody._cloth_lock.lock()
 			HeroBody._cloth_cache[int(app)] = kept[0]
@@ -1095,7 +1098,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 	tp = Time.get_ticks_usec()
 	var ai: Dictionary = _actor_kept("keys_%d" % act, func():
 		var all: Dictionary = Game.storage.actor_animations(act)
-		return {"appearance": all.appearance, "animations": all.animations, "box": _box_of_foe(act), "core": int(all.get("core", act)), "core_at": all.get("core_at", Transform3D.IDENTITY)} if all.has("animations") else {}, KEYS_FORM)
+		return {"appearance": all.appearance, "animations": all.animations, "box": _box_of_foe(act), "core": int(all.get("core", act)), "core_at": all.get("core_at", Transform3D.IDENTITY)} if all.has("animations") else {}, KEYS_FORM + BOX_FORM, [])
 	var an: Dictionary = ai.get("animations", {})
 	var aapp := int(ai.get("appearance", -1))
 	var e := {"app": aapp, "look": _own_look(act, aapp)}
@@ -1128,7 +1131,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 		sound_anims.merge(ClipSound.death_anims(an))   # every death he has a clip for (ambient.gd plays the blow's kind)
 		tp = Time.get_ticks_usec()
 		e["clip_sound"] = _actor_kept("clipsound_%d" % act, func(): return ClipSound.read(Game.storage, act, sound_anims),
-			var_to_str([sound_anims, ClipSound.GROUP_DEPTH, ClipSound.FALLBACK_DEPTH]).md5_text())
+			var_to_str([sound_anims, ClipSound.GROUP_DEPTH, ClipSound.FALLBACK_DEPTH]).md5_text(), ["clip_sound", "stats"])
 		Game.prof("scene worker: actors': clips' sound events", tp)
 		# and those sounds' files (area_sound.gd read_shot), so that none waits for the worker in
 		# play. OURS (sound.clip_ahead_step_sounds): how many of the steps' grounds at most.
@@ -1229,10 +1232,10 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 		tp = Time.get_ticks_usec()
 		if falls:
 			if not _rag_read.has(aapp):
-				_rag_read[aapp] = _actor_kept("solids_%d" % aapp, func(): return Ragdoll.read(Game.storage, aapp))
+				_rag_read[aapp] = _actor_kept("solids_%d" % aapp, func(): return Ragdoll.read(Game.storage, aapp), "", ["ragdoll"])
 			if not (_rag_read[aapp] as Dictionary).is_empty():
 				e["ragdoll"] = _rag_read[aapp]
-				e["physics"] = _actor_kept("physics_%d" % act, func(): return Ragdoll.physics(Game.storage, act))
+				e["physics"] = _actor_kept("physics_%d" % act, func(): return Ragdoll.physics(Game.storage, act), "", ["ragdoll"])
 		Game.prof("scene worker: actors': solids of their bones", tp)
 	# a thing that breaks into another look (combat.gd break_look: a barrel's pieces are a
 	# skinned mesh its placed look hides): that look's model, for ambient.gd to show as the
@@ -1265,16 +1268,22 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 			e["actor"] = act
 	# M17: a generated NPC (its appearance an invisible base body): its parts'
 	# models, worn on the base's skeleton (docs/07 A14)
+	tp = Time.get_ticks_usec()
 	if Game.storage.sno_name(aapp).ends_with("_invisible"):
 		var nb: Dictionary = Game.storage.npc(act, 0)
 		var pg := []
+		var made := []
 		for part in nb.get("parts", []):
-			pg.append(Game.glb_cached("s_%d_0_%d_%d" % [int(part.appearance), l, tex], func(): return Game.storage.model_glb(int(part.appearance), l, 0)))
+			var key := "s_%d_0_%d_%d" % [int(part.appearance), l, tex]
+			var had: Array = _worn_part(key, func(): return Game.storage.model_glb(int(part.appearance), l, 0))
+			pg.append(had[0])
+			made.append(had[1])
 		e["parts"] = pg
-		e["parts_made"] = pg.map(_packed)
+		e["parts_made"] = made
 		if Rules.flag("world.cloth", true):
 			_cloth_ahead(nb.get("parts", []).map(func(q): return int(q.appearance)))
 			e["parts_cloth"] = HeroBody.load_cloth(Game.storage, nb.get("parts", []))
+		Game.prof("scene worker: actors': what they are made of", tp)
 	tp = Time.get_ticks_usec()
 	# its own cloth (docs/07 A10: a mane, a loincloth), for ambient.gd to run on its bones
 	if Rules.flag("world.cloth", true) and aapp > 0:
@@ -1291,7 +1300,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 			for p in Game.storage.model_info(aapp).get("hardpoints", []):
 				if out_at.has(int(p.hash)):
 					out_at[int(p.hash)] = [String(p.bone), Transform3D(Basis((p.rotation as Quaternion).normalized()), p.position as Vector3)]
-			return out_at, var_to_str(out_at.keys()).md5_text())
+			return out_at, var_to_str(out_at.keys()).md5_text(), [])
 	amb[act] = e if e.has("idle") or e.has("open") or not (e.get("parts", []) as Array).is_empty() else _body_alone(act)
 
 
@@ -1530,6 +1539,22 @@ func _packed(glb: PackedByteArray) -> PackedScene:
 	var ok := out.pack(scene) == OK
 	scene.free()
 	return out if ok else null
+
+
+# Worker: a part people are made of (a head, a robe): [its bytes, its scene], one for all the kinds of people that wear
+# it, while one of them is held. Each kind read and made its own: most of the time a town's people took.
+var _worn_parts := {}      # name -> [WeakRef to the scene, which has its bytes with it]
+func _worn_part(name: String, make: Callable) -> Array:
+	var had: Array = _worn_parts.get(name, [])
+	var scene: PackedScene = had[0].get_ref() if not had.is_empty() else null
+	if scene == null:
+		var glb: PackedByteArray = Game.glb_cached(name, make)
+		scene = _packed(glb)
+		if scene == null:
+			return [glb, null]
+		scene.set_meta("glb", glb)
+		_worn_parts[name] = [weakref(scene)]
+	return [scene.get_meta("glb"), scene]
 
 
 # The triangles of a model's meshes, kept with each mesh as it is made (its points and their indices): what stands before
