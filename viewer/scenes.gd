@@ -1634,7 +1634,13 @@ void fragment() {
 	vec4 c[6];
 	float h[6];
 	float top = 0.0;
+	float heaviest = max(max(max(w[0], w[1]), max(w[2], w[3])), max(w[4], w[5]));
 	for (int k = 0; k < met; k++) {
+		// one that could not show through though it stood highest in its own map is not looked up
+		h[k] = 0.0;
+		if (w[k] + height_blend * min(w[k] * 8.0, 1.0) <= heaviest - height_blend) {
+			continue;
+		}
 		vec2 r = uv_scale[lay[k]];
 		c[k] = textureGrad(colors, vec3(t * r, float(slot[lay[k]])), tx * r, ty * r);
 		// height blend (ours): the layer standing higher in its own height map shows through

@@ -7,6 +7,7 @@ const Cloth = preload("res://viewer/cloth_modifier.gd")
 const DrawList = preload("res://viewer/draw_list.gd")
 const UnseenRest = preload("res://viewer/unseen_rest.gd")
 const Rules = preload("res://viewer/rules.gd")
+const Ambient = preload("res://viewer/ambient.gd")
 const ROWS := 12
 const COLS := 8
 var _fails := 0
@@ -289,6 +290,26 @@ func _rests() -> void:
 		await process_frame
 		rest.tick(actors, root, root.get_process_delta_time())
 	_say(far.current_animation == "attack" and far.current_animation_position > 0.0 and far.current_animation_position < 0.55, "his blow begins at its start (%.3f s)" % far.current_animation_position)
+	# a cast's part that goes round (ambient.gd: a clip "..._loop") does not wait either while he fights
+	var turns: Animation = far.get_animation("idle").duplicate()
+	turns.length = 0.5
+	far.get_animation_library("").add_animation("attack_cast0_1_loop", Ambient.looped(turns, "attack_cast0_1_loop"))
+	far.play("attack_cast0_1_loop")
+	var rounds := 0
+	var last := 0.0
+	from = Time.get_ticks_msec()
+	while Time.get_ticks_msec() - from < 1600:
+		await process_frame
+		rest.tick(actors, root, root.get_process_delta_time())
+		rounds += 1 if far.current_animation_position < last else 0
+		last = far.current_animation_position
+	_say(turns.loop_mode == Animation.LOOP_LINEAR and rounds >= 2 and not rest._all[far].waits, "his cast that goes round goes on (%d times)" % rounds)
+	actors[1].fight.state = "idle"
+	from = Time.get_ticks_msec()
+	while Time.get_ticks_msec() - from < 600:
+		await process_frame
+		rest.tick(actors, root, root.get_process_delta_time())
+	_say(not rest._all[far].waits, "whatever his state is called")
 	# hidden, then shown in the picture: he goes on in that very frame
 	actors[1].erase("fight")
 	far.play("idle")

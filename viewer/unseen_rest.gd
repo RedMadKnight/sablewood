@@ -5,7 +5,7 @@
 # A frame gives them "actors.unseen_ms" at the most, one after another, and those whose turn has not come leap further when
 # it does: 352 at Meshif's took 31 ms and as much again for their skeletons, so that a frame lasted longer than unseen_each
 # and all of them were moved in every one. One who fights does not wait for his turn.
-# One whose clip goes round (he stands, walks, talks) and who does not fight waits until he may be seen, all the time gone then
+# One whose clip goes round (he stands, walks, talks; no part of a cast, "attack..._loop") and who does not fight waits until he may be seen, all the time gone then
 # made up at once ("actors.unseen_wait"): what goes by an actor's clip when nobody sees him goes by a fight's or an ending one.
 # Those who wait are looked at only when the camera has moved by "actors.unseen_look_m" or turned by "actors.unseen_look_deg"
 # since they last were, or after "actors.unseen_look" seconds; one shown or hidden meanwhile at once. 350 looked at in each
@@ -80,7 +80,7 @@ func tick(actors: Array, viewport: Viewport, dt: float) -> void:
 			e.from = _clock
 			continue
 		var fights := _fights(e.a)
-		if may_wait and not fights and p.current_animation != "" and p.get_animation(p.current_animation).loop_mode != Animation.LOOP_NONE:
+		if may_wait and not fights and p.current_animation != "" and not String(p.current_animation).begins_with("attack") and p.get_animation(p.current_animation).loop_mode != Animation.LOOP_NONE:
 			e.waits = true
 		elif _clock - e.from >= e.each:
 			if fights:
