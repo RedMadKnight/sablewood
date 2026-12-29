@@ -335,6 +335,8 @@ func _is_foe(hero, a: Dictionary) -> bool:
 
 
 # The foe to turn on: one the phase asks for, wherever it stands; else one near.
+const FOE_FAR := 400.0
+
 func _choose_foe(hero, r):
 	var kills := []
 	var groups := []
@@ -353,6 +355,8 @@ func _choose_foe(hero, r):
 		if not is_instance_valid(a.get("node")):
 			continue
 		var d: float = (a.node as Node3D).position.distance_to(hero.position)
+		if d > FOE_FAR:      # (one that calls others, put at the world's middle 1.8 km away: he stood still for it)
+			continue
 		# one left alone is tried again once he has come half as near as he was then (a way has opened)
 		if d > float(_left_foes.get((a.node as Node3D).get_instance_id(), INF)) * 0.5:
 			continue
