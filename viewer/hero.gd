@@ -1563,6 +1563,20 @@ func _edge_of_box(b: Dictionary, p: Vector3) -> Vector3:
 	return Vector3(w.x, w.y, gap)
 
 
+# Whether he still comes nearer to the path's next point. OURS: 0.3 s without 5 cm gained is no way on, though he moves:
+# a thing of several boxes (a cart) can push him to and fro between them for ever.
+var _nearer := [Vector3.INF, INF, 0.0]      # the path's point, the least distance to it so far, s since that
+func _comes_nearer(dt: float) -> bool:
+	if path_i >= path.size():
+		return true
+	var d := Vector2(path[path_i].x - position.x, path[path_i].y - position.y).length()
+	if _nearer[0] != path[path_i] or d < float(_nearer[1]) - 0.05:
+		_nearer = [path[path_i], d, 0.0]
+	else:
+		_nearer[2] = float(_nearer[2]) + dt
+	return float(_nearer[2]) < 0.3
+
+
 func _path_step(dt: float) -> bool:
 	var left := speed * pace * (1.0 + (_haste if _haste_for > 0.0 else 0.0)) * dt
 	var was := position
@@ -1585,6 +1599,7 @@ func _path_step(dt: float) -> bool:
 			left = 0.0
 	if ambient == null or ghost > 0.0:
 		ghost = maxf(0.0, ghost - dt)
+		_nearer = [Vector3.INF, INF, 0.0]
 		return true
 	# round the actors' bodies; the path's next point stays the aim
 	var aim := _out_of_bodies(position)
@@ -1593,7 +1608,7 @@ func _path_step(dt: float) -> bool:
 		position = Vector3(aim.x, aim.y, (f as Vector3).z) if f != null and absf((f as Vector3).z - position.z) <= CLIMB else was
 	# held up (an actor stands where the way is too narrow to go round): after 0.6 s the hero
 	# passes through for 1 s (ours)
-	if position.distance_to(was) < speed * pace * dt * 0.2:
+	if position.distance_to(was) < speed * pace * dt * 0.2 or not _comes_nearer(dt):
 		stuck += dt
 		var who = _body_at(position, 0.1)
 		# round it where there is room (asked once each time he is held up); a closed door is no
