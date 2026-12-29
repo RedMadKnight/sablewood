@@ -680,7 +680,7 @@ Each piece becomes a bone of the model and its motion a track of the opening (or
 
 Each frame becomes a shape (glTF morph target) of the meshes and the motion the shapes' weights in the opening or death clip. Ours: a frame whose vertices are all within 1 cm of the even motion between its neighbours is left out; between two frames the motion is even, whatever `Use Interframe Interpolation` says.
 
-Who wears them: the sac of Kor Dragan 688557 (its model is Vampire_Blocker_Dyn 1086083; it bursts by its opening and its death), walls of vines that are struck down, a bat, a blood splash. The vines that fall off the walls are actors of their own (`.._Attach`), whose only look plays from the start; those are not spawned yet, and their models get no shapes.
+Who wears them: the sac of Kor Dragan 688557 (its model is Vampire_Blocker_Dyn 1086083; it has a life, and bursts as it dies), walls of vines that are struck down, a bat, a blood splash. The vines that fall off the walls are actors of their own (`.._Attach`), whose only look plays from the start; those are not spawned yet, and their models get no shapes. The look a vine wall's death names (99) has nothing to draw, the one before it (98) shakes and comes back to rest: here the wall shakes and stays seen until its pieces are spawned.
 
 ## M19. Which actors show: visibility conditions (plan S9 G8)
 

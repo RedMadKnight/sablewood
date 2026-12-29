@@ -5,7 +5,7 @@
 extends SceneTree
 
 # a gate of each model whose door the records name: south, crypt, jail, flooded halls, mine, city; then a soft one (M18d),
-# the sac of Kor Dragan, which bursts as it opens and as it dies
+# the sac of Kor Dragan, which has a life and bursts as it dies
 const ACTORS := [1247424, 1247713, 1083210, 1926502, 1083215, 1247519, 688557]
 
 var failed := 0
@@ -44,13 +44,13 @@ func _gate(act: int) -> void:
 	var r: Array = scenes._actors_read([act], {}, {}, 0, 64)
 	var e: Dictionary = r[1].get(act, {})
 	print("%d (%s): read in %.0f ms" % [act, game.storage.sno_name(int(e.get("app", -1))), (Time.get_ticks_usec() - t) / 1000.0])
+	if (e.get("death", {}).get("tracks", []) as Array).any(func(x): return x.has("shape")):
+		_soft(act, r, e)
+		return
 	if not e.has("open"):
 		ok(false, "it has a clip of its opening")
 		return
 	var clip: Dictionary = e.open
-	if (clip.tracks as Array).any(func(x): return x.has("shape")):
-		_soft(act, r, e)
-		return
 	var pieces: Array = (clip.tracks as Array).filter(func(x): return String(x.bone).begins_with("vat_"))
 	var model: Node3D = r[0].values()[0]
 	var skel: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0]
@@ -100,11 +100,11 @@ func _gate(act: int) -> void:
 
 # A soft body: its meshes have the frames as shapes, and the clip's weights are those of one frame or of two neighbours.
 func _soft(act: int, r: Array, e: Dictionary) -> void:
-	var clip: Dictionary = e.open
+	var clip: Dictionary = e.death
 	var shapes: Array = (clip.tracks as Array).filter(func(x): return x.has("shape"))
 	var model: Node3D = r[0].values()[0]
 	var have: Dictionary = load("res://viewer/clip_anim.gd").shapes_of(model)
-	ok(shapes.all(func(x): return have.has(String(x.shape))), "%d shapes, each in the model (%d there), %d keys, free to pass after %.2f s" % [shapes.size(), have.size(), int(clip.keys), float(clip.get("passes", 0.0))])
+	ok(shapes.all(func(x): return have.has(String(x.shape))), "%d shapes, each in the model (%d there), %d keys, it moves for %.2f s" % [shapes.size(), have.size(), int(clip.keys), float(clip.get("passes", 0.0))])
 	var holder := Node3D.new()
 	root.add_child(holder)
 	var node: Node3D = model.duplicate()
@@ -113,27 +113,19 @@ func _soft(act: int, r: Array, e: Dictionary) -> void:
 	root.add_child(amb)
 	amb.setup(game.storage, [{"node": node, "holder": holder, "clips": e, "actor": act}], null)
 	var a: Dictionary = amb.actors[0]
-	ok(amb._open(a) and a.get("opening", false) and float(a.get("passes", 0.0)) > 0.0, "it opens by its motion, and nobody passes yet")
+	ok(_weights(node) < 0.001, "it stands at rest")
+	amb._come_apart(a, 0, Vector3.INF)      # its look changes: other meshes come in place of these, the clip finds them
+	var player: AnimationPlayer = a.player
+	ok(player.current_animation == "death", "its death plays")
 	var most := 0.0
 	var last := 0.0
-	var player: AnimationPlayer = a.player
 	for i in 41:
-		player.seek(player.current_animation_length * i / 40.0, true)
+		player.seek(player.get_animation("death").length * i / 40.0, true)
 		last = _weights(node)
 		most = maxf(most, last)
 		if i == 0:
 			ok(last < 0.001, "at its first moment it is as it stood")
-	ok(absf(most - 1.0) < 0.01 and absf(last - 1.0) < 0.01, "its weights are never more than one shape's (%.3f), at the end one is whole (%.3f)" % [most, last])
-	# the death puts another look's meshes in place of these: the clip finds them
-	if e.get("deaths", {}).has(-1) or not (e.get("deaths", {}) as Dictionary).is_empty():
-		amb._come_apart(a, 0, Vector3.INF)
-		player.seek(player.get_animation("death").length, true)
-		var shown := 0.0
-		for m in node.find_children("*", "MeshInstance3D", true, false):
-			if (m as MeshInstance3D).visible:
-				for i in (m as MeshInstance3D).get_blend_shape_count():
-					shown += (m as MeshInstance3D).get_blend_shape_value(i)
-		ok(shown > 0.99, "as it dies the meshes that are seen move (%.3f)" % shown)
+	ok(absf(most - 1.0) < 0.01 and absf(last - 1.0) < 0.01, "the weights of what is seen are never more than one shape's (%.3f), at the end one is whole (%.3f)" % [most, last])
 	amb.free()
 	holder.free()
 	for m in r[0].values():
@@ -141,11 +133,13 @@ func _soft(act: int, r: Array, e: Dictionary) -> void:
 			m.free()
 
 
-# The sum of the shapes' weights of the mesh with the most.
+# The sum of the shapes' weights of the mesh with the most, of those that are seen.
 func _weights(node: Node) -> float:
 	var most := 0.0
 	for m in node.find_children("*", "MeshInstance3D", true, false):
 		var sum := 0.0
+		if not (m as MeshInstance3D).visible:
+			continue
 		for i in (m as MeshInstance3D).get_blend_shape_count():
 			sum += (m as MeshInstance3D).get_blend_shape_value(i)
 		most = maxf(most, sum)
