@@ -1924,6 +1924,12 @@ static void test_dungeon_rooms() {
 // A callback's count in a condition: in its own step alone, and by the comparison asked for.
 static void test_condition_callbacks() {
 	auto holds = [](const char *text, const game::QuestProgress &p) { return game::condition_tree_holds(json::parse(text, std::strlen(text)), p); };
+	{	// a variable of the server's is not set, and one asked not to be holds
+		const char *unset = R"({"__type":"AllLogicSubcondition","arConditions":[{"__type":"GameVariableIsSetSubcondition","bNegate":1},{"__type":"PrivateGameSubcondition"}]})";
+		CHECK(holds(unset, {}));
+		CHECK(!holds(R"({"__type":"GameVariableIsSetSubcondition","bNegate":0})", {}));
+		CHECK(holds(R"({"__type":"PlayerVariableIsSetSubcondition","bNegate":1})", {}));
+	}
 	const char *had = "{\"__type\": \"QuestCallbackSubcondition\", \"bNegate\": 0, \"snoQuest\": 7, \"nStepUID\": 3, \"nCallbackUID\": 9, \"eComp\": 0, \"nCount\": 1}";
 	const char *none = "{\"__type\": \"QuestCallbackSubcondition\", \"bNegate\": 0, \"snoQuest\": 7, \"nStepUID\": 3, \"nCallbackUID\": 9, \"eComp\": 2, \"nCount\": 1}";
 	const char *yet = "{\"__type\": \"QuestCallbackSubcondition\", \"bNegate\": 1, \"snoQuest\": 7, \"nStepUID\": 3, \"nCallbackUID\": 9, \"eComp\": 0, \"nCount\": 1}";

@@ -73,4 +73,6 @@ Root nodes: `AnyLogic` 4,813, `AllLogic` 2,602, `AtLeastLogic` 10, `NotLogic` 1,
 
 **CD6. Reader.** The generic record reader (04) reads the tree; `swsurvey cond <id> <defs>` prints it indented, with SNO names, without `dwType`, `nMaxDepth` and padding.
 
+**Variables (`GameVariableIsSetSubcondition`, `PlayerVariableIsSetSubcondition`).** The game's server sets them; no record read so far says when. OURS: none is set, so a condition that asks for one does not hold and one that asks for it not to be set (`bNegate` 1) does. Asgail stands in Braestaig by 772302: quest 521681 not done, a variable not set, a private game. A condition taken as held whatever it asks (`docs/11_quests.md`) counts so too where it is one part of a marker's and its layer's together.
+
 **Quest chains (`QuestChainSubcondition`).** `eState` is 1 or 2 in all 374 uses. 2 is a chain that is done: its conditions are named `..._Complete`, `..._Post`, `..._Finished`. 1 is a chain under way (`QST_Skov_Athulua_Campaign_ArcActive`). A chain not begun is neither: the captain of Yelesna (condition 596247) stands while three later chains are not under way.
