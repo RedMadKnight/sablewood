@@ -210,7 +210,7 @@ static func read_tiles(storage, world: int, seed: int, length: int, named := [],
 	out["labels"] = tile_labels(storage, world, out.chunks, named, ordered)
 	out["own_labels"] = own
 	if storage.has_method("set_layer_labels"):
-		storage.set_layer_labels(true, PackedInt64Array(out.labels.keys()), own, _unlisted(storage, rooms, own))
+		storage.set_layer_labels(true, PackedInt64Array(out.labels.keys()), own, _unlisted(storage, rooms, stand, named))
 	var sets := {}
 	for c in out.chunks:
 		var layout: Dictionary = storage.scene_layout(int(c.scene))
@@ -435,11 +435,15 @@ static func _handles(x, out: Dictionary) -> void:
 
 ## The layers made for a room's scene ("<scene> (<layer>)") with the room's label that the scene's own list leaves out:
 ## Ancients_Ruins_EW_POI_HoldoutTunnel_01 (CSD_Frac_Underworld_AncientCity_Holdout), 977404, whose person and doors quest
-## 486212 names. {place in `rooms` + 1: marker sets}.
-static func _unlisted(storage, rooms: Array, own: Dictionary) -> Dictionary:
+## 486212 names. Of those without a label the ones the quests name (`named`): the petals of quest 525526 lie on
+## "Pale_Scos_FLEX_POI_IGC_SLD_EldhaimeEstate_01 (Game_Props)", 707718. `stand`: the rooms that the layout holds.
+## {place in `rooms` + 1: marker sets}.
+static func _unlisted(storage, rooms: Array, stand: Dictionary, named: Array) -> Dictionary:
 	var out := {}
 	var starts := {}      # "<scene> (": [variants]
-	for v in own:
+	for v in stand:
+		if int(v) < 1 or int(v) > rooms.size():
+			continue
 		var scene := int(rooms[int(v) - 1][0])
 		var others := _renamed_of(storage)
 		for base in [String(storage.sno_info(scene).get("name", ""))] + others.keys().filter(func(k): return k is String and int(others[k]) == scene):
@@ -453,7 +457,7 @@ static func _unlisted(storage, rooms: Array, own: Dictionary) -> Dictionary:
 			continue
 		var label := _label_of(JSON.parse_string(storage.record_json(int(e.id))))
 		for v in starts[full.substr(0, cut + 2)]:
-			if label != 0 and label == int(rooms[v - 1][3]):
+			if label == int(rooms[v - 1][3]) if label != 0 else int(e.id) in named:
 				var of: PackedInt32Array = out.get(v, PackedInt32Array())
 				of.append(int(e.id))
 				out[v] = of      # (one the scene does list is not laid twice)

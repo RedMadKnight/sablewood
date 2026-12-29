@@ -839,6 +839,7 @@
 	"load.route_steps": {"value": 16, "min": 2, "max": 200, "step": 1, "text": "Wczytywanie: w ilu punktach drogi start–cel sprawdzany jest zasięg każdego kafla świata."},
 	"world.mask_seam_depth": {"value": 4.0, "min": 0, "max": 16, "step": 0.5, "text": "Lochy: szerokość (m) pasa otwieranego wzdłuż styku dwóch kafli, których przejścia nie leżą naprzeciw siebie; 0 wyłącza."},
 	"world.mask_open": {"value": 77, "min": 0, "max": 255, "step": 1, "text": "Świat: od jakiej jasności piksela maski minimapy (0–255) miejsce jest przejściem."},
+	"world.gap_round": {"value": 30.0, "min": 3, "max": 200, "step": 1, "text": "Świat: ile metrów wokół przerwy na mapie, przez którą nie ma przejścia, uznaje się za zamknięte (droga dookoła)."},
 	"cutscene.drop_clips_after": {"value": 2.0, "min": 0.5, "max": 30, "step": 0.5, "text": "Przerywniki: ile sekund po przerywniku jego animacje są zdejmowane z bohatera i postaci (gdy odtwarzają już coś innego)."},
 	"cutscene.drop_clips_tries": {"value": 10, "min": 1, "max": 100, "step": 1, "text": "Przerywniki: ile razy próbować zdjąć animacje przerywnika z postaci, która wciąż stoi w jego pozie."},
 	"memory.decal_blocks": {"value": true, "text": "Pamięć: obrazki śladów na ziemi zostają w blokach z plików gry, razem z ich mniejszymi wersjami (cztery do ośmiu razy mniej pamięci). Wyłączone: rozpakowane do RGBA8, jak dawniej. Działa po ponownym uruchomieniu."},

@@ -2939,6 +2939,7 @@ func _on_phase(uid: int, _head: String) -> void:
 		view.spawn_phase = uid   # the spawners at work for the phase before stop
 	var ts := Time.get_ticks_usec()
 	Game.storage.set_quest_progress(_progress(uid))
+	FarWay.forget()
 	_open_targets()
 	ts = Game.slow("phase: quest progress set", ts)
 	if view != null and view.has_method("show_conditions"):
@@ -3380,6 +3381,7 @@ func _autosave(why: String) -> void:
 
 const Gates = preload("res://viewer/world_gates.gd")
 const QuestConditions = preload("res://viewer/quest_conditions.gd")
+const FarWay = preload("res://viewer/far_way.gd")
 # ours: tiles on the way from the entrance to the boss room
 var DUNGEON_LENGTH: int:
 	get: return Rules.whole("world.dungeon_length", 10)
@@ -3944,6 +3946,9 @@ func _world_watch(dt: float) -> void:
 	if came_from.is_empty():
 		return
 	_open_way_out()
+	if runner.world_ahead() > 0:   # the phase leads out of the tiles: its place is the way there
+		runner.portals_known((tiles.portals as Array).filter(func(g): return _world_beyond(g) == runner.world_ahead()).map(
+			func(g): return {"world": runner.world_ahead(), "position": g.position}))
 	if runner.way_ahead != Vector3.INF and p.distance_to(runner.way_ahead) <= Rules.num("world.portal_reach", 1.5):
 		runner.way_ahead = Vector3.INF
 		_leave_ahead()
@@ -3974,6 +3979,12 @@ func _world_watch(dt: float) -> void:
 		_leave_by(g)
 
 
+# The world a way out of the tiles leads to: its own, or for "the world one came from" that one (quest 525526, phase 127:
+# out of the Eldhaime estate).
+func _world_beyond(g: Dictionary) -> int:
+	return int(came_from.get("world", -1)) if int(g.world_to_choose) == Gates.WORLD_CAME_FROM else int(g.world)
+
+
 # OURS: the way out the phase leads to stands open whatever its condition asks. That of the vision of Sescheron (portal 341
 # of 1017192) wants a designers' variable (977163, GameVariableIsSet) that the game's server sets.
 var _ways_open := PackedInt32Array()
@@ -3981,7 +3992,7 @@ func _open_way_out() -> void:
 	var ahead: int = runner.world_ahead()
 	var want := PackedInt32Array()
 	for g in (tiles.portals if ahead > 0 else []):
-		if int(g.world) == ahead:
+		if _world_beyond(g) == ahead:
 			for c in [int(g.condition)] + (g.get("layers_if", []) as Array):
 				if int(c) > 0 and not _targets_open.has(int(c)) and (_ways_open.has(int(c)) or not Game.storage.condition_holds(int(c))):
 					want.append(int(c))

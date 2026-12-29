@@ -256,6 +256,7 @@ Scalars such as `layered_tiling_1` (3 on `Scos_Rock_Large_A2`) set the tiling. O
 **A9h. Level helpers.** Two kinds of model are never drawn:
 
 - **Invisible materials.** Scenes ask `UberKit_Cube_4m`, a grey-box cube, for its look 8, whose material is `UberKit_WallABlue_Invisible`. A material named `..._Invisible` is not drawn. Before this rule, 226 such cubes in one town scene drew as blue grid boxes over the houses. An actor can stand for the same cube: `UberKit_Invisible_Cube_4m` (50099) names that look itself, and so does its marker (docs/09 W3b).
+- **Materials with bit 8 in `dwFlags`.** HYPOTHESIS: not drawn either. Of 15041 materials (every seventh) 8 have it: `ShadowBlocker_Cube_4m`, three `Global_Shadow_Proxy_...`, `Skov_Canopy_Bare_Shadow_02`, two shells of portals, and `UberKit_WallABlue`; so have the `Nav_Collision_..._Invisible` ones. `UberKit_Cylinder_Str_4m` in look 7 wears it in the mouth of a world boss's portal at (-604, -47): it drew as a blue disc with a grid, 12 m wide.
 - **Shadow blockers.** An appearance named `ShadowBlocker...` only casts shadows, and one named `Ambient_Light_Blocker...` only keeps the ambient light out of a room, so both are left out whole.
 
 ## A10. Cloth
