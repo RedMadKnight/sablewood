@@ -1888,6 +1888,23 @@ static void test_dungeon_rooms() {
 		CHECK(count.size() == 4 && count[1] == 1 && count[2] == 1 && count[3] == 1 && count[4] == 1);
 		CHECK(scene[1] == 300 && scene[2] == 300 && scene[3] == 301 && scene[4] == 400);
 	}
+	// three rooms with an exit on every side: the ways the path has not at them are opened
+	{
+		std::vector<Tile> cross(tiles.begin(), tiles.begin() + 19);
+		for (int32_t id : {700, 701, 702}) {
+			Tile t;
+			t.id = id, t.name = "x" + std::to_string(id), t.mask = 15, t.role = Role::Poi, t.pool = id, t.must = true;
+			cross.push_back(t);
+		}
+		Params q;
+		q.rooms = {{700, 0, 0, 1}, {701, 0, 0, 2}, {702, 0, 0, 3}};
+		for (uint64_t seed = 1; seed <= 8; ++seed) {
+			Layout l = Generator(cross, q).run(seed);
+			std::set<int> stand;
+			for (auto &pl : l.placed) stand.insert(pl.variant);
+			CHECK(l.ok && l.bad_joints == 0 && l.open_exits == 0 && stand.size() == 4);
+		}
+	}
 	// two sets of tiles, each in a part of its own: they meet in the tile made for it, on its right sides, or not at all;
 	// a room one comes to by a portal alone stands by itself
 	{

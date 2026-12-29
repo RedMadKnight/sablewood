@@ -88,7 +88,7 @@ A grid of 32 m cells. Cell (i, j) lies at x = 32 i, y = 32 j, and tiles are plac
 
 **A room behind a portal.** A room of the quest whose layers hold both a start with an entrance name of its own and a portal into the same world is come to by portal alone. OURS: it stands four cells beside all the rest, with dead ends of its own set behind its exits, and its heights are counted from itself. So the crypt of the Illusion Woods (536086) no longer touches the snowy wood.
 
-**A dungeon's own rooms.** Some worlds list a pool with a single tile beside the common pools: `CSD_Frac_GaleValley_OldMines` has pool 763488 (the ambush tunnel) and 787899 (the last room). Those rooms hold the markers its quest names. OURS: such a tile is always placed, and so is every tile whose layer the quest in play names (`must` of `dungeon_layout`). A room with one exit is the end room when the dungeon has no boss room, else it goes beside the main path; a one-cell room with more exits goes on a path cell with the same links. The first attempt has 400 tries; if none places them all, the layout is made without this rule.
+**A dungeon's own rooms.** Some worlds list a pool with a single tile beside the common pools: `CSD_Frac_GaleValley_OldMines` has pool 763488 (the ambush tunnel) and 787899 (the last room). Those rooms hold the markers its quest names. OURS: such a tile is always placed, and so is every tile whose layer the quest in play names (`must` of `dungeon_layout`). A room with one exit is the end room when the dungeon has no boss room, else it goes beside the main path; a one-cell room with more exits goes on a path cell with the same links. The first attempt has 400 tries; if none places them all, a room may open ways the path has not at its cell, each with a dead end behind it (the three rooms of `CSD_Scos_Hills_WeepingCairns`, 522978, have an exit on every side, and a path seldom crosses itself); only then is the layout made without this rule.
 
 **The rooms a quest leads through.** A quest may name several rooms of one dungeon, and one tile twice: 486212 goes through `Ancients_Ruins_NS_POI_HoldoutTunnel_01` with the layer of the petals, later through the same tile with that of the holdout. A room is therefore a tile with one label on. A place may also be told by an actor group alone (events 10, 11, 32, 52, 60 and 78): then the layers of the world's tiles that name the group are looked up, and the room is the first whose scene is in the world's pools. OURS: the rooms stand one after another along the main path in the order the quest's phases first name their markers. The side one comes in or leaves by is that of the edge the door named in the phase stands at (a door opened with no later marker of the room behind it is the way out). Two standings of a tile are told apart by a variant in the high byte of the scene's number, which no SNO reaches.
 
@@ -134,10 +134,10 @@ An example from `DGN_Step_ForgottenDepths` (447131), seed 7, path length 14:
 
 `dungeons <defs> 5` runs the generator with seeds 1–5 on all 804 worlds that have tile pools:
 
-- **3,993 of 4,020 runs give a layout**. Over all runs, 124,564 joints are checked: none is wrong and no exit is left open.
+- **3,993 of 4,020 runs give a layout**. Over all runs, 124,120 joints are checked: none is wrong and no exit is left open.
 - Modes of the good runs:
-  - full layout: 3,805;
-  - without its own rooms: 25;
+  - full layout: 3,810;
+  - its own rooms with ways opened for them: 20;
   - without branches: 13;
   - end room on the entrance: 150;
   - single room: 15.
