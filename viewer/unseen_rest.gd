@@ -2,6 +2,9 @@
 # than a margin, is moved on every "actors.unseen_each" seconds by all the time gone since, not each frame.
 # With its clip rest its skeleton and those of its clothes, which follow it. Its clip stays where it would be,
 # so what goes by the clip (its sounds, its end) comes at most that much later; in the picture nothing changes.
+# A frame gives them "actors.unseen_ms" at the most, one after another, and those whose turn has not come leap further when
+# it does: 352 at Meshif's took 31 ms and as much again for their skeletons, so that a frame lasted longer than unseen_each
+# and all of them were moved in every one. One who fights does not wait for his turn.
 # All of it ours.
 extends RefCounted
 
@@ -26,6 +29,7 @@ func tick(actors: Array, viewport: Viewport, dt: float) -> void:
 	var planes: Array = cam.get_frustum() if cam != null and each > 0.0 else []
 	resting = 0
 	of = _all.size()
+	var due := []
 	for key in _all:
 		var e: Dictionary = _all[key]
 		if not is_instance_valid(e.player) or not is_instance_valid(e.a.node):
@@ -45,10 +49,26 @@ func tick(actors: Array, viewport: Viewport, dt: float) -> void:
 			p.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 		e.owed += dt
 		if e.owed >= e.each:
-			if p.is_playing():
-				p.advance(e.owed)
-			e.owed = 0.0
-			e.each = each
+			if not p.is_playing():
+				e.owed = 0.0
+			elif e.a.has("fight") and not (String(e.a.fight.get("state", "idle")) in ["idle", "home", "dead"]):
+				_leap(e, each)
+			else:
+				due.append(e)
+	if due.is_empty():
+		return
+	due.sort_custom(func(x, y): return x.owed > y.owed)      # who has waited longest is first
+	var till := Time.get_ticks_usec() + int(Rules.num("actors.unseen_ms", 1.5) * 1000.0)
+	for e in due:
+		_leap(e, each)
+		if Time.get_ticks_usec() >= till:
+			break
+
+
+func _leap(e: Dictionary, each: float) -> void:
+	(e.player as AnimationPlayer).advance(e.owed)
+	e.owed = 0.0
+	e.each = each
 
 
 static func _in(planes: Array, at: Vector3, margin: float) -> bool:
