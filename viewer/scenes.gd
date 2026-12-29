@@ -1411,9 +1411,9 @@ func _read_pictures(layout: Dictionary, colors: Dictionary) -> void:
 	if not colors.has("decals"):
 		colors["decals"] = {}
 	var tp := Time.get_ticks_usec()
-	Decals.read(Game.storage, layout, colors["decals"])
 	if not colors.has("decals_made"):
 		colors["decals_made"] = {}
+	Decals.read(Game.storage, layout, colors["decals"], colors["decals_made"])
 	Decals.textures(layout, colors["decals"], colors["decals_made"])
 	Game.prof("scene worker: decal pictures", tp)
 	tp = Time.get_ticks_usec()
@@ -3958,6 +3958,15 @@ func _ground_has_turn() -> bool:
 		or (_look_urgent and (_chunk_reading or _ground_due != NOTHING_DUE)))
 
 
+# The same for the cells: those bare near the hero (BARE_NEAR) have every other job even while the ground is urgent. Without
+# it 2 cells with 5 new models waited 30 s behind walk grids and the looks of two chunks. Ours.
+var BARE_NEAR: float:
+	get: return Rules.num("load.bare_near", 30.0)
+var _bare := false             # something within BARE_NEAR waits for the worker
+func _cells_have_turn() -> bool:
+	return not _ground_has_turn() or (_bare and not _ground_turn)
+
+
 # Whether a cell is far (FAR_FROM) and has models to read. Not while the worker reads cells: it writes _stream_models.
 func _cell_far(cell: Vector2i, list: Array) -> bool:
 	var p := Vector2(hero.position.x, hero.position.y)
@@ -3990,15 +3999,16 @@ func _stream_apart() -> bool:
 
 
 func _stream(delta: float) -> void:
+	_side_tick(delta)
 	_stream_t -= delta
 	# (whether anything is due is looked up first: only then is the worker asked for, Game.busy)
-	if _stream_t <= 0.0 and not _stream_cells.is_empty() and not _stream_reading and _stream_queue.is_empty() and not _ground_has_turn():
+	if _stream_t <= 0.0 and not _stream_cells.is_empty() and not _stream_reading and _stream_queue.is_empty() and _cells_have_turn():
 		var p := Vector2(hero.position.x, hero.position.y)
 		var due := []
 		for cell: Vector2i in _stream_cells:
 			var near := p.clamp(Vector2(cell) * STREAM_CELL, Vector2(cell + Vector2i.ONE) * STREAM_CELL)
 			var d := near.distance_to(p)
-			if d <= STREAM_NEAR:
+			if d <= STREAM_NEAR and (not SIDE or _side_left(cell)):
 				due.append([d, cell])
 		var far := false
 		if not due.is_empty() and _ground_first():
@@ -4027,6 +4037,150 @@ func _stream(delta: float) -> void:
 			_roof_add(_place_instance(e.layout, e.holder, int(e.i), _stream_models[e.key]))
 	if had > 0 and _stream_queue.is_empty():
 		print("scenes: those in reach placed, %.1f s after they were read" % ((Time.get_ticks_msec() - _stream_from) / 1000.0))
+
+
+# ---- beside the worker ----
+# What stands in the cells in reach needs the game's files only for models that are not on the disk yet. So an object whose
+# model is there is placed at once, and the models kept on the disk are read and made on a thread of their own (one task of
+# the engine's pool at a time), while the worker is at the ground, a walk grid or a pack of monsters; what is left is the
+# worker's (_side_not). All of it waited for the worker's turn before, objects of models long read as well. Ours (rule
+# load.second_reader).
+var SIDE: bool:
+	get: return Rules.flag("load.second_reader", true)
+var SIDE_MS: float:            # ours: a task begins no model after so long
+	get: return Rules.num("load.second_reader_ms", 200.0)
+var _side_task := -1           # the pool's task under way
+var _side_job := {}            # what it works on: {keys, made, left, done}
+var _side_not := {}            # models that need the game's files
+var _side_lack := {}           # cell -> [how many models were known when it was looked through, the keys it lacks]
+var _side_t := 0.0
+var _side_told := [0, 0, 0]    # objects placed, models read, when last said
+
+
+# Whether a cell has something only the worker can read.
+func _side_left(cell: Vector2i) -> bool:
+	var l: Array = _side_lack.get(cell, [])
+	return not l.is_empty() and (l[1] as Array).any(func(k): return _side_not.has(k))
+
+
+func _side_tick(delta: float) -> void:
+	if _side_task >= 0 and WorkerThreadPool.is_task_completed(_side_task):
+		WorkerThreadPool.wait_for_task_completion(_side_task)
+		_side_task = -1
+	_side_t -= delta
+	# (while a stretch of the cells runs it writes _stream_models)
+	if not SIDE or world == null or hero == null or _stream_job.get("on", false):
+		return
+	if _side_task < 0 and not _side_job.is_empty():
+		_side_take()
+	if _side_t > 0.0 or _stream_cells.is_empty():
+		return
+	_side_t = 0.1
+	var p := Vector2(hero.position.x, hero.position.y)
+	var due := []
+	for cell: Vector2i in _stream_cells:
+		var d := p.clamp(Vector2(cell) * STREAM_CELL, Vector2(cell + Vector2i.ONE) * STREAM_CELL).distance_to(p)
+		if d <= STREAM_NEAR:
+			due.append([d, cell])
+	due.sort_custom(func(x, y): return x[0] < y[0])
+	var want := {}
+	_bare = false
+	var t0 := Time.get_ticks_usec()
+	for x in due:
+		var cell: Vector2i = x[1]
+		if int(_side_lack.get(cell, [-1])[0]) != _stream_models.size() or _side_lack[cell][2] != (_stream_cells[cell] as Array).size():
+			if Time.get_ticks_usec() - t0 > STREAM_MS * 1000.0:
+				_side_t = 0.0      # the rest in the next frame
+				break
+			_side_place(cell)
+			if not _stream_cells.has(cell):
+				continue
+		for k in _side_lack[cell][1]:
+			if _side_not.has(k):
+				_bare = _bare or (BARE_NEAR > 0.0 and x[0] <= BARE_NEAR)
+			else:
+				want[k] = true
+	if _side_task < 0 and _side_job.is_empty() and not want.is_empty():
+		_side_go(want.keys())
+	if _side_told[0] > 0 and Time.get_ticks_msec() - int(_side_told[2]) > 10000:
+		print("scenes: %d objects placed without the worker, %d models read beside it" % [_side_told[0], _side_told[1]])
+		_side_told = [0, 0, Time.get_ticks_msec()]
+
+
+# The objects of a cell whose model is there are placed; the cell keeps the others.
+func _side_place(cell: Vector2i) -> void:
+	var there := []
+	var rest := []
+	var lack := {}
+	for e in _stream_cells[cell]:
+		if _stream_models.has(e.key):
+			there.append(e)
+		else:
+			rest.append(e)
+			lack[e.key] = true
+	if not there.is_empty():
+		if _stream_queue.is_empty():
+			_stream_from = Time.get_ticks_msec()
+		_stream_queue += _stream_units([there.filter(func(x): return is_instance_valid(x.holder) and not _dying.has(x.holder))])
+		_stream_count -= there.size()
+		_side_told[0] += there.size()
+	if rest.is_empty():
+		_stream_cells.erase(cell)
+		_side_lack.erase(cell)
+		return
+	_stream_cells[cell] = rest
+	_side_lack[cell] = [_stream_models.size(), lack.keys(), rest.size()]
+
+
+func _side_go(keys: Array) -> void:
+	var job := {"keys": keys, "made": {}, "left": [], "world": world}
+	var l := lod
+	var tex := tex_max if tex_max >= 0 else Game.scene_texture_size()
+	var until := Time.get_ticks_usec() + int(SIDE_MS * 1000.0)
+	_side_job = job
+	_side_task = WorkerThreadPool.add_task(func():
+		for k: String in keys:
+			if _leaving or Time.get_ticks_usec() >= until:
+				return
+			var a := k.split(":")
+			var glb: PackedByteArray = Game.glb_beside("s_%s_%s_%d_%d" % [a[0], a[1], l, tex]) if a.size() == 2 else PackedByteArray()
+			var scene: Node3D = _model_scene(glb, false, k) if _have_up else null
+			if scene != null and not _snow_known(scene):
+				scene.free()
+				scene = null
+			if scene == null:
+				job.left.append(k)
+				continue
+			_models_snowy += _layered_snow(scene, _model_up.basis)
+			job.made[k] = scene)
+
+
+# Main thread: what the task made. (Of a world left meanwhile: nothing.)
+func _side_take() -> void:
+	var job := _side_job
+	_side_job = {}
+	for k in job.made:
+		if not is_same(job.world, world) or _stream_models.get(k) != null:
+			(job.made[k] as Node).free()
+		else:
+			_stream_models[k] = job.made[k]
+			_side_told[1] += 1
+	if is_same(job.world, world):
+		for k in job.left:
+			_side_not[k] = true
+
+
+# The view goes, or its world: the task is waited for (it ends after the model it is at).
+func _side_end() -> void:
+	if _side_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_side_task)
+		_side_task = -1
+	for m in (_side_job.get("made", {}) as Dictionary).values():
+		m.free()
+	_side_job = {}
+	_side_not = {}
+	_side_lack = {}
+	_bare = false
 
 
 # What the cells hold, for placing: the objects of one model in a cell together as one MultiMesh (a node
@@ -4149,7 +4303,7 @@ func _stream_stretch(far := false) -> bool:
 			_stream_job = {}
 			_stream_reading = false
 			# (without those of a chunk let go meanwhile)
-			_stream_queue = _stream_units((job.lists as Dictionary).values().map(func(list): return (list as Array).filter(func(x): return is_instance_valid(x.holder) and not _dying.has(x.holder))))
+			_stream_queue += _stream_units((job.lists as Dictionary).values().map(func(list): return (list as Array).filter(func(x): return is_instance_valid(x.holder) and not _dying.has(x.holder))))
 			_stream_from = Time.get_ticks_msec()
 			print("scenes: %d cells in reach: %d objects as %d, %d new models, %d ms in %d jobs; %d objects wait" % [job.cells, (job.objects as Array).size(), _stream_queue.size(), job.read, Time.get_ticks_msec() - int(job.t0), job.jobs, _stream_count]))
 	if job.on and far:
@@ -4165,7 +4319,7 @@ func _stream_tick() -> void:
 		_stream_job.idle = GRID_GAP
 		return
 	_stream_job.idle += 1
-	if int(_stream_job.idle) > GRID_GAP and not _ground_has_turn():
+	if int(_stream_job.idle) > GRID_GAP and _cells_have_turn():
 		var far := _ground_first() and _stream_apart()
 		if not far or _far_turn():
 			_stream_stretch(far)
@@ -4623,10 +4777,10 @@ func _chunk_parts_rest(job: Dictionary) -> Array:
 		if int(m.get("group", -1)) != Decals.MATERIAL_GROUP or seen.has(id):
 			continue
 		seen[id] = true
-		if not colors.decals.has(id) or not colors.decals_made.has(id):
-			var one := {"markers": [m]}
+		if not Decals.has(layout, id, colors.decals, colors.decals_made):
+			var one := {"markers": (layout.markers as Array).filter(func(x): return int(x.sno) == id and int(x.get("group", -1)) == Decals.MATERIAL_GROUP)}
 			out.append(["decal pictures", func(_until):
-				Decals.read(Game.storage, one, colors.decals)
+				Decals.read(Game.storage, one, colors.decals, colors.decals_made)
 				Decals.textures(one, colors.decals, colors.decals_made)
 				return true])
 	seen = {}
@@ -5517,6 +5671,7 @@ func _models_let_go() -> void:
 				_models_dying.append(_stream_models[k])
 				freed += 1
 			_stream_models.erase(k)
+	_side_lack = {}
 	var acts := _always_acts.duplicate()
 	var decals := {}
 	var layers := {}
@@ -5603,6 +5758,7 @@ func _enter_tree() -> void:
 func _exit_tree() -> void:
 	_leaving = true
 	Game.wait_worker()   # a read in flight uses this view and its models
+	_side_end()
 	if Game.storage != null:
 		Game.storage.set_texture_max_size(0)   # (a load that ended early left its own)
 	_store_rest()
@@ -6293,6 +6449,9 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 	_ground_due = NOTHING_DUE
 	_stream_job = {}
 	_stream_reading = false
+	_side_not = {}
+	_side_lack = {}
+	_bare = false
 	_grid_new = {}
 	_grid_building = {}
 	_grid_has = {}
@@ -6661,7 +6820,30 @@ static func _no_small_shadows(root: Node) -> int:
 	return n
 
 
+var _layer2_lock := Mutex.new()      # two threads make models at once (_side_go)
 func _layered_snow(scene: Node, up: Basis) -> int:
+	_layer2_lock.lock()
+	var n := _layered_snow_on(scene, up)
+	_layer2_lock.unlock()
+	return n
+
+
+# Whether a model's second layers can be told without the game's files.
+func _snow_known(scene: Node) -> bool:
+	for node in scene.find_children("*", "MeshInstance3D", true, false):
+		var mesh := (node as MeshInstance3D).mesh
+		for i in (mesh.get_surface_count() if mesh != null else 0):
+			var m := mesh.surface_get_material(i) as BaseMaterial3D
+			if m == null or not m.resource_name.begins_with("material_"):
+				continue
+			var id := int(m.resource_name.trim_prefix("material_"))
+			var is_one: int = Game.flag_known("directional_blend_%d" % id)
+			if is_one < 0 or (is_one == 1 and not Game.var_known("layer2n_%d" % id)):
+				return false
+	return true
+
+
+func _layered_snow_on(scene: Node, up: Basis) -> int:
 	var n := 0
 	for node in scene.find_children("*", "MeshInstance3D", true, false):
 		var mi := node as MeshInstance3D

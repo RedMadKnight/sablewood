@@ -19,6 +19,7 @@ static var BOX: float = Rules.num("decals.box", 2.0)            # ours (rule dec
 static var FAR: float = Rules.num("decals.far", 45.0)           # ours (rule decals.far): a decal starts to fade at this distance from the camera
 static var FAR_FADE: float = Rules.num("decals.far_fade", 10.0)      # ours (rule decals.far_fade)
 static var TEX_MAX: int = Rules.whole("decals.tex_max", 512)        # ours (rule decals.tex_max)
+static var PX_PER_M: float = Rules.num("decals.px_per_m", 64.0)   # ours (rule decals.px_per_m; 0: as the files have them): _side
 static var BLOCKS: bool = Rules.flag("memory.decal_blocks", true) and Rules.flag("memory.texture_blocks", true)   # ours: pictures kept in the game's own blocks (_blocks)
 const GROUND_LAYER := 2     # ours: the render layer the ground fields carry, the one decals fall on
 const SLOT_COLOR := 1
@@ -27,11 +28,11 @@ const SLOT_PICK_ALPHA := 19
 const SLOT_PICK := 108
 
 
-# Worker: the pictures of every decal material the layout's markers name, into `into` (material ->
+# Worker: the pictures of every decal material the layout's markers name and whose textures `made` does not hold, into `into` (material ->
 # {"albedo": Image, "normal": Image or null}, or {} when it has none).
-static func read(storage, layout: Dictionary, into: Dictionary) -> void:
+static func read(storage, layout: Dictionary, into: Dictionary, made := {}) -> void:
 	for m in layout.get("markers", []):
-		if int(m.get("group", -1)) != MATERIAL_GROUP or into.has(int(m.sno)):
+		if int(m.get("group", -1)) != MATERIAL_GROUP or has(layout, int(m.sno), into, made) or (into.get(int(m.sno), {}) as Dictionary).get("albedo") != null:
 			continue
 		# kept on the disk once worked out (a load's decal pictures took 6 to 9 s)
 		var id := int(m.sno)
@@ -171,6 +172,42 @@ static func _pictures(storage, material: int) -> Dictionary:
 	return out
 
 
+# The side a material's pictures need: PX_PER_M for each metre of the largest box of the layout's markers that names it,
+# up to a power of two. The camera of play (17.8 m, 35 degrees) shows a metre of the ground on 54 pixels of a picture 602
+# high, on 96 of one of 1080; the files' 512 on a stain of 2.4 m (the middle one of a walk) are 213. All the pictures in use lie in one atlas, which the engine makes anew
+# whenever one comes: half a second of a standing picture each time on that walk. Ours.
+static func _side(layout: Dictionary, id: int) -> int:
+	if PX_PER_M <= 0.0:
+		return TEX_MAX
+	var most := 0.0
+	for m in layout.get("markers", []):
+		if int(m.get("group", -1)) == MATERIAL_GROUP and int(m.sno) == id:
+			var sc: Vector3 = m.get("scale", Vector3.ONE)
+			most = maxf(most, maxf(absf(sc.x), absf(sc.y)) * BOX)
+	return clampi(nearest_po2(ceili(most * PX_PER_M)), 32, TEX_MAX)
+
+
+# Whether the material's textures are there, large enough for the layout's markers.
+static func has(layout: Dictionary, id: int, pictures: Dictionary, made: Dictionary) -> bool:
+	if not pictures.has(id):
+		return false
+	if not (pictures[id] as Dictionary).has("albedo"):
+		return true      # it has none
+	return made.has(id) and int(made[id][2]) >= _side(layout, id)
+
+
+# A picture whose longer side is `side` at most: one of its own smaller levels.
+static func _smaller(img: Image, side: int) -> Image:
+	if img == null or maxi(img.get_width(), img.get_height()) <= side:
+		return img
+	if not img.has_mipmaps():
+		img.generate_mipmaps()
+	var k := 0
+	while maxi(img.get_width() >> k, img.get_height() >> k) > side and mini(img.get_width() >> (k + 1), img.get_height() >> (k + 1)) >= 4:
+		k += 1
+	return img if k == 0 else Image.create_from_data(img.get_width() >> k, img.get_height() >> k, true, img.get_format(), img.get_data().slice(img.get_mipmap_offset(k)))
+
+
 # Worker: the textures of the layout's decal pictures into `made` (material -> [albedo, normal]),
 # so that build only places nodes (making them on the main thread held a frame for 0.6 s). Of the
 # pictures only the mark that they were read stays: the textures hold their own copy.
@@ -180,14 +217,14 @@ static func textures(layout: Dictionary, pictures: Dictionary, made: Dictionary)
 			continue
 		var id := int(m.sno)
 		var pic: Dictionary = pictures.get(id, {})
-		if made.has(id) or not pic.has("albedo"):
+		if pic.get("albedo") == null:
 			continue
-		_make(id, pictures, made)
+		_make(id, pictures, made, _side(layout, id))
 
 
-static func _make(id: int, pictures: Dictionary, made: Dictionary) -> void:
+static func _make(id: int, pictures: Dictionary, made: Dictionary, side: int) -> void:
 	var pic: Dictionary = pictures[id]
-	made[id] = [_texture(pic.albedo, made), _texture(pic.get("normal"), made)]
+	made[id] = [_texture(_smaller(pic.albedo, side), made), _texture(_smaller(pic.get("normal"), side), made), side]
 	pictures[id] = {"albedo": null}
 
 
@@ -237,7 +274,7 @@ static func build(holder: Node3D, layout: Dictionary, pictures: Dictionary, made
 		if not pic.has("albedo"):
 			continue
 		if not made.has(id):
-			_make(id, pictures, made)
+			_make(id, pictures, made, _side(layout, id))
 		var sc: Vector3 = m.get("scale", Vector3.ONE)
 		var d := Decal.new()
 		# the engine's decal lies on its local X and Z and falls down its Y: the marker's Z

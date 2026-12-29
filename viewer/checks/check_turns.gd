@@ -137,7 +137,11 @@ func _run(from: Vector2, way: Vector2, seconds: float, disk := {}, hold := false
 	for k in 160:
 		var at := from + way * seconds * k / 160.0
 		v._stream_wait(Vector3(at.x, at.y, 0), {"key": "m%d" % k, "layout": {}, "holder": holder, "i": 0})
+	for k in 50:      # their model is there already
+		var at := from + way * seconds * k / 50.0
+		v._stream_wait(Vector3(at.x, at.y, 0), {"key": "known", "layout": {}, "holder": holder, "i": 0})
 	var t0 := Time.get_ticks_msec()
+	var known_left := -1
 	var walked := {}      # chunk -> ms when it could be walked
 	var seen := 0
 	var actors_job = null
@@ -146,6 +150,8 @@ func _run(from: Vector2, way: Vector2, seconds: float, disk := {}, hold := false
 		var t := Time.get_ticks_msec() - t0
 		v.hero.position = Vector3(from.x + way.x * t / 1000.0, from.y + way.y * t / 1000.0, 0)
 		v._reads_tick(get_process_delta_time())
+		if known_left < 0 and t > 1000:
+			known_left = v._stream_cells.values().reduce(func(n, list): return n + list.filter(func(e): return e.key == "known").size(), 0)
 		if not v._late_job.is_empty() and not is_same(v._late_job, actors_job):
 			actors_job = v._late_job
 			log.append(["actors", 1])
@@ -162,7 +168,7 @@ func _run(from: Vector2, way: Vector2, seconds: float, disk := {}, hold := false
 	while seen < log.size():
 		log[seen].append_array([int(seconds * 1000.0), false])
 		seen += 1
-	var r := {"log": log, "walked": walked, "stand": v._chunks.keys(), "again": store.begun_again}
+	var r := {"log": log, "walked": walked, "stand": v._chunks.keys(), "again": store.begun_again, "known_left": known_left}
 	holder.free()
 	v.world.free()
 	v.hero.free()
@@ -227,10 +233,11 @@ func _later() -> void:
 	v.free()
 
 
-func _rules(ahead: bool, turns: bool) -> void:
+func _rules(ahead: bool, turns: bool, bare := 0.0) -> void:
 	Rules.flag("load.grid_ahead", true)
 	Rules._own["load.grid_ahead"] = ahead
 	Rules._own["load.ground_turns"] = turns
+	Rules._own["load.bare_near"] = bare
 
 
 func _ready() -> void:
@@ -254,6 +261,14 @@ func _ready() -> void:
 	var up := _first(look, "stands")
 	_say(look.slice(0, up).filter(func(e): return e[0] in ["cells", "actors"]).size() <= 1 and look.slice(up).any(func(e): return e[0] in ["cells", "actors"]), "cells and actors wait for the look, and go on once it stands")
 	_say(on.stand.has(1) and on.log.filter(func(e): return e[0] == "layout" and e[1] == 101).size() == 4, "the chunk stands, its layout read once")
+	_say(on.known_left == 0, "what needs no model read is placed without the worker (%d wait after 1 s)" % on.known_left)
+	# with the ground bare around him the cells take one job in turn with the ground's, the actors still none
+	_rules(true, true, 30.0)
+	var near: Dictionary = await _run(from, way, 9.0)
+	print("check: bare near him: ", _told(near.log))
+	var before: Array = near.log.slice(0, _first(near.log, "stands"))
+	_say(before.any(func(e): return e[0] == "cells") and _in_a_row(near.log) <= 1 and not before.any(func(e): return e[0] == "actors") and near.stand.has(1),
+		"what is bare near him has one job in turn with the ground's")
 	_rules(false, false)
 	var off: Dictionary = await _run(from, way, 9.0)
 	print("check: neither rule: ", _told(off.log))
