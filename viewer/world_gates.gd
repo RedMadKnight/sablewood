@@ -57,8 +57,8 @@ static func blank() -> Dictionary:
 ## entry ({"scene", "role"} of the dungeon tile, {} elsewhere). `sets` keeps the parsed records
 ## (set -> record, or null for one that holds nothing of this). Markers of the set itself go to
 ## out.markers by "set:id" (the quests' marker handles); a prefab's own by "<prefab set>:id" when
-## that key is free.
-static func collect(storage, set_sno: int, at: Transform3D, out: Dictionary, tile := {}, sets := {}, depth := 0) -> void:
+## that key is free. `custom`: what the prefab's own marker changes in it (customized()).
+static func collect(storage, set_sno: int, at: Transform3D, out: Dictionary, tile := {}, sets := {}, depth := 0, custom := {}) -> void:
 	if set_sno <= 0:
 		return
 	if not sets.has(set_sno):
@@ -72,9 +72,10 @@ static func collect(storage, set_sno: int, at: Transform3D, out: Dictionary, til
 	var ms = sets[set_sno]
 	if ms == null:
 		return
-	for m in ms.get("tMarkerSet", []):
-		if not (m is Dictionary):
+	for own in ms.get("tMarkerSet", []):
+		if not (own is Dictionary):
 			continue
+		var m: Dictionary = (custom.get(set_sno, {}) as Dictionary).get(int(own.get("nID", -1)), own)
 		var t: Dictionary = m.get("transform", {}) if m.get("transform") is Dictionary else {}
 		var q: Dictionary = t.get("q", {}) if t.get("q") is Dictionary else {}
 		var local := Transform3D(Basis(Quaternion(float(q.get("x", 0.0)), float(q.get("y", 0.0)), float(q.get("z", 0.0)), float(q.get("w", 1.0))).normalized()), _vec(t.get("wp")))
@@ -121,12 +122,27 @@ static func collect(storage, set_sno: int, at: Transform3D, out: Dictionary, til
 					if l is Dictionary:
 						(e.links as Array).append(int(l.get("nMarkerID", -1)))
 				e["scale"] = scale
+				e["stance"] = _sno(_first(b.get("ptMonsterActorData")).get("snoStartingAnimSetOverride"))   # townsfolk.gd
 				(out.actors as Array).append(e)
 		elif kind == "MarkerPrefabData" and group == MARKER_SET_GROUP:
 			(out.prefabs as Array).append(e)
 			if depth < Rules.whole("world.prefab_depth", 4):
 				# the prefab's markers stand in its marker's frame; its scale moves them apart
-				collect(storage, sno, xf * Transform3D(Basis.from_scale(scale), Vector3.ZERO), out, tile, sets, depth + 1)
+				collect(storage, sno, xf * Transform3D(Basis.from_scale(scale), Vector3.ZERO), out, tile, sets, depth + 1, customized(b, custom))
+
+
+## MarkerPrefabData.arPrefabCustomizations: {snoPrefab, arCustomizedMarkers: [{tMarker}]}: for this one prefab put down here
+## these markers stand in place of its own of the same nID, whole, in the prefab's frame (docs/11 QD4m; of 13 compared all 13
+## have another place, 4 other data). {prefab: {nID: marker}}, with those of the prefab round it (`outer`), which go before.
+static func customized(b: Dictionary, outer := {}) -> Dictionary:
+	var out := {}
+	for c in (b.get("arPrefabCustomizations") if b.get("arPrefabCustomizations") is Array else []):
+		for cm in (c.get("arCustomizedMarkers", []) if c is Dictionary and c.get("arCustomizedMarkers") is Array else []):
+			if cm is Dictionary and cm.get("tMarker") is Dictionary:
+				(out.get_or_add(_sno(c.get("snoPrefab")), {}) as Dictionary)[int(cm.tMarker.get("nID", -1))] = cm.tMarker
+	for p in outer:
+		(out.get_or_add(p, {}) as Dictionary).merge(outer[p], true)
+	return out
 
 
 ## What a portal's marker (its MarkerActorData) says of the way; {} for another actor. snoSpecifiedWorld names the world

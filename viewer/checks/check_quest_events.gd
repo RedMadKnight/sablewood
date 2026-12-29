@@ -1,0 +1,355 @@
+extends SceneTree
+## Check of what docs/11 QD4m tells, on made-up records: the callbacks' own conditions (quest_conditions.gd), the one a phase
+## waits for behind a condition, and the events quest_runner.gd sees for itself (2, 8, 13, 43, 53, 57, 71, 75, 83).
+##   godot --headless --path . --script res://viewer/checks/check_quest_events.gd
+## No game files are read.
+const PARTS := 11
+var passed := 0
+var failed := 0
+var ended := 0
+var Runner
+var Conditions
+
+
+class Store extends RefCounted:
+	var records := {}
+	func record_json(id: int) -> String:
+		return JSON.stringify(records.get(id, null))
+	func texts(_id: int) -> Dictionary:
+		return {}
+	func text(_id: int, _label: String) -> String:
+		return ""
+	func sno_info(id: int) -> Dictionary:
+		return {"name": str(id)}
+	func callback_watched(_quest: int, _uid: int) -> bool:
+		return false
+
+
+class Folk extends Node:
+	var actors: Array = []
+	var doors := {}
+	func open_door_at(_at: Vector3) -> bool:
+		return false
+	func life_of(a: Dictionary) -> float:
+		return a.life_max
+
+
+class Hero extends Node3D:
+	signal arrived
+	signal interacted(a: Dictionary)
+	var controlled := true
+	var ambient = null
+	var combat = null
+	var talk_spots: Array = []
+	var level := 1
+
+
+func ok(cond: bool, what: String) -> void:
+	if cond:
+		passed += 1
+		print("  ok    ", what)
+	else:
+		failed += 1
+		print("  FAIL  ", what)
+
+
+var _uid := 1000
+
+func flt(kind: String, more := {}) -> Dictionary:
+	var d := {"__type": "ScriptEventParam" + kind}
+	d.merge(more)
+	return d
+
+func mark(set_id: int, id: int) -> Dictionary:
+	return flt("MarkerHandle", {"eParamType": 34, "tMarkerHandle": {"snoMarkerSet": {"sno": set_id}, "nID": id}})
+
+func cb(type: int, filters := [], cond := -1, need := 1) -> Dictionary:
+	_uid += 1
+	return {"dwUID": _uid, "nNeeded": need, "eIndicatorType": 2, "arSnonameTokens": [],
+		"tScriptMessageMap": {"eEventType": type, "snoCondition": {"sno": cond} if cond > 0 else null, "arEventFilters": filters.map(func(f): return {"pMessageFilter": [f]})}}
+
+func way(callbacks: Array, to := -1) -> Dictionary:
+	return {"arCallbacks": callbacks, "ptLink": [{"dwDestinationPhaseUID": to}] if to >= 0 else []}
+
+func quest(sets: Array) -> Dictionary:
+	return {"arQuestPhases": [{"dwUID": 0, "dwFlags": 2, "arCallbackSets": sets}, {"dwUID": 1, "dwFlags": 0, "arCallbackSets": [way([cb(999)], 2)]},
+		{"dwUID": 2, "dwFlags": 0, "arCallbackSets": [way([cb(999)], 1)]}]}
+
+func leaf(type: String, more := {}, negate := 0) -> Dictionary:
+	var d := {"__type": type + "Subcondition", "bNegate": negate}
+	d.merge(more)
+	return d
+
+func cond(root: Dictionary) -> Dictionary:
+	return {"__type": "ConditionDefinition", "ptRootCondition": [root]}
+
+
+func _initialize() -> void:
+	create_timer(50.0).timeout.connect(func(): print("check: time limit, quitting"); quit(3))
+	_run()
+
+
+func _play(store, q: Dictionary, markers := {}, setup := Callable()) -> Array:
+	var hero := Hero.new()
+	root.add_child(hero)
+	var folk := Folk.new()
+	folk.set_meta("townsfolk", true)
+	hero.add_child(folk)
+	hero.ambient = folk
+	var r = Runner.new()
+	r.quest_id = 100
+	r._reputations_asked = true
+	root.add_child(r)
+	if setup.is_valid():
+		setup.call(r, hero)
+	Conditions.read(store, q)
+	r.setup(store, hero, q, {}, markers)
+	r.set_process(false)
+	await process_frame
+	return [r, hero, folk]
+
+
+func _tick(r) -> void:
+	r._look51 = 0.001
+	r._process(0.01)
+
+
+func _stand(folk, actor: int, at: Vector3, life := 100.0) -> Dictionary:
+	var a := {"actor": actor, "node": Node3D.new(), "life": life, "life_max": 100.0, "groups": ["0xa"], "player": true}
+	folk.add_child(a.node)
+	a.node.position = at
+	folk.actors.append(a)
+	return a
+
+
+func _run() -> void:
+	await process_frame
+	Runner = load("res://viewer/quest_runner.gd")
+	load("res://viewer/voice_lines.gd").language = 0      # (nothing of the game is read here)
+	Conditions = load("res://viewer/quest_conditions.gd")
+	for part in [_trees, _opened, _branch, _signs, _left, _life, _zones, _time, _walk, _custom, _ranges]:
+		await part.call()
+	ok(ended == PARTS, "all parts ran to their end (%d of %d)" % [ended, PARTS])
+	print("quest events: %d passed, %d failed" % [passed, failed])
+	quit(1 if failed > 0 else 0)
+
+
+func _trees() -> void:
+	var st := Store.new()
+	var done := {"snoQuest": {"sno": 7}, "eState": 3, "nStepUID": -1, "eStepComparison": 0}
+	var unknown := leaf("Buff")
+	st.records = {
+		1: cond(leaf("AllLogic", {"arConditions": [leaf("Quest", done), leaf("PrivateGame")]})),
+		2: cond(leaf("AllLogic", {"arConditions": [leaf("Quest", done, 1), leaf("PrivateGame")]})),
+		3: cond(leaf("AnyLogic", {"arConditions": [unknown]})),
+		4: cond(leaf("AnyLogic", {"arConditions": [unknown, leaf("PrivateGame")]})),
+		5: cond(leaf("AllLogic", {"arConditions": [unknown, leaf("AlwaysFalse")]})),
+		6: cond(leaf("AnyLogic", {"arConditions": [leaf("GameVariableIsSet", {}, 1)]})),
+		8: cond(leaf("AnyLogic", {"arConditions": [leaf("PlayerClass", {"fPlayerClass": [0, 1]})]})),
+		9: cond(leaf("AnyLogic", {"arConditions": [leaf("PlayerHealth", {"eComparisonOp": 3, "flHeathPercent": 0})]})),
+		10: cond(leaf("AnyLogic", {"arConditions": [leaf("Quest", {"snoQuest": {"sno": 7}, "eState": 2, "nStepUID": 5, "eStepComparison": 1})]})),
+	}
+	for c in st.records:
+		Conditions.know(st, c)
+	var had := {"progress": {7: [3, -1]}}
+	ok(Conditions.holds(1, had) == true and Conditions.holds(2, had) == false, "a quest done")
+	ok(Conditions.holds(1, {}) == false and Conditions.holds(2, {}) == true, "a quest not begun")
+	ok(Conditions.holds(3, {}) == null and Conditions.holds(77, {}) == null, "what is not known is told so")
+	ok(Conditions.holds(4, {}) == true and Conditions.holds(5, {}) == false, "an unknown leaf decides nothing where another does")
+	ok(Conditions.holds(6, {}) == true, "no variable is set")
+	ok(Conditions.holds(8, {"class": 1}) == true and Conditions.holds(8, {"class": 0}) == false and Conditions.holds(8, {"class": -1}) == null, "the class")
+	ok(Conditions.holds(9, {"life": 0.5}) == true and Conditions.holds(9, {"life": 0.0}) == false and Conditions.holds(9, {}) == null, "the hero's life")
+	ok(Conditions.holds(10, {"progress": {7: [2, 4]}}) == true and Conditions.holds(10, {"progress": {7: [2, 5]}}) == false, "another step than that")
+	ended += 1
+
+
+func _opened() -> void:
+	var st := Store.new()
+	var m := func(id: int, c: int, use: int) -> Dictionary: return {"nID": id, "ptBase": [{"ptServerData": [{"snoPhasingVisibilityCondition": {"sno": c}}],
+		"ptActorGizmoData": [{"ptGizmoConditionData": [{"snoGizmoCondition": {"sno": use}}]}]}]}
+	st.records = {50: {"snoCampaignEnableCondition": {"sno": 21}, "tMarkerSet": [m.call(1, 22, -1), m.call(2, -1, 23), m.call(3, 24, -1)]},
+		21: cond(leaf("PrivateGame")), 22: cond(leaf("GameVariableIsSet")), 23: cond(leaf("GameVariableIsSet")), 24: null}
+	var talk := cb(11, [mark(50, 1)])
+	var lever := cb(32, [mark(50, 2)])
+	st.records[24] = cond(leaf("QuestCallback", {"nCallbackUID": lever.dwUID}))
+	var counted := cb(11, [mark(50, 3)])
+	var q := quest([way([talk, lever, counted], 1)])
+	var hides: Dictionary = Conditions.hiding(st, q)
+	ok(hides.get("50:1", {}).get("shown") == [21, 22] and hides.get("50:2", {}).get("used") == [23], "the conditions of layer, marker and gizmo")
+	var held := func(c): return c == 21
+	var phase: Dictionary = q.arQuestPhases[0]
+	ok(Conditions.to_open(phase, hides, held) == [22, 23], "those that fail are opened, the count of a callback is not")
+	ok(Conditions.to_open({"dwFlags": 0, "arCallbackSets": [way([counted], 1)]}, hides, held) == [24], "but is where no callback of the phase could bring it about")
+	ok(Conditions.to_open(phase, hides, func(_c): return true) == [], "none when all hold")
+	ok(Conditions.to_open(phase, hides, held, func(c): return is_same(c, talk)) == [23], "one had already needs nothing")
+	phase.arCallbackSets.append(way([cb(52, [mark(50, 9)])], 2))
+	ok(Conditions.to_open(phase, hides, held) == [], "none when another way on is free")
+	ok(Conditions.to_open({"dwFlags": 4, "arCallbackSets": [way([talk]), way([cb(52, [mark(50, 9)])])]}, hides, held) == [22], "in the phase that ends the quest every talk is there")
+	ok(Conditions.to_open({"dwFlags": 0, "arCallbackSets": [way([talk])]}, hides, held) == [], "a set that leads nowhere opens nothing")
+	ended += 1
+
+
+# Two talks with one person, each with its condition (484299): only the one that holds is on offer.
+func _branch() -> void:
+	var st := Store.new()
+	st.records = {31: cond(leaf("Quest", {"snoQuest": {"sno": 7}, "eState": 3, "nStepUID": -1}, 1)), 32: cond(leaf("Quest", {"snoQuest": {"sno": 7}, "eState": 3, "nStepUID": -1}))}
+	var talk := func(conv: int, c: int) -> Dictionary: return cb(11, [flt("Conversation", {"snoConversation": {"sno": conv}}), mark(50, 1)], c)
+	var marks := {"50:1": {"position": Vector3.ZERO, "sno": 77, "name": "p"}}
+	var p := await _play(st, quest([way([talk.call(500, 31)], 1), way([talk.call(501, 32)], 2)]), marks, func(r, _h): r.progress = func(ph): return {7: [3, -1], 100: [2, ph]})
+	var a := _stand(p[2], 77, Vector3.ZERO)
+	var offers: Array = p[0]._talks_of(a).map(func(o): return o.conv)
+	ok(offers == [501], "one talk of two is on offer: %s" % str(offers))
+	p[0]._post(11, {"conversation": 500, "marker": "50:1"})
+	ok(p[0].current == 0, "the other does not count")
+	p[0]._post(11, {"conversation": 501, "marker": "50:1"})
+	ok(p[0].current == 2, "the one that holds leads its way")
+	ended += 1
+
+
+func _signs() -> void:
+	var marks := {"50:1": {"position": Vector3(2, 0, 0), "sno": 77, "name": "sign"}}
+	var p := await _play(Store.new(), quest([way([cb(83, [flt("Player"), mark(50, 1)])], 1)]), marks)
+	ok(p[1].talk_spots == [Vector3(2, 0, 0)], "a sign to be read can be clicked")
+	p[1].interacted.emit(_stand(p[2], 77, Vector3(2, 0, 0)))
+	await process_frame
+	await process_frame
+	ok(p[0].current == 1, "reading it leads on (83)")
+	var kinds := Store.new()
+	kinds.records = {77: {"eActorGizmoType": 57}, 78: {"eActorGizmoType": 24}}
+	var s := await _play(kinds, quest([way([cb(32, [flt("Player"), flt("GizmoType", {"eType": 24})])], 1)]))
+	s[1].interacted.emit(_stand(s[2], 77, Vector3.ZERO))
+	await process_frame
+	await process_frame
+	ok(s[0].current == 0, "a gizmo of another kind does not count")
+	s[1].interacted.emit(_stand(s[2], 78, Vector3.ZERO))
+	await process_frame
+	await process_frame
+	ok(s[0].current == 1, "one of the kind does")
+	ended += 1
+
+
+func _left() -> void:
+	var marks := {"50:1": {"position": Vector3.ZERO, "sno": 5, "name": "Trigger_Sphere_8m"}}
+	var p := await _play(Store.new(), quest([way([cb(53, [flt("Player"), mark(50, 1)])], 1)]), marks)
+	p[1].position = Vector3(7, 0, 0)
+	_tick(p[0])
+	ok(p[0].current == 0, "within the marker's reach he has not left")
+	p[1].position = Vector3(9, 0, 0)
+	_tick(p[0])
+	ok(p[0].current == 1, "outside it he has (53)")
+	ended += 1
+
+
+func _life() -> void:
+	var q := quest([way([cb(8, [flt("Actor", {"snoActor": {"sno": 77}}), flt("FloatRangeEntered", {"flMinValue": 0, "flMaxValue": 50})])], 1)])
+	var p := await _play(Store.new(), q)
+	var a := _stand(p[2], 77, Vector3.ZERO)
+	_tick(p[0])
+	ok(p[0].current == 0 and is_equal_approx(a.life_floor, 50.0), "a boss at full life: no event, and he falls no lower than half")
+	a.life = 50.0
+	_tick(p[0])
+	ok(p[0].current == 1 and not a.has("life_floor"), "at half his life the phase goes on (8), and the floor is gone")
+	p = await _play(Store.new(), quest([way([cb(2, [flt("AllowAny"), flt("ActorGroup", {"gbidActorGroup": "0xa"})])], 1)]))
+	a = _stand(p[2], 77, Vector3.ZERO)
+	_tick(p[0])
+	ok(p[0].current == 0, "nobody of the group is attacked yet")
+	a.life = 99.0
+	_tick(p[0])
+	ok(p[0].current == 1, "the first blow tells it (2)")
+	ended += 1
+
+
+func _zones() -> void:
+	var now := ["Elsewhere"]
+	var q := quest([way([cb(75, [flt("Player"), flt("Subzone", {"snoSubzone": {"sno": 9, "name": "Manor"}})])], 1)])
+	var p := await _play(Store.new(), q, {}, func(r, _h): r.zones = func(): return now)
+	_tick(p[0])
+	ok(p[0].current == 0, "another subzone does not count")
+	now[0] = "Manor"
+	_tick(p[0])
+	ok(p[0].current == 1, "the subzone entered (75)")
+	p = await _play(Store.new(), quest([way([cb(71, [flt("LevelArea", {"snoLevelArea": {"sno": 9}})])], 1)]))
+	p[0].area_changed([], [9])
+	ok(p[0].current == 1, "the area of a fight entered (71)")
+	ended += 1
+
+
+func _time() -> void:
+	var p := await _play(Store.new(), quest([way([cb(13, [flt("TimeInterval", {"flTimeInterval": 2.0})], -1, 3)], 1)]))
+	p[0]._process(4.5)
+	ok(p[0].current == 0, "two intervals of three")
+	p[0]._process(2.0)
+	ok(p[0].current == 1, "the third leads on (13)")
+	p = await _play(Store.new(), quest([way([cb(57, [flt("Player"), flt("Power", {"snoPower": {"sno": 3}}), flt("AllowAny")])], 1)]))
+	p[0]._stand_in_messages(0)
+	ok(p[0].current == 1, "a gesture the hero has not is taken as done (57)")
+	p = await _play(Store.new(), quest([way([cb(57, [flt("Actor", {"snoActor": {"sno": 77}}), flt("Power", {"snoPower": {"sno": 3}})])], 1)]))
+	p[0]._stand_in_messages(0)
+	ok(p[0].current == 0, "a power of somebody else is not")
+	ended += 1
+
+
+func _walk() -> void:
+	var p := await _play(Store.new(), quest([way([cb(43, [mark(50, 1)])], 1)]))
+	p[0]._post(43, {"marker": "50:2"})
+	ok(p[0].current == 0, "another's way ended")
+	p[0]._post(43, {"marker": "50:1"})
+	ok(p[0].current == 1, "his way ended (43)")
+	ended += 1
+
+
+# A prefab's marker changed by the marker that puts the prefab down (world_gates.gd customized).
+func _custom() -> void:
+	var gates = load("res://viewer/world_gates.gd")
+	var at := func(id: int, sno: int, group: int, x: float, base: Dictionary) -> Dictionary:
+		return {"nID": id, "snoname": {"sno": sno, "group": group, "name": ""}, "vecScale": [1, 1, 1], "transform": {"wp": [x, 0, 0], "q": {"w": 1}}, "ptBase": [base]}
+	var actor := {"__type": "MarkerActorData", "eActorType": 2, "eGizmoType": 57}
+	var st := Store.new()
+	st.records = {60: {"tMarkerSet": [
+			at.call(1, 61, 24, 10.0, {"__type": "MarkerPrefabData", "arPrefabCustomizations": [{"snoPrefab": {"sno": 61}, "arCustomizedMarkers": [{"tMarker": at.call(5, 77, 1, 3.0, actor)}]}]}),
+			at.call(2, 61, 24, 20.0, {"__type": "MarkerPrefabData", "arPrefabCustomizations": []})]},
+		61: {"tMarkerSet": [at.call(5, 77, 1, 1.0, actor), at.call(6, 77, 1, 0.0, actor)]}}
+	var out: Dictionary = gates.blank()
+	gates.collect(st, 60, Transform3D.IDENTITY, out)
+	var xs: Array = out.actors.map(func(a): return roundf(a.position.x))
+	ok(xs == [13.0, 10.0, 21.0, 20.0], "a customized marker stands elsewhere in its own prefab only: %s" % str(xs))
+	ended += 1
+
+
+# Several ranges of one boss (574680 phase 52), several of a kind for one callback (496526 phase 0).
+func _ranges() -> void:
+	var within := func(lo: int, hi: int, need := 1) -> Dictionary:
+		return cb(8, [flt("Actor", {"snoActor": {"sno": 77}}), flt("FloatRangeEntered", {"flMinValue": lo, "flMaxValue": hi})], -1, need)
+	var high: Dictionary = within.call(60, 80)
+	var low: Dictionary = within.call(25, 40)
+	var p := await _play(Store.new(), quest([way([high]), way([low])]))
+	var a := _stand(p[2], 77, Vector3.ZERO)
+	var had := func(c: Dictionary, r) -> int: return int(r.counts.get(int(c.dwUID), 0))
+	_tick(p[0])
+	ok(had.call(high, p[0]) == 0 and not a.has("life_floor"), "at full life none is told, and what leads nowhere holds no life up")
+	a.life = 70.0
+	_tick(p[0])
+	_tick(p[0])
+	ok(had.call(high, p[0]) == 1 and had.call(low, p[0]) == 0, "of two ranges only the one he is in, once")
+	a.life = 10.0
+	_tick(p[0])
+	ok(had.call(low, p[0]) == 1, "one a single blow carried him over is told")
+	var three: Dictionary = within.call(0, 95, 3)
+	p = await _play(Store.new(), quest([way([three])]))
+	var all := [_stand(p[2], 77, Vector3.ZERO), _stand(p[2], 77, Vector3.ONE), _stand(p[2], 77, Vector3.LEFT)]
+	all[0].life = 90.0
+	for i in 4:
+		_tick(p[0])
+	ok(had.call(three, p[0]) == 1, "one of three counts once")
+	all[1].life = 50.0
+	_tick(p[0])
+	all[2].life = 0.0
+	p[0]._life_fell(all[2], {"actor": 77, "groups": [], "marker": ""})
+	ok(had.call(three, p[0]) == 3, "the one felled at a blow counts too")
+	p = await _play(Store.new(), quest([way([within.call(0, 5)], 1), way([cb(36, [flt("String", {"szString": "x"})])], 2)]))
+	a = _stand(p[2], 77, Vector3.ZERO)
+	_tick(p[0])
+	var held: bool = a.has("life_floor")
+	p[0]._post(36, {"string": "x"})
+	ok(held and p[0].current == 2 and not a.has("life_floor"), "his life is held up no longer once the phase went on by another way")
+	ended += 1

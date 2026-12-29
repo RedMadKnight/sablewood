@@ -192,6 +192,10 @@ func _run() -> void:
 	var conv := int(convs[1])
 	var kind := int((JSON.parse_string(s.record_json(conv)) as Dictionary).get("eConvType", 0))
 	runner.pick(conv)
+	for i in 600:      # its words are read by the worker
+		if not got.said.is_empty():
+			break
+		await process_frame
 	ok(got.said.size() == 1 and int(got.said[0][0]) == kind, "the picked talk says its first line (kind %d): %s" % [kind, String(got.said[0][2] if not got.said.is_empty() else "").left(50)])
 	var panel: bool = kind in Talks.PANEL_KINDS
 	ok(runner.talking == panel and hero.controlled == (not panel), "kind %d: %s" % [kind, "the hero is held" if panel else "the hero keeps control"])
@@ -203,8 +207,12 @@ func _run() -> void:
 
 	# 7. a click on the person with one talk: it starts at once, and cuts the bubble talk short
 	var before: int = got.said.size()
-	runner._on_interacted(one)
 	var one_conv: int = talks.of_actor(ids[ONE])[0]
+	runner._on_interacted(one)
+	for i in 600:
+		if got.said.size() > before:
+			break
+		await process_frame
 	ok(got.said.size() == before + 1 and got.choices.size() == 2, "a click on a person with one talk starts it at once")
 	if not panel:
 		var t0 := Time.get_ticks_msec()
