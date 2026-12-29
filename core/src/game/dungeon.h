@@ -122,7 +122,7 @@ struct Params {
 	bool must = true;           // the tiles marked so are all placed
 	std::vector<Room> rooms;    // with `must`: placed one after another along the main path
 	bool opened = false;        // its own rooms before all: a way no tile of the path asks for is opened, the path is of any length
-	bool loose = false;         // where no tile has the ways a cell needs one with more stands there: they end in nothing
+	bool loops = false;         // where no tile has the ways a cell needs one with more stands there, and they are led on until they meet
 	bool ordered = true;        // a room beside the path comes before those the quest goes to after it
 };
 
@@ -156,8 +156,8 @@ public:
 		steps[3].must = false;
 		steps[4].must = false, steps[4].branches = 0;
 		steps[5].must = false, steps[5].branches = 0, steps[5].main_length = 0;
-		steps[6].ordered = false, steps[6].opened = true, steps[6].loose = true, steps[6].branches = 0;
-		const char *names[STEPS] = {"full", "its own rooms in any order", "its own rooms with ways opened", "without its own rooms", "no branches", "end room on the entrance", "some ways end in nothing"};
+		steps[6].ordered = false, steps[6].opened = true, steps[6].loops = true, steps[6].branches = 0;
+		const char *names[STEPS] = {"full", "its own rooms in any order", "its own rooms with ways opened", "without its own rooms", "no branches", "end room on the entrance", "ways led into one another"};
 		bool any_must = false;
 		for (auto &t : t_) any_must |= t.must;
 		Layout first;
@@ -217,19 +217,66 @@ private:
 			if (t_[k].role == r && !t_[k].joins && in_zone(k, z) && t_[k].w == 1 && t_[k].h == 1 && t_[k].mask == mask && !(p_.must && t_[k].must)) v.push_back(k);
 		return v.empty() ? size_t(-1) : v[size_t(rng.below(int(v.size())))];
 	}
-	// A corridor with the ways asked for and others beside them: the fewest others, first of all none against a neighbour.
-	size_t pick_wider(const Layout &l, std::pair<int, int> c, int mask, Rng &rng, int32_t z) const {
-		std::vector<size_t> v;
-		int least = 1 << 20;
-		for (size_t k = 0; k < t_.size(); ++k) {
-			if (t_[k].role != Role::Filler || t_[k].joins || !in_zone(k, z) || t_[k].w != 1 || t_[k].h != 1 || (t_[k].mask & mask) != mask) continue;
-			int cost = 0;
-			for (int s = 0; s < 4; ++s)
-				if (t_[k].mask & ~mask & bit_of_side(s)) cost += l.cell_owner.count({c.first + DI[s], c.second + DJ[s]}) ? 10 : 1;
-			if (cost < least) v.clear(), least = cost;
-			if (cost == least) v.push_back(k);
+	// Whether a one-cell tile that may fill a cell has exactly these ways.
+	bool fills(int mask, int32_t z) const {
+		for (size_t k = 0; k < t_.size(); ++k)
+			if ((t_[k].role == Role::Filler || t_[k].role == Role::Arena) && !t_[k].joins && in_zone(k, z) && t_[k].w == 1 && t_[k].h == 1 && t_[k].mask == mask &&
+				!(p_.must && t_[k].must))
+				return true;
+		return false;
+	}
+	// Some sets of tiles have no dead end and no straight corridor (Askari_City: corners, forks and crossings alone). Where no
+	// tile has the ways a cell needs, one with more is taken for it and the others are led on, over free cells or into cells
+	// not filled yet, until every cell has a tile: the ways close in rings. Ours; false when none is found in `left` steps.
+	bool lead_on(Layout &l, std::map<std::pair<int, int>, int> &link, Rng &rng, int &left, int added = 0) const {
+		std::pair<int, int> c{};
+		bool found = false;
+		for (auto &kv : l.cell_owner)
+			if (kv.second == -1 && !fills(link[kv.first], zone_at(l, kv.first.first, kv.first.second))) {
+				c = kv.first, found = true;
+				break;
+			}
+		if (!found) return true;
+		if (--left < 0 || added > 40) return false;
+		const int32_t z = zone_at(l, c.first, c.second);
+		const int had = link[c];
+		std::vector<std::pair<int, int>> ways;   // cost, the ways it gets
+		for (int m = 1; m < 16; ++m) {
+			if ((m & had) != had || m == had || !fills(m, z)) continue;
+			int cost = rng.below(3);
+			bool can = true;
+			for (int s = 0; s < 4 && can; ++s) {
+				if (!(m & ~had & bit_of_side(s))) continue;
+				std::pair<int, int> o{c.first + DI[s], c.second + DJ[s]};
+				auto it = l.cell_owner.find(o);
+				if (it == l.cell_owner.end()) cost += 6;
+				else if (it->second != -1 || (zoned_ && zone_at(l, o.first, o.second) != z)) can = false;
+				else cost += fills(link[o] | bit_of_side(opposite(s)), z) ? (fills(link[o], z) ? 2 : 0) : 4;
+			}
+			if (can) ways.push_back({cost, m});
 		}
-		return v.empty() ? size_t(-1) : v[size_t(rng.below(int(v.size())))];
+		std::sort(ways.begin(), ways.end());
+		for (auto &w : ways) {
+			std::vector<std::pair<int, int>> made;
+			for (int s = 0; s < 4; ++s) {
+				if (!(w.second & ~had & bit_of_side(s))) continue;
+				std::pair<int, int> o{c.first + DI[s], c.second + DJ[s]};
+				if (!l.cell_owner.count(o)) {
+					made.push_back(o);
+					l.cell_owner[o] = -1;
+					if (zoned_) l.zone[o] = z;
+				}
+				link[o] |= bit_of_side(opposite(s));
+			}
+			link[c] = w.second;
+			if (lead_on(l, link, rng, left, added + int(made.size()))) return true;
+			link[c] = had;
+			for (int s = 0; s < 4; ++s)
+				if (w.second & ~had & bit_of_side(s)) link[{c.first + DI[s], c.second + DJ[s]}] &= ~bit_of_side(opposite(s));
+			for (auto &o : made) l.cell_owner.erase(o), l.zone.erase(o), link.erase(o);
+			if (left < 0) return false;
+		}
+		return false;
 	}
 	// The cell just outside tile `k` placed at (i, j), through its exit on side s.
 	void door(const Tile &t, int i, int j, int s, int &ii, int &jj, int &in_i, int &in_j) const {
@@ -823,6 +870,10 @@ private:
 	}
 
 	void fill_and_check(Layout &l, std::map<std::pair<int, int>, int> &link, Rng &rng) const {
+		if (int left = 400; p_.loops && !lead_on(l, link, rng, left)) {
+			l.notes.push_back("its ways do not close");
+			return;
+		}
 		// 5. a one-cell tile for every reserved cell, its mask = its links
 		for (auto &kv : l.cell_owner) {
 			if (kv.second != -1) continue;
@@ -834,7 +885,6 @@ private:
 			if (k == size_t(-1) && rng.chance(p_.poi_pct)) k = pick_cell(Role::Poi, mask, rng, z);
 			if (k == size_t(-1)) k = pick_cell(Role::Filler, mask, rng, z);
 			if (k == size_t(-1) && p_.opened) k = pick_cell(Role::Arena, mask, rng, z);   // (a swamp's only dead ends to two sides)
-			if (k == size_t(-1) && p_.loose) k = pick_wider(l, kv.first, mask, rng, z);
 			if (k == size_t(-1)) {
 				l.notes.push_back("no filler tile with mask " + std::to_string(mask));
 				return;
@@ -874,7 +924,7 @@ private:
 		}
 
 		check(l);
-		l.ok = p_.loose || (l.bad_joints == 0 && l.open_exits == 0);
+		l.ok = l.bad_joints == 0 && l.open_exits == 0;
 	}
 
 	// Every exit of every non-perimeter tile must open onto a tile with the opposite exit on the

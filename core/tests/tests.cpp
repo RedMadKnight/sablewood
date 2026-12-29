@@ -1916,7 +1916,7 @@ static void test_dungeon_rooms() {
 				if (pl.variant == 2)
 					for (auto &b : q.rooms[1].beside) CHECK(l.cell_owner.count({pl.i + b.first, pl.j + b.second}) == 1);
 		}
-		// a town's pool without a dead end or a straight way: laid all the same, some ways end in nothing
+		// a town's pool without a dead end or a straight way: laid all the same, its ways closed in rings
 		std::vector<Tile> town;
 		for (auto &t : cairn)
 			if (t.id == 700 || t.id == 201 || (t.pool == 1 && t.exits() > 1 && t.mask != 3 && t.mask != 12)) town.push_back(t);
@@ -1924,7 +1924,7 @@ static void test_dungeon_rooms() {
 		open.rooms = {{700, 0, 0, 1}};
 		for (uint64_t seed = 1; seed <= 4; ++seed) {
 			Layout l = Generator(town, open).run(seed);
-			CHECK(l.ok && l.notes.back() == "mode: some ways end in nothing");
+			CHECK(l.ok && l.notes.back() == "mode: ways led into one another" && l.bad_joints == 0 && l.open_exits == 0);
 			CHECK(std::count_if(l.placed.begin(), l.placed.end(), [](const Placed &p) { return p.variant == 1; }) == 1);
 		}
 		Tile hall;
