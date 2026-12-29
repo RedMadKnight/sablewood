@@ -2360,6 +2360,7 @@ func _vat_step() -> void:
 			var k := IgcMat.vat_one(Game.storage, n, _vat_ids, _vat_mats)
 			if k > 0:
 				(n as Node).set_meta("vat_done", true)
+				_shadows().moves(n)
 				dressed += k
 		if Time.get_ticks_usec() >= until:
 			break
@@ -2407,15 +2408,25 @@ func _process(delta: float) -> void:
 	if hero != null and world != null:
 		_cut_tick(delta)
 		tf = Game.part("what hides the hero", tf)
-		_stream(delta)
-		_stream_tick()
-		tf = Game.part("objects placed", tf)
-		_chunk_stream(delta)
+		_reads_tick(delta)
+
+
+# What is read in play, each frame, in the order in which they ask for the worker.
+func _reads_tick(delta: float) -> void:
+	var tf := Time.get_ticks_usec()
+	var actors_first := _cells_last and _ground_shares()   # (the cells had it last)
+	if actors_first:
 		_late_tick(delta)
-		_chunk_tick()
-		_grid_tick()   # after the others: they ask for the worker first
-		_store_tick()
-		Game.part("chunks", tf)
+	_stream(delta)
+	_stream_tick()
+	tf = Game.part("objects placed", tf)
+	_chunk_stream(delta)
+	if not actors_first:
+		_late_tick(delta)
+	_chunk_tick()
+	_grid_tick()   # after the others: they ask for the worker first
+	_store_tick()
+	Game.part("chunks", tf)
 
 
 # In play the world's meshes between the camera and the hero are hidden (a rock in front, a cave's
@@ -3694,7 +3705,18 @@ func _place_instance(layout: Dictionary, holder: Node3D, i: int, model: Node3D) 
 	node.transform = _instance_transform(layout, i)
 	holder.add_child(node)
 	_register_instance(layout, i, node)
+	var acts: PackedInt32Array = layout.get("instance_actors", PackedInt32Array())
+	_shadows().came(node, model.has_meta("still") and not (i < acts.size() and acts[i] > 0))
 	return node
+
+
+# Which shadows need not be drawn (unseen_shadows.gd): made with the first thing put down.
+const UnseenShadows = preload("res://viewer/unseen_shadows.gd")
+var _unseen_shadows: UnseenShadows = null
+func _shadows() -> UnseenShadows:
+	if _unseen_shadows == null:
+		_unseen_shadows = UnseenShadows.new(self)
+	return _unseen_shadows
 
 
 func _instance_transform(layout: Dictionary, i: int) -> Transform3D:
@@ -3797,6 +3819,33 @@ func _far_given() -> void:
 	_far_gave = Time.get_ticks_msec()
 
 
+# ---- whose turn the worker is ----
+# The chunk and the walk grid come last in a frame, and cells and actors handed the worker to one another: of 23 s in
+# which a chunk was read it had the worker for 3.5, of 26 s of a walk grid 5.4. So while the ground has work, after
+# each job of a cell or of actors the next is the ground's; the two take turns for what is between its jobs; and while
+# the walk grid is missing where the hero comes to (_grid_urgent) the ground alone has the worker. Ours.
+var GROUND_TURNS: bool:
+	get: return Rules.flag("load.ground_turns", true)
+var _ground_turn := false      # cells or actors had the worker last
+var _cells_last := false       # of those two it was the cells
+var _grid_urgent := false      # a chunk he comes to within AHEAD_SECONDS cannot be walked yet
+
+
+# The walk grid has work: a build, one to begin, or a chunk to lay ahead.
+func _grid_works() -> bool:
+	return _grid_making or (not chunks_hold and (_ground_due == GRID_DUE or not _early_new.is_empty() or _ahead_on or _ahead_due >= 0))
+
+
+# Whether the ground has work and the worker is shared out by turns.
+func _ground_shares() -> bool:
+	return GROUND_TURNS and (_chunk_reading or _ground_due != NOTHING_DUE or _grid_works())
+
+
+# Whether cells and actors leave the worker to the ground now.
+func _ground_has_turn() -> bool:
+	return _ground_shares() and (_ground_turn or (_grid_urgent and _grid_works()))
+
+
 # Whether a cell is far (FAR_FROM) and has models to read. Not while the worker reads cells: it writes _stream_models.
 func _cell_far(cell: Vector2i, list: Array) -> bool:
 	var p := Vector2(hero.position.x, hero.position.y)
@@ -3831,7 +3880,7 @@ func _stream_apart() -> bool:
 func _stream(delta: float) -> void:
 	_stream_t -= delta
 	# (whether anything is due is looked up first: only then is the worker asked for, Game.busy)
-	if _stream_t <= 0.0 and not _stream_cells.is_empty() and not _stream_reading and _stream_queue.is_empty():
+	if _stream_t <= 0.0 and not _stream_cells.is_empty() and not _stream_reading and _stream_queue.is_empty() and not _ground_has_turn():
 		var p := Vector2(hero.position.x, hero.position.y)
 		var due := []
 		for cell: Vector2i in _stream_cells:
@@ -3923,6 +3972,7 @@ func _place_many(e: Dictionary) -> void:
 		node.material_override = mi.material_override
 		(e.holder as Node3D).add_child(node)
 		_register_instance(e.layout, int(e.i), node)
+		_shadows().came_many(node, places)
 		if mi.get_aabb().get_longest_axis_size() >= HERO_COVER:
 			node.set_meta("places", places)
 			if not _roof_cells.is_empty():
@@ -3980,6 +4030,8 @@ func _stream_stretch(far := false) -> bool:
 			job.on = false
 			job.idle = 0
 			job.jobs += 1
+			_ground_turn = true
+			_cells_last = true
 			if not whole or not is_same(job, _stream_job):
 				return
 			_stream_job = {}
@@ -4001,7 +4053,7 @@ func _stream_tick() -> void:
 		_stream_job.idle = GRID_GAP
 		return
 	_stream_job.idle += 1
-	if int(_stream_job.idle) > GRID_GAP:
+	if int(_stream_job.idle) > GRID_GAP and not _ground_has_turn():
 		var far := _ground_first() and _stream_apart()
 		if not far or _far_turn():
 			_stream_stretch(far)
@@ -4094,7 +4146,7 @@ func _chunk_dist(c: Dictionary, p: Vector2) -> float:
 func chunk_missing_at(p: Vector3) -> bool:
 	for i in world_chunks.size():
 		if (world_chunks[i].rect as Rect2).has_point(Vector2(p.x, p.y)):
-			return not _chunk_bad.has(i) and (_grid_new.has(i) or _grid_building.has(i) if _chunks.has(i) else not _grid_holds(i))
+			return not _chunk_bad.has(i) and not _grid_under(i)
 	return false
 
 
@@ -4139,6 +4191,7 @@ func _heading(delta: float) -> void:
 			urgent = true
 			break
 	_chunk_urgent = urgent
+	_ahead_look(p)
 
 
 # In how many seconds the hero comes to the chunk as he goes now; AHEAD_SECONDS and the metres to it
@@ -4157,6 +4210,8 @@ func _chunk_stream(delta: float) -> void:
 	_chunks_dying()
 	if chunks_hold:
 		_chunk_urgent = false
+		_grid_urgent = false
+		_ahead_due = -1
 		_ground_due = NOTHING_DUE
 		return
 	_heading(delta)
@@ -4165,7 +4220,7 @@ func _chunk_stream(delta: float) -> void:
 	# (between two reads of a chunk and with no job on the worker: nothing under way names them)
 	if _chunks_let_go and not _chunk_reading and Game.worker_free():
 		_models_let_go()
-	if _early_grid(p):
+	if _early_grid(p) or _ahead_grid():
 		return
 	_chunk_t -= delta
 	if _chunk_reading or _grid_making:
@@ -4400,6 +4455,8 @@ func _chunk_stretch() -> bool:
 			elif (job.parts as Array).is_empty():
 				_chunk_job = {}
 				_chunk_place(job))
+	if job.on:
+		_ground_turn = false
 	return job.on
 
 
@@ -4492,7 +4549,8 @@ func _chunk_parts_rest(job: Dictionary) -> Array:
 		layout["keys"] = job.keys
 		return true])
 	out.append(["walk mask", func(_until):
-		_walk_masks([job.chunk], [layout])
+		if not job.chunk.get("mask_ahead", false):   # (_ahead_stretch has read it from the same layout)
+			_walk_masks([job.chunk], [layout])
 		Game.save_flags()
 		return true])
 	# area_sound.gd: the chunk's level areas, audio volumes, emitters and ground surfaces
@@ -4711,7 +4769,7 @@ func _late_tick(delta: float) -> void:
 	_late_t -= delta
 	_late_idle += 1
 	var ground := _ground_due != NOTHING_DUE or _chunk_reading or _grid_making
-	if _late_t > 0.0 or _late_idle <= GRID_GAP or _ground_due != NOTHING_DUE or (_late_gave and ground):
+	if _late_t > 0.0 or _late_idle <= GRID_GAP or _ground_due != NOTHING_DUE or (_late_gave and ground) or _ground_has_turn():
 		return
 	var pressing := _chunk_reading or (_grid_making and _chunk_urgent)
 	var short := float(OS.get_memory_info().get("free", INF)) < LATE_FREE_MB * 1048576.0
@@ -4784,6 +4842,8 @@ func _late_read(units: Array, ms: float) -> void:
 		return true,
 		func(_r):
 			_late_idle = 0
+			_ground_turn = true
+			_cells_last = false
 			if not is_same(job, _late_job) or world == null:
 				_late_drop(job)
 				return
@@ -5000,7 +5060,7 @@ func _grid_again() -> void:
 # ---- the walk grid's parts kept on the disk (core nav_store.h) ----
 # Laid from the game's files a chunk's part of the grid takes 1.6 s, read from our disk 18 ms (not packed, 22 chunks): so a chunk whose part is
 # there is in the grid before its look is read, and the hero never waits for its ground. One that is not there comes
-# after its look as ever, and its part is written once the worker has nothing to do. A folder a version and set of
+# after its look, or before it when he runs to it (_ahead_grid), and its part is written once the worker has nothing to do. A folder a version and set of
 # mods, beside the models' (Game.models_dir), of nothing else. Ours: how long the worker is to be free, and the limit.
 var GRID_KEPT: bool:
 	get: return Rules.flag("load.grid_kept", true) and Game.storage.has_method("nav_store_in")
@@ -5035,9 +5095,14 @@ func _grid_holds(i: int) -> bool:
 	return _grid_has.has(i) and not _grid_building.has(i)
 
 
+# The same for one that may stand: those that stood at the start are in the first grid, which _grid_has does not know.
+func _grid_under(i: int) -> bool:
+	return not (_grid_new.has(i) or _grid_building.has(i)) if _chunks.has(i) else _grid_holds(i)
+
+
 # Every frame of play: true when the grid with a part from the disk is due, before any chunk is read.
 func _early_grid(p: Vector2) -> bool:
-	if not GRID_KEPT or _grid_making:
+	if _grid_making:
 		return false
 	if not _early_new.is_empty():
 		if Game.worker_free():
@@ -5045,6 +5110,8 @@ func _early_grid(p: Vector2) -> bool:
 		else:
 			Game.wanted = true
 		return true
+	if not GRID_KEPT:
+		return false
 	_early_t -= get_process_delta_time()
 	if _early_job or _early_t > 0.0 or not Game.worker_free():
 		return false
@@ -5076,8 +5143,101 @@ func _early_grid(p: Vector2) -> bool:
 				_early_there[i] = true
 				if not _grid_has.has(i):
 					_early_new[i] = true
+			_ahead_look(Vector2(hero.position.x, hero.position.y))
 			print("scenes: %d of %d chunks to come have their walk grid on the disk" % [there.size(), ask.size()]))
 	return _early_job
+
+
+# ---- the walk grid of the chunk he comes to, before its look ----
+# One whose part is not on the disk waited for its look, 23 s, and then for the grid, 26 s, and he stood at its edge. So
+# the chunk he comes to first within AHEAD_SECONDS gets its layout and its mask read and its part laid before any look
+# is read; its look then finds the layout kept (scene_layout_step). Ours.
+var GRID_AHEAD: bool:
+	get: return Rules.flag("load.grid_ahead", true)
+var _ahead_due := -1           # the chunk whose part is to be laid ahead
+var _ahead_on := false         # its layout is on the worker
+var _ahead_bad := {}           # those whose layout cannot be read: their look's read says why
+
+
+# What of the ground he comes to cannot be walked yet, looked at with his way (_heading).
+func _ahead_look(p: Vector2) -> void:
+	_grid_urgent = false
+	_ahead_due = -1
+	var best := AHEAD_SECONDS
+	var unseen := INF   # until he comes to one that can be walked and does not stand
+	for i in world_chunks.size():
+		if _chunk_bad.has(i) or _chunk_dist(world_chunks[i], p) > CHUNK_NEAR or (_chunks.has(i) and _grid_under(i)):
+			continue
+		var t := _arrival(world_chunks[i], p)
+		if t >= AHEAD_SECONDS:
+			continue
+		if _grid_under(i):
+			unseen = minf(unseen, t)
+			continue
+		_grid_urgent = true
+		# (not before it was looked for on the disk; one there, or that stands, has its build coming)
+		if t < best and GRID_AHEAD and not _chunks.has(i) and not _early_there.has(i) and not _ahead_bad.has(i) and (_early_asked.has(i) or not GRID_KEPT):
+			best = t
+			_ahead_due = i
+	# (four grids one after another kept the look of the chunk he ran on back for 35 s: that look goes before the grid
+	# of one he comes to later, while there is half the time left for it)
+	if unseen < best and best > AHEAD_SECONDS * 0.5:
+		_ahead_due = -1
+
+
+# Every frame of play: true while the worker is, or is to be, at the layout of the chunk to lay ahead.
+func _ahead_grid() -> bool:
+	if _ahead_on:
+		return true
+	if _ahead_due < 0 or _grid_making:
+		return false
+	# (one layout is read at a time: another chunk's under way is finished first, not begun again)
+	if _chunk_reading and not _chunk_job.is_empty() and (_chunk_job.layout as Dictionary).is_empty() and int(_chunk_job.index) != _ahead_due:
+		return false
+	if not Game.worker_free():
+		Game.wanted = true
+		return true
+	return _ahead_stretch(_ahead_due)
+
+
+func _ahead_stretch(i: int) -> bool:
+	var of := world_chunks
+	var c: Dictionary = of[i]
+	var ms := CHUNK_STEP_MS
+	var most_ms := GO_ON_MS
+	_ahead_on = Game.run(func():
+		var began := Time.get_ticks_usec()
+		while not Game.storage.scene_layout_step(int(c.scene), ms):
+			if Time.get_ticks_usec() - began > most_ms * 1000.0:
+				return [false, false, (Time.get_ticks_usec() - began) / 1000.0]
+		var layout: Dictionary = Game.storage.scene_layout(int(c.scene))
+		if not layout.is_empty():
+			layout["chunk"] = c
+			_walk_masks([c], [layout])
+			c["mask_ahead"] = true
+		return [true, not layout.is_empty(), (Time.get_ticks_usec() - began) / 1000.0],
+		func(r):
+			_ahead_on = false
+			if not is_same(of, world_chunks):   # another world meanwhile
+				return
+			_ground_ms += r[2]
+			if not r[0]:
+				return
+			if _ahead_due == i:
+				_ahead_due = -1
+			if not r[1]:
+				_ahead_bad[i] = true
+				return
+			if _chunks.has(i):
+				return
+			_early_asked[i] = true
+			_early_there[i] = true
+			if not _grid_has.has(i):
+				_early_new[i] = true
+			print("scenes: chunk %d is on the hero's way and not on the disk: its walk grid is laid before its look" % int(c.scene)))
+	if _ahead_on:
+		_ground_turn = false
+	return _ahead_on
 
 
 # Every frame, after all who may want the worker: a part laid since is written (some 20 ms) once nobody has taken the
@@ -5177,6 +5337,8 @@ func _grid_stretch(grid_chunks: Array, begin: bool) -> bool:
 			if _grid_info.chunks > 0:
 				_vat_scan = true
 				grid_changed.emit())
+	if _grid_job:
+		_ground_turn = false
 	if _grid_job and begin:
 		_grid_making = true
 		_grid_info = {"t0": t, "chunks": grid_chunks.size(), "turns": 0, "steps": 0, "ms": 0.0, "longest": 0.0}
@@ -5195,7 +5357,8 @@ func _grid_tick() -> void:
 			_grid_blockers = false
 		return
 	_grid_idle += 1
-	if _grid_idle > GRID_GAP:
+	# (one frame for whoever asks is enough while he runs to where it is missing)
+	if _grid_idle > (mini(GRID_GAP, 1) if GROUND_TURNS and _grid_urgent else GRID_GAP):
 		_grid_stretch([], false)
 
 
@@ -5871,6 +6034,7 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 		var t: Dictionary = fields[k]
 		var ground: MeshInstance3D = made[k] if k < made.size() else _terrain_mesh(t, colors)
 		holder.add_child(ground)
+		_shadows().came(ground, false)
 		_by_condition(ground, int(t.get("condition", -1)))   # W6w: a prefab's floor stands while its prefab does
 		if "--diag-world" in OS.get_cmdline_user_args() and (t.get("water", false) or not t.has("mask")):
 			var wp: Vector3 = holder.transform * Vector3(t.position)
@@ -6009,6 +6173,10 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 	_early_new = {}
 	_early_asked = {}
 	_early_making = false
+	_ahead_due = -1
+	_ahead_bad = {}
+	_ground_turn = false
+	_grid_urgent = false
 	_store_left = false
 	_store_more()
 	_head_at = Vector2.INF
