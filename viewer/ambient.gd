@@ -166,13 +166,14 @@ func add(items: Array) -> Dictionary:
 
 
 # Whether an entry of what was read of an actor is one of the clips he plays: "hit", "attack", "run": a monster's own
-# (combat.gd clip_slots); "attack1", "attack2"...: its further attacks (combat.gd monster().attacks' "slot").
+# (combat.gd clip_slots); "attack1", "attack2"...: its further attacks (combat.gd monster().attacks' "slot"), "..._1_loop",
+# "..._2" the further phases of one; "enter": the clip one called in a fight comes in by (scenes.gd place_actors).
 static func is_clip(k: String) -> bool:
-	return k in ["idle", "walk", "run", "sprint", "ready", "open", "death", "hit", "stunned", "talk"] or k.begins_with("attack")
+	return k in ["idle", "walk", "run", "sprint", "ready", "open", "death", "hit", "stunned", "talk", "enter"] or k.begins_with("attack")
 
 
 static func looped(anim: Animation, k: String) -> Animation:
-	anim.loop_mode = Animation.LOOP_LINEAR if k in ["idle", "walk", "run", "sprint", "ready", "stunned", "talk"] else Animation.LOOP_NONE
+	anim.loop_mode = Animation.LOOP_LINEAR if k in ["idle", "walk", "run", "sprint", "ready", "stunned", "talk"] or k.ends_with("_loop") else Animation.LOOP_NONE
 	return anim
 
 

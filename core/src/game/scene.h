@@ -50,6 +50,14 @@ struct SceneInstance {
 // W3c. dwMarkerFlags of a marker that places a terrain stamp: a set of one height field, pressed into the scene's own.
 static const int64_t MARKER_STAMP = 4;
 
+// W3n. MarkerPrefabData.arPrefabCustomizations[] {snoPrefab, arCustomizedMarkers[].tMarker}: whole markers that stand in
+// place of the prefab's own of the same nID, in the prefab's frame, for this one prefab put down here.
+// One whose nID the prefab does not have (16,203 of 27,456) changes nothing: those were baked and taken out of the prefab.
+using PrefabChanges = std::map<int32_t, std::map<int32_t, json::Value>>;   // prefab -> nID -> marker
+// The set that holds the change may have the thing among its baked instances (ptChunks) at the changed place already: then
+// it is not put down again. Ours: a baked instance of the model this near (m) is it.
+static const float BAKED_NEAR = 0.03f;
+
 struct SceneMarker {
 	int32_t group = -1, sno = -1;
 	int type = -1;                        // eType
@@ -67,6 +75,8 @@ struct SceneMarker {
 	bool monster = false;                 // it has ptMonsterActorData
 	int gizmo = -1;                       // ptBase[0].eGizmoType
 	bool grouped = false;                 // ptBase[0].ptServerData[0].arActorGroups names a group: something calls it by that
+	std::shared_ptr<const PrefabChanges> changes;   // W3n: of a marker of a prefab, null: none
+	bool changed = false;                 // W3n: a changed marker, or one within a changed prefab
 };
 
 // A place where the game puts out monsters (a marker of eType 50, MarkerSpawnLocData): `kind` is the hash of a name of
@@ -245,6 +255,8 @@ struct SceneLayout {
 	std::vector<SceneTraversal> traversals;   // W6v
 	size_t effect_groups = 0;              // W8: effect group markers expanded
 	size_t nested = 0, actors_placed = 0;  // W3a, W3b
+	size_t customized = 0;                 // W3n: markers of prefabs that stand changed
+	size_t customized_things = 0;          // of those the actors and prefabs: what the ways may go by
 };
 
 // W4a. Border of each section's region in the height atlas (samples on each side), and the
@@ -297,7 +309,11 @@ extern LayerLabels layer_labels;
 SceneLayout scene_from_records(int32_t id, const std::string &name, const json::Value &scene,
 							   const std::vector<std::pair<int32_t, json::Value>> &marker_sets);
 struct LayoutReads;
-void add_marker_set(SceneLayout &s, int32_t marker_set, const json::Value &ms, const Bytes *payload = nullptr, LayoutReads *so_far = nullptr);
+void add_marker_set(SceneLayout &s, int32_t marker_set, const json::Value &ms, const Bytes *payload = nullptr, LayoutReads *so_far = nullptr,
+					const PrefabChanges *changes = nullptr);
+// W3n. The changes a prefab's marker holds, null: none; and those of a prefab with those of the one round it, which go before.
+std::shared_ptr<const PrefabChanges> prefab_changes(const json::Value &marker);
+std::shared_ptr<const PrefabChanges> join_changes(const PrefabChanges &own, const PrefabChanges &outer);
 SceneLayout load_scene(SnoStore &store, const TypeDefs &defs, int32_t id);
 
 // What a layout was made of so far, so that it can be made a stretch at a time: load_layout with

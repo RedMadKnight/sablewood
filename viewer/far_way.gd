@@ -3,7 +3,9 @@
 # between the hero and the place, and of MARGIN scenes round them, make one coarse grid; the shortest way over it is what
 # he follows, and the walk grid of the scenes that stand gives each piece of it exactly (hero.gd _far_place).
 # OURS, all of it: the server's hero walks no further than he is shown. Where the masks part two places (a climb, a gate
-# drawn shut) the way goes over dark cells all the same, each as dear as CLOSED bright ones.
+# drawn shut) the way goes over dark cells all the same, each as dear as CLOSED bright ones. When the walk grid on both sides
+# of such a gap stands and shows no way over it (12 m of rock at (-575, -110) of the open world), it is shut from then on and
+# the way goes round (shut_gap); a new phase of the quest may have opened it (forget).
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
@@ -15,7 +17,10 @@ const READ_AT_ONCE := 6        # masks to one job of the worker
 static var _ids := {}          # scene's name -> its mask
 static var _cells := {}        # scene -> PackedByteArray of N x N, 1 where open; empty: it has no mask (all open)
 
+static var _shut := {}         # scene -> {cell: true}: dark ones nobody gets over
+
 var to := Vector3.INF          # the place
+var _some := []                # the scenes the way was looked for in
 var route := PackedVector2Array()
 var ready := false             # `route` is the way to `to` (empty: none)
 signal found
@@ -74,6 +79,7 @@ func ask(game, asker: Node, chunks: Array, from: Vector3, target: Vector3) -> vo
 			await asker.get_tree().process_frame
 			if not is_instance_valid(asker) or not asker.is_inside_tree() or to != target:
 				return
+	_some = some
 	var out := [PackedVector2Array()]
 	var task := WorkerThreadPool.add_task(func(): out[0] = way(some, _cells, Vector2(from.x, from.y), Vector2(target.x, target.y)))
 	while not WorkerThreadPool.is_task_completed(task):
@@ -106,9 +112,13 @@ static func way(chunks: Array, cells: Dictionary, a: Vector2, b: Vector2) -> Pac
 		var m: PackedByteArray = cells.get(int(c.scene), PackedByteArray())
 		if m.is_empty():
 			continue
+		var closed: Dictionary = _shut.get(int(c.scene), {})
 		for i in N * N:
 			if m[i] == 0:
-				g.set_point_weight_scale(at + Vector2i(i % N, i / N), CLOSED)
+				if closed.has(i):
+					g.set_point_solid(at + Vector2i(i % N, i / N), true)
+				else:
+					g.set_point_weight_scale(at + Vector2i(i % N, i / N), CLOSED)
 	var from := Vector2i((a - all.position) / step)
 	var goal := Vector2i((b - all.position) / step)
 	if not g.is_in_boundsv(from) or not g.is_in_boundsv(goal) or g.is_point_solid(from) or g.is_point_solid(goal):
@@ -117,6 +127,49 @@ static func way(chunks: Array, cells: Dictionary, a: Vector2, b: Vector2) -> Pac
 	for p in g.get_id_path(from, goal):
 		out.append(all.position + (Vector2(p) + Vector2(0.5, 0.5)) * step)
 	return out
+
+
+# The dark cell at a place: [scene, cell], [] where it is bright, shut or not on the map.
+func _dark(p: Vector2) -> Array:
+	for c in _some:
+		var r: Rect2 = c.rect
+		if r.has_point(p):
+			var m: PackedByteArray = _cells.get(int(c.scene), PackedByteArray())
+			var at := Vector2i((p - r.position) / r.size.x * N).clampi(0, N - 1)
+			var i := at.y * N + at.x
+			return [int(c.scene), i] if not m.is_empty() and m[i] == 0 and not _shut.get(int(c.scene), {}).has(i) else []
+	return []
+
+
+## No way leads from `from` to `there`, both on ground that stands: the gap of the way between them (the one nearest to
+## `end`, where one gets to) is shut, with the dark cells joined to it for "world.gap_round" metres. Whether there was one.
+func shut_gap(from: Vector2, there: Vector2, end: Vector2) -> bool:
+	var i := near(from)
+	var j := near(there)
+	var best := -1
+	for k in range(i, j + 1) if i >= 0 else []:
+		if not _dark(route[k]).is_empty() and (best < 0 or route[k].distance_squared_to(end) < route[best].distance_squared_to(end)):
+			best = k
+	if best < 0:
+		return false
+	var step: float = (_some[0].rect as Rect2).size.x / N
+	var reach := Rules.num("world.gap_round", 30.0)
+	var todo := [route[best]]
+	while not todo.is_empty():
+		var p: Vector2 = todo.pop_back()
+		var d := _dark(p)
+		if d.is_empty() or p.distance_to(route[best]) > reach:
+			continue
+		(_shut.get_or_add(d[0], {}) as Dictionary)[d[1]] = true
+		for o in [Vector2(step, 0), Vector2(-step, 0), Vector2(0, step), Vector2(0, -step)]:
+			todo.append(p + o)
+	print("far way: no way over the gap at %s: it goes round from now on" % route[best])
+	to = Vector3.INF      # asked again
+	return true
+
+
+static func forget() -> void:
+	_shut.clear()
 
 
 ## The place on the way nearest to `p`: its number, -1 when it is more than `reach` metres off.

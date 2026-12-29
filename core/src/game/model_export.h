@@ -72,6 +72,7 @@ struct DrawMaterial {
 	AlphaMode alpha = AlphaMode::Opaque;
 	float cutoff = 0.5f;
 	bool double_sided = false, unlit = false;
+	bool never_drawn = false;  // A9h: bit 8 of the record's dwFlags
 	bool bare = false;       // A9j: the record names no texture in any slot
 	float uv_scale = 1;      // A9g: tiling of the colour texture (KHR_texture_transform), 1 for none
 	float soft_near = 0;     // A9p: metres over what lies under it in which it fades out, 0 for none
@@ -82,7 +83,7 @@ struct DrawMaterial {
 bool is_hero_skin_shader(const std::string &shader);
 bool is_shadow_proxy(const DrawMaterial &m);
 // A9h. Level helpers the game never shows: a material named "..._Invisible" (e.g.
-// UberKit_WallABlue_Invisible, the look scenes ask of UberKit_Cube_4m).
+// UberKit_WallABlue_Invisible, the look scenes ask of UberKit_Cube_4m), or one with bit 8 in its dwFlags.
 bool is_invisible(const DrawMaterial &m);
 // A9h. A whole appearance that only blocks light ("ShadowBlocker_...", "Ambient_Light_Blocker...").
 bool is_shadow_blocker(const std::string &appearance_name);

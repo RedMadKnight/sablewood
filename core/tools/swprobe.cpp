@@ -1136,6 +1136,103 @@ int main(int argc, char **argv) {
 				std::printf("\n");
 			}
 			return 0;
+		} else if (cmd == "customs") {
+			// swprobe <game> customs <defs.json> [out.tsv]: MarkerPrefabData.arPrefabCustomizations of every marker set (09 W3n).
+			game::SnoStore st(s);
+			game::TypeDefs defs = game::TypeDefs::load(read_file(arg(3)));
+			game::RecordReader rr(defs);
+			static const std::set<std::string> wanted = {"tMarkerSet", "ptBase", "arPrefabCustomizations", "snoPrefab", "arCustomizedMarkers", "tMarker", "nID",
+														 "snoname", "transform", "vecScale", "wp", "q", "x", "y", "z", "w", "dwMarkerFlags", "eType", "ptChunks",
+														 "ptInstanceGroups", "ptInstances", "snoDebugMarkerSet", "nDebugMarkerIndex"};
+			rr.keep = [&](const game::TypeDef &, const game::FieldDef &f) { return wanted.count(f.name) != 0; };
+			std::map<int32_t, std::shared_ptr<const json::Value>> had;
+			auto read = [&](int32_t id) {
+				auto it = had.find(id);
+				if (it != had.end()) return it->second;
+				std::shared_ptr<const json::Value> v;
+				try {
+					auto rec = st.record(id);
+					auto pay = st.try_read(game::Part::Payload, id);
+					rr.external = pay ? &*pay : nullptr;
+					if (rec) v = std::make_shared<const json::Value>(rr.read_record(*rec, st.record_format_hash(id)));
+				} catch (const std::exception &e) {
+					std::printf("prefab %d: %s\n", id, e.what());
+				}
+				rr.external = nullptr;
+				return had.emplace(id, v).first->second;
+			};
+			auto id_of = [](const json::Value *v) { return !v ? -1 : v->is_object() ? (v->find("sno") ? int32_t(v->find("sno")->as_int(-1)) : -1) : int32_t(v->as_int(-1)); };
+			auto num = [](const json::Value &v, const char *k) { return v.find(k) ? int64_t(v.find(k)->as_int(-1)) : int64_t(-1); };
+			std::ofstream out(arg(4, "customs.tsv"));
+			if (!out) std::printf("%s cannot be written\n", arg(4, "customs.tsv").c_str());
+			size_t sets = 0, failed = 0, holders = 0, changes = 0, deeper = 0, no_prefab = 0, no_marker = 0, other = 0, moved = 0, baked = 0;
+			std::map<std::string, size_t> kinds;
+			for (auto &e : st.toc().entries()) {
+				if (e.group != game::MARKER_SET_GROUP) continue;
+				++sets;
+				std::shared_ptr<const json::Value> v;
+				try {
+					auto rec = st.record(e.id);
+					if (rec) v = std::make_shared<const json::Value>(rr.read_record(*rec, st.record_format_hash(e.id)));
+				} catch (const std::exception &) {
+				}
+				if (!v) { ++failed; continue; }
+				auto ms = v->find("tMarkerSet");
+				size_t here = 0;
+				if (ms && ms->is_array())
+					for (auto &m : ms->items) {
+						auto bs = m.find("ptBase");
+						if (!bs || !bs->is_array()) continue;
+						for (auto &b : bs->items) {
+							auto cs = b.find("arPrefabCustomizations");
+							if (!cs || !cs->is_array()) continue;
+							for (auto &c : cs->items) {
+								const int32_t prefab = id_of(c.find("snoPrefab"));
+								auto list = c.find("arCustomizedMarkers");
+								if (!list || !list->is_array()) continue;
+								auto pre = list->items.empty() ? nullptr : read(prefab);
+								for (auto &cm : list->items) {
+									auto t = cm.find("tMarker");
+									if (!t) continue;
+									++changes, ++here;
+									deeper += prefab != id_of(m.find("snoname"));
+									std::string kind = "group " + std::to_string(t->find("snoname") && t->find("snoname")->is_object() ? num(*t->find("snoname"), "group") : -1);
+									if (auto tb = t->find("ptBase"); tb && tb->is_array() && !tb->items.empty() && tb->items[0].find("__type")) kind += " " + tb->items[0].find("__type")->as_string();
+									++kinds[kind];
+									const json::Value *was = nullptr;
+									size_t at = 0;
+									if (!pre) ++no_prefab;
+									else if (auto pm = pre->find("tMarkerSet"); pm && pm->is_array())
+										for (size_t k = 0; k < pm->items.size() && !was; ++k)
+											if (num(pm->items[k], "nID") == num(*t, "nID")) was = &pm->items[k], at = k;
+									if (pre && !was) ++no_marker;
+									bool in_chunks = false;
+									if (was) {
+										other += id_of(was->find("snoname")) != id_of(t->find("snoname"));
+										std::string before, now;
+										json::write(before, *was->find("transform"), -1), json::write(now, *t->find("transform"), -1);
+										moved += before != now;
+										if (auto ch = pre->find("ptChunks"); ch && ch->is_array())
+											for (auto &x : ch->items)
+												if (auto gs = x.find("ptInstanceGroups"); gs && gs->is_array())
+													for (auto &g : gs->items)
+														if (auto is = g.find("ptInstances"); is && is->is_array())
+															for (auto &i : is->items)
+																in_chunks = in_chunks || (id_of(i.find("snoDebugMarkerSet")) == prefab && num(i, "nDebugMarkerIndex") == int64_t(at));
+										baked += in_chunks;
+									}
+									out << e.id << "\t" << e.name << "\t" << num(m, "nID") << "\t" << prefab << "\t" << num(*t, "nID") << "\t" << kind << "\t" << (was ? 1 : 0) << "\t"
+										<< (in_chunks ? 1 : 0) << "\n";
+								}
+							}
+						}
+					}
+				holders += here > 0;
+			}
+			std::printf("marker sets %zu, unreadable %zu; with customized markers %zu\n", sets, failed, holders);
+			std::printf("customized markers %zu: of a prefab deeper than the marker's own %zu, prefab unreadable %zu, not in the prefab %zu, other SNO %zu, moved %zu, baked in the prefab too %zu\n",
+						changes, deeper, no_prefab, no_marker, other, moved, baked);
+			for (auto &k : kinds) std::printf("  %s: %zu\n", k.first.c_str(), k.second);
 		} else if (cmd == "scene" || cmd == "scenes") {
 			// S7 (09 W1-W3): one scene's layout, or a sweep of group 33.
 			game::SnoStore st(s);
@@ -1144,7 +1241,7 @@ int main(int argc, char **argv) {
 				auto sc = game::load_scene(st, defs, std::stoi(arg(3)));
 				std::printf("scene %d %s: appearance %d, tile %gx%g, grid %g, %zu instances, %zu markers\n", sc.id, sc.name.c_str(), sc.appearance,
 							sc.tile_x, sc.tile_y, sc.grid, sc.instances.size(), sc.markers.size());
-				std::printf("  nested marker sets placed %zu, actor markers placed %zu\n", sc.nested, sc.actors_placed);
+				std::printf("  nested marker sets placed %zu, actor markers placed %zu, customized %zu\n", sc.nested, sc.actors_placed, sc.customized);
 				for (auto &l : sc.layers) std::printf("  layer %d %s: %zu instances, %zu markers\n", l.marker_set, l.name.c_str(), l.instances, l.markers);
 				for (auto &t : sc.terrains) {
 					float lo = 1e30f, hi = -1e30f;

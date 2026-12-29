@@ -1155,6 +1155,7 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 		return d;
 	}
 	d.shader = mp.shader_name;
+	d.never_drawn = (mp.flags & 8) != 0;
 	d.bare = std::none_of(mp.textures.begin(), mp.textures.end(), [](const MaterialTexture &t) { return t.texture > 0; });
 	if (auto e = st.toc().by_id(material)) d.name = e->name;
 	shader_draw_mode(d.shader, d);
@@ -1402,7 +1403,7 @@ bool is_shadow_proxy(const DrawMaterial &m) { return m.shader.rfind("shadowProxy
 
 bool is_invisible(const DrawMaterial &m) {
 	const std::string suf = "_Invisible";
-	return m.name.size() >= suf.size() && m.name.compare(m.name.size() - suf.size(), suf.size(), suf) == 0;
+	return m.never_drawn || m.name.size() >= suf.size() && m.name.compare(m.name.size() - suf.size(), suf.size(), suf) == 0;
 }
 
 bool is_shadow_blocker(const std::string &n) { return n.rfind("ShadowBlocker", 0) == 0 || n.rfind("Ambient_Light_Blocker", 0) == 0; }

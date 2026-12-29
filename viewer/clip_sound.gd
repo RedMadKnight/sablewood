@@ -231,7 +231,8 @@ static func read(p_storage, actor: int, clip_anims: Dictionary) -> Dictionary:
 	for t in [out.voice, out.run, out.hit_by] + (out.foley as Array):
 		read_table(p_storage, int(t), out.tables)
 	for name in clip_anims:
-		var evs := clip_events(p_storage, int(clip_anims[name]), 0, int(a.get("eTopology", -1)) if a.has("eTopology") else -1) if int(clip_anims[name]) > 0 else []
+		var clip: Array = clip_anims[name] if clip_anims[name] is Array else [clip_anims[name], 0]      # [animation, permutation]
+		var evs := clip_events(p_storage, int(clip[0]), int(clip[1]), int(a.get("eTopology", -1)) if a.has("eTopology") else -1) if int(clip[0]) > 0 else []
 		for e in evs:
 			read_table(p_storage, int(e.table), out.tables)
 		out.clips[name] = evs
@@ -405,7 +406,7 @@ func _clip_anims(actor: int) -> Dictionary:
 	out.merge(death_anims(an))
 	for k in keys:
 		if an.has(k[1]):
-			out[k[0]] = int(an[k[1]])
+			out[k[0]] = int(an[k[1]]) if k.size() < 3 else [int(an[k[1]]), int(k[2])]
 	return out
 
 

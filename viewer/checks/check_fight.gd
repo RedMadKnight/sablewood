@@ -564,6 +564,8 @@ func _ready() -> void:
 			loot.on_killed({"actor": monster_actor}, 1)
 		_say(inv.gold() == loot.given_gold and loot.given_gold > 0 and loot.given_items > 0, "%d kills at level 1 leave %d gold (the purse holds %d) and %d things in the bag: %s" % [
 			n_kills, loot.given_gold, inv.gold(), loot.given_items, ", ".join(names.slice(0, 8))])
+	# a shot from afar lands when its missile comes
+	_flight_count(c, arena, hero, monster_actor, clips)
 	# 11: what the hero wears counts (stats.wear): made-up things with round numbers, the game's formulas
 	_attributes_count(c, st, arena, hero, first, monster_actor, clips)
 
@@ -1696,6 +1698,69 @@ class Field extends Arena:      # the arena, for the real hero script
 
 # 17: the evade of every class with the real hero script: its way and time by the class's clip, a wall, a blow under way,
 # the cooldown and the charges, a monster's blow in the middle of it.
+# A shot leaves at the clip's contact frame and lands once its missile has flown the gap (combat.gd _let_go): the monster's
+# own plain attack, given a reach of 30 m.
+func _flight_count(c: Combat, arena: Arena, hero: Hero, monster_actor: int, clips: Array) -> void:
+	const DT := 0.01
+	const FAR := 16.0
+	var others: Array = arena.actors
+	arena.actors = []
+	c.attach(arena, hero)
+	var life := [hero.life, hero.life_max]
+	var was_at := hero.position
+	c._safe_until = 0      # (he has risen a moment ago: fight.revive_safe)
+	hero.life_max = 1.0e7
+	hero.life = 1.0e7
+	hero.position = Vector3(5000.0, 5000.0, 0)
+	var hits := [0]
+	var count := func(_damage, _by): hits[0] += 1
+	c.hero_hurt.connect(count)
+	var speed := Rules.num("fight.projectile_speed", 20.0)
+	var shot: Dictionary = (c.monster(monster_actor).attack as Dictionary).merged({"reach": 30.0, "scalar": 0.05, "later": [], "steps": [], "hit_at": 0.3, "recover": 0.5}, true)
+	var got := []
+	for case in ["flies", "falls", "away"]:
+		var a := arena.add(monster_actor, hero.position + Vector3(FAR, 0, 0), clips)
+		arena.life_of(a)
+		var f: Dictionary = c._fight(a)
+		f.state = "chase"
+		f["next"] = shot
+		# (it may cast first or draw another: the shot is begun as the loop begins it)
+		f["cool"] = {}
+		for k in c.monster(monster_actor).get("casts", []):
+			f.cool[int(k.power)] = 1.0e9
+		var t := 0.0
+		while String(f.state) != "swing" and t < 5.0:
+			c.tick(DT)
+			t += DT
+		hits[0] = 0
+		var gap: float = c._gap(a, hero.position)
+		t = 0.0
+		while hits[0] == 0 and t < 3.0:
+			c.tick(DT)
+			t += DT
+			f["rest"] = 100.0
+			if case == "falls" and t > 0.5 and not a.get("dead", false):
+				arena.hurt(a, 1.0e12)
+			if case == "away" and t > 0.5:
+				hero.position.x -= 40.0 * DT
+		got.append(hits[0])
+		if case == "flies":
+			_say(hits[0] == 1 and absf(t - 0.3 - gap / speed) < 0.05, "a shot over %.1f m lands %.2f s after it is begun: 0.30 s to the contact frame and %.2f s of flight" % [gap, t, gap / speed])
+		elif case == "falls":
+			_say(hits[0] == 1, "a shot already in the air lands though the one who shot has fallen")
+		else:
+			_say(hits[0] == 0, "a hero who has left its reach meanwhile is not hit")
+		arena.actors.clear()
+		(a.node as Node3D).queue_free()
+		hero.position = Vector3(5000.0, 5000.0 + 500.0 * got.size(), 0)
+	_say(c._flying.is_empty(), "nothing is left in the air")
+	c.hero_hurt.disconnect(count)
+	arena.actors = others
+	hero.position = was_at
+	hero.life = life[0]
+	hero.life_max = life[1]
+
+
 func _evade_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, monster_actor: int, clips: Array) -> void:
 	st.wear([])
 	st.hold({})
