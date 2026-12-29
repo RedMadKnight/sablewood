@@ -386,6 +386,24 @@ const int64_t TRAVERSAL_GIZMO = 30;   // W6v: eGizmoType of a marker whose actor
 const Value *first_of(const Value *list) { return list && list->is_array() && !list->items.empty() ? &list->items[0] : nullptr; }
 }  // namespace
 
+// W3l: a portal's marker that names its world (snoSpecifiedWorld), or a level area's volume.
+bool is_way_or_area(const Value &marker) {
+	auto base = marker.find("ptBase");
+	if (!base || !base->is_array()) return false;
+	for (auto &b : base->items) {
+		auto ty = b.find("__type");
+		if (!ty) continue;
+		if (ty->as_string() == "MarkerLevelAreaVolumeData") return true;
+		if (ty->as_string() != "MarkerActorData") continue;
+		auto giz = first_of(b.find("ptActorGizmoData"));
+		auto portal = giz ? first_of(giz->find("ptPortalGizmoData")) : nullptr;
+		if (!portal) continue;
+		auto common = portal->find("tCommonPortalData");
+		if (sno_of(portal->find("snoSpecifiedWorld")) > 0 || (common && sno_of(common->find("snoSpecifiedWorld")) > 0)) return true;
+	}
+	return false;
+}
+
 void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const Bytes *payload, LayoutReads *so_far) {
 	SceneLayer layer;
 	layer.marker_set = marker_set;
@@ -435,6 +453,7 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 	size_t nth_field = 0;   // height fields met in the set, for so_far->terrains
 	if (auto mk = ms.find("tMarkerSet"); mk && mk->is_array())
 		for (auto &m : mk->items) {
+			layer.ways += is_way_or_area(m);
 			if (auto base = m.find("ptBase"); base && base->is_array())
 				for (auto &b : base->items)
 					if (auto ty = b.find("__type"); ty && ty->as_string() == "MarkerLightData") {
@@ -683,7 +702,7 @@ const std::unordered_set<std::string> LAYOUT_FIELDS = {
 	"arBakedSplineNodes", "arIndices", "arLayers", "arLines", "arSections", "arTexels", "dwFlags", "dwHash", "dwMarkerFlags", "dwWeight",
 	"eAffectsGeometry", "eBehavior", "eCollisionShape", "eDRLGTileType", "eFadeMethod", "eFadeVolumeShape", "eFormat", "eGizmoType", "eNavBehavior",
 	"eTraversalType", "eType", "fIsTraversalExit", "flOperationRadius", "nMarkerID", "ptActorGizmoData", "ptMarkerLinks", "ptPropData",
-	"ptTraversalInstanceData", "snoGizmoCondition", "tConditionData", "flGridSize", "flScale", "gbidSpawnLocType", "flTileX", "flTileY", "nDebugMarkerIndex", "nFadeGroup", "nHeight",
+	"ptTraversalInstanceData", "ptPortalGizmoData", "snoSpecifiedWorld", "tCommonPortalData", "snoGizmoCondition", "tConditionData", "flGridSize", "flScale", "gbidSpawnLocType", "flTileX", "flTileY", "nDebugMarkerIndex", "nFadeGroup", "nHeight",
 	"nHeightSampleDensity", "nMinHeight", "nHideGroup", "nID", "nIndexCount", "nIndexOffset", "nLabel", "nTextureIndex", "nWidth",
 	"nXOffset", "pathColor", "pathFalloff", "pathFalloffBias", "pathHotspot", "pathIntensity",
 	"pathLightFalloffExponent", "pathRadius", "ptAppearanceLooks", "ptArrayNodes", "ptBase", "ptChunks", "ptCollData",

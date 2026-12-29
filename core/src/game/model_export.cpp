@@ -302,6 +302,13 @@ Bytes export_glb(const Appearance &a, const std::vector<Mesh> &meshes, const std
 			} else if (dm.alpha == AlphaMode::Blend) {
 				m.fields.emplace_back("alphaMode", json::make_string("BLEND"));
 			}
+			if (dm.soft_near > 0) {
+				json::Value *ex = nullptr;
+				for (auto &f : m.fields)
+					if (f.first == "extras") ex = &f.second;
+				if (!ex) m.fields.emplace_back("extras", json::make_object()), ex = &m.fields.back().second;
+				ex->fields.emplace_back("sw_soft", json::make_number(dm.soft_near));
+			}
 			if (dm.double_sided) m.fields.emplace_back("doubleSided", json::make_bool(true));
 			if (dm.unlit) {
 				json::Value ext = json::make_object();
@@ -1093,6 +1100,23 @@ bool is_grey(const RgbaImage &img) {
 	return true;
 }
 
+bool lies_softly(const std::string &sh) { return has(sh, "gsoft") && !has(sh, "dissolve"); }
+
+// (distance / d) ^ power is half where this much of a curve that is half at its middle is
+float soft_distance(float distance, float power) {
+	if (distance <= 0) return 0;
+	return power <= 0 ? 0 : std::min(distance, 2 * distance * std::pow(0.5f, 1 / power));
+}
+
+void soft_sheet(DrawMaterial &d, const RgbaImage &mask) {
+	if (mask.rgba.empty()) return;
+	auto &c = d.color;
+	for (uint32_t y = 0; y < c.height; ++y)
+		for (uint32_t x = 0; x < c.width; ++x) c.rgba[(size_t(y) * c.width + x) * 4 + 3] = sample(mask, x, y, c.width, c.height, 0);
+	c.blocks.clear(), c.block_kind = 0;   // (the file's own blocks do not have this alpha)
+	d.alpha = AlphaMode::Blend;
+}
+
 DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material, bool pbr) {
 	DrawMaterial d;
 	MaterialParams mp;
@@ -1262,6 +1286,12 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 				}
 		}
 	}
+	// A9p: a sheet laid on the ground (a road, a snow drift) shows as much as its mask in slot 19 says.
+	if (lies_softly(d.shader) && !d.color.rgba.empty())
+		if (auto mask = texture_rgba(st, defs, mp.texture(SLOT_HAIR_ALPHA))) {
+			soft_sheet(d, *mask);
+			d.soft_near = soft_distance(named_scalar(mp, "Env Soft Alpha Distance", 0), named_scalar(mp, "Env Soft Alpha Power", 1));
+		}
 	if (!pbr) return d;
 	if (auto n = texture_rgba(st, defs, mp.texture(SLOT_NORMAL))) {
 		// A9c: BC5 holds X and Y; Z = sqrt(1 - X^2 - Y^2). Green is not flipped (A2b).

@@ -74,6 +74,7 @@ struct DrawMaterial {
 	bool double_sided = false, unlit = false;
 	bool bare = false;       // A9j: the record names no texture in any slot
 	float uv_scale = 1;      // A9g: tiling of the colour texture (KHR_texture_transform), 1 for none
+	float soft_near = 0;     // A9p: metres over what lies under it in which it fades out, 0 for none
 };
 
 // A9f. A shadow proxy ("shadowProxy..." shader): a rough hull the game draws only into shadow
@@ -166,6 +167,11 @@ Appearance load_appearance(SnoStore &store, const TypeDefs &defs, int32_t id, By
 std::optional<RgbaImage> material_color(SnoStore &store, const TypeDefs &defs, int32_t material);
 // The whole material (A9). `pbr` false: the colour image only, for speed.
 DrawMaterial draw_material(SnoStore &store, const TypeDefs &defs, int32_t material, bool pbr = true);
+// A9p: a material laid softly on what is under it ("gsoft" shaders; those that dissolve use the slot otherwise), and its
+// colour given the mask's red as alpha.
+bool lies_softly(const std::string &shader);
+void soft_sheet(DrawMaterial &d, const RgbaImage &mask);
+float soft_distance(float distance, float power);
 // Largest texture side texture_rgba returns (a smaller mip is taken), 0 for no limit. For views
 // with many models (scenes), to keep GPU memory down.
 extern uint32_t texture_max_size;

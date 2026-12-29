@@ -1092,6 +1092,47 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 		Game.prof("scene worker: actors': sound files", t_snd * 1000)
 		e["clip_streams"] = streams
 		e["clip_streams_note"] = "%d sound files (%d of them steps' grounds) in %d ms" % [streams.size(), int(ahead[1]), Time.get_ticks_msec() - t_snd]
+	# a weapon in its hands (combat.gd carried), for those who fight: the foes, and one who goes with the hero
+	var goes_along: bool = Game.storage.sno_name(act).contains("_Follower")
+	if goes_along:
+		var gaits: Dictionary = _actor_kept("gaits_%d" % act, func(): return fight.gaits(act))
+		var kept_gaits := {"walk": {"speed": float(gaits.get("walk", 0.0)), "clip": 0.0}}
+		for k in [["run", "AnimKey_Run"], ["sprint", "AnimKey_Sprint"]]:
+			if float(gaits.get(k[0], 0.0)) > 0.0 and an.has(k[1]):
+				var gc := _clip_of(int(an[k[1]]), aapp)
+				if not gc.is_empty():
+					e[k[0]] = gc
+					var gv := (gc.get("velocity", Vector3.ZERO) as Vector3).length()
+					kept_gaits[k[0]] = {"speed": float(gaits[k[0]]), "clip": gv if gv > 0.1 else float(gaits[k[0]])}
+		e["gaits"] = kept_gaits
+		# his blows (combat.gd monster, as an ally): those his sets have a clip for
+		var fighter: Dictionary = _actor_kept("ally_%d" % act, func(): return fight.monster(act, true))
+		if not fighter.is_empty():
+			var blows := []
+			for at in (fighter.attacks as Array).slice(0, maxi(1, Rules.whole("fight.monster_attacks_most", 4))):
+				var bc := _clip_of(int(at.anim), aapp)
+				if not bc.is_empty():
+					e[String(at.slot)] = bc
+					blows.append(at)
+			e["ally"] = {"blows": blows, "damage_scalar": float(fighter.damage_scalar)}
+	if goes_along or not fight.monster(act).is_empty():
+		tp = Time.get_ticks_usec()
+		var held := []
+		for h in _actor_kept("carried_%d_%d" % [act, aapp], func():
+				var got: Array = fight.carried(act)
+				var places: Array = Game.storage.model_info(aapp).get("hardpoints", []) if not got.is_empty() else []
+				for g in got:
+					for p in places:
+						if int(p.hash) == int(g.hardpoint):
+							g["place"] = p
+							break
+				return got.filter(func(g): return g.has("place"))):
+			var glb: PackedByteArray = Game.glb_cached("s_%d_%d_%d_%d" % [int(h.app), int(h.look), l, tex], func(): return Game.storage.model_glb(int(h.app), l, int(h.look)))
+			if not glb.is_empty():
+				held.append({"glb": glb, "place": h.place, "at": h.at})
+		if not held.is_empty():
+			e["held"] = held
+		Game.prof("scene worker: actors': weapons", tp)
 	# the deaths by the kind of damage that kills (combat.gd deaths: each kind's own clip and
 	# what its effect group does to the body), and, where a death hands the body to physics,
 	# the solids and joints of its bones (ragdoll.gd)

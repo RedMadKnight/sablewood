@@ -47,6 +47,7 @@ var STAND_IN: float:      # s after which the server's messages of a phase are s
 	get: return Rules.num("quests.stand_in_seconds", 4.0)
 var FORCE_AFTER: float:   # s a phase waits after its walk before auto takes its way on
 	get: return Rules.num("quests.force_after", 6.0)
+const TALKS := [10, 11]   # a conversation begins, and is over
 const USES := [32, 78]   # the player uses an actor (HYPOTHESIS for 78: its filters name a gizmo by its marker or its actor)
 const EVENT_NAMES := {0: "kill", 11: "conversation", 23: "buy an item", 32: "interact", 5: "come out", 45: "group fallen", 46: "group gone", 51: "within a distance", 78: "use", 36: "script message", 49: "enter world",
 	50: "in area", 52: "reach marker", 60: "marker event", 72: "area event", 74: "phase start"}
@@ -131,6 +132,7 @@ var last_target := Vector3.INF     # the walk target of the phase before
 # Markers put down in play (a prefab's trigger, its points): {position, groups, name}. A "reach a
 # marker" callback that names an actor group (ScriptEventParamActorGroup) and no marker handle is
 # had within reach of one of that group.
+var placed_things := {}      # actor -> the place a prefab put down in play has it at
 var placed_markers := []
 var _monsters_asked := {}          # "phase:actor" asked for
 var _monster_pending := false      # one is being read: the stand-in for its kill waits
@@ -657,7 +659,11 @@ func _marker_of(cb: Dictionary) -> String:
 	# G9: an interaction (eEventType 32) with an actor names the actor alone
 	# (ScriptEventParamActor.snoActor, no tMarkerHandle: quest 449860, callback 122). Ours: its
 	# place is the marker that places that actor
-	if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in USES:
+	# A talk (10, 11) that names the actor alone goes by the one put down for it (_want_monsters).
+	var ty0 := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
+	if ty0 in TALKS and markers.has("own:%d" % _actor_of(cb)):
+		return "own:%d" % _actor_of(cb)
+	if ty0 in USES:
 		var a := _actor_of(cb)
 		if a > 0:
 			for k in markers:
@@ -1471,7 +1477,10 @@ func _want_monsters(uid: int) -> void:
 	_want_groups(uid, amb)
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
-			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) != 0 or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
+			var type := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
+			if (type in TALKS or type in USES) and int(counts.get(int(cb.dwUID), 0)) == 0:
+				_want_speaker(uid, cb, amb)
+			if type != 0 or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
 				continue
 			var actor := _actor_of(cb)
 			var key := "%d:%d" % [uid, actor]
@@ -1495,6 +1504,109 @@ func _want_monsters(uid: int) -> void:
 			var at: Vector3 = last_target if last_target != Vector3.INF else hero.position
 			print("quest: phase %d waits for the death of actor %d, which no layer places: %d asked for at %s" % [uid, actor, lack, at.snapped(Vector3.ONE * 0.1)])
 			monster_wanted.emit(actor, at, lack)
+
+
+# A talk with an actor no layer places, who comes with a prefab (Elias in the chamber of the eye, 577901, whom the phase
+# before his fight has the hero and Lorath talk to: 574680, phase 165): that is put down as the phase begins, and all in it
+# keep the peace till the talk is over (prologue.gd). OURS, where: as for a foe.
+func _want_speaker(uid: int, cb: Dictionary, amb) -> void:
+	var actor := _actor_of(cb)
+	var key := "talk:%d:%d" % [uid, actor]
+	if actor <= 0 or _marker_of(cb) != "" or _monsters_asked.has(key):
+		return
+	_monsters_asked[key] = true
+	for k in markers:
+		if int(markers[k].get("sno", -1)) == actor:
+			return
+	if followers_named().has(actor):
+		return
+	for a in amb.actors:      # it came with a prefab before (the petals with Elias): there it is
+		if int(a.get("actor", -1)) == actor and not a.get("dead", false) and is_instance_valid(a.get("node")):
+			foe_stands(actor, (a.node as Node3D).position)
+			return
+	if placed_things.has(actor):
+		print("quest: phase %d has to do with %d, which came with a prefab: at %s" % [uid, actor, (placed_things[actor] as Vector3).snapped(Vector3.ONE * 0.1)])
+		foe_stands(actor, placed_things[actor])
+		return
+	var at: Vector3 = last_target if last_target != Vector3.INF else hero.position
+	print("quest: phase %d has a talk with actor %d, whom no layer places: asked for at %s" % [uid, actor, at.snapped(Vector3.ONE * 0.1)])
+	_monster_pending = true
+	monster_wanted.emit(actor, at, 0)
+
+
+## The follower a phase waits for at a place (52, 60: Lorath in the chamber of Elias, 574680, phase 313), as {actor: marker}.
+func errands() -> Dictionary:
+	var out := {}
+	if not phases.has(current):
+		return out
+	for linked in [true, false]:
+		for cs in phases[current].get("arCallbackSets", []):
+			if (not (cs.get("ptLink", []) as Array).is_empty()) != linked:
+				continue
+			for cb in cs.get("arCallbacks", []):
+				var who := _comer(cb)
+				var mk := _marker_of(cb)
+				if who > 0 and not out.has(who) and mk != "" and markers.has(mk) and int(counts.get(int(cb.dwUID), 0)) == 0 and linked:
+					out[who] = mk
+	return out
+
+
+# The follower who is to come to a place, -1 where it is somebody else.
+func _comer(cb: Dictionary) -> int:
+	var mm: Dictionary = cb.get("tScriptMessageMap", {})
+	var fs: Array = mm.get("arEventFilters", [])
+	if not (int(mm.get("eEventType", -1)) in [52, 60]) or fs.is_empty():
+		return -1
+	for pf in fs[0].get("pMessageFilter", []):
+		if pf is Dictionary and pf.has("snoActor") and _sno(pf.snoActor) in followers_named():
+			return _sno(pf.snoActor)
+	return -1
+
+
+var walking_there := {}      # follower -> true while he is on such a way (followers.gd)
+func walks_there(cb: Dictionary) -> bool:
+	return walking_there.has(_comer(cb))
+
+
+## He is there.
+func follower_came(actor: int, mk: String) -> void:
+	walking_there.erase(actor)
+	print("quest: the follower %d is at %s" % [actor, mk])
+	_post(52, {"marker": mk, "actor": actor})
+
+
+## Whether the phase in play names this actor, or this actor group.
+func names_actor(actor: int) -> bool:
+	return phases.has(current) and phases[current].get("arCallbackSets", []).any(func(cs): return cs.get("arCallbacks", []).any(func(cb): return _actor_of(cb) == actor))
+
+
+func names_group(group) -> bool:
+	return phases.has(current) and JSON.stringify(phases[current].get("arCallbackSets", [])).contains(str(group))
+
+
+## The actors who go with the hero in some phase of the quest (followers.gd).
+func followers_named() -> Array:
+	return (quest.get("arFollowers", []) as Array).map(func(f): return _sno(f.get("snoActor")) if f is Dictionary else -1) if quest.get("arFollowers") is Array else []
+
+
+## Whether phase `uid` has a talk with this actor.
+func speaks_with(uid: int, actor: int) -> bool:
+	return phases.has(uid) and phases[uid].get("arCallbackSets", []).any(func(cs): return cs.get("arCallbacks", []).any(func(cb):
+		return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in TALKS and _actor_of(cb) == actor))
+
+
+## Whether the phase names this actor of the world, or the marker he stands at.
+func has_to_do_with(a: Dictionary) -> bool:
+	if not phases.has(current):
+		return false
+	for cs in phases[current].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			if _actor_of(cb) == int(a.get("actor", -2)):
+				return true
+			var mk := _marker_of(cb)
+			if mk != "" and int((markers.get(mk, {}) as Dictionary).get("sno", -1)) == int(a.get("actor", -2)) and stands_at(a, mk):
+				return true
+	return false
 
 
 ## The groups `groups` were asked for and no spawner puts them out. One that has fallen here already, before the phase that
@@ -2172,6 +2284,8 @@ func _process(_dt: float) -> void:
 				continue
 			var m: Dictionary = markers[mk]
 			var d := Vector2(at.x - m.position.x, at.y - m.position.y).length()
+			if (type == 52 or type == 60) and walks_there(cb):
+				continue      # the follower himself is to come there (followers.gd)
 			var sent := _sent_to(cb)
 			if not sent.is_empty():      # (somebody else is to come there)
 				if d <= reach_of(String(m.name)) and int(counts.get(int(cb.dwUID), 0)) == 0 \

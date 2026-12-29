@@ -209,7 +209,43 @@ static func read_tiles(storage, world: int, seed: int, length: int, named := [],
 			if not (out.markers as Dictionary).has(key):
 				out.markers[key] = {"position": at * (m.position as Vector3), "sno": int(m.sno), "name": String(storage.sno_info(int(m.sno)).get("name", ""))}
 	out["start"] = entry(out)
+	_name_areas(storage, out)
 	return out
+
+
+## The level areas of a world of tiles (docs/09 W3m): `own_areas` those its record lists (arDRLGLevelAreas), `main_area` the
+## one that holds where no volume of a tile says another. The tiles are shared by many worlds, so their volumes name a
+## stand-in, Dungeon_LevelArea_Alternate1: here the world's second area.
+const ALTERNATE_AREA := 224599
+static func _name_areas(storage, out: Dictionary) -> void:
+	var names := {}
+	var rec = JSON.parse_string(storage.record_json(int(out.world)))
+	for a in (rec.get("arDRLGLevelAreas", []) if rec is Dictionary and rec.get("arDRLGLevelAreas") is Array else []):
+		if _sno(a) > 0:
+			names[_sno(a)] = String(storage.sno_info(_sno(a)).get("name", ""))
+	var picked := pick_areas(String(storage.sno_info(int(out.world)).get("name", "")), names)
+	out["own_areas"] = names.keys()
+	out["main_area"] = picked[0]
+	for v in out.areas:
+		if int(v.level_area) == ALTERNATE_AREA and int(picked[1]) > 0:
+			v.level_area = picked[1]
+
+
+## [the main area, the second one] of `names` {area: its name}, -1 for none. HYPOTHESIS: the main one is named as the world is
+## (of 300 worlds with more than one area 263 have such a one; else the first by name), the second ends in 2.
+static func pick_areas(world_name: String, names: Dictionary) -> Array:
+	var main := -1
+	var second := -1
+	for a in names:
+		if names[a] == world_name:
+			main = a
+		elif String(names[a]).ends_with("2") and (second < 0 or String(names[a]) < String(names[second])):
+			second = a
+	if main < 0:
+		for a in names:
+			if a != second and (main < 0 or String(names[a]) < String(names[main])):
+				main = a
+	return [main if main > 0 else second, second if main > 0 else -1]
 
 
 ## A number for where the tiles of a world (read_tiles) stand: another one when any of them stands elsewhere.

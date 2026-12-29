@@ -43,6 +43,10 @@ func _import_post_parse(state: GLTFState) -> Error:
 	for i in mini(all.size(), materials.size()):
 		var maps = (all[i].get("extras", {}) as Dictionary).get("sw_maps") if all[i].get("extras") is Dictionary else null
 		var m := materials[i] as BaseMaterial3D
+		# a road's sheet fades out where it goes into the ground (docs/07 A9p)
+		if m != null and all[i].get("extras") is Dictionary and float(all[i].extras.get("sw_soft", 0.0)) > 0.0:
+			m.proximity_fade_enabled = true
+			m.proximity_fade_distance = float(all[i].extras.sw_soft)
 		if not maps is Dictionary or m == null:
 			continue
 		if maps.has("rough"):

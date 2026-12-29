@@ -1032,6 +1032,12 @@ static void test_scenes() {
 					 R"({"transform":{"q":{"x":0,"y":0,"z":0.70710678,"w":0.70710678},"wp":[4,5,6],"vScale":[1,1,3]}},)"
 					 R"({"transform":{"q":{"x":0,"y":0,"z":0,"w":1},"wp":[7,8,9],"vScale":[1,1,1]}}]}]}]})";
 	auto layout = game::scene_from_records(5, "s", json::parse(sc.c_str(), sc.size()), {{11, json::parse(ms.c_str(), ms.size())}});
+	// W3l: a layer with baked models and a way into another world, or a level area
+	std::string way = R"({"tMarkerSet":[{"ptBase":[{"__type":"MarkerActorData","ptActorGizmoData":[{"ptPortalGizmoData":[{"snoSpecifiedWorld":{"sno":551995}}]}]}]},)"
+					  R"({"ptBase":[{"__type":"MarkerActorData","ptActorGizmoData":[{"ptPortalGizmoData":[{"snoSpecifiedWorld":{"sno":-1}}]}]}]},)"
+					  R"({"ptBase":[{"__type":"MarkerLevelAreaVolumeData"}]}]})";
+	auto ways = game::scene_from_records(5, "s", json::parse(sc.c_str(), sc.size()), {{12, json::parse(way.c_str(), way.size())}});
+	CHECK(ways.layers.size() == 1 && ways.layers[0].ways == 2 && layout.layers[0].ways == 0);
 	CHECK(layout.appearance == 7 && layout.tile_x == 32 && layout.instances.size() == 2 && layout.markers.size() == 1);
 	CHECK(layout.instances[0].appearance == 9 && layout.instances[0].look == 777 && layout.instances[0].position[2] == 6 &&
 		  layout.instances[0].scale[2] == 3 && std::abs(layout.instances[0].rotation[3] - 0.70710678f) < 1e-6f);
@@ -1436,6 +1442,15 @@ static void test_nav_build() {
 	// A9h: what is there only to keep light out is neither drawn nor in the way
 	CHECK(game::is_shadow_blocker("ShadowBlocker_Cube_4m") && game::is_shadow_blocker("Ambient_Light_Blocker_Directional"));
 	CHECK(!game::is_shadow_blocker("UberKit_Cube_4m"));
+	// A9p: a road's sheet fades by its mask, sampled to the colour's size
+	CHECK(game::lies_softly("scene_def_gsoft_basic_vtex") && !game::lies_softly("scene_def_gbuff_basic") && !game::lies_softly("prop_gsoft_basic_dissolve"));
+	CHECK(std::fabs(game::soft_distance(0.25f, 1) - 0.25f) < 1e-5f && std::fabs(game::soft_distance(0.25f, 0.5f) - 0.125f) < 1e-5f && game::soft_distance(0, 1) == 0);
+	game::DrawMaterial road;
+	game::RgbaImage fade;
+	road.color.width = 2, road.color.height = 1, road.color.rgba = {9, 8, 7, 255, 6, 5, 4, 255};
+	fade.width = 4, fade.height = 2, fade.rgba.assign(32, 200), fade.rgba[0] = 0;
+	game::soft_sheet(road, fade);
+	CHECK(road.alpha == game::AlphaMode::Blend && road.color.rgba == std::vector<uint8_t>({9, 8, 7, 0, 6, 5, 4, 200}));
 	// W6z: a wall across the ground shuts the way, unless its instance has no say in the ways
 	solids[4] = {box(20, 0.6f, 4, 64)};
 	for (bool no_ways : {false, true}) {

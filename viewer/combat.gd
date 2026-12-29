@@ -425,10 +425,14 @@ func look_index(appearance: int, want: int) -> int:
 #   "immune"   ptMonsterData.dwCCImmunityFlags: the bits of the controls that do not take hold of it (8175 on the
 #              prologue's miniboss: all but taunt and fear; 0 on a warg)
 #   "family"   snoMonsterFamily (a quest's kill callback may ask for the family).
-func monster(actor: int) -> Dictionary:
-	if _monsters.has(actor):
-		return _monsters[actor]
-	var had = _known_of(actor)
+# `ally`: read the same of one who is no foe (a person who goes with the hero: followers.gd); kept apart, for whom
+# monster() is empty is no foe to all who ask.
+var _allies := {}
+func monster(actor: int, ally := false) -> Dictionary:
+	var kept: Dictionary = _allies if ally else _monsters
+	if kept.has(actor):
+		return kept[actor]
+	var had = _known_of(actor) if not ally else null
 	if had != null:
 		_monsters[actor] = had.monster
 		return had.monster
@@ -439,7 +443,7 @@ func monster(actor: int) -> Dictionary:
 	if actor > 0 and not (r is Dictionary):
 		return out   # not read this time: asked again, not kept as "no monster"
 	var md = r.get("ptMonsterData") if r is Dictionary else null
-	if md is Array and not md.is_empty() and Stats.is_foe(r):
+	if md is Array and not md.is_empty() and (ally or Stats.is_foe(r)):
 		var m: Dictionary = md[0]
 		out = {"actor": actor, "attacks": [], "attack": {}, "walk": 0.0, "run": 0.0, "sprint": 0.0,
 			"corpse_stay": float(r.get("flFadeCorpseTimeUntilFade", 0.0)), "corpse_fade": float(r.get("flFadeCorpseTime", 0.0)),
@@ -496,7 +500,7 @@ func monster(actor: int) -> Dictionary:
 			out.attacks = blows
 		if not (out.attacks as Array).is_empty():
 			out.attack = out.attacks[0]
-	_monsters[actor] = out
+	kept[actor] = out
 	return out
 
 
@@ -550,6 +554,56 @@ func clip_slots(actor: int, animations: Dictionary) -> Array:
 		if k[1] != "" and animations.has(k[1]):
 			out.append(k)
 	return out
+
+
+# How fast one goes, foe or not, m/s: the archetype of his family (as monster() reads it), {"walk", "run", "sprint"};
+# Lorath's 1.2, 4.5 and 7. {} without one.
+func gaits(actor: int) -> Dictionary:
+	var md = _rec(actor).get("ptMonsterData")
+	if not (md is Array) or md.is_empty() or not (md[0] is Dictionary):
+		return {}
+	for a in _rec(_sno(md[0].get("snoMonsterFamily"))).get("arArchetypes", []):
+		if a is Dictionary and int(a.get("szArchetypeName", -1)) == int(md[0].get("szArchetype", -2)):
+			return {"walk": float(a.get("flSpeedWalking", 0.0)), "run": float(a.get("flSpeedRunning", 0.0)), "sprint": float(a.get("flSpeedSprinting", 0.0))}
+	return {}
+
+
+# What one has in his hands or on him from the start (docs/10 "Things in their hands"): a body's model has no weapon; the actor's
+# ptMsgTriggeredEvents of message 1000 put it out, a TriggerEventAddObject whose snoname is an actor (group 1) and whose
+# first tHardpointLinks is the place on the body: 1567 of 4203 foes, 333 things (skeleton_ranged_crossbow_weapon at
+# hp_rightweapon). tLookLink: the look it wears (the fire skeleton's sword). A person who fights has his in
+# ptNPCData.ptLoadOuts: items, main hand and off hand (Lorath's polearm). [{app, look, hardpoint (hash), at}]
+const MSG_MADE := 1000
+const HP_RIGHT := 3636304447      # hp_rightweapon
+const HP_LEFT := 4036545548       # hp_leftweapon
+func carried(actor: int) -> Array:
+	var out := []
+	var r := _rec(actor)
+	for m in r.get("ptMsgTriggeredEvents", []):
+		if not (m is Dictionary) or int(m.get("dwMsgKey", -1)) != MSG_MADE:
+			continue
+		for ev in m.get("ptTriggerEvent", []):
+			if not (ev is Dictionary) or String(ev.get("__type", "")) != "TriggerEventAddObject" or not (ev.get("snoname") is Dictionary) or int(ev.snoname.get("group", -1)) != 1:
+				continue
+			var links: Array = ev.get("tHardpointLinks", [])
+			var hp := int(links[0].get("tInfo", {}).get("dwHash", 0)) if not links.is_empty() and links[0] is Dictionary else 0
+			var t: Dictionary = ev.transform if ev.get("transform") is Dictionary else {}
+			var q: Dictionary = t.get("q", {})
+			var p: Array = t.get("wp", [0, 0, 0])
+			var at := Transform3D(Basis(Quaternion(q.get("x", 0.0), q.get("y", 0.0), q.get("z", 0.0), q.get("w", 1.0)).normalized()).scaled(Vector3.ONE * maxf(0.01, float(ev.get("flScale", 1.0)))), Vector3(p[0], p[1], p[2]))
+			_carries(out, _sno(ev.snoname), hp, int((ev.tLookLink as Dictionary).get("dwLookHash", 0)) if ev.get("tLookLink") is Dictionary else 0, at)
+	var nd = r.get("ptNPCData")
+	var sets = nd[0].get("ptLoadOuts") if nd is Array and not nd.is_empty() and nd[0] is Dictionary else null
+	if sets is Array and not sets.is_empty() and sets[0] is Dictionary:
+		for k in [["snoMainHand", HP_RIGHT], ["snoOffHand", HP_LEFT]]:
+			_carries(out, _sno(_rec(_sno(sets[0].get(k[0]))).get("snoActor")), k[1], 0, Transform3D.IDENTITY)
+	return out
+
+
+func _carries(out: Array, thing: int, hardpoint: int, look: int, at: Transform3D) -> void:
+	var app := _sno(_rec(thing).get("snoAppearance"))
+	if app > 0 and hardpoint != 0:
+		out.append({"app": app, "look": maxi(0, look_index(app, look)) if look != 0 else 0, "hardpoint": hardpoint, "at": at})
 
 
 # Which of its attacks a monster uses next. OURS. HYPOTHESIS: the game picks by the monster's AI behaviour
@@ -1476,7 +1530,7 @@ func tick(dt: float) -> void:
 	var strangers := false
 	_places_left = int(Rules.num("fight.way_places", 4000))
 	for a in ambient.actors:
-		if a.get("held", false) or not is_instance_valid(a.node) or not (a.node as Node3D).visible:
+		if a.get("held", false) or a.get("peace", false) or not is_instance_valid(a.node) or not (a.node as Node3D).visible:
 			continue
 		# an actor is met once its records are known (above)
 		var met := int(a.get("actor", -1))

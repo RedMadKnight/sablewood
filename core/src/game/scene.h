@@ -219,6 +219,7 @@ struct SceneLayer {
 	int32_t marker_set = -1;
 	std::string name;
 	size_t markers = 0, instances = 0;
+	size_t ways = 0;   // W3l: its markers that lead into a named world or hold a level area
 };
 
 struct SceneLayout {

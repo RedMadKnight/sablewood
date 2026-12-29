@@ -1,0 +1,324 @@
+extends Node
+# The people who go with the hero (docs/11 QD4j). QuestDefinition.arFollowers names them: an actor and the phases he is
+# out in, each with a tSpawnBehavior (eFollowerSpawnMethod 3: he comes at the marker it names; 0: no place is told). 289
+# quests have some: Lorath to the palace of Elias (574680), Neyrelle, Vigo, Donan. The game's server puts them out and
+# walks them; OURS here: beside the hero, who they keep up with, and what the places in rules.gd "followers.*" say.
+# A quest's layers often have the same person standing somewhere already (NPC_QST_Lorath_NonCombat, 947750:1130): while the
+# follower is out those of his name near by are not shown, but for one the phase itself has to do with.
+# In a fight they strike the foes near the hero with the powers of their own sets (Lorath's polearm, hex and slam), at
+# their record's flDamageScalarOverride. OURS: whom they choose, and that a blow is reckoned as a foe's of the hero's level.
+# Not done: the foes do not turn on them, and they say nothing on the way.
+
+const Rules = preload("res://viewer/rules.gd")
+const Townsfolk = preload("res://viewer/townsfolk.gd")
+const TICK := 0.25
+
+var play = null          # the prologue: its `view` and `runner`
+var out := {}            # actor -> {"a": the ambient actor or null, "asked": being put down, "tries"}
+var _hidden := []        # the nodes not shown because the follower is out
+var _wait := 0.0
+
+
+## {actor: the marker he comes at, "" for none} of those out in phase `uid` of a quest's record.
+static func of_phase(quest: Dictionary, uid: int) -> Dictionary:
+	var got := {}
+	for f in (quest.get("arFollowers", []) if quest.get("arFollowers") is Array else []):
+		var actor := _sno(f.get("snoActor")) if f is Dictionary else -1
+		if actor <= 0:
+			continue
+		for p in (f.get("arPhases", []) if f.get("arPhases") is Array else []):
+			if not (p is Dictionary) or int(p.get("dwPhase", -1)) != uid:
+				continue
+			var how: Dictionary = p.tSpawnBehavior if p.get("tSpawnBehavior") is Dictionary else {}
+			var handle: Dictionary = how.tMarkerHandle if how.get("tMarkerHandle") is Dictionary else {}
+			var ms := _sno(handle.get("snoMarkerSet"))
+			got[actor] = "%d:%d" % [ms, int(handle.get("nID", -1))] if int(how.get("eFollowerSpawnMethod", 0)) == 3 and ms > 0 else ""
+	return got
+
+
+static func _sno(v) -> int:
+	return int(v.get("sno", -1)) if v is Dictionary else -1
+
+
+## What all the actors of one person begin with: "NPC_QST_Lorath" of NPC_QST_Lorath_Follower; "" when the name tells none.
+static func person(actor_name: String) -> String:
+	var i := actor_name.find("_Follower")
+	return actor_name.substr(0, i) if i > 0 else ""
+
+
+func _process(dt: float) -> void:
+	_wait -= dt
+	if _wait > 0.0:
+		return
+	_wait = TICK
+	var view = play.view if play != null and is_instance_valid(play) else null
+	var r = play.runner if view != null and is_instance_valid(view) else null
+	if r == null or not is_instance_valid(r) or view.hero == null or not is_instance_valid(view.hero) or view.ambient == null or not is_instance_valid(view.ambient):
+		return
+	if r.talking or play._changing or not bool(Rules.flag("followers.on", true)):
+		return
+	var want: Dictionary = of_phase(r.quest, int(r.current)) if int(r.current) >= 0 else {}
+	for actor in out.keys():
+		if not want.has(actor):
+			_leave(actor)
+	for actor in want:
+		var f: Dictionary = out.get_or_add(actor, {"a": null, "asked": false, "tries": 0, "view": view})
+		if not is_same(f.view, view):      # another world stands
+			f.merge({"a": null, "asked": false, "tries": 0, "view": view}, true)
+		if f.a == null or not is_instance_valid(f.a.get("node")):
+			f.a = null
+			r.walking_there.erase(actor)
+			_come(view, r, actor, String(want[actor]), f)
+		elif not f.a.get("held", false):
+			var to: String = r.errands().get(actor, "")
+			f["behind"] = false
+			if _fights(view, f):
+				continue
+			if to == "" or not _go_first(view, r, actor, f, to):
+				r.walking_there.erase(actor)
+				_keep_up(view, f)
+	_one_of_each(view, r, want)
+
+
+static func _between(p: Vector3, from: Vector3, to: Vector3) -> bool:
+	return from.distance_to(p) + p.distance_to(to) < from.distance_to(to) * 1.3 + 2.0
+
+
+## Whether one who is to go first has not got before the hero yet, or stands at a gate that opens (quest_bot.gd waits).
+func is_behind(_hero) -> bool:
+	return out.values().any(func(f): return f.a != null and bool(f.get("behind", false)))
+
+
+# He strikes the nearest foe that fights the hero, or stands near him. True while he has one.
+func _fights(view, f: Dictionary) -> bool:
+	var a: Dictionary = f.a
+	var hero = view.hero
+	var fight = hero.combat
+	var ally: Dictionary = a.get("ally", {})
+	var player: AnimationPlayer = a.player
+	if fight == null or player == null or (ally.get("blows", []) as Array).is_empty() or not Rules.flag("followers.fight", true):
+		return false
+	var now := Time.get_ticks_msec() * 0.001
+	if now < float(f.get("swings_till", 0.0)):
+		return true
+	var node := a.node as Node3D
+	var foe := {}
+	var near := INF
+	for o in view.ambient.actors:
+		if o.get("dead", false) or o.get("peace", false) or o.get("held", false) or not is_instance_valid(o.get("node")) or not (o.node as Node3D).visible \
+				or not o.has("fight") or String(o.fight.state) in ["idle", "home", "dead"] or not view.ambient.harmable(o):
+			continue
+		var at := (o.node as Node3D).position
+		var d := at.distance_to(node.position)
+		if d < near and at.distance_to(hero.position) < Rules.num("followers.fight_reach", 14.0) and not fight.barred(a, at):
+			near = d
+			foe = o
+	if foe.is_empty():
+		if f.has("foe"):
+			f.erase("foe")
+			view.ambient._play(a, "idle")
+		return false
+	f["foe"] = foe
+	var gap := near - float(a.get("radius", 0.0)) - float(foe.get("radius", 0.0))
+	var cool: Dictionary = f.get_or_add("cool", {})
+	var can: Array = (ally.blows as Array).filter(func(b): return float(b.reach) >= gap and now >= float(cool.get(int(b.power), 0.0)) and player.has_animation(String(b.slot)))
+	if can.is_empty():
+		_pace(a, f, maxf(float((a.get("gaits", {}) as Dictionary).get("run", {}).get("speed", f.pace)), float(f.pace)))
+		if not a.get("leading", false) or now > float(f.get("way_till", 0.0)):
+			f["way_till"] = now + 1.0
+			if not view.ambient.lead(a, (foe.node as Node3D).position):
+				return false
+		return true
+	var b: Dictionary = can[randi() % can.size()]
+	a.path = PackedVector3Array()
+	a.path_i = 0
+	a.leading = false
+	var to: Vector3 = (foe.node as Node3D).position - node.position
+	if Vector2(to.x, to.y).length() > 1e-3:
+		view.ambient._face(a, Vector3(to.x, to.y, 0).normalized())
+	player.speed_scale = 1.0
+	player.play(String(b.slot), 0.08)
+	player.seek(0.0, true)
+	var length := player.get_animation(String(b.slot)).length
+	f["swings_till"] = now + (float(b.recover) if float(b.recover) > 0.0 else length) + Rules.num("fight.attack_rest", 1.0) * randf_range(0.5, 1.5)
+	cool[int(b.power)] = now + float(b.cooldown)
+	get_tree().create_timer(float(b.hit_at) if float(b.hit_at) >= 0.0 else length * 0.5).timeout.connect(func():
+		if not is_instance_valid(view) or view.ambient == null or not is_instance_valid(foe.get("node")) or foe.get("dead", false) or not is_instance_valid(a.get("node")):
+			return
+		var scalar := float(ally.damage_scalar)
+		var damage: float = fight.stats.monster_damage(float(b.scalar), int(hero.level)) * (scalar if scalar > 0.0 else 1.0) * Rules.num("followers.damage", 1.0)
+		print("followers: %d strikes %d with %s for %.0f" % [int(a.actor), int(foe.actor), String(b.name), damage])
+		view.ambient.hurt(foe, damage, int(b.damage_type), (a.node as Node3D).position)
+		if not foe.get("dead", false):
+			fight.react(foe))
+	return true
+
+
+func _leave(actor: int) -> void:
+	var a = out[actor].a
+	out.erase(actor)
+	if a != null and is_instance_valid(a.get("node")):
+		play.view.ambient.take_out(a)
+
+
+func _come(view, r, actor: int, marker: String, f: Dictionary) -> void:
+	if f.asked or int(f.tries) > 3:
+		return
+	var hero = view.hero
+	var at: Vector3 = _behind(hero)
+	if marker != "" and r.markers.has(marker) and (r.markers[marker].position as Vector3).distance_to(hero.position) < Rules.num("followers.lost", 35.0):
+		at = r.markers[marker].position
+	else:
+		var other := _stander(view, r, actor, hero.position)      # he who stands there goes along
+		if not other.is_empty():
+			at = (other.node as Node3D).position
+	f.asked = true
+	f.tries += 1
+	var to: Vector3 = hero.position - at
+	view._place_soon([{"actor": actor, "position": at, "rotation": Quaternion(Vector3(0, 0, 1), atan2(to.y, to.x)), "groups": [], "spawner": 0}],
+		func(made: Array):
+			f.asked = false
+			if not is_instance_valid(view) or view.ambient == null or not is_instance_valid(view.ambient):
+				return
+			for e in made:
+				for a in view.ambient.actors:
+					if is_same(a.get("node"), e.node):
+						if not is_same(out.get(actor), f):      # the phase he was asked for is over
+							view.ambient.take_out(a)
+							return
+						f.a = a
+						f.tries = 0
+						f["pace"] = float(a.speed)
+						a["peace"] = true
+						a.walk = false
+						Townsfolk.own(a)
+						print("followers: actor %d (%s) comes at %s" % [actor, String(view.ambient.storage.sno_info(actor).get("name", "")), at.snapped(Vector3.ONE * 0.1)]))
+
+
+# A place to stand at behind the hero.
+func _behind(hero) -> Vector3:
+	var back: Vector3 = -(hero as Node3D).basis.x.normalized() * Rules.num("followers.behind", 2.0)
+	var f = Game.storage.nav_stand(hero.position + back, 8)
+	return f if f != null else hero.position
+
+
+# He goes at `speed`, with the clip of his gait for it: AnimKey_Walk up to his record's flSpeedWalking, AnimKey_Run up to
+# flSpeedRunning, AnimKey_Sprint beyond (combat.gd gaits).
+func _pace(a: Dictionary, f: Dictionary, speed: float) -> void:
+	a.speed = speed
+	var own: float = f.pace
+	var gait := "walk"
+	var gaits: Dictionary = a.get("gaits", {})
+	for g in ["run", "sprint"]:
+		if gaits.has(g) and speed > float((gaits.get("walk" if g == "run" else "run", {}) as Dictionary).get("speed", own)) * 1.1:
+			gait = g
+			own = float(gaits[g].clip)
+	var changed: bool = String(a.get("gait", "walk")) != gait
+	a["gait"] = gait
+	if a.player != null:
+		if changed and a.get("leading", false):
+			play.view.ambient._play(a, "walk")
+		(a.player as AnimationPlayer).speed_scale = minf(speed / maxf(own, 0.1), Rules.num("followers.clip_fastest", 2.2))
+
+
+func _keep_up(view, f: Dictionary) -> void:
+	var a: Dictionary = f.a
+	var hero = view.hero
+	var node := a.node as Node3D
+	var d := node.position.distance_to(hero.position)
+	var near := Rules.num("followers.near", 4.0)
+	if d <= near:
+		if a.get("leading", false) and d <= near * 0.6:
+			a.path_i = (a.path as PackedVector3Array).size()      # he is there: he stands
+		return
+	# he keeps pace with one who runs, his own clip played as much faster
+	var pace: float = f.pace
+	var fast := clampf(d / near, 1.0, 1.0 + maxf(0.0, float(hero.speed) * 1.15 / maxf(pace, 0.1) - 1.0))
+	_pace(a, f, pace * fast)
+	if d > Rules.num("followers.lost", 35.0) or not view.ambient.lead(a, _behind(hero)):
+		f["lost"] = float(f.get("lost", 0.0)) + TICK
+		if d > Rules.num("followers.lost", 35.0) or float(f.lost) > Rules.num("followers.lost_after", 4.0):
+			node.position = _behind(hero)
+			a.path_i = (a.path as PackedVector3Array).size()
+			f.lost = 0.0
+	else:
+		f.lost = 0.0
+
+
+# The phase waits for him at a place: he goes there before the hero, and waits on the way for one who stays behind (OURS:
+# from how far). False where no way leads there: the hero's coming counts then, as for one who is not out.
+func _go_first(view, r, actor: int, f: Dictionary, mk: String) -> bool:
+	var a: Dictionary = f.a
+	var node := a.node as Node3D
+	var at: Vector3 = r.markers[mk].position
+	if node.position.distance_to(at) <= minf(2.0, r.reach_of(String(r.markers[mk].name))):
+		a.path_i = (a.path as PackedVector3Array).size()
+		r.follower_came(actor, mk)
+		return true
+	f["behind"] = node.position.distance_to(at) > (view.hero as Node3D).position.distance_to(at) - Rules.num("followers.leads_by", 2.0)
+	# a gate that is still shut, or is only just opening, between him and the place: he waits, and the hero with him
+	if view.ambient.actors.any(func(d): return d.get("door", false) and (d.get("kept", false) or d.get("opening", false)) and is_instance_valid(d.get("node")) \
+			and _between((d.node as Node3D).position, node.position, at)):
+		a.path_i = (a.path as PackedVector3Array).size()
+		r.walking_there[actor] = true
+		f["behind"] = true
+		return true
+	var gap := node.position.distance_to(view.hero.position)
+	if gap > Rules.num("followers.waits", 12.0) and node.position.distance_to(at) < (view.hero as Node3D).position.distance_to(at):
+		a.path_i = (a.path as PackedVector3Array).size()      # he waits
+		r.walking_there[actor] = true
+		return true
+	# he sprints, to be at his place before the hero (phase 313 of 574680 counts his coming, not the hero's): Lorath's
+	# family's archetype gives 7 m/s. OURS: faster still when the hero is as fast (followers.first_pace)
+	_pace(a, f, maxf(float((a.get("gaits", {}) as Dictionary).get("sprint", {}).get("speed", f.pace)), float(view.hero.speed) * Rules.num("followers.first_pace", 1.1)))
+	if not a.get("leading", false) and not view.ambient.lead(a, at):
+		return false
+	if String(f.get("errand", "")) != mk:
+		f["errand"] = mk
+		view.ambient.lead(a, at)
+		print("followers: actor %d goes first, to %s" % [actor, mk])
+	r.walking_there[actor] = true
+	return true
+
+
+# The same person standing near the hero, but not at a place the record keeps for the follower's later phases (Lorath's in
+# the chamber of the eye: he was there before the hero had brought him).
+func _stander(view, r, actor: int, by: Vector3) -> Dictionary:
+	var who := person(String(view.ambient.storage.sno_info(actor).get("name", "")))
+	var best := {}
+	var kept := []
+	for uid in r.phases:
+		var mk: String = of_phase(r.quest, int(uid)).get(actor, "")
+		if mk != "" and r.markers.has(mk):
+			kept.append(r.markers[mk].position)
+	for a in view.ambient.actors:
+		if who != "" and _is_him(view, a, who, actor) and (a.node as Node3D).visible and (a.node as Node3D).position.distance_to(by) < Rules.num("followers.joins", 12.0) \
+				and not kept.any(func(k): return (k as Vector3).distance_to((a.node as Node3D).position) < 2.0) \
+				and (best.is_empty() or (a.node as Node3D).position.distance_to(by) < (best.node as Node3D).position.distance_to(by)):
+			best = a
+	return best
+
+
+func _is_him(view, a: Dictionary, who: String, actor: int) -> bool:
+	if not is_instance_valid(a.get("node")) or a.get("dead", false) or int(a.get("actor", -1)) == actor:
+		return false
+	if not a.has("person_name"):
+		a["person_name"] = String(view.ambient.storage.sno_info(int(a.get("actor", -1))).get("name", ""))
+	return (String(a.person_name) + "_").begins_with(who + "_")
+
+
+func _one_of_each(view, r, want: Dictionary) -> void:
+	var hide := []
+	for actor in want:
+		if not out.has(actor) or out[actor].a == null:
+			continue
+		var who := person(String(view.ambient.storage.sno_info(actor).get("name", "")))
+		for a in (view.ambient.actors if who != "" else []):
+			if _is_him(view, a, who, actor) and not a.get("held", false) and not r.has_to_do_with(a):
+				hide.append(a.node)
+	for n in _hidden:
+		if is_instance_valid(n) and not (n in hide):
+			(n as Node3D).visible = true
+	_hidden = hide.filter(func(n): return n in _hidden or (n as Node3D).visible)
+	for n in _hidden:
+		(n as Node3D).visible = false

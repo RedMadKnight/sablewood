@@ -2299,6 +2299,13 @@ func _run_quest(first := false) -> void:
 		print("prologue: hero life %.0f at level %d" % [hero.life_max, int(hero.level)])
 	tq = Game.slow("prologue: the hero's life", tq)
 	add_child(runner)
+	if _followers == null:
+		_followers = preload("res://viewer/followers.gd").new()
+		_followers.play = self
+		add_child(_followers)
+		var kept = preload("res://viewer/quest_doors.gd").new()
+		kept.play = self
+		add_child(kept)
 	var title := String(t.get("Name", "Prolog"))
 	if hud != null:
 		hud.goal_from = runner   # the objective's place on the minimap
@@ -2893,7 +2900,13 @@ func _exit_tree() -> void:
 
 
 # G8: a new phase: markers' visibility conditions are decided again (who stands where).
+var _at_peace := []      # the actors put down for a talk (_put_prefab)
+
 func _on_phase(uid: int, _head: String) -> void:
+	if not _at_peace.is_empty() and runner != null and not _at_peace.any(func(a): return runner.speaks_with(uid, int(a.get("actor", -1)))):
+		for a in _at_peace:
+			a.erase("peace")
+		_at_peace = []
 	if view != null and is_instance_valid(view):
 		view.spawn_phase = uid   # the spawners at work for the phase before stop
 	var ts := Time.get_ticks_usec()
@@ -3344,6 +3357,7 @@ var _carried := {}             # the quest runner's state across a change of wor
 var _place_next := {}          # where the next _start stands the hero: {from, to, at, layers}
 var _enter_event := -1         # the world whose "entered" event the quest hears once it stands
 var _areas_in := []            # the level areas the hero stands in
+var _followers = null           # who goes with the hero (followers.gd)
 var _changing := false         # a change of world is under way
 const NO_WORLD_YET := -2
 var _ahead_first := NO_WORLD_YET   # the other world the quest led to when the hero came into this one
@@ -3405,6 +3419,18 @@ func _on_monster_wanted(actor: int, at: Vector3, count := 1, tries := 0) -> void
 	if view == null or not is_instance_valid(view) or not view.has_method("place_prefab") or not Game.storage.has_method("prefabs_naming"):
 		done.call()
 		return
+	if _stage_waits.has(actor):      # he was held back till his phase (_later_stages)
+		var all: Array = _stage_waits[actor]
+		all.sort_custom(func(a, b): return (a.position as Vector3).distance_squared_to(at) < (b.position as Vector3).distance_squared_to(at))
+		if view.place_actors(all.slice(0, maxi(1, count)), func(out):
+				done.call()
+				if runner != null and is_instance_valid(runner) and not (out as Array).is_empty():
+					runner.foe_stands(actor, ((out[0] as Dictionary).node as Node3D).position)):
+			print("prologue: actor %d comes with his phase, %d of %d" % [actor, maxi(1, count), all.size()])
+			_stage_waits.erase(actor)
+		elif tries < 1200:
+			get_tree().create_timer(0.5).timeout.connect(func(): _on_monster_wanted(actor, at, count, tries + 1))
+		return
 	var started := Game.run(func():
 		var t0 := Time.get_ticks_msec()
 		var found := -1
@@ -3427,7 +3453,7 @@ func _on_monster_wanted(actor: int, at: Vector3, count := 1, tries := 0) -> void
 			if int(r[0]) <= 0 or _encounters.any(func(e): return int(e[0]) == int(r[0])):
 				# (or of a set that stands already: its boss fell before his phase)
 				# no record says where it comes (Rohaksa of 486212, phase 341): it stands there by itself. OURS
-				if view.has_method("place_foe"):
+				if count > 0 and view.has_method("place_foe"):      # (0: one to talk to, of a prefab or not at all)
 					view.place_foe(actor, at, count, func():
 						done.call()
 						if runner == null or not is_instance_valid(runner) or view.ambient == null or not is_instance_valid(view.ambient):
@@ -3439,7 +3465,7 @@ func _on_monster_wanted(actor: int, at: Vector3, count := 1, tries := 0) -> void
 				else:
 					done.call()
 				return
-			_put_prefab(int(r[0]), at, done, 0))
+			_put_prefab(int(r[0]), at, done, 0, actor if count == 0 else -1, actor))
 	if not started:
 		if tries < 1200:      # (the worker may read for minutes after a save is loaded)
 			get_tree().create_timer(0.5).timeout.connect(func(): _on_monster_wanted(actor, at, count, tries + 1))
@@ -3510,7 +3536,38 @@ func _on_groups_wanted(groups: Array, waves: bool) -> void:
 		await get_tree().process_frame
 
 
-func _put_prefab(prefab: int, at: Vector3, done: Callable, tries: int) -> void:
+# A prefab of a fight in stages holds the same foe more than once (elias_boss_eyeRoom_01, and _02 twice, with a second gate
+# before the chamber behind: 577901): _01 falls in phase 52 of 574680, _02 is another phase's (50), after the petals. Each
+# comes with the phase that names him (_on_monster_wanted), as many as it needs, where the prefab has him, the nearest
+# first. The gates that came with them have actor groups, by which the game's server calls them; no record says when, and
+# they are not put out (HYPOTHESIS).
+var _stage_waits := {}      # actor -> [entries of place_actors] held back
+
+func _later_stages(placed: Array, named: int) -> void:
+	var stem := func(id: int) -> String: return String(Game.storage.sno_info(id).get("name", "")).rstrip("0123456789")
+	var mine: String = stem.call(named)
+	var others := placed.filter(func(e): return int(e.actor) != named and mine.ends_with("_") and stem.call(int(e.actor)) == mine)
+	if others.is_empty():
+		return
+	for a in view.ambient.actors.duplicate():
+		for e in placed:
+			if not is_same(a.get("node"), e.get("node")) or int(e.actor) == named or (e.get("groups", []) as Array).is_empty():
+				continue
+			if runner.names_actor(int(e.actor)) or (e.groups as Array).any(func(g): return runner.names_group(g)):
+				continue      # (this very phase)
+			if e in others or a.get("door", false):
+				print("prologue: actor %d (%s) of the prefab waits for a later stage" % [int(e.actor), String(Game.storage.sno_info(int(e.actor)).get("name", ""))])
+				if e in others:
+					var one := {}
+					for k in ["actor", "position", "rotation", "scale", "groups"]:
+						if e.has(k):
+							one[k] = e[k]
+					(_stage_waits.get_or_add(int(e.actor), []) as Array).append(one)
+				view.ambient.take_out(a)
+
+
+# `speaker`: the one of it the quest has a talk with first: till a phase waits for his fall all of it keeps the peace.
+func _put_prefab(prefab: int, at: Vector3, done: Callable, tries: int, speaker := -1, named := -1) -> void:
 	if view == null or not is_instance_valid(view):
 		done.call()
 		return
@@ -3518,12 +3575,25 @@ func _put_prefab(prefab: int, at: Vector3, done: Callable, tries: int) -> void:
 			# the prefab's markers with actor groups (its trigger) are told to the quest
 			if runner != null and is_instance_valid(runner):
 				for a in res.get("all", []):
+					runner.placed_things[int(a.sno)] = a.position      # (one without a model too: the switch under the petals)
 					if not (a.get("groups", []) as Array).is_empty():
 						runner.placed_markers.append({"position": a.position, "groups": a.groups, "name": String(Game.storage.sno_info(int(a.sno)).get("name", ""))})
 				print("prologue: prefab %d: %d of its markers carry actor groups (told to the quest)" % [prefab, runner.placed_markers.size()])
+				if view.ambient != null and named > 0:
+					_later_stages(res.get("actors", []), named)
+				for a in (view.ambient.actors if speaker > 0 and view.ambient != null else []):
+					if not (res.get("actors", []) as Array).any(func(e): return is_same(e.get("node"), a.get("node"))):
+						continue
+					if int(a.get("actor", -1)) == speaker or not (Game.storage != null and view.ambient._facts(int(a.actor)).get("operable", false)):
+						a["peace"] = true
+						a.walk = false      # he stands where his marker has him
+						a.path_i = (a.path as PackedVector3Array).size()
+						_at_peace.append(a)
+					if int(a.get("actor", -1)) == speaker:
+						runner.foe_stands(speaker, (a.node as Node3D).position)
 			done.call()):
 		if tries < 1200:
-			get_tree().create_timer(0.5).timeout.connect(func(): _put_prefab(prefab, at, done, tries + 1))
+			get_tree().create_timer(0.5).timeout.connect(func(): _put_prefab(prefab, at, done, tries + 1, speaker, named))
 		else:
 			done.call()
 
@@ -3553,6 +3623,7 @@ func _swap_to_tiles(d: Dictionary, at: Vector3, entered: int) -> void:
 		phase = int(runner.current)
 	plan = _tiles_plan(came_from.plan, at)
 	_show_loading(true)
+	_stage_waits = {}
 	print("prologue: world of tiles %d: %d tiles (%s), %d ways out, %d level area volumes, %d markers; the hero at %s" % [int(d.world),
 		(d.chunks as Array).size(), String(d.note), (d.portals as Array).size(), (d.areas as Array).size(), (d.markers as Dictionary).size(), at.snapped(Vector3.ONE * 0.1)])
 	print("prologue: the tiles' labelled layers on: %s; the quests' rooms [scene, in, out, label]: %s, those standing: %s" % [str((d.get("labels", {}) as Dictionary).values()),
@@ -3708,6 +3779,9 @@ func _areas_of(p: Vector3) -> Array:
 		var grid := int(view.area_sound.area_at(p))
 		if grid > 0 and not (grid in now):
 			now.append(grid)
+	# a world of tiles: its main area, where no volume says another of its own
+	if int(tiles.get("main_area", -1)) > 0 and not now.any(func(a): return a in tiles.own_areas):
+		now.append(int(tiles.main_area))
 	return now
 
 

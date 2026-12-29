@@ -188,9 +188,10 @@ static func read_parts(p_storage, layouts: Array, world := -1) -> Array:
 					e.contexts = _grid(r.get("tAudioContextGrid"))
 					e.surface = surface_grid(p_storage, _sno(r.get("snoAppearance"))))
 		# The scene's layers that hold markers only (no baked instances; ours: the baked ones are too
-		# large to read here): MarkerAudioVolumeData has no snoname, so the layout's markers lack it.
+		# large to read here, but for those the native layout says hold a way into another world or a level
+		# area: the palace door of quest 574680 stands in one with 107 markers): MarkerAudioVolumeData has no snoname, so the layout's markers lack it.
 		for l in layout.get("layers", []):
-			if int(l.get("instances", 0)) == 0:
+			if int(l.get("instances", 0)) == 0 or int(l.get("ways", 0)) > 0:
 				parts.append(func(): _collect(p_storage, int(l.get("marker_set", -1)), Transform3D.IDENTITY, Vector3.ONE, 0, e, sets, false))
 		for m in layout.get("markers", []):
 			if int(m.group) == MARKER_SET_GROUP:

@@ -1118,6 +1118,7 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 			e["name"] = S(l.name);
 			e["instances"] = int64_t(l.instances);
 			e["markers"] = int64_t(l.markers);
+			e["ways"] = int64_t(l.ways);
 			layers.push_back(e);
 		}
 		d["layers"] = layers;

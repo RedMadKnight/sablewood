@@ -93,6 +93,12 @@ func add(items: Array) -> Dictionary:
 			for glb in clips.get("parts", []):
 				_cloth_on(a, _wear(node, skel, glb), worn[gi] if gi < worn.size() else [])
 				gi += 1
+			for h in clips.get("held", []):
+				_in_hand(skel, h)
+			if clips.has("gaits"):
+				a["gaits"] = clips.gaits
+			if clips.has("ally"):
+				a["ally"] = clips.ally
 			_cloth_on(a, skel, clips.get("cloth", []))
 			if not (clips.get("parts", []) as Array).is_empty():
 				stats["dressed"] = int(stats.get("dressed", 0)) + 1
@@ -102,9 +108,9 @@ func add(items: Array) -> Dictionary:
 			# "hit", "attack", "run": a monster's own (combat.gd clip_slots)
 			# "attack1", "attack2"...: its further attacks (combat.gd monster().attacks' "slot")
 			for k in clips:
-				if k in ["idle", "walk", "run", "open", "death", "hit", "stunned"] or String(k).begins_with("attack"):
+				if k in ["idle", "walk", "run", "sprint", "open", "death", "hit", "stunned"] or String(k).begins_with("attack"):
 					var anim := _anim_of(int(a.actor), String(k), clips[k], node, skel)
-					anim.loop_mode = Animation.LOOP_LINEAR if k in ["idle", "walk", "run", "stunned"] else Animation.LOOP_NONE
+					anim.loop_mode = Animation.LOOP_LINEAR if k in ["idle", "walk", "run", "sprint", "stunned"] else Animation.LOOP_NONE
 					lib.add_animation(k, anim)
 			player.add_animation_library("", lib)
 			if lib.has_animation("idle"):
@@ -184,6 +190,13 @@ func drop_holder(holder: Node3D) -> int:
 			(a.node as Node).free()
 	actors = keep
 	return n
+
+
+# One actor leaves the world (a follower whose phases are over).
+func take_out(a: Dictionary) -> void:
+	actors = actors.filter(func(o): return not is_same(o, a))
+	if is_instance_valid(a.get("node")):
+		(a.node as Node).free()
 
 
 # A door the hero interacted with (quest event 32): play its opening clip once, then it stays open.
@@ -319,6 +332,8 @@ func usable(a: Dictionary, spots: Array) -> bool:
 		return false
 	if a.has("traversal"):
 		return true
+	if a.get("kept", false):
+		return false
 	if a.has("spot"):
 		return (a.spot in spots) and _spot_bare(a)
 	if devices != null and devices.handles(a):      # (a chest has a door's clip)
@@ -329,6 +344,8 @@ func usable(a: Dictionary, spots: Array) -> bool:
 	# the actor placed by the quest's marker stands on it (SPOT_NEAR m: the monk in the stocks
 	# stands 0.9 m from Oswen)
 	for s in spots:
+		if _talk_beside(a, s):
+			continue
 		if n.position.distance_to(s) <= (Rules.num("talks.own_marker", 1.0) if a.get("door", false) else SPOT_NEAR):   # a gate's middle is off its marker, and one that stands open is used all the same
 			return true
 	if not may_speak(int(a.get("actor", -1))):
@@ -434,6 +451,17 @@ func set_spot_things(things: Array) -> void:   # [{"at", "actor"}]
 		spot_things.append({"node": n, "player": null, "radius": 0.0, "actor": int(t.actor), "spot": t.at, "talk": t.get("talk", false), "walk": false, "held": false})
 
 
+# Whether the place `s` is that of a talk with somebody else and `a` a thing by him: Lilith's petals lie at Elias' feet, and
+# are nothing to use while he is to be talked to (574680, phase 165).
+func _talk_beside(a: Dictionary, s: Vector3) -> bool:
+	for t in spot_things:
+		if t.spot == s and t.get("talk", false) and int(t.actor) != int(a.get("actor", -1)) and stats != null:
+			var who: Dictionary = stats.facts(int(t.actor))
+			var it: Dictionary = stats.facts(int(a.get("actor", -1)))
+			return not who.has("unread") and not it.has("unread") and bool(who.get("monster", false)) and not bool(it.get("monster", false))
+	return false
+
+
 func _spot_bare(s: Dictionary) -> bool:
 	if s.get("talk", false):   # a talk is a person's, unless its marker's actor is a thing (the board of sins, quest 669615)
 		var facts: Dictionary = stats.facts(int(s.actor)) if stats != null else {"unread": true}
@@ -485,17 +513,49 @@ func pick(o: Vector3, d: Vector3, spots: Array) -> Dictionary:
 
 
 func _open(a: Dictionary) -> bool:
-	if a.get("opened", false):
+	if a.get("opened", false) or a.get("kept", false) or a.get("opening", false):      # (kept: for a quest, quest_doors.gd)
 		return false
 	var player: AnimationPlayer = a.player
 	if player == null or not player.has_animation("open"):
 		return false
 	player.play("open")
+	if _moves_nothing(player.get_animation("open")):
+		a["opening"] = true      # nobody goes through till it is gone
+		a.walk = false
+		_sink(a)
+		print("ambient: the gate %d at %s goes down" % [int(a.actor), (a.node as Node3D).position.snapped(Vector3.ONE * 0.1)])
+		return true
 	a.radius = 0.0   # B.1: an open door no longer blocks the hero's body
 	a.walk = false
 	a.opened = true
 	print("ambient: opening door %d at %s" % [int(a.actor), (a.node as Node3D).position.snapped(Vector3.ONE * 0.1)])
 	return true
+
+
+# Some gates open by no bone: ProtoDun_South_Blocker_Dyn (1247414) has the looks Closed, Opening and Open, whose material
+# plays the falling of its stones from two textures of places and turns ("Vert Anim VAT", slots 149 and 150). Those are not
+# read yet. OURS meanwhile: such a gate sinks into the ground and is gone.
+static func _moves_nothing(clip: Animation) -> bool:
+	for t in clip.get_track_count():
+		if not (clip.track_get_type(t) in [Animation.TYPE_POSITION_3D, Animation.TYPE_ROTATION_3D, Animation.TYPE_SCALE_3D]):
+			continue
+		var first = clip.track_get_key_value(t, 0) if clip.track_get_key_count(t) > 0 else null
+		for k in range(1, clip.track_get_key_count(t)):
+			if not first.is_equal_approx(clip.track_get_key_value(t, k)):
+				return false
+	return true
+
+
+func _sink(a: Dictionary) -> void:
+	var node: Node3D = a.node
+	var seconds := Rules.num("world.gate_sinks", 2.0)
+	var tw := node.create_tween()
+	tw.tween_property(node, "position:z", node.position.z - 8.0, seconds).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	tw.tween_callback(func():
+		node.visible = false
+		a.radius = 0.0
+		a.opening = false
+		a.opened = true)
 
 
 # B.2: a hit near `from`: the nearest actor with a `death` clip dies (body removed, death played once).
@@ -525,8 +585,8 @@ func life_of(a: Dictionary) -> float:
 func harmable(a: Dictionary) -> bool:
 	if a.is_empty() or not is_instance_valid(a.get("node")):
 		return false
-	if a.get("held", false) or a.get("dead", false) or not (a.node as Node3D).visible:
-		return false
+	if a.get("held", false) or a.get("dead", false) or a.get("peace", false) or not (a.node as Node3D).visible:
+		return false      # ("peace": the quest has him talk first, or he goes with the hero)
 	return (a.has("breaks") or a.get("destroyable", false) or (a.player != null and a.player.has_animation("death"))) and life_of(a) != 0.0
 
 
@@ -1274,6 +1334,8 @@ func _process(dt: float) -> void:
 
 func _play(a: Dictionary, name: String) -> void:
 	var p: AnimationPlayer = a.player
+	if name == "walk" and p != null and p.has_animation(String(a.get("gait", "walk"))):
+		name = a.get("gait", "walk")      # one who goes with the hero runs or sprints (followers.gd _pace)
 	if p != null and p.has_animation(name) and p.current_animation != name:
 		p.play(name, 0.2)
 
@@ -1414,6 +1476,30 @@ func report() -> String:
 
 
 # A part model (GLB bytes) under the actor, its skeleton following `skel` by bone name.
+# What one holds (scenes.gd "held"): at its hardpoint, moved by that bone, which the clips key.
+func _in_hand(skel: Skeleton3D, h: Dictionary) -> void:
+	var place: Dictionary = h.place
+	var b := skel.find_bone(String(place.bone)) if String(place.bone) != "" else -1
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	if b < 0 or doc.append_from_buffer(h.glb, "", state) != OK:
+		return
+	var scene := doc.generate_scene(state)
+	if scene == null:
+		return
+	for c in scene.get_children():
+		if c is Node3D:
+			(c as Node3D).transform = Transform3D.IDENTITY
+	var att := BoneAttachment3D.new()
+	att.name = "Held"
+	att.bone_name = String(place.bone)
+	skel.add_child(att)
+	var inner := Node3D.new()
+	inner.transform = skel.get_bone_global_rest(b).affine_inverse() * Transform3D(Basis(place.rotation as Quaternion), place.position as Vector3) * (h.at as Transform3D)
+	att.add_child(inner)
+	inner.add_child(scene)
+
+
 func _wear(node: Node3D, skel: Skeleton3D, glb: PackedByteArray) -> Skeleton3D:
 	if glb.is_empty():
 		return null

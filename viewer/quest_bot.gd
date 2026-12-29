@@ -587,6 +587,13 @@ func _walk(hero, r, dt: float) -> void:
 	# (a countdown is sat out; someone who walks to a place has time to come there)
 	_still += 0.0 if r.counting_down() else dt * (0.25 if not r._walkers.is_empty() else 1.0)
 	_asked -= dt
+	# one who goes first is let go first, and a gate is given time to open (a player would)
+	var guides = play.get("_followers")
+	if guides != null and is_instance_valid(guides) and guides.is_behind(hero):
+		_still = 0.0
+		hero.path = PackedVector3Array()
+		hero.far_target = Vector3.INF
+		return
 	var g := _goal(hero, r)
 	if g.is_empty():
 		if _still > STUCK_AFTER:
