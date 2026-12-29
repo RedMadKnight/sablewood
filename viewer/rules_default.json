@@ -697,6 +697,7 @@
 	"world.apart_within": {"value": 12.0, "min": 2, "max": 60, "step": 1, "text": "Rozpadanie: z ilu metrów od bohatera kawałki rzeczy są przygotowywane w tle (wrogów: gdy walczą albo dostali cios)."},
 	"world.vat_pieces": {"value": true, "text": "Ruch zapisany w teksturach: kawałki wrót i rozpadających się rzeczy ruszają się tak, jak zapisano (wyłączone: wrota zapadają się w ziemię)."},
 	"world.vat_still": {"value": 0.5, "min": 0.01, "max": 10, "step": 0.01, "text": "Wrota otwierane ruchem z tekstur: poniżej ilu metrów na sekundę najszybszego kawałka można już przejść."},
+	"world.quest_door_person": {"value": 5.0, "min": 0, "max": 30, "step": 0.5, "text": "Drzwi zadania bez własnego warunku: z ilu metrów od nich musi stać osoba, na rozmowę z którą czeka etap, żeby się otworzyły."},
 	"world.quest_door_reach": {"value": 40.0, "min": 5, "max": 200, "step": 5, "text": "Drzwi zadania: z ilu metrów od bohatera otwierają się same, gdy zadanie je zwolni."},
 	"followers.lost": {"value": 35.0, "min": 10, "max": 200, "step": 5, "text": "Towarzysze: z ilu metrów pojawiają się przy bohaterze, zamiast iść."},
 	"followers.lost_after": {"value": 4.0, "min": 0.5, "max": 60, "step": 0.5, "text": "Towarzysze: po ilu sekundach bez drogi do bohatera pojawiają się przy nim."},
