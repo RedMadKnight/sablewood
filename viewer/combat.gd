@@ -40,6 +40,7 @@ const HeroResource = preload("res://viewer/hero_resource.gd")
 const States = preload("res://viewer/states.gd")
 const StateLooks = preload("res://viewer/state_looks.gd")
 const MonsterCasts = preload("res://viewer/monster_casts.gd")
+const ClipPhases = preload("res://viewer/clip_phases.gd")
 
 var storage
 var stats: Stats = null
@@ -160,6 +161,49 @@ func clip_timing(anim: int, permutation := 0) -> Dictionary:
 		out.effect = _sno(p.get("snoEffectGroup"))
 	_timings[key] = out
 	return out
+
+
+# clip_timing of a power's clip over all its phases (clip_phases.gd): times count from the beginning of the first, a loop's
+# contact frames from its first round. With "steps" [{"permutation", "loop", "at", "seconds", "effect"}], [] when the clip is one.
+func phased_timing(p: Dictionary, anim: int) -> Dictionary:
+	var whole := clip_timing(anim)
+	var perms: Array = _rec(anim).get("ptPermutations", [])
+	var steps: Array = ClipPhases.chain(p, perms, range(perms.size()).map(func(i): return clip_timing(anim, i).length), Rules.num("fight.phase_loop", 2.0)) \
+		if not (p.get("arPhases", []) as Array).is_empty() and Rules.flag("fight.clip_phases", true) else []
+	if steps.is_empty() or (steps.size() == 1 and int(steps[0].permutation) == 0 and not steps[0].loop):
+		return whole.merged({"steps": []})
+	var out := whole.merged({"steps": steps, "hits": [], "hit_at": -1.0, "recover": -1.0, "length": 0.0}, true)
+	for s in steps:
+		var t := clip_timing(anim, int(s.permutation))
+		s["at"] = out.length
+		s["effect"] = t.effect
+		for h in t.hits:
+			if float(h) <= float(s.seconds):
+				(out.hits as Array).append(float(out.length) + float(h))
+		out.recover = float(out.length) + float(t.recover) if float(t.recover) > 0.0 and not s.loop and float(t.recover) <= float(s.seconds) else -1.0      # (the last one's)
+		out.length += float(s.seconds)
+	if not (out.hits as Array).is_empty():
+		out.hit_at = out.hits[0]
+	return out
+
+
+# The clip's name on the actor in the n-th of its phases: "attack_cast0", "attack_cast0_1_loop", "attack_cast0_2".
+static func step_slot(slot: String, steps: Array, n: int) -> String:
+	return slot if steps.is_empty() else slot + ("_%d" % n if n > 0 else "") + ("_loop" if steps[n].loop else "")
+
+
+# How one that is called or raised comes in: {"key", "anim", "shows"}; {} when his sets (`animations`: key -> clip) have no
+# clip for it. HYPOTHESIS: "Resurrect" is a raised one's rising, "Summoned_..." a called one's coming (a spawner names its own in
+# snoPowerSummoned; no record says which a monster's call uses). OURS: the order they are looked for in (fight.enter_keys).
+const KEY_RAISED := "Resurrect"
+func entrance(actor: int, animations: Dictionary, raised: bool) -> Dictionary:
+	for k in [KEY_RAISED] if raised else Array(Rules.text("fight.enter_keys", "Summoned_Special, Summoned_Animating_Magical, Summoned_Animating_Ground, Summoned_Animating_FadeIdle").split(",")):
+		var key := String(k).strip_edges()
+		if int(animations.get(key, -1)) > 0:
+			var t := clip_timing(int(animations[key]))
+			var p := _rec(_key_power(actor, key))
+			return {"key": key, "anim": int(animations[key]), "shows": MonsterCasts.shows_of(p, [{"at": 0.0, "seconds": t.length, "effect": t.effect}], float(t.length))}
+	return {}
 
 
 # What an effect group puts into the world: the objects of its TriggerEventSpawnObject events
@@ -508,8 +552,9 @@ func monster(actor: int, ally := false) -> Dictionary:
 				if first < 0 or MonsterCasts.words(name).any(func(w): return w in MonsterCasts.WORDS.heal):
 					var cast: Dictionary = MonsterCasts.read(name, p, _cast_value.bind(p), out.summons, _payload_lays(p))
 					if not cast.is_empty():
-						var ct := clip_timing(anim)
-						cast.merge({"power": power, "name": name, "slot": MonsterCasts.SLOT + str((out.casts as Array).size()), "scalar": 0.0, "reach": INF, "anim": anim,
+						var ct := phased_timing(p, anim) if not ally else clip_timing(anim)
+						cast.merge({"steps": ct.get("steps", []), "shows": MonsterCasts.shows_of(p, ct.get("steps", []) if not (ct.get("steps", []) as Array).is_empty() else [{"at": 0.0, "seconds": ct.length, "effect": ct.effect}], float(ct.length)),
+							"power": power, "name": name, "slot": MonsterCasts.SLOT + str((out.casts as Array).size()), "scalar": 0.0, "reach": INF, "anim": anim,
 							"hit_at": ct.hit_at, "recover": ct.recover, "clip_length": ct.length, "damage_type": int(p.get("eDamageType", 0))})
 						if float(cast.cooldown) <= 0.0:
 							cast.cooldown = Rules.num("fight.cast_every", 15.0)
@@ -524,10 +569,10 @@ func monster(actor: int, ally := false) -> Dictionary:
 					continue
 				var reach = _value(p, String(p.get("tAttackRadius", {}).get("formula", "")))
 				var start = _value(p, String(p.get("tMovementPowerData", {}).get("tPowerStartDistance", {}).get("formula", "")))
-				var t := clip_timing(anim)
+				var t := phased_timing(p, anim) if not ally else clip_timing(anim)      # (followers.gd plays one clip a blow)
 				var cool = _value(p, String(p.get("tCooldownTime", {}).get("formula", "")))
 				var nth := (out.attacks as Array).size()
-				(out.attacks as Array).append({"cooldown": float(cool) if cool != null else 0.0, "slot": "attack" if nth == 0 else "attack%d" % nth, "power": power, "name": name,
+				(out.attacks as Array).append({"steps": t.get("steps", []), "cooldown": float(cool) if cool != null else 0.0, "slot": "attack" if nth == 0 else "attack%d" % nth, "power": power, "name": name,
 					"no_kind": int(p.get("eDamageType", 0)) < 0 and int(pl[first].get("eForcedDamageType", -1)) < 0,
 					"scalar": float(share), "reach": float(reach) if reach != null else 0.0, "start": float(start) if start != null else 0.0,
 					"damage_type": int(p.get("eDamageType", 0)), "anim": anim, "hit_at": t.hit_at, "recover": t.recover,
@@ -620,7 +665,8 @@ func _attack_lays(p: Dictionary, nth := 0) -> Array:
 # for the loader's own table (scenes.gd: `animations` is actor_animations(actor).animations, a
 # key is the power's name): "hit" (KEY_HIT), "run" (KEY_RUN), "attack" (the name of
 # monster(actor).attack) and "attack1"... for its further attacks, fight.monster_attacks_most
-# in all (ours: a bound on what a scene loads). Only the keys the actor's sets have.
+# in all (ours: a bound on what a scene loads). Only the keys the actor's sets have. A power's clip in phases is several:
+# [slot, key, permutation] for each (step_slot); without the third it is permutation 0.
 func clip_slots(actor: int, animations: Dictionary) -> Array:
 	var out := []
 	know(actor)      # the worker is at the actor's records: the fight will not have to ask
@@ -629,10 +675,12 @@ func clip_slots(actor: int, animations: Dictionary) -> Array:
 		return out
 	var slots := [["hit", KEY_HIT], ["run", KEY_RUN], ["stunned", KEY_STUNNED]]
 	var most := Rules.whole("fight.monster_attacks_most", 4)
-	for at in (m.attacks as Array).slice(0, maxi(1, most)):
-		slots.append([String(at.slot), String(at.name)])
-	for at in (m.casts as Array).slice(0, Rules.whole("fight.casts_most", 3)):
-		slots.append([String(at.slot), String(at.name)])
+	for at in (m.attacks as Array).slice(0, maxi(1, most)) + (m.casts as Array).slice(0, Rules.whole("fight.casts_most", 3)):
+		var steps: Array = at.get("steps", [])
+		if steps.is_empty():
+			slots.append([String(at.slot), String(at.name)])
+		for i in steps.size():
+			slots.append([step_slot(String(at.slot), steps, i), String(at.name), int(steps[i].permutation)])
 	for k in slots:
 		if k[1] != "" and animations.has(k[1]):
 			out.append(k)
@@ -716,7 +764,7 @@ func _pick_attack(a: Dictionary, m: Dictionary, gap := 0.0) -> Dictionary:
 	for at in m.attacks:
 		if float(cool.get(int(at.power), 0.0)) > 0.0 or float(at.reach) <= 0.0 or gap > float(at.reach):
 			continue
-		if player == null or not player.has_animation(String(at.slot)):
+		if player == null or not player.has_animation(step_slot(String(at.slot), at.get("steps", []), 0)):
 			continue
 		var w := Rules.num("fight.attack_weight_first", 3.0) if String(at.slot) == "attack" else Rules.num("fight.attack_weight_other", 1.0)
 		if w > 0.0:
@@ -1032,6 +1080,7 @@ func attach(p_ambient, p_hero) -> void:
 	runes.clear()
 	looks.clear()
 	casts.clear()
+	_flying.clear()
 	resource_changed()
 
 
@@ -1189,8 +1238,8 @@ func _look(dt: float) -> void:
 	if hero is Node3D and on_hero.has("states"):
 		bodies.append([on_hero, hero, -1, true, float(hero.radius) if "radius" in hero else 0.45])
 	for a in ambient.actors:
-		if a.has("states") and not a.get("dead", false):
-			if States.stunned(a):
+		if (a.has("states") or a.has("shows")) and not a.get("dead", false):
+			if a.has("states") and States.stunned(a):
 				_stand(a)
 			bodies.append([a, a.node, int(a.get("actor", -1)), false, float(a.get("radius", 0.45))])
 	looks.tick(ambient, bodies, dt)
@@ -1220,8 +1269,10 @@ func _expect() -> void:
 		if monster(actor).is_empty():      # a person, a thing: no blow lays anything on it
 			continue
 		looks.expect(mine.keys(), actor, false)
+		for k in monster(actor).get("casts", []):
+			looks.expect((k.get("shows", []) as Array).map(func(e): return e.name), actor, false)
 		if view != null and "play_actor" in view:
-			for at in monster(actor).get("attacks", []):
+			for at in monster(actor).get("attacks", []) + monster(actor).get("casts", []):
 				for l in at.get("lays", []):
 					looks.expect(StateLooks.seen_of(l), int(view.play_actor), true)
 
@@ -1622,6 +1673,7 @@ func tick(dt: float) -> void:
 	var strangers := false
 	_places_left = int(Rules.num("fight.way_places", 4000))
 	casts.bring(self)
+	_fly(dt, hero_at, hero_alive)
 	for a in ambient.actors:
 		if a.get("held", false) or a.get("peace", false) or not is_instance_valid(a.node) or not (a.node as Node3D).visible:
 			continue
@@ -1686,20 +1738,16 @@ func tick(dt: float) -> void:
 					f.repath = 0.0
 			"swing":
 				f.t -= dt
+				_next_step(a, f, dt)
 				if float(f.blow) >= 0.0:
 					f.blow -= dt
-					# OURS (fight.area_from, fight.area_radius): a heavy blow from afar (the bone wall, 0.2 of the monster's
-					# measure, reach 30 m) falls where the hero stood as it began: who has left that place is not hit
-					var left_it: bool = float(atk.reach) >= Rules.num("fight.ranged_from", 3.0) and float(atk.scalar) >= Rules.num("fight.area_from", 0.1) \
-							and hero_at.distance_to(f.get("aim", hero_at)) > Rules.num("fight.area_radius", 3.0)
-					if float(f.blow) < 0.0 and hero_alive and gap <= float(atk.reach) and not left_it and not barred(a, hero_at):
-						_blow(a, atk)
+					if float(f.blow) < 0.0:
+						_let_go(a, atk, f.get("aim", hero_at), hero_at, hero_alive)
 				# its further payloads, each at a contact frame of its own (_later_payloads)
 				for l in f.get("later", []):
 					l.left -= dt
-					if float(l.left) < 0.0 and hero_alive and gap <= float(atk.reach) and not barred(a, hero_at) \
-							and (float(atk.reach) < Rules.num("fight.ranged_from", 3.0) or float(l.blow.scalar) < Rules.num("fight.area_from", 0.1) or hero_at.distance_to(f.get("aim", hero_at)) <= Rules.num("fight.area_radius", 3.0)):
-						_blow(a, l.blow)
+					if float(l.left) < 0.0:
+						_let_go(a, l.blow, f.get("aim", hero_at), hero_at, hero_alive)
 				if f.has("later"):
 					f.later = f.later.filter(func(l): return float(l.left) >= 0.0)
 				if f.t <= 0.0:
@@ -1740,20 +1788,21 @@ func tick(dt: float) -> void:
 						ambient._face(a, Vector3(to.x, to.y, 0).normalized())
 					var player: AnimationPlayer = a.player
 					var length := float(atk.clip_length)
-					var slot := String(atk.get("slot", "attack"))
+					var steps: Array = atk.get("steps", [])
+					var slot := step_slot(String(atk.get("slot", "attack")), steps, 0)
 					if player.has_animation(slot):
 						player.play(slot, 0.08)
 						player.seek(0.0, true)
-						length = player.get_animation(slot).length
+						if steps.is_empty():
+							length = player.get_animation(slot).length
+					f["since"] = 0.0
+					f["steps"] = range(1, steps.size()).map(func(i): return [float(steps[i].at), step_slot(String(atk.slot), steps, i)])
+					if atk.has("cast"):
+						casts.begin(a, atk)
 					f.state = "swing"
 					f.atk = atk
 					f["aim"] = hero_at
 					f.erase("next")
-					# Ours: a far attack (reach from fight.ranged_from: a bow, a bolt) lands after its
-					# missile's flight, the gap at fight.projectile_speed m/s (the missile's actor and
-					# its speed are not read: the power names neither in its record)
-					if float(atk.reach) >= Rules.num("fight.ranged_from", 3.0) and not atk.has("cast"):
-						f.blow = float(f.blow) + maxf(0.0, gap) / maxf(1.0, Rules.num("fight.projectile_speed", 20.0))
 					if float(atk.get("cooldown", 0.0)) > 0.0:
 						if not f.has("cool"):
 							f.cool = {}
@@ -1786,6 +1835,55 @@ func tick(dt: float) -> void:
 						ambient._play(a, "idle")
 	if strangers and not (busy.is_valid() and busy.call()):      # asked for, so that the job under way ends sooner
 		meet_waiting()
+
+
+# The next phase of the clip, when its time has come.
+func _next_step(a: Dictionary, f: Dictionary, dt: float) -> void:
+	f["since"] = float(f.get("since", 0.0)) + dt
+	var steps: Array = f.get("steps", [])
+	while not steps.is_empty() and float(f.since) >= float(steps[0][0]):
+		var slot: String = steps.pop_front()[1]
+		if (a.player as AnimationPlayer).has_animation(slot):
+			(a.player as AnimationPlayer).play(slot, 0.08)
+			(a.player as AnimationPlayer).seek(0.0, true)
+
+
+# Ours: a far attack (reach from fight.ranged_from: a bow, a bolt) leaves at the clip's contact frame and lands after its missile's
+# flight, the gap at that moment at fight.projectile_speed m/s (the missile's actor and its speed are not read: the power names
+# neither in its record). The monster does not wait for it: one that falls or reels meanwhile has shot all the same.
+var _flying := []      # [{left, a, blow, aim}]
+
+func _gap(a: Dictionary, hero_at: Vector3) -> float:
+	return (a.node as Node3D).position.distance_to(hero_at) - float(a.get("radius", 0.0)) - float(hero.get("radius") if "radius" in hero else 0.0)
+
+
+func _let_go(a: Dictionary, blow: Dictionary, aim: Vector3, hero_at: Vector3, hero_alive: bool) -> void:
+	var gap := _gap(a, hero_at)
+	if float(blow.reach) < Rules.num("fight.ranged_from", 3.0) or blow.has("cast"):
+		_land(a, blow, aim, hero_at, hero_alive)
+	elif hero_alive and gap <= float(blow.reach) and not barred(a, hero_at):
+		_flying.append({"left": maxf(0.0, gap) / maxf(1.0, Rules.num("fight.projectile_speed", 20.0)), "a": a, "blow": blow, "aim": aim})
+
+
+func _land(a: Dictionary, blow: Dictionary, aim: Vector3, hero_at: Vector3, hero_alive: bool) -> void:
+	# OURS (fight.area_from, fight.area_radius): a heavy blow from afar (the bone wall, 0.2 of the monster's
+	# measure, reach 30 m) falls where the hero stood as it began: who has left that place is not hit
+	var left_it: bool = float(blow.reach) >= Rules.num("fight.ranged_from", 3.0) and float(blow.scalar) >= Rules.num("fight.area_from", 0.1) \
+			and hero_at.distance_to(aim) > Rules.num("fight.area_radius", 3.0)
+	if hero_alive and _gap(a, hero_at) <= float(blow.reach) and not left_it and not barred(a, hero_at):
+		_blow(a, blow)
+
+
+func _fly(dt: float, hero_at: Vector3, hero_alive: bool) -> void:
+	if _flying.is_empty():
+		return
+	for s in _flying:
+		s.left -= dt
+	var here := _flying.filter(func(s): return float(s.left) <= 0.0)
+	_flying = _flying.filter(func(s): return float(s.left) > 0.0) if hero_alive else []
+	for s in here:
+		if is_instance_valid(s.a.get("node")):
+			_land(s.a, s.blow, s.aim, hero_at, hero_alive and ("life" not in hero or float(hero.life_max) <= 0.0 or float(hero.life) > 0.0))
 
 
 # ---- closed doors ----
