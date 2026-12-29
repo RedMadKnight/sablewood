@@ -199,7 +199,7 @@ func _in_a_row(log: Array) -> int:
 	return most
 
 
-# He is on a chunk that can be walked and does not stand yet: its look goes before the grid of the next, until that is near.
+# He is on a chunk that can be walked and does not stand yet: its look goes before the grid of the next.
 func _later() -> void:
 	var v := View.new()
 	for x in 3:
@@ -211,7 +211,7 @@ func _later() -> void:
 	v._ahead_look(Vector2(122, 48))
 	_say(v._ahead_due == -1, "the look of the chunk he is on goes before the grid of one 9 s away")
 	v._ahead_look(Vector2(160, 48))
-	_say(v._ahead_due == 2, "4 s away the grid comes first")
+	_say(v._ahead_due == -1 and v._look_urgent, "and before that of one 4 s away: he does not run on over nothing")
 	v._chunks[1] = {}
 	v._ahead_look(Vector2(122, 48))
 	_say(v._ahead_due == 2, "and at once when what he is on stands")
@@ -251,7 +251,8 @@ func _ready() -> void:
 	_say(g1 > g0 and on.log.slice(g0, g1).all(func(e): return e[0] in ["layout", "grid"]), "nobody else has the worker until he can walk there")
 	_say(_in_a_row(on.log) <= 1, "after it the others have one job at a time (%d)" % _in_a_row(on.log))
 	var look: Array = on.log.slice(g1)
-	_say(look.any(func(e): return e[0] == "cells") and look.any(func(e): return e[0] == "actors"), "cells and actors both go on beside the look")
+	var up := _first(look, "stands")
+	_say(look.slice(0, up).filter(func(e): return e[0] in ["cells", "actors"]).size() <= 1 and look.slice(up).any(func(e): return e[0] in ["cells", "actors"]), "cells and actors wait for the look, and go on once it stands")
 	_say(on.stand.has(1) and on.log.filter(func(e): return e[0] == "layout" and e[1] == 101).size() == 4, "the chunk stands, its layout read once")
 	_rules(false, false)
 	var off: Dictionary = await _run(from, way, 9.0)
