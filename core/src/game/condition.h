@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <map>
 #include <set>
+#include <string>
 #include <vector>
 #include <utility>
 
@@ -23,6 +24,7 @@ class TypeDefs;
 struct QuestProgress {
 	std::map<int32_t, std::pair<int, int>> quests;
 	std::map<int32_t, std::map<int, int>> counts;   // quest -> callback of its present step -> events had
+	int32_t season = 0;   // the season the hero plays in (group 137), 0 where it is not told: SeasonSubcondition is undecided then
 	std::set<int32_t> open;   // conditions held whatever they ask, on their own or as a part of condition_and
 };
 
@@ -32,8 +34,12 @@ bool compares(int64_t have, int op, int64_t asked);
 // anything to be decided again when it goes up. From any thread.
 bool callback_watched(int32_t quest, int callback);
 
+// Tests of what one who plays the campaign alone never has about him (OURS): their answer is no, and yes where negated.
+bool condition_never(const std::string &type);
+
 // Whether a condition tree holds. Subconditions we cannot decide (any type but the logic ones and
-// those of quests, their callbacks and chains) count as false and add to `unknown`.
+// those of quests, their callbacks and chains, the season and what condition_never names) count as false, whether
+// negated or not, and add to `unknown`.
 bool condition_tree_holds(const json::Value &node, const QuestProgress &progress, size_t *unknown = nullptr);
 // The same for a ConditionDefinition record by id. A record that cannot be read does not hold.
 bool condition_holds(SnoStore &store, const TypeDefs &defs, int32_t id, const QuestProgress &progress, size_t *unknown = nullptr);

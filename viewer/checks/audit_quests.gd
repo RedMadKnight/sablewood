@@ -46,6 +46,7 @@ func _init() -> void:
 		var s = ClassDB.instantiate("SwStorage")
 		s.open(game)
 		s.load_definitions(defs)
+		s.set_season(load("res://viewer/rules.gd").text("vendors.season", "Eternal"))
 		lock.lock()
 		stores.append(s)
 		lock.unlock(), false)

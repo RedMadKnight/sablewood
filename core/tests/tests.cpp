@@ -1993,6 +1993,21 @@ static void test_condition_callbacks() {
 		CHECK(!holds(R"({"__type":"GameVariableIsSetSubcondition","bNegate":0})", {}));
 		CHECK(holds(R"({"__type":"PlayerVariableIsSetSubcondition","bNegate":1})", {}));
 	}
+	{	// what one who plays alone never has about him, and the season he is told to play in
+		CHECK(holds(R"({"__type":"ActiveSubzoneModifierSubcondition","bNegate":1})", {}));
+		CHECK(!holds(R"({"__type":"ActiveSubzoneModifierSubcondition","bNegate":0})", {}));
+		const char *other = R"({"__type":"SeasonSubcondition","bNegate":1,"eComparisonOp":0,"snoSeason":{"sno":9}})";
+		const char *that = R"({"__type":"SeasonSubcondition","bNegate":0,"eComparisonOp":0,"snoSeason":{"sno":4}})";
+		game::QuestProgress in;
+		CHECK(!holds(other, in) && !holds(that, in));   // not told: undecided
+		in.season = 4;
+		CHECK(holds(other, in) && holds(that, in));
+		in.season = 9;
+		CHECK(!holds(other, in) && !holds(that, in));
+		size_t unknown = 0;   // what is not known stays so, negated or not
+		const char *cache = R"({"__type":"PlayerHasFoundHiddenCacheSubcondition","bNegate":1})";
+		CHECK(!game::condition_tree_holds(json::parse(cache, std::strlen(cache)), {}, &unknown) && unknown == 1);
+	}
 	const char *had = "{\"__type\": \"QuestCallbackSubcondition\", \"bNegate\": 0, \"snoQuest\": 7, \"nStepUID\": 3, \"nCallbackUID\": 9, \"eComp\": 0, \"nCount\": 1}";
 	const char *none = "{\"__type\": \"QuestCallbackSubcondition\", \"bNegate\": 0, \"snoQuest\": 7, \"nStepUID\": 3, \"nCallbackUID\": 9, \"eComp\": 2, \"nCount\": 1}";
 	const char *yet = "{\"__type\": \"QuestCallbackSubcondition\", \"bNegate\": 1, \"snoQuest\": 7, \"nStepUID\": 3, \"nCallbackUID\": 9, \"eComp\": 0, \"nCount\": 1}";

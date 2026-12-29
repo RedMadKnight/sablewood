@@ -43,6 +43,19 @@ bool callback_watched(int32_t quest, int callback) {
 	return watched.count({quest, callback}) > 0;
 }
 
+bool condition_never(const std::string &type) {
+	static const std::set<std::string> never = {
+		"AlwaysFalseSubcondition",             // "Generic_Always_True" is its negation
+		"ActiveSubzoneModifierSubcondition",   // an event over a part of the world (UberSubzone_Inactive, SME_All_Inactive): the server starts them
+		"CommunityModifierSubcondition",       // one for all who play (SME_Hibernal_Inactive), likewise
+		"KeyedDungeonIsActiveSubcondition", "KeyedDungeonTypeSubcondition", "DungeonAffixSubcondition",   // a dungeon opened with a key
+		"PlayerPlayingChallengerRiftSubcondition",
+		"LocalCoopPlayerSubcondition", "PlayerIsInLocalCoopSubcondition",   // a second player at the same screen
+		"PTRSubcondition", "BlizzconSubcondition",                          // a game set up for tests or for a show
+	};
+	return never.count(type) > 0;
+}
+
 bool condition_tree_holds(const json::Value &n, const QuestProgress &progress, size_t *unknown) {
 	auto ty = n.find("__type");
 	std::string t = ty ? ty->as_string() : std::string();
@@ -120,6 +133,12 @@ bool condition_tree_holds(const json::Value &n, const QuestProgress &progress, s
 		// The game's server sets them and no record says when: none is set (OURS). One that asks for a variable not to
 		// be set holds then: Asgail stands in Braestaig by "not done with the quest, not the variable, a private game" (772302).
 		r = false;
+	} else if (condition_never(t)) {
+		r = false;
+	} else if (t == "SeasonSubcondition" && progress.season > 0) {
+		// The season is the server's; which one it is here is told (OURS). eComparisonOp is 0 in all 283: that season is on.
+		auto op = n.find("eComparisonOp");
+		r = compares(progress.season, op ? int(op->as_int(0)) : 0, ref(n.find("snoSeason")));
 	} else if (t == "QuestChainSubcondition") {
 		// eState 1: the chain is under way (QST_Skov_Athulua_Campaign_ArcActive), 2: it is done (the 172 with 2 are
 		// ..._Complete, ..._Post, ..._Finished); no other is in the data. One not begun is neither.

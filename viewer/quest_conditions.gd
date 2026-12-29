@@ -8,11 +8,17 @@ extends RefCounted
 #   PlayerHealthSubcondition ("Player Is Alive")      flHeathPercent of the hero's life
 #   GameVariableIsSet, PlayerVariableIsSet            HYPOTHESIS: the server's scripts set them. OURS: nobody does here, so no
 #                                                     variable is set; of "continued" and "not continued" the second holds
-#   AlwaysFalse ("Generic_Never")                     no
 #   CurrentWorldSubcondition (snoWorld)               the world he stands in
 #   PlayerClassSubcondition                           fPlayerClass, a flag for each class in the items' order
 
+#   Season (snoSeason, eComparisonOp)                 the season the hero plays in: OURS, the rule "vendors.season"
+#   those in NEVER                                    no: OURS, one who plays the campaign alone never has them about him
+
 const Chains = preload("res://viewer/quest_chains.gd")
+const Rules = preload("res://viewer/rules.gd")
+# (as condition.cpp has it, condition_never)
+const NEVER := ["AlwaysFalse", "ActiveSubzoneModifier", "CommunityModifier", "KeyedDungeonIsActive", "KeyedDungeonType", "DungeonAffix",
+	"PlayerPlayingChallengerRift", "LocalCoopPlayer", "PlayerIsInLocalCoop", "PTR", "Blizzcon"]
 
 static var _trees := {}      # condition -> its root nodes; filled by read(), on the worker
 
@@ -93,8 +99,11 @@ static func _asked(n: Dictionary, facts: Dictionary):
 			return int(((facts.get("progress", {}) as Dictionary).get(_sno(n.get("snoQuestChain")), [0, -1]) as Array)[0]) == int(n.get("eState", -1))
 		"PrivateGame":
 			return true
-		"PublicGame", "AlwaysFalse", "GameVariableIsSet", "PlayerVariableIsSet":
+		"PublicGame", "GameVariableIsSet", "PlayerVariableIsSet":
 			return false
+		"Season":
+			var same: bool = n.get("snoSeason") is Dictionary and String(n.snoSeason.get("name", "")) == Rules.text("vendors.season", "Eternal")
+			return same == (int(n.get("eComparisonOp", 0)) == 0)
 		"PlayerHealth":
 			return _compares(float(facts.life), int(n.get("eComparisonOp", 3)), float(n.get("flHeathPercent", 0))) if facts.has("life") else null
 		"CurrentWorld":
@@ -103,7 +112,7 @@ static func _asked(n: Dictionary, facts: Dictionary):
 			var flags = n.get("fPlayerClass")
 			var at := int(facts.get("class", -1))
 			return int(flags[at]) != 0 if flags is Array and at >= 0 and at < flags.size() else null
-	return null
+	return false if type in NEVER else null
 
 
 # ---- who a phase waits for but a condition hides ----

@@ -71,6 +71,7 @@ func _run() -> void:
 	st = Game.storage
 	st.open(a[0])
 	st.load_definitions(a[1])
+	st.set_season(load("res://viewer/rules.gd").text("vendors.season", "Eternal"))
 	Plan = load("res://viewer/prologue.gd")
 	Gates = load("res://viewer/world_gates.gd")
 	Runner = load("res://viewer/quest_runner.gd")

@@ -2470,10 +2470,20 @@ static sw::game::QuestProgress progress_of(const Dictionary &progress) {
 void SwStorage::set_quest_progress(Dictionary progress) {
 	sw::game::QuestProgress next = progress_of(progress);
 	std::lock_guard<std::mutex> lock(condition_lock_);
+	next.season = progress_.season;
 	progress_ = std::move(next);
 	progress_.open = conditions_open_;
 	condition_cache_.clear();
 	use_progress_ = !progress_.quests.empty();
+}
+
+// The season the hero plays in, by its record's name (group 137), for SeasonSubcondition; one not found: not known.
+void SwStorage::set_season(const String &name) {
+	auto s = sno();
+	auto e = s ? s->toc().by_name(137, std::string(name.utf8().get_data())) : nullptr;
+	std::lock_guard<std::mutex> lock(condition_lock_);
+	progress_.season = e ? e->id : 0;
+	condition_cache_.clear();
 }
 
 bool SwStorage::callback_watched(int quest, int callback) const {
@@ -2518,6 +2528,7 @@ Dictionary SwStorage::conditions_with(const PackedInt32Array &conditions, Dictio
 	{
 		std::lock_guard<std::mutex> lock(condition_lock_);
 		open = with.open = conditions_open_;
+		with.season = progress_.season;
 	}
 	for (int64_t i = 0; i < conditions.size(); ++i) {
 		const int32_t id = conditions[i];
@@ -3202,6 +3213,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_swap"), &SwStorage::nav_swap);
 	ClassDB::bind_method(D_METHOD("nav_as_whole"), &SwStorage::nav_as_whole);
 	ClassDB::bind_method(D_METHOD("set_quest_progress", "progress"), &SwStorage::set_quest_progress);
+	ClassDB::bind_method(D_METHOD("set_season", "name"), &SwStorage::set_season);
 	ClassDB::bind_method(D_METHOD("condition_holds", "condition"), &SwStorage::condition_holds);
 	ClassDB::bind_method(D_METHOD("open_conditions", "conditions"), &SwStorage::open_conditions);
 	ClassDB::bind_method(D_METHOD("foe_watched", "marker_set", "marker"), &SwStorage::foe_watched);

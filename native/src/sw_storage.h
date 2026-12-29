@@ -306,6 +306,7 @@ public:
 	// S9 G8: quest progress ({quest: [state, step uid]}) for markers' visibility conditions; layouts
 	// leave out the actors whose condition does not hold. An empty dictionary turns this off.
 	void set_quest_progress(Dictionary progress);
+	void set_season(const String &name);   // the hero's season (SeasonDefinition's name), kept whatever the progress
 	// A tile's minimap mask as the walk grid takes it (NavGrid::open_unmapped).
 	PackedByteArray tile_mask(const PackedByteArray &mask, int w, int h, Vector2 size, int sides, int open_from) const;
 	bool condition_holds(int condition);

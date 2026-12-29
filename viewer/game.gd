@@ -775,6 +775,8 @@ func open(dir: String) -> void:
 				if not defs_ok:
 					msg = "Definitions: " + storage.get_error()
 				else:
+					if storage.has_method("set_season"):
+						storage.set_season(Rules.text("vendors.season", "Eternal"))
 					# once for every version of the game: what we work out from its files
 					AttributeTable.path(storage)
 					AttributeTable.file_index(storage)
