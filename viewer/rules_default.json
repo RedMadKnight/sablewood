@@ -205,6 +205,7 @@
 	"hud.service_map_px": {"value": 24.0, "min": 6, "max": 96, "step": 1, "text": "Znak usługi na minimapie: rozmiar w pikselach."},
 	"actors.unseen_each": {"value": 0.2, "min": 0, "max": 2, "step": 0.05, "text": "Postacie poza ekranem: co ile sekund przesuwa się ich animacja (0 = co klatkę, jak na ekranie)."},
 	"actors.unseen_margin": {"value": 4.0, "min": 0, "max": 30, "step": 0.5, "text": "Postacie poza ekranem: ile metrów za brzegiem obrazu animacja idzie jeszcze zwyczajnie."},
+	"actors.one_skeleton": {"value": true, "text": "Postacie: ubranie wisi na szkielecie osoby, gdy obraz jest ten sam. Wyłączone: każda część ubrania ma własny szkielet."},
 	"actors.unseen_ms": {"value": 1.5, "min": 0.1, "max": 50, "step": 0.1, "text": "Postacie poza kadrem: ile milisekund klatki najwyżej zajmują ich ruchy (reszta czeka na swoją kolej i nadrabia jednym skokiem)."},
 	"hud.talk_mark_rise": {"value": 2.3, "min": 0, "max": 6, "step": 0.1, "text": "Znak rozmowy nad głową osoby: wysokość nad stopami w metrach."},
 	"hud.talk_mark_far": {"value": 30.0, "min": 1, "max": 200, "step": 1, "text": "Znak rozmowy nad głową: z ilu metrów od bohatera jest jeszcze rysowany."},
