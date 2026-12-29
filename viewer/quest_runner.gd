@@ -1946,6 +1946,20 @@ func _at_unplaced_area(cb: Dictionary, at: Vector3) -> bool:
 # phase 208) keeps the dungeon's door, in the Dead Valley; the area of 752911 on its scenes' own grids begins 5 m off, but
 # behind a rock, and the way there goes round. There the hero goes on to the nearest place of the area one can walk to
 # (OURS); where nothing of it lies within area_way's reach the area is entered where he stands (OURS).
+## The level areas the phase waits to be entered.
+func areas_awaited() -> Array:
+	var out := []
+	for cs in phases.get(current, {}).get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			for f in (mm.get("arEventFilters", []) if int(mm.get("eEventType", -1)) == 50 and int(counts.get(int(cb.dwUID), 0)) == 0 else []):
+				for pf in f.get("pMessageFilter", []):
+					var area: int = _sno(pf.get("snoLevelArea")) if pf is Dictionary else -1
+					if area > 0 and not (area in out):
+						out.append(area)
+	return out
+
+
 var area_way := Callable()      # (level area, from) -> the place, INF for none (the prologue's; it takes some frames)
 var _area_looked := false
 func _on_to_area(cb: Dictionary, at: Vector3) -> void:

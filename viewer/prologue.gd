@@ -3925,8 +3925,10 @@ func _leave_ahead() -> void:
 # is looked for in the layers that stood there, those of the quest and those it names, prefabs and all.
 var _way_asked := false
 func _leave_by(g: Dictionary) -> void:
-	var want := int(g.get("entrance_to_find", 0))
-	if want <= 0 or int(g.world) != int(came_from.world):
+	# (one back to "the world one came from" names no world, and so no entrance of it)
+	var want := int(g.get("entrance_to_find", 0)) if int(g.world) == int(came_from.world) else 0
+	var areas: Array = runner.areas_awaited() if runner != null and is_instance_valid(runner) else []
+	if want <= 0 and areas.is_empty():
 		_leave_tiles()
 		return
 	if _way_asked:
@@ -3937,7 +3939,11 @@ func _leave_by(g: Dictionary) -> void:
 		for x in l:
 			sets[int(x)] = true
 	var id := int(quest)
+	var inside := int(tiles.world)
+	var outer := int(came_from.world)
 	_way_asked = Game.run(func():
+			if want <= 0:
+				return Gates.back_door(Game.storage, sets.keys(), inside, outer, areas)
 			for x in _named_sets(id):
 				sets[int(x)] = true
 			var out := Gates.blank()
@@ -3957,7 +3963,7 @@ func _leave_by(g: Dictionary) -> void:
 				came_from["at"] = at
 				came_from["from"] = at
 				print("prologue: the way out comes to entrance %d, at %s" % [want, (at as Vector3).snapped(Vector3.ONE * 0.1)])
-			else:
+			elif want > 0:
 				print("prologue: entrance %d is in none of %d layers: he comes out where he went in" % [want, sets.size()])
 			_leave_tiles())
 
@@ -4041,39 +4047,24 @@ func _area_ground(area: int) -> Array:
 	return out.slice(0, 12)
 
 
-# The nearest place of a level area that can be walked to from `from`, looked for ring by ring, one a frame. Where the ground
-# that stands has no way there, the area's middle within reach: the hero goes there by the world's map (far_way.gd) as the
-# ground is read, and is in the area before he comes to it. Vector3.INF: there is nothing of the area.
-const AREA_RING := 10.0
+# The nearest place of a level area by the way there, as the world's map shows it (far_way.gd round_about): the hero is in
+# the area as he comes to it. Vector3.INF: the map shows no way to any of it within `quests.area_way_reach` metres.
 func _area_way(area: int, from: Vector3) -> Vector3:
-	var tried := []
-	for i in range(1, int(AREA_FAR / AREA_RING) + 1):
-		var r := AREA_RING * i
-		var n := maxi(8, int(TAU * r / AREA_RING))
-		for k in n:
-			var p := from + Vector3(r, 0, 0).rotated(Vector3(0, 0, 1), TAU * k / n)
-			if int(view.area_sound.area_at(p)) != area or tried.any(func(t): return Vector2(t.x - p.x, t.y - p.y).length() < AREA_RING * 1.5):
-				continue
-			var f = Game.storage.nav_floor(p, 24)
-			if f == null:
-				continue
-			tried.append(f)
-			if HeroWay.search(Game.storage, from, f, 0.0).reached:
-				return f
-			await get_tree().process_frame
-			if not _stands():
-				return Vector3.INF
-		await get_tree().process_frame
+	if view.world_chunks.is_empty():
+		return Vector3.INF
+	var places: PackedVector2Array = await FarWay.round_about(Game, view, view.world_chunks, from, Rules.num("quests.area_way_reach", 250.0))
+	var until := Time.get_ticks_usec() + 3000
+	for p in places:
 		if not _stands():
 			return Vector3.INF
-	var mid := Vector3.ZERO
-	for t in tried:
-		mid += t / tried.size()
-	var best := Vector3.INF
-	for t in tried:
-		if best == Vector3.INF or mid.distance_squared_to(t) < mid.distance_squared_to(best):
-			best = t
-	return best
+		var at := Vector3(p.x, p.y, from.z)
+		if int(view.area_sound.area_at(at)) == area:
+			var f = Game.storage.nav_floor(at, 24)
+			return f if f != null else at
+		if Time.get_ticks_usec() > until:
+			await get_tree().process_frame
+			until = Time.get_ticks_usec() + 3000
+	return Vector3.INF
 
 
 func _stands() -> bool:

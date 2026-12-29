@@ -253,6 +253,54 @@ static func arrival(ways: Dictionary, from: int, to: int, entrance: int, holds: 
 	return there[0] if not there.is_empty() else {}
 
 
+## Worker: another door of the world `inside` in the world `outer`, in one of the level `areas`: where one comes out of it;
+## Vector3.INF for none. A dungeon may have a door that is never shown and that no way out names: the prefab 534641,
+## CSD_Scos_Hills_WeepingCairns_Exit, in the Wailing Hills, a portal under the condition Generic_Never and beside it the
+## start 11164. HYPOTHESIS: one who leaves the dungeon in a phase that waits for the area the door stands in comes out there.
+const DOOR_REACH := 8.0      # ours: how far a door's start stands from it (2.5 m there)
+static func back_door(storage, sets: Array, inside: int, outer: int, areas: Array) -> Vector3:
+	var out := blank()
+	var read := {}
+	for x in sets:
+		collect(storage, int(x), Transform3D.IDENTITY, out, {}, read)
+	var chunks: Array = []
+	for p in out.portals:
+		if int(p.get("world", -1)) != inside:
+			continue
+		for s in out.starts:
+			var at: Vector3 = s.position
+			if at.distance_to(p.position) > DOOR_REACH:
+				continue
+			if chunks.is_empty():
+				chunks = storage.world_layout(outer).get("chunks", [])
+			var area := area_on_grid(storage, chunks, at)
+			if area in areas:
+				print("gates: world %d has a door in level area %d, at %s" % [inside, area, at.snapped(Vector3.ONE * 0.1)])
+				return at
+	return Vector3.INF
+
+
+## The level area the scenes' own grids give a place of an open world, -1 for none.
+static func area_on_grid(storage, chunks: Array, at: Vector3) -> int:
+	for c in chunks:
+		var l: Vector3 = Transform3D(Basis(c.get("rotation", Quaternion.IDENTITY) as Quaternion), c.position).affine_inverse() * at
+		if l.x < 0.0 or l.y < 0.0 or l.x >= 256.0 or l.y >= 256.0:
+			continue
+		var rec = JSON.parse_string(storage.record_json(int(c.scene)))
+		var side := float(rec.get("flGridSize", 0.0)) if rec is Dictionary else 0.0
+		if l.x >= side or l.y >= side:
+			continue
+		var g = rec.get("tLevelAreaGrid")
+		var sub := int(g.get("nCompressedGridSubdivision", 0)) if g is Dictionary else 0
+		if sub > 0 and (g.get("arCompressedGrid", []) as Array).size() == sub * sub:
+			var i := int(g.arCompressedGrid[int(l.y / side * sub) * sub + int(l.x / side * sub)])
+			var id := _sno(g.arSnos[i]) if i < (g.get("arSnos", []) as Array).size() else -1
+			if id > 0:
+				return id
+		return int(c.get("level_area", -1))
+	return -1
+
+
 ## What a portal's marker (its MarkerActorData) says of the way; {} for another actor. snoSpecifiedWorld names the world
 ## it leads to: eWorldToChoose 7 on the entrances of the campaign's and the side dungeons (Portal_Dungeon_Generic of the
 ## Condemned Mines: 479002), 0 on the way into the Frac_Underworld.

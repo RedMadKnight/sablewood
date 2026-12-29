@@ -93,6 +93,90 @@ func ask(game, asker: Node, chunks: Array, from: Vector3, target: Vector3) -> vo
 	found.emit()
 
 
+## What one can walk to from `from` within `reach` metres by the masks' bright cells, one place of every 4 x 4, the nearest by
+## the way there first (not in a straight line: a hill's top lies near, and the road to it goes round). Waited for.
+static func round_about(game, asker: Node, chunks: Array, from: Vector3, reach: float) -> PackedVector2Array:
+	var a := Vector2(from.x, from.y)
+	var box := Rect2(a, Vector2.ZERO).grow(reach)
+	var some := chunks.filter(func(c): return box.intersects(c.rect))
+	var lack := []
+	for c in some:
+		if not _cells.has(int(c.scene)) and not (int(c.scene) in lack):
+			lack.append(int(c.scene))
+	for i in range(0, lack.size(), READ_AT_ONCE):
+		var part := lack.slice(i, i + READ_AT_ONCE)
+		var done := [false]
+		game.run_soon(asker, func():
+			read(game.storage, part)
+			return true, func(_r): done[0] = true)
+		while not done[0]:
+			await Engine.get_main_loop().process_frame
+			if not is_instance_valid(asker) or not asker.is_inside_tree():
+				return PackedVector2Array()
+	var out := [PackedVector2Array()]
+	var task := Pool.add(func(): out[0] = spread(some, _cells, a, reach))
+	while not Pool.ended(task):
+		await Engine.get_main_loop().process_frame
+	Pool.take(task)
+	return out[0]
+
+
+static func spread(chunks: Array, cells: Dictionary, a: Vector2, reach: float) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	if chunks.is_empty():
+		return out
+	var step: float = (chunks[0].rect as Rect2).size.x / N
+	var half := int(reach / step)
+	var w := half * 2 + 1
+	var corner := a - Vector2(half, half) * step
+	var open := PackedByteArray()
+	open.resize(w * w)
+	for c in chunks:
+		var r: Rect2 = c.rect
+		var m: PackedByteArray = cells.get(int(c.scene), PackedByteArray())
+		var x0 := maxi(0, ceili((r.position.x - corner.x) / step))
+		var x1 := mini(w, ceili((r.end.x - corner.x) / step))
+		for y in range(maxi(0, ceili((r.position.y - corner.y) / step)), mini(w, ceili((r.end.y - corner.y) / step))):
+			var row := clampi(int((corner.y + y * step - r.position.y) / step), 0, N - 1) * N
+			for x in range(x0, x1):
+				if m.is_empty() or m[row + clampi(int((corner.x + x * step - r.position.x) / step), 0, N - 1)] != 0:
+					open[y * w + x] = 1
+	# (he may stand at a mask's soft edge, or in a doorway the map does not show: from the nearest bright cell)
+	var best := -1
+	var best_d := INF
+	for y in range(-6, 7):
+		for x in range(-6, 7):
+			var i := (half + y) * w + half + x
+			if i >= 0 and i < open.size() and open[i] == 1 and x * x + y * y < best_d:
+				best_d = x * x + y * y
+				best = i
+	if best < 0:
+		return out
+	var todo := PackedInt32Array([best])
+	open[best] = 2
+	var k := 0
+	while k < todo.size():
+		var i := todo[k]
+		k += 1
+		var x := i % w
+		var y := i / w
+		if x % 4 == 0 and y % 4 == 0:
+			out.append(corner + Vector2(x, y) * step)
+		if x > 0 and open[i - 1] == 1:
+			open[i - 1] = 2
+			todo.append(i - 1)
+		if x < w - 1 and open[i + 1] == 1:
+			open[i + 1] = 2
+			todo.append(i + 1)
+		if y > 0 and open[i - w] == 1:
+			open[i - w] = 2
+			todo.append(i - w)
+		if y < w - 1 and open[i + w] == 1:
+			open[i + w] = 2
+			todo.append(i + w)
+	return out
+
+
 # The way over the masks, a point a cell; empty when no scene holds one of its ends.
 static func way(chunks: Array, cells: Dictionary, a: Vector2, b: Vector2) -> PackedVector2Array:
 	if chunks.is_empty():
