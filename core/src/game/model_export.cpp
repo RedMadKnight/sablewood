@@ -6,6 +6,7 @@
 #include <cstring>
 #include <limits>
 #include <mutex>
+#include <set>
 #include <string>
 
 #include "../json.h"
@@ -1401,9 +1402,39 @@ bool is_hero_skin_shader(const std::string &shader) {
 
 bool is_shadow_proxy(const DrawMaterial &m) { return m.shader.rfind("shadowProxy", 0) == 0; }
 
+bool is_mark_or_ground(const DrawMaterial &m) {
+	return m.bare && (has(m.shader, "highlight_only") || has(m.shader, "_global_vtex_"));
+}
+
 bool is_invisible(const DrawMaterial &m) {
 	const std::string suf = "_Invisible";
-	return m.never_drawn || m.name.size() >= suf.size() && m.name.compare(m.name.size() - suf.size(), suf.size(), suf) == 0;
+	return m.never_drawn || (m.name.size() >= suf.size() && m.name.compare(m.name.size() - suf.size(), suf.size(), suf) == 0) ||
+		   is_mark_or_ground(m);
+}
+
+bool has_mark_or_ground(SnoStore &st, const TypeDefs &defs, const Appearance &a) {
+	std::set<int32_t> asked;
+	for (auto &part : a.materials)
+		for (auto &l : part.looks) {
+			if (l.material <= 0 || !asked.insert(l.material).second) continue;
+			try {
+				auto rec = st.record(l.material);
+				if (!rec) continue;
+				RecordReader rr(defs);
+				rr.sno_name = [&](int32_t id) {
+					auto e = st.toc().by_id(id);
+					return e ? e->name : std::string();
+				};
+				auto mp = material_params(rr.read_record(*rec, st.record_format_hash(l.material)));
+				DrawMaterial d;
+				d.shader = mp.shader_name;
+				d.bare = std::none_of(mp.textures.begin(), mp.textures.end(), [](const MaterialTexture &t) { return t.texture > 0; });
+				if (is_mark_or_ground(d)) return true;
+			} catch (const std::exception &) {
+				// (not stored here or unreadable: nothing is made of it)
+			}
+		}
+	return false;
 }
 
 bool is_shadow_blocker(const std::string &n) { return n.rfind("ShadowBlocker", 0) == 0 || n.rfind("Ambient_Light_Blocker", 0) == 0; }
