@@ -48,6 +48,33 @@ An end phase can hold several sets. The one that gives the quest's reward (`bGiv
 
 **QD4l. A fight in stages.** Prefab 577901 holds Elias three times: `elias_boss_eyeRoom_01`, whom phase 52 wants dead, and `_02` twice, whom phase 50 wants, after the petals. OURS: another of the same name and a different number waits for the phase that names him, and a gate that came with him in an actor group is not put out. An actor of the prefab with no model of its own (the switch under the petals, 761338) is used at its marker.
 
+**QD4m. What the chains' quests wait for, asked beforehand.** `viewer/checks/audit_quests.gd` puts every callback of every phase that can be reached in the chains' 211 quests to the same questions, without a window: is its event told, are its filters judged, is its marker there, who places its actor or group, does a condition hide it in that very phase, does a way lead to its world. It prints the quests and callbacks for each question, those that lead on apart. It takes about a minute; the first run some four, because it looks through all marker sets of no scene and keeps the answer in `user://audit_quests_needs.json`. It asks about markers of the quests' own layers and of the scenes' layers whose tag has a "_"; for a world of tiles it does not lay the tiles, so a group "in scenes' layers" may well stand in the game.
+
+*A callback's own condition.* `tScriptMessageMap.snoCondition` lets the event count only while it holds; in the chains 34 quests lead on by such callbacks. Phase 9 of 484299 has one talk for who has done 447920 (488968) and one for who has not (451406). `viewer/quest_conditions.gd` judges it as yes, no or not known. OURS: what is not known (a buff, a follower) counts as yes, and no designers' variable is set, so of a pair "continued" and "not continued" the second holds. 26 of the 34 have one that holds, 9 one that is not known, 6 one that does not hold (a quest may be in several).
+
+*The one a phase waits for, hidden.* In 17 quests the marker of a talk, a use or a kill has a condition (its layer's `snoCampaignEnableCondition` or its own `snoPhasingVisibilityCondition`) that fails in that phase: a variable (772302), or a state the quest is not in (2485933). OURS (rule `quests.targets_shown`): such conditions are held true while the phase waits, unless another way on hides nothing. One that asks for the count of another callback of the phase is left alone: the phase brings it about.
+
+*Events.* HYPOTHESES from their filters and from what stands beside them:
+
+| eEventType | Filters | Reading |
+|---:|---|---|
+| 83 | Player, MarkerHandle or Actor | a sign is read (70 of the gizmos named are signs, kind 98) |
+| 8 | Actor or MarkerHandle, FloatRangeEntered | an actor's life comes within that many per cent. OURS: he falls no lower till then |
+| 2 | Player or AllowAny, ActorGroup, Actor or MarkerHandle | he is attacked |
+| 53 | Player, MarkerHandle or ActorGroup | the marker is left (52 turned round). OURS: one who was never within has left it too |
+| 43 | MarkerHandle | the person of that marker has ended his way (1478574 phase 59). Told only for those the viewer walks |
+| 13 | TimeInterval | each so many seconds of the phase |
+| 75 | Player, Subzone | a subzone is entered (525526 phase 0: "Go to Firebreak Manor") |
+| 71 | World, LevelArea | the area of a boss's fight is entered |
+| 21 | Player, Item | a quest's item is had, as 18 |
+| 57 | Player or Actor, Power | a power is used. Two of its four uses that lead on ask the hero for a gesture or the town portal, which the viewer has not. OURS: those are taken as done; a foe's power is not told |
+
+Not told: 9 (a walker passes a named place of his path; leads on in 553247), 17 (1907899) and 91 (1478540); 7, 12, 22, 33, 54, 80 and 82 lead nowhere in the chains.
+
+*Groups nothing names.* A place, a talk or a use may be told by a group that only a marker set of no scene holds (`0x1028ac18`, 2401788 phase 227). OURS: that set is put down where the phase before led, unturned, as for a foe (QD4h, QD4i), and its spawners are asked.
+
+*A prefab changed where it is put down.* `MarkerPrefabData.arPrefabCustomizations[]` names a prefab (`snoPrefab`) and whole markers (`arCustomizedMarkers[].tMarker`) that stand in place of its own of the same `nID`, in the prefab's frame: 193 of the 211 quests have such a prefab in their layers. Of 13 compared all have another place, 3 another scale and 4 other data. `world_gates.gd` reads them; the core's own layout (`scene.cpp`) does not yet.
+
 **QD4i. A talk with one no layer places.** An event 10 or 11 may name only an actor who stands in a prefab nothing names: Elias, 812864 of 577901, whom phase 165 of 574680 has a talk with before phase 52 waits for his fall. The prefab is put down as the phase begins (OURS: where the phase before led, as for a foe), and nobody of it fights until a phase has no more talk with him.
 
 **QD4g. A phase's countdown (event 66).** `ScriptEventParamGameTime.flTime` is the seconds left, 0 when it is over. Read from all quests: 306 phases lead on by it, and every one has bit 16 in `dwFlags`. The countdown's length is in no field that was found: OURS, `quests.timed_phase_seconds` (30), or the longest time the phase names. The main quests keep it as the small ones do: 574671 sits out three gusts of the sandstorm so (phases 443, 490, 492).

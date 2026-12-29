@@ -456,6 +456,9 @@ static func _read_plan(id: int) -> Dictionary:
 			mk[key] = {"position": m.position, "sno": int(m.sno), "name": String(Game.storage.sno_info(int(m.sno)).get("name", ""))}
 	mk.merge(Gates.scene_markers(Game.storage, int(p.world), q))
 	p.markers = mk
+	# the conditions of its callbacks, and those that hide the ones it waits for (quest_conditions.gd)
+	QuestConditions.read(Game.storage, q)
+	p.hiding = QuestConditions.hiding(Game.storage, q)
 	# the quest's texts (its string list, in the chosen language): name, objective, description
 	p.texts = Game.storage.texts(id)
 	p.layer_names = names
@@ -2280,6 +2283,12 @@ func _run_quest(first := false) -> void:
 	runner.areas_now = _areas_in.duplicate()
 	runner.area_ground = _area_ground
 	runner.areas_watched = view.get("area_sound") != null and is_instance_valid(view.area_sound)
+	runner.progress = _progress
+	runner.zones = func():
+		var out := []
+		for a in (runner.areas_now if population != null and is_instance_valid(population) else []):
+			out.append_array(population._zones_of.get(int(a), []))
+		return out
 	runner.world_wanted.connect(_on_world_wanted)
 	runner.monster_wanted.connect(_on_monster_wanted)
 	runner.foe_fell.connect(_on_foe_fell)
@@ -2911,6 +2920,7 @@ func _on_phase(uid: int, _head: String) -> void:
 		view.spawn_phase = uid   # the spawners at work for the phase before stop
 	var ts := Time.get_ticks_usec()
 	Game.storage.set_quest_progress(_progress(uid))
+	_open_targets()
 	ts = Game.slow("phase: quest progress set", ts)
 	if view != null and view.has_method("show_conditions"):
 		view.show_conditions(func(r: Dictionary):   # once the worker has read them
@@ -2924,6 +2934,7 @@ func _on_phase(uid: int, _head: String) -> void:
 # A callback asked for by a condition has had an event (one Vigo gives way to another once his talk has begun, 536307).
 func _on_counted(uid: int) -> void:
 	Game.storage.set_quest_progress(_progress(uid))
+	_open_targets()
 	if view != null and is_instance_valid(view) and view.has_method("show_conditions"):
 		view.show_conditions(func(r: Dictionary):
 			print("prologue: phase %d, by its counts: %d actors and props shown, %d hidden" % [uid, r.shown, r.hidden])
@@ -3344,6 +3355,7 @@ func _autosave(why: String) -> void:
 # player start is read from); the hero stays and the log says so.
 
 const Gates = preload("res://viewer/world_gates.gd")
+const QuestConditions = preload("res://viewer/quest_conditions.gd")
 # ours: tiles on the way from the entrance to the boss room
 var DUNGEON_LENGTH: int:
 	get: return Rules.whole("world.dungeon_length", 10)
@@ -3505,7 +3517,7 @@ func _on_encounter_wanted(small: int, at: Vector3, done: Callable, tries := 0) -
 
 
 # A phase waits for an actor group nobody of stands: the layers' spawners put it out.
-func _on_groups_wanted(groups: Array, waves: bool) -> void:
+func _on_groups_wanted(groups: Array, waves: bool, again := false) -> void:
 	var who = runner
 	var v = view
 	# where: the world's layers; in a world of tiles the layers the quests name, then all of its tiles'
@@ -3528,12 +3540,41 @@ func _on_groups_wanted(groups: Array, waves: bool) -> void:
 	while who != null and is_instance_valid(who) and v != null and is_instance_valid(v) and v == view:
 		if v.spawn_groups(sets, groups, func(made):
 				if is_instance_valid(who):
+					if (made as Array).is_empty() and not waves and not again:
+						_group_prefab(groups, who)
+						return
 					who.things_placed(made)
 					who.monster_placed()
 					if (made as Array).is_empty() and not waves:
 						who.groups_missing(groups), waves):
 			return
 		await get_tree().process_frame
+
+
+# Nothing that was read holds the groups: a marker set of no scene does, one the game's server puts down (0x1028ac18, the
+# place phase 227 of 2401788 waits at: 13 quests of the chains). OURS: it goes where the phase before led, unturned, as a
+# foe's (_on_monster_wanted); then its spawners are asked.
+func _group_prefab(groups: Array, who) -> void:
+	var at: Vector3 = who.last_target if who.last_target != Vector3.INF else view.hero.position
+	Game.run_soon(self, func():
+		for g in groups:
+			var n := String(g).hex_to_int() if g is String else int(g)
+			for ms in Game.storage.prefabs_naming(n if n < 0x80000000 else n - 0x100000000):
+				if String(Game.storage.record_json(int(ms))).contains(str(g)):
+					return int(ms)
+		return -1,
+		func(ms):
+			if not is_instance_valid(who) or who != runner or view == null or not is_instance_valid(view):
+				return
+			if int(ms) <= 0 or _encounters.any(func(e): return int(e[0]) == int(ms)):
+				who.monster_placed()
+				who.groups_missing(groups)
+				return
+			print("prologue: the groups %s are of marker set %d, which no layer names: put down at %s (OURS)" % [str(groups), int(ms), at.snapped(Vector3.ONE * 0.1)])
+			_encounters.append([int(ms), Transform3D(Basis.IDENTITY, at)])
+			_put_prefab(int(ms), at, func():
+				if is_instance_valid(who) and who == runner:
+					_on_groups_wanted(groups, false, true), 0, -1, -1, groups))
 
 
 # A prefab of a fight in stages holds the same foe more than once (elias_boss_eyeRoom_01, and _02 twice, with a second gate
@@ -3567,7 +3608,8 @@ func _later_stages(placed: Array, named: int) -> void:
 
 
 # `speaker`: the one of it the quest has a talk with first: till a phase waits for his fall all of it keeps the peace.
-func _put_prefab(prefab: int, at: Vector3, done: Callable, tries: int, speaker := -1, named := -1) -> void:
+# `groups`: those the phase has to do with: what of the prefab is of them is a place of the phase.
+func _put_prefab(prefab: int, at: Vector3, done: Callable, tries: int, speaker := -1, named := -1, groups := []) -> void:
 	if view == null or not is_instance_valid(view):
 		done.call()
 		return
@@ -3578,6 +3620,9 @@ func _put_prefab(prefab: int, at: Vector3, done: Callable, tries: int, speaker :
 					runner.placed_things[int(a.sno)] = a.position      # (one without a model too: the switch under the petals)
 					if not (a.get("groups", []) as Array).is_empty():
 						runner.placed_markers.append({"position": a.position, "groups": a.groups, "name": String(Game.storage.sno_info(int(a.sno)).get("name", ""))})
+				if not groups.is_empty():
+					runner.things_placed((res.get("all", []) as Array).filter(func(a): return (a.get("groups", []) as Array).any(func(g): return g in groups)) \
+						.map(func(a): return {"actor": int(a.sno), "position": a.position, "groups": a.groups}))
 				print("prologue: prefab %d: %d of its markers carry actor groups (told to the quest)" % [prefab, runner.placed_markers.size()])
 				if view.ambient != null and named > 0:
 					_later_stages(res.get("actors", []), named)
@@ -3593,7 +3638,7 @@ func _put_prefab(prefab: int, at: Vector3, done: Callable, tries: int, speaker :
 						runner.foe_stands(speaker, (a.node as Node3D).position)
 			done.call()):
 		if tries < 1200:
-			get_tree().create_timer(0.5).timeout.connect(func(): _put_prefab(prefab, at, done, tries + 1, speaker, named))
+			get_tree().create_timer(0.5).timeout.connect(func(): _put_prefab(prefab, at, done, tries + 1, speaker, named, groups))
 		else:
 			done.call()
 
@@ -3850,7 +3895,7 @@ func _world_watch(dt: float) -> void:
 	if tiles.is_empty():
 		if not _ways_open.is_empty():
 			_ways_open = PackedInt32Array()
-			Game.storage.open_conditions(_ways_open)
+			Game.storage.open_conditions(_targets_open)
 			view.show_conditions()
 		# a way into another world, used by walking into its reach like the way out (and after he has stood outside it:
 		# he comes back beside it)
@@ -3907,14 +3952,31 @@ func _open_way_out() -> void:
 	for g in (tiles.portals if ahead > 0 else []):
 		if int(g.world) == ahead:
 			for c in [int(g.condition)] + (g.get("layers_if", []) as Array):
-				if int(c) > 0 and (_ways_open.has(int(c)) or not Game.storage.condition_holds(int(c))):
+				if int(c) > 0 and not _targets_open.has(int(c)) and (_ways_open.has(int(c)) or not Game.storage.condition_holds(int(c))):
 					want.append(int(c))
 	if want == _ways_open:
 		return
 	_ways_open = want
-	Game.storage.open_conditions(want)
+	Game.storage.open_conditions(want + _targets_open)
 	print("prologue: the way out to world %d is open whatever the conditions %s ask (OURS)" % [ahead, want])
 	view.show_conditions()
+
+
+# OURS: the one a phase needs in order to go on (a talk, a use, a kill at his marker) is there though a condition would hide
+# him in that very phase (quest_conditions.gd to_open). Before the phase's conditions are asked.
+var _targets_open := PackedInt32Array()
+func _open_targets() -> void:
+	if runner == null or not is_instance_valid(runner):
+		return
+	Game.storage.open_conditions(_ways_open)      # (those of the phase before no longer)
+	var want := PackedInt32Array(QuestConditions.to_open(runner.phases.get(runner.current, {}), plan.get("hiding", {}),
+		func(c): return Game.storage.condition_holds(c),
+		func(cb): return int(runner.counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)), runner.allowed)) \
+		if Rules.flag("quests.targets_shown", true) else PackedInt32Array()
+	Game.storage.open_conditions(_ways_open + want)
+	if want != _targets_open and not want.is_empty():
+		print("prologue: phase %d: the conditions %s hide the one it waits for: taken as held (OURS)" % [int(runner.current), want])
+	_targets_open = want
 
 
 # ---- portals within one world of tiles ----
