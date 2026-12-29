@@ -344,19 +344,22 @@ func _choose_foe(hero, r):
 		# one left alone is tried again once he has come half as near as he was then (a way has opened)
 		if d > float(_left_foes.get((a.node as Node3D).get_instance_id(), INF)) * 0.5:
 			continue
-		if d >= best_d or d > FOE_NEAR and kills.is_empty() and groups.is_empty() or not _is_foe(hero, a) or hero.combat.barred(a, hero.position):
+		# one who calls others goes before them, else he fights those it calls without end
+		var caller: bool = hero.combat.comes_first(a, d)
+		var rank := d - (1000.0 if caller else 0.0)
+		if rank >= best_d or d > FOE_NEAR and not caller and kills.is_empty() and groups.is_empty() or not _is_foe(hero, a) or hero.combat.barred(a, hero.position):
 			continue
-		if d > FOE_NEAR and not Game.busy:
+		if d > FOE_NEAR and not caller and not Game.busy:
 			var g: Array = r._groups_of(a) if not a.has("actor_groups") else a.actor_groups
 			a["actor_groups"] = g
 			var asked := groups.any(func(x): return g.has(x)) or kills.any(func(cb):
 				return r._matches(cb.tScriptMessageMap, {"actor": int(a.actor), "family": int(hero.combat.monster(int(a.actor)).get("family", -1)), "groups": g, "marker": r._placed_by(a)}))
 			if not asked:
 				continue
-		elif d > FOE_NEAR:
+		elif d > FOE_NEAR and not caller:
 			continue
 		best = a
-		best_d = d
+		best_d = rank
 	return best
 
 

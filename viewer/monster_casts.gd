@@ -11,6 +11,9 @@
 #   PowerDefinition.bAllowsDeadTargets, bCastTargetAllies, tAttackRadius, tCooldownTime
 # HYPOTHESIS: no field says that a power calls, heals or strengthens (its script does, which is not read). The words of
 #   its name say it (WORDS); a call counts only for one that has arSummonActors, a raising only with bAllowsDeadTargets.
+# HYPOTHESIS (fight.casts_by_ai): it casts of its own will only what its AI names (ptMonsterData[0].arAIBehaviors, depends.gd). Its
+#   anim sets hold clips for more: spider_adult (159858) has one for Spider_SpiderHost_Summon, which no AI names; the powers that bring
+#   an adult out of a dying host do (spider_host_explode, 198625). One whose AI the table does not know casts all it has a clip for.
 # HYPOTHESIS: a shield's tHitpointScalar is a share of its bearer's whole life, whatever its eType; one without an end
 #   stands until it is broken.
 # HYPOTHESIS: a heal's share of life is tHeal's, else that of its payload without a kind of damage (knight_caster_heal 0.17).
@@ -325,6 +328,15 @@ func tick(c, a: Dictionary, dt: float) -> bool:
 
 
 # ---- those it calls ----
+
+## Whether it may bring others into this fight: it calls or raises, was not called itself (_room), and has not brought all it may.
+static func brings(a: Dictionary, m: Dictionary) -> bool:
+	if a.get("dead", false) or (int(a.get("summoned_by", 0)) != 0 and not Rules.flag("fight.cast_summoned_call", false)):
+		return false
+	if not (m.get("casts", []) as Array).any(func(k): return k.cast in ["summon", "raise"]):
+		return false
+	return int(m.summons.total) <= 0 or int(a.get("summons_made", 0)) < int(m.summons.total)
+
 
 static func _of(a: Dictionary) -> int:
 	return (a.node as Node3D).get_instance_id()

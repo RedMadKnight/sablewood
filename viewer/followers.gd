@@ -116,14 +116,17 @@ func _fights(view, f: Dictionary) -> bool:
 	var node := a.node as Node3D
 	var foe := {}
 	var near := INF
+	var least := INF
 	for o in view.ambient.actors:
 		if o.get("dead", false) or o.get("peace", false) or o.get("held", false) or not is_instance_valid(o.get("node")) or not (o.node as Node3D).visible \
 				or not o.has("fight") or String(o.fight.state) in ["idle", "home", "dead"] or not view.ambient.harmable(o):
 			continue
 		var at := (o.node as Node3D).position
 		var d: float = Reach.apart(at, node.position)
-		if d < near and at.distance_to(hero.position) < Rules.num("followers.fight_reach", 14.0) and not fight.barred(a, at):
+		var rank: float = d - (1000.0 if fight.comes_first(o, d) else 0.0)      # (one who calls others before those it calls)
+		if rank < least and at.distance_to(hero.position) < Rules.num("followers.fight_reach", 14.0) and not fight.barred(a, at):
 			near = d
+			least = rank
 			foe = o
 	if foe.is_empty():
 		if f.has("foe"):

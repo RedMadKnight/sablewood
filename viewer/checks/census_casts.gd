@@ -1,11 +1,13 @@
 # How many foes do what beside their blows, as combat.gd reads them (monster().casts, .summons, .attacks' "later"): every
 # actor with a monster family whose team is the foes'. No window, no world; the actors are read by three threads.
-#   Godot --headless --path <repo> res://viewer/checks/census_casts.tscn -- <game dir> <definitions.json> [part=<n>/<of>]
+#   Godot --headless --path <repo> res://viewer/checks/census_casts.tscn -- <game dir> <definitions.json> [part=<n>/<of>] [casts=all]
 # `part`: one of so many parts of the actors, for a machine that does not get through them all in a minute.
 extends Node
 
 const Combat = preload("res://viewer/combat.gd")
 const Stats = preload("res://viewer/stats.gd")
+const Rules = preload("res://viewer/rules.gd")
+const Depends = preload("res://viewer/depends.gd")
 const StateLooks = preload("res://viewer/state_looks.gd")
 
 var _args: PackedStringArray
@@ -26,8 +28,50 @@ func _read(part: int, storage) -> void:
 			_lock.unlock()
 
 
+# With casts=all (fight.casts_by_ai off): which casts no AI of the foe names, and which foes' AI the table does not know.
+func _unnamed(s) -> void:
+	if not ("casts=all" in _args):
+		return
+	var out := {}      # kind -> {power: [foes named, foes not]}
+	var unknown := 0
+	var with := 0
+	var bare := 0
+	var blows := [0, 0, 0]
+	for m in _found:
+		if (m.attacks as Array).is_empty():
+			continue
+		var r: Dictionary = JSON.parse_string(s.record_json(int(m.actor)))
+		var by: Dictionary = Depends.ai_powers(s, (r.ptMonsterData[0].get("arAIBehaviors", []) as Array).filter(func(x): return x != null).map(Combat._sno))
+		if not by.is_empty():
+			var named: int = (m.attacks as Array).filter(func(k): return by.has(int(k.power))).size()
+			blows[0] += named
+			blows[1] += (m.attacks as Array).size() - named
+			blows[2] += int(named == 0)
+		if (m.casts as Array).is_empty():
+			continue
+		with += 1
+		unknown += int(by.is_empty())
+		var kept := 0
+		for k in m.casts:
+			var e: Array = (out.get_or_add(k.cast, {}) as Dictionary).get_or_add(k.name, [0, 0])
+			if by.is_empty() or by.has(int(k.power)):
+				kept += 1
+				e[0] += 1
+			else:
+				e[1] += 1
+		bare += int(kept == 0)
+	print("census: AI: of %d foes with casts %d have an AI the table does not know, %d keep none" % [with, unknown, bare])
+	print("census: AI: blows: %d named, %d not; %d foes have none named" % blows)
+	for kind in out:
+		print("census: AI: %s kept: %s" % [kind, out[kind].keys().filter(func(n): return out[kind][n][0] > 0).map(func(n): return "%s %d" % [n, out[kind][n][0]])])
+		print("census: AI: %s left out: %s" % [kind, out[kind].keys().filter(func(n): return out[kind][n][1] > 0).map(func(n): return "%s %d" % [n, out[kind][n][1]])])
+
+
 func _ready() -> void:
 	_args = OS.get_cmdline_user_args()
+	if "casts=all" in _args:
+		Rules.flag("fight.casts_by_ai", true)      # (the rules are read before one is changed, here alone)
+		Rules._own["fight.casts_by_ai"] = false
 	var stores := []
 	for i in 3:
 		var s = ClassDB.instantiate("SwStorage")
@@ -48,6 +92,7 @@ func _ready() -> void:
 		threads.append(t)
 	for t in threads:
 		t.wait_to_finish()
+	_unnamed(stores[0])
 	var kinds := {}      # kind -> [foes, {power name: foes}]
 	var fighters := 0
 	var any := 0

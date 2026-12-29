@@ -43,6 +43,7 @@ const MonsterCasts = preload("res://viewer/monster_casts.gd")
 const ClipPhases = preload("res://viewer/clip_phases.gd")
 const Missiles = preload("res://viewer/missiles.gd")
 const Reach = preload("res://viewer/reach.gd")
+const Depends = preload("res://viewer/depends.gd")
 
 var storage
 var stats: Stats = null
@@ -578,6 +579,7 @@ func monster(actor: int, ally := false) -> Dictionary:
 		for s in r.get("arAnimSets", []):
 			if _sno(s) > 0:
 				(_sets[actor] as Array).append(_sno(s))
+		var by_ai := Depends.ai_powers(storage, m.get("arAIBehaviors", []).filter(func(x): return x != null).map(_sno)) if Rules.flag("fight.casts_by_ai", true) else {}
 		var seen := {}
 		for set_id in _sets[actor]:
 			for e in _rec(set_id).get("ptPowerEntryList", []):
@@ -595,6 +597,8 @@ func monster(actor: int, ally := false) -> Dictionary:
 				var first := _first_blow(p)
 				if first < 0 or MonsterCasts.words(name).any(func(w): return w in MonsterCasts.WORDS.heal):
 					var cast: Dictionary = MonsterCasts.read(name, p, _cast_value.bind(p), out.summons, _payload_lays(p))
+					if not cast.is_empty() and not by_ai.is_empty() and not by_ai.has(power):
+						continue      # (a clip for it alone: monster_casts.gd)
 					if not cast.is_empty():
 						var ct := phased_timing(p, anim) if not ally else clip_timing(anim)
 						cast.merge({"steps": ct.get("steps", []), "shows": MonsterCasts.shows_of(p, ct.get("steps", []) if not (ct.get("steps", []) as Array).is_empty() else [{"at": 0.0, "seconds": ct.length, "effect": ct.effect}], float(ct.length)),
@@ -2022,6 +2026,14 @@ func _stands_by(a: Dictionary) -> bool:
 ## A blow of `by` (the entry of one who goes with the hero, {} the hero) reached the monster: it may turn on him.
 func struck(a: Dictionary, by := {}) -> void:
 	a["struck"] = [Time.get_ticks_msec(), (by.node as Node).get_instance_id() if not by.is_empty() and is_instance_valid(by.get("node")) else 0]
+
+
+## Whether one of the hero's side who chooses a foe `d` m from himself takes this one before nearer ones: it fights and brings others
+## into the fight (monster_casts.gd brings). OURS, fight.callers_first m.
+func comes_first(a: Dictionary, d: float) -> bool:
+	if d > Rules.num("fight.callers_first", 14.0) or not (a.get("fight") is Dictionary) or String(a.fight.state) in ["idle", "home", "dead"] or not met(int(a.get("actor", -1))):
+		return false
+	return MonsterCasts.brings(a, monster(int(a.actor)))
 
 
 func _foe_of(a: Dictionary, f: Dictionary, hero_at: Vector3, hero_alive: bool, dt: float) -> Dictionary:
