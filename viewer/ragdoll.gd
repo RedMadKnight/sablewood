@@ -96,7 +96,75 @@ static func read(storage, appearance: int) -> Dictionary:
 					"hash": int(c.get("dwHash", 0))}
 		if not shapes.is_empty():
 			out.append({"index": i, "shapes": shapes, "joint": joint, "rest": _xf(b.get("transform"))})
+	_welds(out)
 	return {"bones": out} if not out.is_empty() else {}
+
+
+# For each body without a joint but the first: the nearest of those it hangs together with in no way, and how far the two's
+# solids are from each other at rest ("weld": [bone, metres], below 0 where they overlap). Things with no joint at all are
+# pieces, which fall each by itself.
+static func _welds(bones: Array) -> void:
+	var at := {}      # bone -> its place in the list
+	for i in bones.size():
+		at[int(bones[i].index)] = i
+	var of := range(bones.size())      # which bodies hang together: each names one of its own
+	var joined := false
+	for i in bones.size():
+		var j: Dictionary = bones[i].joint
+		if at.has(int(j.get("other", -1))):
+			joined = true
+			_together(of, i, at[int(j.other)])
+	if not joined:
+		return
+	var first := true
+	for i in bones.size():
+		if not (bones[i].joint as Dictionary).is_empty():
+			continue
+		if first:
+			first = false
+			continue
+		var best := [-1, INF]
+		for k in bones.size():
+			if of[k] != of[i]:
+				var gap := _gap(bones[i], bones[k])
+				if gap < float(best[1]):
+					best = [int(bones[k].index), gap]
+		if int(best[0]) >= 0:
+			bones[i]["weld"] = best
+			_together(of, i, at[int(best[0])])
+
+
+static func _together(of: Array, a: int, b: int) -> void:
+	var from: int = of[a]
+	var to: int = of[b]
+	for i in of.size():
+		if of[i] == from:
+			of[i] = to
+
+
+# How far apart the solids of two bones are at rest: balls and capsules by their axes, a convex solid by its corners.
+static func _gap(a: Dictionary, b: Dictionary) -> float:
+	var least := INF
+	for x in _axes(a):
+		for y in _axes(b):
+			var p := Geometry3D.get_closest_points_between_segments(x[0], x[1], y[0], y[1])
+			least = minf(least, p[0].distance_to(p[1]) - float(x[2]) - float(y[2]))
+	return least
+
+
+static func _axes(b: Dictionary) -> Array:      # [from, to, radius] in the model's space
+	var rest: Transform3D = b.rest
+	var out := []
+	for s in b.shapes:
+		if int(s.type) == 2:
+			var mid := Vector3.ZERO
+			for p in s.points:
+				mid += (p as Vector3) / (s.points as PackedVector3Array).size()
+			for p in s.points:
+				out.append([rest * mid, rest * (p as Vector3), 0.0])
+		else:
+			out.append([rest * (s.a as Vector3), rest * ((s.a if int(s.type) == 0 else s.b) as Vector3), float(s.radius)])
+	return out
 
 
 ## The actor's physics record (ptPhysData[0].snoPhysics): {friction, bounce, linear_damp,
@@ -118,7 +186,7 @@ static func physics(storage, actor: int) -> Dictionary:
 
 ## Gives `skeleton` to physics. `data`: read(); `phys`: physics(); `push`: the blow's direction
 ## in the world (zero: none); `fx`: the death's effects (combat.gd death_effects: "velocity" the
-## event's flRagdollVelocityFactor, "loose" the constraints let go). `feet`: the actor's place
+## event's flRagdollVelocityFactor, "loose" the constraints it may let go, by the chance of each). `feet`: the actor's place
 ## in the world, where the floor is laid. `world` (optional): "ground", a Callable taking a
 ## place in the world and giving the walk grid's floor there (a Vector3, or null where there is
 ## none); "near", the things standing by: [{"xf": their place in the world, "data": read()}].
@@ -151,7 +219,7 @@ static func start(skeleton: Skeleton3D, data: Dictionary, phys: Dictionary, push
 		print("ragdoll: skeleton scale %s, determinant %.3f, %d bones with solids, first %s" % [str(skeleton.global_transform.basis.get_scale()),
 			skeleton.global_transform.basis.determinant(), (data.bones as Array).size(), str((data.bones as Array)[0]).left(300)])
 	var density := Rules.num("ragdoll.density", 1000.0)
-	var loose: Array = fx.get("loose", [])
+	var loose: Dictionary = fx.get("loose", {})
 	var own := sim == null
 	if own:
 		sim = PhysicalBoneSimulator3D.new()
@@ -161,6 +229,12 @@ static func start(skeleton: Skeleton3D, data: Dictionary, phys: Dictionary, push
 	sim.add_to_group(GROUP)
 	sim.set_meta("born", Time.get_ticks_msec())
 	var made := []
+	# each joint the death may let go is drawn by its own chance (flChance: the adult spider's sixteen have 0.2 and 0.06)
+	var gone := {}
+	for h in loose:
+		if randf() < float(loose[h]):
+			gone[int(h)] = true
+	sim.set_meta("loose", gone)
 	var by_number := {}   # the number in a bone's name -> the bone
 	for bi in skeleton.get_bone_count():
 		var parts := skeleton.get_bone_name(bi).split("_")
@@ -216,7 +290,7 @@ static func start(skeleton: Skeleton3D, data: Dictionary, phys: Dictionary, push
 		pb.angular_damp = float(phys.get("angular_damp", 0.0))
 		pb.gravity_scale = float(phys.get("gravity", 1.0))
 		var j: Dictionary = b.joint
-		var jt := int(j.get("type", -1)) if not j.is_empty() and not loose.has(int(j.get("hash", 0))) else -1
+		var jt := int(j.get("type", -1)) if not j.is_empty() and not gone.has(int(j.get("hash", 0))) else -1
 		# OURS (ragdoll.joints_loose, off): every joint a plain pin, its limits from the record
 		# left out (to compare with the record's cones and hinges; `joints`, when set, decides)
 		var pins: bool = Rules.flag("ragdoll.joints_loose", false) if joints < 0 else joints == 1
@@ -236,6 +310,7 @@ static func start(skeleton: Skeleton3D, data: Dictionary, phys: Dictionary, push
 		pb.joint_type = PhysicalBone3D.JOINT_TYPE_NONE
 		pb.set_meta("jt", jt)
 		pb.set_meta("j", j)
+		pb.set_meta("weld", b.get("weld", []))
 		pb.bone_name = skeleton.get_bone_name(idx)   # before it enters the tree: its joint asks for the bone at once
 		sim.add_child(pb)
 		pb.set_meta("quick", quick)
@@ -248,8 +323,9 @@ static func start(skeleton: Skeleton3D, data: Dictionary, phys: Dictionary, push
 		print("ragdoll: %d of %d bones stand at another number in the skeleton than in the record (%d names carry a number)" % [moved, made.size(), by_number.size()])
 	# OURS (ragdoll.mass_ratio_most; 0 leaves the masses as they come): no body lighter than the
 	# heaviest one divided by this. Joints between bodies of very unlike masses (the warg's:
-	# 0.25 and 51 kg) are hard for the engine to hold.
-	var ratio: float = mass_ratio if mass_ratio >= 0.0 else Rules.num("ragdoll.mass_ratio_most", 0.0)
+	# 0.25 and 51 kg) are hard for the engine to hold. At 10 no joint
+	# of the first two acts' foes opens by 0.1 m; without it a swarmer (205815) hung 2.6 m from its first body, a ball of 2 cm.
+	var ratio: float = mass_ratio if mass_ratio >= 0.0 else Rules.num("ragdoll.mass_ratio_most", 10.0)
 	if ratio > 0.0:
 		var top := 0.0
 		for pb in made:
@@ -404,6 +480,7 @@ static func start(skeleton: Skeleton3D, data: Dictionary, phys: Dictionary, push
 		for pb in made:
 			if is_instance_valid(pb):
 				_joint(pb, int(pb.get_meta("jt", -1)), pb.get_meta("j", {}))
+				_weld(pb, pb.get_meta("weld", []))
 		if say:
 			print("ragdoll: started %d ms after it was asked for" % (Time.get_ticks_msec() - int(sim.get_meta("born", 0))))
 		for pb in made:
@@ -451,7 +528,26 @@ static func start(skeleton: Skeleton3D, data: Dictionary, phys: Dictionary, push
 	return made.size()
 
 
-# A body's joint to the one before it, of the record's kind `jt` (0 a hinge, 1 a cone, 4 or 5 a
+# A body with no joint in the record, held fast to the one it touches (read(): "weld"), as they lie now.
+# OURS (ragdoll.weld, ragdoll.weld_gap): the record leaves out how the two halves of a trunk hang together (the spider's
+# thorax and abdomen, the knight's hip and chest: their solids overlap, neither hangs on the other's bone). What stands
+# farther off (the archer's quiver) falls by itself.
+static func _weld(pb: PhysicalBone3D, weld: Array) -> void:
+	if weld.is_empty() or not Rules.flag("ragdoll.weld", true) or float(weld[1]) > Rules.num("ragdoll.weld_gap", 0.05):
+		return
+	var other := pb.get_parent().get_node_or_null("pb_%d" % int(weld[0])) as PhysicalBone3D
+	if other == null:
+		return
+	var hold := Generic6DOFJoint3D.new()      # as it is made every way and turn is locked
+	hold.name = "Weld_%s" % pb.name
+	hold.top_level = true
+	pb.get_parent().add_child(hold)
+	hold.global_position = pb.global_position
+	hold.node_a = hold.get_path_to(other)
+	hold.node_b = hold.get_path_to(pb)
+
+
+# A body's joint to the one before it, of the record's kind `jt` (0 a hinge, 1 or 3 a cone, 4 or 5 a
 # pin; else none), made where the two bodies are now.
 # HYPOTHESIS (the hinge): the record's two revolute angles come in either order and often do
 # not hold 0 (10 and 45 degrees, 85 and 10), though its two frames meet in the pose at rest; so
@@ -464,14 +560,16 @@ static func start(skeleton: Skeleton3D, data: Dictionary, phys: Dictionary, push
 # range about the pose of death holds the record's range about the pose at rest.
 static func _joint(pb: PhysicalBone3D, jt: int, j: Dictionary) -> void:
 	var bend := 0.0
-	if (jt == 0 or jt == 1) and Rules.flag("ragdoll.limit_widen", true):
+	if jt in [0, 1, 3] and Rules.flag("ragdoll.limit_widen", true):
 		var other := pb.get_parent().get_node_or_null("pb_%d" % int(j.other)) as Node3D
 		if other != null:
 			var f1: Transform3D = j.frame1
 			var f2: Transform3D = j.frame
 			bend = (other.global_transform.basis.orthonormalized() * f1.basis).get_rotation_quaternion().angle_to(
 				(pb.global_transform.basis.orthonormalized() * f2.basis).get_rotation_quaternion())
-	if jt == 1:
+	# HYPOTHESIS (kind 3: snakes' spines, tails): a cone with a spring in it, as it alone has flLinearFrequencyHz,
+	# flAngularFrequencyHz and their damping; it has a cone angle of its own. The spring is not made
+	if jt == 1 or jt == 3:
 		pb.joint_type = PhysicalBone3D.JOINT_TYPE_CONE
 		pb.set("joint_constraints/swing_span", minf(rad_to_deg(float(j.cone) + bend), 180.0))
 		# OURS (ragdoll.twist_least, degrees): the least play of a cone's twist (0 on most joints)
