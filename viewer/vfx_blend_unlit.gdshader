@@ -48,6 +48,7 @@ uniform bool by_mask = true;              // ours (rule effects.blend_unlit_by_m
 uniform float motion = 1.0;               // ours (rule effects.blend_unlit_motion)
 uniform float distort_gain = 1.0;         // ours (rule effects.blend_unlit_distort)
 uniform float alpha_gain = 1.0;           // ours (rule effects.blend_unlit_alpha)
+uniform bool vertex_fade = true;          // ours (rule effects.vertex_fade): the mesh's vertices say how much of it shows (A9q)
 uniform float colour_gain = 1.0;          // ours (rule effects.blend_unlit_colour)
 
 void fragment() {
@@ -68,10 +69,10 @@ void fragment() {
 		vec3 c = along ? textureLod(gradient_edge, vec2(level, row), 0.0).rgb : texture(gradient, at).rgb;
 		c *= max(color_intensity, 0.0);
 		ALBEDO = c / max(1.0, max(c.r, max(c.g, c.b))) * tint.rgb * colour_gain;
-		ALPHA = clamp(level * alpha_brightness * (noise_gain ? 1.0 : alpha_noise) * tint.a * COLOR.a, 0.0, 1.0) * clamp(alpha_multiplier, 0.0, 1.0);
+		ALPHA = clamp(level * alpha_brightness * (noise_gain ? 1.0 : alpha_noise) * tint.a * (vertex_fade ? COLOR.a : 1.0), 0.0, 1.0) * clamp(alpha_multiplier, 0.0, 1.0);
 	} else {
 		float a = texture(mask_edge, at).r * n1 * n2 * alpha_brightness;
 		ALBEDO = texture(gradient_edge, at).rgb * color_intensity * colour_gain;
-		ALPHA = clamp(a * alpha_gain * COLOR.a, 0.0, 1.0);
+		ALPHA = clamp(a * alpha_gain * (vertex_fade ? COLOR.a : 1.0), 0.0, 1.0);
 	}
 }

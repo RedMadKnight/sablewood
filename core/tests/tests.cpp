@@ -1495,6 +1495,28 @@ static void test_nav_build() {
 	fade.width = 4, fade.height = 2, fade.rgba.assign(32, 200), fade.rgba[0] = 0;
 	game::soft_sheet(road, fade);
 	CHECK(road.alpha == game::AlphaMode::Blend && road.color.rgba == std::vector<uint8_t>({9, 8, 7, 0, 6, 5, 4, 200}));
+	// A9q: a fog's sheet is written with the alpha of its vertices; a solid one and a road's sheet are not
+	{
+		game::Mesh sheet;
+		sheet.material = 5, sheet.positions = {0, 0, 0, 1, 0, 0, 0, 1, 0}, sheet.indices = {0, 1, 2};
+		auto text = [&](bool by_vertex, game::AlphaMode mode, float shown) {
+			game::DrawMaterial d;
+			d.alpha = mode, d.by_vertex = by_vertex, d.shown = shown;
+			Bytes b = game::export_glb(game::Appearance(), {sheet}, {{5, d}});
+			return std::string(b.begin(), b.end());
+		};
+		sheet.colors = {0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255};
+		CHECK(!game::fades_by_vertex(sheet) && text(true, game::AlphaMode::Blend, -1).find("COLOR_0") == std::string::npos);
+		sheet.colors[3] = 0;
+		CHECK(game::fades_by_vertex(sheet));
+		std::string fog = text(true, game::AlphaMode::Blend, 0.65f);
+		CHECK(fog.find("COLOR_0") != std::string::npos && fog.find("sw_alpha") != std::string::npos);
+		CHECK(fog.find(std::string("\xff\xff\xff\x00\xff\xff\xff\xff", 8)) != std::string::npos);   // white, only the alpha is the file's
+		CHECK(text(false, game::AlphaMode::Blend, -1).find("COLOR_0") == std::string::npos && text(true, game::AlphaMode::Opaque, -1).find("COLOR_0") == std::string::npos);
+		game::MaterialParams mp;
+		mp.shader_name = "actor_transparent_pbr";
+		CHECK(game::shown_of(mp) == -1);
+	}
 	// W6z: a wall across the ground shuts the way, unless its instance has no say in the ways
 	solids[4] = {box(20, 0.6f, 4, 64)};
 	for (bool no_ways : {false, true}) {

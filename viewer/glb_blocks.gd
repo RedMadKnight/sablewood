@@ -40,6 +40,11 @@ func _import_post_parse(state: GLTFState) -> Error:
 	var textures: Array = state.get_textures()
 	var images: Array = state.get_images()
 	var all: Array = state.get_json().get("materials", [])
+	var faded := {}   # the materials of the surfaces with colours at their vertices
+	for mesh in state.get_json().get("meshes", []):
+		for part in mesh.get("primitives", []):
+			if (part.get("attributes", {}) as Dictionary).has("COLOR_0"):
+				faded[int(part.get("material", -1))] = true
 	for i in mini(all.size(), materials.size()):
 		var maps = (all[i].get("extras", {}) as Dictionary).get("sw_maps") if all[i].get("extras") is Dictionary else null
 		var m := materials[i] as BaseMaterial3D
@@ -47,6 +52,12 @@ func _import_post_parse(state: GLTFState) -> Error:
 		if m != null and all[i].get("extras") is Dictionary and float(all[i].extras.get("sw_soft", 0.0)) > 0.0:
 			m.proximity_fade_enabled = true
 			m.proximity_fade_distance = float(all[i].extras.sw_soft)
+		# how much of a see-through surface shows at each vertex (docs/07 A9q; the engine leaves this off by itself)
+		if m != null and faded.has(i):
+			m.vertex_color_use_as_albedo = Rules.flag("effects.vertex_fade", true)
+		# a fog shows its record's share of its picture (docs/07 A9q, HYPOTHESIS)
+		if m != null and all[i].get("extras") is Dictionary and all[i].extras.has("sw_alpha") and Rules.flag("effects.fog_alpha", true):
+			m.albedo_color.a *= float(all[i].extras.sw_alpha)
 		if not maps is Dictionary or m == null:
 			continue
 		if maps.has("rough"):

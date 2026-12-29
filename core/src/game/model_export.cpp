@@ -305,12 +305,13 @@ Bytes export_glb(const Appearance &a, const std::vector<Mesh> &meshes, const std
 			} else if (dm.alpha == AlphaMode::Blend) {
 				m.fields.emplace_back("alphaMode", json::make_string("BLEND"));
 			}
-			if (dm.soft_near > 0) {
+			for (auto &w : {std::make_pair("sw_soft", dm.soft_near > 0 ? dm.soft_near : -1), std::make_pair("sw_alpha", dm.shown)}) {
+				if (w.second < 0) continue;
 				json::Value *ex = nullptr;
 				for (auto &f : m.fields)
 					if (f.first == "extras") ex = &f.second;
 				if (!ex) m.fields.emplace_back("extras", json::make_object()), ex = &m.fields.back().second;
-				ex->fields.emplace_back("sw_soft", json::make_number(dm.soft_near));
+				ex->fields.emplace_back(w.first, json::make_number(w.second));
 			}
 			if (dm.double_sided) m.fields.emplace_back("doubleSided", json::make_bool(true));
 			if (dm.unlit) {
@@ -394,6 +395,12 @@ Bytes export_glb(const Appearance &a, const std::vector<Mesh> &meshes, const std
 			attrs.fields.emplace_back("TANGENT", json::make_int(int64_t(bin.add_accessor(m.tangents.data(), nv, 4, 5126, 16, 34962, "VEC4"))));
 		if (m.uv0.size() == nv * 2)
 			attrs.fields.emplace_back("TEXCOORD_0", json::make_int(int64_t(bin.add_accessor(m.uv0.data(), nv, 2, 5126, 8, 34962, "VEC2"))));
+		// A9q: how much of a see-through surface shows at each vertex. The colour is left white: it is not one on many of them.
+		if (auto d = draw.find(m.material); d != draw.end() && d->second.alpha == AlphaMode::Blend && d->second.by_vertex && fades_by_vertex(m)) {
+			std::vector<uint8_t> shown(nv * 4, 255);
+			for (size_t v = 0; v < nv; ++v) shown[v * 4 + 3] = m.colors[v * 4 + 3];
+			attrs.fields.emplace_back("COLOR_0", json::make_int(int64_t(bin.add_accessor(shown.data(), nv, 4, 5121, 4, 34962, "VEC4", nullptr, nullptr, true))));
+		}
 		bool skinned = skin >= 0 && m.joints.size() == nv * 4;
 		if (skinned) {
 			attrs.fields.emplace_back("JOINTS_0", json::make_int(int64_t(bin.add_accessor(m.joints.data(), nv, 4, 5123, 8, 34962, "VEC4"))));
@@ -1123,6 +1130,17 @@ bool is_grey(const RgbaImage &img) {
 	return true;
 }
 
+bool fades_by_vertex(const Mesh &m) {
+	if (m.positions.empty() || m.colors.size() / 4 != m.positions.size() / 3) return false;
+	for (size_t i = 3; i < m.colors.size(); i += 4)
+		if (m.colors[i] != 255) return true;
+	return false;
+}
+
+float shown_of(const MaterialParams &mp) {
+	return has(mp.shader_name, "actor_transparent") && has(mp.shader_name, "fog") ? named_scalar(mp, "Alpha Brightness Global", -1) : -1;
+}
+
 bool lies_softly(const std::string &sh) { return has(sh, "gsoft") && !has(sh, "dissolve"); }
 
 // (distance / d) ^ power is half where this much of a curve that is half at its middle is
@@ -1163,6 +1181,8 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 	if (auto t = mp.vector(MV_COLOR_GLOBAL_TINT)) d.tint = *t;
 	if (auto c = texture_rgba(st, defs, mp.texture(SLOT_COLOR))) d.color = std::move(*c), d.own_color = !d.color.rgba.empty();
 	d.shaped = mp.texture(SLOT_SHAPE_MASK) > 0;
+	d.shown = shown_of(mp);
+	d.by_vertex = d.alpha == AlphaMode::Blend;   // (not a sheet on the ground, A9p: the alpha of some of those is something else)
 	// A9e: an effect by its shader's name, or (HYPOTHESIS) by its record: the effects' way of colouring
 	// ("zSwitch Actor Color Method") with a shape mask and no colour texture. 278 materials of 20
 	// shaders with names of their own: the wandering death's skirt, Inarius's wings, steam, god rays.
@@ -1236,7 +1256,7 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 		e.alpha = value("Alpha Brightness Global", 1);
 		e.gain = value("Alpha Noise Multiplier", 1) * value("Alpha Shape-Noise Multiplier", 1);
 		e.intensity = value("Color Intensity", 1);
-		if (auto p = effect_picture(e); !p.rgba.empty()) d.color = std::move(p), d.painted = true, d.uv_scale = 1, d.alpha = AlphaMode::Blend;
+		if (auto p = effect_picture(e); !p.rgba.empty()) d.color = std::move(p), d.painted = d.by_vertex = true, d.uv_scale = 1, d.alpha = AlphaMode::Blend;
 	}
 	// 10 M11 (HYPOTHESIS): a hero's skin colour choice (see SkinTint).
 	if (hero_skin_tint.on && is_hero_skin_shader(d.shader)) apply_skin_tint(st, defs, mp, d.color);
@@ -1433,6 +1453,48 @@ bool has_mark_or_ground(SnoStore &st, const TypeDefs &defs, const Appearance &a)
 			} catch (const std::exception &) {
 				// (not stored here or unreadable: nothing is made of it)
 			}
+		}
+	return false;
+}
+
+bool has_faded_surface(SnoStore &st, const TypeDefs &defs, int32_t id) {
+	Bytes payload;
+	Appearance a = load_appearance(st, defs, id, payload);
+	std::vector<bool> blended(a.materials.size(), false);   // by what a part's material may be, in any look
+	std::map<int32_t, bool> known;
+	bool any = false;
+	for (size_t part = 0; part < a.materials.size(); ++part)
+		for (auto &l : a.materials[part].looks) {
+			if (l.material <= 0) continue;
+			auto k = known.find(l.material);
+			if (k == known.end()) {
+				bool b = false;
+				try {
+					if (auto rec = st.record(l.material)) {
+						RecordReader rr(defs);
+						rr.sno_name = [&](int32_t n) {
+							auto e = st.toc().by_id(n);
+							return e ? e->name : std::string();
+						};
+						auto mp = material_params(rr.read_record(*rec, st.record_format_hash(l.material)));
+						if (shown_of(mp) >= 0) return true;
+						DrawMaterial d;
+						shader_draw_mode(mp.shader_name, d);
+						b = d.alpha == AlphaMode::Blend || mp.texture(SLOT_SHAPE_MASK) > 0;
+					}
+				} catch (const std::exception &) {
+					// (not stored here or unreadable: nothing is made of it)
+				}
+				k = known.emplace(l.material, b).first;
+			}
+			if (k->second) blended[part] = true, any = true;
+		}
+	if (!any) return false;
+	for (size_t lod = 0; lod < a.lod_count(); ++lod)
+		for (auto &m : build_meshes(a, payload, lod, 0, nullptr)) {
+			auto &subs = a.chunks[size_t(m.chunk)].lods[std::min(lod, a.chunks[size_t(m.chunk)].lods.size() - 1)].sub_objects;
+			int32_t part = size_t(m.sub_object) < subs.size() ? subs[size_t(m.sub_object)].material : -1;
+			if (part >= 0 && size_t(part) < blended.size() && blended[size_t(part)] && fades_by_vertex(m)) return true;
 		}
 	return false;
 }
