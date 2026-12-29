@@ -32,6 +32,7 @@ extends Node
 const Rules = preload("res://viewer/rules.gd")
 const SignPanel = preload("res://viewer/sign_panel.gd")
 const Talks = preload("res://viewer/talks.gd")
+const Conditions = preload("res://viewer/quest_conditions.gd")   # the callbacks' own conditions
 const GameText = preload("res://viewer/game_text.gd")   # the game's text markup, made plain
 const Townsfolk = preload("res://viewer/townsfolk.gd")
 const Chains = preload("res://viewer/quest_chains.gd")   # the phase a quest starts in
@@ -48,8 +49,9 @@ var STAND_IN: float:      # s after which the server's messages of a phase are s
 var FORCE_AFTER: float:   # s a phase waits after its walk before auto takes its way on
 	get: return Rules.num("quests.force_after", 6.0)
 const TALKS := [10, 11]   # a conversation begins, and is over
-const USES := [32, 78]   # the player uses an actor (HYPOTHESIS for 78: its filters name a gizmo by its marker or its actor)
-const EVENT_NAMES := {0: "kill", 11: "conversation", 23: "buy an item", 32: "interact", 5: "come out", 45: "group fallen", 46: "group gone", 51: "within a distance", 78: "use", 36: "script message", 49: "enter world",
+const USES := [32, 78, 83]   # the player uses an actor (HYPOTHESIS for 78: its filters name a gizmo by its marker or its actor; for 83, a
+                             # sign is read: 70 of the gizmos its filters name in all quests are signs, kind 98)
+const EVENT_NAMES := {0: "kill", 11: "conversation", 23: "buy an item", 32: "interact", 5: "come out", 45: "group fallen", 46: "group gone", 51: "within a distance", 78: "use", 83: "read", 2: "attack", 8: "life within", 13: "each so many seconds", 21: "quest item had", 43: "walk ended", 53: "leave marker", 57: "power used", 71: "fight's area entered", 75: "enter subzone", 36: "script message", 49: "enter world",
 	50: "in area", 52: "reach marker", 60: "marker event", 72: "area event", 74: "phase start"}
 # subtitles: reading time (ours: the records' display times are not understood)
 var CHARS_PER_SECOND: float:
@@ -277,6 +279,12 @@ func _enter(uid: int) -> void:
 	_goods_asked(uid)
 	_message_waits = false
 	_own_started.clear()
+	_allowed_now.clear()
+	_life_told.clear()
+	_life_was.clear()
+	for a in _floored:      # (the phase went on by another way: nothing holds him up any more)
+		a.erase("life_floor")
+	_floored.clear()
 	var h := header()
 	print("quest: phase %d \"%s\"" % [uid, h])
 	var ts := Time.get_ticks_usec()
@@ -313,6 +321,8 @@ func _enter(uid: int) -> void:
 	for a in areas_now.duplicate():
 		if (areas_watched or int(a) != level_area) and current == uid:
 			_post(50, {"level_area": int(a)})
+		if current == uid:
+			_post(FIGHT_AREA, {"level_area": int(a)})
 	if current != uid:
 		return
 	if auto or opening:
@@ -343,6 +353,8 @@ func _find_target(uid: int, led_to) -> void:
 			if (not (cs.get("ptLink", []) as Array).is_empty()) != linked or target_key != "":
 				continue
 			for cb in cs.get("arCallbacks", []):
+				if not allowed(cb) or int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == LEFT_MARKER:
+					continue
 				var mk := _marker_of(cb)
 				if mk == "":
 					mk = _foe_mark(cb)
@@ -399,7 +411,7 @@ func _find_target(uid: int, led_to) -> void:
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			var mk3 := _marker_of(cb)
-			if int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and markers.has(mk3) and not ((markers[mk3].position as Vector3) in indicators):
+			if int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and markers.has(mk3) and allowed(cb) and not ((markers[mk3].position as Vector3) in indicators):
 				indicators.append(markers[mk3].position)
 	# where this phase waits for the player's own doing: a talk (11) or an interaction (32) with an
 	# actor. A click on that actor sends the hero there (hero.gd); _on_interacted then counts it.
@@ -410,7 +422,7 @@ func _find_target(uid: int, led_to) -> void:
 			for cb in cs.get("arCallbacks", []):
 				var ty := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
 				var mk2 := _marker_of(cb)
-				if (ty == 11 or ty in USES) and markers.has(mk2):
+				if (ty == 11 or ty in USES) and markers.has(mk2) and allowed(cb):
 					spots.append(markers[mk2].position)
 					things.append({"at": markers[mk2].position, "actor": int(markers[mk2].get("sno", -1)), "talk": not (ty in USES)})
 		hero.talk_spots = spots
@@ -549,6 +561,18 @@ func _time_told() -> bool:
 	for cs in phases[current].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			var type := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
+			if type == 13:      # each flTimeInterval seconds of the phase (as the small quests have it)
+				for f in cb.tScriptMessageMap.get("arEventFilters", []):
+					for pf in f.get("pMessageFilter", []):
+						if pf is Dictionary and pf.has("flTimeInterval"):
+							var n := int(_phase_time / maxf(float(pf.flTimeInterval), 0.1))
+							var had := int(counts.get(int(cb.dwUID), 0))
+							if n > had and had < int(cb.get("nNeeded", 1)):
+								counts[int(cb.dwUID)] = n
+								if n >= int(cb.get("nNeeded", 1)):
+									_post(-1, {})
+									return true
+				continue
 			if (type != 14 and type != 66) or int(counts.get(int(cb.dwUID), 0)) > 0:
 				continue
 			for f in cb.tScriptMessageMap.get("arEventFilters", []):
@@ -629,6 +653,8 @@ func _send(uid: int) -> void:
 				print("quest: %s stands at %s" % [who, (a.node as Node3D).position.snapped(Vector3.ONE * 0.1)])
 				if current == uid:
 					_post(52, {"marker": place, "who": who})
+				if current == uid:
+					_post(WALK_ENDED, {"marker": who})
 			hero.ambient.led.connect(there, CONNECT_REFERENCE_COUNTED)
 
 
@@ -802,7 +828,7 @@ var _foes_gone := {}         # actor -> places where one fell in this world, for
 
 
 # The events whose place may be told by an actor group: the hero comes to it (52, 60), uses it (32, 78), its mark (84).
-const PLACES_BY_GROUP := [11, 52, 60, 32, 78, 84]
+const PLACES_BY_GROUP := [11, 52, 60, 32, 78, 83, 84, 53]
 var _group_marks := {}      # "0x..." -> the markers ("set:id") that are of it
 var _group_sets := {}       # the sets looked through for a group: "group:set"
 
@@ -872,7 +898,10 @@ func _want_things(uid: int) -> void:
 	var want := []
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
-			if not (int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in USES) or int(counts.get(int(cb.dwUID), 0)) > 0 or _marker_of(cb) != "":
+			var type := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
+			if not (type in USES or type in [11, 52, 60]) or int(counts.get(int(cb.dwUID), 0)) > 0 or _marker_of(cb) != "":
+				continue
+			if not (type in USES) and ((cs.get("ptLink", []) as Array).is_empty() or not _placed_for(uid).is_empty()):
 				continue
 			for g in _place_groups(cb):
 				if not _monsters_asked.has("%d:%s" % [uid, g]):
@@ -880,14 +909,14 @@ func _want_things(uid: int) -> void:
 					want.append(g)
 			var actor := _actor_of(cb)
 			var name := String(storage.sno_info(actor).get("name", "")) if actor > 0 else ""
-			if name.begins_with("Carryable_") and last_target != Vector3.INF:
+			if type in USES and name.begins_with("Carryable_") and last_target != Vector3.INF:
 				markers["own:%d" % actor] = {"position": last_target, "name": name, "sno": actor}
 				print("quest: phase %d waits for the use of %s, which no layer places: it lies at %s (OURS)" % [uid, name, last_target.snapped(Vector3.ONE * 0.1)])
 				thing_wanted.emit(actor, last_target)
 				_find_target(uid, _led_now)
 	if not want.is_empty():
 		_monster_pending = true
-		print("quest: phase %d waits for the use of the groups %s, which nothing of stands" % [uid, str(want)])
+		print("quest: phase %d has to do with the groups %s, which nothing of stands" % [uid, str(want)])
 		groups_wanted.emit(want, false)
 
 
@@ -901,7 +930,7 @@ func things_placed(made: Array) -> void:
 		var mine := false
 		for g in a.get("groups", []):
 			if phases.has(current) and phases[current].get("arCallbackSets", []).any(func(cs): return cs.get("arCallbacks", []).any(func(cb):
-					return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in USES and g in _place_groups(cb))):
+					return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in PLACES_BY_GROUP and g in _place_groups(cb))):
 				_group_marks[g] = _group_marks.get(g, []) + [key]
 				mine = true
 		if mine:
@@ -1041,7 +1070,7 @@ func _own_talk() -> bool:
 		if (cs.get("ptLink", []) as Array).is_empty() and not ends:
 			continue
 		var open: Array = (cs.get("arCallbacks", []) as Array).filter(left)
-		if open.is_empty() or not open.all(func(cb): return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 11 and _marker_of(cb) == ""):
+		if open.is_empty() or not open.all(allowed) or not open.all(func(cb): return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 11 and _marker_of(cb) == ""):
 			continue
 		if sets.any(func(o): return o != cs and (o.get("arCallbacks", []) as Array).any(func(cb): return int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and left.call(cb))):
 			continue
@@ -1059,10 +1088,12 @@ func _own_talk() -> bool:
 # Event 18, an item obtained ("Zabierz ze zwłok Vani: ..."): no record says where the item lies. OURS: the thing used
 # in a phase that waits for an item gives it; and where a death led to that phase (9 of the 3750 quests: the key of the jailer
 # in Guulrahn, 449298 phase 119 -> 138), it was on the one who fell and comes to the bag with the rest he leaves.
+# (21 HYPOTHESIS: the same for a quest's own item; its one use that leads on is the lotus to be gathered, 589546 phase 158)
+const ITEM_HAD := [18, 21]
 func _hand_items() -> void:
 	for cs in phases[current].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
-			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) != 18 or int(counts.get(int(cb.dwUID), 0)) > 0:
+			if not (int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in ITEM_HAD) or int(counts.get(int(cb.dwUID), 0)) > 0:
 				continue
 			for f in cb.tScriptMessageMap.get("arEventFilters", []):
 				for pf in f.get("pMessageFilter", []):
@@ -1082,11 +1113,12 @@ func _has_item(sno: int) -> bool:
 func _items_had() -> bool:
 	for cs in phases[current].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
-			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 18 and int(counts.get(int(cb.dwUID), 0)) == 0:
+			var type := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
+			if type in ITEM_HAD and int(counts.get(int(cb.dwUID), 0)) == 0:
 				for f in cb.tScriptMessageMap.get("arEventFilters", []):
 					for pf in f.get("pMessageFilter", []):
 						if pf is Dictionary and _sno(pf.get("snoItem")) > 0 and _has_item(_sno(pf.snoItem)):
-							_post(18, {"item": _sno(pf.snoItem)})
+							_post(type, {"item": _sno(pf.snoItem)})
 							return true
 	return false
 
@@ -1112,6 +1144,16 @@ func _stand_in_messages(uid: int) -> void:
 			continue
 		for cb in cs.get("arCallbacks", []):
 			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			# Event 57, the hero uses a power (ScriptEventParamPower): those that lead on ask for a gesture (HRO_Emote_Help,
+			# 1478607 phase 251) or the town portal, which this game has not. OURS: taken as done, like a message.
+			if int(mm.get("eEventType", -1)) == POWER_USED and not (cs.get("ptLink", []) as Array).is_empty() and int(counts.get(int(cb.dwUID), 0)) == 0 \
+					and _actor_of(cb) <= 0 and allowed(cb):
+				print("quest: phase %d: a power the hero has not is taken as used (callback %d, OURS)" % [uid, int(cb.dwUID)])
+				counts[int(cb.dwUID)] = int(cb.get("nNeeded", 1))
+				_post(-1, {})
+				if current != uid:
+					return
+				continue
 			if int(mm.get("eEventType", -1)) != 36:
 				continue
 			for f in mm.get("arEventFilters", []):
@@ -1147,7 +1189,7 @@ func _force_on(uid: int) -> void:
 			if int(mm.get("eEventType", -1)) == 10 and int(counts.get(int(cb.dwUID), 0)) == 0 and _begins(cb):
 				_begin(cb, _marker_of(cb))
 				return
-			if int(mm.get("eEventType", -1)) != 11:
+			if int(mm.get("eEventType", -1)) != 11 or not allowed(cb):
 				continue
 			for f in mm.get("arEventFilters", []):
 				for pf in f.get("pMessageFilter", []):
@@ -1237,7 +1279,7 @@ func _post(type: int, params: Dictionary) -> void:
 	for cs in phases[current].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			var mm: Dictionary = cb.get("tScriptMessageMap", {})
-			if int(mm.get("eEventType", -1)) == type and _matches(mm, params):
+			if int(mm.get("eEventType", -1)) == type and _matches(mm, params) and allowed(cb):
 				counts[int(cb.dwUID)] = int(counts.get(int(cb.dwUID), 0)) + 1
 				asked = asked or storage.callback_watched(quest_id, int(cb.dwUID))
 				# Event 42 is no event of the world: it counts those of the phase's callbacks of dwFlags 4 (QD4a): the
@@ -1744,6 +1786,7 @@ func area_changed(left: Array, entered: Array, areas_of := Callable()) -> void:
 		if not (int(a) in areas_now):
 			areas_now.append(int(a))
 		_post(50, {"level_area": int(a)})
+		_post(FIGHT_AREA, {"level_area": int(a)})
 
 
 ## The small quest `small` stands at `at`, its own marker: a phase that waits for its end and names no marker leads there.
@@ -1897,6 +1940,13 @@ func _matches(mm: Dictionary, params: Dictionary) -> bool:
 				return false
 			if pf.has("snoQuest") and _sno(pf.snoQuest) != int(params.get("quest", -2)):
 				return false
+			if pf.has("flMaxValue") and params.has("life_range") and [float(pf.get("flMinValue", 0.0)), float(pf.flMaxValue)] != params.life_range:
+				return false
+			if pf.has("snoSubzone") and not (String((pf.snoSubzone if pf.snoSubzone is Dictionary else {}).get("name", "")) in params.get("zones", [])):
+				return false
+			# ScriptEventParamGizmoType: any gizmo of this kind (eActorGizmoType)
+			if String(pf.get("__type", "")).ends_with("ParamGizmoType") and int(pf.get("eType", -1)) != int(params.get("gizmo", -2)):
+				return false
 			if pf.has("szString") and String(pf.szString) != String(params.get("string", "\u0001")):
 				return false
 	return true
@@ -1941,6 +1991,10 @@ func _kill_posted(a: Dictionary) -> void:
 		_foe_marker_fell(actor, stood)
 		_spawner_fell(a)
 	var phase_was := current
+	if _waits_for(ATTACKED):      # (felled by one blow: he was attacked too)
+		_post(ATTACKED, {"actor": actor, "groups": groups, "marker": _placed_by(a)})
+	if _waits_for(LIFE_WITHIN):
+		_life_fell(a, {"actor": actor, "groups": groups, "marker": _placed_by(a)})
 	_post(0, {"actor": actor, "family": family, "groups": groups, "marker": _placed_by(a)})
 	if current != phase_was and current >= 0:
 		_hand_items()     # what the fallen one had on him: the jailer's key
@@ -2087,13 +2141,21 @@ func _on_interacted(a: Dictionary) -> void:
 			for cb in cs.get("arCallbacks", []):
 				var mm: Dictionary = cb.get("tScriptMessageMap", {})
 				var mk := _marker_of(cb)
-				if not (int(mm.get("eEventType", -1)) in USES) or not stands_at(a, mk):
+				if not (int(mm.get("eEventType", -1)) in USES) or not stands_at(a, mk) or not allowed(cb):
 					continue
 				if int(counts.get(int(cb.dwUID), 0)) == 0:
 					print("quest: the player interacted with %s" % String(markers[mk].name))
 					_hand_items()
 					_post(int(mm.eEventType), {"actor": _actor_of(cb), "marker": mk, "groups": _place_groups(cb)})
 					return
+	if _names_kind():      # any gizmo of a kind (ScriptEventParamGizmoType): told with its own
+		var rec = JSON.parse_string(storage.record_json(int(a.get("actor", -1))))
+		var kind := int(rec.get("eActorGizmoType", -1)) if rec is Dictionary else -1
+		var was := current
+		if kind >= 0:
+			_post(32, {"actor": int(a.get("actor", -1)), "gizmo": kind, "marker": _placed_by(a), "groups": _groups_of(a)})
+		if current != was:
+			return
 	var on_offer := _talks_of(a)
 	# a person of service (vendors.gd) opens its screen (ui_vendor.gd), unless a talk of a quest
 	# waits with them
@@ -2172,7 +2234,7 @@ func _talks_of(a: Dictionary) -> Array:
 			for cb in cs.get("arCallbacks", []):
 				var mm: Dictionary = cb.get("tScriptMessageMap", {})
 				var mk := _marker_of(cb)
-				if int(mm.get("eEventType", -1)) != 11 or not stands_at(a, mk):
+				if int(mm.get("eEventType", -1)) != 11 or not stands_at(a, mk) or not allowed(cb):
 					continue
 				for f in mm.get("arEventFilters", []):
 					for pf in f.get("pMessageFilter", []):
@@ -2215,6 +2277,188 @@ func _exit_tree() -> void:
 		choices.emit("", [], [])
 
 
+# ---- QD4m: a callback's own condition, and events the runner sees for itself ----
+
+var progress := Callable()      # -> the quests' progress as the conditions ask for it (the prologue's); else this quest's alone
+var zones := Callable()         # -> names of the subzones the hero stands in (the prologue's)
+var _allowed_now := {}          # callback -> [msec, whether its condition let it count]
+
+## Whether the callback's own condition lets it count now; what cannot be told does (quest_conditions.gd).
+func allowed(cb: Dictionary) -> bool:
+	var c := Conditions.of(cb)
+	if c <= 0:
+		return true
+	var uid := int(cb.get("dwUID", -1))
+	var had: Array = _allowed_now.get(uid, [])
+	if not had.is_empty() and Time.get_ticks_msec() - int(had[0]) < 250:
+		return had[1]
+	var facts := {"world": world, "progress": progress.call(current) if progress.is_valid() else {quest_id: [2, current, counts]}}
+	var beside = get("main")      # (a small quest: the quests stand as the main one's play has them)
+	if beside != null and is_instance_valid(beside) and beside.progress.is_valid():
+		facts.progress = beside.progress.call(beside.current)
+		facts.progress[quest_id] = [2, current, counts]
+	if hero != null and is_instance_valid(hero) and float(hero.get("life_max") if hero.get("life_max") != null else 0.0) > 0.0:
+		facts["life"] = float(hero.life) / float(hero.life_max)
+	if items != null and items.has_method("class_index"):
+		facts["class"] = int(items.class_index(inventory.class_sno if inventory != null and inventory.get("class_sno") != null else -1))
+	var yes: bool = Conditions.holds(c, facts) != false
+	if had.is_empty() or bool(had[1]) != yes:
+		print("quest: phase %d: callback %d %s (condition %d)" % [current, uid, "may count" if yes else "does not count", c])
+	_allowed_now[uid] = [Time.get_ticks_msec(), yes]
+	return yes
+
+
+func _waits_for(type: int) -> bool:
+	return phases.has(current) and phases[current].get("arCallbackSets", []).any(func(cs): return cs.get("arCallbacks", []).any(func(cb):
+		return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == type and int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1))))
+
+
+func _names_kind() -> bool:
+	return phases.has(current) and phases[current].get("arCallbackSets", []).any(func(cs): return cs.get("arCallbacks", []).any(func(cb):
+		return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 32 and (cb.tScriptMessageMap.get("arEventFilters", []) as Array).any(func(f):
+			return (f.get("pMessageFilter", []) as Array).any(func(pf): return pf is Dictionary and String(pf.get("__type", "")).ends_with("ParamGizmoType")))))
+
+
+# HYPOTHESES, from the filters each event carries and from the ways out that stand beside it:
+#   2   an actor, a group or the one of a marker is attacked (beside a trigger of the same way on: 535877 phase 137)
+#   8   an actor's life comes within flMinValue to flMaxValue per cent (73 in the chains' quests: of one boss 0 to
+#       75, 50 and 25, or 60 to 80 and 25 to 40; only 7 lead on)
+#   43  the person of a marker has ended his way (Eru to be followed, 1478574 phase 59, beside "448 comes to 461")
+#   53  the hero is not, or no longer, within a marker's reach (52 turned round). OURS: one who was never within has left too
+#   71  the area of a boss's fight is entered (World, LevelArea ..._BossArena, beside its trigger; 72 is the area left)
+#   75  the hero comes into a subzone (525526 phase 0, "go to Firebreak Manor": Scos_Estate)
+const ATTACKED := 2
+const LIFE_WITHIN := 8
+const WALK_ENDED := 43
+const LEFT_MARKER := 53
+const POWER_USED := 57
+const FIGHT_AREA := 71
+const INTO_ZONE := 75
+var _life_told := {}      # [who, range] -> told in this phase
+var _life_was := {}       # the same -> his life in per cent when last looked at
+var _floored := []        # those whose life this phase holds up
+
+# Four times a second: those of these events that are a state of the world. True when the phase went on by one.
+func _looked() -> bool:
+	var uid := current
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var type := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
+			if not (type in [ATTACKED, LIFE_WITHIN, LEFT_MARKER, INTO_ZONE]) or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)) or not allowed(cb):
+				continue
+			match type:
+				INTO_ZONE:
+					if zones.is_valid():
+						_post(type, {"zones": zones.call()})
+				LEFT_MARKER:
+					_look_left(cb)
+				_:
+					_look_life(type, cb, not (cs.get("ptLink", []) as Array).is_empty())
+			if current != uid:
+				return true
+	return false
+
+
+func _look_left(cb: Dictionary) -> void:
+	var mk := _marker_of(cb)
+	if not markers.has(mk):
+		return
+	var at: Vector3 = markers[mk].position
+	if Vector2(hero.position.x - at.x, hero.position.y - at.y).length() > reach_of(String(markers[mk].name)):
+		_post(LEFT_MARKER, {"marker": mk, "groups": _group_marks.keys().filter(func(g): return mk in _group_marks[g])})
+
+
+# The living an event of 2 or 8 is about: by actor, by group, or placed by the marker.
+func _living(cb: Dictionary) -> Array:
+	var amb = hero.get("ambient") if hero != null else null
+	if amb == null or not is_instance_valid(amb):
+		return []
+	for f in cb.tScriptMessageMap.get("arEventFilters", []):
+		for pf in f.get("pMessageFilter", []):
+			if pf is Dictionary and pf.get("gbidActorGroup") != null:
+				return group_living(pf.gbidActorGroup) if not Game.busy else []
+	var mk := _marker_of(cb)
+	var actor := int(markers[mk].get("sno", -1)) if markers.has(mk) else _actor_of(cb)
+	return amb.actors.filter(func(a): return actor > 0 and int(a.get("actor", -1)) == actor and not a.get("dead", false) and not a.get("held", false) \
+		and is_instance_valid(a.get("node")) and (not markers.has(mk) or _placed_by(a) == mk))
+
+
+func _look_life(type: int, cb: Dictionary, leads: bool) -> void:
+	var range_of := _life_range(cb)
+	if type == LIFE_WITHIN and range_of.is_empty():
+		return
+	# (the hero's own life: 2418726 phase 468)
+	if type == LIFE_WITHIN and _of_player(cb):
+		if float(hero.get("life_max") if hero.get("life_max") != null else 0.0) > 0.0:
+			_told_life(cb, hero.get_instance_id(), 100.0 * float(hero.life) / float(hero.life_max), {})
+		return
+	for a in _living(cb):
+		var whole: float = hero.ambient.life_of(a)
+		if whole <= 0.0:
+			continue
+		var share := 100.0 * float(a.get("life", whole)) / whole
+		var who := {"actor": int(a.actor), "groups": a.get("actor_groups", []), "marker": _placed_by(a)}
+		var id := (a.node as Object).get_instance_id()
+		var was := current
+		if type == ATTACKED:
+			if share < 100.0 and not _life_told.has([id, ATTACKED]):
+				_life_told[[id, ATTACKED]] = true
+				_post(type, who)
+		else:
+			# OURS: he does not fall by a blow that would carry him past what the phase goes on by
+			if leads and float(range_of[1]) > 0.0 and float(range_of[1]) < 100.0:
+				if share > float(range_of[1]) + 0.01:
+					a["life_floor"] = whole * float(range_of[1]) / 100.0
+					if not _floored.any(func(o): return is_same(o, a)):
+						_floored.append(a)
+				else:
+					a.erase("life_floor")
+			_told_life(cb, id, share, who)
+		if current != was:
+			return
+
+
+static func _life_range(cb: Dictionary) -> Array:
+	for f in cb.get("tScriptMessageMap", {}).get("arEventFilters", []):
+		for pf in f.get("pMessageFilter", []):
+			if pf is Dictionary and pf.has("flMaxValue"):
+				return [float(pf.get("flMinValue", 0.0)), float(pf.flMaxValue)]
+	return []
+
+
+func _of_player(cb: Dictionary) -> bool:
+	return cb.tScriptMessageMap.get("arEventFilters", []).any(func(f): return f.get("pMessageFilter", []).any(func(pf):
+		return pf is Dictionary and String(pf.get("__type", "")).ends_with("ParamPlayer")))
+
+
+# Event 8 is told once for each actor and range in a phase: three of a kind are asked for by one callback (496526 phase 0,
+# nNeeded 3), and a boss has several ranges in one phase (574680 phase 52: 60 to 80, 25 to 40). OURS: a range a single blow
+# carried him over is told too.
+func _told_life(cb: Dictionary, id: int, share: float, who: Dictionary) -> void:
+	var r := _life_range(cb)
+	var key := [id, r[0], r[1]]
+	var before: float = _life_was.get(key, 100.0)
+	_life_was[key] = share
+	if _life_told.has(key) or share > r[1] + 0.01 or (share < r[0] and before <= r[1]):
+		return
+	_life_told[key] = true
+	var p := who.duplicate()
+	p["life_range"] = r
+	_post(LIFE_WITHIN, p)
+
+
+# One that has fallen went through all the ranges below what he had.
+func _life_fell(a: Dictionary, who: Dictionary) -> void:
+	var uid := current
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == LIFE_WITHIN and not _life_range(cb).is_empty() and not _of_player(cb) \
+					and is_instance_valid(a.get("node")):
+				_told_life(cb, (a.node as Object).get_instance_id(), 0.0, who)
+				if current != uid:
+					return
+
+
 func _process(_dt: float) -> void:
 	# the installed voice's language, for the lines' lengths: found once, on the worker
 	if VoiceLines.language < 0 and not VoiceLines.finding and storage != null:
@@ -2251,6 +2495,8 @@ func _process(_dt: float) -> void:
 			return
 		if inventory != null and _items_had():
 			return
+		if _looked():
+			return
 		if _message_waits and _own_doing(current):
 			_stand_in_messages(current)
 			return
@@ -2271,7 +2517,7 @@ func _process(_dt: float) -> void:
 				continue
 			if type == 50 and tile_areas is Array and _look51 <= 0.0 and int(counts.get(int(cb.dwUID), 0)) == 0 and _at_unplaced_area(cb, at):
 				return
-			if type != 52 and type != 60 and type != 11 and type != 32 and type != 10:
+			if type != 52 and type != 60 and type != 11 and not (type in USES) and type != 10 or not allowed(cb):
 				continue
 			var mk := _marker_of(cb)
 			if mk == "" and (type == 52 or type == 60) and not placed_markers.is_empty() and int(counts.get(int(cb.dwUID), 0)) == 0:
@@ -2303,12 +2549,12 @@ func _process(_dt: float) -> void:
 			# A talk and an interaction are the player's own doing (a click on the actor, _on_interacted).
 			# Only a hero that walks by himself (--auto, the opening's scripted walk) does them on
 			# arrival within TALK of the actor: ours, in place of the click.
-			if (type == 32 or type == 11) and not (auto or opening):
+			if (type in USES or type == 11) and not (auto or opening):
 				continue
-			if type == 32 and d <= TALK and int(counts.get(int(cb.dwUID), 0)) == 0:
+			if type in USES and d <= TALK and int(counts.get(int(cb.dwUID), 0)) == 0:
 				print("quest: interact with %s" % String(m.name))
 				var actor := _actor_of(cb)
-				_post(32, {"actor": actor, "marker": mk})
+				_post(type, {"actor": actor, "marker": mk})
 				# A door (DoorGizmoData): open it (A.1)
 				if hero != null and "ambient" in hero and hero.ambient != null and hero.ambient.has_method("open_door_at"):
 					hero.ambient.open_door_at(m.position)
