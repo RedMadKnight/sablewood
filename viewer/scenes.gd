@@ -5907,6 +5907,9 @@ func _bodies_add(items: Array) -> void:
 	if items.is_empty() or hero == null or ambient == null or not ("bodies" in hero):
 		return
 	bodies_here().add(items)
+	var lie: Array = ambient.felled.list()      # what was broken here before this part of the world was left
+	if not lie.is_empty():
+		bodies.wake_saved(lie)
 
 
 func bodies_here() -> Node:

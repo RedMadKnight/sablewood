@@ -312,6 +312,7 @@ func _enter(uid: int) -> void:
 	_read_talks.clear()
 	counts.clear()
 	_phase_time = 0.0
+	_phase_since = Felled.now()
 	_goods_asked(uid)
 	_message_waits = false
 	_own_started.clear()
@@ -1966,6 +1967,21 @@ func _awaited_foes() -> Array:
 				if int(a.get("actor", -1)) == actor and not a.get("dead", false) and a.get("node") != null and is_instance_valid(a.node):
 					out.append(a.node.position)
 	return out
+
+
+## Whether the phase waits for a death that may be this actor's, and it fell (at `when`) before the phase began: it is wanted
+## alive again (felled.gd). A kill that names no actor (a family, a group) may be anyone's.
+const Felled = preload("res://viewer/felled.gd")
+var _phase_since := 0.0
+func asks_death_of(actor: int, when: float) -> bool:
+	if when >= _phase_since:
+		return false
+	for cs in phases.get(current, {}).get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var type := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
+			if (type == 0 or type in GROUP_FELL) and int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)) and _actor_of(cb) in [-1, 0, actor]:
+				return true
+	return false
 
 
 func _matches(mm: Dictionary, params: Dictionary) -> bool:

@@ -705,6 +705,9 @@ func _systems() -> void:
 	print("\n== the whole file ==")
 	var game_slot: String = SaveGame.create(hero_part)
 	SaveGame.load(game_slot)
+	# (felled above by the program's clock, before there was a save: here by this save's own, felled.gd now)
+	made["objects"].felled = Ambient.Felled.new()
+	made["objects"].actors[2]["died_at"] = Ambient.Felled.now()
 	for name in made:
 		SaveGame.attach(name, made[name], false)
 	SaveGame.attach_account("purse", inv.purse(), false)

@@ -618,6 +618,7 @@ func _opening() -> void:
 		population = Population.new()
 		add_child(population)
 		population.zone_entered.connect(_zone_layers)
+		SaveGame.attach("population", population)   # its groups that were killed
 	population.tiles = func(): return tiles.get("chunks", [])
 	population.begin(view, func(): return runner.areas_now if runner != null and is_instance_valid(runner) else [],
 		func(): return view.hero == null or not bool(view.hero.get("controlled")))
@@ -2346,6 +2347,10 @@ func _run_quest(first := false) -> void:
 	runner.world_wanted.connect(_on_world_wanted)
 	runner.monster_wanted.connect(_on_monster_wanted)
 	runner.foe_fell.connect(_on_foe_fell)
+	if view.ambient != null:
+		view.ambient.brings_back = func(who: int, when: float): return runner != null and is_instance_valid(runner) and runner.asks_death_of(who, when)
+		if not view.ambient.still_felled.is_connected(_on_still_felled):
+			view.ambient.still_felled.connect(_on_still_felled)
 	runner.thing_wanted.connect(func(actor, at): view.place_foe(actor, at, 0, Callable()))
 	runner.groups_wanted.connect(_on_groups_wanted)
 	runner.encounter_wanted.connect(_on_encounter_wanted)
@@ -3030,6 +3035,12 @@ func _progress(phase: int) -> Dictionary:
 			had[int(id)] = 1
 		d[int(ms)] = [0, -1, had]
 	return d
+
+
+# One who fell before lies in a part of the world read again: what stood by him (W3g) goes there too.
+func _on_still_felled(who: int, at: Vector3) -> void:
+	if runner != null and is_instance_valid(runner):
+		runner._foe_marker_fell(who, at)
 
 
 func _on_foe_fell(marker_set: int, marker: int) -> void:
