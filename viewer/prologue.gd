@@ -4114,6 +4114,10 @@ func _world_stands() -> void:
 	_world_wait = 0.0
 	if view != null and is_instance_valid(view) and view.has_method("warm_spawners"):
 		view.warm_spawners()
+		for g in tiles.get("portals", []):
+			if g.get("made", false):
+				print("prologue: these tiles hold no way out: a portal back stands at %s (OURS)" % (g.position as Vector3).snapped(Vector3.ONE * 0.1))
+				view.place_foe(int(g.sno), g.position, 0, Callable())
 	var w := _enter_event
 	_enter_event = -1
 	if w > 0 and runner != null and is_instance_valid(runner):

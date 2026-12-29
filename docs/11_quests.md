@@ -75,6 +75,8 @@ An end phase can hold several sets. The one that gives the quest's reward (`bGiv
 
 **QD4r. A person passes a named place of their path (event 9).** The filters name the person's marker and a string. The marker's `ptMarkerLinks` name splines (`eType` 14, `ptBase[0].arBakedSplineNodes[]`, places from the spline's own marker), in the order they are gone along; a node's `szName` is the hash of its name (small letters, h * 33 + c). 553247 phase 84: Nafain's wolf (555284:102) goes by "Wolf_Wait_001", "_002" and "_003" to "End Point", 155 m. OURS, for the game's server does it: the person sets out as the phase begins, stands at each named place until the hero is as near as the phase's event 51 about them asks (4 m there), and waits on the way for one who falls behind (`path_walk.gd`, `quests.path_*`). What the nodes' other fields mean is not known.
 
+**QD4s. A foe who sleeps.** 895240 (the Amalgam of Rage) stands at its marker (895207:158) from the first phase on, but only phase 123 looks at its life (event 8, down to 25 per cent); a message "..._Awaken_Amalgam" leads to that phase and "..._Amalgam_Fled" ends it. OURS, for the server's script does it: a foe whose marker a later phase of a small quest names in an event 8 keeps the peace until that phase, does not fall below what it asks for, and is gone once the quest is over (`side_quests.gd` _sleepers).
+
 Not told: 17 (1907899) and 91 (1478540); 7, 12, 22, 33, 54, 80 and 82 lead nowhere in the chains.
 
 *Groups nothing names.* A place, a talk or a use may be told by a group that only a marker set of no scene holds (`0x1028ac18`, 2401788 phase 227). OURS: that set is put down where the phase before led, unturned, as for a foe (QD4h, QD4i), and its spawners are asked.

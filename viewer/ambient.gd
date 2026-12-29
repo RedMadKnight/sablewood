@@ -1797,6 +1797,16 @@ signal still_felled(actor: int, at: Vector3)
 const RANK_BOSS := 4                 # ptMonsterData.eOverriddenMonsterRarity of a boss
 
 
+## One who leaves the scene without falling (a foe who flees): no death, no spoils.
+func goes(a: Dictionary) -> void:
+	a.dead = true
+	a.radius = 0.0
+	a.walk = false
+	a.path = PackedVector3Array()
+	if is_instance_valid(a.get("node")):
+		(a.node as Node3D).visible = false
+
+
 # One whose part of the world is read again, or a save's: its body is gone, as after the game's fade.
 func _stays_felled(a: Dictionary) -> bool:
 	if a.get("dead", false) or a.has("put") or not felled.lies(int(a.get("actor", -1)), a.get("home", Vector3.ZERO), brings_back):

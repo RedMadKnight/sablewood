@@ -30,6 +30,10 @@ class Folk extends Node:
 	var doors := {}
 	func open_door_at(_at: Vector3) -> bool:
 		return false
+	func life_of(a: Dictionary) -> float:
+		return a.life_max
+	func goes(a: Dictionary) -> void:
+		a.dead = true
 
 
 class Hero extends Node3D:
@@ -283,6 +287,32 @@ func _run() -> void:
 	p[2].interacted.emit(lever)
 	await _frames(4)
 	ok(p[0].current == 1, "the second use ends it")
+	# a foe who stands there from the start, and whose life a later phase looks at
+	var life := cb(8, [flt("MarkerHandle", {"tMarkerHandle": {"snoMarkerSet": {"sno": 600, "name": ""}, "nID": 7}}), flt("FloatRangeEntered", {"flMinValue": 0.0, "flMaxValue": 25.0})])
+	store.records[203] = quest([phase(0, 2, [way([says("wake")], 1)]), phase(1, 0, [way([life]), way([says("fled")], 2)]), phase(2, 4, [way([cb(74)])])])
+	store.records[103] = quest([phase(0, 2, [way([done_of(203)], 1)]), phase(1, 4, [way([says("never")])])])
+	marks = {"600:3": {"position": Vector3(1, 0, 0), "sno": 203, "name": "q"}, "600:7": {"position": Vector3(5, 0, 0), "sno": 88, "name": "foe"}}
+	p = await _play(store, 103, marks)
+	q = p[1].sides.get(203)
+	var beast := {"actor": 88, "node": Node3D.new(), "life": 100.0, "life_max": 100.0, "home": Vector3(5, 0, 0), "player": true}
+	p[3].add_child(beast.node)
+	beast.node.position = Vector3(5, 0, 0)
+	p[3].actors.append(beast)
+	q.set_process(false)
+	q._sent = true
+	q._process(1.0)
+	ok(q.current == 0 and beast.get("peace", false), "a foe whose life a later phase looks at keeps the peace")
+	q._sent = false
+	q._process(100.0)
+	q._process(1.0)
+	ok(q.current == 1 and not beast.has("peace") and float(beast.get("life_floor", 0.0)) == 25.0, "in that phase he wakes, and falls no lower than it asks")
+	q._process(100.0)
+	ok(q.current == 1 and not q._sent, "the message waits for his life")
+	beast.life = 25.0
+	q._process(1.0)
+	q._process(100.0)
+	await _frames(3)
+	ok(p[0].current == 1 and beast.get("dead", false) and not beast.has("life_floor"), "then the quest goes on and he is gone")
 	_end()
 
 

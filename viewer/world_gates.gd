@@ -381,9 +381,19 @@ static func read_tiles(storage, world: int, seed: int, length: int, named := [],
 			if not (out.markers as Dictionary).has(key):
 				out.markers[key] = {"position": at * (m.position as Vector3), "sno": int(m.sno), "name": String(storage.sno_info(int(m.sno)).get("name", ""))}
 	out["start"] = entry(out)
+	if out.portals.is_empty() and out.start != Vector3.INF and Rules.flag("world.way_back", true):
+		out.portals.append(way_back(out.start))
 	out["end"] = end_room(out)
 	_name_areas(storage, out)
 	return out
+
+
+## OURS: the way out of tiles that hold none, at their start: the Amalgam's room 559283 (world 522988) is one of two that
+## belong together, and the portal stands in the other. `made`: no marker places it, the prologue puts the portal there.
+const PORTAL_ACTOR := 152702      # Portal_Dungeon_Generic
+static func way_back(at: Vector3) -> Dictionary:
+	return {"sno": PORTAL_ACTOR, "set": -1, "id": -1, "position": at, "condition": -1, "layers_if": [], "world": -1, "world_to_choose": WORLD_CAME_FROM,
+		"entrance_to_find": 0, "portal_type": -1, "groups": [], "radius": Rules.num("world.portal_reach", 1.5), "made": true}
 
 
 ## The cells beyond the quests' rooms that a named layer of theirs has actors in, where that layer has a name of its own:

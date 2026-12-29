@@ -158,6 +158,7 @@ func _drop(id: int) -> void:
 	var s = sides.get(id)
 	sides.erase(id)
 	if s != null and is_instance_valid(s):
+		s.over()
 		s.current = -1
 		s.queue_free()
 
@@ -565,7 +566,7 @@ class Side extends "res://viewer/quest_runner.gd":
 		dt = _gone
 		_gone = 0.0
 		_in_phase += dt
-		for step in [_boss_turns, _time_passes, _reached, _inside]:
+		for step in [_sleepers, _boss_turns, _time_passes, _reached, _inside]:
 			var uid := current
 			step.call()
 			if current != uid or current < 0:
@@ -636,6 +637,94 @@ class Side extends "res://viewer/quest_runner.gd":
 					_keep()
 					_post(-1, {})
 					return
+
+	# A foe of a marker whose life a phase looks at (event 8: 895240 phase 123, the Amalgam's down to 25 per cent), though he
+	# stands there from the first phase on. OURS (the server's script wakes him: "..._Awaken_Amalgam" leads to that phase): he
+	# keeps the peace till a phase with such an event is come to, does not fall below what it asks for, and once it is told
+	# and the quest is over he is gone ("..._Amalgam_Fled").
+	const LIFE := 8
+	var _watched = null        # marker -> [phases whose event 8 names it]; null: not looked for
+	var _fled := {}            # marker -> the foe whose event was told
+
+	func _sleepers() -> void:
+		if _watched == null:
+			_watched = {}
+			for u in phases:
+				for cs in phases[u].get("arCallbackSets", []):
+					for cb in cs.get("arCallbacks", []):
+						if _type(cb) == LIFE and _marker_of(cb) != "" and not _life_range(cb).is_empty():
+							(_watched.get_or_add(_marker_of(cb), []) as Array).append(u)
+		if _watched.is_empty():
+			return
+		var ahead := _phases_ahead(current)
+		for mk in _watched:
+			var foe := _foe_of(mk)
+			if foe.is_empty():
+				continue
+			var sleeps: bool = not (current in _watched[mk]) and _watched[mk].any(func(u): return u in ahead) and not _fled.has(mk)
+			if sleeps:
+				if not foe.get("peace", false):
+					foe["peace"] = true
+					foe["side_sleeps"] = quest_id
+					print("side quest: %d: %s keeps the peace till phase %s (OURS)" % [quest_id, mk, str(_watched[mk])])
+			elif int(foe.get("side_sleeps", -1)) == quest_id:
+				foe.erase("side_sleeps")
+				foe.erase("peace")
+				print("side quest: %d: %s wakes" % [quest_id, mk])
+			var whole: float = hero.ambient.life_of(foe)
+			if sleeps or whole <= 0.0:
+				continue
+			for cb in _callbacks():
+				if _type(cb) != LIFE or _had(cb) or _marker_of(cb) != mk or _life_range(cb).is_empty():
+					continue
+				var most: float = whole * _life_range(cb)[1] / 100.0
+				foe["life_floor"] = most
+				if float(foe.get("life", whole)) <= most + 0.01:
+					print("side quest: %d: %s is down to %.0f of his %.0f life" % [quest_id, mk, float(foe.life), whole])
+					_fled[mk] = foe
+					_count(cb)
+					_keep()
+					_post(-1, {})
+					return
+
+	func _foe_of(mk: String) -> Dictionary:
+		if markers.has(mk):
+			for a in _standing(int(markers[mk].get("sno", -1))):
+				if _placed_by(a) == mk:
+					return a
+		return {}
+
+	# The phases that may still come, without the ways of a hero who left.
+	func _phases_ahead(uid: int) -> Array:
+		var line := [uid]
+		var i := 0
+		while i < line.size():
+			for cs in phases.get(line[i], {}).get("arCallbackSets", []):
+				if cs.get("arCallbacks", []).any(func(cb): return _type(cb) == LEFT_AREA):
+					continue
+				for l in cs.get("ptLink", []):
+					if not (int(l.dwDestinationPhaseUID) in line):
+						line.append(int(l.dwDestinationPhaseUID))
+			i += 1
+		line.erase(uid)
+		return line
+
+	## The quest is over, done or dropped: nobody sleeps for it any more, and those who fled are gone.
+	func over() -> void:
+		var amb = hero.get("ambient") if hero != null and is_instance_valid(hero) else null
+		if amb == null or not is_instance_valid(amb):
+			return
+		for a in amb.actors:
+			if int(a.get("side_sleeps", -1)) == quest_id:
+				a.erase("side_sleeps")
+				a.erase("peace")
+		for mk in _fled:
+			var a: Dictionary = _fled[mk]
+			a.erase("life_floor")
+			if not a.get("dead", false) and is_instance_valid(a.get("node")) and amb.has_method("goes"):
+				print("side quest: %d: %s flees (OURS)" % [quest_id, mk])
+				amb.goes(a)
+		_fled = {}
 
 	# Events 13, 14 and 66 (see the head).
 	func _time_passes() -> void:
@@ -817,12 +906,14 @@ class Side extends "res://viewer/quest_runner.gd":
 	# Whether something the phase wants dead (events 0, 45 and 46) lives in the scene.
 	func _something_lives() -> bool:
 		for cb in _callbacks():
+			if _type(cb) == LIFE and not _had(cb) and not _foe_of(_marker_of(cb)).is_empty():
+				return true
 			if not (_type(cb) == 0 or _type(cb) in GROUP_FELL or _type(cb) == 36 and _actor_of(cb) > 0):
 				continue
 			if _actor_of(cb) > 0 and not _standing(_actor_of(cb)).is_empty():
 				return true
 			for pf in _filters(cb.tScriptMessageMap):
-				if pf.has("gbidActorGroup") and not group_living(pf.gbidActorGroup).is_empty():
+				if pf.has("gbidActorGroup") and group_living(pf.gbidActorGroup).any(func(a): return not a.has("side_sleeps")):
 					return true
 		return false
 
