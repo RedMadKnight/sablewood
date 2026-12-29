@@ -100,6 +100,8 @@ func _fights(view, f: Dictionary) -> bool:
 		return false
 	var now := Time.get_ticks_msec() * 0.001
 	if now < float(f.get("swings_till", 0.0)):
+		if player.has_animation("ready") and not player.is_playing():
+			view.ambient._play(a, "ready")
 		return true
 	var node := a.node as Node3D
 	var foe := {}
@@ -116,20 +118,37 @@ func _fights(view, f: Dictionary) -> bool:
 	if foe.is_empty():
 		if f.has("foe"):
 			f.erase("foe")
+			_draw(a, false)
 			view.ambient._play(a, "idle")
 		return false
 	f["foe"] = foe
+	_draw(a, true)
 	var gap := near - float(a.get("radius", 0.0)) - float(foe.get("radius", 0.0))
 	var cool: Dictionary = f.get_or_add("cool", {})
-	var can: Array = (ally.blows as Array).filter(func(b): return float(b.reach) >= gap and now >= float(cool.get(int(b.power), 0.0)) and player.has_animation(String(b.slot)))
-	if can.is_empty():
+	# the next blow is chosen beforehand and he goes near enough for it (as a foe does: combat.gd _pick_attack), else one
+	# who can strike from afar would never use his blade
+	var b: Dictionary = f.get("next", {})
+	if b.is_empty():
+		var sum := 0.0
+		for c in ally.blows:
+			if now < float(cool.get(int(c.power), 0.0)) or not player.has_animation(String(c.slot)):
+				continue
+			var w := Rules.num("fight.attack_weight_first", 3.0) if String(c.slot) == "attack" else Rules.num("fight.attack_weight_other", 1.0)
+			sum += w
+			if randf() * sum <= w:
+				b = c
+		if b.is_empty():
+			view.ambient._play(a, "ready")
+			return true      # all of them rest
+		f["next"] = b
+	if float(b.reach) < gap:
 		_pace(a, f, maxf(float((a.get("gaits", {}) as Dictionary).get("run", {}).get("speed", f.pace)), float(f.pace)))
 		if not a.get("leading", false) or now > float(f.get("way_till", 0.0)):
 			f["way_till"] = now + 1.0
 			if not view.ambient.lead(a, (foe.node as Node3D).position):
 				return false
 		return true
-	var b: Dictionary = can[randi() % can.size()]
+	f.erase("next")
 	a.path = PackedVector3Array()
 	a.path_i = 0
 	a.leading = false
@@ -152,6 +171,14 @@ func _fights(view, f: Dictionary) -> bool:
 		if not foe.get("dead", false):
 			fight.react(foe))
 	return true
+
+
+# His weapon (his record's ptLoadOuts) is in his hands in a fight alone: the clips he walks and stands with otherwise
+# leave its bone lying.
+func _draw(a: Dictionary, out_of_sheath: bool) -> void:
+	for w in a.get("weapons", []):
+		if is_instance_valid(w):
+			(w as Node3D).visible = out_of_sheath
 
 
 func _leave(actor: int) -> void:

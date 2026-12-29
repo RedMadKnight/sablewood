@@ -547,6 +547,8 @@
 	"play.traversal_speed": {"value": 3.0, "min": 0.5, "max": 15, "step": 0.5, "text": "Przejścia: ile metrów na sekundę postać pokonuje tam, gdzie nie ma dla niej animacji albo animacja nie podaje prędkości."},
 	"play.walk_round_after": {"value": 0.15, "min": 0, "max": 0.5, "step": 0.05, "text": "Droga bohatera: po ilu sekundach zatrzymania na czyimś ciele albo rzeczy (barykada, beczka) szuka obejścia."},
 	"play.break_stops": {"value": 2, "min": 0, "max": 20, "step": 1, "text": "Droga bohatera: ile razy zatrzyma się przed tą samą rzeczą do rozbicia, zanim jednak przez nią przejdzie (żeby zadanie nie utknęło)."},
+	"play.held_near": {"value": 0.35, "min": 0, "max": 3, "step": 0.05, "text": "Broń w ręku: jak blisko dłoni (w metrach) musi ją mieć choć jeden ruch, by trzymała się dłoni w pozostałych."},
+	"play.held_loose": {"value": 0.5, "min": 0, "max": 5, "step": 0.05, "text": "Broń w ręku: o ile metrów dalej od dłoni w innym ruchu uznaje się ją za zostawioną."},
 	"play.break_wait": {"value": 2.0, "min": 0, "max": 10, "step": 0.5, "text": "Rozbicie rzeczy (barykada, skrzynia): ile sekund najdłużej stoi ona po ciosie, gdy jej części jeszcze się wczytują; potem znika bez nich."},
 	"play.walk_round_gap": {"value": 0.15, "min": 0, "max": 1, "step": 0.05, "text": "Droga bohatera: ile metrów odstępu zostawia, gdy obchodzi ciało albo rzecz."},
 	"play.walk_round_most": {"value": 8, "min": 0, "max": 50, "step": 1, "text": "Droga bohatera: ile przeszkód najwyżej obejdzie na jednej drodze (0 = nie obchodzi żadnej)."},

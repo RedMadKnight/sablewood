@@ -94,7 +94,10 @@ func add(items: Array) -> Dictionary:
 				_cloth_on(a, _wear(node, skel, glb), worn[gi] if gi < worn.size() else [])
 				gi += 1
 			for h in clips.get("held", []):
-				_in_hand(skel, h)
+				var thing := _in_hand(skel, h)
+				if thing != null and clips.has("ally"):      # one who is no foe draws it for a fight (followers.gd)
+					thing.visible = false
+					(a.get_or_add("weapons", []) as Array).append(thing)
 			if clips.has("gaits"):
 				a["gaits"] = clips.gaits
 			if clips.has("ally"):
@@ -108,9 +111,9 @@ func add(items: Array) -> Dictionary:
 			# "hit", "attack", "run": a monster's own (combat.gd clip_slots)
 			# "attack1", "attack2"...: its further attacks (combat.gd monster().attacks' "slot")
 			for k in clips:
-				if k in ["idle", "walk", "run", "sprint", "open", "death", "hit", "stunned"] or String(k).begins_with("attack"):
+				if k in ["idle", "walk", "run", "sprint", "ready", "open", "death", "hit", "stunned"] or String(k).begins_with("attack"):
 					var anim := _anim_of(int(a.actor), String(k), clips[k], node, skel)
-					anim.loop_mode = Animation.LOOP_LINEAR if k in ["idle", "walk", "run", "sprint", "stunned"] else Animation.LOOP_NONE
+					anim.loop_mode = Animation.LOOP_LINEAR if k in ["idle", "walk", "run", "sprint", "ready", "stunned"] else Animation.LOOP_NONE
 					lib.add_animation(k, anim)
 			player.add_animation_library("", lib)
 			if lib.has_animation("idle"):
@@ -1477,27 +1480,31 @@ func report() -> String:
 
 # A part model (GLB bytes) under the actor, its skeleton following `skel` by bone name.
 # What one holds (scenes.gd "held"): at its hardpoint, moved by that bone, which the clips key.
-func _in_hand(skel: Skeleton3D, h: Dictionary) -> void:
+func _in_hand(skel: Skeleton3D, h: Dictionary) -> Node3D:
 	var place: Dictionary = h.place
-	var b := skel.find_bone(String(place.bone)) if String(place.bone) != "" else -1
+	var hand: Dictionary = h.get("hand", {})      # kept to the hand (held.gd)
+	var bone := String(hand.bone) if not hand.is_empty() else String(place.bone)
+	var b := skel.find_bone(bone) if bone != "" else -1
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
 	if b < 0 or doc.append_from_buffer(h.glb, "", state) != OK:
-		return
+		return null
 	var scene := doc.generate_scene(state)
 	if scene == null:
-		return
+		return null
 	for c in scene.get_children():
 		if c is Node3D:
 			(c as Node3D).transform = Transform3D.IDENTITY
 	var att := BoneAttachment3D.new()
 	att.name = "Held"
-	att.bone_name = String(place.bone)
+	att.bone_name = bone
 	skel.add_child(att)
 	var inner := Node3D.new()
-	inner.transform = skel.get_bone_global_rest(b).affine_inverse() * Transform3D(Basis(place.rotation as Quaternion), place.position as Vector3) * (h.at as Transform3D)
+	var at: Transform3D = hand.xf if not hand.is_empty() else skel.get_bone_global_rest(b).affine_inverse() * Transform3D(Basis(place.rotation as Quaternion), place.position as Vector3)
+	inner.transform = at * (h.at as Transform3D)
 	att.add_child(inner)
 	inner.add_child(scene)
+	return att
 
 
 func _wear(node: Node3D, skel: Skeleton3D, glb: PackedByteArray) -> Skeleton3D:

@@ -955,7 +955,8 @@ func _who_is(act: int) -> Dictionary:
 
 # What the records say of an actor is worked out once and kept on the disk (game.gd kept_as): 17 kinds of monsters in the
 # layers of a quest took 23 s at each start. Kept anew when a script that works it out changes. OURS (load.actors_kept): whether.
-const ACTOR_CODE := ["combat", "stats", "states", "clip_sound", "ragdoll", "hero_body"]
+const Held = preload("res://viewer/held.gd")
+const ACTOR_CODE := ["held", "combat", "stats", "states", "clip_sound", "ragdoll", "hero_body"]
 const CLIP_FORM := "1"      # raised when SwStorage.animation_clip gives a clip another way
 const KEYS_FORM := "4"      # raised when SwStorage.actor_animations gives an actor other clips (2: a prefab foe with nothing at its middle)
 func _actor_kept(key: String, make: Callable, also := ""):
@@ -1114,10 +1115,15 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 				if not bc.is_empty():
 					e[String(at.slot)] = bc
 					blows.append(at)
+			if an.has(Combat.KEY_READY):
+				var rc := _clip_of(int(an[Combat.KEY_READY]), aapp)
+				if not rc.is_empty():
+					e["ready"] = rc
 			e["ally"] = {"blows": blows, "damage_scalar": float(fighter.damage_scalar)}
 	if goes_along or not fight.monster(act).is_empty():
 		tp = Time.get_ticks_usec()
 		var held := []
+		var poses := e.keys().filter(func(k): return k in ["idle", "walk", "run"] or String(k).begins_with("attack"))
 		for h in _actor_kept("carried_%d_%d" % [act, aapp], func():
 				var got: Array = fight.carried(act)
 				var places: Array = Game.storage.model_info(aapp).get("hardpoints", []) if not got.is_empty() else []
@@ -1126,10 +1132,15 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 						if int(p.hash) == int(g.hardpoint):
 							g["place"] = p
 							break
-				return got.filter(func(g): return g.has("place"))):
+				got = got.filter(func(g): return g.has("place"))
+				if not goes_along:
+					var info: Dictionary = Game.storage.model_info(aapp) if not got.is_empty() else {}
+					for g in got:
+						g["hand"] = Held.to_hand(info, g.place, poses.map(func(k): return e[k]))
+				return got, var_to_str(poses)):
 			var glb: PackedByteArray = Game.glb_cached("s_%d_%d_%d_%d" % [int(h.app), int(h.look), l, tex], func(): return Game.storage.model_glb(int(h.app), l, int(h.look)))
 			if not glb.is_empty():
-				held.append({"glb": glb, "place": h.place, "at": h.at})
+				held.append({"glb": glb, "place": h.place, "at": h.at, "hand": h.get("hand", {})})
 		if not held.is_empty():
 			e["held"] = held
 		Game.prof("scene worker: actors': weapons", tp)
