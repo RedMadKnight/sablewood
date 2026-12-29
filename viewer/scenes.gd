@@ -16,6 +16,7 @@ extends Control
 const ClipAnim = preload("res://viewer/clip_anim.gd")
 const HeroScript = preload("res://viewer/hero.gd")
 const AmbientScript = preload("res://viewer/ambient.gd")
+const ThrownScript = preload("res://viewer/thrown.gd")
 const AreaSound = preload("res://viewer/area_sound.gd")
 const Devices = preload("res://viewer/devices.gd")
 const ClipSound = preload("res://viewer/clip_sound.gd")
@@ -956,7 +957,7 @@ func _who_is(act: int) -> Dictionary:
 # What the records say of an actor is worked out once and kept on the disk (game.gd kept_as): 17 kinds of monsters in the
 # layers of a quest took 23 s at each start. Kept anew when a script that works it out changes. OURS (load.actors_kept): whether.
 const Held = preload("res://viewer/held.gd")
-const ACTOR_CODE := ["held", "combat", "stats", "states", "clip_sound", "ragdoll", "hero_body"]
+const ACTOR_CODE := ["held", "thrown", "combat", "stats", "states", "clip_sound", "ragdoll", "hero_body"]
 const CLIP_FORM := "1"      # raised when SwStorage.animation_clip gives a clip another way
 const KEYS_FORM := "4"      # raised when SwStorage.actor_animations gives an actor other clips (2: a prefab foe with nothing at its middle)
 func _actor_kept(key: String, make: Callable, also := ""):
@@ -974,10 +975,10 @@ func _clip_of(anim: int, app: int) -> Dictionary:
 	return c
 
 
-# Worker: the clip with the motion the materials of the look it changes to play (docs/10_actors.md M18c): the pieces' tracks
+# Worker: the clip with the motion the materials of the look it changes to play (docs/10_actors.md M18c, M18d): the pieces' tracks
 # beside the bones' own, and "passes", the second from which the pieces lie still enough to be walked through. The clip
 # itself when that look plays none. OURS (world.vat_still): how slow is still.
-const VAT_FORM := "1"      # raised when SwStorage.vat_tracks gives a motion another way
+const VAT_FORM := "5"      # raised when SwStorage.vat_tracks gives a motion another way
 func _with_vat(clip: Dictionary, app: int, look: int) -> Dictionary:
 	if look < 0 or clip.is_empty() or not Rules.flag("world.vat_pieces", true):
 		return clip
@@ -1196,7 +1197,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 			var dc: Dictionary = e["death"] if e.has("death") and int(an.get(Stats.death_key(an, int(_hero_basic.get("damage_type", 0))), -1)) == int(dd[kind].anim) \
 				else _clip_of(int(dd[kind].anim), aapp)
 			if not dc.is_empty():
-				kinds[kind] = {"clip": dc, "fx": dd[kind].fx, "key": dd[kind].key}
+				kinds[kind] = {"clip": dc, "fx": dd[kind].fx, "key": dd[kind].key, "thrown": dd[kind].get("thrown", [])}
 				falls = falls or bool((dd[kind].fx as Dictionary).get("ragdoll", false))
 		# the look a death changes the body to (its effect group's TriggerEventChangeLook: the
 		# warg's "Death" names a look of its appearance): that look's model, for ambient.gd
@@ -1246,8 +1247,11 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 		if not c.is_empty():
 			var opens := int(an["AnimKey_Opening"])
 			var look: Dictionary = _actor_kept("open_look_%d_%d" % [opens, aapp], func():
-				return {"look": fight.look_index(aapp, int(fight.clip_death_effects(opens, fight.topology_of(act)).get("look", -1)))})
+				return {"look": fight.look_index(aapp, int(fight.clip_death_effects(opens, fight.topology_of(act)).get("look", -1))),
+					"thrown": ThrownScript.of_clip(fight, opens, fight.topology_of(act))})
 			e["open"] = _with_vat(c, aapp, int(look.look))
+			if not (look.thrown as Array).is_empty():
+				e["open_thrown"] = look.thrown
 			e["door"] = true
 			e["actor"] = act
 	# M17: a generated NPC (its appearance an invisible base body): its parts'
@@ -1268,6 +1272,17 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 		_cloth_ahead([aapp])
 		e["cloth"] = HeroBody.load_cloth(Game.storage, [{"appearance": aapp}])[0]
 	Game.prof("scene worker: actors': cloth", tp)
+	# where on it the things its death or opening puts out begin (thrown.gd)
+	var out_at := {}
+	for t in e.get("open_thrown", []) + (e.get("deaths", {}) as Dictionary).values().reduce(func(all, d): return all + d.get("thrown", []), []):
+		if int(t.hardpoint) != 0:
+			out_at[int(t.hardpoint)] = []
+	if not out_at.is_empty():
+		e["thrown_at"] = _actor_kept("thrown_at_%d_%d" % [act, aapp], func():
+			for p in Game.storage.model_info(aapp).get("hardpoints", []):
+				if out_at.has(int(p.hash)):
+					out_at[int(p.hash)] = [String(p.bone), Transform3D(Basis((p.rotation as Quaternion).normalized()), p.position as Vector3)]
+			return out_at, var_to_str(out_at.keys()).md5_text())
 	amb[act] = e if e.has("idle") or e.has("open") or not (e.get("parts", []) as Array).is_empty() else _body_alone(act)
 
 
@@ -1440,7 +1455,7 @@ func _model_scene(glb: PackedByteArray, snow := true, key := "") -> Node3D:
 		var skels := scene.find_children("*", "Skeleton3D", true, false)
 		if not skels.is_empty():
 			_rigs_lock.lock()
-			_rigs[key] = [scene.get_path_to(skels[0]), ClipAnim.bones_of(skels[0])]
+			_rigs[key] = [scene.get_path_to(skels[0]), ClipAnim.bones_of(skels[0]), ClipAnim.shapes_of(scene)]
 			_rigs_lock.unlock()
 	tp = Time.get_ticks_usec()
 	Game.share_textures(scene)
@@ -1466,7 +1481,7 @@ func _model_scene(glb: PackedByteArray, snow := true, key := "") -> Node3D:
 # Worker: the clips of actors just read as animations, ready for ambient.gd. Made on the main thread as the actors were
 # put down (some ten a kind, 3 to 16 ms each) they held the picture for 100 to 400 ms. Those whose model is made
 # elsewhere, with a load, are made there as before.
-var _rigs := {}                # "appearance:look" -> [the skeleton's path in the model, its bones' names]
+var _rigs := {}                # "appearance:look" -> [the skeleton's path in the model, its bones' names, its meshes by their shapes]
 var _rigs_lock := Mutex.new()
 func _anims_ahead(amb: Dictionary) -> void:
 	var tp := Time.get_ticks_usec()
@@ -1482,11 +1497,11 @@ func _anims_ahead(amb: Dictionary) -> void:
 		var made := {}
 		for k in e:
 			if AmbientScript.is_clip(String(k)) and e[k] is Dictionary and not (e[k] as Dictionary).is_empty():
-				made[k] = AmbientScript.looped(ClipAnim.build_for(e[k], rig[0], rig[1])[0], String(k))
+				made[k] = AmbientScript.looped(ClipAnim.build_for(e[k], rig[0], rig[1], rig[2])[0], String(k))
 		var deaths := {}      # those with pieces moved by textures, which are many; the others are made as he dies
 		for kind in e.get("deaths", {}):
 			if (e.deaths[kind].clip as Dictionary).has("passes"):
-				deaths[kind] = AmbientScript.looped(ClipAnim.build_for(e.deaths[kind].clip, rig[0], rig[1])[0], "death")
+				deaths[kind] = AmbientScript.looped(ClipAnim.build_for(e.deaths[kind].clip, rig[0], rig[1], rig[2])[0], "death")
 		e["anims"] = {"path": rig[0], "bones": (rig[1] as Dictionary).size(), "made": made, "deaths": deaths}
 	Game.prof("scene worker: actors': clips as animations", tp)
 

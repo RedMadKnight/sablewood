@@ -399,13 +399,13 @@ func drop_old_models() -> void:
 
 
 # Where a model's GLB is kept. One moved by textures (docs/10_actors.md M18c) has a mark more, for its pieces became bones
-# of their own: so those few models alone are made anew. Raise the mark when vat.cpp makes the bones another way.
-const VAT_KEPT := "_vat1"
+# of their own, or its frames shapes of the mesh (M18d): so those few models alone are made anew. Raise the mark when vat.cpp makes the bones another way.
+const VAT_KEPT := "_vat2"
 func _glb_path(key: String) -> String:
 	var p := key.split("_")      # "s_<appearance>_<look>_<lod>_<textures' size>"
-	if p.size() == 5 and p[0] == "s" and storage != null and storage.has_method("vat_rigid"):
+	if p.size() == 5 and p[0] == "s" and storage != null and storage.has_method("vat_moves"):
 		var app := int(p[1])
-		if kept_flag("vat_rigid_%d" % app, func(): return storage.vat_rigid(app)):
+		if kept_flag("vat_kinds_%d" % app, func(): return storage.vat_moves(app)):
 			key += VAT_KEPT
 	return models_dir().path_join(key.validate_filename() + GLB_KEPT)
 
