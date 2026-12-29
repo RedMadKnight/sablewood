@@ -237,7 +237,7 @@ std::shared_ptr<const NavPieces::Kept> NavStore::read(const NavChunk &c, std::st
 		uint64_t as = 0, whole = 0, packed = 0, sum = 0;
 		i.one(mark), i.one(revision), i.one(as), i.one(whole), i.one(packed), i.one(sum);
 		if (!i.good || mark != MARK) return refuse("not such a file");
-		const bool former = NAV_STORE_BEFORE > 0 && revision == NAV_STORE_BEFORE;
+		const bool former = NAV_STORE_BEFORE > 0 && revision >= NAV_STORE_BEFORE && revision < NAV_STORE_REVISION;
 		if (revision != NAV_STORE_REVISION && !(former && stands_as_before)) return refuse("another revision");
 		if (as != scenes_as) return refuse("other layers of the scenes");
 		if (packed != uint64_t(i.end - i.p) || fnv(i.p, size_t(packed)) != sum) return refuse("cut or damaged");

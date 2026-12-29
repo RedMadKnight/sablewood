@@ -14,8 +14,8 @@
 namespace sw::game {
 
 // Raised whenever NavBuild or NavGrid lays a part otherwise than before, or the file is written otherwise.
-constexpr uint32_t NAV_STORE_REVISION = 22;   // 2: the scenes' own turned fields lie where they are; 3: a mask's size along y; 4: helpers not drawn; 8: a dungeon tile ends at its own rectangle; 9: conditions told in full; 11: a field with whole sections keeps its holes; 12: flat sections lie at their height; 13: 1.5 m of free voxels are enough to stand; 14: a height is 24 bits; 15: the (Game) layers no list names; 16: hidden places, barriers of a group; 18: helpers that leave the ways alone; 19: blockers of the ambient light; 20: cubes over doors; 21: changed markers of prefabs; 22: blockers are solid within
-// The one before it, whose parts still stand where `stands_as_before` says so of the scene; they are marked anew when
+constexpr uint32_t NAV_STORE_REVISION = 23;   // 2: the scenes' own turned fields lie where they are; 3: a mask's size along y; 4: helpers not drawn; 8: a dungeon tile ends at its own rectangle; 9: conditions told in full; 11: a field with whole sections keeps its holes; 12: flat sections lie at their height; 13: 1.5 m of free voxels are enough to stand; 14: a height is 24 bits; 15: the (Game) layers no list names; 16: hidden places, barriers of a group; 18: helpers that leave the ways alone; 19: blockers of the ambient light; 20: cubes over doors; 21: changed markers of prefabs; 22: blockers are solid within; 23: barriers of quests are blockers
+// The oldest one, whose parts still stand where `stands_as_before` says so of the scene; they are marked anew when
 // read. With the next change that touches every scene: 0.
 constexpr uint32_t NAV_STORE_BEFORE = 21;
 
@@ -30,7 +30,7 @@ struct NavStore {
 	std::function<std::vector<uint8_t>(const std::vector<uint8_t> &)> pack;
 	std::function<std::vector<uint8_t>(const uint8_t *, size_t, size_t whole)> unpack;
 
-	// whether a scene's parts are laid as NAV_STORE_BEFORE laid them (W6r: it has no blockers); none: no
+	// whether a scene's parts are laid as since NAV_STORE_BEFORE (W6r: it has no blockers); none: no
 	std::function<bool(int32_t scene)> stands_as_before;
 
 	std::string file(const NavChunk &c) const;   // its name, without the folder

@@ -388,14 +388,17 @@ func _find_target(uid: int, led_to) -> void:
 		last_target = target
 	target = Vector3.INF
 	target_key = ""
-	for linked in [true, false]:
+	# (first of those that still wait for something: the second of the three growths of 875681 phase 0 once the first fell)
+	for pick in [[true, true], [false, true], [true, false], [false, false]]:
 		if target_key != "":
 			break
 		for cs in phases[uid].get("arCallbackSets", []):
-			if (not (cs.get("ptLink", []) as Array).is_empty()) != linked or target_key != "":
+			if (not (cs.get("ptLink", []) as Array).is_empty()) != pick[0] or target_key != "":
 				continue
 			for cb in cs.get("arCallbacks", []):
 				if not allowed(cb) or int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == LEFT_MARKER:
+					continue
+				if pick[1] and int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
 					continue
 				var mk := _marker_of(cb)
 				if mk == "":
@@ -1585,11 +1588,13 @@ func _post(type: int, params: Dictionary) -> void:
 	if current < 0:
 		return
 	var asked := false
+	var had := false       # what the hero was on his way to is done
 	for cs in phases[current].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			var mm: Dictionary = cb.get("tScriptMessageMap", {})
 			if int(mm.get("eEventType", -1)) == type and _matches(mm, params) and allowed(cb):
 				counts[int(cb.dwUID)] = int(counts.get(int(cb.dwUID), 0)) + 1
+				had = had or (target_key != "" and _marker_of(cb) == target_key and int(counts[int(cb.dwUID)]) == int(cb.get("nNeeded", 1)))
 				asked = asked or storage.callback_watched(quest_id, int(cb.dwUID))
 				# Event 42 is no event of the world: it counts those of the phase's callbacks of dwFlags 4 (QD4a): the
 				# three statues of 447920, phase 170, the three papers of 485695, phase 139. HYPOTHESIS: each of their
@@ -1631,6 +1636,11 @@ func _post(type: int, params: Dictionary) -> void:
 	# its callbacks has had its events
 	if linked == 0 and _ended():
 		_enter(-1)
+	elif had:
+		var was := target_key
+		_find_target(current, _led_now)
+		if target_key != was:
+			print("quest: %s is done, on to %s at %s" % [was, target_key, target.snapped(Vector3.ONE * 0.1)])
 
 
 # A thing put into its holder (eActorGizmoType 95: the crusader's skull on the pedestal, quest 447920, phase 422) opens the
