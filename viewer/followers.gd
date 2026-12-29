@@ -175,7 +175,7 @@ func _fights(view, f: Dictionary) -> bool:
 		var scalar := float(ally.damage_scalar)
 		var damage: float = fight.stats.monster_damage(float(b.scalar), int(hero.level)) * (scalar if scalar > 0.0 else 1.0) * Rules.num("followers.damage", 1.0)
 		print("followers: %d strikes %d with %s for %.0f" % [int(a.actor), int(foe.actor), String(b.name), damage])
-		view.ambient.hurt(foe, damage, int(b.damage_type), (a.node as Node3D).position)
+		view.ambient.hurt(foe, fight.casts.through(foe, damage), int(b.damage_type), (a.node as Node3D).position)
 		if not foe.get("dead", false):
 			fight.react(foe))
 	return true
