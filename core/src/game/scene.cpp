@@ -890,7 +890,8 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 			if (auto own = st.toc().by_name(MARKER_SET_GROUP, me->name + " (Game)"))
 				if (std::none_of(sets.begin(), sets.end(), [&](auto &x) { return x.first == own->id; })) add_set(own->id);
 		by_label = false;
-		if (auto more = layer_labels.extra.find(variant); variant && layer_labels.on && more != layer_labels.extra.end())
+		// (by the variant, or by the scene's own number for a tile that is no quest's room)
+		if (auto more = layer_labels.extra.find(variant ? variant : id); layer_labels.on && more != layer_labels.extra.end())
 			for (int32_t ms : more->second)
 				if (std::none_of(sets.begin(), sets.end(), [&](auto &x) { return x.first == ms; })) add_set(ms);
 	}

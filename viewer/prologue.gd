@@ -326,7 +326,12 @@ static func _marker_sets_in(v, out: Array = []) -> Array:
 static func _named_sets(id: int) -> Array:
 	var out := []
 	for q in _quests_ahead(id):
-		_marker_sets_in(JSON.parse_string(Game.storage.record_json(int(q))), out)
+		var rec = JSON.parse_string(Game.storage.record_json(int(q)))
+		_marker_sets_in(rec, out)
+		var more: Dictionary = Game.kept_as("awaited_layers_%d" % int(q), "1", func(): return {"sets": Gates.layers_awaited(Game.storage, [rec])})
+		for ms in more.sets:
+			if not (ms in out):
+				out.append(ms)
 	return out
 
 
