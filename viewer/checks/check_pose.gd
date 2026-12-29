@@ -7,7 +7,6 @@ const Cloth = preload("res://viewer/cloth_modifier.gd")
 const DrawList = preload("res://viewer/draw_list.gd")
 const UnseenRest = preload("res://viewer/unseen_rest.gd")
 const Rules = preload("res://viewer/rules.gd")
-const Ambient = preload("res://viewer/ambient.gd")
 const ROWS := 12
 const COLS := 8
 var _fails := 0
@@ -293,7 +292,7 @@ func _rests() -> void:
 	# a cast's part that goes round (ambient.gd: a clip "..._loop") does not wait either while he fights
 	var turns: Animation = far.get_animation("idle").duplicate()
 	turns.length = 0.5
-	far.get_animation_library("").add_animation("attack_cast0_1_loop", Ambient.looped(turns, "attack_cast0_1_loop"))
+	far.get_animation_library("").add_animation("attack_cast0_1_loop", load("res://viewer/ambient.gd").looped(turns, "attack_cast0_1_loop"))
 	far.play("attack_cast0_1_loop")
 	var rounds := 0
 	var last := 0.0
