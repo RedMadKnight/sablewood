@@ -118,21 +118,45 @@ func clips(m: Dictionary) -> Dictionary:
 	var actor: int = m.actor
 	if not _appearance.has(actor):
 		_appearance[actor] = int((storage.actor_animations(actor) as Dictionary).get("appearance", -1))
-		var r = JSON.parse_string(storage.record_json(actor))
-		var md = r.get("ptMonsterData") if r is Dictionary else null
-		_female[actor] = md is Array and not md.is_empty() and md[0] is Dictionary and int(md[0].get("eGender", 0)) == 1
+		is_female(actor)
 	var keys := _keys(int(m.anim_set))
-	var out := {}
+	var out := {"own_set": _own_sets(actor).has(int(m.anim_set))}
 	for k in ["idle", "talk"]:
 		var clip_id := int(keys.get(k + "_f", -1)) if _female[actor] and int(keys.get(k + "_f", -1)) > 0 else int(keys.get(k, -1))
 		if clip_id <= 0:
 			continue
-		var clip: Dictionary = storage.animation_clip(clip_id, int(_appearance[actor]))
+		var clip := _lasting(clip_id, int(_appearance[actor]))
 		if clip.is_empty():
 			continue
 		var anim: Animation = ClipAnim.build_for(clip, m.path, m.bones)[0]
 		anim.loop_mode = Animation.LOOP_LINEAR
 		out[k] = anim
+	return out
+
+
+# Worker: the part of a clip that lasts. AnimationDefinition.ePlaybackMode 2 loops as a whole; one that does not may have it
+# in phases, a permutation each (ptPermutations[].tPhaseName): npcM_base_HTH_evnt_kneeling_chant 831506 is kneeling down,
+# the prayer (ePhasePlaybackMode 2, a loop) and getting up. A stance is the loop; the first, looped, had people stand up and
+# kneel down again and again.
+func _lasting(clip_id: int, appearance: int) -> Dictionary:
+	return storage.animation_clip(clip_id, appearance, lasting_phase(storage, clip_id))
+
+
+static func lasting_phase(st, clip_id: int) -> int:
+	var r = JSON.parse_string(st.record_json(clip_id))
+	if r is Dictionary and int(r.get("ePlaybackMode", 0)) != 2 and r.get("ptPermutations") is Array:
+		for i in (r.ptPermutations as Array).size():
+			if r.ptPermutations[i] is Dictionary and int(r.ptPermutations[i].get("ePhasePlaybackMode", 0)) == 2:
+				return i
+	return 0
+
+
+# Worker: the anim sets of the actor's own record.
+func _own_sets(actor: int) -> Dictionary:
+	var out := {}
+	var r = JSON.parse_string(storage.record_json(actor))
+	for e in (r.get("arAnimSets", []) if r is Dictionary and r.get("arAnimSets") is Array else []):
+		out[_sno(e)] = true
 	return out
 
 
@@ -149,7 +173,10 @@ func take(m: Dictionary, made: Dictionary) -> bool:
 		return false
 	var anim: Animation = made.idle
 	var before := player.current_animation
+	a["stance_talk"] = made.has("talk")
+	a["stance_own"] = made.get("own_set", false)
 	if lib.has_animation("idle"):
+		a["stance_low"] = _low(a, anim, lib.get_animation("idle"))
 		a["idle_own"] = lib.get_animation("idle")
 		lib.remove_animation("idle")
 	else:
@@ -183,6 +210,89 @@ func _keys(anim_set: int) -> Dictionary:
 	return _sets[anim_set]
 
 
+# Whether one sits, kneels or lies in a stance: the bone that is highest in the actor's own Neutral (the head's; the bones
+# have no names) is lower. OURS: how much (rule talks.stands_from); no record says it.
+func _low(a: Dictionary, stance: Animation, own_idle: Animation) -> bool:
+	var found := (a.node as Node3D).find_children("*", "Skeleton3D", true, false)
+	if found.is_empty() or (found[0] as Skeleton3D).get_bone_count() == 0:
+		return false
+	var own_pose := _pose(found[0], own_idle)
+	var box := AABB(own_pose[0], Vector3.ZERO)
+	for p in own_pose:
+		box = box.expand(p)
+	var axis := box.get_longest_axis_index()      # one who stands is longest upwards, from about 0 at the feet
+	var top := 0
+	for i in own_pose.size():
+		if absf(own_pose[i][axis]) > absf(own_pose[top][axis]):
+			top = i
+	return absf(own_pose[top][axis]) > 0.01 and _pose(found[0], stance)[top][axis] / own_pose[top][axis] < Rules.num("talks.stands_from", 0.85)
+
+
+# Where the bones are at a clip's start, in the skeleton's space.
+static func _pose(skel: Skeleton3D, anim: Animation, time := 0.0) -> PackedVector3Array:
+	var at := {}
+	for t in anim.get_track_count():
+		var path := anim.track_get_path(t)
+		if path.get_subname_count() == 0 or anim.track_get_key_count(t) == 0:
+			continue
+		var one: Dictionary = at.get_or_add(String(path.get_subname(0)), {})
+		match anim.track_get_type(t):
+			Animation.TYPE_POSITION_3D:
+				one["p"] = anim.position_track_interpolate(t, time)
+			Animation.TYPE_ROTATION_3D:
+				one["r"] = anim.rotation_track_interpolate(t, time)
+	var out := PackedVector3Array()
+	var whole: Array[Transform3D] = []
+	for i in skel.get_bone_count():
+		var rest := skel.get_bone_rest(i)
+		var k: Dictionary = at.get(String(skel.get_bone_name(i)), {})
+		var x := Transform3D(Basis(k.r as Quaternion) if k.has("r") else rest.basis, k.get("p", rest.origin))
+		var over := skel.get_bone_parent(i)
+		if over >= 0 and over < i:
+			x = whole[over] * x
+		whole.append(x)
+		out.append(x.origin)
+	return out
+
+
+## Whether one keeps his place while he talks: he sits, kneels or lies, or his stance has a Talk clip of its own and is not
+## one of the actor's own sets (NPC_Idle_Stand_Lean, NPC_Idle_Stand_Stocks; Lorath's NPC_lorath_combat_2HT is his own). OURS.
+static func keeps_stance(a: Dictionary) -> bool:
+	return a.has("idle_own") and (bool(a.get("stance_low", false)) or bool(a.get("stance_talk", false)) and not bool(a.get("stance_own", false)))
+
+
+## One whose stance is no stance to talk in (Elias chants to the sky at 577901:2) stands as himself while a talk with him
+## lasts. OURS: the records give his stance no Talk clip, and do not say what he does between his lines.
+static func rise(a: Dictionary) -> void:
+	if keeps_stance(a) or a.get("stance_talk", false) or not (a.get("idle_own") is Animation) or a.has("talk_idle") or not is_instance_valid(a.get("player")):
+		return
+	var player: AnimationPlayer = a.player
+	var lib: AnimationLibrary = player.get_animation_library("")
+	if not lib.has_animation("own_idle"):
+		lib.add_animation("own_idle", a.idle_own)
+	a["talk_idle"] = "own_idle"
+	if player.current_animation == "idle":
+		player.play("own_idle", 0.4)
+
+
+## The talk is over: his marker's stance again.
+static func settle(a: Dictionary) -> void:
+	if not a.has("talk_idle"):
+		return
+	a.erase("talk_idle")
+	if is_instance_valid(a.get("player")) and (a.player as AnimationPlayer).current_animation == "own_idle" and (a.player as AnimationPlayer).has_animation("idle"):
+		(a.player as AnimationPlayer).play("idle", 0.4)
+
+
+## A woman (ActorDefinition.ptMonsterData.eGender 1)? Reads the record the first time.
+func is_female(actor: int) -> bool:
+	if not _female.has(actor):
+		var r = JSON.parse_string(storage.record_json(actor))
+		var md = r.get("ptMonsterData") if r is Dictionary else null
+		_female[actor] = md is Array and not md.is_empty() and md[0] is Dictionary and int(md[0].get("eGender", 0)) == 1
+	return _female[actor]
+
+
 # The actor's own Neutral again, for a person who leaves their marker.
 static func own(a: Dictionary) -> void:
 	if a.get("player") == null:
@@ -199,6 +309,7 @@ static func own(a: Dictionary) -> void:
 	if a.idle_own is Animation:
 		lib.add_animation("idle", a.idle_own)
 	a.erase("idle_own")
+	a.erase("talk_idle")
 	a["left_marker"] = true
 
 
@@ -235,7 +346,7 @@ func own_clip(a: Dictionary, name: String, ref, loops: bool) -> bool:
 	elif int(ref.get("group", -1)) == CLIPS:
 		clip_id = int(ref.get("sno", -1))
 	var found := (a.node as Node3D).find_children("*", "Skeleton3D", true, false)
-	var clip: Dictionary = storage.animation_clip(clip_id, int(info.get("appearance", -1))) if clip_id > 0 and not found.is_empty() else {}
+	var clip: Dictionary = (_lasting(clip_id, int(info.get("appearance", -1))) if loops else storage.animation_clip(clip_id, int(info.get("appearance", -1)))) if clip_id > 0 and not found.is_empty() else {}
 	if clip.is_empty():
 		a.no_clip[name] = true
 		return false

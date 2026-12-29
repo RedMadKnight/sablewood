@@ -34,6 +34,7 @@ const SignPanel = preload("res://viewer/sign_panel.gd")
 const Talks = preload("res://viewer/talks.gd")
 const GameText = preload("res://viewer/game_text.gd")   # the game's text markup, made plain
 const Townsfolk = preload("res://viewer/townsfolk.gd")
+const Acting = preload("res://viewer/talk_acting.gd")
 const Chains = preload("res://viewer/quest_chains.gd")   # the phase a quest starts in
 const Ledger = preload("res://viewer/quest_ledger.gd")   # the hero's quest book (its shape is ours)
 const VoiceLines = preload("res://viewer/voice_lines.gd")   # a line's length from its record
@@ -86,7 +87,8 @@ var level_area := -1
 var hero_class := "Bar"  # the Player lines' class tag
 var female := false
 # Ours, in place of the game's server scripts: lines said in passing when a phase starts. No record
-# in the game's files starts these conversations (swprobe refs: nothing points to them); the game's
+# in the game's files says when these conversations start (the dependency table only gives them to
+# the quest: docs/11_conversations.md CV9); the game's
 # server-side quest script does, as it sends the phase its script messages. Each entry is taken
 # from the game's own screen: phase uid -> conversations, keyed by the quest's first phase's text
 # list id (the quest record carries no id of its own here).
@@ -204,14 +206,47 @@ func _stand_people() -> void:
 	var n := 0
 	for m: Dictionary in found:
 		m["entry"] = plan.entries[int(m.at)]
-		if not folk.bones(m):
-			continue
-		var made: Dictionary = await _on_worker(func(): return folk.clips(m))
-		var ts := Time.get_ticks_usec()
-		if folk.take(m, made):
+		if await _takes(folk, m):
 			n += 1
-		Game.slow("quest: a person takes the marker's state", ts)
 	print("quest: %d people stand as their markers say" % n)
+
+
+func _takes(folk, m: Dictionary) -> bool:
+	if not folk.bones(m):
+		return false
+	var made: Dictionary = await _on_worker(func(): return folk.clips(m))
+	var ts := Time.get_ticks_usec()
+	var took: bool = folk.take(m, made)
+	Game.slow("quest: a person takes the marker's state", ts)
+	return took
+
+
+# The same for those a prefab put down in play has brought (ambient.gd "stance"): a person, or one who keeps the peace till
+# a talk with him is had (Elias, 577901:2, chants to the sky). Who is to fight has his own stance.
+func _stand_placed() -> void:
+	var amb = hero.get("ambient") if hero != null else null
+	if amb == null or not is_instance_valid(amb):
+		return
+	if _townsfolk == null:
+		_townsfolk = Townsfolk.new(storage)
+	for a: Dictionary in amb.actors.duplicate():
+		if int(a.get("stance", 0)) <= 0 or a.has("stance_asked") or not (a.get("peace", false) or amb._is_person(int(a.actor)) and not a.has("fight")):
+			continue
+		a["stance_asked"] = true
+		a["stance_peace"] = a.get("peace", false)
+		await _takes(_townsfolk, {"entry": a, "actor": int(a.actor), "anim_set": int(a.stance), "key": "of a prefab", "name": str(a.actor), "set_name": str(a.stance)})
+
+
+# The talk is had and the peace is over: he stands as one who fights.
+func _peace_over() -> void:
+	var amb = hero.get("ambient") if hero != null else null
+	for a: Dictionary in (amb.actors if amb != null and is_instance_valid(amb) else []):
+		if a.get("stance_peace", false) and not a.get("peace", false):
+			a.erase("stance_peace")
+			Townsfolk.own(a)
+			var p = a.get("player")
+			if p is AnimationPlayer and not (p as AnimationPlayer).is_playing() and (p as AnimationPlayer).has_animation("idle"):
+				(p as AnimationPlayer).play("idle")
 
 
 static func _sno(v) -> int:
@@ -281,6 +316,7 @@ func _enter(uid: int) -> void:
 	print("quest: phase %d \"%s\"" % [uid, h])
 	var ts := Time.get_ticks_usec()
 	phase_changed.emit(uid, h)
+	_peace_over()
 	if talks != null:
 		talks.refresh()   # the quest moved on: which talks are on offer is asked anew
 	ts = Game.slow("phase: listeners", ts)
@@ -943,6 +979,7 @@ func _place_triggers(uid: int) -> void:
 ## and the minimap (else there was none once the hero had to come back to it).
 func foe_stands(actor: int, at: Vector3) -> void:
 	markers["own:%d" % actor] = {"position": at, "name": String(storage.sno_info(actor).get("name", "")), "sno": actor}
+	_stand_placed.call_deferred()      # (once the prologue has told who of them keeps the peace)
 	if phases.has(current):
 		_find_target(current, _led_now)
 
@@ -1593,6 +1630,31 @@ func followers_named() -> Array:
 func speaks_with(uid: int, actor: int) -> bool:
 	return phases.has(uid) and phases[uid].get("arCallbackSets", []).any(func(cs): return cs.get("arCallbacks", []).any(func(cb):
 		return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in TALKS and _actor_of(cb) == actor))
+
+
+## Whether a talk of the phase has lines of one who goes with the hero, and names no other actor for them: the record of
+## 574680 has Lorath out in 313 and in 52, not in 165 between them, where he and Elias talk. HYPOTHESIS: he is there for it.
+func talks_with(actor: int) -> bool:
+	if talks == null or not phases.has(current):
+		return false
+	var found := false
+	for cs in phases[current].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var conv := _conv_of(cb)
+			if conv <= 0 or heard.has(conv) or not (int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in TALKS):
+				continue
+			var mine = talks.has_part(conv, actor)
+			if mine == null:
+				return true      # not known yet: asked again
+			if not mine:
+				continue
+			var named := _actor_of(cb)
+			if named <= 0:
+				named = int((markers.get(_marker_of(cb), {}) as Dictionary).get("sno", -1))
+			if named > 0 and named != actor and hero.ambient != null and hero.ambient._facts(named).get("speaker", -2) == hero.ambient._facts(actor).get("speaker", -1):
+				return false
+			found = true
+	return found
 
 
 ## Whether the phase names this actor of the world, or the marker he stands at.
@@ -2336,6 +2398,8 @@ func _aside(conv: int) -> void:
 	var id := int(c.arRootNodes[0].dwNodeID)
 	var guard := 0
 	var kind := int(c.get("eConvType", 0))
+	var cast := Acting.cast(c)
+	var turned := {}
 	_asides += 1
 	var mine := _asides
 	while nodes.has(id) and guard < 16 and mine == _asides and not talking:
@@ -2348,21 +2412,24 @@ func _aside(conv: int) -> void:
 			await _storage_free()
 			var who := hero_name if speaker == "Player" else _speaker_name(speaker_sno, speaker)
 			var at = hero if speaker == "Player" else null
-			if speaker != "Player" and hero != null and hero.get("ambient") != null and hero.ambient.has_method("speaker_actor"):
-				var sa: Dictionary = hero.ambient.speaker_actor(speaker_sno, hero.position)
-				if not sa.is_empty():
-					at = sa.node
-			print("quest: aside line %d %s: %s" % [id, who, text])
-			spoken.emit(conv, id)
-			said.emit(kind, who, text, at)
 			# the line's time as in _talk: the record's length of its voice and its set's pause
 			VoiceLines.hero_female = female
 			var voiced := _voiced(n)
-			await get_tree().create_timer(voiced + float(n.get("flDurationAdjustment", 0.0)) if voiced > 0.0 else maxf(LINE_LEAST, text.length() / CHARS_PER_SECOND)).timeout
+			var seconds := voiced + float(n.get("flDurationAdjustment", 0.0)) if voiced > 0.0 else maxf(LINE_LEAST, text.length() / CHARS_PER_SECOND)
+			if speaker != "Player":
+				var sa := _one_who_speaks(speaker_sno)
+				if not sa.is_empty():
+					at = sa.node
+					_acts(sa, n, voiced if voiced > 0.0 else seconds, cast, false, turned)
+			print("quest: aside line %d %s: %s" % [id, who, text])
+			spoken.emit(conv, id)
+			said.emit(kind, who, text, at)
+			await get_tree().create_timer(seconds).timeout
 		var nxt := int(n.get("dwNextNodeID", -1))
 		if nxt == id:
 			break
 		id = nxt
+	_turn_back(turned)
 	if mine == _asides and not talking:
 		said.emit(kind, "", "", null)
 
@@ -2417,6 +2484,8 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 	var id: int = int(c.arRootNodes[0].dwNodeID) if c is Dictionary and not (c.get("arRootNodes", []) as Array).is_empty() else -1
 	if c is Dictionary and int(c.get("bFadeAtStart", 0)) != 0:
 		await _fade()
+	var cast := Acting.cast(c)
+	var risen := _rise(cast) if panel else []
 	var guard := 0
 	while nodes.has(id) and guard < 64:
 		guard += 1
@@ -2435,12 +2504,11 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 				await _storage_free()
 				var who := "" if speaker == "Player" else _speaker_name(speaker_sno, speaker)
 				var at = hero if speaker == "Player" else null
-				if speaker != "Player" and hero != null and hero.get("ambient") != null and hero.ambient.has_method("speaker_actor"):
-					var sa: Dictionary = hero.ambient.speaker_actor(speaker_sno, hero.position)
+				if speaker != "Player":
+					var sa := _one_who_speaks(speaker_sno)
 					if not sa.is_empty():
 						at = sa.node
-						_speaks(sa, acts, lset.get("snonameAnim"))
-						_faces(sa, lset, turned)
+						_acts(sa, lset, acts, cast, panel, turned)
 						# the name of the one who speaks: the scene actor's, its "Alt" text when it has
 						# one (ours: when the game turns from Alt to Name is not known; the stocks'
 						# monk is "Majaczący Człowiek" by Alt on the game's screen of this talk)
@@ -2450,7 +2518,9 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 								who = nm
 								break
 				if speaker == "Player":
-					_faces({}, lset, turned)
+					_acts({}, lset, acts, cast, panel, turned)
+				if panel:
+					_heed(at, lset, cast, turned)
 				_reactions(lset, turned)
 				spoken.emit(conv, lid)
 				said.emit(kind, who if speaker != "Player" else hero_name, text, at)
@@ -2475,6 +2545,8 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 		hero.controlled = was if not auto else false
 	var at_phase := current
 	_post(11, {"conversation": conv, "marker": marker})
+	for a in risen:      # (whose peace the quest has ended with this stands as one who fights already: _peace_over)
+		Townsfolk.settle(a)
 	if auto and current == at_phase and current >= 0:
 		get_tree().create_timer(FORCE_AFTER).timeout.connect(_force_on.bind(current))
 
@@ -2547,6 +2619,8 @@ func _storage_free() -> void:
 # back when the conversation ends (talks.turn_back); the hero's own reactions are not played
 # (hero.gd plays only its walk and stand).
 func _speaks(a: Dictionary, seconds: float, ref = null) -> void:
+	if not (ref is Dictionary and String(ref.get("name", "")) != "") and a.get("stance_low", false) and not a.get("stance_talk", false):
+		return      # he sits, kneels or lies in a stance with no Talk clip: his own Talk is one of a man who stands
 	_storage_now()
 	var p = a.get("player")
 	if _townsfolk == null:
@@ -2563,8 +2637,72 @@ func _speaks(a: Dictionary, seconds: float, ref = null) -> void:
 		return
 	(p as AnimationPlayer).play(anim, 0.2)
 	await get_tree().create_timer(seconds).timeout
-	if is_instance_valid(p) and (p as AnimationPlayer).current_animation == anim and (p as AnimationPlayer).has_animation("idle"):
-		(p as AnimationPlayer).play("idle", 0.2)
+	var after := String(a.get("talk_idle", "idle"))
+	if is_instance_valid(p) and (p as AnimationPlayer).current_animation == anim and (p as AnimationPlayer).has_animation(after):
+		(p as AnimationPlayer).play(after, 0.2)
+
+
+# The scene's actor who says a speaker's lines: he who goes with the hero before another of the same person that stands in a
+# layer, unless the phase names that one; {} when nobody has them.
+func _one_who_speaks(speaker: int) -> Dictionary:
+	var amb = hero.get("ambient") if hero != null else null
+	if amb == null or not amb.has_method("speaker_actor"):
+		return {}
+	var other: Dictionary = amb.speaker_actor(speaker, hero.position)
+	if not other.is_empty() and not other.get("with_hero", false) and has_to_do_with(other):
+		return other
+	for a: Dictionary in amb.actors:
+		if a.get("with_hero", false) and is_instance_valid(a.get("node")) and int(amb._facts(int(a.actor)).get("speaker", -1)) == speaker:
+			return a
+	return other
+
+
+# A line's speaker (`a`; {} the hero) turns and talks. One still on his way (he who goes with the hero) walks up first.
+func _acts(a: Dictionary, lset: Dictionary, seconds: float, cast: Array, panel: bool, turned: Dictionary) -> void:
+	var till := Time.get_ticks_msec() + int(seconds * 1000.0)
+	while a.get("leading", false):
+		await get_tree().process_frame
+		if Time.get_ticks_msec() >= till or not is_instance_valid(a.get("node")):
+			return
+	if not a.is_empty() and Acting.plays(lset):
+		_speaks(a, (till - Time.get_ticks_msec()) * 0.001, lset.get("snonameAnim"))
+	_faces(a, lset, turned, Acting.whom(cast, lset, panel, _is_woman) if Acting.turns(lset, _sno(lset.get("snoSpeaker"))) and Rules.flag("talks.speaker_turns", true) else {})
+
+
+func _is_woman(speaker: int) -> int:
+	var a := _one_who_speaks(speaker)
+	if a.is_empty():
+		return -1
+	if _townsfolk == null:
+		_townsfolk = Townsfolk.new(storage)
+	_storage_now()
+	return 1 if _townsfolk.is_female(int(a.actor)) else 0
+
+
+# The others of a panel talk turn to the one who speaks (talk_acting.gd turns()).
+func _heed(speaker, lset: Dictionary, cast: Array, turned: Dictionary) -> void:
+	if speaker == null or not Rules.flag("talks.listeners_turn", true):
+		return
+	var others := {int(Acting.PLAYER.sno): true}
+	for e in cast:
+		others[_sno(e.speaker)] = true
+	for s in others:
+		if s == _sno(lset.get("snoSpeaker")) or not Acting.turns(lset, s):
+			continue
+		var a := {} if s == int(Acting.PLAYER.sno) else _one_who_speaks(s)
+		if s == int(Acting.PLAYER.sno) or not a.is_empty():
+			_turns_to(a, speaker, turned)
+
+
+# Those whose stance is none to talk in stand as themselves for the talk (townsfolk.gd rise).
+func _rise(cast: Array) -> Array:
+	var out := []
+	for e in cast:
+		var a := _one_who_speaks(_sno(e.speaker))
+		if not a.is_empty() and not out.any(func(o): return is_same(o, a)):
+			Townsfolk.rise(a)
+			out.append(a)
+	return out
 
 
 # Where the one a record names as a speaker stands: the hero for "Player", else the scene's
@@ -2577,15 +2715,26 @@ func _speaker_node(ref):
 	if hero.get("ambient") == null or not hero.ambient.has_method("speaker_actor"):
 		return null
 	_storage_now()
-	var a: Dictionary = hero.ambient.speaker_actor(int(ref.get("sno", -1)), hero.position)
+	var a := _one_who_speaks(int(ref.get("sno", -1)))
 	return a.get("node") if not a.is_empty() else null
 
 
-# The one who speaks (`a`: a scene actor's entry, {} for the hero) turns as the line set says.
-func _faces(a: Dictionary, lset: Dictionary, turned: Dictionary) -> void:
+# The one who speaks (`a`: a scene actor's entry, {} for the hero) turns as the line set says; `by_himself`: to whom when it
+# names nobody (talk_acting.gd whom()).
+func _faces(a: Dictionary, lset: Dictionary, turned: Dictionary, by_himself := {}) -> void:
 	var to = _speaker_node(lset.get("snonameSpeakerToTurnTo"))
 	if to == null and Rules.flag("talks.look_turns_body", true):
 		to = _speaker_node(lset.get("snonameSpeakerToLookAt"))
+	if to != null:
+		_turns_to(a, to, turned, true)
+	elif not by_himself.is_empty():
+		_turns_to(a, _speaker_node(by_himself), turned)
+
+
+# `told`: the record names whom he turns to; by himself one keeps still as townsfolk.gd keeps_stance() says.
+func _turns_to(a: Dictionary, to, turned: Dictionary, told := false) -> void:
+	if not told and Townsfolk.keeps_stance(a):
+		return
 	var who = hero if a.is_empty() else a.get("node")
 	if to == null or not is_instance_valid(to) or not is_instance_valid(who) or who == to or a.get("held", false) or a.get("leading", false):
 		return
@@ -2594,7 +2743,7 @@ func _faces(a: Dictionary, lset: Dictionary, turned: Dictionary) -> void:
 		return
 	var node := who as Node3D
 	if not turned.has(node.get_instance_id()):
-		turned[node.get_instance_id()] = [node, node.transform.basis]
+		turned[node.get_instance_id()] = [node, node.transform.basis, a.get("with_hero", false)]
 	print("quest: %s turns to %s" % ["the hero" if a.is_empty() else String(node.name), "the hero" if to == hero else String((to as Node3D).name)])
 	_turn(node, atan2(way.y, way.x))
 
@@ -2618,7 +2767,7 @@ func _turn_back(turned: Dictionary) -> void:
 		return
 	for k in turned:
 		var node = turned[k][0]
-		if is_instance_valid(node) and node != hero:
+		if is_instance_valid(node) and node != hero and not turned[k][2]:      # (who goes with the hero has no place to turn back to)
 			var b: Basis = turned[k][1]
 			_turn(node as Node3D, atan2(b.x.y, b.x.x))
 	turned.clear()
@@ -2635,7 +2784,7 @@ func _reactions(lset: Dictionary, _turned: Dictionary) -> void:
 			continue
 		if String(e.snoListener.get("name", "")) == "Player":
 			continue   # ours: see above
-		var a: Dictionary = hero.ambient.speaker_actor(int(e.snoListener.get("sno", -1)), hero.position)
+		var a := _one_who_speaks(int(e.snoListener.get("sno", -1)))
 		var p = a.get("player")
 		var anim := "react_" + String(e.snonameAnim.get("name", ""))
 		if a.is_empty() or not (p is AnimationPlayer) or a.get("held", false) or a.get("leading", false):
@@ -2646,8 +2795,8 @@ func _reactions(lset: Dictionary, _turned: Dictionary) -> void:
 			continue
 		print("quest: %s answers the line with %s" % [String(e.snoListener.get("name", "")), String(e.snonameAnim.get("name", ""))])
 		(p as AnimationPlayer).play(anim, 0.2)
-		if (p as AnimationPlayer).has_animation("idle"):
-			(p as AnimationPlayer).queue("idle")
+		if (p as AnimationPlayer).has_animation(String(a.get("talk_idle", "idle"))):
+			(p as AnimationPlayer).queue(String(a.get("talk_idle", "idle")))
 
 
 # ConversationDefinition.bFadeAtStart / bFadeAtEnd: the picture goes to black and comes back

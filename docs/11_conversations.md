@@ -105,3 +105,45 @@ The `swsurvey` commands for conversations:
 - `convs <defs>` gives the counts in CV2 and CV3;
 - `convvoice <defs> [locale] [index]` gives the checks in CV5;
 - `rec <id> <defs> [locale]` prints a record, including locale records such as the conversation banks.
+
+## CV8. How people behave while they talk
+
+Counted over the 23,161 line sets of all 8,443 conversations. Few of them say it outright: 497 name an animation (`snonameAnim`: 393 a key, 104 a clip), 113 whom the speaker turns to, 319 whom they look at, 17 a listener's reaction. The rest is left to the game, by fields the definitions have no names for:
+
+| Field | Seen | Reading (HYPOTHESIS) |
+|---|---|---|
+| `unk_ecabee0` | 0 in 861 sets, some 380 of them with an animation named; else 1 | the speaker plays their `AnimKey_Talk` by itself |
+| `unk_b882e13` | 0 in 579 sets; else 1 | those who take part turn to each other by themselves |
+| `unk_f95422b` | a list of speakers in 272 sets, never where `unk_b882e13` is 0 | those who do not (a cat, a wounded man, the hero listening unseen) |
+| `unk_748463e`, `unk_aae0113` | the same pair again | the same for the look |
+| `unk_76d4bd` | 0 in 1,161 sets | not known |
+
+`ConversationLineNode.eSpeakerTarget` 8 is on 6,290 lines, one of them the hero's own: the hero is spoken to. 1 and 3 go with a man and a woman (173 lines to 3 where the other is Lorath, 0 to 104 where it is Lilith). 0, on most lines, tells nothing.
+
+What the viewer does (`viewer/talk_acting.gd` decides, `quest_runner.gd` plays):
+
+- the speaker plays the named animation, or their Talk clip, and turns to the one the set names, else to whom the line is said. OURS where the target tells nothing: the other who spoke last before, else the first other after; one who has all the lines of a panel talk speaks to the hero (rule `talks.speaker_turns`);
+- in a panel talk the others and the hero turn to the speaker (OURS: `talks.listeners_turn`);
+- one who sits, kneels or lies keeps his place, and so does one whose marker's stance has a Talk clip and is none of his own actor's sets (leaning, in the stocks). OURS: what counts as standing (`talks.stands_from`);
+- one whose stance is none to talk in stands as himself while a panel talk lasts, then takes it again, unless the quest now has him fight;
+- lines in passing are acted too, but only the speaker turns.
+
+A conversation's record has no places and no movement after the talk: where people stand comes from markers, where they go from the quest's phases.
+
+**Stances of prefabs.** `snoStartingAnimSetOverride` is also on markers of prefabs put down in play: Elias (577901:2) has `NPC_Elias_Idle_Stand_Chant_Ritual_Sky_Campaign`, and chants till he is spoken to.
+
+**Clips in phases.** An animation whose `ePlaybackMode` is not 2 may have a permutation per phase: `npcM_base_HTH_evnt_kneeling_chant` (831506) is kneeling down, the prayer (`ePhasePlaybackMode` 2) and getting up. A stance is the looping one. The first, looped, had such people stand up and kneel down without end.
+
+**Who speaks.** The one who goes with the hero says his lines himself, before another of his person in a layer, unless the phase names that one. The followers of quest 574680 (`arFollowers`) list Lorath in phases 313 and 52 but not in 165 between them, where he and Elias talk (580557). HYPOTHESIS: he is there for it; he waits where the quest had sent him.
+
+Not done: heads are not aimed, and lips do not move (`AnimKey_Talk_LipSync`, `AnimKey_Talk_ADD_BasePose` and the bank's curve look made for it).
+
+Check: `viewer/checks/check_talk_acting.gd`.
+
+## CV9. Lines said on the way
+
+The records name them but not when they are said. The dependency table gives a quest all its conversations (6,021 edges of 1,118 quests); 913 quests have some that no callback of the record names. For 574680 these include talks in passing with lines of Lorath (580878, 580879, 580886, 580906, 580958) and nine lines of Elias. No phase, marker or follower entry points to them.
+
+HYPOTHESIS for eight of the nine (1264458 to 1264492): phases 45, 48, 50 and 52 each have two callbacks of event 8 on Elias (his life enters a range) that lead nowhere, eight in all. Which line goes with which is not in the records.
+
+So the viewer says none of them; one is started by hand (`SERVER_ASIDES`). Guessing the moment could have a person tell of what has not happened yet.

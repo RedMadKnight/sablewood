@@ -7,7 +7,8 @@ extends Node
 # follower is out those of his name near by are not shown, but for one the phase itself has to do with.
 # In a fight they strike the foes near the hero with the powers of their own sets (Lorath's polearm, hex and slam), at
 # their record's flDamageScalarOverride. OURS: whom they choose, and that a blow is reckoned as a foe's of the hero's level.
-# Not done: the foes do not turn on them, and they say nothing on the way.
+# Not done: the foes do not turn on them. They say nothing on the way: which lines a quest has for it is known, not when
+# they are said (docs/11_conversations.md CV9).
 
 const Rules = preload("res://viewer/rules.gd")
 const Townsfolk = preload("res://viewer/townsfolk.gd")
@@ -59,6 +60,10 @@ func _process(dt: float) -> void:
 		return
 	var want: Dictionary = of_phase(r.quest, int(r.current)) if int(r.current) >= 0 else {}
 	for actor in out.keys():
+		out[actor]["stays"] = false
+		if not want.has(actor) and out[actor].a != null and r.talks_with(actor):
+			want[actor] = ""      # he has lines in it (quest_runner.gd talks_with)
+			out[actor]["stays"] = String(out[actor].get("errand", "")) != ""      # and is where the quest had sent him for it
 		if not want.has(actor):
 			_leave(actor)
 	for actor in want:
@@ -76,7 +81,10 @@ func _process(dt: float) -> void:
 				continue
 			if to == "" or not _go_first(view, r, actor, f, to):
 				r.walking_there.erase(actor)
-				_keep_up(view, f)
+				if not f.stays:
+					f["errand"] = ""
+				if not f.stays or (f.a.node as Node3D).position.distance_to(view.hero.position) > Rules.num("followers.lost", 35.0):
+					_keep_up(view, f)
 	_one_of_each(view, r, want)
 
 
@@ -190,6 +198,7 @@ func _come(view, r, actor: int, marker: String, f: Dictionary) -> void:
 						f.tries = 0
 						f["pace"] = float(a.speed)
 						a["peace"] = true
+						a["with_hero"] = true
 						a.walk = false
 						Townsfolk.own(a)
 						print("followers: actor %d (%s) comes at %s" % [actor, String(view.ambient.storage.sno_info(actor).get("name", "")), at.snapped(Vector3.ONE * 0.1)]))
