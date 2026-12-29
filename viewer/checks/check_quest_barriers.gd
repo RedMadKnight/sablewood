@@ -1,12 +1,12 @@
 extends SceneTree
-## Check of docs/11 QD4q (quest_barriers.gd, core scene.cpp W3p) on the vines of Clocheen, quest 535877: in which phases a
-## barrier parts the hero from his goal, which go, and that the way is open then, after a save too.
+## Check of docs/11 QD4q (quest_barriers.gd, core scene.cpp W3p) on the vines round Clocheen, quests 535877 and 526162: which
+## barriers go when, that they shut the walk grid till then and that the way is open afterwards, after a save too.
 ##   godot --headless --path . --script res://viewer/checks/check_quest_barriers.gd -- <game folder> <definitions.json>
 const QUEST := 535877
 const LAYER := 752705
 const WORLD := 69068
 const SUBZONE := 486700        # Scos_Hills
-const PARTS := 5
+const PARTS := 7
 var passed := 0
 var failed := 0
 var ended := 0
@@ -16,14 +16,7 @@ var st
 var near := []
 var layers := PackedInt32Array()
 var barriers := {}
-
-
-class Folk extends Node:
-	var actors := []
-	var struck := []
-	func hurt(a: Dictionary, _damage: float) -> void:
-		a["dead"] = true
-		struck.append(a.actor)
+var sets := {}
 
 
 class Runner extends Node:
@@ -38,7 +31,6 @@ class Runner extends Node:
 
 class View extends Node:
 	var hero := Node3D.new()
-	var ambient := Folk.new()
 	var _grid_blockers := false
 	var _grid_making := false
 	var _grid_job := false
@@ -78,6 +70,8 @@ func _init() -> void:
 	_phases()
 	await _live()
 	_saved()
+	_airidah()
+	_roots()
 	print("check: %d passed, %d failed, %d of %d parts ended" % [passed, failed, ended, PARTS])
 	quit(1 if failed > 0 or ended != PARTS else 0)
 
@@ -125,11 +119,18 @@ func _ground() -> void:
 	st.set_quest_progress(_progress(129))
 	st.nav_build(near, layers)
 	var rec = JSON.parse_string(st.record_json(LAYER))
-	for id in Barriers.barriers_of(rec, LAYER, st):
+	sets[LAYER] = Barriers.barriers_of(rec, LAYER, st)
+	for id in sets[LAYER].doors:
 		for m in rec.tMarkerSet:
 			if int(m.nID) == id:
 				barriers["%d:%d" % [LAYER, id]] = Vector3(m.transform.wp[0], m.transform.wp[1], m.transform.wp[2])
 	_say(barriers.size() == 13, "the layer has its 13 barriers: %d" % barriers.size())
+	var by_arlo: Array = sets[LAYER].openers.get(49, []).duplicate()
+	by_arlo.sort()
+	_say(by_arlo == [75, 76, 77, 81, 82, 83] and sets[LAYER].openers.size() == 1, "Arlo is linked to the six of Clocheen: %s" % [sets[LAYER].openers])
+	var q = JSON.parse_string(st.record_json(QUEST)).arQuestPhases
+	var over: Array = q.filter(func(p): return Barriers.waited_for(p, LAYER, 49)).map(func(p): return int(p.dwUID))
+	_say(over == [150], "the phase that waits for him and leads on: %s" % [over])
 	ended += 1
 
 
@@ -138,7 +139,8 @@ func _between(from: Vector3, to: Vector3, but := []) -> Array:
 	for k in barriers:
 		if not (k in but):
 			stand[k] = barriers[k]
-	return Barriers.between(st, from, to, stand, 3.0, 8.0, 6.0)
+	var key: String = Barriers.between(st, from, to, stand, 3.0, 8.0)
+	return Barriers.together(key, stand, sets, 6.0) if key != "" else []
 
 
 # Where the hero stands as a phase begins and where it sends him (the marker its callback names).
@@ -164,13 +166,13 @@ func _phases() -> void:
 		st.nav_build(near, layers)
 	for to: Vector3 in HUNTED:
 		var keys := _between(IN, to)
-		_say(keys.size() == 2, "phase 153, from Clocheen to the remains at %s: one entrance opens %s" % [to, keys])
+		_say(keys.size() == 6, "phase 153, from Clocheen to the remains at %s: Arlo's six go %s" % [to, keys])
 	# a hero who is out already (or was, before the barriers went by this rule) comes back to Arlo
 	st.set_quest_progress(_progress(180))
 	if st.nav_stale():
 		st.nav_build(near, layers)
 	var back := _between(HUNTED[0], Vector3(-2014.95, -846.73, 28.6))
-	_say(back.size() == 2, "phase 180, from the remains back to Arlo: one entrance opens %s" % [back])
+	_say(back.size() == 6, "phase 180, from the remains back to Arlo: his six go %s" % [back])
 	ended += 1
 	_open_with = back
 
@@ -190,10 +192,6 @@ func _live() -> void:
 		play.runner.markers["%d:%d" % [LAYER, int(m.nID)]] = {"sno": int(m.snoname.sno) if m.snoname is Dictionary else -1, "position": Vector3(m.transform.wp[0], m.transform.wp[1], m.transform.wp[2])}
 	for q in JSON.parse_string(st.record_json(QUEST)).arQuestPhases:
 		play.runner.phases[int(q.dwUID)] = q
-	var twin := Node3D.new()
-	twin.position = barriers["752705:77"]
-	root.add_child(twin)
-	view.ambient.actors = [{"actor": 789774, "node": twin, "destroyable": true}]
 	var node = Barriers.new()
 	node.play = play
 	root.add_child(node)
@@ -206,12 +204,23 @@ func _live() -> void:
 		await create_timer(0.5).timeout
 		if not play.went.is_empty():
 			break
-	_say(play.went.size() == 1 and play.went[0].size() == 2, "the barriers before Arlo go: %s" % [play.went])
-	_say(view.ambient.struck == [789774], "the breakable twin breaks with them")
+	_say(play.went.size() == 1 and play.went[0].size() == 6, "the barriers before Arlo go: %s" % [play.went])
+	# the talk with him over: what he is linked to goes at once, wherever the goal lies
+	play.lifted.clear()
+	play.went.clear()
+	play.runner.target = Vector3.INF
+	play.runner.current = 150
+	await create_timer(3.0).timeout
+	_say(play.went.is_empty(), "nothing goes as phase 150 begins")
+	play.runner.current = 153
+	await create_timer(3.0).timeout
+	_say(play.went.size() == 1 and play.went[0].size() == 6, "his talk over, his six go: %s" % [play.went])
+	node.fell(LAYER, 88)
+	node.fell(LAYER, 49)
+	await create_timer(2.0).timeout
+	_say(play.went.size() == 2 and play.went[1] == ["752705:88"], "broken roots go for good, no other thing does: %s" % [play.went.slice(1)])
 	node.free()
-	twin.free()
 	view.hero.free()
-	view.ambient.free()
 	view.free()
 	play.runner.free()
 	play.free()
@@ -242,5 +251,69 @@ func _saved() -> void:
 			var c: int = l.instance_conditions[i]
 			there[a] = there.get(a, Vector2i.ZERO) + (Vector2i(1, 0) if st.condition_holds(c) else Vector2i(0, 1))
 	print("check: things of the barriers, there and gone: ", there)
-	_say(not there.is_empty() and there.values().all(func(n): return n.y > 0 and n.x > 0), "what belongs to those that went is gone, the rest stands")
+	_say(not there.is_empty() and there.values().all(func(n): return n.x > 0) and there[789772].y == 6 and there[789774] == Vector2i(6, 0), "the six went, the roots at their places stand")
+	ended += 1
+
+
+# The way to Airidah (526162): the barrier 533376:398, linked to its own fog; nobody is linked to it.
+const PERUN := 533376
+const FROM := Vector3(-2128, -903, 33)
+const AIRIDAH := Vector3(-2164.4, -946.2, 50.8)
+
+func _state(phase: int, lifted := {}) -> Dictionary:
+	var d := _progress(-1, lifted)
+	d[QUEST] = [3, -1]
+	d[526162] = [2, phase]
+	return d
+
+
+func _airidah() -> void:
+	st.set_quest_progress(_state(82))
+	st.nav_build(near, layers)
+	var rec = JSON.parse_string(st.record_json(PERUN))
+	sets[PERUN] = Barriers.barriers_of(rec, PERUN, st)
+	barriers.clear()
+	for m in rec.tMarkerSet:
+		if sets[PERUN].doors.has(int(m.nID)):
+			barriers["%d:%d" % [PERUN, int(m.nID)]] = Vector3(m.transform.wp[0], m.transform.wp[1], m.transform.wp[2])
+	_say(sets[PERUN].openers.is_empty() and sets[PERUN].doors[398] == sets[PERUN].doors[458], "nobody opens it, its second half goes with it")
+	_say(_between(FROM, Vector3(-2106.9, -901.3, 33)).is_empty(), "526162 phase 82, to the enemies before it: no barrier goes")
+	_say((st.nav_search(FROM, AIRIDAH, 3.0, true).path as PackedVector3Array).is_empty(), "it shuts the way to Airidah")
+	var body: Vector3 = barriers["533376:398"]
+	_say(st.nav_search(FROM, body, 0.6, false).path.is_empty(), "its own body is a wall of the grid")
+	for phase in [85, 88]:
+		st.set_quest_progress(_state(phase))
+		if st.nav_stale():
+			st.nav_build(near, layers)
+		var keys := _between(FROM, AIRIDAH)
+		_say(keys == ["533376:398", "533376:458"], "phase %d, to Airidah: it goes %s" % [phase, keys])
+	st.set_quest_progress(_state(85, {PERUN: [398, 458]}))
+	_say(st.nav_stale(), "the walk grid is to be made again")
+	st.nav_build(near, layers)
+	_say(not (st.nav_search(FROM, AIRIDAH, 3.0, true).path as PackedVector3Array).is_empty(), "the way to Airidah is open")
+	ended += 1
+
+
+# What stands and what is gone, with the barrier lifted and then with its roots broken.
+func _roots() -> void:
+	for lifted: Array in [[398, 458], [398, 458, 434]]:
+		st.set_quest_progress(_state(85, {PERUN: lifted}))
+		var l: Dictionary = st.marker_sets_layout(PackedInt32Array([PERUN]))
+		var xf: PackedFloat32Array = l.transforms
+		var w: int = xf.size() / l.instance_actors.size()
+		var n := {"fog": 0, "roots": 0, "props": 0}
+		for i in l.instance_actors.size():
+			var a: int = l.instance_actors[i]
+			var c: int = l.instance_conditions[i]
+			if Vector3(xf[i * w], xf[i * w + 1], xf[i * w + 2]).distance_to(barriers["533376:398"]) > 1.45 or (c > 0 and not st.condition_holds(c)):
+				continue
+			if a == 789772:
+				n.fog += 1
+			elif a == 789774:
+				n.roots += 1
+			elif a > 0 and String(st.sno_info(a).get("name", "")).begins_with("Scos_Ruins_Gnarled"):
+				n.props += 1
+		print("check: at the barrier with %s gone: %s" % [lifted, n])
+		var broken := lifted.size() > 2
+		_say(n.fog == 0 and n.roots == (0 if broken else 1) and (n.props == 0 if broken else n.props > 0), "the roots with their props %s" % ("are gone once broken" if broken else "stand in the barrier's place"))
 	ended += 1

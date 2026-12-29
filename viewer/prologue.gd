@@ -2493,9 +2493,9 @@ func _run_quest(first := false) -> void:
 		var kept = preload("res://viewer/quest_doors.gd").new()
 		kept.play = self
 		add_child(kept)
-		var barriers = preload("res://viewer/quest_barriers.gd").new()
-		barriers.play = self
-		add_child(barriers)
+		_barriers = preload("res://viewer/quest_barriers.gd").new()
+		_barriers.play = self
+		add_child(_barriers)
 	var title := String(t.get("Name", "Prolog"))
 	if hud != null:
 		hud.goal_from = runner   # the objective's place on the minimap
@@ -3164,6 +3164,8 @@ func _progress(phase: int) -> Dictionary:
 	return d
 
 
+var _barriers = null       # quest_barriers.gd
+
 # Barriers that went for good (quest_barriers.gd): marker set -> [marker]. Saved.
 var lifted := {}
 
@@ -3194,6 +3196,8 @@ func _on_still_felled(who: int, at: Vector3) -> void:
 
 
 func _on_foe_fell(marker_set: int, marker: int) -> void:
+	if _barriers != null and is_instance_valid(_barriers):
+		_barriers.fell(marker_set, marker)
 	if tiles.is_empty():
 		return
 	if not tiles.has("fallen"):

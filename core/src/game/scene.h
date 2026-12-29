@@ -79,6 +79,8 @@ struct SceneMarker {
 	bool monster = false;                 // it has ptMonsterActorData
 	int gizmo = -1;                       // ptBase[0].eGizmoType
 	bool open = false;                    // W6t: ptBase[0].ptActorGizmoData[0].ptDoorGizmoData[0].fDoorOpen
+	int32_t bundle = -1;                  // W3p: unk_c339f69, HYPOTHESIS: the nID of the group marker (eType 5) it was put down with
+	bool barrier = false;                 // W3p: a door that stands by a condition of its own
 	bool disabled = false;                // W3p: a door's ptActorGizmoData[0].ptMarkerBaseGizmoData[0].fGizmoStartsDisabled
 	bool asks = false;                    // W3p: it names a ptGizmoConditionData[0].snoGizmoCondition
 	bool grouped = false;                 // ptBase[0].ptServerData[0].arActorGroups names a group: something calls it by that

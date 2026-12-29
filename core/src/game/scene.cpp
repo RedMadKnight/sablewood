@@ -381,7 +381,7 @@ bool light_from_instance(const Value *t, SceneLight &l) {
 
 namespace {
 const int32_t QUEST_GROUP = 31;
-const int SPAWNER_GIZMO = 28, BREAKS_GIZMO = 48;   // eGizmoType
+const int SPAWNER_GIZMO = 28, BREAKS_GIZMO = 48, CONTAINER_GIZMO = 23;   // eGizmoType
 const int64_t TRAVERSAL_GIZMO = 30;   // W6v: eGizmoType of a marker whose actor carries TraversalGizmoData
 const Value *first_of(const Value *list) { return list && list->is_array() && !list->items.empty() ? &list->items[0] : nullptr; }
 }  // namespace
@@ -602,6 +602,11 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 				if (auto gd = first_of(base->items[0].find("ptActorGizmoData")))
 					if (auto dd = first_of(gd->find("ptDoorGizmoData")))
 						if (auto o = dd->find("fDoorOpen")) x.open = o->as_int(0) != 0;
+			if (auto g = m.find("unk_c339f69")) x.bundle = int32_t(g->as_int(-1));
+			if (x.gizmo == 0)   // W3p
+				if (auto ls = m.find("ptMarkerLinks"); ls && ls->is_array())
+					for (auto &l : ls->items)
+						if (auto n = l.find("nMarkerID")) x.links.push_back(int32_t(n->as_int(-1)));
 			if (auto base = m.find("ptBase"); x.gizmo == 0 && base)   // W3p
 				if (auto gd = first_of(base->items[0].find("ptActorGizmoData"))) {
 					if (auto bd = first_of(gd->find("ptMarkerBaseGizmoData")))
@@ -766,7 +771,7 @@ const std::unordered_set<std::string> LAYOUT_FIELDS = {
 	"snoBaseMaterial", "snoCampaignEnableCondition", "snoDebugMarkerSet", "snoEffectGroup", "snoLayerMarkerset",
 	"snoLevelArea", "snoPhasingVisibilityCondition", "snoPrefab", "snoPrefabAttachment", "snoname", "szLookName",
 	"tBakedHeightTextureInfo", "tIGCHideSettings", "tIndicesInfo", "tInstanceData", "tMarker", "tMarkerSet", "tMsgTriggeredEvents",
-	"tPrefabData", "tSceneSpec", "tStateA", "tValueMin", "transform", "unk_334eb2d", "vScale", "vecScale", "w",
+	"tPrefabData", "tSceneSpec", "tStateA", "tValueMin", "transform", "unk_334eb2d", "unk_c339f69", "vScale", "vecScale", "w",
 	"wcylCollision", "wdHeight", "wdRadius", "wp", "wpBase", "wvExt", "x", "y", "z"};
 
 }  // namespace
@@ -960,10 +965,13 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 		}
 	}
 	// W3p: a barrier: a door that starts disabled, asks for nothing, is in no actor group and wears a prefab (the vines at the
-	// entrances of Clocheen, QST_Scos_Hills_VineBarrier_Fog, 789772: 43 markers of all, `swsurvey barriers`). No record says
-	// when it goes: the game's server takes it away. It stands under a condition of its own, "this marker stands", and with
-	// it go its twin (a breakable at the same place that wears the same prefab, 789774) and the server's props whose body
-	// holds its place (the fog, 753235). OURS: who lifts it, viewer/quest_barriers.gd.
+	// entrances of Clocheen, QST_Scos_Hills_VineBarrier_Fog, 789772: 43 markers of all, `swsurvey barriers`). It stands under a
+	// condition of its own, "this marker stands", and its body is a wall of the walk grid (its prefab's things are actors, which
+	// the grid leaves out). With it go the things its
+	// marker is linked to (ptMarkerLinks), those of its marker's group (unk_c339f69) and the server's props whose body holds
+	// its place: the fog and its body, 753235. When it goes: viewer/quest_barriers.gd.
+	// A breakable that wears a prefab (its twin at the place, the roots 789774) is not among them: it stays for a blow, and its
+	// prefab goes with it.
 	{
 		auto record = [&](const SceneMarker &m) -> const Value * {
 			if (m.group != ACTOR_MARKER_GROUP) return nullptr;
@@ -973,29 +981,36 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				return nullptr;
 			}
 		};
-		auto gizmo_of = [&](const Value *a) -> const Value * { return a ? first_of(a->find("ptGizmoData")) : nullptr; };
-		auto kind = [&](const Value *g) { return g && g->find("__type") ? g->find("__type")->as_string() : std::string(); };
+		auto is = [&](const Value *a, const char *what) {
+			auto g = a ? first_of(a->find("ptGizmoData")) : nullptr;
+			return g && g->find("__type") && g->find("__type")->as_string() == what;
+		};
+		auto type_of = [](const Value *a) { return a && a->find("eType") ? int(a->find("eType")->as_int(-1)) : -1; };
+		for (auto &m : s.markers)
+			if (m.gizmo == CONTAINER_GIZMO && m.id >= 0)
+				if (auto a = record(m); is(a, "BreakableContainerGizmoData") && sno_of(a->find("snoPrefabAttachment")) > 0)
+					m.set_condition = condition_and(m.set_condition, condition_stands(m.layer, m.id));
 		for (size_t f = 0; f < s.markers.size(); ++f) {
 			const SceneMarker d = s.markers[f];
 			if (d.gizmo != 0 || d.open || d.asks || d.grouped || d.condition > 0 || d.id < 0) continue;
-			const Value *a = record(d), *g = gizmo_of(a);
-			if (kind(g) != "DoorGizmoData") continue;
-			const int32_t prefab = sno_of(a->find("snoPrefabAttachment"));
-			auto off = g->find("fGizmoStartsDisabled");
-			if (prefab <= 0 || !(d.disabled || (off && off->as_int(0) != 0))) continue;
+			const Value *a = record(d);
+			if (!is(a, "DoorGizmoData") || sno_of(a->find("snoPrefabAttachment")) <= 0) continue;
+			auto off = first_of(a->find("ptGizmoData"))->find("fGizmoStartsDisabled");
+			if (!d.disabled && !(off && off->as_int(0) != 0)) continue;
 			const int32_t stands = condition_stands(d.layer, d.id);
 			for (size_t k = 0; k < s.markers.size(); ++k) {
 				auto &m = s.markers[k];
-				if (m.layer != d.layer || m.group != ACTOR_MARKER_GROUP || m.grouped) continue;
+				if (m.layer != d.layer || m.group != ACTOR_MARKER_GROUP || m.grouped || m.monster) continue;
+				bool goes = k == f;
+				const bool linked = std::find(d.links.begin(), d.links.end(), m.id) != d.links.end() || (d.bundle >= 0 && m.bundle == d.bundle);
 				const V3 to{d.position[0] - m.position[0], d.position[1] - m.position[1], d.position[2] - m.position[2]};
 				const float flat = std::hypot(to[0], to[1]);
-				bool goes = k == f;
-				if (!goes && flat < 20.0f) {
+				if (!goes && (linked || flat < 20.0f)) {
 					const Value *o = record(m);
-					if (flat < 0.5f && std::abs(to[2]) < 0.5f && kind(gizmo_of(o)) == "BreakableContainerGizmoData") goes = sno_of(o->find("snoPrefabAttachment")) == prefab;
-					auto type = o ? o->find("eType") : nullptr;
-					auto body = o ? first_of(o->find("ptCollData")) : nullptr;
-					if (!goes && type && type->as_int(-1) == 4 && body && body->find("eNavBehavior") && body->find("eNavBehavior")->as_int(0) == 1) {
+					if (type_of(o) != 4) continue;   // (another door of the same bundle has a condition of its own)
+					goes = linked;
+					auto body = first_of(o->find("ptCollData"));
+					if (!goes && body && body->find("eNavBehavior") && body->find("eNavBehavior")->as_int(0) == 1) {
 						const int shape = body->find("eCollisionShape") ? int(body->find("eCollisionShape")->as_int(0)) : 0;
 						if (auto cy = body->find("wcylCollision"); shape == 1 && cy) {
 							const float r = cy->find("wdRadius") ? float(cy->find("wdRadius")->num) : 0, h = cy->find("wdHeight") ? float(cy->find("wdHeight")->num) : 0;
@@ -1010,6 +1025,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				}
 				if (goes) m.set_condition = condition_and(m.set_condition, stands);
 			}
+			s.markers[f].barrier = true;
 			s.barriers.push_back({d.layer, d.id});
 		}
 	}
@@ -1210,7 +1226,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 					SceneBlocker x = b->second;
 					x.actor = m.sno, x.layer = m.layer, x.condition = cond;
 					x.position = g.p, x.rotation = g.q, x.scale = g.s;
-					s.passages.push_back(x);   // (W3p: of a barrier that is gone nothing is left to open)
+					(m.barrier ? s.blockers : s.passages).push_back(x);   // (W3p: a barrier is a wall while it stands)
 				}
 				if (auto t = actor_traverse.find(m.sno); m.traversal >= 0 && t != actor_traverse.end()) {
 					SceneTraversal x;
