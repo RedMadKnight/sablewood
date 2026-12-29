@@ -66,8 +66,35 @@ func _ready() -> void:
 	_say(not found.is_empty(), "the marker sets put barriers down")
 	for w in found.slice(0, 1):
 		_play(w)
+	# the wall of fog in the crypts of 567862: a door by its record
+	var fog: Array = Devices.read(s, [{"layers": [{"marker_set": 674294}]}]).barriers
+	_say(fog.size() == 1 and int(fog[0].actor) == 1009019 and fog[0].door, "a door of a boss's fight is a barrier: %d" % fog.size())
+	for w in fog:
+		_door(w)
+		_play(w)
 	print("check: %s" % ("all passed" if _fails == 0 else "%d FAILED" % _fails))
 	get_tree().quit(1 if _fails > 0 else 0)
+
+
+# The door the scene put down there stops nobody.
+func _door(w: Dictionary) -> void:
+	var v := View.new()
+	v.world = Node3D.new()
+	add_child(v.world)
+	v.ambient = Stage.new()
+	v.world.add_child(v.ambient)
+	var d := {"actor": int(w.actor), "door": true, "opened": false, "radius": 3.0, "node": Node3D.new()}
+	var other := {"actor": int(w.actor), "door": true, "opened": false, "radius": 3.0, "node": Node3D.new()}
+	for a in [d, other]:
+		v.world.add_child(a.node)
+	d.node.position = w.position
+	other.node.position = w.position + Vector3(9, 0, 0)
+	v.ambient.actors = [d, other]
+	var b := Barriers.new()
+	b.add([w])
+	b.tick(v, 1.0, func(_c): return true)
+	_say(d.opened and d.radius == 0.0 and not d.node.visible, "the door put down for it is put away")
+	_say(not other.opened and other.node.visible, "another door is let be")
 
 
 func _play(w: Dictionary) -> void:

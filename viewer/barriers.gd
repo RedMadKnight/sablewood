@@ -3,6 +3,8 @@
 #   server prop (ActorDefinition.eType 4) with a box that shuts the way (ptCollData[0].eCollisionShape 2, eNavBehavior 1,
 #   aabbCollision) and effects put on it as it is made (ptMsgTriggeredEvents of message 1000): DRLGKit_fxKit_harmless_barrierWall_*.
 #   Its appearance is an empty mark: the effects are all there is to see.
+#   Or a door (eType 2, DoorGizmoData) of the same make that the player cannot operate (fGizmoPlayerOperable 0): the wall of
+#   fog in Elias's crypts (1009019, marker 674294:108). It is no door to stop at, so the one put down there is put away.
 # HYPOTHESIS: the server's script of the fight raises those of a group; no file says when.
 # OURS: it stands while a boss (ptMonsterData[0].eOverriddenMonsterRarity 4 or more) within fight.barrier_reach m of it fights,
 #   from when the hero is on the boss's side of it and clear of the doorway, until none does (he fell, the hero fell or got away).
@@ -11,6 +13,7 @@ extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
 const SERVER_PROP := 4
+const GIZMO := 2
 const SHAPE_BOX := 2
 const SHUTS := 1
 const MSG_MADE := 1000
@@ -27,8 +30,14 @@ var _wait := 0.0
 ## What an actor's record makes of it: {mid, half (Vector3), shows: [names for state_looks.gd]}; {} for any other actor.
 static func read_actor(st, actor: int) -> Dictionary:
 	var rec = JSON.parse_string(st.record_json(actor)) if actor > 0 else null
-	if not (rec is Dictionary) or int(rec.get("eType", -1)) != SERVER_PROP:
+	if not (rec is Dictionary) or not (int(rec.get("eType", -1)) in [SERVER_PROP, GIZMO]):
 		return {}
+	var door := int(rec.eType) == GIZMO
+	if door:
+		var gizmo = rec.get("ptGizmoData")
+		if not (gizmo is Array) or (gizmo as Array).is_empty() or not (gizmo[0] is Dictionary) or String(gizmo[0].get("__type", "")) != "DoorGizmoData" \
+				or int(gizmo[0].get("fGizmoPlayerOperable", 0)) != 0:
+			return {}
 	var coll = rec.get("ptCollData")
 	if not (coll is Array) or (coll as Array).is_empty() or int(coll[0].get("eCollisionShape", 0)) != SHAPE_BOX or int(coll[0].get("eNavBehavior", 0)) != SHUTS:
 		return {}
@@ -42,7 +51,7 @@ static func read_actor(st, actor: int) -> Dictionary:
 				shows.append("fx%d@0" % int(group.sno))
 	if shows.is_empty() or float(half[0]) <= 0.0 or float(half[1]) <= 0.0:
 		return {}      # (an unseen wall is no barrier anyone could know of)
-	return {"mid": Vector3(mid[0], mid[1], mid[2]), "half": Vector3(half[0], half[1], half[2]), "shows": shows}
+	return {"mid": Vector3(mid[0], mid[1], mid[2]), "half": Vector3(half[0], half[1], half[2]), "shows": shows, "door": door}
 
 
 # ---- in play ----
@@ -67,6 +76,8 @@ func tick(view, dt: float, holds: Callable) -> void:
 				bosses.append((a.node as Node3D).position)
 	var most := Rules.num("fight.barrier_reach", 45.0)
 	for w in walls:
+		if w.get("door", false):
+			_put_away(view, w)
 		var by: Array = bosses.filter(func(p): return (p as Vector3).distance_to(w.position) <= most)
 		if not (w.up as Dictionary).is_empty():
 			if by.is_empty() or not is_instance_valid(w.up.node):
@@ -98,6 +109,16 @@ static func _behind(w: Dictionary, boss: Vector3, hero) -> bool:
 	var theirs: float = (Vector2(boss.x, boss.y) - box.at).dot(across)
 	var radius: float = float(hero.radius) if "radius" in hero else 0.45
 	return his * theirs > 0.0 and absf(his) > (box.half.x if thin else box.half.y) + radius + Rules.num("fight.barrier_clear", 1.0)
+
+
+# The door put down for it: open for good and out of sight, with the effects it wears (state_looks.gd).
+static func _put_away(view, w: Dictionary) -> void:
+	for a in view.ambient.actors:
+		if int(a.get("actor", -1)) == int(w.actor) and a.get("door", false) and not a.get("stands_open", false) and is_instance_valid(a.get("node")) \
+				and (a.node as Node3D).position.distance_to(w.position) <= SAME_PLACE:
+			a.merge({"opened": true, "stands_open": true, "radius": 0.0}, true)
+			(a.node as Node3D).visible = false
+			print("barriers: the door %d at %s is a wall of the boss's fight: down till he fights" % [int(w.actor), (w.position as Vector3).snapped(Vector3.ONE * 0.1)])
 
 
 func _raise(view, w: Dictionary) -> void:
