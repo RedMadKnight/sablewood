@@ -433,7 +433,35 @@ func clip_death_effects(anim: int, topology := -1) -> Dictionary:
 # the plain one stands for it. Reads records: for the worker.
 # Not done: the overkill deaths (the "death_gib_...", "..._cutInHalf_...", "..._decapitate_..."
 # keys: which blow asks for them is not in the records read) and the "_muscle" / "_skeleton" forms.
-func deaths(animations: Dictionary, topology := -1) -> Dictionary:
+#
+# A death may hold no ragdoll event and leave the body on its feet: the spider host's "Death" (202377) ends 2.3 m tall. Of
+# 515 monsters 26 have such a clip with a contact frame (ptPermutations[].arContactFrames[0], 35 of the host's 45) and a body
+# fall sound in their own record (message 25, by the speed of the blow on the ground); the clips called "_noRagdoll" have no such frame.
+# HYPOTHESIS: physics takes the body at that frame. "falls": the seconds until then (ragdoll.gd stands_after: only one that stands).
+func deaths(animations: Dictionary, topology := -1, actor := -1) -> Dictionary:
+	var out := deaths_listed(animations, topology)
+	if actor > 0 and _rec(actor).get("ptMsgTriggeredEvents") is Array \
+			and (_rec(actor).ptMsgTriggeredEvents as Array).any(func(m): return m is Dictionary and int(m.get("dwMsgKey", -1)) == MSG_STRUCK_GROUND):
+		for kind in out:
+			var at := contact_at(int(out[kind].anim))
+			if at >= 0.0 and not (out[kind].fx as Dictionary).get("ragdoll", false):
+				out[kind].fx = (out[kind].fx as Dictionary).merged({"falls": at})
+	return out
+
+
+const MSG_STRUCK_GROUND := 25      # a body of the actor's physics meets something (its tImpactVelocityRange)
+
+# The seconds to a clip's first contact frame, -1 when it has none. Reads the record: for the worker.
+func contact_at(anim: int) -> float:
+	for perm in (_rec(anim).get("ptPermutations", []) if _rec(anim).get("ptPermutations") is Array else []):
+		var list = perm.get("arContactFrames") if perm is Dictionary else null
+		if list is Array and not (list as Array).is_empty() and int(list[0].get("nFrameNumber", -1)) >= 0:
+			return int(list[0].nFrameNumber) / maxf(float(perm.get("flFrameRate", 30.0)), 1.0)
+		break
+	return -1.0
+
+
+func deaths_listed(animations: Dictionary, topology := -1) -> Dictionary:
 	var out := {}
 	var plain := Stats.death_key(animations, 0)
 	if plain != "":

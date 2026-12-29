@@ -895,8 +895,15 @@ func _death_of(a: Dictionary, damage_type: int) -> Dictionary:
 # its delay) and the actor's bones have solids (ragdoll.gd). The push is away from `from`.
 func _fall(a: Dictionary, death: Dictionary, from: Vector3) -> void:
 	var fx: Dictionary = death.get("fx", {})
-	if not fx.get("ragdoll", false) or not a.has("ragdoll") or not is_instance_valid(a.get("node")):
+	if not (fx.get("ragdoll", false) or fx.has("falls")) or not a.has("ragdoll") or not is_instance_valid(a.get("node")):
 		return
+	var wait := float(fx.get("delay", 0.0))
+	if not fx.get("ragdoll", false):      # (combat.gd deaths: a clip that leaves it on its feet)
+		wait = float(fx.falls)
+		var bones: Array = (a.node as Node3D).find_children("*", "Skeleton3D", true, false)
+		if bones.is_empty() or a.get("player") == null or not (a.player as AnimationPlayer).has_animation("death") \
+				or not Ragdoll.stands_after((a.player as AnimationPlayer).get_animation("death"), bones[0]):
+			return
 	var node: Node3D = a.node
 	var push := Vector3.ZERO
 	if from != Vector3.INF:
@@ -923,8 +930,8 @@ func _fall(a: Dictionary, death: Dictionary, from: Vector3) -> void:
 		# the clip no longer poses the bones the bodies hold
 		if n > 0 and a.get("player") != null and is_instance_valid(a.player):
 			(a.player as AnimationPlayer).pause()
-	if float(fx.get("delay", 0.0)) > 0.0:
-		get_tree().create_timer(float(fx.delay)).timeout.connect(go)
+	if wait > 0.0:
+		get_tree().create_timer(wait).timeout.connect(go)
 	else:
 		go.call_deferred()
 

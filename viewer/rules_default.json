@@ -190,6 +190,7 @@
 	"fight.dead_look": {"value": true, "text": "Walka: czy ciało zabitego aktora dostaje wygląd wskazany przez zdarzenie zmiany wyglądu w klipie śmierci (wczytuje dodatkowy model)."},
 	"fight.hero_ragdoll": {"value": true, "text": "Walka: czy bohater po śmierci pada przez fizykę (bryły i stawy z jego rekordu), gdy klip śmierci tak wskazuje; wyłączone = klip przewrócenia."},
 	"ragdoll.on": {"value": true, "text": "Ragdoll: czy ciało zabitego i odłamki rozbitej rzeczy przejmuje fizyka (bryły i stawy kości z rekordu wyglądu)."},
+	"ragdoll.stands": {"value": 0.8, "min": 0.1, "max": 2, "step": 0.05, "text": "Ragdoll: jaką część swojej wysokości ma mieć ciało na końcu animacji śmierci, żeby uznać, że wciąż stoi, i oddać je fizyce (gdy pliki nie zlecają tego wprost)."},
 	"ragdoll.density": {"value": 1000.0, "min": 10, "max": 10000, "step": 10, "text": "Ragdoll: gęstość w kg/m3, przez którą mnoży się objętość bryły i jej współczynnik gęstości z rekordu, żeby dostać masę."},
 	"ragdoll.mass_least": {"value": 0.05, "min": 0.001, "max": 10, "step": 0.001, "text": "Ragdoll: najmniejsza masa jednej bryły w kg."},
 	"ragdoll.hit_speed": {"value": 1.5, "min": 0, "max": 30, "step": 0.1, "text": "Ragdoll: prędkość w m/s, jaką cios nadaje ciału w kierunku od bohatera (mnożona przez współczynniki z rekordu)."},
