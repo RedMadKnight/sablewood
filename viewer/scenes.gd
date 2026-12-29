@@ -1802,8 +1802,10 @@ func _layer_sets_join(colors: Dictionary) -> void:
 
 
 # The arrays of a load's layers (kept in its `colors` under "layer_set"): slot 0 a plain layer for
-# those without a picture, then every layer read. Made again when a field names a layer the set has
-# not (the fields that stand are moved to it, _layer_sets_join). The shader takes a normal's X and Y
+# those without a picture, then every layer read, then room for others (rule world.ground_layers_room, ours): a new layer
+# is written into a free slot of the arrays that stand. Made anew for each new one, of all the layers read, they took 0.3
+# to 1.4 s of a chunk's read. Only when the room is used up are they made again, larger, and the fields that stand are
+# moved to them (_layer_sets_join). The shader takes a normal's X and Y
 # and the AO's one number: the arrays hold no more (7 bytes a texel in all, not 12).
 var layer_sets_made := 0
 var decals_placed := 0   # W11
@@ -1830,34 +1832,59 @@ func _layer_set_whole(colors: Dictionary, layers: PackedInt32Array) -> bool:
 	return true
 
 
-# A new set of every layer read, made until `until`: a layer's three pictures or an array of them at
-# a time; `s` holds what is made so far. True once it is colors["layer_set"].
+# The layers read that the set lacks are put into it, or a new set is made of all, until `until`: a layer's three pictures
+# or an array at a time; `s` holds what is made so far. True once colors["layer_set"] holds them.
 func _layer_set_step(s: Dictionary, colors: Dictionary, until: int) -> bool:
+	var lset: Dictionary = colors.get("layer_set", {})
 	if s.is_empty():
-		var cols: Array[Image] = [_layer_image(null, Color(0.36, 0.33, 0.25))]
-		var nors: Array[Image] = [_layer_image(null, Color(0.5, 0.5, 1.0), Image.FORMAT_RG8)]
-		var aos: Array[Image] = [_layer_image(null, Color.WHITE, Image.FORMAT_R8)]
-		s.merge({"ids": colors.keys().filter(func(id): return id is int and colors[id] != null), "at": 0, "index": {}, "imgs": [cols, nors, aos], "tex": []})
+		var ids := colors.keys().filter(func(id): return id is int and colors[id] != null)
+		var taken := {}
+		for id in lset.get("index", {}):
+			taken[lset.index[id]] = true
+		var lack := ids.filter(func(id): return not (lset.get("index", {}) as Dictionary).has(id))
+		var free := []
+		for k in range(1, int(lset.get("room", 0))):
+			if not taken.has(k):
+				free.append(k)
+		if lack.size() <= free.size():
+			s.merge({"ids": lack, "at": 0, "free": free})
+		else:
+			var plain := [_layer_image(null, Color(0.36, 0.33, 0.25)), _layer_image(null, Color(0.5, 0.5, 1.0), Image.FORMAT_RG8), _layer_image(null, Color.WHITE, Image.FORMAT_R8)]
+			s.merge({"ids": ids, "at": 0, "index": {}, "plain": plain, "imgs": plain.map(func(p): return [p]), "tex": []})
 	while int(s.at) < (s.ids as Array).size():
 		if Time.get_ticks_usec() >= until:
 			return false
 		var id: int = s.ids[s.at]
 		s.at += 1
-		s.index[id] = (s.imgs[0] as Array).size()
 		var info: Dictionary = colors.get("info:%d" % id, {})
-		s.imgs[0].append(_layer_image(colors[id], Color(0.36, 0.33, 0.25)))
-		s.imgs[1].append(_layer_image(info.get("normal"), Color(0.5, 0.5, 1.0), Image.FORMAT_RG8))
-		s.imgs[2].append(_layer_image(info.get("ao"), Color.WHITE, Image.FORMAT_R8))
+		var three := [_layer_image(colors[id], Color(0.36, 0.33, 0.25)), _layer_image(info.get("normal"), Color(0.5, 0.5, 1.0), Image.FORMAT_RG8),
+			_layer_image(info.get("ao"), Color.WHITE, Image.FORMAT_R8)]
+		if s.has("free"):
+			var k: int = (s.free as Array).pop_front()
+			for a in 3:
+				(lset.tex[a] as Texture2DArray).update_layer(three[a], k)
+			lset.index[id] = k
+			continue
+		s.index[id] = (s.imgs[0] as Array).size()
+		for a in 3:
+			s.imgs[a].append(three[a])
+	if s.has("free"):
+		return true
+	var step := maxi(1, Rules.whole("world.ground_layers_room", 32))
+	var room := ceili((s.index.size() + 1) / float(step)) * step
 	while (s.tex as Array).size() < 3:
 		if Time.get_ticks_usec() >= until:
 			return false
+		var a: int = (s.tex as Array).size()
+		while (s.imgs[a] as Array).size() < room:
+			s.imgs[a].append(s.plain[a])
 		var arr := Texture2DArray.new()
-		arr.create_from_images(s.imgs[(s.tex as Array).size()])
-		(s.imgs[(s.tex as Array).size()] as Array).clear()   # the array has its own copy
+		arr.create_from_images(s.imgs[a])
+		(s.imgs[a] as Array).clear()   # the array has its own copy
 		s.tex.append(arr)
-	colors["layer_set"] = {"index": s.index, "tex": s.tex}
+	colors["layer_set"] = {"index": s.index, "tex": s.tex, "room": room}
 	layer_sets_made += 1
-	print("scenes: terrain layer set %d: %d layers in 3 arrays of %d x %d" % [layer_sets_made, (s.index as Dictionary).size() + 1, LAYER_SIZE, LAYER_SIZE])
+	print("scenes: terrain layer set %d: %d layers in 3 arrays of %d x %d, room for %d" % [layer_sets_made, (s.index as Dictionary).size() + 1, LAYER_SIZE, LAYER_SIZE, room])
 	return true
 
 
@@ -3506,9 +3533,27 @@ func _terrain_mesh(t: Dictionary, colors: Dictionary = {}) -> MeshInstance3D:
 # The field is made of square pieces (rule world.ground_piece_m, ours), so that the card leaves out what lies
 # beside the picture: a field was one mesh, drawn whole for a corner of it. A piece's triangles share their
 # points: each had three of its own, and the card reckoned every point of the ground some six times over. The
-# normals and the tangents are those of the whole field.
+# normals and the tangents are those of the whole field. SwGround (native) lays it at once, in a twentieth of the time;
+# the script does where the library has no such class (check_ground.gd holds the two against each other).
+static var ground_native := ClassDB.class_exists("SwGround")
 func _terrain_step(s: Dictionary, t: Dictionary, colors: Dictionary, until: int) -> bool:
 	var n: Vector2i = t.samples
+	if s.is_empty() and ground_native:
+		# (what is seen through is drawn in the order of the pieces' middles: it stays whole)
+		var side := 0 if t.get("water", false) else maxi(1, int(Rules.num("world.ground_piece_m", 16.0) * float(t.density)))
+		s.merge({"part": 10, "meshes": [], "lset": {}, "arrays": ClassDB.class_call_static("SwGround", "pieces", t, side)})
+		if (s.arrays as Array).is_empty():
+			s.node = MeshInstance3D.new()
+			return true
+	while s.get("part", 0) == 10:   # a piece at a time
+		if Time.get_ticks_usec() >= until:
+			return false
+		var one := ArrayMesh.new()
+		one.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, s.arrays[(s.meshes as Array).size()])
+		s.meshes.append(one)
+		if (s.meshes as Array).size() == (s.arrays as Array).size():
+			s.arrays = []
+			s.part = 7
 	if s.is_empty():
 		var raw: PackedFloat32Array = t.raw
 		var verts := PackedVector3Array()
@@ -3595,7 +3640,7 @@ func _terrain_step(s: Dictionary, t: Dictionary, colors: Dictionary, until: int)
 		s.st = SurfaceTool.new()
 		(s.st as SurfaceTool).begin(Mesh.PRIMITIVE_TRIANGLES)
 		s.part = 2
-	var st: SurfaceTool = s.st
+	var st: SurfaceTool = s.get("st")
 	if s.part == 2:
 		var idx: PackedInt32Array = s.idx
 		var verts: PackedVector3Array = s.verts
@@ -5490,11 +5535,12 @@ func _models_let_go() -> void:
 			_amb_clips.erase(a)
 			clips += 1
 	var pictures := Decals.let_go(decals, _colors.get("decals", {}), _colors.get("decals_made", {}))
-	# (the arrays made last keep their slots of these layers until they are made again without them)
+	# (their slots in the arrays are free for others)
 	for k in _colors.keys():
 		if k is int and not layers.has(k):
 			_colors.erase(k)
 			_colors.erase("info:%d" % k)
+			(_colors.get("layer_set", {}).get("index", {}) as Dictionary).erase(k)
 			pictures += 1
 	# The triangle lists kept for the line-of-sight cut (_tri_meshes) stay: dropping those of meshes
 	# nothing else held (the last reference to the mesh went with the entry) ended every session of
