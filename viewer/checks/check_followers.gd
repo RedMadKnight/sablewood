@@ -96,6 +96,18 @@ func _initialize() -> void:
 		r.counts[k] = 1
 	_is("there he is", r._talks_as_follower(he, his_talk), true)
 	_is("one of the town is not him", r._talks_as_follower({"actor": DONAN}, his_talk), false)
+	# a message where only a place is shown: it waits till he is there (577813 phase 8, the cathedral)
+	r.quest = JSON.parse_string(s.record_json(577813))
+	for p in r.quest.get("arQuestPhases", []):
+		r.phases[int(p.dwUID)] = p
+	r.current = 8
+	r.counts = {}
+	r.markers = {}
+	_is("no such place in this world: not waited for", r._own_doing(8), true)
+	r.markers = {r._marker_of(r.phases[8].arCallbackSets[0].arCallbacks[0]): {"position": Vector3.ZERO, "sno": -1, "name": ""}}
+	_is("the place is still to be reached", r._own_doing(8), false)
+	r.counts = {int(r.phases[8].arCallbackSets[0].arCallbacks[0].dwUID): 1}
+	_is("it is reached", r._own_doing(8), true)
 	r.free()
 	# a companion told to stand while he comes down a ledge: his way is at its end then
 	var A = load("res://viewer/ambient.gd").new()

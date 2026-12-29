@@ -1337,6 +1337,7 @@ var _message_waits := false
 
 func _own_doing(uid: int) -> bool:
 	var any := false
+	var places := []      # shown places of this world to be reached: 1 for each had, else 0
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			if int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in OWN_DOINGS:
@@ -1348,7 +1349,12 @@ func _own_doing(uid: int) -> bool:
 						and _place_groups(cb).all(func(g): return group_living(g).is_empty()):
 					continue
 				any = true
-	return not any
+			elif int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [52, 60] \
+					and markers.has(_marker_of(cb)) and allowed(cb):
+				places.append(mini(1, int(counts.get(int(cb.dwUID), 0))))
+	# Where nothing else is shown than a place to come to, the message is told there: "talk to Donan in the cathedral"
+	# (577813, phase 8) passed 1.1 km away. 37 phases of 30 quests are so.
+	return not any and (places.is_empty() or 1 in places)
 
 
 # A callback may be shown in place of another one (unk_9c1ea4f: the other's dwUID). Of the 3750 quests' phases some 190
