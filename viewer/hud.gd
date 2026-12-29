@@ -864,7 +864,7 @@ func _draw_talk_marks(hero) -> void:
 	if hero.get("ambient") == null or not hero.ambient.has_method("has_talks"):
 		return
 	var far := TALK_MARK_FAR
-	for a in hero.ambient.speakers():
+	for a in hero.ambient.speakers_near(hero.position, far):
 		if not is_instance_valid(a.node) or not (a.node as Node3D).visible:
 			continue
 		var p: Vector3 = (a.node as Node3D).position
@@ -1371,7 +1371,7 @@ func _draw_map_window() -> void:
 		var gap: float = preload("res://viewer/rules.gd").num("hud.talk_map_gap", 16.0)
 		var drawn: Array[Vector2] = []
 		var talkers: Array[Vector2] = []
-		for a in amb.speakers():
+		for a in amb.speakers_near(hero, MAP_METRES * 0.75):   # (its corners lie 0.71 of its side away)
 			if not is_instance_valid(a.node) or not (a.node as Node3D).visible:
 				continue
 			var ap: Vector3 = (a.node as Node3D).position

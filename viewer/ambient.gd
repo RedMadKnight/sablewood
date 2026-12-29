@@ -435,6 +435,28 @@ func speakers() -> Array:
 	return _speakers
 
 
+## Those of speakers() within `far` m of `p` on the ground or little more, in the same order. The marks over the heads and the
+## minimap ask each frame for the few by the hero; all were gone through each time. Looked up anew every
+## NEAR_EACH s (ours), sooner when `p` has moved; whoever may have come meanwhile is within the margin.
+const NEAR_EACH := 0.25
+const NEAR_MARGIN := 8.0
+var _speakers_near := {}      # far -> [when (ms), p, the list it is of, those near]
+func speakers_near(p: Vector3, far: float) -> Array:
+	var all := speakers()
+	var now := Time.get_ticks_msec()
+	var e: Array = _speakers_near.get(far, [])
+	if e.is_empty() or now - int(e[0]) >= NEAR_EACH * 1000.0 or not is_same(e[2], all) or (e[1] as Vector3).distance_squared_to(p) > NEAR_MARGIN * NEAR_MARGIN / 16.0:
+		var most := (far + NEAR_MARGIN) * (far + NEAR_MARGIN)
+		var at := Vector2(p.x, p.y)
+		e = [now, p, all, all.filter(func(a):
+			if not is_instance_valid(a.node):
+				return false
+			var o: Vector3 = (a.node as Node3D).position
+			return Vector2(o.x, o.y).distance_squared_to(at) <= most)]
+		_speakers_near[far] = e
+	return e[3]
+
+
 var talks = null
 func has_talks(a: Dictionary) -> bool:
 	return talks != null and not a.get("leading", false) and not a.get("dead", false) and not talks.of_actor(int(a.get("actor", -1))).is_empty()

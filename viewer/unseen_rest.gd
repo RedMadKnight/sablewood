@@ -9,7 +9,7 @@
 # made up at once ("actors.unseen_wait"): what goes by an actor's clip when nobody sees him goes by a fight's or an ending one.
 # Those who wait are looked at only when the camera has moved by "actors.unseen_look_m" or turned by "actors.unseen_look_deg"
 # since they last were, or after "actors.unseen_look" seconds; one shown or hidden meanwhile at once. 350 looked at in each
-# frame took 3.6 ms of it.
+# frame took 3.6 ms of it. In between only the others are gone through (_up), and those who have a fight, begun or not.
 # All of it ours.
 extends RefCounted
 
@@ -24,6 +24,8 @@ var _clock := 0.0             # s of play: a clip owes the time since its `from`
 var _looked := -INF
 var _cam_at := Transform3D.IDENTITY
 var _cam: Camera3D = null
+var _up := []                 # the players looked at in every frame
+var _up_whole := true         # all of them are to be looked at in the next one
 var _turned := {}             # those shown or hidden since the last tick
 
 
@@ -40,10 +42,12 @@ func tick(actors: Array, viewport: Viewport, dt: float) -> void:
 	var planes: Array = cam.get_frustum() if cam != null and each > 0.0 else []
 	var may_wait := Rules.flag("actors.unseen_wait", true)
 	var all_looked := _all_looked(cam, planes.is_empty())
-	resting = 0
+	var whole := all_looked or _up_whole or not _turned.is_empty()
+	var looked: Array = _all.keys() if whole else _up
 	of = _all.size()
+	resting = of - looked.size()
 	var due := []
-	for key in _all:
+	for key in looked:
 		var e: Dictionary = _all[key]
 		if e.waits and not all_looked and not _turned.has(key) and not _fights(e.a):
 			resting += 1
@@ -88,6 +92,9 @@ func tick(actors: Array, viewport: Viewport, dt: float) -> void:
 			else:
 				due.append(e)
 	_turned.clear()
+	if whole:
+		_up = looked.filter(func(k): return not _all[k].waits or _all[k].a.has("fight"))
+		_up_whole = false
 	if due.is_empty():
 		return
 	due.sort_custom(func(x, y): return x.from < y.from)      # who has waited longest is first
@@ -172,3 +179,4 @@ func _list(actors: Array) -> void:
 		if is_instance_valid(p) and e.rests:
 			_wake(e)                  # no longer an actor's: it goes by itself again
 	_all = now
+	_up_whole = true
