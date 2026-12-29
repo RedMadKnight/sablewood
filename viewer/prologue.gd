@@ -3213,9 +3213,9 @@ func _shots_every(every: float, folder: String) -> void:
 		var path := "%s/shot_%04d.png" % [folder, n[0]]
 		n[0] += 1
 		# made small and written beside the game: done here each picture held it for 200 to 450 ms
-		WorkerThreadPool.add_task(func():
+		Pool.let_run(func():
 			img.resize(img.get_width() / 2, img.get_height() / 2)
-			img.save_png(path), false, "a picture for a check")
+			img.save_png(path), "a picture for a check")
 		Game.part("a picture for a check", tp))
 
 
@@ -3224,6 +3224,7 @@ func _shots_every(every: float, folder: String) -> void:
 # elsewhere: until _opening is done with it), a loading screen stands over the view instead of a still, half-built frame. Its
 # picture is the game's own, picked at random (loading_pictures.gd).
 var _loading: CanvasLayer = null
+const Pool = preload("res://viewer/pool.gd")
 const LoadingPictures = preload("res://viewer/loading_pictures.gd")
 
 

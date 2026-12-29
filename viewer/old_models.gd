@@ -11,6 +11,7 @@ extends RefCounted
 # Ours: when it begins, the portions and the pause between them (viewer/rules.gd "load.old_models_*").
 
 const Rules = preload("res://viewer/rules.gd")
+const Pool = preload("res://viewer/pool.gd")
 const CACHE := "user://cache"
 
 var now := 0             # the present version's number
@@ -95,7 +96,7 @@ var _task := -1
 
 func _ended_task() -> void:
 	if _task >= 0:
-		WorkerThreadPool.wait_for_task_completion(_task)
+		Pool.take(_task)
 		_task = -1
 
 
@@ -106,8 +107,8 @@ func run(game: Node) -> void:
 		await game.get_tree().create_timer(maxf(0.1, Rules.num("load.old_models_every", 1.0))).timeout
 		var ms := Rules.num("load.old_models_ms", 50.0)
 		var whole := []
-		_task = WorkerThreadPool.add_task(func(): whole.append(portion(ms)), false, "old kept models")
-		while not WorkerThreadPool.is_task_completed(_task):
+		_task = Pool.add(func(): whole.append(portion(ms)), "old kept models")
+		while not Pool.ended(_task):
 			await game.get_tree().process_frame
 		_ended_task()
 		if whole[0]:

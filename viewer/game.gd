@@ -930,6 +930,9 @@ func _exit_tree() -> void:
 			if n != null and not n.is_inside_tree() and n.get_parent() == null:
 				n.free()
 	_made_nodes = {}
+	var tasks: int = load("res://viewer/pool.gd").end()      # (before the statics: it keeps its tasks in one)
+	if tasks > 0:
+		print("game: %d tasks of the pool waited for" % tasks)
 	# (loaded here: let_go.gd walks the scripts, this one too)
 	print("game: %d static variables emptied" % load("res://viewer/let_go.gd").statics())
 	print("game: closed")

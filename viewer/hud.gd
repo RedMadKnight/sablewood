@@ -12,6 +12,7 @@ extends Control
 const UiDialog = preload("res://viewer/ui_dialog.gd")
 const Weather = preload("res://viewer/weather.gd")
 const Rules = preload("res://viewer/rules.gd")
+const Pool = preload("res://viewer/pool.gd")
 const Controls = preload("res://viewer/controls.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const TRACKER := 271765
@@ -1136,7 +1137,7 @@ func _on_chunks_changed() -> void:
 			continue
 		var m: Array = h.get_meta("map_mask")
 		var at := Vector2(h.position.x, h.position.y)
-		_tile_jobs[id] = WorkerThreadPool.add_task(func():
+		_tile_jobs[id] = Pool.add(func():
 			var img := Image.create_from_data(int(m[1]), int(m[2]), false, Image.FORMAT_L8, m[0])
 			img.resize(maxi(1, int(m[1]) / 2), maxi(1, int(m[2]) / 2), Image.INTERPOLATE_BILINEAR)
 			_tile_made.call_deferred(id, _parchment(img), at, m[3]))
@@ -1212,13 +1213,13 @@ func _read_later() -> void:
 func _exit_tree() -> void:
 	UiDialog.note_used()   # the sheets asked for in the whole run, for the next run's list
 	for id in _tile_jobs:
-		WorkerThreadPool.wait_for_task_completion(int(_tile_jobs[id]))
+		Pool.take(int(_tile_jobs[id]))
 	_tile_jobs = {}
 
 
 func _tile_made(id: int, img: Image, at: Vector2, size: Vector2) -> void:
 	if _tile_jobs.has(id):
-		WorkerThreadPool.wait_for_task_completion(int(_tile_jobs[id]))   # ended: the pool lets it go
+		Pool.take(int(_tile_jobs[id]))   # ended: the pool lets it go
 	_tile_jobs.erase(id)
 	if not is_instance_id_valid(id):
 		return   # left behind meanwhile
