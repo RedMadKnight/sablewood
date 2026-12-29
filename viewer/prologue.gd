@@ -598,6 +598,7 @@ static func _read_plan(id: int, in_world := -1, entrance := 0) -> Dictionary:
 	mk.merge(held_read.marks)
 	mk.merge(Gates.scene_markers(Game.storage, int(p.world), q))
 	p.markers = mk
+	p["needs"] = _quest_needs(q, mk, PackedInt32Array(layers))
 	# the conditions of its callbacks, and those that hide the ones it waits for (quest_conditions.gd)
 	QuestConditions.read(Game.storage, q)
 	p.hiding = QuestConditions.hiding(Game.storage, q, mk)
@@ -674,9 +675,65 @@ func _start(p: Dictionary) -> void:
 	Game.extra_args = args
 	view = load("res://viewer/scenes.tscn").instantiate()
 	view.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var needs: Dictionary = p.get("needs", {})
+	view.quest_actors = needs.get("actors", {})
+	view.quest_places = needs.get("places", [])
 	add_child(view)
 	move_child(status, -1)
 	view.world_shown.connect(_opening, CONNECT_ONE_SHOT)
+
+
+# Worker: whom the quest needs to stand at the world's start (scenes.gd _later_actors), in all its phases: the actors its
+# record names (its followers too), the places of the markers it names, and those of the markers of the actor groups its
+# callbacks name (ptServerData's arActorGroups, or a spawner's), read in the layers that hold such a group.
+const ACTOR_GROUP := 1
+static func _quest_needs(q: Dictionary, marks: Dictionary, layers: PackedInt32Array) -> Dictionary:
+	var out := {"actors": {}, "places": [], "groups": 0}
+	_named_in(q, marks, out)
+	var in_set := {}       # set -> the groups looked for in it
+	var of: Dictionary = _groups_of_quest.get(hash(q.get("arQuestPhases", [])), {})
+	for g in of:
+		for ms in of[g][1]:
+			if int(ms) in layers:
+				in_set.get_or_add(int(ms), []).append(int(g))
+	for ms in in_set:
+		var rec = JSON.parse_string(Game.storage.record_json(ms))
+		for m in (rec.get("tMarkerSet", []) if rec is Dictionary else []):
+			var its := {}
+			_groups_in(m, its)
+			var place = marks.get("%d:%d" % [ms, int(m.get("nID", -1))], {}).get("position")
+			if place is Vector3 and its.keys().any(func(g): return String(g).hex_to_int() in in_set[ms]):
+				out.places.append(Vector2(place.x, place.y))
+				out.groups += 1
+	return out
+
+
+static func _groups_in(v, into: Dictionary) -> void:
+	if v is Dictionary:
+		for g in (v.get("arActorGroups") if v.get("arActorGroups") is Array else []):
+			into[str(g)] = true
+		for x in v.values():
+			_groups_in(x, into)
+	elif v is Array:
+		for x in v:
+			_groups_in(x, into)
+
+
+static func _named_in(v, marks: Dictionary, out: Dictionary) -> void:
+	if v is Dictionary:
+		if v.get("snoMarkerSet") is Dictionary and v.has("nID"):
+			var place = marks.get("%d:%d" % [_sno(v.snoMarkerSet), int(v.nID)], {}).get("position")
+			if place is Vector3:
+				out.places.append(Vector2(place.x, place.y))
+		if _sno(v.get("snoActor")) > 0:
+			out.actors[_sno(v.snoActor)] = true
+		if int(v.get("group", -1)) == ACTOR_GROUP and _sno(v) > 0:   # a name with its kind (arSnonameTokens)
+			out.actors[_sno(v)] = true
+		for x in v.values():
+			_named_in(x, marks, out)
+	elif v is Array:
+		for x in v:
+			_named_in(x, marks, out)
 
 
 # For checks: a line of the log a step of the building after "the world stands" (_opening,
@@ -797,6 +854,10 @@ func _opening() -> void:
 	_step("the rest of the things' setup")
 	var built := Time.get_ticks_msec()
 	await get_tree().process_frame
+	await _weather_stands()
+	if view == null or not is_instance_valid(view) or view.hero == null or not is_instance_valid(view.hero):
+		return
+	_step("the weather")
 	await _followers_ahead()      # (not earlier: the screens of the world before are gone only now)
 	await get_tree().process_frame
 	if view == null or not is_instance_valid(view) or view.hero == null or not is_instance_valid(view.hero):
@@ -2361,9 +2422,32 @@ func _weather_tick() -> void:
 	_weather_now()
 
 
-func _weather_now() -> void:
+# The weather's light is put on under the loading picture, in every world the hero comes to. What is read ahead with the
+# quest's plan is the weather of the area the quest names; in the area a saved hero stands in, or in a world of tiles, it
+# was asked for only once the picture had gone, waited 13 to 23 s behind the panels' and the pictures' reading, and until
+# then the world stood in the viewer's own light, with no fog. Read here, not by a job: in the worker's one free moment
+# (its next job is taken in the same frame); those who go with the hero are read in the same turn, after it.
+func _weather_stands() -> void:
+	while Game.busy:
+		Game.wanted = true
+		await Game.first_turn
 	if view == null or not is_instance_valid(view):
 		return
+	var of := _weather_place()
+	if _weather_known(of) == null:
+		_weather_learn(of[0], of[1], of[2], tiles.get("chunks", []))
+	_weather_now()
+
+
+static func _weather_known(of: Array):
+	_weather_lock.lock()
+	var known = _weather_facts.get(of)
+	_weather_lock.unlock()
+	return known
+
+
+# Whose weather it is: [level area, world of tiles or -1, quest].
+func _weather_place() -> Array:
 	var la_id := int(plan.get("level_area", -1))
 	var world := int(tiles.world) if not tiles.is_empty() else -1
 	# in the open world: of the area he stands in (a quest may name none: 535877)
@@ -2371,16 +2455,23 @@ func _weather_now() -> void:
 		var here := int(view.area_sound.area_at((view.hero as Node3D).position))
 		if here > 0:
 			la_id = here
-	var of := int(quest)
+	return [la_id, world, int(quest)]
+
+
+func _weather_now() -> void:
+	if view == null or not is_instance_valid(view):
+		return
+	var of := _weather_place()
 	var chunks: Array = tiles.get("chunks", [])
-	_weather_lock.lock()
-	var known = _weather_facts.get([la_id, world, of])
-	_weather_lock.unlock()
+	var known = _weather_known(of)
 	if known == null:
 		_flakes = {}
-		# not read yet: the worker reads it, now or as soon as its job ends, then it is put on
-		if not Game.run(func(): _weather_learn(la_id, world, of, chunks), func(_r): _weather_again()) and not Game.busy_changed.is_connected(_weather_turn):
-			Game.busy_changed.connect(_weather_turn)
+		# not read yet: the worker reads it, now or in its first free turn (told of its end with all the others, the
+		# weather found it taken again each time), then it is put on
+		if not Game.run(func(): _weather_learn(of[0], of[1], of[2], chunks), func(_r): _weather_again()):
+			Game.wanted = true
+			if not Game.first_turn.is_connected(_weather_again):
+				Game.first_turn.connect(_weather_again, CONNECT_ONE_SHOT)
 		return
 	if (known as Dictionary).is_empty():
 		return
@@ -2406,8 +2497,6 @@ func _weather_turn(on: bool) -> void:
 			_flakes = {}
 		else:
 			Game.busy_changed.connect(_weather_turn)      # another job has begun already
-		return
-	_weather_again()
 
 
 func _weather_again() -> void:
@@ -3266,6 +3355,39 @@ var _film_ended := 0       # msec, the last cutscene's end
 var _by_film := false      # the quest just done ended within rule quests.film_moves_within s of it
 
 
+# Whether a quest's start is the place its first phase waits for him to come to (event 52 at the same marker: "Return to
+# Donan", 521679): he is to walk there, no cutscene puts him down at it.
+static func _start_is_goal(record) -> bool:
+	if record is String:
+		record = JSON.parse_string(record)
+	if not (record is Dictionary) or not (record.get("tMarkerHandleStartLocation") is Dictionary) or not (record.get("arQuestPhases") is Array) or record.arQuestPhases.is_empty():
+		return false
+	var start := QuestRunner._key(record.tMarkerHandleStartLocation)
+	for s in record.arQuestPhases[0].get("arCallbackSets", []):
+		for c in s.get("arCallbacks", []):
+			var m = c.get("tScriptMessageMap")
+			if not (m is Dictionary) or int(m.get("eEventType", -1)) != 52:
+				continue
+			for f in m.get("arEventFilters", []):
+				for x in f.get("pMessageFilter", []):
+					if x is Dictionary and x.get("tMarkerHandle") is Dictionary and QuestRunner._key(x.tMarkerHandle) == start:
+						return true
+	return false
+
+
+# The loading picture over a hero put down far off in the world that stands, until the ground under him does.
+func _ground_awaited() -> void:
+	if view == null or not view.has_method("chunk_missing_at") or not view.chunk_missing_at(view.hero.position):
+		return
+	_show_loading(true)
+	var till := Time.get_ticks_msec() + int(Rules.num("load.ground_wait", 60.0) * 1000.0)
+	while Time.get_ticks_msec() < till and not _changing and view != null and is_instance_valid(view) and view.hero != null \
+			and view.chunk_missing_at(view.hero.position):
+		await get_tree().process_frame
+	if not _changing:
+		_show_loading(false)
+
+
 # G9: the chain's next quest (QuestChainDefinition.arSteps), after this one is done.
 # Once for each: the world he was on his way into as it ended runs the ended quest once more, and that tells its end again
 # (521683 ended before the cave stood: 553247 was passed over whole).
@@ -3340,11 +3462,13 @@ func _continue_with(p: Dictionary) -> void:
 	if not other_world and (walks_on or (inside.call(here) and inside.call(p.goal))):
 		# the same world: the next quest goes on from where the hero stands
 		print("prologue: quest %d goes on in the loaded world" % int(p.quest))
-		if _by_film and hero != null and p.start is Vector3 and p.start != Vector3.INF and p.start != Vector3.ZERO and inside.call(p.start):
+		if _by_film and hero != null and p.start is Vector3 and p.start != Vector3.INF and p.start != Vector3.ZERO and inside.call(p.start) \
+				and not _start_is_goal(p.get("record")):
 			var f = Game.storage.nav_floor((p.start as Vector3) + Vector3(0, 0, 0.5), 8)
 			hero._drop_way()
 			hero.position = f if f != null else p.start
 			print("prologue: after the cutscene the hero stands at the quest's start %s" % hero.position)
+			_ground_awaited()
 		quest = int(p.quest)
 		plan = p
 		view.add_layers(new_layers)
@@ -3790,11 +3914,12 @@ func _on_monster_wanted(actor: int, at: Vector3, count := 1, tries := 0) -> void
 # unturned (OURS), and its markers are told to the quests.
 var _encounters := []   # those put down: [marker set, Transform3D]
 
-func _on_encounter_wanted(small: int, at: Vector3, done: Callable, tries := 0) -> void:
-	if view == null or not is_instance_valid(view) or tries > 2000:
+func _on_encounter_wanted(small: int, at: Vector3, done: Callable) -> void:
+	if view == null or not is_instance_valid(view):
 		done.call()
 		return
-	if not Game.run(func():
+	# (asked every 0.3 s it came minutes late beside the reading of the world: Astaroth, 549187)
+	Game.run_soon(self, func():
 			for ms in Game.storage.prefabs_naming(small):
 				var d := Gates.blank()
 				Gates.collect(Game.storage, int(ms), Transform3D.IDENTITY, d, {}, {}, 1)
@@ -3813,8 +3938,7 @@ func _on_encounter_wanted(small: int, at: Vector3, done: Callable, tries := 0) -
 				if not runner.markers.has(k):
 					runner.markers[k] = {"position": from + (r[1][k].position as Vector3), "sno": int(r[1][k].sno), "name": r[1][k].name}
 			print("prologue: small quest %d: its marker set %d put down at %s (OURS)" % [small, int(r[0]), at.snapped(Vector3.ONE * 0.1)])
-			_put_prefab(int(r[0]), from, done, 0)):
-		get_tree().create_timer(0.3).timeout.connect(func(): _on_encounter_wanted(small, at, done, tries + 1))
+			_put_prefab(int(r[0]), from, done, 0))
 
 
 # A phase waits for an actor group nobody of stands: the layers' spawners put it out.
@@ -4114,6 +4238,10 @@ func _world_stands() -> void:
 	_world_wait = 0.0
 	if view != null and is_instance_valid(view) and view.has_method("warm_spawners"):
 		view.warm_spawners()
+		for g in tiles.get("portals", []):
+			if g.get("made", false):
+				print("prologue: these tiles hold no way out: a portal back stands at %s (OURS)" % (g.position as Vector3).snapped(Vector3.ONE * 0.1))
+				view.place_foe(int(g.sno), g.position, 0, Callable())
 	var w := _enter_event
 	_enter_event = -1
 	if w > 0 and runner != null and is_instance_valid(runner):

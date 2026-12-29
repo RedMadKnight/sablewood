@@ -124,7 +124,8 @@ func _fights(view, f: Dictionary) -> bool:
 		var at := (o.node as Node3D).position
 		var d: float = Reach.apart(at, node.position)
 		var rank: float = d - (1000.0 if fight.comes_first(o, d) else 0.0)      # (one who calls others before those it calls)
-		if rank < least and at.distance_to(hero.position) < Rules.num("followers.fight_reach", 14.0) and not fight.barred(a, at):
+		# (one near the hero, or who has turned on himself, however far ahead of the hero he is)
+		if rank < least and (at.distance_to(hero.position) < Rules.num("followers.fight_reach", 14.0) or is_same((o.fight as Dictionary).get("foe"), a)) and not fight.barred(a, at):
 			near = d
 			least = rank
 			foe = o
@@ -307,7 +308,11 @@ func _go_first(view, r, actor: int, f: Dictionary, mk: String) -> bool:
 		a.path_i = (a.path as PackedVector3Array).size()
 		r.follower_came(actor, mk)
 		return true
-	f["behind"] = node.position.distance_to(at) > (view.hero as Node3D).position.distance_to(at) - Rules.num("followers.leads_by", 2.0)
+	if String(f.get("trail_to", "")) != mk:
+		f["trail_to"] = mk
+		f["trail"] = PackedVector3Array()
+	var lead := ahead(f, node.position, (view.hero as Node3D).position, at)
+	f["behind"] = lead < Rules.num("followers.leads_by", 2.0)
 	# a gate that is still shut, or is only just opening, between him and the place: he waits, and the hero with him
 	if view.ambient.actors.any(func(d): return d.get("door", false) and (d.get("kept", false) or d.get("opening", false)) and is_instance_valid(d.get("node")) \
 			and _between((d.node as Node3D).position, node.position, at)):
@@ -316,7 +321,7 @@ func _go_first(view, r, actor: int, f: Dictionary, mk: String) -> bool:
 		f["behind"] = true
 		return true
 	var gap := node.position.distance_to(view.hero.position)
-	if gap > Rules.num("followers.waits", 12.0) and node.position.distance_to(at) < (view.hero as Node3D).position.distance_to(at):
+	if gap > Rules.num("followers.waits", 12.0) and lead > 0.0:
 		a.path_i = (a.path as PackedVector3Array).size()      # he waits
 		r.walking_there[actor] = true
 		return true
@@ -324,13 +329,41 @@ func _go_first(view, r, actor: int, f: Dictionary, mk: String) -> bool:
 	# family's archetype gives 7 m/s. OURS: faster still when the hero is as fast (followers.first_pace)
 	_pace(a, f, maxf(float((a.get("gaits", {}) as Dictionary).get("sprint", {}).get("speed", f.pace)), float(view.hero.speed) * Rules.num("followers.first_pace", 1.1)))
 	if not a.get("leading", false) and not view.ambient.lead(a, at):
+		f["behind"] = false      # (nobody waits for one who has no way: he comes with the hero)
+		if String(f.get("no_way", "")) != mk:
+			f["no_way"] = mk
+			print("followers: actor %d finds no way from %s to %s at %s: he goes with the hero" % [actor, node.position.snapped(Vector3.ONE * 0.1), mk, at.snapped(Vector3.ONE * 0.1)])
 		return false
+	f.erase("no_way")
 	if String(f.get("errand", "")) != mk:
 		f["errand"] = mk
 		view.ambient.lead(a, at)
 		print("followers: actor %d goes first, to %s" % [actor, mk])
 	r.walking_there[actor] = true
 	return true
+
+
+# How many metres one who goes first is ahead of the hero, below 0 behind him: along the way he has gone (f.trail, a point
+# a metre), where the hero stands on it; else by how far each has to the place `at` as the crow flies. A way that winds leads
+# away from the place first: in the barracks of 806405 Donan, 20 m on, was "behind", the hero waited and so did he.
+static func ahead(f: Dictionary, he: Vector3, hero: Vector3, at: Vector3) -> float:
+	var trail: PackedVector3Array = f.get("trail", PackedVector3Array())
+	if trail.is_empty() or trail[-1].distance_to(he) > 1.0:
+		trail.append(he)
+		f["trail"] = trail
+	var on := -1
+	var least := Rules.num("followers.on_trail", 5.0)
+	for i in trail.size():
+		var d := trail[i].distance_to(hero)
+		if d < least:
+			least = d
+			on = i
+	if on < 0 or on == trail.size() - 1:
+		return hero.distance_to(at) - he.distance_to(at)
+	var way := trail[-1].distance_to(he)
+	for i in range(on + 1, trail.size()):
+		way += trail[i].distance_to(trail[i - 1])
+	return way
 
 
 # The same person standing near the hero, but not at a place the record keeps for the follower's later phases (Lorath's in

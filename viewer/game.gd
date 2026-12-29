@@ -236,6 +236,7 @@ func hero_texture_size() -> int:
 const TEXTURE_SLOTS := ["albedo_texture", "normal_texture", "roughness_texture", "metallic_texture", "emission_texture", "ao_texture"]
 var _shared_textures := {}   # "material|slot|WxH" -> WeakRef of the Texture2D
 var shared_stats := [0, 0]   # textures seen, of them replaced by a copy already held
+var _shared_lock := Mutex.new()      # two threads make models at once (scenes.gd _side_go)
 func share_textures(root: Node) -> void:
 	var list: Array = root.find_children("*", "MeshInstance3D", true, false)
 	if root is MeshInstance3D:
@@ -253,6 +254,7 @@ func share_textures(root: Node) -> void:
 				var tx := m.get(slot) as Texture2D
 				if tx == null:
 					continue
+				_shared_lock.lock()
 				shared_stats[0] += 1
 				var key := "%s|%s|%dx%d" % [m.resource_name, slot, tx.get_width(), tx.get_height()]
 				var held: Texture2D = (_shared_textures[key] as WeakRef).get_ref() if _shared_textures.has(key) else null
@@ -261,6 +263,7 @@ func share_textures(root: Node) -> void:
 				elif held != tx:
 					m.set(slot, held)
 					shared_stats[1] += 1
+				_shared_lock.unlock()
 
 
 # --- the game's pictures as the graphics card reads them ---
@@ -721,6 +724,43 @@ func kept_flag(key: String, make: Callable) -> bool:
 	return val
 
 
+## What kept_flag knows of `key` without working it out: 1, 0, or -1 when it is not known.
+func flag_known(key: String) -> int:
+	return int(kept_flag(key, func(): return false)) if _has_flag(key) else -1
+
+
+func _has_flag(key: String) -> bool:
+	_flags_mutex.lock()
+	var has := _flags_read and _flags.has(key)
+	_flags_mutex.unlock()
+	return has
+
+
+## A model's bytes when they are on the disk and that can be told without the game's files, else none. From any thread.
+func glb_beside(key: String) -> PackedByteArray:
+	var p := key.split("_")
+	if p.size() != 5 or not storage.has_method("vat_moves"):
+		return PackedByteArray()
+	if flag_known("vat_kinds_%d" % int(p[1])) < 0:
+		return PackedByteArray()
+	for f in [["has_mark_or_ground", "bare_"], ["has_faded_surface", "fade_"]]:
+		if storage.has_method(f[0]) and flag_known(f[1] + p[1]) < 0:
+			return PackedByteArray()
+	var path := _glb_path(key)
+	if not FileAccess.file_exists(path):
+		return PackedByteArray()
+	var tp := Time.get_ticks_usec()
+	var f := FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
+	var b := f.get_buffer(f.get_length()) if f != null else PackedByteArray()
+	prof("models: kept on the disk, read beside the worker", tp)
+	return b
+
+
+## Whether kept_var has `key` on the disk.
+func var_known(key: String) -> bool:
+	return FileAccess.file_exists(cache_dir().path_join(key.validate_filename() + ".varz"))
+
+
 func save_flags() -> void:
 	_flags_mutex.lock()
 	if _flags_new:
@@ -847,6 +887,7 @@ func wait_worker() -> void:
 	wanted = true   # a job of stretches ends after the one under way
 	if _thread != null and _thread.is_started():
 		var ts := Time.get_ticks_usec()
+		load("res://viewer/pool.gd").serve_until(func(): return not _thread.is_alive())
 		_thread.wait_to_finish()
 		var ms := (Time.get_ticks_usec() - ts) / 1000.0
 		_frame_waited += ms

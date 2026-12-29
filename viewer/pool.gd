@@ -34,10 +34,21 @@ static func ended(id: int) -> bool:
 	return not _held.has(id) or WorkerThreadPool.is_task_completed(id)
 
 
-## Waits for the task and has the pool let it go; nothing for one taken before.
+## The main thread waits until `until` says so, and serves the rendering server meanwhile. A thread that asks that server
+## for something back (a mesh's arrays, a texture's picture) waits until the main thread has answered; a main thread that
+## only waits for the thread never does, and both stood for good (checks/check_wait.gd).
+static func serve_until(until: Callable) -> void:
+	while not until.call():
+		RenderingServer.force_sync()
+		OS.delay_usec(500)
+
+
+## Waits for the task and has the pool let it go; nothing for one taken before. The rendering server is served meanwhile
+## (serve_until): a task that asks it for something back would else wait for good.
 static func take(id: int) -> void:
 	if not _held.has(id):
 		return
+	serve_until(WorkerThreadPool.is_task_completed.bind(id))
 	WorkerThreadPool.wait_for_task_completion(id)
 	_held.erase(id)
 	_loose.erase(id)

@@ -23,3 +23,9 @@ window/size/viewport_height=860
 [autoload]
 
 Game="*res://viewer/game.gd"
+
+[physics]
+
+; the engine's own solver throws bodies with the records' joints apart (viewer/ragdoll.gd, docs/10 "How a body falls")
+3d/physics_engine="Jolt Physics"
+jolt_physics_3d/simulation/position_steps=4

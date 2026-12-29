@@ -27,6 +27,7 @@ static var AT_MARKER: float = Rules.num("world.townsfolk_at_marker", 0.5)   # ou
 var storage
 var _appearance := {}    # actor sno -> appearance sno
 var _female := {}        # actor sno -> bool
+var _states := {}        # marker set -> [[key, actor, anim set]], its markers that give one a state (worker)
 var _sets := {}          # anim set sno -> {"idle": clip sno, "talk": clip sno, and "_f" forms}
 
 
@@ -80,20 +81,14 @@ func matches(p: Dictionary) -> Array:
 	var out := []
 	var standing: Array = p.standing
 	for ms in p.sets:
-		var r = JSON.parse_string(storage.record_json(int(ms)))
-		if not (r is Dictionary):
-			continue
-		for m in r.get("tMarkerSet", []):
-			if not (m is Dictionary) or not (m.get("ptBase") is Array) or (m.ptBase as Array).is_empty() or not (m.ptBase[0] is Dictionary):
+		if not _states.has(ms):
+			_states[ms] = _states_of(int(ms))
+		for m in _states[ms]:
+			var key: String = m[0]
+			var actor: int = m[1]
+			var anim_set: int = m[2]
+			if not p.sets[ms].has(key):
 				continue
-			var mad = m.ptBase[0].get("ptMonsterActorData")
-			if not (mad is Array) or mad.is_empty() or not (mad[0] is Dictionary):
-				continue
-			var anim_set := _sno(mad[0].get("snoStartingAnimSetOverride"))
-			var key := "%d:%d" % [int(ms), int(m.get("nID", -1))]
-			if anim_set <= 0 or not p.sets[ms].has(key):
-				continue
-			var actor := _sno(m.get("snoname"))
 			for i in standing.size():
 				var a: Dictionary = standing[i]
 				if int(a.actor) != actor or (a.home as Vector3).distance_to(p.sets[ms][key]) > AT_MARKER:
@@ -102,6 +97,22 @@ func matches(p: Dictionary) -> Array:
 					"name": str(storage.sno_info(actor).get("name", actor)), "set_name": str(storage.sno_info(anim_set).get("name", anim_set))})
 				standing.remove_at(i)
 				break
+	return out
+
+
+# Worker: read once a set: people come a few at a time.
+func _states_of(ms: int) -> Array:
+	var out := []
+	var r = JSON.parse_string(storage.record_json(ms))
+	for m in (r.get("tMarkerSet", []) if r is Dictionary else []):
+		if not (m is Dictionary) or not (m.get("ptBase") is Array) or (m.ptBase as Array).is_empty() or not (m.ptBase[0] is Dictionary):
+			continue
+		var mad = m.ptBase[0].get("ptMonsterActorData")
+		if not (mad is Array) or mad.is_empty() or not (mad[0] is Dictionary):
+			continue
+		var anim_set := _sno(mad[0].get("snoStartingAnimSetOverride"))
+		if anim_set > 0:
+			out.append(["%d:%d" % [ms, int(m.get("nID", -1))], _sno(m.get("snoname")), anim_set])
 	return out
 
 
