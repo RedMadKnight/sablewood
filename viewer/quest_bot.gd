@@ -608,6 +608,8 @@ func _walk(hero, r, dt: float) -> void:
 	var d: float = hero.position.distance_to(at)
 	if hero.far_target != Vector3.INF and not hero._far_way.ready and Game.busy:
 		_still = 0.0        # the map of the way is being read
+	if hero.far_target != Vector3.INF and not hero.moving and hero.far_ahead != Vector3.INF and Game.busy and hero.chunks.chunk_missing_at(hero.far_ahead):
+		_still = 0.0        # he waits for the scene ahead
 	if hero.far_target != Vector3.INF and hero._far_way.ready:   # a far goal: how much of the way there is left
 		var i: int = hero._far_way.near(Vector2(hero.position.x, hero.position.y))
 		if i >= 0:
