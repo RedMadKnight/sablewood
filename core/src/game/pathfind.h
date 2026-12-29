@@ -109,6 +109,13 @@ public:
 								const std::array<float, 4> &irot, const std::array<float, 3> &iscale,
 								const std::array<float, 3> &position, const std::array<float, 4> &rotation);
 
+	// The inside of a placed body (docs/09 W6r): every voxel whose middle lies in it becomes solid, or one stands within
+	// its walls. `shape` 1: an upright cylinder on `center`, `extent` its radius twice and its height; 2: a box round
+	// `center`, `extent` its half sides. Returns the voxels set.
+	size_t fill_placed(int shape, const std::array<float, 3> &center, const std::array<float, 3> &extent,
+					   const std::array<float, 3> &ipos, const std::array<float, 4> &irot, const std::array<float, 3> &iscale,
+					   const std::array<float, 3> &position, const std::array<float, 4> &rotation);
+
 	// The same work in parts (nav_build.h): begin_* says what is laid (false: turned otherwise than
 	// by quarter turns, nothing to lay), lay() goes on with it until it is done (true) or `enough`,
 	// asked every few triangles, says to stop. `meshes` must stay where they are until then.

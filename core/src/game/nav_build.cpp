@@ -347,7 +347,8 @@ void NavBuild::blocker(const SceneBlocker &b) {
 		m.triangles.push_back({i, j + 1, i + 1});
 	}
 	m.game_flags.assign(m.triangles.size(), COLLISION_BLOCK);
-	(in_layers_ ? layer_obstacles : obstacles) += grid_->add_obstacles_placed(one, b.position, b.rotation, b.scale, pos_, rot_);
+	(in_layers_ ? layer_obstacles : obstacles) += grid_->add_obstacles_placed(one, b.position, b.rotation, b.scale, pos_, rot_) +
+		grid_->fill_placed(b.shape, b.center, b.extent, b.position, b.rotation, b.scale, pos_, rot_);
 	++blockers;
 }
 

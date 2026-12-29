@@ -1337,7 +1337,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 # Worker: a gizmo with no clips read (past AMBIENT_MAX, or it has none) whose record stands in the
 # way as the walk grid's blockers do (docs/09 W6r: ptCollData eNavBehavior 1, a cylinder or a box;
 # those of eType 4 and 5 are in the grid): its body alone (bodies.gd), so that it is not walked through
-# (a barricade), and whether a blow destroys it (DestroyableObjectGizmoData). {} for any other; a door
+# (a barricade), and whether a blow destroys it (DestroyableObjectGizmoData, BreakableContainerGizmoData). {} for any other; a door
 # whose clip is not read stays open, or it would close its doorway for good.
 func _body_alone(act: int) -> Dictionary:
 	if not Rules.flag("play.bodies_from_record", true):
@@ -1353,7 +1353,7 @@ func _body_alone(act: int) -> Dictionary:
 	for g in rec.get("ptGizmoData", []):
 		if g is Dictionary and String(g.get("__type", "")) == "DoorGizmoData":
 			return {}
-		breaks = breaks or (g is Dictionary and String(g.get("__type", "")) == "DestroyableObjectGizmoData")
+		breaks = breaks or (g is Dictionary and String(g.get("__type", "")) in ["DestroyableObjectGizmoData", "BreakableContainerGizmoData"])
 	var e := {"app": int(rec.snoAppearance.get("sno", -1)), "destroyable": breaks}
 	e["look"] = _own_look(act, int(e.app))
 	if int(coll[0].eCollisionShape) == 1:

@@ -1419,8 +1419,8 @@ func _out_of_bodies(p: Vector3) -> Vector3:
 		return p
 	for i in 2:   # twice: a push out of one body may end in another
 		for a in ambient.actors:
-			if not (a.node as Node3D).visible:
-				continue   # hidden by its condition (G8)
+			if float(a.radius) <= 0.0 or not (a.node as Node3D).visible:
+				continue   # felled, broken or bodiless; hidden by its condition (G8)
 			if evading > 0.0 and _passed(a):
 				continue
 			var o: Vector3 = (a.node as Node3D).position
@@ -1460,7 +1460,7 @@ func _body_at(p: Vector3, slack: float, but = null):
 	if ambient == null:
 		return null
 	for a in ambient.actors:
-		if not (a.node as Node3D).visible or is_same(a, but):
+		if float(a.radius) <= 0.0 or not (a.node as Node3D).visible or is_same(a, but):
 			continue
 		var o: Vector3 = (a.node as Node3D).position
 		if Vector2(p.x - o.x, p.y - o.y).length() < float(a.radius) + radius + slack and absf(p.z - o.z) <= 2.0 \

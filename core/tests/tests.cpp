@@ -1470,6 +1470,14 @@ static void test_nav_build() {
 	if (n <= 20) std::printf("nav build: %d stretches\n", n);
 	CHECK(parts.done() && n > 20 && n < 1000);   // every stretch does some of the work
 	CHECK(whole.failed == 1 && whole.closed == 32 * 32 && whole.blockers == 3 && whole.passages > 0 && whole.layer_obstacles > 0);
+	{   // a placed body is solid within, turned and in a turned scene too, and nowhere else
+		game::NavGrid g;
+		const float q = 0.70710678f;
+		CHECK(g.fill_placed(2, {0, 0, 1}, {3, 1, 1}, {10, 20, 0}, {0, 0, q, q}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0, 1}) == 12u * 4 * 4);
+		CHECK(g.fill_placed(2, {0, 0, 1}, {3, 1, 1}, {10, 20, 0}, {0, 0, 0, 1}, {1, 1, 1}, {5, 5, 0}, {0, 0, q, q}) == 12u * 4 * 4);
+		const size_t round = g.fill_placed(1, {0, 0, 0}, {5, 5, 5}, {0, 0, 0}, {0, 0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0, 1});
+		CHECK(round > 3000 && round < 3300);   // pi * 25 * 5 m3 at 8 a cubic metre
+	}
 	CHECK(whole.obstacles == parts.obstacles && whole.layer_obstacles == parts.layer_obstacles && whole.passages == parts.passages);
 	auto a = whole.take(), b = parts.take();
 	CHECK(a->columns() == b->columns() && a->floor_voxels == b->floor_voxels && a->obstacle_flags == b->obstacle_flags);

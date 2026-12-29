@@ -220,6 +220,44 @@ size_t NavGrid::add_obstacles_placed(const std::vector<CollisionMesh> &meshes, c
 	return l.set;
 }
 
+size_t NavGrid::fill_placed(int shape, const std::array<float, 3> &center, const std::array<float, 3> &extent,
+							const std::array<float, 3> &ipos, const std::array<float, 4> &irot, const std::array<float, 3> &iscale,
+							const std::array<float, 3> &position, const std::array<float, 4> &rotation) {
+	int turns;
+	if (!quarter_turns(rotation, turns) || iscale[0] == 0 || iscale[1] == 0 || iscale[2] == 0) return 0;
+	const float low = shape == 1 ? center[2] : center[2] - extent[2], high = center[2] + extent[2];
+	std::array<float, 3> lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
+	for (int k = 0; k < 8; ++k) {
+		auto p = qrot(irot, {(center[0] + (k & 1 ? extent[0] : -extent[0])) * iscale[0], (center[1] + (k & 2 ? extent[1] : -extent[1])) * iscale[1],
+							 (k & 4 ? high : low) * iscale[2]});
+		p = {p[0] + ipos[0], p[1] + ipos[1], p[2] + ipos[2]};
+		for (int r = 0; r < turns; ++r) p = {-p[1], p[0], p[2]};
+		for (size_t i = 0; i < 3; ++i) lo[i] = std::min(lo[i], p[i] + position[i]), hi[i] = std::max(hi[i], p[i] + position[i]);
+	}
+	int from[3], to[3];
+	for (size_t i = 0; i < 3; ++i) {
+		if (!(hi[i] - lo[i] < 400 * STEP)) return 0;   // as the walls: a huge sheet is no obstacle
+		from[i] = int(std::floor(lo[i] / STEP)), to[i] = int(std::floor(hi[i] / STEP));
+	}
+	const std::array<float, 4> back{-irot[0], -irot[1], -irot[2], irot[3]};
+	size_t set = 0;
+	Near near;
+	for (int y = from[1]; y <= to[1]; ++y)
+		for (int x = from[0]; x <= to[0]; ++x)
+			for (int z = from[2]; z <= to[2]; ++z) {
+				std::array<float, 3> p{(float(x) + 0.5f) * STEP - position[0], (float(y) + 0.5f) * STEP - position[1], (float(z) + 0.5f) * STEP - position[2]};
+				for (int r = 0; r < turns; ++r) p = {p[1], -p[0], p[2]};
+				p = qrot(back, {p[0] - ipos[0], p[1] - ipos[1], p[2] - ipos[2]});
+				for (size_t i = 0; i < 3; ++i) p[i] /= iscale[i];
+				if (p[2] < low || p[2] > high) continue;
+				const float dx = p[0] - center[0], dy = p[1] - center[1];
+				if (shape == 1 ? dx * dx + dy * dy > extent[0] * extent[0] : std::fabs(dx) > extent[0] || std::fabs(dy) > extent[1]) continue;
+				put_solid(near.at(*this, x, y), z);
+				++set;
+			}
+	return set;
+}
+
 bool NavGrid::begin_obstacles(Laying &l, const std::vector<CollisionMesh> &meshes, const std::array<float, 3> &position,
 							  const std::array<float, 4> &rotation) {
 	int turns;

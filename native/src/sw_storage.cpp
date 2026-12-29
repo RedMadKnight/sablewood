@@ -2272,10 +2272,10 @@ void SwStorage::nav_store_in(const String &folder) {
 		a = a.compress(FileAccess::COMPRESSION_ZSTD);
 		return std::vector<uint8_t>(a.ptr(), a.ptr() + a.size());
 	};
-	nav_store_.stands_as_before = [this](int32_t scene) {   // W3n (the scene is kept, so its parts' own reading has it)
+	nav_store_.stands_as_before = [this](int32_t scene) {   // W6r (the scene is kept, so its parts' own reading has it)
 		try {
 			auto l = scene_of(scene);
-			return l && l->customized_things == 0;
+			return l && l->blockers.empty();
 		} catch (const std::exception &) {
 			return false;
 		}

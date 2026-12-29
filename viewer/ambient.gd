@@ -1515,7 +1515,7 @@ func _process(dt: float) -> void:
 			var push := Vector3.ZERO
 			for i in _where.near(at, float(a.radius) + Near.WIDE):
 				var b: Dictionary = actors[i]
-				if not is_same(b, a) and is_instance_valid(b.node) and (b.node as Node3D).visible:
+				if not is_same(b, a) and float(b.radius) > 0.0 and is_instance_valid(b.node) and (b.node as Node3D).visible:
 					push += _push(at, (b.node as Node3D).position, float(a.radius) + float(b.radius))
 			if push.length() > 1e-3:
 				var aim := at + push * minf(1.0, dt * 8.0)
@@ -1661,7 +1661,7 @@ func _pushed(n: int) -> Vector3:
 	var push := Vector3.ZERO
 	for i in _where.near(at, a.radius + Near.WIDE):
 		var b: Dictionary = actors[i]
-		if i != n and is_instance_valid(b.node) and (b.node as Node3D).visible:
+		if i != n and b.radius > 0.0 and is_instance_valid(b.node) and (b.node as Node3D).visible:
 			push += _push(at, (b.node as Node3D).position, a.radius + b.radius)
 	return push
 
