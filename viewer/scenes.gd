@@ -5570,7 +5570,7 @@ func _store_tick() -> void:
 	if not late and (_store_idle <= GRID_GAP + STORE_AFTER or _ground_due != NOTHING_DUE or _chunk_reading or _grid_making or not _early_new.is_empty()):
 		return
 	_store_idle = 0
-	var most := int(Rules.num("load.grid_kept_mb", 300.0) * 1048576.0)
+	var most := int(Rules.num("load.grid_kept_mb", 1500.0) * 1048576.0)
 	_store_job = Game.run(func():
 		var t := Time.get_ticks_usec()
 		var left: int = Game.storage.nav_store_one()

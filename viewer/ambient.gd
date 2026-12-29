@@ -1615,10 +1615,14 @@ func _cross(a: Dictionary, dt: float) -> void:
 	if not a.has("crossing"):
 		a["crossing"] = traversal.begin(_crossing_ahead(a), a.node, a.player, a.node, int(a.actor))
 	if traversal.step(a.crossing, a.node, dt, func(m: Vector3): _face(a, m.normalized())):
+		var over: Vector3 = a.crossing.of.to
 		a.erase("crossing")
-		(a.node as Node3D).position = (a.path as PackedVector3Array)[a.path_i]
-		a.path_i += 1
-		_play(a, "walk")
+		# told to stand, or sent another way, while he was on it (followers.gd): he goes on from where he came down
+		var path: PackedVector3Array = a.path
+		if a.path_i < path.size() and path[a.path_i].is_equal_approx(over):
+			(a.node as Node3D).position = over
+			a.path_i += 1
+		_play(a, "walk" if a.path_i < path.size() else "idle")
 
 
 func _step(a: Dictionary, dt: float) -> void:
@@ -1795,6 +1799,16 @@ func _note_felled(a: Dictionary) -> void:
 
 signal still_felled(actor: int, at: Vector3)
 const RANK_BOSS := 4                 # ptMonsterData.eOverriddenMonsterRarity of a boss
+
+
+## One who leaves the scene without falling (a foe who flees): no death, no spoils.
+func goes(a: Dictionary) -> void:
+	a.dead = true
+	a.radius = 0.0
+	a.walk = false
+	a.path = PackedVector3Array()
+	if is_instance_valid(a.get("node")):
+		(a.node as Node3D).visible = false
 
 
 # One whose part of the world is read again, or a save's: its body is gone, as after the game's fade.
