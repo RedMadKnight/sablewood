@@ -7,6 +7,7 @@ extends Node
 const Combat = preload("res://viewer/combat.gd")
 const Casts = preload("res://viewer/monster_casts.gd")
 const Rules = preload("res://viewer/rules.gd")
+const StateLooks = preload("res://viewer/state_looks.gd")
 const Fight = preload("res://viewer/checks/check_fight.gd")
 
 var failed := 0
@@ -41,7 +42,10 @@ func _add(name: String, where: Vector3) -> Dictionary:
 		return {}
 	var clips := ["idle", "walk", "run", "hit", "death"]
 	for k in (m.attacks as Array) + (m.casts as Array):
-		clips.append(String(k.slot))
+		if (k.steps as Array).is_empty():
+			clips.append(String(k.slot))
+		for i in (k.steps as Array).size():
+			clips.append(Combat.step_slot(String(k.slot), k.steps, i))
 	return arena.add(id, where, clips)
 
 
@@ -89,9 +93,12 @@ func _ready() -> void:
 		var out := []
 		for it in items:
 			c.know(int(it.actor))
-			var a: Dictionary = arena.add(int(it.actor), it.position, ["idle", "run", "attack", "death"])
+			# as scenes.gd _entrances reads it
+			var how: Dictionary = c.entrance(int(it.actor), s.actor_animations(int(it.actor)).get("animations", {}), String(it.enter) == "raised")
+			var a: Dictionary = arena.add(int(it.actor), it.position, ["idle", "run", "attack", "death"] + (["enter"] if not how.is_empty() else []))
 			placed.append(a)
-			out.append({"node": a.node, "actor": int(it.actor)})
+			a["how"] = how
+			out.append({"node": a.node, "actor": int(it.actor), "enter_shows": how.get("shows", [])})
 		done.call(out)
 		return true
 
@@ -128,6 +135,60 @@ func _ready() -> void:
 		_say(absf(float(friend.life) / float(friend.life_max) - 0.3 - float(k.share)) < 0.001, "its friend at 0.30 of its life has %.2f" % (float(friend.life) / float(friend.life_max)))
 	_gone()
 
+	# a cast in phases, and what is seen of it
+	a = _one("knight_caster_scos")
+	k = _cast_of(a, "heal")
+	var kinds: Array = (k.steps as Array).map(func(x): return "%s%.1f s" % ["loop " if x.loop else "", float(x.seconds)])
+	_say((k.steps as Array).size() == 3 and k.steps[1].loop and is_equal_approx(float(k.steps[1].seconds), 5.0), "%s has a beginning, a loop and an end: %s, %.1f s in all, the heal after %.2f s" % [k.name, kinds, float(k.clip_length), float(k.hit_at)])
+	friend = _add("knight_melee_scos", Vector3(at, 3, 0))
+	c.ambient.life_of(friend)
+	friend.life = float(friend.life_max) * 0.3
+	c._fight(friend).state = "hit"
+	friend.fight.t = 1.0e9
+	var played := []      # [clip, s after the first]
+	var seen := {}
+	t = 0.0
+	var begun := -1.0
+	while t < 40.0 and (begun < 0.0 or (a.fight.state == "swing" and a.fight.atk.get("cast", "") == "heal")):
+		c.tick(0.05)
+		t += 0.05
+		if a.fight.state == "swing" and a.fight.atk.get("cast", "") == "heal":
+			begun = t if begun < 0.0 else begun
+			var now := String((a.player as AnimationPlayer).assigned_animation)
+			if played.is_empty() or played[-1][0] != now:
+				played.append([now, snappedf(t - begun, 0.05)])
+			for name in StateLooks.seen(a):
+				seen[name] = true
+	var app := int(s.actor_animations(int(a.actor)).get("appearance", -1))
+	var read: Array = (k.steps as Array).map(func(x): return s.animation_clip(int(k.anim), app, int(x.permutation)))
+	_say(read.all(func(x): return not x.is_empty()) and range(3).all(func(i): return absf(float(int(read[i].keys) - 1) / float(read[i].fps) - (float(k.steps[i].seconds) if not k.steps[i].loop else c.clip_timing(int(k.anim), int(k.steps[i].permutation)).length)) < 0.05),
+		"the clip of each phase is read: %s s" % [read.map(func(x): return snappedf(float(int(x.get("keys", 1)) - 1) / float(x.get("fps", 1.0)), 0.01))])
+	_say(played.size() == 3 and absf(float(played[2][1]) - float(k.steps[2].at)) < 0.11, "they are played one after another: %s" % [played])
+	_say((k.shows as Array).all(func(e): return seen.has(e.name)) and not (k.shows as Array).is_empty(), "each phase shows its clip's effects: %s" % [seen.keys()])
+	_until(func(): return not a.has("shows"), 1.0)
+	_say(StateLooks.seen(a).is_empty(), "and lets them go")
+	var items := []
+	StateLooks._events(s, int(k.steps[0].effect), 0.0, 0, false, 0, 0, Transform3D.IDENTITY, false, items)
+	_say(items.any(func(e): return e.has("particle")), "its beginning has %d effects to show, %d of them particles" % [items.size(), items.filter(func(e): return e.has("particle")).size()])
+	_gone()
+	a = _one("vampire_caster_phys")
+	k = _cast_of(a, "heal")
+	_say((k.steps as Array).size() == 3 and is_equal_approx(float(k.steps[1].seconds), Rules.num("fight.phase_loop", 2.0)), "a loop only the script ends lasts our %.1f s: %s" % [Rules.num("fight.phase_loop", 2.0), k.name])
+	_say((k.shows as Array).any(func(e): return String(e.name).begins_with("fx")), "a power's own casting effect is shown: %s" % [(k.shows as Array).map(func(e): return "%s %.1f s" % [e.name, float(e.seconds)])])
+	# broken off: the clip's effects go with it
+	c._fight(a).state = "swing"
+	a.fight.atk = k
+	a.fight.blow = -1.0
+	a.fight.t = 99.0
+	c.casts.begin(a, k)
+	c.tick(0.05)
+	var had_looks := StateLooks.seen(a).size()
+	a.fight.state = "hit"
+	a.fight.t = 1.0
+	c.tick(0.05)
+	_say(had_looks > 0 and not StateLooks.seen(a).keys().any(func(n): return String(n).begins_with("clip")), "a cast broken off shows its clip's effects no more")
+	_gone()
+
 	# a buff
 	a = _one("wildlife_bear_scos")
 	k = _cast_of(a, "buff")
@@ -152,6 +213,12 @@ func _ready() -> void:
 	a = _one("cultist_summoner_fire")
 	var m: Dictionary = c.monster(int(a.actor))
 	_say(not _cast_of(a, "summon").is_empty() and not (m.summons.who as Array).is_empty(), "cultist_summoner_fire calls: %s" % [m.summons])
+	_until(func(): return not placed.is_empty(), 60.0)
+	if not placed.is_empty():
+		var o: Dictionary = placed[0]
+		_say(not (o.how as Dictionary).is_empty() and String((o.player as AnimationPlayer).assigned_animation) == "enter" and o.fight.state == "hit", "one it called comes in by %s and does not fight yet" % o.how.get("key", "nothing"))
+		_until(func(): return o.fight.state != "hit", 3.0)
+		_say(o.fight.state == "chase" or o.fight.state == "swing", "then it fights")
 	_until(func(): return false, 120.0)
 	var stand := 0
 	for o in placed:
@@ -189,10 +256,20 @@ func _ready() -> void:
 	a = _one("fallen_shaman")
 	k = _cast_of(a, "raise")
 	_say(not k.is_empty(), "fallen_shaman raises the fallen: %s, within %.1f m" % [k.get("name", "-"), Casts._near(k) if not k.is_empty() else 0.0])
+	var looks := {}      # the plain, the cold and the lightning one cast each in its own colours
+	for name in ["fallen_shaman", "fallen_shaman_cold", "fallen_shaman_lightning"]:
+		var variant := int(JSON.parse_string(s.record_json(int(ids[name]))).get("eVariantType", -1))
+		var its := []
+		for e in k.shows:
+			StateLooks._events(s, int(String(e.name).trim_prefix("clip")), 0.0, 0, false, 0, 0, Transform3D.IDENTITY, false, its, variant)
+		looks[str(its.filter(func(e): return e.has("particle")).map(func(e): return e.particle))] = its.size()
+	_say(looks.size() == 3 and not looks.has("[]"), "the variants of the shaman have effects of their own: %s" % [looks.values()])
 	var body := _add("fallen_grunt_sword_fire", Vector3(at, 2, 0))
 	arena.life_of(body)
 	arena.hurt(body, 1e9)
 	_until(func(): return not placed.is_empty())
+	if not placed.is_empty():
+		_say(placed[0].how.get("key", "") == "Resurrect" and String((placed[0].player as AnimationPlayer).assigned_animation) == "enter", "it rises by its own clip, %s" % placed[0].how.get("key", "none"))
 	_say(placed.size() == 1 and not (body.node as Node3D).visible and int(placed[0].actor) == int(body.actor), "its fallen grunt stands again and the body is gone")
 	_gone()
 

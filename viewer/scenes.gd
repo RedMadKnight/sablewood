@@ -956,7 +956,7 @@ func _who_is(act: int) -> Dictionary:
 # What the records say of an actor is worked out once and kept on the disk (game.gd kept_as): 17 kinds of monsters in the
 # layers of a quest took 23 s at each start. Kept anew when a script that works it out changes. OURS (load.actors_kept): whether.
 const Held = preload("res://viewer/held.gd")
-const ACTOR_CODE := ["held", "combat", "stats", "states", "clip_sound", "ragdoll", "hero_body"]
+const ACTOR_CODE := ["held", "combat", "monster_casts", "clip_phases", "stats", "states", "clip_sound", "ragdoll", "hero_body"]
 const CLIP_FORM := "1"      # raised when SwStorage.animation_clip gives a clip another way
 const KEYS_FORM := "4"      # raised when SwStorage.actor_animations gives an actor other clips (2: a prefab foe with nothing at its middle)
 func _actor_kept(key: String, make: Callable, also := ""):
@@ -966,10 +966,10 @@ func _actor_kept(key: String, make: Callable, also := ""):
 
 
 # Worker: a clip for an appearance.
-func _clip_of(anim: int, app: int) -> Dictionary:
+func _clip_of(anim: int, app: int, permutation := 0) -> Dictionary:
 	var tp := Time.get_ticks_usec()
-	var make := func(): return Game.storage.animation_clip(anim, app)
-	var c: Dictionary = Game.kept_as("clip_%d_%d" % [anim, app], CLIP_FORM, make) if Rules.flag("load.actor_clips_kept", true) else make.call()
+	var make := func(): return Game.storage.animation_clip(anim, app, permutation)
+	var c: Dictionary = Game.kept_as("clip_%d_%d" % [anim, app] + ("_%d" % permutation if permutation > 0 else ""), CLIP_FORM, make) if Rules.flag("load.actor_clips_kept", true) else make.call()
 	Game.prof("scene worker: actors': clips", tp)
 	return c
 
@@ -1059,7 +1059,8 @@ func _know(fight, act: int) -> void:
 	var k: Dictionary = _actor_kept("foe_%d" % act, func():
 		fight.know(act)
 		var got = Combat._known_of(act)
-		return got if got is Dictionary and not (got.monster as Dictionary).is_empty() else {}, str(Rules.num("fight.execution_from", 30.0)))
+		return got if got is Dictionary and not (got.monster as Dictionary).is_empty() else {},
+		str([Rules.num("fight.execution_from", 30.0), Rules.num("fight.cast_every", 15.0), Rules.num("fight.phase_loop", 2.0), Rules.flag("fight.clip_phases", true)]))
 	if not k.is_empty() and Combat._known_of(act) == null and fight.stats.knows(act):
 		Combat._known_lock.lock()
 		Combat._known[act] = k
@@ -1108,8 +1109,9 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 	# a monster's own clips beside them (combat.gd clip_slots: its hit reaction, its run, its attack)
 	for k in [["idle", "AnimKey_Neutral"], ["walk", "AnimKey_Walk"], ["death", Stats.death_key(an, int(_hero_basic.get("damage_type", 0)))]] + fight.clip_slots(act, an):
 		if an.has(k[1]):
-			sound_anims[k[0]] = int(an[k[1]])
-			var c := _clip_of(int(an[k[1]]), aapp)
+			var part := int(k[2]) if k.size() > 2 else 0      # a phase of the power's clip
+			sound_anims[k[0]] = int(an[k[1]]) if part == 0 else [int(an[k[1]]), part]
+			var c := _clip_of(int(an[k[1]]), aapp, part)
 			if not c.is_empty():
 				e[k[0]] = c
 	# a monster's clips' sounds (clip_sound.gd take): read here with the world, once for the kind
@@ -5245,6 +5247,33 @@ func _actors_read(actors: Array, known: Dictionary, amb_known: Dictionary, l: in
 	return [models, amb]
 
 
+# Worker: the clips by which those of `items` that are called or raised come in: "<actor>:<enter>" -> {clip, anims, shows}.
+func _entrances(items: Array, amb: Dictionary) -> Dictionary:
+	var out := {}
+	var fight = null
+	for it in items:
+		var key := "%d:%s" % [int(it.actor), it.get("enter", "")]
+		var e: Dictionary = amb.get(int(it.actor), {})
+		if String(it.get("enter", "")) == "" or out.has(key) or e.is_empty() or e.has("body"):
+			continue
+		if fight == null:
+			fight = Combat.new(Game.storage)
+		var how: Dictionary = fight.entrance(int(it.actor), Game.storage.actor_animations(int(it.actor)).get("animations", {}), it.enter == "raised")
+		var clip: Dictionary = _clip_of(int(how.anim), int(e.get("app", -1))) if not how.is_empty() else {}
+		out[key] = {}
+		if clip.is_empty():
+			continue
+		var anims: Dictionary = (e.get("anims", {}) as Dictionary).duplicate()
+		_rigs_lock.lock()
+		var rig: Array = _rigs.get(_body_key(e), [])
+		_rigs_lock.unlock()
+		if not anims.is_empty() and not rig.is_empty():
+			anims.made = (anims.made as Dictionary).merged({"enter": ClipAnim.build_for(clip, rig[0], rig[1])[0]})
+		out[key] = {"clip": clip, "anims": anims, "shows": how.shows}
+		print("scenes: %d comes in by %s" % [int(it.actor), how.key])
+	return out
+
+
 func _actors_keep(r: Array) -> void:
 	for k in r[0]:
 		_always_keys[k] = true
@@ -5291,6 +5320,7 @@ func warm_spawners(tries := -1) -> void:
 ## the entry handed to `done` (Callable(entries): the ambient items placed, each with "node"); "under": the node that
 ## holds it, else the one all of these share.
 ## An actor without a model or clips of its own (a trigger, a location marker) is left out.
+## "enter": "called" or "raised" (monster_casts.gd): the clip it comes in by is read with it, combat.gd entrance.
 ## False when the worker is busy: nothing is placed, ask again.
 func place_actors(items: Array, done := Callable()) -> bool:
 	if world == null or items.is_empty():
@@ -5303,7 +5333,10 @@ func place_actors(items: Array, done := Callable()) -> bool:
 	var tex := tex_max if tex_max >= 0 else Game.scene_texture_size()
 	var known := _stream_models.duplicate()
 	var amb_known := _amb_clips.duplicate()
-	return Game.run(func(): return _actors_read(actors, known, amb_known, l, tex), func(r):
+	return Game.run(func():
+			var read := _actors_read(actors, known, amb_known, l, tex)
+			return read + [_entrances(items, (read[1] as Dictionary).merged(amb_known))],
+		func(r):
 		if world == null:
 			return
 		_actors_keep(r)
@@ -5331,7 +5364,9 @@ func place_actors(items: Array, done := Callable()) -> bool:
 			if ac.has("body"):   # nothing to play, but it stands in the way (bodies.gd)
 				stand.append({"node": node, "holder": under, "body": ac, "actor": int(it.actor)})
 				continue
-			e["clips"] = ac
+			var comes: Dictionary = r[2].get("%d:%s" % [int(it.actor), it.get("enter", "")], {})
+			e["clips"] = ac if comes.is_empty() else ac.merged({"enter": comes.clip, "anims": comes.anims}, true)
+			e["enter_shows"] = comes.get("shows", [])
 			out.append(e)
 		_ambient_add(out)
 		_bodies_add(stand)

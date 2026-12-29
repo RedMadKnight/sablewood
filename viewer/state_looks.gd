@@ -5,8 +5,12 @@
 #   EffectGroupDefinition.ptEffects[]: particles, sounds, HitFlash (rgbaColorAdd, nHitFlashAddDuration, flHitFlashIntensity),
 #       further groups; each at a hardpoint of the body (tHardpointLinks[0].tInfo.dwHash) and an offset;
 #   nEffectWeightMethod 12 and arTopology: the variant for the body's ActorDefinition.eTopology (small, large, a spider ...);
+#   ptEffects[].arActorVariantTypes against ActorDefinition.eVariantType: the effects of a variant of its kind (the cold and the
+#       lightning shaman of the fallen, 11 and 10, each cast in their own colours; the plain one is 0);
 #   the dialog Nameplate (57449): a boss's bar has a picture of its own, "DamageOverTime", over the life;
 #   the names: UIToolTips (4280) "Affected_By_CC_Type_...", "DOT_Damage_...", "VulnerableDescription".
+# A monster's powers are shown the same way (monster_casts.gd shows_of): "clip<group>", its clip's effect group, whose sounds
+#   clip_sound.gd plays; "fx<group>@<hardpoint>", any other group, what names no hardpoint of its own standing at that one.
 # HYPOTHESIS:
 #   nEffectWeightMethod 7 without arTopology: the n-th effect is that of topology n (the stunned group lists 0-6 in that very
 #       order, the others name "normal" and "elite" variants in nearly the same); with no variant of its own a body takes the first;
@@ -99,7 +103,13 @@ static func seen(on: Dictionary) -> Dictionary:
 			out["cc%d" % int(k)] = true
 		for key in on.states.dots:
 			out["dot%d" % int(on.states.dots[key].type)] = true
+	for name in on.get("shows", {}):
+		out[name] = true
 	return out
+
+
+static func _is_group(state: String) -> bool:
+	return state.begins_with("clip") or state.begins_with("fx")
 
 
 ## The states' names in the game's language, [] while the worker reads. (The storage is not for two threads.)
@@ -107,6 +117,8 @@ func names(storage, on: Dictionary) -> Array:
 	var out := []
 	var labels := {}
 	for s in seen(on):
+		if _is_group(s):
+			continue
 		var n := int(String(s).trim_prefix("cc").trim_prefix("dot"))
 		var label: String = (LABELS if String(s).begins_with("cc") else DOT_LABELS).get(n, "")
 		if label != "":
@@ -136,7 +148,7 @@ func _view() -> Node:
 
 # `st`'s effects for one state ("cc2", "dot1") on one actor.
 static func _read(st, view: Node, state: String, actor: int, on_hero: bool, tex: int) -> Dictionary:
-	var out := {"items": [], "again": false, "begin": [], "defs": {}, "streams": {}, "points": {}, "color": Vector3.ZERO}
+	var out := {"group": _is_group(state), "items": [], "again": false, "begin": [], "defs": {}, "streams": {}, "points": {}, "color": Vector3.ZERO}
 	if state.begins_with("dot"):
 		if _bar == 0:
 			_bar = _picture_of(ClipSound._record(st, NAMEPLATE), "DamageOverTime")
@@ -151,24 +163,31 @@ static func _read(st, view: Node, state: String, actor: int, on_hero: bool, tex:
 		if app > 0:
 			for h in st.model_info(app).get("hardpoints", []):
 				points[int(h.hash)] = h
-		_of_actor[actor] = {"topology": int(ClipSound._record(st, actor).get("eTopology", -1)), "points": points}
+		var rec := ClipSound._record(st, actor)
+		_of_actor[actor] = {"topology": int(rec.get("eTopology", -1)), "variant": int(rec.get("eVariantType", -1)), "points": points}
 	var topology: int = _of_actor[actor].topology
-	var same := "%s:%d:%s" % [state, topology, on_hero]
+	var variant: int = _of_actor[actor].variant
+	var same := "%s:%d:%d:%s" % [state, topology, variant, on_hero]
 	if _groups.has(same):
 		return (_groups[same] as Dictionary).merged({"points": _of_actor[actor].points}, true)
 	var hits: Dictionary = g.get("ptDefaultHitEffectData", [{}])[0]
 	var group := -1
-	var element := n if state.begins_with("dot") else COLD if n in [States.CHILL, States.FREEZE] else -1
-	if state.begins_with("dot"):
+	var element := -1 if _is_group(state) else n if state.begins_with("dot") else COLD if n in [States.CHILL, States.FREEZE] else -1
+	if _is_group(state):
+		var parts := state.trim_prefix("clip").trim_prefix("fx").split("@")
+		_events(st, int(parts[0]), 0.0, topology, on_hero, 0, int(parts[1]) if parts.size() > 1 else 0, Transform3D.IDENTITY, false, out.items, variant)
+		if state.begins_with("clip"):
+			out.items = (out.items as Array).filter(func(e): return not e.has("sound"))
+	elif state.begins_with("dot"):
 		group = _nth(hits.get("arDOTEffectGroups", []), n)
 	else:
 		group = _nth(g.get("arCrowdControlEffects", []), n)
 	if group > 0:
 		out.again = state.begins_with("dot") and float(ClipSound._record(st, group).get("flDuration", 0.0)) > 0.0
-		_events(st, group, 0.0, topology, on_hero, 0, 0, Transform3D.IDENTITY, out.again, out.items)
+		_events(st, group, 0.0, topology, on_hero, 0, 0, Transform3D.IDENTITY, out.again, out.items, variant)
 	if element >= 0:
 		var first := []
-		_events(st, _nth(hits.get("arDOTApplicationEffectGroups", []), element), 0.0, topology, on_hero, 0, 0, Transform3D.IDENTITY, false, first)
+		_events(st, _nth(hits.get("arDOTApplicationEffectGroups", []), element), 0.0, topology, on_hero, 0, 0, Transform3D.IDENTITY, false, first, variant)
 		for e in first:
 			if e.has("color"):
 				out.color = e.color
@@ -394,9 +413,10 @@ static func _nth(list, n: int) -> int:
 
 
 # The effects of a group that this body shows.
-static func _mine(rec: Dictionary, topology: int) -> Array:
+static func _mine(rec: Dictionary, topology: int, variant := -1) -> Array:
 	var all: Array = (rec.get("ptEffects", []) as Array).filter(func(f): return f is Dictionary and f.get("tMsgTriggeredEvents") is Dictionary)
-	all = all.filter(func(f): return ["arWeaponItemTypes", "arMonsterArchetypes", "arActorVariantTypes"].all(func(k): return not (f.get(k) is Array) or (f.get(k) as Array).is_empty()))
+	all = all.filter(func(f): return ["arWeaponItemTypes", "arMonsterArchetypes", "arActorVariantTypes"].all(func(k): return not (f.get(k) is Array) or (f.get(k) as Array).is_empty() \
+			or (k == "arActorVariantTypes" and (f[k] as Array).any(func(x): return int(x) == variant))))
 	var by_kind: Array = all.filter(func(f): return f.get("arTopology") is Array and not (f.arTopology as Array).is_empty())
 	if not by_kind.is_empty():
 		var hits: Array = by_kind.filter(func(f): return (f.arTopology as Array).any(func(x): return int(x) == topology))
@@ -406,11 +426,11 @@ static func _mine(rec: Dictionary, topology: int) -> Array:
 	return all
 
 
-static func _events(st, group: int, t0: float, topology: int, on_hero: bool, depth: int, point: int, at: Transform3D, once: bool, out: Array) -> void:
+static func _events(st, group: int, t0: float, topology: int, on_hero: bool, depth: int, point: int, at: Transform3D, once: bool, out: Array, variant := -1) -> void:
 	if group <= 0 or depth > ClipSound.GROUP_DEPTH:
 		return
 	var rec := ClipSound._record(st, group)
-	for f in _mine(rec, topology):
+	for f in _mine(rec, topology, variant):
 		for ev in f.tMsgTriggeredEvents.get("ptTriggerEvent", []):
 			if not (ev is Dictionary):
 				continue
@@ -424,7 +444,7 @@ static func _events(st, group: int, t0: float, topology: int, on_hero: bool, dep
 				"xf": at * _transform(ev.get("transform")), "scale": float(ev.get("flScale", 1.0)), "once": once}
 			match String(ev.get("__type", "")):
 				"TriggerEventAddEffectGroup":
-					_events(st, ClipSound._sno(ev.get("snoEffectGroup")), float(e.t), topology, on_hero, depth + 1, int(e.point), e.xf, once, out)
+					_events(st, ClipSound._sno(ev.get("snoEffectGroup")), float(e.t), topology, on_hero, depth + 1, int(e.point), e.xf, once, out, variant)
 				"TriggerEventHitFlash":
 					var rgb = ev.get("rgbaColorAdd")
 					if rgb is Array and (rgb as Array).size() >= 3 and float(ev.get("nHitFlashAddDuration", 0.0)) > 0.0:
@@ -570,7 +590,7 @@ func tick(p_ambient, bodies: Array, dt: float) -> void:
 	var now := {}
 	for b in bodies:
 		var on: Dictionary = b[0]
-		if not on.has("states") or not is_instance_valid(b[1]) or on.get("dead", false) or left <= 0:
+		if not (on.has("states") or on.has("shows")) or not is_instance_valid(b[1]) or on.get("dead", false) or left <= 0:
 			continue
 		left -= 1
 		var id: int = (b[1] as Node).get_instance_id()
@@ -583,7 +603,10 @@ func tick(p_ambient, bodies: Array, dt: float) -> void:
 		_show(_bodies[id], seen(on))
 	for id in _bodies:
 		for s in _bodies[id].on:
-			_bodies[id].on[s] = (_bodies[id].on[s] as Array).filter(func(h): return is_instance_valid(h.em))
+			var held: Array = _bodies[id].on[s]      # (the same list: an effect that begins later finds it, _begin)
+			for i in range(held.size() - 1, -1, -1):
+				if not is_instance_valid(held[i].em):
+					held.remove_at(i)
 	for id in _bodies.keys():
 		var body: Dictionary = _bodies[id]
 		if not is_instance_valid(body.node):
@@ -648,7 +671,9 @@ func _begin(body: Dictionary, k: Dictionary, e: Dictionary, holders: Array) -> v
 		var later := e.duplicate()
 		later.t = 0.0
 		ambient.get_tree().create_timer(float(e.t)).timeout.connect(func():
-			if is_instance_valid(ambient) and is_instance_valid(body.node):
+			# what lasts as long as the state, or belongs to a clip, does not begin once that is over
+			var over: bool = not (body.on as Dictionary).values().any(func(l): return is_same(l, holders))
+			if is_instance_valid(ambient) and is_instance_valid(body.node) and not (over and (k.get("group", false) or (e.has("particle") and not e.once))):
 				_begin(body, k, later, holders))
 		return
 	var view := _view()

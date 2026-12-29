@@ -14,6 +14,11 @@
 # HYPOTHESIS: a shield's tHitpointScalar is a share of its bearer's whole life, whatever its eType; one without an end
 #   stands until it is broken.
 # HYPOTHESIS: a heal's share of life is tHeal's, else that of its payload without a kind of damage (knight_caster_heal 0.17).
+# What is seen of it (shows_of, state_looks.gd): the effect group of its clip (AnimationDefinition.ptPermutations[].snoEffectGroup),
+#   each phase's in its time, and PowerDefinition.snoCastingEffectGroup at tCastingEffectGroupHardpointOverride for
+#   flCastingEffectGroupDuration s (HYPOTHESIS: 0 is as long as the cast). No payload of these powers names an impact, no arBuffs
+#   entry an effect: what stands on the body while a shield or a buff lasts is not in the records, but for a
+#   dwShaderMapOverride on a few (a shader, not read). A curse is seen on the hero by the controls it lays.
 # OURS (rules.gd, fight.cast_*): how often and when they are used (tCooldownTime is 0 on nearly all), and how much stronger a
 #   buff makes: the records hold its time, not what it gives.
 extends RefCounted
@@ -113,7 +118,53 @@ static func read(name: String, p: Dictionary, value: Callable, summons: Dictiona
 	return out if out.cast != "" else {}
 
 
+## What is seen of a power as it is cast: [{"name" (state_looks.gd: "clip<group>", "fx<group>@<hardpoint>"), "at", "seconds"}].
+static func shows_of(p: Dictionary, steps: Array, length: float) -> Array:
+	var out := []
+	var group := func(v) -> int: return int(v.get("sno", -1)) if v is Dictionary else -1
+	var g: int = group.call(p.get("snoCastingEffectGroup"))
+	if g > 0:
+		var over = p.get("tCastingEffectGroupHardpointOverride")
+		var info = over.get("tInfo") if over is Dictionary else null
+		var seconds := float(p.get("flCastingEffectGroupDuration", 0.0))
+		out.append({"name": "fx%d@%d" % [g, int(info.get("dwHash", 0)) if info is Dictionary else 0], "at": 0.0, "seconds": seconds if seconds > 0.0 else length})
+	for s in steps:
+		if int(s.effect) > 0:
+			out.append({"name": "clip%d" % int(s.effect), "at": float(s.at), "seconds": float(s.seconds)})
+	return out
+
+
 # ---- in the fight ----
+
+## A cast's clip begins: its effects are shown in their time (tick), those of the clip only while it is played.
+func begin(a: Dictionary, k: Dictionary) -> void:
+	show(a, k.get("shows", []))
+
+
+func show(a: Dictionary, shows: Array, in_clip := true) -> void:
+	if shows.is_empty() or not Rules.flag("fight.cast_looks", true):
+		return
+	a["to_show"] = shows.map(func(s): return {"name": s.name, "at": float(s.at), "seconds": float(s.seconds), "clip": in_clip and String(s.name).begins_with("clip")})
+
+
+# `shows` holds what is seen now: name -> {left, clip}.
+static func _show_tick(a: Dictionary, dt: float) -> void:
+	var breaks: bool = not (a.get("fight") is Dictionary) or String(a.fight.state) != "swing"
+	if a.has("shows"):
+		for name in a.shows.keys():
+			a.shows[name].left -= dt
+			if float(a.shows[name].left) <= 0.0 or (breaks and a.shows[name].clip):
+				a.shows.erase(name)
+		if a.shows.is_empty():
+			a.erase("shows")
+	if a.has("to_show"):
+		for s in a.to_show:
+			s.at -= dt
+			if float(s.at) <= 0.0 and not (breaks and s.clip):
+				(a.get_or_add("shows", {}) as Dictionary)[s.name] = {"left": float(s.seconds), "clip": s.clip}
+		a.to_show = (a.to_show as Array).filter(func(s): return float(s.at) > 0.0 and not (breaks and s.clip))
+		if a.to_show.is_empty():
+			a.erase("to_show")
 
 func clear() -> void:
 	_calls.clear()
@@ -134,7 +185,7 @@ func pick(c, a: Dictionary, f: Dictionary, m: Dictionary, gap: float, dt: float)
 	for k in m.casts:
 		if not f.cool.has(int(k.power)):      # OURS: the first within so many seconds of the fight's start
 			f.cool[int(k.power)] = c.rng.randf() * Rules.num("fight.cast_first", 3.0)
-		if float(f.cool[int(k.power)]) > 0.0 or a.get("player") == null or not (a.player as AnimationPlayer).has_animation(String(k.slot)):
+		if float(f.cool[int(k.power)]) > 0.0 or a.get("player") == null or not (a.player as AnimationPlayer).has_animation(c.step_slot(String(k.slot), k.get("steps", []), 0)):
 			continue
 		if gap > (float(k.radius) if k.cast == "curse" and float(k.radius) > 0.0 else Rules.num("fight.cast_range", 12.0)):
 			continue
@@ -218,7 +269,7 @@ func cast(c, a: Dictionary, k: Dictionary) -> void:
 			if not s.is_empty():
 				var items := []
 				for i in int(s.count):
-					items.append({"actor": int(s.actor), "position": _spot(c, a), "rotation": (a.node as Node3D).quaternion})
+					items.append({"actor": int(s.actor), "position": _spot(c, a), "rotation": (a.node as Node3D).quaternion, "enter": "called"})
 				print("combat: %d calls %d of %d with %s" % [who, items.size(), int(s.actor), k.name])
 				_put(a, m, items, {})
 		"raise":
@@ -226,7 +277,7 @@ func cast(c, a: Dictionary, k: Dictionary) -> void:
 			if not body.is_empty() and _room(c, a, m) > 0:
 				body["raised"] = true
 				print("combat: %d raises %d with %s" % [who, int(body.actor), k.name])
-				_put(a, m, [{"actor": int(body.actor), "position": (body.node as Node3D).position, "rotation": (body.node as Node3D).quaternion}], body)
+				_put(a, m, [{"actor": int(body.actor), "position": (body.node as Node3D).position, "rotation": (body.node as Node3D).quaternion, "enter": "raised"}], body)
 
 
 static func _give(a: Dictionary, key, boon: Dictionary) -> void:
@@ -258,6 +309,7 @@ static func times(a: Dictionary, what: String) -> float:
 
 ## The time of one: its boons run out, and one that was called for a while goes. True when it is gone.
 func tick(c, a: Dictionary, dt: float) -> bool:
+	_show_tick(a, dt)
 	if a.has("boons"):
 		for key in a.boons.keys():
 			a.boons[key].left -= dt
@@ -385,8 +437,26 @@ func _stand(placed: Array, whose: WeakRef, w: Dictionary) -> void:
 			o["summoned_by"] = int(w.by)
 			if float(w.seconds) > 0.0:
 				o["summon_left"] = float(w.seconds)
+			_enter(c, o, placed[nodes.find(o.node)].get("enter_shows", []))
 	if not placed.is_empty() and not (w.body as Dictionary).is_empty() and is_instance_valid(w.body.get("node")):
 		(w.body.node as Node3D).visible = false
+
+
+# One just put down plays the clip it comes in by, when it has one (combat.gd entrance, scenes.gd place_actors), and fights
+# once that has ended.
+func _enter(c, o: Dictionary, shows: Array) -> void:
+	var player = o.get("player")
+	if not (player is AnimationPlayer) or not (player as AnimationPlayer).has_animation("enter"):
+		return
+	var f: Dictionary = c._fight(o)
+	if f.is_empty():
+		return
+	(player as AnimationPlayer).play("enter")
+	(player as AnimationPlayer).seek(0.0, true)
+	f.state = "hit"      # the state of one that is not free yet
+	f.t = (player as AnimationPlayer).get_animation("enter").length
+	o["walk"] = false      # (ambient's wandering leaves it alone meanwhile)
+	show(o, shows, false)
 
 
 # It falls without a blow of the hero's.
@@ -399,7 +469,8 @@ func _fell(c, a: Dictionary) -> void:
 
 ## One has died: its boons end, and those it called go with it where its record says so (bKillSummonsOnDeath).
 func died(c, a: Dictionary) -> void:
-	a.erase("boons")
+	for key in ["boons", "shows", "to_show"]:
+		a.erase(key)
 	var m: Dictionary = c.monster(int(a.get("actor", -1)))
 	if m.is_empty() or not m.summons.die_with or not is_instance_valid(a.get("node")):
 		return

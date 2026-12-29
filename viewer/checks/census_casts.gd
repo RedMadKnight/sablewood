@@ -6,6 +6,7 @@ extends Node
 
 const Combat = preload("res://viewer/combat.gd")
 const Stats = preload("res://viewer/stats.gd")
+const StateLooks = preload("res://viewer/state_looks.gd")
 
 var _args: PackedStringArray
 var _ids := []
@@ -79,4 +80,26 @@ func _ready() -> void:
 		var names: Array = (kinds[k][1] as Dictionary).keys()
 		names.sort_custom(func(x, y): return int(kinds[k][1][x]) > int(kinds[k][1][y]))
 		print("census: %s: %d foes, %d powers: %s" % [k, kinds[k][0], names.size(), ", ".join(names.slice(0, 40).map(func(n): return "%s %d" % [n, kinds[k][1][n]]))])
+	# the clips in phases and what is seen of the casts
+	var casts := {}
+	var parts := {"casts": {}, "attacks": {}}
+	for m in _found:
+		for k in m.casts:
+			if not casts.has(k.name) or (casts[k.name].shows as Array).is_empty():
+				casts[k.name] = k
+				k["variant"] = int(JSON.parse_string(stores[0].record_json(int(m.actor))).get("eVariantType", -1))
+		for what in parts:
+			for k in m[what]:
+				if (k.steps as Array).size() > 1:
+					parts[what][k.name] = true
+	print("census: clips in several phases: %d casts, %d attacks" % [parts.casts.size(), parts.attacks.size()])
+	var shown := []
+	var bare := []
+	for name in casts:
+		var items := []
+		for e in casts[name].shows:
+			StateLooks._events(stores[0], int(String(e.name).trim_prefix("clip").trim_prefix("fx").split("@")[0]), 0.0, 0, false, 0, 0, Transform3D.IDENTITY, false, items, int(casts[name].variant))
+		(shown if items.any(func(e): return e.has("particle") or e.has("color")) else bare).append("%s %s" % [casts[name].cast, name])
+	print("census: effects to show: %d casts: %s" % [shown.size(), ", ".join(shown)])
+	print("census: none: %d casts: %s" % [bare.size(), ", ".join(bare)])
 	get_tree().quit()
