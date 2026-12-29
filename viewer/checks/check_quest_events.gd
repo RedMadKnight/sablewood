@@ -21,6 +21,8 @@ class Store extends RefCounted:
 		return ""
 	func sno_info(id: int) -> Dictionary:
 		return {"name": str(id)}
+	func toc_entries(_g: int) -> Array:
+		return []
 	func callback_watched(_quest: int, _uid: int) -> bool:
 		return false
 

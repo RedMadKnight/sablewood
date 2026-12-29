@@ -163,12 +163,23 @@ Not only films have one: 4,251 effect groups (group 14) are named `Conv_<convers
 | `ObjectTurnToFace`, `ObjectLookAt` | 3,624, 3,787 | who turns to whom and whom he looks at, listeners too |
 | `CameraTransitionToObserver` | 4,055 | whom the camera shows |
 
-HYPOTHESIS: the game made these from the records of CV8 (`fGenerated` 1) and plays the talk by them. The viewer does not read an ordinary talk's group yet; it plays films only.
+HYPOTHESIS: the game made these from the records of CV8 (`fGenerated` 1) and plays the talk by them.
+
+Its times, over the 4,077 groups with lines:
+
+- A line lasts as long as its English display time (116 of 148 lines sampled; the others name no set of the record or one of another length). The first starts at 0.33 s.
+- The pause to the next is 1.0 s in most, where `flDurationAdjustment` is 0.5; also 1.1 and 1.2.
+- The gesture starts 0.2 s before the voice and ends 0.2 s after it. The hero has one too, `AnimKey_Talk_Player`.
+- The others look at the speaker as the voice starts and turn 0.2 s later. `aThreshold` is 25 degrees in nearly all: HYPOTHESIS, within it the body does not turn.
+- The camera sets out for the next speaker 1.0 s before the line and takes 1.5 s (2 s for the first). Its observer is `observer_conversation_simple` (450966): the play camera's direction and angle, `flCameraOffsetScalar` 0.75 for 0.9. It aims at the hardpoint 80066341, at the origin of each of the four persons looked at. An event with no observer, 2 s, gives the play camera back.
+- `dwConversationNodeID` is a line set. One line in five names a set the record has no more: the group is older.
+
+The viewer (`viewer/talk_staging.gd`) takes from the group the pauses, the camera, the hero's gestures and who says a speaker's lines when nobody of that speaker stands in the scene. Times are kept from each line's start, as other voices are longer or shorter. A line the group does not have is said as before. OURS: the camera moves only in panel talks (`eConvType` 3), and eases by a smooth step (`eBlendEasing` 30 is not read). Not used yet: the look (no head is aimed), the vignette (`weather_convo_vignette`), the audio state.
 
 **Films.** `eAddType` 3 takes an actor already in the world. The Lilith and the Yorin of `QST_Scos_Ruins_Cine_SLY` (1391660, 662392) stand in no scene: the film adds such a one itself (OURS). Of several of one actor it takes the nearest that was seen, and another for each further object. A film tells its beginning (event 10) and its end (11), as any talk does. Its places and camera paths are in the "(Cameras)" layer of the scene it is set in.
 
 **Talks nobody can click.** A callback may name another in `unk_9c1ea4f`. Where that is a talk with no marker (32 in the chains), the first is mostly a thing used, and the talk follows it: the petal and the film (809146, phase 124), the voice in the fog (526162, phase 85). HYPOTHESIS. Eight of them stand in sets that lead nowhere and were never heard.
 
-**Who is missing.** `audit_quests.gd` asks of each talk a phase names whether its speakers stand in the quest's layers, shown in that phase, or go with the hero. Act 2 from 521681 on: all do. In 21 quests of the chains 32 talks that lead on lack one; often the group of the talk names an actor with another speaker (`AhBulan_Boss` for `NPC_QST_AhBulan`, 1478593 phase 35).
+**Who is missing.** `audit_quests.gd` asks of each talk a phase names whether its speakers stand in the quest's layers, shown in that phase, or go with the hero. Act 2 from 521681 on: all do. Elsewhere the group of the talk may name an actor with another speaker (`AhBulan_Boss` for `NPC_QST_AhBulan`, 1478593 phase 35), and that one says the lines. In the 21 quests of the chains that lacked somebody, 38 speakers were missing from talks that lead on; with the groups 30 are. Ten of these are Lilith, in no layer.
 
-Check: `viewer/checks/check_films.gd`.
+Checks: `viewer/checks/check_films.gd`, `viewer/checks/check_talk_staging.gd`.

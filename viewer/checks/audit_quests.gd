@@ -8,6 +8,7 @@ const Chains = preload("res://viewer/quest_chains.gd")
 const Gates = preload("res://viewer/world_gates.gd")
 const Conditions = preload("res://viewer/quest_conditions.gd")
 const Acting = preload("res://viewer/talk_acting.gd")
+const Staging = preload("res://viewer/talk_staging.gd")
 var Followers = null    # followers.gd: loaded once the tree stands (it names the autoload Game)
 var Runner = null       # quest_runner.gd, as that
 const THREADS := 3
@@ -600,6 +601,7 @@ func _read_casts() -> void:
 					out.speakers[int(e.speaker.sno)] = String(e.speaker.get("name", ""))
 		out.group = int(groups.get("Conv_" + String(st.sno_info(conv).get("name", "")), -1))
 		var g = JSON.parse_string(st.record_json(out.group)) if out.group > 0 else null
+		out["ins"] = Staging.stand_ins(Staging.read(g, c), c)
 		for e in (g.get("ptEffects", []) if g is Dictionary else []):
 			for t in (e.get("tMsgTriggeredEvents", {}) as Dictionary).get("ptTriggerEvent", []):
 				if String(t.get("__type", "")) == "TriggerEventAddObject" and int(t.get("eAddType", 0)) == 3 and _sno(t.get("snoname")) > 0:
@@ -656,6 +658,8 @@ func _judge_cast(st, q: Dictionary, id: int, u: int, cb: Dictionary, leads: bool
 	seen_casts += 1
 	for speaker in cast.speakers:
 		var those: Array = _speaks.keys().filter(func(n): return _speaks[n] == speaker or n == speaker)
+		if (cast.ins as Dictionary).has(speaker):      # (the actor the talk's group has say those lines)
+			those.append(int(cast.ins[speaker]))
 		if those.any(func(n): return out.has(n)):
 			continue
 		var how := ""
