@@ -103,7 +103,7 @@ func _initialize() -> void:
 	A.traversal = load("res://viewer/traversal.gd").new(s)
 	var way := PackedVector3Array([Vector3.ZERO, Vector3(0, 1, -2), Vector3(0, 5, -2)])
 	var link := {"kind": 7, "from": way[0], "to": way[1], "way": way.slice(0, 2)}
-	var one := {"node": body, "player": null, "actor": 1, "path": way, "path_i": 1, "crossings": [link]}
+	var one := {"node": body, "player": null, "actor": 1, "path": way, "path_i": 1, "crossings": [link], "scale": Vector3.ONE}
 	A._cross(one, 0.1)
 	one.path_i = way.size()
 	A._cross(one, 60.0)
