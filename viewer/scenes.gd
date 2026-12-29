@@ -2331,6 +2331,7 @@ func _vat_step() -> void:
 			var k := IgcMat.vat_one(Game.storage, n, _vat_ids, _vat_mats)
 			if k > 0:
 				(n as Node).set_meta("vat_done", true)
+				_shadows().moves(n)
 				dressed += k
 		if Time.get_ticks_usec() >= until:
 			break
@@ -3661,7 +3662,18 @@ func _place_instance(layout: Dictionary, holder: Node3D, i: int, model: Node3D) 
 	node.transform = _instance_transform(layout, i)
 	holder.add_child(node)
 	_register_instance(layout, i, node)
+	var acts: PackedInt32Array = layout.get("instance_actors", PackedInt32Array())
+	_shadows().came(node, model.has_meta("still") and not (i < acts.size() and acts[i] > 0))
 	return node
+
+
+# Which shadows need not be drawn (unseen_shadows.gd): made with the first thing put down.
+const UnseenShadows = preload("res://viewer/unseen_shadows.gd")
+var _unseen_shadows: UnseenShadows = null
+func _shadows() -> UnseenShadows:
+	if _unseen_shadows == null:
+		_unseen_shadows = UnseenShadows.new(self)
+	return _unseen_shadows
 
 
 func _instance_transform(layout: Dictionary, i: int) -> Transform3D:
@@ -3890,6 +3902,7 @@ func _place_many(e: Dictionary) -> void:
 		node.material_override = mi.material_override
 		(e.holder as Node3D).add_child(node)
 		_register_instance(e.layout, int(e.i), node)
+		_shadows().came_many(node, places)
 		if mi.get_aabb().get_longest_axis_size() >= HERO_COVER:
 			node.set_meta("places", places)
 			if not _roof_cells.is_empty():
@@ -5809,6 +5822,7 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 		var t: Dictionary = fields[k]
 		var ground: MeshInstance3D = made[k] if k < made.size() else _terrain_mesh(t, colors)
 		holder.add_child(ground)
+		_shadows().came(ground, false)
 		_by_condition(ground, int(t.get("condition", -1)))   # W6w: a prefab's floor stands while its prefab does
 		if "--diag-world" in OS.get_cmdline_user_args() and (t.get("water", false) or not t.has("mask")):
 			var wp: Vector3 = holder.transform * Vector3(t.position)
