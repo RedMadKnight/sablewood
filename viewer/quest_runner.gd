@@ -195,23 +195,56 @@ func _loaded_sets() -> void:
 
 
 # The people take the state their markers give them (townsfolk.gd:
-# MarkerActorData.ptMonsterActorData.snoStartingAnimSetOverride), once for a scene's actors.
-func _stand_people() -> void:
-	await _storage_free()   # not beside the worker: waits a frame at a time, no stall
-	var amb = hero.get("ambient") if hero != null else null
-	if amb == null or not is_instance_valid(amb) or amb.has_meta("townsfolk"):
+# MarkerActorData.ptMonsterActorData.snoStartingAnimSetOverride), once each: those of the start, then those who come later
+# with a chunk or because they stood far off (scenes.gd _later_actors), looked for once a second (ours).
+var _folk_look := 0.0
+var _folk_busy := false
+func _folk_come(dt: float) -> void:
+	_folk_look -= dt
+	if _folk_look > 0.0 or _folk_busy:
 		return
-	amb.set_meta("townsfolk", true)
-	var folk := Townsfolk.new(storage)
-	_townsfolk = folk
-	var plan: Dictionary = folk.plan(markers, amb.actors)
+	_folk_look = 1.0
+	if not _folk_new().is_empty():
+		_stand_people()
+
+
+# Who has not been asked for a marker's state yet.
+func _folk_new() -> Array:
+	var amb = hero.get("ambient") if hero != null else null
+	if amb == null or not is_instance_valid(amb) or amb.has_meta("townsfolk"):   # (a check's, nobody to stand)
+		return []
+	return amb.actors.filter(func(a): return not a.has("marker_asked") and a.get("player") != null and is_instance_valid(a.get("node")))
+
+
+func _stand_people() -> void:
+	if _folk_busy:
+		return
+	_folk_busy = true
+	await _storage_free()   # not beside the worker: waits a frame at a time, no stall
+	await _stand_new()
+	_folk_busy = false
+
+
+func _stand_new() -> void:
+	var come := _folk_new()
+	if come.is_empty():
+		return
+	for a: Dictionary in come:
+		a["marker_asked"] = true
+	if _townsfolk == null:
+		_townsfolk = Townsfolk.new(storage)
+	var folk = _townsfolk
+	var plan: Dictionary = folk.plan(markers, come)
+	if (plan.standing as Array).is_empty() or (plan.sets as Dictionary).is_empty():
+		return
 	var found: Array = await _on_worker(func(): return folk.matches(plan))
 	var n := 0
 	for m: Dictionary in found:
 		m["entry"] = plan.entries[int(m.at)]
 		if await _takes(folk, m):
 			n += 1
-	print("quest: %d people stand as their markers say" % n)
+	if n > 0:
+		print("quest: %d people stand as their markers say" % n)
 
 
 func _takes(folk, m: Dictionary) -> bool:
@@ -2911,6 +2944,7 @@ func _process(_dt: float) -> void:
 			_reputations_asked = true
 	_follow_led()
 	_path_goes(_dt)
+	_folk_come(_dt)
 	# the list of a person's talks is taken back when the hero leaves them or another talk begins
 	# (ours: CHOICE_LEAVES)
 	if _choice_of != null:

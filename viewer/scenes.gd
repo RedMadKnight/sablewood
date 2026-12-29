@@ -943,8 +943,11 @@ func _ambient_order(layouts: Array) -> Array:
 	var people := {}
 	var asked := {}
 	for layout in layouts.filter(func(x): return x.get("world_layers", false)):
-		for act in (layout.get("instance_actors", PackedInt32Array()) as PackedInt32Array):
-			if act > 0 and not asked.has(act):
+		var theirs: PackedInt32Array = layout.get("instance_actors", PackedInt32Array())
+		var not_yet: Dictionary = layout.get("later_actors", {})
+		for i in theirs.size():
+			var act := theirs[i]
+			if act > 0 and not asked.has(act) and not not_yet.has(i):
 				asked[act] = true
 				var kind := _who_is(act)
 				if bool(kind.get("npc", false)) or Game.storage.sno_name(act).begins_with("NPC_"):
@@ -4764,7 +4767,7 @@ func add_layers(sets: Array) -> void:
 # (8.4 s of models nobody had met before), and the hero stood at its edge. Then they come by kinds, the
 # nearest to him or to where he runs first. While the ground needs the worker only those within LATE_WITHIN
 # are read, taking turns with it. The same at the start of play, for the scenes' actors farther than that
-# (_later_actors); the world's layers' stand from the start (the quest works with them). All of it ours.
+# (_later_actors), and the world's layers' whom the quest does not name. All of it ours.
 # When all that is left of the ground is the walk grid and he comes to none of it soon (he stands), the
 # far ones take turns with it: they waited for the whole of it, 8 of the 13 s until the last one stood.
 var LATE_WITHIN: float:
@@ -4983,10 +4986,15 @@ func _place_actor(layout: Dictionary, holder: Node3D, i: int, model: Node3D, st:
 	return node
 
 
-# At the start of play: the scene's actors farther than LATE_WITHIN from the hero, instance -> true.
+# At the start of play: the scene's actors farther than LATE_WITHIN from the hero, instance -> true. The world's layers'
+# too (rule load.layers_later): the 119 layers of quest 526162 lie over the whole of Scosglen, and all who stand in them
+# were read under the loading picture. Those the quest names stay with the start: its actors, and who stands at its markers.
+var quest_actors := {}         # actor -> true (prologue.gd _quest_needs)
+var quest_places := []         # [Vector2]
 func _later_actors(layout: Dictionary) -> Dictionary:
 	var out := {}
-	if not play or play_at == Vector2.INF or not backdrop.is_empty() or layout.get("world_layers", false):
+	var layers: bool = layout.get("world_layers", false)
+	if not play or play_at == Vector2.INF or not backdrop.is_empty() or (layers and not Rules.flag("load.layers_later", true)):
 		return out
 	var acts: PackedInt32Array = layout.get("instance_actors", PackedInt32Array())
 	var xf: PackedFloat32Array = layout.transforms
@@ -4995,8 +5003,12 @@ func _later_actors(layout: Dictionary) -> Dictionary:
 	for i in acts.size():
 		if acts[i] > 0:
 			var at: Vector3 = b * Vector3(xf[i * 10], xf[i * 10 + 1], xf[i * 10 + 2]) + c.position
-			if Vector2(at.x, at.y).distance_to(play_at) > LATE_WITHIN:
+			var p := Vector2(at.x, at.y)
+			if p.distance_to(play_at) > LATE_WITHIN and not (layers and (quest_actors.has(acts[i]) \
+					or quest_places.any(func(q): return p.distance_to(q) <= SPOT_NEAR))):
 				out[i] = true
+	if layers:
+		print("scenes: of the world's layers' %d actors %d come after the start; the quest names %d actors and %d places" % [Array(acts).filter(func(a): return a > 0).size(), out.size(), quest_actors.size(), quest_places.size()])
 	return out
 
 
@@ -6270,6 +6282,9 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 		if streaming and not (layout.chunk as Dictionary).has("index"):
 			_always_keys.merge(layout.get("keys", {}))   # the world's layers: theirs stay
 			_always_layouts.append(layout)
+			for a in layout.get("instance_actors", PackedInt32Array()):
+				if a > 0:
+					_always_acts[int(a)] = true      # (those still to come too)
 	if streaming:   # clips read for no chunk's own actor
 		var theirs := {}
 		for layout in layouts:

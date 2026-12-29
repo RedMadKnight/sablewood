@@ -598,6 +598,7 @@ static func _read_plan(id: int, in_world := -1, entrance := 0) -> Dictionary:
 	mk.merge(held_read.marks)
 	mk.merge(Gates.scene_markers(Game.storage, int(p.world), q))
 	p.markers = mk
+	p["needs"] = _quest_needs(q, mk, PackedInt32Array(layers))
 	# the conditions of its callbacks, and those that hide the ones it waits for (quest_conditions.gd)
 	QuestConditions.read(Game.storage, q)
 	p.hiding = QuestConditions.hiding(Game.storage, q, mk)
@@ -674,9 +675,65 @@ func _start(p: Dictionary) -> void:
 	Game.extra_args = args
 	view = load("res://viewer/scenes.tscn").instantiate()
 	view.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var needs: Dictionary = p.get("needs", {})
+	view.quest_actors = needs.get("actors", {})
+	view.quest_places = needs.get("places", [])
 	add_child(view)
 	move_child(status, -1)
 	view.world_shown.connect(_opening, CONNECT_ONE_SHOT)
+
+
+# Worker: whom the quest needs to stand at the world's start (scenes.gd _later_actors), in all its phases: the actors its
+# record names (its followers too), the places of the markers it names, and those of the markers of the actor groups its
+# callbacks name (ptServerData's arActorGroups, or a spawner's), read in the layers that hold such a group.
+const ACTOR_GROUP := 1
+static func _quest_needs(q: Dictionary, marks: Dictionary, layers: PackedInt32Array) -> Dictionary:
+	var out := {"actors": {}, "places": [], "groups": 0}
+	_named_in(q, marks, out)
+	var in_set := {}       # set -> the groups looked for in it
+	var of: Dictionary = _groups_of_quest.get(hash(q.get("arQuestPhases", [])), {})
+	for g in of:
+		for ms in of[g][1]:
+			if int(ms) in layers:
+				in_set.get_or_add(int(ms), []).append(int(g))
+	for ms in in_set:
+		var rec = JSON.parse_string(Game.storage.record_json(ms))
+		for m in (rec.get("tMarkerSet", []) if rec is Dictionary else []):
+			var its := {}
+			_groups_in(m, its)
+			var place = marks.get("%d:%d" % [ms, int(m.get("nID", -1))], {}).get("position")
+			if place is Vector3 and its.keys().any(func(g): return String(g).hex_to_int() in in_set[ms]):
+				out.places.append(Vector2(place.x, place.y))
+				out.groups += 1
+	return out
+
+
+static func _groups_in(v, into: Dictionary) -> void:
+	if v is Dictionary:
+		for g in (v.get("arActorGroups") if v.get("arActorGroups") is Array else []):
+			into[str(g)] = true
+		for x in v.values():
+			_groups_in(x, into)
+	elif v is Array:
+		for x in v:
+			_groups_in(x, into)
+
+
+static func _named_in(v, marks: Dictionary, out: Dictionary) -> void:
+	if v is Dictionary:
+		if v.get("snoMarkerSet") is Dictionary and v.has("nID"):
+			var place = marks.get("%d:%d" % [_sno(v.snoMarkerSet), int(v.nID)], {}).get("position")
+			if place is Vector3:
+				out.places.append(Vector2(place.x, place.y))
+		if _sno(v.get("snoActor")) > 0:
+			out.actors[_sno(v.snoActor)] = true
+		if int(v.get("group", -1)) == ACTOR_GROUP and _sno(v) > 0:   # a name with its kind (arSnonameTokens)
+			out.actors[_sno(v)] = true
+		for x in v.values():
+			_named_in(x, marks, out)
+	elif v is Array:
+		for x in v:
+			_named_in(x, marks, out)
 
 
 # For checks: a line of the log a step of the building after "the world stands" (_opening,
