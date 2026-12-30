@@ -970,6 +970,19 @@ func _far_place(target: Vector3):
 # `far`: the target is known to lie in the world in play (the quest's callback names its world), so
 # one whose chunk does not stand yet is walked towards; any other without a way ends the walk at once.
 func go_to(target: Vector3, far := false) -> void:
+	if _asks:
+		_go_to(target, far)      # (from within one)
+		return
+	var t0 := Time.get_ticks_usec()
+	_asks = true
+	_go_to(target, far)
+	_asks = false
+	Game.part("the hero's way", t0)
+
+
+var _asks := false
+
+func _go_to(target: Vector3, far: bool) -> void:
 	far_target = Vector3.INF
 	_rounds = 0
 	if far and chunks != null and chunks.chunk_missing_at(target):
@@ -1127,9 +1140,12 @@ func _ask_way(q: Dictionary) -> void:
 	_way_waits = beside
 	if not beside:
 		# a near one at once, but no longer than so many places take: past that it is looked for beside the play too
-		q["most"] = int(Rules.num("play.way_places", 4000)) if HeroWay.beside(storage) and is_inside_tree() else 0
+		var held: bool = HeroWay.beside(storage) and is_inside_tree()
+		q["most"] = int(Rules.num("play.way_places", 1000)) if held else 0
+		q["until"] = Time.get_ticks_usec() + int(Rules.num("play.way_ms", 5.0) * 1000.0) if held else 0
 		var r := HeroWay.find(storage, q)
 		q.erase("most")
+		q.erase("until")
 		if not r.get("cut", false):
 			_take_way(r, q)
 			return
@@ -1183,10 +1199,17 @@ func _take_way(r: Dictionary, q: Dictionary) -> void:
 	var found: PackedVector3Array = r.path
 	if found.size() >= 2 and position.distance_to(q.from) > 0.05:
 		var t0 := Time.get_ticks_usec()
-		var on := HeroWay.join(storage, position, found, position.distance_to(q.from) * 2.0 + 3.0)
+		var on := HeroWay.join(storage, position, found, position.distance_to(q.from) * 2.0 + 3.0,
+			int(Rules.num("play.way_places", 1000)) if HeroWay.beside(storage) else 0)
 		if on.size() < 2:
 			print("hero: the way found cannot be taken up from %s; looked for anew" % position.snapped(Vector3.ONE * 0.1))
 			q["from"] = position
+			if HeroWay.beside(storage) and is_inside_tree():      # beside the play again; he stands till it is there
+				path = PackedVector3Array()
+				_over = []
+				_way_waits = true
+				_start_way(q)
+				return
 			r = HeroWay.find(storage, q)
 			on = r.path
 		found = on
