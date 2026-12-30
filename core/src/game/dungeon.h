@@ -174,7 +174,11 @@ public:
 		// are laid first and the sets then given to the cells so that the fewest meet (share_out). Of such layouts the one
 		// with the fewest meetings without a tile made for them is taken, of all the ways to lay the dungeon's own rooms.
 		// The dungeon's own rooms matter more than whole parts. OURS.
-		const int ORDER[2 * STEPS][2] = {{0, 1}, {1, 1}, {0, 0}, {1, 0}, {2, 1}, {2, 0}, {3, 1}, {3, 0}, {4, 1}, {4, 0}, {5, 1}, {5, 0}, {6, 1}, {6, 0}};
+		const int ORDER[2 * STEPS + 2][2] = {{0, 1}, {1, 1}, {0, 0}, {1, 0}, {2, 1}, {2, 0}, {6, 1}, {6, 0}, {3, 1}, {3, 0}, {4, 1}, {4, 0}, {5, 1}, {5, 0}, {6, 1}, {6, 0}};
+		// (the ways led into one another, with rooms of its own, come before the steps that leave those out: 600744, whose
+		// small pool has no corridor for some ways)
+		auto own = [&](int m) { return m <= 2 || (m == 6 && any_must); };   // a step that lays its own rooms
+		bool lost = false;    // the steps without them have begun
 		Layout best;          // the one with the fewest meetings so far, laid with its own rooms or without (best_own)
 		bool best_own = false;
 		const size_t least = 2 * least_seams();
@@ -182,7 +186,9 @@ public:
 		for (auto &o : ORDER) {
 			int m = o[0];
 			if (o[1] && sets_.size() < 2) continue;
-			if (best.ok && (m >= 3 || !best_own || best.seams <= least)) break;
+			lost |= m == 3;
+			if (m == 6 && any_must == lost) continue;   // (once: before those steps or, with no rooms of its own, last)
+			if (best.ok && (!own(m) || !best_own || best.seams <= least)) break;
 			zoned_ = o[1] != 0;
 			if ((m == 1 && (!any_must || p_.rooms.size() < 2)) || ((m == 2 || m == 3) && !any_must)) continue;   // (the same as the one before)
 			Params keep = p_;
@@ -197,11 +203,11 @@ public:
 						l.notes.push_back("its own rooms: " + most->first + " (" + std::to_string(most->second) + " tries)");
 					}
 					if (p_.share_out && sets_.size() > 1 && !best.ok && !(zoned_ && m != 2) && l.seams > least) {
-						best = l, best_own = m < 3;
+						best = l, best_own = own(m);
 						continue;
 					}
 					if (p_.share_out && sets_.size() > 1 && !best.ok && !zoned_ && l.strange) {
-						best = l, best_own = m < 3;
+						best = l, best_own = own(m);
 						continue;
 					}
 					if (best.ok && std::pair(l.seams, l.strange) >= std::pair(best.seams, best.strange)) {
@@ -218,7 +224,7 @@ public:
 					best = l;
 					continue;
 				}
-				if (m <= 2 && any_must) ++why[l.notes.empty() ? "no layout" : l.notes.back()];
+				if (own(m) && any_must) ++why[l.notes.empty() ? "no layout" : l.notes.back()];
 				if (first.placed.empty()) first = l;
 			}
 			p_ = keep;

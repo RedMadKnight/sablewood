@@ -731,6 +731,7 @@
 	"world.barrier_goal_near": {"value": 3.0, "min": 1, "max": 20, "step": 0.5, "text": "Bariery: droga kończąca się tyle metrów od celu zadania liczy się jako dojście do niego."},
 	"world.barrier_beside": {"value": 8.0, "min": 2, "max": 20, "step": 0.5, "text": "Bariery: droga kończąca się tyle metrów od bariery liczy się jako dojście do niej."},
 	"world.boss_doors": {"value": true, "text": "Drzwi hali bossa: gra stawia je z serwera, u nas otwierają się na stałe, gdy obecny cel zadania leży za nimi, a bohater może do nich podejść. Przechodzi się przez nie do miejsca startu w hali."},
+	"world.small_quest_arena": {"value": true, "text": "Małe zadania w lochach: gdy żadna warstwa nie mówi, gdzie stoi walka małego zadania, toczy się na kafelku areny z warstwą nazwaną od tego świata, w środku jej rzeczy."},
 	"world.barrier_wide": {"value": 6.0, "min": 0, "max": 20, "step": 0.5, "text": "Bariery: stojące bliżej siebie niż tyle metrów zamykają jedno przejście i znikają razem."},
 	"world.barrier_falls": {"value": 1.5, "min": 0, "max": 10, "step": 0.1, "text": "Korzenie w przejściu: ile sekund leżą ich kawałki po rozbiciu, zanim znikną z rekwizytami."},
 	"followers.lost": {"value": 35.0, "min": 10, "max": 200, "step": 5, "text": "Towarzysze: z ilu metrów pojawiają się przy bohaterze, zamiast iść."},

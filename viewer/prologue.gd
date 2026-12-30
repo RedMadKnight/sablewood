@@ -3976,11 +3976,14 @@ func _on_encounter_wanted(small: int, at: Vector3, done: Callable) -> void:
 				done.call()
 				return
 			var from: Vector3 = at - (r[2] as Vector3)
-			_encounters.append([int(r[0]), Transform3D(Basis.IDENTITY, from)])
+			# (in a world of tiles its place may be known: world_gates.gd small_arena)
+			var stands: Transform3D = (tiles.get("set_places", {}) as Dictionary).get(int(r[0]), Transform3D(Basis.IDENTITY, from))
+			from = stands.origin
+			_encounters.append([int(r[0]), stands])
 			for k in r[1]:
-				if not runner.markers.has(k):
-					runner.markers[k] = {"position": from + (r[1][k].position as Vector3), "sno": int(r[1][k].sno), "name": r[1][k].name}
-			print("prologue: small quest %d: its marker set %d put down at %s (OURS)" % [small, int(r[0]), at.snapped(Vector3.ONE * 0.1)])
+				if not runner.markers.has(k) or runner.markers[k].get("to_come", false):
+					runner.markers[k] = {"position": stands * (r[1][k].position as Vector3), "sno": int(r[1][k].sno), "name": r[1][k].name}
+			print("prologue: small quest %d: its marker set %d put down at %s (OURS)" % [small, int(r[0]), (stands * (r[2] as Vector3)).snapped(Vector3.ONE * 0.1)])
 			_put_prefab(int(r[0]), from, done, 0))
 
 

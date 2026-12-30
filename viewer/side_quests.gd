@@ -111,7 +111,7 @@ func _start(id: int) -> void:
 	if got == null or not (got[0] is Dictionary):
 		print("side quest: %d is %s: not run beside" % [id, "a chain's" if got == null else "not read"])
 		return
-	if not main.encounter_wanted.get_connections().is_empty() and not main.markers.values().any(func(m): return int(m.get("sno", -1)) == id):
+	if not main.encounter_wanted.get_connections().is_empty() and not main.markers.values().any(func(m): return int(m.get("sno", -1)) == id and not m.get("to_come", false)):
 		var stands := [false]
 		main.encounter_wanted.emit(id, main.encounter_place(got[0]), func(): stands[0] = true)
 		var until := Time.get_ticks_msec() + 600000
