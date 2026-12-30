@@ -249,6 +249,7 @@
 	"hud.service_mark_px": {"value": 40.0, "min": 8, "max": 128, "step": 1, "text": "Znak usługi nad głową osoby: rozmiar w pikselach."},
 	"hud.service_mark_gap": {"value": 22.0, "min": 0, "max": 120, "step": 1, "text": "Znak usługi nad głową: odstęp w pikselach nad linią imienia."},
 	"hud.service_map_px": {"value": 24.0, "min": 6, "max": 96, "step": 1, "text": "Znak usługi na minimapie: rozmiar w pikselach."},
+	"hud.service_each": {"value": 0.25, "min": 0, "max": 5, "step": 0.05, "text": "Znak usługi (sklep, skrzynia): co ile sekund sprawdza swoje warunki."},
 	"actors.unseen_each": {"value": 0.2, "min": 0, "max": 2, "step": 0.05, "text": "Postacie poza ekranem: co ile sekund przesuwa się ich animacja (0 = co klatkę, jak na ekranie)."},
 	"actors.unseen_margin": {"value": 4.0, "min": 0, "max": 30, "step": 0.5, "text": "Postacie poza ekranem: ile metrów za brzegiem obrazu animacja idzie jeszcze zwyczajnie."},
 	"actors.one_skeleton": {"value": true, "text": "Postacie: ubranie wisi na szkielecie osoby, gdy obraz jest ten sam. Wyłączone: każda część ubrania ma własny szkielet."},

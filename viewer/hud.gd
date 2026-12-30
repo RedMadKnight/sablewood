@@ -904,7 +904,6 @@ func _draw_talk_marks(hero) -> void:
 # line), "hud.service_map_px" (24)
 var vendors = null       # vendors.gd (the prologue sets it)
 var _service_icons := {}
-const SERVICE_EACH := 0.25        # s, ours: a service's mark follows its conditions this much later at the most
 var _service_marks := {}          # actor -> [when (ms), vendors.gd mark()]
 func _service_icon(a: Dictionary) -> Texture2D:
 	if vendors == null or minimap == null or a.get("dead", false):
@@ -919,7 +918,7 @@ func _service_icon(a: Dictionary) -> Texture2D:
 		return null
 	# (its conditions are asked of the storage: a few times a second, not for each of a town's in each frame)
 	var now := Time.get_ticks_msec()
-	if not _service_marks.has(actor) or now - int(_service_marks[actor][0]) >= SERVICE_EACH * 1000.0:
+	if not _service_marks.has(actor) or now - int(_service_marks[actor][0]) >= Rules.num("hud.service_each", 0.25) * 1000.0:
 		_service_marks[actor] = [now, vendors.mark(actor)]
 	var m: Dictionary = _service_marks[actor][1]
 	if not bool(m.get("visible", true)):
