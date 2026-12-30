@@ -5398,10 +5398,24 @@ func _late_add(list: Array) -> void:
 		var k := "%s@%d@%d" % [e.key, int(e.actor), (e.holder as Node).get_instance_id()]
 		if not by.has(k):
 			by[k] = {"key": e.key, "holder": e.holder, "layout": e.layout, "all": [], "acts": {}, "at": []}
-			_late.append(by[k])
 		by[k].all.append(int(e.i))
 		by[k].acts[int(e.actor)] = true
 		by[k].at.append(Vector2(e.at.x, e.at.y))
+	# Those with nothing left to read need no turn of the worker: put down from the next frame on, the nearest first, a few
+	# ms a frame (_late_put). All of a chunk's at once, 2,400 in Hell, held the picture for 2 to 3 s.
+	var ready := []
+	for u: Dictionary in by.values():
+		if hero == null or not _stream_models.has(u.key) or not (no_ambient or (u.acts as Dictionary).keys().all(func(a): return _amb_clips.has(a))):
+			_late.append(u)
+			continue
+		var where := {}
+		for n in u.all.size():
+			where[u.all[n]] = u.at[n]
+		var p := Vector2(hero.position.x, hero.position.y)
+		for i in _late_part(u):
+			ready.append([p.distance_squared_to(where[i]), u, i])
+	ready.sort_custom(func(x, y): return x[0] < y[0])
+	_late_queue.append_array(ready.map(func(x): return [x[1], x[2]]))
 
 
 func _late_stands(u: Dictionary) -> bool:
@@ -5649,21 +5663,25 @@ func _clips_take(amb: Dictionary) -> void:
 			clip_sound.take(int(a), amb[a].clip_sound)
 
 
-# Those read are placed, a few ms a frame.
+# Those read are placed, "load.actors_put_ms" ms a frame (ours), a few at a time with their coming to life: that is the larger
+# part, 1.5 to 2 ms each with a skeleton and clips.
+const PUT_AT_ONCE := 3
 func _late_put() -> void:
 	if _late_queue.is_empty():
 		return
-	var t0 := Time.get_ticks_usec()
-	var st := _new_stats()
-	while not _late_queue.is_empty() and Time.get_ticks_usec() - t0 < STREAM_MS * 1000.0:
-		var e: Array = _late_queue.pop_front()
-		var u: Dictionary = e[0]
-		var model = _stream_models.get(u.key)
-		if model == null or not _late_stands(u):
-			continue
-		_roof_add(_place_actor(u.layout, u.holder, int(e[1]), model, st))
-	_ambient_add(st.amb)
-	_bodies_add(st.bodies)
+	var until := Time.get_ticks_usec() + int(Rules.num("load.actors_put_ms", 6.0) * 1000.0)
+	while true:
+		var st := _new_stats()
+		for n in mini(PUT_AT_ONCE, _late_queue.size()):
+			var e: Array = _late_queue.pop_front()
+			var u: Dictionary = e[0]
+			var model = _stream_models.get(u.key)
+			if model != null and _late_stands(u):
+				_roof_add(_place_actor(u.layout, u.holder, int(e[1]), model, st))
+		_ambient_add(st.amb)
+		_bodies_add(st.bodies)
+		if _late_queue.is_empty() or Time.get_ticks_usec() >= until:
+			break
 	if _late_queue.is_empty():
 		_vat_scan = true
 
@@ -6996,7 +7014,7 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 			var at: Vector3 = holder.transform * Vector3(xf[i * 10], xf[i * 10 + 1], xf[i * 10 + 2])
 			_stream_wait(at, {"key": key, "layout": layout, "holder": holder, "i": i})
 			continue
-		if actor and (late or later.has(i)) and not (templates.has(key) and (no_ambient or _amb_clips.has(acts[i]))):
+		if actor and (late or later.has(i) and not (templates.has(key) and (no_ambient or _amb_clips.has(acts[i])))):
 			st.late.append({"key": key, "layout": layout, "holder": holder, "i": i, "actor": acts[i],
 				"at": holder.transform * Vector3(xf[i * 10], xf[i * 10 + 1], xf[i * 10 + 2])})
 			continue
