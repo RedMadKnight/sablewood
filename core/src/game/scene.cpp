@@ -667,6 +667,13 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 				if (auto gd = first_of(base->items[0].find("ptActorGizmoData")))
 					if (auto dd = first_of(gd->find("ptDoorGizmoData")))
 						if (auto o = dd->find("fDoorOpen")) x.open = o->as_int(0) != 0;
+			if (auto base = m.find("ptBase"); base && base->is_array())   // W11
+				for (auto &b : base->items)
+					if (auto ty = b.find("__type"); ty && ty->as_string() == "MarkerDecalData") {
+						x.decal = true;
+						if (auto v = b.find("nSortPriOffset")) x.sort = int32_t(v->as_int(0));
+						if (auto v = b.find("flAngleThreshold")) x.angle = float(v->num);
+					}
 			if (auto g = m.find("unk_c339f69")) x.bundle = int32_t(g->as_int(-1));
 			if (x.gizmo == 0)   // W3p
 				if (auto ls = m.find("ptMarkerLinks"); ls && ls->is_array())
@@ -827,6 +834,7 @@ const std::unordered_set<std::string> LAYOUT_FIELDS = {
 	"arBakedSplineNodes", "arCustomizedMarkers", "arIndices", "arLayers", "arLines", "arPrefabCustomizations", "arSections", "arTexels", "dwFlags", "dwHash", "dwMarkerFlags", "dwWeight",
 	"eAffectsGeometry", "eBehavior", "eCollisionShape", "eDRLGTileType", "eFadeMethod", "eFadeVolumeShape", "eFormat", "eGizmoType", "eNavBehavior",
 	"ptTriggerProximityGizmoData", "ptProxData", "flRadius", "wvOBB",
+	"flAngleThreshold", "nSortPriOffset",
 	"eTeamIndex", "eTraversalType", "eType", "fDoorOpen", "fGizmoStartsDisabled", "ptMarkerBaseGizmoData", "ptGizmoConditionData", "fIsTraversalExit", "flOperationRadius", "nMarkerID", "ptActorGizmoData", "ptMarkerLinks", "ptPropData",
 	"ptTraversalInstanceData", "ptDoorGizmoData", "ptPortalGizmoData", "snoSpecifiedWorld", "tCommonPortalData", "snoGizmoCondition", "tConditionData", "flGridSize", "flScale", "gbidSpawnLocType", "flTileX", "flTileY", "nDebugMarkerIndex", "nFadeGroup", "nHeight",
 	"nHeightSampleDensity", "nMinHeight", "nHideGroup", "nID", "nIndexCount", "nIndexOffset", "nLabel", "nTextureIndex", "nWidth",

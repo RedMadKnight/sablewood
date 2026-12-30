@@ -1254,6 +1254,7 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 			e["position"] = Vector3(m.position[0], m.position[1], m.position[2]);
 			e["rotation"] = Quaternion(m.rotation[0], m.rotation[1], m.rotation[2], m.rotation[3]);
 			e["scale"] = Vector3(m.scale[0], m.scale[1], m.scale[2]);
+			if (m.decal) e["sort"] = m.sort, e["angle"] = m.angle;   // W11: MarkerDecalData's nSortPriOffset and flAngleThreshold
 			if (m.trigger == 1) e["trigger_radius"] = m.reach[0];
 			if (m.trigger == 2) e["trigger_half"] = Vector3(m.reach[0], m.reach[1], m.reach[2]);
 			markers.push_back(e);

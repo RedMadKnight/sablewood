@@ -654,7 +654,7 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 		for layout in layouts:
 			layout["terrain_nodes"] = (layout.get("terrains", []) as Array).map(func(t): return _terrain_mesh(t, colors))
 			if Decals.PATCHES:
-				Decals.lay(layout)
+				Decals.lay(layout, Game.storage)
 		Game.prof("scene worker: ground fields", tp)
 		if show_collision:
 			for layout in layouts:
@@ -5214,7 +5214,7 @@ func _chunk_parts_rest(job: Dictionary) -> Array:
 			return true])
 	if Decals.PATCHES:
 		out.append(["decals laid", func(_until):
-			Decals.lay(layout)
+			Decals.lay(layout, Game.storage)
 			return true])
 	# the chunk's own mesh; its actors come after it (_late_tick)
 	out.append(["models named", func(_until):

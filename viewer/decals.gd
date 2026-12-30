@@ -289,20 +289,67 @@ static func _size_of(m: Dictionary) -> Vector3:
 
 # Worker, with PATCHES: the patches of the layout's decals into its "decal_patches", [[material, mesh, the field's number]], in the
 # markers' order field by field. Before the fields' samples are let go.
-static func lay(layout: Dictionary) -> void:
+static func lay(layout: Dictionary, storage = null) -> void:
 	var marks: Array = (layout.get("markers", []) as Array).filter(func(m): return int(m.get("group", -1)) == MATERIAL_GROUP)
 	var out := []
+	var orders := _orders(marks, _pris(storage, marks))
 	var fields: Array = layout.get("terrains", [])
 	for k in fields.size() if not marks.is_empty() else 0:
 		if fields[k].get("water", false):
 			continue
-		var got: Array = ClassDB.class_call_static("SwGround", "patches", fields[k], marks.map(func(m): return [_place_of(m), _size_of(m)]))
+		var got: Array = ClassDB.class_call_static("SwGround", "patches", fields[k], marks.map(func(m): return [_place_of(m), _size_of(m), _least_cosine(m)]))
 		for i in got.size():
 			if not (got[i] as Array).is_empty():
 				var mesh := ArrayMesh.new()
 				mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, got[i])
-				out.append([int(marks[i].sno), mesh, k])
+				out.append([int(marks[i].sno), mesh, k, orders[i]])
 	layout["decal_patches"] = out
+
+
+# Which patch lies over which, for the marks of one layout: the higher the later drawn. By the material's nSortPri with the
+# marker's nSortPriOffset added; HYPOTHESIS: the two are added, and the higher lies on top
+# (roads, mud and gravel hold -1 in their materials, blood and dirt 0; cobbles and puddles are put at -50 by their markers). OURS: those of one priority lie in
+# the order of their markers (the engine sorts by the distance, and two that overlap changed places as the camera went).
+static func _orders(marks: Array, pris: Dictionary) -> PackedFloat32Array:
+	var keys := {}
+	var of := []
+	for m in marks:
+		of.append(int(pris.get(int(m.sno), 0)) + int(m.get("sort", 0)))
+		keys[of.back()] = true
+	var by := range(marks.size())
+	by.sort_custom(func(a, b): return of[a] < of[b] if of[a] != of[b] else a < b)
+	var out := PackedFloat32Array()
+	out.resize(marks.size())
+	for place in by.size():
+		out[by[place]] = (of[by[place]] * SORT_KEYS + minf(place, SORT_KEYS - 1.0)) * SORT_STEP
+	return out
+
+
+# The least cosine between the ground's normal and the decal's own up at which it is drawn; -2: always. flAngleThreshold is in
+# radians: of 12718 markers 12392 hold pi, the others 0.37 to 2.94, most often 0.785 (45 degrees). HYPOTHESIS: the angle is that
+# between these two.
+static func _least_cosine(m: Dictionary) -> float:
+	var angle := float(m.get("angle", PI))
+	return cos(angle) if angle > 0.0 and angle < PI - 0.001 else -2.0
+
+
+# Ours: metres of a mesh's sorting_offset between two patches, more than the camera sees at once, and the patches of a layout
+# between two priorities.
+const SORT_STEP := 256.0
+const SORT_KEYS := 4096.0
+
+
+# Worker: the materials' nSortPri (tUberMaterial.mat), kept on the disk once read.
+static func _pris(storage, marks: Array) -> Dictionary:
+	var out := {}
+	for m in marks if storage != null else []:
+		var id := int(m.sno)
+		if not out.has(id):
+			out[id] = int(Game.kept_var("decal_pri_%d" % id, func():
+				var r = JSON.parse_string(storage.record_json(id))
+				var mat = r.tUberMaterial.get("mat") if r is Dictionary and r.get("tUberMaterial") is Dictionary else null
+				return {"pri": int(mat.get("nSortPri", 0)) if mat is Dictionary else 0}).get("pri", 0))
+	return out
 
 
 static var _patch_shader: Shader = null
@@ -341,6 +388,7 @@ static func build_patches(holder: Node3D, layout: Dictionary, pictures: Dictiona
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.visibility_range_end = FAR + FAR_FADE + mi.mesh.get_aabb().size.length() * 0.5
 		mi.set_meta("terrain", true)   # never hidden as an occluder (scenes.gd _cut_begin)
+		mi.sorting_offset = p[3]
 		holder.add_child(mi)
 		shown.call(mi, int(layout.terrains[p[2]].get("condition", -1)))
 		n += 1

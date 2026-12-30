@@ -12,11 +12,13 @@ uniform float far = 45.0;
 uniform float far_fade = 10.0;
 
 varying float deep;
+varying float steep;
 varying vec3 side_v;
 varying vec3 up_v;
 
 void vertex() {
 	deep = UV2.x;
+	steep = UV2.y;
 	side_v = (MODELVIEW_MATRIX * vec4(TANGENT, 0.0)).xyz;
 	up_v = (MODELVIEW_MATRIX * vec4(COLOR.xyz * 2.0 - 1.0, 0.0)).xyz;
 	vec4 at = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
@@ -28,7 +30,7 @@ void fragment() {
 	vec4 c = texture(albedo_tex, UV);
 	vec3 d = vec3(texture(normal_tex, UV).xy, 0.0);
 	float a = c.a * clamp(1.0 - (length(VERTEX) - far) / max(far_fade, 0.001), 0.0, 1.0);
-	if (any(lessThan(vec3(UV, deep), vec3(0.0))) || any(greaterThan(vec3(UV, deep), vec3(1.0))) || a < 0.004) {
+	if (any(lessThan(vec3(UV, deep), vec3(0.0))) || any(greaterThan(vec3(UV, deep), vec3(1.0))) || a < 0.004 || dot(normalize(NORMAL), normalize(up_v)) < steep) {
 		discard;
 	}
 	ALBEDO = c.rgb;

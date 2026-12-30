@@ -173,6 +173,7 @@ Array SwGround::patches(const Dictionary &field, const Array &boxes) {
 		if (box.size() < 2) continue;
 		const Transform3D at = box[0];
 		const Vector3 size = box[1];
+		const real_t steep = box.size() > 2 ? real_t(double(box[2])) : real_t(-2);
 		if (size.x <= 0 || size.y <= 0 || size.z <= 0) continue;
 		const Transform3D into = at.affine_inverse();
 		Vector3 reach;      // of the box along the world's axes
@@ -216,7 +217,7 @@ Array SwGround::patches(const Dictionary &field, const Array &boxes) {
 		for (int64_t k = 0; k < m; ++k) {
 			const int32_t g = own[k];
 			const Vector3 q = into.xform(v[g]) / size + Vector3(0.5, 0.5, 0.5);
-			wv[k] = v[g], wn[k] = nor[g], wu[k] = Vector2(q.x, q.z), wu2[k] = Vector2(q.y, 0);
+			wv[k] = v[g], wn[k] = nor[g], wu[k] = Vector2(q.x, q.z), wu2[k] = Vector2(q.y, steep);
 			wt[k * 4] = side.x, wt[k * 4 + 1] = side.y, wt[k * 4 + 2] = side.z, wt[k * 4 + 3] = 1.0f;
 			wc[k] = Color(up.x, up.y, up.z);
 			place[g] = -1;
