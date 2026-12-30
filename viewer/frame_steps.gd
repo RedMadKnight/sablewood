@@ -163,6 +163,14 @@ func told(last: int, now: int, waited: float, beside: int) -> String:
 		out += " | drawn: %s, setting up %.1f ms, %d things, %d calls" % [", ".join(_views.keys().map(func(rid): return "%s processor %.1f card %.1f" % [
 			_views[rid], RenderingServer.viewport_get_measured_render_time_cpu(rid), RenderingServer.viewport_get_measured_render_time_gpu(rid)])),
 			RenderingServer.get_frame_setup_time_cpu(), int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)), int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))]
+		# (a window nobody looks at may be shown seldom by the system, and the drawing waits for that: such frames say nothing of the game)
+		var window := []
+		if DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MINIMIZED:
+			window.append("minimized")
+		if not DisplayServer.window_is_focused():
+			window.append("without focus")
+		if not window.is_empty():
+			out += " | the window: " + ", ".join(window)
 	var made := _pipelines()
 	var why := []
 	for k in made:
