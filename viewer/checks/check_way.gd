@@ -46,6 +46,40 @@ class Ground:
 		return {"path": _way(a, b), "expanded": 1000, "reached": true, "error": ""}
 
 
+# Level ground on which he is shut in within 0.3 m of the origin, and nothing leads onto what lies beyond x = 10. A search
+# takes TOOK ms, and one that finds nothing goes over WIDE places at 0.01 ms each, as the library's does till `most`.
+class Shut:
+	const TOOK := 2
+	const WIDE := 20000
+	var on_main := 0        # searches on the main thread
+	var all := 0
+
+	func nav_floor(p: Vector3, _reach := 0):
+		return Vector3(p.x, p.y, 0.0)
+
+	func nav_straight(a: Vector3, b: Vector3) -> PackedVector3Array:
+		return PackedVector3Array([a, b]) if not _in(a) and b.x < 10.0 else PackedVector3Array([a])
+
+	func _in(p: Vector3) -> bool:
+		return Vector2(p.x, p.y).length() < 0.6 and p.y > -0.3
+
+	func nav_search(a: Vector3, b: Vector3, near := 0.0, _over := false, most := 0) -> Dictionary:
+		all += 1
+		if OS.get_thread_caller_id() == OS.get_main_thread_id():
+			on_main += 1
+		OS.delay_msec(TOOK)
+		if Vector2(a.x - b.x, a.y - b.y).length() < 0.3:
+			return {"path": PackedVector3Array([b]), "expanded": 0, "reached": true, "cut": false, "error": ""}
+		if _in(a):
+			return {"path": PackedVector3Array(), "expanded": 3, "reached": false, "cut": false, "error": "shut in"}
+		if b.x < 10.0:
+			return {"path": PackedVector3Array([a, b]), "expanded": 30, "reached": true, "cut": false, "error": ""}
+		var went := mini(WIDE, most) if most > 0 else WIDE
+		OS.delay_usec(went * 10)
+		var cut := went < WIDE
+		return {"path": PackedVector3Array([a, Vector3(10, b.y, 0)]) if near > 0.0 and not cut else PackedVector3Array(), "expanded": went, "reached": false, "cut": cut, "error": ""}
+
+
 # A library from before nav_search.
 class OldGround:
 	var _g := Ground.new()
@@ -151,5 +185,43 @@ func _run() -> void:
 	h.go_to(far)
 	_say(not h._way_waits and h.path[-1].distance_to(far) < 0.01, "an older library: found at once")
 	h.free()
+
+	await _held()
 	print("check: %s" % ("all well" if _fails == 0 else "%d FAILED" % _fails))
 	quit(1 if _fails else 0)
+
+
+# Near targets: what is looked for at once is held to a budget, and what comes of it is what an unheld search gives.
+func _held() -> void:
+	var W = load("res://viewer/hero_way.gd")
+	for c in [["shut in", Vector3.ZERO, Vector3(5, 0, 0)], ["a target nothing leads to", Vector3(3, 0, 0), Vector3(12, 0, 0)]]:
+		var g := Shut.new()
+		var h = _hero(g)
+		h.position = c[1]
+		var whole: Dictionary = W.find(g, {"from": c[1], "targets": [c[2]], "near_by": h._as_near(c[2])})
+		var searches := g.all
+		g.on_main = 0
+		var t := Time.get_ticks_usec()
+		h.go_to(c[2])
+		var took := (Time.get_ticks_usec() - t) / 1000.0
+		_say(took < 30.0 and h._way_waits, "%s: go_to took %.1f ms, %d of %d searches at once, the rest beside the play" % [c[0], took, g.on_main, searches])
+		_say(h.position == c[1], "%s: he has not been moved by it" % c[0])
+		# the way is taken as found while he stands
+		h.path = PackedVector3Array()
+		for i in 400:
+			h._way_tick()
+			if not h._way_waits:
+				break
+			await create_timer(0.005).timeout
+		_say(not h._way_waits and h.path == whole.path and h.path.size() >= 2, "%s: the way is the same as one looked for without an end" % c[0])
+		h.free()
+	var g2 := Shut.new()
+	var h2 = _hero(g2)
+	h2.position = Vector3(5, 5, 0)
+	h2.go_to(Vector3(5.1, 5, 0))
+	_say(g2.all == 1 and not h2._way_waits and h2.path.size() == 2 and h2.path[1] == Vector3(5.1, 5, 0), "sent to the place he stands on: one search (%d)" % g2.all)
+	for i in 5:
+		h2._process(0.1)
+		await process_frame
+	_say(_arrived == 1, "and he is there, once (%d)" % _arrived)
+	h2.free()

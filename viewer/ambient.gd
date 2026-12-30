@@ -502,7 +502,16 @@ func speakers() -> Array:
 		_speakers_of = actors
 		_speakers_n = actors.size()
 		_speakers_at = now
-		_speakers = actors.filter(func(a): return may_speak(int(a.get("actor", -1))))
+		_speakers = []
+		var may := {}      # by kind: 768 stand in Caldeum, of some 200
+		for a in actors:
+			var kind := int(a.get("actor", -1))
+			var yes = may.get(kind)
+			if yes == null:
+				yes = may_speak(kind)
+				may[kind] = yes
+			if yes:
+				_speakers.append(a)
 	return _speakers
 
 
@@ -544,11 +553,12 @@ func focus(p: Vector3, spots: Array) -> Dictionary:
 	var best_d := INF
 	for i in _where.near(p, maxf(FOCUS_WITHIN, _reach_most)):
 		var a: Dictionary = actors[i]
-		if not usable(a, spots):
+		if not is_instance_valid(a.node):
 			continue
 		var o: Vector3 = (a.node as Node3D).position
 		var d := Vector2(p.x - o.x, p.y - o.y).length()
-		if d <= interact_distance(a) and absf(p.z - o.z) <= 2.5 and d < best_d:
+		# (what he can be used for is asked last: of the 48 near the hero in Caldeum it took 7 ms a frame)
+		if d < best_d and absf(p.z - o.z) <= 2.5 and d <= interact_distance(a) and usable(a, spots):
 			best_d = d
 			best = a
 	for a in extra_things():
@@ -1155,6 +1165,9 @@ signal led(a: Dictionary)
 # `via`: a place on the way (a door she goes through): when no way is found in one piece, the way
 # there and the way on from there are joined.
 func lead(a: Dictionary, dest: Vector3, via = null) -> bool:
+	a.erase("way_asked")      # (an answer still to come for him is out of date)
+	if via == null and _no_way(a, dest):
+		return false
 	_route_over = []
 	var path := _route((a.node as Node3D).position, dest)
 	if path.size() < 2 and via != null:
@@ -1165,16 +1178,103 @@ func lead(a: Dictionary, dest: Vector3, via = null) -> bool:
 			path = p1
 			path.append_array(p2)
 	if path.size() < 2:
+		if via == null:
+			a["no_way"] = {"to": dest, "from": (a.node as Node3D).position, "grid": _grid_no()}
 		return false
+	_led_by(a, path, _route_over)
+	return true
+
+
+func _led_by(a: Dictionary, path: PackedVector3Array, over: Array) -> void:
 	a.path = path
 	a.path_i = 1
-	a["crossings"] = _route_over
+	a["crossings"] = over
 	if traversal != null:
-		traversal.want(int(a.actor), _route_over)
+		traversal.want(int(a.actor), over)
 	a.leading = true
 	a["led_once"] = true
 	_play(a, "walk")
+
+
+func _grid_no() -> int:
+	return int(storage.nav_version()) if storage != null and storage.has_method("nav_version") else 0
+
+
+# Whether no way was found for him to about this place (1 m, ours) from about where he stands, on this very grid: what
+# nothing leads to sends a search over all the ground that stands (24700 places, 250 to 600 ms in world 69068), and it is
+# asked for again and again.
+func _no_way(a: Dictionary, dest: Vector3) -> bool:
+	var n = a.get("no_way")
+	return n is Dictionary and int(n.grid) == _grid_no() and (n.to as Vector3).distance_to(dest) < 1.0 \
+		and (n.from as Vector3).distance_to((a.node as Node3D).position) < 1.0
+
+
+# ---- the same for those who ask again and again (the hero's companions), looked for beside the play ----
+# The way is the one lead() finds; till it is there he goes on as he did. True: he goes, or his way is being looked for;
+# false: there is none (told at the asking after it was looked for). The answer counts for one who still asks, or who goes
+# as he went when he asked: one who meanwhile has come, or strikes, is not sent off by it. Ours, all of it.
+const LEADS_AT_ONCE := 2      # ours: searches under way together
+const LEAD_ASKS := 0.5        # ours: s, one who asked no longer ago than that, or in the last frames, still asks
+const LEAD_PLACES := 1000     # ours: places gone through at most to take a way up from where he has come to
+const Pool = preload("res://viewer/pool.gd")
+var _lead_jobs := []          # [{a, no, from, to, out, task, leading, grid}]
+var _lead_no := 0
+
+func lead_soon(a: Dictionary, dest: Vector3) -> bool:
+	if not HeroWay.beside(storage) or not is_inside_tree():
+		return lead(a, dest)
+	if a.has("way_asked"):
+		a.way_asked.at = Time.get_ticks_msec()
+		a.way_asked.frame = Engine.get_process_frames()
+		return true
+	if _no_way(a, dest):
+		return false
+	if _lead_jobs.size() >= LEADS_AT_ONCE:
+		return true
+	_lead_no += 1
+	a["way_asked"] = {"no": _lead_no, "at": Time.get_ticks_msec(), "frame": Engine.get_process_frames()}
+	var from: Vector3 = (a.node as Node3D).position
+	var q := _route_asked(from, dest)
+	var grid = storage
+	var finder = HeroWay
+	var out := []
+	_lead_jobs.append({"a": a, "no": _lead_no, "from": from, "to": dest, "out": out, "leading": a.get("leading", false), "grid": _grid_no(),
+		"task": Pool.add(func(): out.append(finder.find(grid, q)), "a companion's way")})
 	return true
+
+
+func _lead_tick() -> void:
+	for i in range(_lead_jobs.size() - 1, -1, -1):
+		var job: Dictionary = _lead_jobs[i]
+		if not Pool.ended(job.task):
+			continue
+		Pool.take(job.task)
+		_lead_jobs.remove_at(i)
+		var a: Dictionary = job.a
+		var asked = a.get("way_asked")
+		if not (asked is Dictionary) or int(asked.no) != int(job.no):
+			continue
+		a.erase("way_asked")
+		if (job.out as Array).is_empty() or not is_instance_valid(a.get("node")) or a.get("dead", false) or a.get("held", false):
+			continue
+		var still: bool = Time.get_ticks_msec() - int(asked.at) <= LEAD_ASKS * 1000.0 or Engine.get_process_frames() - int(asked.frame) <= 2
+		if a.get("leading", false) != job.leading or not job.leading and not still:
+			continue
+		var path := _route_of(job.out[0], job.to)
+		if path.size() < 2:
+			a["no_way"] = {"to": job.to, "from": job.from, "grid": job.grid}
+			continue
+		var at := (a.node as Node3D).position
+		if at.distance_to(job.from) > 0.05:      # he went on meanwhile
+			path = HeroWay.join(storage, at, path, at.distance_to(job.from) * 2.0 + 3.0, LEAD_PLACES)
+			if path.size() < 2:
+				continue      # (he asks again)
+		_led_by(a, path, job.out[0].get("crossings", []))
+
+
+func _exit_tree() -> void:
+	for job in _lead_jobs:
+		Pool.take(job.task)
 
 
 ## The same along given places, each by the way there; where none is found (ground not in the grid yet) straight on.
@@ -1204,14 +1304,22 @@ const HeroWay = preload("res://viewer/hero_way.gd")
 # prop's top: the way must end at the place's own height, LEVEL m.) Every pair of 8 points round the one and 9 round the
 # other used to be tried, each a search over all the ground when nothing leads there: 28 to 40 ms, 360 times.
 func _route(from: Vector3, dest: Vector3) -> PackedVector3Array:
-	const LEVEL := 0.5
-	const LEAD_REACH := 2.5
-	var r := HeroWay.find(storage, {"from": from, "targets": [dest], "near_by": LEAD_REACH, "over": Traversal.on(storage)})
-	var path: PackedVector3Array = r.path
-	if path.size() < 2 or (not r.reached and absf(path[-1].z - dest.z) > LEVEL):
-		return PackedVector3Array()
-	_route_over.append_array(r.get("crossings", []))
+	var r := HeroWay.find(storage, _route_asked(from, dest))
+	var path := _route_of(r, dest)
+	if path.size() >= 2:
+		_route_over.append_array(r.get("crossings", []))
 	return path
+
+
+func _route_asked(from: Vector3, dest: Vector3) -> Dictionary:
+	const LEAD_REACH := 2.5
+	return {"from": from, "targets": [dest], "near_by": LEAD_REACH, "over": Traversal.on(storage)}
+
+
+static func _route_of(r: Dictionary, dest: Vector3) -> PackedVector3Array:
+	const LEVEL := 0.5
+	var path: PackedVector3Array = r.path
+	return PackedVector3Array() if path.size() < 2 or (not r.reached and absf(path[-1].z - dest.z) > LEVEL) else path
 
 
 ## A monster's way (combat.gd): one search, held to `most` places; where none leads to `dest` or it was cut short, the way
@@ -1577,6 +1685,7 @@ func _cloth_tick(dt: float) -> void:
 
 func _process(dt: float) -> void:
 	var tp := Time.get_ticks_usec()
+	_lead_tick()
 	_cloth_tick(dt)
 	_apart_tick(dt)
 	if not _to_read.is_empty() or not _late.is_empty():
@@ -1731,14 +1840,29 @@ func _face(a: Dictionary, m: Vector3) -> void:
 
 
 # M9: walkers pushed out of each other, of resting actors and of the hero.
+# Those nobody sees (unseen_rest.gd) are pushed by turns, each in every UNSEEN_TURNS-th frame, by as much as those frames took.
+const UNSEEN_TURNS := 5      # ours
+var _turn := 0
+var _turns_dt := []
+
 func _separate(dt: float) -> void:
-	var k := minf(1.0, dt * 8.0)
+	_turn = (_turn + 1) % UNSEEN_TURNS
+	_turns_dt.append(dt)
+	if _turns_dt.size() > UNSEEN_TURNS:
+		_turns_dt.pop_front()
+	var k_seen := minf(1.0, dt * 8.0)
+	var k_unseen := minf(1.0, _turns_dt.reduce(func(s, x): return s + x, 0.0) * 8.0)
 	if _where.other(actors):
 		_look_where()   # some came or went since the frame's work began
 	for n in actors.size():
 		var a: Dictionary = actors[n]
 		if not a.walk or a.held or a.has("crossing") or not (a.node as Node3D).visible:   # held: a cutscene drives it (S9 G6); hidden: G8
 			continue
+		var k := k_seen
+		if not a.get("leading", false) and _unseen.unseen(a):
+			if n % UNSEEN_TURNS != _turn:
+				continue
+			k = k_unseen
 		var node: Node3D = a.node
 		var push := _pushed(n)
 		# a leading person is not held up by the hero: he is the one who steps aside (hero.gd)
