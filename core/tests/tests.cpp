@@ -1650,6 +1650,14 @@ static void test_nav_links() {
 	// someone set down on the shelf stands beside it; where the shelf is all there is, nowhere
 	CHECK(h.snap({12.25f, 12.25f, 3}, to, 6) && to[2] == 6 && h.settle({12.25f, 12.25f, 3}, to, 6) && to[2] == 4);
 	CHECK(!h.settle({12.25f, 12.25f, 3}, to, 1));
+	// a boss's door that stands in his hall, 4 m behind what shuts it: its way begins on the near side, not in the hall
+	game::NavGrid door(cells);
+	l.kind = game::TRAVERSAL_BOSS_DOOR, l.way = {{18.3f, 18.3f, 2}, {21.3f, 21.3f, 2}};
+	CHECK(door.link_ends(l, from, to) && from[0] + from[1] < 60 && to[0] == 42 && to[1] == 42);
+	door.add_link(l);
+	CHECK(!door.find_path(a, b, 2000000, 0, nullptr, &over).empty() && over.size() == 1);
+	l.way = {{27.3f, 27.3f, 2}, {25.3f, 25.3f, 2}};   // the near side is too far off
+	CHECK(!door.link_ends(l, from, to));
 }
 
 // M18c: a piece's turn from its texel. The leaves of the gate 1247414 in the last frame, and the identity.
@@ -1953,6 +1961,10 @@ static void test_nav_pieces() {
 		CHECK(game::condition_told(two).size() == 7 && game::condition_from(game::condition_told(two)) == two);
 		CHECK(game::condition_from({486212}) == 486212 && game::condition_from({game::CONDITION_BOTH, 5}) == 0 && game::condition_from({}) == 0);
 		CHECK(game::foe_watched(787432, 13) && !game::foe_watched(787432, 14));
+		// "counted" is the other way about
+		const int32_t counted = game::condition_counted(787432, 13);
+		CHECK(counted != stands);
+		CHECK(game::condition_from(game::condition_told(counted)) == counted);
 		auto k = *first.made[0];
 		k.conditions[two] = false;
 		auto b = game::nav_part_bytes(k);

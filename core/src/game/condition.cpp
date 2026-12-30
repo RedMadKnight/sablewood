@@ -178,6 +178,8 @@ int32_t condition_stands(int32_t marker_set, int32_t marker) {
 	return CONDITION_BOTH + int32_t(both.size() - 1);
 }
 
+int32_t condition_counted(int32_t marker_set, int32_t marker) { return condition_stands(marker_set, -1 - marker); }   // (the marker below 0)
+
 // CONDITION_BOTH, then either the marker set below 0 and the marker, or what both conditions are told as.
 std::vector<int32_t> condition_told(int32_t id) {
 	if (id < CONDITION_BOTH) return {id};
@@ -234,7 +236,8 @@ bool condition_holds(SnoStore &store, const TypeDefs &defs, int32_t id, const Qu
 		}
 		if (p.first < 0) {
 			auto set = progress.counts.find(-p.first);
-			return set == progress.counts.end() || !set->second.count(p.second);
+			const bool counted = set != progress.counts.end() && set->second.count(p.second < 0 ? -1 - p.second : p.second);
+			return counted == (p.second < 0);
 		}
 		return condition_holds(store, defs, p.first, progress, unknown) && condition_holds(store, defs, p.second, progress, unknown);
 	}

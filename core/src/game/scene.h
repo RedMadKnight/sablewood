@@ -99,7 +99,11 @@ struct SceneSpawnPlace {
 	std::array<float, 4> rotation{0, 0, 0, 1};
 	int32_t layer = -1, id = -1;
 	int32_t condition = -1;               // its marker set's snoCampaignEnableCondition, else -1
+	std::vector<int32_t> links;           // ptMarkerLinks, of a boss's door alone
 };
+// W6v2. gbidSpawnLocType "OpenWorld_Boss_DoorClicky": where the server stands the door of a boss's hall. It is linked to a
+// start location within, 1.6 to 6.3 m off.
+constexpr uint32_t SPAWN_BOSS_DOOR = 0xc2cb6202u;
 
 // S9 G6. A named locator: a marker of eType 10 with no actor, its dwHash the gbid_hash of its name
 // ("pop_origin", "cpd_origin", "pop_origin_1010"). In-game cutscenes place their camera rig, actors

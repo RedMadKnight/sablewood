@@ -815,6 +815,7 @@ bool NavGrid::roomy(const std::array<int, 3> &from, size_t enough, std::unordere
 
 bool NavGrid::link_ends(const NavLink &l, std::array<int, 3> &from, std::array<int, 3> &to) const {
 	if (l.way.size() < 2) return false;
+	if (l.kind == TRAVERSAL_BOSS_DOOR) return door_ends(l, from, to);
 	auto flat = [](const std::array<float, 3> &a, const std::array<float, 3> &b) {
 		return (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]);
 	};
@@ -844,6 +845,38 @@ bool NavGrid::link_ends(const NavLink &l, std::array<int, 3> &from, std::array<i
 		return true;
 	};
 	return nearest(l.way.front(), l.way.back(), from) && nearest(l.way.back(), l.way.front(), to) && from != to;
+}
+
+bool NavGrid::door_ends(const NavLink &l, std::array<int, 3> &from, std::array<int, 3> &to) const {
+	const auto &door = l.way.front();
+	if (!snap(l.way.back(), to)) return false;
+	std::unordered_set<uint64_t> within{key3(to[0], to[1], to[2])};   // what one walks to from its other end
+	std::vector<std::array<int, 3>> open{to};
+	for (size_t i = 0; i < open.size(); ++i) {
+		const auto n = open[i];
+		for (auto &d : {std::array<int, 2>{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+			if (std::abs(n[0] + d[0] - to[0]) > DOOR_ROUND || std::abs(n[1] + d[1] - to[1]) > DOOR_ROUND) continue;
+			for (int dz = -climb_ - 1; dz <= climb_ + 1; ++dz) {
+				const std::array<int, 3> q{n[0] + d[0], n[1] + d[1], n[2] + dz};
+				if (standable(q[0], q[1], q[2]) && steps(n[0], n[1], n[2], q[0], q[1], q[2]) && within.insert(key3(q[0], q[1], q[2])).second) open.push_back(q);
+			}
+		}
+	}
+	const int cx = int(std::floor(door[0] / STEP)), cy = int(std::floor(door[1] / STEP)), cz = int(std::lround(door[2] / STEP));
+	std::vector<std::pair<float, std::array<int, 3>>> places;
+	for (int dy = -DOOR_REACH; dy <= DOOR_REACH; ++dy)
+		for (int dx = -DOOR_REACH; dx <= DOOR_REACH; ++dx)
+			for (int dz = -LINK_RISE; dz <= LINK_RISE; ++dz)
+				if (dx * dx + dy * dy <= DOOR_REACH * DOOR_REACH && standable(cx + dx, cy + dy, cz + dz) && !within.count(key3(cx + dx, cy + dy, cz + dz)))
+					places.push_back({float(dx * dx + dy * dy + dz * dz), {cx + dx, cy + dy, cz + dz}});
+	std::stable_sort(places.begin(), places.end(), [](auto &x, auto &y) { return x.first < y.first; });
+	std::unordered_set<uint64_t> narrow;
+	for (auto &p : places)
+		if (roomy(p.second, LINK_ROOM, narrow)) {
+			from = p.second;
+			return true;
+		}
+	return false;
 }
 
 std::vector<NavGrid::Ends> NavGrid::all_ends() const {

@@ -23,6 +23,7 @@ var _walks := {}            # quest -> [lines]
 var _kinds := {}            # actor -> {door, operable, disabled}
 var _doors := {}            # marker set -> doors_in
 var _parts := {}            # marker set -> quest_barriers.gd barriers_of
+var _halls := {}            # marker set -> quest_barriers.gd boss_doors_of
 var ways_out := ""
 var _last := {}             # the place the quest before ended at
 var _ended = null           # where the way last looked for ends: he stands there, not in the marker (hero.gd _as_near)
@@ -236,6 +237,23 @@ func _walk(id: int, done: Array, t: Dictionary, from: Vector3) -> String:
 			for k in Barriers.together(key, stand, _parts, 6.0):
 				_lift(int(k.get_slice(":", 0)), [int(k.get_slice(":", 1))])
 			by = "the barrier %s goes; " % key
+			_lay(id, done, t, [from, to])
+			path = _path(begin, to, near)
+	if path.is_empty():
+		var halls := {}
+		for s in _sets_there(id, t):
+			if not _halls.has(s):
+				var text: String = st.record_json(s)
+				_halls[s] = Barriers.boss_doors_of(JSON.parse_string(text)) if text.contains("0x%08x" % Barriers.BOSS_DOOR) else {}
+			var marks: Dictionary = _worlds(id, t)[0].markers
+			for i in _halls[s]:
+				var start := "%d:%d" % [s, _halls[s][i].start]
+				if marks.has(start) and not (i in _lifted.get(s, [])):
+					halls["%d:%d" % [s, i]] = {"at": marks[start].position, "far": _halls[s][i].far}
+		var key: String = Barriers.door_in(st, begin, to, halls, near, 8.0)
+		if key != "":
+			_lift(int(key.get_slice(":", 0)), [int(key.get_slice(":", 1))])
+			by += "the boss's door %s opens; " % key
 			_lay(id, done, t, [from, to])
 			path = _path(begin, to, near)
 	if path.is_empty() and int(t.tiles) <= 0:
