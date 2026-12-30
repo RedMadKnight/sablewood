@@ -23,6 +23,7 @@ static var _loaded := false
 static var _known := {}     # name -> {value, text, min, max, step}
 static var _own := {}       # name -> the user's value
 static var _asked := {}     # name -> default, for names not in the project's file
+static var _now := {}       # name -> value for this run alone (for_now), before all others
 static var _lock := Mutex.new()
 
 
@@ -58,6 +59,8 @@ static func _take(mod: String, values: Dictionary) -> void:
 static func value(name: String, default):
 	if not _loaded:
 		_load()
+	if _now.has(name):
+		return _now[name]
 	if _own.has(name) and typeof(_own[name]) == typeof(_shape(name, default)):
 		return _own[name]
 	if _known.has(name):
@@ -125,6 +128,14 @@ static func put(name: String, v) -> bool:
 	else:
 		_own[name] = float(v) if v is int else v
 	return _write()
+
+
+## A rule's value for this run alone: nothing is written, the user's own stays as it is (the bot's godmode). null ends it.
+static func for_now(name: String, v) -> void:
+	if v == null:
+		_now.erase(name)
+	else:
+		_now[name] = float(v) if v is int else v
 
 
 static func reset_all() -> bool:

@@ -101,13 +101,27 @@ func _boss_door() -> void:
 	var key: String = Barriers.door_in(st, from, duriel, doors, 3.0, 8.0)
 	_say(key == "%d:2" % HALL, "the door that lets him in: %s" % key)
 	_say(Barriers.door_in(st, from, from + Vector3(1, 0, 0), doors, 3.0, 8.0) == "", "none is opened for a goal he walks to")
+	var out: String = Barriers.door_in(st, duriel, from, doors, 3.0, 8.0)
+	_say(out == "%d:2" % HALL, "the door that lets him out again: %s" % out)
 	st.set_quest_progress({999342: [2, 22], HALL: [0, -1, {2: 1}]})
 	_say(st.nav_stale(), "the walk grid is to be laid anew")
 	st.nav_build(chunks, PackedInt32Array([HALL]))
 	var got: Dictionary = way.call(from, duriel)
 	var over: Array = got.get("crossings", [])
 	_say(not got.path.is_empty() and over.size() == 1 and int(over[0].kind) == 8, "the way leads through it: %s" % [over.map(func(c): return [c.from, c.to])])
-	_say(st.nav_links().size() == 1, "the other door stays shut")
+	_say(st.nav_links().size() == 2 and st.nav_links().all(func(l): return int(l.kind) in [8, 9]), "the other door stays shut")
+	var back: Dictionary = way.call(duriel, from)
+	_say(not back.path.is_empty() and (back.crossings as Array).size() == 1 and int(back.crossings[0].kind) == 9, "and out of the hall by the same door")
+	# 762025:15, a trigger of 18 m whose middle the minimap leaves out: with a goal nobody can stand at, the place nearest to it
+	var void_goal := Vector3(400, 400, 0)
+	_say(Barriers.floor_by(st, from) == from and Barriers.floor_by(st, void_goal) == void_goal, "a goal with a floor is left as it is, and one far from any")
+	var edge = null
+	for dx in range(1, 120):
+		var p: Vector3 = from + Vector3(0, -0.5 * dx, 0)
+		if st.nav_floor(p, 6) == null:
+			edge = p
+			break
+	_say(edge != null and Barriers.floor_by(st, edge) != edge and st.nav_floor(Barriers.floor_by(st, edge)) != null, "beside the ground: the nearest place to stand, %s" % [edge])
 	ended += 1
 
 

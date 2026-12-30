@@ -374,6 +374,19 @@ func _turns_on_him(a: Dictionary) -> bool:
 # and Donan of 764964 to Prava's, 54) keep with him (followers.gd). {} for one of no party, or while nobody is sent.
 var _sent_ones := {}      # marker -> the actor sent from it
 var _set_links := {}      # marker set -> {marker nID -> [nIDs]}
+func _read_party_links(set_id: int) -> void:
+	_set_links[set_id] = null
+	var st = storage
+	Game.run_soon(self, func():
+			var by_id := {}
+			var rec = JSON.parse_string(st.record_json(set_id))
+			for mk in (rec.get("tMarkerSet", []) if rec is Dictionary else []):
+				if mk is Dictionary and mk.get("ptMarkerLinks") is Array:
+					by_id[int(mk.get("nID", -1))] = (mk.ptMarkerLinks as Array).map(func(l): return "%d:%d" % [set_id, int(l.get("nMarkerID", -1))])
+			return by_id,
+		func(got): _set_links[set_id] = got if got is Dictionary else {})
+
+
 func party_leader(a: Dictionary) -> Dictionary:
 	if _sent_ones.is_empty():
 		return {}
@@ -381,13 +394,9 @@ func party_leader(a: Dictionary) -> Dictionary:
 		var own := _placed_by(a)
 		var set_id := int(own.get_slice(":", 0)) if own != "" else 0
 		if set_id > 0 and not _set_links.has(set_id):
-			var by_id := {}
-			_storage_now()
-			var rec = JSON.parse_string(storage.record_json(set_id))
-			for mk in (rec.get("tMarkerSet", []) if rec is Dictionary else []):
-				if mk is Dictionary and mk.get("ptMarkerLinks") is Array:
-					by_id[int(mk.get("nID", -1))] = (mk.ptMarkerLinks as Array).map(func(l): return "%d:%d" % [set_id, int(l.get("nMarkerID", -1))])
-			_set_links[set_id] = by_id
+			_read_party_links(set_id)
+		if set_id > 0 and _set_links[set_id] == null:      # (read beside the play: he is of no party till it is there)
+			return {}
 		a["party"] = _set_links[set_id].get(int(own.get_slice(":", 1)), []) if set_id > 0 else []
 		if not (a.party as Array).is_empty():
 			a["marker_key"] = own
@@ -439,7 +448,7 @@ func _row_of(to: String, lead_key: String) -> Dictionary:
 	while till + 1 < ids.size() and ids[till + 1] - ids[till] <= 2:
 		till += 1
 	var left: Array = ids.slice(from, till + 1).filter(func(n): return n != ids[near]).map(func(n): return markers["%s:%d" % [ms, n]].position)
-	var who: Array = (_set_links.get(int(ms), {}) as Dictionary).get(int(lead_key.get_slice(":", 1)), []).duplicate()
+	var who: Array = (_set_links[int(ms)] if _set_links.get(int(ms)) is Dictionary else {}).get(int(lead_key.get_slice(":", 1)), []).duplicate()
 	who.sort_custom(func(p, q): return int(String(p).get_slice(":", 1)) < int(String(q).get_slice(":", 1)))
 	var out := {}
 	for k in who:
@@ -1657,6 +1666,7 @@ func waits_for_use(mk: String) -> bool:
 
 ## The hero was put elsewhere at once (a portal within the world): the goal's way is another.
 func moved() -> void:
+	_step_from = Vector3.INF
 	if phases.has(current):
 		_find_target(current, _led_now)
 
@@ -1794,22 +1804,29 @@ func small_told(id: int) -> void:
 # of the signs on the way, 80 m before it. OURS: that it is that trigger that tells it (the small quest's script, 1033435, is the server's),
 # and FOE_COME where the set has none.
 const FOE_COME := 12.0
-var _foe_places := {}      # actor -> the markers of his set, where they stand
-func foe_place_known(actor: int, marks: Array) -> void:
-	_foe_places[actor] = marks
+signal foe_place_wanted(actor: int)
+var _foe_places := {}      # "world:actor" -> the markers of his set, where they stand; null: asked for
+func foe_place_known(actor: int, of_world: int, marks: Array) -> void:
+	_foe_places["%d:%d" % [of_world, actor]] = marks
 
 
 func _foe_waits(uid: int, cs: Dictionary) -> bool:
-	if hero == null or _foe_places.is_empty():
+	if hero == null or foe_place_wanted.get_connections().is_empty():
 		return false
 	for l in (cs.get("ptLink") if cs.get("ptLink") is Array else []):
 		for cs2 in phases.get(int(l.get("dwDestinationPhaseUID", -1)), {}).get("arCallbackSets", []):
 			for cb in cs2.get("arCallbacks", []):
 				var actor := _actor_of(cb)
-				if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) != 0 or not _foe_places.has(actor):
+				if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) != 0 or actor <= 0 or markers.values().any(func(m): return int(m.get("sno", -1)) == actor):
 					continue
-				var its: Array = _foe_places[actor].filter(func(m): return int(m.get("sno", -1)) == actor)
-				var gates: Array = _foe_places[actor].filter(func(m): return m.has("radius") or m.has("half"))
+				var key := "%d:%d" % [world, actor]
+				if not _foe_places.has(key):
+					_foe_places[key] = null
+					foe_place_wanted.emit(actor)
+				if _foe_places[key] == null:      # (no longer than the look for it takes)
+					return true
+				var its: Array = _foe_places[key].filter(func(m): return int(m.get("sno", -1)) == actor)
+				var gates: Array = _foe_places[key].filter(func(m): return m.has("radius") or m.has("half"))
 				if its.is_empty() and gates.is_empty():
 					continue
 				var at: Vector3 = (gates if not gates.is_empty() else its)[0].position
@@ -3053,6 +3070,22 @@ func _groups_of(a: Dictionary) -> Array:
 	return _set_groups[set_id].get(int(best.get_slice(":", 1)), [])
 
 
+# The markers with an actor, by him: thousands stand in a world, and each blow, each foe looked at asks for his own. Made anew
+# when there are more or fewer of them, or after a second (ours).
+var _by_actor := {}
+var _by_actor_many := -1
+var _by_actor_till := 0
+func _marks_with(actor: int) -> Array:
+	var now := Time.get_ticks_msec()
+	if markers.size() != _by_actor_many or now >= _by_actor_till:
+		_by_actor_many = markers.size()
+		_by_actor_till = now + 1000
+		_by_actor = {}
+		for k in markers:
+			(_by_actor.get_or_add(int(markers[k].get("sno", -1)), []) as Array).append(k)
+	return _by_actor.get(actor, [])
+
+
 # The marker that placed a scene actor, "set:id" ("" when none is near enough): a kill may ask for it by name
 # (event 0 with a MarkerHandle: the weak wall of Guulrahn's jail, quest 449298 phase 149).
 func _placed_by(a: Dictionary) -> String:
@@ -3070,8 +3103,8 @@ func _placed_by(a: Dictionary) -> String:
 		at = a.home
 	var best := ""
 	var best_d := MARKER_OF_ACTOR
-	for k in markers:
-		if int(markers[k].get("sno", -1)) != actor:
+	for k in _marks_with(actor):
+		if not markers.has(k) or int(markers[k].get("sno", -1)) != actor:
 			continue
 		var d := (markers[k].position as Vector3).distance_to(at)
 		if d <= best_d:
@@ -3468,6 +3501,15 @@ func _life_fell(a: Dictionary, who: Dictionary) -> void:
 
 
 func _process(_dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_work(_dt)
+	Steps.part("the quest", t0)
+
+
+const Steps = preload("res://viewer/frame_steps.gd")
+var _step_from := Vector3.INF
+var _step_phase := -1
+func _work(_dt: float) -> void:
 	# the installed voice's language, for the lines' lengths: found once, on the worker
 	if VoiceLines.language < 0 and not VoiceLines.finding and storage != null:
 		var g = get_tree().root.get_node_or_null("Game")
@@ -3493,8 +3535,14 @@ func _process(_dt: float) -> void:
 			_choice_of = null
 			choices.emit("", [], [])
 	if current < 0 or hero == null or talking:
+		_step_from = Vector3.INF
 		return
 	var at: Vector3 = hero.position
+	# where he was at the last look, in this phase: a trigger he went through between two frames counts (trigger_shape.gd)
+	var from := _step_from if _step_phase == current else Vector3.INF
+	_step_from = at
+	_step_phase = current
+	var step := TriggerShape.step_most(_dt)
 	_phase_time += _dt
 	if _unsent > 0.0:
 		_unsent -= _dt
@@ -3541,7 +3589,7 @@ func _process(_dt: float) -> void:
 			var mk := _marker_of(cb)
 			if mk == "" and (type == 52 or type == 60) and not placed_markers.is_empty() and int(counts.get(int(cb.dwUID), 0)) == 0:
 				for pmk in placed_markers:
-					if is_at(pmk, at) and _matches(mm, {"groups": pmk.get("groups", [])}) and _names_group(cb):
+					if TriggerShape.passed(pmk, from, at, step, REACH) and _matches(mm, {"groups": pmk.get("groups", [])}) and _names_group(cb):
 						_post(type, {"groups": pmk.get("groups", [])})
 						return
 			if not markers.has(mk):
@@ -3552,13 +3600,13 @@ func _process(_dt: float) -> void:
 				continue      # the follower himself is to come there (followers.gd)
 			var sent := _sent_to(cb)
 			if not sent.is_empty():      # (somebody else is to come there)
-				if is_at(m, at) and int(counts.get(int(cb.dwUID), 0)) == 0 \
+				if TriggerShape.passed(m, from, at, step, REACH) and int(counts.get(int(cb.dwUID), 0)) == 0 \
 						and (not _walkers.has(sent[0]) or _one_only(sent[0], _walkers[sent[0]], mk) or not is_instance_valid(_walkers[sent[0]].node)):
 					_walkers.erase(sent[0])
 					_post(52, {"marker": mk, "who": sent[0]})
 					return
 				continue
-			if (type == 52 or type == 60) and is_at(m, at) and int(counts.get(int(cb.dwUID), 0)) == 0:
+			if (type == 52 or type == 60) and TriggerShape.passed(m, from, at, step, REACH) and int(counts.get(int(cb.dwUID), 0)) == 0:
 				_post(type, {"marker": mk, "groups": _group_marks.keys().filter(func(g): return mk in _group_marks[g])})
 				return
 			if type == 10 and d <= TALK and int(counts.get(int(cb.dwUID), 0)) == 0 and _begins(cb):

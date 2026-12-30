@@ -51,6 +51,13 @@ static func person(actor_name: String) -> String:
 
 
 func _process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_work(dt)
+	Steps.part("those at his side", t0)
+
+
+const Steps = preload("res://viewer/frame_steps.gd")
+func _work(dt: float) -> void:
 	_wait -= dt
 	if _wait > 0.0:
 		return
@@ -161,8 +168,8 @@ func _with_leader(view, r, a: Dictionary, f: Dictionary, b: Dictionary) -> void:
 	_pace(a, f, maxf(float(f.pace), float(b.speed)) * clampf(d / 4.0, 1.0, 2.0))
 	if not a.get("leading", false) or now > float(f.get("way_till", 0.0)):
 		f["way_till"] = now + clampf(d / 10.0, 1.0, 6.0)      # OURS: one far behind looks for his way less often, the search costs by its length
-		if not view.ambient.lead(a, to):
-			view.ambient.lead(a, (b.node as Node3D).position)
+		if not view.ambient.lead_soon(a, to):
+			view.ambient.lead_soon(a, (b.node as Node3D).position)
 
 
 static func _between(p: Vector3, from: Vector3, to: Vector3) -> bool:
@@ -241,7 +248,7 @@ func _fights(view, f: Dictionary, about = null) -> bool:
 		_pace(a, f, maxf(float((a.get("gaits", {}) as Dictionary).get("run", {}).get("speed", f.pace)), float(f.pace)))
 		if not a.get("leading", false) or now > float(f.get("way_till", 0.0)):
 			f["way_till"] = now + 1.0
-			if not view.ambient.lead(a, (foe.node as Node3D).position):
+			if not view.ambient.lead_soon(a, (foe.node as Node3D).position):
 				return false
 		return true
 	f.erase("next")
@@ -370,7 +377,7 @@ func _keep_up(view, f: Dictionary) -> void:
 	var pace: float = f.pace
 	var fast := clampf(d / near, 1.0, 1.0 + maxf(0.0, float(hero.speed) * 1.15 / maxf(pace, 0.1) - 1.0))
 	_pace(a, f, pace * fast)
-	if d > Rules.num("followers.lost", 35.0) or not view.ambient.lead(a, _behind(hero)):
+	if d > Rules.num("followers.lost", 35.0) or not view.ambient.lead_soon(a, _behind(hero)):
 		f["lost"] = float(f.get("lost", 0.0)) + TICK
 		if d > Rules.num("followers.lost", 35.0) or float(f.lost) > Rules.num("followers.lost_after", 4.0):
 			node.position = _behind(hero)
@@ -410,7 +417,7 @@ func _go_first(view, r, actor: int, f: Dictionary, mk: String) -> bool:
 	# he sprints, to be at his place before the hero (phase 313 of 574680 counts his coming, not the hero's): Lorath's
 	# family's archetype gives 7 m/s. OURS: faster still when the hero is as fast (followers.first_pace)
 	_pace(a, f, maxf(float((a.get("gaits", {}) as Dictionary).get("sprint", {}).get("speed", f.pace)), float(view.hero.speed) * Rules.num("followers.first_pace", 1.1)))
-	if not a.get("leading", false) and not view.ambient.lead(a, at):
+	if not a.get("leading", false) and not view.ambient.lead_soon(a, at):
 		f["behind"] = false      # (nobody waits for one who has no way: he comes with the hero)
 		if String(f.get("no_way", "")) != mk:
 			f["no_way"] = mk
@@ -419,7 +426,7 @@ func _go_first(view, r, actor: int, f: Dictionary, mk: String) -> bool:
 	f.erase("no_way")
 	if String(f.get("errand", "")) != mk:
 		f["errand"] = mk
-		view.ambient.lead(a, at)
+		view.ambient.lead_soon(a, at)
 		print("followers: actor %d goes first, to %s" % [actor, mk])
 	r.walking_there[actor] = true
 	return true

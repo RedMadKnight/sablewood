@@ -1085,6 +1085,8 @@ func has_durability(instance: Dictionary) -> bool:
 ## The hero died: every worn thing loses GlobalData.flDurabilityLossPercent. Returns how many did.
 ## (Called by whoever handles the hero's death; nothing here calls it.)
 func wear(inventory) -> int:
+	if Rules.whole("fight.godmode", 0) == 2:      # DevTools' whole godmode: his things do not wear
+		return 0
 	var loss := float(_global("flDurabilityLossPercent", 0.0))
 	var n := 0
 	for slot in inventory.equipped:

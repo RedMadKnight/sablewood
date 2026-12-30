@@ -455,6 +455,7 @@ Over 300 scenes: 279,978 blocks read, 349 invalid, and 48,686 plain (15%). The s
 
 - OURS: such a marker is a traversal of a kind of our own (8, `TRAVERSAL_BOSS_DOOR`) that ends at its start. It is there once the marker is counted (`condition_counted`, the other way about of `condition_stands`), so nothing changes for a hall that nobody asks for.
 - The marker may lie behind the bars (Duriel's, 5 m). So the crossing begins at the nearest roomy place up to 8 m off from which one does not walk to the start within 30 m of it (`NavGrid::door_ends`). None: no crossing.
+- Once open it leads out as well (9, `TRAVERSAL_BOSS_DOOR_OUT`, the same two places the other way about): Duriel's hall has no other way, and the quest after him (579837) goes on in the palace, which one comes to round by the upper town.
 - When it opens: docs/11 QD4q2. The bars themselves stay in the picture, for no record tells them from a wall: the hero runs through them.
 
 **W6y. Undrawn helpers and the ground under the cells.** Level designers lay helpers the game never draws.

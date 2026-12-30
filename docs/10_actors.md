@@ -322,7 +322,7 @@ The other scenes: `FrontEnd_Character_Select_*_Background_Scene` (2120927, 21209
 ### Title and character select
 
 **Title screen:** four modes.
-- DevTools: the model and scene viewers, and "Dane gry i eksport" (the data browser, below); import is still to come.
+- DevTools: the model and scene viewers, and "Dane gry i eksport" (the data browser, below); import is still to come. The switch "Godmode" goes through the values of the rule `fight.godmode`: 0 none; 1 the hero loses no life, but all that is laid on him works (stuns, slows, poisons); 2 he loses no life, nothing takes hold of him, and his things do not wear. The bot (`--bot`) has 2 on for its own run (`Rules.for_now`, nothing is written) unless `--bot-mortal` is given.
 - Single Player: the character select, with the character creation behind "Stwórz nową postać".
 - Adventure Mode: still to come.
 - Exit.

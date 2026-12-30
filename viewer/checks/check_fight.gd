@@ -125,6 +125,7 @@ func _run(c: Combat, seconds: float, dt := 0.05) -> void:
 
 
 func _ready() -> void:
+	Rules.for_now("fight.godmode", 0)      # whatever the player set in DevTools
 	var args := OS.get_cmdline_user_args()
 	if args.size() < 3:
 		push_error("usage: -- <game dir> <definitions.json> <monster actor> [quest=<quest>] [set=<marker set>] [skills=all]")
@@ -1062,6 +1063,24 @@ func _states_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, mons
 	c.hero_dodged.disconnect(count)
 	_near(lost[1], lost[0] * 0.5, "a blocked blow of %.2f" % lost[0])
 	_say(lost[0] > 0.0 and lost[2] == 0.0 and dodged[0] == 1, "a dodged one takes nothing; told %d time" % dodged[0])
+	# DevTools' godmode: neither a blow that would kill nor a poison takes life; with 1 the poison stays on him, with 2 it goes
+	st.wear([])
+	var burnt := []
+	for god: int in [1, 2, 0]:
+		Rules.for_now("fight.godmode", god)
+		c.on_hero.clear()
+		hero.life = 1000.0
+		if god > 0:
+			var hard := atk.duplicate()
+			hard.scalar = 1000.0
+			c._blow(a, hard)
+		var landed: float = hero.life
+		BodyStates.burn(c.on_hero, "check", 10.0, 2.0, 0, 1)
+		c._hero_states(1.0)
+		burnt.append([landed, hero.life, c.on_hero.has("states") and not (c.on_hero.states.dots as Dictionary).is_empty()])
+	c.on_hero.clear()
+	Rules.for_now("fight.godmode", 0)
+	_say(burnt[0] == [1000.0, 1000.0, true] and burnt[1] == [1000.0, 1000.0, false] and burnt[2][1] < 1000.0, "godmode 1, 2 and none: life after a blow, after a poison, and whether it is still on him: %s" % [burnt])
 	hero.position = Vector3.ZERO
 	var s1: Dictionary = c.state_with(a)
 	a.life = float(a.life_max) * 0.1

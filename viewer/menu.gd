@@ -422,6 +422,13 @@ func _build() -> void:
 		if b[1] != null:
 			btn.pressed.connect(b[1])
 		modes.add_child(btn)
+	var god := _button("", 22)
+	var god_told := func(): god.text = "Godmode: " + ["wyłączony", "tylko życie (efekty działają)", "pełny (życie, efekty, sprzęt)"][clampi(Rules.whole("fight.godmode", 0), 0, 2)]
+	god_told.call()
+	god.pressed.connect(func():
+		Rules.put("fight.godmode", (clampi(Rules.whole("fight.godmode", 0), 0, 2) + 1) % 3)
+		god_told.call())
+	dev.add_child(god)
 	for b in [["Przeglądarka modeli", func(): get_tree().change_scene_to_file("res://viewer/models.tscn"), true],
 			["Przeglądarka scen", func(): get_tree().change_scene_to_file("res://viewer/scenes.tscn"), true],
 			["Dane gry i eksport", func(): get_tree().change_scene_to_file("res://viewer/browser.tscn"), true],

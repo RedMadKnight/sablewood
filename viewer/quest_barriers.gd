@@ -101,7 +101,7 @@ static func is_boss_door(base: Dictionary) -> bool:
 	return kind != null and (String(kind).hex_to_int() if kind is String else int(kind)) == BOSS_DOOR
 
 
-## The boss's door that lets one from `from` in to the goal `to`: its key, "" when none does or a way leads there anyhow.
+## The boss's door that lets one from `from` in, or out, to the goal `to`: its key, "" when none does or a way leads there anyhow.
 ## `doors`: key -> {"at": its start within, "far"}. `near`, `beside` as in between().
 static func door_in(storage, from: Vector3, to: Vector3, doors: Dictionary, near: float, beside: float) -> String:
 	if doors.is_empty() or not (HeroWay.search(storage, from, to, near, true).path as PackedVector3Array).is_empty():
@@ -110,14 +110,28 @@ static func door_in(storage, from: Vector3, to: Vector3, doors: Dictionary, near
 	var best_far := INF
 	for k in doors:
 		var d: Dictionary = doors[k]
-		var on: PackedVector3Array = HeroWay.search(storage, d.at, to, near, true).path
-		if on.is_empty():
-			continue
-		var up: PackedVector3Array = HeroWay.search(storage, from, d.at, beside + d.far, true).path
-		if not up.is_empty() and absf(up[-1].z - d.at.z) <= RISE and on[0].distance_to(on[-1]) < best_far:
-			best_far = on[0].distance_to(on[-1])
-			best = k
+		# in by it; or out, when he stands in the hall and the goal is outside (Caldeum's palace after Duriel)
+		for ends: Array in [[from, to], [to, from]]:
+			var on: PackedVector3Array = HeroWay.search(storage, d.at, ends[1], near, true).path
+			if on.is_empty():
+				continue
+			var up: PackedVector3Array = HeroWay.search(storage, ends[0], d.at, beside + d.far, true).path
+			if not up.is_empty() and absf(up[-1].z - d.at.z) <= RISE and on[0].distance_to(on[-1]) < best_far:
+				best_far = on[0].distance_to(on[-1])
+				best = k
 	return best
+
+
+## A goal over ground where nobody stands (a wide trigger's middle, 762025:15): the standing place nearest to it, as far as the
+## hero is led to one (hero.gd _with_floor); else the goal itself.
+static func floor_by(storage, to: Vector3) -> Vector3:
+	if storage.nav_floor(to, 6) != null:
+		return to
+	for columns: int in [10, 20, 40]:
+		var f = storage.nav_stand(to, columns)
+		if f != null:
+			return f
+	return to
 
 
 static func _join(doors: Dictionary, ids: Array) -> void:
@@ -210,8 +224,9 @@ func _process(dt: float) -> void:
 	var beside := Rules.num("world.barrier_beside", 8.0)
 	var wide := Rules.num("world.barrier_wide", 6.0)
 	_asking = Game.run(func():
-			var key := between(st, from, to, stand, near, beside)
-			return key if key != "" else door_in(st, from, to, doors, near, beside),
+			var goal := floor_by(st, to)
+			var key := between(st, from, goal, stand, near, beside)
+			return key if key != "" else door_in(st, from, goal, doors, near, beside),
 		func(key):
 			_asking = false
 			var keys: Array = [] if key == "" else [key] if doors.has(key) else together(key, stand, _sets, wide)

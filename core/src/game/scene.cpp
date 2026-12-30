@@ -1409,6 +1409,9 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 			x.layer = p.layer, x.kind = TRAVERSAL_BOSS_DOOR, x.radius = 2.0f;
 			x.condition = condition_and(p.condition, condition_counted(p.layer, p.id));
 			x.way = {p.position, within->position};
+			s.traversals.push_back(x);
+			// ... and out again: the hall may have no other way (Duriel's, whose quest goes on in the palace outside)
+			x.kind = TRAVERSAL_BOSS_DOOR_OUT, std::swap(x.way.front(), x.way.back());
 			s.traversals.push_back(std::move(x));
 		}
 		// W3k. Ours: an invisible cube the game's server puts over a door and takes away by a script no file holds. The

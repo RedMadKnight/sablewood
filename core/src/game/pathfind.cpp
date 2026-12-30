@@ -816,6 +816,11 @@ bool NavGrid::roomy(const std::array<int, 3> &from, size_t enough, std::unordere
 bool NavGrid::link_ends(const NavLink &l, std::array<int, 3> &from, std::array<int, 3> &to) const {
 	if (l.way.size() < 2) return false;
 	if (l.kind == TRAVERSAL_BOSS_DOOR) return door_ends(l, from, to);
+	if (l.kind == TRAVERSAL_BOSS_DOOR_OUT) {
+		NavLink in = l;
+		std::reverse(in.way.begin(), in.way.end());
+		return door_ends(in, to, from);
+	}
 	auto flat = [](const std::array<float, 3> &a, const std::array<float, 3> &b) {
 		return (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]);
 	};
