@@ -68,6 +68,7 @@
 #    are tens of megabytes as JSON; the native layout would have to list them, as it does fade volumes.
 extends Node
 
+const Steps = preload("res://viewer/frame_steps.gd")
 const Weather = preload("res://viewer/weather.gd")
 const Reading = preload("res://viewer/reading.gd")
 const Rules = preload("res://viewer/rules.gd")
@@ -935,6 +936,12 @@ func _pending(sound: int) -> bool:
 
 
 func _process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_work(dt)
+	Steps.part("the places' sounds", t0)
+
+
+func _work(dt: float) -> void:
 	if storage == null:
 		return
 	_mute_gain = move_toward(_mute_gain, 0.0 if muted else 1.0, dt / MUTE_FADE)

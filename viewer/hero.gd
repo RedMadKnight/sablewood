@@ -10,6 +10,7 @@
 # inside an actor's body counts as reached once the hero stands against it.
 extends Node3D
 
+const Steps = preload("res://viewer/frame_steps.gd")
 const Rules = preload("res://viewer/rules.gd")
 const Controls = preload("res://viewer/controls.gd")
 signal arrived
@@ -1277,6 +1278,12 @@ func _path_check() -> void:
 
 
 func _process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_work(dt)
+	Steps.part("the hero", t0)
+
+
+func _work(dt: float) -> void:
 	if not _way_jobs.is_empty():
 		_way_tick()
 	skill_wait = maxf(0.0, skill_wait - dt)

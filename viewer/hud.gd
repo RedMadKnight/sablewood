@@ -9,6 +9,7 @@ extends Control
 # Ours (not read): the colours (picked from the game's picture of the prologue), the scale
 # (MAP_METRES across the map window), the arrow's drawing.
 
+const Steps = preload("res://viewer/frame_steps.gd")
 const UiDialog = preload("res://viewer/ui_dialog.gd")
 const Weather = preload("res://viewer/weather.gd")
 const Rules = preload("res://viewer/rules.gd")
@@ -1038,6 +1039,12 @@ func _draw_states(on: Dictionary, at: Vector2, k: float) -> void:
 
 
 func _process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_work(dt)
+	Steps.part("the interface", t0)
+
+
+func _work(dt: float) -> void:
 	if _prompts_of != Controls.changes and not _key_labels.is_empty():
 		_show_prompts()
 	if _later_from > 0:

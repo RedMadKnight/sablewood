@@ -49,6 +49,7 @@
 # other samples of one event (the first is played, with a small random pitch).
 extends Node
 
+const Steps = preload("res://viewer/frame_steps.gd")
 const Rules = preload("res://viewer/rules.gd")
 
 const Stats = preload("res://viewer/stats.gd")
@@ -530,7 +531,13 @@ func warming(sounds: Array = []) -> bool:
 
 
 var _ask_in := 0.0      # s until the actors are looked at for sounds to be read
-func _process(_dt: float) -> void:
+func _process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_work(dt)
+	Steps.part("the clips' sounds", t0)
+
+
+func _work(_dt: float) -> void:
 	if storage == null or area == null or not is_instance_valid(area) or hero == null or not is_instance_valid(hero):
 		return
 	# read ahead: one sound at a time, so the first blow is not silent

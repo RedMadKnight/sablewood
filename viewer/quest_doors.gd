@@ -7,6 +7,7 @@ extends Node
 # 752705:51, that Arlo and Maisie hide behind. HYPOTHESIS, OURS: it opens in the phase that waits for a talk with a person of
 # the same set who stands within `world.quest_door_person` metres of it (535877, phase 150: Arlo, 752705:49, 2.0 m).
 
+const Steps = preload("res://viewer/frame_steps.gd")
 const Reading = preload("res://viewer/reading.gd")
 
 const EVENT_TALKED := 11
@@ -42,6 +43,12 @@ static func doors_of(record, set_id: int) -> Array:
 
 
 func _process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_work(dt)
+	Steps.part("the quest's doors", t0)
+
+
+func _work(dt: float) -> void:
 	_wait -= dt
 	if _wait > 0.0:
 		return
