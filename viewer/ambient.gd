@@ -54,7 +54,7 @@ func add(items: Array) -> Dictionary:
 		var node: Node3D = it.node
 		var holder: Node3D = it.holder
 		var xf: Transform3D = holder.transform * node.transform
-		if _is_away(int(it.get("actor", -1)), xf.origin):      # he went elsewhere, and stands there still
+		if not _outlived.is_empty() and _is_away(int(it.get("actor", -1)), xf.origin):      # he went elsewhere, and stands there still
 			node.free()
 			continue
 		holder.remove_child(node)
@@ -230,8 +230,11 @@ func _strayed(a: Dictionary) -> bool:
 	return (a.node as Node3D).visible and at.distance_to(a.get("came_at", at)) > AWAY and at.distance_to(hero.position) < AWAY_KEPT
 
 
+# Those whom a chunk left behind did not take along (drop_holder). Kept apart: every actor that stands was looked through for
+# each that came, 2,400 things of a part of Hell beside some thousands: 26 s in one frame.
+var _outlived := []
 func _is_away(actor: int, at: Vector3) -> bool:
-	return actors.any(func(a): return int(a.get("holder", 0)) == 0 and int(a.get("actor", -1)) == actor and a.get("led_once", false) \
+	return _outlived.any(func(a): return is_instance_valid(a.node) and int(a.get("actor", -1)) == actor and a.get("led_once", false) \
 		and not a.get("dead", false) and (a.get("came_at", Vector3.INF) as Vector3).distance_to(at) < 0.1)
 
 
@@ -261,6 +264,7 @@ func drop_holder(holder: Node3D) -> int:
 		if is_instance_valid(a.node):
 			(a.node as Node).free()
 	actors = keep
+	_outlived = keep.filter(func(a): return int(a.get("holder", 0)) == 0)
 	return n
 
 
