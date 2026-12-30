@@ -79,6 +79,11 @@ func _quest(id: int, done: Array, place) -> void:
 			t["stand"] = _ended
 		elif was.get("stand") is Vector3 and was.world == t.world and was.tiles == t.tiles and (was.at as Vector3).distance_to(t.at) <= 1.0:
 			t["stand"] = was.stand
+		# (a portal used that leads into the same world: he stands at its end)
+		if int(t.tiles) <= 0 and int(t.type) in [32, 78]:
+			for p in ways.portals:
+				if int(p.from) == int(t.world) and int(p.to) == int(t.world) and (p.position as Vector3).distance_to(t.at) < 1.0:
+					t["stand"] = Plan.Gates.inner_ends(ways, int(t.world)).get(int(p.entrance), t.get("stand", t.at))
 		was = t
 	_last = was
 	_walks[str(id)] = {"looked": _trail.size(), "lines": lines}

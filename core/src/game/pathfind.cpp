@@ -122,7 +122,7 @@ bool NavGrid::lay(Laying &l, const std::function<bool()> &enough) {
 						// a level plate only: ramps laid over stairs are what one walks on
 						if (l.helper && nz / nl > 0.99f) {
 							bool under = false;
-							for (int z = g - 1 - climb_; z > g - 1 - headroom_ && !under; --z) under = standable(x, y, z);
+							for (int z = l.yields ? g - 1 : g - 1 - climb_; z > g - 1 - headroom_ && !under; --z) under = standable(x, y, z);
 							if (under) continue;
 						}
 						auto &col = near.at(*this, x, y);
@@ -192,6 +192,9 @@ bool NavGrid::lay(Laying &l, const std::function<bool()> &enough) {
 					int y = int(std::floor((v[0][1] * fc + v[1][1] * fa + v[2][1] * fb) / STEP));
 					int z = int(std::floor((v[0][2] * fc + v[1][2] * fa + v[2][2] * fb) / STEP));
 					if (tall && (float(z) + 0.5f) * STEP < tlo) continue;
+					// W6u2, ours: the same at the top of a thing one may walk on (eNavBehavior 0): a beam that ends below
+					// the middle of a voxel does not fill it
+					if (l.walked && (float(z) + 0.5f) * STEP > thi) continue;
 					int64_t key = (int64_t(x) * 73856093) ^ (int64_t(y) * 19349663) ^ (int64_t(z) * 83492791);
 					if (key == last) continue;
 					last = key;

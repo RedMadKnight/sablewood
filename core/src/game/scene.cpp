@@ -1448,7 +1448,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 	}
 	// W6z: a helper of the ways (Nav_NonWalkable_Cube_A_01, ...) told to leave them alone is not there for the walk grid
 	for (auto &i : s.instances)
-		if (i.nav == NAV_LEAVES_ALONE)
+		if (nav_leaves_alone(i.nav))
 			if (auto e = st.toc().by_id(i.appearance); e && e->name.rfind("Nav_", 0) == 0) i.no_ways = true;
 	return s;
 }
