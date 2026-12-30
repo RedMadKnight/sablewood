@@ -48,6 +48,43 @@ static func holds(e: Dictionary, at: Vector3, other: float) -> bool:
 	return Vector2(d.x, d.y).length() <= float(e.get("radius", other))
 
 
+const FASTEST := 25.0      # ours: m/s; who came farther than he could go at that pace was put there (a portal, a load)
+
+## The longest step that is a way gone in `dt` s.
+static func step_most(dt: float) -> float:
+	return 1.0 + FASTEST * dt
+
+
+## Whether the way from `from` to `at` went through it (one frame's step: 4 m of a 4 m wide trigger may lie between two long
+## frames, and the quest would wait on). A step longer than `most` is a leap (a portal, a load): only where he is then counts.
+static func passed(e: Dictionary, from: Vector3, at: Vector3, most: float, other: float) -> bool:
+	if holds(e, at, other):
+		return true
+	if from == Vector3.INF or from.distance_to(at) > most:
+		return false
+	var mid: Vector3 = e.position
+	var a := Vector3(from.x - mid.x, from.y - mid.y, 0.0)
+	var b := Vector3(at.x - mid.x, at.y - mid.y, 0.0)
+	if not e.has("half"):
+		return Geometry2D.get_closest_point_to_segment(Vector2.ZERO, Vector2(a.x, a.y), Vector2(b.x, b.y)).length() <= float(e.get("radius", other))
+	var turn: Quaternion = (e.get("turn", Quaternion.IDENTITY) as Quaternion).normalized().inverse()
+	a = turn * a
+	b = turn * b
+	var lo := 0.0
+	var hi := 1.0
+	for i in 2:
+		var way := b[i] - a[i]
+		if absf(way) < 0.000001:
+			if absf(a[i]) > e.half[i]:
+				return false
+			continue
+		var t0: float = (-e.half[i] - a[i]) / way
+		var t1: float = (e.half[i] - a[i]) / way
+		lo = maxf(lo, minf(t0, t1))
+		hi = minf(hi, maxf(t0, t1))
+	return lo <= hi
+
+
 ## The least way from its middle to its edge.
 static func least(e: Dictionary, other: float) -> float:
 	return minf(e.half.x, e.half.y) if e.has("half") else float(e.get("radius", other))

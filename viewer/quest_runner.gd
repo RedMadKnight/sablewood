@@ -374,6 +374,19 @@ func _turns_on_him(a: Dictionary) -> bool:
 # and Donan of 764964 to Prava's, 54) keep with him (followers.gd). {} for one of no party, or while nobody is sent.
 var _sent_ones := {}      # marker -> the actor sent from it
 var _set_links := {}      # marker set -> {marker nID -> [nIDs]}
+func _read_party_links(set_id: int) -> void:
+	_set_links[set_id] = null
+	var st = storage
+	Game.run_soon(self, func():
+			var by_id := {}
+			var rec = JSON.parse_string(st.record_json(set_id))
+			for mk in (rec.get("tMarkerSet", []) if rec is Dictionary else []):
+				if mk is Dictionary and mk.get("ptMarkerLinks") is Array:
+					by_id[int(mk.get("nID", -1))] = (mk.ptMarkerLinks as Array).map(func(l): return "%d:%d" % [set_id, int(l.get("nMarkerID", -1))])
+			return by_id,
+		func(got): _set_links[set_id] = got if got is Dictionary else {})
+
+
 func party_leader(a: Dictionary) -> Dictionary:
 	if _sent_ones.is_empty():
 		return {}
@@ -381,13 +394,9 @@ func party_leader(a: Dictionary) -> Dictionary:
 		var own := _placed_by(a)
 		var set_id := int(own.get_slice(":", 0)) if own != "" else 0
 		if set_id > 0 and not _set_links.has(set_id):
-			var by_id := {}
-			_storage_now()
-			var rec = JSON.parse_string(storage.record_json(set_id))
-			for mk in (rec.get("tMarkerSet", []) if rec is Dictionary else []):
-				if mk is Dictionary and mk.get("ptMarkerLinks") is Array:
-					by_id[int(mk.get("nID", -1))] = (mk.ptMarkerLinks as Array).map(func(l): return "%d:%d" % [set_id, int(l.get("nMarkerID", -1))])
-			_set_links[set_id] = by_id
+			_read_party_links(set_id)
+		if set_id > 0 and _set_links[set_id] == null:      # (read beside the play: he is of no party till it is there)
+			return {}
 		a["party"] = _set_links[set_id].get(int(own.get_slice(":", 1)), []) if set_id > 0 else []
 		if not (a.party as Array).is_empty():
 			a["marker_key"] = own
@@ -439,7 +448,7 @@ func _row_of(to: String, lead_key: String) -> Dictionary:
 	while till + 1 < ids.size() and ids[till + 1] - ids[till] <= 2:
 		till += 1
 	var left: Array = ids.slice(from, till + 1).filter(func(n): return n != ids[near]).map(func(n): return markers["%s:%d" % [ms, n]].position)
-	var who: Array = (_set_links.get(int(ms), {}) as Dictionary).get(int(lead_key.get_slice(":", 1)), []).duplicate()
+	var who: Array = (_set_links[int(ms)] if _set_links.get(int(ms)) is Dictionary else {}).get(int(lead_key.get_slice(":", 1)), []).duplicate()
 	who.sort_custom(func(p, q): return int(String(p).get_slice(":", 1)) < int(String(q).get_slice(":", 1)))
 	var out := {}
 	for k in who:
@@ -1657,6 +1666,7 @@ func waits_for_use(mk: String) -> bool:
 
 ## The hero was put elsewhere at once (a portal within the world): the goal's way is another.
 func moved() -> void:
+	_step_from = Vector3.INF
 	if phases.has(current):
 		_find_target(current, _led_now)
 
@@ -3497,6 +3507,8 @@ func _process(_dt: float) -> void:
 
 
 const Steps = preload("res://viewer/frame_steps.gd")
+var _step_from := Vector3.INF
+var _step_phase := -1
 func _work(_dt: float) -> void:
 	# the installed voice's language, for the lines' lengths: found once, on the worker
 	if VoiceLines.language < 0 and not VoiceLines.finding and storage != null:
@@ -3523,8 +3535,14 @@ func _work(_dt: float) -> void:
 			_choice_of = null
 			choices.emit("", [], [])
 	if current < 0 or hero == null or talking:
+		_step_from = Vector3.INF
 		return
 	var at: Vector3 = hero.position
+	# where he was at the last look, in this phase: a trigger he went through between two frames counts (trigger_shape.gd)
+	var from := _step_from if _step_phase == current else Vector3.INF
+	_step_from = at
+	_step_phase = current
+	var step := TriggerShape.step_most(_dt)
 	_phase_time += _dt
 	if _unsent > 0.0:
 		_unsent -= _dt
@@ -3571,7 +3589,7 @@ func _work(_dt: float) -> void:
 			var mk := _marker_of(cb)
 			if mk == "" and (type == 52 or type == 60) and not placed_markers.is_empty() and int(counts.get(int(cb.dwUID), 0)) == 0:
 				for pmk in placed_markers:
-					if is_at(pmk, at) and _matches(mm, {"groups": pmk.get("groups", [])}) and _names_group(cb):
+					if TriggerShape.passed(pmk, from, at, step, REACH) and _matches(mm, {"groups": pmk.get("groups", [])}) and _names_group(cb):
 						_post(type, {"groups": pmk.get("groups", [])})
 						return
 			if not markers.has(mk):
@@ -3582,13 +3600,13 @@ func _work(_dt: float) -> void:
 				continue      # the follower himself is to come there (followers.gd)
 			var sent := _sent_to(cb)
 			if not sent.is_empty():      # (somebody else is to come there)
-				if is_at(m, at) and int(counts.get(int(cb.dwUID), 0)) == 0 \
+				if TriggerShape.passed(m, from, at, step, REACH) and int(counts.get(int(cb.dwUID), 0)) == 0 \
 						and (not _walkers.has(sent[0]) or _one_only(sent[0], _walkers[sent[0]], mk) or not is_instance_valid(_walkers[sent[0]].node)):
 					_walkers.erase(sent[0])
 					_post(52, {"marker": mk, "who": sent[0]})
 					return
 				continue
-			if (type == 52 or type == 60) and is_at(m, at) and int(counts.get(int(cb.dwUID), 0)) == 0:
+			if (type == 52 or type == 60) and TriggerShape.passed(m, from, at, step, REACH) and int(counts.get(int(cb.dwUID), 0)) == 0:
 				_post(type, {"marker": mk, "groups": _group_marks.keys().filter(func(g): return mk in _group_marks[g])})
 				return
 			if type == 10 and d <= TALK and int(counts.get(int(cb.dwUID), 0)) == 0 and _begins(cb):

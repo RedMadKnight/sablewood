@@ -568,6 +568,10 @@ class Side extends "res://viewer/quest_runner.gd":
 			return true
 		return any if shown.is_empty() else shown.all(func(cs): return _set_had(cs))
 
+	var _from := Vector3.INF
+	var _at := Vector3.INF
+	var _at_phase := -1
+	var _step := 0.0
 	func _process(dt: float) -> void:
 		if current < 0 or hero == null or not is_instance_valid(hero) or main == null or not is_instance_valid(main) or main.talking or links == null:
 			return
@@ -576,6 +580,10 @@ class Side extends "res://viewer/quest_runner.gd":
 			return
 		dt = _gone
 		_gone = 0.0
+		_from = _at if _at_phase == current else Vector3.INF      # (as quest_runner.gd: what he went through between two looks)
+		_at = hero.position
+		_at_phase = current
+		_step = TriggerShape.step_most(dt)
 		_in_phase += dt
 		for step in [_sleepers, _boss_turns, _time_passes, _reached, _inside]:
 			var uid := current
@@ -840,7 +848,7 @@ class Side extends "res://viewer/quest_runner.gd":
 				for pm in placed_markers:
 					tries.append([pm, {"groups": pm.get("groups", [])}])
 			for t in tries:
-				if TriggerShape.holds(t[0], hero.position, REACH) and _matches(cb.tScriptMessageMap, t[1]):
+				if TriggerShape.passed(t[0], _from, hero.position, _step, REACH) and _matches(cb.tScriptMessageMap, t[1]):
 					# (once a phase for each callback: standing there is no second time)
 					_count(cb)
 					_keep()
