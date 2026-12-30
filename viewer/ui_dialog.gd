@@ -1568,7 +1568,8 @@ func _background_timed(c: Control, s: Dictionary) -> void:
 func image(handle: int) -> Texture2D:
 	if handle == 0:
 		return null
-	_storage_now()
+	# (the index is in memory: the worker is waited for only where a file is read, _table_frame and _texture. Waited for here
+	# too, a sheet long there held the picture for 1.1 s as the tracked quest's entry was made.)
 	var prof_6 := Time.get_ticks_usec()
 	var f: Dictionary = ui.frame(handle)
 	prof("ui.frame", prof_6)
