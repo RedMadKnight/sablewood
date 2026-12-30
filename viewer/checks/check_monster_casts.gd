@@ -238,7 +238,7 @@ func _ready() -> void:
 	var stand := 0
 	for o in placed:
 		stand += int(not o.get("dead", false))
-	var most := mini(int(m.summons.alive), Rules.whole("fight.cast_summons_most", 6))
+	var most := int(m.summons.alive) if int(m.summons.alive) > 0 else Rules.whole("fight.cast_summons_most", 6)
 	_say(not placed.is_empty() and stand <= most and placed.size() <= int(m.summons.total), "in 120 s it called %d, %d stand (at most %d at once, %d in all)" % [placed.size(), stand, most, int(m.summons.total)])
 	if not placed.is_empty():
 		var each := {}

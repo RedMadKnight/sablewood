@@ -43,6 +43,7 @@ const MonsterCasts = preload("res://viewer/monster_casts.gd")
 const ClipPhases = preload("res://viewer/clip_phases.gd")
 const Missiles = preload("res://viewer/missiles.gd")
 const Reach = preload("res://viewer/reach.gd")
+const Stagger = preload("res://viewer/stagger.gd")
 
 var storage
 var stats: Stats = null
@@ -527,6 +528,7 @@ func look_index(appearance: int, want: int) -> int:
 #              Each also "later": its power's further damaging payloads (_later_payloads).
 #   "casts"    its powers that are no blows (monster_casts.gd read): each with the clip's marks as an attack, "cast" (what it
 #              does) and "slot" ("attack_cast0"...); "summons": whom it calls (monster_casts.gd summons_of).
+#   "stagger"  how it is staggered, {} for one who cannot be (stagger.gd read).
 #   "attack"   the first of them: the plain bite or blow on the warg (Warg_Attack) and the
 #              skeleton (skeleton_melee_attack). Which one a monster uses: _pick_attack.
 #   "walk", "run", "sprint"  m/s, the archetype of its family (MonsterFamilyDefinition.arArchetypes
@@ -565,7 +567,7 @@ func monster(actor: int, ally := false) -> Dictionary:
 	var md = r.get("ptMonsterData") if r is Dictionary else null
 	if md is Array and not md.is_empty() and (ally or Stats.is_foe(r)):
 		var m: Dictionary = md[0]
-		out = {"actor": actor, "attacks": [], "attack": {}, "casts": [], "summons": MonsterCasts.summons_of(m), "walk": 0.0, "run": 0.0, "sprint": 0.0,
+		out = {"actor": actor, "attacks": [], "attack": {}, "casts": [], "stagger": {}, "summons": MonsterCasts.summons_of(m), "walk": 0.0, "run": 0.0, "sprint": 0.0,
 			"corpse_stay": float(r.get("flFadeCorpseTimeUntilFade", 0.0)), "corpse_fade": float(r.get("flFadeCorpseTime", 0.0)),
 			"rarity": maxi(0, int(m.get("eOverriddenMonsterRarity", -1))), "immune": int(m.get("dwCCImmunityFlags", 0)), "jitter": {}, "damage_scalar": float(m.get("flDamageScalarOverride", 0.0)), "family": _sno(m.get("snoMonsterFamily")), "gives": gives(r)}
 		var fam := _rec(int(out.family))
@@ -585,6 +587,9 @@ func monster(actor: int, ally := false) -> Dictionary:
 		for s in r.get("arAnimSets", []):
 			if _sno(s) > 0:
 				(_sets[actor] as Array).append(_sno(s))
+		if not ally:
+			out.stagger = Stagger.read(self, actor, m)
+		var by_ai := {}      # what its AI names, asked for once a power's name is a story's (MonsterCasts.STORY)
 		var seen := {}
 		for set_id in _sets[actor]:
 			for e in _rec(set_id).get("ptPowerEntryList", []):
@@ -601,7 +606,10 @@ func monster(actor: int, ally := false) -> Dictionary:
 				# the first payload that does damage: 42 powers' first one only marks the place (HarmonyBeast_Novas)
 				var first := _first_blow(p)
 				if first < 0 or MonsterCasts.words(name).any(func(w): return w in MonsterCasts.WORDS.heal):
-					var cast: Dictionary = MonsterCasts.read(name, p, _cast_value.bind(p), out.summons, _payload_lays(p))
+					if MonsterCasts.of_story(name) and by_ai.is_empty():
+						by_ai = MonsterCasts.named_by_ai(storage, m.get("arAIBehaviors", []))
+						by_ai[-1] = true
+					var cast: Dictionary = {} if MonsterCasts.of_story(name) and not by_ai.has(power) else MonsterCasts.read(name, p, _cast_value.bind(p), out.summons, _payload_lays(p))
 					if not cast.is_empty():
 						var ct := phased_timing(p, anim) if not ally else clip_timing(anim)
 						cast.merge({"steps": ct.get("steps", []), "shows": MonsterCasts.shows_of(p, ct.get("steps", []) if not (ct.get("steps", []) as Array).is_empty() else [{"at": 0.0, "seconds": ct.length, "effect": ct.effect}], float(ct.length)),
@@ -738,6 +746,7 @@ func clip_slots(actor: int, animations: Dictionary) -> Array:
 			slots.append([String(at.slot), String(at.name)])
 		for i in steps.size():
 			slots.append([step_slot(String(at.slot), steps, i), String(at.name), int(steps[i].permutation)])
+	slots.append_array(Stagger.slots(m))
 	for k in slots:
 		if k[1] != "" and animations.has(k[1]):
 			out.append(k)
@@ -1211,7 +1220,8 @@ func _lay_on(a: Dictionary, basic: Dictionary, level: int, state: Dictionary) ->
 	if not Rules.flag("fight.states", true):
 		return
 	var numbers: Dictionary = stats.numbers_of_states()
-	var immune := int(monster(int(a.get("actor", -1))).get("immune", 0))
+	var of: Dictionary = monster(int(a.get("actor", -1)))
+	var immune := int(of.get("immune", 0))
 	var nth := 0
 	for l in basic.get("lays", []):
 		nth += 1
@@ -1237,6 +1247,12 @@ func _lay_on(a: Dictionary, basic: Dictionary, level: int, state: Dictionary) ->
 			var kind := int(l.cc)
 			var seconds := float(l.get("seconds", 0.0)) if kind != States.CHILL else float(numbers.chill_seconds)
 			var v := float(l.get("v", 0.0)) * (1.0 + stats._gives("Chill_Bonus_Percent") if kind == States.CHILL else 1.0)
+			if Stagger.can(of):      # a boss: it fills the bar of his stagger and does not take hold
+				var on := Stagger.is_on(a)
+				Stagger.control(self, a, of, kind, stats.state_seconds(kind, basic, seconds), v, float(l.get("stagger", 1.0)))
+				if not on:
+					_tell("control", basic.merged({"cc": kind}, true), state, a)
+				continue
 			var mine: Dictionary = numbers.merged({"freeze_seconds": stats.state_seconds(States.FREEZE, basic, float(numbers.freeze_seconds))}, true)
 			for got in States.lay(a, kind, stats.state_seconds(kind, basic, seconds), v, immune, mine):
 				print("combat: %d is %s for %.1f s" % [int(a.get("actor", -1)), States.NAMES[got], float(a.states.kinds[got].left) if a.states.kinds.has(got) else 0.0])
@@ -1257,7 +1273,7 @@ func _states_tick(a: Dictionary, dt: float) -> bool:
 			_tell("kill", d.source, state, a)
 			_died(a)
 			return true
-	if (a.player as AnimationPlayer).current_animation == "stunned" and not States.stunned(a):
+	if (a.player as AnimationPlayer).current_animation == "stunned" and not States.stunned(a) and not Stagger.is_on(a):
 		ambient._play(a, "idle")
 	var walks: bool = a.has("fight") and a.fight.state in ["chase", "home"]
 	(a.player as AnimationPlayer).speed_scale = 0.0 if States.frozen(a) else maxf(0.05, States.pace(a, stats.numbers_of_states())) if walks else 1.0
@@ -1358,6 +1374,7 @@ func _expect() -> void:
 		if monster(actor).is_empty():      # a person, a thing: no blow lays anything on it
 			continue
 		looks.expect(mine.keys(), actor, false)
+		looks.expect(Stagger.looks_of(monster(actor)), actor, false)
 		for k in monster(actor).get("casts", []):
 			looks.expect((k.get("shows", []) as Array).map(func(e): return e.name), actor, false)
 		for at in monster(actor).get("attacks", []):
@@ -1538,6 +1555,7 @@ func state_with(a: Dictionary) -> Dictionary:
 	var state: Dictionary = stats.fight_state(gap, int(monster(int(a.get("actor", -1))).get("rarity", 0)), float(a.get("life", 0.0)) / whole if whole > 0.0 else -1.0, own)
 	state["felt"] = powers.felt(a)
 	state.merge(States.of(a))
+	state.merge(Stagger.of(a))
 	if States.of(on_hero).has("cc"):
 		state["own_cc"] = true
 	return state
@@ -1549,10 +1567,10 @@ func state_with(a: Dictionary) -> Dictionary:
 func react(a: Dictionary) -> void:
 	var player: AnimationPlayer = a.get("player")
 	var f := _fight(a)
-	if f.is_empty():
+	if f.is_empty() or Stagger.is_on(a):
 		return
-	# A boss (rank 4) does not reel: hit after hit held Andariel (589956, phase 5) till she fell without one blow. OURS; in
-	# the game a stagger of his own stops him (ptMonsterData.snoStaggerSettings), whose record is empty in the client.
+	# A boss (rank 4) does not reel: hit after hit held Andariel (589956, phase 5) till she fell without one blow. OURS; what
+	# stops him is his stagger (stagger.gd).
 	var firm := int(monster(int(a.get("actor", -1))).get("rarity", 0)) == stats.RANK_BOSS and not Rules.flag("fight.boss_reels", false)
 	if player != null and player.has_animation("hit") and not firm:
 		player.play("hit", 0.05)
@@ -1590,6 +1608,7 @@ func _died(a: Dictionary) -> void:
 		if a.get("player") is AnimationPlayer:
 			(a.player as AnimationPlayer).speed_scale = 1.0
 	casts.died(self, a)
+	Stagger.clear(a)
 	var m := monster(int(a.get("actor", -1)))
 	# a thing that broke (no monster): its pieces lie and fade by its own record's times, which
 	# the scene read with its clips (corpse_times: the actor's entry "corpse")
@@ -1802,6 +1821,7 @@ func tick(dt: float) -> void:
 		var m := monster(int(a.actor))
 		if casts.tick(self, a, dt):
 			continue
+		Stagger.tick(self, a, dt)
 		# the attacks' own cooldowns run in every state
 		if f.has("cool"):
 			for pw in f.cool:

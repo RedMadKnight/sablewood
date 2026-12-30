@@ -177,6 +177,7 @@ func setup(p_storage, p_hero: Node3D, p_quest: Dictionary, p_texts: Dictionary, 
 	# a monster's death (combat.gd `killed`) is the quest's kill event, type 0
 	if hero.get("combat") != null:
 		hero.combat.killed.connect(_on_killed)
+		hero.combat.casts.ground = called_places
 	_loaded_sets()
 	_stand_people()
 	var from := _saved_phase(first)   # a save's phase (below: saving), else the first
@@ -2831,6 +2832,23 @@ func _placed_by(a: Dictionary) -> String:
 			best_d = d
 			best = String(k)
 	return best
+
+
+# Where those a foe calls come out: the spawners its marker is linked to (monster_casts.gd). [] while its set is being read.
+var _set_spawners := {}   # marker set -> {marker nID -> [spawners' nIDs]}
+func called_places(a: Dictionary) -> Array:
+	var own := _placed_by(a)
+	var ms := int(own.get_slice(":", 0)) if own != "" else 0
+	if ms <= 0:
+		return []
+	if not _set_spawners.has(ms):
+		_set_spawners[ms] = {}
+		var st = storage
+		Game.run_soon(self, func():
+				var r = JSON.parse_string(st.record_json(ms))
+				return preload("res://viewer/monster_casts.gd").spawner_links(r) if r is Dictionary else {},
+			func(got): _set_spawners[ms] = got if got is Dictionary else {})
+	return _set_spawners[ms].get(int(own.get_slice(":", 1)), []).map(func(n): return "%d:%d" % [ms, n]).filter(func(k): return markers.has(k)).map(func(k): return markers[k].position)
 
 
 # The hero used an actor (a click, then the walk to it).

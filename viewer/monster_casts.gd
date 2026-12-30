@@ -38,10 +38,14 @@ const WORDS := {
 	"buff": ["buff", "enrage", "frenzy", "shout", "howl", "roar", "empower"]}
 const FOR_ALL := ["ally", "allies", "minions", "shout", "howl", "roar"]      # a buff with such a word is for those round it too
 # parts of a story, a death or a stagger, and the anim keys: not cast in a fight
-const NOT_CAST := ["anim", "animating", "death", "kill", "despawn", "stagger", "setup", "stun", "npc", "qst", "intro", "opening", "cutscene", "taunt", "debuff"]
+const NOT_CAST := ["anim", "animating", "death", "kill", "despawn", "stagger", "setup", "stun", "intro", "opening", "cutscene", "taunt", "debuff"]
+# words that say whose story a power is of, not what it does: such a one counts only when its AI names it (HYPOTHESIS). Of the 13 foes with
+# one 7 have it so: QST_Hawe_Verge_npcF_Valtha_Boss_summon; the others only share an anim set with who does.
+const STORY := ["npc", "qst"]
 const SLOT := "attack_cast"      # its clips' names on the actor (ambient.gd takes those that begin with "attack")
 
 var place := Callable()          # scenes.gd place_actors(items, done) -> false while the worker is busy; none: nobody is called
+var ground := Callable()         # quest_runner.gd called_places(actor) -> [Vector3]: the spawners its marker is linked to; none: round it
 var _calls := []                 # those called and not put down yet
 
 
@@ -59,6 +63,29 @@ static func words(name: String) -> Array:
 
 static func _any(words_of: Array, of: Array) -> bool:
 	return words_of.any(func(w): return w in of)
+
+
+static func of_story(name: String) -> bool:
+	return _any(words(name), STORY)
+
+
+static func named_by_ai(storage, behaviours: Array) -> Dictionary:
+	return Depends.ai_powers(storage, behaviours.filter(func(b): return b != null).map(func(b): return int(b.get("sno", -1)) if b is Dictionary else int(b)))
+
+
+## The spawners a marker of `set_record` is linked to: {its nID: [their nIDs]} (ptMarkerLinks, eGizmoType 28).
+static func spawner_links(set_record: Dictionary) -> Dictionary:
+	var gizmo := {}
+	for mk in set_record.get("tMarkerSet", []):
+		var base = mk.get("ptBase") if mk is Dictionary else null
+		if base is Array and not base.is_empty() and base[0] is Dictionary and int(base[0].get("eGizmoType", -1)) == 28:
+			gizmo[int(mk.get("nID", -1))] = true
+	var out := {}
+	for mk in set_record.get("tMarkerSet", []) if not gizmo.is_empty() else []:
+		var to: Array = (mk.get("ptMarkerLinks", []) if mk.get("ptMarkerLinks") is Array else []).map(func(l): return int(l.get("nMarkerID", -1))).filter(func(n): return gizmo.has(n))
+		if not to.is_empty():
+			out[int(mk.get("nID", -1))] = to
+	return out
 
 
 ## Whom a monster calls (ptMonsterData[0]): {"who": [{actor, most, weight, least, spread}], "alive", "total", "seconds", "die_with"}.
@@ -130,8 +157,7 @@ static func read(name: String, p: Dictionary, value: Callable, summons: Dictiona
 static func left_out(storage, actor: int, behaviours: Array, attacks: Array, casts: Array) -> Dictionary:
 	if casts.is_empty() or not Rules.flag("fight.casts_by_ai", true):
 		return {}
-	var ids := behaviours.filter(func(b): return b != null).map(func(b): return int(b.get("sno", -1)) if b is Dictionary else int(b))
-	var named: Dictionary = Depends.ai_powers(storage, ids)
+	var named := named_by_ai(storage, behaviours)
 	if not (attacks + casts).any(func(k): return named.has(int(k.power))):
 		return {}
 	var beside: Dictionary = Depends.beside(storage, actor)
@@ -230,6 +256,8 @@ func _wanted(c, a: Dictionary, k: Dictionary, m: Dictionary) -> bool:
 		"buff":
 			return not _boons(a).has(int(k.power))
 		"summon":
+			if ground.is_valid():
+				ground.call(a)      # (its marker set is read by the worker meanwhile)
 			return place.is_valid() and not _call(c, a, m).is_empty()
 		"raise":
 			return place.is_valid() and _room(c, a, m) > 0 and not _fallen(c, a, k, m).is_empty()
@@ -293,8 +321,9 @@ func cast(c, a: Dictionary, k: Dictionary) -> void:
 			var s := _call(c, a, m)
 			if not s.is_empty():
 				var items := []
+				var places := _places(c, a)
 				for i in int(s.count):
-					items.append({"actor": int(s.actor), "position": _spot(c, a), "rotation": (a.node as Node3D).quaternion, "enter": "called"})
+					items.append({"actor": int(s.actor), "position": places.pop_back() if not places.is_empty() else _spot(c, a), "rotation": (a.node as Node3D).quaternion, "enter": "called"})
 				print("combat: %d calls %d of %d with %s" % [who, items.size(), int(s.actor), k.name])
 				_put(a, m, items, {})
 		"raise":
@@ -377,7 +406,7 @@ func _called(c, a: Dictionary) -> Dictionary:
 	return out
 
 
-# How many more it may have. HYPOTHESIS: a limit of 0 in the record is none; fight.cast_summons_most (OURS) holds always.
+# How many more it may have. HYPOTHESIS: a limit of 0 in the record is none told; fight.cast_summons_most (OURS) holds then.
 # OURS (fight.cast_summoned_call): one that was called or raised calls nobody. The maggots (351937) name themselves among those
 # they call: two and all their young went on without end.
 func _room(c, a: Dictionary, m: Dictionary, have := {}) -> int:
@@ -386,9 +415,7 @@ func _room(c, a: Dictionary, m: Dictionary, have := {}) -> int:
 	var n := 0
 	for k in (have if not have.is_empty() else _called(c, a)).values():
 		n += int(k)
-	var most := Rules.whole("fight.cast_summons_most", 6)
-	if int(m.summons.alive) > 0:
-		most = mini(most, int(m.summons.alive))
+	var most: int = int(m.summons.alive) if int(m.summons.alive) > 0 else Rules.whole("fight.cast_summons_most", 6)
 	most -= n
 	if int(m.summons.total) > 0:
 		most = mini(most, int(m.summons.total) - int(a.get("summons_made", 0)))
@@ -428,6 +455,31 @@ func _fallen(c, a: Dictionary, k: Dictionary, m: Dictionary) -> Dictionary:
 		if not of.is_empty() and (int(o.actor) in kinds if not kinds.is_empty() else int(of.family) == int(m.family)):
 			return o
 	return {}
+
+
+# Where they stand when its marker is linked to spawners (Valtha's to seven), in a chance order. HYPOTHESIS: that is what the
+# links are for; whether these also put out their own monster by her script is not known, and they do not.
+# OURS: only those on the floor, within fight.cast_ground m of it and with a way to it, as _spot has it.
+func _places(c, a: Dictionary) -> Array:
+	var out := []
+	var at: Vector3 = (a.node as Node3D).position
+	var store = c.ambient.get("storage")
+	for p in ground.call(a) if ground.is_valid() else []:
+		var to: Vector3 = p
+		if to.distance_to(at) > Rules.num("fight.cast_ground", 30.0):
+			continue
+		if store != null and store.has_method("nav_straight"):
+			var f = store.nav_floor(to + Vector3(0, 0, 0.5), 1)
+			if not (f is Vector3) or (store.get_class() == "SwStorage" and not HeroWay.search(store, f, at, 1.0, false, 2000).reached):
+				continue
+			to = f
+		out.append(to)
+	for i in range(out.size() - 1, 0, -1):
+		var j: int = c.rng.randi() % (i + 1)
+		var x = out[i]
+		out[i] = out[j]
+		out[j] = x
+	return out
 
 
 # A place for one of them, OURS: within fight.cast_summon_ring m of it on the floor it stands on, else its own.
