@@ -98,6 +98,8 @@ bool fades_by_vertex(const Mesh &m);
 float shown_of(const MaterialParams &mp);
 // Whether a model has a see-through surface that A9q may draw another way than an earlier version did.
 bool has_faded_surface(SnoStore &st, const TypeDefs &defs, int32_t id);
+// Whether a model has a glow whose strength stands under the scenery's name (A9k), which an earlier version did not read.
+bool has_named_glow(SnoStore &st, const TypeDefs &defs, int32_t id);
 // A9h. A whole appearance that only blocks light ("ShadowBlocker_...", "Ambient_Light_Blocker...").
 bool is_shadow_blocker(const std::string &appearance_name);
 

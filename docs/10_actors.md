@@ -488,6 +488,8 @@ Check, `--play=40,50 --play-time=20`:
 With `--play=12,66` the picture shows the cows standing and walking on the field.
 
 
+**Things and one who leads (ours, 2026-12-30).** A thing, too, carries `wcylBounds` (0.38 m on every skull and scrap of Hell), and its `ptCollData` flags stop walkers (`uDynamicMyFlags` 529). A person's settings `NPC_Moving` (1052118) have `uDynamicMyFlags` 0: people so set stop nobody. How the game brings a leader through a heap is not in the records. Ours: things do not push one who leads or follows (rule `play.leaders_pass_things`); Donan stood in such a heap for good (quest 1120730, phase 355).
+
 **Bodies (ours, 2026-12-20).** The hero keeps out of every actor's body as walkers do (`hero.gd`). A step that would end inside two radii (the hero's 0.45 m plus the actor's) is pushed out round the actor, a little to the side, so that an actor standing on the path is walked round. A path whose end lies inside an actor ends once the hero stands against it. Resting actors are not pushed. The radii are the actors' own: `ActorDefinition.wcylBounds.wdRadius` (equal to `ptCollData[].wcylCollision.wdRadius` when `eCollisionShape` is 1, a cylinder), times the marker's scale. Examples: barbarianM 0.38 m, high 1.5 m; the prologue's NPCs 0.30 m, 1.7 m; a goatman 0.65 m. Actors without one keep the model's bounds. Which actors pass through which is in `ptCollData[].tCollisionSettings.tCustomCollFlags` (`uDynamicMyFlags`, `uDynamicFlagsNoOverlap`; player 1 / 0x223b, prologue NPCs 0 / 0x2230); what the bits mean is not known yet, so every actor blocks. Checked: the first quest still runs to its end (`--igc=0 --auto`).
 
 ## M14. DevTools: the data browser and exports

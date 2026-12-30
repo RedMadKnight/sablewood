@@ -92,6 +92,23 @@ func _let_go(amb) -> void:
 
 func _run() -> void:
 	var Ambient = load("res://viewer/ambient.gd")
+	# one who leads goes on among things, and still round people; one who does not lead is pushed by both
+	var few = Ambient.new()
+	few._things = {1: false, 2: true, 3: false}      # 1, 3 people; 2 a thing
+	for e in [[0.0, 1, true], [0.4, 2, false]]:
+		var node := Node3D.new()
+		node.position = Vector3(5 + e[0], 0, 0)
+		few.actors.append({"node": node, "walk": e[2], "held": false, "actor": e[1], "leading": e[2], "radius": 0.38})
+	few._look_where()
+	_say(few._pushed(0) == Vector3.ZERO, "a thing does not push one who leads")
+	few.actors[1].actor = 3
+	_say(few._pushed(0).length() > 0.1, "a person does")
+	few.actors[1].actor = 2
+	few.actors[0].leading = false
+	_say(few._pushed(0).length() > 0.1, "a thing pushes one who does not lead")
+	for a in few.actors:
+		a.node.free()
+	few.free()
 	for c in [[1, 40, 6.0], [2, 300, 25.0], [3, 1200, 90.0], [4, 1200, 20.0]]:
 		var old = _crowd(Ambient, c[0], c[1], c[2])
 		var new = _crowd(Ambient, c[0], c[1], c[2])

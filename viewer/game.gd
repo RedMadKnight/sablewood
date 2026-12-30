@@ -410,6 +410,8 @@ const VAT_KEPT := "_vat2"
 const BARE_KEPT := "_a9h"
 # The same for one with a see-through surface whose edges its vertices fade, or a fog's (A9q).
 const FADE_KEPT := "_a9q"
+# The same for one that glows as strongly as the scenery's own value says (A9k).
+const GLOW_KEPT := "_a9k"
 func _glb_path(key: String, from = null) -> String:
 	var st = from if from != null else storage      # (`from`: a reader of its own, for a thread beside the worker)
 	var p := key.split("_")      # "s_<appearance>_<look>_<lod>_<textures' size>"
@@ -423,6 +425,9 @@ func _glb_path(key: String, from = null) -> String:
 		had = models_dir().path_join(key.validate_filename() + GLB_KEPT)
 		if st.has_method("has_faded_surface") and FileAccess.file_exists(had) and kept_flag("fade_%d" % app, func(): return st.has_faded_surface(app)):
 			key += FADE_KEPT
+		had = models_dir().path_join(key.validate_filename() + GLB_KEPT)
+		if st.has_method("has_named_glow") and FileAccess.file_exists(had) and kept_flag("glow_%d" % app, func(): return st.has_named_glow(app)):
+			key += GLOW_KEPT
 	return models_dir().path_join(key.validate_filename() + GLB_KEPT)
 
 

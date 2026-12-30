@@ -3142,6 +3142,17 @@ bool SwStorage::has_faded_surface(int appearance) {
 	return false;
 }
 
+bool SwStorage::has_named_glow(int appearance) {
+	auto s = sno();
+	if (!s || !defs_) return false;
+	try {
+		return sw::game::has_named_glow(*s, *defs_, appearance);
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return false;
+}
+
 Dictionary SwStorage::vat_tracks(int appearance, int look, float fps, int keys) {
 	Dictionary d;
 	auto s = sno();
@@ -3402,6 +3413,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("vat_moves", "appearance"), &SwStorage::vat_moves);
 	ClassDB::bind_method(D_METHOD("has_mark_or_ground", "appearance"), &SwStorage::has_mark_or_ground);
 	ClassDB::bind_method(D_METHOD("has_faded_surface", "appearance"), &SwStorage::has_faded_surface);
+	ClassDB::bind_method(D_METHOD("has_named_glow", "appearance"), &SwStorage::has_named_glow);
 	ClassDB::bind_method(D_METHOD("vat_tracks", "appearance", "look", "fps", "keys"), &SwStorage::vat_tracks);
 	ClassDB::bind_method(D_METHOD("animation_clip", "id", "appearance", "permutation"), &SwStorage::animation_clip, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("texts", "id"), &SwStorage::texts);

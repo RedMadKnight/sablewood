@@ -1736,7 +1736,7 @@ func _process(dt: float) -> void:
 			var push := Vector3.ZERO
 			for i in _where.near(at, float(a.radius) + Near.WIDE):
 				var b: Dictionary = actors[i]
-				if not is_same(b, a) and float(b.radius) > 0.0 and is_instance_valid(b.node) and (b.node as Node3D).visible:
+				if not is_same(b, a) and float(b.radius) > 0.0 and is_instance_valid(b.node) and (b.node as Node3D).visible and not _only_a_thing(b):
 					push += _push(at, (b.node as Node3D).position, float(a.radius) + float(b.radius))
 			if push.length() > 1e-3:
 				push *= minf(1.0, dt * 8.0)
@@ -1907,9 +1907,25 @@ func _pushed(n: int) -> Vector3:
 	var push := Vector3.ZERO
 	for i in _where.near(at, a.radius + Near.WIDE):
 		var b: Dictionary = actors[i]
-		if i != n and b.radius > 0.0 and is_instance_valid(b.node) and (b.node as Node3D).visible:
+		if i != n and b.radius > 0.0 and is_instance_valid(b.node) and (b.node as Node3D).visible and not (a.get("leading", false) and _only_a_thing(b)):
 			push += _push(at, (b.node as Node3D).position, a.radius + b.radius)
 	return push
+
+
+# OURS: a thing (its record names neither a monster nor a person) does not push one who leads or follows. Every skull and scrap
+# of Hell has the circle of a man (wcylBounds.wdRadius 0.38), and a heap of them held Donan for good (1120730 phase 355); what
+# stands in the way for certain is in the grid his way was looked for on.
+var _things := {}      # actor kind -> whether it is one
+func _only_a_thing(b: Dictionary) -> bool:
+	var id := int(b.get("actor", -1))
+	if id <= 0 or not Rules.flag("play.leaders_pass_things", true):
+		return false
+	if not _things.has(id):
+		var f := _facts(id)
+		if f.has("unread"):
+			return false
+		_things[id] = not bool(f.get("monster", false)) and not bool(f.get("npc", false))
+	return _things[id]
 
 
 func _push(p: Vector3, o: Vector3, reach: float) -> Vector3:

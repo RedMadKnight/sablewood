@@ -1464,6 +1464,30 @@ bool has_mark_or_ground(SnoStore &st, const TypeDefs &defs, const Appearance &a)
 	return false;
 }
 
+bool has_named_glow(SnoStore &st, const TypeDefs &defs, int32_t id) {
+	Bytes payload;
+	Appearance a = load_appearance(st, defs, id, payload);
+	std::set<int32_t> seen;
+	for (auto &part : a.materials)
+		for (auto &l : part.looks) {
+			if (l.material <= 0 || !seen.insert(l.material).second) continue;
+			try {
+				if (auto rec = st.record(l.material)) {
+					RecordReader rr(defs);
+					rr.sno_name = [&](int32_t n) {
+						auto e = st.toc().by_id(n);
+						return e ? e->name : std::string();
+					};
+					auto mp = material_params(rr.read_record(*rec, st.record_format_hash(l.material)));
+					if (mp.texture(SLOT_EMISSIVE) > 0 && named_scalar(mp, "Env Emissive Multiplier", 1) != 1) return true;
+				}
+			} catch (const std::exception &) {
+				// (not stored here or unreadable: nothing is made of it)
+			}
+		}
+	return false;
+}
+
 bool has_faded_surface(SnoStore &st, const TypeDefs &defs, int32_t id) {
 	Bytes payload;
 	Appearance a = load_appearance(st, defs, id, payload);

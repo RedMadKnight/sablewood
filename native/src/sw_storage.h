@@ -340,6 +340,7 @@ public:
 	// Whether a part of the model, in any of its looks, is only a mark round it or a rim in the ground's picture (A9h).
 	bool has_mark_or_ground(int appearance);
 	bool has_faded_surface(int appearance);
+	bool has_named_glow(int appearance);
 	Dictionary vat_tracks(int appearance, int look, float fps, int keys);  // docs/10_actors.md M18c
 
 protected:
