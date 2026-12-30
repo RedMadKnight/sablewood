@@ -2,5 +2,5 @@
 
 [ext_resource type="Script" path="res://viewer/checks/check_late_actors.gd" id="1"]
 
-[node name="CheckLateActors" type="Node3D"]
+[node name="CheckLateActors" type="Node"]
 script = ExtResource("1")
