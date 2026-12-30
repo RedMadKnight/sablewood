@@ -295,7 +295,7 @@ func _on_opened(ok: bool, message: String) -> void:
 			Game.storage.text(int(read.level_area), "Name")
 		step.call("the area's name")
 		if read is Dictionary and not read.has("error"):
-			_weather_learn(int(read.get("level_area", -1)), -1, int(read.quest))
+			_weather_learn(int(read.get("level_area", -1)), int(read.get("world", -1)), int(read.quest))
 		step.call("the weather")
 		print("prologue: read before the world, ms: %s" % ", ".join(told))
 		return read
@@ -2329,7 +2329,7 @@ static func _story_weather(quest_id: int, sno: int, wname: String) -> int:
 	return sno
 
 
-# The weather of a level area (snoWeather), else of a world (a world of tiles: WorldDefinition.tEnvironment.snoWeather), as the
+# The weather of a level area (snoWeather), else of its world (WorldDefinition.tEnvironment.snoWeather), as the
 # quest has it: {"sno", "name"}, {} for none. Worker: it and all Weather.read asks are read and kept.
 static var _weather_facts := {}      # [level area, world, quest] -> that
 static var _weather_lock := Mutex.new()
@@ -2450,10 +2450,11 @@ static func _weather_known(of: Array):
 	return known
 
 
-# Whose weather it is: [level area, world of tiles or -1, quest].
+# Whose weather it is: [level area, world, quest]. An area that names none has its world's, in a world of a fixed layout too:
+# Hell's areas (1089106, 1089080 of world 579397) name none, and Hell stood in the viewer's own light, with no fog.
 func _weather_place() -> Array:
 	var la_id := int(plan.get("level_area", -1))
-	var world := int(tiles.world) if not tiles.is_empty() else -1
+	var world := int(tiles.world) if not tiles.is_empty() else int(plan.get("world", -1))
 	# in the open world: of the area he stands in (a quest may name none: 535877)
 	if tiles.is_empty() and view.hero != null and is_instance_valid(view.hero) and view.area_sound != null and is_instance_valid(view.area_sound):
 		var here := int(view.area_sound.area_at((view.hero as Node3D).position))
