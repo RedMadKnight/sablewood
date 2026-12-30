@@ -149,6 +149,24 @@ func _initialize() -> void:
 		if int(lay.instance_actors[k]) in [580902, 610819, 610820]:
 			of.get_or_add(int(lay.instance_actors[k]), {})[int(teams.get(k, -1))] = true
 	_is("the escort's sides", [of.get(580902), of.get(610819), of.get(610820)], [{2: true}, {2: true}, {2: true}])
+	# one of the party who stopped a step from where his mark was last put can still be talked to (578010 phase 147)
+	var R = load("res://viewer/quest_runner.gd").new()
+	R.hero = load("res://viewer/hero.gd").new()
+	R.hero.ambient = load("res://viewer/ambient.gd").new()
+	var lorath := {"node": Node3D.new(), "actor": 446500, "marker_key": "764964:47"}
+	R.hero.ambient.actors = [lorath]
+	R.markers = {"764964:47": {"position": Vector3.ZERO, "sno": 446500, "name": "Lorath"}}
+	var near := []
+	for x in [0.3, 0.9, 1.2, 1.49, 30.0]:
+		R.markers["764964:47"].position = Vector3.ZERO
+		lorath.node.position = Vector3(x, 0, 0)
+		R._marks_of_party()
+		near.append(R.stands_at(lorath, "764964:47"))
+	_is("wherever he stops he stands at his mark", near, [true, true, true, true, true])
+	lorath.node.free()
+	R.hero.ambient.free()
+	R.hero.free()
+	R.free()
 	# a small quest's set stands where a layer of the world has it (docs/11 QD4zl): the demons on the roofs
 	var Gates = load("res://viewer/world_gates.gd")
 	var held: Dictionary = s.layers_naming(PackedInt64Array([1024174]))

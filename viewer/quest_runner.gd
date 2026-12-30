@@ -227,7 +227,9 @@ func _marks_of_party() -> void:
 		if not here.has(k) and not m.has("own_place"):
 			continue
 		var at: Vector3 = here.get(k, m.get("own_place", m.position))
-		if at.distance_to(m.position) < 1.5:
+		# (nearer than a talk asks him to stand at his marker, stands_at: with 1.5 m here and 1 m there one who stopped between
+		# the two could not be talked to)
+		if at.distance_to(m.position) < minf(1.5, maxf(OWN_MARKER, AT_MARKER) * 0.5):
 			continue
 		if not m.has("own_place"):
 			m["own_place"] = m.position
