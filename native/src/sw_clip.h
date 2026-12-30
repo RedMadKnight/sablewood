@@ -15,6 +15,8 @@ public:
 	// `clip`: SwStorage.animation_clip's, with the pieces' tracks beside the bones' (scenes.gd _with_vat); `bones`: the
 	// names there are; `shapes`: a shape's name -> the paths of the meshes that have it. [Animation, tracks bound].
 	static godot::Array animation(const godot::Dictionary &clip, const godot::NodePath &skeleton, const godot::Dictionary &bones, const godot::Dictionary &shapes);
+	// The clip with what stands still in it said once: `rotation` of 4 numbers, `translation` and `scale` of 3, for all its keys.
+	static godot::Dictionary compact(const godot::Dictionary &clip);
 
 protected:
 	static void _bind_methods();

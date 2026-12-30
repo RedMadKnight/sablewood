@@ -1010,7 +1010,7 @@ func _clip_of(anim: int, app: int, permutation := 0) -> Dictionary:
 	var make := func(): return Game.storage.animation_clip(anim, app, permutation)
 	var c: Dictionary = Game.kept_as("clip_%d_%d" % [anim, app] + ("_%d" % permutation if permutation > 0 else ""), CLIP_FORM, make) if Rules.flag("load.actor_clips_kept", true) else make.call()
 	Game.prof("scene worker: actors': clips", tp)
-	return c
+	return ClipAnim.compact(c)
 
 
 # Worker: the clip with the motion the materials of the look it changes to play (docs/10_actors.md M18c, M18d): the pieces' tracks
@@ -2701,6 +2701,7 @@ func _reads_tick(delta: float) -> void:
 	var actors_first := _cells_last and _ground_shares()   # (the cells had it last)
 	if actors_first:
 		_late_tick(delta)
+		tf = Game.part("the actors to come", tf)
 	_stream(delta)
 	_stream_tick()
 	tf = Game.part("objects placed", tf)
@@ -2708,8 +2709,12 @@ func _reads_tick(delta: float) -> void:
 	Game.ground_asks = true
 	_chunk_stream(delta)
 	Game.ground_asks = false
+	tf = Game.part("the chunks to come and to go", tf)
 	if not actors_first:
 		_late_tick(delta)
+		tf = Game.part("the actors to come", tf)
+	_layer_tick(delta)
+	tf = Game.part("the actors left behind", tf)
 	Game.ground_asks = true
 	_chunk_tick()
 	_grid_tick()   # after the others: they ask for the worker first
@@ -5238,11 +5243,7 @@ func add_layers(sets: Array) -> void:
 			_stream_models[k] = job.models[k]
 		elif job.models[k] != null:
 			job.models[k].free()
-	_always_keys.merge(layout.get("keys", {}))
-	_always_layouts.append(layout)
-	for a in layout.get("instance_actors", PackedInt32Array()):
-		if a > 0:
-			_always_acts[int(a)] = true
+	_layer_keeps(layout)
 	var st := _new_stats()
 	_build_layout(layout, _stream_models, _colors, st, true, false, true)
 	_layer_sets_join(_colors)
@@ -5321,12 +5322,34 @@ func _late_close(u: Dictionary, d: float) -> bool:
 	for i in u.all:
 		if i < conds.size() and conds[i] > 0 and _cond_known.get(conds[i], true):
 			return true
-	return u.at.any(_late_spot)
+	return _late_named(u)
 
 
 # Whether the quest waits at `q` for a talk or a use.
 func _late_spot(q: Vector2) -> bool:
 	return hero.talk_spots.any(func(s: Vector3): return q.distance_to(Vector2(s.x, s.y)) <= SPOT_NEAR)
+
+
+# Whether one of `u` stands at such a place, looked up once for the places as they are.
+# A kind out of reach is not looked at again (`asleep`) till the hero, or the point ahead of him, has gone as far as it
+# lay from the reach: a look at all of the 4900 that wait held the picture for 0.1 to 0.2 s, up to a hundred times in a
+# walk of 150 s. Other places, or another reach, wake them all (_spots_no).
+var _spots_hash := 0
+var _spots_no := 0
+var _late_way := 0.0           # m, he or that point, at the looks so far
+var _late_from := [Vector2.ZERO, Vector2.ZERO]
+func _late_spots() -> void:
+	var h: int = [hero.talk_spots, LATE_REACH, LATE_WITHIN].hash()
+	if h != _spots_hash or _spots_no == 0:
+		_spots_hash = h
+		_spots_no += 1
+
+
+func _late_named(u: Dictionary) -> bool:
+	if int(u.get("spots_no", 0)) != _spots_no or _spots_no == 0:
+		u["spots_no"] = _spots_no
+		u["spot"] = u.at.any(_late_spot)
+	return u.spot
 
 
 # The instances of `u` that are put down now; the others wait in a unit of their own till he comes near.
@@ -5378,17 +5401,31 @@ func _late_tick(delta: float) -> void:
 	var due := []
 	var close := []
 	var first := _ground_first()
-	var keep := []
+	var gone := false
+	_late_spots()
+	_late_way += maxf(p.distance_to(_late_from[0]), ahead.distance_to(_late_from[1]))
+	_late_from = [p, ahead]
+	# (the rules asked once: with thousands that wait they were most of a look of 0.1 to 0.2 s)
+	var reach := LATE_REACH
+	var within := LATE_WITHIN
+	var others := not (short or (pressing and not first))   # (the ground's share keeps the far ones back)
 	for u in _late:
-		if not _late_stands(u):
+		if not is_instance_valid(u.holder) or _dying.has(u.holder):
+			gone = true
 			continue
-		keep.append(u)
+		if float(u.get("asleep", -1.0)) > _late_way and u.spots_no == _spots_no:
+			continue
 		var d := _late_near(u, p, ahead)
-		if first and (LATE_REACH <= 0.0 or d <= LATE_REACH or u.at.any(_late_spot)) and _late_close(u, d):
+		var near := reach <= 0.0 or d <= reach or _late_named(u)
+		if not near and d > within:
+			u["asleep"] = _late_way + d - maxf(reach, within)
+			continue
+		if first and near and _late_close(u, d):
 			close.append([d, u])
-		elif d <= LATE_WITHIN or (LATE_REACH <= 0.0 or d <= LATE_REACH or u.at.any(_late_spot)) and not (short or (pressing and not first)):   # (the ground's share keeps the far ones back)
+		elif d <= within or near and others:
 			due.append([d, u])
-	_late = keep
+	if gone:
+		_late = _late.filter(_late_stands)
 	if due.is_empty() and close.is_empty():
 		_late_t = LATE_LOOK
 		return
@@ -5466,8 +5503,12 @@ func _late_take(job: Dictionary) -> void:
 		elif job.models[k] != null:
 			job.models[k].free()
 	_clips_take(job.amb)
+	# (taken out in one go: erase() compares an actor's entry with all of thousands, for each of hundreds read)
 	for u in job.units:
-		_late.erase(u)
+		u["read"] = true
+	if not (job.units as Array).is_empty():
+		_late = _late.filter(func(u): return not u.has("read"))
+	for u in job.units:
 		if not _late_stands(u):
 			_chunks_let_go = true   # its chunk went meanwhile: what was read for it goes too
 			continue
@@ -5527,6 +5568,9 @@ func _late_put() -> void:
 func _place_actor(layout: Dictionary, holder: Node3D, i: int, model: Node3D, st: Dictionary) -> Node3D:
 	var node := _place_instance(layout, holder, i, model)
 	var act: int = layout.instance_actors[i]
+	if layout.get("world_layers", false):
+		var o: Vector3 = holder.transform * node.position
+		_layer_stood.append({"node": node, "key": "%d:%d" % [layout.instances[i], layout.looks[i]], "layout": layout, "holder": holder, "i": i, "actor": act, "at": Vector2(o.x, o.y)})
 	if _amb_clips.has(act):
 		var ac: Dictionary = _amb_clips[act]
 		if ac.has("body"):
@@ -5536,6 +5580,100 @@ func _place_actor(layout: Dictionary, holder: Node3D, i: int, model: Node3D, st:
 			st.amb.append({"node": node, "holder": holder, "clips": ac, "actor": act,
 				"open": i in (layout.get("instances_open", PackedInt32Array()) as PackedInt32Array)})
 	return node
+
+
+# Those of the world's layers stand under one holder that never goes, and stayed for good once he had been near: farther than
+# LAYER_FAR they go, and wait to be read again like those he has not come to yet (_late). Not one that somebody has a use for.
+var LAYER_FAR: float:          # ours, m; 0: they stay
+	get: return Rules.num("load.actors_gone_beyond", 240.0)
+const LAYER_LOOK := 0.25       # ours, s between two looks,
+const LAYER_LOOKED := 200      # over so many of them,
+const LAYER_GO := 12           # of whom so many go at once
+# What an entry of ambient.gd has while a quest, a follower's way, a fight or the save holds on to him
+const LAYER_HELD := ["put", "leading", "held", "opened", "opening", "stands_open", "peace", "parley", "stance_peace", "with_hero", "ally", "errand",
+	"trail", "trail_to", "throw_late", "breaking", "apart", "summoned_by", "crossing", "side_sleeps", "life_floor", "kept"]
+var _layer_stood := []         # [{node, key, layout, holder, i, actor, at: Vector2}]
+var _layer_next := 0
+var _layer_t := 0.0
+var _layer_went := 0           # gone since the models were last looked through
+var _layer_sweep := false
+
+func _layer_tick(delta: float) -> void:
+	_layer_t -= delta
+	if _layer_t > 0.0 or hero == null:
+		return
+	_layer_t = LAYER_LOOK
+	if _layer_sweep and _sweeping.is_empty() and _dying.is_empty():
+		_layer_sweep = false
+		_sweep_begin()
+	if LATE_REACH <= 0.0 or LAYER_FAR <= 0.0 or _layer_stood.is_empty():
+		return
+	var beyond := maxf(LAYER_FAR, LATE_REACH + 2.0 * LATE_ROOM)      # (never one that would be read again at once)
+	var p := Vector2(hero.position.x, hero.position.y)
+	var ahead := p + _head * LATE_AHEAD
+	var go := {}      # node's id -> [its place in the list]
+	var gone := []
+	for n in mini(LAYER_LOOKED, _layer_stood.size()):
+		if _layer_next >= _layer_stood.size():
+			_layer_next = 0
+			if _layer_went > 0:      # once round: their models and clips
+				print("scenes: %d actors of the world's layers left behind, %d stand" % [_layer_went, _layer_stood.size()])
+				_layer_went = 0
+				_chunks_let_go = true
+		var s: Dictionary = _layer_stood[_layer_next]
+		if not is_instance_valid(s.node):      # freed by another (a follower whose phases are over): he does not come again
+			gone.append(_layer_next)
+		elif minf(s.at.distance_to(p), s.at.distance_to(ahead)) > beyond and not quest_actors.has(s.actor) and not _late_spot(s.at) \
+				and not quest_places.any(func(q): return q.distance_to(s.at) <= SPOT_NEAR):
+			go[(s.node as Node).get_instance_id()] = _layer_next
+			if go.size() >= LAYER_GO:
+				_layer_next += 1
+				break
+		_layer_next += 1
+	if not go.is_empty() and ambient != null and is_instance_valid(ambient):
+		for a: Dictionary in ambient.actors:
+			if not is_instance_valid(a.get("node")):
+				continue
+			var id: int = (a.node as Node).get_instance_id()
+			if go.has(id):
+				if _layer_held(a, p, beyond):
+					go.erase(id)
+				else:
+					a["left_behind"] = true
+	if not go.is_empty():
+		var waits := []
+		for id in go:
+			var s: Dictionary = _layer_stood[go[id]]
+			waits.append({"key": s.key, "layout": s.layout, "holder": s.holder, "i": s.i, "actor": s.actor, "at": Vector3(s.at.x, s.at.y, 0.0)})
+			gone.append(go[id])
+			if bodies != null and is_instance_valid(bodies):
+				bodies.drop_node(s.node, s.at)
+		if ambient != null and is_instance_valid(ambient):
+			ambient.drop_left()
+		for id in go:
+			var node = _layer_stood[go[id]].node
+			if is_instance_valid(node):      # (a body's; the actors' went with their entries)
+				node.free()
+		_late_add(waits)
+		_layer_went += waits.size()
+		_layer_sweep = true
+		_cut_changed = true
+	gone.sort()
+	for k in range(gone.size() - 1, -1, -1):
+		_layer_stood.remove_at(gone[k])
+
+
+func _layer_held(a: Dictionary, p: Vector2, beyond: float) -> bool:
+	for k in LAYER_HELD:
+		if a.has(k) and not (a[k] is bool and not a[k]):
+			return true
+	if a.has("fight") and a.fight is Dictionary and a.fight.get("state", "") in ["chase", "swing", "hit"] and not a.get("dead", false):
+		return true
+	if devices != null and devices.handles(a):
+		return true
+	var at: Vector3 = (a.node as Node3D).position
+	var home: Vector3 = a.get("home", at)
+	return Vector2(at.x, at.y).distance_to(p) <= beyond or (not a.get("dead", false) and at.distance_to(home) > 2.0 * AmbientScript.WANDER)
 
 
 # At the start of play: the scene's actors farther than LATE_WITHIN from the hero, instance -> true. The world's layers'
@@ -5610,6 +5748,8 @@ func _chunks_dying() -> void:
 		_sweep(t0 + int(STREAM_MS * 1000.0))
 		while not _models_dying.is_empty() and Time.get_ticks_usec() - t0 < STREAM_MS * 1000.0:
 			_models_dying.pop_back().free()
+		while not _clips_dying.is_empty() and Time.get_ticks_usec() - t0 < STREAM_MS * 1000.0:
+			_clips_dying.pop_back()
 		return
 	var holder: Node3D = _dying[0]
 	while holder.get_child_count() > 0 and Time.get_ticks_usec() - t0 < STREAM_MS * 1000.0:
@@ -5621,6 +5761,10 @@ func _chunks_dying() -> void:
 	for k in _roof_hidden.keys():
 		if not is_instance_valid(_roof_hidden[k].node):
 			_roof_hidden.erase(k)
+	_sweep_begin()
+
+
+func _sweep_begin() -> void:
 	_sweeping = []
 	for reg in [fade_nodes, hide_nodes, cond_nodes, _fade_out, _roof_cells]:
 		for k in reg:
@@ -6013,11 +6157,32 @@ func grid_blockers_changed() -> void:
 	_grid_blockers = true
 
 
+# The models and clips of the world's layers that stay: their things'; their actors' go when none of a kind stands (_layer_tick),
+# but for those the quest names.
+func _layer_keeps(layout: Dictionary) -> void:
+	_always_layouts.append(layout)
+	var acts: PackedInt32Array = layout.get("instance_actors", PackedInt32Array())
+	if LAYER_FAR <= 0.0:
+		_always_keys.merge(layout.get("keys", {}))
+		for a in acts:
+			if a > 0:
+				_always_acts[int(a)] = true      # (those still to come too)
+		return
+	for i in (layout.get("instances", PackedInt32Array()) as PackedInt32Array).size():
+		var a: int = acts[i] if i < acts.size() else 0
+		if a <= 0 or quest_actors.has(a):
+			_always_keys["%d:%d" % [layout.instances[i], layout.looks[i]]] = true
+			if a > 0:
+				_always_acts[a] = true
+
+
 # After chunks were let go, with the worker free: the models no chunk that stands names are freed
 # (their meshes and textures with them, a few ms a frame), and so are the clips of their actors and
 # the pictures of their decals and ground layers. What is kept on the disk is read again when needed.
 var _models_dying := []
+var _clips_dying := []         # 2 ms each: they go like the models
 func _models_let_go() -> void:
+	var tf := Time.get_ticks_usec()
 	_chunks_let_go = false
 	if _check_keep_models:
 		return
@@ -6027,7 +6192,7 @@ func _models_let_go() -> void:
 	for cell in _stream_cells:
 		for x in _stream_cells[cell]:
 			used[x.key] = true   # the layers' objects still waiting
-	for x in _stream_queue + (_stream_job.get("objects", []) as Array):
+	for x in _stream_queue + (_stream_job.get("objects", []) as Array) + _layer_stood + (_late_job.get("units", []) as Array) + _late_queue.map(func(e): return e[0]):
 		used[x.key] = true
 	var freed := 0
 	for k in _stream_models.keys():
@@ -6038,10 +6203,14 @@ func _models_let_go() -> void:
 			_stream_models.erase(k)
 	_side_lack = {}
 	var acts := _always_acts.duplicate()
+	for s in _layer_stood:
+		acts[s.actor] = true
+	for u in (_late_job.get("units", []) as Array) + _late_queue.map(func(e): return e[0]):
+		acts.merge(u.acts)
 	var decals := {}
 	var layers := {}
 	for layout: Dictionary in _always_layouts + (_chunks.values() + _grounds.values()).map(func(e): return e.layout):
-		for a in layout.get("instance_actors", PackedInt32Array()):
+		for a in (layout.get("instance_actors", PackedInt32Array()) if not layout.get("world_layers", false) or LAYER_FAR <= 0.0 else PackedInt32Array()):
 			acts[a] = true
 		for m in layout.get("markers", []):
 			if int(m.get("group", -1)) == Decals.MATERIAL_GROUP:
@@ -6052,6 +6221,7 @@ func _models_let_go() -> void:
 	var clips := 0
 	for a in _amb_clips.keys():
 		if not acts.has(a):
+			_clips_dying.append(_amb_clips[a])
 			_amb_clips.erase(a)
 			clips += 1
 	var pictures := Decals.let_go(decals, _colors.get("decals", {}), _colors.get("decals_made", {}))
@@ -6066,6 +6236,7 @@ func _models_let_go() -> void:
 	# nothing else held (the last reference to the mesh went with the entry) ended every session of
 	# play with a crash when the game closed. They are let go with the view.
 	print("scenes: %d models let go with the chunks left behind, %d kept; with them %d actors' clips and %d decal and ground pictures" % [freed, _stream_models.size(), clips, pictures])
+	Game.part("what is kept looked through", tf)
 
 
 # For checks (mem_report.gd): what this view keeps between reads, by number.
@@ -6120,6 +6291,28 @@ func _enter_tree() -> void:
 	_leaving = false
 
 
+# Another world is asked for behind the loading picture: what stands is taken out of this view, which goes at the end of the
+# frame, and freed in parts (old_world.gd), its models too (_exit_tree). Nothing with a script of its own is taken.
+const OldWorld = preload("res://viewer/old_world.gd")
+var _old_world: OldWorld = null
+func leave_in_parts() -> void:
+	if world == null or not is_inside_tree() or _old_world != null or not Rules.flag("load.old_world_in_parts", true):
+		return
+	process_mode = Node.PROCESS_MODE_DISABLED      # (nobody in it looks for what is gone in what is left of this frame)
+	var out := []
+	for c in world.get_children():
+		if c.get_script() == null:
+			out.append(c)
+		else:
+			out.append_array(c.get_children().filter(func(x): return x is Node3D and x.get_script() == null))
+	for n in out:
+		n.get_parent().remove_child(n)
+	_old_world = OldWorld.new()
+	_old_world.name = "OldWorld"
+	get_tree().root.add_child(_old_world)
+	_old_world.take(out)
+
+
 func _exit_tree() -> void:
 	_leaving = true
 	_ground_end()
@@ -6136,9 +6329,16 @@ func _exit_tree() -> void:
 	_early = {}
 	_late_job = {}
 	print("scenes: leaving, %d models kept" % _stream_models.size())
-	for t in _stream_models.values() + _models_dying:
-		if t != null and is_instance_valid(t):
-			t.free()
+	if _old_world != null and is_instance_valid(_old_world):
+		_old_world.take(_stream_models.values() + _models_dying)
+		# (what else is large: the clips, 1.2 s in one go, the triangles, the pictures)
+		_old_world.let_go([_amb_clips, _clips_dying, _layer_stood, _tri_meshes, _layer2, _roof_cells, _late, _stream_cells, entries])
+		if area_sound != null and is_instance_valid(area_sound):
+			_old_world.let_go([area_sound._streams])
+	else:
+		for t in _stream_models.values() + _models_dying:
+			if t != null and is_instance_valid(t):
+				t.free()
 	_stream_models = {}
 	_models_dying = []
 	print("scenes: left")
@@ -6839,6 +7039,9 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 	_late = []
 	_late_job = {}   # (what it still reads is dropped when it ends)
 	_late_queue = []
+	_layer_stood = []
+	_layer_next = 0
+	_layer_went = 0
 	_ground_due = NOTHING_DUE
 	_stream_job = {}
 	_stream_reading = false
@@ -6880,15 +7083,11 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 	for layout in layouts:
 		_build_layout(layout, templates, colors, st, streaming, layouts.size() == 1, false)
 		if streaming and not (layout.chunk as Dictionary).has("index"):
-			_always_keys.merge(layout.get("keys", {}))   # the world's layers: theirs stay
-			_always_layouts.append(layout)
-			for a in layout.get("instance_actors", PackedInt32Array()):
-				if a > 0:
-					_always_acts[int(a)] = true      # (those still to come too)
+			_layer_keeps(layout)
 	if streaming:   # clips read for no chunk's own actor
 		var theirs := {}
 		for layout in layouts:
-			if (layout.chunk as Dictionary).has("index"):
+			if (layout.chunk as Dictionary).has("index") or LAYER_FAR > 0.0:   # (the layers' that stay: _layer_keeps)
 				for a in layout.get("instance_actors", PackedInt32Array()):
 					theirs[a] = true
 		for a in _amb_clips:

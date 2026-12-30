@@ -3519,6 +3519,8 @@ func _continue_with(p: Dictionary) -> void:
 		_show_loading(true)
 		_autosave("leaving a world")
 		_hero_numbers = Callable()   # (they are of the hero who goes)
+		if view != null and is_instance_valid(view):
+			view.leave_in_parts()
 		for n in [runner, objective, subtitle, view]:
 			if n != null and is_instance_valid(n):
 				n.queue_free()
@@ -3829,6 +3831,8 @@ func _drop_world() -> void:
 	world_from = Vector3.INF
 	_autosave("leaving a world")
 	_hero_numbers = Callable()   # (they are of the hero who goes)
+	if view != null and is_instance_valid(view):
+		view.leave_in_parts()
 	for n in [runner, objective, subtitle, view]:
 		if n != null and is_instance_valid(n):
 			n.queue_free()
@@ -4146,6 +4150,8 @@ func _swap_to_tiles(d: Dictionary, at: Vector3, entered: int) -> void:
 		str(d.get("rooms", [])), str((d.chunks as Array).filter(func(c): return int(c.scene) >> 24 > 0).map(func(c): return [int(c.scene) >> 24, String(c.get("name", "")), c.position]))])
 	_autosave("leaving a world")
 	_hero_numbers = Callable()   # (they are of the hero who goes)
+	if view != null and is_instance_valid(view):
+		view.leave_in_parts()
 	for n in [runner, objective, subtitle, view]:
 		if n != null and is_instance_valid(n):
 			n.queue_free()

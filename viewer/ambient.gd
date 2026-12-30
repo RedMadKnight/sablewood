@@ -233,6 +233,22 @@ func drop_holder(holder: Node3D) -> int:
 	return n
 
 
+# Those marked "left_behind" go (scenes.gd _layer_tick: actors of the world's layers far behind the hero).
+func drop_left() -> void:
+	var keep := []
+	for a in actors:
+		if not a.get("left_behind", false):
+			keep.append(a)
+			continue
+		_note_felled(a)
+		for sno in doors.keys():
+			if is_same(doors[sno], a):
+				doors.erase(sno)
+		if is_instance_valid(a.node):
+			(a.node as Node).free()
+	actors = keep
+
+
 # One actor leaves the world (a follower whose phases are over).
 func take_out(a: Dictionary) -> void:
 	actors = actors.filter(func(o): return not is_same(o, a))
