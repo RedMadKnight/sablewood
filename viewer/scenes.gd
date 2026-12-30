@@ -5418,18 +5418,30 @@ var _late_made := {}           # the job it makes them for
 
 func _late_add(list: Array) -> void:
 	var by := {}
+	var units := []
 	for e in list:
 		# (by actor too: a village's people share one unseen body, 118 of them were one job of 17.7 s)
-		var k := "%s@%d@%d" % [e.key, int(e.actor), (e.holder as Node).get_instance_id()]
-		if not by.has(k):
-			by[k] = {"key": e.key, "holder": e.holder, "layout": e.layout, "all": [], "acts": {}, "at": []}
-		by[k].all.append(int(e.i))
-		by[k].acts[int(e.actor)] = true
-		by[k].at.append(Vector2(e.at.x, e.at.y))
+		# (looked up by its three parts in turn: a text made of them for each of 2,400 was a third of the time)
+		var of_holder = by.get(e.holder)
+		if of_holder == null:
+			of_holder = {}
+			by[e.holder] = of_holder
+		var of_key = of_holder.get(e.key)
+		if of_key == null:
+			of_key = {}
+			of_holder[e.key] = of_key
+		var actor := int(e.actor)
+		var u = of_key.get(actor)
+		if u == null:
+			u = {"key": e.key, "holder": e.holder, "layout": e.layout, "all": [], "acts": {actor: true}, "at": []}
+			of_key[actor] = u
+			units.append(u)
+		u.all.append(int(e.i))
+		u.at.append(Vector2(e.at.x, e.at.y))
 	# Those with nothing left to read need no turn of the worker: put down from the next frame on, the nearest first, a few
 	# ms a frame (_late_put). All of a chunk's at once, 2,400 in Hell, held the picture for 2 to 3 s.
 	var ready := []
-	for u: Dictionary in by.values():
+	for u: Dictionary in units:
 		if hero == null or not _stream_models.has(u.key) or not (no_ambient or (u.acts as Dictionary).keys().all(func(a): return _amb_clips.has(a))):
 			_late.append(u)
 			continue
@@ -5438,9 +5450,10 @@ func _late_add(list: Array) -> void:
 			where[u.all[n]] = u.at[n]
 		var p := Vector2(hero.position.x, hero.position.y)
 		for i in _late_part(u):
-			ready.append([p.distance_squared_to(where[i]), u, i])
-	ready.sort_custom(func(x, y): return x[0] < y[0])
-	_late_queue.append_array(ready.map(func(x): return [x[1], x[2]]))
+			ready.append([p.distance_squared_to(where[i]), ready.size(), u, i])
+	ready.sort()      # (by the distance, then by the number, which no two share: the rest is not compared)
+	for x in ready:
+		_late_queue.append([x[2], x[3]])
 
 
 func _late_stands(u: Dictionary) -> bool:
@@ -5472,6 +5485,19 @@ func _late_spot(q: Vector2) -> bool:
 	return hero.talk_spots.any(func(s: Vector3): return q.distance_to(Vector2(s.x, s.y)) <= SPOT_NEAR)
 
 
+# Whether it waits anywhere in the square that holds all of `at`: one look for them all.
+func _late_spot_in(at: Array) -> bool:
+	if (hero.talk_spots as Array).is_empty():
+		return false
+	var low: Vector2 = at[0]
+	var high := low
+	for q: Vector2 in at:
+		low = low.min(q)
+		high = high.max(q)
+	var room := Rect2(low, high - low).grow(SPOT_NEAR + 0.1)
+	return hero.talk_spots.any(func(s: Vector3): return room.has_point(Vector2(s.x, s.y)))
+
+
 # Whether one of `u` stands at such a place, looked up once for the places as they are.
 # A kind out of reach is not looked at again (`asleep`) till the hero, or the point ahead of him, has gone as far as it
 # lay from the reach: a look at all of the 4900 that wait held the picture for 0.1 to 0.2 s, up to a hundred times in a
@@ -5501,10 +5527,12 @@ func _late_part(u: Dictionary) -> Array:
 	var p := Vector2(hero.position.x, hero.position.y)
 	var ahead := p + _head * LATE_AHEAD
 	var now := []
+	var reach := (LATE_REACH + LATE_ROOM) * (LATE_REACH + LATE_ROOM)
+	var spots: bool = u.at.size() > 0 and _late_spot_in(u.at)
 	var rest := {"key": u.key, "holder": u.holder, "layout": u.layout, "all": [], "acts": u.acts, "at": []}
 	for n in u.all.size():
 		var q: Vector2 = u.at[n]
-		if minf(q.distance_to(p), q.distance_to(ahead)) <= LATE_REACH + LATE_ROOM or _late_spot(q):
+		if q.distance_squared_to(p) <= reach or q.distance_squared_to(ahead) <= reach or spots and _late_spot(q):
 			now.append(u.all[n])
 		else:
 			rest.all.append(u.all[n])
@@ -7030,26 +7058,27 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 	var tq := Time.get_ticks_usec()
 	var skip: Array = backdrop.get("skip", [])
 	var later: Dictionary = layout.get("later_actors", {})
+	var place := holder.transform
 	for i in apps.size():
-		var key := "%d:%d" % [apps[i], looks[i]]
 		if not skip.is_empty() and apps[i] in skip:
 			continue
 		var actor := i < acts.size() and acts[i] > 0
 		if waiting and not actor:
 			continue
+		var key := "%d:%d" % [apps[i], looks[i]]      # (not before: most of a chunk's wait already)
 		if (late and not actor) or _stream_later(layout, i):
-			var at: Vector3 = holder.transform * Vector3(xf[i * 10], xf[i * 10 + 1], xf[i * 10 + 2])
+			var at: Vector3 = place * Vector3(xf[i * 10], xf[i * 10 + 1], xf[i * 10 + 2])
 			_stream_wait(at, {"key": key, "layout": layout, "holder": holder, "i": i})
 			continue
 		if actor and (late or later.has(i) and not (templates.has(key) and (no_ambient or _amb_clips.has(acts[i])))):
 			st.late.append({"key": key, "layout": layout, "holder": holder, "i": i, "actor": acts[i],
-				"at": holder.transform * Vector3(xf[i * 10], xf[i * 10 + 1], xf[i * 10 + 2])})
+				"at": place * Vector3(xf[i * 10], xf[i * 10 + 1], xf[i * 10 + 2])})
 			continue
 		if templates.get(key) == null:
 			continue
 		if streaming and not actor:
 			# in reach from the start, but not where the opening cutscene hides single meshes
-			var at: Vector3 = holder.transform * Vector3(xf[i * 10], xf[i * 10 + 1], xf[i * 10 + 2])
+			var at: Vector3 = place * Vector3(xf[i * 10], xf[i * 10 + 1], xf[i * 10 + 2])
 			if Vector2(at.x, at.y).distance_to(play_at) > STREAM_SINGLE:
 				var cell := Vector2i(floori(at.x / STREAM_CELL), floori(at.y / STREAM_CELL))
 				if not st.first_cells.has(cell):
