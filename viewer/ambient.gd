@@ -261,11 +261,27 @@ func drop_holder(holder: Node3D) -> int:
 		for sno in doors.keys():
 			if is_same(doors[sno], a):
 				doors.erase(sno)
-		if is_instance_valid(a.node):
-			(a.node as Node).free()
+		if is_instance_valid(a.node):      # (its entry has none from now on, as if it were freed)
+			(a.node as Node3D).visible = false
+			_going.append(a.node)
+			a.node = null
+			a.player = null
 	actors = keep
 	_outlived = keep.filter(func(a): return int(a.get("holder", 0)) == 0)
 	return n
+
+
+# The nodes of those a chunk took along, freed over the next frames (rule load.actors_free_ms, ours): all at once they held a
+# frame for 0.12 to 0.36 s in Hell, 3,000 to 12,000 nodes.
+var _going := []
+func _free_going(most_ms: float) -> void:
+	var until := Time.get_ticks_usec() + int(most_ms * 1000.0)
+	while not _going.is_empty():
+		var node = _going.pop_back()
+		if is_instance_valid(node):      # (it may have gone with what it stood under)
+			(node as Node).free()
+			if Time.get_ticks_usec() >= until:
+				return
 
 
 # Those marked "left_behind" go (scenes.gd _layer_tick: actors of the world's layers far behind the hero).
@@ -1755,6 +1771,9 @@ func _cloth_tick(dt: float) -> void:
 func _process(dt: float) -> void:
 	var tp := Time.get_ticks_usec()
 	_lead_tick()
+	if not _going.is_empty():
+		_free_going(Rules.num("load.actors_free_ms", 3.0))
+		tp = _told("actors: those gone", tp)
 	_cloth_tick(dt)
 	_apart_tick(dt)
 	if not _to_read.is_empty() or not _late.is_empty():
