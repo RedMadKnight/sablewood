@@ -65,6 +65,15 @@ func _ready() -> void:
 	amb.actors[9]["led_once"] = true           # led, but he is back where he came
 	amb.drop_holder(one)
 	_say(amb.actors.size() == 2 and is_same(amb.actors[0], gone), "two of %d who went elsewhere outlive their part" % STAND)
+	# the rest have no node in their entries at once, and their nodes go over the frames
+	var waiting: int = amb._going.size()
+	var frames := 0
+	var hidden: bool = amb._going.all(func(n): return not n.visible)
+	while not amb._going.is_empty() and frames < 100000:
+		amb._free_going(0.001)
+		frames += 1
+	_say(waiting == STAND - 2 and hidden and frames > 100 and is_instance_valid(gone.node) and is_instance_valid(dead.node) and is_instance_valid(amb.actors[1].node),
+		"the nodes of the other %d go a few at a time, hidden meanwhile, in %d turns" % [waiting, frames])
 	dead["dead"] = true
 	amb.add(_items(_holder(), STAND, 1000.0))
 	var t := Time.get_ticks_usec()

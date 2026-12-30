@@ -568,14 +568,15 @@ func _work(_dt: float) -> void:
 			var near: bool = (a.node as Node3D).position.distance_to(hero.position) <= NO_RANGE
 			# A monster's sounds are read from when he stands in the world with his clips, not from
 			# his first clip in hearing (that one was silent), and not from his first fight either:
-			# a monster is what combat.gd monster() says of the actor's record. Asked only while the
+			# a monster is what combat.gd monster() says of the actor's record. Asked only once the worker has read
+			# its kind (met(): asked before, monster() read all its powers here, 0.23 and 0.42 s of a frame) and while the
 			# worker is free, and data_of takes the worker for one kind of actor at a time: the
 			# world's and the windows' reading is not delayed.
 			if a.get("player") != null:
 				if not _actors.has(int(a.actor)):
 					if not _seen.has(int(a.actor)) or (near and not bool(_seen[int(a.actor)].near)):
 						_seen[int(a.actor)] = {"near": near, "player": (a.player as Object).get_instance_id()}
-					if combat != null and combat.has_method("monster") and not WwiseMusic.storage_busy(false) \
+					if combat != null and combat.has_method("monster") and (not combat.has_method("met") or combat.met(int(a.actor))) and not WwiseMusic.storage_busy(false) \
 							and not (combat.monster(int(a.actor)) as Dictionary).is_empty():
 						data_of(int(a.actor))
 				elif _actors[int(a.actor)] is Dictionary and not _stepped.has(int(a.actor)):
