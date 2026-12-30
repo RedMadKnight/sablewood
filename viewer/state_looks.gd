@@ -32,6 +32,8 @@
 #       time; its fresnel: strongest at the body's edge.
 #   nFacing 1 lies in the emitter's own plane (the ring at a slowed one's feet, the weakened one's, the stunned sign's), 0 turns
 #       to the camera: of the 68 read three pictures have 1, all of them rings round the body; the rule fight.state_flat;
+#   the picture of a "decal" shader is as strong as its material's "Alpha Brightness Global" says (the shadow under a staggered
+#       boss, 1186129, has 0.5: at full strength it was a black hole);
 #   nFacing 8 fills the screen (of 68 only g_FullScreen_playerIsBlind has it): not shown;
 #   the "DamageOverTime" picture covers the life that the damage over time on the body will still take.
 # OURS: fight.state_looks (whether), fight.state_looks_most (on how many bodies at once), fight.state_tint and
@@ -290,6 +292,7 @@ static func _now(c: Dictionary, sys: Dictionary, age: float) -> float:
 const GLOBAL_TINT := 151905
 const LOW_EV_ALPHA := 985328
 const HIGH_EV_ALPHA := 985329
+const ALPHA_BRIGHTNESS := 139177
 static var trial := {}            # {id, plain, least}: for the pictures side by side (checks/fight_look.gd), {} in play
 static func _tint(st, d: Dictionary) -> void:
 	if trial.get("plain", false) or not (d.get("sprite") is Image):
@@ -299,6 +302,7 @@ static func _tint(st, d: Dictionary) -> void:
 		return
 	var by := Color.WHITE
 	var ev := [1.0, 1.0]
+	var shown := 1.0
 	for rv in u.get("ptRunTimeMaterialValues", []):
 		if not (rv is Dictionary):
 			continue
@@ -315,10 +319,14 @@ static func _tint(st, d: Dictionary) -> void:
 					ev[0] = float(x)
 				HIGH_EV_ALPHA:
 					ev[1] = float(x)
+				ALPHA_BRIGHTNESS:
+					shown = clampf(float(x), 0.0, 1.0)
 	var top := maxf(by.r, maxf(by.g, by.b))
 	var least := float(trial.get("least", Rules.num("fight.state_tint_least", 0.7)))
 	if top > 0.0 and top < least:
 		by = Color(by.r * least / top, by.g * least / top, by.b * least / top, by.a)
+	if _is_decal(d):
+		by.a *= shown
 	by.a *= lerpf(ev[0], ev[1], clampf(Rules.num("fight.state_exposure", 0.0), 0.0, 1.0))
 	if by.is_equal_approx(Color.WHITE):
 		return
@@ -518,6 +526,10 @@ static func _material(view: Node, d: Dictionary) -> void:
 	m.no_depth_test = sh.contains("3dui") or sh.begins_with("ui_")
 	if _lies(d):
 		m.billboard_mode = BaseMaterial3D.BILLBOARD_DISABLED      # (this material is the state's alone: its number is below 0)
+
+
+static func _is_decal(d: Dictionary) -> bool:
+	return String((d.get("extra", {}) as Dictionary).get("shader", "")).to_lower().contains("decal")
 
 
 # A flipbook plays on cards turned to the camera only (the engine's), so such a picture keeps to them.
