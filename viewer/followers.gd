@@ -55,6 +55,7 @@ func _process(dt: float) -> void:
 	if _wait > 0.0:
 		return
 	_wait = TICK
+	_foes = null
 	var view = play.view if play != null and is_instance_valid(play) else null
 	var r = play.runner if view != null and is_instance_valid(view) else null
 	if r == null or not is_instance_valid(r) or view.hero == null or not is_instance_valid(view.hero) or view.ambient == null or not is_instance_valid(view.ambient):
@@ -173,6 +174,15 @@ func is_behind(_hero) -> bool:
 	return out.values().any(func(f): return f.a != null and bool(f.get("behind", false)))
 
 
+# The foes that fight, for all who are at his side: looked for among all the actors once a turn (_process), not by each of them.
+var _foes = null
+func _who_fights(view) -> Array:
+	if _foes == null:
+		_foes = view.ambient.actors.filter(func(o): return o.has("fight") and not (o.get("dead", false) or o.get("peace", false) or o.get("held", false)) \
+			and is_instance_valid(o.get("node")) and (o.node as Node3D).visible and not (String(o.fight.state) in ["idle", "home", "dead"]) and view.ambient.harmable(o))
+	return _foes.filter(func(o): return not o.get("dead", false) and is_instance_valid(o.get("node")))      # (one may fall by another's blow meanwhile)
+
+
 # He strikes the nearest foe that fights the hero, or stands near him. True while he has one.
 func _fights(view, f: Dictionary, about = null) -> bool:
 	var a: Dictionary = f.a
@@ -192,10 +202,7 @@ func _fights(view, f: Dictionary, about = null) -> bool:
 	var foe := {}
 	var near := INF
 	var least := INF
-	for o in view.ambient.actors:
-		if o.get("dead", false) or o.get("peace", false) or o.get("held", false) or not is_instance_valid(o.get("node")) or not (o.node as Node3D).visible \
-				or not o.has("fight") or String(o.fight.state) in ["idle", "home", "dead"] or not view.ambient.harmable(o):
-			continue
+	for o in _who_fights(view):
 		var at := (o.node as Node3D).position
 		var d: float = Reach.apart(at, node.position)
 		var rank: float = d - (1000.0 if fight.comes_first(o, d) else 0.0)      # (one who calls others before those it calls)
