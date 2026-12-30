@@ -238,6 +238,7 @@ func _rules(ahead: bool, turns: bool, bare := 0.0) -> void:
 	Rules._own["load.grid_ahead"] = ahead
 	Rules._own["load.ground_turns"] = turns
 	Rules._own["load.bare_near"] = bare
+	Rules._own["load.ground_alone_s"] = 4.0 if bare <= 0.0 else 0.0      # (kept for the ground, the cells have no turn: check_wait.gd)
 
 
 func _ready() -> void:

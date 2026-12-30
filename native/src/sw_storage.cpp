@@ -95,6 +95,17 @@ Dictionary SwStorage::add_overlay(const String &dir) {
 	return d;
 }
 
+Ref<SwStorage> SwStorage::beside() {
+	Ref<SwStorage> r;
+	if (first_.is_valid() || !sno() || !defs_) return r;
+	r.instantiate();
+	r->first_ = Ref<SwStorage>(this);
+	r->storage_ = storage_;
+	r->sno_ = sno_;
+	r->defs_ = defs_;
+	return r;
+}
+
 PackedInt32Array SwStorage::patched_groups() {
 	std::set<int32_t> groups;
 	if (auto *s = sno())
@@ -202,6 +213,7 @@ PackedByteArray SwStorage::read(const String &path) {
 // reads every layer. The scenes kept are let go, so the next read follows the new choice.
 // `variants`: {a scene's variant (scene.h scene_variant): the labels on in it besides}.
 void SwStorage::set_layer_labels(bool on, const PackedInt64Array &labels, const Dictionary &variants, const Dictionary &extra) {
+	std::lock_guard<std::mutex> beside_lock(labels_lock_);
 	std::lock_guard<std::mutex> lock(scene_cache_lock_);
 	sw::game::layer_labels.on = on;
 	sw::game::layer_labels.labels.clear();
@@ -239,7 +251,8 @@ void SwStorage::set_layer_labels(bool on, const PackedInt64Array &labels, const 
 	scene_cache_.clear();
 	scene_order_.clear();
 	nav_making_.reset();   // it holds what the caches hold
-	nav_layers_layout_.reset();
+	nav_layer_layouts_.assign(nav_layer_groups_.size(), nullptr);
+	nav_layer_reads_.reset();
 	nav_cells_cache_.clear();
 	nav_pieces_.clear();
 }
@@ -1056,9 +1069,12 @@ Dictionary SwStorage::scene_layout(int id) { return layout_of(id, {}); }
 bool SwStorage::scene_layout_step(int id, double ms) {
 	auto s = sno();
 	if (!s || !defs_ || id <= 0) return true;
+	std::unique_lock<std::mutex> labels;
+	if (first_.is_valid()) labels = std::unique_lock<std::mutex>(first_->labels_lock_);
 	{
-		std::lock_guard<std::mutex> lock(scene_cache_lock_);
-		if (scene_cache_.count(id)) return true;
+		SwStorage &of = first_.is_valid() ? **first_ : *this;
+		std::lock_guard<std::mutex> lock(of.scene_cache_lock_);
+		if (of.scene_cache_.count(id)) return true;
 	}
 	if (!layout_reads_ || layout_reads_id_ != id) layout_reads_ = std::make_unique<sw::game::LayoutReads>();
 	layout_reads_id_ = id;
@@ -2135,9 +2151,19 @@ PackedVector3Array SwStorage::find_path(int scene, Vector3 from, Vector3 to) {
 
 // `marker_sets`: world layers (a subzone's marker sets, at world positions), whose props and blockers
 // are obstacles too (S9); a grid built again keeps them.
-int64_t SwStorage::nav_build(Array chunks, const PackedInt32Array &marker_sets) {
+void SwStorage::nav_group(const std::vector<int32_t> &sets, size_t in_one) {
+	for (size_t i = 0; i < sets.size(); i += in_one) {
+		nav_layer_groups_.emplace_back(sets.begin() + std::ptrdiff_t(i), sets.begin() + std::ptrdiff_t(std::min(sets.size(), i + in_one)));
+		nav_layer_layouts_.push_back(nullptr);
+	}
+}
+
+int64_t SwStorage::nav_build(Array chunks, const PackedInt32Array &marker_sets, int in_group) {
 	nav_layers_.assign(marker_sets.ptr(), marker_sets.ptr() + marker_sets.size());
-	nav_layers_layout_.reset();   // read anew: the scenes' labels may be others now
+	nav_layer_groups_.clear();
+	nav_layer_layouts_.clear();   // read anew: the scenes' labels may be others now
+	nav_layer_reads_.reset();
+	nav_group(nav_layers_, in_group > 0 ? size_t(in_group) : NAV_LAYERS_IN_GROUP);
 	nav_making_.reset();
 	nav_pieces_.clear();
 	nav_begin(chunks);
@@ -2151,9 +2177,13 @@ int64_t SwStorage::nav_build(Array chunks, const PackedInt32Array &marker_sets) 
 
 // World layers put down in play (the next quest's): the next build of the grid takes them too. Call on the worker, as nav_begin.
 void SwStorage::nav_more_layers(const PackedInt32Array &marker_sets) {
+	std::vector<int32_t> fresh;
 	for (int64_t i = 0; i < marker_sets.size(); ++i)
-		if (std::find(nav_layers_.begin(), nav_layers_.end(), marker_sets[i]) == nav_layers_.end()) nav_layers_.push_back(marker_sets[i]);
-	nav_layers_layout_.reset();
+		if (std::find(nav_layers_.begin(), nav_layers_.end(), marker_sets[i]) == nav_layers_.end()) {
+			nav_layers_.push_back(marker_sets[i]);
+			fresh.push_back(marker_sets[i]);
+		}
+	nav_group(fresh, NAV_LAYERS_IN_GROUP);   // (a build under way goes on without them)
 }
 
 // W6r: whether a condition that decided an obstacle now holds otherwise.
@@ -2190,7 +2220,10 @@ void SwStorage::nav_begin(Array chunks) {
 
 bool SwStorage::nav_step(double ms) {
 	if (!nav_making_) return true;
-	if (!nav_making_->step(ms)) return false;
+	nav_step_ms_ = ms;
+	const bool whole = nav_making_->step(ms);
+	nav_step_ms_ = 0;
+	if (!whole) return false;
 	nav_made();
 	return true;
 }
@@ -2202,6 +2235,7 @@ int64_t SwStorage::nav_made() {
 	int64_t n = int64_t(g->columns());
 	error_ = S(nav_told(*nav_making_, *g));
 	nav_making_.reset();
+	nav_layer_reads_.reset();
 	std::lock_guard<std::mutex> lock(nav_next_lock_);
 	nav_next_ = std::move(g);
 	return n;
@@ -2326,11 +2360,14 @@ void SwStorage::scene_used(int32_t id) {
 
 // A scene's layout, read once (ours: beside those of the grid SCENE_KEEP are kept, some 6 MB each; the one not asked for the longest goes first).
 std::shared_ptr<const sw::game::SceneLayout> SwStorage::scene_of(int32_t id) {
+	SwStorage &of = first_.is_valid() ? **first_ : *this;
+	std::unique_lock<std::mutex> labels;
+	if (first_.is_valid()) labels = std::unique_lock<std::mutex>(of.labels_lock_);
 	{
-		std::lock_guard<std::mutex> lock(scene_cache_lock_);
-		auto it = scene_cache_.find(id);
-		if (it != scene_cache_.end()) {
-			scene_used(id);
+		std::lock_guard<std::mutex> lock(of.scene_cache_lock_);
+		auto it = of.scene_cache_.find(id);
+		if (it != of.scene_cache_.end()) {
+			of.scene_used(id);
 			return it->second;
 		}
 	}
@@ -2340,6 +2377,7 @@ std::shared_ptr<const sw::game::SceneLayout> SwStorage::scene_of(int32_t id) {
 
 // Puts a scene's layout among those kept; gives back the one kept (the first).
 std::shared_ptr<const sw::game::SceneLayout> SwStorage::scene_kept(int32_t id, std::shared_ptr<const sw::game::SceneLayout> made) {
+	if (first_.is_valid()) return first_->scene_kept(id, made);
 	const size_t SCENE_KEEP = 6;
 	std::lock_guard<std::mutex> lock(scene_cache_lock_);
 	auto it = scene_cache_.find(id);
@@ -2424,15 +2462,19 @@ std::unique_ptr<sw::game::NavBuild> SwStorage::nav_of(const Array &chunks, bool 
 		return it->second;
 	};
 	src.condition = [this](int32_t id) { return nav_condition(id); };
-	if (layers && !nav_layers_.empty())
-		src.layers = [this]() -> std::shared_ptr<const sw::game::SceneLayout> {
-			if (!nav_layers_layout_) {
+	src.layer_groups = nav_layer_groups_.size();
+	if (layers && !nav_layer_groups_.empty())
+		src.layers = [this](size_t group) -> std::shared_ptr<const sw::game::SceneLayout> {
+			auto &l = nav_layer_layouts_[group];
+			if (!l) {
+				if (!nav_layer_reads_) nav_layer_reads_ = std::make_unique<sw::game::LayoutReads>();
+				nav_layer_reads_->begin(nav_step_ms_);
 				try {
-					nav_layers_layout_ = std::make_shared<const sw::game::SceneLayout>(sw::game::load_layout(*sno(), *defs_, -1, nav_layers_));
-				} catch (const std::exception &) {
+					l = std::make_shared<const sw::game::SceneLayout>(sw::game::load_layout(*sno(), *defs_, -1, nav_layer_groups_[group], nav_layer_reads_.get()));
+				} catch (const std::exception &) {   // (a LayoutPause goes on to the build)
 				}
 			}
-			return nav_layers_layout_;
+			return l;
 		};
 	if (nav_pieces_.store) src.stored = [this](const sw::game::NavChunk &c) {
 		std::string why;
@@ -2510,12 +2552,17 @@ PackedByteArray SwStorage::tile_mask(const PackedByteArray &mask, int w, int h, 
 
 // Whether a condition holds for the quest progress set; true when none is set.
 bool SwStorage::condition_holds(int id) {
-	if (id <= 0 || !sno() || !defs_) return true;
+	if (first_.is_valid()) return first_->condition_now(id);
+	return id <= 0 || !sno() || condition_now(id);
+}
+
+bool SwStorage::condition_now(int id) {
+	if (id <= 0 || !sno_ || !defs_) return true;
 	// held over the reading too, so that an answer for the old progress is not kept for the new
 	std::lock_guard<std::mutex> lock(condition_lock_);
 	if (!use_progress_ || conditions_open_.count(id)) return true;
 	auto it = condition_cache_.find(id);
-	if (it == condition_cache_.end()) it = condition_cache_.emplace(id, sw::game::condition_holds(*sno(), *defs_, id, progress_)).first;
+	if (it == condition_cache_.end()) it = condition_cache_.emplace(id, sw::game::condition_holds(*sno_, *defs_, id, progress_)).first;
 	return it->second;
 }
 
@@ -2633,7 +2680,10 @@ Dictionary SwStorage::memory(bool parts) {
 		for (auto &kv : scene_cache_) scenes += held_by(*kv.second);
 	}
 	by["scenes' layouts"] = scenes;
-	if (nav_layers_layout_) by["the world's layers' layout"] = held_by(*nav_layers_layout_);
+	int64_t layers = 0;
+	for (auto &l : nav_layer_layouts_)
+		if (l) layers += held_by(*l);
+	if (layers > 0) by["the world's layers' layout"] = layers;
 	by["props' collisions"] = held_by(prop_collision_);
 	by["scenes' walk cells"] = held_by(nav_cells_cache_);
 	by["walk grid's parts"] = int64_t(nav_pieces_.bytes());
@@ -3215,7 +3265,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("speech_ogg", "bank", "index"), &SwStorage::speech_ogg);
 	ClassDB::bind_method(D_METHOD("bank_file_ogg", "bank", "index"), &SwStorage::bank_file_ogg);
 	ClassDB::bind_method(D_METHOD("find_path_chunks", "chunks", "from", "to"), &SwStorage::find_path_chunks);
-	ClassDB::bind_method(D_METHOD("nav_build", "chunks", "marker_sets"), &SwStorage::nav_build, DEFVAL(PackedInt32Array()));
+	ClassDB::bind_method(D_METHOD("nav_build", "chunks", "marker_sets", "in_group"), &SwStorage::nav_build, DEFVAL(PackedInt32Array()), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("nav_path", "from", "to", "near_by"), &SwStorage::nav_path, DEFVAL(0.0f));
 	ClassDB::bind_method(D_METHOD("nav_last"), &SwStorage::nav_last);
 	ClassDB::bind_method(D_METHOD("nav_search", "from", "to", "near_by", "links", "most"), &SwStorage::nav_search, DEFVAL(0.0f), DEFVAL(false), DEFVAL(0));
@@ -3223,6 +3273,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_version"), &SwStorage::nav_version);
 	ClassDB::bind_method(D_METHOD("nav_straight", "from", "to"), &SwStorage::nav_straight);
 	ClassDB::bind_method(D_METHOD("nav_stale"), &SwStorage::nav_stale);
+	ClassDB::bind_method(D_METHOD("beside"), &SwStorage::beside);
 	ClassDB::bind_method(D_METHOD("nav_more_layers", "marker_sets"), &SwStorage::nav_more_layers);
 	ClassDB::bind_method(D_METHOD("nav_begin", "chunks"), &SwStorage::nav_begin, DEFVAL(Array()));
 	ClassDB::bind_method(D_METHOD("nav_let_go"), &SwStorage::nav_let_go);

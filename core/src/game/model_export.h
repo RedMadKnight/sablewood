@@ -188,7 +188,7 @@ void soft_sheet(DrawMaterial &d, const RgbaImage &mask);
 float soft_distance(float distance, float power);
 // Largest texture side texture_rgba returns (a smaller mip is taken), 0 for no limit. For views
 // with many models (scenes), to keep GPU memory down.
-extern uint32_t texture_max_size;
+extern thread_local uint32_t texture_max_size;   // of the thread that asks: two read beside each other
 // 10 M10. A hero's hair colour: a HairColorDefinition's (group 134) rgbaColors, read as root, mid
 // and tip in sRGB (our reading). Used for hair materials with no colour texture and no root or
 // tip values of their own (the hero_hair shaders). Default: 002DarkBrown (1292299).

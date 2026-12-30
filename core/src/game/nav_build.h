@@ -55,7 +55,10 @@ struct NavSources {
 	std::function<const std::vector<CollisionMesh> &(int32_t appearance)> collision;
 	std::function<bool(int32_t appearance, int look)> drawn;                       // whether the look shows anything; null: it does
 	std::function<bool(int32_t condition)> condition;                              // whether it holds
-	std::function<std::shared_ptr<const SceneLayout>()> layers;                    // the world's layers; null: none
+	// The world's layers, in `layer_groups` groups, each a part of its own: when more are put down, those there are not
+	// laid again. It may give up with LayoutPause: it is asked again in the next stretch. Null: none
+	std::function<std::shared_ptr<const SceneLayout>(size_t group)> layers;
+	size_t layer_groups = 1;
 	std::function<std::shared_ptr<const NavPieces::Kept>(const NavChunk &)> stored;   // a part laid in an earlier run; null: none
 };
 
@@ -89,6 +92,7 @@ private:
 	bool one(const std::function<bool()> &enough, const std::function<bool()> &late);
 	bool props(const std::function<bool()> &enough, const std::function<bool()> &late, size_t &laid);
 	void next_chunk(bool read);
+	void next_group();
 	bool take_kept(const NavChunk *chunk);               // a part laid before: null: the layers
 	bool as_then(const NavPieces::Kept &k);              // whether the conditions asked for it hold as they did
 	void take(std::shared_ptr<const NavPieces::Kept> k, bool chunk);
@@ -103,7 +107,7 @@ private:
 	std::unique_ptr<NavGrid> grid_;
 	Stage stage_;
 	bool in_layers_ = false;
-	size_t chunk_ = 0, item_ = 0;
+	size_t chunk_ = 0, item_ = 0, group_ = 0;
 	NavPieces *pieces_;
 	std::vector<std::shared_ptr<const NavPieces::Kept>> parts_;   // of this grid, in their order
 	std::vector<bool> keep_;                             // whether each may serve the next build

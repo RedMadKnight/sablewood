@@ -429,6 +429,7 @@ func _load_world(world: int, around: Vector2, radius: float) -> void:
 			# only those within CHUNK_FIRST of him, whatever --around and --radius say
 			var by_reach := play and play_at != Vector2.INF and backdrop.is_empty()
 			if by_reach:
+				_ground_end()      # (its chunks are told by their places in this list)
 				world_chunks = w.chunks
 				chunk_size = _chunk_step(world_chunks)
 				for i in world_chunks.size():
@@ -1384,14 +1385,15 @@ func _box_of_foe(act: int) -> Array:
 
 
 # Worker: a ground layer's pictures (its material `m`), into `colors`.
-func _read_layer(m: int, colors: Dictionary, tex: int) -> void:
+func _read_layer(m: int, colors: Dictionary, tex: int, from = null) -> void:
+	var st = from if from != null else Game.storage
 	if colors.has(m):
 		return
 	# kept on the disk once worked out (a load's layers took 10 to 14 s), the normal and
 	# AO pictures at the size the layer arrays take them (_layer_image makes them so anyway)
 	var kept: Dictionary = Game.kept_var("layer_%d_%d_%d" % [m, tex, LAYER_SIZE], func():
-		var li := _layer_info(m)
-		return {"color": Game.img_pack(Game.storage.material_color(m)), "normal": Game.img_pack(_layer_fit(li.get("normal"))),
+		var li := _layer_info(m, st)
+		return {"color": Game.img_pack(st.material_color(m)), "normal": Game.img_pack(_layer_fit(li.get("normal"))),
 			"ao": Game.img_pack(_layer_fit(li.get("ao"))), "uv": li.get("uv")})
 	colors[m] = Game.img_unpack(kept.get("color"))
 	var info := {}
@@ -1942,34 +1944,42 @@ static func _layer_fit(src: Image) -> Image:
 
 
 static var _layer_cache := {}   # layer material -> _layer_info
+static var _layer_lock := Mutex.new()   # the ground's reader and the worker both ask
 
 
 # The ground layers whose normal and AO pictures are kept, and those not in `keep` let go (a
 # cutscene's stage's, once it is over; read again when asked). Not while the worker reads.
 static func layers_kept() -> Dictionary:
 	var ids := {}
+	_layer_lock.lock()
 	for id in _layer_cache:
 		ids[id] = true
+	_layer_lock.unlock()
 	return ids
 
 
 static func forget_layers(keep: Dictionary) -> int:
 	var n := 0
+	_layer_lock.lock()
 	for id in _layer_cache.keys():
 		if not keep.has(id):
 			_layer_cache.erase(id)
 			n += 1
+	_layer_lock.unlock()
 	return n
 
 
 # W4b: a terrain layer material's (shader terrain_pbr) normal map (slot 3: BC5 X and Y; Z is made
 # in the shader, green not flipped, as model_export A9c), its AO (slot 81) and its repeats: the colour's
 # flUScale, flVScale times the material's "scale" value (our reading of them).
-static func _layer_info(id: int) -> Dictionary:
-	if _layer_cache.has(id):
-		return _layer_cache[id]
+static func _layer_info(id: int, st) -> Dictionary:
+	_layer_lock.lock()
+	var had = _layer_cache.get(id)
+	_layer_lock.unlock()
+	if had != null:
+		return had
 	var out := {}
-	var r = JSON.parse_string(Game.storage.record_json(id))
+	var r = JSON.parse_string(st.record_json(id))
 	if r is Dictionary and r.has("tUberMaterial"):
 		var um: Dictionary = r.tUberMaterial
 		var sc := 1.0
@@ -1989,11 +1999,13 @@ static func _layer_info(id: int) -> Dictionary:
 				out.uv = Vector2(float(an[0].get("flUScale", 1)), float(an[0].get("flVScale", 1))) * sc
 			if slot != 3 and slot != 81:
 				continue
-			var d: Dictionary = Game.storage.texture_image(int(tx.tMatTex.snoTex.sno), 0)
+			var d: Dictionary = st.texture_image(int(tx.tMatTex.snoTex.sno), 0)
 			if d.is_empty():
 				continue
 			out["normal" if slot == 3 else "ao"] = Image.create_from_data(int(d.width), int(d.height), false, Image.FORMAT_RGBA8, d.rgba)
+	_layer_lock.lock()
 	_layer_cache[id] = out
+	_layer_lock.unlock()
 	return out
 
 
@@ -2467,20 +2479,184 @@ func _process(delta: float) -> void:
 		_reads_tick(delta)
 
 
+# ---- the ground of a chunk before all the rest, by a reader of its own ----
+# A chunk's ground (its layout, its fields, their layers) is half a second of some three it takes to read, and it was shown
+# only with the rest, after waiting between jobs of others on the one worker: for up to 25 s the hero ran over nothing. So
+# the ground of every chunk within CHUNK_NEAR is read on a thread of the pool by a second reader over the same open archives
+# (SwStorage.beside: no second index in the memory) and stands at once; the rest of the chunk takes it over when it comes
+# (_chunk_place). Water, and a floor under a condition, are placed with the rest. Ours.
+var GROUND_READER: bool:
+	get: return Rules.flag("load.ground_reader", true) and Game.storage != null and Game.storage.has_method("beside")
+var _ground_store = null       # the second reader
+var _ground_of = null          # whose it is
+var _ground_task := -1
+var _ground_job := {}          # {index, chunk, layout, nodes, colors, ms, t0}
+var _grounds := {}             # chunk -> {layout, nodes: [a field's mesh or null], holder}: those whose rest has not come
+var _rest := {}                # what the worker writes of the pictures while the ground's reader has the layers
+
+
+func _ground_tick() -> void:
+	if _ground_task >= 0:
+		if not Pool.ended(_ground_task):
+			return
+		Pool.take(_ground_task)
+		_ground_task = -1
+		_ground_take()
+	if world == null or hero == null or world_chunks.is_empty() or chunks_hold or not GROUND_READER:
+		return
+	var p := Vector2(hero.position.x, hero.position.y)
+	for i in _grounds.keys():
+		if _chunk_dist(world_chunks[i], p) > CHUNK_FAR and not (_chunk_reading and int(_chunk_job.get("index", -1)) == i):
+			_ground_free(i)
+	var best := -1
+	var best_t := INF
+	for i in world_chunks.size():
+		if _chunks.has(i) or _grounds.has(i) or _chunk_bad.has(i):
+			continue
+		var d := _chunk_dist(world_chunks[i], p)
+		if d > CHUNK_NEAR or (_chunk_reading and int(_chunk_job.get("index", -1)) == i):
+			continue
+		var t := _arrival(world_chunks[i], p)
+		if t < best_t:
+			best = i
+			best_t = t
+	if best < 0:
+		return
+	if _ground_of != Game.storage:
+		_ground_of = Game.storage
+		_ground_store = _ground_of.beside()
+	if _ground_store == null:
+		return
+	_terrain_shader()      # (made once, here)
+	var colors := _colors.duplicate()
+	if colors.has("layer_set"):
+		colors.layer_set = (colors.layer_set as Dictionary).merged({"index": (colors.layer_set.index as Dictionary).duplicate()}, true)
+	_ground_job = {"index": best, "chunk": world_chunks[best], "of": world_chunks, "world": world, "layout": {}, "nodes": [], "colors": colors, "error": "", "t0": Time.get_ticks_msec(), "ms": 0}
+	_ground_task = Pool.add(_ground_read.bind(_ground_job, int(world_chunks[best].scene), tex_max if tex_max >= 0 else Game.scene_texture_size()), "ground")
+
+
+# The pool's thread.
+func _ground_read(job: Dictionary, scene: int, tex: int) -> void:
+	var t0 := Time.get_ticks_usec()
+	var st = _ground_store
+	st.set_texture_max_size(tex)
+	var layout: Dictionary = st.scene_layout(scene)
+	Game.prof("ground's reader: layout", t0)
+	if layout.is_empty():
+		job.error = str(st.get_error())
+	var tp := Time.get_ticks_usec()
+	for t in layout.get("terrains", []):
+		for m in t.layers:
+			if _leaving:
+				break
+			_read_layer(int(m), job.colors, tex, st)
+	Game.prof("ground's reader: layers' pictures", tp)
+	tp = Time.get_ticks_usec()
+	for t in layout.get("terrains", []):
+		job.nodes.append(null if _leaving or t.get("water", false) else _terrain_mesh(t, job.colors))
+	Game.prof("ground's reader: fields", tp)
+	st.set_texture_max_size(0)
+	job.layout = layout
+	job.ms = (Time.get_ticks_usec() - t0) / 1000
+
+
+func _ground_take() -> void:
+	var job := _ground_job
+	_ground_job = {}
+	if world == null or job.world != world or not is_same(job.of, world_chunks):
+		_ground_drop(job.nodes)
+		return
+	for k in job.colors:
+		if not _colors.has(k):
+			_colors[k] = job.colors[k]
+	if job.colors.has("layer_set"):
+		_colors["layer_set"] = job.colors.layer_set
+	var i: int = job.index
+	if (job.layout as Dictionary).is_empty():
+		_ground_drop(job.nodes)
+		_chunk_bad[i] = true
+		print("scenes: chunk %d cannot be read: %s" % [int(job.chunk.scene), job.error])
+		return
+	job.layout["chunk"] = job.chunk
+	var holder := Node3D.new()
+	holder.transform = Transform3D(Basis(job.chunk.rotation), job.chunk.position)
+	world.add_child(holder)
+	var stand := 0
+	for k in (job.nodes as Array).size():
+		var n = job.nodes[k]
+		if n != null and int(job.layout.terrains[k].get("condition", -1)) <= 0:
+			holder.add_child(n)
+			stand += 1
+	_grounds[i] = {"layout": job.layout, "nodes": job.nodes, "holder": holder, "stands": stand > 0}
+	_layer_sets_join(_colors)
+	print("scenes: the ground of chunk %s stands: %d fields, read beside the worker in %d ms, %d ms after it was begun, %.0f m from the hero" % [
+		String(job.layout.get("name", "")), stand, job.ms, Time.get_ticks_msec() - int(job.t0), _chunk_dist(job.chunk, Vector2(hero.position.x, hero.position.y))])
+
+
+# Whether something of a chunk's ground is to be seen, though the rest of it has not come.
+func _ground_stands(i: int) -> bool:
+	return _grounds.has(i) and _grounds[i].stands
+
+
+func _ground_drop(nodes: Array) -> void:
+	for n in nodes:
+		if n != null and is_instance_valid(n):
+			n.free()
+
+
+func _ground_free(i: int) -> void:
+	var g: Dictionary = _grounds[i]
+	_grounds.erase(i)
+	_ground_drop(g.nodes)
+	if is_instance_valid(g.holder):
+		g.holder.queue_free()
+	_chunks_let_go = true
+
+
+# The world goes, or the view: the reader is waited for.
+func _ground_end() -> void:
+	if _ground_task >= 0:
+		Pool.take(_ground_task)
+		_ground_task = -1
+	_ground_drop(_ground_job.get("nodes", []))
+	_ground_job = {}
+	for i in _grounds.keys():
+		_ground_free(i)
+
+
+# The pictures the worker reads and writes in play: the decals' and the water's; the layers are the ground's reader's.
+func _rest_colors() -> Dictionary:
+	if not GROUND_READER:
+		return _colors
+	for k in ["decals", "decals_made"]:
+		if not _colors.has(k):
+			_colors[k] = {}
+	if not is_same(_rest.get("decals"), _colors.decals):
+		_rest = {"decals": _colors.decals, "decals_made": _colors.decals_made}
+	return _rest
+
+
 # What is read in play, each frame, in the order in which they ask for the worker.
 func _reads_tick(delta: float) -> void:
 	var tf := Time.get_ticks_usec()
+	_ground_tick()
+	tf = Game.part("the ground", tf)
 	var actors_first := _cells_last and _ground_shares()   # (the cells had it last)
 	if actors_first:
 		_late_tick(delta)
 	_stream(delta)
 	_stream_tick()
 	tf = Game.part("objects placed", tf)
+	Game.keep_for_ground(_ground_near and _ground_shares() and not chunks_hold)
+	Game.ground_asks = true
 	_chunk_stream(delta)
+	Game.ground_asks = false
 	if not actors_first:
 		_late_tick(delta)
+	Game.ground_asks = true
 	_chunk_tick()
 	_grid_tick()   # after the others: they ask for the worker first
+	Game.ground_asks = false
 	_store_tick()
 	Game.part("chunks", tf)
 
@@ -3942,6 +4118,11 @@ var _ground_turn := false      # cells or actors had the worker last
 var _cells_last := false       # of those two it was the cells
 var _grid_urgent := false      # a chunk he comes to within AHEAD_SECONDS cannot be walked yet
 var _look_urgent := false      # such a one, or one the camera may see, does not stand yet
+# He comes within this many seconds to ground that does not stand or cannot be walked, or some within BARE_NEAR of him does
+# not stand: nobody else at all has the worker (Game.keep_for_ground), not the quest, the fight or the windows either. Ours.
+var ALONE_SECONDS: float:
+	get: return Rules.num("load.ground_alone_within", 8.0)
+var _ground_near := false
 
 
 # The walk grid has work: a build, one to begin, or a chunk to lay ahead.
@@ -4487,7 +4668,7 @@ func _chunk_stream(delta: float) -> void:
 	var p := Vector2(hero.position.x, hero.position.y)
 	_chunk_far_look(delta, p)
 	# (between two reads of a chunk and with no job on the worker: nothing under way names them)
-	if _chunks_let_go and not _chunk_reading and Game.worker_free():
+	if _chunks_let_go and not _chunk_reading and Game.worker_free() and _ground_task < 0:
 		_models_let_go()
 	if _early_grid(p) or _ahead_grid():
 		return
@@ -4520,9 +4701,11 @@ var _ground_due := NOTHING_DUE
 func _ground_next(p: Vector2) -> int:
 	var best := -1
 	var best_t := INF
+	var reader := GROUND_READER
 	for i in world_chunks.size():
 		var d := _chunk_dist(world_chunks[i], p)
-		if not _chunks.has(i) and d <= CHUNK_NEAR and not _chunk_bad.has(i) and _chunk_wanted(i, p):
+		# (with the ground's reader the rest of a chunk comes once its ground is there)
+		if not _chunks.has(i) and d <= CHUNK_NEAR and not _chunk_bad.has(i) and _chunk_wanted(i, p) and (_grounds.has(i) or not reader):
 			var t := _arrival(world_chunks[i], p)
 			if t < best_t:
 				best = i
@@ -4653,10 +4836,18 @@ func _chunk_read(index: int) -> void:
 			print("scenes: chunk %d is read again %.0f s after the limit let it go: it stays now" % [int(world_chunks[index].scene), (Time.get_ticks_msec() - int(_chunk_early[index])) / 1000.0])
 		_chunk_early.erase(index)
 	_chunk_job = {"index": index, "chunk": world_chunks[index], "lod": lod, "tex": tex_max if tex_max >= 0 else Game.scene_texture_size(),
-		"t0": Time.get_ticks_msec(), "colors": _colors,   # touched by the worker alone while _chunk_reading
+		"t0": Time.get_ticks_msec(), "colors": _rest_colors(),   # touched by the worker alone while _chunk_reading
 		"devices_known": devices.known() if devices != null else {}, "known": {}, "layout": {}, "models": {}, "keys": {}, "error": "",
 		"parts": [], "on": false, "idle": 0, "turns": 0, "steps": 0, "ms": 0.0, "longest": 0.0, "longest_in": ""}
-	_chunk_job.parts.append_array(_chunk_parts_first(_chunk_job))
+	if _grounds.has(index):
+		var job := _chunk_job
+		job.layout = _grounds[index].layout
+		job.made = _grounds[index].nodes
+		job.parts.append(["layout handed over", func(_until):
+			job.parts.append_array(_chunk_parts_rest(job))
+			return true])
+	else:
+		_chunk_job.parts.append_array(_chunk_parts_first(_chunk_job))
 	_chunk_reading = _chunk_stretch()
 	if not _chunk_reading:
 		_chunk_job = {}
@@ -4786,7 +4977,8 @@ func _chunk_parts_rest(job: Dictionary) -> Array:
 				Decals.textures(one, colors.decals, colors.decals_made)
 				return true])
 	seen = {}
-	for t in layout.get("terrains", []):
+	var there: Array = job.get("made", [])      # what the ground's reader made
+	for t in (layout.get("terrains", []) if there.is_empty() else []):
 		for m in t.layers:
 			if not colors.has(m) and not seen.has(m):
 				seen[m] = true
@@ -4795,13 +4987,17 @@ func _chunk_parts_rest(job: Dictionary) -> Array:
 					return true])
 	# the ground
 	var nodes := []
+	nodes.resize((layout.get("terrains", []) as Array).size())      # each in its field's place, in whatever order they come
 	layout["terrain_nodes"] = nodes
-	for t in layout.get("terrains", []):
+	for k in nodes.size():
+		var t: Dictionary = layout.terrains[k]
+		if k < there.size() and there[k] != null:      # (_chunk_place puts it in)
+			continue
 		var field := {}
 		out.append(["ground fields", func(until: int):
 			if not _terrain_step(field, t, colors, until):
 				return false
-			nodes.append(field.node)
+			nodes[k] = field.node
 			return true])
 	# the chunk's own mesh; its actors come after it (_late_tick)
 	out.append(["models named", func(_until):
@@ -4839,7 +5035,7 @@ func _chunk_parts_rest(job: Dictionary) -> Array:
 func _chunk_place(job: Dictionary) -> void:
 	var index: int = job.index
 	var c: Dictionary = job.chunk
-	var colors: Dictionary = job.colors
+	var colors := _colors
 	var t0: int = job.t0
 	var r := [job.layout, job.models, job.error]
 	_chunk_reading = false
@@ -4848,6 +5044,15 @@ func _chunk_place(job: Dictionary) -> void:
 		_chunk_bad[index] = true
 		print("scenes: chunk %d cannot be read: %s" % [int(c.scene), r[2]])
 		return
+	if _grounds.has(index):
+		var g: Dictionary = _grounds[index]
+		_grounds.erase(index)
+		for k in (g.nodes as Array).size():
+			if g.nodes[k] != null:
+				if g.nodes[k].get_parent() != null:
+					g.nodes[k].get_parent().remove_child(g.nodes[k])
+				layout.terrain_nodes[k] = g.nodes[k]
+		g.holder.queue_free()
 	_conditions_ahead(layout)
 	if area_sound != null and is_instance_valid(area_sound) and layout.has("area_sound"):
 		area_sound.add(layout.area_sound)
@@ -4874,6 +5079,7 @@ func _chunk_place(job: Dictionary) -> void:
 		_grid_stale = true   # the walk grid next (_grid_again): the ground is seen before it is walked
 	print("scenes: chunk %s came into reach: read in %d ms (%.0f of them on the worker in %d stretches and %d jobs, the longest stretch %.0f ms: %s), placed in %d ms, %d objects wait in cells; %d chunks stand" % [
 		String(layout.get("name", "")), t1 - t0, job.ms, job.steps, job.turns, job.longest, job.longest_in, Time.get_ticks_msec() - t1, _stream_count, _chunks.size()])
+	print("scenes: the worker's other jobs since its read began: %s" % Game.jobs_told(t0, ["_chunk_stretch"]))
 	print("scenes: asked for the worker first: %s" % Game.askers_told())
 	Game.prof_dump("chunk ")
 	Game.prof_dump("scene ")
@@ -4898,7 +5104,7 @@ func add_layers(sets: Array) -> void:
 	var here := world
 	var t0 := Time.get_ticks_msec()
 	var job := {"chunk": {"scene": -1, "position": Vector3.ZERO, "rotation": Quaternion.IDENTITY}, "lod": lod,
-		"tex": tex_max if tex_max >= 0 else Game.scene_texture_size(), "colors": _colors, "devices_known": devices.known() if devices != null else {}, "known": _stream_models.duplicate(),
+		"tex": tex_max if tex_max >= 0 else Game.scene_texture_size(), "colors": _rest_colors(), "devices_known": devices.known() if devices != null else {}, "known": _stream_models.duplicate(),
 		"layout": {}, "models": {}, "keys": {}, "error": "", "parts": [], "spawn": []}
 	job.parts.append(["layers' layout", func(_until):
 		var layout: Dictionary = Game.storage.marker_sets_layout(fresh)
@@ -4992,7 +5198,8 @@ var _late_made := {}           # the job it makes them for
 func _late_add(list: Array) -> void:
 	var by := {}
 	for e in list:
-		var k := "%s@%d" % [e.key, (e.holder as Node).get_instance_id()]
+		# (by actor too: a village's people share one unseen body, 118 of them were one job of 17.7 s)
+		var k := "%s@%d@%d" % [e.key, int(e.actor), (e.holder as Node).get_instance_id()]
 		if not by.has(k):
 			by[k] = {"key": e.key, "holder": e.holder, "layout": e.layout, "all": [], "acts": {}, "at": []}
 			_late.append(by[k])
@@ -5473,6 +5680,7 @@ var _ahead_bad := {}           # those whose layout cannot be read: their look's
 func _ahead_look(p: Vector2) -> void:
 	_grid_urgent = false
 	_look_urgent = false
+	_ground_near = false
 	_ahead_due = -1
 	var best := AHEAD_SECONDS
 	var unseen := INF   # until he comes to one that can be walked and does not stand
@@ -5480,12 +5688,15 @@ func _ahead_look(p: Vector2) -> void:
 		if _chunk_bad.has(i) or _chunk_dist(world_chunks[i], p) > CHUNK_NEAR or (_chunks.has(i) and _grid_under(i)):
 			continue
 		var t := _arrival(world_chunks[i], p)
-		if not _chunks.has(i) and (t < AHEAD_SECONDS or _chunk_seen(i)):
+		var stands := _chunks.has(i) or _ground_stands(i)
+		if not stands and (t < AHEAD_SECONDS or _chunk_seen(i)):
 			_look_urgent = true
+		if (t < ALONE_SECONDS and not (stands and _grid_under(i))) or (not stands and _chunk_dist(world_chunks[i], p) < BARE_NEAR and _chunk_wanted(i, p)):
+			_ground_near = GROUND_TURNS
 		if t >= AHEAD_SECONDS:
 			continue
 		if _grid_under(i):
-			unseen = minf(unseen, t)
+			unseen = minf(unseen, t) if not stands else unseen
 			continue
 		_grid_urgent = true
 		# (not before it was looked for on the disk; one there, or that stands, has its build coming)
@@ -5642,10 +5853,13 @@ func _grid_stretch(grid_chunks: Array, begin: bool) -> bool:
 			_early_making = false
 			_store_more()
 			var swapped: bool = Game.storage.nav_swap()
+			Game.ground_asks = true
 			Game.run(func(): Game.storage.nav_let_go())   # the grid before: its 300 000 columns took the main thread 50 ms
+			Game.ground_asks = false
 			print("scenes: walk grid %s in %d ms, %.0f of them on the worker in %d stretches and %d jobs, the longest stretch %.0f ms: %s" % [
 				"for %d chunks" % _grid_info.chunks if _grid_info.chunks > 0 else "again, blockers changed with the quest",
 				Time.get_ticks_msec() - int(_grid_info.t0), _grid_info.ms, _grid_info.steps, _grid_info.turns, _grid_info.longest, r[1] if swapped else "not made"])
+			print("scenes: the worker's other jobs since the grid was begun: %s" % Game.jobs_told(int(_grid_info.t0), ["_grid_stretch"]))
 			print("scenes: asked for the worker first: %s" % Game.askers_told())
 			if _grid_info.chunks > 0:
 				_vat_scan = true
@@ -5708,7 +5922,7 @@ func _models_let_go() -> void:
 	var acts := _always_acts.duplicate()
 	var decals := {}
 	var layers := {}
-	for layout: Dictionary in _always_layouts + _chunks.values().map(func(e): return e.layout):
+	for layout: Dictionary in _always_layouts + (_chunks.values() + _grounds.values()).map(func(e): return e.layout):
 		for a in layout.get("instance_actors", PackedInt32Array()):
 			acts[a] = true
 		for m in layout.get("markers", []):
@@ -5790,6 +6004,7 @@ func _enter_tree() -> void:
 
 func _exit_tree() -> void:
 	_leaving = true
+	_ground_end()
 	Game.wait_worker()   # a read in flight uses this view and its models
 	_side_end()
 	_late_end()
@@ -6457,6 +6672,7 @@ func _ambient_add(items: Array, begins := false) -> void:
 
 func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: String) -> void:
 	var t_show := Time.get_ticks_msec()
+	_ground_end()
 	if world != null:
 		world.queue_free()
 	world = Node3D.new()
@@ -6499,6 +6715,8 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 	_ground_turn = false
 	_grid_urgent = false
 	_look_urgent = false
+	_ground_near = false
+	Game.keep_for_ground(false)
 	_store_left = false
 	_store_more()
 	_head_at = Vector2.INF

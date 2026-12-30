@@ -873,7 +873,7 @@ int main(int argc, char **argv) {
 				}
 			};
 			src.condition = [](int32_t) { return true; };
-			src.layers = [&] { return layers; };
+			src.layers = [&](size_t) { return layers; };
 			game::NavPieces pieces;
 			auto now = [] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
 			bool good = all.size() > 3;

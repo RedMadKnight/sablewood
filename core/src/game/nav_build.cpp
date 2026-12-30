@@ -123,7 +123,7 @@ void NavBuild::end_piece(bool keep) {
 	if (keep) {
 		auto &kept = pieces_->kept;   // in the place of the one it was laid instead of
 		for (size_t i = kept.size(); i-- > 0;)
-			if (in_layers_ ? bool(kept[i]->layers) : !kept[i]->layers && same_place(kept[i]->chunk, part_->chunk)) kept.erase(kept.begin() + std::ptrdiff_t(i));
+			if (in_layers_ ? kept[i]->layers == layout_ : !kept[i]->layers && same_place(kept[i]->chunk, part_->chunk)) kept.erase(kept.begin() + std::ptrdiff_t(i));
 		kept.push_back(part_);
 		if (pieces_->store && !in_layers_) pieces_->made.push_back(part_);
 	}
@@ -139,6 +139,10 @@ void NavBuild::next_chunk(bool read) {
 	layout_.reset();
 	item_ = 0;
 	stage_ = ++chunk_ < chunks_.size() ? Stage::Cells : Stage::LayersRead;
+}
+
+void NavBuild::next_group() {
+	stage_ = ++group_ < src_.layer_groups ? Stage::LayersRead : pieces_ ? Stage::Join : Stage::Done;
 }
 
 // One piece of the work; false: the stretch is over (the piece goes on in the next).
@@ -242,20 +246,25 @@ bool NavBuild::one(const std::function<bool()> &enough, const std::function<bool
 			traverse(layout_->traversals[item_++ - layout_->passages.size()]);
 		} else if (in_layers_) {
 			if (part_) end_piece(true);
-			stage_ = pieces_ ? Stage::Join : Stage::Done;
+			next_group();
 		} else next_chunk(true);
 		(in_layers_ ? ms_layers : ms_props) += since(t0);
 		return true;
 	}
 	case Stage::LayersRead:   // S9: the world's layers' props (a subzone's marker sets), at world positions
 		if (too_late()) return false;
-		layout_ = src_.layers ? src_.layers() : nullptr;
+		try {
+			layout_ = src_.layers ? src_.layers(group_) : nullptr;
+		} catch (const LayoutPause &) {
+			ms_layers += since(t0);
+			return false;
+		}
 		in_layers_ = true;
 		pos_ = {0, 0, 0}, rot_ = {0, 0, 0, 1};
 		item_ = 0;
-		stage_ = layout_ ? Stage::Ground : pieces_ ? Stage::Join : Stage::Done;
-		if (layout_ && pieces_ && take_kept(nullptr)) stage_ = Stage::Join;
-		else if (layout_) {
+		if (!layout_ || (pieces_ && take_kept(nullptr))) next_group();
+		else {
+			stage_ = Stage::Ground;
 			if (pieces_) begin_piece();
 			shown_.clear();
 			for (auto &in : layout_->instances) shown_.push_back(holds(in.condition));

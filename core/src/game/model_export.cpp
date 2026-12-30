@@ -642,7 +642,7 @@ Appearance load_appearance(SnoStore &st, const TypeDefs &defs, int32_t id, Bytes
 	return Appearance::from_record(id, e ? e->name : std::string(), rr.read_record(*rec, st.record_format_hash(id)));
 }
 
-uint32_t texture_max_size = 0;
+thread_local uint32_t texture_max_size = 0;
 std::array<std::array<uint8_t, 3>, 3> hero_hair_color{{{32, 15, 4}, {45, 22, 6}, {82, 46, 20}}};  // 002DarkBrown, root, mid, tip (HAIR_STOPS)
 SkinTint hero_skin_tint;
 HeroLooks hero_looks;

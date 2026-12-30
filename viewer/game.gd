@@ -26,7 +26,7 @@ var busy: bool:
 		if _busy and not wanted and OS.get_thread_caller_id() == OS.get_main_thread_id():
 			wanted = true
 			_note_asker()
-		return _busy
+		return _busy or _kept_from_others()
 	set(on):
 		_busy = on
 var _busy := false
@@ -849,6 +849,9 @@ func run(work: Callable, done: Callable = Callable()) -> bool:
 		return false
 	wanted = false
 	_job_from = _asked_from(1)
+	_job_t = Time.get_ticks_msec()
+	if not ground_asks:
+		_kept_since = _job_t
 	busy = true
 	busy_changed.emit(true)
 	_thread = Thread.new()
@@ -872,7 +875,10 @@ func run(work: Callable, done: Callable = Callable()) -> bool:
 func run_soon(asker: Node, work: Callable, done: Callable = Callable()) -> void:
 	while is_instance_valid(asker) and not asker.is_queued_for_deletion() and not run(work, done):
 		wanted = true
-		await first_turn
+		if _busy:
+			await first_turn
+		else:      # (kept for the ground: no job's end may come)
+			await get_tree().process_frame
 
 
 ## A request that was refused (`ask` runs something and asks for itself again when it is refused): run again as soon as the
@@ -887,14 +893,72 @@ func ask_again(asker: Node, ask: Callable, every := 0.5) -> void:
 			if not is_instance_valid(asker) or asker.is_queued_for_deletion():
 				return
 			wanted = true
-			await first_turn
+			if _busy:
+				await first_turn
+			else:
+				await get_tree().process_frame
 	if is_instance_valid(asker) and not asker.is_queued_for_deletion():
 		ask.call()
 
 
 # `busy` turned round, without asking for the worker's turn.
 func worker_free() -> bool:
-	return not _busy
+	return not _busy and not _kept_from_others()
+
+
+# ---- the worker kept for the ground ----
+# While the hero comes to ground that does not stand (scenes.gd _ground_near) the worker is busy to all but the ground's own
+# work, between its jobs too: one job of others there held a chunk back for 17 s. For KEPT_S at the most: then one job of
+# others is let in, whoever comes first, and it is kept again. Ours.
+var KEPT_S: float:
+	get: return Rules.num("load.ground_alone_s", 4.0)
+const KEPT_STALE := 1000       # ours, ms: whoever keeps it says so each frame; no word this long and it is anybody's
+var ground_asks := false       # who asks now is the ground (scenes.gd _reads_tick)
+var _kept := false
+var _kept_since := 0           # ms: since then no job of others was let in
+var _kept_told := 0            # ms: the last word
+
+
+func _kept_from_others() -> bool:
+	if not _kept or ground_asks or OS.get_thread_caller_id() != OS.get_main_thread_id():
+		return false
+	var now := Time.get_ticks_msec()
+	return now - _kept_told < KEPT_STALE and now - _kept_since < KEPT_S * 1000.0
+
+
+func keep_for_ground(on: bool) -> void:
+	var now := Time.get_ticks_msec()
+	_kept_told = now
+	if on == _kept:
+		return
+	_kept = on
+	if on:
+		_kept_since = now
+	elif not _busy:      # those refused meanwhile wait for a job's end
+		first_turn.emit()
+		busy_changed.emit(false)
+
+
+# The worker's last jobs: [who gave it, ms when it began, ms it took], for the log.
+const JOBS_KEPT := 300
+var _jobs := []
+var _job_t := 0
+
+
+## What the worker did since `from` (ms) but for the jobs of the functions `mine`: who had it, how often and for how long,
+## the longest first.
+func jobs_told(from: int, mine: Array) -> String:
+	var by := {}
+	for j in _jobs:
+		if int(j[1]) + int(j[2]) < from or mine.any(func(f): return String(j[0]).ends_with(" " + f)):
+			continue
+		var e: Array = by.get_or_add(j[0], [0, 0, 0])
+		e[0] += 1
+		e[1] += int(j[2])
+		e[2] = maxi(e[2], int(j[2]))
+	var keys := by.keys()
+	keys.sort_custom(func(x, y): return by[x][1] > by[y][1])
+	return "nobody" if keys.is_empty() else ", ".join(keys.slice(0, 8).map(func(k): return "%s x%d %d ms (longest %d)" % [k, by[k][0], by[k][1], by[k][2]]))
 
 
 # Waits until the worker's job in flight has ended (its `done` still comes, deferred). A view that
@@ -952,6 +1016,9 @@ func _finish(result, done: Callable) -> void:
 	_thread = null
 	var whose := _job_from      # (whoever takes the worker below puts his own there)
 	busy = false
+	_jobs.append([whose, _job_t, Time.get_ticks_msec() - _job_t])
+	if _jobs.size() > JOBS_KEPT:
+		_jobs.pop_front()
 	first_turn.emit()
 	busy_changed.emit(false)
 	if done.is_valid():

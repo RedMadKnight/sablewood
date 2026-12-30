@@ -1460,7 +1460,7 @@ static void test_nav_build() {
 		src.scene = [&](int32_t) { return scene; };
 		src.collision = [&](int32_t a) -> const std::vector<game::CollisionMesh> & { return solids[a]; };
 		src.condition = [](int32_t c) { return c != 9; };
-		src.layers = [&] { return scene; };
+		src.layers = [&](size_t) { return scene; };
 		return game::NavBuild(std::move(chunks), std::move(src));
 	};
 	auto whole = build(), parts = build();
@@ -1677,7 +1677,8 @@ static void test_nav_pieces() {
 	}
 	auto over = std::make_shared<game::SceneLayout>();
 	things(*over, 100, 30);
-	std::shared_ptr<const game::SceneLayout> layers = over;
+	std::vector<std::shared_ptr<const game::SceneLayout>> layers{over};
+	bool pauses = false, paused = false;   // a group's read gives up once before it is there
 	bool nine = false;
 	game::NavPieces pieces;
 	auto build = [&](const std::vector<int> &which, bool whole) {
@@ -1694,7 +1695,12 @@ static void test_nav_pieces() {
 		src.scene = [&](int32_t s) { return scenes[s]; };
 		src.collision = [&](int32_t a) -> const std::vector<game::CollisionMesh> & { return solids[a]; };
 		src.condition = [&](int32_t c) { return c != 9 || nine; };
-		src.layers = [&] { return layers; };
+		src.layer_groups = layers.size();
+		if (!layers.empty())
+			src.layers = [&](size_t g) {
+				if (pauses && (paused = !paused)) throw game::LayoutPause();
+				return layers[g];
+			};
 		return game::NavBuild(std::move(chunks), std::move(src), whole ? nullptr : &pieces);
 	};
 	// builds both; the parts laid anew must be as many as `laid`
@@ -1723,9 +1729,30 @@ static void test_nav_pieces() {
 	nine = true;
 	CHECK(alike({3, 4, 5}, 4));              // a condition holds now: whatever asked for it is laid again
 	CHECK(alike({3, 4, 5}, 0));
-	layers = std::make_shared<game::SceneLayout>(*over);
+	{
+		auto more = std::make_shared<game::SceneLayout>(), last = std::make_shared<game::SceneLayout>();
+		things(*more, 100, 20), things(*last, 100, 20);
+		layers.push_back(more);
+		CHECK(alike({3, 4, 5}, 1));          // more layers: those there stay
+		CHECK(alike({3, 4, 5}, 0));
+		layers.push_back(last);
+		CHECK(alike({3, 4, 5, 2}, 2, 1e-6));  // more and a chunk, a stretch at a time
+		layers.pop_back(), layers.pop_back();
+	}
+	layers = {std::make_shared<game::SceneLayout>(*over)};
 	CHECK(alike({3, 4, 5}, 1));              // other layers
-	layers = nullptr;
+	{
+		layers = {over, layers[0]};
+		auto whole = build({3, 4, 5}, true);
+		whole.step();
+		pauses = true;
+		auto parts = build({3, 4, 5}, false);
+		int n = 0;
+		while (!parts.step(1000) && n < 100) ++n;
+		pauses = false;
+		CHECK(n == 2 && whole.take()->same(*parts.take()));   // each group's read gave up once
+	}
+	layers.clear();
 	CHECK(alike({3, 4, 5}, 0));              // none
 	CHECK(pieces.kept.size() == 3 && pieces.bytes() > 0);
 	{
