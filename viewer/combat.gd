@@ -103,6 +103,8 @@ func anim_sets(actor: int) -> Array:
 # {} when no set names the power.
 func power_clip(actor: int, power: int, weapon_classes := [], female := false) -> Dictionary:
 	var first := {}
+	var best := {}
+	var best_at := weapon_classes.size()
 	for set_id in anim_sets(actor):
 		var s := _rec(set_id)
 		for e in s.get("ptPowerEntryList", []):
@@ -114,12 +116,54 @@ func power_clip(actor: int, power: int, weapon_classes := [], female := false) -
 			if anim <= 0:
 				continue
 			var found := {"anim": anim, "set": set_id, "weapon_classes": s.get("ptWeaponClasses", [])}
-			for wc in weapon_classes:
-				if (found.weapon_classes as Array).has(float(wc)) or (found.weapon_classes as Array).has(int(wc)):
-					return found
+			for i in best_at:      # (the classes in the order asked)
+				if (found.weapon_classes as Array).has(float(weapon_classes[i])) or (found.weapon_classes as Array).has(int(weapon_classes[i])):
+					best = found
+					best_at = i
+					break
 			if first.is_empty():
 				first = found
-	return first
+	return best if not best.is_empty() else first
+
+
+# The classes an anim set may name (ptWeaponClasses) for what is in the two hands, the best first: the reading of
+# core/src/game/actor.cpp wardrobe_pose (docs/10 "The pair's class").
+static func hand_classes(main: int, off: int) -> Array:
+	if main == 0 and off == 0:
+		return [0]
+	var shield := off in [14, 15, 16]
+	if main == 0:
+		return [16, 14, 15] if shield else [25]
+	if off == 0:
+		return [main]
+	if shield:
+		return [14 if off == 16 else off, 28, 14, 15, main]
+	if off in [31, 32]:
+		return [30 if main == 2 else 27 if main == 8 else 26, 26, 30, 27, main]
+	return [9, 29, main]
+
+
+# The clips by key (AnimKey_Run ...) of the actor's sets made for these classes, the best class first; those with none are not in it.
+func held_clips(actor: int, keys: Array, weapon_classes: Array, female: bool) -> Dictionary:
+	var out := {}
+	for wc in weapon_classes:
+		for set_id in anim_sets(actor):
+			var s := _rec(set_id)
+			var classes: Array = s.get("ptWeaponClasses", [])
+			if int(s.get("eActorMountType", -1)) != -1 or not (classes.has(float(wc)) or classes.has(int(wc))):
+				continue
+			for e in s.get("ptPowerEntryList", []):
+				if not (e is Dictionary):
+					continue
+				var key := String(storage.sno_info(_sno(e.get("snoPower"))).get("name", ""))
+				if not keys.has(key) or out.has(key):
+					continue
+				var anim := _sno(e.get("snoFemaleOverrideAnim")) if female else -1
+				if anim <= 0:
+					anim = _sno(e.get("snoAnim"))
+				if anim > 0:
+					out[key] = anim
+	return out
 
 
 # When a clip's blow lands and when its actor is free again, from the animation's own marks:

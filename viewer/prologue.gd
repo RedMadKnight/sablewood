@@ -920,6 +920,7 @@ func _setup_things() -> void:
 	var dress := func(_slot := "", _thing := {}):
 		if view.hero != null and view.hero.get("model") != null:
 			InventoryLook.follow(Game.storage, int(view.play_actor), inventory, view.hero.model, Game.run, func():   # read on the one worker
+				view.take_in_hand(view.hero.model.get_meta("in_hands", [0, 0]))
 				if bag != null and bag.is_open():
 					bag.set_model(view.hero.model))
 	inventory.slot_changed.connect(dress)

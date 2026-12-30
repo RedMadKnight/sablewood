@@ -11,6 +11,15 @@ var _pairs := PackedInt32Array()  # source bone, target bone, ...
 var _native = ClassDB.instantiate("SwPose") if ClassDB.class_exists("SwPose") else null   # sw_pose.h: the same loop, null with an older library
 
 
+# Whether an add-on with bones of its own is moved by the model's: a flail's are its chain's, and the hero has none of them
+# (45 of the 821 things the barbarian may hold); such a thing hangs at its hardpoint as one without bones.
+static func shares(from: Skeleton3D, to: Skeleton3D) -> bool:
+	for b in to.get_bone_count():
+		if from.find_bone(to.get_bone_name(b)) >= 0:
+			return true
+	return false
+
+
 func setup(from: Skeleton3D, to: Skeleton3D) -> int:
 	source = from
 	target = to

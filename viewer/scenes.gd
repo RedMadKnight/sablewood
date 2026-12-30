@@ -2728,6 +2728,60 @@ func _bar_try(is_busy: bool) -> void:
 		_bar_wanted = null
 
 
+## What he holds now, by weapon class (main hand, off hand): his gait, his stand, his blow, his evade and the bar's skills are
+## those of the anim sets made for it. Without this he ran with the bare hands' clips whatever he held.
+var _hero_hands := [0]
+var _hands_wanted = null
+func take_in_hand(classes: Array) -> void:
+	var want := Combat.hand_classes(int(classes[0]) if classes.size() > 0 else 0, int(classes[1]) if classes.size() > 1 else 0)
+	if hero == null or not Rules.flag("look.clips_by_weapon", true) or (want == _hero_hands and _hands_wanted == null):
+		return
+	_hands_wanted = want
+	if not Game.busy_changed.is_connected(_hands_try):
+		Game.busy_changed.connect(_hands_try)
+	_hands_try(Game.busy)
+
+
+func _hands_try(is_busy: bool) -> void:
+	if is_busy or _hands_wanted == null or hero == null:
+		return
+	var want: Array = _hands_wanted
+	var powers := bar_powers()
+	if Game.run(func(): return _hands_read(want, powers), func(got): _hands_apply(want, powers, got)):
+		_hands_wanted = null
+
+
+# On the worker.
+func _hands_read(want: Array, powers: Array) -> Dictionary:
+	var fight := Combat.new(Game.storage)
+	var clips := {}
+	var basic: Dictionary = fight.hero_attack(play_actor, want)
+	var woman := bool(basic.get("female", false))
+	var by_key := {"AnimKey_Neutral": "idle", "AnimKey_Run": "run", Combat.KEY_STUNNED: "stunned"}
+	var of: Dictionary = fight.held_clips(play_actor, by_key.keys(), want, woman)
+	for key in of:
+		clips[by_key[key]] = Game.storage.animation_clip(int(of[key]), _hero_app)
+	if int(basic.get("anim", -1)) > 0:
+		clips["attack"] = Game.storage.animation_clip(int(basic.anim), _hero_app)
+	var evade: Dictionary = fight.hero_evade(play_actor, _hero_app, want)
+	if not evade.is_empty():
+		clips["evade"] = evade
+	_hero_hands = want      # (before the bar: _bar_read asks for it)
+	return {"clips": clips, "basic": basic, "bar": _bar_read(powers), "names": of}
+
+
+func _hands_apply(want: Array, powers: Array, got) -> void:
+	if hero == null or not (got is Dictionary):
+		return
+	hero.set_clips(got.clips)
+	if not (got.basic as Dictionary).is_empty():
+		_hero_basic = got.basic
+		hero.basic_attack = got.basic
+	if bar_powers() == powers:
+		_bar_apply(powers, got.bar)
+	print("play: in his hands the classes %s: clips %s, speed %.2f" % [want, got.names, hero.speed])
+
+
 # On the worker: the uses and clips of the powers, by slot.
 func _bar_read(powers: Array) -> Dictionary:
 	var fight := Combat.new(Game.storage)
@@ -2741,7 +2795,7 @@ func _bar_read(powers: Array) -> Dictionary:
 		if pw <= 0:
 			uses.append({})
 			continue
-		var use: Dictionary = fight.hero_skill(play_actor, pw)
+		var use: Dictionary = fight.hero_skill(play_actor, pw, 0, _hero_hands)
 		if use.is_empty():
 			use = {"power": pw, "name": String(Game.storage.sno_info(pw).get("name", str(pw))), "unusable": "its record gives no use"}
 		elif int(use.get("anim", -1)) <= 0:

@@ -1331,7 +1331,7 @@ func _hold(body: Node3D, hardpoints: Array, held: Array, keyed := false) -> void
 			continue
 		var scene := doc.generate_scene(state)
 		var own := scene.find_children("*", "Skeleton3D", true, false)
-		if not own.is_empty() and (own[0] as Skeleton3D).get_bone_count() > 3:
+		if not own.is_empty() and (own[0] as Skeleton3D).get_bone_count() > 3 and PoseFollowerScript.shares(skeleton, own[0]):
 			body.add_child(scene)
 			var follow = PoseFollowerScript.new()
 			scene.add_child(follow)
