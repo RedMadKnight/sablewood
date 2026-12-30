@@ -1840,14 +1840,29 @@ func _face(a: Dictionary, m: Vector3) -> void:
 
 
 # M9: walkers pushed out of each other, of resting actors and of the hero.
+# Those nobody sees (unseen_rest.gd) are pushed by turns, each in every UNSEEN_TURNS-th frame, by as much as those frames took.
+const UNSEEN_TURNS := 5      # ours
+var _turn := 0
+var _turns_dt := []
+
 func _separate(dt: float) -> void:
-	var k := minf(1.0, dt * 8.0)
+	_turn = (_turn + 1) % UNSEEN_TURNS
+	_turns_dt.append(dt)
+	if _turns_dt.size() > UNSEEN_TURNS:
+		_turns_dt.pop_front()
+	var k_seen := minf(1.0, dt * 8.0)
+	var k_unseen := minf(1.0, _turns_dt.reduce(func(s, x): return s + x, 0.0) * 8.0)
 	if _where.other(actors):
 		_look_where()   # some came or went since the frame's work began
 	for n in actors.size():
 		var a: Dictionary = actors[n]
 		if not a.walk or a.held or a.has("crossing") or not (a.node as Node3D).visible:   # held: a cutscene drives it (S9 G6); hidden: G8
 			continue
+		var k := k_seen
+		if not a.get("leading", false) and _unseen.unseen(a):
+			if n % UNSEEN_TURNS != _turn:
+				continue
+			k = k_unseen
 		var node: Node3D = a.node
 		var push := _pushed(n)
 		# a leading person is not held up by the hero: he is the one who steps aside (hero.gd)

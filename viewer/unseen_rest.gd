@@ -10,30 +10,44 @@
 # Those who wait are looked at only when the camera has moved by "actors.unseen_look_m" or turned by "actors.unseen_look_deg"
 # since they last were, or after "actors.unseen_look" seconds; one shown or hidden meanwhile at once. 350 looked at in each
 # frame took 3.6 ms of it. In between only the others are gone through (_up), and those who have a fight, begun or not.
+# While the camera only goes along (less than "actors.unseen_jump_m" since the last look, no turn), such a look is
+# spread over SHARES frames: 350 at once took 9 to 14 ms of one frame in every other while the hero ran.
 # All of it ours.
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
-const LOOK_EACH := 0.5        # s: how often the list of those with a clip is made anew
+const SHARES := 4
+const LOOK_EACH := 0.5        # s: how often the list of those with a clip is made anew while actors come and go
+const LIST_EACH := 2.0        # s: and else
 
 var resting := 0              # how many rest now, of `of` (frame_report.gd's reader, checks)
 var of := 0
 var _all := {}                # player -> {a, player, rests, waits, each, from, clip, speed, at, turned}
 var _look := 0.0
+var _listed_n := -1           # the actors it was made of
+var _listed_last = null
 var _clock := 0.0             # s of play: a clip owes the time since its `from`
 var _looked := -INF
 var _cam_at := Transform3D.IDENTITY
+var _part_at := Vector3.ZERO  # where it was as the last look, whole or by shares, began
 var _cam: Camera3D = null
 var _up := []                 # the players looked at in every frame
 var _up_whole := true         # all of them are to be looked at in the next one
+var _round := []              # of those who wait, the ones still to be looked at in the look under way
+var _round_at := Vector3.ZERO # where the camera was as it began
+var _round_part := 0          # how many of them in a frame
+var _again := false           # another look is due after it
 var _turned := {}             # those shown or hidden since the last tick
 
 
 func tick(actors: Array, viewport: Viewport, dt: float) -> void:
 	_clock += dt
 	_look -= dt
-	if _look <= 0.0:
+	var last = actors.back() if not actors.is_empty() else null
+	if _look <= 0.0 and (actors.size() != _listed_n or not is_same(last, _listed_last) or _look <= LOOK_EACH - LIST_EACH):
 		_look = LOOK_EACH
+		_listed_n = actors.size()
+		_listed_last = last
 		_list(actors)
 	var each := Rules.num("actors.unseen_each", 0.2)
 	var margin := Rules.num("actors.unseen_margin", 4.0)
@@ -43,13 +57,14 @@ func tick(actors: Array, viewport: Viewport, dt: float) -> void:
 	var may_wait := Rules.flag("actors.unseen_wait", true)
 	var all_looked := _all_looked(cam, planes.is_empty())
 	var whole := all_looked or _up_whole or not _turned.is_empty()
-	var looked: Array = _all.keys() if whole else _up
+	var share := _share(all_looked)
+	var looked: Array = _all.keys() if whole else _up if share.is_empty() else _up.filter(func(k): return not share.has(k)) + share.keys()
 	of = _all.size()
 	resting = of - looked.size()
 	var due := []
 	for key in looked:
 		var e: Dictionary = _all[key]
-		if e.waits and not all_looked and not _turned.has(key) and not _fights(e.a):
+		if e.waits and not all_looked and not share.has(key) and not _turned.has(key) and not _fights(e.a):
 			resting += 1
 			continue
 		if not is_instance_valid(e.player) or not is_instance_valid(e.a.node):
@@ -92,6 +107,9 @@ func tick(actors: Array, viewport: Viewport, dt: float) -> void:
 			else:
 				due.append(e)
 	_turned.clear()
+	for key in share:      # one who waits no more is looked at in every frame from now on
+		if not whole and not _all[key].waits and not _up.has(key):
+			_up.append(key)
 	if whole:
 		_up = looked.filter(func(k): return not _all[k].waits or _all[k].a.has("fight"))
 		_up_whole = false
@@ -105,20 +123,52 @@ func tick(actors: Array, viewport: Viewport, dt: float) -> void:
 			break
 
 
+## Whether nobody sees the actor (one with no clips counts as seen).
+func unseen(a: Dictionary) -> bool:
+	var e = _all.get(a.get("player"))
+	return e != null and e.rests
+
+
 static func _fights(a: Dictionary) -> bool:
 	var f = a.get("fight")
 	return f != null and not (f.get("state", "idle") in ["idle", "home", "dead"])
 
 
-# Whether those who wait are looked at in this frame: the camera is another or elsewhere, or it is time.
+# Those of the waiting whose turn it is in this frame, {} when none is to be looked at or all are.
+func _share(all_looked: bool) -> Dictionary:
+	if all_looked:
+		_round = []
+		_again = false
+		return {}
+	if _round.is_empty() and _again:
+		_again = false
+		_round = _all.keys().filter(func(k): return _all[k].waits)
+		_round_at = _part_at
+		_round_part = ceili(_round.size() / float(SHARES))
+	var out := {}
+	while not _round.is_empty() and out.size() < _round_part:
+		var k = _round.pop_back()
+		if _all.has(k):
+			out[k] = true
+	return out
+
+
+# Whether all those who wait are looked at in this frame: the camera is another, turned or far from where it was at the last
+# such look. Where it is only elsewhere, or it is time, they are looked at by shares (_share).
 func _all_looked(cam: Camera3D, no_picture: bool) -> bool:
 	var at := cam.global_transform if cam != null else Transform3D.IDENTITY
-	if not no_picture and cam == _cam and _clock - _looked < Rules.num("actors.unseen_look", 0.25) \
-			and at.origin.distance_to(_cam_at.origin) < Rules.num("actors.unseen_look_m", 0.5) \
-			and at.basis.z.angle_to(_cam_at.basis.z) < deg_to_rad(Rules.num("actors.unseen_look_deg", 1.0)):
-		return false
+	if not no_picture and cam == _cam and at.basis.z.angle_to(_cam_at.basis.z) < deg_to_rad(Rules.num("actors.unseen_look_deg", 1.0)):
+		if _clock - _looked < Rules.num("actors.unseen_look", 0.25) and at.origin.distance_to(_part_at) < Rules.num("actors.unseen_look_m", 0.5):
+			return false
+		var jump := Rules.num("actors.unseen_jump_m", 2.0)
+		if at.origin.distance_to(_part_at) < jump and (_round.is_empty() or at.origin.distance_to(_round_at) < jump):
+			_again = true
+			_looked = _clock
+			_part_at = at.origin
+			return false
 	_cam = cam
 	_cam_at = at
+	_part_at = at.origin
 	_looked = _clock
 	return true
 
