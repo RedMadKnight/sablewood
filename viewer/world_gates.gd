@@ -258,7 +258,11 @@ static func arrival(ways: Dictionary, from: int, to: int, entrance: int, holds: 
 ## CSD_Scos_Hills_WeepingCairns_Exit, in the Wailing Hills, a portal under the condition Generic_Never and beside it the
 ## start 11164. HYPOTHESIS: one who leaves the dungeon in a phase that waits for the area the door stands in comes out there.
 const DOOR_REACH := 8.0      # ours: how far a door's start stands from it (2.5 m there)
-static func back_door(storage, sets: Array, inside: int, outer: int, areas: Array) -> Vector3:
+## HYPOTHESIS: a portal that looks for the start 171 is the far side's: the sets so called are the exits
+## (CSD_Scos_Eldhaime_Ruins_Exit 534643, CSD_Step_MtCivo_TempleoftheTriune_Exit, CMP_Naha_GatesOfTheNecropolis_Tunnel1_Exit),
+## the fronts look for 172 or none. One who leaves by the room the quest has him leave by (`far`: rooms() FAR) comes out there.
+const FAR_START := 171
+static func back_door(storage, sets: Array, inside: int, outer: int, areas: Array, far := false) -> Vector3:
 	var out := blank()
 	var read := {}
 	for x in sets:
@@ -271,6 +275,9 @@ static func back_door(storage, sets: Array, inside: int, outer: int, areas: Arra
 			var at: Vector3 = s.position
 			if at.distance_to(p.position) > DOOR_REACH:
 				continue
+			if far and int(p.get("entrance_to_find", 0)) == FAR_START:
+				print("gates: world %d has its far door at %s" % [inside, at.snapped(Vector3.ONE * 0.1)])
+				return at
 			if chunks.is_empty():
 				chunks = storage.world_layout(outer).get("chunks", [])
 			var area := area_on_grid(storage, chunks, at)
@@ -494,10 +501,12 @@ static func pick_areas(world_name: String, names: Dictionary) -> Array:
 ## 2. at the point of the layer another callback of the same phase names (1072731:2 beside 577907:11), else at that marker.
 ## 3. in the middle of the room the world ends in (end_room), when it is no bigger than a cell and the quest names this world
 ##    for it: QST_Naha_Teganze01_Cellar_Contents, 1957866, the ghosts and the trigger of quest 1478607, phase 246.
+##    Before 2.: in the middle of the room whose layer goes by the set's own name (twin_sets).
 ## It is turned as the point is (in 1. so that the actor looks as the point does), to the nearest quarter turn of the room:
 ## the trigger of 578414, 12 m wide, then lies across the passage from the room's first half to Elias' chamber.
 ## Its markers join `d.markers`; `d.set_places` {marker set: Transform3D} says where its foes are put down (prologue.gd).
 const PLACE_POINT := 41245      # MarkerLocation
+const START_POINT := 314        # Start_Location_0
 static func place_sets(storage, d: Dictionary, quests: Array) -> void:
 	var places := {}
 	d["set_places"] = places
@@ -522,6 +531,9 @@ static func place_sets(storage, d: Dictionary, quests: Array) -> void:
 			for ms in mine:
 				if mine[ms] or not beside.is_empty():
 					(loose.get_or_add(ms, []) as Array).append_array(beside)
+	var rooms_of := _twin_places(storage, d, quests)
+	for ms in rooms_of:
+		loose.get_or_add(ms, [])
 	if loose.is_empty():
 		return
 	var points := []        # {key, set, groups, xf}
@@ -545,6 +557,9 @@ static func place_sets(storage, d: Dictionary, quests: Array) -> void:
 					var turn := _quarter((p.xf as Transform3D).basis.get_euler().z - (m.xf as Transform3D).basis.get_euler().z, p.room)
 					xf = Transform3D(turn, (p.xf as Transform3D).origin - turn * (m.xf as Transform3D).origin)
 					why = "its %d is of a group with %s" % [m.sno, p.key]
+		if xf == null and rooms_of.has(ms):
+			xf = rooms_of[ms]
+			why = "in the room whose layer has its name"
 		if xf == null:
 			for k in loose[ms]:
 				for p in points:
@@ -564,7 +579,7 @@ static func place_sets(storage, d: Dictionary, quests: Array) -> void:
 		print("gates: the marker set %d (%s) stands at %s: %s (OURS)" % [ms, storage.sno_info(ms).get("name", ""), (xf as Transform3D).origin.snapped(Vector3.ONE * 0.1), why])
 		for m in own:
 			if m.sno > 0:
-				d.markers["%d:%d" % [ms, m.id]] = {"position": (xf as Transform3D) * (m.xf as Transform3D).origin, "sno": m.sno, "name": String(storage.sno_info(m.sno).get("name", ""))}
+				d.markers["%d:%d" % [ms, m.id]] = {"position": (xf as Transform3D) * (m.xf as Transform3D).origin, "sno": m.sno, "name": String(storage.sno_info(m.sno).get("name", "")), "to_come": true}      # (not put down yet)
 
 
 # The turn about the height nearest to `yaw` that is a quarter turn of a room turned by `room`.
@@ -625,6 +640,86 @@ static func _set_scene(storage, ms: int, world: int) -> int:
 		return -1
 	var here := Array(its).filter(func(s): return _tiles_of(storage, world).has(s))
 	return -1 if here.is_empty() else int(here.max())
+
+
+## The sets of no scene that go by the name of a layer of the world's tiles: [[the layer, its scene, the set, the set's
+## record], ...]. "Cave_Flooded_FLEX_POI_BossRoom (CSD_Hawe_Marsh_SnakeDen_BossRoom)", 720937, and the set
+## CSD_Hawe_Marsh_SnakeDen_BossRoom, 731333, with the snake queen and the box of quest 598875; the two have one label too.
+## 60 sets have such a layer; HYPOTHESIS: they are put down in that room.
+static var _twins := {}      # world -> them
+static var _twin_names = null   # [[the layer, the set], ...] of all scenes
+static func twin_sets(storage, world: int) -> Array:
+	if not _twins.has(world):
+		var out := []
+		if _twin_names == null:
+			var plain := {}
+			var layers := []
+			for e in storage.toc_entries(24):
+				var n := String(e.name)
+				if n.ends_with(")"):
+					layers.append([n, int(e.id)])
+				else:
+					plain[n] = int(e.id)
+			_twin_names = []
+			for l in layers:
+				var its: int = plain.get((l[0] as String).get_slice(" (", (l[0] as String).get_slice_count(" (") - 1).trim_suffix(")"), -1)
+				if its > 0:
+					_twin_names.append([l[1], its])
+		if storage.has_method("dungeon_tiles"):
+			for l in _twin_names:
+				var of := tile_scenes(storage, [l[0]], world)
+				if not of.is_empty() and _tiles_of(storage, world).has(int(of[0])):
+					out.append([l[0], int(of[0]), l[1], JSON.parse_string(storage.record_json(l[1]))])
+		_twins[world] = out
+	return _twins[world]
+
+
+static func _has_actor(record, actor: int) -> bool:
+	return record is Dictionary and record.get("tMarkerSet") is Array \
+		and (record.tMarkerSet as Array).any(func(m): return m is Dictionary and _sno(m.get("snoname")) == actor)
+
+
+## The actors a quest's record names (snoActor), into {actor: true}.
+static func _actors_of(x, into: Dictionary) -> void:
+	if x is Dictionary:
+		if _sno(x.get("snoActor")) > 0:
+			into[_sno(x.snoActor)] = true
+		for v in x.values():
+			_actors_of(v, into)
+	elif x is Array:
+		for v in x:
+			_actors_of(v, into)
+
+
+## The sets of no scene that name a quest's actor and whose room stands: {set: the room's middle, turned as the room is}.
+static func _twin_places(storage, d: Dictionary, quests: Array) -> Dictionary:
+	var out := {}
+	var asked := {}
+	for q in quests:
+		_actors_of(q, asked)
+	for t in twin_sets(storage, int(d.world)):
+		for c in d.chunks:
+			if int(c.scene) & 0xffffff != t[1] or out.has(t[2]):
+				continue
+			var label := _label_of(JSON.parse_string(storage.record_json(int(t[0]))))
+			var place := int(c.scene) >> 24
+			if label != 0 and not (d.get("labels", {}) as Dictionary).has(label) and not (place > 0 and label in d.get("own_labels", {}).get(place, PackedInt64Array())):
+				continue      # (the room stands, but without that layer)
+			if not _set_markers(t[3]).any(func(m): return asked.has(m.sno)):
+				continue
+			# (its floor is as high as the point of the room's own nearest to its middle: 3.2 m under the tile's zero there)
+			var cells: Vector2i = c.get("cells", Vector2i.ONE)
+			var middle := Vector3(cells.x, cells.y, 0) * CELL / 2.0
+			var best := INF
+			for m in storage.scene_layout(int(c.scene)).get("markers", []):
+				var p: Vector3 = m.position
+				var far := Vector2(p.x - middle.x, p.y - middle.y).length()
+				if int(m.sno) in [START_POINT, PLACE_POINT] and far < best:
+					best = far
+					middle.z = p.z
+			var turn := Basis((c.get("rotation", Quaternion.IDENTITY) as Quaternion).normalized())
+			out[t[2]] = Transform3D(turn, (c.position as Vector3) + turn * middle)
+	return out
 
 
 ## The sets of a name of their own that belong to the tiles of `world`: [[set, its scene, its record as text], ...].
@@ -778,6 +873,7 @@ static func _label_of(marker_set) -> int:
 ## else where he comes in. OURS: the order and the sides are ways the quest tells, no record says them outright.
 static func rooms(storage, world: int, ids: Array) -> Array:
 	var visits := []     # [set, marker, opened]; [group, its number] for a place told by an actor group
+	var leads := {}      # set -> [the events that lead on by its markers]
 	var world_name := String(storage.sno_info(world).get("name", "")).to_lower()
 	for id in ids:
 		var q = JSON.parse_string(storage.record_json(int(id)))
@@ -803,10 +899,12 @@ static func rooms(storage, world: int, ids: Array) -> Array:
 						for m in f.get("pMessageFilter", []):
 							if m is Dictionary and m.get("tMarkerHandle") is Dictionary and _sno(m.tMarkerHandle.get("snoMarkerSet")) > 0:
 								visits.append([_sno(m.tMarkerHandle.snoMarkerSet), int(m.tMarkerHandle.get("nID", -1)), int(mm.get("eEventType", -1)) == EVENT_USED])
+								if not (cs.get("ptLink", []) as Array).is_empty():
+									leads.get_or_add(_sno(m.tMarkerHandle.snoMarkerSet), []).append(int(mm.get("eEventType", -1)))
 							elif m is Dictionary and m.get("gbidActorGroup") is String and int(mm.get("eEventType", -1)) in GROUP_PLACES:
 								visits.append(["group", String(m.gbidActorGroup).hex_to_int()])
-							elif m is Dictionary and _sno(m.get("snoActor")) > 0 and int(mm.get("eEventType", -1)) in [10, 11, 32, 78]:
-								visits.append(["actor", _sno(m.snoActor)])
+							elif m is Dictionary and _sno(m.get("snoActor")) > 0 and int(mm.get("eEventType", -1)) in [0, 10, 11, 32, 51, 78]:
+								visits.append(["actor" if int(mm.eEventType) in [10, 11, 32, 78] else "foe", _sno(m.snoActor)])
 							elif m is Dictionary and _sno(m.get("snoQuest")) > 0 and int(mm.get("eEventType", -1)) == EVENT_SMALL_DONE:
 								var hall := small_room(storage, _sno(m.snoQuest), world_name)
 								if hall > 0:
@@ -853,10 +951,24 @@ static func rooms(storage, world: int, ids: Array) -> Array:
 	for r in out:
 		if _by_portal_alone(storage, world, int(r[0])):
 			r[1] = int(r[1]) | APART
+		if String(storage.sno_info(int(r[0])).get("name", "")).to_lower().contains("entrance"):
+			var by := []
+			for i in visits.size():
+				if keys[i] == "%d:%d" % [int(r[0]), int(r[3])]:
+					by.append_array(leads.get(visits[i][0], []))
+			if not by.is_empty() and by.all(func(e): return e in COMES):
+				r[1] = int(r[1]) | FAR
 	return out
 
 
 const APART := 16   # added to a room's side in (SwStorage.dungeon_layout)
+## An entrance tile that the quest goes on by the hero's coming to, and by nothing else there, is the one he leaves by:
+## Pale_Scos_S_Entrance_01 with the layer "(EldhaimeRuinsExit)" (532967), Cave_Mine_E_Entrance_POI_OldMines_01 with the
+## trigger Quest_FracPeaks_GV_OldMines_Exit (480289). Of the eight quests that name such a tile the others have people there or
+## things that lead nowhere, and their layers are called "_Entrance" and "_Intro" (605054, 574680). HYPOTHESIS. dungeon.h lays
+## it as the far end when it is one of a pool of entrances.
+const FAR := 32
+const COMES := [52, 60]
 const PLAIN_START := 172   # the entrance name of a tile set's plain starts (Frac_Pine_*_Entrance_01)
 
 ## Whether one comes to and leaves the tile `scene` by portals within world `world`: it holds a start with an entrance
@@ -946,7 +1058,9 @@ static func _group_visits(storage, world: int, visits: Array) -> Array:
 		var sets: Array = _group_layers.get(v[1], []).filter(func(s): return pool.has(s[1])) if v[0] == "group" else []
 		if sets.is_empty():      # in a set of a name of its own ("..._BPMS"), told by the group or by the actor
 			var word: String = "\"0x%08x\"" % int(v[1]) if v[0] == "group" else str(v[1])
-			sets = own_sets(storage, world).filter(func(s): return String(s[2]).contains(word))
+			sets = own_sets(storage, world).filter(func(s): return String(s[2]).contains(word)) if v[0] != "foe" else []
+			if sets.is_empty() and v[0] != "group":      # in the set that goes by the name of a room's layer
+				sets = twin_sets(storage, world).filter(func(s): return _has_actor(s[3], v[1]))
 		if sets.is_empty():
 			continue
 		var known := sets.filter(func(s): return scenes.has(s[1]))
@@ -1139,12 +1253,22 @@ static func label_hash(name: String) -> int:
 ## the first start marker of any tile.
 static func entry(d: Dictionary) -> Vector3:
 	var any := Vector3.INF
+	var by_way := false      # (the start of a tile that holds a way out as well: 920739 of the Heart of the Moors, not the fight's own)
 	for s in d.get("starts", []):
 		if String(s.role) == "entrance":
 			return s.position
-		if any == Vector3.INF:
+		var way: bool = (d.get("portals", []) as Array).any(func(p): return int(p.get("scene", -1)) == int(s.get("scene", -2)) and int(p.get("world_to_choose", -1)) == WORLD_CAME_FROM)
+		if any == Vector3.INF or (way and not by_way):
 			any = s.position
+			by_way = way
 	return any
+
+
+## Whether a way out stands in the room the quest leaves by (rooms() FAR), and that room is not the way in.
+static func far_way(d: Dictionary, g: Dictionary) -> bool:
+	var n := int(g.get("scene", 0)) >> 24
+	var its: Array = d.get("rooms", [])
+	return n > 0 and n <= its.size() and (int(its[n - 1][1]) & FAR) != 0 and String(g.get("role", "")) == "exit"
 
 
 ## The level areas whose volumes hold `p` (volumes overlap: a room's own inside its floor's).

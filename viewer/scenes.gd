@@ -7073,6 +7073,7 @@ static func _no_small_shadows(root: Node) -> int:
 	return n
 
 
+var _hazes := {}                     # material -> what IgcMat.volume_data says of it (under _layer2_lock)
 var _layer2_lock := Mutex.new()      # two threads make models at once (_side_go)
 func _layered_snow(scene: Node, up: Basis) -> int:
 	_layer2_lock.lock()
@@ -7090,6 +7091,8 @@ func _snow_known(scene: Node) -> bool:
 			if m == null or not m.resource_name.begins_with("material_"):
 				continue
 			var id := int(m.resource_name.trim_prefix("material_"))
+			if m.albedo_texture == null and not Game.var_known("volume_%d" % id):
+				return false
 			var is_one: int = Game.flag_known("directional_blend_%d" % id)
 			if is_one < 0 or (is_one == 1 and not Game.var_known("layer2n_%d" % id)):
 				return false
@@ -7107,6 +7110,16 @@ func _layered_snow_on(scene: Node, up: Basis) -> int:
 			if m == null or not m.resource_name.begins_with("material_") or m.next_pass != null:
 				continue
 			var id := int(m.resource_name.trim_prefix("material_"))
+			if m.albedo_texture == null:
+				if not _hazes.has(id):
+					_hazes[id] = Game.kept_var("volume_%d" % id, func(): return IgcMat.volume_data(Game.storage, id))
+				var haze: Dictionary = _hazes[id]
+				if not haze.is_empty():
+					var hm := IgcMat.volume_material(haze, mi.mesh.get_aabb())
+					hm.resource_name = m.resource_name
+					mi.mesh.surface_set_material(i, hm)
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					continue
 			if not _layer2.has(id):
 				_layer2[id] = _layer2_material(id, up)
 			if _layer2[id] != null:

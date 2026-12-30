@@ -134,7 +134,11 @@ static func read(st, layouts: Array, p_world := -1, known := {}) -> Dictionary:
 # A marker of an actor group: the barrier of a boss's fight, or anything else. (Only an actor of eActorType 4 is asked for.)
 static func _barrier(st, m: Dictionary, b: Dictionary, xf: Transform3D, shown_if: Array, known: Dictionary, out: Array) -> void:
 	var actor := _sno(m.snoname)
-	if int(b.get("eActorType", -1)) != Barriers.SERVER_PROP:
+	if not (int(b.get("eActorType", -1)) in [Barriers.SERVER_PROP, Barriers.GIZMO]):
+		return
+	# (a door with an own condition or one quests keep shut is theirs: quest_doors.gd)
+	var gz := _first(b.get("ptActorGizmoData"))
+	if int(b.get("eActorType", -1)) == Barriers.GIZMO and (_sno(_first(gz.get("ptGizmoConditionData")).get("snoGizmoCondition")) > 0 or int(_first(gz.get("ptMarkerBaseGizmoData")).get("fQuestRestricted", 0)) != 0):
 		return
 	if not known.has(actor):
 		known[actor] = Barriers.read_actor(st, actor)

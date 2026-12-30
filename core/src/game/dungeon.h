@@ -87,6 +87,7 @@ struct Room {
 	int variant = 0;
 	bool apart = false;   // one comes there by a portal alone: it stands by itself, joined to nothing
 	std::vector<std::pair<int, int>> beside;   // cells beyond it, from its corner, where its layer has things standing: floor is wanted there
+	bool far = false;     // the quest comes to it to leave by it: of a pool of entrances it is the far end, not the way in
 };
 
 struct Layout {
@@ -398,6 +399,97 @@ private:
 		return -1;
 	}
 
+	// Whether a tile is one of a pool of entrances (and no pool of rooms holds it as well: 2139534 of 2404968).
+	bool of_entrances(size_t k) const {
+		return t_[k].role == Role::Entrance && std::none_of(t_.begin(), t_.end(), [&](const Tile &o) { return o.id == t_[k].id && o.role != Role::Entrance; }) &&
+			std::count_if(t_.begin(), t_.end(), [&](const Tile &o) { return o.pool == t_[k].pool && o.id != t_[k].id; }) > 0;
+	}
+
+	// A dungeon of a few rooms and nothing between them (522988, the Heart of the Moors: the thicket one comes into, the
+	// way out of it and the ground of the fight): the rooms are parts of one place, put together so that each opening
+	// meets another's and none is left. HYPOTHESIS: no field says that they belong together; the three there fit in one way
+	// alone. Of the ways they fit the one with the quest's rooms, then with the most, then by chance. A room that fits
+	// none (another make of one that stands) is left out. False when no two fit so.
+	bool join_rooms(Layout &l, const std::vector<size_t> &any, Rng &rng) const {
+		std::vector<size_t> rooms;
+		for (size_t k : any)
+			if (t_[k].mask && std::none_of(rooms.begin(), rooms.end(), [&](size_t o) { return t_[o].id == t_[k].id; })) rooms.push_back(k);
+		for (int n = int(rooms.size()); n > 1; --n) std::swap(rooms[size_t(n - 1)], rooms[size_t(rng.below(n))]);
+		auto asked = [&](size_t k) -> const Room * {
+			for (auto &r : p_.rooms)
+				if (p_.must && r.tile == t_[k].id) return &r;
+			return nullptr;
+		};
+		Layout best;
+		std::pair<int, size_t> best_of{0, 1};
+		int left = 20000;   // ours: places tried
+		// the first opening of what stands that meets nothing; false when all meet, `bad` when one meets a wall
+		auto open = [&](const Layout &x, size_t &at, int &side, bool &bad) {
+			bool found = false;
+			for (size_t n = 0; n < x.placed.size(); ++n)
+				for (int s = 0; s < 4; ++s) {
+					const Tile &t = t_[x.placed[n].tile];
+					if (!(t.mask & bit_of_side(s))) continue;
+					int oi, oj, a, b;
+					door(t, x.placed[n].i, x.placed[n].j, s, oi, oj, a, b);
+					auto it = x.cell_owner.find({oi, oj});
+					if (it == x.cell_owner.end()) {
+						if (!found) at = n, side = s, found = true;
+						continue;
+					}
+					const Placed &q = x.placed[size_t(it->second)];
+					int bi, bj, qi, qj;
+					if (!(t_[q.tile].mask & bit_of_side(opposite(s)))) bad = true;
+					else if (door(t_[q.tile], q.i, q.j, opposite(s), bi, bj, qi, qj), bi != a || bj != b) bad = true;
+				}
+			return found;
+		};
+		std::function<void(const Layout &)> go = [&](const Layout &x) {
+			if (--left < 0) return;
+			size_t at = 0;
+			int side = 0;
+			bool bad = false;
+			const bool more = open(x, at, side, bad);
+			if (bad) return;
+			if (!more) {
+				std::pair<int, size_t> is{0, x.placed.size()};
+				for (auto &p : x.placed) is.first += asked(p.tile) != nullptr;
+				if (is.second > 1 && is > best_of) best_of = is, best = x;
+				return;
+			}
+			int oi, oj, a, b;
+			door(t_[x.placed[at].tile], x.placed[at].i, x.placed[at].j, side, oi, oj, a, b);
+			const int s = opposite(side);
+			for (size_t k : rooms) {
+				const Tile &t = t_[k];
+				if (!(t.mask & bit_of_side(s)) || std::any_of(x.placed.begin(), x.placed.end(), [&](const Placed &p) { return p.tile == k; })) continue;
+				const int seg = t.exit_seg[size_t(s)];
+				const int i = s == XM ? oi : s == XP ? oi - t.w + 1 : oi - seg, j = s == YM ? oj : s == YP ? oj - t.h + 1 : oj - seg;
+				if (!free_rect(x, i, j, t.w, t.h)) continue;
+				Layout y = x;
+				put(y, t_, k, i, j);
+				go(y);
+			}
+		};
+		for (size_t k : rooms) {
+			Layout x;
+			put(x, t_, k, 0, 0);
+			go(x);
+		}
+		size_t wanted = 0;
+		for (size_t k : any) wanted += asked(k) != nullptr;
+		if (best.placed.empty() || (wanted && !best_of.first)) return false;
+		best.notes = l.notes;
+		for (auto &p : best.placed)
+			if (auto r = asked(p.tile)) p.variant = r->variant;
+		best.notes.push_back("rooms that fit together: " + std::to_string(best.placed.size()) + " of " + std::to_string(rooms.size()));
+		surround(best, rng);
+		check(best);
+		best.ok = best.bad_joints == 0 && best.open_exits == 0;
+		if (best.ok) l = best;
+		return best.ok;
+	}
+
 	Layout attempt(uint64_t seed) const {
 		Rng rng(seed);
 		Layout l;
@@ -418,12 +510,12 @@ private:
 		if (ent.empty() && p_.must)
 			for (size_t k = 0; k < t_.size(); ++k)
 				if (t_[k].role == Role::Entrance) ent.push_back(k);
-		// (the first room, when it is one of a pool of entrances; one alone in its pool is a room called so)
-		if (p_.must && !p_.rooms.empty())
-			for (size_t k = 0; k < t_.size(); ++k)
-				if (t_[k].role == Role::Entrance && t_[k].id == p_.rooms[0].tile &&
-					std::count_if(t_.begin(), t_.end(), [&](const Tile &o) { return o.pool == t_[k].pool; }) > 1)
-					ent = {k};
+		// (a room of the quest's that is one of a pool of entrances, unless it is the one he leaves by; one alone in its pool
+		// is a room called so)
+		if (p_.must)
+			for (size_t n = p_.rooms.size(); n-- > 0;)
+				for (size_t k = 0; k < t_.size(); ++k)
+					if (t_[k].id == p_.rooms[n].tile && !p_.rooms[n].far && of_entrances(k)) ent = {k};
 		if (ent.empty()) {
 			for (Role r : {Role::Filler, Role::Poi, Role::Arena, Role::Transition})
 				for (size_t k : of(r, 1, 1))
@@ -435,6 +527,7 @@ private:
 			std::vector<size_t> any;
 			for (size_t k = 0; k < t_.size(); ++k)
 				if (t_[k].role != Role::Perimeter) any.push_back(k);
+			if (any.size() > 1 && of(Role::Filler).empty() && join_rooms(l, any, rng)) return l;
 			if (any.size() == 1 || (!any.empty() && of(Role::Filler).empty())) {
 				size_t one = any[size_t(rng.below(int(any.size())))];
 				const Room *asked = nullptr;   // (the quest's own, with the room's layers)
@@ -530,6 +623,7 @@ private:
 		};
 		std::vector<std::pair<int, size_t>> beside;  // [order, path cell] of the rooms put beside the main path
 		std::vector<Own> own_ends, own_cells, apart;
+		auto far = [&](const Own &o) { return o.room.far && of_entrances(o.k); };
 		if (p_.must) {
 			auto add = [&](size_t k, const Room &r, int order = -1) {
 				(r.apart ? apart : t_[k].exits() == 1 || t_[k].w > 1 || t_[k].h > 1 ? own_ends : own_cells).push_back({k, r, order});
@@ -590,6 +684,13 @@ private:
 						std::rotate(own_ends.begin() + long(n), own_ends.begin() + long(n) + 1, own_ends.end());
 						break;
 					}
+			// (the one he leaves by, where no boss is the end)
+			if (want != Role::Boss && !own_ends.empty() && t_[own_ends.back().k].role != Role::Boss)
+				for (size_t n = 0; n + 1 < own_ends.size(); ++n)
+					if (far(own_ends[n]) && in_zone(own_ends[n].k, zone_at(l, pi, pj))) {
+						std::swap(own_ends[n], own_ends.back());
+						break;
+					}
 			if (want != Role::Boss && !own_ends.empty()) {
 				if (attach_own(l, link, own_ends.back(), pi, pj, rng) < 0) {
 					l.notes.push_back("no room for its own end room");
@@ -610,6 +711,7 @@ private:
 				bool more = false;
 				for (auto &o : own_cells) more |= p_.ordered && own.order >= 0 && o.order > own.order;
 				size_t at = 1 + size_t(rng.below(more ? std::max(1, (int(path.size()) - 2) / 2) : int(path.size()) - 2));
+				if (far(own)) at = std::max(at, path.size() - 1 - path.size() / 3);   // (the last third)
 				if (big_out >= 0) {   // (among the cells of its own set)
 					std::vector<size_t> fit;
 					for (size_t c = 1; c + 1 < path.size(); ++c)
@@ -893,7 +995,13 @@ private:
 			l.placed.push_back({k, kv.first.first, kv.first.second});
 		}
 
-		// 6. perimeter tiles around everything (they have no real exits: not checked as joints)
+		surround(l, rng);
+		check(l);
+		l.ok = l.bad_joints == 0 && l.open_exits == 0;
+	}
+
+	// 6. perimeter tiles around everything (they have no real exits: not checked as joints)
+	void surround(Layout &l, Rng &rng) const {
 		if (p_.perimeter) {
 			auto per = of(Role::Perimeter, 1, 1);
 			if (!per.empty()) {
@@ -922,9 +1030,6 @@ private:
 				}
 			}
 		}
-
-		check(l);
-		l.ok = l.bad_joints == 0 && l.open_exits == 0;
 	}
 
 	// Every exit of every non-perimeter tile must open onto a tile with the opposite exit on the

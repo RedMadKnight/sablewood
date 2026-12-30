@@ -1257,6 +1257,9 @@ void test_pathfind() {
 			for (auto *f : {&t, &plate}) CHECK(two.add_surface(*f, {0, 0, 0}, {0, 0, 0, 1}));
 			for (auto *f : {&t, &plate}) CHECK(two.add_terrain(*f, {0, 0, 0}, {0, 0, 0, 1}));
 			CHECK(two.standable(0, 0, 2) && two.standable(4, 4, 4) && !two.standable(4, 4, 2) && two.standable(2, 2, 2));
+			// ground the game draws nothing of is none, alone in its scene too
+			game::NavGrid hole;
+			CHECK(hole.add_terrain(plate, {0, 0, 0}, {0, 0, 0, 1}) && !hole.standable(2, 2, 4) && hole.standable(3, 3, 4));
 		}
 		// S8 M3: on open ground a smoothed path is about as long as the straight line
 		{
@@ -1318,6 +1321,18 @@ void test_pathfind() {
 			for (int y = 0; y < 64; ++y) wall.free[size_t(y * 64 + 8)] = 0;
 			game::NavGrid g7({wall});
 			CHECK(!g7.standable(8, 8, 1) && g7.open_passage({0, 0, 1}, {0.25f, 1, 1}, {4.25f, 4, 0.5f}, {0, 0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0, 1}, 1, 0.25f) > 0 && g7.standable(8, 8, 1));
+		}
+		// W6t2: a box 3 m thick on a slope leaves the slope as it is, and lays a floor where there is none
+		{
+			game::SceneTerrain slope = t;
+			for (int j = 0; j < 9; ++j)
+				for (int i = 0; i < 9; ++i) slope.raw[size_t(j * 9 + i)] = (1.0f + 0.5f * float(i)) / game::terrain_unit;   // 1 to 5 m
+			game::NavGrid g8, g9;
+			CHECK(g8.add_terrain(slope, {0, 0, 0}, {0, 0, 0, 1}) && g9.add_terrain(slope, {0, 0, 0}, {0, 0, 0, 1}));
+			const bool bank = g8.standable(3, 4, 5) || g8.standable(3, 4, 6);
+			CHECK(bank && g8.open_passage({0, 0, 3}, {1.5f, 1.5f, 3}, {2, 2, 1.5f}, {0, 0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0, 1}, 1, 0.25f) == 0);
+			CHECK(g8.fingerprint() == g9.fingerprint());
+			CHECK(g8.open_passage({0, 0, 3}, {1.5f, 1.5f, 3}, {20, 20, 1.5f}, {0, 0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0, 1}, 1, 0.25f) > 0 && g8.standable(40, 40, 3));
 		}
 		// W6t: a door whose box reaches 4 m under it (a town's gate) stands on its own place, 3 m up here
 		CHECK(w.open_passage({0, 0, 0}, {0.25f, 1, 4}, {2, 6, 3}, {0, 0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0, 1}, 1, 0.25f) > 0);
@@ -1990,6 +2005,50 @@ static void test_dungeon_rooms() {
 		one.rooms = {{800, 0, 0, 1}};
 		Layout l = Generator({hall}, one).run(1);
 		CHECK(l.ok && l.placed.size() == 1 && l.placed[0].variant == 1);
+	}
+	// a named one of a pool of entrances: the way in, wherever the quest names it; the far end when he leaves by it
+	{
+		Params q;
+		q.rooms = {{300, 0, 0, 1}, {204, 0, 0, 2}};
+		for (bool far : {false, true}) {
+			q.rooms[1].far = far;
+			std::vector<Tile> its(tiles.begin(), tiles.begin() + 21);
+			for (auto &t : its) t.must = false;
+			need_tiles(its, {300, 204});
+			for (uint64_t seed = 1; seed <= 8; ++seed) {
+				Layout l = Generator(its, q).run(seed);
+				size_t at = 0;
+				for (size_t n = 0; n < l.placed.size(); ++n)
+					if (l.placed[n].variant == 2) at = n;
+				CHECK(l.ok && l.placed[at].variant == 2 && its[l.placed[at].tile].id == 204 && (at > 0) == far);
+				CHECK(its[l.placed[0].tile].pool == 2);
+				if (far) CHECK(std::abs(l.placed[at].i) + std::abs(l.placed[at].j) > 1);
+			}
+		}
+	}
+	// rooms that are parts of one place, with no tiles between them (522988): put together by the openings that meet; one that
+	// fits none is left out, and where none fit one stands alone
+	{
+		auto room = [](int32_t id, int mask, int w, int h, std::array<int, 4> seg) {
+			Tile t;
+			t.id = id, t.name = "p" + std::to_string(id), t.mask = mask, t.w = w, t.h = h, t.exit_seg = seg, t.pool = id, t.must = true;
+			return t;
+		};
+		std::vector<Tile> place{room(1, 5, 2, 1, {0, 0, 0, 1}), room(2, 8, 2, 2, {0, 0, 1, 0}), room(3, 2, 3, 3, {0, 2, 0, 0})};
+		Params q;
+		q.rooms = {{3, 0, 0, 1}};
+		for (uint64_t seed = 1; seed <= 8; ++seed) {
+			Layout l = Generator(place, q).run(seed);
+			std::map<int32_t, std::pair<int, int>> at;
+			for (auto &pl : l.placed) at[place[pl.tile].id] = {pl.i, pl.j};
+			CHECK(l.ok && l.placed.size() == 3 && l.joints == 4 && l.open_exits == 0 && l.bad_joints == 0);
+			CHECK(at[2].first == at[1].first && at[2].second == at[1].second + 1 && at[3].first == at[1].first - 3 && at[3].second == at[1].second - 2);
+		}
+		place.push_back(room(4, 8, 1, 1, {0, 0, 0, 0})), place.back().mask = 15;
+		CHECK(Generator(place, q).run(1).placed.size() == 3);
+		place.erase(place.begin());
+		Layout l = Generator(place, q).run(1);
+		CHECK(l.ok && l.placed.size() == 1 && place[l.placed[0].tile].id == 3 && l.placed[0].variant == 1);
 	}
 	// three rooms with an exit on every side: the ways the path has not at them are opened
 	{

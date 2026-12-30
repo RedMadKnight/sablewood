@@ -364,6 +364,11 @@ func _ready() -> void:
 	c.gain(st.xp_to_next(1))
 	_say(hero.level == 2 and arena.life_of(fresh) == st.actor_life(monster_actor, 2) and arena.life_of(hurt_one) == l1, "after the hero's level 2: an unhurt monster's life %.1f -> %.1f (level 2's: %.1f), a wounded one keeps %.1f of %.1f" % [
 		l1, arena.life_of(fresh), st.actor_life(monster_actor, 2), float(hurt_one.life), float(hurt_one.life_max)])
+	# a boss's life: the record's own number (Lilith 60), else the rule (Andariel's record says nothing: 4.75)
+	var plain: float = st.health_base * float(st._rows.get(10, {}).get("flMonsterHPScalar", 1.0))
+	var own := [st.own_share(4.75, 4.75), st.own_share(30.0, 4.75), st.own_share(0.0, 1.33)]
+	_say(own == [0.0, 30.0, 0.0] and is_equal_approx(st.actor_life(420318, 10), plain * 30.0) and is_equal_approx(st.blow_share(420318), 1.0),
+		"a boss lives 30 plain monsters' lives: %s, Andariel %.0f, a plain one %.0f" % [own, st.actor_life(420318, 10), plain])
 	(fresh.node as Node3D).visible = false
 	(hurt_one.node as Node3D).visible = false
 	hero.level = st.level_cap() - 1

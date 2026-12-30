@@ -717,8 +717,20 @@ func _path_goes(dt: float) -> void:
 	_post(9, {"marker": who, "string": String(there.to)})
 
 
-# the quest mark follows a leading person
+# the quest mark follows a leading person, and one the phase sends somewhere ("follow Donan", 577819, phase 118): it stood
+# where he had set out from till he was there
+var _walk_marks := {}      # the walker's marker -> where the mark over him was last put
 func _follow_led() -> void:
+	for who in _walkers:
+		var a: Dictionary = _walkers[who]
+		if not is_instance_valid(a.get("node")) or not markers.has(who):
+			continue
+		var i := indicators.find(_walk_marks.get(who, markers[who].position))
+		if i < 0:      # (the marks were set anew meanwhile)
+			i = indicators.find(markers[who].position)
+		if i >= 0:
+			indicators[i] = (a.node as Node3D).position
+			_walk_marks[who] = indicators[i]
 	if _led_uid == current and current >= 0 and not _led.is_empty() and is_instance_valid(_led.node) and not indicators.is_empty():
 		indicators = [(_led.node as Node3D).position]
 
@@ -827,19 +839,28 @@ func _sent_to(cb: Dictionary) -> Array:
 # OURS (the game's server walks them): each such person sets out as the phase begins. The event is posted when they are
 # there; where no way leads there, or nobody stands at the marker, when the hero is (_process).
 var _walkers := {}      # the person's marker -> the actor on their way
-func _send(uid: int) -> void:
-	_walkers = {}
+var _unsent := 0.0      # seconds till those who did not stand there yet are looked for again (0: nobody is missing)
+func _send(uid: int, again := false) -> void:
+	if not again:
+		_walkers = {}
+		_walk_marks = {}
+	_unsent = 0.0
 	if hero == null or hero.get("ambient") == null:
 		return
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			var to := _sent_to(cb)
-			if to.is_empty() or _walkers.has(to[0]) or not markers.has(to[0]) or not markers.has(to[1]):
+			if to.is_empty() or _walkers.has(to[0]) or not markers.has(to[0]) or not markers.has(to[1]) \
+					or (again and int(counts.get(int(cb.dwUID), 0)) > 0):
 				continue
 			var who: String = to[0]
 			var place: String = to[1]
 			var a: Dictionary = hero.ambient.actor_at(markers[who].position, LED_MARKER)
 			var dest: Vector3 = markers[place].position
+			if a.is_empty():      # (after a saved game is loaded the people come later than the phase)
+				_unsent = 1.0
+				if again:
+					continue
 			if a.is_empty() or not hero.ambient.lead(a, dest):
 				print("quest: phase %d: %s does not walk to %s, %s" % [uid, who, place, "nobody stands there" if a.is_empty() else "no way"])
 				continue
@@ -1135,14 +1156,14 @@ func _group_place(uid: int) -> Vector3:
 
 
 # Where the one stands whom a talk names by his actor alone, when a layer has him: the abbot's journal in his library
-# (447920, phase 309: 462038 of 831538). The nearest to the hero; one who follows him needs no place.
+# (447920, phase 309: 462038 of 831538), or whom the hero is to come near (598875, phase 57: the box in the snakes' den). The nearest to the hero; one who follows him needs no place.
 func _talker_place(uid: int) -> Vector3:
 	var best := Vector3.INF
 	var from: Vector3 = hero.position if hero != null else Vector3.ZERO
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			var actor := _actor_of(cb)
-			if not (int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in TALKS) or actor <= 0 or _marker_of(cb) != "" or not allowed(cb) or actor in followers_named():
+			if not (int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in TALKS + [51]) or actor <= 0 or _marker_of(cb) != "" or not allowed(cb) or actor in followers_named():
 				continue
 			for k in markers:
 				if int(markers[k].get("sno", -1)) == actor and (best == Vector3.INF or from.distance_squared_to(markers[k].position) < from.distance_squared_to(best)):
@@ -1200,6 +1221,21 @@ func _want_things(uid: int) -> void:
 
 
 signal thing_wanted(actor: int, at: Vector3)     # it is to be seen there
+
+
+## The actors whose fall the phases right after `uid` wait for, and its own: what is to be read before they are called.
+func foes_ahead(uid: int) -> Array:
+	var out := []
+	var todo := [uid]
+	for cs in phases.get(uid, {}).get("arCallbackSets", []):
+		for l in cs.get("ptLink", []):
+			todo.append(int(l.get("dwDestinationPhaseUID", -1)))
+	for u in todo:
+		for cs in phases.get(u, {}).get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 0 and _actor_of(cb) > 0 and not (_actor_of(cb) in out):
+					out.append(_actor_of(cb))
+	return out
 
 
 # Whether a used thing without a marker is what a small quest leaves behind: the phase comes after one that waited for that
@@ -1337,6 +1373,7 @@ var _message_waits := false
 
 func _own_doing(uid: int) -> bool:
 	var any := false
+	var places := []      # shown places of this world to be reached: 1 for each had, else 0
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			if int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in OWN_DOINGS:
@@ -1348,7 +1385,12 @@ func _own_doing(uid: int) -> bool:
 						and _place_groups(cb).all(func(g): return group_living(g).is_empty()):
 					continue
 				any = true
-	return not any
+			elif int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [52, 60] \
+					and markers.has(_marker_of(cb)) and allowed(cb):
+				places.append(mini(1, int(counts.get(int(cb.dwUID), 0))))
+	# Where nothing else is shown than a place to come to, the message is told there: "talk to Donan in the cathedral"
+	# (577813, phase 8) passed 1.1 km away. 37 phases of 30 quests are so.
+	return not any and (places.is_empty() or 1 in places)
 
 
 # A callback may be shown in place of another one (unk_9c1ea4f: the other's dwUID). Of the 3750 quests' phases some 190
@@ -1899,7 +1941,7 @@ func _want_monsters(uid: int) -> void:
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			var type := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
-			if (type in TALKS or type in USES) and int(counts.get(int(cb.dwUID), 0)) == 0:
+			if (type in TALKS or type in USES or type == 51) and int(counts.get(int(cb.dwUID), 0)) == 0:
 				_want_speaker(uid, cb, amb)
 			if type != 0 or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
 				continue
@@ -1937,7 +1979,7 @@ func _want_speaker(uid: int, cb: Dictionary, amb) -> void:
 		return
 	_monsters_asked[key] = true
 	for k in markers:
-		if int(markers[k].get("sno", -1)) == actor:
+		if int(markers[k].get("sno", -1)) == actor and not markers[k].get("to_come", false):
 			return
 	if followers_named().has(actor):
 		return
@@ -3023,6 +3065,10 @@ func _process(_dt: float) -> void:
 		return
 	var at: Vector3 = hero.position
 	_phase_time += _dt
+	if _unsent > 0.0:
+		_unsent -= _dt
+		if _unsent <= 0.0:
+			_send(current, true)
 	if _time_told():
 		return
 	_look51 = 0.25 if _look51 <= 0.0 else _look51 - _dt

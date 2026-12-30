@@ -139,7 +139,9 @@ SceneTerrain terrain_of(const Value &hf, const Value &marker, const Bytes &paylo
 	// row length: measured on sections 10, 18 and 32 wide); a field leaves out the cells outside its
 	// outline (a building's floor: 321 of the inn's 768 cells). Kept only when every section's list
 	// reads as triangles inside one cell each; otherwise the whole grid is drawn, as before.
-	if (auto ia = hf.find("arIndices"); ia && !t.water) {
+	// A water surface the same: its sections over dry ground have no triangles at all (the snakes' den, 402938: a
+	// 32 m sheet 3.5 m over the arena has water in part of its sections only, and hid the whole fight).
+	if (auto ia = hf.find("arIndices"); ia) {
 		int64_t ioff = ia->find("external_offset") ? ia->find("external_offset")->as_int(-1) : -1;
 		int64_t isize = ia->find("external_size") ? ia->find("external_size")->as_int(0) : 0;
 		bool ok = ioff >= 0 && isize > 0 && size_t(ioff + isize) <= payload.size();

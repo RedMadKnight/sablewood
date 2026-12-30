@@ -1,0 +1,81 @@
+extends SceneTree
+## The rooms of the worlds of tiles that quests lead through (docs/11_dungeons.md): rooms that are parts of one place are put
+## together, a named entrance tile is the way in or, where the quest has him leave by it, the far end; from the start a way leads
+## to the quest's markers, to every way out and back; the far door comes out by its own place in the outer world. No window.
+##   godot --headless --path . --script res://viewer/checks/check_dungeon_rooms.gd -- <game folder> <definitions.json> [<world>:<quest>,<quest>]...
+const SEEDS := [1, 2, 3]
+# world -> [quests, [the tile he comes in by, -1: any], [the tile he leaves by, -1: none], how many tiles at least]
+const CASES := {
+	522988: [[553271, 553237], 920739, -1, 3], 522993: [[532967], -1, 490265, 10], 480669: [[485695], 402971, -1, 5],
+	551995: [[574680], 412822, -1, 5], 594267: [[605054], 142830, -1, 5], 587909: [[567862, 588362], 142830, -1, 5], 479002: [[480289], -1, -1, 5]}
+var _fails := 0
+
+
+func _say(ok: bool, what: String) -> void:
+	print("check: %s %s" % ["ok  " if ok else "FAIL", what])
+	_fails += int(not ok)
+
+
+func _init() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	await process_frame
+	var a := OS.get_cmdline_user_args()
+	var s = ClassDB.instantiate("SwStorage")
+	if a.size() < 2 or not s.open(a[0]) or not s.load_definitions(a[1]):
+		print("check: FAIL <game folder> <definitions.json>")
+		quit(1)
+		return
+	var Gates = load("res://viewer/world_gates.gd")
+	var HeroWay = load("res://viewer/hero_way.gd")
+	var view = load("res://viewer/scenes.gd").new()
+	var cases := CASES
+	if a.size() > 2:
+		cases = {}
+		for x in a.slice(2):
+			cases[int(x.get_slice(":", 0))] = [Array(x.get_slice(":", 1).split(",")).map(func(q): return int(q)), -1, -1, 1]
+	for w in cases:
+		var ids: Array = cases[w][0]
+		var rooms: Array = Gates.rooms(s, w, ids)
+		var handles := {}
+		for q in ids:
+			Gates._handles(JSON.parse_string(s.record_json(q)), handles)
+		for sd in SEEDS:
+			var d: Dictionary = Gates.read_tiles(s, w, sd, 10, handles.keys(), rooms)
+			var name := "world %d, seed %d" % [w, sd]
+			_say(d.ok and d.chunks.size() >= int(cases[w][3]), "%s: %d tiles (%s)" % [name, d.chunks.size(), d.note])
+			var first := -1      # the tile the start stands in
+			for x in d.starts:
+				if (x.position as Vector3).distance_to(d.start) < 0.01:
+					first = int(x.scene) & 0xffffff
+			_say(int(cases[w][1]) < 0 or first == int(cases[w][1]), "%s: he comes in at tile %d" % [name, first])
+			var far: Array = d.portals.filter(func(p): return Gates.far_way(d, p)).map(func(p): return int(p.scene) & 0xffffff)
+			_say(far == ([] if int(cases[w][2]) < 0 else [int(cases[w][2])]) and not (first in far), "%s: the way out on the far side: %s" % [name, far])
+			var mine: Array = d.chunks.map(func(c): return (c as Dictionary).duplicate())
+			view._walk_masks(mine, mine.map(func(c): var l: Dictionary = s.scene_layout(int(c.scene)); return {"name": l.get("name", ""), "tile": l.get("tile"), "grid": l.get("grid", 96.0), "chunk": c}))
+			s.nav_build(mine, PackedInt32Array())
+			var goals := {}
+			for k in d.markers:
+				if (handles.get(int(String(k).get_slice(":", 0)), {}) as Dictionary).has(int(String(k).get_slice(":", 1))):
+					goals[k] = d.markers[k].position
+			for p in d.portals:
+				if int(p.world_to_choose) == Gates.WORLD_CAME_FROM:
+					goals["way out %d:%d" % [int(p.scene) & 0xffffff, int(p.id)]] = p.position
+			var from = s.nav_stand(d.start, 12)
+			var none := []
+			for k in goals:
+				# (to within 3 m of the place itself: the ground nearest to it may be the top of a wall; back from where that ends)
+				var there: PackedVector3Array = HeroWay.search(s, from, goals[k], 3.0, true).path if from != null else PackedVector3Array()
+				if there.is_empty() or there[-1].distance_to(goals[k]) > 4.0 or HeroWay.search(s, there[-1], from, 3.0, true).path.is_empty():
+					none.append(k)
+			_say(none.is_empty(), "%s: a way to the %d places and back%s" % [name, goals.size(), "" if none.is_empty() else ", none for %s" % [none]])
+	view.free()
+	if a.size() == 2:
+		# (the set 531756 stands in the outer world, with the far door of 522993 as a prefab)
+		var at: Vector3 = Gates.back_door(s, [531756], 522993, 69068, [], true)
+		_say(at.distance_to(Vector3(-1401.7, -530.3, 74.7)) < 4.0, "the far door of 522993 comes out at %s" % at)
+		_say(Gates.back_door(s, [531756], 522993, 69068, []) == Vector3.INF, "one who leaves by the front does not come out there")
+	print("check: %s" % ("all passed" if _fails == 0 else "%d FAILED" % _fails))
+	quit(1 if _fails > 0 else 0)

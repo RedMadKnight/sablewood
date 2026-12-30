@@ -2,13 +2,13 @@
 #   globals (1360) ptContent[0].flHealthBase                  the base life (50)
 #   LevelScaling (206158) rows by nLevel: flHPScalar           a player's life at that level
 #                                         flMonsterHPScalar    a monster's
-#   ActorDefinition.ptMonsterData[0].flHPScalarOverride        read but not applied: the prologue's
-#                                                              warg and Vani both carry 4.75
-#                                                              (HYPOTHESIS: a default, used only
-#                                                              when something else asks for it)
+#   ActorDefinition.ptMonsterData[0].flHPScalarOverride        a monster's own times a plain one's life,
+#                                    .flDamageScalarOverride   and blow (own_share). 4.75 and 1.33 are
+#                                                              what a record says that says nothing
+#                                                              (a warg, Vani): not applied
 #                                    .fIsNPC                   a person, not to be hurt
 # Ours: how they go together (base x the level's scalar): the game's
-# formula is in its code; rarity and difficulty are not counted yet; a
+# formula is in its code; difficulty is not counted yet; a
 # monster's level taken as the hero's (HYPOTHESIS: the game reads it from MonsterLevelCurves by the player's);
 # NPCs taking no harm.
 extends RefCounted
@@ -186,6 +186,9 @@ func _actor(actor: int) -> Dictionary:
 			var s := float(md[0].get("flHPScalarOverride", 0.0))
 			if s > 0.0:
 				e.scalar = s
+			e["own_life"] = own_share(s, NO_OWN_LIFE)
+			e["own_blow"] = own_share(float(md[0].get("flDamageScalarOverride", 0.0)), NO_OWN_BLOW)
+			e["rank"] = int(md[0].get("eOverriddenMonsterRarity", -1))
 			e["role"] = _role(md[0])
 		e.erase("unread")
 		_lock.lock()
@@ -222,8 +225,27 @@ func _role(md: Dictionary) -> int:
 
 static var _families := {}   # monster family -> {archetype's name hash: its marks}
 
+# What a monster's record gives of its own: 0 when it holds the value of a record left as it was. Of 2,859 monsters looked
+# at 1,000 hold 4.75 and 1.33, whatever their rank; the rest are bosses, minibosses and named elites with numbers that
+# someone chose (a miniboss mostly 30, Lilith 60, Malnok 7.5). HYPOTHESIS: they are times a plain monster's.
+const NO_OWN_LIFE := 4.75
+const NO_OWN_BLOW := 1.33
+static func own_share(v: float, none: float) -> float:
+	return 0.0 if v <= 0.0 or absf(v - none) < 0.005 else v
+
+
+const RANK_ELITE := 2
+const RANK_BOSS := 4
+
+# Times a plain foe's life or blow: the record's own; else by his rank (OURS: rules fight.boss_life, fight.elite_life);
+# else by the role his family gives him.
 func _of_role(actor: int, what: String) -> float:
-	var role := int(_actor(actor).get("role", 0))
+	var e := _actor(actor)
+	if float(e.get("own_" + what, 0.0)) > 0.0 and Rules.flag("fight.own_shares", true):
+		return float(e["own_" + what])
+	if what == "life" and int(e.get("rank", -1)) in [RANK_ELITE, RANK_BOSS]:
+		return Rules.num("fight.boss_life", 30.0) if int(e.rank) == RANK_BOSS else Rules.num("fight.elite_life", 4.75)
+	var role := int(e.get("role", 0))
 	if role & ROLE_SWARM:
 		return Rules.num("fight.swarm_" + what, 0.35 if what == "life" else 0.5)
 	if role & ROLE_BIG:
