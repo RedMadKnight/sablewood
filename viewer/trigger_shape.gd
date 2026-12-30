@@ -1,0 +1,62 @@
+extends RefCounted
+## How far a trigger reaches, by its marker's own record: ptBase[0].ptActorGizmoData[0].ptTriggerProximityGizmoData[0]
+## .ptProxData[0], a SphereProximityData (flRadius) or a BoxProximityData (wvOBB, half-sizes along the marker's own axes: the
+## boxes of 1319 and 1931 of 764964 are 11.5 by 2 across a street of some 23 m), times the marker's vecScale.
+## The name of the trigger's actor does not say it: of 577 spheres with a number in the name 79 have it as their radius; most
+## of "Trigger_Sphere_8m" have 4, of "Trigger_Sphere_32m" 16.
+## OURS: only the ground plan counts, not the height.
+
+
+## {"radius": m} or {"half": Vector3} of a marker's record, {} of one that is no trigger.
+static func of_record(m: Dictionary) -> Dictionary:
+	for b in _list(m, "ptBase"):
+		for g in _list(b, "ptActorGizmoData"):
+			for t in _list(g, "ptTriggerProximityGizmoData"):
+				for p in _list(t, "ptProxData"):
+					var sc := _vec(m.get("vecScale"), Vector3.ONE).abs()
+					if p.get("wvOBB") is Array:
+						return {"half": _vec(p.wvOBB, Vector3.ZERO).abs() * sc}
+					if float(p.get("flRadius", 0.0)) > 0.0:
+						return {"radius": float(p.flRadius) * maxf(sc.x, sc.y)}
+	return {}
+
+
+## The same of a marker of the storage's layout.
+static func of_layout(m: Dictionary) -> Dictionary:
+	if m.has("trigger_half"):
+		return {"half": (m.trigger_half as Vector3).abs() * (m.get("scale", Vector3.ONE) as Vector3).abs()}
+	if m.has("trigger_radius"):
+		var sc := (m.get("scale", Vector3.ONE) as Vector3).abs()
+		return {"radius": float(m.trigger_radius) * maxf(sc.x, sc.y)}
+	return {}
+
+
+## The marker of the quests' lists `e` ({position, name...}) with its shape, turned as the marker is.
+static func put(e: Dictionary, shape: Dictionary, turn: Quaternion) -> Dictionary:
+	if not shape.is_empty():
+		e.merge(shape, true)
+		e["turn"] = turn
+	return e
+
+
+## Whether `at` is within the trigger `e`; `other` is the reach of a marker that is none.
+static func holds(e: Dictionary, at: Vector3, other: float) -> bool:
+	var d := at - (e.position as Vector3)
+	if e.has("half"):
+		var own: Vector3 = (e.get("turn", Quaternion.IDENTITY) as Quaternion).normalized().inverse() * Vector3(d.x, d.y, 0.0)
+		return absf(own.x) <= e.half.x and absf(own.y) <= e.half.y
+	return Vector2(d.x, d.y).length() <= float(e.get("radius", other))
+
+
+## The least way from its middle to its edge.
+static func least(e: Dictionary, other: float) -> float:
+	return minf(e.half.x, e.half.y) if e.has("half") else float(e.get("radius", other))
+
+
+static func _list(d, key: String) -> Array:
+	var l = d.get(key) if d is Dictionary else null
+	return (l as Array).filter(func(x): return x is Dictionary) if l is Array else []
+
+
+static func _vec(v, other := Vector3.ZERO) -> Vector3:
+	return Vector3(float(v[0]), float(v[1]), float(v[2])) if v is Array and v.size() == 3 else other

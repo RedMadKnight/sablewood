@@ -1,4 +1,5 @@
 extends RefCounted
+const TriggerShape = preload("res://viewer/trigger_shape.gd")
 ## The ways between worlds, as the marker sets say them (docs: world loading, dungeons in play).
 ##
 ## A world built from tiles (WorldDefinition.eLayoutType 2; storage.dungeon_layout) has no layout of
@@ -89,9 +90,10 @@ static func collect(storage, set_sno: int, at: Transform3D, out: Dictionary, til
 		var kind := String(b.get("__type", ""))
 		var key := "%d:%d" % [set_sno, id]
 		if sno > 0 and not (out.markers as Dictionary).has(key):
-			out.markers[key] = {"position": xf.origin, "sno": sno, "name": String(sn.get("name", ""))}
+			out.markers[key] = TriggerShape.put({"position": xf.origin, "sno": sno, "name": String(sn.get("name", ""))}, TriggerShape.of_record(m),
+				xf.basis.get_rotation_quaternion())
 		var e := {"set": set_sno, "id": id, "sno": sno, "position": xf.origin, "rotation": xf.basis.get_rotation_quaternion(),
-			"scene": int(tile.get("scene", -1)), "role": String(tile.get("role", "")), "nested": depth > 0}
+			"scene": int(tile.get("scene", -1)), "role": String(tile.get("role", "")), "nested": depth > 0, "shape": TriggerShape.of_record(m)}
 		if kind == "MarkerLevelAreaVolumeData":
 			e["level_area"] = _sno(b.get("snoLevelArea"))
 			e["shape"] = int(b.get("eLevelAreaVolumeShape", 1))
@@ -400,7 +402,8 @@ static func read_tiles(storage, world: int, seed: int, length: int, named := [],
 		for m in layout.get("markers", []):
 			var key := "%d:%d" % [int(m.layer), int(m.id)]
 			if not (out.markers as Dictionary).has(key):
-				out.markers[key] = {"position": at * (m.position as Vector3), "sno": int(m.sno), "name": String(storage.sno_info(int(m.sno)).get("name", ""))}
+				out.markers[key] = TriggerShape.put({"position": at * (m.position as Vector3), "sno": int(m.sno), "name": String(storage.sno_info(int(m.sno)).get("name", ""))},
+					TriggerShape.of_layout(m), at.basis.get_rotation_quaternion() * (m.rotation as Quaternion).normalized())
 	out["start"] = entry(out)
 	if out.portals.is_empty() and out.start != Vector3.INF and Rules.flag("world.way_back", true):
 		out.portals.append(way_back(out.start))
@@ -593,7 +596,8 @@ static func place_sets(storage, d: Dictionary, quests: Array) -> void:
 		print("gates: the marker set %d (%s) stands at %s: %s (OURS)" % [ms, storage.sno_info(ms).get("name", ""), (xf as Transform3D).origin.snapped(Vector3.ONE * 0.1), why])
 		for m in own:
 			if m.sno > 0:
-				d.markers["%d:%d" % [ms, m.id]] = {"position": (xf as Transform3D) * (m.xf as Transform3D).origin, "sno": m.sno, "name": String(storage.sno_info(m.sno).get("name", "")), "to_come": true}      # (not put down yet)
+				d.markers["%d:%d" % [ms, m.id]] = TriggerShape.put({"position": (xf as Transform3D) * (m.xf as Transform3D).origin, "sno": m.sno,
+					"name": String(storage.sno_info(m.sno).get("name", "")), "to_come": true}, m.shape, ((xf as Transform3D) * (m.xf as Transform3D)).basis.get_rotation_quaternion())      # (not put down yet)
 
 
 # The turn about the height nearest to `yaw` that is a quarter turn of a room turned by `room`.
@@ -621,7 +625,7 @@ static func _set_markers(rec) -> Array:
 				if v is Dictionary and v.get("arActorGroups") is Array:
 					groups.append_array(v.arActorGroups)
 		var q: Dictionary = m.transform.q
-		out.append({"id": int(m.get("nID", -1)), "sno": _sno(m.get("snoname")), "groups": groups,
+		out.append({"id": int(m.get("nID", -1)), "sno": _sno(m.get("snoname")), "groups": groups, "shape": TriggerShape.of_record(m),
 			"xf": Transform3D(Basis(Quaternion(q.x, q.y, q.z, q.w).normalized()), _vec(m.transform.get("wp")))})
 	return out
 

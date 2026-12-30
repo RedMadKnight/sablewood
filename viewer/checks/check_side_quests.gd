@@ -218,7 +218,7 @@ func _run() -> void:
 		phase(2, 0, [way([cb(0, [linked])], 3)]), phase(3, 0, [way([cb(46, [])], 4)]), phase(4, 4, [way([cb(18)])])])
 	store.records[101] = quest([phase(0, 2, [way([done_of(201)], 1)]), phase(1, 4, [way([says("never")])])])
 	var marks := {"600:1": {"position": Vector3(50, 0, 0), "sno": 201, "name": "q"},
-		"600:2": {"position": Vector3(30, 0, 0), "sno": 9, "name": "Trigger_Sphere_8m"}, "600:3": {"position": Vector3.ZERO, "sno": 8, "name": "Spawner"}}
+		"600:2": {"position": Vector3(30, 0, 0), "sno": 9, "name": "Trigger_Sphere_8m", "radius": 8.0}, "600:3": {"position": Vector3.ZERO, "sno": 8, "name": "Spawner"}}
 	p = await _play(store, 101, marks)
 	r = p[0]
 	s = p[1]
@@ -255,7 +255,7 @@ func _run() -> void:
 	store.records[202] = quest([phase(0, 2, [way([cb(52, [flt("MarkerHandle", {"eParamType": 34, "tMarkerHandle": {"snoMarkerSet": {"sno": 600}, "nID": 3}})])]), way([says("GO")], 1)]),
 		phase(1, 0, [way([cb(32, [flt("Actor", {"snoActor": {"sno": 77}})], true, 2)], 2)]), phase(2, 4, [])])
 	store.records[102] = quest([phase(0, 2, [way([done_of(202)], 1)]), phase(1, 4, [way([says("never")])])])
-	marks = {"600:3": {"position": Vector3(100, 0, 0), "sno": 9, "name": "Trigger_Sphere_8m"}, "600:5": {"position": Vector3(5, 0, 0), "sno": 77, "name": "Lever"}}
+	marks = {"600:3": {"position": Vector3(100, 0, 0), "sno": 9, "name": "Trigger_Sphere_8m", "radius": 8.0}, "600:5": {"position": Vector3(5, 0, 0), "sno": 77, "name": "Lever"}}
 	p = await _play(store, 102, marks)
 	r = p[0]
 	s = p[1]
@@ -362,7 +362,14 @@ func _run() -> void:
 	q._post(0, {"actor": 89, "marker": "600:8"})
 	await _frames(4)
 	ok(p[0].current == 3, "the last one's is")
-	ok(Sides.Side.box_of({"vecScale": [1, 2, 1], "ptBase": [{"ptActorGizmoData": [{"ptTriggerProximityGizmoData": [{"ptProxData": [{"__type": "BoxProximityData", "wvOBB": [20, 5, 3]}]}]}]}]}) == 10.0, "a trigger's box")
+	var Shape = load("res://viewer/trigger_shape.gd")
+	var gizmo := func(px: Dictionary, sc: Array): return {"vecScale": sc, "ptBase": [{"ptActorGizmoData": [{"ptTriggerProximityGizmoData": [{"ptProxData": [px]}]}]}]}
+	var box: Dictionary = Shape.put({"position": Vector3(10, 0, 0)}, Shape.of_record(gizmo.call({"wvOBB": [20, 5, 3]}, [1, 2, 1])), Quaternion(Vector3(0, 0, 1), PI / 2.0))
+	ok(box.half == Vector3(20, 10, 3) and Shape.least(box, 3.0) == 10.0, "a trigger's box, by its marker's scale")
+	ok(Shape.holds(box, Vector3(19, 19, 0), 3.0) and not Shape.holds(box, Vector3(21, 0, 0), 3.0) and not Shape.holds(box, Vector3(10, 21, 0), 3.0), "turned as its marker is")
+	var ball: Dictionary = Shape.put({"position": Vector3.ZERO, "name": "Trigger_Sphere_8m"}, Shape.of_record(gizmo.call({"flRadius": 4.0}, [1, 1, 1])), Quaternion.IDENTITY)
+	ok(Shape.holds(ball, Vector3(3.9, 0, 0), 3.0) and not Shape.holds(ball, Vector3(4.1, 0, 0), 3.0), "a sphere reaches as its record says, not its name")
+	ok(Shape.holds({"position": Vector3.ZERO}, Vector3(2.9, 0, 0), 3.0) and not Shape.holds({"position": Vector3.ZERO}, Vector3(3.1, 0, 0), 3.0), "a marker that is no trigger: the runner's reach")
 	_end()
 
 

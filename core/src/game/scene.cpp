@@ -656,6 +656,13 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 				if (auto l = base->items[0].find("szLookName")) x.look = uint32_t(l->as_int());
 			if (auto base = m.find("ptBase"); base && base->is_array() && !base->items.empty())
 				if (auto gt = base->items[0].find("eGizmoType")) x.gizmo = int(gt->as_int(-1));
+			if (auto base = m.find("ptBase"); base && base->is_array() && !base->items.empty())
+				if (auto gd = first_of(base->items[0].find("ptActorGizmoData")))
+					if (auto td = first_of(gd->find("ptTriggerProximityGizmoData")))
+						if (auto pd = first_of(td->find("ptProxData"))) {
+							if (auto o = pd->find("wvOBB"); o && o->is_array()) x.trigger = 2, x.reach = vec3(o, x.reach);
+							else if (auto r = pd->find("flRadius")) x.trigger = 1, x.reach[0] = float(r->num);
+						}
 			if (auto base = m.find("ptBase"); x.gizmo == 0 && base)   // W6t
 				if (auto gd = first_of(base->items[0].find("ptActorGizmoData")))
 					if (auto dd = first_of(gd->find("ptDoorGizmoData")))
@@ -819,6 +826,7 @@ const std::unordered_set<std::string> LAYOUT_FIELDS = {
 	"aFOV", "aabbBounds", "aabbCollision", "arActorGroups", "arAnimSets", "arAtlasTextures", "arBakedLayers", "arBakedMaskTexturesInfo",
 	"arBakedSplineNodes", "arCustomizedMarkers", "arIndices", "arLayers", "arLines", "arPrefabCustomizations", "arSections", "arTexels", "dwFlags", "dwHash", "dwMarkerFlags", "dwWeight",
 	"eAffectsGeometry", "eBehavior", "eCollisionShape", "eDRLGTileType", "eFadeMethod", "eFadeVolumeShape", "eFormat", "eGizmoType", "eNavBehavior",
+	"ptTriggerProximityGizmoData", "ptProxData", "flRadius", "wvOBB",
 	"eTeamIndex", "eTraversalType", "eType", "fDoorOpen", "fGizmoStartsDisabled", "ptMarkerBaseGizmoData", "ptGizmoConditionData", "fIsTraversalExit", "flOperationRadius", "nMarkerID", "ptActorGizmoData", "ptMarkerLinks", "ptPropData",
 	"ptTraversalInstanceData", "ptDoorGizmoData", "ptPortalGizmoData", "snoSpecifiedWorld", "tCommonPortalData", "snoGizmoCondition", "tConditionData", "flGridSize", "flScale", "gbidSpawnLocType", "flTileX", "flTileY", "nDebugMarkerIndex", "nFadeGroup", "nHeight",
 	"nHeightSampleDensity", "nMinHeight", "nHideGroup", "nID", "nIndexCount", "nIndexOffset", "nLabel", "nTextureIndex", "nWidth",

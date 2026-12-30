@@ -95,25 +95,35 @@ func _process(dt: float) -> void:
 # QD4zk. Those whose marker puts them on the hero's side (eTeamIndex 2, ambient.gd "team") without being named as followers:
 # the knights of Prava's escort, Lorath, Neyrelle and Donan with them (764964). They strike the foes near themselves as a
 # follower does, and those of a party keep with the one the quest has sent on his way (quest_runner.gd party_leader), each
-# as far from him as his marker is. OURS: whom they choose, their pace, and that they have no life of their own.
+# as far from him as his marker is from the other's, and in the end at the places the set has for them. OURS: whom they choose, their pace, and that they have no life of their own.
 var _side := {}      # node id -> {a, pace}
 func _at_his_side(view, r) -> void:
 	var seen := {}
 	for a: Dictionary in view.ambient.actors:
 		if int(a.get("team", -1)) != Stats.TEAM_ALLIES or a.get("with_hero", false) or a.get("dead", false) or a.get("held", false) or a.get("player") == null \
-				or not is_instance_valid(a.get("node")) or not (a.node as Node3D).visible \
-				or (a.node as Node3D).position.distance_to(view.hero.position) > Rules.num("followers.side_within", 60.0):
+				or not is_instance_valid(a.get("node")) or not (a.node as Node3D).visible:
+			continue
+		# (one of a party comes after the one sent, however far from the hero he still is: after a saved game is loaded they all
+		# stand where they set out)
+		var b: Dictionary = r.party_leader(a)
+		if b.is_empty() and (a.node as Node3D).position.distance_to(view.hero.position) > Rules.num("followers.side_within", 60.0):
 			continue
 		var id := (a.node as Node).get_instance_id()
 		seen[id] = true
 		var f: Dictionary = _side.get_or_add(id, {"a": a, "pace": float(a.speed)})
 		if not a.has("ally"):
 			_arm(view, a, f)
-		if r.is_sent(a) or a.has("ally") and _fights(view, f, (a.node as Node3D).position):
+		if r.is_sent(a):
+			# one who leads a party goes at his archetype's flSpeedRunning, if his sets have AnimKey_Run. OURS: that he runs and does not
+			# walk (what decides it is the behaviour his marker names, of which the client holds no record)
+			var run: Dictionary = (a.get("gaits", {}) as Dictionary).get("run", {})
+			if not run.is_empty() and r.leads_party(a):
+				_pace(a, f, float(run.speed))
 			continue
-		var b: Dictionary = r.party_leader(a)
+		if a.has("ally") and _fights(view, f, (a.node as Node3D).position):
+			continue
 		if not b.is_empty():
-			_with_leader(view, a, f, b)
+			_with_leader(view, r, a, f, b)
 	for id in _side.keys():
 		if not seen.has(id):
 			_side.erase(id)
@@ -132,10 +142,13 @@ func _arm(view, a: Dictionary, f: Dictionary) -> void:
 		a["gaits"] = {"walk": {"speed": float(f.pace), "clip": float(f.pace)}, "run": {"speed": float(m.run), "clip": float(m.run)}}
 
 
-func _with_leader(view, a: Dictionary, f: Dictionary, b: Dictionary) -> void:
+func _with_leader(view, r, a: Dictionary, f: Dictionary, b: Dictionary) -> void:
 	var node := a.node as Node3D
-	var off: Vector3 = (a.get("home", Vector3.ZERO) as Vector3) - (b.get("home", Vector3.ZERO) as Vector3)
-	var to: Vector3 = (b.node as Node3D).position + off.limit_length(Rules.num("followers.party_within", 6.0))
+	# on the way as far from the one who leads as their markers stand from each other; where he has come to, the place the set
+	# has for one of them (quest_runner.gd party_place)
+	var off: Vector3 = (a.get("came_at", Vector3.ZERO) as Vector3) - (b.get("came_at", Vector3.ZERO) as Vector3)
+	var own = r.party_place(a, b)
+	var to: Vector3 = own if own != null else (b.node as Node3D).position + off
 	var d := node.position.distance_to(to)
 	if d <= 1.5:
 		if a.get("leading", false):
@@ -146,7 +159,7 @@ func _with_leader(view, a: Dictionary, f: Dictionary, b: Dictionary) -> void:
 	var now := Time.get_ticks_msec() * 0.001
 	_pace(a, f, maxf(float(f.pace), float(b.speed)) * clampf(d / 4.0, 1.0, 2.0))
 	if not a.get("leading", false) or now > float(f.get("way_till", 0.0)):
-		f["way_till"] = now + 1.0
+		f["way_till"] = now + clampf(d / 10.0, 1.0, 6.0)      # OURS: one far behind looks for his way less often, the search costs by its length
 		if not view.ambient.lead(a, to):
 			view.ambient.lead(a, (b.node as Node3D).position)
 
@@ -366,7 +379,7 @@ func _go_first(view, r, actor: int, f: Dictionary, mk: String) -> bool:
 	var a: Dictionary = f.a
 	var node := a.node as Node3D
 	var at: Vector3 = r.markers[mk].position
-	if node.position.distance_to(at) <= minf(2.0, r.reach_of(String(r.markers[mk].name))):
+	if node.position.distance_to(at) <= minf(2.0, r.reach_of(r.markers[mk])):
 		a.path_i = (a.path as PackedVector3Array).size()
 		r.follower_came(actor, mk)
 		return true

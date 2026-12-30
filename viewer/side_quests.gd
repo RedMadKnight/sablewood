@@ -37,6 +37,7 @@ extends Node
 # judge have had their events; with none such, when any other set has.
 
 const Rules = preload("res://viewer/rules.gd")
+const TriggerShape = preload("res://viewer/trigger_shape.gd")   # how far a trigger reaches (Astaroth's: 20 by 17.5 m, 1008536:6)
 const Chains = preload("res://viewer/quest_chains.gd")
 const Ledger = preload("res://viewer/quest_ledger.gd")
 
@@ -352,14 +353,10 @@ class Side extends "res://viewer/quest_runner.gd":
 		var set_id := int(own.get_slice(":", 0))
 		var nid := int(own.get_slice(":", 1))
 		var st = storage
-		var boxes := {}
 		var ids = await _on_worker(func():
 			var r = JSON.parse_string(st.record_json(set_id))
 			var out := []
 			for m in (r.get("tMarkerSet", []) if r is Dictionary else []):
-				var wide := box_of(m)
-				if wide > 0.0:
-					boxes["%d:%d" % [set_id, int(m.get("nID", -1))]] = wide
 				if int(m.get("nID", -1)) == nid:
 					for l in m.get("ptMarkerLinks", []):
 						out.append(int(l.get("nMarkerID", -1)))
@@ -369,25 +366,9 @@ class Side extends "res://viewer/quest_runner.gd":
 			if markers.has("%d:%d" % [set_id, i]):
 				keys.append("%d:%d" % [set_id, i])
 		links = {"at": markers[own].position, "to": keys}
-		_boxes = boxes
 		main.small_stands(quest_id, links.at)
 		print("side quest: %d stands at marker %s, %d of its %d linked markers are in the world" % [quest_id, own, keys.size(), ids.size()])
 		_spots()
-
-	# How far a trigger's own box reaches (ptTriggerProximityGizmoData, BoxProximityData.wvOBB, a half-size: 20 by 17.5 m
-	# about Astaroth, 1008536:6), 0 without one. OURS: its narrower side all round, for how it is turned is not kept.
-	var _boxes := {}           # marker -> m
-	static func box_of(m: Dictionary) -> float:
-		for b in m.get("ptBase", []):
-			for g in (b.get("ptActorGizmoData", []) if b is Dictionary else []):
-				for t in g.get("ptTriggerProximityGizmoData", []):
-					for px in t.get("ptProxData", []):
-						if px is Dictionary and String(px.get("__type", "")) == "BoxProximityData" and px.get("wvOBB") is Array and px.wvOBB.size() == 3:
-							var sc = m.get("vecScale")
-							var x := float(sc[0]) if sc is Array and sc.size() == 3 else 1.0
-							var y := float(sc[1]) if sc is Array and sc.size() == 3 else 1.0
-							return minf(absf(float(px.wvOBB[0]) * x), absf(float(px.wvOBB[1]) * y))
-		return 0.0
 
 	func _enter(uid: int) -> void:
 		if not phases.has(uid):
@@ -851,15 +832,15 @@ class Side extends "res://viewer/quest_runner.gd":
 			var tries := []   # [position, name, params]
 			var mk := _marker_of(cb)
 			if markers.has(mk):
-				tries.append([markers[mk].position, markers[mk].name, {"marker": mk}])
+				tries.append([markers[mk], {"marker": mk}])
 			if _filters(cb.tScriptMessageMap).any(func(pf): return _kind(pf) == LINKED):
 				for k in _triggers():
-					tries.append([markers[k].position, markers[k].name, {"marker": k, "linked": true}])
+					tries.append([markers[k], {"marker": k, "linked": true}])
 			if _names_group(cb):
 				for pm in placed_markers:
-					tries.append([pm.position, pm.get("name", ""), {"groups": pm.get("groups", [])}])
+					tries.append([pm, {"groups": pm.get("groups", [])}])
 			for t in tries:
-				if _flat(t[0]) <= maxf(8.0 if String(t[1]).contains("8m") else REACH, float(_boxes.get(t[2].get("marker", ""), 0.0))) and _matches(cb.tScriptMessageMap, t[2]):
+				if TriggerShape.holds(t[0], hero.position, REACH) and _matches(cb.tScriptMessageMap, t[1]):
 					# (once a phase for each callback: standing there is no second time)
 					_count(cb)
 					_keep()

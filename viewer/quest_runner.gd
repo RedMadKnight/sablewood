@@ -7,7 +7,7 @@
 # area, a conversation, a named script message.
 #
 # Events raised here (types as the records use them, 10 M17):
-#   52, 60 the hero is within reach of a marker (a "Trigger_Sphere_8m" 8 m, others REACH m);
+#   52, 60 the hero is within a marker's trigger (trigger_shape.gd), or REACH m of a marker that is none;
 #   32 an interaction with an actor: the player's click on it (_on_interacted); a hero that walks
 #      by himself (--auto, the opening) does it when he comes within TALK m of its marker (ours);
 #   50 the hero is in a level area: the quest's own, once the phase starts (ours: no per-place
@@ -30,6 +30,7 @@
 extends Node
 
 const Rules = preload("res://viewer/rules.gd")
+const TriggerShape = preload("res://viewer/trigger_shape.gd")   # how far a trigger reaches, by its marker's record
 const Stats = preload("res://viewer/stats.gd")
 const SignPanel = preload("res://viewer/sign_panel.gd")
 const Talks = preload("res://viewer/talks.gd")
@@ -395,9 +396,72 @@ func party_leader(a: Dictionary) -> Dictionary:
 	return {}
 
 
+# Where one of a party stands once the one sent has come to his place: a set with an escort holds rows of bare places
+# (MarkerLocation, numbered one after another): 764964, whose party is 11, has the ten 339-348 round Prava's end of the way
+# and two rows of 11 for later; Hell_Horadrim_Escort_Sequence has such rows too. The row is the one with the place nearest to
+# where he was sent, within that place's own trigger; that nearest place is his own. HYPOTHESIS: that the rows are this; the
+# record does not say who takes which: OURS, in the order of the markers, those nearest to the end first. null while he walks, or without a row.
+var _sent_places := {}     # marker of the one sent -> the marker he is sent to
+var _party_places := {}    # that marker -> {marker of one of the party -> place}
+func party_place(a: Dictionary, b: Dictionary):
+	var lead_key: String = b.get("sent_from", "")
+	if b.get("leading", false) or not a.has("marker_key") or not _sent_places.has(lead_key):
+		return null
+	var to: String = _sent_places[lead_key]
+	if not markers.has(to):
+		return null
+	if not _party_places.has(to):
+		_party_places[to] = _row_of(to, lead_key)
+	return _party_places[to].get(a.marker_key)
+
+
+func _row_of(to: String, lead_key: String) -> Dictionary:
+	var ms := to.get_slice(":", 0)
+	var end: Vector3 = markers[to].position
+	var ids := []
+	for k: String in markers:
+		if k.get_slice(":", 0) == ms and String(markers[k].get("name", "")) == "MarkerLocation":
+			ids.append(int(k.get_slice(":", 1)))
+	ids.sort()
+	var near := -1
+	for i in ids.size():
+		var d := (markers["%s:%d" % [ms, ids[i]]].position as Vector3).distance_to(end)
+		if d <= reach_of(markers[to]) and (near < 0 or d < (markers["%s:%d" % [ms, ids[near]]].position as Vector3).distance_to(end)):
+			near = i
+	if near < 0:
+		return {}
+	var from := near
+	var till := near
+	while from > 0 and ids[from] - ids[from - 1] <= 2:
+		from -= 1
+	while till + 1 < ids.size() and ids[till + 1] - ids[till] <= 2:
+		till += 1
+	var left: Array = ids.slice(from, till + 1).filter(func(n): return n != ids[near]).map(func(n): return markers["%s:%d" % [ms, n]].position)
+	var who: Array = (_set_links.get(int(ms), {}) as Dictionary).get(int(lead_key.get_slice(":", 1)), []).duplicate()
+	who.sort_custom(func(p, q): return int(String(p).get_slice(":", 1)) < int(String(q).get_slice(":", 1)))
+	var out := {}
+	for k in who:
+		if left.is_empty() or not markers.has(k):
+			break
+		var best: Vector3 = left[0]
+		for p: Vector3 in left:
+			if p.distance_to(end) < best.distance_to(end):
+				best = p
+		out[k] = best
+		left.erase(best)
+	print("quest: %d of the party have places round %s" % [out.size(), to])
+	return out
+
+
 ## Whether the quest has him on his way just now.
 func is_sent(a: Dictionary) -> bool:
 	return a.get("leading", false) and _walkers.values().any(func(w): return is_same(w, a))
+
+
+# Whether others are linked to the marker of the one sent: he leads them (764964:54 names ten).
+func leads_party(a: Dictionary) -> bool:
+	party_leader(a)
+	return not (a.get("party", []) as Array).is_empty()
 
 
 # As _sent_to, for one of the hero's side whom the event names by his kind alone (Prava on her way through Caldeum, 578010 phase
@@ -1138,6 +1202,8 @@ func _send(uid: int, again := false) -> void:
 				continue
 			_walkers[who] = a
 			_sent_ones[who] = a
+			a["sent_from"] = who
+			_sent_places[who] = place
 			Townsfolk.own(a)
 			print("quest: phase %d: actor %d (%s) walks to %s at %s" % [uid, int(a.actor), who, place, dest.snapped(Vector3.ONE * 0.1)])
 			var there := func(led: Dictionary) -> void:
@@ -1162,7 +1228,7 @@ func _one_only(who: String, walker: Dictionary, place: String) -> bool:
 	for b in hero.ambient.actors:
 		if is_same(b, walker) or int(b.get("actor", -1)) != int(walker.actor) or not is_instance_valid(b.node) or not (b.node as Node3D).visible:
 			continue
-		if (b.node as Node3D).position.distance_to(at) <= reach_of(String(markers[place].name)):
+		if is_at(markers[place], (b.node as Node3D).position):
 			markers[who].position = (b.node as Node3D).position
 			if is_instance_valid(walker.node):
 				(walker.node as Node3D).visible = false
@@ -1611,12 +1677,14 @@ func _place_ahead(uid: int) -> Vector3:
 	return Vector3.INF
 
 
-# How far from a trigger the hero has reached it: its name says it (Trigger_Sphere_8m, ..._20m), else REACH.
-func reach_of(name: String) -> float:
-	for part in name.split("_"):
-		if part.ends_with("m") and part.trim_suffix("m").is_valid_int():
-			return float(part.trim_suffix("m"))
-	return REACH
+# Whether one at `at` has come to the marker `m`: within its trigger, or REACH m of one that is none.
+func is_at(m: Dictionary, at: Vector3) -> bool:
+	return TriggerShape.holds(m, at, REACH)
+
+
+# How far from its middle one has surely come to it.
+func reach_of(m: Dictionary) -> float:
+	return TriggerShape.least(m, REACH)
 
 
 func _actor_of(cb: Dictionary) -> int:
@@ -3248,8 +3316,7 @@ func _look_left(cb: Dictionary) -> void:
 	var mk := _marker_of(cb)
 	if not markers.has(mk):
 		return
-	var at: Vector3 = markers[mk].position
-	if Vector2(hero.position.x - at.x, hero.position.y - at.y).length() > reach_of(String(markers[mk].name)):
+	if not is_at(markers[mk], hero.position):
 		_post(LEFT_MARKER, {"marker": mk, "groups": _group_marks.keys().filter(func(g): return mk in _group_marks[g])})
 
 
@@ -3418,8 +3485,7 @@ func _process(_dt: float) -> void:
 			var mk := _marker_of(cb)
 			if mk == "" and (type == 52 or type == 60) and not placed_markers.is_empty() and int(counts.get(int(cb.dwUID), 0)) == 0:
 				for pmk in placed_markers:
-					var pd := Vector2(at.x - pmk.position.x, at.y - pmk.position.y).length()
-					if pd <= reach_of(String(pmk.get("name", ""))) and _matches(mm, {"groups": pmk.get("groups", [])}) and _names_group(cb):
+					if is_at(pmk, at) and _matches(mm, {"groups": pmk.get("groups", [])}) and _names_group(cb):
 						_post(type, {"groups": pmk.get("groups", [])})
 						return
 			if not markers.has(mk):
@@ -3430,13 +3496,13 @@ func _process(_dt: float) -> void:
 				continue      # the follower himself is to come there (followers.gd)
 			var sent := _sent_to(cb)
 			if not sent.is_empty():      # (somebody else is to come there)
-				if d <= reach_of(String(m.name)) and int(counts.get(int(cb.dwUID), 0)) == 0 \
+				if is_at(m, at) and int(counts.get(int(cb.dwUID), 0)) == 0 \
 						and (not _walkers.has(sent[0]) or _one_only(sent[0], _walkers[sent[0]], mk) or not is_instance_valid(_walkers[sent[0]].node)):
 					_walkers.erase(sent[0])
 					_post(52, {"marker": mk, "who": sent[0]})
 					return
 				continue
-			if (type == 52 or type == 60) and d <= reach_of(String(m.name)) and int(counts.get(int(cb.dwUID), 0)) == 0:
+			if (type == 52 or type == 60) and is_at(m, at) and int(counts.get(int(cb.dwUID), 0)) == 0:
 				_post(type, {"marker": mk, "groups": _group_marks.keys().filter(func(g): return mk in _group_marks[g])})
 				return
 			if type == 10 and d <= TALK and int(counts.get(int(cb.dwUID), 0)) == 0 and _begins(cb):

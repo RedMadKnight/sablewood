@@ -966,7 +966,17 @@ func _ambient_order(layouts: Array) -> Array:
 # Worker: the clips (idle, walk, death, a door's opening) and a generated NPC's parts of the layouts'
 # marker actors, into `amb` (actor -> its entry, {} for one with nothing to play); those in `known`
 # were read before.
+var _beside := {}      # actor -> true: a marker puts one of his kind on the hero's side (eTeamIndex 2), whatever team his own record names
+func _note_beside(layout: Dictionary) -> void:
+	var teams: Dictionary = layout.get("instance_teams", {})
+	for i in teams:
+		if int(teams[i]) == Stats.TEAM_ALLIES:
+			_beside[int(layout.instance_actors[i])] = true
+
+
 func _read_ambient(layouts: Array, known: Dictionary, amb: Dictionary, l: int, tex: int, no_cap := false) -> void:
+	for lay in layouts:
+		_note_beside(lay)
 	var fight := Combat.new(Game.storage)
 	var tw := Time.get_ticks_usec()
 	var whom := _ambient_order(layouts)
@@ -1183,7 +1193,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 	var goes_along: bool = Game.storage.sno_name(act).contains("_Follower") or bool((_actor_kept("side_%d" % act, func():
 			var rec = JSON.parse_string(Game.storage.record_json(act))
 			return {"his": rec is Dictionary and int(rec.get("eDefaultTeam", 0)) == Stats.TEAM_ALLIES}) as Dictionary).get("his", false))
-	if goes_along:
+	if goes_along or _beside.has(act):      # (Prava leads an escort: 0.9 m/s walking, 5 running by her archetype; her own team is 1)
 		var gaits: Dictionary = _actor_kept("gaits_%d" % act, func(): return fight.gaits(act))
 		var kept_gaits := {"walk": {"speed": float(gaits.get("walk", 0.0)), "clip": 0.0}}
 		for k in [["run", "AnimKey_Run"], ["sprint", "AnimKey_Sprint"]]:
@@ -1194,6 +1204,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 					var gv := (gc.get("velocity", Vector3.ZERO) as Vector3).length()
 					kept_gaits[k[0]] = {"speed": float(gaits[k[0]]), "clip": gv if gv > 0.1 else float(gaits[k[0]])}
 		e["gaits"] = kept_gaits
+	if goes_along:
 		# his blows (combat.gd monster, as an ally): those his sets have a clip for
 		var fighter: Dictionary = _actor_kept("ally_%d" % act, func(): return fight.monster(act, true))
 		if not fighter.is_empty():
@@ -5394,6 +5405,7 @@ func _late_read(units: Array, ms: float) -> void:
 		var until := Time.get_ticks_usec() + int(ms * 1000.0)
 		Game.storage.set_texture_max_size(tex)
 		for u in units:
+			_note_beside(u.layout)
 			var tp := Time.get_ticks_usec()
 			if not known.has(u.key) and not job.models.has(u.key):
 				var a: PackedStringArray = String(u.key).split(":")

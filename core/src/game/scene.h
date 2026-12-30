@@ -82,6 +82,8 @@ struct SceneMarker {
 	bool monster = false;                 // it has ptMonsterActorData
 	int team = -1;                        // ptMonsterActorData[0].eTeamIndex: 19 the hero's foes, 0 and 1 nobody's, 2 at his side; -1: none
 	int gizmo = -1;                       // ptBase[0].eGizmoType
+	int trigger = 0;                      // of a trigger's marker: 1 a sphere (reach[0]: flRadius), 2 a box (reach: wvOBB, half-sizes); 0: none
+	std::array<float, 3> reach{};         // ptActorGizmoData[0].ptTriggerProximityGizmoData[0].ptProxData[0]
 	bool open = false;                    // W6t: ptBase[0].ptActorGizmoData[0].ptDoorGizmoData[0].fDoorOpen
 	int32_t bundle = -1;                  // W3p: unk_c339f69, HYPOTHESIS: the nID of the group marker (eType 5) it was put down with
 	bool barrier = false;                 // W3p: a door that stands by a condition of its own

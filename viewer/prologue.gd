@@ -37,6 +37,7 @@ const MARGIN := 70.0             # metres of world loaded round the start and th
 # (our choice: the base campaign's layers only).
 const SKIP_LAYERS := ["X1_", "Uber", "VistaTest"]
 const QuestRunner = preload("res://viewer/quest_runner.gd")
+const TriggerShape = preload("res://viewer/trigger_shape.gd")   # how far a trigger reaches
 const IgcPlayer = preload("res://viewer/igc_player.gd")
 const Weather = preload("res://viewer/weather.gd")
 const StatsScript = preload("res://viewer/stats.gd")
@@ -594,7 +595,8 @@ static func _read_plan(id: int, in_world := -1, entrance := 0) -> Dictionary:
 	for m in all.get("markers", []):
 		var key := "%d:%d" % [int(m.layer), int(m.id)]
 		if not mk.has(key):
-			mk[key] = {"position": m.position, "sno": int(m.sno), "name": String(Game.storage.sno_info(int(m.sno)).get("name", ""))}
+			mk[key] = TriggerShape.put({"position": m.position, "sno": int(m.sno), "name": String(Game.storage.sno_info(int(m.sno)).get("name", ""))},
+				TriggerShape.of_layout(m), m.rotation)
 	mk.merge(held_read.marks)
 	mk.merge(Gates.scene_markers(Game.storage, int(p.world), q))
 	p.markers = mk
@@ -3371,7 +3373,8 @@ func _zone_layers(zone: String) -> void:
 			for m in st.marker_sets_layout(PackedInt32Array(ids)).get("markers", []):
 				var key := "%d:%d" % [int(m.layer), int(m.id)]
 				if not mk.has(key):
-					mk[key] = {"position": m.position, "sno": int(m.sno), "name": String(st.sno_info(int(m.sno)).get("name", ""))}
+					mk[key] = TriggerShape.put({"position": m.position, "sno": int(m.sno), "name": String(st.sno_info(int(m.sno)).get("name", ""))},
+						TriggerShape.of_layout(m), m.rotation)
 		return [ids, mk],
 		func(r):
 			if view != of or not is_instance_valid(view) or not tiles.is_empty() or (r[0] as Array).is_empty():
@@ -3979,7 +3982,8 @@ func _on_encounter_wanted(small: int, at: Vector3, done: Callable) -> void:
 			_encounters.append([int(r[0]), Transform3D(Basis.IDENTITY, from)])
 			for k in r[1]:
 				if not runner.markers.has(k):
-					runner.markers[k] = {"position": from + (r[1][k].position as Vector3), "sno": int(r[1][k].sno), "name": r[1][k].name}
+					runner.markers[k] = (r[1][k] as Dictionary).duplicate()      # (with its trigger's shape)
+					runner.markers[k].position = from + (r[1][k].position as Vector3)
 			print("prologue: small quest %d: its marker set %d put down at %s (OURS)" % [small, int(r[0]), at.snapped(Vector3.ONE * 0.1)])
 			_put_prefab(int(r[0]), from, done, 0))
 
@@ -4107,7 +4111,8 @@ func _put_prefab(prefab: int, at: Vector3, done: Callable, tries: int, speaker :
 				for a in res.get("all", []):
 					runner.placed_things[int(a.sno)] = a.position      # (one without a model too: the switch under the petals)
 					if not (a.get("groups", []) as Array).is_empty():
-						runner.placed_markers.append({"position": a.position, "groups": a.groups, "name": String(Game.storage.sno_info(int(a.sno)).get("name", ""))})
+						runner.placed_markers.append(TriggerShape.put({"position": a.position, "groups": a.groups, "name": String(Game.storage.sno_info(int(a.sno)).get("name", ""))},
+							a.get("shape", {}), a.rotation))
 				if not groups.is_empty():
 					runner.things_placed((res.get("all", []) as Array).filter(func(a): return (a.get("groups", []) as Array).any(func(g): return g in groups)) \
 						.map(func(a): return {"actor": int(a.sno), "position": a.position, "groups": a.groups}))

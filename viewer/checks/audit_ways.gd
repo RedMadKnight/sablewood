@@ -268,7 +268,7 @@ func _walk(id: int, done: Array, t: Dictionary, from: Vector3) -> String:
 	return by + "; ".join(shut) if by != "" or not shut.is_empty() else ""
 
 
-# A trigger the hero is to come to (52, 60) is as wide as its name says (quest_runner.gd reach_of).
+# A trigger the hero is to come to (52, 60) is as wide as its record says (quest_runner.gd reach_of).
 func _reach(id: int, t: Dictionary) -> float:
 	var most := 0.0
 	if int(t.type) in [52, 60]:
@@ -276,7 +276,7 @@ func _reach(id: int, t: Dictionary) -> float:
 		var r = Runner.new()
 		for k in marks:
 			if (marks[k].position as Vector3).distance_to(t.at) < 0.1:
-				most = maxf(most, r.reach_of(String(st.sno_info(int(marks[k].get("sno", -1))).get("name", ""))))
+				most = maxf(most, r.reach_of(marks[k]))
 		r.free()
 	return most
 
