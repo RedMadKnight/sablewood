@@ -502,7 +502,16 @@ func speakers() -> Array:
 		_speakers_of = actors
 		_speakers_n = actors.size()
 		_speakers_at = now
-		_speakers = actors.filter(func(a): return may_speak(int(a.get("actor", -1))))
+		_speakers = []
+		var may := {}      # by kind: 768 stand in Caldeum, of some 200
+		for a in actors:
+			var kind := int(a.get("actor", -1))
+			var yes = may.get(kind)
+			if yes == null:
+				yes = may_speak(kind)
+				may[kind] = yes
+			if yes:
+				_speakers.append(a)
 	return _speakers
 
 
@@ -544,11 +553,12 @@ func focus(p: Vector3, spots: Array) -> Dictionary:
 	var best_d := INF
 	for i in _where.near(p, maxf(FOCUS_WITHIN, _reach_most)):
 		var a: Dictionary = actors[i]
-		if not usable(a, spots):
+		if not is_instance_valid(a.node):
 			continue
 		var o: Vector3 = (a.node as Node3D).position
 		var d := Vector2(p.x - o.x, p.y - o.y).length()
-		if d <= interact_distance(a) and absf(p.z - o.z) <= 2.5 and d < best_d:
+		# (what he can be used for is asked last: of the 48 near the hero in Caldeum it took 7 ms a frame)
+		if d < best_d and absf(p.z - o.z) <= 2.5 and d <= interact_distance(a) and usable(a, spots):
 			best_d = d
 			best = a
 	for a in extra_things():
