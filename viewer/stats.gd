@@ -136,6 +136,7 @@ func player_life(level: int) -> float:
 ## monsters' own. Over 508 records: 19 at 63 of 68 monsters and at 10 with fIsNPC, each a foe by its name
 ## (Monster_Frac_Prologue_Vani, NPC_QST_Step_Nonbeliever_Hostile); townsfolk have 0, those who fight at his side 1 or 2.
 const TEAM_FOES := 19
+const TEAM_ALLIES := 2      # those who fight at his side (the fighting ones among the story's people, NPC_QST_Lorath_Combat)
 
 static func is_person(r: Dictionary) -> bool:
 	var md = r.get("ptMonsterData")

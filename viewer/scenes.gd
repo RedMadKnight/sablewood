@@ -1180,7 +1180,9 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 		e["clip_streams"] = streams
 		e["clip_streams_note"] = "%d sound files (%d of them steps' grounds) in %d ms" % [streams.size(), int(ahead[1]), Time.get_ticks_msec() - t_snd]
 	# a weapon in its hands (combat.gd carried), for those who fight: the foes, and one who goes with the hero
-	var goes_along: bool = Game.storage.sno_name(act).contains("_Follower")
+	var goes_along: bool = Game.storage.sno_name(act).contains("_Follower") or bool((_actor_kept("side_%d" % act, func():
+			var rec = JSON.parse_string(Game.storage.record_json(act))
+			return {"his": rec is Dictionary and int(rec.get("eDefaultTeam", 0)) == Stats.TEAM_ALLIES}) as Dictionary).get("his", false))
 	if goes_along:
 		var gaits: Dictionary = _actor_kept("gaits_%d" % act, func(): return fight.gaits(act))
 		var kept_gaits := {"walk": {"speed": float(gaits.get("walk", 0.0)), "clip": 0.0}}
@@ -5506,7 +5508,8 @@ func _place_actor(layout: Dictionary, holder: Node3D, i: int, model: Node3D, st:
 				st.bodies.append({"node": node, "holder": holder, "body": ac, "actor": act})
 		elif not ac.is_empty() and int(ac.app) == layout.instances[i]:
 			st.amb.append({"node": node, "holder": holder, "clips": ac, "actor": act,
-				"open": i in (layout.get("instances_open", PackedInt32Array()) as PackedInt32Array)})
+				"open": i in (layout.get("instances_open", PackedInt32Array()) as PackedInt32Array),
+				"team": int((layout.get("instance_teams", {}) as Dictionary).get(i, -1))})
 	return node
 
 

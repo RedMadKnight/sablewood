@@ -3943,8 +3943,21 @@ func _on_encounter_wanted(small: int, at: Vector3, done: Callable) -> void:
 		done.call()
 		return
 	# (asked every 0.3 s it came minutes late beside the reading of the world: Astaroth, 549187)
+	var stand: Array = Array(view.layer_sets) if tiles.is_empty() else []
 	Game.run_soon(self, func():
-			for ms in Game.storage.prefabs_naming(small):
+			# a layer of this world holds that set as a prefab: there it stands, turned and changed as its marker has it (the
+			# demons on the roofs, 1024174 in 1193924, "Caldeum_Escort_Roof_Demons": at the goal's marker, 55 m off, they came
+			# out on a roof nobody gets to)
+			var sets := Array(Game.storage.prefabs_naming(small))
+			var held: Dictionary = Game.storage.layers_naming(PackedInt64Array(sets)) if not stand.is_empty() and not sets.is_empty() and Game.storage.has_method("layers_naming") else {}
+			for ms in sets:
+				for l in held.get(int(ms), []):
+					if int(l) in stand:
+						var of := Gates.blank()
+						Gates.collect(Game.storage, int(l), Transform3D.IDENTITY, of)
+						if (of.markers as Dictionary).values().any(func(m): return int(m.sno) == small):
+							return [int(l), of.markers, null]
+			for ms in sets:
 				var d := Gates.blank()
 				Gates.collect(Game.storage, int(ms), Transform3D.IDENTITY, d, {}, {}, 1)
 				for k in d.markers:
@@ -3954,6 +3967,12 @@ func _on_encounter_wanted(small: int, at: Vector3, done: Callable) -> void:
 		func(r):
 			if int(r[0]) <= 0 or view == null or not is_instance_valid(view) or runner == null or not is_instance_valid(runner):
 				print("prologue: small quest %d has no marker set of its own" % small)
+				done.call()
+				return
+			if r[2] == null:
+				_encounters.append([int(r[0]), Transform3D.IDENTITY])      # (its spawners are asked for there)
+				(runner.markers as Dictionary).merge(r[1])
+				print("prologue: small quest %d stands in layer %d of this world" % [small, int(r[0])])
 				done.call()
 				return
 			var from: Vector3 = at - (r[2] as Vector3)

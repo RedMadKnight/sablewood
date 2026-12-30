@@ -66,6 +66,12 @@ func add(items: Array) -> Dictionary:
 			_box_on(a, xf * (it.clips.get("core_at", Transform3D.IDENTITY) as Transform3D).affine_inverse(), it.clips.box)
 		if it.get("groups") is Array and not (it.groups as Array).is_empty():
 			a["groups"] = it.groups   # the actor groups it was put out with (a spawner's: scenes.gd spawn_groups)
+		# the side its marker gives it (MarkerActorData.ptMonsterActorData.eTeamIndex) goes before its kind's own: the knights
+		# of Prava's escort are of a foe's kind (610819, eDefaultTeam 19), their markers have 2; the hero killed them all
+		var team := int(it.get("team", -1))
+		if team >= 0 and team != Stats.TEAM_FOES and Rules.flag("fight.marker_sides", true):
+			a["team"] = team
+			a["peace"] = true
 		if int(it.get("spawner", 0)) > 0:
 			a["spawner"] = int(it.spawner)   # the one at work it came out of (scenes.gd _spawn_tick)
 		if int(it.get("stance", 0)) > 0:

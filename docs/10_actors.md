@@ -736,6 +736,8 @@ When the next quest's objective and the hero lie inside the loaded world, and th
 
 **Teams (`eDefaultTeam`).** 19 is the monsters': all 135 foes taken at random have it, five of them with `fIsNPC`. Townsfolk and town horses have 0; dogs, cows, chickens, mounts and companions 1; a few allies 2. A foe is an actor of team 19.
 
+**The side a marker gives (`MarkerActorData.ptMonsterActorData[0].eTeamIndex`).** It goes before the kind's own: 19 the hero's foes, 0 and 1 nobody's, 2 those at his side. In 360 marker sets with 452 such rows (kind's team / marker's): 19/19 177, 0/0 171, 0/1 42, 2/1 19, 2/2 12, 19/1 12, 2/0 9, 0/19 3, 19/2 3, 19/0 1. The knights of the escort through Caldeum (610819, 610820 in 764964) are foes by their kind and have 2. Read into `SceneMarker.team` and `SceneInstance.team`; the layout's `instance_teams` names those that are not 19; `ambient.gd` keeps it as `team` with `peace` (rule `fight.marker_sides`). One whose marker says he is no foe becomes one when a phase waits for his fall and that leads on (OURS, `quest_runner.gd _turns_on_him`).
+
 **A foe's role.** `MonsterFamilyDefinition.arArchetypes[].unk_301c43c`, read over all 149 families by the archetypes' names (HYPOTHESIS): 64 those that come in swarms (mini, grunt, lunatic, bats, flies), 1 the big ones (brute, champion, miniboss), 4 those who strike from afar, 32 those who strike near, 128 the harmless.
 
 **Closed doors in a fight.** A monster neither notices nor strikes the hero through a closed door (`combat.gd barred`; rule `fight.doors_every`). HYPOTHESIS for the game; without it the ghosts behind a quest's door shot the hero, who could not reach them. Walls are not looked at yet.

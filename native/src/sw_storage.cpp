@@ -1157,6 +1157,10 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 			for (size_t i = 0; i < sc.instances.size(); ++i)
 				if (sc.instances[i].open) open.push_back(int32_t(i));
 			d["instances_open"] = open;
+			Dictionary teams;   // instance -> the side its marker gives it, where it is not the foes' (19)
+			for (size_t i = 0; i < sc.instances.size(); ++i)
+				if (sc.instances[i].team >= 0 && sc.instances[i].team != 19) teams[int64_t(i)] = sc.instances[i].team;
+			d["instance_teams"] = teams;
 			PackedInt32Array flags;   // W3o
 			for (auto &i : sc.instances) flags.push_back(int32_t(i.group_flags));
 			d["instance_group_flags"] = flags;

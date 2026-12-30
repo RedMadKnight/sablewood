@@ -643,6 +643,7 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 			if (auto base = m.find("ptBase"); base && base->is_array() && !base->items.empty())   // W3g
 				if (auto md = base->items[0].find("ptMonsterActorData"); md && md->is_array() && !md->items.empty()) {
 					x.monster = true;
+					if (auto t = md->items[0].find("eTeamIndex")) x.team = int(t->as_int(-1));
 					if (auto ls = m.find("ptMarkerLinks"); ls && ls->is_array())
 						for (auto &l : ls->items)
 							if (auto n = l.find("nMarkerID")) x.links.push_back(int32_t(n->as_int(-1)));
@@ -814,7 +815,7 @@ const std::unordered_set<std::string> LAYOUT_FIELDS = {
 	"aFOV", "aabbBounds", "aabbCollision", "arActorGroups", "arAnimSets", "arAtlasTextures", "arBakedLayers", "arBakedMaskTexturesInfo",
 	"arBakedSplineNodes", "arCustomizedMarkers", "arIndices", "arLayers", "arLines", "arPrefabCustomizations", "arSections", "arTexels", "dwFlags", "dwHash", "dwMarkerFlags", "dwWeight",
 	"eAffectsGeometry", "eBehavior", "eCollisionShape", "eDRLGTileType", "eFadeMethod", "eFadeVolumeShape", "eFormat", "eGizmoType", "eNavBehavior",
-	"eTraversalType", "eType", "fDoorOpen", "fGizmoStartsDisabled", "ptMarkerBaseGizmoData", "ptGizmoConditionData", "fIsTraversalExit", "flOperationRadius", "nMarkerID", "ptActorGizmoData", "ptMarkerLinks", "ptPropData",
+	"eTeamIndex", "eTraversalType", "eType", "fDoorOpen", "fGizmoStartsDisabled", "ptMarkerBaseGizmoData", "ptGizmoConditionData", "fIsTraversalExit", "flOperationRadius", "nMarkerID", "ptActorGizmoData", "ptMarkerLinks", "ptPropData",
 	"ptTraversalInstanceData", "ptDoorGizmoData", "ptPortalGizmoData", "snoSpecifiedWorld", "tCommonPortalData", "snoGizmoCondition", "tConditionData", "flGridSize", "flScale", "gbidSpawnLocType", "flTileX", "flTileY", "nDebugMarkerIndex", "nFadeGroup", "nHeight",
 	"nHeightSampleDensity", "nMinHeight", "nHideGroup", "nID", "nIndexCount", "nIndexOffset", "nLabel", "nTextureIndex", "nWidth",
 	"nXOffset", "pathColor", "pathFalloff", "pathFalloffBias", "pathHotspot", "pathIntensity",
@@ -1309,7 +1310,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				if (it->second > 0) {
 					SceneInstance x;
 					x.appearance = it->second, x.layer = m.layer, x.actor = m.sno, x.condition = cond;
-					x.position = g.p, x.rotation = g.q, x.scale = g.s, x.open = m.open;
+					x.position = g.p, x.rotation = g.q, x.scale = g.s, x.open = m.open, x.team = m.team;
 					if (auto c = actor_core.find(m.sno); c != actor_core.end()) {
 						V3 p = c->second.position, sc = c->second.scale;
 						Q4 q = c->second.rotation;

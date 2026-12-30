@@ -123,6 +123,7 @@ static func collect(storage, set_sno: int, at: Transform3D, out: Dictionary, til
 						(e.links as Array).append(int(l.get("nMarkerID", -1)))
 				e["scale"] = scale
 				e["stance"] = _sno(_first(b.get("ptMonsterActorData")).get("snoStartingAnimSetOverride"))   # townsfolk.gd
+				e["team"] = int(_first(b.get("ptMonsterActorData")).get("eTeamIndex", -1))
 				(out.actors as Array).append(e)
 		elif kind == "MarkerPrefabData" and group == MARKER_SET_GROUP:
 			(out.prefabs as Array).append(e)

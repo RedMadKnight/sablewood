@@ -35,6 +35,7 @@ var hero_actor := -1
 var veiled := []                # world actors hidden for the cutscene
 var faded := []                 # props a FadeGroup event hid, shown again at the end
 var _hero_faded := false        # a FadePlayers event hid the hero; shown again at the end
+var _stood := {}                # those of the world a shot took -> [entry, their transform before it]: they go back there (stop)
 var _taken := {}                # world actors a shot took for itself (eAddType 3): FadeMonsters leaves them
 var ambient = null              # ambient.gd node, for eAddType 3
 # The IGC's own stage: a second scene viewer (scenes.gd) showing the world the IGC was made in,
@@ -1424,6 +1425,8 @@ func _add(e: Dictionary) -> void:
 		o.player = hero.get("player")
 	elif not there.is_empty():
 		there.held = true
+		if not _stood.has(there.node):
+			_stood[there.node] = [there, (there.node as Node3D).transform]
 		(there.node as Node3D).visible = true
 		_taken[there.node] = true
 		o.node = there.node
@@ -2038,6 +2041,19 @@ func stop() -> void:
 		hero.visible = true
 	_hero_faded = false
 	_taken.clear()
+	# Those it took from the world stand where they stood before it (OURS: the game's server places them by their markers).
+	# Prava, Lorath, Neyrelle and Donan (578010) all stayed at the film's one place, 1.1 m from their markers, in the pose it
+	# was cut in: the next talk did not find her.
+	for n in _stood:
+		if not is_instance_valid(n):
+			continue
+		var of: Dictionary = _stood[n][0]
+		(n as Node3D).transform = _stood[n][1]
+		var pl = of.get("player")
+		if pl is AnimationPlayer and is_instance_valid(pl) and not of.get("dead", false) and String((pl as AnimationPlayer).assigned_animation).begins_with("igc/"):
+			if (pl as AnimationPlayer).has_animation("idle"):
+				(pl as AnimationPlayer).play("idle")
+	_stood = {}
 	for n in veiled:   # only those the start hid: actors hidden by their condition stay hidden
 		if is_instance_valid(n):
 			(n as Node3D).visible = true

@@ -2094,7 +2094,7 @@ func _allies_look(dt: float) -> void:
 
 
 func _stands_by(a: Dictionary) -> bool:
-	return a.get("with_hero", false) and not a.get("dead", false) and not a.get("held", false) and is_instance_valid(a.get("node")) and (a.node as Node3D).visible \
+	return (a.get("with_hero", false) or int(a.get("team", -1)) == Stats.TEAM_ALLIES) and not a.get("dead", false) and not a.get("held", false) and is_instance_valid(a.get("node")) and (a.node as Node3D).visible \
 		and not (a.get("ally", {}) as Dictionary).get("blows", []).is_empty()
 
 
