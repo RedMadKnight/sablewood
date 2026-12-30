@@ -3181,7 +3181,41 @@ func _exit_tree() -> void:
 # G8: a new phase: markers' visibility conditions are decided again (who stands where).
 var _at_peace := []      # the actors put down for a talk (_put_prefab)
 
+# The foes a phase or the one after it waits for are read, and the set that holds each is looked for, while the hero is still
+# on his way: Andariel (589956, phase 5) came 35 s after she was called, behind the film of the phase before.
+static var _set_of := {}      # actor -> [the marker set that places him, how many name him] (_on_monster_wanted)
+
+func _foes_ahead(uid: int) -> void:
+	if not Rules.flag("quests.foes_ahead", true) or runner == null or not is_instance_valid(runner):
+		return
+	for actor in runner.foes_ahead(uid):
+		var v = view
+		if tiles.is_empty() and not _set_of.has(actor):
+			Game.run_soon(self, func(): return _find_set(actor, {}), func(_r): pass)
+		while v != null and is_instance_valid(v) and v == view and runner != null and is_instance_valid(runner) and int(runner.current) == uid:
+			if v.warm_actors([actor]):
+				break
+			await get_tree().create_timer(0.3).timeout
+
+
+# Worker: [the set that places `actor`, how many sets name him]; one whose place is known (`placed`) before all others.
+func _find_set(actor: int, placed: Dictionary) -> Array:
+	if _set_of.has(actor) and placed.is_empty():
+		return _set_of[actor]
+	var sets: PackedInt32Array = Game.storage.prefabs_naming(actor)
+	var first := Array(sets).filter(func(ms): return placed.has(int(ms)))
+	for ms in first + Array(sets):
+		var d := Gates.blank()
+		Gates.collect(Game.storage, int(ms), Transform3D.IDENTITY, d, {}, {}, 1)
+		if d.actors.any(func(a): return int(a.sno) == actor):
+			if placed.is_empty():
+				_set_of[actor] = [int(ms), sets.size()]
+			return [int(ms), sets.size()]
+	return [-1, sets.size()]
+
+
 func _on_phase(uid: int, _head: String) -> void:
+	_foes_ahead(uid)
 	if not _at_peace.is_empty() and runner != null and not _at_peace.any(func(a): return runner.speaks_with(uid, int(a.get("actor", -1)))):
 		for a in _at_peace:
 			a.erase("peace")
@@ -3867,19 +3901,7 @@ func _on_monster_wanted(actor: int, at: Vector3, count := 1, tries := 0) -> void
 	var placed: Dictionary = tiles.get("set_places", {})
 	var started := Game.run(func():
 		var t0 := Time.get_ticks_msec()
-		var found := -1
-		var sets: PackedInt32Array = Game.storage.prefabs_naming(actor)
-		var first := Array(sets).filter(func(ms): return placed.has(int(ms)))      # (one whose place is known before all others)
-		for ms in first + Array(sets):
-			var d := Gates.blank()
-			Gates.collect(Game.storage, int(ms), Transform3D.IDENTITY, d, {}, {}, 1)
-			for a in d.actors:
-				if int(a.sno) == actor:
-					found = int(ms)
-					break
-			if found > 0:
-				break
-		return [found, sets.size(), Time.get_ticks_msec() - t0],
+		return _find_set(actor, placed) + [Time.get_ticks_msec() - t0],
 		func(r):
 			print("prologue: actor %d is placed by prefab %d (%d marker sets name it, looked for in %d ms)" % [actor, int(r[0]), int(r[1]), int(r[2])])
 			if view == null or not is_instance_valid(view):

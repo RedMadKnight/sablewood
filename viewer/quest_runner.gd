@@ -1156,14 +1156,14 @@ func _group_place(uid: int) -> Vector3:
 
 
 # Where the one stands whom a talk names by his actor alone, when a layer has him: the abbot's journal in his library
-# (447920, phase 309: 462038 of 831538). The nearest to the hero; one who follows him needs no place.
+# (447920, phase 309: 462038 of 831538), or whom the hero is to come near (598875, phase 57: the box in the snakes' den). The nearest to the hero; one who follows him needs no place.
 func _talker_place(uid: int) -> Vector3:
 	var best := Vector3.INF
 	var from: Vector3 = hero.position if hero != null else Vector3.ZERO
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			var actor := _actor_of(cb)
-			if not (int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in TALKS) or actor <= 0 or _marker_of(cb) != "" or not allowed(cb) or actor in followers_named():
+			if not (int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in TALKS + [51]) or actor <= 0 or _marker_of(cb) != "" or not allowed(cb) or actor in followers_named():
 				continue
 			for k in markers:
 				if int(markers[k].get("sno", -1)) == actor and (best == Vector3.INF or from.distance_squared_to(markers[k].position) < from.distance_squared_to(best)):
@@ -1221,6 +1221,21 @@ func _want_things(uid: int) -> void:
 
 
 signal thing_wanted(actor: int, at: Vector3)     # it is to be seen there
+
+
+## The actors whose fall the phases right after `uid` wait for, and its own: what is to be read before they are called.
+func foes_ahead(uid: int) -> Array:
+	var out := []
+	var todo := [uid]
+	for cs in phases.get(uid, {}).get("arCallbackSets", []):
+		for l in cs.get("ptLink", []):
+			todo.append(int(l.get("dwDestinationPhaseUID", -1)))
+	for u in todo:
+		for cs in phases.get(u, {}).get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 0 and _actor_of(cb) > 0 and not (_actor_of(cb) in out):
+					out.append(_actor_of(cb))
+	return out
 
 
 # Whether a used thing without a marker is what a small quest leaves behind: the phase comes after one that waited for that
@@ -1926,7 +1941,7 @@ func _want_monsters(uid: int) -> void:
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			var type := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
-			if (type in TALKS or type in USES) and int(counts.get(int(cb.dwUID), 0)) == 0:
+			if (type in TALKS or type in USES or type == 51) and int(counts.get(int(cb.dwUID), 0)) == 0:
 				_want_speaker(uid, cb, amb)
 			if type != 0 or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
 				continue
@@ -1964,7 +1979,7 @@ func _want_speaker(uid: int, cb: Dictionary, amb) -> void:
 		return
 	_monsters_asked[key] = true
 	for k in markers:
-		if int(markers[k].get("sno", -1)) == actor:
+		if int(markers[k].get("sno", -1)) == actor and not markers[k].get("to_come", false):
 			return
 	if followers_named().has(actor):
 		return

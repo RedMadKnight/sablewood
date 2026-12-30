@@ -1551,7 +1551,10 @@ func react(a: Dictionary) -> void:
 	var f := _fight(a)
 	if f.is_empty():
 		return
-	if player != null and player.has_animation("hit"):
+	# A boss (rank 4) does not reel: hit after hit held Andariel (589956, phase 5) till she fell without one blow. OURS; in
+	# the game a stagger of his own stops him (ptMonsterData.snoStaggerSettings), whose record is empty in the client.
+	var firm := int(monster(int(a.get("actor", -1))).get("rarity", 0)) == stats.RANK_BOSS and not Rules.flag("fight.boss_reels", false)
+	if player != null and player.has_animation("hit") and not firm:
 		player.play("hit", 0.05)
 		player.seek(0.0, true)
 		var known = _known_of(int(a.get("actor", -1)))

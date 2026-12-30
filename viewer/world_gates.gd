@@ -494,10 +494,12 @@ static func pick_areas(world_name: String, names: Dictionary) -> Array:
 ## 2. at the point of the layer another callback of the same phase names (1072731:2 beside 577907:11), else at that marker.
 ## 3. in the middle of the room the world ends in (end_room), when it is no bigger than a cell and the quest names this world
 ##    for it: QST_Naha_Teganze01_Cellar_Contents, 1957866, the ghosts and the trigger of quest 1478607, phase 246.
+##    Before 2.: in the middle of the room whose layer goes by the set's own name (twin_sets).
 ## It is turned as the point is (in 1. so that the actor looks as the point does), to the nearest quarter turn of the room:
 ## the trigger of 578414, 12 m wide, then lies across the passage from the room's first half to Elias' chamber.
 ## Its markers join `d.markers`; `d.set_places` {marker set: Transform3D} says where its foes are put down (prologue.gd).
 const PLACE_POINT := 41245      # MarkerLocation
+const START_POINT := 314        # Start_Location_0
 static func place_sets(storage, d: Dictionary, quests: Array) -> void:
 	var places := {}
 	d["set_places"] = places
@@ -522,6 +524,9 @@ static func place_sets(storage, d: Dictionary, quests: Array) -> void:
 			for ms in mine:
 				if mine[ms] or not beside.is_empty():
 					(loose.get_or_add(ms, []) as Array).append_array(beside)
+	var rooms_of := _twin_places(storage, d, quests)
+	for ms in rooms_of:
+		loose.get_or_add(ms, [])
 	if loose.is_empty():
 		return
 	var points := []        # {key, set, groups, xf}
@@ -545,6 +550,9 @@ static func place_sets(storage, d: Dictionary, quests: Array) -> void:
 					var turn := _quarter((p.xf as Transform3D).basis.get_euler().z - (m.xf as Transform3D).basis.get_euler().z, p.room)
 					xf = Transform3D(turn, (p.xf as Transform3D).origin - turn * (m.xf as Transform3D).origin)
 					why = "its %d is of a group with %s" % [m.sno, p.key]
+		if xf == null and rooms_of.has(ms):
+			xf = rooms_of[ms]
+			why = "in the room whose layer has its name"
 		if xf == null:
 			for k in loose[ms]:
 				for p in points:
@@ -564,7 +572,7 @@ static func place_sets(storage, d: Dictionary, quests: Array) -> void:
 		print("gates: the marker set %d (%s) stands at %s: %s (OURS)" % [ms, storage.sno_info(ms).get("name", ""), (xf as Transform3D).origin.snapped(Vector3.ONE * 0.1), why])
 		for m in own:
 			if m.sno > 0:
-				d.markers["%d:%d" % [ms, m.id]] = {"position": (xf as Transform3D) * (m.xf as Transform3D).origin, "sno": m.sno, "name": String(storage.sno_info(m.sno).get("name", ""))}
+				d.markers["%d:%d" % [ms, m.id]] = {"position": (xf as Transform3D) * (m.xf as Transform3D).origin, "sno": m.sno, "name": String(storage.sno_info(m.sno).get("name", "")), "to_come": true}      # (not put down yet)
 
 
 # The turn about the height nearest to `yaw` that is a quarter turn of a room turned by `room`.
@@ -625,6 +633,86 @@ static func _set_scene(storage, ms: int, world: int) -> int:
 		return -1
 	var here := Array(its).filter(func(s): return _tiles_of(storage, world).has(s))
 	return -1 if here.is_empty() else int(here.max())
+
+
+## The sets of no scene that go by the name of a layer of the world's tiles: [[the layer, its scene, the set, the set's
+## record], ...]. "Cave_Flooded_FLEX_POI_BossRoom (CSD_Hawe_Marsh_SnakeDen_BossRoom)", 720937, and the set
+## CSD_Hawe_Marsh_SnakeDen_BossRoom, 731333, with the snake queen and the box of quest 598875; the two have one label too.
+## 60 sets have such a layer; HYPOTHESIS: they are put down in that room.
+static var _twins := {}      # world -> them
+static var _twin_names = null   # [[the layer, the set], ...] of all scenes
+static func twin_sets(storage, world: int) -> Array:
+	if not _twins.has(world):
+		var out := []
+		if _twin_names == null:
+			var plain := {}
+			var layers := []
+			for e in storage.toc_entries(24):
+				var n := String(e.name)
+				if n.ends_with(")"):
+					layers.append([n, int(e.id)])
+				else:
+					plain[n] = int(e.id)
+			_twin_names = []
+			for l in layers:
+				var its: int = plain.get((l[0] as String).get_slice(" (", (l[0] as String).get_slice_count(" (") - 1).trim_suffix(")"), -1)
+				if its > 0:
+					_twin_names.append([l[1], its])
+		if storage.has_method("dungeon_tiles"):
+			for l in _twin_names:
+				var of := tile_scenes(storage, [l[0]], world)
+				if not of.is_empty() and _tiles_of(storage, world).has(int(of[0])):
+					out.append([l[0], int(of[0]), l[1], JSON.parse_string(storage.record_json(l[1]))])
+		_twins[world] = out
+	return _twins[world]
+
+
+static func _has_actor(record, actor: int) -> bool:
+	return record is Dictionary and record.get("tMarkerSet") is Array \
+		and (record.tMarkerSet as Array).any(func(m): return m is Dictionary and _sno(m.get("snoname")) == actor)
+
+
+## The actors a quest's record names (snoActor), into {actor: true}.
+static func _actors_of(x, into: Dictionary) -> void:
+	if x is Dictionary:
+		if _sno(x.get("snoActor")) > 0:
+			into[_sno(x.snoActor)] = true
+		for v in x.values():
+			_actors_of(v, into)
+	elif x is Array:
+		for v in x:
+			_actors_of(v, into)
+
+
+## The sets of no scene that name a quest's actor and whose room stands: {set: the room's middle, turned as the room is}.
+static func _twin_places(storage, d: Dictionary, quests: Array) -> Dictionary:
+	var out := {}
+	var asked := {}
+	for q in quests:
+		_actors_of(q, asked)
+	for t in twin_sets(storage, int(d.world)):
+		for c in d.chunks:
+			if int(c.scene) & 0xffffff != t[1] or out.has(t[2]):
+				continue
+			var label := _label_of(JSON.parse_string(storage.record_json(int(t[0]))))
+			var place := int(c.scene) >> 24
+			if label != 0 and not (d.get("labels", {}) as Dictionary).has(label) and not (place > 0 and label in d.get("own_labels", {}).get(place, PackedInt64Array())):
+				continue      # (the room stands, but without that layer)
+			if not _set_markers(t[3]).any(func(m): return asked.has(m.sno)):
+				continue
+			# (its floor is as high as the point of the room's own nearest to its middle: 3.2 m under the tile's zero there)
+			var cells: Vector2i = c.get("cells", Vector2i.ONE)
+			var middle := Vector3(cells.x, cells.y, 0) * CELL / 2.0
+			var best := INF
+			for m in storage.scene_layout(int(c.scene)).get("markers", []):
+				var p: Vector3 = m.position
+				var far := Vector2(p.x - middle.x, p.y - middle.y).length()
+				if int(m.sno) in [START_POINT, PLACE_POINT] and far < best:
+					best = far
+					middle.z = p.z
+			var turn := Basis((c.get("rotation", Quaternion.IDENTITY) as Quaternion).normalized())
+			out[t[2]] = Transform3D(turn, (c.position as Vector3) + turn * middle)
+	return out
 
 
 ## The sets of a name of their own that belong to the tiles of `world`: [[set, its scene, its record as text], ...].
@@ -805,8 +893,8 @@ static func rooms(storage, world: int, ids: Array) -> Array:
 								visits.append([_sno(m.tMarkerHandle.snoMarkerSet), int(m.tMarkerHandle.get("nID", -1)), int(mm.get("eEventType", -1)) == EVENT_USED])
 							elif m is Dictionary and m.get("gbidActorGroup") is String and int(mm.get("eEventType", -1)) in GROUP_PLACES:
 								visits.append(["group", String(m.gbidActorGroup).hex_to_int()])
-							elif m is Dictionary and _sno(m.get("snoActor")) > 0 and int(mm.get("eEventType", -1)) in [10, 11, 32, 78]:
-								visits.append(["actor", _sno(m.snoActor)])
+							elif m is Dictionary and _sno(m.get("snoActor")) > 0 and int(mm.get("eEventType", -1)) in [0, 10, 11, 32, 51, 78]:
+								visits.append(["actor" if int(mm.eEventType) in [10, 11, 32, 78] else "foe", _sno(m.snoActor)])
 							elif m is Dictionary and _sno(m.get("snoQuest")) > 0 and int(mm.get("eEventType", -1)) == EVENT_SMALL_DONE:
 								var hall := small_room(storage, _sno(m.snoQuest), world_name)
 								if hall > 0:
@@ -946,7 +1034,9 @@ static func _group_visits(storage, world: int, visits: Array) -> Array:
 		var sets: Array = _group_layers.get(v[1], []).filter(func(s): return pool.has(s[1])) if v[0] == "group" else []
 		if sets.is_empty():      # in a set of a name of its own ("..._BPMS"), told by the group or by the actor
 			var word: String = "\"0x%08x\"" % int(v[1]) if v[0] == "group" else str(v[1])
-			sets = own_sets(storage, world).filter(func(s): return String(s[2]).contains(word))
+			sets = own_sets(storage, world).filter(func(s): return String(s[2]).contains(word)) if v[0] != "foe" else []
+			if sets.is_empty() and v[0] != "group":      # in the set that goes by the name of a room's layer
+				sets = twin_sets(storage, world).filter(func(s): return _has_actor(s[3], v[1]))
 		if sets.is_empty():
 			continue
 		var known := sets.filter(func(s): return scenes.has(s[1]))

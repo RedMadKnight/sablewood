@@ -532,7 +532,7 @@ func _goal(hero, r) -> Dictionary:
 			var at: Vector3 = r.markers[mk].position
 			if r._walkers.has(mk) and is_instance_valid(r._walkers[mk].get("node")):      # he is on his way: after him
 				return {"at": (r._walkers[mk].node as Node3D).position, "actor": null, "why": "follows %s" % String(r.markers[mk].name), "keep": 3.0}
-			if type in [11, 23, 32, 78, 84]:
+			if type in [10, 11, 23, 32, 78, 84]:      # (10: a talk begun, shown for the talk itself: 577797, phase 43)
 				return {"at": at, "actor": _actor_at(hero, r, mk), "why": "%d at %s" % [type, String(r.markers[mk].name)], "use": true}
 			return {"at": at, "actor": null, "why": "%d at %s" % [type, String(r.markers[mk].name)]}
 		if type in r.TALKS and mk == "" and hero.ambient != null:      # a talk with one told by his kind alone (Donan at the tomb: 809146, phase 145)

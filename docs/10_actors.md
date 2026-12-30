@@ -738,6 +738,8 @@ When the next quest's objective and the hero lie inside the loaded world, and th
 
 **Closed doors in a fight.** A monster neither notices nor strikes the hero through a closed door (`combat.gd barred`; rule `fight.doors_every`). HYPOTHESIS for the game; without it the ghosts behind a quest's door shot the hero, who could not reach them. Walls are not looked at yet.
 
+**A monster's own life and blow.** `ptMonsterData.flHPScalarOverride` and `.flDamageScalarOverride` hold 4.75 and 1.33 in every record nobody filled in (a warg, a villager, but also Andariel and Duriel), and other numbers on some two hundred bosses, minibosses and named elites: 30 on most minibosses, Lilith's second turn 60, Malnok 7.5, the prologue's great demon 35 with half a blow. HYPOTHESIS: they are times a plain monster's life and blow at that level, and are applied so (`fight.own_shares`). OURS: a boss without a number of his own (`eOverriddenMonsterRarity` 4) has 30 lives (`fight.boss_life`), a named elite (2) 4.75 (`fight.elite_life`). Before this Andariel fell to six blows.
+
 **Heavy blows from afar.** A power's `tHitpointScalar` is written per monster (the ghost's blow 0.03, its circle 0.13, the skeleton boss's bone wall 0.2), so the "big" role no longer adds to the blow (`fight.big_blow` 1). OURS: a blow of 0.1 and more with a reach of 3 m and more falls where the hero stood when it began; 3 m from there it misses (`fight.area_from`, `fight.area_radius`). The powers' own shapes (the script graph) are not read.
 
 **What monsters cast.** `viewer/monster_casts.gd`, read by `combat.gd monster()` ("casts", "summons"). Of 3653 actors of the foes' team 2812 have a blow; 688 of these also do something else (`viewer/checks/census_casts.gd`; one foe may be in several rows):
