@@ -4173,12 +4173,13 @@ func _later_stages(placed: Array, named: int) -> void:
 
 
 # The one the quest spoke with gives way to the same one put down for the fight: the scene's Valtha (592558:471, team 1) and that
-# of her small quest (1032772:1, team 19) stood there both. OURS: the game's server takes the first away.
+# of her small quest (1032772:1, team 19) stood there both. OURS: the game's server takes the first away. One still hidden waits
+# for a later phase, and stays: Lorath of quest 1120730's phase 465 (1286250:5) was gone with the fight of phase 462, 40 m away.
 func _spoken_give_way(placed: Array) -> void:
 	if view.ambient == null:
 		return
 	for a in view.ambient.actors.duplicate():
-		if a.has("put") or a.get("dead", false) or not is_instance_valid(a.get("node")):
+		if a.has("put") or a.get("dead", false) or not is_instance_valid(a.get("node")) or not (a.node as Node3D).visible:
 			continue
 		if placed.any(func(e): return int(e.actor) == int(a.get("actor", -1)) and not is_same(e.get("node"), a.node)) and runner.is_spoken_to(a):
 			print("prologue: actor %d gives way to the one put down for the fight (OURS)" % int(a.actor))

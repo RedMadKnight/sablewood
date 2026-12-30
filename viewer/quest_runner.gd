@@ -3196,13 +3196,22 @@ func _on_interacted(a: Dictionary) -> void:
 	choices.emit(GameText.plain(String(storage.text(int(a.actor), "Name"))), labels, convs)
 
 
-# For checks: who offers which talks as a phase starts (the log's "quest: phase N: ... offers").
+# For checks: who offers which talks as a phase starts (the log's "quest: phase N: ... offers"). LOG_MS a frame (ours): all the
+# things of Hell asked at once held the picture for up to 0.49 s at each phase.
+const LOG_MS := 2.0
 func _log_offers(uid: int) -> void:
 	await _storage_free()   # not beside the worker: waits a frame at a time, no stall
 	var amb = hero.get("ambient") if hero != null else null
 	if amb == null or not is_instance_valid(amb):
 		return
-	for a in amb.actors:
+	var until := Time.get_ticks_usec() + int(LOG_MS * 1000.0)
+	for a in amb.actors.duplicate():
+		if Time.get_ticks_usec() >= until:
+			await get_tree().process_frame
+			await _storage_free()
+			if current != uid:
+				return
+			until = Time.get_ticks_usec() + int(LOG_MS * 1000.0)
 		if a.get("player") == null or not is_instance_valid(a.get("node")) or not (a.node as Node3D).visible:
 			continue
 		var on_offer := _talks_of(a)
