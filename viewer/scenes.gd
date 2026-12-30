@@ -992,7 +992,7 @@ func _who_is(act: int) -> Dictionary:
 # What the records say of an actor is worked out once and kept on the disk (game.gd kept_as): 17 kinds of monsters in the
 # layers of a quest took 23 s at each start. Kept anew when a script that works it out changes. OURS (load.actors_kept): whether.
 const Held = preload("res://viewer/held.gd")
-const ACTOR_CODE := ["held", "thrown", "combat", "monster_casts", "clip_phases", "missiles", "stats", "states", "clip_sound", "ragdoll", "hero_body"]
+const ACTOR_CODE := ["held", "thrown", "combat", "monster_casts", "stagger", "clip_phases", "missiles", "stats", "states", "clip_sound", "ragdoll", "hero_body"]
 const CLIP_FORM := ClipAnim.CLIP_FORM
 const KEYS_FORM := ClipAnim.KEYS_FORM
 const BOX_FORM := "a"      # raised when _box_of_foe gives another box
@@ -5188,6 +5188,11 @@ const LATE_AHEAD := 4.0        # s: he is looked for also where he will be then
 const LATE_LOOK := 0.25        # s between looks when none is due
 var LATE_FREE_MB: float:       # with less of the computer's memory free the far ones wait
 	get: return Rules.num("load.far_actors_free_mb", 700.0)
+# No actor farther than this is read, but those of the quest: the world's layers name 3159 kinds of them round one hero, and their
+# clips (2.5 MB each) took 1 GB of memory a minute, till the game lay in the swap file and the leaving of a world took 41 s.
+var LATE_REACH: float:         # 0: no bound
+	get: return Rules.num("load.actors_within", 160.0)
+const LATE_ROOM := 24.0        # ours, m: so much farther they are put down when their kind is read
 var _late_short := false       # they wait for that (told once)
 var _late := []                # [{key, holder, layout, all: [instance], acts: {}, at: [Vector2]}]
 var _late_job := {}            # what the worker reads: {on, units, models, amb}
@@ -5234,11 +5239,32 @@ func _late_close(u: Dictionary, d: float) -> bool:
 	for i in u.all:
 		if i < conds.size() and conds[i] > 0 and _cond_known.get(conds[i], true):
 			return true
-	for s: Vector3 in hero.talk_spots:
-		for q: Vector2 in u.at:
-			if q.distance_to(Vector2(s.x, s.y)) <= SPOT_NEAR:
-				return true
-	return false
+	return u.at.any(_late_spot)
+
+
+# Whether the quest waits at `q` for a talk or a use.
+func _late_spot(q: Vector2) -> bool:
+	return hero.talk_spots.any(func(s: Vector3): return q.distance_to(Vector2(s.x, s.y)) <= SPOT_NEAR)
+
+
+# The instances of `u` that are put down now; the others wait in a unit of their own till he comes near.
+func _late_part(u: Dictionary) -> Array:
+	if LATE_REACH <= 0.0 or hero == null or (u.at as Array).size() != (u.all as Array).size():
+		return u.all
+	var p := Vector2(hero.position.x, hero.position.y)
+	var ahead := p + _head * LATE_AHEAD
+	var now := []
+	var rest := {"key": u.key, "holder": u.holder, "layout": u.layout, "all": [], "acts": u.acts, "at": []}
+	for n in u.all.size():
+		var q: Vector2 = u.at[n]
+		if minf(q.distance_to(p), q.distance_to(ahead)) <= LATE_REACH + LATE_ROOM or _late_spot(q):
+			now.append(u.all[n])
+		else:
+			rest.all.append(u.all[n])
+			rest.at.append(q)
+	if not rest.all.is_empty():
+		_late.append(rest)
+	return now
 
 
 func _late_tick(delta: float) -> void:
@@ -5276,9 +5302,9 @@ func _late_tick(delta: float) -> void:
 			continue
 		keep.append(u)
 		var d := _late_near(u, p, ahead)
-		if first and _late_close(u, d):
+		if first and (LATE_REACH <= 0.0 or d <= LATE_REACH or u.at.any(_late_spot)) and _late_close(u, d):
 			close.append([d, u])
-		elif d <= LATE_WITHIN or not (short or (pressing and not first)):   # (the ground's share keeps the far ones back)
+		elif d <= LATE_WITHIN or (LATE_REACH <= 0.0 or d <= LATE_REACH or u.at.any(_late_spot)) and not (short or (pressing and not first)):   # (the ground's share keeps the far ones back)
 			due.append([d, u])
 	_late = keep
 	if due.is_empty() and close.is_empty():
@@ -5363,7 +5389,7 @@ func _late_take(job: Dictionary) -> void:
 		if not _late_stands(u):
 			_chunks_let_go = true   # its chunk went meanwhile: what was read for it goes too
 			continue
-		for i in u.all:
+		for i in _late_part(u):
 			_late_queue.append([u, i])
 	if _late.is_empty():
 		print("scenes: the last actors of the chunks that stand are read")

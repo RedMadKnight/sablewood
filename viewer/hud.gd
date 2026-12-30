@@ -772,6 +772,8 @@ func _to_screen(p: Vector3):
 
 
 const DrawList = preload("res://viewer/draw_list.gd")
+const Stagger = preload("res://viewer/stagger.gd")
+const UiSound = preload("res://viewer/ui_sound.gd")
 var _over_list := DrawList.new()
 var _map_list := DrawList.new()
 # After all the nodes' work of the frame (put off by _process): where the hero, the camera and the people stand
@@ -948,7 +950,8 @@ func _draw_target() -> void:
 	var part := clampf(float(a.life) / maxf(1.0, float(a.life_max)), 0.0, 1.0)
 	_over_list.draw_rect(Rect2(at, Vector2(w * part, h)), Color(0.62, 0.06, 0.05))
 	_draw_owed(a, at, w * part, w, h)
-	_draw_states(a, at + Vector2(w * 0.5, h + 22.0 * k), k)
+	var under := _draw_stagger(a, at + Vector2(w * 0.5, h + 2.0), w)
+	_draw_states(a, at + Vector2(w * 0.5, h + under + 22.0 * k), k)
 
 
 # The game's own picture over the part of the life that the damage over time will still take (state_looks.gd bar_picture).
@@ -966,6 +969,55 @@ func _draw_owed(a: Dictionary, at: Vector2, full: float, w: float, h: float) -> 
 	var owed := minf(full, w * float(fight.looks.owed(a)) / maxf(1.0, float(a.life_max)))
 	if _owed_picture is Texture2D and owed >= 1.0:
 		_over_list.draw_texture_rect(_owed_picture, Rect2(at + Vector2(full - owed, 0.0), Vector2(owed, h)), false)
+
+
+# The bar of a boss's stagger under his life (stagger.gd bar): two halves that grow from the middle, the sign between them;
+# while he is staggered they shrink, in the other picture. The sizes are the dialog's, in the measure of the life's bar here.
+# OURS: where a picture is missing a plain colour; the dialog's frame and its flicker are not drawn. Gives its height.
+var _stagger_pictures := {}      # handle -> Texture2D, or false
+var _stagger_heard := {}         # the one whose stagger's sound was played: [node's id]
+func _draw_stagger(a: Dictionary, top: Vector2, w: float) -> float:
+	var fight = view.get("combat")
+	if fight == null or minimap == null or not Rules.flag("hud.stagger_bar", true) or not Stagger.can(fight.monster(int(a.get("actor", -1)))):
+		return 0.0
+	if Stagger._bar == null and Game.busy:
+		return 0.0
+	var b: Dictionary = Stagger.bar(Game.storage)
+	if b.is_empty() or float(b.life) <= 0.0:
+		return 0.0
+	for x in ["fill", "lasts", "sign_off", "sign_on"]:      # (all at once: the sound's reading keeps the storage later)
+		_stagger_picture(int(b[x]))
+	var on := Stagger.is_on(a)
+	var who: int = a.node.get_instance_id() if is_instance_valid(a.get("node")) else 0
+	if on and not _stagger_heard.has(who):
+		_stagger_heard = {who: true}
+		UiSound.play_sound(Game.storage, int(b.sound), "stagger")
+	elif not on:
+		_stagger_heard.erase(who)
+	var k := w / float(b.life)
+	var half := Vector2(float(b.wide), float(b.high)) * k
+	var tall := Vector2(float(b.sign[0]), float(b.sign[1])) * k
+	var mid := top + Vector2(0.0, maxf(half.y, tall.y) * 0.5)
+	var whole := Rect2(mid - half * Vector2(1.0, 0.5), half * Vector2(2.0, 1.0))
+	_over_list.draw_rect(whole.grow(1.0), Color(0, 0, 0, 0.8))
+	var long := half.x * Stagger.part(a)
+	var fill = _stagger_picture(int(b.lasts if on else b.fill))
+	for r in [Rect2(mid - Vector2(long, half.y * 0.5), Vector2(long, half.y)), Rect2(mid - Vector2(0.0, half.y * 0.5), Vector2(long, half.y))]:
+		if fill is Texture2D:
+			_over_list.draw_texture_rect(fill, r, false)
+		else:
+			_over_list.draw_rect(r, Color(0.85, 0.7, 0.3))
+	var sign = _stagger_picture(int(b.sign_on if on else b.sign_off))
+	if sign is Texture2D:
+		_over_list.draw_texture_rect(sign, Rect2(mid - tall * 0.5, tall), false)
+	return maxf(half.y, tall.y)
+
+
+func _stagger_picture(handle: int):
+	if handle != 0 and not _stagger_pictures.has(handle) and not Game.busy:
+		var t: Texture2D = minimap.image(handle)
+		_stagger_pictures[handle] = t if t != null else false
+	return _stagger_pictures.get(handle, false)
 
 
 # The names of the states of a body (combat.gd state_looks.gd), under the target's bar and over the hero's own.

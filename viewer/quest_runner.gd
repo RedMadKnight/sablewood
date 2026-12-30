@@ -177,6 +177,7 @@ func setup(p_storage, p_hero: Node3D, p_quest: Dictionary, p_texts: Dictionary, 
 	# a monster's death (combat.gd `killed`) is the quest's kill event, type 0
 	if hero.get("combat") != null:
 		hero.combat.killed.connect(_on_killed)
+		hero.combat.casts.ground = called_places
 	_loaded_sets()
 	_stand_people()
 	var from := _saved_phase(first)   # a save's phase (below: saving), else the first
@@ -309,6 +310,19 @@ func _parley(dt: float) -> void:
 			a.erase("peace")
 
 
+## Whether an actor is one the quest talks to in any of its phases, there where the scene has him.
+func is_spoken_to(a: Dictionary) -> bool:
+	var home: Vector3 = a.get("home", Vector3.INF)
+	for u in phases:
+		for cs in phases[u].get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in TALKS:
+					var mk := _marker_of(cb)
+					if mk != "" and markers.has(mk) and int(markers[mk].get("sno", -1)) == int(a.get("actor", -2)) and (markers[mk].position as Vector3).distance_to(home) <= maxf(OWN_MARKER, AT_MARKER):
+						return true
+	return false
+
+
 ## The markers of the talks the quest has from phase `uid` on, as far as a fight comes first (see _parley).
 func talks_ahead(uid: int) -> Array[String]:
 	var out: Array[String] = []
@@ -396,7 +410,7 @@ func _tokens(text: String, cb: Dictionary) -> String:
 		# as game.gd shown_text: without the grammar tags a name starts with ("[ms]") and the markup
 		var n: String = String(storage.text(_sno(t), "Name")) if _sno(t) > 0 else ""
 		names.append(GameText.plain(RegEx.create_from_string("^(\\[[A-Za-z0-9]{1,4}\\])+").sub(n, "")))
-	var re := RegEx.create_from_string("\\{[A-Z][A-Z0-9_]*\\}")
+	var re := RegEx.create_from_string("\\{[A-Z][A-Z0-9_]*(:[^}]*)?\\}")      # ({ITEM:QST_Hawe_Verge3_Spell_Material} names its record too: 589390)
 	var out := ""
 	var at := 0
 	var i := 0
@@ -404,9 +418,20 @@ func _tokens(text: String, cb: Dictionary) -> String:
 		out += text.substr(at, m.get_start() - at)
 		if i < names.size():
 			out += String(names[i])
+		elif m.get_string(1) != "":      # (no token beside it: by the name written there)
+			var named: int = _item_named(m.get_string(1).trim_prefix(":"))
+			out += GameText.plain(String(storage.text(named, "Name"))) if named > 0 else ""
 		i += 1
 		at = m.get_end()
 	return (out + text.substr(at)).strip_edges()
+
+
+# The item of a name among those the quest says it names (arAllReferencedItems), or -1.
+func _item_named(name: String) -> int:
+	for t in (quest.get("arAllReferencedItems") if quest is Dictionary and quest.get("arAllReferencedItems") is Array else []):
+		if t is Dictionary and String(t.get("name", "")) == name:
+			return _sno(t)
+	return -1
 
 
 # A quest may end as its last talk begins (event 10 in a closing phase: 602299, phase 111). Its talk is heard to the end
@@ -443,6 +468,9 @@ func _enter(uid: int) -> void:
 	_life_was.clear()
 	for a in _floored:      # (the phase went on by another way: nothing holds him up any more)
 		a.erase("life_floor")
+		if _spared.has(int(a.get("actor", -1))) and not a.get("dead", false) and is_instance_valid(a.get("node")) and hero != null and hero.get("ambient") != null:
+			print("quest: actor %d, beaten, is gone with his phase (OURS)" % int(a.actor))
+			hero.ambient.take_out(a)
 	_floored.clear()
 	var h := header()
 	print("quest: phase %d \"%s\"" % [uid, h])
@@ -504,12 +532,14 @@ func _enter(uid: int) -> void:
 # The phase's walk target, its marks and the places of its talks and interactions. Asked again when places by group
 # have been found (_look_for_groups).
 var _led_now = null
+var _target_aside := false      # the target is a mark that leads nowhere on, while the phase waits for another world
 func _find_target(uid: int, led_to) -> void:
 	# the phase's walk target: a marker of a linked set's callback, else of any
 	if target != Vector3.INF:
 		last_target = target
 	target = Vector3.INF
 	target_key = ""
+	_target_aside = false
 	# (first of those that still wait for something: the second of the three growths of 875681 phase 0 once the first fell)
 	for pick in [[true, true], [false, true], [true, false], [false, false]]:
 		if target_key != "":
@@ -528,6 +558,9 @@ func _find_target(uid: int, led_to) -> void:
 				if mk != "" and markers.has(mk):
 					target_key = mk
 					target = markers[mk].position
+					# (a mark that leads nowhere on, where Taisa says a word on the way, gives way to the way into the world the
+					# phase waits for, once that is known: 589546, phase 118)
+					_target_aside = not pick[0] and _wanted_world(uid) > 0
 					# the callback names the world its marker stands in (snoWorld; null for one
 					# in a place entered from here, a cellar): hero.gd walks towards a target of
 					# the world in play whose chunk is not read yet
@@ -2068,6 +2101,7 @@ func _placed_for(uid: int) -> Dictionary:
 var asks = null      # the small quest that asks by groups_wanted just now (side_quests.gd); null: this one
 signal groups_wanted(groups: Array, waves: bool)   # an actor group a phase waits for, nobody of it stands: its spawners put it out
 
+var _spared := {}      # actors put down to be beaten, not killed: they go when their phase is over
 func _want_monsters(uid: int) -> void:
 	var amb = hero.get("ambient") if hero != null else null
 	if amb == null or not is_instance_valid(amb) or not phases.has(uid):
@@ -2078,9 +2112,13 @@ func _want_monsters(uid: int) -> void:
 			var type := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
 			if (type in TALKS or type in USES or type == 51) and int(counts.get(int(cb.dwUID), 0)) == 0:
 				_want_speaker(uid, cb, amb)
-			if type != 0 or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
+			# (his life brought down to a share, too: Elias in the Black Tomb, 567862 phase 28, whom the client's files place nowhere)
+			var by_life := type == LIFE_WITHIN and not (cs.get("ptLink", []) as Array).is_empty() and not _of_player(cb) and not _life_range(cb).is_empty()
+			if type != 0 and not by_life or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
 				continue
 			var actor := _actor_of(cb)
+			if by_life and markers.values().any(func(m): return int(m.get("sno", -1)) == actor):
+				continue
 			var key := "%d:%d" % [uid, actor]
 			if actor <= 0 or _monsters_asked.has(key):
 				continue
@@ -2100,7 +2138,9 @@ func _want_monsters(uid: int) -> void:
 			_monsters_asked[key] = true
 			_monster_pending = true
 			var at: Vector3 = last_target if last_target != Vector3.INF else hero.position
-			print("quest: phase %d waits for the death of actor %d, which no layer places: %d asked for at %s" % [uid, actor, lack, at.snapped(Vector3.ONE * 0.1)])
+			if by_life:
+				_spared[actor] = true
+			print("quest: phase %d waits for the %s of actor %d, which no layer places: %d asked for at %s" % [uid, "beating" if by_life else "death", actor, lack, at.snapped(Vector3.ONE * 0.1)])
 			monster_wanted.emit(actor, at, lack)
 
 
@@ -2541,7 +2581,7 @@ func world_ahead() -> int:
 ## The ways into other worlds read as the hero walks: a phase that waits for a world entered (event 49) leads to the
 ## one of that world.
 func portals_known(ways: Array) -> void:
-	if not phases.has(current) or not (_target_kept or target == Vector3.INF):
+	if not phases.has(current) or not (_target_kept or target == Vector3.INF or _target_aside):
 		return
 	var w := world_ahead()
 	if w <= 0:
@@ -2549,6 +2589,8 @@ func portals_known(ways: Array) -> void:
 	for p in ways:
 		if int(p.world) == w:
 			_target_kept = false
+			_target_aside = false
+			target_key = ""
 			target = p.position
 			print("quest: the way into world %d the phase waits for lies at %s" % [w, target.snapped(Vector3.ONE * 0.1)])
 			return
@@ -2802,6 +2844,23 @@ func _placed_by(a: Dictionary) -> String:
 	return best
 
 
+# Where those a foe calls come out: the spawners its marker is linked to (monster_casts.gd). [] while its set is being read.
+var _set_spawners := {}   # marker set -> {marker nID -> [spawners' nIDs]}
+func called_places(a: Dictionary) -> Array:
+	var own := _placed_by(a)
+	var ms := int(own.get_slice(":", 0)) if own != "" else 0
+	if ms <= 0:
+		return []
+	if not _set_spawners.has(ms):
+		_set_spawners[ms] = {}
+		var st = storage
+		Game.run_soon(self, func():
+				var r = JSON.parse_string(st.record_json(ms))
+				return preload("res://viewer/monster_casts.gd").spawner_links(r) if r is Dictionary else {},
+			func(got): _set_spawners[ms] = got if got is Dictionary else {})
+	return _set_spawners[ms].get(int(own.get_slice(":", 1)), []).map(func(n): return "%d:%d" % [ms, n]).filter(func(k): return markers.has(k)).map(func(k): return markers[k].position)
+
+
 # The hero used an actor (a click, then the walk to it).
 #  - An interaction the phase waits for (event 32 at the marker the actor stands on) is done at once.
 #  - A person: the talks on offer (_talks_of). One starts at once; several are put to the player as
@@ -2827,7 +2886,7 @@ func _on_interacted(a: Dictionary) -> void:
 				var mk := _marker_of(cb)
 				if not (int(mm.get("eEventType", -1)) in USES) or not stands_at(a, mk) or not allowed(cb):
 					continue
-				if int(counts.get(int(cb.dwUID), 0)) == 0:
+				if int(counts.get(int(cb.dwUID), 0)) < maxi(1, int(cb.get("nNeeded", 1))):      # (a wheel to be turned three times: 589392, phase 108)
 					print("quest: the player interacted with %s" % String(markers[mk].name))
 					_hand_items()
 					_post(int(mm.eEventType), {"actor": _actor_of(cb), "marker": mk, "groups": _place_groups(cb)})

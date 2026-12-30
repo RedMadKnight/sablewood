@@ -309,6 +309,34 @@ func _wanted(r, beside := false) -> Array:
 	return out
 
 
+# Which way to evade a blow from `foe`: back from it, or as near to that as keeps him in the level area whose leaving (72)
+# begins the fight anew (the ashen refuge of Valtha, 1032731: evading over its edge he gave her her whole life back). ZERO: none.
+const EVADE_ROOM := [3.0, 6.0, 9.0]
+func _evade_way(r, hero, foe: Vector3) -> Vector3:
+	var away: Vector3 = hero.position - foe
+	away.z = 0.0
+	away = away.normalized() if away.length() > 0.1 else Vector3(cos(hero.rotation.z), sin(hero.rotation.z), 0)
+	var kept := []
+	for who in [r, _small(r)]:
+		if who == null or not who.phases.has(who.current):
+			continue
+		for cs in who.phases[who.current].get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				if _type(cb) != 72:
+					continue
+				for f in cb.tScriptMessageMap.get("arEventFilters", []):
+					for pf in f.get("pMessageFilter", []):
+						if pf is Dictionary and pf.has("snoLevelArea") and int(r._sno(pf.snoLevelArea)) > 0:
+							kept.append(int(r._sno(pf.snoLevelArea)))
+	if kept.is_empty():
+		return away
+	for turn in [0.0, 0.8, -0.8, 1.6, -1.6, 2.4, -2.4]:
+		var way := away.rotated(Vector3.BACK, turn)
+		if EVADE_ROOM.all(func(m): return play._areas_of(hero.position + way * m).any(func(area): return int(area) in kept)):
+			return way
+	return Vector3.ZERO
+
+
 # The runner of a small quest the phase waits to be done (event 41); null when there is none under way.
 func _small(r):
 	if r.get("side") == null or not is_instance_valid(r.side):
@@ -342,9 +370,10 @@ func _choose_foe(hero, r):
 	var kills := []
 	var groups := []
 	var small = _small(r)
-	for cb in _wanted(r) + (_wanted(small) if small != null else []):
+	var of_small: Array = _wanted(small) if small != null else []
+	for cb in _wanted(r) + of_small:
 		if _type(cb) == 0:
-			kills.append(cb)
+			kills.append([small if cb in of_small else r, cb])      # (its linked markers are known to its own runner: any foe was Valtha to the main one)
 		elif _type(cb) in r.GROUP_FELL:
 			for f in cb.tScriptMessageMap.get("arEventFilters", []):
 				for pf in f.get("pMessageFilter", []):
@@ -369,8 +398,8 @@ func _choose_foe(hero, r):
 		if d > FOE_NEAR and not caller and not Game.busy:
 			var g: Array = r._groups_of(a) if not a.has("actor_groups") else a.actor_groups
 			a["actor_groups"] = g
-			var asked := groups.any(func(x): return g.has(x)) or kills.any(func(cb):
-				return r._matches(cb.tScriptMessageMap, {"actor": int(a.actor), "family": int(hero.combat.monster(int(a.actor)).get("family", -1)), "groups": g, "marker": r._placed_by(a)}))
+			var asked := groups.any(func(x): return g.has(x)) or kills.any(func(k):
+				return k[0]._matches(k[1].tScriptMessageMap, {"actor": int(a.actor), "family": int(hero.combat.monster(int(a.actor)).get("family", -1)), "groups": g, "marker": r._placed_by(a)}))
 			if not asked:
 				continue
 		elif d > FOE_NEAR and not caller:
@@ -427,7 +456,10 @@ func _fight(hero, r, dt: float) -> bool:
 					or not is_instance_valid(a.get("node")) or (a.node as Node3D).position.distance_to(hero.position) > float(f.atk.reach) + 2.0:
 				continue
 			if hero.combat.stats.monster_damage(float(f.atk.scalar), int(hero.level)) > float(hero.life_max) * 0.3:
-				hero.act("evade")
+				var way := _evade_way(r, hero, (a.node as Node3D).position)
+				if way == Vector3.ZERO or not hero.evade_wanted():
+					continue
+				hero.evade(way)
 				return true
 	# one that is far, or on another floor, is walked to first, as a player would: a chase takes no climb (hero.gd _ask_way)
 	var to: Vector3 = (_foe.node as Node3D).position - hero.position
@@ -526,9 +558,17 @@ func _goal(hero, r) -> Dictionary:
 		var g := _goal(hero, small)
 		if not g.is_empty():
 			return g
-	for cb in _wanted(r, true):
+	var wanted := _wanted(r, true)
+	for cb in wanted:
 		var type := _type(cb)
 		var mk: String = r._marker_of(cb)
+		if type == 84 and int(cb.get("unk_9c1ea4f", 0)) > 0:      # (a mark for another callback: the portal's stands 2.4 m before it: 589546, phase 325)
+			for o in wanted:
+				if int(o.get("dwUID", -1)) == int(cb.unk_9c1ea4f) and _type(o) != 84 and r.markers.has(r._marker_of(o)):
+					cb = o
+					type = _type(o)
+					mk = r._marker_of(o)
+					break
 		if mk != "" and r.markers.has(mk):
 			var at: Vector3 = r.markers[mk].position
 			if r._walkers.has(mk) and is_instance_valid(r._walkers[mk].get("node")):      # he is on his way: after him

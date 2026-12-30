@@ -12,7 +12,8 @@
 # HYPOTHESIS: chill adds up to 1 and then freezes; between, it slows from the least to the most by its amount; of
 #   several slows the greatest counts; the longer of two states of one kind stays; a frozen body is no longer chilled.
 # OURS: fight.dot_tick, how often damage over time falls; a feared one stands without attacking (it does not flee).
-# NOT COUNTED: a boss's stagger (no record read holds its thresholds), knock back and pulls, taunt, tether.
+# A boss is not held by them: they fill his stagger (stagger.gd).
+# NOT COUNTED: knock back and pulls, taunt, tether.
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
