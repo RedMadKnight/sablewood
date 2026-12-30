@@ -8,6 +8,8 @@ const SEEDS := [1, 2, 3]
 const CASES := {
 	522988: [[553271, 553237], 920739, -1, 3], 522993: [[532967], -1, 490265, 10], 480669: [[485695], 402971, -1, 5],
 	551995: [[574680], 412822, -1, 5], 594267: [[605054], 142830, -1, 5], 587909: [[567862, 588362], 142830, -1, 5], 479002: [[480289], -1, -1, 5]}
+# a world with several starts -> [the quests, the set and number of the start named 172 (world_gates.gd PLAIN_START)]
+const NAMED := {585726: [[693947], 754296, 18], 536091: [[549147], -1, -1], 583825: [[577819], -1, -1]}
 var _fails := 0
 
 
@@ -73,6 +75,17 @@ func _run() -> void:
 			_say(none.is_empty(), "%s: a way to the %d places and back%s" % [name, goals.size(), "" if none.is_empty() else ", none for %s" % [none]])
 	view.free()
 	if a.size() == 2:
+		for w in NAMED:
+			var ids: Array = NAMED[w][0]
+			var handles := {}
+			for q in ids:
+				Gates._handles(JSON.parse_string(s.record_json(q)), handles)
+			var d: Dictionary = Gates.read_tiles(s, w, 1, 10, handles.keys(), Gates.rooms(s, w, ids))
+			var mine: Array = d.starts.filter(func(x): return (x.position as Vector3).distance_to(d.start) < 0.01)
+			var hits := mine.filter(func(x): return int(x.entrance) == Gates.PLAIN_START and (int(NAMED[w][1]) < 0 or (int(x.set) == int(NAMED[w][1]) and int(x.id) == int(NAMED[w][2]))))
+			_say(not hits.is_empty(), "world %d: he comes in at the start named %d (%s)" % [w, Gates.PLAIN_START, mine.map(func(x): return "%d:%d" % [int(x.set), int(x.id)])])
+		var ends: Dictionary = Gates.inner_ends(Gates.global_ways(s), 929413)
+		_say(ends.size() == 1 and (ends.get(234762, Vector3.INF) as Vector3).distance_to(Vector3(-408, -199, -2.5)) < 2.0, "the portal of 929413 into itself comes out at %s" % ends)
 		# (the set 531756 stands in the outer world, with the far door of 522993 as a prefab)
 		var at: Vector3 = Gates.back_door(s, [531756], 522993, 69068, [], true)
 		_say(at.distance_to(Vector3(-1401.7, -530.3, 74.7)) < 4.0, "the far door of 522993 comes out at %s" % at)

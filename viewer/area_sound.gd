@@ -354,6 +354,7 @@ static func _collect(p_storage, set_sno: int, xf: Transform3D, scale: Vector3, d
 					var way: Dictionary = Gates.portal_of(p_storage, b, _sno(sn))
 					if int(way.get("world", -1)) > 0:
 						way["position"] = pos
+						way.merge({"set": set_sno, "id": int(m.get("nID", -1)), "sno": _sno(sn)})
 						var own := _sno(ms.get("snoCampaignEnableCondition"))
 						way["layers_if"] = [own] if own > 0 else []
 						(e.portals as Array).append(way)

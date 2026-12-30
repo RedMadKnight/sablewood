@@ -306,6 +306,7 @@ bool NavBuild::props(const std::function<bool()> &enough, const std::function<bo
 			if (it->second->empty() || !grid_->begin_obstacles_placed(laying_, *it->second, in.position, in.rotation, in.scale, pos_, rot_)) continue;
 			// (only another look than the first is asked about: it means reading the record)
 			laying_.helper = in.look_index > 0 && src_.drawn && !src_.drawn(in.appearance, in.look_index);
+			laying_.walked = in.nav == NAV_WALKED;
 			laying_on_ = true;
 		}
 		if (!grid_->lay(laying_, enough)) return false;

@@ -233,6 +233,19 @@ static func way_sets(ways: Dictionary, record: Dictionary, world: int) -> Array:
 	return out
 
 
+## The ends of the portals of world `world` that lead into itself, by the name of the start they look for: {entrance:
+## position}. The game has two: the way from the vision's camp to Lilith's in the Sightless Eye (365 of 808886, 350 m, start
+## 234762) and one in Skovos (2146467).
+static func inner_ends(ways: Dictionary, world: int) -> Dictionary:
+	var out := {}
+	for p in ways.get("portals", []):
+		if int(p.from) == world and int(p.to) == world and int(p.entrance) > 0:
+			for s in ways.get("starts", []):
+				if int(s.world) == world and int(s.entrance) == int(p.entrance):
+					out[int(p.entrance)] = s.position
+	return out
+
+
 ## Where one who goes from world `from` to `to` comes out: the start of the name his portal looks for (`entrance`), else of
 ## one of the portals between the two, those whose set stands first (`holds`: Callable(condition) -> bool). HYPOTHESIS: where
 ## none is found (the hideout of the hired, 237354) the start of the name 172, Start_Location_0 of the "(Entrance)" sets;
@@ -1253,14 +1266,17 @@ static func label_hash(name: String) -> int:
 ## the first start marker of any tile.
 static func entry(d: Dictionary) -> Vector3:
 	var any := Vector3.INF
-	var by_way := false      # (the start of a tile that holds a way out as well: 920739 of the Heart of the Moors, not the fight's own)
+	var best := -1
+	# the start called 172 as the entrance tiles' are (the throne of hatred, 585726, has three more within its arena), then
+	# that of a tile that holds a way out as well (920739 of the Heart of the Moors, not the fight's own)
 	for s in d.get("starts", []):
 		if String(s.role) == "entrance":
 			return s.position
 		var way: bool = (d.get("portals", []) as Array).any(func(p): return int(p.get("scene", -1)) == int(s.get("scene", -2)) and int(p.get("world_to_choose", -1)) == WORLD_CAME_FROM)
-		if any == Vector3.INF or (way and not by_way):
+		var is_so := (2 if int(s.get("entrance", 0)) == PLAIN_START else 0) + int(way)
+		if is_so > best:
 			any = s.position
-			by_way = way
+			best = is_so
 	return any
 
 
