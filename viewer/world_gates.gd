@@ -549,6 +549,10 @@ static func place_sets(storage, d: Dictionary, quests: Array) -> void:
 				if mine[ms] or not beside.is_empty():
 					(loose.get_or_add(ms, []) as Array).append_array(beside)
 	var rooms_of := _twin_places(storage, d, quests)
+	var small_of := _small_places(storage, d, quests)
+	for ms in small_of:
+		if not standing.has(ms) and not rooms_of.has(ms):
+			loose[ms] = []
 	for ms in rooms_of:
 		loose.get_or_add(ms, [])
 	if loose.is_empty():
@@ -566,8 +570,8 @@ static func place_sets(storage, d: Dictionary, quests: Array) -> void:
 					points.append({"key": "%d:%d" % [ms, m.id], "set": ms, "groups": m.groups, "xf": at * (m.xf as Transform3D), "room": at.basis.get_euler().z})
 	for ms in loose:
 		var own := _set_markers(JSON.parse_string(storage.record_json(ms)))
-		var xf = null
-		var why := ""
+		var xf = small_of.get(ms)
+		var why := "at the layer named after the world on an arena" if xf != null else ""
 		for m in own:
 			for p in points:
 				if xf == null and (m.groups as Array).any(func(g): return g in p.groups):
@@ -737,6 +741,27 @@ static func _twin_places(storage, d: Dictionary, quests: Array) -> Dictionary:
 					middle.z = p.z
 			var turn := Basis((c.get("rotation", Quaternion.IDENTITY) as Quaternion).normalized())
 			out[t[2]] = Transform3D(turn, (c.position as Vector3) + turn * middle)
+	return out
+
+
+## Where the sets of small quests no layer places go (small_arena): {set: its place}.
+static func _small_places(storage, d: Dictionary, quests: Array) -> Dictionary:
+	var out := {}
+	for q in quests:
+		for ph in (q.get("arQuestPhases", []) if q is Dictionary else []):
+			for cs in ph.get("arCallbackSets", []):
+				for cb in cs.get("arCallbacks", []):
+					var mm: Dictionary = cb.get("tScriptMessageMap", {})
+					if int(mm.get("eEventType", -1)) != EVENT_SMALL_DONE or _sno(cb.get("snoWorld")) != int(d.world):
+						continue
+					for f in mm.get("arEventFilters", []):
+						for m in f.get("pMessageFilter", []):
+							var small := _sno(m.get("snoQuest")) if m is Dictionary else -1
+							var arena := small_arena(storage, small, int(d.world)) if small > 0 else []
+							for c in (d.chunks if not arena.is_empty() else []):
+								if int(c.scene) & 0xffffff == arena[1] and (int(c.scene) >> 24 > 0 or not out.has(small_set(storage, small))):
+									out[small_set(storage, small)] = Transform3D(Basis((c.get("rotation", Quaternion.IDENTITY) as Quaternion).normalized()), c.position as Vector3) \
+										* Transform3D(Basis.IDENTITY, arena[2])
 	return out
 
 
@@ -927,6 +952,10 @@ static func rooms(storage, world: int, ids: Array) -> Array:
 								var hall := small_room(storage, _sno(m.snoQuest), world_name)
 								if hall > 0:
 									visits.append([hall, -1, false])
+								elif w == world:
+									var arena := small_arena(storage, _sno(m.snoQuest), world)
+									if not arena.is_empty():
+										visits.append([arena[0], -1, false])
 				for l in cs.get("ptLink", []):
 					todo.append(int(l.get("dwDestinationPhaseUID", -1)))
 	visits = _group_visits(storage, world, visits)
@@ -1079,11 +1108,78 @@ static func _group_visits(storage, world: int, visits: Array) -> Array:
 			sets = own_sets(storage, world).filter(func(s): return String(s[2]).contains(word)) if v[0] != "foe" else []
 			if sets.is_empty() and v[0] != "group":      # in the set that goes by the name of a room's layer
 				sets = twin_sets(storage, world).filter(func(s): return _has_actor(s[3], v[1]))
+				if sets.is_empty() and v[0] == "actor":      # in a layer made for this world: the lotus 808938 of quest 589546
+					sets = world_layers(storage, world).filter(func(s): return _has_actor(s[2], v[1]))
 		if sets.is_empty():
 			continue
 		var known := sets.filter(func(s): return scenes.has(s[1]))
 		out.append([(sets if known.is_empty() else known)[0][0], -1, false])
 	return out
+
+
+## The layers of the tiles of `world` that are named after it, "Hawe_Swamp_SE_01 (CSD_Hawe_Verge_CorrosiveSwamp)":
+## [[the layer, its scene, its record], ...].
+static var _world_layers := {}      # world -> them
+static func world_layers(storage, world: int) -> Array:
+	if not _world_layers.has(world):
+		var out := []
+		var tail := (" (" + String(storage.sno_info(world).get("name", "")) + ")").to_lower()
+		if tail != " ()" and storage.has_method("dungeon_tiles"):
+			for e in storage.toc_entries(24):
+				if not String(e.name).to_lower().ends_with(tail):
+					continue
+				var of := tile_scenes(storage, [int(e.id)], world)
+				if not of.is_empty() and _tiles_of(storage, world).has(int(of[0])):
+					out.append([int(e.id), int(of[0]), JSON.parse_string(storage.record_json(int(e.id)))])
+		_world_layers[world] = out
+	return _world_layers[world]
+
+
+## OURS, no record says it: a small quest a phase waits for that no layer places at all (810088, the maggots' nest of the
+## Hungering Swamp) is fought where a layer named after the world lies on an arena tile of it and holds something (1007758,
+## with the maggots' nest round (15, 18)). [layer, scene, the middle of its markers], [] when there is none. Of several the
+## one with the most markers, and that is said. Its set is put down in that middle (place_sets).
+static var _arena_layers := {}
+static func small_arena(storage, small: int, world: int) -> Array:
+	var key := "%d:%d" % [small, world]
+	if _arena_layers.has(key):
+		return _arena_layers[key]
+	_arena_layers[key] = []
+	if not Rules.flag("world.small_quest_arena", true) or not storage.has_method("dungeon_tiles") or small_set(storage, small) <= 0:
+		return []
+	var sets: Array = [small]
+	sets.append_array(Array(storage.prefabs_naming(small)).slice(0, 4))
+	for s in sets:      # (some layer places it, whatever its name: it stands there)
+		for l in storage.prefabs_naming(int(s), true):
+			if not tile_scenes(storage, [int(l)], world).is_empty():
+				return []
+	var fit := world_layers(storage, world).filter(func(l): return String(storage.sno_info(l[1]).get("name", "")).to_lower().contains("arena") and not _set_markers(l[2]).is_empty())
+	if fit.is_empty():
+		return []
+	fit.sort_custom(func(a, b): return _set_markers(a[2]).size() > _set_markers(b[2]).size() or (_set_markers(a[2]).size() == _set_markers(b[2]).size() and a[0] < b[0]))
+	var middle := Vector3.ZERO
+	var its := _set_markers(fit[0][2])
+	for m in its:
+		middle += (m.xf as Transform3D).origin / its.size()
+	var heights := its.map(func(m): return (m.xf as Transform3D).origin.z)
+	heights.sort()
+	middle.z = heights[heights.size() / 2]      # (most stand on the floor: the vault's one far below it pulled the mean 0.3 m under)
+	_arena_layers[key] = [fit[0][0], fit[0][1], middle]
+	print("gates: small quest %d, which no layer places, is fought at layer %d (%s)%s (OURS)" % [small, fit[0][0], storage.sno_info(fit[0][0]).get("name", ""),
+		"" if fit.size() == 1 else ", one of %d that would do" % fit.size()])
+	return _arena_layers[key]
+
+
+## The marker set made for a small quest, the first that holds its marker; -1: none.
+static var _small_sets := {}
+static func small_set(storage, small: int) -> int:
+	if not _small_sets.has(small):
+		_small_sets[small] = -1
+		for ms in storage.prefabs_naming(small):
+			if _has_actor(JSON.parse_string(storage.record_json(int(ms))), small):
+				_small_sets[small] = int(ms)
+				break
+	return _small_sets[small]
 
 
 const EVENT_SMALL_DONE := 41

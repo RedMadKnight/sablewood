@@ -8,9 +8,12 @@ const SEEDS := [1, 2, 3]
 const CASES := {
 	522988: [[553271, 553237], 920739, -1, 3], 522993: [[532967], -1, 490265, 10], 480669: [[485695], 402971, -1, 5],
 	551995: [[574680], 412822, -1, 5], 594267: [[605054], 142830, -1, 5], 587909: [[567862, 588362], 142830, -1, 5], 479002: [[480289], -1, -1, 5],
+	600744: [[589546], 382281, -1, 9],
 	600761: [[600410, 600412], 814010, -1, 15]}      # the three Echoes of the Temple of the Deathspeaker (814014:20, 1259677:1, 1259676:1)
 # a world with several starts -> [the quests, the set and number of the start named 172 (world_gates.gd PLAIN_START)]
 const NAMED := {585726: [[693947], 754296, 18], 536091: [[549147], -1, -1], 583825: [[577819], -1, -1]}
+# world -> [the quest, a set no layer places, the tile it is put on (world_gates.gd small_arena), the actor a phase uses (-1: none to look for), its tile]
+const SMALL := {600744: [589546, 810079, 382210, 808938, 382099], 2410909: [2420635, 2480287, 497734, -1, -1]}
 var _fails := 0
 
 
@@ -87,6 +90,17 @@ func _run() -> void:
 			var mine: Array = d.starts.filter(func(x): return (x.position as Vector3).distance_to(d.start) < 0.01)
 			var hits := mine.filter(func(x): return int(x.entrance) == Gates.PLAIN_START and (int(NAMED[w][1]) < 0 or (int(x.set) == int(NAMED[w][1]) and int(x.id) == int(NAMED[w][2]))))
 			_say(not hits.is_empty(), "world %d: he comes in at the start named %d (%s)" % [w, Gates.PLAIN_START, mine.map(func(x): return "%d:%d" % [int(x.set), int(x.id)])])
+		for w in SMALL:
+			var it: Array = SMALL[w]
+			var d: Dictionary = Gates.read_tiles(s, w, 1, 10, [], Gates.rooms(s, w, [it[0]]))
+			Gates.place_sets(s, d, [JSON.parse_string(s.record_json(it[0]))])
+			var stands = d.get("set_places", {}).get(it[1])
+			_say(stands is Transform3D and d.chunks.any(func(c): return int(c.scene) & 0xffffff == it[2] and AABB(c.position - Vector3(0, 0, 50), Vector3(32, 32, 100)).has_point(stands.origin)),
+				"world %d: the set %d of a small quest stands on the tile %d (%s)" % [w, it[1], it[2], stands])
+			if it[3] < 0:
+				continue
+			var used: Array = d.markers.values().filter(func(m): return int(m.get("sno", -1)) == it[3])
+			_say(not used.is_empty(), "world %d: %d of the actor %d a phase uses stand" % [w, used.size(), it[3]])
 		var ends: Dictionary = Gates.inner_ends(Gates.global_ways(s), 929413)
 		_say(ends.size() == 1 and (ends.get(234762, Vector3.INF) as Vector3).distance_to(Vector3(-408, -199, -2.5)) < 2.0, "the portal of 929413 into itself comes out at %s" % ends)
 		# (the set 531756 stands in the outer world, with the far door of 522993 as a prefab)

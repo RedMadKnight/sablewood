@@ -2169,6 +2169,28 @@ static void test_dungeon_rooms() {
 			CHECK(b.ok && b.seams == 2);   // (one meeting, counted from both sides)
 		}
 	}
+	// a small pool with no corridor for some ways, one of its few the quest's room (600744, the Hungering Swamp): its rooms
+	// stand all the same, the ways led into one another
+	{
+		std::vector<Tile> swamp;
+		auto put = [&](int32_t id, int mask, Role role, int w = 1, int h = 1) {
+			Tile t;
+			t.id = id, t.name = "w" + std::to_string(id), t.mask = mask, t.role = role, t.w = w, t.h = h, t.pool = role == Role::Poi ? id : int(role) + 1;
+			swamp.push_back(t);
+		};
+		for (int m : {1, 5, 6, 8, 9, 10, 13, 14, 15}) put(100 + m, m, Role::Filler);
+		put(200, 8, Role::Entrance), put(301, 1, Role::Arena), put(304, 4, Role::Arena);
+		put(400, 7, Role::Poi, 2, 2), put(401, 1, Role::Poi, 3, 2);
+		Params q;
+		q.rooms = {{301, 0, 0, 1}, {106, 0, 0, 2}, {400, 0, 0, 3}, {401, 1, 0, 4}};
+		need_tiles(swamp, {301, 106, 400, 401});
+		for (uint64_t seed = 1; seed <= 8; ++seed) {
+			Layout l = Generator(swamp, q).run(seed);
+			std::set<int> stand;
+			for (auto &pl : l.placed) stand.insert(pl.variant);
+			CHECK(l.ok && l.bad_joints == 0 && l.open_exits == 0 && stand.size() == 5);
+		}
+	}
 	// three sets that the dungeon's own rooms ask for, two of them of one kind, and a tile that joins two along x alone, the
 	// swamp short of corridors (587909): the sets meet once without a tile made for it at the least, twice at the most here,
 	// and nowhere are they mixed
