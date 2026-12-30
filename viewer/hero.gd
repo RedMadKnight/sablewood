@@ -1453,16 +1453,16 @@ func _out_of_bodies(p: Vector3) -> Vector3:
 	if ambient == null:
 		return p
 	for i in 2:   # twice: a push out of one body may end in another
-		for a in ambient.actors:
+		for a in _actors_by(p, radius):
 			if float(a.radius) <= 0.0 or not (a.node as Node3D).visible:
 				continue   # felled, broken or bodiless; hidden by its condition (G8)
-			if evading > 0.0 and _passed(a):
-				continue
 			var o: Vector3 = (a.node as Node3D).position
 			var reach: float = float(a.radius) + radius
 			var d := Vector2(p.x - o.x, p.y - o.y)
 			var l := d.length()
 			if l >= reach or absf(p.z - o.z) > 2.0:
+				continue
+			if evading > 0.0 and _passed(a):
 				continue
 			if l < 1e-3:
 				d = Vector2(position.x - o.x, position.y - o.y)
@@ -1490,11 +1490,18 @@ func _out_of_one(a: Dictionary, p: Vector3) -> Vector3:
 	return p + Vector3(out.x, out.y, 0)
 
 
+# The actors whose bodies may come within `r` of `p`, in their order. An evade is made of steps of 0.2 m, each asks up to six
+# times who is in the way, and every actor of Caldeum was gone through each time.
+const WIDEST := 2.0        # near.gd WIDE: a wider one is among them wherever it stands
+func _actors_by(p: Vector3, r: float) -> Array:
+	return ambient.near(p, r + WIDEST) if ambient.has_method("near") else ambient.actors
+
+
 # The actor whose body holds `p`, or null.
 func _body_at(p: Vector3, slack: float, but = null):
 	if ambient == null:
 		return null
-	for a in ambient.actors:
+	for a in _actors_by(p, radius + slack):
 		if float(a.radius) <= 0.0 or not (a.node as Node3D).visible or is_same(a, but):
 			continue
 		var o: Vector3 = (a.node as Node3D).position
