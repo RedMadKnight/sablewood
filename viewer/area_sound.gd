@@ -72,6 +72,7 @@ const Steps = preload("res://viewer/frame_steps.gd")
 const Weather = preload("res://viewer/weather.gd")
 const Reading = preload("res://viewer/reading.gd")
 const Rules = preload("res://viewer/rules.gd")
+const Records = preload("res://viewer/records.gd")
 const Gates = preload("res://viewer/world_gates.gd")
 const WwiseMusic = preload("res://viewer/wwise_music.gd")
 const VoiceLines = preload("res://viewer/voice_lines.gd")
@@ -220,8 +221,8 @@ static func _layer_condition(p_storage, set_sno: int, sets: Dictionary) -> int:
 		return -1
 	var key := "if %d" % set_sno
 	if not sets.has(key):
-		var r = JSON.parse_string(p_storage.record_json(set_sno))
-		sets[key] = _sno(r.get("snoCampaignEnableCondition")) if r is Dictionary else -1
+		var r = Records.of(p_storage, set_sno)
+		sets[key] = _sno(r.get("snoCampaignEnableCondition"))
 	return int(sets[key])
 
 
@@ -327,12 +328,8 @@ static func _collect(p_storage, set_sno: int, xf: Transform3D, scale: Vector3, d
 	if set_sno <= 0:
 		return
 	if not sets.has(set_sno):
-		var text: String = p_storage.record_json(set_sno)
-		var rec = null
-		# most sets hold none of this: not parsed at all
-		if text.contains("VolumeData") or text.contains("snoSpecifiedWorld") or text.contains("MarkerAmbientSoundData") or text.contains("\"group\":%d" % MARKER_SET_GROUP) or text.contains("\"group\": %d" % MARKER_SET_GROUP):
-			rec = JSON.parse_string(text)
-		sets[set_sno] = rec if rec is Dictionary else null
+		var rec := Records.of(p_storage, set_sno)
+		sets[set_sno] = rec if (rec.get("tMarkerSet", []) as Array).any(_ours) else null      # (most sets hold none of it and are not kept)
 	var ms = Gates.changed_record(p_storage, set_sno, sets[set_sno], custom)
 	if ms == null:
 		return
@@ -381,6 +378,16 @@ static func _collect(p_storage, set_sno: int, xf: Transform3D, scale: Vector3, d
 		if nested and depth < PREFAB_DEPTH and sn is Dictionary and int(sn.get("group", -1)) == MARKER_SET_GROUP:
 			_collect(p_storage, _sno(sn), Transform3D(Basis(rot), pos), sc, depth + 1, e, sets, true,
 				Gates.customized(base[0], custom) if base is Array and not (base as Array).is_empty() and base[0] is Dictionary else custom)
+
+
+# Whether a marker may be one _collect looks at: a volume, a sound, a prefab, or a thing that may lead into another world.
+static func _ours(m) -> bool:
+	if not (m is Dictionary):
+		return false
+	if m.get("snoname") is Dictionary and int(m.snoname.get("group", -1)) == MARKER_SET_GROUP:
+		return true
+	return m.get("ptBase") is Array and (m.ptBase as Array).any(func(b): return b is Dictionary and (String(b.get("__type", "")) != "MarkerActorData" \
+		or int(b.get("eGizmoType", -1)) == Gates.GIZMO_PORTAL))
 
 
 # The changes a prefab's marker `m` of the native layout holds (world_gates.gd customized): from its layer, where that was

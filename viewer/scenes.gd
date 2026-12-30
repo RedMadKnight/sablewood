@@ -2526,15 +2526,21 @@ func _ground_tick() -> void:
 			return
 		Pool.take(_ground_task)
 		_ground_task = -1
+		var tk := Time.get_ticks_usec()
 		_ground_take()
+		Game.part("the ground: what was read put down", tk)
 	if world == null or hero == null or world_chunks.is_empty() or chunks_hold or not GROUND_READER:
 		return
 	var p := Vector2(hero.position.x, hero.position.y)
 	for i in _grounds.keys():
 		if _chunk_dist(world_chunks[i], p) > CHUNK_FAR and not (_chunk_reading and int(_chunk_job.get("index", -1)) == i):
+			var tg := Time.get_ticks_usec()
 			_ground_free(i)
+			Game.part("the ground: one left behind", tg)
 		elif not _grounds[i].handed and OBJECTS_EARLY and backdrop.is_empty() and _chunk_wanted(i, p):
+			var th := Time.get_ticks_usec()
 			_ground_objects(_grounds[i])
+			Game.part("the ground: its objects handed over", th)
 	var best := -1
 	var best_t := INF
 	for i in _chunks_near(p):
@@ -2748,6 +2754,7 @@ var OCCLUDE_RISE: Array:
 const Decals = preload("res://viewer/decals.gd")
 const Stats = preload("res://viewer/stats.gd")
 const Rules = preload("res://viewer/rules.gd")
+const Records = preload("res://viewer/records.gd")
 const Controls = preload("res://viewer/controls.gd")
 const Reading = preload("res://viewer/reading.gd")   # whether the records may be read here and now
 const Combat = preload("res://viewer/combat.gd")
@@ -6470,13 +6477,7 @@ func _spawner_actors(sets: Array) -> Array:
 	for ms in sets:
 		if int(ms) <= 0:
 			continue
-		var text: String = Game.storage.record_json(int(ms))
-		if not text.contains("eGizmoType"):
-			continue
-		var rec = JSON.parse_string(text)
-		if not (rec is Dictionary):
-			continue
-		for sp in fight.placements(rec).spawners:
+		for sp in fight.placements(Records.of(Game.storage, int(ms)), true).spawners:
 			if int(sp.actor) > 0 and not (int(sp.actor) in out):
 				out.append(int(sp.actor))
 	return out
@@ -6715,11 +6716,11 @@ func _spawners_of(fight, ms: int, at: Transform3D, groups: Array, out: Array, re
 		var text: String = Game.storage.record_json(ms)
 		var has := groups.any(func(g): return text.contains(String(g)))
 		var rec = JSON.parse_string(text) if has or text.contains("MarkerPrefabData") else null
-		records[ms] = [rec if rec is Dictionary else null, fight.placements(rec).spawners if has and rec is Dictionary else []]
+		records[ms] = [rec if rec is Dictionary else null, fight.placements(rec, true).spawners if has and rec is Dictionary else []]
 	var known: Array = records[ms]
 	if custom.has(ms):   # this prefab with its markers changed for the place it stands at
 		var rec = Gates.changed_record(Game.storage, ms, known[0], custom)
-		known = [rec, fight.placements(rec).spawners if rec is Dictionary else []]
+		known = [rec, fight.placements(rec, true).spawners if rec is Dictionary else []]
 	if known[0] == null:
 		return
 	var where := {}

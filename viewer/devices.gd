@@ -36,6 +36,7 @@ signal buffs_changed
 signal waypoint_found(level_area: int)
 
 const Rules = preload("res://viewer/rules.gd")
+const Records = preload("res://viewer/records.gd")
 const Gates = preload("res://viewer/world_gates.gd")
 const Reading = preload("res://viewer/reading.gd")
 const Gems = preload("res://viewer/gems.gd")
@@ -149,16 +150,21 @@ static func _barrier(st, m: Dictionary, b: Dictionary, xf: Transform3D, shown_if
 	out.append({"actor": actor, "position": xf.origin, "rotation": xf.basis.get_rotation_quaternion(), "scale": xf.basis.get_scale() * _vec(m.get("vecScale"), Vector3.ONE), "shown_if": conds}.merged(known[actor]))
 
 
+# Whether a marker is one _collect looks at: a prefab, a device, or a thing of an actor group.
+static func _ours(m) -> bool:
+	if not (m is Dictionary):
+		return false
+	var b := _first(m.get("ptBase"))
+	return String(b.get("__type", "")) == "MarkerPrefabData" or int(b.get("eGizmoType", -1)) in NUMBERS \
+		or str(_first(b.get("ptServerData")).get("arActorGroups", [])) != "[]"
+
+
 static func _collect(st, set_sno: int, at: Transform3D, shown_if: Array, sets: Dictionary, depth: int, out: Array, custom := {}, grouped := Callable()) -> void:
 	if set_sno <= 0:
 		return
 	if not sets.has(set_sno):
-		var text: String = st.record_json(set_sno)
-		var some_group := RegEx.create_from_string("\"arActorGroups\":\\s*\\[\\s*[^\\]\\s]")
-		var kinds := RegEx.create_from_string("\"eGizmoType\":\\s*(?:%s)\\b" % "|".join(NUMBERS.map(func(n): return str(n))))
-		# (most sets hold none of it and are not parsed)
-		var rec = JSON.parse_string(text) if text.contains("MarkerPrefabData") or kinds.search(text) != null or some_group.search(text) != null else null
-		sets[set_sno] = rec if rec is Dictionary else null
+		var rec := Records.of(st, set_sno)
+		sets[set_sno] = rec if (rec.get("tMarkerSet", []) as Array).any(_ours) else null      # (most sets hold none of it and are not kept)
 	var stands = Gates.changed_record(st, set_sno, sets[set_sno], custom)
 	if stands == null:
 		return
