@@ -392,7 +392,7 @@ func _choose_foe(hero, r):
 						groups.append(pf.gbidActorGroup)
 	var best = null
 	var best_d := INF
-	for a in hero.ambient.actors:
+	for a in _who_may_fight(hero):
 		if not is_instance_valid(a.get("node")):
 			continue
 		var d: float = (a.node as Node3D).position.distance_to(hero.position)
@@ -461,7 +461,7 @@ func _fight(hero, r, dt: float) -> bool:
 		return true
 	# a heavy blow about to land (a brute's slam) is evaded, as a player would
 	if hero.evade_block() == "":
-		for a in hero.ambient.actors:
+		for a in _who_may_fight(hero):
 			var f = a.get("fight")
 			if not (f is Dictionary) or String(f.get("state", "")) != "swing" or not (f.get("atk") is Dictionary) or float(f.get("blow", -1.0)) < 0.0 or float(f.blow) > 0.25 \
 					or not is_instance_valid(a.get("node")) or (a.node as Node3D).position.distance_to(hero.position) > float(f.atk.reach) + 2.0:
@@ -620,6 +620,11 @@ func _goal(hero, r) -> Dictionary:
 	return {}
 
 
+# Those of the actors who may fight (combat.gd's own list): thousands of props stand beside them in Hell.
+static func _who_may_fight(hero) -> Array:
+	return hero.combat.fighters() if hero.get("combat") != null and hero.combat.has_method("fighters") else hero.ambient.actors
+
+
 # The nearest foe whose death a callback asks for by its kind or its group, near or far; null when none stands.
 func _asked_foe(hero, r, cb: Dictionary):
 	var groups := []
@@ -629,7 +634,7 @@ func _asked_foe(hero, r, cb: Dictionary):
 				groups.append(pf.gbidActorGroup)
 	var best = null
 	var best_d := INF
-	for a in hero.ambient.actors:
+	for a in _who_may_fight(hero):
 		if not is_instance_valid(a.get("node")):
 			continue
 		var d: float = (a.node as Node3D).position.distance_to(hero.position)

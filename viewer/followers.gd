@@ -105,9 +105,30 @@ func _work(dt: float) -> void:
 # follower does, and those of a party keep with the one the quest has sent on his way (quest_runner.gd party_leader), each
 # as far from him as his marker is from the other's, and in the end at the places the set has for them. OURS: whom they choose, their pace, and that they have no life of their own.
 var _side := {}      # node id -> {a, pace}
+
+# Those of the actors `is_one` holds for, by what they are and stay (an ally, a door, one person's kinds): thousands stand in a
+# world, nearly all of them props, and each question used to go through them all (0.18 s a frame in Hell). Gathered anew when
+# there are more or fewer of them, another list or last one, or after AMONG_EACH s. What changes (alive, seen) is asked of each.
+const AMONG_EACH := 0.5      # ours
+var _among := {}      # key -> {of, n, last, at, list}
+func among(view, key: String, is_one: Callable) -> Array:
+	var all: Array = view.ambient.actors
+	var last = all.back() if not all.is_empty() else null
+	var now := Time.get_ticks_msec()
+	var k = _among.get(key)
+	if k == null or not is_same(k.of, all) or int(k.n) != all.size() or not is_same(k.last, last) or now - int(k.at) >= AMONG_EACH * 1000.0:
+		k = {"of": all, "n": all.size(), "last": last, "at": now, "list": all.filter(is_one)}
+		_among[key] = k
+	return k.list
+
+
+func _of_person(view, who: String) -> Array:
+	return among(view, "person " + who, func(a): return _named_so(view, a, who)) if who != "" else []
+
+
 func _at_his_side(view, r) -> void:
 	var seen := {}
-	for a: Dictionary in view.ambient.actors:
+	for a: Dictionary in among(view, "allies", func(o): return int(o.get("team", -1)) == Stats.TEAM_ALLIES):
 		if int(a.get("team", -1)) != Stats.TEAM_ALLIES or a.get("with_hero", false) or a.get("dead", false) or a.get("held", false) or a.get("player") == null \
 				or not is_instance_valid(a.get("node")) or not (a.node as Node3D).visible:
 			continue
@@ -185,7 +206,8 @@ func is_behind(_hero) -> bool:
 var _foes = null
 func _who_fights(view) -> Array:
 	if _foes == null:
-		_foes = view.ambient.actors.filter(func(o): return o.has("fight") and not (o.get("dead", false) or o.get("peace", false) or o.get("held", false)) \
+		var them: Array = view.combat.fighters() if view.get("combat") != null and view.combat.has_method("fighters") else view.ambient.actors
+		_foes = them.filter(func(o): return o.has("fight") and not (o.get("dead", false) or o.get("peace", false) or o.get("held", false)) \
 			and is_instance_valid(o.get("node")) and (o.node as Node3D).visible and not (String(o.fight.state) in ["idle", "home", "dead"]) and view.ambient.harmable(o))
 	return _foes.filter(func(o): return not o.get("dead", false) and is_instance_valid(o.get("node")))      # (one may fall by another's blow meanwhile)
 
@@ -403,7 +425,7 @@ func _go_first(view, r, actor: int, f: Dictionary, mk: String) -> bool:
 	var lead := ahead(f, node.position, (view.hero as Node3D).position, at)
 	f["behind"] = lead < Rules.num("followers.leads_by", 2.0)
 	# a gate that is still shut, or is only just opening, between him and the place: he waits, and the hero with him
-	if view.ambient.actors.any(func(d): return d.get("door", false) and (d.get("kept", false) or d.get("opening", false)) and is_instance_valid(d.get("node")) \
+	if among(view, "doors", func(o): return o.get("door", false)).any(func(d): return d.get("door", false) and (d.get("kept", false) or d.get("opening", false)) and is_instance_valid(d.get("node")) \
 			and _between((d.node as Node3D).position, node.position, at)):
 		a.path_i = (a.path as PackedVector3Array).size()
 		r.walking_there[actor] = true
@@ -465,7 +487,7 @@ func _stander(view, r, actor: int, by: Vector3) -> Dictionary:
 		var mk: String = of_phase(r.quest, int(uid)).get(actor, "")
 		if mk != "" and r.markers.has(mk):
 			kept.append(r.markers[mk].position)
-	for a in view.ambient.actors:
+	for a in _of_person(view, who):
 		if who != "" and _is_him(view, a, who, actor) and (a.node as Node3D).visible and (a.node as Node3D).position.distance_to(by) < Rules.num("followers.joins", 12.0) \
 				and not kept.any(func(k): return (k as Vector3).distance_to((a.node as Node3D).position) < 2.0) \
 				and (best.is_empty() or (a.node as Node3D).position.distance_to(by) < (best.node as Node3D).position.distance_to(by)):
@@ -476,6 +498,10 @@ func _stander(view, r, actor: int, by: Vector3) -> Dictionary:
 func _is_him(view, a: Dictionary, who: String, actor: int) -> bool:
 	if not is_instance_valid(a.get("node")) or a.get("dead", false) or int(a.get("actor", -1)) == actor:
 		return false
+	return _named_so(view, a, who)
+
+
+func _named_so(view, a: Dictionary, who: String) -> bool:
 	if not a.has("person_name"):
 		a["person_name"] = String(view.ambient.storage.sno_info(int(a.get("actor", -1))).get("name", ""))
 	return (String(a.person_name) + "_").begins_with(who + "_")
@@ -487,7 +513,7 @@ func _one_of_each(view, r, want: Dictionary) -> void:
 		if not out.has(actor) or out[actor].a == null:
 			continue
 		var who := person(String(view.ambient.storage.sno_info(actor).get("name", "")))
-		for a in (view.ambient.actors if who != "" else []):
+		for a in _of_person(view, who):
 			if _is_him(view, a, who, actor) and not a.get("held", false) and not r.has_to_do_with(a):
 				hide.append(a.node)
 	for n in _hidden:
