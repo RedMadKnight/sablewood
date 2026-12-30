@@ -1740,6 +1740,11 @@ func _terrain_material(t: Dictionary, colors: Dictionary) -> Material:
 	var layers: PackedInt32Array = t.get("layers", PackedInt32Array())
 	if t.get("water", false):
 		var own := IgcMat.water_material(Game.storage, int(t.get("material", 0)), colors)
+		if own != null and t.get("mask") is Image:      # where this sheet's foams lie (W4c2): the rest it shares with the others
+			var its: ShaderMaterial = own.duplicate()
+			its.set_shader_parameter("foam_mask", ImageTexture.create_from_image(t.mask))
+			its.set_shader_parameter("sheet_m", t.size)
+			return its
 		if own != null:
 			return own
 		var w := StandardMaterial3D.new()

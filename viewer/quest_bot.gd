@@ -287,13 +287,14 @@ func _wanted(r, beside := false) -> Array:
 	var counted := func(c):
 		var sum: Dictionary = r._sum_of(c)
 		return not sum.is_empty() and int(r.counts.get(int(sum.dwUID), 0)) < int(sum.get("nNeeded", 1))
+	var ends: bool = int(r.phases[uid].get("dwFlags", 0)) & r.Chains.ENDS != 0      # its sets lead out of the quest (767300 phase 22: a talk, not shown)
 	for cs in r.phases[uid].get("arCallbackSets", []):
 		var open := []
 		for cb in cs.get("arCallbacks", []):
 			if int(r.counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)):
 				open.append(cb)
 		if not open.is_empty():
-			var leads: bool = not (cs.get("ptLink", []) as Array).is_empty() or open.any(counted)
+			var leads: bool = ends or not (cs.get("ptLink", []) as Array).is_empty() or open.any(counted)
 			var shown := open.any(func(c): return int(c.get("eIndicatorType", -1)) == 2)
 			# (a gate beside "enter the world W" is not shown itself: the mark is on that)
 			if beside and not shown and not leads and not open.any(func(c): return _type(c) == 32 and (into_world or for_item)):

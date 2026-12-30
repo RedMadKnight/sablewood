@@ -335,12 +335,25 @@ func _tokens(text: String, cb: Dictionary) -> String:
 	return (out + text.substr(at)).strip_edges()
 
 
+# A quest may end as its last talk begins (event 10 in a closing phase: 602299, phase 111). Its talk is heard to the end
+# before the next quest takes its place: the runner went with the talk on its lips, and the hero never got his control back.
+var _talk_begins := false
+func _finish_after_talk() -> void:
+	await get_tree().process_frame
+	while talking:
+		await get_tree().process_frame
+	finished.emit()
+
+
 func _enter(uid: int) -> void:
 	if not phases.has(uid):
 		current = -1
 		print("quest: done")
 		_complete()
-		finished.emit()
+		if _talk_begins:
+			_finish_after_talk()
+		else:
+			finished.emit()
 		return
 	current = uid
 	_read_talks.clear()
@@ -370,6 +383,8 @@ func _enter(uid: int) -> void:
 	ts = Game.slow("phase: asides", ts)
 	_led_uid = -1
 	_led = {}
+	_lead_since = -1.0
+	_lead_ask = 0.0
 	var led_to = _lead(uid)
 	_led_now = led_to
 	_send(uid)
@@ -519,6 +534,28 @@ func _find_target(uid: int, led_to) -> void:
 			hero.interacted.connect(_on_interacted)
 
 
+var _lead_since := -1.0     # s the leading person's way is still asked for; -1: not asked yet
+var _lead_ask := 0.0        # s to the next asking, 0: none
+
+# The way of a leading person that was not found as the phase began is looked for again.
+func _lead_again(dt: float) -> void:
+	if _lead_ask <= 0.0:
+		return
+	_lead_ask -= dt
+	_lead_since = maxf(0.0, _lead_since - dt)
+	if _lead_ask > 0.0:
+		return
+	_lead_ask = 0.0
+	if current < 0 or _led_uid != current or hero == null or not is_instance_valid(hero):
+		return
+	var uid := current
+	_led_uid = -1
+	_led_now = _lead(uid)
+	if _led_now == null:
+		_find_target(uid, null)
+		_stand_in_messages(uid)
+
+
 # Starts the phase's leading person on her way (see EVENT_BY_PERSON); the place, or null.
 func _lead(uid: int):
 	if hero == null or hero.get("ambient") == null:
@@ -577,6 +614,15 @@ func _lead(uid: int):
 		print("quest: no way past the door to %s; the leading person goes to the door" % (dest as Vector3).snapped(Vector3.ONE * 0.1))
 		dest = door_at
 	if not a.get("leading", false) and not amb.lead(a, dest):
+		# The ground of the way may not be read yet (767300 phase 11: Lorath's altar is 50 m off, its grid came 24 s later, and
+		# the snakes were let out with him still at his first place). OURS: he is asked again each second, as long as the rule says.
+		if _lead_since < 0.0:
+			_lead_since = Rules.num("quests.lead_wait", 40.0)
+			print("quest: no way yet for the leading person to %s: asked again for %.0f s" % [(dest as Vector3).snapped(Vector3.ONE * 0.1), _lead_since])
+		if _lead_since > 0.0:
+			_led_uid = uid      # (the messages wait with him)
+			_lead_ask = 1.0
+			return dest
 		print("quest: no path for the leading person to ", dest)
 		return null
 	var key := ""
@@ -1397,7 +1443,9 @@ func _own_doing(uid: int) -> bool:
 # show so what the player does (reaches, uses, talks to) before a message: "DoorInvest" (523697, phase 175) is sent
 # when he has come to the gate. The message is stood in for once as many such signs as it needs have been had. One whose
 # place or person is not in the world is not waited for.
-const SIGNS := [0, 11, 18, 23, 32, 52, 78]
+# (45, 46: a group fallen or gone. "Moved", 767300 phase 5, is told of Lorath once the snakes round him are dead.)
+const SIGNS := [0, 11, 18, 23, 32, 45, 46, 52, 78]
+const GROUP_SIGNS := [45, 46]
 func _sign_waits(uid: int, message: Dictionary) -> bool:
 	var had := 0
 	var can := 0
@@ -1411,7 +1459,9 @@ func _sign_waits(uid: int, message: Dictionary) -> bool:
 				continue
 			var mk := _marker_of(cb)
 			var actor := _actor_of(cb)
-			if mk != "" and markers.has(mk) or mk == "" and actor > 0 and markers.values().any(func(m): return int(m.get("sno", -1)) == actor):
+			if int(cb.tScriptMessageMap.eEventType) in GROUP_SIGNS:
+				can += 1
+			elif mk != "" and markers.has(mk) or mk == "" and actor > 0 and markers.values().any(func(m): return int(m.get("sno", -1)) == actor):
 				can += 1
 	return had < mini(int(message.get("nNeeded", 1)), can)
 
@@ -1570,7 +1620,8 @@ func _stand_in_messages(uid: int) -> void:
 			for f in mm.get("arEventFilters", []):
 				for pf in f.get("pMessageFilter", []):
 					if pf is Dictionary and String(pf.get("szString", "")) != "":
-						_post(36, {"string": String(pf.szString)})
+						# (with the person it is told of, where the message names a marker: 30 callbacks of the 942 quests do)
+						_post(36, {"string": String(pf.szString), "marker": _marker_of(cb)})
 						if current != uid:
 							return
 
@@ -3051,6 +3102,7 @@ func _process(_dt: float) -> void:
 		var st2 = storage
 		if g2 != null and g2.has_method("run") and g2.run(func(): return Ledger.read_reputations(st2), func(r): _reputations = r):
 			_reputations_asked = true
+	_lead_again(_dt)
 	_follow_led()
 	_follower_talk_spot()
 	_path_goes(_dt)
@@ -3246,7 +3298,9 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 	if is_film(c) and await _film_of(conv, marker):
 		return
 	talked[conv] = true
+	_talk_begins = panel
 	_post(10, {"conversation": conv, "marker": marker})
+	_talk_begins = false
 	_asides += 1
 	var mine := _asides
 	var was: bool = hero.controlled

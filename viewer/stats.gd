@@ -171,6 +171,7 @@ func _actor(actor: int) -> Dictionary:
 			if g is Array and not (g as Array).is_empty() and g[0] is Dictionary:
 				e.operable = int(g[0].get("fGizmoPlayerOperable", 1)) != 0
 				e.others = int(g[0].get("fDisableNonFriendlyOperation", 0)) == 0
+				e["portal"] = String(g[0].get("__type", "")) == "PortalGizmoData"
 			for k in ["ptNPCData", "ptMonsterData"]:
 				for x in (r.get(k) if r.get(k) is Array else []):
 					if x is Dictionary:
@@ -181,6 +182,8 @@ func _actor(actor: int) -> Dictionary:
 		var md = r.get("ptMonsterData") if r is Dictionary else null
 		if md is Array and not md.is_empty() and md[0] is Dictionary:
 			e.monster = true
+			# one with no animations at all stands in the world as a prop does: the Tree of Whispers' trunk (1102393)
+			e["still"] = not (r.get("snoAnimTree") is Dictionary) and (not (r.get("arAnimSets") is Array) or (r.arAnimSets as Array).is_empty())
 			e.npc = is_person(r)
 			e.foe = is_foe(r)
 			var s := float(md[0].get("flHPScalarOverride", 0.0))

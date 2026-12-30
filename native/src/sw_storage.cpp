@@ -1248,6 +1248,8 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 				px.resize(int64_t(t.mask.size()));
 				std::memcpy(px.ptrw(), t.mask.data(), t.mask.size());
 				e["mask"] = Image::create_from_data(t.mask_w, t.mask_h, false, Image::FORMAT_RGBA8, px);
+			}
+			if (!t.mask_ids.empty()) {
 				PackedByteArray ids;
 				ids.resize(int64_t(t.mask_ids.size()));
 				std::memcpy(ids.ptrw(), t.mask_ids.data(), t.mask_ids.size());

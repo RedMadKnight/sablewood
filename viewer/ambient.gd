@@ -529,7 +529,7 @@ func _talk_beside(a: Dictionary, s: Vector3) -> bool:
 func _spot_bare(s: Dictionary) -> bool:
 	if s.get("talk", false):   # a talk is a person's, unless its marker's actor is a thing (the board of sins, quest 669615)
 		var facts: Dictionary = stats.facts(int(s.actor)) if stats != null else {"unread": true}
-		if facts.has("unread") or facts.get("monster", false):
+		if facts.has("unread") or (facts.get("monster", false) and not facts.get("still", false)):
 			return false
 	for a in actors:
 		if int(a.get("actor", -1)) == int(s.actor) and is_instance_valid(a.get("node")) and (a.node as Node3D).visible \
@@ -1053,8 +1053,13 @@ func _box_on(a: Dictionary, xf: Transform3D, box: Array) -> void:
 # Half the model's widest side on the ground, from its meshes' boxes (0.2 to 1.5 m).
 # The actor's body radius: ActorDefinition.wcylBounds.wdRadius (10 M13; 0.38 in actors 176832, 72908 and 1230326),
 # times the marker's scale; the model's bounds when the actor has none.
+# A portal keeps nobody off: it is used by walking into it. (The coffin out of the Temple of the Deathspeaker, 1094645, has a
+# circle of 1.65 m, and held the hero 2 m from its middle with a reach of 1.5 m.)
 func _body(actor: int, node: Node3D) -> float:
-	var r := float(_facts(actor).radius)      # (-1 too while its record is not known: the model's bounds then)
+	var f := _facts(actor)
+	if f.get("portal", false):
+		return 0.0
+	var r := float(f.radius)      # (-1 too while its record is not known: the model's bounds then)
 	if r <= 0.0:
 		return _radius(node)
 	var s := node.transform.basis.get_scale()
@@ -1527,6 +1532,7 @@ func _process(dt: float) -> void:
 				_went(a, n)
 				continue
 			_doors_for(a)
+			var was: Vector3 = (a.node as Node3D).position
 			_step(a, dt)
 			_went(a, n)
 			# she walks round the others' bodies (her path knows the props, not the people)
@@ -1537,7 +1543,13 @@ func _process(dt: float) -> void:
 				if not is_same(b, a) and float(b.radius) > 0.0 and is_instance_valid(b.node) and (b.node as Node3D).visible:
 					push += _push(at, (b.node as Node3D).position, float(a.radius) + float(b.radius))
 			if push.length() > 1e-3:
-				var aim := at + push * minf(1.0, dt * 8.0)
+				push *= minf(1.0, dt * 8.0)
+				# Not back against her step: the push of one beside whom her way leads held her where she stood (Neyrelle by
+				# Lorath at the altar, 769422 phase 107), for as long as he did.
+				var on := Vector3(at.x - was.x, at.y - was.y, 0.0)
+				if on.length() > 1e-5 and push.dot(on.normalized()) < 0.0:
+					push -= on.normalized() * push.dot(on.normalized())
+				var aim := at + push
 				var f = storage.nav_floor(aim + Vector3(0, 0, 0.25), 0)
 				if f != null and absf((f as Vector3).z - at.z) <= CLIMB:
 					(a.node as Node3D).position = Vector3(aim.x, aim.y, (f as Vector3).z)
