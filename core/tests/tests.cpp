@@ -1228,6 +1228,27 @@ void test_pathfind() {
 		for (int x = 40; x < 64; ++x) d.free[size_t(y * 64 + x)] = ~uint64_t(3);
 	game::NavGrid g2({d});
 	CHECK(!g2.find_path({2.5f, 2.5f, 0.5f}, {25.0f, 30.0f, 1.0f}).empty());
+	// W6s6: a strip 4 m wide over the whole width that the map leaves dark
+	{
+		game::NavCell e = c;
+		e.free.assign(64 * 64, ~uint64_t(1));
+		game::NavGrid w({e});
+		const std::vector<uint8_t> dark(16, 0);
+		CHECK(w.close_by_mask({10, 0}, {4, 32}, 4, 4, dark.data(), 77) == 8u * 64);
+		w.stand_all();
+		const std::array<float, 3> from{2.5f, 16.25f, 0.5f}, to{25.25f, 16.25f, 0.5f};
+		CHECK(w.find_path(from, to).empty());
+		const auto over = w.find_path(from, to, 2000000, 0, nullptr, nullptr, 40.0f);
+		const auto crossed = w.dark_of(over);
+		CHECK(!over.empty() && crossed.size() == 8);
+		CHECK(w.find_path(from, to).empty());   // (that search alone went over it)
+		std::vector<std::array<float, 2>> at;
+		for (auto &q : crossed) at.push_back({(float(q[0]) + 0.5f) * 0.5f, (float(q[1]) + 0.5f) * 0.5f});
+		const size_t opened = w.open_round(at, 1.0f);
+		CHECK(opened >= 8 * 3 && opened <= 8 * 5 && w.open_round(at, 1.0f) == 0);
+		w.stand_all();
+		CHECK(!w.find_path(from, to).empty() && w.dark_of(w.find_path(from, to)).empty());
+	}
 	// W6o: two copies side by side (the second turned a quarter about its origin at x = 64 m and
 	// raised 0.5 m): a path from one to the other crosses the seam with a 1-voxel step.
 	{

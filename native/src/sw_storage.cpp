@@ -2237,6 +2237,10 @@ int64_t SwStorage::nav_build(Array chunks, const PackedInt32Array &marker_sets, 
 	nav_layer_groups_.clear();
 	nav_layer_layouts_.clear();   // read anew: the scenes' labels may be others now
 	nav_layer_reads_.reset();
+	{
+		std::lock_guard<std::mutex> lock(nav_next_lock_);
+		nav_yields_.clear();   // W6s6: another ground
+	}
 	nav_group(nav_layers_, in_group > 0 ? size_t(in_group) : NAV_LAYERS_IN_GROUP);
 	nav_making_.reset();
 	nav_pieces_.clear();
@@ -2305,6 +2309,7 @@ bool SwStorage::nav_step(double ms) {
 // The finished build's grid is handed over; what it took is told in the error text.
 int64_t SwStorage::nav_made() {
 	auto g = nav_making_->take();
+	nav_yielded(*g);
 	g->stand_all();   // so that nav_search may ask it from other threads
 	int64_t n = int64_t(g->columns());
 	error_ = S(nav_told(*nav_making_, *g));
@@ -2337,7 +2342,9 @@ bool SwStorage::nav_as_whole() {
 	if (!now || !sno() || !defs_) return false;
 	auto b = nav_of(nav_chunks_, true, true);
 	b->step();
-	return b->take()->same(*now);
+	auto g = b->take();
+	nav_yielded(*g);
+	return g->same(*now);
 }
 
 bool SwStorage::nav_swap() {
@@ -2862,6 +2869,46 @@ Dictionary SwStorage::nav_search(Vector3 from, Vector3 to, float near_by, bool l
 	out["crossings"] = crossings;
 	return out;
 }
+// The way that crosses the fewest of the columns the minimap's mask closes, each step on one `dark` steps dearer:
+// {path (a point a step), dark: the middles of those it crosses}.
+Dictionary SwStorage::nav_dark(Vector3 from, Vector3 to, float near_by, float dark) {
+	Dictionary out;
+	PackedVector3Array way, crossed;
+	std::shared_ptr<const sw::game::NavGrid> grid;
+	{
+		std::lock_guard<std::mutex> lock(nav_next_lock_);
+		grid = nav_;
+	}
+	if (grid && grid->stands_all()) {
+		sw::game::NavGrid::Found found;
+		std::vector<sw::game::NavGrid::Crossing> over;
+		const auto path = grid->find_path({float(from.x), float(from.y), float(from.z)}, {float(to.x), float(to.y), float(to.z)}, 4000000, near_by, &found, &over, dark);
+		for (auto &p : path) way.push_back(Vector3(p[0], p[1], p[2]));
+		const float st = sw::game::NavGrid::STEP;
+		for (auto &c : grid->dark_of(path)) crossed.push_back(Vector3((float(c[0]) + 0.5f) * st, (float(c[1]) + 0.5f) * st, 0));
+	}
+	out["path"] = way;
+	out["dark"] = crossed;
+	return out;
+}
+
+// W6s6: from the next build on the mask closes nothing within `radius` of these places, until nav_build lays another ground.
+void SwStorage::nav_yield(const PackedVector3Array &places, float radius) {
+	std::vector<std::array<float, 2>> at;
+	for (int64_t i = 0; i < places.size(); ++i) at.push_back({float(places[i].x), float(places[i].y)});
+	std::lock_guard<std::mutex> lock(nav_next_lock_);
+	nav_yields_.emplace_back(std::move(at), radius);
+}
+
+void SwStorage::nav_yielded(sw::game::NavGrid &g) {
+	std::vector<std::pair<std::vector<std::array<float, 2>>, float>> all;
+	{
+		std::lock_guard<std::mutex> lock(nav_next_lock_);
+		all = nav_yields_;
+	}
+	for (auto &y : all) g.open_round(y.first, y.second);
+}
+
 PackedVector3Array SwStorage::nav_straight(Vector3 from, Vector3 to) {
 	PackedVector3Array out;
 	if (!nav_) return out;
@@ -3388,6 +3435,8 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("renamed_layers"), &SwStorage::renamed_layers);
 	ClassDB::bind_method(D_METHOD("layers_naming", "numbers"), &SwStorage::layers_naming);
 	ClassDB::bind_method(D_METHOD("prefabs_naming", "sno", "layers"), &SwStorage::prefabs_naming, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("nav_dark", "from", "to", "near_by", "dark"), &SwStorage::nav_dark);
+	ClassDB::bind_method(D_METHOD("nav_yield", "places", "radius"), &SwStorage::nav_yield);
 	ClassDB::bind_method(D_METHOD("nav_reach", "from", "to"), &SwStorage::nav_reach);
 	ClassDB::bind_method(D_METHOD("nav_column", "at", "below", "above"), &SwStorage::nav_column);
 	ClassDB::bind_method(D_METHOD("memory", "parts"), &SwStorage::memory, DEFVAL(false));

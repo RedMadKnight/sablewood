@@ -4651,17 +4651,7 @@ func _open_targets() -> void:
 func _inner_end(g: Dictionary) -> Vector3:
 	if tiles.is_empty():
 		return (plan.get("inner_ends", {}) as Dictionary).get(int(g.get("entrance_to_find", 0)), Vector3.INF) if int(g.get("world", -1)) == int(plan.get("world", -2)) else Vector3.INF
-	if tiles.is_empty() or int(g.get("world", -1)) != int(tiles.get("world", -2)) or not (int(g.get("entrance_to_find", 0)) > 0):
-		return Vector3.INF
-	for s in tiles.get("starts", []):
-		if int(s.get("entrance", 0)) == int(g.entrance_to_find):
-			return s.position
-	var best := Vector3.INF
-	for o in tiles.portals:
-		if o != g and int(o.world) == int(g.world) and int(o.entrance_to_find) > 0 \
-				and (best == Vector3.INF or (o.position as Vector3).distance_to(g.position) < best.distance_to(g.position)):
-			best = o.position
-	return best
+	return Gates.inner_end(tiles, g)
 
 
 var _inner_asked := false

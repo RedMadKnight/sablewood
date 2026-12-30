@@ -167,6 +167,8 @@ public:
 	// columns closed. Scenes placed unturned only.
 	// Columns whose middle lies in the box (its middle, turn and half sides) are not closed by a mask any more; how many.
 	size_t open_box(const std::array<float, 3> &at, const std::array<float, 4> &q, float half_x, float half_y);
+	// W6s6: the columns the mask closes within `radius` of the places are open again. Before stand_all.
+	size_t open_round(const std::vector<std::array<float, 2>> &places, float radius);
 	size_t close_by_mask(const std::array<float, 2> &origin, const std::array<float, 2> &size, int w, int h, const uint8_t *mask, uint8_t open_from);
 
 	// Lets go of every column whose centre lies outside the rectangle (metres); returns how many.
@@ -236,7 +238,10 @@ public:
 	// which it was): the one search that found the goal closed also knows every place there is.
 	std::vector<std::array<float, 3>> find_path(const std::array<float, 3> &from, const std::array<float, 3> &to,
 												size_t max_nodes = 2000000, float near_by = 0.0f, Found *found = nullptr,
-												std::vector<Crossing> *over = nullptr) const;
+												std::vector<Crossing> *over = nullptr, float dark = 0.0f) const;
+	// (`dark`, ours: above 0 the columns the mask closes are ways too, each step on one this much dearer. dark_of: those
+	// of a path that are such.)
+	std::vector<std::array<int, 2>> dark_of(const std::vector<std::array<float, 3>> &path) const;
 	// (`over`: traversals are ways too (W6v), and which steps of the path go over one is told there, in order.)
 	// How a search went. Given to find_path, it is told there alone and the grid itself is left untouched:
 	// with stand_all() done and nothing laid since, several threads may then ask one grid at once.
@@ -288,6 +293,7 @@ private:
 	// with floor points every quarter voxel, b included.
 	bool line(const std::array<float, 3> &a, const std::array<float, 3> &b, std::vector<std::array<float, 3>> *out) const;
 	const Column *column(int x, int y) const;
+	static thread_local bool over_dark_;   // this thread's search goes over the closed columns too
 	std::unordered_map<uint64_t, Column> cols_;
 	std::vector<NavLink> links_;            // W6v
 	static uint64_t height_key(int x, int y, int z) {

@@ -249,6 +249,22 @@ static func inner_ends(ways: Dictionary, world: int) -> Dictionary:
 	return out
 
 
+## Where the portal `g` of a world of tiles (`tiles`: read_tiles) that leads into the same world comes out: the start of the
+## name it looks for. OURS, where the tiles have no such start: the nearest other inner portal's place. Vector3.INF for none.
+static func inner_end(tiles: Dictionary, g: Dictionary) -> Vector3:
+	if int(g.get("world", -1)) != int(tiles.get("world", -2)) or not (int(g.get("entrance_to_find", 0)) > 0):
+		return Vector3.INF
+	for s in tiles.get("starts", []):
+		if int(s.get("entrance", 0)) == int(g.entrance_to_find):
+			return s.position
+	var best := Vector3.INF
+	for o in tiles.get("portals", []):
+		if o != g and int(o.world) == int(g.world) and int(o.entrance_to_find) > 0 \
+				and (best == Vector3.INF or (o.position as Vector3).distance_to(g.position) < best.distance_to(g.position)):
+			best = o.position
+	return best
+
+
 ## Where one who goes from world `from` to `to` comes out: the start of the name his portal looks for (`entrance`), else of
 ## one of the portals between the two, those whose set stands first (`holds`: Callable(condition) -> bool). HYPOTHESIS: where
 ## none is found (the hideout of the hired, 237354) the start of the name 172, Start_Location_0 of the "(Entrance)" sets;

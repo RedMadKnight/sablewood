@@ -590,6 +590,19 @@ size_t NavGrid::open_box(const std::array<float, 3> &at, const std::array<float,
 	return n;
 }
 
+size_t NavGrid::open_round(const std::vector<std::array<float, 2>> &places, float radius) {
+	if (closed_.empty()) return 0;
+	const int r = int(std::ceil(radius / STEP));
+	size_t n = 0;
+	for (auto &p : places) {
+		const int x = int(std::floor(p[0] / STEP)), y = int(std::floor(p[1] / STEP));
+		for (int i = -r; i <= r; ++i)
+			for (int j = -r; j <= r; ++j)
+				if (std::hypot(float(i), float(j)) * STEP <= radius) n += closed_.erase(key2(x + i, y + j));
+	}
+	return n;
+}
+
 uint64_t NavGrid::fingerprint() const {
 	auto mix = [](uint64_t h, uint64_t v) {
 		h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
@@ -747,8 +760,19 @@ bool NavGrid::add_piece(const NavPiece &p, size_t &at, size_t &closed, const std
 	return true;
 }
 
+thread_local bool NavGrid::over_dark_ = false;
+
+std::vector<std::array<int, 2>> NavGrid::dark_of(const std::vector<std::array<float, 3>> &path) const {
+	std::vector<std::array<int, 2>> out;
+	for (auto &p : path) {
+		const std::array<int, 2> c{int(std::floor(p[0] / STEP)), int(std::floor(p[1] / STEP))};
+		if (closed_.count(key2(c[0], c[1]))) out.push_back(c);
+	}
+	return out;
+}
+
 const NavGrid::Column *NavGrid::column(int x, int y) const {
-	if (!closed_.empty() && closed_.count(key2(x, y))) return nullptr;
+	if (!over_dark_ && !closed_.empty() && closed_.count(key2(x, y))) return nullptr;
 	auto it = cols_.find(key2(x, y));
 	return it == cols_.end() ? nullptr : &it->second;
 }
@@ -960,8 +984,13 @@ bool NavGrid::snap(const std::array<float, 3> &p, std::array<int, 3> &out, int r
 }
 
 std::vector<std::array<float, 3>> NavGrid::find_path(const std::array<float, 3> &from, const std::array<float, 3> &to, size_t max_nodes,
-													  float near_by, Found *found, std::vector<Crossing> *over) const {
+													  float near_by, Found *found, std::vector<Crossing> *over, float dark) const {
 	std::vector<std::array<float, 3>> path;
+	struct Dark {
+		const bool was = over_dark_;
+		explicit Dark(bool on) { over_dark_ = on || was; }
+		~Dark() { over_dark_ = was; }
+	} through(dark > 0);
 	auto tell = [&](size_t went, bool there) {
 		if (found) found->expanded = went, found->reached = there, found->cut = false;
 		else last_expanded = went, last_reached = there;
@@ -1027,6 +1056,7 @@ std::vector<std::array<float, 3>> NavGrid::find_path(const std::array<float, 3> 
 						if (!side(n.x + dx, n.y) || !side(n.x, n.y + dy)) continue;
 					}
 					float step = (dx && dy ? 1.41421356f : 1.0f) + 0.5f * float(std::abs(dz));
+					if (dark > 0 && closed_.count(key2(x, y))) step += dark;
 					uint64_t k = key3(x, y, z);
 					float c1 = c0 + step;
 					auto it = seen.find(k);
