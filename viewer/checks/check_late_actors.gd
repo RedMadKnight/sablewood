@@ -70,6 +70,23 @@ func _animations(v, beside: bool) -> void:
 		"a late actor's clips are animations, %s" % ("made beside the reader" if beside else "made by the reader"))
 
 
+# Of one kind only those the hero comes to are put down; the others wait, but for one the quest has a talk with.
+func _within_reach(v) -> void:
+	var had = v.hero
+	var hero: Node3D = load("res://viewer/hero.gd").new()
+	v.hero = hero
+	hero.talk_spots = [Vector3(900, 0, 0)]
+	v._late = []
+	var far: float = v.LATE_REACH + v.LATE_ROOM + 50.0
+	var u := {"key": "7:0", "holder": v, "layout": {}, "all": [0, 1, 2], "acts": {40: true}, "at": [Vector2(5, 0), Vector2(0, far), Vector2(900, 0)]}
+	var now: Array = v._late_part(u)
+	_say(v.LATE_REACH > 0.0 and now == [0, 2] and v._late.size() == 1 and v._late[0].all == [1] and v._late[0].at == [Vector2(0, far)], "those out of reach wait: put down %s" % str(now))
+	hero.position = Vector3(0, far - 10.0, 0)
+	_say(v._late_part(v._late.pop_front()) == [1] and v._late.is_empty(), "and come when he does")
+	v.hero = had
+	hero.free()
+
+
 func _ready() -> void:
 	var Prologue = load("res://viewer/prologue.gd")
 	var store := Store.new()
@@ -105,6 +122,7 @@ func _ready() -> void:
 	_say(order[1].keys() == [11, 12, 13, 14] and not (15 in order[0]) and not (16 in order[0]), "and only their clips wait: %s" % str(order[0]))
 	Rules._own["load.layers_later"] = false
 	_say(v._later_actors(layout).is_empty(), "without the rule all stand at the start")
+	_within_reach(v)
 	await _animations(v, true)
 	await _animations(v, false)
 	# the view goes while they are made
