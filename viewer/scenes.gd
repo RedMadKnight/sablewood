@@ -6333,18 +6333,19 @@ func spawn_groups(sets: Array, groups: Array, done := Callable(), waves := false
 		func(found):
 			print("scenes: %d spawners of the groups %s%s" % [(found as Array).size(), str(groups), ", in waves" if waves else ""])
 			var items := []
+			var there := []
 			for sp in found:
 				if waves:
 					_spawn_runs.append({"sp": sp, "left": _in_range(sp.delay), "made": 0, "busy": false, "phase": phase, "going": going, "id": _spawn_runs.size() + 1 + Time.get_ticks_usec()})
 				else:
-					items.append_array(_a_lot(sp, maxi(1, int(_in_range(sp.quantity, true))), 0))
+					items.append_array(_a_lot(sp, maxi(1, int(_in_range(sp.quantity, true))), 0, there))
 			if items.is_empty():
 				if done.is_valid():
-					done.call([])
+					done.call(there)
 				return
 			_place_soon(items, func(_out):      # (one with no body to show, an invisible corpse, is among them)
 				if done.is_valid():
-					done.call(items)))
+					done.call(items + there)))
 
 
 var spawn_phase := -1      # the quest's phase; the spawners at work for another one stop
@@ -6403,10 +6404,24 @@ func _spawners_of(fight, ms: int, at: Transform3D, groups: Array, out: Array, re
 
 
 # `n` monsters of a spawner, each at one of its places, tOffsetRadius from it.
-func _a_lot(sp: Dictionary, n: int, id: int) -> Array:
+# `there`: gets those who stand there already.
+func _a_lot(sp: Dictionary, n: int, id: int, there := []) -> Array:
 	var out := []
 	if int(sp.most_total) > 0:
 		n = mini(n, int(sp.most_total))
+	# OURS: one of that very kind whom a marker puts on the spawner's own place is the one it puts out (the demons' commander of
+	# 764964, markers 2240 and 338: there were two of him, and the one who had to fall was found by chance)
+	for a: Dictionary in (ambient.actors if ambient != null else []):
+		if n > 0 and int(a.get("actor", -1)) == int(sp.actor) and not a.has("spawner") and not a.get("dead", false) and is_instance_valid(a.get("node")) and a.get("home") is Vector3 \
+				and (sp.places as Array).any(func(t): return (t as Transform3D).origin.distance_to(a.home) < 0.5):
+			a["groups"] = sp.spawn_groups
+			a["spawner"] = id
+			a["marker"] = [int(sp.get("set", -1)), int(sp.id)]
+			a.erase("actor_groups")
+			(a.node as Node3D).visible = true
+			n -= 1
+			there.append({"actor": int(sp.actor), "position": (a.node as Node3D).position, "rotation": (a.node as Node3D).transform.basis.get_rotation_quaternion(), "groups": sp.spawn_groups, "spawner": id, "marker": a.marker})
+			print("scenes: spawner %s: %d stands there already, by a marker of his own" % [a.marker, int(a.actor)])
 	for i in n:
 		var t: Transform3D = sp.places[randi() % (sp.places as Array).size()]
 		var off := _in_range(sp.offset)
@@ -6504,6 +6519,9 @@ func _spawn_tick(dt: float) -> void:
 
 
 func _place_soon(items: Array, done: Callable) -> void:
+	if items.is_empty():
+		done.call([])
+		return
 	while is_inside_tree() and not place_actors(items, done):
 		# (someone the play waits for: the worker's next turn is his, before the panels' and the pictures' reading)
 		if Game.busy:
