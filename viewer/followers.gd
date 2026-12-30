@@ -116,7 +116,11 @@ func among(view, key: String, is_one: Callable) -> Array:
 	var last = all.back() if not all.is_empty() else null
 	var now := Time.get_ticks_msec()
 	var k = _among.get(key)
-	if k == null or not is_same(k.of, all) or int(k.n) != all.size() or not is_same(k.last, last) or now - int(k.at) >= AMONG_EACH * 1000.0:
+	if k != null and is_same(k.of, all) and all.size() > int(k.n) and int(k.n) > 0 and is_same(all[int(k.n) - 1], k.last) and now - int(k.at) < AMONG_EACH * 1000.0:
+		k.list = (k.list as Array) + all.slice(int(k.n)).filter(is_one)      # (some came, as they do each frame while a part of the world is put down)
+		k.n = all.size()
+		k.last = last
+	elif k == null or not is_same(k.of, all) or int(k.n) != all.size() or not is_same(k.last, last) or now - int(k.at) >= AMONG_EACH * 1000.0:
 		k = {"of": all, "n": all.size(), "last": last, "at": now, "list": all.filter(is_one)}
 		_among[key] = k
 	return k.list

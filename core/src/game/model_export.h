@@ -112,7 +112,7 @@ bool is_shape_form(const DrawMaterial &m);
 bool is_empty_shell(const DrawMaterial &m);
 // A9i. A picture with no colour in it: a mask, whatever format holds it.
 bool is_grey(const RgbaImage &img);
-// A9k (HYPOTHESIS). The light's factor over slot 86: "emissive multiplier" (1 when not listed)
+// A9k (HYPOTHESIS). The light's factor over slot 86: "emissive multiplier", the scenery's "Env Emissive Multiplier" (1 when not listed)
 // times "emissive color" (white when not listed), whatever "emissive color lerp" says, within
 // glTF's 0 to 1; also times "Emissive Texture Multiplier" (1 when not listed); A9l: a glass's own "color".
 std::array<float, 3> emissive_factor(const MaterialParams &mp);

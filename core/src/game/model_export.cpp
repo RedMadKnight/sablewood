@@ -918,17 +918,18 @@ bool is_crystal_material(const MaterialParams &mp) {
 }
 
 std::array<float, 3> emissive_factor(const MaterialParams &mp) {
-	float power = 1, texture_power = 1;
+	float power = 1, texture_power = 1, env_power = 1;
 	const std::array<float, 4> *color = nullptr, *own = nullptr;
 	bool sourced = has_emissive_source(mp);
 	for (auto &kv : mp.value_names) {
 		auto s = mp.scalars.find(kv.first);
 		if (kv.second == "emissive multiplier" && s != mp.scalars.end()) power = s->second;
 		if (kv.second == "Emissive Texture Multiplier" && s != mp.scalars.end()) texture_power = s->second;
+		if (kv.second == "Env Emissive Multiplier" && s != mp.scalars.end()) env_power = s->second;  // the scenery's name for it
 		if (kv.second == "emissive color") color = mp.vector(kv.first);
 		if (kv.second == "color") own = mp.vector(kv.first);
 	}
-	power *= texture_power;
+	power *= texture_power * env_power;
 	if (sourced) color = nullptr;
 	if (mp.texture(SLOT_COLOR) > 0) own = nullptr;
 	std::array<float, 3> f;

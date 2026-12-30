@@ -767,6 +767,11 @@ static void test_appearance() {
 			CHECK(ef[0] == 0 && std::abs(ef[2] - 0.05968f) < 1e-4f);
 			rm.scalars[1] = 3.5f;
 			CHECK(game::emissive_factor(rm)[2] == 1);
+			// Hell_Prop_FleshContainers_01_GlowPulse_VertAnim: the scenery's own name for it.
+			game::MaterialParams flesh;
+			flesh.value_names = {{1, "Env Emissive Multiplier"}, {2, "Env Flicker Speed"}};
+			flesh.scalars = {{1, 0.01f}, {2, 1.f}};
+			CHECK(std::abs(game::emissive_factor(flesh)[0] - 0.01f) < 1e-6f);
 			// A9l. MageHalls_Base_LampGlass_A_01: no slot 1, "color" is the glass's; over 1 the hue stays.
 			game::MaterialParams lamp;
 			lamp.value_names = {{1, "emissive multiplier"}, {2, "color"}};
