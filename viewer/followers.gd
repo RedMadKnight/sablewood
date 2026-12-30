@@ -51,6 +51,13 @@ static func person(actor_name: String) -> String:
 
 
 func _process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_work(dt)
+	Steps.part("those at his side", t0)
+
+
+const Steps = preload("res://viewer/frame_steps.gd")
+func _work(dt: float) -> void:
 	_wait -= dt
 	if _wait > 0.0:
 		return

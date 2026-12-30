@@ -241,6 +241,7 @@
 	"ragdoll.weld_gap": {"value": 0.05, "min": 0, "max": 1, "step": 0.01, "text": "Ragdoll: do jakiej odległości (m) od innej bryły w pozie spoczynkowej bryła bez stawu jest z nią trzymana; stojące dalej (kołczan) spadają osobno."},
 	"ragdoll.mass_ratio_most": {"value": 10, "min": 0, "max": 1000, "step": 1, "text": "Ragdoll: największy stosunek masy najcięższej bryły ciała do najlżejszej; lżejsze bryły są dociążane. 0 = masy bez zmian."},
 	"fight.evade": {"value": true, "text": "Unik bohatera klawiszem Spacja (na padzie przycisk B): zryw w stronę kursora albo wychylonej gałki. Odległość, czas i odnowienie pochodzą z gry."},
+	"fight.godmode": {"value": 0, "min": 0, "max": 2, "step": 1, "text": "Godmode. 0: wyłączony. 1: bohater nie traci życia, ale wszystkie efekty działają (ogłuszenie, spowolnienie, trucizna itd.). 2: nie traci życia, jest w pełni odporny na efekty, a sprzęt się nie zużywa. Przełącznik jest też wprost w menu DevTools."},
 	"fight.evade_dodges": {"value": true, "text": "Unik: ciosy potworów, które trafiłyby bohatera w czasie uniku, chybiają. Zapis gry o tym nie mówi, więc to nasza zasada."},
 	"fight.skill_upgrades": {"value": true, "text": "Ulepszenia umiejętności kupione w drzewku działają w walce: zmieniają obrażenia, koszty, odnowienie i zysk zasobu według formuł z gry."},
 	"fight.hold_repeats": {"value": true, "text": "Klik na potwora: trzymanie lewego przycisku powtarza cios podstawowy, dopóki cel żyje."},

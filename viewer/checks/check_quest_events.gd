@@ -3,7 +3,7 @@ extends SceneTree
 ## waits for behind a condition, and the events quest_runner.gd sees for itself (2, 8, 13, 43, 53, 57, 71, 75, 83).
 ##   godot --headless --path . --script res://viewer/checks/check_quest_events.gd
 ## No game files are read.
-const PARTS := 16
+const PARTS := 17
 var passed := 0
 var failed := 0
 var ended := 0
@@ -146,7 +146,7 @@ func _run() -> void:
 	Runner = load("res://viewer/quest_runner.gd")
 	load("res://viewer/voice_lines.gd").language = 0      # (nothing of the game is read here)
 	Conditions = load("res://viewer/quest_conditions.gd")
-	for part in [_trees, _opened, _branch, _signs, _left, _life, _zones, _time, _walk, _custom, _ranges, _worlds, _places, _carried, _rooms, _paths]:
+	for part in [_trees, _opened, _branch, _signs, _left, _life, _zones, _time, _walk, _foe_place, _custom, _ranges, _worlds, _places, _carried, _rooms, _paths]:
 		await part.call()
 	ok(ended == PARTS, "all parts ran to their end (%d of %d)" % [ended, PARTS])
 	print("quest events: %d passed, %d failed" % [passed, failed])
@@ -317,6 +317,26 @@ func _time() -> void:
 	p = await _play(Store.new(), quest([way([cb(57, [flt("Actor", {"snoActor": {"sno": 77}}), flt("Power", {"snoPower": {"sno": 3}})])], 1)]))
 	p[0]._stand_in_messages(0)
 	ok(p[0].current == 0, "a power of somebody else is not")
+	ended += 1
+
+
+# QD4zp: a message that leads to the phase of a foe no layer places waits till the hero is within a trigger of his set.
+func _foe_place() -> void:
+	var p := await _play(Store.new(), quest([way([cb(36, [flt("String", {"szString": "x"})])], 1)]))
+	var r = p[0]
+	r.phases[2] = {"dwUID": 2, "arCallbackSets": [way([cb(0, [flt("Actor", {"snoActor": {"sno": 88}})])], 1)]}
+	var cs := {"ptLink": [{"dwDestinationPhaseUID": 2}]}
+	ok(not r._foe_waits(0, cs), "with nobody to ask for his place nothing waits")
+	var asked := []
+	r.foe_place_wanted.connect(func(a): asked.append(a))
+	ok(r._foe_waits(0, cs) and r._foe_waits(0, cs) and asked == [88], "his place is asked for once, and the message waits: %s" % [asked])
+	r.foe_place_known(88, r.world, [{"position": Vector3(60, 0, 0), "sno": 88}, {"position": Vector3(50, 0, 0), "sno": 42298, "radius": 7.0}])
+	r.hero.position = Vector3.ZERO
+	ok(r._foe_waits(0, cs), "the hero is far off")
+	r.hero.position = Vector3(44, 0, 0)
+	ok(not r._foe_waits(0, cs), "within the set's trigger it goes on")
+	r.foe_place_known(88, r.world, [])
+	ok(not r._foe_waits(0, cs), "no place known: as before")
 	ended += 1
 
 

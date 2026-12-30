@@ -8,7 +8,7 @@
 #
 #   --quest=<QuestDefinition>  (default: 449536, QST_Frac_Prologue_Taiga_00)
 #   --actor=<ActorDefinition>  the hero (default: the scene viewer's, barbarianM)
-#   --bot                      a bot plays the quests on foot, one after another (quest_bot.gd); he cannot die
+#   --bot                      a bot plays the quests on foot, one after another (quest_bot.gd), with DevTools' godmode
 #   --bot-mortal               ... unless this is given, to try the fights themselves
 #   --auto                     the hero walks every phase's target by itself (for checks)
 #   --female                   the hero's lines in their female form
@@ -2558,6 +2558,8 @@ func _run_quest(first := false) -> void:
 		return out
 	runner.world_wanted.connect(_on_world_wanted)
 	runner.monster_wanted.connect(_on_monster_wanted)
+	_foe_asked = {}
+	runner.foe_place_wanted.connect(_foe_place)
 	runner.foe_fell.connect(_on_foe_fell)
 	if view.ambient != null:
 		view.ambient.brings_back = func(who: int, when: float): return runner != null and is_instance_valid(runner) and runner.asks_death_of(who, when)
@@ -3194,14 +3196,7 @@ func _foes_ahead(uid: int) -> void:
 		return
 	for actor in runner.foes_ahead(uid):
 		var v = view
-		if tiles.is_empty():
-			var w := int(runner.world)
-			Game.run_soon(self, func():
-				var its := int(_find_set(actor, {})[0])
-				return _stand_of(its, w) if its > 0 else {},
-				func(r):
-					if not (r as Dictionary).is_empty() and runner != null and is_instance_valid(runner) and int(runner.world) == w:
-						runner.foe_place_known(actor, r.marks))
+		_foe_place(actor)
 		while v != null and is_instance_valid(v) and v == view and runner != null and is_instance_valid(runner) and int(runner.current) == uid:
 			if v.warm_actors([actor]):
 				break
@@ -3213,14 +3208,11 @@ func _foes_ahead(uid: int) -> void:
 # 792353:477, with him, ten maggots, the eggs and the trigger (radius 7) each at its own place, which all lie in one point in the
 # set itself. {xf, custom, marks: [the set's markers there]}; {} when none says it. Of several the first.
 static var _foe_sets := {}      # "world:prefab" -> it
-static func _stand_of(prefab: int, w: int) -> Dictionary:
+static func _stand_of(prefab: int, w: int, held: Array) -> Dictionary:
 	var key := "%d:%d" % [w, prefab]
 	if _foe_sets.has(key):
 		return _foe_sets[key]
 	_foe_sets[key] = {}
-	if not Rules.flag("quests.foe_places", true) or not Game.storage.has_method("layers_naming"):
-		return {}
-	var held: Array = Game.kept_as("held_by_%d" % prefab, "1", func(): return Array(Game.storage.layers_naming(PackedInt64Array([prefab])).get(prefab, [])))
 	for ms in held:
 		var name := String(Game.storage.sno_info(int(ms)).get("name", ""))
 		if _zone_world(name.substr(0, maxi(name.find(" ("), 0))) != w:
@@ -3240,6 +3232,49 @@ static func _stand_of(prefab: int, w: int) -> Dictionary:
 				print("prologue: set %d stands at %s by %s, marker %d" % [prefab, xf.origin.snapped(Vector3.ONE * 0.1), name, int(m.nID)])
 				return _foe_sets[key]
 	return {}
+
+
+# The place of the foe `actor` is looked for, once in a world, and told to the quest ([]: no record says one). Which layers name his
+# set is one pass over all of them, 4 s the first time (kept on the disk then): by a reader of its own, beside the worker.
+var _foe_asked := {}      # "world:actor" -> whether it is known
+func _foe_place(actor: int) -> void:
+	if runner == null or not is_instance_valid(runner):
+		return
+	var r = runner
+	var w := int(r.world)
+	var key := "%d:%d" % [w, actor]
+	if _foe_asked.has(key):
+		while not _foe_asked.get(key, true):
+			await get_tree().process_frame
+		return
+	_foe_asked[key] = false
+	var marks := []
+	if tiles.is_empty() and w > 0 and Rules.flag("quests.foe_places", true) and Game.storage.has_method("layers_naming"):
+		var got := [null]
+		Game.run_soon(self, func(): return int(_find_set(actor, {})[0]), func(x): got[0] = x)
+		while got[0] == null:
+			await get_tree().process_frame
+		var its: int = got[0]
+		if its > 0:
+			var store = Game.storage.beside() if Game.storage.has_method("beside") else null
+			var held := [[]]
+			var look := func(): held[0] = Game.kept_as("held_by_%d" % its, "1", func():
+				return Array((store if store != null else Game.storage).layers_naming(PackedInt64Array([its])).get(its, [])))
+			if store != null:
+				var task := Pool.add(look, "who holds a foe's set")
+				while not Pool.ended(task):
+					await get_tree().process_frame
+				Pool.take(task)
+			else:
+				look.call()
+			got[0] = null
+			Game.run_soon(self, func(): return _stand_of(its, w, held[0]), func(x): got[0] = x)
+			while got[0] == null:
+				await get_tree().process_frame
+			marks = (got[0] as Dictionary).get("marks", [])
+	_foe_asked[key] = true
+	if is_instance_valid(r):
+		r.foe_place_known(actor, w, marks)
 
 
 # Worker: [the set that places `actor`, how many sets name him]; one whose place is known (`placed`) before all others.
@@ -3948,13 +3983,11 @@ func _on_monster_wanted(actor: int, at: Vector3, count := 1, tries := 0) -> void
 			Game.ask_again(self, func(): _on_monster_wanted(actor, at, count, tries + 1))
 		return
 	var placed: Dictionary = tiles.get("set_places", {})
-	var w := int(runner.world) if runner != null and is_instance_valid(runner) and tiles.is_empty() else -1
+	if tiles.is_empty():
+		await _foe_place(actor)
 	var started := Game.run(func():
 		var t0 := Time.get_ticks_msec()
-		var its := _find_set(actor, placed)
-		if w > 0 and int(its[0]) > 0:
-			_stand_of(int(its[0]), w)
-		return its + [Time.get_ticks_msec() - t0],
+		return _find_set(actor, placed) + [Time.get_ticks_msec() - t0],
 		func(r):
 			print("prologue: actor %d is placed by prefab %d (%d marker sets name it, looked for in %d ms)" % [actor, int(r[0]), int(r[1]), int(r[2])])
 			if view == null or not is_instance_valid(view):

@@ -989,7 +989,17 @@ func go_to(target: Vector3, far := false) -> void:
 	# (Nevesk's Vani and Oswen by the stocks, 0.8 m over the square), and the game's hero talks from
 	# where he can stand, within the NPC's interact distance: the search that finds the target
 	# closed gives the way to the nearest place by it.
-	_ask_way({"targets": [target], "near_by": _as_near(target), "to": target, "round": far})
+	_ask_way({"targets": [_with_floor(target)], "near_by": _as_near(target), "to": target, "round": far})
+
+
+# A target over ground where nobody stands (the middle of a trigger of 18 m that the minimap leaves out: 762025:15 in
+# Caldeum's palace) has no way to it at all: the standing place nearest to it, up to 20 m off (ours).
+const Barriers = preload("res://viewer/quest_barriers.gd")
+func _with_floor(target: Vector3) -> Vector3:
+	if storage == null or not storage.has_method("nav_stand") or not Rules.flag("play.go_as_near", true) \
+			or position.distance_to(target) < GOAL_REACH:
+		return target
+	return Barriers.floor_by(storage, target)
 
 
 # The ground that stands leads only to a place some way off a quest's target (the ledge over a hollow, its way in behind a

@@ -22,6 +22,7 @@ struct SceneTerrain;
 
 // W6v2. A kind of our own beside eTraversalType's (0 to 7): the door of a boss's hall.
 constexpr int TRAVERSAL_BOSS_DOOR = 8;
+constexpr int TRAVERSAL_BOSS_DOOR_OUT = 9;   // and out of it again: its way begins at the start within
 
 // W6v. A traversal in the world (SceneTraversal): from the first place of `way` to the last, no other way about.
 struct NavLink {

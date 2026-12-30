@@ -1794,22 +1794,29 @@ func small_told(id: int) -> void:
 # of the signs on the way, 80 m before it. OURS: that it is that trigger that tells it (the small quest's script, 1033435, is the server's),
 # and FOE_COME where the set has none.
 const FOE_COME := 12.0
-var _foe_places := {}      # actor -> the markers of his set, where they stand
-func foe_place_known(actor: int, marks: Array) -> void:
-	_foe_places[actor] = marks
+signal foe_place_wanted(actor: int)
+var _foe_places := {}      # "world:actor" -> the markers of his set, where they stand; null: asked for
+func foe_place_known(actor: int, of_world: int, marks: Array) -> void:
+	_foe_places["%d:%d" % [of_world, actor]] = marks
 
 
 func _foe_waits(uid: int, cs: Dictionary) -> bool:
-	if hero == null or _foe_places.is_empty():
+	if hero == null or foe_place_wanted.get_connections().is_empty():
 		return false
 	for l in (cs.get("ptLink") if cs.get("ptLink") is Array else []):
 		for cs2 in phases.get(int(l.get("dwDestinationPhaseUID", -1)), {}).get("arCallbackSets", []):
 			for cb in cs2.get("arCallbacks", []):
 				var actor := _actor_of(cb)
-				if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) != 0 or not _foe_places.has(actor):
+				if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) != 0 or actor <= 0 or markers.values().any(func(m): return int(m.get("sno", -1)) == actor):
 					continue
-				var its: Array = _foe_places[actor].filter(func(m): return int(m.get("sno", -1)) == actor)
-				var gates: Array = _foe_places[actor].filter(func(m): return m.has("radius") or m.has("half"))
+				var key := "%d:%d" % [world, actor]
+				if not _foe_places.has(key):
+					_foe_places[key] = null
+					foe_place_wanted.emit(actor)
+				if _foe_places[key] == null:      # (no longer than the look for it takes)
+					return true
+				var its: Array = _foe_places[key].filter(func(m): return int(m.get("sno", -1)) == actor)
+				var gates: Array = _foe_places[key].filter(func(m): return m.has("radius") or m.has("half"))
 				if its.is_empty() and gates.is_empty():
 					continue
 				var at: Vector3 = (gates if not gates.is_empty() else its)[0].position
@@ -3053,6 +3060,22 @@ func _groups_of(a: Dictionary) -> Array:
 	return _set_groups[set_id].get(int(best.get_slice(":", 1)), [])
 
 
+# The markers with an actor, by him: thousands stand in a world, and each blow, each foe looked at asks for his own. Made anew
+# when there are more or fewer of them, or after a second (ours).
+var _by_actor := {}
+var _by_actor_many := -1
+var _by_actor_till := 0
+func _marks_with(actor: int) -> Array:
+	var now := Time.get_ticks_msec()
+	if markers.size() != _by_actor_many or now >= _by_actor_till:
+		_by_actor_many = markers.size()
+		_by_actor_till = now + 1000
+		_by_actor = {}
+		for k in markers:
+			(_by_actor.get_or_add(int(markers[k].get("sno", -1)), []) as Array).append(k)
+	return _by_actor.get(actor, [])
+
+
 # The marker that placed a scene actor, "set:id" ("" when none is near enough): a kill may ask for it by name
 # (event 0 with a MarkerHandle: the weak wall of Guulrahn's jail, quest 449298 phase 149).
 func _placed_by(a: Dictionary) -> String:
@@ -3070,8 +3093,8 @@ func _placed_by(a: Dictionary) -> String:
 		at = a.home
 	var best := ""
 	var best_d := MARKER_OF_ACTOR
-	for k in markers:
-		if int(markers[k].get("sno", -1)) != actor:
+	for k in _marks_with(actor):
+		if not markers.has(k) or int(markers[k].get("sno", -1)) != actor:
 			continue
 		var d := (markers[k].position as Vector3).distance_to(at)
 		if d <= best_d:
@@ -3468,6 +3491,13 @@ func _life_fell(a: Dictionary, who: Dictionary) -> void:
 
 
 func _process(_dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_work(_dt)
+	Steps.part("the quest", t0)
+
+
+const Steps = preload("res://viewer/frame_steps.gd")
+func _work(_dt: float) -> void:
 	# the installed voice's language, for the lines' lengths: found once, on the worker
 	if VoiceLines.language < 0 and not VoiceLines.finding and storage != null:
 		var g = get_tree().root.get_node_or_null("Game")

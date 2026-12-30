@@ -37,7 +37,7 @@ var _wait := 0.0
 var _runner = null
 var _uid := -2
 var _still := 0.0          # s without anything gained
-var mortal := false        # the hero can fall (--bot-mortal); else no blow kills him: the quests are tested, not his fencing
+var mortal := false        # the hero can fall (--bot-mortal); else DevTools' godmode is on for this run (nothing is saved): the quests are tested, not his fencing
 var _tried := 0
 var _best := INF           # the nearest he has been to the present target
 var _aim := Vector3.INF    # the present target
@@ -69,7 +69,18 @@ func _blank() -> Dictionary:
 	return {"stuck": 0, "carried": 0, "stood_in": 0, "deaths": 0, "helps": 0, "kills": 0, "phases": 0}
 
 
+func _exit_tree() -> void:
+	Rules.for_now("fight.godmode", null)
+
+
 func _process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_work(dt)
+	Steps.part("the bot of the checks", t0)
+
+
+const Steps = preload("res://viewer/frame_steps.gd")
+func _work(dt: float) -> void:
 	_wait -= dt
 	if _wait > 0.0:
 		return
@@ -117,7 +128,7 @@ func _tick(dt: float) -> void:
 		_idle(dt, "the quest is over")
 		return
 	if hero.get("combat") != null:
-		hero.combat.undying = not mortal
+		Rules.for_now("fight.godmode", 0 if mortal else 2)      # the whole of it: no stun holds the test up
 		if not mortal and not hero.down and hero.life_max > 0.0 and hero.life < hero.life_max:
 			hero.life = hero.life_max
 	if hero.down:
@@ -655,6 +666,7 @@ func _actor_at(hero, r, mk: String):
 	return best
 
 
+const THERE := 1.0         # m: nearer to a place than this he is there
 const TROD := 6.0          # m: the squares he has been in on his way to a goal
 var _trod := {}
 
@@ -705,6 +717,10 @@ func _walk(hero, r, dt: float) -> void:
 		_trod[trod] = true
 		_still = 0.0
 	if g.has("keep") and d < float(g.keep):
+		return
+	# he stands there and waits for what is to come: no way is asked for (one asked every second and a half from a place with no
+	# way out of it took a second each: half of all the stalls of 578010 phase 93). When nothing comes, once more from aside.
+	if d < THERE and g.get("actor") == null and g.why != "the way out" and _still < STUCK_AFTER * 0.5:
 		return
 	if _asked <= 0.0 and not hero.moving:
 		_asked = 1.5

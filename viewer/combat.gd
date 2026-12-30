@@ -1176,7 +1176,6 @@ var HIT_CLIP_MOST := Rules.num("fight.hit_clip_most", 0.6) # s of a hit reaction
 
 var ambient = null
 var hero = null
-var undying := false             # no blow takes the hero's last point of life (the bot, quest_bot.gd)
 var rng := RandomNumberGenerator.new()
 
 
@@ -1333,7 +1332,7 @@ func _stand(a: Dictionary) -> void:
 
 # What a monster's blow leaves on the hero.
 func _lay_on_hero(a: Dictionary, atk: Dictionary, level: int, state: Dictionary) -> void:
-	if not Rules.flag("fight.states", true):
+	if godmode() == GOD_WHOLE or not Rules.flag("fight.states", true):
 		return
 	var numbers: Dictionary = stats.numbers_of_states()
 	for l in atk.get("lays", []):
@@ -1448,11 +1447,14 @@ func _hero_states(dt: float) -> void:
 	_free = maxf(0.0, _free - dt)
 	if not on_hero.has("states"):
 		return
+	if godmode() == GOD_WHOLE:       # turned on with something on him: it goes too
+		States.clear(on_hero)
 	for d in States.tick(on_hero, dt):
 		if not ("life" in hero) or float(hero.life) <= 0.0:
 			break
 		var had := float(hero.life)
-		hero.life = maxf(1.0 if undying else 0.0, had - float(d.damage))
+		if godmode() == GOD_OFF:
+			hero.life = maxf(0.0, had - float(d.damage))
 		looks.fell(hero, int(d.type))
 		print("combat: %.1f damage over time to the hero, life %.0f" % [float(d.damage), float(hero.life)])
 		var lost := {"damage_type": int(d.type), "part": minf(had, float(d.damage)) / maxf(1.0, float(hero.life_max))}
@@ -1469,6 +1471,15 @@ func used(use: Dictionary) -> void:
 	if hero != null and hero.has_method("hurry_evade"):      # "Attacks Reduce Evade's Cooldown by ...": HYPOTHESIS, each use of a skill or attack
 		hero.hurry_evade(stats._gives("Evade_Reduce_Cooldown_On_Attack"))
 	_tell("cast", use)
+
+
+# DevTools' godmode (rule fight.godmode): the hero loses no life. GOD_LIFE: that alone, all that a blow lays on him works as ever
+# (stuns, chills, poisons, the resource he gets by being hurt). GOD_WHOLE: nothing takes hold of him either, and his things do not wear.
+const GOD_OFF := 0
+const GOD_LIFE := 1
+const GOD_WHOLE := 2
+static func godmode() -> int:
+	return clampi(Rules.whole("fight.godmode", GOD_OFF), GOD_OFF, GOD_WHOLE)
 
 
 # An event of the fight, to all that waits for one: the powers, the runes, the lines that give resource.
@@ -2292,9 +2303,11 @@ func _blow(a: Dictionary, atk: Dictionary) -> void:
 		print("combat: the hero blocks %s, %.0f %% of it" % [String(atk.name), 100.0 * float(stats.block_share(level))])
 		_tell("block", {}, state, a)
 	var damage: float = stats.monster_damage(float(atk.scalar), level) * stats.blow_share(int(a.get("actor", -1))) * MonsterCasts.times(a, "blow") * through
+	if godmode() == GOD_WHOLE:
+		damage = 0.0
 	var had: float = float(hero.get("life")) if "life" in hero else 0.0
-	if "life" in hero and had > 0.0:
-		hero.set("life", maxf(1.0 if undying else 0.0, had - damage))
+	if "life" in hero and had > 0.0 and godmode() == GOD_OFF:
+		hero.set("life", maxf(0.0, had - damage))
 	print("combat: %d hits the hero with %s for %.1f, life %.0f of %.0f" % [int(a.get("actor", -1)), String(atk.name), damage,
 		float(hero.get("life")) if "life" in hero else -1.0, float(hero.get("life_max")) if "life_max" in hero else -1.0])
 	_tell("hurt", {"damage_type": int(atk.get("damage_type", 0)), "part": minf(had, damage) / maxf(1.0, float(hero.get("life_max")) if "life_max" in hero else 1.0)}, state, a)

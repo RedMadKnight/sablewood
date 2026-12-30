@@ -1656,6 +1656,16 @@ static void test_nav_links() {
 	CHECK(door.link_ends(l, from, to) && from[0] + from[1] < 60 && to[0] == 42 && to[1] == 42);
 	door.add_link(l);
 	CHECK(!door.find_path(a, b, 2000000, 0, nullptr, &over).empty() && over.size() == 1);
+	CHECK(door.find_path(b, a, 2000000, 0, nullptr, &over).empty());
+	// out of the hall by the same door: the same two places, the other way about
+	{
+		std::array<int, 3> in_from = from, in_to = to;
+		auto out = l;
+		out.kind = game::TRAVERSAL_BOSS_DOOR_OUT, std::reverse(out.way.begin(), out.way.end());
+		CHECK(door.link_ends(out, from, to) && from == in_to && to == in_from);
+		door.add_link(out);
+		CHECK(!door.find_path(b, a, 2000000, 0, nullptr, &over).empty() && over.size() == 1);
+	}
 	l.way = {{27.3f, 27.3f, 2}, {25.3f, 25.3f, 2}};   // the near side is too far off
 	CHECK(!door.link_ends(l, from, to));
 }
