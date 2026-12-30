@@ -2350,6 +2350,7 @@ func _placed_for(uid: int) -> Dictionary:
 
 # A kill (event 0) of a named actor that does not stand in the scene: asked for once.
 var asks = null      # the small quest that asks by groups_wanted just now (side_quests.gd); null: this one
+var waves_need := 1      # the most kills one callback of the phase counts of them
 signal groups_wanted(groups: Array, waves: bool)   # an actor group a phase waits for, nobody of it stands: its spawners put it out
 
 var _spared := {}      # actors put down to be beaten, not killed: they go when their phase is over
@@ -2552,6 +2553,7 @@ func groups_missing(groups: Array) -> void:
 func _want_groups(uid: int, amb) -> void:
 	var want := []
 	var falls := false
+	waves_need = 1
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			var mm: Dictionary = cb.get("tScriptMessageMap", {})
@@ -2562,6 +2564,7 @@ func _want_groups(uid: int, amb) -> void:
 					if pf is Dictionary and pf.has("gbidActorGroup") and pf.gbidActorGroup != null and not (pf.gbidActorGroup in want) and not _monsters_asked.has("%d:%s" % [uid, pf.gbidActorGroup]):
 						want.append(pf.gbidActorGroup)
 						falls = falls or int(mm.eEventType) in GROUP_FELL
+						waves_need = maxi(waves_need, int(cb.get("nNeeded", 1)))
 	if want.is_empty():
 		return
 	for a in amb.actors:

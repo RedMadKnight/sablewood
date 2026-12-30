@@ -6741,9 +6741,10 @@ func place_actors(items: Array, done := Callable()) -> bool:
 ## are looked through too (DOV_CSD_OldMines_Ambush in a room of the Condemned Mines). `waves` false: each its first lot at
 ## once. True: they go on by their records until the phase is another (spawn_phase): after tSpawnInitialDelayRange a lot
 ## of tSpawnQuantityRange every tSpawnTimeRange (a range is its least and what may come on top), at most nSpawnMaxCount
-## alive and nSpawnMaxGenerated in all; with `going` for as long as it says so instead (a small quest's phase). `done`: Callable(entries). False when the worker is busy.
+## alive and nSpawnMaxGenerated in all (neither named: _lot_now); with `going` for as long as it says so instead (a small quest's phase). `done`: Callable(entries). False when the worker is busy.
 func spawn_groups(sets: Array, groups: Array, done := Callable(), waves := false, going := Callable()) -> bool:
 	var phase := spawn_phase
+	var need := spawn_need
 	return Game.run(func():
 		var fight := Combat.new(Game.storage)
 		var records := {}
@@ -6760,7 +6761,7 @@ func spawn_groups(sets: Array, groups: Array, done := Callable(), waves := false
 			var there := []
 			for sp in found:
 				if waves:
-					_spawn_runs.append({"sp": sp, "left": _in_range(sp.delay), "made": 0, "busy": false, "phase": phase, "going": going, "id": _spawn_runs.size() + 1 + Time.get_ticks_usec()})
+					_spawn_runs.append({"sp": sp, "left": _in_range(sp.delay), "made": 0, "busy": false, "phase": phase, "going": going, "once": need <= (found as Array).size(), "id": _spawn_runs.size() + 1 + Time.get_ticks_usec()})
 				else:
 					items.append_array(_a_lot(sp, maxi(1, int(_in_range(sp.quantity, true))), 0, there))
 			if items.is_empty():
@@ -6773,6 +6774,7 @@ func spawn_groups(sets: Array, groups: Array, done := Callable(), waves := false
 
 
 var spawn_phase := -1      # the quest's phase; the spawners at work for another one stop
+var spawn_need := 1        # how many kills the phase counts of the groups it asks for next
 var _spawn_runs := []      # those at work: {sp, left: s until the next lot, made, busy, phase, id}
 
 static func _in_range(r, whole := false) -> float:
@@ -6917,6 +6919,22 @@ func place_foe(actor: int, at: Vector3, count := 1, done := Callable()) -> void:
 		func(_res): if done.is_valid(): done.call())
 
 
+# How many of a lot of `n` a spawner at work puts out now, `alive` of its own standing.
+# HYPOTHESIS: one that names neither how many may stand nor how many come in all puts out one lot, no waves: most have every
+# number as their kind's record gives it (the three helpers of the succubus in quest 1191367, one a place; taken as "without
+# end" 38 came). OURS: where the phase counts more kills than there are spawners, another lot comes once the last has fallen.
+static func _lot_now(r: Dictionary, alive: int, n: int) -> int:
+	var most := int(r.sp.most_alive)
+	var total := int(r.sp.most_total)
+	if most <= 0 and total <= 0 and int(r.made) > 0 and (bool(r.get("once", true)) or alive > 0):
+		return 0
+	if most > 0:
+		n = mini(n, most - alive)
+	if total > 0:
+		n = mini(n, total - int(r.made))
+	return n
+
+
 func _spawn_tick(dt: float) -> void:
 	if _spawn_runs.is_empty():
 		return
@@ -6929,11 +6947,7 @@ func _spawn_tick(dt: float) -> void:
 		for a in (ambient.actors if ambient != null and is_instance_valid(ambient) else []):
 			if int(a.get("spawner", 0)) == int(r.id) and not a.get("dead", false):
 				alive += 1
-		var n := maxi(1, int(_in_range(r.sp.quantity, true)))
-		if int(r.sp.most_alive) > 0:
-			n = mini(n, int(r.sp.most_alive) - alive)
-		if int(r.sp.most_total) > 0:
-			n = mini(n, int(r.sp.most_total) - int(r.made))
+		var n := _lot_now(r, alive, maxi(1, int(_in_range(r.sp.quantity, true))))
 		r.left = _in_range(r.sp.every)
 		if n <= 0:
 			continue

@@ -4095,6 +4095,7 @@ func _on_groups_wanted(groups: Array, waves: bool, again := false) -> void:
 	if not _encounters.is_empty():
 		sets.push_front(_encounters.duplicate())
 	v.spawn_phase = int(who.current)
+	v.spawn_need = int((who.asks if who.asks != null else who).waves_need)
 	# a small quest's waves end with its own phase (848427, phase 5: ten ghosts, then those left are to fall)
 	var going := Callable()
 	if who.asks != null:
