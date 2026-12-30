@@ -2914,6 +2914,8 @@ var ROOF_MID_HEIGHT: float:
 var ROOF_MARGIN: float:
 	get: return Rules.num("world.roof_margin", 3.0)
 var _roof_cells := {}      # 8 m cell -> the entries of _roof_cell
+var _roof_begun := false   # what stood is gathered there, or being so: what comes later is put in as it comes
+var _roof_left := []       # what is still to be gathered, the farthest first
 var _roof_hidden := {}      # what is hidden now: key -> its entry
 var _tri_meshes := {}      # Mesh -> TriangleMesh
 
@@ -2994,6 +2996,8 @@ var _cut_p := Vector3.INF
 var _cut_cam := Vector3.INF
 func _cut_tick(delta: float) -> void:
 	_cut_since += delta
+	if not _roof_left.is_empty():
+		_roof_gather(world.global_transform.affine_inverse(), Time.get_ticks_usec() + int(Rules.num("world.cut_gather_ms", 6.0) * 1000.0))
 	if _cut.is_empty():
 		if _cut_since < CUT_TICK:
 			return
@@ -3012,14 +3016,8 @@ func _cut_tick(delta: float) -> void:
 
 func _cut_begin() -> void:
 	var inv := world.global_transform.affine_inverse()
-	if _roof_cells.is_empty():
-		for n in world.find_children("*", "MeshInstance3D", true, false):
-			var mi := n as MeshInstance3D
-			if mi.mesh == null or hero.is_ancestor_of(mi) or mi.has_meta("terrain"):
-				continue
-			_roof_cell(mi, mi.mesh, inv * mi.global_transform)
-		for mm: MultiMeshInstance3D in world.find_children("*", "MultiMeshInstance3D", true, false):
-			_roof_add_many(mm, inv)
+	if not _roof_begun:
+		_roof_begin(inv)
 	var p: Vector3 = hero.position
 	var cam: Vector3 = inv * camera.global_position
 	_cut = {"p": p, "cam": cam, "inv": inv, "lists": [], "at": 0, "seen": {}, "over": {}}
@@ -3031,6 +3029,45 @@ func _cut_begin() -> void:
 			var cell := AABB(Vector3(cx * 8.0 - 0.1, cy * 8.0 - 0.1, -1.0), Vector3(8.2, 8.2, 2.0))
 			if _roof_cells.has(Vector2i(cx, cy)) and cell.intersects_segment(Vector3(p.x, p.y, 0), Vector3(cam.x, cam.y, 0)):
 				_cut.lists.append(_roof_cells[Vector2i(cx, cy)])
+
+
+# All that stands in the world is put in its cells: what is within ROOF_FIRST m of the hero at once, the rest a few ms a frame,
+# the nearest first (rule world.cut_gather_ms). At once it took 0.8 to 0.9 s of the first frame of play in Caldeum. Ours.
+const ROOF_FIRST := 40.0
+func _roof_begin(inv: Transform3D) -> void:
+	_roof_begun = true
+	var at := Vector2(hero.position.x, hero.position.y)
+	var rings := {}      # how many times ROOF_FIRST m off -> [nodes] (sorted one by one 8000 took longer than listing them all)
+	var most := 0
+	for n: MeshInstance3D in world.find_children("*", "MeshInstance3D", true, false):
+		var o: Vector3 = inv * n.global_position
+		var ring := int(at.distance_to(Vector2(o.x, o.y)) / ROOF_FIRST)
+		most = maxi(most, ring)
+		(rings.get_or_add(ring, []) as Array).append(n)
+	for mm: MultiMeshInstance3D in world.find_children("*", "MultiMeshInstance3D", true, false):
+		if mm.has_meta("places"):      # (they stand all over a chunk: by the box round them)
+			var box: AABB = inv * mm.global_transform * mm.get_aabb()
+			var ring := int(at.distance_to(at.clamp(Vector2(box.position.x, box.position.y), Vector2(box.end.x, box.end.y))) / ROOF_FIRST)
+			most = maxi(most, ring)
+			(rings.get_or_add(ring, []) as Array).append(mm)
+	_roof_left = rings.get(0, [])
+	_roof_gather(inv, Time.get_ticks_usec() + 1000000000)
+	for ring in range(most, 0, -1):
+		_roof_left.append_array(rings.get(ring, []))
+
+
+# As many of those left as go in till `until`.
+func _roof_gather(inv: Transform3D, until: int) -> void:
+	while not _roof_left.is_empty() and Time.get_ticks_usec() < until:
+		var n = _roof_left.pop_back()
+		if not is_instance_valid(n) or not (n as Node).is_inside_tree():
+			continue
+		if n is MultiMeshInstance3D:
+			_roof_add_many(n, inv)
+		elif n.mesh != null and not hero.is_ancestor_of(n) and not n.has_meta("terrain"):
+			_roof_cell(n, n.mesh, inv * n.global_transform)
+	if _roof_left.is_empty():
+		_cut_changed = true
 
 
 # The look goes on until `until`; true once every mesh near the line was looked at.
@@ -3184,7 +3221,7 @@ func _roof_show(e: Dictionary, on: bool) -> void:
 # An object placed later joins the meshes that may stand before the hero.
 func _roof_add(node: Node3D) -> void:
 	_cut_changed = true
-	if _roof_cells.is_empty():
+	if not _roof_begun:
 		return   # not gathered yet: it will be found with the rest
 	var inv := world.global_transform.affine_inverse()
 	for mi: MeshInstance3D in node.find_children("*", "MeshInstance3D", true, false):
@@ -4591,7 +4628,7 @@ func _place_many(e: Dictionary) -> void:
 		_shadows().came_many(node, places)
 		if mi.get_aabb().get_longest_axis_size() >= HERO_COVER:
 			node.set_meta("places", places)
-			if not _roof_cells.is_empty():
+			if _roof_begun:
 				_roof_add_many(node, world.global_transform.affine_inverse())
 
 
