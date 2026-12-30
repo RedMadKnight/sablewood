@@ -530,7 +530,7 @@ func warming(sounds: Array = []) -> bool:
 	return false
 
 
-var _ask_in := 0.0      # s until the actors are looked at for sounds to be read
+var _ask_at := 0        # whose turn it is among the actors to be looked at for sounds to be read
 func _process(dt: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	_work(dt)
@@ -557,13 +557,12 @@ func _work(_dt: float) -> void:
 		return
 	_follow(hero, hero.get("player"), hero_actor, true)
 	if ambient != null and is_instance_valid(ambient):
-		_ask_in -= _dt
-		var asks := _ask_in <= 0.0
-		if asks:
-			_ask_in = Rules.num("sound.clip_ask_each", 0.25)
-		for a in ambient.actors:
-			if not asks and not a.has("fight"):      # (looked at below for its sounds' reading alone)
-				continue
+		# (all of them once in "sound.clip_ask_each" s, so many a frame: thousands at once held each other frame for 0.1 s)
+		var all: Array = ambient.actors
+		var share := mini(clampi(ceili(all.size() * _dt / maxf(0.001, Rules.num("sound.clip_ask_each", 0.25))), 1, Rules.whole("sound.clip_ask_most", 300)), all.size())
+		var from := _ask_at if _ask_at < all.size() else 0
+		_ask_at = from + share
+		for a in all.slice(from, from + share):
 			if not (a is Dictionary) or int(a.get("actor", -1)) <= 0 or a.get("node") == null or not is_instance_valid(a.node):
 				continue
 			var near: bool = (a.node as Node3D).position.distance_to(hero.position) <= NO_RANGE
@@ -572,7 +571,7 @@ func _work(_dt: float) -> void:
 			# a monster is what combat.gd monster() says of the actor's record. Asked only while the
 			# worker is free, and data_of takes the worker for one kind of actor at a time: the
 			# world's and the windows' reading is not delayed.
-			if asks and a.get("player") != null:
+			if a.get("player") != null:
 				if not _actors.has(int(a.actor)):
 					if not _seen.has(int(a.actor)) or (near and not bool(_seen[int(a.actor)].near)):
 						_seen[int(a.actor)] = {"near": near, "player": (a.player as Object).get_instance_id()}
@@ -581,7 +580,9 @@ func _work(_dt: float) -> void:
 						data_of(int(a.actor))
 				elif _actors[int(a.actor)] is Dictionary and not _stepped.has(int(a.actor)):
 					_step_sounds(int(a.actor), int(area.surface_at((a.node as Node3D).position)), near)
-			if near and a.has("fight"):   # the monsters combat.gd runs
+		# the monsters combat.gd runs
+		for a in (combat.fighters() if combat != null and combat.has_method("fighters") and combat.get("ambient") != null else all):
+			if a.has("fight") and int(a.get("actor", -1)) > 0 and is_instance_valid(a.get("node")) and (a.node as Node3D).position.distance_to(hero.position) <= NO_RANGE:
 				_follow(a.node, a.get("player"), int(a.actor), false, String(a.get("death_key", "")))
 		# a blow of the hero's that landed (ambient.gd hurt: last_hit, last_hit_at)
 		var at := float(ambient.get("last_hit_at")) if "last_hit_at" in ambient else 0.0

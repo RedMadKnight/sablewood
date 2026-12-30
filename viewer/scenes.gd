@@ -4134,8 +4134,27 @@ var _t_work := [0, 0]
 
 
 # One instance of a layout: its model placed, and listed under its fade group, condition and hide group.
+# A model's copy to be put down. From the second on it is made out of the model's packed scene: a quarter of the time of
+# duplicate() (40 models of the game: 0.22 ms a copy, not 0.96), the same nodes and resources.
+var _packs := {}      # the model's instance id -> PackedScene; 0: copied once
+func _copy_of(model: Node3D) -> Node3D:
+	var id := model.get_instance_id()
+	var pack = _packs.get(id)
+	if pack is PackedScene:
+		return (pack as PackedScene).instantiate()
+	if pack == null:
+		_packs[id] = 0
+	elif Rules.flag("load.packed_copies", true):
+		for c in model.find_children("*", "", true, false):
+			c.owner = model
+		pack = PackedScene.new()
+		if (pack as PackedScene).pack(model) == OK:
+			_packs[id] = pack
+	return model.duplicate()
+
+
 func _place_instance(layout: Dictionary, holder: Node3D, i: int, model: Node3D) -> Node3D:
-	var node: Node3D = model.duplicate()
+	var node: Node3D = _copy_of(model)
 	node.transform = _instance_transform(layout, i)
 	holder.add_child(node)
 	_register_instance(layout, i, node)
@@ -5398,10 +5417,24 @@ func _late_add(list: Array) -> void:
 		var k := "%s@%d@%d" % [e.key, int(e.actor), (e.holder as Node).get_instance_id()]
 		if not by.has(k):
 			by[k] = {"key": e.key, "holder": e.holder, "layout": e.layout, "all": [], "acts": {}, "at": []}
-			_late.append(by[k])
 		by[k].all.append(int(e.i))
 		by[k].acts[int(e.actor)] = true
 		by[k].at.append(Vector2(e.at.x, e.at.y))
+	# Those with nothing left to read need no turn of the worker: put down from the next frame on, the nearest first, a few
+	# ms a frame (_late_put). All of a chunk's at once, 2,400 in Hell, held the picture for 2 to 3 s.
+	var ready := []
+	for u: Dictionary in by.values():
+		if hero == null or not _stream_models.has(u.key) or not (no_ambient or (u.acts as Dictionary).keys().all(func(a): return _amb_clips.has(a))):
+			_late.append(u)
+			continue
+		var where := {}
+		for n in u.all.size():
+			where[u.all[n]] = u.at[n]
+		var p := Vector2(hero.position.x, hero.position.y)
+		for i in _late_part(u):
+			ready.append([p.distance_squared_to(where[i]), u, i])
+	ready.sort_custom(func(x, y): return x[0] < y[0])
+	_late_queue.append_array(ready.map(func(x): return [x[1], x[2]]))
 
 
 func _late_stands(u: Dictionary) -> bool:
@@ -5649,21 +5682,25 @@ func _clips_take(amb: Dictionary) -> void:
 			clip_sound.take(int(a), amb[a].clip_sound)
 
 
-# Those read are placed, a few ms a frame.
+# Those read are placed, "load.actors_put_ms" ms a frame (ours), a few at a time with their coming to life: that is the larger
+# part, 1.5 to 2 ms each with a skeleton and clips.
+const PUT_AT_ONCE := 3
 func _late_put() -> void:
 	if _late_queue.is_empty():
 		return
-	var t0 := Time.get_ticks_usec()
-	var st := _new_stats()
-	while not _late_queue.is_empty() and Time.get_ticks_usec() - t0 < STREAM_MS * 1000.0:
-		var e: Array = _late_queue.pop_front()
-		var u: Dictionary = e[0]
-		var model = _stream_models.get(u.key)
-		if model == null or not _late_stands(u):
-			continue
-		_roof_add(_place_actor(u.layout, u.holder, int(e[1]), model, st))
-	_ambient_add(st.amb)
-	_bodies_add(st.bodies)
+	var until := Time.get_ticks_usec() + int(Rules.num("load.actors_put_ms", 6.0) * 1000.0)
+	while true:
+		var st := _new_stats()
+		for n in mini(PUT_AT_ONCE, _late_queue.size()):
+			var e: Array = _late_queue.pop_front()
+			var u: Dictionary = e[0]
+			var model = _stream_models.get(u.key)
+			if model != null and _late_stands(u):
+				_roof_add(_place_actor(u.layout, u.holder, int(e[1]), model, st))
+		_ambient_add(st.amb)
+		_bodies_add(st.bodies)
+		if _late_queue.is_empty() or Time.get_ticks_usec() >= until:
+			break
 	if _late_queue.is_empty():
 		_vat_scan = true
 
@@ -6308,6 +6345,7 @@ func _models_let_go() -> void:
 		if not used.has(k):
 			if _stream_models[k] != null:
 				_models_dying.append(_stream_models[k])
+				_packs.erase(_stream_models[k].get_instance_id())
 				freed += 1
 			_stream_models.erase(k)
 	_side_lack = {}
@@ -6448,6 +6486,7 @@ func _exit_tree() -> void:
 		for t in _stream_models.values() + _models_dying:
 			if t != null and is_instance_valid(t):
 				t.free()
+	_packs = {}
 	_stream_models = {}
 	_models_dying = []
 	print("scenes: left")
@@ -6642,7 +6681,7 @@ func place_actors(items: Array, done := Callable()) -> bool:
 			var model: Node3D = _stream_models.get(_body_key(ac)) if not ac.is_empty() else null
 			if model == null:
 				continue
-			var node: Node3D = model.duplicate()
+			var node: Node3D = _copy_of(model)
 			var sc: Vector3 = it.get("scale", Vector3.ONE)
 			node.transform = Transform3D(Basis(it.get("rotation", Quaternion.IDENTITY) as Quaternion) * Basis.from_scale(sc), it.position as Vector3)
 			(under as Node3D).add_child(node)
@@ -6920,7 +6959,7 @@ func place_prefab(prefab: int, at: Transform3D, done := Callable(), custom := {}
 				var model: Node3D = _stream_models.get(_body_key(ac)) if not ac.is_empty() else null
 				if model == null:
 					continue
-				var node: Node3D = model.duplicate()
+				var node: Node3D = _copy_of(model)
 				node.transform = Transform3D(Basis(a.rotation as Quaternion) * Basis.from_scale(a.get("scale", Vector3.ONE) as Vector3), a.position as Vector3)
 				_placed.add_child(node)
 				var e: Dictionary = (a as Dictionary).duplicate()
@@ -6996,7 +7035,7 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 			var at: Vector3 = holder.transform * Vector3(xf[i * 10], xf[i * 10 + 1], xf[i * 10 + 2])
 			_stream_wait(at, {"key": key, "layout": layout, "holder": holder, "i": i})
 			continue
-		if actor and (late or later.has(i)) and not (templates.has(key) and (no_ambient or _amb_clips.has(acts[i]))):
+		if actor and (late or later.has(i) and not (templates.has(key) and (no_ambient or _amb_clips.has(acts[i])))):
 			st.late.append({"key": key, "layout": layout, "holder": holder, "i": i, "actor": acts[i],
 				"at": holder.transform * Vector3(xf[i * 10], xf[i * 10 + 1], xf[i * 10 + 2])})
 			continue
@@ -7157,6 +7196,7 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 	_chunks = {}
 	_chunk_early = {}
 	_chunk_back = {}
+	_packs = {}
 	_late = []
 	_late_job = {}   # (what it still reads is dropped when it ends)
 	_late_queue = []
