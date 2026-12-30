@@ -502,7 +502,13 @@ var _speakers_n := -1
 var _speakers_at := 0
 func speakers() -> Array:
 	var now := Time.get_ticks_msec()
-	if not is_same(_speakers_of, actors) or _speakers_n != actors.size() or now - _speakers_at >= SPEAKERS_EACH * 1000.0:
+	if is_same(_speakers_of, actors) and actors.size() > _speakers_n and now - _speakers_at < SPEAKERS_EACH * 1000.0:
+		# (some came, as they do each frame while a part of the world is put down: these alone are asked)
+		var came := actors.slice(_speakers_n).filter(func(a): return may_speak(int(a.get("actor", -1))))
+		_speakers_n = actors.size()
+		if not came.is_empty():
+			_speakers = _speakers + came
+	elif not is_same(_speakers_of, actors) or _speakers_n != actors.size() or now - _speakers_at >= SPEAKERS_EACH * 1000.0:
 		_speakers_of = actors
 		_speakers_n = actors.size()
 		_speakers_at = now
@@ -864,7 +870,8 @@ const APART_EVERY := 0.25
 var _apart := {}          # actor -> WeakRef of its Thrown
 var _apart_wait := {}     # actor -> those of the kind that wait for it
 var _apart_reading := false
-var _apart_t := 0.0
+const APART_MOST := 150         # ours
+var _apart_next := 0
 
 
 # What `a` may need: remembered from the clips read of it.
@@ -879,13 +886,16 @@ func _apart_of(a: Dictionary, clips: Dictionary) -> void:
 
 
 func _apart_tick(dt: float) -> void:
-	_apart_t -= dt
-	if _apart_t <= 0.0:
-		_apart_t = APART_EVERY
+	# (all of them once in APART_EVERY s, so many a frame, no more than APART_MOST: nearly every thing in Hell can)
+	var n := mini(clampi(ceili(_can_part.size() * dt / APART_EVERY), 1, APART_MOST), _can_part.size())
+	if _apart_next >= _can_part.size():
+		_apart_next = 0
 		_can_part = _can_part.filter(func(a): return is_instance_valid(a.node))
-		for a in _can_part:
-			if not a.has("ready") and not a.get("dead", false) and not a.get("opened", false) and _apart_soon(a):
-				_ask_apart(a)
+		n = mini(n, _can_part.size())
+	for a in _can_part.slice(_apart_next, _apart_next + n):
+		if not a.has("ready") and not a.get("dead", false) and not a.get("opened", false) and _apart_soon(a):
+			_ask_apart(a)
+	_apart_next += n
 	if _apart_wait.is_empty() or _apart_reading:
 		return
 	var game := _game()

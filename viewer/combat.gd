@@ -1382,16 +1382,32 @@ var _fighters_at := 0
 func fighters() -> Array:
 	var all: Array = ambient.actors
 	var now := Time.get_ticks_msec()
-	if not is_same(all, _fighters_of) or all.size() != _fighters_n or not is_same(all.back() if not all.is_empty() else null, _fighters_last) \
-			or now - _fighters_at >= FIGHTERS_EACH * 1000.0:
+	var known := is_same(all, _fighters_of) and now - _fighters_at < FIGHTERS_EACH * 1000.0 and _fighters_n >= 0
+	if known and all.size() > _fighters_n and (_fighters_n == 0 or is_same(all[_fighters_n - 1], _fighters_last)):
+		# (some came, as they do each frame while a part of the world is put down: these alone are asked)
+		var came := _fighters_in(all.slice(_fighters_n))
+		_fighters_n = all.size()
+		_fighters_last = all.back()
+		if not came.is_empty():
+			_fighters = _fighters + came
+	elif not known or all.size() != _fighters_n or not is_same(all.back() if not all.is_empty() else null, _fighters_last):
 		_fighters_of = all
 		_fighters_n = all.size()
 		_fighters_last = all.back() if not all.is_empty() else null
 		_fighters_at = now
-		_fighters = all.filter(func(a):
-			var id := int(a.get("actor", -1))
-			return a.has("fight") or a.has("states") or a.has("shows") or not _met.has(id) or not monster(id).is_empty())
+		_fighters = _fighters_in(all)
 	return _fighters
+
+
+func _fighters_in(list: Array) -> Array:
+	var kinds := {}      # (asked once a kind: thousands of plain things of a few kinds stand in Hell)
+	return list.filter(func(a):
+		var id := int(a.get("actor", -1))
+		var is_one = kinds.get(id)
+		if is_one == null:
+			is_one = not _met.has(id) or not monster(id).is_empty()
+			kinds[id] = is_one
+		return is_one or a.has("fight") or a.has("states") or a.has("shows"))
 
 
 func _look(dt: float) -> void:
@@ -1692,6 +1708,7 @@ func _died(a: Dictionary) -> void:
 		if float(fx.get("fade", 0.0)) > 0.0:
 			times = {"corpse_stay": float(fx.get("fade_delay", 0.0)), "corpse_fade": float(fx.fade), "gives": bool(times.get("gives", true))}
 	a["fight"] = {"state": "dead", "t": float(times.get("corpse_stay", 0.0)), "fade": float(times.get("corpse_fade", 0.0)), "fade_left": float(times.get("corpse_fade", 0.0))}
+	_fighters_n = -1      # (a thing that breaks was none of the fighters: its sounds and its going begin with this frame)
 	a["rarity"] = int(m.get("rarity", 0))
 	a["gives"] = bool(times.get("gives", true))      # (a thing whose record was not read: as before)
 	print("combat: %d %s; its %s %.0f s and fades over %.0f s" % [int(a.get("actor", -1)), "dies" if not m.is_empty() else "breaks",

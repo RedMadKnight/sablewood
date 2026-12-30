@@ -680,6 +680,7 @@
 	"sound.clip_fallback_depth": {"value": 4, "min": 0, "max": 16, "step": 1, "text": "Dźwięki klipów: ile razy tabela dźwięków może odesłać do tabeli zapasowej."},
 	"sound.clip_ahead_hit_sounds": {"value": 24, "min": 0, "max": 200, "step": 1, "text": "Dźwięk: ile najwyżej dźwięków trafień (wiersze tabeli dźwięków ciosów trafiających w aktora) czyta się razem ze światem dla jednego typu aktora, żeby pierwszy cios nie był niemy."},
 	"sound.clip_ask_each": {"value": 0.25, "min": 0, "max": 5, "step": 0.05, "text": "Dźwięki ruchów: co ile sekund sprawdzane jest, czyje dźwięki trzeba jeszcze wczytać."},
+	"sound.clip_ask_most": {"value": 300, "min": 10, "max": 100000, "step": 10, "text": "Dźwięki ruchów: ilu najwyżej aktorów sprawdzanych jest pod tym kątem w jednej klatce (przy tłumie obejście wszystkich trwa wtedy dłużej)."},
 	"sound.clip_ahead_step_sounds": {"value": 24, "min": 0, "max": 200, "step": 1, "text": "Dźwięk: ile najwyżej dźwięków kroków (po jednym na rodzaj podłoża) czyta się razem ze światem dla jednego typu potwora, żeby pierwszy krok nie był niemy."},
 	"sound.clip_no_range": {"value": 40.0, "min": 1, "max": 500, "step": 1, "text": "Dźwięki klipów: zasięg w metrach dźwięku, którego rekord nie podaje zasięgu; także odległość, do której śledzone są potwory."},
 	"sound.play_ambiguous_loops": {"value": true, "text": "Dźwięk obszaru: czy grać pętle, których plik w banku jest zgadywany (plik 0)."},
