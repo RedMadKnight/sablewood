@@ -1642,6 +1642,14 @@ func _walk_round_heap() -> bool:
 	if j >= end:
 		return false
 	var goal := path[j]
+	if storage.has_method("nav_round"):
+		var t0 := Time.get_ticks_usec()
+		var r: Dictionary = storage.nav_round(position, goal, HEAP_STEP, reach, CLIMB, LEVEL_STEP, STEP_PLACES, radius, _flat_bodies(reach))
+		Game.part("the way round a heap", t0)
+		if (r.path as PackedVector3Array).is_empty():
+			return false
+		_go_round_heap(r.path, j, int(r.places))
+		return true
 	# (the bodies near, gathered once: hundreds of places ask)
 	var near: Array = ambient.actors.filter(func(a): return float(a.radius) > 0.0 and (a.node as Node3D).visible \
 		and Vector2(_middle(a).x - position.x, _middle(a).y - position.y).length() <= reach + float(a.radius) + radius + 1.0)
@@ -1703,12 +1711,34 @@ func _walk_round_heap() -> bool:
 		way.append(at[found])
 		found = came[found]
 	way.reverse()
+	_go_round_heap(way, j, at.size())
+	return true
+
+
+func _go_round_heap(way: PackedVector3Array, j: int, places: int) -> void:
 	way.append_array(path.slice(j))
 	path = way
 	path_i = 0
 	_rounds += 1
-	print("hero: walks round a heap at %s, %d places looked at" % [position.snapped(Vector3.ONE * 0.1), at.size()])
-	return true
+	print("hero: walks round a heap at %s, %d places looked at" % [position.snapped(Vector3.ONE * 0.1), places])
+
+
+# The bodies that may stand within `reach` m of him, as SwStorage.nav_round takes them, thirteen numbers each: the middle, the
+# radius, 1 with a box, and the box's middle, its two sides' ways and half their lengths, seen from above.
+func _flat_bodies(reach: float) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	var all: Array = _actors_by(position, reach + radius + 1.0).filter(func(a): return float(a.radius) > 0.0 and (a.node as Node3D).visible)
+	if bodies != null:
+		all = all + bodies.within(position, reach + radius + 1.0)
+	for a in all:
+		var o := _middle(a)
+		out.append_array([o.x, o.y, o.z, float(a.radius)])
+		if a.has("box") and float(a.radius) > 0.0:
+			var b: Dictionary = a.box
+			out.append_array([1.0, b.at.x, b.at.y, b.x.x, b.x.y, b.y.x, b.y.y, b.half.x, b.half.y])
+		else:
+			out.append_array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+	return out
 
 
 # Whether the way from `from` to `to` runs into the actor's body.

@@ -93,6 +93,17 @@ func near(p: Vector3) -> Array:
 	return all.filter(func(b): return is_instance_valid(b.node) and (b.node as Node3D).visible and absf(p.z - b.at.z) <= 2.0)
 
 
+## Those that show and may reach within `r` m of `p`, seen from above, each once.
+func within(p: Vector3, r: float) -> Array:
+	var out := {}
+	for x in range(floori((p.x - r) / CELL), floori((p.x + r) / CELL) + 1):
+		for y in range(floori((p.y - r) / CELL), floori((p.y + r) / CELL) + 1):
+			for b in _cells.get(Vector2i(x, y), []):
+				if is_instance_valid(b.node) and not out.has(b.node) and (b.node as Node3D).visible:
+					out[b.node] = b
+	return out.values()
+
+
 ## One listed at once, and let go of again (barriers.gd).
 func put(b: Dictionary) -> void:
 	for c in _cells_of(b):
