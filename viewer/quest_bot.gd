@@ -558,9 +558,17 @@ func _goal(hero, r) -> Dictionary:
 		var g := _goal(hero, small)
 		if not g.is_empty():
 			return g
-	for cb in _wanted(r, true):
+	var wanted := _wanted(r, true)
+	for cb in wanted:
 		var type := _type(cb)
 		var mk: String = r._marker_of(cb)
+		if type == 84 and int(cb.get("unk_9c1ea4f", 0)) > 0:      # (a mark for another callback: the portal's stands 2.4 m before it: 589546, phase 325)
+			for o in wanted:
+				if int(o.get("dwUID", -1)) == int(cb.unk_9c1ea4f) and _type(o) != 84 and r.markers.has(r._marker_of(o)):
+					cb = o
+					type = _type(o)
+					mk = r._marker_of(o)
+					break
 		if mk != "" and r.markers.has(mk):
 			var at: Vector3 = r.markers[mk].position
 			if r._walkers.has(mk) and is_instance_valid(r._walkers[mk].get("node")):      # he is on his way: after him
