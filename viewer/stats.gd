@@ -136,6 +136,7 @@ func player_life(level: int) -> float:
 ## monsters' own. Over 508 records: 19 at 63 of 68 monsters and at 10 with fIsNPC, each a foe by its name
 ## (Monster_Frac_Prologue_Vani, NPC_QST_Step_Nonbeliever_Hostile); townsfolk have 0, those who fight at his side 1 or 2.
 const TEAM_FOES := 19
+const TEAM_ALLIES := 2      # those who fight at his side (the fighting ones among the story's people, NPC_QST_Lorath_Combat)
 
 static func is_person(r: Dictionary) -> bool:
 	var md = r.get("ptMonsterData")
@@ -1325,6 +1326,11 @@ func _lays_of(p: Dictionary, said: Array, rank: int) -> Array:
 				"damage_type": kind if kind > 0 else int(p.get("eDamageType", 0)), "stacks": maxi(1, int(most)) if most != null else 1}, true)
 		elif l.has("cc"):
 			one["cc"] = int(l.cc)
+			for b in buffs.values():      # how much more it gives to a boss's stagger (stagger.gd)
+				var c: Dictionary = b.get("tCrowdControl", {})
+				var times = value.call(String((c.get("tStaggerMultiplier", {}) as Dictionary).get("formula", ""))) if int(c.get("dwCCFlags", 0)) & (1 << int(l.cc)) else null
+				if times != null and float(times) != 1.0:
+					one["stagger"] = float(times)
 		else:
 			one["vulnerable"] = true
 		if whole:

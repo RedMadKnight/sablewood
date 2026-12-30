@@ -30,6 +30,7 @@
 extends Node
 
 const Rules = preload("res://viewer/rules.gd")
+const Stats = preload("res://viewer/stats.gd")
 const SignPanel = preload("res://viewer/sign_panel.gd")
 const Talks = preload("res://viewer/talks.gd")
 const Conditions = preload("res://viewer/quest_conditions.gd")   # the callbacks' own conditions
@@ -177,6 +178,7 @@ func setup(p_storage, p_hero: Node3D, p_quest: Dictionary, p_texts: Dictionary, 
 	# a monster's death (combat.gd `killed`) is the quest's kill event, type 0
 	if hero.get("combat") != null:
 		hero.combat.killed.connect(_on_killed)
+		hero.combat.casts.ground = called_places
 	_loaded_sets()
 	_stand_people()
 	var from := _saved_phase(first)   # a save's phase (below: saving), else the first
@@ -204,8 +206,33 @@ func _folk_come(dt: float) -> void:
 	if _folk_look > 0.0 or _folk_busy:
 		return
 	_folk_look = 1.0
+	_marks_of_party()
 	if not _folk_new().is_empty():
 		_stand_people()
+
+
+# The marker of one of a party (party_leader) goes with him: a talk with Lorath beside Prava is where he stands, not at the
+# place 80 m back where the two set out (578010, phase 147). It is back at its own place when he is no more.
+func _marks_of_party() -> void:
+	var amb = hero.get("ambient") if hero != null else null
+	if amb == null or not is_instance_valid(amb):
+		return
+	var here := {}
+	for a in amb.actors:
+		if a.has("marker_key") and not a.get("dead", false) and is_instance_valid(a.get("node")) and (a.node as Node3D).visible:
+			here[a.marker_key] = (a.node as Node3D).position
+	for k in markers:
+		var m: Dictionary = markers[k]
+		if not here.has(k) and not m.has("own_place"):
+			continue
+		var at: Vector3 = here.get(k, m.get("own_place", m.position))
+		if at.distance_to(m.position) < 1.5:
+			continue
+		if not m.has("own_place"):
+			m["own_place"] = m.position
+		m.position = at
+		if target_key == k:
+			_find_target(current, _led_now)
 
 
 # Who has not been asked for a marker's state yet.
@@ -293,6 +320,10 @@ func _parley(dt: float) -> void:
 		_parley_uid = current
 		_parley_at = talks_ahead(current)
 	for a: Dictionary in amb.actors:
+		if a.has("team") and a.get("peace", false) and not a.get("dead", false) and not a.has("parley") and _turns_on_him(a):
+			a.erase("team")
+			a.erase("peace")
+			print("quest: phase %d: %d, whose marker makes him no foe, is one now" % [current, int(a.actor)])
 		var keeps := false
 		if not a.get("dead", false) and (a.has("parley") or not a.get("peace", false)):
 			for mk in _parley_at:
@@ -307,6 +338,83 @@ func _parley(dt: float) -> void:
 		elif not keeps and a.has("parley"):
 			a.erase("parley")
 			a.erase("peace")
+
+
+# One whose marker gives him a side that is not the foes' (hollow_boss_QST_Stillborn_03 has 1) is a foe once a phase waits for
+# his fall, and what falls leads on (OURS: the game's server changes the side). Those of the hero's own side are named by
+# their marker or their kind for that, not by a group: an escort's group falls where it fails.
+func _turns_on_him(a: Dictionary) -> bool:
+	for r in [self, asks]:
+		if r == null or not is_instance_valid(r) or not r.phases.has(r.current):
+			continue
+		var ends: bool = int(r.phases[r.current].get("dwFlags", 0)) & Chains.ENDS
+		for cs in r.phases[r.current].get("arCallbackSets", []):
+			if (cs.get("ptLink", []) as Array).is_empty() and not ends:
+				continue
+			for cb in cs.get("arCallbacks", []):
+				if not int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [0, 2, 8]:
+					continue
+				var mk := _marker_of(cb)
+				if mk != "" and markers.has(mk) and int(markers[mk].get("sno", -1)) == int(a.actor):
+					if mk == _placed_by(a):
+						return true
+				elif _actor_of(cb) == int(a.actor):
+					return true
+				elif int(a.team) != Stats.TEAM_ALLIES:
+					var said := JSON.stringify(cb.get("tScriptMessageMap", {}))
+					if said.contains("gbidActorGroup") and _groups_of(a).any(func(g): return said.contains(str(g))):
+						return true
+	return false
+
+
+# Those of a party: whose marker is linked to the marker of one the quest has sent on his way (the knights, Lorath, Neyrelle
+# and Donan of 764964 to Prava's, 54) keep with him (followers.gd). {} for one of no party, or while nobody is sent.
+var _sent_ones := {}      # marker -> the actor sent from it
+var _set_links := {}      # marker set -> {marker nID -> [nIDs]}
+func party_leader(a: Dictionary) -> Dictionary:
+	if _sent_ones.is_empty():
+		return {}
+	if not a.has("party"):
+		var own := _placed_by(a)
+		var set_id := int(own.get_slice(":", 0)) if own != "" else 0
+		if set_id > 0 and not _set_links.has(set_id):
+			var by_id := {}
+			_storage_now()
+			var rec = JSON.parse_string(storage.record_json(set_id))
+			for mk in (rec.get("tMarkerSet", []) if rec is Dictionary else []):
+				if mk is Dictionary and mk.get("ptMarkerLinks") is Array:
+					by_id[int(mk.get("nID", -1))] = (mk.ptMarkerLinks as Array).map(func(l): return "%d:%d" % [set_id, int(l.get("nMarkerID", -1))])
+			_set_links[set_id] = by_id
+		a["party"] = _set_links[set_id].get(int(own.get_slice(":", 1)), []) if set_id > 0 else []
+		if not (a.party as Array).is_empty():
+			a["marker_key"] = own
+	for k in a.party:
+		var b = _sent_ones.get(k)
+		if b != null and not is_same(b, a) and not b.get("dead", false) and is_instance_valid(b.get("node")) and (b.node as Node3D).visible:
+			return b
+	return {}
+
+
+## Whether the quest has him on his way just now.
+func is_sent(a: Dictionary) -> bool:
+	return a.get("leading", false) and _walkers.values().any(func(w): return is_same(w, a))
+
+
+# As _sent_to, for one of the hero's side whom the event names by his kind alone (Prava on her way through Caldeum, 578010 phase
+# 43, callback 123): his marker and the place, [] for others.
+func _ally_sent_to(cb: Dictionary) -> Array:
+	var mm: Dictionary = cb.get("tScriptMessageMap", {})
+	var who := _actor_of(cb)
+	if int(mm.get("eEventType", -1)) != 52 or who <= 0:
+		return []
+	var place := _marker_of(cb)
+	if place == "" or not markers.has(place):
+		return []
+	for a: Dictionary in hero.ambient.actors:
+		if int(a.get("actor", -1)) == who and int(a.get("team", -1)) == Stats.TEAM_ALLIES and is_instance_valid(a.get("node")) and (a.node as Node3D).visible:
+			var own := _placed_by(a)
+			return [own, place] if own != "" and own != place else []
+	return []
 
 
 ## Whether an actor is one the quest talks to in any of its phases, there where the scene has him.
@@ -467,6 +575,9 @@ func _enter(uid: int) -> void:
 	_life_was.clear()
 	for a in _floored:      # (the phase went on by another way: nothing holds him up any more)
 		a.erase("life_floor")
+		if _spared.has(int(a.get("actor", -1))) and not a.get("dead", false) and is_instance_valid(a.get("node")) and hero != null and hero.get("ambient") != null:
+			print("quest: actor %d, beaten, is gone with his phase (OURS)" % int(a.actor))
+			hero.ambient.take_out(a)
 	_floored.clear()
 	var h := header()
 	print("quest: phase %d \"%s\"" % [uid, h])
@@ -1009,6 +1120,8 @@ func _send(uid: int, again := false) -> void:
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			var to := _sent_to(cb)
+			if to.is_empty():
+				to = _ally_sent_to(cb)
 			if to.is_empty() or _walkers.has(to[0]) or not markers.has(to[0]) or not markers.has(to[1]) \
 					or (again and int(counts.get(int(cb.dwUID), 0)) > 0):
 				continue
@@ -1024,6 +1137,7 @@ func _send(uid: int, again := false) -> void:
 				print("quest: phase %d: %s does not walk to %s, %s" % [uid, who, place, "nobody stands there" if a.is_empty() else "no way"])
 				continue
 			_walkers[who] = a
+			_sent_ones[who] = a
 			Townsfolk.own(a)
 			print("quest: phase %d: actor %d (%s) walks to %s at %s" % [uid, int(a.actor), who, place, dest.snapped(Vector3.ONE * 0.1)])
 			var there := func(led: Dictionary) -> void:
@@ -2097,6 +2211,7 @@ func _placed_for(uid: int) -> Dictionary:
 var asks = null      # the small quest that asks by groups_wanted just now (side_quests.gd); null: this one
 signal groups_wanted(groups: Array, waves: bool)   # an actor group a phase waits for, nobody of it stands: its spawners put it out
 
+var _spared := {}      # actors put down to be beaten, not killed: they go when their phase is over
 func _want_monsters(uid: int) -> void:
 	var amb = hero.get("ambient") if hero != null else null
 	if amb == null or not is_instance_valid(amb) or not phases.has(uid):
@@ -2107,9 +2222,13 @@ func _want_monsters(uid: int) -> void:
 			var type := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
 			if (type in TALKS or type in USES or type == 51) and int(counts.get(int(cb.dwUID), 0)) == 0:
 				_want_speaker(uid, cb, amb)
-			if type != 0 or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
+			# (his life brought down to a share, too: Elias in the Black Tomb, 567862 phase 28, whom the client's files place nowhere)
+			var by_life := type == LIFE_WITHIN and not (cs.get("ptLink", []) as Array).is_empty() and not _of_player(cb) and not _life_range(cb).is_empty()
+			if type != 0 and not by_life or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
 				continue
 			var actor := _actor_of(cb)
+			if by_life and markers.values().any(func(m): return int(m.get("sno", -1)) == actor):
+				continue
 			var key := "%d:%d" % [uid, actor]
 			if actor <= 0 or _monsters_asked.has(key):
 				continue
@@ -2129,7 +2248,9 @@ func _want_monsters(uid: int) -> void:
 			_monsters_asked[key] = true
 			_monster_pending = true
 			var at: Vector3 = last_target if last_target != Vector3.INF else hero.position
-			print("quest: phase %d waits for the death of actor %d, which no layer places: %d asked for at %s" % [uid, actor, lack, at.snapped(Vector3.ONE * 0.1)])
+			if by_life:
+				_spared[actor] = true
+			print("quest: phase %d waits for the %s of actor %d, which no layer places: %d asked for at %s" % [uid, "beating" if by_life else "death", actor, lack, at.snapped(Vector3.ONE * 0.1)])
 			monster_wanted.emit(actor, at, lack)
 
 
@@ -2811,6 +2932,8 @@ func _groups_of(a: Dictionary) -> Array:
 # The marker that placed a scene actor, "set:id" ("" when none is near enough): a kill may ask for it by name
 # (event 0 with a MarkerHandle: the weak wall of Guulrahn's jail, quest 449298 phase 149).
 func _placed_by(a: Dictionary) -> String:
+	if a.has("marker_key") and markers.has(a.marker_key) and is_instance_valid(a.get("node")):      # one of a party, wherever he went
+		return a.marker_key
 	var actor := int(a.get("actor", -1))
 	if actor <= 0 or not is_instance_valid(a.get("node")):
 		return ""
@@ -2831,6 +2954,23 @@ func _placed_by(a: Dictionary) -> String:
 			best_d = d
 			best = String(k)
 	return best
+
+
+# Where those a foe calls come out: the spawners its marker is linked to (monster_casts.gd). [] while its set is being read.
+var _set_spawners := {}   # marker set -> {marker nID -> [spawners' nIDs]}
+func called_places(a: Dictionary) -> Array:
+	var own := _placed_by(a)
+	var ms := int(own.get_slice(":", 0)) if own != "" else 0
+	if ms <= 0:
+		return []
+	if not _set_spawners.has(ms):
+		_set_spawners[ms] = {}
+		var st = storage
+		Game.run_soon(self, func():
+				var r = JSON.parse_string(st.record_json(ms))
+				return preload("res://viewer/monster_casts.gd").spawner_links(r) if r is Dictionary else {},
+			func(got): _set_spawners[ms] = got if got is Dictionary else {})
+	return _set_spawners[ms].get(int(own.get_slice(":", 1)), []).map(func(n): return "%d:%d" % [ms, n]).filter(func(k): return markers.has(k)).map(func(k): return markers[k].position)
 
 
 # The hero used an actor (a click, then the walk to it).

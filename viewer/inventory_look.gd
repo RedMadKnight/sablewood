@@ -370,7 +370,7 @@ static func hold(body: Node3D, data: Dictionary) -> Array:
 			continue
 		var kind := String(g.look.get("type_name", ""))
 		var own := scene.find_children("*", "Skeleton3D", true, false)
-		if not own.is_empty() and (own[0] as Skeleton3D).get_bone_count() > 3:
+		if not own.is_empty() and (own[0] as Skeleton3D).get_bone_count() > 3 and PoseFollowerScript.shares(skeleton, own[0]):
 			scene.set_meta(HELD_META, true)
 			body.add_child(scene)
 			var follow = PoseFollowerScript.new()
@@ -563,6 +563,7 @@ static func _followed(id: int, data) -> void:
 	var ts := Time.get_ticks_usec()
 	var body := redress(w.holder, data)
 	_free_made(data)
+	w.holder.set_meta("in_hands", (data.held as Array).map(func(g): return maxi(0, int(g.get("weapon_class", 0)))))      # (prologue.gd: the clips for them)
 	print("look: the hero dressed in %.0f ms" % ((Time.get_ticks_usec() - ts) / 1000.0))
 	_apply_shown(w.holder)
 	print("look: styles %s, %d parts, held %s, dressed %s; no part for %s" % [str(data.styles), (data.parts as Array).size(),

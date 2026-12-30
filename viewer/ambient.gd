@@ -54,10 +54,13 @@ func add(items: Array) -> Dictionary:
 		var node: Node3D = it.node
 		var holder: Node3D = it.holder
 		var xf: Transform3D = holder.transform * node.transform
+		if _is_away(int(it.get("actor", -1)), xf.origin):      # he went elsewhere, and stands there still
+			node.free()
+			continue
 		holder.remove_child(node)
 		add_child(node)
 		node.transform = xf
-		var a := {"node": node, "player": null, "walk": false, "speed": 1.2, "radius": _body(int(it.get("actor", -1)), node),
+		var a := {"came_at": xf.origin, "node": node, "player": null, "walk": false, "speed": 1.2, "radius": _body(int(it.get("actor", -1)), node),
 			"home": xf.origin, "path": PackedVector3Array(), "path_i": 0, "rest": randf_range(1.0, 9.0),
 			"scale": xf.basis.get_scale(), "actor": int(it.get("actor", -1)), "held": false, "holder": holder.get_instance_id()}
 		if it.clips.has("core_at"):
@@ -66,6 +69,12 @@ func add(items: Array) -> Dictionary:
 			_box_on(a, xf * (it.clips.get("core_at", Transform3D.IDENTITY) as Transform3D).affine_inverse(), it.clips.box)
 		if it.get("groups") is Array and not (it.groups as Array).is_empty():
 			a["groups"] = it.groups   # the actor groups it was put out with (a spawner's: scenes.gd spawn_groups)
+		# the side its marker gives it (MarkerActorData.ptMonsterActorData.eTeamIndex) goes before its kind's own: the knights
+		# of Prava's escort are of a foe's kind (610819, eDefaultTeam 19), their markers have 2; the hero killed them all
+		var team := int(it.get("team", -1))
+		if team >= 0 and team != Stats.TEAM_FOES and Rules.flag("fight.marker_sides", true):
+			a["team"] = team
+			a["peace"] = true
 		if int(it.get("spawner", 0)) > 0:
 			a["spawner"] = int(it.spawner)   # the one at work it came out of (scenes.gd _spawn_tick)
 		if int(it.get("stance", 0)) > 0:
@@ -209,13 +218,35 @@ static func _ahead(ahead: Dictionary, name, node: Node3D, skel: Skeleton3D) -> A
 	return ahead.made[name]
 
 
+# OURS: one of the hero's side, or a person, who went with the quest and stands far from where he came into the world stays
+# when that place's chunk is left behind (Lorath of Prava's escort, 80 m from his marker beside her: he was gone, and phase 147
+# of 578010 had nobody to talk with); no second one comes with the chunk. Once the hero is far from him he goes as the others.
+const AWAY := 12.0           # metres
+const AWAY_KEPT := 60.0      # metres from the hero
+func _strayed(a: Dictionary) -> bool:
+	if a.get("dead", false) or not is_instance_valid(a.get("node")) or not a.get("led_once", false) or hero == null:
+		return false
+	var at := (a.node as Node3D).position
+	return (a.node as Node3D).visible and at.distance_to(a.get("came_at", at)) > AWAY and at.distance_to(hero.position) < AWAY_KEPT
+
+
+func _is_away(actor: int, at: Vector3) -> bool:
+	return actors.any(func(a): return int(a.get("holder", 0)) == 0 and int(a.get("actor", -1)) == actor and a.get("led_once", false) \
+		and not a.get("dead", false) and (a.get("came_at", Vector3.INF) as Vector3).distance_to(at) < 0.1)
+
+
 # The actors that came with `holder` (a chunk left behind, scenes.gd) are freed.
 func drop_holder(holder: Node3D) -> int:
 	var id := holder.get_instance_id()
 	var keep := []
 	var n := 0
 	for a in actors:
-		if int(a.get("holder", 0)) != id:
+		if int(a.get("holder", 0)) != id and not (a.has("strayed") and not _strayed(a)):
+			keep.append(a)
+			continue
+		if _strayed(a):
+			a.holder = 0
+			a["strayed"] = true
 			keep.append(a)
 			continue
 		if a.get("leading", false) and is_instance_valid(a.node):   # on the way to a place the quest waits for them at
@@ -1126,6 +1157,7 @@ func lead(a: Dictionary, dest: Vector3, via = null) -> bool:
 	if traversal != null:
 		traversal.want(int(a.actor), _route_over)
 	a.leading = true
+	a["led_once"] = true
 	_play(a, "walk")
 	return true
 
@@ -1146,6 +1178,7 @@ func lead_along(a: Dictionary, points: PackedVector3Array) -> void:
 	if traversal != null:
 		traversal.want(int(a.actor), _route_over)
 	a.leading = true
+	a["led_once"] = true
 	_play(a, "walk")
 
 

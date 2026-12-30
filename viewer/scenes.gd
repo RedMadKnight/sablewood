@@ -992,7 +992,7 @@ func _who_is(act: int) -> Dictionary:
 # What the records say of an actor is worked out once and kept on the disk (game.gd kept_as): 17 kinds of monsters in the
 # layers of a quest took 23 s at each start. Kept anew when a script that works it out changes. OURS (load.actors_kept): whether.
 const Held = preload("res://viewer/held.gd")
-const ACTOR_CODE := ["held", "thrown", "combat", "monster_casts", "clip_phases", "missiles", "stats", "states", "clip_sound", "ragdoll", "hero_body"]
+const ACTOR_CODE := ["held", "thrown", "combat", "monster_casts", "stagger", "clip_phases", "missiles", "stats", "states", "clip_sound", "ragdoll", "hero_body"]
 const CLIP_FORM := ClipAnim.CLIP_FORM
 const KEYS_FORM := ClipAnim.KEYS_FORM
 const BOX_FORM := "a"      # raised when _box_of_foe gives another box
@@ -1180,7 +1180,9 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 		e["clip_streams"] = streams
 		e["clip_streams_note"] = "%d sound files (%d of them steps' grounds) in %d ms" % [streams.size(), int(ahead[1]), Time.get_ticks_msec() - t_snd]
 	# a weapon in its hands (combat.gd carried), for those who fight: the foes, and one who goes with the hero
-	var goes_along: bool = Game.storage.sno_name(act).contains("_Follower")
+	var goes_along: bool = Game.storage.sno_name(act).contains("_Follower") or bool((_actor_kept("side_%d" % act, func():
+			var rec = JSON.parse_string(Game.storage.record_json(act))
+			return {"his": rec is Dictionary and int(rec.get("eDefaultTeam", 0)) == Stats.TEAM_ALLIES}) as Dictionary).get("his", false))
 	if goes_along:
 		var gaits: Dictionary = _actor_kept("gaits_%d" % act, func(): return fight.gaits(act))
 		var kept_gaits := {"walk": {"speed": float(gaits.get("walk", 0.0)), "clip": 0.0}}
@@ -2785,6 +2787,60 @@ func _bar_try(is_busy: bool) -> void:
 		_bar_wanted = null
 
 
+## What he holds now, by weapon class (main hand, off hand): his gait, his stand, his blow, his evade and the bar's skills are
+## those of the anim sets made for it. Without this he ran with the bare hands' clips whatever he held.
+var _hero_hands := [0]
+var _hands_wanted = null
+func take_in_hand(classes: Array) -> void:
+	var want := Combat.hand_classes(int(classes[0]) if classes.size() > 0 else 0, int(classes[1]) if classes.size() > 1 else 0)
+	if hero == null or not Rules.flag("look.clips_by_weapon", true) or (want == _hero_hands and _hands_wanted == null):
+		return
+	_hands_wanted = want
+	if not Game.busy_changed.is_connected(_hands_try):
+		Game.busy_changed.connect(_hands_try)
+	_hands_try(Game.busy)
+
+
+func _hands_try(is_busy: bool) -> void:
+	if is_busy or _hands_wanted == null or hero == null:
+		return
+	var want: Array = _hands_wanted
+	var powers := bar_powers()
+	if Game.run(func(): return _hands_read(want, powers), func(got): _hands_apply(want, powers, got)):
+		_hands_wanted = null
+
+
+# On the worker.
+func _hands_read(want: Array, powers: Array) -> Dictionary:
+	var fight := Combat.new(Game.storage)
+	var clips := {}
+	var basic: Dictionary = fight.hero_attack(play_actor, want)
+	var woman := bool(basic.get("female", false))
+	var by_key := {"AnimKey_Neutral": "idle", "AnimKey_Run": "run", Combat.KEY_STUNNED: "stunned"}
+	var of: Dictionary = fight.held_clips(play_actor, by_key.keys(), want, woman)
+	for key in of:
+		clips[by_key[key]] = Game.storage.animation_clip(int(of[key]), _hero_app)
+	if int(basic.get("anim", -1)) > 0:
+		clips["attack"] = Game.storage.animation_clip(int(basic.anim), _hero_app)
+	var evade: Dictionary = fight.hero_evade(play_actor, _hero_app, want)
+	if not evade.is_empty():
+		clips["evade"] = evade
+	_hero_hands = want      # (before the bar: _bar_read asks for it)
+	return {"clips": clips, "basic": basic, "bar": _bar_read(powers), "names": of}
+
+
+func _hands_apply(want: Array, powers: Array, got) -> void:
+	if hero == null or not (got is Dictionary):
+		return
+	hero.set_clips(got.clips)
+	if not (got.basic as Dictionary).is_empty():
+		_hero_basic = got.basic
+		hero.basic_attack = got.basic
+	if bar_powers() == powers:
+		_bar_apply(powers, got.bar)
+	print("play: in his hands the classes %s: clips %s, speed %.2f" % [want, got.names, hero.speed])
+
+
 # On the worker: the uses and clips of the powers, by slot.
 func _bar_read(powers: Array) -> Dictionary:
 	var fight := Combat.new(Game.storage)
@@ -2798,7 +2854,7 @@ func _bar_read(powers: Array) -> Dictionary:
 		if pw <= 0:
 			uses.append({})
 			continue
-		var use: Dictionary = fight.hero_skill(play_actor, pw)
+		var use: Dictionary = fight.hero_skill(play_actor, pw, 0, _hero_hands)
 		if use.is_empty():
 			use = {"power": pw, "name": String(Game.storage.sno_info(pw).get("name", str(pw))), "unusable": "its record gives no use"}
 		elif int(use.get("anim", -1)) <= 0:
@@ -5578,7 +5634,8 @@ func _place_actor(layout: Dictionary, holder: Node3D, i: int, model: Node3D, st:
 				st.bodies.append({"node": node, "holder": holder, "body": ac, "actor": act})
 		elif not ac.is_empty() and int(ac.app) == layout.instances[i]:
 			st.amb.append({"node": node, "holder": holder, "clips": ac, "actor": act,
-				"open": i in (layout.get("instances_open", PackedInt32Array()) as PackedInt32Array)})
+				"open": i in (layout.get("instances_open", PackedInt32Array()) as PackedInt32Array),
+				"team": int((layout.get("instance_teams", {}) as Dictionary).get(i, -1))})
 	return node
 
 
@@ -6581,18 +6638,19 @@ func spawn_groups(sets: Array, groups: Array, done := Callable(), waves := false
 		func(found):
 			print("scenes: %d spawners of the groups %s%s" % [(found as Array).size(), str(groups), ", in waves" if waves else ""])
 			var items := []
+			var there := []
 			for sp in found:
 				if waves:
 					_spawn_runs.append({"sp": sp, "left": _in_range(sp.delay), "made": 0, "busy": false, "phase": phase, "going": going, "id": _spawn_runs.size() + 1 + Time.get_ticks_usec()})
 				else:
-					items.append_array(_a_lot(sp, maxi(1, int(_in_range(sp.quantity, true))), 0))
+					items.append_array(_a_lot(sp, maxi(1, int(_in_range(sp.quantity, true))), 0, there))
 			if items.is_empty():
 				if done.is_valid():
-					done.call([])
+					done.call(there)
 				return
 			_place_soon(items, func(_out):      # (one with no body to show, an invisible corpse, is among them)
 				if done.is_valid():
-					done.call(items)))
+					done.call(items + there)))
 
 
 var spawn_phase := -1      # the quest's phase; the spawners at work for another one stop
@@ -6651,10 +6709,24 @@ func _spawners_of(fight, ms: int, at: Transform3D, groups: Array, out: Array, re
 
 
 # `n` monsters of a spawner, each at one of its places, tOffsetRadius from it.
-func _a_lot(sp: Dictionary, n: int, id: int) -> Array:
+# `there`: gets those who stand there already.
+func _a_lot(sp: Dictionary, n: int, id: int, there := []) -> Array:
 	var out := []
 	if int(sp.most_total) > 0:
 		n = mini(n, int(sp.most_total))
+	# OURS: one of that very kind whom a marker puts on the spawner's own place is the one it puts out (the demons' commander of
+	# 764964, markers 2240 and 338: there were two of him, and the one who had to fall was found by chance)
+	for a: Dictionary in (ambient.actors if ambient != null else []):
+		if n > 0 and int(a.get("actor", -1)) == int(sp.actor) and not a.has("spawner") and not a.get("dead", false) and is_instance_valid(a.get("node")) and a.get("home") is Vector3 \
+				and (sp.places as Array).any(func(t): return (t as Transform3D).origin.distance_to(a.home) < 0.5):
+			a["groups"] = sp.spawn_groups
+			a["spawner"] = id
+			a["marker"] = [int(sp.get("set", -1)), int(sp.id)]
+			a.erase("actor_groups")
+			(a.node as Node3D).visible = true
+			n -= 1
+			there.append({"actor": int(sp.actor), "position": (a.node as Node3D).position, "rotation": (a.node as Node3D).transform.basis.get_rotation_quaternion(), "groups": sp.spawn_groups, "spawner": id, "marker": a.marker})
+			print("scenes: spawner %s: %d stands there already, by a marker of his own" % [a.marker, int(a.actor)])
 	for i in n:
 		var t: Transform3D = sp.places[randi() % (sp.places as Array).size()]
 		var off := _in_range(sp.offset)
@@ -6752,6 +6824,9 @@ func _spawn_tick(dt: float) -> void:
 
 
 func _place_soon(items: Array, done: Callable) -> void:
+	if items.is_empty():
+		done.call([])
+		return
 	while is_inside_tree() and not place_actors(items, done):
 		# (someone the play waits for: the worker's next turn is his, before the panels' and the pictures' reading)
 		if Game.busy:

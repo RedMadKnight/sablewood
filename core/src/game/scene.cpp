@@ -1,4 +1,5 @@
 #include "scene.h"
+#include "pathfind.h"
 #include "condition.h"
 
 #include <algorithm>
@@ -434,7 +435,7 @@ bool light_from_instance(const Value *t, SceneLight &l) {
 
 namespace {
 const int32_t QUEST_GROUP = 31;
-const int SPAWNER_GIZMO = 28, BREAKS_GIZMO = 48, CONTAINER_GIZMO = 23;   // eGizmoType
+const int START_GIZMO = 20, SPAWNER_GIZMO = 28, BREAKS_GIZMO = 48, CONTAINER_GIZMO = 23;   // eGizmoType
 const int64_t TRAVERSAL_GIZMO = 30;   // W6v: eGizmoType of a marker whose actor carries TraversalGizmoData
 const Value *first_of(const Value *list) { return list && list->is_array() && !list->items.empty() ? &list->items[0] : nullptr; }
 }  // namespace
@@ -572,6 +573,9 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 						transform_of(m.find("transform"), p.position, p.rotation);
 						if (auto v = m.find("nID")) p.id = int32_t(v->as_int(-1));
 						p.layer = marker_set, p.condition = enable;
+						if (auto ls = m.find("ptMarkerLinks"); p.kind == SPAWN_BOSS_DOOR && ls && ls->is_array())
+							for (auto &l : ls->items)
+								if (auto n = l.find("nMarkerID")) p.links.push_back(int32_t(n->as_int(-1)));
 						s.spawn_places.push_back(p);
 					}
 			if (payload && stands == &own)   // (a changed one's heights would lie in another record's payload; there is none)
@@ -643,6 +647,7 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 			if (auto base = m.find("ptBase"); base && base->is_array() && !base->items.empty())   // W3g
 				if (auto md = base->items[0].find("ptMonsterActorData"); md && md->is_array() && !md->items.empty()) {
 					x.monster = true;
+					if (auto t = md->items[0].find("eTeamIndex")) x.team = int(t->as_int(-1));
 					if (auto ls = m.find("ptMarkerLinks"); ls && ls->is_array())
 						for (auto &l : ls->items)
 							if (auto n = l.find("nMarkerID")) x.links.push_back(int32_t(n->as_int(-1)));
@@ -814,7 +819,7 @@ const std::unordered_set<std::string> LAYOUT_FIELDS = {
 	"aFOV", "aabbBounds", "aabbCollision", "arActorGroups", "arAnimSets", "arAtlasTextures", "arBakedLayers", "arBakedMaskTexturesInfo",
 	"arBakedSplineNodes", "arCustomizedMarkers", "arIndices", "arLayers", "arLines", "arPrefabCustomizations", "arSections", "arTexels", "dwFlags", "dwHash", "dwMarkerFlags", "dwWeight",
 	"eAffectsGeometry", "eBehavior", "eCollisionShape", "eDRLGTileType", "eFadeMethod", "eFadeVolumeShape", "eFormat", "eGizmoType", "eNavBehavior",
-	"eTraversalType", "eType", "fDoorOpen", "fGizmoStartsDisabled", "ptMarkerBaseGizmoData", "ptGizmoConditionData", "fIsTraversalExit", "flOperationRadius", "nMarkerID", "ptActorGizmoData", "ptMarkerLinks", "ptPropData",
+	"eTeamIndex", "eTraversalType", "eType", "fDoorOpen", "fGizmoStartsDisabled", "ptMarkerBaseGizmoData", "ptGizmoConditionData", "fIsTraversalExit", "flOperationRadius", "nMarkerID", "ptActorGizmoData", "ptMarkerLinks", "ptPropData",
 	"ptTraversalInstanceData", "ptDoorGizmoData", "ptPortalGizmoData", "snoSpecifiedWorld", "tCommonPortalData", "snoGizmoCondition", "tConditionData", "flGridSize", "flScale", "gbidSpawnLocType", "flTileX", "flTileY", "nDebugMarkerIndex", "nFadeGroup", "nHeight",
 	"nHeightSampleDensity", "nMinHeight", "nHideGroup", "nID", "nIndexCount", "nIndexOffset", "nLabel", "nTextureIndex", "nWidth",
 	"nXOffset", "pathColor", "pathFalloff", "pathFalloffBias", "pathHotspot", "pathIntensity",
@@ -1309,7 +1314,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				if (it->second > 0) {
 					SceneInstance x;
 					x.appearance = it->second, x.layer = m.layer, x.actor = m.sno, x.condition = cond;
-					x.position = g.p, x.rotation = g.q, x.scale = g.s, x.open = m.open;
+					x.position = g.p, x.rotation = g.q, x.scale = g.s, x.open = m.open, x.team = m.team;
 					if (auto c = actor_core.find(m.sno); c != actor_core.end()) {
 						V3 p = c->second.position, sc = c->second.scale;
 						Q4 q = c->second.rotation;
@@ -1385,6 +1390,19 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 	{
 		auto top = s.markers;
 		expand(top, Frame{}, 0);
+		// W6v2. A boss's door linked to a start within his hall. OURS: once it is counted as open (viewer quest_barriers.gd)
+		// it is a way in, from the ground outside nearest to it to that start.
+		for (auto &p : s.spawn_places) {
+			auto within = std::find_if(top.begin(), top.end(), [&](const SceneMarker &m) {
+				return m.layer == p.layer && m.gizmo == START_GIZMO && std::find(p.links.begin(), p.links.end(), m.id) != p.links.end();
+			});
+			if (within == top.end()) continue;
+			SceneTraversal x;
+			x.layer = p.layer, x.kind = TRAVERSAL_BOSS_DOOR, x.radius = 2.0f;
+			x.condition = condition_and(p.condition, condition_counted(p.layer, p.id));
+			x.way = {p.position, within->position};
+			s.traversals.push_back(std::move(x));
+		}
 		// W3k. Ours: an invisible cube the game's server puts over a door and takes away by a script no file holds. The
 		// door shuts the way by itself till it is opened, so the cube is left out (or it would stand behind it for good).
 		if (!s.passages.empty()) {

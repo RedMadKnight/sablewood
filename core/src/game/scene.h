@@ -45,6 +45,7 @@ struct SceneInstance {
 	int fade_method = 0;                  // that marker's tPrefabData.eFadeMethod (0 when there is none)
 	int hide_group = 0;                   // tIGCHideSettings.nHideGroup
 	bool open = false;                    // W6t: a door whose marker says it stands open (ptDoorGizmoData[0].fDoorOpen)
+	int team = -1;                        // its marker's ptMonsterActorData[0].eTeamIndex, -1: none
 	int nav = 0;                          // W6z: eNavBehavior of a baked instance (0 where the record says nothing)
 	uint32_t group_flags = 0;             // W3o: dwFlags of its baked group (ptInstanceGroups[]), 0 for a marker's
 	// HYPOTHESIS: bit 0x20 is "drawn". Without it: light blockers, the cylinders inside a ring of stones, a cave's roof
@@ -79,6 +80,7 @@ struct SceneMarker {
 	int traversal = -1;                   // W6v: ptTraversalInstanceData[0].eTraversalType of a marker of eGizmoType 30, else -1
 	std::vector<int32_t> links;           // W6v: ptMarkerLinks[].nMarkerID of such a marker and of a monster's
 	bool monster = false;                 // it has ptMonsterActorData
+	int team = -1;                        // ptMonsterActorData[0].eTeamIndex: 19 the hero's foes, 0 and 1 nobody's, 2 at his side; -1: none
 	int gizmo = -1;                       // ptBase[0].eGizmoType
 	bool open = false;                    // W6t: ptBase[0].ptActorGizmoData[0].ptDoorGizmoData[0].fDoorOpen
 	int32_t bundle = -1;                  // W3p: unk_c339f69, HYPOTHESIS: the nID of the group marker (eType 5) it was put down with
@@ -99,7 +101,11 @@ struct SceneSpawnPlace {
 	std::array<float, 4> rotation{0, 0, 0, 1};
 	int32_t layer = -1, id = -1;
 	int32_t condition = -1;               // its marker set's snoCampaignEnableCondition, else -1
+	std::vector<int32_t> links;           // ptMarkerLinks, of a boss's door alone
 };
+// W6v2. gbidSpawnLocType "OpenWorld_Boss_DoorClicky": where the server stands the door of a boss's hall. It is linked to a
+// start location within, 1.6 to 6.3 m off.
+constexpr uint32_t SPAWN_BOSS_DOOR = 0xc2cb6202u;
 
 // S9 G6. A named locator: a marker of eType 10 with no actor, its dwHash the gbid_hash of its name
 // ("pop_origin", "cpd_origin", "pop_origin_1010"). In-game cutscenes place their camera rig, actors

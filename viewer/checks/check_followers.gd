@@ -141,5 +141,23 @@ func _initialize() -> void:
 	_is("not told to stand he goes on", [body.position, one.path_i], [way[1], 2])
 	body.free()
 	A.free()
+	# the side a marker gives (docs/10): the escort through Caldeum, whose knights are foes by their kind
+	var lay: Dictionary = s.marker_sets_layout(PackedInt32Array([764964]))
+	var teams: Dictionary = lay.get("instance_teams", {})
+	var of := {}
+	for k in lay.instance_actors.size():
+		if int(lay.instance_actors[k]) in [580902, 610819, 610820]:
+			of.get_or_add(int(lay.instance_actors[k]), {})[int(teams.get(k, -1))] = true
+	_is("the escort's sides", [of.get(580902), of.get(610819), of.get(610820)], [{2: true}, {2: true}, {2: true}])
+	# a small quest's set stands where a layer of the world has it (docs/11 QD4zl): the demons on the roofs
+	var Gates = load("res://viewer/world_gates.gd")
+	var held: Dictionary = s.layers_naming(PackedInt64Array([1024174]))
+	_is("the layer that holds the set", 1193924 in Array(held.get(1024174, [])), true)
+	var roof: Dictionary = Gates.blank()
+	Gates.collect(s, 1193924, Transform3D.IDENTITY, roof)
+	var stands: Array = (roof.markers as Dictionary).values().filter(func(m): return int(m.sno) == 1024172)
+	_is("the small quest's mark is in it", stands.size() > 0, true)
+	if not stands.is_empty():
+		_is("on the roof", (stands[0].position as Vector3).distance_to(Vector3(241.7, -450.6, 31.2)) < 40.0, true)
 	print("followers: ok %d, fail %d" % [ok, fail])
 	quit(1 if fail > 0 else 0)

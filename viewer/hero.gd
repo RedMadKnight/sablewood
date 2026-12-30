@@ -367,6 +367,34 @@ func skill_cost(slot: int) -> Dictionary:
 ## The bar's skills changed in play (scenes.gd set_bar): `uses` by slot ({} an empty one), and
 ## the clips read for them (slot's clip name -> clip), built into the hero's animations. A
 ## skill's clip of a slot that has none now is taken away.
+## Other clips under names he has (another weapon in his hands): the one that plays goes on in the new one.
+func set_clips(clips: Dictionary) -> void:
+	var found := model.find_children("*", "Skeleton3D", true, false)
+	if player == null or found.is_empty() or not player.has_animation_library(""):
+		return
+	var lib := player.get_animation_library("")
+	var now := String(player.current_animation)
+	for k in clips:
+		if (clips[k] as Dictionary).is_empty():
+			continue
+		var anim: Animation = ClipAnim.build(clips[k], model, found[0])[0]
+		anim.loop_mode = Animation.LOOP_LINEAR if k in ["idle", "run", "stunned"] else Animation.LOOP_NONE
+		if lib.has_animation(k):
+			lib.remove_animation(k)
+		lib.add_animation(k, anim)
+		if k == "evade":
+			take_evade(clips[k])
+		if k == "run":
+			var v: Vector3 = clips[k].get("velocity", Vector3.ZERO)
+			if v.length() > 0.1:
+				speed = v.length()
+	if clips.has(now) and lib.has_animation(now):
+		if now in ["idle", "run", "stunned"]:
+			player.play(now)
+		else:
+			_play("run" if moving else "idle")
+
+
 func set_skills(uses: Array, clips: Dictionary) -> void:
 	if player != null and player.has_animation_library(""):
 		var lib := player.get_animation_library("")

@@ -471,6 +471,14 @@ func _fight(hero, r, dt: float) -> bool:
 			_foe_asked = 1.0
 			_foe_to = (_foe.node as Node3D).position
 			hero.go_to(_foe_to)
+		elif hero.moving and not hero._way_waits and hero._way_to.distance_to(_foe_to) < 0.1 and not (hero.path as PackedVector3Array).is_empty() \
+				and (hero.path as PackedVector3Array)[-1].distance_to(_foe_to) > FOE_WALK:
+			# no way leads to it: on the street under the roofs of Caldeum, where the escort's blows on it passed for his own, he went to
+			# and fro at the ladder's head
+			_say("no way to the foe %d at %s, only to %.1f m from it: left alone" % [int(_foe.actor), _foe_to.snapped(Vector3.ONE * 0.1), (hero.path as PackedVector3Array)[-1].distance_to(_foe_to)])
+			_left_foes[(_foe.node as Node3D).get_instance_id()] = far
+			_foe = null
+			_asked = 0.0
 		return true
 	hero.hold_attack = true
 	if hero._in_reach(_foe) and hero.attacking <= 0.0:
@@ -513,7 +521,7 @@ func _clear_way(hero, dt: float) -> bool:
 	if not is_instance_valid(a.get("node")) or _in_way_for > 5.0 or (a.get("opened", false) if door else not hero.ambient.harmable(a)):
 		if _in_way_for > 5.0:
 			_say("what stands in the way stays: %s %d (%s) at %s%s" % ["door" if door else "thing", int(a.get("actor", -1)), String(_runner.storage.sno_info(int(a.get("actor", -1))).get("name", "?")),
-				hero.position.snapped(Vector3.ONE * 0.1), ", not one the player may open" if door and not hero.ambient.operable(int(a.actor)) else ""])
+				"%s, he at %s, life %.0f" % [(a.node as Node3D).position.snapped(Vector3.ONE * 0.1) if is_instance_valid(a.get("node")) else "?", hero.position.snapped(Vector3.ONE * 0.1), float(hero.ambient.life_of(a))], ", not one the player may open" if door and not hero.ambient.operable(int(a.actor)) else ""])
 		_in_way = null
 		hero.hold_attack = false
 		_asked = 0.0
@@ -558,9 +566,17 @@ func _goal(hero, r) -> Dictionary:
 		var g := _goal(hero, small)
 		if not g.is_empty():
 			return g
-	for cb in _wanted(r, true):
+	var wanted := _wanted(r, true)
+	for cb in wanted:
 		var type := _type(cb)
 		var mk: String = r._marker_of(cb)
+		if type == 84 and int(cb.get("unk_9c1ea4f", 0)) > 0:      # (a mark for another callback: the portal's stands 2.4 m before it: 589546, phase 325)
+			for o in wanted:
+				if int(o.get("dwUID", -1)) == int(cb.unk_9c1ea4f) and _type(o) != 84 and r.markers.has(r._marker_of(o)):
+					cb = o
+					type = _type(o)
+					mk = r._marker_of(o)
+					break
 		if mk != "" and r.markers.has(mk):
 			var at: Vector3 = r.markers[mk].position
 			if r._walkers.has(mk) and is_instance_valid(r._walkers[mk].get("node")):      # he is on his way: after him

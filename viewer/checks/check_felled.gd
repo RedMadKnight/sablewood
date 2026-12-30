@@ -40,6 +40,7 @@ func _ready() -> void:
 func _run() -> void:
 	_kept()
 	_parts()
+	_away()
 	_groups()
 	print("check: %s" % ("all passed" if _fails == 0 else "%d FAILED" % _fails))
 	get_tree().quit(1 if _fails > 0 else 0)
@@ -114,6 +115,29 @@ func _parts() -> void:
 	amb.drop_holder(part)
 	_part(amb, [31], {"position": Vector3.ZERO})
 	_say(not amb.actors[0].get("dead", false), "one a spawner or a quest puts there is not held back")
+
+
+# One led from his place stays when that place's part of the world is left, and is not put down a second time.
+func _away() -> void:
+	var amb = Ambient.new()
+	add_child(amb)
+	amb.set_process(false)
+	var hero := Node3D.new()
+	add_child(hero)
+	hero.position = Vector3(80, 100, 0)
+	amb.setup(Store.new(), [], hero)
+	var part := _part(amb, [41, 42])
+	amb.actors[0]["led_once"] = true
+	amb.actors[0].node.position = Vector3(78, 100, 0)
+	amb.drop_holder(part)
+	_say(amb.actors.map(func(a): return a.actor) == [41], "who went with the hero stays, the other goes with the part")
+	part = _part(amb, [41, 42])
+	_say(amb.actors.map(func(a): return a.actor) == [41, 42] and amb.actors[0].node.position.x == 78.0, "the part comes again: no second one of him")
+	hero.position = Vector3(300, 100, 0)
+	amb.drop_holder(part)
+	_say(amb.actors.is_empty(), "the hero is far: he goes too")
+	_part(amb, [41, 42])
+	_say(amb.actors.size() == 2 and is_equal_approx(amb.actors[0].node.position.x, 0.0), "and stands at his own place when the part is read again")
 
 
 func _groups() -> void:
