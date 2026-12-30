@@ -553,16 +553,11 @@ func has_talks(a: Dictionary) -> bool:
 
 
 # The usable actor nearest to `p` within its interact distance (the one the prompt names), or {}.
-# Only those by him are asked: FOCUS_WITHIN m (ours), or the farthest interact distance met with so far.
-const FOCUS_WITHIN := 12.0
-var _reach_most := 0.0
+# Asked each frame are those in whose reach he may soon be (_in_reach).
 func focus(p: Vector3, spots: Array) -> Dictionary:
-	if _where_frame != Engine.get_process_frames() or _where.other(actors):
-		_look_where()
 	var best := {}
 	var best_d := INF
-	for i in _where.near(p, maxf(FOCUS_WITHIN, _reach_most)):
-		var a: Dictionary = actors[i]
+	for a: Dictionary in _in_reach(p):
 		if not is_instance_valid(a.node):
 			continue
 		var o: Vector3 = (a.node as Node3D).position
@@ -578,6 +573,58 @@ func focus(p: Vector3, spots: Array) -> Dictionary:
 			best_d = d
 			best = a
 	return best if not best.is_empty() else traversal_near(p)
+
+
+# Those in whose interact distance `p` is or may soon be, in the actors' order: chosen among all within FOCUS_WITHIN m, or the
+# farthest interact distance met with so far; anew every REACH_EACH s, when he has gone a third of REACH_MARGIN or some went;
+# of those who come only they are asked. In Hell hundreds of plain things stand by him, and each was asked how far it reaches
+# every frame: 45 ms for 784. Ours: the three measures.
+const FOCUS_WITHIN := 12.0      # m
+const REACH_EACH := 0.25        # s
+const REACH_MARGIN := 3.0       # m
+var _reach_most := 0.0
+var _reached := []              # those chosen
+var _reached_of = null          # the list they are of, how many it had, when (ms) and where he was
+var _reached_n := 0
+var _reached_at := 0
+var _reached_from := Vector3.ZERO
+func _in_reach(p: Vector3) -> Array:
+	var now := Time.get_ticks_msec()
+	var among: Array
+	if is_same(_reached_of, actors) and actors.size() >= _reached_n and now - _reached_at < REACH_EACH * 1000.0 \
+			and Vector2(p.x - _reached_from.x, p.y - _reached_from.y).length() <= REACH_MARGIN / 3.0:
+		if actors.size() == _reached_n:
+			return _reached
+		among = actors.slice(_reached_n)
+	else:
+		if _where_frame != Engine.get_process_frames() or _where.other(actors):
+			_look_where()
+		among = _where.near(p, maxf(FOCUS_WITHIN, _reach_most)).map(func(i): return actors[i])
+		_reached = []
+		_reached_of = actors
+		_reached_at = now
+		_reached_from = p
+	_reached_n = actors.size()
+	var by_kind := {}      # the reach of a kind's record; those that reach by their own body are not in it
+	for a: Dictionary in among:
+		if not is_instance_valid(a.node):
+			continue
+		var o: Vector3 = (a.node as Node3D).position
+		var d := Vector2(_reached_from.x - o.x, _reached_from.y - o.y).length()
+		var kind := int(a.get("actor", -1))
+		var r: float
+		if a.has("traversal") or a.has("spot"):
+			r = interact_distance(a)
+		else:
+			if not by_kind.has(kind):
+				by_kind[kind] = devices.reach(a) if devices != null and devices.handles(a) else float(_facts(kind).reach)
+			r = by_kind[kind]
+			if r <= 0.0 and not (devices != null and devices.handles(a)):
+				r = float(a.radius) + GIZMO_REACH      # (as interact_distance has it)
+		_reach_most = maxf(_reach_most, r)
+		if d <= r + REACH_MARGIN:
+			_reached.append(a)
+	return _reached
 
 
 # What the quest waits to be used and the scene shows no actor for: a thing that is only an effect or a light (the

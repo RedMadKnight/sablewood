@@ -16,7 +16,9 @@ var _cells := {}      # cell -> places in the list
 
 ## Every thing is put where it is now.
 func refresh(list: Array) -> void:
-	if not is_same(list, _list) or list.size() != _at.size():
+	if is_same(list, _list) and list.size() > _at.size():
+		_at.resize(list.size())      # (some came: null is no cell yet, the others keep theirs)
+	elif not is_same(list, _list) or list.size() != _at.size():
 		_list = list
 		_cells = {}
 		_at = []
