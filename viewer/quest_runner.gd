@@ -273,6 +273,80 @@ func _stand_placed() -> void:
 		await _takes(_townsfolk, {"entry": a, "actor": int(a.actor), "anim_set": int(a.stance), "key": "of a prefab", "name": str(a.actor), "set_name": str(a.stance)})
 
 
+# QD4zf. A foe by his record whom the quest still has the hero talk to at his marker keeps the peace till that talk is had
+# (the witch Valtha, 1043093: her marker 592558:471 gives her eTeamIndex 1, she is spoken to in phase 97 of 589390 and fought in
+# 41; the hero killed her on his way in, and nobody was there to talk to). Looked for along the phases' ways on, as far as one
+# with a small quest (41) or the fall of that very foe.
+var _parley_in := 0.0
+var _parley_uid := -2
+var _parley_at: Array[String] = []
+
+func _parley(dt: float) -> void:
+	_parley_in -= dt
+	if _parley_in > 0.0 and _parley_uid == current:
+		return
+	_parley_in = 1.0
+	var amb = hero.get("ambient") if hero != null and is_instance_valid(hero) else null
+	if amb == null or not is_instance_valid(amb):
+		return
+	if _parley_uid != current:
+		_parley_uid = current
+		_parley_at = talks_ahead(current)
+	for a: Dictionary in amb.actors:
+		var keeps := false
+		if not a.get("dead", false) and (a.has("parley") or not a.get("peace", false)):
+			for mk in _parley_at:
+				if markers.has(mk) and int(markers[mk].get("sno", -1)) == int(a.get("actor", -2)) and (a.has("parley") or stands_at(a, mk)):
+					keeps = true
+					break
+		if keeps and not a.has("parley"):
+			a["parley"] = true
+			a["peace"] = true
+			if a.has("fight") or hero.get("combat") != null and not hero.combat.monster(int(a.actor)).is_empty():
+				print("quest: %d keeps the peace till the talk with them" % int(a.actor))
+		elif not keeps and a.has("parley"):
+			a.erase("parley")
+			a.erase("peace")
+
+
+## The markers of the talks the quest has from phase `uid` on, as far as a fight comes first (see _parley).
+func talks_ahead(uid: int) -> Array[String]:
+	var out: Array[String] = []
+	var fought := {}      # markers and actors that fall before
+	var seen := {uid: true}
+	var ring := [uid]
+	while not ring.is_empty():
+		var next := []
+		for u in ring:
+			if not phases.has(u):
+				continue
+			var ends := false
+			for cs in phases[u].get("arCallbackSets", []):
+				for cb in cs.get("arCallbacks", []):
+					var ty := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
+					var mk := _marker_of(cb)
+					if ty in TALKS and mk != "" and not fought.has(mk) and not (mk in out) and not (u == uid and int(counts.get(int(cb.dwUID), 0)) > 0):
+						if not (markers.has(mk) and fought.has(int(markers[mk].get("sno", -1)))):
+							out.append(mk)
+					elif ty == 41:
+						ends = true
+					elif ty in [0, 2, 8]:
+						if mk != "":
+							fought[mk] = true
+						if _actor_of(cb) > 0:
+							fought[_actor_of(cb)] = true
+			if ends:
+				continue
+			for cs in phases[u].get("arCallbackSets", []):
+				for l in cs.get("ptLink", []):
+					var to := int(l.get("dwDestinationPhaseUID", -1))
+					if not seen.has(to):
+						seen[to] = true
+						next.append(to)
+		ring = next
+	return out
+
+
 # The talk is had and the peace is over: he stands as one who fights.
 func _peace_over() -> void:
 	var amb = hero.get("ambient") if hero != null else null
@@ -3113,6 +3187,7 @@ func _process(_dt: float) -> void:
 		if g2 != null and g2.has_method("run") and g2.run(func(): return Ledger.read_reputations(st2), func(r): _reputations = r):
 			_reputations_asked = true
 	_lead_again(_dt)
+	_parley(_dt)
 	_follow_led()
 	_follower_talk_spot()
 	_path_goes(_dt)

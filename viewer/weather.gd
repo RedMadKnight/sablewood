@@ -45,6 +45,9 @@ static var SKY_UNDER_FOG: float = Rules.num("weather.sky_under_fog", 0.25)   # o
 static var UNDERGROUND_EMPTY: float = Rules.num("weather.underground_empty", 0.15)   # ours (rule weather.underground_empty)
 static var HERO_LIGHT_SPECULAR: float = Rules.num("weather.hero_light_specular", 0.0)   # ours: no lamp hangs over him, so wet ground (the blood of 522988) shows no white image of one
 static var HERO_LIGHT_HEIGHT: float = Rules.num("weather.hero_light_height", 5.0)   # (at 2.5 m his head, 0.7 m under it, burnt white)
+# ours (rule weather.hero_light_decay): how the light falls with the distance (0: only toward its range's end; 1: as a lamp's, by
+# which a wall 0.5 m from it, as high as it hangs, burnt white). The ground under him is lit alike with any value.
+static var HERO_LIGHT_DECAY: float = Rules.num("weather.hero_light_decay", 0.0)
 static var AMBIENT_SHARE: float = Rules.num("weather.ambient_share", 0.35)   # ours (rule weather.ambient_share): the ambient light, as a share of the fog colour
 
 
@@ -361,6 +364,7 @@ static func hero_light(hero: Node3D, w: Dictionary) -> void:
 		l.light_specular = HERO_LIGHT_SPECULAR
 		hero.add_child(l)
 	l.light_color = w.get("hero_color", Color.WHITE)
-	l.light_energy = minf(float(w.get("hero_intensity", 0.0)) * HERO_LIGHT_PER_INTENSITY, HERO_LIGHT_MOST)
+	l.light_energy = minf(float(w.get("hero_intensity", 0.0)) * HERO_LIGHT_PER_INTENSITY, HERO_LIGHT_MOST) * pow(HERO_LIGHT_HEIGHT, HERO_LIGHT_DECAY - 1.0)
+	l.omni_attenuation = HERO_LIGHT_DECAY
 	l.omni_range = maxf(float(w.get("hero_radius", 0.0)), HERO_LIGHT_RANGE)   # (the record's, 15 m in the dungeons)
 	l.visible = l.light_energy > 0.0

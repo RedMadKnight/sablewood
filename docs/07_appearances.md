@@ -398,6 +398,8 @@ An NPC actor's `snoAppearance` is often a bare skeleton, e.g. `npcM_base_invisib
 - `snoNPCComponentSet`: group 2, NPCComponentSetDefinition;
 - `tGeneratedLooks[]`: each look has `arComponents`, one component id per type.
 
+A set with components whose single appearance has no type in its name (npcF_valtha, set 1043097: one component id for all four types) is a whole person too: that appearance is worn as it is.
+
 The set holds:
 
 - `arAppearances`: the parts, named `<set>_<NN>_<TYPE>`, e.g. `npcM_scos_hunter_01_HED`;

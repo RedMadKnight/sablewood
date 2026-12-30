@@ -887,6 +887,7 @@
 	"weather.light_energy_at_150": {"value": 0.5, "min": 0, "max": 5, "step": 0.05, "text": "Pogoda przerywnika: jasność słońca i świateł sceny przy sile 150 (dzienne ujęcie)."},
 	"weather.lamp_share": {"value": 0.5, "min": 0, "max": 4, "step": 0.05, "text": "Pogoda przerywnika: jasność lamp i pochodni jako część jasności słońca o tej samej sile."},
 	"weather.hero_light_divisor": {"value": 1500.0, "min": 100, "max": 50000, "step": 100, "text": "Światło bohatera: przez ile dzieli się siłę z rekordu pogody (większa liczba = ciemniej)."},
+	"weather.hero_light_decay": {"value": 0.0, "min": 0, "max": 2, "step": 0.1, "text": "Pogoda: jak światło bohatera słabnie z odległością (0: dopiero przy końcu zasięgu; 1: jak zwykła lampa, wtedy mur tuż przy niej jest wypalony na biało)."},
 	"weather.hero_light_range": {"value": 9.0, "min": 1, "max": 50, "step": 0.5, "text": "Światło bohatera: najmniejszy zasięg w metrach (większy, gdy tak mówi rekord pogody)."},
 	"weather.hero_light_most": {"value": 6.0, "min": 0, "max": 16, "step": 0.1, "text": "Światło bohatera: największa jasność."},
 	"weather.hero_light_specular": {"value": 0.0, "min": 0, "max": 1, "step": 0.05, "text": "Pogoda: jak mocno światło bohatera odbija się w mokrej ziemi i metalu (1: jak zwykła lampa, wtedy w kałużach widać białą plamę)."},
