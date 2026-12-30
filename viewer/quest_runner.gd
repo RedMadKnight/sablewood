@@ -309,6 +309,19 @@ func _parley(dt: float) -> void:
 			a.erase("peace")
 
 
+## Whether an actor is one the quest talks to in any of its phases, there where the scene has him.
+func is_spoken_to(a: Dictionary) -> bool:
+	var home: Vector3 = a.get("home", Vector3.INF)
+	for u in phases:
+		for cs in phases[u].get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in TALKS:
+					var mk := _marker_of(cb)
+					if mk != "" and markers.has(mk) and int(markers[mk].get("sno", -1)) == int(a.get("actor", -2)) and (markers[mk].position as Vector3).distance_to(home) <= maxf(OWN_MARKER, AT_MARKER):
+						return true
+	return false
+
+
 ## The markers of the talks the quest has from phase `uid` on, as far as a fight comes first (see _parley).
 func talks_ahead(uid: int) -> Array[String]:
 	var out: Array[String] = []

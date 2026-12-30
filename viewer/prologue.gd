@@ -4061,6 +4061,19 @@ func _later_stages(placed: Array, named: int) -> void:
 				view.ambient.take_out(a)
 
 
+# The one the quest spoke with gives way to the same one put down for the fight: the scene's Valtha (592558:471, team 1) and that
+# of her small quest (1032772:1, team 19) stood there both. OURS: the game's server takes the first away.
+func _spoken_give_way(placed: Array) -> void:
+	if view.ambient == null:
+		return
+	for a in view.ambient.actors.duplicate():
+		if a.has("put") or a.get("dead", false) or not is_instance_valid(a.get("node")):
+			continue
+		if placed.any(func(e): return int(e.actor) == int(a.get("actor", -1)) and not is_same(e.get("node"), a.node)) and runner.is_spoken_to(a):
+			print("prologue: actor %d gives way to the one put down for the fight (OURS)" % int(a.actor))
+			view.ambient.take_out(a)
+
+
 # `speaker`: the one of it the quest has a talk with first: till a phase waits for his fall all of it keeps the peace.
 # `groups`: those the phase has to do with: what of the prefab is of them is a place of the phase.
 func _put_prefab(prefab: int, at: Vector3, done: Callable, tries: int, speaker := -1, named := -1, groups := []) -> void:
@@ -4081,6 +4094,7 @@ func _put_prefab(prefab: int, at: Vector3, done: Callable, tries: int, speaker :
 				print("prologue: prefab %d: %d of its markers carry actor groups (told to the quest)" % [prefab, runner.placed_markers.size()])
 				if view.ambient != null and named > 0:
 					_later_stages(res.get("actors", []), named)
+				_spoken_give_way(res.get("actors", []))
 				for a in (view.ambient.actors if speaker > 0 and view.ambient != null else []):
 					if not (res.get("actors", []) as Array).any(func(e): return is_same(e.get("node"), a.get("node"))):
 						continue

@@ -936,9 +936,19 @@ class Side extends "res://viewer/quest_runner.gd":
 		return best
 
 	# The server's script messages, stood in for (see the head).
+	var _turn_asked := false      # the worker's turn is waited for (see _messages)
+
 	func _messages() -> void:
-		if _sent or _in_phase < STAND_IN or not Game.worker_free():
+		if _sent or _in_phase < STAND_IN or _turn_asked:
 			return
+		if not Game.worker_free():
+			# It is asked for, a frame at a time: looked at five times a second only, the worker was never seen free while the
+			# world was being read, and the witch Valtha's fight (1032731) did not begin.
+			_turn_asked = true
+			await main._storage_free()
+			_turn_asked = false
+			if _sent or _in_phase < STAND_IN or current < 0 or not is_instance_valid(main) or main.talking or hero == null or not is_instance_valid(hero):
+				return
 		var ph: Dictionary = phases[current]
 		var flags := int(ph.get("dwFlags", 0))
 		_want_monsters(current)
