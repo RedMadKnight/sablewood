@@ -325,15 +325,30 @@ func open_door_at(pos: Vector3) -> bool:
 # quest uses doors (strollers keep to their side).
 func _doors_for(walker: Dictionary) -> void:
 	var at: Vector3 = (walker.node as Node3D).position
-	for sno in doors:
-		for d in actors:
-			if int(d.get("actor", -1)) != int(sno) or not d.get("door", false) or d.get("opened", false):
-				continue
-			if not is_instance_valid(d.node) or (d.node as Node3D).position.distance_to(at) > float(walker.radius) + float(d.radius) + GIZMO_REACH:
-				continue
-			var f := _facts(int(sno))
-			if not f.has("unread") and bool(f.others):
-				_open(d)
+	for d in _doors_there():
+		if not doors.has(int(d.get("actor", -1))) or d.get("opened", false):
+			continue
+		if not is_instance_valid(d.node) or (d.node as Node3D).position.distance_to(at) > float(walker.radius) + float(d.radius) + GIZMO_REACH:
+			continue
+		var f := _facts(int(d.actor))
+		if not f.has("unread") and bool(f.others):
+			_open(d)
+
+
+# The doors among the actors: gathered when the list is another, or after a second. For each who walks on the quest's way
+# every actor was asked for each kind of door, 3.5 ms a frame for one of them among 768 in Caldeum, and an escort has ten.
+var _doors_list := []
+var _doors_of = null
+var _doors_many := -1
+var _doors_till := 0
+func _doors_there() -> Array:
+	var now := Time.get_ticks_msec()
+	if now >= _doors_till or not is_same(_doors_of, actors) or _doors_many != actors.size():
+		_doors_till = now + 1000      # ours
+		_doors_of = actors
+		_doors_many = actors.size()
+		_doors_list = actors.filter(func(d): return d.get("door", false))
+	return _doors_list
 
 
 # What an actor's record says (stats.gd facts): read by the worker with its clips; "unread" while it is not known.
