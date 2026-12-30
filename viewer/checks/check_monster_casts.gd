@@ -118,6 +118,8 @@ func _ready() -> void:
 		return true
 
 	# words
+	var view = load("res://viewer/scenes.gd")
+	_say(view.changes_picture("vfx_particle_post_distortion") and not view.changes_picture("vfx_particle_blend_uber_unlit"), "a particle that only bends the picture is told from one with a picture")
 	_say(Casts.words("Skeleton_Caster_SummonSkeletons") == ["skeleton", "caster", "summon", "skeletons"], "the words of a power's name: %s" % [Casts.words("Skeleton_Caster_SummonSkeletons")])
 	_say(not ("summon" in Casts.words("cultist_summoner_attk_melee")), "a summoner's plain blow is no call")
 

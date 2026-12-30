@@ -3807,6 +3807,13 @@ func _light_sprite(m: StandardMaterial3D) -> void:
 	m.albedo_color.a = float(m.get_meta("base_alpha")) * clampf(b, PARTICLE_FLOOR, 1.0)
 
 
+## Whether a particle's shader (its material's snoShaderMap) only bends or blurs what is already drawn: vfx_particle_post_distortion,
+## vfx_particle_post_motionBlur_uvDist. Its textures are the mask and the bending, no picture: drawn as one, the shut ways of
+## the Sightless Eye's nightmare (742867) had a white sheet 10 m wide. The bending itself is not drawn yet.
+static func changes_picture(shader: String) -> bool:
+	return shader.contains("particle_post_")
+
+
 func _sprite_material(d: Dictionary) -> StandardMaterial3D:
 	var id := int(d.id)
 	if _sprite_mats.has(id):
@@ -3833,7 +3840,9 @@ func _sprite_material(d: Dictionary) -> StandardMaterial3D:
 		# we do not draw; at full alpha a snow wisp was a white blob. 0.35 picked on the opening's
 		# wisps (variants 1, 0.6, 0.35 side by side).
 		m.albedo_color.a *= TRANSPARENT_SPRITE_ALPHA
-	if m.blend_mode == BaseMaterial3D.BLEND_MODE_MIX:
+	if changes_picture(sh):
+		m.albedo_color.a = 0.0
+	elif m.blend_mode == BaseMaterial3D.BLEND_MODE_MIX:
 		m.albedo_color = Color(1, 1, 1, m.albedo_color.a)
 		m.set_meta("base_alpha", m.albedo_color.a)
 		m.set_meta("lit", sh.contains("_lit"))

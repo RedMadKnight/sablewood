@@ -647,9 +647,12 @@ Checked:
   - The narrator's lines show in Polish.
   - The camera changes with each shot.
 
+**A film while it is read.** A film (group 102) is read by threads of its own (`viewer/movie.gd` `Maker`) and shown from the file being written, once 2 s of it stand and the reading runs 1.3 times as fast as the playing (OURS). The film of 8 minutes 821947 begins after 0.8 s; it stood 531 s before. What is written whole is kept for the next time.
+
+**Particles that change the picture.** A material whose `snoShaderMap` is `vfx_particle_post_distortion` or `vfx_particle_post_motionBlur_uvDist` holds no picture: slots 105 and 106 bend what stands behind, 12 or 108 is the mask. Such particles are not drawn; the bending is still to be made. The shut ways of 593914's nightmare (`QST_Hell_Sightless_Nightmare_Blocker`, 742867) are made of them, with a wall's sweeping mesh, stone chips and a light.
+
 Not yet:
 - the stage's sky planes and snow drift planes are drawn white or grey: their materials are not read;
-- the movie `RTC_POP_insert`;
 - the hero riding the horse (`ObjectFollowSpline`, the horse's clips with the hero on it);
 - sky planes, snow particles, music and voice;
 - the game's own fade groups;
