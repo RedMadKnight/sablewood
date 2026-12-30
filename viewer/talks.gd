@@ -52,7 +52,7 @@ var _thread: Thread = null
 var _path := ""
 var _own := {}         # actor sno -> [list sno] by the actor's own record
 var _speakers := {}    # actor sno -> [speaker sno]
-var _by_set := {}      # "<actor>:<sets>" -> [list sno] by the loaded marker sets
+var _by_set := {}      # actor sno -> [list sno] by the loaded marker sets (emptied when these are others)
 var _conv_speakers := {}   # conversation sno -> {speaker sno: true}
 
 
@@ -141,6 +141,7 @@ func _done(p_lists: Dictionary, p_sets: Dictionary) -> void:
 	ready = true
 	_own.clear()
 	_by_set.clear()
+	_offers.clear()
 	if _thread != null:
 		_thread.wait_to_finish()
 		_thread = null
@@ -151,6 +152,7 @@ func set_loaded(p_sets: Array) -> void:
 	sets = p_sets.duplicate()
 	sets.sort()
 	_by_set.clear()
+	_offers.clear()
 
 
 static func _sno(v) -> int:
@@ -222,8 +224,7 @@ func lists_of(actor: int) -> Array:
 		_read_actor(actor)
 	if not (_own[actor] as Array).is_empty() or (_speakers[actor] as Array).is_empty():
 		return _own[actor]
-	var key := "%d:%s" % [actor, str(sets)]
-	if not _by_set.has(key):
+	if not _by_set.has(actor):
 		if storage_busy():
 			return []
 		var found := []
@@ -240,8 +241,8 @@ func lists_of(actor: int) -> Array:
 					if mine:
 						found.append(int(l))
 						break
-		_by_set[key] = found
-	return _by_set[key]
+		_by_set[actor] = found
+	return _by_set[actor]
 
 
 # Whether a list is on offer now: it has no conditions, or one of them holds.
@@ -263,16 +264,21 @@ static func storage_busy() -> bool:
 	return g != null and bool(g.get("busy"))
 
 
+func _look_again() -> void:
+	var now := Time.get_ticks_msec() / 1000.0
+	if (_open_stale or now - _open_at > Rules.num("talks.offer_refresh_seconds", 2.0)) and not storage_busy():
+		_open.clear()
+		_offers.clear()
+		_open_stale = false
+		_open_at = now
+
+
 func list_open(l: int) -> bool:
 	var e: Dictionary = lists.get(str(l), {})
 	var conds: Array = e.get("conds", [])
 	if conds.is_empty():
 		return not e.is_empty()
-	var now := Time.get_ticks_msec() / 1000.0
-	if (_open_stale or now - _open_at > Rules.num("talks.offer_refresh_seconds", 2.0)) and not storage_busy():
-		_open.clear()
-		_open_stale = false
-		_open_at = now
+	_look_again()
 	if _open.has(l):
 		return _open[l]
 	if storage_busy():
@@ -287,14 +293,30 @@ func list_open(l: int) -> bool:
 
 
 # The conversations the actor offers now (the mark over a person and the click on one ask this).
+# Kept as long as the lists' own answers are (_open), but not one given while the worker read and something was not known.
+# (Asked for the marks, the minimap and the choice of who may speak, each person's lists were gone through several times a
+# frame, and each time all the loaded marker sets were written out as the text of a key: in a town 60 to 80 ms of a frame
+# went on the marks and as much on the minimap.)
+var _offers := {}        # actor -> [conversation sno]
 func of_actor(actor: int) -> Array:
+	_look_again()
+	if _offers.has(actor):
+		return _offers[actor]
 	var out := []
-	for l in lists_of(actor):
+	var sure: bool = ready and actor > 0
+	var those := lists_of(actor)
+	if sure and (not _own.has(actor) or (_own[actor] as Array).is_empty() and not (_speakers[actor] as Array).is_empty() and not _by_set.has(actor)):
+		sure = false
+	for l in those:
 		if not list_open(int(l)):
+			if not _open.has(int(l)) and not ((lists.get(str(int(l)), {}) as Dictionary).get("conds", []) as Array).is_empty():
+				sure = false
 			continue
 		for c in lists[str(int(l))].convs:
 			if not (int(c) in out):
 				out.append(int(c))
+	if sure:
+		_offers[actor] = out
 	return out
 
 
