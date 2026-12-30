@@ -468,6 +468,9 @@ func _enter(uid: int) -> void:
 	_life_was.clear()
 	for a in _floored:      # (the phase went on by another way: nothing holds him up any more)
 		a.erase("life_floor")
+		if _spared.has(int(a.get("actor", -1))) and not a.get("dead", false) and is_instance_valid(a.get("node")) and hero != null and hero.get("ambient") != null:
+			print("quest: actor %d, beaten, is gone with his phase (OURS)" % int(a.actor))
+			hero.ambient.take_out(a)
 	_floored.clear()
 	var h := header()
 	print("quest: phase %d \"%s\"" % [uid, h])
@@ -2098,6 +2101,7 @@ func _placed_for(uid: int) -> Dictionary:
 var asks = null      # the small quest that asks by groups_wanted just now (side_quests.gd); null: this one
 signal groups_wanted(groups: Array, waves: bool)   # an actor group a phase waits for, nobody of it stands: its spawners put it out
 
+var _spared := {}      # actors put down to be beaten, not killed: they go when their phase is over
 func _want_monsters(uid: int) -> void:
 	var amb = hero.get("ambient") if hero != null else null
 	if amb == null or not is_instance_valid(amb) or not phases.has(uid):
@@ -2108,9 +2112,13 @@ func _want_monsters(uid: int) -> void:
 			var type := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
 			if (type in TALKS or type in USES or type == 51) and int(counts.get(int(cb.dwUID), 0)) == 0:
 				_want_speaker(uid, cb, amb)
-			if type != 0 or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
+			# (his life brought down to a share, too: Elias in the Black Tomb, 567862 phase 28, whom the client's files place nowhere)
+			var by_life := type == LIFE_WITHIN and not (cs.get("ptLink", []) as Array).is_empty() and not _of_player(cb) and not _life_range(cb).is_empty()
+			if type != 0 and not by_life or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
 				continue
 			var actor := _actor_of(cb)
+			if by_life and markers.values().any(func(m): return int(m.get("sno", -1)) == actor):
+				continue
 			var key := "%d:%d" % [uid, actor]
 			if actor <= 0 or _monsters_asked.has(key):
 				continue
@@ -2130,7 +2138,9 @@ func _want_monsters(uid: int) -> void:
 			_monsters_asked[key] = true
 			_monster_pending = true
 			var at: Vector3 = last_target if last_target != Vector3.INF else hero.position
-			print("quest: phase %d waits for the death of actor %d, which no layer places: %d asked for at %s" % [uid, actor, lack, at.snapped(Vector3.ONE * 0.1)])
+			if by_life:
+				_spared[actor] = true
+			print("quest: phase %d waits for the %s of actor %d, which no layer places: %d asked for at %s" % [uid, "beating" if by_life else "death", actor, lack, at.snapped(Vector3.ONE * 0.1)])
 			monster_wanted.emit(actor, at, lack)
 
 
