@@ -880,6 +880,7 @@
 	"water.color": {"value": 0.45, "min": 0, "max": 2, "step": 0.05, "text": "Woda, krew, lawa: jasność własnego koloru cieczy."},
 	"water.repeat": {"value": 4.0, "min": 0.5, "max": 64, "step": 0.5, "text": "Woda: na ilu metrach powtarza się obraz fal."},
 	"water.bump": {"value": 0.35, "min": 0, "max": 2, "step": 0.05, "text": "Woda: wysokość fal (jak mocno załamują światło)."},
+	"water.foam": {"value": 1.0, "min": 0, "max": 2, "step": 0.05, "text": "Woda: jak mocno kryją glony i piana tam, gdzie ma je maska tafli."},
 	"water.roughness": {"value": 0.12, "min": 0, "max": 1, "step": 0.01, "text": "Woda: szorstkość tafli (0: lustro)."},
 	"weather.height_fog_falloff": {"value": 100.0, "min": 1, "max": 2000, "step": 1, "text": "Pogoda: na ilu metrach wysokości mgła rzednie (do około 1/3)."},
 	"weather.sun_energy_at_150": {"value": 0.6, "min": 0, "max": 5, "step": 0.05, "text": "Pogoda w grze: jasność słońca przy sile 150 z rekordu pogody."},

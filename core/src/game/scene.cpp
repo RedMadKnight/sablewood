@@ -10,10 +10,12 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "../bcn.h"
 #include "../bytes.h"
 #include "appearance.h"
 #include "record.h"
 #include "sno_store.h"
+#include "texture.h"
 #include "types.h"
 
 namespace sw::game {
@@ -189,6 +191,55 @@ SceneTerrain terrain_of(const Value &hf, const Value &marker, const Bytes &paylo
 			sy0 += row_h[li];
 		}
 		if (ok) t.triangles = std::move(tris), t.has_triangles = true;
+	}
+	// W4c2: where a water's two foams lie (tBakedFoamMaskTextureInfo): one picture of blocks for all the sections, laid as the
+	// ground's masks are (border 4 texels, 4 texels a cell). A section without one stays 0: no foam.
+	if (t.water) {
+		std::map<int, std::vector<uint8_t>> pictures;   // texture index -> its RGBA, empty when it cannot be read
+		std::map<int, std::pair<int, int>> sizes;
+		auto picture = [&](int ti) -> const std::vector<uint8_t> & {
+			auto [it, fresh] = pictures.try_emplace(ti);
+			if (!fresh || ti < 0 || size_t(ti) >= tex->items.size()) return it->second;
+			auto &tx = tex->items[size_t(ti)];
+			auto f = tx.find("eFormat");
+			const int64_t w = tx.find("nWidth") ? tx.find("nWidth")->as_int() : 0, h = tx.find("nHeight") ? tx.find("nHeight")->as_int() : 0;
+			auto texels = tx.find("arTexels");
+			const int64_t off = texels && texels->find("external_offset") ? texels->find("external_offset")->as_int() : -1;
+			auto fmt = f ? tex_format(uint32_t(f->as_int())) : std::nullopt;
+			if (!fmt || fmt->kind != TexFormat::Kind::BC1 || w <= 0 || h <= 0 || w > 16384 || h > 16384 || off < 0) return it->second;
+			const size_t pitch = size_t((w + 3) / 4) * 8, size = pitch * size_t((h + 3) / 4);
+			if (size_t(off) > payload.size() || size > payload.size() - size_t(off)) return it->second;
+			it->second.assign(size_t(w) * size_t(h) * 4, 0);
+			bcn::decode_image(bcn::Kind::BC1, payload.data() + off, pitch, uint32_t(w), uint32_t(h), it->second.data());
+			sizes[ti] = {int(w), int(h)};
+			return it->second;
+		};
+		const int k_cell = TERRAIN_MASK_TEXELS;
+		int cy = 0;
+		for (size_t li = 0; li < lines->items.size(); ++li) {
+			auto &secs = lines->items[li].find("arSections")->items;
+			int cx = 0;
+			for (size_t si = 0; si < secs.size() && si < col_w.size(); ++si) {
+				const int x0 = cx * k_cell, y0m = cy * k_cell, sw = col_w[si] * k_cell, sh = row_h[li] * k_cell;
+				cx += col_w[si];
+				auto info = secs[si].find("tBakedFoamMaskTextureInfo");
+				const int ti = info && info->find("nTextureIndex") ? int(info->find("nTextureIndex")->as_int(-1)) : -1;
+				if (ti < 0) continue;
+				auto &px = picture(ti);
+				if (px.empty()) continue;
+				if (t.mask.empty()) t.mask_w = cells_x * k_cell, t.mask_h = cells_y * k_cell, t.mask.assign(size_t(t.mask_w) * size_t(t.mask_h) * 4, 0);
+				const int xo = info->find("nXOffset") ? int(info->find("nXOffset")->as_int()) : 0;
+				const auto [aw, ah] = sizes[ti];
+				for (int y = 0; y < sh; ++y)
+					for (int x = 0; x < sw; ++x) {
+						const int ax = xo + terrain_border + x, ay = terrain_border + y;
+						if (ax < 0 || ax >= aw || ay >= ah) continue;
+						for (int c = 0; c < 4; ++c)
+							t.mask[(size_t(y0m + y) * size_t(t.mask_w) + size_t(x0 + x)) * 4 + size_t(c)] = px[(size_t(ay) * size_t(aw) + size_t(ax)) * 4 + size_t(c)];
+					}
+			}
+			cy += row_h[li];
+		}
 	}
 	// W4b: the mask atlas, by the same layout (border 4 texels), 4 texels a cell. A section
 	// with n layers has ceil((n - 1) / 4) masks: mask k holds layers 4k+1..4k+4 in R, G, B, A, the
@@ -772,7 +823,7 @@ const std::unordered_set<std::string> LAYOUT_FIELDS = {
 	"ptMonsterData", "ptMsgTriggeredEvents", "ptSceneChunks", "ptServerData", "ptTriggerEvent", "q", "snoAppearance",
 	"snoBaseMaterial", "snoCampaignEnableCondition", "snoDebugMarkerSet", "snoEffectGroup", "snoLayerMarkerset",
 	"snoLevelArea", "snoPhasingVisibilityCondition", "snoPrefab", "snoPrefabAttachment", "snoname", "szLookName",
-	"tBakedHeightTextureInfo", "tIGCHideSettings", "tIndicesInfo", "tInstanceData", "tMarker", "tMarkerSet", "tMsgTriggeredEvents",
+	"tBakedFoamMaskTextureInfo", "tBakedHeightTextureInfo", "tIGCHideSettings", "tIndicesInfo", "tInstanceData", "tMarker", "tMarkerSet", "tMsgTriggeredEvents",
 	"tPrefabData", "tSceneSpec", "tStateA", "tValueMin", "transform", "unk_334eb2d", "unk_c339f69", "vScale", "vecScale", "w",
 	"wcylCollision", "wdHeight", "wdRadius", "wp", "wpBase", "wvExt", "x", "y", "z"};
 

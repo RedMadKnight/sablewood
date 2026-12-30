@@ -28,11 +28,22 @@ uniform float bump = 0.35;             // ours (rule water.bump)
 uniform float rough = 0.12;            // ours (rule water.roughness), where the material has no picture of it
 uniform sampler2D rough_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool rough_by_tex = false;     // slot 115, "Env Static Use Roughness Texture"
+// Two foams (algae, scum, froth: slots 1 and 11, their roughness 62 and 112) where the sheet's own mask has them
+// (tBakedFoamMaskTextureInfo, W4c2): red the first, green the second (HYPOTHESIS: the channels, and the picture's alpha as cover).
+uniform sampler2D foam_mask : hint_default_black, filter_linear, repeat_disable;
+uniform sampler2D foam_a : source_color, hint_default_transparent, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D foam_b : source_color, hint_default_transparent, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D foam_a_rough : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D foam_b_rough : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec2 sheet_m = vec2(0.0);      // the sheet's size in metres; 0: it has no mask
+uniform float foam_gain = 1.0;         // ours (rule water.foam)
 
 varying vec2 place;
+varying vec2 on_sheet;
 
 void vertex() {
 	place = VERTEX.xy / repeat_m;
+	on_sheet = VERTEX.xy / max(sheet_m, vec2(0.001));
 }
 
 // The metres of liquid straight down to what is seen at `uv`, whose depth is `raw`.
@@ -62,13 +73,27 @@ void fragment() {
 	vec3 nb = texture(bumps_b, place * 0.73 - vec2(TIME * speed_b * 0.4, TIME * speed_b)).rgb;
 	vec2 lean = (na.xy + nb.xy - vec2(1.0)) * bump;
 	NORMAL = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(lean, 1.0, 0.0)).xyz);
-	float t = clamp((broad - shallow_depth) / max(deep_depth - shallow_depth, 0.01), 0.0, 1.0);
+	// (a material may have the two the other way round, as the Temple of the Deathspeaker's, 1.13 and 0.76: its "deep" colour,
+	// a bright yellow, is then what lies near the banks. Held to the usual order, the whole abyss glowed green.)
+	float span = deep_depth - shallow_depth;
+	float t = clamp((broad - shallow_depth) / (abs(span) < 0.01 ? 0.01 : span), 0.0, 1.0);
 	float cover = mix(shallow_blend, deep_blend, t);
 	vec2 bend = (na.xy + nb.xy - vec2(1.0)) * 0.02 * clamp(d, 0.0, 1.0);
 	vec3 seen = textureLod(screen_tex, SCREEN_UV + bend, 0.0).rgb * pow(mix(shallow_through, deep_through, t), vec3(min(d, 20.0)));
 	ALBEDO = mix(shallow_color, deep_color, t) * cover * color_gain;
 	EMISSION = seen * (1.0 - cover);
 	ROUGHNESS = rough_by_tex ? max(texture(rough_tex, place + vec2(TIME * speed_a, TIME * speed_a * 0.3)).r, 0.04) : rough;
+	if (sheet_m.x > 0.0) {
+		vec4 laid = texture(foam_mask, on_sheet);
+		vec2 drift = place + vec2(TIME * speed_a, TIME * speed_a * 0.3) * 0.2;
+		vec4 a = texture(foam_a, drift);
+		vec4 b = texture(foam_b, drift);
+		float ka = clamp(laid.r * a.a * foam_gain, 0.0, 1.0);
+		float kb = clamp(laid.g * b.a * foam_gain, 0.0, 1.0);
+		ALBEDO = mix(mix(ALBEDO, a.rgb, ka), b.rgb, kb);
+		EMISSION *= (1.0 - ka) * (1.0 - kb);
+		ROUGHNESS = mix(mix(ROUGHNESS, max(texture(foam_a_rough, drift).r, 0.04), ka), max(texture(foam_b_rough, drift).r, 0.04), kb);
+	}
 	SPECULAR = 0.4;
 	ALPHA = pow(clamp(d / max(edge, 0.01), 0.0, 1.0), edge_power);
 }

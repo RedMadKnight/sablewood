@@ -1053,8 +1053,13 @@ func _box_on(a: Dictionary, xf: Transform3D, box: Array) -> void:
 # Half the model's widest side on the ground, from its meshes' boxes (0.2 to 1.5 m).
 # The actor's body radius: ActorDefinition.wcylBounds.wdRadius (10 M13; 0.38 in actors 176832, 72908 and 1230326),
 # times the marker's scale; the model's bounds when the actor has none.
+# A portal keeps nobody off: it is used by walking into it. (The coffin out of the Temple of the Deathspeaker, 1094645, has a
+# circle of 1.65 m, and held the hero 2 m from its middle with a reach of 1.5 m.)
 func _body(actor: int, node: Node3D) -> float:
-	var r := float(_facts(actor).radius)      # (-1 too while its record is not known: the model's bounds then)
+	var f := _facts(actor)
+	if f.get("portal", false):
+		return 0.0
+	var r := float(f.radius)      # (-1 too while its record is not known: the model's bounds then)
 	if r <= 0.0:
 		return _radius(node)
 	var s := node.transform.basis.get_scale()

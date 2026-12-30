@@ -171,6 +171,7 @@ func _actor(actor: int) -> Dictionary:
 			if g is Array and not (g as Array).is_empty() and g[0] is Dictionary:
 				e.operable = int(g[0].get("fGizmoPlayerOperable", 1)) != 0
 				e.others = int(g[0].get("fDisableNonFriendlyOperation", 0)) == 0
+				e["portal"] = String(g[0].get("__type", "")) == "PortalGizmoData"
 			for k in ["ptNPCData", "ptMonsterData"]:
 				for x in (r.get(k) if r.get(k) is Array else []):
 					if x is Dictionary:

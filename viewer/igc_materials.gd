@@ -497,6 +497,11 @@ static func water_material(storage, id: int, kept: Dictionary) -> ShaderMaterial
 		mat.set_shader_parameter("rough_tex", rough_tex)
 		mat.set_shader_parameter("rough_by_tex", true)
 	mat.set_shader_parameter("color_gain", Rules.num("water.color", 0.45))
+	for pair in [["foam_a", 1], ["foam_b", 11], ["foam_a_rough", 62], ["foam_b_rough", 112]]:
+		var tex := _slot_texture(storage, _tex(m, pair[1]))
+		if tex != null:
+			mat.set_shader_parameter(pair[0], tex)
+	mat.set_shader_parameter("foam_gain", Rules.num("water.foam", 1.0))
 	kept[key] = mat
 	return mat
 
