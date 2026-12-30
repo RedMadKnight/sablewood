@@ -29,7 +29,7 @@ static func push_of_all(amb, n: int) -> Vector3:
 	var push := Vector3.ZERO
 	for i in amb.actors.size():
 		var b: Dictionary = amb.actors[i]
-		if i != n and is_instance_valid(b.node) and (b.node as Node3D).visible:
+		if i != n and b.radius > 0.0 and is_instance_valid(b.node) and (b.node as Node3D).visible:      # (one with no body keeps nobody off)
 			push += amb._push(at, (b.node as Node3D).position, a.radius + b.radius)
 	return push
 

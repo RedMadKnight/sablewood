@@ -2535,7 +2535,7 @@ func _ground_tick() -> void:
 			_ground_objects(_grounds[i])
 	var best := -1
 	var best_t := INF
-	for i in world_chunks.size():
+	for i in _chunks_near(p):
 		if _chunks.has(i) or _grounds.has(i) or _chunk_bad.has(i):
 			continue
 		var d := _chunk_dist(world_chunks[i], p)
@@ -4755,6 +4755,24 @@ func _chunk_dist(c: Dictionary, p: Vector2) -> float:
 	return p.clamp(r.position, r.end).distance_to(p)
 
 
+# The chunks that may lie within CHUNK_NEAR of `p`, by their places in world_chunks; who asks measures each. Gathered anew
+# once he is NEAR_SPARE m from where they were: gone through all of a world's in every frame, the ground's look took 9 ms of
+# each while he stood in Caldeum, and the others that go through them up to 60 ms at once.
+const NEAR_SPARE := 16.0       # ours, m
+var _near_of = null
+var _near_key := []
+var _near_at := Vector2.INF
+var _near_list := []
+func _chunks_near(p: Vector2) -> Array:
+	var near := CHUNK_NEAR
+	if not is_same(_near_of, world_chunks) or _near_key != [near, world_chunks.size()] or not _near_at.is_finite() or p.distance_to(_near_at) > NEAR_SPARE:
+		_near_of = world_chunks
+		_near_key = [near, world_chunks.size()]
+		_near_at = p
+		_near_list = range(world_chunks.size()).filter(func(i): return _chunk_dist(world_chunks[i], p) <= near + NEAR_SPARE)
+	return _near_list
+
+
 # Whether the ground under `p` (scene space) belongs to a chunk that does not stand yet, or is not in
 # the walk grid yet (hero.gd: a target there is walked towards, and asked for again with the next grid).
 func chunk_missing_at(p: Vector3) -> bool:
@@ -4799,7 +4817,7 @@ func _heading(delta: float) -> void:
 		var on: Vector3 = hero.far_ahead if hero.far_ahead != Vector3.INF else hero.far_target
 		_head = (Vector2(on.x, on.y) - p).normalized() * float(hero.speed)
 	var urgent := false
-	for i in world_chunks.size():
+	for i in _chunks_near(p):
 		var waits: bool = _grid_new.has(i) or _grid_building.has(i) if _chunks.has(i) else not _chunk_bad.has(i)
 		if waits and _chunk_dist(world_chunks[i], p) <= CHUNK_NEAR and _arrival(world_chunks[i], p) < AHEAD_SECONDS:
 			urgent = true
@@ -4867,7 +4885,7 @@ func _ground_next(p: Vector2) -> int:
 	var best := -1
 	var best_t := INF
 	var reader := GROUND_READER
-	for i in world_chunks.size():
+	for i in _chunks_near(p):
 		var d := _chunk_dist(world_chunks[i], p)
 		# (with the ground's reader the rest of a chunk comes once its ground is there)
 		if not _chunks.has(i) and d <= CHUNK_NEAR and not _chunk_bad.has(i) and _chunk_wanted(i, p) and (_grounds.has(i) or not reader):
@@ -5978,7 +5996,7 @@ func _early_grid(p: Vector2) -> bool:
 		return false
 	_early_t = CHUNK_TICK
 	var ask := []
-	for i in world_chunks.size():
+	for i in _chunks_near(p):
 		if not _chunks.has(i) and not _early_asked.has(i) and not _chunk_bad.has(i) and _chunk_dist(world_chunks[i], p) <= CHUNK_NEAR and _chunk_wanted(i, p):
 			ask.append(i)
 	if ask.is_empty():
@@ -6028,7 +6046,7 @@ func _ahead_look(p: Vector2) -> void:
 	_ahead_due = -1
 	var best := AHEAD_SECONDS
 	var unseen := INF   # until he comes to one that can be walked and does not stand
-	for i in world_chunks.size():
+	for i in _chunks_near(p):
 		if _chunk_bad.has(i) or _chunk_dist(world_chunks[i], p) > CHUNK_NEAR or (_chunks.has(i) and _grid_under(i)):
 			continue
 		var t := _arrival(world_chunks[i], p)
