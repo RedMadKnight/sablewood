@@ -1196,7 +1196,18 @@ static func join_masks(chunks: Array, deep := 4.0) -> int:
 					var c0 := from + 32.0 * cell
 					var ra := _openings(a, along_x, true, c0)
 					var rb := _openings(b, along_x, false, c0)
-					if ra.is_empty() or rb.is_empty() or ra.any(func(x): return rb.any(func(y): return minf(x.y, y.y) - maxf(x.x, y.x) >= SEAM_MEET)):
+					if ra.is_empty() or rb.is_empty():
+						continue
+					var meet := false
+					for x in ra:
+						for y in rb:
+							if minf(x.y, y.y) - maxf(x.x, y.x) >= SEAM_MEET:
+								meet = true
+								# OURS: a map may fade out in the last metre before its own exit (the shore room of the Temple of
+								# the Deathspeaker, 814010, at y-: 41 of 255 there, 150 beside it): as deep as an opening is looked for, it is one
+								_open_strip(a, along_x, true, maxf(x.x, y.x), minf(x.y, y.y), SEAM_LOOK)
+								_open_strip(b, along_x, false, maxf(x.x, y.x), minf(x.y, y.y), SEAM_LOOK)
+					if meet:
 						continue
 					var best := []
 					for x in ra:

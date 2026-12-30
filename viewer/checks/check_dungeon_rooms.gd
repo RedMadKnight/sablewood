@@ -7,7 +7,8 @@ const SEEDS := [1, 2, 3]
 # world -> [quests, [the tile he comes in by, -1: any], [the tile he leaves by, -1: none], how many tiles at least]
 const CASES := {
 	522988: [[553271, 553237], 920739, -1, 3], 522993: [[532967], -1, 490265, 10], 480669: [[485695], 402971, -1, 5],
-	551995: [[574680], 412822, -1, 5], 594267: [[605054], 142830, -1, 5], 587909: [[567862, 588362], 142830, -1, 5], 479002: [[480289], -1, -1, 5]}
+	551995: [[574680], 412822, -1, 5], 594267: [[605054], 142830, -1, 5], 587909: [[567862, 588362], 142830, -1, 5], 479002: [[480289], -1, -1, 5],
+	600761: [[600410, 600412], 814010, -1, 15]}      # the three Echoes of the Temple of the Deathspeaker (814014:20, 1259677:1, 1259676:1)
 # a world with several starts -> [the quests, the set and number of the start named 172 (world_gates.gd PLAIN_START)]
 const NAMED := {585726: [[693947], 754296, 18], 536091: [[549147], -1, -1], 583825: [[577819], -1, -1]}
 var _fails := 0
@@ -30,6 +31,7 @@ func _run() -> void:
 		print("check: FAIL <game folder> <definitions.json>")
 		quit(1)
 		return
+	root.get_node("Game").storage = s      # (scenes.gd reads the masks through it: without it the ways were looked for on no mask at all)
 	var Gates = load("res://viewer/world_gates.gd")
 	var HeroWay = load("res://viewer/hero_way.gd")
 	var view = load("res://viewer/scenes.gd").new()
@@ -57,6 +59,7 @@ func _run() -> void:
 			_say(far == ([] if int(cases[w][2]) < 0 else [int(cases[w][2])]) and not (first in far), "%s: the way out on the far side: %s" % [name, far])
 			var mine: Array = d.chunks.map(func(c): return (c as Dictionary).duplicate())
 			view._walk_masks(mine, mine.map(func(c): var l: Dictionary = s.scene_layout(int(c.scene)); return {"name": l.get("name", ""), "tile": l.get("tile"), "grid": l.get("grid", 96.0), "chunk": c}))
+			_say(mine.any(func(c): return c.get("mask") is PackedByteArray), "%s: the tiles have their masks" % name)
 			s.nav_build(mine, PackedInt32Array())
 			var goals := {}
 			for k in d.markers:

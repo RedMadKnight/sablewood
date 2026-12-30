@@ -1578,6 +1578,31 @@ static void test_nav_low_beam() {   // W6u2: a floor beam (eNavBehavior 0) that 
 	CHECK(top(1.4f, false) == 2 && top(1.4f, true) == 2);
 }
 
+static void test_nav_yielding_plate() {   // W6z: a level plate nothing is drawn of, told to leave the ways alone, over stairs
+	using namespace game;
+	auto plate = [](float z) {
+		CollisionMesh m;
+		m.vertices = {{0, 0, z}, {4, 0, z}, {0, 4, z}, {4, 4, z}};
+		m.triangles = {{0, 1, 2}, {1, 3, 2}};
+		m.game_flags = {0, 0};
+		return std::vector<CollisionMesh>{m};
+	};
+	auto stands = [&](float ground, bool yields, int z) {
+		const auto low = plate(ground), high = plate(1.5f);
+		NavGrid g;
+		NavGrid::Laying under, l;
+		CHECK(g.begin_obstacles_placed(under, low, {0, 0, 0}, {0, 0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0, 1}));
+		g.lay(under);
+		CHECK(g.begin_obstacles_placed(l, high, {0, 0, 0}, {0, 0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0, 1}));
+		l.helper = true, l.yields = yields;
+		g.lay(l);
+		return g.standable(3, 3, z);
+	};
+	CHECK(stands(1.0f, false, 3) && !stands(1.0f, true, 3) && stands(1.0f, true, 2));   // a step under it: the step is the floor
+	CHECK(!stands(0.5f, false, 3) && !stands(0.5f, true, 3));                              // more than a step: as before
+	CHECK(stands(-9.0f, true, 3));                                                         // over nothing it is the floor
+}
+
 static void test_nav_links() {
 	game::NavCell c;
 	c.id = 0x80800800u, c.level = 0x80;
@@ -2201,6 +2226,7 @@ int main() {
 		test_box_holds();
 		test_nav_build();
 		test_nav_low_beam();
+	test_nav_yielding_plate();
 		test_nav_links();
 		test_vat_turn();
 		test_vat_soft();

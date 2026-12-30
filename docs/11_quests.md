@@ -221,7 +221,7 @@ An objective (an element of `arCallbacks`) has:
 
 **Ways out behind a designers' variable.** OURS: a portal's `snoPhasingVisibilityCondition` may ask for a variable the server sets (`GameVariableIsSetSubcondition`: condition 977163 of portal 341 in marker set 1017192, the way out of the vision of Sescheron). Such a way out stands open, and its conditions hold, while the quest's phase leads to the world it goes to.
 
-**Living barricades.** A monster's record whose collision is a box (`eType` 1, `eCollisionShape` 2, `eNavBehavior` 1: 1005874, 976098) shuts the way until it has no life left: it is neither walked through nor evaded through.
+**Living barricades.** A monster's record whose collision is a box (`eType` 1, `eCollisionShape` 2, `eNavBehavior` 1: 1005874, 976098) shuts the way until it has no life left: it is neither walked through nor evaded through. The pillar of the Temple of the Deathspeaker (1250766, box 2.6 x 3.6 m) is one: it stands in the only way through its hall (tile 952268), and on some layouts (seed 1) the way to two of the three Echoes leads there; on others it does not. A blow opens the way; its fall lays no floor in our walk grid, where the rubble under it is walked on already. HYPOTHESIS: the small quest beside it (1254475, event 0 of the pillar) opens the four invisible doors of its group (`0x08886ec2`, prefab 1254477); ours do not stand, so nothing waits for them.
 
 **Event types.** 81 values of `eEventType` are used. Their names are not in the client files we read; the meanings below come from the filters each one carries (HYPOTHESIS):
 

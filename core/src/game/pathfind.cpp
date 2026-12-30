@@ -122,7 +122,7 @@ bool NavGrid::lay(Laying &l, const std::function<bool()> &enough) {
 						// a level plate only: ramps laid over stairs are what one walks on
 						if (l.helper && nz / nl > 0.99f) {
 							bool under = false;
-							for (int z = g - 1 - climb_; z > g - 1 - headroom_ && !under; --z) under = standable(x, y, z);
+							for (int z = l.yields ? g - 1 : g - 1 - climb_; z > g - 1 - headroom_ && !under; --z) under = standable(x, y, z);
 							if (under) continue;
 						}
 						auto &col = near.at(*this, x, y);
