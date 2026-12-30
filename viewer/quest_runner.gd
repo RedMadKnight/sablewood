@@ -409,7 +409,7 @@ func _tokens(text: String, cb: Dictionary) -> String:
 		# as game.gd shown_text: without the grammar tags a name starts with ("[ms]") and the markup
 		var n: String = String(storage.text(_sno(t), "Name")) if _sno(t) > 0 else ""
 		names.append(GameText.plain(RegEx.create_from_string("^(\\[[A-Za-z0-9]{1,4}\\])+").sub(n, "")))
-	var re := RegEx.create_from_string("\\{[A-Z][A-Z0-9_]*\\}")
+	var re := RegEx.create_from_string("\\{[A-Z][A-Z0-9_]*(:[^}]*)?\\}")      # ({ITEM:QST_Hawe_Verge3_Spell_Material} names its record too: 589390)
 	var out := ""
 	var at := 0
 	var i := 0
@@ -417,9 +417,20 @@ func _tokens(text: String, cb: Dictionary) -> String:
 		out += text.substr(at, m.get_start() - at)
 		if i < names.size():
 			out += String(names[i])
+		elif m.get_string(1) != "":      # (no token beside it: by the name written there)
+			var named: int = _item_named(m.get_string(1).trim_prefix(":"))
+			out += GameText.plain(String(storage.text(named, "Name"))) if named > 0 else ""
 		i += 1
 		at = m.get_end()
 	return (out + text.substr(at)).strip_edges()
+
+
+# The item of a name among those the quest says it names (arAllReferencedItems), or -1.
+func _item_named(name: String) -> int:
+	for t in (quest.get("arAllReferencedItems") if quest is Dictionary and quest.get("arAllReferencedItems") is Array else []):
+		if t is Dictionary and String(t.get("name", "")) == name:
+			return _sno(t)
+	return -1
 
 
 # A quest may end as its last talk begins (event 10 in a closing phase: 602299, phase 111). Its talk is heard to the end
@@ -517,12 +528,14 @@ func _enter(uid: int) -> void:
 # The phase's walk target, its marks and the places of its talks and interactions. Asked again when places by group
 # have been found (_look_for_groups).
 var _led_now = null
+var _target_aside := false      # the target is a mark that leads nowhere on, while the phase waits for another world
 func _find_target(uid: int, led_to) -> void:
 	# the phase's walk target: a marker of a linked set's callback, else of any
 	if target != Vector3.INF:
 		last_target = target
 	target = Vector3.INF
 	target_key = ""
+	_target_aside = false
 	# (first of those that still wait for something: the second of the three growths of 875681 phase 0 once the first fell)
 	for pick in [[true, true], [false, true], [true, false], [false, false]]:
 		if target_key != "":
@@ -541,6 +554,9 @@ func _find_target(uid: int, led_to) -> void:
 				if mk != "" and markers.has(mk):
 					target_key = mk
 					target = markers[mk].position
+					# (a mark that leads nowhere on, where Taisa says a word on the way, gives way to the way into the world the
+					# phase waits for, once that is known: 589546, phase 118)
+					_target_aside = not pick[0] and _wanted_world(uid) > 0
 					# the callback names the world its marker stands in (snoWorld; null for one
 					# in a place entered from here, a cellar): hero.gd walks towards a target of
 					# the world in play whose chunk is not read yet
@@ -2554,7 +2570,7 @@ func world_ahead() -> int:
 ## The ways into other worlds read as the hero walks: a phase that waits for a world entered (event 49) leads to the
 ## one of that world.
 func portals_known(ways: Array) -> void:
-	if not phases.has(current) or not (_target_kept or target == Vector3.INF):
+	if not phases.has(current) or not (_target_kept or target == Vector3.INF or _target_aside):
 		return
 	var w := world_ahead()
 	if w <= 0:
@@ -2562,6 +2578,8 @@ func portals_known(ways: Array) -> void:
 	for p in ways:
 		if int(p.world) == w:
 			_target_kept = false
+			_target_aside = false
+			target_key = ""
 			target = p.position
 			print("quest: the way into world %d the phase waits for lies at %s" % [w, target.snapped(Vector3.ONE * 0.1)])
 			return
@@ -2840,7 +2858,7 @@ func _on_interacted(a: Dictionary) -> void:
 				var mk := _marker_of(cb)
 				if not (int(mm.get("eEventType", -1)) in USES) or not stands_at(a, mk) or not allowed(cb):
 					continue
-				if int(counts.get(int(cb.dwUID), 0)) == 0:
+				if int(counts.get(int(cb.dwUID), 0)) < maxi(1, int(cb.get("nNeeded", 1))):      # (a wheel to be turned three times: 589392, phase 108)
 					print("quest: the player interacted with %s" % String(markers[mk].name))
 					_hand_items()
 					_post(int(mm.eEventType), {"actor": _actor_of(cb), "marker": mk, "groups": _place_groups(cb)})
