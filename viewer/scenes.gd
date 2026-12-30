@@ -2526,15 +2526,21 @@ func _ground_tick() -> void:
 			return
 		Pool.take(_ground_task)
 		_ground_task = -1
+		var tk := Time.get_ticks_usec()
 		_ground_take()
+		Game.part("the ground: what was read put down", tk)
 	if world == null or hero == null or world_chunks.is_empty() or chunks_hold or not GROUND_READER:
 		return
 	var p := Vector2(hero.position.x, hero.position.y)
 	for i in _grounds.keys():
 		if _chunk_dist(world_chunks[i], p) > CHUNK_FAR and not (_chunk_reading and int(_chunk_job.get("index", -1)) == i):
+			var tg := Time.get_ticks_usec()
 			_ground_free(i)
+			Game.part("the ground: one left behind", tg)
 		elif not _grounds[i].handed and OBJECTS_EARLY and backdrop.is_empty() and _chunk_wanted(i, p):
+			var th := Time.get_ticks_usec()
 			_ground_objects(_grounds[i])
+			Game.part("the ground: its objects handed over", th)
 	var best := -1
 	var best_t := INF
 	for i in _chunks_near(p):
