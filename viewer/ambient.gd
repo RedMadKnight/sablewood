@@ -875,14 +875,16 @@ func _apart_of(a: Dictionary, clips: Dictionary) -> void:
 		a["thrown_at"] = clips.thrown_at
 	if Thrown.has_any(clips.get("deaths", {}), clips.get("open_thrown", [])):
 		a["apart"] = true
+		_can_part.append(a)
 
 
 func _apart_tick(dt: float) -> void:
 	_apart_t -= dt
 	if _apart_t <= 0.0:
 		_apart_t = APART_EVERY
-		for a in actors:
-			if a.has("apart") and not a.has("ready") and not a.get("dead", false) and not a.get("opened", false) and _apart_soon(a):
+		_can_part = _can_part.filter(func(a): return is_instance_valid(a.node))
+		for a in _can_part:
+			if not a.has("ready") and not a.get("dead", false) and not a.get("opened", false) and _apart_soon(a):
 				_ask_apart(a)
 	if _apart_wait.is_empty() or _apart_reading:
 		return
@@ -1628,6 +1630,7 @@ func _cloth_on(a: Dictionary, skel: Skeleton3D, pieces: Array) -> void:
 		skel.add_child(m)
 		if not a.has("cloth"):
 			a["cloth"] = []
+			_clothed.append(a)
 		a.cloth.append(m)
 
 
@@ -1637,6 +1640,10 @@ func _cloth_on(a: Dictionary, skel: Skeleton3D, pieces: Array) -> void:
 # the death's clip has the body). One put elsewhere in a frame (over a metre: OURS) begins anew where it stands.
 const CLOTH_JUMP := 1.0
 var _cloth_look := 0.0
+# Those with cloth, and those that can come apart (_apart_of): kept by themselves, the thousands of plain things of a part of
+# the world were gone through for them twice a second, 80 ms of a frame in Hell.
+var _clothed := []
+var _can_part := []
 var _cloth_live := {}      # node -> {a, on, at}: those whose cloth moves or is on its way to rest
 func _cloth_tick(dt: float) -> void:
 	_cloth_look -= dt
@@ -1645,8 +1652,9 @@ func _cloth_tick(dt: float) -> void:
 		var within := Rules.num("world.cloth_within", 20.0)
 		var close := []
 		if hero != null and is_instance_valid(hero):
-			for a in actors:
-				if a.has("cloth") and not a.get("dead", false) and is_instance_valid(a.node) and (a.node as Node3D).is_visible_in_tree():
+			_clothed = _clothed.filter(func(a): return is_instance_valid(a.node))
+			for a in _clothed:
+				if not a.get("dead", false) and (a.node as Node3D).is_visible_in_tree():
 					var far: float = (a.node as Node3D).position.distance_to(hero.position)
 					if far < within:
 						close.append([far, a])
