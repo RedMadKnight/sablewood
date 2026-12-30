@@ -87,6 +87,38 @@ func _within_reach(v) -> void:
 	hero.free()
 
 
+# The spawners' monsters are read ahead one a job, and not while the ground has its turn.
+class Spawners extends View:
+	var jobs := []
+	var ground := true
+	func _ground_has_turn() -> bool: return ground
+	func warm_actors(actors: Array) -> bool:
+		jobs.append(actors)
+		for a in actors: _amb_clips[a] = {}
+		return true
+
+
+func _spawners() -> void:
+	var v := Spawners.new()
+	v.no_ambient = true
+	add_child(v)
+	v.set_process(false)
+	var made: bool = v.world == null
+	if made: v.world = Node3D.new()
+	v._amb_clips[62] = {}
+	v.spawn_ahead = [60, 61, 62, 0, 63]
+	v.warm_spawners()
+	var held: bool = v.jobs.is_empty()
+	v.ground = false
+	v.warm_spawners()      # (a second call ends the first: nobody is read twice)
+	await get_tree().create_timer(1.6).timeout
+	_say(held and v.jobs == [[60], [61], [63]], "the spawners' monsters one a job, after the ground's turn: %s" % str(v.jobs))
+	if made:
+		v.world.free()
+		v.world = null
+	v.free()
+
+
 func _ready() -> void:
 	var Prologue = load("res://viewer/prologue.gd")
 	var store := Store.new()
@@ -123,6 +155,7 @@ func _ready() -> void:
 	Rules._own["load.layers_later"] = false
 	_say(v._later_actors(layout).is_empty(), "without the rule all stand at the start")
 	_within_reach(v)
+	await _spawners()
 	await _animations(v, true)
 	await _animations(v, false)
 	# the view goes while they are made

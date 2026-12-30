@@ -6156,6 +6156,7 @@ const Mounts = preload("res://viewer/mounts.gd")
 # ours: how many times a read ahead waits a second for the worker
 var WARM_TRIES: int:
 	get: return Rules.whole("load.warm_tries", 20)
+const WARM_GAP := 0.1          # ours, s: between two of them, so that others get the worker
 var _placed: Node3D = null      # holds the actors put down in play (scene space)
 
 
@@ -6271,14 +6272,31 @@ func warm_now(actors: Array) -> void:
 
 
 ## The loaded layers' spawners: their monsters read ahead (the caller picks a quiet moment: the
-## worker is shared). Tried again each second while the worker is busy.
-func warm_spawners(tries := -1) -> void:
-	if tries < 0:
-		tries = WARM_TRIES
+## worker is shared), one a job. All in one held the worker for 77 s of a first visit's walk of 150 (nothing of them on the
+## disk yet): no chunk and no walk grid was read, and he ran over ground without either. The ground's turn goes first
+## (_ground_has_turn). A busy worker is asked again each second, WARM_TRIES times in a row.
+var _warm_run := 0             # a new call ends the one under way
+func warm_spawners() -> void:
 	if spawn_ahead.is_empty() or world == null or "--check-no-warm" in OS.get_cmdline_user_args():
 		return
-	if not warm_actors(spawn_ahead) and tries > 0:
-		get_tree().create_timer(1.0).timeout.connect(warm_spawners.bind(tries - 1))
+	_warm_run += 1
+	_warm_next(_warm_run, spawn_ahead.duplicate(), WARM_TRIES)
+
+
+func _warm_next(run: int, left: Array, tries: int) -> void:
+	if run != _warm_run or world == null or not is_inside_tree():
+		return
+	while not left.is_empty() and (int(left[0]) <= 0 or _amb_clips.has(int(left[0]))):
+		left.pop_front()
+	if left.is_empty():
+		return
+	var ground := _ground_has_turn()
+	if not ground and warm_actors([left[0]]):
+		_ground_turn = true
+		left.pop_front()
+		get_tree().create_timer(WARM_GAP).timeout.connect(_warm_next.bind(run, left, WARM_TRIES))
+	elif ground or tries > 0:
+		get_tree().create_timer(1.0).timeout.connect(_warm_next.bind(run, left, tries if ground else tries - 1))
 
 
 ## Puts actors down in the world in play, each with its model and clips, alive as the layouts'
