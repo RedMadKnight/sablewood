@@ -1650,6 +1650,14 @@ static void test_nav_links() {
 	// someone set down on the shelf stands beside it; where the shelf is all there is, nowhere
 	CHECK(h.snap({12.25f, 12.25f, 3}, to, 6) && to[2] == 6 && h.settle({12.25f, 12.25f, 3}, to, 6) && to[2] == 4);
 	CHECK(!h.settle({12.25f, 12.25f, 3}, to, 1));
+	// a boss's door that stands in his hall, 4 m behind what shuts it: its way begins on the near side, not in the hall
+	game::NavGrid door(cells);
+	l.kind = game::TRAVERSAL_BOSS_DOOR, l.way = {{18.3f, 18.3f, 2}, {21.3f, 21.3f, 2}};
+	CHECK(door.link_ends(l, from, to) && from[0] + from[1] < 60 && to[0] == 42 && to[1] == 42);
+	door.add_link(l);
+	CHECK(!door.find_path(a, b, 2000000, 0, nullptr, &over).empty() && over.size() == 1);
+	l.way = {{27.3f, 27.3f, 2}, {25.3f, 25.3f, 2}};   // the near side is too far off
+	CHECK(!door.link_ends(l, from, to));
 }
 
 // M18c: a piece's turn from its texel. The leaves of the gate 1247414 in the last frame, and the identity.
@@ -1953,6 +1961,10 @@ static void test_nav_pieces() {
 		CHECK(game::condition_told(two).size() == 7 && game::condition_from(game::condition_told(two)) == two);
 		CHECK(game::condition_from({486212}) == 486212 && game::condition_from({game::CONDITION_BOTH, 5}) == 0 && game::condition_from({}) == 0);
 		CHECK(game::foe_watched(787432, 13) && !game::foe_watched(787432, 14));
+		// "counted" is the other way about
+		const int32_t counted = game::condition_counted(787432, 13);
+		CHECK(counted != stands);
+		CHECK(game::condition_from(game::condition_told(counted)) == counted);
 		auto k = *first.made[0];
 		k.conditions[two] = false;
 		auto b = game::nav_part_bytes(k);
@@ -2155,6 +2167,48 @@ static void test_dungeon_rooms() {
 			std::vector<Tile> bare(two.begin(), two.end() - 2);
 			Layout b = Generator(bare, Params()).run(seed);
 			CHECK(b.ok && b.seams == 2);   // (one meeting, counted from both sides)
+		}
+	}
+	// three sets that the dungeon's own rooms ask for, two of them of one kind, and a tile that joins two along x alone, the
+	// swamp short of corridors (587909): the sets meet once without a tile made for it at the least, twice at the most here,
+	// and nowhere are they mixed
+	{
+		std::vector<Tile> three;
+		auto put = [&](int32_t id, int mask, Role role, int32_t set, bool must = false) {
+			Tile t;
+			t.id = id, t.name = "z" + std::to_string(id), t.mask = mask, t.role = role, t.pool = must ? id : set, t.set = set, t.must = must;
+			t.kind = set == 3 ? 9 : 7;   // (1 and 2: a crypt and a flooded crypt; 3: a swamp)
+			three.push_back(t);
+		};
+		for (int m = 1; m < 16; ++m) put(100 + m, m, Role::Filler, 1), put(200 + m, m, Role::Filler, 2);
+		for (int m : {1, 2, 5, 6, 8, 9, 10, 12, 13, 14, 15}) put(300 + m, m, Role::Filler, 3);
+		for (int m : {1, 2, 4, 8}) put(400 + m, m, Role::Entrance, 1);
+		put(500, 2, Role::Poi, 1, true), put(501, 10, Role::Poi, 2, true), put(502, 2, Role::Poi, 3, true);
+		put(600, 3, Role::Filler, 0);
+		three.back().joins = true, three.back().kind = 0;
+		three.back().exit_set = {2, 3, 0, 0};
+		Params q;
+		q.rooms = {{500, 0, 0, 1}, {310, 0, 0, 2}, {502, 0, 0, 3}};
+		need_tiles(three, {310});
+		CHECK(Generator(three, q).least_seams() == 1);
+		for (uint64_t seed = 1; seed <= 12; ++seed) {
+			Layout l = Generator(three, q).run(seed);
+			std::set<int> stand;
+			for (auto &pl : l.placed) stand.insert(pl.variant);
+			CHECK(l.ok && l.bad_joints == 0 && l.open_exits == 0 && stand.size() == 4);
+			CHECK(l.seams <= 4 && l.strange <= l.seams);
+			for (auto &n : l.notes) CHECK(n != "sets mixed");
+			Params off = q;
+			off.share_out = false;   // (the rule turned off: as it was, more meetings)
+			CHECK(Generator(three, off).run(seed).seams >= l.seams);
+		}
+		// with tiles for the other two as well no such meeting has to be
+		put(601, 12, Role::Filler, 0), three.back().joins = true, three.back().exit_set = {0, 0, 1, 2};
+		put(602, 3, Role::Filler, 0), three.back().joins = true, three.back().exit_set = {1, 2, 0, 0};
+		CHECK(Generator(three, q).least_seams() == 0);
+		for (uint64_t seed = 1; seed <= 12; ++seed) {
+			Layout l = Generator(three, q).run(seed);
+			CHECK(l.ok && l.bad_joints == 0 && l.open_exits == 0 && l.seams <= 4);
 		}
 	}
 	CHECK(sw::game::scene_sno(sw::game::scene_variant(613442, 2)) == 613442 && sw::game::variant_of(sw::game::scene_variant(613442, 2)) == 2);

@@ -6,7 +6,7 @@ const QUEST := 535877
 const LAYER := 752705
 const WORLD := 69068
 const SUBZONE := 486700        # Scos_Hills
-const PARTS := 7
+const PARTS := 8
 var passed := 0
 var failed := 0
 var ended := 0
@@ -72,8 +72,43 @@ func _init() -> void:
 	_saved()
 	_airidah()
 	_roots()
+	_boss_door()
 	print("check: %d passed, %d failed, %d of %d parts ended" % [passed, failed, ended, PARTS])
 	quit(1 if failed > 0 or ended != PARTS else 0)
+
+
+# The hall of Duriel (999342 phase 22, docs/09 W6v2): bars baked into the scene shut the corridor to it, and the records know a
+# boss's door behind them.
+func _boss_door() -> void:
+	const HALL := 792353
+	var trigger := Vector3(169, -534, 20)
+	var duriel := Vector3(139.3, -525.4, 19.3)
+	var rec = JSON.parse_string(st.record_json(HALL))
+	var of: Dictionary = Barriers.boss_doors_of(rec)
+	_say(of.keys() == [2, 1141] and int(of[2].start) == 19 and int(of[1141].start) == 1142, "the hall's two doors and the starts within: %s" % [of])
+	_say(Barriers.boss_doors_of({"tMarkerSet": Barriers.marks_of(rec)}) == of, "what is kept of a set's record tells them as well")
+	var chunks: Array = st.world_layout(WORLD).get("chunks", []).filter(func(c): return Rect2(c.position.x, c.position.y, 96, 96).grow(40).has_point(Vector2(150, -527)))
+	var doors := {}
+	for id in of:
+		for m in rec.tMarkerSet:
+			if int(m.nID) == int(of[id].start):
+				doors["%d:%d" % [HALL, id]] = {"at": Vector3(m.transform.wp[0], m.transform.wp[1], m.transform.wp[2]), "far": of[id].far}
+	st.set_quest_progress({999342: [2, 22]})
+	st.nav_build(chunks, PackedInt32Array([HALL]))
+	var from = st.nav_stand(trigger, 6)
+	var way := func(a, b) -> Dictionary: return st.nav_search(a, b, 3.0, true)
+	_say(from != null and (way.call(from, duriel).path as PackedVector3Array).is_empty(), "no way from the trigger to him while the door is shut")
+	var key: String = Barriers.door_in(st, from, duriel, doors, 3.0, 8.0)
+	_say(key == "%d:2" % HALL, "the door that lets him in: %s" % key)
+	_say(Barriers.door_in(st, from, from + Vector3(1, 0, 0), doors, 3.0, 8.0) == "", "none is opened for a goal he walks to")
+	st.set_quest_progress({999342: [2, 22], HALL: [0, -1, {2: 1}]})
+	_say(st.nav_stale(), "the walk grid is to be laid anew")
+	st.nav_build(chunks, PackedInt32Array([HALL]))
+	var got: Dictionary = way.call(from, duriel)
+	var over: Array = got.get("crossings", [])
+	_say(not got.path.is_empty() and over.size() == 1 and int(over[0].kind) == 8, "the way leads through it: %s" % [over.map(func(c): return [c.from, c.to])])
+	_say(st.nav_links().size() == 1, "the other door stays shut")
+	ended += 1
 
 
 func _names() -> void:

@@ -51,6 +51,8 @@ const int32_t CONDITION_BOTH = 0x40000000;
 int32_t condition_and(int32_t a, int32_t b);
 // W3g. "The foe of this marker still stands", such an id too. It has fallen when the progress counts it: counts[set][marker].
 int32_t condition_stands(int32_t marker_set, int32_t marker);
+// W6v2. The other way about: "this marker has been counted", for what is there from then on.
+int32_t condition_counted(int32_t marker_set, int32_t marker);
 // What such an id stands for, as numbers another process understands (any other id: itself alone), and an id for them
 // here. condition_from gives 0 for what is no such list.
 std::vector<int32_t> condition_told(int32_t id);

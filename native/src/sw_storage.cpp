@@ -1716,7 +1716,7 @@ Dictionary SwStorage::renamed_layers() {
 	return d;
 }
 
-Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimeter, int mask_open, float rise_min, const PackedInt32Array &must, const PackedInt32Array &beside) {
+Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimeter, int mask_open, float rise_min, const PackedInt32Array &must, const PackedInt32Array &beside, bool sets_apart) {
 	Dictionary d;
 	auto s = sno();
 	if (!s || !defs_ || !storage_) {
@@ -1747,6 +1747,7 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 				if (r.variant == beside[i]) r.beside.push_back({beside[i + 1], beside[i + 2]});
 		sw::dungeon::need_tiles(pools.tiles, need);
 		if (length > 0) p.main_length = length;
+		p.share_out = sets_apart;
 		auto l = sw::dungeon::Generator(pools.tiles, p).run(uint64_t(seed));
 		auto e = s->toc().by_id(id);
 		d["name"] = S(e ? e->name : std::to_string(id));
@@ -3317,7 +3318,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("worker_reads", "on"), &SwStorage::worker_reads);
 	ClassDB::bind_method(D_METHOD("foreign_reads"), &SwStorage::foreign_reads);
 	ClassDB::bind_method(D_METHOD("world_layout", "id"), &SwStorage::world_layout);
-	ClassDB::bind_method(D_METHOD("dungeon_layout", "id", "seed", "length", "perimeter", "mask_open", "rise_min", "must", "beside"), &SwStorage::dungeon_layout, DEFVAL(77), DEFVAL(2.0f), DEFVAL(PackedInt32Array()), DEFVAL(PackedInt32Array()));
+	ClassDB::bind_method(D_METHOD("dungeon_layout", "id", "seed", "length", "perimeter", "mask_open", "rise_min", "must", "beside", "sets_apart"), &SwStorage::dungeon_layout, DEFVAL(77), DEFVAL(2.0f), DEFVAL(PackedInt32Array()), DEFVAL(PackedInt32Array()), DEFVAL(true));
 	ClassDB::bind_method(D_METHOD("set_texture_max_size", "size"), &SwStorage::set_texture_max_size);
 	ClassDB::bind_method(D_METHOD("set_hair_color", "id"), &SwStorage::set_hair_color);
 	ClassDB::bind_method(D_METHOD("dyes"), &SwStorage::dyes);

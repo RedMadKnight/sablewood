@@ -20,6 +20,9 @@ namespace sw::game {
 
 struct SceneTerrain;
 
+// W6v2. A kind of our own beside eTraversalType's (0 to 7): the door of a boss's hall.
+constexpr int TRAVERSAL_BOSS_DOOR = 8;
+
 // W6v. A traversal in the world (SceneTraversal): from the first place of `way` to the last, no other way about.
 struct NavLink {
 	int kind = -1;
@@ -194,6 +197,10 @@ public:
 	// The top of the very heap one crawls under stands nearer to the gizmo than the ground before it does, and leads
 	// nowhere. Where none leads on, the nearest in height.
 	static constexpr size_t LINK_ROOM = 400;
+	// W6v2. A boss's door may stand behind the bars that shut his hall (Duriel's, 5 m). Ours: it begins at the nearest place
+	// up to DOOR_REACH columns off from which one does not walk to its other end within DOOR_ROUND columns of it.
+	static constexpr int DOOR_REACH = 16, DOOR_ROUND = 60;
+	bool door_ends(const NavLink &l, std::array<int, 3> &from, std::array<int, 3> &to) const;
 	void add_link(const NavLink &l) { links_.push_back(l), stands_all_ = false; }
 	const std::vector<NavLink> &links() const { return links_; }
 	bool link_ends(const NavLink &l, std::array<int, 3> &from, std::array<int, 3> &to) const;

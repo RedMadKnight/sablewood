@@ -8,6 +8,9 @@ extends Node
 # - OURS, where nothing is linked to it (533376:398, linked to its own fog): the quest's present goal lies behind it: no way
 #   leads from the hero to the goal, but one leads from him to the barrier, and one from the goal to its other side. The walk
 #   grid is cut by the minimap's mask, so both hold only where the game's map shows ground up to the barrier.
+# The door of a boss's hall too (docs/09 W6v2): the server stands it where a marker of spawn type OpenWorld_Boss_DoorClicky lies,
+# linked to a start location within. OURS (world.boss_doors): it opens, for good, when the present goal is walked to from that
+# start, not from where the hero is, and he can come up to it. The records name no moment; so it is the phase that asks for it.
 # One the quest names is left to the quest. The breakable at the place (the roots, 789774) stays for the hero to break; its
 # prefab goes with it (`fell`).
 
@@ -16,12 +19,15 @@ const HeroWay = preload("res://viewer/hero_way.gd")
 
 const DOOR := 0          # eGizmoType
 const CONTAINER := 23
+const BOSS_DOOR := 0xc2cb6202    # gbidSpawnLocType "OpenWorld_Boss_DoorClicky"
+const START := 20        # eGizmoType of a start location
 const RISE := 4.0        # m, OURS: a way ends beside a barrier when no farther over or under it than this
 
 var play = null          # the prologue
 var _wait := 0.0
 var _sets := {}          # marker set -> barriers_of
 var _marks := {}         # marker set -> its markers that may matter: doors, breakables, those with links
+var _halls := {}         # marker set -> boss_doors_of
 var _told := {}          # marker set -> how many of them stood by a condition of their own when `_sets` was made
 var _asking := false
 var _shut := []          # what the last look found: [quest, phase, the barriers' keys]
@@ -68,6 +74,50 @@ static func barriers_of(record, set_id: int, storage) -> Dictionary:
 			out.openers[id] = to
 		_join(out.doors, to + ([id] if out.doors.has(id) else []))
 	return out
+
+
+## The doors of the bosses' halls of a set: marker -> {"start": the start's marker within, "far": m between the two}.
+static func boss_doors_of(record) -> Dictionary:
+	var out := {}
+	var marks: Array = record.get("tMarkerSet", []) if record is Dictionary else []
+	var place := func(m) -> Vector3:
+		var p: Array = m.transform.wp
+		return Vector3(p[0], p[1], p[2])
+	for m in marks:
+		var base = m.get("ptBase") if m is Dictionary else null
+		if not (base is Array) or base.is_empty() or not (base[0] is Dictionary) or not (m.get("ptMarkerLinks") is Array) or not is_boss_door(base[0]):
+			continue
+		var to: Array = m.ptMarkerLinks.map(func(l): return int(l.get("nMarkerID", -1)) if l is Dictionary else -1)
+		for o in marks:
+			var b = o.get("ptBase") if o is Dictionary and int(o.get("nID", -1)) in to else null
+			if b is Array and not b.is_empty() and b[0] is Dictionary and int(b[0].get("eGizmoType", -1)) == START:
+				out[int(m.nID)] = {"start": int(o.nID), "far": place.call(m).distance_to(place.call(o))}
+				break
+	return out
+
+
+static func is_boss_door(base: Dictionary) -> bool:
+	var kind = base.get("gbidSpawnLocType")
+	return kind != null and (String(kind).hex_to_int() if kind is String else int(kind)) == BOSS_DOOR
+
+
+## The boss's door that lets one from `from` in to the goal `to`: its key, "" when none does or a way leads there anyhow.
+## `doors`: key -> {"at": its start within, "far"}. `near`, `beside` as in between().
+static func door_in(storage, from: Vector3, to: Vector3, doors: Dictionary, near: float, beside: float) -> String:
+	if doors.is_empty() or not (HeroWay.search(storage, from, to, near, true).path as PackedVector3Array).is_empty():
+		return ""
+	var best := ""
+	var best_far := INF
+	for k in doors:
+		var d: Dictionary = doors[k]
+		var on: PackedVector3Array = HeroWay.search(storage, d.at, to, near, true).path
+		if on.is_empty():
+			continue
+		var up: PackedVector3Array = HeroWay.search(storage, from, d.at, beside + d.far, true).path
+		if not up.is_empty() and absf(up[-1].z - d.at.z) <= RISE and on[0].distance_to(on[-1]) < best_far:
+			best_far = on[0].distance_to(on[-1])
+			best = k
+	return best
 
 
 static func _join(doors: Dictionary, ids: Array) -> void:
@@ -151,17 +201,20 @@ func _process(dt: float) -> void:
 	if to == Vector3.INF or (int(r.target_world) > 0 and int(r.target_world) != int(r.world)):
 		return
 	var stand := _standing(r)
-	if stand.is_empty():
+	var doors := _boss_doors(r)
+	if stand.is_empty() and doors.is_empty():
 		return
 	var from: Vector3 = view.hero.position
 	var st = Game.storage
 	var near := Rules.num("world.barrier_goal_near", 3.0)
 	var beside := Rules.num("world.barrier_beside", 8.0)
 	var wide := Rules.num("world.barrier_wide", 6.0)
-	_asking = Game.run(func(): return between(st, from, to, stand, near, beside),
+	_asking = Game.run(func():
+			var key := between(st, from, to, stand, near, beside)
+			return key if key != "" else door_in(st, from, to, doors, near, beside),
 		func(key):
 			_asking = false
-			var keys: Array = together(key, stand, _sets, wide) if key != "" else []
+			var keys: Array = [] if key == "" else [key] if doors.has(key) else together(key, stand, _sets, wide)
 			var found := of + [keys]
 			# (twice the same: a way may be missing for a moment)
 			if not keys.is_empty() and found == _shut and is_instance_valid(play) and play.runner != null and is_instance_valid(play.runner) and play.runner.current == of[1]:
@@ -178,7 +231,7 @@ static func marks_of(record) -> Array:
 			return false
 		var base = m.get("ptBase")
 		return (m.get("ptMarkerLinks") is Array and not m.ptMarkerLinks.is_empty()) \
-			or (base is Array and not base.is_empty() and base[0] is Dictionary and int(base[0].get("eGizmoType", -1)) in [DOOR, CONTAINER]))
+			or (base is Array and not base.is_empty() and base[0] is Dictionary and int(base[0].get("eGizmoType", -1)) in [DOOR, CONTAINER, START]))
 
 
 # The barriers of the sets that stand, read by the worker; true while some are not known. A layer may be laid out after its
@@ -195,10 +248,15 @@ func _read_sets(r) -> bool:
 				var got := {}
 				for s in unread:
 					var text: String = st.record_json(s)
-					got[s] = marks_of(JSON.parse_string(text)) if text.contains("ptDoorGizmoData") or text.contains("\"eGizmoType\": %d" % CONTAINER) else []
+					got[s] = marks_of(JSON.parse_string(text)) if text.contains("ptDoorGizmoData") or text.contains("\"eGizmoType\": %d" % CONTAINER) \
+						or text.contains("0x%08x" % BOSS_DOOR) else []
 				return got, func(got):
 					_asking = false
-					_marks.merge(got, true))
+					_marks.merge(got, true)
+					for s in got:
+						var there := boss_doors_of({"tMarkerSet": got[s]})
+						if not there.is_empty():
+							_halls[s] = there)
 		return true
 	for s in _marks:
 		if _marks[s].is_empty():
@@ -223,6 +281,19 @@ func _standing(r) -> Dictionary:
 				_named[q] = names(r.phases.values(), s, id, int(r.markers[k].get("sno", -1)))
 			if not _named[q]:
 				out[k] = r.markers[k].position
+	return out
+
+
+# The shut doors of the bosses' halls: key -> {"at", "far"}.
+func _boss_doors(r) -> Dictionary:
+	var out := {}
+	if not Rules.flag("world.boss_doors", true):
+		return out
+	for s in _halls:
+		for id in _halls[s]:
+			var start := "%d:%d" % [s, _halls[s][id].start]
+			if r.markers.has(start) and not (id in play.lifted.get(s, [])):
+				out["%d:%d" % [s, id]] = {"at": r.markers[start].position, "far": _halls[s][id].far}
 	return out
 
 
