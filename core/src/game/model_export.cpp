@@ -1375,8 +1375,12 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 				p[2] = metal ? sample(*metal, x, y, ref->width, ref->height, 0) : 0;
 			}
 	}
-	// A painted effect (A9n) keeps slot 86 out: there it is one more noise, not a picture of light.
-	if (auto e = d.painted ? std::optional<RgbaImage>() : texture_rgba(st, defs, mp.texture(SLOT_EMISSIVE))) {
+	// A painted effect (A9n) keeps slot 86 out: there it is one more noise, not a picture of light. So does a body's shader
+	// that lays a "color" over its picture (above) and says nothing of glow: Andariel's hair has "andariel_boss_ink_Noise"
+	// there, and shone white.
+	const bool inked = d.shader.rfind("actor_", 0) == 0 && named_vector(mp, "color") &&
+		std::none_of(mp.value_names.begin(), mp.value_names.end(), [](auto &kv) { return kv.second.find("missive") != std::string::npos; });
+	if (auto e = d.painted || inked ? std::optional<RgbaImage>() : texture_rgba(st, defs, mp.texture(SLOT_EMISSIVE))) {
 		bool any = false;
 		for (size_t i = 0; i + 3 < e->rgba.size() && !any; i += 4) any = e->rgba[i] > 8 || e->rgba[i + 1] > 8 || e->rgba[i + 2] > 8;
 		// A9i (HYPOTHESIS): a crystal material's grey slot 86 says where the crystal is, not what
