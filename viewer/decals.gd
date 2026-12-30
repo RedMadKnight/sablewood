@@ -31,8 +31,9 @@ const SLOT_PICK := 108
 # Worker: the pictures of every decal material the layout's markers name and whose textures `made` does not hold, into `into` (material ->
 # {"albedo": Image, "normal": Image or null}, or {} when it has none).
 static func read(storage, layout: Dictionary, into: Dictionary, made := {}) -> void:
+	var sides := _sides(layout)
 	for m in layout.get("markers", []):
-		if int(m.get("group", -1)) != MATERIAL_GROUP or has(layout, int(m.sno), into, made) or (into.get(int(m.sno), {}) as Dictionary).get("albedo") != null:
+		if int(m.get("group", -1)) != MATERIAL_GROUP or has(layout, int(m.sno), into, made, sides[int(m.sno)]) or (into.get(int(m.sno), {}) as Dictionary).get("albedo") != null:
 			continue
 		# kept on the disk once worked out (a load's decal pictures took 6 to 9 s)
 		var id := int(m.sno)
@@ -177,23 +178,32 @@ static func _pictures(storage, material: int) -> Dictionary:
 # high, on 96 of one of 1080; the files' 512 on a stain of 2.4 m (the middle one of a walk) are 213. All the pictures in use lie in one atlas, which the engine makes anew
 # whenever one comes: half a second of a standing picture each time on that walk. Ours.
 static func _side(layout: Dictionary, id: int) -> int:
-	if PX_PER_M <= 0.0:
-		return TEX_MAX
-	var most := 0.0
+	return _sides(layout).get(id, _side_for(0.0))
+
+
+# The same of every material of the layout: material -> side. (Asked for one by one, each decal went through all the markers.)
+static func _sides(layout: Dictionary) -> Dictionary:
+	var out := {}
 	for m in layout.get("markers", []):
-		if int(m.get("group", -1)) == MATERIAL_GROUP and int(m.sno) == id:
+		if int(m.get("group", -1)) == MATERIAL_GROUP:
 			var sc: Vector3 = m.get("scale", Vector3.ONE)
-			most = maxf(most, maxf(absf(sc.x), absf(sc.y)) * BOX)
-	return clampi(nearest_po2(ceili(most * PX_PER_M)), 32, TEX_MAX)
+			out[int(m.sno)] = maxf(out.get(int(m.sno), 0.0), maxf(absf(sc.x), absf(sc.y)) * BOX)
+	for id in out:
+		out[id] = _side_for(out[id])
+	return out
 
 
-# Whether the material's textures are there, large enough for the layout's markers.
-static func has(layout: Dictionary, id: int, pictures: Dictionary, made: Dictionary) -> bool:
+static func _side_for(most: float) -> int:
+	return TEX_MAX if PX_PER_M <= 0.0 else clampi(nearest_po2(ceili(most * PX_PER_M)), 32, TEX_MAX)
+
+
+# Whether the material's textures are there, large enough for the layout's markers (`side`: _sides() of it, when known).
+static func has(layout: Dictionary, id: int, pictures: Dictionary, made: Dictionary, side := -1) -> bool:
 	if not pictures.has(id):
 		return false
 	if not (pictures[id] as Dictionary).has("albedo"):
 		return true      # it has none
-	return made.has(id) and int(made[id][2]) >= _side(layout, id)
+	return made.has(id) and int(made[id][2]) >= (side if side >= 0 else _side(layout, id))
 
 
 # A picture whose longer side is `side` at most: one of its own smaller levels.
@@ -212,6 +222,7 @@ static func _smaller(img: Image, side: int) -> Image:
 # so that build only places nodes (making them on the main thread held a frame for 0.6 s). Of the
 # pictures only the mark that they were read stays: the textures hold their own copy.
 static func textures(layout: Dictionary, pictures: Dictionary, made: Dictionary) -> void:
+	var sides := _sides(layout)
 	for m in layout.get("markers", []):
 		if int(m.get("group", -1)) != MATERIAL_GROUP:
 			continue
@@ -219,7 +230,7 @@ static func textures(layout: Dictionary, pictures: Dictionary, made: Dictionary)
 		var pic: Dictionary = pictures.get(id, {})
 		if pic.get("albedo") == null:
 			continue
-		_make(id, pictures, made, _side(layout, id))
+		_make(id, pictures, made, sides[id])
 
 
 static func _make(id: int, pictures: Dictionary, made: Dictionary, side: int) -> void:
