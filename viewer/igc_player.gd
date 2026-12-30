@@ -577,6 +577,7 @@ func _process(dt: float) -> void:
 			movie_rect.texture = movie.texture
 			movie_rect.visible = true
 		else:
+			movie.close()
 			movie = null
 			movie_rect.visible = false
 	if playing and not _bars.is_empty():
@@ -2011,6 +2012,8 @@ func stop() -> void:
 	if not playing:
 		return
 	playing = false
+	if movie != null:
+		movie.close()
 	movie = null
 	if movie_rect != null and is_instance_valid(movie_rect):
 		movie_rect.visible = false

@@ -149,7 +149,67 @@ PackedByteArray SwMovie::next_frame() {
 	return out;
 }
 
+// The next frame as the library gives it, whole and blue first; pack() makes the picture of it, on any thread.
+PackedByteArray SwMovie::next_raw() {
+	PackedByteArray out;
+#ifdef _WIN32
+	if (!bink_ || at_ >= frames_) return out;
+	out.resize(int64_t(w_) * h_ * 4);
+	((BinkIntFn)fn_do_)(bink_);
+	((BinkCopyFn)fn_copy_)(bink_, out.ptrw(), int32_t(w_ * 4), uint32_t(h_), 0, 0, SURFACE_RGBX);
+	((BinkVoidFn)fn_next_)(bink_);
+	at_++;
+#endif
+	return out;
+}
+
+// A frame of next_raw at the reader's size, red first, three bytes a pixel. Touches nothing but the frame.
+PackedByteArray SwMovie::pack(const PackedByteArray &raw) const {
+	PackedByteArray out;
+	if (w_ <= 0 || raw.size() != int64_t(w_) * h_ * 4) return out;
+	out.resize(int64_t(out_w_) * out_h_ * 3);
+	unsigned char *d = out.ptrw();
+	const unsigned char *src = raw.ptr();
+	const size_t row = size_t(w_) * 4;
+	if (shrink_ == 1) {
+		for (size_t i = 0, n = size_t(w_) * h_; i < n; i++, d += 3, src += 4) {
+			d[0] = src[2];
+			d[1] = src[1];
+			d[2] = src[0];
+		}
+		return out;
+	}
+	if (shrink_ == 2) {
+		for (int y = 0; y < out_h_; y++) {
+			const unsigned char *a = src + size_t(y) * 2 * row, *b = a + row;
+			for (int x = 0; x < out_w_; x++, a += 8, b += 8, d += 3) {
+				d[0] = (unsigned char)((a[2] + a[6] + b[2] + b[6]) >> 2);
+				d[1] = (unsigned char)((a[1] + a[5] + b[1] + b[5]) >> 2);
+				d[2] = (unsigned char)((a[0] + a[4] + b[0] + b[4]) >> 2);
+			}
+		}
+		return out;
+	}
+	for (int y = 0; y < out_h_; y++) {
+		for (int x = 0; x < out_w_; x++, d += 3) {
+			unsigned sum[3] = { 0, 0, 0 };
+			for (int yy = 0; yy < 4; yy++) {
+				const unsigned char *p = src + size_t(y * 4 + yy) * row + size_t(x) * 16;
+				for (int xx = 0; xx < 4; xx++, p += 4) {
+					sum[0] += p[2];
+					sum[1] += p[1];
+					sum[2] += p[0];
+				}
+			}
+			for (int c = 0; c < 3; c++) d[c] = (unsigned char)(sum[c] >> 4);
+		}
+	}
+	return out;
+}
+
 void SwMovie::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("next_raw"), &SwMovie::next_raw);
+	ClassDB::bind_method(D_METHOD("pack", "raw"), &SwMovie::pack);
 	ClassDB::bind_method(D_METHOD("open", "library", "file", "shrink"), &SwMovie::open, DEFVAL(1));
 	ClassDB::bind_method(D_METHOD("close"), &SwMovie::close);
 	ClassDB::bind_method(D_METHOD("get_width"), &SwMovie::get_width);

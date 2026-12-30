@@ -28,6 +28,8 @@ public:
 	godot::String get_error() const { return error_; }
 	// The next frame as RGBA8 (width x height), empty after the last one.
 	godot::PackedByteArray next_frame();
+	godot::PackedByteArray next_raw();
+	godot::PackedByteArray pack(const godot::PackedByteArray &raw) const;
 	// Moves on without giving the picture (a frame the player is late for).
 	bool skip_frame();
 

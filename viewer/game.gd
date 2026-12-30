@@ -1027,6 +1027,7 @@ func _exit_tree() -> void:
 	print("game: closing")
 	reads_beside_worker_report()
 	wanted = true
+	load("res://viewer/movie.gd").end()      # (the worker may be waiting for a film's first frames)
 	if _thread != null and _thread.is_started():
 		_thread.wait_to_finish()
 	_free_nodes(_unclaimed)
