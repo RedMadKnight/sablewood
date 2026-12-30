@@ -1,5 +1,6 @@
 extends Node
 
+const Steps = preload("res://viewer/frame_steps.gd")
 const Rules = preload("res://viewer/rules.gd")
 # Interactive music as the game's Wwise bank describes it: which track a music record means, in what
 # order its pieces play, and how one piece gives way to another.
@@ -857,6 +858,12 @@ func _run_segment(v: Dictionary, seg: Dictionary, now: float, db: float) -> bool
 
 
 func _process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_work(dt)
+	Steps.part("the music", t0)
+
+
+func _work(dt: float) -> void:
 	if storage == null:
 		return
 	if not _want.is_empty() and _start_wanted():

@@ -467,7 +467,7 @@ var _prof_mutex := Mutex.new()
 var stall_watch := false   # set by a scene once its world stands
 var _stall_t0 := 0
 var _stall_last := 0
-var stalls := []           # [seconds since the watch began, ms]
+var stalls := []           # [seconds since the watch began, ms, what it went on (frame_steps.gd)]
 
 
 func prof(tag: String, t0: int) -> void:
@@ -488,22 +488,13 @@ func slow(what: String, t0: int) -> int:
 
 
 # A part of the frame's own work on the main thread since t0, for a stall's line; the time now.
-const PART_TOLD := 5.0   # ours, ms: a shorter part is not named
-var _parts := {}
-var part_sums = null       # part -> microseconds, while frame_report.gd gathers them (a Dictionary)
+const Steps = preload("res://viewer/frame_steps.gd")
+var _steps: Steps = null
+var part_sums:             # part -> microseconds, while frame_report.gd gathers them (a Dictionary)
+	get: return Steps.sums
+	set(v): Steps.sums = v
 func part(what: String, t0: int) -> int:
-	var now := Time.get_ticks_usec()
-	if part_sums is Dictionary:
-		part_sums[what] = int(part_sums.get(what, 0)) + now - t0
-	if stall_watch and now - t0 > 500:
-		_parts[what] = int(_parts.get(what, 0)) + now - t0
-	return now
-
-
-func _parts_told() -> String:
-	var keys := _parts.keys().filter(func(k): return _parts[k] >= PART_TOLD * 1000.0)
-	keys.sort_custom(func(a, b): return _parts[a] > _parts[b])
-	return "" if keys.is_empty() else "; of it " + ", ".join(keys.map(func(k): return "%s %.0f" % [k, _parts[k] / 1000.0]))
+	return Steps.part(what, t0)
 
 
 func prof_dump(prefix: String) -> void:
@@ -546,25 +537,14 @@ func watch_stalls(on: bool) -> void:
 	if on and not stall_watch:
 		_stall_t0 = Time.get_ticks_usec()
 		_stall_last = 0
-		if not RenderingServer.frame_pre_draw.is_connected(_draw_begins):
-			RenderingServer.frame_pre_draw.connect(_draw_begins)
-			RenderingServer.frame_post_draw.connect(_draw_ends)
-			get_tree().process_frame.connect(_idle_begins)
+		_steps = Steps.new()
+		add_child(_steps)
 		stalls = []
 	elif not on and stall_watch:
 		stall_report()
+		_steps.queue_free()
+		_steps = null
 	stall_watch = on
-
-
-const STALL_TOLD := 300.0   # ours, ms: a longer stall says what the engine counted
-var _pipelines := 0
-# The drawing pipelines the engine compiled so far (a material's or a mesh's first drawing).
-func _pipelines_made() -> int:
-	var n := 0
-	for m in [Performance.PIPELINE_COMPILATIONS_CANVAS, Performance.PIPELINE_COMPILATIONS_MESH, Performance.PIPELINE_COMPILATIONS_SURFACE,
-			Performance.PIPELINE_COMPILATIONS_DRAW, Performance.PIPELINE_COMPILATIONS_SPECIALIZATION]:
-		n += int(Performance.get_monitor(m))
-	return n
 
 
 func stall_report() -> void:
@@ -583,40 +563,17 @@ func _process(_delta: float) -> void:
 	var now := Time.get_ticks_usec()
 	if _stall_last > 0 and (now - _stall_last) / 1000.0 > STALL_MS:
 		var ms := (now - _stall_last) / 1000.0
-		stalls.append([(now - _stall_t0) / 1e6, ms])
-		var made := _pipelines_made()
-		var why := _parts_told()
-		if ms >= STALL_TOLD and _draw_from >= _stall_last and _draw_to >= _draw_from:
-			why += " (scripts and what they put off %.0f ms, %.0f of them waiting for the worker, %d reads beside it; drawing %.0f ms, %d pipelines compiled, textures %+.1f MB; after it input and physics %.0f ms, scripts that waited for the frame %.0f ms)" % [
-				(_draw_from - _stall_last) / 1000.0, _frame_waited, _frame_beside, (_draw_to - _draw_from) / 1000.0, made - _pipelines,
-				(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) - _texture_mem) / 1048576.0, (maxi(_idle_from, _draw_to) - _draw_to) / 1000.0, (now - maxi(_idle_from, _draw_to)) / 1000.0]
-		print("stall: %.0f ms at %.1f s%s" % [ms, (now - _stall_t0) / 1e6, why])
+		stalls.append([(now - _stall_t0) / 1e6, ms, _steps.told(_stall_last, now, _frame_waited, _frame_beside)])
+		print("stall: %.0f ms at %.1f s%s" % [ms, (now - _stall_t0) / 1e6, stalls[-1][2]])
 	_stall_last = now
 	_frame_waited = 0.0
 	_frame_beside = 0
-	_parts = {}
-	_pipelines = _pipelines_made()
-	_texture_mem = Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED)
+	_steps.begin()
 
 
-# Of the frame under way, for a stall's line: when its drawing began and ended, how long the scripts
-# waited for the worker, how many reads they did beside it.
-var _draw_from := 0
-var _draw_to := 0
-var _idle_from := 0      # when the scripts that wait for the frame (await process_frame) were let go on
+# Of the frame under way, for a stall's line: how long the scripts waited for the worker, how many reads they did beside it.
 var _frame_waited := 0.0
 var _frame_beside := 0
-var _texture_mem := 0.0
-func _draw_begins() -> void:
-	_draw_from = Time.get_ticks_usec()
-
-
-func _idle_begins() -> void:
-	_idle_from = Time.get_ticks_usec()
-
-
-func _draw_ends() -> void:
-	_draw_to = Time.get_ticks_usec()
 
 
 # Several models' kept GLBs at once, read on the pool's threads (no game file is touched: 900

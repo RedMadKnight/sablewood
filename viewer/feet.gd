@@ -5,6 +5,7 @@ extends Node
 # The node, and with it every way, reach and body, stays where the grid has it. Those who never walked stand where
 # the game's data puts them and are left alone.
 
+const Steps = preload("res://viewer/frame_steps.gd")
 const Rules = preload("res://viewer/rules.gd")
 const SETTLE := 14.0     # ours, 1/s: how fast he takes a height that is not come by walking (a step, a board's edge)
 const STEEP := 2.0       # ours: metres up or down a metre walked that he follows at once
@@ -35,6 +36,12 @@ func walked(node: Node3D, entry := {}) -> void:
 
 # Every frame. One whom another drives now (a cutscene, a traversal) stands unshifted.
 func _process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_work(dt)
+	Steps.part("the feet on the ground", t0)
+
+
+func _work(dt: float) -> void:
 	if _of.is_empty() or storage == null or not storage.has_method("nav_ground"):
 		return
 	var most := Rules.num("play.feet_shift_most", 0.75)

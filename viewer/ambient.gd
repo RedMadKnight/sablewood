@@ -1576,11 +1576,12 @@ func _cloth_tick(dt: float) -> void:
 
 
 func _process(dt: float) -> void:
+	var tp := Time.get_ticks_usec()
 	_cloth_tick(dt)
 	_apart_tick(dt)
 	if not _to_read.is_empty() or not _late.is_empty():
 		_breaking_tick()
-	var tp := Time.get_ticks_usec()
+	tp = _told("actors: cloth, the broken", tp)
 	_look_where()
 	tp = _told("actors: where they stand", tp)
 	_unseen.tick(actors, get_viewport(), dt)

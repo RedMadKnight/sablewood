@@ -319,6 +319,7 @@ func _build_ui() -> void:
 	viewport.scaling_3d_scale = float(hw.get("render_scale", 1.0))
 	RenderingServer.directional_shadow_atlas_set_size(int(hw.get("sun_atlas", 4096)), true)
 	vpc.add_child(viewport)
+	Game.Steps.watch_view(viewport, "the world")
 	var env := WorldEnvironment.new()
 	env_node = env
 	env.environment = Environment.new()
@@ -2470,10 +2471,11 @@ func _vat_materials(mesh: Mesh) -> Array:
 
 
 func _process(delta: float) -> void:
+	var tf := Time.get_ticks_usec()
 	_early_tick()
 	_asked_tick()
 	_spawn_tick(delta)
-	var tf := Time.get_ticks_usec()
+	tf = Game.part("those who come", tf)
 	_vat_step()
 	Game.part("effect surfaces looked for", tf)
 	if _weather_vfx != null and is_instance_valid(_weather_vfx) and world != null:
