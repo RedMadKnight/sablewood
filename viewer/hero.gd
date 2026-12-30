@@ -1544,6 +1544,88 @@ func _walk_round(a: Dictionary) -> bool:
 	return false
 
 
+# Round a heap: things that stand so close that round each of them another stands in the way (a barricade of the world lies
+# there as some thirty planks and ropes, each a body and a thing to break of its own: he stopped at one after another in an open
+# yard). The way is looked for over places HEAP_STEP m apart, no further than "play.walk_round_heap" m from him, to the first point
+# of the path behind the last body it meets there; each place as in _walk_round. False when there is none: a barricade across a
+# passage still has to be broken. Ours, all of it.
+const HEAP_STEP := 0.4
+func _walk_round_heap() -> bool:
+	var reach := Rules.num("play.walk_round_heap", 8.0)
+	if reach <= 0.0 or _rounds >= Rules.whole("play.walk_round_most", 8):
+		return false
+	var gap := Rules.num("play.walk_round_gap", 0.15)
+	var last := -1
+	var end := path_i
+	while end < path.size() and Vector2(path[end].x - position.x, path[end].y - position.y).length() <= reach:
+		if not Traversal.ahead(_over, path, end).is_empty():
+			break
+		if _body_at(path[end], gap) != null:
+			last = end
+		end += 1
+	var j := last + 1 if last >= 0 else path_i
+	if j >= end:
+		return false
+	var goal := path[j]
+	# (the bodies near, gathered once: hundreds of places ask)
+	var near: Array = ambient.actors.filter(func(a): return float(a.radius) > 0.0 and (a.node as Node3D).visible \
+		and Vector2(_middle(a).x - position.x, _middle(a).y - position.y).length() <= reach + float(a.radius) + radius + 1.0)
+	var free := func(p: Vector3) -> bool:
+		for a in near:
+			if absf(p.z - _middle(a).z) <= 2.0 and _edge(a, p).z < radius:
+				return false
+		return bodies == null or not bodies.near(p).any(func(b): return _edge(b, p).z < radius)
+	var here := Vector2i.ZERO
+	var at := {here: position}        # place -> where he stands there
+	var came := {here: here}
+	var cost := {here: 0.0}
+	var open := [[position.distance_to(goal), here]]      # by the least to go, the last the next
+	var done := {}
+	var found = null
+	while not open.is_empty():
+		var c: Vector2i = open.pop_back()[1]
+		if done.has(c):
+			continue
+		done[c] = true
+		var p: Vector3 = at[c]
+		if Vector2(goal.x - p.x, goal.y - p.y).length() <= HEAP_STEP and absf(goal.z - p.z) <= CLIMB:
+			found = c
+			break
+		for x in range(-1, 2):
+			for y in range(-1, 2):
+				var n := c + Vector2i(x, y)
+				if done.has(n) or Vector2(n).length() * HEAP_STEP > reach:
+					continue
+				var l: float = cost[c] + Vector2(x, y).length() * HEAP_STEP
+				if cost.has(n) and cost[n] <= l:
+					continue
+				var f = storage.nav_floor(Vector3(position.x + n.x * HEAP_STEP, position.y + n.y * HEAP_STEP, p.z + 0.25), 0)
+				if f == null:
+					continue
+				var q := Vector3(position.x + n.x * HEAP_STEP, position.y + n.y * HEAP_STEP, (f as Vector3).z)
+				var rise := absf(q.z - p.z)
+				if rise > CLIMB or not free.call(q) or (rise >= LEVEL_STEP and not _short_way(p, q)):
+					continue
+				at[n] = q
+				came[n] = c
+				cost[n] = l
+				var to_go := l + Vector2(goal.x - q.x, goal.y - q.y).length()
+				open.insert(open.bsearch_custom([to_go, n], func(a, b): return a[0] > b[0]), [to_go, n])
+	if found == null:
+		return false
+	var way := PackedVector3Array()
+	while found != here:
+		way.append(at[found])
+		found = came[found]
+	way.reverse()
+	way.append_array(path.slice(j))
+	path = way
+	path_i = 0
+	_rounds += 1
+	print("hero: walks round a heap at %s, %d places looked at" % [position.snapped(Vector3.ONE * 0.1), at.size()])
+	return true
+
+
 # Whether the way from `from` to `to` runs into the actor's body.
 func _passes(a: Dictionary, from: Vector3, to: Vector3) -> bool:
 	var n := maxi(1, ceili(from.distance_to(to) / ROUND_STEP))
@@ -1659,7 +1741,7 @@ func _path_step(dt: float) -> bool:
 		# body to walk round
 		if not _round_asked and stuck > Rules.num("play.walk_round_after", 0.15):
 			_round_asked = true
-			if who != null and not (who.get("door", false) and not who.get("opened", false)) and _walk_round(who):
+			if who != null and not (who.get("door", false) and not who.get("opened", false)) and (_walk_round(who) or _walk_round_heap()):
 				stuck = 0.0
 				_round_asked = false
 				return true

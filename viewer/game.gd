@@ -410,24 +410,38 @@ const VAT_KEPT := "_vat2"
 const BARE_KEPT := "_a9h"
 # The same for one with a see-through surface whose edges its vertices fade, or a fog's (A9q).
 const FADE_KEPT := "_a9q"
-func _glb_path(key: String) -> String:
+func _glb_path(key: String, from = null) -> String:
+	var st = from if from != null else storage      # (`from`: a reader of its own, for a thread beside the worker)
 	var p := key.split("_")      # "s_<appearance>_<look>_<lod>_<textures' size>"
-	if p.size() == 5 and p[0] == "s" and storage != null and storage.has_method("vat_moves"):
+	if p.size() == 5 and p[0] == "s" and st != null and st.has_method("vat_moves"):
 		var app := int(p[1])
-		if kept_flag("vat_kinds_%d" % app, func(): return storage.vat_moves(app)):
+		if kept_flag("vat_kinds_%d" % app, func(): return st.vat_moves(app)):
 			key += VAT_KEPT
 		var had := models_dir().path_join(key.validate_filename() + GLB_KEPT)
-		if storage.has_method("has_mark_or_ground") and FileAccess.file_exists(had) and kept_flag("bare_%d" % app, func(): return storage.has_mark_or_ground(app)):
+		if st.has_method("has_mark_or_ground") and FileAccess.file_exists(had) and kept_flag("bare_%d" % app, func(): return st.has_mark_or_ground(app)):
 			key += BARE_KEPT
 		had = models_dir().path_join(key.validate_filename() + GLB_KEPT)
-		if storage.has_method("has_faded_surface") and FileAccess.file_exists(had) and kept_flag("fade_%d" % app, func(): return storage.has_faded_surface(app)):
+		if st.has_method("has_faded_surface") and FileAccess.file_exists(had) and kept_flag("fade_%d" % app, func(): return st.has_faded_surface(app)):
 			key += FADE_KEPT
 	return models_dir().path_join(key.validate_filename() + GLB_KEPT)
 
 
-# A model's GLB by `key`: from the disk when kept, else `make` (on the worker) and kept.
-func glb_cached(key: String, make: Callable) -> PackedByteArray:
-	var path := _glb_path(key)
+# A file of ours is written beside its place and put there whole: two threads keep models and values, and one read what the
+# other was still writing. Two that make the same write the same.
+func _keep(path: String, b: PackedByteArray) -> void:
+	var part := "%s.%d.part" % [path, OS.get_thread_caller_id()]
+	var w := FileAccess.open_compressed(part, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
+	if w == null:
+		return
+	w.store_buffer(b)
+	w.close()
+	if DirAccess.rename_absolute(part, path) != OK:      # (somebody reads the one there)
+		DirAccess.remove_absolute(part)
+
+
+# A model's GLB by `key`: from the disk when kept, else `make` (on the worker, or on a thread with the reader `from`) and kept.
+func glb_cached(key: String, make: Callable, from = null) -> PackedByteArray:
+	var path := _glb_path(key, from)
 	var tp := Time.get_ticks_usec()
 	if FileAccess.file_exists(path):
 		var f := FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
@@ -439,9 +453,7 @@ func glb_cached(key: String, make: Callable) -> PackedByteArray:
 	var glb: PackedByteArray = make.call()
 	prof("models: made from the game's files", tp)
 	if not glb.is_empty():
-		var w := FileAccess.open_compressed(path, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
-		if w != null:
-			w.store_buffer(glb)
+		_keep(path, glb)
 	return glb
 
 
@@ -641,9 +653,7 @@ func kept_var(key: String, make: Callable):
 			if had != null:      # (null: a file cut short, the game was closed while it was written; made again)
 				return had
 	var v = make.call()
-	var w := FileAccess.open_compressed(path, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
-	if w != null:
-		w.store_buffer(var_to_bytes(v))
+	_keep(path, var_to_bytes(v))
 	return v
 
 
@@ -661,9 +671,7 @@ func kept_as(key: String, mark: String, make: Callable):
 	var v = make.call()
 	if (v is Dictionary or v is Array) and v.is_empty():
 		return v
-	var w := FileAccess.open_compressed(path, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
-	if w != null:
-		w.store_buffer(var_to_bytes([mark, v]))
+	_keep(path, var_to_bytes([mark, v]))
 	return v
 
 

@@ -36,30 +36,44 @@ static func between(chunks: Array, a: Vector2, b: Vector2) -> Array:
 	return chunks.filter(func(c): return box.intersects(c.rect))
 
 
-# On another thread: the masks of these scenes, and `ids` when it is empty.
-static func read(storage, scenes: Array, ids: Dictionary) -> Dictionary:
+# On another thread: the masks of these scenes, and `ids` when it is empty and one has to be read from the game's files.
+# What was made of a mask is kept on the disk (Game.kept_as, in the folder of the game's version and its mods; another reader
+# of ours or another "world.mask_open" makes it again): the 216 of a way over half a world took 7 to 9 s at each start.
+static func read(game, storage, scenes: Array, ids: Dictionary) -> Dictionary:
 	var cells := {}
+	var open: int = Rules.whole("world.mask_open", 77)
+	var mark := "%s open %d" % [game.code_mark(["far_way"]), open]
+	for scene in scenes:
+		var kept: Array = game.kept_as("way_mask_%d" % int(scene), mark, func(): return _made(storage, int(scene), ids, open))
+		cells[int(scene)] = kept[0] if not kept.is_empty() else PackedByteArray()
+	return cells
+
+
+# One mask from the game's files: [its cells], [none] of a scene without one, [] when it cannot be read (nothing to keep).
+static func _made(storage, scene: int, ids: Dictionary, open: int) -> Array:
 	if ids.is_empty():
 		for e in storage.toc_entries(44):
 			if String(e.name).begins_with("mmap_"):
 				ids[String(e.name).trim_prefix("mmap_")] = int(e.id)
-	var open: int = Rules.whole("world.mask_open", 77)
-	for scene in scenes:
-		var out := PackedByteArray()
-		var id := int(ids.get(String(storage.sno_info(int(scene)).get("name", "")), -1))
-		var d: Dictionary = storage.texture_image(id, 0) if id > 0 else {}
-		if not d.is_empty():
-			var w := int(d.width)
-			var h := int(d.height)
-			var px: PackedByteArray = d.rgba
-			out.resize(N * N)
-			# the mask's column runs along +y, its row along +x
-			for y in N:
-				var col := mini(w - 1, int((y + 0.5) / N * w))
-				for x in N:
-					out[y * N + x] = 1 if px[(mini(h - 1, int((x + 0.5) / N * h)) * w + col) * 4] >= open else 0
-		cells[int(scene)] = out
-	return cells
+	var title := String(storage.sno_info(scene).get("name", ""))
+	if title == "" or ids.is_empty():
+		return []
+	var out := PackedByteArray()
+	if not ids.has(title):
+		return [out]
+	var d: Dictionary = storage.texture_image(int(ids[title]), 0)
+	if d.is_empty():
+		return []
+	var w := int(d.width)
+	var h := int(d.height)
+	var px: PackedByteArray = d.rgba
+	out.resize(N * N)
+	# the mask's column runs along +y, its row along +x
+	for y in N:
+		var col := mini(w - 1, int((y + 0.5) / N * w))
+		for x in N:
+			out[y * N + x] = 1 if px[(mini(h - 1, int((x + 0.5) / N * h)) * w + col) * 4] >= open else 0
+	return [out]
 
 
 # The masks of `lack` are read, READ_AT_ONCE at a time, while `on` holds; false when it did not. A reader of its own does it
@@ -71,14 +85,14 @@ static func _read_all(game, asker: Node, lack: Array, on: Callable) -> bool:
 		var ids := _ids.duplicate()
 		var got := [null]
 		if store != null:
-			var task := Pool.add(func(): got[0] = read(store, part, ids), "the map's masks")
+			var task := Pool.add(func(): got[0] = read(game, store, part, ids), "the map's masks")
 			while not Pool.ended(task):
 				await Engine.get_main_loop().process_frame
 			Pool.take(task)
 		else:
 			var done := [false]      # (a library without a second reader)
 			game.run_soon(asker, func():
-				return read(game.storage, part, ids), func(r):
+				return read(game, game.storage, part, ids), func(r):
 				got[0] = r
 				done[0] = true)
 			while not done[0]:
@@ -87,7 +101,7 @@ static func _read_all(game, asker: Node, lack: Array, on: Callable) -> bool:
 					return false
 		if got[0] != null:
 			_cells.merge(got[0], true)
-			if _ids.is_empty():
+			if _ids.is_empty() and not ids.is_empty():
 				_ids = ids
 		if not on.call():
 			return false
