@@ -1645,11 +1645,21 @@ func _walk_round_heap() -> bool:
 	# (the bodies near, gathered once: hundreds of places ask)
 	var near: Array = ambient.actors.filter(func(a): return float(a.radius) > 0.0 and (a.node as Node3D).visible \
 		and Vector2(_middle(a).x - position.x, _middle(a).y - position.y).length() <= reach + float(a.radius) + radius + 1.0)
+	# (by the square metre they reach into, and each place asked for once: it is come to from up to eight others, and all of
+	# some hundreds were measured each time, 0.5 to 0.7 s of one frame)
+	var by := {}
+	for a in near:
+		var o := _middle(a)
+		var r := float(a.radius) + radius
+		for x in range(floori(o.x - r), floori(o.x + r) + 1):
+			for y in range(floori(o.y - r), floori(o.y + r) + 1):
+				(by.get_or_add(Vector2i(x, y), []) as Array).append(a)
+	var asked := {}
 	var free := func(p: Vector3) -> bool:
-		for a in near:
-			if absf(p.z - _middle(a).z) <= 2.0 and _edge(a, p).z < radius:
-				return false
-		return bodies == null or not bodies.near(p).any(func(b): return _edge(b, p).z < radius)
+		if not asked.has(p):
+			asked[p] = not (by.get(Vector2i(floori(p.x), floori(p.y)), []) as Array).any(func(a): return absf(p.z - _middle(a).z) <= 2.0 and _edge(a, p).z < radius) \
+				and (bodies == null or not bodies.near(p).any(func(b): return _edge(b, p).z < radius))
+		return asked[p]
 	var here := Vector2i.ZERO
 	var at := {here: position}        # place -> where he stands there
 	var came := {here: here}
