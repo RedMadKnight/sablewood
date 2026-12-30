@@ -260,7 +260,7 @@ func _signs() -> void:
 
 
 func _left() -> void:
-	var marks := {"50:1": {"position": Vector3.ZERO, "sno": 5, "name": "Trigger_Sphere_8m"}}
+	var marks := {"50:1": {"position": Vector3.ZERO, "sno": 5, "name": "Trigger_Sphere_8m", "radius": 8.0}}
 	var p := await _play(Store.new(), quest([way([cb(53, [flt("Player"), mark(50, 1)])], 1)]), marks)
 	p[1].position = Vector3(7, 0, 0)
 	_tick(p[0])
