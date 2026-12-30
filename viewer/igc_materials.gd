@@ -502,6 +502,8 @@ static func water_material(storage, id: int, kept: Dictionary) -> ShaderMaterial
 		if tex != null:
 			mat.set_shader_parameter(pair[0], tex)
 	mat.set_shader_parameter("foam_gain", Rules.num("water.foam", 1.0))
+	if float(v.get("Env Use Foam Spec Reflectance", 0.0)) > 0.5:
+		mat.set_shader_parameter("foam_shine", Vector2(float(v.get("Env Water Foam 1 Spec Reflectance", 1.0)), float(v.get("Env Water Foam 2 Spec Reflectance", 1.0))))
 	kept[key] = mat
 	return mat
 
