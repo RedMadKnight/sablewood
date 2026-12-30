@@ -36,16 +36,17 @@ static func between(chunks: Array, a: Vector2, b: Vector2) -> Array:
 	return chunks.filter(func(c): return box.intersects(c.rect))
 
 
-# On the storage's worker: the masks of these scenes.
-static func read(storage, scenes: Array) -> void:
-	if _ids.is_empty():
+# On another thread: the masks of these scenes, and `ids` when it is empty.
+static func read(storage, scenes: Array, ids: Dictionary) -> Dictionary:
+	var cells := {}
+	if ids.is_empty():
 		for e in storage.toc_entries(44):
 			if String(e.name).begins_with("mmap_"):
-				_ids[String(e.name).trim_prefix("mmap_")] = int(e.id)
+				ids[String(e.name).trim_prefix("mmap_")] = int(e.id)
 	var open: int = Rules.whole("world.mask_open", 77)
 	for scene in scenes:
 		var out := PackedByteArray()
-		var id := int(_ids.get(String(storage.sno_info(int(scene)).get("name", "")), -1))
+		var id := int(ids.get(String(storage.sno_info(int(scene)).get("name", "")), -1))
 		var d: Dictionary = storage.texture_image(id, 0) if id > 0 else {}
 		if not d.is_empty():
 			var w := int(d.width)
@@ -57,7 +58,40 @@ static func read(storage, scenes: Array) -> void:
 				var col := mini(w - 1, int((y + 0.5) / N * w))
 				for x in N:
 					out[y * N + x] = 1 if px[(mini(h - 1, int((x + 0.5) / N * h)) * w + col) * 4] >= open else 0
-		_cells[int(scene)] = out
+		cells[int(scene)] = out
+	return cells
+
+
+# The masks of `lack` are read, READ_AT_ONCE at a time, while `on` holds; false when it did not. A reader of its own does it
+# beside the worker (sw_storage.h beside): at the start some twenty such jobs stood in a crowded queue, and the hero with them.
+static func _read_all(game, asker: Node, lack: Array, on: Callable) -> bool:
+	var store = game.storage.beside() if game.storage != null and game.storage.has_method("beside") else null
+	for i in range(0, lack.size(), READ_AT_ONCE):
+		var part := lack.slice(i, i + READ_AT_ONCE)
+		var ids := _ids.duplicate()
+		var got := [null]
+		if store != null:
+			var task := Pool.add(func(): got[0] = read(store, part, ids), "the map's masks")
+			while not Pool.ended(task):
+				await Engine.get_main_loop().process_frame
+			Pool.take(task)
+		else:
+			var done := [false]      # (a library without a second reader)
+			game.run_soon(asker, func():
+				return read(game.storage, part, ids), func(r):
+				got[0] = r
+				done[0] = true)
+			while not done[0]:
+				await Engine.get_main_loop().process_frame
+				if not on.call():
+					return false
+		if got[0] != null:
+			_cells.merge(got[0], true)
+			if _ids.is_empty():
+				_ids = ids
+		if not on.call():
+			return false
+	return true
 
 
 ## Looks for the way from `from` to `target` in the world of `chunks` ([{scene, rect}]); `found` when it is there.
@@ -70,16 +104,11 @@ func ask(game, asker: Node, chunks: Array, from: Vector3, target: Vector3) -> vo
 	for c in some:
 		if not _cells.has(int(c.scene)) and not (int(c.scene) in lack):
 			lack.append(int(c.scene))
-	for i in range(0, lack.size(), READ_AT_ONCE):
-		var part := lack.slice(i, i + READ_AT_ONCE)
-		var done := [false]
-		game.run_soon(asker, func():
-			read(game.storage, part)
-			return true, func(_r): done[0] = true)
-		while not done[0]:
-			await asker.get_tree().process_frame
-			if not is_instance_valid(asker) or not asker.is_inside_tree() or to != target:
-				return
+	var t0 := Time.get_ticks_msec()
+	if not await _read_all(game, asker, lack, func(): return is_instance_valid(asker) and asker.is_inside_tree() and to == target):
+		return
+	if not lack.is_empty():
+		print("far way: the masks of %d scenes read in %d ms" % [lack.size(), Time.get_ticks_msec() - t0])
 	_some = some
 	var out := [PackedVector2Array()]
 	var task := Pool.add(func(): out[0] = way(some, _cells, Vector2(from.x, from.y), Vector2(target.x, target.y)))
@@ -103,16 +132,8 @@ static func round_about(game, asker: Node, chunks: Array, from: Vector3, reach: 
 	for c in some:
 		if not _cells.has(int(c.scene)) and not (int(c.scene) in lack):
 			lack.append(int(c.scene))
-	for i in range(0, lack.size(), READ_AT_ONCE):
-		var part := lack.slice(i, i + READ_AT_ONCE)
-		var done := [false]
-		game.run_soon(asker, func():
-			read(game.storage, part)
-			return true, func(_r): done[0] = true)
-		while not done[0]:
-			await Engine.get_main_loop().process_frame
-			if not is_instance_valid(asker) or not asker.is_inside_tree():
-				return PackedVector2Array()
+	if not await _read_all(game, asker, lack, func(): return is_instance_valid(asker) and asker.is_inside_tree()):
+		return PackedVector2Array()
 	var out := [PackedVector2Array()]
 	var task := Pool.add(func(): out[0] = spread(some, _cells, a, reach))
 	while not Pool.ended(task):

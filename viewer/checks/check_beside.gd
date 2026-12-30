@@ -3,6 +3,7 @@ extends SceneTree
 ## pictures are those one reader gives alone, and what it costs.
 ##   godot --headless --path . --script res://viewer/checks/check_beside.gd -- <game folder> <definitions.json>
 const WORLD := 69068
+const WATERS := [402938, 393384]      # scenes whose water has triangles of its own
 var failed := 0
 
 
@@ -22,15 +23,22 @@ func _init() -> void:
 	alone.open(args[0])
 	alone.load_definitions(args[1])
 	var near: Array = alone.world_layout(WORLD).get("chunks", []).filter(func(c): return Rect2(c.position.x, c.position.y, 96, 96).grow(150).has_point(Vector2(-2040, -870)))
-	var ids := near.map(func(c): return int(c.scene))
+	var ids := near.map(func(c): return int(c.scene)) + WATERS
 	var want := {}
 	var layers := {}
+	var cut := 0
 	for id in ids:
 		var l: Dictionary = alone.scene_layout(id)
 		want[id] = var_to_str(l).md5_text()
+		if id in WATERS:
+			for t in l.get("terrains", []):
+				if t.get("water", false):
+					cut += 1 if t.has("triangles") else 0
+					print("check:      water of %d: %d indices" % [id, (t.get("triangles", PackedInt32Array()) as PackedInt32Array).size()])
 		for t in l.get("terrains", []):
 			for m in t.layers:
 				layers[int(m)] = true
+	_say(cut > 0, "%d waters with triangles of their own among them" % cut)
 	var pictures := {}
 	for m in layers.keys().slice(0, 12):
 		var img: Image = alone.material_color(m)
