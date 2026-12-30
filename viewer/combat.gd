@@ -912,7 +912,7 @@ func _pick_attack(a: Dictionary, m: Dictionary, gap := 0.0) -> Dictionary:
 #                The marker's ptSpawnerGizmoData[0] stands in place of the actor's tInstanceData.
 # Not read: MarkerSpawnLocData (gbidSpawnLocType; HYPOTHESIS: places for encounters made at run time) and
 # prefab markers (group 24: "SMP_..._Ambush" sets, to be read as marker sets of their own).
-func placements(set_record: Dictionary) -> Dictionary:
+func placements(set_record: Dictionary, spawners_only := false) -> Dictionary:
 	var out := {"condition": _sno(set_record.get("snoCampaignEnableCondition")), "monsters": [], "spawners": []}
 	for mk in set_record.get("tMarkerSet", []):
 		if not (mk is Dictionary) or not (mk.get("snoname") is Dictionary) or int(mk.snoname.get("group", -1)) != 1:
@@ -921,6 +921,10 @@ func placements(set_record: Dictionary) -> Dictionary:
 		if base.is_empty() or not (base[0] is Dictionary) or String(base[0].get("__type", "")) != "MarkerActorData":
 			continue
 		var b: Dictionary = base[0]
+		var mon: Array = b.get("ptMonsterActorData", [])
+		var stands: bool = int(b.get("eActorType", -1)) == 1 and not mon.is_empty() and mon[0] is Dictionary      # a monster, or one of the people
+		if not stands and int(b.get("eGizmoType", -1)) != 28 or stands and spawners_only:
+			continue
 		var wp: Array = mk.get("transform", {}).get("wp", [0, 0, 0])
 		var q: Dictionary = mk.get("transform", {}).get("q", {})
 		var entry := {"id": int(mk.get("nID", -1)), "position": Vector3(float(wp[0]), float(wp[1]), float(wp[2])),
@@ -931,8 +935,7 @@ func placements(set_record: Dictionary) -> Dictionary:
 		var server: Array = b.get("ptServerData", [])
 		entry["condition"] = _sno(server[0].get("snoPhasingVisibilityCondition")) if not server.is_empty() and server[0] is Dictionary else -1
 		entry["groups"] = server[0].get("arActorGroups", []) if not server.is_empty() and server[0] is Dictionary else []
-		var mon: Array = b.get("ptMonsterActorData", [])
-		if int(b.get("eActorType", -1)) == 1 and not mon.is_empty() and mon[0] is Dictionary:
+		if stands:
 			# people are placed the same way (the prologue's monk, Lorath): fIsNPC keeps them out
 			if monster(_sno(mk.snoname)).is_empty():
 				continue
@@ -940,21 +943,11 @@ func placements(set_record: Dictionary) -> Dictionary:
 			entry["team"] = int(mon[0].get("eTeamIndex", -1))
 			(out.monsters as Array).append(entry)
 			continue
-		if int(b.get("eGizmoType", -1)) != 28:
+		var kind := _spawner_kind(_sno(mk.snoname))
+		if kind.is_empty():
 			continue
-		var gd = JSON.parse_string(storage.record_json(_sno(mk.snoname)))
-		var g = gd.get("ptGizmoData") if gd is Dictionary else null
-		if not (g is Array) or g.is_empty() or not (g[0] is Dictionary):
-			continue
-		var puts := _sno(g[0].get("snoSpawnActor"))
-		if puts <= 0:
-			# an encounter (group 15, eSpawnType 2): its record names one actor, its symbol. HYPOTHESIS: that kind
-			# of actor is what comes out; which others may, only the game's server knows
-			var enc = JSON.parse_string(storage.record_json(_sno(g[0].get("snoSpawnEncounter")))) if _sno(g[0].get("snoSpawnEncounter")) > 0 else null
-			puts = _sno(enc.get("snoSymbol")) if enc is Dictionary else -1
-		if puts <= 0:
-			continue
-		var inst: Dictionary = g[0].get("tInstanceData", {})
+		var puts: int = kind.puts
+		var inst: Dictionary = kind.inst
 		var gz: Array = b.get("ptActorGizmoData", [])
 		if not gz.is_empty() and gz[0] is Dictionary:
 			var sp: Array = gz[0].get("ptSpawnerGizmoData", [])
@@ -974,6 +967,29 @@ func placements(set_record: Dictionary) -> Dictionary:
 		entry["offset"] = inst.get("tOffsetRadius", [0, 0])
 		entry["at_links"] = int(inst.get("fUseLinkedMarkersForLocation", 0)) != 0
 		(out.spawners as Array).append(entry)
+	return out
+
+
+# What a spawner's actor puts out: {"puts", "inst" (tInstanceData, for a marker without its own)}, {} for nothing. Read once for
+# a kind: the same few stand hundreds of times in a world's layers.
+var _spawner_kinds := {}
+func _spawner_kind(actor: int) -> Dictionary:
+	if _spawner_kinds.has(actor):
+		return _spawner_kinds[actor]
+	var out := {}
+	var gd = JSON.parse_string(storage.record_json(actor))
+	var g = gd.get("ptGizmoData") if gd is Dictionary else null
+	if g is Array and not g.is_empty() and g[0] is Dictionary:
+		var puts := _sno(g[0].get("snoSpawnActor"))
+		if puts <= 0:
+			# an encounter (group 15, eSpawnType 2): its record names one actor, its symbol. HYPOTHESIS: that kind
+			# of actor is what comes out; which others may, only the game's server knows
+			var enc = JSON.parse_string(storage.record_json(_sno(g[0].get("snoSpawnEncounter")))) if _sno(g[0].get("snoSpawnEncounter")) > 0 else null
+			puts = _sno(enc.get("snoSymbol")) if enc is Dictionary else -1
+		if puts > 0:
+			out = {"puts": puts, "inst": g[0].get("tInstanceData", {})}
+	if gd is Dictionary:      # (one not read this time is asked again)
+		_spawner_kinds[actor] = out
 	return out
 
 

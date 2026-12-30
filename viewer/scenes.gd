@@ -6476,7 +6476,7 @@ func _spawner_actors(sets: Array) -> Array:
 		var rec = JSON.parse_string(text)
 		if not (rec is Dictionary):
 			continue
-		for sp in fight.placements(rec).spawners:
+		for sp in fight.placements(rec, true).spawners:
 			if int(sp.actor) > 0 and not (int(sp.actor) in out):
 				out.append(int(sp.actor))
 	return out
@@ -6715,11 +6715,11 @@ func _spawners_of(fight, ms: int, at: Transform3D, groups: Array, out: Array, re
 		var text: String = Game.storage.record_json(ms)
 		var has := groups.any(func(g): return text.contains(String(g)))
 		var rec = JSON.parse_string(text) if has or text.contains("MarkerPrefabData") else null
-		records[ms] = [rec if rec is Dictionary else null, fight.placements(rec).spawners if has and rec is Dictionary else []]
+		records[ms] = [rec if rec is Dictionary else null, fight.placements(rec, true).spawners if has and rec is Dictionary else []]
 	var known: Array = records[ms]
 	if custom.has(ms):   # this prefab with its markers changed for the place it stands at
 		var rec = Gates.changed_record(Game.storage, ms, known[0], custom)
-		known = [rec, fight.placements(rec).spawners if rec is Dictionary else []]
+		known = [rec, fight.placements(rec, true).spawners if rec is Dictionary else []]
 	if known[0] == null:
 		return
 	var where := {}
