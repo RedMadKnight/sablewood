@@ -12,10 +12,16 @@
 # frame took 3.6 ms of it. In between only the others are gone through (_up), and those who have a fight, begun or not.
 # While the camera only goes along (less than "actors.unseen_jump_m" since the last look, no turn), such a look is
 # spread over SHARES frames: 350 at once took 9 to 14 ms of one frame in every other while the hero ran.
+# A leap moves the clip's time alone (_on): who reads a clip of theirs reads where it is (clip_sound.gd, step_sound.gd), and the
+# pose nobody sees is worked out once they are seen again. With it a leap of 145 bones took 0.24 ms, without it under a
+# thousandth: thirty who fought behind the camera, each in every frame as soon as those lasted 0.2 s, made them last. An
+# attack of one who fights is still moved on with its pose (what it throws leaves his hand), and so is a clip that ends.
+# One shown or hidden, come or gone, is looked at by himself: the others need no look for that.
 # All of it ours.
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
+const Steps = preload("res://viewer/frame_steps.gd")
 const SHARES := 4
 const LOOK_EACH := 0.5        # s: how often the list of those with a clip is made anew while actors come and go
 const LIST_EACH := 2.0        # s: and else
@@ -32,7 +38,6 @@ var _cam_at := Transform3D.IDENTITY
 var _part_at := Vector3.ZERO  # where it was as the last look, whole or by shares, began
 var _cam: Camera3D = null
 var _up := []                 # the players looked at in every frame
-var _up_whole := true         # all of them are to be looked at in the next one
 var _round := []              # of those who wait, the ones still to be looked at in the look under way
 var _round_at := Vector3.ZERO # where the camera was as it began
 var _round_part := 0          # how many of them in a frame
@@ -56,15 +61,17 @@ func tick(actors: Array, viewport: Viewport, dt: float) -> void:
 	var planes: Array = cam.get_frustum() if cam != null and each > 0.0 else []
 	var may_wait := Rules.flag("actors.unseen_wait", true)
 	var all_looked := _all_looked(cam, planes.is_empty())
-	var whole := all_looked or _up_whole or not _turned.is_empty()
 	var share := _share(all_looked)
-	var looked: Array = _all.keys() if whole else _up if share.is_empty() else _up.filter(func(k): return not share.has(k)) + share.keys()
+	for key in _turned:
+		if _all.has(key):
+			share[key] = true
+	var looked: Array = _all.keys() if all_looked else _up if share.is_empty() else _up.filter(func(k): return not share.has(k)) + share.keys()
 	of = _all.size()
 	resting = of - looked.size()
 	var due := []
 	for key in looked:
 		var e: Dictionary = _all[key]
-		if e.waits and not all_looked and not share.has(key) and not _turned.has(key) and not _fights(e.a):
+		if e.waits and not all_looked and not share.has(key) and not _fights(e.a):
 			resting += 1
 			continue
 		if not is_instance_valid(e.player) or not is_instance_valid(e.a.node):
@@ -74,7 +81,7 @@ func tick(actors: Array, viewport: Viewport, dt: float) -> void:
 		# held: a cutscene drives it
 		if planes.is_empty() or e.a.get("held", false) or (node.is_visible_in_tree() and _in(planes, node.global_position, margin + float(e.a.get("radius", 0.0)))):
 			if e.rests:
-				_wake(e)
+				_wake(e, all_looked or _turned.has(key))
 			continue
 		resting += 1
 		if not e.rests:
@@ -90,7 +97,7 @@ func tick(actors: Array, viewport: Viewport, dt: float) -> void:
 			var now := p.speed_scale
 			if p.is_playing():
 				p.speed_scale = e.speed
-				p.advance(_clock - dt - e.from)
+				_on(p, _clock - dt - e.from, false)
 				p.speed_scale = now
 			_left(e)
 			e.from = _clock - dt
@@ -107,12 +114,7 @@ func tick(actors: Array, viewport: Viewport, dt: float) -> void:
 			else:
 				due.append(e)
 	_turned.clear()
-	for key in share:      # one who waits no more is looked at in every frame from now on
-		if not whole and not _all[key].waits and not _up.has(key):
-			_up.append(key)
-	if whole:
-		_up = looked.filter(func(k): return not _all[k].waits or _all[k].a.has("fight"))
-		_up_whole = false
+	_up = looked.filter(func(k): return not _all[k].waits or _all[k].a.has("fight"))
 	if due.is_empty():
 		return
 	due.sort_custom(func(x, y): return x.from < y.from)      # who has waited longest is first
@@ -174,10 +176,26 @@ func _all_looked(cam: Camera3D, no_picture: bool) -> bool:
 
 
 func _leap(e: Dictionary, each: float) -> void:
-	(e.player as AnimationPlayer).advance(_clock - e.from)
+	_on(e.player, _clock - e.from, _fights(e.a) and String(e.player.current_animation).begins_with("attack"))
 	e.from = _clock
 	e.each = each
 	_left(e)
+
+
+# The clip goes on by `s` seconds; with its pose where that is asked for, where it ends in them, or goes to and fro.
+static func _on(p: AnimationPlayer, s: float, posed: bool) -> void:
+	var clip: Animation = p.get_animation(p.current_animation) if p.current_animation != "" else null
+	var at := p.current_animation_position + s * p.get_playing_speed() if clip != null else 0.0
+	if clip != null and not posed and clip.length > 0.0:
+		if clip.loop_mode == Animation.LOOP_LINEAR:
+			p.seek(fposmod(at, clip.length), false)
+			return
+		if clip.loop_mode == Animation.LOOP_NONE and at > 0.0 and at < clip.length:
+			p.seek(at, false)
+			return
+	var t := Time.get_ticks_usec()
+	p.advance(s)
+	Steps.part("clips out of the picture, with their pose", t)
 
 
 # Where a clip is as it is left alone; whether another was begun, or this one put elsewhere, since: what it owed was before that.
@@ -200,12 +218,17 @@ static func _in(planes: Array, at: Vector3, margin: float) -> bool:
 	return true
 
 
-func _wake(e: Dictionary) -> void:
+# `at_once`: he may be in the picture of this very frame; else he comes over its margin, and the engine works out his pose in time.
+func _wake(e: Dictionary, at_once: bool) -> void:
 	e.rests = false
 	e.waits = false
 	var p: AnimationPlayer = e.player
 	if p.is_playing() and not _set_since(e) and _clock > e.from:
-		p.advance(_clock - e.from)
+		_on(p, _clock - e.from, false)
+	if at_once and p.is_playing():
+		var t := Time.get_ticks_usec()
+		p.advance(0.0)
+		Steps.part("clips back in the picture, with their pose", t)
 	p.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
 
 
@@ -218,6 +241,7 @@ func _list(actors: Array) -> void:
 		if _all.has(p):
 			now[p] = _all[p]
 			continue
+		_turned[p] = true
 		now[p] = {"a": a, "player": p, "from": _clock, "rests": false, "waits": false, "each": 0.0, "clip": "", "speed": 1.0, "at": 0.0, "turned": func(): _turned[p] = true}
 		(a.node as Node3D).visibility_changed.connect(now[p].turned)
 	for p in _all:
@@ -227,6 +251,6 @@ func _list(actors: Array) -> void:
 		if is_instance_valid(e.a.get("node")) and (e.a.node as Node3D).visibility_changed.is_connected(e.turned):
 			(e.a.node as Node3D).visibility_changed.disconnect(e.turned)
 		if is_instance_valid(p) and e.rests:
-			_wake(e)                  # no longer an actor's: it goes by itself again
+			_wake(e, true)            # no longer an actor's: it goes by itself again
 	_all = now
-	_up_whole = true
+	_up = _up.filter(func(k): return now.has(k))
