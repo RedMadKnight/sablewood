@@ -58,7 +58,7 @@ func plan(markers: Dictionary, actors: Array) -> Dictionary:
 	var standing := []
 	var entries := []
 	for a in actors:
-		if a.get("player") == null or int(a.get("actor", -1)) <= 0 or not is_instance_valid(a.get("node")):
+		if a.get("player") == null or not a.has("home") or int(a.get("actor", -1)) <= 0 or not is_instance_valid(a.get("node")):
 			continue
 		people[int(a.actor)] = true
 		if not a.has("idle_own") and not a.get("left_marker", false):

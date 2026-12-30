@@ -1527,6 +1527,7 @@ func _process(dt: float) -> void:
 				_went(a, n)
 				continue
 			_doors_for(a)
+			var was: Vector3 = (a.node as Node3D).position
 			_step(a, dt)
 			_went(a, n)
 			# she walks round the others' bodies (her path knows the props, not the people)
@@ -1537,7 +1538,13 @@ func _process(dt: float) -> void:
 				if not is_same(b, a) and float(b.radius) > 0.0 and is_instance_valid(b.node) and (b.node as Node3D).visible:
 					push += _push(at, (b.node as Node3D).position, float(a.radius) + float(b.radius))
 			if push.length() > 1e-3:
-				var aim := at + push * minf(1.0, dt * 8.0)
+				push *= minf(1.0, dt * 8.0)
+				# Not back against her step: the push of one beside whom her way leads held her where she stood (Neyrelle by
+				# Lorath at the altar, 769422 phase 107), for as long as he did.
+				var on := Vector3(at.x - was.x, at.y - was.y, 0.0)
+				if on.length() > 1e-5 and push.dot(on.normalized()) < 0.0:
+					push -= on.normalized() * push.dot(on.normalized())
+				var aim := at + push
 				var f = storage.nav_floor(aim + Vector3(0, 0, 0.25), 0)
 				if f != null and absf((f as Vector3).z - at.z) <= CLIMB:
 					(a.node as Node3D).position = Vector3(aim.x, aim.y, (f as Vector3).z)

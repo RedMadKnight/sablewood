@@ -1212,7 +1212,9 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 		}
 	}
 	// A9l: a surface with no colour texture at all has its "color" (the mage halls' lamp glasses).
-	if (!d.effect && mp.texture(SLOT_COLOR) <= 0 && mp.texture(SLOT_LAYER1_COLOR) <= 0)
+	// A body's shader (actor_...) that has one lays it over the picture: Andariel's hair, a white picture and a dark red
+	// (HYPOTHESIS; of 7,564 bodies' materials only hers have both). Its slow pulse in the record is not drawn.
+	if (!d.effect && ((mp.texture(SLOT_COLOR) <= 0 && mp.texture(SLOT_LAYER1_COLOR) <= 0) || d.shader.rfind("actor_", 0) == 0))
 		if (auto c = named_vector(mp, "color"))
 			for (int k = 0; k < 3; ++k) d.tint[k] = std::clamp(d.tint[k] * (*c)[k], 0.f, 1.f);
 	// A9g: layered world materials ("..._layered_..." shaders) have no colour of their own: slot 11
