@@ -14,6 +14,12 @@ public:
 	// that has triangles comes as the arrays of a mesh's surface, with the normals and the tangents of the whole field.
 	static godot::Array pieces(const godot::Dictionary &field, int each);
 
+	// What of the field's triangles lies in each of `boxes` ([Transform3D of the box's middle, its Vector3 size]): for each
+	// box the arrays of a mesh's surface, empty where it touches none. A point carries its place in the box, 0 to 1 a side
+	// (UV: X and Z, UV2.x: Y), the box's own X (the tangent) and its Y (the colour, half and a half). The triangles come
+	// whole: what sticks out of the box the shader leaves away (viewer/decals.gd).
+	static godot::Array patches(const godot::Dictionary &field, const godot::Array &boxes);
+
 protected:
 	static void _bind_methods();
 };

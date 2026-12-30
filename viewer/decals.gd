@@ -21,6 +21,9 @@ static var FAR_FADE: float = Rules.num("decals.far_fade", 10.0)      # ours (rul
 static var TEX_MAX: int = Rules.whole("decals.tex_max", 512)        # ours (rule decals.tex_max)
 static var PX_PER_M: float = Rules.num("decals.px_per_m", 64.0)   # ours (rule decals.px_per_m; 0: as the files have them): _side
 static var BLOCKS: bool = Rules.flag("memory.decal_blocks", true) and Rules.flag("memory.texture_blocks", true)   # ours: pictures kept in the game's own blocks (_blocks)
+# Ours (rule decals.patches, off until the two are held side by side): a decal is drawn as a patch of the ground's own triangles
+# (decal_patch.gdshader), not as the engine's Decal, whose pictures lie in one atlas made again for each new one: 0.7 s at 230.
+static var PATCHES: bool = Rules.flag("decals.patches", false) and ClassDB.class_exists("SwGround") and ClassDB.class_has_method("SwGround", "patches")
 const GROUND_LAYER := 2     # ours: the render layer the ground fields carry, the one decals fall on
 const SLOT_COLOR := 1
 const SLOT_NORMAL := 3
@@ -269,7 +272,79 @@ static func let_go(used: Dictionary, pictures: Dictionary, made: Dictionary) -> 
 		if not used.has(id):
 			pictures.erase(id)
 			made.erase(id)
+			(made.get("looks", {}) as Dictionary).erase(id)
 			n += 1
+	return n
+
+
+# A decal's place in its layout: the engine's decal lies on its local X and Z and falls down its Y: the marker's Z.
+static func _place_of(m: Dictionary) -> Transform3D:
+	return Transform3D(Basis(m.get("rotation", Quaternion.IDENTITY)) * Basis(Vector3(1, 0, 0), Vector3(0, 0, 1), Vector3(0, -1, 0)), m.position)
+
+
+static func _size_of(m: Dictionary) -> Vector3:
+	var sc: Vector3 = m.get("scale", Vector3.ONE)
+	return Vector3(absf(sc.x), absf(sc.z), absf(sc.y)) * BOX
+
+
+# Worker, with PATCHES: the patches of the layout's decals into its "decal_patches", [[material, mesh, the field's number]], in the
+# markers' order field by field. Before the fields' samples are let go.
+static func lay(layout: Dictionary) -> void:
+	var marks: Array = (layout.get("markers", []) as Array).filter(func(m): return int(m.get("group", -1)) == MATERIAL_GROUP)
+	var out := []
+	var fields: Array = layout.get("terrains", [])
+	for k in fields.size() if not marks.is_empty() else 0:
+		if fields[k].get("water", false):
+			continue
+		var got: Array = ClassDB.class_call_static("SwGround", "patches", fields[k], marks.map(func(m): return [_place_of(m), _size_of(m)]))
+		for i in got.size():
+			if not (got[i] as Array).is_empty():
+				var mesh := ArrayMesh.new()
+				mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, got[i])
+				out.append([int(marks[i].sno), mesh, k])
+	layout["decal_patches"] = out
+
+
+static var _patch_shader: Shader = null
+static func _patch_look(id: int, made: Dictionary) -> ShaderMaterial:
+	if not made.has("looks"):
+		made["looks"] = {}
+	var held: Array = made.looks.get(id, [])      # [the look, of which pictures]
+	if not held.is_empty() and is_same(held[1], made[id]):
+		return held[0]
+	if _patch_shader == null:
+		_patch_shader = load("res://viewer/decal_patch.gdshader")
+	var m := ShaderMaterial.new()
+	m.shader = _patch_shader
+	m.render_priority = -100      # (before all else that is seen through: water, dust)
+	m.set_shader_parameter("albedo_tex", made[id][0])
+	m.set_shader_parameter("normal_tex", made[id][1])
+	m.set_shader_parameter("has_normal", 1.0 if made[id][1] != null else 0.0)
+	m.set_shader_parameter("far", FAR)
+	m.set_shader_parameter("far_fade", FAR_FADE)
+	made.looks[id] = [m, made[id]]
+	return m
+
+
+# Main thread: lay()'s patches under `holder`; `shown` is told each with its field's condition. How many.
+static func build_patches(holder: Node3D, layout: Dictionary, pictures: Dictionary, made: Dictionary, shown: Callable) -> int:
+	var n := 0
+	for p in layout.decal_patches:
+		var id: int = p[0]
+		if not (pictures.get(id, {}) as Dictionary).has("albedo"):
+			continue
+		if not made.has(id):
+			_make(id, pictures, made, _side(layout, id))
+		var mi := MeshInstance3D.new()
+		mi.mesh = p[1]
+		mi.material_override = _patch_look(id, made)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visibility_range_end = FAR + FAR_FADE + mi.mesh.get_aabb().size.length() * 0.5
+		mi.set_meta("terrain", true)   # never hidden as an occluder (scenes.gd _cut_begin)
+		holder.add_child(mi)
+		shown.call(mi, int(layout.terrains[p[2]].get("condition", -1)))
+		n += 1
+	layout.erase("decal_patches")
 	return n
 
 
@@ -286,11 +361,9 @@ static func build(holder: Node3D, layout: Dictionary, pictures: Dictionary, made
 			continue
 		if not made.has(id):
 			_make(id, pictures, made, _side(layout, id))
-		var sc: Vector3 = m.get("scale", Vector3.ONE)
 		var d := Decal.new()
-		# the engine's decal lies on its local X and Z and falls down its Y: the marker's Z
-		d.transform = Transform3D(Basis(m.get("rotation", Quaternion.IDENTITY)) * Basis(Vector3(1, 0, 0), Vector3(0, 0, 1), Vector3(0, -1, 0)), m.position)
-		d.size = Vector3(absf(sc.x), absf(sc.z), absf(sc.y)) * BOX
+		d.transform = _place_of(m)
+		d.size = _size_of(m)
 		d.texture_albedo = made[id][0]
 		if made[id][1] != null:
 			d.texture_normal = made[id][1]

@@ -653,6 +653,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 		tp = Time.get_ticks_usec()
 		for layout in layouts:
 			layout["terrain_nodes"] = (layout.get("terrains", []) as Array).map(func(t): return _terrain_mesh(t, colors))
+			if Decals.PATCHES:
+				Decals.lay(layout)
 		Game.prof("scene worker: ground fields", tp)
 		if show_collision:
 			for layout in layouts:
@@ -5210,6 +5212,10 @@ func _chunk_parts_rest(job: Dictionary) -> Array:
 				return false
 			nodes[k] = field.node
 			return true])
+	if Decals.PATCHES:
+		out.append(["decals laid", func(_until):
+			Decals.lay(layout)
+			return true])
 	# the chunk's own mesh; its actors come after it (_late_tick)
 	out.append(["models named", func(_until):
 		var ia: PackedInt32Array = layout.instances
@@ -7060,7 +7066,8 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 	tq = Time.get_ticks_usec()
 	if not colors.has("decals_made"):
 		colors["decals_made"] = {}
-	decals_placed += Decals.build(holder, layout, colors.get("decals", {}), colors["decals_made"])
+	decals_placed += Decals.build(holder, layout, colors.get("decals", {}), colors["decals_made"]) if not layout.has("decal_patches") \
+			else Decals.build_patches(holder, layout, colors.get("decals", {}), colors["decals_made"], _by_condition)
 	Game.prof("scene main: decals", tq)
 	tq = Time.get_ticks_usec()
 	var made: Array = layout.get("terrain_nodes", [])   # the worker's

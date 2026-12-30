@@ -2,11 +2,13 @@
 
 #include <godot_cpp/classes/mesh.hpp>
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/packed_color_array.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
 #include <godot_cpp/variant/quaternion.hpp>
+#include <godot_cpp/variant/transform3d.hpp>
 #include <godot_cpp/variant/vector2i.hpp>
 
 #include <algorithm>
@@ -137,6 +139,103 @@ Array SwGround::pieces(const Dictionary &field, int each) {
 	return out;
 }
 
+Array SwGround::patches(const Dictionary &field, const Array &boxes) {
+	Array out;
+	out.resize(boxes.size());
+	for (int64_t b = 0; b < boxes.size(); ++b) out[b] = Array();
+	const Array whole = pieces(field, 0);
+	if (whole.is_empty()) return out;
+	const Array all = whole[0];
+	const PackedVector3Array verts = all[Mesh::ARRAY_VERTEX], normals = all[Mesh::ARRAY_NORMAL];
+	const PackedInt32Array index = all[Mesh::ARRAY_INDEX];
+	const Vector3 *v = verts.ptr(), *nor = normals.ptr();
+	const int32_t *ix = index.ptr();
+	const int64_t count = index.size() / 3;
+
+	// the triangles by squares of SQUARE m, each in every one it touches
+	const double SQUARE = 2.0;
+	Vector3 low = v[0], high = v[0];
+	for (int64_t k = 1; k < verts.size(); ++k) low = low.min(v[k]), high = high.max(v[k]);
+	const int wide = int((high.x - low.x) / SQUARE) + 1, deep = int((high.y - low.y) / SQUARE) + 1;
+	auto col = [&](double x) { return std::clamp(int((x - low.x) / SQUARE), 0, wide - 1); };
+	auto row = [&](double y) { return std::clamp(int((y - low.y) / SQUARE), 0, deep - 1); };
+	std::vector<std::vector<int32_t>> of(size_t(wide) * deep);
+	for (int64_t t = 0; t < count; ++t) {
+		const Vector3 &a = v[ix[t * 3]], &b = v[ix[t * 3 + 1]], &c = v[ix[t * 3 + 2]];
+		const Vector3 lo = a.min(b).min(c), hi = a.max(b).max(c);
+		for (int y = row(lo.y); y <= row(hi.y); ++y)
+			for (int x = col(lo.x); x <= col(hi.x); ++x) of[size_t(y) * wide + x].push_back(int32_t(t));
+	}
+
+	std::vector<int32_t> place(verts.size(), -1);
+	for (int64_t n = 0; n < boxes.size(); ++n) {
+		const Array box = boxes[n];
+		if (box.size() < 2) continue;
+		const Transform3D at = box[0];
+		const Vector3 size = box[1];
+		if (size.x <= 0 || size.y <= 0 || size.z <= 0) continue;
+		const Transform3D into = at.affine_inverse();
+		Vector3 reach;      // of the box along the world's axes
+		for (int k = 0; k < 3; ++k) reach += at.basis.get_column(k).abs() * size[k] * real_t(0.5);
+		const Vector3 lo = at.origin - reach, hi = at.origin + reach;
+		if (hi.x < low.x || hi.y < low.y || hi.z < low.z || lo.x > high.x || lo.y > high.y || lo.z > high.z) continue;
+		std::vector<int32_t> tris;
+		for (int y = row(lo.y); y <= row(hi.y); ++y)
+			for (int x = col(lo.x); x <= col(hi.x); ++x) {
+				const auto &here = of[size_t(y) * wide + x];
+				tris.insert(tris.end(), here.begin(), here.end());
+			}
+		std::sort(tris.begin(), tris.end());
+		tris.erase(std::unique(tris.begin(), tris.end()), tris.end());
+		std::vector<int32_t> own, ids;
+		for (const int32_t t : tris) {
+			Vector3 p[3];
+			for (int k = 0; k < 3; ++k) p[k] = into.xform(v[ix[t * 3 + k]]) / size;
+			const Vector3 a = p[0].min(p[1]).min(p[2]), b = p[0].max(p[1]).max(p[2]);
+			if (a.x > 0.5 || a.y > 0.5 || a.z > 0.5 || b.x < -0.5 || b.y < -0.5 || b.z < -0.5) continue;
+			for (int k = 0; k < 3; ++k) {
+				const int32_t g = ix[t * 3 + k];
+				if (place[g] < 0) place[g] = int32_t(own.size()), own.push_back(g);
+				ids.push_back(place[g]);
+			}
+		}
+		if (ids.empty()) continue;
+		const int64_t m = int64_t(own.size());
+		PackedVector3Array pv, pn;
+		PackedVector2Array uv, uv2;
+		PackedFloat32Array ta;
+		PackedColorArray co;
+		PackedInt32Array pi;
+		pv.resize(m), pn.resize(m), uv.resize(m), uv2.resize(m), ta.resize(m * 4), co.resize(m), pi.resize(int64_t(ids.size()));
+		std::copy(ids.begin(), ids.end(), pi.ptrw());
+		const Vector3 side = at.basis.get_column(0).normalized(), up = at.basis.get_column(1).normalized() * real_t(0.5) + Vector3(0.5, 0.5, 0.5);
+		Vector3 *wv = pv.ptrw(), *wn = pn.ptrw();
+		Vector2 *wu = uv.ptrw(), *wu2 = uv2.ptrw();
+		float *wt = ta.ptrw();
+		Color *wc = co.ptrw();
+		for (int64_t k = 0; k < m; ++k) {
+			const int32_t g = own[k];
+			const Vector3 q = into.xform(v[g]) / size + Vector3(0.5, 0.5, 0.5);
+			wv[k] = v[g], wn[k] = nor[g], wu[k] = Vector2(q.x, q.z), wu2[k] = Vector2(q.y, 0);
+			wt[k * 4] = side.x, wt[k * 4 + 1] = side.y, wt[k * 4 + 2] = side.z, wt[k * 4 + 3] = 1.0f;
+			wc[k] = Color(up.x, up.y, up.z);
+			place[g] = -1;
+		}
+		Array a;
+		a.resize(Mesh::ARRAY_MAX);
+		a[Mesh::ARRAY_VERTEX] = pv;
+		a[Mesh::ARRAY_NORMAL] = pn;
+		a[Mesh::ARRAY_TANGENT] = ta;
+		a[Mesh::ARRAY_COLOR] = co;
+		a[Mesh::ARRAY_TEX_UV] = uv;
+		a[Mesh::ARRAY_TEX_UV2] = uv2;
+		a[Mesh::ARRAY_INDEX] = pi;
+		out[n] = a;
+	}
+	return out;
+}
+
 void SwGround::_bind_methods() {
+	ClassDB::bind_static_method("SwGround", D_METHOD("patches", "field", "boxes"), &SwGround::patches);
 	ClassDB::bind_static_method("SwGround", D_METHOD("pieces", "field", "each"), &SwGround::pieces);
 }
