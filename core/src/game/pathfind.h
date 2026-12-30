@@ -126,6 +126,8 @@ public:
 		// A level-building helper nothing is drawn of: a floor where there is none, but it takes no room from over a
 		// floor more than a step under it (UberKit_Floor_4m, 1.5 m over the way through Ancients_Ruins_NS_POI_HoldoutTunnel_01).
 		bool helper = false;
+		bool yields = false;   // W6z2: such a helper told to leave the ways alone: a floor only where none lies up to 1 m under it either
+		bool walked = false;   // W6u2: eNavBehavior 0: what ends below the middle of a voxel does not fill it
 		int pass = 0;                       // 0 the floors, 1 the walls
 		size_t mesh = 0, triangle = 0;      // where the pass stands
 		size_t set = 0;                     // voxels set so far

@@ -179,6 +179,8 @@ func _over() -> void:
 # A small quest passed its end phase.
 func _done(s) -> void:
 	var id: int = s.quest_id
+	var fought: bool = s.phases.values().any(func(p): return p.get("arCallbackSets", []).any(func(cs): return cs.get("arCallbacks", []).any(func(cb):
+		return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [0, 45, 46])))
 	_drop(id)
 	var hero = main.hero
 	var level := int(hero.get("level")) if hero != null and "level" in hero else 1
@@ -190,7 +192,7 @@ func _done(s) -> void:
 		main._give(rw, level)
 	finished.emit(id)
 	_open_doors(id)
-	_tell.call_deferred(id)
+	_tell.call_deferred(id, fought)
 
 
 # OURS (the server's script does it): the doors of the set that holds a small quest open when it is done, as the one of the
@@ -210,15 +212,20 @@ func _open_doors(id: int) -> void:
 
 # Event 41 to the main quest and to the small ones. Always deferred: a small quest can end within the main quest's
 # own _post, which must first be through with its event.
-func _tell(id: int) -> void:
+# `fought`: the small quest was a fight. What the phase it leads the main one to waits for was on the one who fell, as after a
+# death of the main quest's own (quest_runner.gd _hand_items; the quicksilver of Valtha, 589390 phase 41 -> 87).
+func _tell(id: int, fought := false) -> void:
 	if main == null or not is_instance_valid(main):
 		return
 	for s in sides.values():
 		if id in wanted(s):
 			s._post(QUEST_DONE, {"quest": id})
 	if id in wanted(main):
+		var was: int = main.current
 		main._post(QUEST_DONE, {"quest": id})
 		main.small_told(id)
+		if fought and main.current != was and main.current >= 0:
+			main._hand_items()
 
 
 func _on_posted(type: int, params: Dictionary) -> void:
@@ -936,9 +943,19 @@ class Side extends "res://viewer/quest_runner.gd":
 		return best
 
 	# The server's script messages, stood in for (see the head).
+	var _turn_asked := false      # the worker's turn is waited for (see _messages)
+
 	func _messages() -> void:
-		if _sent or _in_phase < STAND_IN or not Game.worker_free():
+		if _sent or _in_phase < STAND_IN or _turn_asked:
 			return
+		if not Game.worker_free():
+			# It is asked for, a frame at a time: looked at five times a second only, the worker was never seen free while the
+			# world was being read, and the witch Valtha's fight (1032731) did not begin.
+			_turn_asked = true
+			await main._storage_free()
+			_turn_asked = false
+			if _sent or _in_phase < STAND_IN or current < 0 or not is_instance_valid(main) or main.talking or hero == null or not is_instance_valid(hero):
+				return
 		var ph: Dictionary = phases[current]
 		var flags := int(ph.get("dwFlags", 0))
 		_want_monsters(current)

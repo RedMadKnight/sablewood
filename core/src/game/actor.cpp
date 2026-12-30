@@ -151,7 +151,9 @@ NpcBody npc_body_from_set(const Value &set, int32_t set_id, const NpcLook *look)
 	bool any = false;
 	if (ids && ids->is_array())
 		for (auto &ti : ids->items) any = any || (ti.is_array() && !ti.items.empty());
-	if (!any && body.parts.empty())
+	// So is the only appearance of a set whose components it is not named for (npcF_valtha, 1043097: one component for all
+	// four types, no _HED, _TRS... in the name; the witch of quest 589390 was a staff in the air).
+	if (body.parts.empty() && (!any || apps.size() == 1))
 		for (auto &a : apps) {
 			NpcPart p;
 			p.type = 0;

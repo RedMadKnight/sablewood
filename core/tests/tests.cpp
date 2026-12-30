@@ -1556,6 +1556,53 @@ static void test_nav_build() {
 // A grid put together from its parts is the one laid whole: neighbouring chunks that overlap, whose walls and doors
 // reach over the seams, with the world's layers over them; a chunk added, taken away, come back, a condition changed.
 // W6v: a wall across the ground from edge to edge, and a traversal over it, one way.
+static void test_nav_low_beam() {   // W6u2: a floor beam (eNavBehavior 0) that ends below the middle of a voxel does not fill it
+	using namespace game;
+	auto top = [](float z1, bool walked) {
+		CollisionMesh m;
+		for (float y : {0.1f, 3.9f})
+			for (float z : {-0.24f, z1}) m.vertices.push_back({1.2f, y, z});
+		m.triangles = {{0, 1, 2}, {1, 3, 2}};
+		m.game_flags = {0, 0};
+		const std::vector<CollisionMesh> one{m};
+		NavGrid g;
+		NavGrid::Laying l;
+		CHECK(g.begin_obstacles_placed(l, one, {0, 0, 0}, {0, 0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0, 1}));
+		l.walked = walked;
+		g.lay(l);
+		int z = -1;
+		while (g.solid(2, 3, z + 1)) ++z;
+		return z;   // the uppermost voxel it fills
+	};
+	CHECK(top(1.16f, false) == 2 && top(1.16f, true) == 1);
+	CHECK(top(1.4f, false) == 2 && top(1.4f, true) == 2);
+}
+
+static void test_nav_yielding_plate() {   // W6z: a level plate nothing is drawn of, told to leave the ways alone, over stairs
+	using namespace game;
+	auto plate = [](float z) {
+		CollisionMesh m;
+		m.vertices = {{0, 0, z}, {4, 0, z}, {0, 4, z}, {4, 4, z}};
+		m.triangles = {{0, 1, 2}, {1, 3, 2}};
+		m.game_flags = {0, 0};
+		return std::vector<CollisionMesh>{m};
+	};
+	auto stands = [&](float ground, bool yields, int z) {
+		const auto low = plate(ground), high = plate(1.5f);
+		NavGrid g;
+		NavGrid::Laying under, l;
+		CHECK(g.begin_obstacles_placed(under, low, {0, 0, 0}, {0, 0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0, 1}));
+		g.lay(under);
+		CHECK(g.begin_obstacles_placed(l, high, {0, 0, 0}, {0, 0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {0, 0, 0, 1}));
+		l.helper = true, l.yields = yields;
+		g.lay(l);
+		return g.standable(3, 3, z);
+	};
+	CHECK(stands(1.0f, false, 3) && !stands(1.0f, true, 3) && stands(1.0f, true, 2));   // a step under it: the step is the floor
+	CHECK(!stands(0.5f, false, 3) && !stands(0.5f, true, 3));                              // more than a step: as before
+	CHECK(stands(-9.0f, true, 3));                                                         // over nothing it is the floor
+}
+
 static void test_nav_links() {
 	game::NavCell c;
 	c.id = 0x80800800u, c.level = 0x80;
@@ -1839,7 +1886,7 @@ static void test_nav_pieces() {
 	store.scenes_as = 5;
 	CHECK(!store.read(first.made[0]->chunk));
 	store.scenes_as = 0;
-	{   // W3n: a part of the revision before stands where the scene is as before, and is then marked anew; no other does
+	if (game::NAV_STORE_BEFORE > 0) {   // W3n: a part of the revision before stands where the scene is as before, and is then marked anew; no other does
 		const auto c = first.made[0]->chunk;
 		const fs::path of = fs::u8path(store.folder) / store.file(c);
 		auto as_former = [&]() {
@@ -1856,6 +1903,20 @@ static void test_nav_pieces() {
 		as_before = true;
 		CHECK(store.read(c) && asked == 2 && store.read(c) && asked == 2);
 		store.stands_as_before = nullptr;
+		CHECK(store.read(c));
+	} else {   // the last change touches every scene: no part of an older revision counts, whatever is said of its scene
+		const auto c = first.made[0]->chunk;
+		const fs::path of = fs::u8path(store.folder) / store.file(c);
+		auto mark = [&](uint32_t revision) {
+			std::fstream f(of, std::ios::binary | std::ios::in | std::ios::out);
+			f.seekp(4);
+			f.write(reinterpret_cast<const char *>(&revision), 4);
+		};
+		mark(game::NAV_STORE_REVISION - 1);
+		store.stands_as_before = [](int32_t) { return true; };
+		CHECK(!store.read(c, &why) && why == "another revision");
+		store.stands_as_before = nullptr;
+		mark(game::NAV_STORE_REVISION);
 		CHECK(store.read(c));
 	}
 	// cut anywhere, or one byte otherwise: as if it were not there; written again, it is
@@ -2191,6 +2252,8 @@ int main() {
 		test_terrain_masks();
 		test_box_holds();
 		test_nav_build();
+		test_nav_low_beam();
+	test_nav_yielding_plate();
 		test_nav_links();
 		test_vat_turn();
 		test_vat_soft();

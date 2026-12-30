@@ -614,6 +614,7 @@ static func _read_plan(id: int, in_world := -1, entrance := 0) -> Dictionary:
 				p.goal = m.position
 				p.goal_name = String(Game.storage.sno_info(int(m.sno)).get("name", ""))
 				break
+	p["inner_ends"] = Gates.inner_ends(_ways_known(), int(p.world)) if int(p.world) > 0 else {}
 	return p
 
 
@@ -4060,6 +4061,19 @@ func _later_stages(placed: Array, named: int) -> void:
 				view.ambient.take_out(a)
 
 
+# The one the quest spoke with gives way to the same one put down for the fight: the scene's Valtha (592558:471, team 1) and that
+# of her small quest (1032772:1, team 19) stood there both. OURS: the game's server takes the first away.
+func _spoken_give_way(placed: Array) -> void:
+	if view.ambient == null:
+		return
+	for a in view.ambient.actors.duplicate():
+		if a.has("put") or a.get("dead", false) or not is_instance_valid(a.get("node")):
+			continue
+		if placed.any(func(e): return int(e.actor) == int(a.get("actor", -1)) and not is_same(e.get("node"), a.node)) and runner.is_spoken_to(a):
+			print("prologue: actor %d gives way to the one put down for the fight (OURS)" % int(a.actor))
+			view.ambient.take_out(a)
+
+
 # `speaker`: the one of it the quest has a talk with first: till a phase waits for his fall all of it keeps the peace.
 # `groups`: those the phase has to do with: what of the prefab is of them is a place of the phase.
 func _put_prefab(prefab: int, at: Vector3, done: Callable, tries: int, speaker := -1, named := -1, groups := []) -> void:
@@ -4080,6 +4094,7 @@ func _put_prefab(prefab: int, at: Vector3, done: Callable, tries: int, speaker :
 				print("prologue: prefab %d: %d of its markers carry actor groups (told to the quest)" % [prefab, runner.placed_markers.size()])
 				if view.ambient != null and named > 0:
 					_later_stages(res.get("actors", []), named)
+				_spoken_give_way(res.get("actors", []))
 				for a in (view.ambient.actors if speaker > 0 and view.ambient != null else []):
 					if not (res.get("actors", []) as Array).any(func(e): return is_same(e.get("node"), a.get("node"))):
 						continue
@@ -4385,12 +4400,17 @@ func _world_watch(dt: float) -> void:
 			view.show_conditions()
 		# a way into another world, used by walking into its reach like the way out (and after he has stood outside it:
 		# he comes back beside it)
-		var ways: Array = view.area_sound.portals if view.get("area_sound") != null and is_instance_valid(view.area_sound) else []
+		var ways: Array = _portals_round()
+		if not view.hero.interacted.is_connected(_on_inner_portal):
+			view.hero.interacted.connect(_on_inner_portal)
 		var way: Dictionary = Gates.portal_at(ways, p, func(c: int): return Game.storage.condition_holds(c))
 		if way.is_empty() and runner.world_ahead() > 0:   # OURS: the way the phase leads to is open to him whatever its layer says
 			way = Gates.portal_at(ways.filter(func(g): return int(g.world) == runner.world_ahead()), p, func(_c): return true)
 		if way.is_empty():
 			_way_out_armed = _way_out_armed or off
+		elif _inner_end(way) != Vector3.INF:
+			if _way_out_armed and not runner.waits_for_use("%d:%d" % [int(way.get("set", -1)), int(way.get("id", -1))]):
+				_through_inner(way, "walked into")
 		elif int(way.world) != runner.world_ahead() and _passes_by(way.position):
 			pass
 		elif (_way_out_armed or _way_wanted_since(int(way.world))) and int(way.world) != int(plan.get("world", -1)):
@@ -4510,7 +4530,11 @@ func _open_targets() -> void:
 # flaming portal of the Illusion Woods (235538) to the hall of Veneration, an island no exit leads to, and that hall's own
 # (235539) back. The second's start is in a layer nothing names (..._MephistoPortal_Exit), at the first portal's place:
 # OURS, without a start a portal leads to the nearest other inner one's place.
+# In a world of a fixed layout the starts are those of the game's list (Gates.inner_ends, read with the plan): 365 of 808886
+# in the Sightless Eye, that phase 382 of quest 593914 has him use, comes out 350 m away, beside the next phase's place.
 func _inner_end(g: Dictionary) -> Vector3:
+	if tiles.is_empty():
+		return (plan.get("inner_ends", {}) as Dictionary).get(int(g.get("entrance_to_find", 0)), Vector3.INF) if int(g.get("world", -1)) == int(plan.get("world", -2)) else Vector3.INF
 	if tiles.is_empty() or int(g.get("world", -1)) != int(tiles.get("world", -2)) or not (int(g.get("entrance_to_find", 0)) > 0):
 		return Vector3.INF
 	for s in tiles.get("starts", []):
@@ -4528,10 +4552,10 @@ var _inner_asked := false
 const INNER_NEAR := 8.0      # m, OURS: farther than this from the portal he has gone through already
 
 func _on_inner_portal(a: Dictionary) -> void:
-	if tiles.is_empty() or not is_instance_valid(a.get("node")):
+	if not is_instance_valid(a.get("node")):
 		return
 	var at: Vector3 = (a.node as Node3D).position
-	for g in tiles.portals:
+	for g in (_portals_round() if tiles.is_empty() else tiles.portals):
 		if int(g.sno) == int(a.get("actor", -1)) and at.distance_to(g.position) < 1.0 and _inner_end(g) != Vector3.INF \
 				and (int(g.condition) <= 0 or Game.storage.condition_holds(int(g.condition))):
 			if _inner_asked:
@@ -4546,6 +4570,10 @@ func _on_inner_portal(a: Dictionary) -> void:
 			if view != null and is_instance_valid(view) and view.hero != null and (view.hero.position as Vector3).distance_to(g.position) < INNER_NEAR:
 				_through_inner(g, "used")
 			return
+
+
+func _portals_round() -> Array:
+	return view.area_sound.portals if view != null and is_instance_valid(view) and view.get("area_sound") != null and is_instance_valid(view.area_sound) else []
 
 
 func _through_inner(g: Dictionary, how: String) -> void:
@@ -4564,6 +4592,8 @@ func _through_inner(g: Dictionary, how: String) -> void:
 	if view.get("combat") != null:
 		view.combat._revive_at = hero.position      # OURS: he rises where he came out, the island has no other way in
 	print("prologue: the hero goes through the portal %d:%d (%s) and comes out at %s" % [int(g.set), int(g.id), how, (hero.position as Vector3).snapped(Vector3.ONE * 0.1)])
+	if tiles.is_empty():
+		_ground_awaited()
 	runner.moved()
 
 

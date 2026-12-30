@@ -1,6 +1,7 @@
 # The bot and a thing that breaks in a passage no wider than its body (the roots a quest's barrier leaves: 789774, a
 # BreakableContainerGizmoData whose ptCollData shuts the way): he walks up to it, strikes it till it breaks and walks on, and is
-# not merely let through it (hero.gd ghost). The real record, hero.gd, ambient.gd and quest_bot.gd; the ground is a stand-in. No window.
+# not merely let through it (hero.gd ghost). A living barricade too (a monster's record whose body is a box that shuts the way:
+# the pillar of the Temple of the Deathspeaker, 1250766): he beats it down by blows of combat.gd. The real record, hero.gd, ambient.gd and quest_bot.gd; the ground is a stand-in. No window.
 #   Godot --headless --path <repo> res://viewer/checks/check_bot_breaks.tscn -- <game dir> <definitions.json> [<actor>]
 extends Node
 
@@ -35,6 +36,8 @@ class Ground:
 class Bot extends "res://viewer/quest_bot.gd":
 	func _goal(_hero, _r) -> Dictionary:
 		return {"at": GOAL, "actor": null, "why": "the check's"}
+	func _choose_foe(_hero, _r):
+		return null      # (no foe but the one that stopped him)
 
 
 class Runner:
@@ -69,23 +72,41 @@ func _run() -> void:
 		print("check: FAIL <game dir> <definitions.json>")
 		get_tree().quit(1)
 		return
-	var actor := int(args[2]) if args.size() > 2 else 789774
 	var scenes = load("res://viewer/scenes.gd").new()
+	for actor in ([int(args[2])] if args.size() > 2 else [789774, 1250766]):
+		await _actor(scenes, actor)
+	scenes.free()
+	print("check: %s" % ("all passed" if _fails == 0 else "%d FAILED" % _fails))
+	get_tree().quit(1 if _fails > 0 else 0)
+
+
+func _actor(scenes, actor: int) -> void:
 	var amb := {}
 	scenes._read_ambient([{"instance_actors": PackedInt32Array([actor]), "world_layers": true}], {}, amb, 2, 256, true)
 	var clips: Dictionary = amb.get(actor, {})
+	var fight = load("res://viewer/combat.gd").new(Game.storage)
+	if not (fight.monster(actor) as Dictionary).is_empty():
+		_say(not (clips.get("box", []) as Array).is_empty(), "%d: a living barricade, its box %s, its clips %s" % [actor, str(clips.get("box")), str(clips.keys())])
+		await _one(actor, clips, {}, fight)
+		return
 	var alone: Dictionary = scenes._body_alone(actor)
 	_say(not alone.is_empty() and alone.destroyable, "%d: a body in the way that a blow destroys, %.2f m" % [actor, float(alone.get("body", 0.0))])
 	print("check: its clips: %s" % str(clips.keys()))
 	if clips.has("death"):
 		await _one(actor, clips, {})
 	await _one(actor, {}, alone)      # (one whose clips are not read: bodies.gd holds its place)
-	scenes.free()
-	print("check: %s" % ("all passed" if _fails == 0 else "%d FAILED" % _fails))
-	get_tree().quit(1 if _fails > 0 else 0)
 
 
-func _one(actor: int, clips: Dictionary, alone: Dictionary) -> void:
+# The body of the first player class.
+func _player() -> int:
+	for e in Game.storage.toc_entries(74):
+		var c = JSON.parse_string(Game.storage.record_json(int(e.id)))
+		if c is Dictionary and c.get("snoActorMale") is Dictionary and int(c.snoActorMale.get("sno", -1)) > 0:
+			return int(c.snoActorMale.sno)
+	return -1
+
+
+func _one(actor: int, clips: Dictionary, alone: Dictionary, fight = null) -> void:
 	var what := "as an actor" if alone.is_empty() else "as a body alone"
 	var ambient = Ambient.new()
 	add_child(ambient)
@@ -112,6 +133,12 @@ func _one(actor: int, clips: Dictionary, alone: Dictionary) -> void:
 	h.controlled = true
 	h.can_move = true
 	h.can_act = true
+	if fight != null:
+		ambient.stats = fight.stats
+		fight.ambient = ambient
+		fight.hero = h
+		h.combat = fight
+		h.basic_attack = fight.hero_attack(_player())
 	var r := Runner.new()
 	r.hero = h
 	r.storage = ground
@@ -119,11 +146,12 @@ func _one(actor: int, clips: Dictionary, alone: Dictionary) -> void:
 	bot.set_process(false)
 	bot.play = Play.new()
 	bot._runner = r
+	bot._sum = bot._blank()
 	h.stopped_by.connect(bot._on_stopped)
 	var ghost := false
 	var t := 0.0
 	while t < 40.0 and h.position.distance_to(GOAL) > 1.0:
-		if fmod(t, 0.25) < 0.02 and not bot._clear_way(h, 0.25):
+		if fmod(t, 0.25) < 0.02 and not bot._clear_way(h, 0.25) and not (fight != null and bot._fight(h, r, 0.25)):
 			bot._walk(h, r, 0.25)
 		h._process(0.02)
 		ghost = ghost or h.ghost > 0.0

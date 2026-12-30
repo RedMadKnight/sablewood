@@ -24,7 +24,9 @@ const int32_t SCENE_GROUP = 33, MARKER_SET_GROUP = 24, WORLD_GROUP = 48, ACTOR_M
 			  PARTICLE_GROUP = 27, LIGHT_GROUP = 23;
 
 // W2. One placed copy of an appearance, in scene space (Z up, metres).
-constexpr int NAV_LEAVES_ALONE = 3;   // W6z: an eNavBehavior (HYPOTHESIS: the thing has no say in the ways)
+constexpr int NAV_WALKED = 0;         // W6u2: an eNavBehavior (HYPOTHESIS: a thing one may walk on); also where the record says nothing
+// W6z: an eNavBehavior of 3 or 4 (HYPOTHESIS: the thing has no say in the ways)
+constexpr bool nav_leaves_alone(int nav) { return nav == 3 || nav == 4; }
 
 struct SceneInstance {
 	int32_t appearance = -1;
