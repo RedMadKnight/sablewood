@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <queue>
 
 #ifdef _WIN32
 // The process's memory as the system counts it, declared here: <windows.h> is not included in
@@ -1253,6 +1254,7 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 			e["position"] = Vector3(m.position[0], m.position[1], m.position[2]);
 			e["rotation"] = Quaternion(m.rotation[0], m.rotation[1], m.rotation[2], m.rotation[3]);
 			e["scale"] = Vector3(m.scale[0], m.scale[1], m.scale[2]);
+			if (m.decal) e["sort"] = m.sort, e["angle"] = m.angle;   // W11: MarkerDecalData's nSortPriOffset and flAngleThreshold
 			if (m.trigger == 1) e["trigger_radius"] = m.reach[0];
 			if (m.trigger == 2) e["trigger_half"] = Vector3(m.reach[0], m.reach[1], m.reach[2]);
 			markers.push_back(e);
@@ -2831,6 +2833,108 @@ Array SwStorage::nav_links() const {
 	return out;
 }
 
+Dictionary SwStorage::nav_round(Vector3 from, Vector3 goal, float step, float reach, float climb, float level, int64_t places, float radius, PackedFloat32Array bodies) {
+	Dictionary out;
+	out["path"] = PackedVector3Array();
+	out["places"] = int64_t(0);
+	std::shared_ptr<const sw::game::NavGrid> grid;
+	{
+		std::lock_guard<std::mutex> lock(nav_next_lock_);
+		grid = nav_;
+	}
+	if (!grid || !(step > 0)) return out;
+	const float *b = bodies.ptr();
+	const int64_t many = bodies.size() / 13;
+	auto free = [&](const Vector3 &p) {
+		for (int64_t i = 0; i < many; ++i) {
+			const float *a = b + i * 13;
+			const float dx = float(p.x) - a[0], dy = float(p.y) - a[1], r = a[3] + radius;
+			if (std::abs(float(p.z) - a[2]) > 2.0f || std::abs(dx) > r + 1 || std::abs(dy) > r + 1) continue;
+			if (a[4] == 0) {
+				if (dx * dx + dy * dy < r * r) return false;
+				continue;
+			}
+			const float ex = float(p.x) - a[5], ey = float(p.y) - a[6];
+			const float ox = std::abs(ex * a[7] + ey * a[8]) - a[11], oy = std::abs(ex * a[9] + ey * a[10]) - a[12];
+			const float gx = std::max(ox, 0.0f), gy = std::max(oy, 0.0f);
+			if (gx * gx + gy * gy < radius * radius) return false;   // (inside: 0)
+		}
+		return true;
+	};
+	auto looked_for = [&](const Vector3 &p, const Vector3 &q) {
+		sw::game::NavGrid::Found found;
+		auto way = grid->smooth(grid->find_path({float(p.x), float(p.y), float(p.z)}, {float(q.x), float(q.y), float(q.z)}, size_t(std::min<int64_t>(places, 200)), 0.0f, &found, nullptr), nullptr);
+		if (way.size() < 2 || std::abs(way[0][2] - float(p.z)) > 1.0f) return false;   // (hero_way.gd START_RISE)
+		float l = 0;
+		for (size_t i = 1; i < way.size(); ++i)
+			l += std::sqrt((way[i][0] - way[i - 1][0]) * (way[i][0] - way[i - 1][0]) + (way[i][1] - way[i - 1][1]) * (way[i][1] - way[i - 1][1]) +
+						   (way[i][2] - way[i - 1][2]) * (way[i][2] - way[i - 1][2]));
+		return l <= float(p.distance_to(q)) * 3.0f + 1.5f;
+	};
+	// Across a corner a path steps only where both columns beside it have a place at about its height (NavGrid::find_path).
+	auto across = [&](const std::array<int, 3> &a, const std::array<int, 3> &z) {
+		auto stands = [&](int x, int y) {
+			return grid->standable(x, y, a[2] - 1) || grid->standable(x, y, a[2]) || grid->standable(x, y, a[2] + 1);
+		};
+		if (std::abs(a[0] - z[0]) != 1 || std::abs(a[1] - z[1]) != 1 || std::abs(a[2] - z[2]) > 1) return false;
+		for (int k = a[2] - 1; k < z[2]; ++k)   // (a path goes to the lowest place of the column)
+			if (grid->standable(z[0], z[1], k)) return false;
+		return stands(z[0], a[1]) && stands(a[0], z[1]);
+	};
+	// Each pair of the grid's places is asked about once. Side by side with a step between them: that is the way. Else it is
+	// looked for, among as few places as a way short enough can need: 200 (at most some 4 m of it, 8 places of 0.5 m, ours).
+	std::map<std::array<int, 6>, bool> told;
+	auto short_way = [&](const Vector3 &p, const Vector3 &q) {
+		std::array<int, 3> a, z;
+		if (!grid->snap({float(p.x), float(p.y), float(p.z)}, a, 0) || !grid->snap({float(q.x), float(q.y), float(q.z)}, z, 0)) return false;
+		if (std::abs(a[0] - z[0]) + std::abs(a[1] - z[1]) <= 1 && grid->steps(a[0], a[1], a[2], z[0], z[1], z[2])) return true;
+		if (across(a, z)) return true;
+		auto known = told.emplace(std::array<int, 6>{a[0], a[1], a[2], z[0], z[1], z[2]}, false);
+		if (!known.second) return known.first->second;
+		return known.first->second = looked_for(p, q);
+	};
+	struct Place { Vector3 at; std::pair<int, int> came; float cost; bool done; };
+	std::map<std::pair<int, int>, Place> seen;
+	typedef std::pair<float, std::pair<int, int>> Next;
+	std::priority_queue<Next, std::vector<Next>, std::greater<Next>> open;
+	const std::pair<int, int> here{0, 0};
+	seen[here] = {from, here, 0.0f, false};
+	open.push({float(from.distance_to(goal)), here});
+	while (!open.empty()) {
+		const auto c = open.top().second;
+		open.pop();
+		Place &now = seen[c];
+		if (now.done) continue;
+		now.done = true;
+		const Vector3 p = now.at;
+		const float cost = now.cost;
+		if (std::hypot(float(goal.x - p.x), float(goal.y - p.y)) <= step && std::abs(float(goal.z - p.z)) <= climb) {
+			PackedVector3Array way;
+			for (auto k = c; k != here; k = seen[k].came) way.push_back(seen[k].at);
+			way.reverse();
+			if (way.is_empty()) way.push_back(from);
+			out["path"] = way;
+			break;
+		}
+		for (int x = -1; x <= 1; ++x)
+			for (int y = -1; y <= 1; ++y) {
+				const std::pair<int, int> n{c.first + x, c.second + y};
+				if ((!x && !y) || std::hypot(float(n.first), float(n.second)) * step > reach) continue;
+				const float l = cost + std::hypot(float(x), float(y)) * step;
+				auto old = seen.find(n);
+				if (old != seen.end() && (old->second.done || old->second.cost <= l)) continue;
+				std::array<int, 3> s;
+				if (!grid->snap({float(from.x) + n.first * step, float(from.y) + n.second * step, float(p.z) + 0.25f}, s, 0)) continue;
+				const Vector3 q(from.x + n.first * step, from.y + n.second * step, float(s[2]) * sw::game::NavGrid::STEP);
+				const float rise = std::abs(float(q.z - p.z));
+				if (rise > climb || !free(q) || (rise >= level && !short_way(p, q))) continue;
+				seen[n] = {q, c, l, false};
+				open.push({l + std::hypot(float(goal.x - q.x), float(goal.y - q.y)), n});
+			}
+	}
+	out["places"] = int64_t(seen.size());
+	return out;
+}
 Dictionary SwStorage::nav_search(Vector3 from, Vector3 to, float near_by, bool links, int64_t most) {
 	Dictionary out;
 	PackedVector3Array way;
@@ -3401,6 +3505,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_build", "chunks", "marker_sets", "in_group"), &SwStorage::nav_build, DEFVAL(PackedInt32Array()), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("nav_path", "from", "to", "near_by"), &SwStorage::nav_path, DEFVAL(0.0f));
 	ClassDB::bind_method(D_METHOD("nav_last"), &SwStorage::nav_last);
+	ClassDB::bind_method(D_METHOD("nav_round", "from", "goal", "step", "reach", "climb", "level", "places", "radius", "bodies"), &SwStorage::nav_round);
 	ClassDB::bind_method(D_METHOD("nav_search", "from", "to", "near_by", "links", "most"), &SwStorage::nav_search, DEFVAL(0.0f), DEFVAL(false), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("nav_links"), &SwStorage::nav_links);
 	ClassDB::bind_method(D_METHOD("nav_version"), &SwStorage::nav_version);

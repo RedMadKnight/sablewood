@@ -89,6 +89,9 @@ struct SceneMarker {
 	bool barrier = false;                 // W3p: a door that stands by a condition of its own
 	bool disabled = false;                // W3p: a door's ptActorGizmoData[0].ptMarkerBaseGizmoData[0].fGizmoStartsDisabled
 	bool asks = false;                    // W3p: it names a ptGizmoConditionData[0].snoGizmoCondition
+	bool decal = false;                   // W11: a ptBase entry is a MarkerDecalData; then
+	int32_t sort = 0;                     // its nSortPriOffset
+	float angle = 0;                      // its flAngleThreshold, as it stands in the record
 	bool grouped = false;                 // ptBase[0].ptServerData[0].arActorGroups names a group: something calls it by that
 	std::shared_ptr<const PrefabChanges> changes;   // W3n: of a marker of a prefab, null: none
 	bool changed = false;                 // W3n: a changed marker, or one within a changed prefab

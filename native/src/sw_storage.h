@@ -284,6 +284,12 @@ public:
 	// `links`: over traversals too (docs/09 W6v); "crossings" then tells which steps of the path go over one:
 	// [{at (the step from path[at] to path[at + 1]), kind (eTraversalType), actor, radius, from, to, way}].
 	// `most` places are gone through at the most (0: no such end); "cut" tells that the search ended so.
+	// The way round bodies that stand so close that none of them has room round it (hero.gd _walk_round_heap): over places `step` m
+	// apart no further than `reach` m from `from`, to within a step of `goal`; between two no more than `climb` m up or down, and
+	// from `level` m on only where a way of no more than `places` of the grid's own leads there (not longer than three times the
+	// straight one and 1.5 m). `bodies`: thirteen numbers each (hero.gd _flat_bodies), none nearer than `radius`.
+	// {path (empty: there is none), places (looked at)}.
+	Dictionary nav_round(Vector3 from, Vector3 goal, float step, float reach, float climb, float level, int64_t places, float radius, PackedFloat32Array bodies);
 	Dictionary nav_search(Vector3 from, Vector3 to, float near_by = 0.0f, bool links = false, int64_t most = 0);
 	// The traversals of the grid in use that lead somewhere, each as one of the crossings (no "at"), and a
 	// number that is another whenever the grid is.

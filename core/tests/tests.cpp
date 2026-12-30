@@ -1055,6 +1055,12 @@ static void test_scenes() {
 	CHECK(layout.instances[0].appearance == 9 && layout.instances[0].look == 777 && layout.instances[0].position[2] == 6 &&
 		  layout.instances[0].scale[2] == 3 && std::abs(layout.instances[0].rotation[3] - 0.70710678f) < 1e-6f);
 	CHECK(layout.markers[0].group == 1 && layout.markers[0].sno == 42 && layout.markers[0].scale[0] == 2 && layout.layers[0].instances == 2);
+	// W11: what a decal's marker says of its order and of the ground's slope
+	std::string de = R"({"tMarkerSet":[{"snoname":{"sno":60,"group":57},"ptBase":[{"__type":"MarkerDecalData","flAngleThreshold":0.5,"nSortPriOffset":-3}]},)"
+					 R"({"snoname":{"sno":61,"group":57},"ptBase":[{"__type":"MarkerActorData","nSortPriOffset":9}]}]})";
+	auto decals = game::scene_from_records(5, "s", json::parse(sc.c_str(), sc.size()), {{13, json::parse(de.c_str(), de.size())}});
+	CHECK(decals.markers.size() == 2 && decals.markers[0].decal && decals.markers[0].sort == -3 && decals.markers[0].angle == 0.5f);
+	CHECK(!decals.markers[1].decal && decals.markers[1].sort == 0);
 	std::string app = R"({"ptAppearanceLooks":[{"szLookName":1},{"szLookName":777}]})";
 	CHECK(game::look_index_of(json::parse(app.c_str(), app.size()), 777) == 1 && game::look_index_of(json::parse(app.c_str(), app.size()), 5) == -1);
 

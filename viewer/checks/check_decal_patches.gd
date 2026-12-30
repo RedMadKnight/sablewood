@@ -94,5 +94,13 @@ func _ready() -> void:
 	for c in get_children():
 		looks[(c as MeshInstance3D).material_override] = true
 	_say(count == some and told.size() == some and told[0][1] == 7 and looks.size() == 1, "%d patches of one look go with their field's condition" % count)
+	# the order: the material's priority with the marker's own added, then the markers' order
+	var m3 := [{"sno": 1, "sort": 0}, {"sno": 2, "sort": 0}, {"sno": 1, "sort": 5}, {"sno": 1, "sort": -1}, {"sno": 2}, {"sno": 1, "sort": 0}]
+	var o := Decals._orders(m3, {1: 10, 2: 12})
+	var by := range(m3.size())
+	by.sort_custom(func(a, b): return o[a] < o[b])
+	_say(by == [3, 0, 5, 1, 4, 2], "the order in which they are drawn: %s" % [by])
+	var other := Decals._orders([{"sno": 2, "sort": 0}], {2: 11})
+	_say(other[0] > o[5] and other[0] < o[1], "a layout's lie between those of another by the priority alone")
 	print("check: all well" if bad == 0 else "check: failed")
 	get_tree().quit(0 if bad == 0 else 1)
