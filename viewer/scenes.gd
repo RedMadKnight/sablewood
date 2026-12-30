@@ -2918,7 +2918,9 @@ const FADE_NEAR := 48.0
 const FADE_RISE := 0.5
 var fade_volumes := []
 var _inside_volumes := []   # the fade volumes the hero stands in (from the last tick)
-var _fade_out := {}   # group -> the nodes hidden for it
+var _fade_out := {}   # group -> the nodes hidden for it by their ids
+var _fade_seen := {}  # group -> [where he was, how many props it had] when it was last gone through
+const FADE_MOVED := 1.0   # ours, m: what comes within FADE_NEAR is looked for again after so much
 func _fade_by_volumes() -> void:
 	var p: Vector3 = hero.position
 	var want := {}
@@ -2938,24 +2940,30 @@ func _fade_by_volumes() -> void:
 			want[_fade_group_of(n)] = "a prop before the hero"
 	for g in want:
 		# every tick: props that streamed in since, and those the line-of-sight cut showed again
-		var out: Array = _fade_out.get(g, [])
+		# (out: a look-up by the props, not a list searched for each of them: the 2663 of a volume in Caldeum took 250 ms a look)
+		var out: Dictionary = _fade_out.get(g, {})
 		var fresh := not _fade_out.has(g)
+		var last: Array = _fade_seen.get(g, [Vector3.INF, -1])
+		var many: int = (fade_nodes.get(g, []) as Array).size()
+		if not fresh and int(last[1]) == many and (last[0] as Vector3).distance_to(p) < FADE_MOVED:
+			continue
+		_fade_seen[g] = [p, many]
 		for n in fade_nodes.get(g, []):
 			if is_instance_valid(n) and ((n as Node3D).get_meta("fade_at", p) as Vector3).distance_to(p) <= FADE_NEAR:
 				(n as Node3D).visible = false
-				if not (n in out):
-					out.append(n)
+				out[(n as Node).get_instance_id()] = n
 		_fade_out[g] = out
 		if fresh:
 			print("scenes: fade group %d out (%s): %d props" % [g, want[g], out.size()])
 	for g in _fade_out.keys():
 		if want.has(g):
 			continue
-		for n in _fade_out[g]:
+		for n in (_fade_out[g] as Dictionary).values():
 			if is_instance_valid(n) and not _roof_hidden.has(Vector2i((n as Node).get_instance_id() % 2147483647, -1)):
 				(n as Node3D).visible = true
-		print("scenes: fade group %d back: %d props" % [g, (_fade_out[g] as Array).size()])
+		print("scenes: fade group %d back: %d props" % [g, (_fade_out[g] as Dictionary).size()])
 		_fade_out.erase(g)
+		_fade_seen = {}      # (one of them may be of another group's too)
 
 
 # Every frame: looked at anew at most every CUT_TICK, when the hero or the camera went CUT_MOVED or the
@@ -3086,6 +3094,7 @@ func _cut_done() -> void:
 	for k in _roof_hidden:
 		if not over.has(k) and is_instance_valid(_roof_hidden[k].node):
 			_roof_show(_roof_hidden[k], true)
+			_fade_seen = {}      # (it may be of a group that is out)
 	for k in over.keys():
 		if not is_instance_valid(over[k].node):
 			over.erase(k)   # its chunk was left behind during the look
@@ -5843,6 +5852,10 @@ func _sweep(until: int) -> void:
 				reg.erase(x[1])
 			else:
 				reg[x[1]] = keep
+		elif is_same(reg, _fade_out):
+			for id in (reg[x[1]] as Dictionary).keys():
+				if not is_instance_valid(reg[x[1]][id]):
+					(reg[x[1]] as Dictionary).erase(id)
 		else:
 			reg[x[1]] = (reg[x[1]] as Array).filter(func(n): return is_instance_valid(n))
 
