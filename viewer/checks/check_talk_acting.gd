@@ -44,6 +44,8 @@ class Folks extends Node:
 	func take_out(a: Dictionary) -> void:
 		actors = actors.filter(func(o): return not is_same(o, a))
 		a.node.free()
+	func lead_soon(a: Dictionary, dest: Vector3) -> bool:
+		return lead(a, dest)
 	func lead(a: Dictionary, to: Vector3) -> bool:
 		sent.append([a.actor, to])
 		return true
