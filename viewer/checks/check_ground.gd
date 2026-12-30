@@ -54,6 +54,7 @@ func _ready() -> void:
 		many.free()
 	if Game.storage != null:
 		_beside(view, whole, holed)
+		_objects(view)
 	view.free()
 	print("check_ground: %d failed" % bad)
 	get_tree().quit(1 if bad > 0 else 0)
@@ -74,6 +75,56 @@ func _beside(view, dry: Dictionary, wet: Dictionary) -> void:
 	for n in nodes + there:
 		if n != null:
 			n.free()
+
+
+# The objects handed over with the ground wait each once in its cell, under the ground's node, the actors left to the chunk's
+# rest, which adds none of them again; let go with the ground, none is left.
+func _objects(view) -> void:
+	var xf := PackedFloat32Array()
+	for i in 40:
+		xf.append_array([i * 2.0, i * 1.5, 0, 0, 0, 0, 1, 1, 1, 1])
+	var apps := PackedInt32Array()
+	apps.resize(40)
+	apps.fill(7)
+	var acts := PackedInt32Array()
+	acts.resize(40)
+	acts[3] = 5
+	acts[30] = 5
+	var chunk := {"scene": 1, "position": Vector3(96, 192, 0), "rotation": Quaternion.IDENTITY, "rect": Rect2(96, 192, 96, 96)}
+	var layout := {"chunk": chunk, "instances": apps, "looks": apps, "instance_actors": acts, "transforms": xf, "appearance": 0,
+		"bounds": [Vector3.ZERO, Vector3.ONE], "markers": [], "layers": []}
+	var was = view.world
+	view.world = Node3D.new()
+	var holder := Node3D.new()
+	holder.position = chunk.position
+	view.world.add_child(holder)
+	var g := {"layout": layout, "nodes": [], "holder": holder, "stands": true, "cells": view._objects_by_cell(layout, holder), "handed": false}
+	view._ground_objects(g)
+	var late := []
+	for with in [true, false]:
+		if with:
+			layout["holder"] = holder
+			var st: Dictionary = view._new_stats()
+			var stands: Node3D = view._build_layout(layout, {}, {}, st, true, false, true)
+			_say(stands == holder, "the chunk's rest stands under the ground's node")
+			late = st.late.map(func(u): return u.i)
+		var seen := {}
+		var misplaced := 0
+		for cell: Vector2i in view._stream_cells:
+			for e in view._stream_cells[cell]:
+				seen[e.i] = int(seen.get(e.i, 0)) + 1
+				var at: Vector2 = Vector2(96 + e.i * 2.0, 192 + e.i * 1.5) / view.STREAM_CELL
+				misplaced += 0 if e.holder == holder and Vector2i(at.floor()) == cell else 1
+		if with:
+			_say(seen.size() == 38 and seen.values().max() == 1 and misplaced == 0 and view._stream_count == 38 and late == [3, 30],
+				"38 objects wait once each in their cells, 2 actors come late: %d, %d misplaced, %s" % [seen.size(), misplaced, str(late)])
+			view._objects_let_go(holder)
+		else:
+			_say(seen.is_empty() and view._stream_count == 0, "let go with their chunk: %d left" % seen.size())
+	view._dying.clear()
+	view._chunks.clear()
+	view.world.free()
+	view.world = was
 
 
 # The library's field (sw_ground.cpp) against the script's: the same pieces, their triangles with the same corners.

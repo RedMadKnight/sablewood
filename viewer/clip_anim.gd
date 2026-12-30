@@ -42,6 +42,12 @@ static func build_for(clip: Dictionary, skel_path: NodePath, bones: Dictionary, 
 	return build_by_script(clip, skel_path, bones, shapes)
 
 
+# A clip as it is kept in memory: what stands still in it said once (sw_clip.h compact), which build_for takes too.
+static var _compacts := native and ClassDB.class_has_method("SwClip", "compact")
+static func compact(clip: Dictionary) -> Dictionary:
+	return ClassDB.class_call_static("SwClip", "compact", clip) if _compacts else clip
+
+
 static func build_by_script(clip: Dictionary, skel_path: NodePath, bones: Dictionary, shapes := {}) -> Array:
 	var fps: float = clip.fps
 	var keys: int = clip.keys
@@ -70,13 +76,15 @@ static func build_by_script(clip: Dictionary, skel_path: NodePath, bones: Dictio
 		var pi := anim.add_track(Animation.TYPE_POSITION_3D)
 		anim.track_set_path(pi, path)
 		var si := -1
-		if scl.size() == keys * 3:
+		if scl.size() == keys * 3 or (scl.size() == 3 and keys > 0):
 			si = anim.add_track(Animation.TYPE_SCALE_3D)
 			anim.track_set_path(si, path)
 		for k in keys:
 			var time := k / fps
-			anim.rotation_track_insert_key(ri, time, Quaternion(rot[k * 4], rot[k * 4 + 1], rot[k * 4 + 2], rot[k * 4 + 3]))
-			anim.position_track_insert_key(pi, time, Vector3(pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]))
-			if si >= 0:
+			if k * 4 < rot.size():      # (what stands still is said once: compact)
+				anim.rotation_track_insert_key(ri, time, Quaternion(rot[k * 4], rot[k * 4 + 1], rot[k * 4 + 2], rot[k * 4 + 3]))
+			if k * 3 < pos.size():
+				anim.position_track_insert_key(pi, time, Vector3(pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]))
+			if si >= 0 and k * 3 < scl.size():
 				anim.scale_track_insert_key(si, time, Vector3(scl[k * 3], scl[k * 3 + 1], scl[k * 3 + 2]))
 	return [anim, bound]

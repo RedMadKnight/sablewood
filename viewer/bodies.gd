@@ -104,6 +104,14 @@ func drop(b: Dictionary) -> void:
 	_drop(b)
 
 
+## The body of `node`, which stands at `at`, goes (scenes.gd _layer_tick); one not listed yet is not listed then.
+func drop_node(node: Node, at: Vector2) -> void:
+	for b in _cells.get(Vector2i(floori(at.x / CELL), floori(at.y / CELL)), []):
+		if is_same(b.node, node):
+			_drop(b)
+			return
+
+
 func _drop(b: Dictionary) -> void:
 	for c in _cells_of(b):
 		if _cells.has(c):

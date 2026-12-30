@@ -43,6 +43,17 @@ func _init() -> void:
 	for m in layers.keys().slice(0, 12):
 		var img: Image = alone.material_color(m)
 		pictures[m] = hash(img.get_data()) if img != null else 0
+	# models of those scenes, the same way: one reader alone, then both at once
+	var apps := {}
+	for id in ids.slice(0, 3):
+		var l: Dictionary = alone.scene_layout(id)
+		for i in range(0, l.instances.size(), maxi(1, l.instances.size() / 12)):
+			apps["%d:%d" % [l.instances[i], l.looks[i]]] = true
+	var glbs := {}
+	alone.set_texture_max_size(256)
+	for k: String in apps:
+		glbs[k] = hash(alone.model_glb(int(k.get_slice(":", 0)), 0, int(k.get_slice(":", 1))))
+	alone.set_texture_max_size(0)
 	var st = ClassDB.instantiate("SwStorage")
 	st.open(args[0])
 	st.load_definitions(args[1])
@@ -54,6 +65,7 @@ func _init() -> void:
 	_say(two != null and two.beside() == null, "a second reader, made in %.2f ms, %.1f MB less free" % [(Time.get_ticks_usec() - t0) / 1000.0, (free_was - int(OS.get_memory_info().get("free", 0))) / 1048576.0])
 	var got := {}
 	var seen := {}
+	var models := {}
 	var th := Thread.new()
 	th.start(func():
 		for id in ids:
@@ -61,7 +73,11 @@ func _init() -> void:
 		two.set_texture_max_size(0)
 		for m in pictures:
 			var img: Image = two.material_color(m)
-			seen[m] = hash(img.get_data()) if img != null else 0)
+			seen[m] = hash(img.get_data()) if img != null else 0
+		two.set_texture_max_size(256)
+		for k: String in apps:
+			models[k] = hash(two.model_glb(int(k.get_slice(":", 0)), 0, int(k.get_slice(":", 1))))
+		two.set_texture_max_size(0))
 	# the first meanwhile: the same scenes from the other end, pictures at another size, records
 	st.set_texture_max_size(64)
 	var also := {}
@@ -72,9 +88,12 @@ func _init() -> void:
 	var n := 0
 	while th.is_alive():
 		st.material_color(layers.keys()[n % layers.size()])
+		var other: String = apps.keys()[-1 - n % apps.size()]
+		st.model_glb(int(other.get_slice(":", 0)), 0, int(other.get_slice(":", 1)))
 		n += 1
 	th.wait_to_finish()
 	_say(ids.size() > 3 and got == want and also == want, "%d scenes read by both at once: the layouts of one alone" % ids.size())
 	_say(seen == pictures and not seen.is_empty(), "%d ground pictures at their own size while the other thread asked for %d small ones" % [seen.size(), n])
+	_say(models == glbs and models.size() > 10, "%d models read by the second while the first read others: those of one alone, byte for byte" % models.size())
 	print("check_beside: %d failed" % failed)
 	quit(1 if failed > 0 else 0)
