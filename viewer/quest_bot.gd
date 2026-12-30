@@ -577,6 +577,8 @@ func _goal(hero, r) -> Dictionary:
 					type = _type(o)
 					mk = r._marker_of(o)
 					break
+		if r.target_key == r.FOE_KEY:      # (the places on the way are behind him)
+			return {"at": r.target, "actor": null, "why": "where the next foe stands"}
 		if mk != "" and r.markers.has(mk):
 			var at: Vector3 = r.markers[mk].position
 			if r._walkers.has(mk) and is_instance_valid(r._walkers[mk].get("node")):      # he is on his way: after him

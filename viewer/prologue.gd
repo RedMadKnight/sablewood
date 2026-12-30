@@ -3194,12 +3194,52 @@ func _foes_ahead(uid: int) -> void:
 		return
 	for actor in runner.foes_ahead(uid):
 		var v = view
-		if tiles.is_empty() and not _set_of.has(actor):
-			Game.run_soon(self, func(): return _find_set(actor, {}), func(_r): pass)
+		if tiles.is_empty():
+			var w := int(runner.world)
+			Game.run_soon(self, func():
+				var its := int(_find_set(actor, {})[0])
+				return _stand_of(its, w) if its > 0 else {},
+				func(r):
+					if not (r as Dictionary).is_empty() and runner != null and is_instance_valid(runner) and int(runner.world) == w:
+						runner.foe_place_known(actor, r.marks))
 		while v != null and is_instance_valid(v) and v == view and runner != null and is_instance_valid(runner) and int(runner.current) == uid:
 			if v.warm_actors([actor]):
 				break
 			await get_tree().create_timer(0.3).timeout
+
+
+# Worker: where a layer of world `w` puts the set `prefab` down (docs/11 QD4zp). A marker of its may hold the set's name with the
+# markers changed for that one place (MarkerPrefabData.arPrefabCustomizations): the arena of Duriel's fight in Caldeum is
+# 792353:477, with him, ten maggots, the eggs and the trigger (radius 7) each at its own place, which all lie in one point in the
+# set itself. {xf, custom, marks: [the set's markers there]}; {} when none says it. Of several the first.
+static var _foe_sets := {}      # "world:prefab" -> it
+static func _stand_of(prefab: int, w: int) -> Dictionary:
+	var key := "%d:%d" % [w, prefab]
+	if _foe_sets.has(key):
+		return _foe_sets[key]
+	_foe_sets[key] = {}
+	if not Rules.flag("quests.foe_places", true) or not Game.storage.has_method("layers_naming"):
+		return {}
+	var held: Array = Game.kept_as("held_by_%d" % prefab, "1", func(): return Array(Game.storage.layers_naming(PackedInt64Array([prefab])).get(prefab, [])))
+	for ms in held:
+		var name := String(Game.storage.sno_info(int(ms)).get("name", ""))
+		if _zone_world(name.substr(0, maxi(name.find(" ("), 0))) != w:
+			continue
+		var rec = JSON.parse_string(Game.storage.record_json(int(ms)))
+		for m in (rec.get("tMarkerSet", []) if rec is Dictionary else []):
+			for b in (m.ptBase if m.get("ptBase") is Array else []):
+				var custom: Dictionary = Gates.customized(b)
+				if not custom.has(prefab):
+					continue
+				var p: Array = m.transform.wp
+				var q: Dictionary = m.transform.q
+				var xf := Transform3D(Basis(Quaternion(q.x, q.y, q.z, q.w).normalized()), Vector3(p[0], p[1], p[2]))
+				var d := Gates.blank()
+				Gates.collect(Game.storage, prefab, xf, d, {}, {}, 1, custom)
+				_foe_sets[key] = {"xf": xf, "custom": custom, "marks": (d.markers as Dictionary).values()}
+				print("prologue: set %d stands at %s by %s, marker %d" % [prefab, xf.origin.snapped(Vector3.ONE * 0.1), name, int(m.nID)])
+				return _foe_sets[key]
+	return {}
 
 
 # Worker: [the set that places `actor`, how many sets name him]; one whose place is known (`placed`) before all others.
@@ -3908,9 +3948,13 @@ func _on_monster_wanted(actor: int, at: Vector3, count := 1, tries := 0) -> void
 			Game.ask_again(self, func(): _on_monster_wanted(actor, at, count, tries + 1))
 		return
 	var placed: Dictionary = tiles.get("set_places", {})
+	var w := int(runner.world) if runner != null and is_instance_valid(runner) and tiles.is_empty() else -1
 	var started := Game.run(func():
 		var t0 := Time.get_ticks_msec()
-		return _find_set(actor, placed) + [Time.get_ticks_msec() - t0],
+		var its := _find_set(actor, placed)
+		if w > 0 and int(its[0]) > 0:
+			_stand_of(int(its[0]), w)
+		return its + [Time.get_ticks_msec() - t0],
 		func(r):
 			print("prologue: actor %d is placed by prefab %d (%d marker sets name it, looked for in %d ms)" % [actor, int(r[0]), int(r[1]), int(r[2])])
 			if view == null or not is_instance_valid(view):
@@ -4112,7 +4156,8 @@ func _put_prefab(prefab: int, at: Vector3, done: Callable, tries: int, speaker :
 	if view == null or not is_instance_valid(view):
 		done.call()
 		return
-	var stands: Transform3D = (tiles.get("set_places", {}) as Dictionary).get(prefab, Transform3D(Basis.IDENTITY, at))
+	var said: Dictionary = _foe_sets.get("%d:%d" % [int(runner.world), prefab], {}) if tiles.is_empty() and runner != null and is_instance_valid(runner) else {}
+	var stands: Transform3D = (tiles.get("set_places", {}) as Dictionary).get(prefab, said.get("xf", Transform3D(Basis.IDENTITY, at)))
 	if not view.place_prefab(prefab, stands, func(res):
 			# the prefab's markers with actor groups (its trigger) are told to the quest
 			if runner != null and is_instance_valid(runner):
@@ -4138,7 +4183,7 @@ func _put_prefab(prefab: int, at: Vector3, done: Callable, tries: int, speaker :
 						_at_peace.append(a)
 					if int(a.get("actor", -1)) == speaker:
 						runner.foe_stands(speaker, (a.node as Node3D).position)
-			done.call()):
+			done.call(), said.get("custom", {})):
 		if tries < 1200:
 			Game.ask_again(self, func(): _put_prefab(prefab, at, done, tries + 1, speaker, named, groups))
 		else:

@@ -6885,7 +6885,7 @@ func _place_soon(items: Array, done: Callable) -> void:
 ## rotation, actor_type, gizmo, groups, links} (triggers and location markers too: a boss's
 ## trigger box and the points it is linked to), "portals", "starts", "areas"}.
 ## False when the worker is busy.
-func place_prefab(prefab: int, at: Transform3D, done := Callable()) -> bool:
+func place_prefab(prefab: int, at: Transform3D, done := Callable(), custom := {}) -> bool:
 	if world == null or prefab <= 0:
 		return false
 	var l := lod
@@ -6894,7 +6894,7 @@ func place_prefab(prefab: int, at: Transform3D, done := Callable()) -> bool:
 	var amb_known := _amb_clips.duplicate()
 	return Game.run(func():
 		var d := Gates.blank()
-		Gates.collect(Game.storage, prefab, at, d, {}, {}, 1)
+		Gates.collect(Game.storage, prefab, at, d, {}, {}, 1, custom)
 		var actors := []
 		for a in d.actors:
 			# monsters and people (eActorType 1); a gizmo with clips of its own is read as well

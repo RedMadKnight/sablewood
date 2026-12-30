@@ -1789,6 +1789,57 @@ func small_told(id: int) -> void:
 								return
 
 
+# Where the records have a foe the next phase waits for (prologue.gd _stand_of: Duriel's arena): a message that leads to that
+# phase is his ("..._DurielUnburrow", 999342 phase 24) and is told once the hero is within a trigger of his set, not at the first
+# of the signs on the way, 80 m before it. OURS: that it is that trigger that tells it (the small quest's script, 1033435, is the server's),
+# and FOE_COME where the set has none.
+const FOE_COME := 12.0
+var _foe_places := {}      # actor -> the markers of his set, where they stand
+func foe_place_known(actor: int, marks: Array) -> void:
+	_foe_places[actor] = marks
+
+
+func _foe_waits(uid: int, cs: Dictionary) -> bool:
+	if hero == null or _foe_places.is_empty():
+		return false
+	for l in (cs.get("ptLink") if cs.get("ptLink") is Array else []):
+		for cs2 in phases.get(int(l.get("dwDestinationPhaseUID", -1)), {}).get("arCallbackSets", []):
+			for cb in cs2.get("arCallbacks", []):
+				var actor := _actor_of(cb)
+				if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) != 0 or not _foe_places.has(actor):
+					continue
+				var its: Array = _foe_places[actor].filter(func(m): return int(m.get("sno", -1)) == actor)
+				var gates: Array = _foe_places[actor].filter(func(m): return m.has("radius") or m.has("half"))
+				if its.is_empty() and gates.is_empty():
+					continue
+				var at: Vector3 = (gates if not gates.is_empty() else its)[0].position
+				if gates.any(func(m): return TriggerShape.holds(m, hero.position, FOE_COME)) or gates.is_empty() and hero.position.distance_to(at) < FOE_COME:
+					return false
+				if not markers.has(FOE_KEY) or (markers[FOE_KEY].position as Vector3).distance_to(at) > 0.1:
+					markers[FOE_KEY] = {"position": at, "name": "the place of %d" % actor, "sno": -1}
+				if target_key != FOE_KEY and _signs_had(uid):
+					print("quest: phase %d: its message waits till the hero comes to %d's place, %s" % [uid, actor, at.snapped(Vector3.ONE * 0.1)])
+					target = at
+					target_key = FOE_KEY
+					target_world = world
+					indicators = [at]
+				return true
+	return false
+
+
+# Whether one of the places the phase shows on the way there has been come to, or it shows none.
+const FOE_KEY := "own:foe"
+func _signs_had(uid: int) -> bool:
+	var any := false
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 52 and markers.has(_marker_of(cb)):
+				any = true
+				if int(counts.get(int(cb.dwUID), 0)) > 0:
+					return true
+	return not any
+
+
 # Whether one of the messages the phase still waits for may be stood in for.
 func _message_due(uid: int) -> bool:
 	for cs in phases[uid].get("arCallbackSets", []):
@@ -1908,6 +1959,9 @@ func _stand_in_messages(uid: int) -> void:
 					return
 				continue
 			if int(mm.get("eEventType", -1)) != 36:
+				continue
+			if not auto and _foe_waits(uid, cs):
+				_message_waits = true
 				continue
 			if not auto and _sign_waits(uid, cb):
 				if not _message_waits:
