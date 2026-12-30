@@ -13,6 +13,8 @@ extends Node
 # start, not from where the hero is, and he can come up to it. The records name no moment; so it is the phase that asks for it.
 # One the quest names is left to the quest. The breakable at the place (the roots, 789774) stays for the hero to break; its
 # prefab goes with it (`fell`).
+# The minimap's mask too (docs/09 W6s6), OURS (world.mask_yields): where the map alone parts the hero from the goal, over a short
+# stretch it leaves dark, the ground along the least dark way is open from then on.
 
 const Rules = preload("res://viewer/rules.gd")
 const HeroWay = preload("res://viewer/hero_way.gd")
@@ -23,6 +25,10 @@ const BOSS_DOOR := 0xc2cb6202    # gbidSpawnLocType "OpenWorld_Boss_DoorClicky"
 const START := 20        # eGizmoType of a start location
 const RISE := 4.0        # m, OURS: a way ends beside a barrier when no farther over or under it than this
 
+const DARK_COST := 40.0  # OURS: a step over ground the map leaves dark is as dear as so many more (as far_way.gd)
+const COLUMN := 0.5      # m, the walk grid's step
+const LEAP := 20.0       # m, OURS: he who is so far from where he was at the last look did not walk there
+
 var play = null          # the prologue
 var _wait := 0.0
 var _sets := {}          # marker set -> barriers_of
@@ -32,6 +38,8 @@ var _told := {}          # marker set -> how many of them stood by a condition o
 var _asking := false
 var _shut := []          # what the last look found: [quest, phase, the barriers' keys]
 var _phase := []         # [quest, phase] when last looked
+var _seen := []          # the look that ended for good: [quest, phase, goal, the grid's version]; the same is not looked at again
+var _seen_from := Vector3.INF
 var _named := {}         # "quest key" -> whether the quest names that barrier
 
 
@@ -120,6 +128,19 @@ static func door_in(storage, from: Vector3, to: Vector3, doors: Dictionary, near
 				best_far = on[0].distance_to(on[-1])
 				best = k
 	return best
+
+
+## The dark stretch by which the map alone parts `from` from the goal `to`: the places on it that the mask closes, none when a
+## way leads there anyhow, when none does over the dark either, when it is longer than `most` m, or ends on another floor.
+static func dark_between(storage, from: Vector3, to: Vector3, near: float, most: float) -> PackedVector3Array:
+	if not storage.has_method("nav_dark") or not (HeroWay.search(storage, from, to, near, true).path as PackedVector3Array).is_empty():
+		return PackedVector3Array()
+	var r: Dictionary = storage.nav_dark(from, to, near, DARK_COST)
+	var way: PackedVector3Array = r.path
+	var dark: PackedVector3Array = r.dark
+	if way.size() < 2 or absf(way[0].z - from.z) > HeroWay.START_RISE or absf(way[-1].z - to.z) > RISE or dark.size() * COLUMN > most:
+		return PackedVector3Array()
+	return dark
 
 
 ## A goal over ground where nobody stands (a wide trigger's middle, 762025:15): the standing place nearest to it, as far as the
@@ -215,28 +236,60 @@ func _process(dt: float) -> void:
 	if to == Vector3.INF or (int(r.target_world) > 0 and int(r.target_world) != int(r.world)):
 		return
 	var stand := _standing(r)
+	var own := _standing(r, true)
 	var doors := _boss_doors(r)
-	if stand.is_empty() and doors.is_empty():
-		return
 	var from: Vector3 = view.hero.position
 	var st = Game.storage
+	var most := Rules.num("world.mask_yield_most", 16.0) if Rules.flag("world.mask_yields", true) and st.has_method("nav_yield") else 0.0
+	# (the mask is asked about once for a goal and a grid: a search that finds nothing goes over all the ground there is)
+	var look := of + [to, int(st.nav_version())]
+	if look == _seen and from.distance_to(_seen_from) < LEAP:
+		most = 0.0
+	_seen_from = from
+	if stand.is_empty() and doors.is_empty() and most <= 0.0:
+		return
 	var near := Rules.num("world.barrier_goal_near", 3.0)
 	var beside := Rules.num("world.barrier_beside", 8.0)
 	var wide := Rules.num("world.barrier_wide", 6.0)
 	_asking = Game.run(func():
 			var goal := floor_by(st, to)
 			var key := between(st, from, goal, stand, near, beside)
-			return key if key != "" else door_in(st, from, goal, doors, near, beside),
-		func(key):
+			if key == "":
+				key = door_in(st, from, goal, doors, near, beside)
+			var dark := PackedVector3Array()
+			# (no matter of the map: a grid that does not know yet what went, a barrier that the quest itself is to take away)
+			if key == "" and most > 0.0 and not st.nav_stale() and between(st, from, goal, own, near, beside) == "":
+				# (the goal's own place first: it may lie in the dark, and then floor_by goes to the lit ground beside it)
+				dark = dark_between(st, from, to, near, most)
+				if dark.is_empty() and goal != to:
+					dark = dark_between(st, from, goal, near, most)
+			return [key, dark],
+		func(got):
 			_asking = false
+			var key: String = got[0]
+			var dark: PackedVector3Array = got[1]
 			var keys: Array = [] if key == "" else [key] if doors.has(key) else together(key, stand, _sets, wide)
-			var found := of + [keys]
+			var found := of + [keys, not dark.is_empty()]
 			# (twice the same: a way may be missing for a moment)
-			if not keys.is_empty() and found == _shut and is_instance_valid(play) and play.runner != null and is_instance_valid(play.runner) and play.runner.current == of[1]:
+			var again: bool = found == _shut and is_instance_valid(play) and play.runner != null and is_instance_valid(play.runner) and play.runner.current == of[1]
+			_shut = found
+			if not again:
+				return
+			if not keys.is_empty():
 				_go(keys)
 				_shut = []
+			elif not dark.is_empty():
+				_yield(dark)
+				_shut = []
 			else:
-				_shut = found)
+				_seen = look)
+
+
+# The map gives way along these places: the walk grid is laid again without them being closed.
+func _yield(dark: PackedVector3Array) -> void:
+	print("quest barriers: the map gives way over %.1f m at %s, the goal of phase %d lies behind it (OURS)" % [dark.size() * COLUMN, dark[0].snapped(Vector3.ONE * 0.1), play.runner.current])
+	Game.storage.nav_yield(dark, Rules.num("world.mask_yield_wide", 1.0))
+	play.view._grid_blockers = true
 
 
 # Of a set's record the markers barriers_of looks at.
@@ -283,8 +336,8 @@ func _read_sets(r) -> bool:
 	return false
 
 
-# Those that stand now and are not the quest's own: key -> place.
-func _standing(r) -> Dictionary:
+# Those that stand now and are not the quest's own (`own`: that are): key -> place.
+func _standing(r, own := false) -> Dictionary:
 	var out := {}
 	for s in _sets:
 		for id in _sets[s].doors:
@@ -294,7 +347,7 @@ func _standing(r) -> Dictionary:
 			var q := "%d %s" % [int(r.quest_id), k]
 			if not _named.has(q):
 				_named[q] = names(r.phases.values(), s, id, int(r.markers[k].get("sno", -1)))
-			if not _named[q]:
+			if _named[q] == own:
 				out[k] = r.markers[k].position
 	return out
 

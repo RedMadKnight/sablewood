@@ -6,7 +6,7 @@ const QUEST := 535877
 const LAYER := 752705
 const WORLD := 69068
 const SUBZONE := 486700        # Scos_Hills
-const PARTS := 8
+const PARTS := 9
 var passed := 0
 var failed := 0
 var ended := 0
@@ -73,6 +73,7 @@ func _init() -> void:
 	_airidah()
 	_roots()
 	_boss_door()
+	await _map_gives_way()
 	print("check: %d passed, %d failed, %d of %d parts ended" % [passed, failed, ended, PARTS])
 	quit(1 if failed > 0 or ended != PARTS else 0)
 
@@ -365,4 +366,59 @@ func _roots() -> void:
 		print("check: at the barrier with %s gone: %s" % [lifted, n])
 		var broken := lifted.size() > 2
 		_say(n.fog == 0 and n.roots == (0 if broken else 1) and (n.props == 0 if broken else n.props > 0), "the roots with their props %s" % ("are gone once broken" if broken else "stand in the barrier's place"))
+	ended += 1
+
+
+# The map's mask (docs/09 W6s6): 4 m of the way 1478619 phase 22 needs are dark on it, though ground and cells let one through.
+const DARK_FROM := Vector3(1540.2, 121.2, -36.0)
+const DARK_TO := Vector3(1532.3, 92.0, -52.6)
+
+func _map_gives_way() -> void:
+	var game = root.get_node("Game")
+	var had = game.storage
+	game.storage = st
+	st.set_quest_progress({1478619: [2, 22]})
+	var r := Rect2(DARK_TO.x, DARK_TO.y, 0, 0).expand(Vector2(DARK_FROM.x, DARK_FROM.y)).grow(60.0)
+	var chunks: Array = st.world_layout(WORLD).chunks.filter(func(c): return Rect2(c.position.x, c.position.y, 96, 96).intersects(r)).map(func(c): return c.merged({"by_grid": true}))
+	var view = load("res://viewer/scenes.gd").new()
+	view._walk_masks(chunks, chunks.map(func(c):
+		var l: Dictionary = st.scene_layout(int(c.scene))
+		return {"name": l.get("name", ""), "tile": l.get("tile"), "grid": l.get("grid", 96.0), "chunk": c}))
+	view.free()
+	st.nav_build(chunks)
+	var from = st.nav_stand(DARK_FROM, 12)
+	var way := func() -> bool: return not (st.nav_search(from, DARK_TO, 3.0, true).path as PackedVector3Array).is_empty()
+	_say(from != null and not way.call(), "the map shuts the way")
+	var dark: PackedVector3Array = Barriers.dark_between(st, from, DARK_TO, 3.0, 16.0)
+	_say(dark.size() > 0 and dark.size() < 16, "over %.1f m only" % (dark.size() * Barriers.COLUMN))
+	_say(Barriers.dark_between(st, from, DARK_TO, 3.0, 1.0).is_empty(), "a longer stretch than the rule allows stays shut")
+	# as it runs in play
+	var play := Play.new()
+	play.view.hero.position = from
+	play.runner.quest_id = 1478619
+	play.runner.current = 22
+	play.runner.target = DARK_TO
+	var node = Barriers.new()
+	node.play = play
+	root.add_child(node)
+	for i in 40:
+		await create_timer(0.5).timeout
+		if play.view._grid_blockers:
+			break
+	_say(play.view._grid_blockers and play.went.is_empty(), "the rule asks for the walk grid to be laid again, no barrier goes")
+	st.nav_begin([])
+	st.nav_step(0.0)
+	st.nav_swap()
+	play.view._grid_blockers = false
+	_say(way.call(), "and the way is open")
+	await create_timer(6.0).timeout
+	_say(not play.view._grid_blockers and node._seen.size() == 4, "then it is not asked again")
+	node.free()
+	play.view.hero.free()
+	play.view.free()
+	play.runner.free()
+	play.free()
+	game.storage = had
+	st.nav_build(chunks)
+	_say(not way.call(), "another ground laid: the map holds again")
 	ended += 1

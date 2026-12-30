@@ -259,6 +259,18 @@ func _walk(id: int, done: Array, t: Dictionary, from: Vector3) -> String:
 	if path.is_empty() and int(t.tiles) <= 0:
 		_lay(id, done, t, [from, to], WIDER)
 		path = _path(begin, to, near)
+	if path.is_empty() and int(t.tiles) > 0:
+		var gone := _inner(_worlds(id, t)[0], begin, to, near)
+		if not gone.is_empty():
+			path = gone.path
+			by += "through the portal %s; " % ", ".join(gone.by)
+	if path.is_empty() and masked:      # (as quest_barriers.gd: the map gives way over a short dark stretch)
+		for goal: Vector3 in [to, Barriers.floor_by(st, to)]:
+			var dark: PackedVector3Array = Barriers.dark_between(st, begin, goal, near, Barriers.Rules.num("world.mask_yield_most", 16.0))
+			if not dark.is_empty():
+				path = st.nav_dark(begin, goal, near, Barriers.DARK_COST).path
+				by += "the map gives way over %.1f m at %s; " % [dark.size() * Barriers.COLUMN, str(dark[0].snapped(Vector3.ONE * 0.1))]
+				break
 	if path.is_empty():
 		var wide := _path(begin, to, 25.0)
 		var d := Vector2(to.x - begin.x, to.y - begin.y).length()
@@ -266,6 +278,28 @@ func _walk(id: int, done: Array, t: Dictionary, from: Vector3) -> String:
 	_ended = path[-1]
 	var shut := _doors_on(id, t, path)
 	return by + "; ".join(shut) if by != "" or not shut.is_empty() else ""
+
+
+# In a world of tiles: the way over the portals that lead into the same world (prologue.gd _through_inner), {path: from the last
+# one's end on, by: [their names]}, {} for none. The fewest portals first.
+func _inner(d: Dictionary, begin: Vector3, to: Vector3, near: float) -> Dictionary:
+	var left: Array = d.get("portals", []).filter(func(g): return Gates.inner_end(d, g) != Vector3.INF)
+	var at := [[begin, []]]
+	while not at.is_empty() and not left.is_empty():
+		var here: Array = at.pop_front()
+		for g in left.duplicate():
+			if _path(here[0], g.position, NEAR_TO.way).is_empty():
+				continue
+			left.erase(g)
+			var out = _stand(Gates.inner_end(d, g))
+			if out == null:
+				continue
+			var by: Array = here[1] + ["%d:%d" % [int(g.set), int(g.id)]]
+			var path := _path(out, to, near)
+			if not path.is_empty():
+				return {"path": path, "by": by}
+			at.append([out, by])
+	return {}
 
 
 # A trigger the hero is to come to (52, 60) is as wide as its record says (quest_runner.gd reach_of).

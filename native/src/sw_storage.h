@@ -260,6 +260,8 @@ public:
 	godot::PackedInt32Array dungeon_tiles(int id);
 	godot::Dictionary renamed_layers();
 	godot::Dictionary layers_naming(const godot::PackedInt64Array &numbers);
+	godot::Dictionary nav_dark(godot::Vector3 from, godot::Vector3 to, float near_by, float dark);
+	void nav_yield(const godot::PackedVector3Array &places, float radius);
 	godot::PackedVector3Array nav_reach(godot::Vector3 from, godot::Vector3 to);
 	godot::String nav_column(godot::Vector3 at, int below, int above);
 	// For checks: what the process holds, in bytes, as the system counts it (working_set, private,
@@ -419,6 +421,8 @@ private:
 	std::map<std::string, int64_t> nav_store_refused_;                 // files, by the reason
 	std::unique_ptr<sw::game::NavBuild> nav_of(const Array &chunks, bool layers, bool whole = false);
 	int64_t nav_made();
+	void nav_yielded(sw::game::NavGrid &g);
+	std::vector<std::pair<std::vector<std::array<float, 2>>, float>> nav_yields_;   // W6s6: places, radius (under nav_next_lock_)
 	std::string nav_told(const sw::game::NavBuild &b, const sw::game::NavGrid &g) const;
 	const std::vector<sw::game::CollisionMesh> &collision_of(int32_t appearance);
 	int64_t nav_grid_of(const Array &chunks, std::unique_ptr<sw::game::NavGrid> &out);
