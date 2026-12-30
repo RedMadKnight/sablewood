@@ -272,6 +272,10 @@ func _left() -> void:
 
 
 func _life() -> void:
+	# one of the hero's side by his marker is a foe where the fall of his group is the only way on (593912, 593914), not where another is
+	var fall := way([cb(45, [flt("ActorGroup", {"gbidActorGroup": "0xb1"})])], 1)
+	ok(Runner.fall_is_the_way({"arCallbackSets": [fall, way([cb(74)])]}) and not Runner.fall_is_the_way({"arCallbackSets": [fall, way([cb(52)], 2)]})
+		and not Runner.fall_is_the_way({"arCallbackSets": [way([cb(74)])]}), "a group's fall is the way on where nothing else leads there")
 	var q := quest([way([cb(8, [flt("Actor", {"snoActor": {"sno": 77}}), flt("FloatRangeEntered", {"flMinValue": 0, "flMaxValue": 50})])], 1)])
 	var p := await _play(Store.new(), q)
 	var a := _stand(p[2], 77, Vector3.ZERO)

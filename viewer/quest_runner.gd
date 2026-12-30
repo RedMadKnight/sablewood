@@ -345,7 +345,8 @@ func _parley(dt: float) -> void:
 
 # One whose marker gives him a side that is not the foes' (hollow_boss_QST_Stillborn_03 has 1) is a foe once a phase waits for
 # his fall, and what falls leads on (OURS: the game's server changes the side). Those of the hero's own side are named by
-# their marker or their kind for that, not by a group: an escort's group falls where it fails.
+# their marker or their kind for that, not by a group: an escort's group falls where it fails. Unless that fall is the only way
+# on: the pillars of 593912 phase 214 and the three wolves of 593914 phase 353 have the hero's side by their markers and are to be beaten.
 func _turns_on_him(a: Dictionary) -> bool:
 	for r in [self, asks]:
 		if r == null or not is_instance_valid(r) or not r.phases.has(r.current):
@@ -355,7 +356,7 @@ func _turns_on_him(a: Dictionary) -> bool:
 			if (cs.get("ptLink", []) as Array).is_empty() and not ends:
 				continue
 			for cb in cs.get("arCallbacks", []):
-				if not int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [0, 2, 8]:
+				if not int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [0, 2, 8, 45]:
 					continue
 				var mk := _marker_of(cb)
 				if mk != "" and markers.has(mk) and int(markers[mk].get("sno", -1)) == int(a.actor):
@@ -363,11 +364,17 @@ func _turns_on_him(a: Dictionary) -> bool:
 						return true
 				elif _actor_of(cb) == int(a.actor):
 					return true
-				elif int(a.team) != Stats.TEAM_ALLIES:
+				elif int(a.team) != Stats.TEAM_ALLIES or fall_is_the_way(r.phases[r.current]):
 					var said := JSON.stringify(cb.get("tScriptMessageMap", {}))
 					if said.contains("gbidActorGroup") and _groups_of(a).any(func(g): return said.contains(str(g))):
 						return true
 	return false
+
+
+# Whether the phase goes on by nothing but the fall of a group (45), or kills in one (0).
+static func fall_is_the_way(phase: Dictionary) -> bool:
+	var lead: Array = phase.get("arCallbackSets", []).filter(func(cs): return not (cs.get("ptLink", []) as Array).is_empty())
+	return lead.size() == 1 and (lead[0].get("arCallbacks", []) as Array).all(func(cb): return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [0, 45])
 
 
 # Those of a party: whose marker is linked to the marker of one the quest has sent on his way (the knights, Lorath, Neyrelle
