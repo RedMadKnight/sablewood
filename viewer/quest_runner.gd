@@ -1773,13 +1773,46 @@ func _sign_waits(uid: int, message: Dictionary) -> bool:
 	return had < mini(int(message.get("nNeeded", 1)), can)
 
 
+## The one message that leads on from a phase whose small quest `id` is done in a set that leads nowhere: "Horadrim_After_Ashava"
+## (1120730 phase 468). "" where that end leads on itself, where there are more messages (its other ends: the holdout of 486212,
+## phase 241), or where any other thing is left to be done. OURS: that the message comes then; the server's script sends it.
+static func after_small(sets: Array, id: int) -> String:
+	var its := false
+	var word := ""
+	for cs in sets:
+		var leads: bool = not (cs.get("ptLink", []) as Array).is_empty()
+		for cb in cs.get("arCallbacks", []):
+			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			var type := int(mm.get("eEventType", -1))
+			var filters := []
+			for f in mm.get("arEventFilters", []):
+				filters.append_array(f.get("pMessageFilter", []))
+			if type == 41:
+				if leads:
+					return ""
+				its = its or filters.any(func(pf): return pf is Dictionary and _sno(pf.get("snoQuest")) == id)
+			elif leads:
+				if type != 36 or word != "":
+					return ""
+				for pf in filters:
+					if pf is Dictionary and String(pf.get("szString", "")) != "":
+						word = String(pf.szString)
+	return word if its else ""
+
+
 ## A small quest beside this one is a part further, or done (side_quests.gd). HYPOTHESIS: a message that leads on, with "that
 ## quest done" (41) shown in its place (unk_9c1ea4f), is told then: "..._AstarothEncounter_Phase1Complete" and "Phase2Complete"
 ## (549187, phases 62 and 66) at the two parts of his life 1042439 looks at. 4 quests and the bounties have such a message.
-func small_told(id: int) -> void:
+func small_told(id: int, done := false) -> void:
 	if not phases.has(current):
 		return
 	var sets: Array = phases[current].get("arCallbackSets", [])
+	if done:
+		var after := after_small(sets, id)
+		if after != "":
+			print("quest: phase %d: \"%s\" is told by the end of the small quest %d (OURS)" % [current, after, id])
+			_post(36, {"string": after})
+			return
 	for cs in sets:
 		for cb in cs.get("arCallbacks", []):
 			var mm: Dictionary = cb.get("tScriptMessageMap", {})

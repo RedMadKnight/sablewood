@@ -224,7 +224,7 @@ func _tell(id: int, fought := false) -> void:
 	if id in wanted(main):
 		var was: int = main.current
 		main._post(QUEST_DONE, {"quest": id})
-		main.small_told(id)
+		main.small_told(id, true)
 		if fought and main.current != was and main.current >= 0:
 			main._hand_items()
 
@@ -292,7 +292,7 @@ class Side extends "res://viewer/quest_runner.gd":
 	const REACHES := [52, 60]
 	# what _matches can judge; a filter of another kind lets nothing through
 	const JUDGED := ["AllowAny", "Item", "Player", "Self", "MarkerHandle", "LevelArea", "World", "Conversation", "Actor",
-		"MonsterFamilyArchetypeRarity", "ActorGroup", "EffectGroup", "String", "Quest", "GameTime", "TimeInterval"]
+		"MonsterFamilyArchetypeRarity", "ActorGroup", "EffectGroup", "String", "Quest", "GameTime", "TimeInterval", "FloatRangeEntered"]
 	const LINKED := "LinkedMarkerInGroup"
 	const INSIDE := "FloatRangeInside"
 	const PRE := "ScriptEventParam"
@@ -585,7 +585,7 @@ class Side extends "res://viewer/quest_runner.gd":
 		_at_phase = current
 		_step = TriggerShape.step_most(dt)
 		_in_phase += dt
-		for step in [_sleepers, _boss_turns, _time_passes, _reached, _inside]:
+		for step in [_sleepers, _lives, _boss_turns, _time_passes, _reached, _inside]:
 			var uid := current
 			step.call()
 			if current != uid or current < 0:
@@ -764,6 +764,46 @@ class Side extends "res://viewer/quest_runner.gd":
 		main.small_told(quest_id)
 		return true
 
+	# The life of one told by his group (1228703: the succubus of the ambush, 0xb74b0aca, below 50 and 25 per cent, then her fall;
+	# each leads on). As in quest_runner.gd _look_life, and OURS: he falls no lower than the first part still to come, in a later
+	# phase too, for one fallen before it is looked at would leave the quest standing.
+	func _lives() -> void:
+		if _watched == null or Game.busy:
+			return
+		var uid := current
+		for cs in phases[uid].get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				if current == uid and _by_group(cb) and not _had(cb) and allowed(cb):
+					_look_life(LIFE, cb, false)
+		if current < 0:
+			return
+		var most := {}      # group -> the highest part still to come, in per cent
+		for u in [current] + _phases_ahead(current).filter(func(u): return u != current):
+			for cs in phases[u].get("arCallbackSets", []):
+				if (cs.get("ptLink", []) as Array).is_empty():
+					continue
+				for cb in cs.get("arCallbacks", []):
+					if _by_group(cb) and not (u == current and _had(cb)) and float(_life_range(cb)[1]) < 100.0:
+						var g = _filters(cb.tScriptMessageMap).filter(func(pf): return pf.has("gbidActorGroup"))[0].gbidActorGroup
+						most[g] = maxf(most.get(g, 0.0), float(_life_range(cb)[1]))
+		var was := _held_up
+		_held_up = []
+		for g in most:
+			for a in group_living(g):
+				var whole: float = hero.ambient.life_of(a)
+				var floor_of: float = whole * most[g] / 100.0
+				if floor_of > 0.0 and float(a.get("life", whole)) >= floor_of:
+					a["life_floor"] = floor_of
+					_held_up.append(a)
+		for a in was:
+			if not _held_up.any(func(o): return is_same(o, a)):
+				a.erase("life_floor")
+
+	var _held_up := []        # those whose life _lives holds up
+
+	func _by_group(cb: Dictionary) -> bool:
+		return _type(cb) == LIFE and not _life_range(cb).is_empty() and _filters(cb.tScriptMessageMap).any(func(pf): return pf.has("gbidActorGroup"))
+
 	func _foe_of(mk: String) -> Dictionary:
 		if markers.has(mk):
 			for a in _standing(int(markers[mk].get("sno", -1))):
@@ -795,6 +835,9 @@ class Side extends "res://viewer/quest_runner.gd":
 			if int(a.get("side_sleeps", -1)) == quest_id:
 				a.erase("side_sleeps")
 				a.erase("peace")
+		for a in _held_up:
+			a.erase("life_floor")
+		_held_up = []
 		for mk in _fled:
 			var a: Dictionary = _fled[mk]
 			a.erase("life_floor")

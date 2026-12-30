@@ -313,6 +313,37 @@ func _run() -> void:
 	q._process(100.0)
 	await _frames(3)
 	ok(p[0].current == 1 and beast.get("dead", false) and not beast.has("life_floor"), "then the quest goes on and he is gone")
+	# one told by his group: two parts of his life, then his fall (1228703); and the main quest's one message after it (1120730)
+	var part := func(below: float) -> Dictionary: return cb(8, [flt("ActorGroup", {"gbidActorGroup": "0xb1"}), flt("FloatRangeEntered", {"flMinValue": 0.0, "flMaxValue": below})])
+	store.records[204] = quest([phase(0, 2, [way([says("wake")], 1)]), phase(1, 0, [way([part.call(50.0)], 2)]), phase(2, 0, [way([part.call(25.0)], 3)]),
+		phase(3, 0, [way([cb(0, [flt("ActorGroup", {"gbidActorGroup": "0xb1"})])], 4)]), phase(4, 4, [way([cb(74)])])])
+	store.records[104] = quest([phase(0, 2, [way([done_of(204)]), way([says("after")], 1)]), phase(1, 4, [way([says("never")])])])
+	marks = {"601:3": {"position": Vector3(1, 0, 0), "sno": 204, "name": "q"}}
+	p = await _play(store, 104, marks)
+	q = p[1].sides.get(204)
+	var chief := {"actor": 89, "node": Node3D.new(), "life": 100.0, "life_max": 100.0, "home": Vector3(5, 0, 0), "player": true, "actor_groups": ["0xb1"]}
+	p[3].add_child(chief.node)
+	p[3].actors.append(chief)
+	q.set_process(false)
+	q._sent = true
+	q._process(1.0)
+	ok(q.current == 0 and float(chief.get("life_floor", 0.0)) == 50.0, "one told by his group falls no lower than the first part, before it is looked at too")
+	q._sent = false
+	q._process(100.0)
+	q._process(1.0)
+	chief.life = 50.0
+	q._process(1.0)
+	ok(q.current == 2 and float(chief.get("life_floor", 0.0)) == 25.0, "the first part of his life leads on, and the next holds him up")
+	chief.life = 25.0
+	q._process(1.0)
+	ok(q.current == 3 and not chief.has("life_floor") and p[0].current == 0, "the last part lets him fall")
+	chief["dead"] = true
+	q._post(0, {"actor": 89, "groups": ["0xb1"]})
+	await _frames(3)
+	ok(p[0].current == 1, "his fall ends it, and the message of the quest it stands beside comes")
+	var R = load("res://viewer/quest_runner.gd")
+	ok(R.after_small([way([done_of(204)]), way([says("a")], 1), way([says("b")], 2)], 204) == "" and R.after_small([way([done_of(204)], 1), way([says("a")], 2)], 204) == ""
+		and R.after_small([way([done_of(204)]), way([says("a")], 1)], 205) == "", "not where there are more messages, where its end leads on itself, or for another quest")
 	# two bosses linked to the quest's marker, looked at as the group BOSS; the main quest's messages are told by the parts
 	store.records[600] = {"tMarkerSet": [{"nID": 3, "ptMarkerLinks": [{"nMarkerID": 7}, {"nMarkerID": 8}]}]}
 	var bosses := flt("LinkedMarkerInGroup", {"szGroup": "BOSS"})
