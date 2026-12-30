@@ -2723,7 +2723,7 @@ func _play_igc(id: int, after: Callable) -> void:
 		else:
 			_start_igc(id, p, after))
 	if not started:
-		get_tree().create_timer(0.5).timeout.connect(func(): _play_igc(id, after))
+		Game.ask_again(self, func(): _play_igc(id, after))
 
 
 # 10 M18: the IGC's stage world in a second, hidden scene viewer; `done` once it is shown.
@@ -2934,7 +2934,7 @@ func _rise_read(wake: String, wakes: Array, actor: int, female: bool, worn: Arra
 			if cs != null and is_instance_valid(cs) and cs.has_method("warm") and d is Dictionary:
 				cs.warm(HeroRise.sound_ids(d, cs.data_of(int(cs.get("hero_actor"))) if cs.has_method("data_of") else {}), true))
 	if not taken:
-		get_tree().create_timer(0.5).timeout.connect(func(): _rise_read(wake, wakes, actor, female, worn, draw, share))
+		Game.ask_again(self, func(): _rise_read(wake, wakes, actor, female, worn, draw, share))
 
 
 # The cutscene is over: the hero lies, rises, draws; the keys are his and `after` runs (the quest
@@ -3444,7 +3444,7 @@ func _next_quest(again := false) -> void:
 				return
 			print("prologue: quest %d done; next in the chain: %d" % [from, int(p.get("quest", -1))])
 			_continue_with(p)):
-		get_tree().create_timer(0.5).timeout.connect(_next_quest.bind(true))
+		Game.ask_again(self, _next_quest.bind(true))
 
 
 func _continue_with(p: Dictionary) -> void:
@@ -3820,7 +3820,7 @@ func _enter_fixed_or(w: int, entrance: int, otherwise: Callable) -> void:
 			_place_next = {"from": p.start, "to": p.start, "at": p.start, "layers": []}
 			_drop_world()
 			_start(p)):
-		get_tree().create_timer(0.3).timeout.connect(_enter_fixed_or.bind(w, entrance, otherwise))
+		Game.ask_again(self, _enter_fixed_or.bind(w, entrance, otherwise))
 
 
 # The world that stands goes, saved without a place in it (`plan` is that of the next one already).
@@ -3896,7 +3896,7 @@ func _on_monster_wanted(actor: int, at: Vector3, count := 1, tries := 0) -> void
 			print("prologue: actor %d comes with his phase, %d of %d" % [actor, maxi(1, count), all.size()])
 			_stage_waits.erase(actor)
 		elif tries < 1200:
-			get_tree().create_timer(0.5).timeout.connect(func(): _on_monster_wanted(actor, at, count, tries + 1))
+			Game.ask_again(self, func(): _on_monster_wanted(actor, at, count, tries + 1))
 		return
 	var placed: Dictionary = tiles.get("set_places", {})
 	var started := Game.run(func():
@@ -3927,7 +3927,7 @@ func _on_monster_wanted(actor: int, at: Vector3, count := 1, tries := 0) -> void
 				_encounters.append([int(r[0]), placed[int(r[0])]]))      # (once)
 	if not started:
 		if tries < 1200:      # (the worker may read for minutes after a save is loaded)
-			get_tree().create_timer(0.5).timeout.connect(func(): _on_monster_wanted(actor, at, count, tries + 1))
+			Game.ask_again(self, func(): _on_monster_wanted(actor, at, count, tries + 1))
 		else:
 			done.call()
 
@@ -4092,7 +4092,7 @@ func _put_prefab(prefab: int, at: Vector3, done: Callable, tries: int, speaker :
 						runner.foe_stands(speaker, (a.node as Node3D).position)
 			done.call()):
 		if tries < 1200:
-			get_tree().create_timer(0.5).timeout.connect(func(): _put_prefab(prefab, at, done, tries + 1, speaker, named, groups))
+			Game.ask_again(self, func(): _put_prefab(prefab, at, done, tries + 1, speaker, named, groups))
 		else:
 			done.call()
 
@@ -4109,7 +4109,7 @@ func _read_tiles_then(w: int, seed: int, length: int, then: Callable, named = nu
 				Gates.place_sets(Game.storage, got, _quests_ahead(q).map(func(i): return JSON.parse_string(Game.storage.record_json(int(i)))))
 			_weather_learn(-1, w, q, got.get("chunks", []) if got is Dictionary else [])      # its light, with it
 			return got, then):
-		get_tree().create_timer(0.5).timeout.connect(func(): _read_tiles_then(w, seed, length, then, named, rooms))
+		Game.ask_again(self, func(): _read_tiles_then(w, seed, length, then, named, rooms))
 
 
 # The world that stands goes; the world of tiles `d` comes with the hero at `at`. `entered`: the
@@ -4177,7 +4177,7 @@ func _leave_ahead() -> void:
 				came_from["from"] = came_from.at
 				print("prologue: the way ahead comes out where quest %d starts" % int(r[0]))
 			_leave_tiles()):
-		get_tree().create_timer(0.3).timeout.connect(_leave_ahead)
+		Game.ask_again(self, _leave_ahead)
 
 
 # A way out that names an entrance of the world he came from (dwEntranceNameToFind) comes out there, not where he went in:

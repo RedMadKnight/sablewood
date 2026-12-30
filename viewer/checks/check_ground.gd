@@ -52,9 +52,28 @@ func _ready() -> void:
 		_say(points < e[2] * 3 / 2, "%s: %d points for %d triangles" % [e[0], points, e[2]])
 		one.free()
 		many.free()
+	if Game.storage != null:
+		_beside(view, whole, holed)
 	view.free()
 	print("check_ground: %d failed" % bad)
 	get_tree().quit(1 if bad > 0 else 0)
+
+
+# What the ground's reader left to the worker (a water between two fields) keeps its field's place in the list.
+func _beside(view, dry: Dictionary, wet: Dictionary) -> void:
+	var there := [view._terrain_mesh(dry), null, view._terrain_mesh(dry)]
+	var fields := [dry.duplicate(), wet.merged({"water": true}), dry.duplicate()]
+	var job := {"layout": {"markers": [], "terrains": fields, "instances": PackedInt32Array(), "looks": PackedInt32Array(), "appearance": 0},
+		"colors": {}, "lod": 0, "tex": 0, "made": there, "chunk": {}, "keys": {}, "known": {}, "models": {}}
+	for part in view._chunk_parts_rest(job):
+		if part[0] == "ground fields":
+			while not part[1].call(Time.get_ticks_usec() + 1000000):
+				pass
+	var nodes: Array = job.layout.terrain_nodes
+	_say(nodes.size() == 3 and nodes[0] == null and nodes[1] is MeshInstance3D and nodes[2] == null, "a water between two fields made beside the worker stands in its own place: %s" % str(nodes))
+	for n in nodes + there:
+		if n != null:
+			n.free()
 
 
 # The library's field (sw_ground.cpp) against the script's: the same pieces, their triangles with the same corners.

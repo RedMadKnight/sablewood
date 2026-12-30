@@ -70,6 +70,10 @@ public:
 	// A mod's folder over the game's files (Storage::add_overlay): {files, unknown, replaced}, empty
 	// with an error text when the folder cannot be read. After open(), before anything reads on the worker.
 	Dictionary add_overlay(const String &dir);
+	// A second reader for another thread: the same open archives, tables and definitions (they serve several threads) and
+	// caches of its own. What it reads of a scene is kept with the first's; conditions are the first's. For scenes' layouts
+	// and pictures. Null before a folder is open and its definitions are loaded. Asked on the main thread.
+	Ref<SwStorage> beside();
 	// Changes of single fields (docs/13_mods.md), all the patch files at once: [[who gives it, its
 	// JSON text], ...] in order. Returns what cannot be done, a line each. After load_definitions()
 	// and add_overlay(), which drop them.
@@ -248,7 +252,8 @@ public:
 	// nav_floor gives the floor in the column under `p` nearest to p.z (within `reach` columns
 	// across), or null.
 	// `marker_sets`: world layers whose props are obstacles too (S9), at world positions.
-	int64_t nav_build(Array chunks, const PackedInt32Array &marker_sets = PackedInt32Array());
+	// `in_group`: how many of them are one part of the grid (0: ours); the grid is the same (checks/check_nav_layers.gd).
+	int64_t nav_build(Array chunks, const PackedInt32Array &marker_sets = PackedInt32Array(), int in_group = 0);
 	void set_layer_labels(bool on, const godot::PackedInt64Array &labels, const godot::Dictionary &variants = godot::Dictionary(),
 						  const godot::Dictionary &extra = godot::Dictionary());
 	godot::PackedInt32Array prefabs_naming(int sno, bool layers = false);
@@ -310,6 +315,7 @@ public:
 	// A tile's minimap mask as the walk grid takes it (NavGrid::open_unmapped).
 	PackedByteArray tile_mask(const PackedByteArray &mask, int w, int h, Vector2 size, int sides, int open_from) const;
 	bool condition_holds(int condition);
+	bool condition_now(int condition);   // the same, asked from beside's thread too
 	// Whether a condition read so far asks how many events this callback of the quest has had.
 	bool callback_watched(int quest, int callback) const;
 	bool foe_watched(int marker_set, int marker) const;
@@ -353,8 +359,10 @@ private:
 	std::atomic<int64_t> foreign_reads_{0};
 	godot::Callable read_report_;
 	bool reporting_ = false;
-	std::unique_ptr<sw::Storage> storage_;
-	std::unique_ptr<sw::game::SnoStore> sno_;
+	Ref<SwStorage> first_;            // whose reader this is (beside), null: nobody's
+	std::mutex labels_lock_;          // beside's reads of layouts against set_layer_labels
+	std::shared_ptr<sw::Storage> storage_;
+	std::shared_ptr<sw::game::SnoStore> sno_;
 	std::shared_ptr<sw::game::NavGrid> nav_;       // changed on the main thread, under nav_next_lock_
 	// The locks' order, from the outside in: condition_lock_ or text_lock_ (never both), SnoStore's,
 	// LocalStorage's read lock; ErrorText's own is innermost. scene_cache_lock_ is not held over a read.
@@ -396,7 +404,14 @@ private:
 	int32_t layout_reads_id_ = -1;
 	bool nav_condition(int32_t id);
 	std::map<int32_t, bool> nav_conditions_;        // the conditions that decided its obstacles
-	std::shared_ptr<const sw::game::SceneLayout> nav_layers_layout_;   // the world's layers, read once for the grid
+	// The world's layers in groups, each read once for the grid and a part of its own there (nav_build.h). Ours: how many
+	// in one. Those put down later are groups of their own, so that the 160 there are neither read nor laid again (2 to 4 s).
+	static const size_t NAV_LAYERS_IN_GROUP = 8;
+	std::vector<std::vector<int32_t>> nav_layer_groups_;
+	std::vector<std::shared_ptr<const sw::game::SceneLayout>> nav_layer_layouts_;   // by group; null: not read yet
+	std::unique_ptr<sw::game::LayoutReads> nav_layer_reads_;            // records read for the groups of the build under way
+	double nav_step_ms_ = 0;                                           // of the stretch under way, 0: to the end
+	void nav_group(const std::vector<int32_t> &sets, size_t in_one);
 	std::unique_ptr<sw::game::NavBuild> nav_making_;                   // the build under way: the worker's alone
 	sw::game::NavPieces nav_pieces_;                                   // its parts, kept for the next one: the worker's alone
 	sw::game::NavStore nav_store_;                                     // the worker's alone
@@ -408,7 +423,7 @@ private:
 	const std::vector<sw::game::CollisionMesh> &collision_of(int32_t appearance);
 	int64_t nav_grid_of(const Array &chunks, std::unique_ptr<sw::game::NavGrid> &out);
 	String game_dir_;
-	std::unique_ptr<sw::game::TypeDefs> defs_;
+	std::shared_ptr<sw::game::TypeDefs> defs_;
 	std::mutex text_lock_;   // texts_ and balance_: made and filled at the first question for them
 	std::unique_ptr<sw::game::Texts> texts_;
 	std::unique_ptr<sw::game::Balance> balance_;

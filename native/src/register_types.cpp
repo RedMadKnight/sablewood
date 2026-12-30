@@ -1,3 +1,4 @@
+#include "sw_clip.h"
 #include "sw_ground.h"
 #include "sw_movie.h"
 #include "sw_pose.h"
@@ -20,6 +21,7 @@ static void initialize_swnative(ModuleInitializationLevel level) {
 	GDREGISTER_CLASS(SwPose);
 	GDREGISTER_CLASS(SwShade);
 	GDREGISTER_CLASS(SwGround);
+	GDREGISTER_CLASS(SwClip);
 }
 
 static void uninitialize_swnative(ModuleInitializationLevel level) { (void)level; }

@@ -33,7 +33,16 @@ static func shapes_of(root: Node) -> Dictionary:
 
 
 # build() without the nodes, for the worker: the skeleton's path under the root and its bones' names.
+# SwClip (native) lays them a track at a time; the script does where the library has no such class (check_clips.gd holds
+# the two against each other).
+static var native := ClassDB.class_exists("SwClip")
 static func build_for(clip: Dictionary, skel_path: NodePath, bones: Dictionary, shapes := {}) -> Array:
+	if native:
+		return ClassDB.class_call_static("SwClip", "animation", clip, skel_path, bones, shapes)
+	return build_by_script(clip, skel_path, bones, shapes)
+
+
+static func build_by_script(clip: Dictionary, skel_path: NodePath, bones: Dictionary, shapes := {}) -> Array:
 	var fps: float = clip.fps
 	var keys: int = clip.keys
 	var anim := Animation.new()

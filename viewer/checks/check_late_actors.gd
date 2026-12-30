@@ -46,6 +46,12 @@ func _animations(v, beside: bool) -> void:
 	if v.world == null:
 		v.world = Node3D.new()
 	v._rigs["1:0"] = [NodePath("s"), {"b": 0}, {}]
+	var one := Node3D.new()
+	v._late = []
+	v._late_add(range(4).map(func(k): return {"key": "9:0", "holder": one, "layout": {}, "i": k, "actor": 30 + k / 2, "at": Vector3.ZERO}))
+	_say(v._late.size() == 2 and v._late.all(func(u): return u.acts.size() == 1 and u.all.size() == 2), "kinds that share one body are read one at a time: %d of 2" % v._late.size())
+	v._late = []
+	one.free()
 	_begin(v)
 	var task := false
 	for i in 300:
