@@ -336,7 +336,24 @@ size_t NavGrid::open_passage(const std::array<float, 3> &center, const std::arra
 		widest = std::max(widest, open);
 	}
 	if (widest >= std::min(lines, int(std::lround(WAY / (STEP * 0.4f))))) return 0;
+	// A box thicker than the floor laid through a wall is no leaf in one: it stands on the ground it shuts, which may slope
+	// (four DesignKit_InvisibleDoor of 6 m round the pillar of the Deathspeaker's temple, 1254477, on a bank that falls by
+	// 2.5 m: a level floor at their foot was a ditch there). Ours: such a one lays floor only where it finds none within
+	// its height, from 1 m under its foot.
+	const bool thick = extent[0] * std::abs(iscale[0]) > depth;
+	const int tall = int(std::lround((center[2] + extent[2] - sill) * std::abs(iscale[2]) / STEP));
 	std::unordered_set<uint64_t> done;
+	if (thick)
+		for (float lx = -hx; lx <= hx + 1e-3f; lx += STEP * 0.4f)
+			for (float ly = -hy; ly <= hy + 1e-3f; ly += STEP * 0.4f) {
+				auto w = place({center[0] + lx, center[1] + ly, sill});
+				int x = int(std::floor(w[0] / STEP)), y = int(std::floor(w[1] / STEP)), g = int(std::lround(w[2] / STEP));
+				for (int z = g - 2; z <= g + tall; ++z)
+					if (standable(x, y, z)) {
+						done.insert(key2(x, y));
+						break;
+					}
+			}
 	size_t n = 0;
 	for (float lx = -hx; lx <= hx + 1e-3f; lx += STEP * 0.4f)
 		for (float ly = -hy; ly <= hy + 1e-3f; ly += STEP * 0.4f) {
@@ -370,6 +387,30 @@ bool NavGrid::quarter_turns(const std::array<float, 4> &rotation, int &turns) {
 	return true;
 }
 
+namespace {
+// The cells of a field the game draws something of; empty when it is not told (W4e).
+std::vector<uint8_t> drawn_cells(const SceneTerrain &t) {
+	std::vector<uint8_t> drawn;
+	if (!t.has_triangles) return drawn;
+	drawn.assign(size_t(t.samples_x) * size_t(t.samples_y), 0);
+	for (size_t k = 0; k + 2 < t.triangles.size(); k += 3) {
+		uint32_t i = ~0u, j = ~0u;
+		for (size_t n = 0; n < 3; ++n) i = std::min(i, t.triangles[k + n] % uint32_t(t.samples_x)), j = std::min(j, t.triangles[k + n] / uint32_t(t.samples_x));
+		size_t at = size_t(j) * size_t(t.samples_x) + i;
+		if (at < drawn.size()) drawn[at] = 1;
+	}
+	return drawn;
+}
+
+// Whether column (i, j) of the field, counted from its corner, lies in such a cell.
+bool drawn_at(const std::vector<uint8_t> &drawn, const SceneTerrain &t, int i, int j) {
+	if (drawn.empty()) return true;
+	size_t si = size_t((float(i) + 0.5f) * NavGrid::STEP * float(t.density)), sj = size_t((float(j) + 0.5f) * NavGrid::STEP * float(t.density));
+	size_t at = sj * size_t(t.samples_x) + si;
+	return at < drawn.size() && drawn[at];
+}
+}  // namespace
+
 bool NavGrid::add_terrain(const SceneTerrain &t, const std::array<float, 3> &position, const std::array<float, 4> &rotation, int depth,
 						  int height) {
 	int turns;
@@ -378,8 +419,10 @@ bool NavGrid::add_terrain(const SceneTerrain &t, const std::array<float, 3> &pos
 	int ox = int(std::lround(position[0] / STEP)), oy = int(std::lround(position[1] / STEP));
 	int x0 = int(std::floor(t.position[0] / STEP)), y0 = int(std::floor(t.position[1] / STEP));
 	int nx = int(std::lround(t.size_x / STEP)), ny = int(std::lround(t.size_y / STEP));
+	const std::vector<uint8_t> drawn = t.density > 0 ? drawn_cells(t) : std::vector<uint8_t>();
 	for (int j = 0; j < ny; ++j)
 		for (int i = 0; i < nx; ++i) {
+			if (!drawn_at(drawn, t, i, j)) continue;
 			int lx = x0 + i, ly = y0 + j, wx = lx, wy = ly;
 			float h = position[2] + t.position[2] + t.raw_at((float(lx) + 0.5f) * STEP, (float(ly) + 0.5f) * STEP) * terrain_unit;
 			int g = int(std::lround(h / STEP));  // first air voxel: the ground's top rounded to a voxel face
@@ -400,27 +443,13 @@ bool NavGrid::add_terrain(const SceneTerrain &t, const std::array<float, 3> &pos
 bool NavGrid::add_surface(const SceneTerrain &t, const std::array<float, 3> &position, const std::array<float, 4> &rotation) {
 	int turns;
 	if (t.water || t.nested || t.turned() || t.raw.empty() || t.density <= 0 || !quarter_turns(rotation, turns)) return false;
-	// the cells the game draws something of (all of them when it is not told)
-	std::vector<uint8_t> drawn;
-	if (t.has_triangles) {
-		drawn.assign(size_t(t.samples_x) * size_t(t.samples_y), 0);
-		for (size_t k = 0; k + 2 < t.triangles.size(); k += 3) {
-			uint32_t i = ~0u, j = ~0u;
-			for (size_t n = 0; n < 3; ++n) i = std::min(i, t.triangles[k + n] % uint32_t(t.samples_x)), j = std::min(j, t.triangles[k + n] / uint32_t(t.samples_x));
-			size_t at = size_t(j) * size_t(t.samples_x) + i;
-			if (at < drawn.size()) drawn[at] = 1;
-		}
-	}
+	const std::vector<uint8_t> drawn = drawn_cells(t);
 	int ox = int(std::lround(position[0] / STEP)), oy = int(std::lround(position[1] / STEP));
 	int x0 = int(std::floor(t.position[0] / STEP)), y0 = int(std::floor(t.position[1] / STEP));
 	int nx = int(std::lround(t.size_x / STEP)), ny = int(std::lround(t.size_y / STEP));
 	for (int j = 0; j < ny; ++j)
 		for (int i = 0; i < nx; ++i) {
-			if (!drawn.empty()) {
-				size_t si = size_t((float(i) + 0.5f) * STEP * float(t.density)), sj = size_t((float(j) + 0.5f) * STEP * float(t.density));
-				size_t at = sj * size_t(t.samples_x) + si;
-				if (at >= drawn.size() || !drawn[at]) continue;
-			}
+			if (!drawn_at(drawn, t, i, j)) continue;
 			int wx = x0 + i, wy = y0 + j;
 			float h = position[2] + t.position[2] + t.raw_at((float(wx) + 0.5f) * STEP, (float(wy) + 0.5f) * STEP) * terrain_unit;
 			int z = int(std::lround(h / STEP)) - 1, lv = floor_div(z, 64);

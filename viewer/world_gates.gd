@@ -258,7 +258,11 @@ static func arrival(ways: Dictionary, from: int, to: int, entrance: int, holds: 
 ## CSD_Scos_Hills_WeepingCairns_Exit, in the Wailing Hills, a portal under the condition Generic_Never and beside it the
 ## start 11164. HYPOTHESIS: one who leaves the dungeon in a phase that waits for the area the door stands in comes out there.
 const DOOR_REACH := 8.0      # ours: how far a door's start stands from it (2.5 m there)
-static func back_door(storage, sets: Array, inside: int, outer: int, areas: Array) -> Vector3:
+## HYPOTHESIS: a portal that looks for the start 171 is the far side's: the sets so called are the exits
+## (CSD_Scos_Eldhaime_Ruins_Exit 534643, CSD_Step_MtCivo_TempleoftheTriune_Exit, CMP_Naha_GatesOfTheNecropolis_Tunnel1_Exit),
+## the fronts look for 172 or none. One who leaves by the room the quest has him leave by (`far`: rooms() FAR) comes out there.
+const FAR_START := 171
+static func back_door(storage, sets: Array, inside: int, outer: int, areas: Array, far := false) -> Vector3:
 	var out := blank()
 	var read := {}
 	for x in sets:
@@ -271,6 +275,9 @@ static func back_door(storage, sets: Array, inside: int, outer: int, areas: Arra
 			var at: Vector3 = s.position
 			if at.distance_to(p.position) > DOOR_REACH:
 				continue
+			if far and int(p.get("entrance_to_find", 0)) == FAR_START:
+				print("gates: world %d has its far door at %s" % [inside, at.snapped(Vector3.ONE * 0.1)])
+				return at
 			if chunks.is_empty():
 				chunks = storage.world_layout(outer).get("chunks", [])
 			var area := area_on_grid(storage, chunks, at)
@@ -866,6 +873,7 @@ static func _label_of(marker_set) -> int:
 ## else where he comes in. OURS: the order and the sides are ways the quest tells, no record says them outright.
 static func rooms(storage, world: int, ids: Array) -> Array:
 	var visits := []     # [set, marker, opened]; [group, its number] for a place told by an actor group
+	var leads := {}      # set -> [the events that lead on by its markers]
 	var world_name := String(storage.sno_info(world).get("name", "")).to_lower()
 	for id in ids:
 		var q = JSON.parse_string(storage.record_json(int(id)))
@@ -891,6 +899,8 @@ static func rooms(storage, world: int, ids: Array) -> Array:
 						for m in f.get("pMessageFilter", []):
 							if m is Dictionary and m.get("tMarkerHandle") is Dictionary and _sno(m.tMarkerHandle.get("snoMarkerSet")) > 0:
 								visits.append([_sno(m.tMarkerHandle.snoMarkerSet), int(m.tMarkerHandle.get("nID", -1)), int(mm.get("eEventType", -1)) == EVENT_USED])
+								if not (cs.get("ptLink", []) as Array).is_empty():
+									leads.get_or_add(_sno(m.tMarkerHandle.snoMarkerSet), []).append(int(mm.get("eEventType", -1)))
 							elif m is Dictionary and m.get("gbidActorGroup") is String and int(mm.get("eEventType", -1)) in GROUP_PLACES:
 								visits.append(["group", String(m.gbidActorGroup).hex_to_int()])
 							elif m is Dictionary and _sno(m.get("snoActor")) > 0 and int(mm.get("eEventType", -1)) in [0, 10, 11, 32, 51, 78]:
@@ -941,10 +951,24 @@ static func rooms(storage, world: int, ids: Array) -> Array:
 	for r in out:
 		if _by_portal_alone(storage, world, int(r[0])):
 			r[1] = int(r[1]) | APART
+		if String(storage.sno_info(int(r[0])).get("name", "")).to_lower().contains("entrance"):
+			var by := []
+			for i in visits.size():
+				if keys[i] == "%d:%d" % [int(r[0]), int(r[3])]:
+					by.append_array(leads.get(visits[i][0], []))
+			if not by.is_empty() and by.all(func(e): return e in COMES):
+				r[1] = int(r[1]) | FAR
 	return out
 
 
 const APART := 16   # added to a room's side in (SwStorage.dungeon_layout)
+## An entrance tile that the quest goes on by the hero's coming to, and by nothing else there, is the one he leaves by:
+## Pale_Scos_S_Entrance_01 with the layer "(EldhaimeRuinsExit)" (532967), Cave_Mine_E_Entrance_POI_OldMines_01 with the
+## trigger Quest_FracPeaks_GV_OldMines_Exit (480289). Of the eight quests that name such a tile the others have people there or
+## things that lead nowhere, and their layers are called "_Entrance" and "_Intro" (605054, 574680). HYPOTHESIS. dungeon.h lays
+## it as the far end when it is one of a pool of entrances.
+const FAR := 32
+const COMES := [52, 60]
 const PLAIN_START := 172   # the entrance name of a tile set's plain starts (Frac_Pine_*_Entrance_01)
 
 ## Whether one comes to and leaves the tile `scene` by portals within world `world`: it holds a start with an entrance
@@ -1229,12 +1253,22 @@ static func label_hash(name: String) -> int:
 ## the first start marker of any tile.
 static func entry(d: Dictionary) -> Vector3:
 	var any := Vector3.INF
+	var by_way := false      # (the start of a tile that holds a way out as well: 920739 of the Heart of the Moors, not the fight's own)
 	for s in d.get("starts", []):
 		if String(s.role) == "entrance":
 			return s.position
-		if any == Vector3.INF:
+		var way: bool = (d.get("portals", []) as Array).any(func(p): return int(p.get("scene", -1)) == int(s.get("scene", -2)) and int(p.get("world_to_choose", -1)) == WORLD_CAME_FROM)
+		if any == Vector3.INF or (way and not by_way):
 			any = s.position
+			by_way = way
 	return any
+
+
+## Whether a way out stands in the room the quest leaves by (rooms() FAR), and that room is not the way in.
+static func far_way(d: Dictionary, g: Dictionary) -> bool:
+	var n := int(g.get("scene", 0)) >> 24
+	var its: Array = d.get("rooms", [])
+	return n > 0 and n <= its.size() and (int(its[n - 1][1]) & FAR) != 0 and String(g.get("role", "")) == "exit"
 
 
 ## The level areas whose volumes hold `p` (volumes overlap: a room's own inside its floor's).

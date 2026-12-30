@@ -1717,7 +1717,7 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 		sw::dungeon::Params p;
 		std::vector<int32_t> need;
 		for (int64_t i = 0; i + 3 < must.size(); i += 4) {
-			p.rooms.push_back({must[i], must[i + 1] & 15, must[i + 2], must[i + 3], (must[i + 1] & 16) != 0, {}});
+			p.rooms.push_back({must[i], must[i + 1] & 15, must[i + 2], must[i + 3], (must[i + 1] & 16) != 0, {}, (must[i + 1] & 32) != 0});
 			need.push_back(must[i]);
 		}
 		for (int64_t i = 0; i + 2 < beside.size(); i += 3)   // [variant, cell x, cell y]
@@ -1984,7 +1984,9 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 			Dictionary ch;
 			ch["scene"] = sw::game::scene_variant(t.id, pl.variant);
 			ch["name"] = S(t.name);
-			ch["role"] = S(sw::dungeon::role_name(t.role));
+			// (an entrance tile that is the far end is no way in: world_gates.gd entry)
+			const bool far = &pl != &l.placed[0] && std::any_of(p.rooms.begin(), p.rooms.end(), [&](auto &r) { return r.far && r.variant == pl.variant; });
+			ch["role"] = S(far && t.role == sw::dungeon::Role::Entrance ? "exit" : sw::dungeon::role_name(t.role));
 			ch["mask"] = t.mask;
 			ch["cells"] = Vector2i(t.w, t.h);
 			ch["position"] = Vector3(float(pl.i * 32), float(pl.j * 32), tile_z[size_t(&pl - &l.placed[0])]);
@@ -2275,7 +2277,7 @@ void SwStorage::nav_store_in(const String &folder) {
 	nav_store_.stands_as_before = [this](int32_t scene) {   // W6r (the scene is kept, so its parts' own reading has it)
 		try {
 			auto l = scene_of(scene);
-			return l && l->blockers.empty();
+			return l && l->blockers.empty() && std::all_of(l->terrains.begin(), l->terrains.end(), [](auto &t) { return t.drawn_whole(); });
 		} catch (const std::exception &) {
 			return false;
 		}
