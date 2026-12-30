@@ -37,6 +37,7 @@ uniform sampler2D foam_a_rough : hint_default_white, filter_linear_mipmap_anisot
 uniform sampler2D foam_b_rough : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec2 sheet_m = vec2(0.0);      // the sheet's size in metres; 0: it has no mask
 uniform float foam_gain = 1.0;         // ours (rule water.foam)
+uniform vec2 foam_shine = vec2(1.0);   // "Env Water Foam 1/2 Spec Reflectance", a share of the water's own (HYPOTHESIS)
 
 varying vec2 place;
 varying vec2 on_sheet;
@@ -56,6 +57,7 @@ float below(float raw, mat4 back, vec2 uv, vec3 at, vec3 up) {
 }
 
 void fragment() {
+	float shine = 1.0;
 	// the metres of liquid straight down: how far what is seen lies under the surface
 	vec3 up = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
 	float d = below(texture(depth_tex, SCREEN_UV).r, INV_PROJECTION_MATRIX, SCREEN_UV, VERTEX, up);
@@ -92,8 +94,9 @@ void fragment() {
 		float kb = clamp(laid.g * b.a * foam_gain, 0.0, 1.0);
 		ALBEDO = mix(mix(ALBEDO, a.rgb, ka), b.rgb, kb);
 		EMISSION *= (1.0 - ka) * (1.0 - kb);
+		shine = mix(mix(1.0, foam_shine.x, ka), foam_shine.y, kb);
 		ROUGHNESS = mix(mix(ROUGHNESS, max(texture(foam_a_rough, drift).r, 0.04), ka), max(texture(foam_b_rough, drift).r, 0.04), kb);
 	}
-	SPECULAR = 0.4;
+	SPECULAR = 0.4 * shine;
 	ALPHA = pow(clamp(d / max(edge, 0.01), 0.0, 1.0), edge_power);
 }

@@ -206,8 +206,33 @@ func _folk_come(dt: float) -> void:
 	if _folk_look > 0.0 or _folk_busy:
 		return
 	_folk_look = 1.0
+	_marks_of_party()
 	if not _folk_new().is_empty():
 		_stand_people()
+
+
+# The marker of one of a party (party_leader) goes with him: a talk with Lorath beside Prava is where he stands, not at the
+# place 80 m back where the two set out (578010, phase 147). It is back at its own place when he is no more.
+func _marks_of_party() -> void:
+	var amb = hero.get("ambient") if hero != null else null
+	if amb == null or not is_instance_valid(amb):
+		return
+	var here := {}
+	for a in amb.actors:
+		if a.has("marker_key") and not a.get("dead", false) and is_instance_valid(a.get("node")) and (a.node as Node3D).visible:
+			here[a.marker_key] = (a.node as Node3D).position
+	for k in markers:
+		var m: Dictionary = markers[k]
+		if not here.has(k) and not m.has("own_place"):
+			continue
+		var at: Vector3 = here.get(k, m.get("own_place", m.position))
+		if at.distance_to(m.position) < 1.5:
+			continue
+		if not m.has("own_place"):
+			m["own_place"] = m.position
+		m.position = at
+		if target_key == k:
+			_find_target(current, _led_now)
 
 
 # Who has not been asked for a marker's state yet.
@@ -361,6 +386,8 @@ func party_leader(a: Dictionary) -> Dictionary:
 					by_id[int(mk.get("nID", -1))] = (mk.ptMarkerLinks as Array).map(func(l): return "%d:%d" % [set_id, int(l.get("nMarkerID", -1))])
 			_set_links[set_id] = by_id
 		a["party"] = _set_links[set_id].get(int(own.get_slice(":", 1)), []) if set_id > 0 else []
+		if not (a.party as Array).is_empty():
+			a["marker_key"] = own
 	for k in a.party:
 		var b = _sent_ones.get(k)
 		if b != null and not is_same(b, a) and not b.get("dead", false) and is_instance_valid(b.get("node")) and (b.node as Node3D).visible:
@@ -2905,6 +2932,8 @@ func _groups_of(a: Dictionary) -> Array:
 # The marker that placed a scene actor, "set:id" ("" when none is near enough): a kill may ask for it by name
 # (event 0 with a MarkerHandle: the weak wall of Guulrahn's jail, quest 449298 phase 149).
 func _placed_by(a: Dictionary) -> String:
+	if a.has("marker_key") and markers.has(a.marker_key) and is_instance_valid(a.get("node")):      # one of a party, wherever he went
+		return a.marker_key
 	var actor := int(a.get("actor", -1))
 	if actor <= 0 or not is_instance_valid(a.get("node")):
 		return ""
