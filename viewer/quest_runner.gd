@@ -556,6 +556,16 @@ func _lead_again(dt: float) -> void:
 		_stand_in_messages(uid)
 
 
+# Whether a callback is of one who is no player (ScriptEventParamPlayer.bIsPlayer 0). With a mark over a person it only shows
+# whom to follow (567855, phase 121: Donan to the door of the keep, 75 m off); taken as the hero's own talk, the phase waited for ever.
+static func _by_another(cb: Dictionary) -> bool:
+	for f in cb.get("tScriptMessageMap", {}).get("arEventFilters", []):
+		for pf in f.get("pMessageFilter", []):
+			if pf is Dictionary and pf.has("bIsPlayer") and int(pf.bIsPlayer) == 0:
+				return true
+	return false
+
+
 # Starts the phase's leading person on her way (see EVENT_BY_PERSON); the place, or null.
 func _lead(uid: int):
 	if hero == null or hero.get("ambient") == null:
@@ -567,7 +577,7 @@ func _lead(uid: int):
 		for cb in cs.get("arCallbacks", []):
 			var mm: Dictionary = cb.get("tScriptMessageMap", {})
 			var mk := _marker_of(cb)
-			if int(mm.get("eEventType", -1)) == EVENT_BY_PERSON and int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and markers.has(mk):
+			if (int(mm.get("eEventType", -1)) == EVENT_BY_PERSON or _by_another(cb)) and int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and markers.has(mk):
 				at = markers[mk].position
 		if (cs.get("ptLink", []) as Array).is_empty():
 			continue
@@ -1422,7 +1432,7 @@ func _own_doing(uid: int) -> bool:
 	var places := []      # shown places of this world to be reached: 1 for each had, else 0
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
-			if int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in OWN_DOINGS:
+			if int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in OWN_DOINGS and not _by_another(cb):
 				if int(counts.get(int(cb.dwUID), 0)) > 0:
 					return true
 				# a talk with one of a group nobody of is there: he comes with the server's script (the wolf to be followed,

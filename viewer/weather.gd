@@ -43,7 +43,7 @@ static var NIGHT_FLOOR: float = Rules.num("weather.night_floor", 0.2)     # ours
 static var SUN_SHADOW_MIN: float = Rules.num("weather.sun_shadow_min", 0.05)   # ours (rule weather.sun_shadow_min): the sun's energy below which its shadow is not drawn
 static var SKY_UNDER_FOG: float = Rules.num("weather.sky_under_fog", 0.25)   # ours (rule weather.sky_under_fog): the undrawn sky's brightness, as a share of the fog colour
 static var UNDERGROUND_EMPTY: float = Rules.num("weather.underground_empty", 0.15)   # ours (rule weather.underground_empty)
-static var HERO_LIGHT_SPECULAR: float = Rules.num("weather.hero_light_specular", 0.1)   # ours: no lamp hangs over him, so wet ground (the blood of 522988) shows no white image of one
+static var HERO_LIGHT_SPECULAR: float = Rules.num("weather.hero_light_specular", 0.0)   # ours: no lamp hangs over him, so wet ground (the blood of 522988) shows no white image of one
 static var HERO_LIGHT_HEIGHT: float = Rules.num("weather.hero_light_height", 5.0)   # (at 2.5 m his head, 0.7 m under it, burnt white)
 static var AMBIENT_SHARE: float = Rules.num("weather.ambient_share", 0.35)   # ours (rule weather.ambient_share): the ambient light, as a share of the fog colour
 

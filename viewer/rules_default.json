@@ -889,7 +889,7 @@
 	"weather.hero_light_divisor": {"value": 1500.0, "min": 100, "max": 50000, "step": 100, "text": "Światło bohatera: przez ile dzieli się siłę z rekordu pogody (większa liczba = ciemniej)."},
 	"weather.hero_light_range": {"value": 9.0, "min": 1, "max": 50, "step": 0.5, "text": "Światło bohatera: najmniejszy zasięg w metrach (większy, gdy tak mówi rekord pogody)."},
 	"weather.hero_light_most": {"value": 6.0, "min": 0, "max": 16, "step": 0.1, "text": "Światło bohatera: największa jasność."},
-	"weather.hero_light_specular": {"value": 0.1, "min": 0, "max": 1, "step": 0.05, "text": "Pogoda: jak mocno światło bohatera odbija się w mokrej ziemi i metalu (1: jak zwykła lampa, wtedy w kałużach widać białą plamę)."},
+	"weather.hero_light_specular": {"value": 0.0, "min": 0, "max": 1, "step": 0.05, "text": "Pogoda: jak mocno światło bohatera odbija się w mokrej ziemi i metalu (1: jak zwykła lampa, wtedy w kałużach widać białą plamę)."},
 	"weather.hero_light_height": {"value": 5.0, "min": 0, "max": 10, "step": 0.1, "text": "Światło bohatera: wysokość nad stopami w metrach."},
 	"weather.fog_sun_full": {"value": 20.0, "min": 0.1, "max": 500, "step": 0.5, "text": "Pogoda: siła słońca, przy której mgła ma swój pełny kolor."},
 	"weather.underground_empty": {"value": 0.15, "min": 0, "max": 1, "step": 0.05, "text": "Lochy: jaką część mgły widać tam, gdzie za krawędzią nic nie ma (0: czerń)."},
