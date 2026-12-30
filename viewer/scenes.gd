@@ -2748,6 +2748,7 @@ var OCCLUDE_RISE: Array:
 const Decals = preload("res://viewer/decals.gd")
 const Stats = preload("res://viewer/stats.gd")
 const Rules = preload("res://viewer/rules.gd")
+const Records = preload("res://viewer/records.gd")
 const Controls = preload("res://viewer/controls.gd")
 const Reading = preload("res://viewer/reading.gd")   # whether the records may be read here and now
 const Combat = preload("res://viewer/combat.gd")
@@ -6470,13 +6471,7 @@ func _spawner_actors(sets: Array) -> Array:
 	for ms in sets:
 		if int(ms) <= 0:
 			continue
-		var text: String = Game.storage.record_json(int(ms))
-		if not text.contains("eGizmoType"):
-			continue
-		var rec = JSON.parse_string(text)
-		if not (rec is Dictionary):
-			continue
-		for sp in fight.placements(rec, true).spawners:
+		for sp in fight.placements(Records.of(Game.storage, int(ms)), true).spawners:
 			if int(sp.actor) > 0 and not (int(sp.actor) in out):
 				out.append(int(sp.actor))
 	return out

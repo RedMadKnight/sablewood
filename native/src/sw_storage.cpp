@@ -1,5 +1,9 @@
 #include "sw_storage.h"
 
+#include <cstdio>
+#include <cstdlib>
+#include <unordered_map>
+
 #include <set>
 #include <chrono>
 
@@ -445,6 +449,65 @@ String SwStorage::record_json(int id) {
 	} catch (const std::exception &e) {
 		error_ = S(e.what());
 		return String();
+	}
+}
+
+// A record's value as Godot has it after JSON.parse_string of record_json: every number a float, the ones with a fraction by the
+// nine digits the text gives. `names`: the fields' names met so far, each made once.
+static Variant variant_of(const sw::json::Value &v, std::unordered_map<std::string, Variant> &names) {
+	using Kind = sw::json::Value::Kind;
+	switch (v.kind) {
+		case Kind::Bool: return v.b;
+		case Kind::Number: {
+			if (double(v.integer) == v.num) return double(v.integer);
+			char buf[40];
+			std::snprintf(buf, sizeof buf, "%.9g", v.num);
+			return std::strtod(buf, nullptr);
+		}
+		case Kind::String: return String::utf8(v.str.c_str(), int64_t(v.str.size()));
+		case Kind::Array: {
+			Array out;
+			out.resize(int64_t(v.items.size()));
+			for (size_t i = 0; i < v.items.size(); ++i) out[int64_t(i)] = variant_of(v.items[i], names);
+			return out;
+		}
+		case Kind::Object: {
+			Dictionary out;
+			for (auto &f : v.fields) {
+				auto it = names.find(f.first);
+				if (it == names.end()) it = names.emplace(f.first, String::utf8(f.first.c_str(), int64_t(f.first.size()))).first;
+				Variant value = variant_of(f.second, names);
+				out[it->second] = value;
+			}
+			return out;
+		}
+		default: return Variant();
+	}
+}
+
+Dictionary SwStorage::record(int id) {
+	id = sw::game::scene_sno(id);
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return Dictionary();
+	}
+	try {
+		auto rec = s->record(id);
+		if (!rec) {
+			error_ = "no record for SNO " + String::num_int64(id);
+			return Dictionary();
+		}
+		sw::game::RecordReader rr(*defs_);
+		rr.sno_name = [s](int32_t ref) {
+			auto e = s->toc().by_id(ref);
+			return e ? e->name : std::string();
+		};
+		std::unordered_map<std::string, Variant> names;
+		return variant_of(rr.read_record(*rec, s->record_format_hash(id)), names);
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+		return Dictionary();
 	}
 }
 
@@ -3253,6 +3316,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("load_definitions", "path"), &SwStorage::load_definitions);
 	ClassDB::bind_method(D_METHOD("set_locale", "locale"), &SwStorage::set_locale);
 	ClassDB::bind_method(D_METHOD("record_json", "id"), &SwStorage::record_json);
+	ClassDB::bind_method(D_METHOD("record", "id"), &SwStorage::record);
 	ClassDB::bind_method(D_METHOD("shader_defaults", "shader_map"), &SwStorage::shader_defaults);
 	ClassDB::bind_method(D_METHOD("record_json_whole", "id"), &SwStorage::record_json_whole);
 	ClassDB::bind_method(D_METHOD("model_glb", "id", "lod", "look", "pbr"), &SwStorage::model_glb, DEFVAL(0), DEFVAL(0), DEFVAL(true));

@@ -335,6 +335,7 @@ func _value(p: Dictionary, text: String):
 # SNOs in the warg's set and the skeleton's): the hit reaction from the front and, where the set
 # has them, from the other sides; the death is stats.gd death_key.
 const Rules = preload("res://viewer/rules.gd")
+const Records = preload("res://viewer/records.gd")
 const Ragdoll = preload("res://viewer/ragdoll.gd")
 const Thrown = preload("res://viewer/thrown.gd")
 const KEY_HIT := "GetHit"
@@ -977,18 +978,17 @@ func _spawner_kind(actor: int) -> Dictionary:
 	if _spawner_kinds.has(actor):
 		return _spawner_kinds[actor]
 	var out := {}
-	var gd = JSON.parse_string(storage.record_json(actor))
-	var g = gd.get("ptGizmoData") if gd is Dictionary else null
+	var gd := Records.of(storage, actor)
+	var g = gd.get("ptGizmoData")
 	if g is Array and not g.is_empty() and g[0] is Dictionary:
 		var puts := _sno(g[0].get("snoSpawnActor"))
 		if puts <= 0:
 			# an encounter (group 15, eSpawnType 2): its record names one actor, its symbol. HYPOTHESIS: that kind
 			# of actor is what comes out; which others may, only the game's server knows
-			var enc = JSON.parse_string(storage.record_json(_sno(g[0].get("snoSpawnEncounter")))) if _sno(g[0].get("snoSpawnEncounter")) > 0 else null
-			puts = _sno(enc.get("snoSymbol")) if enc is Dictionary else -1
+			puts = _sno(Records.of(storage, _sno(g[0].get("snoSpawnEncounter"))).get("snoSymbol"))
 		if puts > 0:
 			out = {"puts": puts, "inst": g[0].get("tInstanceData", {})}
-	if gd is Dictionary:      # (one not read this time is asked again)
+	if not gd.is_empty():      # (one not read this time is asked again)
 		_spawner_kinds[actor] = out
 	return out
 
