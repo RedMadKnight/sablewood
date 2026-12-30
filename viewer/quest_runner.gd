@@ -335,12 +335,25 @@ func _tokens(text: String, cb: Dictionary) -> String:
 	return (out + text.substr(at)).strip_edges()
 
 
+# A quest may end as its last talk begins (event 10 in a closing phase: 602299, phase 111). Its talk is heard to the end
+# before the next quest takes its place: the runner went with the talk on its lips, and the hero never got his control back.
+var _talk_begins := false
+func _finish_after_talk() -> void:
+	await get_tree().process_frame
+	while talking:
+		await get_tree().process_frame
+	finished.emit()
+
+
 func _enter(uid: int) -> void:
 	if not phases.has(uid):
 		current = -1
 		print("quest: done")
 		_complete()
-		finished.emit()
+		if _talk_begins:
+			_finish_after_talk()
+		else:
+			finished.emit()
 		return
 	current = uid
 	_read_talks.clear()
@@ -3285,7 +3298,9 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 	if is_film(c) and await _film_of(conv, marker):
 		return
 	talked[conv] = true
+	_talk_begins = panel
 	_post(10, {"conversation": conv, "marker": marker})
+	_talk_begins = false
 	_asides += 1
 	var mine := _asides
 	var was: bool = hero.controlled

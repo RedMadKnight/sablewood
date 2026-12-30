@@ -25,7 +25,9 @@ uniform float speed_a = 0.05;
 uniform float speed_b = 0.05;
 uniform float repeat_m = 4.0;          // ours (rule water.repeat): metres to one picture, as the ground's
 uniform float bump = 0.35;             // ours (rule water.bump)
-uniform float rough = 0.12;            // ours (rule water.roughness)
+uniform float rough = 0.12;            // ours (rule water.roughness), where the material has no picture of it
+uniform sampler2D rough_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool rough_by_tex = false;     // slot 115, "Env Static Use Roughness Texture"
 
 varying vec2 place;
 
@@ -66,7 +68,7 @@ void fragment() {
 	vec3 seen = textureLod(screen_tex, SCREEN_UV + bend, 0.0).rgb * pow(mix(shallow_through, deep_through, t), vec3(min(d, 20.0)));
 	ALBEDO = mix(shallow_color, deep_color, t) * cover * color_gain;
 	EMISSION = seen * (1.0 - cover);
-	ROUGHNESS = rough;
+	ROUGHNESS = rough_by_tex ? max(texture(rough_tex, place + vec2(TIME * speed_a, TIME * speed_a * 0.3)).r, 0.04) : rough;
 	SPECULAR = 0.4;
 	ALPHA = pow(clamp(d / max(edge, 0.01), 0.0, 1.0), edge_power);
 }

@@ -529,7 +529,7 @@ func _talk_beside(a: Dictionary, s: Vector3) -> bool:
 func _spot_bare(s: Dictionary) -> bool:
 	if s.get("talk", false):   # a talk is a person's, unless its marker's actor is a thing (the board of sins, quest 669615)
 		var facts: Dictionary = stats.facts(int(s.actor)) if stats != null else {"unread": true}
-		if facts.has("unread") or facts.get("monster", false):
+		if facts.has("unread") or (facts.get("monster", false) and not facts.get("still", false)):
 			return false
 	for a in actors:
 		if int(a.get("actor", -1)) == int(s.actor) and is_instance_valid(a.get("node")) and (a.node as Node3D).visible \

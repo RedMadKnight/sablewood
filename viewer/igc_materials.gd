@@ -491,6 +491,11 @@ static func water_material(storage, id: int, kept: Dictionary) -> ShaderMaterial
 	mat.set_shader_parameter("repeat_m", Rules.num("water.repeat", 4.0))
 	mat.set_shader_parameter("bump", Rules.num("water.bump", 0.35))
 	mat.set_shader_parameter("rough", Rules.num("water.roughness", 0.12))
+	# its own picture of roughness (slot 115): with the one value the sun and the sky's light stood as two hard spots on the bog
+	var rough_tex: ImageTexture = _slot_texture(storage, _tex(m, 115)) if float(v.get("Env Static Use Roughness Texture", 0.0)) > 0.5 else null
+	if rough_tex != null:
+		mat.set_shader_parameter("rough_tex", rough_tex)
+		mat.set_shader_parameter("rough_by_tex", true)
 	mat.set_shader_parameter("color_gain", Rules.num("water.color", 0.45))
 	kept[key] = mat
 	return mat
