@@ -1023,5 +1023,6 @@
 	"world.cloth_most": {"value": 4, "min": 0, "max": 100, "step": 1, "text": "Świat: u ilu najbliższych postaci i potworów naraz poruszają się tkaniny. Mniej oszczędza czas klatki."},
 	"world.cloth_blend": {"value": 0.5, "min": 0.05, "max": 5, "step": 0.05, "text": "Świat: przez ile sekund tkanina postaci zaczyna i przestaje się poruszać, żeby nie szarpała."},
 	"world.tile_labels_on": {"value": "", "text": "Lochy: etykiety warstw kafli włączone zawsze, po przecinku (np. Lighting_Dark,Theme_Bone)."},
+	"world.tile_sets_apart": {"value": true, "text": "Lochy z kilku rodzin kafli (np. krypta i bagno): gdy nie dają się ułożyć w osobne części, rodziny spotykają się jak najrzadziej i w miarę możności tylko w kaflu, który je łączy. Wyłączone: kafle mieszają się pole po polu, a podłoga bywa ucięta prosto. Zmiana przestawia kafle w takich lochach; bohater z zapisu staje wtedy przy wejściu."},
 	"world.tile_rise_min": {"value": 2.0, "min": 0.5, "max": 8, "step": 0.5, "text": "Lochy: od ilu metrów różnicy podłóg przy połączonych wyjściach następny kafel staje na innej wysokości (kafle przejściowe podnoszą o 8 m). Mniejsza różnica to próg albo zaokrąglenie i kafel zostaje na wysokości sąsiada."}
 }

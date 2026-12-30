@@ -70,6 +70,8 @@ struct Tile {
 	// It joins two sets ("TT_Cave_Root_to_ProtoDun_Crypt_EW_01"): the set each exit belongs to (x-, x+, y-, y+)
 	bool joins = false;
 	std::array<int32_t, 4> exit_set{0, 0, 0, 0};
+	// What the names of sets of one kind begin with ("ProtoDun_Crypt", "ProtoDun_Flooded"), as a number; 0: not told
+	uint32_t kind = 0;
 	int exits() const { return (mask & 1) + (mask >> 1 & 1) + (mask >> 2 & 1) + (mask >> 3 & 1); }
 };
 
@@ -97,6 +99,7 @@ struct Layout {
 	std::map<std::pair<int, int>, int32_t> zone;  // cell -> the set of tiles there (only with more sets than one)
 	size_t joints = 0, bad_joints = 0, open_exits = 0;
 	size_t seams = 0;   // joints where two sets meet without a tile made for it
+	size_t strange = 0; // those of them where the two sets are of two kinds (Tile.kind)
 	bool ok = false;
 };
 
@@ -124,6 +127,7 @@ struct Params {
 	std::vector<Room> rooms;    // with `must`: placed one after another along the main path
 	bool opened = false;        // its own rooms before all: a way no tile of the path asks for is opened, the path is of any length
 	bool loops = false;         // where no tile has the ways a cell needs one with more stands there, and they are led on until they meet
+	bool share_out = true;      // where its sets of tiles find no parts of their own: laid so that they meet least; false: mixed cell by cell
 	bool ordered = true;        // a room beside the path comes before those the quest goes to after it
 };
 
@@ -131,7 +135,10 @@ class Generator {
 public:
 	Generator(const std::vector<Tile> &tiles, const Params &p) : t_(tiles), p_(p) {
 		for (auto &t : t_)
-			if (t.set && !t.joins) sets_.insert(t.set);
+			if (t.set && !t.joins) {
+				sets_.insert(t.set);
+				if (t.kind) kinds_[t.set] = t.kind;
+			}
 		// Two sets that only a tile bigger than a cell joins (Guulrahn's town and jail: TT_Step_City_to_Protodun_Jail_
 		// NSEW_01, 64 x 64 m): the main path leads through it (big_). With three sets or more such a tile is not used.
 		bool small = false;
@@ -163,12 +170,19 @@ public:
 		for (auto &t : t_) any_must |= t.must;
 		Layout first;
 		std::map<std::string, int> why;   // what kept its own rooms out
-		// With more sets of tiles than one each stands in a part of its own; where that finds no layout they are mixed.
-		// The dungeon's own rooms matter more than whole parts.
+		// With more sets of tiles than one each stands in a part of its own (lay_zones); where that finds no layout the ways
+		// are laid first and the sets then given to the cells so that the fewest meet (share_out). Of such layouts the one
+		// with the fewest meetings without a tile made for them is taken, of all the ways to lay the dungeon's own rooms.
+		// The dungeon's own rooms matter more than whole parts. OURS.
 		const int ORDER[2 * STEPS][2] = {{0, 1}, {1, 1}, {0, 0}, {1, 0}, {2, 1}, {2, 0}, {3, 1}, {3, 0}, {4, 1}, {4, 0}, {5, 1}, {5, 0}, {6, 1}, {6, 0}};
+		Layout best;          // the one with the fewest meetings so far, laid with its own rooms or without (best_own)
+		bool best_own = false;
+		const size_t least = 2 * least_seams();
+		int look = 400;       // ours: ways tried once the fewest meetings are had, for one where they are between sets of one kind
 		for (auto &o : ORDER) {
 			int m = o[0];
 			if (o[1] && sets_.size() < 2) continue;
+			if (best.ok && (m >= 3 || !best_own || best.seams <= least)) break;
 			zoned_ = o[1] != 0;
 			if ((m == 1 && (!any_must || p_.rooms.size() < 2)) || ((m == 2 || m == 3) && !any_must)) continue;   // (the same as the one before)
 			Params keep = p_;
@@ -176,31 +190,75 @@ public:
 			for (int k = 0; k < (m <= 2 && any_must ? tries * (m == 2 ? 160 : p_.rooms.size() > 1 ? 40 : 8) : tries); ++k) {
 				Layout l = attempt(seed * 1000 + uint64_t(k));
 				if (l.ok) {
-					p_ = keep;
-					if (sets_.size() > 1) l.notes.push_back(zoned_ ? "sets in parts" : "sets mixed");
+					if (sets_.size() > 1) l.notes.push_back(zoned_ ? "sets in parts" : !p_.share_out ? "sets mixed" : l.seams <= least ? "sets shared out" : "sets shared out, " + std::to_string(l.seams / 2) + " meetings");
 					l.notes.push_back(std::string("mode: ") + names[m]);
 					if (m >= 3 && m <= 5 && !why.empty()) {
 						auto most = std::max_element(why.begin(), why.end(), [](auto &a, auto &b) { return a.second < b.second; });
 						l.notes.push_back("its own rooms: " + most->first + " (" + std::to_string(most->second) + " tries)");
 					}
-					return l;
+					if (p_.share_out && sets_.size() > 1 && !best.ok && !(zoned_ && m != 2) && l.seams > least) {
+						best = l, best_own = m < 3;
+						continue;
+					}
+					if (p_.share_out && sets_.size() > 1 && !best.ok && !zoned_ && l.strange) {
+						best = l, best_own = m < 3;
+						continue;
+					}
+					if (best.ok && std::pair(l.seams, l.strange) >= std::pair(best.seams, best.strange)) {
+						if (best.seams <= least && --look < 0) {
+							p_ = keep;
+							return best;
+						}
+						continue;
+					}
+					if (!best.ok || (l.seams <= least && !l.strange)) {
+						p_ = keep;
+						return l;
+					}
+					best = l;
+					continue;
 				}
 				if (m <= 2 && any_must) ++why[l.notes.empty() ? "no layout" : l.notes.back()];
 				if (first.placed.empty()) first = l;
 			}
 			p_ = keep;
 		}
-		return first;
+		return best.ok ? best : first;
+	}
+
+	// How many times at least two sets meet without a tile made for it: the sets of the dungeon's own rooms, less those
+	// that tiles of one cell join, one after another.
+	size_t least_seams() const {
+		std::map<int32_t, int32_t> group;
+		for (int32_t s : sets_) group[s] = s;
+		for (auto &t : t_)
+			if (t.joins && t.w == 1 && t.h == 1)
+				for (int32_t a : t.exit_set)
+					for (int32_t b : t.exit_set) {
+						if (!a || !b || !group.count(a) || !group.count(b)) continue;
+						const int32_t from = group[a], to = group[b];
+						for (auto &g : group)
+							if (g.second == from) g.second = to;
+					}
+		std::set<int32_t> need;
+		for (auto &t : t_)
+			if (t.must && t.set && t.role != Role::Perimeter && group.count(t.set)) need.insert(group[t.set]);
+		return need.empty() ? 0 : need.size() - 1;
 	}
 
 private:
 	const std::vector<Tile> &t_;
 	Params p_;
 	std::set<int32_t> sets_;
+	std::map<int32_t, uint32_t> kinds_;   // set -> its kind
 	std::vector<size_t> big_;   // the tiles bigger than a cell that join its two sets, when no one-cell tile does
 	bool zoned_ = false;
 
-	bool in_zone(size_t k, int32_t z) const { return !zoned_ || !z || !t_[k].set || t_[k].set == z; }
+	bool in_zone(size_t k, int32_t z) const { return !z || !t_[k].set || t_[k].set == z; }
+	bool strange(int32_t a, int32_t b) const {
+		auto x = kinds_.find(a), y = kinds_.find(b);
+		return x == kinds_.end() || y == kinds_.end() || x->second != y->second;
+	}
 	static int32_t zone_at(const Layout &l, int i, int j) {
 		auto it = l.zone.find({i, j});
 		return it == l.zone.end() ? 0 : it->second;
@@ -971,11 +1029,134 @@ private:
 		return true;
 	}
 
+	// Gives every cell without a tile a set, or a tile that joins two, so that the fewest ways lead from one set into another
+	// with no such tile. The ways are a tree but for a ring here and there: the best choice for a tree, then each cell's
+	// for what its neighbours have. False when a cell's ways no set has a tile for.
+	bool share_out(Layout &l, std::map<std::pair<int, int>, int> &link, Rng &rng) const {
+		using Cell = std::pair<int, int>;
+		struct Label {
+			std::array<int32_t, 4> side{0, 0, 0, 0};
+			int32_t set = 0;
+			size_t tile = size_t(-1);   // the tile that joins two
+		};
+		// ours: a meeting, one more if the sets are of two kinds, and a tile that joins two where none is needed
+		const int MEET = 100000, STRANGE = 1000, JOIN = 10;
+		auto meets = [&](int32_t a, int32_t b) { return a && b && a != b ? MEET + (strange(a, b) ? STRANGE : 0) : 0; };
+		std::vector<Cell> cells;
+		std::map<Cell, size_t> at;
+		for (auto &kv : l.cell_owner)
+			if (kv.second == -1) at[kv.first] = cells.size(), cells.push_back(kv.first);
+		std::map<int, std::vector<Label>> of_mask;
+		auto labels = [&](int mask) -> const std::vector<Label> & {
+			auto it = of_mask.find(mask);
+			if (it != of_mask.end()) return it->second;
+			std::vector<Label> v;
+			for (int32_t s : sets_) {
+				bool has = false;
+				for (size_t k = 0; k < t_.size() && !has; ++k)
+					has = (t_[k].role == Role::Filler || (p_.opened && t_[k].role == Role::Arena)) && !t_[k].joins && t_[k].set == s && t_[k].w == 1 && t_[k].h == 1 &&
+						  t_[k].mask == mask && !(p_.must && t_[k].must);
+				if (has) v.push_back({{s, s, s, s}, s, size_t(-1)});
+			}
+			for (size_t k = 0; k < t_.size(); ++k)
+				if (t_[k].joins && t_[k].w == 1 && t_[k].h == 1 && t_[k].mask == mask) v.push_back({t_[k].exit_set, 0, k});
+			if (v.empty() && fills(mask, 0)) v.push_back({});   // (tiles of no set alone)
+			return of_mask[mask] = v;
+		};
+		std::vector<const std::vector<Label> *> can(cells.size());
+		std::vector<std::vector<int>> own(cells.size());   // what each label costs by itself and beside the tiles that stand
+		std::vector<std::array<int, 4>> next(cells.size(), std::array<int, 4>{-1, -1, -1, -1});
+		for (size_t n = 0; n < cells.size(); ++n) {
+			const int mask = link[cells[n]];
+			can[n] = &labels(mask);
+			if (can[n]->empty()) {
+				l.notes.push_back("no filler tile with mask " + std::to_string(mask));
+				return false;
+			}
+			std::array<int32_t, 4> beside{0, 0, 0, 0};
+			for (int s = 0; s < 4; ++s) {
+				if (!(mask & bit_of_side(s))) continue;
+				auto it = l.cell_owner.find({cells[n].first + DI[s], cells[n].second + DJ[s]});
+				if (it == l.cell_owner.end()) continue;
+				if (it->second == -1) next[n][size_t(s)] = int(at[it->first]);
+				else {
+					const Tile &t = t_[l.placed[size_t(it->second)].tile];
+					beside[size_t(s)] = t.joins ? t.exit_set[size_t(opposite(s))] : t.set;
+				}
+			}
+			for (auto &b : *can[n]) {
+				int cost = b.tile != size_t(-1) ? JOIN + rng.below(3) : 0;
+				for (size_t s = 0; s < 4; ++s) cost += meets(beside[s], b.side[s]);
+				own[n].push_back(cost);
+			}
+		}
+		auto meet = [&](size_t n, size_t a, int s, size_t m, size_t b) {
+			return meets((*can[n])[a].side[size_t(s)], (*can[m])[b].side[size_t(opposite(s))]);
+		};
+		std::vector<size_t> pick(cells.size(), 0);
+		std::vector<int> up(cells.size(), -2);   // the side its parent is on; -1 a root, -2 not come to
+		for (size_t root = 0; root < cells.size(); ++root) {
+			if (up[root] != -2) continue;
+			std::vector<size_t> order{root};
+			up[root] = -1;
+			for (size_t q = 0; q < order.size(); ++q)
+				for (int s = 0; s < 4; ++s)
+					if (int m = next[order[q]][size_t(s)]; m >= 0 && up[size_t(m)] == -2) up[size_t(m)] = opposite(s), order.push_back(size_t(m));
+			std::vector<std::vector<int>> sum;
+			std::map<size_t, size_t> pos;
+			for (size_t q = 0; q < order.size(); ++q) pos[order[q]] = q, sum.push_back(own[order[q]]);
+			for (size_t q = order.size(); q-- > 1;) {
+				const size_t n = order[q], m = size_t(next[n][size_t(up[n])]);
+				for (size_t b = 0; b < can[m]->size(); ++b) {
+					int low = 1 << 30;
+					for (size_t a = 0; a < can[n]->size(); ++a) low = std::min(low, sum[q][a] + meet(n, a, up[n], m, b));
+					sum[pos[m]][b] += low;
+				}
+			}
+			for (size_t q = 0; q < order.size(); ++q) {
+				const size_t n = order[q];
+				int low = 1 << 30;
+				size_t from = size_t(rng.below(int(can[n]->size())));   // (of equal ones any)
+				for (size_t e = 0; e < can[n]->size(); ++e) {
+					const size_t a = (from + e) % can[n]->size();
+					const int cost = sum[q][a] + (q ? meet(n, a, up[n], size_t(next[n][size_t(up[n])]), pick[size_t(next[n][size_t(up[n])])]) : 0);
+					if (cost < low) low = cost, pick[n] = a;
+				}
+			}
+		}
+		for (int round = 0, moved = 1; moved && round < 8; ++round) {   // (the rings)
+			moved = 0;
+			for (size_t n = 0; n < cells.size(); ++n) {
+				auto cost = [&](size_t a) {
+					int c = own[n][a];
+					for (int s = 0; s < 4; ++s)
+						if (int m = next[n][size_t(s)]; m >= 0) c += meet(n, a, s, size_t(m), pick[size_t(m)]);
+					return c;
+				};
+				for (size_t a = 0; a < can[n]->size(); ++a)
+					if (cost(a) < cost(pick[n])) pick[n] = a, moved = 1;
+			}
+		}
+		for (auto &kv : l.cell_owner)
+			if (kv.second >= 0 && t_[l.placed[size_t(kv.second)].tile].set) l.zone[kv.first] = t_[l.placed[size_t(kv.second)].tile].set;
+		for (size_t n = 0; n < cells.size(); ++n) {
+			const Label &b = (*can[n])[pick[n]];
+			if (b.tile == size_t(-1)) {
+				if (b.set) l.zone[cells[n]] = b.set;
+				continue;
+			}
+			l.cell_owner[cells[n]] = int(l.placed.size());
+			l.placed.push_back({b.tile, cells[n].first, cells[n].second});
+		}
+		return true;
+	}
+
 	void fill_and_check(Layout &l, std::map<std::pair<int, int>, int> &link, Rng &rng) const {
 		if (int left = 400; p_.loops && !lead_on(l, link, rng, left)) {
 			l.notes.push_back("its ways do not close");
 			return;
 		}
+		if (p_.share_out && !zoned_ && sets_.size() > 1 && !share_out(l, link, rng)) return;
 		// 5. a one-cell tile for every reserved cell, its mask = its links
 		for (auto &kv : l.cell_owner) {
 			if (kv.second != -1) continue;
@@ -1016,7 +1197,7 @@ private:
 					if (l.cell_owner.count(c)) continue;
 					// (of the set it stands beside: a side first, then a corner)
 					std::vector<size_t> own;
-					if (zoned_) {
+					if (!l.zone.empty()) {
 						int32_t z = 0;
 						for (int far = 1; far <= 2 && !z; ++far)
 							for (int a = -1; a <= 1 && !z; ++a)
@@ -1060,7 +1241,7 @@ private:
 				++l.joints;
 				if (!good) ++l.bad_joints;
 				int32_t here = t.joins ? t.exit_set[size_t(s)] : t.set, there = u.joins ? u.exit_set[size_t(os)] : u.set;
-				if (here && there && here != there) ++l.seams;
+				if (here && there && here != there) ++l.seams, l.strange += strange(here, there);
 			}
 		}
 	}
@@ -1357,6 +1538,15 @@ inline void tile_sets(std::vector<Tile> &tiles, const std::multimap<int32_t, tab
 	if (key.size() < 2) {
 		for (auto &t : tiles) t.set = 0;
 		return;
+	}
+	// (OURS, by the names: sets whose names have the same first part are of one kind, and look less cut off from one another)
+	for (auto &t : tiles) {
+		auto e = t.set ? tc.st.toc().by_id(t.set) : nullptr;
+		if (!e || e->name.rfind("Tileset_", 0) != 0) continue;
+		const std::string n = e->name.substr(e->name.rfind("Tileset_DGN_", 0) == 0 ? 12 : 8);
+		uint32_t h = 2166136261u;
+		for (char c : n.substr(0, n.find('_'))) h = (h ^ uint32_t(std::tolower((unsigned char)c))) * 16777619u;
+		t.kind = h | 1u;
 	}
 	// how many tiles of each set use a thing
 	std::map<int32_t, std::map<int32_t, double>> use;

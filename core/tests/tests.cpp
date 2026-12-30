@@ -2169,6 +2169,48 @@ static void test_dungeon_rooms() {
 			CHECK(b.ok && b.seams == 2);   // (one meeting, counted from both sides)
 		}
 	}
+	// three sets that the dungeon's own rooms ask for, two of them of one kind, and a tile that joins two along x alone, the
+	// swamp short of corridors (587909): the sets meet once without a tile made for it at the least, twice at the most here,
+	// and nowhere are they mixed
+	{
+		std::vector<Tile> three;
+		auto put = [&](int32_t id, int mask, Role role, int32_t set, bool must = false) {
+			Tile t;
+			t.id = id, t.name = "z" + std::to_string(id), t.mask = mask, t.role = role, t.pool = must ? id : set, t.set = set, t.must = must;
+			t.kind = set == 3 ? 9 : 7;   // (1 and 2: a crypt and a flooded crypt; 3: a swamp)
+			three.push_back(t);
+		};
+		for (int m = 1; m < 16; ++m) put(100 + m, m, Role::Filler, 1), put(200 + m, m, Role::Filler, 2);
+		for (int m : {1, 2, 5, 6, 8, 9, 10, 12, 13, 14, 15}) put(300 + m, m, Role::Filler, 3);
+		for (int m : {1, 2, 4, 8}) put(400 + m, m, Role::Entrance, 1);
+		put(500, 2, Role::Poi, 1, true), put(501, 10, Role::Poi, 2, true), put(502, 2, Role::Poi, 3, true);
+		put(600, 3, Role::Filler, 0);
+		three.back().joins = true, three.back().kind = 0;
+		three.back().exit_set = {2, 3, 0, 0};
+		Params q;
+		q.rooms = {{500, 0, 0, 1}, {310, 0, 0, 2}, {502, 0, 0, 3}};
+		need_tiles(three, {310});
+		CHECK(Generator(three, q).least_seams() == 1);
+		for (uint64_t seed = 1; seed <= 12; ++seed) {
+			Layout l = Generator(three, q).run(seed);
+			std::set<int> stand;
+			for (auto &pl : l.placed) stand.insert(pl.variant);
+			CHECK(l.ok && l.bad_joints == 0 && l.open_exits == 0 && stand.size() == 4);
+			CHECK(l.seams <= 4 && l.strange <= l.seams);
+			for (auto &n : l.notes) CHECK(n != "sets mixed");
+			Params off = q;
+			off.share_out = false;   // (the rule turned off: as it was, more meetings)
+			CHECK(Generator(three, off).run(seed).seams >= l.seams);
+		}
+		// with tiles for the other two as well no such meeting has to be
+		put(601, 12, Role::Filler, 0), three.back().joins = true, three.back().exit_set = {0, 0, 1, 2};
+		put(602, 3, Role::Filler, 0), three.back().joins = true, three.back().exit_set = {1, 2, 0, 0};
+		CHECK(Generator(three, q).least_seams() == 0);
+		for (uint64_t seed = 1; seed <= 12; ++seed) {
+			Layout l = Generator(three, q).run(seed);
+			CHECK(l.ok && l.bad_joints == 0 && l.open_exits == 0 && l.seams <= 4);
+		}
+	}
 	CHECK(sw::game::scene_sno(sw::game::scene_variant(613442, 2)) == 613442 && sw::game::variant_of(sw::game::scene_variant(613442, 2)) == 2);
 	CHECK(sw::game::scene_sno(-1) == -1 && sw::game::variant_of(-1) == 0);
 }

@@ -357,7 +357,7 @@ static func read_tiles(storage, world: int, seed: int, length: int, named := [],
 	var needed := PackedInt32Array()
 	for i in rooms.size():
 		needed.append_array(PackedInt32Array([int(rooms[i][0]), int(rooms[i][1]), int(rooms[i][2]), i + 1]))
-	var dl: Dictionary = storage.dungeon_layout(world, seed, length, false, Rules.whole("world.mask_open", 77), Rules.num("world.tile_rise_min", 2.0), needed, _cells_beside(storage, world, rooms, named))
+	var dl: Dictionary = storage.dungeon_layout(world, seed, length, false, Rules.whole("world.mask_open", 77), Rules.num("world.tile_rise_min", 2.0), needed, _cells_beside(storage, world, rooms, named), Rules.flag("world.tile_sets_apart", true))
 	var out := blank()
 	out["world"] = world
 	out["seed"] = seed
