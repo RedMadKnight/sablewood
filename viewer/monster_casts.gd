@@ -27,6 +27,7 @@
 #   buff makes: the records hold its time, not what it gives.
 extends RefCounted
 
+const DungeonAffixes = preload("res://viewer/dungeon_affixes.gd")
 const Depends = preload("res://viewer/depends.gd")
 const HeroWay = preload("res://viewer/hero_way.gd")
 const Rules = preload("res://viewer/rules.gd")
@@ -364,7 +365,7 @@ static func times(a: Dictionary, what: String) -> float:
 	var out := 1.0
 	for key in _boons(a):
 		out = maxf(out, float(a.boons[key].get(what, 1.0)))
-	return out
+	return out * DungeonAffixes.times_of(a, what)
 
 
 ## The time of one: its boons run out, and one that was called for a while goes. True when it is gone.

@@ -118,7 +118,7 @@ Not joined: the effect groups of plain blows' clips (`combat.gd` reads the hero'
 ## Champions, elites and dropped things
 
 - `TriggerEventConstantFlash`: a light round the body's edges for as long as the effect lasts (`rgbaColorAdd`, `flConstantFlashIntensity`, `flFresnelPower`, `flFresnelSlope`). In the aura groups of champions (2486963, blue) and elites (2484966, yellow) it is the one event of ten that is not muted. How the power and the slope shape it is a HYPOTHESIS.
-- `GlobalFlippyData` (1880866): flight time, beam by quality and tier, landing sound and the effect of the taking of a dropped thing (`viewer/ground_loot.gd`). That the seven places of `snoEffects` are tiers follows from their names: HYPOTHESIS. Not used yet: `arFlippyDefaultParticleSystems`, `tCurrencyConfiguration` (gold goes to the purse at once), the sounds of greater affixes.
+- `GlobalFlippyData` (1880866): flight time, beam by quality and tier, landing sound and the effect of the taking of a dropped thing (`viewer/ground_loot.gd`). That the seven places of `snoEffects` are tiers follows from their names: HYPOTHESIS.
 - Currencies on the ground (`viewer/ground_currency.gd`): `Currencies` (1035269) `arItems[] {snoItem, uMinAmount}` names the heap by the amount and `bIsAutoPickup` says whether it is taken by walking near. The heap's actor scatters its coins by its default look, changes to the still look after 2 s, and names what flies before it, its trail, its glow and its sounds. The files hold only what adds to the reach (`Gold_PickUp_Radius`, 0 by itself), so 2.5 m is OURS (`loot.currency_reach`). Not read: `vecScale` of the taking's effect, `flLootFlippyLandingHeight`, `snoFlippyMouseoverSound`.
 
 ## Steps

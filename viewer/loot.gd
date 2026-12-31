@@ -27,6 +27,7 @@ extends RefCounted
 
 signal dropped(actor: int, gold: int, item: Dictionary)
 
+const DungeonAffixes = preload("res://viewer/dungeon_affixes.gd")
 const Rules = preload("res://viewer/rules.gd")
 const Gems = preload("res://viewer/gems.gd")
 # ours, kept in rules.gd (section "loot"), read at each kill
@@ -178,7 +179,7 @@ func _done(job) -> void:
 
 
 func _draw_gold(level: int) -> int:
-	return rng.randi_range(GOLD_LEAST, GOLD_MOST) * level if rng.randf() < GOLD_CHANCE else 0
+	return roundi(rng.randi_range(GOLD_LEAST, GOLD_MOST) * level * (1.0 + DungeonAffixes.more("gold"))) if rng.randf() < GOLD_CHANCE else 0
 
 
 # What a kill leaves: {gold, item, gem, potion}. By the worker or, with none, here; nothing of the hero's is touched. The

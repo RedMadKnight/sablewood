@@ -88,6 +88,7 @@ func save_setting(section: String, key: String, value) -> void:
 # ("[fs]Vani", "[ms]Katedralny Mnich": gender and number, in square brackets at the start of a
 # name in the languages that decline).
 const PowerLines = preload("res://viewer/power_lines.gd")   # what legendary powers give (stats.gd)
+const DungeonAffixes = preload("res://viewer/dungeon_affixes.gd")   # what a dungeon's affixes give
 const AttributeTable = preload("res://viewer/attribute_table.gd")
 const Mods = preload("res://viewer/mods.gd")
 const GameTextScript = preload("res://viewer/game_text.gd")
@@ -805,6 +806,7 @@ func open(dir: String) -> void:
 					AttributeTable.path(storage)
 					AttributeTable.file_index(storage)
 					PowerLines.path(storage, locale)
+					DungeonAffixes.path(storage, locale)
 			else:
 				msg = "No definitions (--defs= or SW_DEFS): records, texts and models are off."
 			# after the two files above, which describe the game itself
