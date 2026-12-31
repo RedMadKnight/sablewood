@@ -854,7 +854,8 @@ func pick_foe(o: Vector3, d: Vector3) -> Dictionary:
 	return {}
 
 
-func target_near(from: Vector3, reach: float) -> Dictionary:
+# `shut`: whether something stands between that one and `from` (combat.gd barred), asked of living ones.
+func target_near(from: Vector3, reach: float, shut := Callable()) -> Dictionary:
 	# OURS: a monster in reach before a thing that breaks (a blow with no foe named is meant
 	# for the foe, not for the snow pile that lies nearer); a thing only when no monster is in reach.
 	var best: Dictionary = {}
@@ -868,7 +869,7 @@ func target_near(from: Vector3, reach: float) -> Dictionary:
 		if d > reach or not harmable(a):
 			continue
 		if life_of(a) > 0.0:
-			if d < best_d:
+			if d < best_d and not (shut.is_valid() and shut.call(a, from)):
 				best_d = d
 				best = a
 		elif d < thing_d:

@@ -12,6 +12,10 @@ const Rules = preload("res://viewer/rules.gd")
 const Pool = preload("res://viewer/pool.gd")
 const N := 64                  # cells to a side of a scene: 1.5 m each
 const MARGIN := 2              # scenes round those between
+# Where the way among those crosses a dark gap it is looked for among more: from the ridge of Kehjistan to the vault in the
+# Fractured Peaks (973742) two gaps in the oblong, none over the whole world.
+const WIDER := [MARGIN, 6, 1000]
+const ENDS := 30.0             # m from either end where dark cells do not count: a doorway, a mask's soft edge
 const CLOSED := 40.0
 const READ_AT_ONCE := 6        # masks to one job of the worker
 
@@ -21,6 +25,7 @@ static var _cells := {}        # scene -> PackedByteArray of N x N, 1 where open
 static var _shut := {}         # scene -> {cell: true}: dark ones nobody gets over
 
 var to := Vector3.INF          # the place
+static var _wide := {}         # target -> how far of WIDER its way had to be looked for
 var _some := []                # the scenes the way was looked for in
 var route := PackedVector2Array()
 var ready := false             # `route` is the way to `to` (empty: none)
@@ -28,11 +33,11 @@ signal found
 
 
 # The scenes in the oblong round `a` and `b`: [{scene, rect}].
-static func between(chunks: Array, a: Vector2, b: Vector2) -> Array:
+static func between(chunks: Array, a: Vector2, b: Vector2, margin := MARGIN) -> Array:
 	var side := 0.0
 	for c in chunks:
 		side = maxf(side, (c.rect as Rect2).size.x)
-	var box := Rect2(a, Vector2.ZERO).expand(b).grow(side * MARGIN)
+	var box := Rect2(a, Vector2.ZERO).expand(b).grow(side * margin)
 	return chunks.filter(func(c): return box.intersects(c.rect))
 
 
@@ -113,27 +118,61 @@ func ask(game, asker: Node, chunks: Array, from: Vector3, target: Vector3) -> vo
 	to = target
 	ready = false
 	route = PackedVector2Array()
-	var some := between(chunks, Vector2(from.x, from.y), Vector2(target.x, target.y))
-	var lack := []
-	for c in some:
-		if not _cells.has(int(c.scene)) and not (int(c.scene) in lack):
-			lack.append(int(c.scene))
-	var t0 := Time.get_ticks_msec()
-	if not await _read_all(game, asker, lack, func(): return is_instance_valid(asker) and asker.is_inside_tree() and to == target):
-		return
-	if not lack.is_empty():
-		print("far way: the masks of %d scenes read in %d ms" % [lack.size(), Time.get_ticks_msec() - t0])
-	_some = some
-	var out := [PackedVector2Array()]
-	var task := Pool.add(func(): out[0] = way(some, _cells, Vector2(from.x, from.y), Vector2(target.x, target.y)))
-	while not Pool.ended(task):
-		await Engine.get_main_loop().process_frame
-	Pool.take(task)
-	if to != target or not is_instance_valid(asker):
-		return
-	route = out[0]
+	var got := PackedVector2Array()
+	for turn in range(int(_wide.get(target, 0)), WIDER.size()):
+		var some := between(chunks, Vector2(from.x, from.y), Vector2(target.x, target.y), WIDER[turn])
+		var known := {}
+		var lack := []
+		for c in some:
+			if not _cells.has(int(c.scene)) and not known.has(int(c.scene)):
+				known[int(c.scene)] = true
+				lack.append(int(c.scene))
+		var t0 := Time.get_ticks_msec()
+		if not await _read_all(game, asker, lack, func(): return is_instance_valid(asker) and asker.is_inside_tree() and to == target):
+			return
+		if not lack.is_empty():
+			print("far way: the masks of %d scenes read in %d ms" % [lack.size(), Time.get_ticks_msec() - t0])
+		_some = some
+		var out := [PackedVector2Array(), 0]
+		# (the cells are handed over as they are now: another reading may add to them meanwhile)
+		var cells := _cells.duplicate()
+		var task := Pool.add(func():
+			out[0] = way(some, cells, Vector2(from.x, from.y), Vector2(target.x, target.y))
+			out[1] = gaps(some, cells, out[0]))
+		while not Pool.ended(task):
+			await Engine.get_main_loop().process_frame
+		Pool.take(task)
+		if to != target or not is_instance_valid(asker):
+			return
+		got = out[0]
+		_wide[target] = turn
+		if int(out[1]) == 0 and not got.is_empty() or some.size() == chunks.size():
+			break
+		print("far way: %d dark cells on the way among %d scenes to %s: looked for among more" % [int(out[1]), some.size(), target.snapped(Vector3.ONE)])
+	route = got
 	ready = true
 	found.emit()
+
+
+# How many cells of a way are dark, but for those near its ends.
+static func gaps(chunks: Array, cells: Dictionary, over: PackedVector2Array) -> int:
+	var by := {}      # (the scenes stand in squares of one size)
+	if chunks.is_empty() or over.is_empty():
+		return 0
+	var side: float = (chunks[0].rect as Rect2).size.x
+	for c in chunks:
+		by[Vector2i(((c.rect as Rect2).position / side).round())] = c
+	var n := 0
+	for p in over:
+		if p.distance_to(over[0]) < ENDS or p.distance_to(over[-1]) < ENDS:
+			continue
+		var c = by.get(Vector2i((p / side).floor()))
+		var m: PackedByteArray = cells.get(int(c.scene), PackedByteArray()) if c != null else PackedByteArray()
+		if m.is_empty():
+			continue
+		var at := Vector2i((p - (c.rect as Rect2).position) / side * N).clampi(0, N - 1)
+		n += 1 if m[at.y * N + at.x] == 0 else 0
+	return n
 
 
 ## What one can walk to from `from` within `reach` metres by the masks' bright cells, one place of every 4 x 4, the nearest by
@@ -290,6 +329,7 @@ func shut_gap(from: Vector2, there: Vector2, end: Vector2) -> bool:
 
 static func forget() -> void:
 	_shut.clear()
+	_wide.clear()
 
 
 ## The place on the way nearest to `p`: its number, -1 when it is more than `reach` metres off.

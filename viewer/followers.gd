@@ -154,13 +154,34 @@ func _at_his_side(view, r) -> void:
 			if not run.is_empty() and r.leads_party(a):
 				_pace(a, f, float(run.speed))
 			continue
-		if a.has("ally") and _fights(view, f, (a.node as Node3D).position):
-			continue
+		if a.has("ally"):
+			var stood: Vector3 = (a.node as Node3D).position
+			if _fights(view, f, stood):
+				if not f.has("stood"):
+					f["stood"] = stood
+				f["calm"] = 0.0
+				continue
 		if not b.is_empty():
 			_with_leader(view, r, a, f, b)
+			f.erase("stood")
+		elif f.has("stood"):
+			_goes_back(view, a, f)
 	for id in _side.keys():
 		if not seen.has(id):
 			_side.erase(id)
+
+
+# OURS: the fight over, one whom no one leads goes back to where he stood before it (Lorath, 973734 phase 20: he is spoken to
+# at his marker, and stood where the last of the penitents had fallen).
+func _goes_back(view, a: Dictionary, f: Dictionary) -> void:
+	f["calm"] = float(f.get("calm", 0.0)) + TICK
+	if float(f.calm) < Rules.num("followers.back_after", 2.0):
+		return
+	if (a.node as Node3D).position.distance_to(f.stood) <= 1.0 or float(f.calm) > 60.0:
+		f.erase("stood")
+	elif not a.get("leading", false):
+		_pace(a, f, float(f.pace))
+		view.ambient.lead_soon(a, f.stood)
 
 
 # One of a foe's kind has a foe's blows, clips and gait (combat.gd monster).

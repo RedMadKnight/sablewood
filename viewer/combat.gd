@@ -2241,7 +2241,33 @@ func _foe_of(a: Dictionary, f: Dictionary, hero_at: Vector3, hero_alive: bool, d
 var _doors := []
 var _doors_at := -1000.0
 
+# So does a wall: solid in the walk grid from 1 to 2.5 m over the line between them. PowerDefinition has a field for it,
+# eLOSCheck, that does not tell them apart (-1 on most powers of the classes, 0 on the monsters' blows and on passives, 1 on one
+# of 451 looked at). OURS, then (rule fight.walls); asked once in WALL_EACH s of each.
+const WALL_EACH := 0.3
+func _walled(a: Dictionary, to: Vector3) -> bool:
+	var store = ambient.get("storage")
+	if a.has("box") or store == null or not store.has_method("nav_column") or not Rules.flag("fight.walls", true):
+		return false
+	var now := Time.get_ticks_msec()
+	var kept: Dictionary = a.get("walled", {})
+	if not kept.is_empty() and now - int(kept.at) < WALL_EACH * 1000.0 and (kept.to as Vector3).distance_to(to) < 1.0:
+		return kept.is
+	var from: Vector3 = (a.node as Node3D).position
+	var n := int(Vector2(from.x - to.x, from.y - to.y).length() / 0.5)
+	var wall := false
+	# (not within its own body: a big one may lean into a wall)
+	for i in range(1 + int(float(a.get("radius", 0.0)) / 0.5), n):
+		if store.nav_column(from.lerp(to, float(i) / n) + Vector3(0, 0, 1.0), 0, 2) == "###":
+			wall = true
+			break
+	a["walled"] = {"at": now, "to": to, "is": wall}
+	return wall
+
+
 func barred(a: Dictionary, to: Vector3) -> bool:
+	if _walled(a, to):
+		return true
 	var now := Time.get_ticks_msec() * 0.001
 	if now - _doors_at > Rules.num("fight.doors_every", 0.5):
 		_doors_at = now

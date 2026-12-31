@@ -176,7 +176,12 @@ var _chasing := false      # the path walked is the chase's own (dropped when th
 var hold_attack := false   # a scripted run's stand-in for the held button
 
 func _in_reach(a: Dictionary) -> bool:
-	return Reach.apart((a.node as Node3D).position, position) - float(a.radius) <= float(basic_attack.get("reach", 1.0)) + radius
+	return Reach.apart((a.node as Node3D).position, position) - float(a.radius) <= float(basic_attack.get("reach", 1.0)) + radius and not _barred(a)
+
+
+# A shut door or a wall between them: he goes round to it.
+func _barred(a: Dictionary) -> bool:
+	return combat != null and ambient.life_of(a) > 0.0 and combat.barred(a, position)
 
 
 func _strike_if_near(dt := 0.0) -> bool:
@@ -841,9 +846,9 @@ func attack(use := {}, clip := "attack", at := {}) -> bool:
 	var reach := float(use.get("reach", 1.0)) + radius
 	if at.is_empty() and _by_pad:
 		at = _aimed(reach)
-	var a: Dictionary = ambient.target_near(position, reach)
+	var a: Dictionary = ambient.target_near(position, reach, combat.barred if combat != null else Callable())
 	# the foe a click named, when it is in reach, rather than the nearest one
-	if not at.is_empty() and ambient.harmable(at) and Reach.apart((at.node as Node3D).position, position) - float(at.radius) <= reach:
+	if not at.is_empty() and ambient.harmable(at) and Reach.apart((at.node as Node3D).position, position) - float(at.radius) <= reach and not _barred(at):
 		a = at
 	if a.is_empty() and bodies != null:
 		# no actor in reach: a thing beside him that a blow destroys (ours)
