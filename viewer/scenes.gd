@@ -2882,13 +2882,12 @@ func _bar_read(powers: Array) -> Dictionary:
 			uses.append({})
 			continue
 		var use: Dictionary = fight.hero_skill(play_actor, pw, 0, _hero_hands)
+		var why: String = Combat.unusable(use)
 		if use.is_empty():
-			use = {"power": pw, "name": String(Game.storage.sno_info(pw).get("name", str(pw))), "unusable": "its record gives no use"}
-		elif int(use.get("anim", -1)) <= 0:
-			use["unusable"] = "no clip of it in the sets held"
-		elif float(use.get("scalar", 0.0)) <= 0.0 and (use.get("move", {}) as Dictionary).is_empty():      # (one that carries him needs no blow: Warlock_WraithStep)
-			use["unusable"] = "no share of the weapon's damage"
-		else:
+			use = {"power": pw, "name": String(Game.storage.sno_info(pw).get("name", str(pw)))}
+		if why != "":
+			use["unusable"] = why
+		elif int(use.get("anim", -1)) > 0:
 			clips["skill" if slot == 0 else "skill%d" % slot] = Game.storage.animation_clip(int(use.anim), _hero_app)
 		use["power"] = pw
 		use["level"] = int(req.get(pw, 0))
