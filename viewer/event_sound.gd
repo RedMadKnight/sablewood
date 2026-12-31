@@ -277,13 +277,14 @@ static func read(st, sound: int, loop := false, takes := -1) -> Array:
 		streams[l] = s
 	if streams.is_empty():
 		return [null, "none of its %d files is read (%s)" % [need.size(), str(st.get_error())], ""]
+	var read_now := streams.size()
 	var parts := []
 	for t in trees:
 		var s = _made(t, streams, loud)
 		if s != null:
 			parts.append([s, 0.0])
 	var out = parts[0][0] if parts.size() == 1 else _together(parts)
-	return [out, "", "%d takes read, %d played at once, %.1f dB" % [streams.size(), parts.size(), float(need[0].db)]]
+	return [out, "", "%d takes read, %d played at once, %.1f dB" % [read_now, parts.size(), float(need[0].db)]]
 
 
 static func _together(parts: Array) -> AudioStream:
