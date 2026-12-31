@@ -139,7 +139,7 @@ First run over the 41 quests from 875681 to 579837. Three causes were found and 
 
 Then run over all 189 quests of the campaign. Lines without a way fell from 51 to 30: by the map that gives way (14 lines), by the portals of tiles (5, which the play knew already and only the audit did not), by the boss's door (579837). One of the 14, 1949827 phase 163, still ends some 5 m over its goal. Open, with what is known:
 
-- The goal has no ground, or lies on another floor than the ground near it: 1478531 phase 16, 1940583 phase 74, 1949827 phases 236 and 210, 2282531 phase 80, 2401841 phases 98, 103, 132, 334, 348 and 341, 2418726 phases 330 and 336, 2540879 phase 1 (the portal stands over water).
+- The goal has no ground, or lies on another floor than the ground near it: 1940583 phase 74, 1949827 phases 236 and 210, 2282531 phase 80, 2401841 phases 98, 103, 132, 334, 348 and 341, 2418726 phases 330 and 336, 2540879 phase 1 (the portal stands over water).
 - No way even over the dark: 447920 phase 440, 449298 phase 115 (one comes within 4.4 m), 449539 phase 14, 549147 phase 242, 1478621 phase 29, 1940583 phase 0, 1949827 phase 227, 2128116 phase 187 (a ship), 2153304 phases 102 and 59, 2295244 phases 280 and 21, 2401322 phase 10 (the boss's door opens, still none), 2401841 phase 37. HYPOTHESIS for the worlds of the mind (2401841, 2418726): a server's script moves the hero.
 - The map leaves 35 m dark, more than the rule allows: 1478574 phase 136.
 

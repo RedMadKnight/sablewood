@@ -406,7 +406,11 @@ func _choose_foe(hero, r):
 		var rank := d - (1000.0 if caller else 0.0)
 		if rank >= best_d or d > FOE_NEAR and not caller and kills.is_empty() and groups.is_empty() or not _is_foe(hero, a) or hero.combat.barred(a, hero.position):
 			continue
-		if d > FOE_NEAR and not caller and not Game.busy:
+		# a thing that strikes nobody (the wagon of corpses 1965962, 290,000 lives) is left alone while the phase asks for others
+		var idle_thing: bool = not (kills.is_empty() and groups.is_empty()) and not caller and (hero.combat.monster(int(a.get("actor", -1))).get("attack", {}) as Dictionary).is_empty()
+		if idle_thing and Game.busy:
+			continue
+		if (d > FOE_NEAR or idle_thing) and not caller and not Game.busy:
 			var g: Array = r._groups_of(a) if not a.has("actor_groups") else a.actor_groups
 			a["actor_groups"] = g
 			var asked := groups.any(func(x): return g.has(x)) or kills.any(func(k):

@@ -533,6 +533,20 @@ func _named_so(view, a: Dictionary, who: String) -> bool:
 	return (String(a.person_name) + "_").begins_with(who + "_")
 
 
+# The follower's own actor standing at a marker as well (Raheir of 1478540 phase 15: he comes at 1619469:220, where the set has the
+# same actor under a condition that holds). Kept where a callback of the phase names that very marker.
+func _his_double(r, a: Dictionary, actor: int, he: Dictionary) -> bool:
+	if int(a.get("actor", -1)) != actor or is_same(a, he) or a.get("with_hero", false) or a.get("dead", false) or a.get("held", false) or not is_instance_valid(a.get("node")):
+		return false
+	var mk: String = r._placed_by(a)
+	if mk != "" and r.phases.has(r.current):
+		for cs in r.phases[r.current].get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				if r._marker_of(cb) == mk:
+					return false
+	return true
+
+
 func _one_of_each(view, r, want: Dictionary) -> void:
 	var hide := []
 	for actor in want:
@@ -540,7 +554,7 @@ func _one_of_each(view, r, want: Dictionary) -> void:
 			continue
 		var who := person(String(view.ambient.storage.sno_info(actor).get("name", "")))
 		for a in _of_person(view, who):
-			if _is_him(view, a, who, actor) and not a.get("held", false) and not r.has_to_do_with(a):
+			if _is_him(view, a, who, actor) and not a.get("held", false) and not r.has_to_do_with(a) or _his_double(r, a, actor, out[actor].a):
 				hide.append(a.node)
 	for n in _hidden:
 		if is_instance_valid(n) and not (n in hide):
