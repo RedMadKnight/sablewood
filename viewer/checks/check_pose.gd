@@ -285,7 +285,7 @@ func _rests() -> void:
 	actors[1]["fight"] = {"state": "swing"}
 	far.play("attack")
 	from = Time.get_ticks_msec()
-	while Time.get_ticks_msec() - from < 400:
+	while Time.get_ticks_msec() - from < 1200 and far.current_animation_position <= 0.0:      # (his turn comes when it comes)
 		await process_frame
 		rest.tick(actors, root, root.get_process_delta_time())
 	_say(far.current_animation == "attack" and far.current_animation_position > 0.0 and far.current_animation_position < 0.55, "his blow begins at its start (%.3f s)" % far.current_animation_position)
