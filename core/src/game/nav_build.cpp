@@ -305,12 +305,13 @@ bool NavBuild::props(const std::function<bool()> &enough, const std::function<bo
 	for (; item_ < layout_->instances.size(); ++item_) {
 		if (!laying_on_) {
 			auto &in = layout_->instances[item_];
-			if (in.appearance <= 0 || in.actor > 0 || in.no_ways || (in_layers_ && !shown_[item_])) continue;
+			if (in.appearance <= 0 || (in.actor > 0 && !in.solid) || in.no_ways || (in_layers_ && !shown_[item_])) continue;
 			if (enough && enough()) return false;
-			auto it = known_.find(in.appearance);
+			const int32_t body = in.body > 0 ? in.body : in.appearance;   // W3t
+			auto it = known_.find(body);
 			if (it == known_.end()) {
 				if (late && late()) return false;   // it may have to be read
-				it = known_.emplace(in.appearance, &src_.collision(in.appearance)).first;
+				it = known_.emplace(body, &src_.collision(body)).first;
 			}
 			if (it->second->empty() || !grid_->begin_obstacles_placed(laying_, *it->second, in.position, in.rotation, in.scale, pos_, rot_)) continue;
 			// (only another look than the first is asked about: it means reading the record)

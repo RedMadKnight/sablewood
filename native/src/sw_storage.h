@@ -255,6 +255,7 @@ public:
 	// `marker_sets`: world layers whose props are obstacles too (S9), at world positions.
 	// `in_group`: how many of them are one part of the grid (0: ours); the grid is the same (checks/check_nav_layers.gd).
 	int64_t nav_build(Array chunks, const PackedInt32Array &marker_sets = PackedInt32Array(), int in_group = 0);
+	int64_t set_server_lays(const godot::String &text, bool another = false);
 	void set_layer_labels(bool on, const godot::PackedInt64Array &labels, const godot::Dictionary &variants = godot::Dictionary(),
 						  const godot::Dictionary &extra = godot::Dictionary());
 	godot::PackedInt32Array prefabs_naming(int sno, bool layers = false);
@@ -424,6 +425,8 @@ private:
 	void nav_group(const std::vector<int32_t> &sets, size_t in_one);
 	std::unique_ptr<sw::game::NavBuild> nav_making_;                   // the build under way: the worker's alone
 	sw::game::NavPieces nav_pieces_;                                   // its parts, kept for the next one: the worker's alone
+	uint64_t lays_as_ = 0;                                             // W3t: the user's own table of laid things, 0: ours
+	void scenes_read_anew();
 	sw::game::NavStore nav_store_;                                     // the worker's alone
 	int64_t nav_store_wrote_ = 0, nav_store_failed_ = 0;               // parts
 	std::map<std::string, int64_t> nav_store_refused_;                 // files, by the reason
