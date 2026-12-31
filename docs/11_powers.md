@@ -65,6 +65,10 @@ Most expressions are in `ptScriptFormulas` (14,614), `tAttackSpeed` (9,683), buf
 
 Operators include `+ - * /`, comparisons and `? :`.
 
+**Names a reader does not know.** Many cooldowns, charges, costs and damages of the classes' skills ask for an item, an affix or a seasonal power (`ItemIsEquipped`, `GetBonusMaxChargesForPower`, `GetCollectiblePowerEquippedSlotIndex`). `stats.gd` `_bare_value` works such a formula out with those at 0. HYPOTHESIS: they are bonuses the hero has not. So every cooldown, charge count and cost of the 198 skills in the kits comes out.
+
+Two records have a slip in a choice: `SF_25 : 0 ? SF_1` (`Warlock_Command_Legion_Demon`), read as `SF_25 ? 0 : SF_1`, as its description says; and `Mod.UpgradeB ? 0 : SF_2 : SF_46 ? 0 : SF_2` (`Barbarian_IronMaelstrom`), where what stands behind the whole choice is left out (HYPOTHESIS).
+
 **`Table(n, x)`** reads row n of the balance table `PowerFormulaTables` (SNO 1342, balance type 17), at column x. The table has 40 rows of 151 values, and the rows have no names. Only rows 23 and 32–39 are used: row 34 in 619 calls, 36 in 68, 37 in 59, 35 in 42. HYPOTHESIS: x is the skill rank or level (`sLevel` in most calls), so row 34 is a scaling curve that runs from 1 at rank 0 to 17.4 at the last column.
 
 **Example**, from `Sorcerer_FireBolt`:

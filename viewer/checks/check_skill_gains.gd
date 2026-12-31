@@ -15,6 +15,7 @@ const CLASSES := ["BarbarianM", "SorcererM", "RogueM", "DruidM", "NecromancerM",
 const DT := 1.0 / 60.0
 
 var failed := 0
+var _rx_any := RegEx.create_from_string("[A-Za-z]")
 var hero
 var arena
 var c
@@ -99,6 +100,7 @@ func _ready() -> void:
 	var kinds := {}
 	var refused := []
 	var harmless := []
+	var dumb := []      # formulas no number comes out of
 	for cl in CLASSES:
 		var actor := int(ids.get(String(cl).to_lower(), ids.get(String(cl).trim_suffix("M").to_lower() + "_male", -1)))
 		var n := 0
@@ -106,6 +108,15 @@ func _ready() -> void:
 		for sk in c.stats.skills(actor).skills:
 			var use: Dictionary = c.hero_skill(actor, int(sk.power))
 			by[String(use.get("name", sk.name))] = use
+			var rec: Dictionary = c.stats.power_record(int(sk.power))
+			for k in ["tCooldownTime", "tRechargeTime", "tMaxCharges"]:
+				var f := String(rec.get(k, {}).get("formula", ""))
+				if _rx_any.search(f) != null and c.stats._bare_value(rec, f, int(use.rank)) == null:      # ("?  : 0" of Necromancer_BoneSpear names nothing)
+					dumb.append("%s.%s: %s" % [sk.name, k, f])
+			for rc in rec.get("arResourceCosts", []):
+				var f := String(rc.get("tInitialCost", {}).get("formula", "")) if rc is Dictionary else ""
+				if f != "" and c.stats._bare_value(rec, f, int(use.rank), c.stats.AT_ONE) == null:
+					dumb.append("%s cost: %s" % [sk.name, f])
 			if Combat.unusable(use) != "":
 				refused.append("%s (%s)" % [sk.name, Combat.unusable(use)])
 			if use.get("harmless", false):
@@ -131,6 +142,7 @@ func _ready() -> void:
 				if not runs:
 					bad.append("%s: %s does not run" % [sk.name, l.what])
 		_say(n > 0 and bad.is_empty(), "%s: %d skills give him something %s" % [cl, n, bad])
+	_say(dumb.is_empty(), "every skill's cooldown, charges and cost come out %s" % [dumb])
 	print("check: kinds %s" % kinds)
 	print("check: %d do no damage: %s" % [harmless.size(), harmless])
 	print("check: %d still refused: %s" % [refused.size(), refused])
@@ -143,6 +155,16 @@ func _ready() -> void:
 	a.life = 1e9
 	a["peace"] = true
 	var blow := {"power": 1, "name": "ours", "scalar": 0.005, "damage_type": 0, "lays": [{"cc": 2, "seconds": 1.0, "v": 0.0}]}
+
+	# those whose damage names a bonus he has not
+	for n in ["Sorcerer_ChainLightning", "Sorcerer_Blizzard", "Sorcerer_FrozenOrb", "Rogue_PoisonTrap", "Necromancer_Blight", "Necromancer_ArmyoftheDead", "Paladin_HolyShock_Aura"]:
+		var use: Dictionary = by[n]
+		_new([use])
+		a.life = 1e9
+		var did := _use()
+		var dealt: float = c.strike(a, use, 60)
+		_say(Combat.unusable(use) == "" and did and dealt > 0.0, "%s: x%.2f of the weapon, %.0f damage, cost %s, cooldown %.0f s" % [n, use.scalar, dealt, use.costs.map(func(x): return x.cost), use.cooldown])
+	a.life = 1e9
 
 	# a shout
 	var cry: Dictionary = by["Barbarian_WarCry"]

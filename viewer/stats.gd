@@ -1208,7 +1208,7 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 	if p.get("snoCastingEffectGroup") is Dictionary:
 		out.cast = int(p.snoCastingEffectGroup.get("sno", -1))
 	var value := func(d, key: String):   # the number of a formula field, or null
-		return formula_value(p, String(d.get(key, {}).get("formula", "")), 0, rank) if d is Dictionary and d.get(key) is Dictionary else null
+		return _bare_value(p, String(d.get(key, {}).get("formula", "")), rank) if d is Dictionary and d.get(key) is Dictionary else null
 	out.scalar = 0.0
 	# the blow is the first payload that does damage. OURS: with upgrades bought, the first that does it without them too, so
 	# that an upgrade's own payload (a second burst) does not stand for the skill's blow; else the first that does any.
@@ -1231,7 +1231,7 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 		if dv != null:
 			out.variance = dv
 		break
-	var r = value.call(p, "tAttackRadius")
+	var r = formula_value(p, String(p.tAttackRadius.get("formula", "")), 0, rank) if p.get("tAttackRadius") is Dictionary else null
 	if r != null:
 		out.reach = r
 	else:
@@ -1252,7 +1252,7 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 		if not (rc is Dictionary):
 			continue
 		# a beat's length and its cost both go by the hero's speed, a second's cost does not: at the speed 1
-		var beat := func(key: String): return formula_value(p, String(rc.get(key, {}).get("formula", "")), 0, rank, AT_ONE) if rc.get(key) is Dictionary else null
+		var beat := func(key: String): return _bare_value(p, String(rc.get(key, {}).get("formula", "")), rank, AT_ONE) if rc.get(key) is Dictionary else null
 		var cost = beat.call("tInitialCost")
 		var least = beat.call("tMinRequired")
 		var held = beat.call("tChannellingCost")
@@ -1290,6 +1290,13 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 	out["second"] = second_of(c)
 	out["by_points"] = _by_points(p, sno, rank) if out.second.get("points", false) else []
 	return out
+
+
+# A formula's number; when it names what is not known here (an attribute, a season's or an item's function), the number with those at 0:
+# HYPOTHESIS, as in _lays_of, they are bonuses he has not. null for what does not come out even so.
+func _bare_value(p: Dictionary, text: String, rank: int, known := {}):
+	var v = formula_value(p, text, 0, rank, known)
+	return v if v != null or text == "" else formula_value(p, text, 0, rank, known.merged({"attributes": 0.0}))
 
 
 # The evade: the power named "Evade" (group 29), one for every class. As power_use, with
@@ -1586,6 +1593,16 @@ func formula_value(p: Dictionary, text: String, depth := 0, rank := 1, known := 
 		return null
 	var st := {"t": toks, "i": 0, "p": p, "depth": depth, "rank": rank, "bad": false, "known": known}
 	var v = _f_ternary(st)
+	if not st.bad and _f_is(st, ":"):
+		# two slips of the records: "SF_25 : 0 ? SF_1" for "SF_25 ? 0 : SF_1" (Warlock_Command_Legion_Demon: its description
+		# has the charges with SF_25, the cooldown without), and a second choice behind a whole one (Barbarian_IronMaelstrom).
+		# HYPOTHESIS: the marks are taken as exchanged; what is behind a whole choice does not count.
+		var a = _f_binary(st, 0)
+		if _f_is(st, "?"):
+			var b = _f_ternary(st)
+			if int(st.i) == toks.size():
+				v = null if v == null else a if float(v) != 0.0 else b
+		st.i = toks.size()
 	if st.bad or int(st.i) < toks.size():
 		return null
 	return v
@@ -1830,4 +1847,4 @@ func _f_unary(st: Dictionary):
 			return most_block
 		"TableHealthFromFlat":   # (flat life, level): HYPOTHESIS, the flat life itself
 			return float(a[0]) if a.size() == 2 else null
-	return null
+	return 0.0 if (st.get("known", {}) as Dictionary).has("attributes") else null      # another function: a bonus he has not (_bare_value)
