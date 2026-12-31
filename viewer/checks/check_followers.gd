@@ -163,6 +163,13 @@ func _initialize() -> void:
 		R._marks_of_party()
 		near.append(R.stands_at(lorath, "764964:47"))
 	_is("wherever he stops he stands at his mark", near, [true, true, true, true, true])
+	lorath.erase("with_hero")
+	R.markers["764964:47"].position = Vector3.ZERO
+	var over := []
+	for z in [0.5, 1.0, 3.0]:      # the floor over a marker; the storey over it
+		lorath.node.position = Vector3(0.2, 0, z)
+		over.append(R.stands_at(lorath, "764964:47"))
+	_is("on the floor over his marker he stands at it, a storey up he does not", over, [true, true, false])
 	# the follower's own actor at a marker as well (Raheir at 1619469:220): not shown, but for one the phase's callback names
 	var with_him = Followers.new()
 	var follower := {"actor": 446500, "node": Node3D.new(), "with_hero": true}

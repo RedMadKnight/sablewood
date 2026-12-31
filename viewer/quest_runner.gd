@@ -32,6 +32,7 @@ extends Node
 const Rules = preload("res://viewer/rules.gd")
 const TriggerShape = preload("res://viewer/trigger_shape.gd")   # how far a trigger reaches, by its marker's record
 const Stats = preload("res://viewer/stats.gd")
+const Reach = preload("res://viewer/reach.gd")
 const SignPanel = preload("res://viewer/sign_panel.gd")
 const Talks = preload("res://viewer/talks.gd")
 const Conditions = preload("res://viewer/quest_conditions.gd")   # the callbacks' own conditions
@@ -3419,7 +3420,7 @@ func stands_at(a: Dictionary, mk: String) -> bool:
 	if not markers.has(mk) or not is_instance_valid(a.get("node")):
 		return false
 	var own: bool = int(markers[mk].get("sno", -2)) == int(a.get("actor", -1))
-	return (markers[mk].position as Vector3).distance_to((a.node as Node3D).position) <= (maxf(OWN_MARKER, AT_MARKER) if own else AT_MARKER)
+	return Reach.apart((a.node as Node3D).position, markers[mk].position) <= (maxf(OWN_MARKER, AT_MARKER) if own else AT_MARKER)
 
 
 # A talk with one who goes with the hero, told by his actor alone (809146 phase 145, Donan at the tomb: event 11, no marker):

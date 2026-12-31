@@ -483,7 +483,7 @@ func usable(a: Dictionary, spots: Array) -> bool:
 	for s in spots:
 		if _talk_beside(a, s):
 			continue
-		if n.position.distance_to(s) <= (Rules.num("talks.own_marker", 1.0) if a.get("door", false) else SPOT_NEAR):   # a gate's middle is off its marker, and one that stands open is used all the same
+		if Reach.apart(n.position, s) <= (Rules.num("talks.own_marker", 1.0) if a.get("door", false) else SPOT_NEAR):   # a gate's middle is off its marker, and one that stands open is used all the same
 			return true
 	if not may_speak(int(a.get("actor", -1))):
 		return false
@@ -691,7 +691,7 @@ func _spot_bare(s: Dictionary) -> bool:
 			return false
 	for a in actors:
 		if int(a.get("actor", -1)) == int(s.actor) and is_instance_valid(a.get("node")) and (a.node as Node3D).visible \
-				and (a.node as Node3D).position.distance_to(s.spot) <= Rules.num("talks.own_marker", 1.0):
+				and Reach.apart((a.node as Node3D).position, s.spot) <= Rules.num("talks.own_marker", 1.0):
 			return false
 	return true
 

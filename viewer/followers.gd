@@ -177,7 +177,7 @@ func _goes_back(view, a: Dictionary, f: Dictionary) -> void:
 	f["calm"] = float(f.get("calm", 0.0)) + TICK
 	if float(f.calm) < Rules.num("followers.back_after", 2.0):
 		return
-	if (a.node as Node3D).position.distance_to(f.stood) <= 1.0 or float(f.calm) > 60.0:
+	if Reach.apart((a.node as Node3D).position, f.stood) <= 0.3 or float(f.calm) > 60.0:      # (ambient.gd SPOT_NEAR: he is spoken to there)
 		f.erase("stood")
 	elif not a.get("leading", false):
 		_pace(a, f, float(f.pace))

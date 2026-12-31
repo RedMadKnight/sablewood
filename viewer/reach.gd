@@ -1,7 +1,8 @@
 # How far apart two bodies stand for a blow. The walk grid's floors lie every half metre and the game's files put some foes
 # up to 1.5 m under or over them, so that on a slope two who stand against each other were out of each other's reach by the
 # height alone: the hero ended his way beside a foe he could not strike, and the foe beside him did not strike either.
-# OURS (fight.reach_height): so many metres of height count nothing, what is over it counts in full. A floor above or below
+# It is so with the markers too: Eru's (1690708:2) lies at 0 where the floor is at 0.5 to 1.0, and one who came back to his
+# after a fight stood at none. OURS (fight.reach_height): so many metres of height count nothing, what is over it counts in full. A floor above or below
 # (2.5 m and more) stays out of a sword's reach.
 extends RefCounted
 
