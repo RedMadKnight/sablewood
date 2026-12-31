@@ -4594,7 +4594,8 @@ func _world_watch(dt: float) -> void:
 		return
 	_open_way_out()
 	if runner.world_ahead() > 0:   # the phase leads out of the tiles: its place is the way there
-		runner.portals_known((tiles.portals as Array).filter(func(g): return _world_beyond(g) == runner.world_ahead()).map(
+		var by: int = runner.world_by((tiles.portals as Array).map(func(g): return _world_beyond(g)))
+		runner.portals_known((tiles.portals as Array).filter(func(g): return _world_beyond(g) == by).map(
 			func(g): return {"world": runner.world_ahead(), "position": g.position}))
 	if runner.way_ahead != Vector3.INF and p.distance_to(runner.way_ahead) <= Rules.num("world.portal_reach", 1.5):
 		runner.way_ahead = Vector3.INF

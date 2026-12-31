@@ -1607,7 +1607,9 @@ func _talker_place(uid: int) -> Vector3:
 var tile_end := Vector3.INF      # the middle of that room (world_gates.gd end_room)
 
 func _unplaced_area_place(uid: int) -> Vector3:
-	if not (tile_areas is Array):
+	# (all that leads on lies in another world: the area is one of that world. Quest 1478607, phase 180: from the cellar out to
+	# the plateau, area 1724479, and there into world 1897953)
+	if not (tile_areas is Array) or _goes_on_in(uid) > 0:
 		return Vector3.INF
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
@@ -2884,7 +2886,7 @@ var tile_areas = null
 # A dungeon's level areas "_A".."_D" and "_Boss" are parts of the way the game's server gives the tiles it lays; the tiles hold
 # no volume of them (quest 577793, phase 71). OURS: the one the phase waits for is entered where the phase's own place is.
 func _at_unplaced_area(cb: Dictionary, at: Vector3) -> bool:
-	if _outer_target or target == Vector3.INF or target_world != world or (_sno(cb.get("snoWorld")) > 0 and _sno(cb.get("snoWorld")) != world):
+	if _outer_target or target == Vector3.INF or target_world != world or _goes_on_in(current) > 0 or (_sno(cb.get("snoWorld")) > 0 and _sno(cb.get("snoWorld")) != world):
 		return false
 	if at.distance_to(target) > Rules.num("quests.area_unplaced_reach", 8.0):
 		return false
@@ -2990,6 +2992,16 @@ func world_ahead() -> int:
 	if w <= 0:
 		w = _goes_on_in(current)
 	return w if w > 0 and w != world else -1
+
+
+## The world to go to first on the way to world_ahead(): that of the ways given ([world, ...]) it can be reached by at once,
+## else the one the phase's own callbacks lie in (their snoWorld), from which the way there goes on.
+func world_by(ways: Array) -> int:
+	var w := world_ahead()
+	if w <= 0 or w in ways:
+		return w
+	var by := _goes_on_in(current)
+	return by if by > 0 and by in ways else w
 
 
 # The other world in which lies all that leads on from the phase, whatever words on the way are still open here (1478570 phase

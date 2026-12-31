@@ -499,6 +499,16 @@ func _places() -> void:
 	q.arQuestPhases[1].arCallbackSets = [way([cb(52, [flt("Player"), mark(50, 3)])], 2)]
 	p = await _play(Store.new(), q, marks, tiles)
 	ok(p[0].target == Vector3(1, 0, 0), "or where the next phase leads")
+	# out of a cellar, over the land (world 6), into the next cave (world 8): the area named beside it is one of the land
+	var into := cb(49, [flt("Player"), flt("World", {"snoWorld": {"sno": 8}})])
+	into["snoWorld"] = {"sno": 6}
+	var out_there := quest([way([into], 1), way([area], 1)])
+	out_there.arQuestPhases[0].arCallbackSets[1]["ptLink"] = []
+	p = await _play(Store.new(), out_there, {}, func(r, h):
+		tiles.call(r, h)
+		r.world = 5)
+	ok(p[0].target == Vector3.INF, "an area beside a way that lies in another world is not of these tiles: %s" % str(p[0].target))
+	ok(p[0].world_ahead() == 8 and p[0].world_by([6]) == 6 and p[0].world_by([6, 8]) == 8 and p[0].world_by([7]) == 8, "the way there goes over the land, unless one leads there at once")
 	p = await _play(Store.new(), quest([way([area], 1)]), {}, func(r, _h): r.tile_end = Vector3(5, 5, 0))
 	ok(p[0].target == Vector3.INF, "in a world of a fixed layout it has no such place")
 	var talk := flt("Conversation", {"snoConversation": {"sno": 33}})
