@@ -142,6 +142,8 @@ So effect groups are also the track format of in-game cutscenes: camera, animati
 - The rules that turn a payload into damage. They are in the game's code, not in the files: the formulas give the inputs; crits, resistances and armor come from functions such as `ComputeCritChance`.
 - Playback of effect groups: one handler per trigger event type, starting with `AddObject`, `SpawnObject`, `ActorPlayAnimation` and the sounds.
 
+**What a skill must be held with.** `snoSkillRequirement` names an ItemRequirement (group 116): `AnyWeapon` in 73 of the classes' powers, one class's weapons in 167, `DualWield` 13, `Ranged` 7, `TwoHandedSlashing` 7, `TwoHandedBludgeoning` 4 and so on. Its `arItemLabels` are the item types' labels, all of them asked for with `bRequireAllLabels`, `bDualWielding` two weapons. HYPOTHESIS: any weapon worn serves (a barbarian's arsenal), not only the one in hand. A skill whose need nothing worn meets is dimmed on the bar and not used.
+
 ## PW7. Reader
 
 - `swsurvey formulas <group> <defs>` gives the counts in PW2 for any group with formulas, e.g. 29 or 104 (affixes).

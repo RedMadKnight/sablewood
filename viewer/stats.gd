@@ -741,6 +741,7 @@ static var held_speed := 1.0       # its attacks per second (items.gd base.speed
 static var met: Array = []         # the ItemRequirement SNOs what is held meets
 const ITEM_REQUIREMENTS := 116
 static var _needs := {}            # SNO -> its fields; read once
+static var arms: Array = []        # all the weapons and off-hand things worn, a barbarian's whole arsenal
 func _read_needs() -> void:
 	_lock.lock()
 	if _needs.is_empty():
@@ -759,6 +760,7 @@ func hold(weapon: Dictionary, worn: Array = []) -> void:
 	held = []
 	held_speed = 1.0
 	met = []
+	arms = worn.filter(func(w): return w is Dictionary and String(w.get("kind", "")) in ["weapon", "offhand"]) if Rules.flag("fight.gear_counts", true) else []
 	_read_needs()
 	if weapon.is_empty() or not Rules.flag("fight.gear_counts", true):
 		return
@@ -771,6 +773,22 @@ func hold(weapon: Dictionary, worn: Array = []) -> void:
 	for id in _needs:
 		if meets(_needs[id], held):
 			met.append(id)
+
+
+# Whether a skill that asks for the ItemRequirement `req` (PowerDefinition.snoSkillRequirement: TwoHandedBludgeoning of
+# Hammer of the Ancients, Ranged of Rapid Fire, DualWield of Double Swing) can be used with what is worn: with any one weapon, or any
+# two things for one hand each, of all that is worn. HYPOTHESIS: the game takes that weapon out of the arsenal for the blow.
+# OURS: one who wears nothing for his hands is not refused (his gear is not known, or he has none yet).
+static func may_use(req: int) -> bool:
+	if req <= 0 or arms.is_empty() or not _needs.has(req) or _needs[req].get("arsenal", false):
+		return true
+	for i in arms.size():
+		if meets(_needs[req], [arms[i]]):
+			return true
+		for j in range(i + 1, arms.size()):
+			if not arms[i].get("two_handed", false) and not arms[j].get("two_handed", false) and meets(_needs[req], [arms[i], arms[j]]):
+				return true
+	return false
 
 
 static func meets(need: Dictionary, things: Array) -> bool:
@@ -1180,6 +1198,7 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 		"damage_type": int(p.get("eDamageType", 0)), "female": bool(c.female), "class_scalar": 0, "variance": 0.0, "cast": -1, "class": int(c.id),
 		"cooldown": 0.0, "charges": 0, "recharge": 0.0, "costs": [], "learned": int(p.get("bMustBeLearned", 0)) != 0}
 	out["tags"] = _tags_of(p)
+	out["needs"] = int(p.snoSkillRequirement.get("sno", -1)) if p.get("snoSkillRequirement") is Dictionary else -1
 	out["speed_from"] = {"__sno": sno, "tAttackSpeed": p.get("tAttackSpeed", {}).get("formula", ""), "ptScriptFormulas": p.get("ptScriptFormulas", [])}
 	if p.get("snoCastingEffectGroup") is Dictionary:
 		out.cast = int(p.snoCastingEffectGroup.get("sno", -1))

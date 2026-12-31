@@ -15,6 +15,8 @@ extends RefCounted
 # (477784) that runs the whole day changes again at 0.75 (18:00), mirrored. So night is 18:00-6:00.
 # Between nodes the value is interpolated; before the first and after the last it holds.
 
+const Surroundings = preload("res://viewer/surroundings.gd")
+const Vignette = preload("res://viewer/vignette.gd")
 const HeightFogShader = preload("res://viewer/height_fog.gdshader")
 const Rules = preload("res://viewer/rules.gd")
 const DayGlow = preload("res://viewer/day_glow.gd")
@@ -187,6 +189,7 @@ static func read(p_storage, sno: int, tod := -1.0) -> Dictionary:
 	for v in wf.get("unk_6a3ef4", []) if wf.get("unk_6a3ef4") is Array else []:
 		if v is Dictionary and int(v.get("sno", -1)) > 0:
 			w.vfx.append(int(v.sno))
+	w.vignette = Vignette.read(r, tod, sample)
 	w.wind = Vector3.ZERO
 	var wn = st.get("pathWind")
 	var wv = sample(wn.get("tPathData") if wn is Dictionary and wn.has("tPathData") else wn, tod)
@@ -293,6 +296,7 @@ static func apply(v, w: Dictionary, fogs: Dictionary) -> void:
 			# Ours: not black but SKY_UNDER_FOG of the fog colour, for the sky and clouds we do
 			# not draw (picked by eye from 0, 0.2, 0.35 and 0.5 against the game's statue shot).
 			e.background_color = Color.BLACK if bool(w.get("underground", false)) else fc * SKY_UNDER_FOG
+			Surroundings.lay(e, w)
 			height_fog(v, w, fogs)
 		else:
 			e.fog_enabled = bool(w.fogged)
@@ -304,6 +308,7 @@ static func apply(v, w: Dictionary, fogs: Dictionary) -> void:
 		# play's values are already in stops of the exposure (read)
 		v.set_particle_light(0.0 if float(w.get("tod", -1.0)) >= 0.0 else float(w.get("exposure", 0.0)), float(w.sun_intensity))
 	DayGlow.set_time(float(w.get("tod", -1.0)))
+	Vignette.lay((v.env_node as Node).get_parent(), w.get("vignette", {}))
 	if v.get("lamps") != null:   # the lights placed in the world
 		v.lamps.set_weather(float(w.get("exposure", 0.0)), float(w.get("tod", -1.0)))
 	sun.visible = bool(w.sun)

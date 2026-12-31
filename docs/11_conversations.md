@@ -183,3 +183,7 @@ The viewer (`viewer/talk_staging.gd`) takes from the group the pauses, the camer
 **Who is missing.** `audit_quests.gd` asks of each talk a phase names whether its speakers stand in the quest's layers, shown in that phase, or go with the hero. Act 2 from 521681 on: all do. Elsewhere the group of the talk may name an actor with another speaker (`AhBulan_Boss` for `NPC_QST_AhBulan`, 1478593 phase 35), and that one says the lines. In the 21 quests of the chains that lacked somebody, 38 speakers were missing from talks that lead on; with the groups 30 are. Ten of these are Lilith, in no layer.
 
 Checks: `viewer/checks/check_films.gd`, `viewer/checks/check_talk_staging.gd`.
+
+## What the hero says when he cannot
+
+Each of the 16 heroes has a conversation for each of 23 or 24 reasons, `HRO_<class><sex>_<reason>` (`HRO_BarbM_NotEnoughResource` 265074, `InCooldown`, `ItemRequirements`, `OutOfPotions`, `ObjectLocked`, `InsufficientFunds` and so on). Its root holds versions with a `dwWeight` each and one line set of the hero's own under every version. `viewer/refusals.gd` says one when a skill, a potion or a locked thing is refused. HYPOTHESIS: a version is drawn by its weight; which of our reasons is which of the game's is told by the names. OURS: three seconds between two of them (`sound.refusal_pause`), and silence while somebody talks.

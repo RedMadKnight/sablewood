@@ -15,6 +15,7 @@ const Rules = preload("res://viewer/rules.gd")
 const Controls = preload("res://viewer/controls.gd")
 signal arrived
 signal stopped_by(a: Dictionary)   # his way ended at a closed door or a thing that breaks (quest_bot.gd: what the player would click)
+signal refused(why: String)   # the player asked for a skill he cannot use now (refusals.gd says so)
 signal potion_asked   # the potion key was pressed (the play scene drinks: combat.gd drink)
 signal interacted(a: Dictionary)   # the hero reached the actor he was sent to and used it (a door, a person)
 
@@ -434,6 +435,8 @@ func skill_block(slot := 0) -> String:
 		return "unusable: %s" % skills[slot].unusable
 	if int(skills[slot].get("level", 0)) > level:
 		return "level"
+	if int(skills[slot].get("needs", -1)) > 0 and ambient != null and ambient.stats != null and not ambient.stats.may_use(int(skills[slot].needs)):
+		return "weapon"
 	if float(skill_waits.get(slot, 0.0)) > 0.0 or (skill_charges.has(slot) and int(skill_charges[slot][0]) <= 0):
 		return "cooldown"
 	var c := skill_cost(slot)
@@ -480,7 +483,13 @@ func act(action: String, pad := false) -> bool:
 			if slot >= skills.size():
 				return false
 			if not skill(slot):
-				print("hero: bar slot %d not used (%s)" % [slot, skill_block(slot)])
+				var why := skill_block(slot)
+				print("hero: bar slot %d not used (%s)" % [slot, why])
+				if why == "resource" and resource >= float(skill_cost(slot).least):
+					why = "second"
+				elif why == "cooldown" and skill_charges.has(slot):
+					why = "charges"
+				refused.emit(why)
 		"potion":
 			potion_asked.emit()
 		"evade":

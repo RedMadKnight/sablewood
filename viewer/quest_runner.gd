@@ -761,7 +761,7 @@ func _find_target(uid: int, led_to) -> void:
 					target = markers[mk].position
 					# (a mark that leads nowhere on, where Taisa says a word on the way, gives way to the way into the world the
 					# phase waits for, once that is known: 589546, phase 118)
-					_target_aside = not pick[0] and _wanted_world(uid) > 0
+					_target_aside = not pick[0] and (_wanted_world(uid) > 0 or _goes_on_in(uid) > 0)
 					# the callback names the world its marker stands in (snoWorld; null for one
 					# in a place entered from here, a cellar): hero.gd walks towards a target of
 					# the world in play whose chunk is not read yet
@@ -2391,6 +2391,15 @@ func group_living(group) -> Array:
 	return out
 
 
+# One no blow can harm (no foe by his record) does not keep his group standing: the likeness of the bridge's boss that only comes in
+# (2010131, QST_UniqueHollow_X1_Prologue_Theatre) is put out by the same group as the boss himself, 1624520 phase 146. OURS: that
+# he goes with the group (the game's own script takes him away).
+func _beyond_harm(a: Dictionary) -> bool:
+	var stats = hero.combat.get("stats") if hero != null and hero.get("combat") != null else null
+	var actor := int(a.get("actor", -1))
+	return stats != null and stats.has_method("actor_life") and stats.knows(actor) and float(a.get("life", 0.0)) <= 0.0 and stats.actor_life(actor, 1) == 0.0
+
+
 # The world a phase waits to be entered (event 49 with ScriptEventParamWorld, not had yet) when
 # it is not the one that stands; -1 when there is none.
 # Whether a callback's filters name an actor group.
@@ -2907,7 +2916,19 @@ func world_ahead() -> int:
 	var w := _wanted_world(current)
 	if w <= 0:
 		w = _world_of(current)
+	if w <= 0:
+		w = _goes_on_in(current)
 	return w if w > 0 and w != world else -1
+
+
+# The other world in which lies all that leads on from the phase, whatever words on the way are still open here (1478570 phase
+# 131: Eru at a mark beside the stairs leads nowhere, Eru at the group 0x85c138a7 of the world below leads on).
+func _goes_on_in(uid: int) -> int:
+	var sets: Array = phases[uid].get("arCallbackSets", [])
+	if sets.all(func(cs): return (cs.get("ptLink", []) as Array).is_empty()):
+		return -1
+	var w := all_in_another(sets, counts, world)
+	return -1 if _refused.has(w) else w
 
 
 ## The ways into other worlds read as the hero walks: a phase that waits for a world entered (event 49) leads to the
@@ -3059,8 +3080,13 @@ func _kill_posted(a: Dictionary) -> void:
 	if current == phase_was and current >= 0 and markers.has(target_key) and int(markers[target_key].get("sno", -1)) == actor:
 		_find_target(current, _led_now)   # the next one
 	for g in groups:
-		if not group_living(g).any(func(o): return o != a):
+		var left := group_living(g).filter(func(o): return o != a)
+		if left.all(_beyond_harm):
 			print("quest: the group %s has fallen" % str(g))
+			for o in left:
+				if o.get("spawner", 0) != 0 and hero.ambient.has_method("take_out"):
+					print("quest: %d, whom nobody could fell, goes with them" % int(o.actor))
+					hero.ambient.take_out(o)
 			_groups_fallen[g] = true
 			var before := current
 			for ty in GROUP_FELL:

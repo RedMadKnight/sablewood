@@ -54,5 +54,29 @@ func _ready() -> void:
 	holder.free()
 	Decals.PX_PER_M = 0.0
 	_say(Decals._side(near, 7) == 512, "0 pixels a metre: as the files have them")
+
+	# the shape of its own (slot 19)
+	var on := {"ptRunTimeMaterialValues": [{"arMaterialScalarValues": [{"tValue": {"snoMaterialValue": {"name": "Use External Alpha Texture"}, "value": 1.0}}]}]}
+	var off := on.duplicate(true)
+	off.ptRunTimeMaterialValues[0].arMaterialScalarValues[0].tValue.value = 0.0
+	_say(Decals._own_shape(on, "normalColorRoughAO_decal_pbr") and not Decals._own_shape(off, "normalColorRoughAO_decal_pbr")
+			and not Decals._own_shape({}, "normalColorRoughAO_decal_pbr"), "the material's switch says whether the shape is a picture of its own")
+	_say(Decals._own_shape({}, "normalColorRoughAlpha_decal_pbr"), "and so does the shader named for it")
+	_say(Decals._colourless("normalRoughBlend_decal_pbr") and Decals._colourless("normalBlend_decal_pbr")
+			and not Decals._colourless("normalColorRoughAO_decal_pbr") and not Decals._colourless("colorRough_decal_pbr_hueShift"), "a shader without colour in its name lends none")
+	pictures[9] = {"albedo": img, "normal": img, "bare": true}
+	var rut := Node3D.new()
+	Decals.PX_PER_M = 64.0
+	Decals.build(rut, {"markers": [_marker(9, 1.0), _marker(7, 1.0)]}, pictures, made)
+	_say((rut.get_child(0) as Decal).albedo_mix == 0.0 and (rut.get_child(1) as Decal).albedo_mix == 1.0, "and is laid without it")
+	rut.free()
+	var colour := Image.create(8, 8, false, Image.FORMAT_RGBA8)
+	colour.fill(Color(0.2, 0.4, 0.6, 1.0))
+	var shape := Image.create(4, 4, false, Image.FORMAT_RGBA8)
+	shape.fill(Color(0, 0, 0, 1))
+	shape.fill_rect(Rect2i(0, 0, 2, 4), Color(1, 1, 1, 1))
+	var both := Decals._shaped(colour, shape)
+	_say(both.get_size() == Vector2i(8, 8) and both.get_pixel(0, 4).a > 0.99 and both.get_pixel(7, 4).a < 0.01
+			and absf(both.get_pixel(0, 4).b - 0.6) < 0.01, "the colour stands where the shape is, and not beside it")
 	print("check_decals: %d failed" % bad)
 	get_tree().quit(1 if bad > 0 else 0)

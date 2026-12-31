@@ -1066,7 +1066,9 @@ func _setup_things() -> void:
 		# the potion key (hero.gd potion_asked): a healing charge of the bag is drunk
 		hero.potion_asked.connect(func():
 			view.combat.potion_tier = int(vendors.potion_tier)   # the alchemist's upgrades (vendors.gd)
-			view.combat.drink(inventory))
+			if not view.combat.drink(inventory) and int(inventory.potions) <= 0 and float(hero.life) > 0.0:
+				_say_refusal("potion"))
+		hero.refused.connect(_say_refusal)
 		# the potions' numbers by tier (combat.gd potion_uses), read on the worker when it is free
 		# The potion of each tier is items.gd potions() (index = nPotionTier); it needs the list
 		# of all items, so the job runs once that is read.
@@ -3091,7 +3093,9 @@ func _devices_begin() -> void:
 			_device_says("%s\n%s" % [what.buff.name, what.buff.text])
 		elif what.kind == "waypoint" and bool(what.get("new", false)):
 			_device_says(String(Game.storage.text(int(what.level_area), "Name"))))
-	d.refused.connect(func(_a, _why, text): _device_says(text))
+	d.refused.connect(func(_a, why, text):
+		_device_says(text)
+		_say_refusal(String(why)))
 
 
 func _devices_settle() -> void:
@@ -4744,3 +4748,20 @@ func _resume_tiles(p: Dictionary) -> bool:
 		_swap_to_tiles(r, at if at != Vector3.INF else r.start, -1), (t.named as Array).map(func(x): return int(x)) if t.get("named") is Array else [],
 		(t.rooms as Array).map(func(x): return (x as Array).map(func(n): return int(n))) if t.get("rooms") is Array else null)
 	return true
+
+
+# The hero says why he cannot (refusals.gd), in his own voice; not while a talk or a film goes on.
+var _refusals = null
+func _say_refusal(why: String) -> void:
+	if view == null or not is_instance_valid(view) or runner == null or Game.storage == null:
+		return
+	var sounds = view.get("area_sound")
+	if sounds == null or not is_instance_valid(sounds) or sounds.muted:
+		return
+	if _refusals == null:
+		_refusals = load("res://viewer/refusals.gd").new()
+		add_child(_refusals)
+	_refusals.storage = Game.storage
+	_refusals.run_async = Game.run
+	_refusals.busy = func(): return runner.talking or sounds.voice != null and sounds.voice.speaking()
+	_refusals.say(why, String(runner.hero_class), bool(runner.female))

@@ -1028,6 +1028,16 @@ func _states_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, mons
 		_say(duals.all(func(i): return st.met.has(i)) and not duals.is_empty(), "two one-handed weapons meet the %d requirements of two" % duals.size())
 		st.hold(a1, [a1])
 		_say(not duals.any(func(i): return st.met.has(i)), "one does not")
+		# a skill's own need (snoSkillRequirement): by all that is worn, not only what is in hand
+		_say(st.may_use(one.id) and not st.may_use(two.id) and st.may_use(-1), "a skill of the weapon worn may be used, of another kind not")
+		_say(not duals.any(func(i): return st.may_use(i)), "nor one of two weapons")
+		st.hold(a1, [a1, a2])
+		_say(st.may_use(two.id) and duals.all(func(i): return st.may_use(i)), "with both worn all of these may")
+		var heavy := {"kind": "weapon", "two_handed": true, "labels": [two.label], "base": {}}
+		st.hold(a1, [a1, heavy])
+		_say(st.may_use(two.id) and not duals.any(func(i): return st.may_use(i)), "a two-handed one of the arsenal serves its own skill, not as one of two")
+		st.hold({})
+		_say(st.may_use(two.id), "nobody with nothing worn is refused")
 	st.hold({})
 	# dodge and block by the window's formulas
 	st.wear([_thing([["Dodge_Chance_Bonus", 0.1], ["Dodge_Chance_Bonus_Additive", 0.1], ["Dodge_Chance_Bonus_Melee", 0.5]])])

@@ -40,14 +40,16 @@ static func read(storage, layout: Dictionary, into: Dictionary, made := {}) -> v
 			continue
 		# kept on the disk once worked out (a load's decal pictures took 6 to 9 s)
 		var id := int(m.sno)
-		var kept: Dictionary = Game.kept_var(("decalb_%d_%d" if BLOCKS else "decal_%d_%d") % [id, TEX_MAX], func():
+		var kept: Dictionary = Game.kept_var(("decalb3_%d_%d" if BLOCKS else "decal3_%d_%d") % [id, TEX_MAX], func():
 			var p := _pictures(storage, id)
-			return {"albedo": Game.img_pack(p.get("albedo")), "normal": Game.img_pack(p.get("normal"))})
+			return {"albedo": Game.img_pack(p.get("albedo")), "normal": Game.img_pack(p.get("normal")), "bare": p.get("bare", false)})
 		var pic := {}
 		for k in ["albedo", "normal"]:
 			var img: Image = Game.img_unpack(kept.get(k))
 			if img != null:
 				pic[k] = img
+		if kept.get("bare", false):
+			pic["bare"] = true
 		into[id] = pic
 
 
@@ -119,6 +121,40 @@ static func _image(storage, tex: int) -> Image:
 	return img
 
 
+# Whether a decal only shapes the ground and lends it no colour. HYPOTHESIS, by the shaders' names: normalRough(AO), normalBlend
+# and normalRoughBlend_decal_pbr beside normalColorRough(AO)_decal_pbr; their picture in slot 1 is there for its alpha. Painted
+# on, the pale sand of a rut (Generic_Decal_Hatred_Trails_Rut) and of footprints lay white on the ground.
+static func _colourless(shader: String) -> bool:
+	return shader.begins_with("normal") and not shader.contains("Color")
+
+
+# Whether a decal material's shape lies in a picture of its own (slot 19) and not in its colour's alpha: its value "Use
+# External Alpha Texture" is on, or its shader is of the kind named for it (normalColorRoughAlpha_decal_pbr). Drawn by the
+# colour alone such a decal covers its whole box (Hatred_Prop_Corruption_Sliding_Sludge, Kehj_Decal_Sliding_Sand).
+static func _own_shape(um: Dictionary, shader: String) -> bool:
+	if shader.contains("RoughAlpha_"):
+		return true
+	for rv in um.get("ptRunTimeMaterialValues", []):
+		for v in rv.get("arMaterialScalarValues", []):
+			var tv: Dictionary = v.get("tValue", {})
+			if tv.get("snoMaterialValue") is Dictionary and String(tv.snoMaterialValue.get("name", "")) == "Use External Alpha Texture":
+				return float(tv.get("value", 0.0)) > 0.5
+	return false
+
+
+# The colour with the shape's red as its alpha.
+static func _shaped(colour: Image, shape: Image) -> Image:
+	if shape == null:
+		return colour
+	if shape.get_size() != colour.get_size():
+		shape.resize(colour.get_width(), colour.get_height(), Image.INTERPOLATE_BILINEAR)
+	var cb := colour.get_data()
+	var sb := shape.get_data()
+	for i in cb.size() / 4:
+		cb[i * 4 + 3] = sb[i * 4]
+	return Image.create_from_data(colour.get_width(), colour.get_height(), false, Image.FORMAT_RGBA8, cb)
+
+
 static func _pictures(storage, material: int) -> Dictionary:
 	var r = JSON.parse_string(storage.record_json(material))
 	if not (r is Dictionary) or not (r.get("tUberMaterial") is Dictionary):
@@ -133,9 +169,12 @@ static func _pictures(storage, material: int) -> Dictionary:
 			tex[int(t.eShaderTex)] = int(t.tMatTex.snoTex.sno)
 	var out := {}
 	if tex.has(SLOT_COLOR):
-		var c := _blocks(storage, int(tex[SLOT_COLOR])) if BLOCKS else null
+		var cut := int(tex.get(SLOT_PICK_ALPHA, 0)) if _own_shape(um, shader) else 0
+		var c := _blocks(storage, int(tex[SLOT_COLOR])) if BLOCKS and cut == 0 else null
 		if c == null:
 			c = _image(storage, int(tex[SLOT_COLOR]))
+		if c != null and cut != 0:
+			c = _shaped(c, _image(storage, cut))
 		if c != null:
 			out["albedo"] = c
 	elif tex.has(SLOT_PICK) and tex.has(SLOT_PICK_ALPHA):
@@ -173,6 +212,7 @@ static func _pictures(storage, material: int) -> Dictionary:
 		if n != null:
 			# BC5: X and Y; the engine's decals make Z from them
 			out["normal"] = n
+			out["bare"] = _colourless(shader)
 	return out
 
 
@@ -238,7 +278,7 @@ static func textures(layout: Dictionary, pictures: Dictionary, made: Dictionary)
 
 static func _make(id: int, pictures: Dictionary, made: Dictionary, side: int) -> void:
 	var pic: Dictionary = pictures[id]
-	made[id] = [_texture(_smaller(pic.albedo, side), made), _texture(_smaller(pic.get("normal"), side), made), side]
+	made[id] = [_texture(_smaller(pic.albedo, side), made), _texture(_smaller(pic.get("normal"), side), made), side, bool(pic.get("bare", false))]
 	pictures[id] = {"albedo": null}
 
 
@@ -415,6 +455,8 @@ static func build(holder: Node3D, layout: Dictionary, pictures: Dictionary, made
 		d.texture_albedo = made[id][0]
 		if made[id][1] != null:
 			d.texture_normal = made[id][1]
+		if made[id][3]:
+			d.albedo_mix = 0.0
 		d.cull_mask = 1 << (GROUND_LAYER - 1)
 		d.distance_fade_enabled = true
 		d.distance_fade_begin = FAR

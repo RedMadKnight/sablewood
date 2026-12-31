@@ -213,6 +213,7 @@ func setup(p_view) -> bool:
 			UiDialog.drop_ahead())
 	var t1 := Time.get_ticks_msec()
 	tracker = UiDialog.new(Game.storage, ui)
+	tracker.linked = true      # (its lines' width, wrapping and font are their parent styles', objectiveEntry_contentText)
 	for n in TRACKER_HIDDEN:
 		tracker.hidden[n] = true
 	tracker_root = tracker.build(TRACKER)
@@ -580,7 +581,7 @@ func _skills_tick(hero) -> void:
 		if i >= 0 and is_instance_valid(_skill_icons[i]):
 			var why: String = hero.skill_block(i)
 			var t := _skill_icons[i] as TextureRect
-			var off := why in ["level", "cooldown", "resource"]
+			var off := why in ["level", "weapon", "cooldown", "resource"]
 			# self_modulate: the picture alone is dimmed, the seconds over it stay bright
 			t.self_modulate = Color(dim, dim, dim) if off else Color.WHITE
 			var left = t.get_node_or_null("cooldown_left")
@@ -657,7 +658,13 @@ func _layout_tracker() -> void:
 		return
 	var k := size.y / UiDialog.DESIGN.y if size.y > 0 else 1.0
 	(tracker_root as Control).scale = Vector2(k, k)
+	tracker_root.position.x = 0.0
 	tracker.relayout(tracker_root, Vector2(size.x / k, UiDialog.DESIGN.y))
+	# OURS: moved left by what the objective's line stands out of the screen (its entry is 40 wider than the box that holds it;
+	# how bEncloseChildren and the negative nRight make room for that in the game is not known)
+	var line = quest_entry.find_child("objectiveText", true, false) if quest_entry != null and is_instance_valid(quest_entry) else null
+	if line is Control and size.x > 0:
+		tracker_root.position.x = minf(0.0, get_global_rect().end.x - (line as Control).get_global_rect().end.x)
 
 
 # The area's name at the top of the minimap.

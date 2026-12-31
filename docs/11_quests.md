@@ -326,6 +326,10 @@ A `QuestChainDefinition` has:
 
 The client files hold the whole quest graph: phases, the ways out of each phase, what each objective waits for and how many times, where it counts, the conditions and the rewards. The game keeps quest progress on its servers and decides there when an event counted. A re-implementation runs the graph itself: it raises events (kill, reach a marker, end a conversation, complete a quest) and moves the phases. The open points above (sets with no link, phases that links never reach, the event names) are the parts to settle by watching the game played, not by reading its memory or traffic.
 
+A group counts as fallen when all that are left of it are beyond harm (no life by their records). 1624520 phase 146 waits for a group whose spawner puts out the boss and, beside him, a likeness that only comes in (2010131) and cannot be struck. OURS: the likeness goes with the group.
+
+A phase whose every link lies in one other world leads to the way there, though a callback that leads nowhere is still open here: 1478570 phase 131 waits for Eru at a mark beside the stairs (no link) and for Eru at a group in world 1707184 (link).
+
 ## QD7. Reader
 
 The generic record reader (04) reads both groups. `swsurvey quest <id>` prints a quest as phases, sets, links and objectives with their event types and filters. `swsurvey quests` gives the counts above and the graph checks (links, reachability, cycles) over all quests and chains.

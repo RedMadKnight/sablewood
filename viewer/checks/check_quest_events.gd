@@ -518,6 +518,17 @@ func _carried() -> void:
 	ok(Runner.all_in_another([way([a], 1)], {}, 6) == -1 and Runner.all_in_another([], {}, 5) == -1, "nor in the world he stands in, nor of nothing")
 	var go := cb(49, [flt("Player"), flt("World", {"snoWorld": {"sno": 8}})])
 	go["snoWorld"] = {"sno": 5}
+	# a word on the way that leads nowhere is still open here, all that leads on lies below: the way there is the goal
+	var r = Runner.new()
+	r.world = 5
+	r.phases = {1: {"arCallbackSets": [way([a], 1), way([c], 0)]}, 2: {"arCallbackSets": [way([a], 0), way([c], 0)]}}
+	r.phases[1].arCallbackSets[1]["ptLink"] = []
+	r.phases[2].arCallbackSets[0]["ptLink"] = []
+	r.phases[2].arCallbackSets[1]["ptLink"] = []
+	r.current = 1
+	ok(r._goes_on_in(1) == 6 and r.world_ahead() == 6, "what leads on lies in the other world, a word here holds nobody")
+	ok(r._goes_on_in(2) == -1, "a phase of which nothing leads on goes on nowhere")
+	r.free()
 	ok(Runner.all_in_another([way([go], 1)], {}, 5) == 8 and Runner.all_in_another([way([go], 1)], {}, 6) == 5, "a world to be entered from here is that other world")
 	ended += 1
 
