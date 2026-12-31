@@ -3,7 +3,7 @@ extends SceneTree
 ## waits for behind a condition, and the events quest_runner.gd sees for itself (2, 8, 13, 43, 53, 57, 71, 75, 83).
 ##   godot --headless --path . --script res://viewer/checks/check_quest_events.gd
 ## No game files are read.
-const PARTS := 18
+const PARTS := 19
 var passed := 0
 var failed := 0
 var ended := 0
@@ -146,7 +146,7 @@ func _run() -> void:
 	Runner = load("res://viewer/quest_runner.gd")
 	load("res://viewer/voice_lines.gd").language = 0      # (nothing of the game is read here)
 	Conditions = load("res://viewer/quest_conditions.gd")
-	for part in [_trees, _opened, _branch, _signs, _left, _life, _zones, _time, _walk, _foe_place, _custom, _ranges, _worlds, _places, _carried, _rooms, _paths, _passed]:
+	for part in [_trees, _opened, _branch, _signs, _left, _life, _zones, _time, _walk, _foe_place, _custom, _ranges, _worlds, _places, _carried, _rooms, _paths, _passed, _names]:
 		await part.call()
 	ok(ended == PARTS, "all parts ran to their end (%d of %d)" % [ended, PARTS])
 	print("quest events: %d passed, %d failed" % [passed, failed])
@@ -555,6 +555,14 @@ func _paths() -> void:
 	var left: Array = W.from_here(way, Vector3(20.5, 1, 1))
 	ok(left.size() == 1 and left[0].to == "end" and left[0].points.size() == 2, "one who stands on it goes on from there")
 	ok(W.legs(rec, 9, ["end"]).is_empty() and W.legs(null, 1, ["end"]).is_empty(), "no links, no way")
+	ended += 1
+
+
+func _names() -> void:
+	var r = load("res://viewer/quest_runner.gd")
+	ok(r.names_him("Porozmawiaj z Eru na zewnątrz Kryjówki", "Eru") and r.names_him("Znajdź Meshifa", "Meshif") and not r.names_him("Zbadaj kosz", "Kos"), "a name is found in whatever case it stands")
+	ok(r.names_him("Porozmawiaj z Dziwnym Starcem", "Dziwny Starzec") and not r.names_him("Porozmawiaj ze starcem", "Dziwny Starzec"), "one of two words by both")
+	ok(r.named_last(["Porozmawiaj z Eru", "Idź dalej"], "Eru", "Dziwak") == "Eru" and r.named_last(["Idź dalej"], "Eru", "Dziwak") == "", "he is known once a quest's words named him")
 	ended += 1
 
 

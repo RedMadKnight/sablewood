@@ -786,6 +786,13 @@ When the next quest's objective and the hero lie inside the loaded world, and th
 
 The check is `viewer/checks/check_monster_casts.tscn`.
 
+**How a struck foe winces.** The game has two sets of clips for one who is hit. `GetHit` (33472, with `_Back`, `_Left`, `_Right`, `_Quick`, `_Knockback`) lies on `eAnimationLayer` 0 and takes the whole body; `AnimKey_Flinch_Forward` (311416, with `_Right`, `_Left`, `_Back`) lies on layer 12. Of 249 kinds of body with a flinch clip in group 6, by the clips' names, 204 have a hit clip too. The flinch clips last 0.7 to 1.1 s as a rule and name no interrupt frame. HYPOTHESIS: a blow makes one flinch, and what he does goes on; the layer adds, so `viewer/flinch_modifier.gd` turns each bone by as much as the clip has turned it since its first key. Before, each blow played `GetHit` and broke off the foe's swing: under a quick hero's blows an elite never struck.
+
+- **Not known:** which blows ask for `GetHit`. Those with a flinch clip only flinch now (rule `fight.flinch_by_files`); those without one are stopped by a hit as before, bosses not.
+- **Not used:** the flinches to the sides; `ActorCombatData.arJitterJoints` and `arRotationJoints` (bones that shake or turn when hit), empty in the four foes read.
+
+The check is `viewer/checks/check_flinch.gd`.
+
 **A boss's stagger.** `viewer/stagger.gd`, read by `combat.gd monster()` ("stagger"); the bar is drawn by `hud.gd _draw_stagger`.
 
 - **Who.** `ptMonsterData[0].snoStaggerPower`: 553 of the 3653 foes, 535 of the 538 of a boss's rank among them. HYPOTHESIS: only these. `snoStaggerSettings` is on every foe (3432 `Boss_Default`) and says nothing: `StaggerDefinition` has no fields and the 81 files are a header of 24 bytes. HYPOTHESIS, by its name: `Boss_No_Stagger` is never staggered (4 of the 553).

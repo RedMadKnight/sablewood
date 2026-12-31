@@ -23,7 +23,7 @@ func _run() -> void:
 	var cave := {"fogged": false, "sun": false, "azimuth": 10.0, "altitude": 60.0, "tod": 0.5, "sky_white": false, "fog_color": Color(0, 0, 1), "fog_max": 0.6,
 		"sun_intensity": 50.0, "exposure": 1.0, "wind": Vector3.ZERO, "vfx": [2], "vignette": {"intensity": 2.0}, "underground": true}
 	var half: Dictionary = W.mix(day, cave, 0.5)
-	ok((half.fog_color as Color).is_equal_approx(Color(0.5, 0, 0.5)) and half.wind == Vector3(1, 0, 0) and is_equal_approx(half.vignette.intensity, 1.5), "colours, the wind and the rim stand half way")
+	ok((half.fog_color as Color).is_equal_approx(Color(0.5, 0, 0.5)) and half.wind == Vector3(1, 0, 0) and half.vfx_wind == Vector3.ZERO and is_equal_approx(half.vignette.intensity, 1.5), "colours, the wind and the rim stand half way")
 	ok(is_equal_approx(fposmod(half.azimuth + 180.0, 360.0), 180.0) and is_equal_approx(half.altitude, 50.0), "the sun goes the shorter way round")
 	ok(half.sun and is_equal_approx(half.sun_intensity, 50.0) and half.fogged and is_equal_approx(half.fog_max, 0.4), "a sun and a fog the next one has not go out by and by")
 	ok(half.vfx == [2] and half.underground and is_equal_approx(W.mix(day, cave, 0.3).exposure, 0.25), "the next one's particles; the exposure by quarters")

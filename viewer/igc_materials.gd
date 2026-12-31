@@ -168,6 +168,32 @@ static func vat_pass(storage, root: Node, _vat_ids: Dictionary, _vat_mats: Dicti
 	return n
 
 
+# The same for many of one mesh drawn together (scenes.gd _place_many): such a node has no materials of its own, so the group
+# gets a copy of the mesh that holds them, one for all groups of that mesh.
+static func vat_many(storage, node: MultiMeshInstance3D, _vat_ids: Dictionary, _vat_mats: Dictionary) -> int:
+	var mesh := node.multimesh.mesh if node.multimesh != null else null
+	if mesh == null:
+		return 0
+	if not mesh.has_meta("dressed"):
+		var stand := MeshInstance3D.new()
+		stand.mesh = mesh
+		var own: Mesh = null
+		if vat_one(storage, stand, _vat_ids, _vat_mats) > 0:
+			own = stand.mesh.duplicate()
+			for i in own.get_surface_count():
+				if stand.get_surface_override_material(i) != null:
+					own.surface_set_material(i, stand.get_surface_override_material(i))
+		stand.free()
+		mesh.set_meta("dressed", own)
+	var dressed = mesh.get_meta("dressed")
+	if dressed == null:
+		return 0
+	node.multimesh.mesh = dressed
+	node.extra_cull_margin = Rules.num("cutscene.vat_cull_margin", 2.0)
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return 1
+
+
 # The same for one mesh node: how many of its surfaces were dressed.
 static func vat_one(storage, mi: MeshInstance3D, _vat_ids: Dictionary, _vat_mats: Dictionary, known_only := false) -> int:
 	var n := 0
@@ -285,7 +311,15 @@ static func effect_kind(storage, id: int) -> int:
 	if _shader_name(m).contains("vfx_actor_blend_uber_unlit") and not _tex(m, 11).is_empty() and not _tex(m, 12).is_empty():
 		# one with a colour texture of its own (slot 1) keeps the model's material, as A9n does
 		return 2 if _tex(m, 1).is_empty() or not Rules.flag("effects.blend_unlit_by_mask", true) else 0
-	return 2 if is_ghost(m) else 0
+	return 2 if is_ghost(m) or by_nearness(m) else 0
+
+
+# An effect surface that shows only near the player (docs/07 A9x): walls of light round a house. Those with a power over 0
+# (doors, bubbles) stay as they were: which way theirs goes is not settled.
+static func by_nearness(m: Dictionary) -> bool:
+	return float(_values(m).get("Player Proximity Alpha Power", 0.0)) < 0.0 and float(_values(m).get("Player Proximity Distance", 0.0)) > 0.0 \
+		and _shader_name(m).begins_with("vfx_actor") and _tex(m, 1).is_empty() and not _tex(m, 11).is_empty() and not _tex(m, 12).is_empty() \
+		and Rules.flag("effects.by_nearness", true)
 
 
 # The body of a ghost: a ghost shader whose record gives the ghost's colour.
@@ -428,6 +462,9 @@ static func blend_unlit_material(storage, id: int) -> ShaderMaterial:
 	mat.set_shader_parameter("distort_gain", Rules.num("effects.blend_unlit_distort", 1.0))
 	mat.set_shader_parameter("alpha_gain", Rules.num("effects.blend_unlit_alpha", 4.0))
 	mat.set_shader_parameter("colour_gain", Rules.num("effects.blend_unlit_colour", 1.0))
+	if by_nearness(m):
+		mat.set_shader_parameter("near_distance", float(v.get("Player Proximity Distance", 0.0)))
+		mat.set_shader_parameter("near_power", float(v.get("Player Proximity Alpha Power", 0.0)))
 	return mat
 
 

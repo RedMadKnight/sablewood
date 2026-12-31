@@ -341,6 +341,8 @@ const Records = preload("res://viewer/records.gd")
 const Ragdoll = preload("res://viewer/ragdoll.gd")
 const Thrown = preload("res://viewer/thrown.gd")
 const KEY_HIT := "GetHit"
+const KEY_FLINCH := "AnimKey_Flinch_Forward"      # (its Back, Left and Right are not used yet)
+const Flinch = preload("res://viewer/flinch_modifier.gd")
 const KEY_HIT_SIDES := {"back": "GetHit_Back", "left": "GetHit_Left", "right": "GetHit_Right"}
 const KEY_RUN := "AnimKey_Run"
 const KEY_READY := "AnimKey_Neutral_Combat"     # how a person stands in a fight, his weapon in his hands
@@ -786,7 +788,7 @@ func clip_slots(actor: int, animations: Dictionary) -> Array:
 	var m := monster(actor)
 	if m.is_empty():
 		return out
-	var slots := [["hit", KEY_HIT], ["run", KEY_RUN], ["stunned", KEY_STUNNED]]
+	var slots := [["hit", KEY_HIT], ["flinch", KEY_FLINCH], ["run", KEY_RUN], ["stunned", KEY_STUNNED]]
 	var most := Rules.whole("fight.monster_attacks_most", 4)
 	for at in (m.attacks as Array).slice(0, maxi(1, most)) + (m.casts as Array).slice(0, Rules.whole("fight.casts_most", 3)):
 		var steps: Array = at.get("steps", [])
@@ -1693,7 +1695,14 @@ func react(a: Dictionary) -> void:
 	# A boss (rank 4) does not reel: hit after hit held Andariel (589956, phase 5) till she fell without one blow. OURS; what
 	# stops him is his stagger (stagger.gd).
 	var firm := int(monster(int(a.get("actor", -1))).get("rarity", 0)) == stats.RANK_BOSS and not Rules.flag("fight.boss_reels", false)
-	if player != null and player.has_animation("hit") and not firm:
+	# A blow makes one wince over what it does (flinch_modifier.gd); GetHit takes the whole body and breaks off a swing. Which
+	# blows ask for GetHit is not known: those who can wince only do that. Before, each blow broke off theirs: elites struck by
+	# a quick hero never struck back.
+	if player != null and player.has_animation("flinch") and Rules.flag("fight.flinch_by_files", true) and Flinch.wince(player):
+		a["winced"] = int(a.get("winced", 0)) + 1      # (clip_sound.gd)
+		if f.state == "idle":
+			f.state = "chase"
+	elif player != null and player.has_animation("hit") and not firm:
 		player.play("hit", ClipAnim.blend(player, "hit", 0.05))
 		player.seek(0.0, true)
 		var known = _known_of(int(a.get("actor", -1)))

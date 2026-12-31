@@ -408,17 +408,16 @@ func _choose_foe(hero, r):
 			continue
 		# a thing that strikes nobody (the wagon of corpses 1965962, 290,000 lives) is left alone while the phase asks for others
 		var idle_thing: bool = not (kills.is_empty() and groups.is_empty()) and not caller and (hero.combat.monster(int(a.get("actor", -1))).get("attack", {}) as Dictionary).is_empty()
-		if idle_thing and Game.busy:
-			continue
-		if (d > FOE_NEAR or idle_thing) and not caller and not Game.busy:
-			var g: Array = r._groups_of(a) if not a.has("actor_groups") else a.actor_groups
-			a["actor_groups"] = g
+		if (d > FOE_NEAR or idle_thing) and not caller:
+			# (its groups are in records, read while the worker is free; its marker and kind are known without: the cauldrons of
+			# 2014568 were asked for by their markers, and he stood by them as long as the worker had anything to do)
+			if not a.has("actor_groups") and not Game.busy:
+				a["actor_groups"] = r._groups_of(a)
+			var g: Array = a.get("actor_groups", [])
 			var asked := groups.any(func(x): return g.has(x)) or kills.any(func(k):
 				return k[0]._matches(k[1].tScriptMessageMap, {"actor": int(a.actor), "family": int(hero.combat.monster(int(a.actor)).get("family", -1)), "groups": g, "marker": r._placed_by(a)}))
 			if not asked:
 				continue
-		elif d > FOE_NEAR and not caller:
-			continue
 		best = a
 		best_d = rank
 	return best

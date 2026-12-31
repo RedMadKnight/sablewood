@@ -246,6 +246,7 @@ static func mix(a: Dictionary, b: Dictionary, share: float) -> Dictionary:
 	out.fogged = bool(a.get("fogged", false)) or bool(b.fogged)
 	out.fog_max = lerpf(float(a.fog_max) if a.get("fogged", false) else 0.0, float(b.fog_max) if b.fogged else 0.0, share)
 	out.exposure = snappedf(lerpf(float(a.get("exposure", 0.0)), float(b.exposure), share), 0.25)
+	out.vfx_wind = b.get("wind", Vector3.ZERO)      # (its rain comes with its own wind: made anew at each step it never fell)
 	return out
 
 
@@ -313,7 +314,7 @@ static func particles(v, w: Dictionary) -> bool:
 		return true
 	if not Reading.may():
 		return false
-	v.weather_particles(w.get("vfx", []), w.get("wind", Vector3.ZERO))
+	v.weather_particles(w.get("vfx", []), w.get("vfx_wind", w.get("wind", Vector3.ZERO)))
 	return true
 
 

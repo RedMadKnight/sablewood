@@ -51,6 +51,10 @@ static func upgrade(d: Dictionary) -> Dictionary:
 		b.active.append({"quest": _whole(a.get("quest"), -1), "phase": _whole(a.get("phase"), -1),
 			"counters": _sorted(by_uid), "talks": _wholes(a.get("talks"))})
 	b.done = _wholes(d.get("done"), false)
+	if d.get("named") is Dictionary and not d.named.is_empty():      # whom he knows by which name (quest_runner.gd _called)
+		b["named"] = {}
+		for k in d.named:
+			b.named[String(k)] = String(d.named[k])
 	b.rewards_taken = _wholes(d.get("rewards_taken"), false)
 	var rep := {}
 	if d.get("repeat") is Dictionary:

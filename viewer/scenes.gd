@@ -132,7 +132,7 @@ var cmdline_args := true       # false: Game.extra_args only (a second viewer: a
 func _ready() -> void:
 	add_to_group("held_report")   # mem_report.gd
 	get_tree().node_added.connect(func(n):
-		if n is MeshInstance3D:
+		if n is MeshInstance3D or n is MultiMeshInstance3D:
 			_vat_fresh.append(n))
 	_build_ui()
 	if not backdrop.is_empty():
@@ -2382,22 +2382,23 @@ func _vat_step() -> void:
 	while _vat_at < _vat_list.size() and Time.get_ticks_usec() < until:
 		var n = _vat_list[_vat_at]
 		_vat_at += 1
-		if not is_instance_valid(n) or (n as MeshInstance3D).has_meta("vat_done"):
+		if not is_instance_valid(n) or (n as Node).has_meta("vat_done"):
 			continue
-		if (n as MeshInstance3D).mesh == null:
+		if _mesh_of(n) == null:
 			_vat_fresh.append(n)   # (it may get one yet)
 			continue
 		if not n.is_inside_tree() or not world.is_ancestor_of(n):
 			continue
 		var effect := false
-		for id in _vat_materials((n as MeshInstance3D).mesh):
+		for id in _vat_materials(_mesh_of(n)):
 			if not _vat_ids.has(id):
 				_vat_asked[id] = true
 				effect = true
 			elif int(_vat_ids[id]) > 0:
 				effect = true
 		if effect:
-			IgcMat.vat_one(null, n, _vat_ids, _vat_mats, true)   # (what is read already is put on at once)
+			if n is MeshInstance3D:
+				IgcMat.vat_one(null, n, _vat_ids, _vat_mats, true)   # (what is read already is put on at once)
 			_vat_wait.append(n)
 	if not _vat_list.is_empty() and _vat_at >= _vat_list.size():
 		_vat_list = []
@@ -2421,8 +2422,8 @@ func _vat_step() -> void:
 	var dressed := 0
 	while not _vat_wait.is_empty():
 		var n = _vat_wait.pop_back()
-		if is_instance_valid(n) and _vat_materials((n as MeshInstance3D).mesh).any(func(id): return int(_vat_ids.get(id, 0)) > 0):
-			var k := IgcMat.vat_one(Game.storage, n, _vat_ids, _vat_mats)
+		if is_instance_valid(n) and _vat_materials(_mesh_of(n)).any(func(id): return int(_vat_ids.get(id, 0)) > 0):
+			var k := IgcMat.vat_one(Game.storage, n, _vat_ids, _vat_mats) if n is MeshInstance3D else IgcMat.vat_many(Game.storage, n, _vat_ids, _vat_mats)
 			if k > 0:
 				(n as Node).set_meta("vat_done", true)
 				_shadows().moves(n)
@@ -2432,6 +2433,13 @@ func _vat_step() -> void:
 	if dressed > 0:
 		print("scenes: %d effect surfaces animated (vertex animation textures, glowing blend surfaces)" % dressed)
 	_vat_apply = not _vat_wait.is_empty()
+
+
+# The mesh of a node, or of a group drawn together; null while it has none.
+static func _mesh_of(n) -> Mesh:
+	if n is MultiMeshInstance3D:
+		return (n as MultiMeshInstance3D).multimesh.mesh if (n as MultiMeshInstance3D).multimesh != null else null
+	return (n as MeshInstance3D).mesh
 
 
 # The material SNOs a mesh's surfaces name.
@@ -2456,6 +2464,8 @@ func _process(delta: float) -> void:
 	_spawn_tick(delta)
 	tf = Game.part("those who come", tf)
 	_vat_step()
+	if hero is Node3D and is_instance_valid(hero) and hero.is_inside_tree():
+		RenderingServer.global_shader_parameter_set("hero_at", (hero as Node3D).global_position)      # (vfx_blend_unlit.gdshader)
 	Game.part("effect surfaces looked for", tf)
 	tf = Time.get_ticks_usec()
 	var eye: Camera3D = camera as Camera3D if camera is Camera3D else get_viewport().get_camera_3d()

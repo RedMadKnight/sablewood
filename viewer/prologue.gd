@@ -4161,7 +4161,13 @@ func _on_groups_wanted(groups: Array, waves: bool, again := false) -> void:
 					if (made as Array).is_empty() and not waves:
 						who.groups_missing(groups), waves, going):
 			return
-		await get_tree().process_frame
+		# (as Game.run_soon: looked at once a frame, the panels' readers were there first, and after a load the foes of the
+		# phase, an ambush, came 22 s late)
+		Game.wanted = true
+		if Game._busy:
+			await Game.first_turn
+		else:      # (kept for the ground: no job's end may come)
+			await get_tree().process_frame
 
 
 # Nothing that was read holds the groups: a marker set of no scene does, one the game's server puts down (0x1028ac18, the

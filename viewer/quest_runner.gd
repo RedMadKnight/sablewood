@@ -668,6 +668,8 @@ func _enter(uid: int) -> void:
 	_floored.clear()
 	var h := header()
 	print("quest: phase %d \"%s\"" % [uid, h])
+	if h != "" and not (h in _told):
+		_told.append(h)
 	var ts := Time.get_ticks_usec()
 	phase_changed.emit(uid, h)
 	_peace_over()
@@ -3922,14 +3924,9 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 					var sa := _one_who_speaks(speaker_sno)
 					if not sa.is_empty():
 						at = sa.node
-						# the name of the one who speaks: the scene actor's, its "Alt" text when it has
-						# one (ours: when the game turns from Alt to Name is not known; the stocks'
-						# monk is "Majaczący Człowiek" by Alt on the game's screen of this talk)
-						for label in ["Alt", "Name"]:
-							var nm: String = GameText.plain(_name_text(int(sa.actor), label))
-							if nm != "":
-								who = nm
-								break
+						var nm := _called(GameText.plain(_name_text(int(sa.actor), "Name")), GameText.plain(_name_text(int(sa.actor), "Alt")))
+						if nm != "":
+							who = nm
 						_acts(sa, lset, acts, cast, panel, turned)
 				if speaker == "Player":
 					_acts({}, lset, acts, cast, panel, turned)
@@ -4532,6 +4529,46 @@ func _line_text(t: Dictionary, node: int, player: bool) -> String:
 		if t.has(k):
 			return String(t[k])
 	return ""
+
+
+# The name of one who has two ("Name" and "Alt", 49 people: Eru is "Dziwak" by Alt, Meshif "Dziwny Starzec", the stocks'
+# monk "Majaczący Człowiek" as on the game's screen of his talk). No record looked at says when the game turns from one to
+# the other. OURS: Alt, till the words of a quest the hero was shown name him; the one they named last. Kept in the book.
+func _called(name: String, alt: String) -> String:
+	if alt == "" or alt == name:
+		return name
+	if name == "":
+		return alt
+	var by: String = named_last(_told, name, alt)
+	var key := name + "|" + alt
+	if by != "":
+		(book.get_or_add("named", {}) as Dictionary)[key] = by
+	else:
+		by = String(book.get("named", {}).get(key, alt))
+	return by
+
+
+var _told: Array = []      # the words of the quest's phases as they were shown, the last one last
+
+static func named_last(told: Array, name: String, alt: String) -> String:
+	for i in range(told.size() - 1, -1, -1):
+		var other := names_him(String(told[i]), alt)
+		if names_him(String(told[i]), name):
+			return name if not other else ""
+		if other:
+			return alt
+	return ""
+
+
+# Whether `text` has the name, in whatever case it stands: each word of it begins alike but for its last two letters
+# (three of a long one; three stay at the least, and a name of three letters whole).
+static func names_him(text: String, name: String) -> bool:
+	var words := text.to_lower().replace(",", " ").replace(".", " ").replace("\"", " ").replace("”", " ").replace("„", " ").replace(":", " ").split(" ", false)
+	for part in name.to_lower().split(" ", false):
+		var stem := part.left(maxi(3, part.length() - (2 if part.length() < 7 else 3)))
+		if not Array(words).any(func(w): return w == part if part.length() <= 3 else String(w).begins_with(stem)):
+			return false
+	return name != ""
 
 
 func _speaker_name(sno: int, fallback: String) -> String:

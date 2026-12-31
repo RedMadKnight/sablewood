@@ -585,6 +585,9 @@ func _work(_dt: float) -> void:
 		for a in (combat.fighters() if combat != null and combat.has_method("fighters") and combat.get("ambient") != null else all):
 			if a.has("fight") and int(a.get("actor", -1)) > 0 and is_instance_valid(a.get("node")) and (a.node as Node3D).position.distance_to(hero.position) <= NO_RANGE:
 				_follow(a.node, a.get("player"), int(a.actor), false, String(a.get("death_key", "")))
+				if int(a.get("winced", 0)) != int(a.get("winced_heard", 0)):      # (a clip over the one that plays: combat.gd react)
+					a["winced_heard"] = a.winced
+					_pass(a.node, data_of(int(a.actor)), int(a.actor), false, "flinch", "flinch", -0.001, INF)
 		# a blow of the hero's that landed (ambient.gd hurt: last_hit, last_hit_at)
 		var at := float(ambient.get("last_hit_at")) if "last_hit_at" in ambient else 0.0
 		if at != _hit_seen:
@@ -624,7 +627,12 @@ func _follow(node: Node3D, pl, actor: int, own: bool, death_key := "") -> void:
 	if report and playing == "death" and was < 0.0 and not _said.has("death %d %s" % [actor, events_of]):
 		_said["death %d %s" % [actor, events_of]] = true   # (each sound is told once: this says which clip's events a death took)
 		print("clip sound: the death of %d takes the events of \"%s\": %d events" % [actor, events_of, ((d.clips as Dictionary).get(events_of, []) as Array).size()])
-	for e in (d.clips as Dictionary).get(events_of, []):
+	_pass(node, d, actor, own, events_of, playing, was, pos)
+
+
+# The events of the clip `events_of` between two of its moments.
+func _pass(node: Node3D, d: Dictionary, actor: int, own: bool, events_of: String, playing: String, was: float, pos: float) -> void:
+	for e in (d.get("clips", {}) as Dictionary).get(events_of, []):
 		var t := float(e.t)
 		if not ((t > was and t <= pos) if pos >= was else (t > was or t <= pos)):
 			continue

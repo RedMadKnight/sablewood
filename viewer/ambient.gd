@@ -188,7 +188,7 @@ func add(items: Array) -> Dictionary:
 # (combat.gd clip_slots); "attack1", "attack2"...: its further attacks (combat.gd monster().attacks' "slot"), "..._1_loop",
 # "..._2" the further phases of one; "enter": the clip one called in a fight comes in by (scenes.gd place_actors).
 static func is_clip(k: String) -> bool:
-	return k in ["idle", "walk", "run", "sprint", "ready", "open", "death", "hit", "stunned", "talk", "enter"] or k.begins_with("attack")
+	return k in ["idle", "walk", "run", "sprint", "ready", "open", "death", "hit", "flinch", "stunned", "talk", "enter"] or k.begins_with("attack")
 
 
 static func looped(anim: Animation, k: String) -> Animation:
@@ -432,7 +432,8 @@ func operate(a: Dictionary) -> bool:
 
 # How near the hero uses an actor (centre to centre): a person's flNPCInteractDistance
 # (ActorDefinition.ptNPCData / ptMonsterData; 2.5 m on Oswen and Vani). A gizmo has none (a door's
-# flOperationRadius is 0): ours, GIZMO_REACH past its body.
+# flOperationRadius is 0): ours, GIZMO_REACH from its body to his (without his own the clue of 1478572, phase 79, was out of
+# reach by 7 cm where the ground ends before it).
 const GIZMO_REACH := 1.2
 const SPOT_NEAR := 0.3
 var devices = null       # devices.gd (the play scene sets it)
@@ -448,7 +449,11 @@ func interact_distance(a: Dictionary) -> float:
 	var f := _facts(int(a.get("actor", -1)))
 	var d := float(f.reach)
 	# (a place of use, set_spot_things, has no body of its own: that of the actor it is for)
-	return d if d > 0.0 else (maxf(float(f.radius), 0.0) if a.has("spot") else float(a.radius)) + GIZMO_REACH
+	return d if d > 0.0 else (maxf(float(f.radius), 0.0) if a.has("spot") else float(a.radius)) + GIZMO_REACH + _his_radius()
+
+
+func _his_radius() -> float:
+	return float(hero.get("radius")) if hero != null and is_instance_valid(hero) and hero.get("radius") != null else 0.45
 
 
 # Whether one can interact with the actor now: a closed door the player may operate, or an actor
@@ -639,7 +644,7 @@ func _in_reach(p: Vector3) -> Array:
 				by_kind[kind] = devices.reach(a) if devices != null and devices.handles(a) else float(_facts(kind).reach)
 			r = by_kind[kind]
 			if r <= 0.0 and not (devices != null and devices.handles(a)):
-				r = float(a.radius) + GIZMO_REACH      # (as interact_distance has it)
+				r = float(a.radius) + GIZMO_REACH + _his_radius()      # (as interact_distance has it)
 		_reach_most = maxf(_reach_most, r)
 		if d <= r + REACH_MARGIN:
 			_reached.append(a)

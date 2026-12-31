@@ -449,7 +449,7 @@ func _go_first(view, r, actor: int, f: Dictionary, mk: String) -> bool:
 		f["trail_to"] = mk
 		f["trail"] = PackedVector3Array()
 	var lead := ahead(f, node.position, (view.hero as Node3D).position, at)
-	f["behind"] = lead < Rules.num("followers.leads_by", 2.0)
+	f["behind"] = not is_first(lead)
 	# a gate that is still shut, or is only just opening, between him and the place: he waits, and the hero with him
 	if among(view, "doors", func(o): return o.get("door", false)).any(func(d): return d.get("door", false) and (d.get("kept", false) or d.get("opening", false)) and is_instance_valid(d.get("node")) \
 			and _between((d.node as Node3D).position, node.position, at)):
@@ -458,7 +458,7 @@ func _go_first(view, r, actor: int, f: Dictionary, mk: String) -> bool:
 		f["behind"] = true
 		return true
 	var gap := node.position.distance_to(view.hero.position)
-	if gap > Rules.num("followers.waits", 12.0) and lead > 0.0:
+	if gap > Rules.num("followers.waits", 12.0) and is_first(lead):
 		a.path_i = (a.path as PackedVector3Array).size()      # he waits
 		r.walking_there[actor] = true
 		return true
@@ -478,6 +478,12 @@ func _go_first(view, r, actor: int, f: Dictionary, mk: String) -> bool:
 		print("followers: actor %d goes first, to %s" % [actor, mk])
 	r.walking_there[actor] = true
 	return true
+
+
+# Whether one so many metres ahead is before the hero: then the hero goes on, and he may wait; else he goes on and the hero
+# waits. One measure for both: with two, one 1.4 m ahead and 40 m off waited for a hero who waited for him (1901539 phase 7).
+static func is_first(lead: float) -> bool:
+	return lead >= Rules.num("followers.leads_by", 2.0)
 
 
 # How many metres one who goes first is ahead of the hero, below 0 behind him: along the way he has gone (f.trail, a point

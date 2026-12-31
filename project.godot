@@ -24,6 +24,13 @@ window/size/viewport_height=860
 
 Game="*res://viewer/game.gd"
 
+[shader_globals]
+
+hero_at={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+
 [physics]
 
 ; the engine's own solver throws bodies with the records' joints apart (viewer/ragdoll.gd, docs/10 "How a body falls")
