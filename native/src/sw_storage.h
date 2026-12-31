@@ -350,6 +350,7 @@ public:
 	bool has_mark_or_ground(int appearance);
 	bool has_faded_surface(int appearance);
 	bool has_named_glow(int appearance);
+	bool has_day_glow(int appearance);
 	Dictionary vat_tracks(int appearance, int look, float fps, int keys);  // docs/10_actors.md M18c
 
 protected:

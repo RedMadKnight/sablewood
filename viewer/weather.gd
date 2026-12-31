@@ -17,6 +17,7 @@ extends RefCounted
 
 const HeightFogShader = preload("res://viewer/height_fog.gdshader")
 const Rules = preload("res://viewer/rules.gd")
+const DayGlow = preload("res://viewer/day_glow.gd")
 const Reading = preload("res://viewer/reading.gd")
 static var HEIGHT_FOG_FALLOFF: float = Rules.num("weather.height_fog_falloff", 100.0)   # ours (rule weather.height_fog_falloff): m over which the fog thins to 1/e (the weather has no such value)
 # Ours (tuned by eye on frames of the game's own cutscene, 2026-12-20): sun energy = 0.6 * intensity / 150
@@ -302,6 +303,7 @@ static func apply(v, w: Dictionary, fogs: Dictionary) -> void:
 	if v.has_method("set_particle_light"):
 		# play's values are already in stops of the exposure (read)
 		v.set_particle_light(0.0 if float(w.get("tod", -1.0)) >= 0.0 else float(w.get("exposure", 0.0)), float(w.sun_intensity))
+	DayGlow.set_time(float(w.get("tod", -1.0)))
 	if v.get("lamps") != null:   # the lights placed in the world
 		v.lamps.set_weather(float(w.get("exposure", 0.0)), float(w.get("tod", -1.0)))
 	sun.visible = bool(w.sun)

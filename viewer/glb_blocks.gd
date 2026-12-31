@@ -11,6 +11,7 @@ extends GLTFDocumentExtension
 # it flickers from afar. The others keep theirs by the rule memory.model_mips (a third more memory).
 
 const Rules = preload("res://viewer/rules.gd")
+const DayGlow = preload("res://viewer/day_glow.gd")
 const MIME := "image/x-sablewood-blocks"
 const FORMATS := {1: Image.FORMAT_DXT1, 2: Image.FORMAT_DXT3, 3: Image.FORMAT_DXT5, 4: Image.FORMAT_RGTC_R, 5: Image.FORMAT_RGTC_RG, 7: Image.FORMAT_BPTC_RGBA}
 
@@ -58,6 +59,9 @@ func _import_post_parse(state: GLTFState) -> Error:
 		# a fog shows its record's share of its picture (docs/07 A9q, HYPOTHESIS)
 		if m != null and all[i].get("extras") is Dictionary and all[i].extras.has("sw_alpha") and Rules.flag("effects.fog_alpha", true):
 			m.albedo_color.a *= float(all[i].extras.sw_alpha)
+		# a light that goes by the time of day (docs/07 A9w)
+		if m != null and all[i].get("extras") is Dictionary and all[i].extras.get("sw_day") is Array:
+			DayGlow.add(m, all[i].extras.sw_day)
 		if not maps is Dictionary or m == null:
 			continue
 		if maps.has("rough"):

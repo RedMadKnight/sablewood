@@ -75,6 +75,7 @@ struct DrawMaterial {
 	bool never_drawn = false;  // A9h: bit 8 of the record's dwFlags
 	bool bare = false;       // A9j: the record names no texture in any slot
 	float uv_scale = 1;      // A9g: tiling of the colour texture (KHR_texture_transform), 1 for none
+	std::vector<float> by_day;   // A9w: emissive_factor at each hour from midnight, 24 times three; empty when it stays
 	float soft_near = 0;     // A9p: metres over what lies under it in which it fades out, 0 for none
 	bool by_vertex = false;  // A9q: see-through as an effect or a fog is, whose vertices say how much of it shows
 	float shown = -1;        // A9q: a fog's "Alpha Brightness Global", -1 where the record names none
@@ -100,6 +101,8 @@ float shown_of(const MaterialParams &mp);
 bool has_faded_surface(SnoStore &st, const TypeDefs &defs, int32_t id);
 // Whether a model has a glow whose strength stands under the scenery's name (A9k), which an earlier version did not read.
 bool has_named_glow(SnoStore &st, const TypeDefs &defs, int32_t id);
+// A9w: whether a surface's light goes by the time of day, or is a window's with a mask of its panes.
+bool has_day_glow(SnoStore &st, const TypeDefs &defs, int32_t id);
 // A9h. A whole appearance that only blocks light ("ShadowBlocker_...", "Ambient_Light_Blocker...").
 bool is_shadow_blocker(const std::string &appearance_name);
 

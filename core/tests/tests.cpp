@@ -752,6 +752,16 @@ static void test_appearance() {
 	shell.own_color = true;
 	CHECK(!game::is_effect_overlay(shell));
 	{
+		// A9w: a window's light by the time of day; a curve that ends at noon goes back in the afternoon.
+		game::MaterialParams mp;
+		mp.value_names[5] = "emissive multiplier", mp.scalars[5] = 6.4f;
+		mp.by_day[5] = {{0.f, {0.4f, 0, 0, 1}}, {0.2f, {0.4f, 0, 0, 1}}, {0.3f, {0, 0, 0, 1}}, {0.7f, {0, 0, 0, 1}}, {0.8f, {0.4f, 0, 0, 1}}, {1.f, {0.4f, 0, 0, 1}}};
+		CHECK(std::abs(game::emissive_factor(mp.at(0))[0] - 0.4f) < 1e-5f && std::abs(game::emissive_factor(mp.at(0.25f))[0] - 0.2f) < 1e-5f);
+		CHECK(game::emissive_factor(mp.at(0.5f))[0] == 0 && std::abs(game::emissive_factor(mp.at(0.95f))[0] - 0.4f) < 1e-5f);
+		mp.by_day[5] = {{0.f, {0, 0, 0, 1}}, {0.5f, {1, 0, 0, 1}}};
+		CHECK(std::abs(game::emissive_factor(mp.at(0.75f))[0] - 0.5f) < 1e-5f && mp.at(1).scalars[5] == 0);
+	}
+	{
 		// A9i, A9j: a crystal's grey mask and an empty shell.
 		game::MaterialParams mp;
 		mp.shader_name = "hero_opaque_alphatest_cloth";

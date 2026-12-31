@@ -190,6 +190,7 @@ const int32_t SLOT_EFFECT_NOISE1 = 97, SLOT_EFFECT_NOISE1B = 94, SLOT_EFFECT_NOI
 
 // A8. A material's shader and run-time values (tUberMaterial): the shader map SNO (group 56?) and
 // named values, each a SNO of MaterialValue (the name says what it is): scalars and RGBA vectors.
+const uint32_t MATERIAL_BY_DAY = 0x1000;   // A9w (HYPOTHESIS): MaterialDefinition.dwFlags, its curves are read at the time of day
 struct MaterialParams {
 	uint32_t flags = 0;
 	int32_t shader = -1;
@@ -198,6 +199,9 @@ struct MaterialParams {
 	std::map<int32_t, float> scalars;                 // MaterialValue SNO -> value
 	std::map<int32_t, std::array<float, 4>> vectors;  // MaterialValue SNO -> RGBA
 	std::map<int32_t, std::string> value_names;       // MaterialValue SNO -> name, when named
+	// A9w. The values that go by the time of day: MaterialValue SNO -> keys (time from midnight 0-1; value or RGBA).
+	std::map<int32_t, std::vector<std::pair<float, std::array<float, 4>>>> by_day;
+	MaterialParams at(float tod) const;               // the same with those values as they are at that time
 	int32_t texture(int32_t slot) const;              // the texture SNO in `slot`, or -1
 	const std::array<float, 4> *vector(int32_t value) const;
 };
@@ -214,7 +218,7 @@ int32_t shader_of_map(const json::Value &shader_map_record);
 
 // MaterialValue SNOs used by the viewer (names from the records, A8).
 const int32_t MV_HAIR_ROOT = 312177, MV_HAIR_MID = 860736, MV_HAIR_TIP = 312178;
-const int32_t SLOT_HAIR_ALPHA = 19, SLOT_HAIR_GRADIENT = 96, SLOT_ROUGHNESS = 62, SLOT_METALNESS = 63, SLOT_AO = 81, SLOT_EMISSIVE = 86, SLOT_EMISSIVE_GRADIENT = 89;
+const int32_t SLOT_HAIR_ALPHA = 19, SLOT_HAIR_GRADIENT = 96, SLOT_ROUGHNESS = 62, SLOT_METALNESS = 63, SLOT_AO = 81, SLOT_EMISSIVE = 86, SLOT_EMISSIVE_GRADIENT = 89, SLOT_GLASS_MASK = 108;
 const int32_t MV_COLOR_GLOBAL_TINT = 151905;
 // A9i. A crystal material: its shader map's name says "crystal", or it lists the value "Crystal
 // Mask Bias" (a cloth twin of a crystal material: druM_stor199_TRS_cloth_mat) under a shader that

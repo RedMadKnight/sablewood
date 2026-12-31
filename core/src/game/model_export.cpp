@@ -313,6 +313,13 @@ Bytes export_glb(const Appearance &a, const std::vector<Mesh> &meshes, const std
 				if (!ex) m.fields.emplace_back("extras", json::make_object()), ex = &m.fields.back().second;
 				ex->fields.emplace_back(w.first, json::make_number(w.second));
 			}
+			if (!dm.by_day.empty()) {   // A9w
+				json::Value *ex = nullptr;
+				for (auto &f : m.fields)
+					if (f.first == "extras") ex = &f.second;
+				if (!ex) m.fields.emplace_back("extras", json::make_object()), ex = &m.fields.back().second;
+				ex->fields.emplace_back("sw_day", num_array(dm.by_day.data(), int(dm.by_day.size())));
+			}
 			if (dm.double_sided) m.fields.emplace_back("doubleSided", json::make_bool(true));
 			if (dm.unlit) {
 				json::Value ext = json::make_object();
@@ -943,6 +950,18 @@ std::array<float, 3> emissive_factor(const MaterialParams &mp) {
 	return f;
 }
 
+static bool is_glass(const std::string &shader) { return shader.find("glass") != std::string::npos; }
+
+static bool light_goes_by_day(const MaterialParams &mp) {
+	for (auto &kv : mp.by_day) {
+		auto n = mp.value_names.find(kv.first);
+		if (n != mp.value_names.end() && (n->second == "emissive multiplier" || n->second == "emissive color" ||
+				n->second == "Emissive Texture Multiplier" || n->second == "Env Emissive Multiplier"))
+			return true;
+	}
+	return false;
+}
+
 bool has_emissive_source(const MaterialParams &mp) {
 	if (mp.texture(SLOT_LAYER1_COLOR) <= 0) return false;
 	for (auto &kv : mp.value_names)
@@ -1391,13 +1410,28 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 		// A9k: a light whose record says 0 is none (the spider hosts' slot 86 is their skin's translucency).
 		if (!d.effect) {
 			auto f = emissive_factor(mp);
+			if (light_goes_by_day(mp)) {   // A9w
+				f = {0, 0, 0};
+				for (int h = 0; h < 24; ++h) {
+					auto at = emissive_factor(mp.at(h / 24.f));
+					for (int k = 0; k < 3; ++k) d.by_day.push_back(at[k]), f[k] = std::max(f[k], at[k]);
+				}
+			}
 			any = any && std::max({f[0], f[1], f[2]}) > 0;
+			if (!any) d.by_day.clear();
 		}
 		if (any && !(is_crystal_material(mp) && is_grey(*e))) {
 			d.emissive = std::move(*e);
 			// The effects' shaders (vfx_) count their light in another measure: left as they were.
 			if (!d.effect) {
-				d.emissive_factor = emissive_factor(mp);
+				d.emissive_factor = d.by_day.empty() ? emissive_factor(mp) : std::array<float, 3>{d.by_day[0], d.by_day[1], d.by_day[2]};
+				// A9w (HYPOTHESIS): a window's slot 108 says where its panes let the light through (the lead between them does not)
+				if (is_glass(d.shader))
+					if (auto c = texture_rgba(st, defs, mp.texture(SLOT_GLASS_MASK))) {
+						// (the finer of the two gives the picture its size: slot 86 is a few pixels of white)
+						if (c->width > d.emissive.width) std::swap(*c, d.emissive);
+						color_emissive(d.emissive, *c, 1, 1);
+					}
 				if (has_emissive_source(mp))
 					for (auto &t : mp.textures)
 						if (t.slot == SLOT_LAYER1_COLOR && t.texture > 0) {
@@ -1480,6 +1514,30 @@ bool has_named_glow(SnoStore &st, const TypeDefs &defs, int32_t id) {
 					};
 					auto mp = material_params(rr.read_record(*rec, st.record_format_hash(l.material)));
 					if (mp.texture(SLOT_EMISSIVE) > 0 && named_scalar(mp, "Env Emissive Multiplier", 1) != 1) return true;
+				}
+			} catch (const std::exception &) {
+				// (not stored here or unreadable: nothing is made of it)
+			}
+		}
+	return false;
+}
+
+bool has_day_glow(SnoStore &st, const TypeDefs &defs, int32_t id) {
+	Bytes payload;
+	Appearance a = load_appearance(st, defs, id, payload);
+	std::set<int32_t> seen;
+	for (auto &part : a.materials)
+		for (auto &l : part.looks) {
+			if (l.material <= 0 || !seen.insert(l.material).second) continue;
+			try {
+				if (auto rec = st.record(l.material)) {
+					RecordReader rr(defs);
+					rr.sno_name = [&](int32_t n) {
+						auto e = st.toc().by_id(n);
+						return e ? e->name : std::string();
+					};
+					auto mp = material_params(rr.read_record(*rec, st.record_format_hash(l.material)));
+					if (mp.texture(SLOT_EMISSIVE) > 0 && (light_goes_by_day(mp) || (is_glass(mp.shader_name) && mp.texture(SLOT_GLASS_MASK) > 0))) return true;
 				}
 			} catch (const std::exception &) {
 				// (not stored here or unreadable: nothing is made of it)

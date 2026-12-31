@@ -493,10 +493,47 @@ MaterialParams material_params(const Value &r) {
 				} else if (!vector) {
 					p.scalars[id] = float(v->num);
 				}
+				// A9w: the curve the value names, of a material that goes by the clock
+				auto gi = tv->find("nPathValGraphIndex");
+				const auto &graphs = arr(rt, vector ? "arMaterialVectorGraphs" : "arMaterialScalarGraphs").items;
+				if (!(p.flags & MATERIAL_BY_DAY) || !gi || gi->as_int(-1) < 0 || size_t(gi->as_int(-1)) >= graphs.size()) continue;
+				auto curve = graphs[size_t(gi->as_int(-1))].find("pathValGraph");
+				if (!curve) continue;
+				std::vector<std::pair<float, std::array<float, 4>>> keys;
+				for (auto &n : arr(*curve, "ptArrayNodes").items) {
+					auto t = n.find("tTime"), least = n.find("tValueMin");
+					if (!t || !least) continue;
+					std::array<float, 4> c{0, 0, 0, 1};
+					if (vector && least->is_array())
+						for (size_t k = 0; k < 4 && k < least->items.size(); ++k) c[k] = float(least->items[k].num);
+					else if (!vector) c[0] = float(least->num);
+					else continue;
+					keys.push_back({float(t->num), c});
+				}
+				if (!keys.empty()) p.by_day[id] = std::move(keys);
 			}
 		};
 		take("arMaterialScalarValues", false);
 		take("arMaterialVectorValues", true);
+	}
+	return p;
+}
+
+MaterialParams MaterialParams::at(float tod) const {
+	MaterialParams p = *this;
+	for (auto &kv : by_day) {
+		const auto &k = kv.second;
+		// (a curve whose last key stands before the evening goes back in the afternoon as it came: W7, viewer/lamps.gd day_time)
+		const float t = tod > 0.5f && k.back().first < 0.6f ? 1 - tod : tod;
+		std::array<float, 4> v = k.front().second;
+		for (size_t i = 0; i < k.size() && t > k[i].first; ++i) {
+			v = k[i].second;
+			if (i + 1 == k.size()) break;
+			const float span = k[i + 1].first - k[i].first, s = span > 1e-5f ? std::clamp((t - k[i].first) / span, 0.f, 1.f) : 1;
+			for (int c = 0; c < 4; ++c) v[c] += (k[i + 1].second[c] - v[c]) * s;
+		}
+		if (vectors.count(kv.first)) p.vectors[kv.first] = v;
+		else p.scalars[kv.first] = v[0];
 	}
 	return p;
 }
