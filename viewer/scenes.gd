@@ -2496,6 +2496,9 @@ func _process(delta: float) -> void:
 		if devices != null:
 			devices.barriers.tick(self, delta, func(c): return Game.storage.condition_holds(c))
 			combat.also_seen = devices.barriers.bodies()
+	if combat != null and is_instance_valid(ambient):
+		step_looks.tick(Game, delta)
+		combat.steps_seen = step_looks.bodies()
 	tf = Game.part("the walk and the fight", tf)
 	if hero != null and world != null:
 		_cut_tick(delta)
@@ -3552,6 +3555,13 @@ func spawn_particle(particle_sno: int, at: Vector3, into: Node3D) -> bool:
 	if e != null:
 		into.add_child(e)
 	return false
+
+
+# A foot came down (step_sound.gd the hero's, clip_sound.gd another's): what the ground shows of it.
+var step_looks := preload("res://viewer/step_looks.gd").new()
+func _stepped(node: Node3D, actor: int, side: int, surface: int) -> void:
+	if hero != null and is_instance_valid(hero) and is_instance_valid(ambient):
+		step_looks.step(self, ambient, node, actor, side, surface, (hero as Node3D).position)
 
 
 # The weather's own particles (weather.gd: the blizzard's flakes, the flurries), kept around the
@@ -7512,10 +7522,12 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 		step_sound = StepSound.new()
 		add_child(step_sound)
 		step_sound.setup(Game.storage, hero, layouts[0].step_sound, area_sound)
+		step_sound.stepped.connect(_stepped)
 		# the sounds of the clips the hero and the monsters play, and of blows (clip_sound.gd)
 		clip_sound = ClipSound.new()
 		clip_sound.run_async = Game.run
 		add_child(clip_sound)
+		clip_sound.stepped.connect(_stepped)
 		var hero_anims := {}
 		for cn in layouts[0].step_sound.get("clips", {}):
 			hero_anims[cn] = int(layouts[0].step_sound.clips[cn].anim)

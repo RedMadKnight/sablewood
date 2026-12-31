@@ -70,6 +70,7 @@ static var NO_RANGE: float = Rules.num("sound.clip_no_range", 40.0)  # m: the re
 
 var storage                      # SwStorage
 var run_async := Callable()      # as Game.run(work, done) -> bool
+signal stepped(node: Node3D, actor: int, side: int, surface: int)      # (step_looks.gd)
 var area = null                  # area_sound.gd: the sounds' streams, the ground's surface
 var hero: Node3D = null
 var ambient = null               # ambient.gd: `actors` [{node, player, actor, dead ...}], last_hit, last_hit_at
@@ -170,6 +171,7 @@ static func _group_events(p_storage, group: int, t0: float, depth: int, out: Arr
 				"TriggerEventFootstep":
 					e.kind = "step"
 					e.table = _sno(ev.get("snoFootstepSoundTable"))
+					e["side"] = int(ev.get("eFootstepSide", 0))
 				"TriggerEventMusic":            # snoMusic (MusicDefinition): area_sound.gd play_music_event
 					e.kind = "music"
 					e.sound = _sno(ev.get("snoMusic"))
@@ -655,6 +657,8 @@ func _pass(node: Node3D, d: Dictionary, actor: int, own: bool, events_of: String
 		if String(e.kind) == "state":
 			area.set_audio_state(int(e.tag), int(e.sound))
 			continue
+		if String(e.kind) == "step":
+			stepped.emit(node, actor, int(e.get("side", 0)), surface)
 		var sound := event_sound(d, e, own, surface)
 		if sound > 0:
 			_play(sound, node.position, "%s of %d in clip \"%s\"" % [e.kind, actor, playing])

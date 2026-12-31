@@ -4556,6 +4556,12 @@ func _way_wanted_since(w: int) -> bool:
 	return w > 0 and w == runner.world_ahead() and w != _ahead_first
 
 
+# OURS: whether a blow, a dodge or a foe he runs at has brought the hero where he is, not the wish to leave.
+func _in_the_fray() -> bool:
+	var h = view.hero
+	return float(h.evading) > 0.0 or float(h.attacking) > 0.0 or h.attack_target != null
+
+
 # OURS: whether the hero only goes past a way into another world: his own way leads on, and ends out of its reach.
 func _passes_by(at: Vector3) -> bool:
 	var h = view.hero
@@ -4626,6 +4632,8 @@ func _world_watch(dt: float) -> void:
 		elif _inner_end(way) != Vector3.INF:
 			if _way_out_armed and not runner.waits_for_use("%d:%d" % [int(way.get("set", -1)), int(way.get("id", -1))]):
 				_through_inner(way, "walked into")
+		elif int(way.world) != runner.world_ahead() and _in_the_fray():
+			_way_out_armed = false   # (he takes it once he has been out of its reach and walks in)
 		elif int(way.world) != runner.world_ahead() and _passes_by(way.position):
 			pass
 		elif (_way_out_armed or _way_wanted_since(int(way.world))) and int(way.world) != int(plan.get("world", -1)):

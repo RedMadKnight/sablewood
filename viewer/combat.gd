@@ -1495,6 +1495,7 @@ func _lay_on_hero(a: Dictionary, atk: Dictionary, level: int, state: Dictionary)
 
 
 # The bodies with states show them (state_looks.gd).
+var steps_seen := []     # what steps raise (step_looks.gd bodies(), by scenes.gd)
 var also_seen := []      # others whose effects it draws: the barriers that stand (scenes.gd)
 # The actors a frame of the fight has anything to do with: the monsters, those not known yet and those with a state on them.
 # A town's people are none of these, and all of them were gone through twice a frame. Chosen anew every FIGHTERS_EACH s
@@ -1546,7 +1547,7 @@ func _look(dt: float) -> void:
 				_stand(a)
 			bodies.append([a, a.node, int(a.get("actor", -1)), false, float(a.get("radius", 0.45))])
 	var fallen: Array = ambient.ground.bodies() if "ground" in ambient and ambient.ground != null and is_instance_valid(ambient.ground) else []
-	looks.tick(ambient, also_seen + bodies + missiles.bodies() + fallen, dt)
+	looks.tick(ambient, also_seen + bodies + missiles.bodies() + fallen + steps_seen, dt)
 	_expect_in -= dt
 	if _expect_in <= 0.0:
 		_expect_in = 1.0

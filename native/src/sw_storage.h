@@ -91,6 +91,7 @@ public:
 	PackedStringArray list(const String &prefix, int limit) const;
 	bool has(const String &path) const;
 	PackedByteArray read(const String &path);
+	PackedByteArray payload(int id);  // a record's payload, its own or the shared one it stands for
 	// CoreTOC: {group: count}, and the entries of one group as [{"id", "name"}]
 	Dictionary toc_groups();
 	Array toc_entries(int group);

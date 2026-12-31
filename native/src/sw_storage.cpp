@@ -201,6 +201,21 @@ PackedStringArray SwStorage::list(const String &prefix, int limit) const {
 
 bool SwStorage::has(const String &path) const { return storage_ && storage_->exists(U(path)); }
 
+PackedByteArray SwStorage::payload(int id) {
+	PackedByteArray out;
+	if (!storage_ || !sno()) return out;
+	try {
+		if (auto b = sno()->try_read(sw::game::Part::Payload, id)) {
+			out.resize(int64_t(b->size()));
+			std::copy(b->begin(), b->end(), out.ptrw());
+		}
+		error_ = "";
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return out;
+}
+
 PackedByteArray SwStorage::read(const String &path) {
 	PackedByteArray out;
 	if (!storage_) return out;
@@ -3595,6 +3610,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("list", "prefix", "limit"), &SwStorage::list);
 	ClassDB::bind_method(D_METHOD("has", "path"), &SwStorage::has);
 	ClassDB::bind_method(D_METHOD("read", "path"), &SwStorage::read);
+	ClassDB::bind_method(D_METHOD("payload", "id"), &SwStorage::payload);
 	ClassDB::bind_method(D_METHOD("toc_groups"), &SwStorage::toc_groups);
 	ClassDB::bind_method(D_METHOD("toc_entries", "group"), &SwStorage::toc_entries);
 	ClassDB::bind_method(D_METHOD("records_asked"), &SwStorage::records_asked);

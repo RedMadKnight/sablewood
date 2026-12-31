@@ -109,3 +109,9 @@ Check: `check_body_events.gd`.
 
 - `TriggerEventConstantFlash`: a light round the body's edges for as long as the effect lasts (`rgbaColorAdd`, `flConstantFlashIntensity`, `flFresnelPower`, `flFresnelSlope`). In the aura groups of champions (2486963, blue) and elites (2484966, yellow) it is the one event of ten that is not muted. How the power and the slope shape it is a HYPOTHESIS.
 - `GlobalFlippyData` (1880866): flight time, beam by quality and tier, landing sound and the effect of the taking of a dropped thing (`viewer/ground_loot.gd`). That the seven places of `snoEffects` are tiers follows from their names: HYPOTHESIS. Not used yet: `arFlippyDefaultParticleSystems`, `tCurrencyConfiguration` (gold goes to the purse at once), the sounds of greater affixes.
+
+## Steps
+
+`viewer/step_looks.gd`: a clip's `TriggerEventFootstep` on a `SurfaceDefinition` starts `snoFootstepEffectLeft` / `Right` (dust, splashes, the print); `snoResidualFootstepParticleLeft` / `Right` (mud, snow, blood) go on for some steps on other ground (how many is ours); an actor's `ptMonsterData[0].snoFootsteps` names a `FootstepTableDefinition` with rows of his own. `eFootstepSide` 1 left, 2 right: HYPOTHESIS. Not used yet: `snoOverrideWhenWet` (nothing says yet when it rains), the drag, lift and trail effects, mounts' `arMountTypeFootsteps`.
+
+The surface under a foot is the scene appearance's `ptSurfaceGrid`. A dungeon's tile says `flGridSize` 96 though it is 32 m wide, so several tiles hold a point by it: the one whose grid covers the point is meant (`area_sound.gd locate`).

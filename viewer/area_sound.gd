@@ -283,7 +283,7 @@ static func _grid(g) -> Dictionary:
 #   arPrimitives)   +24 arPrimitives: offset, +28 its bytes (8 each: dwHeight BYTE at 0, snoSurface
 #   at 4)   +32 aabbBounds: centre, +44 half-size   +56 dwRows   +60 dwColumns
 # {"rows", "cols", "min": Vector2, "size": Vector2, "cells": bytes, "surfaces": PackedInt32Array}, or {}.
-# A scene whose payload is a shared one (CoreTOCSharedPayloadsMapping) is not found here: {}.
+# A scene's payload may be a shared one (CoreTOCSharedPayloadsMapping): SwStorage.payload finds it.
 static func surface_grid(p_storage, appearance: int) -> Dictionary:
 	if appearance <= 0:
 		return {}
@@ -296,10 +296,7 @@ static func surface_grid(p_storage, appearance: int) -> Dictionary:
 	var g = sd[0].get("ptSurfaceGrid")
 	if not (g is Dictionary) or int(g.get("external_size", 0)) < 64:
 		return {}
-	var path := "base/payload/%d" % appearance
-	if not p_storage.has(path):
-		return {}
-	var pl: PackedByteArray = p_storage.read(path)
+	var pl: PackedByteArray = p_storage.payload(appearance)
 	var at := int(g.get("external_offset", -1))
 	if at < 0 or at + 64 > pl.size():
 		return {}
@@ -453,15 +450,36 @@ func add(data: Dictionary) -> void:
 
 
 # The chunk a point is in: {"chunk", "local"}, or {}.
+# A dungeon's tile says flGridSize 96 as the world's chunks do, though it is 32 m wide (Teg_Savanna_CN00_05): several
+# hold the point by it, and the one whose ground (ptSurfaceGrid's box) is under it is meant.
 func locate(p: Vector3) -> Dictionary:
+	var first := {}
 	for e in chunks:
 		var g := float(e.grid_size)
 		if g <= 0.0:
 			continue
 		var l: Vector3 = (e.inv as Transform3D) * p
 		if l.x >= 0.0 and l.y >= 0.0 and l.x < g and l.y < g:
-			return {"chunk": e, "local": l}
-	return {}
+			if surface_in(e.surface, l) > 0:
+				return {"chunk": e, "local": l}
+			if first.is_empty():
+				first = {"chunk": e, "local": l}
+	return first
+
+
+# The surface of a chunk's grid at a place in its frame, or -1: outside it, or none there.
+static func surface_in(g: Dictionary, l: Vector3) -> int:
+	if g.is_empty():
+		return -1
+	var mn: Vector2 = g.min
+	var sz: Vector2 = g.size
+	var col := int(floor((l.x - mn.x) / sz.x * int(g.cols)))
+	var row := int(floor((l.y - mn.y) / sz.y * int(g.rows)))
+	if col < 0 or row < 0 or col >= int(g.cols) or row >= int(g.rows):
+		return -1
+	var prim := (g.cells as PackedByteArray).decode_u16((row * int(g.cols) + col) * 2)
+	var s: PackedInt32Array = g.surfaces
+	return s[prim] if prim < s.size() else -1
 
 
 static func _cell(grid: Dictionary, size: float, l: Vector3) -> int:
@@ -504,19 +522,7 @@ func area_at(p: Vector3) -> int:
 # The surface (SurfaceDefinition, group 43) of the ground at a point, or -1 (step_sound.gd).
 func surface_at(p: Vector3) -> int:
 	var at := locate(p)
-	if at.is_empty() or (at.chunk.surface as Dictionary).is_empty():
-		return -1
-	var g: Dictionary = at.chunk.surface
-	var l: Vector3 = at.local
-	var mn: Vector2 = g.min
-	var sz: Vector2 = g.size
-	var col := int(floor((l.x - mn.x) / sz.x * int(g.cols)))
-	var row := int(floor((l.y - mn.y) / sz.y * int(g.rows)))
-	if col < 0 or row < 0 or col >= int(g.cols) or row >= int(g.rows):
-		return -1
-	var prim := (g.cells as PackedByteArray).decode_u16((row * int(g.cols) + col) * 2)
-	var s: PackedInt32Array = g.surfaces
-	return s[prim] if prim < s.size() else -1
+	return surface_in(at.chunk.surface, at.local) if not at.is_empty() else -1
 
 
 # The weather of the inside the point is in (the snoname of the smallest MarkerWeatherVolumeData
