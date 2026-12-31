@@ -744,6 +744,8 @@ func _find_target(uid: int, led_to) -> void:
 				var mk := _marker_of(cb)
 				if mk == "":
 					mk = _foe_mark(cb)
+				if mk == "":
+					mk = _own_foe_mark(cb)
 				if mk != "" and markers.has(mk):
 					target_key = mk
 					target = markers[mk].position
@@ -1317,6 +1319,19 @@ func _foe_mark(cb: Dictionary) -> String:
 		if best == "" or hero.position.distance_squared_to(p) < hero.position.distance_squared_to(markers[best].position):
 			best = k
 	return best
+
+
+# The same for one no layer places, put down as the phase began (foe_stands): to be killed (0) or beaten (8). The hero may be
+# far off then: Taisa was at Elias's chamber 60 m ahead of him (567862 phase 28), and nothing said where to go.
+func _own_foe_mark(cb: Dictionary) -> String:
+	if not (int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [0, LIFE_WITHIN]) or hero == null or _of_player(cb):
+		return ""
+	var actor := _actor_of(cb)
+	var key := "own:%d" % actor
+	var amb = hero.get("ambient")
+	if actor <= 0 or not markers.has(key) or amb == null or not is_instance_valid(amb):
+		return ""
+	return key if amb.actors.any(func(a): return int(a.get("actor", -1)) == actor and not a.get("dead", false)) else ""
 
 
 # A foe that shuts a way has fallen: told before its kill is counted, so that the next phase knows.

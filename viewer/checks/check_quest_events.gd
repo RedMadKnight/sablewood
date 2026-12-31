@@ -281,6 +281,8 @@ func _life() -> void:
 	var a := _stand(p[2], 77, Vector3.ZERO)
 	_tick(p[0])
 	ok(p[0].current == 0 and is_equal_approx(a.life_floor, 50.0), "a boss at full life: no event, and he falls no lower than half")
+	p[0].foe_stands(77, Vector3(60, 0, 0))
+	ok(p[0].target_key == "own:77" and p[0].target == Vector3(60, 0, 0), "a boss put down far from the hero is where the phase leads (567862)")
 	a.life = 50.0
 	_tick(p[0])
 	ok(p[0].current == 1 and not a.has("life_floor"), "at half his life the phase goes on (8), and the floor is gone")
