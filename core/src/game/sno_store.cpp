@@ -101,6 +101,7 @@ std::vector<std::string> SnoStore::check_patches() {
 }
 
 std::optional<Bytes> SnoStore::record(int32_t id) {
+	if (id >= 0 && size_t(id) < ASKED_MOST) asked_[size_t(id)].store(1, std::memory_order_relaxed);
 	auto it = patches_.find(id);
 	if (it == patches_.end()) return own_record(id);
 	{

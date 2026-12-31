@@ -10,6 +10,8 @@ var every := 10.0
 var full_at := -1.0
 var _left := 0.0
 var _mats := {}
+var reads_to := ""   # --reads-to=<folder>: the ids of the game's records read so far, a file for each run (what of the game's files is in use)
+var _reads_file := ""
 const GROUPS := 14   # lines of groups printed
 
 
@@ -18,12 +20,23 @@ func _process(delta: float) -> void:
 	if _left > 0.0:
 		return
 	_left = every
+	_tell_reads()
 	var now := Time.get_ticks_msec() / 1000.0
 	var full := full_at < 0.0
 	if full_at > 0.0 and now >= full_at:
 		full = true
 		full_at = INF
 	report("", full)
+
+
+func _tell_reads() -> void:
+	if reads_to == "" or Game.storage == null or not Game.storage.has_method("records_asked"):
+		return
+	if _reads_file == "":
+		_reads_file = reads_to.path_join("reads_%s.txt" % Time.get_datetime_string_from_system().replace(":", "").replace("-", ""))
+	var f := FileAccess.open(_reads_file, FileAccess.WRITE)
+	if f != null:
+		f.store_string(" ".join(Array(Game.storage.records_asked()).map(func(i): return str(i))))
 
 
 func report(tag: String, full := true) -> void:
