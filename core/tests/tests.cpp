@@ -1104,7 +1104,26 @@ static void test_scenes() {
 		auto &l = ll.lights[0];
 		CHECK(l.type == 2 && l.radius == 13 && l.intensity == 150 && std::abs(l.falloff - 0.4f) < 1e-6f && l.position[2] == 5);
 		CHECK(l.color[0] == 1 && std::abs(l.color[1] - 0.2f) < 1e-6f && l.color[2] == 0 && l.sno == 44410);
+		CHECK(!l.by_day && l.intensities.empty() && l.colors.empty());   // one key each: nothing changes
 	}
+
+	// W7b: the curves that change, their time and what it is the time of.
+	std::string lc = R"({"tMarkerSet":[{"eType":0,"snoname":{"sno":1,"group":23},"transform":{"q":{"x":0,"y":0,"z":0,"w":1},"wp":[0,0,0]},"vecScale":[1,1,1],)"
+					 R"("ptBase":[{"__type":"MarkerLightData","tInstanceData":{"eType":1,"dwFlags":6145,"nSystemDuration":3,"tStateA":{"pathIntensity":{)"
+					 R"("tHeader":{"tLoopPointStart":0,"tLoopPointEnd":0.9},"ptArrayNodes":[{"tValueMin":40,"tTime":0.25},{"tValueMin":130,"tTime":0.75}]},)"
+					 R"("pathColor":{"ptArrayNodes":[{"tValueMin":[255,0,0,255],"tTime":0},{"tValueMin":[0,0,255,255],"tTime":1}]}}}}]}],"ptChunks":[]})";
+	auto lit_of = [&] {
+		game::SceneLayout x;
+		game::add_marker_set(x, 14, json::parse(lc.c_str(), lc.size()), nullptr);
+		return x.lights.empty() ? game::SceneLight() : x.lights[0];
+	};
+	auto lit = lit_of();
+	CHECK(lit.by_day && lit.period == 3 && std::abs(lit.loop[1] - 0.9f) < 1e-6f && lit.intensity == 40);
+	CHECK(lit.intensities.size() == 2 && lit.intensities[1][0] == 0.75f && lit.intensities[1][1] == 130);
+	CHECK(lit.colors.size() == 2 && lit.colors[0][1] == 1 && lit.colors[1][3] == 1);
+	lc.replace(lc.find("130"), 3, "40"), lc.replace(lc.find("6145"), 4, "2049");
+	lit = lit_of();
+	CHECK(!lit.by_day && lit.period == 3 && lit.intensities.empty());   // two keys of one value change nothing
 
 	// W4: one line, one section of 2x2 cells, atlas 8x8 texels at payload 0, border 4: raw = 100 (x + y).
 	Bytes payload(8 * 8 * 4, 0);

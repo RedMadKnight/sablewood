@@ -2030,34 +2030,6 @@ static func _layer_info(id: int, st) -> Dictionary:
 	return out
 
 
-# W7: point and spot lights. The game's intensity scale is not known; energy = intensity / 50,
-# clamped, is our choice. Spots shine along the marker's local +Z (W7a); Godot's along -Z.
-func _light(l: Dictionary) -> Light3D:
-	var t := int(l.type)
-	var node: Light3D
-	if t == 1:
-		var o := OmniLight3D.new()
-		o.omni_range = maxf(float(l.radius), 0.1)
-		o.omni_attenuation = clampf(float(l.exponent) / 4.0, 0.5, 3.0)
-		node = o
-	elif t == 2:
-		var s := SpotLight3D.new()
-		s.spot_range = maxf(float(l.radius), 0.1)
-		s.spot_angle = clampf(rad_to_deg(float(l.falloff)), 1.0, 89.0)
-		s.spot_attenuation = clampf(float(l.exponent) / 4.0, 0.5, 3.0)
-		node = s
-	else:
-		return null
-	node.light_color = l.color
-	node.light_energy = clampf(float(l.intensity) / 50.0, 0.05, 8.0)
-	node.shadow_enabled = false
-	var b := Basis(l.rotation)
-	if t == 2:
-		b = b * Basis(Vector3.RIGHT, PI)  # local -Z becomes the marker's +Z
-	node.transform = Transform3D(b, l.position)
-	return node
-
-
 # W9: a collision mesh, one colour per triangle (from SwStorage.collision), drawn see-through and
 # unshaded, lifted 2 cm so it shows over the ground it matches.
 func _collision_mesh(cm: Dictionary) -> MeshInstance3D:
@@ -2480,6 +2452,11 @@ func _process(delta: float) -> void:
 	tf = Game.part("those who come", tf)
 	_vat_step()
 	Game.part("effect surfaces looked for", tf)
+	tf = Time.get_ticks_usec()
+	var eye: Camera3D = camera as Camera3D if camera is Camera3D else get_viewport().get_camera_3d()
+	if eye != null:
+		lamps.tick(delta, eye.global_position)
+	Game.part("lights that change", tf)
 	if _weather_vfx != null and is_instance_valid(_weather_vfx) and world != null:
 		# each effect is born flDistanceFromCamera before the camera
 		var cam: Camera3D = camera as Camera3D if camera is Camera3D else get_viewport().get_camera_3d()
@@ -2754,6 +2731,8 @@ func _reads_tick(delta: float) -> void:
 var OCCLUDE_RISE: Array:
 	get: return [Rules.num("world.occlude_rise_low", 0.3), Rules.num("world.occlude_rise_mid", 1.0), Rules.num("world.occlude_rise_high", 1.8)]
 const Decals = preload("res://viewer/decals.gd")
+const Lamps = preload("res://viewer/lamps.gd")
+var lamps := Lamps.new()      # the lights placed in the world (W7)
 const Stats = preload("res://viewer/stats.gd")
 const Rules = preload("res://viewer/rules.gd")
 const Records = preload("res://viewer/records.gd")
@@ -7156,8 +7135,9 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 		holder.add_child(_navigation_cell(nc))
 		st.nav_cells += 1
 		st.nav_surfaces += int(nc.surfaces)
+	lamps.tidy()
 	for l in layout.get("lights", []):
-		var n := _light(l)
+		var n := lamps.world_light(l)
 		if n != null:
 			holder.add_child(n)
 			_by_condition(n, int(l.get("condition", -1)))

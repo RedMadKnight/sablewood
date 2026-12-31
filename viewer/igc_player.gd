@@ -17,6 +17,7 @@ const CAMERA_HARDPOINT := 775886752   # the camera rig's hardpoint AttachCamera 
 const ClipAnim = preload("res://viewer/clip_anim.gd")
 const IgcMat = preload("res://viewer/igc_materials.gd")
 const Weather = preload("res://viewer/weather.gd")
+const Lamps = preload("res://viewer/lamps.gd")
 const PoseFollowerScript = preload("res://viewer/pose_follower.gd")
 const MovieScript = preload("res://viewer/movie.gd")
 const Rules = preload("res://viewer/rules.gd")
@@ -843,7 +844,7 @@ func _apply_weather(w: Dictionary, name: String) -> void:
 		var e: Environment = v.env_node.environment
 		var sun: DirectionalLight3D = v.sun
 		if not _weather_saved.any(func(s): return s[0] == v):
-			_weather_saved.append([v, e.duplicate(), sun.transform, sun.light_energy, sun.light_color])
+			_weather_saved.append([v, e.duplicate(), sun.transform, sun.light_energy, sun.light_color, v.lamps.exposure if v.get("lamps") != null else 0.0])
 		Weather.apply(v, w, _fogs)
 	_fog_color = w.get("fog_color", Color.BLACK)
 	_exposure = float(w.get("exposure", 0.0))
@@ -873,6 +874,8 @@ func _restore_weather() -> void:
 		sun.light_energy = s[3]
 		sun.light_color = s[4]
 		sun.visible = true
+		if s[0].get("lamps") != null:
+			s[0].lamps.set_weather(s[5], -1.0)
 	_weather_saved = []
 	_exposure = 0.0
 
@@ -884,7 +887,7 @@ func _restore_weather() -> void:
 #   half angles, radians), pathFalloffBias (m); nSystemDuration: the seconds the intensity's curve
 #   runs before it starts again (a shot's three torch lights have 1.9, 2 and 2.1; the dying torch of
 #   IGC_POP_6560 6.2, its curve reaching 0 at 0.79 of it).
-# The light falls with the square of the distance and dies at the radius (_falloff); its energy is
+# The light falls with the square of the distance and dies at the radius (lamps.gd falloff); its energy is
 # intensity * 2^the weather's exposure * Weather.LIGHT_UNIT * LAMP_SHARE (_step_lights).
 # HYPOTHESIS: eAffectsGeometry 6 lights the fog alone, no surface: such a light (steady, no shadow, a
 # raised flIntensityForFog) stands in the torch's flame beside the full one, and drawn on the hero it
@@ -936,57 +939,18 @@ static func _igc_light(ev: Dictionary) -> Light3D:
 	return node
 
 
-# A point (1) or spot (2) light in the game's terms, turned so that it shines along the parent's +Z.
-# Its energy is set each frame from the metas "intensity" and "unit" (_step_lights). Other types
-# (0 directional) are not drawn yet: null.
+# A light of the cutscene (lamps.gd make). Its energy is set each frame from the metas "intensity" and "unit" (_step_lights).
 static func _make_light(kind: int, radius: float, half_angle: float, hotspot: float, bias: float, color: Color) -> Light3D:
-	radius = maxf(radius, 0.1)
-	var f := _falloff(radius, bias)
-	var node: Light3D
-	if kind == 1:
-		var o := OmniLight3D.new()
-		o.omni_range = radius
-		o.omni_attenuation = f.y
-		node = o
-	elif kind == 2:
-		var s := SpotLight3D.new()
-		s.spot_range = radius
-		s.spot_attenuation = f.y
-		var ang := clampf(half_angle, 0.02, 1.553)
-		s.spot_angle = rad_to_deg(ang)
-		# full inside the hotspot, 0 at the edge: Godot's one exponent, set so that the light is
-		# half as strong midway between the two
-		var rim := (1.0 - cos((minf(maxf(hotspot, 0.0), ang) + ang) * 0.5)) / (1.0 - cos(ang))
-		s.spot_angle_attenuation = clampf(log(0.5) / log(clampf(rim, 0.01, 0.95)), 0.2, 12.0)
-		s.transform = Transform3D(Basis(Vector3.RIGHT, PI), Vector3.ZERO)
-		node = s
-	else:
+	var node := Lamps.make(kind, radius, half_angle, hotspot, bias, color)
+	if node == null:
 		return null
 	node.light_specular = IGC_LIGHT_SPECULAR
-	node.light_color = color
-	node.shadow_enabled = false
-	node.set_meta("unit", f.x)
 	node.add_to_group("igc_lights")
 	return node
 
 
 static func _reach(l: Light3D) -> float:
 	return l.get(&"omni_range" if l is OmniLight3D else &"spot_range")
-
-
-# x: the energy of a light of intensity 1, y: Godot's distance exponent, for 1 / (d^2 + bias^2).
-# HYPOTHESIS: pathFalloffBias softens the light near its source so (IGC_POP_8550's 7500 with a
-# bias of 5.5 stands 4 m from the hero). Godot has a plain power of d, so the power that agrees at
-# half the bias and at half the radius (or the bias, if larger) is taken; without a bias, 1 / d^2.
-static func _falloff(radius: float, bias: float) -> Vector2:
-	if bias <= 0.01:
-		return Vector2(1.0, 2.0)
-	var d1 := bias * 0.5
-	var d2 := maxf(radius * 0.5, bias)
-	var f1 := 1.0 / (d1 * d1 + bias * bias)
-	var f2 := 1.0 / (d2 * d2 + bias * bias)
-	var p := log(f1 / f2) / log(d2 / d1)
-	return Vector2(f1 * pow(d1, p), p)
 
 
 # scenes.gd keeps meshes under 2 m out of the shadows for the sun's sake; beside a light whose own
@@ -1056,11 +1020,7 @@ func _step_lights() -> void:
 			if not l.has_meta("t0"):
 				l.set_meta("t0", t)
 			var ph := fposmod((t - float(l.get_meta("t0"))) / float(l.get_meta("flicker_s")), 1.0)
-			f = keys[keys.size() - 1].y if ph > keys[0].x else keys[0].y
-			for k in range(1, keys.size()):
-				if ph <= keys[k].x:
-					f = lerpf(keys[k - 1].y, keys[k].y, clampf((ph - keys[k - 1].x) / maxf(keys[k].x - keys[k - 1].x, 1e-4), 0.0, 1.0))
-					break
+			f = Lamps.value_at(keys, ph)
 		var en := float(l.get_meta("intensity", 0.0)) * float(l.get_meta("unit", 1.0)) * unit * f * float(l.get_meta("vary_x", 1.0))
 		# the glow in the fog follows the flame's flicker slowly (FOG_FOLLOW), the light on things at once
 		var glow := en * float(l.get_meta("fog_x", 0.0))

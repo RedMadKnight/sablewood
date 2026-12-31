@@ -1416,6 +1416,19 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 			e["exponent"] = l.exponent;
 			e["bias"] = l.bias;
 			e["affects"] = l.affects;
+			if (!l.intensities.empty() || !l.colors.empty()) {   // W7b: only of a light that changes
+				e["by_day"] = l.by_day;
+				e["period"] = l.period;
+				e["loop"] = Vector2(l.loop[0], l.loop[1]);
+				PackedVector2Array is;
+				for (auto &k : l.intensities) is.push_back(Vector2(k[0], k[1]));
+				e["intensities"] = is;
+				PackedFloat32Array ts;
+				PackedColorArray cs;
+				for (auto &k : l.colors) ts.push_back(k[0]), cs.push_back(Color(k[1], k[2], k[3]));
+				e["color_times"] = ts;
+				e["colors"] = cs;
+			}
 			e["sno"] = l.sno;
 			e["condition"] = l.condition;
 			lights.push_back(e);

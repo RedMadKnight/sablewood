@@ -1298,6 +1298,55 @@ int main(int argc, char **argv) {
 			std::printf("customized markers %zu: of a prefab deeper than the marker's own %zu, prefab unreadable %zu, not in the prefab %zu, other SNO %zu, moved %zu, baked in the prefab too %zu\n",
 						changes, deeper, no_prefab, no_marker, other, moved, baked);
 			for (auto &k : kinds) std::printf("  %s: %zu\n", k.first.c_str(), k.second);
+		} else if (cmd == "lights") {
+			// swprobe <game> lights <defs.json> [out.ndjson]: LightInstanceData of every light definition and of every marker set's
+			// lights, whole, a line each (09 W7).
+			game::SnoStore st(s);
+			game::TypeDefs defs = game::TypeDefs::load(read_file(arg(3)));
+			game::RecordReader rr(defs);
+			static const std::set<std::string> wanted = {"tMarkerSet", "ptBase", "nID", "snoname", "tInstanceData", "fUseLightSNOData"};
+			rr.keep = [&](const game::TypeDef &t, const game::FieldDef &f) {
+				return wanted.count(f.name) != 0 || t.name == "LightInstanceData" || t.name == "LightStateParams" || t.name == "InterpolationScalar" ||
+					   t.name == "MaterialTexture" || t.name.find("Path") != std::string::npos || t.name.find("Interpolation") != std::string::npos || t.name.find("Range") != std::string::npos;
+			};
+			std::ofstream out(arg(4, "lights.ndjson"));
+			size_t sets = 0, failed = 0, lights = 0, definitions = 0;
+			auto line = [&](int32_t of, const std::string &name, int64_t nid, int64_t sno, int64_t use, const json::Value &data) {
+				std::string t;
+				json::write(t, data, -1);
+				out << "{\"of\":" << of << ",\"name\":\"" << name << "\",\"nid\":" << nid << ",\"sno\":" << sno << ",\"use\":" << use << ",\"d\":" << t << "}\n";
+			};
+			for (auto &e : st.toc().entries()) {
+				if (e.group != game::MARKER_SET_GROUP && e.group != 23) continue;
+				sets += e.group != 23;
+				try {
+					auto rec = st.record(e.id);
+					if (!rec) { ++failed; continue; }
+					auto v = rr.read_record(*rec, st.record_format_hash(e.id));
+					if (e.group == 23) {
+						if (auto d = v.find("tInstanceData")) line(e.id, e.name, -1, e.id, -1, *d), ++definitions;
+						continue;
+					}
+					auto ms = v.find("tMarkerSet");
+					if (!ms || !ms->is_array()) continue;
+					for (auto &m : ms->items) {
+						auto bs = m.find("ptBase");
+						if (!bs || !bs->is_array()) continue;
+						for (auto &b : bs->items) {
+							auto ty = b.find("__type");
+							auto d = b.find("tInstanceData");
+							if (!ty || ty->as_string() != "MarkerLightData" || !d) continue;
+							auto sn = m.find("snoname");
+							auto n = m.find("nID"), use = b.find("fUseLightSNOData");
+							line(e.id, e.name, n ? n->as_int(-1) : -1, sn && sn->is_object() && sn->find("sno") ? sn->find("sno")->as_int(-1) : -1, use ? use->as_int(0) : 0, *d);
+							++lights;
+						}
+					}
+				} catch (const std::exception &) {
+					++failed;
+				}
+			}
+			std::printf("marker sets %zu, light definitions %zu, unreadable %zu; lights %zu\n", sets, definitions, failed, lights);
 		} else if (cmd == "scene" || cmd == "scenes") {
 			// S7 (09 W1-W3): one scene's layout, or a sweep of group 33.
 			game::SnoStore st(s);

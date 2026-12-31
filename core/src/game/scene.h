@@ -178,6 +178,14 @@ struct SceneLight {
 	float bias = 0;                        // pathFalloffBias, m
 	int32_t affects = 0;                   // eAffectsGeometry
 	int32_t sno = -1;                      // the LightDefinition
+	// W7b. The curves that change, empty where one value stands: a key's time (0-1) and its value. By day (dwFlags bit 0x1000)
+	// the time is that of the day, from midnight; without the bit it is a share of `period` seconds, going round from
+	// loop[0] to loop[1].
+	bool by_day = false;
+	float period = 0;                      // nSystemDuration
+	std::array<float, 2> loop{0, 1};       // pathIntensity's tLoopPointStart, tLoopPointEnd
+	std::vector<std::array<float, 2>> intensities;
+	std::vector<std::array<float, 4>> colors;   // time, r, g, b (0-1)
 };
 
 // W8. A particle system placed by the scene: from a particle marker (group 27) or from an effect
