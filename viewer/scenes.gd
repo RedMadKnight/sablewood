@@ -2885,7 +2885,7 @@ func _bar_read(powers: Array) -> Dictionary:
 			use = {"power": pw, "name": String(Game.storage.sno_info(pw).get("name", str(pw))), "unusable": "its record gives no use"}
 		elif int(use.get("anim", -1)) <= 0:
 			use["unusable"] = "no clip of it in the sets held"
-		elif float(use.get("scalar", 0.0)) <= 0.0:
+		elif float(use.get("scalar", 0.0)) <= 0.0 and (use.get("move", {}) as Dictionary).is_empty():      # (one that carries him needs no blow: Warlock_WraithStep)
 			use["unusable"] = "no share of the weapon's damage"
 		else:
 			clips["skill" if slot == 0 else "skill%d" % slot] = Game.storage.animation_clip(int(use.anim), _hero_app)
