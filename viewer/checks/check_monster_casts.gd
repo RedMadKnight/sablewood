@@ -129,6 +129,15 @@ func _ready() -> void:
 	_say(not k.is_empty() and float(k.share) > 0.0, "knight_melee shields itself: %s, %.2f of its life for %s s" % [k.get("name", "-"), float(k.get("share", 0.0)), k.get("seconds", 0.0)])
 	var t := _until(func(): return (a.get("boons", {}) as Dictionary).has("shield"))
 	_say((a.get("boons", {}) as Dictionary).has("shield"), "the shield stands after %.1f s" % t)
+	var who := _one("knight_melee_fire")
+	var has := func(): return (who.get("boons", {}) as Dictionary).has("shield")
+	_until(has)
+	for i in 400:
+		c.tick(0.05)
+	_say(has.call(), "the fire knight's stands after 20 s")
+	who.boons.erase("shield")
+	var again := _until(has)
+	_say(again > 10.0, "broken then, the next comes after %.1f s" % again)
 	if (a.get("boons", {}) as Dictionary).has("shield"):
 		var life := float(a.life)
 		var ward := float(a.boons.shield.life)

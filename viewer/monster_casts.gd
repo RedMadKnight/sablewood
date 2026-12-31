@@ -237,6 +237,11 @@ func pick(c, a: Dictionary, f: Dictionary, m: Dictionary, gap: float, dt: float)
 	for k in m.casts:
 		if not f.cool.has(int(k.power)):      # OURS: the first within so many seconds of the fight's start
 			f.cool[int(k.power)] = c.rng.randf() * Rules.num("fight.cast_first", 3.0)
+		# OURS, where the record gives no time: the wait for another shield begins when this one is gone (broken or over). From its
+		# making, 15 s, a knight whose shield was broken late had the next at once and was hardly ever without
+		if k.cast == "shield" and k.get("wait_after", false) and _boons(a).has("shield"):
+			f.cool[int(k.power)] = maxf(float(f.cool[int(k.power)]), float(k.cooldown))
+			continue
 		if float(f.cool[int(k.power)]) > 0.0 or a.get("player") == null or not (a.player as AnimationPlayer).has_animation(c.step_slot(String(k.slot), k.get("steps", []), 0)):
 			continue
 		if gap > (float(k.radius) if k.cast == "curse" and float(k.radius) > 0.0 else Rules.num("fight.cast_range", 12.0)):

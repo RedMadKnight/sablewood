@@ -698,6 +698,7 @@ func monster(actor: int, ally := false) -> Dictionary:
 							"hit_at": ct.hit_at, "recover": ct.recover, "clip_length": ct.length, "damage_type": int(p.get("eDamageType", 0))})
 						if float(cast.cooldown) <= 0.0:
 							cast.cooldown = Rules.num("fight.cast_every", 15.0)
+							cast["wait_after"] = true
 						(out.casts as Array).append(cast)
 						continue
 				if first < 0 or int(p.get("bCastTargetEnemies", 0)) == 0:
