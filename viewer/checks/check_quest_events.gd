@@ -3,7 +3,7 @@ extends SceneTree
 ## waits for behind a condition, and the events quest_runner.gd sees for itself (2, 8, 13, 43, 53, 57, 71, 75, 83).
 ##   godot --headless --path . --script res://viewer/checks/check_quest_events.gd
 ## No game files are read.
-const PARTS := 20
+const PARTS := 21
 var passed := 0
 var failed := 0
 var ended := 0
@@ -146,7 +146,7 @@ func _run() -> void:
 	Runner = load("res://viewer/quest_runner.gd")
 	load("res://viewer/voice_lines.gd").language = 0      # (nothing of the game is read here)
 	Conditions = load("res://viewer/quest_conditions.gd")
-	for part in [_trees, _opened, _branch, _signs, _left, _life, _zones, _time, _walk, _foe_place, _custom, _ranges, _worlds, _places, _carried, _sent, _rooms, _paths, _passed, _names]:
+	for part in [_trees, _opened, _branch, _signs, _left, _life, _zones, _time, _walk, _foe_place, _custom, _ranges, _worlds, _places, _carried, _sent, _goal_lines, _rooms, _paths, _passed, _names]:
 		await part.call()
 	ok(ended == PARTS, "all parts ran to their end (%d of %d)" % [ended, PARTS])
 	print("quest events: %d passed, %d failed" % [passed, failed])
@@ -567,6 +567,38 @@ func _names() -> void:
 
 
 # The person who leads goes where the phase's own event 52 sends them; and one measure says who of two goes on.
+class NameStore extends RefCounted:
+	func text(id: int, _label: String) -> String: return {5: "Brama", 6: "Klucz", 7: "Grobowiec", 8: "[ms]Upiór"}.get(id, "")
+	func toc_entries(group: int) -> Array: return [{"name": "DGN_Tomb", "id": 7}] if group == 48 else []
+
+
+# The numbers and the names in a goal's line (quest_runner.gd _tokens).
+func _goal_lines() -> void:
+	var r = Runner.new()
+	r.storage = NameStore.new()
+	r.quest = {"arAllReferencedItems": [{"sno": 6, "name": "Key_A"}]}
+	r.current = 1
+	r.counts = {2: 1}
+	var cb := {"dwUID": 2, "nNeeded": 3, "arSnonameTokens": []}
+	ok(r._tokens("Rozpal: {DONE_OVER_NEEDED}", cb) == "Rozpal: 1/3" and r._tokens("Zgładź: {done_over_Needed}", cb) == "Zgładź: 1/3", "how many of how many")
+	ok(r._tokens("Zgładź pozostałych: {LEFT}", cb) == "Zgładź pozostałych: 2", "how many are left")
+	cb.arSnonameTokens = [{"sno": 5}]
+	ok(r._tokens("Użyj ({ITEM:Key_A}), aby otworzyć: {GIZMO}", cb) == "Użyj (Klucz), aby otworzyć: Brama", "a name written in the line takes no other's token")
+	cb.arSnonameTokens = [{"sno": 8}]
+	ok(r._tokens("Zbadaj: {WORLD:DGN_Tomb} i zgładź: {Monster}", cb) == "Zbadaj: Grobowiec i zgładź: Upiór", "a world by its name, a foe by its token")
+	r.phases = {1: {"arCallbackSets": [{"arCallbacks": [cb]}]}}
+	r.texts = {"Callback2Header": "Rozpal: {DONE_OVER_NEEDED}"}
+	var told := []
+	r.progressed.connect(func(h): told.append(h))
+	r._count_shown()
+	r._count_shown()
+	r.counts[2] = 2
+	r._count_shown()
+	ok(told == ["Rozpal: 1/3", "Rozpal: 2/3"], "the line is told again when its number changes: %s" % str(told))
+	r.free()
+	ended += 1
+
+
 func _sent() -> void:
 	var by := func(id: int) -> Dictionary: return {"pMessageFilter": [{"eParamType": 34, "tMarkerHandle": {"snoMarkerSet": {"sno": 5}, "nID": id}}]}
 	var r = Runner.new()

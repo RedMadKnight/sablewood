@@ -586,6 +586,22 @@ func header() -> String:
 	return String(texts.get("Phase%dOutsideSubzoneHeader" % current, ""))
 
 
+# The phase's line has a number in it that is another now: the tracker is told.
+var _line_told := ""
+func _count_shown() -> void:
+	for cs in phases[current].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var text := String(texts.get("Callback%dHeader" % int(cb.dwUID), ""))
+			if text == "":
+				continue
+			if text.findn("{DONE") >= 0 or text.findn("{LEFT}") >= 0:
+				var mark := "%d:%d:%d" % [current, int(cb.dwUID), int(counts.get(int(cb.dwUID), 0))]
+				if mark != _line_told:
+					_line_told = mark
+					progressed.emit(header())
+			return
+
+
 # A header's placeholders in capitals ("Zgładź: {MONSTER}") are filled from the callback's
 # arSnonameTokens: the shown name (the record's own text "Name") of each record named there, an
 # actor for {MONSTER}, a level area for a place. Ours: which token goes to which placeholder is
@@ -595,7 +611,10 @@ func _tokens(text: String, cb: Dictionary) -> String:
 	# (waited for only when there is something to read: every phase's header comes here, and with the
 	# hero's new clothes under way on the worker the picture stood for 2.7 s)
 	var need := int(cb.get("nNeeded", 1))
-	text = text.replace("{DONE}", str(mini(int(counts.get(int(cb.dwUID), 0)), need))).replace("{NEEDED}", str(need))
+	var done := mini(int(counts.get(int(cb.dwUID), 0)), need)
+	# (the counts, however they are written: {DONE_OVER_NEEDED} in 807 lines, {LEFT} in 335 of the 3750 quests' texts)
+	for w in [["{DONE_OVER_NEEDED}", "%d/%d" % [done, need]], ["{DONE}", str(done)], ["{NEEDED}", str(need)], ["{LEFT}", str(need - done)]]:
+		text = text.replacen(w[0], w[1])
 	if not text.contains("{"):
 		return text
 	_storage_now()
@@ -604,20 +623,32 @@ func _tokens(text: String, cb: Dictionary) -> String:
 		# as game.gd shown_text: without the grammar tags a name starts with ("[ms]") and the markup
 		var n: String = String(storage.text(_sno(t), "Name")) if _sno(t) > 0 else ""
 		names.append(GameText.plain(RegEx.create_from_string("^(\\[[A-Za-z0-9]{1,4}\\])+").sub(n, "")))
-	var re := RegEx.create_from_string("\\{[A-Z][A-Z0-9_]*(:[^}]*)?\\}")      # ({ITEM:QST_Hawe_Verge3_Spell_Material} names its record too: 589390)
+	var re := RegEx.create_from_string("\\{([A-Za-z][A-Za-z0-9_]*)(:[^}]*)?\\}")      # ({ITEM:QST_Hawe_Verge3_Spell_Material} names its record too: 589390)
 	var out := ""
 	var at := 0
 	var i := 0
 	for m in re.search_all(text):
 		out += text.substr(at, m.get_start() - at)
-		if i < names.size():
-			out += String(names[i])
-		elif m.get_string(1) != "":      # (no token beside it: by the name written there)
-			var named: int = _item_named(m.get_string(1).trim_prefix(":"))
-			out += GameText.plain(String(storage.text(named, "Name"))) if named > 0 else ""
-		i += 1
 		at = m.get_end()
+		if m.get_string(1).begins_with("c_") or m.get_string(1).length() == 1:      # (a colour's or a bold's tag: the tracker's own matter)
+			out += m.get_string()
+		elif m.get_string(2) != "":      # it writes the record's name itself and has no token: 368502's {ITEM:..Key} stands beside {GIZMO}, whose token is the only one
+			var own := m.get_string(2).trim_prefix(":")
+			var named: int = {"ITEM": _item_named, "WORLD": _world_named}.get(m.get_string(1).to_upper(), func(_n): return -1).call(own)
+			out += GameText.plain(String(storage.text(named, "Name"))) if named > 0 else ""
+		elif i < names.size():
+			out += String(names[i])
+			i += 1
 	return (out + text.substr(at)).strip_edges()
+
+
+# The world of a name, or -1.
+static var _worlds_by_name := {}
+func _world_named(name: String) -> int:
+	if _worlds_by_name.is_empty():
+		for e in storage.toc_entries(48):
+			_worlds_by_name[String(e.name)] = int(e.id)
+	return int(_worlds_by_name.get(name, -1))
 
 
 # The item of a name among those the quest says it names (arAllReferencedItems), or -1.
@@ -2210,9 +2241,9 @@ func _post(type: int, params: Dictionary) -> void:
 				if not sum.is_empty() and (int(cb.get("dwFlags", 0)) & 1 or int(counts[int(cb.dwUID)]) <= int(cb.get("nNeeded", 1))):
 					counts[int(sum.dwUID)] = int(counts.get(int(sum.dwUID), 0)) + 1
 					asked = asked or storage.callback_watched(quest_id, int(sum.dwUID))
-					progressed.emit(header())
 	if type in USES and markers.has(params.get("marker", "")):
 		_open_doors_of.call_deferred(String(params.marker))
+	_count_shown()
 	if asked:
 		_tell_counted.call_deferred(current)   # (not when the phase goes on by it: the next one's conditions are asked then)
 	# Ours (the game's server does it): a phase that waits for "entered world W" beside an
