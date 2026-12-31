@@ -6,7 +6,7 @@ const QUEST := 535877
 const LAYER := 752705
 const WORLD := 69068
 const SUBZONE := 486700        # Scos_Hills
-const PARTS := 9
+const PARTS := 10
 var passed := 0
 var failed := 0
 var ended := 0
@@ -73,9 +73,31 @@ func _init() -> void:
 	_airidah()
 	_roots()
 	_boss_door()
+	_hut()
 	await _map_gives_way()
 	print("check: %d passed, %d failed, %d of %d parts ended" % [passed, failed, ended, PARTS])
 	quit(1 if failed > 0 or ended != PARTS else 0)
+
+
+# Lorath's hut (1478531 phase 16, docs/09 W3q): the 6 m body within it holds the goal, the one in the doorway does not; without
+# the two the hero gets in.
+func _hut() -> void:
+	const FIGHT := 2102962
+	var goal := Vector3(-1165.94, 134.6, 91.1)
+	var out := Vector3(-1168, 143, 90.6)
+	var of := {}      # (known once the layer was laid)
+	var chunks: Array = st.world_layout(WORLD).get("chunks", []).filter(func(c): return Rect2(c.position.x, c.position.y, 96, 96).grow(3).has_point(Vector2(-1167, 135)))
+	var ways := []
+	for gone: Dictionary in [{}, {FIGHT: [11]}, {FIGHT: [10, 11]}]:
+		st.set_quest_progress(_state(85, gone))
+		st.nav_build(chunks, PackedInt32Array([FIGHT]))
+		if ways.is_empty():
+			of = Barriers.barriers_of({"tMarkerSet": Barriers._bodies(Barriers.marks_of(JSON.parse_string(st.record_json(FIGHT))), st)}, FIGHT, st)
+		var way: PackedVector3Array = st.nav_search(out, goal, 1.0, true).path
+		ways.append(not way.is_empty() and way[-1].distance_to(goal) < 2.0)
+	_say(of.props.size() == 2 and Barriers.holding(of.props, goal) == [11] and Barriers.holding(of.props, out).is_empty(), "the body in the hut holds the goal: %s" % [of.props.keys()])
+	_say(ways[0] == false and ways[2] == true, "the way into the hut with both, without the big one, without either: %s" % [ways])
+	ended += 1
 
 
 # The hall of Duriel (999342 phase 22, docs/09 W6v2): bars baked into the scene shut the corridor to it, and the records know a
@@ -260,10 +282,10 @@ func _live() -> void:
 	play.went.clear()
 	play.runner.target = Vector3.INF
 	play.runner.current = 150
-	await create_timer(3.0).timeout
+	await _looked(node, 150)
 	_say(play.went.is_empty(), "nothing goes as phase 150 begins")
 	play.runner.current = 153
-	await create_timer(3.0).timeout
+	await _looked(node, 153)
 	_say(play.went.size() == 1 and play.went[0].size() == 6, "his talk over, his six go: %s" % [play.went])
 	node.fell(LAYER, 88)
 	node.fell(LAYER, 49)
@@ -276,6 +298,14 @@ func _live() -> void:
 	play.free()
 	game.storage = had
 	ended += 1
+
+
+# Till the barriers were looked at in that phase (at most 40 s: a look before may still be under way on a busy computer).
+func _looked(node, phase: int) -> void:
+	for i in 80:
+		await create_timer(0.5).timeout
+		if node._phase.size() == 2 and node._phase[1] == phase:
+			return
 
 
 var _open_with := []

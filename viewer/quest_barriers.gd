@@ -13,6 +13,8 @@ extends Node
 # start, not from where the hero is, and he can come up to it. The records name no moment; so it is the phase that asks for it.
 # One the quest names is left to the quest. The breakable at the place (the roots, 789774) stays for the hero to break; its
 # prefab goes with it (`fell`).
+# The bodies without a picture too (docs/09 W3q), OURS (world.props_go): one the server put in the way goes as a barrier does,
+# where the present goal lies behind it, and only it: most of them bound a place for good.
 # The minimap's mask too (docs/09 W6s6), OURS (world.mask_yields): where the map alone parts the hero from the goal, over a short
 # stretch it leaves dark, the ground along the least dark way is open from then on.
 
@@ -21,6 +23,7 @@ const HeroWay = preload("res://viewer/hero_way.gd")
 
 const DOOR := 0          # eGizmoType
 const CONTAINER := 23
+const PROP := 4          # eActorType of what the game's server puts there: a body without a picture (docs/09 W3q)
 const BOSS_DOOR := 0xc2cb6202    # gbidSpawnLocType "OpenWorld_Boss_DoorClicky"
 const START := 20        # eGizmoType of a start location
 const RISE := 4.0        # m, OURS: a way ends beside a barrier when no farther over or under it than this
@@ -48,10 +51,11 @@ static func _sno(v) -> int:
 
 
 ## The barriers of a set: {"doors": {marker: what it goes with (a number, the same for those that go together)},
-## "openers": {marker linked to doors: [those doors]}, "roots": [breakables that stand by a condition of their own]}.
+## "openers": {marker linked to doors: [those doors]}, "roots": [breakables that stand by a condition of their own],
+## "props": {marker of a body without a picture: body_at}}.
 ## Together go those a marker is linked to, itself among them, and those of one group (unk_c339f69).
 static func barriers_of(record, set_id: int, storage) -> Dictionary:
-	var out := {"doors": {}, "openers": {}, "roots": []}
+	var out := {"doors": {}, "openers": {}, "roots": [], "props": {}}
 	var marks: Array = record.get("tMarkerSet", []) if record is Dictionary else []
 	var group := {}
 	for m in marks:
@@ -60,7 +64,9 @@ static func barriers_of(record, set_id: int, storage) -> Dictionary:
 			continue
 		var id := int(m.get("nID", -1))
 		var kind := int(base[0].get("eGizmoType", -1))
-		if (kind == DOOR or kind == CONTAINER) and storage.foe_watched(set_id, id):
+		if int(base[0].get("eActorType", -1)) == PROP and storage.foe_watched(set_id, id):
+			out.props[id] = body_at(m)
+		elif (kind == DOOR or kind == CONTAINER) and storage.foe_watched(set_id, id):
 			if kind == CONTAINER:
 				out.roots.append(id)
 				continue
@@ -155,6 +161,57 @@ static func floor_by(storage, to: Vector3) -> Vector3:
 	return to
 
 
+## A prop's body where its marker stands: {"to": from the world into the marker's own room, "box": the body there}; {} when its
+## record was not read (_bodies).
+static func body_at(m: Dictionary) -> Dictionary:
+	var t = m.get("transform")
+	if not (m.get("body") is AABB) or not (t is Dictionary) or not (t.get("wp") is Array):
+		return {}
+	var q: Dictionary = t.get("q", {})
+	var turned := Quaternion(float(q.get("x", 0)), float(q.get("y", 0)), float(q.get("z", 0)), float(q.get("w", 1)))
+	var s: Array = m.get("vecScale", [1, 1, 1])
+	var basis := Basis(turned.normalized() if turned.length() > 0.5 else Quaternion.IDENTITY).scaled_local(Vector3(s[0], s[1], s[2]))
+	if is_zero_approx(basis.determinant()):
+		return {}
+	return {"to": Transform3D(basis, Vector3(t.wp[0], t.wp[1], t.wp[2])).affine_inverse(), "box": m.body}
+
+
+## The props whose body holds a place, or the half metre over it (a goal's marker lies on the floor or a little in it).
+static func holding(bodies: Dictionary, at: Vector3) -> Array:
+	return bodies.keys().filter(func(k): return not bodies[k].is_empty() and [at, at + Vector3(0, 0, 0.5)].any(func(p):
+			return (bodies[k].box as AABB).has_point((bodies[k].to as Transform3D) * p)))
+
+
+# The markers of props with their actors' bodies: "body", as the actor's collision has it.
+static func _bodies(marks: Array, storage) -> Array:
+	var read := {}
+	for m in marks:
+		var base = m.get("ptBase")
+		if not (base is Array) or base.is_empty() or not (base[0] is Dictionary) or int(base[0].get("eActorType", -1)) != PROP or not (m.get("snoname") is Dictionary):
+			continue
+		var who := String(m.snoname.get("name", ""))
+		if not (who.contains("Collision") or who.contains("Collider") or who.contains("Blocker")):
+			continue
+		var id := int(m.snoname.get("sno", -1))
+		if not read.has(id):
+			read[id] = null
+			var rec = JSON.parse_string(storage.record_json(id))
+			var c = rec.get("ptCollData") if rec is Dictionary else null
+			if c is Array and not c.is_empty() and c[0] is Dictionary:
+				var shape := int(c[0].get("eCollisionShape", 0))
+				var box = c[0].get("aabbCollision")
+				var round = c[0].get("wcylCollision")
+				if shape == 2 and box is Dictionary:
+					var half := Vector3(box.wvExt[0], box.wvExt[1], box.wvExt[2])
+					read[id] = AABB(Vector3(box.wp[0], box.wp[1], box.wp[2]) - half, half * 2.0)
+				elif shape == 1 and round is Dictionary:
+					var r := float(round.get("wdRadius", 0))
+					read[id] = AABB(Vector3(round.wpBase[0] - r, round.wpBase[1] - r, round.wpBase[2]), Vector3(r * 2.0, r * 2.0, float(round.get("wdHeight", 0))))
+		if read[id] != null:
+			m["body"] = read[id]
+	return marks
+
+
 static func _join(doors: Dictionary, ids: Array) -> void:
 	for id in ids:
 		var was: int = doors[id]
@@ -246,7 +303,11 @@ func _process(dt: float) -> void:
 	if look == _seen and from.distance_to(_seen_from) < LEAP:
 		most = 0.0
 	_seen_from = from
-	if stand.is_empty() and doors.is_empty() and most <= 0.0:
+	var props := _props(r, from, to)
+	var bodies := {}
+	for k in props:
+		bodies[k] = _sets[int(k.get_slice(":", 0))].props[int(k.get_slice(":", 1))]
+	if stand.is_empty() and doors.is_empty() and props.is_empty() and most <= 0.0:
 		return
 	var near := Rules.num("world.barrier_goal_near", 3.0)
 	var beside := Rules.num("world.barrier_beside", 8.0)
@@ -256,6 +317,13 @@ func _process(dt: float) -> void:
 			var key := between(st, from, goal, stand, near, beside)
 			if key == "":
 				key = door_in(st, from, goal, doors, near, beside)
+			if key == "" and not props.is_empty():
+				# (a goal within a body: the floor nearest to it is the body's top)
+				var within := holding(bodies, to)
+				if not within.is_empty() and (HeroWay.search(st, from, to, near, true).path as PackedVector3Array).is_empty():
+					key = within[0]
+				elif within.is_empty():
+					key = between(st, from, goal, props, near, beside)
 			var dark := PackedVector3Array()
 			# (no matter of the map: a grid that does not know yet what went, a barrier that the quest itself is to take away)
 			if key == "" and most > 0.0 and not st.nav_stale() and between(st, from, goal, own, near, beside) == "":
@@ -268,7 +336,7 @@ func _process(dt: float) -> void:
 			_asking = false
 			var key: String = got[0]
 			var dark: PackedVector3Array = got[1]
-			var keys: Array = [] if key == "" else [key] if doors.has(key) else together(key, stand, _sets, wide)
+			var keys: Array = [] if key == "" else [key] if doors.has(key) or props.has(key) else together(key, stand, _sets, wide)
 			var found := of + [keys, not dark.is_empty()]
 			# (twice the same: a way may be missing for a moment)
 			var again: bool = found == _shut and is_instance_valid(play) and play.runner != null and is_instance_valid(play.runner) and play.runner.current == of[1]
@@ -299,7 +367,8 @@ static func marks_of(record) -> Array:
 			return false
 		var base = m.get("ptBase")
 		return (m.get("ptMarkerLinks") is Array and not m.ptMarkerLinks.is_empty()) \
-			or (base is Array and not base.is_empty() and base[0] is Dictionary and int(base[0].get("eGizmoType", -1)) in [DOOR, CONTAINER, START]))
+			or (base is Array and not base.is_empty() and base[0] is Dictionary \
+				and (int(base[0].get("eGizmoType", -1)) in [DOOR, CONTAINER, START] or int(base[0].get("eActorType", -1)) == PROP)))
 
 
 # The barriers of the sets that stand, read by the worker; true while some are not known. A layer may be laid out after its
@@ -316,8 +385,8 @@ func _read_sets(r) -> bool:
 				var got := {}
 				for s in unread:
 					var text: String = st.record_json(s)
-					got[s] = marks_of(JSON.parse_string(text)) if text.contains("ptDoorGizmoData") or text.contains("\"eGizmoType\": %d" % CONTAINER) \
-						or text.contains("0x%08x" % BOSS_DOOR) else []
+					got[s] = _bodies(marks_of(JSON.parse_string(text)), st) if text.contains("ptDoorGizmoData") or text.contains("\"eGizmoType\": %d" % CONTAINER) \
+						or text.contains("0x%08x" % BOSS_DOOR) or text.contains("\"eActorType\": %d" % PROP) else []
 				return got, func(got):
 					_asking = false
 					_marks.merge(got, true)
@@ -349,6 +418,28 @@ func _standing(r, own := false) -> Dictionary:
 				_named[q] = names(r.phases.values(), s, id, int(r.markers[k].get("sno", -1)))
 			if _named[q] == own:
 				out[k] = r.markers[k].position
+	return out
+
+
+# The bodies without a picture that stand near the hero or the goal and are not the quest's own: key -> place.
+func _props(r, from: Vector3, to: Vector3) -> Dictionary:
+	var out := {}
+	if not Rules.flag("world.props_go", true):
+		return out
+	var reach := Rules.num("world.prop_near", 20.0)
+	for s in _sets:
+		for id in _sets[s].props:
+			var k := "%d:%d" % [s, id]
+			if not r.markers.has(k) or id in play.lifted.get(s, []):
+				continue
+			var at: Vector3 = r.markers[k].position
+			if minf(at.distance_to(from), at.distance_to(to)) > reach:
+				continue
+			var q := "%d %s" % [int(r.quest_id), k]
+			if not _named.has(q):
+				_named[q] = names(r.phases.values(), s, id, int(r.markers[k].get("sno", -1)))
+			if not _named[q]:
+				out[k] = at
 	return out
 
 

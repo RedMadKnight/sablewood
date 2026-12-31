@@ -757,6 +757,7 @@ func _stuck(hero, r, g: Dictionary) -> void:
 			for cb in cs.get("arCallbacks", []):
 				_say("  %s event %d, %d of %d, marker %s, world %d, filters %s" % ["leads on:" if not (cs.get("ptLink", []) as Array).is_empty() else "beside:  ", _type(cb),
 					int(r.counts.get(int(cb.dwUID), 0)), int(cb.get("nNeeded", 1)), r._marker_of(cb), r._sno(cb.get("snoWorld")), _filters(cb)])
+		_tell_ground(hero)
 		_tell_foes(hero, r)
 		_picture()
 	if _tried <= TRIES:
@@ -781,6 +782,28 @@ func _stuck(hero, r, g: Dictionary) -> void:
 	_say("HELP quest %d phase %d: stood in for" % [_quest, _uid])
 	_tried = 0
 	r._force_on(_uid)
+
+
+# The walk grid 8 m round the hero, half a metre a sign, north up: "@" he, "o" floor he may stand on, "B" one with a body on
+# it, "#" solid at his breast, "=" neither (closed by the map's mask, or no floor).
+func _tell_ground(hero) -> void:
+	var store = hero.get("storage")
+	if store == null or not store.has_method("nav_column"):
+		return
+	var at: Vector3 = hero.position
+	_say("  ground round %s:" % at.snapped(Vector3.ONE * 0.1))
+	for y in range(16, -17, -1):
+		var row := ""
+		for x in range(-16, 17):
+			var p := at + Vector3(x, y, 0) * 0.5
+			var column: String = store.nav_column(p, 3, 3)
+			if x == 0 and y == 0:
+				row += "@"
+			elif "s" in column:
+				row += "B" if hero._body_at(p, 0.0) != null else "o"
+			else:
+				row += "#" if store.nav_column(p + Vector3(0, 0, 1.0), 0, 0) == "#" else "="
+		_say("  |%s|" % row)
 
 
 # Who the phase wants dead: each marker of the group it names and the actor that stands for it.

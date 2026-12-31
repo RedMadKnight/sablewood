@@ -739,6 +739,8 @@
 	"world.quest_door_person": {"value": 5.0, "min": 0, "max": 30, "step": 0.5, "text": "Drzwi zadania bez własnego warunku: z ilu metrów od nich musi stać osoba, na rozmowę z którą czeka etap, żeby się otworzyły."},
 	"world.quest_door_reach": {"value": 40.0, "min": 5, "max": 200, "step": 5, "text": "Drzwi zadania: z ilu metrów od bohatera otwierają się same, gdy zadanie je zwolni."},
 	"world.barriers_go": {"value": true, "text": "Bariery z pnączy: znikają na stałe, gdy obecny cel zadania leży za nimi i żadna inna droga do niego nie prowadzi, albo po etapie, który czekał na osobę powiązaną z nimi w plikach."},
+	"world.props_go": {"value": true, "text": "Niewidzialne przeszkody, które w grze stawia i zabiera serwer: znika na stałe ta, która dzieli bohatera od obecnego celu zadania, gdy żadna inna droga do niego nie prowadzi."},
+	"world.prop_near": {"value": 20.0, "min": 5, "max": 100, "step": 1, "text": "Niewidzialne przeszkody: brane pod uwagę są tylko stojące tyle metrów od bohatera albo od celu zadania."},
 	"world.barrier_look_every": {"value": 2.0, "min": 0.5, "max": 30, "step": 0.5, "text": "Bariery: co ile sekund gra sprawdza, czy cel zadania leży za barierą (znika po dwóch zgodnych sprawdzeniach)."},
 	"world.barrier_goal_near": {"value": 3.0, "min": 1, "max": 20, "step": 0.5, "text": "Bariery: droga kończąca się tyle metrów od celu zadania liczy się jako dojście do niego."},
 	"world.barrier_beside": {"value": 8.0, "min": 2, "max": 20, "step": 0.5, "text": "Bariery: droga kończąca się tyle metrów od bariery liczy się jako dojście do niej."},

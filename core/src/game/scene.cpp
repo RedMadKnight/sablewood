@@ -1124,6 +1124,19 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 			s.markers[f].barrier = true;
 			s.barriers.push_back({d.layer, d.id});
 		}
+		// W3q: a body without a picture that the game's server puts there and takes away by a script no file holds (the 6 m cube in
+		// Lorath's hut and the fire's blocker in its doorway, 2102962:11 and :10): each stands under a condition of its own too.
+		for (auto &m : s.markers) {
+			if (m.group != ACTOR_MARKER_GROUP || m.grouped || m.id < 0) continue;
+			auto e = st.toc().by_id(m.sno);
+			if (!e || (e->name.find("Collision") == std::string::npos && e->name.find("Collider") == std::string::npos &&
+					   e->name.find("Blocker") == std::string::npos))
+				continue;
+			const Value *o = record(m);
+			auto body = type_of(o) == 4 ? first_of(o->find("ptCollData")) : nullptr;
+			if (!body || !body->find("eNavBehavior") || body->find("eNavBehavior")->as_int(0) != 1) continue;
+			m.set_condition = condition_and(m.set_condition, condition_stands(m.layer, m.id));
+		}
 	}
 	// Ours: a dungeon's own (labelled) layer may put a prefab on the ground of the tile beside its own, as that dungeon was
 	// laid out for the game: the avalanche across the neighbour's way out in Neyrelle's (1252639, on Frac_Pine_NE_01).

@@ -16,7 +16,8 @@
 #   an adult out of a dying host do (spider_host_explode, 198625). See left_out for when nothing is taken away.
 # HYPOTHESIS: a shield's tHitpointScalar is a share of its bearer's whole life, whatever its eType; one without an end
 #   stands until it is broken.
-# HYPOTHESIS: a heal's share of life is tHeal's, else that of its payload without a kind of damage (knight_caster_heal 0.17).
+# HYPOTHESIS: a heal's share of life is tHeal's, else that of its payload without a kind of damage (knight_caster_heal 0.17),
+#   of the healer's own whole life, as a shield's is of its bearer's: of a boss's it undid 25 blows (1614677, 70,000 of 414,000).
 # What is seen of it (shows_of, state_looks.gd): the effect group of its clip (AnimationDefinition.ptPermutations[].snoEffectGroup),
 #   each phase's in its time, and PowerDefinition.snoCastingEffectGroup at tCastingEffectGroupHardpointOverride for
 #   flCastingEffectGroupDuration s (HYPOTHESIS: 0 is as long as the cast). No payload of these powers names an impact, no arBuffs
@@ -309,7 +310,7 @@ func cast(c, a: Dictionary, k: Dictionary) -> void:
 			var o := _hurt_most(c, a, k)
 			if not o.is_empty():
 				var share := float(k.share) if float(k.share) > 0.0 else Rules.num("fight.cast_heal", 0.2)
-				o.life = minf(float(o.life_max), float(o.life) + share * float(o.life_max))
+				o.life = minf(float(o.life_max), float(o.life) + share * c.ambient.life_of(a))
 				print("combat: %d heals %d with %s, life %.0f of %.0f" % [who, int(o.actor), k.name, float(o.life), float(o.life_max)])
 		"buff":
 			var on: Array = _allies(c, a, _near(k)) if k.all else [a]

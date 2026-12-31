@@ -758,7 +758,7 @@ When the next quest's objective and the hero lie inside the loaded world, and th
 | Cast | Foes | Powers | What the records give | What they do not |
 |---|---|---|---|---|
 | shield | 84 | 10 | `arBuffs[].bHasDamageShield`, `tDamageShield.tHitpointScalar` (1 the knight's), `tDuration`, `bInfinite` | what the share is of (HYPOTHESIS: the bearer's whole life) |
-| heal | 81 | 3 | the payload without a kind of damage (`knight_caster_heal` 0.17); `tHeal` is used by one power only | `vampire_caster_healing` has no amount (OURS 0.2) |
+| heal | 81 | 3 | the payload without a kind of damage (`knight_caster_heal` 0.17), HYPOTHESIS: of the healer's own whole life, as the shares of blows and shields are the caster's; `tHeal` is used by one power only | `vampire_caster_healing` has no amount (OURS 0.2) |
 | buff | 150 | 17 | how long it lasts | what it gives (OURS: 1.25 times the blow, 1.2 times the pace) |
 | curse | 138 | 16 | a payload without damage that applies a harmful buff: its control and time | |
 | summon | 240 | 63 | `ptMonsterData[0].arSummonActors` {`snoSummonActor`, `dwMaxConcurrentCount`, `dwWeight`, `tSummonRange`}, `nSummonMaxConcurrent`, `nSummonMaxTotal`, `flSummonLifetime`, `bKillSummonsOnDeath` | which power calls whom |
