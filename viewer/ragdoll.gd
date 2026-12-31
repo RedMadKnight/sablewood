@@ -191,6 +191,8 @@ static func physics(storage, actor: int) -> Dictionary:
 ## place in the world and giving the walk grid's floor there (a Vector3, or null where there is
 ## none); "near", the things standing by: [{"xf": their place in the world, "data": read()}].
 ## Returns the bodies made (0: nothing was done).
+##   "clip", "at": the death's Animation and the moment in it the event comes at: how fast each bone goes there (_clip_speeds);
+##   "going": how the actor itself moved as it died, in the world.
 static func start(skeleton: Skeleton3D, data: Dictionary, phys: Dictionary, push: Vector3, fx: Dictionary, feet: Vector3, world := {}) -> int:
 	if skeleton == null or not skeleton.is_inside_tree() or not (data.get("bones") is Array) or not Rules.flag("ragdoll.on", true):
 		if Rules.flag("ragdoll.report", false) or report:
@@ -249,8 +251,14 @@ static func start(skeleton: Skeleton3D, data: Dictionary, phys: Dictionary, push
 	var turn := _turn
 	if alternate and jointed:
 		print("ragdoll: body %d of the check: %s" % [turn, "pins" if turn % 2 == 1 else "the record's joints"])
-	var speed := Rules.num("ragdoll.hit_speed", 1.5) * float(fx.get("velocity", 1.0))
-	var lift := Rules.num("ragdoll.hit_lift", 0.5)
+	# EnableRagdollParams' three factors. HYPOTHESIS, by their names: flRagdollVelocityFactor for the bones' own speed in the
+	# clip, flRagdollMomentumFactor for what the blow gives (its size is OURS), flRagdollActorMomentumFactor for the actor's steps.
+	var by_clip: bool = Rules.flag("ragdoll.speed_by_clip", true)
+	var speed := Rules.num("ragdoll.hit_speed", 1.5) * float(fx.get("momentum" if by_clip else "velocity", 1.0))
+	var lift := Rules.num("ragdoll.hit_lift", 0.5) * (float(fx.get("momentum", 1.0)) if by_clip else 1.0)
+	var bone_speeds: Dictionary = _clip_speeds(skeleton, world.get("clip"), float(world.get("at", 0.0))) if by_clip else {}
+	var own_factor := float(fx.get("velocity", 1.0))
+	var going: Vector3 = (world.get("going", Vector3.ZERO) as Vector3) * float(fx.get("actor_momentum", 1.0)) if by_clip else Vector3.ZERO
 	for b in data.bones:
 		# the record's bone `index` is the number in the model's bone name ("bone_<index>_<hash>",
 		# the exporter's); the engine orders a skeleton's bones its own way (the hero's left leg
@@ -311,6 +319,7 @@ static func start(skeleton: Skeleton3D, data: Dictionary, phys: Dictionary, push
 		pb.set_meta("jt", jt)
 		pb.set_meta("j", j)
 		pb.set_meta("weld", b.get("weld", []))
+		pb.set_meta("speeds", bone_speeds.get(idx, []))
 		pb.bone_name = skeleton.get_bone_name(idx)   # before it enters the tree: its joint asks for the bone at once
 		sim.add_child(pb)
 		pb.set_meta("quick", quick)
@@ -486,9 +495,13 @@ static func start(skeleton: Skeleton3D, data: Dictionary, phys: Dictionary, push
 		for pb in made:
 			if not is_instance_valid(pb):
 				continue
-			var v := Vector3.ZERO
+			var v := going
 			if dir.length() > 0.001:
-				v = dir.normalized() * speed + Vector3(0, lift, 0)
+				v += dir.normalized() * speed + Vector3(0, lift, 0)
+			var in_clip: Array = pb.get_meta("speeds", [])
+			if in_clip.size() == 2:
+				v += (in_clip[0] as Vector3) * own_factor
+				(pb as PhysicalBone3D).angular_velocity = (in_clip[1] as Vector3) * own_factor
 			(pb as PhysicalBone3D).linear_velocity = v * float((pb as PhysicalBone3D).get_meta("quick", 1.0))
 		if say:
 			# one joint as it starts: the record's two frames (localFrame1 in the other bone's
@@ -545,6 +558,55 @@ static func _weld(pb: PhysicalBone3D, weld: Array) -> void:
 	hold.global_position = pb.global_position
 	hold.node_a = hold.get_path_to(other)
 	hold.node_b = hold.get_path_to(pb)
+
+
+# How fast each bone goes in `anim` at the moment `at`, in the world: {bone: [m/s, turn a second]}, {} where it stands still.
+# Many deaths are a clip of a few frames with the ragdoll's event at its start: the drowned's bones go 5.4 m/s and the goatman
+# brute's 3.8 from its first frame to its second and stand after it, so those two frames are there to give the speed. An event
+# further on takes the frame before it. OURS: frames of a thirtieth of a second, and no more than ragdoll.clip_speed_most.
+const FRAME := 1.0 / 30.0
+static func _clip_speeds(skel: Skeleton3D, anim, at: float) -> Dictionary:
+	if not (anim is Animation) or (anim as Animation).length < FRAME * 0.9:
+		return {}
+	var t0 := clampf(at - FRAME, 0.0, maxf((anim as Animation).length - FRAME, 0.0))
+	var was := _bones_at(skel, anim, t0)
+	var now := _bones_at(skel, anim, t0 + FRAME)
+	var to_world := skel.global_transform.basis
+	var turn := to_world.orthonormalized()
+	var most := Rules.num("ragdoll.clip_speed_most", 12.0)
+	var out := {}
+	for i in now.size():
+		var v := (to_world * (now[i].origin - was[i].origin) / FRAME).limit_length(most)
+		var q := (now[i].basis.orthonormalized() * was[i].basis.orthonormalized().inverse()).get_rotation_quaternion()
+		if q.w < 0.0:
+			q = -q
+		var w := (turn * (q.get_axis() * q.get_angle() / FRAME)).limit_length(most) if q.get_angle() > 1e-4 else Vector3.ZERO
+		if v.length() > 0.01 or w.length() > 0.01:
+			out[i] = [v, w]
+	return out
+
+
+# The skeleton's bones at a moment of a clip, in the skeleton's space.
+static func _bones_at(skel: Skeleton3D, anim: Animation, time: float) -> Array[Transform3D]:
+	var by := {}
+	for t in anim.get_track_count():
+		var path := anim.track_get_path(t)
+		if path.get_subname_count() == 0 or anim.track_get_key_count(t) == 0:
+			continue
+		var one: Dictionary = by.get_or_add(String(path.get_subname(0)), {})
+		match anim.track_get_type(t):
+			Animation.TYPE_POSITION_3D:
+				one["p"] = anim.position_track_interpolate(t, time)
+			Animation.TYPE_ROTATION_3D:
+				one["r"] = anim.rotation_track_interpolate(t, time)
+	var out: Array[Transform3D] = []
+	for i in skel.get_bone_count():
+		var rest := skel.get_bone_rest(i)
+		var k: Dictionary = by.get(String(skel.get_bone_name(i)), {})
+		var x := Transform3D(Basis(k.r as Quaternion) if k.has("r") else rest.basis, k.get("p", rest.origin))
+		var over := skel.get_bone_parent(i)
+		out.append(out[over] * x if over >= 0 and over < i else x)
+	return out
 
 
 # A body's joint to the one before it, of the record's kind `jt` (0 a hinge, 1 or 3 a cone, 4 or 5 a

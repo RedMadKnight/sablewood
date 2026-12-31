@@ -184,9 +184,9 @@ static func vat_many(storage, node: MultiMeshInstance3D, _vat_ids: Dictionary, _
 				if stand.get_surface_override_material(i) != null:
 					own.surface_set_material(i, stand.get_surface_override_material(i))
 		stand.free()
-		mesh.set_meta("dressed", own)
+		mesh.set_meta("dressed", own if own != null else false)      # (null would take the mark away again)
 	var dressed = mesh.get_meta("dressed")
-	if dressed == null:
+	if not (dressed is Mesh):
 		return 0
 	node.multimesh.mesh = dressed
 	node.extra_cull_margin = Rules.num("cutscene.vat_cull_margin", 2.0)
@@ -436,7 +436,8 @@ static func blend_unlit_material(storage, id: int) -> ShaderMaterial:
 		for k in known:
 			if not v.has(k) and (sway if String(k).begins_with("UV Distortion") else gain):
 				v[k] = known[k]
-	mat.set_shader_parameter("noise_gain", gain)
+	# a wall that shows by nearness: its two factors would put the whole of it past the gradient's end, one flat red (docs/07 A9x)
+	mat.set_shader_parameter("noise_gain", gain and not by_nearness(m))
 	mat.set_shader_parameter("shape_noise", float(v.get("Alpha Shape-Noise Multiplier", 1.0)))
 	var sway_all := float(v.get("UV Distortion Global Strength", 1.0)) if sway else 1.0
 	mat.set_shader_parameter("distort_noise2", float(v.get("UV Distortion Noise2 Strength", 1.0)) if sway else 1.0)

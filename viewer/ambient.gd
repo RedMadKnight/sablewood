@@ -159,6 +159,11 @@ func add(items: Array) -> Dictionary:
 				var v: Vector3 = (clips.walk as Dictionary).get("velocity", Vector3.ZERO)
 				if v.length() > 0.1:
 					a.speed = v.length() * a.scale.x
+			for g in ["walk", "run", "sprint"]:      # how fast each gait's clip itself goes (_tempo)
+				if lib.has_animation(g):
+					var own: float = ((clips[g] as Dictionary).get("velocity", Vector3.ZERO) as Vector3).length() * a.scale.x
+					if own > 0.1:
+						(a.get_or_add("clip_pace", {}) as Dictionary)[g] = own
 		if it.has("position"):
 			a["put"] = true      # (scenes.gd place_actors: by a spawner, a quest, a group; no part of the world brings it again)
 		actors.append(a)
@@ -1095,7 +1100,10 @@ func _fall(a: Dictionary, death: Dictionary, from: Vector3) -> void:
 			if b != a and b.has("breaks") and b.has("ragdoll") and is_instance_valid(b.get("node")) \
 					and (b.node as Node3D).visible and (b.node as Node3D).position.distance_to(node.position) < reach:
 				near.append({"xf": (b.node as Node3D).global_transform, "data": b.ragdoll})
-		var n: int = Ragdoll.start(skels[0], a.ragdoll, a.get("physics", {}), push, fx, node.global_position, {"ground": ground, "near": near})
+		var dies: Animation = (a.player as AnimationPlayer).get_animation("death") if is_instance_valid(a.get("player")) and (a.player as AnimationPlayer).has_animation("death") else null
+		var going: Vector3 = global_transform.basis * (a.get("died_going", Vector3.ZERO) as Vector3)
+		var n: int = Ragdoll.start(skels[0], a.ragdoll, a.get("physics", {}), push, fx, node.global_position,
+			{"ground": ground, "near": near, "clip": dies, "at": wait, "going": going})
 		print("ambient: %d falls by physics: %d bodies of %d bones" % [int(a.get("actor", -1)), n, (skels[0] as Skeleton3D).get_bone_count()])
 		# the clip no longer poses the bones the bodies hold
 		if n > 0 and a.get("player") != null and is_instance_valid(a.player):
@@ -1863,6 +1871,32 @@ func _play(a: Dictionary, name: String) -> void:
 		name = a.get("gait", "walk")      # one who goes with the hero runs or sprints (followers.gd _pace)
 	if p != null and p.has_animation(name) and p.current_animation != name:
 		p.play(name, ClipAnim.blend(p, name, 0.2))
+		tempo_off(a)
+
+
+# The steps go with the ground: the gait's clip runs as much faster or slower as the actor goes (combat.gd: by its record's
+# flSpeedWalking, flSpeedRunning) than the clip itself does, within the clip's own limits: flMinimumAnimationScale 0.1 and
+# flMaximumAnimationScale 1.2 in every one of the 509 animation records read.
+const TEMPO_LEAST := 0.1
+const TEMPO_MOST := 1.2
+static func tempo_of(speed: float, own: float) -> float:
+	return clampf(speed / own, TEMPO_LEAST, TEMPO_MOST) if own > 0.1 else 1.0
+
+
+func _tempo(a: Dictionary) -> void:
+	if not a.has("clip_pace") or a.get("player") == null or not Rules.flag("fight.steps_by_speed", true):
+		return
+	var own := float((a.clip_pace as Dictionary).get(String((a.player as AnimationPlayer).current_animation), 0.0))
+	if own > 0.0:
+		(a.player as AnimationPlayer).speed_scale = tempo_of(float(a.speed), own)
+		a["paced"] = true
+
+
+# Whatever clip follows the gait plays at its own tempo again.
+static func tempo_off(a: Dictionary) -> void:
+	if a.get("paced", false) and not (String((a.player as AnimationPlayer).current_animation) in ["walk", "run", "sprint"]):
+		a.erase("paced")
+		(a.player as AnimationPlayer).speed_scale = 1.0
 
 
 func _pick_goal(a: Dictionary) -> void:
@@ -1911,6 +1945,8 @@ func _cross(a: Dictionary, dt: float) -> void:
 func _step(a: Dictionary, dt: float) -> void:
 	var node: Node3D = a.node
 	feet.walked(node, a)   # (a monster that fights is stepped by combat.gd)
+	if a.has("fight") or a.get("walk", false):      # (followers.gd and quest_runner.gd set the tempo of those they lead)
+		_tempo(a)
 	var left: float = a.speed * dt
 	var path: PackedVector3Array = a.path
 	while left > 0.0 and a.path_i < path.size():

@@ -10,6 +10,7 @@ const Ragdoll = preload("res://viewer/ragdoll.gd")
 const Combat = preload("res://viewer/combat.gd")
 const Rules = preload("res://viewer/rules.gd")
 const ClipAnim = preload("res://viewer/clip_anim.gd")
+var with_clip := true
 const SECONDS := 3.0
 const AT_ONCE := 10       # fewer than ragdoll.most, so none is made still
 const APART := 40.0       # m between two of them
@@ -59,6 +60,8 @@ func _run() -> void:
 			most = float(a.substr(5))
 		elif a.begins_with("ratio="):
 			Ragdoll.mass_ratio = float(a.substr(6))
+		elif a == "noclip":      # without the clip's own speed, to compare
+			with_clip = false
 		elif a == "all":
 			let_go = true
 		elif a.begins_with("list="):
@@ -118,7 +121,10 @@ func _die(fight, act: int, slot: int) -> Dictionary:
 		player.play("death")
 		player.seek(float(d.fx.get("delay", 0.0)) if d.fx.get("ragdoll", false) else float(d.fx.falls), true)
 		player.pause()
-	var n: int = Ragdoll.start(skel, data, Ragdoll.physics(st, act), Vector3(1, 0, 0.3), d.fx, body.global_position, {})
+	var by := {}
+	if with_clip and player.has_animation("death"):
+		by = {"clip": player.get_animation("death"), "at": float(d.fx.get("delay", 0.0)) if d.fx.get("ragdoll", false) else float(d.fx.falls)}
+	var n: int = Ragdoll.start(skel, data, Ragdoll.physics(st, act), Vector3(1, 0, 0.3), d.fx, body.global_position, by)
 	if n == 0:
 		body.queue_free()
 		return {}

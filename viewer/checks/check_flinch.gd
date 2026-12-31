@@ -57,5 +57,18 @@ func _run() -> void:
 	_say(most > 0.75 and most < 0.91 and least > 0.49, "the arm goes to 0.9 and back, not to the wince's own stance: %.2f to %.2f" % [least, most])
 	_say(player.current_animation == "attack", "the blow goes on meanwhile: %s" % player.current_animation)
 	_say(not skel.get_node(String(Flinch.NAME)).active and absf(skel.get_bone_pose_rotation(0).get_angle() - 0.5) < 0.01, "after it the arm is as the clip has it, and nothing more is reckoned")
+	var Ambient = load("res://viewer/ambient.gd")
+	_say(is_equal_approx(Ambient.tempo_of(4.5, 4.14), 4.5 / 4.14) and is_equal_approx(Ambient.tempo_of(9.0, 4.0), 1.2) and Ambient.tempo_of(4.0, 0.0) == 1.0,
+		"steps go as fast as the ground passes, within the clip's 0.1 to 1.2")
+	# a death of two frames, the event at its start: its two frames give the bones' speed
+	var Ragdoll = load("res://viewer/ragdoll.gd")
+	var dies := Animation.new()
+	dies.length = 1.0 / 30.0
+	dies.add_track(Animation.TYPE_POSITION_3D)
+	dies.track_set_path(0, NodePath("Skeleton3D:arm"))
+	dies.position_track_insert_key(0, 0.0, Vector3.ZERO)
+	dies.position_track_insert_key(0, 1.0 / 30.0, Vector3(0.1, 0, 0))
+	var goes: Dictionary = Ragdoll._clip_speeds(skel, dies, 0.0)
+	_say(goes.size() == 1 and (goes[0][0] as Vector3).is_equal_approx(Vector3(3, 0, 0)), "0.1 m in a frame is 3 m/s for the falling bone: %s" % str(goes))
 	print("check: %s" % ["all well" if _bad == 0 else "%d FAILED" % _bad])
 	quit(1 if _bad > 0 else 0)

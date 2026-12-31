@@ -343,6 +343,7 @@ const Thrown = preload("res://viewer/thrown.gd")
 const KEY_HIT := "GetHit"
 const KEY_FLINCH := "AnimKey_Flinch_Forward"      # (its Back, Left and Right are not used yet)
 const Flinch = preload("res://viewer/flinch_modifier.gd")
+const Townsfolk = preload("res://viewer/townsfolk.gd")
 const KEY_HIT_SIDES := {"back": "GetHit_Back", "left": "GetHit_Left", "right": "GetHit_Right"}
 const KEY_RUN := "AnimKey_Run"
 const KEY_READY := "AnimKey_Neutral_Combat"     # how a person stands in a fight, his weapon in his hands
@@ -436,6 +437,8 @@ func _body_events(out: Dictionary, events, depth: int, topology: int) -> void:
 					out.delay = float(t.tConditions.get("tDelay", 0.0))
 				if t.get("tRagdollParams") is Dictionary:
 					out.velocity = float(t.tRagdollParams.get("flRagdollVelocityFactor", 1.0))
+					out["momentum"] = float(t.tRagdollParams.get("flRagdollMomentumFactor", 1.0))
+					out["actor_momentum"] = float(t.tRagdollParams.get("flRagdollActorMomentumFactor", 1.0))
 			"TriggerEventChangeLook":
 				if int(out.look) < 0 and t.get("tLookLink") is Dictionary:
 					out.look = int(t.tLookLink.get("dwLookHash", -1))
@@ -451,7 +454,8 @@ func _body_events(out: Dictionary, events, depth: int, topology: int) -> void:
 					var more := death_effects(_sno(t.get("snoEffectGroup")), depth + 1, topology)
 					if more.get("ragdoll", false) and not out.ragdoll:
 						out.ragdoll = true
-						out.velocity = more.velocity
+						for k in ["velocity", "momentum", "actor_momentum"]:
+							out[k] = more.get(k, 1.0)
 						out.delay = more.delay
 					if int(out.look) < 0:
 						out.look = int(more.get("look", -1))
@@ -1733,6 +1737,13 @@ func _key_power(actor: int, key: String) -> int:
 
 
 func _died(a: Dictionary) -> void:
+	# (how it went as it died: its falling body goes on with it, ragdoll.gd)
+	if is_instance_valid(a.get("node")) and a.get("player") is AnimationPlayer and String((a.player as AnimationPlayer).current_animation) in ["walk", "run", "sprint"] \
+			and int(a.get("path_i", 0)) < (a.get("path", PackedVector3Array()) as PackedVector3Array).size():
+		a["died_going"] = (a.node as Node3D).basis.x.normalized() * float(a.get("speed", 0.0))
+	if a.get("paced", false) and a.get("player") is AnimationPlayer:
+		a.erase("paced")
+		(a.player as AnimationPlayer).speed_scale = 1.0
 	if a.has("states"):
 		States.clear(a)
 		if a.get("player") is AnimationPlayer:
@@ -1946,6 +1957,8 @@ func tick(dt: float) -> void:
 			continue
 		if a.get("player") == null or ambient.life_of(a) <= 0.0:
 			continue
+		if a.get("paced", false):
+			ambient.tempo_off(a)
 		if a.has("states") and _states_tick(a, dt):
 			continue
 		var f := _fight(a)
@@ -2031,6 +2044,8 @@ func tick(dt: float) -> void:
 					a.speed = f.was_speed
 					ambient._play(a, "idle")
 			"chase":
+				if a.has("idle_own"):      # it lay or knelt as its marker put it: once it fights it stands as itself (OURS: for good)
+					Townsfolk.own(a)
 				a.walk = false   # ambient's wandering leaves it alone while it fights
 				f["rest"] = float(f.get("rest", 0.0)) - dt
 				var let_go: bool = node.position.distance_to(f.home) > LEASH
