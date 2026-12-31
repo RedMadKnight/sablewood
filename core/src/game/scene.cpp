@@ -851,6 +851,7 @@ const std::unordered_set<std::string> LAYOUT_FIELDS = {
 }  // namespace
 
 LayerLabels layer_labels;
+std::map<int32_t, std::vector<SceneMarker>> server_lays;
 
 int32_t prefab_core(const Value &actor, const std::function<const Value *(int32_t)> &read, SceneMarker *mark) {
 	auto own = actor.find("arAnimSets"), type = actor.find("eType");
@@ -1323,14 +1324,14 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				// the actor's prefab: a marker set placed where the actor stands (its drift, barrels, table)
 				if (auto pre = actor_prefab.find(m.sno); pre != actor_prefab.end() && depth < 4) {
 					SceneMarker pm;
-					pm.group = MARKER_SET_GROUP, pm.sno = pre->second, pm.layer = m.layer, pm.condition = cond, pm.changes = m.changes, pm.changed = m.changed;
+					pm.group = MARKER_SET_GROUP, pm.sno = pre->second, pm.layer = m.layer, pm.condition = cond, pm.changes = m.changes, pm.changed = m.changed, pm.solid = m.solid;
 					if (auto c = actor_core.find(m.sno); c != actor_core.end()) pm.without = c->second.id, pm.id = m.id;
 					expand({pm}, g, depth + 1);
 				}
 				if (it->second > 0) {
 					SceneInstance x;
 					x.appearance = it->second, x.layer = m.layer, x.actor = m.sno, x.condition = cond;
-					x.position = g.p, x.rotation = g.q, x.scale = g.s, x.open = m.open, x.team = m.team;
+					x.position = g.p, x.rotation = g.q, x.scale = g.s, x.open = m.open, x.team = m.team, x.solid = m.solid, x.body = m.body;
 					if (auto c = actor_core.find(m.sno); c != actor_core.end()) {
 						V3 p = c->second.position, sc = c->second.scale;
 						Q4 q = c->second.rotation;
@@ -1374,7 +1375,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				}
 				for (auto &x : sub.instances) {
 					SceneInstance y = x;
-					y.layer = m.layer, y.condition = condition_and(y.condition, mcond);
+					y.layer = m.layer, y.condition = condition_and(y.condition, mcond), y.solid = m.solid;
 					g.apply(y.position, y.rotation, y.scale);
 					if (!(m.changed && baked_there(y))) s.instances.push_back(y);
 				}
@@ -1398,7 +1399,13 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				if (m.without >= 0 && m.id >= 0)
 					for (auto &x : sub.markers)
 						if (x.gizmo == BREAKS_GIZMO) x.set_condition = condition_and(x.set_condition, condition_stands(m.layer, m.id));
-				for (auto &x : sub.markers) x.set_condition = condition_and(x.set_condition, mcond), x.changed = x.changed || m.changed;
+				if (auto laid = server_lays.find(m.sno); laid != server_lays.end())   // W3t
+					for (auto &x : laid->second) {
+						sub.markers.push_back(x);
+						sub.markers.back().layer = m.layer;
+						++s.laid;
+					}
+				for (auto &x : sub.markers) x.set_condition = condition_and(x.set_condition, mcond), x.changed = x.changed || m.changed, x.solid = x.solid || m.solid;
 				expand(sub.markers, g, depth + 1);
 			}
 		}

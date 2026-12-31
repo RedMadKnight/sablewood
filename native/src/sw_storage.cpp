@@ -43,6 +43,7 @@ __declspec(dllimport) int __stdcall K32GetProcessMemoryInfo(void *process, SwPro
 
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/classes/file_access.hpp>
+#include <godot_cpp/classes/json.hpp>
 #include <godot_cpp/variant/array.hpp>
 
 using namespace godot;
@@ -251,8 +252,13 @@ void SwStorage::set_layer_labels(bool on, const PackedInt64Array &labels, const 
 				h = (h ^ uint32_t(v.first)) * 1099511628211ull;
 				for (int32_t l : v.second) h = (h ^ uint32_t(l)) * 1099511628211ull;
 			}
-		nav_store_.scenes_as = h;
+		nav_store_.scenes_as = h ^ lays_as_;
 	}
+	scenes_read_anew();
+}
+
+// The scenes read otherwise from now on: what was made of them is let go (under scene_cache_lock_).
+void SwStorage::scenes_read_anew() {
 	scene_cache_.clear();
 	scene_order_.clear();
 	nav_making_.reset();   // it holds what the caches hold
@@ -411,12 +417,63 @@ bool SwStorage::load_definitions(const String &path) {
 		const int64_t was = sw::heap::mine();
 		defs_ = std::make_unique<sw::game::TypeDefs>(sw::game::TypeDefs::load(sw::read_file(path.utf8().get_data())));
 		held_defs_ = sw::heap::mine() - was;
+		// W3t: the user's own table, else ours
+		const String own = "user://server_lays.json", ours = "res://viewer/server_lays.json";
+		const bool users = FileAccess::file_exists(own);
+		if (users || FileAccess::file_exists(ours)) set_server_lays(FileAccess::get_file_as_string(users ? own : ours), users);
 		return true;
 	} catch (const std::exception &e) {
 		error_ = S(e.what());
 		defs_.reset();
 		return false;
 	}
+}
+
+// W3t. The table of what the server puts down (viewer/server_lays.json, its text; empty: nothing). `another`: it is not the
+// one of this version, so the walk grid's stored parts are not those laid with ours. The things put down; -1: not such a file.
+int64_t SwStorage::set_server_lays(const String &text, bool another) {
+	std::map<int32_t, std::vector<sw::game::SceneMarker>> all;
+	int64_t n = 0;
+	if (!text.is_empty()) {
+		const Variant v = JSON::parse_string(text);
+		if (v.get_type() != Variant::DICTIONARY || Dictionary(v).get("prefabs", Variant()).get_type() != Variant::DICTIONARY) {
+			error_ = "server_lays.json cannot be read";
+			return -1;
+		}
+		const Dictionary prefabs = Dictionary(v)["prefabs"];
+		const Array of = prefabs.keys();
+		for (int64_t i = 0; i < of.size(); ++i) {
+			const Dictionary p = prefabs[of[i]];
+			const Array lays = p.get("lays", Array());
+			for (int64_t k = 0; k < lays.size(); ++k) {
+				const Dictionary l = lays[k];
+				const Array at = l.get("position", Array());
+				sw::game::SceneMarker m;
+				m.group = int32_t(int64_t(l.get("group", 0))), m.sno = int32_t(int64_t(l.get("sno", 0)));
+				if (m.sno <= 0 || at.size() != 3) continue;
+				for (int a = 0; a < 3; ++a) m.position[size_t(a)] = float(double(at[a]));
+				const double half = double(l.get("turn", 0.0)) * 3.14159265358979 / 360.0;
+				m.rotation = {0, 0, float(std::sin(half)), float(std::cos(half))};
+				m.solid = bool(l.get("solid", false));
+				m.body = int32_t(int64_t(l.get("collision", -1)));
+				all[int32_t(String(of[i]).to_int())].push_back(std::move(m));
+				++n;
+			}
+		}
+	}
+	uint64_t h = 0;
+	if (another) {
+		h = 14695981039346656037ull;
+		const PackedByteArray b = text.to_utf8_buffer();
+		for (int64_t i = 0; i < b.size(); ++i) h = (h ^ b[i]) * 1099511628211ull;
+	}
+	std::lock_guard<std::mutex> beside_lock(labels_lock_);
+	std::lock_guard<std::mutex> lock(scene_cache_lock_);
+	sw::game::server_lays = std::move(all);
+	nav_store_.scenes_as ^= lays_as_ ^ h;
+	lays_as_ = h;
+	scenes_read_anew();
+	return n;
 }
 
 void SwStorage::set_locale(const String &locale) {
@@ -2389,10 +2446,10 @@ void SwStorage::nav_store_in(const String &folder) {
 		a = a.compress(FileAccess::COMPRESSION_ZSTD);
 		return std::vector<uint8_t>(a.ptr(), a.ptr() + a.size());
 	};
-	nav_store_.stands_as_before = [this](int32_t scene) {   // W6r (the scene is kept, so its parts' own reading has it)
+	nav_store_.stands_as_before = [this](int32_t scene) {   // W3t (the scene is kept, so its parts' own reading has it)
 		try {
 			auto l = scene_of(scene);
-			return l && l->blockers.empty() && std::all_of(l->terrains.begin(), l->terrains.end(), [](auto &t) { return t.drawn_whole(); });
+			return l && l->laid == 0;
 		} catch (const std::exception &) {
 			return false;
 		}
@@ -3545,6 +3602,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_reach", "from", "to"), &SwStorage::nav_reach);
 	ClassDB::bind_method(D_METHOD("nav_column", "at", "below", "above"), &SwStorage::nav_column);
 	ClassDB::bind_method(D_METHOD("memory", "parts"), &SwStorage::memory, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("set_server_lays", "text", "another"), &SwStorage::set_server_lays, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("set_layer_labels", "on", "labels", "variants", "extra"), &SwStorage::set_layer_labels, DEFVAL(Dictionary()), DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("worker_reads", "on"), &SwStorage::worker_reads);
 	ClassDB::bind_method(D_METHOD("foreign_reads"), &SwStorage::foreign_reads);

@@ -14,10 +14,10 @@
 namespace sw::game {
 
 // Raised whenever NavBuild or NavGrid lays a part otherwise than before, or the file is written otherwise.
-constexpr uint32_t NAV_STORE_REVISION = 27;   // 2: the scenes' own turned fields lie where they are; 3: a mask's size along y; 4: helpers not drawn; 8: a dungeon tile ends at its own rectangle; 9: conditions told in full; 11: a field with whole sections keeps its holes; 12: flat sections lie at their height; 13: 1.5 m of free voxels are enough to stand; 14: a height is 24 bits; 15: the (Game) layers no list names; 16: hidden places, barriers of a group; 18: helpers that leave the ways alone; 19: blockers of the ambient light; 20: cubes over doors; 21: changed markers of prefabs; 22: blockers are solid within; 23: barriers of quests are blockers; 24: ground that is not drawn is none; 25: what ends below the middle of a voxel does not fill it (W6u2); 26: helpers of either value that leave the ways alone (W6z); 27: the doors of the bosses' halls (W6v2)
+constexpr uint32_t NAV_STORE_REVISION = 28;   // 2: the scenes' own turned fields lie where they are; 3: a mask's size along y; 4: helpers not drawn; 8: a dungeon tile ends at its own rectangle; 9: conditions told in full; 11: a field with whole sections keeps its holes; 12: flat sections lie at their height; 13: 1.5 m of free voxels are enough to stand; 14: a height is 24 bits; 15: the (Game) layers no list names; 16: hidden places, barriers of a group; 18: helpers that leave the ways alone; 19: blockers of the ambient light; 20: cubes over doors; 21: changed markers of prefabs; 22: blockers are solid within; 23: barriers of quests are blockers; 24: ground that is not drawn is none; 25: what ends below the middle of a voxel does not fill it (W6u2); 26: helpers of either value that leave the ways alone (W6z); 27: the doors of the bosses' halls (W6v2); 28: what the server puts down (W3t; raise it when viewer/server_lays.json changes)
 // The oldest one, whose parts still stand where `stands_as_before` says so of the scene; they are marked anew when
 // read. With the next change that touches every scene: 0.
-constexpr uint32_t NAV_STORE_BEFORE = 0;
+constexpr uint32_t NAV_STORE_BEFORE = 27;
 
 // A part as bytes, and back; null: not one (nothing is thrown).
 std::vector<uint8_t> nav_part_bytes(const NavPieces::Kept &k);
@@ -30,7 +30,7 @@ struct NavStore {
 	std::function<std::vector<uint8_t>(const std::vector<uint8_t> &)> pack;
 	std::function<std::vector<uint8_t>(const uint8_t *, size_t, size_t whole)> unpack;
 
-	// whether a scene's parts are laid as since NAV_STORE_BEFORE (it has no blockers, W6r, and its ground is drawn everywhere, W6p2); none: no
+	// whether a scene's parts are laid as since NAV_STORE_BEFORE (nothing of W3t lies in it); none: no
 	std::function<bool(int32_t scene)> stands_as_before;
 
 	std::string file(const NavChunk &c) const;   // its name, without the folder

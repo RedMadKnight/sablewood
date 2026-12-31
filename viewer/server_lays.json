@@ -1,0 +1,13 @@
+{
+	"about": "OURS. What the game's server puts down at a prefab whose client file holds only a bare mark (docs/09_world.md W3t). prefabs: by the prefab's number, the things it gets, each in the prefab's own frame: group (24 a marker set, 1 an actor), sno, position in metres, turn in degrees about the upright, solid (one walks on it), collision (the model whose collision it has, when its own model has none). A file user://server_lays.json is read in place of this one. When this file changes, raise NAV_STORE_REVISION (core/src/game/nav_store.h).",
+	"prefabs": {
+		"726695": {
+			"name": "Lilith_BreakbleFloor_Phase1",
+			"why": "The upper floor of the last arena (scene 683702, marker 683693:484 at 26.5, 26.5, 1.02). 1043103 holds the four states of its rim (A the outer ring, B, C and D the edges west, north and south) about one middle, each turned by 45 degrees. The middle itself is the actor 739237, whose outline fills the ring; 904392 is its collision. The place: the prefab's stair rails (Hell_Fort_StairsRailing_B_01_lowres, seven in C and D) and the scene's own five lie 30 degrees apart on one circle of 7.96 m when the middle is at 26.684, 26.476, 5.065.",
+			"lays": [
+				{"name": "Hell_Fort_Cath_Arena_States", "group": 24, "sno": 1043103, "position": [0.184, -0.024, 4.042], "turn": 0, "solid": true},
+				{"name": "Test_Lilith_BreakableArena_01", "group": 1, "sno": 739237, "position": [0.184, -0.024, 4.042], "turn": 45, "solid": true, "collision": 904392}
+			]
+		}
+	}
+}
