@@ -967,8 +967,47 @@ func _draw_target() -> void:
 	_over_list.draw_rect(Rect2(at, Vector2(w * part, h)), Color(0.62, 0.06, 0.05))
 	_draw_owed(a, at, w * part, w, h)
 	var under := _draw_stagger(a, at + Vector2(w * 0.5, h + 2.0), w)
+	under += _draw_traits(a, at + Vector2(w * 0.5, h + under + 4.0 * k), k)
 	_draw_states(a, at + Vector2(w * 0.5, h + under + 22.0 * k), k)
 	target_low = at.y + h + under + 30.0 * k
+
+
+# The special traits of a champion or an elite (monster_traits.gd) under its life: each one's picture (MonsterAffixDefinition.hIcon) and
+# name, in rows no wider than hud.traits_wide times the bar. OURS: the place, the sizes. Gives the height taken.
+func _draw_traits(a: Dictionary, top: Vector2, k: float) -> float:
+	var shown: Array = (a.get("traits", []) as Array).filter(func(t): return t.shown and String(t.label) != "")
+	if shown.is_empty() or minimap == null or not Rules.flag("hud.traits", true):
+		return 0.0
+	var font := get_theme_default_font()
+	var fs := maxi(10, int(18.0 * k))
+	var px := Rules.num("hud.traits_px", 26.0) * k
+	var gap := 12.0 * k
+	var rows := [[]]
+	var long := 0.0
+	for t in shown:
+		var label := Game.shown_text(String(t.label))
+		var wide := px + 4.0 * k + font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		if not (rows[-1] as Array).is_empty() and long + gap + wide > 420.0 * k * Rules.num("hud.traits_wide", 1.6):
+			rows.append([])
+			long = 0.0
+		long += wide + (gap if long > 0.0 else 0.0)
+		rows[-1].append([t, label, wide])
+	var y := top.y
+	for row in rows:
+		var all := gap * ((row as Array).size() - 1)
+		for e in row:
+			all += float(e[2])
+		var x := top.x - all * 0.5
+		for e in row:
+			var pic = _stagger_picture(int(e[0].icon))
+			if pic is Texture2D:
+				_over_list.draw_texture_rect(pic, Rect2(x, y, px, px), false)
+			var foot := Vector2(x + px + 4.0 * k, y + px * 0.5 + fs * 0.35)
+			_over_list.draw_string_outline(font, foot, e[1], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, 0.85))
+			_over_list.draw_string(font, foot, e[1], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.93, 0.85, 0.62))
+			x += float(e[2]) + gap
+		y += px + 3.0 * k
+	return y - top.y
 
 
 # The game's own picture over the part of the life that the damage over time will still take (state_looks.gd bar_picture).

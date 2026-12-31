@@ -56,6 +56,17 @@ static func powers_of(storage, power: int) -> Array:
 	return out
 
 
+## The powers that a power brings about by way of an AI state: MonsterAffix_Frozen (179737) -> state 179740 -> MonsterAffix_Frozen_Cast.
+static func state_powers(storage, power: int) -> Array:
+	_lock.lock()
+	_need(storage)
+	var out := []
+	for s in _picked((_of.get(POWERS, {}) as Dictionary).get(power, PackedInt32Array()), AI_STATES):
+		out.append_array(_picked((_of.get(AI_STATES, {}) as Dictionary).get(s, PackedInt32Array()), POWERS).filter(func(p): return not out.has(p)))
+	_lock.unlock()
+	return out
+
+
 ## The powers the AI of these behaviours leads to: power -> true; {} when the table knows none of them. A behaviour depends on its
 ## states and powers, a state on powers; from there two steps more (HYPOTHESIS: a power that one of these depends on is set off by it,
 ## vampire_brute_attk_impale -> vampire_brute_blood_frenzy; a power may also lead to another state or behaviour).

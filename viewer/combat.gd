@@ -42,6 +42,7 @@ const Depends = preload("res://viewer/depends.gd")
 const States = preload("res://viewer/states.gd")
 const StateLooks = preload("res://viewer/state_looks.gd")
 const MonsterCasts = preload("res://viewer/monster_casts.gd")
+const MonsterTraits = preload("res://viewer/monster_traits.gd")
 const ClipPhases = preload("res://viewer/clip_phases.gd")
 const Missiles = preload("res://viewer/missiles.gd")
 const Reach = preload("res://viewer/reach.gd")
@@ -66,6 +67,7 @@ const Summons = preload("res://viewer/summons.gd")
 var summons := Summons.new()      # those his skills call to his side
 const SkillZones = preload("res://viewer/skill_zones.gd")
 var zones := SkillZones.new()      # the places his skills take
+var traits := MonsterTraits.new()      # what champions and elites have besides
 const SkillStacks = preload("res://viewer/skill_stacks.gd")
 var stacks := SkillStacks.new()    # Resolve, Ferocity, Overpower, Fortify and the like
 var _move := [0.0, 1.0]           # what lines make of his pace: [added, times]
@@ -681,8 +683,8 @@ func look_index(appearance: int, want: int) -> int:
 #   "rarity"   ptMonsterData.eOverriddenMonsterRarity, the rank the record fixes (4 on the
 #              prologue's miniboss; -1, "not fixed", on a warg, a skeleton: 0 here, a common
 #              monster). A kill carries it (the scene actor's "rarity") for items.gd drop().
-#              Not read: the ranks a pack's monsters get (champion, elite: not in the records read), and
-#              their affixes: tFixedAffixData names none on the monsters read (snoAffix null).
+#              A spawner may give another (eSpawnMonsterRarity).
+#   "traits"   the special traits its record fixes or forbids (monster_traits.gd of_record); "trait_clip" the clip of their casts.
 #   "immune"   ptMonsterData.dwCCImmunityFlags: the bits of the controls that do not take hold of it (8175 on the
 #              prologue's miniboss: all but taunt and fear; 0 on a warg)
 #   "family"   snoMonsterFamily (a quest's kill callback may ask for the family).
@@ -711,6 +713,7 @@ func monster(actor: int, ally := false) -> Dictionary:
 			"corpse_stay": float(r.get("flFadeCorpseTimeUntilFade", 0.0)), "corpse_fade": float(r.get("flFadeCorpseTime", 0.0)),
 			"rarity": maxi(0, int(m.get("eOverriddenMonsterRarity", -1))), "immune": int(m.get("dwCCImmunityFlags", 0)), "jitter": {}, "damage_scalar": float(m.get("flDamageScalarOverride", 0.0)), "family": _sno(m.get("snoMonsterFamily")), "gives": gives(r)}
 		out["camera"] = BossCamera.of(m, Stats.RANK_BOSS, _rec)
+		out["traits"] = MonsterTraits.of_record(self, m) if not ally else {}
 		var fam := _rec(int(out.family))
 		for a in fam.get("arArchetypes", []):
 			if a is Dictionary and int(a.get("szArchetypeName", -1)) == int(m.get("szArchetype", -2)):
@@ -747,6 +750,10 @@ func monster(actor: int, ally := false) -> Dictionary:
 				var p := _rec(power)
 				var pl: Array = p.get("arPayloads", [])
 				var name := String(e.snoPower.get("name", "")) if e.snoPower is Dictionary else ""
+				if name == MonsterTraits.KEY:      # the clip its traits' casts have
+					var tc := clip_timing(anim)
+					out["trait_clip"] = {"anim": anim, "hit_at": tc.hit_at, "recover": tc.recover, "clip_length": tc.length}
+					continue
 				# the first payload that does damage: 42 powers' first one only marks the place (HarmonyBeast_Novas)
 				var first := _first_blow(p)
 				if not called.is_empty() and first < 0:      # its share is told by the skill that calls it
@@ -926,6 +933,8 @@ func clip_slots(actor: int, animations: Dictionary) -> Array:
 		for i in steps.size():
 			slots.append([step_slot(String(at.slot), steps, i), String(at.name), int(steps[i].permutation)])
 	slots.append_array(Stagger.slots(m))
+	if m.has("trait_clip") and Rules.flag("fight.traits", true):
+		slots.append([MonsterTraits.SLOT, MonsterTraits.KEY])
 	for k in slots:
 		if k[1] != "" and animations.has(k[1]):
 			out.append(k)
@@ -1108,6 +1117,9 @@ func placements(set_record: Dictionary, spawners_only := false) -> Dictionary:
 		for g in [["fSpawnedMonstersGiveLoot", "no_loot"], ["fSpawnedMonstersGiveXP", "no_xp"]]:
 			if int(inst.get(g[0], 1)) == 0:
 				said[g[1]] = true
+		var of_traits := MonsterTraits.of_spawner(self, inst)
+		if not of_traits.is_empty():
+			said["said_traits"] = of_traits
 		entry["said"] = said
 		entry["at_links"] = int(inst.get("fUseLinkedMarkersForLocation", 0)) != 0
 		(out.spawners as Array).append(entry)
@@ -1368,6 +1380,8 @@ func meet_waiting() -> void:
 			var own = made.new(from)
 			var until := Time.get_ticks_msec() + MEET_MS
 			var late := []
+			if Rules.flag("fight.traits", true):
+				MonsterTraits.all(own)
 			for id in first + rest:
 				if Time.get_ticks_msec() > until:
 					break
@@ -1415,6 +1429,7 @@ func attach(p_ambient, p_hero) -> void:
 	runes.clear()
 	looks.clear()
 	casts.clear()
+	traits.clear()
 	missiles.clear()
 	_flying.clear()
 	resource_changed()
@@ -1446,7 +1461,9 @@ func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 		_tell("crit", basic, state, a)
 	struck(a)
 	# the blow's kind of damage picks the death (ambient.gd hurt), the hero's place its push
-	ambient.hurt(a, casts.through(a, damage), int(basic.get("damage_type", 0)), (hero as Node3D).position if hero is Node3D else Vector3.INF)
+	var from: Vector3 = (hero as Node3D).position if hero is Node3D else Vector3.INF
+	damage = MonsterTraits.takes(a, damage, int(basic.get("damage_type", 0)), from)
+	ambient.hurt(a, casts.through(a, damage), int(basic.get("damage_type", 0)), from)
 	_tell("hit", basic, state, a)
 	guard.event(self, "hit", basic)
 	summons.mimics(self, a, basic, damage)
@@ -1480,6 +1497,7 @@ func deals(a: Dictionary, how: Dictionary, damage: float, from: Vector3, by := {
 	if damage <= 0.0 or a.get("dead", false):
 		return 0.0
 	struck(a, by)
+	damage = MonsterTraits.takes(a, damage, int(how.get("damage_type", 0)), from if winces else Vector3.INF)
 	ambient.hurt(a, casts.through(a, damage), int(how.get("damage_type", 0)), from)
 	if a.get("dead", false):
 		_tell("kill", how, state_with(a), a)
@@ -1521,7 +1539,7 @@ func _lay_on(a: Dictionary, basic: Dictionary, level: int, state: Dictionary) ->
 		return
 	var numbers: Dictionary = stats.numbers_of_states()
 	var of: Dictionary = monster(int(a.get("actor", -1)))
-	var immune := int(of.get("immune", 0))
+	var immune := int(of.get("immune", 0)) | int(a.get("firm", 0))      # (firm: monster_traits.gd)
 	var nth := 0
 	for l in basic.get("lays", []):
 		nth += 1
@@ -1566,7 +1584,7 @@ func _lay_on(a: Dictionary, basic: Dictionary, level: int, state: Dictionary) ->
 func _states_tick(a: Dictionary, dt: float) -> bool:
 	for d in States.tick(a, dt):
 		var state := state_with(a)
-		ambient.hurt(a, casts.through(a, float(d.damage)), int(d.type), (hero as Node3D).position if hero is Node3D else Vector3.INF)
+		ambient.hurt(a, casts.through(a, MonsterTraits.takes(a, float(d.damage), int(d.type))), int(d.type), (hero as Node3D).position if hero is Node3D else Vector3.INF)
 		looks.fell(a.node, int(d.type))
 		_tell("dot", d.source, state, a)
 		if a.get("dead", false):
@@ -1662,7 +1680,7 @@ func _look(dt: float) -> void:
 				_stand(a)
 			bodies.append([a, a.node, int(a.get("actor", -1)), false, float(a.get("radius", 0.45))])
 	var fallen: Array = ambient.ground.bodies() if "ground" in ambient and ambient.ground != null and is_instance_valid(ambient.ground) else []
-	looks.tick(ambient, also_seen + bodies + missiles.bodies() + zones.bodies() + fallen + steps_seen, dt)
+	looks.tick(ambient, also_seen + bodies + missiles.bodies() + zones.bodies() + traits.bodies() + fallen + steps_seen, dt)
 	_expect_in -= dt
 	if _expect_in <= 0.0:
 		_expect_in = 1.0
@@ -1689,6 +1707,11 @@ func _expect() -> void:
 			_expect_missile(at)
 	for a in ambient.actors:
 		var actor := int(a.get("actor", -1))
+		if a.has("traits") and not a.get("dead", false):
+			looks.expect(MonsterTraits.names(a), actor, false)
+			for t in a.traits:
+				for d in t.does:
+					missiles.expect(ambient, looks, d.missile)
 		if asked.has(actor) or not _met.has(actor) or a.get("dead", false):
 			continue
 		asked[actor] = true
@@ -1972,6 +1995,7 @@ func _died(a: Dictionary) -> void:
 		if a.get("player") is AnimationPlayer:
 			(a.player as AnimationPlayer).speed_scale = 1.0
 	casts.died(self, a)
+	traits.died(self, a)
 	Stagger.clear(a)
 	var m := monster(int(a.get("actor", -1)))
 	# a thing that broke (no monster): its pieces lie and fade by its own record's times, which
@@ -2172,6 +2196,7 @@ func tick(dt: float) -> void:
 	_allies_look(dt)
 	missiles.tick(dt)
 	_fly(dt, hero_at, hero_alive)
+	traits.fly(self, dt)
 	for a in fighters():
 		if a.get("held", false) or a.get("peace", false) or not is_instance_valid(a.node) or not (a.node as Node3D).visible:
 			continue
@@ -2200,8 +2225,12 @@ func tick(dt: float) -> void:
 		if f.is_empty():
 			continue
 		var m := monster(int(a.actor))
+		if not a.has("trait_asked") and traits.give(self, a):
+			a["trait_asked"] = true
 		if casts.tick(self, a, dt):
 			continue
+		if hero_alive:
+			traits.tick(self, a, dt)
 		Stagger.tick(self, a, dt)
 		# the attacks' own cooldowns run in every state
 		if f.has("cool"):
@@ -2219,6 +2248,8 @@ func tick(dt: float) -> void:
 			atk = {}
 		if atk.is_empty():
 			atk = casts.pick(self, a, f, m, gap, dt) if String(f.state) == "chase" and hero_alive else {}
+			if atk.is_empty() and String(f.state) == "chase" and hero_alive and foe.is_empty():
+				atk = traits.pick(self, a, f, m, gap, dt)
 			if not foe.is_empty() and String(atk.get("cast", "")) == "curse":      # (it lays on the hero alone)
 				atk = {}
 			if atk.is_empty():
@@ -2651,6 +2682,9 @@ func _go_home(a: Dictionary, f: Dictionary) -> void:
 
 func _blow(a: Dictionary, atk: Dictionary) -> void:
 	var curse: bool = String(atk.get("cast", "")) == "curse"
+	if atk.has("does"):
+		traits.cast(self, a, atk.does)
+		return
 	if atk.has("cast") and not curse:
 		casts.cast(self, a, atk)
 		return
@@ -2701,6 +2735,8 @@ func _blow(a: Dictionary, atk: Dictionary) -> void:
 		_hero_falls(a)
 	elif had > 0.0:
 		_lay_on_hero(a, atk, level, state)
+		if a.has("traits"):
+			traits.struck(self, a)
 
 
 # The hero's death and return. OURS throughout (the game's server decides both; the client
