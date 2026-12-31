@@ -3701,7 +3701,8 @@ func _shots_every(every: float, folder: String) -> void:
 		n[0] += 1
 		# made small and written beside the game: done here each picture held it for 200 to 450 ms
 		Pool.let_run(func():
-			img.resize(img.get_width() / 2, img.get_height() / 2)
+			if not OS.get_cmdline_user_args().has("--shots-whole"):
+				img.resize(img.get_width() / 2, img.get_height() / 2)
 			img.save_png(path), "a picture for a check")
 		Game.part("a picture for a check", tp))
 
