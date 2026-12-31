@@ -748,6 +748,9 @@ func _enter(uid: int) -> void:
 	ts = Game.slow("phase: event 50 posted", ts)
 	if current != uid:
 		return
+	_fell_before(uid)
+	if current != uid:
+		return
 	# and the level areas the hero stands in already (area_changed tells only of a change)
 	for a in areas_now.duplicate():
 		if (areas_watched or int(a) != level_area) and current == uid:
@@ -2686,6 +2689,28 @@ func has_to_do_with(a: Dictionary) -> bool:
 			if mk != "" and int((markers.get(mk, {}) as Dictionary).get("sno", -1)) == int(a.get("actor", -2)) and stands_at(a, mk):
 				return true
 	return false
+
+
+## The phase asks the death of the very one a marker names, and that one has fallen already (the knotted vine 1613326, cut down in
+## the fight on the way, 1478615 phase 226): it counts. One such stands again only as its part of the world is read anew, and
+## he stood beside its place without end. OURS: what the game's server does then is in no file.
+func _fell_before(uid: int) -> void:
+	var amb = hero.get("ambient") if hero != null else null
+	if amb == null or not is_instance_valid(amb):
+		return
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var key := _marker_of(cb)
+			if current != uid or int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) != 0 or not markers.has(key) or int(counts.get(int(cb.dwUID), 0)) > 0:
+				continue
+			var actor := int(markers[key].get("sno", -1))
+			var at: Vector3 = markers[key].position
+			if actor <= 0 or not (_foes_gone.get(actor, []) as Array).any(func(p): return (p as Vector3).distance_to(at) < FOE_STRAYS):
+				continue
+			if amb.actors.any(func(a): return int(a.get("actor", -1)) == actor and not a.get("dead", false) and _placed_by(a) == key):
+				continue
+			print("quest: %d of marker %s fell before its death was asked for" % [actor, key])
+			_post(0, {"actor": actor, "marker": key})
 
 
 ## The groups `groups` were asked for and no spawner puts them out. One that has fallen here already, before the phase that
