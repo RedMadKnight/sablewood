@@ -10,7 +10,11 @@ extends Node
 #   started {}                            the hero stands in the world and can be moved
 #   moved {}                              he took his first steps in this world
 #   foe_near {actor}                      a living foe within "events.foe_near" m, none was
-#   killed {actor, rarity, level, family}  a foe fell (things that break: broke {actor})
+#   killed {actor, rarity, level, family, by}  a foe fell (things that break: broke {actor}); `by` {power, damage_type, crit}: the
+#                                         blow of the hero's that felled it, {} when it was none of his
+#   area {area}                           he stands in a level area he did not stand in a moment before
+#   touched {actor}                       he used something: a person, a door, a book
+#   power_used {power, spent}             he used a skill, `spent` of his resource
 #   hurt {damage}, dodged {}, life_low {}, died {}, revived {}
 #   level {level}, paragon_level {level}
 #   gained {currency, amount}, paid {currency, amount}      `amount` the difference
@@ -44,8 +48,13 @@ var _low := false
 var _began := false
 var _from := Vector3.INF
 var _world := -1
+var _areas := []                  # the level areas he stands in
 var _look := 0.0
 var _talk := -1
+var _blow := {}                      # the hero's blow that has just felled something, till `killed` tells of it
+var _crit := false
+var _gone: Array = []                # what left the bag in this frame
+var _gone_at := -1
 
 
 func tell(what: String, facts := {}) -> void:
@@ -75,6 +84,8 @@ func _tie() -> void:
 	var view = play.view if is_instance_valid(play.view) else null
 	var fight = view.get("combat") if view != null else null
 	if _new("combat", fight):
+		if fight.has_signal("told"):
+			fight.told.connect(_fought)
 		fight.killed.connect(_killed)
 		fight.hero_hurt.connect(func(damage, _by): tell("hurt", {"damage": damage}))
 		fight.hero_dodged.connect(func(_by): tell("dodged"))
@@ -82,11 +93,14 @@ func _tie() -> void:
 		fight.hero_revived.connect(func(): tell("revived"))
 		fight.levelled.connect(func(l): tell("level", {"level": int(l)}))
 		fight.paragon_levelled.connect(func(l): tell("paragon_level", {"level": int(l)}))
+	var h = view.get("hero") if view != null else null
+	if _new("hero", h) and h.has_signal("interacted"):
+		h.interacted.connect(func(a): tell("touched", {"actor": int(a.get("actor", -1))}))
 	var d = view.get("devices") if view != null else null
 	if _new("devices", d):
 		_near = {}
 		d.used.connect(func(a, what): tell("used_" + String(what.get("kind", "")), {"actor": int(a.get("actor", -1)),
-			"level_area": int(what.get("level_area", -1)), "new": bool(what.get("new", false))}))
+			"level_area": int(what.get("level_area", -1)), "new": bool(what.get("new", false)), "at": what.get("at", Vector3.INF)}))
 	if _new("inventory", play.inventory):
 		var inv = play.inventory
 		_purse = {}
@@ -115,9 +129,11 @@ func _tie() -> void:
 		play.bag.paragon.changed.connect(func(): tell("paragon_changed"))
 	if _new("shop", play.shop):
 		play.shop.opened.connect(func(who): tell("shop_" + String(play.vendors.category(int(who))), {"actor": int(who)}))
-		play.shop.did.connect(func(what, instance): tell("did_" + String(what), {"instance": instance}))
-		play.shop.crafted.connect(func(result): tell("crafted", {"result": result}))
-		play.shop.bought.connect(func(instance): tell("bought", {"instance": instance}))
+		play.shop.did.connect(_did)
+		play.shop.crafted.connect(func(result): tell("crafted", {"result": result, "instance": result.get("made", {}) if result is Dictionary else {},
+			"kind": "potion" if result is Dictionary and result.has("potion_tier") else String((play.shop.get("_service") as Dictionary).get("kind", "")),
+			"recipe": int((play.shop.get("_recipe") as Dictionary).get("sno", -1))}))
+		play.shop.bought.connect(func(instance): tell("bought", {"instance": instance, "actor": int(play.shop.actor)}))
 		play.shop.sold.connect(func(instance): tell("sold", {"instance": instance}))
 	if _new("runner", play.runner):
 		var r = play.runner
@@ -139,11 +155,37 @@ func _talked(conv: int) -> void:
 		tell("talked", {"conversation": conv})
 
 
+# combat.gd _tell: "crit" comes before the blow's "hit" and "kill", and those before `killed`.
+func _fought(event: String, use: Dictionary, a: Dictionary) -> void:
+	match event:
+		"cast":
+			tell("power_used", {"power": int(use.get("power", -1)), "spent": float(use.get("spent", 0.0))})
+		"crit":
+			_crit = true
+		"hit":
+			_crit = _crit and bool(a.get("dead", false))
+		"kill":
+			_blow = {"power": int(use.get("power", -1)), "damage_type": int(use.get("damage_type", -1)), "crit": _crit}
+			_crit = false
+
+
+# "Salvage all" tells of the last thing only: each that left the bag with it is told.
+func _did(what: String, instance) -> void:
+	var things := [instance]
+	if what == "salvage" and _gone.size() > 1 and _gone.any(func(t): return _mark(t) == _mark(instance)):
+		things = _gone
+	_gone = []
+	for t in things:
+		tell("did_" + what, {"instance": t})
+
+
 func _killed(a: Dictionary) -> void:
+	var by := _blow
+	_blow = {}
 	var actor := int(a.get("actor", -1))
 	var m: Dictionary = play.view.combat.monster(actor) if is_instance_valid(play.view) and play.view.get("combat") != null else {}
 	if not m.is_empty():
-		tell("killed", {"actor": actor, "rarity": int(a.get("rarity", 0)), "level": int(a.get("level", 0)), "family": m.get("family", -1)})
+		tell("killed", {"actor": actor, "rarity": int(a.get("rarity", 0)), "level": int(a.get("level", 0)), "family": m.get("family", -1), "by": by})
 	else:
 		tell("broke", {"actor": actor})
 
@@ -181,6 +223,13 @@ func _bag_looked() -> void:
 	for k in now:
 		if not _bag.has(k):
 			fresh.append(now[k])
+	var at := Engine.get_process_frames()
+	if at != _gone_at:
+		_gone = []
+	_gone_at = at
+	for k in _bag:
+		if not now.has(k):
+			_gone.append(_bag[k])
 	_bag = now
 	for t in fresh:
 		tell("thing_got", {"instance": t})
@@ -204,6 +253,11 @@ func _watch() -> void:
 	elif _from != Vector3.INF and hero.position.distance_to(_from) > 1.0:
 		_from = Vector3.INF
 		tell("moved")
+	var areas: Array = play.runner.areas_now if play.runner != null and is_instance_valid(play.runner) and play.runner.get("areas_now") is Array else []
+	for a in areas:
+		if not (int(a) in _areas):
+			tell("area", {"area": int(a)})
+	_areas = areas.map(func(a): return int(a))
 	var life: float = float(hero.life) / maxf(1.0, float(hero.life_max))
 	var low := life > 0.0 and life < Rules.num("events.life_low", 0.5)
 	if low and not _low:

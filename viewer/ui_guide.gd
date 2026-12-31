@@ -7,6 +7,7 @@ extends Control
 const UiDialog = preload("res://viewer/ui_dialog.gd")
 const Rules = preload("res://viewer/rules.gd")
 const Tutorials = preload("res://viewer/tutorials.gd")
+const GameText = preload("res://viewer/game_text.gd")
 const DIALOG := 1800352
 
 var tutorials: Tutorials
@@ -159,7 +160,7 @@ func _entry(id: int, width: float) -> void:
 		stack.add_child(one)
 		var l = one.find_child("Instruction_Entry_Text", true, false)
 		if l is Label:
-			_dlg.rich_text(l, text, {"values": Tutorials.keys_in(text)})
+			_dlg.rich_text(l, Tutorials.with_keys(text, _dlg.storage, func(n): return _dlg.image(GameText.token_hash(n, false)) != null))
 		var pic: Control = one.find_child("Entry_Image", true, false)
 		if pic != null and i >= 0 and int(f.slides[i].image) != 0:
 			var tr := TextureRect.new()
