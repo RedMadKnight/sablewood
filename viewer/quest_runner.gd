@@ -322,10 +322,15 @@ func _parley(dt: float) -> void:
 	if _parley_uid != current:
 		_parley_uid = current
 		_parley_at = talks_ahead(current)
+		for actor in Stats.turned.keys():      # (whom an earlier phase had for a foe)
+			if hero.get("combat") != null and hero.combat.has_method("turn_foe"):
+				hero.combat.turn_foe(actor, false)
 	for a: Dictionary in amb.actors:
 		if a.has("team") and a.get("peace", false) and not a.get("dead", false) and not a.has("parley") and _turns_on_him(a):
 			a.erase("team")
 			a.erase("peace")
+			if amb.has_method("_is_person") and amb._is_person(int(a.actor)) and hero.get("combat") != null and hero.combat.has_method("turn_foe"):
+				hero.combat.turn_foe(int(a.actor))
 			print("quest: phase %d: %d, whose marker makes him no foe, is one now" % [current, int(a.actor)])
 		var keeps := false
 		if not a.get("dead", false) and (a.has("parley") or not a.get("peace", false)):
@@ -3073,7 +3078,7 @@ const BOSS_BEATEN := 92
 const RANK_BOSS := 4      # ptMonsterData.eOverriddenMonsterRarity of a boss
 func _is_boss(a: Dictionary) -> bool:
 	var actor := int(a.get("actor", -1))
-	if hero != null and hero.get("combat") != null and int(hero.combat.monster(actor).get("rarity", 0)) >= RANK_BOSS:
+	if hero != null and hero.get("combat") != null and int(hero.combat.monster(actor).get("rarity", 0)) == RANK_BOSS:
 		return true
 	for cs in phases.get(current, {}).get("arCallbackSets", []):
 		var all: Array = cs.get("arCallbacks", [])

@@ -64,6 +64,8 @@ func _init(p_vendors, p_inventory, p_class_sno: int) -> void:
 func on_killed(a: Dictionary, level: int) -> void:
 	if a.has("summoned_by") and not Rules.flag("fight.cast_summons_give", false):      # OURS: one that a monster called leaves nothing
 		return
+	if a.get("no_loot", false) and Rules.flag("fight.spawner_says", true):      # its spawner's record: fSpawnedMonstersGiveLoot 0
+		return
 	if not bool(a.get("gives", true)) and Rules.flag("loot.by_record", true):      # its record names no treasure class (combat.gd gives)
 		return
 	var kill := {"monster": {"actor": int(a.get("actor", -1))}, "level": maxi(1, level)}

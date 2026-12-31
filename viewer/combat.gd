@@ -611,7 +611,7 @@ func monster(actor: int, ally := false) -> Dictionary:
 	if actor > 0 and not (r is Dictionary):
 		return out   # not read this time: asked again, not kept as "no monster"
 	var md = r.get("ptMonsterData") if r is Dictionary else null
-	if md is Array and not md.is_empty() and (ally or Stats.is_foe(r)):
+	if md is Array and not md.is_empty() and (ally or Stats.is_foe(r) or Stats.turned.has(actor)):
 		var m: Dictionary = md[0]
 		out = {"actor": actor, "attacks": [], "attack": {}, "casts": [], "stagger": {}, "summons": MonsterCasts.summons_of(m), "walk": 0.0, "run": 0.0, "sprint": 0.0,
 			"corpse_stay": float(r.get("flFadeCorpseTimeUntilFade", 0.0)), "corpse_fade": float(r.get("flFadeCorpseTime", 0.0)),
@@ -967,6 +967,14 @@ func placements(set_record: Dictionary, spawners_only := false) -> Dictionary:
 		entry["most_total"] = int(inst.get("nSpawnMaxGenerated", 0))
 		entry["spawn_groups"] = inst.get("arActorGroups", []) if inst.get("arActorGroups") is Array else []   # the actor groups those it puts out belong to
 		entry["offset"] = inst.get("tOffsetRadius", [0, 0])
+		# what those it puts out are: their rank (0: as their record has it), and whether they leave things and give experience
+		var said := {}
+		if int(inst.get("eSpawnMonsterRarity", 0)) > 0:
+			said["rank"] = int(inst.eSpawnMonsterRarity)
+		for g in [["fSpawnedMonstersGiveLoot", "no_loot"], ["fSpawnedMonstersGiveXP", "no_xp"]]:
+			if int(inst.get(g[0], 1)) == 0:
+				said[g[1]] = true
+		entry["said"] = said
 		entry["at_links"] = int(inst.get("fUseLinkedMarkersForLocation", 0)) != 0
 		(out.spawners as Array).append(entry)
 	return out
@@ -1101,6 +1109,29 @@ static func _known_of(actor: int):
 	var e = _known.get(actor)
 	_known_lock.unlock()
 	return e
+
+
+## A person by his record (fIsNPC, a side of his own) is a foe from now on, or a person again: he fights with what his record
+## and his anim sets give him. OURS: the game's server changes the side (Iosef, 973772, of the group to be beaten in 973734 phase 14).
+func turn_foe(actor: int, on := true) -> void:
+	if Stats.turned.has(actor) == on:
+		return
+	if on:
+		Stats.turned[actor] = true
+	else:
+		Stats.turned.erase(actor)
+	Stats.forget(actor)
+	_known_lock.lock()
+	_known.erase(actor)
+	_known_lock.unlock()
+	_monsters.erase(actor)
+	_tried.erase(actor)
+	_met.erase(actor)
+	_fighters_n = -1
+	for a in (ambient.actors if ambient != null and is_instance_valid(ambient) else []):
+		if int(a.get("actor", -1)) == actor and not a.get("dead", false):
+			a.erase("life_max")
+			a.erase("life")
 
 
 func met(actor: int) -> bool:      # whether its records are read (monster() answers at once)
@@ -1640,7 +1671,7 @@ func state_with(a: Dictionary) -> Dictionary:
 	var own := -1.0
 	if hero != null and "life" in hero and "life_max" in hero and float(hero.get("life_max")) > 0.0:
 		own = float(hero.get("life")) / float(hero.get("life_max"))
-	var state: Dictionary = stats.fight_state(gap, int(monster(int(a.get("actor", -1))).get("rarity", 0)), float(a.get("life", 0.0)) / whole if whole > 0.0 else -1.0, own)
+	var state: Dictionary = stats.fight_state(gap, int(a.get("rank", monster(int(a.get("actor", -1))).get("rarity", 0))), float(a.get("life", 0.0)) / whole if whole > 0.0 else -1.0, own)
 	state["felt"] = powers.felt(a)
 	state.merge(States.of(a))
 	state.merge(Stagger.of(a))
@@ -1710,7 +1741,7 @@ func _died(a: Dictionary) -> void:
 			times = {"corpse_stay": float(fx.get("fade_delay", 0.0)), "corpse_fade": float(fx.fade), "gives": bool(times.get("gives", true))}
 	a["fight"] = {"state": "dead", "t": float(times.get("corpse_stay", 0.0)), "fade": float(times.get("corpse_fade", 0.0)), "fade_left": float(times.get("corpse_fade", 0.0))}
 	_fighters_n = -1      # (a thing that breaks was none of the fighters: its sounds and its going begin with this frame)
-	a["rarity"] = int(m.get("rarity", 0))
+	a["rarity"] = int(a.get("rank", m.get("rarity", 0)))
 	a["gives"] = bool(times.get("gives", true))      # (a thing whose record was not read: as before)
 	print("combat: %d %s; its %s %.0f s and fades over %.0f s" % [int(a.get("actor", -1)), "dies" if not m.is_empty() else "breaks",
 		"body lies" if not m.is_empty() else "pieces lie", float(a.fight.t), float(a.fight.fade)])
@@ -1720,6 +1751,8 @@ func _died(a: Dictionary) -> void:
 		return
 	# OURS (fight.cast_summons_give): one that a monster called gives none (loot.gd: nor leaves anything)
 	if a.has("summoned_by") and not Rules.flag("fight.cast_summons_give", false):
+		return
+	if a.get("no_xp", false) and Rules.flag("fight.spawner_says", true):      # (its spawner's record: fSpawnedMonstersGiveXP 0)
 		return
 	# the kill's experience (stats.kill_xp: a monster stands at the hero's level, as its life does)
 	if hero != null and "level" in hero:

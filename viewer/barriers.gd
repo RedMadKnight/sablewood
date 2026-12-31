@@ -72,7 +72,7 @@ func tick(view, dt: float, holds: Callable) -> void:
 	if Rules.flag("fight.barriers", true):
 		for a in view.ambient.actors:
 			if a.has("fight") and String(a.fight.state) in ["chase", "swing", "hit"] and not a.get("dead", false) and is_instance_valid(a.get("node")) \
-					and int(view.combat.monster(int(a.get("actor", -1))).get("rarity", 0)) >= RANK_BOSS:
+					and int(view.combat.monster(int(a.get("actor", -1))).get("rarity", 0)) == RANK_BOSS:
 				bosses.append((a.node as Node3D).position)
 	var most := Rules.num("fight.barrier_reach", 45.0)
 	for w in walls:

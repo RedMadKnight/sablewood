@@ -77,6 +77,9 @@ func add(items: Array) -> Dictionary:
 			a["peace"] = true
 		if int(it.get("spawner", 0)) > 0:
 			a["spawner"] = int(it.spawner)   # the one at work it came out of (scenes.gd _spawn_tick)
+		for k in ["rank", "no_loot", "no_xp"]:      # what its spawner's record says of it (combat.gd placements)
+			if it.has(k):
+				a[k] = it[k]
 		if int(it.get("stance", 0)) > 0:
 			a["stance"] = int(it.stance)   # the anim set his marker in a prefab gives him (townsfolk.gd)
 		if it.has("marker"):
@@ -809,7 +812,7 @@ func life_of(a: Dictionary) -> float:
 		# the hero's own level, asked now: `level` came with his first blow, and a foe met before it had a life of level 1
 		if is_instance_valid(hero) and "level" in hero:
 			level = int(hero.level)
-		a.life_max = stats.actor_life(int(a.get("actor", -1)), level)
+		a.life_max = stats.actor_life(int(a.get("actor", -1)), level, int(a.get("rank", 0)))
 		a.life = a.life_max
 	return a.life_max
 
@@ -2099,7 +2102,7 @@ var brings_back := Callable()        # (actor, when it fell) -> the quest wants 
 func _note_felled(a: Dictionary) -> void:
 	if not a.get("dead", false) or a.has("put") or a.has("summoned_by"):
 		return
-	var kind := "thing" if a.has("breaks") or a.get("destroyable", false) or float(a.get("life_max", 0.0)) <= 0.0 else "boss" if int(a.get("rarity", 0)) >= RANK_BOSS else "foe"
+	var kind := "thing" if a.has("breaks") or a.get("destroyable", false) or float(a.get("life_max", 0.0)) <= 0.0 else "boss" if int(a.get("rarity", 0)) == RANK_BOSS else "foe"
 	felled.note(int(a.get("actor", -1)), a.get("home", Vector3.ZERO), kind, float(a.get("died_at", INF)))
 
 signal still_felled(actor: int, at: Vector3)

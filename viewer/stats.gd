@@ -151,6 +151,17 @@ static func is_foe(r: Dictionary) -> bool:
 	return md is Array and not md.is_empty() and md[0] is Dictionary and int(r.get("eDefaultTeam", 0)) == TEAM_FOES
 
 
+## Persons by their records who are foes for a while (combat.gd turn_foe): actor -> true.
+static var turned := {}
+
+
+## What was read of an actor is read anew.
+static func forget(actor: int) -> void:
+	_lock.lock()
+	_actors.erase(actor)
+	_lock.unlock()
+
+
 func _actor(actor: int) -> Dictionary:
 	_lock.lock()
 	var known = _actors.get(actor)
@@ -185,8 +196,8 @@ func _actor(actor: int) -> Dictionary:
 			e.monster = true
 			# one with no animations at all stands in the world as a prop does: the Tree of Whispers' trunk (1102393)
 			e["still"] = not (r.get("snoAnimTree") is Dictionary) and (not (r.get("arAnimSets") is Array) or (r.arAnimSets as Array).is_empty())
-			e.npc = is_person(r)
-			e.foe = is_foe(r)
+			e.npc = is_person(r) and not turned.has(actor)
+			e.foe = is_foe(r) or turned.has(actor)
 			var s := float(md[0].get("flHPScalarOverride", 0.0))
 			if s > 0.0:
 				e.scalar = s
@@ -243,12 +254,23 @@ const RANK_BOSS := 4
 
 # Times a plain foe's life or blow: the record's own; else by his rank (OURS: rules fight.boss_life, fight.elite_life);
 # else by the role his family gives him.
-func _of_role(actor: int, what: String) -> float:
+# `rank`: the rank of the one asked for when a spawner gave it (eSpawnMonsterRarity), 0: his record's own.
+func _of_role(actor: int, what: String, rank := 0, level := 0) -> float:
 	var e := _actor(actor)
 	if float(e.get("own_" + what, 0.0)) > 0.0 and Rules.flag("fight.own_shares", true):
 		return float(e["own_" + what])
-	if what == "life" and int(e.get("rank", -1)) in [RANK_ELITE, RANK_BOSS]:
-		return Rules.num("fight.boss_life", 30.0) if int(e.rank) == RANK_BOSS else Rules.num("fight.elite_life", 4.75)
+	if rank <= 0:
+		rank = int(e.get("rank", -1))
+	if what == "life" and rank > 0:
+		if rank == RANK_BOSS:
+			return Rules.num("fight.boss_life", 30.0)
+		# LevelScaling.flMonsterRarityHPScalar[rank] at that level: 1, 2 and 5 have 5 lives at level 1, 14 from level 15 on,
+		# 6 and 7 3 to 6.7, 3 one; 0 (0 and the boss) is no number
+		var by: Array = _rows.get(level, {}).get("flMonsterRarityHPScalar", []) if Rules.flag("fight.rank_life", true) else []
+		if rank < by.size() and float(by[rank]) > 0.0:
+			return float(by[rank])
+		if rank == RANK_ELITE:
+			return Rules.num("fight.elite_life", 4.75)
 	var role := int(e.get("role", 0))
 	if role & ROLE_SWARM:
 		return Rules.num("fight.swarm_" + what, 0.35 if what == "life" else 0.5)
@@ -290,13 +312,13 @@ func knows(actor: int) -> bool:
 
 # A scene actor's life at `level`: 0 for a person (no harm comes to him), -1 for a thing that is
 # no monster (a barrel, a snow pile: it breaks at the first hit).
-func actor_life(actor: int, level: int) -> float:
+func actor_life(actor: int, level: int, rank := 0) -> float:
 	var e := _actor(actor)
 	if not e.monster:
 		return -1.0
 	if e.npc or (e.monster and not e.foe):
 		return 0.0
-	return health_base * float(_rows.get(level, {}).get("flMonsterHPScalar", 1.0)) * _of_role(actor, "life")
+	return health_base * float(_rows.get(level, {}).get("flMonsterHPScalar", 1.0)) * _of_role(actor, "life", rank, level)
 
 
 # The damage a weapon hit is scaled from. Ours, until the hero's weapon is read from the items:

@@ -6851,6 +6851,8 @@ func _a_lot(sp: Dictionary, n: int, id: int, there := []) -> Array:
 				and (sp.places as Array).any(func(t): return (t as Transform3D).origin.distance_to(a.home) < 0.5):
 			a["groups"] = sp.spawn_groups
 			a["spawner"] = id
+			a.merge(sp.get("said", {}))
+			a.erase("life_max")      # (his life goes by the rank he has now)
 			a["marker"] = [int(sp.get("set", -1)), int(sp.id)]
 			a.erase("actor_groups")
 			(a.node as Node3D).visible = true
@@ -6873,7 +6875,7 @@ func _a_lot(sp: Dictionary, n: int, id: int, there := []) -> Array:
 			var free = in_walk_of(hero.position, on)
 			if free != null:
 				on = free
-		out.append({"actor": int(sp.actor), "position": on, "rotation": t.basis.get_rotation_quaternion(), "groups": sp.spawn_groups, "spawner": id, "marker": [int(sp.get("set", -1)), int(sp.id)]})
+		out.append({"actor": int(sp.actor), "position": on, "rotation": t.basis.get_rotation_quaternion(), "groups": sp.spawn_groups, "spawner": id, "marker": [int(sp.get("set", -1)), int(sp.id)]}.merged(sp.get("said", {})))
 	return out
 
 
