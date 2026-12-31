@@ -23,6 +23,7 @@ var drag := 0.2                     # share of velocity lost per second (setup: 
 var lost := 0.2                     # the speed lost in a second, as a rate: flDampingFactor + flDragFactor
 var wind := 0.0                     # flWindFactor: how much the air takes hold of it
 static var blows := Vector3.ZERO    # the weather's wind, m/s in the engine's axes (weather.gd)
+static var forces := Callable()       # (a place, global) -> the speed the blasts give there in this frame (forces.gd)
 var iterations := 4
 var stiffness := 1.0
 var actor_tracking := 1.0          # share of the skeleton's world move the free particles take
@@ -93,9 +94,15 @@ func share(air: float) -> float:
 # What pulls it: its fall, and the wind's hold. A cloth that loses k = wind * air of its speed a second in still air loses that
 # of its speed against the air where the air moves by W, which is a pull of k * W besides.
 func pull(skel: Skeleton3D) -> Vector3:
+	var all := gravity
+	if forces.is_valid() and not (cloth.drivers as PackedInt32Array).is_empty():
+		var b := _bone(cloth.drivers[0])
+		var given: Vector3 = forces.call(skel.global_transform * (skel.get_bone_global_pose(b).origin if b >= 0 else Vector3.ZERO))
+		if given != Vector3.ZERO:
+			all += skel.global_transform.basis.orthonormalized().inverse() * given / minf(_seconds(), 1.0 / 20.0)
 	if blows == Vector3.ZERO or wind <= 0.0:
-		return gravity
-	return gravity + skel.global_transform.basis.orthonormalized().inverse() * blows * (wind * Rules.num("cloth.air", 10.0) * Rules.num("cloth.wind", 1.0))
+		return all
+	return all + skel.global_transform.basis.orthonormalized().inverse() * blows * (wind * Rules.num("cloth.air", 10.0) * Rules.num("cloth.wind", 1.0))
 
 
 func _bone(i: int) -> int:
