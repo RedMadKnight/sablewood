@@ -8,6 +8,7 @@
 # - the hero keeps out of every actor's body the same way (hero.gd); resting actors stand fast.
 extends Node3D
 
+const DungeonAffixes = preload("res://viewer/dungeon_affixes.gd")
 const ClipAnim = preload("res://viewer/clip_anim.gd")
 const Ragdoll = preload("res://viewer/ragdoll.gd")
 const Rules = preload("res://viewer/rules.gd")
@@ -842,6 +843,7 @@ func life_of(a: Dictionary) -> float:
 		if is_instance_valid(hero) and "level" in hero:
 			level = int(hero.level)
 		a.life_max = stats.actor_life(int(a.get("actor", -1)), level, int(a.get("rank", 0)))
+		DungeonAffixes.meet(a)      # (longer lives and barriers, by the dungeon he is in)
 		a.life = a.life_max
 	return a.life_max
 

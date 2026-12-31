@@ -61,6 +61,7 @@ const GLOBALS := 1360
 const TOOLTIPS := 4280
 const NAMEPLATE := 57449
 const GROUP_SOUND := 40
+const MSG_MADE := 1000
 const GROUP_PARTICLE := 27
 const CUTS_CLUTTER := 7               # ParticleDefinition.eType: no picture, it lays the grass down (446144 under steps, 155707 under a fallen thing)
 const FULL_SCREEN := 8                # nFacing
@@ -593,7 +594,14 @@ static func _events(st, group: int, t0: float, topology: int, on_hero: bool, dep
 	if group <= 0 or depth > ClipSound.GROUP_DEPTH:
 		return
 	var rec := ClipSound._record(st, group)
-	for f in _mine(rec, topology, variant):
+	if String(rec.get("__type", "")) == "ParticleDefinition":      # (a thing's trail as it flies, ground_loot.gd)
+		out.append({"t": t0, "chance": 1.0, "point": point, "xf": at, "scale": 1.0, "once": once, "number": 0, "seconds": 0.0, "particle": group})
+		return
+	# an actor in a group's place: what its own record puts on it as it is made (a heap of gold's glow)
+	var parts := _mine(rec, topology, variant) if String(rec.get("__type", "")) != "ActorDefinition" else (rec.get("ptMsgTriggeredEvents", []) as Array).filter(
+		func(m): return m is Dictionary and int(m.get("dwMsgKey", -1)) == MSG_MADE).map(func(m): return {"tMsgTriggeredEvents": {"ptTriggerEvent":
+			(m.get("ptTriggerEvent", []) as Array).filter(func(e): return String(e.get("__type", "")) in ["TriggerEventAddObject", "TriggerEventAddEffectGroup"])}})
+	for f in parts:
 		for ev in f.tMsgTriggeredEvents.get("ptTriggerEvent", []):
 			if not (ev is Dictionary):
 				continue

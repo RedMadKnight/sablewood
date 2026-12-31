@@ -5,6 +5,8 @@ extends Node
 
 const Events = preload("res://viewer/player_events.gd")
 const Tutorials = preload("res://viewer/tutorials.gd")
+const DungeonKeys = preload("res://viewer/dungeon_keys.gd")
+const UiDungeonAffixes = preload("res://viewer/ui_dungeon_affixes.gd")
 const UiTutorial = preload("res://viewer/ui_tutorial.gd")
 const UiGuide = preload("res://viewer/ui_guide.gd")
 const Achievements = preload("res://viewer/achievements.gd")
@@ -43,6 +45,8 @@ var _renown_waits := []           # deeds told before its records were read: [wh
 var _fogs := {}                   # level area -> its fog of war
 var _emote_left := 0.0            # s till the hero stands again as he did
 var _emotes_read := {}            # emote -> its clip
+var keys := DungeonKeys.new()     # the dungeons' keys and affixes
+var affix_list                    # their list
 var ready_to_show := false
 var counting := false             # the achievements' records are read
 var _silent := false
@@ -99,6 +103,12 @@ func setup(p_play) -> void:
 	notice = UiNotice.new()
 	layer.add_child(notice)
 	notice.setup(Game.storage, play.hud.ui)
+	affix_list = UiDungeonAffixes.new()
+	layer.add_child(affix_list)
+	affix_list.setup(Game.storage, play.hud.ui)
+	keys.entered.connect(func(ids): affix_list.tell(keys.listed(ids)))
+	add_child(keys)
+	keys.setup(play)
 	window = UiTutorial.new()
 	layer.add_child(window)
 	window.setup(Game.storage, play.hud.ui, tutorials)
@@ -509,12 +519,12 @@ func _unhandled_input(e: InputEvent) -> void:
 		return
 	for w in [[guide, "game_guide", ready_to_show], [screen, "achievements", counting],
 			[profile, "profile", not collections.titles.is_empty()], [wheel, "social_wheel", not collections.emotes.is_empty()],
-			[regions, "renown", not renown.regions.is_empty()]]:
+			[regions, "renown", not renown.regions.is_empty()], [affix_list, "dungeon_affixes", not keys.here.is_empty()]]:
 		if w[2] and MainTabs.key_matches(e, MainTabs.key_text(w[1])):
 			if w[0].is_open():
 				w[0].close()
 			else:
-				for other in [guide, screen, profile, wheel, regions]:
+				for other in [guide, screen, profile, wheel, regions, affix_list]:
 					other.close()
 				w[0].open()
 			get_viewport().set_input_as_handled()

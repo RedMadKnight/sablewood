@@ -13,6 +13,7 @@
 # NPCs taking no harm.
 extends RefCounted
 
+const DungeonAffixes = preload("res://viewer/dungeon_affixes.gd")
 const Rules = preload("res://viewer/rules.gd")
 const Controls = preload("res://viewer/controls.gd")
 const Reading = preload("res://viewer/reading.gd")
@@ -133,7 +134,7 @@ func paragon_to_next(paragon_level: int) -> int:
 
 
 func kill_xp(level: int) -> int:
-	return int(ceil(float(xp_to_next(mini(level, level_cap()))) / Rules.num("fight.kills_for_level", 10.0)))
+	return int(ceil(float(xp_to_next(mini(level, level_cap()))) / Rules.num("fight.kills_for_level", 10.0) * (1.0 + DungeonAffixes.more("experience"))))
 
 
 func player_life(level: int) -> float:
@@ -329,6 +330,11 @@ func actor_life(actor: int, level: int, rank := 0) -> float:
 	return health_base * float(_rows.get(level, {}).get("flMonsterHPScalar", 1.0)) * _of_role(actor, "life", rank, level)
 
 
+# His rank by his own record; 0: none, or not read yet.
+func rank_by_record(a: Dictionary) -> int:
+	return maxi(0, int(_actor(int(a.get("actor", -1))).get("rank", 0)))
+
+
 # The damage a weapon hit is scaled from. Ours, until the hero's weapon is read from the items:
 # the life of a monster of that level, so a basic attack's scalar (0.45 to 0.75 of the weapon's
 # damage by class) fells one in two or three hits (OURS: the number of hits aimed at).
@@ -399,7 +405,7 @@ func hit_damage(basic: Dictionary, level: int, roll := 0.5, state := {}) -> floa
 	var v := float(basic.get("variance", 0.0))
 	if v <= 0.0:
 		v = damage_variance
-	return float(basic.get("scalar", 1.0)) * float(basic.get("points_times", 1.0)) * weapon_damage(level) * k * (1.0 + v * (2.0 * clampf(roll, 0.0, 1.0) - 1.0)) * damage_factor(basic, level, state) \
+	return float(basic.get("scalar", 1.0)) * float(basic.get("points_times", 1.0)) * weapon_damage(level) * k * (1.0 + v * (2.0 * clampf(roll, 0.0, 1.0) - 1.0)) * damage_factor(basic, level, state) * DungeonAffixes.harm(int(basic.get("damage_type", 0)), bool(basic.get("dot", false))) \
 		* (1.0 + (float(state_numbers.vulnerable) if _is(state, "vulnerable") else 0.0))      # flVulnerableDamageBonus, a factor of its own
 
 
@@ -691,7 +697,7 @@ func crit_chance(basic: Dictionary, state := {}) -> float:
 		asked += _gives("Damage_Type_Crit_Percent_Bonus_Vs_Elites", int(basic.get("damage_type", 0)))
 	var by_powers := _told_gives("crit_chance", basic, state, int(basic.get("damage_type", 0)))
 	return clampf((asked + Rules.num("fight.crit_base", 0.0) + _gives("Crit_Percent_Bonus") + by_powers[0]
-		+ _gives("Damage_Type_Crit_Percent_Bonus", int(basic.get("damage_type", 0)))) * by_powers[1], 0.0, 1.0)
+		+ _gives("Damage_Type_Crit_Percent_Bonus", int(basic.get("damage_type", 0))) + DungeonAffixes.more("crit")) * by_powers[1], 0.0, 1.0)
 
 
 # HYPOTHESIS: the critical damage of a skill's tag, a weapon kind and a distance adds to Crit_Damage_Percent.

@@ -1,0 +1,205 @@
+# The keys of dungeons in play: a sigil used from the bag opens one of its dungeons, and what a world's affixes give holds while
+# the hero is in it. What an affix is, which there are and what it does: dungeon_affixes.gd.
+#
+# From the game: the kinds of keys and their dungeons, tiers and affixes (dungeon_affixes.gd), the worlds' names (their own texts),
+#   the words "Klucz rangi {s1} aktywny", "Afiksy: {s1}" (InteractOptions 557627), the sound of the opening
+#   (GameNotify "nightmaredungeon_started": 967173).
+# OURS (the game's server does it): which of the kind's dungeons a key opens, its tier and its affixes are drawn from the key's own
+#   seed, so the same key tells and gives the same; the opened dungeon stays opened till another key is used, and is entered by its
+#   own way in; the notice stands where the game's others do (ui_notice.gd), the game has a frame of its own for it.
+# Part of the save: "dungeon_keys".
+extends Node
+
+signal opened(run: Dictionary)
+signal entered(ids: Array)         # the affixes in force from now on; []: none
+
+const Affixes = preload("res://viewer/dungeon_affixes.gd")
+const Rules = preload("res://viewer/rules.gd")
+const SaveGame = preload("res://viewer/save_game.gd")
+const UiSound = preload("res://viewer/ui_sound.gd")
+const WORDS := 557627
+const TIPS := "UIToolTips"
+const OPENED_SOUND := 967173
+const LEGENDARY := 3
+
+var play
+var data := {}
+var words := {}                    # "affixes": id -> [name, description], "worlds": world -> name, "labels"
+var active := {}                   # what the last key opened: {kind, world, tier, affixes}
+var here := []                     # the affixes in force
+var _met := {}                     # a condition -> whether it holds
+var _world := -2
+var _fight = null
+
+
+func setup(p_play) -> void:
+	play = p_play
+	SaveGame.attach("dungeon_keys", self)
+	Affixes.put({}, [])
+	Game.run_soon(self, func(): return read(Game.storage), func(d):
+		if d is Dictionary:
+			take(d))
+
+
+## The worker's: the affixes, the conditions they ask, and the words shown.
+static func read(st) -> Dictionary:
+	var d := Affixes.data(st)
+	if d.is_empty():
+		return {}
+	var met := {}
+	var said := {}
+	for id in d.affixes:
+		var a: Dictionary = d.affixes[id]
+		var c := int(a.condition)
+		if c > 0 and not met.has(c):
+			met[c] = bool(st.condition_holds(c))
+		var one := Affixes.shown(st, d, [int(id)])
+		if not one.is_empty():
+			said[int(id)] = one[0]
+	var worlds := {}
+	for k in d.kinds:
+		if int(k.item) > 0:
+			for w in k.dungeons:
+				if not worlds.has(int(w)):
+					worlds[int(w)] = String((st.texts(int(w)) as Dictionary).get("Name", ""))
+	return {"data": d, "met": met, "words": {"affixes": said, "worlds": worlds, "labels": st.texts(WORDS)}}
+
+
+func take(d: Dictionary) -> void:
+	if d.is_empty():
+		return
+	data = d.data
+	words = d.words
+	_met = d.met
+	_world = -2      # (asked anew)
+	print("dungeon affixes: %d, %d kinds of keys open something, %d worlds have their own" % [(data.affixes as Dictionary).size(),
+		(data.kinds as Array).filter(func(k): return int(k.item) > 0 and not (k.dungeons as Array).is_empty()).size(), (data.worlds as Dictionary).size()])
+	if play != null and play.get("bag") != null and is_instance_valid(play.bag):
+		play.bag.used.connect(use)
+		play.bag.more_lines = lines_of
+
+
+func holds(condition: int) -> bool:
+	return bool(_met.get(condition, false))
+
+
+## What the key would open; {} for another thing.
+func of_key(instance: Dictionary) -> Dictionary:
+	if data.is_empty():
+		return {}
+	return Affixes.of_key(data, int(instance.get("sno", -1)), int(instance.get("quality", 0)) >= LEGENDARY,
+		hash([int(instance.get("sno", -1)), int(instance.get("seed", 0))]), holds)
+
+
+func use(instance: Dictionary) -> void:
+	var run := of_key(instance)
+	if run.is_empty():
+		return
+	active = run
+	_world = -2
+	print("dungeon affixes: a key opens world %d (%s), tier %d, affixes %s; not carried out: %s" % [int(run.world), name_of(int(run.world)), int(run.tier),
+		str(names(run.affixes)), str(names(Affixes.untold(data, run.affixes)))])
+	if (data.kinds as Array).any(func(k): return k.name == run.kind and k.told):
+		if play != null and play.get("progress") != null and play.progress.notice != null:
+			play.progress.notice.say(_word("KeyedDungeon_LevelActive", str(int(run.tier))), "%s\n%s" % [name_of(int(run.world)), _word("KeyedDungeon_Affixes", ", ".join(names(run.affixes)))])
+		UiSound.play_sound(Game.storage, OPENED_SOUND, "a dungeon opened")
+	SaveGame.save("", "a dungeon's key")
+	opened.emit(run)
+
+
+func _word(label: String, s1: String) -> String:
+	return String((words.get("labels", {}) as Dictionary).get(label, "{s1}")).replace("{s1}", s1)
+
+
+func name_of(world: int) -> String:
+	return String((words.get("worlds", {}) as Dictionary).get(world, ""))
+
+
+## The affixes' names, those the game shows.
+func names(ids: Array) -> Array:
+	return listed(ids).map(func(l): return l[0])
+
+
+## [name, description] of each that the game shows.
+func listed(ids: Array) -> Array:
+	var all: Dictionary = words.get("affixes", {})
+	return ids.filter(func(i): return all.has(int(i))).map(func(i): return all[int(i)])
+
+
+## A key's lines in its tip: where it leads, its rank and its affixes. [[text, colour]], as ui_inventory.gd _gem_hints.
+func lines_of(instance: Dictionary) -> Array:
+	var run := of_key(instance)
+	if run.is_empty():
+		return []
+	var out := [[name_of(int(run.world)), Color(0.93, 0.86, 0.70)], [_word("KeyedDungeon_LevelActive", str(int(run.tier))) if run == active else "%s %d" % [Rules.text("dungeons.rank_word", "Ranga"), int(run.tier)], Color(0.8, 0.8, 0.8)]]
+	for l in listed(run.affixes):
+		out.append(["%s: %s" % [l[0], l[1]], Color(0.75, 0.75, 0.75)])
+	return out
+
+
+# ---- the world he is in ----
+
+func _process(dt: float) -> void:
+	if data.is_empty() or play == null or not (play.get("tiles") is Dictionary):
+		return
+	var w := int(play.tiles.world) if not (play.tiles as Dictionary).is_empty() else int((play.plan as Dictionary).get("world", -1))
+	if w != _world:
+		_world = w
+		enter(w)
+	var c = play.view.get("combat") if is_instance_valid(play.view) else null
+	if c != _fight:
+		_fight = c
+		if c != null:
+			Affixes.rank_of = c.stats.rank_by_record
+			c.hero_hurt.connect(steal)
+	if c != null and not Affixes.now.is_empty():
+		heal(c, dt)
+
+
+## The affixes of this world, its own and those of the key that opened it, hold from now on.
+func enter(world: int) -> void:
+	var ids := Affixes.own_of(data, world, holds)
+	if int(active.get("world", -1)) == world:
+		for id in active.affixes:
+			if not int(id) in ids:
+				ids.append(int(id))
+	if ids == here:
+		return
+	here = ids
+	Affixes.put(data, here)
+	print("dungeon affixes: world %d: in force %s" % [world, str(names(here))])
+	entered.emit(here)
+
+
+## "Non-boss monsters regen x% maximum life per second": those in a fight. (One that lost the hero is whole again anyway.)
+func heal(c, dt: float) -> void:
+	if not Affixes.now.has("regen"):
+		return
+	for a in c.fighters():
+		if a.get("dead", false) or not a.has("life_max") or float(a.life) <= 0.0 or float(a.life) >= float(a.life_max):
+			continue
+		a.life = minf(float(a.life_max), float(a.life) + float(a.life_max) * Affixes.more("regen", Affixes.rank(a)) * dt)
+
+
+## "Non-boss monsters gain x% life steal": of the harm their blow did.
+func steal(damage: float, a) -> void:
+	if a is Dictionary and Affixes.now.has("steal") and not a.get("dead", false) and a.has("life_max"):
+		a.life = minf(float(a.life_max), float(a.life) + damage * Affixes.more("steal", Affixes.rank(a)))
+
+
+func _exit_tree() -> void:
+	Affixes.put({}, [])
+	Affixes.rank_of = Callable()
+
+
+# ---- the save ----
+
+func to_save() -> Dictionary:
+	return active.duplicate(true)
+
+
+func from_save(d: Dictionary) -> void:
+	active = {}
+	if d.get("affixes") is Array and int(d.get("world", -1)) > 0:
+		active = {"kind": String(d.get("kind", "")), "world": int(d.world), "tier": int(d.get("tier", 0)), "affixes": (d.affixes as Array).map(func(i): return int(i))}
+	_world = -2
