@@ -4539,6 +4539,19 @@ func _passes_by(at: Vector3) -> bool:
 # Each WORLD_TICK: the level areas the hero stands in (the tiles' MarkerLevelAreaVolumeData
 # volumes and the scenes' own area grids, area_sound.gd area_at) are told to the quest when they
 # change (events 50 and 72), and a way out the hero walks into is taken.
+# The reach of the ways near `p` whose own place nobody can stand at: to the nearest one where one can. OURS.
+static func _fit_ways(ways: Array, p: Vector3) -> void:
+	for way in ways:
+		if not way.has("fitted") and p.distance_to(way.position) < 8.0:
+			way["fitted"] = true
+			var stand = Game.storage.nav_stand(way.position, 8)
+			if stand != null:
+				var need: float = (stand as Vector3).distance_to(way.position) + 0.6
+				if need > float(way.radius):
+					print("prologue: the way out at %s is reached from %.1f m" % [(way.position as Vector3).snapped(Vector3.ONE * 0.1), need])
+					way.radius = need
+
+
 func _world_watch(dt: float) -> void:
 	_world_wait -= dt
 	if _world_wait > 0.0 or _changing or runner == null or not is_instance_valid(runner) or int(runner.current) < 0 and tiles.is_empty():
@@ -4578,6 +4591,7 @@ func _world_watch(dt: float) -> void:
 		var ways: Array = _portals_round()
 		if not view.hero.interacted.is_connected(_on_inner_portal):
 			view.hero.interacted.connect(_on_inner_portal)
+		_fit_ways(ways, p)      # (into the hermitage of 1897953, whose marker stands in the rock: 2.2 m from where the walk ends)
 		var way: Dictionary = Gates.portal_at(ways, p, func(c: int): return Game.storage.condition_holds(c))
 		if way.is_empty() and runner.world_ahead() > 0:   # OURS: the way the phase leads to is open to him whatever its layer says
 			way = Gates.portal_at(ways.filter(func(g): return int(g.world) == runner.world_ahead()), p, func(_c): return true)
@@ -4606,15 +4620,7 @@ func _world_watch(dt: float) -> void:
 		return
 	# OURS: one that stands where nobody can (in the thickness of a gate: the Orbei Monastery's) is reached from the nearest
 	# place one can stand at
-	for way in tiles.portals:
-		if not way.has("fitted") and p.distance_to(way.position) < 8.0:
-			way["fitted"] = true
-			var stand = Game.storage.nav_stand(way.position, 8)
-			if stand != null:
-				var need: float = (stand as Vector3).distance_to(way.position) + 0.6
-				if need > float(way.radius):
-					print("prologue: the way out at %s is reached from %.1f m" % [(way.position as Vector3).snapped(Vector3.ONE * 0.1), need])
-					way.radius = need
+	_fit_ways(tiles.portals, p)
 	if not view.hero.interacted.is_connected(_on_inner_portal):
 		view.hero.interacted.connect(_on_inner_portal)
 	var g: Dictionary = Gates.portal_at(tiles.portals, p, func(c: int): return Game.storage.condition_holds(c))
