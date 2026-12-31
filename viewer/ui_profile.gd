@@ -5,7 +5,6 @@ extends "res://viewer/ui_guide.gd"
 # Words: PlayerProfile (726588), SocialWheel (252451).
 
 const Collections = preload("res://viewer/collections.gd")
-const GameText = preload("res://viewer/game_text.gd")
 const PROFILE := 1701991
 const PROFILE_TEXTS := 726588
 const WHEEL_TEXTS := 252451

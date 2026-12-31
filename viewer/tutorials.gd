@@ -25,10 +25,13 @@ extends RefCounted
 const Rules = preload("res://viewer/rules.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const MainTabs = preload("res://viewer/ui_main_tabs.gd")
+const UiControls = preload("res://viewer/ui_controls.gd")
+const Controls = preload("res://viewer/controls.gd")
 
 const GROUP := 63
 const GROUP_GLOBALS := 21
 const GROUP_TABLES := 20
+const KEY_NAMES := 4132     # the string list KeyNames
 const FLAG_ACCOUNT := 1
 const FLAG_GUIDE := 2
 const PLACE := {0: 0.5, 1: 0.0, 2: 1.0}       # HYPOTHESIS, see place()
@@ -206,6 +209,27 @@ func note_seen(id: int) -> void:
 	account.seen[id] = int(account.seen.get(id, 0)) + 1
 
 
+## A hero saved before his tutorials were kept: those whose moment his level is past count as seen, and so do those of the
+## currencies he holds. OURS, the rule "tutorials.passed": "event:level, ..."; a hero with a quest behind him counts as one of level 2.
+## Gives how many.
+func pass_by(level: int, quests_done: int, currencies: Dictionary) -> int:
+	var gone := {}
+	if quests_done > 0:
+		level = maxi(level, 2)
+	for pair in Rules.text("tutorials.passed", "").split(",", false):
+		if level >= int(pair.get_slice(":", 1)):
+			for name in Rules.text("tutorials.on_" + pair.get_slice(":", 0).strip_edges(), "").split(",", false):
+				gone[int(by_name.get(String(name).strip_edges().to_lower(), -1))] = true
+	for c in on_currency:
+		if int(currencies.get(c, 0)) > 0:
+			gone[int(on_currency[c][0])] = true
+	gone.erase(-1)
+	for id in gone:
+		if not was_seen(id):
+			note_seen(id)
+	return gone.size()
+
+
 ## All that was seen is new again (the player's wish).
 func forget() -> void:
 	seen_by_hero = {}
@@ -257,7 +281,26 @@ func slides_of(id: int) -> Array:
 	return out
 
 
-## {name as written in the texts: the key} for GameText's opts.values.
+## The text with its keys as the action bar shows them: the picture KeyNames names ("{icon:lmb, 2.0}") where `has_picture`
+## (name) -> bool says the files read have it, else the binding in words (ui_controls.gd).
+static func with_keys(text: String, storage, has_picture: Callable) -> String:
+	var slots := keys_in(text)
+	for slot in slots:
+		var key := String(slots[slot])
+		if key == "":
+			continue
+		var named := String(storage.text(KEY_NAMES, Controls.game_key(key))) if Controls.game_key(key) != "" else ""
+		var shown := UiControls.shown(key)
+		if named.begins_with("{icon:"):
+			if bool(has_picture.call(named.trim_prefix("{icon:").get_slice(",", 0).trim_suffix("}").strip_edges())):
+				shown = named
+		elif named != "":
+			shown = named
+		text = text.replace("{%s}" % slot, shown)
+	return text
+
+
+## {name as written in the texts: the key}.
 static func keys_in(text: String) -> Dictionary:
 	var out := {}
 	var from := text.find("{hotkey:")

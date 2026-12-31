@@ -1322,12 +1322,22 @@ func _place(c: Control, ctl: Dictionary, area: Vector2, origin := Vector2.ZERO) 
 	match va:
 		# centred: the game offsets by nTop alone when nBottom is negative (the title splash's water
 		# windows: nTop 385, nBottom -1800 put the water line where the picture has it)
-		1: y = (area.y - h) / 2.0 + t - maxf(b, 0.0)
+		# (`linked`: a window that is as high as what it encloses has no room to move it in, and its nBottom is a leftover:
+		# the tip's title, nHeight 48 and nBottom 47 in Header_BG, stood above its red band and under the tip's icon)
+		1: y = (area.y - h) / 2.0 + t - (0.0 if linked and h >= area.y and _encloses(c.get_parent()) else maxf(b, 0.0))
 		2: y = area.y - b - h
 	c.position = origin + Vector2(x, y)
 	c.size = Vector2(maxf(w, 0), maxf(h, 0))
 	_layout_children(c, s)
 	return c.size
+
+
+# Whether a control takes its height from its children (bEncloseChildren, no nHeight of its own).
+func _encloses(c: Node) -> bool:
+	if c == null or not c.has_meta("ui_style"):
+		return false
+	var s: Dictionary = c.get_meta("ui_style")
+	return _num(s, "bEncloseChildren") != 0 and _num(s, "nHeight", -1) <= 0 and int(_num(s, "eVerticalAnchoring")) != 3
 
 
 func _layout_children(c: Control, s: Dictionary) -> void:

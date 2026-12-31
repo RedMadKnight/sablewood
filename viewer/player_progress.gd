@@ -47,13 +47,16 @@ var ready_to_show := false
 var counting := false             # the achievements' records are read
 var _silent := false
 var _uncounted := []              # what happened before that: [what, facts, facts_now()]
+var _before := []                 # [level, quests done] of a hero saved without his tutorials
 var _early := []                  # what happened before the records were read
 
 
 func setup(p_play) -> void:
 	play = p_play
 	events.play = play
-	SaveGame.attach("tutorials", tutorials)
+	if not SaveGame.attach("tutorials", tutorials):
+		# (paragon levels go on from the last level)
+		_before = [maxi(1, int(SaveGame.part("body").get("level", 1))) + int(SaveGame.part("body").get("paragon_level", 0)), (SaveGame.part("campaign").get("done_quests", []) as Array).size()]
 	SaveGame.attach_account("tutorials_seen", tutorials.account)
 	SaveGame.attach_account("achievements", achievements)
 	SaveGame.attach_account("rewards", rewards)
@@ -101,6 +104,7 @@ func setup(p_play) -> void:
 	window.setup(Game.storage, play.hud.ui, tutorials)
 	window.held = func() -> bool:
 		return Game.busy or not ready_to_show or _any_open() or events.quiet() or (play.runner != null and is_instance_valid(play.runner) and bool(play.runner.talking))
+	window.taken = func() -> float: return float(play.hud.target_low)
 	window.find_anchor = func(path: String):
 		var n := path.get_slice(".", path.get_slice_count(".") - 1)
 		for top in [play.bag, play.shop, play.hud]:
@@ -122,6 +126,8 @@ func _read(is_busy: bool) -> void:
 		if not (d is Dictionary):
 			return
 		tutorials.take(d)
+		if not _before.is_empty() and (int(_before[0]) > 1 or int(_before[1]) > 0):
+			print("progress: %d tutorials count as seen, by a save older than they" % tutorials.pass_by(int(_before[0]), int(_before[1]), play.inventory.currencies if play.inventory != null else {}))
 		ready_to_show = true
 		if Game.busy_changed.is_connected(_read):
 			Game.busy_changed.disconnect(_read)
