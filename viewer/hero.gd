@@ -435,7 +435,8 @@ func skill_block(slot := 0) -> String:
 		return "unusable: %s" % skills[slot].unusable
 	if int(skills[slot].get("level", 0)) > level:
 		return "level"
-	if int(skills[slot].get("needs", -1)) > 0 and ambient != null and ambient.stats != null and not ambient.stats.may_use(int(skills[slot].needs)):
+	var stats = ambient.get("stats") if int(skills[slot].get("needs", -1)) > 0 and ambient != null else null      # (a stand-in has none)
+	if stats != null and not stats.may_use(int(skills[slot].needs)):
 		return "weapon"
 	if float(skill_waits.get(slot, 0.0)) > 0.0 or (skill_charges.has(slot) and int(skill_charges[slot][0]) <= 0):
 		return "cooldown"
