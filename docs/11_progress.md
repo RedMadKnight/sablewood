@@ -85,3 +85,35 @@ achievements. **Emblems.** `GlobalEmblems.arInitialEmblems` (3) are everyone's; 
 
 **Fields not used.** `hImageDisabled` (no emote is ever forbidden here), `hSmallIcon` (for lists of other players), `bIsSeasonal` and
 `bIsPrestigeTitle` (read, change nothing: titles come by achievements only), quick actions and world markers of the wheel.
+
+## PR4. Renown, tracked rewards (126), reputations (105)
+
+**Renown.** `viewer/renown.gd` counts, `viewer/ui_renown.gd` is the window (template `RegionProgressRewards_Overlay` of the dialog `Map`, 4015;
+key `panel.key_renown`, R). All of it stands in the globals `zone_progress` (1004219): seven regions, each with its strongholds, dungeons,
+altars, side quests, waypoints and areas; `arPointsPerRewardThreshold` (200, 500, 850, 1250, 1700) and the five rewards of each. Check:
+`viewer/checks/check_renown.tscn`.
+
+| Deed | Known by |
+|---|---|
+| stronghold, side quest | the end of the quest of the list |
+| dungeon | the end of its quest (`arWorldToDPOQuestList`); OURS: or its boss's fall |
+| altar | `global_markers`: the marker of its actor, world and place has `gbidHiddenCache` (220 altars, all placed) |
+| waypoint | the level area it is named by |
+| area | the level area the hero stands in: its `snoFogOfWar` |
+
+**HYPOTHESIS:** `arPointsPerDataType` (40, 30, 10, 5, 100, 20) is read as dungeon, side quest, altar, area, stronghold, waypoint: the files do
+not name the order. An altar gives renown alone: the reward it names in `HiddenCaches` has `eType` −1, none, in all 160 records, though their
+names speak of strength or obols. A reward's gold is `tFirstReward` and `tSecondReward` together.
+
+**Tracked rewards.** `eType` is named by `arTrackedRewardStringLabels`: 1 skill points, 3 potion charges, 4 paragon points, 6 the most obols one
+may hold; `flAmount` how many. The region's skill and paragon points are added in `skills.gd` and `paragon.gd` (`more_points`). A quest's
+`tFirstTimeReward.snoTrackedReward` is kept too, and `PlayerTrackedRewardSubcondition` asks for it (`vendors.gd`).
+
+**Reputations.** The quest ledger keeps them already. None can grow here: of 44 records eight have a list of what adds to them; seven of them ask
+for a season, the eighth adds 0. The others are the mercenaries', the war plans', the druid's spirits' and past seasons', raised by the server.
+So their windows (1582768, 1641917) and rewards are not built.
+
+**Fields not used.** `nGoldTier`, `nXPTier`, `dwStaticFavorAmount`, `nFavorTierOverride` (no table of these tiers was found), the altars' map
+icons and tooltips (`hDefaultHiddenCacheIcon` and the like: the map does not show altars yet), `szCurrentTargetBranch`. The limit of obols: this
+game has none, so the +80 is kept and changes nothing. Of the 924 tracked rewards: aspects of dungeons and others (`snoAspect`, 610: every
+aspect is on offer at the occultist's, OURS), the seasons' (`eSource` 4), the mercenaries' (6, 7).

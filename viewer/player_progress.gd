@@ -1,7 +1,7 @@
 extends Node
-# What the play scene keeps of the player's progress, in one node: the tutorials, the achievements, the collections.
+# What the play scene keeps of the player's progress, in one node: the tutorials, the achievements, the collections, the renown.
 #   var progress := PlayerProgress.new(); add_child(progress); progress.setup(prologue)
-# Parts of the save: "tutorials", "collections" (the hero's), "tutorials_seen", "achievements" and "rewards" (the account's).
+# Parts of the save: "tutorials", "collections", "renown" (the hero's), "tutorials_seen", "achievements" and "rewards" (the account's).
 
 const Events = preload("res://viewer/player_events.gd")
 const Tutorials = preload("res://viewer/tutorials.gd")
@@ -13,6 +13,9 @@ const Rewards = preload("res://viewer/player_rewards.gd")
 const Collections = preload("res://viewer/collections.gd")
 const UiProfile = preload("res://viewer/ui_profile.gd")
 const UiWheel = preload("res://viewer/ui_social_wheel.gd")
+const Renown = preload("res://viewer/renown.gd")
+const UiRenown = preload("res://viewer/ui_renown.gd")
+const Ledger = preload("res://viewer/quest_ledger.gd")
 const UiNotice = preload("res://viewer/ui_notice.gd")
 const MainTabs = preload("res://viewer/ui_main_tabs.gd")
 const GameText = preload("res://viewer/game_text.gd")
@@ -34,6 +37,10 @@ var notice: UiNotice = null
 var collections := Collections.new()
 var profile: UiProfile = null
 var wheel: UiWheel = null
+var renown := Renown.new()
+var regions: UiRenown = null
+var _renown_waits := []           # deeds told before its records were read: [what, facts]
+var _fogs := {}                   # level area -> its fog of war
 var _emote_left := 0.0            # s till the hero stands again as he did
 var _emotes_read := {}            # emote -> its clip
 var ready_to_show := false
@@ -53,6 +60,7 @@ func setup(p_play) -> void:
 	rewards.play = play
 	SaveGame.attach("collections", collections)
 	collections.rewards = rewards
+	SaveGame.attach("renown", renown)
 	rewards.got.connect(_rewarded)
 	achievements.earned.connect(_earned)
 	achievements.near.connect(func(id): _notice(_said("AchievementNearCompletion", [achievements.all[id].title]), ""))
@@ -81,6 +89,10 @@ func setup(p_play) -> void:
 	wheel.setup(Game.storage, play.hud.ui, collections)
 	wheel.chosen.connect(play_emote)
 	wheel.asked.connect(func(place): profile.show_page("emote", place))
+	regions = UiRenown.new()
+	layer.add_child(regions)
+	regions.setup(Game.storage, play.hud.ui, renown)
+	regions.claimed.connect(_claimed)
 	notice = UiNotice.new()
 	layer.add_child(notice)
 	notice.setup(Game.storage, play.hud.ui)
@@ -121,7 +133,89 @@ func _read(is_busy: bool) -> void:
 			if c is Dictionary:
 				collections.take(c)
 				print("progress: %d lore entries, %d emotes, %d titles, %d emblems" % [collections.lore.size(), collections.emotes.size(), collections.titles.size(), collections.emblems.size()]))
+		Game.run_soon(self, func(): return Renown.read(Game.storage), func(r):
+			if r is Dictionary:
+				take_renown(r))
 		_read_achievements())
+
+
+# ---- the regions' renown ----
+
+func take_renown(r: Dictionary) -> void:
+	renown.take(r)
+	_tie_points()
+	print("progress: %d regions with renown, %d worlds with altars" % [renown.regions.size(), renown.altars.size()])
+	var was := _silent
+	_silent = true        # what the hero did before it was counted: his quests and waypoints
+	var run = play.runner
+	if run != null and is_instance_valid(run) and run.get("book") is Dictionary:
+		var done = (run.book as Dictionary).get("completed", {})
+		for q in (done.keys() if done is Dictionary else done):
+			renown.quest_done(int(q))
+		for w in ((run.book as Dictionary).get("found", {}) as Dictionary).get("waypoints", []):
+			renown.mark("waypoints", int(w))
+	_silent = was
+	for e in _renown_waits:
+		_renown_hears(e[0], e[1])
+	_renown_waits.clear()
+
+
+func _tie_points() -> void:
+	if play.get("skills") != null:
+		play.skills.more_points = func() -> int: return renown.given(Renown.SKILL_POINT)
+	if _paragon() != null:
+		_paragon().more_points = func() -> int: return renown.given(Renown.PARAGON_POINT)
+	if play.vendors != null:
+		play.vendors.has_tracked = func(sno: int) -> bool: return renown.tracked.has(sno)
+
+
+func _renown_hears(what: String, facts: Dictionary) -> void:
+	if not Rules.flag("renown.on", true) or not (what in ["quest_done", "used_altar", "used_waypoint", "area", "killed"]):
+		return
+	if renown.regions.is_empty():
+		_renown_waits.append([what, facts])
+		return
+	match what:
+		"quest_done":
+			_renown_got(renown.quest_done(int(facts.quest)))
+			var rec := _quest_record(int(facts.quest))
+			var gives := int(Ledger.reward_of(rec, int(facts.quest), 1, 0).get("tracked_reward", 0))
+			if gives > 0:
+				renown.tracked[gives] = true
+		"used_waypoint":
+			_renown_got(renown.mark("waypoints", int(facts.level_area)))
+		"used_altar":
+			if facts.get("at") is Vector3:
+				_renown_got(renown.mark("caches", renown.altar_at(int(play.plan.get("world", -1)), int(facts.actor), facts.at, Rules.num("renown.altar_reach", 3.0))))
+		"killed":
+			if int(facts.get("rarity", 0)) == RANK_BOSS and Rules.flag("achievements.boss_ends_dungeon", true):
+				_renown_got(renown.mark("dungeons", int(play.plan.get("world", -1))))
+		"area":
+			var a := int(facts.area)
+			if _fogs.has(a):
+				_renown_got(renown.mark("areas", int(_fogs[a])))
+			else:
+				Game.run_soon(self, func(): return Renown.fog_of(Game.storage, a), func(fog):
+					if fog is int:
+						_fogs[a] = fog
+						_renown_got(renown.mark("areas", fog)))
+
+
+func _renown_got(m: Dictionary) -> void:
+	if m.is_empty():
+		return
+	print("renown: %s +%d: %s, %d now" % [m.kind, m.points, renown.regions[m.region].key, renown.points(m.region)])
+	_notice(GameText.plain(String(m.title)), "%s: +%d" % [GameText.plain(String(renown.regions[m.region].title)), int(m.points)])
+
+
+# A region's reward: gold and experience at once, the points counted from what was taken.
+func _claimed(gift: Dictionary) -> void:
+	if play.inventory != null and int(gift.gold) > 0:
+		play.inventory.add_currency(play.inventory.CURRENCY_GOLD, int(gift.gold))
+	var fight = play.view.get("combat") if play.view != null and is_instance_valid(play.view) else null
+	if fight != null and int(gift.xp) > 0:
+		fight.gain(int(gift.xp))
+	SaveGame.save("", "renown")
 
 
 func _hero_named() -> Dictionary:
@@ -133,7 +227,7 @@ func _hero_named() -> Dictionary:
 
 
 func _any_open() -> bool:
-	return [guide, screen, profile, wheel].any(func(w): return w != null and w.is_open())
+	return [guide, screen, profile, wheel, regions].any(func(w): return w != null and w.is_open())
 
 
 # ---- the collections ----
@@ -360,6 +454,7 @@ func _notice(head: String, text: String) -> void:
 
 func _heard(what: String, facts: Dictionary) -> void:
 	_collect(what, facts)
+	_renown_hears(what, facts)
 	_count(what, facts)
 	_teach(what, facts)
 
@@ -386,6 +481,13 @@ func _teach(what: String, facts: Dictionary) -> void:
 
 # QuestDefinition.snoOnCompleteTutorial, of the runner that has the quest's record.
 func _of_quest(quest: int) -> Array:
+	var rec := _quest_record(quest)
+	var t := Tutorials._sno(rec.get("snoOnCompleteTutorial"))
+	var c := Tutorials._sno(rec.get("snoDisplayOnCompleteTutorialCondition"))
+	return [t] if t > 0 and (c <= 0 or tutorials.holds.call(c)) else []
+
+
+func _quest_record(quest: int) -> Dictionary:
 	var r = play.runner
 	var rec: Dictionary = {}
 	if r != null and is_instance_valid(r):
@@ -393,21 +495,20 @@ func _of_quest(quest: int) -> Array:
 			rec = r.quest
 		elif r.get("side") != null and is_instance_valid(r.side) and r.side.sides.has(quest):
 			rec = r.side.sides[quest].quest
-	var t := Tutorials._sno(rec.get("snoOnCompleteTutorial"))
-	var c := Tutorials._sno(rec.get("snoDisplayOnCompleteTutorialCondition"))
-	return [t] if t > 0 and (c <= 0 or tutorials.holds.call(c)) else []
+	return rec
 
 
 func _unhandled_input(e: InputEvent) -> void:
 	if guide == null or not (e is InputEventKey) or not e.pressed or e.echo or Game.busy:
 		return
 	for w in [[guide, "game_guide", ready_to_show], [screen, "achievements", counting],
-			[profile, "profile", not collections.titles.is_empty()], [wheel, "social_wheel", not collections.emotes.is_empty()]]:
+			[profile, "profile", not collections.titles.is_empty()], [wheel, "social_wheel", not collections.emotes.is_empty()],
+			[regions, "renown", not renown.regions.is_empty()]]:
 		if w[2] and MainTabs.key_matches(e, MainTabs.key_text(w[1])):
 			if w[0].is_open():
 				w[0].close()
 			else:
-				for other in [guide, screen, profile, wheel]:
+				for other in [guide, screen, profile, wheel, regions]:
 					other.close()
 				w[0].open()
 			get_viewport().set_input_as_handled()

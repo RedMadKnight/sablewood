@@ -12,6 +12,7 @@ extends Node
 #   foe_near {actor}                      a living foe within "events.foe_near" m, none was
 #   killed {actor, rarity, level, family, by}  a foe fell (things that break: broke {actor}); `by` {power, damage_type, crit}: the
 #                                         blow of the hero's that felled it, {} when it was none of his
+#   area {area}                           he stands in a level area he did not stand in a moment before
 #   touched {actor}                       he used something: a person, a door, a book
 #   power_used {power, spent}             he used a skill, `spent` of his resource
 #   hurt {damage}, dodged {}, life_low {}, died {}, revived {}
@@ -47,6 +48,7 @@ var _low := false
 var _began := false
 var _from := Vector3.INF
 var _world := -1
+var _areas := []                  # the level areas he stands in
 var _look := 0.0
 var _talk := -1
 var _blow := {}                      # the hero's blow that has just felled something, till `killed` tells of it
@@ -98,7 +100,7 @@ func _tie() -> void:
 	if _new("devices", d):
 		_near = {}
 		d.used.connect(func(a, what): tell("used_" + String(what.get("kind", "")), {"actor": int(a.get("actor", -1)),
-			"level_area": int(what.get("level_area", -1)), "new": bool(what.get("new", false))}))
+			"level_area": int(what.get("level_area", -1)), "new": bool(what.get("new", false)), "at": what.get("at", Vector3.INF)}))
 	if _new("inventory", play.inventory):
 		var inv = play.inventory
 		_purse = {}
@@ -251,6 +253,11 @@ func _watch() -> void:
 	elif _from != Vector3.INF and hero.position.distance_to(_from) > 1.0:
 		_from = Vector3.INF
 		tell("moved")
+	var areas: Array = play.runner.areas_now if play.runner != null and is_instance_valid(play.runner) and play.runner.get("areas_now") is Array else []
+	for a in areas:
+		if not (int(a) in _areas):
+			tell("area", {"area": int(a)})
+	_areas = areas.map(func(a): return int(a))
 	var life: float = float(hero.life) / maxf(1.0, float(hero.life_max))
 	var low := life > 0.0 and life < Rules.num("events.life_low", 0.5)
 	if low and not _low:

@@ -535,7 +535,10 @@ func is_open() -> bool:
 
 
 func points_total() -> int:
-	return paragon_level * points_per_level + Rules.whole("paragon.points_bonus", 0)
+	return paragon_level * points_per_level + Rules.whole("paragon.points_bonus", 0) + (int(more_points.call()) if more_points.is_valid() else 0)
+
+
+var more_points := Callable()     # () -> int: the points his renown gave (player_progress.gd)
 
 
 func points_spent() -> int:
