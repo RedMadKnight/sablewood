@@ -1053,6 +1053,7 @@
 	"load.actors_kept": {"value": true, "text": "Wczytywanie: to, co program raz ustali o potworze z plików gry (ciosy, śmierci, dźwięki ruchów, kości), zostaje na dysku i następny start tego nie liczy. Wyłączone: liczone za każdym razem."},
 	"load.actor_clips_kept": {"value": true, "text": "Wczytywanie: ruchy postaci i potworów rozpakowane z plików gry zostają na dysku. Wyłączone: rozpakowywane przy każdym starcie."},
 	"load.warm_tries": {"value": 20, "min": 0, "max": 600, "step": 1, "text": "Wczytywanie: ile razy (co sekundę) czytanie potworów z wyprzedzeniem czeka na wolny wątek roboczy."},
+	"world.fade_zero_margin": {"value": 4.0, "min": 0, "max": 40, "step": 0.5, "text": "Świat: ile metrów poza obszarem zanikania znikają jeszcze części budynku, gdy obszar wskazuje grupę 0 (np. sklepienie sali tronowej w Kurast)."},
 	"world.occlude_ring": {"value": 4.0, "min": 0, "max": 15, "step": 0.5, "text": "Świat: jak daleko wokół bohatera (m) ma być widać podłogę; ściany i filary oznaczone w plikach gry do zanikania przed kamerą znikają, gdy zasłonią punkt w tej odległości. 0: dopiero gdy zasłonią jego samego."},
 	"world.occlude_rise_low": {"value": 0.3, "min": 0, "max": 5, "step": 0.05, "text": "Świat: wysokość nad stopami bohatera (m), z której sprawdzane jest, co go zasłania (najniższa z trzech linii)."},
 	"world.occlude_rise_mid": {"value": 1.0, "min": 0, "max": 5, "step": 0.05, "text": "Świat: wysokość nad stopami bohatera (m), z której sprawdzane jest, co go zasłania (środkowa z trzech linii)."},

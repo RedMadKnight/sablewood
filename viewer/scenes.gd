@@ -2944,6 +2944,13 @@ var _tri_meshes := {}      # Mesh -> TriangleMesh
 # method 3 in 16 scenes most are walls, pillars and roots at the near side of the temples of Kurast. One of those goes before it
 # covers the hero himself (one without a group goes alone: the pillars of the broken walls of Kurast, 1.5 m before the camera): when it stands before a point of a ring round him (OURS: world.occlude_ring m, 0: never).
 const FADE_BEFORE_HIM := 3
+# Group 0 is a group too ("none" is 0x7fff in the baked things): the throne room of Kurast (prefab 1669967) has a volume that names it
+# (9814, eBehavior 2) and 271 parts of method 4 with it, the vault over the room. The core gives 0 for both, so what is of method 4
+# without another group is kept under ZERO_GROUP, and only a volume that names none calls for it, only for what stands within
+# world.fade_zero_margin m of itself (OURS: 4; the room's parts end 3.1 m past the volume, the next things with 0 begin 20 m past it).
+const FADE_BUILDING := 4
+const FADE_OUT_INSIDE := 2      # eBehavior of 225 of the 285 volumes in 98 scenes
+const ZERO_GROUP := 0x10000
 const RING_POINTS := 8
 const FADE_NEAR := 48.0
 const FADE_RISE := 0.5
@@ -2961,8 +2968,13 @@ func _fade_by_volumes() -> void:
 	for v in fade_volumes:
 		var l: Vector3 = (v.inv as Transform3D) * (p + Vector3(0, 0, FADE_RISE))
 		var h: Vector3 = v.half
-		if absf(l.x) <= h.x and absf(l.y) <= h.y and absf(l.z) <= h.z:
-			want[int(v.group)] = "volume %d" % int(v.id)
+		# HYPOTHESIS: eFadeVolumeShape 1 is a ball (its three sizes are one number)
+		var within: bool = l.length() <= h.x if int(v.get("shape", 0)) == 1 else absf(l.x) <= h.x and absf(l.y) <= h.y and absf(l.z) <= h.z
+		if within:
+			if int(v.group) != 0:
+				want[int(v.group)] = "volume %d" % int(v.id)
+			elif int(v.get("behavior", 0)) == FADE_OUT_INSIDE:
+				want[ZERO_GROUP] = "volume %d" % int(v.id)
 			inside.append(v)
 	_inside_volumes = inside
 	for k in _roof_hidden:
@@ -2990,7 +3002,7 @@ func _fade_by_volumes() -> void:
 			continue
 		_fade_seen[g] = [p, many]
 		for n in fade_nodes.get(g, []):
-			if is_instance_valid(n) and ((n as Node3D).get_meta("fade_at", p) as Vector3).distance_to(p) <= FADE_NEAR:
+			if is_instance_valid(n) and ((n as Node3D).get_meta("fade_at", p) as Vector3).distance_to(p) <= FADE_NEAR and (g != ZERO_GROUP or _by_zero_volume(n)):
 				(n as Node3D).visible = false
 				out[(n as Node).get_instance_id()] = n
 		_fade_out[g] = out
@@ -3005,6 +3017,16 @@ func _fade_by_volumes() -> void:
 		print("scenes: fade group %d back: %d props" % [g, (_fade_out[g] as Dictionary).size()])
 		_fade_out.erase(g)
 		_fade_seen = {}      # (one of them may be of another group's too)
+
+
+# Whether a thing of group 0 stands by a volume he is in that calls for that group.
+func _by_zero_volume(n: Node3D) -> bool:
+	var at: Vector3 = n.get_meta("fade_at", Vector3.INF)
+	for v in _inside_volumes:
+		if int(v.group) == 0 and int(v.get("behavior", 0)) == FADE_OUT_INSIDE \
+				and at.distance_to(v.at) <= maxf(v.half.x, maxf(v.half.y, v.half.z)) + Rules.num("world.fade_zero_margin", 4.0):
+			return true
+	return false
 
 
 # Every frame: looked at anew at most every CUT_TICK, when the hero or the camera went CUT_MOVED or the
@@ -4313,6 +4335,10 @@ func _register_instance(layout: Dictionary, i: int, node: Node3D) -> void:
 	var methods: PackedInt32Array = layout.get("instance_fade_methods", PackedInt32Array())
 	if i < methods.size() and (methods[i] & 0xff) == FADE_BEFORE_HIM:      # (a flag of 0x100 stands beside it on some)
 		node.set_meta("fade_ahead", true)
+	elif i < methods.size() and (methods[i] & 0xff) == FADE_BUILDING and (i >= fades.size() or fades[i] == 0):
+		var over := node.get_parent() as Node3D
+		node.set_meta("fade_at", (over.transform if over != null else Transform3D.IDENTITY) * _instance_transform(layout, i).origin)
+		(fade_nodes.get_or_add(ZERO_GROUP, []) as Array).append(node)
 	if i < conds.size():
 		_by_condition(node, conds[i])
 	if i < hides.size() and hides[i] != 0:
@@ -7182,7 +7208,7 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 	_cut_changed = true
 	for fv in layout.get("fade_volumes", []):
 		var at := holder.transform * Transform3D(Basis(fv.rotation), fv.position)
-		fade_volumes.append({"inv": at.affine_inverse(), "at": at.origin, "half": fv.scale, "group": int(fv.group),
+		fade_volumes.append({"inv": at.affine_inverse(), "at": at.origin, "half": fv.scale, "group": int(fv.group), "shape": int(fv.get("shape", 0)),
 			"behavior": int(fv.behavior), "id": int(fv.id), "hidden": [], "holder": holder})
 	for lc in layout.get("locators", []):
 		var at := holder.transform * Transform3D(Basis(lc.rotation), lc.position)

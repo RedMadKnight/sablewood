@@ -54,6 +54,21 @@ func _ready() -> void:
 	v.fade_volumes = []
 	v._fade_by_volumes()
 	_say(list.slice(100).all(func(n): return n.visible) and far.visible and late.visible and v._fade_out.is_empty(), "all that is left comes back when he leaves")
+	# a volume that names group 0 (the throne room of Kurast): the vault by it goes, another house's part with 0 does not
+	var vault := _prop(v, Vector3(16, 0, 0))
+	var other := _prop(v, Vector3(33, 0, 0))
+	v.fade_nodes[v.ZERO_GROUP] = [vault, other]
+	v.hero.position = Vector3(5, 0, 0)
+	v.fade_volumes = [{"inv": Transform3D.IDENTITY, "half": Vector3.ONE * 13.2, "shape": 1, "behavior": 2, "group": 0, "id": 2, "at": Vector3.ZERO}]
+	v._fade_by_volumes()
+	_say(not vault.visible and other.visible, "group 0: the vault of the room he is in goes, the next house stands")
+	v.hero.position = Vector3(11, 11, 0)
+	v._fade_by_volumes()
+	_say(vault.visible, "past the ball, though within its box, it stands")
+	v.hero.position = Vector3(5, 0, 0)
+	v.fade_volumes[0].behavior = 0
+	v._fade_by_volumes()
+	_say(vault.visible, "a volume of another behaviour that names none calls for nothing")
 	v.world.free()
 	v.hero.free()
 	v.free()
