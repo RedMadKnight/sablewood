@@ -81,6 +81,10 @@ func _ready() -> void:
 		if arg.begins_with("--fight-look-tint="):
 			_tint_look(arg.trim_prefix("--fight-look-tint=").split(",", false))
 			return
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--fight-look-moves="):
+			_moves_look(arg.trim_prefix("--fight-look-moves=").split(",", false))
+			return
 	if "--fight-look-evade" in OS.get_cmdline_user_args():
 		_evade_look()
 		return
@@ -1823,3 +1827,45 @@ func _second_bar(h, uses: Array) -> void:
 		await get_tree().process_frame
 		t += get_process_delta_time()
 	print("second look: on the bar after %.1f s: %s" % [t, h.skills.map(func(u): return "%s %s" % [u.get("name", ""), u.get("unusable", "")])])
+
+
+# --fight-look-moves=<power>[,<power>...]: the skills that carry the hero, each from the bar with a place set to go to, and
+# pictures along the way (<power>_<n>.png, every 0.1 s).
+func _moves_look(powers: Array) -> void:
+	set_process(false)
+	DirAccess.make_dir_recursive_absolute(folder)
+	while view == null or view.hero == null or view.combat == null:
+		await get_tree().create_timer(0.5).timeout
+	await get_tree().create_timer(8.0).timeout
+	var h = view.hero
+	view.set_bar(powers.map(func(x): return int(x)))
+	await get_tree().create_timer(4.0).timeout
+	for u in h.skills:      # a look, not a play: every one is open to him
+		u["level"] = 0
+	for slot in powers.size():
+		h.skill_waits[slot] = 0.0
+		h.give_resource(1000.0)
+		var from: Vector3 = h.position
+		var best := from
+		for i in 8:
+			var to: Vector3 = from + Vector3(8, 0, 0).rotated(Vector3(0, 0, 1), TAU * i / 8.0)
+			if h.storage.nav_straight(from, to) and view.level_floor(to) != null:
+				best = to
+				break
+		h.move_to = best
+		var did: bool = h.skill(slot)
+		var top := 0.0
+		var t := 0.0
+		var n := 0
+		while h.attacking > 0.0 and t < 6.0:
+			top = maxf(top, h.aloft)
+			if t >= n * 0.1 and n < 14:
+				await RenderingServer.frame_post_draw
+				get_viewport().get_texture().get_image().save_png("%s/%s_%02d.png" % [folder, powers[slot], n])
+				n += 1
+			await get_tree().process_frame
+			t += get_process_delta_time()
+		print("moves look: %s (%s): used %s, block \"%s\", %.2f m of %.2f asked, %.2f m high, %.2f s" % [powers[slot], h.skills[slot].get("name", "?"), did, h.skill_block(slot),
+			from.distance_to(h.position), from.distance_to(best), top, t])
+		await get_tree().create_timer(1.0).timeout
+	get_tree().quit()

@@ -103,7 +103,8 @@ func matches(p: Dictionary) -> Array:
 # Worker: read once a set: people come a few at a time.
 func _states_of(ms: int) -> Array:
 	var out := []
-	var r = JSON.parse_string(storage.record_json(ms))
+	var text: String = storage.record_json(ms)
+	var r = JSON.parse_string(text) if text != "" else null      # (a set that is not in the files)
 	for m in (r.get("tMarkerSet", []) if r is Dictionary else []):
 		if not (m is Dictionary) or not (m.get("ptBase") is Array) or (m.ptBase as Array).is_empty() or not (m.ptBase[0] is Dictionary):
 			continue
