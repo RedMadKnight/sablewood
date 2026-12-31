@@ -44,6 +44,7 @@ const MonsterCasts = preload("res://viewer/monster_casts.gd")
 const ClipPhases = preload("res://viewer/clip_phases.gd")
 const Missiles = preload("res://viewer/missiles.gd")
 const Reach = preload("res://viewer/reach.gd")
+const BossCamera = preload("res://viewer/boss_camera.gd")
 const Stagger = preload("res://viewer/stagger.gd")
 
 var storage
@@ -616,6 +617,7 @@ func monster(actor: int, ally := false) -> Dictionary:
 		out = {"actor": actor, "attacks": [], "attack": {}, "casts": [], "stagger": {}, "summons": MonsterCasts.summons_of(m), "walk": 0.0, "run": 0.0, "sprint": 0.0,
 			"corpse_stay": float(r.get("flFadeCorpseTimeUntilFade", 0.0)), "corpse_fade": float(r.get("flFadeCorpseTime", 0.0)),
 			"rarity": maxi(0, int(m.get("eOverriddenMonsterRarity", -1))), "immune": int(m.get("dwCCImmunityFlags", 0)), "jitter": {}, "damage_scalar": float(m.get("flDamageScalarOverride", 0.0)), "family": _sno(m.get("snoMonsterFamily")), "gives": gives(r)}
+		out["camera"] = BossCamera.of(m, Stats.RANK_BOSS, _rec)
 		var fam := _rec(int(out.family))
 		for a in fam.get("arArchetypes", []):
 			if a is Dictionary and int(a.get("szArchetypeName", -1)) == int(m.get("szArchetype", -2)):

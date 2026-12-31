@@ -4120,6 +4120,7 @@ func _play_camera(up: Transform3D) -> void:
 	var la_off: Array = o.get("wvLookAtOffsetVector", [0, 0, 0])
 	hero.look_offset = Vector3(la_off[0], la_off[1], la_off[2])
 	hero.play_length = d.length()
+	hero.boss_camera.let_go()
 	print("play camera: observer %d (%s), %.1f m, fov %.1f" % [id, (Game.storage.sno_info(id) as Dictionary).get("name", "?"), camera.distance, camera.fov])
 func _backdrop_camera() -> void:
 	_backdrop_cam = Camera3D.new()

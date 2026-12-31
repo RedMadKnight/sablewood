@@ -19,6 +19,7 @@ signal potion_asked   # the potion key was pressed (the play scene drinks: comba
 signal interacted(a: Dictionary)   # the hero reached the actor he was sent to and used it (a door, a person)
 
 const ClipAnim = preload("res://viewer/clip_anim.gd")
+const BossCamera = preload("res://viewer/boss_camera.gd")
 
 const CLIMB := 0.6           # metres a step may rise or fall (the grid's own climb is 0.5 m)
 const ARRIVE := 0.3          # metres from a path point that count as there
@@ -1941,12 +1942,23 @@ func _face(m: Vector3) -> void:
 func _follow() -> void:
 	if camera == null:
 		return
+	_boss_look()
 	_followed = Engine.get_process_frames()
-	var at := Vector3(position.x, position.y, _camera_z if _camera_z != INF else position.z)
+	var at := Vector3(position.x, position.y, _camera_z if _camera_z != INF else position.z) + boss_camera.off
 	if not _shot.is_empty():
 		at = _shot_at(at)
 	camera.target = up * (at + look_offset)
 	camera._apply()
+
+
+# In a fight with a boss the camera stands farther off and looks between the two (boss_camera.gd): once a frame.
+var boss_camera := BossCamera.new()
+func _boss_look() -> void:
+	if _followed == Engine.get_process_frames() or combat == null or ambient == null or not is_inside_tree() or play_length <= 0.0:
+		return
+	var was: float = boss_camera.by
+	boss_camera.step(get_process_delta_time(), position, ambient.actors, combat.monster, play_length)
+	camera.distance *= boss_camera.by / was
 
 
 # In a talk the camera goes to the one who speaks (quest_runner.gd _shoot, docs/11_conversations.md CV10): from what it

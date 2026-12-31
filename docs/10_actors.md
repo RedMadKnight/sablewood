@@ -816,6 +816,10 @@ The check is `viewer/checks/check_stagger.tscn` (Valtha for both: her call and h
 
 The check is `viewer/checks/check_devices.gd`.
 
+## The camera at a boss
+
+`ptMonsterData` holds the camera of a fight with him (`viewer/boss_camera.gd`, rule `play.boss_camera`): `flBossCameraActivationRadius` 40 m and `flBossCameraDectivationRadius` 45, `snoBossObserver`, whose `flCameraOffsetScalar` says how far off it stands (the play camera's 0.9; `observer_world_boss` 185952 1.5, Andariel's 489459 1.25, 714189 of Lilith's second form 1.3; her first form has none), `flBossCameraZoomIntroTime` and `OutroTime` 3 s, `flBossCameraBiasFromPlayerMin` / `Max` (0.25 on most, 0.5 on Andariel, 0.25 to 1 on Lilith's second form) between `flBossCameraBiasDistanceMin` 5 and `Max` 15 m (30 there), `flBossCameraSmoothing` 0.5, `flBossCameraMaxMoveRatePerSecond` 5 (20 on `andariel_boss_storm`). Every monster's record holds the default numbers, the smallest goatman's too, so HYPOTHESIS: they count for boss rank (`eOverriddenMonsterRarity` 4) and `bIsWorldBoss`, once he fights; the bias is the share of the way from the hero to him, of no more than `BiasDistanceMax`; the smoothing is a time.
+
 ## How a body falls
 
 - **By its clip, then by physics.** Most death clips' effect groups hold `TriggerEventEnableRagdoll`: from there the body is the ragdoll's (`viewer/ragdoll.gd`). Of 515 foes looked at 82 % have it.
