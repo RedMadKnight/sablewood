@@ -162,7 +162,12 @@ func _ready() -> void:
 		_new([use])
 		a.life = 1e9
 		var did := _use()
-		var dealt: float = c.strike(a, use, 60)
+		c.strike(a, use, 60)
+		var spent := 0.0      # what lies in a place strikes in its own time (check_zones.gd)
+		while spent < 4.0:
+			c.zones.tick(c, 0.1)
+			spent += 0.1
+		var dealt: float = 1e9 - float(a.life)
 		_say(Combat.unusable(use) == "" and did and dealt > 0.0, "%s: x%.2f of the weapon, %.0f damage, cost %s, cooldown %.0f s" % [n, use.scalar, dealt, use.costs.map(func(x): return x.cost), use.cooldown])
 	a.life = 1e9
 

@@ -21,6 +21,7 @@ extends RefCounted
 const Rules = preload("res://viewer/rules.gd")
 
 const SLOW := 0
+const WEAKENED := 5
 const CHILL := 9
 const FREEZE := 10
 const VULNERABLE := 100               # no kind of the game's: a place of its own
@@ -187,6 +188,11 @@ static func tick(on: Dictionary, dt: float) -> Array:
 	if on.states.kinds.is_empty() and on.states.dots.is_empty():
 		on.erase("states")
 	return out
+
+
+## What part of its damage one still deals.
+static func weakened(on: Dictionary) -> float:
+	return 1.0 - clampf(float(on.states.kinds[WEAKENED].v), 0.0, 1.0) if _has(on, WEAKENED) else 1.0
 
 
 static func clear(on: Dictionary) -> void:

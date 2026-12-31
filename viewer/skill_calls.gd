@@ -24,11 +24,8 @@ static func _rx(p: String) -> RegEx:
 	return _made[p]
 
 
-## `raw`: a skill's English description with its conditions answered; `shown`: a number as written -> its formula (power_lines.gd _shown).
-## [{passive, count, seconds, most, every (formulas, "" when not told), grows (s, one more each), blows: [payload dwIDs], dots: [buff dwIDs],
-##   mimic (formula: a share of the hero's own blows), command (true: it calls nobody, those there are sent at a foe)}]
-static func read(raw: String, shown: Callable) -> Array:
-	var out := []
+## A description in small letters, its numbers as "<0>", "<1>" ...: [text, [the numbers as written]].
+static func plain_of(raw: String) -> Array:
 	var numbers := []
 	var s := _rx("\\{(?:/?[cub](?:_\\w+)?|c:\\w+|icon[^}]*)\\}").sub(raw, "", true).replace("\r", "")
 	s = _rx("\\s*\\n\\s*(?=seconds)").sub(s, " ", true)
@@ -38,7 +35,17 @@ static func read(raw: String, shown: Callable) -> Array:
 		plain += s.substr(from, m.get_start() - from) + "<%d>" % numbers.size()
 		numbers.append(m.get_string())
 		from = m.get_end()
-	plain = (plain + s.substr(from)).to_lower()
+	return [(plain + s.substr(from)).to_lower(), numbers]
+
+
+## `raw`: a skill's English description with its conditions answered; `shown`: a number as written -> its formula (power_lines.gd _shown).
+## [{passive, count, seconds, most, every (formulas, "" when not told), grows (s, one more each), blows: [payload dwIDs], dots: [buff dwIDs],
+##   mimic (formula: a share of the hero's own blows), command (true: it calls nobody, those there are sent at a foe)}]
+static func read(raw: String, shown: Callable) -> Array:
+	var out := []
+	var got_of := plain_of(raw)
+	var plain: String = got_of[0]
+	var numbers: Array = got_of[1]
 	var said := func(m: RegExMatch) -> String: return String(shown.call(numbers[int(m.get_string(1))])) if m != null else ""
 	var named := func(text: String, kind: String) -> Array:
 		var got := []

@@ -326,28 +326,18 @@ func _lands(c, lot: Dictionary, p: Dictionary, foe: Dictionary, b: Dictionary) -
 		if off < best:
 			best = off
 			use.merge(x, true)
-	var level := int(c.hero.level)
-	var state: Dictionary = c.state_with(foe)
-	var damage: float = c.stats.hit_damage(use, level, c.rng.randf(), state)
-	if damage > 0.0 and c.rng.randf() < float(c.stats.crit_chance(use, state)):
-		damage *= c.stats.crit_factor(use, state)
-	_hurts(c, foe, p, use, damage)
+	var a = p.a if p.a != null and is_instance_valid(p.a.get("node")) else null
+	var damage: float = c.lands(foe, use, {}, ((a.node if a != null else c.hero) as Node3D).position, 1.0, a if a != null else {})
+	if damage > 0.0:
+		print("combat: %d, whom %s called, strikes %d for %.0f" % [p.actor, String(use.get("name", "")), int(foe.get("actor", -1)), damage])
+	if not foe.get("dead", false):
+		c._lay_on(foe, use, int(c.hero.level), c.state_with(foe))
 
 
 func _hurts(c, foe: Dictionary, p: Dictionary, use: Dictionary, damage: float) -> void:
-	if not is_instance_valid(foe.get("node")) or foe.get("dead", false) or not c.ambient.harmable(foe):
-		return
-	var a = p.a if p.a != null and is_instance_valid(p.a.get("node")) else null
-	var from: Vector3 = ((a.node if a != null else c.hero) as Node3D).position
-	if damage > 0.0:
-		c.struck(foe, a if a != null else {})
-		c.ambient.hurt(foe, c.casts.through(foe, damage), int(use.get("damage_type", 0)), from)
-		print("combat: %d, whom %s called, strikes %d for %.0f" % [p.actor, String(use.get("name", "")), int(foe.get("actor", -1)), damage])
-	if foe.get("dead", false):
-		c._died(foe)
-		return
-	c.react(foe)
-	c._lay_on(foe, use, int(c.hero.level), c.state_with(foe))
+	if is_instance_valid(foe.get("node")) and c.ambient.harmable(foe):
+		var a = p.a if p.a != null and is_instance_valid(p.a.get("node")) else null
+		c.deals(foe, use, damage, ((a.node if a != null else c.hero) as Node3D).position, a if a != null else {})
 
 
 # ---- going -----------------------------------------------------------------------------------------------------------

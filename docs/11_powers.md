@@ -172,6 +172,19 @@ The check is `viewer/checks/check_skill_gains.gd` (`list` prints each skill's li
 
 The check is `viewer/checks/check_summons.gd` (`list`). Not seen in a window.
 
+**The places a skill takes.** `viewer/skill_zones.gd` reads them from the description and keeps them in the fight (`combat.zones`); `stats.gd` `_zones_of` puts the numbers in. 28 skills have one.
+
+- Three kinds. A curse ("Curse the target area") is laid once on all there and then goes with each of them: its slow, its Weakened, its blow "every {SF_17} seconds", its answer "each time they deal direct damage". A lasting place (Blizzard, Blight, Firewall, Hurricane, Consecration, the traps) hurts who is in it, as long as he is. A roar or a nova lays its states on all near the hero once.
+- How far: the record's first formula that multiplies a number by its bonus to areas (`AoE_Size_Bonus_Per_Power#...`): Decrepify 4 m, Blizzard 4.5, Blight 2, Hurricane 3.5, Ravens 2.5. A wall of fire has its length there, and half of it is the radius.
+- How much: `{dot:X}` is a second's share, `{payload:X}` "over n seconds" the sum of them all, "every second" each. `{dot:TOOLTIP_BLIZZARD_DOT}` is `SF_1 * SF_10`, four seconds of the `SF_1` its other buffs deal: such a product is taken back to the second's share.
+- Weakened: the part a foe deals less is only in the text, "15% reduced damage" (string list `SkillTags`, `Keyword_Weaken_Description`); Debilitating Roar names its own.
+- When all the damage told is the place's, the use strikes nobody by itself; when a blow is told before it (Blight), the place begins where that blow landed.
+- What is seen: the effect groups the dependency list has under the skill. HYPOTHESIS by their names: `..._aoe`, `..._area` or the skill's own lies on the ground, `..._persistent`, `..._application`, `..._debuff` is on each one held.
+- OURS: `fight.zone_radius` for records without such a formula, `zone_every` for "continuously" without a number, `zone_seen`, `zone_trap_waits`; `fight.zones` puts it all off.
+- NOT COUNTED: the pull towards the middle (Inferno), channelled skills, what a corpse sets off, "stacking up to", how many traps may lie. A wall of fire is a circle. The poison of a trap ends when the foe leaves. A plain blow over an area (Meteor, Ground Stomp) still strikes one foe.
+
+The check is `viewer/checks/check_zones.gd` (`list`). Not seen in a window.
+
 ## PW7. Reader
 
 - `swsurvey formulas <group> <defs>` gives the counts in PW2 for any group with formulas, e.g. 29 or 104 (affixes).

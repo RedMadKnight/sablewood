@@ -126,7 +126,14 @@ func _ready() -> void:
 	foe = int(ids["fallen_shaman"])
 	c.know(foe)
 	c.rng.seed = 7
+	_checks(ids, args)
+	c.summons.clear()
+	print("check: %s" % ("all right" if failed == 0 else "%d FAILED" % failed))
+	get_tree().quit(1 if failed > 0 else 0)
 
+
+func _checks(ids: Dictionary, args: PackedStringArray) -> void:
+	var s = c.storage
 	var by := {}
 	for cl in CLASSES:
 		for sk in c.stats.skills(int(ids.get(String(cl).to_lower(), -1))).skills:
@@ -218,6 +225,3 @@ func _ready() -> void:
 	_go(0.6)
 	var more: float = was - float(a.life) - did
 	_say(absf(more / did - float(shade.calls[0].mimic)) < 0.01, "his shadow strikes for %.2f of his blow" % (more / did))
-	c.summons.clear()
-	print("check: %s" % ("all right" if failed == 0 else "%d FAILED" % failed))
-	get_tree().quit(1 if failed > 0 else 0)

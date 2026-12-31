@@ -23,7 +23,7 @@ const GameText = preload("res://viewer/game_text.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 
 const PLAYER_CLASSES := 74
-const REVISION := 11                  # raised when this file reads more
+const REVISION := 15                  # raised when this file reads more
 const LANGUAGE := "enus"
 const POWERS := 29
 const KITS := 39
@@ -182,7 +182,7 @@ static func make(storage) -> Dictionary:
 			kept.append(g)
 		if not kept.is_empty():
 			out[l[0]] = kept
-	return {"lines": out, "read": looked, "gains": with._upgrade_gains(storage, with._gains(storage)), "held": with._held(storage), "points": with._points(storage), "from": with._from(storage), "runes": with._runes(storage), "lays": with._lays(storage), "own": with._own(storage)}
+	return {"lines": out, "read": looked, "gains": with._upgrade_gains(storage, with._gains(storage)), "held": with._held(storage), "points": with._points(storage), "from": with._from(storage), "runes": with._runes(storage), "lays": with._lays(storage), "own": with._own(storage), "told": with._told(storage)}
 
 
 static func _labelled(texts: Dictionary, label: String) -> String:
@@ -1205,7 +1205,7 @@ static func given_types(storage) -> Array:
 
 
 static func _keep_rest(file: String, got: Dictionary) -> void:
-	var out := {"gains": {}, "held": {}, "points": {}, "points_by": [], "points_most": 0, "from": got.get("from", {}), "runes": {}, "types": [], "lays": {}, "own": {}, "called": {}}
+	var out := {"gains": {}, "held": {}, "points": {}, "points_by": [], "points_most": 0, "from": got.get("from", {}), "runes": {}, "types": [], "lays": {}, "own": {}, "called": {}, "told": got.get("told", {})}
 	for id in got.get("points", {}):
 		var one = got.points[id]
 		if one is Dictionary:
@@ -1233,6 +1233,9 @@ static func _keep_rest(file: String, got: Dictionary) -> void:
 						l[k] = int(l[k])
 			for k in d.calls:
 				for list in ["blows", "dots"]:
+					k[list] = (k[list] as Array).map(func(x): return int(x))
+			for k in d.zones:
+				for list in ["blows", "dots", "acts"]:
 					k[list] = (k[list] as Array).map(func(x): return int(x))
 		for w in got.own[id].who:
 			out.called[int(w.actor)] = int(id)
@@ -1285,6 +1288,7 @@ func _lays(storage) -> Dictionary:
 #   and no share of his damage does none: the payloads of its record are its upgrades' (War Cry, Challenging Shout, Ice Armor).
 const SkillGains = preload("res://viewer/skill_gains.gd")
 const SkillCalls = preload("res://viewer/skill_calls.gd")
+const SkillZones = preload("res://viewer/skill_zones.gd")
 const ASKS_MOST := 6
 func _own(storage) -> Dictionary:
 	var out := {}
@@ -1311,7 +1315,7 @@ func _own(storage) -> Dictionary:
 				var lines: Array = SkillGains.read(s, _shown, keywords, types)
 				for i in lines.size():
 					lines[i]["n"] = i
-				by.append({"lines": lines, "harmless": _rx("(?i)\\{(?:payload|dot):|of your damage").search(s) == null, "calls": SkillCalls.read(s, _shown)})
+				by.append({"lines": lines, "harmless": _rx("(?i)\\{(?:payload|dot):|of your damage").search(s) == null, "calls": SkillCalls.read(s, _shown), "zones": SkillZones.read(s, _shown)})
 			var who := []
 			if by.any(func(b): return b.calls.any(func(k): return not k.has("command"))):
 				var p = JSON.parse_string(storage.record_json(id))
@@ -1319,9 +1323,17 @@ func _own(storage) -> Dictionary:
 			if who.is_empty():
 				for b in by:
 					b.calls = []
-			if by.any(func(b): return b.harmless or not b.lines.is_empty() or not b.calls.is_empty()):
-				out[id] = {"if": asks, "by": by, "who": who}
+			if by.any(func(b): return b.harmless or not b.lines.is_empty() or not b.calls.is_empty() or not b.zones.is_empty()):
+				out[id] = {"if": asks, "by": by, "who": who, "looks": SkillZones.looks(storage, id) if by.any(func(b): return not b.zones.is_empty()) else {}}
 	return out
+
+# "Weakened enemies deal 15% reduced damage." (the string list SkillTags, Keyword_Weaken_Description)
+func _told(storage) -> Dictionary:
+	for e in storage.toc_entries(42):
+		if String(e.name) == "SkillTags":
+			var m := _rx("(?i)deal (\\d+(?:\\.\\d+)?)% reduced damage").search(String((storage.texts(int(e.id)) as Dictionary).get("Keyword_Weaken_Description", "")))
+			return {"weakened": float(m.get_string(1)) / 100.0} if m != null else {}
+	return {}
 
 # The actors named after the class of a power (its name's first word): where those a skill calls are looked for.
 var _class_actors := {}
@@ -1407,6 +1419,11 @@ static func laid(raw: String) -> Array:
 					open["seconds"] = _shown(m.get_string(1))
 				out.append(open)
 	return out
+
+
+## What the game's keywords tell in numbers alone: {"weakened": the share of its damage a weakened one deals less}.
+static func told(storage) -> Dictionary:
+	return _rest(storage).get("told", {})
 
 
 ## The actors skills call -> the skill (skill_calls.gd).

@@ -63,6 +63,8 @@ var guard := HeroGuard.new()      # what his skills give him while it lasts
 const PowerLines = preload("res://viewer/power_lines.gd")
 const Summons = preload("res://viewer/summons.gd")
 var summons := Summons.new()      # those his skills call to his side
+const SkillZones = preload("res://viewer/skill_zones.gd")
+var zones := SkillZones.new()      # the places his skills take
 var _move := [0.0, 1.0]           # what lines make of his pace: [added, times]
 var _every := {}                  # "<power>:<nth state>" -> blows since it was laid ("Every 4th Bash")
 var _on_hit_in := 0.0             # s until a blow gives resource by a line of its own again (flResourceOnHitCooldown)
@@ -301,7 +303,7 @@ func hero_skill(actor: int, power: int, rank := 0, weapon_classes := []) -> Dict
 static func unusable(use: Dictionary) -> String:
 	if use.is_empty():
 		return "its record gives no use"
-	var does: bool = use.get("harmless", false) and not ((use.get("own", []) as Array).is_empty() and (use.get("lays", []) as Array).is_empty() and (use.get("calls", []) as Array).is_empty())
+	var does: bool = use.get("harmless", false) and not ((use.get("own", []) as Array).is_empty() and (use.get("lays", []) as Array).is_empty() and (use.get("calls", []) as Array).is_empty() and (use.get("zones", []) as Array).is_empty())
 	if int(use.get("anim", -1)) <= 0 and not does:
 		return "no clip of it in the sets held"
 	if float(use.get("scalar", 0.0)) <= 0.0 and not does and (use.get("move", {}) as Dictionary).is_empty() and (use.get("own", []) as Array).is_empty():
@@ -1328,6 +1330,7 @@ func attach(p_ambient, p_hero) -> void:
 	powers.clear(stats)   # another world: nothing that ran in the last one
 	guard.clear()
 	summons.clear()
+	zones.clear()
 	runes.clear()
 	looks.clear()
 	casts.clear()
@@ -1366,6 +1369,7 @@ func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 	_tell("hit", basic, state, a)
 	guard.event(self, "hit", basic)
 	summons.mimics(self, a, basic, damage)
+	zones.struck(self, a, basic)
 	if hero != null and hero.has_method("give_resource"):
 		hero.give_resource(HeroResource.gain(stats, basic, int(hero.resource_type)).foe)   # "Generate Fury: n per enemy hit"
 		_hits_give(basic)
@@ -1375,6 +1379,32 @@ func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 	else:
 		react(a)
 		_lay_on(a, basic, level, state)
+	return damage
+
+
+## A blow of the hero's that he does not strike himself (one he called, a curse, a place): `share` of the weapon ({scalar, class_scalar,
+## damage_type}, "dot": no critical blow, no wince), `times` of it, from `from`; `by`: who struck, {} the hero. Gives him no resource.
+func lands(a: Dictionary, use: Dictionary, share: Dictionary, from: Vector3, times := 1.0, by := {}) -> float:
+	if ambient == null or a.is_empty() or a.get("dead", false) or not is_instance_valid(a.get("node")) or not ambient.harmable(a):
+		return 0.0
+	var how := use.merged(share, true)
+	var state := state_with(a)
+	var damage: float = stats.hit_damage(how, int(hero.level), 0.5 if share.has("dot") else rng.randf(), state) * times
+	if not share.has("dot") and damage > 0.0 and rng.randf() < float(stats.crit_chance(how, state)):
+		damage *= stats.crit_factor(how, state)
+	return deals(a, how, damage, from, by, not share.has("dot"))
+
+
+func deals(a: Dictionary, how: Dictionary, damage: float, from: Vector3, by := {}, winces := true) -> float:
+	if damage <= 0.0 or a.get("dead", false):
+		return 0.0
+	struck(a, by)
+	ambient.hurt(a, casts.through(a, damage), int(how.get("damage_type", 0)), from)
+	if a.get("dead", false):
+		_tell("kill", how, state_with(a), a)
+		_died(a)
+	elif winces or not a.has("fight") or a.fight.state == "idle":
+		react(a)
 	return damage
 
 
@@ -1549,7 +1579,7 @@ func _look(dt: float) -> void:
 			if a.has("states") and States.stunned(a):
 				_stand(a)
 			bodies.append([a, a.node, int(a.get("actor", -1)), false, float(a.get("radius", 0.45))])
-	looks.tick(ambient, also_seen + bodies + missiles.bodies(), dt)
+	looks.tick(ambient, also_seen + bodies + missiles.bodies() + zones.bodies(), dt)
 	_expect_in -= dt
 	if _expect_in <= 0.0:
 		_expect_in = 1.0
@@ -1566,6 +1596,9 @@ func _expect() -> void:
 		for l in (u as Dictionary).get("lays", []):
 			for s in StateLooks.seen_of(l):
 				mine[s] = true
+		for n in SkillZones.names(u):
+			looks.expect([n], int((u as Dictionary).get("actor", -1)), false)
+			mine[n] = true
 	var view: Node = ambient._view() if ambient.has_method("_view") else null
 	var asked := {}
 	for a in _allies_out:
@@ -1640,6 +1673,7 @@ func used(use: Dictionary) -> void:
 		_bind_hero()
 	guard.begin(self, use)
 	summons.used(self, use)
+	zones.used(self, use)
 	_tell("cast", use)
 
 
@@ -2005,6 +2039,7 @@ func tick(dt: float) -> void:
 	powers.tick(stats, dt)
 	guard.tick(self, dt)
 	summons.tick(self, dt)
+	zones.tick(self, dt)
 	var move: Array = stats._told_gives("move", {}, {}, 0)
 	if move != _move:
 		_move = move
@@ -2540,7 +2575,8 @@ func _blow(a: Dictionary, atk: Dictionary) -> void:
 		through *= 1.0 - float(stats.block_share(level))
 		print("combat: the hero blocks %s, %.0f %% of it" % [String(atk.name), 100.0 * float(stats.block_share(level))])
 		_tell("block", {}, state, a)
-	var damage: float = stats.monster_damage(float(atk.scalar), level) * stats.blow_share(int(a.get("actor", -1))) * MonsterCasts.times(a, "blow") * through
+	var damage: float = stats.monster_damage(float(atk.scalar), level) * stats.blow_share(int(a.get("actor", -1))) * MonsterCasts.times(a, "blow") * through * States.weakened(a)
+	zones.acts(self, a)      # a curse on it answers its blow
 	if guard.has("immune"):
 		print("combat: %s of %d does nothing to the hero: he is immune" % [String(atk.name), int(a.get("actor", -1))])
 		return
@@ -2578,6 +2614,7 @@ func _hero_falls(by: Dictionary = {}) -> void:
 	powers.clear(stats)
 	guard.clear()
 	summons.clear()
+	zones.clear()
 	runes.clear()
 	States.clear(on_hero)
 	_bind_hero()
@@ -2621,6 +2658,7 @@ func _hero_rises() -> void:
 	powers.clear(stats)
 	guard.clear()
 	summons.clear()
+	zones.clear()
 	if "life_max" in hero:
 		hero.set("life", maxf(1.0, float(hero.get("life_max")) * Rules.num("fight.revive_life", 1.0)))
 	if Rules.flag("fight.revive_at_start", true) and "position" in hero:
