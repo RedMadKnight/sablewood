@@ -755,13 +755,13 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 				if _hero_skills.size() >= Rules.whole("fight.bar_skills", 4):
 					break
 				var use: Dictionary = fight.hero_skill(play_actor, int(pw))
-				# a place on the bar for what the scene can show and count: a power with a clip
-				# in the sets held and a share of the weapon's damage
-				if use.is_empty() or int(use.get("anim", -1)) <= 0 or float(use.get("scalar", 0.0)) <= 0.0:
+				# a place on the bar for what the scene can show and count
+				if Combat.unusable(use) != "":
 					continue
 				use["level"] = int(req.get(int(pw), 0))
 				var slot := _hero_skills.size()
-				clips["skill" if slot == 0 else "skill%d" % slot] = Game.storage.animation_clip(int(use.anim), app)
+				if int(use.get("anim", -1)) > 0:
+					clips["skill" if slot == 0 else "skill%d" % slot] = Game.storage.animation_clip(int(use.anim), app)
 				_hero_skills.append(use)
 				print("play: bar slot %d: %s from level %d, share %.2f, reach %.1f, cooldown %.1f, costs %s" % [slot, use.get("name", "?"),
 					int(use.level), float(use.scalar), float(use.get("reach", 0.0)), float(use.get("cooldown", 0.0)), use.get("costs", [])])

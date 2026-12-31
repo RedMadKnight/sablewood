@@ -1310,7 +1310,7 @@ signal killed(a: Dictionary)                      # a monster died: for the ques
 
 # Ours, kept in rules.gd (section "fight"), read once when the fights are set up:
 var AGGRO := Rules.num("fight.aggro", 12.0)                # m at which a monster turns on the hero (its targeting style, eAITargetStyleNormal, is not read)
-var LEASH := Rules.num("fight.leash", 30.0)                # m from its place past which it gives up and walks home
+var LEASH := Rules.num("fight.leash", 0.0)                 # m from its place past which it gives up and goes home; 0: the record's (_leash)
 var REPATH := Rules.num("fight.repath", 0.5)               # s between two searches of the way to the hero
 var HIT_CLIP_MOST := Rules.num("fight.hit_clip_most", 0.6) # s of a hit reaction shown when the clip has no interrupt frame
 
@@ -2049,6 +2049,8 @@ func tick(dt: float) -> void:
 				strangers = true
 				continue
 			_met[met] = true
+		if not a.has("ranked"):
+			_look_of_rank(a)
 		if a.get("dead", false):
 			if (not a.has("fight") or a.fight.state != "dead") and not monster(int(a.get("actor", -1))).is_empty():
 				_died(a)   # killed by something else than strike()
@@ -2134,7 +2136,14 @@ func tick(dt: float) -> void:
 				if States.held(a):
 					_stand(a)
 					continue
-				if a.path_i < (a.path as PackedVector3Array).size():
+				f["home_for"] = float(f.get("home_for", 0.0)) + dt
+				# the globals' flRetreatTeleportTime: one not home after so long is put there
+				if float(stats.retreat.get("teleport", 0.0)) > 0.0 and float(f.home_for) > float(stats.retreat.teleport) and node.position.distance_to(f.home) > 1.0:
+					node.position = f.home
+					a.path = PackedVector3Array()
+					a.path_i = 0
+					f.home_left = 0.0
+				elif a.path_i < (a.path as PackedVector3Array).size():
 					ambient._step(a, dt)
 				elif float(f.get("home_left", 0.0)) > 1.0:   # the way ended before his place
 					_go_home(a, f)
@@ -2148,7 +2157,7 @@ func tick(dt: float) -> void:
 					Townsfolk.own(a)
 				a.walk = false   # ambient's wandering leaves it alone while it fights
 				f["rest"] = float(f.get("rest", 0.0)) - dt
-				var let_go: bool = node.position.distance_to(f.home) > LEASH
+				var let_go: bool = node.position.distance_to(f.home) > _leash()
 				if a.has("arena") and float(a.arena.leash) > 0.0:
 					let_go = hero_at.distance_to(a.arena.home) > float(a.arena.leash)
 				if not hero_alive or let_go:
@@ -2157,8 +2166,13 @@ func tick(dt: float) -> void:
 					a.path = PackedVector3Array()
 					_go_home(a, f)
 					a.speed = float(m.walk) if float(m.walk) > 0.0 else float(f.was_speed)
+					# the globals' flRetreatSpeed: it goes home at that, at a run
+					var runs: bool = float(stats.retreat.get("speed", 0.0)) > 0.0 and (a.player as AnimationPlayer).has_animation("run")
+					if runs:
+						a.speed = float(stats.retreat.speed)
 					f.state = "home"
-					ambient._play(a, "walk")
+					f["home_for"] = 0.0
+					ambient._play(a, "run" if runs else "walk")
 				elif gap <= float(atk.reach) and not States.quiet(a) and float(f.rest) <= 0.0 and not barred(a, at):
 					var to := at - node.position
 					if Vector2(to.x, to.y).length() > 1e-3:
@@ -2660,6 +2674,33 @@ func _foes_back() -> void:
 # The body: left lying while "t" runs, then its meshes fade (GeometryInstance3D.transparency)
 # over the fade time and the node is hidden. Ours: the fade as a plain transparency (the
 # game's own way of dissolving a corpse is not read).
+# A champion, an elite and a super elite are bigger than their kind and stand in their aura (the globals' fl…MonsterSizeScalar
+# and sno…EffectGroup). The rank is its spawner's, or the one its record fixes.
+func _look_of_rank(a: Dictionary) -> void:
+	a["ranked"] = true
+	var of: Dictionary = stats.rank_looks.get(int(a.get("rank", monster(int(a.get("actor", -1))).get("rarity", 0))), {})
+	if of.is_empty() or a.get("dead", false) or not Rules.flag("fight.rank_looks", true):
+		return
+	var by := float(of.size)
+	if by > 0.0 and not is_equal_approx(by, 1.0):
+		a["scale"] = (a.get("scale", Vector3.ONE) as Vector3) * by
+		(a.node as Node3D).basis = (a.node as Node3D).basis.scaled(Vector3.ONE * by)
+		a["radius"] = float(a.get("radius", 0.0)) * by
+	if int(of.group) > 0:
+		(a.get_or_add("shows", {}) as Dictionary)["fx%d" % int(of.group)] = {"left": INF, "clip": false}
+
+
+# How far from its place a monster follows: the globals' flRetreatRadius, in a dungeon flDungeonRetreatRadiusOverride; the
+# rule fight.leash, when it is not 0, in their place. (Those for camps, events and world bosses are not told apart yet.)
+func _leash() -> float:
+	if LEASH > 0.0:
+		return LEASH
+	var view: Node = ambient._view() if ambient != null and ambient.has_method("_view") else null
+	var inside: bool = view != null and is_instance_valid(view) and String(view.get("dungeon_file") if view.get("dungeon_file") != null else "") != ""
+	var far := float(stats.retreat.get("dungeon" if inside else "radius", 0.0))
+	return far if far > 0.0 else 30.0
+
+
 func _corpse(a: Dictionary, dt: float) -> void:
 	var f: Dictionary = a.fight
 	if float(f.t) > 0.0:

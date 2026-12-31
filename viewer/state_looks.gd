@@ -75,9 +75,13 @@ const DOT_LABELS := {0: "DOT_Damage_Physical", 1: "DOT_Damage_Fire", 2: "DOT_Dam
 const SHADER := "shader_type spatial;
 render_mode blend_add, unshaded, depth_draw_never, shadows_disabled;
 uniform vec3 glow = vec3(0.0);
+uniform vec3 rim = vec3(0.0);
+uniform vec2 rim_shape = vec2(1.0, 1.0); // flFresnelPower, flFresnelSlope
 void fragment() {
-	float edge = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	ALBEDO = glow * mix(0.08, 1.0, edge);
+	float side = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	float edge = pow(side, 3.0);
+	ALBEDO = glow * mix(0.08, 1.0, edge)
+		+ rim * pow(clamp(1.0 - rim_shape.y * (1.0 - side), 0.0, 1.0), rim_shape.x);
 }
 "
 
@@ -544,6 +548,14 @@ static func _events(st, group: int, t0: float, topology: int, on_hero: bool, dep
 						e["peak"] = maxf(0.01, float(ev.get("flHitFlashIntensityDuration", 1.0)))
 						e["curve"] = int(ev.get("eHitFlashCurve", 0))
 						out.append(e)
+				# A light round the body's edges for as long as the effect lasts: a champion's is blue, an elite's yellow. How the
+				# power and the slope shape it (full at the edge, falling by the slope, to the power) is a HYPOTHESIS.
+				"TriggerEventConstantFlash":
+					var tint = ev.get("rgbaColorAdd")
+					if tint is Array and (tint as Array).size() >= 3 and int(ev.get("fEnable", 1)) != 0:
+						e["rim"] = Vector3(float(tint[0]), float(tint[1]), float(tint[2])) / 255.0 * float(ev.get("flConstantFlashIntensity", 1.0))
+						e["shape"] = Vector2(maxf(0.01, float(ev.get("flFresnelPower", 1.0))), float(ev.get("flFresnelSlope", 1.0)))
+						out.append(e)
 				"TriggerEventSpawnObject", "TriggerEventAddObject":
 					var n = ev.get("snoname")
 					if not (n is Dictionary) or int(n.get("sno", -1)) <= 0:
@@ -884,6 +896,8 @@ static func _let_go(holders: Array) -> void:
 # The body's glow: the flashes as they fade and the standing colour of its states.
 func _color(body: Dictionary, dt: float) -> void:
 	var glow := Vector3.ZERO
+	var rim := Vector3.ZERO
+	var shape := Vector2.ONE
 	for f in (body.flash as Array).duplicate():
 		f.left -= dt
 		if float(f.left) <= 0.0:
@@ -894,8 +908,12 @@ func _color(body: Dictionary, dt: float) -> void:
 	for s in body.on:
 		var k: Dictionary = _kinds.get("%s:%d" % [s, int(body.actor)], {})
 		glow += (k.get("color", Vector3.ZERO) as Vector3) * (Rules.num("fight.frozen_tint", 0.3) if s == "cc%d" % States.FREEZE else Rules.num("fight.state_tint", 0.0))
+		for e in k.get("items", []):
+			if e.has("rim"):
+				rim += (e.rim as Vector3) * Rules.num("fight.flash_strength", 0.3)
+				shape = e.shape
 	if body.mat == null:
-		if glow == Vector3.ZERO:
+		if glow == Vector3.ZERO and rim == Vector3.ZERO:
 			return
 		if _shader == null:
 			_shader = Shader.new()
@@ -904,6 +922,8 @@ func _color(body: Dictionary, dt: float) -> void:
 		body.mat.shader = _shader
 		_wear(body, body.mat)
 	body.mat.set_shader_parameter("glow", glow)
+	body.mat.set_shader_parameter("rim", rim)
+	body.mat.set_shader_parameter("rim_shape", shape)
 
 
 static func _wear(body: Dictionary, mat) -> void:

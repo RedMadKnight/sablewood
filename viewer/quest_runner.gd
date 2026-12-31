@@ -359,7 +359,7 @@ func _turns_on_him(a: Dictionary) -> bool:
 			continue
 		var ends: bool = int(r.phases[r.current].get("dwFlags", 0)) & Chains.ENDS
 		for cs in r.phases[r.current].get("arCallbackSets", []):
-			if (cs.get("ptLink", []) as Array).is_empty() and not ends:
+			if (cs.get("ptLink", []) as Array).is_empty() and not ends and not r.life_calls_talk(r.phases[r.current], cs):
 				continue
 			for cb in cs.get("arCallbacks", []):
 				if not int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [0, 2, 8, 45]:
@@ -375,6 +375,16 @@ func _turns_on_him(a: Dictionary) -> bool:
 					if said.contains("gbidActorGroup") and _groups_of(a).any(func(g): return said.contains(str(g))):
 						return true
 	return false
+
+
+## Whether `cs`, a set that leads nowhere, waits for a share of someone's life (8) in a phase that goes on by the end of a talk
+## nobody is named to begin (11 with no marker): he fights till then and the talk follows (1478609 phase 51: Urivar at 5 of 100,
+## then the cutscene QST_Naha_X1_Cine_NKU). OURS: no record joins the two.
+func life_calls_talk(phase: Dictionary, cs: Dictionary) -> bool:
+	if not (cs.get("ptLink", []) as Array).is_empty() or not (cs.get("arCallbacks", []) as Array).any(func(cb): return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == LIFE_WITHIN):
+		return false
+	return (phase.get("arCallbackSets", []) as Array).any(func(o): return not (o.get("ptLink", []) as Array).is_empty() and not (o.get("arCallbacks", []) as Array).is_empty() \
+		and (o.arCallbacks as Array).all(func(cb): return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [10, 11] and _marker_of(cb) == ""))
 
 
 # Whether the phase goes on by nothing but the fall of a group (45), or kills in one (0).
@@ -3619,7 +3629,7 @@ func _looked() -> bool:
 				LEFT_MARKER:
 					_look_left(cb)
 				_:
-					_look_life(type, cb, not (cs.get("ptLink", []) as Array).is_empty())
+					_look_life(type, cb, not (cs.get("ptLink", []) as Array).is_empty() or life_calls_talk(phases[uid], cs))
 			if current != uid:
 				return true
 	return false
