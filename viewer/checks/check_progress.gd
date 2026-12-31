@@ -101,8 +101,6 @@ func _ready() -> void:
 		return
 	s.set_locale("plpl")
 	Game.storage = s
-	var scene = load("res://viewer/prologue.gd")
-	_say(scene is GDScript and scene.can_instantiate(), "the play scene's script is compiled")
 	var play := Play.new()
 	add_child(play)
 	play.add_child(play.view)
