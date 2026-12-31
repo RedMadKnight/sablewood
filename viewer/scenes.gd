@@ -2942,7 +2942,7 @@ var _tri_meshes := {}      # Mesh -> TriangleMesh
 # the hero go; the hero's point tested against a volume is FADE_RISE over his feet.
 # HYPOTHESIS: method 3 is that of what fades for the camera, 4 that of a building with a volume: of 3427 grouped things of
 # method 3 in 16 scenes most are walls, pillars and roots at the near side of the temples of Kurast. One of those goes before it
-# covers the hero himself: when it stands before a point of a ring round him (OURS: world.occlude_ring m, 0: never).
+# covers the hero himself (one without a group goes alone: the pillars of the broken walls of Kurast, 1.5 m before the camera): when it stands before a point of a ring round him (OURS: world.occlude_ring m, 0: never).
 const FADE_BEFORE_HIM := 3
 const RING_POINTS := 8
 const FADE_NEAR := 48.0
@@ -3169,14 +3169,50 @@ func _by_records(over: Dictionary, mode: int) -> Dictionary:
 		var e: Dictionary = over[k]
 		if not is_instance_valid(e.node):
 			continue
-		if _fade_group_of(e.node) != 0:
+		if _fade_group_of(e.node) != 0 or _fades_ahead(e):
 			out[k] = e
 		elif mode == 1:
 			loose[k] = e
 			covered |= _lines_hidden(e, _cut.p, _cut.cam, _cut.inv)
+	if roof_debug:
+		_cover_told(over, covered)
 	if covered == 7:
 		out.merge(loose)
 	return out
+
+
+# --roof-debug: every mesh whose box the lines from the hero to the camera meet, listed for the look or not, and the lines it stands in.
+var _cover_said := ""
+func _cover_told(over: Dictionary, covered: int) -> void:
+	var out := []
+	for n in world.find_children("*", "GeometryInstance3D", true, false):
+		if hero.is_ancestor_of(n) or not (n as Node3D).is_visible_in_tree():
+			continue
+		var many := n as MultiMeshInstance3D
+		var one := n as MeshInstance3D
+		var mesh: Mesh = many.multimesh.mesh if many != null and many.multimesh != null else one.mesh if one != null else null
+		if mesh == null:
+			continue
+		var at: Transform3D = _cut.inv * (n as Node3D).global_transform
+		for i in many.multimesh.instance_count if many != null else 1:
+			var xf: Transform3D = at * many.multimesh.get_instance_transform(i) if many != null else at
+			var box: AABB = xf * mesh.get_aabb()
+			if box.size.length() < 0.5 or not (box.intersects_segment(_cut.p + Vector3(0, 0, 1.0), _cut.cam) or box.has_point(_cut.cam)):
+				continue
+			if not _tri_meshes.has(mesh):
+				_tri_meshes[mesh] = _triangles_of(mesh)
+			if _tri_meshes[mesh] == null:
+				out.append("%s: no triangles" % n.name)
+				continue
+			var e := {"node": n, "mesh": mesh, "xf": xf, "i": 0}
+			var bits := _lines_hidden(e, _cut.p, _cut.cam, _cut.inv)
+			var holder := n.get_parent()
+			out.append("%s/%s lines %d, box %s, listed %s, places %s, terrain %s, group %d, meta %s" % [holder.name if holder != null else "", n.name, bits, box.size.snapped(Vector3.ONE * 0.1),
+					over.has(Vector2i(n.get_instance_id() % 2147483647, i if many != null else -1)), n.has_meta("places"), n.has_meta("terrain"), _fade_group_of(n), str(n.get_meta_list())])
+	var said := "\n".join(out)
+	if said != _cover_said:
+		_cover_said = said
+		print("roofdbg: hero %s, camera %s, lines covered %d\n%s" % [_cut.p, _cut.cam, covered, said])
 
 
 # Which of the three lines to the hero (OCCLUDE_RISE; bits 1, 2 and 4) a mesh _hides_hero found stands in.
@@ -3238,7 +3274,7 @@ func _roof_add_many(node: MultiMeshInstance3D, inv: Transform3D) -> void:
 func _fades_ahead(e: Dictionary) -> bool:
 	if not e.has("ahead"):
 		var n: Node = e.node
-		while n != null and n != world and not n.has_meta("fade_group"):
+		while n != null and n != world and not (n.has_meta("fade_group") or n.has_meta("fade_ahead")):
 			n = n.get_parent()
 		e["ahead"] = n != null and n != world and n.has_meta("fade_ahead")
 	return e.ahead
@@ -4274,9 +4310,9 @@ func _register_instance(layout: Dictionary, i: int, node: Node3D) -> void:
 		var par := node.get_parent() as Node3D
 		node.set_meta("fade_at", (par.transform if par != null else Transform3D.IDENTITY) * _instance_transform(layout, i).origin)
 		node.set_meta("fade_group", int(fades[i]))
-		var methods: PackedInt32Array = layout.get("instance_fade_methods", PackedInt32Array())
-		if i < methods.size() and (methods[i] & 0xff) == FADE_BEFORE_HIM:      # (a flag of 0x100 stands beside it on some)
-			node.set_meta("fade_ahead", true)
+	var methods: PackedInt32Array = layout.get("instance_fade_methods", PackedInt32Array())
+	if i < methods.size() and (methods[i] & 0xff) == FADE_BEFORE_HIM:      # (a flag of 0x100 stands beside it on some)
+		node.set_meta("fade_ahead", true)
 	if i < conds.size():
 		_by_condition(node, conds[i])
 	if i < hides.size() and hides[i] != 0:
@@ -4663,7 +4699,7 @@ func _stream_units(cells: Array) -> Array:
 				continue
 			# together only what comes and goes together
 			var g := "%s@%d" % [e.key, (e.holder as Node).get_instance_id()]
-			for k in ["instance_fades", "instance_hides", "instance_conditions"]:
+			for k in ["instance_fades", "instance_fade_methods", "instance_hides", "instance_conditions"]:
 				var v: PackedInt32Array = e.layout.get(k, PackedInt32Array())
 				g += ":%d" % (v[i] if i < v.size() else 0)
 			if not groups.has(g):
@@ -4700,7 +4736,7 @@ func _place_many(e: Dictionary) -> void:
 		(e.holder as Node3D).add_child(node)
 		_register_instance(e.layout, int(e.i), node)
 		_shadows().came_many(node, places)
-		if mi.get_aabb().get_longest_axis_size() >= HERO_COVER:
+		if places.any(func(at: Transform3D): return (at.basis.get_scale() * mi.get_aabb().size)[(at.basis.get_scale() * mi.get_aabb().size).max_axis_index()] >= HERO_COVER):
 			node.set_meta("places", places)
 			if not _roof_cells.is_empty():
 				_roof_add_many(node, world.global_transform.affine_inverse())
