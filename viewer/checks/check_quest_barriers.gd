@@ -89,7 +89,10 @@ func _hut() -> void:
 	var chunks: Array = st.world_layout(WORLD).get("chunks", []).filter(func(c): return Rect2(c.position.x, c.position.y, 96, 96).grow(3).has_point(Vector2(-1167, 135)))
 	var ways := []
 	for gone: Dictionary in [{}, {FIGHT: [11]}, {FIGHT: [10, 11]}]:
-		st.set_quest_progress(_state(85, gone))
+		var d := _progress(-1, gone)
+		d[1478531] = [2, 16]
+		d[1473705] = [1, -1]      # its chain is under way: the layer stands by that
+		st.set_quest_progress(d)
 		st.nav_build(chunks, PackedInt32Array([FIGHT]))
 		if ways.is_empty():
 			of = Barriers.barriers_of({"tMarkerSet": Barriers._bodies(Barriers.marks_of(JSON.parse_string(st.record_json(FIGHT))), st)}, FIGHT, st)
