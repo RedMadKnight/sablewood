@@ -1,0 +1,290 @@
+# Lights as Godot draws them, from the fields of LightInstanceData (docs/09_world.md W7): the cutscenes' (igc_player.gd)
+# and those placed in the world (scenes.gd), by one make and one fall with the distance. Of the world's lights the few that
+# change are kept in lists of their own here, so that a frame asks nothing of the others.
+extends RefCounted
+
+const Rules = preload("res://viewer/rules.gd")
+const Weather = preload("res://viewer/weather.gd")
+
+const POINT := 1
+const SPOT := 2
+const AFFECTS_FOG := 6      # eAffectsGeometry: the fog alone (igc_player.gd, HYPOTHESIS)
+
+# Ours (rule lights.world_share): a placed light's energy beside that of a cutscene's lamp of the same intensity under the
+# same exposure. 1 by two scales tuned apart: the hero's light, by the game's pictures of play, gives 25 / 1500 = 0.0167 for
+# each unit of intensity at a metre, a cutscene's lamp 0.0189.
+static var WORLD_SHARE: float = Rules.num("lights.world_share", 1.0)
+# Ours (rule lights.brightest): no light of the world lights a thing beside it more than this; far from it, it falls as the
+# record says (world_fall).
+static var BRIGHTEST: float = Rules.num("lights.brightest", 2.0)
+static var NEAREST: float = Rules.num("lights.nearest", 0.3)              # ours, m from the light: where that is measured
+# Ours (rule lights.no_weather_exposure): in stops, where no weather is put on: what the game's weathers have by night and in
+# most dungeons, and those of its dressing rooms (weather_paperDoll_*).
+static var NO_WEATHER: float = Rules.num("lights.no_weather_exposure", 4.0)
+static var SPECULAR: float = Rules.num("lights.specular", 0.5)            # ours: as the cutscenes' (cutscene.light_specular)
+static var NEAR: float = Rules.num("lights.moving_near", 60.0)            # ours, m: a light flickers while its reach comes so near the camera
+static var MOVED: int = Rules.whole("lights.moved_per_frame", 40)         # ours: how many of the near ones flicker in a frame, in turns
+static var PER_FRAME: int = Rules.whole("lights.turned_per_frame", 40)    # ours: how many lights take a new exposure in a frame, or their first
+const LOOK_EVERY := 0.5      # ours, s: how often the near ones are looked for
+const EXPOSURE_STEP := 0.05  # ours, stops: a smaller change of the weather is not put on
+const DAY_STEP := 0.002      # ours, of a day (3 minutes): how far the clock goes before the lights by day follow
+
+# A light placed in the world: its node and the fields its energy is worked out of.
+class Lamp:
+	var node: Light3D
+	var intensity: float
+	var top: float                   # the curve's brightest
+	var radius: float
+	var bias: float
+	var keys: PackedVector2Array      # the intensity's: time, value
+	var times: PackedFloat32Array     # the colour's
+	var colors: PackedColorArray
+	var period: float
+	var loop := Vector2(0, 1)
+	var by_day := false
+	var scale := 0.0                  # the energy of one unit of intensity now
+	var at := Vector3.INF             # where it stands, once it is in the tree (they stay)
+
+var exposure := NO_WEATHER
+var day := 0.0               # the time of day, 0-1 from midnight
+var asked := 0               # curves worked out in the last tick (the check)
+var _all := []               # the world's lights
+var _by_day := []            # those whose curves run over the day
+var _moving := []            # those that go round by the seconds
+var _near := []              # of _moving, those near the camera
+var _to_turn := []           # waiting for the new exposure or hour
+var _look := 0.0
+var _turn := 0
+var _t := 0.0
+
+
+# A cutscene's light: its fall by the record alone. Its energy is the caller's: the meta "unit" is what a light of
+# intensity 1 has.
+static func make(kind: int, radius: float, half_angle: float, hotspot: float, bias: float, color: Color) -> Light3D:
+	var node := _shape(kind, maxf(radius, 0.1), half_angle, hotspot)
+	if node == null:
+		return null
+	var f := falloff(maxf(radius, 0.1), bias)
+	node.set(&"omni_attenuation" if kind == POINT else &"spot_attenuation", f.y)
+	node.set_meta("unit", f.x)
+	node.light_color = color
+	return node
+
+
+# A point (1) or spot (2) light in the game's terms, turned so that it shines along the parent's +Z (W7a). Other types
+# (0 directional, 3 capsule) are not drawn: null.
+static func _shape(kind: int, radius: float, half_angle: float, hotspot: float) -> Light3D:
+	var node: Light3D
+	if kind == POINT:
+		var o := OmniLight3D.new()
+		o.omni_range = radius
+		node = o
+	elif kind == SPOT:
+		var s := SpotLight3D.new()
+		s.spot_range = radius
+		var ang := clampf(half_angle, 0.02, 1.553)
+		s.spot_angle = rad_to_deg(ang)
+		# full inside the hotspot, 0 at the edge: Godot's one exponent, set so that the light is
+		# half as strong midway between the two
+		var rim := (1.0 - cos((minf(maxf(hotspot, 0.0), ang) + ang) * 0.5)) / (1.0 - cos(ang))
+		s.spot_angle_attenuation = clampf(log(0.5) / log(clampf(rim, 0.01, 0.95)), 0.2, 12.0)
+		s.transform = Transform3D(Basis(Vector3.RIGHT, PI), Vector3.ZERO)
+		node = s
+	else:
+		return null
+	node.shadow_enabled = false
+	return node
+
+
+# x: the energy of a light of intensity 1, y: Godot's distance exponent, for 1 / (d^2 + bias^2).
+# HYPOTHESIS: pathFalloffBias softens the light near its source so (IGC_POP_8550's 7500 with a
+# bias of 5.5 stands 4 m from the hero). Godot has a plain power of d, so the power that agrees at
+# half the bias and at half the radius (or the bias, if larger) is taken; without a bias, 1 / d^2.
+static func falloff(radius: float, bias: float) -> Vector2:
+	if bias <= 0.01:
+		return Vector2(1.0, 2.0)
+	var d1 := bias * 0.5
+	var d2 := maxf(radius * 0.5, bias)
+	var f1 := 1.0 / (d1 * d1 + bias * bias)
+	var f2 := 1.0 / (d2 * d2 + bias * bias)
+	var p := log(f1 / f2) / log(d2 / d1)
+	return Vector2(f1 * pow(d1, p), p)
+
+
+# The same for a light of the world, whose energy at a metre is `most` at its brightest, so that nothing beside it gets more
+# than BRIGHTEST: most / (d^2 + bias^2 + most / BRIGHTEST), the light and that limit together as two resistances are; far away
+# it is most / d^2 as before. Godot's power of d grows without end near the source (40 instead of 2 at 0.1 m), so the power is
+# no more than what gives BRIGHTEST at NEAREST; the price is up to half of the light in the middle of a long reach.
+static func world_fall(radius: float, bias: float, most: float) -> Vector2:
+	var b2 := bias * bias + maxf(most, 0.0) / maxf(BRIGHTEST, 0.01)
+	var b := sqrt(b2)
+	var d1 := clampf(b * 0.5, minf(0.05, radius * 0.1), radius * 0.25)
+	var d2 := clampf(b, radius * 0.5, radius * 0.75)
+	var f2 := 1.0 / (d2 * d2 + b2)
+	var p := log((d2 * d2 + b2) / (d1 * d1 + b2)) / log(d2 / d1)
+	if most > 0.0:
+		p = clampf(log(BRIGHTEST / (most * f2)) / log(d2 / minf(NEAREST, radius * 0.25)), 0.0, p)
+	return Vector2(f2 * pow(d2, p), p)
+
+
+# A curve's place at `ph`: [the key before, the key after, the share between]. The ends hold.
+static func _between(times: PackedFloat32Array, ph: float) -> Vector3:
+	var n := times.size()
+	for i in n:
+		if ph <= times[i]:
+			if i == 0:
+				return Vector3.ZERO
+			return Vector3(i - 1, i, clampf((ph - times[i - 1]) / maxf(times[i] - times[i - 1], 1e-4), 0.0, 1.0))
+	return Vector3(n - 1, n - 1, 0.0)
+
+
+static func value_at(keys: PackedVector2Array, ph: float) -> float:
+	var before := keys[0]
+	if ph <= before.x:
+		return before.y
+	for key in keys:
+		if ph <= key.x:
+			return lerpf(before.y, key.y, clampf((ph - before.x) / maxf(key.x - before.x, 1e-4), 0.0, 1.0))
+		before = key
+	return before.y
+
+
+static func color_at(times: PackedFloat32Array, colors: PackedColorArray, ph: float) -> Color:
+	var b := _between(times, ph)
+	return colors[int(b.x)].lerp(colors[int(b.y)], b.z)
+
+
+# Where the day's curve is read at `tod`. One whose last key stands before the evening goes back in the afternoon the way it
+# came in the morning, as the weathers' do (weather.gd sample; 6,351 of 10,460 such curves end by noon); the others say the whole
+# day (their last key 0.7-1.0, and 4,019 of 4,109 end at the value they began with).
+const WHOLE_DAY := 0.6       # ours: between the two kinds (no curve's last key stands from 0.55 to 0.65)
+static func day_time(last_key: float, tod: float) -> float:
+	return 1.0 - tod if tod > 0.5 and last_key < WHOLE_DAY else tod
+
+
+# Where in its curve a light that goes round is after `t` seconds: `period` (nSystemDuration) is the whole curve's; from
+# `loop`.y it goes back to `loop`.x. A loop of no length (1 to 1) stays at its end.
+static func turn_time(t: float, period: float, loop: Vector2) -> float:
+	var ph := t / maxf(period, 0.05)
+	if ph <= loop.y:
+		return ph
+	var l := loop.y - loop.x
+	return loop.y if l <= 1e-4 else loop.x + fposmod(ph - loop.x, l)
+
+
+# A light of a layout (SwStorage's "lights"), or null for one that is not drawn: a type not known, for the fog alone, or
+# never lit.
+func world_light(l: Dictionary) -> Light3D:
+	if int(l.get("affects", 0)) == AFFECTS_FOG:
+		return null
+	var e := Lamp.new()
+	e.intensity = l.intensity
+	e.top = e.intensity
+	if l.has("period"):   # one that changes
+		e.keys = l.get("intensities", PackedVector2Array())
+		e.times = l.get("color_times", PackedFloat32Array())
+		e.colors = l.get("colors", PackedColorArray())
+		e.period = l.period
+		e.loop = l.get("loop", Vector2(0, 1))
+		e.by_day = l.get("by_day", false)
+		for k in e.keys:
+			e.top = maxf(e.top, k.y)
+	if e.top <= 0.0:
+		return null
+	e.radius = maxf(float(l.radius), 0.1)
+	e.bias = l.bias
+	var node := _shape(int(l.type), e.radius, float(l.falloff), float(l.hotspot))
+	if node == null:
+		return null
+	node.light_color = l.color
+	node.light_specular = SPECULAR
+	node.transform = Transform3D(Basis(l.rotation), l.position) * node.transform
+	e.node = node
+	_all.append(e)
+	if not e.keys.is_empty() or not e.times.is_empty():
+		(_by_day if e.by_day else _moving).append(e)
+	node.light_energy = 0.0      # until its turn (tick): a piece of the world brings up to 300 at once
+	_to_turn.append(e)
+	return node
+
+
+# Weather.apply: the weather's exposure (stops), and the time of day, or less than 0 in a cutscene (the clock stays).
+func set_weather(stops: float, tod: float) -> void:
+	if absf(stops - exposure) > EXPOSURE_STEP:
+		exposure = stops
+		if tod >= 0.0:
+			day = tod
+		_to_turn = _all.duplicate()
+	elif tod >= 0.0 and absf(tod - day) > DAY_STEP:
+		day = tod
+		_to_turn.append_array(_by_day)
+
+
+# A light's energy, fall and colour for the exposure and the hour there are.
+func _set_light(e: Lamp) -> void:
+	var unit := Weather.LIGHT_UNIT * Weather.LAMP_SHARE * WORLD_SHARE * pow(2.0, exposure)
+	var now := e.intensity
+	var most := e.top
+	if e.by_day:
+		if not e.keys.is_empty():
+			now = value_at(e.keys, day_time(e.keys[-1].x, day))
+		most = now
+		if not e.times.is_empty():
+			e.node.light_color = color_at(e.times, e.colors, day_time(e.times[-1], day))
+	var f := world_fall(e.radius, e.bias, most * unit)
+	e.node.set(&"omni_attenuation" if e.node is OmniLight3D else &"spot_attenuation", f.y)
+	e.scale = unit * f.x
+	e.node.light_energy = maxf(now, 0.0) * e.scale
+
+
+static func _stands(e: Lamp) -> bool:
+	return is_instance_valid(e.node)
+
+
+# Each frame: some of those that wait for a new exposure, and those near the camera that flicker (MOVED of them, in turns).
+func tick(delta: float, camera: Vector3) -> void:
+	asked = 0
+	_t += delta
+	if not _to_turn.is_empty():
+		var from := maxi(_to_turn.size() - PER_FRAME, 0)
+		for i in range(from, _to_turn.size()):
+			if _stands(_to_turn[i]):
+				_set_light(_to_turn[i])
+		_to_turn.resize(from)
+	_look -= delta
+	if _look <= 0.0:
+		_look = LOOK_EVERY
+		_look_near(camera)
+	for i in mini(MOVED, _near.size()):
+		_turn = (_turn + 1) % _near.size()
+		var e: Lamp = _near[_turn]
+		if not is_instance_valid(e.node):
+			continue
+		asked += 1
+		var ph := turn_time(_t, e.period, e.loop)
+		if not e.keys.is_empty():
+			e.node.light_energy = maxf(value_at(e.keys, ph), 0.0) * e.scale
+		if not e.times.is_empty():
+			e.node.light_color = color_at(e.times, e.colors, ph)
+
+
+func _look_near(camera: Vector3) -> void:
+	_moving = _moving.filter(_stands)   # those of the chunks left behind are gone with them
+	_near.clear()
+	for e: Lamp in _moving:
+		if e.at == Vector3.INF:
+			if not e.node.is_inside_tree():
+				continue
+			e.at = e.node.global_position
+		if e.at.distance_to(camera) < NEAR + e.radius and e.node.is_visible_in_tree():
+			_near.append(e)
+
+
+# When a piece of the world has gone (or before many come): the lists without what went.
+func tidy() -> void:
+	_all = _all.filter(_stands)
+	_by_day = _by_day.filter(_stands)
+
+
+func count() -> Dictionary:
+	return {"all": _all.size(), "by_day": _by_day.size(), "moving": _moving.size(), "near": _near.size(), "waiting": _to_turn.size()}

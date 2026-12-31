@@ -407,6 +407,10 @@ float first_float(const Value *path, float def) {
 
 bool light_from_instance(const Value *t, SceneLight &l);
 
+// W7b: LightInstanceData.dwFlags: the light's curves run over the day. By reading: 92 % of the lights placed from definitions
+// named "..._TimeOfDay" have it, and their keys stand at 0.25 and 0.75; those without it come back to where they began.
+const int64_t LIGHT_BY_DAY = 0x1000;
+
 bool light_of(const Value &base, const Value &marker, SceneLight &l) {
 	transform_of(marker.find("transform"), l.position, l.rotation);
 	l.sno = sno_of(marker.find("snoname"));
@@ -426,6 +430,23 @@ bool light_from_instance(const Value *t, SceneLight &l) {
 	l.exponent = first_float(st->find("pathLightFalloffExponent"), 0);
 	l.bias = first_float(st->find("pathFalloffBias"), 0);
 	if (auto e = t->find("eAffectsGeometry")) l.affects = int32_t(e->as_int());
+	if (auto f = t->find("dwFlags")) l.by_day = (f->as_int() & LIGHT_BY_DAY) != 0;
+	auto number = [](const Value *v, float def) { return v && v->kind == Value::Kind::Number ? float(v->num) : def; };
+	l.period = number(t->find("nSystemDuration"), 0);
+	l.intensities.clear(), l.colors.clear();
+	if (auto p = st->find("pathIntensity")) {
+		if (auto h = p->find("tHeader")) l.loop = {number(h->find("tLoopPointStart"), 0), number(h->find("tLoopPointEnd"), 1)};
+		if (auto n = p->find("ptArrayNodes"); n && n->is_array())
+			for (auto &k : n->items) l.intensities.push_back({number(k.find("tTime"), 0), number(k.find("tValueMin"), 0)});
+		if (std::all_of(l.intensities.begin(), l.intensities.end(), [&](auto &k) { return k[1] == l.intensities[0][1]; })) l.intensities.clear();
+	}
+	if (auto p = st->find("pathColor"))
+		if (auto n = p->find("ptArrayNodes"); n && n->is_array()) {
+			for (auto &k : n->items)
+				if (auto c = k.find("tValueMin"); c && c->is_array() && c->items.size() >= 3)
+					l.colors.push_back({number(k.find("tTime"), 0), float(c->items[0].num) / 255.0f, float(c->items[1].num) / 255.0f, float(c->items[2].num) / 255.0f});
+			if (std::all_of(l.colors.begin(), l.colors.end(), [&](auto &k) { return std::equal(k.begin() + 1, k.end(), l.colors[0].begin() + 1); })) l.colors.clear();
+		}
 	if (auto c = first_key(st->find("pathColor")); c && c->is_array() && c->items.size() >= 3)
 		for (int k = 0; k < 3; ++k) l.color[size_t(k)] = float(c->items[size_t(k)].num) / 255.0f;
 	return true;
@@ -839,7 +860,7 @@ const std::unordered_set<std::string> LAYOUT_FIELDS = {
 	"ptTraversalInstanceData", "ptDoorGizmoData", "ptPortalGizmoData", "snoSpecifiedWorld", "tCommonPortalData", "snoGizmoCondition", "tConditionData", "flGridSize", "flScale", "gbidSpawnLocType", "flTileX", "flTileY", "nDebugMarkerIndex", "nFadeGroup", "nHeight",
 	"nHeightSampleDensity", "nMinHeight", "nHideGroup", "nID", "nIndexCount", "nIndexOffset", "nLabel", "nTextureIndex", "nWidth",
 	"nXOffset", "pathColor", "pathFalloff", "pathFalloffBias", "pathHotspot", "pathIntensity",
-	"pathLightFalloffExponent", "pathRadius", "ptAppearanceLooks", "ptArrayNodes", "ptBase", "ptChunks", "ptCollData",
+	"pathLightFalloffExponent", "pathRadius", "nSystemDuration", "tHeader", "tLoopPointStart", "tLoopPointEnd", "tTime", "ptAppearanceLooks", "ptArrayNodes", "ptBase", "ptChunks", "ptCollData",
 	"ptEffects", "ptGizmoData", "ptInstanceGroups", "ptInstances", "ptLightInstanceData", "ptMergedMsgTriggeredEvents", "ptMonsterActorData",
 	"ptMonsterData", "ptMsgTriggeredEvents", "ptSceneChunks", "ptServerData", "ptTriggerEvent", "q", "snoAppearance",
 	"snoBaseMaterial", "snoCampaignEnableCondition", "snoDebugMarkerSet", "snoEffectGroup", "snoLayerMarkerset",

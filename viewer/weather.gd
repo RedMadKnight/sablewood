@@ -302,6 +302,8 @@ static func apply(v, w: Dictionary, fogs: Dictionary) -> void:
 	if v.has_method("set_particle_light"):
 		# play's values are already in stops of the exposure (read)
 		v.set_particle_light(0.0 if float(w.get("tod", -1.0)) >= 0.0 else float(w.get("exposure", 0.0)), float(w.sun_intensity))
+	if v.get("lamps") != null:   # the lights placed in the world
+		v.lamps.set_weather(float(w.get("exposure", 0.0)), float(w.get("tod", -1.0)))
 	sun.visible = bool(w.sun)
 	sun.light_color = w.get("sun_color", Color.WHITE)
 	var per := SUN_PER_INTENSITY if float(w.get("tod", -1.0)) >= 0.0 else LIGHT_UNIT * pow(2.0, float(w.get("exposure", 0.0)))

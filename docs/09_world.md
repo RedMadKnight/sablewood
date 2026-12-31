@@ -580,19 +580,37 @@ The places of a tile (`Dungeon_Monster`) lie 3 m apart over its whole floor, so 
 
 A light is a marker whose `ptBase` holds `MarkerLightData`; its `snoname` is a LightDefinition (group 23). `tInstanceData` (LightInstanceData) gives:
 
-- `eType`: 1 point, 2 spot, 3 not known yet (75 of 13,793);
+- `eType`: 1 point, 2 spot, 3 capsule (by its definitions' name, `Default_CapsuleLight`; `pathWidth` is then 3-20 m; 2,909 of 72,178, not drawn), 0 directional (18, not drawn);
 - `tStateA`: curves, of which we take each one's first key:
   - `pathRadius` (metres);
   - `pathIntensity`;
   - `pathColor` (0–255);
   - `pathFalloff` and `pathHotspot` (spot cone angles, radians);
-  - `pathLightFalloffExponent`.
+  - `pathLightFalloffExponent` (8 in 71,157 of 72,178: not the power of the distance; not used);
+  - `pathFalloffBias` (metres; 0 in 49,723): the light falls as 1 / (d² + bias²), HYPOTHESIS (`lamps.gd falloff`).
 
 Lights in nested marker sets are moved like instances (W3b).
 
 **W7a, spot direction.** Spots point along the marker's local +Z. This is a HYPOTHESIS: in one Tristram set, +Z points down for 78 of 107 spots, the most of any axis.
 
 Over 800 scenes there are 13,793 lights; 13,755 lie inside the scene bounds and have a radius.
+
+All the marker sets together (69,437; `swprobe lights` writes every record whole) hold 72,178 lights.
+
+**W7b. Curves in time.** A curve's key has a time (`tTime`, 0-1) and a value. What the time is of is told by `dwFlags` bit 0x1000:
+
+- **With the bit, the time of day** from midnight. By reading: 92 % of the lights placed from definitions named `..._TimeOfDay` have it, and the values change at 0.25 and 0.75. 10,460 lights change their intensity so. 6,351 of these curves end by noon and are read backwards in the afternoon, as the weathers' are; the other 4,109 say the whole day, and 4,019 of them end at the value they began with. The definition 1643429 (750 at 0.222, 14000 at 0.265) is a dawn, not a flicker, though its `nSystemDuration` is 10.
+- **Without it, a share of `nSystemDuration` seconds**, going round from `tLoopPointStart` to `tLoopPointEnd` of the curve's header (2,838 lights; mostly 2, 3, 4, 10 and 19 s).
+
+`SwStorage` gives a light that changes its `intensities`, `colors` with `color_times`, `period`, `loop` and `by_day`; the first keys stay in `intensity` and `color`. Curves of the radius (175) are not played.
+
+**W7c. The scale.** The lights' values count in stops of the weather's exposure, as the weathers' own do: by day a light by the clock is 14.8 times as strong as at midnight (the median of 9,484), and the weathers' exposure falls from 4 to 0, which is 16 times. So a light's energy is its intensity * 2^exposure * the unit of a cutscene's lamp (`Weather.LIGHT_UNIT * LAMP_SHARE`). That unit, 0.0189 at a metre, was tuned by the game's pictures of cutscenes; the hero's light, tuned by its pictures of play, comes to 25 / 1500 = 0.0167. Before, the energy was intensity / 50 held to 0.05-8, alike for the 23,891 lights whose first value is 400 or more.
+
+Ours, all rules: `lights.world_share` (1), and `lights.brightest` (2) at `lights.nearest` (0.3 m), the most one light gives a thing beside it. A light of 2000 with no bias, a hand from a shelf (`HaweHU_Witch_Lightsource_*`), would burn it white under any scale; `lamps.gd world_fall` bends its fall near the source and leaves it far away. Where no weather is put on, the exposure is `lights.no_weather_exposure` (4).
+
+A frame works out only the lights that go round and stand near the camera, at most `lights.moved_per_frame`; the lights by the clock, and all of them when the weather changes, take their new value `lights.turned_per_frame` at a time. Lights for the fog alone (`eAffectsGeometry` 6, 1,909; HYPOTHESIS, 10) are left out.
+
+Read, not used: `tFlickerAmount` and `tFlickerDelay` (a random flicker, in 12,857 lights), `flDanceRadius` (3,214), `dwFlags` bit 0 (shadows, 32,041), `tMatTexProjected` (a projected picture, 30,618), `fUseLightSNOData` (282 markers whose own data differs from their definition's), `eAffectsGeometry` 1-5 (some surfaces only: which, is not known), `eLightGroup`, `dwAffectsFlags`, `flIntensityForFog`, and `pathSunIntensityFactor` (0 in all but 101).
 
 ## W8. Effects
 
