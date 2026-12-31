@@ -185,6 +185,19 @@ The check is `viewer/checks/check_summons.gd` (`list`). Not seen in a window.
 
 The check is `viewer/checks/check_zones.gd` (`list`). Not seen in a window.
 
+**Skills of several uses.** `arRecastPowerSequence[]` of the record names the power each further press plays (`tAutomaticRecastStartInfo.snoRecastPower`) and what upgrades it asks (`PowerConditionHasModPoints`, `szPowerMod`, `bInverse`); `tRecastTimeoutSeconds` is how long the next one waits. Iron Maelstrom has two more uses, Zenith (`Paladin_Trinity`) one. `combat.gd` `hero_skill` reads them with their clips (`then`), `hero.gd` `bar_use` says what a slot plays now.
+
+- Iron Maelstrom has no clip under its own name: its first one is that of `Barbarian_IronMaelstrom_Attack_1`. HYPOTHESIS: the power under it that is none of the further uses and has the same share of the weapon.
+- These powers have no description, so what they lay is read from their buffs (`tCrowdControl.dwCCFlags`, `tDOT`). HYPOTHESIS: each that lasts some time is laid by the blow. The cooldown begins when the last use is done or its time is out (HYPOTHESIS too).
+- OURS: a blow whose record gives no reach at all has that of the plain attack.
+- NOT READ: sequences without a power (`bManuallyStartPower`, the Warlock's), the weapon each use is struck with, the second contact frame of the third attack.
+
+**A skill that sets off others.** "Whenever you Cast, trigger a random Skill:" and a list of shown names (Unstable Currents): the names are looked up among the class's skills (`power_lines.gd` `_set_off`); while the buff lasts, each use of a learned skill makes one of them strike the nearest foe (`hero_guard.gd` `_sets_off`). Only its blow, not its missile, is there.
+
+**A wall round a place.** "a prison ... that surrounds the target area for {buffduration}" (Bone Prison): `skill_zones.gd` puts pieces of the skill's own actor on a ring, as many as its box is wide (`ptCollData.aabbCollision`, 3 m). OURS: `fight.prison_radius` 2.25 m (the record has `SF_5` and `SF_27` of that size, nothing says which is the ring); foes within stay within, the others stay out, the hero passes, the pieces are not broken.
+
+The check is `viewer/checks/check_recasts.gd`. Not seen in a window.
+
 ## PW7. Reader
 
 - `swsurvey formulas <group> <defs>` gives the counts in PW2 for any group with formulas, e.g. 29 or 104 (affixes).

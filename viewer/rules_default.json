@@ -275,6 +275,7 @@
 	"fight.summon_unseen_every": {"value": 3.0, "min": 0.5, "max": 15.0, "text": "Co ile sekund bije przywołany bez ciała (kruki, Mastermind), gdy opis nie podaje czasu."},
 	"fight.summon_mimic_after": {"value": 0.3, "min": 0.0, "max": 2.0, "text": "O ile sekund po bohaterze bije cień, który go naśladuje."},
 	"fight.zones": {"value": true, "text": "Umiejętności działają w miejscu: klątwy na wszystkich w zasięgu, zamieć, skażona ziemia, ryk. Wyłączone: miejsca nie powstają."},
+	"fight.prison_radius": {"value": 2.25, "min": 0.5, "max": 15.0, "text": "Promień muru stawianego wokół miejsca (Bone Prison), w metrach."},
 	"fight.zone_radius": {"value": 4.0, "min": 0.5, "max": 15.0, "text": "Promień miejsca umiejętności, której rekord go nie podaje, w metrach."},
 	"fight.zone_every": {"value": 1.0, "min": 0.1, "max": 5.0, "text": "Co ile sekund bije miejsce, o którym opis mówi tylko „ciągle”."},
 	"fight.zone_seen": {"value": 1.5, "min": 0.1, "max": 10.0, "text": "Jak długo widać miejsce klątwy lub ryku, w sekundach."},

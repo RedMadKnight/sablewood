@@ -49,7 +49,7 @@ static func read(raw: String, shown: Callable) -> Array:
 	var all := "\n".join(parts)
 	if rx.call("\\bchannel").search(all) != null:
 		return []
-	var bare := {"where": "aim", "goes": false, "seconds": "", "every": "", "whole": false, "blows": [], "acts": [], "dots": [], "laid": false, "weaken": "", "weak_for": "", "arms": "", "wall": false, "burst": false, "alone": false}
+	var bare := {"where": "aim", "goes": false, "seconds": "", "every": "", "whole": false, "blows": [], "acts": [], "dots": [], "laid": false, "weaken": "", "weak_for": "", "arms": "", "wall": false, "burst": false, "alone": false, "holds": false}
 	var out := []
 	var at_curse: RegExMatch = rx.call("\\bcurse the target area\\b").search(all)
 	if at_curse != null:
@@ -76,6 +76,14 @@ static func read(raw: String, shown: Callable) -> Array:
 		var one := bare.duplicate(true)
 		one.blows = ids.call(s, "payload")
 		one.dots = ids.call(s, "dot")
+		var ring: RegExMatch = rx.call("\\bprison\\b.*?\\bsurrounds the target area for <(\\d+)>").search(s)
+		if ring != null:
+			one.holds = true
+			one.alone = true
+			one.seconds = said.call(ring)
+			out.append(one)
+			before += s + " "
+			continue
 		var hurts: bool = not one.blows.is_empty() or not one.dots.is_empty()
 		var by_him: bool = rx.call(HERO).search(s) != null
 		if by_him and not hurts:
@@ -165,15 +173,27 @@ static func looks(storage, sno: int) -> Dictionary:
 	return {"ground": ground[0], "sign": sign[0] if sign[0] != ground[0] else 0}
 
 
+## The wall a skill puts up: {actor, width, thick (m)}: the first actor under it that can be struck (ptMonsterData) and has a box in the way
+## (ptCollData.aabbCollision). HYPOTHESIS: the first is the plain one, those of its upgrades and of its bursting follow.
+static func fence(storage, sno: int) -> Dictionary:
+	for a in Depends.actors_of(storage, sno):
+		var r = JSON.parse_string(storage.record_json(int(a)))
+		if not (r is Dictionary) or not (r.get("ptMonsterData") is Array) or (r.ptMonsterData as Array).is_empty() or not (r.get("ptCollData") is Array) or (r.ptCollData as Array).is_empty():
+			continue
+		var half: Array = (r.ptCollData[0].get("aabbCollision", {}) as Dictionary).get("wvExt", [])
+		if half.size() == 3 and float(half[0]) > 0.0:
+			return {"actor": int(a), "width": 2.0 * float(half[0]), "thick": 2.0 * float(half[1])}
+	return {}
+
+
 # ---- in the fight ----------------------------------------------------------------------------------------------------
 var out := []        # the places now: {use, z, node, on, at, left, next, wait, armed, began}
 
 
+var _ambient = null
 func clear() -> void:
-	for w in out:
-		if is_instance_valid(w.node):
-			(w.node as Node).queue_free()
-	out.clear()
+	for w in out.duplicate():
+		_gone(w)
 
 
 ## For state_looks.gd tick(): the places as bodies.
@@ -216,7 +236,9 @@ func _place(c, w: Dictionary) -> void:
 	if w.z.where == "aim":
 		var foe: Dictionary = w.foe
 		if foe.is_empty():
-			foe = c.hero._hit_on if "_hit_on" in c.hero and not (c.hero._hit_on as Dictionary).is_empty() else c.ambient.target_near(hero.position, float(w.use.reach) + 0.5, c.barred)
+			foe = c.hero._hit_on if "_hit_on" in c.hero else {}
+			if foe.is_empty() or foe.get("dead", false) or not is_instance_valid(foe.get("node")):
+				foe = c.ambient.target_near(hero.position, float(w.use.reach) + 0.5, c.barred)
 		var there: bool = not foe.is_empty() and is_instance_valid(foe.get("node"))
 		w.at = (foe.node as Node3D).position if there else hero.position + hero.basis.x.normalized() * minf(float(w.use.reach), Rules.num("fight.summon_far", 10.0))
 	w.foe = {}
@@ -227,9 +249,58 @@ func _place(c, w: Dictionary) -> void:
 	w.node = node
 	if int(w.z.get("ground", 0)) > 0:
 		w.on["shows"] = {"fx%d@0" % int(w.z.ground): {"left": INF, "clip": false}}
+	if w.z.holds:
+		w["sides"] = {}
+		_wall_up(c, w)
 	if float(w.z.arms) > 0.0:
 		w.armed = float(w.z.arms)
 	print("combat: %s has a place of %.1f m at %s for %.1f s" % [String(w.use.get("name", "")), w.z.radius, (w.at as Vector3).snapped(Vector3.ONE * 0.1), float(w.z.seconds)])
+
+
+# ---- in the fight, a wall round a place ----
+
+# Its pieces side by side on the ring, as many as close it.
+func _wall_up(c, w: Dictionary) -> void:
+	var f: Dictionary = w.z.get("fence", {})
+	w["pieces"] = []
+	if f.is_empty() or not c.casts.place.is_valid():
+		return
+	var n := maxi(3, roundi(TAU * float(w.z.radius) / float(f.width)))
+	var items := []
+	for i in n:
+		var out_ := Vector3(1, 0, 0).rotated(Vector3(0, 0, 1), TAU * i / n)
+		items.append({"actor": int(f.actor), "position": c.summons._floor(c, w.at + out_ * float(w.z.radius), w.at), "rotation": Quaternion(Vector3(0, 0, 1), TAU * i / n + PI * 0.5), "groups": [], "spawner": 0, "team": c.stats.TEAM_ALLIES, "enter": "called", "summon_no": i})
+	c.casts.place.call(items, func(placed):
+		for e in placed if is_instance_valid(c.ambient) else []:
+			for a in c.ambient.actors.filter(func(x): return is_same(x.get("node"), e.node)):
+				a["peace"] = true
+				a["called_by_hero"] = true
+				a.walk = false
+				if out.has(w):
+					w.pieces.append(a)
+				else:
+					c.ambient.take_out(a))
+
+
+# OURS: who was within the ring when it rose stays within, who was not stays out; the hero passes. Its pieces are not broken.
+func _keeps(c, w: Dictionary) -> void:
+	var r := float(w.z.radius)
+	var half := float((w.z.get("fence", {}) as Dictionary).get("thick", 1.0)) * 0.5
+	for a in c.ambient.actors:      # (all of them: a leap or a push may carry one far in a turn)
+		if not is_instance_valid(a.get("node")) or not w.sides.has((a.node as Node3D).get_instance_id()) and Reach.apart((a.node as Node3D).position, w.at) > r + 4.0:
+			continue
+		if not c.ambient.harmable(a) or w.pieces.has(a):
+			continue
+		var node := a.node as Node3D
+		var from: Vector3 = node.position - w.at
+		from.z = 0.0
+		if not w.sides.has(node.get_instance_id()):
+			w.sides[node.get_instance_id()] = from.length() < r
+		var body := float(a.get("radius", 0.0))
+		var want := minf(from.length(), maxf(0.0, r - half - body)) if w.sides[node.get_instance_id()] else maxf(from.length(), r + half + body)
+		if not is_equal_approx(want, from.length()):
+			var to: Vector3 = w.at + (from.normalized() if from.length() > 0.01 else Vector3(1, 0, 0)) * want
+			node.position = c.summons._floor(c, Vector3(to.x, to.y, node.position.z), node.position)
 
 
 func _in(c, at: Vector3, radius: float) -> Array:
@@ -238,6 +309,7 @@ func _in(c, at: Vector3, radius: float) -> Array:
 
 
 func tick(c, dt: float) -> void:
+	_ambient = c.ambient
 	if c.hero == null or not (c.hero is Node3D):
 		return
 	for w in out.duplicate():
@@ -269,7 +341,9 @@ func tick(c, dt: float) -> void:
 			w.armed = INF
 		w.left -= dt
 		w.next -= dt
-		if float(w.next) <= 0.0:
+		if z.holds:
+			_keeps(c, w)
+		elif float(w.next) <= 0.0:
 			var every: float = _every(z)
 			w.next += every
 			_beat(c, w, every)
@@ -282,6 +356,9 @@ func tick(c, dt: float) -> void:
 
 
 func _gone(w: Dictionary) -> void:
+	for a in w.get("pieces", []):
+		if is_instance_valid(a.get("node")) and is_instance_valid(_ambient):
+			_ambient.take_out(a)
 	if is_instance_valid(w.node):
 		(w.node as Node).queue_free()
 	out.erase(w)

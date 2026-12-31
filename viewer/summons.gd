@@ -105,18 +105,23 @@ func mimics(c, a: Dictionary, use: Dictionary, damage: float) -> void:
 			_late.append({"left": Rules.num("fight.summon_mimic_after", 0.3), "do": func(): _hurts(c, a, p, use, share)})
 
 
+## `do` is done after `seconds`.
+func later(seconds: float, do: Callable) -> void:
+	_late.append({"left": seconds, "do": do})
+
+
 func tick(c, dt: float) -> void:
 	_ambient = c.ambient
-	if c.hero == null or not Rules.flag("fight.summons", true):
-		if not lots.is_empty():
-			clear()
-		return
 	var due := _late.filter(func(w): return float(w.left) <= dt)
 	_late = _late.filter(func(w): return float(w.left) > dt)
 	for w in _late:
 		w.left -= dt
 	for w in due:
 		w.do.call()
+	if c.hero == null or not Rules.flag("fight.summons", true):
+		if not lots.is_empty():
+			clear()
+		return
 	for l in lots.duplicate():
 		l.left -= dt
 		if float(l.left) <= 0.0:

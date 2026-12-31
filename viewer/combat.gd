@@ -38,6 +38,7 @@ const Paragon = preload("res://viewer/paragon.gd")
 const PowerEvents = preload("res://viewer/power_events.gd")
 const RuneWords = preload("res://viewer/rune_words.gd")
 const HeroResource = preload("res://viewer/hero_resource.gd")
+const Depends = preload("res://viewer/depends.gd")
 const States = preload("res://viewer/states.gd")
 const StateLooks = preload("res://viewer/state_looks.gd")
 const MonsterCasts = preload("res://viewer/monster_casts.gd")
@@ -295,7 +296,43 @@ func hero_attack(actor: int, weapon_classes := []) -> Dictionary:
 # skill's rank (0: the hero's own, stats.gd rank_of), with the clip its name keys in the actor's anim sets. "anim" is -1 for a power
 # the sets held have no clip for (another weapon's).
 func hero_skill(actor: int, power: int, rank := 0, weapon_classes := []) -> Dictionary:
-	return _with_clip(actor, stats.power_use(actor, power, rank), weapon_classes)
+	var use := _with_clip(actor, stats.power_use(actor, power, rank), weapon_classes)
+	if use.is_empty():
+		return use
+	if not (use.get("recasts", []) as Array).is_empty():
+		if int(use.anim) <= 0:
+			_first_of(actor, use, weapon_classes)
+		use["then"] = (use.recasts as Array).map(func(r):
+			var one := _with_clip(actor, stats.power_use(actor, int(r.power), int(use.rank)), weapon_classes)
+			if (one.get("lays", []) as Array).is_empty():
+				one["lays"] = stats.laid_by_buffs(int(r.power), int(use.rank))
+			one["reach"] = maxf(float(one.get("reach", 0.0)), float(use.reach))
+			one["level"] = 0
+			if int(one.get("anim", -1)) > 0 and (one.get("phased", {}) as Dictionary).is_empty() and storage.has_method("animation_clip"):
+				one["clip"] = storage.animation_clip(int(one.anim), int(_looks[actor]))
+			return one)
+	for u in [use] + use.get("then", []):
+		# OURS: a blow about him whose record gives no reach at all (tAttackRadius 0, no targeting) has that of his plain attack
+		if float(u.get("reach", 0.0)) <= 0.0 and float(u.get("scalar", 0.0)) > 0.0:
+			u.reach = float(stats.basic_attack(actor).get("reach", 1.0))
+	for l in use.get("own", []):
+		if l.what == "triggers":
+			use["triggers"] = (l.powers as Array).map(func(pw): return _with_clip(actor, stats.power_use(actor, int(pw)), weapon_classes))
+	return use
+
+
+# The clip of a skill's first use where his sets have none under its own name but one under a power it depends on (Iron Maelstrom:
+# ..._Attack_1). HYPOTHESIS: the one that is none of its further uses and has the same share of the weapon.
+func _first_of(actor: int, use: Dictionary, weapon_classes: Array) -> void:
+	for pw in Depends.powers_of(storage, int(use.power)):
+		if (use.recasts as Array).any(func(r): return int(r.power) == int(pw)) or power_clip(actor, int(pw), weapon_classes).is_empty():
+			continue
+		var one := _with_clip(actor, stats.power_use(actor, int(pw), int(use.rank)), weapon_classes)
+		if not one.is_empty() and is_equal_approx(float(one.scalar), float(use.scalar)):
+			for k in ["anim", "anim_set", "weapon_classes", "hit_at", "recover", "cancel", "clip_length", "swing_effect", "alternates", "permutations", "phased", "impact", "impact_objects"]:
+				if one.has(k):
+					use[k] = one[k]
+			return
 
 
 # Why the bar cannot use a skill (hero_skill), "" when it can. One that does no damage needs no share of the weapon's, and one
@@ -1753,6 +1790,11 @@ func _ranks_take(late: Array, got) -> void:
 			late[i]["rank_key"] = Stats.rank_key      # not read this time: the old numbers stay
 			continue
 		(late[i] as Dictionary).merge(got[i], true)
+		for one in late[i].get("then", []):      # its further uses go by its rank
+			var again: Dictionary = stats.power_use(int(one.actor), int(one.power), int(late[i].rank))
+			for k in ["scalar", "rank", "class_scalar"]:
+				if again.has(k):
+					one[k] = again[k]
 		if was != int(late[i].rank) or not is_equal_approx(did, float(late[i].scalar)):
 			print("combat: %s now at rank %d, was %d: share %.3f of the weapon's damage" % [late[i].name, int(late[i].rank), was, float(late[i].scalar)])
 

@@ -50,7 +50,7 @@ func _checks(ids: Dictionary, args: PackedStringArray) -> void:
 	for n in by:
 		var use: Dictionary = by[n]
 		var z: Dictionary = use.zones[0]
-		if not z.alone:
+		if not z.alone or z.holds:      # (a wall hurts nobody: check_recasts.gd)
 			continue
 		var them := _three(use)
 		if n == "Rogue_PoisonTrap" or n == "Rogue_DeathTrap" or not hero.skill(0):

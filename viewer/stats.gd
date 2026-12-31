@@ -1287,6 +1287,9 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 	out["lays"] = _lays_of(p, PowerLines.lays(storage).get(sno, []), rank)
 	var says := _said_of(p, PowerLines.own(storage).get(sno, {}), rank)
 	out["own"] = _own_of(p, says.lines, rank)
+	var sets_off: Dictionary = says.get("triggers", {})
+	if not sets_off.is_empty() and _told_number(p, String(sets_off.seconds), rank) > 0.0:
+		(out.own as Array).append({"what": "triggers", "n": -1, "v": 0.0, "stacks": 1, "seconds": _told_number(p, String(sets_off.seconds), rank), "powers": sets_off.powers})
 	out["harmless"] = says.harmless
 	out["sign"] = _sign_of(p, says.lines)
 	out["calls"] = _calls_of(p, PowerLines.own(storage).get(sno, {}), says, rank)
@@ -1302,6 +1305,8 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 			out.lays = (out.lays as Array).filter(func(l): return not l.has("dot") or not (z.dots as Array).any(func(d): return int(d.dot) == int(l.dot)))
 	out["move"] = HeroMoves.read(p, func(text: String): return formula_value(p, text, 0, rank))      # whether it carries him
 	out["controls"] = States.words_of(p, func(text: String): return formula_value(p, text, 0, rank))
+	out["recasts"] = _recasts_of(p)
+	out["recast_for"] = _told_number(p, String((p.get("tRecastTimeoutSeconds", {}) as Dictionary).get("formula", "")), rank)
 	out["second"] = second_of(c)
 	out["by_points"] = _by_points(p, sno, rank) if out.second.get("points", false) else []
 	return out
@@ -1421,6 +1426,45 @@ func _lays_of(p: Dictionary, said: Array, rank: int) -> Array:
 	return out
 
 
+# The powers that further uses play, by the record (arRecastPowerSequence[].tAutomaticRecastStartInfo.snoRecastPower): Iron Maelstrom's second and
+# third attack. [{power, if: [[upgrade, inverse]]}]. One without a power (bManuallyStartPower: the skill's own script goes on) is not read.
+func _recasts_of(p: Dictionary) -> Array:
+	var out := []
+	for e in p.get("arRecastPowerSequence", []):
+		var to = (e.get("tAutomaticRecastStartInfo", {}) as Dictionary).get("snoRecastPower") if e is Dictionary else null
+		if not (to is Dictionary) or int(to.get("sno", -1)) <= 0:
+			continue
+		var asks := []
+		for k in e.get("arStartConditions", []):
+			if k is Dictionary:
+				asks.append([int(k.get("szPowerMod", 0)) & 0xFFFFFFFF if String(k.get("__type", "")) == "PowerConditionHasModPoints" else -1, int(k.get("bInverse", 0)) != 0])
+		out.append({"power": int(to.sno), "if": asks})
+	return out
+
+
+## Whether a further use comes with the upgrades he has. A condition of a kind not read never holds.
+func recast_holds(sno: int, one: Dictionary) -> bool:
+	return (one["if"] as Array).all(func(k): return int(k[0]) >= 0 and (mods.get(sno, {}) as Dictionary).has(int(k[0])) != bool(k[1]))
+
+
+## What a power without a description of its own lays on the one it strikes: its buffs that hold (tCrowdControl.dwCCFlags) or hurt over time (tDOT).
+## HYPOTHESIS: one of them that lasts some time is laid by its blow.
+func laid_by_buffs(sno: int, rank: int) -> Array:
+	var p = power_record(sno)
+	var said := []
+	for b in p.get("arBuffs", []) if p is Dictionary else []:
+		if not (b is Dictionary) or _told_number(p, String(b.get("tDuration", {}).get("formula", "")), rank) <= 0.0:
+			continue
+		var id := int(b.get("dwID", 0)) & 0xFFFFFFFF
+		var flags := int((b.get("tCrowdControl", {}) as Dictionary).get("dwCCFlags", 0))
+		for kind in 32:
+			if flags & (1 << kind) and States.NAMES.has(kind) and not kind in [States.SLOW, States.CHILL]:      # (those need their share too)
+				said.append({"cc": kind, "seconds": "@%d" % id})
+		if _told_number(p, _dot_formula(b), rank) > 0.0:
+			said.append({"dot": id})
+	return _lays_of(p, said, rank)
+
+
 # The places a skill takes (skill_zones.gd), with the record's numbers: what skill_zones.gd read gives, "seconds", "every", "arms",
 # "weaken", "weak_for" as numbers, "blows" and "acts" as shares of the weapon ([{scalar, class_scalar, damage_type, impact}]), "dots" as _lays_of
 # writes them, "lays": the states laid there, "radius", "ground" and "sign". One none of whose damage comes out is left out.
@@ -1433,7 +1477,7 @@ func _zones_of(p: Dictionary, of: Dictionary, says: Dictionary, laid: Array, ran
 		one.blows = _payloads_of(p, k.blows, rank)
 		one.acts = _payloads_of(p, k.acts, rank)
 		one.dots = _lays_of(p, (k.dots as Array).map(func(d): return {"dot": d}), rank)
-		if (one.blows as Array).is_empty() and (one.dots as Array).is_empty() and not one.laid:
+		if (one.blows as Array).is_empty() and (one.dots as Array).is_empty() and not one.laid and not (k.get("holds", false) and float(one.seconds) > 0.0):
 			continue
 		var in_it: Array = (k.dots as Array)
 		one["lays"] = laid.filter(func(l): return not l.has("dot") or (one.laid and l.dot in in_it)) if one.alone or k.has("states") else []
@@ -1441,7 +1485,7 @@ func _zones_of(p: Dictionary, of: Dictionary, says: Dictionary, laid: Array, ran
 			continue
 		one["radius"] = area_of(p, rank) * (0.5 if one.wall else 1.0)
 		if float(one.radius) <= 0.0:
-			one.radius = Rules.num("fight.zone_radius", 4.0)
+			one.radius = Rules.num("fight.prison_radius", 2.25) if k.get("holds", false) else Rules.num("fight.zone_radius", 4.0)
 		one.merge(of.get("looks", {}))
 		out.append(one)
 	return out

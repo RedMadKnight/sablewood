@@ -21,6 +21,7 @@ var states := {}          # a state -> {power: s left}
 var _fading := {}         # power -> {v, left, of}: a pace that grows less
 var _given := []          # what comes again and again: {power, what, v, every, wait, left, type}
 var _shown := {}          # power -> {icon, left, of}: the pictures of what runs
+var sets_off := {}         # power -> {left, uses}: what a use of a skill sets off
 var _bar := []            # the skills whose passive part holds: ["<power>:<rank key>"]
 
 
@@ -29,6 +30,7 @@ func begin(combat, use: Dictionary) -> void:
 	var own: Array = use.get("own", [])
 	if not Rules.flag("fight.skill_gains", true) or combat.hero == null:
 		return
+	_sets_off(combat, use)
 	var strikes: bool = not use.get("harmless", false)
 	if strikes and has("hidden"):
 		for pw in (states.hidden as Dictionary).keys():
@@ -38,6 +40,24 @@ func begin(combat, use: Dictionary) -> void:
 		if not l.get("passive", false) and not l.has("on"):
 			_begin(combat, use, l)
 	event(combat, "spend", use)
+
+
+## "Whenever you Cast, trigger a random Skill" (skill_calls.gd triggers): one of them strikes the nearest foe as its own blow would, after its
+## own time to the blow. HYPOTHESIS: any skill he has learned sets it off, his plain attack does not. Unseen but for the blow.
+func _sets_off(combat, use: Dictionary) -> void:
+	for power in sets_off if bool(use.get("learned", false)) and not use.has("set_off") else {}:
+		var uses: Array = sets_off[power].uses
+		if uses.is_empty() or int(use.get("power", -1)) == power:
+			continue
+		var one: Dictionary = uses[combat.rng.randi() % uses.size()]
+		combat.summons.later(maxf(0.0, float(one.get("hit_at", 0.0))), func():
+			var hero = combat.hero
+			var foe: Dictionary = combat.ambient.target_near(hero.position, float(one.reach) + 0.5, combat.barred) if hero != null and combat.ambient != null else {}
+			if not foe.is_empty():
+				var did: float = combat.lands(foe, one, {}, hero.position)
+				print("combat: %s sets off %s: %.0f" % [String(use.get("name", "")), String(one.name), did])
+				if not foe.get("dead", false):
+					combat._lay_on(foe, one, int(hero.level), combat.state_with(foe)))
 
 
 ## Something its lines wait for: "hit" (a foe is struck with it), "spend" (it took of his resource).
@@ -73,6 +93,8 @@ func _begin(combat, use: Dictionary, l: Dictionary) -> void:
 				one["powers"] = [power]
 			one.erase("on")
 			combat.powers.begin(combat.stats, "skill:%d:%d" % [power, int(l.n)], [one])
+	elif l.what == "triggers":
+		sets_off[power] = {"left": seconds, "uses": use.get("triggers", [])}
 	elif l.what in STATES:
 		if not states.has(l.what):
 			states[l.what] = {}
@@ -121,6 +143,10 @@ func pace() -> float:
 ## Time goes on; what is only on the bar begins and ends with it.
 func tick(combat, dt: float) -> void:
 	_follow_bar(combat)
+	for pw in sets_off.keys():
+		sets_off[pw].left -= dt
+		if float(sets_off[pw].left) <= 0.0:
+			sets_off.erase(pw)
 	for b in barriers:
 		b.left -= dt
 	barriers = barriers.filter(func(b): return float(b.left) > 0.0 and float(b.v) > 0.0)
@@ -211,6 +237,7 @@ func end(combat, power: int) -> void:
 		if (states[s] as Dictionary).is_empty():
 			states.erase(s)
 	_shown.erase(power)
+	sets_off.erase(power)
 	if _fading.erase(power):
 		combat._bind_hero()
 	combat.powers.end_all(combat.stats, "skill:%d:" % power)
@@ -223,4 +250,5 @@ func clear() -> void:
 	states = {}
 	_given = []
 	_shown = {}
+	sets_off = {}
 	_bar = []

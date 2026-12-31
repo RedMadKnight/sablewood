@@ -23,7 +23,7 @@ const GameText = preload("res://viewer/game_text.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 
 const PLAYER_CLASSES := 74
-const REVISION := 15                  # raised when this file reads more
+const REVISION := 16                  # raised when this file reads more
 const LANGUAGE := "enus"
 const POWERS := 29
 const KITS := 39
@@ -1234,6 +1234,8 @@ static func _keep_rest(file: String, got: Dictionary) -> void:
 			for k in d.calls:
 				for list in ["blows", "dots"]:
 					k[list] = (k[list] as Array).map(func(x): return int(x))
+			if not (d.triggers as Dictionary).is_empty():
+				d.triggers.powers = (d.triggers.powers as Array).map(func(x): return int(x))
 			for k in d.zones:
 				for list in ["blows", "dots", "acts"]:
 					k[list] = (k[list] as Array).map(func(x): return int(x))
@@ -1315,7 +1317,7 @@ func _own(storage) -> Dictionary:
 				var lines: Array = SkillGains.read(s, _shown, keywords, types)
 				for i in lines.size():
 					lines[i]["n"] = i
-				by.append({"lines": lines, "harmless": _rx("(?i)\\{(?:payload|dot):|of your damage").search(s) == null, "calls": SkillCalls.read(s, _shown), "zones": SkillZones.read(s, _shown)})
+				by.append({"lines": lines, "harmless": _rx("(?i)\\{(?:payload|dot):|of your damage").search(s) == null, "calls": SkillCalls.read(s, _shown), "zones": SkillZones.read(s, _shown), "triggers": _set_off(storage, id, s)})
 			var who := []
 			if by.any(func(b): return b.calls.any(func(k): return not k.has("command"))):
 				var p = JSON.parse_string(storage.record_json(id))
@@ -1323,9 +1325,25 @@ func _own(storage) -> Dictionary:
 			if who.is_empty():
 				for b in by:
 					b.calls = []
-			if by.any(func(b): return b.harmless or not b.lines.is_empty() or not b.calls.is_empty() or not b.zones.is_empty()):
-				out[id] = {"if": asks, "by": by, "who": who, "looks": SkillZones.looks(storage, id) if by.any(func(b): return not b.zones.is_empty()) else {}}
+			if by.any(func(b): return b.harmless or not b.lines.is_empty() or not b.calls.is_empty() or not b.zones.is_empty() or not b.triggers.is_empty()):
+				out[id] = {"if": asks, "by": by, "who": who, "looks": SkillZones.looks(storage, id).merged({"fence": SkillZones.fence(storage, id)} if by.any(func(b): return b.zones.any(func(z): return z.holds)) else {}) if by.any(func(b): return not b.zones.is_empty()) else {}}
 	return out
+
+# The powers a skill sets off (skill_calls.gd triggers), found by their shown names among its own class's.
+func _set_off(storage, power: int, s: String) -> Dictionary:
+	var got := SkillCalls.triggers(s, _shown)
+	if got.is_empty():
+		return {}
+	var word := String(storage.sno_info(power).get("name", "")).get_slice("_", 0).to_lower() + "_"
+	var powers := []
+	for n in names:
+		if String(n).to_lower() in got.names:
+			for id in names[n]:
+				if String(storage.sno_info(id).get("name", "")).to_lower().begins_with(word):
+					powers.append(int(id))
+					break
+	return {"seconds": got.seconds, "powers": powers} if not powers.is_empty() else {}
+
 
 # "Weakened enemies deal 15% reduced damage." (the string list SkillTags, Keyword_Weaken_Description)
 func _told(storage) -> Dictionary:

@@ -86,6 +86,23 @@ static func read(raw: String, shown: Callable) -> Array:
 
 ## The actors a skill may call: [{actor, name, passive (under its linked passive power), ai}]. `near`: Callable() -> the actors of its class
 ## [[actor, name]], asked for when the list of dependencies names none.
+## "for {buffduration:X} seconds. Whenever you Cast, trigger a random Skill:" and a list of names: {seconds, names (small letters)}; {} for none.
+static func triggers(raw: String, shown: Callable) -> Dictionary:
+	var got := plain_of(raw)
+	var m := _rx("for <(\\d+)>\\s*(?:\\|4second:seconds;|seconds?)\\.\\s*whenever you cast, trigger a random skill:([\\s\\S]*)").search(got[0])
+	if m == null:
+		return {}
+	var names := []
+	for line in m.get_string(2).split("\n"):
+		var name := _rx("<\\d+>").sub(line, "", true).strip_edges()
+		if name == "":
+			if not names.is_empty():
+				break
+			continue
+		names.append(name)
+	return {"seconds": String(shown.call(got[1][int(m.get_string(1))])), "names": names} if not names.is_empty() else {}
+
+
 static func actors(storage, sno: int, p: Dictionary, near: Callable) -> Array:
 	var out := []
 	var linked := []
