@@ -3612,7 +3612,10 @@ func weather_particles(snos: Array, wind: Vector3) -> void:
 				e.angular_velocity_max = 0.0
 		var m: StandardMaterial3D = (q.material as StandardMaterial3D).duplicate()
 		if m.has_meta("base_alpha"):
-			m.albedo_color.a = float(m.get_meta("base_alpha")) * WEATHER_VFX_LIGHT
+			if bool(m.get_meta("solid", false)):
+				m.albedo_color = Color(WEATHER_VFX_LIGHT, WEATHER_VFX_LIGHT, WEATHER_VFX_LIGHT, m.albedo_color.a)
+			else:
+				m.albedo_color.a = float(m.get_meta("base_alpha")) * WEATHER_VFX_LIGHT
 		if e.scale_amount_max < WEATHER_FLAKE_UNDER:
 			m.albedo_color.a = 1.0   # ours: a flake of a few pixels keeps its whole alpha
 		if (_particle_extra(d).alpha as Array).size() < 2:
@@ -3856,6 +3859,10 @@ func _light_sprite(m: StandardMaterial3D) -> void:
 		b *= maxf(_particle_sun, PARTICLE_LAMP) * PARTICLE_LIT
 	else:
 		b *= pow(2.0, _particle_ev) * PARTICLE_UNLIT
+	if bool(m.get_meta("solid", false)):      # darker, not thinner
+		var c := clampf(b, PARTICLE_FLOOR, 1.0)
+		m.albedo_color = Color(c, c, c, m.albedo_color.a)
+		return
 	m.albedo_color.a = float(m.get_meta("base_alpha")) * clampf(b, PARTICLE_FLOOR, 1.0)
 
 
@@ -3864,6 +3871,13 @@ func _light_sprite(m: StandardMaterial3D) -> void:
 ## the Sightless Eye's nightmare (742867) had a white sheet 10 m wide. The bending itself is not drawn yet.
 static func changes_picture(shader: String) -> bool:
 	return shader.contains("particle_post_")
+
+
+## Whether a particle's shader draws a solid card with a hard edge (splinters, stones, leaves): the vfx_particle_gBuffer_* and
+## vfx_particle_opaque_* shaders' first pass has fAlphaBlendEnable 0, fZBufferWriteEnable 1 and an alpha test greater than 128
+## of 255 (the dithered one: any). 433 of the 3997 effect materials are of shaders that do not blend.
+static func is_solid(shader: String) -> bool:
+	return shader.containsn("particle_gbuffer_") or shader.contains("particle_opaque_")
 
 
 func _sprite_material(d: Dictionary) -> StandardMaterial3D:
@@ -3898,6 +3912,10 @@ func _sprite_material(d: Dictionary) -> StandardMaterial3D:
 		m.albedo_color = Color(1, 1, 1, m.albedo_color.a)
 		m.set_meta("base_alpha", m.albedo_color.a)
 		m.set_meta("lit", sh.contains("_lit"))
+		if is_solid(sh) and Rules.flag("effects.solid_particles", true):
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_HASH if sh.contains("_dithered") else BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+			m.alpha_scissor_threshold = 128.0 / 255.0
+			m.set_meta("solid", true)
 		m.set_meta("brightness", float(_particle_extra(d).brightness))
 		_light_sprite(m)
 	if sh.contains("fakedof"):

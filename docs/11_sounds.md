@@ -14,6 +14,8 @@
 
 **Engine.** `event_sound.gd` `read()` makes one Godot stream of it: `AudioStreamRandomizer` for the takes (with their weights and the ranges), `AudioStreamSynchronized` for layers and loudness, the pitch in the sampling rate. The files inside a media bank come from native `media_oggs(bank, ids)`. Music goes another way (`wwise_music.gd`: segments and playlists).
 
+**Limits.** `unk_dc0bc5b` = how many of the sound at once within `flSoundLimitRadius` metres (0: no limit; HYPOTHESIS by who has it: 70 of 855, the steps and rustle of nearly every foe, 1 within 1 m), `flCooldownDuration` = how soon again. Kept for the sounds of clips and blows (`clip_sound.gd` `room_for`).
+
 **OURS.** A switch container plays its default; of a blend that crosses over by a parameter (day and night) the first child; at most `sound.takes` takes of each container; the whole raised by `sound.bank_loudness_raise` and kept under `sound.bank_loudness_most`.
 
 **Not done.** The buses' volumes (Init bank), filters (properties 2, 3), delays (34), curves by game parameters. Some streamed files are not installed (the rain of `Amb_Weather_LingeringHatred`, 1905309: none of its 16).

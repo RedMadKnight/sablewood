@@ -640,11 +640,17 @@ static func _range(v) -> Array:
 # snoSoundBankMedia, "ambiguous": the bank has more than one streamed file, so SwStorage.sound_ogg's
 # file 0 may be another sound's (see the head of this file)}.
 var _sounds := {}
+# How many of it at once within how many metres (0: no limit), and how soon again. Of 855 sounds met in play 70 have a count
+# (unk_dc0bc5b, HYPOTHESIS by who has it: the steps and rustle of nearly every foe, 1 within 1 m; a flayer's cry 3 within 5 m).
+static func limits_of(r: Dictionary) -> Dictionary:
+	return {"most": int(r.get("unk_dc0bc5b", 0)), "apart": float(r.get("flSoundLimitRadius", 0.0)), "again": float(r.get("flCooldownDuration", 0.0))}
+
+
 func sound_info(sound: int) -> Dictionary:
 	if not _sounds.has(sound):
 		var r := _record(sound)
 		var bank := _sno(r.get("snoSoundBankMetaData"))
-		var info := {"range": float(r.get("flMaxRange", 0.0)), "bank": bank, "media": _sno(r.get("snoSoundBankMedia")), "ambiguous": bank > 0}
+		var info := {"range": float(r.get("flMaxRange", 0.0)), "bank": bank, "media": _sno(r.get("snoSoundBankMedia")), "ambiguous": bank > 0}.merged(limits_of(r))
 		if not Reading.may():
 			return info      # whether the bank has a second file is looked at later
 		info.ambiguous = bank > 0 and storage.has("base/child/%d-1" % bank)
@@ -894,7 +900,7 @@ static func read_shot(st, sound: int) -> Array:
 	# it would be read from the storage on the main thread, perhaps beside the worker's read
 	if got[0] != null and r is Dictionary:
 		(got[0] as AudioStream).set_meta("sound_info", {"range": float(r.get("flMaxRange", 0.0)), "bank": bank,
-			"media": _sno(r.get("snoSoundBankMedia")), "ambiguous": ambiguous})
+			"media": _sno(r.get("snoSoundBankMedia")), "ambiguous": ambiguous}.merged(limits_of(r)))
 	return got
 
 

@@ -56,6 +56,28 @@ func ids(list: Array) -> PackedByteArray:
 	return o
 
 
+# The record's limits (clip_sound.gd room_for, area_sound.gd limits_of).
+func _limits() -> void:
+	var c = load("res://viewer/clip_sound.gd").new()
+	var info: Dictionary = load("res://viewer/area_sound.gd").limits_of({"unk_dc0bc5b": 1, "flSoundLimitRadius": 1.0, "flCooldownDuration": 0.0})
+	var p := AudioStreamPlayer.new()
+	root.add_child(p)
+	var tone := AudioStreamGenerator.new()
+	p.stream = tone
+	p.play()
+	p.set_meta("sound", 7)
+	p.set_meta("at", Vector3.ZERO)
+	c._players = [p]
+	ok(p.playing and not c.room_for(7, Vector3(0.5, 0, 0), info, 1.0) and c.room_for(7, Vector3(2, 0, 0), info, 1.0) and c.room_for(8, Vector3.ZERO, info, 1.0),
+		"one such step within a metre, another farther off")
+	info = {"most": 0, "again": 0.5}
+	c._started[7] = 1.0
+	ok(not c.room_for(7, Vector3.ZERO, info, 1.2) and c.room_for(7, Vector3.ZERO, info, 1.6), "not again before its cooldown is over")
+	c._players = []
+	c.free()
+	p.queue_free()
+
+
 func _initialize() -> void:
 	var play := func(target: int) -> Array: return [3, PackedByteArray([3, 4]) + u32(target) + PackedByteArray([0, 0])]
 	var pad := PackedByteArray([0, 0, 0])
@@ -78,6 +100,8 @@ func _initialize() -> void:
 	t = E.event_trees(b, 1001)
 	ok(E.leaves(t[0]).map(func(l): return l.media) == [9002], "of a switch the default's")
 	ok(E.event_trees(b, 5) == [] and E.base_of(b, 5) == {}, "an event the bank has not plays nothing")
+	await process_frame      # (a player sounds only in a running tree)
+	_limits()
 	var args := OS.get_cmdline_user_args()
 	if args.size() < 2:
 		print("event sound: %d passed, %d failed (no game folder: the files are not looked at)" % [good, bad])

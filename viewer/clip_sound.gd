@@ -45,8 +45,7 @@
 #     main hand's item actor), else his actor's; PowerDefinition.eHitSound / onHitSounds are not read.
 #   - loudness by distance from the hero: a line to nothing at SoundDefinition.flMaxRange.
 # NOT DONE: TriggerConditions' other conditions (impact, material, player count), tHardpointLink
-# (the actor's position is used), SoundDefinition.snoStopSound and flCooldownDuration, the bank's
-# other samples of one event (the first is played, with a small random pitch).
+# (the actor's position is used), SoundDefinition.snoStopSound.
 extends Node
 
 const Steps = preload("res://viewer/frame_steps.gd")
@@ -678,6 +677,24 @@ func _blow(target: int, hitter: int, own: bool, at: Vector3) -> void:
 		print("clip sound: no row for weapon hit sound %d in the hit-by table %d of actor %d" % [int(h.hit_sound), int(t.hit_by), target])
 
 
+var _started := {}      # sound -> when it was last begun (s)
+
+## Whether the record's limits (area_sound.gd limits_of) let the sound begin there now.
+func room_for(sound: int, at: Vector3, info: Dictionary, now: float) -> bool:
+	if not Rules.flag("sound.record_limits", true):
+		return true
+	if float(info.get("again", 0.0)) > 0.0 and now - float(_started.get(sound, -1e9)) < float(info.again):
+		return false
+	var most := int(info.get("most", 0))
+	if most <= 0:
+		return true
+	var n := 0
+	for p: AudioStreamPlayer in _players:
+		if p.playing and int(p.get_meta("sound", -1)) == sound and at.distance_to(p.get_meta("at", Vector3.INF)) <= float(info.get("apart", 0.0)):
+			n += 1
+	return n < most
+
+
 func _play(sound: int, at: Vector3, what: String) -> void:
 	var stream = area._stream(sound, false)
 	if report and not _said.has(sound) and not WwiseMusic.storage_busy():
@@ -691,7 +708,10 @@ func _play(sound: int, at: Vector3, what: String) -> void:
 	if report and not _said.has("played %d" % sound):
 		_said["played %d" % sound] = true
 		print("clip sound: %s -> sound %d plays" % [what, sound])
-	var reach := float(area.sound_info(sound).range)
+	var info: Dictionary = area.sound_info(sound)
+	if not room_for(sound, at, info, Time.get_ticks_msec() / 1000.0):
+		return
+	var reach := float(info.range)
 	if reach <= 0.0:
 		reach = NO_RANGE
 	var gain := clampf(1.0 - at.distance_to(hero.position) / reach, 0.0, 1.0)
@@ -707,5 +727,9 @@ func _play(sound: int, at: Vector3, what: String) -> void:
 		_players.append(p)
 	p.stream = stream
 	p.volume_db = SOUND_DB + linear_to_db(gain)
-	p.pitch_scale = randf_range(1.0 - PITCH, 1.0 + PITCH)
+	var vary: float = PITCH if stream is AudioStreamOggVorbis else 0.0      # (else its bank says how it varies: event_sound.gd)
+	p.pitch_scale = randf_range(1.0 - vary, 1.0 + vary)
 	p.play()
+	p.set_meta("sound", sound)
+	p.set_meta("at", at)
+	_started[sound] = Time.get_ticks_msec() / 1000.0
