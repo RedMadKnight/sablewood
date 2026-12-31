@@ -60,6 +60,9 @@ var _withstands := 0              # the kinds of control that do not take hold o
 var _free := 0.0                  # s in which no control takes hold of him ("Unstoppable")
 const HeroGuard = preload("res://viewer/hero_guard.gd")
 var guard := HeroGuard.new()      # what his skills give him while it lasts
+const PowerLines = preload("res://viewer/power_lines.gd")
+const Summons = preload("res://viewer/summons.gd")
+var summons := Summons.new()      # those his skills call to his side
 var _move := [0.0, 1.0]           # what lines make of his pace: [added, times]
 var _every := {}                  # "<power>:<nth state>" -> blows since it was laid ("Every 4th Bash")
 var _on_hit_in := 0.0             # s until a blow gives resource by a line of its own again (flResourceOnHitCooldown)
@@ -298,7 +301,7 @@ func hero_skill(actor: int, power: int, rank := 0, weapon_classes := []) -> Dict
 static func unusable(use: Dictionary) -> String:
 	if use.is_empty():
 		return "its record gives no use"
-	var does: bool = use.get("harmless", false) and not ((use.get("own", []) as Array).is_empty() and (use.get("lays", []) as Array).is_empty())
+	var does: bool = use.get("harmless", false) and not ((use.get("own", []) as Array).is_empty() and (use.get("lays", []) as Array).is_empty() and (use.get("calls", []) as Array).is_empty())
 	if int(use.get("anim", -1)) <= 0 and not does:
 		return "no clip of it in the sets held"
 	if float(use.get("scalar", 0.0)) <= 0.0 and not does and (use.get("move", {}) as Dictionary).is_empty() and (use.get("own", []) as Array).is_empty():
@@ -688,6 +691,7 @@ func monster(actor: int, ally := false) -> Dictionary:
 			out.stagger = Stagger.read(self, actor, m)
 		var by_ai := {}      # what its AI names, asked for once a power's name is a story's (MonsterCasts.STORY)
 		var seen := {}
+		var called := _called_powers(actor, m)
 		for set_id in _sets[actor]:
 			for e in _rec(set_id).get("ptPowerEntryList", []):
 				if not (e is Dictionary):
@@ -696,12 +700,21 @@ func monster(actor: int, ally := false) -> Dictionary:
 				var anim := _sno(e.get("snoAnim"))
 				if power <= 0 or anim <= 0 or seen.has(power):
 					continue
+				if not called.is_empty() and not called.has(power):
+					continue
 				seen[power] = true
 				var p := _rec(power)
 				var pl: Array = p.get("arPayloads", [])
 				var name := String(e.snoPower.get("name", "")) if e.snoPower is Dictionary else ""
 				# the first payload that does damage: 42 powers' first one only marks the place (HarmonyBeast_Novas)
 				var first := _first_blow(p)
+				if not called.is_empty() and first < 0:      # its share is told by the skill that calls it
+					var ct := clip_timing(anim)
+					var far = _value(p, String(p.get("tAttackRadius", {}).get("formula", "")))
+					(out.attacks as Array).append({"steps": [], "cooldown": 0.0, "slot": "attack" if (out.attacks as Array).is_empty() else "attack%d" % (out.attacks as Array).size(), "power": power, "name": name, "no_kind": false,
+						"scalar": 0.0, "reach": float(far) if far != null else 0.0, "start": 0.0, "damage_type": int(p.get("eDamageType", 0)), "anim": anim, "hit_at": ct.hit_at, "recover": ct.recover,
+						"lays": [], "later": [], "clip_length": ct.length, "impact": -1, "missile": Missiles.of_power(self, power, String(storage.sno_info(actor).get("name", "")), int(p.get("eDamageType", 0)))})
+					continue
 				if first < 0 or MonsterCasts.words(name).any(func(w): return w in MonsterCasts.WORDS.heal):
 					if MonsterCasts.of_story(name) and by_ai.is_empty():
 						by_ai = MonsterCasts.named_by_ai(storage, m.get("arAIBehaviors", []))
@@ -748,6 +761,33 @@ func monster(actor: int, ally := false) -> Dictionary:
 			out.attack = out.attacks[0]
 	kept[actor] = out
 	return out
+
+
+# The powers one whom a skill calls strikes with (skill_calls.gd), {} for everyone else: of the skill's class (the first word of its name),
+# at foes, those its AI names, else those its anim sets have. HYPOTHESIS: where some are named "attack", those alone; the wolf's dash and
+# howl belong to the skill's use and its upgrades.
+func _called_powers(actor: int, m: Dictionary) -> Dictionary:
+	var skill := int(PowerLines.called(storage).get(actor, 0))
+	if skill <= 0:
+		return {}
+	var word := String(storage.sno_info(skill).get("name", "")).get_slice("_", 0).to_lower() + "_"
+	var has := {}
+	for set_id in _sets[actor]:
+		for e in _rec(set_id).get("ptPowerEntryList", []):
+			if e is Dictionary and e.get("snoPower") is Dictionary and String(e.snoPower.get("name", "")).to_lower().begins_with(word) and int(_rec(_sno(e.snoPower)).get("bCastTargetEnemies", 0)) != 0:
+				has[_sno(e.snoPower)] = String(e.snoPower.name).to_lower()
+	var ai: Dictionary = MonsterCasts.named_by_ai(storage, m.get("arAIBehaviors", []))
+	var out := {}
+	for id in has:
+		if ai.has(id):
+			out[id] = has[id]
+	if out.is_empty():
+		out = has
+	var named := {}
+	for id in out:
+		if String(out[id]).contains("attack"):
+			named[id] = out[id]
+	return named if not named.is_empty() else out
 
 
 # A power's first payload with damage (tDamage.tHitpointScalar above 0); -1 when none has.
@@ -1287,6 +1327,7 @@ func attach(p_ambient, p_hero) -> void:
 	powers.does = _does
 	powers.clear(stats)   # another world: nothing that ran in the last one
 	guard.clear()
+	summons.clear()
 	runes.clear()
 	looks.clear()
 	casts.clear()
@@ -1303,6 +1344,8 @@ func attach(p_ambient, p_hero) -> void:
 # is started here. Returns the damage dealt.
 func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 	if ambient == null or a.is_empty() or a.get("dead", false):
+		return 0.0
+	if summons.takes(self, a, basic):      # those he has deal it
 		return 0.0
 	var state := state_with(a)
 	var damage: float = stats.hit_damage(basic, level, rng.randf(), state) if not basic.get("harmless", false) else 0.0
@@ -1322,6 +1365,7 @@ func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 	ambient.hurt(a, casts.through(a, damage), int(basic.get("damage_type", 0)), (hero as Node3D).position if hero is Node3D else Vector3.INF)
 	_tell("hit", basic, state, a)
 	guard.event(self, "hit", basic)
+	summons.mimics(self, a, basic, damage)
 	if hero != null and hero.has_method("give_resource"):
 		hero.give_resource(HeroResource.gain(stats, basic, int(hero.resource_type)).foe)   # "Generate Fury: n per enemy hit"
 		_hits_give(basic)
@@ -1595,6 +1639,7 @@ func used(use: Dictionary) -> void:
 		print("combat: %s frees the hero: %s" % [String(use.get("name", "")), ", ".join(gone.map(func(k): return String(States.NAMES.get(k, str(k)))))])
 		_bind_hero()
 	guard.begin(self, use)
+	summons.used(self, use)
 	_tell("cast", use)
 
 
@@ -1959,6 +2004,7 @@ func tick(dt: float) -> void:
 		return
 	powers.tick(stats, dt)
 	guard.tick(self, dt)
+	summons.tick(self, dt)
 	var move: Array = stats._told_gives("move", {}, {}, 0)
 	if move != _move:
 		_move = move
@@ -2531,6 +2577,7 @@ func _hero_falls(by: Dictionary = {}) -> void:
 	_hero_down = Rules.num("fight.revive_seconds", 5.0)
 	powers.clear(stats)
 	guard.clear()
+	summons.clear()
 	runes.clear()
 	States.clear(on_hero)
 	_bind_hero()
@@ -2573,6 +2620,7 @@ func _hero_rises() -> void:
 	_hero_down = -1.0
 	powers.clear(stats)
 	guard.clear()
+	summons.clear()
 	if "life_max" in hero:
 		hero.set("life", maxf(1.0, float(hero.get("life_max")) * Rules.num("fight.revive_life", 1.0)))
 	if Rules.flag("fight.revive_at_start", true) and "position" in hero:

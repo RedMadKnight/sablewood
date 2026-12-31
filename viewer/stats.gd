@@ -893,6 +893,7 @@ static var LAID_REDUCTION: Array = _per_kind("Damage_Percent_Reduction_From_Dott
 # NOT COUNTED: what asks for a state the game here has not, and what a power does (a new blast, a summons).
 # Kept for every Stats alike, as `given` is.
 const PowerLines = preload("res://viewer/power_lines.gd")
+const SkillCalls = preload("res://viewer/skill_calls.gd")
 static var told: Array = []
 static var timed: Array = []     # those that begin with an event (power_events.gd): what may begin, not what runs
 static var worn_times := 0       # how many times wear() was called
@@ -1110,6 +1111,7 @@ static func _tags_of(p: Dictionary) -> Array:
 #                   PowerFinalizedAttackSpeed in such a number is 1, the clip's own speed
 #   "lays"          what its blow leaves on the foe (_lays_of)
 #   "own"           what it gives the hero himself (_own_of), "sign": the picture of that while it lasts
+#   "calls"         whom it calls to his side (_calls_of)
 #   "harmless"      its description tells of no damage (power_lines.gd _own): its use strikes nobody, whatever "scalar" says
 #   "move"          how it carries the hero (hero_moves.gd read), {} for one that does not
 #   "cast"          snoCastingEffectGroup; "damage_type": eDamageType; "learned": bMustBeLearned
@@ -1285,6 +1287,10 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 	out["own"] = _own_of(p, says.lines, rank)
 	out["harmless"] = says.harmless
 	out["sign"] = _sign_of(p, says.lines)
+	out["calls"] = _calls_of(p, PowerLines.own(storage).get(sno, {}), says, rank)
+	if (out.calls as Array).any(func(k): return not k.command and not k.passive):
+		out.harmless = true      # the blows are of those it calls, and what they leave
+		out.lays = []
 	out["move"] = HeroMoves.read(p, func(text: String): return formula_value(p, text, 0, rank))      # whether it carries him
 	out["controls"] = States.words_of(p, func(text: String): return formula_value(p, text, 0, rank))
 	out["second"] = second_of(c)
@@ -1397,10 +1403,50 @@ func _lays_of(p: Dictionary, said: Array, rank: int) -> Array:
 	return out
 
 
+# Whom it calls (skill_calls.gd), with the record's numbers: [{passive, actors: [SNO], count, seconds (0: no end), most (0: none told), every,
+# grows, mimic, blows: [{scalar, class_scalar, damage_type, impact}], lays}] and, "command": true, what those there are sent to do.
+# A payload is arPayloads[] by its dwID; what its number does not come out of is left out.
+func _calls_of(p: Dictionary, of: Dictionary, says: Dictionary, rank: int) -> Array:
+	var out := []
+	var value := func(text) -> float:
+		if String(text).begins_with("@"):
+			for b in p.get("arBuffs", []):
+				if b is Dictionary and int(b.get("dwID", 0)) & 0xFFFFFFFF == int(String(text).substr(1)):
+					text = String(b.get("tDuration", {}).get("formula", ""))
+		var v = _bare_value(p, String(text), rank)
+		return float(v) if v != null else 0.0
+	for k in says.get("calls", []):
+		var one := {"command": k.has("command"), "blows": [], "lays": _lays_of(p, (k.dots as Array).map(func(d): return {"dot": d}), rank)}
+		for id in k.blows:
+			for pl in p.get("arPayloads", []):
+				if pl is Dictionary and int(pl.get("dwID", 0)) & 0xFFFFFFFF == id:
+					var scalar: float = value.call((pl.get("tDamage", {}) as Dictionary).get("tHitpointScalar", {}).get("formula", ""))
+					if scalar > 0.0:
+						var kind := int(pl.get("eForcedDamageType", -1))
+						var impact := -1
+						for g in ["snoTargetImpactEffectGroup", "snoNormalHitEffectGroup"]:
+							if impact <= 0 and pl.get(g) is Dictionary:
+								impact = int(pl[g].get("sno", -1))
+						one.blows.append({"scalar": scalar, "class_scalar": int(pl.get("eClassBaseDamageScalar", 0)), "damage_type": kind if kind >= 0 else int(p.get("eDamageType", 0)), "impact": impact})
+		if not one.command:
+			one["passive"] = bool(k.passive)
+			one["count"] = maxi(1, roundi(value.call(k.count)))
+			one["seconds"] = value.call(k.seconds)
+			one["most"] = roundi(value.call(k.most))
+			one["every"] = value.call(k.every)
+			one["grows"] = float(k.get("grows", 0.0))
+			one["mimic"] = value.call(k.get("mimic", ""))
+			one["actors"] = SkillCalls.chosen(of.who, one.passive, one.count, func(n): return has_upgrade(p, n), String(k.get("label", "")))
+			if (one.actors as Array).is_empty() or (k.has("unsaid") and not (of.who as Array).any(func(w): return bool(w.passive))):
+				continue
+		out.append(one)
+	return out if out.any(func(o): return not o.command) else []
+
+
 # What the description says under the conditions that hold now (power_lines.gd _own): {"lines", "harmless"}.
 func _said_of(p: Dictionary, told_of: Dictionary, rank: int) -> Dictionary:
 	if told_of.is_empty():
-		return {"lines": [], "harmless": false}
+		return {"lines": [], "harmless": false, "calls": []}
 	var bits := 0
 	for i in (told_of["if"] as Array).size():
 		var v = formula_value(p, String(told_of["if"][i]), 0, rank, {"attributes": 0.0})

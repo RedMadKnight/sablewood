@@ -37,6 +37,15 @@ static func actors_of(storage, power: int) -> Array:
 	return out
 
 
+## The powers a power depends on.
+static func powers_of(storage, power: int) -> Array:
+	_lock.lock()
+	_need(storage)
+	var out := _picked((_of.get(POWERS, {}) as Dictionary).get(power, PackedInt32Array()), POWERS)
+	_lock.unlock()
+	return out
+
+
 ## The powers the AI of these behaviours leads to: power -> true; {} when the table knows none of them. A behaviour depends on its
 ## states and powers, a state on powers; from there two steps more (HYPOTHESIS: a power that one of these depends on is set off by it,
 ## vampire_brute_attk_impale -> vampire_brute_blood_frenzy; a power may also lead to another state or behaviour).

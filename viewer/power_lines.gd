@@ -23,7 +23,7 @@ const GameText = preload("res://viewer/game_text.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 
 const PLAYER_CLASSES := 74
-const REVISION := 9                  # raised when this file reads more
+const REVISION := 11                  # raised when this file reads more
 const LANGUAGE := "enus"
 const POWERS := 29
 const KITS := 39
@@ -1205,7 +1205,7 @@ static func given_types(storage) -> Array:
 
 
 static func _keep_rest(file: String, got: Dictionary) -> void:
-	var out := {"gains": {}, "held": {}, "points": {}, "points_by": [], "points_most": 0, "from": got.get("from", {}), "runes": {}, "types": [], "lays": {}, "own": {}}
+	var out := {"gains": {}, "held": {}, "points": {}, "points_by": [], "points_most": 0, "from": got.get("from", {}), "runes": {}, "types": [], "lays": {}, "own": {}, "called": {}}
 	for id in got.get("points", {}):
 		var one = got.points[id]
 		if one is Dictionary:
@@ -1231,6 +1231,11 @@ static func _keep_rest(file: String, got: Dictionary) -> void:
 				for k in ["s", "n", "type", "shield"]:
 					if l.has(k):
 						l[k] = int(l[k])
+			for k in d.calls:
+				for list in ["blows", "dots"]:
+					k[list] = (k[list] as Array).map(func(x): return int(x))
+		for w in got.own[id].who:
+			out.called[int(w.actor)] = int(id)
 		out.own[int(id)] = got.own[id]
 	for id in got.get("runes", {}):
 		var d: Dictionary = got.runes[id]
@@ -1279,6 +1284,7 @@ func _lays(storage) -> Dictionary:
 # HYPOTHESIS: a skill whose description, without its upgrades, names no payload and no damage over time ("{payload:", "{dot:")
 #   and no share of his damage does none: the payloads of its record are its upgrades' (War Cry, Challenging Shout, Ice Armor).
 const SkillGains = preload("res://viewer/skill_gains.gd")
+const SkillCalls = preload("res://viewer/skill_calls.gd")
 const ASKS_MOST := 6
 func _own(storage) -> Dictionary:
 	var out := {}
@@ -1305,10 +1311,30 @@ func _own(storage) -> Dictionary:
 				var lines: Array = SkillGains.read(s, _shown, keywords, types)
 				for i in lines.size():
 					lines[i]["n"] = i
-				by.append({"lines": lines, "harmless": _rx("(?i)\\{(?:payload|dot):|of your damage").search(s) == null})
-			if by.any(func(b): return b.harmless or not b.lines.is_empty()):
-				out[id] = {"if": asks, "by": by}
+				by.append({"lines": lines, "harmless": _rx("(?i)\\{(?:payload|dot):|of your damage").search(s) == null, "calls": SkillCalls.read(s, _shown)})
+			var who := []
+			if by.any(func(b): return b.calls.any(func(k): return not k.has("command"))):
+				var p = JSON.parse_string(storage.record_json(id))
+				who = SkillCalls.actors(storage, id, p, _of_class.bind(storage, id)) if p is Dictionary else []
+			if who.is_empty():
+				for b in by:
+					b.calls = []
+			if by.any(func(b): return b.harmless or not b.lines.is_empty() or not b.calls.is_empty()):
+				out[id] = {"if": asks, "by": by, "who": who}
 	return out
+
+# The actors named after the class of a power (its name's first word): where those a skill calls are looked for.
+var _class_actors := {}
+func _of_class(storage, power: int) -> Array:
+	var word := String(storage.sno_info(power).get("name", "")).get_slice("_", 0).to_lower() + "_"
+	if not _class_actors.has(word):
+		var got := []
+		for e in storage.toc_entries(1):
+			if String(e.name).to_lower().begins_with(word):
+				got.append([int(e.id), String(e.name)])
+		_class_actors[word] = got
+	return _class_actors[word]
+
 
 # The description of a skill with no upgrade.
 static func bare(raw: String) -> String:
@@ -1381,6 +1407,11 @@ static func laid(raw: String) -> Array:
 					open["seconds"] = _shown(m.get_string(1))
 				out.append(open)
 	return out
+
+
+## The actors skills call -> the skill (skill_calls.gd).
+static func called(storage) -> Dictionary:
+	return _rest(storage).get("called", {})
 
 
 ## A power's SNO -> what it gives the hero (_own).

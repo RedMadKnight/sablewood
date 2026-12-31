@@ -160,6 +160,18 @@ So effect groups are also the track format of in-game cutscenes: camera, animati
 
 The check is `viewer/checks/check_skill_gains.gd` (`list` prints each skill's lines). Not seen in a window: the pictures.
 
+**Whom a skill calls.** `viewer/skill_calls.gd` reads it, `stats.gd` `_calls_of` puts the numbers in, `summons.gd` (`combat.summons`) keeps those who are out.
+
+- No power record names the one it calls. The game's list of dependencies (`base/DependencyTable.dat`, `depends.gd`) has the actor under the skill or under its `arLinkedPassivePowers`; the wolves and the skeletal warriors are found from the other end, by the AI (`ptMonsterData.arAIBehaviors`) that names the skill. An actor without monster data is none of them, nor is an `Emitter` without an AI.
+- How many, for how long, how many at most and how often is in the description: "Summon [SF_53] Ancients ... for {SF_0} seconds", "up to a maximum of {SF_3} mages", "every 2 seconds". The numbers are the record's formulas, `{buffduration:X}` the buff's `tDuration`. `flSummonLifetime` and `nSummonMaxConcurrent` of these actors say nothing. 21 skills call somebody.
+- A paragraph that begins with "Passive" is a companion who is there while the skill is on the bar; the others come when it is used, and the oldest leaves when there are too many. Then the use strikes nobody by itself.
+- He strikes with the powers his AI names, by their clips, reach and hit frames; the damage is the payload the description names (`{payload:X}` is `arPayloads[].dwID`), with the hero's weapon and bonuses. "Active: Command ..." hands the hero's blow over to those he has; "mimics your actions" repeats his blow for the part told.
+- HYPOTHESIS: several actors under one skill are its shapes (the golem's three), but where the text calls as many as there are (the Ancients); `_UpgradeX` in the name is the shape of that upgrade; where a text names several payloads, a blow takes the one nearest to its own share; one who cannot walk (the hydra) comes out before the foe. They take no harm from foes.
+- OURS: `fight.summon_ring`, `summon_far`, `summon_reach`, `summon_rest`, `summon_unseen_every`, `summon_mimic_after`; `fight.summons` puts it all off. An actor without a model (the ravens, the creeper, the Mastermind) strikes unseen.
+- NOT COUNTED: those a kill or another skill's use calls (`Warlock_SigilOfSummons`, the Vanguard's second), a golem's death and return, the choice of the golem's, the mage's and the warrior's kind (the first is taken).
+
+The check is `viewer/checks/check_summons.gd` (`list`). Not seen in a window.
+
 ## PW7. Reader
 
 - `swsurvey formulas <group> <defs>` gives the counts in PW2 for any group with formulas, e.g. 29 or 104 (affixes).
