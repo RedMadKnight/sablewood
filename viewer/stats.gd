@@ -381,7 +381,7 @@ func suffers(kind: int) -> float:
 # What an entry of power_use's "lays" with a "dot" deals in a second. HYPOTHESIS: worked out as it is laid, from the
 # foe's and the hero's state then; it is never a critical blow; the lines of damage over time add into the plain group.
 func dot_damage(l: Dictionary, basic: Dictionary, level: int, state := {}) -> float:
-	return hit_damage(basic.merged({"scalar": l.scalar, "class_scalar": l.class_scalar, "damage_type": l.damage_type, "dot": true, "points_times": 1.0}, true), level, 0.5, state)
+	return hit_damage(basic.merged({"scalar": l.scalar, "class_scalar": l.class_scalar, "damage_type": l.damage_type, "dot": true, "points_times": float(basic.get("stack_times", 1.0))}, true), level, 0.5, state)
 
 
 func hit_damage(basic: Dictionary, level: int, roll := 0.5, state := {}) -> float:
@@ -1305,6 +1305,7 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 			out.lays = (out.lays as Array).filter(func(l): return not l.has("dot") or not (z.dots as Array).any(func(d): return int(d.dot) == int(l.dot)))
 	out["move"] = HeroMoves.read(p, func(text: String): return formula_value(p, text, 0, rank))      # whether it carries him
 	out["controls"] = States.words_of(p, func(text: String): return formula_value(p, text, 0, rank))
+	_stacks_of(p, sno, out, PowerLines.own(storage).get(sno, {}), says, rank)
 	out["recasts"] = _recasts_of(p)
 	out["recast_for"] = _told_number(p, String((p.get("tRecastTimeoutSeconds", {}) as Dictionary).get("formula", "")), rank)
 	out["second"] = second_of(c)
@@ -1424,6 +1425,81 @@ func _lays_of(p: Dictionary, said: Array, rank: int) -> Array:
 		if whole:
 			out.append(one)
 	return out
+
+
+## What a stack of each keyword is: name -> {power, what, v, times, each, most, lasts (s, 0 without end), lost}, from the powers that bear the keywords' names.
+var _stack_kinds := {}
+var _stack_key := -1
+func stack_kinds() -> Dictionary:
+	if _stack_key != rank_key:
+		_stack_key = rank_key
+		_stack_kinds = {}
+		var told: Dictionary = PowerLines.told(storage).get("stacks", {})
+		for name in told:
+			var k: Dictionary = told[name]
+			var p = power_record(int(k.power))
+			if not (p is Dictionary):
+				continue
+			var lasts := _told_number(p, String(k.lasts), 1) if String(k.lasts) != "" else 0.0
+			for b in p.get("arBuffs", []) if not k.lost else []:
+				if b is Dictionary and lasts <= 0.0 and _told_number(p, String(b.get("tMaxStackCount", {}).get("formula", "")), 1) > 1.0:
+					lasts = _told_number(p, String(b.get("tDuration", {}).get("formula", "")), 1)
+			var v := _told_number(p, String(k.f), 1)
+			var most := roundi(_told_number(p, String(k.most), 1))
+			if v > 0.0 and most > 0:
+				_stack_kinds[name] = {"power": int(k.power), "icon": _heap_icon(p), "what": k.what, "v": v, "times": k.times, "each": k.each, "most": most, "lasts": lasts, "lost": k.lost}
+	return _stack_kinds
+
+
+# The picture of what heaps up: the first of its buffs shown in the interface that has one, else the power's own.
+func _heap_icon(p: Dictionary) -> int:
+	for b in p.get("arBuffs", []):
+		if b is Dictionary and int(b.get("bVisibleInUI", 0)) != 0 and int(b.get("hIcon", 0)) != 0:
+			return int(b.hIcon)
+	return int(p.get("hIconNormal", 0))
+
+
+# What the skill heaps up and spends, and what its bought upgrades add (skill_stacks.gd), with the record's numbers: "gives_stacks", "pays", "heap", and the
+# upgrades' own lines for "own"; "lasting": the longest time of what it does, for "every second for the duration".
+func _stacks_of(p: Dictionary, sno: int, out: Dictionary, told_of: Dictionary, says: Dictionary, rank: int) -> void:
+	var from := [says.get("stacks", {})]
+	for m in told_of.get("mods", []):
+		if (mods.get(sno, {}) as Dictionary).has(int(m.mod)):
+			from.append(m.stacks)
+			(out.own as Array).append_array(_own_of(p, m.lines, rank))
+	out["lasting"] = 0.0
+	for l in out.own + out.zones + out.calls:
+		out.lasting = maxf(out.lasting, float(l.get("seconds", 0.0)))
+	out["gives_stacks"] = []
+	out["pays"] = []
+	out["heap"] = {}
+	for f in from:
+		for g in f.get("gives", []):
+			var one: Dictionary = (g as Dictionary).duplicate()
+			one["v"] = _told_number(p, String(g.f), rank)
+			for k in ["every", "nth", "chance"]:
+				one[k] = _told_number(p, String(g[k]), rank)
+			one["spread"] = out.lasting if String(g.get("spread", "")) == "@its" else _told_number(p, String(g.get("spread", "")), rank)
+			if one.v > 0.0 and (String(g.chance) == "" or float(one.chance) > 0.0) and (String(g.nth) == "" or float(one.nth) > 0.0) and (g.at != "second" or float(one.every) > 0.0):
+				out.gives_stacks.append(one)
+		for g in f.get("pays", []):
+			var v := _told_number(p, String(g.f), rank)
+			var take: int = 1 << 20 if g.take == "all" else roundi(_told_number(p, String(g.take), rank))
+			if v > 0.0 and (g.take == "" or take > 0):
+				out.pays.append({"kind": g.kind, "take": take, "v": v, "each": g.each, "most": _told_number(p, String(g.most), rank)})
+		var h: Dictionary = f.get("heap", {})
+		if not h.is_empty():
+			var v := _told_number(p, String(h.f), rank)
+			var most: float = _told_number(p, String(h.n), rank) if h.has("n") else _told_number(p, String(h.most), rank) / maxf(v, 1e-6)
+			if v > 0.0 and most >= 1.0:
+				out.heap = {"power": sno, "icon": _heap_icon(p), "what": h.what, "v": v, "times": h.times, "each": true, "most": roundi(most), "lasts": out.lasting if not (h.on as Array).is_empty() else 0.0, "lost": h.lost,
+					"full": _told_number(p, String(h.full), rank), "on": h.on, "more": []}
+	if not (out.heap as Dictionary).is_empty():
+		for f in from:
+			for m in f.get("more", []):
+				var v := _told_number(p, String(m.f), rank)
+				if v > 0.0:
+					out.heap.more.append({"what": m.what, "v": v, "least": roundi(_told_number(p, String(m.least), rank)) if String(m.least) != "" else 0})
 
 
 # The powers that further uses play, by the record (arRecastPowerSequence[].tAutomaticRecastStartInfo.snoRecastPower): Iron Maelstrom's second and

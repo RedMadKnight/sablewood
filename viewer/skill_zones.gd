@@ -383,7 +383,7 @@ func _beat(c, w: Dictionary, every: float) -> void:
 			c.lands(a, w.use, b, w.at, (every / maxf(every, float(z.seconds))) if z.whole else 1.0)
 		for l in z.dots:
 			if not a.get("dead", false):
-				c.lands(a, w.use, {"scalar": l.scalar, "class_scalar": l.class_scalar, "damage_type": l.damage_type, "dot": true, "points_times": 1.0}, w.at, every)
+				c.lands(a, w.use, {"scalar": l.scalar, "class_scalar": l.class_scalar, "damage_type": l.damage_type, "dot": true, "points_times": float(w.use.get("stack_times", 1.0))}, w.at, every)
 		if not a.get("dead", false) and not (z.lays as Array).is_empty():
 			c._lay_on(a, (w.use as Dictionary).merged({"lays": (z.lays as Array).map(func(l): return l.merged({"v": float(l.get("v", 0.0)) * every / maxf(every, float(z.seconds))}, true) if l.get("cc", -1) == States.CHILL else l)}, true), int(c.hero.level), c.state_with(a))
 

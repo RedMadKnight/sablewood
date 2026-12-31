@@ -66,6 +66,8 @@ const Summons = preload("res://viewer/summons.gd")
 var summons := Summons.new()      # those his skills call to his side
 const SkillZones = preload("res://viewer/skill_zones.gd")
 var zones := SkillZones.new()      # the places his skills take
+const SkillStacks = preload("res://viewer/skill_stacks.gd")
+var stacks := SkillStacks.new()    # Resolve, Ferocity, Overpower, Fortify and the like
 var _move := [0.0, 1.0]           # what lines make of his pace: [added, times]
 var _every := {}                  # "<power>:<nth state>" -> blows since it was laid ("Every 4th Bash")
 var _on_hit_in := 0.0             # s until a blow gives resource by a line of its own again (flResourceOnHitCooldown)
@@ -1368,6 +1370,7 @@ func attach(p_ambient, p_hero) -> void:
 	guard.clear()
 	summons.clear()
 	zones.clear()
+	stacks.clear()
 	runes.clear()
 	looks.clear()
 	casts.clear()
@@ -1710,6 +1713,7 @@ func used(use: Dictionary) -> void:
 		_bind_hero()
 	guard.begin(self, use)
 	summons.used(self, use)
+	stacks.used(self, use)
 	zones.used(self, use)
 	_tell("cast", use)
 
@@ -1726,6 +1730,7 @@ static func godmode() -> int:
 # An event of the fight, to all that waits for one: the powers, the runes, the lines that give resource.
 func _tell(event: String, basic := {}, state := {}, a := {}) -> void:
 	powers.happened(stats, event, basic, state, a)
+	stacks.event(self, event, basic)
 	runes.happened(self, event, basic, state)
 	if hero != null and hero.has_method("give_resource"):
 		var given := HeroResource.at(stats, event, basic, state, int(hero.resource_type), float(hero.resource_max))
@@ -2082,6 +2087,7 @@ func tick(dt: float) -> void:
 	guard.tick(self, dt)
 	summons.tick(self, dt)
 	zones.tick(self, dt)
+	stacks.tick(self, dt)
 	var move: Array = stats._told_gives("move", {}, {}, 0)
 	if move != _move:
 		_move = move
@@ -2657,6 +2663,7 @@ func _hero_falls(by: Dictionary = {}) -> void:
 	guard.clear()
 	summons.clear()
 	zones.clear()
+	stacks.clear()
 	runes.clear()
 	States.clear(on_hero)
 	_bind_hero()
@@ -2701,6 +2708,7 @@ func _hero_rises() -> void:
 	guard.clear()
 	summons.clear()
 	zones.clear()
+	stacks.clear()
 	if "life_max" in hero:
 		hero.set("life", maxf(1.0, float(hero.get("life_max")) * Rules.num("fight.revive_life", 1.0)))
 	if Rules.flag("fight.revive_at_start", true) and "position" in hero:

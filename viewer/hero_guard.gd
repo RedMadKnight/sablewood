@@ -225,7 +225,10 @@ func barrier() -> float:
 
 ## The pictures of what runs: [{icon, left, of}].
 func shown() -> Array:
-	return _shown.values()
+	return _shown.values() + counted.values()
+
+
+var counted := {}      # what heaps up (skill_stacks.gd): the same, with "n", how many
 
 
 ## All that the skill `power` gave ends.
@@ -245,6 +248,7 @@ func end(combat, power: int) -> void:
 
 ## He falls, or another world: everything ends; what is on the bar begins anew with the next tick.
 func clear() -> void:
+	counted = {}
 	_fading = {}
 	barriers = []
 	states = {}

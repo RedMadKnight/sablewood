@@ -28,6 +28,8 @@ func _say(ok: bool, text: String) -> void:
 
 
 func _new(uses: Array, type := -1) -> void:
+	c.stacks.clear()      # Resolve and the like of the skill before (check_stacks.gd)
+	c.powers.end_all(c.stats, "stack:")
 	hero.skills = []
 	c.guard.tick(c, 0.0)
 	c.guard.clear()
@@ -233,7 +235,7 @@ func _ready() -> void:
 		_new([use])
 		_use()
 		c._blow(a, blow)
-		_say(hero.life == 1000.0 and hero.can_act, "%s: immune for %.1f s, neither hurt nor stunned" % [n, _of(use, "immune").seconds])
+		_say(is_equal_approx(hero.life, hero.life_max) and hero.can_act, "%s: immune for %.1f s, neither hurt nor stunned" % [n, _of(use, "immune").seconds])
 		_go(float(_of(use, "immune").seconds) + 0.1)
 		BodyStates.clear(c.on_hero)
 		var had: float = hero.life

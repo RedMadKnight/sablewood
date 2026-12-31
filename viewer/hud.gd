@@ -1071,6 +1071,10 @@ func _draw_gains(guard, at: Vector2, k: float) -> void:
 			_over_list.draw_texture_rect(_service_icons[g.icon], r, false)
 			r.size.y *= 1.0 - clampf(float(g.left) / maxf(0.01, float(g.of)), 0.0, 1.0)
 			_over_list.draw_rect(r, Color(0, 0, 0, 0.6))
+			if int(g.get("n", 0)) > 1:
+				var many := Vector2(x + px * 0.6, at.y - 3.0 * k)
+				_over_list.draw_string_outline(get_theme_default_font(), many, str(int(g.n)), HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(10, int(17.0 * k)), 4, Color(0, 0, 0, 0.85))
+				_over_list.draw_string(get_theme_default_font(), many, str(int(g.n)), HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(10, int(17.0 * k)), Color.WHITE)
 			x += px * 1.1
 	if guard.barrier() > 0.0:
 		_over_list.draw_string_outline(get_theme_default_font(), Vector2(x + 4.0 * k, at.y), "%d" % ceili(guard.barrier()), HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(11, int(20.0 * k)), 4, Color(0, 0, 0, 0.85))

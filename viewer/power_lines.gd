@@ -23,7 +23,7 @@ const GameText = preload("res://viewer/game_text.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 
 const PLAYER_CLASSES := 74
-const REVISION := 16                  # raised when this file reads more
+const REVISION := 20                  # raised when this file reads more
 const LANGUAGE := "enus"
 const POWERS := 29
 const KITS := 39
@@ -1239,6 +1239,12 @@ static func _keep_rest(file: String, got: Dictionary) -> void:
 			for k in d.zones:
 				for list in ["blows", "dots", "acts"]:
 					k[list] = (k[list] as Array).map(func(x): return int(x))
+		for m in got.own[id].get("mods", []):
+			m.mod = int(m.mod)
+			for l in m.lines:
+				for k in ["s", "n", "type", "shield"]:
+					if l.has(k):
+						l[k] = int(l[k])
 		for w in got.own[id].who:
 			out.called[int(w.actor)] = int(id)
 		out.own[int(id)] = got.own[id]
@@ -1291,6 +1297,7 @@ func _lays(storage) -> Dictionary:
 const SkillGains = preload("res://viewer/skill_gains.gd")
 const SkillCalls = preload("res://viewer/skill_calls.gd")
 const SkillZones = preload("res://viewer/skill_zones.gd")
+const SkillStacks = preload("res://viewer/skill_stacks.gd")
 const ASKS_MOST := 6
 func _own(storage) -> Dictionary:
 	var out := {}
@@ -1298,6 +1305,7 @@ func _own(storage) -> Dictionary:
 	for k in RESOURCE_KINDS:
 		types[String(RESOURCE_KINDS[k]).to_lower()] = k
 	var keywords: Dictionary = storage.texts(SkillGains.KEYWORDS)
+	var heaps: Array = _stack_kinds(storage).keys()
 	for n in names:
 		for id in names[n]:
 			var raw := _labelled(storage.texts(id), "desc") if not out.has(id) else ""
@@ -1317,7 +1325,7 @@ func _own(storage) -> Dictionary:
 				var lines: Array = SkillGains.read(s, _shown, keywords, types)
 				for i in lines.size():
 					lines[i]["n"] = i
-				by.append({"lines": lines, "harmless": _rx("(?i)\\{(?:payload|dot):|of your damage").search(s) == null, "calls": SkillCalls.read(s, _shown), "zones": SkillZones.read(s, _shown), "triggers": _set_off(storage, id, s)})
+				by.append({"lines": lines, "harmless": _rx("(?i)\\{(?:payload|dot):|of your damage").search(s) == null, "calls": SkillCalls.read(s, _shown), "zones": SkillZones.read(s, _shown), "triggers": _set_off(storage, id, s), "stacks": SkillStacks.read(s, _shown, heaps, String(n))})
 			var who := []
 			if by.any(func(b): return b.calls.any(func(k): return not k.has("command"))):
 				var p = JSON.parse_string(storage.record_json(id))
@@ -1325,9 +1333,98 @@ func _own(storage) -> Dictionary:
 			if who.is_empty():
 				for b in by:
 					b.calls = []
-			if by.any(func(b): return b.harmless or not b.lines.is_empty() or not b.calls.is_empty() or not b.zones.is_empty() or not b.triggers.is_empty()):
-				out[id] = {"if": asks, "by": by, "who": who, "looks": SkillZones.looks(storage, id).merged({"fence": SkillZones.fence(storage, id)} if by.any(func(b): return b.zones.any(func(z): return z.holds)) else {}) if by.any(func(b): return not b.zones.is_empty()) else {}}
+			var adds := _adds(storage, id, String(n), by, keywords, types, heaps)
+			if by.any(func(b): return b.harmless or not b.lines.is_empty() or not b.calls.is_empty() or not b.zones.is_empty() or not b.triggers.is_empty() or _heaps(b.stacks)) or not adds.is_empty():
+				out[id] = {"mods": adds, "if": asks, "by": by, "who": who, "looks": SkillZones.looks(storage, id).merged({"fence": SkillZones.fence(storage, id)} if by.any(func(b): return b.zones.any(func(z): return z.holds)) else {}) if by.any(func(b): return not b.zones.is_empty()) else {}}
 	return out
+
+static func _heaps(k: Dictionary) -> bool:
+	return not (k.gives as Array).is_empty() or not (k.pays as Array).is_empty() or not (k.heap as Dictionary).is_empty() or not (k.more as Array).is_empty()
+
+
+# What the upgrades of a skill add by their own texts: [{mod (the hash of its name), lines (skill_gains.gd), stacks (skill_stacks.gd)}]. A number
+# that the record's blows, times or the skill's own lines ask for already counts there, by Mod.<name>, and is left out here.
+func _adds(storage, id: int, name: String, by: Array, keywords: Dictionary, types: Dictionary, heaps: Array) -> Array:
+	var out := []
+	var texts: Dictionary = storage.texts(id)
+	var p = null
+	var asked := {}
+	for k in texts:
+		var no := _rx("(?i)^Mod(\\d+)_Description$").search(String(k))
+		if no == null or String(texts[k]).contains("{if:"):
+			continue
+		var stacks := SkillStacks.read(String(texts[k]), _shown, heaps, name)
+		var lines: Array = SkillGains.read(String(texts[k]), _shown, keywords, types, name)
+		if lines.is_empty() and not _heaps(stacks):
+			continue
+		if p == null:
+			p = JSON.parse_string(storage.record_json(id))
+			if not (p is Dictionary):
+				return []
+			for b in by:
+				for l in b.lines:
+					_asks(p, String(l.get("f", "")), asked)
+			for x in p.get("arPayloads", []):
+				if x is Dictionary:
+					_asks(p, String((x.get("tDamage", {}) as Dictionary).get("tHitpointScalar", {}).get("formula", "")), asked)
+		var counted := func(f: String) -> bool:
+			var own := {}
+			for m in _rx("SF_\\d+").search_all(f):
+				own[m.get_string()] = true
+			return own.keys().any(func(x): return asked.has(x))
+		lines = lines.filter(func(l): return not counted.call(String(l.get("f", ""))))
+		for i in lines.size():
+			lines[i]["n"] = 100 + int(no.get_string(1)) * 20 + i
+		stacks.pays = (stacks.pays as Array).filter(func(x): return not counted.call(String(x.f)))
+		if lines.is_empty() and not _heaps(stacks):
+			continue
+		for mod in p.get("arMods", []):
+			if mod is Dictionary and int(mod.get("dwModId", -1)) == int(no.get_string(1)):
+				out.append({"mod": int(mod.get("szName", 0)) & 0xFFFFFFFF, "lines": lines, "stacks": stacks})
+	return out
+
+
+# The keywords that heap up: name, small letters -> what a stack is (skill_stacks.gd kind) and the power whose numbers it takes. First the text of
+# the buff of the power that bears the keyword's shown name, then the keyword's description made of a power's formulas (Keyword_<x>_DynamicDescription).
+func _stack_kinds(storage) -> Dictionary:
+	var out := {}
+	var words := {}       # the shown name -> the key of its texts
+	var powers := {}      # "Power_<name>", small letters -> its texts
+	var tags_ := {}
+	for e in storage.toc_entries(42):
+		if String(e.name) == "SkillTags":
+			tags_ = storage.texts(int(e.id))
+		elif String(e.name).begins_with("Power_"):
+			powers[String(e.name).trim_prefix("Power_").to_lower()] = int(e.id)
+	var sno := {}
+	for e in storage.toc_entries(29):
+		sno[String(e.name).to_lower()] = int(e.id)
+	for k in tags_:
+		if String(k).begins_with("Keyword_") and String(k).ends_with("_TagName") and tags_.has(String(k).trim_suffix("TagName") + "Description"):
+			words[GameText.plain(String(tags_[k]))] = String(k).trim_suffix("TagName")
+	for name in powers:
+		if not sno.has(name) or not (name.ends_with("_passive") or name.ends_with("_power") or name.ends_with("_actorpassive")):
+			continue
+		var texts: Dictionary = storage.texts(powers[name])
+		var word := GameText.plain(_labelled(texts, "name"))
+		if not words.has(word) or out.has(word.to_lower()):
+			continue
+		for t in texts:
+			if _rx("^Buff\\d+_Description$").search(String(t)) != null:
+				var got := SkillStacks.kind(String(texts[t]), _shown)
+				if not got.is_empty():
+					out[word.to_lower()] = got.merged({"power": sno[name]})
+					break
+	for word in words:
+		if out.has(word.to_lower()):
+			continue
+		var text := String(tags_.get(words[word] + "DynamicDescription", ""))
+		var from := _rx("PowerTag\\.(\\w+)\\.").search(text)
+		var got := SkillStacks.kind(text, _shown) if from != null and sno.has(from.get_string(1).to_lower()) else {}
+		if not got.is_empty():
+			out[word.to_lower()] = got.merged({"power": sno[from.get_string(1).to_lower()]})
+	return out
+
 
 # The powers a skill sets off (skill_calls.gd triggers), found by their shown names among its own class's.
 func _set_off(storage, power: int, s: String) -> Dictionary:
@@ -1350,7 +1447,7 @@ func _told(storage) -> Dictionary:
 	for e in storage.toc_entries(42):
 		if String(e.name) == "SkillTags":
 			var m := _rx("(?i)deal (\\d+(?:\\.\\d+)?)% reduced damage").search(String((storage.texts(int(e.id)) as Dictionary).get("Keyword_Weaken_Description", "")))
-			return {"weakened": float(m.get_string(1)) / 100.0} if m != null else {}
+			return {"weakened": float(m.get_string(1)) / 100.0 if m != null else 0.0, "stacks": _stack_kinds(storage)}
 	return {}
 
 # The actors named after the class of a power (its name's first word): where those a skill calls are looked for.

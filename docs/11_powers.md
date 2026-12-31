@@ -156,7 +156,7 @@ So effect groups are also the track format of in-game cutscenes: camera, animati
 - Read so in 34 of the 198 skills: speed of movement and of attack, damage, armour, resistance, reduction, block, dodge, critical chance, life, regeneration, resource, healing, barriers, Immune, Unstoppable, Unhindered, Stealth, "Life from being reduced below 1". What stands after "Passive:" holds while the skill is on the bar.
 - HYPOTHESIS: `eType` 5 of `tDamageShield` is a share of the whole life. A skill whose description names no `{payload:`, no `{dot:` and no "of your damage" does none (30 skills): the payloads of its record are its upgrades'. A barrier is used up before life, the one that ends first before the others. A pace "which decays over" its time does so evenly. Stealth ends, with all else that skill gave, when a skill that strikes is used.
 - OURS: the place, size and shade of the pictures over the bar and the barrier's number (`hud.gains_px`, `hud.gains_up`); healing over a time given evenly. `fight.skill_gains` puts it all off.
-- NOT COUNTED: the allies' part; the place an effect is bound to (it goes with him); Resolve, Ferocity, Fortify, Overpower, Shadowform, Volatility, Demonform; the texts of the tree's upgrades (their part in the formulas counts); Dark Shroud's shadows; Grizzly Rage's damage that grows with each blow; a sentence with a condition other than a hit or a spent resource.
+- NOT COUNTED: the allies' part; the place an effect is bound to (it goes with him); Shadowform, Volatility, Demonform; a sentence with a condition other than a hit or a spent resource.
 
 The check is `viewer/checks/check_skill_gains.gd` (`list` prints each skill's lines). Not seen in a window: the pictures.
 
@@ -197,6 +197,19 @@ The check is `viewer/checks/check_zones.gd` (`list`). Not seen in a window.
 **A wall round a place.** "a prison ... that surrounds the target area for {buffduration}" (Bone Prison): `skill_zones.gd` puts pieces of the skill's own actor on a ring, as many as its box is wide (`ptCollData.aabbCollision`, 3 m). OURS: `fight.prison_radius` 2.25 m (the record has `SF_5` and `SF_27` of that size, nothing says which is the ring); foes within stay within, the others stay out, the hero passes, the pieces are not broken.
 
 The check is `viewer/checks/check_recasts.gd`. Not seen in a window.
+
+**What a skill heaps up and spends.** `viewer/skill_stacks.gd` (`combat.stacks`) reads and keeps it, `stats.gd` `stack_kinds` and `_stacks_of` put the numbers in.
+
+- The keywords are in the string list `SkillTags` (`Keyword_<x>_TagName`): Resolve, Ferocity, Overpower. What a stack does is in the text of the power that bears the same shown name (`Buff<n>_Description`: "Armor increased by [{SF_0}\*100|%|] while active. Direct damage consumes a charge. Stores up to {SF_1} charges."), or in `Keyword_<x>_DynamicDescription`, which names a power's formulas. The time is the text's, else the `tDuration` of the buff whose `tMaxStackCount` is more than 1. Now: Resolve armour +25 % while there is one, 8 at most, a direct blow takes one; Ferocity attack speed +5 % each, 4, 4 s; Overpower damage +15 % each, 4, 4 s.
+- Who gives and who spends is in the descriptions of the skills and of their upgrades: "grants [SF_33] stacks of Overpower", "every n seconds", "overfills your Overpower by n" (past the most), "consumes {SF_50} Overpower stack to ... damage by [x%]", "[x%] increased damage per stack of Ferocity".
+- Fortify is a store of life: "Fortifies you for [x%] of your Maximum Life"; it heals him while he is hurt.
+- A skill's own: Dark Shroud ("up to {SF_0} protective shadows", resistance by the shadow, the reduction at the full number, one gone with each direct blow) and Grizzly Rage ("[5%] (max. [150%]) each time you take or deal damage"), read by the form of the sentence, not by the skill.
+- The upgrades of the tree: `Mod<n>_Description` belongs to `arMods[].dwModId` n and counts when it is bought. What it gives the hero is read as the skill's own text is; "Rend gains [x%] increased Cast Speed" is that skill's alone, always. A number that the payloads or the skill's own lines ask for already counts there (`Mod.<name>` in the formulas) and is left out.
+- HYPOTHESIS: a new stack begins the time of all anew; "grants Resolve" without a number is one; Fortify holds no more than the whole life; a barrier that takes all of a blow does not save the stack.
+- OURS: `fight.fortify_heals`, 5 % of life a second (the text says only "drained to heal you over time"). `fight.stacks` puts it all off.
+- NOT COUNTED: Shadowform, Volatility, Demonform; the least and the greatest number raised; Dark Shroud's shadows that give Energy instead, or burst; a bonus that wears off with each hit (Lightning Spear); sentences with Lucky Hit, "for each enemy", "3rd attack", a freeze, a block; what an upgrade does to a skill's shape, size or number of missiles, but for what the formulas hold.
+
+The check is `viewer/checks/check_stacks.gd`. Not seen in a window: the pictures over the bar with their numbers.
 
 ## PW7. Reader
 
