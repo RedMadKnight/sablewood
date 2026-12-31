@@ -930,6 +930,7 @@
 	"world.townsfolk_at_marker": {"value": 0.5, "min": 0.05, "max": 5, "step": 0.05, "text": "Mieszkańcy: najwyżej ile metrów od znacznika stoi osoba, żeby przyjęła jego pozę."},
 	"load.route_steps": {"value": 16, "min": 2, "max": 200, "step": 1, "text": "Wczytywanie: w ilu punktach drogi start–cel sprawdzany jest zasięg każdego kafla świata."},
 	"world.mask_seam_depth": {"value": 4.0, "min": 0, "max": 16, "step": 0.5, "text": "Lochy: szerokość (m) pasa otwieranego wzdłuż styku dwóch kafli, których przejścia nie leżą naprzeciw siebie; 0 wyłącza."},
+	"anim.blend_by_files": {"value": true, "text": "Animacje: ile trwa przejście z jednej do drugiej, mówi rekord animacji; wyłączone: nasze stałe czasy (0,05-0,2 s)."},
 	"world.server_lays": {"value": true, "text": "Świat: rzeczy, które w grze stawia serwer (podłoga ostatniej areny), są kładzione według pliku server_lays.json. Działa od następnego uruchomienia."},
 	"world.mask_yields": {"value": true, "text": "Mapa: gdy tylko ciemne miejsce na minimapie odcina bohatera od celu zadania, przejście w tym miejscu otwiera się (do wyjścia ze świata)."},
 	"world.mask_yield_most": {"value": 16.0, "min": 1, "max": 100, "step": 1, "text": "Mapa: najdłuższy ciemny odcinek (m), który tak się otwiera."},

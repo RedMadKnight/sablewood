@@ -3275,6 +3275,8 @@ Dictionary SwStorage::animation_clip(int id, int appearance, int permutation) {
 		d["name"] = S(clip.name);
 		d["fps"] = clip.fps;
 		d["loop"] = clip.loop;
+		d["blend"] = clip.blend;
+		d["blend_out"] = clip.blend_out;
 		d["keys"] = int64_t(clip.times.size());
 		d["length"] = clip.times.empty() ? 0.0 : double(clip.times.back());
 		d["permutations"] = int64_t(anim.permutations.size());

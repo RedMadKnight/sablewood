@@ -32,6 +32,7 @@
 # strike), which works on ambient.gd's actor entries and on the hero's life.
 extends RefCounted
 
+const ClipAnim = preload("res://viewer/clip_anim.gd")
 const Stats = preload("res://viewer/stats.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 const PowerEvents = preload("res://viewer/power_events.gd")
@@ -1660,7 +1661,7 @@ func react(a: Dictionary) -> void:
 	# stops him is his stagger (stagger.gd).
 	var firm := int(monster(int(a.get("actor", -1))).get("rarity", 0)) == stats.RANK_BOSS and not Rules.flag("fight.boss_reels", false)
 	if player != null and player.has_animation("hit") and not firm:
-		player.play("hit", 0.05)
+		player.play("hit", ClipAnim.blend(player, "hit", 0.05))
 		player.seek(0.0, true)
 		var known = _known_of(int(a.get("actor", -1)))
 		var t := float(known.free) if known != null and float(known.free) > 0.0 else HIT_CLIP_MOST
@@ -2008,7 +2009,7 @@ func tick(dt: float) -> void:
 					var steps: Array = atk.get("steps", [])
 					var slot := step_slot(String(atk.get("slot", "attack")), steps, 0)
 					if player.has_animation(slot):
-						player.play(slot, 0.08)
+						player.play(slot, ClipAnim.blend(player, slot, 0.08))
 						player.seek(0.0, true)
 						if steps.is_empty():
 							length = player.get_animation(slot).length
@@ -2061,7 +2062,7 @@ func _next_step(a: Dictionary, f: Dictionary, dt: float) -> void:
 	while not steps.is_empty() and float(f.since) >= float(steps[0][0]):
 		var slot: String = steps.pop_front()[1]
 		if (a.player as AnimationPlayer).has_animation(slot):
-			(a.player as AnimationPlayer).play(slot, 0.08)
+			(a.player as AnimationPlayer).play(slot, ClipAnim.blend(a.player, slot, 0.08))
 			(a.player as AnimationPlayer).seek(0.0, true)
 
 

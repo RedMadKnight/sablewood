@@ -232,6 +232,7 @@ Animation Animation::from_record(int32_t id, const std::string &name, const Valu
 		Permutation p;
 		p.id = uint32_t(num(pv, "uID")), p.flags = uint32_t(num(pv, "dwFlags"));
 		p.fps = flt(pv, "flFrameRate", 30.f), p.keyframes = int32_t(num(pv, "nKeyframeCount")), p.weight = uint32_t(num(pv, "dwWeight"));
+		p.blend = flt(pv, "dwBlendTime", 0.f), p.blend_out = flt(pv, "flBlendOutOverrideTime", -1.f);
 		auto &vel = arr(pv, "wvAvgVel");
 		for (size_t k = 0; k < 3 && k < vel.items.size(); ++k) p.avg_velocity[k] = float(vel.items[k].num);
 		auto &pd = arr(pv, "ptPayloadData");
@@ -282,6 +283,7 @@ Clip make_clip(const Animation &anim, size_t permutation, const Appearance &a) {
 	if (permutation >= anim.permutations.size()) return c;
 	const Permutation &p = anim.permutations[permutation];
 	c.fps = p.fps > 0 ? p.fps : 30;
+	c.blend = p.blend, c.blend_out = p.blend_out;
 	auto bind = bind_bones(p, a);
 	int32_t frames = std::max(p.keyframes, 1);
 	for (int32_t f = 0; f < frames; ++f) c.times.push_back(float(f) / c.fps);

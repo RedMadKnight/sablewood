@@ -104,7 +104,7 @@ func _play(name: String) -> void:
 	if name == "idle":
 		name = _stands
 	if player != null and player.has_animation(name) and player.current_animation != name:
-		player.play(name, 0.15)
+		player.play(name, ClipAnim.blend(player, name, 0.15))
 
 
 # A click at a viewport position: the ground point under it, then a path there.
@@ -672,7 +672,7 @@ func evade(dir: Vector3) -> bool:
 	_haste = float(now.faster)
 	_haste_for = float(now.faster_for)
 	if player != null and player.has_animation("evade"):
-		player.play("evade", 0.08)
+		player.play("evade", ClipAnim.blend(player, "evade", 0.08))
 		player.seek(0.0, true)
 	print("hero: evades towards %s, %d of %d left, the next in %.1f s" % [dir.normalized().snapped(Vector3.ONE * 0.01), int(now.most) - evade_spent, int(now.most), evade_wait])
 	return true
@@ -857,7 +857,7 @@ func attack(use := {}, clip := "attack", at := {}) -> bool:
 		clip = "attack"   # ours: a power with no clip of its own in the sets held swings as the basic attack
 	if player != null and player.has_animation(clip):
 		length = player.get_animation(clip).length
-		player.play(clip, 0.08, speed)
+		player.play(clip, ClipAnim.blend(player, clip, 0.08), speed)
 		player.seek(0.0, true)
 	attacking = length / speed
 	_swing = {"t": 0.0, "speed": speed}

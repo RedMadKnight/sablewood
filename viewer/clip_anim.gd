@@ -2,8 +2,10 @@
 # `skeleton` (a node under `root`). Shared by the model viewer and the scene viewer.
 extends RefCounted
 
+const Rules = preload("res://viewer/rules.gd")
+
 # Marks of what is kept on disk (game.gd kept_as) by all who read clips and the keys of an actor's clips:
-const CLIP_FORM := "1"      # raised when SwStorage.animation_clip gives a clip another way
+const CLIP_FORM := "3"      # raised when SwStorage.animation_clip gives a clip another way
 const KEYS_FORM := "4"      # raised when SwStorage.actor_animations gives an actor other clips (2: a prefab foe with nothing at its middle)
 
 
@@ -37,9 +39,24 @@ static func shapes_of(root: Node) -> Dictionary:
 # the two against each other).
 static var native := ClassDB.class_exists("SwClip")
 static func build_for(clip: Dictionary, skel_path: NodePath, bones: Dictionary, shapes := {}) -> Array:
-	if native:
-		return ClassDB.class_call_static("SwClip", "animation", clip, skel_path, bones, shapes)
-	return build_by_script(clip, skel_path, bones, shapes)
+	var out: Array = ClassDB.class_call_static("SwClip", "animation", clip, skel_path, bones, shapes) if native else build_by_script(clip, skel_path, bones, shapes)
+	if clip.has("blend"):
+		(out[0] as Animation).set_meta("blend", Vector2(clip.blend, clip.get("blend_out", -1.0)))
+	return out
+
+
+# How long the clip `name` takes to come in over the one that plays (docs/08 M8): AnimPermutation.dwBlendTime of the one that
+# comes. HYPOTHESIS: a flBlendOutOverrideTime over 0 of the one that goes stands before it. `other`: where the record is not known.
+static func blend(player: AnimationPlayer, name: String, other: float) -> float:
+	if not Rules.flag("anim.blend_by_files", true) or not player.has_animation(name):
+		return other
+	var now := player.current_animation
+	if now != "" and now != name and player.has_animation(now):
+		var goes: Vector2 = player.get_animation(now).get_meta("blend", Vector2(-1, -1))
+		if goes.y > 0.0:
+			return goes.y
+	var comes: Vector2 = player.get_animation(name).get_meta("blend", Vector2(-1, -1))
+	return comes.x if comes.x >= 0.0 else other
 
 
 # A clip as it is kept in memory: what stands still in it said once (sw_clip.h compact), which build_for takes too.

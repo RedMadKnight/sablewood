@@ -11,6 +11,7 @@ extends Node
 # Not done: they say nothing on the way: which lines a quest has for it is known, not when
 # they are said (docs/11_conversations.md CV9).
 
+const ClipAnim = preload("res://viewer/clip_anim.gd")
 const Reach = preload("res://viewer/reach.gd")
 const Rules = preload("res://viewer/rules.gd")
 const Townsfolk = preload("res://viewer/townsfolk.gd")
@@ -285,7 +286,7 @@ func _fights(view, f: Dictionary, about = null) -> bool:
 	if Vector2(to.x, to.y).length() > 1e-3:
 		view.ambient._face(a, Vector3(to.x, to.y, 0).normalized())
 	player.speed_scale = 1.0
-	player.play(String(b.slot), 0.08)
+	player.play(String(b.slot), ClipAnim.blend(player, String(b.slot), 0.08))
 	player.seek(0.0, true)
 	var length := player.get_animation(String(b.slot)).length
 	f["swings_till"] = now + (float(b.recover) if float(b.recover) > 0.0 else length) + Rules.num("fight.attack_rest", 1.0) * randf_range(0.5, 1.5)

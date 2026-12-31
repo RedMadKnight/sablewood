@@ -99,6 +99,23 @@ func _init() -> void:
 	kept = 0
 	_say(_same(full, ClipAnim.build_by_script(small, ^"S", {"a": true, "b": true})[0]) == "", "the script lays the compact clip too")
 	_say((small.tracks[0].translation as PackedFloat32Array).size() == 3 and (small.tracks[1].translation as PackedFloat32Array).size() == 180 and (calm.tracks[0].translation as PackedFloat32Array).size() == 180, "what stands still is said once")
+	# M8: how long a clip takes to come in is its own, unless the one that goes says how long it takes to go
+	var lib := AnimationLibrary.new()
+	for c in [["still", 0.133, -1.0], ["blow", 0.05, 0.3], ["old", null, null]]:
+		var of_it := calm.duplicate()
+		if c[1] != null:
+			of_it.merge({"blend": c[1], "blend_out": c[2]})
+		lib.add_animation(c[0], ClipAnim.build_for(ClipAnim.compact(of_it), ^"S", {"a": true, "b": true})[0])
+	var p := AnimationPlayer.new()
+	root.add_child(p)
+	p.add_animation_library("", lib)
+	var into := [ClipAnim.blend(p, "blow", 0.9), ClipAnim.blend(p, "old", 0.9)]
+	p.play("still")
+	into.append(ClipAnim.blend(p, "blow", 0.9))
+	p.play("blow")
+	into.append(ClipAnim.blend(p, "still", 0.9))
+	_say(into.size() == 4 and is_equal_approx(into[0], 0.05) and is_equal_approx(into[1], 0.9) and is_equal_approx(into[2], 0.05) and is_equal_approx(into[3], 0.3),
+		"the seconds from one clip to the next are the records': %s" % [into])
 	print("check: by the script %.1f ms, by the library %.1f ms" % ms)
 	print("check_clips: %d failed" % failed)
 	quit(1 if failed > 0 else 0)

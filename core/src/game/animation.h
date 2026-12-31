@@ -49,6 +49,7 @@ struct Permutation {
 	float fps = 30;
 	int32_t keyframes = 0;       // nKeyframeCount; duration = (keyframes - 1) / fps
 	uint32_t weight = 0;
+	float blend = 0, blend_out = -1;   // 10 M8: dwBlendTime, flBlendOutOverrideTime: seconds; blend_out < 0: none
 	std::array<float, 3> avg_velocity{0, 0, 0};
 	std::vector<uint32_t> bone_hashes;  // bind against Bone::hash
 	std::vector<AnimCurve> translation, rotation, scale;  // by bone, beside bone_hashes
@@ -100,6 +101,7 @@ struct Clip {
 	std::string name;
 	float fps = 30;
 	bool loop = false;
+	float blend = 0, blend_out = -1;   // Permutation's
 	std::vector<float> times;  // seconds, one per key
 	std::vector<ClipTrack> tracks;
 	std::array<float, 3> velocity{0, 0, 0};          // wvAvgVel

@@ -1853,7 +1853,7 @@ func _play(a: Dictionary, name: String) -> void:
 	if name == "walk" and p != null and p.has_animation(String(a.get("gait", "walk"))):
 		name = a.get("gait", "walk")      # one who goes with the hero runs or sprints (followers.gd _pace)
 	if p != null and p.has_animation(name) and p.current_animation != name:
-		p.play(name, 0.2)
+		p.play(name, ClipAnim.blend(p, name, 0.2))
 
 
 func _pick_goal(a: Dictionary) -> void:

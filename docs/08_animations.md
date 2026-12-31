@@ -132,12 +132,20 @@ The mesh follows without tearing.
 
 On Godot 4.7.2: 15 checks, 0 failed.
 
+## M8. From one clip to the next
+
+`AnimPermutation.dwBlendTime` is a float, by its size seconds: in 360 permutations of 300 animations 0.133 stands 215 times
+(4 frames of 30), 0 79 times, the rest between 0.05 and 0.3. We take it as the time the clip needs to come in over the one
+that plays. `flBlendOutOverrideTime` is -1 on 217 of them and 0 on 72; over 0 (0.1 to 0.4) we take it as how long that clip
+needs to go, before the next one's own time. HYPOTHESIS, by the names. `eBlendCurve` (1 on 44) is not read: Godot blends
+linearly. `ClipAnim.blend`; the rule `anim.blend_by_files` puts back our fixed times (0.05 to 0.2 s).
+
 ## Not done yet
 
 - Root motion in the viewer is applied (`viewer/models.gd`, M4): while a clip plays, the model
   rotates by `facing_yaw` and translates by `root_offset` (model +X forward, applied after the
   turn). The offset/yaw are interpolated per key. Not verified visually (headless screenshot has
   no renderer), so the axis convention is our reading.
-- Blending between clips, permutation choice by weight, contact and interrupt frames, effect groups.
+- Permutation choice by weight, contact and interrupt frames, effect groups.
 - Animation sets (which clip an actor plays for walk, attack and so on) and animation trees.
 - Cloth and attachments (the rest of S6).
