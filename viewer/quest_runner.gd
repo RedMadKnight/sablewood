@@ -733,6 +733,11 @@ func _find_target(uid: int, led_to) -> void:
 	for pick in [[true, true], [false, true], [true, false], [false, false]]:
 		if target_key != "":
 			break
+		if not pick[1]:      # (before what is done with: 589546 phase 158, the lotus picked, the maggots' nest still to be found)
+			target = _small_place(uid)
+			if target != Vector3.INF:
+				target_world = world
+				break
 		for cs in phases[uid].get("arCallbackSets", []):
 			if (not (cs.get("ptLink", []) as Array).is_empty()) != pick[0] or target_key != "":
 				continue
@@ -761,7 +766,7 @@ func _find_target(uid: int, led_to) -> void:
 	# volume where the loaded world has one; an objective at a marker of the world left for this
 	# one is reached through the way out (prologue.gd)
 	_outer_target = false
-	if target_key == "":
+	if target_key == "" and target == Vector3.INF:
 		var pm := _placed_for(uid)
 		if not pm.is_empty():
 			target = pm.position
@@ -1967,7 +1972,12 @@ static func is_called(phase: Dictionary, uid: int, had: Dictionary) -> bool:
 # (21 HYPOTHESIS: the same for a quest's own item; its one use that leads on is the lotus to be gathered, 589546 phase 158)
 const ITEM_HAD := [18, 21]
 func _hand_items() -> void:
-	for cs in phases[current].get("arCallbackSets", []):
+	# (an item of a set that leads nowhere on is another's to give where one that leads on waits for an item too: 589546 phase
+	# 158, the lotus picked gave the ichor of the maggots' queen as well)
+	var sets: Array = phases[current].get("arCallbackSets", [])
+	var on := sets.filter(func(cs): return not (cs.get("ptLink", []) as Array).is_empty() and cs.get("arCallbacks", []).any(func(cb):
+		return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in ITEM_HAD))
+	for cs in on if not on.is_empty() else sets:
 		for cb in cs.get("arCallbacks", []):
 			if not (int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in ITEM_HAD) or int(counts.get(int(cb.dwUID), 0)) > 0:
 				continue
@@ -2738,6 +2748,8 @@ func world_refused(w: int) -> void:
 
 ## The hero stands in world `w` now (the prologue loaded it): event 49.
 func entered_world(w: int) -> void:
+	if w != world:
+		_small_at = {}
 	world = w
 	_foes_gone = {}
 	print("quest: the hero entered world %d" % w)
@@ -2761,18 +2773,24 @@ func area_changed(left: Array, entered: Array, areas_of := Callable()) -> void:
 
 ## The small quest `small` stands at `at`, its own marker: a phase that waits for its end and names no marker leads there.
 func small_stands(small: int, at: Vector3) -> void:
-	if target_key != "" or not phases.has(current):
-		return
-	for cs in phases[current].get("arCallbackSets", []):
+	_small_at[small] = at
+	if phases.has(current) and _small_place(current) != Vector3.INF:
+		_find_target(current, _led_now)
+
+
+var _small_at := {}      # small quest -> where it stands in this world
+# Where a small quest stands whose end (event 41) the phase still waits for; INF: none.
+func _small_place(uid: int) -> Vector3:
+	for cs in phases[uid].get("arCallbackSets", []) if not _small_at.is_empty() else []:
 		for cb in cs.get("arCallbacks", []):
 			var mm: Dictionary = cb.get("tScriptMessageMap", {})
-			for f in (mm.get("arEventFilters", []) if int(mm.get("eEventType", -1)) == 41 else []):
+			if int(mm.get("eEventType", -1)) != 41 or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
+				continue
+			for f in mm.get("arEventFilters", []):
 				for pf in f.get("pMessageFilter", []):
-					if pf is Dictionary and pf.has("snoQuest") and _sno(pf.snoQuest) == small:
-						_target_kept = false
-						target = at
-						target_world = world
-						return
+					if pf is Dictionary and pf.has("snoQuest") and _small_at.has(_sno(pf.snoQuest)):
+						return _small_at[_sno(pf.snoQuest)]
+	return Vector3.INF
 
 
 ## The level areas whose volumes the tiles of this world hold; null in a world of a fixed layout.

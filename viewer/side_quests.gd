@@ -253,7 +253,11 @@ func _hand_to(s) -> void:
 	s.inventory = main.inventory
 	s.items = main.items
 	s._hand_items()
-	(func(): if is_instance_valid(s) and s.current >= 0: s._items_had()).call_deferred()
+	(func():
+		if is_instance_valid(s) and s.current >= 0:
+			s._items_had()
+		if is_instance_valid(main) and main.current >= 0:      # (the main one counts it for its own list)
+			main._items_had()).call_deferred()
 
 
 # The hero used an actor (hero.gd): event 32 for the small quests.

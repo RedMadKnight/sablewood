@@ -231,6 +231,22 @@ func _run() -> void:
 	await _frames(4)
 	ok(p[0].inventory.bag.size() == 1 and p[0].current == 1 and 202 in p[0].book.done, "a small quest's foe falls, the item it waits for is in the bag, and it ends")
 
+	print("the goal, and whose item it is")
+	store.records[605] = {"tMarkerSet": [{"nID": 9}]}
+	var at_flower: Dictionary = cb(32, [flt("MarkerHandle", {"tMarkerHandle": {"snoMarkerSet": {"sno": 605}, "nID": 9}})])
+	store.records[203] = quest([phase(0, 6, [way([says("wait")])])])
+	store.records[103] = quest([phase(0, 2, [way([done_of(203), cb(18, [flt("Item", {"snoItem": {"sno": 56}})])], 1), way([at_flower]), way([cb(18, what)])]), phase(1, 4, [way([says("never")])])])
+	p = await _play(store, 103, {"605:9": {"position": Vector3(5, 0, 0), "sno": 9, "name": "Lotus"}})
+	r = p[0]
+	ok(r.target == Vector3(5, 0, 0), "first the flower at its marker")
+	r.counts[int(at_flower.dwUID)] = 1
+	r.small_stands(203, Vector3(70, 0, 0))
+	ok(r.target == Vector3(70, 0, 0), "the flower picked, the goal is where the small quest stands")
+	r.items = Rolls.new()
+	r.inventory = Bag.new()
+	r._hand_items()
+	ok(r.inventory.bag.size() == 1 and int(r.inventory.bag[0].sno) == 56, "only the item of the set that leads on is handed over")
+
 	print("completed before")
 	p = await _play(store, 100, {}, {"done": [300], "active": [], "tracked": -1})
 	ok(p[0].current == 11, "a completed quest is told of at once, by its own number")
