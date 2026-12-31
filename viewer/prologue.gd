@@ -70,6 +70,7 @@ var _hero_numbers := Callable()   # counts the hero's numbers anew (level, thing
 var fight_look := ""             # --fight-look=<folder>[,<monster>]: checks/fight_look.gd
 var fight_low_life := 1.0        # --hero-life=<n>: the life that run leaves the hero after his first kill
 var loot = null   # loot.gd: what kills leave
+var ground = null # ground_loot.gd: what of it lies on the ground
 var skill_tip = null   # ui_skill_tip.gd: a skill's tooltip, in the tree and on the bar
 var skills = null   # skills.gd: the skills learned and the bar, the save part "skills"
 var vendors = null
@@ -118,6 +119,7 @@ var stage: Control = null      # the IGC's stage world (10 M18)
 # and hands the others' objects over as they are made.
 const SaveGame = preload("res://viewer/save_game.gd")
 const Loot = preload("res://viewer/loot.gd")
+const GroundLoot = preload("res://viewer/ground_loot.gd")
 const SkillsScript = preload("res://viewer/skills.gd")
 const SkillTip = preload("res://viewer/ui_skill_tip.gd")
 var played_igcs := []          # the cutscenes played (effect group SNOs): a continued game does not play them again
@@ -1146,6 +1148,14 @@ func _setup_things() -> void:
 	item_sound.clip_sound_of = func(): return view.get("clip_sound") if view != null else null
 	item_sound.fight_of = func(): return view.get("combat") if view != null else null
 	item_sound.setup(Game.storage, inventory, bag, null, loot)
+	if loot != null:
+		ground = GroundLoot.new()
+		add_child(ground)
+		ground.inventory = inventory
+		ground.item_sound = item_sound
+		ground.alone = bot != null
+		loot.ground = ground
+		ground.taken.connect(func(what): loot.given_items += 1; loot.dropped.emit(int(what.actor), 0, what.item))
 	inventory.socketed.connect(func(_thing, gem, put): item_sound.act(gem, "socket" if put else "unsocket"))
 	if dress_check != "":
 		InventoryLook.check_in_play(self, Game.storage, int(view.play_actor), inventory, items, Game.run, bag, dress_check)
@@ -2205,6 +2215,11 @@ func _process(_dt: float) -> void:
 	_world_watch(_dt)
 	_weather_turns(_dt)
 	_devices_tick(_dt)
+	if ground != null and view != null and is_instance_valid(view.get("ambient")) and view.get("combat") != null:
+		ground.ambient = view.ambient
+		ground.combat = view.combat
+		view.ambient.ground = ground
+		ground.tick(_dt, view.get("hero"))
 	if vendors != null:
 		vendors.tick(_dt)   # the clock the shops' goods change by
 		# What the first shop reads (the list of items by type, the pools, a thing of each kind
@@ -3222,6 +3237,8 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and not _left:
 		if loot != null:
 			loot.settle()        # what kills still have to leave goes into the last save
+			if ground != null and is_instance_valid(ground):
+				ground.take_all()
 		_devices_settle()
 		_autosave("quit")
 		_left = true
@@ -3231,6 +3248,8 @@ func _exit_tree() -> void:
 	if not _left:
 		if loot != null:
 			loot.settle()
+			if ground != null and is_instance_valid(ground):
+				ground.take_all()
 		_devices_settle()
 		_autosave("leaving")   # to the menu, or the run ends
 	SaveGame.close()

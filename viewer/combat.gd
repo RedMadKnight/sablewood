@@ -1545,7 +1545,8 @@ func _look(dt: float) -> void:
 			if a.has("states") and States.stunned(a):
 				_stand(a)
 			bodies.append([a, a.node, int(a.get("actor", -1)), false, float(a.get("radius", 0.45))])
-	looks.tick(ambient, also_seen + bodies + missiles.bodies(), dt)
+	var fallen: Array = ambient.ground.bodies() if "ground" in ambient and ambient.ground != null and is_instance_valid(ambient.ground) else []
+	looks.tick(ambient, also_seen + bodies + missiles.bodies() + fallen, dt)
 	_expect_in -= dt
 	if _expect_in <= 0.0:
 		_expect_in = 1.0
