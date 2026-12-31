@@ -10,7 +10,7 @@
 #     (ActorDefinition.ptMonsterData[0].snoFootsteps, a mount's)
 #   the clips' TriggerEventFootstep .eFootstepSide (1 left, 2 right: HYPOTHESIS, by the names of the groups they start in)
 # OURS: the foot is steps.side_way m beside the body's middle (the event's tHardpointLink is not used), how many steps are
-# seen at once (steps.looks_most), how near the hero (steps.looks_near), how long one is kept (steps.looks_seconds) and how
+# seen at once (steps.looks_most), how near the hero (steps.looks_near), how long one is kept (steps.looks_seconds: 20 s, as the prints' tSystemDuration in 183572 says) and how
 # many steps a residual print follows for (steps.residual).
 extends RefCounted
 
@@ -118,11 +118,15 @@ func groups_of(node_id: int, actor: int, side: int, surface: int) -> Array:
 
 ## A foot of `node` (in ambient's frame) comes down on `surface`.
 func step(view: Node, ambient: Node, node: Node3D, actor: int, side: int, surface: int, hero_at: Vector3) -> void:
-	if not Rules.flag("steps.looks", true) or _steps.size() >= Rules.whole("steps.looks_most", 8) or node.position.distance_to(hero_at) > Rules.num("steps.looks_near", 18.0):
+	if not Rules.flag("steps.looks", true) or node.position.distance_to(hero_at) > Rules.num("steps.looks_near", 18.0):
 		return
 	var all := groups_of(node.get_instance_id(), actor, side, surface)
 	if all.is_empty():
 		return
+	while not _steps.is_empty() and _steps.size() >= maxi(1, Rules.whole("steps.looks_most", 20)):      # the oldest gives way
+		var old: Dictionary = _steps.pop_front()
+		if is_instance_valid(old.node):
+			(old.node as Node).queue_free()
 	var to := (node.basis.x * Vector3(1, 1, 0)).normalized()
 	var at := node.position + Vector3(-to.y, to.x, 0) * Rules.num("steps.side_way", 0.12) * (1.0 if side != 2 else -1.0)
 	var foot := Node3D.new()
@@ -135,7 +139,7 @@ func step(view: Node, ambient: Node, node: Node3D, actor: int, side: int, surfac
 			shows["fx%d" % int(g)] = {"left": INF, "clip": false}
 		elif view != null and view.has_method("spawn_particle"):
 			view.spawn_particle(-int(g), Vector3.ZERO, foot)
-	_steps.append({"node": foot, "on": {"shows": shows}, "left": Rules.num("steps.looks_seconds", 3.0)})
+	_steps.append({"node": foot, "on": {"shows": shows}, "left": Rules.num("steps.looks_seconds", 20.0)})
 
 
 ## Those seen now, as state_looks.gd shows them.
