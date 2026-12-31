@@ -72,6 +72,15 @@ func end(stats, key: String) -> void:
 		_tell(stats)
 
 
+## All whose key begins so (hero_guard.gd: "skill:<power>:").
+func end_all(stats, start: String) -> void:
+	var gone := _own.keys().filter(func(k): return String(k).begins_with(start))
+	for k in gone:
+		_own.erase(k)
+	if not gone.is_empty():
+		_tell(stats)
+
+
 # True when the stacks are not what they were.
 func _start(to: Dictionary, key: String, lines: Array, times: int, basic: Dictionary, why: String, on_foe: bool) -> bool:
 	var first: Dictionary = lines[0]
@@ -133,7 +142,7 @@ func tick(stats, dt: float) -> void:
 		for l in stats.timed:
 			worn["%d:%d" % [int(l.id), int(l.s)]] = true
 		for key in _own.keys():
-			if not worn.has(key) and not String(key).begins_with("rune:"):
+			if not worn.has(key) and not String(key).begins_with("rune:") and not String(key).begins_with("skill:"):
 				_own.erase(key)
 				changed = true
 	for key in _own.keys():

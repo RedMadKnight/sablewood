@@ -1109,6 +1109,8 @@ static func _tags_of(p: Dictionary) -> Array:
 #   "gives"         what it gives back, by its description (power_lines.gd gains): [{type, v, per}]. HYPOTHESIS:
 #                   PowerFinalizedAttackSpeed in such a number is 1, the clip's own speed
 #   "lays"          what its blow leaves on the foe (_lays_of)
+#   "own"           what it gives the hero himself (_own_of), "sign": the picture of that while it lasts
+#   "harmless"      its description tells of no damage (power_lines.gd _own): its use strikes nobody, whatever "scalar" says
 #   "move"          how it carries the hero (hero_moves.gd read), {} for one that does not
 #   "cast"          snoCastingEffectGroup; "damage_type": eDamageType; "learned": bMustBeLearned
 #   "tags"          the hashes of tPrimaryTag and arSkillTags (rows of the table SkillTags: Bash has
@@ -1279,6 +1281,10 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 			if every != null:
 				(out.gives as Array).back()["every"] = maxi(1, int(every))
 	out["lays"] = _lays_of(p, PowerLines.lays(storage).get(sno, []), rank)
+	var says := _said_of(p, PowerLines.own(storage).get(sno, {}), rank)
+	out["own"] = _own_of(p, says.lines, rank)
+	out["harmless"] = says.harmless
+	out["sign"] = _sign_of(p, says.lines)
 	out["move"] = HeroMoves.read(p, func(text: String): return formula_value(p, text, 0, rank))      # whether it carries him
 	out["controls"] = States.words_of(p, func(text: String): return formula_value(p, text, 0, rank))
 	out["second"] = second_of(c)
@@ -1382,6 +1388,78 @@ func _lays_of(p: Dictionary, said: Array, rank: int) -> Array:
 		if whole:
 			out.append(one)
 	return out
+
+
+# What the description says under the conditions that hold now (power_lines.gd _own): {"lines", "harmless"}.
+func _said_of(p: Dictionary, told_of: Dictionary, rank: int) -> Dictionary:
+	if told_of.is_empty():
+		return {"lines": [], "harmless": false}
+	var bits := 0
+	for i in (told_of["if"] as Array).size():
+		var v = formula_value(p, String(told_of["if"][i]), 0, rank, {"attributes": 0.0})
+		if v != null and float(v) != 0.0:
+			bits |= 1 << i
+	return told_of.by[bits]
+
+
+# What the skill gives the hero (skill_gains.gd), with the record's numbers: the lines of its text whose numbers come out, with
+# "v" and "seconds" worked out, "stacks" and "total" of one that adds up. A buff's tDamageShield counts when its eType is 5
+# (SHARE_OF_LIFE: "of your Maximum Life"). An "x%" of 0 or less gives nothing.
+const SHARE_OF_LIFE := 5
+func _own_of(p: Dictionary, said: Array, rank: int) -> Array:
+	var out := []
+	var buffs := {}
+	for b in p.get("arBuffs", []):
+		if b is Dictionary:
+			buffs[int(b.get("dwID", 0)) & 0xFFFFFFFF] = b
+	var value := func(text: String):
+		if text.begins_with("@"):
+			text = String((buffs.get(int(text.substr(1)), {}) as Dictionary).get("tDuration", {}).get("formula", ""))
+		return formula_value(p, text, 0, rank, {"attributes": 0.0}) if text != "" else null
+	for l in said:
+		var one: Dictionary = l.duplicate()
+		var whole := true
+		if l.has("shield"):
+			var d: Dictionary = (buffs.get(int(l.shield), {}) as Dictionary).get("tDamageShield", {})
+			var much = value.call(String((d.get("tHitpointScalar", {}) as Dictionary).get("formula", ""))) if int(d.get("eType", 0)) == SHARE_OF_LIFE else null
+			whole = much != null
+			one["v"] = float(much) if whole else 0.0
+		elif l.has("f"):
+			var v = value.call(String(l.f))
+			whole = v != null and float(v) > 0.0
+			one["v"] = float(v) if whole else 0.0
+		one["seconds"] = 0.0
+		if String(l.get("seconds", "")) != "":
+			var lasts = value.call(String(l.seconds))
+			whole = whole and lasts != null
+			one["seconds"] = float(lasts) if lasts != null else 0.0
+		if l.has("every"):
+			var each = value.call(String(l.every))
+			whole = whole and each != null and float(each) > 0.0
+			one["every"] = float(each) if each != null else 0.0
+		one.erase("total")
+		one["stacks"] = 1
+		if l.has("most"):
+			var most = value.call(String(l.most))
+			whole = whole and most != null
+			if whole and l.get("total", false):
+				one["total"] = float(most)
+			one["stacks"] = maxi(1, ceili(float(most) / float(one.v) - 0.001) if one.has("total") else roundi(float(most))) if whole else 1
+		if whole:
+			out.append(one)
+	return out
+
+
+# The picture of what runs (arBuffs[].hIcon): the first buff shown in the interface that lasts as long as one of `own`;
+# 0 when the record has none: the skill's own picture then.
+func _sign_of(p: Dictionary, said: Array) -> int:
+	for b in p.get("arBuffs", []):
+		if b is Dictionary and int(b.get("bVisibleInUI", 0)) != 0 and int(b.get("hIcon", 0)) != 0:
+			var id := "@%d" % (int(b.get("dwID", 0)) & 0xFFFFFFFF)
+			var lasts := String(b.get("tDuration", {}).get("formula", ""))
+			if said.any(func(l): return String(l.get("seconds", "")) in [id, lasts] and String(l.get("seconds", "")) != ""):
+				return int(b.hIcon)
+	return 0
 
 
 # A class's skills, from its skill kit (PlayerClassDefinition.snoSkillKit, group 39):
@@ -1578,6 +1656,7 @@ func _f_ternary(st: Dictionary):
 	return c
 
 
+const _F_NAMES := {"pow": "Pow", "min": "Min", "max": "Max", "floor": "Floor", "ceil": "Ceil", "abs": "Abs", "round": "Round", "table": "Table"}      # the records write them in several ways
 const _F_LEVELS := [["||"], ["&&"], [">", "<", ">=", "<=", "==", "!="], ["+", "-"], ["*", "/"]]
 func _f_binary(st: Dictionary, level: int):
 	if level >= _F_LEVELS.size():
@@ -1717,7 +1796,9 @@ func _f_unary(st: Dictionary):
 	for v in a:
 		if v == null:
 			return null
-	match name:
+	match _F_NAMES.get(name.to_lower(), name):
+		"Pow":
+			return pow(float(a[0]), float(a[1])) if a.size() == 2 and (float(a[0]) >= 0.0 or float(a[1]) == roundf(float(a[1]))) else null
 		"Table":
 			if a.size() != 2:
 				return null

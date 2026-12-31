@@ -242,6 +242,7 @@ func _ready() -> void:
 	_say(lets == [true, false, false, false, false, true, true, true, true], "who may be used under which control: %s" % [lets])
 	_say(hero.skill(0) and not c.on_hero.states.kinds.has(10) and hero.can_act and hero.can_move, "the wrath breaks the ice he is in")
 	var stun := {"power": 5, "name": "ours", "lays": [{"cc": 2, "seconds": 1.0, "v": 0.0}]}
+	c.guard.clear()      # the wrath makes him Unstoppable for its time
 	_put(leap)
 	BodyStates.clear(c.on_hero)
 	hero.move_to = Vector3(12, 0.25, 0)

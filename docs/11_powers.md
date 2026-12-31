@@ -144,6 +144,18 @@ So effect groups are also the track format of in-game cutscenes: camera, animati
 
 **What a skill must be held with.** `snoSkillRequirement` names an ItemRequirement (group 116): `AnyWeapon` in 73 of the classes' powers, one class's weapons in 167, `DualWield` 13, `Ranged` 7, `TwoHandedSlashing` 7, `TwoHandedBludgeoning` 4 and so on. Its `arItemLabels` are the item types' labels, all of them asked for with `bRequireAllLabels`, `bDualWielding` two weapons. HYPOTHESIS: any weapon worn serves (a barbarian's arsenal), not only the one in hand. A skill whose need nothing worn meets is dimmed on the bar and not used.
 
+**What a skill gives the hero.** `viewer/skill_gains.gd` reads it, `stats.gd` `_own_of` puts the numbers in, `hero_guard.gd` keeps what runs, `power_events.gd` the lines for the sums.
+
+- The record holds the numbers (`ptScriptFormulas`), the times (`arBuffs[].tDuration`), the barrier (`bHasDamageShield`, `tDamageShield` with `eType` and `tHitpointScalar`) and the picture (`hIcon` of a buff with `bVisibleInUI`). No field names the attribute a buff changes.
+- The skill's English description (`Power_<name>`, "desc") does: "increasing your damage dealt by [{SF_1}\*100|1%x|] for [{SF_2}|1|] seconds". A buff or payload it names (`{buffduration:SHOUT}`, `{shield:ICE_BARRIER}`) is the one whose `dwID` is the hash of that name. A state's word means what `PowerKeywords` (227393) says of it: Berserking 25 % damage and 15 % speed, Immune also Unstoppable.
+- Parts between `{if:...}` are kept for each answer of their conditions; which holds is asked of the record's formulas when the skill is used.
+- Read so in 34 of the 198 skills: speed of movement and of attack, damage, armour, resistance, reduction, block, dodge, critical chance, life, regeneration, resource, healing, barriers, Immune, Unstoppable, Unhindered, Stealth, "Life from being reduced below 1". What stands after "Passive:" holds while the skill is on the bar.
+- HYPOTHESIS: `eType` 5 of `tDamageShield` is a share of the whole life. A skill whose description names no `{payload:`, no `{dot:` and no "of your damage" does none (30 skills): the payloads of its record are its upgrades'. A barrier is used up before life, the one that ends first before the others. A pace "which decays over" its time does so evenly. Stealth ends, with all else that skill gave, when a skill that strikes is used.
+- OURS: the place, size and shade of the pictures over the bar and the barrier's number (`hud.gains_px`, `hud.gains_up`); healing over a time given evenly. `fight.skill_gains` puts it all off.
+- NOT COUNTED: the allies' part; the place an effect is bound to (it goes with him); Resolve, Ferocity, Fortify, Overpower, Shadowform, Volatility, Demonform; the texts of the tree's upgrades (their part in the formulas counts); Dark Shroud's shadows; Grizzly Rage's damage that grows with each blow; a sentence with a condition other than a hit or a spent resource.
+
+The check is `viewer/checks/check_skill_gains.gd` (`list` prints each skill's lines). Not seen in a window: the pictures.
+
 ## PW7. Reader
 
 - `swsurvey formulas <group> <defs>` gives the counts in PW2 for any group with formulas, e.g. 29 or 104 (affixes).
