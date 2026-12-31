@@ -900,6 +900,7 @@ func hurt(a: Dictionary, damage: float, damage_type := 0, from := Vector3.INF) -
 		last_hit_at = Time.get_ticks_msec() / 1000.0
 		print("ambient: hit %d for %.1f, life %.0f of %.0f" % [int(a.get("actor", -1)), damage, float(a.life), float(a.life_max)])
 		if float(a.life) > 0.0:
+			_stage(a, from)
 			return
 	else:
 		print("ambient: broke %d" % int(a.get("actor", -1)))
@@ -917,6 +918,38 @@ func hurt(a: Dictionary, damage: float, damage_type := 0, from := Vector3.INF) -
 			_ask_breaking(int(a.actor), true)
 			return
 	_come_apart(a, damage_type, from)
+
+
+# A blow took it under the share of its life where the next stage of its going to pieces comes (combat.gd stages): its look
+# changes, and what the stage puts out, its sounds and its particles come. Several passed at one blow: the last one shows.
+func _stage(a: Dictionary, from: Vector3) -> void:
+	var share := float(a.life) / maxf(1.0, float(a.life_max))
+	var s := {}
+	while not (a.get("stages", []) as Array).is_empty() and share < float(a.stages[0].share):
+		s = a.stages[0]
+		a.stages = (a.stages as Array).slice(1)
+	if s.is_empty():
+		return
+	var ready = a.get("ready")
+	print("ambient: %d comes to pieces, the stage of %.2f: look %d, %d things%s" % [int(a.get("actor", -1)), float(s.share), int(s.look), (s.thrown as Array).size(),
+		"" if ready != null else " (not read yet)"])
+	if s.has("look_glb"):
+		_dead_look(a, s.look_glb, int(s.look), ready.looks.get(int(s.look)) if ready != null else null)
+	if ready != null:
+		_throw(a, s.thrown, from)
+		if ready.shows.has(int(s.group)):
+			_shown(a, ready.shows[int(s.group)])
+
+
+# Worker: the sounds and particles of the effect groups of these stages, group -> as _breaking_read gives them.
+static func stage_shows(st, view: Node, stages: Array, topology: int) -> Dictionary:
+	var all := {}
+	for s in stages:
+		var out := {"sounds": [], "streams": {}, "particles": [], "defs": {}}
+		_break_events(st, [{"__type": "TriggerEventAddEffectGroup", "snoEffectGroup": {"sno": int(s.group)}}], 0.0, topology, 0, out)
+		_break_read(st, view, out)
+		all[int(s.group)] = out
+	return all
 
 
 # What the death shows: the pieces, the clip, the fall; without a clip the thing is gone.
@@ -957,7 +990,9 @@ func _apart_of(a: Dictionary, clips: Dictionary) -> void:
 		a["open_thrown"] = clips.open_thrown
 	if clips.has("thrown_at"):
 		a["thrown_at"] = clips.thrown_at
-	if Thrown.has_any(clips.get("deaths", {}), clips.get("open_thrown", [])):
+	if clips.has("stages"):
+		a["stages"] = clips.stages
+	if clips.has("stages") or Thrown.has_any(clips.get("deaths", {}), clips.get("open_thrown", [])):
 		a["apart"] = true
 		_can_part.append(a)
 
@@ -983,10 +1018,20 @@ func _apart_tick(dt: float) -> void:
 	var one: Dictionary = _apart_wait[actor][0]
 	var deaths: Dictionary = one.get("deaths", {})
 	var opens: Array = one.get("open_thrown", [])
+	var stages: Array = one.get("stages", [])
+	if not stages.is_empty():
+		deaths = deaths.duplicate()
+		for i in stages.size():
+			deaths["stage%d" % i] = stages[i]
 	var tex: int = game.scene_texture_size() if int(view.tex_max) < 0 else int(view.tex_max)
 	var l := int(view.lod)
 	var t := Time.get_ticks_msec()
-	_apart_reading = game.run(func(): return Thrown.read(view, game, load("res://viewer/combat.gd").new(game.storage), deaths, opens, l, tex), func(r):
+	_apart_reading = game.run(func():
+		var fight = load("res://viewer/combat.gd").new(game.storage)
+		var made = Thrown.read(view, game, fight, deaths, opens, l, tex)
+		if not stages.is_empty():
+			made.shows = stage_shows(game.storage, view, stages, fight.topology_of(actor))
+		return made, func(r):
 		_apart_reading = false
 		if r is Thrown:
 			_apart[actor] = weakref(r)
@@ -1536,6 +1581,14 @@ func _breaking_read(st, view: Node, game: Node, actor: int, l: int, tex: int) ->
 	for m in rec.get("ptMsgTriggeredEvents", []):
 		if m is Dictionary and int(m.get("dwMsgKey", -1)) == MSG_BREAK:
 			_break_events(st, m.get("ptTriggerEvent", []), 0.0, topology, 0, out)
+	_break_read(st, view, out)
+	out["note"] = "%s, look %d, %d sounds (%d can be played), %d particles" % ["a clip" if out.clips.has("death") else "no clip",
+		int(out.clips.get("break_look", -1)), (out.sounds as Array).size(), (out.streams as Dictionary).size(), (out.particles as Array).size()]
+	return out
+
+
+# Worker: the sounds and the particles themselves.
+static func _break_read(st, view: Node, out: Dictionary) -> void:
 	for e in out.sounds:
 		var got: Array = AreaSound.read_shot(st, int(e.sound))
 		if got[0] != null:
@@ -1546,9 +1599,6 @@ func _breaking_read(st, view: Node, game: Node, actor: int, l: int, tex: int) ->
 			if d.has("id"):
 				view._particle_extra(d)   # its record is read here, not at the breaking
 			out.defs[int(e.particle)] = d
-	out["note"] = "%s, look %d, %d sounds (%d can be played), %d particles" % ["a clip" if out.clips.has("death") else "no clip",
-		int(out.clips.get("break_look", -1)), (out.sounds as Array).size(), (out.streams as Dictionary).size(), (out.particles as Array).size()]
-	return out
 
 
 # The sounds and particles of trigger events, into `out`; an effect group's effects count as in
@@ -1620,6 +1670,12 @@ func _break_shown(a: Dictionary) -> void:
 			lib.add_animation("death", anim)
 			player.add_animation_library("", lib)
 			a.player = player
+	_shown(a, d)
+
+
+# The sounds and particles that _break_read gave, at the actor's place.
+func _shown(a: Dictionary, d: Dictionary) -> void:
+	var node: Node3D = a.node
 	var view := _view()
 	if view == null:
 		return

@@ -1301,6 +1301,16 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 			e["corpse"] = fight.corpse_times(act)   # how long its pieces lie and fade
 			e["break_glb"] = Game.glb_cached("s_%d_%d_%d_%d" % [bapp, broken, l, tex], func(): return Game.storage.model_glb(bapp, l, broken))
 			e["break_made"] = _packed(e.break_glb)
+	# one that goes to pieces by and by: the look of each stage (combat.gd stages)
+	if e.has("death") and Rules.flag("fight.stages", true):
+		var told: Array = _actor_kept("stages_%d_%d" % [act, aapp], func(): return fight.stages(act, aapp))
+		if not told.is_empty():
+			var sapp := aapp
+			e["stages"] = told.map(func(s):
+				var one: Dictionary = (s as Dictionary).duplicate()
+				if int(one.look) >= 0:
+					one["look_glb"] = Game.glb_cached("s_%d_%d_%d_%d" % [sapp, int(one.look), l, tex], func(): return Game.storage.model_glb(sapp, l, int(one.look)))
+				return one)
 	Game.prof("scene worker: actors': looks of the broken", tp)
 	# a door (DoorGizmoData actor): its AnimKey_Opening clip plays when the hero interacts. A living being may have the
 	# clip too (bandit_melee_bomb_phys, 200605: it was opened, not struck)
@@ -1342,7 +1352,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 	Game.prof("scene worker: actors': cloth", tp)
 	# where on it the things its death or opening puts out begin (thrown.gd)
 	var out_at := {}
-	for t in e.get("open_thrown", []) + (e.get("deaths", {}) as Dictionary).values().reduce(func(all, d): return all + d.get("thrown", []), []):
+	for t in e.get("open_thrown", []) + ((e.get("deaths", {}) as Dictionary).values() + e.get("stages", [])).reduce(func(all, d): return all + d.get("thrown", []), []):
 		if int(t.hardpoint) != 0:
 			out_at[int(t.hardpoint)] = []
 	if not out_at.is_empty():

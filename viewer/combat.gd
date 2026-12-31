@@ -553,6 +553,26 @@ func break_look(actor: int, appearance: int) -> int:
 	return look_index(appearance, want)
 
 
+# How a thing goes to pieces by and by (ptMonsterData.fConvertsDamageToDamageStates with unk_6bce993, MonsterDamageStateThresholds):
+# [{"share": the share of its life under which the stage comes (unk_e714dff), "group": the effect group it plays (snoEffect),
+# "look": index of the look that group changes it to (-1: none), "thrown": what it puts out}], the first to come first.
+# [] for one that has none. Those with a share of 0 (an egg) come with its death. Reads records: for the worker.
+func stages(actor: int, appearance: int) -> Array:
+	var out := []
+	var md = _rec(actor).get("ptMonsterData")
+	var d = md[0] if md is Array and not md.is_empty() else null
+	if not (d is Dictionary) or int(d.get("fConvertsDamageToDamageStates", 0)) == 0 or not (d.get("unk_6bce993") is Array):
+		return out
+	for s in d.unk_6bce993:
+		if not (s is Dictionary) or float(s.get("unk_e714dff", 0.0)) <= 0.0 or _sno(s.get("snoEffect")) <= 0:
+			continue
+		var group := _sno(s.snoEffect)
+		out.append({"share": float(s.unk_e714dff), "group": group, "look": look_index(appearance, int(death_effects(group, 0, topology_of(actor)).get("look", -1))),
+			"thrown": load("res://viewer/thrown.gd").of_group(self, group, topology_of(actor))})
+	out.sort_custom(func(a, b): return a.share > b.share)
+	return out
+
+
 # The index of the appearance's look named `want` (AppearanceDefinition.ptAppearanceLooks[]
 # .szLookName, the hash a TriggerEventChangeLook carries); -1 when it has none. Reads the
 # record: for the worker.

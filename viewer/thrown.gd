@@ -13,6 +13,7 @@ const LIVING := 1            # eType of monsters and people
 const DEPTH := 6
 
 var looks := {}      # look's index -> PackedScene: the models of the looks the actor's deaths change it to
+var shows := {}      # effect group of a stage -> its sounds and particles (ambient.gd stage_show)
 var things := {}     # thrown actor's key (_key) -> what read_one gave
 
 
@@ -25,6 +26,13 @@ static func of_clip(fight, anim: int, topology: int) -> Array:
 		if perm is Dictionary and fight._sno(perm.get("snoEffectGroup")) > 0:
 			_group(fight, fight._sno(perm.snoEffectGroup), 0.0, Transform3D.IDENTITY, topology, 0, out)
 			break
+	return out
+
+
+# The same of an effect group by itself (the stage of a thing half broken: combat.gd stages).
+static func of_group(fight, group: int, topology: int) -> Array:
+	var out := []
+	_group(fight, group, 0.0, Transform3D.IDENTITY, topology, 0, out)
 	return out
 
 

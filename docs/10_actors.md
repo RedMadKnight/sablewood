@@ -857,3 +857,9 @@ A thing that is struck down or opened is often replaced by another actor: the vi
 Ours: all this and the model of the look a death changes to are made on the worker, but not with the world: a foe's once he fights or was struck, a thing's once the hero is within `world.apart_within` m. All of a kind share them, and they are let go with the last one. A thing struck down before that is gone at once, and its pieces come as soon as they are read, `play.break_wait` s later at the most.
 
 The check is `viewer/checks/check_thrown.gd`.
+
+### Going to pieces by and by
+
+A cauldron, a wagon, a pillar or a blocker with `ptMonsterData[0].fConvertsDamageToDamageStates` 1 has stages in `unk_6bce993` (`MonsterDamageStateThresholds`): `unk_e714dff` the share of its life (0.66 and 0.33 on the cauldron 1859517, 0.75, 0.5 and 0.25 on a mine's pillar 669977) and `snoEffect` the effect group that plays. About 150 of 2600 actors with such names have them. HYPOTHESIS: a stage comes as its life falls under the share. The group changes the look (`TriggerEventChangeLook`: the cauldron 7 meshes, then 5, then 3), puts out pieces, sounds and particles, all read as those of a death. Several stages passed at one blow: the last one shows (ours). Those with a share of 0 (an egg) are not played apart from the death.
+
+`combat.gd` `stages`, `ambient.gd` `_stage`, rule `fight.stages`; the check is `viewer/checks/check_stages.gd`. Not used: `eBreaksOn` (1, 2, 3: which pieces fall at the stage, we think, but no record read says which piece is which), the group's `TriggerEventActorPlayAnimation` and its pushes (group 17).

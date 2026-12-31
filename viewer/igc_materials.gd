@@ -311,7 +311,7 @@ static func effect_kind(storage, id: int) -> int:
 	if _shader_name(m).contains("vfx_actor_blend_uber_unlit") and not _tex(m, 11).is_empty() and not _tex(m, 12).is_empty():
 		# one with a colour texture of its own (slot 1) keeps the model's material, as A9n does
 		return 2 if _tex(m, 1).is_empty() or not Rules.flag("effects.blend_unlit_by_mask", true) else 0
-	return 2 if is_ghost(m) or by_nearness(m) else 0
+	return 2 if is_ghost(m) or by_nearness(m) or is_liquid(m) else 0
 
 
 # An effect surface that shows only near the player (docs/07 A9x): walls of light round a house. Those with a power over 0
@@ -327,9 +327,39 @@ static func is_ghost(m: Dictionary) -> bool:
 	return _shader_name(m).contains("ghost") and _values(m).has("Ghost_Color") and Rules.flag("effects.ghosts", true)
 
 
+# The liquid in a bowl or a vat (docs/07 A9y).
+static func is_liquid(m: Dictionary) -> bool:
+	return _shader_name(m).contains("worldSpaceLiquid") and Rules.flag("water.in_bowls", true)
+
+
+static func liquid_material(storage, id: int) -> ShaderMaterial:
+	var m := _material(storage, id)
+	var v := shader_defaults(storage, m)
+	v.merge(_values(m), true)
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://viewer/liquid.gdshader")
+	for s in [["colour", 1], ["mask", 19], ["bumps_a", 47], ["bumps_b", 48]]:
+		var tex := _slot_texture(storage, _tex(m, s[1]))
+		if tex != null:
+			mat.set_shader_parameter(s[0], tex)
+			mat.set_shader_parameter({"bumps_a": "a_xf", "bumps_b": "b_xf"}.get(s[0], "%s_xf" % s[0]), _slot_xf(_tex(m, s[1])))
+	mat.set_shader_parameter("through", _three(v.get("water translucency"), Vector3(0.6, 0.6, 0.6)))
+	mat.set_shader_parameter("tint", _three(v.get("Color Global Tint"), Vector3.ONE))
+	for p in [["metres", "water depth override", 1.0], ["opacity", "Water Color Opacity", 1.0], ["glow", "Emissive", 0.0], ["world_scale", "World Space Texture Scale", 1.0],
+			["shine", "Specular Reflectance", 0.15], ["edge", "Env Soft Alpha Distance", 0.2], ["edge_power", "Env Soft Alpha Power", 1.0]]:
+		mat.set_shader_parameter(p[0], float(v.get(p[1], p[2])))
+	mat.set_shader_parameter("colour_by_uv", float(v.get("Color UV Type", 0.0)) > 0.5)
+	mat.set_shader_parameter("mask_by_uv", float(v.get("Alpha 1 UV Type", 0.0)) > 0.5)
+	mat.set_shader_parameter("bump", Rules.num("water.bump", 0.35))
+	mat.set_shader_parameter("rough", maxf(float(v.get("Roughness", 0.0)), Rules.num("water.roughness", 0.12)))
+	return mat
+
+
 # The material of an effect surface of kind 2.
 static func surface_material(storage, id: int) -> ShaderMaterial:
 	var m := _material(storage, id)
+	if not m.is_empty() and is_liquid(m):
+		return liquid_material(storage, id)
 	return ghost_material(storage, m) if not m.is_empty() and is_ghost(m) else blend_unlit_material(storage, id)
 
 
@@ -463,6 +493,10 @@ static func blend_unlit_material(storage, id: int) -> ShaderMaterial:
 	mat.set_shader_parameter("distort_gain", Rules.num("effects.blend_unlit_distort", 1.0))
 	mat.set_shader_parameter("alpha_gain", Rules.num("effects.blend_unlit_alpha", 4.0))
 	mat.set_shader_parameter("colour_gain", Rules.num("effects.blend_unlit_colour", 1.0))
+	if int(v.get("zSwitch Actor Fresnel Alpha Method", 0)) > 0 and Rules.flag("effects.edge_fade", true):
+		mat.set_shader_parameter("edge_power", float(v.get("Fresnel Power", 1.0)))
+		mat.set_shader_parameter("edge_slope", float(v.get("Fresnel Slope", 1.0)))
+		mat.set_shader_parameter("edge_inverse", float(v.get("Fresnel Inverse", 0.0)) > 0.5)
 	if by_nearness(m):
 		mat.set_shader_parameter("near_distance", float(v.get("Player Proximity Distance", 0.0)))
 		mat.set_shader_parameter("near_power", float(v.get("Player Proximity Alpha Power", 0.0)))

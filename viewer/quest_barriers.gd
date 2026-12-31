@@ -138,15 +138,23 @@ static func door_in(storage, from: Vector3, to: Vector3, doors: Dictionary, near
 
 ## The dark stretch by which the map alone parts `from` from the goal `to`: the places on it that the mask closes, none when a
 ## way leads there anyhow, when none does over the dark either, when it is longer than `most` m, or ends on another floor.
+## A goal that lies in the dark itself (Travincal's court, 1478574 phase 136: 35 m) may lie farther in, world.mask_yield_goal_most.
 static func dark_between(storage, from: Vector3, to: Vector3, near: float, most: float) -> PackedVector3Array:
 	if not storage.has_method("nav_dark") or not (HeroWay.search(storage, from, to, near, true).path as PackedVector3Array).is_empty():
 		return PackedVector3Array()
 	var r: Dictionary = storage.nav_dark(from, to, near, DARK_COST)
 	var way: PackedVector3Array = r.path
 	var dark: PackedVector3Array = r.dark
+	if most > 0.0 and way.size() > 1 and in_dark(dark, way[-1]):
+		most = maxf(most, Rules.num("world.mask_yield_goal_most", 40.0) if most >= Rules.num("world.mask_yield_most", 16.0) else most)
 	if way.size() < 2 or absf(way[0].z - from.z) > HeroWay.START_RISE or absf(way[-1].z - to.z) > RISE or dark.size() * COLUMN > most:
 		return PackedVector3Array()
 	return dark
+
+
+## Whether the dark stretch goes on to the end of the way.
+static func in_dark(dark: PackedVector3Array, end: Vector3) -> bool:
+	return not dark.is_empty() and Vector2(dark[-1].x - end.x, dark[-1].y - end.y).length() < 2.0 * COLUMN
 
 
 ## A goal over ground where nobody stands (a wide trigger's middle, 762025:15): the standing place nearest to it, as far as the
@@ -347,16 +355,19 @@ func _process(dt: float) -> void:
 				_go(keys)
 				_shut = []
 			elif not dark.is_empty():
-				_yield(dark)
+				_yield(dark, to)
 				_shut = []
 			else:
 				_seen = look)
 
 
 # The map gives way along these places: the walk grid is laid again without them being closed.
-func _yield(dark: PackedVector3Array) -> void:
+# A goal in the dark: the ground round it too, or neither the foes that come there nor he could take a step beside his way.
+func _yield(dark: PackedVector3Array, goal := Vector3.INF) -> void:
 	print("quest barriers: the map gives way over %.1f m at %s, the goal of phase %d lies behind it (OURS)" % [dark.size() * COLUMN, dark[0].snapped(Vector3.ONE * 0.1), play.runner.current])
 	Game.storage.nav_yield(dark, Rules.num("world.mask_yield_wide", 1.0))
+	if goal != Vector3.INF and Vector2(dark[-1].x - goal.x, dark[-1].y - goal.y).length() < Rules.num("world.barrier_goal_near", 3.0) + 1.0:
+		Game.storage.nav_yield(PackedVector3Array([goal]), Rules.num("world.mask_yield_goal_wide", 15.0))
 	play.view._grid_blockers = true
 
 

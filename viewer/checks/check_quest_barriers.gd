@@ -6,7 +6,7 @@ const QUEST := 535877
 const LAYER := 752705
 const WORLD := 69068
 const SUBZONE := 486700        # Scos_Hills
-const PARTS := 10
+const PARTS := 11
 var passed := 0
 var failed := 0
 var ended := 0
@@ -75,6 +75,7 @@ func _init() -> void:
 	_boss_door()
 	_hut()
 	await _map_gives_way()
+	_goal_in_the_dark()
 	print("check: %d passed, %d failed, %d of %d parts ended" % [passed, failed, ended, PARTS])
 	quit(1 if failed > 0 or ended != PARTS else 0)
 
@@ -399,6 +400,43 @@ func _roots() -> void:
 		print("check: at the barrier with %s gone: %s" % [lifted, n])
 		var broken := lifted.size() > 2
 		_say(n.fog == 0 and n.roots == (0 if broken else 1) and (n.props == 0 if broken else n.props > 0), "the roots with their props %s" % ("are gone once broken" if broken else "stand in the barrier's place"))
+	ended += 1
+
+
+# A goal that lies in the dark itself: Travincal's court (1478574 phase 136), dark on the map as a whole.
+func _goal_in_the_dark() -> void:
+	var game = root.get_node("Game")
+	var had = game.storage
+	game.storage = st
+	st.set_quest_progress({1478574: [1, 136]})
+	var goal := Vector3(1021.2, -178.7, 20.1)
+	var foe := Vector3(1017.6, -184.4, 20.0)
+	var r := Rect2(1021, -190, 100, 40).grow(50.0)
+	var chunks: Array = st.world_layout(WORLD).chunks.filter(func(c): return Rect2(c.position.x, c.position.y, 96, 96).intersects(r)).map(func(c): return c.merged({"by_grid": true}))
+	var view = load("res://viewer/scenes.gd").new()
+	view._walk_masks(chunks, chunks.map(func(c):
+		var l: Dictionary = st.scene_layout(int(c.scene))
+		return {"name": l.get("name", ""), "tile": l.get("tile"), "grid": l.get("grid", 96.0), "chunk": c}))
+	view.free()
+	st.nav_build(chunks)
+	var from = st.nav_stand(Vector3(1078.8, -178, 13), 12)
+	var dark: PackedVector3Array = Barriers.dark_between(st, from, goal, 3.0, 16.0)
+	_say(dark.size() * Barriers.COLUMN > 16.0 and Barriers.in_dark(dark, goal), "a goal in the dark may lie farther in: %.1f m" % (dark.size() * Barriers.COLUMN))
+	var node = Barriers.new()
+	var play := Play.new()
+	node.play = play
+	node._yield(dark, goal)
+	st.nav_begin([])
+	st.nav_step(0.0)
+	st.nav_swap()
+	_say(not (st.nav_search(from, goal, 3.0, true).path as PackedVector3Array).is_empty(), "the way there is open")
+	_say(not (st.nav_search(from, foe, 1.0, true).path as PackedVector3Array).is_empty(), "and the ground round it, for those who fight there")
+	game.storage = had
+	node.free()
+	play.view.hero.free()
+	play.view.free()
+	play.runner.free()
+	play.free()
 	ended += 1
 
 

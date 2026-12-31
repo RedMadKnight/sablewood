@@ -52,6 +52,9 @@ uniform bool vertex_fade = true;          // ours (rule effects.vertex_fade): th
 uniform float colour_gain = 1.0;          // ours (rule effects.blend_unlit_colour)
 uniform float near_distance = 0.0;        // Player Proximity Distance (m); 0: it shows wherever the player is (docs/07 A9x)
 uniform float near_power = 0.0;           // Player Proximity Alpha Power
+uniform float edge_power = 0.0;            // Fresnel Power; 0: no edge ("zSwitch Actor Fresnel Alpha Method" 0) (docs/07 A9z)
+uniform float edge_slope = 1.0;            // Fresnel Slope
+uniform bool edge_inverse = false;         // Fresnel Inverse: soft at the edge; else it shows at the edge only
 global uniform vec3 hero_at;              // the hero, in the engine's space (scenes.gd)
 
 void fragment() {
@@ -77,6 +80,10 @@ void fragment() {
 		float a = texture(mask_edge, at).r * n1 * n2 * alpha_brightness;
 		ALBEDO = texture(gradient_edge, at).rgb * color_intensity * colour_gain;
 		ALPHA = clamp(a * alpha_gain * (vertex_fade ? COLOR.a : 1.0), 0.0, 1.0);
+	}
+	if (edge_power > 0.0 && dot(NORMAL, NORMAL) > 0.01) {
+		float facing = abs(dot(normalize(NORMAL), normalize(VIEW)));
+		ALPHA *= pow(clamp((edge_inverse ? facing : 1.0 - facing) * edge_slope, 0.0001, 1.0), edge_power);
 	}
 	if (near_distance > 0.0) {
 		float off = max(distance((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, hero_at), 0.01) / near_distance;
