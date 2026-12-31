@@ -2759,6 +2759,7 @@ const Decals = preload("res://viewer/decals.gd")
 const Lamps = preload("res://viewer/lamps.gd")
 var lamps := Lamps.new()      # the lights placed in the world (W7)
 const Stats = preload("res://viewer/stats.gd")
+const GroundMark = preload("res://viewer/ground_mark.gd")
 const Rules = preload("res://viewer/rules.gd")
 const Records = preload("res://viewer/records.gd")
 const Controls = preload("res://viewer/controls.gd")
@@ -3510,6 +3511,7 @@ func _emitter(p: Dictionary) -> CPUParticles3D:
 		e.add_to_group("lit_particles")   # igc_player.gd _light_particles
 	e.mesh = q
 	e.transform = Transform3D(Basis(p.rotation), p.position)
+	GroundMark.lay(e, d, x)
 	if only_particle > 0:
 		_trace("particle %d: amount %d, life %.2f, scale %.3f-%.3f, quad %s, placement scale %.3f, speed %.2f-%.2f, spread %.0f" % [
 			int(p.particle), e.amount, e.lifetime, e.scale_amount_min, e.scale_amount_max, q.size, float(p.scale),
@@ -3793,6 +3795,7 @@ func _particle_extra(d: Dictionary) -> Dictionary:
 	var r = JSON.parse_string(Game.storage.record_json(int(d.id)))
 	if r is Dictionary:
 		x.facing = int(r.get("nFacing", 0))
+		x["type"] = int(r.get("eType", -1))
 		# pathSystemBurst: [time, least, most] of each key (a thing's splinters, its snow and dust)
 		var pb = r.get("pathSystemBurst")
 		if pb is Array and not (pb as Array).is_empty() and pb[0] is Dictionary:
@@ -3949,7 +3952,7 @@ func _sprite_material(d: Dictionary) -> StandardMaterial3D:
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD if sh.contains("_add") or sh.begins_with("particle_add") else BaseMaterial3D.BLEND_MODE_MIX
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_DISABLED if GroundMark.is_mark(_particle_extra(d)) and int(d.get("frames", 1)) < 2 else BaseMaterial3D.BILLBOARD_PARTICLES
 	m.billboard_keep_scale = true  # without it Godot drops each particle's scale and draws the quad at full size
 	m.vertex_color_use_as_albedo = true
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
