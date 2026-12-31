@@ -24,7 +24,12 @@ static func is_mark(x: Dictionary) -> bool:
 
 ## Lays the mark `d` in place of the card of `e`; false when it is no single picture.
 static func lay(e: CPUParticles3D, d: Dictionary, x: Dictionary) -> bool:
-	if not is_mark(x) or e.amount != 1 or int(d.get("frames", 1)) > 1 or not (d.get("sprite") is Image):
+	if not is_mark(x) or e.amount != 1:
+		return false
+	if d.has("press"):
+		_press(e, d)
+		return true
+	if int(d.get("frames", 1)) > 1 or not (d.get("sprite") is Image):
 		return false
 	# (a shader that only bends the ground's light, "..._normalOnly", "..._normalAOOnly", has no colour to lay: not drawn; nor is
 	# a picture without a shape of its own, whose edge is as full as its middle: it would lie there as a square. OURS)
@@ -49,6 +54,64 @@ static func lay(e: CPUParticles3D, d: Dictionary, x: Dictionary) -> bool:
 	e.add_child(m)
 	m.show_at(0.0)
 	return true
+
+
+## A mark pressed into the ground (state_looks.gd _press): one decal bends the ground's light by the normals within the shape,
+## a second darkens it by the shade. OURS: how much (rule effects.press_shade); without a shade of its own it only bends.
+static func _press(e: CPUParticles3D, d: Dictionary) -> void:
+	if not d.has("pressed"):
+		var p: Dictionary = d.press
+		var side: Vector2i = (p.normal as Image).get_size().min(Vector2i(PIXELS_MOST, PIXELS_MOST))
+		var at := {}
+		for k in ["normal", "shape", "shade"]:
+			if not p.has(k):
+				continue
+			var img: Image = (p[k] as Image).duplicate()
+			img.resize(side.x, side.y, Image.INTERPOLATE_BILINEAR)
+			at[k] = img.get_data()
+		var bent := PackedByteArray()
+		var dark := PackedByteArray()
+		var normal := PackedByteArray()
+		bent.resize(side.x * side.y * 4)
+		dark.resize(bent.size())
+		normal.resize(bent.size())
+		var shade := Rules.num("effects.press_shade", 0.8)
+		for i in range(0, bent.size(), 4):
+			var a: int = at.shape[i]
+			bent[i] = 255
+			bent[i + 1] = 255
+			bent[i + 2] = 255
+			bent[i + 3] = a
+			dark[i + 3] = roundi(a * (1.0 - float(at.shade[i]) / 255.0) * shade) if at.has("shade") else 0
+			normal[i] = at.normal[i]
+			normal[i + 1] = at.normal[i + 1]
+			normal[i + 2] = 255
+			normal[i + 3] = 255
+		d["pressed"] = [bent, normal, dark].map(func(px):
+			var one := Image.create_from_data(side.x, side.y, false, Image.FORMAT_RGBA8, px)
+			one.generate_mipmaps()
+			return ImageTexture.create_from_image(one))
+		if not d.press.has("shade"):
+			d.pressed[2] = null
+	var card_size := (e.mesh as QuadMesh).size if e.mesh is QuadMesh else Vector2.ONE
+	e.mesh = null
+	for k in 2:
+		if k == 1 and d.pressed[2] == null:
+			continue
+		var m = load("res://viewer/ground_mark.gd").new()
+		m.em = e
+		m.card = card_size
+		m.lit = true
+		m.texture_albedo = d.pressed[0 if k == 0 else 2]
+		if k == 0:
+			m.texture_normal = d.pressed[1]
+			m.albedo_mix = 1.0 if d.press.has("painted") else 0.0
+		m.transform = Transform3D(Basis(Vector3(1, 0, 0), Vector3(0, 0, 1), Vector3(0, -1, 0)), Vector3.ZERO)
+		m.cull_mask = 1 << (Decals.GROUND_LAYER - 1)
+		m.upper_fade = 0.0001
+		m.lower_fade = 0.0001
+		e.add_child(m)
+		m.show_at(0.0)
 
 
 static func _square(sprite: Image) -> bool:

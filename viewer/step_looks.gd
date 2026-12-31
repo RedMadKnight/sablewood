@@ -104,7 +104,7 @@ func groups_of(node_id: int, actor: int, side: int, surface: int) -> Array:
 	var g := int(own.get(surface, s.left if is_left else s.right))
 	if g > 0:
 		out.append(g)
-	# (a residual print is a particle by itself, not a group: named with its group's prefix by the caller)
+	# (a residual print is a particle by itself, not a group: below 0 here)
 	if int(s.rest_left) > 0 or int(s.rest_right) > 0:
 		_dirt[node_id] = [[int(s.rest_left), int(s.rest_right)], Rules.whole("steps.residual", 6)]
 	elif _dirt.has(node_id):
@@ -130,15 +130,16 @@ func step(view: Node, ambient: Node, node: Node3D, actor: int, side: int, surfac
 	var to := (node.basis.x * Vector3(1, 1, 0)).normalized()
 	var at := node.position + Vector3(-to.y, to.x, 0) * Rules.num("steps.side_way", 0.12) * (1.0 if side != 2 else -1.0)
 	var foot := Node3D.new()
-	foot.basis = Basis(Vector3(0, 0, 1), atan2(to.y, to.x))
+	foot.basis = Basis(Vector3(0, 0, 1), atan2(to.y, to.x) - PI / 2.0)      # (the toes are at the top of the prints' pictures)
+	foot.set_meta("turns_marks", true)
 	foot.position = at
 	ambient.add_child(foot)
 	var shows := {}
 	for g in all:
 		if int(g) > 0:
 			shows["fx%d" % int(g)] = {"left": INF, "clip": false}
-		elif view != null and view.has_method("spawn_particle"):
-			view.spawn_particle(-int(g), Vector3.ZERO, foot)
+		else:
+			shows["fxp%d" % -int(g)] = {"left": INF, "clip": false}
 	_steps.append({"node": foot, "on": {"shows": shows}, "left": Rules.num("steps.looks_seconds", 20.0)})
 
 

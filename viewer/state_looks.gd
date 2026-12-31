@@ -62,6 +62,7 @@ const TOOLTIPS := 4280
 const NAMEPLATE := 57449
 const GROUP_SOUND := 40
 const GROUP_PARTICLE := 27
+const CUTS_CLUTTER := 7               # ParticleDefinition.eType: no picture, it lays the grass down (446144 under steps, 155707 under a fallen thing)
 const FULL_SCREEN := 8                # nFacing
 const LIES := 1
 const LIFT := 0.06                    # ours: m a lying picture stands over the ground
@@ -192,7 +193,10 @@ static func _read(st, view: Node, state: String, actor: int, on_hero: bool, tex:
 	var element := -1 if _is_group(state) else n if state.begins_with("dot") else COLD if n in [States.CHILL, States.FREEZE] else -1
 	if _is_group(state):
 		var parts := state.trim_prefix("clip").trim_prefix("fx").split("@")
-		_events(st, int(parts[0]), 0.0, topology, on_hero, 0, int(parts[1]) if parts.size() > 1 else 0, Transform3D.IDENTITY, false, out.items, variant)
+		if parts[0].begins_with("p"):      # a particle by itself: what a dirty foot leaves (step_looks.gd)
+			out.items.append({"particle": int(parts[0].trim_prefix("p")), "t": 0.0, "chance": 1.0, "once": true, "seconds": 0.0, "scale": 1.0, "point": 0, "xf": Transform3D.IDENTITY, "number": 0})
+		else:
+			_events(st, int(parts[0]), 0.0, topology, on_hero, 0, int(parts[1]) if parts.size() > 1 else 0, Transform3D.IDENTITY, false, out.items, variant)
 		if state.begins_with("clip"):
 			out.items = (out.items as Array).filter(func(e): return not e.has("sound"))
 		if opened:
@@ -258,7 +262,7 @@ static func _particle(st, view: Node, sno: int) -> Dictionary:
 	if not d.has("id"):
 		return {}
 	var x: Dictionary = view._particle_extra(d)
-	if int(x.facing) == FULL_SCREEN:
+	if int(x.facing) == FULL_SCREEN or int(x.get("type", -1)) == CUTS_CLUTTER:
 		return {}
 	var rec := ClipSound._record(st, sno)
 	var sys := {"loops": int(rec.get("dwFlags", 0)) & GOES_ON != 0, "seconds": maxf(0.05, float(rec.get("tSystemDuration", 1.0))),
@@ -401,6 +405,13 @@ static func _picture(st, d: Dictionary) -> void:
 			var tv = v.get("tValue") if v is Dictionary else null
 			if tv is Dictionary and ClipSound._sno(tv.get("snoMaterialValue")) == COLOR_METHOD:
 				method = int(tv.get("value", 0))
+	if GroundMark.is_mark(d.extra):
+		var press := _press(st, tex)
+		if not press.is_empty():
+			d["press"] = press
+			if not d.has("sprite"):      # (dirt a foot carries on, "..._residual": painted in the particle's colour, and it has no picture in slot 1)
+				d["sprite"] = press.shape
+				press["painted"] = true
 	var mat = u.get("mat")
 	d["order"] = int(mat.get("nSortPri", 0)) if mat is Dictionary else 0
 	if not d.has("sprite"):
@@ -422,6 +433,25 @@ static func _picture(st, d: Dictionary) -> void:
 	for i in range(3, px.size(), 4):
 		px[i] = a[i]
 	d["sprite"] = Image.create_from_data(paint.get_width(), paint.get_height(), false, Image.FORMAT_RGBA8, px)
+
+
+# A mark pressed into the ground, not painted on it (footprints: "decal_AO_NormalOnly", "decal_particle_footStep_residual"):
+# the material's normals (slot 3), its shape (12, else 14) and its shade (81), the first frame of each; {}: it is none.
+static func _press(st, tex: Dictionary) -> Dictionary:
+	if int(tex.get(1, -1)) > 0 or int(tex.get(3, -1)) <= 0:
+		return {}
+	var out := {}
+	for k in [["normal", 3], ["shape", 12 if int(tex.get(12, -1)) > 0 else 14], ["shade", 81]]:
+		var id := int(tex.get(k[1], -1))
+		var img := _rgba(st, id)
+		if img != null:
+			var n := maxi(1, _frames(st, id))
+			if n > 1:
+				var f: Dictionary = ClipSound._record(st, id).ptFrame[0]
+				var size := Vector2(img.get_size())
+				img = img.get_region(Rect2i(Vector2i(size * Vector2(f.flU0, f.flV0)), Vector2i(size * Vector2(float(f.flU1) - float(f.flU0), float(f.flV1) - float(f.flV0)))))
+			out[k[0]] = img
+	return out if out.has("normal") and out.has("shape") else {}
 
 
 # The noises in the alpha of a mark on the ground ("vfx_decal_..." shaders): without them the ring of a knight's heal (547291) is
@@ -854,6 +884,8 @@ func _begin(body: Dictionary, k: Dictionary, e: Dictionary, holders: Array) -> v
 			em.emission_sphere_radius = maxf(0.1, float(body.radius))
 		var h := {"em": em, "point": k.points.get(int(e.point), {}), "at": (e.xf as Transform3D).origin, "sys": d.sys, "age": 0.0, "least": em.scale_amount_min, "most": em.scale_amount_max}
 		if _lies(d):
+			if (body.node as Node).has_meta("turns_marks"):      # (a footprint goes the way the foot does)
+				em.basis = (body.node as Node3D).basis.orthonormalized() * em.basis
 			h.at += Vector3(0, 0, LIFT)
 			em.local_coords = true      # the picture turns with its emitter
 			h["spin"] = float((d.extra as Dictionary).spin)

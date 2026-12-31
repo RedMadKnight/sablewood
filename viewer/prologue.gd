@@ -708,7 +708,7 @@ static func _quest_needs(q: Dictionary, marks: Dictionary, layers: PackedInt32Ar
 			var its := {}
 			_groups_in(m, its)
 			var place = marks.get("%d:%d" % [ms, int(m.get("nID", -1))], {}).get("position")
-			if place is Vector3 and its.keys().any(func(g): return String(g).hex_to_int() in in_set[ms]):
+			if place is Vector3 and its.keys().any(func(g): return g is String and (g as String).is_valid_hex_number(true) and (g as String).hex_to_int() in in_set[ms]):
 				out.places.append(Vector2(place.x, place.y))
 				out.groups += 1
 	return out

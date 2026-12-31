@@ -57,6 +57,13 @@ func _run() -> void:
 	_is("an unlit one shines in its own alpha", absf(shine.get_pixel(8, 8).r - 0.5) < 0.02 and shine.get_pixel(0, 0).r < 0.01)
 	var lit := _emitter(1)
 	_is("a lit one takes the light", M.lay(lit, {"sprite": _picture(false)}, {"type": 6, "shader": "vfx_decal_uber_lit_normal"}) and (lit.get_child(0) as Decal).texture_emission == null)
+	var foot := _emitter(1)
+	var press := {"normal": _picture(true), "shape": _picture(true), "shade": _picture(false)}
+	_is("a print bends the light and darkens", M.lay(foot, {"press": press}, {"type": 6, "shader": "deprecated_decal_ao_normalonly"}) and foot.get_child_count() == 2
+		and (foot.get_child(0) as Decal).texture_normal != null and (foot.get_child(0) as Decal).albedo_mix == 0.0)
+	var dirt := _emitter(1)
+	_is("dirt carried on is painted", M.lay(dirt, {"press": {"normal": _picture(true), "shape": _picture(true), "painted": true}}, {"type": 6, "shader": "decal_particle_footstep_residual"})
+		and dirt.get_child_count() == 1 and (dirt.get_child(0) as Decal).albedo_mix == 1.0)
 	var bare := _emitter(1)
 	_is("one that only bends the light is not drawn", M.lay(bare, {"sprite": _picture(false)}, {"type": 6, "shader": "vfx_decal_parallax_normalonly"}) and bare.get_child_count() == 0 and bare.mesh == null)
 	var full := _emitter(1)
