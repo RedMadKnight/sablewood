@@ -1,7 +1,7 @@
 extends Node
-# What the play scene keeps of the player's progress, in one node: the tutorials, the achievements.
+# What the play scene keeps of the player's progress, in one node: the tutorials, the achievements, the collections.
 #   var progress := PlayerProgress.new(); add_child(progress); progress.setup(prologue)
-# Parts of the save: "tutorials" (the hero's), "tutorials_seen", "achievements" and "rewards" (the account's).
+# Parts of the save: "tutorials", "collections" (the hero's), "tutorials_seen", "achievements" and "rewards" (the account's).
 
 const Events = preload("res://viewer/player_events.gd")
 const Tutorials = preload("res://viewer/tutorials.gd")
@@ -10,8 +10,12 @@ const UiGuide = preload("res://viewer/ui_guide.gd")
 const Achievements = preload("res://viewer/achievements.gd")
 const UiAchievements = preload("res://viewer/ui_achievements.gd")
 const Rewards = preload("res://viewer/player_rewards.gd")
+const Collections = preload("res://viewer/collections.gd")
+const UiProfile = preload("res://viewer/ui_profile.gd")
+const UiWheel = preload("res://viewer/ui_social_wheel.gd")
 const UiNotice = preload("res://viewer/ui_notice.gd")
 const MainTabs = preload("res://viewer/ui_main_tabs.gd")
+const GameText = preload("res://viewer/game_text.gd")
 const SaveGame = preload("res://viewer/save_game.gd")
 const Rules = preload("res://viewer/rules.gd")
 
@@ -27,6 +31,11 @@ var achievements := Achievements.new()
 var rewards := Rewards.new()
 var screen: UiAchievements = null
 var notice: UiNotice = null
+var collections := Collections.new()
+var profile: UiProfile = null
+var wheel: UiWheel = null
+var _emote_left := 0.0            # s till the hero stands again as he did
+var _emotes_read := {}            # emote -> its clip
 var ready_to_show := false
 var counting := false             # the achievements' records are read
 var _silent := false
@@ -42,6 +51,9 @@ func setup(p_play) -> void:
 	SaveGame.attach_account("achievements", achievements)
 	SaveGame.attach_account("rewards", rewards)
 	rewards.play = play
+	SaveGame.attach("collections", collections)
+	collections.rewards = rewards
+	rewards.got.connect(_rewarded)
 	achievements.earned.connect(_earned)
 	achievements.near.connect(func(id): _notice(_said("AchievementNearCompletion", [achievements.all[id].title]), ""))
 	tutorials.holds = func(c: int) -> bool: return play.vendors == null or bool(play.vendors._holds(c))
@@ -58,6 +70,17 @@ func setup(p_play) -> void:
 	screen = UiAchievements.new()
 	layer.add_child(screen)
 	screen.setup(Game.storage, play.hud.ui, achievements)
+	profile = UiProfile.new()
+	layer.add_child(profile)
+	profile.setup(Game.storage, play.hud.ui, tutorials)
+	profile.book = collections
+	profile.hero_name = _hero_named
+	profile.play_emote.connect(play_emote)
+	wheel = UiWheel.new()
+	layer.add_child(wheel)
+	wheel.setup(Game.storage, play.hud.ui, collections)
+	wheel.chosen.connect(play_emote)
+	wheel.asked.connect(func(place): profile.show_page("emote", place))
 	notice = UiNotice.new()
 	layer.add_child(notice)
 	notice.setup(Game.storage, play.hud.ui)
@@ -65,7 +88,7 @@ func setup(p_play) -> void:
 	layer.add_child(window)
 	window.setup(Game.storage, play.hud.ui, tutorials)
 	window.held = func() -> bool:
-		return Game.busy or not ready_to_show or guide.is_open() or screen.is_open() or events.quiet() or (play.runner != null and is_instance_valid(play.runner) and bool(play.runner.talking))
+		return Game.busy or not ready_to_show or _any_open() or events.quiet() or (play.runner != null and is_instance_valid(play.runner) and bool(play.runner.talking))
 	window.find_anchor = func(path: String):
 		var n := path.get_slice(".", path.get_slice_count(".") - 1)
 		for top in [play.bag, play.shop, play.hud]:
@@ -94,7 +117,96 @@ func _read(is_busy: bool) -> void:
 		for e in _early:
 			_teach(e[0], e[1])
 		_early.clear()
+		Game.run_soon(self, func(): return Collections.read(Game.storage), func(c):
+			if c is Dictionary:
+				collections.take(c)
+				print("progress: %d lore entries, %d emotes, %d titles, %d emblems" % [collections.lore.size(), collections.emotes.size(), collections.titles.size(), collections.emblems.size()]))
 		_read_achievements())
+
+
+func _hero_named() -> Dictionary:
+	var h: Dictionary = SaveGame.part("hero")
+	var female := bool(h.get("female", false))
+	var of := int(play.inventory.class_sno) if play != null and play.get("inventory") != null else -1
+	return {"name": String(h.get("name", "")), "female": female,
+		"class": GameText.plain(String(Game.storage.text(of, "Name")), {"female": female, "form": "fs" if female else "ms"}) if of > 0 else ""}
+
+
+func _any_open() -> bool:
+	return [guide, screen, profile, wheel].any(func(w): return w != null and w.is_open())
+
+
+# ---- the collections ----
+
+func _collect(what: String, facts: Dictionary) -> void:
+	if what == "talked":
+		_learn(collections.lore_of_talk(int(facts.conversation)))
+	elif what == "touched" and int(facts.actor) > 0:
+		Game.run_soon(self, func(): return Collections.lore_of_actor(Game.storage, int(facts.actor)), func(id):
+			if id is int and collections.lore.has(id):
+				_learn(id)
+				# the book is read aloud, as the game does; a talk of the quest's own goes first
+				var r = play.runner
+				if r != null and is_instance_valid(r) and not r.talking and Rules.flag("collections.read_aloud", true):
+					r.pick(int(collections.lore[id].conv)))
+
+
+func _learn(id: int) -> void:
+	if collections.learn(id):
+		print("lore: %d %s" % [id, collections.lore[id].name])
+		_notice(GameText.plain(String(Game.storage.text(UiProfile.LORE_TEXTS, "Lorebook_Lore_Template"))), GameText.plain(String(collections.lore[id].name)))
+
+
+func _rewarded(kind: String, sno: int) -> void:
+	if kind == "product":
+		Game.run_soon(self, func(): return Collections.of_product(Game.storage, sno), func(d):
+			for k in (d if d is Dictionary else {}):
+				collections.gain(k, int(d[k])))
+
+
+## The hero makes the gesture of an emote: the clip of its power, once; any step, blow or stun ends it.
+func play_emote(id: int) -> void:
+	var view = play.view
+	if not collections.emotes.has(id) or view == null or view.get("hero") == null or view.get("combat") == null or view.hero.moving or view.hero.attacking > 0.0:
+		return
+	var actor := int(view.play_actor)
+	var app := int(view.get("_hero_app"))
+	if _emotes_read.has(id):
+		_gesture(_emotes_read[id])
+		return
+	var fight = view.combat
+	Game.run_soon(self, func():
+			var use: Dictionary = fight.hero_skill(actor, int(collections.emotes[id].power))
+			return Game.storage.animation_clip(int(use.anim), app) if int(use.get("anim", -1)) > 0 else {},
+		func(clip):
+			if clip is Dictionary and not (clip as Dictionary).is_empty():
+				_emotes_read[id] = clip
+				_gesture(clip)
+			else:
+				print("emote: %d %s has no clip for this hero" % [id, collections.emotes[id].name]))
+
+
+func _gesture(clip: Dictionary) -> void:
+	var hero = play.view.get("hero") if play.view != null else null
+	if hero == null or not is_instance_valid(hero) or hero.player == null or hero.moving or hero._stands != "idle":
+		return
+	hero.set_clips({"emote": clip})
+	if hero.player.has_animation("emote"):
+		_emote_left = hero.player.get_animation("emote").length
+		hero.stand_as("emote", false)
+
+
+func _process(dt: float) -> void:
+	if _emote_left <= 0.0:
+		return
+	_emote_left -= dt
+	var hero = play.view.get("hero") if is_instance_valid(play.view) else null
+	if hero == null or not is_instance_valid(hero):
+		_emote_left = 0.0
+	elif _emote_left <= 0.0 or hero.moving or hero.attacking > 0.0:
+		_emote_left = 0.0
+		if hero._stands == "emote":
+			hero.stand_as("idle", false)
 
 
 # In parts of "achievements.read_ms", each a turn of the worker's: nine seconds of reading in all.
@@ -247,6 +359,7 @@ func _notice(head: String, text: String) -> void:
 
 
 func _heard(what: String, facts: Dictionary) -> void:
+	_collect(what, facts)
 	_count(what, facts)
 	_teach(what, facts)
 
@@ -288,12 +401,13 @@ func _of_quest(quest: int) -> Array:
 func _unhandled_input(e: InputEvent) -> void:
 	if guide == null or not (e is InputEventKey) or not e.pressed or e.echo or Game.busy:
 		return
-	for w in [[guide, "game_guide", ready_to_show], [screen, "achievements", counting]]:
+	for w in [[guide, "game_guide", ready_to_show], [screen, "achievements", counting],
+			[profile, "profile", not collections.titles.is_empty()], [wheel, "social_wheel", not collections.emotes.is_empty()]]:
 		if w[2] and MainTabs.key_matches(e, MainTabs.key_text(w[1])):
 			if w[0].is_open():
 				w[0].close()
 			else:
-				for other in [guide, screen]:
+				for other in [guide, screen, profile, wheel]:
 					other.close()
 				w[0].open()
 			get_viewport().set_input_as_handled()

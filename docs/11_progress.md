@@ -59,3 +59,29 @@ can be earned. The largest groups that cannot: fishing (event 21, 117 achievemen
 `uFlags` 8, 32, 64 and category flag 2: meaning unknown (64 stands on the hardcore ones, which condition 315 already asks). The awards of PlayStation, Xbox, Steam and Ubisoft: ids of
 those shops. `gbidSeasonalRank`, `gbidSeasonalLaurel`, `tDisplayOnly` of a reward: empty in all; its `uFlags` (1, 2, 6 on 24 of 1094): meaning unknown. `eRuneRarity`, `eHealType`, `gbidChallengerRiftDivision`,
 `gbidDesignerVariable` of an event: their events are not told here. `dwNextID`: the editor's counter.
+
+## PR3. Lore (59), emotes (118), titles (120), emblems (121)
+
+`viewer/collections.gd` keeps them (the hero's save, `collections`), `viewer/ui_profile.gd` is the window (key `panel.key_profile`, O),
+`viewer/ui_social_wheel.gd` the action wheel (key `panel.key_social_wheel`, E). Check: `viewer/checks/check_collections.tscn`.
+
+**Lore.** A record's `snoConversation` is its text and voice; its name is in the string list `Lore` under the record's name. With
+`tRequirementsToBeActive.arSeasons` it belongs to those seasons only: 351 of 423 have a name, a conversation and no season. It is found when
+the hero uses a thing whose `SignGizmoData.snoLore` names it (107 of the 5,838 actors looked through), or when its conversation has been
+heard. OURS: the book is then read aloud (`collections.read_aloud`). `hLoreIcon` is shown beside the unfolded text.
+
+**Emotes.** `snoPower` is the gesture: its clip is found as a skill's is (`combat.gd hero_skill`) and played once, standing; a step or a blow
+ends it. `hImageNormal`, `hImageHover` are the wheel's pictures. `GlobalEmotes.arInitialEmotes` (13) are everyone's; the others are the shop's
+(`StoreProductDefinition.snoEmote`), and come here only by an achievement's product. The wheel's first places are
+`GlobalUIData.tSocialWheelSlotDefault_<wheel>_<place>` with `actionType` 2; the other places are quick actions with other players, pings and
+the like: shown empty. The right button on a place opens the profile's list to choose another one (OURS; the game's window is
+`SocialWheel_Customization`, 487986).
+
+**Titles.** Two halves, worn together. HYPOTHESIS: a record named `suffix_` is the second half, every other the first. They come from
+achievements. **Emblems.** `GlobalEmblems.arInitialEmblems` (3) are everyone's; `hLargeIcon` is on the profile's card, which is
+`Template_Overview_Header` of `PlayerProfile_Overview` (1701991). OURS: the window round it is the game guide's.
+
+`collections.all` lists everything in the files, for looking.
+
+**Fields not used.** `hImageDisabled` (no emote is ever forbidden here), `hSmallIcon` (for lists of other players), `bIsSeasonal` and
+`bIsPrestigeTitle` (read, change nothing: titles come by achievements only), quick actions and world markers of the wheel.

@@ -12,6 +12,7 @@ extends Node
 #   foe_near {actor}                      a living foe within "events.foe_near" m, none was
 #   killed {actor, rarity, level, family, by}  a foe fell (things that break: broke {actor}); `by` {power, damage_type, crit}: the
 #                                         blow of the hero's that felled it, {} when it was none of his
+#   touched {actor}                       he used something: a person, a door, a book
 #   power_used {power, spent}             he used a skill, `spent` of his resource
 #   hurt {damage}, dodged {}, life_low {}, died {}, revived {}
 #   level {level}, paragon_level {level}
@@ -90,6 +91,9 @@ func _tie() -> void:
 		fight.hero_revived.connect(func(): tell("revived"))
 		fight.levelled.connect(func(l): tell("level", {"level": int(l)}))
 		fight.paragon_levelled.connect(func(l): tell("paragon_level", {"level": int(l)}))
+	var h = view.get("hero") if view != null else null
+	if _new("hero", h) and h.has_signal("interacted"):
+		h.interacted.connect(func(a): tell("touched", {"actor": int(a.get("actor", -1))}))
 	var d = view.get("devices") if view != null else null
 	if _new("devices", d):
 		_near = {}
