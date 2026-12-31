@@ -1153,8 +1153,6 @@ func _setup_things() -> void:
 		add_child(ground)
 		ground.inventory = inventory
 		ground.item_sound = item_sound
-		if bag != null and bag.get("dlg") != null:
-			ground.font = bag.dlg.font(bag.FONT)
 		ground.alone = bot != null
 		loot.ground = ground
 		ground.taken.connect(func(what): loot.given_items += 1; loot.dropped.emit(int(what.actor), 0, what.item))
@@ -2220,6 +2218,8 @@ func _process(_dt: float) -> void:
 	if ground != null and view != null and is_instance_valid(view.get("ambient")) and view.get("combat") != null:
 		ground.ambient = view.ambient
 		ground.combat = view.combat
+		if ground.font == null and Game.worker_free() and bag != null and bag.get("dlg") != null:
+			ground.font = bag.dlg.font(bag.FONT)
 		view.ambient.ground = ground
 		ground.tick(_dt, view.get("hero"))
 	if vendors != null:
