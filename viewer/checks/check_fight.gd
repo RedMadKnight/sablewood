@@ -1098,7 +1098,7 @@ func _states_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, mons
 class Ground extends Node:      # a hero's surroundings with nobody in reach
 	var level := 1
 	var actors: Array = []
-	func target_near(_p, _r) -> Dictionary: return {}
+	func target_near(_p, _r, _shut := Callable()) -> Dictionary: return {}
 	func harmable(_a) -> bool: return true
 
 
@@ -1732,7 +1732,7 @@ class Floor extends RefCounted:
 
 
 class Field extends Arena:      # the arena, for the real hero script
-	func target_near(_p, _r) -> Dictionary: return {}
+	func target_near(_p, _r, _shut := Callable()) -> Dictionary: return {}
 	func harmable(a) -> bool: return not a.get("dead", false)
 
 
