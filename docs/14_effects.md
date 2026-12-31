@@ -66,10 +66,41 @@ Every shake there is adds to the camera's own offsets, so nothing that places th
 `viewer/forces.gd`; 341 records, 3,027 events. They throw the bodies that physics holds (`ragdoll.gd`) and blow at cloth (`cloth_modifier.gd`, `forces`).
 
 - `eType` 0 away from the middle, 1 along `wvDirection`; within `pathRadius`; below 0 `pathMagnitudePerSec` draws inward ("aoe_inward", "attractionForce").
-- HYPOTHESIS: the magnitude is in kg m/s for a whole body. Of 31 records named by their "kg" (`radial_4m_250kg`) 26 have that very number.
+- HYPOTHESIS: the magnitude is in kg m/s for a whole body. Of 31 records named by their "kg" (`radial_4m_250kg`) 26 have that very number, and the middle one of 102 bodies weighs 119 kg as `ragdoll.gd` reckons it.
 - `flDuration` 0 is one blow; otherwise so much a second, in `flFrequency` blows. `dwFlags` 32 goes on ("continuous", "persistent"). HYPOTHESIS: `dwFlags` 2, nearly only in deaths (261 of 286 events), is for the body itself.
 - `aHorizontalAngle`, `aVerticalAngle` (50 and 30 degrees in all named "forward") bound one along a direction.
 
 OURS: `effects.forces`, `effects.force_speed_most`, `effects.force_waits`, `effects.force_cloth_kg`. Not read: `tHorizontalAngleRange`, `tVerticalAngleRange`, `flCutoffRadius`, the other flags (not known); `flForceSimScaleFactor`, `flFoliageScaleFactor` (nothing here to work on). Check: `check_forces.gd`.
 
 `DeathKitDefinition` has a single record, "Axe Bad Data", without a field: nothing to read. What cuts and burns the dead are effect groups.
+
+## E7. The other kinds of events
+
+Counted over all 35,471 effect groups (group 14); events / groups. Played before: AddObject and SpawnObject (particles, sounds, lights, models), AddEffectGroup, Foley, Voice, Footstep, SetAudioState, ActorPlayAnimation, PlayConversationLine, CameraTransitionToObserver, HitFlash, EnableRagdoll, DisableConstraint, and what `igc_player.gd` does in cutscenes.
+
+| event | events / groups | now |
+|---|---|---|
+| ObjectLookAt | 18,633 / 3,798 | read by `talk_turns.gd`; no head turns by it: which bones and how far is not in the group |
+| ObjectTurnToFace | 16,849 / 3,630 | read, with `turn`; not joined to the talks yet |
+| ObjectTurnToOriginalFacing | 7,653 / 3,576 | the same |
+| FadeOtherPlayers | 3,951 / 3,917 | nothing to do: there are no other players |
+| ChangeLook, ChangeLookDuration, CancelLook | 3,880 / 3,150, 312 / 223, 55 | `body_events.gd` `wear`; deaths played before |
+| AddTrail, AddRope | 2,846 / 1,550, 2,091 / 756 | E3, E4 |
+| Fade | 1,326 / 1,079 | `body_events.gd`, the body itself (981); the group's own objects (345) not |
+| ScreenFade | 507 / 276 | `body_events.gd`; in cutscenes before |
+| DeleteObject, OutroObject | 612 / 510, 325 / 235 | understood ("end"); for whoever keeps the effects by their `dwID` |
+| SetRTCDebugText | 908 | the makers' notes, not for the player |
+| SetWeaponVisibility | 469 / 376 | not: 324 are in cutscenes, whose actors' weapons are not kept apart |
+| ChangeClothParameters, RelaxCloth | 367, 237 | not: overrides of the game's own cloth solver, whose terms are not ours |
+| DetachObject | 251 / 117 | not: it frees a model with physics; ours follow their hardpoint |
+| ChangeShaderMapOverride, ..Duration | 168, 154 | not: numbers 0 to 40 with no list of what they mean |
+| HitFlashDuration | 149 | not |
+| FootstepTrail, FootstepDrag | 144, 74 | not |
+| Msg | 166 | not: messages 2510, 2021, 2513 ... not known |
+| DisableConstraint outside deaths, ObjectMoveToObject, SetTimeOfDay and 20 kinds below 60 | | not |
+
+- **Talks** (`talk_turns.gd`). Each turn, look and turning back goes to the line set it starts with: 16,648 of 16,838 turns lie within half a second of a line's start. HYPOTHESIS: `aThreshold` (25 degrees) is what one lets be; `unk_f1b6afc` the speed (pi a second in nine of ten).
+- **Fades.** Flag 32 turns the sense about: a body comes in, the picture goes to the colour.
+- **Looks.** By `dwLookHash`, a look's `szLookName`, in `snoAppearance` or else the body's own.
+
+Check: `check_body_events.gd`.

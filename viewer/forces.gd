@@ -9,8 +9,8 @@
 #     flClothScaleFactor: its strength on cloth;
 #     dwFlags 32: it goes on until let go (named "continuous", "persistent", "Wind").
 # HYPOTHESIS:
-#   the magnitude is kg m/s for a whole body: of 31 records named by their "kg" 26 have that very number; a person of 80 kg is thrown by
-#       4 m/s by "barb_medium"'s; of one that lasts it is what a second gives;
+#   the magnitude is kg m/s for a whole body: of 31 records named by their "kg" 26 have that very number; the middle one
+#       of 102 bodies read weighs 119 kg here (ragdoll.gd), so 200 throw it by 1.7 m/s; of one that lasts it is what a second gives;
 #   dwFlags 2 (261 of 286 events in groups of a death): the body it is set off on alone; that is here the nearest;
 #   the two angles are halves, and say nothing where it goes all ways ("radial" ones have 50 and 30 degrees too);
 #   vecScalar: the first a factor of the strength, the second of the radius; flChance is drawn at each blow; flFrequency 0: every frame.

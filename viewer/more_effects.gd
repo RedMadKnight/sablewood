@@ -17,6 +17,7 @@ const Trails = preload("res://viewer/trails.gd")
 const Ropes = preload("res://viewer/ropes.gd")
 const Shakes = preload("res://viewer/shakes.gd")
 const Forces = preload("res://viewer/forces.gd")
+const BodyEvents = preload("res://viewer/body_events.gd")
 const OBJECTS := {38: "shake", 68: "rumble", 17: "force"}      # the groups an Add- or SpawnObject may name that are played here
 
 
@@ -35,9 +36,9 @@ static func of_event(ev: Dictionary) -> Dictionary:
 				var links = ev.get("tHardpointLinks")
 				var info = links[0].get("tInfo") if links is Array and not (links as Array).is_empty() and links[0] is Dictionary else null
 				return {"kind": OBJECTS[int(what.group)], "id": Curves.sno(what), "strong": by.x, "far": by.y, "seconds": float(ev.get("tDuration", 0.0)),
-					"hash": int(info.get("dwHash", 0)) if info is Dictionary else 0, "offset": Curves.transform(ev.get("transform")),
+					"hash": int(info.get("dwHash", 0)) if info is Dictionary else 0,
 					"stays": int(ev.get("fDoNotParent", 0)) != 0 or String(ev.__type) == "TriggerEventSpawnObject"}
-	return {}
+	return BodyEvents.of_event(ev)
 
 
 ## The name what `read` gives is kept under.
@@ -45,7 +46,8 @@ static func key(m: Dictionary) -> String:
 	return "%s%d" % [m.kind, int(m.id)]
 
 
-static func read(st, m: Dictionary) -> Dictionary:
+## `appearance`: the body's, for a look.
+static func read(st, m: Dictionary, appearance := 0) -> Dictionary:
 	match m.get("kind", ""):
 		"trail":
 			return Trails.read(st, int(m.id))
@@ -55,12 +57,18 @@ static func read(st, m: Dictionary) -> Dictionary:
 			return Shakes.read(st, int(m.id))
 		"force":
 			return Forces.read(st, int(m.id))
+		"look":
+			return BodyEvents.read_look(st, m, appearance)
+		"fade", "screen", "end":
+			return {"nothing": true}
 	return {}
 
 
-## `point`: the hardpoint to stand at where the event names none; `offset`: from it; `floor_at`: (place) -> the ground's height.
+## `body`: the body it is played on, for a fade or a look; `look`: the model made of d.glb. An "end" ({id, at_once}) is for whoever keeps the
+## effects by their events' dwID.
+## `point`: the hardpoint to stand at where the event names none; `offset`: the event's transform; `floor_at`: (place) -> the ground's height.
 static func begin(parent: Node, d: Dictionary, m: Dictionary, place: Callable, point := 0, offset := Transform3D.IDENTITY, floor_at := Callable(), scale_by := 1.0,
-		target := Callable(), find := Callable()):
+		target := Callable(), find := Callable(), body: Node3D = null, look: Node = null):
 	if d.is_empty():
 		return null
 	match m.get("kind", ""):
@@ -70,12 +78,19 @@ static func begin(parent: Node, d: Dictionary, m: Dictionary, place: Callable, p
 		"rope":
 			return Ropes.begin(parent, d, m, func(): return _ends(m.ends, place, target, find, point), scale_by)
 		"shake", "rumble", "force":
-			var at := [_all(place, [int(m.hash) if int(m.hash) != 0 else point], offset * (m.offset as Transform3D))]
+			var at := [_all(place, [int(m.hash) if int(m.hash) != 0 else point], offset)]
 			var where := func():
 				if not m.stays:
-					at[0] = _all(place, [int(m.hash) if int(m.hash) != 0 else point], offset * (m.offset as Transform3D))
+					at[0] = _all(place, [int(m.hash) if int(m.hash) != 0 else point], offset)
 				return at[0]
 			return Forces.begin(parent, d, m, where) if m.kind == "force" else Shakes.begin(parent, d, m, where)
+		"fade", "screen":
+			return BodyEvents.begin(parent, m, body)
+		"look":
+			if body != null and m.cancel:
+				BodyEvents.take_off(body)
+			elif body != null and look != null:
+				return BodyEvents.wear(parent, m, body, look)
 	return null
 
 

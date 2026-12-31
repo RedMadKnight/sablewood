@@ -85,8 +85,8 @@ func _by_hand() -> void:
 	r.set_process(false)
 	r.step(0.5)
 	ok(r.motors.is_equal_approx(Vector2(0.5, 0.5)), "a rumble gives its two motors (%s)" % r.motors)
-	var m := MoreEffects.of_event({"__type": "TriggerEventSpawnObject", "snoname": {"group": 38, "sno": 7}, "vecScalar": [1.5, 2], "tHardpointLinks": [{"tInfo": {"dwHash": 5}}], "transform": {"wp": [1, 0, 0]}})
-	ok(m.kind == "shake" and m.strong == 1.5 and m.far == 2.0 and m.hash == 5 and m.offset.origin.x == 1.0 and m.stays, "an event of an effect group is understood")
+	var m := MoreEffects.of_event({"__type": "TriggerEventSpawnObject", "snoname": {"group": 38, "sno": 7}, "vecScalar": [1.5, 2], "tHardpointLinks": [{"tInfo": {"dwHash": 5}}]})
+	ok(m.kind == "shake" and m.strong == 1.5 and m.far == 2.0 and m.hash == 5 and m.stays, "an event of an effect group is understood")
 	ok(MoreEffects.of_event({"__type": "TriggerEventSpawnObject", "snoname": {"group": 27, "sno": 7}}).is_empty(), "one of particles is not taken")
 	for x in holder.get_children():
 		x.free()
