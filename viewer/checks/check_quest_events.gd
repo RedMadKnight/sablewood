@@ -3,7 +3,7 @@ extends SceneTree
 ## waits for behind a condition, and the events quest_runner.gd sees for itself (2, 8, 13, 43, 53, 57, 71, 75, 83).
 ##   godot --headless --path . --script res://viewer/checks/check_quest_events.gd
 ## No game files are read.
-const PARTS := 19
+const PARTS := 20
 var passed := 0
 var failed := 0
 var ended := 0
@@ -146,7 +146,7 @@ func _run() -> void:
 	Runner = load("res://viewer/quest_runner.gd")
 	load("res://viewer/voice_lines.gd").language = 0      # (nothing of the game is read here)
 	Conditions = load("res://viewer/quest_conditions.gd")
-	for part in [_trees, _opened, _branch, _signs, _left, _life, _zones, _time, _walk, _foe_place, _custom, _ranges, _worlds, _places, _carried, _rooms, _paths, _passed, _names]:
+	for part in [_trees, _opened, _branch, _signs, _left, _life, _zones, _time, _walk, _foe_place, _custom, _ranges, _worlds, _places, _carried, _sent, _rooms, _paths, _passed, _names]:
 		await part.call()
 	ok(ended == PARTS, "all parts ran to their end (%d of %d)" % [ended, PARTS])
 	print("quest events: %d passed, %d failed" % [passed, failed])
@@ -563,6 +563,19 @@ func _names() -> void:
 	ok(r.names_him("Porozmawiaj z Eru na zewnątrz Kryjówki", "Eru") and r.names_him("Znajdź Meshifa", "Meshif") and not r.names_him("Zbadaj kosz", "Kos"), "a name is found in whatever case it stands")
 	ok(r.names_him("Porozmawiaj z Dziwnym Starcem", "Dziwny Starzec") and not r.names_him("Porozmawiaj ze starcem", "Dziwny Starzec"), "one of two words by both")
 	ok(r.named_last(["Porozmawiaj z Eru", "Idź dalej"], "Eru", "Dziwak") == "Eru" and r.named_last(["Idź dalej"], "Eru", "Dziwak") == "", "he is known once a quest's words named him")
+	ended += 1
+
+
+# The person who leads goes where the phase's own event 52 sends them; and one measure says who of two goes on.
+func _sent() -> void:
+	var by := func(id: int) -> Dictionary: return {"pMessageFilter": [{"eParamType": 34, "tMarkerHandle": {"snoMarkerSet": {"sno": 5}, "nID": id}}]}
+	var r = Runner.new()
+	r.phases = {1: {"arCallbackSets": [{"arCallbacks": [{"dwUID": 2, "tScriptMessageMap": {"eEventType": 52, "arEventFilters": [by.call(1), by.call(2)]}}]}]}}
+	r.markers = {"5:1": {"position": Vector3(1, 0, 0)}, "5:2": {"position": Vector3(30, 0, 0)}}
+	ok(r._sent_place(1, Vector3(1, 0, 0)) == Vector3(30, 0, 0) and r._sent_place(1, Vector3(20, 0, 0)) == null, "one who leads goes to the mark the phase sends them to")
+	r.free()
+	var f = load("res://viewer/followers.gd")
+	ok(f.is_first(2.0) and not f.is_first(1.4), "one 1.4 m ahead goes on, and the hero waits")
 	ended += 1
 
 

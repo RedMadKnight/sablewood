@@ -906,6 +906,11 @@ func _lead(uid: int):
 				dest = Vector3(p[0], p[1], p[2])
 	if at == null or dest == null or waits == "":
 		return null
+	# where the phase itself sends this person (event 52), that is the place, not the next phase's: Eru (1478574 phase 74) was
+	# led up a rock 36 m from the mark he was sent to, by turns with the way there, and stood
+	var sent = _sent_place(uid, at)
+	if sent != null:
+		dest = sent
 	var amb = hero.ambient
 	var a: Dictionary = amb.actor_at(at, LED_MARKER)
 	if a.is_empty() or (dest as Vector3).distance_to(at) < LED_MARKER:
@@ -965,6 +970,16 @@ func _lead(uid: int):
 			_post(36, {"string": waits})
 	amb.led.connect(done)
 	return dest
+
+
+# The place a phase's event 52 sends the person at `at` to, null when none does.
+func _sent_place(uid: int, at: Vector3):
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var to := _sent_to(cb)
+			if not to.is_empty() and markers.has(to[0]) and markers.has(to[1]) and (markers[to[0]].position as Vector3).distance_to(at) < LED_MARKER:
+				return markers[to[1]].position
+	return null
 
 
 # QD4r. Event 9: a person passes a named place of the paths linked to their marker (path_walk.gd). OURS (the game's server
