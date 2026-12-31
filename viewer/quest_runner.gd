@@ -3028,6 +3028,8 @@ func portals_known(ways: Array) -> void:
 			_target_aside = false
 			target_key = ""
 			target = p.position
+			if tile_areas == null:      # it lies in the world that stands, maybe in a chunk not read yet: hero.gd takes the far way
+				target_world = world
 			print("quest: the way into world %d the phase waits for lies at %s" % [w, target.snapped(Vector3.ONE * 0.1)])
 			return
 
