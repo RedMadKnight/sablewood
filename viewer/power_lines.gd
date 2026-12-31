@@ -23,7 +23,7 @@ const GameText = preload("res://viewer/game_text.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 
 const PLAYER_CLASSES := 74
-const REVISION := 7                  # raised when this file reads more
+const REVISION := 9                  # raised when this file reads more
 const LANGUAGE := "enus"
 const POWERS := 29
 const KITS := 39
@@ -182,7 +182,7 @@ static func make(storage) -> Dictionary:
 			kept.append(g)
 		if not kept.is_empty():
 			out[l[0]] = kept
-	return {"lines": out, "read": looked, "gains": with._upgrade_gains(storage, with._gains(storage)), "held": with._held(storage), "points": with._points(storage), "from": with._from(storage), "runes": with._runes(storage), "lays": with._lays(storage)}
+	return {"lines": out, "read": looked, "gains": with._upgrade_gains(storage, with._gains(storage)), "held": with._held(storage), "points": with._points(storage), "from": with._from(storage), "runes": with._runes(storage), "lays": with._lays(storage), "own": with._own(storage)}
 
 
 static func _labelled(texts: Dictionary, label: String) -> String:
@@ -1205,7 +1205,7 @@ static func given_types(storage) -> Array:
 
 
 static func _keep_rest(file: String, got: Dictionary) -> void:
-	var out := {"gains": {}, "held": {}, "points": {}, "points_by": [], "points_most": 0, "from": got.get("from", {}), "runes": {}, "types": [], "lays": {}}
+	var out := {"gains": {}, "held": {}, "points": {}, "points_by": [], "points_most": 0, "from": got.get("from", {}), "runes": {}, "types": [], "lays": {}, "own": {}}
 	for id in got.get("points", {}):
 		var one = got.points[id]
 		if one is Dictionary:
@@ -1225,6 +1225,13 @@ static func _keep_rest(file: String, got: Dictionary) -> void:
 				out.types.append(int(g.type))
 	for id in got.get("lays", {}):
 		out.lays[int(id)] = got.lays[id]
+	for id in got.get("own", {}):
+		for d in got.own[id].by:
+			for l in d.lines:
+				for k in ["s", "n", "type", "shield"]:
+					if l.has(k):
+						l[k] = int(l[k])
+		out.own[int(id)] = got.own[id]
 	for id in got.get("runes", {}):
 		var d: Dictionary = got.runes[id]
 		out.runes[int(id)] = d
@@ -1265,6 +1272,43 @@ func _lays(storage) -> Dictionary:
 				out[id] = got
 	return out
 
+
+# What each skill gives the hero himself (skill_gains.gd), and whether it does any damage: SNO -> {"if": the conditions its text
+# asks ("{if:SF_33}": which shape of Bone Storm the upgrades bought make), "by": [{"lines", "harmless"}] by their answers, the
+# first condition the lowest bit}. OURS: no more than ASKS_MOST conditions of a text; the rest count as not met.
+# HYPOTHESIS: a skill whose description, without its upgrades, names no payload and no damage over time ("{payload:", "{dot:")
+#   and no share of his damage does none: the payloads of its record are its upgrades' (War Cry, Challenging Shout, Ice Armor).
+const SkillGains = preload("res://viewer/skill_gains.gd")
+const ASKS_MOST := 6
+func _own(storage) -> Dictionary:
+	var out := {}
+	var types := {}
+	for k in RESOURCE_KINDS:
+		types[String(RESOURCE_KINDS[k]).to_lower()] = k
+	var keywords: Dictionary = storage.texts(SkillGains.KEYWORDS)
+	for n in names:
+		for id in names[n]:
+			var raw := _labelled(storage.texts(id), "desc") if not out.has(id) else ""
+			if raw == "":
+				continue
+			var asks := []
+			for m in _rx("\\{if:([^}]*)\\}").search_all(raw):
+				if m.get_string(1) != "ADVANCED_TOOLTIP" and not asks.has(m.get_string(1)):
+					asks.append(m.get_string(1))
+			asks = asks.slice(0, ASKS_MOST)
+			var by := []
+			for bits in 1 << asks.size():
+				var conds := {}
+				for i in asks.size():
+					conds[asks[i]] = bool(bits & (1 << i))
+				var s := GameText._conditions(raw, {"conds": conds})
+				var lines: Array = SkillGains.read(s, _shown, keywords, types)
+				for i in lines.size():
+					lines[i]["n"] = i
+				by.append({"lines": lines, "harmless": _rx("(?i)\\{(?:payload|dot):|of your damage").search(s) == null})
+			if by.any(func(b): return b.harmless or not b.lines.is_empty()):
+				out[id] = {"if": asks, "by": by}
+	return out
 
 # The description of a skill with no upgrade.
 static func bare(raw: String) -> String:
@@ -1337,6 +1381,11 @@ static func laid(raw: String) -> Array:
 					open["seconds"] = _shown(m.get_string(1))
 				out.append(open)
 	return out
+
+
+## A power's SNO -> what it gives the hero (_own).
+static func own(storage) -> Dictionary:
+	return _rest(storage).get("own", {})
 
 
 ## A power's SNO -> what its blow lays (_lays).

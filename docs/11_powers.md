@@ -65,6 +65,10 @@ Most expressions are in `ptScriptFormulas` (14,614), `tAttackSpeed` (9,683), buf
 
 Operators include `+ - * /`, comparisons and `? :`.
 
+**Names a reader does not know.** Many cooldowns, charges, costs and damages of the classes' skills ask for an item, an affix or a seasonal power (`ItemIsEquipped`, `GetBonusMaxChargesForPower`, `GetCollectiblePowerEquippedSlotIndex`). `stats.gd` `_bare_value` works such a formula out with those at 0. HYPOTHESIS: they are bonuses the hero has not. So every cooldown, charge count and cost of the 198 skills in the kits comes out.
+
+Two records have a slip in a choice: `SF_25 : 0 ? SF_1` (`Warlock_Command_Legion_Demon`), read as `SF_25 ? 0 : SF_1`, as its description says; and `Mod.UpgradeB ? 0 : SF_2 : SF_46 ? 0 : SF_2` (`Barbarian_IronMaelstrom`), where what stands behind the whole choice is left out (HYPOTHESIS).
+
 **`Table(n, x)`** reads row n of the balance table `PowerFormulaTables` (SNO 1342, balance type 17), at column x. The table has 40 rows of 151 values, and the rows have no names. Only rows 23 and 32–39 are used: row 34 in 619 calls, 36 in 68, 37 in 59, 35 in 42. HYPOTHESIS: x is the skill rank or level (`sLevel` in most calls), so row 34 is a scaling curve that runs from 1 at rank 0 to 17.4 at the last column.
 
 **Example**, from `Sorcerer_FireBolt`:
@@ -143,6 +147,18 @@ So effect groups are also the track format of in-game cutscenes: camera, animati
 - Playback of effect groups: one handler per trigger event type, starting with `AddObject`, `SpawnObject`, `ActorPlayAnimation` and the sounds.
 
 **What a skill must be held with.** `snoSkillRequirement` names an ItemRequirement (group 116): `AnyWeapon` in 73 of the classes' powers, one class's weapons in 167, `DualWield` 13, `Ranged` 7, `TwoHandedSlashing` 7, `TwoHandedBludgeoning` 4 and so on. Its `arItemLabels` are the item types' labels, all of them asked for with `bRequireAllLabels`, `bDualWielding` two weapons. HYPOTHESIS: any weapon worn serves (a barbarian's arsenal), not only the one in hand. A skill whose need nothing worn meets is dimmed on the bar and not used.
+
+**What a skill gives the hero.** `viewer/skill_gains.gd` reads it, `stats.gd` `_own_of` puts the numbers in, `hero_guard.gd` keeps what runs, `power_events.gd` the lines for the sums.
+
+- The record holds the numbers (`ptScriptFormulas`), the times (`arBuffs[].tDuration`), the barrier (`bHasDamageShield`, `tDamageShield` with `eType` and `tHitpointScalar`) and the picture (`hIcon` of a buff with `bVisibleInUI`). No field names the attribute a buff changes.
+- The skill's English description (`Power_<name>`, "desc") does: "increasing your damage dealt by [{SF_1}\*100|1%x|] for [{SF_2}|1|] seconds". A buff or payload it names (`{buffduration:SHOUT}`, `{shield:ICE_BARRIER}`) is the one whose `dwID` is the hash of that name. A state's word means what `PowerKeywords` (227393) says of it: Berserking 25 % damage and 15 % speed, Immune also Unstoppable.
+- Parts between `{if:...}` are kept for each answer of their conditions; which holds is asked of the record's formulas when the skill is used.
+- Read so in 34 of the 198 skills: speed of movement and of attack, damage, armour, resistance, reduction, block, dodge, critical chance, life, regeneration, resource, healing, barriers, Immune, Unstoppable, Unhindered, Stealth, "Life from being reduced below 1". What stands after "Passive:" holds while the skill is on the bar.
+- HYPOTHESIS: `eType` 5 of `tDamageShield` is a share of the whole life. A skill whose description names no `{payload:`, no `{dot:` and no "of your damage" does none (30 skills): the payloads of its record are its upgrades'. A barrier is used up before life, the one that ends first before the others. A pace "which decays over" its time does so evenly. Stealth ends, with all else that skill gave, when a skill that strikes is used.
+- OURS: the place, size and shade of the pictures over the bar and the barrier's number (`hud.gains_px`, `hud.gains_up`); healing over a time given evenly. `fight.skill_gains` puts it all off.
+- NOT COUNTED: the allies' part; the place an effect is bound to (it goes with him); Resolve, Ferocity, Fortify, Overpower, Shadowform, Volatility, Demonform; the texts of the tree's upgrades (their part in the formulas counts); Dark Shroud's shadows; Grizzly Rage's damage that grows with each blow; a sentence with a condition other than a hit or a spent resource.
+
+The check is `viewer/checks/check_skill_gains.gd` (`list` prints each skill's lines). Not seen in a window: the pictures.
 
 ## PW7. Reader
 

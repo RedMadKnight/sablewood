@@ -895,7 +895,10 @@ func attack(use := {}, clip := "attack", at := {}) -> bool:
 	# the foe a click named, when it is in reach, rather than the nearest one
 	if not at.is_empty() and ambient.harmable(at) and Reach.apart((at.node as Node3D).position, position) - float(at.radius) <= reach and not _barred(at):
 		a = at
-	if a.is_empty() and bodies != null:
+	var on_nobody: bool = use.get("harmless", false) and (use.get("lays", []) as Array).is_empty()      # a shout, a guard: for himself alone
+	if on_nobody:
+		a = {}
+	elif a.is_empty() and bodies != null:
 		# no actor in reach: a thing beside him that a blow destroys (ours)
 		for b in bodies.near(position):
 			if b.destroyable and _edge(b, position).z <= reach:
@@ -908,7 +911,7 @@ func attack(use := {}, clip := "attack", at := {}) -> bool:
 	if _phased(use):
 		return _attack_phased(use, clip, a, speed, goes)
 	if player != null and not player.has_animation(clip):
-		clip = "attack"   # ours: a power with no clip of its own in the sets held swings as the basic attack
+		clip = "attack" if not on_nobody else ""   # ours: a power with no clip of its own in the sets held swings as the basic attack
 	if player != null and player.has_animation(clip):
 		length = player.get_animation(clip).length
 		player.play(clip, ClipAnim.blend(player, clip, 0.08), speed)
