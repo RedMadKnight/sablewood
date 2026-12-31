@@ -30,7 +30,7 @@
 #   ptMsgTriggeredEvents: message 4000 (all but a few): what begins with it, particles, lights and sounds, at the hardpoints
 #       hp_ropehead (its first end), hp_ropetail (its last), hp_ropeknots (one of its knots), hp_ropeallknots (each): parts_of.
 # OURS: effects.ropes (whether), effects.ropes_most (at once), effects.rope_knots_most; a hanging rope's knots are pulled together
-#   HANG_ROUNDS times a frame, and it swings out by HANG_DRAG.
+#   effects.rope_rounds times a frame, and lose effects.rope_drag of their speed a second.
 # NOT READ: what is not known: dwRopeFlags' other bits, unk_daaa964, unk_ac6c29b, unk_e590d3c, unk_24547d4, unk_b1810a4, unk_5af7863,
 #   unk_3a6dc3c, unk_5ddd86f, pathSeparation (1 in 907); nNoiseFrequency, tNoiseRateRange (0 in nearly all); nTraversalWidth (the hero
 #   does not swing on ropes yet); tSystemDurationScalar. What makes no difference to a rope held at both ends that hits nothing: flMass,
@@ -49,8 +49,6 @@ const A_KNOT := 2888878652
 const ALL_KNOTS := 283867573
 const MSG_BEGUN := 4000
 const GRAVITY := 9.81
-const HANG_ROUNDS := 12                  # ours
-const HANG_DRAG := 1.5                   # ours: the share of its speed a knot loses in a second
 const OVER_LENGTH := ["pathColorOverLength", "pathAlphaOverLength", "pathAlpha2OverLength", "pathColorIntensityOverLength", "pathDistortionFactorOverLength",
 	"pathWidthOverLength"]
 const CURVES := OVER_LENGTH + ["pathColorOverTime", "pathAlpha", "pathAlpha2OverTime", "pathColorIntensityOverTime", "pathDistortionFactorOverTime", "pathWidthOverTime",
@@ -127,7 +125,7 @@ static func begin(parent: Node, d: Dictionary, e: Dictionary, places: Callable, 
 	if d.is_empty() or parent == null or not Rules.flag("effects.ropes", true):
 		return null
 	_living = _living.filter(func(t): return is_instance_valid(t))
-	if _living.size() >= Rules.whole("effects.ropes_most", 40):
+	if _living.size() >= Rules.whole("effects.ropes_most", 80):
 		return null
 	var same := _living.filter(func(t): return t._d.id == d.id and t._going < 0.0)
 	var most := int(d.rec.get("dwMaxSystems", 0))
@@ -303,10 +301,10 @@ func _hang(a: Vector3, b: Vector3, n: int, dt: float) -> PackedVector3Array:
 	var t := minf(dt, 1.0 / 20.0)
 	var fall := Vector3(0, 0, -GRAVITY * float(_d.physics.get("flGravityMultiplier", 1.0))) * t * t
 	for k in range(1, n - 1):
-		var went := (_hung[k] - _was[k]) * maxf(0.0, 1.0 - HANG_DRAG * t)
+		var went := (_hung[k] - _was[k]) * maxf(0.0, 1.0 - Rules.num("effects.rope_drag", 1.5) * t)
 		_was[k] = _hung[k]
 		_hung[k] += went + fall
-	for i in HANG_ROUNDS:
+	for i in clampi(Rules.whole("effects.rope_rounds", 12), 1, 60):
 		_hung[0] = a
 		_hung[n - 1] = b
 		for k in n - 1:

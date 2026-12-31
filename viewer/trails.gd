@@ -100,7 +100,7 @@ static func begin(parent: Node, d: Dictionary, e: Dictionary, places: Callable, 
 	if d.is_empty() or parent == null or not Rules.flag("effects.trails", true):
 		return null
 	_living = _living.filter(func(t): return is_instance_valid(t))
-	if _living.size() >= Rules.whole("effects.trails_most", 40):
+	if _living.size() >= Rules.whole("effects.trails_most", 80):
 		return null
 	var same := _living.filter(func(t): return t._d.id == d.id and t._going < 0.0)
 	var most := int(d.rec.get("dwMaxSystems", 0))

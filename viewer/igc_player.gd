@@ -21,6 +21,10 @@ const Lamps = preload("res://viewer/lamps.gd")
 const PoseFollowerScript = preload("res://viewer/pose_follower.gd")
 const MovieScript = preload("res://viewer/movie.gd")
 const Rules = preload("res://viewer/rules.gd")
+const MoreEffects = preload("res://viewer/more_effects.gd")
+const Shakes = preload("res://viewer/shakes.gd")
+const EffectCurves = preload("res://viewer/effect_curves.gd")
+const AmbientScript = preload("res://viewer/ambient.gd")
 
 signal line(speaker: String, text: String)   # "" when a line ends
 signal finished
@@ -247,6 +251,20 @@ static func prepare(p_storage, main_id: int, p_hero_actor: int, tex: int) -> Dic
 					var pa := int(part.appearance)
 					pg.append(Game.glb_cached("s_%d_0_0_%d" % [pa, tex], func(): return p_storage.model_glb(pa, 0, 0)))
 				p.parts[app] = pg
+	# trails, ropes, shakes, forces, and the fades and other looks of its objects (more_effects.gd)
+	p["more"] = {}
+	var who := {}      # object number -> its appearance
+	for e in p.events:
+		var m := MoreEffects.of_event(e.ev)
+		if e.type == "AddObject" and m.is_empty():
+			who[int(e.ev.get("dwID", -1))] = int(p.apps.get(p_hero_actor if int(e.ev.get("eAddType", 0)) == 1 else _sno(e.ev.get("snoname")), -1))
+		if m.is_empty() or m.kind in ["screen", "end"]:
+			continue
+		e["more"] = m
+		var app := int(who.get(int(m.object) if int(m.get("object", 0)) > 0 else int(e.on.get("id", 0)), -1))
+		e["more_key"] = MoreEffects.key(m) + ("@%d" % app if m.kind == "look" else "")
+		if not p.more.has(e.more_key):
+			p.more[e.more_key] = MoreEffects.read(p_storage, m, app)
 	# the movies the cutscene plays (PlayMovie: the dream flashes at the end of IGC_POP_Main), read
 	# once into a cache of frames (movie.gd); one that cannot be had is left out
 	p["movies"] = {}
@@ -294,7 +312,8 @@ static func prepare(p_storage, main_id: int, p_hero_actor: int, tex: int) -> Dic
 	return p
 
 
-static func _flatten(p_storage, id: int, t0: float, depth: int, p: Dictionary) -> void:
+# `on`: the object the group is played on, {id (dwActorID of the event that adds it), point}; {} on none.
+static func _flatten(p_storage, id: int, t0: float, depth: int, p: Dictionary, on := {}) -> void:
 	var js: String = p_storage.record_json(id)
 	if js == "":
 		p["unreadable"] = int(p.get("unreadable", 0)) + 1   # e.g. a shot not in this build's storage
@@ -320,9 +339,12 @@ static func _flatten(p_storage, id: int, t0: float, depth: int, p: Dictionary) -
 			if type == "AddEffectGroup" and depth < 4:
 				var g := _sno(ev.get("snoEffectGroup"))
 				if g > 0:
-					_flatten(p_storage, g, t0 + d, depth + 1, p)
+					var to := int(ev.get("dwActorID", 0)) if ev.get("dwActorID") != null else 0
+					var links = ev.get("tHardpointLinks")
+					var point := int((links[0].get("tInfo", {}) as Dictionary).get("dwHash", 0)) if links is Array and not (links as Array).is_empty() and links[0] is Dictionary else 0
+					_flatten(p_storage, g, t0 + d, depth + 1, p, {"id": to, "point": point} if to > 0 else on)
 				continue
-			p.events.append({"t": t0 + d, "type": type, "ev": ev, "shot_end": t0 + dur, "shot": id})
+			p.events.append({"t": t0 + d, "type": type, "ev": ev, "shot_end": t0 + dur, "shot": id, "on": on})
 
 
 static func _conv_nodes(list: Array, out: Dictionary) -> void:
@@ -425,6 +447,8 @@ func start(p: Dictionary) -> void:
 				(a.node as Node3D).visible = false
 				veiled.append(a.node)
 	prep = p
+	Shakes.film = true
+	_extra = []
 	fov = 35.0
 	_fov_of = -1
 	_fov_track = {}
@@ -615,7 +639,7 @@ func _process(dt: float) -> void:
 		next += 1
 	for pass_add in [true, false]:
 		for e in due:
-			if (String(e.type) == "AddObject") != pass_add:
+			if (String(e.type) == "AddObject" and not e.has("more")) != pass_add:      # (an effect after the object it is on)
 				continue
 			var t_us := Time.get_ticks_usec()
 			_run(e)
@@ -629,6 +653,7 @@ func _process(dt: float) -> void:
 		var o: Dictionary = objects[id]
 		if t >= float(o.until):
 			_remove(id)
+	_end_extra()
 	_step_camera()
 	if line_until > 0.0 and t >= line_until:
 		line_until = 0.0
@@ -677,8 +702,100 @@ func _key_pose(node: Node3D, track: Dictionary) -> void:
 	node.transform = Transform3D(b, Vector3(v[0], v[1], v[2]))
 
 
+# Where hardpoint `hash` of object `id` is, in `into`'s frame (0: the object itself); null when there is none of the number.
+func _object_place(id: int, hash: int, into: Node3D):
+	var o: Dictionary = objects.get(id, {})
+	var node = o.get("node")
+	if not (node is Node3D) or not is_instance_valid(node) or not (node as Node3D).is_inside_tree():
+		return null
+	var back := into.global_transform.affine_inverse()
+	var skel = o.get("skel")
+	if hash != 0 and skel is Skeleton3D and is_instance_valid(skel):
+		for h in prep.hardpoints.get(int(o.app), []):
+			var bone := (skel as Skeleton3D).find_bone(String(h.bone)) if int(h.hash) == hash else -1
+			if bone >= 0:
+				return back * (skel as Skeleton3D).global_transform * (skel as Skeleton3D).get_bone_global_pose(bone) * (skel as Skeleton3D).get_bone_global_rest(bone).affine_inverse() * Transform3D(Basis(h.rotation), h.position)
+	if hash != 0:
+		var arm := MoreEffects.weapon_place(node, hash)
+		return back * (arm[0] as Node3D).global_transform * (arm[1] as Transform3D) if not arm.is_empty() else null
+	return back * (node as Node3D).global_transform
+
+
+# What more_effects.gd plays: on the object its event names, or the one its group is played on, else at its locator.
+var _extra := []      # [{node, number (dwID), until, stays: until the film's end}]
+func _more(e: Dictionary) -> void:
+	var ev: Dictionary = e.ev
+	var m: Dictionary = e.more
+	var d: Dictionary = prep.more.get(e.more_key, {})
+	if d.is_empty():
+		stats["effects not read"] = int(stats.get("effects not read", 0)) + 1
+		return
+	var into := _world_of(ev, int(e.shot))
+	var own := int(ev.get("dwActorID", 0)) if ev.get("dwActorID") != null else 0
+	var on := int(m.object) if int(m.get("object", 0)) > 0 else own if own > 0 else int((e.on as Dictionary).get("id", 0))
+	var point := int((e.on as Dictionary).get("point", 0)) if own <= 0 else 0
+	var at := _locator(ev, int(e.shot)) if on <= 0 else Transform3D.IDENTITY
+	var place := func(hash: int): return _object_place(on, hash, into) if on > 0 else at if hash == 0 else null
+	var find := func(end: Dictionary):
+		if int(end.type) == 0:
+			var h := int(end.locator)
+			if _from_stage(h, locators, stage.locators if stage != null else {}):
+				return into.global_transform.affine_inverse() * (stage.world as Node3D).global_transform * (stage.locators[h] as Transform3D)
+			return into.global_transform.affine_inverse() * world.global_transform * (locators[h] as Transform3D) if locators.has(h) else null
+		return _object_place(int(end.actor), int(end.hash), into) if int(end.actor) > 0 else null
+	if m.kind in ["shake", "rumble"] and on <= 0 and int(ev.get("szSpawnLocatorName", 0)) == 0:
+		m = m.merged({"everywhere": true})
+	if m.kind == "fade":      # (the world's own actors and the hero may be among the objects: seen again after the film)
+		m = m.merged({"back": true})
+	var body = (objects.get(on, {}) as Dictionary).get("root")
+	var look: Node = AmbientScript._made_of(null, d.glb) if d.has("glb") and body != null and is_instance_valid(body) else null
+	var made = MoreEffects.begin(into, d, m, place, point, _transform_of(ev), Callable(), 1.0, Callable(), find, body if body is Node3D and is_instance_valid(body) else null, look)
+	if made == null:
+		stats["effects without a place"] = int(stats.get("effects without a place", 0)) + 1
+		print("igc: %.1f s %s %d of shot %d not begun: object %d%s, hardpoint %d" % [t, m.kind, int(m.id), int(e.shot), on, "" if on <= 0 or objects.has(on) else " (not there)", int(m.get("hash", point))])
+		return
+	_extra.append({"node": made, "number": int(ev.get("dwID", 0)) if ev.get("dwID") != null else 0, "until": minf(float(e.t) + float(ev.tDuration), float(prep.length)) if float(ev.get("tDuration", 0.0)) > 0.0 else float(e.shot_end), "stays": m.kind in ["fade", "look"]})
+	stats["effects"] = int(stats.get("effects", 0)) + 1
+	print("igc: %.1f s %s %d on %s" % [t, m.kind, int(m.id), "object %d" % on if on > 0 else "its place"])
+
+
+static func _transform_of(ev: Dictionary) -> Transform3D:
+	return EffectCurves.transform(ev.get("transform"))
+
+
+# DeleteObject and OutroObject, by the number an effect was added with (their other objects end with their shot).
+func _end_number(id: int, at_once: bool) -> void:
+	for x in _extra.duplicate():
+		if id != 0 and int(x.number) == id and not x.stays:
+			_extra.erase(x)
+			if is_instance_valid(x.node):
+				if at_once:
+					x.node.queue_free()
+				else:
+					x.node.let_go()
+
+
+# Those whose time is over go out by their own outro; `all`: the film is over.
+func _end_extra(all := false) -> void:
+	for x in _extra.duplicate():
+		if not is_instance_valid(x.node):
+			_extra.erase(x)
+		elif all or (not x.stays and t >= float(x.until)):
+			if all and not x.stays:
+				x.node.queue_free()
+			else:
+				x.node.let_go()
+			_extra.erase(x)
+
+
 func _run(e: Dictionary) -> void:
 	var ev: Dictionary = e.ev
+	if e.has("more"):
+		_more(e)
+		return
+	if String(e.type) in ["DeleteObject", "OutroObject"]:
+		_end_number(int(ev.get("dwID", 0)), String(e.type) == "DeleteObject")
+		return
 	if _is_sound(e):
 		_play_sound(_sno(ev.snoname))
 		return
@@ -1977,6 +2094,8 @@ func stop() -> void:
 	if not playing:
 		return
 	playing = false
+	Shakes.film = false
+	_end_extra(true)
 	if movie != null:
 		movie.close()
 	movie = null
@@ -2595,3 +2714,9 @@ func _plan_set(key: String, value) -> void:
 				(m as ShaderMaterial).set_shader_parameter(key.get_slice(".", 1), value)
 				hit += 1
 	print("igc: plan %s = %s on %d materials" % [key, str(value), hit])
+
+
+# Freed while it played: the shakes are the hero's again.
+func _exit_tree() -> void:
+	if playing:
+		Shakes.film = false

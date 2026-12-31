@@ -9,7 +9,7 @@ What an effect group (`EffectGroupDefinition`, group 14) sets off besides partic
 
 ## E2. The strip's picture
 
-1,332 materials of 1,590 trails were read; nearly all are of the shaders `vfx_ropeOrTrail_...`. The picture's u runs across the strip and v along it: `CleanBeam` and the `..._beamGradient` masks are bright in the middle of u and even along v, and 3,132 of the slots scroll along v, 750 along u. Slots: 11 colour, 12 mask, 94 dissolve mask, 97 and 98 noises, 105 distortion. `Per Meter UV - ...` 1 lays a picture by the metre, 0 once over the length. Values a material leaves out are its shader's (`shader_defaults`). HYPOTHESIS (`viewer/vfx_strip.gdshader`): how they combine, as for the flame planes (07 A9n); the second noise with `Noise Method` 2 (698 materials have it, 697 have slot 98); the second alpha dissolves the strip by slot 94. OURS: a solid strip is cut at `effects.strip_cut`.
+1,332 materials of 1,590 trails were read; nearly all are of the shaders `vfx_ropeOrTrail_...`. The picture's u runs across the strip and v along it: `CleanBeam` and the `..._beamGradient` masks are bright in the middle of u and even along v, and 3,132 of the slots scroll along v, 750 along u. Slots: 11 colour, 12 mask, 94 dissolve mask, 97 and 98 noises, 105 distortion. `Per Meter UV - ...` 1 lays a picture by the metre, 0 once over the length. Values a material leaves out are its shader's (`shader_defaults`). HYPOTHESIS (`viewer/vfx_strip.gdshader`): how they combine, as for the flame planes (07 A9n); the second noise with `Noise Method` 2 (698 materials have it, 697 have slot 98); the second alpha dissolves the strip by slot 94; an empty slot 11 is white (`TWB_1080_smokeRope`, noises alone). OURS: a solid strip is cut at `effects.strip_cut`.
 
 Not read: slots 14 and 16 (motion blur; the 11 materials of `vfx_ropeOrTrail_motionblur` have nothing else and are not drawn), 47 (normals), 81, 86, 112, 88, 99, 108, the dyes' recolouring, `Alpha 2 Soft Distance`, `Fresnel ... Color`, the slots' rotation, frames and pins.
 
@@ -48,7 +48,7 @@ Not read, because nothing in the records says what they are: `dwTrailDefFlags` b
 - **What comes with it.** `ptMsgTriggeredEvents` message 4000: particles, sounds, lights at `hp_ropehead`, `hp_ropetail`, `hp_ropeknots`, `hp_ropeallknots`. The rope gives these places (`parts_of`) and the events (`along`); whoever plays the group has to begin them.
 - HYPOTHESIS, each told in the file's head: `nRopeType` 0 and 1, the two unnamed factors of the winding, `unk_fd2b7ac` as the way it has been shot out.
 
-OURS: `effects.ropes`, `effects.ropes_most`, `effects.rope_knots_most`. Not read: listed in the file's head. Not seen in the game: the look. Check: `viewer/checks/check_ropes.gd`.
+OURS: `effects.ropes`, `effects.ropes_most`, `effects.rope_knots_most`, `effects.rope_rounds`, `effects.rope_drag`. Not read: listed in the file's head. Not seen in the game: the look. Check: `viewer/checks/check_ropes.gd`.
 
 ## E5. Shakes of the camera (group 38) and rumbles of the pad (group 68)
 
@@ -59,7 +59,7 @@ OURS: `effects.ropes`, `effects.ropes_most`, `effects.rope_knots_most`. Not read
 - `dwShakeFlags` 1: goes on until let go ("persistent", "loop"). 2: along the effect's own axes ("directional", contacts and impacts).
 - `VibrationDefinition`: the same with one number for each range; `flPriority`; `dwFlags` 1 goes on ("continuous"). HYPOTHESIS: `unk_d131223` the strong motor, `unk_7bb3b91` the weak one.
 
-Every shake there is adds to the camera's own offsets, so nothing that places the camera has to know. `Shakes.hero_at` may be told where the hero is; otherwise he is taken to be in the middle of the picture. OURS: `effects.shake`, `effects.rumble`. Not read: `unk_b7a52c1` (1 in all 9), `dwFlags` 2 of a rumble. Not tried: a real pad. Check: `check_shakes.gd`.
+Every shake there is adds to the camera's own offsets, so nothing that places the camera has to know. `scenes.gd` tells `Shakes.hero_at` where the hero is; without it he is taken to be in the middle of the picture. OURS: `effects.shake`, `effects.rumble`, `effects.pad_seconds`. Not read: `unk_b7a52c1` (1 in all 9), `dwFlags` 2 of a rumble. Not tried: a real pad. Check: `check_shakes.gd`.
 
 ## E6. Forces (group 17), and the death kit (group 160)
 
@@ -81,14 +81,14 @@ Counted over all 35,471 effect groups (group 14); events / groups. Played before
 | event | events / groups | now |
 |---|---|---|
 | ObjectLookAt | 18,633 / 3,798 | read by `talk_turns.gd`; no head turns by it: which bones and how far is not in the group |
-| ObjectTurnToFace | 16,849 / 3,630 | read, with `turn`; not joined to the talks yet |
+| ObjectTurnToFace | 16,849 / 3,630 | played in talks (`quest_runner.gd` `_turns_of_group`) |
 | ObjectTurnToOriginalFacing | 7,653 / 3,576 | the same |
 | FadeOtherPlayers | 3,951 / 3,917 | nothing to do: there are no other players |
 | ChangeLook, ChangeLookDuration, CancelLook | 3,880 / 3,150, 312 / 223, 55 | `body_events.gd` `wear`; deaths played before |
 | AddTrail, AddRope | 2,846 / 1,550, 2,091 / 756 | E3, E4 |
-| Fade | 1,326 / 1,079 | `body_events.gd`, the body itself (981); the group's own objects (345) not |
+| Fade | 1,326 / 1,079 | `body_events.gd`, the body itself (981); the group's own objects (345) in cutscenes alone |
 | ScreenFade | 507 / 276 | `body_events.gd`; in cutscenes before |
-| DeleteObject, OutroObject | 612 / 510, 325 / 235 | understood ("end"); for whoever keeps the effects by their `dwID` |
+| DeleteObject, OutroObject | 612 / 510, 325 / 235 | `state_looks.gd` and `igc_player.gd`, by their `dwID` |
 | SetRTCDebugText | 908 | the makers' notes, not for the player |
 | SetWeaponVisibility | 469 / 376 | not: 324 are in cutscenes, whose actors' weapons are not kept apart |
 | ChangeClothParameters, RelaxCloth | 367, 237 | not: overrides of the game's own cloth solver, whose terms are not ours |
@@ -104,6 +104,16 @@ Counted over all 35,471 effect groups (group 14); events / groups. Played before
 - **Looks.** By `dwLookHash`, a look's `szLookName`, in `snoAppearance` or else the body's own.
 
 Check: `check_body_events.gd`.
+
+## E8. Where the game plays them
+
+- **States, powers of monsters, missiles, what lies on the ground** (`state_looks.gd` `_begin_more`): every kind above. A picture's colour (ScreenFade) only for the hero's own. A monster faded by its own power is seen again when that power ends (OURS, `effects.fades_end`): the event that brings it back may be in a clip nobody plays.
+- **Doors, chests and other things opened** (`ambient.gd` `_shows_opening`): the effect group of the `AnimKey_Opening` clip, for the clip's time and no less than `effects.opening_least` (OURS). One that stands open from a save takes only its look and its fade.
+- **Cutscenes** (`igc_player.gd` `_more`): on the object the event names (`dwActorID`, `dwObjectID`), else the one its nested group is played on, else at its locator. HYPOTHESIS: a shake that names no place is felt whole; the others from the film's camera. All ends with the film, and what faded is seen again.
+- **Talks** (`quest_runner.gd` `_turns_of_group`): the turns of the talk's group at their times in the line, instead of what the line set would do. OURS: one just before a line comes with it. Rule `talks.turns_by_group`.
+- **Weapons**: `scenes.gd` marks what a hand holds with the hardpoints of its model, `more_effects.gd` `weapon_place` finds them (`hp_bladebase`, `hp_bladetip`). A trail between hardpoints that are not all there is not drawn.
+
+Not joined: the effect groups of plain blows' clips (`combat.gd` reads the hero's as `swing_effect` and plays none), and the hero's own weapons, which carry no hardpoints yet (`inventory_look.gd`). Check: `check_effect_hooks.gd` (with a cutscene's id it plays it through).
 
 ## Champions, elites and dropped things
 

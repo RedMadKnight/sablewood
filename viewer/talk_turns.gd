@@ -59,6 +59,12 @@ static func read(group) -> Dictionary:
 	return out
 
 
+## Those of a conversation's group (the worker): `staging` is talk_staging.gd, which knows the groups by their names.
+static func of(st, conv: int, staging) -> Dictionary:
+	var id := int(staging._named.get("Conv_" + String(st.sno_info(conv).get("name", "?")), -1))
+	return read(JSON.parse_string(st.record_json(id))) if id > 0 else {}
+
+
 static func _at(ev: Dictionary) -> float:
 	return float((ev.get("tConditions", {}) as Dictionary).get("tDelay", 0.0))
 

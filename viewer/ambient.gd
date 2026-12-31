@@ -745,6 +745,7 @@ func _open(a: Dictionary) -> bool:
 	if player == null or not player.has_animation("open"):
 		return false
 	player.play("open")
+	_shows_opening(a, "opening", player.get_animation("open").length)
 	_throw(a, a.get("open_thrown", []), Vector3.INF)
 	if _moves_nothing(player.get_animation("open")):
 		a["opening"] = true      # nobody goes through till it is gone
@@ -781,6 +782,20 @@ func open_already(a: Dictionary) -> void:
 		_opened(a)
 	var player: AnimationPlayer = a.player
 	player.advance(player.get_animation("open").length)
+	_shows_opening(a, "opened", 1.0)
+
+
+# The effects of its opening (state_looks.gd "opening"), for as long as the clip runs.
+func _shows_opening(a: Dictionary, what: String, seconds: float) -> void:
+	if not Rules.flag("effects.openings", true) or not is_instance_valid(a.get("node")) or not (a.node as Node).is_inside_tree():
+		return
+	var shows: Dictionary = a.get_or_add("shows", {})
+	shows.erase("opening")
+	shows[what] = {"left": INF, "clip": false}
+	(a.node as Node).get_tree().create_timer(maxf(Rules.num("effects.opening_least", 3.0), seconds)).timeout.connect(func():
+		shows.erase(what)
+		if shows.is_empty() and is_same(a.get("shows"), shows):
+			a.erase("shows"))
 
 
 # A gate whose clip moves nothing: its motion is not stored here, or is kept in a way not read yet. OURS meanwhile: it sinks into the ground and is gone.
@@ -2151,6 +2166,8 @@ func _in_hand(skel: Skeleton3D, h: Dictionary) -> Node3D:
 	var inner := Node3D.new()
 	var at: Transform3D = hand.xf if not hand.is_empty() else skel.get_bone_global_rest(b).affine_inverse() * Transform3D(Basis(place.rotation as Quaternion), place.position as Vector3)
 	inner.transform = at * (h.at as Transform3D)
+	if h.has("points"):      # its own hardpoints, for the trails of its blows (more_effects.gd)
+		inner.set_meta("weapon_points", h.points)
 	att.add_child(inner)
 	inner.add_child(scene)
 	return att

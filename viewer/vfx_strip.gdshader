@@ -10,8 +10,8 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_disabled, unshaded, shadows_disabled;
 
-uniform sampler2D gradient : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D gradient_edge : source_color, filter_linear_mipmap, repeat_disable;
+uniform sampler2D gradient : source_color, filter_linear_mipmap, repeat_enable, hint_default_white;
+uniform sampler2D gradient_edge : source_color, filter_linear_mipmap, repeat_disable, hint_default_white;
 uniform sampler2D mask : filter_linear_mipmap, repeat_enable, hint_default_white;
 uniform sampler2D mask_edge : filter_linear_mipmap, repeat_disable, hint_default_white;
 uniform sampler2D dissolve : filter_linear_mipmap, repeat_enable, hint_default_white;
