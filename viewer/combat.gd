@@ -46,6 +46,7 @@ const Missiles = preload("res://viewer/missiles.gd")
 const Reach = preload("res://viewer/reach.gd")
 const BossCamera = preload("res://viewer/boss_camera.gd")
 const Stagger = preload("res://viewer/stagger.gd")
+const HeroMoves = preload("res://viewer/hero_moves.gd")
 
 var storage
 var stats: Stats = null
@@ -275,7 +276,7 @@ func effect_objects(effect_group: int) -> Array:
 # weapon's damage, reach, kind of damage, impact) with its clip (power_clip, for the weapon
 # classes held and the actor's sex) and the clip's marks (clip_timing) under
 #   "anim", "hit_at", "recover", "clip_length", "swing_effect", "alternates", "permutations",
-#   "impact_objects" (effect_objects of the impact effect group).
+#   "impact_objects" (effect_objects of the impact effect group), "phased" (hero_moves.gd clips: those of its phases).
 # {} when the actor is no player class.
 func hero_attack(actor: int, weapon_classes := []) -> Dictionary:
 	return _with_clip(actor, stats.basic_attack(actor), weapon_classes)
@@ -309,6 +310,7 @@ func hero_evade(actor: int, appearance: int, weapon_classes := []) -> Dictionary
 	return clip
 
 
+var _looks := {}      # actor -> his appearance, for the clips of his skills' phases
 func _with_clip(actor: int, b: Dictionary, weapon_classes: Array) -> Dictionary:
 	if b.is_empty():
 		return b
@@ -325,6 +327,10 @@ func _with_clip(actor: int, b: Dictionary, weapon_classes: Array) -> Dictionary:
 	b["alternates"] = t.alternates
 	b["permutations"] = t.permutations
 	b["impact_objects"] = effect_objects(int(b.get("impact", -1)))
+	if int(b.anim) > 0 and not b.has("evade") and storage.has_method("animation_clip"):
+		if not _looks.has(actor):
+			_looks[actor] = int((storage.actor_animations(actor) as Dictionary).get("appearance", -1))
+		b["phased"] = HeroMoves.clips(self, _rec(int(b.power)), int(b.anim), actor, int(_looks[actor]), not (b.get("move", {}) as Dictionary).is_empty())
 	return b
 
 

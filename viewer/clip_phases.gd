@@ -14,13 +14,15 @@ const LOOP := "PowerPhaseLoop"
 const MOST := 8      # OURS: phases at the most
 
 
-static func _free(ph: Dictionary) -> Array:
-	return (ph.get("arPhaseJumps", []) as Array).filter(func(j): return j is Dictionary and (not (j.get("arConditions") is Array) or (j.arConditions as Array).is_empty()))
+# `holds`: whether a condition holds (hero_moves.gd); without it a jump that has any is left out.
+static func _free(ph: Dictionary, holds := Callable()) -> Array:
+	return (ph.get("arPhaseJumps", []) as Array).filter(func(j): return j is Dictionary and (not (j.get("arConditions") is Array) or (j.arConditions as Array).is_empty() \
+		or holds.is_valid() and (j.arConditions as Array).all(holds)))
 
 
 ## The phases in the order they are played: [{"phase", "permutation", "loop", "seconds"}], [] for a clip without any of them.
-## `lengths`: seconds of each permutation; `loop_seconds`: OURS, above.
-static func chain(power: Dictionary, permutations: Array, lengths: Array, loop_seconds: float) -> Array:
+## `lengths`: seconds of each permutation; `loop_seconds`: OURS, above; below 0: one round of its clip.
+static func chain(power: Dictionary, permutations: Array, lengths: Array, loop_seconds: float, holds := Callable()) -> Array:
 	var phases := {}
 	var at := 0
 	for ph in power.get("arPhases", []):
@@ -30,7 +32,7 @@ static func chain(power: Dictionary, permutations: Array, lengths: Array, loop_s
 				at = int(ph.tPhaseName)
 	var begins = power.get("ptPhaseInitialization")
 	if begins is Array and not begins.is_empty() and begins[0] is Dictionary:
-		for j in _free(begins[0]):
+		for j in _free(begins[0], holds):
 			if phases.has(int(j.get("tPhaseToJumpTo", 0))):
 				at = int(j.tPhaseToJumpTo)
 				break
@@ -47,7 +49,7 @@ static func chain(power: Dictionary, permutations: Array, lengths: Array, loop_s
 				break
 		var seconds := INF
 		var next := 0
-		for j in _free(ph):
+		for j in _free(ph, holds):
 			var t := INF
 			match String(j.get("__type", "")):
 				"PhaseJumpAnimEnd":
@@ -58,8 +60,8 @@ static func chain(power: Dictionary, permutations: Array, lengths: Array, loop_s
 				seconds = t
 				next = 0 if int(j.get("bEnd", 0)) != 0 else int(j.get("tPhaseToJumpTo", 0))
 		if seconds == INF:
-			seconds = loop_seconds if loop else float(lengths[perm]) if perm >= 0 else 0.0
-			for j in _free(ph):
+			seconds = loop_seconds if loop and loop_seconds >= 0.0 else float(lengths[perm]) if perm >= 0 else 0.0
+			for j in _free(ph, holds):
 				if int(j.get("bEnd", 0)) == 0:
 					next = int(j.get("tPhaseToJumpTo", 0))
 					break

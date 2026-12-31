@@ -1109,6 +1109,7 @@ static func _tags_of(p: Dictionary) -> Array:
 #   "gives"         what it gives back, by its description (power_lines.gd gains): [{type, v, per}]. HYPOTHESIS:
 #                   PowerFinalizedAttackSpeed in such a number is 1, the clip's own speed
 #   "lays"          what its blow leaves on the foe (_lays_of)
+#   "move"          how it carries the hero (hero_moves.gd read), {} for one that does not
 #   "cast"          snoCastingEffectGroup; "damage_type": eDamageType; "learned": bMustBeLearned
 #   "tags"          the hashes of tPrimaryTag and arSkillTags (rows of the table SkillTags: Bash has
 #                   Skill_Primary_Basic, Skill_Bludgeoning, Skill_Martial), without the bSearchOnly ones
@@ -1185,6 +1186,7 @@ func _by_points(p: Dictionary, sno: int, rank: int) -> Array:
 	return out
 
 
+const HeroMoves = preload("res://viewer/hero_moves.gd")
 const AT_ONE := {"Attacks_Per_Second_Total": 1.0, "PowerFinalizedAttackSpeed": 1.0}
 func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 	var c := class_of(actor)
@@ -1276,6 +1278,7 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 			if every != null:
 				(out.gives as Array).back()["every"] = maxi(1, int(every))
 	out["lays"] = _lays_of(p, PowerLines.lays(storage).get(sno, []), rank)
+	out["move"] = HeroMoves.read(p, func(text: String): return formula_value(p, text, 0, rank))      # whether it carries him
 	out["second"] = second_of(c)
 	out["by_points"] = _by_points(p, sno, rank) if out.second.get("points", false) else []
 	return out
