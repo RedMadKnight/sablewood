@@ -2198,6 +2198,7 @@ func _walk_view_tick(dt: float) -> void:
 func _process(_dt: float) -> void:
 	_walk_view_tick(_dt)
 	_world_watch(_dt)
+	_weather_turns(_dt)
 	_devices_tick(_dt)
 	if vendors != null:
 		vendors.tick(_dt)   # the clock the shops' goods change by
@@ -2465,6 +2466,40 @@ func _weather_place() -> Array:
 	return [la_id, world, int(quest)]
 
 
+# The weather that lies on the world, whose it is and in which view. Another area's comes over it as its record says
+# (weather.gd turned), not at once (rule picture.weather_turn); WEATHER_STEP s a step, ours.
+const WEATHER_STEP := 0.05
+var _weather_from := {}      # the one it goes over from ({}: none comes), to which, for how long, and since the last step
+var _weather_to := {}
+var _weather_since := 0.0
+var _weather_wait := 0.0
+var _weather_on := {}
+var _weather_of := []
+var _weather_view := 0
+
+
+func _weather_turns(dt: float) -> void:
+	if _weather_from.is_empty() or view == null or not is_instance_valid(view) or _weather_view != view.get_instance_id():
+		return
+	_weather_since += dt
+	_weather_wait -= dt
+	if _weather_wait > 0.0:
+		return
+	_weather_wait = WEATHER_STEP
+	var share := Weather.turned(float(_weather_to.get("approach", 1.0)), _weather_since)
+	_weather_lay(Weather.mix(_weather_from, _weather_to, share))
+	if share >= 1.0:
+		_weather_from = {}
+
+
+func _weather_lay(w: Dictionary) -> void:
+	if view == null or not is_instance_valid(view) or igc_player != null and is_instance_valid(igc_player) and igc_player.get("playing"):
+		return
+	_weather_on = w
+	Weather.apply(view, w, _weather_fogs)
+	Weather.hero_light(view.hero, w)
+
+
 func _weather_now() -> void:
 	if view == null or not is_instance_valid(view):
 		return
@@ -2485,8 +2520,17 @@ func _weather_now() -> void:
 	var tod := Weather.time_of_day()
 	var w := Weather.read(Game.storage, int(known.sno), tod)
 	w["underground"] = not tiles.is_empty()
-	Weather.apply(view, w, _weather_fogs)
-	Weather.hero_light(view.hero, w)
+	var other: bool = not _weather_on.is_empty() and _weather_view == view.get_instance_id() and _weather_of != of
+	var turning: bool = _weather_view == view.get_instance_id() and not _weather_from.is_empty()
+	_weather_to = w
+	if other and Rules.flag("picture.weather_turn", true):
+		_weather_from = _weather_on
+		_weather_since = 0.0
+	elif not (turning and _weather_of == of):      # (the clock went on while it comes: it goes on towards the new values)
+		_weather_from = {}
+		_weather_lay(w)
+	_weather_of = of
+	_weather_view = view.get_instance_id()
 	_flakes = {} if Weather.particles(view, w) else w
 	if not _flakes.is_empty() and not Game.busy_changed.is_connected(_weather_turn):
 		Game.busy_changed.connect(_weather_turn)
@@ -4506,6 +4550,8 @@ func _world_watch(dt: float) -> void:
 	_areas_in = now
 	if not left.is_empty() or not entered.is_empty():
 		runner.area_changed(left, entered, _areas_of)
+		if not _weather_of.is_empty() and _weather_place() != _weather_of:
+			_weather_now()
 	if _changing:
 		return
 	if _came_in == Vector3.INF:

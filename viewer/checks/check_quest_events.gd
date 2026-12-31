@@ -420,6 +420,14 @@ func _worlds() -> void:
 	var out := func(to: int, name: int, open: int) -> float:
 		return gates.arrival(known, 1, to, name, func(c): return c == open).position.x
 	ok(out.call(2, 600, 71) == 60.0 and out.call(2, 0, 72) == 60.0 and out.call(2, 0, 71) == 50.0, "he comes out at the start his portal names, or that of the way that stands")
+	# the last phase of 1478570: a rope no layer places, and the world it leads to beside it
+	var rope := cb(32, [flt("Player"), flt("ActorGroup", {"gbidActorGroup": 7})])
+	var came := cb(49, [flt("World", {"snoWorld": {"sno": 2}})])
+	var end: Dictionary = {"arCallbackSets": [way([rope]), way([came])]}
+	var Way = load("res://viewer/quest_runner.gd")
+	ok(Way.led_in(end, 2).is_empty(), "a world entered is no use of a thing nothing names")
+	came["unk_9c1ea4f"] = rope.dwUID
+	ok(Way.led_in(end, 2) == {rope.dwUID: 1} and Way.led_in(end, 3).is_empty(), "he who came into the world has used what leads there")
 	ok(out.call(3, 999, 0) == 80.0 and gates.arrival(known, 1, 4, 0, func(_c): return true).is_empty(), "with no such start at the entrance's, in a world without starts nowhere")
 	ended += 1
 

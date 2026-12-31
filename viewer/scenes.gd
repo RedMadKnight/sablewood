@@ -1008,7 +1008,7 @@ const Held = preload("res://viewer/held.gd")
 const ACTOR_CODE := ["held", "thrown", "combat", "monster_casts", "stagger", "clip_phases", "missiles", "stats", "states", "clip_sound", "ragdoll", "hero_body"]
 const CLIP_FORM := ClipAnim.CLIP_FORM
 const KEYS_FORM := ClipAnim.KEYS_FORM
-const BOX_FORM := "a"      # raised when _box_of_foe gives another box
+const BOX_FORM := "b"      # raised when _box_of_foe gives another box
 # `by`: the scripts that work this value out, where it is not the fight's: a change to any of ACTOR_CODE had everything read
 # again, some 30 s of a load for what those scripts have no part in.
 func _actor_kept(key: String, make: Callable, also := "", by := ACTOR_CODE):
@@ -1389,10 +1389,15 @@ func _body_alone(act: int) -> Dictionary:
 
 
 # Worker: a living being whose body is a box that shuts the way (the weak wall of Guulrahn's jail, 976098): the box seen from
-# above, its middle and half sides; [] for all others, who are kept off by their radius.
+# above, its middle and half sides; [] for all others, who are kept off by their radius. So is a door: a plate (0.25 by 1.5 m half
+# its sides) in 59 of 61 doors looked at, whose circle (wcylBounds, 1.1 to 4.2 m) holds the whole width and kept him as far off.
+static func _is_door(rec: Dictionary) -> bool:
+	return rec.get("ptGizmoData") is Array and (rec.ptGizmoData as Array).any(func(g): return g is Dictionary and String(g.get("__type", "")) == "DoorGizmoData")
+
+
 func _box_of_foe(act: int) -> Array:
 	var rec = JSON.parse_string(Game.storage.record_json(act))
-	var coll = rec.get("ptCollData") if rec is Dictionary and int(rec.get("eType", -1)) == 1 else null
+	var coll = rec.get("ptCollData") if rec is Dictionary and (int(rec.get("eType", -1)) == 1 or _is_door(rec)) else null
 	if not coll is Array or (coll as Array).is_empty() or int(coll[0].get("eNavBehavior", 0)) != 1 or int(coll[0].get("eCollisionShape", 0)) != 2:
 		return []
 	var at: Array = coll[0].aabbCollision.wp
@@ -2915,12 +2920,19 @@ var _tri_meshes := {}      # Mesh -> TriangleMesh
 # They come back when neither holds. At once, not faded (ours).
 # Ours: group numbers repeat from scene to scene, so only the group's props within FADE_NEAR m of
 # the hero go; the hero's point tested against a volume is FADE_RISE over his feet.
+# HYPOTHESIS: method 3 is that of what fades for the camera, 4 that of a building with a volume: of 3427 grouped things of
+# method 3 in 16 scenes most are walls, pillars and roots at the near side of the temples of Kurast. One of those goes before it
+# covers the hero himself: when it stands before a point of a ring round him (OURS: world.occlude_ring m, 0: never).
+const FADE_BEFORE_HIM := 3
+const RING_POINTS := 8
 const FADE_NEAR := 48.0
 const FADE_RISE := 0.5
 var fade_volumes := []
 var _inside_volumes := []   # the fade volumes the hero stands in (from the last tick)
 var _fade_out := {}   # group -> the nodes hidden for it by their ids
 var _fade_seen := {}  # group -> [where he was, how many props it had] when it was last gone through
+const FADE_HOLD := 1500   # ours
+var _fade_held := {}  # group -> when one of its props stood before the hero last
 const FADE_MOVED := 1.0   # ours, m: what comes within FADE_NEAR is looked for again after so much
 func _fade_by_volumes() -> void:
 	var p: Vector3 = hero.position
@@ -2939,6 +2951,14 @@ func _fade_by_volumes() -> void:
 			want[int((n as Node).get_meta("fade_group"))] = "a prop before the hero"
 		elif is_instance_valid(n) and Rules.whole("world.hide_mode", 1) < 2 and _fade_group_of(n) != 0:
 			want[_fade_group_of(n)] = "a prop before the hero"
+	# (one that stood before him stays out FADE_HOLD ms longer: at its edge it went and came with every step)
+	var now := Time.get_ticks_msec()
+	for g in want:
+		if want[g] == "a prop before the hero":
+			_fade_held[g] = now
+	for g in _fade_out:
+		if not want.has(g) and now - int(_fade_held.get(g, -FADE_HOLD)) < FADE_HOLD:
+			want[g] = "held"
 	for g in want:
 		# every tick: props that streamed in since, and those the line-of-sight cut showed again
 		# (out: a look-up by the props, not a list searched for each of them: the 2663 of a volume in Caldeum took 250 ms a look)
@@ -3010,13 +3030,17 @@ func _cut_begin() -> void:
 			_roof_add_many(mm, inv)
 	var p: Vector3 = hero.position
 	var cam: Vector3 = inv * camera.global_position
-	_cut = {"p": p, "cam": cam, "inv": inv, "lists": [], "at": 0, "seen": {}, "over": {}}
+	var ring := []
+	var far := Rules.num("world.occlude_ring", 4.0)
+	for i in RING_POINTS if far > 0.0 else 0:
+		ring.append(p + Vector3(cos(TAU * i / RING_POINTS) * far, sin(TAU * i / RING_POINTS) * far, OCCLUDE_RISE[1]))
+	_cut = {"p": p, "cam": cam, "inv": inv, "lists": [], "at": 0, "seen": {}, "over": {}, "ring": ring}
 	# the cells the line from the hero to the camera goes over: a mesh it meets is listed in one of them
-	var a := Vector2i(floori(minf(p.x, cam.x) / 8.0), floori(minf(p.y, cam.y) / 8.0))
-	var b := Vector2i(floori(maxf(p.x, cam.x) / 8.0), floori(maxf(p.y, cam.y) / 8.0))
+	var a := Vector2i(floori((minf(p.x, cam.x) - far) / 8.0), floori((minf(p.y, cam.y) - far) / 8.0))
+	var b := Vector2i(floori((maxf(p.x, cam.x) + far) / 8.0), floori((maxf(p.y, cam.y) + far) / 8.0))
 	for cx in range(a.x, b.x + 1):
 		for cy in range(a.y, b.y + 1):
-			var cell := AABB(Vector3(cx * 8.0 - 0.1, cy * 8.0 - 0.1, -1.0), Vector3(8.2, 8.2, 2.0))
+			var cell := AABB(Vector3(cx * 8.0 - 0.1, cy * 8.0 - 0.1, -1.0), Vector3(8.2, 8.2, 2.0)).grow(far)
 			if _roof_cells.has(Vector2i(cx, cy)) and cell.intersects_segment(Vector3(p.x, p.y, 0), Vector3(cam.x, cam.y, 0)):
 				_cut.lists.append(_roof_cells[Vector2i(cx, cy)])
 
@@ -3034,7 +3058,7 @@ func _cut_step(until: int) -> bool:
 			if not is_instance_valid(e.node) or seen.has(e.key):
 				continue
 			seen[e.key] = true
-			if _hides_hero(e, _cut.p, _cut.cam, _cut.inv):
+			if _hides_hero(e, _cut.p, _cut.cam, _cut.inv) or (not (_cut.ring as Array).is_empty() and _fades_ahead(e) and _hides_ring(e)):
 				_cut.over[e.key] = e
 		_cut.lists.pop_back()
 		_cut.at = 0
@@ -3188,6 +3212,35 @@ func _roof_add_many(node: MultiMeshInstance3D, inv: Transform3D) -> void:
 	var at := inv * node.global_transform
 	for k in places.size():
 		_roof_cell(node, node.multimesh.mesh, at * places[k], k, places[k])
+
+
+# Whether a mesh is of a thing that fades for the camera (FADE_BEFORE_HIM); kept with its entry.
+func _fades_ahead(e: Dictionary) -> bool:
+	if not e.has("ahead"):
+		var n: Node = e.node
+		while n != null and n != world and not n.has_meta("fade_group"):
+			n = n.get_parent()
+		e["ahead"] = n != null and n != world and n.has_meta("fade_ahead")
+	return e.ahead
+
+
+# Whether it stands before a point of the ring round him.
+func _hides_ring(e: Dictionary) -> bool:
+	var to_local := Transform3D.IDENTITY
+	var tm: TriangleMesh = null
+	for q: Vector3 in _cut.ring:
+		if not (e.box as AABB).intersects_segment(q, _cut.cam):
+			continue
+		if tm == null:
+			if not _tri_meshes.has(e.mesh):
+				_tri_meshes[e.mesh] = _triangles_of(e.mesh)
+			tm = _tri_meshes[e.mesh]
+			if tm == null:
+				return false
+			to_local = ((_cut.inv as Transform3D) * (e.node as Node3D).global_transform if int(e.i) < 0 else e.xf as Transform3D).affine_inverse()
+		if not tm.intersect_segment(to_local * q, to_local * (_cut.cam as Vector3)).is_empty():
+			return true
+	return false
 
 
 func _hides_hero(e: Dictionary, p: Vector3, cam: Vector3, inv: Transform3D) -> bool:
@@ -4183,6 +4236,9 @@ func _register_instance(layout: Dictionary, i: int, node: Node3D) -> void:
 		var par := node.get_parent() as Node3D
 		node.set_meta("fade_at", (par.transform if par != null else Transform3D.IDENTITY) * _instance_transform(layout, i).origin)
 		node.set_meta("fade_group", int(fades[i]))
+		var methods: PackedInt32Array = layout.get("instance_fade_methods", PackedInt32Array())
+		if i < methods.size() and (methods[i] & 0xff) == FADE_BEFORE_HIM:      # (a flag of 0x100 stands beside it on some)
+			node.set_meta("fade_ahead", true)
 	if i < conds.size():
 		_by_condition(node, conds[i])
 	if i < hides.size() and hides[i] != 0:
@@ -6885,10 +6941,18 @@ static func in_walk_of(from: Vector3, on: Vector3, grid = null):
 
 
 # OURS: `count` monsters no record places, put a few metres from `at` where one walks straight, else at `at` itself.
+const FOE_ASIDE := 15.0
 func place_foe(actor: int, at: Vector3, count := 1, done := Callable()) -> void:
 	var far := Rules.num("world.foe_alone_distance", 6.0)
 	var spot = level_floor(at)
 	var from: Vector3 = spot if spot != null else at
+	# a quest's marker may hang over the floor (1478570: 7 m, by a bough, where the nangari stood out of reach): then where
+	# the hero's way to it ends
+	if hero != null and is_instance_valid(hero) and count > 0 and from.distance_to(hero.position) < 60.0:
+		var to_it := HeroWay.search(Game.storage, hero.position, from, 6.0)
+		var way: PackedVector3Array = to_it.path
+		if not to_it.reached and not way.is_empty() and Vector2(way[-1].x - from.x, way[-1].y - from.y).length() < FOE_ASIDE:
+			from = way[-1]
 	var spots := []
 	for k in [0, 4, 2, 6, 1, 5, 3, 7]:
 		var p := from + Vector3(far, 0, 0).rotated(Vector3(0, 0, 1), TAU * k / 8.0)
@@ -6903,8 +6967,8 @@ func place_foe(actor: int, at: Vector3, count := 1, done := Callable()) -> void:
 		return
 	for i in maxi(1, count):
 		var to: Vector3 = spots[i % spots.size()]
-		var way := Vector2(from.x - to.x, from.y - to.y)
-		items.append({"actor": actor, "position": to, "rotation": Quaternion(Vector3(0, 0, 1), way.angle()), "groups": [], "spawner": 0})
+		var turned := Vector2(from.x - to.x, from.y - to.y)
+		items.append({"actor": actor, "position": to, "rotation": Quaternion(Vector3(0, 0, 1), turned.angle()), "groups": [], "spawner": 0})
 	print("scenes: %d of monster %d, which no record places, stand at %s (OURS)" % [items.size(), actor, str(items.map(func(e): return (e.position as Vector3).snapped(Vector3.ONE * 0.1)))])
 	_place_soon(items,
 		func(_res): if done.is_valid(): done.call())

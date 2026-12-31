@@ -2267,6 +2267,15 @@ func _walled(a: Dictionary, to: Vector3) -> bool:
 	return wall
 
 
+# Whether the line between two places, seen from above, runs through a body's box ({"at", "x", "y", "half"}, ambient.gd _box_on).
+static func crosses(box: Dictionary, from: Vector3, to: Vector3) -> bool:
+	var a := Vector2(from.x, from.y) - (box.at as Vector2)
+	var b := Vector2(to.x, to.y) - (box.at as Vector2)
+	var half: Vector2 = box.half
+	return AABB(Vector3(-half.x, -half.y, -1.0), Vector3(half.x * 2.0, half.y * 2.0, 2.0)).intersects_segment(
+		Vector3(a.dot(box.x), a.dot(box.y), 0.0), Vector3(b.dot(box.x), b.dot(box.y), 0.0)) != null
+
+
 func barred(a: Dictionary, to: Vector3) -> bool:
 	if _walled(a, to):
 		return true
@@ -2282,6 +2291,10 @@ func barred(a: Dictionary, to: Vector3) -> bool:
 			continue
 		var at: Vector3 = (d.node as Node3D).position
 		if absf(at.z - from.z) > 3.0:
+			continue
+		if d.has("box"):
+			if crosses(d.box, from, to):
+				return true
 			continue
 		var c := Vector2(at.x, at.y)
 		if Geometry2D.get_closest_point_to_segment(c, Vector2(from.x, from.y), Vector2(to.x, to.y)).distance_to(c) < float(d.radius):

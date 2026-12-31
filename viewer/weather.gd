@@ -165,6 +165,8 @@ static func read(p_storage, sno: int, tod := -1.0) -> Dictionary:
 	if int(wf.get("fOverrideSunShadowPosition", 0)) != 0:
 		w.azimuth = float(wf.get("flSunShadowAzimuth", 355.0))
 		w.altitude = float(wf.get("flSunShadowAltitude", 60.0))
+	var turn = wf.get("flBlendApproachSpeed")
+	w.approach = float(turn) if turn != null and float(turn) > 0.0 else APPROACH
 	w.sky_white = _sky_is_white(p_storage, wf.get("snoSkyboxActor"))
 	var fc = sample(st.get("pathFogColor"), tod)
 	if fc is Array and fc.size() >= 3:
@@ -212,6 +214,54 @@ static func read(p_storage, sno: int, tod := -1.0) -> Dictionary:
 			w.fog_color = Color(c.r * f, c.g * f, c.b * f)
 			w.fog_light = f
 	return w
+
+
+# How a weather comes over the last one: flBlendApproachSpeed, 0.0005 to 1 (1 on 431 of the 1091 that have it, 100 on two of
+# films). By the names of those that have it (Skov_Celestia_Physical_LongerTransition 0.15, x1_prologue_noblend 0.995, the
+# open lands 0.2 to 0.3, houses and caves 0.5 to 0.9) HYPOTHESIS: the share of what is left that goes in a second.
+# Where no parent gives one, weather_default's.
+const APPROACH := 0.1
+const TURN_ENDS := 0.01      # ours: what is left of the last one when the next has it all
+
+# The share of the next weather `seconds` after it began to come; 1 once it has it all.
+static func turned(approach: float, seconds: float) -> float:
+	var left := pow(1.0 - clampf(approach, 0.0, 1.0), maxf(seconds, 0.0))
+	return 1.0 if left <= TURN_ENDS or approach >= 1.0 else 1.0 - left
+
+
+# Two weathers as read() gives them, `share` (0 to 1) of the way from the one to the other: numbers, colours and places go
+# over evenly, the sun by the shorter way round, a sun or a fog only one of them has from or to nothing. What cannot stand
+# between (the particles, whether it is under the ground) is the second's from the start. The exposure, by which all the
+# placed lights are set anew, goes by quarters of a stop (OURS).
+static func mix(a: Dictionary, b: Dictionary, share: float) -> Dictionary:
+	if a.is_empty() or b.is_empty() or share >= 1.0:
+		return b
+	var out := {}
+	for k in b:
+		out[k] = _between(a.get(k), b[k], share)
+	for k in ["azimuth", "altitude"]:
+		out[k] = rad_to_deg(lerp_angle(deg_to_rad(float(a.get(k, b[k]))), deg_to_rad(float(b[k])), share))
+	out.sun = bool(a.get("sun", false)) or bool(b.sun)
+	out.sun_intensity = lerpf(float(a.sun_intensity) if a.get("sun", false) else 0.0, float(b.sun_intensity) if b.sun else 0.0, share)
+	out.fogged = bool(a.get("fogged", false)) or bool(b.fogged)
+	out.fog_max = lerpf(float(a.fog_max) if a.get("fogged", false) else 0.0, float(b.fog_max) if b.fogged else 0.0, share)
+	out.exposure = snappedf(lerpf(float(a.get("exposure", 0.0)), float(b.exposure), share), 0.25)
+	return out
+
+
+static func _between(a, b, share: float):
+	if a is Color and b is Color:
+		return (a as Color).lerp(b, share)
+	if a is Vector2 and b is Vector2 or a is Vector3 and b is Vector3:
+		return a.lerp(b, share)
+	if a is float and b is float:
+		return lerpf(a, b, share)
+	if a is Dictionary and b is Dictionary and not (b as Dictionary).is_empty():
+		var out := {}
+		for k in b:
+			out[k] = _between(a.get(k), b[k], share)
+		return out
+	return b
 
 
 # Whether the weather's sky (snoSkyboxActor) is one plain white: no material of its model names a

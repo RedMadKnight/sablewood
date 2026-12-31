@@ -2760,6 +2760,25 @@ func world_refused(w: int) -> void:
 		get_tree().create_timer(FORCE_AFTER).timeout.connect(_force_on.bind(current))
 
 
+## What was used by him who came into world `w`: {callback: how often it is needed}. The callback "entered world" names in its
+## unk_9c1ea4f the use of a thing that leads there (1478570, phase 140: the rope into the mercenaries' hideout, whose group
+## stands in no layer), as is_called has it. The game's own way in is that thing; ours may be another place beside it.
+static func led_in(phase: Dictionary, w: int) -> Dictionary:
+	var out := {}
+	var all := []
+	for cs in phase.get("arCallbackSets", []):
+		all.append_array(cs.get("arCallbacks", []))
+	var type := func(cb) -> int: return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
+	for cb in all:
+		if type.call(cb) != 49 or not (cb.tScriptMessageMap.get("arEventFilters", []) as Array).any(func(f):
+				return (f.get("pMessageFilter", []) as Array).any(func(pf): return pf is Dictionary and _sno(pf.get("snoWorld")) == w)):
+			continue
+		for of in all:
+			if int(of.get("dwUID", -1)) == int(cb.get("unk_9c1ea4f", 0)) and type.call(of) in USES:
+				out[int(of.dwUID)] = maxi(1, int(of.get("nNeeded", 1)))
+	return out
+
+
 ## The hero stands in world `w` now (the prologue loaded it): event 49.
 func entered_world(w: int) -> void:
 	if w != world:
@@ -2767,6 +2786,9 @@ func entered_world(w: int) -> void:
 	world = w
 	_foes_gone = {}
 	print("quest: the hero entered world %d" % w)
+	if phases.has(current):
+		for uid in led_in(phases[current], w):
+			counts[uid] = maxi(int(counts.get(uid, 0)), int(led_in(phases[current], w)[uid]))
 	_post(49, {"world": w})
 
 

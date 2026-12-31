@@ -57,6 +57,19 @@ func _run() -> void:
 	made.high = 3
 	ok(not c.barred(one.call(Vector3(2, 0, 0)), Vector3(9, 0, 0)), "a wall of 1.5 m is struck over")
 
+	# a closed door is as thick as its plate, not as the circle that holds its width
+	made.high = 0
+	var gate: Dictionary = one.call(Vector3(20, 0, 0), {"door": true, "radius": 4.03, "box": {"at": Vector2(20, 0), "x": Vector2(1, 0), "y": Vector2(0, 1), "half": Vector2(0.5, 4.0)}})
+	c.ambient.actors = [gate]
+	c._doors_at = -1000.0
+	ok(c.barred(one.call(Vector3(18, 0, 0)), Vector3(22, 1, 0)), "a closed gate between them")
+	ok(not c.barred(one.call(Vector3(18, 2, 0)), Vector3(18, -2, 0)), "both before it, 2 m from its middle")
+	ok(not c.barred(one.call(Vector3(18, 5, 0)), Vector3(22, 5, 0)), "beside it")
+	gate.box = {"at": Vector2(20, 0), "x": Vector2(0, 1), "y": Vector2(-1, 0), "half": Vector2(0.5, 4.0)}
+	ok(not c.barred(one.call(Vector3(18, 1, 0)), Vector3(22, 1, 0)) and c.barred(one.call(Vector3(18, 1, 0)), Vector3(18, -1, 0)), "a gate turned by a quarter")
+	c.ambient.actors = []
+	c._doors_at = -1000.0
+
 	c.ambient.storage = s
 	var near: Array = s.world_layout(WORLD).get("chunks", []).filter(func(k): return Rect2(k.position.x, k.position.y, 96, 96).grow(4).has_point(AT))
 	var t0 := Time.get_ticks_msec()
