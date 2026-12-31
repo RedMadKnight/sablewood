@@ -619,6 +619,11 @@ func _follow(node: Node3D, pl, actor: int, own: bool, death_key := "") -> void:
 		d.worn = hero_foley   # what the hero wears now: its foley tables in place of the actor's
 		d.foley = hero_foley.foley
 		(d.tables as Dictionary).merge(hero_foley.tables)
+	if own and not (d.clips as Dictionary).has(playing) and node.has_method("phase_sounds"):      # a phase of a skill: its events came with the skill
+		var ps: Dictionary = node.phase_sounds(playing)
+		if not ps.is_empty():
+			d.clips[playing] = ps.events
+			(d.tables as Dictionary).merge(ps.tables)
 	# the death the scene played (see death_anims), where its events were read
 	var events_of := playing
 	if playing == "death" and death_key != "" and (d.clips as Dictionary).has("death:" + death_key):

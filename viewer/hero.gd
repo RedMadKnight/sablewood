@@ -295,6 +295,7 @@ var resource_regen := 0.0    # what a second gives (combat.gd resource_changed)
 var skill_charges := {}      # slot -> [charges left, s to the next one, s one takes now]
 var resource_fresh := false  # as a new hero's: its start is the fight's to say (combat.gd resource_changed)
 const HeroResource = preload("res://viewer/hero_resource.gd")
+const HeroMoves = preload("res://viewer/hero_moves.gd")
 
 
 # The class's second resource (combo points, dominance; stats.gd second_of): combat.gd second_changed says what it is and
@@ -382,13 +383,12 @@ func set_clips(clips: Dictionary) -> void:
 		return
 	var lib := player.get_animation_library("")
 	var now := String(player.current_animation)
+	_drop_clips(clips.keys().filter(func(k): return not (clips[k] as Dictionary).is_empty() and lib.has_animation(k)))
 	for k in clips:
 		if (clips[k] as Dictionary).is_empty():
 			continue
 		var anim: Animation = ClipAnim.build(clips[k], model, found[0])[0]
 		anim.loop_mode = Animation.LOOP_LINEAR if k in ["idle", "run", "stunned"] else Animation.LOOP_NONE
-		if lib.has_animation(k):
-			lib.remove_animation(k)
 		lib.add_animation(k, anim)
 		if k == "evade":
 			take_evade(clips[k])
@@ -403,14 +403,30 @@ func set_clips(clips: Dictionary) -> void:
 			_play("run" if moving else "idle")
 
 
+# Clips leave his player. Godot 4.7.2 crashes when one goes that it is still blending from (its list of blends keeps a bare
+# pointer), so what plays is stopped first, which empties that list, and goes on where it was.
+func _drop_clips(names: Array) -> void:
+	if names.is_empty():
+		return
+	var lib := player.get_animation_library("")
+	var now := String(player.current_animation)
+	var at := player.current_animation_position if now != "" else 0.0
+	var pace := player.get_playing_speed() if now != "" else 1.0
+	player.stop(true)
+	for k in names:
+		lib.remove_animation(k)
+	if now != "" and lib.has_animation(now):
+		player.play(now, 0.0, pace if pace > 0.0 else 1.0)
+		player.seek(at, false)
+
+
 func set_skills(uses: Array, clips: Dictionary) -> void:
 	if player != null and player.has_animation_library(""):
 		var lib := player.get_animation_library("")
 		var found := model.find_children("*", "Skeleton3D", true, false)
-		for slot in maxi(uses.size(), 9):
-			var k := "skill" if slot == 0 else "skill%d" % slot
-			if lib.has_animation(k) and player.current_animation != k:
-				lib.remove_animation(k)
+		var bar := range(maxi(uses.size(), 9)).map(func(i): return "skill" if i == 0 else "skill%d" % i)
+		_drop_clips(bar.filter(func(k): return lib.has_animation(k) and player.current_animation != k))
+		for k in bar:
 			var clip = clips.get(k)
 			if clip is Dictionary and not (clip as Dictionary).is_empty() and not found.is_empty() and not lib.has_animation(k):
 				var anim: Animation = ClipAnim.build(clip, model, found[0])[0]
@@ -446,7 +462,7 @@ func skill_block(slot := 0) -> String:
 	var d := second_cost(slot)
 	if float(d.least) > 0.0 and second < float(d.least):
 		return "resource"
-	if not can_act:
+	if not can_act or (not can_move and not (skills[slot].get("move", {}) as Dictionary).is_empty()):      # (OURS: one held to the spot leaps no more than he evades)
 		return "held"
 	if not controlled or ambient == null or attacking > 0.0 or evade_busy() or not _crossing.is_empty():
 		return "busy"
@@ -667,6 +683,8 @@ func evade(dir: Vector3) -> bool:
 		return true
 	_evade_asked = Vector3.ZERO
 	attacking = 0.0
+	_go_ends()
+	_plan = {}
 	_hit_in = -1.0
 	attack_target = null
 	interact_with = null
@@ -696,6 +714,8 @@ func evade(dir: Vector3) -> bool:
 
 # Whether the blow under way is past the frame an evade may break it off at.
 func _may_cut() -> bool:
+	if not _plan.is_empty():
+		return _going.is_empty() and _hit_in < 0.0 and float(_swing.t) * float(_swing.speed) >= maxf(0.0, float(_plan.cancel))
 	var at := float(_use.get("cancel", -1.0))
 	return at < 0.0 or (float(_swing.t) * float(_swing.speed) >= at and _hit_in < 0.0)
 
@@ -786,7 +806,7 @@ func evade_wanted() -> bool:
 
 # A foe he passes through while he evades.
 func _passed(a: Dictionary) -> bool:
-	return evading > 0.0 and not a.has("box") and ambient.has_method("life_of") and ambient.harmable(a) and float(ambient.life_of(a)) > 0.0
+	return (evading > 0.0 or not _going.is_empty() and bool(_going.move.through)) and not a.has("box") and ambient.has_method("life_of") and ambient.harmable(a) and float(ambient.life_of(a)) > 0.0
 
 
 func skill(slot := 0) -> bool:
@@ -832,7 +852,11 @@ func skill(slot := 0) -> bool:
 # How long the swing of `use` by `clip` takes, as attack() plays it.
 func swing_time(use: Dictionary, clip: String) -> float:
 	var length := NO_CLIP_TIME
-	if player != null:
+	if _phased(use):
+		length = 0.0
+		for s in HeroMoves.steps(use.phased, combat.stats.mods):
+			length += float(s.seconds)
+	elif player != null:
 		for c in [clip, "attack"]:
 			if player.has_animation(c):
 				length = player.get_animation(c).length
@@ -869,6 +893,10 @@ func attack(use := {}, clip := "attack", at := {}) -> bool:
 				break
 	var length := NO_CLIP_TIME
 	var speed: float = combat.stats.attack_speed(use) if combat != null else 1.0   # what he wears hastens the swing
+	_plan = {}
+	_going = {}
+	if _phased(use):
+		return _attack_phased(use, clip, a, speed)
 	if player != null and not player.has_animation(clip):
 		clip = "attack"   # ours: a power with no clip of its own in the sets held swings as the basic attack
 	if player != null and player.has_animation(clip):
@@ -891,9 +919,135 @@ func attack(use := {}, clip := "attack", at := {}) -> bool:
 	return not a.is_empty()
 
 
+# ---- a skill of several phases, or one that carries him (hero_moves.gd) ----
+var move_to := Vector3.INF     # where a script or a check wants the next one to go (scene space), else as the player aims
+var aloft := 0.0               # m over the ground a leap has him at now: his model alone (feet.gd)
+var _plan := {}                # hero_moves.gd plan of the blow under way; {} for one of a single clip
+var _going := {}               # {from, to, move, over} till he has come there
+
+func _phased(use: Dictionary) -> bool:
+	return combat != null and not (use.get("phased", {}) as Dictionary).is_empty()
+
+
+func _attack_phased(use: Dictionary, clip: String, a: Dictionary, speed: float) -> bool:
+	var phased: Dictionary = use.phased
+	var chain: Array = HeroMoves.steps(phased, combat.stats.mods)
+	var move: Dictionary = use.get("move", {})
+	var far := -1.0
+	if can_move and Rules.flag("fight.skills_move", true) and HeroMoves.carries(phased, chain, move):
+		var one_clip: Dictionary = HeroMoves.plan(phased, chain, float(move.range))
+		var over: bool = bool(move.over) or float(one_clip.jump) >= 0.0
+		var want: Vector3 = HeroMoves.aim(self, move)
+		var to: Vector3 = HeroMoves.end_of(self, want, move, over)
+		far = Vector2(to.x - position.x, to.y - position.y).length()
+		if Vector2(want.x - position.x, want.y - position.y).length() > 0.05:
+			_face(Vector3(want.x - position.x, want.y - position.y, 0).normalized())
+		_going = {"from": position, "to": to, "move": move, "over": over}
+		print("hero: %s carries him %.1f m of %.1f, from %s to %s" % [String(use.get("name", "")), far, float(move.range), position.snapped(Vector3.ONE * 0.1), to.snapped(Vector3.ONE * 0.1)])
+	elif not a.is_empty():
+		var to_foe: Vector3 = (a.node as Node3D).position - position
+		if Vector2(to_foe.x, to_foe.y).length() > 1e-3:
+			_face(Vector3(to_foe.x, to_foe.y, 0).normalized())
+	move_to = Vector3.INF
+	_plan = HeroMoves.plan(phased, chain, far)
+	_plan["phased"] = phased
+	_plan["clip"] = "%s_of%d" % [clip, int(use.get("power", 0))]
+	_plan["next"] = 0
+	_plan["from"] = position
+	_plan["struck"] = far >= 0.0      # its blow is for whom he comes to
+	_plan["over"] = bool(_going.get("over", false))
+	_clips_of(phased, _plan.clip)
+	attacking = float(_plan.length) / speed
+	_swing = {"t": 0.0, "speed": speed}
+	_drop_way()
+	interact_with = null
+	_hit_on = a
+	var hit := float(_plan.hit) if float(_plan.hit) >= 0.0 else float(_plan.length) * HIT_AT
+	_hit_in = hit / speed if not a.is_empty() or far >= 0.0 else -1.0
+	_plan_step()
+	return not a.is_empty() or far >= 0.0
+
+
+# The clips of its phases, "<slot>_of<power>_<permutation>", made when they are first played; those of another power in
+# that slot go.
+func _clips_of(phased: Dictionary, clip: String) -> void:
+	if player == null or not player.has_animation_library("") or player.has_animation("%s_%d" % [clip, int((phased.clips as Dictionary).keys()[0])]):
+		return
+	var found := model.find_children("*", "Skeleton3D", true, false)
+	if found.is_empty():
+		return
+	var lib := player.get_animation_library("")
+	var slot := clip.get_slice("_of", 0) + "_of"
+	_drop_clips(Array(lib.get_animation_list()).filter(func(k): return String(k).begins_with(slot)))
+	for i in phased.clips:
+		var anim: Animation = ClipAnim.build(phased.clips[i].clip, model, found[0])[0]
+		anim.loop_mode = Animation.LOOP_NONE
+		lib.add_animation("%s_%d" % [clip, int(i)], anim)
+
+
+# What sounds in a clip of his phases, for clip_sound.gd: {"events", "tables"}, {} for any other clip.
+func phase_sounds(clip: String) -> Dictionary:
+	if _plan.is_empty() or not clip.begins_with(String(_plan.clip) + "_"):
+		return {}
+	var k: Dictionary = (_plan.phased.clips as Dictionary).get(int(clip.get_slice("_", clip.get_slice_count("_") - 1)), {})
+	return {} if k.is_empty() else {"events": k.sounds, "tables": _plan.phased.tables}
+
+
+# The phase whose time has come is played, and he is put where his going has him.
+func _plan_step() -> void:
+	var t := float(_swing.t) * float(_swing.speed)
+	while int(_plan.next) < (_plan.steps as Array).size() and t >= float(_plan.steps[int(_plan.next)].at) - 1e-4:
+		var s: Dictionary = _plan.steps[int(_plan.next)]
+		var k := "%s_%d" % [_plan.clip, int(s.permutation)]
+		_plan.next = int(_plan.next) + 1
+		if player != null and player.has_animation(k):
+			player.get_animation(k).loop_mode = Animation.LOOP_LINEAR if s.loop else Animation.LOOP_NONE
+			player.play(k, ClipAnim.blend(player, k, 0.05), float(_swing.speed))
+			player.seek(0.0, true)
+	if _going.is_empty():
+		return
+	var at: Array = HeroMoves.place(_plan.phased, _plan, t)
+	var part := clampf(float(at[0]) / maxf(0.01, float(_plan.far)), 0.0, 1.0)
+	aloft = float(at[1])
+	if t >= float(_plan.there):
+		position = _going.to
+		_go_ends()
+		return
+	var p: Vector3 = (_going.from as Vector3).lerp(_going.to, part)
+	if not bool(_going.over):
+		var f = storage.nav_floor(Vector3(p.x, p.y, position.z + 0.25), 0)
+		if f != null and absf((f as Vector3).z - position.z) <= CLIMB:
+			p.z = (f as Vector3).z
+	position = p
+
+
+func _go_ends() -> void:
+	_going = {}
+	aloft = 0.0
+
+
+# What holds or fells him breaks his going off, but for one that is not to be broken off (bCannotBeInterruptedDuring) or has
+# him over what lies between: that one brings him to its end at once when he falls.
+func _go_broken() -> bool:
+	if not _going.is_empty():
+		if not down and (bool(_going.move.held) or bool(_going.over)):
+			return false
+		if bool(_going.over):
+			position = _going.to if aloft > 0.0 or position.distance_to(_going.from) > 0.01 else _going.from
+	_go_ends()
+	_plan = {}
+	return true
+
+
 func _attack_tick(dt: float) -> void:
+	if not _plan.is_empty():
+		_swing.t += dt
+		_plan_step()
+		_swing.t -= dt
 	if _hit_in >= 0.0:
 		_hit_in -= dt
+		if _hit_in < 0.0 and not _plan.is_empty() and bool(_plan.get("struck", false)):
+			_hit_on = HeroMoves.struck(self, _plan.from, bool(_plan.over))
 		if _hit_in < 0.0 and not _hit_on.is_empty():
 			if ambient.stats == null:
 				ambient.stats = ambient.Stats.new(storage)
@@ -903,8 +1057,15 @@ func _attack_tick(dt: float) -> void:
 				ambient.hurt(_hit_on, float(_use.get("scalar", 1.0)) * ambient.stats.weapon_damage(level), int(_use.get("damage_type", 0)))
 	_swing.t += dt
 	attacking -= dt
+	# OURS: one of several phases, or that carries him, ends at its last clip's "recover" mark when more is asked of him (as the
+	# evade does): a leap's clip goes on for 2.4 s after he has come down
+	if not _plan.is_empty() and (bool(_plan.struck) or (_plan.steps as Array).size() > 1) and _going.is_empty() and _hit_in < 0.0 and float(_plan.recover) > 0.0 and float(_swing.t) * float(_swing.speed) >= float(_plan.recover) \
+			and (_keys_way() != Vector2.ZERO or path_i < path.size() or attack_target != null or hold_attack):
+		attacking = 0.0
 	if attacking <= 0.0:
 		attacking = 0.0
+		_go_ends()
+		_plan = {}
 		moving = false
 		_play("idle")
 
@@ -1356,9 +1517,13 @@ func _work(dt: float) -> void:
 	if _evade_process(dt):
 		return
 	if down:
+		if not _plan.is_empty():
+			_go_broken()
+			attacking = 0.0
+			_hit_in = -1.0
 		_follow()
 		return
-	if not can_act and attacking > 0.0:      # his blow is broken off
+	if not can_act and attacking > 0.0 and (_plan.is_empty() or _go_broken()):      # his blow is broken off
 		attacking = 0.0
 		_hit_in = -1.0
 		_play("idle")
@@ -1511,7 +1676,7 @@ func _out_of_bodies(p: Vector3) -> Vector3:
 			var l := d.length()
 			if l >= reach or absf(p.z - o.z) > 2.0:
 				continue
-			if evading > 0.0 and _passed(a):
+			if (evading > 0.0 or not _going.is_empty()) and _passed(a):
 				continue
 			if l < 1e-3:
 				d = Vector2(position.x - o.x, position.y - o.y)

@@ -68,7 +68,7 @@ func _work(dt: float) -> void:
 			var z = storage.nav_ground(node.position + Vector3(0, 0, 0.25)) if most > 0.0 else null
 			var d := float(z) - node.position.z if z != null else 0.0
 			e.want = clampf(d, -most, most)
-		elif e.now == e.want:
+		elif e.now == e.want and e.get("aloft", 0.0) == 0.0 and not ("aloft" in node and node.aloft != 0.0):
 			continue
 		var to: float = node.position.z + e.want
 		if walked_now > 1.0:      # put there
@@ -79,7 +79,8 @@ func _work(dt: float) -> void:
 			if absf(e.z - to) < 0.002:
 				e.z = to
 		e.now = e.z - node.position.z
-		(e.child as Node3D).position = e.base + node.basis.inverse() * Vector3(0, 0, e.now)
+		e["aloft"] = float(node.aloft) if "aloft" in node else 0.0      # (hero.gd: how high a leap has him)
+		(e.child as Node3D).position = e.base + node.basis.inverse() * Vector3(0, 0, e.now + e.aloft)
 	for e in _of.values():   # the hero's camera goes after the height he is seen at (hero.gd)
 		if (e.node as Node3D).has_method("seen_at"):
 			e.node.call("seen_at", e.now, dt)
