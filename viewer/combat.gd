@@ -58,6 +58,9 @@ var missiles := Missiles.new()       # what shooters send, seen on its way
 var on_hero := {}                 # the states laid on the hero (states.gd)
 var _withstands := 0              # the kinds of control that do not take hold of him during the skill he uses (its arCCInfo)
 var _free := 0.0                  # s in which no control takes hold of him ("Unstoppable")
+const HeroGuard = preload("res://viewer/hero_guard.gd")
+var guard := HeroGuard.new()      # what his skills give him while it lasts
+var _move := [0.0, 1.0]           # what lines make of his pace: [added, times]
 var _every := {}                  # "<power>:<nth state>" -> blows since it was laid ("Every 4th Bash")
 var _on_hit_in := 0.0             # s until a blow gives resource by a line of its own again (flResourceOnHitCooldown)
 var _recs := {}       # SNO -> parsed record (the small ones: powers, anim sets, animations)
@@ -288,6 +291,19 @@ func hero_attack(actor: int, weapon_classes := []) -> Dictionary:
 # the sets held have no clip for (another weapon's).
 func hero_skill(actor: int, power: int, rank := 0, weapon_classes := []) -> Dictionary:
 	return _with_clip(actor, stats.power_use(actor, power, rank), weapon_classes)
+
+
+# Why the bar cannot use a skill (hero_skill), "" when it can. One that does no damage needs no share of the weapon's, and one
+# that gives the hero something without having a clip is used without a swing (Rogue_Stealth).
+static func unusable(use: Dictionary) -> String:
+	if use.is_empty():
+		return "its record gives no use"
+	var does: bool = use.get("harmless", false) and not ((use.get("own", []) as Array).is_empty() and (use.get("lays", []) as Array).is_empty())
+	if int(use.get("anim", -1)) <= 0 and not does:
+		return "no clip of it in the sets held"
+	if float(use.get("scalar", 0.0)) <= 0.0 and not does and (use.get("move", {}) as Dictionary).is_empty() and (use.get("own", []) as Array).is_empty():
+		return "no share of the weapon's damage"
+	return ""
 
 
 # The hero's evade as a clip for hero.gd: SwStorage.animation_clip of the class's own clip for it, with "use" (stats.gd
@@ -1295,7 +1311,7 @@ signal told(event: String, use: Dictionary, a: Dictionary)   # an event of the f
 
 # Ours, kept in rules.gd (section "fight"), read once when the fights are set up:
 var AGGRO := Rules.num("fight.aggro", 12.0)                # m at which a monster turns on the hero (its targeting style, eAITargetStyleNormal, is not read)
-var LEASH := Rules.num("fight.leash", 30.0)                # m from its place past which it gives up and walks home
+var LEASH := Rules.num("fight.leash", 0.0)                 # m from its place past which it gives up and goes home; 0: the record's (_leash)
 var REPATH := Rules.num("fight.repath", 0.5)               # s between two searches of the way to the hero
 var HIT_CLIP_MOST := Rules.num("fight.hit_clip_most", 0.6) # s of a hit reaction shown when the clip has no interrupt frame
 
@@ -1311,6 +1327,7 @@ func attach(p_ambient, p_hero) -> void:
 	_hero_down = -1.0
 	powers.does = _does
 	powers.clear(stats)   # another world: nothing that ran in the last one
+	guard.clear()
 	runes.clear()
 	looks.clear()
 	casts.clear()
@@ -1329,7 +1346,7 @@ func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 	if ambient == null or a.is_empty() or a.get("dead", false):
 		return 0.0
 	var state := state_with(a)
-	var damage: float = stats.hit_damage(basic, level, rng.randf(), state)
+	var damage: float = stats.hit_damage(basic, level, rng.randf(), state) if not basic.get("harmless", false) else 0.0
 	if damage <= 0.0:
 		# a power that deals no damage (a shout, a guard) does nothing to it, but for what it lays
 		if not (basic.get("lays", []) as Array).is_empty() and ambient.life_of(a) > 0.0:
@@ -1345,6 +1362,7 @@ func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 	# the blow's kind of damage picks the death (ambient.gd hurt), the hero's place its push
 	ambient.hurt(a, casts.through(a, damage), int(basic.get("damage_type", 0)), (hero as Node3D).position if hero is Node3D else Vector3.INF)
 	_tell("hit", basic, state, a)
+	guard.event(self, "hit", basic)
 	if hero != null and hero.has_method("give_resource"):
 		hero.give_resource(HeroResource.gain(stats, basic, int(hero.resource_type)).foe)   # "Generate Fury: n per enemy hit"
 		_hits_give(basic)
@@ -1457,7 +1475,7 @@ func _stand(a: Dictionary) -> void:
 
 # What a monster's blow leaves on the hero.
 func _lay_on_hero(a: Dictionary, atk: Dictionary, level: int, state: Dictionary) -> void:
-	if godmode() == GOD_WHOLE or not Rules.flag("fight.states", true):
+	if godmode() == GOD_WHOLE or guard.has("immune") or not Rules.flag("fight.states", true):
 		return
 	var numbers: Dictionary = stats.numbers_of_states()
 	for l in atk.get("lays", []):
@@ -1471,7 +1489,7 @@ func _lay_on_hero(a: Dictionary, atk: Dictionary, level: int, state: Dictionary)
 		var kind := int(l.cc)
 		var seconds := (float(l.seconds) if kind != States.CHILL else float(numbers.chill_seconds)) * float(stats.suffers(kind))
 		var mine: Dictionary = numbers.merged({"freeze_seconds": float(numbers.freeze_seconds) * float(stats.suffers(States.FREEZE))}, true)
-		for got in States.lay(on_hero, kind, seconds, float(l.v), -1 if _free > 0.0 else _withstands if "attacking" in hero and float(hero.attacking) > 0.0 else 0, mine):
+		for got in States.lay(on_hero, kind, seconds, float(l.v), -1 if _free > 0.0 or guard.has("free") or guard.has("immune") else _withstands if "attacking" in hero and float(hero.attacking) > 0.0 else 0, mine):
 			print("combat: the hero is %s by %s" % [States.NAMES[got], String(atk.name)])
 			_tell("controlled", {"cc": got}, state, a)
 	_bind_hero()
@@ -1528,7 +1546,8 @@ func _look(dt: float) -> void:
 			if a.has("states") and States.stunned(a):
 				_stand(a)
 			bodies.append([a, a.node, int(a.get("actor", -1)), false, float(a.get("radius", 0.45))])
-	looks.tick(ambient, also_seen + bodies + missiles.bodies(), dt)
+	var fallen: Array = ambient.ground.bodies() if "ground" in ambient and ambient.ground != null and is_instance_valid(ambient.ground) else []
+	looks.tick(ambient, also_seen + bodies + missiles.bodies() + fallen, dt)
 	_expect_in -= dt
 	if _expect_in <= 0.0:
 		_expect_in = 1.0
@@ -1579,7 +1598,7 @@ func _bind_hero() -> void:
 	if hero != null and "can_move" in hero:
 		hero.can_move = not States.held(on_hero)
 		hero.can_act = not States.quiet(on_hero)
-		hero.pace = States.pace(on_hero, stats.numbers_of_states())
+		hero.pace = States.pace(on_hero, stats.numbers_of_states()) * maxf(0.0, 1.0 + float(_move[0])) * float(_move[1]) * guard.pace()
 		if hero.has_method("stand_as"):
 			hero.stand_as("stunned" if States.stunned(on_hero) else "idle", States.frozen(on_hero))
 
@@ -1593,9 +1612,10 @@ func _hero_states(dt: float) -> void:
 	for d in States.tick(on_hero, dt):
 		if not ("life" in hero) or float(hero.life) <= 0.0:
 			break
+		d.damage = guard.takes(float(d.damage))
 		var had := float(hero.life)
 		if godmode() == GOD_OFF:
-			hero.life = maxf(0.0, had - float(d.damage))
+			hero.life = maxf(1.0 if guard.has("undying") else 0.0, had - float(d.damage))
 		looks.fell(hero, int(d.type))
 		print("combat: %.1f damage over time to the hero, life %.0f" % [float(d.damage), float(hero.life)])
 		var lost := {"damage_type": int(d.type), "part": minf(had, float(d.damage)) / maxf(1.0, float(hero.life_max))}
@@ -1616,6 +1636,7 @@ func used(use: Dictionary) -> void:
 	if not gone.is_empty():
 		print("combat: %s frees the hero: %s" % [String(use.get("name", "")), ", ".join(gone.map(func(k): return String(States.NAMES.get(k, str(k)))))])
 		_bind_hero()
+	guard.begin(self, use)
 	_tell("cast", use)
 
 
@@ -1980,6 +2001,11 @@ func tick(dt: float) -> void:
 	if ambient == null or hero == null:
 		return
 	powers.tick(stats, dt)
+	guard.tick(self, dt)
+	var move: Array = stats._told_gives("move", {}, {}, 0)
+	if move != _move:
+		_move = move
+		_bind_hero()
 	runes.tick(self, dt)
 	_on_hit_in = maxf(0.0, _on_hit_in - dt)
 	_hero_states(dt)
@@ -2008,6 +2034,8 @@ func tick(dt: float) -> void:
 	# him walk home.
 	if "controlled" in hero and not bool(hero.get("controlled")):
 		hero_alive = false
+	if guard.has("hidden"):      # "Stealthed characters cannot be directly targeted by enemies": they let go of him
+		hero_alive = false
 	var strangers := false
 	_places_left = int(Rules.num("fight.way_places", 4000))
 	casts.bring(self)
@@ -2024,6 +2052,8 @@ func tick(dt: float) -> void:
 				strangers = true
 				continue
 			_met[met] = true
+		if not a.has("ranked"):
+			_look_of_rank(a)
 		if a.get("dead", false):
 			if (not a.has("fight") or a.fight.state != "dead") and not monster(int(a.get("actor", -1))).is_empty():
 				_died(a)   # killed by something else than strike()
@@ -2109,7 +2139,14 @@ func tick(dt: float) -> void:
 				if States.held(a):
 					_stand(a)
 					continue
-				if a.path_i < (a.path as PackedVector3Array).size():
+				f["home_for"] = float(f.get("home_for", 0.0)) + dt
+				# the globals' flRetreatTeleportTime: one not home after so long is put there
+				if float(stats.retreat.get("teleport", 0.0)) > 0.0 and float(f.home_for) > float(stats.retreat.teleport) and node.position.distance_to(f.home) > 1.0:
+					node.position = f.home
+					a.path = PackedVector3Array()
+					a.path_i = 0
+					f.home_left = 0.0
+				elif a.path_i < (a.path as PackedVector3Array).size():
 					ambient._step(a, dt)
 				elif float(f.get("home_left", 0.0)) > 1.0:   # the way ended before his place
 					_go_home(a, f)
@@ -2123,7 +2160,7 @@ func tick(dt: float) -> void:
 					Townsfolk.own(a)
 				a.walk = false   # ambient's wandering leaves it alone while it fights
 				f["rest"] = float(f.get("rest", 0.0)) - dt
-				var let_go: bool = node.position.distance_to(f.home) > LEASH
+				var let_go: bool = node.position.distance_to(f.home) > _leash()
 				if a.has("arena") and float(a.arena.leash) > 0.0:
 					let_go = hero_at.distance_to(a.arena.home) > float(a.arena.leash)
 				if not hero_alive or let_go:
@@ -2132,8 +2169,13 @@ func tick(dt: float) -> void:
 					a.path = PackedVector3Array()
 					_go_home(a, f)
 					a.speed = float(m.walk) if float(m.walk) > 0.0 else float(f.was_speed)
+					# the globals' flRetreatSpeed: it goes home at that, at a run
+					var runs: bool = float(stats.retreat.get("speed", 0.0)) > 0.0 and (a.player as AnimationPlayer).has_animation("run")
+					if runs:
+						a.speed = float(stats.retreat.speed)
 					f.state = "home"
-					ambient._play(a, "walk")
+					f["home_for"] = 0.0
+					ambient._play(a, "run" if runs else "walk")
 				elif gap <= float(atk.reach) and not States.quiet(a) and float(f.rest) <= 0.0 and not barred(a, at):
 					var to := at - node.position
 					if Vector2(to.x, to.y).length() > 1e-3:
@@ -2510,11 +2552,16 @@ func _blow(a: Dictionary, atk: Dictionary) -> void:
 		print("combat: the hero blocks %s, %.0f %% of it" % [String(atk.name), 100.0 * float(stats.block_share(level))])
 		_tell("block", {}, state, a)
 	var damage: float = stats.monster_damage(float(atk.scalar), level) * stats.blow_share(int(a.get("actor", -1))) * MonsterCasts.times(a, "blow") * through
+	if guard.has("immune"):
+		print("combat: %s of %d does nothing to the hero: he is immune" % [String(atk.name), int(a.get("actor", -1))])
+		return
 	if godmode() == GOD_WHOLE:
 		damage = 0.0
+	elif godmode() == GOD_OFF:
+		damage = guard.takes(damage)      # his barriers first
 	var had: float = float(hero.get("life")) if "life" in hero else 0.0
 	if "life" in hero and had > 0.0 and godmode() == GOD_OFF:
-		hero.set("life", maxf(0.0, had - damage))
+		hero.set("life", maxf(1.0 if guard.has("undying") else 0.0, had - damage))
 	print("combat: %d hits the hero with %s for %.1f, life %.0f of %.0f" % [int(a.get("actor", -1)), String(atk.name), damage,
 		float(hero.get("life")) if "life" in hero else -1.0, float(hero.get("life_max")) if "life_max" in hero else -1.0])
 	_tell("hurt", {"damage_type": int(atk.get("damage_type", 0)), "part": minf(had, damage) / maxf(1.0, float(hero.get("life_max")) if "life_max" in hero else 1.0)}, state, a)
@@ -2540,6 +2587,7 @@ var _revive_at := Vector3.ZERO
 func _hero_falls(by: Dictionary = {}) -> void:
 	_hero_down = Rules.num("fight.revive_seconds", 5.0)
 	powers.clear(stats)
+	guard.clear()
 	runes.clear()
 	States.clear(on_hero)
 	_bind_hero()
@@ -2581,6 +2629,7 @@ func _hero_falls(by: Dictionary = {}) -> void:
 func _hero_rises() -> void:
 	_hero_down = -1.0
 	powers.clear(stats)
+	guard.clear()
 	if "life_max" in hero:
 		hero.set("life", maxf(1.0, float(hero.get("life_max")) * Rules.num("fight.revive_life", 1.0)))
 	if Rules.flag("fight.revive_at_start", true) and "position" in hero:
@@ -2628,6 +2677,33 @@ func _foes_back() -> void:
 # The body: left lying while "t" runs, then its meshes fade (GeometryInstance3D.transparency)
 # over the fade time and the node is hidden. Ours: the fade as a plain transparency (the
 # game's own way of dissolving a corpse is not read).
+# A champion, an elite and a super elite are bigger than their kind and stand in their aura (the globals' fl…MonsterSizeScalar
+# and sno…EffectGroup). The rank is its spawner's, or the one its record fixes.
+func _look_of_rank(a: Dictionary) -> void:
+	a["ranked"] = true
+	var of: Dictionary = stats.rank_looks.get(int(a.get("rank", monster(int(a.get("actor", -1))).get("rarity", 0))), {})
+	if of.is_empty() or a.get("dead", false) or not Rules.flag("fight.rank_looks", true):
+		return
+	var by := float(of.size)
+	if by > 0.0 and not is_equal_approx(by, 1.0):
+		a["scale"] = (a.get("scale", Vector3.ONE) as Vector3) * by
+		(a.node as Node3D).basis = (a.node as Node3D).basis.scaled(Vector3.ONE * by)
+		a["radius"] = float(a.get("radius", 0.0)) * by
+	if int(of.group) > 0:
+		(a.get_or_add("shows", {}) as Dictionary)["fx%d" % int(of.group)] = {"left": INF, "clip": false}
+
+
+# How far from its place a monster follows: the globals' flRetreatRadius, in a dungeon flDungeonRetreatRadiusOverride; the
+# rule fight.leash, when it is not 0, in their place. (Those for camps, events and world bosses are not told apart yet.)
+func _leash() -> float:
+	if LEASH > 0.0:
+		return LEASH
+	var view: Node = ambient._view() if ambient != null and ambient.has_method("_view") else null
+	var inside: bool = view != null and is_instance_valid(view) and String(view.get("dungeon_file") if view.get("dungeon_file") != null else "") != ""
+	var far := float(stats.retreat.get("dungeon" if inside else "radius", 0.0))
+	return far if far > 0.0 else 30.0
+
+
 func _corpse(a: Dictionary, dt: float) -> void:
 	var f: Dictionary = a.fight
 	if float(f.t) > 0.0:

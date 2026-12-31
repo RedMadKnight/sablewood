@@ -19,6 +19,8 @@ const Reading = preload("res://viewer/reading.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const GLOBALS := 1360
+var rank_looks := {}      # rank (1 champion, 2 elite, 3 super elite) -> {"group" its aura's effect group, "size" times its kind's}
+var retreat := {}         # how a monster gives up: {"radius" m from its place, "dungeon" the same in a dungeon, "speed" m/s home, "teleport" s till it is put there}
 const LEVEL_SCALING := 206158
 const EXPERIENCE := 1309   # the balance table "ExperienceTable"
 
@@ -72,6 +74,12 @@ func _read_base() -> void:
 		most_less_wait = float(of.get("flCooldownReductionPercentageCap", 1.0))
 		hit_gap = float(of.get("flResourceOnHitCooldown", 0.0))
 		evade_zone = float(of.get("flControllerEvadeZone", 0.0))
+		retreat = {"radius": float(of.get("flRetreatRadius", 0.0)), "dungeon": float(of.get("flDungeonRetreatRadiusOverride", 0.0)),
+			"speed": float(of.get("flRetreatSpeed", 0.0)), "teleport": float(of.get("flRetreatTeleportTime", 0.0))}
+		for k in [[1, "snoChampionEffectGroup", "flChampionMonsterSizeScalar"], [2, "snoEliteEffectGroup", "flEliteMonsterSizeScalar"],
+				[3, "snoEliteEffectGroup", "flSuperEliteMonsterSizeScalar"]]:      # (3 has no group of its own there: the elite's, a HYPOTHESIS)
+			var aura = of.get(k[1])
+			rank_looks[k[0]] = {"group": int(aura.get("sno", 0)) if aura is Dictionary else 0, "size": float(of.get(k[2], 1.0))}
 		Controls.take_globals(of)
 		for k in [["chill_least", "flMinChillSlowAmount"], ["chill_most", "flMaxChillSlowAmount"], ["chill_seconds", "flChillDuration"], ["freeze_seconds", "flFrozenDuration"],
 				["vulnerable", "flVulnerableDamageBonus"], ["vulnerable_seconds", "flVulnerableDurationSeconds"]]:
@@ -1109,6 +1117,8 @@ static func _tags_of(p: Dictionary) -> Array:
 #   "gives"         what it gives back, by its description (power_lines.gd gains): [{type, v, per}]. HYPOTHESIS:
 #                   PowerFinalizedAttackSpeed in such a number is 1, the clip's own speed
 #   "lays"          what its blow leaves on the foe (_lays_of)
+#   "own"           what it gives the hero himself (_own_of), "sign": the picture of that while it lasts
+#   "harmless"      its description tells of no damage (power_lines.gd _own): its use strikes nobody, whatever "scalar" says
 #   "move"          how it carries the hero (hero_moves.gd read), {} for one that does not
 #   "cast"          snoCastingEffectGroup; "damage_type": eDamageType; "learned": bMustBeLearned
 #   "tags"          the hashes of tPrimaryTag and arSkillTags (rows of the table SkillTags: Bash has
@@ -1206,7 +1216,7 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 	if p.get("snoCastingEffectGroup") is Dictionary:
 		out.cast = int(p.snoCastingEffectGroup.get("sno", -1))
 	var value := func(d, key: String):   # the number of a formula field, or null
-		return formula_value(p, String(d.get(key, {}).get("formula", "")), 0, rank) if d is Dictionary and d.get(key) is Dictionary else null
+		return _bare_value(p, String(d.get(key, {}).get("formula", "")), rank) if d is Dictionary and d.get(key) is Dictionary else null
 	out.scalar = 0.0
 	# the blow is the first payload that does damage. OURS: with upgrades bought, the first that does it without them too, so
 	# that an upgrade's own payload (a second burst) does not stand for the skill's blow; else the first that does any.
@@ -1229,7 +1239,7 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 		if dv != null:
 			out.variance = dv
 		break
-	var r = value.call(p, "tAttackRadius")
+	var r = formula_value(p, String(p.tAttackRadius.get("formula", "")), 0, rank) if p.get("tAttackRadius") is Dictionary else null
 	if r != null:
 		out.reach = r
 	else:
@@ -1250,7 +1260,7 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 		if not (rc is Dictionary):
 			continue
 		# a beat's length and its cost both go by the hero's speed, a second's cost does not: at the speed 1
-		var beat := func(key: String): return formula_value(p, String(rc.get(key, {}).get("formula", "")), 0, rank, AT_ONE) if rc.get(key) is Dictionary else null
+		var beat := func(key: String): return _bare_value(p, String(rc.get(key, {}).get("formula", "")), rank, AT_ONE) if rc.get(key) is Dictionary else null
 		var cost = beat.call("tInitialCost")
 		var least = beat.call("tMinRequired")
 		var held = beat.call("tChannellingCost")
@@ -1279,11 +1289,22 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 			if every != null:
 				(out.gives as Array).back()["every"] = maxi(1, int(every))
 	out["lays"] = _lays_of(p, PowerLines.lays(storage).get(sno, []), rank)
+	var says := _said_of(p, PowerLines.own(storage).get(sno, {}), rank)
+	out["own"] = _own_of(p, says.lines, rank)
+	out["harmless"] = says.harmless
+	out["sign"] = _sign_of(p, says.lines)
 	out["move"] = HeroMoves.read(p, func(text: String): return formula_value(p, text, 0, rank))      # whether it carries him
 	out["controls"] = States.words_of(p, func(text: String): return formula_value(p, text, 0, rank))
 	out["second"] = second_of(c)
 	out["by_points"] = _by_points(p, sno, rank) if out.second.get("points", false) else []
 	return out
+
+
+# A formula's number; when it names what is not known here (an attribute, a season's or an item's function), the number with those at 0:
+# HYPOTHESIS, as in _lays_of, they are bonuses he has not. null for what does not come out even so.
+func _bare_value(p: Dictionary, text: String, rank: int, known := {}):
+	var v = formula_value(p, text, 0, rank, known)
+	return v if v != null or text == "" else formula_value(p, text, 0, rank, known.merged({"attributes": 0.0}))
 
 
 # The evade: the power named "Evade" (group 29), one for every class. As power_use, with
@@ -1382,6 +1403,78 @@ func _lays_of(p: Dictionary, said: Array, rank: int) -> Array:
 		if whole:
 			out.append(one)
 	return out
+
+
+# What the description says under the conditions that hold now (power_lines.gd _own): {"lines", "harmless"}.
+func _said_of(p: Dictionary, told_of: Dictionary, rank: int) -> Dictionary:
+	if told_of.is_empty():
+		return {"lines": [], "harmless": false}
+	var bits := 0
+	for i in (told_of["if"] as Array).size():
+		var v = formula_value(p, String(told_of["if"][i]), 0, rank, {"attributes": 0.0})
+		if v != null and float(v) != 0.0:
+			bits |= 1 << i
+	return told_of.by[bits]
+
+
+# What the skill gives the hero (skill_gains.gd), with the record's numbers: the lines of its text whose numbers come out, with
+# "v" and "seconds" worked out, "stacks" and "total" of one that adds up. A buff's tDamageShield counts when its eType is 5
+# (SHARE_OF_LIFE: "of your Maximum Life"). An "x%" of 0 or less gives nothing.
+const SHARE_OF_LIFE := 5
+func _own_of(p: Dictionary, said: Array, rank: int) -> Array:
+	var out := []
+	var buffs := {}
+	for b in p.get("arBuffs", []):
+		if b is Dictionary:
+			buffs[int(b.get("dwID", 0)) & 0xFFFFFFFF] = b
+	var value := func(text: String):
+		if text.begins_with("@"):
+			text = String((buffs.get(int(text.substr(1)), {}) as Dictionary).get("tDuration", {}).get("formula", ""))
+		return formula_value(p, text, 0, rank, {"attributes": 0.0}) if text != "" else null
+	for l in said:
+		var one: Dictionary = l.duplicate()
+		var whole := true
+		if l.has("shield"):
+			var d: Dictionary = (buffs.get(int(l.shield), {}) as Dictionary).get("tDamageShield", {})
+			var much = value.call(String((d.get("tHitpointScalar", {}) as Dictionary).get("formula", ""))) if int(d.get("eType", 0)) == SHARE_OF_LIFE else null
+			whole = much != null
+			one["v"] = float(much) if whole else 0.0
+		elif l.has("f"):
+			var v = value.call(String(l.f))
+			whole = v != null and float(v) > 0.0
+			one["v"] = float(v) if whole else 0.0
+		one["seconds"] = 0.0
+		if String(l.get("seconds", "")) != "":
+			var lasts = value.call(String(l.seconds))
+			whole = whole and lasts != null
+			one["seconds"] = float(lasts) if lasts != null else 0.0
+		if l.has("every"):
+			var each = value.call(String(l.every))
+			whole = whole and each != null and float(each) > 0.0
+			one["every"] = float(each) if each != null else 0.0
+		one.erase("total")
+		one["stacks"] = 1
+		if l.has("most"):
+			var most = value.call(String(l.most))
+			whole = whole and most != null
+			if whole and l.get("total", false):
+				one["total"] = float(most)
+			one["stacks"] = maxi(1, ceili(float(most) / float(one.v) - 0.001) if one.has("total") else roundi(float(most))) if whole else 1
+		if whole:
+			out.append(one)
+	return out
+
+
+# The picture of what runs (arBuffs[].hIcon): the first buff shown in the interface that lasts as long as one of `own`;
+# 0 when the record has none: the skill's own picture then.
+func _sign_of(p: Dictionary, said: Array) -> int:
+	for b in p.get("arBuffs", []):
+		if b is Dictionary and int(b.get("bVisibleInUI", 0)) != 0 and int(b.get("hIcon", 0)) != 0:
+			var id := "@%d" % (int(b.get("dwID", 0)) & 0xFFFFFFFF)
+			var lasts := String(b.get("tDuration", {}).get("formula", ""))
+			if said.any(func(l): return String(l.get("seconds", "")) in [id, lasts] and String(l.get("seconds", "")) != ""):
+				return int(b.hIcon)
+	return 0
 
 
 # A class's skills, from its skill kit (PlayerClassDefinition.snoSkillKit, group 39):
@@ -1508,6 +1601,16 @@ func formula_value(p: Dictionary, text: String, depth := 0, rank := 1, known := 
 		return null
 	var st := {"t": toks, "i": 0, "p": p, "depth": depth, "rank": rank, "bad": false, "known": known}
 	var v = _f_ternary(st)
+	if not st.bad and _f_is(st, ":"):
+		# two slips of the records: "SF_25 : 0 ? SF_1" for "SF_25 ? 0 : SF_1" (Warlock_Command_Legion_Demon: its description
+		# has the charges with SF_25, the cooldown without), and a second choice behind a whole one (Barbarian_IronMaelstrom).
+		# HYPOTHESIS: the marks are taken as exchanged; what is behind a whole choice does not count.
+		var a = _f_binary(st, 0)
+		if _f_is(st, "?"):
+			var b = _f_ternary(st)
+			if int(st.i) == toks.size():
+				v = null if v == null else a if float(v) != 0.0 else b
+		st.i = toks.size()
 	if st.bad or int(st.i) < toks.size():
 		return null
 	return v
@@ -1578,6 +1681,7 @@ func _f_ternary(st: Dictionary):
 	return c
 
 
+const _F_NAMES := {"pow": "Pow", "min": "Min", "max": "Max", "floor": "Floor", "ceil": "Ceil", "abs": "Abs", "round": "Round", "table": "Table"}      # the records write them in several ways
 const _F_LEVELS := [["||"], ["&&"], [">", "<", ">=", "<=", "==", "!="], ["+", "-"], ["*", "/"]]
 func _f_binary(st: Dictionary, level: int):
 	if level >= _F_LEVELS.size():
@@ -1717,7 +1821,9 @@ func _f_unary(st: Dictionary):
 	for v in a:
 		if v == null:
 			return null
-	match name:
+	match _F_NAMES.get(name.to_lower(), name):
+		"Pow":
+			return pow(float(a[0]), float(a[1])) if a.size() == 2 and (float(a[0]) >= 0.0 or float(a[1]) == roundf(float(a[1]))) else null
 		"Table":
 			if a.size() != 2:
 				return null
@@ -1749,4 +1855,4 @@ func _f_unary(st: Dictionary):
 			return most_block
 		"TableHealthFromFlat":   # (flat life, level): HYPOTHESIS, the flat life itself
 			return float(a[0]) if a.size() == 2 else null
-	return null
+	return 0.0 if (st.get("known", {}) as Dictionary).has("attributes") else null      # another function: a bonus he has not (_bare_value)

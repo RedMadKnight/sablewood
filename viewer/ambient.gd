@@ -428,6 +428,8 @@ func operable(actor: int) -> bool:
 
 # The hero operates an actor he stands by: a closed door the player may operate opens.
 func operate(a: Dictionary) -> bool:
+	if a.has("fallen"):
+		return ground != null and is_instance_valid(ground) and ground.take(a)
 	if devices != null and devices.handles(a):
 		return not devices.use(a).is_empty()
 	if a.get("door", false) and not a.get("opened", false) and operable(int(a.actor)):
@@ -442,8 +444,10 @@ func operate(a: Dictionary) -> bool:
 const GIZMO_REACH := 1.2
 const SPOT_NEAR := 0.3
 var devices = null       # devices.gd (the play scene sets it)
+var ground = null        # ground_loot.gd: what kills left (the play scene sets it)
 func extra_things() -> Array:      # what is used and is no actor of the scene
-	return spot_things if devices == null else spot_things + devices.things(self)
+	var fallen: Array = ground.things() if ground != null and is_instance_valid(ground) else []
+	return fallen + spot_things if devices == null else fallen + spot_things + devices.things(self)
 
 
 func interact_distance(a: Dictionary) -> float:
@@ -467,7 +471,7 @@ func usable(a: Dictionary, spots: Array) -> bool:
 	var n := a.node as Node3D
 	if not is_instance_valid(n) or not n.visible:
 		return false
-	if a.has("traversal"):
+	if a.has("traversal") or a.has("fallen"):
 		return true
 	if a.get("kept", false):
 		return false

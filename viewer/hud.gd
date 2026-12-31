@@ -825,6 +825,7 @@ func _draw_over_world() -> void:
 	if view.get("combat") != null:
 		var up := size.y / UiDialog.DESIGN.y
 		_draw_states(view.combat.on_hero, Vector2(size.x * 0.5, size.y - Rules.num("hud.hero_states_up", 190.0) * up), up)
+		_draw_gains(view.combat.guard, Vector2(size.x * 0.5, size.y - Rules.num("hud.gains_up", 240.0) * up), up)
 	_draw_talk_marks(hero)
 	if hero.get("ambient") == null or not hero.ambient.has_method("focus"):
 		return
@@ -1048,6 +1049,32 @@ func _draw_states(on: Dictionary, at: Vector2, k: float) -> void:
 	var x := at.x - font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x * 0.5
 	_over_list.draw_string_outline(font, Vector2(x, at.y), line, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, 0.85))
 	_over_list.draw_string(font, Vector2(x, at.y), line, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.86, 0.78, 0.62))
+
+
+# The pictures of what the hero's skills give him while it lasts (hero_guard.gd shown: PowerDefinition.arBuffs[].hIcon, else the
+# skill's own), darkened from the top as its time goes, and what is left of his barriers as a number.
+# OURS: the place, the size, the shade, the number. Rules "hud.gains_px", "hud.gains_up".
+func _draw_gains(guard, at: Vector2, k: float) -> void:
+	var all: Array = guard.shown()
+	if all.is_empty() or minimap == null:
+		return
+	var px := Rules.num("hud.gains_px", 44.0) * k
+	var x := at.x - all.size() * px * 0.55
+	for g in all:
+		if not _service_icons.has(g.icon):
+			if Game.busy:
+				continue
+			var t: Texture2D = minimap.image(g.icon)
+			_service_icons[g.icon] = t if t != null else false
+		if _service_icons[g.icon] is Texture2D:
+			var r := Rect2(x, at.y - px, px, px)
+			_over_list.draw_texture_rect(_service_icons[g.icon], r, false)
+			r.size.y *= 1.0 - clampf(float(g.left) / maxf(0.01, float(g.of)), 0.0, 1.0)
+			_over_list.draw_rect(r, Color(0, 0, 0, 0.6))
+			x += px * 1.1
+	if guard.barrier() > 0.0:
+		_over_list.draw_string_outline(get_theme_default_font(), Vector2(x + 4.0 * k, at.y), "%d" % ceili(guard.barrier()), HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(11, int(20.0 * k)), 4, Color(0, 0, 0, 0.85))
+		_over_list.draw_string(get_theme_default_font(), Vector2(x + 4.0 * k, at.y), "%d" % ceili(guard.barrier()), HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(11, int(20.0 * k)), Color(0.8, 0.85, 0.95))
 
 
 func _process(dt: float) -> void:

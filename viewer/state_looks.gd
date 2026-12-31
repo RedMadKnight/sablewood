@@ -48,6 +48,7 @@ extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
 const States = preload("res://viewer/states.gd")
+const GroundMark = preload("res://viewer/ground_mark.gd")
 const ClipSound = preload("res://viewer/clip_sound.gd")
 const AreaSound = preload("res://viewer/area_sound.gd")
 const GameText = preload("res://viewer/game_text.gd")
@@ -74,9 +75,13 @@ const DOT_LABELS := {0: "DOT_Damage_Physical", 1: "DOT_Damage_Fire", 2: "DOT_Dam
 const SHADER := "shader_type spatial;
 render_mode blend_add, unshaded, depth_draw_never, shadows_disabled;
 uniform vec3 glow = vec3(0.0);
+uniform vec3 rim = vec3(0.0);
+uniform vec2 rim_shape = vec2(1.0, 1.0); // flFresnelPower, flFresnelSlope
 void fragment() {
-	float edge = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	ALBEDO = glow * mix(0.08, 1.0, edge);
+	float side = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	float edge = pow(side, 3.0);
+	ALBEDO = glow * mix(0.08, 1.0, edge)
+		+ rim * pow(clamp(1.0 - rim_shape.y * (1.0 - side), 0.0, 1.0), rim_shape.x);
 }
 "
 
@@ -239,6 +244,7 @@ static func _particle(st, view: Node, sno: int) -> Dictionary:
 		x.alpha = [[0.0, a], [1.0, a]]
 	d["sys"] = sys
 	_picture(st, d)
+	_noises(st, d)
 	_tint(st, d)
 	d["id"] = -sno - int(trial.get("id", 0)) * 1000000000                         # a material of its own: scenes.gd keeps them by this number
 	return d
@@ -379,6 +385,86 @@ static func _picture(st, d: Dictionary) -> void:
 	d["sprite"] = Image.create_from_data(paint.get_width(), paint.get_height(), false, Image.FORMAT_RGBA8, px)
 
 
+# The noises in the alpha of a mark on the ground ("vfx_decal_..." shaders): without them the ring of a knight's heal (547291) is
+# a plain white hoop, with them thin golden veins. From the material: the pictures of the slots 94 and 97 with their scales, and
+# its values "Noise 1/2 - Alpha lerp to white", "Alpha Noise Multiplier", "Alpha Shape-Noise Multiplier". HYPOTHESIS, by those
+# names (the shader is compiled): the alpha = shape x lerp(noise 1) x lerp(noise 2) x both multipliers; slot 94 is noise 1 and 97
+# noise 2; a value the material does not give is 0 for a lerp, 1 for a multiplier; in a "polarUV" shader the noises run round the
+# middle (U) and out from it (V). The gradient's colour goes by the result. NOT DRAWN: their motion, the dissolving, slots 98 and 105.
+const NOISES := {94: "Noise 1 - Alpha lerp to white", 97: "Noise 2 - Alpha lerp to white"}
+const NOISE_TIMES := ["Alpha Noise Multiplier", "Alpha Shape-Noise Multiplier"]
+static func _noises(st, d: Dictionary) -> void:
+	if not GroundMark.is_mark(d.extra) or not _is_decal(d) or not (d.get("sprite") is Image) or int(d.get("frames", 1)) > 1:
+		return
+	var u = ClipSound._record(st, int(d.get("material", -1))).get("tUberMaterial")
+	if not (u is Dictionary):
+		return
+	var value := {}
+	for rv in u.get("ptRunTimeMaterialValues", []):
+		for v in rv.get("arMaterialScalarValues", []) if rv is Dictionary else []:
+			var tv = v.get("tValue") if v is Dictionary else null
+			if tv is Dictionary and tv.get("snoMaterialValue") is Dictionary:
+				value[String(tv.snoMaterialValue.get("name", ""))] = float(tv.get("value", 0.0))
+	var by := {}
+	for t in u.get("ptMatTexList", []):
+		if t is Dictionary and t.get("tMatTex") is Dictionary:
+			by[int(t.get("eShaderTex", -1))] = t.tMatTex
+	var layers := []
+	for slot in NOISES:
+		if not by.has(slot):
+			continue
+		var img := _rgba(st, ClipSound._sno(by[slot].get("snoTex")))
+		if img == null:
+			continue
+		var anim = by[slot].get("ptTexAnim")
+		var how: Dictionary = anim[0] if anim is Array and not (anim as Array).is_empty() and anim[0] is Dictionary else {}
+		layers.append([img.get_data(), img.get_width(), img.get_height(), float(how.get("flUScale", 1.0)), float(how.get("flVScale", 1.0)), clampf(float(value.get(NOISES[slot], 0.0)), 0.0, 1.0)])
+	if layers.is_empty():
+		return
+	var shape: Image = _rgba(st, ClipSound._sno((by.get(12, {}) as Dictionary).get("snoTex")))
+	if shape == null:
+		return
+	var ramp: Image = _rgba(st, ClipSound._sno((by.get(11, {}) as Dictionary).get("snoTex"))) if float(value.get("zSwitch Decal Color Method SingleTextureOptions", 0.0)) == 2.0 else null
+	var times := 1.0
+	for n in NOISE_TIMES:
+		times *= float(value.get(n, 1.0))
+	var polar := String((d.extra as Dictionary).shader).contains("polaruv")
+	# (all are reckoned at one size: 128 x 128 take the worker about a tenth of a second, once for each effect)
+	var side := NOISE_SIDE
+	shape.resize(side, side, Image.INTERPOLATE_BILINEAR)
+	var mask := shape.get_data()
+	var old: Image = (d.sprite as Image).duplicate()
+	if old.is_compressed():
+		old.decompress()
+	old.convert(Image.FORMAT_RGBA8)
+	old.resize(side, side, Image.INTERPOLATE_BILINEAR)
+	var px := old.get_data()
+	var row := ramp.get_data() if ramp != null else PackedByteArray()
+	for y in side:
+		for x in side:
+			var i := (y * side + x) * 4
+			var a := float(mask[i]) / 255.0 * times
+			if mask[i] > 0:
+				var at := Vector2((x + 0.5) / side, (y + 0.5) / side)
+				if polar:
+					var from := at * 2.0 - Vector2.ONE
+					at = Vector2(from.angle() / TAU + 0.5, from.length())
+				for l in layers:
+					var lx := posmod(int(at.x * l[3] * l[1]), l[1])
+					var ly := posmod(int(at.y * l[4] * l[2]), l[2])
+					a *= lerpf(float(l[0][(ly * l[1] + lx) * 4]) / 255.0, 1.0, l[5])
+			a = clampf(a, 0.0, 1.0)
+			px[i + 3] = roundi(a * 255.0)
+			if ramp != null:
+				var rx := mini(int(a * ramp.get_width()), ramp.get_width() - 1)
+				var r := ((ramp.get_height() / 2) * ramp.get_width() + rx) * 4
+				px[i] = row[r]
+				px[i + 1] = row[r + 1]
+				px[i + 2] = row[r + 2]
+	d["sprite"] = Image.create_from_data(side, side, false, Image.FORMAT_RGBA8, px)
+
+
+const NOISE_SIDE := 128        # ours: pixels
 static func _frames(st, tex: int) -> int:
 	var f = ClipSound._record(st, tex).get("ptFrame")
 	return (f as Array).size() if f is Array else 0
@@ -462,6 +548,14 @@ static func _events(st, group: int, t0: float, topology: int, on_hero: bool, dep
 						e["peak"] = maxf(0.01, float(ev.get("flHitFlashIntensityDuration", 1.0)))
 						e["curve"] = int(ev.get("eHitFlashCurve", 0))
 						out.append(e)
+				# A light round the body's edges for as long as the effect lasts: a champion's is blue, an elite's yellow. How the
+				# power and the slope shape it (full at the edge, falling by the slope, to the power) is a HYPOTHESIS.
+				"TriggerEventConstantFlash":
+					var tint = ev.get("rgbaColorAdd")
+					if tint is Array and (tint as Array).size() >= 3 and int(ev.get("fEnable", 1)) != 0:
+						e["rim"] = Vector3(float(tint[0]), float(tint[1]), float(tint[2])) / 255.0 * float(ev.get("flConstantFlashIntensity", 1.0))
+						e["shape"] = Vector2(maxf(0.01, float(ev.get("flFresnelPower", 1.0))), float(ev.get("flFresnelSlope", 1.0)))
+						out.append(e)
 				"TriggerEventSpawnObject", "TriggerEventAddObject":
 					var n = ev.get("snoname")
 					if not (n is Dictionary) or int(n.get("sno", -1)) <= 0:
@@ -534,7 +628,7 @@ static func _is_decal(d: Dictionary) -> bool:
 
 # A flipbook plays on cards turned to the camera only (the engine's), so such a picture keeps to them.
 static func _lies(d: Dictionary) -> bool:
-	return int((d.extra as Dictionary).facing) == LIES and int(d.get("frames", 1)) < 2 and Rules.flag("fight.state_flat", true)
+	return (int((d.extra as Dictionary).facing) == LIES or GroundMark.is_mark(d.extra)) and int(d.get("frames", 1)) < 2 and Rules.flag("fight.state_flat", true)
 
 
 ## A turn of the worker for what waits: from combat.gd meet_waiting at the end of each of its jobs, before the world's next
@@ -802,6 +896,8 @@ static func _let_go(holders: Array) -> void:
 # The body's glow: the flashes as they fade and the standing colour of its states.
 func _color(body: Dictionary, dt: float) -> void:
 	var glow := Vector3.ZERO
+	var rim := Vector3.ZERO
+	var shape := Vector2.ONE
 	for f in (body.flash as Array).duplicate():
 		f.left -= dt
 		if float(f.left) <= 0.0:
@@ -812,8 +908,12 @@ func _color(body: Dictionary, dt: float) -> void:
 	for s in body.on:
 		var k: Dictionary = _kinds.get("%s:%d" % [s, int(body.actor)], {})
 		glow += (k.get("color", Vector3.ZERO) as Vector3) * (Rules.num("fight.frozen_tint", 0.3) if s == "cc%d" % States.FREEZE else Rules.num("fight.state_tint", 0.0))
+		for e in k.get("items", []):
+			if e.has("rim"):
+				rim += (e.rim as Vector3) * Rules.num("fight.flash_strength", 0.3)
+				shape = e.shape
 	if body.mat == null:
-		if glow == Vector3.ZERO:
+		if glow == Vector3.ZERO and rim == Vector3.ZERO:
 			return
 		if _shader == null:
 			_shader = Shader.new()
@@ -822,6 +922,8 @@ func _color(body: Dictionary, dt: float) -> void:
 		body.mat.shader = _shader
 		_wear(body, body.mat)
 	body.mat.set_shader_parameter("glow", glow)
+	body.mat.set_shader_parameter("rim", rim)
+	body.mat.set_shader_parameter("rim_shape", shape)
 
 
 static func _wear(body: Dictionary, mat) -> void:
