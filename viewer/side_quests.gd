@@ -237,7 +237,23 @@ func _on_posted(type: int, params: Dictionary) -> void:
 		return
 	for s in sides.values():
 		if is_instance_valid(s) and s.current >= 0:
+			var was: int = s.current
 			s._post(type, params)
+			if type in FELL and is_instance_valid(s) and s.current >= 0 and s.current != was:
+				_hand_to(s)
+
+
+# A foe's fall led a small quest to a phase that waits for an item (18): the fallen one had it on him, as for the main quest
+# (quest_runner.gd _hand_items). OURS; the ichor of the maggots' queen, 810088 phase 9 -> 20. It is told once in the bag, so
+# not within the event that led here.
+const FELL := [0, 45, 46]
+func _hand_to(s) -> void:
+	if main.inventory == null or main.items == null:
+		return
+	s.inventory = main.inventory
+	s.items = main.items
+	s._hand_items()
+	(func(): if is_instance_valid(s) and s.current >= 0: s._items_had()).call_deferred()
 
 
 # The hero used an actor (hero.gd): event 32 for the small quests.

@@ -92,6 +92,21 @@ func _initialize() -> void:
 	_run()
 
 
+class Rolls:
+	func roll(sno: int, _level: int, _seed: int) -> Dictionary:
+		return {"sno": sno, "name": "ichor"}
+
+
+class Bag:
+	const TABS := ["all"]
+	var bag := []
+	func cells(_tab: String) -> Array:
+		return bag
+	func add(it: Dictionary) -> int:
+		bag.append(it)
+		return 0
+
+
 # The main runner of a made-up quest with its small ones beside it.
 func _play(store, id: int, markers := {}, book := {}) -> Array:
 	var hero := Hero.new()
@@ -204,6 +219,17 @@ func _run() -> void:
 	ok(r.current == 10, "the countdown over, the small quest ends and the main one goes on (41)")
 	ok(s.sides.is_empty() and 200 in r.book.done and not (100 in r.book.done), "the book has the small quest as completed")
 	ok(not r.book.active.any(func(a): return int(a.quest) == 200), "and no longer as taken")
+
+	print("what the fallen one had on him")
+	var what := [flt("Item", {"snoItem": {"sno": 55}})]
+	store.records[202] = quest([phase(0, 2, [way([cb(0, [flt("Actor", {"snoActor": {"sno": 7}})])], 1)]), phase(1, 4, [way([cb(18, what)])])])
+	store.records[102] = quest([phase(0, 2, [way([done_of(202)], 1)]), phase(1, 4, [way([says("never")])])])
+	p = await _play(store, 102)
+	p[0].items = Rolls.new()
+	p[0].inventory = Bag.new()
+	p[0]._post(0, {"actor": 7, "groups": []})
+	await _frames(4)
+	ok(p[0].inventory.bag.size() == 1 and p[0].current == 1 and 202 in p[0].book.done, "a small quest's foe falls, the item it waits for is in the bag, and it ends")
 
 	print("completed before")
 	p = await _play(store, 100, {}, {"done": [300], "active": [], "tracked": -1})
