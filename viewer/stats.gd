@@ -377,6 +377,7 @@ func numbers_of_states() -> Dictionary:
 		var m := RegEx.create_from_string("Min\\(([0-9.]+), *Movement_Scalar_Reduction_Percent").search(String(_attribute_row("Movement_Scalar_Reduction_Total").get("formula", "")))
 		if m != null:
 			state_numbers.slow_most = float(m.get_string(1))
+		state_numbers["weakened"] = float(PowerLines.told(storage).get("weakened", 0.0))
 	return state_numbers
 
 
@@ -394,7 +395,7 @@ func suffers(kind: int) -> float:
 # What an entry of power_use's "lays" with a "dot" deals in a second. HYPOTHESIS: worked out as it is laid, from the
 # foe's and the hero's state then; it is never a critical blow; the lines of damage over time add into the plain group.
 func dot_damage(l: Dictionary, basic: Dictionary, level: int, state := {}) -> float:
-	return hit_damage(basic.merged({"scalar": l.scalar, "class_scalar": l.class_scalar, "damage_type": l.damage_type, "dot": true, "points_times": 1.0}, true), level, 0.5, state)
+	return hit_damage(basic.merged({"scalar": l.scalar, "class_scalar": l.class_scalar, "damage_type": l.damage_type, "dot": true, "points_times": float(basic.get("stack_times", 1.0))}, true), level, 0.5, state)
 
 
 func hit_damage(basic: Dictionary, level: int, roll := 0.5, state := {}) -> float:
@@ -907,6 +908,7 @@ static var LAID_REDUCTION: Array = _per_kind("Damage_Percent_Reduction_From_Dott
 # NOT COUNTED: what asks for a state the game here has not, and what a power does (a new blast, a summons).
 # Kept for every Stats alike, as `given` is.
 const PowerLines = preload("res://viewer/power_lines.gd")
+const SkillCalls = preload("res://viewer/skill_calls.gd")
 static var told: Array = []
 static var timed: Array = []     # those that begin with an event (power_events.gd): what may begin, not what runs
 static var worn_times := 0       # how many times wear() was called
@@ -1124,6 +1126,8 @@ static func _tags_of(p: Dictionary) -> Array:
 #                   PowerFinalizedAttackSpeed in such a number is 1, the clip's own speed
 #   "lays"          what its blow leaves on the foe (_lays_of)
 #   "own"           what it gives the hero himself (_own_of), "sign": the picture of that while it lasts
+#   "calls"         whom it calls to his side (_calls_of)
+#   "zones"         the places it takes, and what befalls those in them (_zones_of)
 #   "harmless"      its description tells of no damage (power_lines.gd _own): its use strikes nobody, whatever "scalar" says
 #   "move"          how it carries the hero (hero_moves.gd read), {} for one that does not
 #   "cast"          snoCastingEffectGroup; "damage_type": eDamageType; "learned": bMustBeLearned
@@ -1297,10 +1301,27 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 	out["lays"] = _lays_of(p, PowerLines.lays(storage).get(sno, []), rank)
 	var says := _said_of(p, PowerLines.own(storage).get(sno, {}), rank)
 	out["own"] = _own_of(p, says.lines, rank)
+	var sets_off: Dictionary = says.get("triggers", {})
+	if not sets_off.is_empty() and _told_number(p, String(sets_off.seconds), rank) > 0.0:
+		(out.own as Array).append({"what": "triggers", "n": -1, "v": 0.0, "stacks": 1, "seconds": _told_number(p, String(sets_off.seconds), rank), "powers": sets_off.powers})
 	out["harmless"] = says.harmless
 	out["sign"] = _sign_of(p, says.lines)
+	out["calls"] = _calls_of(p, PowerLines.own(storage).get(sno, {}), says, rank)
+	if (out.calls as Array).any(func(k): return not k.command and not k.passive):
+		out.harmless = true      # the blows are of those it calls, and what they leave
+		out.lays = []
+	out["zones"] = _zones_of(p, PowerLines.own(storage).get(sno, {}), says, out.lays, rank)
+	for z in out.zones:
+		if z.alone:      # nothing of it is struck by himself
+			out.harmless = true
+			out.lays = []
+		else:
+			out.lays = (out.lays as Array).filter(func(l): return not l.has("dot") or not (z.dots as Array).any(func(d): return int(d.dot) == int(l.dot)))
 	out["move"] = HeroMoves.read(p, func(text: String): return formula_value(p, text, 0, rank))      # whether it carries him
 	out["controls"] = States.words_of(p, func(text: String): return formula_value(p, text, 0, rank))
+	_stacks_of(p, sno, out, PowerLines.own(storage).get(sno, {}), says, rank)
+	out["recasts"] = _recasts_of(p)
+	out["recast_for"] = _told_number(p, String((p.get("tRecastTimeoutSeconds", {}) as Dictionary).get("formula", "")), rank)
 	out["second"] = second_of(c)
 	out["by_points"] = _by_points(p, sno, rank) if out.second.get("points", false) else []
 	return out
@@ -1364,6 +1385,10 @@ func power_named(name: String) -> int:
 	return int(_power_names.get(name, -1))
 
 
+static func _dot_formula(b: Dictionary) -> String:
+	return String(((b.get("tDOT", {}) as Dictionary).get("tDamage", {}) as Dictionary).get("tHitpointScalar", {}).get("formula", ""))
+
+
 # The states a skill's description names (power_lines.gd lays), with the record's numbers: [{cc, seconds, v} | {dot,
 # seconds, scalar (a second's share of the weapon's damage), class_scalar, damage_type, stacks} | {vulnerable, seconds
 # (0: the globals')}], with chance and every. One whose numbers do not come out is left out.
@@ -1389,7 +1414,12 @@ func _lays_of(p: Dictionary, said: Array, rank: int) -> Array:
 		if l.has("dot"):
 			var b: Dictionary = buffs.get(int(l.dot), {})
 			var d: Dictionary = b.get("tDOT", {})
-			var scalar = value.call(String((d.get("tDamage", {}) as Dictionary).get("tHitpointScalar", {}).get("formula", "")))
+			# HYPOTHESIS: "SF_1 * SF_10" where another buff of the record deals SF_1: made for the text, a second's share times the seconds (Blizzard)
+			var share := _dot_formula(b)
+			var a_second := share.get_slice(" * ", 0)
+			if share.count(" * ") == 1 and buffs.values().any(func(o): return _dot_formula(o) == a_second):
+				share = a_second
+			var scalar = value.call(share)
 			var lasts = value.call("@%d" % int(l.dot))
 			if scalar == null or lasts == null or float(scalar) <= 0.0:
 				continue
@@ -1411,10 +1441,223 @@ func _lays_of(p: Dictionary, said: Array, rank: int) -> Array:
 	return out
 
 
+## What a stack of each keyword is: name -> {power, what, v, times, each, most, lasts (s, 0 without end), lost}, from the powers that bear the keywords' names.
+var _stack_kinds := {}
+var _stack_key := -1
+func stack_kinds() -> Dictionary:
+	if _stack_key != rank_key:
+		_stack_key = rank_key
+		_stack_kinds = {}
+		var told: Dictionary = PowerLines.told(storage).get("stacks", {})
+		for name in told:
+			var k: Dictionary = told[name]
+			var p = power_record(int(k.power))
+			if not (p is Dictionary):
+				continue
+			var lasts := _told_number(p, String(k.lasts), 1) if String(k.lasts) != "" else 0.0
+			for b in p.get("arBuffs", []) if not k.lost else []:
+				if b is Dictionary and lasts <= 0.0 and _told_number(p, String(b.get("tMaxStackCount", {}).get("formula", "")), 1) > 1.0:
+					lasts = _told_number(p, String(b.get("tDuration", {}).get("formula", "")), 1)
+			var v := _told_number(p, String(k.f), 1)
+			var most := roundi(_told_number(p, String(k.most), 1))
+			if v > 0.0 and most > 0:
+				_stack_kinds[name] = {"power": int(k.power), "icon": _heap_icon(p), "what": k.what, "v": v, "times": k.times, "each": k.each, "most": most, "lasts": lasts, "lost": k.lost}
+	return _stack_kinds
+
+
+# The picture of what heaps up: the first of its buffs shown in the interface that has one, else the power's own.
+func _heap_icon(p: Dictionary) -> int:
+	for b in p.get("arBuffs", []):
+		if b is Dictionary and int(b.get("bVisibleInUI", 0)) != 0 and int(b.get("hIcon", 0)) != 0:
+			return int(b.hIcon)
+	return int(p.get("hIconNormal", 0))
+
+
+# What the skill heaps up and spends, and what its bought upgrades add (skill_stacks.gd), with the record's numbers: "gives_stacks", "pays", "heap", and the
+# upgrades' own lines for "own"; "lasting": the longest time of what it does, for "every second for the duration".
+func _stacks_of(p: Dictionary, sno: int, out: Dictionary, told_of: Dictionary, says: Dictionary, rank: int) -> void:
+	var from := [says.get("stacks", {})]
+	for m in told_of.get("mods", []):
+		if (mods.get(sno, {}) as Dictionary).has(int(m.mod)):
+			from.append(m.stacks)
+			(out.own as Array).append_array(_own_of(p, m.lines, rank))
+	out["lasting"] = 0.0
+	for l in out.own + out.zones + out.calls:
+		out.lasting = maxf(out.lasting, float(l.get("seconds", 0.0)))
+	out["gives_stacks"] = []
+	out["pays"] = []
+	out["heap"] = {}
+	for f in from:
+		for g in f.get("gives", []):
+			var one: Dictionary = (g as Dictionary).duplicate()
+			one["v"] = _told_number(p, String(g.f), rank)
+			for k in ["every", "nth", "chance"]:
+				one[k] = _told_number(p, String(g[k]), rank)
+			one["spread"] = out.lasting if String(g.get("spread", "")) == "@its" else _told_number(p, String(g.get("spread", "")), rank)
+			if one.v > 0.0 and (String(g.chance) == "" or float(one.chance) > 0.0) and (String(g.nth) == "" or float(one.nth) > 0.0) and (g.at != "second" or float(one.every) > 0.0):
+				out.gives_stacks.append(one)
+		for g in f.get("pays", []):
+			var v := _told_number(p, String(g.f), rank)
+			var take: int = 1 << 20 if g.take == "all" else roundi(_told_number(p, String(g.take), rank))
+			if v > 0.0 and (g.take == "" or take > 0):
+				out.pays.append({"kind": g.kind, "take": take, "v": v, "each": g.each, "most": _told_number(p, String(g.most), rank)})
+		var h: Dictionary = f.get("heap", {})
+		if not h.is_empty():
+			var v := _told_number(p, String(h.f), rank)
+			var most: float = _told_number(p, String(h.n), rank) if h.has("n") else _told_number(p, String(h.most), rank) / maxf(v, 1e-6)
+			if v > 0.0 and most >= 1.0:
+				out.heap = {"power": sno, "icon": _heap_icon(p), "what": h.what, "v": v, "times": h.times, "each": true, "most": roundi(most), "lasts": out.lasting if not (h.on as Array).is_empty() else 0.0, "lost": h.lost,
+					"full": _told_number(p, String(h.full), rank), "on": h.on, "more": []}
+	if not (out.heap as Dictionary).is_empty():
+		for f in from:
+			for m in f.get("more", []):
+				var v := _told_number(p, String(m.f), rank)
+				if v > 0.0:
+					out.heap.more.append({"what": m.what, "v": v, "least": roundi(_told_number(p, String(m.least), rank)) if String(m.least) != "" else 0})
+
+
+# The powers that further uses play, by the record (arRecastPowerSequence[].tAutomaticRecastStartInfo.snoRecastPower): Iron Maelstrom's second and
+# third attack. [{power, if: [[upgrade, inverse]]}]. One without a power (bManuallyStartPower: the skill's own script goes on) is not read.
+func _recasts_of(p: Dictionary) -> Array:
+	var out := []
+	for e in p.get("arRecastPowerSequence", []):
+		var to = (e.get("tAutomaticRecastStartInfo", {}) as Dictionary).get("snoRecastPower") if e is Dictionary else null
+		if not (to is Dictionary) or int(to.get("sno", -1)) <= 0:
+			continue
+		var asks := []
+		for k in e.get("arStartConditions", []):
+			if k is Dictionary:
+				asks.append([int(k.get("szPowerMod", 0)) & 0xFFFFFFFF if String(k.get("__type", "")) == "PowerConditionHasModPoints" else -1, int(k.get("bInverse", 0)) != 0])
+		out.append({"power": int(to.sno), "if": asks})
+	return out
+
+
+## Whether a further use comes with the upgrades he has. A condition of a kind not read never holds.
+func recast_holds(sno: int, one: Dictionary) -> bool:
+	return (one["if"] as Array).all(func(k): return int(k[0]) >= 0 and (mods.get(sno, {}) as Dictionary).has(int(k[0])) != bool(k[1]))
+
+
+## What a power without a description of its own lays on the one it strikes: its buffs that hold (tCrowdControl.dwCCFlags) or hurt over time (tDOT).
+## HYPOTHESIS: one of them that lasts some time is laid by its blow.
+func laid_by_buffs(sno: int, rank: int) -> Array:
+	var p = power_record(sno)
+	var said := []
+	for b in p.get("arBuffs", []) if p is Dictionary else []:
+		if not (b is Dictionary) or _told_number(p, String(b.get("tDuration", {}).get("formula", "")), rank) <= 0.0:
+			continue
+		var id := int(b.get("dwID", 0)) & 0xFFFFFFFF
+		var flags := int((b.get("tCrowdControl", {}) as Dictionary).get("dwCCFlags", 0))
+		for kind in 32:
+			if flags & (1 << kind) and States.NAMES.has(kind) and not kind in [States.SLOW, States.CHILL]:      # (those need their share too)
+				said.append({"cc": kind, "seconds": "@%d" % id})
+		if _told_number(p, _dot_formula(b), rank) > 0.0:
+			said.append({"dot": id})
+	return _lays_of(p, said, rank)
+
+
+# The places a skill takes (skill_zones.gd), with the record's numbers: what skill_zones.gd read gives, "seconds", "every", "arms",
+# "weaken", "weak_for" as numbers, "blows" and "acts" as shares of the weapon ([{scalar, class_scalar, damage_type, impact}]), "dots" as _lays_of
+# writes them, "lays": the states laid there, "radius", "ground" and "sign". One none of whose damage comes out is left out.
+func _zones_of(p: Dictionary, of: Dictionary, says: Dictionary, laid: Array, rank: int) -> Array:
+	var out := []
+	for k in says.get("zones", []):
+		var one: Dictionary = (k as Dictionary).duplicate(true)
+		for n in ["seconds", "every", "arms", "weaken", "weak_for"]:
+			one[n] = _told_number(p, String(k[n]), rank)
+		one.blows = _payloads_of(p, k.blows, rank)
+		one.acts = _payloads_of(p, k.acts, rank)
+		one.dots = _lays_of(p, (k.dots as Array).map(func(d): return {"dot": d}), rank)
+		if (one.blows as Array).is_empty() and (one.dots as Array).is_empty() and not one.laid and not (k.get("holds", false) and float(one.seconds) > 0.0):
+			continue
+		var in_it: Array = (k.dots as Array)
+		one["lays"] = laid.filter(func(l): return not l.has("dot") or (one.laid and l.dot in in_it)) if one.alone or k.has("states") else []
+		if one.laid and (one.lays as Array).is_empty() and float(one.weak_for) <= 0.0 and (one.blows as Array).is_empty():
+			continue
+		one["radius"] = area_of(p, rank) * (0.5 if one.wall else 1.0)
+		if float(one.radius) <= 0.0:
+			one.radius = Rules.num("fight.prison_radius", 2.25) if k.get("holds", false) else Rules.num("fight.zone_radius", 4.0)
+		one.merge(of.get("looks", {}))
+		out.append(one)
+	return out
+
+
+## The radius a power's own formulas give it, m: the first that is a number times the hero's bonus to areas (AoE_Size_Bonus_...); 0 without.
+func area_of(p: Dictionary, rank := 1) -> float:
+	var fs: Array = (p.get("ptScriptFormulas", []) as Array).map(func(f): return String((f.get("tFormula", {}) as Dictionary).get("formula", "")) if f is Dictionary else "")
+	var bonus := {}      # the formulas that are the bonus itself
+	for turn in 2:
+		for i in fs.size():
+			if bonus.has(i) or fs[i] == "" or not (String(fs[i]).contains("AoE_Size_Bonus") or _names_one(fs[i], bonus)):
+				continue
+			var v = _bare_value(p, "SF_%d" % i, rank)
+			if v == null or float(v) == 0.0 or float(v) == 1.0 and (String(fs[i]).contains("AoE_Size_Bonus") or String(fs[i]).to_lower().contains("min(")):
+				bonus[i] = true
+	for i in fs.size():
+		if not bonus.has(i) and _names_one(fs[i], bonus):
+			var v = _bare_value(p, "SF_%d" % i, rank)
+			if v != null and float(v) >= 0.5 and float(v) <= 20.0:
+				return float(v)
+	return 0.0
+
+
+static var _sf: RegEx = RegEx.create_from_string("SF_(\\d+)\\b")
+static func _names_one(text: String, of: Dictionary) -> bool:
+	return _sf.search_all(text).any(func(m): return of.has(int(m.get_string(1))))
+
+
+# A number as the descriptions' readers write it: a formula, or "@<dwID>", that buff's tDuration. 0 for what does not come out.
+func _told_number(p: Dictionary, text: String, rank: int) -> float:
+	if text.begins_with("@"):
+		for b in p.get("arBuffs", []):
+			if b is Dictionary and int(b.get("dwID", 0)) & 0xFFFFFFFF == int(text.substr(1)):
+				text = String(b.get("tDuration", {}).get("formula", ""))
+	var v = _bare_value(p, text, rank) if text != "" else null
+	return float(v) if v != null else 0.0
+
+
+func _payloads_of(p: Dictionary, ids: Array, rank: int) -> Array:
+	var out := []
+	for id in ids:
+		for pl in p.get("arPayloads", []):
+			if pl is Dictionary and int(pl.get("dwID", 0)) & 0xFFFFFFFF == id:
+				var scalar := _told_number(p, String((pl.get("tDamage", {}) as Dictionary).get("tHitpointScalar", {}).get("formula", "")), rank)
+				if scalar > 0.0:
+					var kind := int(pl.get("eForcedDamageType", -1))
+					var impact := -1
+					for g in ["snoTargetImpactEffectGroup", "snoNormalHitEffectGroup"]:
+						if impact <= 0 and pl.get(g) is Dictionary:
+							impact = int(pl[g].get("sno", -1))
+					out.append({"scalar": scalar, "class_scalar": int(pl.get("eClassBaseDamageScalar", 0)), "damage_type": kind if kind >= 0 else int(p.get("eDamageType", 0)), "impact": impact})
+	return out
+
+
+# Whom it calls (skill_calls.gd), with the record's numbers: [{passive, actors: [SNO], count, seconds (0: no end), most (0: none told), every,
+# grows, mimic, blows: [{scalar, class_scalar, damage_type, impact}], lays}] and, "command": true, what those there are sent to do.
+# A payload is arPayloads[] by its dwID; what its number does not come out of is left out.
+func _calls_of(p: Dictionary, of: Dictionary, says: Dictionary, rank: int) -> Array:
+	var out := []
+	var value := func(text) -> float: return _told_number(p, String(text), rank)
+	for k in says.get("calls", []):
+		var one := {"command": k.has("command"), "blows": _payloads_of(p, k.blows, rank), "lays": _lays_of(p, (k.dots as Array).map(func(d): return {"dot": d}), rank)}
+		if not one.command:
+			one["passive"] = bool(k.passive)
+			one["count"] = maxi(1, roundi(value.call(k.count)))
+			one["seconds"] = value.call(k.seconds)
+			one["most"] = roundi(value.call(k.most))
+			one["every"] = value.call(k.every)
+			one["grows"] = float(k.get("grows", 0.0))
+			one["mimic"] = value.call(k.get("mimic", ""))
+			one["actors"] = SkillCalls.chosen(of.who, one.passive, one.count, func(n): return has_upgrade(p, n), String(k.get("label", "")))
+			if (one.actors as Array).is_empty() or (k.has("unsaid") and not (of.who as Array).any(func(w): return bool(w.passive))):
+				continue
+		out.append(one)
+	return out if out.any(func(o): return not o.command) else []
+
+
 # What the description says under the conditions that hold now (power_lines.gd _own): {"lines", "harmless"}.
 func _said_of(p: Dictionary, told_of: Dictionary, rank: int) -> Dictionary:
 	if told_of.is_empty():
-		return {"lines": [], "harmless": false}
+		return {"lines": [], "harmless": false, "calls": [], "zones": []}
 	var bits := 0
 	for i in (told_of["if"] as Array).size():
 		var v = formula_value(p, String(told_of["if"][i]), 0, rank, {"attributes": 0.0})
@@ -1596,8 +1839,11 @@ func has_upgrade(p: Dictionary, name: String) -> bool:
 
 const BARE := {"Mod.": 0.0}      # as `known`: the upgrades do not count
 var _tables = null
+static var _slip: RegEx = RegEx.create_from_string("\\?\\s*:")
 func formula_value(p: Dictionary, text: String, depth := 0, rank := 1, known := {}):   # known: names -> numbers
 	text = text.strip_edges()
+	if text.contains("?"):      # a slip of the records, a mark too many: "(SF_35 ? : SF_37 : 6)" (Druid_Ravens). HYPOTHESIS: the second is meant
+		text = _slip.sub(text, "?", true)
 	if text.is_valid_float():
 		return float(text)
 	if depth > 8 or text == "":

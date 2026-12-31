@@ -320,7 +320,7 @@ func second_resource() -> Dictionary:
 func second_cost(slot: int) -> Dictionary:
 	if second_max <= 0.0 or combat == null or slot < 0 or slot >= skills.size():
 		return {"cost": 0.0, "least": 0.0, "second": 0.0}
-	return HeroResource.cost(combat.stats, skills[slot], int(second_kind.type))
+	return HeroResource.cost(combat.stats, bar_use(slot), int(second_kind.type))
 
 
 func set_resource(type: int) -> void:
@@ -364,7 +364,7 @@ func _charge(slot: int, seconds: float) -> void:
 
 func skill_cost(slot: int) -> Dictionary:
 	if combat != null and slot >= 0 and slot < skills.size():
-		return HeroResource.cost(combat.stats, skills[slot], resource_type)
+		return HeroResource.cost(combat.stats, bar_use(slot), resource_type)
 	var cost := 0.0
 	var least := 0.0
 	if slot >= 0 and slot < skills.size():
@@ -438,6 +438,7 @@ func set_skills(uses: Array, clips: Dictionary) -> void:
 	skills = uses
 	skill_waits = {}
 	skill_charges = {}
+	skill_next = {}
 	skill_wait = 0.0
 	skill_use = {}
 	for u in uses:
@@ -457,7 +458,7 @@ func skill_block(slot := 0) -> String:
 	var stats = ambient.get("stats") if int(skills[slot].get("needs", -1)) > 0 and ambient != null else null      # (a stand-in has none)
 	if stats != null and not stats.may_use(int(skills[slot].needs)):
 		return "weapon"
-	if float(skill_waits.get(slot, 0.0)) > 0.0 or (skill_charges.has(slot) and int(skill_charges[slot][0]) <= 0):
+	if not skill_next.has(slot) and (float(skill_waits.get(slot, 0.0)) > 0.0 or (skill_charges.has(slot) and int(skill_charges[slot][0]) <= 0)):
 		return "cooldown"
 	var c := skill_cost(slot)
 	if float(c.least) > 0.0 and resource < float(c.least):
@@ -465,7 +466,7 @@ func skill_block(slot := 0) -> String:
 	var d := second_cost(slot)
 	if float(d.least) > 0.0 and second < float(d.least):
 		return "resource"
-	if _kept_from(skills[slot]):
+	if _kept_from(bar_use(slot)):
 		return "held"
 	if not controlled or ambient == null or attacking > 0.0 or evade_busy() or not _crossing.is_empty():
 		return "busy"
@@ -820,12 +821,56 @@ func _passed(a: Dictionary) -> bool:
 	return (evading > 0.0 or not _going.is_empty() and bool(_going.move.through)) and not a.has("box") and ambient.has_method("life_of") and ambient.harmable(a) and float(ambient.life_of(a)) > 0.0
 
 
+## What a use of the slot plays now: the skill, or the next of its further uses while its time runs (combat.gd hero_skill "then").
+var skill_next := {}      # slot -> {i (of "then"), left (s), wait (s of cooldown that begin when it is over)}
+func bar_use(slot: int) -> Dictionary:
+	return skills[slot].then[int(skill_next[slot].i)] if skill_next.has(slot) else skills[slot]
+
+
+# The further use from `i` on that comes with the upgrades he has; -1 for none.
+func _then_from(slot: int, i: int) -> int:
+	var use: Dictionary = skills[slot]
+	var then: Array = use.get("then", [])
+	while i < then.size():
+		if int(then[i].get("anim", -1)) > 0 and combat != null and combat.stats.recast_holds(int(use.power), use.recasts[i]):
+			return i
+		i += 1
+	return -1
+
+
+# After a use: the next one waits for its press, `wait` is put off till the last is done or its time (tRecastTimeoutSeconds) is out.
+# HYPOTHESIS: the cooldown begins then; the record's further powers have none of their own.
+func _then_waits(slot: int, wait: float) -> void:
+	var at := _then_from(slot, int(skill_next[slot].i) + 1 if skill_next.has(slot) else 0) if float(skills[slot].get("recast_for", 0.0)) > 0.0 else -1
+	if at < 0:
+		skill_next.erase(slot)
+		skill_waits[slot] = wait
+		return
+	skill_next[slot] = {"i": at, "left": float(skills[slot].recast_for), "wait": wait}
+	skill_waits[slot] = 0.0
+
+
+# The clip of a further use, made when it is first played.
+func _then_clip(clip: String, use: Dictionary) -> String:
+	var name := "%s_then%d" % [clip, int(use.power)]
+	if (use.get("phased", {}) as Dictionary).is_empty() and player != null and player.has_animation_library("") and not player.has_animation(name) and not (use.get("clip", {}) as Dictionary).is_empty():
+		var found := model.find_children("*", "Skeleton3D", true, false)
+		if not found.is_empty():
+			var anim: Animation = ClipAnim.build(use.clip, model, found[0])[0]
+			anim.loop_mode = Animation.LOOP_NONE
+			player.get_animation_library("").add_animation(name, anim)
+	return name
+
+
 func skill(slot := 0) -> bool:
 	if skill_block(slot) != "":
 		return false
-	var use: Dictionary = skills[slot]
+	var use: Dictionary = bar_use(slot)
 	use = use.duplicate()
 	var clip := "skill" if slot == 0 else "skill%d" % slot
+	var further := skill_next.has(slot)
+	if further:
+		clip = _then_clip(clip, use)
 	var pays := skill_cost(slot)
 	# a skill held down takes its cost by the second: here the seconds of its one swing (ours: a use is one swing)
 	use["spent"] = minf(resource, float(pays.cost) + float(pays.get("second", 0.0)) * swing_time(use, clip))      # for the powers and runes that ask what he spends
@@ -849,12 +894,12 @@ func skill(slot := 0) -> bool:
 		give_resource(gives.use + gives.second * attacking)      # HYPOTHESIS: at its use; "per second" of the swing
 		wait = HeroResource.wait(combat.stats, use, wait)
 		one = HeroResource.wait(combat.stats, use, one)
-	if int(use.get("charges", 0)) > 0 and one > 0.0:
+	if int(use.get("charges", 0)) > 0 and one > 0.0 and not further:
 		if not skill_charges.has(slot):
 			skill_charges[slot] = [int(use.charges), one, one]
 		skill_charges[slot][0] -= 1
 		skill_charges[slot][2] = one
-	skill_waits[slot] = wait
+	_then_waits(slot, float(skill_next[slot].wait) if further else wait)
 	if slot == 0:
 		skill_wait = float(skill_waits[slot])
 	return true
@@ -1512,6 +1557,11 @@ func _work(dt: float) -> void:
 	if not _way_jobs.is_empty():
 		_way_tick()
 	skill_wait = maxf(0.0, skill_wait - dt)
+	for sl in skill_next.keys():
+		skill_next[sl].left -= dt
+		if float(skill_next[sl].left) <= 0.0:      # not used: the skill begins anew after its cooldown
+			skill_waits[sl] = float(skill_next[sl].wait)
+			skill_next.erase(sl)
 	for sl in skill_waits:
 		skill_waits[sl] = maxf(0.0, float(skill_waits[sl]) - dt)
 	for sl in skill_charges.keys():

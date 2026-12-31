@@ -156,9 +156,60 @@ So effect groups are also the track format of in-game cutscenes: camera, animati
 - Read so in 34 of the 198 skills: speed of movement and of attack, damage, armour, resistance, reduction, block, dodge, critical chance, life, regeneration, resource, healing, barriers, Immune, Unstoppable, Unhindered, Stealth, "Life from being reduced below 1". What stands after "Passive:" holds while the skill is on the bar.
 - HYPOTHESIS: `eType` 5 of `tDamageShield` is a share of the whole life. A skill whose description names no `{payload:`, no `{dot:` and no "of your damage" does none (30 skills): the payloads of its record are its upgrades'. A barrier is used up before life, the one that ends first before the others. A pace "which decays over" its time does so evenly. Stealth ends, with all else that skill gave, when a skill that strikes is used.
 - OURS: the place, size and shade of the pictures over the bar and the barrier's number (`hud.gains_px`, `hud.gains_up`); healing over a time given evenly. `fight.skill_gains` puts it all off.
-- NOT COUNTED: the allies' part; the place an effect is bound to (it goes with him); Resolve, Ferocity, Fortify, Overpower, Shadowform, Volatility, Demonform; the texts of the tree's upgrades (their part in the formulas counts); Dark Shroud's shadows; Grizzly Rage's damage that grows with each blow; a sentence with a condition other than a hit or a spent resource.
+- NOT COUNTED: the allies' part; the place an effect is bound to (it goes with him); Shadowform, Volatility, Demonform; a sentence with a condition other than a hit or a spent resource.
 
 The check is `viewer/checks/check_skill_gains.gd` (`list` prints each skill's lines). Not seen in a window: the pictures.
+
+**Whom a skill calls.** `viewer/skill_calls.gd` reads it, `stats.gd` `_calls_of` puts the numbers in, `summons.gd` (`combat.summons`) keeps those who are out.
+
+- No power record names the one it calls. The game's list of dependencies (`base/DependencyTable.dat`, `depends.gd`) has the actor under the skill or under its `arLinkedPassivePowers`; the wolves and the skeletal warriors are found from the other end, by the AI (`ptMonsterData.arAIBehaviors`) that names the skill. An actor without monster data is none of them, nor is an `Emitter` without an AI.
+- How many, for how long, how many at most and how often is in the description: "Summon [SF_53] Ancients ... for {SF_0} seconds", "up to a maximum of {SF_3} mages", "every 2 seconds". The numbers are the record's formulas, `{buffduration:X}` the buff's `tDuration`. `flSummonLifetime` and `nSummonMaxConcurrent` of these actors say nothing. 21 skills call somebody.
+- A paragraph that begins with "Passive" is a companion who is there while the skill is on the bar; the others come when it is used, and the oldest leaves when there are too many. Then the use strikes nobody by itself.
+- He strikes with the powers his AI names, by their clips, reach and hit frames; the damage is the payload the description names (`{payload:X}` is `arPayloads[].dwID`), with the hero's weapon and bonuses. "Active: Command ..." hands the hero's blow over to those he has; "mimics your actions" repeats his blow for the part told.
+- HYPOTHESIS: several actors under one skill are its shapes (the golem's three), but where the text calls as many as there are (the Ancients); `_UpgradeX` in the name is the shape of that upgrade; where a text names several payloads, a blow takes the one nearest to its own share; one who cannot walk (the hydra) comes out before the foe. They take no harm from foes.
+- OURS: `fight.summon_ring`, `summon_far`, `summon_reach`, `summon_rest`, `summon_unseen_every`, `summon_mimic_after`; `fight.summons` puts it all off. An actor without a model (the ravens, the creeper, the Mastermind) strikes unseen.
+- NOT COUNTED: those a kill or another skill's use calls (`Warlock_SigilOfSummons`, the Vanguard's second), a golem's death and return, the choice of the golem's, the mage's and the warrior's kind (the first is taken).
+
+The check is `viewer/checks/check_summons.gd` (`list`). Not seen in a window.
+
+**The places a skill takes.** `viewer/skill_zones.gd` reads them from the description and keeps them in the fight (`combat.zones`); `stats.gd` `_zones_of` puts the numbers in. 28 skills have one.
+
+- Three kinds. A curse ("Curse the target area") is laid once on all there and then goes with each of them: its slow, its Weakened, its blow "every {SF_17} seconds", its answer "each time they deal direct damage". A lasting place (Blizzard, Blight, Firewall, Hurricane, Consecration, the traps) hurts who is in it, as long as he is. A roar or a nova lays its states on all near the hero once.
+- How far: the record's first formula that multiplies a number by its bonus to areas (`AoE_Size_Bonus_Per_Power#...`): Decrepify 4 m, Blizzard 4.5, Blight 2, Hurricane 3.5, Ravens 2.5. A wall of fire has its length there, and half of it is the radius.
+- How much: `{dot:X}` is a second's share, `{payload:X}` "over n seconds" the sum of them all, "every second" each. `{dot:TOOLTIP_BLIZZARD_DOT}` is `SF_1 * SF_10`, four seconds of the `SF_1` its other buffs deal: such a product is taken back to the second's share.
+- Weakened: the part a foe deals less is only in the text, "15% reduced damage" (string list `SkillTags`, `Keyword_Weaken_Description`); Debilitating Roar names its own.
+- When all the damage told is the place's, the use strikes nobody by itself; when a blow is told before it (Blight), the place begins where that blow landed.
+- What is seen: the effect groups the dependency list has under the skill. HYPOTHESIS by their names: `..._aoe`, `..._area` or the skill's own lies on the ground, `..._persistent`, `..._application`, `..._debuff` is on each one held.
+- OURS: `fight.zone_radius` for records without such a formula, `zone_every` for "continuously" without a number, `zone_seen`, `zone_trap_waits`; `fight.zones` puts it all off.
+- NOT COUNTED: the pull towards the middle (Inferno), channelled skills, what a corpse sets off, "stacking up to", how many traps may lie. A wall of fire is a circle. The poison of a trap ends when the foe leaves. A plain blow over an area (Meteor, Ground Stomp) still strikes one foe.
+
+The check is `viewer/checks/check_zones.gd` (`list`). Not seen in a window.
+
+**Skills of several uses.** `arRecastPowerSequence[]` of the record names the power each further press plays (`tAutomaticRecastStartInfo.snoRecastPower`) and what upgrades it asks (`PowerConditionHasModPoints`, `szPowerMod`, `bInverse`); `tRecastTimeoutSeconds` is how long the next one waits. Iron Maelstrom has two more uses, Zenith (`Paladin_Trinity`) one. `combat.gd` `hero_skill` reads them with their clips (`then`), `hero.gd` `bar_use` says what a slot plays now.
+
+- Iron Maelstrom has no clip under its own name: its first one is that of `Barbarian_IronMaelstrom_Attack_1`. HYPOTHESIS: the power under it that is none of the further uses and has the same share of the weapon.
+- These powers have no description, so what they lay is read from their buffs (`tCrowdControl.dwCCFlags`, `tDOT`). HYPOTHESIS: each that lasts some time is laid by the blow. The cooldown begins when the last use is done or its time is out (HYPOTHESIS too).
+- OURS: a blow whose record gives no reach at all has that of the plain attack.
+- NOT READ: sequences without a power (`bManuallyStartPower`, the Warlock's), the weapon each use is struck with, the second contact frame of the third attack.
+
+**A skill that sets off others.** "Whenever you Cast, trigger a random Skill:" and a list of shown names (Unstable Currents): the names are looked up among the class's skills (`power_lines.gd` `_set_off`); while the buff lasts, each use of a learned skill makes one of them strike the nearest foe (`hero_guard.gd` `_sets_off`). Only its blow, not its missile, is there.
+
+**A wall round a place.** "a prison ... that surrounds the target area for {buffduration}" (Bone Prison): `skill_zones.gd` puts pieces of the skill's own actor on a ring, as many as its box is wide (`ptCollData.aabbCollision`, 3 m). OURS: `fight.prison_radius` 2.25 m (the record has `SF_5` and `SF_27` of that size, nothing says which is the ring); foes within stay within, the others stay out, the hero passes, the pieces are not broken.
+
+The check is `viewer/checks/check_recasts.gd`. Not seen in a window.
+
+**What a skill heaps up and spends.** `viewer/skill_stacks.gd` (`combat.stacks`) reads and keeps it, `stats.gd` `stack_kinds` and `_stacks_of` put the numbers in.
+
+- The keywords are in the string list `SkillTags` (`Keyword_<x>_TagName`): Resolve, Ferocity, Overpower. What a stack does is in the text of the power that bears the same shown name (`Buff<n>_Description`: "Armor increased by [{SF_0}\*100|%|] while active. Direct damage consumes a charge. Stores up to {SF_1} charges."), or in `Keyword_<x>_DynamicDescription`, which names a power's formulas. The time is the text's, else the `tDuration` of the buff whose `tMaxStackCount` is more than 1. Now: Resolve armour +25 % while there is one, 8 at most, a direct blow takes one; Ferocity attack speed +5 % each, 4, 4 s; Overpower damage +15 % each, 4, 4 s.
+- Who gives and who spends is in the descriptions of the skills and of their upgrades: "grants [SF_33] stacks of Overpower", "every n seconds", "overfills your Overpower by n" (past the most), "consumes {SF_50} Overpower stack to ... damage by [x%]", "[x%] increased damage per stack of Ferocity".
+- Fortify is a store of life: "Fortifies you for [x%] of your Maximum Life"; it heals him while he is hurt.
+- A skill's own: Dark Shroud ("up to {SF_0} protective shadows", resistance by the shadow, the reduction at the full number, one gone with each direct blow) and Grizzly Rage ("[5%] (max. [150%]) each time you take or deal damage"), read by the form of the sentence, not by the skill.
+- The upgrades of the tree: `Mod<n>_Description` belongs to `arMods[].dwModId` n and counts when it is bought. What it gives the hero is read as the skill's own text is; "Rend gains [x%] increased Cast Speed" is that skill's alone, always. A number that the payloads or the skill's own lines ask for already counts there (`Mod.<name>` in the formulas) and is left out.
+- HYPOTHESIS: a new stack begins the time of all anew; "grants Resolve" without a number is one; Fortify holds no more than the whole life; a barrier that takes all of a blow does not save the stack.
+- OURS: `fight.fortify_heals`, 5 % of life a second (the text says only "drained to heal you over time"). `fight.stacks` puts it all off.
+- NOT COUNTED: Shadowform, Volatility, Demonform; the least and the greatest number raised; Dark Shroud's shadows that give Energy instead, or burst; a bonus that wears off with each hit (Lightning Spear); sentences with Lucky Hit, "for each enemy", "3rd attack", a freeze, a block; what an upgrade does to a skill's shape, size or number of missiles, but for what the formulas hold.
+
+The check is `viewer/checks/check_stacks.gd`. Not seen in a window: the pictures over the bar with their numbers.
 
 ## PW7. Reader
 

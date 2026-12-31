@@ -28,6 +28,8 @@ func _say(ok: bool, text: String) -> void:
 
 
 func _new(uses: Array, type := -1) -> void:
+	c.stacks.clear()      # Resolve and the like of the skill before (check_stacks.gd)
+	c.powers.end_all(c.stats, "stack:")
 	hero.skills = []
 	c.guard.tick(c, 0.0)
 	c.guard.clear()
@@ -162,7 +164,12 @@ func _ready() -> void:
 		_new([use])
 		a.life = 1e9
 		var did := _use()
-		var dealt: float = c.strike(a, use, 60)
+		c.strike(a, use, 60)
+		var spent := 0.0      # what lies in a place strikes in its own time (check_zones.gd)
+		while spent < 4.0:
+			c.zones.tick(c, 0.1)
+			spent += 0.1
+		var dealt: float = 1e9 - float(a.life)
 		_say(Combat.unusable(use) == "" and did and dealt > 0.0, "%s: x%.2f of the weapon, %.0f damage, cost %s, cooldown %.0f s" % [n, use.scalar, dealt, use.costs.map(func(x): return x.cost), use.cooldown])
 	a.life = 1e9
 
@@ -228,7 +235,7 @@ func _ready() -> void:
 		_new([use])
 		_use()
 		c._blow(a, blow)
-		_say(hero.life == 1000.0 and hero.can_act, "%s: immune for %.1f s, neither hurt nor stunned" % [n, _of(use, "immune").seconds])
+		_say(is_equal_approx(hero.life, hero.life_max) and hero.can_act, "%s: immune for %.1f s, neither hurt nor stunned" % [n, _of(use, "immune").seconds])
 		_go(float(_of(use, "immune").seconds) + 0.1)
 		BodyStates.clear(c.on_hero)
 		var had: float = hero.life

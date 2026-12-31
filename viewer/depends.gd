@@ -11,6 +11,7 @@ const ACTORS := 1
 const AI := 3
 const AI_STATES := 4
 const POWERS := 29
+const EFFECTS := 14
 
 static var _of := {}                 # group -> {sno -> [group, sno, group, sno, ...]}
 static var _by := {}                 # actor -> [the actors that depend on it]
@@ -33,6 +34,35 @@ static func actors_of(storage, power: int) -> Array:
 	_lock.lock()
 	_need(storage)
 	var out := _picked((_of.get(POWERS, {}) as Dictionary).get(power, PackedInt32Array()), ACTORS)
+	_lock.unlock()
+	return out
+
+
+## The effect groups a power depends on: what it plays and leaves, by its record and by its script.
+static func effects_of(storage, power: int) -> Array:
+	_lock.lock()
+	_need(storage)
+	var out := _picked((_of.get(POWERS, {}) as Dictionary).get(power, PackedInt32Array()), EFFECTS)
+	_lock.unlock()
+	return out
+
+
+## The powers a power depends on.
+static func powers_of(storage, power: int) -> Array:
+	_lock.lock()
+	_need(storage)
+	var out := _picked((_of.get(POWERS, {}) as Dictionary).get(power, PackedInt32Array()), POWERS)
+	_lock.unlock()
+	return out
+
+
+## The powers that a power brings about by way of an AI state: MonsterAffix_Frozen (179737) -> state 179740 -> MonsterAffix_Frozen_Cast.
+static func state_powers(storage, power: int) -> Array:
+	_lock.lock()
+	_need(storage)
+	var out := []
+	for s in _picked((_of.get(POWERS, {}) as Dictionary).get(power, PackedInt32Array()), AI_STATES):
+		out.append_array(_picked((_of.get(AI_STATES, {}) as Dictionary).get(s, PackedInt32Array()), POWERS).filter(func(p): return not out.has(p)))
 	_lock.unlock()
 	return out
 
@@ -94,7 +124,7 @@ static func _picked(refs: PackedInt32Array, group: int) -> Array:
 # u32 N; N x {i32 group, i32 sno, u32 count, u32 first}; u32 M; M x {i32 group, i32 sno}
 static func table(b: PackedByteArray) -> Dictionary:
 	var out := {ACTORS: {}, POWERS: {}, AI: {}, AI_STATES: {}}
-	var wanted := {ACTORS: [ACTORS, AI, POWERS], POWERS: [ACTORS, AI, AI_STATES, POWERS], AI: [AI_STATES, POWERS], AI_STATES: [POWERS]}
+	var wanted := {ACTORS: [ACTORS, AI, POWERS], POWERS: [ACTORS, AI, AI_STATES, POWERS, EFFECTS], AI: [AI_STATES, POWERS], AI_STATES: [POWERS]}
 	if b.size() < 8:
 		return out
 	var n := int(b.decode_u32(0))
