@@ -6,9 +6,13 @@
 #   var node = MoreEffects.begin(parent, d, m, place)  begun; it goes by itself, or out by node.let_go()
 #
 # `place`: (hash of a hardpoint) -> Transform3D in `parent`'s frame, or null once the body is gone; hash 0: the body itself.
+# `target`: the same for the body the effect goes to (a rope's other end); left out: the rope stays on the one body.
+# `find`: ({hash, type, actor, locator}) -> Transform3D or null: a rope's end at an object or a locator of a cutscene.
+# What a rope brings with it: d.along, events as an effect group's; their hardpoints are the rope's: node.parts_of(hash).
 extends RefCounted
 
 const Trails = preload("res://viewer/trails.gd")
+const Ropes = preload("res://viewer/ropes.gd")
 
 
 static func of_event(ev: Dictionary) -> Dictionary:
@@ -16,6 +20,9 @@ static func of_event(ev: Dictionary) -> Dictionary:
 		"TriggerEventAddTrail":
 			var e := Trails.of_event(ev)
 			return {} if e.is_empty() else e.merged({"kind": "trail", "id": e.trail})
+		"TriggerEventAddRope":
+			var e := Ropes.of_event(ev)
+			return {} if e.is_empty() else e.merged({"kind": "rope", "id": e.rope})
 	return {}
 
 
@@ -28,18 +35,37 @@ static func read(st, m: Dictionary) -> Dictionary:
 	match m.get("kind", ""):
 		"trail":
 			return Trails.read(st, int(m.id))
+		"rope":
+			return Ropes.read(st, int(m.id))
 	return {}
 
 
 ## `point`: the hardpoint to stand at where the event names none; `offset`: from it; `floor_at`: (place) -> the ground's height.
-static func begin(parent: Node, d: Dictionary, m: Dictionary, place: Callable, point := 0, offset := Transform3D.IDENTITY, floor_at := Callable(), scale_by := 1.0):
+static func begin(parent: Node, d: Dictionary, m: Dictionary, place: Callable, point := 0, offset := Transform3D.IDENTITY, floor_at := Callable(), scale_by := 1.0,
+		target := Callable(), find := Callable()):
 	if d.is_empty():
 		return null
 	match m.get("kind", ""):
 		"trail":
 			var points: Array = (m.points as Array).map(func(h): return h if int(h) != 0 else point)
 			return Trails.begin(parent, d, m, func(): return _all(place, points, offset), floor_at, scale_by)
+		"rope":
+			return Ropes.begin(parent, d, m, func(): return _ends(m.ends, place, target, find, point), scale_by)
 	return null
+
+
+static func _ends(ends: Array, place: Callable, target: Callable, find: Callable, point: int) -> Array:
+	var out := []
+	for i in ends.size():
+		var e: Dictionary = ends[i]
+		var t = find.call(e) if int(e.type) != 2 and find.is_valid() else null
+		if not (t is Transform3D):
+			var who := target if i == ends.size() - 1 and target.is_valid() else place
+			t = who.call(int(e.hash) if int(e.hash) != 0 else point if i == 0 else 0) if who.is_valid() else null
+		if not (t is Transform3D):
+			return []
+		out.append(t * (e.offset as Transform3D))
+	return out
 
 
 static func _all(place: Callable, points: Array, offset: Transform3D) -> Array:

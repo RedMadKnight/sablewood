@@ -1100,5 +1100,8 @@
 	"world.tile_rise_min": {"value": 2.0, "min": 0.5, "max": 8, "step": 0.5, "text": "Lochy: od ilu metrów różnicy podłóg przy połączonych wyjściach następny kafel staje na innej wysokości (kafle przejściowe podnoszą o 8 m). Mniejsza różnica to próg albo zaokrąglenie i kafel zostaje na wysokości sąsiada."},
 	"effects.trails": {"value": true, "text": "Efekty: smugi za bronią, pociskami i postaciami."},
 	"effects.trails_most": {"value": 40, "min": 0, "max": 200, "step": 1, "text": "Efekty: ile smug najwyżej jest widocznych naraz."},
+	"effects.ropes": {"value": true, "text": "Efekty: liny, łańcuchy, promienie i łuki między dwoma miejscami."},
+	"effects.ropes_most": {"value": 40, "min": 0, "max": 200, "step": 1, "text": "Efekty: ile lin najwyżej jest widocznych naraz."},
+	"effects.rope_knots_most": {"value": 64, "min": 4, "max": 400, "step": 1, "text": "Efekty: z ilu węzłów najwyżej składa się jedna lina."},
 	"effects.strip_cut": {"value": 0.33, "min": 0.01, "max": 0.99, "step": 0.01, "text": "Efekty: poniżej jakiej widoczności smugi i liny z nieprzezroczystego materiału mają dziury (materiały gry podają tu prawie zawsze 0)."}
 }

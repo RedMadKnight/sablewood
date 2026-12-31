@@ -100,3 +100,14 @@ static func sno(v) -> int:
 	if v is Dictionary:
 		return int(v.get("sno", -1))
 	return int(v) if v is float or v is int else -1
+
+
+## A PRTransform {q, wp} of a record.
+static func transform(t) -> Transform3D:
+	if not (t is Dictionary):
+		return Transform3D.IDENTITY
+	var q: Dictionary = t.get("q") if t.get("q") is Dictionary else {}
+	var w = t.get("wp")
+	var turn := Quaternion(float(q.get("x", 0.0)), float(q.get("y", 0.0)), float(q.get("z", 0.0)), float(q.get("w", 1.0)))
+	return Transform3D(Basis(turn.normalized() if turn.length() > 0.01 else Quaternion.IDENTITY),
+		Vector3(float(w[0]), float(w[1]), float(w[2])) if w is Array and (w as Array).size() >= 3 else Vector3.ZERO)

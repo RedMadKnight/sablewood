@@ -21,6 +21,7 @@
 #       tSineSpeedRange waves a second runs through ([0.8, 0.2], [0.5, 0.5], [1, 0]: they mostly sum up to 1; the rope's own offset
 #       [-0.1, 0.2] is even about 0), times pathSineMultiplierOver{Time,Length};
 #   with further hardpoints pathScale... scales the span about its middle; a ribbon turned to the camera starts at their middle;
+#   what the curves over the length say is drawn between its pieces too (as for ropes, where the records show it: ropes.gd);
 #   dwMaxSystems: no more of the same trail at once, the oldest goes out.
 # OURS: effects.trails (whether), effects.trails_most (how many at once); a trail laid on the ground lies LIFT over it.
 # NOT READ, their meaning is not known: dwTrailDefFlags bits 1, 2, 5; unk_3a6dc3c and unk_5ddd86f (curves within 0 and 1 over the time
@@ -35,8 +36,9 @@ const BY_WAY := 1                        # eTrailSpawnType
 const SPAN := 0                          # nTrailType
 const CROSSED := 1
 const TUBE := 3
-const CURVES := ["pathColorOverTime", "pathColorOverLength", "pathAlpha", "pathAlphaOverLength", "pathAlpha2OverTime", "pathAlpha2OverLength",
-	"pathDistortionFactorOverLength", "pathColorIntensityOverTime", "pathColorIntensityOverLength", "pathScaleOverTime", "pathScaleOverLength",
+const OVER_LENGTH := ["pathColorOverLength", "pathAlphaOverLength", "pathAlpha2OverLength", "pathDistortionFactorOverLength", "pathColorIntensityOverLength",
+	"pathScaleOverLength"]
+const CURVES := OVER_LENGTH + ["pathColorOverTime", "pathAlpha", "pathAlpha2OverTime", "pathColorIntensityOverTime", "pathScaleOverTime",
 	"pathWorldVelocityOverTime", "pathWorldVelocityOverLength", "pathLocalVelocityOverTime", "pathLocalVelocityOverLength",
 	"pathSineMultiplierOverLength", "pathSineMultiplierOverTime"]
 
@@ -276,6 +278,7 @@ func _draw_it() -> void:
 		if u > 1.0:
 			break
 		line.append([p.pts, p.metre, u, p.axes])
+	line = _with_keys(line)
 	var eye_at := eye()
 	var kind := int(_d.rec.get("nTrailType", 2))
 	var ground := int(_d.rec.get("dwTrailDefFlags", 0)) & ON_GROUND != 0
@@ -323,6 +326,26 @@ func _draw_it() -> void:
 	lay(rows)
 	if _twin != null:
 		_twin.lay(second)
+
+
+# The strip with a row more wherever a curve over the length has a key.
+func _with_keys(line: Array) -> Array:
+	var keys := keys_between(_c, OVER_LENGTH)
+	keys.sort()
+	var out := []
+	var k := 0
+	for i in line.size():
+		while k < keys.size() and keys[k] < float(line[i][2]):
+			if i > 0 and keys[k] > float(line[i - 1][2]):
+				var a: Array = line[i - 1]
+				var part: float = (keys[k] - float(a[2])) / (float(line[i][2]) - float(a[2]))
+				var pts := PackedVector3Array()
+				for n in a[0].size():
+					pts.append((a[0][n] as Vector3).lerp(line[i][0][n], part))
+				out.append([pts, lerpf(a[1], line[i][1], part), keys[k], a[3]])
+			k += 1
+		out.append(line[i])
+	return out
 
 
 # A ribbon between hardpoints: their span times the scale, wider by flBaseWidth.

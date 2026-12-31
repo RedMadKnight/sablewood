@@ -35,3 +35,17 @@ Not read: slots 14 and 16 (motion blur; the 11 materials of `vfx_ropeOrTrail_mot
 HYPOTHESIS: one laid by the metre also ends by its duration, so that a weapon at rest has none. OURS: `effects.trails`, `effects.trails_most`; one on the ground lies 5 cm over it, a strip and not a true decal.
 
 Not read, because nothing in the records says what they are: `dwTrailDefFlags` bits 2 (597), 4 (156) and 32 (9); `unk_3a6dc3c` and `unk_5ddd86f` (curves between 0 and 1); `unk_e8edd27` (0 in 1,487); `unk_5a7f188` (2.5 in 1,576: a decal's depth?); the three `...Scalar` fields, functions (21, 12, 11, 1, 2, 24) of an unnamed quantity. Not seen in the game: the look. Check: `viewer/checks/check_trails.gd`.
+
+## E4. Ropes (group 32)
+
+`viewer/ropes.gd`; 976 records: chains, beams, lightning between two bodies, arcs, scrolls, ropes to swing on. Set off by `TriggerEventAddRope` (2,091 in 756 groups).
+
+- **Ends.** `tDefaultRopeAttachPoints[2]`, and `arAdditionalAttachPoints[]` between them: base, tip and then centre of a blade; hand, `hp_lookat`, elbow and shoulder. HYPOTHESIS: `eTargetType` 2 (1,804 of 2,091) is a body of the effect, the second end on its target where there is one (`..._actorToActor`); 1 an object of a cutscene (`dwAttachedActorID`), 0 a locator (`tTargetLocatorName`, set in all of them).
+- **Width.** `pathWidthOverTime` times `pathWidthOverLength`, in metres: a fishing line 0.01, ropes to swing on 0.03, chains 0.05 to 0.1, the portal's scroll 0.22 beside its length of 0.69. `nWidth` is not a width but the number of knots, as `nTraversalWidth` grows with the rope (26, 34, 64 for 10, 13, 30 m).
+- **`dwRopeFlags`.** 8: it goes on until let go (88% of those named "persistent", 1% of "burst"). 32: knots by `flKnotsPerMeter` (98% of these have a value of their own there, 35% of the rest), else `nWidth` of them. The others (4, 64, 128, 256, 512, 1024, 2048, 4096) are not known; 256 goes with physics (88% against 7%).
+- **The line.** `pathTangentSourceOverTime` and `pathTangentDestinationOverTime` are [along, aside, up] from each end: 88 of the 101 ropes named "arcing" have (0.1, 0, 1) and (-0.1, 0, 1). HYPOTHESIS: metres; (1, 1, 1) at both ends, the value of the record "Axe Bad Data", is none. Then the ends' own motions, the winding (`pathXAmpOverLength`, `pathYAmpOverLength`), the swaying and the noise.
+- **Physics.** With `snoPhysics` (90) it hangs, `flLength` long, by `flGravityMultiplier`. How it is reckoned is OURS; it hits nothing.
+- **What comes with it.** `ptMsgTriggeredEvents` message 4000: particles, sounds, lights at `hp_ropehead`, `hp_ropetail`, `hp_ropeknots`, `hp_ropeallknots`. The rope gives these places (`parts_of`) and the events (`along`); whoever plays the group has to begin them.
+- HYPOTHESIS, each told in the file's head: `nRopeType` 0 and 1, the two unnamed factors of the winding, `unk_fd2b7ac` as the way it has been shot out.
+
+OURS: `effects.ropes`, `effects.ropes_most`, `effects.rope_knots_most`. Not read: listed in the file's head. Not seen in the game: the look. Check: `viewer/checks/check_ropes.gd`.

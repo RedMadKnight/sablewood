@@ -185,3 +185,14 @@ static func ring(p: Vector3, along: Vector3, half: float, sides: int, last_side:
 	for k in sides + 1:
 		out.append(p + side.rotated(a, TAU * (k % sides) / sides) * half)
 	return [out, side]
+
+
+## Where the curves `names` of `curves` have keys between the ends: a strip has a row there besides its own (ropes.gd says why).
+static func keys_between(curves: Dictionary, names: Array) -> Array:
+	var out := []
+	for n in names:
+		for k in (curves.get(n, {}) as Dictionary).get("keys", []):
+			var u := snappedf(float(k[0]), 0.02)
+			if u > 0.0 and u < 1.0 and not out.has(u):
+				out.append(u)
+	return out
