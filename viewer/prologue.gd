@@ -1153,6 +1153,8 @@ func _setup_things() -> void:
 		add_child(ground)
 		ground.inventory = inventory
 		ground.item_sound = item_sound
+		if bag != null and bag.get("dlg") != null:
+			ground.font = bag.dlg.font(bag.FONT)
 		ground.alone = bot != null
 		loot.ground = ground
 		ground.taken.connect(func(what): loot.given_items += 1; loot.dropped.emit(int(what.actor), 0, what.item))

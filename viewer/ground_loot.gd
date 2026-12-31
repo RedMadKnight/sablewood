@@ -29,6 +29,7 @@ var inventory = null
 var ambient = null
 var combat = null
 var item_sound = null
+var font: Font = null         # the game's own, for the names
 var alone := false            # a bot plays: it takes what lies near
 
 var _lie := []                # [{node, actor, radius, fallen: the item, on, from, to, t, hang, down}] (ambient.gd extra_things)
@@ -210,6 +211,8 @@ func _name(a: Dictionary) -> void:
 	l.pixel_size = 0.0006
 	l.font_size = 26
 	l.outline_size = 8
+	if font != null:
+		l.font = font
 	l.position = Vector3(0, 0, 0.7)
 	var colors: Array = load("res://viewer/ui_inventory.gd").QUALITY_COLORS
 	var q := int(a.fallen.get("quality", 0))

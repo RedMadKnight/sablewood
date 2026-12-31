@@ -104,3 +104,8 @@ Counted over all 35,471 effect groups (group 14); events / groups. Played before
 - **Looks.** By `dwLookHash`, a look's `szLookName`, in `snoAppearance` or else the body's own.
 
 Check: `check_body_events.gd`.
+
+## Champions, elites and dropped things
+
+- `TriggerEventConstantFlash`: a light round the body's edges for as long as the effect lasts (`rgbaColorAdd`, `flConstantFlashIntensity`, `flFresnelPower`, `flFresnelSlope`). In the aura groups of champions (2486963, blue) and elites (2484966, yellow) it is the one event of ten that is not muted. How the power and the slope shape it is a HYPOTHESIS.
+- `GlobalFlippyData` (1880866): flight time, beam by quality and tier, landing sound and the effect of the taking of a dropped thing (`viewer/ground_loot.gd`). That the seven places of `snoEffects` are tiers follows from their names: HYPOTHESIS. Not used yet: `arFlippyDefaultParticleSystems`, `tCurrencyConfiguration` (gold goes to the purse at once), the sounds of greater affixes.
