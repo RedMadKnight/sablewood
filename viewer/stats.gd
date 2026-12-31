@@ -1187,6 +1187,7 @@ func _by_points(p: Dictionary, sno: int, rank: int) -> Array:
 
 
 const HeroMoves = preload("res://viewer/hero_moves.gd")
+const States = preload("res://viewer/states.gd")
 const AT_ONE := {"Attacks_Per_Second_Total": 1.0, "PowerFinalizedAttackSpeed": 1.0}
 func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 	var c := class_of(actor)
@@ -1279,6 +1280,7 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 				(out.gives as Array).back()["every"] = maxi(1, int(every))
 	out["lays"] = _lays_of(p, PowerLines.lays(storage).get(sno, []), rank)
 	out["move"] = HeroMoves.read(p, func(text: String): return formula_value(p, text, 0, rank))      # whether it carries him
+	out["controls"] = States.words_of(p, func(text: String): return formula_value(p, text, 0, rank))
 	out["second"] = second_of(c)
 	out["by_points"] = _by_points(p, sno, rank) if out.second.get("points", false) else []
 	return out

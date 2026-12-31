@@ -9,6 +9,7 @@ const Combat = preload("res://viewer/combat.gd")
 const Rules = preload("res://viewer/rules.gd")
 const Hero = preload("res://viewer/hero.gd")
 const Moves = preload("res://viewer/hero_moves.gd")
+const BodyStates = preload("res://viewer/states.gd")
 const Fight = preload("res://viewer/checks/check_fight.gd")
 const CLASSES := ["BarbarianM", "SorcererM", "RogueM", "DruidM", "NecromancerM", "SpiritbornM", "PaladinM", "WarlockM"]
 const DT := 1.0 / 60.0
@@ -222,6 +223,37 @@ func _ready() -> void:
 	_put(leap)
 	hero.can_move = false
 	_say(hero.skill_block(0) == "held", "held to the spot he does not leap")
+	# what the records say of the controls (arCCInfo): the wrath breaks a stun, a leap withstands one and is not begun while he is held to the spot
+	var man := int(ids.get("barbarianm", ids.get("barbarian_male", -1)))
+	var wrath: Dictionary = c.hero_skill(man, 211871)
+	var bash: Dictionary = c.hero_skill(man, 200765)
+	for u in [wrath, bash]:
+		u["costs"] = []
+		u["level"] = 0
+	c.hero = hero
+	var numbers: Dictionary = c.stats.numbers_of_states()
+	var lets := []
+	for one in [[bash, 1], [bash, 2], [bash, 7], [leap, 1], [leap, 2], [wrath, 1], [wrath, 2], [wrath, 7], [wrath, 10]]:
+		_put(one[0])
+		BodyStates.clear(c.on_hero)
+		BodyStates.lay(c.on_hero, one[1], 3.0, 0.0, 0, numbers)
+		c._bind_hero()
+		lets.append(hero.skill_block(0) == "")
+	_say(lets == [true, false, false, false, false, true, true, true, true], "who may be used under which control: %s" % [lets])
+	_say(hero.skill(0) and not c.on_hero.states.kinds.has(10) and hero.can_act and hero.can_move, "the wrath breaks the ice he is in")
+	var stun := {"power": 5, "name": "ours", "lays": [{"cc": 2, "seconds": 1.0, "v": 0.0}]}
+	_put(leap)
+	BodyStates.clear(c.on_hero)
+	hero.move_to = Vector3(12, 0.25, 0)
+	hero.skill(0)
+	c._lay_on_hero({}, stun, 1, {})
+	_say(hero.can_act, "a stun does not take hold of him in a leap")
+	_put(bash)
+	c._lay_on_hero({}, stun, 1, {})
+	_say(not hero.can_act, "standing it does")
+	BodyStates.clear(c.on_hero)
+	c._bind_hero()
+	c.hero = null
 
 	# a chasm, a wall, ground no way leads to
 	ground.gap = [4.0, 7.0]

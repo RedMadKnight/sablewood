@@ -56,6 +56,7 @@ var looks := StateLooks.new()        # how the states are seen
 var casts := MonsterCasts.new()      # what monsters do beside their blows: shields, heals, buffs, calls
 var missiles := Missiles.new()       # what shooters send, seen on its way
 var on_hero := {}                 # the states laid on the hero (states.gd)
+var _withstands := 0              # the kinds of control that do not take hold of him during the skill he uses (its arCCInfo)
 var _free := 0.0                  # s in which no control takes hold of him ("Unstoppable")
 var _every := {}                  # "<power>:<nth state>" -> blows since it was laid ("Every 4th Bash")
 var _on_hit_in := 0.0             # s until a blow gives resource by a line of its own again (flResourceOnHitCooldown)
@@ -1428,7 +1429,7 @@ func _lay_on_hero(a: Dictionary, atk: Dictionary, level: int, state: Dictionary)
 		var kind := int(l.cc)
 		var seconds := (float(l.seconds) if kind != States.CHILL else float(numbers.chill_seconds)) * float(stats.suffers(kind))
 		var mine: Dictionary = numbers.merged({"freeze_seconds": float(numbers.freeze_seconds) * float(stats.suffers(States.FREEZE))}, true)
-		for got in States.lay(on_hero, kind, seconds, float(l.v), -1 if _free > 0.0 else 0, mine):
+		for got in States.lay(on_hero, kind, seconds, float(l.v), -1 if _free > 0.0 else _withstands if "attacking" in hero and float(hero.attacking) > 0.0 else 0, mine):
 			print("combat: the hero is %s by %s" % [States.NAMES[got], String(atk.name)])
 			_tell("controlled", {"cc": got}, state, a)
 	_bind_hero()
@@ -1568,6 +1569,11 @@ func _hero_states(dt: float) -> void:
 func used(use: Dictionary) -> void:
 	if hero != null and hero.has_method("hurry_evade"):      # "Attacks Reduce Evade's Cooldown by ...": HYPOTHESIS, each use of a skill or attack
 		hero.hurry_evade(stats._gives("Evade_Reduce_Cooldown_On_Attack"))
+	_withstands = int((use.get("controls", {}) as Dictionary).get("immune", 0))
+	var gone: Array = States.shake_off(on_hero, int((use.get("controls", {}) as Dictionary).get("breaks", 0)))
+	if not gone.is_empty():
+		print("combat: %s frees the hero: %s" % [String(use.get("name", "")), ", ".join(gone.map(func(k): return String(States.NAMES.get(k, str(k)))))])
+		_bind_hero()
 	_tell("cast", use)
 
 

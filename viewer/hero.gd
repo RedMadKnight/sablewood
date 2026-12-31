@@ -296,6 +296,7 @@ var skill_charges := {}      # slot -> [charges left, s to the next one, s one t
 var resource_fresh := false  # as a new hero's: its start is the fight's to say (combat.gd resource_changed)
 const HeroResource = preload("res://viewer/hero_resource.gd")
 const HeroMoves = preload("res://viewer/hero_moves.gd")
+const States = preload("res://viewer/states.gd")
 
 
 # The class's second resource (combo points, dominance; stats.gd second_of): combat.gd second_changed says what it is and
@@ -462,11 +463,19 @@ func skill_block(slot := 0) -> String:
 	var d := second_cost(slot)
 	if float(d.least) > 0.0 and second < float(d.least):
 		return "resource"
-	if not can_act or (not can_move and not (skills[slot].get("move", {}) as Dictionary).is_empty()):      # (OURS: one held to the spot leaps no more than he evades)
+	if _kept_from(skills[slot]):
 		return "held"
 	if not controlled or ambient == null or attacking > 0.0 or evade_busy() or not _crossing.is_empty():
 		return "busy"
 	return ""
+
+
+# Whether a control keeps him from this skill: what the skill's own record says of each kind (states.gd words_of). OURS, for one
+# that says nothing: none while he cannot act, and one held to the spot does not leap.
+func _kept_from(use: Dictionary) -> bool:
+	if can_act and (can_move or (use.get("move", {}) as Dictionary).is_empty()):
+		return false
+	return combat == null or not ("on_hero" in combat) or not States.lets(combat.on_hero, use.get("controls", {}))
 
 
 # The keys and the pad's buttons (controls.gd). The mouse's come from the picture's own place (scenes.gd).
@@ -865,9 +874,10 @@ func swing_time(use: Dictionary, clip: String) -> float:
 
 
 func attack(use := {}, clip := "attack", at := {}) -> bool:
-	if not controlled or not can_act or ambient == null or attacking > 0.0 or evade_busy() or not _crossing.is_empty():
+	if not controlled or _kept_from(use) or ambient == null or attacking > 0.0 or evade_busy() or not _crossing.is_empty():
 		return false
 	evading = 0.0
+	var goes := can_move or not _kept_from(use)
 	if use.is_empty():
 		use = basic_attack
 		# ours: the weapon's plain attack fills the resource (above)
@@ -896,7 +906,7 @@ func attack(use := {}, clip := "attack", at := {}) -> bool:
 	_plan = {}
 	_going = {}
 	if _phased(use):
-		return _attack_phased(use, clip, a, speed)
+		return _attack_phased(use, clip, a, speed, goes)
 	if player != null and not player.has_animation(clip):
 		clip = "attack"   # ours: a power with no clip of its own in the sets held swings as the basic attack
 	if player != null and player.has_animation(clip):
@@ -929,12 +939,12 @@ func _phased(use: Dictionary) -> bool:
 	return combat != null and not (use.get("phased", {}) as Dictionary).is_empty()
 
 
-func _attack_phased(use: Dictionary, clip: String, a: Dictionary, speed: float) -> bool:
+func _attack_phased(use: Dictionary, clip: String, a: Dictionary, speed: float, goes := true) -> bool:
 	var phased: Dictionary = use.phased
 	var chain: Array = HeroMoves.steps(phased, combat.stats.mods)
 	var move: Dictionary = use.get("move", {})
 	var far := -1.0
-	if can_move and Rules.flag("fight.skills_move", true) and HeroMoves.carries(phased, chain, move):
+	if goes and Rules.flag("fight.skills_move", true) and HeroMoves.carries(phased, chain, move):
 		var one_clip: Dictionary = HeroMoves.plan(phased, chain, float(move.range))
 		var over: bool = bool(move.over) or float(one_clip.jump) >= 0.0
 		var want: Vector3 = HeroMoves.aim(self, move)
@@ -1523,7 +1533,7 @@ func _work(dt: float) -> void:
 			_hit_in = -1.0
 		_follow()
 		return
-	if not can_act and attacking > 0.0 and (_plan.is_empty() or _go_broken()):      # his blow is broken off
+	if not can_act and attacking > 0.0 and _kept_from(_use) and (_plan.is_empty() or _go_broken()):      # his blow is broken off
 		attacking = 0.0
 		_hit_in = -1.0
 		_play("idle")

@@ -9,6 +9,8 @@
 #   ActorDefinition.ptMonsterData.dwCCImmunityFlags: the kinds a monster takes no harm of;
 #   what each kind does: the game's PowerKeywords ("Dazed enemies cannot attack or use Skills but are still able to
 #       move", "Repeatedly Chilling an enemy will Freeze it", "Frozen enemies cannot move or attack").
+#   PowerDefinition.arCCInfo, one entry for each kind by its number (14, as arCrowdControlEffects): tUsableDuringCC, the skill can be
+#       used while it holds him; tBreaksCC, it goes when the skill is used; tImmuneToCCDuring, it does not take hold while he does it.
 # HYPOTHESIS: chill adds up to 1 and then freezes; between, it slows from the least to the most by its amount; of
 #   several slows the greatest counts; the longer of two states of one kind stays; a frozen body is no longer chilled.
 # OURS: fight.dot_tick, how often damage over time falls; a feared one stands without attacking (it does not flee).
@@ -25,6 +27,37 @@ const VULNERABLE := 100               # no kind of the game's: a place of its ow
 const NAMES := {0: "slowed", 1: "immobilized", 2: "stunned", 5: "weakened", 7: "dazed", 9: "chilled", 10: "frozen", 11: "knocked down", 13: "feared"}
 const NO_STEP := [1, 2, 10, 11, 13]
 const NO_ACT := [2, 7, 10, 11, 13]
+
+
+## What a power says of the controls: {"usable", "breaks", "immune"}, each the bits of the kinds. `value`: text -> number or null.
+static func words_of(power: Dictionary, value: Callable) -> Dictionary:
+	var out := {"usable": 0, "breaks": 0, "immune": 0}
+	var by: Array = power.get("arCCInfo", []) if power.get("arCCInfo") is Array else []
+	for kind in by.size():
+		if not (by[kind] is Dictionary):
+			continue
+		for w in [["usable", "tUsableDuringCC"], ["breaks", "tBreaksCC"], ["immune", "tImmuneToCCDuring"]]:
+			var f = by[kind].get(w[1])
+			var text := String(f.get("formula", "")).strip_edges() if f is Dictionary else ""
+			if text in ["", "0"]:
+				continue
+			var v = 1.0 if text == "1" else value.call(text)
+			if v != null and float(v) != 0.0:
+				out[w[0]] |= 1 << kind
+	return out
+
+
+## Whether a power with these words can be used by one so held.
+static func lets(on: Dictionary, words: Dictionary) -> bool:
+	return not words.is_empty() and on.has("states") and (on.states.kinds as Dictionary).keys().all(func(k): return int(k) >= 32 or int(words.usable) & (1 << int(k)))
+
+
+## The kinds of `mask` go from him; which went.
+static func shake_off(on: Dictionary, mask: int) -> Array:
+	var gone: Array = (on.states.kinds as Dictionary).keys().filter(func(k): return int(k) < 32 and mask & (1 << int(k))) if on.has("states") else []
+	for k in gone:
+		on.states.kinds.erase(k)
+	return gone
 
 
 static func _has(on: Dictionary, kind: int) -> bool:
