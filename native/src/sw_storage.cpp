@@ -3499,6 +3499,40 @@ PackedByteArray SwStorage::sound_ogg(int sound) {
 	return out;
 }
 
+// The short sounds inside a media bank (SoundDefinition.snoSoundBankMedia), by their media ids: an Ogg for each, empty
+// for one that the bank does not hold. The bank is read once for all of them.
+Array SwStorage::media_oggs(int bank, const PackedInt64Array &media) {
+	Array out;
+	for (int i = 0; i < media.size(); ++i) out.push_back(PackedByteArray());
+	auto s = sno();
+	if (!s || !defs_) { error_ = "open a game folder and load definitions first"; return out; }
+	try {
+		auto rec = s->record(bank);
+		auto pl = rec ? s->try_read(sw::game::Part::Payload, bank) : std::nullopt;
+		if (!pl) { error_ = "no payload for media bank"; return out; }
+		sw::game::RecordReader rr(*defs_);
+		auto r = rr.read_record(*rec, s->record_format_hash(bank));
+		auto pc = r.find("ptContent");
+		auto wb = pc && pc->is_array() && !pc->items.empty() ? pc->items[0].find("ptWWiseBank") : nullptr;
+		auto eo = wb ? wb->find("external_offset") : nullptr, es = wb ? wb->find("external_size") : nullptr;
+		int64_t off = eo ? eo->as_int(0) : 0, size = es ? es->as_int(0) : 0;
+		if (off < 0 || size <= 0 || off + size > int64_t(pl->size())) { error_ = "bank external out of range"; return out; }
+		for (int i = 0; i < media.size(); ++i) {
+			std::string err;
+			auto wem = sw::game::bank_first_wem(pl->data() + off, size_t(size), err, uint32_t(media[i]));
+			auto ogg = wem.empty() ? std::vector<uint8_t>() : sw::game::wem_to_ogg_default(wem.data(), wem.size(), err);
+			if (ogg.empty()) { error_ = S(err); continue; }
+			PackedByteArray one;
+			one.resize(ogg.size());
+			memcpy(one.ptrw(), ogg.data(), ogg.size());
+			out[i] = one;
+		}
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return out;
+}
+
 PackedByteArray SwStorage::speech_ogg(int bank, int index) {
 	PackedByteArray out;
 	auto s = sno();
@@ -3582,6 +3616,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("find_path", "scene", "from", "to"), &SwStorage::find_path);
 	ClassDB::bind_method(D_METHOD("actor_animations", "actor"), &SwStorage::actor_animations);
 	ClassDB::bind_method(D_METHOD("sound_ogg", "sound"), &SwStorage::sound_ogg);
+	ClassDB::bind_method(D_METHOD("media_oggs", "bank", "media"), &SwStorage::media_oggs);
 	ClassDB::bind_method(D_METHOD("speech_ogg", "bank", "index"), &SwStorage::speech_ogg);
 	ClassDB::bind_method(D_METHOD("bank_file_ogg", "bank", "index"), &SwStorage::bank_file_ogg);
 	ClassDB::bind_method(D_METHOD("find_path_chunks", "chunks", "from", "to"), &SwStorage::find_path_chunks);

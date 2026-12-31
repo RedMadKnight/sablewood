@@ -206,6 +206,7 @@ public:
 	Dictionary actor_animations(int actor);
 	// Wwise .wem: a SoundDefinition's first media-bank .wem, converted to Ogg Vorbis (empty on error).
 	PackedByteArray sound_ogg(int sound);
+	Array media_oggs(int bank, const PackedInt64Array &media);
 	// A conversation line's voice: plpl_speech/child/<bank>-<index> (.wem) to Ogg Vorbis.
 	PackedByteArray speech_ogg(int bank, int index);
 	PackedByteArray bank_file_ogg(int bank, int index);

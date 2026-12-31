@@ -300,6 +300,9 @@ static func _next_later() -> void:
 static func _read_sound(p_storage, sound: int, what: String, asked_at: int) -> bool:
 	_asked[sound] = asked_at
 	var work := func():
+		var whole: Array = load("res://viewer/event_sound.gd").read(p_storage, sound)
+		if whole[0] != null:
+			return [whole[0], String(p_storage.sno_info(sound).get("name", "?")) if report else ""]
 		var ogg := PackedByteArray()
 		var se := WwiseMusic.sound_event(p_storage, sound)
 		if int(se.bank) > 0 and p_storage.has_method("bank_file_ogg"):   # a bank of files: the event names its own

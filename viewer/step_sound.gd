@@ -201,6 +201,14 @@ func _process(_dt: float) -> void:
 	_at = pos
 
 
+static func _read(st, sound: int):
+	var whole: Array = load("res://viewer/event_sound.gd").read(st, sound)
+	if whole[0] != null:
+		return whole[0]
+	var ogg: PackedByteArray = st.sound_ogg(sound)
+	return AudioStreamOggVorbis.load_from_buffer(ogg) if not ogg.is_empty() else null
+
+
 func _step(clip: String, step: Dictionary) -> void:
 	if float(step.chance) < 1.0 and randf() > float(step.chance):
 		return
@@ -214,8 +222,12 @@ func _step(clip: String, step: Dictionary) -> void:
 	if (not _streams.has(sound) or (report and not _said.has(surface))) and load("res://viewer/wwise_music.gd").storage_busy():
 		return   # this step is silent; the sound is read at a later one
 	if not _streams.has(sound):
-		var ogg: PackedByteArray = storage.sound_ogg(sound)
-		_streams[sound] = AudioStreamOggVorbis.load_from_buffer(ogg) if not ogg.is_empty() else null
+		var g = get_node_or_null("/root/Game")
+		if g != null and g.has_method("run"):      # (read with all its takes on the worker: this step is silent, the next has it)
+			var st = storage
+			g.run(func(): return _read(st, sound), func(s): _streams[sound] = s)
+			return
+		_streams[sound] = _read(storage, sound)
 		if _streams[sound] == null and report:
 			print("step sound: sound %d (%s): %s" % [sound, storage.sno_info(sound).get("name", "?"), storage.get_error()])
 	if report and not _said.has(surface):

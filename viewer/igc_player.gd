@@ -1136,6 +1136,11 @@ func _sound(sound: int):
 	if Game.busy:
 		return null   # the worker reads the storage: not read now
 	var WM = load("res://viewer/wwise_music.gd")
+	var whole: Array = load("res://viewer/event_sound.gd").read(storage, sound, false, 1)
+	if whole[0] != null:
+		_sounds[sound] = whole[0]
+		print("igc: sound %d (%s): %s" % [sound, String(storage.sno_info(sound).get("name", "")), whole[2]])
+		return whole[0]
 	var ogg := PackedByteArray()
 	var se: Dictionary = WM.sound_event(storage, sound)
 	if int(se.bank) > 0 and storage.has_method("bank_file_ogg"):

@@ -466,8 +466,8 @@ static func sound_event(p_storage, sound: int) -> Dictionary:
 	var r = JSON.parse_string(p_storage.record_json(sound)) if sound > 0 else null
 	if not (r is Dictionary):
 		if sound > 0: print("wwise: sound %d: its record is not read here (%s), though it was asked for as a bank's sound" % [sound, str(p_storage.get_error())])
-		return {"bank": -1, "event": -1}
-	return {"bank": _sno(r.get("snoSoundBankMetaData")), "event": int(r.get("unk_fec55de", -1))}
+		return {"bank": -1, "event": -1, "media": -1}
+	return {"bank": _sno(r.get("snoSoundBankMetaData")), "event": int(r.get("unk_fec55de", -1)), "media": _sno(r.get("snoSoundBankMedia"))}
 
 
 # MusicDefinition.ptStateValues as {group id: value id}.

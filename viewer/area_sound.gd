@@ -75,6 +75,7 @@ const Rules = preload("res://viewer/rules.gd")
 const Records = preload("res://viewer/records.gd")
 const Gates = preload("res://viewer/world_gates.gd")
 const WwiseMusic = preload("res://viewer/wwise_music.gd")
+const EventSound = preload("res://viewer/event_sound.gd")
 const VoiceLines = preload("res://viewer/voice_lines.gd")
 
 const MARKER_SET_GROUP := 24     # the SNO group of marker sets (core scene.h)
@@ -768,7 +769,7 @@ func _want_weather(sound: int) -> void:
 	var stream = _stream(sound, true) if sound > 0 else null
 	if sound > 0 and stream == null and _pending(sound):
 		return
-	_weather_sound = sound if stream != null or sound <= 0 else -1
+	_weather_sound = sound      # (one that cannot be played too: it was asked for again at every look, 1288 times in a run)
 	if stream != null:
 		_weather_player.stream = stream
 		_weather_player.volume_db = -80.0
@@ -843,6 +844,10 @@ func _ready() -> void:
 static func read_stream(st, sound: int, loop: bool, music: bool, by_bank: bool, guess_ok: bool) -> Array:
 	var ogg := PackedByteArray()
 	var note := ""
+	if by_bank and not music:      # the event's own takes and layers (a music's event leads to segments: wwise_music.gd)
+		var whole := EventSound.read(st, sound, loop)
+		if whole[0] != null:
+			return whole
 	if by_bank:
 		var se := WwiseMusic.sound_event(st, sound)
 		var bank := WwiseMusic.open(st, int(se.bank))

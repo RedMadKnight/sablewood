@@ -16,7 +16,7 @@ std::vector<uint8_t> wem_to_ogg(const uint8_t *wem, size_t wem_len,
 // As wem_to_ogg, with the embedded aoTuV 6.03 codebooks.
 std::vector<uint8_t> wem_to_ogg_default(const uint8_t *wem, size_t wem_len, std::string &err);
 
-// Extracts the first embedded .wem (RIFF) from a Wwise sound bank (.bnk: BKHD/DIDX/DATA), or empty.
-std::vector<uint8_t> bank_first_wem(const uint8_t *bnk, size_t len, std::string &err);
+// Extracts an embedded .wem (RIFF) from a Wwise sound bank (.bnk: BKHD/DIDX/DATA) by its media id, 0: the first; or empty.
+std::vector<uint8_t> bank_first_wem(const uint8_t *bnk, size_t len, std::string &err, uint32_t media = 0);
 
 }

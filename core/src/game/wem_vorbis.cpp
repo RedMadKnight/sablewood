@@ -498,7 +498,7 @@ std::vector<uint8_t> wem_to_ogg_default(const uint8_t *wem, size_t wem_len, std:
 	return wem_to_ogg(wem, wem_len, kCodebooksAoTuV603, kCodebooksAoTuV603Size, err);
 }
 
-std::vector<uint8_t> bank_first_wem(const uint8_t *bnk, size_t len, std::string &err) {
+std::vector<uint8_t> bank_first_wem(const uint8_t *bnk, size_t len, std::string &err, uint32_t media) {
 	// BKHD first (its size field says how long it is), then DIDX and DATA.
 	size_t pos = 0;
 	size_t didx_off = 0, didx_size = 0, data_off = 0, data_size = 0;
@@ -511,6 +511,12 @@ std::vector<uint8_t> bank_first_wem(const uint8_t *bnk, size_t len, std::string 
 	}
 	if (!didx_off || !data_off || didx_size < 12) { err = "bank has no DIDX/DATA"; return {}; }
 	// DIDX entry: file id (4) + offset (4) + size (4).
+	if (media) {
+		size_t end = std::min(didx_off + didx_size, len), at = didx_off;
+		while (at + 12 <= end && (bnk[at] | (uint32_t(bnk[at + 1]) << 8) | (uint32_t(bnk[at + 2]) << 16) | (uint32_t(bnk[at + 3]) << 24)) != media) at += 12;
+		if (at + 12 > end) { err = "the bank does not hold that media"; return {}; }
+		didx_off = at;
+	}
 	uint32_t off = bnk[didx_off + 4] | (uint32_t(bnk[didx_off + 5]) << 8) | (uint32_t(bnk[didx_off + 6]) << 16) | (uint32_t(bnk[didx_off + 7]) << 24);
 	uint32_t sz = bnk[didx_off + 8] | (uint32_t(bnk[didx_off + 9]) << 8) | (uint32_t(bnk[didx_off + 10]) << 16) | (uint32_t(bnk[didx_off + 11]) << 24);
 	size_t wem_off = data_off + off;

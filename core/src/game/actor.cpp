@@ -274,7 +274,8 @@ std::array<std::vector<WardrobeItem>, 5> wardrobe(SnoStore &st, const TypeDefs &
 	auto names = hero_part_names(st, hero, lp);
 	if (lp.empty()) return out;
 	auto styles = armour_parts(names, lp);
-	// item names begin with their kind; the item type (snoItemType) says the slot
+	// an item's name begins with its kind, or has it after an expansion's or a season's mark ("X2_Boots_Generic_base17"); the
+	// item type (snoItemType) says the slot. Those that begin with it come first: of one style the first item met is kept.
 	static const std::pair<const char *, int> kinds[] = {{"helm_", 0}, {"chest_", 1}, {"gloves_", 2}, {"pants_", 3}, {"legs_", 3}, {"boots_", 4}};
 	static const std::pair<const char *, int> types[] = {{"Helm", 0}, {"ChestArmor", 1}, {"Gloves", 2}, {"Legs", 3}, {"Pants", 3}, {"Boots", 4}};
 	std::array<std::set<int>, 5> seen;
@@ -283,13 +284,22 @@ std::array<std::vector<WardrobeItem>, 5> wardrobe(SnoStore &st, const TypeDefs &
 		auto e = st.toc().by_id(id);
 		return e ? e->name : std::string();
 	};
+	std::array<std::vector<const TocEntry *>, 2> named;
 	for (auto &e : st.toc().entries()) {
 		if (e.group != ITEM_GROUP) continue;
 		std::string n = e.name;
 		for (auto &c : n) c = char(std::tolower(static_cast<unsigned char>(c)));
-		bool armour = false;
-		for (auto &k : kinds) armour = armour || n.compare(0, std::strlen(k.first), k.first) == 0;
-		if (!armour) continue;
+		int first = -1;
+		for (auto &k : kinds) {
+			if (n.compare(0, std::strlen(k.first), k.first) == 0) first = 0;
+			else if (first < 0 && n.find(std::string("_") + k.first) != std::string::npos) first = 1;
+		}
+		if (first >= 0) named[size_t(first)].push_back(&e);
+	}
+	auto all = named[0];
+	all.insert(all.end(), named[1].begin(), named[1].end());
+	for (const TocEntry *ep : all) {
+		const TocEntry &e = *ep;
 		try {
 			auto rec = st.record(e.id);
 			if (!rec) continue;
