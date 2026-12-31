@@ -274,7 +274,9 @@ static func way(chunks: Array, cells: Dictionary, a: Vector2, b: Vector2) -> Pac
 		var closed: Dictionary = _shut.get(int(c.scene), {})
 		for i in N * N:
 			if m[i] == 0:
-				if closed.has(i):
+				# (what is shut round an end does not shut him in: out of the vault's door he stands in the dark himself)
+				var p := all.position + (Vector2(at + Vector2i(i % N, i / N)) + Vector2(0.5, 0.5)) * step
+				if closed.has(i) and p.distance_to(a) > ENDS and p.distance_to(b) > ENDS:
 					g.set_point_solid(at + Vector2i(i % N, i / N), true)
 				else:
 					g.set_point_weight_scale(at + Vector2i(i % N, i / N), CLOSED)
