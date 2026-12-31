@@ -2,6 +2,7 @@
 # cutscenes): one call to know an event, one to read what it names, one to begin it.
 #
 #   var m := MoreEffects.of_event(ev)                  what the event asks for; {} when it is none of these kinds
+#   (of the Add- and SpawnObject events only those of a shake, a rumble or a force are; one of them that was spawned stays where it began)
 #   var d := MoreEffects.read(st, m)                   its record (the worker); {} when it cannot be played
 #   var node = MoreEffects.begin(parent, d, m, place)  begun; it goes by itself, or out by node.let_go()
 #
@@ -11,8 +12,12 @@
 # What a rope brings with it: d.along, events as an effect group's; their hardpoints are the rope's: node.parts_of(hash).
 extends RefCounted
 
+const Curves = preload("res://viewer/effect_curves.gd")
 const Trails = preload("res://viewer/trails.gd")
 const Ropes = preload("res://viewer/ropes.gd")
+const Shakes = preload("res://viewer/shakes.gd")
+const Forces = preload("res://viewer/forces.gd")
+const OBJECTS := {38: "shake", 68: "rumble", 17: "force"}      # the groups an Add- or SpawnObject may name that are played here
 
 
 static func of_event(ev: Dictionary) -> Dictionary:
@@ -23,6 +28,15 @@ static func of_event(ev: Dictionary) -> Dictionary:
 		"TriggerEventAddRope":
 			var e := Ropes.of_event(ev)
 			return {} if e.is_empty() else e.merged({"kind": "rope", "id": e.rope})
+		"TriggerEventAddObject", "TriggerEventSpawnObject":
+			var what = ev.get("snoname")
+			if what is Dictionary and OBJECTS.has(int(what.get("group", 0) if what.get("group") != null else 0)) and Curves.sno(what) > 0:
+				var by := Curves.pair({"s": ev.get("vecScalar")}, "s", 1.0)
+				var links = ev.get("tHardpointLinks")
+				var info = links[0].get("tInfo") if links is Array and not (links as Array).is_empty() and links[0] is Dictionary else null
+				return {"kind": OBJECTS[int(what.group)], "id": Curves.sno(what), "strong": by.x, "far": by.y, "seconds": float(ev.get("tDuration", 0.0)),
+					"hash": int(info.get("dwHash", 0)) if info is Dictionary else 0, "offset": Curves.transform(ev.get("transform")),
+					"stays": int(ev.get("fDoNotParent", 0)) != 0 or String(ev.__type) == "TriggerEventSpawnObject"}
 	return {}
 
 
@@ -37,6 +51,10 @@ static func read(st, m: Dictionary) -> Dictionary:
 			return Trails.read(st, int(m.id))
 		"rope":
 			return Ropes.read(st, int(m.id))
+		"shake", "rumble":
+			return Shakes.read(st, int(m.id))
+		"force":
+			return Forces.read(st, int(m.id))
 	return {}
 
 
@@ -51,6 +69,13 @@ static func begin(parent: Node, d: Dictionary, m: Dictionary, place: Callable, p
 			return Trails.begin(parent, d, m, func(): return _all(place, points, offset), floor_at, scale_by)
 		"rope":
 			return Ropes.begin(parent, d, m, func(): return _ends(m.ends, place, target, find, point), scale_by)
+		"shake", "rumble", "force":
+			var at := [_all(place, [int(m.hash) if int(m.hash) != 0 else point], offset * (m.offset as Transform3D))]
+			var where := func():
+				if not m.stays:
+					at[0] = _all(place, [int(m.hash) if int(m.hash) != 0 else point], offset * (m.offset as Transform3D))
+				return at[0]
+			return Forces.begin(parent, d, m, where) if m.kind == "force" else Shakes.begin(parent, d, m, where)
 	return null
 
 

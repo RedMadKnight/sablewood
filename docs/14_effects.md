@@ -49,3 +49,27 @@ Not read, because nothing in the records says what they are: `dwTrailDefFlags` b
 - HYPOTHESIS, each told in the file's head: `nRopeType` 0 and 1, the two unnamed factors of the winding, `unk_fd2b7ac` as the way it has been shot out.
 
 OURS: `effects.ropes`, `effects.ropes_most`, `effects.rope_knots_most`. Not read: listed in the file's head. Not seen in the game: the look. Check: `viewer/checks/check_ropes.gd`.
+
+## E5. Shakes of the camera (group 38) and rumbles of the pad (group 68)
+
+`viewer/shakes.gd`; 210 and 9 records, named by `TriggerEventSpawnObject` and `..AddObject` (1,246 and 66 events).
+
+- `pathMinRange`, `pathMaxRange`: whole within the first, nothing past the second. HYPOTHESIS: from the hero, as many are 3 m.
+- `pathCameraPositionAmplitude` (m) and `pathCameraPositionFrequency` (a second), three axes, over `tSystemDuration`; 130 have the third alone. HYPOTHESIS: each a sine along the world's axes. `tOutroDuration` fades it.
+- `dwShakeFlags` 1: goes on until let go ("persistent", "loop"). 2: along the effect's own axes ("directional", contacts and impacts).
+- `VibrationDefinition`: the same with one number for each range; `flPriority`; `dwFlags` 1 goes on ("continuous"). HYPOTHESIS: `unk_d131223` the strong motor, `unk_7bb3b91` the weak one.
+
+Every shake there is adds to the camera's own offsets, so nothing that places the camera has to know. `Shakes.hero_at` may be told where the hero is; otherwise he is taken to be in the middle of the picture. OURS: `effects.shake`, `effects.rumble`. Not read: `unk_b7a52c1` (1 in all 9), `dwFlags` 2 of a rumble. Not tried: a real pad. Check: `check_shakes.gd`.
+
+## E6. Forces (group 17), and the death kit (group 160)
+
+`viewer/forces.gd`; 341 records, 3,027 events. They throw the bodies that physics holds (`ragdoll.gd`) and blow at cloth (`cloth_modifier.gd`, `forces`).
+
+- `eType` 0 away from the middle, 1 along `wvDirection`; within `pathRadius`; below 0 `pathMagnitudePerSec` draws inward ("aoe_inward", "attractionForce").
+- HYPOTHESIS: the magnitude is in kg m/s for a whole body. Of 31 records named by their "kg" (`radial_4m_250kg`) 26 have that very number.
+- `flDuration` 0 is one blow; otherwise so much a second, in `flFrequency` blows. `dwFlags` 32 goes on ("continuous", "persistent"). HYPOTHESIS: `dwFlags` 2, nearly only in deaths (261 of 286 events), is for the body itself.
+- `aHorizontalAngle`, `aVerticalAngle` (50 and 30 degrees in all named "forward") bound one along a direction.
+
+OURS: `effects.forces`, `effects.force_speed_most`, `effects.force_waits`, `effects.force_cloth_kg`. Not read: `tHorizontalAngleRange`, `tVerticalAngleRange`, `flCutoffRadius`, the other flags (not known); `flForceSimScaleFactor`, `flFoliageScaleFactor` (nothing here to work on). Check: `check_forces.gd`.
+
+`DeathKitDefinition` has a single record, "Axe Bad Data", without a field: nothing to read. What cuts and burns the dead are effect groups.
