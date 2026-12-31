@@ -5,6 +5,7 @@
 #   record (storage.shader_defaults); mat.nSortPri: the order among see-through things.
 # By the shader's name: "_lit_" takes the scene's light; "_gbuffer_" is solid, cut at "Alpha Test Threshold"; one of "motionblur"
 #   alone (11 materials) has no picture and is not drawn.
+# HYPOTHESIS: an empty slot 11 is white, the colour then the strip's own (TWB_1080_smokeRope: noises alone, a rope of smoke).
 # OURS: a solid one is cut at effects.strip_cut at least ("Alpha Test Threshold" is 0 in nearly all of them).
 # NOT READ: slots 14, 16 (motion blur), 47 (normal), 81, 86, 112 (occlusion, glow, roughness pictures), 88, 99, 108 (a few each), the
 #   recolouring by dyes, "Alpha 2 Soft Distance", "Fresnel ... Color", ptTexAnim's rotation, frames and pins.
@@ -49,7 +50,7 @@ static func read_look(st, id: int) -> Dictionary:
 		if img != null:
 			pictures[p] = img
 			values[p + "_xf"] = IgcMaterials._slot_xf(t)
-	if not pictures.has("gradient"):
+	if not ["gradient", "mask", "noise1", "noise2"].any(func(p): return pictures.has(p)):
 		return {}
 	var v := IgcMaterials.shader_defaults(st, m)
 	v.merge(IgcMaterials._values(m), true)

@@ -9,6 +9,9 @@
 # `place`: (hash of a hardpoint) -> Transform3D in `parent`'s frame, or null once the body is gone; hash 0: the body itself.
 # `target`: the same for the body the effect goes to (a rope's other end); left out: the rope stays on the one body.
 # `find`: ({hash, type, actor, locator}) -> Transform3D or null: a rope's end at an object or a locator of a cutscene.
+# A weapon's own hardpoints (hp_bladebase, hp_bladetip ...): whoever puts one into a hand marks the node it hangs on with WEAPON_POINTS,
+# {hash: its place in the weapon's model}; `weapon_place` finds it. A trail between several hardpoints is drawn only when all are there;
+# anything else whose hardpoint the body has not stands at the body, but for a blade's (BLADE): from the feet it would be nonsense.
 # What a rope brings with it: d.along, events as an effect group's; their hardpoints are the rope's: node.parts_of(hash).
 extends RefCounted
 
@@ -18,6 +21,8 @@ const Ropes = preload("res://viewer/ropes.gd")
 const Shakes = preload("res://viewer/shakes.gd")
 const Forces = preload("res://viewer/forces.gd")
 const BodyEvents = preload("res://viewer/body_events.gd")
+const WEAPON_POINTS := "weapon_points"
+const BLADE := [439492682, 1909880016, 13337820]      # hp_bladebase, hp_bladecenter, hp_bladetip
 const OBJECTS := {38: "shake", 68: "rumble", 17: "force"}      # the groups an Add- or SpawnObject may name that are played here
 
 
@@ -101,7 +106,7 @@ static func _ends(ends: Array, place: Callable, target: Callable, find: Callable
 		var t = find.call(e) if int(e.type) != 2 and find.is_valid() else null
 		if not (t is Transform3D):
 			var who := target if i == ends.size() - 1 and target.is_valid() else place
-			t = who.call(int(e.hash) if int(e.hash) != 0 else point if i == 0 else 0) if who.is_valid() else null
+			t = _one(who, int(e.hash) if int(e.hash) != 0 else point if i == 0 else 0)
 		if not (t is Transform3D):
 			return []
 		out.append(t * (e.offset as Transform3D))
@@ -111,8 +116,31 @@ static func _ends(ends: Array, place: Callable, target: Callable, find: Callable
 static func _all(place: Callable, points: Array, offset: Transform3D) -> Array:
 	var out := []
 	for h in points if place.is_valid() else []:
-		var t = place.call(int(h))
+		var t = _one(place, int(h)) if points.size() == 1 else place.call(int(h))
 		if not (t is Transform3D):
 			return []
 		out.append(t * offset)
+	return out
+
+
+static func _one(place: Callable, hash: int):
+	if not place.is_valid():
+		return null
+	var t = place.call(hash)
+	return t if t is Transform3D or hash == 0 or hash in BLADE else place.call(0)
+
+
+## The weapon under `body` that has the hardpoint: [the node it hangs on, its place there]; [] without one.
+static func weapon_place(body: Node, hash: int) -> Array:
+	for n in body.find_children("*", "Node3D", true, false):
+		if n.has_meta(WEAPON_POINTS) and (n.get_meta(WEAPON_POINTS) as Dictionary).has(hash):
+			return [n, n.get_meta(WEAPON_POINTS)[hash]]
+	return []
+
+
+## The hardpoints of a model's record (SwStorage.model_info) as WEAPON_POINTS has them.
+static func points_of(info: Dictionary) -> Dictionary:
+	var out := {}
+	for p in info.get("hardpoints", []):
+		out[int(p.hash)] = Transform3D(Basis((p.rotation as Quaternion).normalized()), p.position as Vector3)
 	return out

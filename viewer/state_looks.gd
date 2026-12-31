@@ -11,6 +11,10 @@
 #   the names: UIToolTips (4280) "Affected_By_CC_Type_...", "DOT_Damage_...", "VulnerableDescription".
 # A monster's powers are shown the same way (monster_casts.gd shows_of): "clip<group>", its clip's effect group, whose sounds
 #   clip_sound.gd plays; "fx<group>@<hardpoint>", any other group, what names no hardpoint of its own standing at that one.
+# Trails, ropes, shakes, rumbles, forces, fades and other looks of the body, colours over the picture (the hero's own effects only) and
+#   the ends of effects by their number: more_effects.gd.
+# "opening", "opened": what a door or a chest does as it is opened (ambient.gd _open): the effect group of its AnimKey_Opening clip; of one that
+#   stands open already only its look and its fade.
 # HYPOTHESIS:
 #   nEffectWeightMethod 7 without arTopology: the n-th effect is that of topology n (the stunned group lists 0-6 in that very
 #       order, the others name "normal" and "elite" variants in nearly the same); with no variant of its own a body takes the first;
@@ -43,7 +47,7 @@
 #   What the bar's skills and the monsters met may lay is read ahead (combat.gd _expect), one at a time, when the worker is free.
 #   Particles born on the body's surface (EmitterSubObjectData: the flames) come from a ball of the body's radius.
 # NOT PLAYED: the sounds that last as long as the state (AddObject, all named "..._Loop"): clip_sound.gd has nothing to end one with.
-# NOT SHOWN: effects made of models, lights and trails; HitFlash's multiplying colour; an effect for vulnerability (globals name none).
+# NOT SHOWN: effects made of models and lights; HitFlash's multiplying colour; an effect for vulnerability (globals name none).
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
@@ -52,6 +56,7 @@ const GroundMark = preload("res://viewer/ground_mark.gd")
 const ClipSound = preload("res://viewer/clip_sound.gd")
 const AreaSound = preload("res://viewer/area_sound.gd")
 const GameText = preload("res://viewer/game_text.gd")
+const MoreEffects = preload("res://viewer/more_effects.gd")
 const GLOBALS := 1360
 const TOOLTIPS := 4280
 const NAMEPLATE := 57449
@@ -116,7 +121,7 @@ static func seen(on: Dictionary) -> Dictionary:
 
 
 static func _is_group(state: String) -> bool:
-	return state.begins_with("clip") or state.begins_with("fx")
+	return state.begins_with("clip") or state.begins_with("fx") or state.begins_with("open")
 
 
 ## The states' names in the game's language, [] while the worker reads. (The storage is not for two threads.)
@@ -155,7 +160,7 @@ func _view() -> Node:
 
 # `st`'s effects for one state ("cc2", "dot1") on one actor.
 static func _read(st, view: Node, state: String, actor: int, on_hero: bool, tex: int) -> Dictionary:
-	var out := {"group": _is_group(state), "items": [], "again": false, "begin": [], "defs": {}, "streams": {}, "points": {}, "color": Vector3.ZERO}
+	var out := {"group": _is_group(state), "items": [], "again": false, "begin": [], "defs": {}, "more": {}, "streams": {}, "points": {}, "color": Vector3.ZERO}
 	if state.begins_with("dot"):
 		if _bar == 0:
 			_bar = _picture_of(ClipSound._record(st, NAMEPLATE), "DamageOverTime")
@@ -171,12 +176,17 @@ static func _read(st, view: Node, state: String, actor: int, on_hero: bool, tex:
 			for h in st.model_info(app).get("hardpoints", []):
 				points[int(h.hash)] = h
 		var rec := ClipSound._record(st, actor)
-		_of_actor[actor] = {"topology": int(rec.get("eTopology", -1)), "variant": int(rec.get("eVariantType", -1)), "points": points}
+		_of_actor[actor] = {"appearance": app, "looks": {}, "topology": int(rec.get("eTopology", -1)), "variant": int(rec.get("eVariantType", -1)), "points": points}
 	var topology: int = _of_actor[actor].topology
 	var variant: int = _of_actor[actor].variant
-	var same := "%s:%d:%d:%s" % [state, topology, variant, on_hero]
+	var told := state.left(6) if state.begins_with("open") else ""
+	var opened := told == "opened"
+	if state.begins_with("open"):
+		state = "clip%d" % _opening(st, actor)
+	var same := "%s:%d:%d:%s:%s" % [state, topology, variant, on_hero, told]
+	out["stays"] = told != ""
 	if _groups.has(same):
-		return (_groups[same] as Dictionary).merged({"points": _of_actor[actor].points}, true)
+		return _for_actor(st, view, _groups[same], actor, tex)
 	var hits: Dictionary = g.get("ptDefaultHitEffectData", [{}])[0]
 	var group := -1
 	var element := -1 if _is_group(state) else n if state.begins_with("dot") else COLD if n in [States.CHILL, States.FREEZE] else -1
@@ -185,6 +195,11 @@ static func _read(st, view: Node, state: String, actor: int, on_hero: bool, tex:
 		_events(st, int(parts[0]), 0.0, topology, on_hero, 0, int(parts[1]) if parts.size() > 1 else 0, Transform3D.IDENTITY, false, out.items, variant)
 		if state.begins_with("clip"):
 			out.items = (out.items as Array).filter(func(e): return not e.has("sound"))
+		if opened:
+			out.items = (out.items as Array).filter(func(e): return e.has("more") and e.more.kind in ["fade", "look"])
+			for e in out.items:
+				e.t = 0.0
+				e.more.seconds = 0.0
 	elif state.begins_with("dot"):
 		group = _nth(hits.get("arDOTEffectGroups", []), n)
 	else:
@@ -208,8 +223,32 @@ static func _read(st, view: Node, state: String, actor: int, on_hero: bool, tex:
 			var got: Array = AreaSound.read_shot(st, int(e.sound))
 			if got[0] != null:
 				out.streams[int(e.sound)] = got[0]
+		if e.has("more") and e.more.kind != "look" and not out.more.has(MoreEffects.key(e.more)):
+			out.more[MoreEffects.key(e.more)] = MoreEffects.read(st, e.more)
 	_groups[same] = out
-	return out.merged({"points": _of_actor[actor].points}, true)
+	return _for_actor(st, view, out, actor, tex)
+
+
+# The effect group of the clip an actor is opened with, 0 without one.
+static func _opening(st, actor: int) -> int:
+	var clip := int((st.actor_animations(actor).get("animations", {}) as Dictionary).get("AnimKey_Opening", -1))
+	for p in ClipSound._record(st, clip).get("ptPermutations", []) if clip > 0 else []:
+		if p is Dictionary and ClipSound._sno(p.get("snoEffectGroup")) > 0:
+			return ClipSound._sno(p.snoEffectGroup)
+	return 0
+
+
+# What is one actor's own of a kind: its hardpoints, and the looks the group gives it.
+static func _for_actor(st, view: Node, kind: Dictionary, actor: int, tex: int) -> Dictionary:
+	var of: Dictionary = _of_actor[actor]
+	for e in kind.items:
+		if e.has("more") and e.more.kind == "look" and not of.looks.has(int(e.more.id)):
+			st.set_texture_max_size(tex)
+			var look := MoreEffects.read(st, e.more, int(of.appearance))
+			if look.has("glb") and view.has_method("_packed"):
+				look["made"] = view._packed(look.glb)
+			of.looks[int(e.more.id)] = look
+	return kind.merged({"points": of.points, "looks": of.looks}, true)
 
 
 # A particle's record as scenes.gd _emitter takes it, with what a state needs besides under "sys": whether it goes on, its
@@ -535,7 +574,13 @@ static func _events(st, group: int, t0: float, topology: int, on_hero: bool, dep
 			var links = ev.get("tHardpointLinks")
 			var here := int((links[0].get("tInfo", {}) as Dictionary).get("dwHash", 0)) if links is Array and not (links as Array).is_empty() and links[0] is Dictionary else 0
 			var e := {"t": t0 + float(c.get("tDelay", 0.0)), "chance": float(c.get("flChance", 1.0)), "point": here if here != 0 else point,
-				"xf": at * _transform(ev.get("transform")), "scale": float(ev.get("flScale", 1.0)), "once": once}
+				"xf": at * _transform(ev.get("transform")), "scale": float(ev.get("flScale", 1.0)), "once": once, "number": int(ev.get("dwID", 0)) if ev.get("dwID") != null else 0}
+			var more := MoreEffects.of_event(ev)
+			if not more.is_empty():
+				if int(more.get("object", 0)) == 0 and (more.kind != "screen" or on_hero):
+					e["more"] = more
+					out.append(e)
+				continue
 			match String(ev.get("__type", "")):
 				"TriggerEventAddEffectGroup":
 					_events(st, ClipSound._sno(ev.get("snoEffectGroup")), float(e.t), topology, on_hero, depth + 1, int(e.point), e.xf, once, out, variant)
@@ -779,7 +824,7 @@ func _begin(body: Dictionary, k: Dictionary, e: Dictionary, holders: Array) -> v
 		ambient.get_tree().create_timer(float(e.t)).timeout.connect(func():
 			# what lasts as long as the state, or belongs to a clip, does not begin once that is over
 			var over: bool = not (body.on as Dictionary).values().any(func(l): return is_same(l, holders))
-			if is_instance_valid(ambient) and is_instance_valid(body.node) and not (over and (k.get("group", false) or (e.has("particle") and not e.once))):
+			if is_instance_valid(ambient) and is_instance_valid(body.node) and not (over and not k.get("stays", false) and (k.get("group", false) or (e.has("particle") and not e.once))):
 				_begin(body, k, later, holders))
 		return
 	var view := _view()
@@ -790,6 +835,10 @@ func _begin(body: Dictionary, k: Dictionary, e: Dictionary, holders: Array) -> v
 			view.area_sound.take_streams(k.streams)
 		if view.clip_sound != null and is_instance_valid(view.clip_sound) and not view.clip_sound.muted:
 			view.clip_sound._play(int(e.sound), (body.node as Node3D).position, "a state on %d" % int(body.actor))
+	elif e.has("more") and e.more.kind == "end":
+		_end(holders, int(e.more.id), e.more.at_once)
+	elif e.has("more"):
+		_begin_more(body, k, e, holders)
 	elif e.has("particle"):
 		var d: Dictionary = k.defs.get(int(e.particle), {})
 		if d.is_empty():
@@ -823,12 +872,36 @@ func _begin(body: Dictionary, k: Dictionary, e: Dictionary, holders: Array) -> v
 			em.restart()
 		elif float(e.seconds) > 0.0:
 			ambient.get_tree().create_timer(float(e.seconds)).timeout.connect(func(): _let_go([h]))
+		h["number"] = int(e.number)
 		holders.append(h)
+
+
+# What more_effects.gd plays of it.
+func _begin_more(body: Dictionary, k: Dictionary, e: Dictionary, holders: Array) -> void:
+	var m: Dictionary = e.more
+	var arms := {}      # hardpoint -> the weapon that has it, looked for once
+	var place := func(hash: int):
+		if not is_instance_valid(ambient) or not is_instance_valid(body.node):
+			return null
+		if hash == 0 or k.points.has(hash):
+			return _place(body, k.points.get(hash, {}))
+		if not arms.has(hash):
+			arms[hash] = MoreEffects.weapon_place(body.node, hash)
+		var arm: Array = arms[hash]
+		return ambient.global_transform.affine_inverse() * (arm[0] as Node3D).global_transform * (arm[1] as Transform3D) if not arm.is_empty() and is_instance_valid(arm[0]) and (arm[0] as Node3D).is_inside_tree() else null
+	var d: Dictionary = k.get("looks", {}).get(int(m.id), {}) if m.kind == "look" else k.get("more", {}).get(MoreEffects.key(m), {})
+	var look: Node = ambient._made_of(d.get("made"), d.glb) if d.has("glb") and ambient.has_method("_made_of") else null
+	if m.kind == "fade" and k.get("group", false) and not k.get("stays", false):
+		m = m.merged({"back": Rules.flag("effects.fades_end", true)})
+	var made = MoreEffects.begin(ambient, d, m, place, int(e.point), e.xf, Callable(), maxf(0.01, (body.node as Node3D).scale.x) * float(e.scale), Callable(), Callable(), body.node, look)
+	# (a look without an end of its own, and an opened thing's fade, stay when the clip is over)
+	if made != null and not (m.kind == "look" and float(m.seconds) <= 0.0) and not (m.kind == "fade" and not m.has("back")):
+		holders.append({"em": made, "more": true, "number": int(e.number)})
 
 
 # The system's curves at its present age.
 static func _drive(h: Dictionary, dt: float) -> void:
-	if not is_instance_valid(h.em) or h.has("going"):
+	if not is_instance_valid(h.em) or h.has("going") or h.has("more"):
 		return
 	h.age += dt
 	var em: CPUParticles3D = h.em
@@ -863,24 +936,42 @@ static func _brighten(ramp: Gradient, keys: Array) -> Gradient:
 
 # The particles stay by the body's hardpoint (the body's own place without one).
 func _follow(body: Dictionary, h: Dictionary) -> void:
-	if not is_instance_valid(h.em):
+	if not is_instance_valid(h.em) or h.has("more"):
 		return
+	(h.em as CPUParticles3D).position = _place(body, h.point) * (h.at as Vector3)
+
+
+# Where a hardpoint (k.points; {}: the body itself) of the body is, in ambient's frame.
+func _place(body: Dictionary, point: Dictionary) -> Transform3D:
 	var place: Transform3D = (body.node as Node3D).transform
 	var skel = body.skel
-	if not (h.point as Dictionary).is_empty() and skel is Skeleton3D and is_instance_valid(skel) and ambient.is_inside_tree() and (skel as Skeleton3D).is_inside_tree():
-		var bone: int = (skel as Skeleton3D).find_bone(String(h.point.bone))
+	if not point.is_empty() and skel is Skeleton3D and is_instance_valid(skel) and ambient.is_inside_tree() and (skel as Skeleton3D).is_inside_tree():
+		var bone: int = (skel as Skeleton3D).find_bone(String(point.bone))
 		if bone >= 0:
 			place = ambient.global_transform.affine_inverse() * (skel as Skeleton3D).global_transform * (skel as Skeleton3D).get_bone_global_pose(bone) \
-				* (skel as Skeleton3D).get_bone_global_rest(bone).affine_inverse() * Transform3D(Basis(h.point.rotation), h.point.position)
-		elif String(h.point.bone) == "":
-			place = place * Transform3D(Basis(h.point.rotation), h.point.position)
-	(h.em as CPUParticles3D).position = place * (h.at as Vector3)
+				* (skel as Skeleton3D).get_bone_global_rest(bone).affine_inverse() * Transform3D(Basis(point.rotation), point.position)
+		elif String(point.bone) == "":
+			place = place * Transform3D(Basis(point.rotation), point.position)
+	return place
+
+
+# The effects begun under a number end (TriggerEventDeleteObject at once, ..OutroObject by their own outro); 0 names none.
+static func _end(holders: Array, number: int, at_once: bool) -> void:
+	var those := holders.filter(func(h): return number != 0 and int(h.get("number", 0)) == number and is_instance_valid(h.em))
+	if at_once:
+		for h in those:
+			h.em.queue_free()
+	else:
+		_let_go(those)
 
 
 # The effect goes out within its tOutroDuration.
 static func _let_go(holders: Array) -> void:
 	for h in holders:
 		if not is_instance_valid(h.em) or (h.em as Node).is_queued_for_deletion():
+			continue
+		if h.has("more"):
+			h.em.let_go()
 			continue
 		var em: CPUParticles3D = h.em
 		h["going"] = true

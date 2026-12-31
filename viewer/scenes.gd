@@ -17,6 +17,8 @@ const ClipAnim = preload("res://viewer/clip_anim.gd")
 const HeroScript = preload("res://viewer/hero.gd")
 const AmbientScript = preload("res://viewer/ambient.gd")
 const ThrownScript = preload("res://viewer/thrown.gd")
+const MoreEffects = preload("res://viewer/more_effects.gd")
+const Shakes = preload("res://viewer/shakes.gd")
 const TownsfolkScript = preload("res://viewer/townsfolk.gd")
 const AreaSound = preload("res://viewer/area_sound.gd")
 const Devices = preload("res://viewer/devices.gd")
@@ -1239,10 +1241,12 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 					var info: Dictionary = Game.storage.model_info(aapp) if not got.is_empty() else {}
 					for g in got:
 						g["hand"] = Held.to_hand(info, g.place, poses.map(func(k): return e[k]))
-				return got, var_to_str(poses)):
+				for g in got:
+					g["points"] = MoreEffects.points_of(Game.storage.model_info(int(g.app)))
+				return got, var_to_str(poses) + "points"):
 			var glb: PackedByteArray = Game.glb_cached("s_%d_%d_%d_%d" % [int(h.app), int(h.look), l, tex], func(): return Game.storage.model_glb(int(h.app), l, int(h.look)))
 			if not glb.is_empty():
-				held.append({"glb": glb, "made": _packed(glb), "place": h.place, "at": h.at, "hand": h.get("hand", {})})
+				held.append({"glb": glb, "made": _packed(glb), "place": h.place, "at": h.at, "hand": h.get("hand", {}), "points": h.get("points", {})})
 		if not held.is_empty():
 			e["held"] = held
 		Game.prof("scene worker: actors': weapons", tp)
@@ -2163,6 +2167,7 @@ func _make_hero(node: Node3D, clips: Dictionary, box: AABB, p_up: Transform3D) -
 	hero.setup(Game.storage, node, clips, f, camera, p_up)
 	if not _hero_fall.is_empty():
 		hero.set_meta("fall", _hero_fall)   # combat.gd _hero_falls: his body goes to physics
+	Shakes.hero_at = func() -> Vector3: return hero.global_position if is_instance_valid(hero) and hero.is_inside_tree() else Vector3.INF
 	hero.basic_attack = _hero_basic
 	hero.skills = _hero_skills
 	hero.skill_use = _hero_skill

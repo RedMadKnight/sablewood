@@ -12,7 +12,8 @@
 #   the distance is the hero's, not the camera's (many have 3 m, the camera is never so near);
 #   unk_d131223 and unk_7bb3b91 (0 to 1 over the time) are the pad's two motors, the strong one and the weak one; of several rumbles the
 #       one with the highest flPriority is felt.
-# OURS: effects.shake and effects.rumble (factors, 0: off). The camera's own offsets (Camera3D.h_offset, v_offset) are moved, so whoever
+# OURS: effects.shake and effects.rumble (factors, 0: off), effects.pad_seconds (how long one word to the pad lasts). In a film
+#   (`film`) the distance is the camera's, and what names no place there (44 of 49) is felt whole. The camera's own offsets (Camera3D.h_offset, v_offset) are moved, so whoever
 #   places the camera need not know; what goes straight at the picture is lost with that. Where nobody tells where the hero is, he is
 #   taken to stand where the middle of the picture meets the height of the effect.
 # NOT READ: VibrationDefinition.unk_b7a52c1 (1 in all), its dwFlags bit 2 (4 of 9).
@@ -24,9 +25,9 @@ const SHAKE := 38
 const RUMBLE := 68
 const GOES_ON := 1
 const OWN_AXES := 2
-const PAD_SECONDS := 0.1                 # ours: how long one word to the pad lasts
 
 static var hero_at := Callable()         # () -> the hero's place in the world (global), when somebody tells it
+static var film := false                  # a cutscene plays (igc_player.gd)
 static var _living: Array = []
 
 var _d := {}
@@ -65,7 +66,7 @@ static func begin(parent: Node, d: Dictionary, e: Dictionary, places: Callable) 
 	var s = load("res://viewer/shakes.gd").new()
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
-	s._d = d
+	s._d = d if not e.get("everywhere", false) else d.merged({"everywhere": true})
 	s._c = Curves.drawn(d.curves, rng)
 	s._places = places
 	s._strong = float(e.get("strong", 1.0))
@@ -149,6 +150,9 @@ func share(off: float) -> float:
 
 
 func _hero() -> Vector3:
+	if film:
+		var eye := get_viewport().get_camera_3d() if is_inside_tree() else null
+		return eye.global_position if eye != null and not _d.get("everywhere", false) else _at.origin
 	if hero_at.is_valid():
 		return hero_at.call()
 	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
@@ -179,6 +183,6 @@ static func felt(cam: Camera3D) -> void:
 	if some:
 		for pad in Input.get_connected_joypads():
 			if rumble != null:
-				Input.start_joy_vibration(pad, rumble.motors.y, rumble.motors.x, PAD_SECONDS)
+				Input.start_joy_vibration(pad, rumble.motors.y, rumble.motors.x, Rules.num("effects.pad_seconds", 0.1))
 			else:
 				Input.stop_joy_vibration(pad)

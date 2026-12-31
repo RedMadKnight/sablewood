@@ -9,12 +9,15 @@
 #       once, or out by its own outro. Two of three name one their own group does not begin: it is any on the same body.
 # HYPOTHESIS: what has faded stays so until a fade the other way; a look for a time goes back by itself; a look without snoAppearance is
 #   looked for in the body's own appearance and left out where that has none of the name.
-# NOT READ: their dwTriggerFlags 8192, unk_*; fades and looks of the group's own objects: those are not kept by number yet.
+# OURS: a fade begun with "back" (state_looks.gd: a monster's own powers, rule effects.fades_end) is undone when what it belongs to ends:
+#   the event that brings the body back may be in a clip that is not played.
+# NOT READ: their dwTriggerFlags 8192, unk_*. "object" (dwObjectID, dwActorID), one of the group's own objects: cutscenes only (igc_player.gd).
 extends Node
 
 const Curves = preload("res://viewer/effect_curves.gd")
+const Rules = preload("res://viewer/rules.gd")
+const WORN := "worn"                      # one_skeleton.gd: what a person wears is no part of the body's own look
 const COMES_IN := 32
-const LAYER := 90                        # ours: over the game's picture and its panels, under the menus
 
 var _kind := ""
 var _m := {}
@@ -22,6 +25,7 @@ var _body: Node3D = null
 var _age := 0.0
 var _put := []                           # a look's meshes, and
 var _hid := []                           # those they stand for
+var _names := {}                         # mesh of the body -> its name, which its stand-in bears: a clip finds its shapes by it
 var _sheet: ColorRect = null
 
 
@@ -31,15 +35,16 @@ static func of_event(ev: Dictionary) -> Dictionary:
 	var back := int(ev.get("dwTriggerFlags", 0)) & COMES_IN != 0
 	match type:
 		"TriggerEventFade":
-			return {"kind": "fade", "id": 0, "in": back, "seconds": seconds} if int(ev.get("fFadeOwner", 0)) != 0 else {}
+			return {"kind": "fade", "id": 0, "in": back, "seconds": seconds, "object": 0 if int(ev.get("fFadeOwner", 0)) != 0 else int(ev.get("dwObjectID", 0))}
 		"TriggerEventScreenFade":
 			var c = ev.get("rgbaFadeColor")
 			return {"kind": "screen", "id": 0, "to": back, "seconds": seconds, "color": Color8(int(c[0]), int(c[1]), int(c[2])) if c is Array and (c as Array).size() >= 3 else Color.BLACK}
 		"TriggerEventChangeLook", "TriggerEventChangeLookDuration", "TriggerEventCancelLook":
 			var link = ev.get("tLookLink")
-			if int(ev.get("fAffectOwner", 1)) == 0 or not (link is Dictionary):
+			if not (link is Dictionary):
 				return {}
 			return {"kind": "look", "id": int(link.get("dwLookHash", 0)), "appearance": Curves.sno(ev.get("snoAppearance")), "cancel": type == "TriggerEventCancelLook",
+				"object": 0 if int(ev.get("fAffectOwner", 1)) != 0 else int(ev.get("dwActorID", 0)),
 				"seconds": seconds if type == "TriggerEventChangeLookDuration" else 0.0}
 		"TriggerEventDeleteObject", "TriggerEventOutroObject":
 			return {"kind": "end", "id": int(ev.get("dwID", 0)), "at_once": type == "TriggerEventDeleteObject"}
@@ -71,6 +76,12 @@ static func begin(parent: Node, m: Dictionary, body: Node3D) -> Node:
 		return null
 	var b = load("res://viewer/body_events.gd").new()
 	b._start(m, body)
+	if m.kind == "fade":
+		var had = body.get_meta("fading") if body.has_meta("fading") else null
+		if is_instance_valid(had):      # (the new one goes on from here)
+			had._body = null
+			had.queue_free()
+		body.set_meta("fading", b)
 	parent.add_child(b)
 	b.step(0.0)
 	return b
@@ -81,7 +92,8 @@ static func begin(parent: Node, m: Dictionary, body: Node3D) -> Node:
 static func wear(parent: Node, m: Dictionary, body: Node3D, scene: Node) -> Node:
 	var mine := body.find_children("*", "Skeleton3D", true, false)
 	var its := scene.find_children("*", "Skeleton3D", true, false) if scene != null else []
-	if mine.is_empty() or its.is_empty() or (mine[0] as Skeleton3D).get_bone_count() != (its[0] as Skeleton3D).get_bone_count():
+	var nothing := scene != null and scene.find_children("*", "MeshInstance3D", true, false).is_empty()      # a look with nothing to draw
+	if mine.is_empty() or not nothing and (its.is_empty() or (mine[0] as Skeleton3D).get_bone_count() != (its[0] as Skeleton3D).get_bone_count()):
 		if scene != null:
 			scene.free()
 		return null
@@ -89,14 +101,20 @@ static func wear(parent: Node, m: Dictionary, body: Node3D, scene: Node) -> Node
 	var b = load("res://viewer/body_events.gd").new()
 	b._start(m, body)
 	for x in body.find_children("*", "MeshInstance3D", true, false):
-		if (x as MeshInstance3D).visible and (x as MeshInstance3D).get_node_or_null((x as MeshInstance3D).skeleton) == mine[0]:
+		if (x as MeshInstance3D).visible and not x.has_meta(WORN) and (x as MeshInstance3D).get_node_or_null((x as MeshInstance3D).skeleton) == mine[0]:
 			(x as MeshInstance3D).visible = false
 			b._hid.append(x)
+			if x.get_parent() == mine[0]:
+				b._names[x] = String(x.name)
+				x.name = String(x.name) + "_was"
 	for x in scene.find_children("*", "MeshInstance3D", true, false):
 		if (x as MeshInstance3D).skin != null and (x as MeshInstance3D).visible:
+			var called := String(x.name)
 			x.get_parent().remove_child(x)
 			x.owner = null
 			mine[0].add_child(x)
+			if b._names.values().has(called):
+				x.name = called
 			(x as MeshInstance3D).transform = Transform3D.IDENTITY
 			(x as MeshInstance3D).skeleton = NodePath("..")
 			b._put.append(x)
@@ -120,7 +138,7 @@ func _start(m: Dictionary, body: Node3D) -> void:
 	name = _kind
 	if _kind == "screen":
 		var over := CanvasLayer.new()
-		over.layer = LAYER
+		over.layer = Rules.whole("effects.screen_layer", 90)
 		_sheet = ColorRect.new()
 		_sheet.set_anchors_preset(Control.PRESET_FULL_RECT)
 		_sheet.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -142,7 +160,7 @@ func step(dt: float) -> void:
 		"fade":
 			for x in _body.find_children("*", "GeometryInstance3D", true, false):
 				(x as GeometryInstance3D).transparency = 1.0 - part if _m["in"] else part
-			if part >= 1.0:
+			if part >= 1.0 and (_m["in"] or not _m.get("back", false)):
 				queue_free()
 		"screen":
 			_sheet.color = Color(_m.color, part if _m.to else 1.0 - part)
@@ -157,13 +175,22 @@ func step(dt: float) -> void:
 func let_go() -> void:
 	if is_queued_for_deletion():
 		return
+	if _kind == "fade" and _m.get("back", false) and not _m["in"] and is_instance_valid(_body):
+		for x in _body.find_children("*", "GeometryInstance3D", true, false):
+			(x as GeometryInstance3D).transparency = 0.0
+		queue_free()
+		return
 	if _kind == "fade":
 		_age = INF if float(_m.seconds) <= 0.0 else float(_m.seconds)
 		step(0.0)
 		return
 	for x in _put:
 		if is_instance_valid(x):
+			x.name = String(x.name) + "_gone"
 			x.queue_free()
+	for x in _names:
+		if is_instance_valid(x):
+			x.name = _names[x]
 	for x in _hid:
 		if is_instance_valid(x):
 			(x as MeshInstance3D).visible = true
