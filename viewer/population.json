@@ -16,6 +16,7 @@
 		"ghost": {"ghost_melee_male_phys": 2, "ghost_melee_female_phys": 2, "ghost_ranged_male_phys": 1, "ghost_ranged_female_phys": 1, "ghost_caster_phys": 1},
 		"werewolf": {"werewolf_melee_phys": 2, "werewolf_warg_phys": 3, "werewolf_stealth_phys": 1},
 		"demon": {"demon_swarmer_phys": 4, "demon_spitter_phys": 2, "demon_succubus_phys": 1, "demon_brute_phys": 1},
+		"lacuni": {"Lacuni_Hybrid_Melee_Shadow": 3, "Lacuni_Hybrid_Ranged_Shadow": 2, "Lacuni_Caster_Shadow": 1},
 		"fly": {"fly_swarm_phys": 3, "fly_warrior_phys": 2, "fly_host_phys": 1},
 		"maggot": {"maggot_melee": 3, "maggot_ranged": 1},
 		"vampire": {"vampire_swarmer_phys": 4, "vampire_brute_phys": 1, "vampire_caster_phys": 1},

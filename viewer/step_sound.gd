@@ -42,6 +42,7 @@ static var FALLBACK_DEPTH: int = Rules.whole("sound.step_fallback_depth", 4)    
 
 var storage                      # SwStorage
 var hero: Node3D = null          # hero.gd: its `player` (AnimationPlayer) and `position`
+signal stepped(node: Node3D, actor: int, side: int, surface: int)      # (step_looks.gd)
 var area = null                  # area_sound.gd, for surface_at(); none: every step is the table's default
 var muted := false               # a cutscene moves the hero itself
 var report := true
@@ -215,6 +216,9 @@ func _step(clip: String, step: Dictionary) -> void:
 	var surface := -1
 	if area != null and is_instance_valid(area):
 		surface = int(area.surface_at(hero.position))
+	var on: Array = step.get("surfaces", [])
+	if on.is_empty() or on.has(surface):
+		stepped.emit(hero, -1, int(step.get("side", 0)), int(step.surface) if int(step.get("surface", -1)) > 0 else surface)
 	var sound := step_sound(clip, step, surface)
 	if sound <= 0:
 		return

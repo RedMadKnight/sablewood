@@ -938,7 +938,9 @@ func _service_icon(a: Dictionary) -> Texture2D:
 	return _service_icons[h] if _service_icons[h] is Texture2D else null
 
 
+var target_low := 0.0        # where the target's bar and its states end on the screen, 0 while none is shown (ui_tutorial.gd)
 func _draw_target() -> void:
+	target_low = 0.0
 	var amb = view.hero.get("ambient")
 	if amb == null or not ("last_hit" in amb) or (amb.last_hit as Dictionary).is_empty():
 		return
@@ -966,6 +968,7 @@ func _draw_target() -> void:
 	_draw_owed(a, at, w * part, w, h)
 	var under := _draw_stagger(a, at + Vector2(w * 0.5, h + 2.0), w)
 	_draw_states(a, at + Vector2(w * 0.5, h + under + 22.0 * k), k)
+	target_low = at.y + h + under + 30.0 * k
 
 
 # The game's own picture over the part of the life that the damage over time will still take (state_looks.gd bar_picture).

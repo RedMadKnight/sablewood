@@ -231,6 +231,49 @@ func _run() -> void:
 	await _frames(4)
 	ok(p[0].inventory.bag.size() == 1 and p[0].current == 1 and 202 in p[0].book.done, "a small quest's foe falls, the item it waits for is in the bag, and it ends")
 
+	# the key of the ambush: the phase that waits for the small quest waits for the item too
+	store.records[104] = quest([phase(0, 2, [way([done_of(202), cb(18, what)], 1)]), phase(1, 4, [way([says("never")])])])
+	p = await _play(store, 104)
+	p[0].items = Rolls.new()
+	p[0].inventory = Bag.new()
+	ok(p[0].item_of_small(202) and not p[0].item_of_small(203), "whose item it is, is told by the quest beside it")
+	p[0]._post(0, {"actor": 7, "groups": []})
+	await _frames(4)
+	ok(p[0].inventory.bag.size() == 1, "an item waited for beside the small quest's end comes with it")
+
+	print("waves")
+	var over := says("OVER")
+	var first := group(45)
+	var second: Dictionary = cb(45, [flt("ActorGroup", {"gbidActorGroup": "0xb"})])
+	first["unk_9c1ea4f"] = int(over.dwUID)
+	second["unk_9c1ea4f"] = int(over.dwUID)
+	store.records[205] = quest([phase(9, 4, [way([cb(74)])]), phase(0, 2, [way([says("GO")], 5)]), phase(5, 0, [way([over], 9), way([first]), way([second])])])
+	store.records[105] = quest([phase(0, 2, [way([done_of(205)], 1)]), phase(1, 4, [way([says("never")])])])
+	p = await _play(store, 105)
+	var asked := []
+	p[0].groups_wanted.connect(func(gs, _w): asked.append(gs))
+	q = p[1].sides[205]
+	q._process(100.0)
+	ok(q.current == 5, "the fight begins")
+	q._process(100.0)
+	q._process(100.0)
+	ok(asked == [["0xa"]] and q.current == 5, "the first wave alone is asked for, and nothing is told while it is read: %s" % str(asked))
+	q.groups_placed()
+	var one := {"actor": 7, "node": Node3D.new(), "player": self, "dead": false, "actor_groups": ["0xa"]}
+	root.add_child(one.node)
+	p[3].actors.append(one)
+	q._process(100.0)
+	ok(q.current == 5, "nor while it lives")
+	one.dead = true
+	p[0]._post(45, {"groups": ["0xa"]})
+	q._process(100.0)
+	ok(asked == [["0xa"], ["0xb"]] and q.current == 5, "it has fallen: the second")
+	q.groups_placed()
+	p[0]._post(45, {"groups": ["0xb"]})
+	q._process(100.0)
+	await _frames(3)
+	ok(p[0].current == 1, "the last has fallen: the fight is over")
+
 	print("the goal, and whose item it is")
 	store.records[605] = {"tMarkerSet": [{"nID": 9}]}
 	var at_flower: Dictionary = cb(32, [flt("MarkerHandle", {"tMarkerHandle": {"snoMarkerSet": {"sno": 605}, "nID": 9}})])

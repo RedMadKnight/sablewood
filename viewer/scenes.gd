@@ -17,6 +17,8 @@ const ClipAnim = preload("res://viewer/clip_anim.gd")
 const HeroScript = preload("res://viewer/hero.gd")
 const AmbientScript = preload("res://viewer/ambient.gd")
 const ThrownScript = preload("res://viewer/thrown.gd")
+const MoreEffects = preload("res://viewer/more_effects.gd")
+const Shakes = preload("res://viewer/shakes.gd")
 const TownsfolkScript = preload("res://viewer/townsfolk.gd")
 const AreaSound = preload("res://viewer/area_sound.gd")
 const Devices = preload("res://viewer/devices.gd")
@@ -755,13 +757,13 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 				if _hero_skills.size() >= Rules.whole("fight.bar_skills", 4):
 					break
 				var use: Dictionary = fight.hero_skill(play_actor, int(pw))
-				# a place on the bar for what the scene can show and count: a power with a clip
-				# in the sets held and a share of the weapon's damage
-				if use.is_empty() or int(use.get("anim", -1)) <= 0 or float(use.get("scalar", 0.0)) <= 0.0:
+				# a place on the bar for what the scene can show and count
+				if Combat.unusable(use) != "":
 					continue
 				use["level"] = int(req.get(int(pw), 0))
 				var slot := _hero_skills.size()
-				clips["skill" if slot == 0 else "skill%d" % slot] = Game.storage.animation_clip(int(use.anim), app)
+				if int(use.get("anim", -1)) > 0:
+					clips["skill" if slot == 0 else "skill%d" % slot] = Game.storage.animation_clip(int(use.anim), app)
 				_hero_skills.append(use)
 				print("play: bar slot %d: %s from level %d, share %.2f, reach %.1f, cooldown %.1f, costs %s" % [slot, use.get("name", "?"),
 					int(use.level), float(use.scalar), float(use.get("reach", 0.0)), float(use.get("cooldown", 0.0)), use.get("costs", [])])
@@ -1239,10 +1241,12 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 					var info: Dictionary = Game.storage.model_info(aapp) if not got.is_empty() else {}
 					for g in got:
 						g["hand"] = Held.to_hand(info, g.place, poses.map(func(k): return e[k]))
-				return got, var_to_str(poses)):
+				for g in got:
+					g["points"] = MoreEffects.points_of(Game.storage.model_info(int(g.app)))
+				return got, var_to_str(poses) + "points"):
 			var glb: PackedByteArray = Game.glb_cached("s_%d_%d_%d_%d" % [int(h.app), int(h.look), l, tex], func(): return Game.storage.model_glb(int(h.app), l, int(h.look)))
 			if not glb.is_empty():
-				held.append({"glb": glb, "made": _packed(glb), "place": h.place, "at": h.at, "hand": h.get("hand", {})})
+				held.append({"glb": glb, "made": _packed(glb), "place": h.place, "at": h.at, "hand": h.get("hand", {}), "points": h.get("points", {})})
 		if not held.is_empty():
 			e["held"] = held
 		Game.prof("scene worker: actors': weapons", tp)
@@ -2163,6 +2167,7 @@ func _make_hero(node: Node3D, clips: Dictionary, box: AABB, p_up: Transform3D) -
 	hero.setup(Game.storage, node, clips, f, camera, p_up)
 	if not _hero_fall.is_empty():
 		hero.set_meta("fall", _hero_fall)   # combat.gd _hero_falls: his body goes to physics
+	Shakes.hero_at = func() -> Vector3: return hero.global_position if is_instance_valid(hero) and hero.is_inside_tree() else Vector3.INF
 	hero.basic_attack = _hero_basic
 	hero.skills = _hero_skills
 	hero.skill_use = _hero_skill
@@ -2496,6 +2501,9 @@ func _process(delta: float) -> void:
 		if devices != null:
 			devices.barriers.tick(self, delta, func(c): return Game.storage.condition_holds(c))
 			combat.also_seen = devices.barriers.bodies()
+	if combat != null and is_instance_valid(ambient):
+		step_looks.tick(Game, delta)
+		combat.steps_seen = step_looks.bodies()
 	tf = Game.part("the walk and the fight", tf)
 	if hero != null and world != null:
 		_cut_tick(delta)
@@ -2759,6 +2767,7 @@ const Decals = preload("res://viewer/decals.gd")
 const Lamps = preload("res://viewer/lamps.gd")
 var lamps := Lamps.new()      # the lights placed in the world (W7)
 const Stats = preload("res://viewer/stats.gd")
+const GroundMark = preload("res://viewer/ground_mark.gd")
 const Rules = preload("res://viewer/rules.gd")
 const Records = preload("res://viewer/records.gd")
 const Controls = preload("res://viewer/controls.gd")
@@ -2881,13 +2890,12 @@ func _bar_read(powers: Array) -> Dictionary:
 			uses.append({})
 			continue
 		var use: Dictionary = fight.hero_skill(play_actor, pw, 0, _hero_hands)
+		var why: String = Combat.unusable(use)
 		if use.is_empty():
-			use = {"power": pw, "name": String(Game.storage.sno_info(pw).get("name", str(pw))), "unusable": "its record gives no use"}
-		elif int(use.get("anim", -1)) <= 0:
-			use["unusable"] = "no clip of it in the sets held"
-		elif float(use.get("scalar", 0.0)) <= 0.0 and (use.get("move", {}) as Dictionary).is_empty():      # (one that carries him needs no blow: Warlock_WraithStep)
-			use["unusable"] = "no share of the weapon's damage"
-		else:
+			use = {"power": pw, "name": String(Game.storage.sno_info(pw).get("name", str(pw)))}
+		if why != "":
+			use["unusable"] = why
+		elif int(use.get("anim", -1)) > 0:
 			clips["skill" if slot == 0 else "skill%d" % slot] = Game.storage.animation_clip(int(use.anim), _hero_app)
 		use["power"] = pw
 		use["level"] = int(req.get(pw, 0))
@@ -3510,6 +3518,7 @@ func _emitter(p: Dictionary) -> CPUParticles3D:
 		e.add_to_group("lit_particles")   # igc_player.gd _light_particles
 	e.mesh = q
 	e.transform = Transform3D(Basis(p.rotation), p.position)
+	GroundMark.lay(e, d, x)
 	if only_particle > 0:
 		_trace("particle %d: amount %d, life %.2f, scale %.3f-%.3f, quad %s, placement scale %.3f, speed %.2f-%.2f, spread %.0f" % [
 			int(p.particle), e.amount, e.lifetime, e.scale_amount_min, e.scale_amount_max, q.size, float(p.scale),
@@ -3551,6 +3560,13 @@ func spawn_particle(particle_sno: int, at: Vector3, into: Node3D) -> bool:
 	if e != null:
 		into.add_child(e)
 	return false
+
+
+# A foot came down (step_sound.gd the hero's, clip_sound.gd another's): what the ground shows of it.
+var step_looks := preload("res://viewer/step_looks.gd").new()
+func _stepped(node: Node3D, actor: int, side: int, surface: int) -> void:
+	if hero != null and is_instance_valid(hero) and is_instance_valid(ambient):
+		step_looks.step(self, ambient, node, actor, side, surface, (hero as Node3D).position)
 
 
 # The weather's own particles (weather.gd: the blizzard's flakes, the flurries), kept around the
@@ -3793,6 +3809,7 @@ func _particle_extra(d: Dictionary) -> Dictionary:
 	var r = JSON.parse_string(Game.storage.record_json(int(d.id)))
 	if r is Dictionary:
 		x.facing = int(r.get("nFacing", 0))
+		x["type"] = int(r.get("eType", -1))
 		# pathSystemBurst: [time, least, most] of each key (a thing's splinters, its snow and dust)
 		var pb = r.get("pathSystemBurst")
 		if pb is Array and not (pb as Array).is_empty() and pb[0] is Dictionary:
@@ -3949,7 +3966,7 @@ func _sprite_material(d: Dictionary) -> StandardMaterial3D:
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD if sh.contains("_add") or sh.begins_with("particle_add") else BaseMaterial3D.BLEND_MODE_MIX
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_DISABLED if GroundMark.is_mark(_particle_extra(d)) and int(d.get("frames", 1)) < 2 else BaseMaterial3D.BILLBOARD_PARTICLES
 	m.billboard_keep_scale = true  # without it Godot drops each particle's scale and draws the quad at full size
 	m.vertex_color_use_as_albedo = true
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -6698,6 +6715,9 @@ func _spawner_actors(sets: Array) -> Array:
 		for sp in fight.placements(Records.of(Game.storage, int(ms)), true).spawners:
 			if int(sp.actor) > 0 and not (int(sp.actor) in out):
 				out.append(int(sp.actor))
+			for a in sp.get("of", []):
+				if not (int(a) in out):
+					out.append(int(a))
 	return out
 
 
@@ -6983,7 +7003,7 @@ func _a_lot(sp: Dictionary, n: int, id: int, there := []) -> Array:
 	# OURS: one of that very kind whom a marker puts on the spawner's own place is the one it puts out (the demons' commander of
 	# 764964, markers 2240 and 338: there were two of him, and the one who had to fall was found by chance)
 	for a: Dictionary in (ambient.actors if ambient != null else []):
-		if n > 0 and int(a.get("actor", -1)) == int(sp.actor) and not a.has("spawner") and not a.get("dead", false) and is_instance_valid(a.get("node")) and a.get("home") is Vector3 \
+		if n > 0 and (int(a.get("actor", -1)) == int(sp.actor) or int(a.get("actor", -1)) in sp.get("of", [])) and not a.has("spawner") and not a.get("dead", false) and is_instance_valid(a.get("node")) and a.get("home") is Vector3 \
 				and (sp.places as Array).any(func(t): return (t as Transform3D).origin.distance_to(a.home) < 0.5):
 			a["groups"] = sp.spawn_groups
 			a["spawner"] = id
@@ -7011,7 +7031,8 @@ func _a_lot(sp: Dictionary, n: int, id: int, there := []) -> Array:
 			var free = in_walk_of(hero.position, on)
 			if free != null:
 				on = free
-		out.append({"actor": int(sp.actor), "position": on, "rotation": t.basis.get_rotation_quaternion(), "groups": sp.spawn_groups, "spawner": id, "marker": [int(sp.get("set", -1)), int(sp.id)]}.merged(sp.get("said", {})))
+		var kin: Array = sp.get("of", [])
+		out.append({"actor": int(sp.actor) if kin.is_empty() else int(kin.pick_random()), "position": on, "rotation": t.basis.get_rotation_quaternion(), "groups": sp.spawn_groups, "spawner": id, "marker": [int(sp.get("set", -1)), int(sp.id)]}.merged(sp.get("said", {})))
 	return out
 
 
@@ -7506,10 +7527,12 @@ func _show(layouts: Array, templates: Dictionary, colors: Dictionary, title: Str
 		step_sound = StepSound.new()
 		add_child(step_sound)
 		step_sound.setup(Game.storage, hero, layouts[0].step_sound, area_sound)
+		step_sound.stepped.connect(_stepped)
 		# the sounds of the clips the hero and the monsters play, and of blows (clip_sound.gd)
 		clip_sound = ClipSound.new()
 		clip_sound.run_async = Game.run
 		add_child(clip_sound)
+		clip_sound.stepped.connect(_stepped)
 		var hero_anims := {}
 		for cn in layouts[0].step_sound.get("clips", {}):
 			hero_anims[cn] = int(layouts[0].step_sound.clips[cn].anim)

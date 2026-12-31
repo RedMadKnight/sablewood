@@ -19,6 +19,8 @@ const Reading = preload("res://viewer/reading.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const GLOBALS := 1360
+var rank_looks := {}      # rank (1 champion, 2 elite, 3 super elite) -> {"group" its aura's effect group, "size" times its kind's}
+var retreat := {}         # how a monster gives up: {"radius" m from its place, "dungeon" the same in a dungeon, "speed" m/s home, "teleport" s till it is put there}
 const LEVEL_SCALING := 206158
 const EXPERIENCE := 1309   # the balance table "ExperienceTable"
 
@@ -72,6 +74,12 @@ func _read_base() -> void:
 		most_less_wait = float(of.get("flCooldownReductionPercentageCap", 1.0))
 		hit_gap = float(of.get("flResourceOnHitCooldown", 0.0))
 		evade_zone = float(of.get("flControllerEvadeZone", 0.0))
+		retreat = {"radius": float(of.get("flRetreatRadius", 0.0)), "dungeon": float(of.get("flDungeonRetreatRadiusOverride", 0.0)),
+			"speed": float(of.get("flRetreatSpeed", 0.0)), "teleport": float(of.get("flRetreatTeleportTime", 0.0))}
+		for k in [[1, "snoChampionEffectGroup", "flChampionMonsterSizeScalar"], [2, "snoEliteEffectGroup", "flEliteMonsterSizeScalar"],
+				[3, "snoEliteEffectGroup", "flSuperEliteMonsterSizeScalar"]]:      # (3 has no group of its own there: the elite's, a HYPOTHESIS)
+			var aura = of.get(k[1])
+			rank_looks[k[0]] = {"group": int(aura.get("sno", 0)) if aura is Dictionary else 0, "size": float(of.get(k[2], 1.0))}
 		Controls.take_globals(of)
 		for k in [["chill_least", "flMinChillSlowAmount"], ["chill_most", "flMaxChillSlowAmount"], ["chill_seconds", "flChillDuration"], ["freeze_seconds", "flFrozenDuration"],
 				["vulnerable", "flVulnerableDamageBonus"], ["vulnerable_seconds", "flVulnerableDurationSeconds"]]:

@@ -162,6 +162,8 @@ func _ready() -> void:
 			for b in OS.get_cmdline_user_args():
 				if b.begins_with("--mem-full-at="):   # the walk over the tree once, at this second; counters alone else
 					mr.full_at = float(b.trim_prefix("--mem-full-at="))
+				elif b.begins_with("--reads-to="):
+					mr.reads_to = b.trim_prefix("--reads-to=")
 			add_child(mr)
 	# the folder the player chose himself when the one given had gone (menu.gd _ask_folder)
 	var chosen := String(settings.get_value("game", "dir", ""))

@@ -187,8 +187,9 @@ func _ready() -> void:
 	_say(hero.life < hero.life_max, "after 6 s it has reached him and bitten: hero life %.1f of %.1f, clips played %s" % [hero.life, hero.life_max, arena.plays.map(func(p): return p[1])])
 	hero.controlled = false
 	var life_then := hero.life
-	_run(c, 2.0)   # a swing in progress ends first, without its blow
-	_say(String(c._fight(a).state) == "home" and hero.life == life_then, "the hero taken from the player (a talk, a cutscene): 2 s later state %s, it walks back; hero life %.1f, as it was" % [c._fight(a).state, hero.life])
+	var off_then := (a.node as Node3D).position.distance_to(Vector3(6, 0, 0))
+	_run(c, 2.0)   # a swing in progress ends first, without its blow; at the globals' flRetreatSpeed it may be home by then
+	_say(String(c._fight(a).state) in ["home", "idle"] and (a.node as Node3D).position.distance_to(Vector3(6, 0, 0)) < off_then - 0.5 and hero.life == life_then, "the hero taken from the player (a talk, a cutscene): 2 s later state %s, it walks back; hero life %.1f, as it was" % [c._fight(a).state, hero.life])
 	_run(c, 10.0)
 	_say(String(c._fight(a).state) == "idle" and (a.node as Node3D).position.distance_to(Vector3(6, 0, 0)) < 0.1, "10 s later: state %s, %.2f m from its place" % [c._fight(a).state, (a.node as Node3D).position.distance_to(Vector3(6, 0, 0))])
 	hero.controlled = true

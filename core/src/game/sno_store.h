@@ -1,6 +1,8 @@
 // Game files by SNO id: base/meta/<id>, base/payload/<id> and the others (docs/03, P1-P3).
 #pragma once
 
+#include <atomic>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <unordered_map>
@@ -33,6 +35,13 @@ public:
 	// meta file (S6) of the chosen locale or "global". nullopt when neither has it.
 	// With the changes of set_patches made.
 	std::optional<Bytes> record(int32_t id);
+	// Which records have been asked for since the start (any thread): what of the game's files is in use.
+	std::vector<int32_t> asked() const {
+		std::vector<int32_t> ids;
+		for (size_t i = 0; i < ASKED_MOST; ++i)
+			if (asked_[i].load(std::memory_order_relaxed)) ids.push_back(int32_t(i));
+		return ids;
+	}
 	// Changes of single fields, by SNO (docs/13_mods.md), made when a record is read; a changed
 	// record is kept. `defs` must outlive this. Called before other threads read.
 	void set_patches(std::unordered_map<int32_t, std::vector<FieldPatch>> patches, const TypeDefs *defs);
@@ -56,6 +65,8 @@ public:
 
 private:
 	std::optional<Bytes> own_record(int32_t id);
+	static constexpr size_t ASKED_MOST = size_t(1) << 22;  // the ids go to about 2.6 million
+	std::unique_ptr<std::atomic<uint8_t>[]> asked_{new std::atomic<uint8_t>[ASKED_MOST]()};
 	std::unordered_map<int32_t, std::vector<FieldPatch>> patches_;
 	const TypeDefs *patch_defs_ = nullptr;
 	std::mutex patched_lock_;  // patched_ alone; not held over a read

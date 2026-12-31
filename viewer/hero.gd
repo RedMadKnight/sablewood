@@ -236,6 +236,8 @@ func _use_if_near() -> bool:
 	_face(Vector3(o.x - position.x, o.y - position.y, 0))
 	if ambient != null and ambient.has_method("operate"):
 		ambient.operate(a)
+	if a.has("fallen"):      # a thing taken from the ground (ground_loot.gd) is nobody's to use
+		return true
 	interacted.emit(a)
 	return true
 

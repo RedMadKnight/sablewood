@@ -191,7 +191,8 @@ func _loot(loot, gold: int, item) -> void:
 	if item is Dictionary and not (item as Dictionary).is_empty():
 		things.append(item)
 	for t in things:
-		act(t, "land")
+		if not (loot.get("ground") != null and is_same(t, item)):      # (it was heard as it fell: ground_loot.gd)
+			act(t, "land")
 	if things.is_empty() or not is_inside_tree():
 		return
 	await get_tree().create_timer(Rules.num("sound.loot_pickup_after", 0.4)).timeout

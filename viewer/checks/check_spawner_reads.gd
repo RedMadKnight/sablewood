@@ -18,16 +18,17 @@ class Store:
 			100: gizmo = {"snoSpawnActor": {"sno": 200}, "tInstanceData": {"tSpawnQuantityRange": [2, 1], "nSpawnMaxCount": 4}}
 			101: gizmo = {"snoSpawnActor": {"sno": -1}, "snoSpawnEncounter": {"sno": 400}, "tInstanceData": {}}
 			102: gizmo = {"snoSpawnActor": {"sno": -1}, "tInstanceData": {}}
+			104: gizmo = {"eSpawnType": 3, "snoPopulation": 312788, "tInstanceData": {"tSpawnQuantityRange": [2, 1]}}
 			400: return JSON.stringify({"snoSymbol": {"sno": 201}})
 			103: return "null"
 			_: return JSON.stringify({"__type": "ActorDefinition"})
 		return JSON.stringify({"ptGizmoData": [gizmo]})
 	func info() -> Dictionary:
 		return {}
-	func sno_info(_id: int) -> Dictionary:
-		return {}
-	func toc_entries(_group: int) -> Array:
-		return []
+	func sno_info(id: int) -> Dictionary:
+		return {"name": "DRLG_Spawner_Fly_Family_Population"} if id == 104 else {}
+	func toc_entries(group: int) -> Array:
+		return [{"name": "fly_swarm_phys", "id": 500}, {"name": "fly_host_phys", "id": 502}, {"name": "spider_mini", "id": 503}] if group == 1 else []
 
 
 func _say(ok: bool, what: String) -> void:
@@ -62,5 +63,7 @@ func _ready() -> void:
 	_say(range(50).all(func(i): return not store.reads.has(MONSTER + i)), "no monster's record is read")
 	var all: Dictionary = Combat.new(store).placements(of)
 	_say(all.spawners == only and store.reads.has(MONSTER), "asked for all of it, the spawners are the same")
+	var kin: Array = Combat.new(store).placements({"tMarkerSet": [_marker(1, 104)]}, true).spawners
+	_say(kin.size() == 1 and kin[0].of == [500, 500, 500, 502] and kin[0].actor == 500 and only[0].of == [], "one that names a population puts out the family of its name: %s" % [kin.map(func(s): return s.of)])
 	print("check: %s" % ("all well" if bad == 0 else "%d FAILED" % bad))
 	get_tree().quit(1 if bad > 0 else 0)

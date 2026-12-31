@@ -140,7 +140,11 @@ func node(node_id: int) -> Dictionary:
 ## and renown add to them there).
 func points_total() -> int:
 	var from := Rules.whole("skills.points_from_level", 2)
-	return maxi(0, level - from + 1) * Rules.whole("skills.points_per_level", 1) + Rules.whole("skills.points_bonus", 0)
+	return maxi(0, level - from + 1) * Rules.whole("skills.points_per_level", 1) + Rules.whole("skills.points_bonus", 0) \
+		+ (int(more_points.call()) if more_points.is_valid() else 0)
+
+
+var more_points := Callable()     # () -> int: the points his renown gave (player_progress.gd)
 
 
 ## The points spent: the ranks of all bought nodes.

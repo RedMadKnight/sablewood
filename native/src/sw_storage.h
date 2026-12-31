@@ -91,9 +91,11 @@ public:
 	PackedStringArray list(const String &prefix, int limit) const;
 	bool has(const String &path) const;
 	PackedByteArray read(const String &path);
+	PackedByteArray payload(int id);  // a record's payload, its own or the shared one it stands for
 	// CoreTOC: {group: count}, and the entries of one group as [{"id", "name"}]
 	Dictionary toc_groups();
 	Array toc_entries(int group);
+	PackedInt32Array records_asked();  // the records read since the start (check: what of the files is in use)
 	Dictionary sno_info(int id);   // its name and group, and its files' sizes: they are read for that
 	String sno_name(int id);       // the name alone, from the table of contents
 	// Records (docs/04): load a definitions table, then read a SNO's record as JSON text

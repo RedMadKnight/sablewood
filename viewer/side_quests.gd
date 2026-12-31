@@ -146,6 +146,7 @@ func begin(id: int, record: Dictionary, texts: Dictionary) -> void:
 	s.monster_wanted.connect(func(actor, at, n): main.monster_wanted.emit(actor, at, n))
 	s.groups_wanted.connect(func(groups, waves):
 		main.asks = s
+		s.groups_at = Time.get_ticks_msec() if not main.groups_wanted.get_connections().is_empty() else 0
 		main.groups_wanted.emit(groups, waves)
 		main.asks = null)
 	sides[id] = s
@@ -225,7 +226,7 @@ func _tell(id: int, fought := false) -> void:
 		var was: int = main.current
 		main._post(QUEST_DONE, {"quest": id})
 		main.small_told(id, true)
-		if fought and main.current != was and main.current >= 0:
+		if fought and main.current >= 0 and (main.current != was or main.item_of_small(id)):
 			main._hand_items()
 
 
@@ -328,6 +329,7 @@ class Side extends "res://viewer/quest_runner.gd":
 	var _gone := 0.0
 
 	func begin() -> void:
+		in_turns = true
 		_ends = distances(phases)
 		_read_links()
 		var from: int = Chains.start_phase(quest)
@@ -996,6 +998,10 @@ class Side extends "res://viewer/quest_runner.gd":
 
 	# The server's script messages, stood in for (see the head).
 	var _turn_asked := false      # the worker's turn is waited for (see _messages)
+	var groups_at := 0            # when foes were asked for that are not put down yet (ms); 0: none. The prologue tells
+
+	func groups_placed() -> void:
+		groups_at = 0
 
 	func _messages() -> void:
 		if _sent or _in_phase < STAND_IN or _turn_asked:
@@ -1035,6 +1041,9 @@ class Side extends "res://viewer/quest_runner.gd":
 						and not cs.arCallbacks.any(func(cb): return _type(cb) == 36):
 					return   # there is a way the player can take himself
 			if _something_lives():
+				return
+			# (the ambush of 1903544 was told as over while its foes were being read)
+			if groups_at > 0 and Time.get_ticks_msec() - groups_at < Rules.num("quests.side_spawn_wait", 40.0) * 1000.0:
 				return
 		_sent = true
 		var uid := current

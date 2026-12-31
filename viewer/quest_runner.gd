@@ -39,6 +39,7 @@ const Conditions = preload("res://viewer/quest_conditions.gd")   # the callbacks
 const GameText = preload("res://viewer/game_text.gd")   # the game's text markup, made plain
 const Townsfolk = preload("res://viewer/townsfolk.gd")
 const Acting = preload("res://viewer/talk_acting.gd")
+const TalkTurns = preload("res://viewer/talk_turns.gd")     # who turns to whom in it
 const Staging = preload("res://viewer/talk_staging.gd")   # a talk's effect group: pauses, camera, the hero's gestures
 const Chains = preload("res://viewer/quest_chains.gd")   # the phase a quest starts in
 const Ledger = preload("res://viewer/quest_ledger.gd")   # the hero's quest book (its shape is ours)
@@ -359,7 +360,7 @@ func _turns_on_him(a: Dictionary) -> bool:
 			continue
 		var ends: bool = int(r.phases[r.current].get("dwFlags", 0)) & Chains.ENDS
 		for cs in r.phases[r.current].get("arCallbackSets", []):
-			if (cs.get("ptLink", []) as Array).is_empty() and not ends:
+			if (cs.get("ptLink", []) as Array).is_empty() and not ends and not r.life_calls_talk(r.phases[r.current], cs):
 				continue
 			for cb in cs.get("arCallbacks", []):
 				if not int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [0, 2, 8, 45]:
@@ -375,6 +376,16 @@ func _turns_on_him(a: Dictionary) -> bool:
 					if said.contains("gbidActorGroup") and _groups_of(a).any(func(g): return said.contains(str(g))):
 						return true
 	return false
+
+
+## Whether `cs`, a set that leads nowhere, waits for a share of someone's life (8) in a phase that goes on by the end of a talk
+## nobody is named to begin (11 with no marker): he fights till then and the talk follows (1478609 phase 51: Urivar at 5 of 100,
+## then the cutscene QST_Naha_X1_Cine_NKU). OURS: no record joins the two.
+func life_calls_talk(phase: Dictionary, cs: Dictionary) -> bool:
+	if not (cs.get("ptLink", []) as Array).is_empty() or not (cs.get("arCallbacks", []) as Array).any(func(cb): return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == LIFE_WITHIN):
+		return false
+	return (phase.get("arCallbackSets", []) as Array).any(func(o): return not (o.get("ptLink", []) as Array).is_empty() and not (o.get("arCallbacks", []) as Array).is_empty() \
+		and (o.arCallbacks as Array).all(func(cb): return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [10, 11] and _marker_of(cb) == ""))
 
 
 # Whether the phase goes on by nothing but the fall of a group (45), or kills in one (0).
@@ -694,7 +705,7 @@ func _enter(uid: int) -> void:
 	_life_was.clear()
 	for a in _floored:      # (the phase went on by another way: nothing holds him up any more)
 		a.erase("life_floor")
-		if _spared.has(int(a.get("actor", -1))) and not a.get("dead", false) and is_instance_valid(a.get("node")) and hero != null and hero.get("ambient") != null:
+		if (_spared.has(int(a.get("actor", -1))) or a.has("called")) and not a.get("dead", false) and is_instance_valid(a.get("node")) and hero != null and hero.get("ambient") != null:
 			print("quest: actor %d, beaten, is gone with his phase (OURS)" % int(a.actor))
 			hero.ambient.take_out(a)
 	_floored.clear()
@@ -2047,6 +2058,18 @@ func _hand_items() -> void:
 					print("quest: item %d (%s) %s" % [sno, String(inst.get("name", "?")), "taken" if left == 0 else "could not be taken"])
 
 
+## Whether a set of the phase waits for small quest `id` and for an item both: the key of 1478607, phase 322, which the last foe of
+## the ambush 1903544 has (its spawner, 1903533:6, names a treasure class of its own, 1914805).
+func item_of_small(id: int) -> bool:
+	return phases.has(current) and phases[current].get("arCallbackSets", []).any(func(cs):
+		var types := {}
+		for cb in cs.get("arCallbacks", []):
+			var type := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
+			if type != 41 or cb.tScriptMessageMap.get("arEventFilters", []).any(func(f): return f.get("pMessageFilter", []).any(func(pf): return pf is Dictionary and _sno(pf.get("snoQuest")) == id)):
+				types[type] = true
+		return types.has(41) and ITEM_HAD.any(func(t): return types.has(t)))
+
+
 func _has_item(sno: int) -> bool:
 	return inventory.TABS.any(func(tab): return inventory.cells(tab).any(func(c): return c is Dictionary and int(c.get("sno", 0)) == sno))
 
@@ -2680,8 +2703,14 @@ func groups_missing(groups: Array) -> void:
 # A kill (0, 2) of an actor group's, or the fall of a whole one (45): when none of it stands, the spawners whose monsters
 # belong to it (SpawnerGizmoData.arActorGroups) are asked for, once a phase. In the game its server scripts start them.
 # `waves`: so many of it are to be killed, more than one lot (30 in the Condemned Mines): they come until the phase ends.
+# With `in_turns` (a small quest) of the groups whose falls are shown in place of one and the same message (unk_9c1ea4f) only the
+# first that has not fallen: the ambush 1903544 has three, whose spawners start disabled and are switched on group by group.
+# HYPOTHESIS: they are its waves, in the order of the record.
+var in_turns := false
+
 func _want_groups(uid: int, amb) -> void:
 	var want := []
+	var turned := {}
 	var falls := false
 	waves_need = 1
 	for cs in phases[uid].get("arCallbackSets", []):
@@ -2689,6 +2718,11 @@ func _want_groups(uid: int, amb) -> void:
 			var mm: Dictionary = cb.get("tScriptMessageMap", {})
 			if not (int(mm.get("eEventType", -1)) in [0, 2, 45, 46]) or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
 				continue
+			var told := int(cb.get("unk_9c1ea4f", 0))
+			if in_turns and told > 0 and int(mm.eEventType) in GROUP_FELL:
+				if turned.has(told):
+					continue
+				turned[told] = true
 			for f in mm.get("arEventFilters", []):
 				for pf in f.get("pMessageFilter", []):
 					if pf is Dictionary and pf.has("gbidActorGroup") and pf.gbidActorGroup != null and not (pf.gbidActorGroup in want) and not _monsters_asked.has("%d:%s" % [uid, pf.gbidActorGroup]):
@@ -3596,7 +3630,8 @@ func _looked() -> bool:
 				LEFT_MARKER:
 					_look_left(cb)
 				_:
-					_look_life(type, cb, not (cs.get("ptLink", []) as Array).is_empty())
+					var calls: bool = type == LIFE_WITHIN and life_calls_talk(phases[uid], cs)
+					_look_life(type, cb, calls or not (cs.get("ptLink", []) as Array).is_empty(), calls)
 			if current != uid:
 				return true
 	return false
@@ -3625,7 +3660,7 @@ func _living(cb: Dictionary) -> Array:
 		and is_instance_valid(a.get("node")) and (not markers.has(mk) or _placed_by(a) == mk))
 
 
-func _look_life(type: int, cb: Dictionary, leads: bool) -> void:
+func _look_life(type: int, cb: Dictionary, leads: bool, calls := false) -> void:
 	var range_of := _life_range(cb)
 	if type == LIFE_WITHIN and range_of.is_empty():
 		return
@@ -3655,6 +3690,8 @@ func _look_life(type: int, cb: Dictionary, leads: bool) -> void:
 						_floored.append(a)
 				else:
 					a.erase("life_floor")
+					if calls:      # (the scene that follows brings another of him: Urivar_Boss_Bloody after 1478609 phase 51)
+						a["called"] = true
 			_told_life(cb, id, share, who)
 		if current != was:
 			return
@@ -3947,6 +3984,7 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 	if said_by < 0:
 		_read_talks.erase(conv)
 	var staging: Dictionary = own.get("staging", {}) if Rules.flag("talks.staged", true) else {}
+	var turns: Dictionary = own.get("turns", {}) if Rules.flag("talks.turns_by_group", true) else {}
 	var ins := Staging.stand_ins(staging, c)
 	_stand_ins.merge(ins, true)
 	_clips_ahead(c)      # (not waited for: who has no clip yet begins to talk when it is there)
@@ -3974,6 +4012,9 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 				var pause := Staging.pause(staging, set_id, next)
 				if pause >= 0.0 and voiced > 0.0:
 					seconds = voiced + pause
+				_group_turns = turns.has(set_id) and (turns[set_id] as Array).any(func(e): return e.what != "look")
+				if _group_turns:
+					_turns_of_group(turns[set_id], turned)
 				if panel:
 					_shoot(staging, set_id, false)
 					_shoot(staging, next, true, seconds)
@@ -4172,7 +4213,7 @@ func _read_ahead(conv: int) -> void:
 				women[actor] = Townsfolk.read_female(st, actor)
 				for label in ["Alt", "Name"]:
 					names["%d:%s" % [actor, label]] = String(st.text(actor, label))
-		return {"record": c, "texts": st.texts(conv), "names": names, "women": women, "staging": Staging.of(st, conv, c)})
+		return {"record": c, "texts": st.texts(conv), "names": names, "women": women, "staging": Staging.of(st, conv, c), "turns": TalkTurns.of(st, conv, Staging)})
 	_reading_talks.erase(conv)
 	_names.merge(read.names, true)
 	if _townsfolk == null:
@@ -4387,7 +4428,7 @@ func _faces(a: Dictionary, lset: Dictionary, turned: Dictionary, by_himself := {
 
 # `told`: the record names whom he turns to; by himself one keeps still as townsfolk.gd keeps_stance() says.
 func _turns_to(a: Dictionary, to, turned: Dictionary, told := false) -> void:
-	if not told and Townsfolk.keeps_stance(a):
+	if _group_turns or not told and Townsfolk.keeps_stance(a):
 		return
 	var who = hero if a.is_empty() else a.get("node")
 	if to == null or not is_instance_valid(to) or not is_instance_valid(who) or who == to or a.get("held", false) or a.get("leading", false):
@@ -4418,7 +4459,51 @@ func _turn(node: Node3D, yaw: float) -> void:
 			node.transform.basis = Basis(Vector3(0, 0, 1), by * t) * from, 0.0, 1.0, Rules.num("talks.turn_seconds", 0.4))
 
 
+# The turns of one line as the talk's effect group has them (talk_turns.gd); what the line set and the listeners would do by themselves
+# is left then. One just before the line comes with it (OURS: the line before is timed by its voice, not by the group).
+var _group_turns := false
+var _turns_told := 0
+func _turns_of_group(list: Array, turned: Dictionary) -> void:
+	_turns_told += 1
+	var mine := _turns_told
+	var began := Time.get_ticks_msec()
+	for e in list:
+		if e.what == "look":
+			continue
+		var left := float(e.at) - (Time.get_ticks_msec() - began) * 0.001
+		if left > 0.0:
+			await get_tree().create_timer(left).timeout
+			if mine != _turns_told:
+				return
+		var a := _one_of_group(int(e.who))
+		var to := _one_of_group(int(e.to))
+		var node = a.get("node")
+		if not is_instance_valid(node) or not is_instance_valid(to.get("node")) or a.get("held", false) or a.get("leading", false):
+			continue
+		var id: int = (node as Node).get_instance_id()
+		if e.what == "back" and not turned.has(id):
+			continue
+		if not turned.has(id):
+			turned[id] = [node, (node as Node3D).transform.basis, a.get("with_hero", false)]
+		if TalkTurns.turn(node, e, (to.node as Node3D).position, turned[id][1]) > 0.0:
+			print("quest: %s turns %s by the talk's group" % [(node as Node).name, "back" if e.what == "back" else "to %s" % (to.node as Node).name])
+
+
+# The one a talk's group means by an actor (TalkTurns.HERO: the hero): the nearest of the kind to the hero; {} when none stands here.
+func _one_of_group(actor: int) -> Dictionary:
+	if actor == TalkTurns.HERO:
+		return {"node": hero}
+	var best := {}
+	for a: Dictionary in hero.ambient.actors if hero != null and hero.get("ambient") != null else []:
+		if int(a.get("actor", -1)) == actor and is_instance_valid(a.get("node")) and (a.node as Node3D).visible \
+				and (best.is_empty() or (a.node as Node3D).position.distance_squared_to(hero.position) < (best.node as Node3D).position.distance_squared_to(hero.position)):
+			best = a
+	return best
+
+
 func _turn_back(turned: Dictionary) -> void:
+	_group_turns = false
+	_turns_told += 1
 	if not Rules.flag("talks.turn_back", true):
 		turned.clear()
 		return

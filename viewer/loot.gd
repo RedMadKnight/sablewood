@@ -11,8 +11,7 @@
 #   - a healing charge: loot.potion_chance of the kills (the game drops potion charges too);
 #   - where it goes: gold straight into the purse (the game picks gold up when the hero walks
 #     over it); the thing straight into the bag when there is room, and it is lost when there is
-#     none. Nothing lies on the ground yet (the game's dropped things are actors of their own,
-#     with a beam and a name plate: not made here).
+#     none. With `ground` (ground_loot.gd) the thing lies where the kill was, in its beam, till the hero takes it.
 # The draws come from one generator seeded by the game in play, so a save does not repeat them.
 #
 # A thing's records are read by the game's worker (Game.run), never on the main thread beside it (reading.gd): a kill that
@@ -44,6 +43,7 @@ const KINDS := ["weapon", "offhand", "armor", "jewelry"]   # items.gd kinds a mo
 var vendors
 var items = null         # items.gd, for drop(); null: the shops' draw (vendors.draw)
 var inventory
+var ground = null        # ground_loot.gd: a thing lies where the kill was till the hero takes it; null: into the bag at once
 var class_sno := -1
 var rng := RandomNumberGenerator.new()   # the worker's while _drawing is not null
 var given_gold := 0      # since the scene began (for checks)
@@ -71,6 +71,8 @@ func on_killed(a: Dictionary, level: int) -> void:
 	var kill := {"monster": {"actor": int(a.get("actor", -1))}, "level": maxi(1, level)}
 	if a.has("rarity"):
 		kill.monster["rarity"] = a.rarity
+	if is_instance_valid(a.get("node")) and a.node is Node3D:
+		kill["at"] = (a.node as Node3D).position
 	kill["sure"] = _worker() != null      # its thing waits for the list of all items; with no worker there is none without the list
 	if not waits():
 		# the gold's draw comes first and reads nothing, so it never waits behind the kill's own thing
@@ -212,8 +214,16 @@ func _hand(kill: Dictionary, left: Dictionary) -> void:
 		if inventory != null:
 			inventory.add_currency(inventory.CURRENCY_GOLD, gold)
 		given_gold += gold
+	# (once taken it is told of: prologue.gd passes ground_loot.gd's `taken` on as `dropped`)
+	var lies := ground != null and is_instance_valid(ground) and kill.has("at") and not Rules.flag("loot.items_to_bag", false)
+	if lies and not item.is_empty() and ground.put(item, actor, kill.at):
+		print("loot: %d leaves %s on the ground" % [actor, String(item.get("name", "?"))])
+		item = {}
+	if lies and not gem.is_empty() and ground.put(gem, actor, kill.at):
+		print("loot: %d leaves the gem %s on the ground" % [actor, String(gem.get("name", "?"))])
+		gem = {}
 	if not item.is_empty() and inventory != null:
-		if Rules.flag("loot.items_to_bag", true) and int(inventory.add(item)) == 0:   # add() returns what did not fit
+		if int(inventory.add(item)) == 0:   # add() returns what did not fit
 			given_items += 1
 		else:
 			print("loot: no room in the bag for %s" % String(item.get("name", "?")))

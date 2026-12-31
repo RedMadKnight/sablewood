@@ -70,10 +70,12 @@ var _hero_numbers := Callable()   # counts the hero's numbers anew (level, thing
 var fight_look := ""             # --fight-look=<folder>[,<monster>]: checks/fight_look.gd
 var fight_low_life := 1.0        # --hero-life=<n>: the life that run leaves the hero after his first kill
 var loot = null   # loot.gd: what kills leave
+var ground = null # ground_loot.gd: what of it lies on the ground
 var skill_tip = null   # ui_skill_tip.gd: a skill's tooltip, in the tree and on the bar
 var skills = null   # skills.gd: the skills learned and the bar, the save part "skills"
 var vendors = null
 var shop = null
+var progress = null   # player_progress.gd
 var _vendors_ready := false      # the shops' reading ahead is done (vendors.warm, vendors.prime)
 var _shops_wanted := false       # a person of service came near once: that reading may begin
 var _crafters_wanted := false    # a craftsman came near once: his part (recipes, panels) may be read too
@@ -117,6 +119,7 @@ var stage: Control = null      # the IGC's stage world (10 M18)
 # and hands the others' objects over as they are made.
 const SaveGame = preload("res://viewer/save_game.gd")
 const Loot = preload("res://viewer/loot.gd")
+const GroundLoot = preload("res://viewer/ground_loot.gd")
 const SkillsScript = preload("res://viewer/skills.gd")
 const SkillTip = preload("res://viewer/ui_skill_tip.gd")
 var played_igcs := []          # the cutscenes played (effect group SNOs): a continued game does not play them again
@@ -851,6 +854,10 @@ func _opening() -> void:
 			talk.restore_log(log_before)
 	_step("talk screen")
 	_setup_things()
+	# the tutorials and what else is kept of the player's progress (player_progress.gd)
+	progress = load("res://viewer/player_progress.gd").new()
+	add_child(progress)
+	progress.setup(self)
 	# The loading picture stays over the bar's, the talks' and the panels' building (seconds in one
 	# frame) and goes two frames after it: a frame that follows a long one is told the whole of
 	# that time, and the menu's fade of its own loading screen (world_shown) would be over in it.
@@ -1141,6 +1148,14 @@ func _setup_things() -> void:
 	item_sound.clip_sound_of = func(): return view.get("clip_sound") if view != null else null
 	item_sound.fight_of = func(): return view.get("combat") if view != null else null
 	item_sound.setup(Game.storage, inventory, bag, null, loot)
+	if loot != null:
+		ground = GroundLoot.new()
+		add_child(ground)
+		ground.inventory = inventory
+		ground.item_sound = item_sound
+		ground.alone = bot != null
+		loot.ground = ground
+		ground.taken.connect(func(what): loot.given_items += 1; loot.dropped.emit(int(what.actor), 0, what.item))
 	inventory.socketed.connect(func(_thing, gem, put): item_sound.act(gem, "socket" if put else "unsocket"))
 	if dress_check != "":
 		InventoryLook.check_in_play(self, Game.storage, int(view.play_actor), inventory, items, Game.run, bag, dress_check)
@@ -2200,6 +2215,13 @@ func _process(_dt: float) -> void:
 	_world_watch(_dt)
 	_weather_turns(_dt)
 	_devices_tick(_dt)
+	if ground != null and view != null and is_instance_valid(view.get("ambient")) and view.get("combat") != null:
+		ground.ambient = view.ambient
+		ground.combat = view.combat
+		if ground.font == null and Game.worker_free() and bag != null and bag.get("dlg") != null:
+			ground.font = bag.dlg.font(bag.FONT)
+		view.ambient.ground = ground
+		ground.tick(_dt, view.get("hero"))
 	if vendors != null:
 		vendors.tick(_dt)   # the clock the shops' goods change by
 		# What the first shop reads (the list of items by type, the pools, a thing of each kind
@@ -3217,6 +3239,8 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and not _left:
 		if loot != null:
 			loot.settle()        # what kills still have to leave goes into the last save
+			if ground != null and is_instance_valid(ground):
+				ground.take_all()
 		_devices_settle()
 		_autosave("quit")
 		_left = true
@@ -3226,6 +3250,8 @@ func _exit_tree() -> void:
 	if not _left:
 		if loot != null:
 			loot.settle()
+			if ground != null and is_instance_valid(ground):
+				ground.take_all()
 		_devices_settle()
 		_autosave("leaving")   # to the menu, or the run ends
 	SaveGame.close()
@@ -3675,7 +3701,8 @@ func _shots_every(every: float, folder: String) -> void:
 		n[0] += 1
 		# made small and written beside the game: done here each picture held it for 200 to 450 ms
 		Pool.let_run(func():
-			img.resize(img.get_width() / 2, img.get_height() / 2)
+			if not OS.get_cmdline_user_args().has("--shots-whole"):
+				img.resize(img.get_width() / 2, img.get_height() / 2)
 			img.save_png(path), "a picture for a check")
 		Game.part("a picture for a check", tp))
 
@@ -4146,6 +4173,7 @@ func _on_groups_wanted(groups: Array, waves: bool, again := false) -> void:
 	v.spawn_need = int((who.asks if who.asks != null else who).waves_need)
 	# a small quest's waves end with its own phase (848427, phase 5: ten ghosts, then those left are to fall)
 	var going := Callable()
+	var asker: WeakRef = weakref(who.asks) if who.asks != null else null
 	if who.asks != null:
 		var small: WeakRef = weakref(who.asks)
 		var its := int(who.asks.current)
@@ -4158,6 +4186,8 @@ func _on_groups_wanted(groups: Array, waves: bool, again := false) -> void:
 						return
 					who.things_placed(made)
 					who.monster_placed()
+					if asker != null and asker.get_ref() != null:
+						asker.get_ref().groups_placed()
 					if (made as Array).is_empty() and not waves:
 						who.groups_missing(groups), waves, going):
 			return
@@ -4527,6 +4557,12 @@ func _way_wanted_since(w: int) -> bool:
 	return w > 0 and w == runner.world_ahead() and w != _ahead_first
 
 
+# OURS: whether a blow, a dodge or a foe he runs at has brought the hero where he is, not the wish to leave.
+func _in_the_fray() -> bool:
+	var h = view.hero
+	return float(h.evading) > 0.0 or float(h.attacking) > 0.0 or h.attack_target != null
+
+
 # OURS: whether the hero only goes past a way into another world: his own way leads on, and ends out of its reach.
 func _passes_by(at: Vector3) -> bool:
 	var h = view.hero
@@ -4536,6 +4572,19 @@ func _passes_by(at: Vector3) -> bool:
 # Each WORLD_TICK: the level areas the hero stands in (the tiles' MarkerLevelAreaVolumeData
 # volumes and the scenes' own area grids, area_sound.gd area_at) are told to the quest when they
 # change (events 50 and 72), and a way out the hero walks into is taken.
+# The reach of the ways near `p` whose own place nobody can stand at: to the nearest one where one can. OURS.
+static func _fit_ways(ways: Array, p: Vector3) -> void:
+	for way in ways:
+		if not way.has("fitted") and p.distance_to(way.position) < 8.0:
+			way["fitted"] = true
+			var stand = Game.storage.nav_stand(way.position, 8)
+			if stand != null:
+				var need: float = (stand as Vector3).distance_to(way.position) + 0.6
+				if need > float(way.radius):
+					print("prologue: the way out at %s is reached from %.1f m" % [(way.position as Vector3).snapped(Vector3.ONE * 0.1), need])
+					way.radius = need
+
+
 func _world_watch(dt: float) -> void:
 	_world_wait -= dt
 	if _world_wait > 0.0 or _changing or runner == null or not is_instance_valid(runner) or int(runner.current) < 0 and tiles.is_empty():
@@ -4575,6 +4624,7 @@ func _world_watch(dt: float) -> void:
 		var ways: Array = _portals_round()
 		if not view.hero.interacted.is_connected(_on_inner_portal):
 			view.hero.interacted.connect(_on_inner_portal)
+		_fit_ways(ways, p)      # (into the hermitage of 1897953, whose marker stands in the rock: 2.2 m from where the walk ends)
 		var way: Dictionary = Gates.portal_at(ways, p, func(c: int): return Game.storage.condition_holds(c))
 		if way.is_empty() and runner.world_ahead() > 0:   # OURS: the way the phase leads to is open to him whatever its layer says
 			way = Gates.portal_at(ways.filter(func(g): return int(g.world) == runner.world_ahead()), p, func(_c): return true)
@@ -4583,6 +4633,8 @@ func _world_watch(dt: float) -> void:
 		elif _inner_end(way) != Vector3.INF:
 			if _way_out_armed and not runner.waits_for_use("%d:%d" % [int(way.get("set", -1)), int(way.get("id", -1))]):
 				_through_inner(way, "walked into")
+		elif int(way.world) != runner.world_ahead() and _in_the_fray():
+			_way_out_armed = false   # (he takes it once he has been out of its reach and walks in)
 		elif int(way.world) != runner.world_ahead() and _passes_by(way.position):
 			pass
 		elif (_way_out_armed or _way_wanted_since(int(way.world))) and int(way.world) != int(plan.get("world", -1)):
@@ -4603,15 +4655,7 @@ func _world_watch(dt: float) -> void:
 		return
 	# OURS: one that stands where nobody can (in the thickness of a gate: the Orbei Monastery's) is reached from the nearest
 	# place one can stand at
-	for way in tiles.portals:
-		if not way.has("fitted") and p.distance_to(way.position) < 8.0:
-			way["fitted"] = true
-			var stand = Game.storage.nav_stand(way.position, 8)
-			if stand != null:
-				var need: float = (stand as Vector3).distance_to(way.position) + 0.6
-				if need > float(way.radius):
-					print("prologue: the way out at %s is reached from %.1f m" % [(way.position as Vector3).snapped(Vector3.ONE * 0.1), need])
-					way.radius = need
+	_fit_ways(tiles.portals, p)
 	if not view.hero.interacted.is_connected(_on_inner_portal):
 		view.hero.interacted.connect(_on_inner_portal)
 	var g: Dictionary = Gates.portal_at(tiles.portals, p, func(c: int): return Game.storage.condition_holds(c))
