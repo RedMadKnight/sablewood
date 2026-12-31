@@ -741,6 +741,7 @@
 	"sound.voice_language_lead": {"value": 1.5, "min": 1, "max": 10, "step": 0.1, "text": "Głos kwestii: ile razy więcej zgodnych kwestii musi mieć zwycięski wpis języka niż następny."},
 	"sound.voice_language_bank_most": {"value": 24, "min": 1, "max": 500, "step": 1, "text": "Głos kwestii: przy ustalaniu języka pomijane są banki z większą liczbą nagrań."},
 	"talks.offer_refresh_seconds": {"value": 2.0, "min": 0.1, "max": 60, "step": 0.1, "text": "Rozmowy: co ile sekund na nowo sprawdzane jest, które rozmowy osoby są dostępne (poza zmianą etapu zadania, która odświeża od razu)."},
+	"quests.side_spawn_wait": {"value": 40.0, "min": 0, "max": 120, "step": 1, "text": "Małe misje: najwyżej ile sekund koniec walki czeka na wrogów, których gra dopiero wystawia."},
 	"quests.side_messages": {"value": true, "text": "Małe misje: czy zastępczo wysyłać komunikaty, które w grze wysyła serwer."},
 	"followers.on": {"value": true, "text": "Towarzysze: czy osoby, które plik zadania wymienia jako idące z bohaterem, chodzą za nim."},
 	"followers.near": {"value": 4.0, "min": 2, "max": 20, "step": 0.5, "text": "Towarzysze: z ilu metrów od bohatera ruszają za nim."},

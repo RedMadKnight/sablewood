@@ -879,3 +879,7 @@ A cauldron, a wagon, a pillar or a blocker with `ptMonsterData[0].fConvertsDamag
 - **A crash of Godot 4.7.2.** An animation taken out of a player that is still blending from it crashes the program; `hero.gd` `_drop_clips` stops the player first.
 
 Rules `fight.skills_move` and `fight.skill_phases` put it all off. The check is `viewer/checks/check_hero_moves.gd` (with `ground`: also on a piece of the open world's grid). Not seen in the game: how the stretched clips look, how long the game's own leap takes, where its blow lands.
+
+## Spawners that name a family
+
+`ptGizmoData[0].eSpawnType` of a spawner's actor: 0 with `snoSpawnActor`, 2 with `snoSpawnEncounter` (its `snoSymbol` is the actor), 3 with `snoPopulation` (`DRLG_Spawner_*_Family_Population`, `*_Family_Ambush`). No record of the number a population names was found among the client's files. OURS (`combat.gd` kin_of): the family told by the spawner's name, by `viewer/population.json`, a draw for each monster.

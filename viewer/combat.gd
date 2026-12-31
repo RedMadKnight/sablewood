@@ -993,6 +993,7 @@ func placements(set_record: Dictionary, spawners_only := false) -> Dictionary:
 				inst = sp[0]
 		var prox: Array = inst.get("ptProxData", [])
 		entry["actor"] = puts
+		entry["of"] = kind.get("of", [])      # a family's: each one that comes out is one of these
 		entry["radius"] = float(prox[0].get("flRadius", 0.0)) if not prox.is_empty() and prox[0] is Dictionary else 0.0
 		entry["trigger"] = int(inst.get("eSpawnTriggerType", 0))
 		entry["summon_key"] = String(inst.snoPowerSummoned.get("name", "")) if inst.get("snoPowerSummoned") is Dictionary else ""
@@ -1016,6 +1017,41 @@ func placements(set_record: Dictionary, spawners_only := false) -> Dictionary:
 	return out
 
 
+# A spawner of eSpawnType 3 names no actor but a population (snoPopulation; 312788 for "DRLG_Spawner_Lacuni_Family_Population"),
+# and no group of the client's files has a record of that number: what it is made of the game's server knows. OURS: the family
+# its own name tells, as population.json has it for the world's monsters. Nobody came out of these before.
+const SPAWNS_FAMILY := 3
+const KIN_TABLE := "res://viewer/population.json"
+static var _kin := {}      # family -> [actor, ...], one as often as it weighs
+
+static func kin_of(st, spawner: String) -> Array:
+	if _kin.is_empty():
+		var t = JSON.parse_string(FileAccess.get_file_as_string(KIN_TABLE))
+		var families: Dictionary = t.get("families", {}) if t is Dictionary else {}
+		var ids := {}
+		for f in families.values():
+			for a in f:
+				ids[String(a)] = -1
+		for e in st.toc_entries(1):
+			if ids.has(String(e.name)):
+				ids[String(e.name)] = int(e.id)
+		var all := {}
+		for f in families:
+			var bag := []
+			for a in families[f]:
+				for i in int(families[f][a]) if int(ids[String(a)]) > 0 else 0:
+					bag.append(int(ids[String(a)]))
+			if not bag.is_empty():
+				all[String(f)] = bag
+		_kin = all
+	var its := spawner.to_lower()
+	var best := ""
+	for f: String in _kin:
+		if f.length() > best.length() and its.contains(f):
+			best = f
+	return _kin.get(best, [])
+
+
 # What a spawner's actor puts out: {"puts", "inst" (tInstanceData, for a marker without its own)}, {} for nothing. Read once for
 # a kind: the same few stand hundreds of times in a world's layers.
 var _spawner_kinds := {}
@@ -1033,6 +1069,10 @@ func _spawner_kind(actor: int) -> Dictionary:
 			puts = _sno(Records.of(storage, _sno(g[0].get("snoSpawnEncounter"))).get("snoSymbol"))
 		if puts > 0:
 			out = {"puts": puts, "inst": g[0].get("tInstanceData", {})}
+		elif int(g[0].get("eSpawnType", 0)) == SPAWNS_FAMILY:
+			var of := kin_of(storage, String(storage.sno_info(actor).get("name", "")))
+			if not of.is_empty():
+				out = {"puts": of[0], "of": of, "inst": g[0].get("tInstanceData", {})}
 	if not gd.is_empty():      # (one not read this time is asked again)
 		_spawner_kinds[actor] = out
 	return out

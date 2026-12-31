@@ -2047,6 +2047,18 @@ func _hand_items() -> void:
 					print("quest: item %d (%s) %s" % [sno, String(inst.get("name", "?")), "taken" if left == 0 else "could not be taken"])
 
 
+## Whether a set of the phase waits for small quest `id` and for an item both: the key of 1478607, phase 322, which the last foe of
+## the ambush 1903544 has (its spawner, 1903533:6, names a treasure class of its own, 1914805).
+func item_of_small(id: int) -> bool:
+	return phases.has(current) and phases[current].get("arCallbackSets", []).any(func(cs):
+		var types := {}
+		for cb in cs.get("arCallbacks", []):
+			var type := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
+			if type != 41 or cb.tScriptMessageMap.get("arEventFilters", []).any(func(f): return f.get("pMessageFilter", []).any(func(pf): return pf is Dictionary and _sno(pf.get("snoQuest")) == id)):
+				types[type] = true
+		return types.has(41) and ITEM_HAD.any(func(t): return types.has(t)))
+
+
 func _has_item(sno: int) -> bool:
 	return inventory.TABS.any(func(tab): return inventory.cells(tab).any(func(c): return c is Dictionary and int(c.get("sno", 0)) == sno))
 
@@ -2680,8 +2692,14 @@ func groups_missing(groups: Array) -> void:
 # A kill (0, 2) of an actor group's, or the fall of a whole one (45): when none of it stands, the spawners whose monsters
 # belong to it (SpawnerGizmoData.arActorGroups) are asked for, once a phase. In the game its server scripts start them.
 # `waves`: so many of it are to be killed, more than one lot (30 in the Condemned Mines): they come until the phase ends.
+# With `in_turns` (a small quest) of the groups whose falls are shown in place of one and the same message (unk_9c1ea4f) only the
+# first that has not fallen: the ambush 1903544 has three, whose spawners start disabled and are switched on group by group.
+# HYPOTHESIS: they are its waves, in the order of the record.
+var in_turns := false
+
 func _want_groups(uid: int, amb) -> void:
 	var want := []
+	var turned := {}
 	var falls := false
 	waves_need = 1
 	for cs in phases[uid].get("arCallbackSets", []):
@@ -2689,6 +2707,11 @@ func _want_groups(uid: int, amb) -> void:
 			var mm: Dictionary = cb.get("tScriptMessageMap", {})
 			if not (int(mm.get("eEventType", -1)) in [0, 2, 45, 46]) or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
 				continue
+			var told := int(cb.get("unk_9c1ea4f", 0))
+			if in_turns and told > 0 and int(mm.eEventType) in GROUP_FELL:
+				if turned.has(told):
+					continue
+				turned[told] = true
 			for f in mm.get("arEventFilters", []):
 				for pf in f.get("pMessageFilter", []):
 					if pf is Dictionary and pf.has("gbidActorGroup") and pf.gbidActorGroup != null and not (pf.gbidActorGroup in want) and not _monsters_asked.has("%d:%s" % [uid, pf.gbidActorGroup]):

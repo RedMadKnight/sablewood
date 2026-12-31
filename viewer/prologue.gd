@@ -4146,6 +4146,7 @@ func _on_groups_wanted(groups: Array, waves: bool, again := false) -> void:
 	v.spawn_need = int((who.asks if who.asks != null else who).waves_need)
 	# a small quest's waves end with its own phase (848427, phase 5: ten ghosts, then those left are to fall)
 	var going := Callable()
+	var asker: WeakRef = weakref(who.asks) if who.asks != null else null
 	if who.asks != null:
 		var small: WeakRef = weakref(who.asks)
 		var its := int(who.asks.current)
@@ -4158,6 +4159,8 @@ func _on_groups_wanted(groups: Array, waves: bool, again := false) -> void:
 						return
 					who.things_placed(made)
 					who.monster_placed()
+					if asker != null and asker.get_ref() != null:
+						asker.get_ref().groups_placed()
 					if (made as Array).is_empty() and not waves:
 						who.groups_missing(groups), waves, going):
 			return

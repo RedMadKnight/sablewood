@@ -6698,6 +6698,9 @@ func _spawner_actors(sets: Array) -> Array:
 		for sp in fight.placements(Records.of(Game.storage, int(ms)), true).spawners:
 			if int(sp.actor) > 0 and not (int(sp.actor) in out):
 				out.append(int(sp.actor))
+			for a in sp.get("of", []):
+				if not (int(a) in out):
+					out.append(int(a))
 	return out
 
 
@@ -6983,7 +6986,7 @@ func _a_lot(sp: Dictionary, n: int, id: int, there := []) -> Array:
 	# OURS: one of that very kind whom a marker puts on the spawner's own place is the one it puts out (the demons' commander of
 	# 764964, markers 2240 and 338: there were two of him, and the one who had to fall was found by chance)
 	for a: Dictionary in (ambient.actors if ambient != null else []):
-		if n > 0 and int(a.get("actor", -1)) == int(sp.actor) and not a.has("spawner") and not a.get("dead", false) and is_instance_valid(a.get("node")) and a.get("home") is Vector3 \
+		if n > 0 and (int(a.get("actor", -1)) == int(sp.actor) or int(a.get("actor", -1)) in sp.get("of", [])) and not a.has("spawner") and not a.get("dead", false) and is_instance_valid(a.get("node")) and a.get("home") is Vector3 \
 				and (sp.places as Array).any(func(t): return (t as Transform3D).origin.distance_to(a.home) < 0.5):
 			a["groups"] = sp.spawn_groups
 			a["spawner"] = id
@@ -7011,7 +7014,8 @@ func _a_lot(sp: Dictionary, n: int, id: int, there := []) -> Array:
 			var free = in_walk_of(hero.position, on)
 			if free != null:
 				on = free
-		out.append({"actor": int(sp.actor), "position": on, "rotation": t.basis.get_rotation_quaternion(), "groups": sp.spawn_groups, "spawner": id, "marker": [int(sp.get("set", -1)), int(sp.id)]}.merged(sp.get("said", {})))
+		var kin: Array = sp.get("of", [])
+		out.append({"actor": int(sp.actor) if kin.is_empty() else int(kin.pick_random()), "position": on, "rotation": t.basis.get_rotation_quaternion(), "groups": sp.spawn_groups, "spawner": id, "marker": [int(sp.get("set", -1)), int(sp.id)]}.merged(sp.get("said", {})))
 	return out
 
 
