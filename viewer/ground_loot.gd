@@ -11,11 +11,15 @@
 #   GlobalData flItemCylinderRadius, flItemCylinderHeight                     what a click on it hits
 # HYPOTHESIS: snoEffects' places are the item's tiers (their names: _switch, _sacred, _ancestral): 0 plain, 2 ancestral.
 # OURS: the height of the flight's arc (loot.arc), the place it falls to (monster_casts.gd _spot), how long it lies
-# (loot.lies, 0: till taken), the name over it, and that a bot takes what lies about by itself. Gold goes to the purse at once.
+# (loot.lies, 0: till taken), the name over it, and that a bot takes what lies about by itself.
+#     arFlippyDefaultParticleSystems[quality]   what trails it as it flies, where its actor names nothing of its own (snoLootFlippyParticle)
+#     ...snoDefaultGreaterAffixLandSoundEffect, snoMythicGreaterAffixLandSoundEffect   the sound as one with a greater affix lands
+# Gold and the other currencies lie in heaps by the amount and are taken by walking near: ground_currency.gd.
 extends Node3D
 
 const Rules = preload("res://viewer/rules.gd")
 const AreaSound = preload("res://viewer/area_sound.gd")
+const Currency = preload("res://viewer/ground_currency.gd")
 
 const FLIPPY := 1880866
 const GLOBALS := 1360
@@ -23,7 +27,7 @@ const UNIQUE := 4      # items.gd QUALITY_…
 const MYTHIC := 5
 const SET := 6
 
-signal taken(thing: Dictionary)      # {item, gold, actor}
+signal taken(thing: Dictionary)      # {item, gold, actor}; of a currency besides {currency, amount}
 
 var inventory = null
 var ambient = null
@@ -55,7 +59,10 @@ static func read(st) -> Dictionary:
 	var its: Dictionary = of.get("tItemConfiguration", {})
 	var row := func(b) -> Array: return (b.get("snoEffects", []) as Array).map(_sno) if b is Dictionary else []
 	var out := {"hang": of.get("arFlippyHangTime", []), "beams": (its.get("tLootBeams", []) as Array).map(row), "lands": (its.get("snoLandSoundEffects", []) as Array).map(_sno),
-		"takes": (its.get("snoPickupEffects", []) as Array).map(_sno), "radius": 0.5, "height": 0.4}
+		"takes": (its.get("snoPickupEffects", []) as Array).map(_sno), "radius": 0.5, "height": 0.4,
+		"trails": (of.get("arFlippyDefaultParticleSystems", []) as Array).map(_sno), "greater": _sno(its.get("snoDefaultGreaterAffixLandSoundEffect")),
+		"greater_mythic": _sno(its.get("snoMythicGreaterAffixLandSoundEffect")), "currencies": Currency.read(st),
+		"currency_takes": ((of.get("tCurrencyConfiguration", {}) as Dictionary).get("snoPickupEffects", []) as Array).map(_sno)}
 	for k in [[UNIQUE, "Unique"], [SET, "Set"]]:
 		out["beam%d" % k[0]] = row.call(its.get("t%sLootBeam" % k[1]))
 	out["beam%d" % MYTHIC] = [_sno(its.get("tMythicLootBeam"))]
@@ -79,6 +86,18 @@ static func of_quality(data: Dictionary, quality: int, tier: int) -> Dictionary:
 		"land": int(data.lands[quality]) if plain and quality < (data.lands as Array).size() else -1 if plain else int(data["land%d" % quality]),
 		"take": int(data.takes[quality]) if plain and quality < (data.takes as Array).size() else -1 if plain else int(data["take%d" % quality]),
 		"hang": float(data.hang[mini(quality, (data.hang as Array).size() - 1)]) if not (data.hang as Array).is_empty() else 0.0}
+
+
+## The sound of the greater affixes of an item that lands, -1 when it has none.
+static func greater_sound(data: Dictionary, item: Dictionary) -> int:
+	if not (item.get("affixes", []) as Array).any(func(x): return x is Dictionary and bool(x.get("is_greater_affix", false))):
+		return -1
+	return int(data.get("greater_mythic" if int(item.get("quality", 0)) == MYTHIC else "greater", -1))
+
+
+## A heap of a currency falls beside `from`. false: nothing can lie here (the caller gives it at once).
+func put_currency(currency: int, amount: int, by: int, from: Vector3) -> bool:
+	return amount > 0 and put({"currency": currency, "amount": amount, "quality": 0, "name": ""}, by, from)
 
 
 ## The item falls beside `from`, a place in ambient's frame. false: nothing can lie here (the caller gives it at once).
@@ -105,6 +124,8 @@ func _ask() -> void:
 	var want := []
 	for a in _lie:
 		var sno := int(a.fallen.get("sno", 0))
+		if not a.fallen.has("sno"):
+			continue
 		if not a.worn and not _models.has(sno) and not want.has(sno):
 			want.append(sno)
 	if want.is_empty() and not _data.is_empty():
@@ -117,10 +138,16 @@ func _ask() -> void:
 			var fight = load("res://viewer/combat.gd").new(game.storage)
 			var thrown = load("res://viewer/thrown.gd")
 			for sno in want:
-				var act := _sno(fight._rec(sno).get("snoActor"))
-				out.models[sno] = thrown._read_one(view, game, fight, {"actor": act, "look": 0}, l, tex) if act > 0 else {}
+				var says := Currency.of_item(game.storage, sno)
+				var one := func(act: int, look: int) -> Dictionary: return thrown._read_one(view, game, fight, {"actor": act, "look": look}, l, tex) if act > 0 else {}
+				out.models[sno] = one.call(says.actor, 0)
+				out.models[sno]["says"] = says
+				if says.flying > 0:
+					out.models[sno]["flying"] = one.call(says.flying, 0)
+				if says.still != 0:
+					out.models[sno]["still"] = one.call(says.actor, says.still)
 			if first and not (out.data as Dictionary).is_empty():
-				for id in (out.data.lands as Array) + [out.data["land%d" % UNIQUE], out.data["land%d" % SET], out.data["land%d" % MYTHIC]]:
+				for id in (out.data.lands as Array) + [out.data["land%d" % UNIQUE], out.data["land%d" % SET], out.data["land%d" % MYTHIC], out.data.greater, out.data.greater_mythic]:
 					var got: Array = AreaSound.read_shot(game.storage, int(id))
 					if got[0] != null:
 						out.streams[int(id)] = got[0]
@@ -137,12 +164,20 @@ func _ask() -> void:
 ## Those that lie, as state_looks.gd shows them.
 func bodies() -> Array:
 	var most := Rules.whole("loot.beams_most", 10)
-	return (_lie.filter(func(a): return a.down and a.on.has("shows")).slice(-most) + _gone).map(func(a): return [a.on, a.node, -1, false, 0.3])
+	var seen := _lie.filter(func(a): return a.on.has("shows"))
+	var things_first := seen.filter(func(a): return not a.fallen.has("currency")).slice(-most)
+	var heaps := seen.filter(func(a): return a.fallen.has("currency"))
+	return (_gone + things_first + heaps.slice(-maxi(0, most - things_first.size())) if things_first.size() < most else _gone + things_first).map(func(a): return [a.on, a.node, -1, false, 0.3])
 
 
 ## What a click may take (ambient.gd extra_things).
 func things() -> Array:
-	return _lie.filter(func(a): return a.down and is_instance_valid(a.node))
+	return _lie.filter(func(a): return a.down and is_instance_valid(a.node) and not _by_itself(a))
+
+
+# Whether it is taken by walking near alone (bIsAutoPickup).
+func _by_itself(a: Dictionary) -> bool:
+	return a.fallen.has("currency") and bool(_data.get("currencies", {}).get(int(a.fallen.currency), {}).get("auto", true))
 
 
 func tick(dt: float, hero) -> void:
@@ -152,23 +187,48 @@ func tick(dt: float, hero) -> void:
 	for a in _lie:
 		if not is_instance_valid(a.node):
 			continue
+		if a.fallen.has("currency") and not a.fallen.has("sno") and not _data.is_empty():
+			a.fallen["sno"] = Currency.heap(_data.currencies, int(a.fallen.currency), int(a.fallen.amount))
 		var q := int(a.fallen.get("quality", 0))
 		var says := of_quality(_data, q, 2 if int(a.fallen.get("quality_modifier", 0)) == 2 else 0)
 		var sno := int(a.fallen.get("sno", 0))
-		if not a.worn and _models.has(sno):
+		var known: bool = _models.has(sno)
+		var its: Dictionary = _models.get(sno, {}).get("says", {})
+		if known and its.get("place", 0) == Currency.GOLD:
+			says = {"beam": -1, "land": -1, "take": -1, "hang": float(_data.hang[mini(Currency.GOLD, (_data.hang as Array).size() - 1)]) if not (_data.hang as Array).is_empty() else 0.5}
+		if a.fallen.has("currency") and not says.is_empty():
+			says.beam = -1      # (tCurrencyConfiguration.tLootBeams: none of them)
+		if not a.worn and known:
 			a.worn = true
-			_wear(a, _models[sno])
+			_wear(a, _models[sno].flying if not a.down and not (_models[sno].get("flying", {}) as Dictionary).is_empty() else _models[sno])
+			if not a.down:
+				var trails: Array = _data.get("trails", [])
+				var trail := int(its.get("trail", -1))
+				if trail <= 0 and not trails.is_empty():
+					trail = int(trails[clampi(int(its.get("place", 0)) if a.fallen.has("currency") else q, 0, trails.size() - 1)])
+				if trail > 0:
+					a.on["shows"] = {"fx%d" % trail: {"left": INF, "clip": false}}
 		a.t += dt
 		if a.down:
+			a["lay"] = float(a.get("lay", 0.0)) + dt
+			if known and not a.has("still") and int(its.get("still", 0)) != 0 and float(a.lay) >= float(its.still_after):
+				a["still"] = true
+				_wear(a, _models[sno].get("still", {}))
 			continue
 		var hang := maxf(0.05, float(says.get("hang", 0.5)))
 		var part := clampf(float(a.t) / hang, 0.0, 1.0)
 		(a.node as Node3D).position = (a.from as Vector3).lerp(a.to, part) + Vector3(0, 0, sin(part * PI) * Rules.num("loot.arc", 1.2))
 		if part >= 1.0 and not says.is_empty():
 			a.down = true
+			a.on.erase("shows")
+			if known and _models[sno].has("flying"):
+				_wear(a, _models[sno])
 			if int(says.beam) > 0:
 				a.on["shows"] = {"fx%d" % int(says.beam): {"left": INF, "clip": false}}
+			elif a.fallen.has("currency") and int(its.get("actor", -1)) > 0:      # its own record's glow and what it does to the grass
+				a.on["shows"] = {"fx%d" % int(its.actor): {"left": INF, "clip": false}}
 			_sound(int(says.land), a.to)
+			_sound(greater_sound(_data, a.fallen), a.to)
 			if item_sound != null and is_instance_valid(item_sound):
 				item_sound.act(a.fallen, "land")
 			_name(a)
@@ -178,8 +238,8 @@ func tick(dt: float, hero) -> void:
 			(g.node as Node).queue_free()
 	_gone = _gone.filter(func(g): return float(g.left) > 0.0 and is_instance_valid(g.node))
 	for a in _lie:      # (its world was left with it: OURS, it is in the bag then)
-		if not is_instance_valid(a.node) and inventory != null:
-			inventory.add(a.fallen)
+		if not is_instance_valid(a.node):
+			_keep(a)
 	_lie = _lie.filter(func(a): return is_instance_valid(a.node))
 	if hero is Node3D and is_instance_valid(hero):
 		var near: float = Rules.num("loot.bot_takes", 30.0) if alone else Rules.num("loot.walk_over", 0.0)
@@ -187,21 +247,58 @@ func tick(dt: float, hero) -> void:
 			for a in things():
 				if float(a.t) > 5.0 and (a.node as Node3D).position.distance_to((hero as Node3D).position) <= near:
 					take(a)
+		var reach := near if alone else currency_reach(hero)
+		for a in _lie.duplicate():
+			if a.down and _by_itself(a) and (a.node as Node3D).position.distance_to((hero as Node3D).position) <= reach:
+				take(a)
+
+
+## From how far the hero takes a currency up by walking near it, m; -1: he does not (the attribute No_AutoPickup).
+func currency_reach(hero) -> float:
+	var out: float = Rules.num("loot.currency_reach", 2.5)
+	var stats = combat.get("stats") if combat != null else null
+	if stats != null:
+		var level := int(hero.get("level")) if hero.get("level") != null else 1
+		if float(stats._number("No_AutoPickup", level)) > 0.0:
+			return -1.0
+		out += float(stats._number("Gold_PickUp_Radius", level))
+	return out
+
+
+# Into the bag, or a currency to the purse. Whether there was room.
+func _keep(a: Dictionary) -> bool:
+	if inventory == null:
+		return true
+	if a.fallen.has("currency"):
+		inventory.add_currency(int(a.fallen.currency), int(a.fallen.amount))
+		return true
+	return int(inventory.add(a.fallen)) == 0
 
 
 func _wear(a: Dictionary, m: Dictionary) -> void:
 	if not (m.get("made") is PackedScene):
 		return
+	var old := (a.node as Node3D).get_node_or_null("Model")
+	if old != null:
+		old.name = "Gone"
+		old.queue_free()
 	var model := (m.made as PackedScene).instantiate() as Node3D
 	for c in model.get_children():      # (the GLB's Y-up turn undone, as thrown.gd _put)
 		if c is Node3D:
 			(c as Node3D).transform = Transform3D.IDENTITY
 	model.name = "Model"
 	(a.node as Node3D).add_child(model)
+	if m.has("anim"):      # (the coins' own motion, from their material)
+		var player := AnimationPlayer.new()
+		model.add_child(player)
+		var lib := AnimationLibrary.new()
+		lib.add_animation("fall", m.anim)
+		player.add_animation_library("", lib)
+		player.play("fall")
 
 
 func _name(a: Dictionary) -> void:
-	if not Rules.flag("loot.names", true):
+	if not Rules.flag("loot.names", true) or a.fallen.has("currency"):
 		return
 	var l := Label3D.new()
 	l.text = String(a.fallen.get("name", ""))
@@ -234,7 +331,7 @@ func _sound(id: int, at: Vector3) -> void:
 func take(a: Dictionary) -> bool:
 	if not a.has("fallen") or not _lie.any(func(o): return is_same(o, a)):
 		return false
-	if inventory != null and int(inventory.add(a.fallen)) != 0:
+	if not _keep(a):
 		if not a.has("no_room"):
 			a["no_room"] = true
 			print("loot: no room in the bag for %s" % String(a.fallen.get("name", "?")))
@@ -244,10 +341,22 @@ func take(a: Dictionary) -> bool:
 	a.on.erase("shows")
 	for c in (a.node as Node).get_children():
 		c.queue_free()
-	if int(says.get("take", -1)) > 0:
-		a.on["shows"] = {"fx%d" % int(says.take): {"left": INF, "clip": false}}
+	var takes := [int(says.get("take", -1))]
+	if a.fallen.has("currency"):
+		var its: Dictionary = _models.get(int(a.fallen.get("sno", 0)), {}).get("says", {})
+		var all: Array = _data.get("currency_takes", [])
+		takes = [int(all[int(its.get("place", 0))]) if int(its.get("place", 0)) < all.size() else -1] + (its.get("taken", []) as Array)
+		if item_sound != null and is_instance_valid(item_sound) and a.fallen.has("sno"):
+			item_sound.act(a.fallen, "pickup")
+	a.on["shows"] = {}
+	for id in takes:
+		if int(id) > 0:
+			a.on.shows["fx%d" % int(id)] = {"left": INF, "clip": false}
 	a["left"] = 2.0
 	_gone.append(a)
+	if a.fallen.has("currency"):
+		taken.emit({"item": {}, "gold": int(a.fallen.amount) if int(a.fallen.currency) == 0 else 0, "actor": int(a.by), "currency": int(a.fallen.currency), "amount": int(a.fallen.amount)})
+		return true
 	print("loot: takes %s" % String(a.fallen.get("name", "?")))
 	taken.emit({"item": a.fallen, "gold": 0, "actor": int(a.by)})
 	return true
@@ -258,6 +367,6 @@ func take_all() -> void:
 	for a in _lie.duplicate():
 		if is_instance_valid(a.node):
 			take(a)
-		elif inventory != null:
-			inventory.add(a.fallen)
+		else:
+			_keep(a)
 	_lie.clear()

@@ -9,8 +9,8 @@
 #     weights, made at his level by items.roll);
 #   - nothing from one whose record names no treasure class (combat.gd gives: walls, barricades), nor from one a monster called;
 #   - a healing charge: loot.potion_chance of the kills (the game drops potion charges too);
-#   - where it goes: gold straight into the purse (the game picks gold up when the hero walks
-#     over it); the thing straight into the bag when there is room, and it is lost when there is
+#   - where it goes: gold lies in a heap till the hero walks by (ground_loot.gd; without `ground` or by the rule
+#     loot.gold_to_purse straight into the purse); the thing straight into the bag when there is room, and it is lost when there is
 #     none. With `ground` (ground_loot.gd) the thing lies where the kill was, in its beam, till the hero takes it.
 # The draws come from one generator seeded by the game in play, so a save does not repeat them.
 #
@@ -210,10 +210,13 @@ func _hand(kill: Dictionary, left: Dictionary) -> void:
 	var gold := int(left.get("gold", 0))
 	var item: Dictionary = left.get("item", {})
 	var gem: Dictionary = left.get("gem", {})
-	if gold > 0:
-		if inventory != null:
-			inventory.add_currency(inventory.CURRENCY_GOLD, gold)
-		given_gold += gold
+	given_gold += gold
+	if gold > 0 and ground != null and is_instance_valid(ground) and kill.has("at") and not Rules.flag("loot.gold_to_purse", false) \
+			and ground.put_currency(0, gold, actor, kill.at):
+		print("loot: %d leaves %d gold on the ground" % [actor, gold])
+		gold = 0
+	if gold > 0 and inventory != null:
+		inventory.add_currency(inventory.CURRENCY_GOLD, gold)
 	# (once taken it is told of: prologue.gd passes ground_loot.gd's `taken` on as `dropped`)
 	var lies := ground != null and is_instance_valid(ground) and kill.has("at") and not Rules.flag("loot.items_to_bag", false)
 	if lies and not item.is_empty() and ground.put(item, actor, kill.at):

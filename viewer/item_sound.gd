@@ -171,7 +171,8 @@ func add_shop(shop) -> void:
 var _gold = null
 func _loot(loot, gold: int, item) -> void:
 	var things := []
-	if gold > 0 and not WwiseMusic.storage_busy():
+	# (gold from the ground was heard as it fell and as it was taken: ground_loot.gd)
+	if gold > 0 and (loot.get("ground") == null or Rules.flag("loot.gold_to_purse", false)) and not WwiseMusic.storage_busy():
 		if _gold == null:
 			_gold = {}
 			var items = loot.get("items")

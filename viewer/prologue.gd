@@ -1155,7 +1155,7 @@ func _setup_things() -> void:
 		ground.item_sound = item_sound
 		ground.alone = bot != null
 		loot.ground = ground
-		ground.taken.connect(func(what): loot.given_items += 1; loot.dropped.emit(int(what.actor), 0, what.item))
+		ground.taken.connect(func(what): loot.given_items += int(not what.has("currency")); loot.dropped.emit(int(what.actor), int(what.gold), what.item))
 	inventory.socketed.connect(func(_thing, gem, put): item_sound.act(gem, "socket" if put else "unsocket"))
 	if dress_check != "":
 		InventoryLook.check_in_play(self, Game.storage, int(view.play_actor), inventory, items, Game.run, bag, dress_check)
