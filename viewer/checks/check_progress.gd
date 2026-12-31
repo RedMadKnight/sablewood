@@ -12,6 +12,7 @@ class Fight extends RefCounted:
 	signal hero_revived
 	signal levelled(level)
 	signal paragon_levelled(level)
+	signal told(event, use, a)
 	func monster(actor: int) -> Dictionary:
 		return {"actor": actor, "family": 7} if actor == 5 else {}
 
@@ -128,7 +129,10 @@ func _ready() -> void:
 	play.view.hero.life = 20.0
 	_look(p)
 	_say(_had("life_low"), "his life is low")
+	play.view.combat.told.emit("crit", {"power": 77}, {})
+	play.view.combat.told.emit("kill", {"power": 77, "damage_type": 1}, {})
 	play.view.combat.killed.emit({"actor": 5, "rarity": 2, "level": 3})
+	_say(told.filter(func(e): return e[0] == "killed")[0][1].by == {"power": 77, "damage_type": 1, "crit": true}, "the blow that felled it is told")
 	play.view.combat.killed.emit({"actor": 6})
 	_say(_had("killed") and _had("broke"), "a foe killed and a thing broken are told apart")
 	play.inventory.currency_changed.emit(0, 140)
@@ -145,5 +149,11 @@ func _ready() -> void:
 	_look(p)
 	play.view.combat.levelled.emit(2)
 	_say(told.filter(func(e): return e[0] == "level").size() == 1, "the new world's fight is listened to")
+	_say(not p._uncounted.is_empty(), "%d happenings wait for the achievements' records" % p._uncounted.size())
+	p.take_achievements(p.Achievements.read(s))
+	_say(p.counting and p._uncounted.is_empty(), "the achievements are read and what waited is counted")
+	var first = p.achievements.all.keys().filter(func(i): return p.achievements.all[i].rewards.any(func(w): return w.kind == "title"))[0]
+	p.achievements._earn(first)
+	_say(not p.rewards.of("title").is_empty(), "a title earned is the account's")
 	print("check_progress: %d ok, %d failed" % [passed, failed])
 	get_tree().quit(1 if failed > 0 else 0)

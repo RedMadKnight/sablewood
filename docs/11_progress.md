@@ -28,3 +28,34 @@ Texts: the string list `Tutorial_<name>`: `title`; `simple_instruction` for a ti
 **Saved:** `tutorials` (the hero's: record → times seen) and `tutorials_seen` (the account's).
 
 **Check:** `viewer/checks/check_tutorials.gd`, `viewer/checks/check_progress.tscn`.
+
+## PR2. Achievements (group 99) and challenges (group 114)
+
+`viewer/achievements.gd` counts, `viewer/ui_achievements.gd` is the window (key `panel.key_achievements`, Y), `viewer/ui_notice.gd` the
+notice, `viewer/player_rewards.gd` what was given. Fed by `player_events.gd` through `player_progress.gd`. Check:
+`viewer/checks/check_achievements.gd`.
+
+**The tree.** ChallengeDefinition "Global" (910070): `arCategories` in two levels, names in the list `Challenge_Global`
+(`Challenge_Category_<dwID>`), 981 achievements; 579 more stand in no list and are asked for by event 200. The other 27 records of the group
+are the seasons' journeys and passes: not used.
+
+**A criterion.** `tAdvanceEvent` adds to its count until `uNecessaryQuantity`; `tStartEvent` opens an attempt of `uTimerDuration` seconds (0:
+until `tFailEvent` or the next start). `uOperand` is compared when `bUsesOperand` is 1. `arModifier`: all of `eOperandType` 0 and one of
+`eOperandType` 1 must hold. `uMinRequiredCriteria` criteria are enough, 0 means all.
+
+**HYPOTHESIS, from comparing records with their texts** (the files give no names to these numbers): the events and conditions listed in
+`achievements.gd`; achievement flags 2 (one count for all criteria), 4 (hidden), 16 (of hidden ones: no word to the player); criterion flags
+8 (not shown), 1 and 2 (filled in one attempt); platform bit 1 = here; category flag 4 = only what was earned is listed; `uPointsValue` 1 to 3
+are the pips on the picture; a scripted event `Hidden_Achiev_<quest>` is that quest's end.
+
+**OURS:** the count and the rewards are kept in the account's save (the game's server does it); rewards are given at once, not claimed; a
+dungeon is done when its boss falls (`achievements.boss_ends_dungeon`); a full set is eight places and a weapon; when an achievement is near.
+
+**What cannot be earned here.** A condition the game cannot answer does not hold, so nothing is counted by guess. Of 573 listed about half
+can be earned. The largest groups that cannot: fishing (event 21, 117 achievements), scripted events of the server (3002), effects on the hero
+(condition 107), keyed dungeons and their tiers (338, 314), legion and world events (708, 703), PvP (105), a whole region explored (418).
+
+**Fields not used.** `snoSupersedes`, `tAchievementTier`, `tBattlePassTrack`, `uLevel`, `uMinLevel`, `uMaxLevel`, `hSplashImage`: empty in all 981.
+`uFlags` 8, 32, 64 and category flag 2: meaning unknown (64 stands on the hardcore ones, which condition 315 already asks). The awards of PlayStation, Xbox, Steam and Ubisoft: ids of
+those shops. `gbidSeasonalRank`, `gbidSeasonalLaurel`, `tDisplayOnly` of a reward: empty in all; its `uFlags` (1, 2, 6 on 24 of 1094): meaning unknown. `eRuneRarity`, `eHealType`, `gbidChallengerRiftDivision`,
+`gbidDesignerVariable` of an event: their events are not told here. `dwNextID`: the editor's counter.

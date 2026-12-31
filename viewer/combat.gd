@@ -1289,6 +1289,7 @@ func meet_waiting() -> void:
 signal hero_died                                  # the hero's life ran out
 signal hero_revived                               # he stands again (_hero_rises)
 signal killed(a: Dictionary)                      # a monster died: for the quest's kill events
+signal told(event: String, use: Dictionary, a: Dictionary)   # an event of the fight (_tell), for player_events.gd
                                                   # (event type 0; filters snoActor,
                                                   # snoMonsterFamily, gbidActorGroup)
 
@@ -1631,6 +1632,7 @@ static func godmode() -> int:
 func _tell(event: String, basic := {}, state := {}, a := {}) -> void:
 	powers.happened(stats, event, basic, state, a)
 	runes.happened(self, event, basic, state)
+	told.emit(event, basic, a)
 	if hero != null and hero.has_method("give_resource"):
 		var given := HeroResource.at(stats, event, basic, state, int(hero.resource_type), float(hero.resource_max))
 		if event == "hit" and given > 0.0:

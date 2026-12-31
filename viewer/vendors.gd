@@ -1016,6 +1016,7 @@ func buy_back(index: int, inventory) -> String:
 
 ## A buying is told to whoever listens: the thing, whether it came back from the buy-back row,
 ## whether it was bought at the gambler's.
+var has_earned := Callable()          # (achievement) -> bool: player_progress.gd
 signal bought(results: Dictionary)
 func _bought(instance: Dictionary, was_buyback: bool, was_gamble: bool) -> void:
 	bought.emit({"instance": instance, "was_buyback": was_buyback, "was_gamble": was_gamble})
@@ -2629,7 +2630,7 @@ func _own_condition(c) -> int:
 		# OURS: a variable not set is worth 0 (Lootee_TalismanUnlocked 2326179: not equal 0)
 		r = 1 if _compares(0, int(c.get("eComparisonOp", 0)), int(c.get("nValue", 0))) else 0
 	elif t == "PlayerHasEarnedAchievementSubcondition":
-		r = 0                                                # OURS: no achievement is kept here
+		r = 1 if has_earned.is_valid() and bool(has_earned.call(_ref(c.get("snoAchievement")))) else 0      # (achievements.gd)
 	elif t == "PlayerTalentRankSubcondition":
 		r = 1 if _compares(Rules.whole("vendors.season_talent_rank", 0), int(c.get("eComparisonOp", 0)), int(c.get("dwTalentRank", 0))) else 0
 	else:
