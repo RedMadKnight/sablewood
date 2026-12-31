@@ -21,6 +21,7 @@ const HeightFogShader = preload("res://viewer/height_fog.gdshader")
 const Rules = preload("res://viewer/rules.gd")
 const DayGlow = preload("res://viewer/day_glow.gd")
 const Reading = preload("res://viewer/reading.gd")
+const Cloth = preload("res://viewer/cloth_modifier.gd")
 static var HEIGHT_FOG_FALLOFF: float = Rules.num("weather.height_fog_falloff", 100.0)   # ours (rule weather.height_fog_falloff): m over which the fog thins to 1/e (the weather has no such value)
 # Ours (tuned by eye on frames of the game's own cutscene, 2026-12-20): sun energy = 0.6 * intensity / 150
 # (rule weather.sun_energy_at_150).
@@ -309,7 +310,10 @@ static func _group_refs(v, group: int, out: Dictionary, p_storage) -> void:
 
 # The weather's own particles (play's weathers), whose records are read as they are made: not beside the worker's job.
 # False: they wait, the caller asks again once that job has ended.
+# Its wind blows on the cloths at once (cloth_modifier.gd); in a film's room, which has its own light, none does.
 static func particles(v, w: Dictionary) -> bool:
+	var room = v.get("world") if v != null else null
+	Cloth.blows = (room as Node3D).global_transform.basis * (w.get("wind", Vector3.ZERO) as Vector3) if float(w.get("tod", -1.0)) >= 0.0 and room is Node3D and is_instance_valid(room) and room.is_inside_tree() else Vector3.ZERO
 	if v == null or not v.has_method("weather_particles") or float(w.get("tod", -1.0)) < 0.0:
 		return true
 	if not Reading.may():

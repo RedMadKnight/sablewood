@@ -8,7 +8,7 @@
 #  - simulated particles are pushed out of the collision capsules on the bones (07 A10b);
 #  - the skeleton bones that follow particles are moved onto them and turned towards the
 #    particle's tangent neighbour, so the visible cloth, skinned to those bones, moves.
-# Not the game's solver: no bending clusters, planes or wind yet.
+# Not the game's solver: no bending clusters or planes yet.
 # The step is done by the native module (sw_pose.h) where the library has it: the script below took most of
 # what the skeletons cost in a frame. The script stays for an older library, and check_pose.gd compares the two.
 # The cloth of a model that is not shown rests, and starts anew from the pose when it is shown again.
@@ -22,6 +22,7 @@ var gravity := Vector3(0, 0, -9.8)  # skeleton space: the model's own axes, Z up
 var drag := 0.2                     # share of velocity lost per second (setup: by share())
 var lost := 0.2                     # the speed lost in a second, as a rate: flDampingFactor + flDragFactor
 var wind := 0.0                     # flWindFactor: how much the air takes hold of it
+static var blows := Vector3.ZERO    # the weather's wind, m/s in the engine's axes (weather.gd)
 var iterations := 4
 var stiffness := 1.0
 var actor_tracking := 1.0          # share of the skeleton's world move the free particles take
@@ -89,6 +90,14 @@ func share(air: float) -> float:
 	return minf(1.0 - exp(-lost - wind * air), 1.0 - 1e-12)
 
 
+# What pulls it: its fall, and the wind's hold. A cloth that loses k = wind * air of its speed a second in still air loses that
+# of its speed against the air where the air moves by W, which is a pull of k * W besides.
+func pull(skel: Skeleton3D) -> Vector3:
+	if blows == Vector3.ZERO or wind <= 0.0:
+		return gravity
+	return gravity + skel.global_transform.basis.orthonormalized().inverse() * blows * (wind * Rules.num("cloth.air", 10.0) * Rules.num("cloth.wind", 1.0))
+
+
 func _bone(i: int) -> int:
 	return _bone_of.get(i, -1)
 
@@ -122,7 +131,7 @@ func _process_modification() -> void:
 	if _native == null:
 		_native = _given(skel)
 	if _native is Object:
-		hits = _native.cloth_step(skel, _seconds(), gravity, drag, iterations, stiffness, actor_tracking, _extra(skel), not _started)
+		hits = _native.cloth_step(skel, _seconds(), pull(skel), drag, iterations, stiffness, actor_tracking, _extra(skel), not _started)
 		_started = true
 	else:
 		_step(skel)
@@ -185,7 +194,7 @@ func _step(skel: Skeleton3D) -> void:
 	hits = 0
 	var keep := pow(1.0 - drag, dt) * clampf(dt / _last_dt, 0.2, 5.0)
 	_last_dt = dt
-	var fall := gravity * pow(minf(dt, 1.0 / 20.0), 2.0)
+	var fall := pull(skel) * pow(minf(dt, 1.0 / 20.0), 2.0)
 	for v in n:
 		if inv_mass[v] <= 0.0:
 			_prev[v] = _pos[v]
