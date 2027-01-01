@@ -4452,7 +4452,9 @@ func _read_tiles_then(w: int, seed: int, length: int, then: Callable, named = nu
 				rooms if rooms is Array else Gates.rooms(Game.storage, w, _quests_ahead(q)))
 			if got is Dictionary and bool(got.get("ok", false)):
 				Gates.enter_by_name(got, _ways_known(), entrance)
-				Gates.place_sets(Game.storage, got, _quests_ahead(q).map(func(i): return JSON.parse_string(Game.storage.record_json(int(i)))))
+				var ahead := _quests_ahead(q).map(func(i): return JSON.parse_string(Game.storage.record_json(int(i))))
+				Gates.place_sets(Game.storage, got, ahead)
+				Gates.start_by_quest(Game.storage, got, ahead)
 			_weather_learn(-1, w, q, got.get("chunks", []) if got is Dictionary else [])      # its light, with it
 			return got, then):
 		Game.ask_again(self, func(): _read_tiles_then(w, seed, length, then, named, rooms, entrance))

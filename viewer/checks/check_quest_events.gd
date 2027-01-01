@@ -466,6 +466,10 @@ func _ranges() -> void:
 	var five := gate.merged({"dwUID": 274, "dwFlags": 0, "nNeeded": 5}, true)
 	var siege := {"arCallbackSets": [{"arCallbacks": [bar, five]}, {"arCallbacks": [gate, other]}]}
 	var R = load("res://viewer/quest_runner.gd")
+	var out_of := {"dwFlags": 1, "eIndicatorType": 3}
+	var seen := [{"arCallbacks": [{"dwFlags": 2}], "ptLink": [1]}, {"arCallbacks": [out_of], "ptLink": []}]
+	ok(R.only_heard(seen, seen[1], out_of) and not R.only_heard(seen, seen[0], seen[0].arCallbacks[0]) and not R.only_heard([seen[1]], seen[1], out_of),
+		"a world entered without an indicator, in a set that leads nowhere beside one that leads on, is no aim")
 	ok(R.worth(gate, bar, siege) == 200 and R.worth(other, bar, siege) == 1, "five gates fill the bar of 1000, the others add one each")
 	all[1].life = 50.0
 	_tick(p[0])

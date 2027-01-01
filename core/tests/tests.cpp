@@ -2230,6 +2230,25 @@ static void test_dungeon_rooms() {
 				if (pl.variant == 2)
 					for (auto &b : q.rooms[1].beside) CHECK(l.cell_owner.count({pl.i + b.first, pl.j + b.second}) == 1);
 		}
+		// a big room whose place beside it is known, and of several layouts the one liked most
+		{
+			std::vector<Tile> halls = cairn;
+			Tile t;
+			t.id = 710, t.name = "hall", t.w = 2, t.h = 2, t.mask = 2, t.role = Role::Poi, t.pool = 20;
+			halls.push_back(t);
+			Params h = q;
+			h.halls = {{-5, 1, halls.size() - 1, 0, 1}}, h.halls_of = 2, h.looks = 6;
+			int asked = 0;
+			h.liked = [&](const Layout &) { return ++asked == 3 ? 0.8f : 0.5f; };
+			Layout l = Generator(halls, h).run(5);
+			std::map<int, Placed> by;
+			for (auto &pl : l.placed)
+				if (halls[pl.tile].id >= 700) by[halls[pl.tile].id] = pl;
+			CHECK(l.ok && l.bad_joints == 0 && l.open_exits == 0 && asked == 6 && by.size() == 4);
+			CHECK(by[701].i == 0 && by[701].j == 0 && by[701].variant == 2 && by[710].i == -5 && by[710].j == 1);
+			CHECK(l.notes.back() == "80% of its rooms' things on a floor");
+			for (auto &b : h.rooms[1].beside) CHECK(l.cell_owner.count({b.first, b.second}) == 1);
+		}
 		// a town's pool without a dead end or a straight way: laid all the same, its ways closed in rings
 		std::vector<Tile> town;
 		for (auto &t : cairn)

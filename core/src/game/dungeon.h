@@ -144,6 +144,10 @@ struct Params {
 	bool opened = false;        // its own rooms before all: a way no tile of the path asks for is opened, the path is of any length
 	bool loops = false;         // where no tile has the ways a cell needs one with more stands there, and they are led on until they meet
 	bool share_out = true;      // where its sets of tiles find no parts of their own: laid so that they meet least; false: mixed cell by cell
+	std::vector<Stands> halls;   // tiles bigger than a cell where the things of a room's layer stand on their floor; of which room (its variant):
+	int halls_of = 0;
+	std::function<float(const Layout &)> liked;   // how much of what the layers of its rooms have standing beside them has a floor: of `looks` layouts the most
+	int looks = 1;
 	std::function<Told()> told;   // asked where a plan laid by hand does not fit together by its openings alone
 	bool ordered = true;        // a room beside the path comes before those the quest goes to after it
 };
@@ -217,6 +221,155 @@ public:
 	// the entrance (for small dungeons whose pools have no corridor tiles). `mode` in the notes says
 	// which one gave the layout.
 	Layout run(uint64_t seed, int tries = 50) {
+		if (!p_.liked || p_.looks < 2) return lay(seed, tries);
+		// OURS: the lot is drawn more than once, the layout with the most of them on a floor is taken (the first, where they are even)
+		Layout best;
+		float most = -1;
+		std::string as;
+		auto mode = [](const Layout &l) {
+			for (auto &n : l.notes)
+				if (n.rfind("mode: ", 0) == 0) return n;
+			return std::string();
+		};
+		for (int k = 0; k < p_.looks && most < 1; ++k) {
+			Layout l = lay(seed + uint64_t(k) * 7919, tries);
+			if (k && (!l.ok || mode(l) != as)) continue;   // (only among those laid as the first was: all its own rooms in it)
+			const float v = l.ok ? p_.liked(l) : 0;
+			if (!k) as = mode(l);
+			if (v > most) most = v, best = l;
+			if (!l.ok) break;
+		}
+		char told[64];
+		std::snprintf(told, sizeof told, "%.0f%% of its rooms' things on a floor", most * 100);
+		best.notes.push_back(told);
+		return best;
+	}
+
+	// Its big rooms whose place beside the quest's room is known (Params.halls): these first, then corridors to the cells where the
+	// room's layer has things standing, all joined, its other rooms of its own behind openings of these. OURS.
+	Layout by_halls(uint64_t seed) const {
+		Rng rng(seed);
+		Layout l;
+		std::map<std::pair<int, int>, int> link;
+		std::set<int32_t> had;
+		auto open = [&](size_t n) {   // the cells behind a placed tile's exits
+			const Placed q = l.placed[n];
+			for (int s = 0; s < 4; ++s) {
+				if (!(t_[q.tile].mask & bit_of_side(s))) continue;
+				int oi, oj, a, b;
+				door(t_[q.tile], q.i, q.j, s, oi, oj, a, b);
+				if (!l.cell_owner.count({oi, oj})) l.cell_owner[{oi, oj}] = -1;
+				link[{oi, oj}] |= bit_of_side(opposite(s));
+			}
+		};
+		for (auto &r : p_.rooms)
+			for (size_t k = 0; k < t_.size() && l.placed.empty() && r.variant == p_.halls_of; ++k)
+				if (t_[k].id == r.tile && t_[k].role != Role::Perimeter) put(l, t_, k, 0, 0), l.placed[0].variant = r.variant, had.insert(r.tile);
+		if (l.placed.empty()) return l;
+		for (auto &h : p_.halls) {
+			if (had.count(t_[h.tile].id) || !free_rect(l, h.di, h.dj, t_[h.tile].w, t_[h.tile].h)) continue;
+			put(l, t_, h.tile, h.di, h.dj);
+			for (auto &r : p_.rooms)
+				if (r.tile == t_[h.tile].id) l.placed.back().variant = r.variant;
+			had.insert(t_[h.tile].id);
+		}
+		if (l.placed.size() < 2) return l;
+		for (size_t n = 0, all = l.placed.size(); n < all; ++n) open(n);
+		cover(l, link, &rng);
+		// what does not hang together yet is joined by the shortest way over free cells
+		for (int left = 40;; --left) {
+			std::set<std::pair<int, int>> in;
+			std::vector<std::pair<int, int>> todo{{0, 0}};
+			in.insert({0, 0});
+			auto go = [&](std::pair<int, int> c) {
+				if (in.insert(c).second) todo.push_back(c);
+			};
+			for (size_t n = 0; n < todo.size(); ++n) {
+				const auto c = todo[n];
+				const int at = l.cell_owner.at(c);
+				if (at >= 0) {
+					const Placed &q = l.placed[size_t(at)];
+					const Tile &t = t_[q.tile];
+					for (int a = 0; a < t.w; ++a)
+						for (int b = 0; b < t.h; ++b) go({q.i + a, q.j + b});
+					for (int s = 0; s < 4; ++s) {
+						if (!(t.mask & bit_of_side(s))) continue;
+						int oi, oj, a, b;
+						door(t, q.i, q.j, s, oi, oj, a, b);
+						go({oi, oj});
+					}
+				} else
+					for (int s = 0; s < 4; ++s)
+						if (link[c] & bit_of_side(s)) go({c.first + DI[s], c.second + DJ[s]});
+			}
+			std::map<std::pair<int, int>, int> from;
+			std::vector<std::pair<int, int>> way;
+			for (auto &c : in)
+				if (l.cell_owner.at(c) == -1) way.push_back(c), from[c] = -1;
+			if (in.size() == l.cell_owner.size()) break;
+			for (size_t n = way.size(); n > 1; --n) std::swap(way[n - 1], way[size_t(rng.below(int(n)))]);
+			bool met = false;
+			for (size_t n = 0; n < way.size() && !met && way.size() < 3000; ++n)
+				for (int s = 0; s < 4 && !met; ++s) {
+					std::pair<int, int> o{way[n].first + DI[s], way[n].second + DJ[s]};
+					auto it = l.cell_owner.find(o);
+					if (from.count(o) || in.count(o) || (it != l.cell_owner.end() && it->second != -1)) continue;
+					from[o] = opposite(s);
+					way.push_back(o);
+					if (it == l.cell_owner.end()) continue;
+					met = true;
+					for (auto c = o; from[c] >= 0;) {
+						const int b = from[c];
+						link[c] |= bit_of_side(b);
+						if (!l.cell_owner.count(c)) l.cell_owner[c] = -1;
+						c = {c.first + DI[b], c.second + DJ[b]};
+						link[c] |= bit_of_side(opposite(b));
+					}
+				}
+			if (!met || left <= 0) {
+				l.notes.push_back("its big rooms do not join");
+				return l;
+			}
+		}
+		auto behind = [&](const std::vector<size_t> &which, int variant) {
+			for (int tries = 0; tries < 30; ++tries) {
+				std::vector<std::pair<int, int>> cells;
+				for (auto &c : l.cell_owner)
+					if (c.second == -1) cells.push_back(c.first);
+				if (cells.empty()) return false;
+				const auto c = cells[size_t(rng.below(int(cells.size())))];
+				const int at = attach_one(l, link, which, c.first, c.second, rng);
+				if (at < 0) continue;
+				l.placed[size_t(at)].variant = variant;
+				had.insert(t_[l.placed[size_t(at)].tile].id);
+				return true;
+			}
+			return false;
+		};
+		bool all = true;
+		if (p_.must)
+			for (size_t k = 0; k < t_.size(); ++k) {
+				if (t_[k].role == Role::Perimeter || had.count(t_[k].id)) continue;
+				int variant = 0;
+				for (auto &r : p_.rooms)
+					if (r.tile == t_[k].id) variant = r.variant;
+				if (variant || t_[k].must) all &= behind({k}, variant);
+			}
+		if (!of(Role::Boss).empty() && std::none_of(l.placed.begin(), l.placed.end(), [&](const Placed &q) { return t_[q.tile].role == Role::Boss; })) all &= behind(of(Role::Boss), 0);
+		if (!all) {
+			l.notes.push_back("no room for one of its own rooms");
+			return l;
+		}
+		fill_and_check(l, link, rng);
+		l.notes.push_back("mode: its big rooms where its things stand");
+		return l;
+	}
+
+	Layout lay(uint64_t seed, int tries) {
+		for (int k = 0; k < 4 * tries && !p_.halls.empty(); ++k) {
+			Layout l = by_halls(seed * 1000 + uint64_t(k));
+			if (l.ok) return l;
+		}
 		for (int k = 0; k < tries && std::any_of(t_.begin(), t_.end(), [](const Tile &t) { return t.plan; }); ++k) {
 			Layout l = plan_alone(seed * 1000 + uint64_t(k));
 			if (l.ok) return l;
@@ -1060,21 +1213,24 @@ private:
 	// The cells beyond the rooms where their layers have things standing get corridors, by the shortest way over free cells
 	// to one that is no room. A layer drawn on the plan of a whole part (CSD_Skov_Lycander_Spear_01_FirstWing_BPMS) reaches past
 	// the room that lists it, and no file has the plan. OURS; a cell with no way to it is left out.
-	void cover(Layout &l, std::map<std::pair<int, int>, int> &link) const {
+	void cover(Layout &l, std::map<std::pair<int, int>, int> &link, Rng *rng = nullptr) const {
 		if (!p_.must) return;
 		std::vector<std::pair<int, int>> want;
 		for (auto &pl : l.placed)
 			for (auto &r : p_.rooms)
 				if (pl.variant && r.variant == pl.variant)
 					for (auto &b : r.beside) want.push_back({pl.i + b.first, pl.j + b.second});
+		for (size_t n = want.size(); rng && n > 1; --n) std::swap(want[n - 1], want[size_t(rng->below(int(n)))]);
 		size_t missed = 0;
 		for (auto &w : want) {
+			const int turn = rng ? rng->below(4) : 0;
 			if (l.cell_owner.count(w)) continue;
 			std::map<std::pair<int, int>, int> from{{w, -1}};   // cell -> the side one came to it from, seen from it
 			std::vector<std::pair<int, int>> todo{w};
 			std::pair<int, int> end = w;
 			for (size_t n = 0; n < todo.size() && end == w && todo.size() < 400; ++n)
-				for (int s = 0; s < 4 && end == w; ++s) {
+				for (int s0 = 0; s0 < 4 && end == w; ++s0) {
+					const int s = s0 ^ turn;
 					std::pair<int, int> o{todo[n].first + DI[s], todo[n].second + DJ[s]};
 					if (from.count(o)) continue;
 					auto it = l.cell_owner.find(o);

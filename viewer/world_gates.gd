@@ -409,10 +409,12 @@ static func read_tiles(storage, world: int, seed: int, length: int, named := [],
 		needed.append_array(PackedInt32Array([int(rooms[i][0]), int(rooms[i][1]), int(rooms[i][2]), i + 1]))
 	var beside := _cells_beside(storage, world, rooms, named)
 	var people := people_beside(storage, world)
-	var lay := func(): return storage.dungeon_layout(world, seed, length, false, Rules.whole("world.mask_open", 77), Rules.num("world.tile_rise_min", 2.0), needed, beside, Rules.flag("world.tile_sets_apart", true), people)
+	var looks := Rules.whole("world.layouts_looked_at", 100) if people.is_empty() and not beside.is_empty() else 1
+	var things := people if looks < 2 else things_beside(storage, world, rooms, named)
+	var lay := func(): return storage.dungeon_layout(world, seed, length, false, Rules.whole("world.mask_open", 77), Rules.num("world.tile_rise_min", 2.0), needed, beside, Rules.flag("world.tile_sets_apart", true), things, looks)
 	# (to try every tile under those people takes half a minute: such a layout is kept)
-	var keeper = _keeper if is_instance_valid(_keeper) and not people.is_empty() else null
-	var dl: Dictionary = keeper.kept_as("plan_%d_%d" % [world, seed], "%s:%s" % [LAYOUT_FORM, str([length, needed, beside, people.size(), Rules.whole("world.mask_open", 77), Rules.num("world.tile_rise_min", 2.0), Rules.flag("world.tile_sets_apart", true)]).md5_text()], lay) if keeper != null else lay.call()
+	var keeper = _keeper if is_instance_valid(_keeper) and not things.is_empty() else null
+	var dl: Dictionary = keeper.kept_as("plan_%d_%d" % [world, seed], "%s:%s" % [LAYOUT_FORM, str([length, needed, beside, things.size(), looks, Rules.whole("world.mask_open", 77), Rules.num("world.tile_rise_min", 2.0), Rules.flag("world.tile_sets_apart", true)]).md5_text()], lay) if keeper != null else lay.call()
 	var out := blank()
 	out["world"] = world
 	out["seed"] = seed
@@ -456,6 +458,10 @@ static func read_tiles(storage, world: int, seed: int, length: int, named := [],
 			if not (out.markers as Dictionary).has(key):
 				out.markers[key] = TriggerShape.put({"position": at * (m.position as Vector3), "sno": int(m.sno), "name": String(storage.sno_info(int(m.sno)).get("name", ""))},
 					TriggerShape.of_layout(m), at.basis.get_rotation_quaternion() * (m.rotation as Quaternion).normalized())
+	# (one of a plan's own set may stand on another of its tiles; of a layout drawn by lot nothing says what lies beside a tile)
+	for s in (out.starts if people.is_empty() else []):
+		if not over_tile(out.chunks.filter(func(c): return int(c.scene) == int(s.get("scene", -1))), s.position):
+			s["nowhere"] = true      # (start_by_quest)
 	out["start"] = entry(out)
 	if out.portals.is_empty() and out.start != Vector3.INF and Rules.flag("world.way_back", true):
 		out.portals.append(way_back(out.start))
@@ -528,6 +534,40 @@ static func people_beside(storage, world: int) -> PackedFloat32Array:
 				continue
 			var at := _vec(t.get("wp"))
 			out.append_array(PackedFloat32Array([float(sets[i + 1]), at.x, at.y, at.z]))
+	return out
+
+
+## The same of the quests' rooms in a world that is no single plan, by the layers _cells_beside gives corridors: who stands beside
+## them and what bears a group the quests may wait at. OURS: of `world.layouts_looked_at` layouts the one with the most of these on
+## a floor is laid (dungeon.h liked).
+static func things_beside(storage, world: int, rooms: Array, named: Array) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	var had := {}
+	for r in rooms:
+		var scene := int(r[0])
+		var tile = JSON.parse_string(storage.record_json(scene))
+		if not tile is Dictionary:
+			continue
+		var size := Vector2(maxi(1, roundi(float(tile.get("flTileX", CELL)) / CELL)), maxi(1, roundi(float(tile.get("flTileY", CELL)) / CELL))) * CELL
+		var its := named.duplicate()
+		for s in own_sets(storage, world):
+			if s[1] == scene and not (s[0] in its):
+				its.append(s[0])
+		for ms in its:
+			if had.has([scene, int(ms)]) or String(storage.sno_info(int(ms)).get("name", "")).contains(" (") or _set_scene(storage, int(ms), world) != scene:
+				continue
+			had[[scene, int(ms)]] = true
+			var rec = JSON.parse_string(storage.record_json(int(ms)))
+			if not _label_of(rec) in [0, int(r[3])]:
+				continue
+			for m in (rec.get("tMarkerSet", []) if rec is Dictionary else []):
+				var b = m.get("ptBase") if m is Dictionary else null
+				if not (b is Array and not b.is_empty() and b[0] is Dictionary and m.get("transform") is Dictionary):
+					continue
+				var grouped: bool = b[0].get("ptServerData") is Array and (b[0].ptServerData as Array).any(func(v): return v is Dictionary and v.get("arActorGroups") is Array and not (v.arActorGroups as Array).is_empty())
+				var at := _vec(m.transform.get("wp"))
+				if (grouped or int(b[0].get("eActorType", -1)) in [1, 3, 4]) and not Rect2(Vector2.ZERO, size).has_point(Vector2(at.x, at.y)):
+					out.append_array(PackedFloat32Array([float(scene), at.x, at.y, at.z]))
 	return out
 
 
@@ -1622,6 +1662,8 @@ static func entry(d: Dictionary) -> Vector3:
 	# the start called 172 as the entrance tiles' are (the throne of hatred, 585726, has three more within its arena), then
 	# that of a tile that holds a way out as well (920739 of the Heart of the Moors, not the fight's own)
 	for s in d.get("starts", []):
+		if bool(s.get("nowhere", false)):
+			continue
 		if String(s.role) == "entrance":
 			return s.position
 		var way: bool = (d.get("portals", []) as Array).any(func(p): return int(p.get("scene", -1)) == int(s.get("scene", -2)) and int(p.get("world_to_choose", -1)) == WORLD_CAME_FROM)
@@ -1630,6 +1672,61 @@ static func entry(d: Dictionary) -> Vector3:
 			any = s.position
 			best = is_so
 	return any
+
+
+## Whether `p` lies over a tile that holds a way, by more than `beyond` metres past its edge or less.
+static func over_tile(chunks: Array, p: Vector3, beyond := 4.0) -> bool:
+	return tile_middle(chunks, p, beyond) != Vector3.INF
+
+
+## The middle of that tile; Vector3.INF where there is none.
+static func tile_middle(chunks: Array, p: Vector3, beyond := 0.0) -> Vector3:
+	for c in chunks:
+		if String(c.get("role", "")) == "perimeter":
+			continue
+		var xf := Transform3D(Basis(c.get("rotation", Quaternion.IDENTITY) as Quaternion), c.get("position", Vector3.ZERO) as Vector3)
+		var at := xf.affine_inverse() * p
+		var size := Vector2(c.get("cells", Vector2i.ONE) as Vector2i) * CELL
+		if Rect2(Vector2.ZERO, size).grow(beyond).has_point(Vector2(at.x, at.y)):
+			return xf * Vector3(size.x / 2.0, size.y / 2.0, at.z)
+	return Vector3.INF
+
+
+## A world of tiles with no start, or whose only ones lie beside the tiles they belong to: the traversals of the Sightless Eye (2402026, 2401482) hold theirs 24 m
+## beside themselves, where the plan had another tile, and world 2403840 has no other. OURS: one comes in at the first place the
+## quest has there, by the order of its phases: a person or a thing of a group it names, or a marker. Its plan has them on floors.
+static func start_by_quest(storage, d: Dictionary, quests: Array) -> void:
+	var starts: Array = d.get("starts", [])
+	if d.get("start", Vector3.INF) != Vector3.INF:
+		return
+	if not starts.is_empty():
+		d["start"] = starts[0].position      # (where the quests have no place there)
+	var of := {}      # an actor group -> the markers of it, "set:id"
+	for ms in d.get("named", []):
+		for m in _set_markers(JSON.parse_string(storage.record_json(int(ms)))):
+			for g in m.groups:
+				of[g] = (of.get(g, []) as Array) + ["%d:%d" % [int(ms), int(m.id)]]
+	for q in quests:
+		for ph in (q.get("arQuestPhases", []) if q is Dictionary else []):
+			for cs in ph.get("arCallbackSets", []):
+				for cb in cs.get("arCallbacks", []):
+					if not _sno(cb.get("snoWorld")) in [-1, 0, int(d.world)]:
+						continue
+					for f in cb.get("tScriptMessageMap", {}).get("arEventFilters", []):
+						for pf in f.get("pMessageFilter", []):
+							if not pf is Dictionary:
+								continue
+							var keys := ["%d:%d" % [_sno(pf.get("snoMarkerSet")), int(pf.get("nMarkerID", -1))]]
+							if pf.get("gbidActorGroup") is String:
+								keys += of.get(pf.gbidActorGroup, [])
+							for k in keys:
+								var mk = (d.get("markers", {}) as Dictionary).get(k)
+								var mid := tile_middle(d.chunks, mk.position) if mk is Dictionary else Vector3.INF
+								if mid != Vector3.INF:
+									# (beside it, on the side of the tile's middle: a person may stand there)
+									d["start"] = (mk.position as Vector3).move_toward(mid, 3.0)
+									print("gates: no start of world %d lies on its tile; one comes in at the quest's first place, %s (OURS)" % [int(d.world), k])
+									return
 
 
 ## Whether a way out stands in the room the quest leaves by (rooms() FAR), and that room is not the way in.

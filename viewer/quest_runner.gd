@@ -3119,9 +3119,12 @@ func monster_placed() -> void:
 func _wanted_world(uid: int) -> int:
 	if not phases.has(uid):
 		return -1
-	for cs in phases[uid].get("arCallbackSets", []):
+	var sets: Array = phases[uid].get("arCallbackSets", [])
+	for cs in sets:
 		for cb in cs.get("arCallbacks", []):
 			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			if only_heard(sets, cs, cb):
+				continue
 			if int(mm.get("eEventType", -1)) != 49 or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
 				continue
 			for f in mm.get("arEventFilters", []):
@@ -3129,6 +3132,14 @@ func _wanted_world(uid: int) -> int:
 					if pf is Dictionary and pf.has("snoWorld") and _sno(pf.snoWorld) > 0 and _sno(pf.snoWorld) != world and not _refused.has(_sno(pf.snoWorld)):
 						return _sno(pf.snoWorld)
 	return -1
+
+
+## Whether a callback is a thing heard of and no aim: in a set that leads nowhere beside one that leads on, without end (dwFlags 1)
+## and with no indicator (eIndicatorType 3). 2402623, phase 351: that he came out into 69068 before he had seen the memory; taken
+## for the way ahead it led him out of it. HYPOTHESIS by the 26 of the chains' quests.
+static func only_heard(sets: Array, cs: Dictionary, cb: Dictionary) -> bool:
+	return (cs.get("ptLink", []) as Array).is_empty() and int(cb.get("dwFlags", 0)) & 1 != 0 and int(cb.get("eIndicatorType", -1)) == 3 \
+		and sets.any(func(x): return not (x.get("ptLink", []) as Array).is_empty())
 
 
 # The world the phase's open callbacks lie in (snoWorld) when it is another than the one that stands and none of their

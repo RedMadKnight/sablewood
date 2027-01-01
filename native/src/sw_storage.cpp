@@ -1999,7 +1999,7 @@ Dictionary SwStorage::renamed_layers() {
 	return d;
 }
 
-Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimeter, int mask_open, float rise_min, const PackedInt32Array &must, const PackedInt32Array &beside, bool sets_apart, const PackedFloat32Array &people) {
+Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimeter, int mask_open, float rise_min, const PackedInt32Array &must, const PackedInt32Array &beside, bool sets_apart, const PackedFloat32Array &people, int looks) {
 	Dictionary d;
 	auto s = sno();
 	if (!s || !defs_ || !storage_) {
@@ -2126,6 +2126,102 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 				told.tiles = sw::dungeon::Generator::told_by(all, ts);
 				return told;
 			};
+		// Of a world that is no single plan: how many of them have a place to stand within 1 m, in the tiles that lie there.
+		std::map<int32_t, std::shared_ptr<sw::game::NavGrid>> grids;
+		if (people.size() >= 4 && std::none_of(pools.tiles.begin(), pools.tiles.end(), [](auto &t) { return t.plan; })) {
+			p.looks = looks;
+			const float st = sw::game::NavGrid::STEP;
+			const int per = int(32.0f / st);
+			auto grid = [&](const sw::dungeon::Tile &t) -> const sw::game::NavGrid * {
+				auto it = grids.find(t.id);
+				if (it == grids.end()) {
+					std::unique_ptr<sw::game::NavGrid> made;
+					PackedByteArray map;
+					int mw = 0, mh = 0;
+					bool shows = false;
+					grid_of(t, made, map, mw, mh, shows);
+					it = grids.emplace(t.id, std::shared_ptr<sw::game::NavGrid>(std::move(made))).first;
+				}
+				return it->second.get();
+			};
+			auto floor_at = [&](const sw::game::NavGrid &g, const sw::dungeon::Tile &t, int x, int y, int z) {
+				if (x < 0 || y < 0 || x >= t.w * per || y >= t.h * per) return false;
+				for (int c = -2; c <= 2; ++c)
+					if (g.standable(x, y, z + c)) return true;
+				return false;
+			};
+			auto stands_near = [&](const sw::game::NavGrid &g, const sw::dungeon::Tile &t, int x, int y, int z) {
+				for (int a = -2; a <= 2; ++a)
+					for (int b = -2; b <= 2; ++b)
+						if (floor_at(g, t, x + a, y + b, z)) return true;
+				return false;
+			};
+			// The big rooms that lie where the things of a room's layer all stand on their floor: four of them or more, in two cells
+			// or more; of several places the one with the most floor round them (within 4 m). OURS.
+			for (auto &r : p.rooms) {
+				if (!p.halls.empty() || int32_t(people[0]) != r.tile) continue;
+				const sw::dungeon::Tile *room = nullptr;
+				for (auto &t : pools.tiles)
+					if (t.id == r.tile) room = &t;
+				if (!room) continue;
+				std::vector<std::array<int, 3>> who;
+				std::pair<int, int> lo{0, 0}, hi{0, 0};
+				for (int64_t k = 0; k + 3 < people.size(); k += 4) {
+					if (int32_t(people[k]) != r.tile) continue;
+					who.push_back({int(std::floor(people[k + 1] / st)), int(std::floor(people[k + 2] / st)), int(std::lround(people[k + 3] / st))});
+					const int i = int(std::floor(people[k + 1] / 32.0f)), j = int(std::floor(people[k + 2] / 32.0f));
+					lo = {std::min(lo.first, i), std::min(lo.second, j)}, hi = {std::max(hi.first, i), std::max(hi.second, j)};
+				}
+				if (hi.first - lo.first > 40 || hi.second - lo.second > 40) continue;
+				std::set<int32_t> seen;
+				for (size_t k = 0; k < pools.tiles.size(); ++k) {
+					const auto &t = pools.tiles[k];
+					if ((t.w < 2 && t.h < 2) || t.joins || t.role == sw::dungeon::Role::Perimeter || t.id == r.tile || (room->set && t.set && t.set != room->set) || !seen.insert(t.id).second) continue;
+					const auto *g = grid(t);
+					if (!g) continue;
+					sw::dungeon::Stands best;
+					for (int i = lo.first - t.w + 1; i <= hi.first; ++i)
+						for (int j = lo.second - t.h + 1; j <= hi.second; ++j) {
+							if (i < room->w && i + t.w > 0 && j < room->h && j + t.h > 0) continue;
+							std::set<std::pair<int, int>> cells;
+							size_t n = 0;
+							bool all = true;
+							float round = 0;
+							for (auto &q : who) {
+								const int x = q[0] - i * per, y = q[1] - j * per;
+								if (x < 0 || y < 0 || x >= t.w * per || y >= t.h * per) continue;
+								if (!(all = stands_near(*g, t, x, y, q[2]))) break;
+								++n, cells.insert({x / per, y / per});
+								int on = 0;
+								for (int a = -8; a <= 8; a += 4)
+									for (int b = -8; b <= 8; b += 4) on += floor_at(*g, t, x + a, y + b, q[2]);
+								round += float(on) / 25.0f;
+							}
+							if (!all || n < 4 || cells.size() < 2) continue;
+							round /= float(n);
+							if (round > best.share) best = {i, j, k, 0, round};
+						}
+					if (best.share > 0) p.halls.push_back(best), p.halls_of = r.variant;
+				}
+				std::sort(p.halls.begin(), p.halls.end(), [](auto &a, auto &b) { return a.share > b.share; });
+			}
+			p.liked = [&](const sw::dungeon::Layout &l) {
+				int of = 0, on = 0;
+				for (auto &q : l.placed)
+					for (int64_t k = 0; k + 3 < people.size(); k += 4) {
+						if (int32_t(people[k]) != pools.tiles[q.tile].id) continue;
+						const int x = int(std::floor(people[k + 1] / st)) + q.i * per, y = int(std::floor(people[k + 2] / st)) + q.j * per, z = int(std::lround(people[k + 3] / st));
+						++of;
+						auto it = l.cell_owner.find({int(std::floor(float(x) / float(per))), int(std::floor(float(y) / float(per)))});
+						if (it == l.cell_owner.end() || it->second < 0) continue;
+						const auto &under = l.placed[size_t(it->second)];
+						const auto &t = pools.tiles[under.tile];
+						if (t.role == sw::dungeon::Role::Perimeter) continue;
+						if (const auto *g = grid(t)) on += stands_near(*g, t, x - under.i * per, y - under.j * per, z);
+					}
+				return of ? float(on) / float(of) : 1.0f;   // (`people` of its rooms' layers)
+			};
+		}
 		auto l = sw::dungeon::Generator(pools.tiles, p).run(uint64_t(seed));
 		auto e = s->toc().by_id(id);
 		d["name"] = S(e ? e->name : std::to_string(id));
@@ -3967,7 +4063,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("worker_reads", "on"), &SwStorage::worker_reads);
 	ClassDB::bind_method(D_METHOD("foreign_reads"), &SwStorage::foreign_reads);
 	ClassDB::bind_method(D_METHOD("world_layout", "id"), &SwStorage::world_layout);
-	ClassDB::bind_method(D_METHOD("dungeon_layout", "id", "seed", "length", "perimeter", "mask_open", "rise_min", "must", "beside", "sets_apart", "people"), &SwStorage::dungeon_layout, DEFVAL(77), DEFVAL(2.0f), DEFVAL(PackedInt32Array()), DEFVAL(PackedInt32Array()), DEFVAL(true), DEFVAL(PackedFloat32Array()));
+	ClassDB::bind_method(D_METHOD("dungeon_layout", "id", "seed", "length", "perimeter", "mask_open", "rise_min", "must", "beside", "sets_apart", "people", "looks"), &SwStorage::dungeon_layout, DEFVAL(77), DEFVAL(2.0f), DEFVAL(PackedInt32Array()), DEFVAL(PackedInt32Array()), DEFVAL(true), DEFVAL(PackedFloat32Array()), DEFVAL(1));
 	ClassDB::bind_method(D_METHOD("set_texture_max_size", "size"), &SwStorage::set_texture_max_size);
 	ClassDB::bind_method(D_METHOD("set_hair_color", "id"), &SwStorage::set_hair_color);
 	ClassDB::bind_method(D_METHOD("dyes"), &SwStorage::dyes);
