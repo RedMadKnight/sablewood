@@ -386,6 +386,7 @@ struct LayerLabels {
 	std::map<int, std::set<uint32_t>> variants;
 	// marker sets made for a scene that its arLayers does not list: by the variant, or by the scene for one without
 	std::map<int, std::vector<int32_t>> extra;
+	std::set<int32_t> out;   // listed layers that have no place in this world (W3i2)
 };
 constexpr int SCENE_VARIANT_BITS = 24;
 inline int32_t scene_variant(int32_t scene, int variant) { return scene | (variant << SCENE_VARIANT_BITS); }

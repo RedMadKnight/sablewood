@@ -4893,9 +4893,11 @@ func _carried_within() -> void:
 	var r := []
 	var st = Game.storage
 	Game.run(func():
-		r.append(st.nav_path(from, to.at))
-		r.append(st.nav_path(from, to.start) if r[0].is_empty() else PackedVector3Array())
-		r.append(st.nav_path(from, to.at, from.distance_to(to.at)) if r[0].is_empty() and r[1].is_empty() else PackedVector3Array()),
+		# (as the hero goes: over climbs and jumps too, by which alone one comes down to the sewers' last hall, 1940583)
+		var way := func(there: Vector3, near_by: float) -> PackedVector3Array: return HeroWay.search(st, from, there, near_by, true).path
+		r.append(way.call(to.at, 0.0))
+		r.append(way.call(to.start, 0.0) if r[0].is_empty() else PackedVector3Array())
+		r.append(way.call(to.at, from.distance_to(to.at)) if r[0].is_empty() and r[1].is_empty() else PackedVector3Array()),
 		func(_x): _taken_within(r, to, from, phase))
 
 

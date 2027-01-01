@@ -52,6 +52,22 @@ static func legs(record, id: int, names: Array) -> Array:
 	return out
 
 
+## The places ("MarkerLocation") linked to marker `id`, in the order the links name them: Lorath's walk through the crowd
+## (2282531 phase 83: 2268287:2 to 38, 138, 135, 143, 37 and 168).
+static func places(record, id: int) -> Array:
+	var by := {}
+	for m in (record.get("tMarkerSet", []) if record is Dictionary else []):
+		if m is Dictionary:
+			by[int(m.get("nID", -1))] = m
+	var links = by[id].get("ptMarkerLinks") if by.has(id) else null
+	var out := []
+	for l in (links if links is Array else []):
+		var n = by.get(int(l.get("nMarkerID", -1)), {}).get("snoname")
+		if n is Dictionary and String(n.get("name", "")) == "MarkerLocation":
+			out.append(int(l.nMarkerID))
+	return out
+
+
 ## The same way for one who stands at `at` already: what lies behind them is left out.
 static func from_here(way: Array, at: Vector3) -> Array:
 	var best := INF

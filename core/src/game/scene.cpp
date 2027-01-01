@@ -1071,8 +1071,13 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 	std::vector<std::pair<int32_t, const LayoutReads::Read *>> sets;
 	std::vector<std::string> names;
 	bool by_label = false;
+	std::vector<int32_t> left_out;   // W3i2
 	auto add_set = [&](int32_t ms) {
 		if (ms <= 0) return;
+		if (by_label && layer_labels.on && layer_labels.out.count(ms)) {
+			left_out.push_back(ms);
+			return;
+		}
 		try {
 			sets.emplace_back(ms, &get(WITH_PAYLOAD, ms));
 		} catch (const std::exception &) {
@@ -1104,6 +1109,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 	{
 		by_label = true;
 		for (auto &l : ls->items) add_set(sno_of(l.find("snoLayerMarkerset")));
+		// (W3i2: of those listed, the ones world_gates.gd _not_here names are left out in this world)
 		// W3i: the scene's own "(Game)" layer that its list leaves out. HYPOTHESIS: the game's server alone puts it down (its
 		// dwMarkerSetFlags lack the bit 0x10000 of the listed ones; it holds portals, starts, "_SP" and "ServerProp" things):
 		// the way out of Guulrahn's jail. We are the server here.
@@ -1123,6 +1129,23 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 		s = scene_from_records(id, e ? e->name : std::string(), r, {});
 	}
 	for (auto &x : sets) add_marker_set(s, x.first, *x.second->value, x.second->payload.get(), &done);
+	// W3i2: a layer left out still tells what the map, drawn with all the listed ones, leaves out: the passage behind the wall
+	// of a hall's dead end lies under two hidden places of that same layer (2365257).
+	for (int32_t ms : left_out) {
+		try {
+			auto l = get(WITH_PAYLOAD, ms).value->find("tMarkerSet");
+			for (size_t k = 0; l && l->is_array() && k < l->items.size(); ++k) {
+				const Value &m = l->items[k];
+				auto e = st.toc().by_id(sno_of(m.find("snoname")));
+				if (!e || e->name != "MapSecret_Volume") continue;
+				SceneSecret x;
+				transform_of(m.find("transform"), x.position, x.rotation);
+				x.scale = vec3(m.find("vecScale"), x.scale);
+				s.secrets.push_back(x);
+			}
+		} catch (const std::exception &) {
+		}
+	}
 	// W3g: a foe that shuts a way (the growths of the Necropolis' middle hall): its marker is linked to an invisible wall or
 	// to a climb's controller, and to the slime over the place. HYPOTHESIS: those stand while it does.
 	{
@@ -1460,6 +1483,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 					}
 					it = actor_app.emplace(m.sno, app).first;
 				}
+				const auto marked = g.s;   // W6y: a hidden place is its marker's box, whatever size its actor's model has (tScaleRange 0.5)
 				if (auto z = actor_size.find(m.sno); z != actor_size.end()) {
 					// W2c: the least, and what chance adds to it. OURS: the chance goes by the marker, so that one keeps its size
 					const uint32_t h = (uint32_t(m.id) * 2654435761u) ^ (uint32_t(m.layer) * 2246822519u);
@@ -1481,7 +1505,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 						x.position = p, x.rotation = q, x.condition = cond;
 						s.fogs.push_back(std::move(x));
 					}
-				if (auto e = st.toc().by_id(m.sno); e && e->name == "MapSecret_Volume") s.secrets.push_back({g.p, g.q, g.s});
+				if (auto e = st.toc().by_id(m.sno); e && e->name == "MapSecret_Volume") s.secrets.push_back({g.p, g.q, marked});
 				// W6r: one that carries an actor group is raised and taken away by a script of the server's (the barrier in the
 				// doorway of a boss's hall, DRLGKit_fxKit_harmless_barrierWall_*). OURS: it shuts no way, for no script of ours raises it.
 				if (auto b = actor_body.find(m.sno); b != actor_body.end() && !m.grouped) {

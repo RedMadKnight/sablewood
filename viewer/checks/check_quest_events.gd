@@ -583,6 +583,8 @@ func _paths() -> void:
 	var left: Array = W.from_here(way, Vector3(20.5, 1, 1))
 	ok(left.size() == 1 and left[0].to == "end" and left[0].points.size() == 2, "one who stands on it goes on from there")
 	ok(W.legs(rec, 9, ["end"]).is_empty() and W.legs(null, 1, ["end"]).is_empty(), "no links, no way")
+	var by := {"tMarkerSet": [{"nID": 2, "ptMarkerLinks": [{"nMarkerID": 38}, {"nMarkerID": 4}, {"nMarkerID": 13}]}, {"nID": 13, "snoname": {"name": "MarkerLocation"}}, {"nID": 4, "snoname": {"name": "Trigger_Sphere_8m"}}, {"nID": 38, "snoname": {"name": "MarkerLocation"}}]}
+	ok(W.places(by, 2) == [38, 13] and W.places(by, 13).is_empty() and W.places(null, 2).is_empty(), "the places linked to a marker, in the links' order")
 	ended += 1
 
 

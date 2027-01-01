@@ -267,6 +267,7 @@ public:
 	godot::PackedInt32Array prefabs_naming(int sno, bool layers = false);
 	godot::PackedInt32Array dungeon_tiles(int id);
 	godot::PackedInt32Array dungeon_plan_sets(int id);   // [marker set, the plan's tile that lists it, ...] of a world that is one plan laid by hand
+	godot::PackedInt32Array dungeon_pool_sets(int id);
 	godot::PackedInt32Array area_sets(int area);
 	godot::Dictionary renamed_layers();
 	godot::Dictionary layers_naming(const godot::PackedInt64Array &numbers);

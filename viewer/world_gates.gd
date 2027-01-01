@@ -441,7 +441,7 @@ static func read_tiles(storage, world: int, seed: int, length: int, named := [],
 	out["labels"] = tile_labels(storage, world, out.chunks, named, ordered)
 	out["own_labels"] = own
 	if storage.has_method("set_layer_labels"):
-		storage.set_layer_labels(true, PackedInt64Array(out.labels.keys()), own, _unlisted_plain(storage, out.chunks, rooms, named, _unlisted(storage, rooms, stand, named, world), world))
+		storage.set_layer_labels(true, PackedInt64Array(out.labels.keys()), own, _unlisted_plain(storage, out.chunks, rooms, named, _unlisted(storage, rooms, stand, named, world), world).merged({0: _not_here(storage, world, out.chunks, named)}, true))
 	var sets := {}
 	for c in out.chunks:
 		var layout: Dictionary = storage.scene_layout(int(c.scene))
@@ -985,6 +985,61 @@ static func _unlisted_plain(storage, chunks: Array, rooms: Array, named: Array, 
 				out[scene] = of
 				print("gates: layer %d %s is laid with its tile" % [int(ms), storage.sno_info(int(ms)).get("name", "")])
 	return out
+
+
+## W3i2. The listed layers of these tiles that have no place in world `world`. A tile lists the plans of several worlds
+## ("..._BPMS", 2241606 on the boss's hall 2135753): one that another world's pools name and not this one's, nor a quest
+## here, is not laid. And OURS: where this world's own plan holds a portal to a world it names, the hall goes on, so its form
+## without a way on ("<hall>_BPMS_DeadEnd": a wall and a blocked door before the passage) is left out.
+static func _not_here(storage, world: int, chunks: Array, named: Array) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	if not storage.has_method("dungeon_pool_sets") or not Rules.flag("world.plans_of_own", true):
+		return out
+	var all := {}
+	for ms in storage.dungeon_pool_sets(0):
+		all[int(ms)] = true
+	var mine := {}
+	for ms in storage.dungeon_pool_sets(world):
+		mine[int(ms)] = true
+	var seen := {}
+	for c in chunks:
+		var id := int(c.scene) & 0xffffff
+		if seen.has(id):
+			continue
+		seen[id] = true
+		var rec = JSON.parse_string(storage.record_json(id))
+		var on := false
+		var ends := []
+		for l in (rec.get("arLayers", []) if rec is Dictionary else []):
+			var n = l.get("snoLayerMarkerset") if l is Dictionary else null
+			if not n is Dictionary:
+				continue
+			var ms := int(n.get("sno", -1))
+			if String(n.get("name", "")).ends_with("_BPMS_DeadEnd"):
+				ends.append(ms)
+			elif all.has(ms) and not mine.has(ms) and not named.any(func(x): return int(x) == ms):
+				out.append(ms)
+				print("gates: layer %d %s is another world's plan, not laid in %d" % [ms, n.get("name", ""), world])
+			elif mine.has(ms) and not on:
+				on = _leads_on(JSON.parse_string(storage.record_json(ms)))
+		if on:
+			for ms in ends:
+				out.append(ms)
+				print("gates: the hall %d goes on in world %d: its dead end %d is not laid (OURS)" % [id, world, ms])
+	return out
+
+
+# Whether a marker set holds a portal to a world it names.
+static func _leads_on(marker_set) -> bool:
+	for m in (marker_set.get("tMarkerSet", []) if marker_set is Dictionary else []):
+		var base = m.get("ptBase") if m is Dictionary else null
+		if not base is Array or base.is_empty() or not base[0] is Dictionary:
+			continue
+		for g in (base[0].get("ptActorGizmoData") if base[0].get("ptActorGizmoData") is Array else []):
+			for p in (g.get("ptPortalGizmoData") if g.get("ptPortalGizmoData") is Array else []):
+				if p.get("snoSpecifiedWorld") is Dictionary and int(p.snoSpecifiedWorld.get("sno", -1)) > 0:
+					return true
+	return false
 
 
 static func _label_of(marker_set) -> int:

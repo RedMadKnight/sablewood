@@ -247,9 +247,14 @@ void SwStorage::set_layer_labels(bool on, const PackedInt64Array &labels, const 
 		for (int64_t i = 0; i < of.size(); ++i) sw::game::layer_labels.variants[int(which[v])].insert(uint32_t(of[i]));
 	}
 	sw::game::layer_labels.extra.clear();
+	sw::game::layer_labels.out.clear();
 	which = extra.keys();
 	for (int64_t v = 0; v < which.size(); ++v) {
 		PackedInt32Array of = extra[which[v]];
+		if (int(which[v]) == 0) {   // those that are left out (W3i2)
+			for (int64_t i = 0; i < of.size(); ++i) sw::game::layer_labels.out.insert(of[i]);
+			continue;
+		}
 		for (int64_t i = 0; i < of.size(); ++i) sw::game::layer_labels.extra[int(which[v])].push_back(of[i]);
 	}
 	{
@@ -268,6 +273,8 @@ void SwStorage::set_layer_labels(bool on, const PackedInt64Array &labels, const 
 				h = (h ^ uint32_t(v.first)) * 1099511628211ull;
 				for (int32_t l : v.second) h = (h ^ uint32_t(l)) * 1099511628211ull;
 			}
+		if (on)
+			for (int32_t l : sw::game::layer_labels.out) h = (h ^ uint32_t(l)) * 1099511628211ull;
 		nav_store_.scenes_as = h ^ lays_as_;
 	}
 	scenes_read_anew();
@@ -1885,6 +1892,37 @@ PackedInt32Array SwStorage::dungeon_plan_sets(int id) {
 		}
 		auto &c = *static_cast<DungeonCache *>(dungeon_.get());
 		for (auto &t : sw::dungeon::dungeon_pools(id, c.edges, *c.tiles).plan_sets) out.push_back(t.first), out.push_back(t.second);
+	} catch (const std::exception &e) {
+		error_ = e.what();
+	}
+	return out;
+}
+
+// The marker sets the pools of tiles of world `id` name (its parts laid by hand, "..._BPMS"); of every world with 0.
+PackedInt32Array SwStorage::dungeon_pool_sets(int id) {
+	PackedInt32Array out;
+	auto s = sno();
+	if (!s || !defs_ || !storage_) return out;
+	try {
+		if (!dungeon_) {
+			auto c = std::make_shared<DungeonCache>();
+			c->edges = sw::dungeon::dungeon_edges(*storage_);
+			c->tiles = std::make_unique<sw::dungeon::SceneTileCache>(*s, *defs_);
+			dungeon_ = c;
+		}
+		auto &c = *static_cast<DungeonCache *>(dungeon_.get());
+		std::set<int32_t> all;
+		auto take = [&](int32_t from, const sw::tables::SnoRef &to) {
+			if (to.group == 24 && !s->toc().by_id(from)) all.insert(to.id);   // (a pool is in no table of names, a scene or a world is)
+		};
+		if (id <= 0)
+			for (auto &kv : c.edges) take(kv.first, kv.second);
+		else
+			for (int32_t p : sw::dungeon::dungeon_pools(id, c.edges, *c.tiles).pools) {
+				auto of = c.edges.equal_range(p);
+				for (auto it = of.first; it != of.second; ++it) take(p, it->second);
+			}
+		for (int32_t x : all) out.push_back(x);
 	} catch (const std::exception &e) {
 		error_ = e.what();
 	}
@@ -3914,6 +3952,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("watch_reads", "report"), &SwStorage::watch_reads);
 	ClassDB::bind_method(D_METHOD("dungeon_tiles", "id"), &SwStorage::dungeon_tiles);
 	ClassDB::bind_method(D_METHOD("dungeon_plan_sets", "id"), &SwStorage::dungeon_plan_sets);
+	ClassDB::bind_method(D_METHOD("dungeon_pool_sets", "id"), &SwStorage::dungeon_pool_sets);
 	ClassDB::bind_method(D_METHOD("area_sets", "area"), &SwStorage::area_sets);
 	ClassDB::bind_method(D_METHOD("renamed_layers"), &SwStorage::renamed_layers);
 	ClassDB::bind_method(D_METHOD("layers_naming", "numbers"), &SwStorage::layers_naming);
