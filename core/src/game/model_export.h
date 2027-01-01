@@ -246,6 +246,8 @@ struct SkinTint {
 	float hue = 0, saturation = 0, value = 0, darken = 1;
 };
 extern SkinTint hero_skin_tint;
+// 10 A14. A generated person's own shade (GlobalNPCCustomizationData.arSkinColorList[nSkinColor]) on the npc_*_skin shaders; off: as stored.
+extern SkinTint person_skin_tint;
 // 10 M12. A hero's eye colour, makeup and markings, baked into its textures (our own reading of the
 // records; the game's shaders are not followed).
 // - Hero_Eye materials: the iris (slot 1, its alpha the disc, scaled to EYE_IRIS_SCALE around the

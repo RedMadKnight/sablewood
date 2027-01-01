@@ -417,7 +417,7 @@ func facts_now() -> Dictionary:
 		for a in play.population.areas.call():
 			zone = int(achievements.zone_of_area.get(int(a), zone))
 	out["zone"] = zone
-	out["subzone"] = int(achievements.dungeons.get(world, -1))
+	out["subzone"] = Achievements.PlaceFacts.dungeon_of(achievements.dungeons, world)
 	var inv = play.inventory
 	if inv != null:
 		out["class"] = int(inv.class_sno)
@@ -466,7 +466,7 @@ func more_of(what: String, facts: Dictionary) -> Dictionary:
 		"killed":
 			# OURS: a dungeon is done when its boss falls; what the server asks is not in the files
 			if int(facts.get("rarity", 0)) == RANK_BOSS and Rules.flag("achievements.boss_ends_dungeon", true):
-				f["ends_dungeon"] = int(achievements.dungeons.get(int(play.plan.get("world", -1)), -1))
+				f["ends_dungeon"] = Achievements.PlaceFacts.dungeon_of(achievements.dungeons, int(play.plan.get("world", -1)))
 		"quest_done":
 			f["name"] = String(Game.storage.sno_info(int(facts.quest)).get("name", ""))
 			f["dungeon"] = int(achievements.dungeon_names.get(f.name, -1))

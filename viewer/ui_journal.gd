@@ -86,6 +86,7 @@ func entries() -> Array:
 	for e in out:
 		e["name"] = _name_of(int(e.quest))
 		e["goal"] = _goal_of(int(e.quest), int(e.phase)) if e.state != "done" else ""
+		e["tells"] = _tells_of(int(e.quest), int(e.phase)) if e.state != "done" else ""
 	return out.filter(func(e): return e.name != "")      # (a quest without a name is none the game shows)
 
 
@@ -111,6 +112,24 @@ func _goal_of(quest: int, phase: int) -> String:
 							got = String(texts.get("Callback%dHeader" % int(cb.dwUID), ""))
 		_goals[[quest, phase]] = GameText.plain(got)
 	return _goals[[quest, phase]]
+
+
+## The story of a phase: its text "Phase<dwUID>Description"; a phase that has none of its own is told by the one its
+## dwAlternateTextPhaseUID names (79 quests).
+static func tells(record: Dictionary, texts: Dictionary, phase: int) -> String:
+	var said := String(texts.get("Phase%dDescription" % phase, ""))
+	for p in record.get("arQuestPhases", []):
+		if said == "" and int(p.get("dwUID", -1)) == phase:
+			said = String(texts.get("Phase%dDescription" % int(p.get("dwAlternateTextPhaseUID", -1)), ""))
+	return said
+
+
+var _told := {}
+func _tells_of(quest: int, phase: int) -> String:
+	if not _told.has([quest, phase]):
+		var rec = JSON.parse_string(storage.record_json(quest))
+		_told[[quest, phase]] = GameText.plain(tells(rec, storage.texts(quest), phase)) if rec is Dictionary else ""
+	return _told[[quest, phase]]
 
 
 func _at(n: String):
@@ -199,6 +218,8 @@ func _row(e: Dictionary, width: float) -> void:
 	if b is BaseButton:
 		b.set_pressed_no_signal(e.state == "tracked")
 		b.tooltip_text = word("Tracked_Highlight") if e.state == "tracked" else (word("Quest_Track") if e.state == "taken" else "")
+		if String(e.get("tells", "")) != "":      # OURS: shown with the row's tip (the journal's own page of a quest is not built)
+			b.tooltip_text = String(e.tells) + "\n\n" + b.tooltip_text
 		if e.state == "done":
 			return
 		b.gui_input.connect(func(ev: InputEvent):

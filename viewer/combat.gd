@@ -736,7 +736,7 @@ func monster(actor: int, ally := false) -> Dictionary:
 		var m: Dictionary = md[0]
 		out = {"actor": actor, "attacks": [], "attack": {}, "casts": [], "ways": {}, "stagger": {}, "summons": MonsterCasts.summons_of(m), "walk": 0.0, "run": 0.0, "sprint": 0.0,
 			"corpse_stay": float(r.get("flFadeCorpseTimeUntilFade", 0.0)), "corpse_fade": float(r.get("flFadeCorpseTime", 0.0)),
-			"rarity": maxi(0, int(m.get("eOverriddenMonsterRarity", -1))), "immune": int(m.get("dwCCImmunityFlags", 0)), "jitter": {}, "damage_scalar": float(m.get("flDamageScalarOverride", 0.0)), "family": _sno(m.get("snoMonsterFamily")), "gives": gives(r)}
+			"rarity": maxi(0, int(m.get("eOverriddenMonsterRarity", -1))), "immune": int(m.get("dwCCImmunityFlags", 0)), "jitter": {}, "damage_scalar": float(m.get("flDamageScalarOverride", 0.0)), "family": _sno(m.get("snoMonsterFamily")), "archetype": int(m.get("szArchetype", 0)), "gives": gives(r)}
 		out["retreats"] = int(m.get("bDoesRetreat", 1)) != 0
 		out["world_boss"] = int(m.get("bIsWorldBoss", 0)) != 0
 		out["loot_sure"] = int(m.get("bForceLootDropOnDeath", 0)) != 0      # (23 of them: the treasure goblins)
@@ -1149,6 +1149,7 @@ func _pick_attack(a: Dictionary, m: Dictionary, gap := 0.0) -> Dictionary:
 #                (nSpawnMaxCount), most_total (nSpawnMaxGenerated), at_links
 #                (fUseLinkedMarkersForLocation: the linked markers are where they appear), links}.
 #                The marker's ptSpawnerGizmoData[0] stands in place of the actor's tInstanceData.
+#                The groups it names for its own prefab alone (arPrefabScopedActorGroups, beside arActorGroups) stand in scoped_groups.
 # Not read: MarkerSpawnLocData (gbidSpawnLocType; HYPOTHESIS: places for encounters made at run time) and
 # prefab markers (group 24: "SMP_..._Ambush" sets, to be read as marker sets of their own).
 func placements(set_record: Dictionary, spawners_only := false) -> Dictionary:
@@ -1204,6 +1205,7 @@ func placements(set_record: Dictionary, spawners_only := false) -> Dictionary:
 		entry["most_alive"] = int(inst.get("nSpawnMaxCount", 0))
 		entry["most_total"] = int(inst.get("nSpawnMaxGenerated", 0))
 		entry["spawn_groups"] = inst.get("arActorGroups", []) if inst.get("arActorGroups") is Array else []   # the actor groups those it puts out belong to
+		entry["scoped_groups"] = inst.get("arPrefabScopedActorGroups", []) if inst.get("arPrefabScopedActorGroups") is Array else []
 		entry["offset"] = inst.get("tOffsetRadius", [0, 0])
 		# what those it puts out are: their rank (0: as their record has it), and whether they leave things and give experience
 		var said := {}
@@ -2205,7 +2207,7 @@ func _died(a: Dictionary) -> void:
 		return
 	# the kill's experience (stats.kill_xp: a monster stands at the hero's level, as its life does)
 	if hero != null and "level" in hero:
-		gain(stats.kill_xp(int(hero.get("level")), int(a.get("rarity", 0))))
+		gain(stats.kill_xp(Stats.monster_level(int(hero.get("level"))), int(a.get("rarity", 0))))
 
 
 # Experience for the hero, and the levels it brings: while he has what his level needs
@@ -2252,7 +2254,7 @@ func gain(amount: int) -> int:
 			hero.set("life_max", stats.hero_life(level))
 			hero.set("life", float(hero.get("life_max")))
 		if ambient != null and "level" in ambient:
-			ambient.level = level   # the monsters stand at his level (ambient.gd life_of)
+			ambient.level = Stats.monster_level(level)   # the monsters stand at his level (ambient.gd life_of)
 			# Ours: those already in the scene rise with him when they are unhurt (their life is
 			# counted again at the new level, stats.actor_life); a wounded one keeps the fight
 			# it is in. HYPOTHESIS: the game sets a monster's level as it appears, by the players near.
@@ -2941,7 +2943,7 @@ func _blow(a: Dictionary, atk: Dictionary) -> void:
 	if atk.has("cast") and not curse:
 		casts.cast(self, a, atk)
 		return
-	var level: int = int(hero.get("level")) if "level" in hero else 1
+	var level: int = Stats.monster_level(int(hero.get("level")) if "level" in hero else 1)
 	var state := state_with(a)
 	# OURS (fight.evade_dodges): a blow that lands while he evades (the power's 0.4 s) misses. The power's record has no such
 	# word (bInvulnerableDuring and the like are 0); it counts as a dodge.

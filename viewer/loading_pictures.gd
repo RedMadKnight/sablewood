@@ -28,9 +28,9 @@ static func all(p_storage) -> PackedInt32Array:
 	return _pics
 
 
-# One at random, -1 when none is read.
-static func pick(p_storage) -> int:
-	var pics := all(p_storage)
+# One at random, -1 when none is read. `own`: those of the place he goes to, in place of the zones' (game_kind.gd places).
+static func pick(p_storage, own := []) -> int:
+	var pics := all(p_storage) if own.is_empty() else PackedInt32Array(own)
 	if pics.is_empty():
 		return -1
 	var at := randi() % pics.size()

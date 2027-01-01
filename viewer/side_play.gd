@@ -18,7 +18,8 @@ const Conditions = preload("res://viewer/quest_conditions.gd")
 const PlayFacts = preload("res://viewer/play_facts.gd")
 const Rules = preload("res://viewer/rules.gd")
 const Pool = preload("res://viewer/pool.gd")
-const KEPT := "1"            # of the list on the disk
+const PHASE_BEGUN := 74
+const KEPT := "2"            # of the list on the disk
 
 signal taken(quest: int)
 signal changed               # what is taken, tracked or open is another
@@ -32,6 +33,7 @@ var _task = null
 var _key := []
 var _look := 0.0
 var _runner = null
+var _progress_of = null       # player_progress.gd
 var _hero = null
 var _land := -1              # the land whose stronghold was looked at
 var _laid := {}              # view -> sets asked for
@@ -64,10 +66,15 @@ func _process(dt: float) -> void:
 	if r != _runner:
 		_runner = r
 		r.posted.connect(_on_posted)
+		r.completed.connect(func(_done_now): _items_go(int(r.quest_id)))
 		_key = []
 	if play.view.hero != _hero:
 		_hero = play.view.hero
 		_hero.interacted.connect(_on_used)
+	if play.get("progress") != null and is_instance_valid(play.progress) and play.progress != _progress_of:
+		_progress_of = play.progress
+		_progress_of.achievements.earned.connect(func(id): _tell(Offers.EARNED, {"achievement": int(id)}))
+		_progress_of.events.happened.connect(_on_happened)
 	_look -= dt
 	if _look <= 0.0:
 		_look = Rules.num("quests.offers_every", 1.0)
@@ -177,6 +184,12 @@ func _by_state(done: Dictionary) -> void:
 					yes = things.has(int(a.item))
 				elif int(a.type) == Offers.LAND:
 					yes = int(a.land) > 0 and int(a.land) == int(play._land)
+				elif int(a.type) == Offers.EARNED:
+					yes = _earned(int(a.achievement))
+				elif int(a.type) == Offers.WORLD:
+					# (the hero is in it already; one without a name goes by its condition alone)
+					yes = (int(a.entered) <= 0 or int(a.entered) == int(play.runner.world)) and int(play.runner.world) > 0 \
+							and ((a.get("roots", []) as Array).is_empty() or Conditions.judge(a.roots, _facts()) == true)
 				any = any or yes
 				all_had = all_had and (yes or _was_had(id, w, a))
 			if any and all_had:
@@ -210,7 +223,53 @@ func _counts(a: Dictionary) -> bool:
 	return (a.get("roots", []) as Array).is_empty() or Conditions.judge(a.roots, _facts()) != false
 
 
+# An event of the hero's own that quests wait for: the quest in play hears it, the small ones beside it, and (by `posted`) the offers.
+func _tell(type: int, params: Dictionary) -> void:
+	var r = play.runner
+	if r == null or not is_instance_valid(r) or not r._set_up:
+		return
+	r._post(type, params)
+	if r.current < 0:
+		happened(params.merged({"type": type}))
+
+
+func _earned(id: int) -> bool:
+	return id > 0 and play.get("progress") != null and is_instance_valid(play.progress) and play.progress.achievements.when.has(id)
+
+
+# Events 24 and 97 (QST_Craft_Jeweler_01: "a gem made at the jeweller's"). HYPOTHESIS, from the two parameters each has: 24 names the
+# craftsman or the recipe, 97 the craftsman and the kind of thing made. Imprinting is the occultist's craft too.
+const CRAFTED := 24
+const CRAFTED_KIND := 97
+func _on_happened(what: String, facts: Dictionary) -> void:
+	if what != "crafted" and what != "did_imprint":
+		return
+	var service = play.shop.get("_service") if play.shop != null and is_instance_valid(play.shop) else null
+	var made = facts.get("instance", {})
+	var sno := int(made.get("sno", -1)) if made is Dictionary else -1
+	var p := {"crafter": int(service.get("crafter", -1)) if service is Dictionary else -1, "recipe": int(facts.get("recipe", -1)),
+		"item_type": int(play.items.brief(sno).get("type", -1)) if sno > 0 and play.get("items") != null else -1}
+	_tell(CRAFTED, p)
+	_tell(CRAFTED_KIND, p)
+
+
+# OURS (rule quests.items_go): what a quest lists as its own things leaves the bag when it is done or given up.
+func _items_go(id: int) -> void:
+	if not Offers.all.has(id) or play.inventory == null or play.runner == null or not Rules.flag("quests.items_go", true):
+		return
+	for x in Offers.items_gone(id, _done()):
+		play.runner._take_item(int(x))
+
+
 func _on_posted(type: int, params: Dictionary) -> void:
+	if type == PHASE_BEGUN and play.runner.phases.has(play.runner.current):      # what he earned before the phase asked for it
+		for cs in play.runner.phases[play.runner.current].get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				var a := Offers._ask(cb)
+				if int(a.type) == Offers.EARNED and _earned(int(a.achievement)):
+					_tell.call_deferred(Offers.EARNED, {"achievement": int(a.achievement)})
+	if type in [Offers.EARNED, Offers.WORLD]:
+		happened.call_deferred({"type": type, "achievement": int(params.get("achievement", -1)), "entered": int(params.get("world", -1))})
 	if type == Offers.TALK or type == Offers.TALK_BEGUN:
 		happened.call_deferred({"type": type, "talk": int(params.get("conversation", -1)), "marker": String(params.get("marker", ""))})
 
@@ -221,6 +280,11 @@ func _on_used(a: Dictionary) -> void:
 	for id in open:
 		for w in open[id].ways:
 			for k in w.asks:
+				# HYPOTHESIS: to use the one the offer names, with the thing in the bag, is to hand it over
+				if int(k.type) == Offers.HANDED and int(k.item) > 0 and play.inventory != null and _is_it(play.runner, a, k) and PlayFacts.items_of(play.inventory).has(int(k.item)):
+					play.runner._take_item(int(k.item))
+					happened({"type": Offers.HANDED, "marker": String(k.marker), "actor": int(a.get("actor", -1)), "item": int(k.item)})
+					return
 				if int(k.type) in Offers.USES and _is_it(play.runner, a, k):
 					happened({"type": int(k.type), "marker": String(k.marker), "actor": int(a.get("actor", -1))})
 					return
@@ -359,6 +423,7 @@ func abandon(id: int) -> bool:
 		await changed
 		if int(play.quest) != back:
 			return false
+	_items_go(id)
 	var act: Array = book().active
 	for i in range(act.size() - 1, -1, -1):
 		if int(act[i].quest) == id:

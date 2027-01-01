@@ -685,7 +685,7 @@ Appearance load_appearance(SnoStore &st, const TypeDefs &defs, int32_t id, Bytes
 
 thread_local uint32_t texture_max_size = 0;
 std::array<std::array<uint8_t, 3>, 3> hero_hair_color{{{32, 15, 4}, {45, 22, 6}, {82, 46, 20}}};  // 002DarkBrown, root, mid, tip (HAIR_STOPS)
-SkinTint hero_skin_tint;
+SkinTint hero_skin_tint, person_skin_tint;
 HeroLooks hero_looks;
 Dye chosen_dye;
 
@@ -822,9 +822,11 @@ static float linear_to_srgb(float v) {
 }
 
 // 10 M11: the skin colour choice on a hero_opaque_skin material (see SkinTint in the header).
-static void apply_skin_tint(SnoStore &st, const TypeDefs &defs, const MaterialParams &mp, RgbaImage &color) {
+// A townsperson's: npc_opaque_skin, npc_opaque_alphatest_skin.
+static bool is_person_skin_shader(const std::string &shader) { return shader.rfind("npc_", 0) == 0 && shader.find("_skin") != std::string::npos; }
+
+static void apply_skin_tint(SnoStore &st, const TypeDefs &defs, const MaterialParams &mp, RgbaImage &color, const SkinTint &t) {
 	static const int32_t base_slot[4] = {SLOT_COLOR, SLOT_SKIN_COLOR2, SLOT_SKIN_FRECKLE, SLOT_SKIN_VITILIGO};
-	const SkinTint &t = hero_skin_tint;
 	int b = std::clamp(t.base, 0, 3);
 	if (b != 0)
 		if (auto c = texture_rgba(st, defs, mp.texture(base_slot[b]))) color = std::move(*c);
@@ -1517,7 +1519,8 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 		if (auto p = effect_picture(e); !p.rgba.empty()) d.color = std::move(p), d.painted = d.by_vertex = true, d.uv_scale = 1, d.alpha = AlphaMode::Blend;
 	}
 	// 10 M11 (HYPOTHESIS): a hero's skin colour choice (see SkinTint).
-	if (hero_skin_tint.on && is_hero_skin_shader(d.shader)) apply_skin_tint(st, defs, mp, d.color);
+	if (hero_skin_tint.on && is_hero_skin_shader(d.shader)) apply_skin_tint(st, defs, mp, d.color, hero_skin_tint);
+	if (person_skin_tint.on && is_person_skin_shader(d.shader)) apply_skin_tint(st, defs, mp, d.color, person_skin_tint);
 	if (has(d.shader, "hero_eye")) bake_eye(st, defs, mp, d.color);
 	if (chosen_dye.id > 0 && !d.color.rgba.empty() && mp.texture(SLOT_DYE_MASK) > 0 && mp.texture(SLOT_DYE_RAMP) > 0)
 		bake_dye(st, defs, mp, d.color);

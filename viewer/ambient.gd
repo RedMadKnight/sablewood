@@ -875,7 +875,7 @@ func life_of(a: Dictionary) -> float:
 			return -1.0 if a.get("destroyable", false) else 0.0      # the worker reads its record first (combat.gd meet_waiting): asked again
 		# the hero's own level, asked now: `level` came with his first blow, and a foe met before it had a life of level 1
 		if is_instance_valid(hero) and "level" in hero:
-			level = int(hero.level)
+			level = Stats.monster_level(int(hero.level))
 		a.life_max = stats.actor_life(int(a.get("actor", -1)), level, int(a.get("rank", 0)))
 		DungeonAffixes.meet(a)      # (longer lives and barriers, by the dungeon he is in)
 		a.life = a.life_max

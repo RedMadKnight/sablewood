@@ -216,6 +216,22 @@ static func read_table(p_storage, table: int, into: Dictionary, depth := 0) -> v
 	read_table(p_storage, int(t.fallback), into, depth + 1)
 
 
+# What a generated person goes on: [the table of his steps at a run, at a walk], -1 for none of his own. It is his
+# NPCComponentSetDefinition.eDefaultLegFootstepType (12 of 255 sets: 2 or 3; arLegFootstepTypeOverrides is empty in all). HYPOTHESIS: the kinds are counted as ActorSoundTableData has its
+# tables: 1 snoNPCBarefoot..., 2 snoNPCCloth..., 3 snoNPCLeather...; the women in long dresses have 2, the men of the Frac in boots 3.
+const SHOD := ["", "snoNPCBarefoot%sSoundTable", "snoNPCCloth%sSoundTable", "snoNPCLeather%sSoundTable"]
+static func shod_tables(p_storage, actor: Dictionary, sounds: Dictionary) -> Array:
+	var npc = actor.get("ptNPCData")
+	var set_id := _sno(npc[0].get("snoNPCComponentSet")) if npc is Array and not (npc as Array).is_empty() and npc[0] is Dictionary else -1
+	if set_id <= 0:
+		return [-1, -1]
+	var s := _record(p_storage, set_id)
+	var kind := int(s.get("eDefaultLegFootstepType", 0))
+	if kind <= 0 or kind >= SHOD.size():
+		return [-1, -1]
+	return [_sno(sounds.get(SHOD[kind] % "Run")), _sno(sounds.get(SHOD[kind] % "Walk"))]
+
+
 # Everything of one actor: {"actor", "voice", "foley" [tables], "run", "hit_by", "hit_sound",
 # "clips" {name -> [events]}, "tables" {table -> read_table}}. `clip_anims`: clip name -> animation.
 static func read(p_storage, actor: int, clip_anims: Dictionary) -> Dictionary:
@@ -234,12 +250,17 @@ static func read(p_storage, actor: int, clip_anims: Dictionary) -> Dictionary:
 	if cd is Array and not (cd as Array).is_empty() and cd[0] is Dictionary:
 		out.hit_by = _sno(cd[0].get("snoHitBySoundTable"))
 		out.hit_sound = int(cd[0].get("eWeaponHitsound", 0))
+	var shod := shod_tables(p_storage, a, st[0] if st is Array and not (st as Array).is_empty() and st[0] is Dictionary else {})
+	if int(shod[0]) > 0:
+		out.run = shod[0]
 	for t in [out.voice, out.run, out.hit_by] + (out.foley as Array):
 		read_table(p_storage, int(t), out.tables)
 	for name in clip_anims:
 		var clip: Array = clip_anims[name] if clip_anims[name] is Array else [clip_anims[name], 0]      # [animation, permutation]
 		var evs := clip_events(p_storage, int(clip[0]), int(clip[1]), int(a.get("eTopology", -1)) if a.has("eTopology") else -1) if int(clip[0]) > 0 else []
 		for e in evs:
+			if String(e.kind) == "step" and int(e.table) <= 0 and int(shod[1]) > 0 and String(name).contains("walk"):
+				e.table = shod[1]
 			read_table(p_storage, int(e.table), out.tables)
 		out.clips[name] = evs
 	return out

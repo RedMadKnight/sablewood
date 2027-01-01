@@ -16,7 +16,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Small groups: physics, surfaces, conditions, looks of special monsters | partly | see 16_small_groups.md |
 | Quests: phases, events, markers, led persons, doors, rewards | partly | see "Quests played through" below |
 | Cutscenes in the engine, and films with their sound | partly | some actors, cloths and effects of them; the sound of four films is not stored |
-| Side quests: when one may be taken, by what, the giver's sign, tracking, giving up, the journal | partly | one goes on at a time; offers by events 23, 28, 36 and 49; 101 that only the server's script begins; the journal not yet seen in a window |
+| Side quests: when one may be taken, by what, the giver's sign, tracking, giving up, the journal | partly | one goes on at a time; an offer by a message of the server's (event 36); 101 that only the server's script begins; the journal not yet seen in a window |
 | Strongholds: taken by playing their quest, their people and roads afterwards | partly | 4 of 22 played to their end by the bot; the others not tried |
 | Talks: voices, gestures, choices, lines said on the way | partly | lips do not move; the ear's place is a guess |
 | Hero: walking, evading, mounts, attacks and skills of the classes | partly | some skills and upgrades; of what a class has of its own the druid's boons and the barbarian's expertise count where their texts give numbers, oaths, soul shards and enchantments do not |
@@ -25,6 +25,8 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Champions and elites: size, light, special traits | partly | 38 of 49 traits act in the fight, the others have only their name and picture |
 | How monsters behave: circling, backing off, taunts, rushes, by the behaviours their records name | partly | fleeing and regrouping (only the server knows when), the phases of bosses; not yet looked at in a window |
 | The size, forced look and flickering lamps of an actor, the materials of its kind | partly | actors of cutscenes, trophies of mounts |
+| What a place's records say: its monsters' level, its loading picture, the name of the land or the area over the minimap | partly | shadows of clouds, what is a town, the lands' colours on a map; see 11_worlds.md WD6 |
+| The dyes, the shade of skin and the steps of townspeople | partly | their hair's colour; crowds and cutscenes; not yet seen in a window |
 | The game's global settings (fight, portals, windows, discovered areas) | partly | what a blow shows on the one struck; see the count of fields below |
 | Followers who fight at the hero's side | works | |
 | Mercenaries: one hired, one as a reinforcement, skills, rapport | partly | their panel, the barter, the caches; not yet seen in a window |

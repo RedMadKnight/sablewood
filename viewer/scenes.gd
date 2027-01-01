@@ -1348,9 +1348,13 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 		var nb: Dictionary = Game.storage.npc(act, 0)
 		var pg := []
 		var made := []
+		var whole = JSON.parse_string(Game.storage.record_json(act)) if Rules.flag("world.npc_dyes", true) else null
+		var dyes := NpcDyes.of_look(whole, 0)
+		var skin := NpcDyes.skin_of(Game.storage, whole, 0)
 		for part in nb.get("parts", []):
-			var key := "s_%d_0_%d_%d" % [int(part.appearance), l, tex]
-			var had: Array = _worn_part(key, func(): return Game.storage.model_glb(int(part.appearance), l, 0))
+			var dye := NpcDyes.of_part(dyes, int(part.type))
+			var key := "s_%d_0_%d_%d" % [int(part.appearance), l, tex] + NpcDyes.key(dye, skin)
+			var had: Array = _worn_part(key, func(): return NpcDyes.model(Game.storage, int(part.appearance), l, dye, skin))
 			pg.append(had[0])
 			made.append(had[1])
 		e["parts"] = pg
@@ -2802,6 +2806,7 @@ var lamps := Lamps.new()      # the lights placed in the world (W7)
 const Stats = preload("res://viewer/stats.gd")
 const GroundMark = preload("res://viewer/ground_mark.gd")
 const Rules = preload("res://viewer/rules.gd")
+const NpcDyes = preload("res://viewer/npc_dyes.gd")
 const Records = preload("res://viewer/records.gd")
 const Controls = preload("res://viewer/controls.gd")
 const Reading = preload("res://viewer/reading.gd")   # whether the records may be read here and now
@@ -7043,7 +7048,7 @@ func _spawners_of(fight, ms: int, at: Transform3D, groups: Array, out: Array, re
 		return
 	if not records.has(ms):
 		var text: String = Game.storage.record_json(ms)
-		var has := groups.is_empty() or groups.any(func(g): return text.contains(String(g)))
+		var has := groups.is_empty() or groups.any(func(g): return text.contains(String(g).get_slice("@", 0)))
 		var rec = JSON.parse_string(text) if has or text.contains("MarkerPrefabData") else null
 		records[ms] = [rec if rec is Dictionary else null, fight.placements(rec, true).spawners if has and rec is Dictionary else []]
 	var known: Array = records[ms]
@@ -7064,9 +7069,12 @@ func _spawners_of(fight, ms: int, at: Transform3D, groups: Array, out: Array, re
 			_spawners_of(fight, int(m.snoname.get("sno", -1)), here, groups, out, records, depth + 1,
 				Gates.customized(m.ptBase[0], custom) if m.get("ptBase") is Array and not (m.ptBase as Array).is_empty() and m.ptBase[0] is Dictionary else custom)
 	for sp in known[1]:
-		if not groups.is_empty() and not groups.any(func(g): return g in sp.spawn_groups):
+		# (those of this prefab alone: by their name, and by their name in this set, side_quests.gd scoped)
+		var of: Array = sp.spawn_groups + sp.scoped_groups + (sp.scoped_groups as Array).map(func(g): return "%s@%d" % [g, ms])
+		if not groups.is_empty() and not groups.any(func(g): return g in of):
 			continue
 		var e: Dictionary = (sp as Dictionary).duplicate()
+		e["spawn_groups"] = of
 		e["set"] = ms
 		var own: Transform3D = where.get(int(sp.id), at * Transform3D(Basis(sp.rotation as Quaternion), sp.position as Vector3))
 		# fUseLinkedMarkersForLocation: they come out at the markers it is linked to

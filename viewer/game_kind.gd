@@ -22,14 +22,29 @@ const STRONGHOLD := 2      # eQuestChainType
 const ALWAYS := 0
 # Read once: level area -> [the subzones that list it, those it makes a difference for: a chain names them, or a layer of theirs asks], -subzone -> its snoPrimaryWorld, ALWAYS -> [those with bAlwaysPrivate].
 static var zones := {}
+# Beside them, from the same reading: {"territories": level area -> its subzone's snoTerritory (111 subzones), "pictures": world -> the
+# loading pictures of the subzone it is the snoPrimaryWorld of, where bOverrideZoneLoadingImages says they stand for the zone's (35)}.
+static var places := {}
 
 
 static func _sno(v) -> int:
 	return int(v.sno) if v is Dictionary and v.has("sno") else -1
 
 
-## Worker: what `zones` holds.
-static func read(st) -> Dictionary:
+static func _pictures(z: Dictionary) -> Array:
+	var out := []
+	var im = z.get("tSubzoneStaticLoadingImages")
+	if int(z.get("bOverrideZoneLoadingImages", 0)) != 0 and im is Dictionary:
+		for k in ["arDungeonImages", "arExteriorImages"]:
+			for x in (im.get(k) if im.get(k) is Array else []):
+				if _sno(x) > 0 and not (_sno(x) in out):
+					out.append(_sno(x))
+	return out
+
+
+## Worker: what `zones` holds, and into `beside` what `places` does.
+static func read(st, beside := {}) -> Dictionary:
+	beside.merge({"territories": {}, "pictures": {}})
 	var out := {ALWAYS: []}
 	var matter := {}
 	for c in Chains.read(st).values():
@@ -41,6 +56,11 @@ static func read(st) -> Dictionary:
 		if not (z is Dictionary):
 			continue
 		out[-int(e.id)] = _sno(z.get("snoPrimaryWorld"))
+		if not _pictures(z).is_empty():
+			beside.pictures[_sno(z.get("snoPrimaryWorld"))] = _pictures(z)
+		if _sno(z.get("snoTerritory")) > 0:
+			for a in (z.get("arLevelAreas") if z.get("arLevelAreas") is Array else []):
+				beside.territories[_sno(a)] = _sno(z.snoTerritory)
 		if int(z.get("bAlwaysPrivate") if z.get("bAlwaysPrivate") != null else 0) != 0:
 			out[ALWAYS].append(int(e.id))
 			matter[int(e.id)] = true
