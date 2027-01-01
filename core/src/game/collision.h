@@ -54,6 +54,9 @@ Collision load_collision_all(SnoStore &store, const TypeDefs &defs, int32_t appe
 // record is not stored here.
 // Whether an appearance shows anything in look `look`: some material of it drawn (dwFlags bit 0) with a material set.
 bool look_draws(SnoStore &store, const TypeDefs &defs, int32_t appearance, int look);
+// A7c: `look` with the variant in it (appearance.h LOOK_VARIANT_SHIFT) when some part of that look has a material of its own for
+// actors of that eVariantType (ptSOAs[].arVariantMaterials[eVariantType]); else `look` as it is.
+size_t worn_look(SnoStore &store, const TypeDefs &defs, int32_t appearance, size_t look, size_t variant);
 std::vector<CollisionMesh> load_collision(SnoStore &store, const TypeDefs &defs, int32_t appearance);
 // The unit normal's z of triangle t (0 for a degenerate triangle).
 float collision_normal_z(const CollisionMesh &m, size_t t);

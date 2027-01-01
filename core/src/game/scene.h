@@ -31,6 +31,10 @@ constexpr bool nav_leaves_alone(int nav) { return nav == 3 || nav == 4; }
 struct SceneInstance {
 	int32_t appearance = -1;
 	uint32_t look = 0;                    // szLookName (a look hash), 0 for the default
+	// W2b. tPrefabData.szLookOverride of the marker it was put down by (its own, or its prefab's): the look it has where its
+	// appearance knows one of that name, whatever its own says. 0: none.
+	int variant = 0;                      // A7c: its actor's eVariantType
+	uint32_t look_over = 0;
 	int look_index = 0;                   // W2a: its index in the appearance's ptAppearanceLooks, or 0
 	std::array<float, 3> position{};
 	std::array<float, 4> rotation{0, 0, 0, 1};  // x, y, z, w
@@ -83,6 +87,7 @@ struct SceneMarker {
 	int32_t set_condition = -1;           // G8a: its marker set's snoCampaignEnableCondition, else -1
 	int32_t without = -1;                 // of a marker set: the nID of its marker that is not placed (W3f: the foe is that one)
 	uint32_t look = 0;                    // ptBase[].szLookName of an actor's marker (a look hash), 0 or all ones: none named
+	uint32_t look_over = 0;               // W2b: as SceneInstance.look_over, for all it puts down
 	int traversal = -1;                   // W6v: ptTraversalInstanceData[0].eTraversalType of a marker of eGizmoType 30, else -1
 	std::vector<int32_t> links;           // W6v: ptMarkerLinks[].nMarkerID of such a marker and of a monster's
 	bool monster = false;                 // it has ptMonsterActorData
@@ -195,6 +200,11 @@ struct SceneLight {
 	std::array<float, 2> loop{0, 1};       // pathIntensity's tLoopPointStart, tLoopPointEnd
 	std::vector<std::array<float, 2>> intensities;
 	std::vector<std::array<float, 4>> colors;   // time, r, g, b (0-1)
+	// W7f. Pairs: the least, and what chance adds to it at most (the second is often less than the first: [0.1, 0]).
+	std::array<float, 2> flicker{0, 0}, flicker_delay{0, 0};   // tFlickerAmount (a share of the light), tFlickerDelay (s)
+	float dance = 0;                       // flDanceRadius, m
+	std::array<float, 2> dance_delay{0, 0};                    // tDanceDelay (s)
+	float width = 0;                       // pathWidth of a capsule (type 3), m: how long it is
 };
 
 // W8. A particle system placed by the scene: from a particle marker (group 27) or from an effect
@@ -330,7 +340,7 @@ struct SceneLayout {
 	std::vector<SceneBlocker> passages;
 	std::vector<SceneTraversal> traversals;   // W6v
 	size_t effect_groups = 0;              // W8: effect group markers expanded
-	size_t nested = 0, actors_placed = 0;  // W3a, W3b
+	size_t nested = 0, actors_placed = 0, looks_over = 0, sized = 0;  // W3a, W3b, W2b, W2c
 	size_t laid = 0;                       // W3t: things of server_lays put down
 	std::vector<std::array<int32_t, 2>> barriers;   // W3p: {marker set, marker}: what only a condition_stands of ours lifts
 	size_t customized = 0;                 // W3n: markers of prefabs that stand changed

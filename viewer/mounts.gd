@@ -14,6 +14,7 @@
 #   [--yaw=<degrees>] [--shot=<file.png>]
 extends Control
 
+const OwnLook = preload("res://viewer/own_look.gd")
 const HeroBody := preload("res://viewer/hero_body.gd")
 const OrbitCameraScript := preload("res://viewer/orbit_camera.gd")
 const BrowserScript := preload("res://viewer/browser.gd")
@@ -337,7 +338,7 @@ func _show() -> void:
 	Game.run(func():
 		var info: Dictionary = Game.storage.actor_animations(actor)
 		var app := int(info.get("appearance", -1))
-		var body: PackedByteArray = Game.storage.model_glb(app, 0, default_look(Game.storage, actor, app)) if app > 0 else PackedByteArray()
+		var body: PackedByteArray = Game.storage.model_glb(app, 0, OwnLook.default_look(Game.storage, actor, app)) if app > 0 else PackedByteArray()
 		var clip := {}
 		var keys: Dictionary = info.get("animations", {})
 		for k in [gait[1]] + POSE_KEYS:
@@ -827,7 +828,7 @@ func _auto_shot() -> void:
 static func read_standing(p_storage, actor: int, armour := 0, trophy := 0, poses: Array = POSE_KEYS) -> Dictionary:
 	var info: Dictionary = p_storage.actor_animations(actor)
 	var app := int(info.get("appearance", -1))
-	var out := {"info": info, "glb": p_storage.model_glb(app, 0, default_look(p_storage, actor, app)) if app > 0 else PackedByteArray(), "clip": {}, "extra": []}
+	var out := {"info": info, "glb": p_storage.model_glb(app, 0, OwnLook.default_look(p_storage, actor, app)) if app > 0 else PackedByteArray(), "clip": {}, "extra": []}
 	var keys: Dictionary = info.get("animations", {})
 	for k in poses:
 		if keys.has(k) and (out.clip as Dictionary).is_empty():
@@ -838,25 +839,6 @@ static func read_standing(p_storage, actor: int, armour := 0, trophy := 0, poses
 	for id in [armour, trophy]:
 		out.extra.append(p_storage.model_glb(id, 0, 0) if id > 0 else PackedByteArray())
 	return out
-
-
-## The look an actor wears of its appearance: the place, among the appearance's looks
-## (ptAppearanceLooks[].szLookName, hashes), of the actor's tDefaultLook.dwLookHash. The horses
-## share one appearance and differ by it (Mount_OldNell_Horse: the tenth look of mnt_base00_horse).
-## 0 when the actor names none or the appearance has no such look. Reads records: worker only.
-static func default_look(p_storage, actor: int, appearance: int) -> int:
-	var a = JSON.parse_string(p_storage.record_json(actor)) if actor > 0 else null
-	var dl = a.get("tDefaultLook") if a is Dictionary else null
-	var want := (int(dl.get("dwLookHash", 0)) if dl is Dictionary else 0) & 0xFFFFFFFF
-	if want == 0:
-		return 0
-	var app = JSON.parse_string(p_storage.record_json(appearance)) if appearance > 0 else null
-	var looks = app.get("ptAppearanceLooks") if app is Dictionary else null
-	if looks is Array:
-		for i in looks.size():
-			if looks[i] is Dictionary and (int(looks[i].get("szLookName", 0)) & 0xFFFFFFFF) == want:
-				return i
-	return 0
 
 
 ## The mount read by read_standing(): posed, its armour following its skeleton by bone names, its

@@ -1226,6 +1226,11 @@ void soft_sheet(DrawMaterial &d, const RgbaImage &mask) {
 	d.alpha = AlphaMode::Blend;
 }
 
+// A9ag: the shaders of several flows or depths: the lava of the living and the ice about a soulstone.
+const int32_t SLOT_LAYER2_COLOR = 13, SLOT_LAYER1_NORMAL = 47, SLOT_LAYER2_NORMAL = 48, SLOT_LAYER1_LIGHT = 201;
+bool is_lava(const std::string &shader) { return shader.rfind("procgen_lava", 0) == 0; }
+bool is_deep(const std::string &shader) { return is_lava(shader) || has(shader, "parallax_ice"); }
+
 DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material, bool pbr) {
 	DrawMaterial d;
 	MaterialParams mp;
@@ -1245,7 +1250,7 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 	d.never_drawn = (mp.flags & 8) != 0;
 	d.bare = std::none_of(mp.textures.begin(), mp.textures.end(), [](const MaterialTexture &t) { return t.texture > 0; });
 	if (auto e = st.toc().by_id(material)) d.name = e->name;
-	d.paints_nothing = paints_nothing(st, defs, mp.shader);   // A9ac
+	d.paints_nothing = mp.shader <= 0 || paints_nothing(st, defs, mp.shader);   // A9ac (no shader at all: the eyes' shadows and lashes of 25 materials)
 	shader_draw_mode(d.shader, d);
 	if (auto t = mp.vector(MV_COLOR_GLOBAL_TINT)) d.tint = *t;
 	if (auto c = texture_rgba(st, defs, mp.texture(SLOT_COLOR))) d.color = std::move(*c), d.own_color = !d.color.rgba.empty();
@@ -1317,6 +1322,16 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 				if (kv.second == "layered_tiling_1")
 					if (auto s = mp.scalars.find(kv.first); s != mp.scalars.end() && s->second > 0) d.uv_scale = s->second;
 		}
+	// A9ag (HYPOTHESIS): of those the colour is the first layer's that names one (slot 11, then 13); the lava that names no
+	// picture of light (the flow's) shines by its colour.
+	if (d.color.rgba.empty() && is_deep(d.shader))
+		for (auto &t : mp.textures)
+			if (t.slot == SLOT_LAYER2_COLOR && t.texture > 0)
+				if (auto c = texture_rgba(st, defs, t.texture)) {
+					d.color = std::move(*c);
+					d.uv_scale = t.u_scale > 0 ? t.u_scale : 1;
+					break;
+				}
 	// A9n (HYPOTHESIS): an effect surface with a shape mask (slot 12) and no colour of its own.
 	if (d.effect && d.shaped && !d.own_color && !d.color.rgba.empty()) {
 		const int32_t slots[4] = {SLOT_SHAPE_MASK, SLOT_EFFECT_NOISE1, SLOT_EFFECT_NOISE1B, SLOT_EFFECT_NOISE2};
@@ -1429,7 +1444,9 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 			d.soft_near = soft_distance(named_scalar(mp, "Env Soft Alpha Distance", 0), named_scalar(mp, "Env Soft Alpha Power", 1));
 		}
 	if (!pbr) return d;
-	if (auto n = texture_rgba(st, defs, mp.texture(SLOT_NORMAL))) {
+	int32_t normal = mp.texture(SLOT_NORMAL);
+	if (normal <= 0 && is_lava(d.shader)) normal = mp.texture(SLOT_LAYER1_NORMAL) > 0 ? mp.texture(SLOT_LAYER1_NORMAL) : mp.texture(SLOT_LAYER2_NORMAL);
+	if (auto n = texture_rgba(st, defs, normal)) {
 		// A9c: BC5 holds X and Y; Z = sqrt(1 - X^2 - Y^2). Green is not flipped (A2b).
 		for (size_t i = 0; i + 3 < n->rgba.size(); i += 4) {
 			float x = n->rgba[i] / 127.5f - 1, y = n->rgba[i + 1] / 127.5f - 1;
@@ -1472,9 +1489,11 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 	// A painted effect (A9n) keeps slot 86 out: there it is one more noise, not a picture of light. So does a body's shader
 	// that lays a "color" over its picture (above) and says nothing of glow: Andariel's hair has "andariel_boss_ink_Noise"
 	// there, and shone white.
+	const int32_t light = mp.texture(SLOT_EMISSIVE) > 0 || !is_lava(d.shader) ? mp.texture(SLOT_EMISSIVE)
+		: mp.texture(SLOT_LAYER1_LIGHT) > 0 ? mp.texture(SLOT_LAYER1_LIGHT) : mp.texture(SLOT_LAYER2_COLOR);   // A9ag
 	const bool inked = d.shader.rfind("actor_", 0) == 0 && named_vector(mp, "color") &&
 		std::none_of(mp.value_names.begin(), mp.value_names.end(), [](auto &kv) { return kv.second.find("missive") != std::string::npos; });
-	if (auto e = d.painted || inked ? std::optional<RgbaImage>() : texture_rgba(st, defs, mp.texture(SLOT_EMISSIVE))) {
+	if (auto e = d.painted || inked ? std::optional<RgbaImage>() : texture_rgba(st, defs, light)) {
 		bool any = false;
 		for (size_t i = 0; i + 3 < e->rgba.size() && !any; i += 4) any = e->rgba[i] > 8 || e->rgba[i + 1] > 8 || e->rgba[i + 2] > 8;
 		// A9i (HYPOTHESIS): a crystal material's grey slot 86 says where the crystal is, not what
@@ -1645,6 +1664,7 @@ bool has_shader_look(SnoStore &st, const TypeDefs &defs, int32_t id) {
 					if (mp.flags & 8) continue;   // (never drawn, then as now)
 					DrawMaterial d;
 					d.shader = mp.shader_name, d.own_color = mp.texture(SLOT_COLOR) > 0;
+					if (is_deep(mp.shader_name) || mp.shader <= 0) return true;
 					if (is_veil(d) || paints_nothing(st, defs, mp.shader)) return true;
 					const auto &defaults = map_defaults(st, defs, mp.shader);
 					if (defaults.count("Gem_Color") || defaults.count("Liquid Color")) return true;

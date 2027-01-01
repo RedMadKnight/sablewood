@@ -182,6 +182,7 @@ Collision load_collision_all(SnoStore &store, const TypeDefs &defs, int32_t appe
 }
 
 bool look_draws(SnoStore &store, const TypeDefs &defs, int32_t appearance, int look) {
+	if (look > 0) look = int(look_place(size_t(look)));   // (a variant changes the materials, not the parts, A7c)
 	auto rec = store.record(appearance);
 	if (!rec) return true;
 	RecordReader rr(defs);
@@ -197,6 +198,24 @@ bool look_draws(SnoStore &store, const TypeDefs &defs, int32_t appearance, int l
 		if ((uint32_t(num(l, "dwFlags")) & 1) && mat && !mat->is_null()) return true;
 	}
 	return false;
+}
+
+size_t worn_look(SnoStore &store, const TypeDefs &defs, int32_t appearance, size_t look, size_t variant) {
+	if (variant == 0 || variant >= 0x4000 || appearance <= 0) return look;
+	auto rec = store.record(appearance);
+	if (!rec) return look;
+	RecordReader rr(defs);
+	rr.keep = [](const TypeDef &t, const FieldDef &f) { return !has_field(t, "ptAppearanceMaterials") || f.name == "ptAppearanceMaterials"; };
+	Value a = rr.read_record(*rec, store.record_format_hash(appearance));
+	auto ms = a.find("ptAppearanceMaterials");
+	if (!ms || !ms->is_array()) return look;
+	for (auto &m : ms->items) {
+		auto of = m.find("ptSOAs");
+		if (!of || !of->is_array() || look >= of->items.size()) continue;
+		auto vs = of->items[look].find("arVariantMaterials");
+		if (vs && vs->is_array() && variant < vs->items.size() && !vs->items[variant].is_null()) return look | variant << LOOK_VARIANT_SHIFT;
+	}
+	return look;
 }
 
 std::vector<CollisionMesh> load_collision(SnoStore &store, const TypeDefs &defs, int32_t appearance) {

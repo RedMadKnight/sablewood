@@ -17,6 +17,7 @@ extends RefCounted
 #   0x4000 chests: loot keeps off them, a player does not
 # HYPOTHESIS: the bits' meaning (the game's code has their names). unk_a882afd, unk_54403ff and unk_eab2483 of the settings are not
 # used: the first is set for pets, swarms and "CollidesWithActorsOfSameDefinition" and would be: also by those of his own record.
+const BodyShape = preload("res://viewer/body_shape.gd")
 const TEAM := 0x0100
 const PLAYER := 0x0008
 const PET := 0x0002
@@ -56,6 +57,8 @@ static func _pair(f):
 ## An actor's, from his record (its first collision data: the standing one's); null without any.
 static func of_actor(storage, record: Dictionary):
 	var all = record.get("ptCollData")
+	if BodyShape.none(record):      # (eCollisionShape 0: nobody is held up by it, nor it by anybody)
+		return Vector2i.ZERO
 	return of_settings(storage, all[0].get("tCollisionSettings")) if all is Array and not (all as Array).is_empty() and all[0] is Dictionary else null
 
 

@@ -8,6 +8,7 @@
 extends Node
 
 const Rules = preload("res://viewer/rules.gd")
+const BodyShape = preload("res://viewer/body_shape.gd")
 const CELL := 4.0     # m
 const MARGIN := 1.0   # m: a body is listed in every cell this near to it, so one cell answers for a point (the hero's radius and gap are less)
 
@@ -60,6 +61,12 @@ func _list(most: int) -> void:
 		var b := {"node": it.node, "player": null, "at": xf.origin, "radius": float(it.body.body) * maxf(s.x, s.y),
 			"actor": int(it.actor), "holder": (it.holder as Node3D).get_instance_id(), "destroyable": bool(it.body.destroyable),
 			"tall": float(it.body.get("tall", 1.5)) * s.z}   # (ours: 1.5 m for a cylinder)
+		var aside: Vector2 = it.body.get("at", Vector2.ZERO)
+		if aside != Vector2.ZERO:      # a cylinder beside its marker ("stood": where the marker is)
+			b["stood"] = xf.origin
+			var middle: Vector3 = xf * Vector3(aside.x, aside.y, 0)
+			b.at = Vector3(middle.x, middle.y, xf.origin.z)
+			b["square"] = [aside, Vector2.ONE * float(it.body.body) * BodyShape.SQUARE]
 		if it.body.has("box"):
 			# its box as it stands, seen from above (hero.gd _edge): the middle, the sides' ways, half their lengths
 			var mid: Vector3 = xf * Vector3(it.body.box[0].x, it.body.box[0].y, 0)
@@ -82,6 +89,10 @@ func _cells_of(b: Dictionary) -> Array:
 	for x in range(floori((b.at.x - r) / CELL), floori((b.at.x + r) / CELL) + 1):
 		for y in range(floori((b.at.y - r) / CELL), floori((b.at.y + r) / CELL) + 1):
 			out.append(Vector2i(x, y))
+	if b.has("stood"):
+		var own := Vector2i(floori(b.stood.x / CELL), floori(b.stood.y / CELL))
+		if not out.has(own):
+			out.append(own)
 	return out
 
 
@@ -164,6 +175,8 @@ func wake(b: Dictionary, breaks := true) -> Dictionary:
 	a["radius"] = 0.0 if a.get("dead", false) else b.radius      # (felled before: ambient.gd _stays_felled)
 	if b.has("box") and not a.get("dead", false):
 		a["box"] = b.box
+	elif b.has("square") and not a.get("dead", false):
+		ambient._box_on(a, (a.node as Node3D).transform, b.square)
 	if breaks:
 		ambient.breaking(a)   # its pieces, sound and particles are read from now on
 	return a
@@ -179,7 +192,7 @@ func wake_saved(dead) -> void:
 			continue
 		var p := Vector3(e[1], e[2], e[3])
 		for b in _cells.get(Vector2i(floori(p.x / CELL), floori(p.y / CELL)), []):
-			if int(b.actor) == int(e[0]) and (b.at as Vector3).distance_to(p) <= 0.5 and is_instance_valid(b.node):
+			if int(b.actor) == int(e[0]) and (b.get("stood", b.at) as Vector3).distance_to(p) <= 0.5 and is_instance_valid(b.node):
 				wake(b, false)   # it is felled already
 				break
 

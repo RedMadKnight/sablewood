@@ -17,6 +17,7 @@ extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
 const MonsterCasts = preload("res://viewer/monster_casts.gd")
+const ActorSize = preload("res://viewer/actor_size.gd")
 const Depends = preload("res://viewer/depends.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const MSG_MADE := 1000
@@ -134,6 +135,7 @@ func send(ambient, m: Dictionary, by: Node3D, to: Node3D, seconds: float) -> voi
 		for c in model.get_children():      # (the GLB's Y-up turn undone, as thrown.gd _put)
 			if c is Node3D:
 				(c as Node3D).transform = Transform3D.IDENTITY
+		model.scale = Vector3.ONE * ActorSize.pick(made.get("size", Vector2(1, 0)))      # (the model's alone: its effects keep theirs)
 		node.add_child(model)
 	var on := {}
 	for s in m.shows:

@@ -292,7 +292,15 @@ Appearance Appearance::from_record(int32_t id, const std::string &name, const Va
 	for (auto &m : arr(r, "ptAppearanceMaterials").items) {
 		AppearanceMaterial am;
 		am.hash = uint32_t(num(m, "dwMaterialHash"));
-		for (auto &s : arr(m, "ptSOAs").items) am.looks.push_back({uint32_t(num(s, "dwFlags")), sno_of(s.find("snoMaterial")), sno_of(s.find("snoCloth"))});
+		for (auto &s : arr(m, "ptSOAs").items) {
+			am.looks.push_back({uint32_t(num(s, "dwFlags")), sno_of(s.find("snoMaterial")), sno_of(s.find("snoCloth")), {}});
+			const auto &vs = arr(s, "arVariantMaterials").items;   // A7c
+			for (size_t v = 0; v < vs.size(); ++v)
+				if (int32_t id = sno_of(&vs[v]); id > 0) {
+					am.looks.back().variants.resize(vs.size(), -1);
+					am.looks.back().variants[v] = id;
+				}
+		}
 		a.materials.push_back(std::move(am));
 	}
 	return a;
@@ -329,7 +337,7 @@ std::vector<Mesh> build_meshes(const Appearance &a, const Bytes &payload, size_t
 			m.chunk = int32_t(ci), m.sub_object = int32_t(si);
 			if (so.material >= 0 && size_t(so.material) < a.materials.size()) {
 				auto &looks = a.materials[so.material].looks;
-				if (look < looks.size()) m.material = looks[look].material, m.visible = looks[look].visible();
+				if (const size_t at = look_place(look); at < looks.size()) m.material = looks[at].worn(look_variant(look)), m.visible = looks[at].visible();
 			}
 			// A6a: a sub-object with no material in this look is not drawn (cloth simulation
 			// proxies, for one: they carry ptClothData and no material).

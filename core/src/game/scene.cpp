@@ -470,6 +470,12 @@ bool light_from_instance(const Value *t, SceneLight &l) {
 	if (auto f = t->find("dwFlags")) l.by_day = (f->as_int() & LIGHT_BY_DAY) != 0;
 	auto number = [](const Value *v, float def) { return v && v->kind == Value::Kind::Number ? float(v->num) : def; };
 	l.period = number(t->find("nSystemDuration"), 0);
+	auto pair = [&](const char *name, std::array<float, 2> &to) {   // W7f
+		if (auto v = t->find(name); v && v->is_array() && v->items.size() >= 2) to = {number(&v->items[0], 0), number(&v->items[1], 0)};
+	};
+	pair("tFlickerAmount", l.flicker), pair("tFlickerDelay", l.flicker_delay), pair("tDanceDelay", l.dance_delay);
+	l.dance = number(t->find("flDanceRadius"), 0);
+	l.width = l.type == 3 ? first_float(st->find("pathWidth"), 0) : 0;
 	l.intensities.clear(), l.colors.clear();
 	if (auto p = st->find("pathIntensity")) {
 		if (auto h = p->find("tHeader")) l.loop = {number(h->find("tLoopPointStart"), 0), number(h->find("tLoopPointEnd"), 1)};
@@ -569,6 +575,8 @@ std::shared_ptr<const PrefabChanges> prefab_changes(const Value &marker) {
 				}
 	return out;
 }
+
+static uint32_t named_look(uint32_t hash) { return hash == 0xffffffffu ? 0 : hash; }
 
 void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const Bytes *payload, LayoutReads *so_far, const PrefabChanges *changes) {
 	const std::map<int32_t, Value> *changed = nullptr;   // W3n
@@ -748,6 +756,8 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 				}
 			if (auto base = m.find("ptBase"); x.group == ACTOR_MARKER_GROUP && base && base->is_array() && !base->items.empty())
 				if (auto l = base->items[0].find("szLookName")) x.look = uint32_t(l->as_int());
+			if (auto pd = m.find("tPrefabData"))   // W2b
+				if (auto l = pd->find("szLookOverride")) x.look_over = named_look(uint32_t(l->as_int()));
 			if (auto base = m.find("ptBase"); base && base->is_array() && !base->items.empty())
 				if (auto gt = base->items[0].find("eGizmoType")) x.gizmo = int(gt->as_int(-1));
 			if (auto base = m.find("ptBase"); base && base->is_array() && !base->items.empty())
@@ -937,7 +947,7 @@ void effect_events(const Value &evs, std::vector<EffectPart> &out, const std::fu
 // other fields of the records are not read: a tile's marker sets hold some ten thousand instances
 // with a hundred values each, and as whole trees they took half of the second a tile's layout took.
 const std::unordered_set<std::string> LAYOUT_FIELDS = {
-	"aFOV", "aabbBounds", "aabbCollision", "arActorGroups", "arAnimSets", "arAtlasTextures", "arBakedLayers", "arBakedMaskTexturesInfo", "arClutter",
+	"aFOV", "eVariantType", "aabbBounds", "aabbCollision", "arActorGroups", "arAnimSets", "arAtlasTextures", "arBakedLayers", "arBakedMaskTexturesInfo", "arClutter",
 	"arBakedSplineNodes", "arCustomizedMarkers", "arIndices", "arLayers", "arLines", "arPrefabCustomizations", "arSections", "arTexels", "dwFlags", "dwHash", "dwMarkerFlags", "dwMsgKey", "dwWeight",
 	"eAffectsGeometry", "eBehavior", "eCollisionShape", "eDRLGTileType", "eFadeMethod", "eFadeVolumeShape", "eFormat", "eGizmoType", "eNavBehavior",
 	"bUseMask", "dwFogFlags", "eShape", "flAbsorptionCoeff", "flDensity", "flEmissive", "flFlowPower", "flFlowSpeed", "flHeightScale", "flInnerScale", "flIntensityForFog",
@@ -949,6 +959,7 @@ const std::unordered_set<std::string> LAYOUT_FIELDS = {
 	"ptTraversalInstanceData", "ptDoorGizmoData", "ptPortalGizmoData", "snoSpecifiedWorld", "tCommonPortalData", "snoGizmoCondition", "tConditionData", "flGridSize", "flScale", "gbidSpawnLocType", "flTileX", "flTileY", "nDebugMarkerIndex", "nFadeGroup", "nHeight",
 	"nHeightSampleDensity", "nMinHeight", "nHideGroup", "nID", "nIndexCount", "nIndexOffset", "nLabel", "nTextureIndex", "nWidth",
 	"nXOffset", "pathColor", "pathFalloff", "pathFalloffBias", "pathHotspot", "pathIntensity",
+	"flDanceRadius", "pathWidth", "szLookOverride", "tDanceDelay", "tScaleRange", "tFlickerAmount", "tFlickerDelay",
 	"pathLightFalloffExponent", "pathRadius", "nSystemDuration", "tHeader", "tLoopPointStart", "tLoopPointEnd", "tTime", "ptAppearanceLooks", "ptArrayNodes", "ptBase", "ptChunks", "ptCollData",
 	"ptEffects", "ptGizmoData", "ptInstanceGroups", "ptInstances", "ptLightInstanceData", "ptMergedMsgTriggeredEvents", "ptMonsterActorData",
 	"ptMonsterData", "ptMsgTriggeredEvents", "ptSceneChunks", "ptServerData", "ptTriggerEvent", "q", "snoAppearance",
@@ -1261,7 +1272,9 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 	// appearance. Depth up to 4; records read once.
 	std::map<int32_t, int32_t> actor_app;
 	std::set<int32_t> scenery;               // W3u: the actors of eType 3 and 5, which no script shows or hides
+	std::map<int32_t, int> actor_variant;   // A7c: actor -> its eVariantType, when it has one
 	std::map<int32_t, uint32_t> actor_look; // actor -> its tDefaultLook.dwLookHash, for markers that name no look
+	std::map<int32_t, std::array<float, 2>> actor_size;  // W2c: actor -> its tScaleRange, when it is not [1, 0]
 	std::map<int32_t, int32_t> actor_cond;  // G8: actor -> its ptServerData visibility condition
 	std::map<int32_t, SceneBlocker> actor_body;  // W6r: actor -> its body, when it blocks the way
 	std::map<int32_t, SceneBlocker> actor_door;  // W6t: actor -> its box, when it is a door
@@ -1433,6 +1446,9 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 								}
 								if (in("eNavBehavior") == 1 && b.extent[0] > 0 && b.extent[2] > 0) actor_body[m.sno] = b;
 							}
+							if (auto z = ar.find("tScaleRange"); z && z->is_array() && z->items.size() >= 2)   // W2c
+								if (float a = float(z->items[0].num), b = float(z->items[1].num); a > 0 && (a != 1 || b > 0)) actor_size[m.sno] = {a, std::max(b, 0.0f)};
+							if (auto v = ar.find("eVariantType"); v && v->as_int() > 0) actor_variant[m.sno] = int(v->as_int());
 							if (auto l = ar.find("tDefaultLook"))
 								if (auto h = l->find("dwLookHash")) actor_look[m.sno] = uint32_t(h->as_int());
 							// G8: the actor's own visibility condition, for markers without one
@@ -1443,6 +1459,13 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 					} catch (const std::exception &) {
 					}
 					it = actor_app.emplace(m.sno, app).first;
+				}
+				if (auto z = actor_size.find(m.sno); z != actor_size.end()) {
+					// W2c: the least, and what chance adds to it. OURS: the chance goes by the marker, so that one keeps its size
+					const uint32_t h = (uint32_t(m.id) * 2654435761u) ^ (uint32_t(m.layer) * 2246822519u);
+					const float by = z->second[0] + z->second[1] * float((h >> 12) & 0xffffu) / 65535.0f;
+					for (auto &k : g.s) k *= by;
+					++s.sized;
 				}
 				int32_t cond = m.condition;
 				if (cond <= 0)
@@ -1494,7 +1517,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				// the actor's prefab: a marker set placed where the actor stands (its drift, barrels, table)
 				if (auto pre = actor_prefab.find(m.sno); pre != actor_prefab.end() && depth < 4) {
 					SceneMarker pm;
-					pm.group = MARKER_SET_GROUP, pm.sno = pre->second, pm.layer = m.layer, pm.condition = cond, pm.changes = m.changes, pm.changed = m.changed, pm.solid = m.solid;
+					pm.group = MARKER_SET_GROUP, pm.sno = pre->second, pm.layer = m.layer, pm.condition = cond, pm.changes = m.changes, pm.changed = m.changed, pm.solid = m.solid, pm.look_over = m.look_over;
 					if (auto c = actor_core.find(m.sno); c != actor_core.end()) pm.without = c->second.id, pm.id = m.id;
 					expand({pm}, g, depth + 1);
 				}
@@ -1515,6 +1538,8 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 					x.look = m.look;
 					if (x.look == 0 || x.look == 0xffffffffu)
 						if (auto l = actor_look.find(m.sno); l != actor_look.end() && l->second != 0xffffffffu) x.look = l->second;
+					x.look_over = m.look_over;
+					if (auto v = actor_variant.find(m.sno); v != actor_variant.end()) x.variant = v->second;
 					if (!(m.changed && baked_there(x))) {
 						s.instances.push_back(x);
 						++s.actors_placed;
@@ -1548,6 +1573,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				for (auto &x : sub.instances) {
 					SceneInstance y = x;
 					y.layer = m.layer, y.condition = condition_and(y.condition, mcond), y.solid = m.solid;
+					if (y.look_over == 0) y.look_over = m.look_over;
 					g.apply(y.position, y.rotation, y.scale);
 					if (!(m.changed && baked_there(y))) s.instances.push_back(y);
 				}
@@ -1583,7 +1609,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 						sub.markers.back().layer = m.layer;
 						++s.laid;
 					}
-				for (auto &x : sub.markers) x.set_condition = condition_and(x.set_condition, mcond), x.changed = x.changed || m.changed, x.solid = x.solid || m.solid;
+				for (auto &x : sub.markers) x.set_condition = condition_and(x.set_condition, mcond), x.changed = x.changed || m.changed, x.solid = x.solid || m.solid, x.look_over = x.look_over ? x.look_over : m.look_over;
 				expand(sub.markers, g, depth + 1);
 			}
 		}
@@ -1656,7 +1682,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 	// W2a: look hashes to look indices, one appearance record read per distinct appearance.
 	std::map<int32_t, std::shared_ptr<const Value>> apps;
 	for (auto &i : s.instances) {
-		if (i.look == 0) continue;
+		if (i.look == 0 && i.look_over == 0) continue;
 		auto it = apps.find(i.appearance);
 		if (it == apps.end()) {
 			std::shared_ptr<const Value> v;
@@ -1666,7 +1692,26 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 			}
 			it = apps.emplace(i.appearance, std::move(v)).first;
 		}
+		if (int at = i.look_over ? look_index_of(it->second ? *it->second : none, i.look_over) : -1; at >= 0) {   // W2b
+			i.look = i.look_over, i.look_index = at;
+			++s.looks_over;
+			continue;
+		}
+		if (i.look == 0) continue;
 		i.look_index = std::max(0, look_index_of(it->second ? *it->second : none, i.look));
+	}
+	// A7c: an actor of a kind of its own (the cold skeleton) has that kind's materials, where its appearance names them
+	std::map<std::array<int, 3>, int> dressed;
+	for (auto &i : s.instances) {
+		if (i.variant <= 0) continue;
+		auto [d, fresh] = dressed.try_emplace({i.appearance, i.look_index, i.variant}, i.look_index);
+		if (fresh) {
+			try {
+				d->second = int(worn_look(st, defs, i.appearance, size_t(i.look_index), size_t(i.variant)));
+			} catch (const std::exception &) {
+			}
+		}
+		i.look_index = d->second;
 	}
 	// W6z: a helper of the ways (Nav_NonWalkable_Cube_A_01, ...) told to leave them alone is not there for the walk grid
 	for (auto &i : s.instances)

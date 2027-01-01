@@ -7,6 +7,7 @@ extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
 const ClipAnim = preload("res://viewer/clip_anim.gd")
+const ActorSize = preload("res://viewer/actor_size.gd")
 const Ragdoll = preload("res://viewer/ragdoll.gd")
 const GROUP_ACTOR := 1
 const LIVING := 1            # eType of monsters and people
@@ -118,7 +119,7 @@ static func _read_one(view: Node, game: Node, fight, t: Dictionary, l: int, tex:
 	var made: PackedScene = view._packed(game.glb_cached("s_%d_%d_%d_%d" % [app, look, l, tex], func(): return game.storage.model_glb(app, l, look)))
 	if made == null:
 		return {}
-	var out := {"made": made, "fx": fight.made_effects(act), "clip_length": 0.0}
+	var out := {"size": ActorSize.of(fight._rec(act)), "made": made, "fx": fight.made_effects(act), "clip_length": 0.0}
 	var keys: Dictionary = game.storage.actor_animations(act).get("animations", {})
 	var clip: Dictionary = view._clip_of(int(keys["AnimKey_Neutral"]), app) if keys.has("AnimKey_Neutral") else {}
 	if clip.is_empty():      # its material alone may move it
@@ -146,7 +147,7 @@ func show(under: Node3D, node: Node3D, list: Array, from: Vector3, places: Dicti
 		if thing.is_empty() or randf() > float(t.chance):
 			continue
 		var xf := node.transform * _spot(node, places, int(t.hardpoint)) * (t.at as Transform3D)
-		xf.basis = xf.basis * Basis.from_scale(Vector3.ONE * maxf(0.01, float(t.scale)))
+		xf.basis = xf.basis * Basis.from_scale(Vector3.ONE * maxf(0.01, float(t.scale) * ActorSize.pick(thing.get("size", Vector2(1, 0)))))
 		n += 1
 		if float(t.delay) > 0.0:
 			var tw := under.create_tween()      # (it ends with the world `under` is of)

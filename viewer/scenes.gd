@@ -1012,7 +1012,8 @@ const Held = preload("res://viewer/held.gd")
 const ACTOR_CODE := ["held", "thrown", "combat", "monster_casts", "stagger", "clip_phases", "missiles", "stats", "states", "clip_sound", "ragdoll", "hero_body"]
 const CLIP_FORM := ClipAnim.CLIP_FORM
 const KEYS_FORM := ClipAnim.KEYS_FORM
-const BOX_FORM := "b"      # raised when _box_of_foe gives another box
+const BodyShape = preload("res://viewer/body_shape.gd")
+const BOX_FORM := "c"      # raised when _box_of_foe gives another box
 # `by`: the scripts that work this value out, where it is not the fight's: a change to any of ACTOR_CODE had everything read
 # again, some 30 s of a load for what those scripts have no part in.
 func _actor_kept(key: String, make: Callable, also := "", by := ACTOR_CODE):
@@ -1069,9 +1070,14 @@ func _with_vat(clip: Dictionary, app: int, look: int) -> Dictionary:
 	return out
 
 
-# Worker: the look an actor wears of its appearance (mounts.gd default_look): the seasonal goblin, the white rabbit.
+# Worker: the look an actor wears of its appearance (own_look.gd default_look): the seasonal goblin, the white rabbit.
 func _own_look(act: int, app: int) -> int:
-	return int((_actor_kept("own_look_%d" % act, func(): return {"look": Mounts.default_look(Game.storage, act, app)}, "", ["mounts"]) as Dictionary).get("look", 0))
+	return int((_actor_kept("own_look_%d" % act, func(): return {"look": OwnLook.default_look(Game.storage, act, app)}, "", ["own_look"]) as Dictionary).get("look", 0))
+
+
+# Worker: another look of it (a death's, a break's) with the actor's variant in it (own_look.gd worn_look).
+func _worn_look(act: int, app: int, look: int) -> int:
+	return int((_actor_kept("worn_%d_%d_%d" % [act, app, look], func(): return {"look": OwnLook.worn_look(Game.storage, act, app, look)}, "", ["own_look"]) as Dictionary).get("look", look)) if look >= 0 else look
 
 
 # The key of the model of an actor put down in play, from what the worker read of it (_read_ambient_one).
@@ -1149,7 +1155,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 	tp = Time.get_ticks_usec()
 	var ai: Dictionary = _actor_kept("keys_%d" % act, func():
 		var all: Dictionary = Game.storage.actor_animations(act)
-		return {"appearance": all.appearance, "animations": all.animations, "box": _box_of_foe(act), "core": int(all.get("core", act)), "core_at": all.get("core_at", Transform3D.IDENTITY)} if all.has("animations") else {}, KEYS_FORM + BOX_FORM, [])
+		return {"appearance": all.appearance, "animations": all.animations, "box": _box_of_foe(act), "core": int(all.get("core", act)), "core_at": all.get("core_at", Transform3D.IDENTITY)} if all.has("animations") else {"box": _box_of_foe(act)}, KEYS_FORM + BOX_FORM, [])
 	var an: Dictionary = ai.get("animations", {})
 	var aapp := int(ai.get("appearance", -1))
 	var e := {"app": aapp, "look": _own_look(act, aapp)}
@@ -1276,6 +1282,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 			for kind in kinds:
 				var want := int((kinds[kind].fx as Dictionary).get("look", -1))
 				var dead: int = _actor_kept("look_%d_%d" % [aapp, want], func(): return fight.look_index(aapp, want)) if want >= 0 else -1
+				dead = _worn_look(act, aapp, dead)
 				if dead >= 0:
 					var dapp := aapp
 					kinds[kind]["look"] = dead
@@ -1300,6 +1307,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 	if e.has("death"):
 		var core := int(ai.get("core", act))   # W3f: the thing of its prefab whose looks and clips it has
 		var broken: int = _actor_kept("breaks_%d_%d" % [core, aapp], func(): return fight.break_look(core, aapp))
+		broken = _worn_look(core, aapp, broken)
 		if broken >= 0:
 			var bapp := aapp
 			e["break_look"] = broken
@@ -1314,6 +1322,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 			var sapp := aapp
 			e["stages"] = told.map(func(s):
 				var one: Dictionary = (s as Dictionary).duplicate()
+				one["look"] = _worn_look(act, sapp, int(one.look))
 				if int(one.look) >= 0:
 					one["look_glb"] = Game.glb_cached("s_%d_%d_%d_%d" % [sapp, int(one.look), l, tex], func(): return Game.storage.model_glb(sapp, l, int(one.look)))
 				return one)
@@ -1382,8 +1391,8 @@ func _body_alone(act: int) -> Dictionary:
 	if not rec is Dictionary or int(rec.get("eType", -1)) != 2 or not rec.get("snoAppearance") is Dictionary:
 		return {}
 	var coll = rec.get("ptCollData")
-	if not coll is Array or (coll as Array).is_empty() or int(coll[0].get("eNavBehavior", 0)) != 1 \
-			or not (int(coll[0].get("eCollisionShape", 0)) in [1, 2]):
+	var shape := BodyShape.of(rec)
+	if shape.is_empty() or int(coll[0].get("eNavBehavior", 0)) != 1:
 		return {}
 	var breaks := false
 	for g in rec.get("ptGizmoData", []):
@@ -1392,16 +1401,15 @@ func _body_alone(act: int) -> Dictionary:
 		breaks = breaks or (g is Dictionary and String(g.get("__type", "")) in ["DestroyableObjectGizmoData", "BreakableContainerGizmoData"])
 	var e := {"app": int(rec.snoAppearance.get("sno", -1)), "destroyable": breaks}
 	e["look"] = _own_look(act, int(e.app))
-	if int(coll[0].eCollisionShape) == 1:
-		e["body"] = float(coll[0].wcylCollision.wdRadius)
+	if shape.has("radius"):
+		e["body"] = float(shape.radius)
+		e["at"] = shape.at      # (beside its marker in 996 of 13,666)
 	else:
 		# seen from above: the box's middle and half sides, and the circle round the actor that holds it
-		var at: Array = coll[0].aabbCollision.wp
-		var half: Array = coll[0].aabbCollision.wvExt
-		e["box"] = [Vector2(at[0], at[1]), Vector2(half[0], half[1])]
-		e["tall"] = float(at[2]) + float(half[2])
-		e["body"] = (e.box[0] as Vector2).length() + (e.box[1] as Vector2).length()
-	return e if float(e.body) > 0.0 else {}
+		e["box"] = BodyShape.box_of(shape)
+		e["tall"] = float(shape.tall)
+		e["body"] = (shape.at as Vector2).length() + (shape.half as Vector2).length()
+	return e
 
 
 # Worker: a living being whose body is a box that shuts the way (the weak wall of Guulrahn's jail, 976098): the box seen from
@@ -1413,12 +1421,19 @@ static func _is_door(rec: Dictionary) -> bool:
 
 func _box_of_foe(act: int) -> Array:
 	var rec = JSON.parse_string(Game.storage.record_json(act))
-	var coll = rec.get("ptCollData") if rec is Dictionary and (int(rec.get("eType", -1)) == 1 or _is_door(rec)) else null
-	if not coll is Array or (coll as Array).is_empty() or int(coll[0].get("eNavBehavior", 0)) != 1 or int(coll[0].get("eCollisionShape", 0)) != 2:
+	var shape := BodyShape.of(rec) if rec is Dictionary else {}
+	if shape.is_empty():
 		return []
-	var at: Array = coll[0].aabbCollision.wp
-	var half: Array = coll[0].aabbCollision.wvExt
-	return [Vector2(at[0], at[1]), Vector2(half[0], half[1])] if half[0] > 0.0 and half[1] > 0.0 else []
+	# ... and so is any other thing but a portal, which one walks into: a chest is no circle, and 296 stand beside their marker
+	if int(rec.get("eType", -1)) == 2 and not _is_door(rec) and Rules.flag("play.things_boxes", true):
+		return [] if _is_portal(rec) else BodyShape.box_of(shape)
+	if int(rec.get("eType", -1)) != 1 and not _is_door(rec) or int(rec.ptCollData[0].get("eNavBehavior", 0)) != 1 or not shape.has("half"):
+		return []
+	return BodyShape.box_of(shape)
+
+
+static func _is_portal(rec: Dictionary) -> bool:
+	return rec.get("ptGizmoData") is Array and (rec.ptGizmoData as Array).any(func(g): return g is Dictionary and String(g.get("__type", "")) == "PortalGizmoData")
 
 
 # Worker: a ground layer's pictures (its material `m`), into `colors`.
@@ -6729,6 +6744,7 @@ const HeroWay = preload("res://viewer/hero_way.gd")
 const Pool = preload("res://viewer/pool.gd")
 const GroundClutter = preload("res://viewer/ground_clutter.gd")
 const Mounts = preload("res://viewer/mounts.gd")
+const OwnLook = preload("res://viewer/own_look.gd")
 const Crowds = preload("res://viewer/crowds.gd")
 const FogVolumes = preload("res://viewer/fog_volumes.gd")
 # ours: how many times a read ahead waits a second for the worker
@@ -6756,12 +6772,16 @@ func _spawner_actors(sets: Array) -> Array:
 
 
 # Worker: the models and clips of `actors` not known yet: [models by "appearance:look", clips by actor].
+const ActorSize = preload("res://viewer/actor_size.gd")
+var _actor_sizes := {}       # actor -> its size (actor_size.gd): written by the worker, read once its job is over
 func _actors_read(actors: Array, known: Dictionary, amb_known: Dictionary, l: int, tex: int) -> Array:
 	Game.storage.set_texture_max_size(tex)
 	var amb := {}
 	_read_ambient([{"instance_actors": PackedInt32Array(actors), "world_layers": true}], amb_known, amb, l, tex, true)
 	var models := {}
 	for a in actors:
+		if not _actor_sizes.has(a):
+			_actor_sizes[a] = _actor_kept("size_%d" % a, func(): return ActorSize.of(JSON.parse_string(Game.storage.record_json(a))), "", ["actor_size"])
 		var e: Dictionary = amb.get(a, amb_known.get(a, {}))
 		var app := int(e.get("app", -1))
 		var look := int(e.get("look", 0))
@@ -6915,7 +6935,7 @@ func place_actors(items: Array, done := Callable()) -> bool:
 			if model == null:
 				continue
 			var node: Node3D = _copy_of(model)
-			var sc: Vector3 = it.get("scale", Vector3.ONE)
+			var sc: Vector3 = (it.get("scale", Vector3.ONE) as Vector3) * ActorSize.pick(_actor_sizes.get(int(it.actor), Vector2(1, 0)))
 			node.transform = Transform3D(Basis(it.get("rotation", Quaternion.IDENTITY) as Quaternion) * Basis.from_scale(sc), it.position as Vector3)
 			(under as Node3D).add_child(node)
 			var e: Dictionary = (it as Dictionary).duplicate()
@@ -7238,7 +7258,7 @@ func place_prefab(prefab: int, at: Transform3D, done := Callable(), custom := {}
 				if model == null:
 					continue
 				var node: Node3D = _copy_of(model)
-				node.transform = Transform3D(Basis(a.rotation as Quaternion) * Basis.from_scale(a.get("scale", Vector3.ONE) as Vector3), a.position as Vector3)
+				node.transform = Transform3D(Basis(a.rotation as Quaternion) * Basis.from_scale((a.get("scale", Vector3.ONE) as Vector3) * ActorSize.pick(_actor_sizes.get(int(a.sno), Vector2(1, 0)))), a.position as Vector3)
 				_placed.add_child(node)
 				var e: Dictionary = (a as Dictionary).duplicate()
 				e["actor"] = int(a.sno)

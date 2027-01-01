@@ -148,7 +148,7 @@ static func _barrier(st, m: Dictionary, b: Dictionary, xf: Transform3D, shown_if
 		return
 	var conds := shown_if.duplicate()
 	_add_condition(conds, _first(b.get("ptServerData")).get("snoPhasingVisibilityCondition"))
-	out.append({"actor": actor, "position": xf.origin, "rotation": xf.basis.get_rotation_quaternion(), "scale": xf.basis.get_scale() * _vec(m.get("vecScale"), Vector3.ONE), "shown_if": conds}.merged(known[actor]))
+	out.append({"actor": actor, "position": xf.origin, "rotation": xf.basis.get_rotation_quaternion(), "scale": xf.basis.get_scale() * _vec(m.get("vecScale"), Vector3.ONE) * float(known[actor].get("size", 1.0)), "shown_if": conds}.merged(known[actor]))
 
 
 # Whether a marker is one _collect looks at: a prefab, a device, or a thing of an actor group.
