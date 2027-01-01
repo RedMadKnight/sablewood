@@ -1840,6 +1840,23 @@ PackedInt32Array SwStorage::dungeon_tiles(int id) {
 	return out;
 }
 
+// The marker sets the table of spawns of level area `area` names (sw::dungeon::area_sets), read once.
+PackedInt32Array SwStorage::area_sets(int area) {
+	PackedInt32Array out;
+	if (!storage_) return out;
+	try {
+		if (!area_sets_)
+			area_sets_ = std::make_shared<std::map<int32_t, std::vector<int32_t>>>(
+					sw::dungeon::area_sets(sw::tables::DependencyTable::parse(storage_->read("base/DependencyTable.dat"))));
+		auto it = area_sets_->find(area);
+		if (it != area_sets_->end())
+			for (int32_t x : it->second) out.push_back(x);
+	} catch (const std::exception &e) {
+		error_ = e.what();
+	}
+	return out;
+}
+
 // Layers of the pools' scenes that do not bear their scene's name: TT_Step_City_to_Protodun_Jail_NSEW_01 lists
 // "TT_StepCity_ProtoDunJail_NSEW_01 (Merged)". {the name before " (", or a marker set's id: the scene}; a name that is
 // a scene's is left out. A set of a name of its own that more scenes list has them all, in a PackedInt32Array.
@@ -3697,6 +3714,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_stand", "p", "reach"), &SwStorage::nav_stand, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("watch_reads", "report"), &SwStorage::watch_reads);
 	ClassDB::bind_method(D_METHOD("dungeon_tiles", "id"), &SwStorage::dungeon_tiles);
+	ClassDB::bind_method(D_METHOD("area_sets", "area"), &SwStorage::area_sets);
 	ClassDB::bind_method(D_METHOD("renamed_layers"), &SwStorage::renamed_layers);
 	ClassDB::bind_method(D_METHOD("layers_naming", "numbers"), &SwStorage::layers_naming);
 	ClassDB::bind_method(D_METHOD("prefabs_naming", "sno", "layers"), &SwStorage::prefabs_naming, DEFVAL(false));

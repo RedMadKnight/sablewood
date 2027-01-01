@@ -42,6 +42,9 @@ class RoomStore extends Store:
 		return PackedInt32Array([900, 901, 902])
 	func scene_layout(_scene: int) -> Dictionary:
 		return {"layers": []}
+	var of_area := {}
+	func area_sets(area: int) -> PackedInt32Array:
+		return PackedInt32Array(of_area.get(area, []))
 
 
 class Folk extends Node:
@@ -625,6 +628,24 @@ func _sent() -> void:
 
 
 # A world of tiles: its last room, and the sets that nobody lists there (world_gates.gd end_room, _unlisted, place_sets).
+# A room named by its level area alone, and the boss the area's table of spawns names.
+func _area_rooms(gates, st, at: Callable) -> void:
+	var boss: Dictionary = at.call(3, 1.0)
+	var point := {"nID": 26, "ptBase": [{"gbidSpawnLocType": gates.BOSS_POINT}], "transform": {"wp": [10, 0, 0], "q": {"x": 0, "y": 0, "z": 1, "w": 0}}}
+	st.records.merge({50: {"tMarkerSet": [boss]}, 51: {"tMarkerSet": [at.call(1, 0.0)]}, 60: {"tMarkerSet": [point]}})
+	st.of_area = {7: [51, 50], 8: [51]}
+	var is_boss := func(rec): return rec.tMarkerSet.any(func(m): return int(m.nID) == 3)
+	var near := {"inv": Transform3D(Basis.IDENTITY, Vector3(-110, 0, 0)), "half": Vector3(5, 5, 5), "shape": 0, "level_area": 7}
+	var layers := [[60, Transform3D.IDENTITY], [60, Transform3D(Basis.IDENTITY, Vector3(100, 0, 0))]]
+	var got: Dictionary = gates.boss_set(st, 7, layers, [near], is_boss)
+	ok(int(got.get("set", -1)) == 50 and (got.xf as Transform3D).origin.is_equal_approx(Vector3(110, 0, 0)) and ((got.xf as Transform3D) * Vector3(1, 0, 0)).is_equal_approx(Vector3(109, 0, 0)),
+		"the set with the boss of an area stands at the boss's place inside that area, turned as it is: %s" % str(got))
+	ok(gates.boss_set(st, 8, layers, [near], is_boss).is_empty() and gates.boss_set(st, 7, layers + [[50, Transform3D.IDENTITY]], [near], is_boss).is_empty(),
+		"no boss for an area whose table names none, nor for one a layer has")
+	var d := {"areas": [near], "starts": []}
+	ok(gates.areas_at(d.areas, Vector3(110, 0, 0)) == [7], "the area holds its boss's place")
+
+
 func _rooms() -> void:
 	var gates = load("res://viewer/world_gates.gd")
 	var tile := func(role: String, x: float, cells := Vector2i.ONE) -> Dictionary: return {"scene": 900, "role": role, "position": Vector3(x, 0, 2), "cells": cells}
@@ -654,6 +675,7 @@ func _rooms() -> void:
 		"8:1": {"sno": 5, "position": Vector3.ZERO}}
 	ok(gates.start_beside(["8:1", "9:9", "7:19"], room) == {"at": Vector3(3, 4, 0), "start": Vector3(1, 2, 0)} and gates.start_beside(["8:1"], room).is_empty(),
 		"the start that stands in the set of the one a phase goes on with is found, another set's is not")
+	_area_rooms(gates, st, at)
 	gates._pools = {}
 	gates._renamed = kept
 	ended += 1

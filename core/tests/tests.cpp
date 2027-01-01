@@ -2095,6 +2095,13 @@ int ui_icons_test_run();
 // that is called an entrance but is not the way in.
 static void test_dungeon_rooms() {
 	using namespace sw::dungeon;
+	{
+		sw::tables::DependencyTable dt;      // area 7 -> table 70 -> sets 1, 2 and table 71 (-> set 3); area 8 -> no set
+		dt.refs = {{84, 70}, {84, 70}, {24, 1}, {24, 2}, {84, 71}, {24, 3}, {24, 9}};
+		dt.entries = {{{22, 7}, 2, 0}, {{84, 70}, 3, 2}, {{84, 71}, 1, 5}, {{22, 8}, 1, 6}};
+		auto sets = area_sets(dt);
+		CHECK(sets.size() == 1 && sets[7] == (std::vector<int32_t>{1, 2}));
+	}
 	std::vector<Tile> tiles;
 	auto add = [&](int32_t id, int mask, Role role, int32_t pool, bool must = false) {
 		Tile t;

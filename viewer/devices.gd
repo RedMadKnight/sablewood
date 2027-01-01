@@ -42,6 +42,7 @@ const Reading = preload("res://viewer/reading.gd")
 const Gems = preload("res://viewer/gems.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const Barriers = preload("res://viewer/barriers.gd")
+const GroundLoot = preload("res://viewer/ground_loot.gd")
 
 const FAMILIES := {"ChestGizmoData": "chest", "PvPChestGizmoData": "chest", "QuestChestGizmoData": "chest",
 	"UniqueOperatorChestGizmoData": "chest", "EventRewardChestGizmoData": "chest", "ShrineGizmoData": "shrine",
@@ -738,7 +739,8 @@ func _draw_next(game) -> void:
 			return                  # settle() gave them meanwhile
 		_queue = all.slice(r.size())
 		for i in r.size():
-			_give(all[i].a, r[i]))
+			var node = all[i].a.get("node")
+			_give(all[i].a, GroundLoot.leave(r[i], int(all[i].a.get("actor", -1)), (node as Node3D).position) if is_instance_valid(node) else r[i]))
 
 
 # ---- every frame ----

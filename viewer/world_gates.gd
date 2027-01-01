@@ -1021,8 +1021,13 @@ static func rooms(storage, world: int, ids: Array) -> Array:
 		var side := _door_side(storage, records[visits[i][0]], int(visits[i][1]))
 		if side != 0:
 			out[at[keys[i]]][2 if last[keys[i]] == i else 1] = side
-	for r in out:
-		if _by_portal_alone(storage, world, int(r[0])):
+	var by_portal := {}      # the rooms of _area_visits
+	for i in visits.size():
+		if visits[i].size() > 3 and keys[i] != "":
+			by_portal[at[keys[i]]] = true
+	for k in out.size():
+		var r: Array = out[k]
+		if by_portal.has(k) or _by_portal_alone(storage, world, int(r[0])):
 			r[1] = int(r[1]) | APART
 		if String(storage.sno_info(int(r[0])).get("name", "")).to_lower().contains("entrance"):
 			var by := []
@@ -1037,8 +1042,9 @@ static func rooms(storage, world: int, ids: Array) -> Array:
 # The level areas among the visits by the set that holds the start of the room each is of; those of no such room are left out.
 # A portal in one of the quests' rooms says it: it leads within this world to area snoPortalDestLevelArea, to the start
 # dwEntranceNameToFind, and that start stands in a layer made for this world ("<scene> (<the world's name, no number>...)").
-# The Harbinger's room of the tomb of Akarat is named in no other way (1478621, phases 101 to 111: area 1583540, portal
-# 1628977:71, start 11421 in 1698693, scene 1698695).
+# of a tile of the world's pools. The Harbinger's room of the tomb of Akarat is named in no other way (1478621, phases 101
+# to 111: area 1583540, portal 1628977:71, start 11421 in 1972739 on Cave_Akarat_FLEX_POI_Mephisto_Ribcage; the same start
+# stands on Cave_Root_FLEX_POI_Akarat_Harbinger too, 1698693, which this world does not draw from).
 static func _area_visits(storage, world: int, world_name: String, visits: Array) -> Array:
 	var of := {}      # area -> its start's set
 	if visits.any(func(v): return v[0] is String and v[0] == "area"):
@@ -1057,14 +1063,15 @@ static func _area_visits(storage, world: int, world_name: String, visits: Array)
 				beside.append(int(e.id))
 			if cut > 0 and own != "" and full.substr(cut + 2).to_lower().begins_with(own):
 				made.append(int(e.id))
+		var pool: PackedInt32Array = storage.dungeon_tiles(world) if storage.has_method("dungeon_tiles") else PackedInt32Array()
 		var ends := {}        # the start's name -> the area
 		for g in _gizmos_of(storage, beside, "snoPortalDestLevelArea", "ptPortalGizmoData"):
 			if _sno(g[1].get("snoSpecifiedWorld")) == world and _sno(g[1].get("snoPortalDestLevelArea")) > 0:
 				ends[int(g[1].get("dwEntranceNameToFind", 0))] = _sno(g[1].snoPortalDestLevelArea)
 		for g in (_gizmos_of(storage, made, "dwEntranceName", "ptPortalDestGizmoData") if not ends.is_empty() else []):
 			var area := int(ends.get(int(g[1].get("dwEntranceName", 0)), -1))
-			if area > 0 and not of.has(area):
-				of[area] = [g[0], g[2], false]
+			if area > 0 and not of.has(area) and tile_scenes(storage, [g[0]], world).any(func(s): return pool.has(s)):
+				of[area] = [g[0], g[2], false, true]
 	var out := []
 	for v in visits:
 		if not (v[0] is String and v[0] == "area"):
@@ -1072,6 +1079,36 @@ static func _area_visits(storage, world: int, world_name: String, visits: Array)
 		elif of.has(v[1]):
 			out.append(of[v[1]])
 	return out
+
+
+## The boss of level area `area`, whom no layer places: {"set", "xf"}, {} when the files say nothing. The area's table of spawns
+## (storage.area_sets) names marker sets; the one with a spawner of a boss (`is_boss`: Callable(its record) -> bool) stands at
+## the area's MarkerSpawnLocData of type Dungeon_Boss, turned as that is. So stands Harbinger_Boss2 (1760434) of area 1583540
+## in the tomb of Akarat (1478621, phase 35): its trigger and the three spawners come to the middle of the arena.
+## `tiles`: where the markers' sets stand, [[set, Transform3D]...]; `areas`: the volumes of level areas, [] when unknown.
+const BOSS_POINT := "0x4b0aaa46"      # gbidSpawnLocType "Dungeon_Boss"
+static func boss_set(storage, area: int, layers: Array, areas: Array, is_boss: Callable) -> Dictionary:
+	if not storage.has_method("area_sets"):
+		return {}
+	for ms in storage.area_sets(area):
+		if layers.any(func(l): return int(l[0]) == int(ms)):
+			continue      # (its layer has it there)
+		var rec = JSON.parse_string(storage.record_json(int(ms)))
+		if not (rec is Dictionary) or not is_boss.call(rec):
+			continue
+		for l in layers:
+			var text: String = storage.record_json(int(l[0])) if int(l[0]) > 0 else ""
+			if not text.contains(BOSS_POINT):
+				continue
+			var there = JSON.parse_string(text)
+			for m in (there.get("tMarkerSet", []) if there is Dictionary else []):
+				if not (m is Dictionary) or str(_first(m.get("ptBase")).get("gbidSpawnLocType", "")) != BOSS_POINT:
+					continue
+				var q: Dictionary = m.transform.q
+				var xf: Transform3D = (l[1] as Transform3D) * Transform3D(Basis(Quaternion(q.x, q.y, q.z, q.w).normalized()), _vec(m.transform.get("wp")))
+				if areas.is_empty() or area in areas_at(areas, xf.origin):
+					return {"set": int(ms), "xf": xf}
+	return {}
 
 
 # [[set, the gizmo data `kind`, the marker]...] of the sets that hold `word` at all.

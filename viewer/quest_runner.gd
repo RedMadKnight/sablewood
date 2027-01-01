@@ -2512,6 +2512,24 @@ var waves_need := 1      # the most kills one callback of the phase counts of th
 signal groups_wanted(groups: Array, waves: bool)   # an actor group a phase waits for, nobody of it stands: its spawners put it out
 
 var _spared := {}      # actors put down to be beaten, not killed: they go when their phase is over
+# A phase waits for the boss of the area the hero is in (BOSS_BEATEN) and none stands: he is asked for, once.
+signal boss_wanted(area: int)
+func _want_boss(uid: int, cb: Dictionary, amb) -> void:
+	for f in cb.get("tScriptMessageMap", {}).get("arEventFilters", []):
+		for pf in f.get("pMessageFilter", []):
+			var area: int = _sno(pf.get("snoLevelArea")) if pf is Dictionary else -1
+			var key := "%d:boss %d" % [uid, area]
+			if area <= 0 or not (area == level_area or area in areas_now) or _monsters_asked.has(key):
+				continue
+			if amb.actors.any(func(a): return not a.get("dead", false) and is_instance_valid(a.get("node")) and _is_boss(a)):
+				continue
+			_monsters_asked[key] = true
+			_monster_pending = true
+			print("quest: phase %d waits for the boss of area %d, none stands: asked for" % [uid, area])
+			boss_wanted.emit(area)
+			return
+
+
 func _want_monsters(uid: int) -> void:
 	var amb = hero.get("ambient") if hero != null else null
 	if amb == null or not is_instance_valid(amb) or not phases.has(uid):
@@ -2526,6 +2544,8 @@ func _want_monsters(uid: int) -> void:
 			var type := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
 			if (type in TALKS or type in USES or type == 51) and int(counts.get(int(cb.dwUID), 0)) == 0:
 				_want_speaker(uid, cb, amb)
+			if type == BOSS_BEATEN and int(counts.get(int(cb.dwUID), 0)) == 0 and not _monster_pending:
+				_want_boss(uid, cb, amb)
 			# (his life brought down to a share, too: Elias in the Black Tomb, 567862 phase 28, whom the client's files place nowhere)
 			var by_life := type == LIFE_WITHIN and not (cs.get("ptLink", []) as Array).is_empty() and not _of_player(cb) and not _life_range(cb).is_empty()
 			if type != 0 and not by_life or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):

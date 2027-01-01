@@ -2648,6 +2648,7 @@ func _run_quest(first := false) -> void:
 		return out
 	runner.world_wanted.connect(_on_world_wanted)
 	runner.monster_wanted.connect(_on_monster_wanted)
+	runner.boss_wanted.connect(_on_boss_wanted)
 	_foe_asked = {}
 	runner.foe_place_wanted.connect(_foe_place)
 	runner.foe_fell.connect(_on_foe_fell)
@@ -3932,6 +3933,7 @@ const HeroWay = preload("res://viewer/hero_way.gd")
 const Gates = preload("res://viewer/world_gates.gd")
 const QuestConditions = preload("res://viewer/quest_conditions.gd")
 const FarWay = preload("res://viewer/far_way.gd")
+const Combat = preload("res://viewer/combat.gd")
 # ours: tiles on the way from the entrance to the boss room
 var DUNGEON_LENGTH: int:
 	get: return Rules.whole("world.dungeon_length", 10)
@@ -4060,6 +4062,34 @@ func _enter_tiles(w: int, seed: int) -> void:
 # its points); no record points to that prefab, so the standalone marker sets naming the actor are
 # looked for (SwStorage.prefabs_naming) and the first that places it is put down at `at`. Ours:
 # the place (where the phase before led) and the prefab unturned.
+func _on_boss_wanted(area: int) -> void:
+	var who = runner
+	var v = view
+	var layers := Array(plan.layers).map(func(ms): return [int(ms), Transform3D.IDENTITY]) if tiles.is_empty() else []
+	var chunks: Array = tiles.get("chunks", [])
+	var areas: Array = tiles.get("areas", [])
+	Game.run_soon(self, func():
+		for c in chunks:
+			var at := Transform3D(Basis(c.get("rotation", Quaternion.IDENTITY) as Quaternion), c.get("position", Vector3.ZERO) as Vector3)
+			for l in Game.storage.scene_layout(int(c.scene)).get("layers", []):
+				layers.append([int(l.get("marker_set", -1)), at])
+		var fight := Combat.new(Game.storage)
+		return Gates.boss_set(Game.storage, area, layers, areas, func(rec):
+			return fight.placements(rec, true).spawners.any(func(sp): return int(fight.monster(int(sp.actor)).get("rarity", 0)) == Combat.Stats.RANK_BOSS)),
+		func(r):
+			if not is_instance_valid(who) or who != runner or not is_instance_valid(v) or v != view:
+				return
+			if (r as Dictionary).is_empty() or _encounters.any(func(e): return int(e[0]) == int(r.set)):
+				print("prologue: no marker set is known for the boss of area %d" % area)
+				who.monster_placed()
+				return
+			print("prologue: the boss of area %d comes with marker set %d at %s" % [area, int(r.set), (r.xf as Transform3D).origin.snapped(Vector3.ONE * 0.1)])
+			_encounters.append([int(r.set), r.xf])
+			v.put_spawned(int(r.set), r.xf, func():
+				if is_instance_valid(who):
+					who.monster_placed()))
+
+
 func _on_monster_wanted(actor: int, at: Vector3, count := 1, tries := 0) -> void:
 	var done := func():
 		if runner != null and is_instance_valid(runner):

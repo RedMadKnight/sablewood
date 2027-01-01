@@ -1718,4 +1718,23 @@ inline std::multimap<int32_t, tables::SnoRef> dungeon_edges(Storage &s) {
 	}
 	return m;
 }
+// What the game's server lays in the level areas: level area -> the marker sets its table of spawns (group 84, whose records
+// are not in the client's files, only what they depend on) names itself. The tables it names in turn are left out.
+inline std::map<int32_t, std::vector<int32_t>> area_sets(const tables::DependencyTable &dt) {
+	std::map<int32_t, std::vector<int32_t>> by_table, out;
+	for (auto &e : dt.entries)
+		if (e.sno.group == 84)
+			for (uint32_t k = 0; k < e.count; ++k)
+				if (dt.refs[e.first + k].group == 24) by_table[e.sno.id].push_back(dt.refs[e.first + k].id);
+	for (auto &e : dt.entries)
+		if (e.sno.group == 22)
+			for (uint32_t k = 0; k < e.count; ++k) {
+				auto it = dt.refs[e.first + k].group == 84 ? by_table.find(dt.refs[e.first + k].id) : by_table.end();
+				if (it == by_table.end()) continue;
+				auto &to = out[e.sno.id];
+				for (int32_t s : it->second)
+					if (std::find(to.begin(), to.end(), s) == to.end()) to.push_back(s);
+			}
+	return out;
+}
 }  // namespace sw::dungeon

@@ -6953,6 +6953,26 @@ func spawn_groups(sets: Array, groups: Array, done := Callable(), waves := false
 					done.call(items + there)))
 
 
+## Every spawner of marker set `ms`, standing at `at`, puts out its first lot, but those of whom one stands already (Neyrelle
+## goes with the hero, and the Harbinger's set has a spawner of hers).
+func put_spawned(ms: int, at: Transform3D, done: Callable) -> void:
+	Game.run_soon(self, func():
+		var found := []
+		_spawners_of(Combat.new(Game.storage), ms, at, [], found, {}, 0)
+		return found,
+		func(found):
+			var there := []
+			var items := []
+			for sp in found:
+				if not (ambient != null and ambient.actors.any(func(a): return int(a.get("actor", -1)) == int(sp.actor) and not a.get("dead", false) and is_instance_valid(a.get("node")))):
+					items.append_array(_a_lot(sp, maxi(1, int(_in_range(sp.quantity, true))), 0, there))
+			print("scenes: marker set %d: %d of its %d spawners put out theirs" % [ms, items.size(), (found as Array).size()])
+			if items.is_empty():
+				done.call()
+			else:
+				_place_soon(items, func(_out): done.call()))
+
+
 var spawn_phase := -1      # the quest's phase; the spawners at work for another one stop
 var spawn_need := 1        # how many kills the phase counts of the groups it asks for next
 var _spawn_runs := []      # those at work: {sp, left: s until the next lot, made, busy, phase, id}
@@ -6963,13 +6983,13 @@ static func _in_range(r, whole := false) -> float:
 	return a + (float(randi() % (int(b) + 1)) if whole else randf() * b)
 
 
-# Worker: the spawners of marker set `ms` standing at `at`, and of the prefabs in it, that put out one of `groups`.
+# Worker: the spawners of marker set `ms` standing at `at`, and of the prefabs in it, that put out one of `groups` ([]: all).
 func _spawners_of(fight, ms: int, at: Transform3D, groups: Array, out: Array, records: Dictionary, depth: int, custom := {}) -> void:
 	if ms <= 0 or depth > Rules.whole("world.prefab_depth", 4):
 		return
 	if not records.has(ms):
 		var text: String = Game.storage.record_json(ms)
-		var has := groups.any(func(g): return text.contains(String(g)))
+		var has := groups.is_empty() or groups.any(func(g): return text.contains(String(g)))
 		var rec = JSON.parse_string(text) if has or text.contains("MarkerPrefabData") else null
 		records[ms] = [rec if rec is Dictionary else null, fight.placements(rec, true).spawners if has and rec is Dictionary else []]
 	var known: Array = records[ms]
@@ -6990,7 +7010,7 @@ func _spawners_of(fight, ms: int, at: Transform3D, groups: Array, out: Array, re
 			_spawners_of(fight, int(m.snoname.get("sno", -1)), here, groups, out, records, depth + 1,
 				Gates.customized(m.ptBase[0], custom) if m.get("ptBase") is Array and not (m.ptBase as Array).is_empty() and m.ptBase[0] is Dictionary else custom)
 	for sp in known[1]:
-		if not groups.any(func(g): return g in sp.spawn_groups):
+		if not groups.is_empty() and not groups.any(func(g): return g in sp.spawn_groups):
 			continue
 		var e: Dictionary = (sp as Dictionary).duplicate()
 		e["set"] = ms

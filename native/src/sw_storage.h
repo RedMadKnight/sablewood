@@ -263,6 +263,7 @@ public:
 						  const godot::Dictionary &extra = godot::Dictionary());
 	godot::PackedInt32Array prefabs_naming(int sno, bool layers = false);
 	godot::PackedInt32Array dungeon_tiles(int id);
+	godot::PackedInt32Array area_sets(int area);
 	godot::Dictionary renamed_layers();
 	godot::Dictionary layers_naming(const godot::PackedInt64Array &numbers);
 	godot::Dictionary nav_dark(godot::Vector3 from, godot::Vector3 to, float near_by, float dark);
@@ -448,6 +449,7 @@ private:
 	std::unique_ptr<sw::game::Balance> balance_;
 	std::unique_ptr<std::map<int32_t, std::vector<int32_t>>> anim_index_;
 	std::unique_ptr<std::map<int32_t, std::vector<sw::game::ActorInfo>>> actor_index_;
+	std::shared_ptr<std::map<int32_t, std::vector<int32_t>>> area_sets_;  // level area -> the sets its table of spawns names
 	std::shared_ptr<void> dungeon_;  // the dependency edges and the scene tile cache (sw_storage.cpp)
 	ErrorText error_;
 };
