@@ -126,7 +126,7 @@ func click(screen: Vector2) -> bool:
 			interact_with = a
 			if not _use_if_near():
 				_face_actor(a)
-				go_to((a.node as Node3D).position)
+				go_to(_place_of(a))
 			return true
 	# a foe or a thing that breaks under the cursor: turn to it, run into the basic attack's reach
 	# and strike (the default deed of a click on it)
@@ -217,6 +217,11 @@ func _strike_if_near(dt := 0.0) -> bool:
 	return attack({}, "attack", a)
 
 
+# Where an actor is used (ambient.gd place_of).
+func _place_of(a: Dictionary) -> Vector3:
+	return ambient.place_of(a) if ambient != null and ambient.has_method("place_of") else (a.node as Node3D).position
+
+
 # The actor a click named is used once the hero stands within INTERACT_REACH of its body.
 func _use_if_near() -> bool:
 	if interact_with == null:
@@ -225,7 +230,7 @@ func _use_if_near() -> bool:
 	if not is_instance_valid(a.node):
 		interact_with = null
 		return false
-	var o: Vector3 = (a.node as Node3D).position
+	var o := _place_of(a)
 	var reach: float = ambient.interact_distance(a) if ambient != null and ambient.has_method("interact_distance") else float(a.radius) + radius + INTERACT_REACH
 	if Vector2(position.x - o.x, position.y - o.y).length() > reach or absf(position.z - o.z) > 2.5:
 		return false
@@ -589,7 +594,7 @@ func _pad_primary() -> void:
 			interact_with = best
 			if not _use_if_near():
 				_face_actor(best)
-				go_to((best.node as Node3D).position)
+				go_to(_place_of(best))
 			return
 	if foe.is_empty():
 		attack()

@@ -208,12 +208,16 @@ func _actor(actor: int) -> Dictionary:
 		if r is Dictionary:
 			if r.get("wcylBounds") is Dictionary:
 				e.radius = float(r.wcylBounds.get("wdRadius", -1.0))
+				var b = r.wcylBounds.get("wpBase")      # a body that stands beside its marker ("off"; ambient.gd place_of)
+				if b is Array and b.size() == 3 and Vector2(b[0], b[1]).length() > maxf(float(e.radius), 0.5):
+					e["off"] = Vector3(b[0], b[1], b[2])
 			e["coll"] = CollisionFlags.of_actor(storage, r)      # whom he holds up, and who him
 			var g = r.get("ptGizmoData")
 			if g is Array and not (g as Array).is_empty() and g[0] is Dictionary:
 				e.operable = int(g[0].get("fGizmoPlayerOperable", 1)) != 0
 				e.others = int(g[0].get("fDisableNonFriendlyOperation", 0)) == 0
 				e["portal"] = String(g[0].get("__type", "")) == "PortalGizmoData"
+				e["gate"] = String(g[0].get("__type", "")) == "DoorGizmoData"
 			for k in ["ptNPCData", "ptMonsterData"]:
 				for x in (r.get(k) if r.get(k) is Array else []):
 					if x is Dictionary:

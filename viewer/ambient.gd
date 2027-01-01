@@ -460,7 +460,19 @@ func interact_distance(a: Dictionary) -> float:
 	var f := _facts(int(a.get("actor", -1)))
 	var d := float(f.reach)
 	# (a place of use, set_spot_things, has no body of its own: that of the actor it is for)
-	return d if d > 0.0 else (maxf(float(f.radius), 0.0) if a.has("spot") else float(a.radius)) + GIZMO_REACH + _his_radius()
+	return d if d > 0.0 else (maxf(float(f.radius), 0.0) if a.has("spot") or f.has("off") else float(a.radius)) + GIZMO_REACH + _his_radius()
+
+
+# Where an actor is used: at its marker, or where its body stands when that lies beside it (ActorDefinition.wcylBounds.wpBase:
+# the planks out of the ship's hold, 2447361, have their marker under a heap and a body of 2.8 m six metres on). OURS: the
+# height stays the marker's.
+func place_of(a: Dictionary) -> Vector3:
+	var n := a.node as Node3D
+	var off = null if a.has("spot") or a.has("traversal") or int(a.get("actor", -1)) <= 0 else _facts(int(a.actor)).get("off")
+	if off == null:
+		return n.position
+	var p: Vector3 = n.transform * (off as Vector3)
+	return Vector3(p.x, p.y, n.position.z)
 
 
 func _his_radius() -> float:
@@ -597,7 +609,7 @@ func focus(p: Vector3, spots: Array) -> Dictionary:
 	for a: Dictionary in _in_reach(p):
 		if not is_instance_valid(a.node):
 			continue
-		var o: Vector3 = (a.node as Node3D).position
+		var o := place_of(a)
 		var d := Vector2(p.x - o.x, p.y - o.y).length()
 		# (what he can be used for is asked last: of the 48 near the hero in Caldeum it took 7 ms a frame)
 		if d < best_d and absf(p.z - o.z) <= 2.5 and d <= interact_distance(a) and usable(a, spots):
@@ -646,7 +658,7 @@ func _in_reach(p: Vector3) -> Array:
 	for a: Dictionary in among:
 		if not is_instance_valid(a.node):
 			continue
-		var o: Vector3 = (a.node as Node3D).position
+		var o := place_of(a)
 		var d := Vector2(_reached_from.x - o.x, _reached_from.y - o.y).length()
 		var kind := int(a.get("actor", -1))
 		var r: float
@@ -657,7 +669,7 @@ func _in_reach(p: Vector3) -> Array:
 				by_kind[kind] = devices.reach(a) if devices != null and devices.handles(a) else float(_facts(kind).reach)
 			r = by_kind[kind]
 			if r <= 0.0 and not (devices != null and devices.handles(a)):
-				r = float(a.radius) + GIZMO_REACH + _his_radius()      # (as interact_distance has it)
+				r = interact_distance(a)
 		_reach_most = maxf(_reach_most, r)
 		if d <= r + REACH_MARGIN:
 			_reached.append(a)
@@ -736,8 +748,9 @@ func pick(o: Vector3, d: Vector3, spots: Array) -> Dictionary:
 	for i in 1200:
 		var p := o + d * (0.25 * i)
 		for a in cands:
-			var c: Vector3 = (a.node as Node3D).position
-			if p.z >= c.z - 0.2 and p.z <= c.z + PICK_HEIGHT and Vector2(p.x - c.x, p.y - c.y).length() <= maxf(float(a.radius), PICK_MIN):
+			var c := place_of(a)
+			var wide := float(a.radius) if c == (a.node as Node3D).position else float(_facts(int(a.actor)).radius)
+			if p.z >= c.z - 0.2 and p.z <= c.z + PICK_HEIGHT and Vector2(p.x - c.x, p.y - c.y).length() <= maxf(wide, PICK_MIN):
 				return a
 	return {}
 
@@ -751,7 +764,7 @@ func _open(a: Dictionary) -> bool:
 	player.play("open")
 	_shows_opening(a, "opening", player.get_animation("open").length)
 	_throw(a, a.get("open_thrown", []), Vector3.INF)
-	if _moves_nothing(player.get_animation("open")):
+	if _facts(int(a.actor)).get("gate", false) and _moves_nothing(player.get_animation("open")):      # (a switch stays where it is)
 		a["opening"] = true      # nobody goes through till it is gone
 		a.walk = false
 		_sink(a)
@@ -1294,7 +1307,7 @@ func _box_on(a: Dictionary, xf: Transform3D, box: Array) -> void:
 # circle of 1.65 m, and held the hero 2 m from its middle with a reach of 1.5 m.)
 func _body(actor: int, node: Node3D) -> float:
 	var f := _facts(actor)
-	if f.get("portal", false):
+	if f.get("portal", false) or f.has("off"):      # (OURS: a body beside its marker keeps nobody off at the marker)
 		return 0.0
 	var r := float(f.radius)      # (-1 too while its record is not known: the model's bounds then)
 	if r <= 0.0:

@@ -672,7 +672,8 @@ func _actor_at(hero, r, mk: String):
 	for a in hero.ambient.actors:
 		if not is_instance_valid(a.get("node")) or not (a.node as Node3D).visible:
 			continue
-		var d: float = (a.node as Node3D).position.distance_to(at)
+		# (of two on one spot the marker's own: the ship's planks and the switch they become)
+		var d: float = (a.node as Node3D).position.distance_to(at) + (0.0 if int(a.get("actor", -1)) == int(r.markers[mk].get("sno", -1)) else 0.5)
 		if d < best_d and r.stands_at(a, mk):
 			best_d = d
 			best = a
@@ -749,7 +750,7 @@ func _walk(hero, r, dt: float) -> void:
 			if hero._use_if_near():
 				_asked = 4.0
 			else:
-				hero.go_to((g.actor.node as Node3D).position, true)   # (he stands in the world in play, near or far)
+				hero.go_to(hero.ambient.place_of(g.actor), true)   # (he stands in the world in play, near or far)
 		else:
 			hero.go_to(at, r.target_world > 0 and r.target_world == int(play.view.auto_world))
 	if _still > STUCK_AFTER:

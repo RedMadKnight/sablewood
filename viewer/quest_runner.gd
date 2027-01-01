@@ -3658,6 +3658,7 @@ var uses_waiting := 0       # uses not told to the quest yet (a portal takes him
 
 func _on_interacted(a: Dictionary) -> void:
 	uses_waiting += 1
+	var stood: Vector3 = (a.node as Node3D).position if is_instance_valid(a.get("node")) else Vector3.INF      # (a gate sinks, a prop falls, while the worker is waited for)
 	await _storage_free()   # not beside the worker: waits a frame at a time, no stall
 	uses_waiting -= 1
 	if talking or not is_instance_valid(a.get("node")):
@@ -3673,7 +3674,7 @@ func _on_interacted(a: Dictionary) -> void:
 			for cb in cs.get("arCallbacks", []):
 				var mm: Dictionary = cb.get("tScriptMessageMap", {})
 				var mk := _marker_of(cb)
-				if not (int(mm.get("eEventType", -1)) in USES) or not stands_at(a, mk) or not allowed(cb):
+				if not (int(mm.get("eEventType", -1)) in USES) or not stands_at(a, mk, stood) or not allowed(cb):
 					continue
 				if int(counts.get(int(cb.dwUID), 0)) < maxi(1, int(cb.get("nNeeded", 1))):      # (a wheel to be turned three times: 589392, phase 108)
 					print("quest: the player interacted with %s" % String(markers[mk].name))
@@ -3758,11 +3759,11 @@ var OWN_MARKER: float:
 
 
 ## Whether a scene actor stands on the marker `mk` ("set:id").
-func stands_at(a: Dictionary, mk: String) -> bool:
+func stands_at(a: Dictionary, mk: String, at := Vector3.INF) -> bool:
 	if not markers.has(mk) or not is_instance_valid(a.get("node")):
 		return false
 	var own: bool = int(markers[mk].get("sno", -2)) == int(a.get("actor", -1))
-	return Reach.apart((a.node as Node3D).position, markers[mk].position) <= (maxf(OWN_MARKER, AT_MARKER) if own else AT_MARKER)
+	return Reach.apart(at if at != Vector3.INF else (a.node as Node3D).position, markers[mk].position) <= (maxf(OWN_MARKER, AT_MARKER) if own else AT_MARKER)
 
 
 # A talk with one who goes with the hero, told by his actor alone (809146 phase 145, Donan at the tomb: event 11, no marker):
