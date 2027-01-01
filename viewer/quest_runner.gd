@@ -392,6 +392,15 @@ func _turns_on_him(a: Dictionary) -> bool:
 func life_calls_talk(phase: Dictionary, cs: Dictionary) -> bool:
 	if not (cs.get("ptLink", []) as Array).is_empty() or not (cs.get("arCallbacks", []) as Array).any(func(cb): return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == LIFE_WITHIN):
 		return false
+	# (a fall that names the talk's callback in its unk_9c1ea4f brings it about, is_called: he may fall. 2401324 phase 6, 16 -> 40)
+	var fallen := {}
+	for o in phase.get("arCallbackSets", []):
+		for cb in o.get("arCallbacks", []):
+			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 0 and int(cb.get("unk_9c1ea4f", 0)) > 0:
+				fallen[int(cb.unk_9c1ea4f)] = true
+	if (phase.get("arCallbackSets", []) as Array).any(func(o): return (o.get("arCallbacks", []) as Array).any(func(cb):
+			return fallen.has(int(cb.get("dwUID", -1))) and int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [10, 11])):
+		return false
 	return (phase.get("arCallbackSets", []) as Array).any(func(o): return not (o.get("ptLink", []) as Array).is_empty() and not (o.get("arCallbacks", []) as Array).is_empty() \
 		and (o.arCallbacks as Array).all(func(cb): return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [10, 11] and _marker_of(cb) == ""))
 
@@ -4271,6 +4280,7 @@ func _told_life(cb: Dictionary, id: int, share: float, who: Dictionary) -> void:
 	_life_told[key] = true
 	var p := who.duplicate()
 	p["life_range"] = r
+	print("quest: phase %d: the life of %d is %.1f %%, within %s" % [current, int(who.get("actor", -1)), share, r])
 	_post(LIFE_WITHIN, p)
 
 

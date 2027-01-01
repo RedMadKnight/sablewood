@@ -611,6 +611,8 @@ func _goal(hero, r) -> Dictionary:
 				return {"at": (r._walkers[mk].node as Node3D).position, "actor": null, "why": "follows %s" % String(r.markers[mk].name), "keep": 3.0}
 			if type in [10, 11, 23, 32, 78, 83, 84]:      # (10: a talk begun, shown for the talk itself: 577797, phase 43)
 				return {"at": at, "actor": _actor_at(hero, r, mk), "why": "%d at %s" % [type, String(r.markers[mk].name)], "use": true}
+			if type == r.LEFT_MARKER and r.is_at(r.markers[mk], hero.position):      # the place is to be left, not come to (2401324, phase 3)
+				return {"at": _out_of(hero, r, cb, mk), "actor": null, "why": "out of %s" % String(r.markers[mk].name)}
 			return {"at": at, "actor": null, "why": "%d at %s" % [type, String(r.markers[mk].name)]}
 		if type in r.TALKS and mk == "" and hero.ambient != null:      # a talk with one told by his kind alone (Donan at the tomb: 809146, phase 145)
 			for a in hero.ambient.actors:
@@ -649,6 +651,26 @@ func _goal(hero, r) -> Dictionary:
 			if p.get("position") is Vector3:
 				return {"at": p.position, "actor": null, "why": "the way out"}
 	return {}
+
+
+# Where he goes to leave the place `mk`: to the first place of the phase that leaving it leads to, else to the nearest ground outside.
+func _out_of(hero, r, cb: Dictionary, mk: String) -> Vector3:
+	for cs in r.phases[r.current].get("arCallbackSets", []):
+		if not (cs.get("arCallbacks", []) as Array).any(func(c): return int(c.get("dwUID", -1)) == int(cb.get("dwUID", -2))):
+			continue
+		for l in cs.get("ptLink", []):
+			for next in r.phases.get(int(l.get("dwDestinationPhaseUID", -1)), {}).get("arCallbackSets", []):
+				for c in next.get("arCallbacks", []):
+					var to: String = r._marker_of(c)
+					if r.markers.has(to) and not r.is_at(r.markers[mk], r.markers[to].position):
+						return r.markers[to].position
+	for far in [4.0, 8.0, 12.0, 16.0, 24.0]:
+		for i in 8:
+			var p: Vector3 = hero.position + Vector3(far, 0, 0).rotated(Vector3(0, 0, 1), TAU * i / 8)
+			var floor_ = Game.storage.nav_floor(p, 3.0) if not r.is_at(r.markers[mk], p) else null
+			if floor_ != null:
+				return floor_
+	return r.markers[mk].position
 
 
 # Those of the actors who may fight (combat.gd's own list): thousands of props stand beside them in Hell.

@@ -453,6 +453,22 @@ func _ranges() -> void:
 	a.life = 10.0
 	_tick(p[0])
 	ok(had.call(low, p[0]) == 1, "one a single blow carried him over is told")
+	# three parts of a boss's life that lead nowhere, his fall, and the talk that leads on after it (2401324 phase 6)
+	var talk := cb(11, [flt("AllowAny"), flt("Conversation", {"snoConversation": {"sno": 5}})])
+	var fall := cb(0, [flt("AllowAny"), flt("Actor", {"snoActor": {"sno": 77}})])
+	p = await _play(Store.new(), quest([way([within.call(0, 75)]), way([within.call(0, 50)]), way([within.call(0, 25)]), way([fall]), way([talk], 1)]))
+	a = _stand(p[2], 77, Vector3.ZERO)
+	var seen_at := []
+	for life in [100.0, 75.0, 50.0, 25.0, 25.0]:
+		a.life = life
+		_tick(p[0])
+		seen_at.append(a.get("life_floor", 0.0))
+	ok(seen_at[0] == 25.0 and not a.has("life_floor") and p[0].current == 0, "held up till the last part, then no more: %s" % [seen_at])
+	fall["unk_9c1ea4f"] = talk.dwUID
+	p = await _play(Store.new(), quest([way([within.call(0, 75)]), way([within.call(0, 25)]), way([fall]), way([talk], 1)]))
+	a = _stand(p[2], 77, Vector3.ZERO)
+	_tick(p[0])
+	ok(not a.has("life_floor"), "where his fall brings the talk about nothing holds his life up")
 	var three: Dictionary = within.call(0, 95, 3)
 	p = await _play(Store.new(), quest([way([three])]))
 	var all := [_stand(p[2], 77, Vector3.ZERO), _stand(p[2], 77, Vector3.ONE), _stand(p[2], 77, Vector3.LEFT)]
