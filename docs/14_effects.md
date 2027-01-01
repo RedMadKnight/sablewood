@@ -140,7 +140,7 @@ Not joined: the hero's effects changed by things worn (`arCastingEffectOverrides
 - The orientation: `pathOrientationPosition` and `...Velocity` turn about `pathOrientationAxis` (radians), then the same with `2`. An axis of no length turns nothing. `pathInitialAngularVelocity` is a vector.
 - HYPOTHESIS: no count, burst and rate (2,051 records), or all of them nought (72): one body, but for those whose bodies come by the speed (`pathSystemSpeedSpawnRate`), which stay empty. No `pathParticleDuration`: it lives as long as the system, and in one that goes on till it is let go. `unk_b92bb9a`: how far it is stretched along its three axes (the same field gives a picture its width and height). `pathParticleAlphaAux`, `pathSystemAlphaAux`: a second share of alpha, the lesser counts; 1,430 records fade by it alone.
 
-**Materials.** The world's own (VAT, glowing blend surfaces). New: the `vfx_actor_weaponTrail...` shaders of swipes, which had no picture at all: slot 89 is the gradient of their colours, looked up by "Color Gradient V", 12 the shape, 14 a second shape that scrolls, 94 or 97 a noise, 105 the distortion (HYPOTHESIS, by what these slots hold). They are drawn without the scene's light (OURS). Shaders that only bend or blur what is behind (`vfx_actor_blur`, `...distortion...`, `vfx_actor_post_...`) are not drawn.
+**Materials.** The world's own (VAT, glowing blend surfaces). The `vfx_actor_weaponTrail...` shaders of swipes: see "Swipes" below. Shaders that only bend or blur what is behind (`vfx_actor_blur`, `...distortion...`, `vfx_actor_post_...`) are not drawn.
 
 **lambert1 on missiles.** The model of the drowned one's missile, 210299, holds `lambert1` and a spear's material, but both are switched off in its looks: `ptAppearanceMaterials[].ptSOAs[look].dwFlags` is 0, while the particle's model 1666041 has 1. The game draws nothing of it, and our exporter gives an empty model. Of 672 missiles 108 have no material or only `lambert`; the visible body is then in their effects.
 
@@ -148,7 +148,21 @@ Not joined: the hero's effects changed by things worn (`arCastingEffectOverrides
 
 **OURS** (rules): `effects.actor_particles` (on), `..._most` 48 bodies of one system, `..._all` 200 of all systems together (each has its first), `..._own` 8 bodies with effects of their own, `..._far` 60 m for standing ones. Debris lies down on a flat floor as one stiff body, its bounce and friction from its physics record.
 
-**Not read:** `dwShaderMapOverride` (none in 99 of 100), the attractor, the vector field, the noise, the wind, `pathCameraOffset`, `pathSystemSpeed...`, `pathParticleDistortionFactor`, `snoSpawnOnCollision`, `unk_68b6b45`, `unk_a8c5217`, the sounds of a particle's actor.
+**Not read:** `dwShaderMapOverride` (none in 99 of 100), the attractor, the vector field, the noise, the wind, `pathCameraOffset`, `pathSystemSpeed...`, `snoSpawnOnCollision`, `unk_68b6b45`, `unk_a8c5217`, the sounds of a particle's actor.
+
+### Swipes
+
+The mesh a blow leaves behind it has one of 11 shaders `vfx_actor_weaponTrail...`; 949 materials use them, all were compared. `viewer/swipes.gd`, `viewer/vfx_swipe.gdshader`.
+
+**What the shader looks at** stands in its own record (`ShaderMapDefinition.hOptionalShaderMapFields`, then `ShaderDefinition.ptPasses`, the pass of `eRenderLayer` 1): `ptResourceSlot` lists the slots, `tDefaultTextures` what fills one that the material leaves empty. A material keeps slots of shaders it had before, so its own list does not tell. 12 the shape, 14 the one that runs along it, 16 a mask or noise, 97 a noise (in `vfx_actor_weaponTrail` and `..._unlit` 42 instead), 94 the noise that dissolves it, 105 and 106 two distortions, 89 the gradient of the colours (11 a picture in `..._colorSingle`). The blend is the plain one by alpha.
+
+**Time.** 729 of the 936 materials with slot 14 move it by a curve (`TexAnimTranslationCurve.pathU`, `pathV`), and some of their values go by one (`nPathValGraphIndex`; the curve stands in the value's place). `barb`'s Bash (594308): v from -1.2 over -0.34 at 0.30 to 1.13 at 0.38, so the blow is seen for a tenth of its life, its edge first and its tail after it. That only comes out when the picture ends at its edges; the shaders named `...scrollingShapeWrap` go round. HYPOTHESIS: `MaterialDefinition.dwFlags` 0x10, the time is the life of the particle (but for 14 all materials without a `flDuration` have it); else it is `flDuration`; 0x800, it begins again.
+
+**Together** (HYPOTHESIS, as for the strips): the shapes times the noises times "Alpha Noise Multiplier" and "Alpha Shape-Noise Multiplier" is the place along the gradient, and times "Alpha Brightness Global" the alpha. Without the noises and the run the product was over 1 nearly everywhere: one flat colour, almost solid. The second alpha (`pathParticleAlphaAux`) times "Alpha Dissolve" dissolves it. The mesh's own colour and alpha count only where "Use Vertex Color" and "Use Vertex Alpha" say so.
+
+**Curves with a function.** A curve's `arInterpScalar.nScalarFunction` other than 0 (Bash's alpha: 12, to [0.25, 0.75]) is no other time: the second number is how much more there is, as in all ranges ([0.92, 0.08], [0.7, 0.3], [0.8, 0.2]). HYPOTHESIS: the curve times 0.25 to 1, by something of the game's that 12 names and that is not known; taken as 1.
+
+**Not read:** "emissive multiplier" and "Emissive", slots 47 and 201 and the scene's light on those that are not `_unlit` (all are drawn as they are, OURS), the pass of the motion blur, the moved vertices of `..._vertexAnim`, pictures of frames (10 slots).
 
 ## Champions, elites and dropped things
 

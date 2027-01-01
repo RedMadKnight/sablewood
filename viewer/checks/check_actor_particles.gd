@@ -180,7 +180,8 @@ func _others(stage: Node3D, ids: Dictionary) -> void:
 	for p in swipe.get("parts", []):
 		for i in (p[0] as Mesh).get_surface_count():
 			mats.append((p[0] as Mesh).surface_get_material(i))
-	_say(mats.any(func(m): return m is ShaderMaterial and m.get_shader_parameter("along") == true and m.get_shader_parameter("gradient") != null), "a swipe's mesh has the swipe's material: %d surfaces" % mats.size())
+	_say(mats.any(func(m): return ActorParticles.Swipes.is_swipe(m) and m.get_shader_parameter("along") == true), "a swipe's mesh has the swipe's material: %d surfaces" % mats.size())
+	_bash(stage)
 	_say(ActorParticles.only_bends("vfx_actor_distortionSphere_singlePass") and ActorParticles.only_bends("vfx_actor_blur") and not ActorParticles.only_bends("vfx_actor_weaponTrail_blur"), "what only bends the picture is known by its shader")
 
 
@@ -242,3 +243,33 @@ func _census(ids: Dictionary) -> void:
 	print("census: %d particles with an actor: %d come to nothing, %d have effects of their own, %d a clip, %d stand still; the slowest %s, the middle one %s ms" % [all, none.size(), own, clips, still,
 		slow.slice(0, 5), slow[slow.size() / 2][0] if not slow.is_empty() else 0])
 	print("census: nothing: ", none.slice(0, 40))
+
+
+# The swipe of the barbarian's Bash (314240, material 594308) goes by its record.
+func _bash(stage: Node3D) -> void:
+	var Swipes = ActorParticles.Swipes
+	_say((Swipes.SwipeShader as Shader).get_shader_uniform_list().size() > 20, "the swipes' shader is sound")
+	var rec: Dictionary = ActorParticles.Curves.record(_st, 594308)
+	var sees: Dictionary = Swipes._pass_of(_st, rec)
+	_say([12, 14, 16, 42, 89, 94].all(func(s): return sees.slots.has(s)) and not sees.slots.has(97) and sees.defaults.get(94, 0) == 43244, "its shader looks at 16 and 42, not at 97, and dissolves by dissolve_Noise_01")
+	var m: ShaderMaterial = Swipes.material_of(_st, rec)
+	var clock: Image = (m.get_shader_parameter("clock") as Texture2D).get_image()
+	var v := func(u: float): return clock.get_pixel(roundi(u * (Swipes.STEPS - 1)), 1).g
+	_say(absf(v.call(0.0) + 1.2) < 0.01 and v.call(0.28) < -0.3 and v.call(0.4) > 1.0, "the shape runs over it between 0.3 and 0.38 of its life: %.2f, %.2f, %.2f" % [v.call(0.0), v.call(0.28), v.call(0.4)])
+	_say(absf(clock.get_pixel(0, 8).r - 1.5) < 0.01 and absf(clock.get_pixel(Swipes.STEPS - 1, 8).r - 0.7) < 0.01, "its colour goes from 1.5 to 0.7 by the value's curve")
+	_say(m.get_shader_parameter("by_life") and not m.get_shader_parameter("again"), "its time is the particle's life, once")
+	var ends: Vector4 = m.get_shader_parameter("ends")
+	_say(ends == Vector4.ONE, "neither shape goes round")
+	var bash := ActorParticles.begin(stage, ActorParticles.read(_st, _view, 314240, 64), func(): return Transform3D.IDENTITY, 1.0, true)
+	_run(bash, 0.3)
+	var told: Color = bash._told_of(bash.bodies[0])      # (without a picture the engine keeps none)
+	_say(bash._many[0].use_custom_data and absf(told.g - 0.6588) < 0.01 and absf(told.r - 0.3) < 0.05 and told.b > 0.99, "the material is told of its age and life: %.2f of %.2f s" % [told.r, told.g])
+	bash.free()
+	var drawn := 0
+	var none := 0
+	for id in [594308, 1854960, 1281627, 1324318, 1854973, 564428, 568116, 163000, 1037575, 509045, 149265]:
+		if Swipes.material_of(_st, ActorParticles.Curves.record(_st, id)) != null:
+			drawn += 1
+		else:
+			none += 1
+	_say(none == 0, "swipes of every kind are read: %d" % drawn)
