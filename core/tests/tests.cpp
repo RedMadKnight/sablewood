@@ -1283,6 +1283,18 @@ void test_pathfind() {
 		CHECK(opened >= 8 * 3 && opened <= 8 * 5 && w.open_round(at, 1.0f) == 0);
 		w.stand_all();
 		CHECK(!w.find_path(from, to).empty() && w.dark_of(w.find_path(from, to)).empty());
+		// W6s7: two columns of the mask, open to y = 5.5 m and from there on: the two ways meet at a corner
+		game::NavGrid v({e});
+		std::vector<uint8_t> step(2 * 64, 0);
+		for (size_t k = 0; k < 64; ++k) step[k] = k <= 10 ? 255 : 0, step[64 + k] = k >= 11 ? 255 : 0;
+		CHECK(v.close_by_mask({10, 0}, {1, 32}, 64, 2, step.data(), 77) == 64);
+		v.stand_all();
+		CHECK(!v.find_path(from, to).empty());
+		for (size_t k = 0; k < 64; ++k) step[64 + k] = k >= 12 ? 255 : 0;      // (a step apart: shut)
+		game::NavGrid u({e});
+		u.close_by_mask({10, 0}, {1, 32}, 64, 2, step.data(), 77);
+		u.stand_all();
+		CHECK(u.find_path(from, to).empty());
 	}
 	// W6o: two copies side by side (the second turned a quarter about its origin at x = 64 m and
 	// raised 0.5 m): a path from one to the other crosses the seam with a 1-voxel step.
@@ -1321,6 +1333,27 @@ void test_pathfind() {
 			// ground the game draws nothing of is none, alone in its scene too
 			game::NavGrid hole;
 			CHECK(hole.add_terrain(plate, {0, 0, 0}, {0, 0, 0, 1}) && !hole.standable(2, 2, 4) && hole.standable(3, 3, 4));
+		}
+		// W6u3: a neighbour's foundation ends 1 m under the ground (at its height 0): in whichever order the two are laid, as
+		// one grid or of parts, one stands on the ground; a plate half a metre over the ground stays what one stands on
+		for (float top : {0.0f, 1.5f}) {
+			std::vector<game::CollisionMesh> plate(1);
+			plate[0].vertices = {{0, 0, top}, {4, 0, top}, {4, 4, top}, {0, 4, top}};
+			plate[0].triangles = {{0, 1, 2}, {0, 2, 3}};
+			plate[0].game_flags.assign(2, game::COLLISION_SOLID);
+			const std::array<float, 4> none{0, 0, 0, 1};
+			game::NavGrid thing, ground, one, other, parts, turned;
+			thing.add_obstacles_placed(plate, {0, 0, 0}, none, {1, 1, 1}, {0, 0, 0}, none);
+			ground.add_terrain(t, {0, 0, 0}, none);
+			one.add_obstacles_placed(plate, {0, 0, 0}, none, {1, 1, 1}, {0, 0, 0}, none), one.add_terrain(t, {0, 0, 0}, none);
+			other.add_terrain(t, {0, 0, 0}, none), other.add_obstacles_placed(plate, {0, 0, 0}, none, {1, 1, 1}, {0, 0, 0}, none);
+			size_t a = 0, b = 0, shut = 0;
+			parts.add_piece(thing.piece(), a, shut), parts.add_piece(ground.piece(), b, shut);
+			a = b = 0;
+			turned.add_piece(ground.piece(), a, shut), turned.add_piece(thing.piece(), b, shut);
+			const int floor = top > 1 ? 3 : 2;
+			for (auto *g : {&one, &other, &parts, &turned}) CHECK(g->standable(3, 3, floor) && !g->standable(3, 3, 0));
+			CHECK(one.fingerprint() == parts.fingerprint() && other.fingerprint() == turned.fingerprint());
 		}
 		// S8 M3: on open ground a smoothed path is about as long as the straight line
 		{
@@ -2134,6 +2167,27 @@ static void test_dungeon_rooms() {
 		CHECK(lay({1, 2}) == std::pair(true, size_t(2)));
 		CHECK(!lay({1, 4}).first);
 		CHECK(!lay({1}, Role::Entrance).first);
+	}
+	{   // a plan told by who stands on it: a room with an opening to y-, two cells under it
+		std::vector<Tile> w;
+		auto one = [&](int32_t id, int mask, bool plan, int32_t set) {
+			Tile t;
+			t.id = id, t.name = "city", t.mask = mask, t.pool = plan ? 1 : 2, t.plan = plan, t.set = set;
+			w.push_back(t);
+		};
+		one(1, 8, true, 7), one(2, 6, true, 7), one(3, 1, false, 7), one(4, 6, false, 7), one(5, 2, false, 7), one(6, 9, false, 7), one(7, 1, false, 8);
+		std::vector<Stands> all = {{0, -1, 1, 0, 0.8f}, {0, -1, 3, 0, 0.85f}, {0, -1, 4, 0, 0.95f}, {1, -1, 2, -0.5f, 0.7f}, {1, -1, 4, 0, 0.65f}, {3, -3, 1, 0, 0.3f}};
+		auto told = Generator::told_by(all, w);
+		CHECK(told.size() == 2 && told[0].tile == 1 && told[1].tile == 2);   // the plan's own before another as good; (1, -1) has no opening to a wall; few stand in (3, -3)
+		Params q;
+		int asked = 0;
+		q.told = [&] { ++asked; return Told{0, told}; };
+		Layout l = Generator(w, q).run(3);
+		CHECK(l.ok && asked == 1 && l.placed.size() == 3 && l.bad_joints == 0 && l.open_exits == 0);
+		CHECK(l.height.at(2) == -0.5f && !l.notes.empty() && l.notes.back() == "the plan by who stands on it: 2 tiles");
+		q.told = [&] { return Told{0, {told[0]}}; };      // (what its second opening leads to is added, of the same set)
+		l = Generator(w, q).run(3);
+		CHECK(l.ok && l.placed.size() == 3 && w[l.placed[2].tile].id == 3 && l.open_exits == 0);
 	}
 	Params p;
 	p.rooms = {{300, 0, 1, 1}, {300, 0, 1, 2}, {301, 0, 8, 3}, {400, 0, 0, 4}};

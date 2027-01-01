@@ -97,6 +97,7 @@ std::vector<uint8_t> nav_part_bytes(const NavPieces::Kept &k) {
 	for (auto &l : p.levels) o.one(l.free);
 	for (auto &l : p.levels) o.one(l.known);
 	for (auto &l : p.levels) o.one(l.forced);
+	for (auto &l : p.levels) o.one(l.guess);
 	o.many(p.closed);
 	o.one(uint64_t(p.obstacle_flags.size()));
 	for (auto &f : p.obstacle_flags) o.one(f.first), o.one(uint64_t(f.second));
@@ -146,7 +147,7 @@ std::shared_ptr<const NavPieces::Kept> nav_part_of(const uint8_t *data, size_t s
 		*to = size_t(n);
 	}
 	i.many(p.keys), i.many(p.from);
-	p.levels.resize(i.count(28));
+	p.levels.resize(i.count(36));
 	for (auto &l : p.levels) {
 		int32_t v = 0;
 		i.one(v);
@@ -155,6 +156,7 @@ std::shared_ptr<const NavPieces::Kept> nav_part_of(const uint8_t *data, size_t s
 	for (auto &l : p.levels) i.one(l.free);
 	for (auto &l : p.levels) i.one(l.known);
 	for (auto &l : p.levels) i.one(l.forced);
+	for (auto &l : p.levels) i.one(l.guess);
 	i.many(p.closed);
 	for (size_t n = i.count(12); n-- > 0 && i.good;) {
 		uint32_t f = 0;

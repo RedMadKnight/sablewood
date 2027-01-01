@@ -1861,6 +1861,25 @@ PackedInt32Array SwStorage::dungeon_tiles(int id) {
 	return out;
 }
 
+PackedInt32Array SwStorage::dungeon_plan_sets(int id) {
+	PackedInt32Array out;
+	auto s = sno();
+	if (!s || !defs_ || !storage_) return out;
+	try {
+		if (!dungeon_) {
+			auto c = std::make_shared<DungeonCache>();
+			c->edges = sw::dungeon::dungeon_edges(*storage_);
+			c->tiles = std::make_unique<sw::dungeon::SceneTileCache>(*s, *defs_);
+			dungeon_ = c;
+		}
+		auto &c = *static_cast<DungeonCache *>(dungeon_.get());
+		for (auto &t : sw::dungeon::dungeon_pools(id, c.edges, *c.tiles).plan_sets) out.push_back(t.first), out.push_back(t.second);
+	} catch (const std::exception &e) {
+		error_ = e.what();
+	}
+	return out;
+}
+
 // The marker sets the table of spawns of level area `area` names (sw::dungeon::area_sets), read once.
 PackedInt32Array SwStorage::area_sets(int area) {
 	PackedInt32Array out;
@@ -1931,7 +1950,7 @@ Dictionary SwStorage::renamed_layers() {
 	return d;
 }
 
-Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimeter, int mask_open, float rise_min, const PackedInt32Array &must, const PackedInt32Array &beside, bool sets_apart) {
+Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimeter, int mask_open, float rise_min, const PackedInt32Array &must, const PackedInt32Array &beside, bool sets_apart, const PackedFloat32Array &people) {
 	Dictionary d;
 	auto s = sno();
 	if (!s || !defs_ || !storage_) {
@@ -1963,30 +1982,10 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 		sw::dungeon::need_tiles(pools.tiles, need);
 		if (length > 0) p.main_length = length;
 		p.share_out = sets_apart;
-		auto l = sw::dungeon::Generator(pools.tiles, p).run(uint64_t(seed));
-		auto e = s->toc().by_id(id);
-		d["name"] = S(e ? e->name : std::to_string(id));
-		d["ok"] = l.ok;
-		std::string note = std::to_string(l.placed.size()) + " tiles placed, " + std::to_string(l.joints) + " joints, " +
-						   std::to_string(l.bad_joints) + " bad, " + std::to_string(l.open_exits) + " open exits";
-		for (auto &n : l.notes) note += "; " + n;
-		d["note"] = S(note);
-		// The tiles' heights. A dungeon's tiles stand at one height in their records, and a
-		// transition tile ("TR8") is left 8 m higher than it is entered: the first tile stands at 0,
-		// each next one so that the floors of the joined exits meet; a tile no exit leads to stays
-		// at 0. An exit's floor: the tile's navigation grid alone (cells, ground, collision, props),
-		// its standing places joined into regions (4-way, a step of one voxel up or down); of the
-		// regions that touch the tile's exits, the one nearest to the tile's zero (then touching the most exits, then the largest)
-		// gives each exit the median height of its places along that edge.
-		auto exit_z_of = [&](const sw::dungeon::Tile &t) -> std::array<float, 4> {
-			auto it = c.exit_z.find(t.id);
-			if (it != c.exit_z.end()) return it->second;
-			std::array<float, 4> out{NAN, NAN, NAN, NAN};
+		// a tile's navigation grid alone, closed where the game's map shows no way; `map`: the map as it is, what of the tile it shows
+		auto grid_of = [&](const sw::dungeon::Tile &t, std::unique_ptr<sw::game::NavGrid> &g, PackedByteArray &map, int &map_w, int &map_h, bool &map_shows) {
 			Array one;
 			Dictionary ch;
-			PackedByteArray map;   // the map as it is: what of the tile it shows
-			int map_w = 0, map_h = 0;
-			bool map_shows = false;
 			ch["scene"] = t.id;
 			ch["position"] = Vector3();
 			ch["rotation"] = Quaternion();
@@ -2008,8 +2007,88 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 				}
 			}
 			one.push_back(ch);
-			std::unique_ptr<sw::game::NavGrid> g;
 			nav_grid_of(one, g);
+		};
+		// `people`: [the room's scene, x, y, z, ...], who stands beside a plan's room, from the room's corner. Each tile of the
+		// room's set is tried in each cell with eight of them or more (ours), at every height within 10 m.
+		if (people.size() >= 4)
+			p.told = [&]() {
+				sw::dungeon::Told told;
+				const int32_t scene = int32_t(people[0]);
+				const auto &ts = pools.tiles;
+				while (told.room < ts.size() && !(ts[told.room].id == scene && ts[told.room].plan)) ++told.room;
+				if (told.room >= ts.size()) return told;
+				const auto &room = ts[told.room];
+				std::map<std::pair<int, int>, std::vector<std::array<int, 3>>> in;
+				const float st = sw::game::NavGrid::STEP;
+				for (int64_t k = 0; k + 3 < people.size(); k += 4) {
+					if (int32_t(people[k]) != scene) continue;
+					const float x = people[k + 1], y = people[k + 2];
+					const int i = int(std::floor(x / 32.0f)), j = int(std::floor(y / 32.0f));
+					if (i >= 0 && j >= 0 && i < room.w && j < room.h) continue;
+					in[{i, j}].push_back({int((x - float(i) * 32.0f) / st), int((y - float(j) * 32.0f) / st), int(std::lround(people[k + 3] / st))});
+				}
+				for (auto it = in.begin(); it != in.end();) it = it->second.size() < 8 ? in.erase(it) : std::next(it);
+				if (in.empty()) return told;
+				std::vector<sw::dungeon::Stands> all;
+				const int N = int(32.0f / st), H = int(10.0f / st);
+				std::map<int32_t, size_t> had;
+				for (size_t k = 0; k < ts.size(); ++k) {
+					const auto &t = ts[k];
+					if (t.w > 1 || t.h > 1 || t.joins || t.role == sw::dungeon::Role::Perimeter || (room.set && t.set != room.set)) continue;
+					if (had.count(t.id)) {   // (one tile in two pools: as the plan's own, if it is)
+						if (t.plan)
+							for (auto &s : all)
+								if (ts[s.tile].id == t.id) s.tile = k;
+						continue;
+					}
+					had[t.id] = k;
+					std::unique_ptr<sw::game::NavGrid> g;
+					PackedByteArray map;
+					int mw = 0, mh = 0;
+					bool shows = false;
+					grid_of(t, g, map, mw, mh, shows);
+					if (!g) continue;
+					for (auto &c : in)
+						for (int h = -H; h <= H; ++h) {
+							int on = 0;
+							for (auto &q : c.second) {
+								bool stands = false;
+								for (int a = -1; a <= 1 && !stands; ++a)
+									for (int b = -1; b <= 1 && !stands; ++b)
+										stands = a * b == 0 && q[0] + a >= 0 && q[1] + b >= 0 && q[0] + a < N && q[1] + b < N && g->standable(q[0] + a, q[1] + b, q[2] - h);
+								on += stands;
+							}
+							if (on) all.push_back({c.first.first, c.first.second, k, float(h) * st, float(on) / float(c.second.size())});
+						}
+				}
+				told.tiles = sw::dungeon::Generator::told_by(all, ts);
+				return told;
+			};
+		auto l = sw::dungeon::Generator(pools.tiles, p).run(uint64_t(seed));
+		auto e = s->toc().by_id(id);
+		d["name"] = S(e ? e->name : std::to_string(id));
+		d["ok"] = l.ok;
+		std::string note = std::to_string(l.placed.size()) + " tiles placed, " + std::to_string(l.joints) + " joints, " +
+						   std::to_string(l.bad_joints) + " bad, " + std::to_string(l.open_exits) + " open exits";
+		for (auto &n : l.notes) note += "; " + n;
+		d["note"] = S(note);
+		// The tiles' heights. A dungeon's tiles stand at one height in their records, and a
+		// transition tile ("TR8") is left 8 m higher than it is entered: the first tile stands at 0,
+		// each next one so that the floors of the joined exits meet; a tile no exit leads to stays
+		// at 0. An exit's floor: the tile's navigation grid alone (cells, ground, collision, props),
+		// its standing places joined into regions (4-way, a step of one voxel up or down); of the
+		// regions that touch the tile's exits, the one nearest to the tile's zero (then touching the most exits, then the largest)
+		// gives each exit the median height of its places along that edge.
+		auto exit_z_of = [&](const sw::dungeon::Tile &t) -> std::array<float, 4> {
+			auto it = c.exit_z.find(t.id);
+			if (it != c.exit_z.end()) return it->second;
+			std::array<float, 4> out{NAN, NAN, NAN, NAN};
+			PackedByteArray map;
+			int map_w = 0, map_h = 0;
+			bool map_shows = false;
+			std::unique_ptr<sw::game::NavGrid> g;
+			grid_of(t, g, map, map_w, map_h, map_shows);
 			if (g) {
 				using namespace sw::dungeon;
 				const float st = sw::game::NavGrid::STEP;
@@ -2178,6 +2257,8 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 					known[k] = 1, todo.push_back(k);
 					break;
 				}
+			if (!l.height.empty()) todo.clear();   // (a plan told by who stands on it: its heights with it)
+			for (auto &h : l.height) tile_z[h.first] = std::fabs(h.second) < rise_min ? 0.0f : std::round(h.second), known[h.first] = 1, todo.push_back(h.first);
 			if (todo.empty() && !l.placed.empty()) known[0] = 1, todo.push_back(0);
 			for (size_t next = 0;;) {
 				if (todo.empty()) {
@@ -3766,6 +3847,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_stand", "p", "reach"), &SwStorage::nav_stand, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("watch_reads", "report"), &SwStorage::watch_reads);
 	ClassDB::bind_method(D_METHOD("dungeon_tiles", "id"), &SwStorage::dungeon_tiles);
+	ClassDB::bind_method(D_METHOD("dungeon_plan_sets", "id"), &SwStorage::dungeon_plan_sets);
 	ClassDB::bind_method(D_METHOD("area_sets", "area"), &SwStorage::area_sets);
 	ClassDB::bind_method(D_METHOD("renamed_layers"), &SwStorage::renamed_layers);
 	ClassDB::bind_method(D_METHOD("layers_naming", "numbers"), &SwStorage::layers_naming);
@@ -3780,7 +3862,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("worker_reads", "on"), &SwStorage::worker_reads);
 	ClassDB::bind_method(D_METHOD("foreign_reads"), &SwStorage::foreign_reads);
 	ClassDB::bind_method(D_METHOD("world_layout", "id"), &SwStorage::world_layout);
-	ClassDB::bind_method(D_METHOD("dungeon_layout", "id", "seed", "length", "perimeter", "mask_open", "rise_min", "must", "beside", "sets_apart"), &SwStorage::dungeon_layout, DEFVAL(77), DEFVAL(2.0f), DEFVAL(PackedInt32Array()), DEFVAL(PackedInt32Array()), DEFVAL(true));
+	ClassDB::bind_method(D_METHOD("dungeon_layout", "id", "seed", "length", "perimeter", "mask_open", "rise_min", "must", "beside", "sets_apart", "people"), &SwStorage::dungeon_layout, DEFVAL(77), DEFVAL(2.0f), DEFVAL(PackedInt32Array()), DEFVAL(PackedInt32Array()), DEFVAL(true), DEFVAL(PackedFloat32Array()));
 	ClassDB::bind_method(D_METHOD("set_texture_max_size", "size"), &SwStorage::set_texture_max_size);
 	ClassDB::bind_method(D_METHOD("set_hair_color", "id"), &SwStorage::set_hair_color);
 	ClassDB::bind_method(D_METHOD("dyes"), &SwStorage::dyes);

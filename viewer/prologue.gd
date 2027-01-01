@@ -133,6 +133,7 @@ var _left := false             # the game was saved at the window's closing
 
 
 func _ready() -> void:
+	Gates.keep_by(Game)
 	var bg := ColorRect.new()
 	bg.color = Color.BLACK
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -4095,6 +4096,11 @@ func _on_world_wanted(w: int, entrance := 0) -> void:
 	if _changing or view == null or not is_instance_valid(view) or view.hero == null:
 		return
 	if not came_from.is_empty() and w == int(came_from.world):
+		# (by the way of these tiles that leads there: the gate of Temis is not where he went aboard)
+		for g in tiles.get("portals", []):
+			if int(g.get("world", -1)) == w and int(g.get("entrance_to_find", 0)) > 0:
+				_leave_by(g)
+				return
 		_leave_tiles()
 		return
 	if w == int(plan.get("world", -1)) or not tiles.is_empty() and w == int(tiles.get("world", -1)):
@@ -4554,6 +4560,10 @@ func _leave_by(g: Dictionary) -> void:
 				for s in out.starts:
 					if int(s.get("entrance", 0)) == want:
 						return s.position
+			# (a start of another land, whose layers did not stand there: the game's own list of them)
+			for s in _ways_known().get("starts", []):
+				if int(s.world) == outer and int(s.entrance) == want:
+					return s.position
 			return Vector3.INF,
 		func(at):
 			_way_asked = false

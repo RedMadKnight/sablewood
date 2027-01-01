@@ -453,6 +453,13 @@ func _keep(path: String, b: PackedByteArray) -> void:
 		return
 	w.store_buffer(b)
 	w.close()
+	# (a full disk says nothing: what was cut short was kept, and the model read broken ever after. So it is read back.)
+	var r := FileAccess.open_compressed(part, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
+	var whole := r != null and r.get_length() == b.size() and r.get_buffer(b.size()) == b
+	r = null
+	if not whole:
+		DirAccess.remove_absolute(part)
+		return
 	if DirAccess.rename_absolute(part, path) != OK:      # (somebody reads the one there)
 		DirAccess.remove_absolute(part)
 

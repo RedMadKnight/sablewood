@@ -1532,6 +1532,7 @@ func _model_scene(glb: PackedByteArray, snow := true, key := "") -> Node3D:
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
 	if doc.append_from_buffer(glb, "", state) != OK:
+		print("scenes: the model %s cannot be read (%d bytes, its header says %d)" % [key, glb.size(), glb.decode_u32(8) if glb.size() > 12 else 0])
 		return null
 	Game.prof("scene worker: models parsed", tp)
 	tp = Time.get_ticks_usec()

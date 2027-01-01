@@ -44,7 +44,8 @@ struct NavHeights {
 // What one part of a world (a chunk, or the world's layers) lays in a grid, by itself, so that a grid
 // can be put together again without laying the parts that stayed. A voxel's fate over a part's work is one
 // of three, whatever stood there before: nothing; `known` but not `forced`: it gets the part's value
-// where nothing said otherwise (cells, terrain, floors' headroom); `forced`: the part's value wins (floors,
+// where nothing said otherwise (cells, terrain); `guess`, free over a thing's floor: it yields to cells and terrain, of
+// whatever part and order (W6u3); `forced`: the part's value wins (floors,
 // walls, passages). So parts added in the order they would have been laid in give the same grid.
 // A door of a chunk or a layer (W6t), opened once the whole grid is laid (NavGrid::open_doors).
 struct NavDoor {
@@ -57,7 +58,7 @@ struct NavDoor {
 struct NavPiece {
 	struct Level {
 		int level;
-		uint64_t free, known, forced;
+		uint64_t free, known, forced, guess;
 	};
 	std::vector<uint64_t> keys;      // the columns
 	std::vector<uint32_t> from;      // where each one's levels begin, and the end of the last
@@ -169,6 +170,9 @@ public:
 	size_t open_box(const std::array<float, 3> &at, const std::array<float, 4> &q, float half_x, float half_y);
 	// W6s6: the columns the mask closes within `radius` of the places are open again. Before stand_all.
 	size_t open_round(const std::vector<std::array<float, 2>> &places, float radius);
+	// W6s7 (ours): a way that the mask's edge narrows to two places meeting at a corner: no step leads over the corner, and
+	// where the mask alone closes one of the two columns beside it, with a floor a step from both, that one is open again.
+	size_t open_pinches();
 	size_t close_by_mask(const std::array<float, 2> &origin, const std::array<float, 2> &size, int w, int h, const uint8_t *mask, uint8_t open_from);
 
 	// Lets go of every column whose centre lies outside the rectangle (metres); returns how many.
@@ -281,6 +285,7 @@ private:
 		int first;                             // level - 0x80
 		std::pair<uint64_t, uint64_t> second;  // free, known
 		uint64_t forced = 0;                   // set whatever was there (NavPiece)
+		uint64_t guess = 0;                    // free as headroom alone
 	};
 	struct Column {
 		std::vector<Level> levels;
@@ -311,7 +316,7 @@ private:
 	std::vector<Ends> all_ends() const;
 	std::vector<std::array<float, 3>> smooth_stretch(const std::vector<std::array<float, 3>> &path) const;
 	std::unordered_set<uint64_t> closed_;   // W6s: columns the minimap mask closes
-	static void put_bits(Column &col, int level, uint64_t f, uint64_t k);
+	static void put_bits(Column &col, int level, uint64_t f, uint64_t k, bool guess = false);
 	static void put_solid(Column &col, int z);
 	struct Near {
 		Column *col = nullptr;   // (an unordered_map's elements stay where they are as it grows)

@@ -94,8 +94,22 @@ struct Room {
 	bool far = false;     // the quest comes to it to leave by it: of a pool of entrances it is the far end, not the way in
 };
 
+// How a tile agrees with what the plan's marker set has standing in a cell: the share of its people that have a floor of
+// the tile under them, were the tile put there at height `z`.
+struct Stands {
+	int di = 0, dj = 0;   // the cell, from the corner of the room that lists the set
+	size_t tile = 0;
+	float z = 0, share = 0;
+};
+// The plan's room and what lies beside it, as the people who stand there tell (Generator::told_by).
+struct Told {
+	size_t room = 0;
+	std::vector<Stands> tiles;
+};
+
 struct Layout {
 	std::vector<Placed> placed;
+	std::map<size_t, float> height;   // index into placed -> the height told for it
 	std::map<std::pair<int, int>, int> cell_owner;  // cell -> index into placed
 	std::vector<std::string> notes;
 	std::map<std::pair<int, int>, int32_t> zone;  // cell -> the set of tiles there (only with more sets than one)
@@ -130,6 +144,7 @@ struct Params {
 	bool opened = false;        // its own rooms before all: a way no tile of the path asks for is opened, the path is of any length
 	bool loops = false;         // where no tile has the ways a cell needs one with more stands there, and they are led on until they meet
 	bool share_out = true;      // where its sets of tiles find no parts of their own: laid so that they meet least; false: mixed cell by cell
+	std::function<Told()> told;   // asked where a plan laid by hand does not fit together by its openings alone
 	bool ordered = true;        // a room beside the path comes before those the quest goes to after it
 };
 
@@ -155,6 +170,49 @@ public:
 		if (small) big_.clear();
 	}
 
+	// Which tile lies in each cell beside a plan's room, of those that agree with who stands there: the most agreement in
+	// all, with openings that meet. OURS: the measure (a tile the plan itself names counts 0.15 more, a metre off the room's
+	// height 0.02 less, an opening onto a wall 1 less), and that a cell where no tile has four in ten of them stand is left.
+	static std::vector<Stands> told_by(const std::vector<Stands> &all, const std::vector<Tile> &t) {
+		std::map<std::pair<int, int>, std::map<size_t, std::pair<float, Stands>>> cells;
+		std::set<std::pair<int, int>> good;
+		for (auto &s : all) {
+			if (s.share <= 0) continue;
+			const float v = s.share + (t[s.tile].plan ? 0.15f : 0.0f) - 0.02f * std::fabs(s.z);
+			auto &c = cells[{-s.dj, s.di}];
+			auto it = c.find(s.tile);
+			if (it == c.end() || v > it->second.first) c[s.tile] = {v, s};
+			if (s.share >= 0.4f) good.insert({-s.dj, s.di});
+		}
+		struct Way {
+			float v = 0;
+			std::map<std::pair<int, int>, Stands> at;
+		};
+		std::vector<Way> ways(1);
+		for (auto &c : cells) {
+			if (!good.count(c.first)) continue;
+			std::vector<Way> next;
+			for (auto &w : ways)
+				for (auto &o : c.second) {
+					Way n = w;
+					const Stands &s = o.second.second;
+					n.v += o.second.first;
+					for (int sd = 0; sd < 4; ++sd) {
+						auto q = w.at.find({s.di + DI[sd], s.dj + DJ[sd]});
+						if (q != w.at.end() && !(t[s.tile].mask & bit_of_side(sd)) != !(t[q->second.tile].mask & bit_of_side(opposite(sd)))) n.v -= 1;
+					}
+					n.at[{s.di, s.dj}] = s;
+					next.push_back(std::move(n));
+				}
+			std::stable_sort(next.begin(), next.end(), [](const Way &a, const Way &b) { return a.v > b.v; });
+			if (next.size() > 600) next.resize(600);
+			ways = std::move(next);
+		}
+		std::vector<Stands> out;
+		for (auto &s : ways[0].at) out.push_back(s.second);
+		return out;
+	}
+
 	// Tries the parameters as given, then without branches, then with the end room straight on
 	// the entrance (for small dungeons whose pools have no corridor tiles). `mode` in the notes says
 	// which one gave the layout.
@@ -163,6 +221,10 @@ public:
 			Layout l = plan_alone(seed * 1000 + uint64_t(k));
 			if (l.ok) return l;
 			if (std::count_if(t_.begin(), t_.end(), [](const Tile &t) { return t.plan; }) > 1 && k >= 4) break;
+		}
+		if (p_.told && std::any_of(t_.begin(), t_.end(), [](const Tile &t) { return t.plan; })) {
+			Layout l = plan_told(seed, p_.told());
+			if (l.ok) return l;
 		}
 		const int STEPS = 7;
 		Params steps[STEPS] = {p_, p_, p_, p_, p_, p_, p_};
@@ -502,6 +564,77 @@ private:
 			l.ok = false;
 		}
 		l.notes.push_back("the plan alone");
+		return l;
+	}
+
+	// A plan laid by hand of which no file has the places: the room that lists its marker set, the tiles told by who stands
+	// on them (told_by), and OURS one ring of tiles of the same set where an opening of those leads on.
+	Layout plan_told(uint64_t seed, const Told &told) const {
+		Layout l;
+		Rng rng(seed);
+		if (told.tiles.empty() || told.room >= t_.size()) return l;
+		const int32_t set = t_[told.room].set;
+		put(l, t_, told.room, 0, 0);
+		if (p_.must)
+			for (auto &r : p_.rooms)
+				if (r.tile == t_[told.room].id) {
+					l.placed.back().variant = r.variant;
+					break;
+				}
+		l.height[0] = 0;
+		for (auto &s : told.tiles) {
+			if (!free_rect(l, s.di, s.dj, 1, 1)) continue;
+			l.height[l.placed.size()] = s.z;
+			put(l, t_, s.tile, s.di, s.dj);
+		}
+		const size_t sure = l.placed.size();
+		std::set<size_t> used;
+		for (auto &q : l.placed) used.insert(q.tile);
+		// what of a side of a cell is known: 1 an opening of a neighbour's, 0 its wall, -1 nobody there
+		auto side = [&](int i, int j, int s) {
+			auto it = l.cell_owner.find({i + DI[s], j + DJ[s]});
+			if (it == l.cell_owner.end()) return -1;
+			const Placed &q = l.placed[size_t(it->second)];
+			if (!(t_[q.tile].mask & bit_of_side(opposite(s)))) return 0;
+			int oi, oj, a, b;
+			door(t_[q.tile], q.i, q.j, opposite(s), oi, oj, a, b);
+			return oi == i && oj == j ? 1 : 0;
+		};
+		for (size_t n = 0; n < sure; ++n)
+			for (int s = 0; s < 4; ++s) {
+				const Placed q = l.placed[n];
+				if (!(t_[q.tile].mask & bit_of_side(s))) continue;
+				int oi, oj, a, b;
+				door(t_[q.tile], q.i, q.j, s, oi, oj, a, b);
+				if (l.cell_owner.count({oi, oj})) continue;
+				int least = 99;
+				std::vector<size_t> fit;
+				for (size_t k = 0; k < t_.size(); ++k) {
+					const Tile &t = t_[k];
+					if (t.role != Role::Filler || t.w > 1 || t.h > 1 || t.joins || (set && t.set != set)) continue;
+					int v = 0;
+					for (int d = 0; d < 4 && v < 99; ++d) {
+						const int is = side(oi, oj, d), has = (t.mask & bit_of_side(d)) != 0;
+						if (is >= 0 && is != has) v = 99;
+						else if (is < 0) v += 2 * has;
+					}
+					if (v >= 99) continue;
+					v += t.plan && !used.count(k) ? 0 : 1;
+					if (v < least) least = v, fit.clear();
+					if (v == least) fit.push_back(k);
+				}
+				if (fit.empty()) continue;
+				const size_t k = fit[size_t(rng.below(int(fit.size())))];
+				used.insert(k);
+				if (auto h = l.height.find(n); h != l.height.end()) l.height[l.placed.size()] = float(h->second);   // (the told ones stand at one height, and so does this)
+				put(l, t_, k, oi, oj);
+			}
+		if (set)
+			for (auto &c : l.cell_owner) l.zone[c.first] = set;
+		surround(l, rng);
+		check(l);
+		l.notes.push_back("the plan by who stands on it: " + std::to_string(sure - 1) + " tiles");
+		l.ok = true;
 		return l;
 	}
 
@@ -1417,6 +1550,7 @@ inline EdgeContact tile_edge_contact(SnoStore &st, const TypeDefs &defs, int32_t
 // The tiles of one dungeon world: its group 83 pools from the DependencyTable (and the pools those
 // name), each pool's scenes with their exit masks, a role from the pool's scene names.
 struct DungeonPools {
+	std::vector<std::pair<int32_t, int32_t>> plan_sets;   // of a world that is one plan: the plan's marker sets, each with the plan's tile that lists it
 	std::vector<int32_t> pools;
 	std::vector<Tile> tiles;
 	std::map<int32_t, std::string> pool_role;
@@ -1729,6 +1863,16 @@ inline DungeonPools dungeon_pools(int32_t world, const std::multimap<int32_t, ta
 	auto of_only = edges.equal_range(only);
 	if (named == 1 && std::any_of(of_only.first, of_only.second, [](auto &kv) { return kv.second.group == 24; })) {
 		for (auto &t : d.tiles) t.plan = t.pool == only && t.role != Role::Perimeter;
+		for (auto it = of_only.first; it != of_only.second; ++it) {
+			if (it->second.group != 24) continue;
+			for (auto &t : d.tiles) {
+				if (!t.plan) continue;
+				auto its = edges.equal_range(t.id);
+				if (std::none_of(its.first, its.second, [&](auto &kv) { return kv.second.group == 24 && kv.second.id == it->second.id; })) continue;
+				d.plan_sets.push_back({it->second.id, t.id});
+				break;
+			}
+		}
 		std::set<int32_t> with_ways, its;   // the pools with rooms or ways; those the plan names itself
 		for (auto &t : d.tiles)
 			if (t.role != Role::Perimeter) with_ways.insert(t.pool);
@@ -1738,6 +1882,17 @@ inline DungeonPools dungeon_pools(int32_t world, const std::multimap<int32_t, ta
 		if (std::any_of(d.tiles.begin(), d.tiles.end(), round_it))
 			d.tiles.erase(std::remove_if(d.tiles.begin(), d.tiles.end(), [&](const Tile &t) { return t.role == Role::Perimeter && !round_it(t); }), d.tiles.end());
 	}
+	// (and of tiles those of the sets the plan's own are of: beside the city of the docks of Temis its pools hold four dead
+	// ends of a cave, beside that of the council's room 15 trial tiles. OURS: where eight ways of a corridor are left)
+	std::set<int32_t> plan_of;
+	for (auto &t : d.tiles)
+		if (t.plan && t.set) plan_of.insert(t.set);
+	std::set<int> ways;
+	for (auto &t : d.tiles)
+		if (plan_of.count(t.set) && t.role != Role::Perimeter && t.w == 1 && t.h == 1) ways.insert(t.mask);
+	const bool around = std::any_of(d.tiles.begin(), d.tiles.end(), [&](const Tile &t) { return t.role == Role::Perimeter && plan_of.count(t.set); });
+	if (ways.size() >= 8)
+		d.tiles.erase(std::remove_if(d.tiles.begin(), d.tiles.end(), [&](const Tile &t) { return t.set && !t.plan && !plan_of.count(t.set) && (around || t.role != Role::Perimeter); }), d.tiles.end());
 	tile_sets(d.tiles, edges, tc);
 	return d;
 }

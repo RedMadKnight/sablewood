@@ -398,11 +398,21 @@ static func _portal_radius(storage, actor: int) -> float:
 ##  "markers", "start"}: `start` is where a player who walks in stands (Vector3.INF: none found).
 ## `named`: the marker sets the quests of this way name (tile_scenes): their tiles are placed and their labels are on.
 ## `rooms`: those rooms in the order the quests go through them (rooms()).
+static var _keeper = null      # the Game, where there is one (set from the main thread: this is read on the worker)
+static func keep_by(game) -> void:
+	_keeper = game
+
+
 static func read_tiles(storage, world: int, seed: int, length: int, named := [], rooms := []) -> Dictionary:
 	var needed := PackedInt32Array()
 	for i in rooms.size():
 		needed.append_array(PackedInt32Array([int(rooms[i][0]), int(rooms[i][1]), int(rooms[i][2]), i + 1]))
-	var dl: Dictionary = storage.dungeon_layout(world, seed, length, false, Rules.whole("world.mask_open", 77), Rules.num("world.tile_rise_min", 2.0), needed, _cells_beside(storage, world, rooms, named), Rules.flag("world.tile_sets_apart", true))
+	var beside := _cells_beside(storage, world, rooms, named)
+	var people := people_beside(storage, world)
+	var lay := func(): return storage.dungeon_layout(world, seed, length, false, Rules.whole("world.mask_open", 77), Rules.num("world.tile_rise_min", 2.0), needed, beside, Rules.flag("world.tile_sets_apart", true), people)
+	# (to try every tile under those people takes half a minute: such a layout is kept)
+	var keeper = _keeper if is_instance_valid(_keeper) and not people.is_empty() else null
+	var dl: Dictionary = keeper.kept_as("plan_%d_%d" % [world, seed], "%s:%s" % [LAYOUT_FORM, str([length, needed, beside, people.size(), Rules.whole("world.mask_open", 77), Rules.num("world.tile_rise_min", 2.0), Rules.flag("world.tile_sets_apart", true)]).md5_text()], lay) if keeper != null else lay.call()
 	var out := blank()
 	out["world"] = world
 	out["seed"] = seed
@@ -495,6 +505,29 @@ static func _cells_beside(storage, world: int, rooms: Array, named: Array) -> Pa
 		near.sort_custom(func(a, b): return a.length_squared() < b.length_squared())
 		for c in near.slice(0, most):
 			out.append_array(PackedInt32Array([i + 1, c.x, c.y]))
+	return out
+
+
+## Who stands beside the room of a plan laid by hand, by the plan's own marker set: [the room's scene, x, y, z, ...] from the
+## room's corner. No file has the plan's tiles, but its people stand on their floors (dungeon.h told_by). Of actors those of
+## eActorType 1, 3 and 4 (a monster or a person, a person the client has alone, a place one is put at), not gizmos (2).
+## Nothing for a world that is no such plan.
+const LAYOUT_FORM := "4"      # another one when the generator lays such worlds otherwise
+static func people_beside(storage, world: int) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	if not Rules.flag("world.plans_by_people", true) or not storage.has_method("dungeon_plan_sets"):
+		return out
+	var sets: PackedInt32Array = storage.dungeon_plan_sets(world)
+	for i in range(0, sets.size(), 2):
+		var rec = JSON.parse_string(storage.record_json(sets[i]))
+		var l = rec.get("tMarkerSet") if rec is Dictionary else null
+		for m in (l if l is Array else []):
+			var t = m.get("transform") if m is Dictionary else null
+			var b = m.get("ptBase") if m is Dictionary else null
+			if not (t is Dictionary and b is Array and not b.is_empty() and b[0] is Dictionary and int(b[0].get("eActorType", -1)) in [1, 3, 4]):
+				continue
+			var at := _vec(t.get("wp"))
+			out.append_array(PackedFloat32Array([float(sets[i + 1]), at.x, at.y, at.z]))
 	return out
 
 

@@ -34,16 +34,17 @@ NavGrid::NavGrid(const std::vector<NavCell> &cells, int headroom, int climb) : h
 	add(cells, {0, 0, 0}, {0, 0, 0, 1});
 }
 
-void NavGrid::put_bits(Column &col, int level, uint64_t f, uint64_t k) {
+void NavGrid::put_bits(Column &col, int level, uint64_t f, uint64_t k, bool guess) {
 	if (!k) return;
 	col.stand_ok = false;
 	for (auto &l : col.levels)
 		if (l.first == level) {
-			uint64_t add_k = k & ~l.second.second;  // keep what is there (first wins)
-			l.second.first |= f & add_k, l.second.second |= add_k;
+			uint64_t add_k = k & (guess ? ~l.second.second : ~l.second.second | l.guess);  // keep what is there (first wins), a guess aside
+			l.second.first = (l.second.first & ~add_k) | (f & add_k), l.second.second |= add_k;
+			l.guess = guess ? l.guess | add_k : l.guess & ~add_k;
 			return;
 		}
-	col.levels.push_back({level, {f & k, k}, 0});
+	col.levels.push_back({level, {f & k, k}, 0, guess ? k : 0});
 }
 
 void NavGrid::put_solid(Column &col, int z) {
@@ -52,7 +53,7 @@ void NavGrid::put_solid(Column &col, int z) {
 	col.stand_ok = false;
 	for (auto &l : col.levels)
 		if (l.first == level) {
-			l.second.first &= ~bit, l.second.second |= bit, l.forced |= bit;
+			l.second.first &= ~bit, l.second.second |= bit, l.forced |= bit, l.guess &= ~bit;
 			return;
 		}
 	col.levels.push_back({level, {0, bit}, bit});
@@ -129,7 +130,7 @@ bool NavGrid::lay(Laying &l, const std::function<bool()> &enough) {
 						put_solid(col, g - 1);
 						for (int z = g; z < g + headroom_; ++z) {
 							int lv = floor_div(z, 64);
-							put_bits(col, lv, uint64_t(1) << (z - lv * 64), uint64_t(1) << (z - lv * 64));
+							put_bits(col, lv, uint64_t(1) << (z - lv * 64), uint64_t(1) << (z - lv * 64), true);
 						}
 						++floor_voxels;
 					}
@@ -371,7 +372,7 @@ size_t NavGrid::open_passage(const std::array<float, 3> &center, const std::arra
 				uint64_t bit = uint64_t(1) << (z - lv * 64);
 				bool found = false;
 				for (auto &l : col.levels)
-					if (l.first == lv) l.second.first |= bit, l.second.second |= bit, l.forced |= bit, found = true;
+					if (l.first == lv) l.second.first |= bit, l.second.second |= bit, l.forced |= bit, l.guess &= ~bit, found = true;
 				if (!found) col.levels.push_back({lv, {bit, bit}, bit});
 			}
 			col.stand_ok = false;
@@ -603,6 +604,50 @@ size_t NavGrid::open_round(const std::vector<std::array<float, 2>> &places, floa
 	return n;
 }
 
+size_t NavGrid::open_pinches() {
+	std::vector<uint64_t> found;
+	auto stand = [&](int x, int y) -> const Column * {
+		auto it = cols_.find(key2(x, y));
+		if (it == cols_.end()) return nullptr;
+		if (!it->second.stand_ok) make_stand(it->second);
+		return &it->second;
+	};
+	auto at = [](const Column *c, int z) {
+		const int lv = floor_div(z, 64);
+		for (auto &l : c->stand)
+			if (l.first == lv) return ((l.second >> (z - lv * 64)) & 1) != 0;
+		return false;
+	};
+	auto near_to = [&](const Column *c, int z) { return c && (at(c, z) || at(c, z - 1) || at(c, z + 1)); };
+	auto open = [&](int x, int y) { return !closed_.count(key2(x, y)); };
+	for (auto &kv : cols_) {
+		if (!closed_.count(kv.first)) continue;
+		const int x = int(int32_t(kv.first >> 32)), y = int(int32_t(kv.first & 0xffffffffu));
+		const Column *own = nullptr;
+		for (int q = 0; q < 4; ++q) {
+			const int sx = q & 1 ? 1 : -1, sy = q & 2 ? 1 : -1;
+			if (!open(x + sx, y) || !open(x, y + sy)) continue;
+			const Column *a = stand(x + sx, y), *b = stand(x, y + sy);
+			if (!a || !b || a->stand.empty() || b->stand.empty()) continue;
+			if (!own) own = stand(x, y);
+			const Column *over = open(x + sx, y + sy) ? stand(x + sx, y + sy) : nullptr;
+			bool is = false;
+			for (auto &l : own->stand)
+				for (int v = 0; v < 64 && !is; ++v)
+					if ((l.second >> v) & 1) {
+						const int z = l.first * 64 + v;
+						is = near_to(a, z) && near_to(b, z) && !near_to(over, z);
+					}
+			if (is) {
+				found.push_back(kv.first);
+				break;
+			}
+		}
+	}
+	for (uint64_t k : found) closed_.erase(k);
+	return found.size();
+}
+
 uint64_t NavGrid::fingerprint() const {
 	auto mix = [](uint64_t h, uint64_t v) {
 		h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
@@ -640,7 +685,7 @@ NavPiece NavGrid::piece() const {
 	for (auto &c : cols_) {
 		p.keys.push_back(c.first);
 		p.from.push_back(uint32_t(p.levels.size()));
-		for (auto &l : c.second.levels) p.levels.push_back({l.first, l.second.first, l.second.second, l.forced});
+		for (auto &l : c.second.levels) p.levels.push_back({l.first, l.second.first, l.second.second, l.forced, l.guess});
 	}
 	p.from.push_back(uint32_t(p.levels.size()));
 	p.closed.assign(closed_.begin(), closed_.end());
@@ -741,14 +786,16 @@ bool NavGrid::add_piece(const NavPiece &p, size_t &at, size_t &closed, const std
 			bool found = false;
 			for (auto &l : col.levels)
 				if (l.first == a.level) {
-					uint64_t takes = (a.known & ~l.second.second) | a.forced;
+					const uint64_t said = a.known & ~a.guess;
+					uint64_t takes = (a.known & ~l.second.second) | (said & l.guess) | a.forced;
 					l.second.first = (l.second.first & ~takes) | (a.free & takes);
 					l.second.second |= a.known;
 					l.forced |= a.forced;
+					l.guess = (l.guess & ~takes) | (a.guess & takes);
 					found = true;
 					break;
 				}
-			if (!found) col.levels.push_back({a.level, {a.free, a.known}, a.forced});
+			if (!found) col.levels.push_back({a.level, {a.free, a.known}, a.forced, a.guess});
 		}
 	}
 	for (uint64_t k : p.closed) closed += closed_.insert(k).second;
@@ -814,6 +861,7 @@ void NavGrid::make_stand(const Column &col) const {
 	col.stand_ok = true;
 }
 void NavGrid::stand_all() {
+	if (!closed_.empty()) open_pinches();
 	for (auto &kv : cols_)
 		if (!kv.second.stand_ok) make_stand(kv.second);
 	ends_ = all_ends();

@@ -175,7 +175,7 @@ public:
 	// "mask", "position" (the tile's corner, metres), "rotation" (identity)}]}, the perimeter blocks
 	// only with `perimeter`. `length` is the main path in cells. Empty on error.
 	Dictionary dungeon_layout(int id, int seed, int length, bool perimeter, int mask_open = 77, float rise_min = 2.0f,
-							  const PackedInt32Array &must = PackedInt32Array(), const PackedInt32Array &beside = PackedInt32Array(), bool sets_apart = true);   // sets_apart: dungeon::Params.share_out; must: the rooms in order, each {scene, side in, side out, variant}
+							  const PackedInt32Array &must = PackedInt32Array(), const PackedInt32Array &beside = PackedInt32Array(), bool sets_apart = true, const PackedFloat32Array &people = PackedFloat32Array());   // sets_apart: dungeon::Params.share_out; must: the rooms in order, each {scene, side in, side out, variant}
 	// The largest texture side in GLBs and material colours from now on (a smaller mip is used);
 	// 0 for no limit.
 	void set_texture_max_size(int size);
@@ -266,6 +266,7 @@ public:
 						  const godot::Dictionary &extra = godot::Dictionary());
 	godot::PackedInt32Array prefabs_naming(int sno, bool layers = false);
 	godot::PackedInt32Array dungeon_tiles(int id);
+	godot::PackedInt32Array dungeon_plan_sets(int id);   // [marker set, the plan's tile that lists it, ...] of a world that is one plan laid by hand
 	godot::PackedInt32Array area_sets(int area);
 	godot::Dictionary renamed_layers();
 	godot::Dictionary layers_naming(const godot::PackedInt64Array &numbers);
