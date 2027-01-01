@@ -172,10 +172,10 @@ static func left_out(storage, actor: int, behaviours: Array, attacks: Array, cas
 
 
 ## What is seen of a power as it is cast: [{"name" (state_looks.gd: "clip<group>", "fx<group>@<hardpoint>"), "at", "seconds"}].
-static func shows_of(p: Dictionary, steps: Array, length: float) -> Array:
+static func shows_of(p: Dictionary, steps: Array, length: float, cast := -1) -> Array:
 	var out := []
 	var group := func(v) -> int: return int(v.get("sno", -1)) if v is Dictionary else -1
-	var g: int = group.call(p.get("snoCastingEffectGroup"))
+	var g: int = cast if cast > 0 else group.call(p.get("snoCastingEffectGroup"))      # (`cast`: another in its place)
 	if g > 0:
 		var over = p.get("tCastingEffectGroupHardpointOverride")
 		var info = over.get("tInfo") if over is Dictionary else null

@@ -8,6 +8,8 @@ const UiDialog := preload("res://viewer/ui_dialog.gd")
 const UiStoryboard := preload("res://viewer/ui_storyboard.gd")
 const ACHIEVEMENTS := 519973
 const MINIMAP := 4016
+const UiNotice := preload("res://viewer/ui_notice.gd")
+const DEATH := "DeathMenu"           # its shade is a stretched plate of 1102 x 784 on 1000 x 600
 const MENU := 479521               # FrontEnd_CharacterCreate_Overlay
 
 var _bad := 0
@@ -61,6 +63,7 @@ func _ready() -> void:
 	var ui = ClassDB.instantiate("SwUi")
 	ui.build_frames(s)
 	_globals(s, ui)
+	await _plates(s, ui)
 	var boards: Array = []             # [storyboard, whether it loops, its parent, the dialog]
 	for job in [[ACHIEVEMENTS, {}], [MINIMAP, {"ZoneTime": {"nBottom": 0}}], [MENU, {}]]:
 		var d := UiDialog.new(s, ui)
@@ -122,6 +125,42 @@ func _ready() -> void:
 	_ok("eFinishBehavior 1: the storyboard plays on, another stops", told.get(true, false) and told.get(false, false), told)
 	print("check_ui_fields: %s" % ("all well" if _bad == 0 else "%d BAD" % _bad))
 	get_tree().quit(1 if _bad > 0 else 0)
+
+
+# No plate stands out of its control: at the notice of a discovered area (a black square lay behind it), and at the window of death.
+func _plates(s, ui) -> void:
+	var notice := UiNotice.new()
+	add_child(notice)
+	notice.setup(s, ui)
+	notice.set_deferred("size", Vector2(1920, 1200))
+	notice.say("Odkryto obszar", "Strzaskane Szczyty: +5")
+	for i in 3:
+		await get_tree().process_frame
+	_plates_of("the notice", notice)
+	notice.free()
+	for e in s.toc_entries(46):
+		if String(e.name) == DEATH:
+			var d := UiDialog.new(s, ui)
+			d.linked = true
+			var root: Control = d.build(int(e.id))
+			add_child(root)
+			d.relayout(root, Vector2(1920, 1200))
+			_plates_of("the window of death", root)
+			root.free()
+
+
+func _plates_of(what: String, root: Node) -> void:
+	var n := 0
+	var out := []
+	for np: NinePatchRect in root.find_children("*", "NinePatchRect", true, false):
+		var room := (np.get_parent() as Control).size
+		if room.x < 1.0 or room.y < 1.0:
+			continue
+		n += 1
+		var over := np.size * np.scale - room
+		if absf(over.x) > 1.5 or absf(over.y) > 1.5:
+			out.append("%s: %s on %s" % [np.get_parent().get_parent().name, np.size * np.scale, room])
+	_ok("%s: its %d plates are as large as what they lie on" % [what, n], n > 0 and out.is_empty(), ", ".join(out))
 
 
 # GlobalUIData's fields for windows.

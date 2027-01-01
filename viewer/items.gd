@@ -104,6 +104,7 @@ extends RefCounted
 const GameText = preload("res://viewer/game_text.gd")
 const Rules = preload("res://viewer/rules.gd")
 const Runes = preload("res://viewer/runes.gd")
+const CharmSets = preload("res://viewer/charm_sets.gd")
 const Gems = preload("res://viewer/gems.gd")
 
 const SLOT_HELM := "helm"
@@ -1550,7 +1551,7 @@ func _affix_markup(a: Dictionary, names: Array, params: Array, values: Array, la
 		for i in names.size():
 			by_name[String(names[i]).to_lower()] = values[i]
 		var statics: Array = a.get("arStaticValues", [])
-		for m in _rx("static", "Affix\\.\"Static Value (\\d+)\"").search_all(desc):
+		for m in _rx("static", "Affix\\.\"Static Value\\s+(\\d+)\\s*\"?").search_all(desc):
 			var k := int(m.get_string(1))
 			desc = desc.replace(m.get_string(), _num(statics[k]) if k < statics.size() else "?")
 		# the affix's own values by their attributes' names: Affix_Value_1, Affix_Value_2 and the
@@ -2569,6 +2570,11 @@ func tooltip(instance: Dictionary) -> Array:
 	# and the word its runes make
 	for m in Runes.lines(self, d):
 		_line(block, "socket", m)
+	_block(out, block)
+	block = []
+	# The set a charm belongs to (charm_sets.gd).
+	for m in CharmSets.lines(self, d):
+		_line(block, "aspect", m, vars)
 	_block(out, block)
 	block = []
 	# A rune by itself.

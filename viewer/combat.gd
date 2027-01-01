@@ -50,6 +50,7 @@ const Reach = preload("res://viewer/reach.gd")
 const BossCamera = preload("res://viewer/boss_camera.gd")
 const Stagger = preload("res://viewer/stagger.gd")
 const HeroMoves = preload("res://viewer/hero_moves.gd")
+const SkillRemaps = preload("res://viewer/skill_remaps.gd")
 
 var storage
 var stats: Stats = null
@@ -375,6 +376,12 @@ func hero_evade(actor: int, appearance: int, weapon_classes := []) -> Dictionary
 	return clip
 
 
+# The effects of a clip's permutation in a skill's other look.
+func _remapped(anim: int, permutation: int, look: int, plain: int) -> int:
+	var perms: Array = _rec(anim).get("ptPermutations", []) if look > 0 and anim > 0 else []
+	return SkillRemaps.group((perms[permutation] as Dictionary).get("arEffectGroupOverridesByVisualRemap"), look, "snoEffectGroup", plain) if permutation < perms.size() else plain
+
+
 var _looks := {}      # actor -> his appearance, for the clips of his skills' phases
 func _with_clip(actor: int, b: Dictionary, weapon_classes: Array) -> Dictionary:
 	if b.is_empty():
@@ -389,8 +396,10 @@ func _with_clip(actor: int, b: Dictionary, weapon_classes: Array) -> Dictionary:
 	b["cancel"] = t.cancel
 	b["clip_length"] = t.length
 	b["swing_effect"] = t.effect
-	b["cast_shows"] = MonsterCasts.shows_of(_rec(int(b.power)), [], float(t.length))      # (arCastingEffectOverrides, of things worn, are not read)
-	b["auto_effect"] = _sno(_rec(int(b.power)).get("snoAutoCastingEffectGroup"))      # HYPOTHESIS: seen when it is cast by itself, in place of the clip (hero_guard.gd)
+	var look := int(b.get("remap", -1))      # the skill made another element by its upgrades (skill_remaps.gd)
+	b["swing_effect"] = _remapped(int(b.anim), 0, look, t.effect)
+	b["cast_shows"] = MonsterCasts.shows_of(_rec(int(b.power)), [], float(t.length), int(b.get("cast", -1)) if look > 0 else -1)      # (arCastingEffectOverrides, of things worn, are not read)
+	b["auto_effect"] = SkillRemaps.group(_rec(int(b.power)).get("arCastingEffectOverridesByVisualRemap"), look, "snoAutoCastingEffectGroup", _sno(_rec(int(b.power)).get("snoAutoCastingEffectGroup")))      # HYPOTHESIS: seen when it is cast by itself, in place of the clip (hero_guard.gd)
 	b["auto_seconds"] = float(_rec(int(b.power)).get("flCastingEffectGroupDuration", 0.0))
 	b["alternates"] = t.alternates
 	b["permutations"] = t.permutations
@@ -399,6 +408,8 @@ func _with_clip(actor: int, b: Dictionary, weapon_classes: Array) -> Dictionary:
 		if not _looks.has(actor):
 			_looks[actor] = int((storage.actor_animations(actor) as Dictionary).get("appearance", -1))
 		b["phased"] = HeroMoves.clips(self, _rec(int(b.power)), int(b.anim), actor, int(_looks[actor]), not (b.get("move", {}) as Dictionary).is_empty())
+		for i in ((b.phased as Dictionary).get("clips", {}) if look > 0 else {}):
+			b.phased.clips[i].effect = _remapped(int(b.anim), int(i), look, int(b.phased.clips[i].effect))
 	return b
 
 

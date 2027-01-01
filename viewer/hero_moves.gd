@@ -253,23 +253,25 @@ static func place(phased: Dictionary, p: Dictionary, t: float) -> Array:
 # ---- where he comes to ----
 
 ## What stands at `p` and lets him not by: a closed door, a wall of light, a thing or a person; a foe where he does not pass
-## through them. With `over` only what nobody gets over: the door, the wall of light, a living barricade.
-static func stops(h, p: Vector3, through: bool, over: bool) -> bool:
+## through them. Who stops him is by `coll`, the power's own flags (collision_flags.gd), where it has them. With `over` only what nobody gets over: the door, the wall of light, a living barricade.
+static func stops(h, p: Vector3, through: bool, over: bool, coll = null) -> bool:
 	if h.ambient != null:
 		for a in h._actors_by(p, h.radius):
 			if float(a.get("radius", 0.0)) <= 0.0 or not (a.node as Node3D).visible or absf((a.node as Node3D).position.z - p.z) > 2.0:
 				continue
 			var shut: bool = a.get("door", false) and not a.get("opened", false) or a.get("barrier", false)
 			var foe: bool = not shut and h.ambient.has_method("life_of") and h.ambient.harmable(a) and float(h.ambient.life_of(a)) > 0.0
-			if over and not shut and not (foe and a.has("box")):
+			if not shut and not (foe and a.has("box")) and not h.held_by(a, coll):
 				continue
-			if through and foe and not a.has("box"):
+			if coll == null and over and not shut and not (foe and a.has("box")):
+				continue
+			if coll == null and through and foe and not a.has("box"):
 				continue
 			if _nears(h, a, p):
 				return true
 	if h.bodies != null:
 		for b in h.bodies.near(p):
-			if (not over or b.get("barrier", false)) and _nears(h, b, p):
+			if (not over or b.get("barrier", false)) and h.held_by(b, coll) and _nears(h, b, p):
 				return true
 	return false
 
@@ -304,7 +306,7 @@ static func end_of(h, to: Vector3, move: Dictionary, over: bool) -> Vector3:
 	for i in range(1, n + 1):
 		var q := from + dir * minf(far, i * STEP)
 		q.z = at.z
-		if stops(h, q, bool(move.through), over):
+		if stops(h, q, bool(move.through), over, move.get("coll")):
 			break
 		var f = _floor(h, q)
 		var on := Vector3(q.x, q.y, (f as Vector3).z) if f != null else q

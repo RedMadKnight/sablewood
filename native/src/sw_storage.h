@@ -212,6 +212,9 @@ public:
 	// A conversation line's voice: plpl_speech/child/<bank>-<index> (.wem) to Ogg Vorbis.
 	PackedByteArray speech_ogg(int bank, int index);
 	PackedByteArray bank_file_ogg(int bank, int index);
+	// A whole Ogg Vorbis sound (a film's, as speech_ogg gives it), its channels mixed to two: {"rate", "channels" (of the file),
+	// "data": 16-bit samples, left and right by turns}, or {"error"}. Reads nothing of the storage: for any thread.
+	Dictionary mix_ogg(const PackedByteArray &ogg) const;
 	// 10 M10. The hero hair colour from a HairColorDefinition (group 134); later GLBs use it.
 	void set_hair_color(int id);
 	// 07 A15. Dyes (group 122): [{"id", "name", "hidden", "swatch": 4 Colors}], and the dye that

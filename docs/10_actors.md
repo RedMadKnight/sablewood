@@ -274,7 +274,7 @@ The class choice is the game's own screen, `Frontend_Character_Selection` (UI di
 - `StackPanel` children follow each other along `bHorizontal`, with `nStackSpacing` gaps and `tMargins` padding.
 - Template instances in the same dialog take the template whose tree holds every override path; the instance's own position and size win.
 - Atlas frames are `AtlasTexture` regions.
-- `NSlice` is a nine-patch. Its two arrays are read as cut positions in the frame's pixels, x then y (e.g. `[20, 340]`, `[50, 320]`), and the image is drawn at `flImageScale`.
+- `NSlice` is a nine-patch. Its two arrays are read as cut positions in the frame's pixels, x then y (e.g. `[20, 340]`, `[50, 320]`), and the image is drawn at `flImageScale`. A plate with less room than its corners take together shows them from the outer edges in when it is tiled or cut along one axis, and is drawn smaller whole when it is stretched (HYPOTHESIS: 40 styles in 812 places of the windows; check `check_ui_fields`).
 - `TiledWindowPieces` are corners, edges and background; `Vert/HorizontalTiledWindowPieces` draw their middle piece.
 - Text markup tags and icons are dropped.
 
@@ -490,7 +490,7 @@ With `--play=12,66` the picture shows the cows standing and walking on the field
 
 **Things and one who leads (ours, 2026-12-30).** A thing, too, carries `wcylBounds` (0.38 m on every skull and scrap of Hell), and its `ptCollData` flags stop walkers (`uDynamicMyFlags` 529). A person's settings `NPC_Moving` (1052118) have `uDynamicMyFlags` 0: people so set stop nobody. How the game brings a leader through a heap is not in the records. Ours: things do not push one who leads or follows (rule `play.leaders_pass_things`); Donan stood in such a heap for good (quest 1120730, phase 355).
 
-**Bodies (ours, 2026-12-20).** The hero keeps out of every actor's body as walkers do (`hero.gd`). A step that would end inside two radii (the hero's 0.45 m plus the actor's) is pushed out round the actor, a little to the side, so that an actor standing on the path is walked round. A path whose end lies inside an actor ends once the hero stands against it. Resting actors are not pushed. The radii are the actors' own: `ActorDefinition.wcylBounds.wdRadius` (equal to `ptCollData[].wcylCollision.wdRadius` when `eCollisionShape` is 1, a cylinder), times the marker's scale. Examples: barbarianM 0.38 m, high 1.5 m; the prologue's NPCs 0.30 m, 1.7 m; a goatman 0.65 m. Actors without one keep the model's bounds. Which actors pass through which is in `ptCollData[].tCollisionSettings.tCustomCollFlags` (`uDynamicMyFlags`, `uDynamicFlagsNoOverlap`; player 1 / 0x223b, prologue NPCs 0 / 0x2230); what the bits mean is not known yet, so every actor blocks. Checked: the first quest still runs to its end (`--igc=0 --auto`).
+**Bodies (ours, 2026-12-20).** The hero keeps out of every actor's body as walkers do (`hero.gd`). A step that would end inside two radii (the hero's 0.45 m plus the actor's) is pushed out round the actor, a little to the side, so that an actor standing on the path is walked round. A path whose end lies inside an actor ends once the hero stands against it. Resting actors are not pushed. The radii are the actors' own: `ActorDefinition.wcylBounds.wdRadius` (equal to `ptCollData[].wcylCollision.wdRadius` when `eCollisionShape` is 1, a cylinder), times the marker's scale. Examples: barbarianM 0.38 m, high 1.5 m; the prologue's NPCs 0.30 m, 1.7 m; a goatman 0.65 m. Actors without one keep the model's bounds. Which actors pass through which is in `ptCollData[].tCollisionSettings.tCustomCollFlags` (`uDynamicMyFlags`, `uDynamicFlagsNoOverlap`; player 1 / 0x223b, prologue NPCs 0 / 0x2230); they decide since 2027-01-01 (docs/16_small_groups.md SG1): the hero walks through most people of the towns. Checked: the first quest still runs to its end (`--igc=0 --auto`).
 
 ## M14. DevTools: the data browser and exports
 
@@ -648,7 +648,7 @@ Checked:
   - The narrator's lines show in Polish.
   - The camera changes with each shot.
 
-**A film while it is read.** A film (group 102) is read by threads of its own (`viewer/movie.gd` `Maker`) and shown from the file being written, once 2 s of it stand and the reading runs 1.3 times as fast as the playing (OURS). The film of 8 minutes 821947 begins after 0.8 s; it stood 531 s before. What is written whole is kept for the next time.
+**A film while it is read.** A film (group 102) is read by threads of its own (`viewer/movie.gd` `Maker`) and shown from the file being written, once 2 s of it stand and the reading runs 1.3 times as fast as the playing (OURS). The film of 8 minutes 821947 begins after 0.8 s; it stood 531 s before. What is written whole is kept for the next time. Its sound and subtitles: docs/16_small_groups.md SG2.
 
 **Particles that change the picture.** A material whose `snoShaderMap` is `vfx_particle_post_distortion` or `vfx_particle_post_motionBlur_uvDist` holds no picture: slots 105 and 106 bend what stands behind, 12 or 108 is the mask. Such particles are not drawn; the bending is still to be made. The shut ways of 593914's nightmare (`QST_Hell_Sightless_Nightmare_Blocker`, 742867) are made of them, with a wall's sweeping mesh, stone chips and a light.
 

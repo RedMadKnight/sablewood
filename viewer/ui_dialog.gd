@@ -2327,7 +2327,8 @@ func _tiled_piece_timed(id: int) -> Control:
 			np.axis_stretch_vertical = NinePatchRect.AXIS_STRETCH_MODE_TILE_FIT if int(t.num.get("fTileVerticalBorders", 0)) else NinePatchRect.AXIS_STRETCH_MODE_STRETCH
 			np.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			np.scale = Vector2(scale, scale)
-			holder.resized.connect(func(): np.size = holder.size / maxf(scale, 0.01))
+			var cuts := [np.patch_margin_left, np.patch_margin_top, np.patch_margin_right, np.patch_margin_bottom]
+			holder.resized.connect(func(): _plate_sized(np, cuts, holder.size, scale, t.num))
 			holder.add_child(np)
 		"TiledWindowPieces", "WindowPieces":
 			holder.add_child(_pieces(im, scale, t.get("num", {})))
@@ -2345,6 +2346,25 @@ func _tiled_piece_timed(id: int) -> Control:
 		_:
 			return null
 	return holder
+
+
+# Stands an NSlice plate at `size` of its control. A NinePatchRect is never smaller than its corners together (the notices'
+# 787949: 400 and 424 px at 0.9, on a text of 358 x 90, stood as a black square of 742 behind it). One with less room, HYPOTHESIS
+# both: a plate that is tiled, or cut along one axis (eSliceStyle 1, 2), shows its corners from the outer edges in; a stretched
+# one (shades, all tile flags 0) is drawn smaller whole, as cut it would have a seam in its middle.
+static func _plate_sized(np: NinePatchRect, cuts: Array, size: Vector2, scale: float, num: Dictionary) -> void:
+	var room := size / maxf(scale, 0.01)
+	var fit := Vector2(minf(1.0, room.x / maxf(cuts[0] + cuts[2], 1.0)), minf(1.0, room.y / maxf(cuts[1] + cuts[3], 1.0)))
+	var whole := int(num.get("eSliceStyle", 0)) == 0 and not ["fTileCenter", "fTileHorizontalBorders", "fTileVerticalBorders"].any(func(k): return int(num.get(k, 0)) != 0)
+	var k := maxf(minf(fit.x, fit.y), 0.01) if whole else 1.0
+	if whole:
+		fit = Vector2.ONE
+	np.patch_margin_left = int(cuts[0] * fit.x)
+	np.patch_margin_right = int(cuts[2] * fit.x)
+	np.patch_margin_top = int(cuts[1] * fit.y)
+	np.patch_margin_bottom = int(cuts[3] * fit.y)
+	np.scale = Vector2(scale, scale) * k
+	np.size = room / k
 
 
 # A button state's look from a tiled style (StyleButtons' snoBtnTiledStyle*): an NSlice image

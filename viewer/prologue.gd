@@ -796,6 +796,7 @@ func _opening() -> void:
 	var hr: float = view.ambient.body_radius(Game.storage, int(view.play_actor)) if view.ambient != null else -1.0
 	if hr > 0.0:
 		hero.radius = hr   # the hero actor's own body (barbarianM: 0.38 m)
+		hero.coll = view.ambient.body_flags(Game.storage, int(view.play_actor))
 	SaveGame.attach("body", hero)   # level, life, facing (the place was the world's start, above)
 	if view.ambient != null:
 		view.ambient.save_world = int(plan.get("world", -1))

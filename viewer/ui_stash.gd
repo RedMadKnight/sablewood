@@ -46,6 +46,7 @@ signal close_asked
 signal button_sounded(kind: String, sound: int)   # a button's sound asked for: for checks
 
 const UiDialog = preload("res://viewer/ui_dialog.gd")
+const Caret = preload("res://viewer/caret.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const Rules = preload("res://viewer/rules.gd")
 const ItemPlate = preload("res://viewer/ui_item_plate.gd")
@@ -1442,6 +1443,7 @@ func _make_filters() -> void:
 	var eh := _num(es, "nMinHeight", 50.0)
 	var el := _num(es, "nLeft", 15.0)
 	_search = LineEdit.new()
+	Caret.blink(_search, storage)
 	_search.position = Vector2(el, inner.size.y - eh - _num(es, "nBottom", 15.0))
 	_search.size = Vector2(inner.size.x - el - _num(es, "nRight", 15.0), eh)
 	_search.placeholder_text = _text_by_hash(es.get("hEditPlaceholderText"))
@@ -1546,6 +1548,7 @@ func _make_edit() -> void:
 	_edit_box.add_child(head)
 	var ns := _s(DIALOG, "Stash_EditTabs_ChestName")
 	_edit_name = LineEdit.new()
+	Caret.blink(_edit_name, storage)
 	_edit_name.size = Vector2(_num(ns, "nWidth", 560.0), _num(ns, "nHeight", 60.0))
 	_edit_name.position = Vector2((w - _edit_name.size.x) * 0.5, 84)
 	_edit_name.max_length = 24                           # ours

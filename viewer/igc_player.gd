@@ -20,6 +20,7 @@ const Weather = preload("res://viewer/weather.gd")
 const Lamps = preload("res://viewer/lamps.gd")
 const PoseFollowerScript = preload("res://viewer/pose_follower.gd")
 const MovieScript = preload("res://viewer/movie.gd")
+const MovieSound = preload("res://viewer/movie_sound.gd")
 const Rules = preload("res://viewer/rules.gd")
 const MoreEffects = preload("res://viewer/more_effects.gd")
 const Shakes = preload("res://viewer/shakes.gd")
@@ -103,6 +104,7 @@ var fade_rect: ColorRect = null
 var movie_rect: TextureRect = null   # a movie's frame over the picture (PlayMovie)
 var movie = null                     # movie.gd, while one plays
 var movie_from := 0.0
+var _movie_sound: MovieSound = null
 # ours: the game shows a cutscene in black bars, its picture about 2.06 : 1 (the user's frame of
 # the opening, 1919 x 931); the camera's angle is the picture's, so the bars take off
 # what a taller window would show above and below. Not in the data (no aspect field in any IGC type).
@@ -291,6 +293,7 @@ static func prepare(p_storage, main_id: int, p_hero_actor: int, tex: int) -> Dic
 				var mi2: Dictionary = MovieScript.ensure(p_storage, mv)
 				if not mi2.is_empty():
 					p.movies[mv] = mi2
+					mi2["with"] = MovieSound.read(p_storage, mv)      # its sound and subtitles
 	# clips per (animation, appearance); an object number names the latest object added with it
 	# (shots reuse the numbers)
 	var owner := {}   # dwID -> actor
@@ -651,7 +654,10 @@ func _process(dt: float) -> void:
 		if movie.show(t - movie_from):
 			movie_rect.texture = movie.texture
 			movie_rect.visible = true
+			if _movie_sound != null:
+				_movie_sound.tick(t - movie_from)
 		else:
+			_end_movie_sound()
 			movie.close()
 			movie = null
 			movie_rect.visible = false
@@ -947,6 +953,9 @@ func _run(e: Dictionary) -> void:
 				if pl.open(mi):
 					movie = pl
 					movie_from = t
+					_movie_sound = MovieSound.new()
+					_movie_sound.line.connect(func(words): line.emit("", words))
+					_movie_sound.begin(self, mi.get("with", {}))
 					print("igc: %.1f s movie %d: %d frames, %.1f s" % [t, mv, int(mi.frames), pl.length()])
 			elif mi.is_empty():
 				print("igc: %.1f s movie %d not shown (not read)" % [t, mv])
@@ -2159,6 +2168,12 @@ func _check_shot() -> void:
 	get_tree().quit()
 
 
+func _end_movie_sound() -> void:
+	if _movie_sound != null:
+		_movie_sound.end()
+	_movie_sound = null
+
+
 # Shows the stage in place of the game's view, or back.
 func _show_world(on_stage: bool) -> void:
 	if stage == null:
@@ -2254,6 +2269,7 @@ func stop() -> void:
 	playing = false
 	Shakes.film = false
 	_end_extra(true)
+	_end_movie_sound()
 	if movie != null:
 		movie.close()
 	movie = null

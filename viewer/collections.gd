@@ -42,6 +42,9 @@ var suffix := -1
 var emblem := -1
 var more := {"title": {}, "emblem": {}, "emote": {}}      # what came by other ways than the achievements
 
+var seen := {"title": {}, "emblem": {}}      # those looked at already (pips.gd)
+var _seen_from := false                      # whether `seen` was ever begun: what was owned before counts as seen
+
 
 static func read(st) -> Dictionary:
 	var out := {"lore": {}, "emotes": {}, "titles": {}, "emblems": {}, "first_emotes": [], "first_emblems": [], "wheel": {}}
@@ -158,6 +161,7 @@ func take(d: Dictionary) -> void:
 	wheel_first = d.wheel
 	for id in lore:
 		_by_talk[int(lore[id].conv)] = id
+	_begin_seen()
 
 
 func lore_of_talk(conv: int) -> int:
@@ -170,6 +174,30 @@ func learn(id: int) -> bool:
 	known[id] = int(Time.get_unix_time_from_system())
 	changed.emit()
 	return true
+
+
+func _begin_seen() -> void:
+	if _seen_from or titles.is_empty():
+		return
+	_seen_from = true
+	for kind in seen:
+		for sno in owned(kind):
+			seen[kind][sno] = true
+
+
+## What the hero owns and has not looked at.
+func fresh(kind: String) -> Array:
+	return owned(kind).filter(func(s): return not seen[kind].has(s)) if _seen_from and seen.has(kind) else []
+
+
+func is_new(kind: String, sno: int) -> bool:
+	return _seen_from and seen.has(kind) and not seen[kind].has(sno) and owned(kind).has(sno)
+
+
+func look(kind: String, sno: int) -> void:
+	if is_new(kind, sno):
+		seen[kind][sno] = true
+		changed.emit()
 
 
 func gain(kind: String, sno: int) -> void:
@@ -228,6 +256,8 @@ func put_emote(place: int, sno: int) -> void:
 
 func to_save() -> Dictionary:
 	var out := {"known": {}, "wheel": {}, "prefix": prefix, "suffix": suffix, "emblem": emblem, "more": {}}
+	if _seen_from:
+		out["seen"] = {"title": seen.title.keys(), "emblem": seen.emblem.keys()}
 	for k in known:
 		out.known[str(k)] = known[k]
 	for k in wheel:
@@ -251,3 +281,9 @@ func from_save(d: Dictionary) -> void:
 		more[k] = {}
 		for s in (d.more.get(k, []) if d.get("more") is Dictionary else []):
 			more[k][int(s)] = true
+	_seen_from = d.get("seen") is Dictionary
+	for k in seen:
+		seen[k] = {}
+		for s in (d.seen.get(k, []) if _seen_from else []):
+			seen[k][int(s)] = true
+	_begin_seen()
