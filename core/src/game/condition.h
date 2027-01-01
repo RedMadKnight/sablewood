@@ -24,6 +24,7 @@ class TypeDefs;
 struct QuestProgress {
 	std::map<int32_t, std::pair<int, int>> quests;
 	std::map<int32_t, std::map<int, int>> counts;   // quest -> callback of its present step -> events had
+	bool open_to_all = false;   // the game the hero is in is a public one (PublicGameSubcondition), else a private one
 	int32_t season = 0;   // the season the hero plays in (group 137), 0 where it is not told: SeasonSubcondition is undecided then
 	std::set<int32_t> open;   // conditions held whatever they ask, on their own or as a part of condition_and
 };

@@ -121,9 +121,11 @@ static func _asked(n: Dictionary, facts: Dictionary):
 			return _compares(float(had.get(int(n.get("nCallbackUID", -1)), 0)), int(n.get("eComp", 0)), float(n.get("nCount", 0)))
 		"QuestChain":
 			return int(((facts.get("progress", {}) as Dictionary).get(_sno(n.get("snoQuestChain")), [0, -1]) as Array)[0]) == int(n.get("eState", -1))
-		"PrivateGame":
-			return true
-		"PublicGame", "GameVariableIsSet", "PlayerVariableIsSet":
+		"PrivateGame":      # (game_kind.gd; prologue.gd _progress)
+			return not (facts.get("progress", {}) as Dictionary).has("public")
+		"PublicGame":
+			return (facts.get("progress", {}) as Dictionary).has("public")
+		"GameVariableIsSet", "PlayerVariableIsSet":
 			return false
 		"PlayerMercenaryClassUnlocked", "PlayerMercenaryClassIsEquipped":
 			if not facts.has("mercenaries"):

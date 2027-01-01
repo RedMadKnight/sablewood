@@ -126,9 +126,9 @@ bool condition_tree_holds(const json::Value &n, const QuestProgress &progress, s
 			r = compares(have, whole("eComp", 0), whole("nCount", 0));
 		}
 	} else if (t == "PrivateGameSubcondition") {
-		r = true;  // a campaign played alone: the layers of the story are those of a private game
+		r = !progress.open_to_all;   // the layers of the story are those of a private game, until the land is through with it
 	} else if (t == "PublicGameSubcondition") {
-		r = false;
+		r = progress.open_to_all;
 	} else if (t == "GameVariableIsSetSubcondition" || t == "PlayerVariableIsSetSubcondition") {
 		// The game's server sets them and no record says when: none is set (OURS). One that asks for a variable not to
 		// be set holds then: Asgail stands in Braestaig by "not done with the quest, not the variable, a private game" (772302).

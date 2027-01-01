@@ -2358,6 +2358,11 @@ static void test_condition_callbacks() {
 	{	// a variable of the server's is not set, and one asked not to be holds
 		const char *unset = R"({"__type":"AllLogicSubcondition","arConditions":[{"__type":"GameVariableIsSetSubcondition","bNegate":1},{"__type":"PrivateGameSubcondition"}]})";
 		CHECK(holds(unset, {}));
+		game::QuestProgress shared;
+		shared.open_to_all = true;
+		const char *ours = R"({"__type":"PrivateGameSubcondition"})", *all = R"({"__type":"PublicGameSubcondition"})";
+		CHECK(!holds(unset, shared) && holds(ours, {}) && !holds(ours, shared) && !holds(all, {}) && holds(all, shared));
+		CHECK(!holds(R"({"__type":"PublicGameSubcondition","bNegate":1})", shared));
 		CHECK(!holds(R"({"__type":"GameVariableIsSetSubcondition","bNegate":0})", {}));
 		CHECK(holds(R"({"__type":"PlayerVariableIsSetSubcondition","bNegate":1})", {}));
 	}

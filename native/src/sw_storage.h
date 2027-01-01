@@ -325,7 +325,7 @@ public:
 	bool nav_as_whole();
 	// For checks: one number of the grid in use (NavGrid::fingerprint).
 	int64_t nav_fingerprint() const { return nav_ ? int64_t(nav_->fingerprint()) : 0; }
-	// S9 G8: quest progress ({quest: [state, step uid]}) for markers' visibility conditions; layouts
+	// S9 G8: quest progress ({quest: [state, step uid]}, and "public" where the game is a public one) for markers' visibility conditions; layouts
 	// leave out the actors whose condition does not hold. An empty dictionary turns this off.
 	void set_quest_progress(Dictionary progress);
 	void set_season(const String &name);   // the hero's season (SeasonDefinition's name), kept whatever the progress

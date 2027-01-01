@@ -26,6 +26,7 @@ const InventoryLook = preload("res://viewer/inventory_look.gd")
 const AreaSoundRead = preload("res://viewer/area_sound.gd")   # its static read of a sound's file
 const HeroRise = preload("res://viewer/hero_rise.gd")   # the hero rises and draws his weapons after a cutscene
 const Chains = preload("res://viewer/quest_chains.gd")   # which quest follows which (G9)
+const GameKind = preload("res://viewer/game_kind.gd")     # a private or a public game
 # The game's opening cutscene (the rider in the snow, the narrator): IGC_POP_Main. It ends at the
 # locator pop_origin, which is the first quest's start. Playing it before that quest is ours: the
 # files do not say what starts it (10 M18).
@@ -422,6 +423,8 @@ static func _zone_world(zone: String) -> int:
 
 
 static func _read_plan(id: int, in_world := -1, entrance := 0) -> Dictionary:
+	if GameKind.zones.is_empty():
+		GameKind.zones = Game.kept_as("subzones_of_areas", "2", func(): return GameKind.read(Game.storage))
 	var q = JSON.parse_string(Game.storage.record_json(id))
 	if not (q is Dictionary) or q.get("__type", "") != "QuestDefinition":
 		return {"error": "SNO %d is not a quest (%s)" % [id, Game.storage.get_error()]}
@@ -673,6 +676,8 @@ func _start(p: Dictionary) -> void:
 		args.append("--actor=%d" % actor)
 	# G8: markers' visibility conditions see the game's start: only this quest, in progress at its
 	# first phase (Lorath at the gates, the monk after the barn, herbs for later tutorials stay hidden)
+	_land = -1
+	_land_now(int(p.world), [int(p.get("level_area", -1))], int(p.get("subzone", -1)))
 	Game.storage.set_quest_progress(_progress(int(p.get("phase", -1))))
 	if "--diag-world" in OS.get_cmdline_user_args():
 		for ms in p.layers:
@@ -3465,6 +3470,8 @@ func _progress(phase: int) -> Dictionary:
 	if runner != null and runner.current == phase and runner.quest_id == quest and not runner.counts.is_empty():
 		d[quest] = [2, phase, runner.counts.duplicate()]
 	d.merge(Chains.states(done_quests, quest))
+	if _is_public(_land):
+		d["public"] = true
 	# W3g: the foes of this dungeon that have fallen, by marker set, as counts
 	var fell: Dictionary = tiles.get("fallen", {})
 	for ms in fell:
@@ -3478,6 +3485,50 @@ func _progress(phase: int) -> Dictionary:
 		for id in lifted[ms]:
 			d[ms][2][id] = 1
 	return d
+
+
+# The subzone the hero is in: whether the game is a private or a public one goes by it (game_kind.gd).
+var _land := -1
+var _land_world := -1
+var _land_told := {}       # the last answers: [subzone, quest, how many are done] -> public
+func _is_public(zone: int) -> bool:
+	if zone <= 0:
+		return false
+	# (a stronghold's quest is not one of the campaign's: the book has it)
+	var won := GameKind.strongholds_of(runner.book.get("done", [])) if runner != null and is_instance_valid(runner) and runner.book.get("done") is Array else []
+	var key := [zone, quest, done_quests.size(), won.size(), Rules.flag("quests.strongholds_won", true), Rules.flag("quests.public_game", true)]
+	if not _land_told.has(key):
+		if _land_told.size() > 64:
+			_land_told = {}
+		_land_told[key] = GameKind.public(zone, done_quests + won, quest)
+	return _land_told[key]
+
+
+# He stands in these level areas of `world`: true when the game is of the other kind now. `likely`: the subzone his quest starts in.
+func _land_now(world: int, areas: Array, likely := -1) -> bool:
+	var before := _is_public(_land)
+	if world != _land_world:
+		_land = -1
+		_land_world = world
+	var was := _land
+	_land = GameKind.zone_of(areas, _land, likely if int(GameKind.zones.get(-likely, -1)) == world else -1, _is_public)
+	if _land != was:
+		print("prologue: the hero is in subzone %d %s: a %s game" % [_land, String(Game.storage.sno_info(_land).get("name", "")) if _land > 0 else "", "public" if _is_public(_land) else "private"])
+	return _is_public(_land) != before
+
+
+# The other kind of game: who and what stands there is decided again, and the walk grid is laid anew where a way opened or shut.
+func _game_turned() -> void:
+	var uid: int = runner.current
+	Game.storage.set_quest_progress(_progress(uid))
+	FarWay.forget()
+	_open_targets()
+	if view != null and view.has_method("show_conditions"):
+		view.show_conditions(func(r: Dictionary):
+			print("prologue: the other kind of game: %d actors and props shown, %d hidden" % [r.shown, r.hidden])
+			if r.stale:
+				_refresh_obstacles(),
+			_progress(uid), _next_progresses(uid))
 
 
 var _barriers = null       # quest_barriers.gd
@@ -4435,6 +4486,7 @@ func _swap_to_tiles(d: Dictionary, at: Vector3, entered: int) -> void:
 		"--play=%f,%f,%f" % [at.x, at.y, at.z], "--game-view", "--no-effects"])
 	if actor > 0:
 		args.append("--actor=%d" % actor)
+	_land_now(int(d.world), [])
 	Game.storage.set_quest_progress(_progress(phase))
 	Game.extra_args = args
 	view = load("res://viewer/scenes.tscn").instantiate()
@@ -4699,6 +4751,8 @@ func _world_watch(dt: float) -> void:
 	var left := _areas_in.filter(func(a): return not (a in now))
 	var entered := now.filter(func(a): return not (a in _areas_in))
 	_areas_in = now
+	if (not left.is_empty() or not entered.is_empty()) and _land_now(int(runner.world), now):
+		_game_turned()
 	if not left.is_empty() or not entered.is_empty():
 		runner.area_changed(left, entered, _areas_of)
 		if not _weather_of.is_empty() and _weather_place() != _weather_of:

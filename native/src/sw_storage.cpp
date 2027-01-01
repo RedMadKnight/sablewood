@@ -2731,11 +2731,15 @@ const std::vector<sw::game::CollisionMesh> &SwStorage::collision_of(int32_t appe
 }
 
 // S9 G8: quest progress for markers' visibility conditions: {quest: [state, step uid]}. Empty
-// turns the check off (every actor shows, as in the viewers).
+// turns the check off (every actor shows, as in the viewers). A key "public", whatever it holds: the game is a public one.
 static sw::game::QuestProgress progress_of(const Dictionary &progress) {
 	sw::game::QuestProgress next;
 	Array keys = progress.keys();
 	for (int64_t i = 0; i < keys.size(); ++i) {
+		if (keys[i].get_type() == Variant::STRING) {
+			if (String(keys[i]) == "public") next.open_to_all = true;
+			continue;
+		}
 		Array v = progress[keys[i]];
 		next.quests[int32_t(int64_t(keys[i]))] = {v.size() > 0 ? int(v[0]) : 0, v.size() > 1 ? int(v[1]) : -1};
 		if (v.size() > 2) {
