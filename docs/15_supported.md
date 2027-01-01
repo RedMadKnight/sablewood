@@ -10,10 +10,12 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Mods: files and patches laid over the game's | works | a patch cannot yet add elements to a list |
 | Menu, class choice, the look of a new hero, options, key and pad bindings | works | |
 | Saving and loading, on this machine | works | no save on closing during a cutscene |
-| World streamed round the hero: terrain, water, props, lights, weather, day and night | partly | some skies, reflection probes, volumes of fog and weather |
-| Dungeons put together from their tiles | works | some places have no way through |
+| World streamed round the hero: terrain, water, props, lights, weather, day and night | partly | some skies, reflection probes, volumes of weather, flat screens of fog; fog in volumes is drawn by our own measure |
+| Dungeons put together from their tiles, and worlds that are one plan laid by hand (the ship to Skovos) | works | some places have no way through; eight hand-laid plans with repeated tiles are still laid as dungeons |
+| A land's two states, during the campaign and after it | partly | strongholds count as won from the start |
+| Small groups: physics, surfaces, conditions, looks of special monsters | partly | see 16_small_groups.md |
 | Quests: phases, events, markers, led persons, doors, rewards | partly | see "Quests played through" below |
-| Cutscenes in the engine, and films | partly | some actors, cloths and effects of them |
+| Cutscenes in the engine, and films with their sound | partly | some actors, cloths and effects of them; the sound of four films is not stored |
 | Talks: voices, gestures, choices, lines said on the way | partly | lips do not move; the ear's place is a guess |
 | Hero: walking, evading, mounts, attacks and skills of the classes | partly | some skills and upgrades |
 | Summoned companions, curses, places of harm, Resolve, Ferocity, Fortify, Overpower | works | |
@@ -30,6 +32,8 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Particles | partly | simulations kept in files of their own; attractors, noise and wind of particles that are models |
 | Trails, ropes, shakes of the camera, fades, forces | works | |
 | Cameras of places, talks and film ends | partly | not yet looked at in a window; 11 baked layers, bosses' powers and the views |
+| Who holds whom up: bodies, things and missiles by their own flags | works | |
+| Surfaces: glass, gems, liquids, lights by day and night | partly | lava that is only a shader, 681 materials whose shader is not read |
 | Footsteps: sound, prints, dust | works | grass is not trodden down |
 | Sound and music of places, fights, things and talks | partly | sounds behind walls |
 | Crowds | partly | in cutscenes; not yet looked at in a window |
@@ -38,7 +42,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 
 ### Quests played through
 
-A bot walks the campaign on foot from quest to quest, with the walking, the fights and the talks of a player. <!--quests-->81 quests have been gone through to their end without help, 2 more with help at a place.<!--/quests--> Places it cannot pass are listed in `11_quests.md`.
+A bot walks the campaign on foot from quest to quest, with the walking, the fights and the talks of a player. <!--quests-->85 quests have been gone through to their end without help, 3 more with help at a place.<!--/quests--> Places it cannot pass are listed in `11_quests.md`.
 
 ## The files
 
@@ -54,92 +58,92 @@ As of 2027-01-01:
 
 | | Used | Of | Share |
 |---|---|---|---|
-| Kinds of records | 76 | 133 | 57.1 % |
-| Records read in play | 76,227 | 886,443 | 8.6 % |
-| Fields named in the code | 1,975 | 4,417 | 44.7 % |
+| Kinds of records | 81 | 133 | 60.9 % |
+| Records read in play | 112,189 | 886,443 | 12.7 % |
+| Fields named in the code | 2,075 | 4,417 | 47.0 % |
 
 By kind:
 
 | Group | Kind | Records | Read in play | Fields filled | Fields named |
 |---|---|---|---|---|---|
-| 1 | Actor | 62,623 | 6,338 | 156 | 91 |
-| 2 | NPCComponentSet | 255 | 28 | 11 | 3 |
-| 5 | AmbientSound | 918 | 53 | 4 | 4 |
-| 6 | Animation | 46,544 | 1,651 | 10 | 5 |
-| 7 | Animation2D | 10 | - | 2 | 0 |
-| 8 | AnimSet | 12,137 | 694 | 2 | 2 |
-| 9 | Appearance | 69,177 | 7,333 | 13 | 5 |
-| 11 | Cloth | 17,327 | 23 | 11 | 2 |
-| 12 | Conversation | 8,443 | 132 | 56 | 50 |
-| 14 | EffectGroup | 35,471 | 1,509 | 307 | 193 |
-| 15 | Encounter | 1,161 | 7 | 1 | 1 |
-| 17 | Explosion | 341 | 17 | 18 | 18 |
+| 1 | Actor | 62,623 | 10,059 | 156 | 94 |
+| 2 | NPCComponentSet | 255 | 58 | 11 | 3 |
+| 5 | AmbientSound | 918 | 116 | 4 | 4 |
+| 6 | Animation | 46,544 | 2,285 | 10 | 5 |
+| 7 | Animation2D | 10 | - | 2 | 2 |
+| 8 | AnimSet | 12,137 | 1,095 | 2 | 2 |
+| 9 | Appearance | 69,177 | 14,206 | 13 | 5 |
+| 11 | Cloth | 17,327 | 60 | 11 | 2 |
+| 12 | Conversation | 8,443 | 170 | 56 | 50 |
+| 14 | EffectGroup | 35,471 | 1,866 | 307 | 219 |
+| 15 | Encounter | 1,161 | 10 | 1 | 1 |
+| 17 | Explosion | 341 | 19 | 18 | 18 |
 | 18 | FlagSet | 3 | - | 1 | 0 |
 | 19 | Font | 8 | 2 | 15 | 4 |
 | 20 | GameBalance | 222 | 222 | 67 | 67 |
-| 21 | Global | 40 | 12 | 1312 | 193 |
-| 22 | LevelArea | 2,732 | 108 | 12 | 6 |
-| 23 | Light | 3,896 | 23 | 8 | 5 |
-| 24 | MarkerSet | 69,437 | 4,529 | 122 | 79 |
-| 26 | Observer | 166 | 4 | 39 | 6 |
-| 27 | Particle | 47,289 | 805 | 117 | 75 |
-| 28 | Physics | 272 | 7 | 15 | 6 |
-| 29 | Power | 10,321 | 691 | 166 | 83 |
-| 31 | Quest | 3,750 | 18 | 118 | 84 |
-| 32 | Rope | 976 | 3 | 92 | 83 |
-| 33 | Scene | 4,044 | 291 | 17 | 14 |
-| 36 | ShaderMap | 1,447 | 37 | 5 | 1 |
-| 37 | Shader | 3,638 | 33 | 7 | 1 |
-| 38 | Shake | 210 | 13 | 7 | 7 |
-| 39 | SkillKit | 22 | 1 | 9 | 6 |
-| 40 | Sound | 63,358 | 1,337 | 15 | 8 |
-| 42 | StringList | 63,966 | 6,067 | 1 | 1 |
+| 21 | Global | 40 | 23 | 1312 | 197 |
+| 22 | LevelArea | 2,732 | 209 | 12 | 6 |
+| 23 | Light | 3,896 | 27 | 8 | 5 |
+| 24 | MarkerSet | 69,437 | 8,162 | 122 | 81 |
+| 26 | Observer | 166 | 7 | 39 | 18 |
+| 27 | Particle | 47,289 | 1,085 | 117 | 75 |
+| 28 | Physics | 272 | 16 | 15 | 6 |
+| 29 | Power | 10,321 | 936 | 166 | 87 |
+| 31 | Quest | 3,750 | 23 | 118 | 84 |
+| 32 | Rope | 976 | 5 | 92 | 85 |
+| 33 | Scene | 4,044 | 515 | 17 | 14 |
+| 36 | ShaderMap | 1,447 | 45 | 5 | 1 |
+| 37 | Shader | 3,638 | 41 | 7 | 1 |
+| 38 | Shake | 210 | 19 | 7 | 7 |
+| 39 | SkillKit | 22 | 5 | 9 | 6 |
+| 40 | Sound | 63,358 | 1,729 | 15 | 8 |
+| 42 | StringList | 63,966 | 6,417 | 1 | 1 |
 | 43 | Surface | 37 | 37 | 12 | 9 |
-| 44 | Texture | 149,335 | 10,359 | 16 | 9 |
-| 45 | Trail | 1,606 | 43 | 41 | 41 |
-| 46 | UIDialog | 287 | 44 | 238 | 136 |
-| 47 | Weather | 1,335 | 78 | 37 | 19 |
-| 48 | World | 882 | 6 | 39 | 15 |
+| 44 | Texture | 149,335 | 14,403 | 16 | 9 |
+| 45 | Trail | 1,606 | 63 | 41 | 41 |
+| 46 | UIDialog | 287 | 44 | 238 | 137 |
+| 47 | Weather | 1,335 | 105 | 37 | 21 |
+| 48 | World | 882 | 12 | 39 | 16 |
 | 49 | Recipe | 2,414 | 2,414 | 28 | 17 |
-| 51 | Condition | 7,476 | 418 | 106 | 69 |
-| 57 | Material | 105,286 | 7,466 | 50 | 23 |
+| 51 | Condition | 7,476 | 7,476 | 106 | 70 |
+| 57 | Material | 105,286 | 13,834 | 50 | 28 |
 | 59 | Lore | 423 | 423 | 3 | 3 |
-| 60 | Reverb | 36 | 10 | 3 | 3 |
-| 62 | Music | 622 | 27 | 4 | 4 |
+| 60 | Reverb | 36 | 13 | 3 | 3 |
+| 62 | Music | 622 | 63 | 4 | 4 |
 | 63 | Tutorial | 209 | 209 | 10 | 10 |
 | 67 | AnimTree | 90 | - | 18 | 9 |
 | 68 | Vibration | 9 | - | 9 | 9 |
-| 71 | wWiseSoundBank | 33,093 | 1,235 | 12 | 10 |
+| 71 | wWiseSoundBank | 33,093 | 1,474 | 12 | 10 |
 | 72 | Speaker | 1,692 | - | 1 | 0 |
 | 73 | Item | 13,274 | 13,274 | 56 | 32 |
-| 74 | PlayerClass | 9 | 9 | 75 | 28 |
-| 76 | FogVolume | 65 | - | 2 | 2 |
-| 77 | Biome | 1,523 | 31 | 5 | 2 |
+| 74 | PlayerClass | 9 | 9 | 75 | 29 |
+| 76 | FogVolume | 65 | 4 | 2 | 2 |
+| 77 | Biome | 1,523 | 87 | 5 | 2 |
 | 78 | Wall | 235 | - | 1 | 1 |
-| 79 | SoundTable | 2,833 | 146 | 4 | 4 |
+| 79 | SoundTable | 2,833 | 183 | 4 | 4 |
 | 80 | Subzone | 730 | 730 | 21 | 8 |
 | 81 | MaterialValue | 2,830 | - | 0 | 0 |
-| 82 | MonsterFamily | 149 | 27 | 1 | 1 |
+| 82 | MonsterFamily | 149 | 33 | 1 | 1 |
 | 85 | MaterialValueSet | 546 | - | 0 | 0 |
 | 86 | WorldState | 868 | - | 0 | 0 |
 | 88 | VectorField | 42 | - | 7 | 1 |
 | 90 | Storyboard | 506 | 3 | 46 | 45 |
 | 92 | Territory | 102 | - | 1 | 1 |
-| 93 | AudioContext | 604 | 33 | 6 | 5 |
-| 95 | DemonScroll | 1 | - | 1 | 0 |
-| 96 | QuestChain | 94 | 94 | 13 | 6 |
+| 93 | AudioContext | 604 | 84 | 6 | 5 |
+| 95 | DemonScroll | 1 | - | 1 | 1 |
+| 96 | QuestChain | 94 | 94 | 13 | 11 |
 | 98 | ItemType | 162 | 154 | 17 | 13 |
 | 99 | Achievement | 3,063 | 1,560 | 19 | 13 |
 | 100 | Crafter | 13 | 13 | 22 | 12 |
 | 101 | HoudiniParticlesSim | 106 | - | 10 | 1 |
-| 102 | Movie | 36 | - | 6 | 0 |
-| 103 | TiledStyle | 411 | 106 | 37 | 27 |
-| 104 | Affix | 6,392 | 2,693 | 27 | 19 |
+| 102 | Movie | 36 | - | 6 | 6 |
+| 103 | TiledStyle | 411 | 106 | 37 | 29 |
+| 104 | Affix | 6,392 | 3,232 | 27 | 21 |
 | 105 | Reputation | 44 | 44 | 17 | 7 |
 | 106 | ParagonNode | 567 | 109 | 8 | 7 |
 | 107 | MonsterAffix | 145 | - | 5 | 5 |
 | 108 | ParagonBoard | 81 | 10 | 4 | 3 |
-| 109 | SetItemBonus | 46 | - | 1 | 0 |
+| 109 | SetItemBonus | 46 | - | 1 | 1 |
 | 110 | StoreProduct | 9,469 | - | 41 | 5 |
 | 111 | ParagonGlyph | 162 | 162 | 6 | 4 |
 | 112 | ParagonGlyphAffix | 317 | 54 | 11 | 11 |
@@ -155,7 +159,7 @@ By kind:
 | 123 | FogOfWar | 469 | - | 0 | 0 |
 | 124 | ParagonThreshold | 53 | 19 | 2 | 2 |
 | 126 | TrackedReward | 924 | 35 | 5 | 2 |
-| 127 | CollisionSettings | 63 | - | 4 | 0 |
+| 127 | CollisionSettings | 63 | 7 | 4 | 4 |
 | 128 | Aspect | 608 | 608 | 2 | 2 |
 | 129 | ABTest | 6 | - | 1 | 0 |
 | 130 | Stagger | 80 | - | 0 | 0 |
@@ -169,7 +173,7 @@ By kind:
 | 138 | HairStyle | 28 | - | 3 | 3 |
 | 139 | FacialHair | 18 | - | 5 | 3 |
 | 140 | Face | 5 | - | 2 | 2 |
-| 141 | MercenaryClass | 5 | - | 27 | 3 |
+| 141 | MercenaryClass | 5 | 4 | 27 | 12 |
 | 143 | MountProfile | 4 | - | 2 | 0 |
 | 145 | CrafterTab | 32 | 29 | 17 | 7 |
 | 146 | TownPortalCosmetic | 63 | - | 7 | 1 |
@@ -184,15 +188,15 @@ By kind:
 | 162 | CommunityModifier | 20 | - | 0 | 0 |
 | 165 | DataStore | 15 | - | 41 | 34 |
 | 166 | BehaviorContainer | 3 | - | 223 | 72 |
-| 167 | ActorService | 69 | 3 | 14 | 9 |
+| 167 | ActorService | 69 | 10 | 14 | 9 |
 | 169 | Vendor | 22 | 22 | 13 | 12 |
-| 170 | GenericSkillTree | 14 | - | 1 | 1 |
+| 170 | GenericSkillTree | 14 | 4 | 1 | 1 |
 | 172 | Crowd | 26 | - | 3 | 2 |
 | 173 | CrowdTemplates | 18 | - | 1 | 1 |
 | 174 | CrowdPlacements | 30 | - | 1 | 1 |
-| 175 | VisualRemap | 88 | - | 3 | 0 |
+| 175 | VisualRemap | 88 | - | 3 | 3 |
 | 176 | PowerModifier | 44 | - | 1 | 0 |
 | 177 | UIDesignerNotification | 12 | - | 12 | 2 |
 | 180 | Indicator | 6 | - | 7 | 0 |
-| 181 | Pip | 14 | - | 1 | 0 |
+| 181 | Pip | 14 | 2 | 1 | 1 |
 <!--/counts-->
