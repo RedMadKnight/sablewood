@@ -1533,8 +1533,9 @@ func _add(e: Dictionary) -> void:
 			holder.queue_free()
 			stats["particles not drawn"] = int(stats.get("particles not drawn", 0)) + 1
 			return
-		var em := holder.get_child(0) as CPUParticles3D
-		print("igc: %.1f s particle %s: amount %d, life %.1f, size %.2f-%.2f x quad %s, holder scale %.2f, %s from the camera" % [t,
+		var em := (holder.get_child(0) if holder.get_child_count() > 0 else null) as CPUParticles3D      # (none: a model's, or one still to be read)
+		if em != null:
+			print("igc: %.1f s particle %s: amount %d, life %.1f, size %.2f-%.2f x quad %s, holder scale %.2f, %s from the camera" % [t,
 			String(ev.snoname.get("name", "")), em.amount, em.lifetime, em.scale_amount_min, em.scale_amount_max, (em.mesh as QuadMesh).size,
 			float(ev.get("flScale", 1.0)), (camera.global_transform.affine_inverse() * holder.global_position).snapped(Vector3.ONE * 0.1) if camera != null and camera.is_inside_tree() else "?"])
 		o.node = holder

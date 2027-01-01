@@ -400,6 +400,7 @@ struct ParticleInfo {
 	// snow wisp's smoke shape broken up by its noise), each with its ptTexAnim flUScale (our reading).
 	std::vector<std::pair<int32_t, float>> alpha_layers;
 	int32_t appearance = -1;       // a mesh particle (snoAppearance), else a billboard
+	int32_t actor = -1;            // snoActor of eType 1 and 3: each particle is this actor's model (viewer/actor_particles.gd)
 	float duration = 0;            // tSystemDuration, seconds
 	float spawn_rate = 0;          // pathSystemSpawnRate: particles a second
 	int count = 0;                 // pathSystemCount

@@ -57,6 +57,7 @@ const ClipSound = preload("res://viewer/clip_sound.gd")
 const AreaSound = preload("res://viewer/area_sound.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const MoreEffects = preload("res://viewer/more_effects.gd")
+const ActorParticles = preload("res://viewer/actor_particles.gd")
 const GLOBALS := 1360
 const TOOLTIPS := 4280
 const NAMEPLATE := 57449
@@ -104,6 +105,7 @@ var _wanted := []         # [key, state, actor, on the hero] waiting for the wor
 var _later := []          # the same, to be read when nothing else waits (expect)
 var _to_warm := []        # particles read whose material is still to be made
 var _reading := false
+static var _tex := 0      # the texture size of the reading under way
 var _bodies := {}         # instance id of the body's node -> {node, actor, on: {state: [holders]}, flash, mat}
 var bar_picture := 0      # the image handle of the bar's "DamageOverTime" (0: none, -1: looked for in vain)
 var _names := {}          # label -> text
@@ -258,10 +260,12 @@ static func _for_actor(st, view: Node, kind: Dictionary, actor: int, tex: int) -
 
 # A particle's record as scenes.gd _emitter takes it, with what a state needs besides under "sys": whether it goes on, its
 # length and end, its own curves. The system's curves are taken out of the emitter: _drive tells them each frame.
-static func _particle(st, view: Node, sno: int) -> Dictionary:
+static func _particle(st, view: Node, sno: int, depth := 0) -> Dictionary:
 	var d: Dictionary = st.particle(sno)
 	if not d.has("id"):
 		return {}
+	if int(d.get("actor", -1)) > 0 and Rules.flag("effects.actor_particles", true):      # a model (depth: of a model's own effects)
+		return ActorParticles.read(st, view, sno, _tex, depth)
 	var x: Dictionary = view._particle_extra(d)
 	if int(x.facing) == FULL_SCREEN or int(x.get("type", -1)) == CUTS_CLUTTER:
 		return {}
@@ -726,6 +730,8 @@ func read_next(p_ambient) -> void:
 	var st = ambient.storage
 	var tex: int = game.scene_texture_size() if int(view.tex_max) < 0 else int(view.tex_max)
 	_reading = true
+	_tex = tex
+	ActorParticles.game = game
 	var runs: bool = game.run(func():
 			var until := Time.get_ticks_msec() + READ_MS
 			var got := []
@@ -881,6 +887,9 @@ func _begin(body: Dictionary, k: Dictionary, e: Dictionary, holders: Array) -> v
 		var d: Dictionary = k.defs.get(int(e.particle), {})
 		if d.is_empty():
 			return
+		if d.has("model"):
+			_begin_model(body, k, e, d, holders)
+			return
 		_material(view, d)
 		view.particle_defs[-int(e.particle)] = d      # below 0: the same record as others show it stays as it is
 		var em: CPUParticles3D = view._emitter({"particle": -int(e.particle), "position": Vector3.ZERO, "rotation": (e.xf as Transform3D).basis.get_rotation_quaternion(), "scale": float(e.scale) * maxf(0.01, (body.node as Node3D).scale.x), "burst": true})
@@ -914,6 +923,16 @@ func _begin(body: Dictionary, k: Dictionary, e: Dictionary, holders: Array) -> v
 			ambient.get_tree().create_timer(float(e.seconds)).timeout.connect(func(): _let_go([h]))
 		h["number"] = int(e.number)
 		holders.append(h)
+
+
+# A particle that is a model: it turns with the body, as a missile's does.
+func _begin_model(body: Dictionary, k: Dictionary, e: Dictionary, d: Dictionary, holders: Array) -> void:
+	var point: Dictionary = k.points.get(int(e.point), {})
+	var place := func(): return _place(body, point) * (e.xf as Transform3D) if is_instance_valid(ambient) and is_instance_valid(body.node) else null
+	var by: float = float(e.scale) * maxf(0.01, (body.node as Node3D).scale.x)
+	var made := ActorParticles.begin(ambient, d, place, by, e.once, float(e.seconds), ActorParticles.floor_of(_view()))
+	if made != null:
+		holders.append({"em": made, "more": true, "number": int(e.number)})
 
 
 # What more_effects.gd plays of it.
