@@ -16,17 +16,18 @@
 #   on comes again with the system's time. unk_b92bb9a: how far it is stretched along its own three axes. pathParticleAlphaAux and
 #   pathSystemAlphaAux: a second share of alpha, the lesser counts (1430 have a fading one and no other alpha at all).
 #   pathInitialSourceRelativeSpread: half the angle of a cone. An axis of no length turns nothing.
-# Materials: as the world's (igc_materials.gd); a "weaponTrail" one: slot 89 its colours by "Color Gradient V", 12 the shape, 14 a second
-#   shape that scrolls, 94 or 97 a noise (HYPOTHESIS: by what the slots of 1000 such materials hold); one that only bends or blurs what
+# Materials: as the world's (igc_materials.gd); a "weaponTrail" one: swipes.gd, which is told of each body's age, life, second
+#   alpha (pathParticleAlphaAux: it dissolves it) and pathParticleDistortionFactor; one that only bends or blurs what
 #   is behind it ("distortion", "blur") is NOT DRAWN.
 # OURS (rules effects.actor_particles...): the most bodies of a system and of all, how near a standing one must be; a piece of debris whose record has
 #   no pathMotionWorldAcc falls at 9.81 m/s2 times its physics' flGravityMultiplier, on a flat floor, as one stiff body.
 # NOT READ: dwShaderMapOverride (none in 99 of 100), the attractor, the vector field, the noise, the wind, pathCameraOffset,
-#   pathSystemSpeed... (one whose bodies come by its speed alone stays empty), pathParticleDistortionFactor, snoSpawnOnCollision, unk_68b6b45, unk_a8c5217, the sounds of a particle's actor.
+#   pathSystemSpeed... (one whose bodies come by its speed alone stays empty), snoSpawnOnCollision, unk_68b6b45, unk_a8c5217, the sounds of a particle's actor.
 extends Node3D
 
 const Rules = preload("res://viewer/rules.gd")
 const Curves = preload("res://viewer/effect_curves.gd")
+const Swipes = preload("res://viewer/swipes.gd")
 const IgcMat = preload("res://viewer/igc_materials.gd")
 const Ragdoll = preload("res://viewer/ragdoll.gd")
 const MODEL := 1                 # eType
@@ -45,12 +46,12 @@ const MOVES := ["pathMotionRelativeCartesianVel", "pathMotionRelativeCartesianAc
 	"pathMotionCylinderAngleVel", "pathMotionSphereRadialVel", "pathOrientationVelocity", "pathOrientationVelocity2", "pathAngularVelocity"]
 const CURVES := SYSTEM + BIRTH + MOVES + ["pathMotionRelativeCartesianPos", "pathMotionWorldPos", "pathMotionCylinderAxis", "pathMotionCylinderRadialPos",
 	"pathMotionSphereRadialPos", "pathOrientationAxis", "pathOrientationAxis2", "pathOrientationPosition", "pathOrientationPosition2", "pathAngularPosition",
-	"pathParticleScale", "unk_b92bb9a", "pathParticleAlpha", "pathParticleAlphaAux", "pathParticleColor", "pathParticleColorIntensity"]
+	"pathParticleScale", "unk_b92bb9a", "pathParticleAlpha", "pathParticleAlphaAux", "pathParticleColor", "pathParticleColorIntensity", "pathParticleDistortionFactor"]
 const NOUGHT := MOVES + ["pathInitialSourceRelativeVelocity", "pathInitialSourceRelativeSpread", "pathInitialWorldRelativeVelocity", "pathInitialAngularVelocity",
 	"pathMotionRelativeCartesianPos", "pathMotionWorldPos", "pathMotionCylinderRadialPos", "pathMotionSphereRadialPos", "pathOrientationPosition",
 	"pathOrientationPosition2", "pathAngularPosition"]
 const ONES := {"pathParticleScale": 1.0, "pathInitialScale": 1.0, "pathSystemScale": 1.0, "pathSystemAlpha": 1.0, "pathSystemAlphaAux": 1.0, "pathParticleAlpha": 1.0,
-	"pathParticleAlphaAux": 1.0, "pathParticleColorIntensity": 1.0, "unk_b92bb9a": Vector3.ONE, "pathParticleColor": Color.WHITE}
+	"pathParticleAlphaAux": 1.0, "pathParticleDistortionFactor": 1.0, "pathParticleColorIntensity": 1.0, "unk_b92bb9a": Vector3.ONE, "pathParticleColor": Color.WHITE}
 const SHAPE := ["pathRadius", "pathHeight", "pathWedge", "pathCone", "pathBoxExtents"]
 
 
@@ -62,6 +63,7 @@ class Model extends RefCounted:
 	var fx := {}                 # combat.gd made_effects: its fade
 	var own := {}                # its own effects, as state_looks.gd keeps a kind's
 	var physics := {}
+	var swipe := false           # its meshes have a material of swipes.gd, which is told of every body's age
 	var low := 0.0               # how deep it goes below its middle
 
 
@@ -109,7 +111,7 @@ static func read(st, view: Node, sno: int, tex: int, depth := 0) -> Dictionary:
 	d["counted"] = ["pathSystemCount", "pathSystemBurst", "pathSystemSpawnRate"].any(func(n): return curves.has(n) and not _is_zero(curves[n])) \
 		or curves.has("pathSystemSpeedSpawnRate") and not _is_zero(curves.pathSystemSpeedSpawnRate)
 	d["lasts"] = d.goes_on and not curves.has("pathParticleDuration")
-	d["still"] = d.lasts and d.rides and type == MODEL and model.made == null and model.own.is_empty() and float(model.fx.get("fade", 0.0)) <= 0.0 \
+	d["still"] = d.lasts and d.rides and type == MODEL and not model.swipe and model.made == null and model.own.is_empty() and float(model.fx.get("fade", 0.0)) <= 0.0 \
 		and not curves.has("pathSystemSpawnRate") and curves.keys().all(func(n): return (curves[n].keys as Array).size() == 1) \
 		and (MOVES + ["pathInitialSourceRelativeVelocity", "pathInitialWorldRelativeVelocity", "pathInitialAngularVelocity"]).all(func(n): return not curves.has(n) or _is_zero(curves[n]))
 	# what changes nothing is not reckoned with at every frame (most records name most curves, with noughts)
@@ -184,6 +186,7 @@ static func _model(st, view: Node, actor: int, look: int, tex: int, depth: int) 
 					at = (up as Node3D).transform * at
 				up = up.get_parent()
 			out.parts.append([_whole(mi), at])
+			out.swipe = out.swipe or range(mi.mesh.get_surface_count()).any(func(i): return Swipes.is_swipe(_worn(mi, i)))
 			out.low = maxf(out.low, -(at * mi.mesh.get_aabb()).position.z)
 		if moves and not out.parts.is_empty():
 			for n in scene.find_children("*", "", true, false):
@@ -191,7 +194,14 @@ static func _model(st, view: Node, actor: int, look: int, tex: int, depth: int) 
 			out.made = PackedScene.new()
 			out.made.pack(scene)
 			out.anim = one.anim
+		# (the worker frees it: a material that only an instance wears must outlive the instance, or the engine, drawing between the two,
+		# looks for one that is gone: "Parameter "material" is null")
+		var worn := []
+		for mi: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+			for i in mi.get_surface_override_material_count():
+				worn.append(mi.get_surface_override_material(i))
 		scene.free()
+		worn.clear()
 	if out.parts.is_empty() and out.own.is_empty():
 		return null
 	_models[key] = weakref(out)
@@ -253,7 +263,7 @@ static func _dress(st, scene: Node) -> void:
 				own = ShaderMaterial.new()
 				own.shader = _nothing
 			elif shader.contains("weapontrail") and IgcMat._tex(rec, 1).is_empty():
-				own = swipe_material(st, rec)
+				own = Swipes.material_of(st, rec)
 				if own == null:
 					own = ShaderMaterial.new()
 					own.shader = _nothing
@@ -267,62 +277,14 @@ static func only_bends(shader: String) -> bool:
 	return s.contains("actor_blur") or s.contains("actor_distortion") or s.contains("actor_post_")
 
 
-## The material of a swipe's mesh, null without its colours or its shape.
-static func swipe_material(st, rec: Dictionary) -> ShaderMaterial:
-	var slot := func(list: Array) -> Dictionary:
-		for s in list:
-			var t := IgcMat._tex(rec, s)
-			if not t.is_empty():
-				return t
-		return {}
-	var colours: Dictionary = slot.call([89, 11])
-	var shape: Dictionary = slot.call([12, 14])
-	var gradient := IgcMat._slot_texture(st, colours)
-	var mask := IgcMat._slot_texture(st, shape)
-	if gradient == null or mask == null:
-		return null
-	var mat := ShaderMaterial.new()
-	mat.shader = preload("res://viewer/vfx_blend_unlit.gdshader")
-	for p in [["gradient", gradient], ["gradient_edge", gradient], ["mask", mask], ["mask_edge", mask], ["mask_xf", IgcMat._slot_xf(shape)], ["along", true], ["by_mask", true]]:
-		mat.set_shader_parameter(p[0], p[1])
-	var v := IgcMat.shader_defaults(st, rec)
-	v.merge(IgcMat._values(rec), true)
-	var second := IgcMat._tex(rec, 14)
-	var t1 := IgcMat._slot_texture(st, second)
-	mat.set_shader_parameter("noise1", t1 if t1 != null else mask)
-	mat.set_shader_parameter("noise1_xf", IgcMat._slot_xf(second))
-	mat.set_shader_parameter("white1", 0.0 if t1 != null else 1.0)
-	var noise: Dictionary = slot.call([94, 97])
-	var t2 := IgcMat._slot_texture(st, noise)
-	if t2 != null:
-		mat.set_shader_parameter("has_noise2", true)
-		mat.set_shader_parameter("noise2", t2)
-		mat.set_shader_parameter("noise2_xf", IgcMat._slot_xf(noise))
-		mat.set_shader_parameter("white2", float(v.get("Noise 1 - Alpha lerp to white", 0.0)))
-	var bends := IgcMat._slot_texture(st, IgcMat._tex(rec, 105))
-	if bends != null:
-		mat.set_shader_parameter("has_distort", true)
-		mat.set_shader_parameter("distort", bends)
-		mat.set_shader_parameter("distort_xf", IgcMat._slot_xf(IgcMat._tex(rec, 105)))
-		mat.set_shader_parameter("distort_uv", Vector2(float(v.get("UV Distortion 1 U Strength", 0.0)), float(v.get("UV Distortion 1 V Strength", 0.0))))
-		mat.set_shader_parameter("distort_shape", float(v.get("UV Distortion Shape Strength", 0.0)))
-	mat.set_shader_parameter("noise_gain", true)
-	for p in [["alpha_noise", "Alpha Noise Multiplier"], ["shape_noise", "Alpha Shape-Noise Multiplier"], ["alpha_brightness", "Alpha Brightness Global"],
-			["color_intensity", "Color Intensity"]]:
-		mat.set_shader_parameter(p[0], float(v.get(p[1], 1.0)))
-	mat.set_shader_parameter("row", clampf(float(v.get("Color Gradient V", 0.0)), 0.01, 0.99))
-	var tint = v.get("Color Global Tint")
-	if tint is Array and (tint as Array).size() >= 4:
-		mat.set_shader_parameter("tint", Vector4(float(tint[0]), float(tint[1]), float(tint[2]), float(tint[3])))
-	mat.set_shader_parameter("vertex_fade", true)
-	return mat
-
-
 # A mesh that has its materials with it and takes each body's own colour and alpha.
 static func _whole(mi: MeshInstance3D) -> Mesh:
 	var out: Mesh = mi.mesh.duplicate()
 	for i in out.get_surface_count():
-		var m := _worn(mi, i)
+		out.surface_set_material(i, _worn(mi, i))
+	out = Swipes.plain(out)
+	for i in out.get_surface_count():
+		var m := out.surface_get_material(i)
 		if m is BaseMaterial3D:
 			m = m.duplicate()
 			(m as BaseMaterial3D).vertex_color_use_as_albedo = true
@@ -431,6 +393,7 @@ func _start(data: Dictionary, place: Callable, scale_by: float, once: bool, seco
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors = true
+		mm.use_custom_data = (d.model as Model).swipe
 		mm.mesh = p[0]
 		var node := MultiMeshInstance3D.new()
 		node.multimesh = mm
@@ -583,7 +546,7 @@ func _bear() -> void:
 	born += 1
 	var life := maxf(0.02, _birth("pathParticleDuration", 0.0)) if d.curves.has("pathParticleDuration") else INF if _goes_on else float(d.seconds)
 	var b := {"age": 0.0, "life": life, "pick": {}, "fixed": {}, "pos": _spot(), "v": Vector3.ZERO, "turn": Quaternion.IDENTITY, "a1": 0.0, "a2": 0.0, "roll": 0.0,
-		"size": _birth("pathInitialScale", 1.0), "spin": _birth("pathInitialAngularVelocity", Vector3.ZERO), "base": at, "inward": _inward, "rest": false, "way": Vector3(1, 0, 0),
+		"size": _birth("pathInitialScale", 1.0), "spin": _birth("pathInitialAngularVelocity", Vector3.ZERO), "base": at, "draw": randf(), "inward": _inward, "rest": false, "way": Vector3(1, 0, 0),
 		"aside": Vector3(randfn(0, 1), randfn(0, 1), randfn(0, 1)).normalized()}
 	var v: Vector3 = _birth("pathInitialSourceRelativeVelocity", Vector3.ZERO)
 	var spread := absf(_birth("pathInitialSourceRelativeSpread", 0.0))
@@ -746,7 +709,9 @@ func _colour(b: Dictionary) -> Color:
 	if d.coloured:
 		c = _now(b, "pathParticleColor", Color.WHITE)
 		bright = clampf(_now(b, "pathParticleColorIntensity", 1.0), 0.0, BRIGHT_MOST)
-	var a: float = minf(_now(b, "pathParticleAlpha", 1.0), _now(b, "pathParticleAlphaAux", 1.0)) * _sys_alpha
+	# (the second alpha dissolves a swipe: _told_of)
+	var a: float = _now(b, "pathParticleAlpha", 1.0) * _system("pathSystemAlpha", 1.0) if (d.model as Model).swipe \
+		else minf(_now(b, "pathParticleAlpha", 1.0), _now(b, "pathParticleAlphaAux", 1.0)) * _sys_alpha
 	var fx: Dictionary = (d.model as Model).fx
 	if float(fx.get("fade", 0.0)) > 0.0:
 		a *= 1.0 - clampf((b.age - float(fx.get("fade_delay", 0.0))) / float(fx.fade), 0.0, 1.0)
@@ -755,7 +720,14 @@ func _colour(b: Dictionary) -> Color:
 	return Color(c.r * bright, c.g * bright, c.b * bright, clampf(a, 0.0, 1.0))
 
 
+# What a swipe's material is told of a body.
+func _told_of(b: Dictionary) -> Color:
+	return Swipes.body(b.age, b.life if b.life < 1e6 else 0.0, _now(b, "pathParticleAlphaAux", 1.0) * _system("pathSystemAlphaAux", 1.0),
+		b.get("draw", 0.0), _now(b, "pathParticleDistortionFactor", 1.0))
+
+
 func _draw() -> void:
+	var swipe: bool = (d.model as Model).swipe
 	for mm: MultiMesh in _many:
 		if mm.instance_count < bodies.size():
 			mm.instance_count = maxi(bodies.size(), mm.instance_count * 2)
@@ -768,11 +740,15 @@ func _draw() -> void:
 			# a solid material has no alpha: one all but gone is not drawn
 			_many[k].set_instance_transform(i, xf * (d.parts[k][1] as Transform3D) if c.a > 0.01 else Transform3D(Basis.from_scale(Vector3.ONE * 1e-5), xf.origin))
 			_many[k].set_instance_color(i, c)
+			if swipe:
+				_many[k].set_instance_custom_data(i, _told_of(b))
 		if b.has("node"):
 			b.node.transform = xf
 			b.node.visible = c.a > 0.01
 			for g: GeometryInstance3D in b.shown:
 				g.transparency = 1.0 - c.a
+			for m in b.get("swipes", []):
+				m.set_shader_parameter("body", _told_of(b))
 			for m in b.mats:
 				m[0].albedo_color = Color(m[1].r * c.r, m[1].g * c.g, m[1].b * c.b, m[1].a)
 		if b.has("anchor"):
@@ -786,10 +762,18 @@ func _stand(b: Dictionary) -> void:
 	b["node"] = n
 	b["shown"] = n.find_children("*", "GeometryInstance3D", true, false)
 	b["mats"] = []
+	b["swipes"] = []
 	var coloured: bool = d.curves.has("pathParticleColor") or d.curves.has("pathParticleColorIntensity")
 	for g: GeometryInstance3D in b.shown:
 		g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		g.set_meta("vat_done", true)
+		if g is MeshInstance3D and (g as MeshInstance3D).mesh != null:
+			for i in (g as MeshInstance3D).mesh.get_surface_count():
+				if Swipes.is_swipe(_worn(g, i)):
+					var own: ShaderMaterial = _worn(g, i).duplicate()
+					own.set_shader_parameter("alone", true)
+					(g as MeshInstance3D).set_surface_override_material(i, own)
+					b.swipes.append(own)
 		if coloured and g is MeshInstance3D and (g as MeshInstance3D).mesh != null:
 			for i in (g as MeshInstance3D).mesh.get_surface_count():
 				var m := _worn(g, i)
