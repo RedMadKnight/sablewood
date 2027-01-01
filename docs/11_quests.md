@@ -328,6 +328,15 @@ An objective (an element of `arCallbacks`) has:
 - An actor a phase uses or talks to, whom neither a set the quest names nor one of its twins holds, is looked for in them, and the tile becomes a room of the quest. Phase 158 of 589546 has the hero use the lotus 808938; it stands in the layer 603058 of `Hawe_Swamp_SE_01`.
 - OURS, no record says it: a small quest a phase waits for (event 41) that no layer places is fought where a layer named after the world lies on an arena tile of its pool and holds something; its marker set is put down in the middle of that layer's markers. The maggots' nest (810088, set 810079) comes to `Hawe_Swamp_N_Arena_01` by layer 1007758, the only one that fits there. So do the fights of the Horadric Vault (2410909: 2480286 and 2479930, one after the other), at `Mage_Halls_S_Arena_01` by layer 2478438. The height is the median of the markers', since a layer may hold one far under its floor. Where several fit, the one with the most markers is taken and the log says how many there were. The rule `world.small_quest_arena` turns it off.
 
+**QD4zs. Fields read last.** (Counts are of all 3,750 quests.)
+- `tRegionDefault` (2,734 callbacks), or the first `nValidRegionOverrides` of `arRegionOverrides` in its stead (775): where the thing is to be looked for on the map, in the callback's `snoWorld`: `eType` 1 a circle (`vCenterPos`, `flRadius`, 12 m in most), 0 a polygon (`vPolygonPoints`). The small map shows it for a callback of `eIndicatorType` 1, and for one of 2 whose marker is not known (HYPOTHESIS). Colours ours. OURS: a phase that names no place otherwise (509 have a region, no marker and no place kept) leads to the region's middle, until something nearer the truth is known.
+- `arQuestItemsToRemove` (324 sets): these things leave the bag once the whole set is had, whether or not the set leads on.
+- `flCooldownSeconds` (185 callbacks, 0.05 to 180 s). HYPOTHESIS: after an event the callback counts no other for that long.
+- `snoHeaderDisplayCondition` (132): the callback's line stands only while it holds; then the next one's does.
+- `snoPlayerAttachCondition` of a follower's phase (80 of 1,302). HYPOTHESIS: while it does not hold he goes with nobody: he waits at his marker, or is not there yet.
+- `dwAlternateTextPhaseUID` (209 phases of 79 quests): the phase whose `Phase%dDescription` the quest log shows for this one; the phases keep their own lines. Not used: there is no quest log here.
+- Not used: `eProgressDisplayStyle` (332) and the other fields of an event's bar; `snoStartCondition` (278) and `arRequiredCompletedQuests` (173), which say when a side quest is on offer: none can be taken here yet; `dwListenerFlags` 8 (410) is not understood.
+
 ## QD5. Quest chains (group 96)
 
 A `QuestChainDefinition` has:

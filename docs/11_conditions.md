@@ -81,6 +81,32 @@ Root nodes: `AnyLogic` 4,813, `AllLogic` 2,602, `AtLeastLogic` 10, `NotLogic` 1,
 
 With both, 47 of the 7,476 conditions answer otherwise than before, 18 of them on 36 marker sets, each from no to yes: the people of eleven towns who stand while no event is on (1305844), those of Kyovashad (1501086), of Yelesna (2338918), Cerrigar (2284778, 2321467) and Zarbinzet (2638952).
 
-**What stays undecided.** Any other type counts as no, negated or not, and is told as not known. Negated on marker sets of build 3.3.1.74542: `PlayerHasFoundHiddenCache` 114 (all by the collectibles' shrines of the two expansions), `PlayerMercenaryClassUnlocked` 7, `PlayerVariableString` 6, `PlayerVariableValue` 5, `PlayerHasFollower` 4, `PlayerMercenaryClassIsEquipped` 4, `QuestItemCount` 3, `CurrentLevelArea` 3, and thirteen more types with one or two each. `WorldState` (28 negated) and `DungeonState` (21) are negated on no marker set.
+**What the core leaves open.** In `condition.cpp` any other type counts as no, negated or not, and is told as not known. Negated on marker sets of build 3.3.1.74542: `PlayerHasFoundHiddenCache` 114 (all by the collectibles' shrines of the two expansions), `PlayerMercenaryClassUnlocked` 7, `PlayerVariableString` 6, `PlayerVariableValue` 5, `PlayerHasFollower` 4, `PlayerMercenaryClassIsEquipped` 4, `QuestItemCount` 3, `CurrentLevelArea` 3, and thirteen more types with one or two each. `WorldState` (28 negated) and `DungeonState` (21) are negated on no marker set.
+
+**What asks of the hero and his world.** `quest_conditions.gd` (`OF_PLAY`) answers 41 more kinds by the facts `play_facts.gd` gathers from the save, the world and the hero; a kind whose fact the play does not know yet stays "not known" (null).
+
+| Kind (`...Subcondition`) | Answered by |
+|---|---|
+| `PlayerLevel`, `PlayerLevelRange`, `PlayerIsMaxLevel` | his level, the experience table's last one |
+| `PostCampaignComplete` | the campaign's chains but the expansions' (HYPOTHESIS: told by their names, `X1_`, `X2_`) |
+| `PlayerHasFoundHiddenCache`, `PlayerTrackedReward`, `ReputationLevel` | the renown and the reputations of the save |
+| `PlayerHasEarnedAchievement` | the achievements counted; one that is not counted here is not known |
+| `ItemCount`, `QuestItemCount`, `PlayerPotionDoses` | his bag |
+| `PlayerHasFollower` | those who go with him, and those the phase has go with him |
+| `CurrentLevelArea`, `PlayerCurrentLevelArea`, `CurrentWorld`, `PlayerCurrentWorld`, `CurrentZone` | where he stands |
+| `PlayerClass`, `PlayerClassIsInGame`, `Hardcore` | the hero |
+| `CampaignCallback`, `EventCallback` | as `QuestCallback` |
+| `WorldTier`, `PlayerWorldTier`, `DifficultyTier` | OURS, the rule `vendors.world_tier`. `DifficultyTier` counts on another scale: 1, 3, 5, 7, 10, 15 ... (`X2_EA_IsWorldTier_1` to `_16`) |
+| `PlayerTalentRank`, `PlayerHasContentLicense`, `PlayerOwnsExpansion`, `Seasonal` | OURS, the craftsmen's rules |
+| `WorldState`, `PlayerCollectiblePowerLevel` | OURS: 0, no server sets them |
+| `PlayerVariableValue`, `GameVariableValue`, `PlayerVariableString`, `GameVariableString`, `PlayerMercenaryClassIsEquipped` | OURS: 0, or not set; for the world and the talks' lines only, a quest's callback that asks one still counts |
+| `PlayerMercenaryClassUnlocked`, `PlayerCollectiblePowerIsEquipped`, `PVPGame`, `NonPremiumGame`, `SoloSelfFound`, `PartyHasTrackedSubzone` | OURS: no |
+| `PartySize` | 1 |
+
+Of the 104 kinds in the 7,476 conditions 69 are answered now (26 by the core alone, 28 for a callback before). Conditions whose every node is answered: 4,194 by the core, 4,290 for a callback before; now 6,119 for a callback and 6,448 for the world.
+
+**For the world** the core is told which of them hold (`SwStorage.open_conditions`, as for a phase's target): `play_facts.gd` reads the 2,375 conditions with such a kind once on the worker (4.5 s in all, in parts of 60 ms), judges them there (0.15 s) every 2 s when the facts are others, and the things and people they hide are shown. 341 hold for a hero of the first level by made-up facts, about 505 in play. Between two level areas the last zone stands. This only opens: where the core says yes, it stays. Rule `quests.world_by_facts`.
+
+**What is still not known**, by records: `Attribute` 280, `DungeonState` 246, `LevelAreaTag` 118, `Buff` 112, `BuffStackCount` 18, `KeyedDungeonTier` 25, `PlayerSeasonalRanking` 23, `DesignerWorldFeatureFlag` 14, and those that ask of an item or a monster and not of the play (`MonsterFamily` 66, `ItemSourceWorldTier` 64, `LooteeLevelRange` 36, `ItemQualityModifier` 28, `Monster` 25, `DungeonSigilTier` 25, `UpgradedItemLabel` 24, `MonsterExtRarity` 24, `ItemPower` 19, ...).
 
 **Quest chains (`QuestChainSubcondition`).** `eState` is 1 or 2 in all 374 uses. 2 is a chain that is done: its conditions are named `..._Complete`, `..._Post`, `..._Finished`. 1 is a chain under way (`QST_Skov_Athulua_Campaign_ArcActive`). A chain not begun is neither: the captain of Yelesna (condition 596247) stands while three later chains are not under way.
