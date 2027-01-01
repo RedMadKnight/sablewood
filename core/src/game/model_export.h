@@ -27,6 +27,7 @@ struct RgbaImage {
 	std::vector<uint8_t> blocks;
 	std::vector<uint8_t> smaller;  // the file's levels after it, down to 1 x 1 (smaller_levels); empty: not all there
 	uint8_t block_kind = 0;
+	bool srgb = false;       // the file's format says so (docs/05): a shader of the game reads it brought to linear
 	uint64_t rgba_sum = 0;
 };
 uint64_t pixel_sum(const std::vector<uint8_t> &rgba);
@@ -84,7 +85,23 @@ struct DrawMaterial {
 	float soft_near = 0;     // A9p: metres over what lies under it in which it fades out, 0 for none
 	bool by_vertex = false;  // A9q: see-through as an effect or a fog is, whose vertices say how much of it shows
 	float shown = -1;        // A9q: a fog's "Alpha Brightness Global", -1 where the record names none
+	// A7d. A material laid over the one of the look, worn from the moment the look is: how it changes over `seconds`, as OVER_ROWS rows of
+	// four numbers for each of `steps` moments: the threshold, the swipe, the strength of the edge's light; the three bands' widths; the
+	// light's colour (linear); the colour of each band (linear). Empty: nothing of it changes and nothing dissolves.
+	struct LaidOver {
+		int32_t material = -1;
+		int dissolves = 0;       // 0 no, 1 by one picture and with bands of colour, 2 by two pictures the swipe mixes
+		bool by_place = false;   // its picture lies by the place on the body at rest, not by the mesh's own UVs
+		bool again = false;      // it begins again after `seconds`
+		float seconds = 0;
+		int steps = 0;
+		std::vector<float> rows;
+		RgbaImage mask, noise;   // slots 94 and 46
+		float mask_scale[2] = {1, 1}, noise_scale[2] = {1, 1}, light_scale[2] = {1, 1};
+	} over;
 };
+const int OVER_ROWS = 6;
+const int32_t SLOT_DISSOLVE = 94, SLOT_DISSOLVE_NOISE = 46;
 
 // A9f. A shadow proxy ("shadowProxy..." shader): a rough hull the game draws only into shadow
 // maps. World props carry one next to their real mesh; it is never drawn here.
@@ -203,7 +220,8 @@ RgbaImage render_preview(const std::vector<Mesh> &meshes, const std::map<int32_t
 Appearance load_appearance(SnoStore &store, const TypeDefs &defs, int32_t id, Bytes &payload);
 std::optional<RgbaImage> material_color(SnoStore &store, const TypeDefs &defs, int32_t material);
 // The whole material (A9). `pbr` false: the colour image only, for speed.
-DrawMaterial draw_material(SnoStore &store, const TypeDefs &defs, int32_t material, bool pbr = true);
+// `over`: the material laid over it (A7d), or -1.
+DrawMaterial draw_material(SnoStore &store, const TypeDefs &defs, int32_t material, bool pbr = true, int32_t over = -1);
 // A9p: a material laid softly on what is under it ("gsoft" shaders; those that dissolve use the slot otherwise), and its
 // colour given the mask's red as alpha.
 bool lies_softly(const std::string &shader);
