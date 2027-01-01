@@ -17,20 +17,21 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Talks: voices, gestures, choices, lines said on the way | partly | the camera of talks; heads do not turn to the speaker |
 | Hero: walking, evading, mounts, attacks and skills of the classes | partly | some skills and upgrades |
 | Summoned companions, curses, places of harm, Resolve, Ferocity, Fortify, Overpower | works | |
-| Monsters: blows, thrown powers, missiles, stagger, flight, deaths and falling bodies | partly | the effects of plain blows; the conditions of some control effects |
-| Champions and elites: size, light, special traits | partly | 31 of 49 traits act in the fight, the others have only their name and picture |
+| Monsters: blows, thrown powers, missiles, stagger, flight, deaths and falling bodies | partly | ropes between bodies; missiles changed by overrides |
+| Champions and elites: size, light, special traits | partly | 38 of 49 traits act in the fight, the others have only their name and picture; walls stop only the hero |
 | Followers who fight at the hero's side | works | mercenaries are not in |
-| Loot: things and gold on the ground, beams, names, pick-up | works | the gold of chests goes straight to the purse |
+| Loot: things and gold on the ground, beams, names, pick-up | works | |
 | Items: affixes, aspects, gems, runes, sets, paragon board, glyphs | partly | |
 | Vendors, crafters, the chest | works | |
-| Dungeon keys and dungeon affixes | partly | 45 of 750 affixes act |
+| Tempering, masterworking, the Horadric Cube | partly | 49 of the cube's 1,136 results are unknown; where the cube stands in the world is not checked |
+| Dungeon keys and dungeon affixes | partly | most affixes only have their name; 22 of 77 kinds of events happen |
 | Tutorials, achievements, lore, titles, emblems, renown, collections, action wheel | works | challenges of seasons |
-| Particles | partly | particles that carry a whole model in place of a picture (about one in five) |
+| Particles | partly | simulations kept in files of their own; attractors, noise and wind of particles that are models |
 | Trails, ropes, shakes of the camera, fades, forces | works | |
 | Footsteps: sound, prints, dust | works | grass is not trodden down |
 | Sound and music of places, fights, things and talks | partly | sounds behind walls |
-| Crowds | missing | in work |
-| Rain as weather, with its splashes | partly | in work |
+| Crowds | partly | in cutscenes; not yet looked at in a window |
+| Rain as weather, with its splashes and wet ground | partly | not yet looked at in a window |
 | Seasons, the shop, other players, trade | left out | they belong to the game's servers |
 
 ### Quests played through
