@@ -478,6 +478,56 @@ func _run() -> void:
 	q._post(0, {"actor": 89, "marker": "600:8"})
 	await _frames(4)
 	ok(p[0].current == 3, "the last one's is")
+	# linked switches (the trial of 1807947): each use counts once, the server's "go on" until all have been used, then "end"
+	store.records[205] = quest([phase(0, 2, [way([cb(32, [flt("LinkedMarkerInGroup", {"szGroup": "Torch"})])], 1)]),
+		phase(1, 0, [way([says("again")], 0), way([says("over")], 2)]), phase(2, 4, [way([cb(74)])])])
+	store.records[105] = quest([phase(0, 2, [way([done_of(205)], 1)]), phase(1, 4, [way([says("never")])])])
+	store.records[90] = {"eActorGizmoType": 57}
+	store.records[601] = {"tMarkerSet": [{"nID": 1, "ptMarkerLinks": [{"nMarkerID": 2}, {"nMarkerID": 3}]}]}
+	p = await _play(store, 105, {"601:1": {"position": Vector3.ZERO, "sno": 205, "name": "q"}, "601:2": {"position": Vector3(6, 0, 0), "sno": 90, "name": "torch"},
+		"601:3": {"position": Vector3(-6, 0, 0), "sno": 90, "name": "torch"}})
+	q = p[1].sides.get(205)
+	q.set_process(false)
+	var torches := []
+	for x in [6, -6]:
+		var t := {"actor": 90, "node": Node3D.new()}
+		p[3].add_child(t.node)
+		t.node.position = Vector3(x, 0, 0)
+		torches.append(t)
+	ok(q.switches.size() == 2 and q.switches_left().size() == 2 and q.spots.size() >= 2, "two linked switches to use")
+	q.used(torches[0])
+	ok(q.current == 1, "a linked switch used is told")
+	q._sent = false
+	q._in_phase = 1000.0
+	await q._messages()
+	ok(q.current == 0 and q.switches_left() == [Vector3(-6, 0, 0)], "one is left: back to the uses")
+	q.used(torches[0])
+	ok(q.current == 0, "the same one again is nothing")
+	q.used(torches[1])
+	q._sent = false
+	q._in_phase = 1000.0
+	await q._messages()
+	await _frames(3)
+	ok(p[0].current == 1, "both used: it ends, and the main quest hears of it")
+	# foes one after another (the trial 1903342): as many words for the next as there are foes after the first
+	var kill := func(sno: int, to := -1): return way([cb(0, [flt("Actor", {"snoActor": {"sno": sno}})], true)], to)
+	store.records[206] = quest([phase(0, 2, [kill.call(93, 1), kill.call(91), kill.call(92), way([cb(36, [flt("String", {"szString": "next"})], false, 2)])]), phase(1, 4, [way([cb(74)])])])
+	store.records[106] = quest([phase(0, 2, [way([done_of(206)], 1)]), phase(1, 4, [way([says("never")])])])
+	p = await _play(store, 106, {})
+	q = p[1].sides.get(206)
+	q.set_process(false)
+	var came := []
+	q.monster_wanted.connect(func(a, _at, _n): came.append(a))
+	q._monsters_asked.clear()
+	q._want_monsters(0)
+	q._want_monsters(0)
+	ok(came == [91], "the first alone comes %s" % [came])
+	q._post(0, {"actor": 91})
+	await _frames(2)
+	ok(came == [91, 92], "his fall brings the next %s" % [came])
+	q._post(0, {"actor": 92})
+	await _frames(2)
+	ok(came == [91, 92, 93] and q.current == 0, "the one who leads on is the last %s" % [came])
 	var Shape = load("res://viewer/trigger_shape.gd")
 	var gizmo := func(px: Dictionary, sc: Array): return {"vecScale": sc, "ptBase": [{"ptActorGizmoData": [{"ptTriggerProximityGizmoData": [{"ptProxData": [px]}]}]}]}
 	var box: Dictionary = Shape.put({"position": Vector3(10, 0, 0)}, Shape.of_record(gizmo.call({"wvOBB": [20, 5, 3]}, [1, 2, 1])), Quaternion(Vector3(0, 0, 1), PI / 2.0))

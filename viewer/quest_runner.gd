@@ -2517,7 +2517,11 @@ func _want_monsters(uid: int) -> void:
 	if amb == null or not is_instance_valid(amb) or not phases.has(uid):
 		return
 	_want_groups(uid, amb)
-	for cs in phases[uid].get("arCallbackSets", []):
+	var turns := in_turns and _foes_one_by_one(uid)
+	var sets: Array = phases[uid].get("arCallbackSets", [])
+	if turns:      # the one whose fall leads on is the last
+		sets = sets.filter(func(cs): return (cs.get("ptLink", []) as Array).is_empty()) + sets.filter(func(cs): return not (cs.get("ptLink", []) as Array).is_empty())
+	for cs in sets:
 		for cb in cs.get("arCallbacks", []):
 			var type := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
 			if (type in TALKS or type in USES or type == 51) and int(counts.get(int(cb.dwUID), 0)) == 0:
@@ -2530,6 +2534,8 @@ func _want_monsters(uid: int) -> void:
 			if by_life and markers.values().any(func(m): return int(m.get("sno", -1)) == actor):
 				continue
 			var key := "%d:%d" % [uid, actor]
+			if actor > 0 and turns and _monsters_asked.has(key):
+				return      # he is fought now
 			if actor <= 0 or _monsters_asked.has(key):
 				continue
 			var stand := 0
@@ -2552,6 +2558,23 @@ func _want_monsters(uid: int) -> void:
 				_spared[actor] = true
 			print("quest: phase %d waits for the %s of actor %d, which no layer places: %d asked for at %s" % [uid, "beating" if by_life else "death", actor, lack, at.snapped(Vector3.ONE * 0.1)])
 			monster_wanted.emit(actor, at, lack)
+			if turns:
+				return
+
+
+# Whether the foes a phase wants dead come one after another: besides their falls it counts a word of the server's as
+# many times as there are foes after the first (the trial 1903342: TrialRoom_SpawnNextBoss, 5 times, and six foes).
+func _foes_one_by_one(uid: int) -> bool:
+	var foes := {}
+	var words := 0
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var type := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
+			if type == 0 and _actor_of(cb) > 0:
+				foes[_actor_of(cb)] = true
+			elif type == 36:
+				words = maxi(words, int(cb.get("nNeeded", 1)))
+	return words > 1 and foes.size() == words + 1
 
 
 # A talk with an actor no layer places, who comes with a prefab (Elias in the chamber of the eye, 577901, whom the phase

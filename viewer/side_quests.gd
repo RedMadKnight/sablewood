@@ -24,7 +24,9 @@ extends Node
 #   ScriptEventParamLinkedMarkerInGroup.szGroup: a marker linked to the quest's own (the marker that places the
 #       quest, ptMarkerLinks). The markers read do not say which link is of which group: OURS, for "reach a marker"
 #       any linked marker whose actor is a trigger will do; for a kill (0) the marker that placed the dead one, or the
-#       spawner he came out of, has to be one of the linked.
+#       spawner he came out of, has to be one of the linked; for a use (32) any linked switch (SwitchGizmoData), each
+#       once. What the server answers to a use (the trial of 1807947: LightsOut_Continue or LightsOut_End) it does not
+#       say either: OURS, it goes back to the uses until every linked switch has been used, then on.
 # A filter none of this can judge lets nothing through (the runner alone would let everything): the phase then waits,
 # and push() takes it on (the bot's way, or a player's in the tools).
 #
@@ -321,6 +323,8 @@ class Side extends "res://viewer/quest_runner.gd":
 	var owner_node = null
 	var main = null
 	var spots := []            # where the phase waits for a talk or a use
+	const GIZMO_SWITCH := 57         # ActorDefinition.eActorGizmoType of a SwitchGizmoData
+	var switches := {}         # the linked markers of switches -> whether the hero has used it
 	var links = null           # {at, to}: the quest's own marker and those linked to it; null: not read
 	var _in_phase := 0.0
 	var _sent := false         # this phase's stand-in messages went out
@@ -382,6 +386,11 @@ class Side extends "res://viewer/quest_runner.gd":
 				if int(m.get("nID", -1)) == nid:
 					for l in m.get("ptMarkerLinks", []):
 						out.append(int(l.get("nMarkerID", -1)))
+			for i in out:
+				var actor := int(markers.get("%d:%d" % [set_id, i], {}).get("sno", -1))
+				var a = JSON.parse_string(st.record_json(actor)) if actor > 0 else null
+				if a is Dictionary and int(a.get("eActorGizmoType", -1)) == GIZMO_SWITCH:
+					switches["%d:%d" % [set_id, i]] = false
 			return out)
 		var keys := []
 		for i in ids:
@@ -459,6 +468,8 @@ class Side extends "res://viewer/quest_runner.gd":
 				_counted[params.marker] = true
 		super(type, params)
 		if current == uid and current >= 0 and counts.hash() != before:
+			if type == 0 and _foes_one_by_one(uid):
+				_want_monsters.call_deferred(uid)      # the next
 			_keep()
 
 	# Where it stands goes into the hero's book; the quest tracked stays the main one.
@@ -534,6 +545,8 @@ class Side extends "res://viewer/quest_runner.gd":
 					place = true
 				elif type == 0 and links != null and links.to.any(func(l): return not (l in _triggers())):
 					pass
+				elif type == 32 and not switches.is_empty():
+					place = true
 				elif type != 51:
 					return false
 			elif k == INSIDE:
@@ -945,6 +958,8 @@ class Side extends "res://viewer/quest_runner.gd":
 		for pf in _filters(cb.tScriptMessageMap):
 			if pf.has("gbidActorGroup"):
 				return group_living(pf.gbidActorGroup).map(func(a): return (a.node as Node3D).position)
+		if _by_switch(cb):
+			return switches_left()
 		if _type(cb) in REACHES:
 			return _triggers().map(func(k): return markers[k].position)
 		return [links.at] if links != null and links.at != null else []
@@ -966,8 +981,17 @@ class Side extends "res://viewer/quest_runner.gd":
 			var params := {"actor": int(a.get("actor", -1)), "marker": mk if near else ""}
 			if _names_group(cb):
 				params["groups"] = _groups_of(a)
+			var at_switch := ""
+			for k in switches:
+				if not switches[k] and int(markers[k].get("sno", -1)) == int(params.actor) and (markers[k].position as Vector3).distance_to(pos) <= AT_MARKER:
+					at_switch = k
+					params["linked"] = true
+					params["marker"] = k
 			if _matches(cb.tScriptMessageMap, params):
-				print("side quest: %d: the player used actor %d" % [quest_id, int(params.actor)])
+				if at_switch != "":
+					switches[at_switch] = true
+				print("side quest: %d: the player used actor %d%s" % [quest_id, int(params.actor),
+						" (%d of %d linked switches)" % [switches.values().count(true), switches.size()] if at_switch != "" else ""])
 				_post(32, params)
 				return
 
@@ -979,10 +1003,32 @@ class Side extends "res://viewer/quest_runner.gd":
 			var mk := _marker_of(cb)
 			if markers.has(mk):
 				spots.append(markers[mk].position)
+			if _by_switch(cb):
+				spots.append_array(switches_left())
 			if _type(cb) == 32 and _actor_of(cb) > 0:
 				for k in markers:
 					if int(markers[k].get("sno", -1)) == _actor_of(cb):
 						spots.append(markers[k].position)
+
+	static func _by_switch(cb: Dictionary) -> bool:
+		return _type(cb) == 32 and _filters(cb.tScriptMessageMap).any(func(pf): return _kind(pf) == LINKED)
+
+	# Where the linked switches stand that he has not used yet, while the phase waits for one.
+	func switches_left() -> Array:
+		if current < 0 or not _callbacks().any(func(cb): return _by_switch(cb) and not _had(cb)):
+			return []
+		return switches.keys().filter(func(k): return not switches[k] and markers.has(k)).map(func(k): return markers[k].position)
+
+	# The way back to the uses, while a linked switch is left that he has not used; {} if none.
+	func _back() -> Dictionary:
+		if switches.values().count(true) == 0 or switches.values().count(false) == 0:
+			return {}
+		for cs in phases[current].get("arCallbackSets", []):
+			for l in cs.get("ptLink", []):
+				for to in phases.get(int(l.dwDestinationPhaseUID), {}).get("arCallbackSets", []):
+					if to.get("arCallbacks", []).any(_by_switch):
+						return cs
+		return {}
 
 	# The set to go on by: the linked one whose phase is nearest the end, and nearer than this one; {} if none.
 	func _ahead() -> Dictionary:
@@ -1024,7 +1070,9 @@ class Side extends "res://viewer/quest_runner.gd":
 		if flags & Chains.ENDS:
 			sets = ph.get("arCallbackSets", [])
 		else:
-			var cs := _ahead()
+			var cs := _back()
+			if cs.is_empty():
+				cs = _ahead()
 			if not cs.is_empty():
 				sets = [cs]
 		var asks: Array = sets.filter(func(cs): return cs.arCallbacks.any(func(cb): return _type(cb) == 36 and not _had(cb)))

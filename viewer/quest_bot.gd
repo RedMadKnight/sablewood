@@ -608,6 +608,15 @@ func _goal(hero, r) -> Dictionary:
 			var foe = _asked_foe(hero, r, cb)      # before the levers and doors that lead on to no phase
 			if foe != null:
 				return {"at": (foe.node as Node3D).position, "actor": null, "why": "%d: %d" % [type, int(foe.actor)]}
+	if r.has_method("switches_left"):      # a small quest's linked switches: the nearest he has not used
+		var left: Array = r.switches_left()
+		left.sort_custom(func(a, b): return (a as Vector3).distance_squared_to(hero.position) < (b as Vector3).distance_squared_to(hero.position))
+		if not left.is_empty():
+			var thing = null
+			for a in (hero.ambient.actors if hero.ambient != null else []):
+				if is_instance_valid(a.get("node")) and (a.node as Node3D).position.distance_to(left[0]) <= 1.0 and hero.ambient.usable(a, hero.talk_spots):
+					thing = a
+			return {"at": left[0], "actor": thing, "why": "a linked switch", "use": true}
 	if r.target != Vector3.INF:
 		# a shut door right there is used first, as a player would click it (the way out of the Temple of the Primes)
 		var shut = null
