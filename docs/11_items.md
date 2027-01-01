@@ -320,4 +320,6 @@ From the data alone, only 1174 = `Affix_Value_1` and 1175 = `Affix_Value_2` pair
 - OURS: the cube's recipe panel stands inside the window at its right edge (the game's anchor is outside it), the result stays `vendors.cube_summary_seconds`, a recipe that cannot be paid is fainter (`vendors.cube_short_alpha`), and the thing is chosen before the recipe.
 - Not drawn: the particles of the cube's effects, the tutorial button's page.
 
+**Where the cube stands.** Of all 69,437 marker sets one holds its actor (2330743): `Skov_Temis (Town_Temis_Base)` (2125791), at (2576.0, -472.7, 31.5) of the common world, 6.6 m from the town's stash. Its `snoPhasingVisibilityCondition` shows it once the quest `QST_Skov_Skartara_07` (2167400) is done (HYPOTHESIS: `eState` 3 is done). The layer `Town_Temis_HoradricCube` with the same condition is empty. One can walk up to it from the town's shops (`viewer/checks/check_cube_place.tscn`).
+
 **Not read:** `bShowLockedRecipe`, `gbidRecipeFamily`, `tSigilTierRange`, `arDungeonTuningEffects`, `snoTributeItem`, and of group 116 `unk_901b272`.
