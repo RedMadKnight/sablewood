@@ -1035,7 +1035,7 @@ func _setup_things() -> void:
 			inventory.extra = [given] if not given.is_empty() else []
 			# what the things worn and the nodes give in the fight (stats.gd wear), and the hero's life with it
 			inventory.fight = fight.stats   # the panel's numbers are the fight's
-			fight.stats.wear(inventory.worn_things() + inventory.extra, inventory.core_owns(), class_sno)
+			fight.stats.wear(inventory.worn_things() + inventory.extra, inventory.core_owns(), class_sno, int(hero.level), int(inventory.weapon().get("type", 0)))
 			fight.stats.hold(inventory.weapon(), inventory.equipped.values())
 			fight.runes.wear(inventory.rune_words(), fight)   # the words of his runes (rune_words.gd)
 			fight.worn_changed()

@@ -19,6 +19,7 @@ const REASONS := {
 	"cooldown": ["InCooldown"],
 	"charges": ["NotEnoughCharges", "InCooldown"],
 	"weapon": ["ItemRequirements"],
+	"target": ["InvalidTarget"],
 	"potion": ["OutOfPotions"],
 	"money": ["InsufficientFunds"],
 	"locked": ["ObjectLocked"],

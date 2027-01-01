@@ -13,6 +13,9 @@
 #   PowerDefinition.tMovementPowerData.aFacingAngleThreshold; arFacingWindows[] {nFrameStart, nFrameEnd, flMaxYawSpeed degrees/s}.
 # HYPOTHESIS: the run goes at its full speed with an error of facing within the first tolerance and at its least past the whole of it, the
 #   turning the other way round; it sprints while its foe is so far as tDynamicSprintDistances tells.
+# HYPOTHESIS: flDynamicAccelerationSpeed (0 to 15) is how many m/s it gains a second, from the least of its tDynamicRunSpeeds on; 0: at once (the
+#   goblin runs off at 0, the heavy spitter of 0.5 to 5 m/s has 1). flDynamicDecelerationSpeed and -Distance are not used: they are of the
+#   end of a way, and one that fights is at its foe before its way ends.
 # HYPOTHESIS: a blow begins once the error of facing is within aFacingAngleThreshold; in a window of 0 degrees/s it turns at
 #   flDefaultAttackTurnSpeed (of 995 powers with a window most have 0), and outside the windows not at all.
 # HYPOTHESIS: of AI_Backpedal's numbers (2, 1) the first is how many metres; of the circles' (6, 10, 9, 25) the first two are from
@@ -21,6 +24,7 @@
 extends RefCounted
 
 const Depends = preload("res://viewer/depends.gd")
+const PowerFields = preload("res://viewer/power_fields.gd")
 const Rules = preload("res://viewer/rules.gd")
 const States = preload("res://viewer/states.gd")
 
@@ -58,7 +62,8 @@ static func _row(storage, gbid) -> Dictionary:
 	var out := {}
 	if r is Dictionary and r.get("tDynamicRunSpeeds") is Array:
 		out = {"within": _pair(r, "tDynamicFacingTolerances"), "turn": _pair(r, "tDynamicTurnSpeeds"), "run": _pair(r, "tDynamicRunSpeeds"),
-			"sprint_from": _pair(r, "tDynamicSprintDistances"), "sprint": float(r.get("flDynamicSprintSpeed", 0.0)), "sprint_turn": float(r.get("flDynamicSprintTurnSpeed", 0.0))}
+			"sprint_from": _pair(r, "tDynamicSprintDistances"), "sprint": float(r.get("flDynamicSprintSpeed", 0.0)), "sprint_turn": float(r.get("flDynamicSprintTurnSpeed", 0.0)),
+			"gathers": float(r.get("flDynamicAccelerationSpeed", 0.0))}
 	_rows_lock.lock()
 	_rows[gbid] = out
 	_rows_lock.unlock()
@@ -208,6 +213,13 @@ static func windows(p: Dictionary, fps: float) -> Array:
 	return out
 
 
+## How it comes near for this blow (power_fields.gd approach), with the movement table's row it names: "move".
+static func comes_of(c, p: Dictionary) -> Dictionary:
+	var out := PowerFields.approach(p)
+	out["move"] = _row(c.storage, out.row) if out.row != "" else {}
+	return out
+
+
 static func faces_within(p: Dictionary) -> float:
 	var m = p.get("tMovementPowerData")
 	var v := float(m.get("aFacingAngleThreshold", 0.0)) if m is Dictionary else 0.0
@@ -228,7 +240,8 @@ static func slots(m: Dictionary) -> Array:
 	if float(w.turn) > 0.0 and float(w.turn) < Rules.num("fight.way_turn_seen", 3.2):      # OURS: a quick one's turn is over before its clip is seen
 		out.append([TURN_LEFT, "AnimKey_Neutral_TurnLeft"])
 		out.append([TURN_RIGHT, "AnimKey_Neutral_TurnRight"])
-	if not (w.move as Dictionary).is_empty() and (w.move.sprint_from as Vector2).x < Rules.num("fight.aggro", 12.0) * 2.0:
+	var sprints: bool = (m.get("attacks", []) as Array).any(func(at): return int((at.get("comes", {}) as Dictionary).get("rate", -1)) == PowerFields.SPRINT)
+	if sprints or not (w.move as Dictionary).is_empty() and (w.move.sprint_from as Vector2).x < Rules.num("fight.aggro", 12.0) * 2.0:
 		out.append([SPRINT, "AnimKey_Sprint"])
 	for k in [[TAUNT, w.taunt], [NOTICE, w.notice]] + (w.evades as Array).map(func(e): return [e.slot, e]):
 		if not (k[1] as Dictionary).is_empty():
@@ -274,7 +287,7 @@ func ready(c, a: Dictionary, m: Dictionary, atk: Dictionary, at: Vector3, dt: fl
 	var from := yaw(node)
 	var to := at - node.position
 	var off := angle_difference(from, atan2(to.y, to.x))
-	if absf(off) <= float(atk.faces_within) or float(w.turn) <= 0.0:
+	if absf(off) <= float(atk.faces_within) or float(w.turn) <= 0.0 or Vector2(to.x, to.y).length() > float((atk.get("comes", {}) as Dictionary).get("faces_from", INF)):
 		return true
 	turn(a, from, to, float(w.turn), dt)
 	var clip := TURN_LEFT if off > 0.0 else TURN_RIGHT
@@ -291,8 +304,9 @@ static func turns_in_blow(a: Dictionary, f: Dictionary, m: Dictionary, atk: Dict
 
 
 ## One step of the run along its path: its speed by its table, its body turning as fast as it can. `times`: what states and boons make of it.
-static func run(c, a: Dictionary, f: Dictionary, m: Dictionary, gap: float, times: float, dt: float) -> void:
+static func run(c, a: Dictionary, f: Dictionary, m: Dictionary, gap: float, times: float, dt: float, atk := {}) -> void:
 	var w: Dictionary = m.get("ways", {})
+	var comes: Dictionary = atk.get("comes", {}) if Rules.flag("fight.way_by_blow", true) else {}
 	var speed := float(m.run) if float(m.run) > 0.0 else float(f.was_speed)
 	var clip := "run" if _has(a, "run") else "walk"
 	if w.is_empty() or not Rules.flag("fight.ways", true):
@@ -301,7 +315,8 @@ static func run(c, a: Dictionary, f: Dictionary, m: Dictionary, gap: float, time
 		c.ambient._play(a, clip)
 		return
 	var turns := float(w.run_turn)
-	var move: Dictionary = w.move
+	var move: Dictionary = comes.get("move", {}) if not (comes.get("move", {}) as Dictionary).is_empty() else w.move
+	var rate := int(comes.get("rate", -1))
 	if not move.is_empty():
 		var off := float(f.get("off", 0.0))
 		var k := clampf((off - (move.within as Vector2).x) / maxf(1e-3, (move.within as Vector2).y - (move.within as Vector2).x), 0.0, 1.0)
@@ -313,7 +328,17 @@ static func run(c, a: Dictionary, f: Dictionary, m: Dictionary, gap: float, time
 				clip = SPRINT
 		elif (move.run as Vector2).y > 0.0:
 			speed = lerpf((move.run as Vector2).y, (move.run as Vector2).x, k)
-	a.speed = speed * times
+	# the blow's own rate: how it comes for this one
+	if rate == PowerFields.WALK and float(m.walk) > 0.0 or comes.get("key", "") == "AnimKey_Walk":
+		speed = float(m.walk) if float(m.walk) > 0.0 else speed
+		clip = "walk"
+	elif (rate == PowerFields.SPRINT or comes.get("key", "") == "AnimKey_Sprint") and maxf(float(m.sprint), float(move.get("sprint", 0.0))) > 0.0:
+		speed = maxf(speed, float(m.sprint) if float(m.sprint) > 0.0 else float(move.sprint))
+		clip = SPRINT if _has(a, SPRINT) else clip
+	if float(move.get("gathers", 0.0)) > 0.0 and Rules.flag("fight.way_gathers", true):      # (combat.gd takes "pace" away where it stands or strikes)
+		speed = minf(speed, float(f.get("pace", maxf((move.run as Vector2).x, float(m.walk)))) + float(move.gathers) * dt)
+		f["pace"] = speed
+	a.speed = speed * float(comes.get("times", 1.0)) * times
 	var node: Node3D = a.node
 	var was := node.position
 	var from := yaw(node)

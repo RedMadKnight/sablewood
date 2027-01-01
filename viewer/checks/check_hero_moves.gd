@@ -188,6 +188,10 @@ func _ready() -> void:
 				continue
 			use["level"] = 0
 			use["costs"] = []
+			if use.get("needs_foe", false):      # (bRequiresActorTarget)
+				hero.skills = [use]
+				_say(hero.skill_block(0) == "target", "%s is refused with nobody in reach (%.1f m, its way %s m)" % [use.name, float(use.reach), (use.move as Dictionary).get("range", 0.0)])
+				use["needs_foe"] = false
 			phased += 1
 			for i in use.phased.clips:
 				heard += (use.phased.clips[i].sounds as Array).size()

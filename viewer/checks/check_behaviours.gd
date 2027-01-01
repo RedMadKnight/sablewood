@@ -216,7 +216,7 @@ func _ready() -> void:
 	if not v.is_empty():
 		m = c.monster(int(v.actor))
 		var many: Array = (m.attacks as Array).filter(func(x): return x.has("others"))
-		print("check: vampire_caster_phys clips by chance %s" % [many.map(func(x): return [x.name, x.slot, x.others.map(func(o): return [o[0], o[1].slot, o[1].steps.map(func(q): return q.permutation), o[1].clip_length])])])
+		print("check: vampire_caster_phys clips by chance %s" % [many.map(func(x): return [x.name, x.slot, x.others.map(func(o): return [o[0]] + ([o[1].slot, o[1].steps.map(func(q): return q.permutation), o[1].clip_length] if not o[1].is_empty() else ["its plain clip"]))])])
 		if not many.is_empty():
 			var plays := {}
 			_seen(v, 90.0, func():

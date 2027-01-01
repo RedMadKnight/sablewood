@@ -81,9 +81,7 @@ func setup(p_storage, node: Node3D, clips: Dictionary, start: Vector3, p_camera,
 			if k == "evade":
 				take_evade(clip)
 			if k == "run":
-				var v: Vector3 = clip.get("velocity", Vector3.ZERO)
-				if v.length() > 0.1:
-					speed = v.length()
+				_runs_as((clip.get("velocity", Vector3.ZERO) as Vector3).length())
 		player.add_animation_library("", lib)
 		_play("idle")
 	_follow()
@@ -266,7 +264,10 @@ var paragon_experience := 0
 # found, the reach counted from the two bodies, and a miss still playing the swing.
 const HIT_AT := 0.4
 const NO_CLIP_TIME := 0.5
-var basic_attack := {}
+var basic_attack := {}:
+	set(v):
+		basic_attack = v
+		_runs_as(speed)
 var combat = null        # combat.gd, set by the scene: the blow's damage and what the one hit does
 var attacking := 0.0     # s left of the swing
 var _hit_in := -1.0      # s until the hit lands (< 0: none pending)
@@ -403,14 +404,21 @@ func set_clips(clips: Dictionary) -> void:
 		if k == "evade":
 			take_evade(clips[k])
 		if k == "run":
-			var v: Vector3 = clips[k].get("velocity", Vector3.ZERO)
-			if v.length() > 0.1:
-				speed = v.length()
+			_runs_as((clips[k].get("velocity", Vector3.ZERO) as Vector3).length())
 	if clips.has(now) and lib.has_animation(now):
 		if now in ["idle", "run", "stunned"]:
 			player.play(now)
 		else:
 			_play("run" if moving else "idle")
+
+
+# How fast he runs: as his class's record says (stats.gd basic_attack "runs"), else as the clip goes (`clip`, 0: it says nothing).
+func _runs_as(clip: float) -> void:
+	var told := float(basic_attack.get("runs", 0.0)) if Rules.flag("hero.speed_from_class", true) else 0.0
+	if told > 0.1:
+		speed = told
+	elif clip > 0.1:
+		speed = clip
 
 
 # Clips leave his player. Godot 4.7.2 crashes when one goes that it is still blending from (its list of blends keeps a bare
@@ -475,9 +483,17 @@ func skill_block(slot := 0) -> String:
 		return "resource"
 	if _kept_from(bar_use(slot)):
 		return "held"
+	if bar_use(slot).get("needs_foe", false) and not _foe_for(bar_use(slot)):
+		return "target"
 	if not controlled or ambient == null or attacking > 0.0 or evade_busy() or not _crossing.is_empty():
 		return "busy"
 	return ""
+
+
+# One that asks for somebody to be used on (bRequiresActorTarget: a companion's bite, the strike out of the shadow). OURS: the nearest
+# within its reach counts, as attack() takes him, or within the way it carries the hero.
+func _foe_for(use: Dictionary) -> bool:
+	return ambient == null or not ambient.has_method("target_near") or not (ambient.target_near(position, maxf(float(use.get("reach", 1.0)), float((use.get("move", {}) as Dictionary).get("range", 0.0))) + radius, combat.barred if combat != null else Callable()) as Dictionary).is_empty()
 
 
 # Whether a control keeps him from this skill: what the skill's own record says of each kind (states.gd words_of). OURS, for one
