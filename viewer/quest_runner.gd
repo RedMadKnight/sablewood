@@ -2472,7 +2472,7 @@ func _post(type: int, params: Dictionary) -> void:
 				# events is one, up to what they need, or without end with the flag 1.
 				var sum := _sum_of(cb)
 				if not sum.is_empty() and (int(cb.get("dwFlags", 0)) & 1 or int(counts[int(cb.dwUID)]) <= int(cb.get("nNeeded", 1))):
-					counts[int(sum.dwUID)] = int(counts.get(int(sum.dwUID), 0)) + 1
+					counts[int(sum.dwUID)] = int(counts.get(int(sum.dwUID), 0)) + worth(cb, sum, phases[current])
 					asked = asked or storage.callback_watched(quest_id, int(sum.dwUID))
 	if type in USES and markers.has(params.get("marker", "")):
 		_open_doors_of.call_deferred(String(params.marker))
@@ -2561,6 +2561,25 @@ func _open_doors_of(mk: String) -> void:
 		var k := "%d:%d" % [set_id, id]
 		if markers.has(k) and amb.open_door_at(markers[k].position):
 			print("quest: %s is in its place, the door at %s opens" % [String(markers[mk].name), (markers[k].position as Vector3).snapped(Vector3.ONE * 0.1)])
+
+
+## How much one event of `cb` adds to the counter `sum` (event 42) it feeds. No record says it. OURS: one; but where the
+## counter's own set asks for some number of the same fallen beside it (2264776 phase 227: a bar of 1000, and 5 gates of the
+## morlu, the group of one of those that feed it), so many of them fill it.
+static func worth(cb: Dictionary, sum: Dictionary, phase: Dictionary) -> int:
+	var mine: Dictionary = cb.get("tScriptMessageMap", {})
+	if int(mine.get("eEventType", -1)) != 0:
+		return 1
+	for cs in phase.get("arCallbackSets", []):
+		var all: Array = cs.get("arCallbacks", [])
+		if not all.any(func(c): return int(c.get("dwUID", -1)) == int(sum.get("dwUID", -2))):
+			continue
+		for c in all:
+			var its: Dictionary = c.get("tScriptMessageMap", {})
+			var need := int(c.get("nNeeded", 1))
+			if need > 1 and int(its.get("eEventType", -1)) == 0 and str(its.get("arEventFilters")) == str(mine.get("arEventFilters")):
+				return maxi(1, ceili(float(sum.get("nNeeded", 1)) / need))
+	return 1
 
 
 # The event 42 callback of the phase that counts this one's events, or {}.

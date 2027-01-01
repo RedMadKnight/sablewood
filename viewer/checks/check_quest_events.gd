@@ -460,6 +460,13 @@ func _ranges() -> void:
 	for i in 4:
 		_tick(p[0])
 	ok(had.call(three, p[0]) == 1, "one of three counts once")
+	var gate := {"dwUID": 231, "dwFlags": 15, "nNeeded": 1, "tScriptMessageMap": {"eEventType": 0, "arEventFilters": [{"gbid": "0x2e67e506"}]}}
+	var other := {"dwUID": 232, "dwFlags": 15, "nNeeded": 1, "tScriptMessageMap": {"eEventType": 0, "arEventFilters": [{"gbid": "0x6627ce88"}]}}
+	var bar := {"dwUID": 229, "nNeeded": 1000, "tScriptMessageMap": {"eEventType": 42}}
+	var five := gate.merged({"dwUID": 274, "dwFlags": 0, "nNeeded": 5}, true)
+	var siege := {"arCallbackSets": [{"arCallbacks": [bar, five]}, {"arCallbacks": [gate, other]}]}
+	var R = load("res://viewer/quest_runner.gd")
+	ok(R.worth(gate, bar, siege) == 200 and R.worth(other, bar, siege) == 1, "five gates fill the bar of 1000, the others add one each")
 	all[1].life = 50.0
 	_tick(p[0])
 	all[2].life = 0.0
