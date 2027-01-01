@@ -4,6 +4,7 @@ extends Node
 # Parts of the save: "tutorials", "collections", "renown" (the hero's), "tutorials_seen", "achievements" and "rewards" (the account's).
 
 const Events = preload("res://viewer/player_events.gd")
+const InventoryLook = preload("res://viewer/inventory_look.gd")
 const Tutorials = preload("res://viewer/tutorials.gd")
 const DungeonKeys = preload("res://viewer/dungeon_keys.gd")
 const UiDungeonAffixes = preload("res://viewer/ui_dungeon_affixes.gd")
@@ -46,6 +47,7 @@ var regions: UiRenown = null
 var journal = null              # ui_journal.gd
 var _renown_waits := []           # deeds told before its records were read: [what, facts]
 var _fogs := {}                   # level area -> its fog of war
+var _sheathed := false             # his weapons are put away for the emote
 var _emote_left := 0.0            # s till the hero stands again as he did
 var _emotes_read := {}            # emote -> its clip
 var keys := DungeonKeys.new()     # the dungeons' keys and affixes
@@ -293,16 +295,18 @@ func play_emote(id: int) -> void:
 	var fight = view.combat
 	Game.run_soon(self, func():
 			var use: Dictionary = fight.hero_skill(actor, int(collections.emotes[id].power))
-			return Game.storage.animation_clip(int(use.anim), app) if int(use.get("anim", -1)) > 0 else {},
+			return [Game.storage.animation_clip(int(use.anim), app), bool(use.get("sheath", false))] if int(use.get("anim", -1)) > 0 else [{}, false],
 		func(clip):
-			if clip is Dictionary and not (clip as Dictionary).is_empty():
+			if clip is Array and clip[0] is Dictionary and not (clip[0] as Dictionary).is_empty():
 				_emotes_read[id] = clip
 				_gesture(clip)
 			else:
 				print("emote: %d %s has no clip for this hero" % [id, collections.emotes[id].name]))
 
 
-func _gesture(clip: Dictionary) -> void:
+# `read`: [the clip, whether the weapons are put away for it (PowerDefinition.bForceSheath)].
+func _gesture(read: Array) -> void:
+	var clip: Dictionary = read[0]
 	var hero = play.view.get("hero") if play.view != null else null
 	if hero == null or not is_instance_valid(hero) or hero.player == null or hero.moving or hero._stands != "idle":
 		return
@@ -310,6 +314,9 @@ func _gesture(clip: Dictionary) -> void:
 	if hero.player.has_animation("emote"):
 		_emote_left = hero.player.get_animation("emote").length
 		hero.stand_as("emote", false)
+		if read[1] and hero.model is Node3D and not bool(hero.model.get_meta("held_sheathed", false)):
+			_sheathed = true
+			InventoryLook.sheathe(hero.model, true)
 
 
 # The character panel's own way to the profile (PlayerProfile_Button), and its marks of what was not looked at (pips.gd).
@@ -339,6 +346,10 @@ func _process(dt: float) -> void:
 		_emote_left = 0.0
 	elif _emote_left <= 0.0 or hero.moving or hero.attacking > 0.0:
 		_emote_left = 0.0
+		if _sheathed:
+			_sheathed = false
+			if hero.model is Node3D and is_instance_valid(hero.model):
+				InventoryLook.sheathe(hero.model, false)
 		if hero._stands == "emote":
 			hero.stand_as("idle", false)
 

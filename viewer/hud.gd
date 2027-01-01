@@ -477,6 +477,7 @@ func _build_resource() -> void:
 const SKILL_SLOTS := ["SkillButton1", "SkillButton2", "SkillButton3", "SkillButton4"]
 var _skill_dimmed := {}    # slot -> the last skill_block answer shown
 var _skill_icons := {}     # slot (-1: the basic attack) -> TextureRect
+var _skill_icons_off := {}      # slot -> [its picture, the record's for when it cannot be used (null: none)]
 var _skills_shown = null   # the hero's skills the icons were made for
 func _skill_icon(button: String, tex: Texture2D) -> TextureRect:
 	if tex == null:
@@ -559,14 +560,19 @@ func _skills_tick(hero) -> void:
 		var handles := [int(hero.basic_attack.get("icon", 0)) if "basic_attack" in hero else 0]
 		for i in mini(SKILL_SLOTS.size(), hero.skills.size()):
 			handles.append(int(hero.skills[i].get("icon", 0)))
+		var off_handles := [0] + (hero.skills as Array).slice(0, handles.size() - 1).map(func(s): return int(s.get("icon_off", 0)))
+		var two := {}
 		_on_worker(func():
 			var out := []
 			for h in handles:
 				out.append(bar.image(int(h)) if int(h) != 0 else null)
+			for i in range(1, handles.size()):
+				two[i - 1] = [out[i], bar.image(int(off_handles[i])) if int(off_handles[i]) != 0 and off_handles[i] != handles[i] else null]
 			return out,
 			func(texs):
 				if bar_root == null or not is_instance_valid(bar_root) or not (texs is Array):
 					return
+				_skill_icons_off = two
 				var shown := 0
 				for i in range(1, (texs as Array).size()):
 					var t := _skill_icon(SKILL_SLOTS[i - 1], texs[i])
@@ -582,9 +588,14 @@ func _skills_tick(hero) -> void:
 		if i >= 0 and is_instance_valid(_skill_icons[i]):
 			var why: String = hero.skill_block(i)
 			var t := _skill_icons[i] as TextureRect
-			var off := why in ["level", "weapon", "cooldown", "resource"]
+			var off := why in ["level", "weapon", "cooldown", "resource", "target"]
+			# the record's own picture of a skill that cannot be used (PowerDefinition.hIconInactive); OURS, for one without: dimmed
+			var two: Array = _skill_icons_off.get(i, [null, null])
+			var other: bool = two[0] != null and two[1] != null and Rules.flag("hud.skill_inactive_icon", true)
+			if other and t.texture != two[1 if off else 0]:
+				t.texture = two[1 if off else 0]
 			# self_modulate: the picture alone is dimmed, the seconds over it stay bright
-			t.self_modulate = Color(dim, dim, dim) if off else Color.WHITE
+			t.self_modulate = Color(dim, dim, dim) if off and not other else Color.WHITE
 			var left = t.get_node_or_null("cooldown_left")
 			if left is Label:
 				var s := float(hero.skill_waits.get(i, 0.0)) if "skill_waits" in hero else 0.0

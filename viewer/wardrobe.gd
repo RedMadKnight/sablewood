@@ -16,7 +16,7 @@
 #   World Preview_Scene (2063867)               the room: its scene's Game layer has the spot
 #       (the marker of the actor MrHardpoint) and nested marker sets Wardrobe_Cameras_<class>;
 #       the class record (PlayerClassDefinition) names its cameras there: szWardrobeCameraName
-#       (the whole hero), szWardrobeHeadCameraName (the bust: the appearance tab), ...
+#       (the whole hero), szWardrobeHeadCameraName (the bust: the appearance tab), one for each slot (CAMERAS)
 #   What can be worn: native wardrobe(actor) (five armour lists), wardrobe_gear(actor) (main hand,
 #       off hand, back), mount_gear() (mounts, their armour, trophies, pets), dyes(); the looks of
 #       the appearance tab: hero_custom.gd's lists (hair styles, facial hair, hair colours, ...).
@@ -81,6 +81,10 @@ const CATEGORIES := [
 	{"node": "Stable_Slot_Category_Mount", "list": STABLE_TEXTS, "label": "MountItem", "slots": ["mount", "mount_armour", "mount_trophy"]},
 ]
 const ARMOUR := ["helm", "chest", "gloves", "legs", "boots"]      # native wardrobe()'s order
+# The class record's camera of each slot (PlayerClassDefinition): the wheel goes nearer to the one of the slot that is open.
+const CAMERAS := {"body": "szWardrobeCameraName", "head": "szWardrobeHeadCameraName", "helm": "szWardrobeHeadCameraName", "chest": "szWardrobeTorsoCameraName",
+	"gloves": "szWardrobeHandsCameraName", "legs": "szWardrobeLegsCameraName", "boots": "szWardrobeFeetCameraName", "main": "szWardrobeMainHandCameraName",
+	"off": "szWardrobeOffHandCameraName", "back": "szWardrobeCosmeticBackCameraName"}
 const GEAR := ["main", "off", "back"]                             # native wardrobe_gear()'s order
 const MOUNT := ["mount", "mount_armour", "mount_trophy", "pet"]   # native mount_gear()'s order
 const GEAR_HARDPOINTS := [["hp_rightweapon", "hp_righthand"], ["hp_leftweapon", "hp_lefthand"], ["hp_chestback", "hp_chest"]]
@@ -612,7 +616,9 @@ func _read_room() -> Dictionary:
 							types.append({"camera": int(e.get("szBaseCamera", 0)), "shift": f.origin, "turn": f.basis.get_rotation_quaternion()})
 				out.preview = {"mount_angle": float(g[0].get("flMountAngle", 0.0)), "types": types}
 	var cls := _json(class_sno)
-	var want := {"body": int(cls.get("szWardrobeCameraName", 0)), "head": int(cls.get("szWardrobeHeadCameraName", 0))}
+	var want := {}
+	for k in CAMERAS:
+		want[k] = int(cls.get(CAMERAS[k], 0))
 	var wrec := _json(PREVIEW_WORLD)
 	for sd in wrec.get("ptServerData", []):
 		for ch in (sd.get("ptSceneChunks", []) if sd is Dictionary else []):
@@ -1441,7 +1447,7 @@ func _pick_lights() -> void:
 
 
 # The model on the room's spot, turned as the player turned it, and the room's camera: the
-# class's wardrobe camera, towards its head camera by `zoom`; for a mount (OURS: no record names
+# class's wardrobe camera, towards its head camera (or the open slot's) by `zoom`; for a mount (OURS: no record names
 # its camera) the wardrobe camera moved back along its own line until the mount fits.
 func _aim() -> void:
 	if world == null or holder == null or not cameras.has("body"):
@@ -1458,7 +1464,7 @@ func _aim() -> void:
 	holder.transform = Transform3D(Basis(Vector3(0, 0, 1), face + yaw + turn), spot) * Transform3D(world.transform.basis.inverse(), Vector3.ZERO)
 	var cam: Array = c.duplicate()
 	if tab != 1 and cameras.has("head") and zoom > 0.0:
-		var h: Array = cameras.head
+		var h: Array = cameras.get(slot, cameras.head)      # (the open slot's own)
 		var qa := Quaternion(c[3], c[4], c[5], c[6]).normalized()
 		var qb := Quaternion(h[3], h[4], h[5], h[6]).normalized()
 		var q := qa.slerp(qb, zoom)

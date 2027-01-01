@@ -16,6 +16,7 @@ extends RefCounted
 const DungeonAffixes = preload("res://viewer/dungeon_affixes.gd")
 const Rules = preload("res://viewer/rules.gd")
 const HitLooks = preload("res://viewer/hit_looks.gd")
+const PowerFields = preload("res://viewer/power_fields.gd")
 const Controls = preload("res://viewer/controls.gd")
 const Reading = preload("res://viewer/reading.gd")
 const Globals = preload("res://viewer/globals.gd")
@@ -435,7 +436,7 @@ func hit_damage(basic: Dictionary, level: int, roll := 0.5, state := {}) -> floa
 	var i := int(basic.get("class_scalar", 0))
 	var k := float(cs[i]) if i >= 0 and i < cs.size() else 1.0
 	var v := float(basic.get("variance", 0.0))
-	if v <= 0.0:
+	if v <= 0.0 and not basic.get("own_spread", false):
 		v = damage_variance
 	return float(basic.get("scalar", 1.0)) * float(basic.get("points_times", 1.0)) * weapon_damage(level) * k * (1.0 + v * (2.0 * clampf(roll, 0.0, 1.0) - 1.0)) * damage_factor(basic, level, state) * DungeonAffixes.harm(int(basic.get("damage_type", 0)), bool(basic.get("dot", false))) \
 		* (1.0 + (float(state_numbers.vulnerable) if _is(state, "vulnerable") else 0.0))      # flVulnerableDamageBonus, a factor of its own
@@ -484,7 +485,12 @@ const CORE_NAMES := ["Strength", "Intelligence", "Willpower", "Dexterity"]   # e
 # values, params}]}, as the paragon nodes' sum), `own` core numbers and the class SNO. To be called
 # when any of them changes. A line without `params` is taken as one without a parameter. A thing may have
 # {powers: [SNO]} besides (paragon.gd worn()); an affix with a power of its own is known by its `sno`.
-func wear(things: Array, own := {}, class_sno := -1) -> void:
+const ClassWays = preload("res://viewer/class_ways.gd")
+func wear(things: Array, own := {}, class_sno := -1, level := 0, weapon := 0) -> void:
+	if class_sno > 0 and level > 0:      # what his class gives him (class_ways.gd)
+		var of_class := ClassWays.powers(_class_record(class_sno), level, weapon)
+		if not of_class.is_empty():
+			things = things + [{"affixes": [], "powers": of_class}]
 	var counts := Rules.flag("fight.gear_counts", true)
 	var lines := PowerLines.worn(PowerLines.lines(storage), things) if counts and not things.is_empty() and Rules.flag("fight.powers_count", true) else []
 	told = lines.filter(func(l): return not l.has("on"))
@@ -499,6 +505,21 @@ func wear(things: Array, own := {}, class_sno := -1) -> void:
 	if not b.is_empty():
 		core_main = b.name
 		core_scalar = b.scalar
+
+
+static var _class_records := {}   # class SNO -> its record
+func _class_record(class_sno: int) -> Dictionary:
+	_lock.lock()
+	var had = _class_records.get(class_sno)
+	_lock.unlock()
+	if had == null:
+		var r = JSON.parse_string(storage.record_json(class_sno))
+		had = r if r is Dictionary else {}
+		if r is Dictionary:
+			_lock.lock()
+			_class_records[class_sno] = r
+			_lock.unlock()
+	return had
 
 
 static var _benefits := {}   # class SNO -> {name, scalar}
@@ -1094,7 +1115,10 @@ func basic_attack(actor: int) -> Dictionary:
 	var c := class_of(actor)
 	if c.is_empty() or not (c.record.get("snoDefaultBasicAttack") is Dictionary):
 		return {}
-	return power_use(actor, int(c.record.snoDefaultBasicAttack.get("sno", -1)), 1)
+	var out := power_use(actor, int(c.record.snoDefaultBasicAttack.get("sno", -1)), 1)
+	# how fast the class runs, m/s: 4.5 on all, which the run clips of six of the eight have too (the druid's and the spiritborn's have none)
+	out["runs"] = float(c.record.get("flAttributesRunSpeed", 0.0))
+	return out
 
 
 # The PlayerClass (group 74) whose snoActorMale or snoActorFemale is `actor`:
@@ -1258,6 +1282,13 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 	var out := {"icon": int(p.get("hIconNormal", 0)), "power": sno, "rank_key": read_by, "actor": actor, "name": String(storage.sno_info(sno).get("name", "")), "rank": rank, "scalar": 1.0, "reach": 1.0, "impact": -1, "ranged": false,
 		"damage_type": damage_type_of(p), "female": bool(c.female), "class_scalar": 0, "variance": 0.0, "cast": -1, "class": int(c.id),
 		"cooldown": 0.0, "charges": 0, "recharge": 0.0, "costs": [], "learned": int(p.get("bMustBeLearned", 0)) != 0}
+	var pictures := PowerFields.icons(p, mods.get(sno, {}))
+	out.icon = pictures[0]
+	out["icon_off"] = pictures[1]
+	out["sheath"] = int(p.get("bForceSheath", 0)) != 0
+	out["needs_foe"] = int(p.get("bRequiresActorTarget", 0)) != 0
+	var whose := int(p.snoClassRequirement.get("sno", -1)) if p.get("snoClassRequirement") is Dictionary else -1
+	out["others_class"] = whose > 0 and whose != int(c.id)
 	out["tags"] = _tags_of(p)
 	out["remap"] = SkillRemaps.remap(p, int(out.damage_type), out.tags)
 	out["needs"] = int(p.snoSkillRequirement.get("sno", -1)) if p.get("snoSkillRequirement") is Dictionary else -1
@@ -1286,9 +1317,11 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 				out.impact = int(pl[k].get("sno", -1))
 		out["hit"] = HitLooks.of_payload(pl)
 		out.class_scalar = int(pl.get("eClassBaseDamageScalar", 0))
-		var dv = value.call(pl, "tDamageVariance")
-		if dv != null:
+		var dv := PowerFields.spread(pl, func(text): return _bare_value(p, text, rank))
+		if dv >= 0.0:
 			out.variance = dv
+			out["own_spread"] = true
+		out["sounds"] = PowerFields.sounds(p, pl)
 		break
 	var r = formula_value(p, String(p.tAttackRadius.get("formula", "")), 0, rank) if p.get("tAttackRadius") is Dictionary else null
 	if r != null:
@@ -1340,6 +1373,8 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 			if every != null:
 				(out.gives as Array).back()["every"] = maxi(1, int(every))
 	out["lays"] = _lays_of(p, PowerLines.lays(storage).get(sno, []), rank)
+	# (a payload's bApplyVulnerableDebuff is not taken here: 41 of the heroes' skills have it, nearly all on a payload of an upgrade,
+	# whose text says so; the blow of Paladin_Purify would leave it without the upgrade bought)
 	var says := _said_of(p, PowerLines.own(storage).get(sno, {}), rank)
 	out["own"] = _own_of(p, says.lines, rank)
 	var sets_off: Dictionary = says.get("triggers", {})

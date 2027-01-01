@@ -42,7 +42,9 @@
 #     death_effects does); the other filters (arWeaponItemTypes, arMonsterArchetypes,
 #     arActorVariantTypes) are not applied: an item with any of them set is left out.
 #   - the hero's eWeaponHitsound is the held weapon's (item_sound.gd sets hero_hit_sound from the
-#     main hand's item actor), else his actor's; PowerDefinition.eHitSound / onHitSounds are not read.
+#     main hand's item actor), else his actor's; what the blow's power says of its noise (eHitSound, onHitSounds,
+#     bPlayNormalHitSound: power_fields.gd sounds) is heard instead of it or beside it. OURS
+#     (sound.blow_by_power). HYPOTHESIS: for a blow, sno3PEnemy is a monster's on the hero.
 #   - loudness by distance from the hero: a line to nothing at SoundDefinition.flMaxRange.
 # NOT DONE: TriggerConditions' other conditions (impact, material, player count), tHardpointLink
 # (the actor's position is used), SoundDefinition.snoStopSound.
@@ -52,6 +54,7 @@ const Steps = preload("res://viewer/frame_steps.gd")
 const Rules = preload("res://viewer/rules.gd")
 
 const EffectEnds = preload("res://viewer/effect_ends.gd")
+const PowerFields = preload("res://viewer/power_fields.gd")
 const Stats = preload("res://viewer/stats.gd")
 const WwiseMusic = preload("res://viewer/wwise_music.gd")   # storage_busy()
 const SOUND_GROUP := 40          # SoundDefinition records
@@ -456,6 +459,13 @@ func _took(actor: int, d: Dictionary, seen: Dictionary, how: String) -> void:
 			var s := event_sound(d, e, actor == hero_actor, -1)
 			if s > 0:
 				sounds[s] = true
+	# its blows' own noises (combat.gd, when it is a foe already read)
+	if combat != null and actor != hero_actor and combat.get("_monsters") is Dictionary and combat._monsters.has(actor):
+		for at in combat._monsters[actor].get("attacks", []):
+			for one in [at] + at.get("later", []):
+				var its := PowerFields.own_sound(one.get("sounds", {}), false, true)
+				if its > 0:
+					sounds[its] = true
 	# those of an actor within hearing go before the others waiting
 	warm(sounds.keys(), bool(seen.near))
 	if report:
@@ -596,7 +606,7 @@ func _work(_dt: float) -> void:
 			_hit_seen = at
 			var t = ambient.get("last_hit")
 			if t is Dictionary and int(t.get("actor", -1)) > 0:
-				_blow(int(t.actor), hero_actor, true, (t.node as Node3D).position if t.get("node") != null and is_instance_valid(t.node) else hero.position)
+				_blow(int(t.actor), hero_actor, true, (t.node as Node3D).position if t.get("node") != null and is_instance_valid(t.node) else hero.position, t.get("blow_sounds", {}))
 
 
 # One actor's clip against its events: those passed since the last frame are played.
@@ -687,13 +697,19 @@ func _silence(s: Dictionary, dead: bool) -> void:
 	s.erase("rings")
 
 
-func _hero_hurt(_damage: float, by: Dictionary) -> void:
+func _hero_hurt(_damage: float, by: Dictionary) -> void:      # (by.blow_sounds: power_fields.gd sounds)
 	if int(by.get("actor", -1)) > 0 and hero != null and is_instance_valid(hero):
-		_blow(hero_actor, int(by.actor), false, hero.position)
+		_blow(hero_actor, int(by.actor), false, hero.position, by.get("blow_sounds", {}))
 
 
 # A blow landed on `target` by `hitter` (both ActorDefinition); `own`: the hero's blow.
-func _blow(target: int, hitter: int, own: bool, at: Vector3) -> void:
+# `said`: what the blow's power says of its noise: one of its own, a row of the table beside the weapon's or instead of it.
+func _blow(target: int, hitter: int, own: bool, at: Vector3, said := {}) -> void:
+	if not Rules.flag("sound.blow_by_power", true):
+		said = {}
+	var its := PowerFields.own_sound(said, own, not own)
+	if its > 0:
+		_play(its, at, "blow of %d on %d, the power's own" % [hitter, target])
 	var t := data_of(target)
 	var h := data_of(hitter)
 	if t.is_empty() or h.is_empty():
@@ -701,6 +717,12 @@ func _blow(target: int, hitter: int, own: bool, at: Vector3) -> void:
 	if own and hero_hit_sound > 0:
 		h = h.duplicate()
 		h.hit_sound = hero_hit_sound   # the weapon held, not the bare actor's
+	if int(said.get("row", 0)) > 0:
+		var other := hit_sound(t, h.merged({"hit_sound": int(said.row)}, true), own)
+		if other > 0:
+			_play(other, at, "blow of %d on %d (the power's hit sound %d)" % [hitter, target, int(said.row)])
+	if not said.get("normal", true):
+		return
 	var sound := hit_sound(t, h, own)
 	if sound > 0:
 		_play(sound, at, "blow of %d on %d (weapon hit sound %d)" % [hitter, target, int(h.hit_sound)])

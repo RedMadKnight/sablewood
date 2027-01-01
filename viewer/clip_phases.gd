@@ -20,25 +20,64 @@ static func _free(ph: Dictionary, holds := Callable()) -> Array:
 		or holds.is_valid() and (j.arConditions as Array).all(holds)))
 
 
-## The phases a power may begin with by chance: [[phase, chance from 0 to 1]], in the record's order, each asked once those before it
-## failed (ptPhaseInitialization's jumps with nothing but PowerConditionOnChance). `value`: Callable(formula) -> its number or null.
-static func drawn(power: Dictionary, value: Callable) -> Array:
+## The phases a power may begin with, by its own conditions: [[phase, [condition]]] in the record's order, each asked once those before it
+## failed; one without a condition ends the list (it is what chain() begins with). One with a condition not judged here is left out.
+## A condition (judged by holds_now): ["chance", 0..1] | ["near", m, inverse] (PowerConditionDistanceToTarget.flDistance) | ["side", the middle,
+## the tolerance, inverse] in rad (Type_1eae776: unk_1058a07, aTolerance) | ["foe", inverse] (PowerConditionHasActorTarget).
+## The phases named "left" stand at +0.79, +0.70, +1.57 and "right" at the same below 0, "center" at 0: to the left is above 0, as a model turns.
+static func choices(power: Dictionary, value: Callable) -> Array:
 	var out := []
 	var begins = power.get("ptPhaseInitialization")
 	if begins is Array and not begins.is_empty() and begins[0] is Dictionary:
 		for j in begins[0].get("arPhaseJumps", []):
-			var why = j.get("arConditions") if j is Dictionary else null
-			if not (why is Array) or why.is_empty():
+			if not (j is Dictionary):
+				continue
+			var why: Array = j.arConditions if j.get("arConditions") is Array else []
+			if why.is_empty():
 				break
-			if why.size() == 1 and why[0] is Dictionary and String(why[0].get("__type", "")) == "PowerConditionOnChance":
-				var v = value.call(String((why[0].get("tChance", {}) as Dictionary).get("formula", "")))
-				if v != null and float(v) > 0.0:
-					out.append([int(j.get("tPhaseToJumpTo", 0)), 1.0 - float(v) if int(why[0].get("bInverse", 0)) != 0 else float(v)])
+			var all := why.map(func(c): return _condition(c, value) if c is Dictionary else [])
+			if all.all(func(c): return not (c as Array).is_empty()):
+				out.append([int(j.get("tPhaseToJumpTo", 0)), all])
 	return out
 
 
+static func _condition(c: Dictionary, value: Callable) -> Array:
+	var inverse := int(c.get("bInverse", 0)) != 0
+	match String(c.get("__type", "")):
+		"PowerConditionOnChance":
+			var v = value.call(String((c.get("tChance", {}) as Dictionary).get("formula", "")))
+			return ["chance", 1.0 - float(v) if inverse else float(v)] if v != null else []
+		"PowerConditionDistanceToTarget":
+			return ["near", float(c.get("flDistance", 0.0)), inverse]
+		"PowerConditionHasActorTarget":
+			return ["foe", inverse]
+		"Type_1eae776":
+			return ["side", float(c.get("unk_1058a07", 0.0)), float(c.get("aTolerance", 0.0)), inverse]
+	return []
+
+
+## Whether the conditions hold now: `gap` m to the foe (OURS: between the bodies, as a reach is counted), `off` rad he stands to the left of
+## the way it faces, `draw`: Callable() -> 0..1.
+static func holds_now(conditions: Array, gap: float, off: float, draw: Callable) -> bool:
+	for c in conditions:
+		match String(c[0]):
+			"chance":
+				if float(draw.call()) >= float(c[1]):
+					return false
+			"near":
+				if (gap <= float(c[1])) == bool(c[2]):
+					return false
+			"side":
+				if (absf(angle_difference(float(c[1]), off)) <= float(c[2])) == bool(c[3]):
+					return false
+			"foe":
+				if bool(c[1]):
+					return false
+	return true
+
+
 ## The phases in the order they are played: [{"phase", "permutation", "loop", "seconds"}], [] for a clip without any of them.
-## `from`: the phase it begins with (drawn, below), 0 for the record's.
+## `from`: the phase it begins with (choices, above), 0 for the record's.
 ## `lengths`: seconds of each permutation; `loop_seconds`: OURS, above; below 0: one round of its clip.
 static func chain(power: Dictionary, permutations: Array, lengths: Array, loop_seconds: float, holds := Callable(), from := 0) -> Array:
 	var phases := {}
