@@ -12,6 +12,7 @@ extends Node3D
 
 const Steps = preload("res://viewer/frame_steps.gd")
 const Rules = preload("res://viewer/rules.gd")
+const Globals = preload("res://viewer/globals.gd")
 const Controls = preload("res://viewer/controls.gd")
 signal arrived
 signal stopped_by(a: Dictionary)   # his way ended at a closed door or a thing that breaks (quest_bot.gd: what the player would click)
@@ -232,7 +233,7 @@ func _use_if_near() -> bool:
 		return false
 	var o := _place_of(a)
 	var reach: float = ambient.interact_distance(a) if ambient != null and ambient.has_method("interact_distance") else float(a.radius) + radius + INTERACT_REACH
-	if Vector2(position.x - o.x, position.y - o.y).length() > reach or absf(position.z - o.z) > 2.5:
+	if Vector2(position.x - o.x, position.y - o.y).length() > reach or absf(position.z - o.z) > (float(ambient.interact_height(a)) if ambient != null and ambient.has_method("interact_height") else 2.5):
 		return false
 	interact_with = null
 	_drop_way()
@@ -519,6 +520,8 @@ func act(action: String, pad := false) -> bool:
 				return false
 			if not skill(slot):
 				var why := skill_block(slot)
+				if _keep_press(slot, why):
+					return true
 				print("hero: bar slot %d not used (%s)" % [slot, why])
 				if why == "resource" and resource >= float(skill_cost(slot).least):
 					why = "second"
@@ -604,6 +607,36 @@ func _pad_primary() -> void:
 	if not _strike_if_near() and attack_target != null and attacking <= 0.0:
 		_chasing = true
 		_chase_in = 0.0
+
+
+# A skill asked for while he strikes or is held is kept a while and done once he is free: GlobalData.
+# flPlayerPowerCacheTimeoutNormal, ...Interrupt and ...SamePower are all 1 s, ...CrowdControlled 0.2 s. HYPOTHESIS: Interrupt
+# and SamePower tell of what he was doing (the same number, so nothing turns on it). The last one asked for counts.
+var _kept_skill := -1
+var _kept_for := 0.0
+
+func _keep_press(slot: int, why: String) -> bool:
+	if why not in ["busy", "held"] or down:
+		return false
+	_kept_skill = slot
+	_kept_for = Globals.num(storage, "flPlayerPowerCacheTimeoutCrowdControlled" if why == "held" else "flPlayerPowerCacheTimeoutNormal", 0.2 if why == "held" else 1.0)
+	return _kept_for > 0.0
+
+
+# Every frame, before what else he does.
+func _kept_press(dt: float) -> void:
+	if _kept_skill < 0:
+		return
+	if down:
+		_kept_skill = -1
+		return
+	_kept_for -= dt
+	var why := skill_block(_kept_skill)
+	if why == "" or _kept_for <= 0.0 or why not in ["busy", "held"]:
+		var slot := _kept_skill
+		_kept_skill = -1
+		if why == "" and _kept_for > 0.0:
+			skill(slot)
 
 
 # Every frame: a button of the pad kept down asks again once he is free.
@@ -1603,6 +1636,7 @@ func _work(dt: float) -> void:
 		give_resource((resource_regen if combat != null else Rules.num("fight.resource_regen", 0.0)) * dt)
 	if second_max > 0.0 and not down:
 		second = clampf(second + second_regen * dt, 0.0, second_max)
+	_kept_press(dt)
 	if _crossing_tick(dt):
 		return
 	if _evade_process(dt):

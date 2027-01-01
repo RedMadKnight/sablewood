@@ -36,6 +36,7 @@ signal buffs_changed
 signal waypoint_found(level_area: int)
 
 const Rules = preload("res://viewer/rules.gd")
+const Globals = preload("res://viewer/globals.gd")
 const Records = preload("res://viewer/records.gd")
 const Gates = preload("res://viewer/world_gates.gd")
 const Reading = preload("res://viewer/reading.gd")
@@ -236,8 +237,8 @@ static func facts_of(st, actor: int, texts := {}) -> Dictionary:
 		return {"kind": ""}
 	var f := {"kind": kind, "number": int(rec.get("eActorGizmoType", -1))}
 	# flOperationRadius is counted from the body's edge: Healing_Well_Basic has 0.4 with a body of 0.5 (wcylBounds.wdRadius)
-	# no one stands within. Most chests have 0: then OURS, as ambient.gd GIZMO_REACH.
-	f["reach"] = float(_dict(rec.get("wcylBounds")).get("wdRadius", 0.0)) + maxf(float(g.get("flOperationRadius", 0.0)), Rules.num("devices.reach", 1.2))
+	# no one stands within. None is used from nearer than GlobalData.flGizmoMinOperationRadius, 1 m (most chests have 0).
+	f["reach"] = float(_dict(rec.get("wcylBounds")).get("wdRadius", 0.0)) + maxf(float(g.get("flOperationRadius", 0.0)), Globals.num(st, "flGizmoMinOperationRadius", 1.0))
 	f["use_if"] = _sno(_dict(g.get("tConditionData")).get("snoGizmoCondition"))
 	f["disabled"] = int(g.get("fGizmoStartsDisabled", 0)) != 0
 	f["use_time"] = float(g.get("flGizmoUseTime", 0.0))
@@ -465,7 +466,7 @@ func handles(a: Dictionary) -> bool:
 
 ## How near he uses it, centre to centre.
 func reach(a: Dictionary) -> float:
-	return float(facts(int(a.get("actor", -1))).get("reach", Rules.num("devices.reach", 1.2)))
+	return float(facts(int(a.get("actor", -1))).get("reach", 1.0))
 
 
 ## The marker it stands by; {} when its set was not read.

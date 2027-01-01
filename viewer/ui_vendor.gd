@@ -2007,9 +2007,9 @@ func _dress_tabs() -> void:
 	var st: Dictionary = UiStash.named_style(storage, UiStash.BUTTONS, TAB_STYLE)
 	var colors := {"font_color": "rgbaForeground", "font_hover_color": "rgbaForegroundHighlight", "font_disabled_color": "rgbaForegroundDisabled"}
 	for e in _service_buttons:
-		var b: Button = e.button
-		if not is_instance_valid(b):
+		if not is_instance_valid(e.button):      # (asked before it is given a type: a freed one may not be)
 			continue
+		var b: Button = e.button
 		var chosen: bool = not _service.is_empty() and e.service == _service
 		var plates := {
 			"normal": "snoBtnTiledStyleSelectedNormal" if chosen else "snoBtnTiledStyleNormal",

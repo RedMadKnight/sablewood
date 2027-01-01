@@ -65,6 +65,8 @@ var _bubble_at = null        # Node3D or Vector3 (scene space)
 var _bubble_left := 0.0
 var _log: VBoxContainer
 var _log_age := 0.0          # s since the last line
+var _log_stays := 20.0
+var _log_fades := 2.0
 var _says := "{s1}: {s2}"
 var _style := {}             # from the dialog: sizes and colours
 
@@ -79,6 +81,9 @@ func setup(p_view, ui) -> bool:
 	_dialog = UiDialog.new(Game.storage, ui)
 	_dialog.templates_by_hash = true
 	_dialog.centre_by_left = true
+	var g: Dictionary = UiDialog.ui_globals(Game.storage)
+	_log_stays = float(g.get("flChatMessageTimeUntilFade", _log_stays))
+	_log_fades = float(g.get("flChatMessageFadeDuration", _log_fades))
 	var built: Control = _dialog.build(PANEL)
 	var src_name := _first(built, "subtitle_speakername") as Label
 	var src_text := _first(built, "subtitle_speakertext") as Label
@@ -380,11 +385,11 @@ func say(kind: int, who: String, text: String, at = null) -> void:
 
 func _process(dt: float) -> void:
 	if _log != null:
-		# OURS (rules talks.log_stays, talks.log_fades): the log goes when nothing new has been said for a while, and
-		# comes back whole with the next line
+		# the log goes when nothing new has been said for GlobalUIData.flChatMessageTimeUntilFade (20 s), in
+		# flChatMessageFadeDuration (2 s), and comes back whole with the next line. HYPOTHESIS: the talk's log is the chat's
 		_log_age += dt
-		var stays := Rules.num("talks.log_stays", 20.0)
-		_log.modulate.a = 1.0 if stays <= 0.0 else clampf(1.0 - (_log_age - stays) / maxf(Rules.num("talks.log_fades", 2.0), 0.01), 0.0, 1.0)
+		var stays := _log_stays
+		_log.modulate.a = 1.0 if stays <= 0.0 else clampf(1.0 - (_log_age - stays) / maxf(_log_fades, 0.01), 0.0, 1.0)
 		_log.visible = not panel_open and not log_covered and _log.modulate.a > 0.0
 		_place_log()
 	# OURS (rule "talks.hide_under_window"; the windows' records give no layer): while a screen

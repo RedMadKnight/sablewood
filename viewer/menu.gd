@@ -208,6 +208,7 @@ const SPLASH_VFX_TUNE := {"X2_Splash_Parallax_VFX_Clouds": {"dist_evolve": 0.0}}
 const LOADING_DIALOG := 394611
 const LOADING_HIDDEN := ["Loading_StaticImageContainer", "Vignette", "Actor_HoradricSymbol", "Loading_Progress"]
 const LoadingPictures = preload("res://viewer/loading_pictures.gd")
+const Globals = preload("res://viewer/globals.gd")
 const LOADING_FX_PICTURE := 2105201   # 2DUI_LoadingScreen_Rivergate: the picture loading_fx.gdshader fits
 
 
@@ -1525,7 +1526,7 @@ func hsel_shown() -> bool:
 
 # The start's logo: the login dialog's logo alone, on black. (LoadingScreen_D4Logo, 367035, has
 # no image of its own: its logo comes with a storyboard we do not play.)
-# ours (rules menu.boot_min_ms, loading.min_ms): the logo stands at least this long, and the
+# ours (rule menu.boot_min_ms; the loading screen GlobalPortalData.tInitialLoadingInfo.flLoopMinDuration, 3 s): the logo stands at least this long, and the
 # loading screen before the character select
 
 
@@ -1723,7 +1724,7 @@ func _show_loading() -> void:
 			done = done and hero_cache.has(k)
 		for sc in _wait_scenes:
 			done = done and backdrop_worlds.has(sc)
-		if (done and Time.get_ticks_msec() - t0 >= Rules.whole("loading.min_ms", 3000)) or screen != "heroes":
+		if (done and Time.get_ticks_msec() - t0 >= Globals.loop_seconds(Game.storage, "tInitialLoadingInfo", 3.0) * 1000.0) or screen != "heroes":
 			break
 		await get_tree().create_timer(0.3).timeout
 	print("menu: heroes shown, %d ms after the loading screen came (%d ms since the start)" % [Time.get_ticks_msec() - t0, Time.get_ticks_msec()])

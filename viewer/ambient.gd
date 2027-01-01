@@ -12,6 +12,7 @@ const DungeonAffixes = preload("res://viewer/dungeon_affixes.gd")
 const ClipAnim = preload("res://viewer/clip_anim.gd")
 const Ragdoll = preload("res://viewer/ragdoll.gd")
 const Rules = preload("res://viewer/rules.gd")
+const Globals = preload("res://viewer/globals.gd")
 const PoseFollowerScript = preload("res://viewer/pose_follower.gd")
 const OneSkeleton = preload("res://viewer/one_skeleton.gd")
 const ClothModifierScript = preload("res://viewer/cloth_modifier.gd")
@@ -441,9 +442,9 @@ func operate(a: Dictionary) -> bool:
 
 # How near the hero uses an actor (centre to centre): a person's flNPCInteractDistance
 # (ActorDefinition.ptNPCData / ptMonsterData; 2.5 m on Oswen and Vani). A gizmo has none (a door's
-# flOperationRadius is 0): ours, GIZMO_REACH from its body to his (without his own the clue of 1478572, phase 79, was out of
+# flOperationRadius is 0): GIZMO_REACH, GlobalData.flGizmoMinOperationRadius, from its body to his (without his own the clue of 1478572, phase 79, was out of
 # reach by 7 cm where the ground ends before it).
-const GIZMO_REACH := 1.2
+const GIZMO_REACH := 1.0
 const SPOT_NEAR := 0.3
 var devices = null       # devices.gd (the play scene sets it)
 var ground = null        # ground_loot.gd: what kills left (the play scene sets it)
@@ -461,6 +462,13 @@ func interact_distance(a: Dictionary) -> float:
 	var d := float(f.reach)
 	# (a place of use, set_spot_things, has no body of its own: that of the actor it is for)
 	return d if d > 0.0 else (maxf(float(f.radius), 0.0) if a.has("spot") or f.has("off") else float(a.radius)) + GIZMO_REACH + _his_radius()
+
+
+# How much higher or lower than he it may stand: GlobalData.flNPCInteractHeight (5 m) for a person,
+# flGizmoMaxHeightOperationDistance (4 m) for anything else.
+func interact_height(a: Dictionary) -> float:
+	var person: bool = not a.has("traversal") and not a.has("spot") and bool(_facts(int(a.get("actor", -1))).get("npc", false))
+	return Globals.num(storage, "flNPCInteractHeight", 5.0) if person else Globals.num(storage, "flGizmoMaxHeightOperationDistance", 4.0)
 
 
 # Where an actor is used: at its marker, or where its body stands when that lies beside it (ActorDefinition.wcylBounds.wpBase:
@@ -612,13 +620,13 @@ func focus(p: Vector3, spots: Array) -> Dictionary:
 		var o := place_of(a)
 		var d := Vector2(p.x - o.x, p.y - o.y).length()
 		# (what he can be used for is asked last: of the 48 near the hero in Caldeum it took 7 ms a frame)
-		if d < best_d and absf(p.z - o.z) <= 2.5 and d <= interact_distance(a) and usable(a, spots):
+		if d < best_d and absf(p.z - o.z) <= interact_height(a) and d <= interact_distance(a) and usable(a, spots):
 			best_d = d
 			best = a
 	for a in extra_things():
 		var o: Vector3 = (a.node as Node3D).position
 		var d := Vector2(p.x - o.x, p.y - o.y).length()
-		if d <= interact_distance(a) and absf(p.z - o.z) <= 2.5 and d < best_d and usable(a, spots):
+		if d <= interact_distance(a) and absf(p.z - o.z) <= interact_height(a) and d < best_d and usable(a, spots):
 			best_d = d
 			best = a
 	return best if not best.is_empty() else traversal_near(p)
@@ -723,7 +731,7 @@ func traversal_near(p: Vector3) -> Dictionary:
 	for a in traversal.gizmos(self) if traversal != null else []:
 		var o: Vector3 = (a.node as Node3D).position
 		var d := Vector2(p.x - o.x, p.y - o.y).length()
-		if d <= interact_distance(a) and absf(p.z - o.z) <= 2.5 and d < best_d:
+		if d <= interact_distance(a) and absf(p.z - o.z) <= interact_height(a) and d < best_d:
 			best_d = d
 			best = a
 	return best

@@ -8,12 +8,14 @@
 #       "consumes {SF_50} of your Overpower stacks to deal [..x%] increased damage", "Fortifies you for [..%] of your Maximum Life".
 # HYPOTHESIS: a new stack begins the time of all anew (one buff holds them); "grants Resolve" without a number is one; one that takes direct damage
 #   to lose has no time of its own; Fortify holds no more than his whole life.
-# OURS: fight.fortify_heals, how fast Fortify heals (the text: "drained to heal you over time").
+# How fast Fortify heals (the text: "drained to heal you over time"): GlobalData.flFortifiedHealthDrainPerSecondMin 0.01 to
+#   ...Max 0.1 of his whole life a second. HYPOTHESIS: the more he holds the faster, the most at a whole life held.
 # NOT COUNTED: Shadowform, Volatility, Demonform; the least and the greatest number raised; sentences that wait for what is not told here (a freeze, a
 #   block, an evade through a foe); the upgrades' other words: new shapes of a skill, sizes, more missiles.
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
+const Globals = preload("res://viewer/globals.gd")
 const SkillCalls = preload("res://viewer/skill_calls.gd")
 const FORTIFY := "fortify"
 
@@ -304,6 +306,11 @@ func _give(c, g: Dictionary) -> void:
 			_fortify(c, float(g.v))
 
 
+## The share of his whole life Fortify gives back a second while `held` (a share of it too) is his.
+static func fortify_drain(st, held: float) -> float:
+	return lerpf(Globals.num(st, "flFortifiedHealthDrainPerSecondMin", 0.01), Globals.num(st, "flFortifiedHealthDrainPerSecondMax", 0.1), clampf(held, 0.0, 1.0))
+
+
 func _fortify(c, share: float) -> void:
 	fort = minf(float(c.hero.life_max), fort + share * float(c.hero.life_max))
 
@@ -344,6 +351,6 @@ func tick(c, dt: float) -> void:
 						_give(c, g)
 	_bar = now
 	if fort > 0.0 and "life" in c.hero and float(c.hero.life) > 0.0 and float(c.hero.life) < float(c.hero.life_max):
-		var heals := minf(minf(fort, float(c.hero.life_max) * Rules.num("fight.fortify_heals", 0.05) * dt), float(c.hero.life_max) - float(c.hero.life))
+		var heals := minf(minf(fort, float(c.hero.life_max) * fortify_drain(c.stats.storage, fort / maxf(float(c.hero.life_max), 1.0)) * dt), float(c.hero.life_max) - float(c.hero.life))
 		fort -= heals
 		c.hero.life = float(c.hero.life) + heals

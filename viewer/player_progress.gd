@@ -20,6 +20,7 @@ const Renown = preload("res://viewer/renown.gd")
 const UiRenown = preload("res://viewer/ui_renown.gd")
 const Ledger = preload("res://viewer/quest_ledger.gd")
 const UiNotice = preload("res://viewer/ui_notice.gd")
+const UiDialog = preload("res://viewer/ui_dialog.gd")
 const MainTabs = preload("res://viewer/ui_main_tabs.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const SaveGame = preload("res://viewer/save_game.gd")
@@ -487,7 +488,41 @@ func _notice(head: String, text: String) -> void:
 		notice.say(head, text)
 
 
+# What a level opens: GlobalUIData.arLevelUpNotificationData {nLevel, snoCondition, hDisplayedString: the hash of a label of
+# the string list LevelUpNotification (1245495)}. The game's own frame for it was not found among the dialogs: it stands
+# as the other notices do, under the level's own words (HeroSelect 477790 "Level").
+const LEVEL_TEXTS := 1245495
+const MENU_TEXTS := 477790
+const Reading = preload("res://viewer/reading.gd")
+func level_notes(level: int) -> Array[String]:
+	var out: Array[String] = []
+	var texts := {}
+	for e in UiDialog.ui_globals(Game.storage).get("arLevelUpNotificationData", []):
+		if int(e.get("nLevel", 0)) != level:
+			continue
+		var c := Tutorials._sno(e.get("snoCondition"))
+		if c > 0 and not tutorials.holds.call(c):
+			continue
+		if texts.is_empty():
+			var all: Dictionary = Game.storage.texts(LEVEL_TEXTS)
+			for label in all:
+				texts[GameText.token_hash(String(label))] = String(all[label])
+		var t := GameText.plain(String(texts.get(int(e.get("hDisplayedString", 0)) & 0xFFFFFFFF, "")))
+		if t != "":
+			out.append(t)
+	return out
+
+
+func _tell_level(level: int) -> void:
+	while not Reading.may():
+		await get_tree().process_frame
+	for t in level_notes(level):
+		_notice(GameText.plain(String(Game.storage.text(MENU_TEXTS, "Level")).replace("{s1}", str(level))), t)
+
+
 func _heard(what: String, facts: Dictionary) -> void:
+	if what == "level":
+		_tell_level(int(facts.level))
 	_collect(what, facts)
 	_renown_hears(what, facts)
 	_count(what, facts)

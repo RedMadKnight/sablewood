@@ -177,11 +177,23 @@ const FILL_ROUNDS := 4                   # a bound of the layout loop: how many 
 # board's alone took as long to build as everything else)
 const NOT_BUILT := ["SkillTree_Expanded", "Paragon_Content", "Paragon_Expanded"]
 
-# Ours: the tree's look and handling.
-static var TREE_SCALE: float = Rules.num("panel.tree_scale", 0.11)
-static var TREE_ZOOM_STEP: float = Rules.num("panel.tree_zoom_step", 1.15)
-static var TREE_ZOOM_MIN: float = Rules.num("panel.tree_zoom_min", 0.05)
-static var TREE_ZOOM_MAX: float = Rules.num("panel.tree_zoom_max", 0.5)
+# The zoom of a tree is its record's (TREE_ZOOM, _zoom_props); these stand only for a record that has none.
+const TREE_SCALE := 0.11
+const TREE_ZOOM_STEP := 1.15
+const TREE_ZOOM_MIN := 0.05
+const TREE_ZOOM_MAX := 0.5
+# A skill tree style's zoom, the unnamed block with flZoomScaleMin, flZoomScaleMax and flMouseWheelZoomSpeed in it, in
+# the screen's pixels per pixel of a template. HYPOTHESIS: unk_92c785e is the zoom a tree opens with (0.6 of the class's
+# tree, between its least 0.52 and its most 1.25); a notch of the wheel changes the zoom by flMouseWheelZoomSpeed of it.
+const TREE_ZOOM := "unk_d9d97e4"
+const TREE_ZOOM_FIRST := "unk_92c785e"
+# A skill tree style's sounds: [the first rank, a further one, the last one]. HYPOTHESIS: a "talent" is what is not an
+# active skill (the sounds' own names: ..._Skill_Learn and ..._Skill_NonActive_Learn).
+const SKILL_SOUNDS := ["snoSkillLearnedSound", "snoSkillLearnedRankSound", "snoSkillLearnedMaxSound"]
+const TALENT_SOUNDS := ["snoTalentLearnedSound", "snoTalentLearnedRankSound", "snoTalentLearnedMaxSound"]
+const REFUND_SOUND := "snoNodeRefundSound"
+const REFUND_ALL_SOUND := "snoSellAllSound"
+const REFUSED_SOUND := "snoActionFailedSound"
 static var NODE_SKILL: float = Rules.num("panel.tree_node_skill", 60.0)
 static var NODE_SMALL: float = Rules.num("panel.tree_node_small", 34.0)
 static var NODE_HUB: float = Rules.num("panel.tree_node_hub", 110.0)
@@ -360,6 +372,13 @@ func _tree_records() -> Dictionary:
 		out["GATE"] = gw
 	var fields := kit.raw_fields(TREE_TEMPLATE, TREE_HOST, SKILL_TREE_DIALOG)
 	_line_props(fields, out)
+	_zoom_props(fields, out)
+	# the class's tree names no sounds: those of the game's general tree (GenericSkillTree), whose are called "SkillTree"
+	# with nobody's name. HYPOTHESIS
+	if (out.SOUNDS as Dictionary).is_empty():
+		var of := {}
+		_zoom_props(kit.raw_fields(GENERIC_TREE_TEMPLATE, TREE_HOST, GENERIC_TREE_DIALOG), of)
+		out["SOUNDS"] = of.SOUNDS
 	# the hub's pictures: Gate's children Unlock_BG (an open tier), Lock_BG (a closed one),
 	# CategoryIcon (inset by its nLeft and nTop in the Gate) and LockIcon
 	for pair in [["Unlock_BG", "GATE_OPEN"], ["Lock_BG", "GATE_LOCKED"], ["CategoryIcon", "GATE_ICON"], ["LockIcon", "GATE_LOCK"]]:
@@ -795,6 +814,7 @@ func _refund_all() -> void:
 		paragon.refund_all()
 	elif _bought():
 		skills.refund_all()
+		_tree_sound(REFUND_ALL_SOUND)
 
 
 # The button opens and closes the window of the skills for the bar (ui_skill_assign.gd), built
@@ -866,11 +886,25 @@ func _node_clicked(index: int, button: int) -> void:
 				tree.tell(index, String(skills.can_assign(int(n.power), slot)))
 		return
 	if button == MOUSE_BUTTON_LEFT:
-		if not skills.buy(id):
+		if skills.buy(id):
+			var rank := int(skills.rank_of(id))
+			var step := 2 if rank >= int(skills.max_rank(id)) and rank > 1 else (0 if rank <= 1 else 1)
+			_tree_sound((SKILL_SOUNDS if int(n.get("type", 0)) == 0 else TALENT_SOUNDS)[step])
+		else:
 			tree.tell(index, String(skills.can_buy(id)))
+			_tree_sound(REFUSED_SOUND)
 	elif button == MOUSE_BUTTON_RIGHT:
-		if not skills.refund(id):
+		if skills.refund(id):
+			_tree_sound(REFUND_SOUND)
+		else:
 			tree.tell(index, String(skills.can_refund(id)))
+			_tree_sound(REFUSED_SOUND)
+
+
+# A sound of the shown tree's own style.
+func _tree_sound(field: String) -> void:
+	var sounds: Dictionary = tree.look.get("SOUNDS", {}) if tree != null else {}
+	UiDialog.UiSound.play_sound(storage, int(sounds.get(field, 0)), field)
 
 
 # The level a tier's hub opens at is the node's dwNodeRequiredPlayerLevel: the hero's level
@@ -1441,6 +1475,7 @@ func _plan_look() -> Dictionary:
 			out["JOINT_LOCKED"] = joint.plain
 		print("panel page: plans' joint: side %s, grow %s, plates %s" % [str(joint.side), str(joint.get("grow", 1.0)), str(joint.keys())])
 	_line_props(fields, out)
+	_zoom_props(fields, out)
 	# the connectors' own pictures (snoTexPattern, repeated every flTextureRepeatLength): a plain
 	# one and a bought one, as thick as flThickness
 	# Measured: the plain pattern (1291642) is nearly black by itself (its solid rows, some 35-40%
@@ -1545,6 +1580,23 @@ static func _line_props(fields: Dictionary, out: Dictionary) -> void:
 			var th = PanelKit._plain(props.get("flThickness"))
 			if (th is float or th is int) and float(th) > 0.0:
 				out["LINE_THICK"] = float(th)
+
+
+# The zoom and the sounds of a skill tree's style (TREE_ZOOM, SKILL_SOUNDS): UNIT_MIN, UNIT_MAX, UNIT_FIRST, WHEEL and
+# SOUNDS of the tree view's look.
+static func _zoom_props(fields: Dictionary, out: Dictionary) -> void:
+	var z = fields.get(TREE_ZOOM)
+	if z is Dictionary:
+		for pair in [["flZoomScaleMin", "UNIT_MIN"], ["flZoomScaleMax", "UNIT_MAX"], [TREE_ZOOM_FIRST, "UNIT_FIRST"], ["flMouseWheelZoomSpeed", "WHEEL"]]:
+			var v = PanelKit._plain(z.get(pair[0]))
+			if (v is float or v is int) and float(v) > 0.0:
+				out[pair[1]] = float(v)
+	var sounds := {}
+	for k in SKILL_SOUNDS + TALENT_SOUNDS + [REFUND_SOUND, REFUND_ALL_SOUND, REFUSED_SOUND]:
+		var v = PanelKit._plain(fields.get(k))
+		if (v is float or v is int) and int(v) > 0:
+			sounds[k] = int(v)
+	out["SOUNDS"] = sounds
 
 
 # On the worker: the activities' trees (every skill kit of the tree type 1, in the order of
@@ -1744,6 +1796,7 @@ class TreeView extends Control:
 	var top_cover := 0.0                      # how much of the view's top another control lies over (the activities' status)
 	signal node_clicked(index: int, button: int)
 	var zoom := 0.11
+	var _least := INF                         # the zoom of a tree shown whole: the wheel goes back to it
 	var middle := Vector2.ZERO               # the tree's point at the view's middle
 	var _dragging := false
 	var _labels := {}                         # node index -> its rank label
@@ -1754,7 +1807,16 @@ class TreeView extends Control:
 		look = p_look
 		clip_contents = true
 		mouse_filter = Control.MOUSE_FILTER_STOP
-		zoom = look.TREE_SCALE
+		zoom = _first_zoom()
+
+	# A zoom of the record (a template's pixel on the screen) as this view's own (_unit turned about).
+	func _zoom_of(key: String, else_it: float) -> float:
+		if not look.has(key):
+			return else_it
+		return float(look[key]) * maxf(float(look.get("POSITION_SCALE", 0.25)), 0.001) / _tall().y
+
+	func _first_zoom() -> float:
+		return _zoom_of("UNIT_FIRST", look.TREE_SCALE)
 
 	func set_tree(p_nodes: Array, p_lines: Array, p_ranks: Dictionary) -> void:
 		nodes = p_nodes
@@ -1773,12 +1835,12 @@ class TreeView extends Control:
 		_make()
 		_arrange()
 
-	# OURS (the record gives the view no first place nor zoom): a class's
+	# OURS (the record gives the view no first place): a class's
 	# tree opens on its first tier: the first hub and what hangs on it up to the next hubs, in
-	# the middle of the view and no larger than the rule's zoom, smaller when the tier is wider
-	# than the view. The mouse then drags the tree and its wheel zooms.
+	# the middle of the view and no larger than the record's first zoom, smaller when the tier is wider
+	# than the view, down to the record's least. The mouse then drags the tree and its wheel zooms.
 	func _first_tier(first: int) -> void:
-		zoom = look.TREE_SCALE
+		zoom = _first_zoom()
 		if first < 0 or bool(look.get("WHOLE", false)) or size.x < 2.0 or size.y < 2.0:
 			return
 		var near := {}
@@ -1802,7 +1864,7 @@ class TreeView extends Control:
 		middle = box.get_center()
 		var room := size - Vector2(2.0, 2.0) * float(look.get("MARGIN", 0.0))
 		if box.size.x > 1.0 and box.size.y > 1.0 and room.x > 1.0 and room.y > 1.0:
-			zoom = clampf(minf(room.x / box.size.x, room.y / box.size.y), look.TREE_ZOOM_MIN, look.TREE_SCALE)
+			zoom = clampf(minf(room.x / box.size.x, room.y / box.size.y), minf(_zoom_of("UNIT_MIN", look.TREE_ZOOM_MIN), _first_zoom()), _first_zoom())
 		_opened = true
 
 	# A tree shown whole (the activities'): the middle of its nodes at the view's middle, zoomed
@@ -1823,6 +1885,7 @@ class TreeView extends Control:
 				side = maxf(side, float(v))
 			var per := _tall().y / maxf(float(look.get("POSITION_SCALE", 0.25)), 0.001)
 			zoom = minf(room.x / (box.size.x + side * per), room.y / (box.size.y * _tall().y + side * per))
+			_least = zoom
 
 	func set_ranks(p_ranks: Dictionary) -> void:
 		ranks = p_ranks
@@ -2071,8 +2134,9 @@ class TreeView extends Control:
 			if b.button_index == MOUSE_BUTTON_LEFT:
 				_dragging = b.pressed
 			elif b.pressed and b.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-				var step: float = look.TREE_ZOOM_STEP if b.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / look.TREE_ZOOM_STEP
-				zoom = clampf(zoom * step, look.TREE_ZOOM_MIN, look.TREE_ZOOM_MAX)
+				var by: float = 1.0 + float(look.WHEEL) if look.has("WHEEL") else float(look.TREE_ZOOM_STEP)
+				zoom = clampf(zoom * (by if b.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / by),
+					minf(_least, _zoom_of("UNIT_MIN", look.TREE_ZOOM_MIN)), _zoom_of("UNIT_MAX", look.TREE_ZOOM_MAX))
 				_arrange()
 				accept_event()
 		elif e is InputEventMouseMotion and _dragging:

@@ -1447,6 +1447,8 @@ func _place(c: Control, ctl: Dictionary, area: Vector2, origin := Vector2.ZERO) 
 		1: y = (area.y - h) / 2.0 + t - (0.0 if linked and h >= area.y and _encloses(c.get_parent()) else maxf(b, 0.0))
 		2: y = area.y - b - h
 	c.position = origin + Vector2(x, y)
+	if linked and c is Button and int(_num(s, "eResizeToFit")) == 0:
+		_hold_button(c, w, h)
 	c.size = Vector2(maxf(w, 0), maxf(h, 0))
 	if linked:
 		var turn := _num(s, "flRotation")
@@ -1457,6 +1459,29 @@ func _place(c: Control, ctl: Dictionary, area: Vector2, origin := Vector2.ZERO) 
 			_shrink(c, s)
 	_layout_children(c, s)
 	return c.size
+
+
+# A button with a size of its own in the record (eResizeToFit 0) keeps it: the engine's button grows with its text, its
+# picture and the margins of its plates. Only one that would grow is touched.
+func _hold_button(b: Button, w: float, h: float) -> void:
+	var least := b.get_combined_minimum_size()
+	if least.x <= w + 0.5 and least.y <= h + 0.5:
+		return
+	b.clip_text = true
+	b.expand_icon = b.icon != null
+	least = b.get_combined_minimum_size()
+	if least.x <= w + 0.5 and least.y <= h + 0.5:
+		return
+	for st in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		if not b.has_theme_stylebox_override(st):
+			continue
+		var sb := b.get_theme_stylebox(st)
+		for pair in [[SIDE_LEFT, SIDE_RIGHT, least.x - w], [SIDE_TOP, SIDE_BOTTOM, least.y - h]]:
+			var both := maxf(sb.get_margin(pair[0]), 0.0) + maxf(sb.get_margin(pair[1]), 0.0)
+			if float(pair[2]) > 0.0 and both > 0.0:
+				var keep := maxf(both - float(pair[2]), 0.0) / both
+				sb.set_content_margin(pair[0], maxf(sb.get_margin(pair[0]), 0.0) * keep)
+				sb.set_content_margin(pair[1], maxf(sb.get_margin(pair[1]), 0.0) * keep)
 
 
 # A text that does not fit its control gets a smaller font (bShrinkToFit, nFontSizeFallback; see `linked`).
@@ -2136,10 +2161,17 @@ func _button_linked_timed(s: Dictionary, name: String, type: String) -> Button:
 			pic.offset_right = w / 2.0 + float(ic.get("flButtonIconOffsetX", 0))
 			pic.offset_top = -h / 2.0 + float(ic.get("flButtonIconOffsetY", 0))
 			pic.offset_bottom = h / 2.0 + float(ic.get("flButtonIconOffsetY", 0))
-			var over: Texture2D = image(int(ic.get("hImageFrameIconMouseOver", 0)))
-			if over != null:
-				b.mouse_entered.connect(func(): pic.texture = over)
-				b.mouse_exited.connect(func(): pic.texture = tex)
+			# its look in each of the button's states; one the record leaves out is as the nearest it has
+			var face := func(fields: Array) -> Texture2D:
+				for f in fields:
+					var got: Texture2D = image(int(ic.get("hImageFrameIcon" + f, 0))) if int(ic.get("hImageFrameIcon" + f, 0)) != 0 else null
+					if got != null:
+						return got
+				return tex
+			var faces := {BaseButton.DRAW_NORMAL: tex, BaseButton.DRAW_HOVER: face.call(["MouseOver"]), BaseButton.DRAW_DISABLED: face.call(["Disable"]),
+				BaseButton.DRAW_PRESSED: face.call(["Selected"] if radio else ["Pressed"]),
+				BaseButton.DRAW_HOVER_PRESSED: face.call(["MouseOverSelected", "Selected"] if radio else ["Pressed"])}
+			b.draw.connect(func(): pic.texture = faces[b.get_draw_mode()])
 			b.add_child(pic)
 	if _num(s, "bButtonIsEnabled", 1) == 0:
 		b.disabled = true

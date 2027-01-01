@@ -4,9 +4,11 @@
 # 265074), 23 reasons for 16 heroes. Its root holds several versions, each with a dwWeight and one line set of the hero's own; one is
 # drawn by the weights and said by its voice (voice_lines.gd). HYPOTHESIS: which of our reasons is which of the game's
 # (REASONS), told by the names alone; that a version is drawn by its weight.
-# OURS: the pause between two (rule sound.refusal_pause), and that he keeps silent while somebody talks.
+# The pause between two: GlobalData.flPlayerErrorCooldownTime, 10 s (HYPOTHESIS: that it is of these words). OURS: that he
+#   keeps silent while somebody talks.
 extends Node
 const Rules = preload("res://viewer/rules.gd")
+const Globals = preload("res://viewer/globals.gd")
 const VoiceLines = preload("res://viewer/voice_lines.gd")
 const TALKS := 12
 
@@ -80,7 +82,7 @@ static func draw(from: Array, at: float) -> int:
 
 func say(why: String, tag: String, female: bool) -> void:
 	var now := Time.get_ticks_msec() / 1000.0
-	if storage == null or not REASONS.has(why) or not Rules.flag("sound.refusals", true) or now - _last < Rules.num("sound.refusal_pause", 3.0):
+	if storage == null or not REASONS.has(why) or not Rules.flag("sound.refusals", true) or now - _last < Globals.num(storage, "flPlayerErrorCooldownTime", 10.0):
 		return
 	if _voice != null and _voice.speaking() or busy.is_valid() and busy.call():
 		return
