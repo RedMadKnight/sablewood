@@ -6726,6 +6726,7 @@ const Pool = preload("res://viewer/pool.gd")
 const GroundClutter = preload("res://viewer/ground_clutter.gd")
 const Mounts = preload("res://viewer/mounts.gd")
 const Crowds = preload("res://viewer/crowds.gd")
+const FogVolumes = preload("res://viewer/fog_volumes.gd")
 # ours: how many times a read ahead waits a second for the worker
 var WARM_TRIES: int:
 	get: return Rules.whole("load.warm_tries", 20)
@@ -7392,6 +7393,11 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 		there.setup(q, tex_max if tex_max >= 0 else Game.scene_texture_size())
 		holder.add_child(there)
 		_by_condition(there, int(q.get("condition", -1)))
+	for f in layout.get("fogs", []):        # W12
+		var fog := FogVolumes.make(f)
+		if fog != null:
+			holder.add_child(fog)
+			_by_condition(fog, int(f.get("condition", -1)))
 	Game.prof("scene main: lights, effects, the rest", tq)
 	if c.has("index") and streaming:
 		_chunks[int(c.index)] = {"holder": holder, "layout": layout}

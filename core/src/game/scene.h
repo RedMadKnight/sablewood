@@ -180,6 +180,7 @@ struct SceneLight {
 	float exponent = 0;                    // pathLightFalloffExponent
 	float bias = 0;                        // pathFalloffBias, m
 	int32_t affects = 0;                   // eAffectsGeometry
+	float fog = 1;                         // flIntensityForFog: how strongly it lights fog (W12)
 	int32_t sno = -1;                      // the LightDefinition
 	// W7b. The curves that change, empty where one value stands: a key's time (0-1) and its value. By day (dwFlags bit 0x1000)
 	// the time is that of the day, from midnight; without the bit it is a share of `period` seconds, going round from
@@ -211,6 +212,24 @@ struct SceneCrowd {
 	std::array<float, 3> position{};
 	std::array<float, 4> rotation{0, 0, 0, 1};
 	float scale = 1;
+};
+
+// W12. A volume of fog (FogVolumeInstanceData): a marker's own (MarkerFogVolumeData), or a FogVolumeDefinition (group 76) an
+// effect adds. `scale` is half its size: Sanctuary_Eastern_Continent_S27_W09 has one of 48 x 48 m at (48, 48) of its 96 m.
+struct SceneFogVolume {
+	int32_t condition = -1;                // as SceneInstance.condition
+	int32_t sno = -1;                      // the FogVolumeDefinition
+	std::array<float, 3> position{};
+	std::array<float, 4> rotation{0, 0, 0, 1};
+	std::array<float, 3> scale{1, 1, 1};
+	int shape = 0;                         // eShape: 0 ball, 1 box
+	int hours = 0;                         // unk_56127ed: 0 always, 1 by day, 2 by night
+	int64_t flags = 0;                     // dwFogFlags, not understood
+	bool mask = false;                     // bUseMask: by a mask not read
+	float density = 1, height = 1, noise = 0, noise_uv = 1, noise_offset = 0, emissive = 0, scattering = 0.5f, absorption = 0.1f;
+	float flow_speed = 1, flow_power = 1, inner = 0.9f, direct = 1, wind = 1;
+	float unk_4d7c109 = 1, unk_29ac45 = 1;
+	std::vector<std::array<float, 4>> colors;   // pathHeightColor: height (0-1), r, g, b (0-1)
 };
 
 // W6r. A placed prop's own collision body (ActorDefinition.ptCollData[0]): a server prop (eType 4
@@ -297,6 +316,7 @@ struct SceneLayout {
 	std::vector<SceneLight> lights;
 	std::vector<SceneParticle> particles;
 	std::vector<SceneCrowd> crowds;
+	std::vector<SceneFogVolume> fogs;      // W12
 	std::vector<SceneSecret> secrets;
 	std::vector<SceneBlocker> blockers;    // W6r
 	std::vector<SceneFadeVolume> fade_volumes;   // W10

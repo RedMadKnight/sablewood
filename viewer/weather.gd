@@ -19,6 +19,7 @@ extends RefCounted
 const Surroundings = preload("res://viewer/surroundings.gd")
 const Vignette = preload("res://viewer/vignette.gd")
 const HeightFogShader = preload("res://viewer/height_fog.gdshader")
+const FogVolumes = preload("res://viewer/fog_volumes.gd")
 const Rules = preload("res://viewer/rules.gd")
 const DayGlow = preload("res://viewer/day_glow.gd")
 const Reading = preload("res://viewer/reading.gd")
@@ -405,6 +406,7 @@ static func apply(v, w: Dictionary, fogs: Dictionary) -> void:
 		# play's values are already in stops of the exposure (read)
 		v.set_particle_light(0.0 if float(w.get("tod", -1.0)) >= 0.0 else float(w.get("exposure", 0.0)), float(w.sun_intensity))
 	DayGlow.set_time(float(w.get("tod", -1.0)))
+	FogVolumes.set_weather(w.get("wind", Vector3.ZERO), float(w.get("tod", -1.0)), float(w.sun_intensity) / FOG_SUN_FULL if bool(w.sun) else 0.0)
 	Vignette.lay((v.env_node as Node).get_parent(), w.get("vignette", {}))
 	if v.get("lamps") != null:   # the lights placed in the world
 		v.lamps.set_weather(float(w.get("exposure", 0.0)), float(w.get("tod", -1.0)))

@@ -58,6 +58,7 @@ const AreaSound = preload("res://viewer/area_sound.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const MoreEffects = preload("res://viewer/more_effects.gd")
 const ActorParticles = preload("res://viewer/actor_particles.gd")
+const FogVolumes = preload("res://viewer/fog_volumes.gd")
 const GLOBALS := 1360
 const TOOLTIPS := 4280
 const NAMEPLATE := 57449
@@ -226,6 +227,8 @@ static func _read(st, view: Node, state: String, actor: int, on_hero: bool, tex:
 	for e in (out.items as Array) + (out.begin as Array):
 		if e.has("particle") and not out.defs.has(int(e.particle)):
 			out.defs[int(e.particle)] = _particle(st, view, int(e.particle))
+		if e.has("fog") and not e.has("fog_data"):      # docs/09 W12
+			e["fog_data"] = FogVolumes.of_record(JSON.parse_string(st.record_json(int(e.fog))), float(e.scale))
 		if e.has("sound") and not out.streams.has(int(e.sound)):
 			var got: Array = AreaSound.read_shot(st, int(e.sound))
 			if got[0] != null:
@@ -656,6 +659,9 @@ static func _events(st, group: int, t0: float, topology: int, on_hero: bool, dep
 					elif int(n.get("group", -1)) == GROUP_PARTICLE:
 						e["particle"] = int(n.sno)
 						out.append(e)
+					elif int(n.get("group", -1)) == FogVolumes.GROUP:
+						e["fog"] = int(n.sno)
+						out.append(e)
 
 
 static func _transform(t) -> Transform3D:
@@ -883,6 +889,15 @@ func _begin(body: Dictionary, k: Dictionary, e: Dictionary, holders: Array) -> v
 		_end(holders, int(e.more.id), e.more.at_once)
 	elif e.has("more"):
 		_begin_more(body, k, e, holders)
+	elif e.has("fog"):
+		var fog: Node3D = FogVolumes.make(e.fog_data) if not (e.get("fog_data", {}) as Dictionary).is_empty() else null
+		if fog == null:
+			return
+		var point: Dictionary = k.points.get(int(e.point), {})
+		fog.follow = func(): return _place(body, point) * (e.xf as Transform3D) if is_instance_valid(ambient) and is_instance_valid(body.node) else null
+		fog.left = float(e.seconds) if float(e.seconds) > 0.0 else INF
+		ambient.add_child(fog)
+		holders.append({"em": fog, "more": true, "number": int(e.number)})
 	elif e.has("particle"):
 		var d: Dictionary = k.defs.get(int(e.particle), {})
 		if d.is_empty():

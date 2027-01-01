@@ -172,10 +172,11 @@ static func turn_time(t: float, period: float, loop: Vector2) -> float:
 	return loop.y if l <= 1e-4 else loop.x + fposmod(ph - loop.x, l)
 
 
-# A light of a layout (SwStorage's "lights"), or null for one that is not drawn: a type not known, for the fog alone, or
-# never lit.
+# A light of a layout (SwStorage's "lights"), or null for one that is not drawn: a type not known, or never lit. One for the
+# fog alone lights the volumes of fog (fog_volumes.gd) and nothing else; how strongly each does is its flIntensityForFog.
 func world_light(l: Dictionary) -> Light3D:
-	if int(l.get("affects", 0)) == AFFECTS_FOG:
+	var fog_only := int(l.get("affects", 0)) == AFFECTS_FOG
+	if fog_only and not Rules.flag("weather.fog_volumes", true):
 		return null
 	var e := Lamp.new()
 	e.intensity = l.intensity
@@ -198,6 +199,9 @@ func world_light(l: Dictionary) -> Light3D:
 		return null
 	node.light_color = l.color
 	node.light_specular = SPECULAR
+	node.light_volumetric_fog_energy = maxf(float(l.get("fog", 1.0)), 0.0)
+	if fog_only:
+		node.light_cull_mask = 0      # (the engine's fog does not ask it)
 	node.transform = Transform3D(Basis(l.rotation), l.position) * node.transform
 	e.node = node
 	_all.append(e)

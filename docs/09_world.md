@@ -647,9 +647,9 @@ All the marker sets together (69,437; `swprobe lights` writes every record whole
 
 Ours, all rules: `lights.world_share` (1), and `lights.brightest` (2) at `lights.nearest` (0.3 m), the most one light gives a thing beside it. A light of 2000 with no bias, a hand from a shelf (`HaweHU_Witch_Lightsource_*`), would burn it white under any scale; `lamps.gd world_fall` bends its fall near the source and leaves it far away. Where no weather is put on, the exposure is `lights.no_weather_exposure` (4).
 
-A frame works out only the lights that go round and stand near the camera, at most `lights.moved_per_frame`; the lights by the clock, and all of them when the weather changes, take their new value `lights.turned_per_frame` at a time. Lights for the fog alone (`eAffectsGeometry` 6, 1,909; HYPOTHESIS, 10) are left out.
+A frame works out only the lights that go round and stand near the camera, at most `lights.moved_per_frame`; the lights by the clock, and all of them when the weather changes, take their new value `lights.turned_per_frame` at a time. Lights for the fog alone (`eAffectsGeometry` 6, 1,909; HYPOTHESIS, 10) light the volumes of fog (W12) and nothing else.
 
-Read, not used: `tFlickerAmount` and `tFlickerDelay` (a random flicker, in 12,857 lights), `flDanceRadius` (3,214), `dwFlags` bit 0 (shadows, 32,041), `tMatTexProjected` (a projected picture, 30,618), `fUseLightSNOData` (282 markers whose own data differs from their definition's), `eAffectsGeometry` 1-5 (some surfaces only: which, is not known), `eLightGroup`, `dwAffectsFlags`, `flIntensityForFog`, and `pathSunIntensityFactor` (0 in all but 101).
+Read, not used: `tFlickerAmount` and `tFlickerDelay` (a random flicker, in 12,857 lights), `flDanceRadius` (3,214), `dwFlags` bit 0 (shadows, 32,041), `tMatTexProjected` (a projected picture, 30,618), `fUseLightSNOData` (282 markers whose own data differs from their definition's), `eAffectsGeometry` 1-5 (some surfaces only: which, is not known), `eLightGroup`, `dwAffectsFlags`, and `pathSunIntensityFactor` (0 in all but 101).
 
 ## W8. Effects
 
@@ -719,6 +719,35 @@ Over 300 scenes (874 meshes, 20.4 M triangles), the meshes' `uFlags` are 64, 96,
 Sample (i, j) lies at transform · (i × cell, j × cell, height × scale), with i along x. **The file stores the samples column-major** (index `i × countY + j`, i along x), so reading them as `heights[j × countX + i]` must transpose (`heights[j*count_x + i]` = sample `i*count_y + j`); `collision.cpp` does this. A whole 96 m scene has 193 × 193 samples at 0.5 m, and scale 0.01, so heights are in centimetres. On the Tristram scene the collision ground lies within centimetres of the drawn terrain: the overlay and the terrain show through each other in patches.
 
 Over 300 scenes there are 846 fields: 218 are water and 298 are full 193 × 193 ground. Of 18.4 M samples, 2.49 M carry bit 128 of the sample flags. On the Tristram river's water field, 32,523 of 37,249 samples carry it, and the rest trace the river. We take bit 128 as a hole, where there is no ground or water (HYPOTHESIS). Sample game flags seen are 0, 4 and 16.
+
+## W12. Volumes of fog
+
+65 `FogVolumeDefinition`s (group 76). Over all 69,437 marker sets 15,919 markers in 4,072 sets stand one, and every one of them carries the values itself (`MarkerFogVolumeData.tInstanceData`); what the record says is only what the marker began from. Besides, 57 actors are made with one (`ptMsgTriggeredEvents` of message 1000: braziers, camp fires, lanterns, flowers), and 28 effect groups add one (9 of cutscenes and staged talks, the rest portals, fires and lanterns).
+
+**Read.**
+
+| Field | What it is |
+|---|---|
+| `vecScale` (the marker's, or the record's) | half the size. `Sanctuary_Eastern_Continent_S27_W09` has one of 48 x 48 at (48, 48) of its 96 m |
+| `eShape` | 0 a ball (5,223 of 6,126 are as wide as high), 1 a box (644 of 9,793 are) |
+| `unk_56127ed` | the hours: 0 always (10,920), 1 by day (1,769), 2 by night (3,230). The records named `..._Day` have 1 (one has 0), those named `..._Night` 2, and a boil has one of each. Day is from 6:00 to 18:00, where the weathers' curves turn |
+| `flDensity`, `flScatteringCoeff`, `flAbsorptionCoeff` | how thick it is, how much light it gives back and how much it swallows |
+| `flInnerScale`, `flHeightScale` | HYPOTHESIS, by their names: the share of the volume where it is full; over what share of its height it thins to a third |
+| `pathHeightColor` | its colour, from its foot (0) to its top (1); HYPOTHESIS |
+| `flNoiseScale`, `flNoiseOffset`, `flNoiseUVScale` | HYPOTHESIS: how much a noise breaks it up, what is added to the noise, how fine it is |
+| `flWindSpeedFactor`, `flFlowSpeed` | how much of the weather's wind carries the noise; how fast it turns over |
+| `flEmissive` | light of its own |
+| `flLightDirectIntensityScale` | how much of the direct light it takes (below 1 in the lanterns'). By full day it lessens all the light the fog gives back, for the engine has one share for all lights (OURS) |
+
+Against `flInnerScale` as the full share speaks that on nine of the widest boxes (30 to 65 m) it times the width is 2 m: there it may be the width of the edge.
+
+**Not read.** `bUseMask` (455 markers; no field says which mask, and they stand whole), `dwFogFlags` (1, 2, 4, 8 in all mixtures), `flFlowPower`, `unk_4d7c109` and `unk_29ac45` (two more factors, 1 in most).
+
+**Drawing** (`viewer/fog_volumes.gd`, `fog_volume.gdshader`). The engine's volumetric fog, lit by the sun, its shadows, the lamps and the ambient light. It is on only while a volume stands near the camera, has no fog of its own, and is another thing than the weather's far fog (`height_fog.gdshader`), which lies over it. The lights for the fog alone (W7, `eAffectsGeometry` 6) now light it, and `flIntensityForFog` says how strongly each light does. OURS, the rules `weather.fog_...`: the density a metre against the record's number, the size and the turning of the noise, the reach, the number and the fineness.
+
+**Left out.** The fogs of effect groups that an actor is made with (the portals' black fog, 383305): such groups of placed actors are not played at all. A lantern's fog hung at a hardpoint stands at the lantern's foot.
+
+**Walls.** 235 `WallDefinition`s (group 78) say how a fence, a road or a cliff is laid along a curve: pieces bent along it, pieces strewn beside it, caps and corners. Of the 5,757,849 links among the game's 869,460 records none leads to one, and no marker has `MarkerWallData`. They are the editor's; what was laid with them is in the scenes as plain instances and terrain. Nothing is to be drawn from them.
 
 ## X1. Viewer
 

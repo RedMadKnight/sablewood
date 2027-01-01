@@ -26,6 +26,7 @@ const Shakes = preload("res://viewer/shakes.gd")
 const EffectCurves = preload("res://viewer/effect_curves.gd")
 const AmbientScript = preload("res://viewer/ambient.gd")
 const Crowds = preload("res://viewer/crowds.gd")
+const FogVolumes = preload("res://viewer/fog_volumes.gd")
 
 signal line(speaker: String, text: String)   # "" when a line ends
 signal finished
@@ -259,6 +260,11 @@ static func prepare(p_storage, main_id: int, p_hero_actor: int, tex: int) -> Dic
 		if e.type == "AddObject" and e.ev.get("snoname") is Dictionary and int(e.ev.snoname.get("group", -1)) == Crowds.GROUP and _sno(e.ev.snoname) > 0 and not p.crowds.has(_sno(e.ev.snoname)):
 			p.crowds[_sno(e.ev.snoname)] = Crowds.read(p_storage, _sno(e.ev.snoname), func(app: int) -> PackedByteArray:
 				return Game.glb_cached("s_%d_0_0_%d" % [app, tex], func(): return p_storage.model_glb(app, 0, 0)), crowd_models)
+	# volumes of fog (AddObject of a group 76 FogVolumeDefinition, docs/09 W12)
+	p["fogs"] = {}
+	for e in p.events:
+		if e.type == "AddObject" and e.ev.get("snoname") is Dictionary and int(e.ev.snoname.get("group", -1)) == FogVolumes.GROUP and _sno(e.ev.snoname) > 0:
+			p.fogs[_sno(e.ev.snoname)] = FogVolumes.of_record(JSON.parse_string(p_storage.record_json(_sno(e.ev.snoname))), float(e.ev.get("flScale", 1.0)))
 	# trails, ropes, shakes, forces, and the fades and other looks of its objects (more_effects.gd)
 	p["more"] = {}
 	var who := {}      # object number -> its appearance
@@ -1046,6 +1052,7 @@ static func _igc_light(ev: Dictionary) -> Light3D:
 	# the fog is lit by the lights for everything (0) and for it alone (6), not by those for some
 	# surfaces only (5 beside IGC_POP_5510's torch, a hand's breadth from its flame)
 	node.set_meta("fog_x", float(a.get("flIntensityForFog", 1.0)) if int(li.get("eAffectsGeometry", 0)) in [0, AFFECTS_FOG] else 0.0)
+	node.light_volumetric_fog_energy = float(node.get_meta("fog_x"))      # in a volume of fog (fog_volumes.gd)
 	node.set_meta("intensity", top)   # the brightest; the curve below is a share of it
 	if keys.size() >= 2:
 		for k in keys.size():
@@ -1585,6 +1592,20 @@ func _add(e: Dictionary) -> void:
 	elif ev.get("snoname") is Dictionary and int(ev.snoname.get("group", -1)) == 47:
 		_apply_weather(prep.get("weathers", {}).get(_sno(ev.snoname), {}), String(ev.snoname.get("name", "")))
 		return
+	elif ev.get("snoname") is Dictionary and int(ev.snoname.get("group", -1)) == FogVolumes.GROUP:
+		var of: Dictionary = (prep.get("fogs", {}) as Dictionary).get(_sno(ev.snoname), {})
+		var fog: Node3D = FogVolumes.make(of) if not of.is_empty() else null
+		if fog == null:
+			stats.skipped += 1
+			return
+		fog.transform = attach_xf * fog.transform
+		attach.add_child(fog)
+		o.node = fog
+		o.root = fog
+		o.owned = true
+		objects[id] = o
+		stats["fogs"] = int(stats.get("fogs", 0)) + 1
+		return
 	elif ev.get("snoname") is Dictionary and int(ev.snoname.get("group", -1)) == Crowds.GROUP:
 		if not (prep.get("crowds", {}) as Dictionary).has(_sno(ev.snoname)):      # (some name none)
 			stats.skipped += 1
@@ -1765,6 +1786,10 @@ func _scenery(ll: Dictionary, xf: Transform3D) -> Node3D:
 		n.transform = Transform3D(Basis(l.rotation), l.position) * n.transform
 		root.add_child(n)
 		stats["lights"] = int(stats.get("lights", 0)) + 1
+	for f in ll.get("fogs", []):
+		var fog := FogVolumes.make(f)
+		if fog != null:
+			root.add_child(fog)
 	return root
 
 
