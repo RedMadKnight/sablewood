@@ -155,6 +155,9 @@ struct SceneTerrain {
 	// W4b: per texel over the whole field, the four heaviest layers: their weights (RGBA8,
 	// summing to 255) in mask and their indices into layers in mask_ids (RGBA8).
 	int mask_w = 0, mask_h = 0;
+	// W4g: what is strewn over the ground (arClutter): at each sample four of {layer << 2 | which of its material's
+	// biomes}, then their four weights of 255; empty where no section has any.
+	std::vector<uint8_t> clutter;
 	std::vector<uint8_t> mask, mask_ids;  // W4c2: a water's mask is its foams' (RGBA8 of one picture), with no ids
 	float raw_at(float x, float y) const; // bilinear, scene x, y (of a field that is not turned)
 	// Whether its own marker turns or tilts it: a scene's field may be so without a prefab (the ramp and the walk before

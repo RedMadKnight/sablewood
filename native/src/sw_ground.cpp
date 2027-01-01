@@ -2,6 +2,7 @@
 
 #include <godot_cpp/classes/mesh.hpp>
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_color_array.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
@@ -13,6 +14,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <map>
 #include <vector>
 
 using namespace godot;
@@ -236,7 +239,123 @@ Array SwGround::patches(const Dictionary &field, const Array &boxes) {
 	return out;
 }
 
+namespace {
+
+constexpr int STREW_ROW = 25;
+
+// A number 0 to 1 for a point and a use of it: the same at every load.
+struct Chance {
+	uint32_t s;
+	float next() {
+		s += 0x9E3779B9u;
+		uint32_t z = s;
+		z = (z ^ (z >> 16)) * 0x85EBCA6Bu;
+		z = (z ^ (z >> 13)) * 0xC2B2AE35u;
+		z ^= z >> 16;
+		return float(z >> 8) / 16777216.0f;
+	}
+};
+
+}  // namespace
+
+Array SwGround::strew(const Dictionary &field, const PackedFloat32Array &kinds, int each, double share, int seed) {
+	Array out;
+	const Vector2i n = field.get("samples", Vector2i());
+	const PackedFloat32Array raw = field.get("raw", PackedFloat32Array());
+	const PackedByteArray strewn = field.get("clutter", PackedByteArray());
+	const int64_t count = int64_t(n.x) * n.y;
+	if (n.x < 2 || n.y < 2 || raw.size() < count || strewn.size() < count * 8 || kinds.size() < STREW_ROW) return out;
+	const double d = field.get("density", 1.0), unit = field.get("unit", 1.0);
+	const Vector3 p = field.get("position", Vector3());
+	const Quaternion rot = field.get("rotation", Quaternion());
+	const float *h = raw.ptr(), *rows = kinds.ptr();
+	const uint8_t *s = strewn.ptr();
+	std::vector<std::vector<const float *>> of(256);
+	for (int64_t k = 0; k + STREW_ROW <= kinds.size(); k += STREW_ROW) {
+		const int slot = int(rows[k]);
+		if (slot >= 0 && slot < 256) of[size_t(slot)].push_back(rows + k);
+	}
+
+	// where the field has a hole nothing grows
+	std::vector<uint8_t> floor(size_t(count), field.has("triangles") ? 0 : 1);
+	if (field.has("triangles")) {
+		const PackedInt32Array list = field["triangles"];
+		const int32_t *t = list.ptr();
+		for (int64_t k = 0; k + 2 < list.size(); k += 3) {
+			const int32_t a = t[k], b = t[k + 1], c = t[k + 2];
+			if (std::min({a, b, c}) < 0 || std::max({a, b, c}) >= count) continue;
+			floor[size_t(std::min({a, b, c}) / n.x) * size_t(n.x) + size_t(std::min({a % n.x, b % n.x, c % n.x}))] = 1;
+		}
+	}
+
+	if (each <= 0) each = std::max(n.x, n.y);
+	const double cell = 1.0 / d;
+	for (int y0 = 0; y0 < n.y - 1; y0 += each)
+		for (int x0 = 0; x0 < n.x - 1; x0 += each) {
+			std::map<int, std::vector<float>> made;
+			for (int j = y0; j < std::min(y0 + each, n.y - 1); ++j)
+				for (int i = x0; i < std::min(x0 + each, n.x - 1); ++i) {
+					const int64_t at = int64_t(j) * n.x + i;
+					if (!floor[size_t(at)]) continue;
+					Chance r{uint32_t(seed) * 0x9E3779B1u ^ uint32_t(j) * 0x85EBCA77u ^ uint32_t(i) * 0xC2B2AE3Du};
+					const double h00 = h[at], h10 = h[at + 1], h01 = h[at + n.x], h11 = h[at + n.x + 1];
+					// a lot for each place a plant of 0.25 m radius has in the cell, and the thinner ones oftener
+					for (int lot = 0; lot < 4; ++lot) {
+						const float u = r.next(), v = r.next(), which = r.next(), one = r.next(), keep = r.next();
+						// the corner's list, the nearer the likelier: the edges of a growth come out uneven, no steps
+						const int64_t from = at + (r.next() < u ? 1 : 0) + (r.next() < v ? n.x : 0);
+						const uint8_t *e = s + from * 8;
+						float w = which * 255.0f;
+						int slot = -1;
+						float weight = 0;
+						for (int k = 0; k < 4; ++k) {
+							if (w < e[4 + k]) {
+								slot = e[k], weight = e[4 + k] / 255.0f;
+								break;
+							}
+							w -= e[4 + k];
+						}
+						if (slot < 0 || of[size_t(slot)].empty()) continue;
+						const auto &list = of[size_t(slot)];
+						const float *q = list[std::min(size_t(one * float(list.size())), list.size() - 1)];
+						const double wide = std::max(double(q[2]) * 2.0, 0.05);
+						if (keep * 4.0 >= cell * cell / (wide * wide) * q[3] * share) continue;
+						const Vector3 nor = Vector3(real_t(((h00 - h10) * (1 - v) + (h01 - h11) * v) * unit * d),
+													real_t(((h00 - h01) * (1 - u) + (h10 - h11) * u) * unit * d), 1).normalized();
+						const double slope = std::acos(std::clamp(double(nor.z), -1.0, 1.0));
+						if (q[19] >= 0 && (slope < q[18] || slope > q[19])) continue;
+						if (q[20] > 0) {
+							const Vector3 to(real_t(std::cos(q[21]) * std::cos(q[22])), real_t(std::cos(q[21]) * std::sin(q[22])), real_t(std::sin(q[21])));
+							if (std::acos(std::clamp(double(nor.dot(to)), -1.0, 1.0)) > q[23]) continue;
+						}
+						const float scale = (q[4] + q[5] * r.next()) * (q[24] + (1.0f - q[24]) * weight);
+						const Vector3 size(scale * (q[6] + q[7] * r.next()), scale * (q[8] + q[9] * r.next()), scale * (q[10] + q[11] * r.next()));
+						const double up = q[12] + q[13] * r.next(), lean = q[14] * r.next(), lean_to = Math_TAU * r.next(), turn = q[15] + q[16] * r.next();
+						if (size.x <= 0 || size.y <= 0 || size.z <= 0) continue;
+						Quaternion way = Quaternion(Vector3(0, 0, 1), nor) * Quaternion(Vector3(real_t(std::cos(lean_to)), real_t(std::sin(lean_to)), 0), real_t(lean)) *
+										 Quaternion(Vector3(0, 0, 1), real_t(turn));
+						const Basis b = Basis(rot * way) * Basis::from_scale(size);
+						const double high = (h00 * (1 - u) * (1 - v) + h10 * u * (1 - v) + h01 * (1 - u) * v + h11 * u * v) * unit;
+						const Vector3 o = p + rot.xform(Vector3(real_t((i + u) * cell), real_t((j + v) * cell), real_t(high + up)));
+						auto &to = made[int(q[1])];
+						for (int c = 0; c < 3; ++c) to.insert(to.end(), {float(b.rows[c].x), float(b.rows[c].y), float(b.rows[c].z), float(o[c])});
+					}
+				}
+			if (made.empty()) continue;
+			Array piece;
+			for (auto &m : made) {
+				PackedFloat32Array a;
+				a.resize(int64_t(m.second.size()));
+				std::copy(m.second.begin(), m.second.end(), a.ptrw());
+				piece.push_back(Array::make(m.first, a, int(m.second.size() / 12)));
+			}
+			out.push_back(piece);
+		}
+	return out;
+}
+
 void SwGround::_bind_methods() {
+	ClassDB::bind_static_method("SwGround", D_METHOD("strew", "field", "kinds", "each", "share", "seed"), &SwGround::strew);
 	ClassDB::bind_static_method("SwGround", D_METHOD("patches", "field", "boxes"), &SwGround::patches);
 	ClassDB::bind_static_method("SwGround", D_METHOD("pieces", "field", "each"), &SwGround::pieces);
 }

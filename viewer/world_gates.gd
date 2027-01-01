@@ -1443,3 +1443,15 @@ static func portal_at(portals: Array, p: Vector3, holds: Callable) -> Dictionary
 			continue
 		return g
 	return {}
+
+
+## Of the markers a phase waits at, one in whose marker set a start stands: {at, start}; {} if none.
+static func start_beside(waited: Array, markers: Dictionary) -> Dictionary:
+	for mk in waited:
+		if not markers.has(mk):
+			continue
+		var set_id := String(mk).get_slice(":", 0) + ":"
+		for k in markers:
+			if String(k).begins_with(set_id) and int(markers[k].get("sno", -1)) == START_POINT:
+				return {"at": markers[mk].position, "start": markers[k].position}
+	return {}

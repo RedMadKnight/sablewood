@@ -1476,6 +1476,21 @@ static void test_terrain_masks() {
 	const std::string one = R"({"nHeightSampleDensity": 2, "arAtlasTextures": [], "arLines": [{"arSections": [{"nWidth": 4, "nHeight": 3, "arBakedLayers": [15], "arBakedMaskTexturesInfo": []}]}]})";
 	auto o = game::terrain_of(json::parse(one.data(), one.size()), json::parse(marker.data(), marker.size()), payload);
 	CHECK(o.mask_w == 4 && o.mask_h == 3 && o.mask[0] == 255 && o.layers[o.mask_ids[0]] == 15);
+	CHECK(o.clutter.empty());
+	// W4g: what is strewn: two sections of 2 x 1 cells, their layers known to the field by other numbers
+	Bytes strewn(6 * 14 * 2, 0);
+	for (int k = 0; k < 6; ++k) {
+		strewn[size_t(k * 14)] = 1 << 2 | 3, strewn[size_t(k * 14 + 4)] = uint8_t(200 + k);      // the first's second layer, biome 3
+		strewn[size_t((6 + k) * 14 + 1)] = 0 << 2 | 1, strewn[size_t((6 + k) * 14 + 5)] = 90;     // the second's first layer, biome 1
+		strewn[size_t((6 + k) * 14 + 2)] = 9 << 2, strewn[size_t((6 + k) * 14 + 6)] = 50;         // a layer it has not
+	}
+	const std::string two = R"({"nHeightSampleDensity": 2, "arAtlasTextures": [], "arLines": [{"arSections": [
+		{"nWidth": 2, "nHeight": 1, "arBakedLayers": [15, 16], "arClutter": {"external_offset": 0, "external_size": 84}},
+		{"nWidth": 2, "nHeight": 1, "arBakedLayers": [17], "arClutter": {"external_offset": 84, "external_size": 84}}]}]})";
+	auto g = game::terrain_of(json::parse(two.data(), two.size()), json::parse(marker.data(), marker.size()), strewn);
+	CHECK(g.samples_x == 5 && g.samples_y == 2 && g.clutter.size() == 5 * 2 * 8);
+	CHECK(g.clutter[0] == (1 << 2 | 3) && g.clutter[4] == 200 && g.clutter[5 * 8 + 4] == 203);
+	CHECK(g.clutter[4 * 8 + 1] == (2 << 2 | 1) && g.clutter[4 * 8 + 5] == 90 && g.clutter[4 * 8 + 6] == 0);
 }
 
 // W3k: the cube over the door of quest 496206's hideout holds the door, and not the ground a step before it.

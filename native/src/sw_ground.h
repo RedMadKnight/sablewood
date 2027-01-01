@@ -21,6 +21,13 @@ public:
 	// whole: what sticks out of the box the shader leaves away (viewer/decals.gd).
 	static godot::Array patches(const godot::Dictionary &field, const godot::Array &boxes);
 
+	// What is strewn over the field (docs/09 W4g). `kinds`: STREW_ROW numbers for each plant or stone: {layer << 2 |
+	// biome, the caller's own number for its model, radius, chance, scale from, its span, the same along X, Y and Z,
+	// height over the ground from, its span, tilt at most, turn from, its span, least and greatest slope (greatest < 0:
+	// any), 1 when it grows only on slopes facing {altitude, azimuth, tolerance}}. Comes back in squares of `each`
+	// cells: [[model's number, the numbers of a MultiMesh (12 each), how many]...]. The same seed strews the same.
+	static godot::Array strew(const godot::Dictionary &field, const godot::PackedFloat32Array &kinds, int each, double share, int seed);
+
 protected:
 	static void _bind_methods();
 };

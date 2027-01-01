@@ -122,9 +122,28 @@ Its look comes from its material record (`viewer/water.gdshader`): the shallow a
 
 **W4f. A flat section.** A section whose `tBakedHeightTextureInfo.nTextureIndex` is −1 has no heights of its own: it lies flat at `nMinHeight`, which then equals `nMaxHeight` (3,397 of 3,400 such sections). Both are 16-bit numbers with a sign, in the marker's height unit, like the texels. Compared with the texels of sections that have them, the least height differs by 0 or by 65,536, never by anything else in the values met most. 194 of 404 fields sampled have a flat section. Read as height 0, one stood 17 m high in the middle of the Abahru rift's arena.
 
+**W4g. What is strewn over the ground.** Grass, flowers and pebbles are not placed one by one. Each section has `arClutter`, external: (`nWidth` + 1) × (`nHeight` + 1) points, row by row, 14 bytes each (1,089 points, 15,246 bytes for a section of 32 × 32):
+
+| Bytes | Content |
+|---|---|
+| 0–3 | four of {the section's own layer << 2, which of that layer's biomes (0–3)} |
+| 4–7 | their weights, of 255 |
+| 8–9 | the point's height, 16 bits with a sign, in the field's unit |
+| 10 | flags (0 in all seen) |
+| 11 | the heaviest layer |
+| 12–13 | 0 in all seen |
+
+Checked on 24 sections of five grounds: where one layer outweighs the rest, it is the layer that outweighs them in the painted mask (W4b) at the same point, and byte 11 names it in 1,586 points of 1,588.
+
+The layer's material holds four `arBiomeSettings`, each a biome (group 77) or none, and a curve `tClutterFalloff` (0.1 at 0, 1 at 1). A biome's `arBiomeClutters` name up to four models (`snoClutter`, an appearance, group 9, and `szLookName`) with the radius each takes (`flRadius`, mostly 0.25 m), a chance, ranges of scale, height and turn written as {from, span}, a greatest tilt, and in `tParametricSettings` the slopes and the directions they grow on. A point's weights are kept for layers without biomes too: nothing grows there. A section's `arBiomes` and a biome's `arMediumBiomeObjects` and `arLargeBiomeObjects` name trees and rocks; those stand in the marker sets as instances, and nothing is drawn from these two lists.
+
+Where each single plant stands the files do not say. `SwGround.strew` throws them by these numbers, the same at every load (ours): one place for each 2 radii squared, the biome by its weight, one of its four models evenly, upright on the ground's slope; small at the edge of a growth, by the curve. `viewer/ground_clutter.gd` draws them; rules `world.strewn_*`.
+
 A scene can have several height fields: the terrain, a water surface under it (z −0.97 in the Tristram scenes) and small water pieces (0.5 × 1.1 m).
 
-Not read yet: the index buffers, fog, ocean and flow maps, biomes and clutter.
+Not read yet: the index buffers, fog, ocean and flow maps, and a biome's larger objects.
+
+Measured in Scosglen on a small laptop (world 69068, 1000 heaps in the picture, switched on and off by turns): 2 to 5 ms of a frame of 50.
 
 ## W5. Worlds
 

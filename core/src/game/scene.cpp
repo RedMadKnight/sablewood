@@ -242,6 +242,40 @@ SceneTerrain terrain_of(const Value &hf, const Value &marker, const Bytes &paylo
 			cy += row_h[li];
 		}
 	}
+	// W4g: the strewn plants and pebbles. A section gives (nWidth + 1) x (nHeight + 1) points of 14 bytes, row by
+	// row: four of {its own layer << 2 | biome}, their weights, a height (2), flags (1), the heaviest layer (1), 2 more.
+	// Neighbours repeat their shared edge.
+	if (!t.water) {
+		const size_t point = 14;
+		int cy = 0;
+		for (size_t li = 0; li < lines->items.size(); ++li) {
+			auto &secs = lines->items[li].find("arSections")->items;
+			int cx = 0;
+			for (size_t si = 0; si < secs.size() && si < col_w.size(); ++si) {
+				const int x0 = cx, nx = col_w[si] + 1, ny = row_h[li] + 1;
+				cx += col_w[si];
+				auto c = secs[si].find("arClutter");
+				if (!c || !c->is_object()) continue;
+				const int64_t off = c->find("external_offset") ? c->find("external_offset")->as_int(-1) : -1;
+				const int64_t size = c->find("external_size") ? c->find("external_size")->as_int(0) : 0;
+				if (off < 0 || size_t(size) != size_t(nx) * size_t(ny) * point || size_t(off) + size_t(size) > payload.size()) continue;
+				const std::vector<int> ids = palette_of(secs[si]);
+				if (t.clutter.empty()) t.clutter.assign(size_t(t.samples_x) * size_t(t.samples_y) * 8, 0);
+				for (int y = 0; y < ny; ++y)
+					for (int x = 0; x < nx; ++x) {
+						const uint8_t *from = payload.data() + off + (size_t(y) * size_t(nx) + size_t(x)) * point;
+						uint8_t *to = &t.clutter[(size_t(cy + y) * size_t(t.samples_x) + size_t(x0 + x)) * 8];
+						for (int k = 0; k < 4; ++k) {
+							const size_t layer = from[k] >> 2;
+							const bool known = layer < ids.size() && ids[layer] < 64;   // (a byte holds 64 layers of a field)
+							to[k] = known ? uint8_t(ids[layer] << 2 | (from[k] & 3)) : 0;
+							to[4 + k] = known ? from[4 + k] : 0;
+						}
+					}
+			}
+			cy += row_h[li];
+		}
+	}
 	// W4b: the mask atlas, by the same layout (border 4 texels), 4 texels a cell. A section
 	// with n layers has ceil((n - 1) / 4) masks: mask k holds layers 4k+1..4k+4 in R, G, B, A, the
 	// texel's bytes stored B, G, R, A; the FIRST layer takes what the others leave of 255. Measured:
@@ -851,7 +885,7 @@ void effect_events(const Value &evs, std::vector<EffectPart> &out, const std::fu
 // other fields of the records are not read: a tile's marker sets hold some ten thousand instances
 // with a hundred values each, and as whole trees they took half of the second a tile's layout took.
 const std::unordered_set<std::string> LAYOUT_FIELDS = {
-	"aFOV", "aabbBounds", "aabbCollision", "arActorGroups", "arAnimSets", "arAtlasTextures", "arBakedLayers", "arBakedMaskTexturesInfo",
+	"aFOV", "aabbBounds", "aabbCollision", "arActorGroups", "arAnimSets", "arAtlasTextures", "arBakedLayers", "arBakedMaskTexturesInfo", "arClutter",
 	"arBakedSplineNodes", "arCustomizedMarkers", "arIndices", "arLayers", "arLines", "arPrefabCustomizations", "arSections", "arTexels", "dwFlags", "dwHash", "dwMarkerFlags", "dwWeight",
 	"eAffectsGeometry", "eBehavior", "eCollisionShape", "eDRLGTileType", "eFadeMethod", "eFadeVolumeShape", "eFormat", "eGizmoType", "eNavBehavior",
 	"ptTriggerProximityGizmoData", "ptProxData", "flRadius", "wvOBB",
@@ -923,6 +957,14 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 		auto it = kept.find(&f);
 		if (it == kept.end()) it = kept.emplace(&f, LAYOUT_FIELDS.count(f.name) != 0).first;
 		return it->second;
+	};
+	// W4g: thousands of points of the strewn plants stay where they lie, as the texels do: terrain_of reads them
+	rr.bulk = [&](const FieldDef &f, const TypeDef &, const uint8_t *data, size_t size) -> Value {
+		if (!rr.external || f.name != "arClutter") return Value();
+		Value o = json::make_object();
+		o.fields.emplace_back("external_offset", json::make_int(int64_t(data - rr.external->data())));
+		o.fields.emplace_back("external_size", json::make_int(int64_t(size)));
+		return o;
 	};
 	// A record, read once. Marker sets keep their instance chunks in external arrays, read from the
 	// payload (04 R3a); actors, appearances and an instance's source set are read without theirs.

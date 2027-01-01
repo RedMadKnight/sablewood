@@ -2879,6 +2879,19 @@ static func all_in_another(sets: Array, had: Dictionary, here: int) -> int:
 	return out
 
 
+## The markers ("set:id") at which the phase waits for what leads it on.
+func waited_markers() -> Array:
+	var out := []
+	for cs in (phases[current].get("arCallbackSets", []) if phases.has(current) else []):
+		if (cs.get("ptLink", []) as Array).is_empty():
+			continue
+		for cb in cs.get("arCallbacks", []):
+			var mk := _marker_of(cb)
+			if mk != "" and int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)) and not out.has(mk):
+				out.append(mk)
+	return out
+
+
 ## The world the phase goes on in though it names no way there (prologue.gd _carried_over).
 func carried_to() -> int:
 	if not phases.has(current) or talking:

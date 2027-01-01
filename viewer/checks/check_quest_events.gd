@@ -650,6 +650,10 @@ func _rooms() -> void:
 		"a small set of no place stands in the last room, one wider than a cell does not")
 	ok(gates.tile_scenes(st, [43], 5) == [902] and gates.tile_scenes(st, [43]).is_empty(),
 		"a named set that more scenes list is of the newest one among the world's tiles: %s" % str(gates.tile_scenes(st, [43], 5)))
+	var room := {"7:1": {"sno": 314, "position": Vector3(1, 2, 0)}, "7:19": {"sno": 5, "position": Vector3(3, 4, 0)}, "77:2": {"sno": 314, "position": Vector3.ONE},
+		"8:1": {"sno": 5, "position": Vector3.ZERO}}
+	ok(gates.start_beside(["8:1", "9:9", "7:19"], room) == {"at": Vector3(3, 4, 0), "start": Vector3(1, 2, 0)} and gates.start_beside(["8:1"], room).is_empty(),
+		"the start that stands in the set of the one a phase goes on with is found, another set's is not")
 	gates._pools = {}
 	gates._renamed = kept
 	ended += 1

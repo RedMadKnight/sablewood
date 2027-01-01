@@ -655,6 +655,7 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 		tp = Time.get_ticks_usec()
 		for layout in layouts:
 			layout["terrain_nodes"] = (layout.get("terrains", []) as Array).map(func(t): return _terrain_mesh(t, colors))
+			layout["strewn"] = (layout.get("terrains", []) as Array).map(func(t): return GroundClutter.nodes(t, Game.storage, _strewn_model.bind(l, tex)))
 			if Decals.PATCHES:
 				Decals.lay(layout, Game.storage)
 		Game.prof("scene worker: ground fields", tp)
@@ -4008,6 +4009,11 @@ func _terrain_mesh(t: Dictionary, colors: Dictionary = {}) -> MeshInstance3D:
 	return s.node
 
 
+# Worker: the nodes of a plant or stone strewn over the ground (ground_clutter.gd).
+func _strewn_model(app: int, look: int, l: int, tex: int) -> Node3D:
+	return _model_scene(Game.glb_cached("s_%d_%d_%d_%d" % [app, look, l, tex], func(): return Game.storage.model_glb(app, l, look)), true, "%d:%d" % [app, look])
+
+
 # A ground field's mesh made until `until` (Time.get_ticks_usec); `s` holds what is made so far. True
 # once s.node is whole. What cannot be stopped in the middle (the normals, the tangents, the mesh) is
 # begun only before `until`.
@@ -5374,6 +5380,11 @@ func _chunk_parts_rest(job: Dictionary) -> Array:
 				return false
 			nodes[k] = field.node
 			return true])
+	layout["strewn"] = []
+	for t in layout.get("terrains", []):
+		out.append(["strewn grass", func(_until):
+			layout.strewn.append(GroundClutter.nodes(t, Game.storage, _strewn_model.bind(l, tex)))
+			return true])
 	if Decals.PATCHES:
 		out.append(["decals laid", func(_until):
 			Decals.lay(layout, Game.storage)
@@ -6696,6 +6707,7 @@ func _exit_tree() -> void:
 const Gates = preload("res://viewer/world_gates.gd")
 const HeroWay = preload("res://viewer/hero_way.gd")
 const Pool = preload("res://viewer/pool.gd")
+const GroundClutter = preload("res://viewer/ground_clutter.gd")
 const Mounts = preload("res://viewer/mounts.gd")
 # ours: how many times a read ahead waits a second for the worker
 var WARM_TRIES: int:
@@ -7295,6 +7307,8 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 		var t: Dictionary = fields[k]
 		var ground: MeshInstance3D = made[k] if k < made.size() else _terrain_mesh(t, colors)
 		holder.add_child(ground)
+		for s: Node in (layout.get("strewn", []) as Array)[k] if k < (layout.get("strewn", []) as Array).size() else []:
+			ground.add_child(s)
 		_shadows().came(ground, false)
 		_by_condition(ground, int(t.get("condition", -1)))   # W6w: a prefab's floor stands while its prefab does
 		if "--diag-world" in OS.get_cmdline_user_args() and (t.get("water", false) or not t.has("mask")):
@@ -7302,9 +7316,10 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 			print("diag: terrain %s water %s at %s size %s material %d %s layers %d" % [String(layout.get("name", "")), str(t.get("water", false)), wp, t.size,
 				int(t.get("material", 0)), String(Game.storage.sno_info(int(t.get("material", 0))).get("name", "")), PackedInt32Array(t.get("layers", PackedInt32Array())).size()])
 		if late or streaming:   # its node holds what was made of these
-			for k2 in ["raw", "triangles", "mask", "mask_ids"]:
+			for k2 in ["raw", "triangles", "mask", "mask_ids", "clutter"]:
 				t.erase(k2)
 	layout.erase("terrain_nodes")
+	layout.erase("strewn")
 	Game.prof("scene main: ground fields", tq)
 	tq = Time.get_ticks_usec()
 	var coll: Dictionary = layout.get("collision", {})

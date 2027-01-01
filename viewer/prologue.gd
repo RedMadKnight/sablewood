@@ -4667,6 +4667,7 @@ func _world_watch(dt: float) -> void:
 		return
 	if _carried_over():
 		return
+	_carried_within()
 	if g.is_empty():
 		_way_out_armed = _way_out_armed or off
 	elif _way_out_armed and _world_beyond(g) > 0 and _world_beyond(g) != int(came_from.world) and _world_beyond(g) == runner.world_ahead():
@@ -4694,6 +4695,55 @@ func _carried_over() -> bool:
 	print("prologue: phase %d goes on in world %d, and no way of these tiles leads there: the hero is taken over (OURS)" % [int(runner.current), w])
 	_on_world_wanted(w)
 	return true
+
+
+# OURS: a room of these tiles that no way leads into, with a start of its own (Start_Location_0) beside the one the phase
+# goes on with: the game's server takes the hero to that start (the vault of Akarat, 1698680, after Eru's rite: 1478621,
+# phase 29). After `quests.carried_after` seconds too. Where a shut door is what stops him he is left to open it.
+const NO_WAY_AGAIN := 10000    # ms until it is looked at again
+const SHUT_NEAR := 8.0         # m from where the way ends
+const NEAR_ENOUGH := 5.0       # m from him: a way that ends so near does lead there
+var _within := {}              # {phase, since, asked}
+func _carried_within() -> void:
+	var after := Rules.num("quests.carried_after", 4.0)
+	if after < 0.0 or tiles.is_empty() or runner.talking or view == null or not is_instance_valid(view) or view.hero == null:
+		return
+	var now := Time.get_ticks_msec()
+	if int(_within.get("phase", -1)) != int(runner.current):
+		_within = {"phase": int(runner.current), "since": now, "asked": 0}
+	if now - int(_within.since) < after * 1000.0 or (int(_within.asked) > 0 and now - int(_within.asked) < NO_WAY_AGAIN) or not Game.worker_free():
+		return
+	_within.asked = now
+	var to: Dictionary = Gates.start_beside(runner.waited_markers(), tiles.get("markers", {}))
+	if to.is_empty():
+		return
+	var hero = view.hero
+	var from: Vector3 = hero.position
+	var phase := int(runner.current)
+	var r := []
+	var st = Game.storage
+	Game.run(func():
+		r.append(st.nav_path(from, to.at))
+		r.append(st.nav_path(from, to.start) if r[0].is_empty() else PackedVector3Array())
+		r.append(st.nav_path(from, to.at, from.distance_to(to.at)) if r[0].is_empty() and r[1].is_empty() else PackedVector3Array()),
+		func(_x): _taken_within(r, to, from, phase))
+
+
+func _taken_within(r: Array, to: Dictionary, from: Vector3, phase: int) -> void:
+	if runner == null or not is_instance_valid(runner) or view == null or not is_instance_valid(view) or view.hero == null:
+		return
+	var hero = view.hero
+	if r.size() < 3 or not (r[0] as PackedVector3Array).is_empty() or not (r[1] as PackedVector3Array).is_empty() \
+			or int(runner.current) != phase or runner.talking:
+		return
+	var end: Vector3 = (r[2] as PackedVector3Array)[-1] if not (r[2] as PackedVector3Array).is_empty() else from
+	if end.distance_to(to.at) < NEAR_ENOUGH or end.distance_to(to.start) < NEAR_ENOUGH:
+		return
+	for a in (hero.ambient.actors if hero.ambient != null else []):
+		if a.get("door", false) and not a.get("opened", false) and is_instance_valid(a.get("node")) and (a.node as Node3D).position.distance_to(end) < SHUT_NEAR:
+			return
+	print("prologue: phase %d goes on at %s, where no way leads: the hero is taken to the start beside it (OURS)" % [phase, (to.at as Vector3).snapped(Vector3.ONE * 0.1)])
+	_set_hero(to.start)
 
 
 # The world a way out of the tiles leads to: its own, or for "the world one came from" that one (quest 525526, phase 127:
@@ -4787,6 +4837,12 @@ func _through_inner(g: Dictionary, how: String) -> void:
 	var to := _inner_end(g)
 	if to == Vector3.INF or view == null or not is_instance_valid(view) or view.hero == null:
 		return
+	_set_hero(to)
+	print("prologue: the hero goes through the portal %d:%d (%s) and comes out at %s" % [int(g.set), int(g.id), how, (view.hero.position as Vector3).snapped(Vector3.ONE * 0.1)])
+
+
+# He stands at another place of the same tiles.
+func _set_hero(to: Vector3) -> void:
 	var stand = Game.storage.nav_stand(to, 8)
 	var hero = view.hero
 	hero._drop_way()
@@ -4798,7 +4854,6 @@ func _through_inner(g: Dictionary, how: String) -> void:
 	_world_wait = WORLD_TICK
 	if view.get("combat") != null:
 		view.combat._revive_at = hero.position      # OURS: he rises where he came out, the island has no other way in
-	print("prologue: the hero goes through the portal %d:%d (%s) and comes out at %s" % [int(g.set), int(g.id), how, (hero.position as Vector3).snapped(Vector3.ONE * 0.1)])
 	if tiles.is_empty():
 		_ground_awaited()
 	runner.moved()

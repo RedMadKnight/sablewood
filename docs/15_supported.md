@@ -10,7 +10,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Mods: files and patches laid over the game's | works | a patch cannot yet add elements to a list |
 | Menu, class choice, the look of a new hero, options, key and pad bindings | works | |
 | Saving and loading, on this machine | works | no save on closing during a cutscene |
-| World streamed round the hero: terrain, water, props, lights, weather, day and night | partly | grass and pebbles strewn over the ground, some skies, reflection probes, volumes of fog and weather |
+| World streamed round the hero: terrain, water, props, lights, weather, day and night | partly | some skies, reflection probes, volumes of fog and weather |
 | Dungeons put together from their tiles | works | some places have no way through |
 | Quests: phases, events, markers, led persons, doors, rewards | partly | see "Quests played through" below |
 | Cutscenes in the engine, and films | partly | some actors, cloths and effects of them |
@@ -35,7 +35,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 
 ### Quests played through
 
-A bot walks the campaign on foot from quest to quest, with the walking, the fights and the talks of a player. <!--quests-->78 quests have been gone through to their end without help, 2 more with help at a place.<!--/quests--> Places it cannot pass are listed in `11_quests.md`.
+A bot walks the campaign on foot from quest to quest, with the walking, the fights and the talks of a player. <!--quests-->79 quests have been gone through to their end without help, 2 more with help at a place.<!--/quests--> Places it cannot pass are listed in `11_quests.md`.
 
 ## The files
 
@@ -52,77 +52,77 @@ As of 2027-01-01:
 | | Used | Of | Share |
 |---|---|---|---|
 | Kinds of records | 74 | 133 | 55.6 % |
-| Records read in play | 68,512 | 886,443 | 7.7 % |
+| Records read in play | 71,290 | 886,443 | 8.0 % |
 | Fields named in the code | 1,907 | 4,417 | 43.2 % |
 
 By kind:
 
 | Group | Kind | Records | Read in play | Fields filled | Fields named |
 |---|---|---|---|---|---|
-| 1 | Actor | 62,623 | 5,990 | 156 | 91 |
+| 1 | Actor | 62,623 | 6,135 | 156 | 91 |
 | 2 | NPCComponentSet | 255 | 26 | 11 | 3 |
-| 5 | AmbientSound | 918 | 46 | 4 | 4 |
-| 6 | Animation | 46,544 | 1,092 | 10 | 5 |
+| 5 | AmbientSound | 918 | 52 | 4 | 4 |
+| 6 | Animation | 46,544 | 1,248 | 10 | 5 |
 | 7 | Animation2D | 10 | - | 2 | 0 |
-| 8 | AnimSet | 12,137 | 545 | 2 | 2 |
-| 9 | Appearance | 69,177 | 6,418 | 13 | 5 |
-| 11 | Cloth | 17,327 | 20 | 11 | 2 |
-| 12 | Conversation | 8,443 | 100 | 56 | 47 |
-| 14 | EffectGroup | 35,471 | 1,026 | 307 | 191 |
+| 8 | AnimSet | 12,137 | 617 | 2 | 2 |
+| 9 | Appearance | 69,177 | 6,849 | 13 | 5 |
+| 11 | Cloth | 17,327 | 22 | 11 | 2 |
+| 12 | Conversation | 8,443 | 115 | 56 | 47 |
+| 14 | EffectGroup | 35,471 | 1,200 | 307 | 191 |
 | 15 | Encounter | 1,161 | 7 | 1 | 1 |
-| 17 | Explosion | 341 | 5 | 18 | 18 |
+| 17 | Explosion | 341 | 7 | 18 | 18 |
 | 18 | FlagSet | 3 | - | 1 | 0 |
 | 19 | Font | 8 | 2 | 15 | 4 |
 | 20 | GameBalance | 222 | 222 | 67 | 67 |
 | 21 | Global | 40 | 12 | 1312 | 174 |
-| 22 | LevelArea | 2,732 | 100 | 12 | 6 |
-| 23 | Light | 3,896 | 12 | 8 | 5 |
-| 24 | MarkerSet | 69,437 | 3,842 | 122 | 79 |
+| 22 | LevelArea | 2,732 | 102 | 12 | 6 |
+| 23 | Light | 3,896 | 16 | 8 | 5 |
+| 24 | MarkerSet | 69,437 | 4,174 | 122 | 79 |
 | 26 | Observer | 166 | 3 | 39 | 6 |
-| 27 | Particle | 47,289 | 271 | 117 | 52 |
+| 27 | Particle | 47,289 | 365 | 117 | 52 |
 | 28 | Physics | 272 | 6 | 15 | 6 |
-| 29 | Power | 10,321 | 506 | 166 | 82 |
-| 31 | Quest | 3,750 | 14 | 118 | 84 |
+| 29 | Power | 10,321 | 577 | 166 | 82 |
+| 31 | Quest | 3,750 | 17 | 118 | 84 |
 | 32 | Rope | 976 | - | 92 | 83 |
-| 33 | Scene | 4,044 | 219 | 17 | 14 |
-| 36 | ShaderMap | 1,447 | 15 | 5 | 1 |
-| 37 | Shader | 3,638 | 14 | 7 | 1 |
+| 33 | Scene | 4,044 | 269 | 17 | 14 |
+| 36 | ShaderMap | 1,447 | 16 | 5 | 1 |
+| 37 | Shader | 3,638 | 15 | 7 | 1 |
 | 38 | Shake | 210 | 5 | 7 | 7 |
 | 39 | SkillKit | 22 | 1 | 9 | 6 |
-| 40 | Sound | 63,358 | 1,019 | 15 | 8 |
-| 42 | StringList | 63,966 | 5,994 | 1 | 1 |
-| 43 | Surface | 37 | 17 | 12 | 6 |
-| 44 | Texture | 149,335 | 9,022 | 16 | 9 |
-| 45 | Trail | 1,606 | 13 | 41 | 41 |
+| 40 | Sound | 63,358 | 1,155 | 15 | 8 |
+| 42 | StringList | 63,966 | 6,020 | 1 | 1 |
+| 43 | Surface | 37 | 18 | 12 | 6 |
+| 44 | Texture | 149,335 | 9,480 | 16 | 9 |
+| 45 | Trail | 1,606 | 21 | 41 | 41 |
 | 46 | UIDialog | 287 | 44 | 238 | 135 |
-| 47 | Weather | 1,335 | 60 | 37 | 17 |
-| 48 | World | 882 | 5 | 39 | 15 |
+| 47 | Weather | 1,335 | 68 | 37 | 17 |
+| 48 | World | 882 | 6 | 39 | 15 |
 | 49 | Recipe | 2,414 | 2,414 | 28 | 13 |
-| 51 | Condition | 7,476 | 409 | 106 | 69 |
-| 57 | Material | 105,286 | 6,017 | 50 | 22 |
+| 51 | Condition | 7,476 | 415 | 106 | 69 |
+| 57 | Material | 105,286 | 6,436 | 50 | 22 |
 | 59 | Lore | 423 | 423 | 3 | 3 |
 | 60 | Reverb | 36 | 10 | 3 | 3 |
-| 62 | Music | 622 | 22 | 4 | 4 |
+| 62 | Music | 622 | 23 | 4 | 4 |
 | 63 | Tutorial | 209 | 209 | 10 | 10 |
 | 67 | AnimTree | 90 | - | 18 | 9 |
 | 68 | Vibration | 9 | - | 9 | 9 |
-| 71 | wWiseSoundBank | 33,093 | 923 | 12 | 10 |
+| 71 | wWiseSoundBank | 33,093 | 1,055 | 12 | 10 |
 | 72 | Speaker | 1,692 | - | 1 | 0 |
 | 73 | Item | 13,274 | 13,274 | 56 | 30 |
 | 74 | PlayerClass | 9 | 9 | 75 | 28 |
 | 76 | FogVolume | 65 | - | 2 | 2 |
 | 77 | Biome | 1,523 | - | 5 | 1 |
 | 78 | Wall | 235 | - | 1 | 1 |
-| 79 | SoundTable | 2,833 | 105 | 4 | 4 |
+| 79 | SoundTable | 2,833 | 123 | 4 | 4 |
 | 80 | Subzone | 730 | 730 | 21 | 8 |
 | 81 | MaterialValue | 2,830 | - | 0 | 0 |
-| 82 | MonsterFamily | 149 | 22 | 1 | 1 |
+| 82 | MonsterFamily | 149 | 24 | 1 | 1 |
 | 85 | MaterialValueSet | 546 | - | 0 | 0 |
 | 86 | WorldState | 868 | - | 0 | 0 |
 | 88 | VectorField | 42 | - | 7 | 1 |
 | 90 | Storyboard | 506 | 3 | 46 | 45 |
 | 92 | Territory | 102 | - | 1 | 1 |
-| 93 | AudioContext | 604 | 32 | 6 | 5 |
+| 93 | AudioContext | 604 | 33 | 6 | 5 |
 | 95 | DemonScroll | 1 | - | 1 | 0 |
 | 96 | QuestChain | 94 | 94 | 13 | 6 |
 | 98 | ItemType | 162 | 154 | 17 | 13 |

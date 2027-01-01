@@ -1415,6 +1415,12 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 				std::memcpy(px.ptrw(), t.mask.data(), t.mask.size());
 				e["mask"] = Image::create_from_data(t.mask_w, t.mask_h, false, Image::FORMAT_RGBA8, px);
 			}
+			if (!t.clutter.empty()) {
+				PackedByteArray strewn;
+				strewn.resize(int64_t(t.clutter.size()));
+				std::memcpy(strewn.ptrw(), t.clutter.data(), t.clutter.size());
+				e["clutter"] = strewn;
+			}
 			if (!t.mask_ids.empty()) {
 				PackedByteArray ids;
 				ids.resize(int64_t(t.mask_ids.size()));
