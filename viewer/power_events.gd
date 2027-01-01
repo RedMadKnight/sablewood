@@ -67,6 +67,18 @@ func begin(stats, key: String, lines: Array, much := 1.0, over := "") -> void:
 		_tell(stats)
 
 
+## Lines laid on a foe from elsewhere (mercenaries.gd): what the hero's blows find on it.
+func lay(foe: Dictionary, key: String, lines: Array, times := 1) -> void:
+	if not foe.has("felt"):
+		foe["felt"] = {}
+	_start(foe.felt, key, lines, times, {}, key, true)
+
+
+## Whether lines begun under `key` still hold.
+func runs(key: String) -> bool:
+	return _own.has(key) and _lasts(_own[key])
+
+
 func end(stats, key: String) -> void:
 	if _own.erase(key):
 		_tell(stats)

@@ -44,6 +44,7 @@ const TalkLines = preload("res://viewer/talk_lines.gd")     # which lines are sa
 const TalkLook = preload("res://viewer/talk_look.gd")       # heads turned to who speaks
 const Staging = preload("res://viewer/talk_staging.gd")   # a talk's effect group: pauses, camera, the hero's gestures
 const Chains = preload("res://viewer/quest_chains.gd")   # the phase a quest starts in
+const Mercenaries = preload("res://viewer/mercenaries.gd")
 const Ledger = preload("res://viewer/quest_ledger.gd")   # the hero's quest book (its shape is ours)
 const VoiceLines = preload("res://viewer/voice_lines.gd")   # a line's length from its record
 
@@ -3726,6 +3727,9 @@ func _facts_of_play() -> Dictionary:
 		facts["life"] = float(hero.life) / float(hero.life_max)
 	if items != null and items.has_method("class_index"):
 		facts["class"] = int(items.class_index(inventory.class_sno if inventory != null and inventory.get("class_sno") != null else -1))
+	var hired: Dictionary = Mercenaries.facts()
+	if not hired.is_empty():
+		facts["mercenaries"] = hired
 	return facts
 
 

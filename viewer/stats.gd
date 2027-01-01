@@ -1567,7 +1567,7 @@ func laid_by_buffs(sno: int, rank: int) -> Array:
 		var id := int(b.get("dwID", 0)) & 0xFFFFFFFF
 		var flags := int((b.get("tCrowdControl", {}) as Dictionary).get("dwCCFlags", 0))
 		for kind in 32:
-			if flags & (1 << kind) and States.NAMES.has(kind):
+			if flags & (1 << kind) and States.NAMES.has(kind) and kind != States.TAUNT:
 				var one := {"cc": kind, "seconds": "@%d" % id}
 				if kind in [States.SLOW, States.CHILL]:      # (those need their share too)
 					var control: Dictionary = b.tCrowdControl

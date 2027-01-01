@@ -15,17 +15,18 @@
 #   several slows the greatest counts; the longer of two states of one kind stays; a frozen body is no longer chilled.
 # OURS: fight.dot_tick, how often damage over time falls; a feared one stands without attacking (it does not flee).
 # A boss is not held by them: they fill his stagger (stagger.gd).
-# NOT COUNTED: knock back and pulls, taunt, tether.
+# NOT COUNTED: knock back and pulls, tether.
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
 
 const SLOW := 0
+const TAUNT := 4                      # it goes for the one who laid it (combat.gd _foe_of); only a mercenary's are laid on him (mercenaries.gd)
 const WEAKENED := 5
 const CHILL := 9
 const FREEZE := 10
 const VULNERABLE := 100               # no kind of the game's: a place of its own
-const NAMES := {0: "slowed", 1: "immobilized", 2: "stunned", 5: "weakened", 7: "dazed", 9: "chilled", 10: "frozen", 11: "knocked down", 13: "feared"}
+const NAMES := {0: "slowed", 1: "immobilized", 2: "stunned", 4: "taunted", 5: "weakened", 7: "dazed", 9: "chilled", 10: "frozen", 11: "knocked down", 13: "feared"}
 const NO_STEP := [1, 2, 10, 11, 13]
 const NO_ACT := [2, 7, 10, 11, 13]
 
@@ -98,6 +99,10 @@ static func owed(on: Dictionary) -> float:
 			var d: Dictionary = on.states.dots[key]
 			out += float(d.owed) + float(d.each) * int(d.stacks) * maxf(0.0, float(d.left))
 	return out
+
+
+static func taunted(on: Dictionary) -> bool:
+	return _has(on, TAUNT)
 
 
 static func frozen(on: Dictionary) -> bool:

@@ -1,0 +1,89 @@
+# The mercenaries in a play: the book of them is read on the worker once, each world's fight gets them, and the people of the Den who belong to one
+# (ActorDefinition ptMonsterData.tNPCServiceData: eServiceType 5, eMercenaryClass) hire him when the hero uses them (mercenaries.gd asked).
+#   var n = MercenaryPlay.new(); play.add_child(n); n.setup(play)      play: prologue.gd
+# OURS: mercenaries.hire and mercenaries.reinforce (with its skill and its opportunity), a class by its number: the choice made in DevTools, in place of
+# the game's panel. A change of the rule is a choice made; the rule left alone changes nothing, so what the save has stands.
+extends Node
+
+const Rules = preload("res://viewer/rules.gd")
+const Mercenaries = preload("res://viewer/mercenaries.gd")
+const Records = preload("res://viewer/mercenary_records.gd")
+const Ledger = preload("res://viewer/quest_ledger.gd")
+const Stats = preload("res://viewer/stats.gd")
+const SaveGame = preload("res://viewer/save_game.gd")
+const ALONE := -2      # a rule's value that chooses nothing
+
+var play = null
+var mercenaries := Mercenaries.new()
+var _wait := 0.0
+var _hero = null
+var _ruled := {}       # rule -> the value acted on
+
+
+func setup(p_play) -> void:
+	play = p_play
+	SaveGame.attach("mercenaries", mercenaries)
+	mercenaries.done = quest_done
+	mercenaries.reads = func(work: Callable, then: Callable) -> bool:      # (in the worker's row: asked for now and then, he waited 50 s)
+		Game.run_soon(self, work, then)
+		return true
+	mercenaries.model = func(app: int, look: int) -> Array:
+		var side: int = play.view.tex_max if play.view.tex_max >= 0 else Game.scene_texture_size()
+		var glb: PackedByteArray = Game.glb_cached("s_%d_%d_%d_%d" % [app, look, 0, side], func(): return Game.storage.model_glb(app, 0, look))
+		return [glb, play.view._packed(glb)]
+	mercenaries.pays = func(currency: int, amount: int): play.inventory.add_currency(currency, amount) if play.inventory != null else null
+	Game.run_soon(self, func():
+		var book := Records.read(Game.storage)
+		Records.understand(Game.storage, Stats.new(Game.storage), book)
+		return book,
+		func(book):
+			mercenaries.take(book)
+			print("mercenaries: %d classes, %d may be hired" % [book.classes.size(), range(book.classes.size()).filter(func(i): return mercenaries.open(i)).size()]))
+
+
+func quest_done(id: int) -> bool:
+	if id in play.done_quests:
+		return true
+	var runner = play.runner
+	return runner != null and is_instance_valid(runner) and Ledger.is_completed(runner.book, id)
+
+
+func _process(dt: float) -> void:
+	_wait -= dt
+	if _wait > 0.0 or play == null or mercenaries.book.is_empty():
+		return
+	_wait = Rules.num("events.look_every", 0.2)
+	var view = play.view if is_instance_valid(play.view) else null
+	if view == null:
+		return
+	mercenaries.join(view.get("combat"))
+	var h = view.get("hero")
+	if h != null and is_instance_valid(h) and h != _hero and h.has_signal("interacted"):
+		_hero = h
+		h.interacted.connect(_used)
+	_by_rules()
+
+
+func _used(a: Dictionary) -> void:
+	if play.vendors == null:
+		return
+	var i := int(play.vendors.service(int(a.get("actor", -1))).get("mercenary", -1))
+	if i >= 0:
+		mercenaries.asked(i)
+
+
+func _by_rules() -> void:
+	var hire := Rules.whole("mercenaries.hire", ALONE)
+	if _new("hire", hire) and hire > ALONE and hire != mercenaries.hired:
+		mercenaries.hire(hire)
+	var help := [Rules.whole("mercenaries.reinforce", ALONE), Rules.whole("mercenaries.reinforce_skill", -1), Rules.whole("mercenaries.reinforce_when", -1)]
+	if _new("help", help) and int(help[0]) > ALONE:
+		var all: Array = (mercenaries.class_at(help[0]).get("skills", {}) as Dictionary).keys()
+		mercenaries.enlist(help[0], int(all[help[1]]) if int(help[1]) >= 0 and int(help[1]) < all.size() else -1, help[2])
+
+
+func _new(rule: String, v) -> bool:
+	if str(_ruled.get(rule)) == str(v):
+		return false
+	_ruled[rule] = v
+	return true

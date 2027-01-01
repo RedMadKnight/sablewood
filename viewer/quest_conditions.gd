@@ -13,7 +13,8 @@ extends RefCounted
 
 #   Season (snoSeason, eComparisonOp)                 the season the hero plays in: OURS, the rule "vendors.season"
 #   PlayerVariableString, ...VariableValue,           only where the facts have "unset" (a talk's lines, talk_lines.gd): OURS, no variable
-#     PlayerMercenaryClassIsEquipped                  is set, its value is 0, no mercenary is hired; a callback's stay not known
+#                                                     is set, its value is 0; a callback's stay not known
+#   PlayerMercenaryClassUnlocked, ...ClassIsEquipped  eMercenaryClass has come, is hired or is the reinforcement (facts "mercenaries", mercenaries.gd)
 #   those in NEVER                                    no: OURS, one who plays the campaign alone never has them about him
 
 const Chains = preload("res://viewer/quest_chains.gd")
@@ -103,7 +104,14 @@ static func _asked(n: Dictionary, facts: Dictionary):
 			return true
 		"PublicGame", "GameVariableIsSet", "PlayerVariableIsSet":
 			return false
-		"PlayerVariableString", "PlayerMercenaryClassIsEquipped":
+		"PlayerMercenaryClassUnlocked", "PlayerMercenaryClassIsEquipped":
+			if not facts.has("mercenaries"):
+				return false if facts.has("unset") and type == "PlayerMercenaryClassIsEquipped" else null
+			var merc: Dictionary = facts.mercenaries
+			var which := int(n.get("eMercenaryClass", -1))
+			var is_so: bool = (merc.open as Array).has(which) if type == "PlayerMercenaryClassUnlocked" else which == int(merc.helper if int(n.get("bIsReinforcement", 0)) != 0 else merc.hired)
+			return is_so == (int(n.get("eComparisonOp", 0)) == 0)
+		"PlayerVariableString":
 			return false if facts.has("unset") else null
 		"GameVariableValue", "PlayerVariableValue":
 			return _compares(0.0, int(n.get("eComparisonOp", 0)), float(n.get("nValue", 0))) if facts.has("unset") else null
