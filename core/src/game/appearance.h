@@ -213,6 +213,10 @@ MaterialParams material_params(const json::Value &material_record);
 // vDefaultValue); the first pass that names a value counts.
 using ShaderDefaults = std::map<std::string, std::vector<float>>;
 ShaderDefaults shader_defaults(const json::Value &shader_record);
+// A9ac (HYPOTHESIS). A shader that draws solid surfaces (every pass of eRenderLayer 0, 14 or 34) and whose passes, but those of
+// layer 34, name no texture slot (ptPerms[].tPrograms[].ptResourceSlot) and no material value: it has nothing to paint with.
+// A9ae: neither has one whose passes only bend (layer 4) or blur (23) what is drawn already.
+bool shader_paints_nothing(const json::Value &shader_record);
 // The shader of a shader map: hOptionalShaderMapFields' snoHighDefault, else Med, else Min; or -1.
 int32_t shader_of_map(const json::Value &shader_map_record);
 

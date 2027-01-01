@@ -555,6 +555,26 @@ ShaderDefaults shader_defaults(const Value &r) {
 	return out;
 }
 
+bool shader_paints_nothing(const Value &r) {
+	auto &passes = arr(r, "ptPasses").items;
+	if (passes.empty()) return false;
+	bool solid = false;
+	for (auto &pass : passes) {
+		auto l = pass.find("eRenderLayer");
+		const int64_t layer = l ? l->as_int(-1) : -1;
+		if (layer == 34) continue;
+		if (layer == 4 || layer == 23) { solid = true; continue; }   // A9ae: bends or blurs what is drawn already
+		if (layer != 0 && layer != 14) return false;
+		solid = true;
+		for (const char *list : {"tUsedScalarMaterialValues", "tUsedVectorMaterialValues", "tUsedStaticBranchMaterialValues"})
+			if (!arr(pass, list).items.empty()) return false;
+		for (auto &perm : arr(pass, "ptPerms").items)
+			for (auto &program : arr(perm, "tPrograms").items)
+				if (!arr(program, "ptResourceSlot").items.empty()) return false;
+	}
+	return solid;
+}
+
 int32_t shader_of_map(const Value &r) {
 	auto f = r.find("hOptionalShaderMapFields");
 	if (!f || !f->is_object()) return -1;

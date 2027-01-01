@@ -417,6 +417,8 @@ const FADE_KEPT := "_a9q"
 const GLOW_KEPT := "_a9k"
 # The same for one whose light goes by the time of day, or a window with a mask of its panes (A9w).
 const DAY_KEPT := "_a9w1"
+# The same for one with a glass, a gem or a liquid of a colour of its own, or a part whose shader paints nothing (A9ab to A9ad).
+const LOOK_KEPT := "_a9ae"
 func _glb_path(key: String, from = null) -> String:
 	var st = from if from != null else storage      # (`from`: a reader of its own, for a thread beside the worker)
 	var p := key.split("_")      # "s_<appearance>_<look>_<lod>_<textures' size>"
@@ -436,6 +438,9 @@ func _glb_path(key: String, from = null) -> String:
 		had = models_dir().path_join(key.validate_filename() + GLB_KEPT)
 		if st.has_method("has_day_glow") and FileAccess.file_exists(had) and kept_flag("day_%d" % app, func(): return st.has_day_glow(app)):
 			key += DAY_KEPT
+		had = models_dir().path_join(key.validate_filename() + GLB_KEPT)
+		if st.has_method("has_shader_look") and FileAccess.file_exists(had) and kept_flag("look_%d" % app, func(): return st.has_shader_look(app)):
+			key += LOOK_KEPT
 	return models_dir().path_join(key.validate_filename() + GLB_KEPT)
 
 

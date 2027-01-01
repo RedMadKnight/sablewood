@@ -62,6 +62,11 @@ func _import_post_parse(state: GLTFState) -> Error:
 		# a light that goes by the time of day (docs/07 A9w)
 		if m != null and all[i].get("extras") is Dictionary and all[i].extras.get("sw_day") is Array:
 			DayGlow.add(m, all[i].extras.sw_day)
+		# a gem or a liquid with the light behind it (docs/07 A9ad, HYPOTHESIS)
+		if m != null and all[i].get("extras") is Dictionary and all[i].extras.get("sw_behind") is Array:
+			var b: Array = all[i].extras.sw_behind
+			m.backlight_enabled = true
+			m.backlight = Color(b[0], b[1], b[2]).linear_to_srgb()
 		if not maps is Dictionary or m == null:
 			continue
 		if maps.has("rough"):

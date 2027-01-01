@@ -87,8 +87,10 @@ func _by_hand() -> void:
 				if d < r and energy(n, d) > Lamps.BRIGHTEST * 1.01:
 					burnt.append([i, r, d, snappedf(energy(n, d), 0.01)])
 	ok(burnt.is_empty(), "nor beside it, 0.3 to 1 m: %s" % [burnt])
-	ok(w.world_light(light({"affects": 6})) == null and w.world_light(light({"intensity": 0.0})) == null and w.world_light(light({"type": 3})) == null,
-		"none for the fog alone, for one never lit, and for a type not drawn")
+	ok(w.world_light(light({"intensity": 0.0})) == null and w.world_light(light({"type": 3})) == null,
+		"none for one never lit, and for a type not drawn")
+	var mist = w.world_light(light({"affects": 6}))
+	ok(mist is Light3D and mist.light_cull_mask == 0, "one for the fog alone lights the fog and no thing")
 	# the hours
 	var day := PackedVector2Array([Vector2(0.222, 750), Vector2(0.265, 14000)])     # 1643429
 	ok(Lamps.value_at(day, Lamps.day_time(0.265, 0.0)) == 750 and Lamps.value_at(day, Lamps.day_time(0.265, 0.5)) == 14000 \
