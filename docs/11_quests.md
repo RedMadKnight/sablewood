@@ -316,7 +316,7 @@ An objective (an element of `arCallbacks`) has:
 
 **QD3t. The numbers and names in a goal's line.** Written in the quest's texts in any case: `{DONE_OVER_NEEDED}` (807 lines of 3750 quests: "1/3"), `{LEFT}` (335), `{DONE}` (88), `{NEEDED}` (54) from the callback's count and `nNeeded`. A placeholder with a name of its own (`{ITEM:x}` 216, `{WORLD:x}` 109, `{icon:x}` 180) is told by that name and has no entry in `arSnonameTokens` (368502's line has `{ITEM:..Key}` and `{GIZMO}` and one token, the gizmo's); only the plain ones (`{MONSTER}`, `{LEVELAREA}`, `{GIZMO}`...) take the tokens, in their order. The line is told again whenever its number changes. Check: `check_quest_events.gd`.
 
-**QD4a. A counter over several callbacks (event 42).** A callback of event 42 has no filter. It counts the events of the phase's callbacks whose `dwFlags` hold 4. Read from all 3750 quests, 362 such counters: with that rule 135 need exactly as many as their callbacks give together, 209 fewer, 8 more, and 10 have none. `unk_9c1ea4f` only names the callback on whose line the progress is shown (HYPOTHESIS): 485695, phase 139, needs 3, has three papers to read (event 32, flags 4) that name nothing, and a sphere to enter (event 52, flags 35) that names the counter; 1004262, phase 14, has three finds with the flag that name nothing of the phase and three without it that name the counter. HYPOTHESIS: a callback counts up to its own `nNeeded`, or without end when its flags hold 1 too (the 8 that need more than the sum all have such callbacks). OURS: a counter with no callback of the flag 4 in its phase counts those that name it (3 of the 10 have such); with two counters the named one counts. The viewer writes `{DONE}` and `{NEEDED}` into the header.
+**QD4a. A counter over several callbacks (event 42).** A callback of event 42 has no filter. It counts the events of the phase's callbacks whose `dwFlags` hold 4. Read from all 3750 quests, 362 such counters: with that rule 135 need exactly as many as their callbacks give together, 209 fewer, 8 more, and 10 have none. `unk_9c1ea4f` only names the callback on whose line the progress is shown (HYPOTHESIS): 485695, phase 139, needs 3, has three papers to read (event 32, flags 4) that name nothing, and a sphere to enter (event 52, flags 35) that names the counter; 1004262, phase 14, has three finds with the flag that name nothing of the phase and three without it that name the counter. HYPOTHESIS: a callback counts up to its own `nNeeded`, or without end when its flags hold 1 too (the 8 that need more than the sum all have such callbacks). OURS: a counter with no callback of the flag 4 in its phase counts those that name it (3 of the 10 have such); with two counters the named one counts. OURS: a counter fed by the falls of groups alone is full when all who bear them have fallen: 652439, phase 338, asks for 75, and 12 things in all its layers bear its two groups; what one of them is worth was found in no field. The viewer writes `{DONE}` and `{NEEDED}` into the header.
 
 **QD4a2. What one event is worth.** 2264776, phase 227, fills a bar of 1000 (`eProgressDisplayStyle` 1) by the fallen of four groups, one each by their records: a gate of the morlu, those round it, their barricades. There are not a thousand of them, and no field of quest, marker or actor tells their shares (nor the table DesignerVariableProgressBars, 1878664). OURS: the bar's set also asks for 5 of the gates, the same filter as one of those that feed the bar; so a gate is worth 1000 / 5, all else one. Of the 17 bars of 50 or more in the 3,750 quests only this one has such a neighbour (`quest_runner.gd` `worth`).
 
@@ -374,3 +374,48 @@ A phase whose every link lies in one other world leads to the way there, though 
 ## QD7. Reader
 
 The generic record reader (04) reads both groups. `swsurvey quest <id>` prints a quest as phases, sets, links and objectives with their event types and filters. `swsurvey quests` gives the counts above and the graph checks (links, reachability, cycles) over all quests and chains.
+
+## QD8. Quests beside the campaign
+
+**Which they are.** `eQuestType` 0 and `ePlayerQuestType` 0, in no chain: 504 quests (the bounties are 0 and 1). Their taking is all in `QuestDefinition`:
+
+| Field | What it says |
+|---|---|
+| `snoStartCondition` | holds, or the quest cannot be taken (`Level28Plus`, `Campaign_Public`) |
+| `arRequiredCompletedQuests` | all of them done, or it cannot be taken |
+| `arQuestPhases[].eType` 1 | the offer: 326 of the 504 have one phase of this kind, none has two. Each of its callback sets is a way to take the quest, and its link leads to the phase it starts in (400 of 418 to the one with `dwFlags` 2) |
+| `fPrioritySideQuest`, `ePrioritySideQuestType` | which entry of `GlobalUIData.arPrioritySideQuestIcons` marks it: 1 the season's, 3 what unlocks a feature, 4 the campaign's |
+| `tRequirementsToBeActive.arSeasons` | the seasons it belongs to (101 quests) |
+
+The offers' callbacks: a talk had to its end (event 11: 251), another quest done (41: 64), an item had (18: 44), a thing read (83: 26), a land entered (75: 6), a thing used (32: 5), and nine with the events 10, 23, 28, 36 and 49.
+
+Of the 178 without an offer 61 have a condition, 37 quests before them, 1 both. HYPOTHESIS: these begin by themselves as soon as that allows (the quests of the classes). But the condition of 22 only forbids: every leaf of it is negated (`QST_TormentUnlock_StartCondition`: its own hidden achievement not earned). It holds for every new hero and tells no time. Those, and the 79 with neither, are begun by the server's script, and never begin here.
+
+**Who gives it.** The marker or the actor of the talk's callback, and the conversation. Half the sets the givers stand in are listed by no subzone; `side_play.gd` has those of the quests open now put down in the lands the hero is in. Over the giver stands the game's sign 154581 `NPC_SideQuestAvailable`, by the quest in play 166878 and 156486. No field was found that names a plain side quest's picture on the map: a blue diamond, OURS.
+
+**Played.** `quest_offers.gd` holds the rules, `side_play.gd` plays by them, the progress is kept in the hero's book (`quest_ledger.gd`) and told to the conditions.
+
+- OURS: one quest goes on at a time, the one tracked. The others, the campaign's too, stand in the book where they were left, and hear nothing. In the game all of them do.
+- OURS (`quests.side_tracks_new`): a quest taken by an offer is tracked at once; when it is over, the campaign's goes on.
+- OURS: another is tracked in the open world alone, with no talk, cutscene or change of world under way; asked for before, it waits.
+- A quest that names no start world (1082338) is played in the one it was taken in.
+
+**The journal** (`ui_journal.gd`, key `panel.key_journal`): the template `Journal_Template` of dialog 4015, its rows `Quest_Template`, words of string list 4147; the record's five tabs. OURS: a click tracks, two with the right button give a side quest up, the quests done stand below the others.
+
+**Strongholds** (`eQuestChainType` 2): one quest each, with no offer and no condition. HYPOTHESIS: it is under way while the hero is in the chain's `snoSubzone` and it is not done. It begins on his coming there (unless rule `quests.strongholds_won` counts all as won), and out of that land the campaign's goes on. Four of the 22 have been played by the bot from their first phase to their end with no help: Kichuk (1573729), Túr Dúlra (577936), the Temple of Rot (479411), Kor Dragan (652439). They showed what was missing:
+
+- a stronghold whose quest is in play does not count as won, or its land is public and its people are not there;
+- the sets of its small quests stand in its private layer 1587899 as prefabs; a second copy of one was put down 40 m off, for only layers with a quest's label were looked at;
+- what a small quest's own set puts in the way stands while that small quest goes (`09_world.md` W3v): the caves were shut before phase 263 sends the hero in;
+- a layer no subzone lists, with a condition of its own, holds the boss's small quest (1667659, "Naha_CMP_Kichuk (CMP_BossFight)", 120 m from the phase's people): it is put down when the phase wants that small quest and the condition holds;
+- OURS: a message that leads on waits for the hero at the place the phase shows also where the map shows that place's region (`eIndicatorType` 1, 22 phases): "BossFightStarted" of phase 174 came while he was 120 m off;
+- a kill may ask for the rank of the fallen (`ScriptEventParamMonsterRarity`, `eSpawnMonsterRarity` of the spawner or else `eOverriddenMonsterRarity`): 4 ends the boss's small quest 1515673;
+- the goal of a phase that asks the hero to come near one of a group (51 with a group: 577936, phase 138) is the nearest marker of that group;
+- the region of the map of what leads on is the goal before a mark that is done with (479411, phase 91);
+- HYPOTHESIS: a thing to be used (32) that breaks is used by being broken (the gate of 479411, phase 91);
+- a phase come to again (a fight that begins anew when its area is left, event 72) asks for its foes again; OURS: leaving does not count while the foe is still being put down (632621);
+- HYPOTHESIS: where a small quest begins a countdown (`dwFlags` 16) that leads to its end, the message that leads the quest beside it to a countdown of its own is told then ("CaveEscapeStarted", phase 168 to 244).
+
+**Limits.** Offers by events 23, 28, 36 and 49 are not had. A quest in another world than the hero's moves him there when it is tracked.
+
+Checks: `checks/check_quest_offers.gd`, `checks/check_journal.tscn`; in play `--bot-takes=<quest>` has the bot take one.

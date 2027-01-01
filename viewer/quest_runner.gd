@@ -75,6 +75,7 @@ signal counted(uid: int)   # a callback has had one more event, and what stands 
 signal posted(type: int, params: Dictionary)   # every event, for side_quests.gd
 signal progressed(header: String)   # the phase's line with its count, after an event that counts towards it
 signal sign_read(node: Node3D, text: String)   # a sign the player used, with its text (sign_panel.gd)
+var offers = null        # side_play.gd: the quests to be taken of those who stand here (the prologue sets it)
 var side = null          # side_quests.gd: the small quests inside this one (the prologue sets it)
 signal cutscene(effect_group: int)   # G9: play this in-game cutscene, then call cutscene_done
 signal line(speaker: String, text: String)   # "" when a conversation ends
@@ -165,6 +166,7 @@ var _refused := {}         # worlds the prologue could not load (world_refused):
 # callbacks with eIndicatorType 2. Measured on quest 449536: every callback with a place to go to or
 # a person to talk to has 2 (the trigger by the village's mound, Oswen, Vani), every other 3 (the
 # door's optional interaction, script messages, world changes).
+const INDICATOR_AT_REGION := 1
 const INDICATOR_AT_MARKER := 2
 var indicators: Array = []
 var target_key := ""
@@ -805,6 +807,14 @@ func _finish_after_talk() -> void:
 	finished.emit()
 
 
+# A phase come to again asks for its foes again (632621: the hero left the lair, the fight goes back to its beginning); one who still
+# stands is counted before any is asked for.
+func _ask_anew(uid: int) -> void:
+	for k in _monsters_asked.keys():
+		if String(k).begins_with("%d:" % uid):
+			_monsters_asked.erase(k)
+
+
 func _enter(uid: int) -> void:
 	if not phases.has(uid):
 		current = -1
@@ -816,6 +826,7 @@ func _enter(uid: int) -> void:
 			finished.emit()
 		return
 	current = uid
+	_ask_anew(uid)
 	_read_talks.clear()
 	counts.clear()
 	_sets_done.clear()
@@ -916,6 +927,10 @@ func _find_target(uid: int, led_to) -> void:
 			target = _small_place(uid)
 			if target != Vector3.INF:
 				target_world = world
+				break
+			# nor what is done with before the region of the map of what leads on and still waits (479411 phase 91: the boss's room,
+			# once the gate before it is broken)
+			if _waiting_regions(uid).any(func(r): return r.on):
 				break
 		for cs in phases[uid].get("arCallbackSets", []):
 			if (not (cs.get("ptLink", []) as Array).is_empty()) != pick[0] or target_key != "":
@@ -1626,6 +1641,21 @@ func _foe_marker_fell(actor: int, at: Vector3) -> void:
 			_tell_counted.call_deferred(current)
 
 
+# HYPOTHESIS: a thing the phase waits to be used (32) and that breaks is used by being broken: the gate of 479411 phase 91 (479424:1282),
+# behind which the next place lies. Left unused, it stayed the goal after it was gone.
+func _broken_used(actor: int, at: Vector3) -> void:
+	if not _waits_for(32) or hero == null or hero.get("combat") == null or not (hero.combat.monster(actor).get("attacks", []) as Array).is_empty():
+		return      # (the gate is of the monsters' family 412091, "Global_Structure", and has no attack)
+	for cs in phases[current].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var k := _marker_of(cb)
+			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 32 and int(counts.get(int(cb.dwUID), 0)) == 0 and markers.has(k) \
+					and int(markers[k].get("sno", -1)) == actor and (markers[k].position as Vector3).distance_to(at) < FOE_STRAYS:
+				print("quest: %s is broken, taken as used" % k)
+				_post(32, {"marker": k, "actor": actor})
+				return
+
+
 # The same for one a spawner put out, once no other of that spawner stands.
 func _spawner_fell(a: Dictionary) -> void:
 	if not a.has("spawn_marker") or storage == null or not storage.has_method("foe_watched"):
@@ -1705,6 +1735,7 @@ const PLACES_BY_GROUP := [11, 52, 60, 32, 78, 83, 84, 53]
 var _group_marks := {}      # "0x..." -> the markers ("set:id") that are of it
 var _group_foes := {}       # "0x..." -> the markers of those of it that can fall and of the spawners that put them out
 const FALLS := [0, 2, 45, 46]
+const NEAR_ONE := 51        # the hero comes near one of the group (577936 phase 138: the druids' ghosts)
 var _group_sets := {}       # the sets looked through for a group: "group:set"
 
 # The groups a callback names beside the player.
@@ -1723,7 +1754,7 @@ func _look_for_groups(uid: int) -> void:
 	var want := []
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
-			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in PLACES_BY_GROUP + FALLS:
+			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in PLACES_BY_GROUP + FALLS + [NEAR_ONE]:
 				want.append_array(_place_groups(cb))
 	if want.is_empty():
 		_want_things(uid)
@@ -1789,13 +1820,14 @@ static func _groups_put_out(x, into: Dictionary) -> void:
 
 
 # Where those of an actor group whose fall the phase waits for stand or come out, the nearest to the hero; Vector3.INF: not
-# known. Phase 40 of quest 1478609 names the knights of "(CSD_Naha_Teganze_BurntKnightHideout)" by their group alone.
+# known. Also where he is to come near one of a group and the map shows it (51). Phase 40 of quest 1478609 names the knights of "(CSD_Naha_Teganze_BurntKnightHideout)" by their group alone.
 func _group_place(uid: int) -> Vector3:
 	var best := Vector3.INF
 	var from: Vector3 = hero.position if hero != null else Vector3.ZERO
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
-			if not (int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in FALLS) or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)) or not allowed(cb):
+			var type := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
+			if not (type in FALLS or type == NEAR_ONE and int(cb.get("eIndicatorType", -1)) in [INDICATOR_AT_REGION, INDICATOR_AT_MARKER]) or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)) or not allowed(cb):
 				continue
 			for g in _place_groups(cb):
 				for k in _group_foes.get(g, []):
@@ -2039,11 +2071,12 @@ func _own_doing(uid: int) -> bool:
 						and _place_groups(cb).all(func(g): return group_living(g).is_empty()):
 					continue
 				any = true
-			elif int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [52, 60] \
+			elif int(cb.get("eIndicatorType", -1)) in [INDICATOR_AT_REGION, INDICATOR_AT_MARKER] and int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [52, 60] \
 					and markers.has(_marker_of(cb)) and allowed(cb):
 				places.append(mini(1, int(counts.get(int(cb.dwUID), 0))))
 	# Where nothing else is shown than a place to come to, the message is told there: "talk to Donan in the cathedral"
-	# (577813, phase 8) passed 1.1 km away. 37 phases of 30 quests are so.
+	# (577813, phase 8) passed 1.1 km away. 37 phases of 30 quests are so, and 22 more with the place's region shown (1573729,
+	# phase 174: the lacuni's queen began to fight while he was 120 m off).
 	return not any and (places.is_empty() or 1 in places)
 
 
@@ -2099,6 +2132,37 @@ static func after_small(sets: Array, id: int) -> String:
 					if pf is Dictionary and String(pf.get("szString", "")) != "":
 						word = String(pf.szString)
 	return word if its else ""
+
+
+## The small quests phase `uid` waits for (event 41).
+func smalls_of(uid: int) -> Array:
+	var out := []
+	for cs in phases.get(uid, {}).get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			if int(mm.get("eEventType", -1)) == 41:
+				for f in mm.get("arEventFilters", []):
+					for pf in f.get("pMessageFilter", []):
+						if pf is Dictionary and _sno(pf.get("snoQuest")) > 0 and not (_sno(pf.snoQuest) in out):
+							out.append(_sno(pf.snoQuest))
+	return out
+
+
+const COUNTS_DOWN := 16      # QuestPhase.dwFlags (docs/11 QD4g)
+## A small quest beside this one begins the countdown that leads to its end. HYPOTHESIS: a message that leads this one on to a
+## countdown too is told then: both are the one flight ("CaveEscapeStarted", 1573729 phase 168 -> 244, and phase 12 of 1515999).
+func small_counts_down(id: int) -> void:
+	var sets: Array = phases.get(current, {}).get("arCallbackSets", [])
+	var word := after_small(sets, id)
+	if word == "":
+		return
+	for cs in sets:
+		for l in cs.get("ptLink", []):
+			if (cs.get("arCallbacks", []) as Array).any(func(cb): return str(cb).contains(word)) \
+					and int(phases.get(int(l.get("dwDestinationPhaseUID", -1)), {}).get("dwFlags", 0)) & COUNTS_DOWN:
+				print("quest: phase %d: \"%s\" is told as the small quest %d counts down (HYPOTHESIS)" % [current, word, id])
+				_post(36, {"string": word})
+				return
 
 
 ## A small quest beside this one is a part further, or done (side_quests.gd). HYPOTHESIS: a message that leads on, with "that
@@ -2473,6 +2537,9 @@ func _post(type: int, params: Dictionary) -> void:
 				var sum := _sum_of(cb)
 				if not sum.is_empty() and (int(cb.get("dwFlags", 0)) & 1 or int(counts[int(cb.dwUID)]) <= int(cb.get("nNeeded", 1))):
 					counts[int(sum.dwUID)] = int(counts.get(int(sum.dwUID), 0)) + worth(cb, sum, phases[current])
+					if int(counts[int(sum.dwUID)]) < int(sum.get("nNeeded", 1)) and int(counts[int(sum.dwUID)]) >= _all_that_feed(sum):
+						print("quest: all that could count for callback %d have fallen: %d, of %d asked for (OURS)" % [int(sum.dwUID), int(counts[int(sum.dwUID)]), int(sum.nNeeded)])
+						counts[int(sum.dwUID)] = int(sum.nNeeded)
 					asked = asked or storage.callback_watched(quest_id, int(sum.dwUID))
 	if type in USES and markers.has(params.get("marker", "")):
 		_open_doors_of.call_deferred(String(params.marker))
@@ -2580,6 +2647,29 @@ static func worth(cb: Dictionary, sum: Dictionary, phase: Dictionary) -> int:
 			if need > 1 and int(its.get("eEventType", -1)) == 0 and str(its.get("arEventFilters")) == str(mine.get("arEventFilters")):
 				return maxi(1, ceili(float(sum.get("nNeeded", 1)) / need))
 	return 1
+
+
+# How many there are in the layers read of those whose falls feed counter `sum` (event 42). 652439, phase 338, asks for 75 and is fed by
+# the falls of two groups, 100 of each: 12 things bear these in all its layers. No field read says how many points one is worth (the
+# server's script does). OURS: when all of them have fallen the counter is full. Not told (1 << 30) where anything else feeds it, or a
+# spawner puts some of them out.
+func _all_that_feed(sum: Dictionary) -> int:
+	const UNKNOWN := 1 << 30
+	var those := {}
+	for cs in phases[current].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			if int(_sum_of(cb).get("dwUID", -1)) != int(sum.dwUID):
+				continue
+			var groups := _place_groups(cb)
+			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) != 0 or groups.is_empty() or worth(cb, sum, phases[current]) > 1:
+				return UNKNOWN
+			for g in groups:
+				for k in _group_foes.get(g, []):
+					if not (k in _group_marks.get(g, [])):
+						return UNKNOWN
+					if markers.has(k):
+						those[k] = true
+	return UNKNOWN if those.is_empty() else those.size()
 
 
 # The event 42 callback of the phase that counts this one's events, or {}.
@@ -3273,6 +3363,10 @@ func entered_world(w: int) -> void:
 func area_changed(left: Array, entered: Array, areas_of := Callable()) -> void:
 	for a in left:
 		areas_now.erase(int(a))
+		# OURS: the fight is not left before the foe it waits for stands (632621, phase 36: his second shape was still being read)
+		if _monster_pending and _waits_for(72):
+			print("quest: area %d is left before the foe of phase %d stands: not counted (OURS)" % [int(a), current])
+			continue
 		var foes := _awaited_foes() if areas_of.is_valid() else []
 		_post(72, {"level_area": int(a), "foe_elsewhere": not foes.is_empty() and not foes.any(func(p): return a in areas_of.call(p))})
 	for a in entered:
@@ -3537,6 +3631,9 @@ func _matches(mm: Dictionary, params: Dictionary) -> bool:
 				return false
 			if pf.has("snoSubzone") and not (String((pf.snoSubzone if pf.snoSubzone is Dictionary else {}).get("name", "")) in params.get("zones", [])):
 				return false
+			# ScriptEventParamMonsterRarity: the rank of the fallen (1515673, phase 67: 4, the stronghold's lord)
+			if String(pf.get("__type", "")).ends_with("ParamMonsterRarity") and int(pf.get("eMonsterRarity", -1)) != int(params.get("rarity", -2)):
+				return false
 			# ScriptEventParamGizmoType: any gizmo of this kind (eActorGizmoType)
 			if String(pf.get("__type", "")).ends_with("ParamGizmoType") and int(pf.get("eType", -1)) != int(params.get("gizmo", -2)):
 				return false
@@ -3588,8 +3685,14 @@ func _kill_posted(a: Dictionary) -> void:
 		_post(ATTACKED, {"actor": actor, "groups": groups, "marker": _placed_by(a)})
 	if _waits_for(LIFE_WITHIN):
 		_life_fell(a, {"actor": actor, "groups": groups, "marker": _placed_by(a)})
-	_post(0, {"actor": actor, "family": family, "groups": groups, "marker": _placed_by(a),
+	# the rank a spawner gave him (eSpawnMonsterRarity), else his own record's (eOverriddenMonsterRarity)
+	var rank := int(a.get("rarity", 0))
+	if rank <= 0 and hero != null and hero.get("combat") != null:
+		rank = int(hero.combat.monster(actor).get("rarity", 0))
+	_post(0, {"actor": actor, "family": family, "rarity": rank, "groups": groups, "marker": _placed_by(a),
 			"spawner": "%d:%d" % [a.spawn_marker[0], a.spawn_marker[1]] if a.has("spawn_marker") else ""})
+	if current == phase_was and is_instance_valid(a.get("node")):
+		_broken_used(actor, a.get("marker_at", (a.node as Node3D).position))
 	if current != phase_was and current >= 0:
 		_hand_items()     # what the fallen one had on him: the jailer's key
 	if current == phase_was and current >= 0 and markers.has(target_key) and int(markers[target_key].get("sno", -1)) == actor:
@@ -3919,6 +4022,8 @@ func _talks_of(a: Dictionary) -> Array:
 							out.append({"conv": _sno(pf.snoConversation), "marker": mk, "quest": true})
 	if side != null:
 		out.append_array(side.talks_at(pos))
+	if offers != null:
+		out.append_array(offers.talks_at(self, a))
 	if talks != null and not a.get("leading", false) and not a.get("dead", false):
 		for conv in talks.of_actor(int(a.get("actor", -1))):
 			var have := false

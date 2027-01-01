@@ -12,10 +12,12 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Saving and loading, on this machine | works | no save on closing during a cutscene |
 | World streamed round the hero: terrain, water, props, lights, weather, day and night | partly | some skies, reflection probes, volumes of weather, flat screens of fog; fog in volumes is drawn by our own measure |
 | Dungeons put together from their tiles, and worlds that are one plan laid by hand (the ship to Skovos) | works | some places have no way through; three hand-laid plans (the council's room, the Caverns of the Drowned, the forest of BIA) are still laid as dungeons |
-| A land's two states, during the campaign and after it | partly | strongholds count as won from the start |
+| A land's two states, during the campaign and after it | works | |
 | Small groups: physics, surfaces, conditions, looks of special monsters | partly | see 16_small_groups.md |
 | Quests: phases, events, markers, led persons, doors, rewards | partly | see "Quests played through" below |
 | Cutscenes in the engine, and films with their sound | partly | some actors, cloths and effects of them; the sound of four films is not stored |
+| Side quests: when one may be taken, by what, the giver's sign, tracking, giving up, the journal | partly | one goes on at a time; offers by events 23, 28, 36 and 49; 101 that only the server's script begins; the journal not yet seen in a window |
+| Strongholds: taken by playing their quest, their people and roads afterwards | partly | 4 of 22 played to their end by the bot; the others not tried |
 | Talks: voices, gestures, choices, lines said on the way | partly | lips do not move; the ear's place is a guess |
 | Hero: walking, evading, mounts, attacks and skills of the classes | partly | some skills and upgrades |
 | Summoned companions, curses, places of harm, Resolve, Ferocity, Fortify, Overpower | works | |

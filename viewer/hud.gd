@@ -188,6 +188,7 @@ var _fog: Image
 # Ours: the mark's drawing and colours (the game's own icon is not read yet).
 var goal_from = null
 const GOAL_COLOR := Color(0.95, 0.78, 0.25)
+const SIDE_COLOR := Color(0.45, 0.68, 0.95)   # ours
 var _fog_tex: ImageTexture
 var _fog_rect := Rect2()        # the cover's square, world metres
 var _fog_at := Vector2(INF, INF)
@@ -689,20 +690,40 @@ func set_area(name: String) -> void:
 # the map icons (hIconAvailable / hIconTracked / hIconUntracked) and the effects shown over a
 # person or place (snoParticleOverheadQuest...). The tracked quest's objective takes hIconTracked on
 # the minimap and snoParticleOverheadQuestProgressTracked over the place.
-# Ours: which entry a quest takes. The entries' keys are hashes not read yet; entry QUEST_ICONS_MAIN
-# is the campaign's by its effects' names (NPC_MainQuest...), and every quest played so far is one.
+# A side quest takes the entry of its ePrioritySideQuestType (quest_offers.gd); entry QUEST_ICONS_MAIN is the campaign's by its
+# effects' names (NPC_MainQuest...). A side quest without priority has no entry: its effects are found by their names beside the
+# others' (NPC_SideQuest...), its map icon is not found yet. Ours: the diamond in its place.
 # Ours too: the icon's size on the minimap and the effect's height over the marker.
 const QUEST_ICONS_MAIN := 4
 const QUEST_ICON_PX := 26.0
-var _quest_icons = null
-var _quest_tex = null
+const PLAIN_SIDE := -1
+const PLAIN_EFFECTS := {"snoParticleOverheadQuestAvailable": "NPC_SideQuestAvailable", "snoParticleOverheadQuestProgressTracked": "NPC_SideQuestProgress_Tracked",
+	"snoParticleOverheadQuestProgressUntracked": "NPC_SideQuestProgress_Untracked"}
+const PARTICLES := 27
+var side_play = null     # side_play.gd (the prologue sets it)
+var _quest_entries := {}      # kind -> its entry, {} for none
+var _quest_tex := {}          # hIcon -> Texture2D, null while it is read, false for none
 var _over := {}   # place -> the effect's holder
-func _quest_entry() -> Dictionary:
-	if _quest_icons == null:
-		var arr = _ui_globals().get("arPrioritySideQuestIcons", [])
-		var has: bool = arr is Array and arr.size() > QUEST_ICONS_MAIN and arr[QUEST_ICONS_MAIN] is Dictionary
-		_quest_icons = arr[QUEST_ICONS_MAIN] if has else {}   # (set whole: the worker may ask, _quest_icon)
-	return _quest_icons
+var _offer_over := {}         # [quest, place] -> the effect's holder
+func _quest_entry(kind := QUEST_ICONS_MAIN) -> Dictionary:
+	if not _quest_entries.has(kind):
+		var got := {}
+		if kind == PLAIN_SIDE:
+			for e in Game.storage.toc_entries(PARTICLES):
+				for k in PLAIN_EFFECTS:
+					if String(e.name) == PLAIN_EFFECTS[k]:
+						got[k] = {"sno": int(e.id), "name": String(e.name)}
+		else:
+			var arr = _ui_globals().get("arPrioritySideQuestIcons", [])
+			if arr is Array and kind >= 0 and arr.size() > kind and arr[kind] is Dictionary:
+				got = arr[kind]
+		_quest_entries[kind] = got      # (set whole: the worker may ask, _quest_icon)
+	return _quest_entries[kind]
+
+
+# The kind of the quest in play.
+func _quest_kind() -> int:
+	return int(side_play.kind_in_play()) if side_play != null and is_instance_valid(side_play) else QUEST_ICONS_MAIN
 
 
 # The interface's globals (GlobalUIData: the record named "ui" among the globals), read once.
@@ -719,15 +740,50 @@ func _ui_globals() -> Dictionary:
 	return _globals
 
 
-# Read on the worker, once; null until then (_quest_tex null) and when there is none (false). Read as the marks
+# Read on the worker, once each; null until then (_quest_tex null) and when there is none (false). Read as the marks
 # were first drawn, it held the picture for the worker's job, up to 0.27 s.
-var _quest_asked := false
-func _quest_icon() -> Texture2D:
-	if _quest_tex == null and not _quest_asked and minimap != null:
-		_quest_asked = true
-		_on_worker(func(): return minimap.image(int(_quest_entry().get("hIconTracked", 0))), func(t):
-			_quest_tex = t if t != null else false)
-	return _quest_tex if _quest_tex is Texture2D else null
+func _quest_icon(field := "hIconTracked", kind := -2) -> Texture2D:
+	if kind == -2:
+		kind = _quest_kind()
+	var key := "%d:%s" % [kind, field]
+	if not _quest_tex.has(key) and minimap != null:
+		_quest_tex[key] = null
+		_on_worker(func():
+			var h := int(_quest_entry(kind).get(field, 0))
+			return minimap.image(h) if h != 0 else null, func(t):
+			_quest_tex[key] = t if t != null else false)
+	return _quest_tex[key] if _quest_tex.get(key) is Texture2D else null
+
+
+func _icon_read(field := "hIconTracked", kind := -2) -> bool:
+	return _quest_tex.get("%d:%s" % [_quest_kind() if kind == -2 else kind, field]) != null
+
+
+# The effect over each who offers a quest now (side_play.gd places).
+func _offer_marks() -> void:
+	var now := {}
+	if side_play != null and is_instance_valid(side_play) and view != null and view.has_method("spawn_particle") and view.get("world") != null:
+		for m in side_play.places():
+			now[[int(m.quest), (m.at as Vector3).snapped(Vector3.ONE * 0.5)]] = m
+	for k in _offer_over.keys():
+		if not now.has(k) or not is_instance_valid(_offer_over[k]):
+			if is_instance_valid(_offer_over[k]):
+				_offer_over[k].queue_free()
+			_offer_over.erase(k)
+	for k in now:
+		if _offer_over.has(k):
+			continue
+		_quest_icon("hIconAvailable", int(now[k].prio))
+		if not _icon_read("hIconAvailable", int(now[k].prio)):
+			continue      # the entry is being read on the worker
+		var fx = _quest_entry(int(now[k].prio)).get("snoParticleOverheadQuestAvailable")
+		if not (fx is Dictionary) or int(fx.get("sno", -1)) <= 0:
+			continue
+		var holder := Node3D.new()
+		holder.name = "offer_mark"
+		(view.world as Node3D).add_child(holder)
+		view.spawn_particle(int(fx.sno), (now[k].at as Vector3) + Vector3(0, 0, PIN_RISE), holder)
+		_offer_over[k] = holder
 
 
 # The effect over each place the phase points at, made when the place appears and freed with it.
@@ -748,10 +804,10 @@ func _overhead_marks() -> void:
 		if not moved and is_instance_valid(_over[k]):
 			_over[k].queue_free()
 		_over.erase(k)
-	if minimap != null and _quest_tex == null:
+	if minimap != null and not _icon_read():
 		_quest_icon()
 		return   # the entry is being read on the worker
-	var fx = _quest_entry().get("snoParticleOverheadQuestProgressTracked")
+	var fx = _quest_entry(_quest_kind()).get("snoParticleOverheadQuestProgressTracked")
 	var sno := int(fx.get("sno", -1)) if fx is Dictionary else -1
 	if sno <= 0 or view == null or not view.has_method("spawn_particle") or view.get("world") == null:
 		return
@@ -1154,6 +1210,7 @@ func _work(dt: float) -> void:
 	_gather.call_deferred()
 	if world_draw != null:
 		_overhead_marks()
+		_offer_marks()
 	_clock_t -= dt
 	if _clock_t <= 0.0 and minimap != null:
 		_clock_t = 1.0
@@ -1503,7 +1560,7 @@ func _draw_map_window() -> void:
 		if k > 1.0:
 			gp /= k
 		var icon := _quest_icon()
-		if icon == null and _quest_tex == null:
+		if icon == null and not _icon_read():
 			continue   # still read
 		if icon != null:
 			var isz := Vector2(QUEST_ICON_PX, QUEST_ICON_PX)
@@ -1514,6 +1571,16 @@ func _draw_map_window() -> void:
 			_map_list.draw_colored_polygon(dia, GOAL_COLOR)
 			dia.append(dia[0])
 			_map_list.draw_polyline(dia, Color(0.1, 0.08, 0.06), 1.5)
+	# who offers a quest within the map window
+	for m in (side_play.places() if side_play != null and is_instance_valid(side_play) else []):
+		var op := _screen(Vector2(m.at.x - hero.x, m.at.y - hero.y), ang, px)
+		if absf(op.x) > sz.x * 0.5 or absf(op.y) > sz.y * 0.5:
+			continue
+		var oi := _quest_icon("hIconAvailable", int(m.prio))
+		if oi != null:
+			_map_list.draw_texture_rect(oi, Rect2(op - Vector2.ONE * QUEST_ICON_PX * 0.5, Vector2.ONE * QUEST_ICON_PX), false)
+		elif _icon_read("hIconAvailable", int(m.prio)):
+			_map_list.draw_colored_polygon(PackedVector2Array([op + Vector2(0, -6), op + Vector2(6, 0), op + Vector2(0, 6), op + Vector2(-6, 0)]), SIDE_COLOR)
 	# the persons and things of service within the map window: their service's mark; a person with
 	# talks of their own (talks.gd, as _draw_talk_marks over the head): the plate with three dots,
 	# small (ours: the game's picture for it is not found in its records)

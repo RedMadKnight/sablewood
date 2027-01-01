@@ -3,7 +3,7 @@ extends SceneTree
 ## waits for behind a condition, and the events quest_runner.gd sees for itself (2, 8, 13, 43, 53, 57, 71, 75, 83).
 ##   godot --headless --path . --script res://viewer/checks/check_quest_events.gd
 ## No game files are read.
-const PARTS := 21
+const PARTS := 22
 var passed := 0
 var failed := 0
 var ended := 0
@@ -149,7 +149,7 @@ func _run() -> void:
 	Runner = load("res://viewer/quest_runner.gd")
 	load("res://viewer/voice_lines.gd").language = 0      # (nothing of the game is read here)
 	Conditions = load("res://viewer/quest_conditions.gd")
-	for part in [_trees, _opened, _branch, _signs, _left, _life, _zones, _time, _walk, _foe_place, _custom, _ranges, _worlds, _places, _carried, _sent, _goal_lines, _rooms, _paths, _passed, _names]:
+	for part in [_trees, _opened, _branch, _signs, _left, _life, _zones, _time, _walk, _foe_place, _custom, _ranges, _worlds, _places, _carried, _sent, _goal_lines, _rooms, _paths, _passed, _names, _strongholds]:
 		await part.call()
 	ok(ended == PARTS, "all parts ran to their end (%d of %d)" % [ended, PARTS])
 	print("quest events: %d passed, %d failed" % [passed, failed])
@@ -673,6 +673,52 @@ func _area_rooms(gates, st, at: Callable) -> void:
 		"no boss for an area whose table names none, nor for one a layer has")
 	var d := {"areas": [near], "starts": []}
 	ok(gates.areas_at(d.areas, Vector3(110, 0, 0)) == [7], "the area holds its boss's place")
+
+
+class Fighter extends RefCounted:
+	var all := {}
+	var stats = null
+	func monster(actor: int) -> Dictionary:
+		return all.get(actor, {})
+
+
+# What the strongholds asked for (docs/11 QD8): a kill by rank, a counter more is asked of than there is to fell, a gate that is used by
+# being broken, a goal by the region of the map, foes asked for again, a message that waits at a place whose region is shown.
+func _strongholds() -> void:
+	var st := Store.new()
+	var r = (await _play(st, quest([way([cb(0, [flt("AllowAny"), flt("MonsterRarity", {"eMonsterRarity": 4})])], 1)])))[0]
+	r._post(0, {"actor": 9, "rarity": 0})
+	var was: int = r.current
+	r._post(0, {"actor": 9, "rarity": 4})
+	ok(was == 0 and r.current == 1, "a kill that asks for a rank is not had by another's")
+	var sum := cb(42, [], -1, 75)
+	var feeds := cb(0, [flt("AllowAny"), flt("ActorGroup", {"gbidActorGroup": "0xa"})], -1, 100)
+	feeds.dwFlags = 7
+	feeds.unk_9c1ea4f = sum.dwUID
+	for of_spawner in [false, true]:
+		r = (await _play(st, quest([way([sum], 1), way([feeds])]), {"5:1": {"position": Vector3.ZERO, "sno": 9}, "5:2": {"position": Vector3.ONE, "sno": 9}}))[0]
+		r._group_marks = {"0xa": ["5:1", "5:2"]}
+		r._group_foes = {"0xa": ["5:1", "5:2"] + (["5:3"] if of_spawner else [])}
+		r._post(0, {"actor": 9, "groups": ["0xa"]})
+		was = r.current
+		r._post(0, {"actor": 9, "groups": ["0xa"]})
+		ok(was == 0 and r.current == (0 if of_spawner else 1), "a counter of 75 with two to fell: %s" % ("a spawner puts out more, it waits" if of_spawner else "full once both have fallen"))
+	for attacks in [[], [1]]:
+		r = (await _play(st, quest([way([cb(32, [flt("Player"), mark(5, 1)])], 1)]), {"5:1": {"position": Vector3.ZERO, "sno": 9}}))[0]
+		r.hero.combat = Fighter.new()
+		r.hero.combat.all = {9: {"attacks": attacks}}
+		r._broken_used(9, Vector3.ZERO)
+		ok(r.current == (1 if attacks.is_empty() else 0), "a thing to be used: %s" % ("broken, it is used" if attacks.is_empty() else "a foe of that place who falls is not"))
+	r._monsters_asked = {"0:7": true, "10:7": true}
+	r._ask_anew(0)
+	ok(r._monsters_asked == {"10:7": true}, "a phase come to again asks for its own foes again")
+	var place := cb(52, [flt("Player"), mark(5, 1)])
+	place.eIndicatorType = 1
+	r = (await _play(st, quest([way([cb(36, [flt("String", {"szString": "Begins"})])], 1), way([place])]), {"5:1": {"position": Vector3.ZERO, "sno": 9}}))[0]
+	was = int(r._own_doing(0))
+	r.counts[place.dwUID] = 1
+	ok(was == 0 and r._own_doing(0), "a message waits till he is at the place whose region the map shows")
+	ended += 1
 
 
 func _rooms() -> void:

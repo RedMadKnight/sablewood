@@ -31,6 +31,7 @@ var DRINK_AT: float:       # share of life under which he drinks
 var play                   # prologue.gd
 var shots := ""
 var leave_after := 0
+var takes := []            # --bot-takes=<quests>: side quests he goes for first, where their giver stands (side_play.gd)
 var points := ""
 var films := INF            # --bot-films=<s>: how much of a cutscene is watched; the rest is cut off
 var _wait := 0.0
@@ -39,6 +40,7 @@ var _uid := -2
 var _still := 0.0          # s without anything gained
 var mortal := false        # the hero can fall (--bot-mortal); else DevTools' godmode is on for this run (nothing is saved): the quests are tested, not his fencing
 var _tried := 0
+var _small_uid := -1     # of the small quest he follows
 var _best := INF           # the nearest he has been to the present target
 var _aim := Vector3.INF    # the present target
 var _asked := 0.0          # s until the way is asked for again
@@ -361,6 +363,10 @@ func _small(r):
 					var s = r.side.sides.get(r._sno(pf.snoQuest))
 					if s != null and is_instance_valid(s) and int(s.current) >= 0:
 						return s
+	if _wanted(r).all(func(cb): return _type(cb) == 36):      # its end stands beside the message that leads on (1573729, phase 168)
+		for s in r.side.sides.values():
+			if is_instance_valid(s) and int(s.current) >= 0:
+				return s
 	return null
 
 
@@ -573,6 +579,12 @@ func _buy(r) -> bool:
 
 # What he goes for now: {at, actor (an entry to use, or null), why}; {} when nothing in the scene says where.
 func _goal(hero, r) -> Dictionary:
+	if not takes.is_empty() and r == play.runner and play.side_play != null:
+		for m in play.side_play.places():
+			if int(m.quest) in takes:
+				for a in hero.ambient.actors:
+					if is_instance_valid(a.get("node")) and (a.node as Node3D).position == m.at:
+						return {"at": m.at, "actor": a, "why": "who offers quest %d" % int(m.quest)}
 	if int(r._led_uid) == _uid and r._led is Dictionary and is_instance_valid(r._led.get("node")):
 		return {"at": (r._led.node as Node3D).position, "actor": null, "why": "follows the one who leads", "keep": 3.0}
 	var small = _small(r) if r == play.runner else null
@@ -617,6 +629,13 @@ func _goal(hero, r) -> Dictionary:
 				if is_instance_valid(a.get("node")) and (a.node as Node3D).position.distance_to(left[0]) <= 1.0 and hero.ambient.usable(a, hero.talk_spots):
 					thing = a
 			return {"at": left[0], "actor": thing, "why": "a linked switch", "use": true}
+	if r.has_method("waits") and r.target == Vector3.INF:      # a small quest's trigger to be reached: the nearest of them
+		var to = null
+		for w in r.waits():
+			if bool(w.ahead) and int(w.type) in r.REACHES and w.at is Vector3 and (to == null or hero.position.distance_to(w.at) < hero.position.distance_to(to)):
+				to = w.at
+		if to != null:
+			return {"at": to, "actor": null, "why": "a small quest's place"}
 	if r.target != Vector3.INF:
 		# a shut door right there is used first, as a player would click it (the way out of the Temple of the Primes)
 		var shut = null
@@ -691,7 +710,14 @@ var _trod := {}
 
 func _walk(hero, r, dt: float) -> void:
 	# (a countdown is sat out; someone who walks to a place has time to come there)
-	_still += 0.0 if r.counting_down() else dt * (0.25 if not r._walkers.is_empty() else 1.0)
+	# (the small quest beside it: its countdown too, and each of its phases is a step on)
+	var small = _small(r) if r == play.runner else null
+	var its := int(small.current) if small != null else -1
+	if its != _small_uid:
+		_small_uid = its
+		_still = 0.0
+		_tried = 0
+	_still += 0.0 if r.counting_down() or small != null and small.counting_down() else dt * (0.25 if not r._walkers.is_empty() else 1.0)
 	_asked -= dt
 	# one who goes first is let go first, and a gate is given time to open (a player would)
 	var guides = play.get("_followers")
