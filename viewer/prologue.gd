@@ -2730,9 +2730,12 @@ func _run_quest(first := false) -> void:
 		if talk != null:
 			talk.fade(out_s, hold, back_s))
 	# the line's voice, and the music down under it (area_sound.gd say_line, voice_lines.gd)
-	runner.spoken.connect(func(c, n):
+	runner.line_voice.connect(func(c, n, how):
 		if view != null and view.get("area_sound") != null and is_instance_valid(view.area_sound):
-			view.area_sound.say_line(c, n))
+			view.area_sound.say_line(c, n, how))
+	runner.audio_state.connect(func(group, value):
+		if view != null and view.get("area_sound") != null and is_instance_valid(view.area_sound):
+			view.area_sound.set_audio_state(group, value))
 	if talks == null:
 		talks = Talks.new(Game.storage)
 		var ask := [Callable()]

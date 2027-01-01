@@ -2208,11 +2208,13 @@ var play_length := 0.0       # how far off the play camera's observer stands, m 
 var _shot := {}              # {node, home (back to the hero), from, by0, by1, since, long}
 var _shot_by := 1.0          # what the camera's distance is multiplied by now
 var _shot_looks := Vector3.INF      # what it looks at now, without look_offset
-func look_to(node, nearer: float, seconds: float) -> void:
+# `within` (TriggerEventCameraTransitionToObserver.flRadiusConstraint, talk_staging.gd): it goes only until it looks at no more than so many
+# metres from `node`; 0: all the way.
+func look_to(node, nearer: float, seconds: float, within := 0.0) -> void:
 	if camera == null or (_shot.is_empty() and node == null):
 		return
 	_shot = {"node": node, "home": node == null, "from": _shot_looks if not _shot.is_empty() and _shot_looks != Vector3.INF else Vector3(position.x, position.y, _camera_z if _camera_z != INF else position.z),
-		"by0": _shot_by, "by1": nearer if nearer > 0.0 else 1.0, "since": Time.get_ticks_msec(), "long": seconds}
+		"by0": _shot_by, "by1": nearer if nearer > 0.0 else 1.0, "since": Time.get_ticks_msec(), "long": seconds, "within": within}
 
 
 func _shot_at(own: Vector3) -> Vector3:
@@ -2223,7 +2225,10 @@ func _shot_at(own: Vector3) -> Vector3:
 	var by := lerpf(_shot.by0, _shot.by1, t)
 	camera.distance *= by / _shot_by
 	_shot_by = by
-	_shot_looks = (_shot.from as Vector3).lerp(own if _shot.home else (_shot.node as Node3D).position, t)
+	var goal: Vector3 = own if _shot.home else (_shot.node as Node3D).position
+	if not _shot.home and float(_shot.within) > 0.0:
+		goal += ((_shot.from as Vector3) - goal).limit_length(float(_shot.within))
+	_shot_looks = (_shot.from as Vector3).lerp(goal, t)
 	if _shot.home and t >= 1.0:
 		_shot = {}
 		return own

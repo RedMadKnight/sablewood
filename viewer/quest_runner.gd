@@ -40,6 +40,8 @@ const GameText = preload("res://viewer/game_text.gd")   # the game's text markup
 const Townsfolk = preload("res://viewer/townsfolk.gd")
 const Acting = preload("res://viewer/talk_acting.gd")
 const TalkTurns = preload("res://viewer/talk_turns.gd")     # who turns to whom in it
+const TalkLines = preload("res://viewer/talk_lines.gd")     # which lines are said, and whose words they are
+const TalkLook = preload("res://viewer/talk_look.gd")       # heads turned to who speaks
 const Staging = preload("res://viewer/talk_staging.gd")   # a talk's effect group: pauses, camera, the hero's gestures
 const Chains = preload("res://viewer/quest_chains.gd")   # the phase a quest starts in
 const Ledger = preload("res://viewer/quest_ledger.gd")   # the hero's quest book (its shape is ours)
@@ -78,7 +80,10 @@ signal line(speaker: String, text: String)   # "" when a conversation ends
 # The same line with what its showing needs (talk_ui.gd): the conversation's eConvType, the shown
 # name, the text ("" when the conversation ends) and the speaker in the scene (Node3D or null).
 signal said(kind: int, who: String, text: String, at)
-signal spoken(conv: int, node: int)   # the line of this node of the conversation is being said: its voice (voice_lines.gd)
+signal spoken(conv: int, node: int)   # the line of this node of the conversation is being said
+# its voice (area_sound.gd say_line): a canned line's is another conversation's; how: {"by", "ear": who says it and who hears it, "sound"}
+signal line_voice(conv: int, node: int, how: Dictionary)
+signal audio_state(group: int, value: int)      # a talk's, by its effect group; 0: over
 var hero_name := ""   # the hero's shown name in conversations (the prologue sets it)
 
 var storage
@@ -3612,6 +3617,7 @@ func _label(conv: int) -> String:
 # The quest goes, and with it who looks whether the hero still stands by the person whose talks are listed: the list
 # goes too (it stood on the screen all the way to the next quest's town).
 func _exit_tree() -> void:
+	_states_over()
 	if _choice_of != null:
 		_choice_of = null
 		choices.emit("", [], [])
@@ -3632,6 +3638,15 @@ func allowed(cb: Dictionary) -> bool:
 	var had: Array = _allowed_now.get(uid, [])
 	if not had.is_empty() and Time.get_ticks_msec() - int(had[0]) < 250:
 		return had[1]
+	var yes: bool = Conditions.holds(c, _facts_of_play()) != false
+	if had.is_empty() or bool(had[1]) != yes:
+		print("quest: phase %d: callback %d %s (condition %d)" % [current, uid, "may count" if yes else "does not count", c])
+	_allowed_now[uid] = [Time.get_ticks_msec(), yes]
+	return yes
+
+
+# What a condition may ask for as the play stands (quest_conditions.gd).
+func _facts_of_play() -> Dictionary:
 	var facts := {"world": world, "progress": progress.call(current) if progress.is_valid() else {quest_id: [2, current, counts]}}
 	var beside = get("main")      # (a small quest: the quests stand as the main one's play has them)
 	if beside != null and is_instance_valid(beside) and beside.progress.is_valid():
@@ -3641,11 +3656,7 @@ func allowed(cb: Dictionary) -> bool:
 		facts["life"] = float(hero.life) / float(hero.life_max)
 	if items != null and items.has_method("class_index"):
 		facts["class"] = int(items.class_index(inventory.class_sno if inventory != null and inventory.get("class_sno") != null else -1))
-	var yes: bool = Conditions.holds(c, facts) != false
-	if had.is_empty() or bool(had[1]) != yes:
-		print("quest: phase %d: callback %d %s (condition %d)" % [current, uid, "may count" if yes else "does not count", c])
-	_allowed_now[uid] = [Time.get_ticks_msec(), yes]
-	return yes
+	return facts
 
 
 func _waits_for(type: int) -> bool:
@@ -3830,7 +3841,7 @@ func _work(_dt: float) -> void:
 	_path_goes(_dt)
 	_folk_come(_dt)
 	# the list of a person's talks is taken back when the hero leaves them or another talk begins
-	# (ours: CHOICE_LEAVES)
+	# (CHOICE_LEAVES)
 	if _choice_of != null:
 		if talking or hero == null or not is_instance_valid(_choice_of) or hero.position.distance_to((_choice_of as Node3D).position) > CHOICE_LEAVES:
 			_choice_of = null
@@ -3947,6 +3958,7 @@ func _aside(conv: int) -> void:
 	var nodes := {}
 	for n in c.arRootNodes:
 		nodes[int(n.dwNodeID)] = n
+	_talk_facts = _facts_of_play()
 	print("quest: aside %d, %d line sets" % [conv, nodes.size()])
 	var id := int(c.arRootNodes[0].dwNodeID)
 	var guard := 0
@@ -3959,27 +3971,33 @@ func _aside(conv: int) -> void:
 	while nodes.has(id) and guard < 16 and mine == _asides and not talking:
 		guard += 1
 		var n: Dictionary = nodes[id]
-		var speaker_sno := _sno(n.get("snoSpeaker"))
-		var speaker := String(n.snoSpeaker.get("name", "")) if n.get("snoSpeaker") is Dictionary else ""
-		var text := GameText.plain(_line_text(t, id, speaker == "Player"), {"female": female})
-		if text != "":
-			if speaker != "Player" and not (_names.has("%d:Name" % speaker_sno) and _people_known()):
-				await _storage_free()
-			var who := hero_name if speaker == "Player" else _speaker_name(speaker_sno, speaker)
-			var at = hero if speaker == "Player" else null
-			# the line's time as in _talk: the record's length of its voice and its set's pause
-			VoiceLines.hero_female = female
-			var voiced := _voiced(n)
-			var seconds := voiced + float(n.get("flDurationAdjustment", 0.0)) if voiced > 0.0 else maxf(LINE_LEAST, text.length() / CHARS_PER_SECOND)
-			if speaker != "Player":
-				var sa := _one_who_speaks(speaker_sno)
-				if not sa.is_empty():
-					at = sa.node
-					_acts(sa, n, voiced if voiced > 0.0 else seconds, cast, false, turned)
-			print("quest: aside line %d %s: %s" % [id, who, text])
-			spoken.emit(conv, id)
-			said.emit(kind, who, text, at)
-			await get_tree().create_timer(seconds).timeout
+		for ln: Dictionary in _lines(n):
+			var lid := int(ln.get("dwNodeID", -1))
+			var lset: Dictionary = ln.get("_set", ln)
+			var speaker_sno := _sno(ln.get("snoSpeaker"))
+			var speaker := String(ln.snoSpeaker.get("name", "")) if ln.get("snoSpeaker") is Dictionary else ""
+			var text := GameText.plain(_line_text(t, lid, speaker == "Player"), {"female": female})
+			if text == "" and not TalkLines.effect(ln).is_empty():
+				await _effect_line(conv, lid, ln)
+			if text != "":
+				if speaker != "Player" and not (_names.has("%d:Name" % speaker_sno) and _people_known()):
+					await _storage_free()
+				var who := hero_name if speaker == "Player" else _speaker_name(speaker_sno, speaker)
+				var at = hero if speaker == "Player" else null
+				# the line's time as in _talk: the record's length of its voice and its set's pause
+				VoiceLines.hero_female = female
+				var voiced := _voiced(ln)
+				var seconds := voiced + float(lset.get("flDurationAdjustment", 0.0)) if voiced > 0.0 else maxf(LINE_LEAST, text.length() / CHARS_PER_SECOND)
+				if speaker != "Player":
+					var sa := _one_who_speaks(speaker_sno)
+					if not sa.is_empty():
+						at = sa.node
+						_acts(sa, lset, voiced if voiced > 0.0 else seconds, cast, false, turned)
+				print("quest: aside line %d %s: %s" % [lid, who, text])
+				spoken.emit(conv, lid)
+				_voice_of(conv, lid, ln, at)
+				said.emit(kind, who, text, at)
+				await get_tree().create_timer(seconds).timeout
 		var nxt := int(n.get("dwNextNodeID", -1))
 		if nxt == id:
 			break
@@ -4050,6 +4068,11 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 	var turns: Dictionary = own.get("turns", {}) if Rules.flag("talks.turns_by_group", true) else {}
 	var ins := Staging.stand_ins(staging, c)
 	_stand_ins.merge(ins, true)
+	_talk_facts = _facts_of_play()
+	if panel and Rules.flag("talks.audio_state", true):
+		_states_on = (staging.get("states", {}) as Dictionary).duplicate()
+		for g in _states_on:
+			audio_state.emit(g, _states_on[g])
 	_clips_ahead(c)      # (not waited for: who has no clip yet begins to talk when it is there)
 	var risen := _rise(cast) if panel else []
 	var guard := 0
@@ -4064,6 +4087,8 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 			var speaker_sno := _sno(ln.get("snoSpeaker"))
 			var speaker := String(ln.snoSpeaker.get("name", "")) if ln.get("snoSpeaker") is Dictionary else ""
 			var text := GameText.plain(_line_text(t, lid, speaker == "Player"), {"female": female})
+			if text == "" and not TalkLines.effect(ln).is_empty():
+				await _effect_line(conv, lid, ln)
 			if text != "":
 				VoiceLines.hero_female = female
 				var voiced := _voiced(ln)
@@ -4076,7 +4101,8 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 				if pause >= 0.0 and voiced > 0.0:
 					seconds = voiced + pause
 				_group_turns = turns.has(set_id) and (turns[set_id] as Array).any(func(e): return e.what != "look")
-				if _group_turns:
+				_group_looks = turns.has(set_id) and (turns[set_id] as Array).any(func(e): return e.what == "look")
+				if _group_turns or _group_looks:
 					_turns_of_group(turns[set_id], turned)
 				if panel:
 					_shoot(staging, set_id, false)
@@ -4101,6 +4127,7 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 					_heed(at, lset, cast, turned)
 				_reactions(lset, turned)
 				spoken.emit(conv, lid)
+				_voice_of(conv, lid, ln, at)
 				said.emit(kind, who if speaker != "Player" else hero_name, text, at)
 				log_lines.append("%s: %s" % [who if who != "" else "(bohater)", text])
 				print("quest: line %d %s: %s" % [lid, who if who != "" else "(hero)", text])
@@ -4116,6 +4143,7 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 	heard[conv] = true
 	_turn_back(turned)
 	_stood_in(ins)
+	_states_over()
 	if panel:
 		_shots += 1      # what was still to come of it is not shot
 		if hero.has_method("look_to"):
@@ -4133,6 +4161,30 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 		Townsfolk.settle(a)
 	if auto and current == at_phase and current >= 0:
 		get_tree().create_timer(FORCE_AFTER).timeout.connect(_force_on.bind(current))
+
+
+# The voice of a line said: a canned one's is the other conversation's. `at`: who says it, null: nobody in the scene.
+func _voice_of(conv: int, node: int, ln: Dictionary, at) -> void:
+	var from: Dictionary = ln.get("_from", (ln.get("_set", {}) as Dictionary).get("_from", {"conv": conv, "node": node}))
+	line_voice.emit(int(from.conv), int(from.node), {"by": at, "ear": hero})
+
+
+# A line that is a sound in place of words (talk_lines.gd effect): heard at who makes it, for its time.
+func _effect_line(conv: int, node: int, ln: Dictionary) -> void:
+	var e := TalkLines.effect(ln)
+	print("quest: line %d: the sound %d, %.1f s" % [node, int(e.sound), float(e.long)])
+	if int(e.sound) > 0:
+		line_voice.emit(conv, node, {"by": _speaker_node(ln.get("snoSpeaker")), "ear": hero, "sound": int(e.sound)})
+	if float(e.long) > 0.0:
+		await get_tree().create_timer(float(e.long)).timeout
+
+
+var _talk_facts := {}      # what the conditions of the running talk's lines may ask for (quest_conditions.gd)
+var _states_on := {}
+func _states_over() -> void:
+	for g in _states_on:
+		audio_state.emit(g, 0)
+	_states_on = {}
 
 
 # The length the record gives the voice of what is said (voice_lines.gd display_seconds), 0 for
@@ -4198,8 +4250,8 @@ func _storage_free() -> void:
 #                           animation of their own, played once.
 # HYPOTHESES: the animation lasts as long as the line's voice; a person's forward is their local
 # +x, as the hero's. Ours: a set that names no animation has the speaker play their Talk clip
-# (the stance's or their own, townsfolk.gd); with no head aim yet, looking at someone turns the
-# whole person (rule talks.look_turns_body); the turn takes talks.turn_seconds; who turned turns
+# (the stance's or their own, townsfolk.gd); one whose model turns no head (talk_look.gd) looks at
+# someone with the whole body (rule talks.look_turns_body); the turn takes talks.turn_seconds; who turned turns
 # back when the conversation ends (talks.turn_back); the hero's own reactions are not played
 # (hero.gd plays only its walk and stand).
 func _speaks(a: Dictionary, seconds: float, ref = null) -> void:
@@ -4265,6 +4317,8 @@ func _read_ahead(conv: int) -> void:
 		var s := int(hero.ambient._facts(int(a.actor)).get("speaker", -1)) if int(a.get("actor", -1)) > 0 else -1
 		if s > 0:
 			(actors.get_or_add(s, {}) as Dictionary)[int(a.actor)] = true
+	var view = hero.get("chunks") if hero != null else null
+	var play: int = int(view.play_actor) if view != null and "play_actor" in view else -1
 	var read: Dictionary = await _on_worker(func():
 		var c = JSON.parse_string(st.record_json(conv))
 		var names := {}
@@ -4276,7 +4330,12 @@ func _read_ahead(conv: int) -> void:
 				women[actor] = Townsfolk.read_female(st, actor)
 				for label in ["Alt", "Name"]:
 					names["%d:%s" % [actor, label]] = String(st.text(actor, label))
-		return {"record": c, "texts": st.texts(conv), "names": names, "women": women, "staging": Staging.of(st, conv, c), "turns": TalkTurns.of(st, conv, Staging)})
+				if Rules.flag("talks.heads_turn", true):
+					TalkLook.read(st, actor)
+		if play > 0 and Rules.flag("talks.heads_turn", true):
+			TalkLook.read(st, play)
+		var with := TalkLines.ready(st, c, st.texts(conv))
+		return {"record": with[0], "texts": with[1], "names": names, "women": women, "staging": Staging.of(st, conv, c), "turns": TalkTurns.of(st, conv, Staging)})
 	_reading_talks.erase(conv)
 	_names.merge(read.names, true)
 	if _townsfolk == null:
@@ -4371,7 +4430,7 @@ func _shot(s: Dictionary, length: float, wait: float) -> void:
 	if node == null or (node as Node3D).position.distance_to(hero.position) > Rules.num("talks.camera_farthest", 15.0):
 		node = hero
 	var own: float = hero.play_length
-	hero.look_to(node, length / own if length > 0.0 and own > 0.0 else 1.0, float(s.long))
+	hero.look_to(node, length / own if length > 0.0 and own > 0.0 else 1.0, float(s.long), float(s.get("within", 0.0)) if Rules.flag("talks.camera_within", true) else 0.0)
 
 
 # The one the group means by an actor: whoever says the lines of that actor's speaker.
@@ -4446,11 +4505,14 @@ func _heed(speaker, lset: Dictionary, cast: Array, turned: Dictionary) -> void:
 	for e in cast:
 		others[_sno(e.speaker)] = true
 	for s in others:
-		if s == _sno(lset.get("snoSpeaker")) or not Acting.turns(lset, s):
+		if s == _sno(lset.get("snoSpeaker")):
 			continue
 		var a := {} if s == int(Acting.PLAYER.sno) else _one_who_speaks(s)
 		if s == int(Acting.PLAYER.sno) or not a.is_empty():
-			_turns_to(a, speaker, turned)
+			if not _group_looks and Acting.looks(lset, s):
+				_looks_at(a, speaker, turned)
+			if Acting.turns(lset, s):
+				_turns_to(a, speaker, turned)
 
 
 # Those whose stance is none to talk in stand as themselves for the talk (townsfolk.gd rise).
@@ -4481,12 +4543,65 @@ func _speaker_node(ref):
 # names nobody (talk_acting.gd whom()).
 func _faces(a: Dictionary, lset: Dictionary, turned: Dictionary, by_himself := {}) -> void:
 	var to = _speaker_node(lset.get("snonameSpeakerToTurnTo"))
-	if to == null and Rules.flag("talks.look_turns_body", true):
-		to = _speaker_node(lset.get("snonameSpeakerToLookAt"))
+	var eyes = _speaker_node(lset.get("snonameSpeakerToLookAt"))
+	if not _group_looks and Acting.looks(lset, _sno(lset.get("snoSpeaker"))):
+		_looks_at(a, eyes if eyes != null else to if to != null else _speaker_node(by_himself), turned)
+	var head = TalkLook.known(int(a.get("actor", -1)))      # (one whose head does not turn, turns as a whole)
+	if to == null and (head == null or (head as Dictionary).is_empty()) and Rules.flag("talks.look_turns_body", true):
+		to = eyes
 	if to != null:
 		_turns_to(a, to, turned, true)
 	elif not by_himself.is_empty():
 		_turns_to(a, _speaker_node(by_himself), turned)
+
+
+# One turns their head to another (talk_look.gd) till they look at somebody else or the talk is over. {}: the hero.
+var _lookers := {}        # the node's id -> [the node, its entry, whom, the talk's `turned`]
+func _looks_at(a: Dictionary, to, turned: Dictionary, long := 0.0) -> void:
+	if storage == null or hero == null or not Rules.flag("talks.heads_turn", true) or not is_instance_valid(to):
+		return
+	if a.is_empty() or a.get("node") == hero:
+		var view = hero.get("chunks")
+		if view == null or not ("play_actor" in view) or not is_instance_valid(hero.get("model")):
+			return
+		a = {"actor": int(view.play_actor), "node": hero.model}
+	var who = a.get("node")
+	if not is_instance_valid(who) or who == to or to == hero and who == hero.get("model"):
+		return
+	var id: int = (who as Node).get_instance_id()
+	var mine := [who, a, to, turned]
+	_lookers[id] = mine
+	var of := await _head_of(int(a.get("actor", -1)))
+	var seen := await _head_of(_kind_of(to))
+	if of.is_empty() or not is_instance_valid(who) or not is_instance_valid(to) or not is_same(_lookers.get(id), mine):
+		return
+	TalkLook.look(who, of, to, float(seen.get("high", 0.0)))
+	if long > 0.0:
+		await get_tree().create_timer(long).timeout
+		if is_same(_lookers.get(id), mine):
+			_lookers.erase(id)
+			if is_instance_valid(who):
+				TalkLook.look(who, {}, null)
+
+
+func _kind_of(node) -> int:
+	if node == hero:
+		var view = hero.get("chunks")
+		return int(view.play_actor) if view != null and "play_actor" in view else -1
+	for a: Dictionary in hero.ambient.actors if hero.get("ambient") != null else []:
+		if is_same(a.get("node"), node):
+			return int(a.get("actor", -1))
+	return -1
+
+
+func _head_of(actor: int) -> Dictionary:
+	if actor <= 0:
+		return {}
+	var of = TalkLook.known(actor)
+	if of == null:
+		var st = storage
+		of = await _on_worker(func(): return TalkLook.read(st, actor))
+	return of
 
 
 # `told`: the record names whom he turns to; by himself one keeps still as townsfolk.gd keeps_stance() says.
@@ -4525,14 +4640,13 @@ func _turn(node: Node3D, yaw: float) -> void:
 # The turns of one line as the talk's effect group has them (talk_turns.gd); what the line set and the listeners would do by themselves
 # is left then. One just before the line comes with it (OURS: the line before is timed by its voice, not by the group).
 var _group_turns := false
+var _group_looks := false
 var _turns_told := 0
 func _turns_of_group(list: Array, turned: Dictionary) -> void:
 	_turns_told += 1
 	var mine := _turns_told
 	var began := Time.get_ticks_msec()
 	for e in list:
-		if e.what == "look":
-			continue
 		var left := float(e.at) - (Time.get_ticks_msec() - began) * 0.001
 		if left > 0.0:
 			await get_tree().create_timer(left).timeout
@@ -4541,6 +4655,9 @@ func _turns_of_group(list: Array, turned: Dictionary) -> void:
 		var a := _one_of_group(int(e.who))
 		var to := _one_of_group(int(e.to))
 		var node = a.get("node")
+		if e.what == "look":
+			_looks_at({} if node == hero else a, to.get("node"), turned, float(e.long))
+			continue
 		if not is_instance_valid(node) or not is_instance_valid(to.get("node")) or a.get("held", false) or a.get("leading", false):
 			continue
 		var id: int = (node as Node).get_instance_id()
@@ -4566,6 +4683,12 @@ func _one_of_group(actor: int) -> Dictionary:
 
 func _turn_back(turned: Dictionary) -> void:
 	_group_turns = false
+	_group_looks = false
+	for id in _lookers.keys():
+		if is_same(_lookers[id][3], turned):
+			if is_instance_valid(_lookers[id][0]):
+				TalkLook.look(_lookers[id][0], {}, null)
+			_lookers.erase(id)
 	_turns_told += 1
 	if not Rules.flag("talks.turn_back", true):
 		turned.clear()
@@ -4651,6 +4774,9 @@ static func read_talk(st, conv: int, speakers: Array) -> Dictionary:
 			for k in texts:
 				if ids.has(String(k).get_slice(".", 0)):
 					part.texts[k] = texts[k]
+		var with := TalkLines.ready(st, part.record, part.texts)
+		part.record = with[0]
+		part.texts = with[1]
 		out.parts[int(speaker)] = part
 	return out
 
@@ -4669,20 +4795,36 @@ static func keep_talk(conv: int, read: Dictionary) -> void:
 	VoiceLines.keep(conv, read.voice)
 
 
+func _case_of_one_here(cases: Array) -> Array:
+	var best := []
+	var near := INF
+	for k in cases:
+		var a := _one_who_speaks(_sno(k.get("snoSpeaker"))) if k is Dictionary else {}
+		if is_instance_valid(a.get("node")) and (a.node as Node3D).position.distance_to(hero.position) < near:
+			near = (a.node as Node3D).position.distance_to(hero.position)
+			best = [k]
+	return best
+
+
 # The lines a root node says, in order: a node with a speaker is a line, but for the nodes that
 # only choose (a switch's case and a random choice carry the speaker of what is under them); a
-# random choice (ConversationRandomChoiceNode) says one of its children, a switch the one case left
-# of it (read_talk; with more it is not known who speaks), any other node all of them (a case's
+# random choice (ConversationRandomChoiceNode) says one of its children (by weight: talk_lines.gd draw), a switch the one case left
+# of it (read_talk; with more, the case of the nearest speaker who stands here: HYPOTHESIS), any other node all of them (a case's
 # choice, a random selection's line sets, a line set's lines).
 func _lines(n: Dictionary) -> Array:
 	var type := String(n.get("__type", ""))
+	if not TalkLines.said_now(n, _talk_facts):
+		return []
 	if n.get("snoSpeaker") is Dictionary and type != CASE and not type.contains("RandomChoice"):
 		return [n]
 	var kids = n.get("arChildNodes")
-	if not (kids is Array) or kids.is_empty() or (type == SWITCH and kids.size() > 1):
+	if not (kids is Array) or kids.is_empty():
 		return []
+	if type == SWITCH and kids.size() > 1:
+		kids = _case_of_one_here(kids)
 	if type.contains("RandomChoice"):
-		return _lines(kids[randi() % kids.size()]) if kids[0] is Dictionary else []
+		var one := TalkLines.draw(n, _talk_facts)
+		return _lines(one) if not one.is_empty() else []
 	var out := []
 	for k in kids:
 		if k is Dictionary:
@@ -4705,8 +4847,19 @@ var heard := {}          # conversation sno -> true: had to its end at least onc
 var _picked_marker := {} # conversation sno -> the quest's marker it was offered at ("" for a person's own)
 var _townsfolk = null    # townsfolk.gd
 var _choice_of = null    # the person whose list of talks is open (their node)
-var CHOICE_LEAVES: float:   # ours: m from the person at which their list closes
-	get: return Rules.num("talks.choice_leaves", 6.0)
+# GlobalData.flConversationCancelDistance, 8 m (flConversationNearDistance beside it says 8 too, and a talk's voice is at its full loudness to
+# 8 m). HYPOTHESIS: a person's list of talks closes beyond it. The rule, where not 0, is in its place.
+const GLOBALS := 1360
+static var _cancel_distance := -1.0
+var CHOICE_LEAVES: float:
+	get:
+		var own := Rules.num("talks.choice_leaves", 0.0)
+		if own > 0.0:
+			return own
+		if _cancel_distance < 0.0 and storage != null and not Talks.storage_busy():
+			var r = JSON.parse_string(storage.record_json(GLOBALS))
+			_cancel_distance = float(r.ptContent[0].get("flConversationCancelDistance", 8.0)) if r is Dictionary and r.get("ptContent") is Array and not r.ptContent.is_empty() else 8.0
+		return _cancel_distance if _cancel_distance > 0.0 else 8.0
 
 
 func pick(conv: int) -> void:

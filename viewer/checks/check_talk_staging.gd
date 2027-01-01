@@ -46,7 +46,7 @@ class Hero extends Node3D:
 	var talk_spots: Array = []
 	var play_length := 20.0
 	var looks := []
-	func look_to(node, nearer: float, seconds: float) -> void:
+	func look_to(node, nearer: float, seconds: float, _within := 0.0) -> void:
 		looks.append([node, nearer, seconds, Time.get_ticks_msec()])
 
 
@@ -106,10 +106,11 @@ func _run() -> void:
 		ev("PlayConversationLine", 5.3, {"dwConversationNodeID": 2, "dwActorID": 1001, "tDuration": 2.0}),
 		ev("PlayConversationLine", 8.5, {"dwConversationNodeID": 3, "dwActorID": 1002, "tDuration": 1.0}),
 		ev("PlayConversationLine", 30.0, {"dwConversationNodeID": 9, "dwActorID": 1000, "tDuration": 1.0}),      # no such set
+		ev("SetAudioState", 0, {"tAudioState": {"tGroup": {"uID": 500}, "tValue": {"uID": 60}}}),
 		ev("CameraTransitionToObserver", 0, {"dwTargetID": 1000, "tDuration": 2.0, "snoObserver": cam}),
 		ev("CameraTransitionToObserver", 4.3, {"dwTargetID": 1001, "tDuration": 1.5, "snoObserver": cam}),
-		ev("CameraTransitionToObserver", 7.5, {"dwTargetID": 1002, "tDuration": 1.5, "snoObserver": cam}),
-		ev("CameraTransitionToObserver", 9.5, {"dwTargetID": 0, "tDuration": 2.0, "snoObserver": null}),
+		ev("CameraTransitionToObserver", 7.5, {"dwTargetID": 1002, "tDuration": 1.5, "snoObserver": cam, "flRadiusConstraint": 3}),
+		ev("CameraTransitionToObserver", 9.5, {"dwTargetID": 0, "tDuration": 2.0, "snoObserver": null, "eTargetType": 2}),
 		ev("ActorPlayAnimation", 5.1, {"dwActorID": 1001, "tDuration": 2.4, "snonameAnim": {"group": 29, "name": "AnimKey_Talk_Player"}}),
 		ev("ActorPlayAnimation", 9.5, {"dwActorID": 1001, "tDuration": 1.0, "snonameAnim": null})]
 	var g := {"ptEffects": [{"tMsgTriggeredEvents": {"ptTriggerEvent": events}}]}
@@ -120,6 +121,7 @@ func _run() -> void:
 	ok(is_equal_approx(Staging.pause(s, 1, 2), 1.0) and is_equal_approx(Staging.pause(s, 2, 3), 1.2) and Staging.pause(s, 3, 1) < 0 and Staging.pause(s, 3, 9) < 0, "the pauses between them")
 	ok(is_equal_approx(Staging.lead(s, 1), 0.3) and Staging.lead(s, 2) == 0.0, "the time before the first")
 	ok(s.lines[2].shots.size() == 1 and is_equal_approx(s.lines[2].shots[0].off, -1.0) and int(s.lines[2].shots[0].to) == HERO, "a shot is kept by the line of whom it shows")
+	ok(s.states == {500: 60} and s.lines[3].shots[0].within == 3.0 and s.lines[2].shots[0].within == 0.0, "the talk's audio state, and how near the camera has to come")
 	ok(s.back == 2.0 and s.lines[2].clips.size() == 1, "the way back, and the hero's gesture without the one that names none")
 	ok(Staging.stand_ins(s, c) == {11: 111, 12: 245}, "who says whose lines")
 	var other: Dictionary = c.duplicate(true)
@@ -147,6 +149,10 @@ func _run() -> void:
 	root.add_child(r)
 	var said := []
 	r.said.connect(func(_k, _w, text, at): said.append([text, at, Time.get_ticks_msec()]))
+	var states := []
+	r.audio_state.connect(func(g, v): states.append([g, v, said.size()]))
+	var voices := []
+	r.line_voice.connect(func(c_, n, how): voices.append([c_, n, how.by, how.ear]))
 	r._talk(900, "")
 	for i in 400:
 		if said.size() >= 4:
@@ -161,6 +167,8 @@ func _run() -> void:
 	else:
 		ok(false, "four words and four shots: %d, %d" % [said.size(), hero.looks.size()])
 	ok(r._stand_ins.is_empty(), "the talk over, nobody stands in")
+	ok(states.size() == 2 and states[0] == [500, 60, 0] and states[1][1] == 0 and states[1][2] >= 3, "the audio state holds as long as the talk: %s" % str(states))
+	ok(voices.size() == 3 and voices[0] == [900, 1, folk.actors[0].node, hero] and voices[1][2] == hero, "each voice comes from who speaks")
 	r.queue_free()
 
 	print("the hero's camera")
@@ -187,6 +195,11 @@ func _run() -> void:
 	await create_timer(0.6).timeout
 	h._follow()
 	ok(lens.target.is_equal_approx(home) and is_equal_approx(lens.distance, 10.0) and h._shot.is_empty(), "back at the hero, with the player's own zoom")
+	h.look_to(man, 1.0, 0.0, 3.0)
+	h._follow()
+	ok(lens.target.is_equal_approx(Vector3(2, 1, 1)), "only so far that it looks no more than 3 m past him: %s" % str(lens.target))
+	h.look_to(null, 1.0, 0.0)
+	h._follow()
 	h.look_to(man, 0.8, 0.0)
 	h._follow()
 	ok(is_equal_approx(lens.distance, 8.0), "at once, where no time is given")

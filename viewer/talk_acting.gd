@@ -9,7 +9,7 @@ extends RefCounted
 #   unk_b882e13  0 in 579 sets (a monk talking to himself); unk_f95422b, a list of speakers, is filled only where the flag
 #                is 1, with those who had better keep still (a cat, one tied up, the hero listening unseen). HYPOTHESIS:
 #                those who take part turn by themselves, but for the listed.
-#   unk_748463e, unk_aae0113  the same pair again. HYPOTHESIS: for the look. Not used: no one's head is aimed yet.
+#   unk_748463e, unk_aae0113  the same pair again. HYPOTHESIS: for the look (talk_look.gd).
 # ConversationLineNode.eSpeakerTarget: 8 is on 6 290 lines, one of them the hero's: the hero is spoken to. Where one other
 # has lines too, 1 is on 173 of the lines said to Lorath and 3 on 3 of them; 3 on 104 and 1 on none of those to Lilith.
 # HYPOTHESIS: 1 a man, 3 a woman; 0 (most) tells nothing.
@@ -53,6 +53,14 @@ static func turns(lset: Dictionary, speaker: int) -> bool:
 	if int(lset.get("unk_b882e13", 1)) == 0:
 		return false
 	var still = lset.get("unk_f95422b")
+	return not (still is Array and (still as Array).any(func(e): return _sno(e) == speaker))
+
+
+## Whether `speaker` looks at the other by himself during the set.
+static func looks(lset: Dictionary, speaker: int) -> bool:
+	if int(lset.get("unk_748463e", 1)) == 0:
+		return false
+	var still = lset.get("unk_aae0113")
 	return not (still is Array and (still as Array).any(func(e): return _sno(e) == speaker))
 
 

@@ -77,6 +77,7 @@ const Gates = preload("res://viewer/world_gates.gd")
 const WwiseMusic = preload("res://viewer/wwise_music.gd")
 const EventSound = preload("res://viewer/event_sound.gd")
 const VoiceLines = preload("res://viewer/voice_lines.gd")
+const TalkSound = preload("res://viewer/talk_sound.gd")
 
 const MARKER_SET_GROUP := 24     # the SNO group of marker sets (core scene.h)
 const AMBIENT_GROUP := 5         # the SNO group of AmbientSoundDefinition
@@ -111,6 +112,7 @@ var cutscene_music := -1
 # A conversation's spoken lines in the play (voice_lines.gd), and the music's way under them:
 # Wwise's duck of the "Music" bus by the buses under "Dialog", read from the Init bank.
 var voice: Node = null
+var _gave := {}                  # what the music gave way by last: {db, out, in}
 var _duck = null                 # voice_lines.gd duck(): {db, out, in, found}; null: not read, "wait": being read
 var _duck_db := 0.0              # dB the music is down by now
 var override_context := -1       # source 1 above
@@ -941,7 +943,11 @@ func _stream(sound: int, loop: bool, music := false):
 		_streams[sound] = null
 		return null
 	var st = storage
-	var work := func(): return read_stream(st, sound, loop, music, by_bank, guess_ok)
+	var work := func():
+		var got := read_stream(st, sound, loop, music, by_bank, guess_ok)
+		if by_bank and not music and got[0] != null:
+			(got[0] as AudioStream).set_meta("bus", int(TalkSound.facts(st, sound).bus))      # (what states turn down: _shot)
+		return got
 	var done := func(r):
 		_streams[sound] = r[0]
 		if report and (r[0] == null or String(r[2]) != ""):
@@ -988,10 +994,19 @@ func _work(dt: float) -> void:
 			_duck = VoiceLines.duck(storage)
 	if voice != null and muted:
 		voice.stop()   # a cutscene says its own lines
-	if _duck is Dictionary and bool(_duck.found):
+	if _duck is Dictionary:
 		var under: bool = voice != null and voice.speaking()
-		_duck_db = move_toward(_duck_db, float(_duck.db) if under else 0.0, dt * absf(float(_duck.db)) / maxf(float(_duck.out) if under else float(_duck.in), 0.001))
+		if under:      # by the bus of the line's own sound; of one not known, as any voice
+			var of_it: int = int((voice.sound as Dictionary).get("bus", 0))
+			var gives: Dictionary = _duck if of_it == 0 else TalkSound.gives_way(_duck, of_it)
+			if float(gives.db) < 0.0:
+				_gave = gives
+			under = float(gives.db) < 0.0
+		if not _gave.is_empty():
+			_duck_db = move_toward(_duck_db, float(_gave.db) if under else 0.0, dt * absf(float(_gave.db)) / maxf(float(_gave.out) if under else float(_gave.in), 0.001))
 	wwise.volume_db = MUSIC_DB + _duck_db
+	if not _line_sounds.is_empty():
+		_say_sounds()
 	_tick -= dt
 	if _by_bank and _music_now > 0 and wwise.failed.has(int(music_info(_music_now).sound)):
 		_by_bank = false   # the bank could not be followed: the next look plays it the old way
@@ -1125,9 +1140,13 @@ func cutscene(music: int, prepare: bool) -> bool:
 	return true
 
 
-# A conversation's line is said (quest_runner.gd's `spoken`): its voice, the music under it.
-func say_line(conv: int, node: int) -> void:
+# A conversation's line is said (quest_runner.gd's `line_voice`): its voice, the music under it. `how`: {"by", "ear": who says it and
+# who hears it, "sound": the line is no voice but this sound (ConversationLineNode.fIsSFX)}.
+func say_line(conv: int, node: int, how := {}) -> void:
 	if muted or storage == null:
+		return
+	if int(how.get("sound", -1)) > 0:
+		_line_sounds.append([int(how.sound), how.get("by"), Time.get_ticks_msec()])
 		return
 	if voice == null:
 		voice = VoiceLines.new()
@@ -1135,7 +1154,28 @@ func say_line(conv: int, node: int) -> void:
 	voice.storage = storage
 	voice.run_async = run_async
 	voice.report = report
-	voice.say(conv, node)
+	voice.say(conv, node, how.get("by"), how.get("ear"))
+
+
+# The sounds of lines that are no voices, until they are read: one not there within 2 s (OURS) is dropped.
+var _line_sounds := []
+func _say_sounds() -> void:
+	for e in _line_sounds.duplicate():
+		var stream = _stream(e[0], false)
+		if stream == null and _pending(e[0]) and Time.get_ticks_msec() - int(e[2]) < 2000:
+			continue
+		_line_sounds.erase(e)
+		if stream == null:
+			continue
+		var reach := float(sound_info(e[0]).range)
+		var far: float = (e[1] as Node3D).position.distance_to(hero.position) if is_instance_valid(e[1]) and hero != null else 0.0
+		var gain := clampf(1.0 - far / reach, 0.0, 1.0) if reach > 0.0 else 1.0
+		for pl: AudioStreamPlayer in _shots:
+			if not pl.playing and gain > 0.01:
+				pl.stream = stream
+				pl.volume_db = SHOT_DB + linear_to_db(gain)
+				pl.play()
+				break
 
 
 func _name(id: int) -> String:
@@ -1285,6 +1325,8 @@ func _shot(x: Dictionary, from: Vector3, night: bool) -> void:
 	# ours: the level falls in a line to nothing at SoundDefinition.flMaxRange (the game's curve is Wwise's)
 	# a sound with no range: heard round the hero, not from a marker far away (ours)
 	var gain := (1.0 if from == Vector3.ZERO else 0.0) if reach <= 0.0 else clampf(1.0 - at.length() / reach, 0.0, 1.0)
+	if _duck is Dictionary and not _event_states.is_empty():      # the bus it plays on may be lower in a state (a talk's)
+		gain *= db_to_linear(TalkSound.state_db(_duck, int((_streams.get(sound) as AudioStream).get_meta("bus", 0)) if _streams.get(sound) is AudioStream else 0, _event_states))
 	if gain <= 0.01:
 		return
 	var stream = _stream(sound, false)

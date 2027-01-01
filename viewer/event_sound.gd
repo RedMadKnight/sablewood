@@ -27,6 +27,7 @@ const Rules = preload("res://viewer/rules.gd")
 const P_VOLUME := 0
 const P_PITCH := 1
 const P_MAKE_UP := 5
+const P_ATTENUATION := 75     # the number of an object of type 14: how the loudness falls with the distance (talk_sound.gd)
 const SOUND_BASE := 18
 const KINDS := [2, 5, 6, 7, 9]
 const DEEPEST := 8
@@ -50,7 +51,7 @@ static func bank_of(st, sno: int) -> Dictionary:
 	return b
 
 
-## An object's own {"parent", "props": {id: value}, "ranges": {id: [least, most]}, "end"}; {} when it does not read as expected.
+## An object's own {"parent", "props": {id: value}, "ranges": {id: [least, most]}, "end", "bus" (0: its parent's), "fades" (0: its parent's)}; {} when it does not read as expected.
 static func base_of(bank: Dictionary, id: int) -> Dictionary:
 	var it = bank.items.get(id)
 	if it == null or not KINDS.has(int(it[0])):
@@ -70,6 +71,7 @@ static func base_of(bank: Dictionary, id: int) -> Dictionary:
 		o += 2 + 6 * n
 		if o + 10 > lim:
 			continue
+		var bus := int(b.decode_u32(o))
 		var parent := int(b.decode_u32(o + 4))
 		if parent != 0 and not bank.items.has(parent):
 			continue
@@ -79,8 +81,11 @@ static func base_of(bank: Dictionary, id: int) -> Dictionary:
 		n = int(b.decode_u8(o))
 		if o + 1 + 5 * n + 1 > lim:
 			continue
+		var fades := 0
 		for i in n:
 			props[int(b.decode_u8(o + 1 + i))] = b.decode_float(o + 1 + n + 4 * i)
+			if int(b.decode_u8(o + 1 + i)) == P_ATTENUATION:
+				fades = int(b.decode_u32(o + 1 + n + 4 * i))
 		o += 1 + 5 * n
 		n = int(b.decode_u8(o))
 		if o + 1 + 9 * n > lim:
@@ -92,7 +97,7 @@ static func base_of(bank: Dictionary, id: int) -> Dictionary:
 			whole = whole and is_finite(v) and absf(v) <= 200.0
 		whole = whole and is_finite(props.get(P_PITCH, 0.0)) and absf(props.get(P_PITCH, 0.0)) <= 4800.0
 		if whole:
-			return {"parent": parent, "props": props, "ranges": ranges, "end": o + 1 + 9 * n}
+			return {"parent": parent, "props": props, "ranges": ranges, "end": o + 1 + 9 * n, "bus": bus, "fades": fades}
 	return {}
 
 

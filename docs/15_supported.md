@@ -14,7 +14,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Dungeons put together from their tiles | works | some places have no way through |
 | Quests: phases, events, markers, led persons, doors, rewards | partly | see "Quests played through" below |
 | Cutscenes in the engine, and films | partly | some actors, cloths and effects of them |
-| Talks: voices, gestures, choices, lines said on the way | partly | the camera of talks; heads do not turn to the speaker |
+| Talks: voices, gestures, choices, lines said on the way | partly | lips do not move; the ear's place is a guess |
 | Hero: walking, evading, mounts, attacks and skills of the classes | partly | some skills and upgrades |
 | Summoned companions, curses, places of harm, Resolve, Ferocity, Fortify, Overpower | works | |
 | Monsters: blows, thrown powers, missiles, stagger, flight, deaths and falling bodies | partly | the effects of plain blows; the conditions of some control effects |
