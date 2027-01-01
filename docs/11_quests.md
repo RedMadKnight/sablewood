@@ -218,6 +218,8 @@ What was found and is now a rule for every quest:
 
 **QD4n3. A world whose entering is only heard.** A callback of event 49 with `dwFlags` 1 and `eIndicatorType` 3, in a set that leads nowhere beside one that leads on, is no aim of the phase (`quest_runner.gd` `only_heard`). HYPOTHESIS, by the 26 phases of the chains that have one: nearly all name the world outside while the quest goes on within (2402623, phases 273 to 384). Taken for the way ahead it sent the hero out as he touched the memory.
 
+**QD4n4. A talk in passing the phase waits for is heard out.** Such a talk is cut by the next one. One whose end (event 11) an open callback of the phase names is not: till it is over nobody is talked to and no other begins (2402623, phase 361: the line lasts 1.5 s). OURS.
+
 **QD4i. A talk with one no layer places.** An event 10 or 11 may name only an actor who stands in a prefab nothing names: Elias, 812864 of 577901, whom phase 165 of 574680 has a talk with before phase 52 waits for his fall. The prefab is put down as the phase begins (OURS: where the phase before led, as for a foe), and nobody of it fights until a phase has no more talk with him.
 
 **QD4g. A phase's countdown (event 66).** `ScriptEventParamGameTime.flTime` is the seconds left, 0 when it is over. Read from all quests: 306 phases lead on by it, and every one has bit 16 in `dwFlags`. The countdown's length is in no field that was found: OURS, `quests.timed_phase_seconds` (30), or the longest time the phase names. The main quests keep it as the small ones do: 574671 sits out three gusts of the sandstorm so (phases 443, 490, 492).

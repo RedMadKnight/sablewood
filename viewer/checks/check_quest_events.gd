@@ -466,6 +466,10 @@ func _ranges() -> void:
 	var five := gate.merged({"dwUID": 274, "dwFlags": 0, "nNeeded": 5}, true)
 	var siege := {"arCallbackSets": [{"arCallbacks": [bar, five]}, {"arCallbacks": [gate, other]}]}
 	var R = load("res://viewer/quest_runner.gd")
+	var end := {"dwUID": 363, "tScriptMessageMap": {"eEventType": 11, "arEventFilters": [{"pMessageFilter": [{"snoConversation": {"sno": 2456979}}]}]}}
+	var waits := {"arCallbackSets": [{"arCallbacks": [end]}]}
+	ok(R.awaited_end(waits, {}, 2456979) and not R.awaited_end(waits, {363: 1}, 2456979) and not R.awaited_end(waits, {}, 2405998) and not R.awaited_end(waits, {}, -1),
+		"a talk in passing whose end the phase waits for is heard out")
 	var out_of := {"dwFlags": 1, "eIndicatorType": 3}
 	var seen := [{"arCallbacks": [{"dwFlags": 2}], "ptLink": [1]}, {"arCallbacks": [out_of], "ptLink": []}]
 	ok(R.only_heard(seen, seen[1], out_of) and not R.only_heard(seen, seen[0], seen[0].arCallbacks[0]) and not R.only_heard([seen[1]], seen[1], out_of),

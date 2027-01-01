@@ -3791,6 +3791,9 @@ func _on_interacted(a: Dictionary) -> void:
 			_post(32, {"actor": int(a.get("actor", -1)), "gizmo": kind, "marker": _placed_by(a), "groups": _groups_of(a)})
 		if current != was:
 			return
+	if awaited_end(phases.get(current, {}), counts, _passing):
+		print("quest: conversation %d is heard out first" % _passing)
+		return
 	var on_offer := _talks_of(a)
 	# a person of service (vendors.gd) opens its screen (ui_vendor.gd), unless a talk of a quest
 	# waits with them
@@ -4287,9 +4290,26 @@ func _work(_dt: float) -> void:
 							return
 
 
+# The conversation said in passing now, -1 none. One whose end (event 11) the phase waits for is heard out: another begun with the
+# same person cut "Jest wygnaniem" of 2402623, phase 361, each time, and the phase never ended.
+var _passing := -1
+static func awaited_end(phase: Dictionary, had: Dictionary, conv: int) -> bool:
+	if conv <= 0:
+		return false
+	for cs in phase.get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			if int(mm.get("eEventType", -1)) == 11 and int(had.get(int(cb.get("dwUID", -1)), 0)) < maxi(1, int(cb.get("nNeeded", 1))) \
+					and mm.get("arEventFilters", []).any(func(f): return f.get("pMessageFilter", []).any(func(pf): return pf is Dictionary and pf.has("snoConversation") and _sno(pf.snoConversation) == conv)):
+				return true
+	return false
+
+
 # A conversation said in passing (eConvType 0): its line sets one after another, the hero keeps
 # control and no event is posted. One line of each set is said (its first text).
 func _aside(conv: int) -> void:
+	if awaited_end(phases.get(current, {}), counts, _passing):
+		return
 	await _read_ahead(conv)
 	var had: Dictionary = _read_talks.get(conv, {})
 	_read_talks.erase(conv)
@@ -4390,6 +4410,7 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 	_talk_begins = false
 	_asides += 1
 	var mine := _asides
+	_passing = conv if not panel else -1
 	var was: bool = hero.controlled
 	if panel:
 		talking = true
@@ -4479,10 +4500,13 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 					_turn_back(turned)
 					_stood_in(ins)
 					talked.erase(conv)
+					if _passing == conv:
+						_passing = -1
 					print("quest: conversation %d cut short by a newer one" % conv)
 					return
 		id = int(n.get("dwNextNodeID", -1))
 	heard[conv] = true
+	_passing = -1
 	_turn_back(turned)
 	_stood_in(ins)
 	_states_over()
