@@ -56,6 +56,7 @@ const SERVICE_VENDOR := 0
 const SERVICE_CRAFTER := 1
 const SERVICE_HEALER := 3
 const SERVICE_STABLE := 6
+const SERVICE_MERCENARY := 5      # one of the Den who belongs to a mercenary (eMercenaryClass)
 const SERVICE_CATEGORY := {0: "vendor", 1: "crafter", 3: "healer", 6: "stable"}
 
 # ActorDefinition.eActorGizmoType of the Stash actor 139493 (its service is the ActorService
@@ -215,6 +216,7 @@ func service(actor_sno: int) -> Dictionary:
 				"markup": float(sd.get("flPriceMarkup", 1.0)),
 				"npc_currency": int(sd.get("eCurrencyType", 0)),
 				"reach": reach,
+				"mercenary": int(sd.get("eMercenaryClass", -1)) if stype == SERVICE_MERCENARY else -1,      # mercenary_play.gd
 				"actor_service": svc_sno,
 				"kind": String(svc.get("name", "")).to_lower() if not svc.is_empty() else cat,
 			}
