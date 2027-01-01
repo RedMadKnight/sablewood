@@ -1612,6 +1612,8 @@ ParticleInfo load_particle(SnoStore &st, const TypeDefs &defs, int32_t id) {
 	info.id = id;
 	info.material = sno_of(p.find("snoMaterial"));
 	info.appearance = sno_of(p.find("snoAppearance"));
+	// a model (1) or a piece of debris (3) is drawn as its actor, though some name a material as well
+	if (auto t = p.find("eType"); t && t->kind == Value::Kind::Number && (int(t->num) == 1 || int(t->num) == 3)) info.actor = sno_of(p.find("snoActor"));
 	if (auto d = p.find("tSystemDuration"); d && d->kind == Value::Kind::Number) info.duration = float(d->num);
 	if (auto n = path_nodes(p.find("pathSystemSpawnRate"))) info.spawn_rate = key_num(n->items[0], "tValueMax", 0);
 	if (auto n = path_nodes(p.find("pathSystemCount"))) info.count = int(key_num(n->items[0], "tValueMax", 0));

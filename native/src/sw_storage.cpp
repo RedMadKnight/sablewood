@@ -3195,6 +3195,7 @@ Dictionary SwStorage::particle(int id) {
 		d["id"] = p.id;
 		d["material"] = p.material;
 		d["appearance"] = p.appearance;
+		d["actor"] = p.actor;
 		d["duration"] = p.duration;
 		d["spawn_rate"] = p.spawn_rate;
 		d["count"] = p.count;

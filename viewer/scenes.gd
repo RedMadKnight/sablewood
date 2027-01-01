@@ -3388,8 +3388,8 @@ func _emitter(p: Dictionary) -> CPUParticles3D:
 	if only_particle > 0 and int(p.particle) != only_particle:
 		return null
 	var d: Dictionary = particle_defs.get(int(p.particle), {})
-	if d.is_empty() or int(d.get("appearance", -1)) > 0 or not d.has("sprite"):
-		return null
+	if d.is_empty() or int(d.get("appearance", -1)) > 0 or not d.has("sprite") or (int(d.get("actor", -1)) > 0 and Rules.flag("effects.actor_particles", true)):
+		return null      # (one with an actor is a model, whatever material it names besides: _model_particle)
 	var x := _particle_extra(d)
 	var rate := float(d.spawn_rate)
 	var count := int(p.get("count", d.count))      # (given: rain.gd, whose records leave the number to the rain)
@@ -3528,6 +3528,16 @@ func _emitter(p: Dictionary) -> CPUParticles3D:
 	return e
 
 
+# A particle that is an actor's model (actor_particles.gd): read when one is near; null for any other.
+const ActorParticles := preload("res://viewer/actor_particles.gd")
+func _model_particle(p: Dictionary, once := false) -> Node3D:
+	if int((particle_defs.get(int(p.particle), {}) as Dictionary).get("actor", -1)) <= 0 or only_particle > 0 or not Rules.flag("effects.actor_particles", true):
+		return null
+	var n := ActorParticles.Place.new()
+	n.setup(self, p, once)
+	return n
+
+
 # A particle read and its sprite's material made before it is needed (a cutscene's, while it loads:
 # at a cut each cost its share of a stall).
 func warm_particle(particle_sno: int) -> void:
@@ -3561,6 +3571,10 @@ func spawn_particle(particle_sno: int, at: Vector3, into: Node3D) -> bool:
 	var e := _emitter({"particle": particle_sno, "position": at, "rotation": Quaternion.IDENTITY, "scale": 1.0})
 	if e != null:
 		into.add_child(e)
+	else:
+		var m := _model_particle({"particle": particle_sno, "position": at, "rotation": Quaternion.IDENTITY, "scale": 1.0})
+		if m != null:
+			into.add_child(m)
 	return false
 
 
@@ -7366,7 +7380,9 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 			_by_condition(n, int(l.get("condition", -1)))
 			st.lights += 1
 	for p in layout.get("particles", []):
-		var e := _emitter(p)
+		var e: Node3D = _emitter(p)
+		if e == null:
+			e = _model_particle(p)
 		if e != null:
 			holder.add_child(e)
 			_by_condition(e, int(p.get("condition", -1)))

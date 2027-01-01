@@ -118,6 +118,38 @@ Check: `check_body_events.gd`.
 
 Not joined: the hero's effects changed by things worn (`arCastingEffectOverrides`, `arCastingEffectOverridesByVisualRemap`, `snoItemTypeMainHandEffectsOverride`), `snoAutoCastingEffectGroup`, `snoEffectGroupCastConfirmationOnTargetActor` and the hit effects of `arProjectileOverrides`. Check of the hooks: `check_effect_hooks.gd` (with a cutscene's id it plays it through).
 
+## E9. Particles that are models
+
+`viewer/actor_particles.gd`; the check is `viewer/checks/check_actor_particles.tscn`. Of 47,126 particle records (ParticleDefinition, group 27) 8,874 have `snoActor`: each of their particles is that actor's model, 4,911 different ones. `snoAppearance` is empty in all. Before, nothing was drawn for them.
+
+`eType` says what the particle is:
+
+| eType | records with an actor | what | here |
+| --- | --- | --- | --- |
+| 1 | 8,588 of 8,594 | a plain model: a missile's body, a ring, a whirlwind, a swipe, drops (5 name a picture's material besides) | drawn |
+| 3 | 232 of 232 | debris: `flMass` differs, `snoPhysics`, a speed at birth, an outro of 1 to 5 s. `pathMotionWorldAcc` is zero in 168 of them | drawn; where it is zero they fall by gravity (OURS) |
+| 8 | 51 of 107 | a simulation from a file of its own (`snoHoudini`, group 101; petals, drops of blood in films) | not drawn, its tracks are not read |
+| 0 | 3 | a picture, with a material of its own | as a picture |
+
+**The model.** The appearance of the actor in the look of `tLookLink` (else the actor's own), its `AnimKey_Neutral` clip and vertex animation, what its record does to it as it is made (message 1000: a fade, a change of look, and effects of its own: smoke, sparks, trails, other models, three deep). Those without a clip are drawn as a MultiMesh, one for each part of the model; those with one stand by themselves.
+
+**What was read from the numbers.**
+
+- `dwFlags` bit 8: the particles go with the emitter, else they stay where they were born. HYPOTHESIS: of 379 particles named as missiles' all 123 that last as long as the missile have it; of debris 1 in 100.
+- `nFacing` 1 and 7 (6,506 records): the emitter's own axes. The models say so: missiles lie along +X with their tails toward -X, pillars and whirlwinds stand along +Z. 2: along the motion. 8 (11 records): over the whole screen, not drawn. HYPOTHESIS: the rest as 1 and 7.
+- The orientation: `pathOrientationPosition` and `...Velocity` turn about `pathOrientationAxis` (radians), then the same with `2`. An axis of no length turns nothing. `pathInitialAngularVelocity` is a vector.
+- HYPOTHESIS: no count, burst and rate (2,051 records), or all of them nought (72): one body, but for those whose bodies come by the speed (`pathSystemSpeedSpawnRate`), which stay empty. No `pathParticleDuration`: it lives as long as the system, and in one that goes on till it is let go. `unk_b92bb9a`: how far it is stretched along its three axes (the same field gives a picture its width and height). `pathParticleAlphaAux`, `pathSystemAlphaAux`: a second share of alpha, the lesser counts; 1,430 records fade by it alone.
+
+**Materials.** The world's own (VAT, glowing blend surfaces). New: the `vfx_actor_weaponTrail...` shaders of swipes, which had no picture at all: slot 89 is the gradient of their colours, looked up by "Color Gradient V", 12 the shape, 14 a second shape that scrolls, 94 or 97 a noise, 105 the distortion (HYPOTHESIS, by what these slots hold). They are drawn without the scene's light (OURS). Shaders that only bend or blur what is behind (`vfx_actor_blur`, `...distortion...`, `vfx_actor_post_...`) are not drawn.
+
+**lambert1 on missiles.** The model of the drowned one's missile, 210299, holds `lambert1` and a spear's material, but both are switched off in its looks: `ptAppearanceMaterials[].ptSOAs[look].dwFlags` is 0, while the particle's model 1666041 has 1. The game draws nothing of it, and our exporter gives an empty model. Of 672 missiles 108 have no material or only `lambert`; the visible body is then in their effects.
+
+**Where.** Fights, states, steps and bodies: `state_looks.gd` (`_begin_model`). The world's standing effects, films' objects, things that break: `scenes.gd` (`_model_particle`), which puts down a place; it is read when it is near.
+
+**OURS** (rules): `effects.actor_particles` (on), `..._most` 48 bodies of one system, `..._all` 200 of all systems together (each has its first), `..._own` 8 bodies with effects of their own, `..._far` 60 m for standing ones. Debris lies down on a flat floor as one stiff body, its bounce and friction from its physics record.
+
+**Not read:** `dwShaderMapOverride` (none in 99 of 100), the attractor, the vector field, the noise, the wind, `pathCameraOffset`, `pathSystemSpeed...`, `pathParticleDistortionFactor`, `snoSpawnOnCollision`, `unk_68b6b45`, `unk_a8c5217`, the sounds of a particle's actor.
+
 ## Champions, elites and dropped things
 
 - `TriggerEventConstantFlash`: a light round the body's edges for as long as the effect lasts (`rgbaColorAdd`, `flConstantFlashIntensity`, `flFresnelPower`, `flFresnelSlope`). In the aura groups of champions (2486963, blue) and elites (2484966, yellow) it is the one event of ten that is not muted. How the power and the slope shape it is a HYPOTHESIS.
