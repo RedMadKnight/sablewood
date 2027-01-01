@@ -19,6 +19,7 @@ const Controls = preload("res://viewer/controls.gd")
 const Reading = preload("res://viewer/reading.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 const GameText = preload("res://viewer/game_text.gd")
+const CollisionFlags = preload("res://viewer/collision_flags.gd")
 const GLOBALS := 1360
 var rank_looks := {}      # rank (1 champion, 2 elite, 3 super elite) -> {"group" its aura's effect group, "size" times its kind's}
 var retreat := {}         # how a monster gives up: {"radius" m from its place, "dungeon" the same in a dungeon, "world_boss" a world boss's, "speed" m/s home,
@@ -207,6 +208,7 @@ func _actor(actor: int) -> Dictionary:
 		if r is Dictionary:
 			if r.get("wcylBounds") is Dictionary:
 				e.radius = float(r.wcylBounds.get("wdRadius", -1.0))
+			e["coll"] = CollisionFlags.of_actor(storage, r)      # whom he holds up, and who him
 			var g = r.get("ptGizmoData")
 			if g is Array and not (g as Array).is_empty() and g[0] is Dictionary:
 				e.operable = int(g[0].get("fGizmoPlayerOperable", 1)) != 0
@@ -1118,7 +1120,12 @@ static func _tags_of(p: Dictionary) -> Array:
 		var h := (g as String).hex_to_int() if g is String else int(g)
 		if h != 0 and h != -1 and h != 0xFFFFFFFF and not out.has(h & 0xFFFFFFFF):
 			out.append(h & 0xFFFFFFFF)
-	return out
+	return SkillRemaps.tags(p, out, mods.get(int(p.get("__sno", -1)), {}))
+
+
+# What kind of damage a power does, with the upgrades bought of it (skill_remaps.gd).
+static func damage_type_of(p: Dictionary) -> int:
+	return SkillRemaps.damage_type(p, _tags_of(p)) if mods.has(int(p.get("__sno", -1))) else int(p.get("eDamageType", 0))
 
 
 # What using a power (group 29) means for the hero `actor`, at the skill's `rank` (sLevel in its
@@ -1226,6 +1233,7 @@ func _by_points(p: Dictionary, sno: int, rank: int) -> Array:
 
 
 const HeroMoves = preload("res://viewer/hero_moves.gd")
+const SkillRemaps = preload("res://viewer/skill_remaps.gd")
 const States = preload("res://viewer/states.gd")
 const AT_ONE := {"Attacks_Per_Second_Total": 1.0, "PowerFinalizedAttackSpeed": 1.0}
 func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
@@ -1234,16 +1242,19 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 	if not (p is Dictionary):
 		return {}
 	var read_by := rank_key
+	SkillRemaps.prepare(storage)
 	if rank <= 0:
 		rank = rank_of(sno, _tags_of(p))
 	var out := {"icon": int(p.get("hIconNormal", 0)), "power": sno, "rank_key": read_by, "actor": actor, "name": String(storage.sno_info(sno).get("name", "")), "rank": rank, "scalar": 1.0, "reach": 1.0, "impact": -1, "ranged": false,
-		"damage_type": int(p.get("eDamageType", 0)), "female": bool(c.female), "class_scalar": 0, "variance": 0.0, "cast": -1, "class": int(c.id),
+		"damage_type": damage_type_of(p), "female": bool(c.female), "class_scalar": 0, "variance": 0.0, "cast": -1, "class": int(c.id),
 		"cooldown": 0.0, "charges": 0, "recharge": 0.0, "costs": [], "learned": int(p.get("bMustBeLearned", 0)) != 0}
 	out["tags"] = _tags_of(p)
+	out["remap"] = SkillRemaps.remap(p, int(out.damage_type), out.tags)
 	out["needs"] = int(p.snoSkillRequirement.get("sno", -1)) if p.get("snoSkillRequirement") is Dictionary else -1
 	out["speed_from"] = {"__sno": sno, "tAttackSpeed": p.get("tAttackSpeed", {}).get("formula", ""), "ptScriptFormulas": p.get("ptScriptFormulas", [])}
 	if p.get("snoCastingEffectGroup") is Dictionary:
 		out.cast = int(p.snoCastingEffectGroup.get("sno", -1))
+	out.cast = SkillRemaps.group(p.get("arCastingEffectOverridesByVisualRemap"), int(out.remap), "snoCastingEffectGroup", int(out.cast))
 	var value := func(d, key: String):   # the number of a formula field, or null
 		return _bare_value(p, String(d.get(key, {}).get("formula", "")), rank) if d is Dictionary and d.get(key) is Dictionary else null
 	out.scalar = 0.0
@@ -1337,6 +1348,8 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 		else:
 			out.lays = (out.lays as Array).filter(func(l): return not l.has("dot") or not (z.dots as Array).any(func(d): return int(d.dot) == int(l.dot)))
 	out["move"] = HeroMoves.read(p, func(text: String): return formula_value(p, text, 0, rank))      # whether it carries him
+	if not (out.move as Dictionary).is_empty():
+		out.move["coll"] = CollisionFlags.of_power(storage, p)
 	out["controls"] = States.words_of(p, func(text: String): return formula_value(p, text, 0, rank))
 	_stacks_of(p, sno, out, PowerLines.own(storage).get(sno, {}), says, rank)
 	out["recasts"] = _recasts_of(p)
@@ -1368,6 +1381,7 @@ func evade(actor: int) -> Dictionary:
 	var of := {"ptScriptFormulas": p.get("ptScriptFormulas", [])}
 	for k in [["cooldown", "tCooldownTime"], ["charges", "tMaxCharges"], ["recharge", "tRechargeTime"]]:
 		of[k[0]] = String(p.get(k[1], {}).get("formula", ""))
+	out["coll"] = CollisionFlags.of_power(storage, p)      # whom he passes by while he evades
 	var buffs: Array = p.get("arBuffs", [])
 	of["seconds"] = String((buffs[0] as Dictionary).get("tDuration", {}).get("formula", "")) if not buffs.is_empty() else ""
 	out["evade"] = of
@@ -1445,7 +1459,7 @@ func _lays_of(p: Dictionary, said: Array, rank: int) -> Array:
 			var most = value.call(String(b.get("tMaxStackCount", {}).get("formula", "1")))
 			var kind := int(d.get("eDamageType", 0))
 			one.merge({"dot": int(l.dot), "seconds": float(lasts), "scalar": float(scalar), "class_scalar": int(d.get("eClassBaseDamageScalar", 0)),
-				"damage_type": kind if kind > 0 else int(p.get("eDamageType", 0)), "stacks": maxi(1, int(most)) if most != null else 1}, true)
+				"damage_type": kind if kind > 0 else damage_type_of(p), "stacks": maxi(1, int(most)) if most != null else 1}, true)
 		elif l.has("cc"):
 			one["cc"] = int(l.cc)
 			for b in buffs.values():      # how much more it gives to a boss's stagger (stagger.gd)
@@ -1567,7 +1581,7 @@ func laid_by_buffs(sno: int, rank: int) -> Array:
 		var id := int(b.get("dwID", 0)) & 0xFFFFFFFF
 		var flags := int((b.get("tCrowdControl", {}) as Dictionary).get("dwCCFlags", 0))
 		for kind in 32:
-			if flags & (1 << kind) and States.NAMES.has(kind):
+			if flags & (1 << kind) and States.NAMES.has(kind) and kind != States.TAUNT:
 				var one := {"cc": kind, "seconds": "@%d" % id}
 				if kind in [States.SLOW, States.CHILL]:      # (those need their share too)
 					var control: Dictionary = b.tCrowdControl
@@ -1655,7 +1669,7 @@ func _payloads_of(p: Dictionary, ids: Array, rank: int) -> Array:
 					for g in ["snoTargetImpactEffectGroup", "snoNormalHitEffectGroup"]:
 						if impact <= 0 and pl.get(g) is Dictionary:
 							impact = int(pl[g].get("sno", -1))
-					out.append({"scalar": scalar, "class_scalar": int(pl.get("eClassBaseDamageScalar", 0)), "damage_type": kind if kind >= 0 else int(p.get("eDamageType", 0)), "impact": impact})
+					out.append({"scalar": scalar, "class_scalar": int(pl.get("eClassBaseDamageScalar", 0)), "damage_type": kind if kind >= 0 else damage_type_of(p), "impact": impact})
 	return out
 
 

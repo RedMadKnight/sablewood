@@ -76,6 +76,7 @@ var skills = null   # skills.gd: the skills learned and the bar, the save part "
 var vendors = null
 var shop = null
 var progress = null   # player_progress.gd
+var mercenaries = null   # mercenary_play.gd
 var _vendors_ready := false      # the shops' reading ahead is done (vendors.warm, vendors.prime)
 var _shops_wanted := false       # a person of service came near once: that reading may begin
 var _crafters_wanted := false    # a craftsman came near once: his part (recipes, panels) may be read too
@@ -795,6 +796,7 @@ func _opening() -> void:
 	var hr: float = view.ambient.body_radius(Game.storage, int(view.play_actor)) if view.ambient != null else -1.0
 	if hr > 0.0:
 		hero.radius = hr   # the hero actor's own body (barbarianM: 0.38 m)
+		hero.coll = view.ambient.body_flags(Game.storage, int(view.play_actor))
 	SaveGame.attach("body", hero)   # level, life, facing (the place was the world's start, above)
 	if view.ambient != null:
 		view.ambient.save_world = int(plan.get("world", -1))
@@ -858,6 +860,10 @@ func _opening() -> void:
 	progress = load("res://viewer/player_progress.gd").new()
 	add_child(progress)
 	progress.setup(self)
+	if mercenaries == null or not is_instance_valid(mercenaries):
+		mercenaries = load("res://viewer/mercenary_play.gd").new()
+		add_child(mercenaries)
+		mercenaries.setup(self)
 	# The loading picture stays over the bar's, the talks' and the panels' building (seconds in one
 	# frame) and goes two frames after it: a frame that follows a long one is told the whole of
 	# that time, and the menu's fade of its own loading screen (world_shown) would be over in it.
@@ -2222,6 +2228,7 @@ func _process(_dt: float) -> void:
 	_weather_doors(_dt)
 	_weather_turns(_dt)
 	_devices_tick(_dt)
+	_watch_facts(_dt)
 	if ground != null and view != null and is_instance_valid(view.get("ambient")) and view.get("combat") != null:
 		ground.ambient = view.ambient
 		ground.combat = view.combat
@@ -2647,6 +2654,7 @@ func _run_quest(first := false) -> void:
 	runner.area_way = _area_way
 	runner.areas_watched = view.get("area_sound") != null and is_instance_valid(view.area_sound)
 	runner.progress = _progress
+	runner.more_facts = func(): return PlayFacts.of(self)
 	runner.zones = func():
 		var out := []
 		for a in (runner.areas_now if population != null and is_instance_valid(population) else []):
@@ -4705,7 +4713,7 @@ func _world_watch(dt: float) -> void:
 	if tiles.is_empty():
 		if not _ways_open.is_empty():
 			_ways_open = PackedInt32Array()
-			Game.storage.open_conditions(_targets_open)
+			Game.storage.open_conditions(_targets_open + _facts_open)
 			view.show_conditions()
 		# a way into another world, used by walking into its reach like the way out (and after he has stood outside it:
 		# he comes back beside it)
@@ -4867,9 +4875,54 @@ func _open_way_out() -> void:
 	if want == _ways_open:
 		return
 	_ways_open = want
-	Game.storage.open_conditions(want + _targets_open)
+	Game.storage.open_conditions(want + _targets_open + _facts_open)
 	print("prologue: the way out to world %d is open whatever the conditions %s ask (OURS)" % [ahead, want])
 	view.show_conditions()
+
+
+# The conditions of the world that ask for the hero's level, his bag, his achievements and the like, which the core cannot tell (play_facts.gd):
+# read once on the worker, in parts, and judged there each FACTS_EACH s (ours) and after each phase, when the facts are others.
+const PlayFacts = preload("res://viewer/play_facts.gd")
+const FACTS_EACH := 2.0
+const FACTS_PART_MS := 60      # of the worker's time at once (ours)
+var _facts_open := PackedInt32Array()
+var _facts_wait := FACTS_EACH
+var _facts_reading := {}
+var _facts_read := false
+var _facts_at_work := false
+var _facts_last := 0          # the facts judged last, as a hash
+func _watch_facts(dt: float) -> void:
+	_facts_wait -= dt
+	if _facts_wait > 0.0 or _facts_at_work or runner == null or not is_instance_valid(runner) or int(runner.current) < 0 \
+			or view == null or not is_instance_valid(view) or _changing or not Rules.flag("quests.world_by_facts", true) or not Game.worker_free():
+		return
+	if not _facts_read:
+		var state := _facts_reading
+		_facts_at_work = Game.run(func(): return PlayFacts.read(Game.storage, state, FACTS_PART_MS), func(done):
+			_facts_at_work = false
+			_facts_read = done
+			_facts_wait = 0.0 if done else 0.1)
+		return
+	_facts_wait = FACTS_EACH
+	var facts: Dictionary = runner._facts_of_play().duplicate(true)
+	facts.erase("life")      # (it changes with each blow, and no marker asks for it)
+	if hash(facts) == _facts_last:
+		return
+	var of := hash(facts)
+	_facts_at_work = Game.run(func(): return PlayFacts.held(facts), func(open: PackedInt32Array):
+		_facts_at_work = false
+		_facts_last = of
+		if open == _facts_open or runner == null or not is_instance_valid(runner):
+			return
+		open = PlayFacts.still(open, runner._facts_of_play())      # (a phase may have gone by meanwhile)
+		var new := Array(open).filter(func(c): return not _facts_open.has(c))
+		print("prologue: %d conditions of the world hold by the hero's own facts (%d new, %d no longer)" % [open.size(), new.size(), _facts_open.size() + new.size() - open.size()])
+		_facts_open = open
+		Game.storage.open_conditions(_ways_open + _targets_open + _facts_open)
+		if view != null and is_instance_valid(view) and view.has_method("show_conditions"):
+			view.show_conditions(func(r: Dictionary):
+				if r.stale:
+					_refresh_obstacles()))
 
 
 # OURS: the one a phase needs in order to go on (a talk, a use, a kill at his marker) is there though a condition would hide
@@ -4878,12 +4931,14 @@ var _targets_open := PackedInt32Array()
 func _open_targets() -> void:
 	if runner == null or not is_instance_valid(runner):
 		return
-	Game.storage.open_conditions(_ways_open)      # (those of the phase before no longer)
+	_facts_open = PlayFacts.still(_facts_open, runner._facts_of_play()) if not _facts_open.is_empty() else _facts_open
+	_facts_wait = 0.0
+	Game.storage.open_conditions(_ways_open + _facts_open)      # (those of the phase before no longer)
 	var want := PackedInt32Array(QuestConditions.to_open(runner.phases.get(runner.current, {}), plan.get("hiding", {}),
 		func(c): return Game.storage.condition_holds(c),
 		func(cb): return int(runner.counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)), runner.allowed)) \
 		if Rules.flag("quests.targets_shown", true) else PackedInt32Array()
-	Game.storage.open_conditions(_ways_open + want)
+	Game.storage.open_conditions(_ways_open + want + _facts_open)
 	if want != _targets_open and not want.is_empty():
 		print("prologue: phase %d: the conditions %s hide the one it waits for: taken as held (OURS)" % [int(runner.current), want])
 	_targets_open = want

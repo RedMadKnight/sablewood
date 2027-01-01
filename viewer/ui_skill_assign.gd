@@ -123,9 +123,6 @@ func build(storage, ui, kit_sno: int, nodes: Array) -> bool:
 			_others_pictures[int(p)] = kit.dlg.image(int(power.hIconNormal))
 	for b in window.find_children(CELL_BUTTON, "Button", true, false):
 		_dress_cell(b)
-	# the plates of the window and of its Depth_Prepass have borders larger than they are: cut
-	for n in window.find_children("*", "NinePatchRect", true, false):
-		(n.get_parent() as Control).clip_contents = true
 	_text_show = String(storage.text(TEXTS, "ShowLockedSkills"))
 	_text_hide = String(storage.text(TEXTS, "HideLockedSkills"))
 	# the record's check box is not a control the kit builds: a plain button in its place

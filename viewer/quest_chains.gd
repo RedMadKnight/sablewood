@@ -34,7 +34,7 @@ static func read(storage) -> Dictionary:
 		for e in storage.toc_entries(GROUP):
 			var r = JSON.parse_string(storage.record_json(int(e.id)))
 			if r is Dictionary and r.get("arSteps") is Array:
-				_chains[int(e.id)] = {"type": int(r.get("eQuestChainType", 0)),
+				_chains[int(e.id)] = {"name": String(e.get("name", "")), "type": int(r.get("eQuestChainType", 0)),
 					"steps": (r.arSteps as Array).map(func(s): return _sno(s.get("snoQuest"))),
 					"after": (r.get("arRequiredCompletedQuestChains", []) as Array).map(func(c): return _sno(c))}
 	return _chains
@@ -53,6 +53,14 @@ static func states(done: Array, quest: int) -> Dictionary:
 		elif steps.any(func(q): return q in done or q == quest):
 			r[c] = [1, -1]
 	return r
+
+
+## Whether the campaign of the game itself is done (PostCampaignCompleteSubcondition): each of its chains, but those of the
+## expansions. HYPOTHESIS: an expansion's are told by their names alone ("X1_Naha_Kurast", "X2_Skov_Temis"). null before read().
+static func campaign_done(done: Array):
+	var own := _chains.values().filter(func(c): return int(c.type) == CAMPAIGN and not (c.steps as Array).is_empty() \
+		and not (String(c.get("name", "")).left(1) == "X" and String(c.get("name", "")).substr(1, 1).is_valid_int()))
+	return own.all(func(c): return (c.steps as Array).all(func(q): return q in done)) if not own.is_empty() else null
 
 
 ## The campaign's quest that comes after `quest`, with the quests `done`: the chain's next step; at its end the first

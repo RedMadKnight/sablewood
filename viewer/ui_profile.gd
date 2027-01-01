@@ -5,6 +5,9 @@ extends "res://viewer/ui_guide.gd"
 # Words: PlayerProfile (726588), SocialWheel (252451).
 
 const Collections = preload("res://viewer/collections.gd")
+const Pips = preload("res://viewer/pips.gd")
+const EDIT := 726377             # PlayerProfile: the tabs of titles and emblems and their entries, with their pips
+const PIP_OF := {"title": ["Pip_Title_Any", "Template_Title_Entry"], "emblem": ["Pip_Emblem_Any", "Template_Emblem_Entry"]}
 const PROFILE := 1701991
 const PROFILE_TEXTS := 726588
 const WHEEL_TEXTS := 252451
@@ -19,6 +22,7 @@ var place := -1                  # the wheel's place an emote is chosen for
 var hero_name := Callable()      # () -> {name, class}
 var _read_lore := -1             # the lore whose words are unfolded
 var _card: UiDialog
+var _marks := {}                 # kind -> [the tab's mark, the entry's] (Pips.in_record)
 
 
 func show_page(kind: String, for_place := -1) -> void:
@@ -72,6 +76,8 @@ func _fill_left() -> void:
 				_fill_left.call_deferred()
 				_fill_right.call_deferred())
 		_settle(row)
+		if PIP_OF.has(PAGES[i]):
+			_mark(row, PAGES[i], 0, -1)
 
 
 func _shown(text: String) -> String:
@@ -91,10 +97,10 @@ func _fill_right() -> void:
 			for half in [false, true]:
 				for id in ids:
 					if book.titles[id].suffix == half:
-						_line(_shown(book.titles[id].name), "", 0, id in [book.prefix, book.suffix], func(): book.wear("title", id), width)
+						_line(_shown(book.titles[id].name), "", 0, id in [book.prefix, book.suffix], func(): book.wear("title", id), width, ["title", id])
 		"emblem":
 			for id in book.owned("emblem"):
-				_line(_shown(book.emblems[id].name), "", int(book.emblems[id].large), id == book.worn_emblem(), func(): book.wear("emblem", id), width)
+				_line(_shown(book.emblems[id].name), "", int(book.emblems[id].large), id == book.worn_emblem(), func(): book.wear("emblem", id), width, ["emblem", id])
 		"emote":
 			for id in book.owned("emote"):
 				_line(_shown(book.emotes[id].name), "", int(book.emotes[id].normal), place >= 0 and book.emote_at(place) == id, func():
@@ -152,8 +158,31 @@ func _picture(host: Control, tex: Texture2D) -> void:
 	host.visible = true
 
 
+# The mark of what was not looked at yet, at the row's right end (OURS: these rows are the guide's, and the record places its mark
+# in the rows of the shop's own window); null when it is not lit. `which`: 0 the tab's, 1 the entry's.
+func _mark(row: Control, kind: String, which: int, id: int) -> Control:
+	if _marks.is_empty():
+		var d: Dictionary = ui.dialog(storage, EDIT)
+		for k in PIP_OF:
+			_marks[k] = PIP_OF[k].map(func(n): return Pips.in_record(storage, d, n))
+	var m: Dictionary = _marks[kind][which]
+	if m.is_empty() or not Pips.lit(m.criteria, book, id):
+		return null
+	var dot := TextureRect.new()
+	dot.name = "Pip"
+	dot.set_meta("ui_piece", true)
+	dot.texture = _dlg.image(m.image)
+	dot.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(dot)
+	dot.size = m.size
+	dot.position = Vector2(float(row.get_meta("row_width")) - m.size.x * 1.5, (row.custom_minimum_size.y - m.size.y) / 2.0)
+	dot.add_child(UiDialog.Blink.new(m.least, m.speed, 0.0))
+	return dot
+
+
 # One entry: a button of the list's own template, with a picture and words under it when it has them.
-func _line(name: String, text: String, image: int, on: bool, chosen: Callable, width: float) -> void:
+func _line(name: String, text: String, image: int, on: bool, chosen: Callable, width: float, mark := []) -> void:
 	var line := _row(_right, "Secondary_Category", width)
 	if line == null:
 		return
@@ -162,11 +191,18 @@ func _line(name: String, text: String, image: int, on: bool, chosen: Callable, w
 		r.text = name
 		r.button_pressed = on
 		r.pressed.connect(func():
+			if not mark.is_empty():
+				book.look(mark[0], mark[1])
 			chosen.call()
 			if visible:
 				_fill_left.call_deferred()
 				_fill_right.call_deferred())
 	_settle(line)
+	var dot := _mark(line, mark[0], 1, mark[1]) if not mark.is_empty() else null      # (a row laid out again would stretch it)
+	if dot != null and r is Button:
+		r.mouse_entered.connect(func():
+			book.look(mark[0], mark[1])
+			dot.queue_free(), CONNECT_ONE_SHOT)
 	if image == 0 and text == "":
 		return
 	var one := _row(_right, "Image_Text_Stack", width)

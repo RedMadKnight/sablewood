@@ -45,6 +45,7 @@ set(SWCORE_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/game/condition.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/game/ui_icons.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/game/wem_vorbis.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/game/vorbis_pcm.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/game/survey.cpp
 )
 

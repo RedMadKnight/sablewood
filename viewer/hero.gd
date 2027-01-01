@@ -817,6 +817,22 @@ func evade_wanted() -> bool:
 	return true
 
 
+# Who holds him up: by his own flags and the other's (collision_flags.gd), or by those of what carries him (`way`; an evade's, a
+# dash's). A closed door and a wall of light hold everybody: OURS, for a leap's flags (Barbarian_Leap's are 0) would let him over
+# a door that the walk grid does not know of. OURS (rule play.collision_flags): off, or the other's not known: everybody does.
+const CollisionFlags = preload("res://viewer/collision_flags.gd")
+var coll = null      # his own, by his actor's record
+func held_by(a: Dictionary, way = null) -> bool:
+	if a.get("door", false) or a.get("barrier", false) or not Rules.flag("play.collision_flags", true) or ambient == null or not ambient.has_method("flags_of"):
+		return true
+	var own = way
+	if own == null and evading > 0.0:
+		own = evade_use.get("coll")
+	elif own == null and not _going.is_empty():
+		own = _going.move.get("coll")
+	return CollisionFlags.meets(own if own != null else coll, ambient.flags_of(a), not (a.has("player") and ambient.harmable(a)))
+
+
 # A foe he passes through while he evades.
 func _passed(a: Dictionary) -> bool:
 	return (evading > 0.0 or not _going.is_empty() and bool(_going.move.through)) and not a.has("box") and ambient.has_method("life_of") and ambient.harmable(a) and float(ambient.life_of(a)) > 0.0
@@ -1740,6 +1756,8 @@ func _out_of_bodies(p: Vector3) -> Vector3:
 		for a in _actors_by(p, radius):
 			if float(a.radius) <= 0.0 or not (a.node as Node3D).visible:
 				continue   # felled, broken or bodiless; hidden by its condition (G8)
+			if absf(p.x - (a.node as Node3D).position.x) > float(a.radius) + radius or not held_by(a):
+				continue
 			var o: Vector3 = (a.node as Node3D).position
 			var reach: float = float(a.radius) + radius
 			var d := Vector2(p.x - o.x, p.y - o.y)
@@ -1760,7 +1778,8 @@ func _out_of_bodies(p: Vector3) -> Vector3:
 		if bodies != null:
 			var t := Time.get_ticks_usec()
 			for b in bodies.near(p):
-				p = _out_of_one(b, p)
+				if _edge(b, p).z < radius and held_by(b):
+					p = _out_of_one(b, p)
 			bodies.spent += Time.get_ticks_usec() - t
 	return p
 
@@ -1790,13 +1809,13 @@ func _body_at(p: Vector3, slack: float, but = null):
 			continue
 		var o: Vector3 = (a.node as Node3D).position
 		if Vector2(p.x - o.x, p.y - o.y).length() < float(a.radius) + radius + slack and absf(p.z - o.z) <= 2.0 \
-				and (not a.has("box") or _edge(a, p).z < radius + slack):
+				and (not a.has("box") or _edge(a, p).z < radius + slack) and held_by(a):
 			return a
 	if bodies != null:
 		var t := Time.get_ticks_usec()
 		var found = null
 		for b in bodies.near(p):
-			if _edge(b, p).z < radius + slack:
+			if _edge(b, p).z < radius + slack and held_by(b):
 				found = b
 				break
 		bodies.spent += Time.get_ticks_usec() - t
@@ -1903,7 +1922,7 @@ func _walk_round_heap() -> bool:
 		return true
 	# (the bodies near, gathered once: hundreds of places ask)
 	var near: Array = ambient.actors.filter(func(a): return float(a.radius) > 0.0 and (a.node as Node3D).visible \
-		and Vector2(_middle(a).x - position.x, _middle(a).y - position.y).length() <= reach + float(a.radius) + radius + 1.0)
+		and Vector2(_middle(a).x - position.x, _middle(a).y - position.y).length() <= reach + float(a.radius) + radius + 1.0 and held_by(a))
 	# (by the square metre they reach into, and each place asked for once: it is come to from up to eight others, and all of
 	# some hundreds were measured each time, 0.5 to 0.7 s of one frame)
 	var by := {}
@@ -1917,7 +1936,7 @@ func _walk_round_heap() -> bool:
 	var free := func(p: Vector3) -> bool:
 		if not asked.has(p):
 			asked[p] = not (by.get(Vector2i(floori(p.x), floori(p.y)), []) as Array).any(func(a): return absf(p.z - _middle(a).z) <= 2.0 and _edge(a, p).z < radius) \
-				and (bodies == null or not bodies.near(p).any(func(b): return _edge(b, p).z < radius))
+				and (bodies == null or not bodies.near(p).any(func(b): return _edge(b, p).z < radius and held_by(b)))
 		return asked[p]
 	var here := Vector2i.ZERO
 	var at := {here: position}        # place -> where he stands there
@@ -1982,6 +2001,8 @@ func _flat_bodies(reach: float) -> PackedFloat32Array:
 	if bodies != null:
 		all = all + bodies.within(position, reach + radius + 1.0)
 	for a in all:
+		if not held_by(a):
+			continue
 		var o := _middle(a)
 		out.append_array([o.x, o.y, o.z, float(a.radius)])
 		if a.has("box") and float(a.radius) > 0.0:

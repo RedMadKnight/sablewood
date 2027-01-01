@@ -33,6 +33,7 @@ const DEFAULT_HAIR := 1292299  # 002DarkBrown
 const GameText = preload("res://viewer/game_text.gd")
 const Rules = preload("res://viewer/rules.gd")
 const UiDialog = preload("res://viewer/ui_dialog.gd")
+const Caret = preload("res://viewer/caret.gd")
 const CC_DIALOG := 479521   # FrontEnd_CharacterCreate_Overlay: the fonts of its texts are read from it
 # ours (rules menu.swatch_px, menu.swatch_columns, menu.name_limit)
 static var SWATCH: int:
@@ -520,6 +521,7 @@ func _finalize() -> void:
 	_title(texts.call("CharacterName", "Nazwa (wymagana)"))
 	var row := HBoxContainer.new()
 	name_edit = LineEdit.new()
+	Caret.blink(name_edit, storage)
 	name_edit.max_length = NAME_LIMIT
 	name_edit.placeholder_text = GameText.plain(String(texts.call("CharacterNameLimit", "Limit znaków: {s1}")).replace("{s1}", str(NAME_LIMIT)))
 	name_edit.text = String(picks.name)

@@ -50,6 +50,7 @@ const Reach = preload("res://viewer/reach.gd")
 const BossCamera = preload("res://viewer/boss_camera.gd")
 const Stagger = preload("res://viewer/stagger.gd")
 const HeroMoves = preload("res://viewer/hero_moves.gd")
+const SkillRemaps = preload("res://viewer/skill_remaps.gd")
 
 var storage
 var stats: Stats = null
@@ -70,6 +71,7 @@ const SkillZones = preload("res://viewer/skill_zones.gd")
 var zones := SkillZones.new()      # the places his skills take
 var traits := MonsterTraits.new()      # what champions and elites have besides
 const SkillStacks = preload("res://viewer/skill_stacks.gd")
+var mercenaries = null            # the hired one and the reinforcement (mercenaries.gd), of the play; it puts itself here
 var stacks := SkillStacks.new()    # Resolve, Ferocity, Overpower, Fortify and the like
 var _move := [0.0, 1.0]           # what lines make of his pace: [added, times]
 var _every := {}                  # "<power>:<nth state>" -> blows since it was laid ("Every 4th Bash")
@@ -374,6 +376,12 @@ func hero_evade(actor: int, appearance: int, weapon_classes := []) -> Dictionary
 	return clip
 
 
+# The effects of a clip's permutation in a skill's other look.
+func _remapped(anim: int, permutation: int, look: int, plain: int) -> int:
+	var perms: Array = _rec(anim).get("ptPermutations", []) if look > 0 and anim > 0 else []
+	return SkillRemaps.group((perms[permutation] as Dictionary).get("arEffectGroupOverridesByVisualRemap"), look, "snoEffectGroup", plain) if permutation < perms.size() else plain
+
+
 var _looks := {}      # actor -> his appearance, for the clips of his skills' phases
 func _with_clip(actor: int, b: Dictionary, weapon_classes: Array) -> Dictionary:
 	if b.is_empty():
@@ -388,8 +396,10 @@ func _with_clip(actor: int, b: Dictionary, weapon_classes: Array) -> Dictionary:
 	b["cancel"] = t.cancel
 	b["clip_length"] = t.length
 	b["swing_effect"] = t.effect
-	b["cast_shows"] = MonsterCasts.shows_of(_rec(int(b.power)), [], float(t.length))      # (arCastingEffectOverrides, of things worn, are not read)
-	b["auto_effect"] = _sno(_rec(int(b.power)).get("snoAutoCastingEffectGroup"))      # HYPOTHESIS: seen when it is cast by itself, in place of the clip (hero_guard.gd)
+	var look := int(b.get("remap", -1))      # the skill made another element by its upgrades (skill_remaps.gd)
+	b["swing_effect"] = _remapped(int(b.anim), 0, look, t.effect)
+	b["cast_shows"] = MonsterCasts.shows_of(_rec(int(b.power)), [], float(t.length), int(b.get("cast", -1)) if look > 0 else -1)      # (arCastingEffectOverrides, of things worn, are not read)
+	b["auto_effect"] = SkillRemaps.group(_rec(int(b.power)).get("arCastingEffectOverridesByVisualRemap"), look, "snoAutoCastingEffectGroup", _sno(_rec(int(b.power)).get("snoAutoCastingEffectGroup")))      # HYPOTHESIS: seen when it is cast by itself, in place of the clip (hero_guard.gd)
 	b["auto_seconds"] = float(_rec(int(b.power)).get("flCastingEffectGroupDuration", 0.0))
 	b["alternates"] = t.alternates
 	b["permutations"] = t.permutations
@@ -398,6 +408,8 @@ func _with_clip(actor: int, b: Dictionary, weapon_classes: Array) -> Dictionary:
 		if not _looks.has(actor):
 			_looks[actor] = int((storage.actor_animations(actor) as Dictionary).get("appearance", -1))
 		b["phased"] = HeroMoves.clips(self, _rec(int(b.power)), int(b.anim), actor, int(_looks[actor]), not (b.get("move", {}) as Dictionary).is_empty())
+		for i in ((b.phased as Dictionary).get("clips", {}) if look > 0 else {}):
+			b.phased.clips[i].effect = _remapped(int(b.anim), int(i), look, int(b.phased.clips[i].effect))
 	return b
 
 
@@ -909,7 +921,7 @@ func _attack_lays(p: Dictionary, nth := 0) -> Array:
 		var seconds: float = number.call(b, "tDuration")
 		var control: Dictionary = b.get("tCrowdControl", {})
 		for kind in States.NAMES:
-			if int(control.get("dwCCFlags", 0)) & (1 << int(kind)):
+			if int(control.get("dwCCFlags", 0)) & (1 << int(kind)) and int(kind) != States.TAUNT:
 				var v: float = stats.slow_of(control) if kind == States.SLOW else number.call(control, "tChillAmount") / 100.0 if kind == States.CHILL else 0.0
 				if kind == States.SLOW and v < 0.0:      # (not one of the globals')
 					v = number.call(control, "tSlowAmount")
@@ -991,8 +1003,16 @@ func carried(actor: int) -> Array:
 	var nd = r.get("ptNPCData")
 	var sets = nd[0].get("ptLoadOuts") if nd is Array and not nd.is_empty() and nd[0] is Dictionary else null
 	if sets is Array and not sets.is_empty() and sets[0] is Dictionary:
-		for k in [["snoMainHand", HP_RIGHT], ["snoOffHand", HP_LEFT]]:
-			_carries(out, _sno(_rec(_sno(sets[0].get(k[0]))).get("snoActor")), k[1], 0, Transform3D.IDENTITY)
+		out.append_array(carried_of([_sno(sets[0].get("snoMainHand")), _sno(sets[0].get("snoOffHand"))]))
+	return out
+
+
+## The same for the items in the right hand and in the left (a mercenary's: mercenary_records.gd).
+func carried_of(items: Array) -> Array:
+	var out := []
+	for i in items.size():
+		if int(items[i]) > 0:
+			_carries(out, _sno(_rec(int(items[i])).get("snoActor")), [HP_RIGHT, HP_LEFT][i], 0, Transform3D.IDENTITY)
 	return out
 
 
@@ -2104,6 +2124,8 @@ signal paragon_levelled(level: int)
 func gain(amount: int) -> int:
 	if hero == null or amount <= 0 or not ("experience" in hero) or not ("level" in hero):
 		return 0
+	if mercenaries != null:
+		mercenaries.earns(self, amount)
 	var level := int(hero.get("level"))
 	var have := int(hero.get("experience")) + amount
 	var cap := stats.level_cap()
@@ -2219,6 +2241,8 @@ func tick(dt: float) -> void:
 	powers.tick(stats, dt)
 	guard.tick(self, dt)
 	summons.tick(self, dt)
+	if mercenaries != null:
+		mercenaries.tick(self, dt)
 	zones.tick(self, dt)
 	stacks.tick(self, dt)
 	MonsterCasts._show_tick(on_hero, dt, not ("attacking" in hero) or float(hero.attacking) <= 0.0)
@@ -2530,6 +2554,7 @@ func _land(a: Dictionary, blow: Dictionary, aim: Vector3, hero_at: Vector3, hero
 			_blow(a, blow)
 		else:      # OURS: he bears it. No record read says what life one who goes with the hero has, nor what becomes of him
 			print("combat: %d strikes %d, who goes with the hero, with %s" % [int(a.get("actor", -1)), int(foe.get("actor", -1)), String(blow.name)])
+			a["struck_ally_with"] = blow
 			ally_struck.emit(foe, a)
 
 
@@ -2594,14 +2619,22 @@ func _foe_of(a: Dictionary, f: Dictionary, hero_at: Vector3, hero_alive: bool, d
 			f.repath = 0.0
 	if not (String(f.state) in ["idle", "chase"]) or (a.has("arena") and not bool(a.arena.awake)):
 		return now
+	var by: Dictionary = a.get("taunted_by", {})
+	if not by.is_empty() and States.taunted(a) and _stands_by(by):      # "Taunt": it goes for the one who taunts it
+		if not is_same(by, now):
+			f["foe"] = by
+			f.erase("next")
+			f.repath = 0.0
+			print("combat: %d is taunted by %d" % [int(a.get("actor", -1)), int(by.get("actor", -1))])
+		return by
 	f["choose_in"] = float(f.get("choose_in", 0.0)) - dt
 	if float(f.choose_in) > 0.0:
 		return now
 	f.choose_in = Rules.num("fight.target_every", 1.0)
 	var best := {}
 	if not _allies_out.is_empty() and hero_alive and _gap(a, hero_at) <= Rules.num("fight.target_hero_within", 24.0):
-		var by: Array = a.get("struck", [0, -1])
-		var from := int(by[1]) if Time.get_ticks_msec() - int(by[0]) < Rules.num("fight.target_struck_for", 5.0) * 1000.0 else -1
+		var last: Array = a.get("struck", [0, -1])
+		var from := int(last[1]) if Time.get_ticks_msec() - int(last[0]) < Rules.num("fight.target_struck_for", 5.0) * 1000.0 else -1
 		var least := INF
 		for o in [{}] + _allies_out:
 			if not o.is_empty() and not _stands_by(o):
@@ -2822,6 +2855,8 @@ func _blow(a: Dictionary, atk: Dictionary) -> void:
 		print("combat: %s of %d does nothing to the hero: he is immune" % [String(atk.name), int(a.get("actor", -1))])
 		return
 	if godmode() == GOD_WHOLE:
+		damage = 0.0
+	elif mercenaries != null and mercenaries.saves(self, a, damage):
 		damage = 0.0
 	elif godmode() == GOD_OFF:
 		if MonsterTraits.breaks(a) > 1.0:

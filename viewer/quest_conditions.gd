@@ -13,14 +13,28 @@ extends RefCounted
 
 #   Season (snoSeason, eComparisonOp)                 the season the hero plays in: OURS, the rule "vendors.season"
 #   PlayerVariableString, ...VariableValue,           only where the facts have "unset" (a talk's lines, talk_lines.gd): OURS, no variable
-#     PlayerMercenaryClassIsEquipped                  is set, its value is 0, no mercenary is hired; a callback's stay not known
+#                                                     is set, its value is 0; a callback's stay not known
+#   PlayerMercenaryClassUnlocked, ...ClassIsEquipped  eMercenaryClass has come, is hired or is the reinforcement (facts "mercenaries", mercenaries.gd)
+#   what asks of the hero and his world (OF_PLAY)     by the facts of play_facts.gd; one the facts leave out is not known
 #   those in NEVER                                    no: OURS, one who plays the campaign alone never has them about him
 
 const Chains = preload("res://viewer/quest_chains.gd")
 const Rules = preload("res://viewer/rules.gd")
 # (as condition.cpp has it, condition_never)
 const NEVER := ["AlwaysFalse", "ActiveSubzoneModifier", "CommunityModifier", "KeyedDungeonIsActive", "KeyedDungeonType", "DungeonAffix",
-	"PlayerPlayingChallengerRift", "LocalCoopPlayer", "PlayerIsInLocalCoop", "PTR", "Blizzcon"]
+	"PlayerPlayingChallengerRift", "LocalCoopPlayer", "PlayerIsInLocalCoop", "PTR", "Blizzcon", "PVPGame", "NonPremiumGame", "SoloSelfFound",
+	"PartyHasTrackedSubzone", "PlayerCollectiblePowerIsEquipped"]
+# The kinds the core does not know that are answered here by the play (play_facts.gd); those of NEVER that it does not know stand among them.
+const OF_PLAY := ["PlayerLevel", "PlayerLevelRange", "PlayerIsMaxLevel", "WorldTier", "PlayerWorldTier", "DifficultyTier", "PostCampaignComplete",
+	"PlayerHasFoundHiddenCache", "PlayerHasEarnedAchievement", "PlayerTrackedReward", "PlayerTalentRank", "PlayerCollectiblePowerLevel",
+	"ReputationLevel", "ItemCount", "QuestItemCount", "PlayerPotionDoses", "PlayerHasFollower", "CurrentLevelArea", "PlayerCurrentLevelArea",
+	"CurrentWorld", "PlayerCurrentWorld", "CurrentZone", "PlayerMercenaryClassUnlocked", "PlayerMercenaryClassIsEquipped", "PlayerHasContentLicense",
+	"PlayerOwnsExpansion", "Seasonal", "Hardcore", "PartySize", "PlayerClass", "PlayerClassIsInGame", "PlayerVariableString", "PlayerVariableValue",
+	"GameVariableValue", "GameVariableString", "EventCallback", "WorldState", "PVPGame", "NonPremiumGame", "SoloSelfFound", "PartyHasTrackedSubzone",
+	"PlayerCollectiblePowerIsEquipped"]
+# DifficultyTier counts on another scale than WorldTier: the records X2_EA_IsWorldTier_1 ... _16 and WorldTier_IsWorldTier_1 ... _4
+# bound each tier by the dwDifficultyTier it begins at.
+const TIER_BEGINS := [1, 3, 5, 7, 10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100]
 
 static var _trees := {}      # condition -> its root nodes; filled by read(), on the worker
 
@@ -41,10 +55,14 @@ static func _callbacks(record: Dictionary) -> Array:
 	return out
 
 
-## Worker: the conditions of a quest's callbacks are read.
+## Worker: the conditions of a quest's callbacks, of their lines and of those who go with the hero are read.
 static func read(storage, record) -> void:
 	for cb in (_callbacks(record) if record is Dictionary else []):
 		know(storage, of(cb))
+		know(storage, _sno(cb.get("snoHeaderDisplayCondition")))
+	for f in (record.get("arFollowers", []) if record is Dictionary and record.get("arFollowers") is Array else []):
+		for p in (f.get("arPhases", []) if f is Dictionary and f.get("arPhases") is Array else []):
+			know(storage, _sno(p.get("snoPlayerAttachCondition")) if p is Dictionary else -1)
 
 
 static func know(storage, id: int) -> void:
@@ -57,7 +75,11 @@ static func know(storage, id: int) -> void:
 ## {"progress": quest or chain -> [state, step, {callback: count}], "world", "class" (its place in the items' order), "life"
 ## (0 to 1)}, what is missing is not known.
 static func holds(id: int, facts: Dictionary):
-	var roots: Array = _trees.get(id, [])
+	return judge(_trees.get(id, []), facts)
+
+
+## The same of a tree at hand (ptRootCondition).
+static func judge(roots: Array, facts: Dictionary):
 	return _node(roots[0], facts) if not roots.is_empty() and roots[0] is Dictionary else null
 
 
@@ -90,7 +112,7 @@ static func _asked(n: Dictionary, facts: Dictionary):
 			var at: Array = (facts.get("progress", {}) as Dictionary).get(_sno(n.get("snoQuest")), [0, -1])
 			var step := int(n.get("nStepUID", -1))
 			return int(at[0]) == int(n.get("eState", -1)) and (step == -1 or int(at[0]) == 3 or (step == int(at[1])) != (int(n.get("eStepComparison", 0)) == 1))
-		"QuestCallback", "QuestPartyWideCallback":
+		"QuestCallback", "QuestPartyWideCallback", "CampaignCallback", "EventCallback":
 			var at: Array = (facts.get("progress", {}) as Dictionary).get(_sno(n.get("snoQuest")), [0, -1])
 			var step := int(n.get("nStepUID", -1))
 			if int(at[0]) != 2 or step != -1 and step != int(at[1]):
@@ -103,7 +125,14 @@ static func _asked(n: Dictionary, facts: Dictionary):
 			return true
 		"PublicGame", "GameVariableIsSet", "PlayerVariableIsSet":
 			return false
-		"PlayerVariableString", "PlayerMercenaryClassIsEquipped":
+		"PlayerMercenaryClassUnlocked", "PlayerMercenaryClassIsEquipped":
+			if not facts.has("mercenaries"):
+				return false if facts.has("unset") else null
+			var merc: Dictionary = facts.mercenaries
+			var which := int(n.get("eMercenaryClass", -1))
+			var is_so: bool = (merc.open as Array).has(which) if type == "PlayerMercenaryClassUnlocked" else which == int(merc.helper if int(n.get("bIsReinforcement", 0)) != 0 else merc.hired)
+			return is_so == (int(n.get("eComparisonOp", 0)) == 0)
+		"PlayerVariableString", "GameVariableString":
 			return false if facts.has("unset") else null
 		"GameVariableValue", "PlayerVariableValue":
 			return _compares(0.0, int(n.get("eComparisonOp", 0)), float(n.get("nValue", 0))) if facts.has("unset") else null
@@ -112,9 +141,54 @@ static func _asked(n: Dictionary, facts: Dictionary):
 			return same == (int(n.get("eComparisonOp", 0)) == 0)
 		"PlayerHealth":
 			return _compares(float(facts.life), int(n.get("eComparisonOp", 3)), float(n.get("flHeathPercent", 0))) if facts.has("life") else null
-		"CurrentWorld":
+		"CurrentWorld", "PlayerCurrentWorld":
 			return _sno(n.get("snoWorld")) == int(facts.world) if int(facts.get("world", -1)) > 0 and _sno(n.get("snoWorld")) > 0 else null
-		"PlayerClass":
+		"PlayerLevel":
+			return _compares(float(facts.level), int(n.get("eComparisonOp", 0)), float(n.get("nLevel", 0))) if facts.has("level") else null
+		"PlayerLevelRange":
+			return int(facts.level) >= int(n.get("nMinLevel", 0)) and int(facts.level) <= int(n.get("nMaxLevel", 0)) if facts.has("level") else null
+		"PlayerIsMaxLevel":
+			return int(facts.level) >= int(facts.level_cap) if facts.has("level") and facts.has("level_cap") else null
+		"WorldTier", "PlayerWorldTier":      # OURS, the rule (the game's server keeps the tier)
+			return _compares(float(Rules.whole("vendors.world_tier", 0)), int(n.get("eComparisonOp", 0)), float(n.get("eWorldTier", 0)))
+		"DifficultyTier":
+			return _compares(float(TIER_BEGINS[clampi(Rules.whole("vendors.world_tier", 0), 0, TIER_BEGINS.size() - 1)]), int(n.get("eComparisonOp", 0)), float(n.get("dwDifficultyTier", 0)))
+		"PostCampaignComplete":
+			return bool(facts.campaign_done) if facts.has("campaign_done") else null
+		"PlayerHasFoundHiddenCache":      # (its name's hash, as renown.gd keeps it)
+			return String(n.get("gbidHiddenCache", "")).to_lower() in facts.caches if facts.has("caches") else null
+		"PlayerHasEarnedAchievement":      # (one the play does not count could never be had)
+			var a := _sno(n.get("snoAchievement"))
+			return a in facts.earned if facts.has("earned") and a in facts.get("achievements", []) else null
+		"PlayerTrackedReward":
+			return _sno(n.get("snoTrackedReward")) in facts.tracked if facts.has("tracked") else null
+		"PlayerTalentRank":      # OURS, the rule: the season's talents are the server's
+			return _compares(float(Rules.whole("vendors.season_talent_rank", 0)), int(n.get("eComparisonOp", 0)), float(n.get("dwTalentRank", 0)))
+		"PlayerCollectiblePowerLevel", "WorldState":      # OURS: no season's power is had, and no state of the world was ever set by a server
+			return _compares(0.0, int(n.get("eComparisonOp", 0)), float(n.get("nValue", 0)))
+		"ReputationLevel":
+			var pair: Dictionary = n.tPair if n.get("tPair") is Dictionary else {}
+			var of_it = (facts.get("reputations", {}) as Dictionary).get(_sno(pair.get("snoReputation")))
+			return _compares(float(of_it), int(n.get("eComparisonOp", 0)), float(pair.get("nValue", 0))) if of_it != null else null
+		"ItemCount", "QuestItemCount":
+			return _compares(float((facts.items as Dictionary).get(_sno(n.get("snoItem")), 0)), int(n.get("eComparisonOp", 0)), float(n.get("nItemCount", 0))) if facts.has("items") else null
+		"PlayerPotionDoses":
+			return _compares(float(facts.potions), int(n.get("eComparisonOp", 0)), float(n.get("nPotionCount", 0))) if facts.has("potions") else null
+		"PlayerHasFollower":
+			return _compares(float(facts.followers), int(n.get("eComparisonOp", 0)), float(n.get("nNumFollowers", 0))) if facts.has("followers") else null
+		"CurrentLevelArea", "PlayerCurrentLevelArea":      # HYPOTHESIS: eActorToEvaluate asks it of the hero
+			return _sno(n.get("snoLevelArea")) in facts.areas if facts.has("areas") else null
+		"CurrentZone":
+			return int(n.get("eZone", -1)) == int(facts.zone) if facts.has("zone") else null
+		"PlayerHasContentLicense", "PlayerOwnsExpansion":      # OURS, the rule (the account is the server's)
+			return Rules.flag("vendors.content_owned", true)
+		"Seasonal":
+			return Rules.text("vendors.season", "Eternal") != "Eternal"
+		"Hardcore":
+			return bool(facts.hardcore) if facts.has("hardcore") else null
+		"PartySize":
+			return _compares(1.0, int(n.get("eComparisonOp", 0)), float(n.get("nPartySize", 0)))
+		"PlayerClass", "PlayerClassIsInGame":
 			var flags = n.get("fPlayerClass")
 			var at := int(facts.get("class", -1))
 			return int(flags[at]) != 0 if flags is Array and at >= 0 and at < flags.size() else null
