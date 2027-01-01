@@ -192,7 +192,7 @@ The check is `viewer/checks/check_zones.gd` (`list`). Not seen in a window.
 - OURS: a blow whose record gives no reach at all has that of the plain attack.
 - NOT READ: sequences without a power (`bManuallyStartPower`, the Warlock's), the weapon each use is struck with, the second contact frame of the third attack.
 
-**A skill that sets off others.** "Whenever you Cast, trigger a random Skill:" and a list of shown names (Unstable Currents): the names are looked up among the class's skills (`power_lines.gd` `_set_off`); while the buff lasts, each use of a learned skill makes one of them strike the nearest foe (`hero_guard.gd` `_sets_off`). Only its blow, not its missile, is there.
+**A skill that sets off others.** "Whenever you Cast, trigger a random Skill:" and a list of shown names (Unstable Currents): the names are looked up among the class's skills (`power_lines.gd` `_set_off`); while the buff lasts, each use of a learned skill makes one of them strike the nearest foe (`hero_guard.gd` `_sets_off`). Only its blow, not its missile, is there. `snoAutoCastingEffectGroup` is then seen on the hero (HYPOTHESIS: the effect of a cast that comes by itself); four powers have one: Chain Lightning, Death Blow, Steel Grasp and a boss's power of a season.
 
 **A wall round a place.** "a prison ... that surrounds the target area for {buffduration}" (Bone Prison): `skill_zones.gd` puts pieces of the skill's own actor on a ring, as many as its box is wide (`ptCollData.aabbCollision`, 3 m). OURS: `fight.prison_radius` 2.25 m (the record has `SF_5` and `SF_27` of that size, nothing says which is the ring); foes within stay within, the others stay out, the hero passes, the pieces are not broken.
 

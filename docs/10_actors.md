@@ -779,7 +779,7 @@ When the next quest's objective and the hero lie inside the loaded world, and th
 
 | Trait | From the records | HYPOTHESIS | OURS |
 |---|---|---|---|
-| Waller | the wall 716038, its box 0.25 x 2.55 half, `eNavBehavior` 1: it shuts the hero's way | stands for the 5 s of the cast's finite buff | three, as sides of a square round the hero (`fight.trait_walls`); foes pass |
+| Waller | the wall 716038, its box 0.25 x 2.55 half, `eNavBehavior` 1: it shuts the hero's way | stands for the 5 s of the cast's finite buff | three, as sides of a square round the hero (`fight.trait_walls`); foes go round them by the corners (`viewer/box_way.gd`) and do not strike through them, followers still pass |
 | Earthquake | the orb 2445778, its effects, the share 0.25 of the power its AI leads to | 6 m wide | stands 6 s (`fight.trait_stands`), strikes every 2 s (`fight.trait_stand_every`) |
 | Lightning totem | 751658, its model and effects, the share 0.06 | 9 s by the buff, 8 m wide | every 2 s |
 | Hellfire orb | 808949, 5 s, the share 0.3 | strikes once at its end, as its effect is called an explosion | |
@@ -789,7 +789,54 @@ When the next quest's objective and the hero lie inside the loaded world, and th
 | Restorative Fountain | 7, 4, 0.1 | heals a tenth of the life every 4 s within 7 m | |
 | Shield Breaker | nothing but a buff without numbers | | its blows count twice against the hero's barriers (`fight.trait_breaks`) |
 
-**The name and picture alone** (11 of the 49, by the record's name): Shadow_Enchanted, Tether, DarkShroud, Debilitate, Berserker, Veiled, CracklingSoul, Unique, Legendary, Gilded, SapperV2. Their power holds no number that says what it does. The ropes of links and chains between two bodies are not drawn.
+**The name and picture alone** (11 of the 49, by the record's name): Shadow_Enchanted, Tether, DarkShroud, Debilitate, Berserker, Veiled, CracklingSoul, Unique, Legendary, Gilded, SapperV2. Their power holds no number that says what it does.
+
+**Ropes between bodies** (`monster_traits.gd` `_tie`, `_chains`). A trait's power depends on an effect group whose events add a rope (14 E4): Life Link 582031, Shielded 1573356, FireChains 2476140. They are drawn from a link's bearer to those who share, from a shielded one's to those it covers while it does, and between those who bear chains; two who both have the trait are tied once. They hold at the hardpoints the event names; without one in the model, `fight.rope_height` 1 m up (OURS). HYPOTHESIS: of the chains' bare formulas (0.3, 0.3, 3, 0.25, 0.35, 0.1, 25, 20, 15) the 15 is how near two must be for a chain to begin, the 25 how far it holds, the 0.3 s how often it strikes who stands in it, with the payload's 0.1. OURS: a chain is `fight.chain_wide` 0.5 m wide to either side.
+
+**Tags** (`monster_traits.gd` `tagged`, rule `fight.tag_bonuses`). `arForcedMonsterTags` names GameBalance `MonsterTags` entries by the hash of their name (823 actors). Beside the traits they force or forbid, `flHealthBonus` and `flDamageBonus` count: HYPOTHESIS, added as shares (10: eleven times the life). Entries with `snoCondition` (world tiers, seasons) are left out; few of the rest carry a bonus (`EGB_FrostMegaDemon_Summon2` 20, `S02_BloodSeeker_Council_Ambush` 10 and 0.5).
+
+**Numbers of the fight in GlobalData** (1360; check `viewer/checks/check_fight_globals.tscn`). What steers a rule:
+
+| Field | Value | What it does here |
+|---|---|---|
+| `flTargetAbandonTime`, `flBossTargetAbandonTime` | 5, 10 s | a foe whose target is out of its notice, or behind what no way leads round, gives up after so long without coming nearer or being struck (`combat.gd _abandons`, rule `fight.gives_up`). HYPOTHESIS: what the time counts. OURS: half a metre nearer starts it anew. Not in a placed fight, nor one that was called |
+| `flRetreatRadius`, `flDungeonRetreatRadiusOverride`, `flWorldBossRetreatRadiusOverride` | 75, 90, 40 m | how far from its place it follows (`_leash`). Up to now only the first reader of the globals had them; the play's own fell back on 30 m |
+| `flRetreatSpeed`, `flRetreatTeleportTime` | 7 m/s, 8 s | as before |
+| `flCombatRadius`, `flOutOfCombatTransitionTime` | 8 m, 4 s | the hero is in a fight while a foe is after him so near, and so long after that or the last blow (`fighting`: rune words). Who goes with him returns to his place after the same 4 s. HYPOTHESIS |
+| `tSlowAmountSettings` | 0.3, 0.5, 0.7 | the share of a slow whose buff has `bUseGlobalSlowAmount`, by `eGlobalSlowAmountType` 0, 1, 2 (HYPOTHESIS: in that order). 29 of 137 slowing buffs looked at; their own `tSlowAmount` is 0, and they did nothing before |
+| `snoLocalPlayerHitEffect` | 366166 | seen and heard on the hero at every blow he takes |
+| `flChampionMonsterXPScalar`, `flEliteMonsterXPScalar`, `flSuperEliteMonsterXPScalar` | 3, 6, 5 | times a plain one's experience (`stats.gd kill_xp`, rule `fight.rank_xp`) |
+
+What does not, and why:
+
+| Field | Value | Why not |
+|---|---|---|
+| `flMountedTargetAbandonTime` | 2 s | nobody rides in the play; the stable of the DevTools alone has mounts |
+| `flMountFearDecayRate`, `flMountFearMaxRadius`, `flMountKnockbackDistance`, `flMountKnockbackDuration` | 0.12, 7 m, 2.5 m, 0.5 s | the same |
+| `flCampRetreatRadiusOverride` | 100 m | no record read says that a place is a camp: the level areas' `dwFlags` have no bit the strongholds alone have (0, 16, 2052, 8592 among them), their names differ ("Frac_Camp_03", "Scos_TurDulra", "Hawe_Camp_SnakeCultists"). To be told by name would be a guess for each |
+| `flEventRetreatRadiusDistance` | 10 m | the name says a distance and not an override; from what it is counted is not told, and events have no edge in our scenes |
+| `tProjectileAssistanceData` | 0.1, 2.5, 0.6, 18, 2.5, 0.52 | it bends the flight of the player's own missiles towards a foe. Ours do not fly freely: the hero's blow is given to the foe he aims at, and the missile goes straight to it |
+| `flMaxPlayerInteractDistance`, `flPlayerInteractAngle`, `flGizmoMinOperationRadius`, `flGizmoMaxHeightOperationDistance`, `flNPCInteractDistance`, `flNPCInteractHeight` | 8 m, 2.09, 1, 4, 2, 5 m | dealings with things and people, in `ambient.gd` and the files of devices and talks (`INTERACT_REACH`, `GIZMO_REACH`, a height of 2.5 m): not the fight's |
+| `nCorpseResurrectionMaxCharges`, `nCorpseResurrectionChargeRegenTime`, `gbidDefaultActorResurrectData` | 3, 120 s | other players raise a fallen one ("You can revive other Players by clicking on their fallen spirits"); there are none |
+| `flGoldLossPercent` | 0.5 | no text of the game tells of gold lost; at death it speaks of durability alone. Half of his gold on a name is not taken |
+| `flShapeshiftFormScaleBonus` | 0, 0.1, 0.1 | the hero takes no other form yet |
+| `flMonsterCritDamageScalar` | 0.5 | no chance for a foe's critical blow was found |
+| `flFlatDamageOnHitChance`, `flProcHitpointsOnHitChance`, `flProcResourceOnHitChance`, `flProcResourcePetOnHitChance`, `flProcHealAbsorbOnHitChance`, `flHitpointsOnHitCooldown`, `flHealAbsorbDuration` | | which affixes they belong to is not told |
+| `flMinionMonsterXPScalar` | 2 | which rank is a minion is not told |
+| `flWorldBossXPScalar`, `flDungeonBossXPScalar` | 1, 1 | they change nothing |
+| `*MonsterPerPlayerScaling` | | for several players |
+
+**Fields of monsters and spawners.** `ptMonsterData[0].bDoesRetreat` (1 on 140, 0 on 75 of 215 looked at: bosses, minibosses, traps, structures). HYPOTHESIS: 0 never lets go for the distance (rule `fight.some_never_retreat`); all four world bosses have 0, so their 40 m only waits for one that has 1. `bForceLootDropOnDeath` (23 actors, the treasure goblins among them): a thing falls for certain. Of a spawner, or of the marker in its place:
+
+| Field | On how many of 2573 | What it does here (HYPOTHESIS) |
+|---|---:|---|
+| `arMonsterTagOverride` | 92 | these tags in place of those the monster's own record forces; its second field (`unk_209e228`, 0 or 1) is not understood |
+| `snoEffectGroupSummoned`, `snoSpawnEffectGroup` | 146, 57 | seen on each one as it comes out. OURS: for `fight.summoned_seen` 3 s |
+| `snoTreasureClassOverride` | none of the actors; 13 markers of a part looked at | the class is the server's; that one is named means they leave things even if their own record names none |
+| `snoSpawnEffectGroupActorToActor` | 16 | not played: portals of dungeon affixes and war plans, between a spawner without a body and the one who comes |
+| `flSpawnerPlayerRange` | 2 | not used: 2 m beside a trigger of its own |
+
+`ptMonsterData[0].snoTreasureClassSummoned` is empty in all 62,623 actors.
 
 **Heavy blows from afar.** A power's `tHitpointScalar` is written per monster (the ghost's blow 0.03, its circle 0.13, the skeleton boss's bone wall 0.2), so the "big" role no longer adds to the blow (`fight.big_blow` 1). OURS: a blow of 0.1 and more with a reach of 3 m and more falls where the hero stood when it began; 3 m from there it misses (`fight.area_from`, `fight.area_radius`). The powers' own shapes (the script graph) are not read.
 
@@ -815,7 +862,8 @@ When the next quest's objective and the hero lie inside the loaded world, and th
 - **Phases** (`viewer/clip_phases.gd`, `combat.gd phased_timing`). `PowerDefinition.arPhases` gives the order and `flSeconds` a loop's time, `ptPermutations[].tPhaseName` the clip of each: `knight_caster_heal` 1.2 s, a loop of 5 s, 1.4 s. The foes' blows go by the same; contact frames count over all phases, so more blows of several payloads land than before (1280 foes, 696 without phases). HYPOTHESIS: a jump with `bEnd` ends the power, one with conditions is not taken. OURS: a loop only the script ends lasts `fight.phase_loop` 2 s. The blows of those who go with the hero still play one clip.
 - **What is seen** (`shows_of`, drawn by `viewer/state_looks.gd`): the effect group of each phase's clip and `snoCastingEffectGroup` for `flCastingEffectGroupDuration`. `arActorVariantTypes` is matched with the actor's `eVariantType` (the plain, cold and lightning shaman). 49 of the 115 casts read have particles or a flash to show, the others (the knight's shields, `wildlife_bear_enrage`) only their clip. No payload names an impact and no buff an effect, so a standing shield or buff and a healed friend look as before. A curse shows on the hero as the control it lays.
 - **Coming in** (`combat.gd entrance`, `scenes.gd _entrances`). A raised one plays `Resurrect`. A called one plays the first of `fight.enter_keys` it has (OURS: `Summoned_Special`, `..._Magical`, `..._Ground`, `..._FadeIdle`; no record says which a call uses); of the 815 kinds that may be called 741 have one. One without such a clip simply stands there.
-- **Shots:** a blow from `fight.ranged_from` on leaves at the contact frame and lands after its flight at `fight.projectile_speed` (OURS), even if who shot has fallen.
+- **Shots:** a blow from `fight.ranged_from` on leaves at the contact frame and lands after its flight, even if who shot has fallen. Its speed is a formula of the power, where one names `NonTrackingProjectileSpeedMultiplier` or `TrackingProjectileSpeedMultiplier` ("30 * NonTracking...", the archer's; 7 to 15 the casters'). HYPOTHESIS: the multiplier, which no record holds, is 1, and the greatest of several counts. Where no formula tells: `fight.projectile_speed` (OURS).
+- **Where a missile ends.** `PowerDefinition.arProjectileOverrides[]` (35 overrides in all 10,321 powers name an effect for the one struck) has an effect for the one struck (`tHitTargetEffect`), for the wall (`tHitSceneEffect`) and for the open (`tExpiredEffect`), each with `flEffectDuration` (2 s), by `tOverrideName`, the hash of an element ("cold" is 3682306): `vampire_caster_attk` has one for each. All three are seen (`missiles.gd hits_of`, `ended`); `flTargetImpactHeight`, `flTargetImpactPitch` are 0 in those read and not used.
 - **The missile** (`viewer/missiles.gd`). No field of the power names it; `base/DependencyTable.dat` does (a power depends on its actors: 187952 on 298523 `skeleton_ranged_bolt`), and `ptProjData` tells which of them is a missile. It is seen by the effect groups its record puts on it as it is made (message 1000) and by its model, if it has one, and turns as `fProjectileMatchYawToVelocity` and `..Pitch..` say. Of 377 far blows read 225 have one; the others are mostly sweeps, leaps and beams. HYPOTHESIS: of several (the shaman's fire, cold and lightning) the one of the element in the shooter's name, else of `eDamageType`. OURS: of several those with an effect come first, then the first; the height `fight.missile_height`; it flies straight, a lobbed one too. Its sounds, lights and trails are not played. Check: `viewer/checks/check_missiles.tscn`.
 - **What leaves nothing** (`combat.gd gives`, `loot.by_record`): one whose record names no treasure class: `ptMonsterData[0].snoTreasureClass`, `..Elite`, `..SuperElite`, or for a thing that breaks `ptGizmoData[0].snoTreasureClass`. Weak walls and barricades (976098, 1005874, 1185647) name none, nor gold (`nGoldGranted` 0). HYPOTHESIS: none named is nothing left. 463 of 499 fighters read name one; without one are followers, a boss's helpers and some minibosses of events (`BSK_hellfire_butcher_miniboss`), which now leave nothing either. The classes are the server's: what is in them is not known. 1041 actors, barricades among them, name 3857, on which nothing depends in the game's table (perhaps an empty class); they still leave things.
 - **Whom a foe fights** (`combat.gd _foe_of`): the hero, or one who goes with him and can strike. The records only point at the answer: `eAITargetStyleNormal` is a number without a name (9 on the archer 187942), its table (balance type 42) and `arAIBehaviors` (group 3) are not in the client, and no field read is a threat or a distance of notice. So OURS (`fight.target_*`): once a second the nearest, a follower counting 2 m farther, who struck the foe in the last 5 s 4 m nearer, the present one 2 m nearer, and followers only while the hero is within 24 m. A follower bears the blows: no record says what life he has. He shows no reaction to them.

@@ -74,11 +74,13 @@ func on_killed(a: Dictionary, level: int) -> void:
 		kill.monster["rarity"] = a.rarity
 	if is_instance_valid(a.get("node")) and a.node is Node3D:
 		kill["at"] = (a.node as Node3D).position
+	if a.get("loot_sure", false) and Rules.flag("loot.by_record", true):      # its record: bForceLootDropOnDeath (HYPOTHESIS: a thing falls for certain)
+		kill["forced"] = true
 	kill["sure"] = _worker() != null      # its thing waits for the list of all items; with no worker there is none without the list
 	if not waits():
 		# the gold's draw comes first and reads nothing, so it never waits behind the kill's own thing
 		kill["gold"] = _draw_gold(kill.level)
-		if not kill.sure or not _asks_records():
+		if not kill.sure or not (kill.has("forced") or _asks_records()):
 			_hand(kill, _draw_kill(kill))
 			return
 		if int(kill.gold) > 0:
@@ -188,7 +190,7 @@ func _draw_kill(kill: Dictionary) -> Dictionary:
 	var level := int(kill.level)
 	var out := {"gold": int(kill.gold) if kill.has("gold") else _draw_gold(level), "item": {}, "gem": {}}
 	var listed: bool = kill.sure or (items != null and items.has_method("index_ready") and items.index_ready())
-	if rng.randf() < ITEM_CHANCE:
+	if rng.randf() < ITEM_CHANCE or kill.has("forced"):
 		# the thing: items.gd drop() (its own rules "items.drop_*": kind, quality, class; the
 		# monster's "rarity", when it carries one, raises the better qualities). Without items (a
 		# check): the shops' draw.

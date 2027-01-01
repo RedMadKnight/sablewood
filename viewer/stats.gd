@@ -21,7 +21,10 @@ const Paragon = preload("res://viewer/paragon.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const GLOBALS := 1360
 var rank_looks := {}      # rank (1 champion, 2 elite, 3 super elite) -> {"group" its aura's effect group, "size" times its kind's}
-var retreat := {}         # how a monster gives up: {"radius" m from its place, "dungeon" the same in a dungeon, "speed" m/s home, "teleport" s till it is put there}
+var retreat := {}         # how a monster gives up: {"radius" m from its place, "dungeon" the same in a dungeon, "world_boss" a world boss's, "speed" m/s home,
+                          # "teleport" s till it is put there, "abandon" s it follows one out of its reach, "boss_abandon" a boss}
+var fight_numbers := {}   # {"radius" m (flCombatRadius), "over" s (flOutOfCombatTransitionTime), "slows" [light, medium, heavy], "hit_effect" the effect group on a hero struck,
+                          # "rank_xp" rank -> times a plain one's experience}
 const LEVEL_SCALING := 206158
 const EXPERIENCE := 1309   # the balance table "ExperienceTable"
 
@@ -36,7 +39,7 @@ static var _actors := {}    # actor SNO -> {npc, scalar, monster}; one for every
 static var _base := {}
 static var _lock := Mutex.new()
 const BASE := ["health_base", "damage_variance", "crit_damage", "most_armor", "most_block", "most_attack_speed", "most_resistance", "most_less_wait",
-	"hit_gap", "evade_zone", "state_numbers", "_rows", "_xp", "paragon_xp"]
+	"hit_gap", "evade_zone", "state_numbers", "_rows", "_xp", "paragon_xp", "retreat", "rank_looks", "fight_numbers"]
 
 
 func _init(p_storage) -> void:
@@ -76,7 +79,13 @@ func _read_base() -> void:
 		hit_gap = float(of.get("flResourceOnHitCooldown", 0.0))
 		evade_zone = float(of.get("flControllerEvadeZone", 0.0))
 		retreat = {"radius": float(of.get("flRetreatRadius", 0.0)), "dungeon": float(of.get("flDungeonRetreatRadiusOverride", 0.0)),
-			"speed": float(of.get("flRetreatSpeed", 0.0)), "teleport": float(of.get("flRetreatTeleportTime", 0.0))}
+			"world_boss": float(of.get("flWorldBossRetreatRadiusOverride", 0.0)), "speed": float(of.get("flRetreatSpeed", 0.0)), "teleport": float(of.get("flRetreatTeleportTime", 0.0)),
+			"abandon": float(of.get("flTargetAbandonTime", 0.0)), "boss_abandon": float(of.get("flBossTargetAbandonTime", 0.0))}
+		var slows: Dictionary = of.get("tSlowAmountSettings") if of.get("tSlowAmountSettings") is Dictionary else {}
+		var struck = of.get("snoLocalPlayerHitEffect")
+		fight_numbers = {"radius": float(of.get("flCombatRadius", 0.0)), "over": float(of.get("flOutOfCombatTransitionTime", 0.0)),
+			"slows": ["flLight", "flMedium", "flHeavy"].map(func(k): return float(slows.get(k, 0.0))), "hit_effect": int(struck.get("sno", -1)) if struck is Dictionary else -1,
+			"rank_xp": {1: float(of.get("flChampionMonsterXPScalar", 1.0)), 2: float(of.get("flEliteMonsterXPScalar", 1.0)), 3: float(of.get("flSuperEliteMonsterXPScalar", 1.0))}}
 		for k in [[1, "snoChampionEffectGroup", "flChampionMonsterSizeScalar"], [2, "snoEliteEffectGroup", "flEliteMonsterSizeScalar"],
 				[3, "snoEliteEffectGroup", "flSuperEliteMonsterSizeScalar"]]:      # (3 has no group of its own there: the elite's, a HYPOTHESIS)
 			var aura = of.get(k[1])
@@ -104,8 +113,8 @@ func _read_base() -> void:
 #   LevelScaling row flXPScalar: read, not applied (nDeltaXP / flXPScalar is a smooth curve,
 #       353, 6353, 9353 ...; HYPOTHESIS: it scales what a level needs, not what a kill gives).
 # Ours: what a kill gives. No experience stands on a monster's record, its family or the
-# globals (only the rarities' scalars: flEliteMonsterXPScalar 6, flChampionMonsterXPScalar 3,
-# flMinionMonsterXPScalar 2, not applied: the scene's monsters are all plain), and the award is
+# globals (only the rarities' scalars: flEliteMonsterXPScalar 6, flSuperEliteMonsterXPScalar 5, flChampionMonsterXPScalar 3,
+# by which a plain one's is multiplied; flMinionMonsterXPScalar 2 is not applied, no record says which rank a minion has), and the award is
 # the server's; so a plain monster of the hero's level gives the KILLS_FOR_LEVEL-th part of what
 # that level needs. Quests name no experience either (their tFirstTimeReward.snoTrackedReward is
 # empty in the prologue), so they give none here.
@@ -133,8 +142,18 @@ func paragon_to_next(paragon_level: int) -> int:
 	return Paragon.needed(paragon_level, paragon_xp)
 
 
-func kill_xp(level: int) -> int:
-	return int(ceil(float(xp_to_next(mini(level, level_cap()))) / Rules.num("fight.kills_for_level", 10.0) * (1.0 + DungeonAffixes.more("experience"))))
+func kill_xp(level: int, rank := 0) -> int:
+	var times := float(fight_numbers.get("rank_xp", {}).get(rank, 1.0)) if Rules.flag("fight.rank_xp", true) else 1.0
+	return int(ceil(float(xp_to_next(mini(level, level_cap()))) / Rules.num("fight.kills_for_level", 10.0) * times * (1.0 + DungeonAffixes.more("experience"))))
+
+
+## The share a buff's slow takes of the pace as the globals have it (tCrowdControl.bUseGlobalSlowAmount: tSlowAmountSettings), -1 when the buff
+## has its own (tSlowAmount). HYPOTHESIS: eGlobalSlowAmountType 0, 1, 2 are light, medium, heavy, in the order of their fields.
+func slow_of(control: Dictionary) -> float:
+	var slows: Array = fight_numbers.get("slows", [])
+	if int(control.get("bUseGlobalSlowAmount", 0)) == 0 or slows.is_empty():
+		return -1.0
+	return float(slows[clampi(int(control.get("eGlobalSlowAmountType", 0)), 0, slows.size() - 1)])
 
 
 func player_life(level: int) -> float:
@@ -1548,8 +1567,17 @@ func laid_by_buffs(sno: int, rank: int) -> Array:
 		var id := int(b.get("dwID", 0)) & 0xFFFFFFFF
 		var flags := int((b.get("tCrowdControl", {}) as Dictionary).get("dwCCFlags", 0))
 		for kind in 32:
-			if flags & (1 << kind) and States.NAMES.has(kind) and not kind in [States.SLOW, States.CHILL]:      # (those need their share too)
-				said.append({"cc": kind, "seconds": "@%d" % id})
+			if flags & (1 << kind) and States.NAMES.has(kind):
+				var one := {"cc": kind, "seconds": "@%d" % id}
+				if kind in [States.SLOW, States.CHILL]:      # (those need their share too)
+					var control: Dictionary = b.tCrowdControl
+					var share := slow_of(control) if kind == States.SLOW else -1.0
+					if share < 0.0:
+						share = _told_number(p, String((control.get("tSlowAmount" if kind == States.SLOW else "tChillAmount", {}) as Dictionary).get("formula", "")), rank) / (1.0 if kind == States.SLOW else 100.0)
+					if share <= 0.0:
+						continue
+					one["v"] = String.num(share, 4)
+				said.append(one)
 		if _told_number(p, _dot_formula(b), rank) > 0.0:
 			said.append({"dot": id})
 	return _lays_of(p, said, rank)

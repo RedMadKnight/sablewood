@@ -29,7 +29,12 @@
 #   vortex pulls the hero, shielded keeps harm from its bearer and those with it, a life link shares it out among them, a fountain heals
 #       them (WORDS; the numbers are formulas of the power).
 # OURS of these: how many walls and where, how often a totem or an orb strikes, how long one stands whose cast has no time.
-# NOT DONE (form "none", the name and picture alone): chains and ropes between bodies, going unseen, what comes of loot.
+#   Ropes between bodies (the effect group of a power whose events add a rope): from a life link's bearer to those that share, from a shielded one's
+#       to those it covers, and between those who bear chains, which strike who stands in them. HYPOTHESIS: of the chains' bare numbers 25, 20,
+#       15 the last is how near two must be for one to begin and the first how far it holds; 0.3 s is how often it strikes.
+#   Tags (arForcedMonsterTags, a spawner's arMonsterTagOverride in their place): flHealthBonus and flDamageBonus are added as shares (0.5: half as
+#       much again); those with a condition are the server's.
+# NOT DONE (form "none", the name and picture alone): going unseen, what comes of loot.
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
@@ -41,6 +46,8 @@ const Barriers = preload("res://viewer/barriers.gd")
 const HeroMoves = preload("res://viewer/hero_moves.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const MonsterCasts = preload("res://viewer/monster_casts.gd")
+const MoreEffects = preload("res://viewer/more_effects.gd")
+const KEEP := 0.25                  # s a rope outlives the last frame that asked for it
 
 const GROUP := 107
 const NAMES_TABLE := 44325
@@ -58,8 +65,8 @@ const CONTROLS := 0x3FFF            # the 14 kinds of dwCCFlags
 const NOT_DRAWN := "DEPRECATED|^Test_|^S\\d+_|^X\\d+_|^FYM_|^proto|^VFX_"
 # what the bare numbers of a power mean, by a word of its name (HYPOTHESIS): [what, the formula that is its number, -1 none]
 const WORDS := {"resist": ["resists", 0], "fleet": ["pace", 0], "commanding": ["firm", -1], "suppressor": ["suppress", -1],
-	"teleporter": ["leaps", -1], "summoner": ["calls", 0], "splitter": ["calls", 0], "vortex": ["pulls", 1], "shielded": ["covers", 1], "link": ["links", 1], "fountain": ["heals", 2], "breaker": ["breaks", -1]}
-const NEAR := {"covers": 4, "links": 1, "heals": 0, "pulls": 0}      # the formula that is how far it reaches (HYPOTHESIS)
+	"teleporter": ["leaps", -1], "summoner": ["calls", 0], "splitter": ["calls", 0], "vortex": ["pulls", 1], "shielded": ["covers", 1], "link": ["links", 1], "fountain": ["heals", 2], "breaker": ["breaks", -1], "chains": ["chains", 6]}
+const NEAR := {"covers": 4, "links": 1, "heals": 0, "pulls": 0, "chains": 8}      # the formula that is how far it reaches (HYPOTHESIS)
 const DYING := ["splitter", "martyrdom"]                        # it does it as it falls
 const WITH_BLOWS := ["hitter", "breaker", "debilitate", "sapper"]      # its own blows carry it
 
@@ -69,6 +76,8 @@ static var _lock := Mutex.new()
 
 var out := []               # what is on its way: {a, d, trait, at, left, node, on, stays}
 var _lots := {}             # spawner -> [traits]: those of one spawner share them
+var _ties := {}             # "<body> <body> <power>" -> {a, o, d, left, ropes}: the ropes between bodies
+var walls_no := 0           # raised with each wall that is put down or goes
 
 
 # ---- reading (the worker) ----
@@ -131,8 +140,9 @@ static func _read(fight) -> Dictionary:
 	for e in _table(fight, TAGS_TABLE):      # (one with a condition is left out: they are asked by the game's server)
 		var fixed := _snos(fight, e.get("arForcedAffixes"))
 		var never := _snos(fight, e.get("arDisallowedAffixes"))
-		if not (e.get("snoCondition") is Dictionary) and not (fixed.is_empty() and never.is_empty()):
-			tags[GameText.token_hash(String(e.tHeader.szName))] = {"fixed": fixed, "never": never}
+		var more := [float(e.get("flHealthBonus", 0.0)), float(e.get("flDamageBonus", 0.0))]
+		if not (e.get("snoCondition") is Dictionary) and not (fixed.is_empty() and never.is_empty() and more == [0.0, 0.0]):
+			tags[GameText.token_hash(String(e.tHeader.szName))] = {"fixed": fixed, "never": never, "life": more[0], "blow": more[1]}
 	_limits = {"tiers": tiers, "allowed": allowed, "tags": tags}
 	return got
 
@@ -200,6 +210,11 @@ static func _does(fight, power: int, cast: bool, stood := false) -> Dictionary:
 			d["every"] = formula.call(1)
 		elif d.what == "pulls":
 			d["seconds"] = formula.call(3)
+		elif d.what == "chains":
+			d["every"] = formula.call(0)
+	d["ropes"] = _ropes(fight.storage, int(d.looks.rope)) if int(d.looks.rope) > 0 else []
+	if d.what == "chains" and (cast or d.ropes.is_empty()):
+		d.what = ""
 	d["stands"] = _stands_of(fight, p, power, number) if cast and not stood else {}
 	if not d.stands.is_empty():
 		var hit := int((d.stands.does if not d.stands.does.is_empty() else d).looks.hit)
@@ -214,6 +229,8 @@ static func _does(fight, power: int, cast: bool, stood := false) -> Dictionary:
 		d.form = "stands"
 	elif d.what in ["calls", "leaps"] or d.what == "pulls" and cast:
 		d.form = d.what
+	elif d.what == "chains":
+		d.form = "own"
 	elif hurts:
 		d.form = "with_blow" if WITH_BLOWS.any(func(w): return w in words) else "round" if not cast else "shot" if not d.missile.is_empty() else "place"
 	elif int(d.heaps) > 0:
@@ -273,9 +290,12 @@ static func _wide(fight, p: Dictionary) -> float:
 
 # Its effect groups by what their names say: on the bearer always ("own") or as it casts ("cast"), the warning, what strikes. HYPOTHESIS.
 static func _looks(storage, power: int) -> Dictionary:
-	var got := {"own": 0, "cast": 0, "warn": 0, "hit": 0}
+	var got := {"own": 0, "cast": 0, "warn": 0, "hit": 0, "rope": 0}
 	for g in Depends.effects_of(storage, power):
 		var n := String(storage.sno_info(int(g)).get("name", "")).to_lower()
+		if int(got.rope) == 0 and String(storage.record_json(int(g))).contains("TriggerEventAddRope"):
+			got.rope = int(g)
+			continue
 		if n.begins_with("g_") or RegEx.create_from_string("sound|audio|nonelite|attractor|rope|impactscene|impactexpire").search(n) != null:
 			continue
 		for k in [["warn", "warning|indicator"], ["cast", "cast(?!.*(?:explosion|damage))"], ["own", "aura|ambient|_buff|attach|invul"], ["hit", "gainedhealth|explosion|burst|damage|strike|impact|aoe|detonate|payload|zombiehands"]]:
@@ -286,13 +306,21 @@ static func _looks(storage, power: int) -> Dictionary:
 	return got
 
 
+# The ropes an effect group adds, read: [{m (more_effects.gd of_event), d (read), point, xf}].
+static func _ropes(storage, group: int) -> Array:
+	var events := []
+	load("res://viewer/state_looks.gd")._events(storage, group, 0.0, -1, false, 0, 0, Transform3D.IDENTITY, false, events)
+	return events.filter(func(e): return e.has("more") and e.more.kind == "rope").map(func(e): return {"m": e.more, "d": MoreEffects.read(storage, e.more), "point": int(e.point), "xf": e.xf}) \
+		.filter(func(e): return not (e.d as Dictionary).is_empty())
+
+
 # Of which category it is: what holds the hero is of CrowdControl, what hurts him Offensive, what spares its bearer Defensive, the rest Passive.
 static func _category(does: Array) -> String:
 	if does.any(func(d): return d.form == "pulls" or not d.stands.get("box", {}).is_empty()) or does.any(func(d): return d.lays.any(func(l): return l.has("cc")) or d.blows.any(func(b): return b.lays.any(func(l): return l.has("cc")))):
 		return "CrowdControl"
 	if does.any(func(d): return d.form != "shield" and (not d.blows.is_empty() or not d.lays.is_empty() or d.form == "calls")):
 		return "Offensive"
-	if does.any(func(d): return d.form == "shield" or d.what in ["resists", "suppress", "firm", "covers", "links", "heals"]):
+	if does.any(func(d): return d.form == "shield" or d.what in ["resists", "suppress", "firm", "covers", "links", "heals"]):      # (chains: Offensive, by their blow)
 		return "Defensive"
 	return "Offensive" if does.any(func(d): return d.cast) else "Passive"
 
@@ -305,10 +333,33 @@ static func of_record(fight, md: Dictionary) -> Dictionary:
 	for f in md.get("tFixedAffixData", []):
 		if f is Dictionary and fight._sno(f.get("snoAffix")) > 0:
 			got.fixed.append([fight._sno(f.snoAffix), int(f.get("nMinLevelReq", 0))])
-	for tag in md.get("arForcedMonsterTags", []):
-		if tag != null:
-			got.tags.append(String(tag).hex_to_int() if tag is String else int(tag))
+	got.tags = tags_of(md.get("arForcedMonsterTags", []))
 	return got
+
+
+## Tags as the records write them, as numbers.
+static func tags_of(list: Array) -> Array:
+	return list.filter(func(t): return t != null).map(func(t): return String(t).hex_to_int() if t is String else int(t)).filter(func(t): return t != 0 and t != -1 and t != 0xFFFFFFFF)
+
+
+## What its tags add to its life and its blows; once, when its traits are given. `m`: what combat.gd monster() gives of it.
+static func tagged(a: Dictionary, m: Dictionary) -> void:
+	if not Rules.flag("fight.tag_bonuses", true) or a.has("tagged"):
+		return
+	a["tagged"] = true
+	var life := 0.0
+	var blow := 0.0
+	for tag in a.get("said_tags", m.get("traits", {}).get("tags", [])):
+		var t: Dictionary = _limits.get("tags", {}).get(tag, {})
+		life += float(t.get("life", 0.0))
+		blow += float(t.get("blow", 0.0))
+	if life != 0.0 and a.has("life_max"):
+		a.life_max *= 1.0 + life
+		a.life *= 1.0 + life
+	if blow != 0.0:
+		MonsterCasts._give(a, "tags", {"left": INF, "blow": 1.0 + blow})
+	if life != 0.0 or blow != 0.0:
+		print("combat: the tags of %d: life x%.2f, blows x%.2f" % [int(a.get("actor", -1)), 1.0 + life, 1.0 + blow])
 
 
 # The same with what its tags fix and forbid (GameBalance MonsterTags).
@@ -374,7 +425,7 @@ func give(c, a: Dictionary) -> bool:
 		if c.job.is_valid() or not c.Stats.may_read():      # (the worker reads them: combat.gd meet_waiting)
 			return false
 		all(c)
-	var own := _with_tags(m.get("traits", {}))
+	var own := _with_tags(m.get("traits", {}).merged({"tags": a.said_tags}, true) if a.has("said_tags") else m.get("traits", {}))
 	var rank := int(a.get("rank", m.get("rarity", 0)))
 	var spawner: Dictionary = a.get("said_traits", {})
 	var off := func(t: Dictionary) -> bool: return t.disabled.any(func(p): return c.stats.told.any(func(l): return int(l.get("power", 0)) == p))
@@ -404,6 +455,10 @@ func clear() -> void:
 	for w in out:
 		_gone(w)
 	out.clear()
+	walls_no += 1
+	for t in _ties.values():
+		_let_go(t)
+	_ties.clear()
 	_pull = {}
 	_lots.clear()
 
@@ -411,6 +466,86 @@ func clear() -> void:
 ## For state_looks.gd tick(): the places as bodies.
 func bodies() -> Array:
 	return out.filter(func(w): return is_instance_valid(w.node) and w.on.has("shows")).map(func(w): return [w.on, w.node, w.actor, false, w.wide])
+
+
+## The walls that stand: [{box (barriers.gd box_of), at}].
+func boxes() -> Array:
+	return out.filter(func(w): return w.has("box")).map(func(w): return {"box": w.box, "at": w.at})
+
+
+# ---- ropes between bodies ----
+
+# One between two for `seconds` more; begun when there is none yet.
+func _tie(c, a: Dictionary, o: Dictionary, d: Dictionary, seconds: float) -> void:
+	if (d.get("ropes", []) as Array).is_empty() or not (c.ambient is Node):
+		return
+	var ids := [(a.node as Node).get_instance_id(), (o.node as Node).get_instance_id()]
+	ids.sort()      # (two who both have it are tied once)
+	var key := "%d %d %d" % [ids[0], ids[1], int(d.power)]
+	if _ties.has(key):
+		_ties[key].left = maxf(float(_ties[key].left), seconds)
+		return
+	var t := {"a": a, "o": o, "d": d, "left": seconds, "ropes": []}
+	for e in d.ropes:
+		var made = MoreEffects.begin(c.ambient, e.d, e.m, _end_on(c, a, int(d.looks.rope)), int(e.point), e.xf, Callable(), 1.0, _end_on(c, o, int(d.looks.rope)))
+		if made != null:
+			t.ropes.append(made)
+	_ties[key] = t
+
+
+# Where a rope holds on a body: Callable(hardpoint) -> place. The hardpoints are read with the effect (state_looks.gd); until then, and on a body
+# without that one, OURS: fight.rope_height m up.
+static func _end_on(c, a: Dictionary, group: int) -> Callable:
+	var body := {"node": a.node, "skel": null}
+	for s in (a.node as Node).find_children("*", "Skeleton3D", true, false):
+		body.skel = s
+		break
+	var name := "fx%d@0" % group
+	var actor := int(a.get("actor", -1))
+	return func(hash: int):
+		if not is_instance_valid(body.node) or a.get("dead", false):
+			return null
+		var points: Dictionary = c.looks._kind(name, actor, false).get("points", {}) if c.looks.ambient != null else {}
+		if points.has(hash):
+			return c.looks._place(body, points[hash])
+		return (body.node as Node3D).transform.translated(Vector3(0, 0, Rules.num("fight.rope_height", 1.0)))
+
+
+static func _let_go(t: Dictionary) -> void:
+	for r in t.ropes:
+		if is_instance_valid(r):
+			r.let_go()
+
+
+func _ties_tick(dt: float) -> void:
+	for key in _ties.keys():
+		var t: Dictionary = _ties[key]
+		t.left -= dt
+		if float(t.left) <= 0.0 or [t.a, t.o].any(func(x): return x.get("dead", false) or not is_instance_valid(x.get("node"))):
+			_let_go(t)
+			_ties.erase(key)
+
+
+# Chains between its bearer and the others near who bear them too; they strike the hero who stands in one.
+func _chains(c, a: Dictionary, d: Dictionary) -> void:
+	var mine: int = (a.node as Node).get_instance_id()
+	var held: Array = a.get("chained", [])
+	var now := []
+	for o in _with(c, a, maxf(float(d.v), float(d.near))):
+		if (o.node as Node).get_instance_id() > mine and o.get("traits", []).any(func(t): return t.does.any(func(x): return int(x.power) == int(d.power))) \
+				and (held.any(func(h): return is_same(h, o)) or (o.node as Node3D).position.distance_to((a.node as Node3D).position) <= float(d.near)):
+			now.append(o)
+	a["chained"] = now
+	var at: Vector3 = (c.hero as Node3D).position
+	var wide := Rules.num("fight.chain_wide", 0.5) + (float(c.hero.radius) if "radius" in c.hero else 0.45)
+	var struck := false
+	for o in a.chained:
+		_tie(c, a, o, d, KEEP)
+		struck = struck or Geometry3D.get_closest_point_to_segment(at, (a.node as Node3D).position, (o.node as Node3D).position).distance_to(at) <= wide
+	var key := "side%d" % int(d.power)
+	if struck and float(a.trait_waits[key]) <= 0.0:
+		a.trait_waits[key] = maxf(0.1, float(d.every))
+		_strikes(c, a, d)
 
 
 ## The effects one with these traits will show.
@@ -483,7 +618,8 @@ func cast(c, a: Dictionary, d: Dictionary) -> void:
 			_pull = {"a": a, "wait": Rules.num("fight.trait_delay", 1.2), "left": maxf(0.05, float(d.seconds)), "d": d}
 		"shot":
 			var gap: float = c._gap(a, (c.hero as Node3D).position)
-			var seconds := maxf(0.05, gap / maxf(1.0, Rules.num("fight.projectile_speed", 20.0)))
+			var told := float(d.missile.get("speed", 0.0))
+			var seconds := maxf(0.05, gap / maxf(1.0, told if told > 0.0 else Rules.num("fight.projectile_speed", 20.0)))
 			c.missiles.send(c.ambient, d.missile, a.node, c.hero, seconds)
 			_put(c, a, d, (c.hero as Node3D).position, seconds, false)
 		"leaps":
@@ -527,14 +663,17 @@ func _stand(c, a: Dictionary, d: Dictionary) -> void:
 		var node := Node3D.new()
 		(c.hero as Node3D).get_parent().add_child(node)
 		node.transform = Transform3D(Basis(turned), at)
+		walls_no += 1
 		var w := {"a": a, "actor": int(s.actor), "d": s.does if not s.does.is_empty() else d, "at": at, "node": node, "on": {}, "wide": _wide_of(d), "stands": true, "bodies": c.hero.bodies if "bodies" in c.hero else null,
 			"left": float(s.seconds) if float(s.seconds) > 0.0 else Rules.num("fight.trait_stands", 6.0), "next": Rules.num("fight.trait_stand_every", 2.0), "bursts": s.bursts, "model": {}, "body": {}, "flash": 0.0}
 		if not s.shows.is_empty():
 			w.on["shows"] = {}
 			for n in s.shows:
 				w.on.shows[n] = {"left": INF, "clip": false}
-		if not s.box.is_empty() and "bodies" in c.hero and c.hero.bodies != null:
-			var box: Dictionary = Barriers.box_of({"rotation": turned, "scale": Vector3.ONE, "position": at, "mid": s.box.mid, "half": s.box.half})
+		var box: Dictionary = Barriers.box_of({"rotation": turned, "scale": Vector3.ONE, "position": at, "mid": s.box.mid, "half": s.box.half}) if not s.box.is_empty() else {}
+		if not box.is_empty():      # (it stops the foes too: combat.gd barred, _way)
+			w["box"] = box
+		if not box.is_empty() and "bodies" in c.hero and c.hero.bodies != null:
 			w.body = {"node": node, "player": null, "at": Vector3(box.at.x, box.at.y, at.z), "radius": (box.half as Vector2).length(), "actor": int(s.actor),
 				"holder": node.get_instance_id(), "destroyable": false, "tall": float(s.box.half.z) * 2.0, "box": box, "barrier": true}
 			c.hero.bodies.put(w.body)
@@ -593,6 +732,7 @@ func _stand_tick(c, w: Dictionary, dt: float) -> void:
 		w.on.shows.erase(w.on.flash)
 		w.on.erase("flash")
 	if float(w.left) <= 0.0 or not is_instance_valid(w.a.get("node")) and not w.d.blows.is_empty():
+		walls_no += 1
 		_gone(w)
 		out.erase(w)
 	elif float(w.next) <= 0.0 and not w.d.blows.is_empty():
@@ -657,6 +797,8 @@ func _sides(c, a: Dictionary, d: Dictionary, dt: float) -> void:
 			a.trait_waits[key] = float(d.v) + Rules.num("fight.trait_every", 8.0)
 			for o in [a] + _with(c, a, float(d.near)):
 				o["covered"] = float(d.v)
+				if not is_same(o, a):
+					_tie(c, a, o, d, float(d.v))
 				for g in [int(d.looks.own)] if int(d.looks.own) > 0 else []:
 					(o.get_or_add("shows", {}) as Dictionary)["fx%d@0" % g] = {"left": float(d.v), "clip": false}
 			print("combat: %d covers its side for %.1f s" % [int(a.actor), float(d.v)])
@@ -671,6 +813,10 @@ func _sides(c, a: Dictionary, d: Dictionary, dt: float) -> void:
 		"links":
 			_pays(c, a)
 			a["linked"] = _with(c, a, float(d.v))
+			for o in a.linked:
+				_tie(c, a, o, d, KEEP)
+		"chains":
+			_chains(c, a, d)
 
 
 # The others of a life link bear their share of what struck `a` (it is not shared out again).
@@ -735,7 +881,7 @@ func _calls(c, a: Dictionary, d: Dictionary) -> void:
 func _strikes(c, a: Dictionary, d: Dictionary) -> void:
 	var laid := false
 	for b in d.blows:
-		c._blow(a, {"power": d.power, "name": d.name, "reach": INF, "scalar": b.scalar, "damage_type": b.damage_type, "lays": b.lays + (d.lays if not laid else [])})
+		c._blow(a, {"power": d.power, "name": d.name, "reach": INF, "scalar": b.scalar, "damage_type": b.damage_type, "lays": b.lays + (d.lays if not laid else []), "missile": d.get("missile", {})})
 		laid = true
 		if String(d.form) != "with_blow":      # HYPOTHESIS: its further payloads are for others, or for a later moment
 			break
@@ -746,6 +892,7 @@ func _strikes(c, a: Dictionary, d: Dictionary) -> void:
 ## Each frame, once: what was let go comes down.
 func fly(c, dt: float) -> void:
 	_pull_tick(c, dt)
+	_ties_tick(dt)
 	for w in out.duplicate():
 		if w.has("stands"):
 			_stand_tick(c, w, dt)
@@ -774,7 +921,7 @@ func tick(c, a: Dictionary, dt: float) -> void:
 		a.trait_waits[k] = maxf(0.0, float(a.trait_waits[k]) - dt)
 	for t in a.traits:
 		for d in t.does:
-			if d.what in ["covers", "heals", "links"]:
+			if d.what in ["covers", "heals", "links", "chains"]:
 				_sides(c, a, d, dt)
 			if d.form != "round" or d.dies:
 				continue

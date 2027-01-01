@@ -202,9 +202,9 @@ func show(a: Dictionary, shows: Array, in_clip := true) -> void:
 
 
 ## What a blow shows on the one it has hit (arPayloads[].snoTargetImpactEffectGroup, else snoNormalHitEffectGroup). OURS: for how long.
-static func impact(a: Dictionary, group: int) -> void:
+static func impact(a: Dictionary, group: int, seconds := 0.0) -> void:      # (`seconds`: as the record tells it)
 	if group > 0 and Rules.flag("fight.cast_looks", true):
-		(a.get_or_add("to_show", []) as Array).append({"name": "fx%d@0" % group, "at": 0.0, "seconds": Rules.num("fight.impact_seen", 1.0), "clip": false, "hit": true})
+		(a.get_or_add("to_show", []) as Array).append({"name": "fx%d@0" % group, "at": 0.0, "seconds": seconds if seconds > 0.0 else Rules.num("fight.impact_seen", 1.0), "clip": false, "hit": true})
 
 
 static func impact_of(payload: Dictionary) -> int:
