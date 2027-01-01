@@ -397,7 +397,8 @@ struct EffectPart {
 	V3 position{0, 0, 0};
 	Q4 rotation{0, 0, 0, 1};
 	float scale = 1;
-	int32_t particle = -1;  // else a light
+	int32_t particle = -1;  // else a crowd, or a light
+	int32_t crowd = -1;
 	SceneLight light;
 };
 
@@ -869,6 +870,10 @@ void effect_events(const Value &evs, std::vector<EffectPart> &out, const std::fu
 			EffectPart p = base;
 			p.particle = id;
 			out.push_back(p);
+		} else if (grp == CROWD_GROUP) {
+			EffectPart p = base;
+			p.crowd = id;
+			out.push_back(p);
 		} else if (grp == LIGHT_GROUP) {
 			try {
 				auto ld = read(id);
@@ -1274,6 +1279,11 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 						x.particle = part.particle, x.effect_group = m.sno, x.position = p, x.rotation = q, x.scale = sc[0];
 						x.condition = mcond;
 						s.particles.push_back(x);
+					} else if (part.crowd > 0) {
+						SceneCrowd x;
+						x.crowd = part.crowd, x.effect_group = m.sno, x.position = p, x.rotation = q, x.scale = sc[0];
+						x.condition = mcond;
+						s.crowds.push_back(x);
 					} else {
 						SceneLight l = part.light;
 						l.position = p, l.rotation = q, l.condition = mcond;

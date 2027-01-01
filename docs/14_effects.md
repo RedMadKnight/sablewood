@@ -124,9 +124,34 @@ Not joined: the hero's effects changed by things worn (`arCastingEffectOverrides
 - `GlobalFlippyData` (1880866): flight time, beam by quality and tier, landing sound and the effect of the taking of a dropped thing (`viewer/ground_loot.gd`). That the seven places of `snoEffects` are tiers follows from their names: HYPOTHESIS.
 - Currencies on the ground (`viewer/ground_currency.gd`): `Currencies` (1035269) `arItems[] {snoItem, uMinAmount}` names the heap by the amount and `bIsAutoPickup` says whether it is taken by walking near. The heap's actor scatters its coins by its default look, changes to the still look after 2 s, and names what flies before it, its trail, its glow and its sounds. The files hold only what adds to the reach (`Gold_PickUp_Radius`, 0 by itself), so 2.5 m is OURS (`loot.currency_reach`). Not read: `vecScale` of the taking's effect, `flLootFlippyLandingHeight`, `snoFlippyMouseoverSound`.
 
+## Crowds
+
+Three record groups, read whole (26, 18 and 30 records):
+
+- `CrowdDefinition` (172): `templates` (one of 173), `placements[]`: a `CrowdPlacementsDefinition` with an `offset`, 1 to 3 of them. `lowSpecTemplates` and `lowSpecPlacements` are empty in all; `unk_43ffce5` is 1 in all but two fillers of a hall, not known.
+- `CrowdTemplatesDefinition` (173): `templateActors[]`, 6 to 11 people: `actor`, a place of its own (`unk_bc55e69`, always none), the clip (`animationSet`, `power`, `animationPermutation`), `animationStartTime`, `animationSpeedScale` (0.1 to 1), `randomSeed`.
+- `CrowdPlacementsDefinition` (174): `actorInstances[]` {`templateActorIndex`, `position`}, 4 to 187 bodies.
+
+A `TriggerEventAddObject` of group 172 names a crowd: in `IGC_AQS_Main` and its shots, `IGC_T3_HAP_1010`, `_1050`, `_1070`, and in eleven world effect groups `QST_Skov_Atanos_Finale_03_CrowdEG_*` of 600 s. What starts those eleven we did not find: no marker set, actor, effect group, quest, world, condition, conversation or power of that region, nor any other with a number over 1,900,000, names them (HYPOTHESIS: the server does). The layout tells any crowd an effect group marker brings (`crowds`), and `crowds.gd` `Place` draws it when it is first to be seen; no marker with one is known.
+
+`viewer/crowds.gd`: all bodies of one template have one clip, one start and one speed, so one skeleton poses them all. The nearest to the camera (`crowds.most_moving`, OURS, 60) are skinned meshes on it; the others are instanced in the pose the clip starts with (`SwPose.skinned_arrays`). `crowds.most` (OURS, 0: no limit) thins a crowd out.
+
+HYPOTHESIS: a permutation past the last goes round; a set without the power (templates 3100: `AnimKey_IGC_AQS_Crowd_Idle_01`) means the actor's own `AnimKey_Neutral`. OURS: which look `randomSeed` gives (the rest of its division by the number of looks). Check: `check_crowds.gd`.
+
+## Rain
+
+**When it rains** the weather's record says. `hOptionalWeatherFields.eEffectType`: 0 rain, 1 snow, 2 and -1 nothing (HYPOTHESIS by the names and particles of those that have each); `pathWeatherIntensity`: how hard, 0 to 1, by the time of day. With the parents' values filled in, 206 weathers of 1,333 rain and 53 snow. None draws lots. Which weather holds: that of the weather volume one stands in (`MarkerWeatherVolumeData`, its marker's `snoname`), else the level area's, else the world's; of 1,555 scene chunks none has one of its own (`tSceneSpec.snoWeather`). The overrides of modifiers under a condition (`SubzoneModifierTagsEntry.arWeatherOverrides`: seasons, helltides) are not applied. The server may lay another weather or strength over a world (`WorldSyncedData.snoWeatherOverride`, `flWeatherIntensityOverride`): that is in no file.
+
+- **`tParamsWhenRaining`** holds at the strength 1, for snow as well, and in between the dry and the rainy values are mixed: HYPOTHESIS. Of the 118 weathers with rain or snow at 1, 67 fill the rainy fields fuller than the dry and 8 the dry ones; of the 431 that have neither, 58 and 282. Rule `weather.when_raining`.
+- **The drops** are the weather's own particles. 90 of the 206 name none of rain: caves, houses, Hell. None are made up.
+- **Splashes** (`viewer/rain.gd`): `ptRainSplashSurfaceParticles`, for hard ground, water and soft ground (by their names), in the box `GlobalAVData.wpRainVolumeMin` / `Max` (8 m each way) about the hero. Hard, water or soft of a surface follows from its `fLiquid`, `fGrass`, `snoSplashParticle` and `snoOverrideWhenWet`: HYPOTHESIS, and `AudioContextDefinition.arRainSounds` sorts them alike. How many: OURS (`rain.splashes`): the records' own count and burst are 0 or empty. None under a weather volume, nor where the weather has no particles.
+- **Wet ground.** `fForceWetness` 1: always, 0: never; not said: `flWetnessTargetMultiplier` (1.25) times the strength while it rains, then `flWetnessDecayRate` (0.0025) less a second. From `rain.wet_from` (OURS) on a step is one on `snoOverrideWhenWet`. The look of the ground itself (gloss, puddles) does not change yet.
+
+Not used yet: `arRainSounds` (the sound of rain on roofs, leaves, stone and water), `snoThunder` and the lightning fields, `fDryCharacters`, `flWeatherDuration` (two films' blizzards run by it). Check: `check_rain.gd`.
+
 ## Steps
 
-`viewer/step_looks.gd`: a clip's `TriggerEventFootstep` on a `SurfaceDefinition` starts `snoFootstepEffectLeft` / `Right` (dust, splashes, the print); `snoResidualFootstepParticleLeft` / `Right` (mud, snow, blood) go on for some steps on other ground (how many is ours); an actor's `ptMonsterData[0].snoFootsteps` names a `FootstepTableDefinition` with rows of his own. `eFootstepSide` 1 left, 2 right: HYPOTHESIS. Not used yet: `snoOverrideWhenWet` (nothing says yet when it rains), the drag, lift and trail effects, mounts' `arMountTypeFootsteps`.
+`viewer/step_looks.gd`: a clip's `TriggerEventFootstep` on a `SurfaceDefinition` starts `snoFootstepEffectLeft` / `Right` (dust, splashes, the print); `snoResidualFootstepParticleLeft` / `Right` (mud, snow, blood) go on for some steps on other ground (how many is ours); an actor's `ptMonsterData[0].snoFootsteps` names a `FootstepTableDefinition` with rows of his own. `eFootstepSide` 1 left, 2 right: HYPOTHESIS. A wet ground is its `snoOverrideWhenWet` (see Rain); the sounds of steps do not ask for it yet. Not used yet: the drag, lift and trail effects, mounts' `arMountTypeFootsteps`.
 
 The surface under a foot is the scene appearance's `ptSurfaceGrid`. A dungeon's tile says `flGridSize` 96 though it is 32 m wide, so several tiles hold a point by it: the one whose grid covers the point is meant (`area_sound.gd locate`).
 

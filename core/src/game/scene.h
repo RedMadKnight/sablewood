@@ -21,7 +21,7 @@ class SnoStore;
 class TypeDefs;
 
 const int32_t SCENE_GROUP = 33, MARKER_SET_GROUP = 24, WORLD_GROUP = 48, ACTOR_MARKER_GROUP = 1, EFFECT_GROUP_GROUP = 14,
-			  PARTICLE_GROUP = 27, LIGHT_GROUP = 23;
+			  PARTICLE_GROUP = 27, LIGHT_GROUP = 23, CROWD_GROUP = 172;
 
 // W2. One placed copy of an appearance, in scene space (Z up, metres).
 constexpr int NAV_WALKED = 0;         // W6u2: an eNavBehavior (HYPOTHESIS: a thing one may walk on); also where the record says nothing
@@ -202,6 +202,17 @@ struct SceneParticle {
 	float scale = 1;
 };
 
+// W8b. A crowd placed by the scene (CrowdDefinition, group 172): an effect group marker's TriggerEventAddObject names it, as
+// the followers about the hall of QST_Skov_Atanos_Finale_03 (markers of the world's own sets).
+struct SceneCrowd {
+	int32_t crowd = -1;
+	int32_t effect_group = -1;
+	int32_t condition = -1;                // as SceneInstance.condition
+	std::array<float, 3> position{};
+	std::array<float, 4> rotation{0, 0, 0, 1};
+	float scale = 1;
+};
+
 // W6r. A placed prop's own collision body (ActorDefinition.ptCollData[0]): a server prop (eType 4
 // or 5) with eNavBehavior 1 and eCollisionShape 1 (wcylCollision) or 2 (aabbCollision) stands in the
 // way: invisible walls (InvisibleCollider_*), snow drifts closing a road, barricades. Triggers carry
@@ -285,6 +296,7 @@ struct SceneLayout {
 	std::vector<SceneTerrain> terrains;
 	std::vector<SceneLight> lights;
 	std::vector<SceneParticle> particles;
+	std::vector<SceneCrowd> crowds;
 	std::vector<SceneSecret> secrets;
 	std::vector<SceneBlocker> blockers;    // W6r
 	std::vector<SceneFadeVolume> fade_volumes;   // W10

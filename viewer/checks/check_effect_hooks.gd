@@ -132,7 +132,7 @@ func _films(st, ids: Array) -> void:
 			kinds[m.kind] = int(kinds.get(m.kind, 0)) + 1
 			var on := int(m.object) if int(m.get("object", 0)) > 0 else int(e.ev.get("dwActorID", 0)) if int(e.ev.get("dwActorID", 0)) > 0 else int(e.on.get("id", 0))
 			lost += 1 if on > 0 and not has.has(on) else 0
-		_expect("%s: %s, %d on an object the film adds not" % [st.sno_info(int(id)).get("name", "?"), kinds, lost], not kinds.is_empty())
+		_expect("%s: %s, %d on an object the film adds not" % [st.sno_info(int(id)).get("name", "?"), kinds, lost], not kinds.is_empty() or not (p.get("crowds", {}) as Dictionary).is_empty())
 
 
 # One film played through without a picture, a fifth of a second a step: its effects begin on its objects and are gone after it.
@@ -163,7 +163,7 @@ func _film(st, id: int) -> void:
 		if Engine.get_process_frames() % 20 == 0:
 			await process_frame
 	print("        the film's own count: ", film.stats)
-	_expect("effects of the film begin (at most %d at once: %s)" % [seen, most.keys()], int(film.stats.get("effects", 0)) > 0)
+	_expect("effects of the film begin (at most %d at once: %s)" % [seen, most.keys()], int(film.stats.get("effects", 0)) > 0 or int(film.stats.get("crowds", 0)) > 0)
 	film.stop()
 	_expect("none is left after it", film._extra.is_empty() and not Shakes.film)
 	await process_frame

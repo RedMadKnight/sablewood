@@ -23,6 +23,47 @@ void SwPose::follow(Skeleton3D *from, Skeleton3D *to, const PackedInt32Array &pa
 	}
 }
 
+Array SwPose::skinned_arrays(const Array &surface, const Array &bones) const {
+	enum { VERTEX = 0, NORMAL = 1, TANGENT = 2, BONES = 10, WEIGHTS = 11 };   // Mesh::ArrayType
+	Array out = surface.duplicate();
+	if (surface.size() <= WEIGHTS) return out;
+	PackedVector3Array v = surface[VERTEX], n = surface[NORMAL];
+	const PackedInt32Array ids = surface[BONES];
+	PackedFloat32Array t = surface[TANGENT];
+	const PackedFloat32Array ws = surface[WEIGHTS];
+	const int64_t count = v.size(), per = count ? ws.size() / count : 0;
+	out[BONES] = Variant(), out[WEIGHTS] = Variant();
+	if (!per || ids.size() < count * per) return out;
+	std::vector<Transform3D> at;
+	for (int64_t i = 0; i < bones.size(); ++i) at.push_back(bones[i]);
+	Vector3 *pv = v.ptrw(), *pn = n.size() == count ? n.ptrw() : nullptr;
+	float *pt = t.size() == count * 4 ? t.ptrw() : nullptr;
+	const int32_t *pi = ids.ptr();
+	const float *pw = ws.ptr();
+	for (int64_t i = 0; i < count; ++i) {
+		Transform3D m{Basis{Vector3(), Vector3(), Vector3()}, Vector3()};
+		float all = 0;
+		for (int64_t k = i * per; k < (i + 1) * per; ++k) {
+			if (pw[k] <= 0 || pi[k] < 0 || size_t(pi[k]) >= at.size()) continue;
+			const Transform3D &b = at[size_t(pi[k])];
+			for (int r = 0; r < 3; ++r) m.basis.rows[r] += b.basis.rows[r] * pw[k];
+			m.origin += b.origin * pw[k];
+			all += pw[k];
+		}
+		if (all <= 0) continue;
+		pv[i] = (m.basis.xform(pv[i]) + m.origin) / all;
+		if (pn) pn[i] = m.basis.xform(pn[i]).normalized();
+		if (pt) {
+			const Vector3 d = m.basis.xform(Vector3(pt[i * 4], pt[i * 4 + 1], pt[i * 4 + 2])).normalized();
+			pt[i * 4] = d.x, pt[i * 4 + 1] = d.y, pt[i * 4 + 2] = d.z;
+		}
+	}
+	out[VERTEX] = v;
+	if (pn) out[NORMAL] = n;
+	if (pt) out[TANGENT] = t;
+	return out;
+}
+
 bool SwPose::cloth_setup(const Dictionary &cloth, const PackedInt32Array &drivers, const PackedInt32Array &followers, const PackedInt32Array &capsule_bones) {
 	auto ints = [&](const char *k) {
 		PackedInt32Array a = cloth.get(k, PackedInt32Array());
@@ -231,6 +272,7 @@ PackedVector3Array SwPose::cloth_particles() const {
 
 void SwPose::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("follow", "from", "to", "pairs"), &SwPose::follow);
+	ClassDB::bind_method(D_METHOD("skinned_arrays", "surface", "bones"), &SwPose::skinned_arrays);
 	ClassDB::bind_method(D_METHOD("cloth_setup", "cloth", "drivers", "followers", "capsule_bones"), &SwPose::cloth_setup);
 	ClassDB::bind_method(D_METHOD("cloth_step", "skeleton", "dt", "gravity", "drag", "iterations", "stiffness", "tracking", "extra", "fresh"), &SwPose::cloth_step);
 	ClassDB::bind_method(D_METHOD("cloth_particles"), &SwPose::cloth_particles);

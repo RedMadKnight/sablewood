@@ -2503,6 +2503,7 @@ func _process(delta: float) -> void:
 			devices.barriers.tick(self, delta, func(c): return Game.storage.condition_holds(c))
 			combat.also_seen = devices.barriers.bodies()
 	if combat != null and is_instance_valid(ambient):
+		rain.tick(self, delta)
 		step_looks.tick(Game, delta)
 		combat.steps_seen = step_looks.bodies()
 	tf = Game.part("the walk and the fight", tf)
@@ -3391,7 +3392,7 @@ func _emitter(p: Dictionary) -> CPUParticles3D:
 		return null
 	var x := _particle_extra(d)
 	var rate := float(d.spawn_rate)
-	var count := int(d.count)
+	var count := int(p.get("count", d.count))      # (given: rain.gd, whose records leave the number to the rain)
 	var life := maxf(float(d.lifetime), 0.05)
 	# The bursts, only where the caller asks for them (ambient.gd, a thing that breaks): whether a
 	# standing effect's burst comes again its record does not tell us. HYPOTHESIS: each key of the
@@ -3564,6 +3565,7 @@ func spawn_particle(particle_sno: int, at: Vector3, into: Node3D) -> bool:
 
 
 # A foot came down (step_sound.gd the hero's, clip_sound.gd another's): what the ground shows of it.
+var rain := preload("res://viewer/rain.gd").new()      # the splashes about him, and whether the ground is wet
 var step_looks := preload("res://viewer/step_looks.gd").new()
 func _stepped(node: Node3D, actor: int, side: int, surface: int) -> void:
 	if hero != null and is_instance_valid(hero) and is_instance_valid(ambient):
@@ -6709,6 +6711,7 @@ const HeroWay = preload("res://viewer/hero_way.gd")
 const Pool = preload("res://viewer/pool.gd")
 const GroundClutter = preload("res://viewer/ground_clutter.gd")
 const Mounts = preload("res://viewer/mounts.gd")
+const Crowds = preload("res://viewer/crowds.gd")
 # ours: how many times a read ahead waits a second for the worker
 var WARM_TRIES: int:
 	get: return Rules.whole("load.warm_tries", 20)
@@ -7348,6 +7351,11 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 			holder.add_child(e)
 			_by_condition(e, int(p.get("condition", -1)))
 			st.effects += 1
+	for q in layout.get("crowds", []):      # (crowds.gd: read once it is to be seen)
+		var there := Crowds.Place.new()
+		there.setup(q, tex_max if tex_max >= 0 else Game.scene_texture_size())
+		holder.add_child(there)
+		_by_condition(there, int(q.get("condition", -1)))
 	Game.prof("scene main: lights, effects, the rest", tq)
 	if c.has("index") and streaming:
 		_chunks[int(c.index)] = {"holder": holder, "layout": layout}
