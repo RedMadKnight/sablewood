@@ -198,7 +198,7 @@ static func _bodies(marks: Array, storage) -> Array:
 		if not (base is Array) or base.is_empty() or not (base[0] is Dictionary) or int(base[0].get("eActorType", -1)) != PROP or not (m.get("snoname") is Dictionary):
 			continue
 		var who := String(m.snoname.get("name", ""))
-		if not (who.contains("Collision") or who.contains("Collider") or who.contains("Blocker")):
+		if not (who.contains("Collision") or who.contains("Collider") or who.contains("Blocker") or who.contains("harmless_barrierWall")):
 			continue
 		var id := int(m.snoname.get("sno", -1))
 		if not read.has(id):

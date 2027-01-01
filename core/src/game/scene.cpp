@@ -1261,8 +1261,8 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 			if (m.group != ACTOR_MARKER_GROUP || m.grouped || m.id < 0) continue;
 			auto e = st.toc().by_id(m.sno);
 			if (!e || (e->name.find("Collision") == std::string::npos && e->name.find("Collider") == std::string::npos &&
-					   e->name.find("Blocker") == std::string::npos))
-				continue;
+					   e->name.find("Blocker") == std::string::npos && e->name.find("harmless_barrierWall") == std::string::npos))
+				continue;   // (the walls of light in doorways, W6y, have a picture; those no group raises stand till they are in the way)
 			const Value *o = record(m);
 			auto body = type_of(o) == 4 ? first_of(o->find("ptCollData")) : nullptr;
 			if (!body || !body->find("eNavBehavior") || body->find("eNavBehavior")->as_int(0) != 1) continue;

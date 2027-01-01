@@ -21,6 +21,9 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Summoned companions, curses, places of harm, Resolve, Ferocity, Fortify, Overpower | works | |
 | Monsters: blows, thrown powers, missiles, stagger, flight, deaths and falling bodies | partly | the critical blows of foes; camps and events have no edge of their own |
 | Champions and elites: size, light, special traits | partly | 38 of 49 traits act in the fight, the others have only their name and picture |
+| How monsters behave: circling, backing off, taunts, rushes, by the behaviours their records name | partly | acceleration, fleeing and regrouping, the phases of bosses; not yet looked at in a window |
+| The size, forced look and flickering lamps of an actor, the materials of its kind | partly | actors of cutscenes, trophies of mounts |
+| The game's global settings (fight, portals, windows, discovered areas) | partly | what a blow shows on the one struck; see the count of fields below |
 | Followers who fight at the hero's side | works | |
 | Mercenaries: one hired, one as a reinforcement, skills, rapport | partly | their panel, the barter, the caches; not yet seen in a window |
 | Loot: things and gold on the ground, beams, names, pick-up | works | |
@@ -42,7 +45,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 
 ### Quests played through
 
-A bot walks the campaign on foot from quest to quest, with the walking, the fights and the talks of a player. <!--quests-->85 quests have been gone through to their end without help, 3 more with help at a place.<!--/quests--> Places it cannot pass are listed in `11_quests.md`.
+A bot walks the campaign on foot from quest to quest, with the walking, the fights and the talks of a player. <!--quests-->90 quests have been gone through to their end without help, 3 more with help at a place.<!--/quests--> Places it cannot pass are listed in `11_quests.md`.
 
 ## The files
 
@@ -59,77 +62,77 @@ As of 2027-01-01:
 | | Used | Of | Share |
 |---|---|---|---|
 | Kinds of records | 81 | 133 | 60.9 % |
-| Records read in play | 112,189 | 886,443 | 12.7 % |
-| Fields named in the code | 2,075 | 4,417 | 47.0 % |
+| Records read in play | 133,790 | 886,443 | 15.1 % |
+| Fields named in the code | 2,096 | 4,417 | 47.5 % |
 
 By kind:
 
 | Group | Kind | Records | Read in play | Fields filled | Fields named |
 |---|---|---|---|---|---|
-| 1 | Actor | 62,623 | 10,059 | 156 | 94 |
-| 2 | NPCComponentSet | 255 | 58 | 11 | 3 |
-| 5 | AmbientSound | 918 | 116 | 4 | 4 |
-| 6 | Animation | 46,544 | 2,285 | 10 | 5 |
+| 1 | Actor | 62,623 | 12,950 | 156 | 95 |
+| 2 | NPCComponentSet | 255 | 74 | 11 | 3 |
+| 5 | AmbientSound | 918 | 140 | 4 | 4 |
+| 6 | Animation | 46,544 | 2,657 | 10 | 5 |
 | 7 | Animation2D | 10 | - | 2 | 2 |
-| 8 | AnimSet | 12,137 | 1,095 | 2 | 2 |
-| 9 | Appearance | 69,177 | 14,206 | 13 | 5 |
-| 11 | Cloth | 17,327 | 60 | 11 | 2 |
-| 12 | Conversation | 8,443 | 170 | 56 | 50 |
-| 14 | EffectGroup | 35,471 | 1,866 | 307 | 219 |
-| 15 | Encounter | 1,161 | 10 | 1 | 1 |
+| 8 | AnimSet | 12,137 | 1,283 | 2 | 2 |
+| 9 | Appearance | 69,177 | 17,957 | 13 | 5 |
+| 11 | Cloth | 17,327 | 111 | 11 | 2 |
+| 12 | Conversation | 8,443 | 246 | 56 | 50 |
+| 14 | EffectGroup | 35,471 | 2,225 | 307 | 219 |
+| 15 | Encounter | 1,161 | 20 | 1 | 1 |
 | 17 | Explosion | 341 | 19 | 18 | 18 |
 | 18 | FlagSet | 3 | - | 1 | 0 |
 | 19 | Font | 8 | 2 | 15 | 4 |
 | 20 | GameBalance | 222 | 222 | 67 | 67 |
-| 21 | Global | 40 | 23 | 1312 | 197 |
-| 22 | LevelArea | 2,732 | 209 | 12 | 6 |
+| 21 | Global | 40 | 23 | 1312 | 212 |
+| 22 | LevelArea | 2,732 | 251 | 12 | 6 |
 | 23 | Light | 3,896 | 27 | 8 | 5 |
-| 24 | MarkerSet | 69,437 | 8,162 | 122 | 81 |
-| 26 | Observer | 166 | 7 | 39 | 18 |
-| 27 | Particle | 47,289 | 1,085 | 117 | 75 |
+| 24 | MarkerSet | 69,437 | 10,641 | 122 | 81 |
+| 26 | Observer | 166 | 10 | 39 | 18 |
+| 27 | Particle | 47,289 | 1,192 | 117 | 75 |
 | 28 | Physics | 272 | 16 | 15 | 6 |
-| 29 | Power | 10,321 | 936 | 166 | 87 |
-| 31 | Quest | 3,750 | 23 | 118 | 84 |
+| 29 | Power | 10,321 | 1,030 | 166 | 91 |
+| 31 | Quest | 3,750 | 34 | 118 | 84 |
 | 32 | Rope | 976 | 5 | 92 | 85 |
-| 33 | Scene | 4,044 | 515 | 17 | 14 |
-| 36 | ShaderMap | 1,447 | 45 | 5 | 1 |
-| 37 | Shader | 3,638 | 41 | 7 | 1 |
+| 33 | Scene | 4,044 | 654 | 17 | 14 |
+| 36 | ShaderMap | 1,447 | 332 | 5 | 1 |
+| 37 | Shader | 3,638 | 296 | 7 | 1 |
 | 38 | Shake | 210 | 19 | 7 | 7 |
 | 39 | SkillKit | 22 | 5 | 9 | 6 |
-| 40 | Sound | 63,358 | 1,729 | 15 | 8 |
-| 42 | StringList | 63,966 | 6,417 | 1 | 1 |
+| 40 | Sound | 63,358 | 2,034 | 15 | 8 |
+| 42 | StringList | 63,966 | 6,514 | 1 | 1 |
 | 43 | Surface | 37 | 37 | 12 | 9 |
-| 44 | Texture | 149,335 | 14,403 | 16 | 9 |
-| 45 | Trail | 1,606 | 63 | 41 | 41 |
+| 44 | Texture | 149,335 | 17,949 | 16 | 9 |
+| 45 | Trail | 1,606 | 67 | 41 | 41 |
 | 46 | UIDialog | 287 | 44 | 238 | 137 |
-| 47 | Weather | 1,335 | 105 | 37 | 21 |
-| 48 | World | 882 | 12 | 39 | 16 |
+| 47 | Weather | 1,335 | 117 | 37 | 21 |
+| 48 | World | 882 | 15 | 39 | 16 |
 | 49 | Recipe | 2,414 | 2,414 | 28 | 17 |
 | 51 | Condition | 7,476 | 7,476 | 106 | 70 |
-| 57 | Material | 105,286 | 13,834 | 50 | 28 |
+| 57 | Material | 105,286 | 19,955 | 50 | 28 |
 | 59 | Lore | 423 | 423 | 3 | 3 |
 | 60 | Reverb | 36 | 13 | 3 | 3 |
-| 62 | Music | 622 | 63 | 4 | 4 |
+| 62 | Music | 622 | 72 | 4 | 4 |
 | 63 | Tutorial | 209 | 209 | 10 | 10 |
 | 67 | AnimTree | 90 | - | 18 | 9 |
 | 68 | Vibration | 9 | - | 9 | 9 |
-| 71 | wWiseSoundBank | 33,093 | 1,474 | 12 | 10 |
+| 71 | wWiseSoundBank | 33,093 | 1,745 | 12 | 10 |
 | 72 | Speaker | 1,692 | - | 1 | 0 |
 | 73 | Item | 13,274 | 13,274 | 56 | 32 |
-| 74 | PlayerClass | 9 | 9 | 75 | 29 |
+| 74 | PlayerClass | 9 | 9 | 75 | 30 |
 | 76 | FogVolume | 65 | 4 | 2 | 2 |
-| 77 | Biome | 1,523 | 87 | 5 | 2 |
+| 77 | Biome | 1,523 | 108 | 5 | 2 |
 | 78 | Wall | 235 | - | 1 | 1 |
-| 79 | SoundTable | 2,833 | 183 | 4 | 4 |
+| 79 | SoundTable | 2,833 | 214 | 4 | 4 |
 | 80 | Subzone | 730 | 730 | 21 | 8 |
 | 81 | MaterialValue | 2,830 | - | 0 | 0 |
-| 82 | MonsterFamily | 149 | 33 | 1 | 1 |
+| 82 | MonsterFamily | 149 | 40 | 1 | 1 |
 | 85 | MaterialValueSet | 546 | - | 0 | 0 |
 | 86 | WorldState | 868 | - | 0 | 0 |
 | 88 | VectorField | 42 | - | 7 | 1 |
 | 90 | Storyboard | 506 | 3 | 46 | 45 |
 | 92 | Territory | 102 | - | 1 | 1 |
-| 93 | AudioContext | 604 | 84 | 6 | 5 |
+| 93 | AudioContext | 604 | 94 | 6 | 5 |
 | 95 | DemonScroll | 1 | - | 1 | 1 |
 | 96 | QuestChain | 94 | 94 | 13 | 11 |
 | 98 | ItemType | 162 | 154 | 17 | 13 |
@@ -159,7 +162,7 @@ By kind:
 | 123 | FogOfWar | 469 | - | 0 | 0 |
 | 124 | ParagonThreshold | 53 | 19 | 2 | 2 |
 | 126 | TrackedReward | 924 | 35 | 5 | 2 |
-| 127 | CollisionSettings | 63 | 7 | 4 | 4 |
+| 127 | CollisionSettings | 63 | 14 | 4 | 4 |
 | 128 | Aspect | 608 | 608 | 2 | 2 |
 | 129 | ABTest | 6 | - | 1 | 0 |
 | 130 | Stagger | 80 | - | 0 | 0 |
@@ -188,7 +191,7 @@ By kind:
 | 162 | CommunityModifier | 20 | - | 0 | 0 |
 | 165 | DataStore | 15 | - | 41 | 34 |
 | 166 | BehaviorContainer | 3 | - | 223 | 72 |
-| 167 | ActorService | 69 | 10 | 14 | 9 |
+| 167 | ActorService | 69 | 12 | 14 | 9 |
 | 169 | Vendor | 22 | 22 | 13 | 12 |
 | 170 | GenericSkillTree | 14 | 4 | 1 | 1 |
 | 172 | Crowd | 26 | - | 3 | 2 |
