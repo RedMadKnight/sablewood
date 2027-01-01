@@ -4715,6 +4715,11 @@ func _carried_within() -> void:
 		return
 	_within.asked = now
 	var to: Dictionary = Gates.start_beside(runner.waited_markers(), tiles.get("markers", {}))
+	for area in (runner.waited_areas() if to.is_empty() else []):      # (or a whole area: the Harbinger's room, phases 101 to 111)
+		var start := Gates.area_start(tiles, area)
+		if start != Vector3.INF:
+			to = {"at": start, "start": start}
+			break
 	if to.is_empty():
 		return
 	var hero = view.hero

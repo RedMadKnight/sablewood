@@ -2892,6 +2892,18 @@ func waited_markers() -> Array:
 	return out
 
 
+## The level areas the phase's ways on name.
+func waited_areas() -> Array:
+	var out := []
+	for cs in (phases[current].get("arCallbackSets", []) if phases.has(current) else []):
+		for cb in (cs.get("arCallbacks", []) if not (cs.get("ptLink", []) as Array).is_empty() else []):
+			for f in cb.get("tScriptMessageMap", {}).get("arEventFilters", []):
+				for pf in f.get("pMessageFilter", []):
+					if pf is Dictionary and _sno(pf.get("snoLevelArea")) > 0 and not out.has(_sno(pf.snoLevelArea)):
+						out.append(_sno(pf.snoLevelArea))
+	return out
+
+
 ## The world the phase goes on in though it names no way there (prologue.gd _carried_over).
 func carried_to() -> int:
 	if not phases.has(current) or talking:

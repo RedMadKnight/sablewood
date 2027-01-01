@@ -356,7 +356,7 @@ static func portal_of(storage, b: Dictionary, sno: int) -> Dictionary:
 		"entrance_to_find": int(pg.get("dwEntranceNameToFind", 0)), "portal_type": int(pg.get("dwPortalType", -1)),
 		"condition": _sno(server.get("snoPhasingVisibilityCondition")),
 		"groups": server.get("arActorGroups", []) if server.get("arActorGroups") is Array else [],
-		"radius": _portal_radius(storage, sno)}
+		"area": _sno(pg.get("snoPortalDestLevelArea")), "radius": _portal_radius(storage, sno)}
 
 
 static func _portal_radius(storage, actor: int) -> float:
@@ -504,8 +504,16 @@ static func _name_areas(storage, out: Dictionary) -> void:
 	var picked := pick_areas(String(storage.sno_info(int(out.world)).get("name", "")), names)
 	out["own_areas"] = names.keys()
 	out["main_area"] = picked[0]
+	var told := {}      # a room's scene -> the area the portal to its start names
+	for g in out.get("portals", []):
+		if int(g.get("area", -1)) > 0 and int(g.get("world", -1)) == int(out.world):
+			for s in out.get("starts", []):
+				if int(s.get("entrance", 0)) == int(g.get("entrance_to_find", -1)):
+					told[int(s.scene)] = int(g.area)
 	for v in out.areas:
-		if int(v.level_area) == ALTERNATE_AREA and int(picked[1]) > 0:
+		if int(v.level_area) == ALTERNATE_AREA and told.has(int(v.scene)):
+			v.level_area = told[int(v.scene)]
+		elif int(v.level_area) == ALTERNATE_AREA and int(picked[1]) > 0:
 			v.level_area = picked[1]
 
 
@@ -962,6 +970,8 @@ static func rooms(storage, world: int, ids: Array) -> Array:
 									leads.get_or_add(_sno(m.tMarkerHandle.snoMarkerSet), []).append(int(mm.get("eEventType", -1)))
 							elif m is Dictionary and m.get("gbidActorGroup") is String and int(mm.get("eEventType", -1)) in GROUP_PLACES:
 								visits.append(["group", String(m.gbidActorGroup).hex_to_int()])
+							elif m is Dictionary and _sno(m.get("snoLevelArea")) > 0:
+								visits.append(["area", _sno(m.snoLevelArea)])
 							elif m is Dictionary and _sno(m.get("snoActor")) > 0 and int(mm.get("eEventType", -1)) in [0, 10, 11, 32, 51, 78]:
 								visits.append(["actor" if int(mm.eEventType) in [10, 11, 32, 78] else "foe", _sno(m.snoActor)])
 							elif m is Dictionary and _sno(m.get("snoQuest")) > 0 and int(mm.get("eEventType", -1)) == EVENT_SMALL_DONE:
@@ -974,7 +984,7 @@ static func rooms(storage, world: int, ids: Array) -> Array:
 										visits.append([arena[0], -1, false])
 				for l in cs.get("ptLink", []):
 					todo.append(int(l.get("dwDestinationPhaseUID", -1)))
-	visits = _group_visits(storage, world, visits)
+	visits = _group_visits(storage, world, _area_visits(storage, world, world_name, visits))
 	var out := []
 	var at := {}         # "scene:label" -> its place in `out`
 	var last := {}       # ... -> the last visit
@@ -1022,6 +1032,69 @@ static func rooms(storage, world: int, ids: Array) -> Array:
 			if not by.is_empty() and by.all(func(e): return e in COMES):
 				r[1] = int(r[1]) | FAR
 	return out
+
+
+# The level areas among the visits by the set that holds the start of the room each is of; those of no such room are left out.
+# A portal in one of the quests' rooms says it: it leads within this world to area snoPortalDestLevelArea, to the start
+# dwEntranceNameToFind, and that start stands in a layer made for this world ("<scene> (<the world's name, no number>...)").
+# The Harbinger's room of the tomb of Akarat is named in no other way (1478621, phases 101 to 111: area 1583540, portal
+# 1628977:71, start 11421 in 1698693, scene 1698695).
+static func _area_visits(storage, world: int, world_name: String, visits: Array) -> Array:
+	var of := {}      # area -> its start's set
+	if visits.any(func(v): return v[0] is String and v[0] == "area"):
+		var bases := {}
+		for v in visits:
+			if v[0] is int:
+				for scene in tile_scenes(storage, [v[0]], world):
+					bases[String(storage.sno_info(int(scene)).get("name", ""))] = true
+		var own := world_name.rstrip("0123456789")
+		var beside := []      # the rooms' layers
+		var made := []        # the layers made for this world
+		for e in storage.toc_entries(24):
+			var full := String(e.name)
+			var cut := full.rfind(" (")
+			if cut > 0 and bases.has(full.substr(0, cut)):
+				beside.append(int(e.id))
+			if cut > 0 and own != "" and full.substr(cut + 2).to_lower().begins_with(own):
+				made.append(int(e.id))
+		var ends := {}        # the start's name -> the area
+		for g in _gizmos_of(storage, beside, "snoPortalDestLevelArea", "ptPortalGizmoData"):
+			if _sno(g[1].get("snoSpecifiedWorld")) == world and _sno(g[1].get("snoPortalDestLevelArea")) > 0:
+				ends[int(g[1].get("dwEntranceNameToFind", 0))] = _sno(g[1].snoPortalDestLevelArea)
+		for g in (_gizmos_of(storage, made, "dwEntranceName", "ptPortalDestGizmoData") if not ends.is_empty() else []):
+			var area := int(ends.get(int(g[1].get("dwEntranceName", 0)), -1))
+			if area > 0 and not of.has(area):
+				of[area] = [g[0], g[2], false]
+	var out := []
+	for v in visits:
+		if not (v[0] is String and v[0] == "area"):
+			out.append(v)
+		elif of.has(v[1]):
+			out.append(of[v[1]])
+	return out
+
+
+# [[set, the gizmo data `kind`, the marker]...] of the sets that hold `word` at all.
+static func _gizmos_of(storage, sets: Array, word: String, kind: String) -> Array:
+	var out := []
+	for ms in sets:
+		var text: String = storage.record_json(int(ms))
+		var rec = JSON.parse_string(text) if text.contains(word) else null
+		for m in (rec.get("tMarkerSet", []) if rec is Dictionary else []):
+			var d := _first(_first(_first(m.get("ptBase")).get("ptActorGizmoData")).get(kind)) if m is Dictionary else {}
+			if not d.is_empty():
+				out.append([int(ms), d, int(m.get("nID", -1))])
+	return out
+
+
+## Where one comes out in level area `area` of these tiles: at the start the portal to it names. Vector3.INF: no portal says.
+static func area_start(d: Dictionary, area: int) -> Vector3:
+	for g in d.get("portals", []):
+		if area > 0 and int(g.get("area", -1)) == area and int(g.get("world", -1)) == int(d.get("world", -2)):
+			for s in d.get("starts", []):
+				if int(s.get("entrance", 0)) == int(g.get("entrance_to_find", -1)):
+					return s.position
+	return Vector3.INF
 
 
 const APART := 16   # added to a room's side in (SwStorage.dungeon_layout)
