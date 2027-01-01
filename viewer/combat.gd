@@ -333,7 +333,7 @@ func _first_of(actor: int, use: Dictionary, weapon_classes: Array) -> void:
 			continue
 		var one := _with_clip(actor, stats.power_use(actor, int(pw), int(use.rank)), weapon_classes)
 		if not one.is_empty() and is_equal_approx(float(one.scalar), float(use.scalar)):
-			for k in ["anim", "anim_set", "weapon_classes", "hit_at", "recover", "cancel", "clip_length", "swing_effect", "alternates", "permutations", "phased", "impact", "impact_objects"]:
+			for k in ["anim", "anim_set", "weapon_classes", "hit_at", "recover", "cancel", "clip_length", "swing_effect", "cast_shows", "alternates", "permutations", "phased", "impact", "impact_objects"]:
 				if one.has(k):
 					use[k] = one[k]
 			return
@@ -387,6 +387,7 @@ func _with_clip(actor: int, b: Dictionary, weapon_classes: Array) -> Dictionary:
 	b["cancel"] = t.cancel
 	b["clip_length"] = t.length
 	b["swing_effect"] = t.effect
+	b["cast_shows"] = MonsterCasts.shows_of(_rec(int(b.power)), [], float(t.length))      # (arCastingEffectOverrides, of things worn, are not read)
 	b["alternates"] = t.alternates
 	b["permutations"] = t.permutations
 	b["impact_objects"] = effect_objects(int(b.get("impact", -1)))
@@ -770,6 +771,7 @@ func monster(actor: int, ally := false) -> Dictionary:
 					var cast: Dictionary = {} if MonsterCasts.of_story(name) and not by_ai.has(power) else MonsterCasts.read(name, p, _cast_value.bind(p), out.summons, _payload_lays(p))
 					if not cast.is_empty():
 						var ct := phased_timing(p, anim) if not ally else clip_timing(anim)
+						cast["controls"] = States.words_of(p, _cast_value.bind(p))
 						cast.merge({"steps": ct.get("steps", []), "shows": MonsterCasts.shows_of(p, ct.get("steps", []) if not (ct.get("steps", []) as Array).is_empty() else [{"at": 0.0, "seconds": ct.length, "effect": ct.effect}], float(ct.length)),
 							"power": power, "name": name, "set": String(storage.sno_info(int(set_id)).get("name", "")), "slot": MonsterCasts.SLOT + str((out.casts as Array).size()), "scalar": 0.0, "reach": INF, "anim": anim,
 							"hit_at": ct.hit_at, "recover": ct.recover, "clip_length": ct.length, "damage_type": int(p.get("eDamageType", 0))})
@@ -794,7 +796,8 @@ func monster(actor: int, ally := false) -> Dictionary:
 					"no_kind": int(p.get("eDamageType", 0)) < 0 and int(pl[first].get("eForcedDamageType", -1)) < 0,
 					"scalar": float(share), "reach": float(reach) if reach != null else 0.0, "start": float(start) if start != null else 0.0,
 					"damage_type": int(p.get("eDamageType", 0)), "anim": anim, "hit_at": t.hit_at, "recover": t.recover,
-					"lays": _attack_lays(p, first), "later": _later_payloads(p, first, t.hits), "clip_length": t.length, "impact": _sno(pl[first].get("snoTargetImpactEffectGroup")),
+					"lays": _attack_lays(p, first), "later": _later_payloads(p, first, t.hits), "clip_length": t.length, "impact": MonsterCasts.impact_of(pl[first]), "controls": States.words_of(p, _cast_value.bind(p)),
+					"shows": MonsterCasts.shows_of(p, t.steps if not (t.get("steps", []) as Array).is_empty() else [{"at": 0.0, "seconds": t.length, "effect": t.effect}], float(t.length)),
 					"missile": Missiles.of_power(self, power, String(storage.sno_info(actor).get("name", "")), int(p.get("eDamageType", 0)))})
 		var not_its_own := MonsterCasts.left_out(storage, actor, m.get("arAIBehaviors", []), out.attacks, out.casts)
 		if not not_its_own.is_empty():
@@ -863,7 +866,7 @@ func _later_payloads(p: Dictionary, first: int, hits: Array) -> Array:
 		if nth >= hits.size():
 			break
 		var type := int(pl[i].get("eForcedDamageType", -1))
-		out.append({"after": float(hits[nth]) - float(hits[0]), "scalar": float(v), "damage_type": type if type >= 0 else int(p.get("eDamageType", 0)), "lays": _attack_lays(p, i)})
+		out.append({"after": float(hits[nth]) - float(hits[0]), "scalar": float(v), "damage_type": type if type >= 0 else int(p.get("eDamageType", 0)), "lays": _attack_lays(p, i), "impact": MonsterCasts.impact_of(pl[i])})
 	return out
 
 
@@ -1016,7 +1019,7 @@ func _pick_attack(a: Dictionary, m: Dictionary, gap := 0.0) -> Dictionary:
 	var can: Array = []
 	var total := 0.0
 	for at in m.attacks:
-		if float(cool.get(int(at.power), 0.0)) > 0.0 or float(at.reach) <= 0.0 or gap > float(at.reach):
+		if float(cool.get(int(at.power), 0.0)) > 0.0 or float(at.reach) <= 0.0 or gap > float(at.reach) or not States.may_use(a, at.get("controls", {})):
 			continue
 		if player == null or not player.has_animation(step_slot(String(at.slot), at.get("steps", []), 0)):
 			continue
@@ -1465,6 +1468,8 @@ func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 	damage = MonsterTraits.takes(a, damage, int(basic.get("damage_type", 0)), from)
 	ambient.hurt(a, casts.through(a, damage), int(basic.get("damage_type", 0)), from)
 	_tell("hit", basic, state, a)
+	if a.has("fight"):      # (only one who fights has the time of it counted)
+		MonsterCasts.impact(a, int(basic.get("impact", -1)))
 	guard.event(self, "hit", basic)
 	summons.mimics(self, a, basic, damage)
 	zones.struck(self, a, basic)
@@ -1499,6 +1504,8 @@ func deals(a: Dictionary, how: Dictionary, damage: float, from: Vector3, by := {
 	struck(a, by)
 	damage = MonsterTraits.takes(a, damage, int(how.get("damage_type", 0)), from if winces else Vector3.INF)
 	ambient.hurt(a, casts.through(a, damage), int(how.get("damage_type", 0)), from)
+	if winces and a.has("fight"):
+		MonsterCasts.impact(a, int(how.get("impact", -1)))
 	if a.get("dead", false):
 		_tell("kill", how, state_with(a), a)
 		_died(a)
@@ -1540,6 +1547,8 @@ func _lay_on(a: Dictionary, basic: Dictionary, level: int, state: Dictionary) ->
 	var numbers: Dictionary = stats.numbers_of_states()
 	var of: Dictionary = monster(int(a.get("actor", -1)))
 	var immune := int(of.get("immune", 0)) | int(a.get("firm", 0))      # (firm: monster_traits.gd)
+	if a.has("fight") and a.fight.state == "swing":      # what its power keeps off while it does it (arCCInfo[].tImmuneToCCDuring)
+		immune |= int(a.fight.get("atk", {}).get("controls", {}).get("immune", 0))
 	var nth := 0
 	for l in basic.get("lays", []):
 		nth += 1
@@ -1594,7 +1603,7 @@ func _states_tick(a: Dictionary, dt: float) -> bool:
 	if (a.player as AnimationPlayer).current_animation == "stunned" and not States.stunned(a) and not Stagger.is_on(a):
 		ambient._play(a, "idle")
 	var walks: bool = a.has("fight") and a.fight.state in ["chase", "home"]
-	(a.player as AnimationPlayer).speed_scale = 0.0 if States.frozen(a) else maxf(0.05, States.pace(a, stats.numbers_of_states())) if walks else 1.0
+	(a.player as AnimationPlayer).speed_scale = 0.0 if States.frozen(a) and not (a.has("fight") and a.fight.state == "swing") else maxf(0.05, States.pace(a, stats.numbers_of_states())) if walks else 1.0
 	return false
 
 
@@ -1672,12 +1681,15 @@ func _fighters_in(list: Array) -> Array:
 
 func _look(dt: float) -> void:
 	var bodies := []
-	if hero is Node3D and on_hero.has("states"):
+	if hero is Node3D and (on_hero.has("states") or on_hero.has("shows")):
 		bodies.append([on_hero, hero, -1, true, float(hero.radius) if "radius" in hero else 0.45])
 	for a in fighters():
 		if (a.has("states") or a.has("shows")) and not a.get("dead", false):
-			if a.has("states") and States.stunned(a):
+			if a.has("states") and States.stunned(a) and not (a.has("fight") and a.fight.state == "swing"):
 				_stand(a)
+			bodies.append([a, a.node, int(a.get("actor", -1)), false, float(a.get("radius", 0.45))])
+	for a in _allies_out:
+		if a.has("shows") and is_instance_valid(a.get("node")) and not bodies.any(func(b): return is_same(b[0], a)):
 			bodies.append([a, a.node, int(a.get("actor", -1)), false, float(a.get("radius", 0.45))])
 	var fallen: Array = ambient.ground.bodies() if "ground" in ambient and ambient.ground != null and is_instance_valid(ambient.ground) else []
 	looks.tick(ambient, also_seen + bodies + missiles.bodies() + zones.bodies() + traits.bodies() + fallen + steps_seen, dt)
@@ -1700,6 +1712,10 @@ func _expect() -> void:
 		for n in SkillZones.names(u):
 			looks.expect([n], int((u as Dictionary).get("actor", -1)), false)
 			mine[n] = true
+		for one in [u] + (u as Dictionary).get("then", []):
+			if int((one as Dictionary).get("impact", -1)) > 0:
+				mine["fx%d@0" % int(one.impact)] = true
+			looks.expect(swing_names(one), int(ambient._view().play_actor) if ambient.has_method("_view") and ambient._view() != null and "play_actor" in ambient._view() else -1, true)
 	var view: Node = ambient._view() if ambient.has_method("_view") else null
 	var asked := {}
 	for a in _allies_out:
@@ -1709,6 +1725,8 @@ func _expect() -> void:
 		var actor := int(a.get("actor", -1))
 		if a.has("traits") and not a.get("dead", false):
 			looks.expect(MonsterTraits.names(a), actor, false)
+			for s in MonsterTraits.stood_names(a):
+				looks.expect(s[1], int(s[0]), false)
 			for t in a.traits:
 				for d in t.does:
 					missiles.expect(ambient, looks, d.missile)
@@ -1723,6 +1741,9 @@ func _expect() -> void:
 			looks.expect((k.get("shows", []) as Array).map(func(e): return e.name), actor, false)
 		for at in monster(actor).get("attacks", []):
 			_expect_missile(at)
+			looks.expect((at.get("shows", []) as Array).map(func(e): return e.name), actor, false)
+			if view != null and "play_actor" in view:
+				looks.expect([at].map(func(k): return "fx%d@0" % int(k.get("impact", -1))) if int(at.get("impact", -1)) > 0 else [], int(view.play_actor), true)
 		if view != null and "play_actor" in view:
 			for at in monster(actor).get("attacks", []) + monster(actor).get("casts", []):
 				for l in at.get("lays", []):
@@ -1766,6 +1787,22 @@ func _hero_states(dt: float) -> void:
 		if float(hero.life) <= 0.0:
 			_hero_falls()
 	_bind_hero()
+
+
+## The hero's swing has begun (hero.gd attack): the effects of its clip (AnimationDefinition.ptPermutations[].snoEffectGroup) and of his
+## power (snoCastingEffectGroup) in their time. `steps`: [{at, seconds, effect}], of the clip at its own speed.
+func swings(use: Dictionary, steps: Array, speed: float) -> void:
+	var shows: Array = (use.get("cast_shows", []) as Array) + steps.filter(func(s): return int(s.effect) > 0).map(func(s): return {"name": "clip%d" % int(s.effect), "at": s.at, "seconds": s.seconds})
+	casts.show(on_hero, shows.map(func(s): return {"name": s.name, "at": float(s.at) / speed, "seconds": float(s.seconds) / speed}))
+
+
+static func swing_names(use: Dictionary) -> Array:
+	var got: Array = (use.get("cast_shows", []) as Array).map(func(s): return s.name)
+	var clips: Dictionary = (use.get("phased", {}) as Dictionary).get("clips", {})
+	for g in clips.values().map(func(k): return int(k.get("effect", -1))) if not clips.is_empty() else [int(use.get("swing_effect", -1))]:
+		if g > 0:
+			got.append("clip%d" % g)
+	return got
 
 
 # The hero uses a skill or his basic attack (hero.gd attack).
@@ -2156,6 +2193,9 @@ func tick(dt: float) -> void:
 	summons.tick(self, dt)
 	zones.tick(self, dt)
 	stacks.tick(self, dt)
+	MonsterCasts._show_tick(on_hero, dt, not ("attacking" in hero) or float(hero.attacking) <= 0.0)
+	for o in _allies_out:
+		MonsterCasts._show_tick(o, dt, false)
 	var move: Array = stats._told_gives("move", {}, {}, 0)
 	if move != _move:
 		_move = move
@@ -2229,6 +2269,7 @@ func tick(dt: float) -> void:
 			a["trait_asked"] = true
 		if casts.tick(self, a, dt):
 			continue
+		MonsterTraits.covered(a, dt)
 		if hero_alive:
 			traits.tick(self, a, dt)
 		Stagger.tick(self, a, dt)
@@ -2236,7 +2277,7 @@ func tick(dt: float) -> void:
 		if f.has("cool"):
 			for pw in f.cool:
 				f.cool[pw] = maxf(0.0, float(f.cool[pw]) - dt)
-		if String(f.state) == "swing" and States.quiet(a):      # its blow is broken off
+		if String(f.state) == "swing" and States.quiet(a) and not States.may_use(a, f.get("atk", {}).get("controls", {})):      # its blow is broken off
 			f.state = "chase"
 			f.repath = 0.0
 		var atk: Dictionary = f.atk if String(f.state) == "swing" and f.has("atk") else {}
@@ -2337,7 +2378,7 @@ func tick(dt: float) -> void:
 					f.state = "home"
 					f["home_for"] = 0.0
 					ambient._play(a, "run" if runs else "walk")
-				elif gap <= float(atk.reach) and not States.quiet(a) and float(f.rest) <= 0.0 and not barred(a, at):
+				elif gap <= float(atk.reach) and States.may_use(a, atk.get("controls", {})) and float(f.rest) <= 0.0 and not barred(a, at):
 					var to := at - node.position
 					if Vector2(to.x, to.y).length() > 1e-3:
 						ambient._face(a, Vector3(to.x, to.y, 0).normalized())
@@ -2352,8 +2393,11 @@ func tick(dt: float) -> void:
 							length = player.get_animation(slot).length
 					f["since"] = 0.0
 					f["steps"] = range(1, steps.size()).map(func(i): return [float(steps[i].at), step_slot(String(atk.slot), steps, i)])
-					if atk.has("cast"):
-						casts.begin(a, atk)
+					casts.begin(a, atk)
+					if a.has("states") and int(atk.get("controls", {}).get("breaks", 0)) != 0:
+						var off: Array = States.shake_off(a, int(atk.controls.breaks))
+						if not off.is_empty():
+							print("combat: %s frees %d: %s" % [String(atk.name), int(a.get("actor", -1)), ", ".join(off.map(func(k): return String(States.NAMES.get(k, str(k)))))])
 					f.state = "swing"
 					f.atk = atk
 					f["aim"] = at
@@ -2723,6 +2767,8 @@ func _blow(a: Dictionary, atk: Dictionary) -> void:
 	if godmode() == GOD_WHOLE:
 		damage = 0.0
 	elif godmode() == GOD_OFF:
+		if MonsterTraits.breaks(a) > 1.0:
+			guard.takes(minf(guard.barrier(), damage * (MonsterTraits.breaks(a) - 1.0)))
 		damage = guard.takes(damage)      # his barriers first
 	var had: float = float(hero.get("life")) if "life" in hero else 0.0
 	if "life" in hero and had > 0.0 and godmode() == GOD_OFF:
@@ -2730,6 +2776,7 @@ func _blow(a: Dictionary, atk: Dictionary) -> void:
 	print("combat: %d hits the hero with %s for %.1f, life %.0f of %.0f" % [int(a.get("actor", -1)), String(atk.name), damage,
 		float(hero.get("life")) if "life" in hero else -1.0, float(hero.get("life_max")) if "life_max" in hero else -1.0])
 	_tell("hurt", {"damage_type": int(atk.get("damage_type", 0)), "part": minf(had, damage) / maxf(1.0, float(hero.get("life_max")) if "life_max" in hero else 1.0)}, state, a)
+	MonsterCasts.impact(on_hero, int(atk.get("impact", -1)))
 	hero_hurt.emit(damage, a)
 	if had > 0.0 and float(hero.get("life")) <= 0.0:
 		_hero_falls(a)
@@ -2760,6 +2807,8 @@ func _hero_falls(by: Dictionary = {}) -> void:
 	stacks.clear()
 	runes.clear()
 	States.clear(on_hero)
+	on_hero.erase("shows")
+	on_hero.erase("to_show")
 	_bind_hero()
 	if "attack_target" in hero:
 		hero.set("attack_target", null)   # the foe a click named is let go

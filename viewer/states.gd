@@ -53,6 +53,15 @@ static func lets(on: Dictionary, words: Dictionary) -> bool:
 	return not words.is_empty() and on.has("states") and (on.states.kinds as Dictionary).keys().all(func(k): return int(k) >= 32 or int(words.usable) & (1 << int(k)))
 
 
+## Whether a monster may begin this blow or cast as it is held: by the power's words (fight.cc_by_power); without words by NO_ACT.
+static func may_use(on: Dictionary, words: Dictionary) -> bool:
+	if not on.has("states"):
+		return true
+	if int(words.get("usable", 0)) == 0 or not Rules.flag("fight.cc_by_power", true):
+		return not quiet(on)
+	return lets(on, words)
+
+
 ## The kinds of `mask` go from him; which went.
 static func shake_off(on: Dictionary, mask: int) -> Array:
 	var gone: Array = (on.states.kinds as Dictionary).keys().filter(func(k): return int(k) < 32 and mask & (1 << int(k))) if on.has("states") else []

@@ -8,6 +8,31 @@ const Traits = preload("res://viewer/monster_traits.gd")
 var all := {}
 
 
+# A floor without an end, for the ways he is drawn along.
+class Flat extends RefCounted:
+	func nav_floor(p: Vector3, _reach := 0): return Vector3(p.x, p.y, 0.0)
+	func nav_column(_p: Vector3, _below: int, _above: int) -> String: return "..."
+	func nav_search(_from: Vector3, to: Vector3, _near := 0.0, _over := false, _most := 0) -> Dictionary: return {"reached": true, "path": PackedVector3Array([to])}
+	func nav_straight(_a: Vector3, _b: Vector3) -> bool: return true
+	func nav_version() -> int: return 1
+
+
+class Bodies extends Node:
+	var all := []
+	var spent := 0
+	func put(b): all.append(b)
+	func drop(b): all = all.filter(func(o): return not is_same(o, b))
+	func near(_p): return all
+	func within(_p, _r): return []
+
+
+func _runs(seconds: float) -> void:
+	var t := 0.0
+	while t < seconds:
+		c.traits.fly(c, DT)
+		t += DT
+
+
 func _named(name: String) -> Dictionary:
 	for t in all.values():
 		if t.name == name:
@@ -32,7 +57,7 @@ func _with(name: String, far := 2.0) -> Dictionary:
 # Its own power alone is used, `seconds` pass; what the hero lost.
 func _uses(a: Dictionary, seconds := 3.0, away := false) -> float:
 	for d in a.traits[0].does:
-		if d.form in ["shot", "place", "round", "leaps", "shield", "calls"]:
+		if d.form in ["shot", "place", "round", "leaps", "shield", "calls", "stands", "pulls"] and (d.cast or d.form == "round"):
 			c.traits.cast(c, a, d)
 	if away:
 		hero.position += Vector3(-20, 0, 0)
@@ -96,9 +121,9 @@ func _checks(_ids: Dictionary, args: PackedStringArray) -> void:
 
 	for name in ["Fire_Enchanted", "Frozen", "Plaguebearer", "FireOrbs", "SawBlades", "Orbiter", "Chaos", "Teleporter"]:
 		a = _with(name)
-		var lost := _uses(a)
+		var lost := _uses(a, 6.0)
 		a = _with(name)
-		var spared := _uses(a, 3.0, true)
+		var spared := _uses(a, 6.0, true)
 		_say(lost > 0.0 and spared == 0.0, "%s: %.0f of life, %.0f to one who has left the place" % [name, lost, spared])
 	a = _with("Frozen")
 	_uses(a)
@@ -123,6 +148,83 @@ func _checks(_ids: Dictionary, args: PackedStringArray) -> void:
 	var came: Array = arena.actors.slice(n)
 	_say(not came.is_empty() and came.all(func(o): return who.any(func(w): return int(w.actor) == int(o.actor)) if not who.is_empty() else int(o.actor) == foe),
 		"Summoner calls %d of %s (its record names %d)" % [came.size(), came.map(func(o): return o.actor), who.size()])
+
+	# what is put down
+	var bodies := Bodies.new()
+	hero.bodies = bodies
+	a = _with("Waller", 6.0)
+	n = arena.actors.size()
+	_uses(a, 0.1)
+	var boxes: Array = bodies.all.map(func(b): return b.box.half)
+	_say(c.traits.out.size() == 3 and boxes.size() == 3 and boxes.all(func(h): return h.distance_to(Vector2(0.25, 2.55)) < 0.01) and arena.actors.size() == n + 3, "Waller: three walls of its record's box, %s" % [boxes])
+	_say(bodies.all.all(func(b): return hero._edge_of_box(b.box, hero.position).z > hero.radius), "none of them on the hero")
+	_say(is_equal_approx(float(c.traits._all[a.traits[0].sno].does[1].stands.seconds), 5.0), "for the 5 s of its buff")
+	_say(arena.actors.slice(n).all(func(o): return o.get("peace", false)), "nobody fights a wall")
+	_runs(5.2)
+	_say(c.traits.out.is_empty() and bodies.all.is_empty() and arena.actors.size() == n, "then they are gone")
+	for name in ["Earthquake", "LightningTotems"]:
+		a = _with(name)
+		n = arena.actors.size()
+		_uses(a, 0.1)
+		var early := 1e9 - float(hero.life)
+		_runs(2.2)
+		var hurt := 1e9 - float(hero.life)
+		hero.position += Vector3(-30, 0, 0)
+		_runs(3.0)
+		_say(early == 0.0 and hurt > 0.0 and is_equal_approx(1e9 - float(hero.life), hurt), "%s: what it puts down strikes him who stands by it, %.0f" % [name, hurt])
+		_runs(9.0)
+		_say(c.traits.out.is_empty() and arena.actors.size() == n, "%s: and goes" % name)
+	hero.bodies = null
+	a = _with("Vortex", 10.0)
+	hero.storage = Flat.new()
+	_uses(a, 0.1)
+	var gap: float = c._gap(a, hero.position)
+	_say(not c.traits._pull.is_empty() and gap > 5.0, "Tempest is about to pull him, %.1f m away" % gap)
+	_runs(2.0)
+	_say(c.traits._pull.is_empty() and absf(c._gap(a, hero.position) - 1.7) < 0.4, "and is done with it: he is %.1f m from it" % c._gap(a, hero.position))
+	a = _with("Vortex", 30.0)
+	var stood: Vector3 = hero.position
+	for d in a.traits[0].does:
+		if d.form == "pulls":
+			c.traits.cast(c, a, d)
+	_runs(2.0)
+	_say(hero.position == stood and c.traits._pull.is_empty(), "one 30 m off does not")
+	hero.storage = null
+
+	# for its side
+	a = _with("Shielded")
+	var by := _foe(a.node.position + Vector3(0, 3, 0))
+	var far := _foe(a.node.position + Vector3(0, 40, 0))
+	for o in [a, by, far]:
+		c._fight(o)
+		o.fight.state = "chase"
+	c._fighters_of = null
+	for i in 90:
+		c.traits.tick(c, a, DT)
+	_say([a, by, far].map(func(o): return Traits.takes(o, 100.0, 0)) == [0.0, 0.0, 100.0], "Shielded: it and the one near it are not harmed")
+	for i in 100:
+		Traits.covered(by, DT)
+	_say(Traits.takes(by, 100.0, 0) == 100.0, "for a while")
+	a = _with("LifeLink")
+	by = _foe(a.node.position + Vector3(0, 3, 0))
+	for o in [a, by]:
+		c._fight(o)
+		o.fight.state = "chase"
+	c._fighters_of = null
+	c.traits.tick(c, a, DT)
+	var left: float = Traits.takes(a, 100.0, 0)
+	c.traits.tick(c, a, DT)
+	_say(is_equal_approx(left, 50.0) and is_equal_approx(1e9 - float(by.life), 50.0), "Life Link: of 100 each bears half (%.0f, %.0f)" % [left, 1e9 - float(by.life)])
+	a = _with("RestorativeFountain")
+	c._fight(a)
+	a.fight.state = "chase"
+	a.life = 5e8
+	c._fighters_of = null
+	for i in 90:
+		c.traits.tick(c, a, DT)
+	_say(float(a.life) >= 6e8, "Restorative Fountain: back to %.0f %% of its life" % (float(a.life) / 1e7))
+	a = _with("ShieldBreaker")
+	_say(Traits.breaks(a) == 2.0 and Traits.breaks(by) == 1.0, "Shield Breaker counts twice against a barrier")
 
 	# what it bears
 	a = _with("PhysicalResist")

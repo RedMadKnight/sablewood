@@ -77,7 +77,7 @@ static func clips(c, p: Dictionary, anim: int, actor: int, appearance: int, move
 		if clip.is_empty():
 			return {}
 		var t: Dictionary = c.clip_timing(anim, i)
-		out.clips[i] = {"clip": clip, "seconds": float(clip.length), "hits": t.hits, "recover": t.recover, "cancel": t.cancel,
+		out.clips[i] = {"clip": clip, "seconds": float(clip.length), "hits": t.hits, "recover": t.recover, "cancel": t.cancel, "effect": t.effect,
 			"go": clip.get("root_offset", PackedVector3Array()), "fps": float(clip.get("fps", 30.0)), "sounds": sound.clip_events(c.storage, anim, i, topology)}
 		for e in out.clips[i].sounds:
 			sound.read_table(c.storage, int(e.table), out.tables)

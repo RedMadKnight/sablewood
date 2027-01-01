@@ -775,7 +775,21 @@ When the next quest's objective and the hero lie inside the loaded world, and th
 
 **Not in the files, OURS:** when a trait is used (every `tCooldownTime` is 0), how long a place warns, widths where no formula tells; that those of one kind and rank from one spawner share theirs; how far the suppressor's shelter reaches and how near a death must be.
 
-**The name and picture alone** (18 of the 49): Shadow Enchanted, Waller, Tempest, Hellbound, Restorative Fountain, Debilitating Storm, Debilitate, Berserker, Earthquake, Veiled, Crackling Soul, Unique, Legendary, Gilded, Shield Breaker, Shielded, Life Link, Sapper. Walls, pulling and links are the scripts' work, or the power holds no number that says what it does. The totems, orbs and chains of others strike, but do not stand there as things.
+**What is put down.** By `base/DependencyTable.dat` a cast names an actor with monster's data and no missile's: it is put down with its model, clips and the effects its record gives it at message 1000.
+
+| Trait | From the records | HYPOTHESIS | OURS |
+|---|---|---|---|
+| Waller | the wall 716038, its box 0.25 x 2.55 half, `eNavBehavior` 1: it shuts the hero's way | stands for the 5 s of the cast's finite buff | three, as sides of a square round the hero (`fight.trait_walls`); foes pass |
+| Earthquake | the orb 2445778, its effects, the share 0.25 of the power its AI leads to | 6 m wide | stands 6 s (`fight.trait_stands`), strikes every 2 s (`fight.trait_stand_every`) |
+| Lightning totem | 751658, its model and effects, the share 0.06 | 9 s by the buff, 8 m wide | every 2 s |
+| Hellfire orb | 808949, 5 s, the share 0.3 | strikes once at its end, as its effect is called an explosion | |
+| Tempest | the numbers 15, 1.7 and 0.35 of the power | pulls the hero from within 15 m to 1.7 m in 0.35 s | the warning before it |
+| Shielded | 2, 4, 1, 1.6, 15, 20; the effect "InvulFX" | 4 s without harm for it and its side within 15 m | every 8 s after (`fight.trait_every`) |
+| Life Link | 0.1, 20, 10 | its side within 20 m shares the damage in equal parts | |
+| Restorative Fountain | 7, 4, 0.1 | heals a tenth of the life every 4 s within 7 m | |
+| Shield Breaker | nothing but a buff without numbers | | its blows count twice against the hero's barriers (`fight.trait_breaks`) |
+
+**The name and picture alone** (11 of the 49, by the record's name): Shadow_Enchanted, Tether, DarkShroud, Debilitate, Berserker, Veiled, CracklingSoul, Unique, Legendary, Gilded, SapperV2. Their power holds no number that says what it does. The ropes of links and chains between two bodies are not drawn.
 
 **Heavy blows from afar.** A power's `tHitpointScalar` is written per monster (the ghost's blow 0.03, its circle 0.13, the skeleton boss's bone wall 0.2), so the "big" role no longer adds to the blow (`fight.big_blow` 1). OURS: a blow of 0.1 and more with a reach of 3 m and more falls where the hero stood when it began; 3 m from there it misses (`fight.area_from`, `fight.area_radius`). The powers' own shapes (the script graph) are not read.
 

@@ -28,6 +28,7 @@ extends RefCounted
 
 const HeroBody = preload("res://viewer/hero_body.gd")
 const Rules = preload("res://viewer/rules.gd")
+const MoreEffects = preload("res://viewer/more_effects.gd")
 const IgcMat = preload("res://viewer/igc_materials.gd")
 const SaveGame = preload("res://viewer/save_game.gd")
 
@@ -213,7 +214,7 @@ static func held(storage, inventory) -> Array:
 		var look: Dictionary = storage.item_look(int(inst.get("sno", 0)))
 		var app := int(look.get("appearance", -1))
 		if app > 0:
-			out[k] = {"look": look, "glb": storage.model_glb(app, 0, 0), "slot": picks[k][0]}
+			out[k] = {"look": look, "glb": storage.model_glb(app, 0, 0), "slot": picks[k][0], "points": storage.model_info(app).get("hardpoints", [])}
 			(out[k] as Dictionary).merge(_weapon_type(storage, int(inst.get("sno", 0))))
 	return out
 
@@ -376,6 +377,7 @@ static func hold(body: Node3D, data: Dictionary) -> Array:
 			var follow = PoseFollowerScript.new()
 			scene.add_child(follow)
 			follow.setup(skeleton, own[0])
+			_points_on_bones(own[0], g.get("points", []))
 			placed.append("%s: %s (its own skeleton)" % [g.slot, g.look.get("name", "?")])
 			continue
 		var order: Array = HAND_HARDPOINTS[k]
@@ -401,6 +403,7 @@ static func hold(body: Node3D, data: Dictionary) -> Array:
 		var at := Transform3D(Basis(hp.rotation as Quaternion), hp.position as Vector3) * _offset(g, int(hp.get("hash", 0)), slot_of, woman)
 		var b := skeleton.find_bone(String(hp.bone)) if String(hp.bone) != "" else -1
 		var inner := Node3D.new()
+		inner.set_meta(MoreEffects.WEAPON_POINTS, MoreEffects.points_of({"hardpoints": g.get("points", [])}))      # (the trails of his blades begin there)
 		var top: Node3D = inner
 		if b >= 0:
 			var att := BoneAttachment3D.new()
@@ -423,6 +426,20 @@ static func hold(body: Node3D, data: Dictionary) -> Array:
 		inner.add_child(scene)
 		placed.append("%s: %s (%s on %s)" % [g.slot, g.look.get("name", "?"), hp.name, hp.bone])
 	return placed
+
+
+# The hardpoints of a held thing with a skeleton of its own (a bow) go with the bone each is on.
+static func _points_on_bones(skel: Skeleton3D, points: Array) -> void:
+	var by := {}
+	for p in points:
+		var b := skel.find_bone(String(p.bone)) if String(p.get("bone", "")) != "" else -1
+		if b >= 0:
+			(by.get_or_add(b, {}) as Dictionary)[int(p.hash)] = skel.get_bone_global_rest(b).affine_inverse() * (MoreEffects.points_of({"hardpoints": [p]})[int(p.hash)] as Transform3D)
+	for b in by:
+		var att := BoneAttachment3D.new()
+		att.bone_name = skel.get_bone_name(b)
+		att.set_meta(MoreEffects.WEAPON_POINTS, by[b])
+		skel.add_child(att)
 
 
 # --- in play: the hero's body follows the inventory ---------------------------------------
