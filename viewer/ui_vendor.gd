@@ -1211,6 +1211,14 @@ func _tab_take(slot: String, tab: int, index: int) -> bool:
 		_fill_things()
 		_layout()
 		return true
+	if _works():
+		var on = inventory.equipped.get(slot) if slot != "" else inventory.cell(tab, index)
+		if not (on is Dictionary) or not vendors.crafting.takes_in(_service, on):
+			return false
+		_work_on = on
+		_fill_things()
+		_layout()
+		return true
 	if kind in ["enchant", "imprint", "unsocket"]:
 		var thing = inventory.equipped.get(slot) if slot != "" else inventory.cell(tab, index)
 		if not (thing is Dictionary) or (thing as Dictionary).is_empty():
@@ -2018,7 +2026,8 @@ func _pick_service(s: Dictionary) -> void:
 		if Rules.flag("vendors.bag_follows_tab", true):
 			bag_tab_wanted.emit(_salvage_tab())
 		return
-	if String(s.get("kind", "")) in ["add_socket", "unsocket", "imprint", "enchant"]:
+	if String(s.get("kind", "")) in ["add_socket", "unsocket", "imprint", "enchant"] or _works():
+		_work_on = {}
 		_imprint_on = {}
 		_enchant_on = {}
 		_socket_on = {}
@@ -2785,8 +2794,55 @@ func _two_lines(f: Dictionary) -> float:
 	return 2.0 * _stash._num(f, "dwFontSize", PRICE_SIZE) * _stash._num(f, "flTextAdvanceScalar", 1.1)
 
 
+# The tabs whose works are crafting.gd's: a thing is chosen (in the list or in the bag), then
+# what is done to it. OURS as a screen: the panels' own templates are not drawn.
+var _work_on := {}
+func _works() -> bool:
+	return String(_service.get("kind", "")) in ["temper", "masterwork", "cube"]
+
+
+func _fill_works(have: int) -> void:
+	if not _work_on.is_empty():
+		var todo: Array = vendors.crafting.works(_service, inventory, _work_on)
+		_thing_row({"work_back": true, "instance": _work_on}, _work_on, 0, have)   # back to the list
+		for w in todo:
+			var r := _new_row({"work": w})
+			var result := int(w.recipe.get("result", -1))
+			r.icon.texture = _icon({"sno": result}) if result > 0 else _icon(_work_on)
+			r.name_label.text = String(w.name)
+			var cost: int = vendors.recipe_cost(w.recipe, int(_work_on.get("power", 0)))
+			r.price_label.text = _number(cost) if cost > 0 else ""
+			if cost > have:
+				r.price_label.add_theme_color_override("font_color", LACK_COLOR)
+			_row_needs(r, w.recipe, _work_on)
+			if String(w.why) != "":
+				r.payload["short"] = w.why
+				r.name_label.add_theme_color_override("font_color", DIM_COLOR)
+			_rows.add_child(r)
+		return
+	for inst in _things():
+		if vendors.crafting.takes_in(_service, inst):
+			_thing_row({"work_on": inst, "instance": inst}, inst, 0, have)
+
+
+# The work of a row done; the thing stays chosen, one that was given for another goes.
+func _do_work(work: Dictionary) -> void:
+	_crafts += 1
+	var res: Dictionary = vendors.crafting.do(work, inventory, _work_on, _level(), hash([actor, _crafts]))
+	if res.has("error"):
+		return
+	_say(actor, "crafted")
+	_recipe = work.recipe                                # whom the signal tells reads it here
+	crafted.emit({"made": res.thing, "left": res.left})
+	_recipe = {}
+	if bool(res.changed):
+		did.emit("worked", res.thing)
+	else:
+		_work_on = {}
+
+
 func _tab_picks() -> bool:
-	return _tab_toggle != null or (_tab_slot_icon != null and is_instance_valid(_tab_slot_icon))
+	return _works() or _tab_toggle != null or (_tab_slot_icon != null and is_instance_valid(_tab_slot_icon))
 
 
 func _fill_things() -> void:
@@ -2794,6 +2850,11 @@ func _fill_things() -> void:
 	var kind := String(_service.get("kind", ""))
 	var have := int(inventory.gold())
 	var slotted := _tab_slot_icon != null and is_instance_valid(_tab_slot_icon)
+	if _works():
+		_fill_works(have)
+		_note.text = ""
+		_take_drops(_panel)
+		return
 	if slotted:
 		var on: Dictionary = _enchant_on if kind == "enchant" else (_socket_on if kind == "add_socket" else _imprint_on)
 		_tab_slot_icon.texture = _icon(on) if not on.is_empty() else null
@@ -3148,6 +3209,17 @@ func _act(r: Row) -> void:
 			_say(actor, "crafted")
 			did.emit("socket" if r.payload.has("socket_on") else ("unsocket" if r.payload.has("unsocket_on") else ("enchant" if r.payload.has("enchant_line") else "imprint")),
 				r.payload.get("socket_on", r.payload.get("unsocket_on", {})))
+		_tip.visible = false
+		_refresh_money()
+		_fill_things()
+		_layout()
+	elif r.payload.has("work_on") or r.payload.has("work_back") or r.payload.has("work"):
+		if r.payload.has("short"):
+			return
+		if r.payload.has("work"):
+			_do_work(r.payload.work)
+		else:
+			_work_on = r.payload.get("work_on", {})
 		_tip.visible = false
 		_refresh_money()
 		_fill_things()

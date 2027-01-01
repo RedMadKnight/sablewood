@@ -116,11 +116,14 @@ const TAB_RECIPES := {"enchant": "enchant", "add_socket": "add_socket", "unsocke
 #   enchant            the occultist's: the cost by the tab's recipe and GlobalData's formula,
 #                      the doing by items.gd ("Enchanting" below; the draw of the new line is
 #                      the server's, OURS there)
-#   the rest           (temper, masterwork) change an item's affixes by rules of the game's code
-const DOABLE := ["craft", "craft_key", "potion", "repair", "salvage", "add_socket", "unsocket", "imprint", "enchant"]
+#   temper, masterwork, cube   the works of crafting.gd (crafting.works, crafting.do)
+const DOABLE := ["craft", "craft_key", "potion", "repair", "salvage", "add_socket", "unsocket", "imprint", "enchant", "temper", "masterwork", "cube"]
+
+const Crafting = preload("res://viewer/crafting.gd")
 
 var storage
 var items                          # viewer/items.gd
+var crafting                       # viewer/crafting.gd: what is done to a thing, drawn results
 ## Called with a condition's SNO, returns whether it holds; unset: storage.condition_holds.
 var condition_check: Callable
 var buyback: Array = []            # {instance, price, currency}, newest first
@@ -137,6 +140,7 @@ var _stocks := {}                  # [actor, level, class, seed] -> Array
 func _init(p_storage, p_items) -> void:
 	storage = p_storage
 	items = p_items
+	crafting = Crafting.new(self)
 
 
 # ======================================================================================
@@ -668,6 +672,7 @@ func _cut(text: String, key: String) -> int:
 ##   2  the craftsmen's records by eCrafterType
 ##   3+ one craftsman per call: its tabs' records and its recipes with their items (what
 ##      services() and recipes() of any actor of that craft then find kept)
+##   last  the temperings and their lines (crafting.read_ahead)
 var _prime_at := 0
 var _prime_crafters: Array = []
 ## `crafters`: false reads the shops' part alone (0) and is true then; the rest waits for a call with true.
@@ -698,7 +703,7 @@ func prime(level: int, class_sno: int, budget_usec := 40000, crafters := true) -
 		return false
 	var i := _prime_at - 3
 	if i >= _prime_crafters.size():
-		return true
+		return crafting.read_ahead(budget_usec)
 	var c := _record(int(_prime_crafters[i]))
 	for t in _array(c.get("arCrafterTabs")):
 		if t is Dictionary:
@@ -1229,7 +1234,7 @@ func services(actor_sno: int) -> Array:
 			var extra := {}
 			for r in _crafter_recipes(int(sv.crafter)):
 				var rk := String(r.kind)
-				if not claimed.has(rk) and not extra.has(rk):
+				if not claimed.has(rk) and not extra.has(rk) and not claimed.has("cube"):   # the cube has one tab for all its works
 					extra[rk] = true
 					var shown_rk := _tab_label(rk, kind(actor_sno).trim_prefix("crafter_"))   # "potion": Ulepsz miksturę, by the rule vendors.tab_labels
 					out.append({"kind": rk, "name": shown_rk if shown_rk != "" else rk, "actor": actor_sno, "crafter": int(sv.crafter), "tab": -1,
@@ -1286,7 +1291,7 @@ func _crafter_recipes(crafter: int) -> Array:
 	if _recipe_lists.has(crafter):
 		if not _recipes_asked.has(crafter):
 			for r in _recipe_lists[crafter]:
-				r["active"] = _holds(int(r.active_if))
+				r["active"] = _holds(int(r.active_if)) and _in_season(r.seasons)
 			_recipes_asked[crafter] = true
 		return _recipe_lists[crafter]
 	var out: Array = []
@@ -1358,8 +1363,13 @@ func _recipe(sno: int) -> Dictionary:
 			"formula": ing.get("gbidIngredientScalingFormula"),
 			"fixed": int(ing.get("bIgnoreScaling", 0)) != 0,
 		})
+		if int(ing.get("eIngredientType", 0)) == 1:     # any thing that fits the description (crafting.gd)
+			ingredients[-1]["things"] = ing.get("tItemDescription", {})
+			ingredients[-1]["name"] = crafting.words(ingredients[-1].things)
 	var type := int(r.get("eRecipeType", 0))
-	return {
+	# tRequirementsToBeActive.arSeasons: the recipe is of these seasons only
+	var seasons := _refs((r.get("tRequirementsToBeActive") as Dictionary).get("arSeasons")) if r.get("tRequirementsToBeActive") is Dictionary else []
+	var out := {
 		"sno": sno,
 		"name": name,
 		"type": type,
@@ -1371,9 +1381,16 @@ func _recipe(sno: int) -> Dictionary:
 		"cost_formula": r.get("gbidCostScalingFormula"),
 		"ingredients": ingredients,
 		"hidden": int(r.get("bRecipeIsHidden", 0)) != 0,
-		"active": _holds(_ref(r.get("snoActiveCondition"))),
+		"active": _holds(_ref(r.get("snoActiveCondition"))) and _in_season(seasons),
+		"seasons": seasons,
 		"active_if": _ref(r.get("snoActiveCondition")),
 	}
+	out.merge(crafting.fields(r))
+	return out
+
+
+func _in_season(seasons: Array) -> bool:
+	return seasons.is_empty() or seasons.any(func(s): return String(storage.sno_info(int(s)).get("name", "")) == Rules.text("vendors.season", "Eternal"))
 
 
 ## The gold a recipe costs for an item of `power` (the made item's, or the changed one's):
@@ -1401,6 +1418,8 @@ func ingredient_count(ingredient: Dictionary, power := 0) -> int:
 ## cell: inventory.gd counts a picked-up one in `currencies` under the item's SNO; the game's
 ## own number for it is ItemDefinition.eCurrencyType. Both are looked at, and the bag's cells.
 func owned(ingredient: Dictionary, inventory) -> int:
+	if ingredient.has("things"):
+		return crafting.has(ingredient, inventory)
 	var sno := int(ingredient.get("item", -1))
 	var n := int(inventory.currencies.get(sno, 0))
 	var cur := int(ingredient.get("currency", 0))
@@ -1451,9 +1470,14 @@ func craft(recipe: Dictionary, inventory, level: int, seed: int) -> Dictionary:
 	if String(recipe.get("kind", "")) == "potion":
 		return upgrade_potion(recipe, inventory, level)
 	var power := int(items.level_power(level))
-	var inst: Dictionary = items.roll(int(recipe.result), level, seed)
+	# the item named, or one of those it stands for (crafting.makes)
+	var inst: Dictionary = items.roll(int(recipe.result), level, seed) if crafting.makes(recipe) == [int(recipe.result)] else crafting.made_by(recipe, level, seed)
 	if inst.is_empty():
 		return {"error": "undoable"}
+	var things = crafting.all_taken(recipe, {}, inventory)
+	if things == null:
+		return {"error": "materials"}
+	crafting.remove_taken(things, inventory)
 	var cost := recipe_cost(recipe, power) + crafter_tier_cost(recipe)
 	inventory.spend(0, cost)
 	crafter_learn_tier(recipe)
@@ -2066,6 +2090,9 @@ func _read_typed(budget_usec: int) -> bool:
 		var key := [_cut(text, "\"eCrafterType\":"), _cut(text, "\"eRecipeType\":")]
 		if not _typed_recipes.has(key):
 			_typed_recipes[key] = id
+		if not _by_type.has(key[1]):
+			_by_type[key[1]] = []
+		_by_type[key[1]].append(id)
 		_typed_at += 1
 		if budget_usec >= 0 and Time.get_ticks_usec() - t0 >= budget_usec:
 			break
@@ -2073,6 +2100,14 @@ func _read_typed(budget_usec: int) -> bool:
 	if _typed_done:
 		_typed_list = null
 	return _typed_done
+
+
+## Every recipe of an eRecipeType (the tempering ones, which no craftsman's tier lists).
+var _by_type := {}
+func recipes_of(type: int) -> Array:
+	while not _read_typed(-1):
+		pass
+	return _by_type.get(type, [])
 
 
 func service_recipe(svc: Dictionary) -> Dictionary:
@@ -2219,10 +2254,26 @@ func enchant_recipe(svc: Dictionary, instance: Dictionary) -> Dictionary:
 		recipe["cost"] = int(ceil(float(items.enchant_cost(instance)) * _scale(recipe.get("cost_formula"), power) - 0.0001))
 	else:
 		recipe["cost"] = recipe_cost(recipe, power)
+	recipe["cost"] = int(ceil(int(recipe.cost) * enchant_scale(int(recipe.get("sno", -1)), int(instance.get("enchant_count", 0))) - 0.0001))
 	recipe["cost_formula"] = null
 	if not recipe.has("ingredients"):
 		recipe["ingredients"] = []
 	return recipe
+
+
+## What the gold of a change is multiplied by once the thing was changed `done` times:
+## RecipeDefinition.arEnchantCostScalarDeltas[] {nEnchantCountMin, flDelta} (from 0: 2, from 5: 1,
+## from 10: 0.5). HYPOTHESIS: 1, and for every change before the delta of the last row it reached.
+func enchant_scale(recipe_sno: int, done: int) -> float:
+	var out := 1.0
+	var rows := _array(_record(recipe_sno).get("arEnchantCostScalarDeltas"))
+	for i in done:
+		var add := 0.0
+		for row in rows:
+			if i >= int(row.get("nEnchantCountMin", 0)):
+				add = float(row.get("flDelta", 0.0))
+		out += add
+	return out
 
 
 ## Changes the line for another, for the recipe's price: "" | "unfit" | what _affords says.
@@ -2406,6 +2457,8 @@ func salvage(inventory, tab: int, index: int) -> Dictionary:
 
 
 func _take(ingredient: Dictionary, n: int, inventory) -> void:
+	if ingredient.has("things"):
+		return                                           # crafting.all_taken, crafting.remove_taken
 	var sno := int(ingredient.get("item", -1))
 	var cur := int(ingredient.get("currency", 0))
 	for key in [sno, cur]:

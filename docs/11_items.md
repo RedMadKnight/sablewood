@@ -280,3 +280,36 @@ From the data alone, only 1174 = `Affix_Value_1` and 1175 = `Affix_Value_2` pair
 | 1210 | `Combat_Effect_Chance_Bonus_Per_Skill` | 12 | Skill | `Luck_Sorc_Hydra`, `Luck_Sorc_IceBlades` |
 | 1229 | `Barrier_Bonus_Percent` | 10 |  | `Generic_BarrierGain`, `Barrier_Strength_Percent` |
 | 1238 | `Pet_Attack_Speed_Bonus_Percent` | 6 |  | `AttackSpeed_Necro_Pet`, `PetAttackSpeed_Necro` |
+
+## IT9. What the craftsmen do to a thing
+
+`viewer/crafting.gd` does the recipes (group 49) that change a thing or whose result is drawn. The check is `viewer/checks/check_crafting.tscn`.
+
+**Things described.** An ingredient with `eIngredientType` 1 (905 in all) is any thing that fits `tItemDescription`: `arItemLabels` (HYPOTHESIS: all of them) and `tRequirements`. A span of quality or rune rarity, or a modifier, counts only when its `bDefine…` flag is set. Its words are a text of the list `RecipeIngredientDescriptions` (2358050) found by hash.
+
+| `eRecipeType` | recipes | what is done |
+|---:|---:|---|
+| 0, 16 | 1,409 | a thing is made |
+| 11 | 552 | tempering; no craftsman's tier lists them |
+| 12 | 1 | the temperings are given back |
+| 14 | 20 | masterworking, named by `GlobalData.tMasterworkData` and `arMasterworkRanks` |
+| 18 | 78 | the cube changes a thing (`tItemModificationDescription`) |
+| 20 | 3 | the cube turns `dwQuantity` of the same unique into a new one |
+| 21 | 99 | a bundle (`arBundledRecipes`): the name of the recipes in it |
+
+**Masterworking.** The refinement recipe raises the quality to `nRefinementCap` (25). `flBonusPerRefinement` (1% each) counts for the base stat and the affixes, as the text `Masterwork_QualityInfo` says. Then one line gets the capstone, and the reroll recipe moves it. The older twelve ranks are not offered.
+
+**The cube.** HYPOTHESIS, from the recipes' names and texts:
+
+- `eItemModificationAction`: 0 a line more, 1 a line for another, 2 a greater line, 6 values drawn again, 7 a line less, 8 transfigured, 9 made legendary, 10 given `eItemQualityModifier`;
+- `eAffixSelectorType`: 0 any, 1 `eAffixCategory`, 2 family, 4 skill tag, 5 tag;
+- `dwExcludedAffixTypes`: a bit per kind of line that is left out;
+- `arTransfigureActions` are drawn by `dwWeight`, and `flChanceToMakeUnmodifiable` may close the thing for good.
+
+**Drawn results.** The treasure classes are not in the client, so the draw is OURS. The records still say from what: a rune without a power stands for the runes of its `eRuneRarity`; an item with `snoRandomItemTreasureClass` for those of its type and `eMagicType`; three things of a label for another of that label; a set's charm for another of its `snoSetItemBonus`. For 49 of the cube's 1,136 makings nothing says what comes out (the super gems, tributes, `Collection_…Mats`, the necromancer's off-hand), and they are not offered.
+
+**Enchanting.** `arEnchantCostScalarDeltas` (from 0 changes 2, from 5: 1, from 10: 0.5) raises the gold. HYPOTHESIS: each earlier change adds its delta to 1.
+
+**OURS:** every tempering of the tier `vendors.temper_tier` is known; the cube raises a thing that has no room for a line (`vendors.cube_raises`); the cheapest things of the bag go besides the chosen one.
+
+**Not read:** `bShowLockedRecipe`, `hHoradricCubeRecipeIcon`, `gbidRecipeFamily`, `tSigilTierRange`, `arDungeonTuningEffects`, `snoTributeItem`, and of group 116 `unk_901b272`.

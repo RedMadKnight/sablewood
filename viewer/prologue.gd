@@ -1187,7 +1187,7 @@ func _setup_things() -> void:
 	item_sound.add_shop(shop)
 	# the jeweller changes a worn thing's gems himself, without the bag's signal
 	shop.did.connect(func(what, _thing):
-		if what in ["socket", "unsocket"] and _hero_numbers.is_valid():
+		if what in ["socket", "unsocket", "worked"] and _hero_numbers.is_valid():
 			_hero_numbers.call())
 	# a healer restores that part of the hero's life (vendors.heal)
 	shop.healed.connect(func(res):

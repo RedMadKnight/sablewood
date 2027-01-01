@@ -2546,7 +2546,7 @@ func tooltip(instance: Dictionary) -> Array:
 	_block(out, block)
 	block = []
 	for e in d.get("affixes", []):
-		if (e.kind == "forced" or e.kind == "rolled" or e.kind == "tempered") and e.markup != "":
+		if e.kind in ["forced", "rolled", "tempered", "given"] and e.markup != "":
 			_line(block, "affix", e.markup, vars)
 	_block(out, block)
 	block = []
@@ -2994,16 +2994,35 @@ func _greater_allowed(power: int, q: int) -> bool:
 #   - the affix's own masterwork_rank times tMasterworkData.flCapstoneBonus (0.5). HYPOTHESIS:
 #     that the "capstone" is what a milestone rank (arMasterworkRanks[].bIsMilestone) gives one
 #     affix.
-# Not touched: the type's own line and the record's inherent ones (ours), and an attribute with
+#   - the thing's quality (item_refinement) times GlobalData.flBonusPerRefinement (0.01): the
+#     smith's texts say what it raises (Crafting, Masterwork_QualityInfo: "increases the base stat
+#     and affix values of an item"), so it counts for the type's own line, the armour and the
+#     weapon's damage too (base; its plain numbers are kept in base.plain).
+# Not touched: the record's inherent lines (ours), and an attribute with
 # ptItemAffixAttributes[].bIgnoreAffixBonuses. Ours: that the parts add up.
 func _apply_bonuses(inst: Dictionary) -> void:
 	var rank := int(inst.get("masterwork_rank", 0))
 	var per_rank := Rules.num("items.masterwork_rank_bonus", 0.05)
 	var capstone := float((_content.get("tMasterworkData", {}) as Dictionary).get("flCapstoneBonus", 0.0))
 	var greater := float((_content.get("tGreaterAffixSpecifier", {}) as Dictionary).get("flAffixPowerBonus", 0.0))
+	var refined := int(inst.get("item_refinement", 0)) * float(_content.get("flBonusPerRefinement", 0.0))
+	var base: Dictionary = inst.get("base", {})
+	if refined > 0.0 or base.has("plain"):
+		if not base.has("plain"):
+			base = base.duplicate(true)                      # the frame's numbers may be another thing's too
+			inst["base"] = base
+			var plain := {}
+			for k in ["armor", "damage", "damage_min", "damage_max", "dps", "hit_min", "hit_max"]:
+				if base.has(k):
+					plain[k] = base[k]
+			base["plain"] = plain
+		for k in base.plain:
+			base[k] = float(base.plain[k]) * (1.0 + refined)
+			if k == "armor":
+				base[k] = int(round(base[k]))
 	for e in inst.get("affixes", []):
 		var kind := String(e.get("kind", ""))
-		var f := 1.0
+		var f := 1.0 if kind == "inherent" else 1.0 + refined
 		if kind != "base" and kind != "inherent":
 			f += rank * per_rank + int(e.get("masterwork_rank", 0)) * capstone
 			if bool(e.get("is_greater_affix", false)):
@@ -3162,8 +3181,7 @@ func masterwork_reset(instance: Dictionary) -> void:
 
 
 ## One refinement: item_refinement rises by a draw from tMasterworkData.tRefinementRange
-## (1..2) up to nRefinementCap (25). Counted only: what GlobalData.flBonusPerRefinement (0.01)
-## multiplies is in the game's code.
+## (1..2) up to nRefinementCap (25); what it gives: _apply_bonuses.
 func refine(instance: Dictionary, seed: int) -> bool:
 	var m: Dictionary = _content.get("tMasterworkData", {})
 	var cap := int(m.get("nRefinementCap", 0))
@@ -3174,6 +3192,7 @@ func refine(instance: Dictionary, seed: int) -> bool:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([int(instance.get("seed", 0)), have, seed])
 	instance["item_refinement"] = mini(cap, have + rng.randi_range(int(span[0]), int(span[-1])))
+	_apply_bonuses(instance)
 	return true
 
 
@@ -3457,7 +3476,8 @@ func _range_line(a: String, b: String) -> String:
 
 # The craftsmen's counters: the save's name -> the instance's.
 const SAVE_CRAFT := {"enchants": "enchant_count", "forge_rank": "masterwork_rank", "forge_tries": "masterwork_attempts",
-	"refines": "item_refinement", "tempers": "temper_count", "upgrades": "item_upgrades_used"}
+	"refines": "item_refinement", "tempers": "temper_count", "upgrades": "item_upgrades_used",
+	"transfigures": "transfigured", "fixed": "unmodifiable"}
 const SAVE_BOUND := ["account", "hero"]
 
 
@@ -3512,6 +3532,8 @@ func to_save(instance: Dictionary) -> Dictionary:
 			craft[k] = int(instance[SAVE_CRAFT[k]])
 	if not craft.is_empty():
 		d["craft"] = craft
+	if instance.has("seed") and int(instance.get("quality_modifier", 0)) != int(item(sno).get("quality_modifier", 0)):
+		d["modifier"] = int(instance.quality_modifier)
 	if int(instance.get("imprinted", 0)) > 0:
 		d["imprint"] = int(instance.imprinted)
 	if String(instance.get("bound", "")) in SAVE_BOUND:
@@ -3534,6 +3556,10 @@ func from_save(d: Dictionary) -> Dictionary:
 			int(d.get("made", 1)), maxi(0, int(d.get("power", 0))))
 		if inst.is_empty():
 			return {}
+		# a quality the item's record does not have by itself (the cube raised it: crafting.gd)
+		if not d.has("drawn_quality") and d.has("quality") and int(d.quality) != int(inst.get("quality", 0)):
+			inst["quality"] = int(d.quality)
+			inst["quality_name"] = quality_name(int(d.quality), String(inst.get("type_form", "")))
 		if d.get("rolls") is Array:
 			_saved_rolls(inst, d.rolls, int(d.get("imprint", 0)))
 	else:
@@ -3567,6 +3593,8 @@ func from_save(d: Dictionary) -> Dictionary:
 		for k in SAVE_CRAFT:
 			if int(craft.get(k, 0)) > 0:
 				inst[SAVE_CRAFT[k]] = int(craft[k])
+	if d.has("modifier"):
+		inst["quality_modifier"] = int(d.modifier)
 	if String(d.get("bound", "")) in SAVE_BOUND:
 		inst["bound"] = String(d.bound)
 	_apply_bonuses(inst)
