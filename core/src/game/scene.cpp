@@ -717,6 +717,7 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 			if (auto n = m.find("nID")) x.id = int32_t(n->as_int(-1));
 			// W3c: a terrain stamp is in the scene's own field already
 			if (auto f = m.find("dwMarkerFlags"); f && x.group == MARKER_SET_GROUP && (f->as_int(0) & MARKER_STAMP)) continue;
+			if (auto f = m.find("dwMarkerFlags")) x.unseen = (f->as_int(0) & MARKER_UNSEEN) != 0;
 			transform_of(m.find("transform"), x.position, x.rotation);
 			x.scale = vec3(m.find("vecScale"), x.scale);
 			x.layer = marker_set, x.set_condition = enable;
@@ -1259,6 +1260,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 	// by the marker's transform; W3a: markers naming an actor (group 1) place the actor's
 	// appearance. Depth up to 4; records read once.
 	std::map<int32_t, int32_t> actor_app;
+	std::set<int32_t> scenery;               // W3u: the actors of eType 3 and 5, which no script shows or hides
 	std::map<int32_t, uint32_t> actor_look; // actor -> its tDefaultLook.dwLookHash, for markers that name no look
 	std::map<int32_t, int32_t> actor_cond;  // G8: actor -> its ptServerData visibility condition
 	std::map<int32_t, SceneBlocker> actor_body;  // W6r: actor -> its body, when it blocks the way
@@ -1415,6 +1417,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 									actor_traverse[m.sno] = t;
 								}
 							int etype = ar.find("eType") ? int(ar.find("eType")->as_int(-1)) : -1;
+							if (etype == 3 || etype == 5) scenery.insert(m.sno);
 							if (auto cd = ar.find("ptCollData"); (etype == 4 || etype == 5) && cd && cd->is_array() && !cd->items.empty()) {
 								auto &c = cd->items[0];
 								auto in = [&](const char *k) { return c.find(k) ? int(c.find(k)->as_int(0)) : 0; };
@@ -1495,7 +1498,9 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 					if (auto c = actor_core.find(m.sno); c != actor_core.end()) pm.without = c->second.id, pm.id = m.id;
 					expand({pm}, g, depth + 1);
 				}
-				if (it->second > 0) {
+				// W3u: what only throws light into the baked light is not seen. (A being or a quest's thing with the bit keeps its
+				// place: a script may show it, and ours would not find it.)
+				if (it->second > 0 && !(m.unseen && scenery.count(m.sno))) {
 					SceneInstance x;
 					x.appearance = it->second, x.layer = m.layer, x.actor = m.sno, x.condition = cond;
 					x.position = g.p, x.rotation = g.q, x.scale = g.s, x.open = m.open, x.team = m.team, x.solid = m.solid, x.body = m.body;

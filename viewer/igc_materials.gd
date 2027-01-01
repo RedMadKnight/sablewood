@@ -311,7 +311,7 @@ static func effect_kind(storage, id: int) -> int:
 	if _shader_name(m).contains("vfx_actor_blend_uber_unlit") and not _tex(m, 11).is_empty() and not _tex(m, 12).is_empty():
 		# one with a colour texture of its own (slot 1) keeps the model's material, as A9n does
 		return 2 if _tex(m, 1).is_empty() or not Rules.flag("effects.blend_unlit_by_mask", true) else 0
-	return 2 if is_ghost(m) or by_nearness(m) or is_liquid(m) else 0
+	return 2 if is_ghost(m) or by_nearness(m) or is_liquid(m) or is_ball(storage, m) else 0
 
 
 # An effect surface that shows only near the player (docs/07 A9x): walls of light round a house. Those with a power over 0
@@ -325,6 +325,35 @@ static func by_nearness(m: Dictionary) -> bool:
 # The body of a ghost: a ghost shader whose record gives the ghost's colour.
 static func is_ghost(m: Dictionary) -> bool:
 	return _shader_name(m).contains("ghost") and _values(m).has("Ghost_Color") and Rules.flag("effects.ghosts", true)
+
+
+# A ball (a wave, a bubble) that bends what is behind it and has a colour besides (docs/07 A9ae): its shader knows a strength at the
+# edge for both. Five shaders; those that only bend paint nothing at all (model_export.cpp, A9ae).
+static func is_ball(storage, m: Dictionary) -> bool:
+	if not Rules.flag("effects.balls_fade", true) or m.is_empty():
+		return false
+	var v := shader_defaults(storage, m)
+	return v.has("Fresnel Color Power") and v.has("Fresnel Distortion Power")
+
+
+static func ball_material(storage, m: Dictionary) -> ShaderMaterial:
+	var v := shader_defaults(storage, m)
+	v.merge(_values(m), true)
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://viewer/vfx_ball.gdshader")
+	var picture := _slot_texture(storage, _tex(m, 1))
+	if picture != null:
+		mat.set_shader_parameter("picture", picture)
+		mat.set_shader_parameter("picture_xf", _slot_xf(_tex(m, 1)))
+	mat.set_shader_parameter("tint", _four(v.get("Color Global Tint"), Vector4.ONE))
+	mat.set_shader_parameter("intensity", float(v.get("Color Intensity", 1.0)))
+	mat.set_shader_parameter("glow", float(v.get("Emissive", 1.0)) * float(v.get("emissive multiplier", 1.0)))
+	mat.set_shader_parameter("lit", 1.0 if _shader_name(m).ends_with("_lit") else 0.0)
+	# (without a picture there is no colour to lay: it only bends)
+	mat.set_shader_parameter("strength", float(v.get("color pass alpha multiplier", 1.0)) * float(v.get("alpha multiplier", 1.0)) * float(v.get("Alpha Brightness Global", 1.0)) if picture != null else 0.0)
+	mat.set_shader_parameter("power", float(v.get("Fresnel Color Power", 1.0)))
+	mat.set_shader_parameter("inverse", float(v.get("Fresnel Inverse", 0.0)) > 0.5)
+	return mat
 
 
 # The liquid in a bowl or a vat (docs/07 A9y).
@@ -360,6 +389,8 @@ static func surface_material(storage, id: int) -> ShaderMaterial:
 	var m := _material(storage, id)
 	if not m.is_empty() and is_liquid(m):
 		return liquid_material(storage, id)
+	if is_ball(storage, m):
+		return ball_material(storage, m)
 	return ghost_material(storage, m) if not m.is_empty() and is_ghost(m) else blend_unlit_material(storage, id)
 
 

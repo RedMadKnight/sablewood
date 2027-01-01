@@ -86,6 +86,7 @@
 	"effects.marks_on_ground": {"value": true, "text": "Efekty: znaki na ziemi (cząsteczki typu 6: ślady, krew, kręgi czarów) leżą na podłożu; wyłączone: karty w powietrzu"},
 	"effects.mark_reach": {"value": 3.0, "text": "Efekty: na ile metrów w górę i w dół razem sięga znak na ziemi"},
 	"effects.solid_particles": {"value": true, "text": "Efekty: cząsteczki, których shader nie miesza się z tłem (odłamki, kamienie, liście), mają ostrą krawędź zamiast półprzezroczystości."},
+	"effects.balls_fade": {"value": true, "text": "Efekty: kule fal uderzeń i bańki mają kolor, brzeg i zanikanie z pól Fresnel swojego materiału; wyłączone: są pełnymi, białawymi kulami."},
 	"effects.edge_fade": {"value": true, "text": "Efekty: powłoki światła (ogień lamp, tarcze, wiry) zanikają ku krawędzi albo świecą tylko na niej, według pól Fresnel ich materiału."},
 	"effects.by_nearness": {"value": true, "text": "Efekty: ściany energii (granice, bariery) pokazują się dopiero, gdy bohater jest blisko, w odległości z plików gry; wyłączone: widać je zawsze."},
 	"effects.vertex_fade": {"value": true, "text": "Efekty: przezroczyste powierzchnie (para, chmury, płomienie) gasną ku brzegom tak, jak mówią wierzchołki ich siatki; wyłączone: kończą się ostrą krawędzią."},

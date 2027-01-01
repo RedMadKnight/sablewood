@@ -254,10 +254,12 @@ static func _dress(st, scene: Node) -> void:
 		IgcMat.vat_one(st, mi, ids, mats)
 		for i in mi.mesh.get_surface_count():
 			var m := mi.mesh.surface_get_material(i)
-			if m == null or mi.get_surface_override_material(i) != null or not m.resource_name.begins_with("material_"):
+			if m == null or not m.resource_name.begins_with("material_"):
 				continue
 			var rec := Curves.record(st, int(m.resource_name.trim_prefix("material_")))
 			var shader := IgcMat._shader_name(rec).to_lower() if rec.has("tUberMaterial") else ""
+			if mi.get_surface_override_material(i) != null and not only_bends(shader):
+				continue
 			var own: Material = null
 			if only_bends(shader):
 				own = ShaderMaterial.new()

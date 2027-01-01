@@ -58,6 +58,10 @@ struct SceneInstance {
 // W3. A marker that names an actor or appearance (snoname), placed like an instance.
 // W3c. dwMarkerFlags of a marker that places a terrain stamp: a set of one height field, pressed into the scene's own.
 static const int64_t MARKER_STAMP = 4;
+// W3u (HYPOTHESIS). dwMarkerFlags of a marker whose thing is not seen in play: of the 487 that have it 441 are the coloured balls and
+// sheets that throw light into the baked light (reflectorSphere, reflectorQuad, reflectorTube, the Sun's), the others light
+// blockers, domes of sky, pins, marker locations and "..._Invisible" beings.
+static const int64_t MARKER_UNSEEN = 0x8000000;
 
 // W3n. MarkerPrefabData.arPrefabCustomizations[] {snoPrefab, arCustomizedMarkers[].tMarker}: whole markers that stand in
 // place of the prefab's own of the same nID, in the prefab's frame, for this one prefab put down here.
@@ -97,6 +101,7 @@ struct SceneMarker {
 	bool grouped = false;                 // ptBase[0].ptServerData[0].arActorGroups names a group: something calls it by that
 	std::shared_ptr<const PrefabChanges> changes;   // W3n: of a marker of a prefab, null: none
 	bool changed = false;                 // W3n: a changed marker, or one within a changed prefab
+	bool unseen = false;                  // W3u: dwMarkerFlags has MARKER_UNSEEN
 	bool solid = false;                   // W3t: as SceneInstance.solid, of all it places
 	int32_t body = -1;                    // W3t: as SceneInstance.body, of an actor's marker
 };

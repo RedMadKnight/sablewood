@@ -279,7 +279,7 @@ Bytes export_glb(const Appearance &a, const std::vector<Mesh> &meshes, const std
 				if (r >= 0) maps.fields.emplace_back("rough", json::make_int(r));
 				if (k >= 0) maps.fields.emplace_back("metal", json::make_int(k));
 				pbr.fields.emplace_back("metallicFactor", json::make_number(k >= 0 ? 1 : dm.metal_even));
-				pbr.fields.emplace_back("roughnessFactor", json::make_number(r >= 0 ? 1 : dm.rough_even));
+				pbr.fields.emplace_back("roughnessFactor", json::make_number(r >= 0 ? dm.rough_scale : dm.rough_even));
 				if (r >= 0 || k >= 0) {
 					json::Value ex = json::make_object();
 					ex.fields.emplace_back("sw_maps", std::move(maps));
@@ -289,10 +289,10 @@ Bytes export_glb(const Appearance &a, const std::vector<Mesh> &meshes, const std
 				pbr.fields.emplace_back("metallicRoughnessTexture", info(t));
 				m.fields.emplace_back("occlusionTexture", info(t));
 				pbr.fields.emplace_back("metallicFactor", json::make_number(1));
-				pbr.fields.emplace_back("roughnessFactor", json::make_number(1));
+				pbr.fields.emplace_back("roughnessFactor", json::make_number(dm.rough_scale));
 			} else {
 				pbr.fields.emplace_back("metallicFactor", json::make_number(0));
-				pbr.fields.emplace_back("roughnessFactor", json::make_number(0.8));
+				pbr.fields.emplace_back("roughnessFactor", json::make_number(dm.even_rough ? dm.rough_even : 0.8f));
 			}
 			if (int64_t t = image(dm.normal); t >= 0) m.fields.emplace_back("normalTexture", info(t));
 			if (int64_t t = image(dm.emissive); t >= 0) {
@@ -312,6 +312,13 @@ Bytes export_glb(const Appearance &a, const std::vector<Mesh> &meshes, const std
 					if (f.first == "extras") ex = &f.second;
 				if (!ex) m.fields.emplace_back("extras", json::make_object()), ex = &m.fields.back().second;
 				ex->fields.emplace_back(w.first, json::make_number(w.second));
+			}
+			if (dm.stuff) {   // A9ad
+				json::Value *ex = nullptr;
+				for (auto &f : m.fields)
+					if (f.first == "extras") ex = &f.second;
+				if (!ex) m.fields.emplace_back("extras", json::make_object()), ex = &m.fields.back().second;
+				ex->fields.emplace_back("sw_behind", num_array(dm.behind.data(), 3));
 			}
 			if (!dm.by_day.empty()) {   // A9w
 				json::Value *ex = nullptr;
@@ -924,7 +931,7 @@ bool is_crystal_material(const MaterialParams &mp) {
 	return false;
 }
 
-std::array<float, 3> emissive_factor(const MaterialParams &mp) {
+std::array<float, 3> emissive_factor(const MaterialParams &mp, const std::array<float, 3> *through) {
 	float power = 1, texture_power = 1, env_power = 1;
 	const std::array<float, 4> *color = nullptr, *own = nullptr;
 	bool sourced = has_emissive_source(mp);
@@ -942,7 +949,7 @@ std::array<float, 3> emissive_factor(const MaterialParams &mp) {
 	std::array<float, 3> f;
 	float most = 1;
 	for (int k = 0; k < 3; ++k) {
-		f[k] = std::max(0.f, power * (color ? (*color)[k] : 1.f) * (own ? (*own)[k] : 1.f));
+		f[k] = std::max(0.f, power * (color ? (*color)[k] : 1.f) * (own ? (*own)[k] : 1.f) * (through ? (*through)[k] : 1.f));
 		most = std::max(most, f[k]);
 	}
 	// Over 1 the whole colour is brought down, not each part cut: a strong blue stays blue.
@@ -1022,6 +1029,47 @@ const ShaderDefaults &map_defaults(SnoStore &st, const TypeDefs &defs, int32_t s
 	} catch (const std::exception &) {
 	}
 	return known.emplace(shader_map, std::move(found)).first->second;
+}
+
+bool paints_nothing(SnoStore &st, const TypeDefs &defs, int32_t shader_map) {
+	static std::mutex lock;
+	static std::map<int32_t, bool> known;
+	{
+		std::lock_guard<std::mutex> hold(lock);
+		if (auto it = known.find(shader_map); it != known.end()) return it->second;
+	}
+	bool nothing = false;
+	try {
+		RecordReader rr(defs);
+		int32_t shader = -1;
+		if (shader_map > 0)
+			if (auto m = st.record(shader_map)) shader = shader_of_map(rr.read_record(*m, st.record_format_hash(shader_map)));
+		rr.keep = [](const TypeDef &, const FieldDef &f) {   // (the compiled programs themselves stay unread)
+			for (const char *n : {"ptPasses", "eRenderLayer", "ptPerms", "tPrograms", "ptResourceSlot", "tUsedScalarMaterialValues",
+								  "tUsedVectorMaterialValues", "tUsedStaticBranchMaterialValues", "snoMaterialValue"})
+				if (f.name == n) return true;
+			return false;
+		};
+		if (shader > 0)
+			if (auto r = st.record(shader)) nothing = shader_paints_nothing(rr.read_record(*r, st.record_format_hash(shader)));
+	} catch (const std::exception &) {
+		// (a shader that cannot be read says nothing of itself: drawn as before)
+	}
+	std::lock_guard<std::mutex> hold(lock);
+	return known.emplace(shader_map, nothing).first->second;
+}
+
+// A named colour of a material, or its shader's default for it; nothing when the shader does not list it.
+static std::optional<std::array<float, 3>> shader_color(const MaterialParams &mp, const ShaderDefaults &defaults, const char *name) {
+	auto k = defaults.find(name);
+	if (k == defaults.end() || k->second.size() < 3) return std::nullopt;
+	if (auto c = named_vector(mp, name)) return std::array<float, 3>{(*c)[0], (*c)[1], (*c)[2]};
+	return std::array<float, 3>{k->second[0], k->second[1], k->second[2]};
+}
+
+std::optional<std::array<float, 3>> color_let_through(const MaterialParams &mp, const ShaderDefaults &defaults) {
+	if (defaults.count("emissive color")) return std::nullopt;
+	return shader_color(mp, defaults, "Translucency Color");
 }
 
 const std::array<float, 4> *named_vector(const MaterialParams &mp, const char *name) {
@@ -1197,6 +1245,7 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 	d.never_drawn = (mp.flags & 8) != 0;
 	d.bare = std::none_of(mp.textures.begin(), mp.textures.end(), [](const MaterialTexture &t) { return t.texture > 0; });
 	if (auto e = st.toc().by_id(material)) d.name = e->name;
+	d.paints_nothing = paints_nothing(st, defs, mp.shader);   // A9ac
 	shader_draw_mode(d.shader, d);
 	if (auto t = mp.vector(MV_COLOR_GLOBAL_TINT)) d.tint = *t;
 	if (auto c = texture_rgba(st, defs, mp.texture(SLOT_COLOR))) d.color = std::move(*c), d.own_color = !d.color.rgba.empty();
@@ -1237,10 +1286,31 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 	if (!d.effect && ((mp.texture(SLOT_COLOR) <= 0 && mp.texture(SLOT_LAYER1_COLOR) <= 0) || d.shader.rfind("actor_", 0) == 0))
 		if (auto c = named_vector(mp, "color"))
 			for (int k = 0; k < 3; ++k) d.tint[k] = std::clamp(d.tint[k] * (*c)[k], 0.f, 1.f);
+	// A9ad: a gem's or a liquid's colour stands in a value of its own; such a shader reads no picture of colour (an amethyst names
+	// one in slot 1, its roughness). HYPOTHESIS: the second colour is what shows with the light behind it.
+	// What the gem's gradient, its own light and the liquid's level do is not drawn.
+	const bool stuff = std::any_of(mp.value_names.begin(), mp.value_names.end(), [](auto &kv) {
+		return kv.second.rfind("Gem_", 0) == 0 || kv.second.rfind("Liquid ", 0) == 0;
+	});
+	if (!d.effect && (stuff || has(d.shader, "_gem") || has(d.shader, "LiquidFill"))) {
+		const auto &defaults = map_defaults(st, defs, mp.shader);
+		for (auto &names : {std::make_pair("Gem_Color", "Gem_Translucency_Color"), std::make_pair("Liquid Color", "Liquid Surface Color")})
+			if (auto c = shader_color(mp, defaults, names.first)) {
+				d.color = RgbaImage(), d.own_color = false, d.stuff = true;
+				for (int k = 0; k < 3; ++k) d.tint[k] = std::clamp((*c)[k], 0.f, 1.f);
+				if (auto b = shader_color(mp, defaults, names.second)) d.behind = *b;
+				auto number = [&](const char *name, float other) {
+					auto k = defaults.find(name);
+					return named_scalar(mp, name, k != defaults.end() && k->second.size() == 1 ? k->second[0] : other);
+				};
+				d.rough_scale = std::clamp(number("Gem_Roughness_Mult", 1), 0.f, 1.f);
+				d.even_rough = number("Gem_Use_Roughness_Texture", 1) == 0;
+			}
+	}
 	// A9g: layered world materials ("..._layered_..." shaders) have no colour of their own: slot 11
 	// is layer 1's tileable colour, repeated `layered_tiling_1` times over the UVs (our reading;
 	// layer 2, the mask in slot 108 and the edge and cavity colours are not used).
-	if (d.color.rgba.empty() && mp.texture(SLOT_LAYER1_COLOR) > 0)
+	if (d.color.rgba.empty() && !d.stuff && mp.texture(SLOT_LAYER1_COLOR) > 0)
 		if (auto c = texture_rgba(st, defs, mp.texture(SLOT_LAYER1_COLOR))) {
 			d.color = std::move(*c);
 			for (auto &kv : mp.value_names)
@@ -1374,6 +1444,10 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 	}
 	auto ao = texture_rgba(st, defs, mp.texture(SLOT_AO)), rough = texture_rgba(st, defs, mp.texture(SLOT_ROUGHNESS)),
 		 metal = texture_rgba(st, defs, mp.texture(SLOT_METALNESS));
+	if (d.even_rough) {   // A9ad: the shader is told not to read the picture: its number alone
+		rough.reset();
+		d.rough_even = d.rough_scale;
+	}
 	if (!rough) rough = std::move(zone_rough);
 	if (!metal) metal = std::move(zone_metal);
 	// Each map alone as the file has it: nothing is lost, and a map that is even is a number. Packed only when one of
@@ -1408,12 +1482,15 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 		// "Env Highlight ...") and of sparkles. Taken as light it drew flat white patches. The
 		// crystal keeps its own colour, roughness and metalness; a coloured picture still glows.
 		// A9k: a light whose record says 0 is none (the spider hosts' slot 86 is their skin's translucency).
+		// A9ab: the light of a glass has the colour the glass lets through.
+		const auto let = d.effect ? std::nullopt : color_let_through(mp, map_defaults(st, defs, mp.shader));
+		const std::array<float, 3> *through = let ? &*let : nullptr;
 		if (!d.effect) {
-			auto f = emissive_factor(mp);
+			auto f = emissive_factor(mp, through);
 			if (light_goes_by_day(mp)) {   // A9w
 				f = {0, 0, 0};
 				for (int h = 0; h < 24; ++h) {
-					auto at = emissive_factor(mp.at(h / 24.f));
+					auto at = emissive_factor(mp.at(h / 24.f), through);
 					for (int k = 0; k < 3; ++k) d.by_day.push_back(at[k]), f[k] = std::max(f[k], at[k]);
 				}
 			}
@@ -1424,7 +1501,7 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 			d.emissive = std::move(*e);
 			// The effects' shaders (vfx_) count their light in another measure: left as they were.
 			if (!d.effect) {
-				d.emissive_factor = d.by_day.empty() ? emissive_factor(mp) : std::array<float, 3>{d.by_day[0], d.by_day[1], d.by_day[2]};
+				d.emissive_factor = d.by_day.empty() ? emissive_factor(mp, through) : std::array<float, 3>{d.by_day[0], d.by_day[1], d.by_day[2]};
 				// A9w (HYPOTHESIS): a window's slot 108 says where its panes let the light through (the lead between them does not)
 				if (is_glass(d.shader))
 					if (auto c = texture_rgba(st, defs, mp.texture(SLOT_GLASS_MASK))) {
@@ -1467,10 +1544,14 @@ bool is_mark_or_ground(const DrawMaterial &m) {
 	return m.bare && (has(m.shader, "highlight_only") || has(m.shader, "_global_vtex_"));
 }
 
+bool is_veil(const DrawMaterial &m) {
+	return !m.own_color && (has(m.shader, "_Keyhole") || m.shader.rfind("Obscurer", 0) == 0);
+}
+
 bool is_invisible(const DrawMaterial &m) {
 	const std::string suf = "_Invisible";
-	return m.never_drawn || (m.name.size() >= suf.size() && m.name.compare(m.name.size() - suf.size(), suf.size(), suf) == 0) ||
-		   is_mark_or_ground(m);
+	return m.never_drawn || m.paints_nothing || (m.name.size() >= suf.size() && m.name.compare(m.name.size() - suf.size(), suf.size(), suf) == 0) ||
+		   is_mark_or_ground(m) || is_veil(m);
 }
 
 bool has_mark_or_ground(SnoStore &st, const TypeDefs &defs, const Appearance &a) {
@@ -1538,6 +1619,37 @@ bool has_day_glow(SnoStore &st, const TypeDefs &defs, int32_t id) {
 					};
 					auto mp = material_params(rr.read_record(*rec, st.record_format_hash(l.material)));
 					if (mp.texture(SLOT_EMISSIVE) > 0 && (light_goes_by_day(mp) || (is_glass(mp.shader_name) && mp.texture(SLOT_GLASS_MASK) > 0))) return true;
+				}
+			} catch (const std::exception &) {
+				// (not stored here or unreadable: nothing is made of it)
+			}
+		}
+	return false;
+}
+
+bool has_shader_look(SnoStore &st, const TypeDefs &defs, int32_t id) {
+	Bytes payload;
+	Appearance a = load_appearance(st, defs, id, payload);
+	std::set<int32_t> seen;
+	for (auto &part : a.materials)
+		for (auto &l : part.looks) {
+			if (l.material <= 0 || !seen.insert(l.material).second) continue;
+			try {
+				if (auto rec = st.record(l.material)) {
+					RecordReader rr(defs);
+					rr.sno_name = [&](int32_t n) {
+						auto e = st.toc().by_id(n);
+						return e ? e->name : std::string();
+					};
+					auto mp = material_params(rr.read_record(*rec, st.record_format_hash(l.material)));
+					if (mp.flags & 8) continue;   // (never drawn, then as now)
+					DrawMaterial d;
+					d.shader = mp.shader_name, d.own_color = mp.texture(SLOT_COLOR) > 0;
+					if (is_veil(d) || paints_nothing(st, defs, mp.shader)) return true;
+					const auto &defaults = map_defaults(st, defs, mp.shader);
+					if (defaults.count("Gem_Color") || defaults.count("Liquid Color")) return true;
+					if (mp.texture(SLOT_EMISSIVE) > 0)
+						if (auto c = color_let_through(mp, defaults); c && *c != std::array<float, 3>{1, 1, 1}) return true;
 				}
 			} catch (const std::exception &) {
 				// (not stored here or unreadable: nothing is made of it)

@@ -73,6 +73,11 @@ struct DrawMaterial {
 	float cutoff = 0.5f;
 	bool double_sided = false, unlit = false;
 	bool never_drawn = false;  // A9h: bit 8 of the record's dwFlags
+	bool paints_nothing = false;   // A9ac: its shader reads neither a picture nor a value
+	bool stuff = false;      // A9ad: a gem or a liquid: `tint` its colour, `behind` the one with the light behind it
+	std::array<float, 3> behind{0, 0, 0};
+	float rough_scale = 1;   // A9ad: times the roughness picture
+	bool even_rough = false; // A9ad: the roughness is `rough_even`, whatever picture is named
 	bool bare = false;       // A9j: the record names no texture in any slot
 	float uv_scale = 1;      // A9g: tiling of the colour texture (KHR_texture_transform), 1 for none
 	std::vector<float> by_day;   // A9w: emissive_factor at each hour from midnight, 24 times three; empty when it stays
@@ -86,11 +91,15 @@ struct DrawMaterial {
 bool is_hero_skin_shader(const std::string &shader);
 bool is_shadow_proxy(const DrawMaterial &m);
 // A9h. Level helpers the game never shows: a material named "..._Invisible" (e.g.
-// UberKit_WallABlue_Invisible, the look scenes ask of UberKit_Cube_4m), or one with bit 8 in its dwFlags.
+// UberKit_WallABlue_Invisible, the look scenes ask of UberKit_Cube_4m), or one with bit 8 in its dwFlags;
+// A9ac: or one whose shader has nothing to paint with ("fxMesh", "DoNotRender", "invisibleWithShadows").
 bool is_invisible(const DrawMaterial &m);
 // A9h. A mesh with no picture of its own that the game draws another way: the light round a thing pointed at
 // ("..._highlight_only"), or a rim in the ground's own picture ("..._global_vtex_..."). Ours came out white.
 bool is_mark_or_ground(const DrawMaterial &m);
+// A9ac (HYPOTHESIS). A see-through surface with no colour of its own that we cannot draw yet: the faint light where a quest's thing is
+// to be put ("..._Keyhole": "Alpha Brightness Global" 0.05, "Color Intensity" 0) and the dark in the films ("Obscurer"). Came out white.
+bool is_veil(const DrawMaterial &m);
 // Whether a material of the appearance, in any of its looks, is such a one: its model kept by an earlier version is not right.
 bool has_mark_or_ground(SnoStore &st, const TypeDefs &defs, const Appearance &a);
 // A9q. Whether the alpha of the mesh's vertex colours is anything but whole: a fog's sheet is 0 at its edges.
@@ -120,7 +129,16 @@ bool is_grey(const RgbaImage &img);
 // A9k (HYPOTHESIS). The light's factor over slot 86: "emissive multiplier", the scenery's "Env Emissive Multiplier" (1 when not listed)
 // times "emissive color" (white when not listed), whatever "emissive color lerp" says, within
 // glTF's 0 to 1; also times "Emissive Texture Multiplier" (1 when not listed); A9l: a glass's own "color".
-std::array<float, 3> emissive_factor(const MaterialParams &mp);
+// A9ab: `through`, the colour the surface lets through, when its shader has one.
+std::array<float, 3> emissive_factor(const MaterialParams &mp, const std::array<float, 3> *through = nullptr);
+// A9ab. "Translucency Color" of a surface whose shader lists it and no "emissive color": the colour of the light in slot 86.
+// (The same window stands twice in the files, Frac_Buildings_Glass_Window_A and _B, with the same pictures and the same colour:
+// A's shader has "emissive color", B's has not, and B has the colour here.)
+std::optional<std::array<float, 3>> color_let_through(const MaterialParams &mp, const ShaderDefaults &defaults);
+// A9ac (HYPOTHESIS). Whether a shader, by its own record, has nothing to paint with (see shader_paints_nothing). Kept; false when unreadable.
+bool paints_nothing(SnoStore &store, const TypeDefs &defs, int32_t shader_map);
+// Whether a model has a material that A9ab, A9ac or A9ad draws another way than an earlier version did.
+bool has_shader_look(SnoStore &st, const TypeDefs &defs, int32_t id);
 // A9l (HYPOTHESIS). "Emissive Color Source" 1 with a texture in slot 11: that texture is the
 // light's colour, slot 86 only how strong it is.
 bool has_emissive_source(const MaterialParams &mp);
