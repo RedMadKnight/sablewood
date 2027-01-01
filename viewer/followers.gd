@@ -341,6 +341,8 @@ func _fights(view, f: Dictionary, about = null) -> bool:
 		print("followers: %d strikes %d with %s for %.0f" % [int(a.actor), int(foe.actor), String(b.name), damage])
 		fight.struck(foe, a)
 		view.ambient.hurt(foe, fight.casts.through(foe, damage), int(b.damage_type), (a.node as Node3D).position)
+		fight.MonsterCasts.impact(foe, int(b.get("impact", -1)))
+		fight.HitLooks.put(foe, b, (a.node as Node3D).position, (foe.node as Node3D).position)
 		if not foe.get("dead", false):
 			fight.react(foe)
 	get_tree().create_timer(float(b.hit_at) if float(b.hit_at) >= 0.0 else length * 0.5).timeout.connect(func():

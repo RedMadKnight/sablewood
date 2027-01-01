@@ -46,6 +46,7 @@ const Barriers = preload("res://viewer/barriers.gd")
 const HeroMoves = preload("res://viewer/hero_moves.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const MonsterCasts = preload("res://viewer/monster_casts.gd")
+const HitLooks = preload("res://viewer/hit_looks.gd")
 const MoreEffects = preload("res://viewer/more_effects.gd")
 const KEEP := 0.25                  # s a rope outlives the last frame that asked for it
 
@@ -182,7 +183,7 @@ static func _does(fight, power: int, cast: bool, stood := false) -> Dictionary:
 		var share: float = number.call(pl.get("tDamage", {}), "tHitpointScalar")
 		var type := int(pl.get("eForcedDamageType", -1))
 		if share > 0.0:
-			d.blows.append({"scalar": share, "damage_type": type if type >= 0 else maxi(0, int(p.get("eDamageType", 0))), "lays": lays})
+			d.blows.append({"scalar": share, "damage_type": type if type >= 0 else maxi(0, int(p.get("eDamageType", 0))), "lays": lays, "hit": HitLooks.of_payload(pl)})
 		else:
 			d.lays.append_array(lays)
 	# its harmful buffs that no payload lays: its script does (HYPOTHESIS: on whom it reaches)
@@ -881,7 +882,7 @@ func _calls(c, a: Dictionary, d: Dictionary) -> void:
 func _strikes(c, a: Dictionary, d: Dictionary) -> void:
 	var laid := false
 	for b in d.blows:
-		c._blow(a, {"power": d.power, "name": d.name, "reach": INF, "scalar": b.scalar, "damage_type": b.damage_type, "lays": b.lays + (d.lays if not laid else []), "missile": d.get("missile", {})})
+		c._blow(a, {"power": d.power, "name": d.name, "reach": INF, "scalar": b.scalar, "damage_type": b.damage_type, "lays": b.lays + (d.lays if not laid else []), "missile": d.get("missile", {}), "hit": b.get("hit", {})})
 		laid = true
 		if String(d.form) != "with_blow":      # HYPOTHESIS: its further payloads are for others, or for a later moment
 			break

@@ -225,6 +225,26 @@ Counted over the 35,340 groups that can be read: how often a field nobody named 
 
 Check: `check_effect_fields.gd`. Not seen in a window.
 
+## What a blow shows
+
+`viewer/hit_looks.gd`, drawn by `state_looks.gd`; rule `fight.hit_looks`. Besides what its power names (E8), a blow shows blood, bones or sparks on the one struck, and its body flashes.
+
+**From the records.**
+- `GlobalData.ptDefaultHitEffectData[0]`: a group for each of seven kinds of damage in `arNormalHitEffectGroups`, `arDirectionalHitEffectGroups`, `arDOTEffectGroups`, `arDOTApplicationEffectGroups`. An actor's own `ptEffectData[0]` (1,043) stands in its place whole: where it names nothing, nothing is shown.
+- The payload: `ePayloadDefaultHitEffectType` (of 6,229: 2 on 5,785, 1 on 232, 0 on 212), `snoNormalHitEffectGroup` (262), `snoTargetImpactEffectGroup` (467), `flHitFlashDurationScalar` (not 1 on 61), `snoItemTypeMainHandEffectsOverride` (about 50), `eForcedDamageType`.
+- The groups choose by the body (`nEffectWeightMethod` 12, `arTopology`), the striker's weapon (18, `arWeaponItemTypes`: an axe slashes, a bow pierces) and the body's variant (21).
+- `flHitFlashMultiplier` of the body: how strong a flash marked `fIsCombatHitFlash` is. `dwMaxSystems` of a particle: how many of it at once.
+
+**HYPOTHESIS.** Type 0 is the normal group, 1 none, 2 the directional one. The hardpoint 2051394495, in none of the bodies looked at, is the place struck, and its X axis the way of the blow. A power's own normal group stands in the normal one's place.
+
+**OURS.** The place struck is the breast, else the middle, else `fight.hit_height` (1 m) over the feet: the client is told it by the server. It lasts `fight.impact_seen`. All of it stays within `fight.state_looks_most` bodies at once; those that show only a blow give way first.
+
+**Who.** Foes, the hero, followers, mercenaries and those he calls. Damage over time is no blow: it shows the groups for damage over time as long as it lasts.
+
+**Not done.** `flHitFlashPower`; `snoShieldBlockEffectGroup` (empty in the globals and in all 1,043 own records); `snoMonsterRarityEffectGroup` (what it is for is shown by "Champions, elites" below); `nHardpointIndexForRope` (2 on three actors, else -1), `fNeverPlayGethitJitter` (115), `fDoesntCauseCriticalBloodEffect` (0 everywhere). The killing blow shows nothing of this: a dead body is skipped. Not seen in a window.
+
+Check: `check_hit_looks.tscn`.
+
 ## Champions, elites and dropped things
 
 - `TriggerEventConstantFlash`: a light round the body's edges for as long as the effect lasts (`rgbaColorAdd`, `flConstantFlashIntensity`, `flFresnelPower`, `flFresnelSlope`). In the aura groups of champions (2486963, blue) and elites (2484966, yellow) it is the one event of ten that is not muted. How the power and the slope shape it is a HYPOTHESIS.

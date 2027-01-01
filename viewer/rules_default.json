@@ -218,6 +218,8 @@
 	"hud.stagger_bar": {"value": true, "text": "Ekran: pasek ogłuszenia pod życiem bossa."},
 	"fight.cast_summon_ring": {"value": 3.0, "min": 0, "max": 15, "step": 0.5, "text": "Potwory: do ilu metrów od przyzywającego stają przyzwani."},
 	"fight.impact_seen": {"value": 1.0, "min": 0.1, "max": 10, "step": 0.1, "text": "Walka: ile sekund trwa efekt trafienia na trafionym (grupa efektów z rekordu mocy)."},
+	"fight.hit_looks": {"value": true, "text": "Walka: czy na trafionym widać krew, kości, iskry i błysk, które gra daje każdemu ciosowi według rodzaju obrażeń, budowy ciała i broni (rekord globalny i rekord trafionego)."},
+	"fight.hit_height": {"value": 1.0, "min": 0, "max": 5, "step": 0.1, "text": "Walka: ile metrów nad stopami wypada trafienie na ciele bez punktu piersi (miejsce ciosu podaje serwer gry)."},
 	"fight.cc_by_power": {"value": true, "text": "Potwory: rekord mocy mówi, przy których stanach kontroli potwór może jej użyć, które zrzuca i które go wtedy nie chwytają. Wyłączone: ogłuszony nie robi nic."},
 	"fight.cast_looks": {"value": true, "text": "Walka: czy widać efekty ciosów i umiejętności z rekordów (grupa efektów klipu, mocy i trafienia)."},
 	"fight.enter_keys": {"value": "Summoned_Special, Summoned_Animating_Magical, Summoned_Animating_Ground, Summoned_Animating_FadeIdle", "text": "Potwory: którym klipem wchodzi przyzwany; pierwszy z listy, jaki ma (rekordy nie mówią, którego używa przyzwanie)."},

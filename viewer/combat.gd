@@ -43,6 +43,7 @@ const States = preload("res://viewer/states.gd")
 const StateLooks = preload("res://viewer/state_looks.gd")
 const MonsterCasts = preload("res://viewer/monster_casts.gd")
 const MonsterWays = preload("res://viewer/monster_ways.gd")
+const HitLooks = preload("res://viewer/hit_looks.gd")
 const MonsterTraits = preload("res://viewer/monster_traits.gd")
 const BoxWay = preload("res://viewer/box_way.gd")
 const ClipPhases = preload("res://viewer/clip_phases.gd")
@@ -338,7 +339,7 @@ func _first_of(actor: int, use: Dictionary, weapon_classes: Array) -> void:
 			continue
 		var one := _with_clip(actor, stats.power_use(actor, int(pw), int(use.rank)), weapon_classes)
 		if not one.is_empty() and is_equal_approx(float(one.scalar), float(use.scalar)):
-			for k in ["anim", "anim_set", "weapon_classes", "hit_at", "recover", "cancel", "clip_length", "swing_effect", "cast_shows", "alternates", "permutations", "phased", "impact", "impact_objects"]:
+			for k in ["anim", "anim_set", "weapon_classes", "hit_at", "recover", "cancel", "clip_length", "swing_effect", "cast_shows", "alternates", "permutations", "phased", "impact", "hit", "impact_objects"]:
 				if one.has(k):
 					use[k] = one[k]
 			return
@@ -824,7 +825,7 @@ func monster(actor: int, ally := false) -> Dictionary:
 					"scalar": float(share), "reach": float(reach) if reach != null else 0.0, "start": float(start) if start != null else 0.0,
 					"damage_type": int(p.get("eDamageType", 0)), "anim": anim, "hit_at": t.hit_at, "recover": t.recover,
 					"faces_within": MonsterWays.faces_within(p), "windows": MonsterWays.windows(p, float(t.get("fps", 0.0))), "firm": int(p.get("bCannotBeInterruptedDuring", 0)) != 0, "keeps": MonsterWays.keeps_of(p), "hero_only": int(p.get("bCastTargetPlayersOnly", 0)) != 0,
-					"enraged": "enraged" in MonsterCasts.words(name), "lays": _attack_lays(p, first), "later": _later_payloads(p, first, t.hits), "clip_length": t.length, "impact": MonsterCasts.impact_of(pl[first]), "controls": States.words_of(p, _cast_value.bind(p)),
+					"enraged": "enraged" in MonsterCasts.words(name), "lays": _attack_lays(p, first), "later": _later_payloads(p, first, t.hits), "clip_length": t.length, "impact": MonsterCasts.impact_of(pl[first]), "hit": HitLooks.of_payload(pl[first]), "controls": States.words_of(p, _cast_value.bind(p)),
 					"shows": MonsterCasts.shows_of(p, t.steps if not (t.get("steps", []) as Array).is_empty() else [{"at": 0.0, "seconds": t.length, "effect": t.effect}], float(t.length)),
 					"missile": Missiles.of_power(self, power, String(storage.sno_info(actor).get("name", "")), int(p.get("eDamageType", 0)))})
 				if not ally and Rules.flag("fight.clip_chance", true):
@@ -920,7 +921,7 @@ func _later_payloads(p: Dictionary, first: int, hits: Array) -> Array:
 		if nth >= hits.size():
 			break
 		var type := int(pl[i].get("eForcedDamageType", -1))
-		out.append({"after": float(hits[nth]) - float(hits[0]), "scalar": float(v), "damage_type": type if type >= 0 else int(p.get("eDamageType", 0)), "lays": _attack_lays(p, i), "impact": MonsterCasts.impact_of(pl[i])})
+		out.append({"after": float(hits[nth]) - float(hits[0]), "scalar": float(v), "damage_type": type if type >= 0 else int(p.get("eDamageType", 0)), "lays": _attack_lays(p, i), "impact": MonsterCasts.impact_of(pl[i]), "hit": HitLooks.of_payload(pl[i])})
 	return out
 
 
@@ -1552,6 +1553,7 @@ func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 	_tell("hit", basic, state, a)
 	if a.has("fight"):      # (only one who fights has the time of it counted)
 		MonsterCasts.impact(a, int(basic.get("impact", -1)))
+		HitLooks.put(a, basic, from, (a.node as Node3D).position, held_type())
 	guard.event(self, "hit", basic)
 	summons.mimics(self, a, basic, damage)
 	zones.struck(self, a, basic)
@@ -1580,6 +1582,11 @@ func lands(a: Dictionary, use: Dictionary, share: Dictionary, from: Vector3, tim
 	return deals(a, how, damage, from, by, not share.has("dot"))
 
 
+## The item type of the weapon the hero strikes with (items.gd), 0 for none.
+func held_type() -> int:
+	return int((stats.held[0] as Dictionary).get("type", 0)) if not stats.held.is_empty() else 0
+
+
 func deals(a: Dictionary, how: Dictionary, damage: float, from: Vector3, by := {}, winces := true) -> float:
 	if damage <= 0.0 or a.get("dead", false):
 		return 0.0
@@ -1588,6 +1595,7 @@ func deals(a: Dictionary, how: Dictionary, damage: float, from: Vector3, by := {
 	ambient.hurt(a, casts.through(a, damage), int(how.get("damage_type", 0)), from)
 	if winces and a.has("fight"):
 		MonsterCasts.impact(a, int(how.get("impact", -1)))
+		HitLooks.put(a, how, from, (a.node as Node3D).position)
 	if a.get("dead", false):
 		_tell("kill", how, state_with(a), a)
 		_died(a)
@@ -1763,13 +1771,15 @@ func _fighters_in(list: Array) -> Array:
 
 func _look(dt: float) -> void:
 	var bodies := []
+	var struck_only := []      # those who show a blow and nothing else come last: only so many bodies are shown at once (fight.state_looks_most)
 	if hero is Node3D and (on_hero.has("states") or on_hero.has("shows")):
 		bodies.append([on_hero, hero, -1, true, float(hero.radius) if "radius" in hero else 0.45])
 	for a in fighters():
 		if (a.has("states") or a.has("shows")) and not a.get("dead", false):
 			if a.has("states") and States.stunned(a) and not (a.has("fight") and a.fight.state == "swing"):
 				_stand(a)
-			bodies.append([a, a.node, int(a.get("actor", -1)), false, float(a.get("radius", 0.45))])
+			(bodies if a.has("states") or (a.shows as Dictionary).values().any(func(s): return not s.has("flash")) else struck_only).append([a, a.node, int(a.get("actor", -1)), false, float(a.get("radius", 0.45))])
+	bodies.append_array(struck_only)
 	for a in _allies_out:
 		if a.has("shows") and is_instance_valid(a.get("node")) and not bodies.any(func(b): return is_same(b[0], a)):
 			bodies.append([a, a.node, int(a.get("actor", -1)), false, float(a.get("radius", 0.45))])
@@ -1799,12 +1809,16 @@ func _expect() -> void:
 				looks.expect(["fx%d@0" % int(stats.fight_numbers.hit_effect)], int(ambient._view().play_actor), true)
 			if int((one as Dictionary).get("impact", -1)) > 0:
 				mine["fx%d@0" % int(one.impact)] = true
+			for s in HitLooks.names(one, held_type()):
+				mine[s] = true
 			looks.expect(swing_names(one), int(ambient._view().play_actor) if ambient.has_method("_view") and ambient._view() != null and "play_actor" in ambient._view() else -1, true)
 	var view: Node = ambient._view() if ambient.has_method("_view") else null
 	var asked := {}
 	for a in _allies_out:
 		for at in a.ally.blows:
 			_expect_missile(at)
+			for s in HitLooks.names(at):
+				mine[s] = true
 	for a in ambient.actors:
 		var actor := int(a.get("actor", -1))
 		if a.has("traits") and not a.get("dead", false):
@@ -1826,6 +1840,11 @@ func _expect() -> void:
 		for at in monster(actor).get("attacks", []):
 			_expect_missile(at)
 			looks.expect((at.get("shows", []) as Array).map(func(e): return e.name), actor, false)
+			var hits := HitLooks.names(at)
+			for o in _allies_out:
+				looks.expect(hits, int(o.get("actor", -1)), false)
+			if view != null and "play_actor" in view:
+				looks.expect(hits, int(view.play_actor), true)
 			if view != null and "play_actor" in view:
 				looks.expect([at].map(func(k): return "fx%d@0" % int(k.get("impact", -1))) if int(at.get("impact", -1)) > 0 else [], int(view.play_actor), true)
 		if view != null and "play_actor" in view:
@@ -2618,6 +2637,8 @@ func _land(a: Dictionary, blow: Dictionary, aim: Vector3, hero_at: Vector3, hero
 		else:      # OURS: he bears it. No record read says what life one who goes with the hero has, nor what becomes of him
 			print("combat: %d strikes %d, who goes with the hero, with %s" % [int(a.get("actor", -1)), int(foe.get("actor", -1)), String(blow.name)])
 			a["struck_ally_with"] = blow
+			MonsterCasts.impact(foe, int(blow.get("impact", -1)))
+			HitLooks.put(foe, blow, (a.node as Node3D).position, (foe.node as Node3D).position)
 			ally_struck.emit(foe, a)
 
 
@@ -2933,6 +2954,8 @@ func _blow(a: Dictionary, atk: Dictionary) -> void:
 		float(hero.get("life")) if "life" in hero else -1.0, float(hero.get("life_max")) if "life_max" in hero else -1.0])
 	_tell("hurt", {"damage_type": int(atk.get("damage_type", 0)), "part": minf(had, damage) / maxf(1.0, float(hero.get("life_max")) if "life_max" in hero else 1.0)}, state, a)
 	MonsterCasts.impact(on_hero, int(atk.get("impact", -1)))
+	if damage > 0.0 or godmode() != GOD_OFF:
+		HitLooks.put(on_hero, atk, (a.node as Node3D).position, (hero as Node3D).position if hero is Node3D else Vector3.INF)
 	_calm = 0.0
 	MonsterCasts.impact(on_hero, int(stats.fight_numbers.get("hit_effect", -1)))      # (the globals' snoLocalPlayerHitEffect, at every blow)
 	var hits: Dictionary = (atk.get("missile", {}) as Dictionary).get("hits", {})

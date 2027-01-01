@@ -24,7 +24,7 @@ What decides in the game are AI behaviours (group 3) and AI states (group 4). Th
 | teleport, blink | 360 | `SF_0` (the ghost's 20), `unk_b1f0f4e` | `evades` with a `jump`: gone and back elsewhere when struck |
 | evade, roll | 306 | its clip; the side is in the name | `evades`: aside when struck |
 | "enraged" powers | 144 | a blow of their own | drawn only below `fight.enraged_below` of its life |
-| disperse, `Reposition`, flee, tether, burrow | 156, 32, 33, 13 | names only | not done: no clip or no numbers |
+| disperse, `Reposition`, flee, tether, burrow | 156, 32, 33, 13 | names only; the few with formulas (`Urivar_RunAway` 6 and 0.15, `CMP_Skov_Cosmic_Curator_Miniboss_RunAway` 2.5, 5, 15, 8) do not say what the numbers are | not done: no clip, or no number of known meaning |
 | aggro (a start) | 65 | its clip | `notice`: as it sees the hero |
 
 Of the 2816 foes that strike, `check_behaviours.gd` with "all" counts those who do it here: turning at their own speed 2808, taunt 2024, going round 1671 (1440 facing), stepping back 1610, a running table of their own 521, charge 244, evade 215, teleport 204, enraged blow 111, notice 17; a turning window in a blow 2366; clips drawn by chance 232.
@@ -65,7 +65,7 @@ No rule of ours in `rules_default.json` had a record's value that was not alread
 |---|---|
 | `szArchetypeName`, `flSpeedWalking`, `flSpeedRunning`, `flSpeedSprinting`, `flSpeedStrafing`, `tFacingData` (all three), `gbidDefaultDynamicMovementData`, `gbidInCombatDynamicMovementData` | used |
 | of the row: `tDynamicFacingTolerances`, `tDynamicTurnSpeeds`, `tDynamicRunSpeeds`, `tDynamicSprintDistances`, `flDynamicSprintSpeed`, `flDynamicSprintTurnSpeed` | used |
-| of the row: `flDynamicAccelerationSpeed`, `flDynamicDecelerationSpeed`, `flDynamicDecelerationDistance` | not done: a foe is at full speed at once |
+| of the row: `flDynamicAccelerationSpeed`, `flDynamicDecelerationSpeed`, `flDynamicDecelerationDistance` | not done: a foe is at full speed at once. The 163 rows do not tell the unit: 0 to 15, 0 to 7, -1 to 8; as m/s² the commonest 0.5 would take 10 s and more to a run, as seconds 15 on a running goblin makes no sense |
 | `flSlowTiltSpeed`, `flFastTiltSpeed`, `flFastTiltAngleThreshold`, `flMaxTiltAngle`, `eTiltType`, `eTiltTypeOnDeath` | not done: the body's lean on a slope, no matter of the fight |
 | `eComplexity` (103), `unk_b291cd3`, `unk_62bcffa`, `unk_301c43c`, `dwFlags`, `unk_904bb00`, `unk_28c7e7c`, `unk_63732a6`, `unk_38d1c6b`, `unk_c86d0b9` | unknown |
 

@@ -1027,6 +1027,9 @@ func _use(what: Dictionary, type: int) -> Dictionary:
 
 func _hits(c, b: Dictionary, what: Dictionary, share: Dictionary, foe: Dictionary) -> float:
 	var use := _use(what, int(share.type))
+	var blow = b.a.get("blows_he_has", {}).get(int(what.power)) if b.a != null else null
+	if blow is Dictionary:      # (what his blow shows on the one struck)
+		use.merge({"impact": blow.get("impact", -1), "hit": blow.get("hit", {})})
 	var from: Vector3 = (b.a.node as Node3D).position if b.a != null and is_instance_valid(b.a.get("node")) else (c.hero as Node3D).position
 	var times := _times(c, b)
 	if float(share.get("crit", 0.0)) > 0.0 and c.rng.randf() < float(share.crit):

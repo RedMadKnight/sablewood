@@ -15,6 +15,7 @@ extends RefCounted
 
 const DungeonAffixes = preload("res://viewer/dungeon_affixes.gd")
 const Rules = preload("res://viewer/rules.gd")
+const HitLooks = preload("res://viewer/hit_looks.gd")
 const Controls = preload("res://viewer/controls.gd")
 const Reading = preload("res://viewer/reading.gd")
 const Globals = preload("res://viewer/globals.gd")
@@ -1280,6 +1281,7 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 		for k in ["snoTargetImpactEffectGroup", "snoNormalHitEffectGroup"]:
 			if pl.get(k) is Dictionary and int(out.impact) <= 0:
 				out.impact = int(pl[k].get("sno", -1))
+		out["hit"] = HitLooks.of_payload(pl)
 		out.class_scalar = int(pl.get("eClassBaseDamageScalar", 0))
 		var dv = value.call(pl, "tDamageVariance")
 		if dv != null:
@@ -1675,7 +1677,7 @@ func _payloads_of(p: Dictionary, ids: Array, rank: int) -> Array:
 					for g in ["snoTargetImpactEffectGroup", "snoNormalHitEffectGroup"]:
 						if impact <= 0 and pl.get(g) is Dictionary:
 							impact = int(pl[g].get("sno", -1))
-					out.append({"scalar": scalar, "class_scalar": int(pl.get("eClassBaseDamageScalar", 0)), "damage_type": kind if kind >= 0 else damage_type_of(p), "impact": impact})
+					out.append({"scalar": scalar, "class_scalar": int(pl.get("eClassBaseDamageScalar", 0)), "damage_type": kind if kind >= 0 else damage_type_of(p), "impact": impact, "hit": HitLooks.of_payload(pl)})
 	return out
 
 
