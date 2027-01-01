@@ -16,12 +16,19 @@ engine's own rules (`viewer/rules_default.json`) can also be changed in the runn
 
 It is work in progress. What runs today:
 
-- the menu: a hero made or chosen, options, 14 text languages (speech in the installed one);
-- the prologue's world, streamed round the hero: terrain, props, weather, sound and music, people
-  with their talks, and the first quests up to the first dungeon;
-- the hero's walking, basic attacks and skills, monsters that fight back, experience and loot;
-- the bag, worn things, tooltips with affix texts, shops, crafters and the chest;
+- the menu: a hero made or chosen, options, key and pad bindings, 14 text languages (speech in the
+  installed one);
+- the worlds and dungeons of the campaign, streamed round the hero: terrain, props, weather, sound
+  and music, people with their talks, cutscenes;
+- more than seventy quests of the campaign, gone through on foot by a bot that looks for faults;
+- the hero's attacks and skills, monsters, elites and bosses that fight back, companions,
+  experience and loot;
+- the bag, worn things, tooltips with affix texts, shops, crafters, the chest, the paragon board;
+- achievements, renown, tutorials and collections;
 - saving and loading, on this machine only.
+
+**[docs/15_supported.md](docs/15_supported.md)** lists what works, what works in part and what is
+missing, with how much of the game's files and fields is used so far.
 
 What the game leaves to its servers is played by simple rules of our own, kept in
 `viewer/rules_default.json` and changeable in the running game. Much is still missing or only
