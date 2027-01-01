@@ -6,13 +6,15 @@ extends RefCounted
 # QuestPhase.dwFlags: 2 marks the phase a quest starts in, 4 those it ends in. Checked on the 211 quests of all
 # chains: each has exactly one with 2, and one with 4 can be reached from it; in 82 of them the phase with 2 is not
 # the first in the array.
+# snoSubzone, unk_ae5705a, unk_38d32f4, unk_87e63cb, unk_2feafdd: which lands are private and which public (game_kind.gd).
 
 const GROUP := 96
 const CAMPAIGN := 1       # eQuestChainType
 const STARTS := 2         # QuestPhase.dwFlags
 const ENDS := 4
 
-static var _chains := {}   # chain -> {steps, after, type}; read once
+static var _chains := {}   # chain -> {steps, after, type, zone, shuts, frees}; read once
+static var _before := {}   # chain -> {the chains done before it, near and far}
 
 
 static func _sno(v) -> int:
@@ -36,8 +38,32 @@ static func read(storage) -> Dictionary:
 			if r is Dictionary and r.get("arSteps") is Array:
 				_chains[int(e.id)] = {"name": String(e.get("name", "")), "type": int(r.get("eQuestChainType", 0)),
 					"steps": (r.arSteps as Array).map(func(s): return _sno(s.get("snoQuest"))),
-					"after": (r.get("arRequiredCompletedQuestChains", []) as Array).map(func(c): return _sno(c))}
+					"after": (r.get("arRequiredCompletedQuestChains", []) as Array).map(func(c): return _sno(c)),
+					"zone": _sno(r.get("snoSubzone")),
+					"shuts": _lands(r, "unk_ae5705a", "unk_38d32f4"), "frees": _lands(r, "unk_87e63cb", "unk_2feafdd")}
 	return _chains
+
+
+# The subzones a chain's field lists, with its own one where the flag says so.
+static func _lands(r: Dictionary, field: String, own: String) -> Array:
+	var out := (r.get(field) as Array).map(func(z): return _sno(z)) if r.get(field) is Array else []
+	if int(r.get(own, 0) if r.get(own) != null else 0) != 0 and not (_sno(r.get("snoSubzone")) in out):
+		out.append(_sno(r.get("snoSubzone")))
+	return out.filter(func(z): return z > 0)
+
+
+## Whether chain `c` begins only once chain `first` is done, by its arRequiredCompletedQuestChains and theirs.
+static func comes_after(c: int, first: int) -> bool:
+	if not _before.has(c):
+		var all := {}
+		var look: Array = (_chains[c].after as Array).duplicate() if _chains.has(c) else []
+		while not look.is_empty():
+			var a: int = look.pop_back()
+			if not all.has(a):
+				all[a] = true
+				look.append_array(_chains[a].after if _chains.has(a) else [])
+		_before[c] = all
+	return _before[c].has(first)
 
 
 ## The chains begun, for the conditions (QuestChainSubcondition.eState): chain -> [1 under way or 2 done, -1]. Of the

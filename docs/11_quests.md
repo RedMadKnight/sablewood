@@ -345,7 +345,7 @@ A `QuestChainDefinition` has:
 - `eQuestChainType` (1: 72 chains, 2: 22);
 - `arRequiredCompletedQuestChains` (76 links in 70 chains): the chain graph;
 - `snoSubzone`, `vecMarkerLocation`, `vecFlipLocation`, `dwPortalPortToDestination` (88 chains have −1);
-- two unnamed SNO arrays (`unk_87e63cb`, 110 entries; `unk_ae5705a`, 132), not yet resolved.
+- two unnamed arrays of subzones (`unk_87e63cb`, 110 entries; `unk_ae5705a`, 132) and two flags (`unk_2feafdd`, `unk_38d32f4`): which lands the chain makes public at its end and private at its beginning (`11_conditions.md`, "A private and a public game").
 
 **The campaign's order.** Type 1 chains are the campaign's, type 2 the strongholds'. Following `arRequiredCompletedQuestChains` gives one order: the prologue (7 quests), Kyovashad, then three acts in any order (Fractured Peaks, Dry Steppes, Scosglen), which all have to be done before `Conv_Kehj1`, and from there a single line through the rest of the campaign and both expansions. `viewer/quest_chains.gd` follows it; which of the three acts comes first is the player's choice in the game, and the lowest id in ours.
 

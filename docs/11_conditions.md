@@ -77,6 +77,27 @@ Root nodes: `AnyLogic` 4,813, `AllLogic` 2,602, `AtLeastLogic` 10, `NotLogic` 1,
 
 **The season (`SeasonSubcondition`).** `snoSeason` names a record of group 137 (`SeasonDefinition`: `Eternal` 1342418, then one for each season); `eComparisonOp` is 0 in all 283 uses, 81 of them negated. Which season is on is the server's. OURS: the rule `vendors.season` names it by its record, `Eternal`, for the craftsmen's recipes and for what stands in the world alike.
 
+**A private and a public game (`PrivateGameSubcondition`, `PublicGameSubcondition`).** 511 conditions ask for one of them, most often 520300 `Campaign_Private` and 516117 `Campaign_Public`; 76 subzones list layers under such conditions, 50 of them both kinds, the two states of one place (Kichuk in its enemies' hands and won, Caldeum besieged and lived in). The quest chains (group 96) say which land is which. HYPOTHESIS, from what the fields hold:
+
+| Field of `QuestChainDefinition` | Meaning |
+|---|---|
+| `snoSubzone` | the chain's own land |
+| `unk_ae5705a` | lands that are private from when the chain can begin (its `arRequiredCompletedQuestChains` are done) |
+| `unk_38d32f4` | 1: so is its own (18 chains, all of the expansions: they go back to lands the campaign was done with) |
+| `unk_87e63cb` | lands that are public from its end on |
+| `unk_2feafdd` | 1: so is its own; all strongholds have it but one |
+
+The three acts that may run side by side each hold the lands of the later ones and each let them go: a land is public once no chain that has begun holds it, but for those that a chain done after it let go. What speaks for it: with that rule, and the acts in hundreds of orders, no land a chain lets go is left private at the campaign's end, and no campaign quest names a layer for a private game in a land that is public while it runs.
+
+`SubzoneDefinition.bAlwaysPrivate` goes before it: 6 of 730 subzones have it (`Hell_CityoftheDamned`, `MERC_Hideout` and four that no campaign quest plays in), and they are never public. The subzones' `dwFlags` do not tell (0 on 64 of the 76).
+
+`viewer/game_kind.gd` has the rule; `prologue.gd` `_progress` puts `"public"` into the progress, so that the core (`QuestProgress::open_to_all`), what is asked ahead for the next phases, and `quest_conditions.gd` have one answer. It goes by the land the hero is in. When it turns, the conditions are asked again and the walk grid is laid anew where a way opened or shut.
+
+- *No flicker at a border.* Some 260 level areas are listed by more than one subzone, those at the borders between them. The hero is in the land he came from until he stands in none of its areas. A land that no chain names and none of whose layers asks (`Frac_Taiga_E`) turns nothing: the game stays what it was in the land before.
+- OURS: a chain's own land is private while it is under way, whatever the others say (only `Hawe_Zarbinzet` needs it). A land no chain lets go stays private (15 of the 76: `Step_South`, `Step_Central`, `Scos_High_Forest`, `Hawe_Crossway`, `Naha_SevenStones` and others), so `QST_Step_NoDeedUnpunished`'s layer in `Step_Central` never stands.
+- OURS (rule `quests.strongholds_won`): a stronghold counts as won from the start. By the records it is private until its one quest is done, and those quests cannot be played yet. Kichuk's private layer 1587899 shuts the road from Nahantu to Hawezar with wagons (`eNavBehavior` 3) and two invisible bodies between them (`UberKit_ServerProp_Collision_Cube_Invisible`, 1), on purpose: with it the walk grid has no way from (39, 511) to (-92, 467), nor among the scenes within 120 m. No quest of the campaign names a layer for a private game in a stronghold.
+- The rule `quests.public_game` switched off: every land stays private for ever, as it was before.
+
 **What one who plays the campaign alone never has about him.** OURS: the answer to these is no, and yes where the node is negated: `ActiveSubzoneModifier` (an event over a part of the world: `UberSubzone_Inactive` 1305844, `SME_All_Inactive` 1752319), `CommunityModifier`, `KeyedDungeonIsActive`, `KeyedDungeonType`, `DungeonAffix`, `PlayerPlayingChallengerRift`, `LocalCoopPlayer`, `PlayerIsInLocalCoop`, `PTR`, `Blizzcon`, `AlwaysFalse` (`condition_never` in `condition.cpp`, `NEVER` in `quest_conditions.gd`).
 
 With both, 47 of the 7,476 conditions answer otherwise than before, 18 of them on 36 marker sets, each from no to yes: the people of eleven towns who stand while no event is on (1305844), those of Kyovashad (1501086), of Yelesna (2338918), Cerrigar (2284778, 2321467) and Zarbinzet (2638952).
