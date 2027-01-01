@@ -1485,7 +1485,8 @@ func _take_way(r: Dictionary, q: Dictionary) -> void:
 	path_i = 1
 	_over = r.get("crossings", [])
 	if q.get("far", false):
-		print("hero: the target %s lies in a chunk not read yet; %d points towards it" % [q.to, path.size()])
+		print("hero: the target %s lies in a chunk not read yet; %d points towards it, for %s%s" % [q.to, path.size(), (q.targets[0] as Vector3).snapped(Vector3.ONE * 0.1),
+			"" if r.get("reached", true) else ", but only to %s" % (path[-1] if not path.is_empty() else position)])
 		return
 	var target: Vector3 = r.target
 	_way_to = target
@@ -2244,14 +2245,16 @@ func observe_anew(o: Dictionary) -> void:
 const LAG_LEAP := 3.0        # ours, m in one frame: he was put there
 var _lag_at := Vector2.INF
 var _lag_was := Vector2.INF
+var _lag_frame := -1         # (its own: _follow has set _followed by now, and may be called more than once a frame)
 func _lagging(own: Vector3) -> Vector3:
 	var most := float(observed.get("lag", 0.0)) * Rules.num("play.camera_lag", 1.0)
 	var at := Vector2(own.x, own.y)
 	if most <= 0.0 or _lag_at == Vector2.INF or at.distance_to(_lag_was) > LAG_LEAP:
 		_lag_at = at
-	elif _followed != Engine.get_process_frames():
+	elif _lag_frame != Engine.get_process_frames():
 		_lag_at = at + ((_lag_at - at) * exp(-float(observed.follow) * get_process_delta_time())).limit_length(most)
 	_lag_was = at
+	_lag_frame = Engine.get_process_frames()
 	return Vector3(_lag_at.x, _lag_at.y, own.z)
 
 

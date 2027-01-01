@@ -13,6 +13,8 @@ class Lens extends Camera3D:
 	var distance := 20.0
 	var yaw := 0.3
 	var pitch := -0.9
+	func _apply() -> void:
+		pass
 
 var _bad := 0
 
@@ -137,9 +139,10 @@ func _run() -> void:
 	h._lagging(Vector3.ZERO)
 	for i in 60:
 		await process_frame
-		h._followed = Engine.get_process_frames() - 1
 		x += 0.1
-		most = maxf(most, x - h._lagging(Vector3(x, 0, 2)).x)
+		h.position = Vector3(x, 0, 2)
+		h._follow()      # (as in play: this sets _followed before it asks for the lag)
+		most = maxf(most, x - h._lagging(h.position).x)
 	ok(most > 0.3 and most < 0.6601, "he runs, it comes %.2f m behind" % most)
 	ok(h._lagging(Vector3(500, 0, 0)).x == 500.0, "put elsewhere, it is there at once")
 
