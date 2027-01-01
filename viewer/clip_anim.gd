@@ -3,6 +3,7 @@
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
+const AnimTree = preload("res://viewer/anim_tree.gd")
 
 # Marks of what is kept on disk (game.gd kept_as) by all who read clips and the keys of an actor's clips:
 const CLIP_FORM := "3"      # raised when SwStorage.animation_clip gives a clip another way
@@ -47,6 +48,8 @@ static func build_for(clip: Dictionary, skel_path: NodePath, bones: Dictionary, 
 
 # How long the clip `name` takes to come in over the one that plays (docs/08 M8): AnimPermutation.dwBlendTime of the one that
 # comes. HYPOTHESIS: a flBlendOutOverrideTime over 0 of the one that goes stands before it. `other`: where the record is not known.
+# HYPOTHESIS: between standing and the gaits, and back to them from a power or a blow taken, the actor's animation tree says it
+# (anim_tree.gd, the player's "tree"): those clips stand in it by themselves, a power's is put into it.
 static func blend(player: AnimationPlayer, name: String, other: float) -> float:
 	if not Rules.flag("anim.blend_by_files", true) or not player.has_animation(name):
 		return other
@@ -55,6 +58,10 @@ static func blend(player: AnimationPlayer, name: String, other: float) -> float:
 		var goes: Vector2 = player.get_animation(now).get_meta("blend", Vector2(-1, -1))
 		if goes.y > 0.0:
 			return goes.y
+		if player.has_meta("tree") and Rules.flag("anim.blend_by_tree", true):
+			var told := AnimTree.seconds(player.get_meta("tree"), now, name)
+			if told >= 0.0:
+				return told
 	var comes: Vector2 = player.get_animation(name).get_meta("blend", Vector2(-1, -1))
 	return comes.x if comes.x >= 0.0 else other
 

@@ -16,6 +16,7 @@ const Globals = preload("res://viewer/globals.gd")
 const PoseFollowerScript = preload("res://viewer/pose_follower.gd")
 const OneSkeleton = preload("res://viewer/one_skeleton.gd")
 const ClothModifierScript = preload("res://viewer/cloth_modifier.gd")
+const IgcMat = preload("res://viewer/igc_materials.gd")
 const Near = preload("res://viewer/near.gd")
 const CollisionFlags = preload("res://viewer/collision_flags.gd")
 const Feet = preload("res://viewer/feet.gd")
@@ -111,6 +112,8 @@ func add(items: Array) -> Dictionary:
 		if skel == null and clips.has("death") and not (clips.get("break_glb", PackedByteArray()) as PackedByteArray).is_empty():
 			a["breaks"] = clips
 			a["corpse"] = clips.get("corpse", {})   # combat.gd _died: its pieces lie, then fade
+		if skel == null and clips.has("worn"):
+			IgcMat.wear(node, clips.worn)
 		if skel != null:
 			# M17: a generated NPC's parts follow its base skeleton
 			var worn: Array = clips.get("parts_cloth", [])
@@ -125,6 +128,8 @@ func add(items: Array) -> Dictionary:
 				if thing != null and clips.has("ally"):      # one who is no foe draws it for a fight (followers.gd)
 					thing.visible = false
 					(a.get_or_add("weapons", []) as Array).append(thing)
+			if clips.has("worn"):
+				IgcMat.wear(node, clips.worn)
 			if clips.has("gaits"):
 				a["gaits"] = clips.gaits
 			if clips.has("ally"):
@@ -141,6 +146,8 @@ func add(items: Array) -> Dictionary:
 			if clips.has("open"):
 				a["passes"] = float((clips.open as Dictionary).get("passes", 0.0))
 			player.add_animation_library("", lib)
+			if clips.has("tree"):
+				player.set_meta("tree", clips.tree)      # clip_anim.gd blend
 			if lib.has_animation("idle"):
 				player.play("idle")
 				player.seek(randf() * lib.get_animation("idle").length, true)

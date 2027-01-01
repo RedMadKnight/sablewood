@@ -808,8 +808,7 @@ func _update_cloth() -> void:
 		var sno := tunings[look] if look < tunings.size() else (tunings[0] if tunings.size() > 0 else -1)
 		if sno > 0:
 			var rec = JSON.parse_string(Game.storage.record_json(sno))
-			if rec is Dictionary and rec.has("tClothTuning"):
-				tuning = rec.tClothTuning
+			tuning = ClothModifierScript.tuning_of(rec)
 		var m = ClothModifierScript.new()
 		m.setup(c, skeleton, tuning)
 		skeleton.add_child(m)

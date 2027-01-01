@@ -65,7 +65,7 @@ As of 2027-01-01:
 |---|---|---|---|
 | Kinds of records | 81 | 133 | 60.9 % |
 | Records read in play | 144,376 | 886,443 | 16.3 % |
-| Fields named in the code | 2,104 | 4,417 | 47.6 % |
+| Fields named in the code | 2,115 | 4,417 | 47.9 % |
 
 By kind:
 
@@ -78,7 +78,7 @@ By kind:
 | 7 | Animation2D | 10 | - | 2 | 2 |
 | 8 | AnimSet | 12,137 | 1,502 | 2 | 2 |
 | 9 | Appearance | 69,177 | 19,671 | 13 | 5 |
-| 11 | Cloth | 17,327 | 133 | 11 | 2 |
+| 11 | Cloth | 17,327 | 133 | 11 | 5 |
 | 12 | Conversation | 8,443 | 308 | 56 | 50 |
 | 14 | EffectGroup | 35,471 | 2,635 | 307 | 219 |
 | 15 | Encounter | 1,161 | 21 | 1 | 1 |
@@ -92,12 +92,12 @@ By kind:
 | 24 | MarkerSet | 69,437 | 11,593 | 122 | 81 |
 | 26 | Observer | 166 | 11 | 39 | 18 |
 | 27 | Particle | 47,289 | 1,293 | 117 | 75 |
-| 28 | Physics | 272 | 18 | 15 | 6 |
+| 28 | Physics | 272 | 18 | 15 | 10 |
 | 29 | Power | 10,321 | 1,167 | 166 | 91 |
 | 31 | Quest | 3,750 | 43 | 118 | 90 |
 | 32 | Rope | 976 | 7 | 92 | 85 |
 | 33 | Scene | 4,044 | 737 | 17 | 14 |
-| 36 | ShaderMap | 1,447 | 388 | 5 | 1 |
+| 36 | ShaderMap | 1,447 | 388 | 5 | 2 |
 | 37 | Shader | 3,638 | 349 | 7 | 1 |
 | 38 | Shake | 210 | 19 | 7 | 7 |
 | 39 | SkillKit | 22 | 5 | 9 | 6 |
@@ -116,7 +116,7 @@ By kind:
 | 60 | Reverb | 36 | 14 | 3 | 3 |
 | 62 | Music | 622 | 79 | 4 | 4 |
 | 63 | Tutorial | 209 | 209 | 10 | 10 |
-| 67 | AnimTree | 90 | - | 18 | 9 |
+| 67 | AnimTree | 90 | - | 18 | 12 |
 | 68 | Vibration | 9 | - | 9 | 9 |
 | 71 | wWiseSoundBank | 33,093 | 2,100 | 12 | 10 |
 | 72 | Speaker | 1,692 | - | 1 | 0 |

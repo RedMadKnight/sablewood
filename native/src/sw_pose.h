@@ -34,6 +34,10 @@ public:
 	// space). `fresh`: the particles begin at their skinned places. Returns how many times one was pushed out.
 	int cloth_step(godot::Skeleton3D *skeleton, double dt, const godot::Vector3 &gravity, double drag, int iterations, double stiffness,
 			double tracking, const godot::PackedFloat32Array &extra, bool fresh);
+	// By the record's own terms (docs/07 A10d, cloth_modifier.gd terms()) from now on; an empty one: as without.
+	bool cloth_tune(const godot::Dictionary &terms, const godot::PackedInt32Array &plane_bones);
+	// The air about it in the next steps: how it moves (m/s, skeleton space) and how fast it lifts a cloth that stands across it.
+	void cloth_air(const godot::Vector3 &wind, double lift) { wind_ = wind, lift_ = lift; }
 	godot::PackedVector3Array cloth_particles() const;
 	int cloth_capsules() const { return int(caps_.size()); }
 	// All pieces' milliseconds since it was last asked: the places taken from the bones, the solving, the bones set.
@@ -45,16 +49,34 @@ protected:
 private:
 	struct Capsule {
 		godot::Vector3 a, b;
-		double r1 = 0, r2 = 0;
+		double r1 = 0, r2 = 0, rub = 0;
+	};
+	struct Plane {
+		int bone = -1;
+		godot::Transform3D at;
+		double rub = 0;
+		godot::Vector3 p, n, went;
 	};
 	struct CapsuleOnBone {
 		int bone = -1;
 		godot::Transform3D at;
-		double height = 0, r1 = 0, r2 = 0;
+		double height = 0, r1 = 0, r2 = 0, rub = 0;
 	};
 	const godot::Transform3D &pose(godot::Skeleton3D *s, int bone);
 	godot::Vector3 skinned(godot::Skeleton3D *s, size_t v);
 	void place_followers(godot::Skeleton3D *s);
+	void lifts(double dt);
+	void rub(size_t v, godot::Vector3 &p, const godot::Vector3 &n, const godot::Vector3 &went, double most) const;
+
+	// the record's terms (cloth_tune)
+	bool tuned_ = false, shapes_ = true;
+	double share_[4] = {1, 1, 1, 1}, attach_ = 1, stretch_ = 1e9, bone_tracking_ = 0, ratio_ = 0, skin_share_ = 0, rubs_ = 1, lift_ = 0;
+	std::vector<double> hertz_, skin_far_, anim_;      // by particle
+	std::vector<int> kinds_, triangles_;
+	std::vector<Plane> planes_;
+	std::vector<Capsule> caps_were_;
+	std::vector<godot::Vector3> skin_, skin_was_, out_, lifted_, normal_;
+	godot::Vector3 wind_;
 
 	std::vector<godot::Vector3> bind_, pos_, prev_;
 	std::vector<double> inv_mass_, weights_, lengths_, tether_;

@@ -49,6 +49,7 @@ const A_KNOT := 2888878652
 const ALL_KNOTS := 283867573
 const MSG_BEGUN := 4000
 const GRAVITY := 9.81
+const Ragdoll = preload("res://viewer/ragdoll.gd")      # what a PhysicsDefinition says
 const OVER_LENGTH := ["pathColorOverLength", "pathAlphaOverLength", "pathAlpha2OverLength", "pathColorIntensityOverLength", "pathDistortionFactorOverLength",
 	"pathWidthOverLength"]
 const CURVES := OVER_LENGTH + ["pathColorOverTime", "pathAlpha", "pathAlpha2OverTime", "pathColorIntensityOverTime", "pathDistortionFactorOverTime", "pathWidthOverTime",
@@ -299,12 +300,17 @@ func _hang(a: Vector3, b: Vector3, n: int, dt: float) -> PackedVector3Array:
 		_was = _hung.duplicate()
 	var each := maxf(0.001, float(_d.rec.get("flLength", 1.0)) * _long / (n - 1))
 	var t := minf(dt, 1.0 / 20.0)
-	var fall := Vector3(0, 0, -GRAVITY * float(_d.physics.get("flGravityMultiplier", 1.0))) * t * t
+	# its PhysicsDefinition, as the bodies' (ragdoll.gd): whether it falls, its damping, the air; nMaxIterations 8 on ropes of
+	# the game's (3 on a body): HYPOTHESIS: the rounds of its solver, so ours go by it
+	var phys: Dictionary = Ragdoll.terms_of(_d.physics)
+	var fall := Vector3(0, 0, -GRAVITY * float(phys.gravity))
+	var wind: Vector3 = global_basis.orthonormalized().inverse() * Ragdoll.Cloth.blows if is_inside_tree() else Vector3.ZERO
+	var slows: float = Rules.num("effects.rope_drag", 1.5) + float(phys.linear_damp)
 	for k in range(1, n - 1):
-		var went := (_hung[k] - _was[k]) * maxf(0.0, 1.0 - Rules.num("effects.rope_drag", 1.5) * t)
+		var went := (_hung[k] - _was[k]) * maxf(0.0, 1.0 - slows * t)
 		_was[k] = _hung[k]
-		_hung[k] += went + fall
-	for i in clampi(Rules.whole("effects.rope_rounds", 12), 1, 60):
+		_hung[k] += went + (fall + Ragdoll.pull(phys, went / maxf(t, 0.001), wind, Vector3(0, 0, 1), t)) * t * t
+	for i in clampi(roundi(Rules.whole("effects.rope_rounds", 12) * (float(phys.rounds) / 8.0 if int(phys.rounds) > 0 else 1.0)), 1, 60):
 		_hung[0] = a
 		_hung[n - 1] = b
 		for k in n - 1:

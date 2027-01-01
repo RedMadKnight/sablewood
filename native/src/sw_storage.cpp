@@ -1011,10 +1011,27 @@ Dictionary SwStorage::model_info(int id) {
 				cd["bone"] = k.bone;
 				cd["position"] = vec(k.local.p[0], k.local.p[1], k.local.p[2]);
 				cd["rotation"] = quat(k.local.q);
-				cd["radius1"] = k.radius1, cd["radius2"] = k.radius2, cd["height"] = k.height;
+				cd["radius1"] = k.radius1, cd["radius2"] = k.radius2, cd["height"] = k.height, cd["friction"] = k.friction;
 				caps.push_back(cd);
 			}
 			e["capsules"] = caps;
+			Array planes;
+			for (auto &k : c.planes) {
+				Dictionary pd;
+				pd["bone"] = k.bone, pd["friction"] = k.friction;
+				pd["position"] = vec(k.local.p[0], k.local.p[1], k.local.p[2]);
+				pd["rotation"] = quat(k.local.q);
+				planes.push_back(pd);
+			}
+			e["planes"] = planes;
+			PackedInt32Array kinds, levels, tris;
+			PackedFloat32Array blend, anim;
+			for (uint8_t x : c.kinds) kinds.push_back(x);
+			for (int32_t x : c.levels) levels.push_back(x);
+			for (uint32_t x : c.triangles) tris.push_back(int32_t(x));
+			for (float x : c.blend) blend.push_back(x);
+			for (float x : c.anim) anim.push_back(x);
+			e["kinds"] = kinds, e["levels"] = levels, e["triangles"] = tris, e["blend"] = blend, e["anim"] = anim;
 			cloth.push_back(e);
 		}
 		d["cloth"] = cloth;

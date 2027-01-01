@@ -113,7 +113,13 @@ struct Hardpoint {
 struct ClothCapsule {
 	int32_t bone = -1;
 	Transform local;  // relative to the bone
-	float radius1 = 0, radius2 = 0, height = 0;
+	float radius1 = 0, radius2 = 0, height = 0, friction = 0;
+};
+// A10d. A plane on a bone: the cloth stays on the side its local Z points to (the ground under a skirt).
+struct ClothPlane {
+	int32_t bone = -1;
+	Transform local;
+	float friction = 0;
 };
 struct Cloth {
 	std::string name;
@@ -129,8 +135,13 @@ struct Cloth {
 	std::vector<float> tether;      // per vertex: the path length to the root along parents
 	std::vector<uint32_t> constraints;  // pairs of vertices
 	std::vector<float> lengths;         // per constraint
+	std::vector<uint8_t> kinds;         // per constraint: 0 warp, 1 weft, 2 shear, 3 bend (ptWarpClusters...)
+	std::vector<int32_t> levels;        // per vertex: steps to its kinematic root (ptLevels)
+	std::vector<float> blend;           // per vertex: ptBlendWeights, how much the spring to the animation has of it
+	std::vector<float> anim;            // per vertex: ptAnimBlendFractions, the animation's share of where it is
 	std::vector<uint32_t> triangles;
 	std::vector<ClothCapsule> capsules;
+	std::vector<ClothPlane> planes;
 };
 
 struct Appearance {

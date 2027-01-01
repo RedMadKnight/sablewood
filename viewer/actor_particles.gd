@@ -600,6 +600,9 @@ func _move(b: Dictionary, dt: float) -> void:
 		var pull: Vector3 = _now(b, "pathMotionWorldAcc", zero)
 		if d.type == DEBRIS and pull.length() < 0.001:
 			pull = Vector3(0, 0, -FALL * float((d.model as Model).physics.get("gravity", 1.0)))
+		if d.type == DEBRIS:      # the air's hold on it, by its physics record
+			var turned: Basis = (at if d.rides else b.base).basis.orthonormalized()
+			pull += Ragdoll.pull((d.model as Model).physics, turned * (b.v as Vector3), _wind(), Vector3(0, 0, 1), dt)
 		b.v += ((_now(b, "pathMotionRelativeCartesianAcc", zero) as Vector3) + inwards * pull) * dt
 	var step: Vector3 = b.v * dt
 	if c.has("pathMotionRelativeCartesianVel"):
@@ -628,8 +631,16 @@ func _move(b: Dictionary, dt: float) -> void:
 		_land(b, inwards)
 
 
-# OURS: debris ends on a flat floor, after the bounces of its physics record.
+# The weather's wind in the world's axes.
+func _wind() -> Vector3:
+	var over := get_parent() as Node3D
+	return over.global_basis.orthonormalized().inverse() * Ragdoll.Cloth.blows if over != null and over.is_inside_tree() else Vector3.ZERO
+
+
+# OURS: debris ends on a flat floor, after the bounces of its physics record (one that meets nothing has none).
 func _land(b: Dictionary, inwards: Basis) -> void:
+	if not (d.model as Model).physics.get("floor", true):
+		return
 	var from: Transform3D = at if d.rides else b.base
 	var here := from * (b.pos as Vector3)
 	var low: float = float(_ground) + minf(0.5, (d.model as Model).low * b.size * from.basis.x.length())
