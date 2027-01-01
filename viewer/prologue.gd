@@ -76,6 +76,7 @@ var skills = null   # skills.gd: the skills learned and the bar, the save part "
 var vendors = null
 var shop = null
 var progress = null   # player_progress.gd
+var mercenaries = null   # mercenary_play.gd
 var _vendors_ready := false      # the shops' reading ahead is done (vendors.warm, vendors.prime)
 var _shops_wanted := false       # a person of service came near once: that reading may begin
 var _crafters_wanted := false    # a craftsman came near once: his part (recipes, panels) may be read too
@@ -858,6 +859,10 @@ func _opening() -> void:
 	progress = load("res://viewer/player_progress.gd").new()
 	add_child(progress)
 	progress.setup(self)
+	if mercenaries == null or not is_instance_valid(mercenaries):
+		mercenaries = load("res://viewer/mercenary_play.gd").new()
+		add_child(mercenaries)
+		mercenaries.setup(self)
 	# The loading picture stays over the bar's, the talks' and the panels' building (seconds in one
 	# frame) and goes two frames after it: a frame that follows a long one is told the whole of
 	# that time, and the menu's fade of its own loading screen (world_shown) would be over in it.

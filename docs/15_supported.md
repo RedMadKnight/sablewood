@@ -19,7 +19,8 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Summoned companions, curses, places of harm, Resolve, Ferocity, Fortify, Overpower | works | |
 | Monsters: blows, thrown powers, missiles, stagger, flight, deaths and falling bodies | partly | the critical blows of foes; camps and events have no edge of their own |
 | Champions and elites: size, light, special traits | partly | 38 of 49 traits act in the fight, the others have only their name and picture |
-| Followers who fight at the hero's side | works | mercenaries are not in |
+| Followers who fight at the hero's side | works | |
+| Mercenaries: one hired, one as a reinforcement, skills, rapport | partly | their panel, the barter, the caches; not yet seen in a window |
 | Loot: things and gold on the ground, beams, names, pick-up | works | |
 | Items: affixes, aspects, gems, runes, sets, paragon board, glyphs | partly | |
 | Vendors, crafters, the chest | works | |
