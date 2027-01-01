@@ -6968,7 +6968,7 @@ func spawn_groups(sets: Array, groups: Array, done := Callable(), waves := false
 
 
 ## Every spawner of marker set `ms`, standing at `at`, puts out its first lot, but those of whom one stands already (Neyrelle
-## goes with the hero, and the Harbinger's set has a spawner of hers).
+## goes with the hero, and the Harbinger's set has a spawner of hers). `done`: Callable(entries {actor, position...}).
 func put_spawned(ms: int, at: Transform3D, done: Callable) -> void:
 	Game.run_soon(self, func():
 		var found := []
@@ -6982,9 +6982,9 @@ func put_spawned(ms: int, at: Transform3D, done: Callable) -> void:
 					items.append_array(_a_lot(sp, maxi(1, int(_in_range(sp.quantity, true))), 0, there))
 			print("scenes: marker set %d: %d of its %d spawners put out theirs" % [ms, items.size(), (found as Array).size()])
 			if items.is_empty():
-				done.call()
+				done.call(there)
 			else:
-				_place_soon(items, func(_out): done.call()))
+				_place_soon(items, func(out): done.call(out + there)))
 
 
 var spawn_phase := -1      # the quest's phase; the spawners at work for another one stop

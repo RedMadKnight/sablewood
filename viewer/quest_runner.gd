@@ -855,6 +855,8 @@ func _find_target(uid: int, led_to) -> void:
 	if target == Vector3.INF and not _outer_target:
 		target = _talker_place(uid)
 		if target == Vector3.INF:
+			target = _boss_place(uid)
+		if target == Vector3.INF:
 			target = _group_place(uid)
 		if target == Vector3.INF:
 			target = _unplaced_area_place(uid)
@@ -2512,6 +2514,36 @@ var waves_need := 1      # the most kills one callback of the phase counts of th
 signal groups_wanted(groups: Array, waves: bool)   # an actor group a phase waits for, nobody of it stands: its spawners put it out
 
 var _spared := {}      # actors put down to be beaten, not killed: they go when their phase is over
+# The level areas whose boss (BOSS_BEATEN) the phase still waits for.
+func _boss_areas(uid: int) -> Array:
+	var out := []
+	for cs in phases.get(uid, {}).get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var mm: Dictionary = cb.get("tScriptMessageMap", {})
+			if int(mm.get("eEventType", -1)) != BOSS_BEATEN or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
+				continue
+			for f in mm.get("arEventFilters", []):
+				for pf in f.get("pMessageFilter", []):
+					if pf is Dictionary and _sno(pf.get("snoLevelArea")) > 0:
+						out.append(_sno(pf.snoLevelArea))
+	return out
+
+
+var _boss_at := {}      # level area -> where its boss, whom no layer places, came out
+## The boss asked for by boss_wanted came out at `at`: a phase that waits for its fall leads there.
+func boss_stands(area: int, at: Vector3) -> void:
+	_boss_at[area] = at
+	if phases.has(current) and target == Vector3.INF and _boss_place(current) != Vector3.INF:
+		_find_target(current, _led_now)
+
+
+func _boss_place(uid: int) -> Vector3:
+	for area in _boss_areas(uid):
+		if _boss_at.has(area):
+			return _boss_at[area]
+	return Vector3.INF
+
+
 # A phase waits for the boss of the area the hero is in (BOSS_BEATEN) and none stands: he is asked for, once.
 signal boss_wanted(area: int)
 func _want_boss(uid: int, cb: Dictionary, amb) -> void:
@@ -2985,6 +3017,12 @@ func area_changed(left: Array, entered: Array, areas_of := Callable()) -> void:
 			areas_now.append(int(a))
 		_post(50, {"level_area": int(a)})
 		_post(FIGHT_AREA, {"level_area": int(a)})
+	# he comes to the boss's room after the phase has asked for its foes
+	if is_inside_tree() and _boss_areas(current).any(func(a): return a in entered):
+		var uid := current
+		get_tree().create_timer(STAND_IN).timeout.connect(func():
+			if uid == current and not _outer_target:
+				_want_monsters(uid))
 
 
 ## The small quest `small` stands at `at`, its own marker: a phase that waits for its end and names no marker leads there.

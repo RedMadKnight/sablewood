@@ -477,6 +477,16 @@ func _ranges() -> void:
 # Where a phase leads that names no place: to those of a group that is to fall, to where the phases after an area without a
 # volume lead, else to the last room; and a talk whose beginning and end are both waited for starts by itself.
 func _places() -> void:
+	var beaten := cb(92, [flt("AllowAny"), flt("LevelArea", {"snoLevelArea": {"sno": 7}})])
+	var b := await _play(Store.new(), quest([way([beaten], 1)]))
+	var asked := []
+	b[0].boss_wanted.connect(func(a): asked.append(a))
+	b[0].boss_stands(7, Vector3(20, 5, 0))
+	ok(b[0].target == Vector3(20, 5, 0), "a phase that waits for the fall of an area's boss leads to where he came out")
+	b[0].area_changed([], [7])
+	b[0]._want_monsters(b[0].current)
+	b[0]._want_monsters(b[0].current)
+	ok(asked == [7], "the boss of the area the hero is in is asked for, once: %s" % str(asked))
 	var group := flt("ActorGroup", {"gbidActorGroup": "0x0000000b"})
 	var small := quest([way([cb(41, [flt("Player"), flt("Quest", {"snoQuest": {"sno": 88}})])], 1)])
 	var s := await _play(Store.new(), small)

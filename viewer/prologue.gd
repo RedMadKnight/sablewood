@@ -4085,8 +4085,11 @@ func _on_boss_wanted(area: int) -> void:
 				return
 			print("prologue: the boss of area %d comes with marker set %d at %s" % [area, int(r.set), (r.xf as Transform3D).origin.snapped(Vector3.ONE * 0.1)])
 			_encounters.append([int(r.set), r.xf])
-			v.put_spawned(int(r.set), r.xf, func():
+			v.put_spawned(int(r.set), r.xf, func(out):
 				if is_instance_valid(who):
+					for e in out:
+						if int(v.combat.monster(int(e.get("actor", -1))).get("rarity", 0)) == Combat.Stats.RANK_BOSS:
+							who.boss_stands(area, e.position)
 					who.monster_placed()))
 
 
