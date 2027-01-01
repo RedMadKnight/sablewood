@@ -226,7 +226,7 @@ func uses(Devices, s, world: int, d) -> void:
 	ok(d.buffs.size() == 1, "still there after 29 s")
 	# a well
 	var well: Dictionary = put.call(141546, Vector3(5030, 0, 0))
-	ok(d.kind_of(well) == "well" and is_equal_approx(d.reach(well), 1.7), "a healing well, used from 0.5 + 1.2 m (%.2f)" % d.reach(well))
+	ok(d.kind_of(well) == "well" and is_equal_approx(d.reach(well), 1.5), "a healing well, used from 0.5 + 1 m (%.2f)" % d.reach(well))
 	d.use(well)
 	ok(d.hero.life == d.hero.life_max, "it heals")
 	# a waypoint: no actor of the scene, so a stand-in

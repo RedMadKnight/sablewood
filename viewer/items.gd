@@ -103,6 +103,7 @@ extends RefCounted
 
 const GameText = preload("res://viewer/game_text.gd")
 const Rules = preload("res://viewer/rules.gd")
+const Globals = preload("res://viewer/globals.gd")
 const Runes = preload("res://viewer/runes.gd")
 const CharmSets = preload("res://viewer/charm_sets.gd")
 const Gems = preload("res://viewer/gems.gd")
@@ -693,7 +694,7 @@ func _describe(d: Dictionary, r: Dictionary, t: Dictionary, level: int, power: i
 		var a := _record(_ref(ref))
 		if a.is_empty():
 			continue
-		var e := _affix_entry(a, "forced", power, rng)
+		var e := _affix_entry(a, "forced", power, rng, -1.0, _aspect_times(a, d))
 		if int(a.get("eMagicType", 0)) != 0 and aspect.is_empty():
 			e.kind = "aspect"
 			aspect = {"sno": e.sno, "name": e.name, "text": e.text, "markup": e.markup}
@@ -1240,7 +1241,8 @@ func imprint(instance: Dictionary, affix_sno: int, seed: int) -> bool:
 		return false
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([affix_sno, seed])
-	var e := _affix_entry(_record(affix_sno), "aspect", int(instance.get("power", 0)), rng)
+	var a := _record(affix_sno)
+	var e := _affix_entry(a, "aspect", int(instance.get("power", 0)), rng, -1.0, _aspect_times(a, instance))
 	var list: Array = []
 	for old in instance.get("affixes", []):
 		if String(old.kind) != "aspect":
@@ -1297,10 +1299,11 @@ func aspect_ranks(affix_sno: int, thing := {}, power := 0) -> Dictionary:
 	if power <= 0:
 		power = level_power(1)
 	var at := clampf(Rules.num("items.codex_roll", 0.0), 0.0, 1.0)
+	var times := _aspect_times(a, thing)
 	_rank_asked = 1
-	var lo := _affix_entry(a, "aspect", power, null, at)
+	var lo := _affix_entry(a, "aspect", power, null, at, times)
 	_rank_asked = top
-	var hi := _affix_entry(a, "aspect", power, null, at)
+	var hi := _affix_entry(a, "aspect", power, null, at, times)
 	_rank_asked = -1
 	var asks := false
 	for ia in a.get("ptItemAffixAttributes", []):
@@ -1467,7 +1470,20 @@ func _affix_key(a: Dictionary) -> String:
 # with the greatest nItemPowerRangeStart <= power gives tFormula (and tValueRange, its bounds);
 # with no gbidFormula the value is szAttributeFormula. min and max are the formula with its
 # random parts at their ends; value is the roll (rng) or the middle (no rng).
-func _affix_entry(a: Dictionary, kind: String, power: int, rng, at := -1.0) -> Dictionary:
+# How many times an aspect's numbers count on a thing: GlobalData.flLegendaryAffixTwoHandBonus 1 (twice) on a two-handed
+# weapon, flLegendaryAffixAmuletBonus 0.5 (half more) on an amulet. Of a legendary power alone (AffixDefinition.eMagicType
+# 1): a unique's stands on its own thing. HYPOTHESIS: of its rolled numbers, not of arStaticValues.
+func _aspect_times(a: Dictionary, thing: Dictionary) -> float:
+	if int(a.get("eMagicType", 0)) != 1:
+		return 1.0
+	if bool(thing.get("two_handed", false)):
+		return 1.0 + float(_content.get("flLegendaryAffixTwoHandBonus", 0.0))
+	if (thing.get("slots", []) as Array).has(SLOT_AMULET):
+		return 1.0 + float(_content.get("flLegendaryAffixAmuletBonus", 0.0))
+	return 1.0
+
+
+func _affix_entry(a: Dictionary, kind: String, power: int, rng, at := -1.0, times := 1.0) -> Dictionary:
 	var sno := int(a.sno)
 	var e := {"sno": sno, "kind": kind, "order": int(_order.get(sno, 1 << 20)), "key": _affix_key(a)}
 	e["name"] = _shown(storage.text(sno, "Name"))
@@ -1509,6 +1525,10 @@ func _affix_entry(a: Dictionary, kind: String, power: int, rng, at := -1.0) -> D
 				lo = clampf(lo, float(bounds[0]), float(bounds[1]))
 				hi = clampf(hi, float(bounds[0]), float(bounds[1]))
 				v = clampf(v, float(bounds[0]), float(bounds[1]))
+		if times != 1.0:
+			v = v * times if v != null else null
+			lo = lo * times if lo != null else null
+			hi = hi * times if hi != null else null
 		values.append(v)
 		lows.append(lo)
 		highs.append(hi)
@@ -3672,7 +3692,7 @@ func _saved_rolls(inst: Dictionary, rolls: Array, imprint: int) -> void:
 		var enchanted := kind == "enchanted"
 		if enchanted:
 			kind = "rolled"
-		var e := _affix_entry(a, kind, power, null)
+		var e := _affix_entry(a, kind, power, null, -1.0, _aspect_times(a, inst))
 		var saved = s.get("values")
 		if saved is Array and saved.size() == (e.values as Array).size():
 			var vals: Array = []

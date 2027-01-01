@@ -206,7 +206,7 @@ The check is `viewer/checks/check_recasts.gd`. Not seen in a window.
 - A skill's own: Dark Shroud ("up to {SF_0} protective shadows", resistance by the shadow, the reduction at the full number, one gone with each direct blow) and Grizzly Rage ("[5%] (max. [150%]) each time you take or deal damage"), read by the form of the sentence, not by the skill.
 - The upgrades of the tree: `Mod<n>_Description` belongs to `arMods[].dwModId` n and counts when it is bought. What it gives the hero is read as the skill's own text is; "Rend gains [x%] increased Cast Speed" is that skill's alone, always. A number that the payloads or the skill's own lines ask for already counts there (`Mod.<name>` in the formulas) and is left out.
 - HYPOTHESIS: a new stack begins the time of all anew; "grants Resolve" without a number is one; Fortify holds no more than the whole life; a barrier that takes all of a blow does not save the stack.
-- OURS: `fight.fortify_heals`, 5 % of life a second (the text says only "drained to heal you over time"). `fight.stacks` puts it all off.
+- How fast Fortify heals: `GlobalData.flFortifiedHealthDrainPerSecondMin` and `…Max` (`17_globals.md` G2). `fight.stacks` puts it all off.
 - NOT COUNTED: Shadowform, Volatility, Demonform; the least and the greatest number raised; Dark Shroud's shadows that give Energy instead, or burst; a bonus that wears off with each hit (Lightning Spear); sentences with Lucky Hit, "for each enemy", "3rd attack", a freeze, a block; what an upgrade does to a skill's shape, size or number of missiles, but for what the formulas hold.
 
 The check is `viewer/checks/check_stacks.gd`. Not seen in a window: the pictures over the bar with their numbers.

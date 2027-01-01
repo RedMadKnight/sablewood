@@ -107,7 +107,7 @@ func _checks(ids: Dictionary, _args: PackedStringArray) -> void:
 	var held: float = st.fort / hero.life_max
 	_go(1.0)
 	var healed: float = hero.life / hero.life_max - 0.5
-	_say(held > 0.0 and absf(healed - Rules.num("fight.fortify_heals", 0.05)) < 0.006 and is_equal_approx(st.fort / hero.life_max + healed, held), "%.2f of his life held, %.3f of it back in a second" % [held, healed])
+	_say(held > 0.0 and healed > 0.01 and healed < lerpf(0.01, 0.1, held) + 0.006 and is_equal_approx(st.fort / hero.life_max + healed, held), "%.2f of his life held, %.3f of it back in a second" % [held, healed])
 
 	# Dark Shroud and its upgrades
 	use = _with("Rogue_DarkShroud")

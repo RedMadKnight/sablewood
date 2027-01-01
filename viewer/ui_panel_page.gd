@@ -373,6 +373,12 @@ func _tree_records() -> Dictionary:
 	var fields := kit.raw_fields(TREE_TEMPLATE, TREE_HOST, SKILL_TREE_DIALOG)
 	_line_props(fields, out)
 	_zoom_props(fields, out)
+	# the class's tree names no sounds: those of the game's general tree (GenericSkillTree), whose are called "SkillTree"
+	# with nobody's name. HYPOTHESIS
+	if (out.SOUNDS as Dictionary).is_empty():
+		var of := {}
+		_zoom_props(kit.raw_fields(GENERIC_TREE_TEMPLATE, TREE_HOST, GENERIC_TREE_DIALOG), of)
+		out["SOUNDS"] = of.SOUNDS
 	# the hub's pictures: Gate's children Unlock_BG (an open tier), Lock_BG (a closed one),
 	# CategoryIcon (inset by its nLeft and nTop in the Gate) and LockIcon
 	for pair in [["Unlock_BG", "GATE_OPEN"], ["Lock_BG", "GATE_LOCKED"], ["CategoryIcon", "GATE_ICON"], ["LockIcon", "GATE_LOCK"]]:

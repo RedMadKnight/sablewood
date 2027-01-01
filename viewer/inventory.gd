@@ -67,6 +67,7 @@ signal socketed(instance: Dictionary, gem: Dictionary, put: bool)
 # 30 HorseArmor / CatArmor, 31 Trophy.
 # The slot names are ours; the first ten are items.gd's SLOT_* values.
 const Rules = preload("res://viewer/rules.gd")
+const Globals = preload("res://viewer/globals.gd")
 const Runes = preload("res://viewer/runes.gd")
 const BODY_SLOTS := {
 	7: "helm", 8: "chest", 16: "gloves", 17: "legs", 18: "boots",
@@ -593,8 +594,20 @@ func gold() -> int:
 	return int(currencies.get(CURRENCY_GOLD, 0))
 
 
+## The most of a currency he can hold: GlobalData.arCurrencyCaps, by the currency's number (gold 999,999,999,999; the gambler's
+## counter, 3, 25,000). 0: none is given (HYPOTHESIS: then there is no limit).
+func currency_cap(currency: int) -> int:
+	var caps: Array = Globals.list(storage, "arCurrencyCaps")
+	return int(caps[currency]) if currency >= 0 and currency < caps.size() else 0
+
+
 func add_currency(currency: int, amount: int) -> void:
-	currencies[currency] = maxi(0, int(currencies.get(currency, 0)) + amount)
+	var had := int(currencies.get(currency, 0))
+	var now := maxi(0, had + amount)
+	var most := currency_cap(currency)
+	if most > 0 and amount > 0 and now > most:
+		now = maxi(had, most)      # what an older save has above it stays his
+	currencies[currency] = now
 	currency_changed.emit(currency, int(currencies[currency]))
 	changed.emit()
 
