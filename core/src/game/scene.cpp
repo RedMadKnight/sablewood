@@ -397,8 +397,9 @@ struct EffectPart {
 	V3 position{0, 0, 0};
 	Q4 rotation{0, 0, 0, 1};
 	float scale = 1;
-	int32_t particle = -1;  // else a crowd, or a light
+	int32_t particle = -1;  // else a crowd, a fog, or a light
 	int32_t crowd = -1;
+	std::optional<SceneFogVolume> fog;
 	SceneLight light;
 };
 
@@ -464,6 +465,7 @@ bool light_from_instance(const Value *t, SceneLight &l) {
 	l.hotspot = first_float(st->find("pathHotspot"), 0);
 	l.exponent = first_float(st->find("pathLightFalloffExponent"), 0);
 	l.bias = first_float(st->find("pathFalloffBias"), 0);
+	if (auto v = st->find("flIntensityForFog"); v && v->kind == Value::Kind::Number) l.fog = float(v->num);
 	if (auto e = t->find("eAffectsGeometry")) l.affects = int32_t(e->as_int());
 	if (auto f = t->find("dwFlags")) l.by_day = (f->as_int() & LIGHT_BY_DAY) != 0;
 	auto number = [](const Value *v, float def) { return v && v->kind == Value::Kind::Number ? float(v->num) : def; };
@@ -487,9 +489,38 @@ bool light_from_instance(const Value *t, SceneLight &l) {
 	return true;
 }
 
+// W12: FogVolumeInstanceData
+bool fog_from_instance(const Value *t, SceneFogVolume &f) {
+	if (!t) return false;
+	auto number = [&](const char *name, float def) {
+		auto v = t->find(name);
+		return v && v->kind == Value::Kind::Number ? float(v->num) : def;
+	};
+	f.shape = int(number("eShape", 0)), f.hours = int(number("unk_56127ed", 0)), f.mask = number("bUseMask", 0) != 0;
+	if (auto v = t->find("dwFogFlags")) f.flags = v->as_int(0);
+	f.density = number("flDensity", f.density), f.height = number("flHeightScale", f.height), f.emissive = number("flEmissive", f.emissive);
+	f.noise = number("flNoiseScale", f.noise), f.noise_uv = number("flNoiseUVScale", f.noise_uv), f.noise_offset = number("flNoiseOffset", f.noise_offset);
+	f.scattering = number("flScatteringCoeff", f.scattering), f.absorption = number("flAbsorptionCoeff", f.absorption);
+	f.flow_speed = number("flFlowSpeed", f.flow_speed), f.flow_power = number("flFlowPower", f.flow_power);
+	f.inner = number("flInnerScale", f.inner), f.direct = number("flLightDirectIntensityScale", f.direct), f.wind = number("flWindSpeedFactor", f.wind);
+	f.unk_4d7c109 = number("unk_4d7c109", 1), f.unk_29ac45 = number("unk_29ac45", 1);
+	f.colors.clear();
+	if (auto p = t->find("pathHeightColor"))
+		if (auto n = p->find("ptArrayNodes"); n && n->is_array())
+			for (auto &k : n->items)
+				if (auto c = k.find("tValueMin"); c && c->is_array() && c->items.size() >= 3) {
+					auto at = k.find("tTime");
+					f.colors.push_back({at && at->kind == Value::Kind::Number ? float(at->num) : 0.0f, float(c->items[0].num) / 255.0f,
+										float(c->items[1].num) / 255.0f, float(c->items[2].num) / 255.0f});
+				}
+	return true;
+}
+
 }  // namespace
 
 namespace {
+const int32_t FOG_VOLUME_GROUP = 76;
+const int64_t MSG_MADE = 1000;   // dwMsgKey: as the thing is made
 const int32_t QUEST_GROUP = 31;
 const int START_GIZMO = 20, SPAWNER_GIZMO = 28, BREAKS_GIZMO = 48, CONTAINER_GIZMO = 23;   // eGizmoType
 const int64_t TRAVERSAL_GIZMO = 30;   // W6v: eGizmoType of a marker whose actor carries TraversalGizmoData
@@ -613,6 +644,12 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 						SceneLight l;
 						l.condition = enable;
 						if (light_of(b, m, l)) s.lights.push_back(l);
+					} else if (ty && ty->as_string() == "MarkerFogVolumeData") {
+						SceneFogVolume fg;   // W12
+						fg.condition = enable, fg.sno = sno_of(m.find("snoname"));
+						transform_of(m.find("transform"), fg.position, fg.rotation);
+						fg.scale = vec3(m.find("vecScale"), fg.scale);
+						if (fog_from_instance(b.find("tInstanceData"), fg)) s.fogs.push_back(std::move(fg));
 					} else if (ty && ty->as_string() == "MarkerFadeVolumeData") {
 						SceneFadeVolume fv;   // W10
 						transform_of(m.find("transform"), fv.position, fv.rotation);
@@ -874,6 +911,15 @@ void effect_events(const Value &evs, std::vector<EffectPart> &out, const std::fu
 			EffectPart p = base;
 			p.crowd = id;
 			out.push_back(p);
+		} else if (grp == FOG_VOLUME_GROUP) {   // W12
+			try {
+				auto fd = read(id);
+				EffectPart p = base;
+				SceneFogVolume f;
+				f.sno = id, f.scale = vec3(fd.find("vecScale"), f.scale);
+				if (fog_from_instance(fd.find("tInstanceData"), f)) p.fog = std::move(f), out.push_back(p);
+			} catch (const std::exception &) {
+			}
 		} else if (grp == LIGHT_GROUP) {
 			try {
 				auto ld = read(id);
@@ -891,8 +937,11 @@ void effect_events(const Value &evs, std::vector<EffectPart> &out, const std::fu
 // with a hundred values each, and as whole trees they took half of the second a tile's layout took.
 const std::unordered_set<std::string> LAYOUT_FIELDS = {
 	"aFOV", "aabbBounds", "aabbCollision", "arActorGroups", "arAnimSets", "arAtlasTextures", "arBakedLayers", "arBakedMaskTexturesInfo", "arClutter",
-	"arBakedSplineNodes", "arCustomizedMarkers", "arIndices", "arLayers", "arLines", "arPrefabCustomizations", "arSections", "arTexels", "dwFlags", "dwHash", "dwMarkerFlags", "dwWeight",
+	"arBakedSplineNodes", "arCustomizedMarkers", "arIndices", "arLayers", "arLines", "arPrefabCustomizations", "arSections", "arTexels", "dwFlags", "dwHash", "dwMarkerFlags", "dwMsgKey", "dwWeight",
 	"eAffectsGeometry", "eBehavior", "eCollisionShape", "eDRLGTileType", "eFadeMethod", "eFadeVolumeShape", "eFormat", "eGizmoType", "eNavBehavior",
+	"bUseMask", "dwFogFlags", "eShape", "flAbsorptionCoeff", "flDensity", "flEmissive", "flFlowPower", "flFlowSpeed", "flHeightScale", "flInnerScale", "flIntensityForFog",
+	"flLightDirectIntensityScale", "flNoiseOffset", "flNoiseScale", "flNoiseUVScale", "flScatteringCoeff", "flWindSpeedFactor", "pathHeightColor",
+	"unk_29ac45", "unk_4d7c109", "unk_56127ed",
 	"ptTriggerProximityGizmoData", "ptProxData", "flRadius", "wvOBB",
 	"flAngleThreshold", "nSortPriOffset",
 	"eTeamIndex", "eTraversalType", "eType", "fDoorOpen", "fGizmoStartsDisabled", "ptMarkerBaseGizmoData", "ptGizmoConditionData", "fIsTraversalExit", "flOperationRadius", "nMarkerID", "ptActorGizmoData", "ptMarkerLinks", "ptPropData",
@@ -1231,6 +1280,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 	std::map<int32_t, SceneMarker> actor_core;   // W3f: actor -> the marker of its prefab that stands for it
 	std::map<int32_t, int32_t> actor_prefab;     // actor -> snoPrefabAttachment, the marker set it wears
 	std::map<int32_t, std::vector<EffectPart>> effects;
+	std::map<int32_t, std::vector<EffectPart>> actor_fogs;   // W12: the fogs an actor is made with
 	auto baked_there = [&](const SceneInstance &x) {   // W3n
 		return std::any_of(s.instances.begin(), s.instances.end(), [&](const SceneInstance &o) {
 			return o.actor <= 0 && o.appearance == x.appearance && std::abs(o.position[0] - x.position[0]) < BAKED_NEAR &&
@@ -1284,6 +1334,11 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 						x.crowd = part.crowd, x.effect_group = m.sno, x.position = p, x.rotation = q, x.scale = sc[0];
 						x.condition = mcond;
 						s.crowds.push_back(x);
+					} else if (part.fog) {
+						SceneFogVolume x = *part.fog;
+						for (size_t i = 0; i < 3; ++i) x.scale[i] *= sc[i];
+						x.position = p, x.rotation = q, x.condition = mcond;
+						s.fogs.push_back(std::move(x));
 					} else {
 						SceneLight l = part.light;
 						l.position = p, l.rotation = q, l.condition = mcond;
@@ -1298,6 +1353,22 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 						if (auto got = get(ALONE, m.sno).value) {
 							const Value &ar = *got;
 							app = sno_of(ar.find("snoAppearance"));
+							// W12: a fire's or a flower's fog, by the actor's own events of the message 1000 (it is made)
+							if (auto ms = ar.find("ptMsgTriggeredEvents"); ms && ms->is_array())
+								for (auto &one : ms->items) {
+									auto key = one.find("dwMsgKey");
+									auto evs = one.find("ptTriggerEvent");
+									if (!key || key->as_int(-1) != MSG_MADE || !evs || !evs->is_array()) continue;
+									const bool any = std::any_of(evs->items.begin(), evs->items.end(), [](const Value &ev) {
+										auto sn = ev.find("snoname");
+										return sn && sn->is_object() && sn->find("group") && sn->find("group")->as_int(-1) == FOG_VOLUME_GROUP;
+									});
+									if (!any) continue;
+									std::vector<EffectPart> parts;
+									effect_events(*evs, parts, read);
+									for (auto &p : parts)
+										if (p.fog) actor_fogs[m.sno].push_back(std::move(p));
+								}
 							// W3c: dwFlags 0x01000000 marks an actor not drawn in play: trigger spheres,
 							// start locations, spawners, location gizmos, invisible collision (all 24
 							// such actors of the prologue's layers; measured, docs/10 M17)
@@ -1374,6 +1445,16 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				if (cond <= 0)
 					if (auto c = actor_cond.find(m.sno); c != actor_cond.end()) cond = c->second;
 				cond = condition_and(cond, m.set_condition);
+				if (auto fs = actor_fogs.find(m.sno); fs != actor_fogs.end())
+					for (auto &part : fs->second) {
+						SceneFogVolume x = *part.fog;
+						V3 p = part.position, sc{part.scale, part.scale, part.scale};
+						Q4 q = part.rotation;
+						g.apply(p, q, sc);
+						for (size_t i = 0; i < 3; ++i) x.scale[i] *= sc[i];
+						x.position = p, x.rotation = q, x.condition = cond;
+						s.fogs.push_back(std::move(x));
+					}
 				if (auto e = st.toc().by_id(m.sno); e && e->name == "MapSecret_Volume") s.secrets.push_back({g.p, g.q, g.s});
 				// W6r: one that carries an actor group is raised and taken away by a script of the server's (the barrier in the
 				// doorway of a boss's hall, DRLGKit_fxKit_harmless_barrierWall_*). OURS: it shuts no way, for no script of ours raises it.
@@ -1471,6 +1552,12 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 					g.apply(y.position, y.rotation, y.scale);
 					y.layer = m.layer;
 					s.fade_volumes.push_back(y);
+				}
+				for (auto &x : sub.fogs) {   // W12
+					SceneFogVolume y = x;
+					g.apply(y.position, y.rotation, y.scale);
+					y.condition = condition_and(y.condition, mcond);
+					s.fogs.push_back(std::move(y));
 				}
 				for (auto &x : sub.lights) {
 					SceneLight y = x;

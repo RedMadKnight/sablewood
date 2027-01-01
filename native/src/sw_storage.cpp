@@ -1444,6 +1444,7 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 			e["exponent"] = l.exponent;
 			e["bias"] = l.bias;
 			e["affects"] = l.affects;
+			if (l.fog != 1) e["fog"] = l.fog;
 			if (!l.intensities.empty() || !l.colors.empty()) {   // W7b: only of a light that changes
 				e["by_day"] = l.by_day;
 				e["period"] = l.period;
@@ -1486,6 +1487,25 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 			crowds.push_back(e);
 		}
 		d["crowds"] = crowds;
+		Array fogs;   // W12
+		for (auto &f : sc.fogs) {
+			Dictionary e;
+			e["position"] = Vector3(f.position[0], f.position[1], f.position[2]);
+			e["rotation"] = Quaternion(f.rotation[0], f.rotation[1], f.rotation[2], f.rotation[3]);
+			e["half"] = Vector3(f.scale[0], f.scale[1], f.scale[2]);
+			e["sno"] = f.sno, e["condition"] = f.condition, e["shape"] = f.shape, e["hours"] = f.hours, e["flags"] = f.flags, e["mask"] = f.mask;
+			e["density"] = f.density, e["height"] = f.height, e["emissive"] = f.emissive;
+			e["noise"] = f.noise, e["noise_uv"] = f.noise_uv, e["noise_offset"] = f.noise_offset;
+			e["scattering"] = f.scattering, e["absorption"] = f.absorption;
+			e["flow_speed"] = f.flow_speed, e["flow_power"] = f.flow_power, e["inner"] = f.inner, e["direct"] = f.direct, e["wind"] = f.wind;
+			e["unk_4d7c109"] = f.unk_4d7c109, e["unk_29ac45"] = f.unk_29ac45;
+			PackedFloat32Array ts;
+			PackedColorArray cs;
+			for (auto &k : f.colors) ts.push_back(k[0]), cs.push_back(Color(k[1], k[2], k[3]));
+			e["color_times"] = ts, e["colors"] = cs;
+			fogs.push_back(e);
+		}
+		d["fogs"] = fogs;
 		d["effect_groups"] = int64_t(sc.effect_groups);
 	} catch (const std::exception &e) {
 		error_ = S(e.what());
