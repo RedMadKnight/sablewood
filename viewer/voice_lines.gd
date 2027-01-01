@@ -35,9 +35,9 @@
 #   f32 the most a bus is ducked (dB), u32 count, then per entry {u32 the bus ducked, f32 dB,
 #   i32 fade-out ms, i32 fade-in ms, u8 curve, u8 property}. Read on the game's bank: a bus under
 #   "Dialog" (347966094) ducks "Music" by -6 dB, 1000 ms down, 2000 ms back.
-#   HYPOTHESIS: a conversation's voice plays on a bus under "Dialog" (the speech banks carry no
-#   HIRC to say which), so every duck of "Music" by "Dialog" or a bus below it applies; of
-#   several, the deepest.
+#   Which bus a line plays on its sound says (talk_sound.gd): under a talk and chatter no bus has
+#   such a list, under a voice out of nowhere "Dialog" has. Every bus's own list is in "by_bus".
+#   For a voice whose sound is not known: the deepest duck of "Music" by "Dialog" or a bus below it.
 extends Node
 
 const BANKS := 71                # the sound banks' group
@@ -46,6 +46,7 @@ const INIT_NAME := "Init"        # Wwise's fixed name of the init bank
 const T_BUS := 8                 # HIRC object type: a bus (the Init bank holds 144 of them)
 const DUCK_BYTES := 18           # one duck entry
 const Rules = preload("res://viewer/rules.gd")
+const TalkSound = preload("res://viewer/talk_sound.gd")     # how loud a line is, how far it is heard
 # Ours (rule sound.voice_db):
 var VOICE_DB: float:
 	get: return Rules.num("sound.voice_db", 0.0)
@@ -81,7 +82,7 @@ static func fnv1(name: String) -> int:
 # lines in the greeting) only the cases `keeps` says yes to are kept ("part": true); a sample's
 # place is counted over all of them. `record`: the conversation's, when it is read already.
 static func index(p_storage, conv: int, record = null, keeps := Callable()) -> Dictionary:
-	var out := {"bank": -1, "nodes": {}, "lines": {}, "lengths": {}, "by_class": {}}
+	var out := {"bank": -1, "nodes": {}, "lines": {}, "lengths": {}, "by_class": {}, "kind": -1, "journal": false}
 	var name := String(p_storage.sno_info(conv).get("name", ""))
 	if name == "":
 		return out
@@ -91,6 +92,8 @@ static func index(p_storage, conv: int, record = null, keeps := Callable()) -> D
 			break
 	var c = record if record != null else JSON.parse_string(p_storage.record_json(conv))
 	if c is Dictionary:
+		out.kind = int(c.get("eConvType", -1))
+		out.journal = int(c.get("bJournalVO", 0)) != 0
 		_walk(c.get("arRootNodes", []), out.nodes, [0])
 		var kept := []
 		for n in c.get("arRootNodes", []):
@@ -331,9 +334,10 @@ static func _walk(list, out: Dictionary, idx: Array) -> void:
 
 
 # How the music gives way under a voice: {"db", "out" (s), "in" (s), "by" (the ducking bus),
-# "found"}; found false when the Init bank has no such duck.
+# "found"}; found false when the Init bank has no such duck. And for talk_sound.gd: "parent" (each bus's), "by_bus" (the buses that
+# duck the music: {db, out, in}), "bodies" (each bus's bytes).
 static func duck(p_storage) -> Dictionary:
-	var out := {"db": 0.0, "out": 0.0, "in": 0.0, "by": 0, "found": false}
+	var out := {"db": 0.0, "out": 0.0, "in": 0.0, "by": 0, "found": false, "parent": {}, "by_bus": {}, "bodies": {}}
 	var init := -1
 	for x in p_storage.toc_entries(BANKS):
 		if String(x.name) == INIT_NAME:
@@ -349,6 +353,7 @@ static func duck(p_storage) -> Dictionary:
 			parent[int(b.tName.get("uID", 0))] = int(b.tParent.get("uID", 0)) if b.get("tParent") is Dictionary else 0
 	var music := fnv1("music")
 	var dialog := fnv1("dialog")
+	out.parent = parent
 	var at = c.get("ptInitBank")
 	if not (at is Dictionary) or not parent.has(music) or not parent.has(dialog):
 		return out
@@ -376,8 +381,13 @@ static func duck(p_storage) -> Dictionary:
 						if not parent.has(up) or up == 0:
 							break
 						up = int(parent[up])
-					if under:
-						_ducks_in(bytes, q + 9, q + 5 + len, id, parent, music, out)
+					var own := {"db": 0.0, "out": 0.0, "in": 0.0, "by": 0, "found": false}
+					_ducks_in(bytes, q + 9, q + 5 + len, id, parent, music, own)
+					out.bodies[id] = bytes.slice(q + 9, q + 5 + len)
+					if own.found:
+						out.by_bus[id] = {"db": own.db, "out": own.out, "in": own.in}
+						if under and (not bool(out.found) or float(own.db) < float(out.db)):
+							out.merge(own, true)
 				q += 5 + len
 		p += 8 + size
 	return out
@@ -425,6 +435,17 @@ func speaking() -> bool:
 	return _player != null and _player.playing
 
 
+# The line that is said: its sound (talk_sound.gd facts()), who says it and who hears it.
+var sound := {}
+var _by = null                   # Node3D, or null: from nowhere
+var _ear = null
+func _loud() -> void:
+	var db := VOICE_DB + float(sound.get("db", 0.0))
+	if is_instance_valid(_by) and is_instance_valid(_ear) and Rules.flag("sound.voice_fades", true):
+		db += linear_to_db(maxf(TalkSound.loudness(sound.get("curve", []), (_by as Node3D).position.distance_to((_ear as Node3D).position)), 0.0001))
+	_player.volume_db = db
+
+
 func stop() -> void:
 	_asked += 1
 	_want = []
@@ -432,8 +453,9 @@ func stop() -> void:
 		_player.stop()
 
 
-# The line of this node of the conversation is said (read on the worker, played when it is there).
-func say(conv: int, node: int) -> void:
+# The line of this node of the conversation is said (read on the worker, played when it is there). `by`: who says it, `ear`: who
+# hears it (both Node3D): how loud it is goes by how far they are from each other.
+func say(conv: int, node: int, by = null, ear = null) -> void:
 	if storage == null or conv <= 0:
 		return
 	_want = []
@@ -486,22 +508,29 @@ func say(conv: int, node: int) -> void:
 				if best >= 0:
 					place = best
 					stream = AudioStreamOggVorbis.load_from_buffer(st.speech_ogg(int(ix.bank), best))
-		return [ix, place, stream]
+		var own := TalkSound._sno(ln.get("snoSoundOverride")) if ln is Dictionary else -1
+		return [ix, place, stream, TalkSound.facts(st, TalkSound.of_line(st, own, int(ix.get("kind", -1)), bool(ix.get("journal", false))))]
 	var done := func(r):
 		keep(conv, r[0])
 		if report:
 			print("voice: conversation %d node %d: %s" % [conv, node, "no voice bank of its name" if int(r[0].bank) <= 0 else ("sample %d of bank %d%s" % [int(r[1]), int(r[0].bank),
 				", %.1f s" % (r[2] as AudioStream).get_length() if r[2] != null else ": not there"])])
 		if r[2] != null and mine == _asked:
+			sound = r[3]
+			_by = by
+			_ear = ear
 			_player.stream = r[2]
+			_loud()
 			_player.play()
 	if run_async.is_valid():
 		if not run_async.call(work, done):
-			_want = [conv, node]   # the worker is busy
+			_want = [conv, node, by, ear]   # the worker is busy
 		return
 	done.call(work.call())
 
 
 func _process(_dt: float) -> void:
 	if not _want.is_empty():
-		say(int(_want[0]), int(_want[1]))
+		say(int(_want[0]), int(_want[1]), _want[2], _want[3])
+	if speaking():
+		_loud()

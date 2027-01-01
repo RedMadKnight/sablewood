@@ -7,8 +7,8 @@
 #   TriggerEventPlayConversationLine: dwConversationNodeID, the line set; 16,648 of 16,838 turns lie within half a second of a line's start.
 # HYPOTHESIS: within aThreshold one does not turn; unk_f1b6afc is the turn's speed, radians a second (pi in 15,106, 4 pi in 1,731); a look
 #   of tDuration 0 (12,802) lasts until the next.
-# NOT READ: unk_d74c75c (120 degrees in nearly all), unk_23237e1, fUseLookAtThreshold: not known. The looks are read, but no head turns
-#   by them yet: which bones, and how far, the talk's group does not say.
+# NOT READ: unk_d74c75c (120 degrees in nearly all), unk_23237e1, fUseLookAtThreshold: not known. Which bones a look turns, and how far,
+#   the model says (talk_look.gd).
 extends RefCounted
 
 const LEAD := 0.5                        # s before a line's start that still belong to it (see above)

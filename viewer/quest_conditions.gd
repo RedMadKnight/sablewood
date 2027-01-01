@@ -12,6 +12,8 @@ extends RefCounted
 #   PlayerClassSubcondition                           fPlayerClass, a flag for each class in the items' order
 
 #   Season (snoSeason, eComparisonOp)                 the season the hero plays in: OURS, the rule "vendors.season"
+#   PlayerVariableString, ...VariableValue,           only where the facts have "unset" (a talk's lines, talk_lines.gd): OURS, no variable
+#     PlayerMercenaryClassIsEquipped                  is set, its value is 0, no mercenary is hired; a callback's stay not known
 #   those in NEVER                                    no: OURS, one who plays the campaign alone never has them about him
 
 const Chains = preload("res://viewer/quest_chains.gd")
@@ -101,6 +103,10 @@ static func _asked(n: Dictionary, facts: Dictionary):
 			return true
 		"PublicGame", "GameVariableIsSet", "PlayerVariableIsSet":
 			return false
+		"PlayerVariableString", "PlayerMercenaryClassIsEquipped":
+			return false if facts.has("unset") else null
+		"GameVariableValue", "PlayerVariableValue":
+			return _compares(0.0, int(n.get("eComparisonOp", 0)), float(n.get("nValue", 0))) if facts.has("unset") else null
 		"Season":
 			var same: bool = n.get("snoSeason") is Dictionary and String(n.snoSeason.get("name", "")) == Rules.text("vendors.season", "Eternal")
 			return same == (int(n.get("eComparisonOp", 0)) == 0)
