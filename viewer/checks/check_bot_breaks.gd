@@ -51,6 +51,8 @@ class Runner:
 
 class Play:
 	var _followers = null
+	var runner = null
+	var side_play = null
 	var _changing := false
 
 
