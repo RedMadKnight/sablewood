@@ -51,6 +51,9 @@ class Arena extends Node:
 		actors.append(a)
 		return a
 
+	func harmable(a: Dictionary) -> bool:
+		return not a.get("dead", false)
+
 	func life_of(a: Dictionary) -> float:
 		if not a.has("life_max"):
 			a.life_max = stats.actor_life(int(a.get("actor", -1)), level)
@@ -2035,7 +2038,10 @@ func _lays_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, monste
 			if not said.has(int(sk.power)):
 				continue
 			var u: Dictionary = st.power_use(int(cl[1]), int(sk.power))
-			if u.is_empty() or (u.lays as Array).size() != (said[int(sk.power)] as Array).size():
+			# (what a place on the ground or one he calls does is theirs, not the blow's: Blizzard, the creepers)
+			var theirs: bool = (u.get("zones", []) as Array).any(func(z): return not (z.dots + z.lays).is_empty() or float(z.weak_for) > 0.0 or not (z.blows as Array).is_empty()) \
+				or (u.get("calls", []) as Array).any(func(k): return not (k.blows + k.lays).is_empty())
+			if u.is_empty() or (u.lays as Array).size() != (said[int(sk.power)] as Array).size() and not theirs:
 				wrong.append("%s: %d of %d" % [sk.name, (u.get("lays", []) as Array).size(), (said[int(sk.power)] as Array).size()])
 			for l in u.get("lays", []):
 				print("check:       %s lays %s" % [sk.name, l])
