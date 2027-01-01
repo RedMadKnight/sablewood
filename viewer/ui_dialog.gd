@@ -1596,11 +1596,13 @@ func _fit(k: Control, ks: Dictionary, size: Vector2) -> Vector2:
 # What a stack child's margins add to its extent along an axis. HYPOTHESIS: a near-anchored child's
 # negative far margin that would take back its whole extent is no margin: in 96 children it is
 # exactly minus the size (the clock over the minimap: nWidth 125, nRight -125), the place of the
-# far edge told from the near one. With it the next children would stand on the same place.
+# far edge told from the near one. With it the next children would stand on the same place. A child
+# that tells its near edge too (SkillStack: nLeft 66, nWidth 65, nRight -131) has its whole place
+# in the two, and the sum of the three, 0, leaves the next child its own.
 func _along(ks: Dictionary, horiz: bool, extent: float) -> float:
 	var near := _num(ks, "nLeft" if horiz else "nTop")
 	var far := _num(ks, "nRight" if horiz else "nBottom")
-	if far < 0.0 and -far >= extent and int(_num(ks, "eHorizontalAnchoring" if horiz else "eVerticalAnchoring")) == 0:
+	if near == 0.0 and far < 0.0 and -far >= extent and int(_num(ks, "eHorizontalAnchoring" if horiz else "eVerticalAnchoring")) == 0:
 		far = 0.0
 	return near + far
 

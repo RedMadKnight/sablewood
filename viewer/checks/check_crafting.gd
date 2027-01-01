@@ -3,6 +3,7 @@ extends Node
 ## results, prices that rise, what a save keeps.
 ##   godot --headless --path . res://viewer/checks/check_crafting.tscn -- <game> <defs>
 
+const RulesFile := preload("res://viewer/rules.gd")
 const Items = preload("res://viewer/items.gd")
 const Vendors = preload("res://viewer/vendors.gd")
 const Inventory = preload("res://viewer/inventory.gd")
@@ -85,6 +86,9 @@ func _window(s) -> void:
 	_expect("the window is set up", screen.setup(s, ui, items, bag, v, {"level": LEVEL, "class_sno": 0}))
 	var heard := []
 	screen.crafted.connect(func(res): heard.append([String(screen._service.kind), int(screen._recipe.get("sno", 0)), res.made]))
+	_templates(screen, heard)
+	# the rows, drawn when the rule is off
+	RulesFile.for_now("vendors.work_templates", false)
 	for at in [[_smith_sno, "temper"], [_smith_sno, "masterwork"], [CUBE, "cube"]]:
 		screen.open(int(at[0]))
 		screen._settle()
@@ -105,7 +109,46 @@ func _window(s) -> void:
 		if not screen._work_on.is_empty():
 			screen._act(screen._rows.get_child(0))
 		_expect("%s: back to the things" % at[1], screen._work_on.is_empty())
+	RulesFile.for_now("vendors.work_templates", null)
 	screen.queue_free()
+
+
+# The same works in the game's templates (ui_craft_tabs.gd).
+func _templates(screen, heard: Array) -> void:
+	for at in [[_smith_sno, "temper"], [_smith_sno, "masterwork"], [CUBE, "cube"]]:
+		var n: String = at[1]
+		screen.open(int(at[0]))
+		screen._settle()
+		screen._pick_service(_service(int(at[0]), n))
+		var tab = screen._craft
+		_expect("%s: the template is drawn" % n, tab != null and tab.root != null and tab.root.is_visible_in_tree())
+		if tab == null:
+			continue
+		screen._work_on = bag.cells(bag.TAB_GEAR).filter(func(c): return not c.is_empty())[0]
+		tab._again()
+		_expect("%s: the thing lies in it" % n, (tab._c("GridSlot_00").get_meta("pic") if n == "cube" else tab._icons.values()[0]).texture != null)
+		if n == "temper":
+			var groups: Array = tab._c("AffixSlot_Container").get_children()
+			_expect("temper: the categories have names", groups.size() > 1 and groups.all(func(g): return tab._c("AffixSlot_Text", g).get_meta("rich").get_parsed_text() != ""), groups.size())
+			tab._open_group(String(groups[1].name).trim_prefix("AffixSlot_"))
+			_expect("temper: a category opens its recipes", tab.sheet != null and not tab.sheet.find_children("Recipe_RadioButton", "Button", true, false).is_empty())
+		elif n == "cube":
+			tab._open_recipes()
+			var scroll: Control = tab.sheet.find_children("*", "ScrollContainer", true, false)[0]
+			_expect("cube: its recipes stand inside the window", not tab.sheet.find_children("Row_*", "Button", true, false).is_empty() and scroll.size.y <= tab.sheet.size.y, scroll.size)
+			_expect("cube: the tab has the game's name", String(screen._service.name) == v.storage.text(2317129, "HoradricCubeTitle"), screen._service.name)
+		for w in tab.works:
+			if String(w.why) == "" and String(w.kind) != "temper_reset":
+				tab._choose(int(w.recipe.sno))
+				break
+		_expect("%s: a work is chosen" % n, not tab._work().is_empty(), tab._work().get("name"))
+		if n == "cube":
+			_expect("cube: what it takes lies in the slots", tab._c("GridSlot_01").get_meta("pic").texture != null)
+		var before := heard.size()
+		tab._do(tab._work())
+		_expect("%s: it is done and told" % n, heard.size() == before + 1 and heard[-1][0] == n and heard[-1][1] > 0)
+		tab._empty()
+		_expect("%s: the slot is emptied" % n, screen._work_on.is_empty() and tab.works.is_empty())
 
 
 var _smith_sno := 0

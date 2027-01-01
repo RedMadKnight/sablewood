@@ -259,11 +259,23 @@ func read_ahead(budget_usec: int) -> bool:
 			for ref in (items._record(sno).get("temperingData", {}) as Dictionary).get("arTemperedAffixes", []):
 				items._record(items._ref(ref.get("snoAffix")))
 			_temperings.append(sno)
+			_tempering(sno)                              # 0.13 s for the fifty a thing may have
 		if budget_usec >= 0 and Time.get_ticks_usec() - t0 >= budget_usec:
 			break
 	var done := _temper_at >= all.size()
 	_temper_lock.unlock()
 	return done
+
+
+# A tempering's recipe, read once; one that hangs on a condition is asked every time.
+var _tempering_of := {}
+func _tempering(sno: int) -> Dictionary:
+	if not _tempering_of.has(sno):
+		var recipe: Dictionary = vendors._recipe(sno)
+		if vendors._ref(items._record(sno).get("snoActiveCondition")) > 0:
+			return recipe
+		_tempering_of[sno] = recipe
+	return _tempering_of[sno]
 
 
 ## "Only Rare and Legendary items can be Tempered" (Errors, Temper_UnsupportedItemQuality), with
@@ -294,7 +306,7 @@ func _tempers(inventory, thing: Dictionary) -> Array:
 		for sno in _temperings:
 			if items.temper_choices(thing, sno).is_empty():
 				continue
-			var recipe: Dictionary = vendors._recipe(sno)
+			var recipe: Dictionary = _tempering(sno)
 			if bool(recipe.active) and not bool(recipe.hidden):
 				out.append(_work(recipe, String(recipe.name), "temper", inventory, thing))
 		out.sort_custom(func(a, b): return String(a.name).naturalnocasecmp_to(String(b.name)) < 0)
@@ -384,6 +396,7 @@ func _cube_works(svc: Dictionary, inventory, thing: Dictionary) -> Array:
 	var crafter := int(svc.get("crafter", -1))
 	_offer = vendors.imprint_choices(thing)
 	_offer_to = thing
+	_offer_pool = null
 	for r in vendors._crafter_recipes(crafter):
 		var kind := ""
 		match int(r.type):
@@ -411,6 +424,7 @@ func _cube_works(svc: Dictionary, inventory, thing: Dictionary) -> Array:
 			w.why = "materials"
 		out.append(w)
 	_offer_to = null
+	_offer_pool = null
 	return out
 
 
@@ -529,7 +543,14 @@ func _coming(thing: Dictionary, sel: Dictionary, but := -1) -> Array:
 	var power: int = items._power_of(thing)
 	if (~int(sel.get("dwExcludedAffixTypes", 0)) & ROLLED_LINES) != 0:
 		var q := int(_room_quality(thing).get("quality", thing.get("quality", 0))) if but < 0 else int(thing.get("quality", 0))
-		return items._fit_affixes(thing.get("record", {}), t, power, q, taken).filter(func(a): return chosen(sel, a))
+		var pool: Array
+		if but < 0 and is_same(thing, _offer_to):
+			if _offer_pool == null:                      # the same for every recipe of the list
+				_offer_pool = items._fit_affixes(thing.get("record", {}), t, power, q, taken)
+			pool = _offer_pool
+		else:
+			pool = items._fit_affixes(thing.get("record", {}), t, power, q, taken)
+		return pool.filter(func(a): return chosen(sel, a))
 	var out: Array = []
 	var bits: int = items._class_bits(thing.get("record", {}), t)
 	for a in _named_by(sel):
@@ -562,6 +583,7 @@ func _named_by(sel: Dictionary) -> Array:
 # of the thing are asked once (_cube_works).
 var _offer: Array = []
 var _offer_to = null
+var _offer_pool = null             # and the lines that may come on it (_coming): 0.18 s of a list's 0.23 when asked per recipe
 func _powers(thing: Dictionary, sel: Dictionary) -> Array:
 	var all: Array = _offer if is_same(thing, _offer_to) else vendors.imprint_choices(thing)
 	return all.filter(func(a): return chosen(sel, items._record(int(a.affix))))

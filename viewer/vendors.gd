@@ -1211,6 +1211,8 @@ func services(actor_sno: int) -> Array:
 				var name := _tab_name(tab_sno)
 				if name == "":
 					name = _tab_label(String(tab.get("name", "")), kind(actor_sno).trim_prefix("crafter_"))
+				if name == "" and k == "cube":                # its tab has no text of its own: the screen's title
+					name = _shown(storage.text(CUBE_TEXTS, "HoradricCubeTitle"))
 				var panel = tab.get("hPanelTemplate")
 				var icon = tab.get("hTabIcon")
 				var s := {
@@ -1225,6 +1227,7 @@ func services(actor_sno: int) -> Array:
 					"icon": int(icon.get("hImageHandle", 0)) if icon is Dictionary else 0,
 					"item_types": _refs(tab.get("arCraftableItemTypes")),
 					"salvage_type": _ref(tab.get("snoSalvageableItemType")),
+					"show_header": int(t.get("bShowHeader", 1)) != 0,
 					"show_inventory": int(tab.get("bShowInventory", 1)) != 0,
 					"panel_ui": _ref(panel.get("snoUI")) if panel is Dictionary else -1,
 					"panel_control": int(panel.get("szControlName", 0)) if panel is Dictionary else 0,
@@ -2741,6 +2744,7 @@ func _array(v) -> Array:
 # key does not follow that is named in the rule vendors.tab_labels ("Record=Key;..."). "" when
 # nothing is found (the caller then shows the record's name).
 const CRAFT_TEXTS := 270735
+const CUBE_TEXTS := 2317129                   # the list HoradricCube
 const SALVAGE_TEXTS := 4273                   # the list Salvage: the questions before a taking apart
 func _tab_label(tab_name: String, crafter_word: String) -> String:
 	if tab_name == "":

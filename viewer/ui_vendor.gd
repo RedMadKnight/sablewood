@@ -733,7 +733,13 @@ func _make_tab_panel(s: Dictionary) -> void:
 	_tab_slot_made = null
 	_codex_free()
 	_stash.stop_asking()
+	if _craft != null:
+		_craft.close()
+		_craft = null
 	_buyback_title.visible = false
+	_buyback_box.visible = true
+	if _banner_text != null and is_instance_valid(_banner_text):
+		(_banner_text.get_parent() as Control).visible = bool(s.get("show_header", true))
 	if _shell_of != "crafter" or not _at.has("tab") or _ground == null or s.is_empty():
 		return
 	var tpl := _tab_template(s)
@@ -745,6 +751,8 @@ func _make_tab_panel(s: Dictionary) -> void:
 	var origin: Vector2 = (_at.content as Rect2).position
 	_tab_panel = S._box(_ground, Rect2(area.position - origin, area.size))
 	_tab_panel.clip_contents = true
+	if _works() and Rules.flag("vendors.work_templates", true) and _make_craft_tab(s, tpl, uid, area, origin):
+		return
 	var all: Array = []
 	_walk(tpl, all)
 	var bg := {}
@@ -1017,6 +1025,31 @@ func _make_tab_panel(s: Dictionary) -> void:
 			"text_left": S._num(nm, "nLeft", 70.0), "text_right": S._num(nm, "nRight", 15.0), "cost_right": S._num(co, "nRight", 16.0), "cost_bottom": S._num(co, "nBottom", 12.0),
 			"cost_color": S._color(co, "rgbaForeground", GOLD_COLOR), "name_color": S._color(eb, "rgbaForeground", TEXT_COLOR),
 			"plate": _stash.tiled_box(int(S._num(eb, "snoBtnTiledStyleNormal", 0)))}
+
+
+# Tempering, masterworking, the cube: ui_craft_tabs.gd draws the tab's template whole. A tab with no
+# header (arCrafterTabs.bShowHeader 0, the cube's) has the banner's room too: its template, 916 high,
+# then ends where Crafter_ContentsWrapper does. The cube pays by a button of its own, the others in
+# the foot.
+const CraftTabs := preload("res://viewer/ui_craft_tabs.gd")
+var _craft = null
+func _make_craft_tab(s: Dictionary, tpl: Dictionary, uid: int, area: Rect2, origin: Vector2) -> bool:
+	var kind := String(s.get("kind", ""))
+	if not bool(s.get("show_header", true)):
+		var up: float = area.position.y - ((_banner_text.get_parent() as Control).position.y + origin.y)
+		area = Rect2(area.position - Vector2(0, up), Vector2(area.size.x, (_at.content as Rect2).end.y - area.position.y + up))
+		_put(_tab_panel, Rect2(area.position - origin, area.size))
+		_ground.move_child(_tab_panel, 0)                # the currencies' bar stands over its foot
+	_craft = CraftTabs.new(self, kind)
+	if not _craft.make(_tab_panel, area.size, uid, String(tpl.get("szName", ""))):
+		_craft = null
+		return false
+	_tab_at["list"] = Rect2(area.position, Vector2.ZERO)
+	if kind == "cube":
+		_buyback_box.visible = false
+	else:
+		_make_pay(func(): _craft._do(_craft._work()))
+	return true
 
 
 # The buttons' texts (a "{s1}" in the record's text is the price) and whether they can be pressed.
@@ -2795,7 +2828,8 @@ func _two_lines(f: Dictionary) -> float:
 
 
 # The tabs whose works are crafting.gd's: a thing is chosen (in the list or in the bag), then
-# what is done to it. OURS as a screen: the panels' own templates are not drawn.
+# what is done to it. The tab's template is drawn by ui_craft_tabs.gd; with the rule
+# "vendors.work_templates" off, or without a template, a list of rows (OURS).
 var _work_on := {}
 func _works() -> bool:
 	return String(_service.get("kind", "")) in ["temper", "masterwork", "cube"]
@@ -2826,11 +2860,11 @@ func _fill_works(have: int) -> void:
 
 
 # The work of a row done; the thing stays chosen, one that was given for another goes.
-func _do_work(work: Dictionary) -> void:
+func _do_work(work: Dictionary) -> Dictionary:
 	_crafts += 1
 	var res: Dictionary = vendors.crafting.do(work, inventory, _work_on, _level(), hash([actor, _crafts]))
 	if res.has("error"):
-		return
+		return res
 	_say(actor, "crafted")
 	_recipe = work.recipe                                # whom the signal tells reads it here
 	crafted.emit({"made": res.thing, "left": res.left})
@@ -2839,6 +2873,7 @@ func _do_work(work: Dictionary) -> void:
 		did.emit("worked", res.thing)
 	else:
 		_work_on = {}
+	return res
 
 
 func _tab_picks() -> bool:
@@ -2851,7 +2886,10 @@ func _fill_things() -> void:
 	var have := int(inventory.gold())
 	var slotted := _tab_slot_icon != null and is_instance_valid(_tab_slot_icon)
 	if _works():
-		_fill_works(have)
+		if _craft != null:
+			_craft.fill()
+		else:
+			_fill_works(have)
 		_note.text = ""
 		_take_drops(_panel)
 		return
