@@ -549,6 +549,8 @@ func _carried() -> void:
 	ok(Runner.all_in_another([way([a, b], 1)], {}, 5) == 6, "all of it lies in one other world")
 	ok(Runner.all_in_another([way([a, c], 1)], {}, 5) == -1 and Runner.all_in_another([way([a, c], 1)], {3: 1}, 5) == 6, "not while something is left to do here")
 	ok(Runner.all_in_another([way([a, there.call(4, 7)], 1)], {}, 5) == -1, "nor when it lies in two")
+	ok(Runner.open_in([way([a], 1)], {}, 6) and not Runner.open_in([way([a], 1)], {1: 1}, 6) and not Runner.open_in([way([a], 1)], {}, 5) and not Runner.open_in([way([a], 0)], {}, 6),
+		"something that leads on is to be done in that world, till it is done")
 	ok(Runner.all_in_another([way([a], 1)], {}, 6) == -1 and Runner.all_in_another([], {}, 5) == -1, "nor in the world he stands in, nor of nothing")
 	var go := cb(49, [flt("Player"), flt("World", {"snoWorld": {"sno": 8}})])
 	go["snoWorld"] = {"sno": 5}

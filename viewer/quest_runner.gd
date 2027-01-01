@@ -2936,6 +2936,21 @@ static func all_in_another(sets: Array, had: Dictionary, here: int) -> int:
 	return out
 
 
+## Whether something that leads the phase on is still to be done in world `here`. A way back of our own making takes nobody out
+## of that world till then (prologue.gd): it stands at the start, which may be beside the very door the phase waits at.
+static func open_in(sets: Array, had: Dictionary, here: int) -> bool:
+	for cs in sets:
+		if not (cs.get("ptLink", []) as Array).is_empty():
+			for cb in cs.get("arCallbacks", []):
+				if _sno(cb.get("snoWorld")) == here and int(had.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)):
+					return true
+	return false
+
+
+func goes_on_here() -> bool:
+	return phases.has(current) and open_in(phases[current].get("arCallbackSets", []), counts, world)
+
+
 ## The markers ("set:id") at which the phase waits for what leads it on.
 func waited_markers() -> Array:
 	var out := []

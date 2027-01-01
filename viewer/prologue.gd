@@ -929,6 +929,8 @@ func _setup_things() -> void:
 	var dress := func(_slot := "", _thing := {}):
 		if view.hero != null and view.hero.get("model") != null:
 			InventoryLook.follow(Game.storage, int(view.play_actor), inventory, view.hero.model, Game.run, func():   # read on the one worker
+				if view == null or not is_instance_valid(view) or view.hero == null:      # (he has left the world meanwhile)
+					return
 				view.take_in_hand(view.hero.model.get_meta("in_hands", [0, 0]))
 				if bag != null and bag.is_open():
 					bag.set_model(view.hero.model))
@@ -4761,7 +4763,7 @@ func _world_watch(dt: float) -> void:
 		_on_world_wanted(_world_beyond(g), int(g.get("entrance_to_find", 0)))
 	elif int(came_from.world) != runner.world_ahead() and _in_the_fray():      # as with the ways of an open world
 		_way_out_armed = false
-	elif int(came_from.world) != runner.world_ahead() and _passes_by(g.position):
+	elif int(came_from.world) != runner.world_ahead() and (_passes_by(g.position) or g.get("made", false) and runner.goes_on_here()):
 		pass
 	elif _way_out_armed and (int(g.world_to_choose) == Gates.WORLD_CAME_FROM or int(g.world) == int(came_from.world)):
 		_leave_by(g)
