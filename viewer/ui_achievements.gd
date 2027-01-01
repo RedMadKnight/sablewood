@@ -103,7 +103,8 @@ func _fill() -> void:
 	if summary:
 		var p := book.points()
 		_dlg.rich_text(_dlg.nodes["Currency_Value"], said(storage, "AchievementCurrency", [p.x, p.y]))
-		ids = book.recent(Rules.whole("achievements.recent", 5))
+		var many := Rules.whole("achievements.recent", 0)
+		ids = book.recent(many if many > 0 else int(UiDialog.ui_globals(storage).get("nMaxRecentAchievements", 10)))
 	else:
 		var c: Dictionary = book.tree[part.x]
 		var own: Dictionary = c.parts[part.y] if part.y >= 0 else c

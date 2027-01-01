@@ -312,4 +312,14 @@ From the data alone, only 1174 = `Affix_Value_1` and 1175 = `Affix_Value_2` pair
 
 **OURS:** every tempering of the tier `vendors.temper_tier` is known; the cube raises a thing that has no room for a line (`vendors.cube_raises`); the cheapest things of the bag go besides the chosen one.
 
-**Not read:** `bShowLockedRecipe`, `hHoradricCubeRecipeIcon`, `gbidRecipeFamily`, `tSigilTierRange`, `arDungeonTuningEffects`, `snoTributeItem`, and of group 116 `unk_901b272`.
+**The tabs.** `viewer/ui_craft_tabs.gd` draws the template each tab's record names (`hPanelTemplate`): `TemperItems_Template`, `MasterworkItems_Template`, `Template_Cube`. The rule `vendors.work_templates` turns back to the earlier list of rows.
+
+- Tempering: a category is a row of the balance table `TemperedItemLabelGroups` (`temperingData.gbidItemLabelGroup`: `hIcon`; its name is `<szName>_Name` of the list 1841404). A click opens its recipes, each with the lines it may give and their ranges.
+- The cube: `arCrafterTabs.bShowHeader` is 0, so the tab has no header and starts higher. The twelve slots show the thing, the other things taken and the materials. A recipe has its picture (`hHoradricCubeRecipeIcon`), and stands under the name of its outermost bundle. The tab's record has no text, so its name is `HoradricCubeTitle` of the list 2317129.
+- HYPOTHESIS: which text of the lists `Crafting` and `HoradricCube` stands where and when (by the labels' names).
+- OURS: the cube's recipe panel stands inside the window at its right edge (the game's anchor is outside it), the result stays `vendors.cube_summary_seconds`, a recipe that cannot be paid is fainter (`vendors.cube_short_alpha`), and the thing is chosen before the recipe.
+- Not drawn: the particles of the cube's effects, the tutorial button's page.
+
+**Where the cube stands.** Of all 69,437 marker sets one holds its actor (2330743): `Skov_Temis (Town_Temis_Base)` (2125791), at (2576.0, -472.7, 31.5) of the common world, 6.6 m from the town's stash. Its `snoPhasingVisibilityCondition` shows it once the quest `QST_Skov_Skartara_07` (2167400) is done (HYPOTHESIS: `eState` 3 is done). The layer `Town_Temis_HoradricCube` with the same condition is empty. One can walk up to it from the town's shops (`viewer/checks/check_cube_place.tscn`).
+
+**Not read:** `bShowLockedRecipe`, `gbidRecipeFamily`, `tSigilTierRange`, `arDungeonTuningEffects`, `snoTributeItem`, and of group 116 `unk_901b272`.

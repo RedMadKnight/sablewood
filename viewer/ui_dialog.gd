@@ -19,6 +19,7 @@ const UiSound = preload("res://viewer/ui_sound.gd")     # the controls' own soun
 var storage                      # SwStorage
 var ui                           # SwUi
 var dialog: Dictionary
+const HANDLE_END := 12.0         # the handle's picture is 104 high with a frame: its ends are not stretched (ours)
 var dialog_id := -1              # the dialog build() was given (ui_sound.gd finds the controls' sounds in it)
 var nodes := {}                  # control name -> Control (the first of that name)
 var hidden := {}                 # control names not to draw
@@ -58,6 +59,29 @@ var patch := {}                  # control name -> {field: number}: our own layo
 #   a button's picture            drawn at half its frame's size (HYPOTHESIS: the frames are made
 #                                 at twice the design's size, as the tiled styles' flImageScale
 #                                 0.5 says of theirs; the tab's 90 x 99 picture in a 50-high tab)
+#   bMirrorY, flRotation          a picture upside down; a control turned about its middle, degrees
+#                                 clockwise (HYPOTHESIS: the sign; an arrow pair has 90 and -90)
+#   eImageFitType 2, 5, 6         the picture keeps its proportions in the control's middle
+#                                 (HYPOTHESIS: RankBreakline_SR, a line 4 x 81, stands in 20 x 55)
+#   Blinker, Pip                  with bBlinkForever the alpha swings between 1 and
+#                                 flBlinkerMinAlpha, flBlinkerAlphaSpeed of it a second (HYPOTHESIS),
+#                                 and the picture turns flBlinkerRotationSpeed degrees a second
+#   nOutlineStrength              the text's outline in pixels, black (HYPOTHESIS: no colour is told)
+#   bShrinkToFit, nFontSizeFallback  a text too large for its control gets smaller, down to the
+#                                 fallback size; without bShrinkToFit it takes that size at once
+#                                 (HYPOTHESIS). OURS: how small when there is no fallback (text.shrink_least)
+#   nButtonPressHorizontal, ...Vertical  a pressed button's text and picture move so many pixels
+#   rgbaButtonDisabledColor       the tint of a button's look when it cannot be pressed
+# For every window, linked or not:
+#   bReverseOrder 1               a stack's last child stands first (Crafter_Nav_tabs: the contents,
+#                                 860 high, are the first child and the header the last but one;
+#                                 Achievement_Item_Stack: the picture left of its text)
+#   eLayoutBehavior 1             HYPOTHESIS: a stack's children are pushed to its far end
+#                                 (CostToCraft, the chat, the bag's notices)
+#   eTextJustifyVertical 1, 3     top, bottom (HYPOTHESIS: the speaker's name on its line, a
+#                                 stack's count: 3; a text in a high box: 1); the others centred
+#   nMaxWidth, nMaxHeight         the largest size of a control that is not a text and is not
+#                                 stretched (HYPOTHESIS: nothing tells where a stretched one would stand)
 #   tIcon (not in the native style) a button's picture in its middle, read from the record
 #   tMargins across a stack       its children stand inside them; a far-anchored child's margin
 #                                 counts in its parent's content size
@@ -80,6 +104,65 @@ var missing_images := 0
 var main: Control = null         # the dialog's root control (the first child of build's result)
 var storyboards := []            # the Storyboard2 controls: {name, control, sno, activate}
 var player: Node = null          # plays them (ui_storyboard.gd), a child of build's result
+
+
+# The interface's globals: GlobalUIData, the globals' (group 21) record named "ui". Read once.
+static var _globals := {}
+static var _globals_from = null
+static func ui_globals(st) -> Dictionary:
+	if st == null:
+		return {}
+	if _globals_from != st:
+		var got := {}
+		for e in st.toc_entries(GameText.GLOBALS_GROUP):
+			if String(e.name) == "ui":
+				var j = JSON.parse_string(st.record_json(int(e.id)))
+				if j is Dictionary and j.get("ptContent") is Array and not (j.ptContent as Array).is_empty():
+					got = j.ptContent[0]
+		_globals = got
+		_globals_from = st
+	return _globals
+
+
+## A scroll bar's handle: [at rest, under the mouse, pressed] of GlobalUIData.tScrollbarStyles[style].
+## The entry has five elements of three pictures; HYPOTHESIS by the pictures themselves: the handle,
+## the arrows up and down, the track twice. A scroll box that names no eScrollbarStyle has the
+## first style (HYPOTHESIS: none of the game's lists names one). [] when it has no such picture.
+func scroll_handles(style := 0) -> Array:
+	var styles: Array = ui_globals(storage).get("tScrollbarStyles", [])
+	if style < 0 or style >= styles.size():
+		return []
+	var parts: Array = (styles[style] as Dictionary).get("tElements", [])
+	var out := []
+	for h in ((parts[0] as Dictionary).get("hStateImages", []) if not parts.is_empty() else []):
+		var f: Dictionary = ui.frame(int(h)) if h != null and int(h) != 0 else {}
+		var tex := _texture(int(f.texture)) if not f.is_empty() else null
+		if tex == null:
+			return []
+		var b := StyleBoxTexture.new()
+		b.texture = tex
+		b.region_rect = Rect2((f.uv as Rect2).position * tex.get_size(), (f.uv as Rect2).size * tex.get_size())
+		b.texture_margin_top = HANDLE_END
+		b.texture_margin_bottom = HANDLE_END
+		b.set_content_margin_all(0)
+		out.append(b)
+	return out
+
+
+## Tips taller than `room` moved by the mouse's wheel: GlobalUIData.flTooltipScrollSpeedKBM (70;
+## HYPOTHESIS: template pixels a turn). `k`: a template pixel on the screen. True when one moved.
+static func tip_wheel(e: InputEvent, tips: Array, room: Rect2, k: float, st) -> bool:
+	var mb := e as InputEventMouseButton
+	if mb == null or not mb.pressed or not (mb.button_index in [MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_UP]):
+		return false
+	var by := float(ui_globals(st).get("flTooltipScrollSpeedKBM", 70.0)) * k * (-1.0 if mb.button_index == MOUSE_BUTTON_WHEEL_DOWN else 1.0)
+	var moved := false
+	for t in tips:
+		if t == null or not (t as Control).is_visible_in_tree() or t.size.y <= room.size.y - 16.0:
+			continue
+		t.global_position.y = clampf(t.global_position.y + by, room.end.y - t.size.y - 8.0, room.position.y + 8.0)
+		moved = true
+	return moved
 
 
 func _init(p_storage, p_ui) -> void:
@@ -725,6 +808,33 @@ func relayout(root: Control, area: Vector2) -> void:
 
 # ---- the tree ----
 
+# What makes a Blinker swing and turn (see `linked`), its child. It works on its parent's alpha and angle,
+# and only while that is seen.
+class Blink extends Node:
+	var least := 1.0
+	var speed := 0.0
+	var turn := 0.0
+	var _t := 0.0
+	var _full := 1.0
+	func _init(p_least: float, p_speed: float, p_turn: float) -> void:
+		name = "Blink"
+		least = clampf(p_least, 0.0, 1.0)
+		speed = p_speed
+		turn = p_turn
+	func _ready() -> void:
+		_full = (get_parent() as Control).modulate.a
+	func _process(delta: float) -> void:
+		var c := get_parent() as Control
+		if c == null or not c.is_visible_in_tree():
+			return
+		_t += delta
+		if speed > 0.0 and least < 1.0:
+			c.modulate.a = _full * (1.0 - pingpong(_t * speed, 1.0 - least))
+		if turn != 0.0:
+			c.pivot_offset = c.size / 2.0
+			c.rotation_degrees = fmod(_t * turn, 360.0)
+
+
 # A control and its children; `extra` holds override styles by control name (template instances).
 func _make(ctl: Dictionary, extra: Dictionary) -> Control:
 	var style := _merged(ctl, extra)
@@ -788,9 +898,11 @@ func _make(ctl: Dictionary, extra: Dictionary) -> Control:
 		c.visible = false
 	if linked and (_num(style, "bActive", 1) == 0 or _num(style, "eVisibilityCondition") == 1):
 		c.visible = false
+	if linked and (t == "Blinker" or t == "Pip") and _num(style, "bBlinkForever") != 0:
+		c.add_child(Blink.new(_num(style, "flBlinkerMinAlpha", 1.0), _num(style, "flBlinkerAlphaSpeed"), _num(style, "flBlinkerRotationSpeed")))
 	if t == "Storyboard2" and style.snos.has("snoStoryboard"):
 		storyboards.append({"name": name, "control": c, "sno": int(style.snos.snoStoryboard),
-			"activate": int(_num(style, "eActivateBehavior"))})
+			"activate": int(_num(style, "eActivateBehavior")), "finish": int(_num(style, "eFinishBehavior"))})
 	_background(c, style)
 	var only: bool = not root_only.is_empty() and dialog is Dictionary and is_same(ctl, dialog.get("root"))
 	for ch in ctl.children:
@@ -1125,6 +1237,9 @@ func rich_text_timed(l: Label, text: String, opts := {}) -> void:
 				r.add_theme_font_override(pair[0], pair[1])
 		for k in ["normal_font_size", "bold_font_size", "italics_font_size", "bold_italics_font_size"]:
 			r.add_theme_font_size_override(k, fs)
+		if l.get_theme_constant("outline_size") > 0:
+			r.add_theme_constant_override("outline_size", l.get_theme_constant("outline_size"))
+			r.add_theme_color_override("font_outline_color", l.get_theme_color("font_outline_color"))
 		var sb := l.get_theme_stylebox("normal")   # the text's padding (see _text)
 		r.add_theme_stylebox_override("normal", sb if sb != null else StyleBoxEmpty.new())
 		l.add_child(r)
@@ -1310,6 +1425,11 @@ func _place(c: Control, ctl: Dictionary, area: Vector2, origin := Vector2.ZERO) 
 			least_w = minf(least_w, maxf(area.x - l - r, w))
 		w = maxf(w, least_w)
 		h = maxf(h, _num(s, "nMinHeight", 0))
+	if not (c is Label):
+		if ha != 3 and _num(s, "nMaxWidth") > 0.0:
+			w = minf(w, _num(s, "nMaxWidth"))
+		if va != 3 and _num(s, "nMaxHeight") > 0.0:
+			h = minf(h, _num(s, "nMaxHeight"))
 	var x := l
 	var y := t
 	match ha:
@@ -1328,8 +1448,79 @@ func _place(c: Control, ctl: Dictionary, area: Vector2, origin := Vector2.ZERO) 
 		2: y = area.y - b - h
 	c.position = origin + Vector2(x, y)
 	c.size = Vector2(maxf(w, 0), maxf(h, 0))
+	if linked:
+		var turn := _num(s, "flRotation")
+		if turn != 0.0 and not (c.get_meta("sb_base", {}) as Dictionary).has("rotation"):
+			c.pivot_offset = c.size / 2.0
+			c.rotation_degrees = turn
+		if c is Label or c is Button:
+			_shrink(c, s)
 	_layout_children(c, s)
 	return c.size
+
+
+# A text that does not fit its control gets a smaller font (bShrinkToFit, nFontSizeFallback; see `linked`).
+func _shrink(c: Control, s: Dictionary) -> void:
+	var least := int(_num(s, "nFontSizeFallback"))
+	var by_steps := _num(s, "bShrinkToFit") != 0
+	if not by_steps and least <= 0:
+		return
+	# the size to start from: the one somebody gave it, not the one set here before
+	var full := c.get_theme_font_size("font_size")
+	var had: Array = c.get_meta("ui_shrunk", [])
+	if had.size() == 2 and int(had[1]) == full:
+		full = int(had[0])
+	if least <= 0:
+		least = maxi(1, roundi(full * Rules.num("text.shrink_least", 0.5)))
+	least = mini(least, full)
+	var px := full
+	if not _text_fits(c, full):
+		if by_steps:
+			px = least
+			var most := full - 1
+			while px < most:                     # the largest that fits
+				var mid := (px + most + 1) / 2
+				if _text_fits(c, mid):
+					px = mid
+				else:
+					most = mid - 1
+		else:
+			px = least
+	if px != full or not had.is_empty():
+		_font_px(c, px)
+		c.set_meta("ui_shrunk", [full, px])
+
+
+func _font_px(c: Control, px: int) -> void:
+	if c.get_theme_font_size("font_size") != px:
+		c.add_theme_font_size_override("font_size", px)
+	if c.has_meta("rich"):
+		var r: RichTextLabel = c.get_meta("rich")
+		if r.get_theme_font_size("normal_font_size") != px:
+			for k in ["normal_font_size", "bold_font_size", "italics_font_size", "bold_italics_font_size"]:
+				r.add_theme_font_size_override(k, px)
+
+
+# Whether the text of a label or a button fits it at the font size `px`. Leaves that size on it.
+func _text_fits(c: Control, px: int) -> bool:
+	_font_px(c, px)
+	var at := c.size
+	var need := Vector2.ZERO
+	if c is Label:
+		var wraps: bool = (c as Label).autowrap_mode != TextServer.AUTOWRAP_OFF
+		need = label_size(c as Label, at.x if wraps else 0.0)
+		c.size = at                                  # (label_size sets a width to count the lines)
+		need -= Vector2(Rules.whole("text.box_slack", 4), 0)
+		if not wraps:
+			return need.x <= at.x + 0.5
+		need.y -= Rules.whole("text.box_slack", 4)
+		return need.x <= at.x + 0.5 and need.y <= at.y + 0.5
+	var b := c as Button
+	if b.text == "":
+		return true
+	var sb := b.get_theme_stylebox("normal")
+	need.x = b.get_theme_font("font").get_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
+	return need.x + (sb.get_margin(SIDE_LEFT) + sb.get_margin(SIDE_RIGHT) if sb != null else 0.0) <= at.x + 0.5
 
 
 # Whether a control takes its height from its children (bEncloseChildren, no nHeight of its own).
@@ -1345,6 +1536,8 @@ func _layout_children(c: Control, s: Dictionary) -> void:
 	for k in c.get_children():
 		if k is Control and k.has_meta("ui_style") and not k.has_meta("ui_piece"):
 			kids.append(k)
+	if _num(s, "bReverseOrder") != 0:
+		kids.reverse()
 	if linked and String(s.type) == "WrapPanel":
 		_wrap(c, s, kids, c.size.x, true)
 	elif String(s.type) in ["StackPanel", "WrapPanel"]:
@@ -1366,7 +1559,7 @@ func _layout_children(c: Control, s: Dictionary) -> void:
 					fillers += 1
 				else:
 					used += _own(ks, "nWidth" if horiz else "nHeight", k)
-				used += (_num(ks, "nLeft") + _num(ks, "nRight")) if horiz else (_num(ks, "nTop") + _num(ks, "nBottom"))
+				used += _along(ks, horiz, _own(ks, "nWidth" if horiz else "nHeight", k))
 			used += gap * maxi(shown - 1, 0)
 			if fillers > 0:
 				fill = maxf(((c.size.x if horiz else c.size.y) - used) / fillers, 0.0)
@@ -1390,7 +1583,7 @@ func _layout_children(c: Control, s: Dictionary) -> void:
 					sz.x = fill
 					_layout_children(k, ks)
 				k.position.x = at + _num(ks, "nLeft")
-				at += sz.x + gap + _num(ks, "nLeft") + _num(ks, "nRight")
+				at += sz.x + gap + _along(ks, true, sz.x)
 			else:
 				var sz := _place(k, {}, Vector2(c.size.x - cross_a - cross_b, fill if filler else _own(ks, "nHeight", k)))
 				k.position.x += cross_a
@@ -1399,7 +1592,13 @@ func _layout_children(c: Control, s: Dictionary) -> void:
 					sz.y = fill
 					_layout_children(k, ks)
 				k.position.y = at + _num(ks, "nTop")
-				at += sz.y + gap + _num(ks, "nTop") + _num(ks, "nBottom")
+				at += sz.y + gap + _along(ks, false, sz.y)
+		if int(_num(s, "eLayoutBehavior")) == 1 and fill == 0.0:
+			var left := (c.size.x - _num(s, "tMargins.flRight") if horiz else c.size.y - _num(s, "tMargins.flBottom")) - (at - gap)
+			if left > 0.5:
+				for k: Control in kids:
+					if k.visible:
+						k.position += Vector2(left, 0) if horiz else Vector2(0, left)
 	else:
 		for k: Control in kids:
 			_place(k, {}, c.size)
@@ -1454,6 +1653,20 @@ func _fit(k: Control, ks: Dictionary, size: Vector2) -> Vector2:
 	return size
 
 
+# What a stack child's margins add to its extent along an axis. HYPOTHESIS: a near-anchored child's
+# negative far margin that would take back its whole extent is no margin: in 96 children it is
+# exactly minus the size (the clock over the minimap: nWidth 125, nRight -125), the place of the
+# far edge told from the near one. With it the next children would stand on the same place. A child
+# that tells its near edge too (SkillStack: nLeft 66, nWidth 65, nRight -131) has its whole place
+# in the two, and the sum of the three, 0, leaves the next child its own.
+func _along(ks: Dictionary, horiz: bool, extent: float) -> float:
+	var near := _num(ks, "nLeft" if horiz else "nTop")
+	var far := _num(ks, "nRight" if horiz else "nBottom")
+	if near == 0.0 and far < 0.0 and -far >= extent and int(_num(ks, "eHorizontalAnchoring" if horiz else "eVerticalAnchoring")) == 0:
+		far = 0.0
+	return near + far
+
+
 # A stack child's own extent along the axis (its n* size, else its content).
 func _own(ks: Dictionary, key: String, k: Control) -> float:
 	var v := _num(ks, key, -1)
@@ -1498,7 +1711,7 @@ func _content_size(c: Control, s: Dictionary, room: Vector2) -> Vector2:
 			if linked:
 				cs = _fit(k, ks, cs)
 				cs = cs.max(Vector2(_num(ks, "nMinWidth", 0), _num(ks, "nMinHeight", 0)))
-			cs += Vector2(_num(ks, "nLeft") + _num(ks, "nRight"), _num(ks, "nTop") + _num(ks, "nBottom"))
+			cs += Vector2(_along(ks, true, cs.x), _along(ks, false, cs.y))
 			if horiz:
 				total.x += cs.x + gap
 				total.y = maxf(total.y, cs.y)
@@ -1567,8 +1780,11 @@ func _background_timed(c: Control, s: Dictionary) -> void:
 			tr.modulate.a = alpha
 			if s.colors.has("rgbaTint"):
 				tr.modulate = s.colors.rgbaTint * Color(1, 1, 1, alpha)
-			if linked and _num(s, "bMirrorX") != 0:
-				tr.flip_h = true
+			if linked:
+				tr.flip_h = _num(s, "bMirrorX") != 0
+				tr.flip_v = _num(s, "bMirrorY") != 0
+				if int(_num(s, "eImageFitType", -1)) in [2, 5, 6]:
+					tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			tr.set_meta("ui_piece", true)
 			c.add_child(tr)
 			c.move_child(tr, 0)
@@ -1739,6 +1955,9 @@ func _text_timed(s: Dictionary) -> Label:
 		sb.content_margin_bottom = pad[3]
 		l.add_theme_stylebox_override("normal", sb)
 	_apply_font(l, s)
+	match int(_num(s, "eTextJustifyVertical")):
+		1: l.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+		3: l.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 	l.add_theme_color_override("font_color", s.colors.get("rgbaTextColor", Color(0.86, 0.82, 0.74)))
 	if linked:
 		if s.colors.has("rgbaForeground"):
@@ -1747,6 +1966,9 @@ func _text_timed(s: Dictionary) -> Label:
 		match int(_num(s, "eTextJustify")):
 			0, 1: l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 			3: l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		if _num(s, "nOutlineStrength") > 0:
+			l.add_theme_constant_override("outline_size", int(_num(s, "nOutlineStrength")))
+			l.add_theme_color_override("font_outline_color", Color.BLACK)
 		if _num(s, "bUseDropShadow") != 0:
 			l.add_theme_color_override("font_shadow_color", s.colors.get("rgbaDropShadow", Color.BLACK))
 	return l
@@ -1828,11 +2050,15 @@ func _button_linked_timed(s: Dictionary, name: String, type: String) -> Button:
 	var states := {
 		"normal": ["snoBtnTiledStyleNormal", "hImageFrame"],
 		"hover": ["snoBtnTiledStyleMouseOver", "hImageFrameMouseOver"],
-		"pressed": ["snoBtnTiledStyleSelectedNormal", "hImageFrameSelected"] if radio else ["snoBtnTiledStylePressed", "hImageFramePressed"],
-		"hover_pressed": ["snoBtnTiledStyleSelectedMouseOver", "hImageFrameSelectedMouseOver"] if radio else ["snoBtnTiledStylePressed", "hImageFramePressed"],
+		"pressed": ["snoBtnTiledStyleSelectedNormal", "hRadioButtonImageFrame"] if radio else ["snoBtnTiledStylePressed", "hImageFramePressed"],
+		"hover_pressed": ["snoBtnTiledStyleSelectedMouseOver", "hRadioButtonImageFrameMouseOver"] if radio else ["snoBtnTiledStylePressed", "hImageFramePressed"],
 		"disabled": ["snoBtnTiledStyleDisabled", "hImageFrameDisable"],
 	}
+	if type == "CheckBox" and (s.snos.has("snoTiledStyleUncheckedNormal") or (text == "" and s.images.has("hImageFrameUncheckedNormal"))):
+		for st in [["normal", "UncheckedNormal"], ["hover", "UncheckedMouseOver"], ["pressed", "CheckedNormal"], ["hover_pressed", "CheckedMouseOver"], ["disabled", "UncheckedDisabled"]]:
+			states[st[0]] = ["snoTiledStyle" + st[1], "hImageFrame" + st[1]]
 	var pad := [_num(s, "flTextPaddingL"), _num(s, "flTextPaddingT"), _num(s, "flTextPaddingR"), _num(s, "flTextPaddingB")]
+	var push := Vector2(_num(s, "nButtonPressHorizontal"), _num(s, "nButtonPressVertical"))
 	var normal: StyleBox = null
 	for st in states:
 		var sb: StyleBox = null
@@ -1851,6 +2077,13 @@ func _button_linked_timed(s: Dictionary, name: String, type: String) -> Button:
 		sb.content_margin_bottom = pad[3]
 		if st == "normal":
 			normal = sb
+		elif push != Vector2.ZERO and (st == "hover_pressed" or (st == "pressed" and not radio)):
+			sb.content_margin_left += push.x
+			sb.content_margin_right -= push.x
+			sb.content_margin_top += push.y
+			sb.content_margin_bottom -= push.y
+		if st == "disabled" and s.colors.has("rgbaButtonDisabledColor") and sb is StyleBoxTexture:
+			(sb as StyleBoxTexture).modulate_color *= s.colors.rgbaButtonDisabledColor
 		b.add_theme_stylebox_override(st, sb)
 	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	var fg: Color = s.colors.get("rgbaForeground", Color(0.86, 0.82, 0.74))

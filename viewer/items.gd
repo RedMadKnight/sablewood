@@ -1596,6 +1596,9 @@ func _affix_markup(a: Dictionary, names: Array, params: Array, values: Array, la
 			# {VALUE1} is the parameter's name only where there is a parameter: a text of an
 			# attribute without one writes its value so ("[{VALUE1}*100|1%|] Cooldown Reduction")
 			tx = tx.replace(m.get_string(), shown if which == "1" and pkey != "" else _num(values[i]))
+		# a closing brace too many in the text itself ("[{VALUE}*100}|1%|]", the Polish
+		# Overpower_Damage_Bonus_Per_Stack) goes
+		tx = _rx("odd_brace", "(\\[[^\\[\\]{}|]*)\\}(\\|)").sub(tx, "$1$2", true)
 		lines.append(tx)
 	return _fill("\n".join(lines))
 
@@ -3306,6 +3309,13 @@ func temper(instance: Dictionary, recipe_sno: int, seed: int) -> bool:
 	instance["temper_count"] = used + 1
 	_apply_bonuses(instance)
 	return true
+
+
+## The lines a tempering recipe may give this thing, with the colour tags and each value's range.
+func temper_lines(instance: Dictionary, recipe_sno: int) -> Array:
+	var power := _power_of(instance)
+	return temper_choices(instance, recipe_sno).map(func(a): return _range_line(
+		String(_affix_entry(a, "tempered", power, null, 0.0).markup), String(_affix_entry(a, "tempered", power, null, 1.0).markup)))
 
 
 ## The temperings given back (the game's reset scroll): temper_count 0.

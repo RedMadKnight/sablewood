@@ -16,6 +16,10 @@
 #   from black with alpha 255 in some tracks and alpha 0 in others);
 # - Activation shows or hides; PlayStoryboard starts another storyboard on the same root;
 #   PlaySound and PlayUIEffect are not played (counted in `skipped`).
+# - eFinishBehavior 1 plays it again from its start (HYPOTHESIS: of the 69 storyboards named with it 53
+#   end as they began, Blink_Slow, SkillTree_NodeAvailableLoop, ShieldedEffect_Loop; of the 810 with 0 only 111);
+#   2, 3 and 4 are not read: nothing in the files tells them apart;
+# - eActivateBehavior 1 with eFinishBehavior 1 plays like 2 (HYPOTHESIS: ShieldedEffect_Loop, Blink_Slow);
 # - eActivateBehavior 2 plays when the root comes into view (HYPOTHESIS, it is set on the intros);
 #   0 is played by the screen's code (play()).
 extends Node
@@ -44,23 +48,23 @@ func _init(p_dlg, p_storage) -> void:
 # Plays the dialog's storyboards that start on their own when their root comes into view.
 func _ready() -> void:
 	for e in dlg.storyboards:
-		if int(e.activate) != 2 or dlg.hidden.has(String(e.name)):
+		if not (int(e.activate) == 2 or (int(e.activate) == 1 and int(e.get("finish", 0)) == 1)) or dlg.hidden.has(String(e.name)):
 			continue
 		var root: Control = (e.control as Control).get_parent()
 		if root == null:
 			continue
 		root.visibility_changed.connect(func():
 			if root.is_visible_in_tree():
-				play(int(e.sno), root))
+				play(int(e.sno), root, int(e.get("finish", 0)) == 1))
 		if root.is_visible_in_tree():
-			_start_idle.call_deferred(int(e.sno), root)
+			_start_idle.call_deferred(int(e.sno), root, int(e.get("finish", 0)) == 1)
 
 
-func _start_idle(sno: int, root: Control) -> void:
+func _start_idle(sno: int, root: Control, again := false) -> void:
 	for r in running:
 		if r.sno == sno and r.root == root:
 			return
-	play(sno, root)
+	play(sno, root, again)
 
 
 static func record(st, sno: int) -> Dictionary:
@@ -77,7 +81,7 @@ static func _sno(v) -> int:
 
 
 # Starts storyboard `sno` on `root` (from its start if it is playing); false if it cannot be read.
-func play(sno: int, root: Control) -> bool:
+func play(sno: int, root: Control, again := false) -> bool:
 	var sb := record(storage, sno)
 	if sb.is_empty() or root == null:
 		return false
@@ -107,7 +111,7 @@ func play(sno: int, root: Control) -> bool:
 					var v := float(n.get("tValue", 0))
 					frac = frac or (v > 0.0 and v < 1.0)
 			tracks.append({"target": g[0], "kind": kind, "nodes": nodes, "rel": int(t.get("unk_77ed19a", 0)) != 0, "frac": frac})
-	var r := {"sno": sno, "root": root, "t": 0.0, "dur": dur, "tracks": tracks, "prev": -1.0}
+	var r := {"sno": sno, "root": root, "t": 0.0, "dur": dur, "tracks": tracks, "prev": -1.0, "again": again and dur > 0.0}
 	running.append(r)
 	started += 1
 	_apply(r)
@@ -118,7 +122,7 @@ func play(sno: int, root: Control) -> bool:
 func play_named(ctl_name: String) -> bool:
 	for e in dlg.storyboards:
 		if String(e.name) == ctl_name:
-			return play(int(e.sno), (e.control as Control).get_parent())
+			return play(int(e.sno), (e.control as Control).get_parent(), int(e.get("finish", 0)) == 1)
 	return false
 
 
@@ -136,10 +140,17 @@ func _process(delta: float) -> void:
 		if not is_instance_valid(r.root):
 			running.erase(r)
 			continue
+		if r.again and not (r.root as Control).is_visible_in_tree():
+			running.erase(r)                  # shown again it starts again
+			continue
 		r.t += delta
 		_apply(r)
 		if r.t >= r.dur:
-			running.erase(r)
+			if r.again:
+				r.t = fmod(r.t, r.dur)
+				r.prev = -1.0
+			else:
+				running.erase(r)
 	_relayout()
 
 

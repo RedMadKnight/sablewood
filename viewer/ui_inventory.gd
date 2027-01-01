@@ -2927,6 +2927,12 @@ func toggle() -> void:
 		open()
 
 
+# A tip taller than the screen is moved by the wheel.
+func _input(e: InputEvent) -> void:
+	if visible and _tip != null and storage != null and UiDialog.tip_wheel(e, [_tip, _tip_worn], get_global_rect(), size.y / UiDialog.DESIGN.y, storage):
+		get_viewport().set_input_as_handled()
+
+
 func _unhandled_input(e: InputEvent) -> void:
 	if not listen or panel == null:
 		return
