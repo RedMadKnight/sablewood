@@ -97,6 +97,7 @@ var level_area := -1          # --level-area=<LevelAreaDefinition>: its snoObser
 # Ours: the default is the observer named "observer" (1526: offset (9.56, 9.56, 14.5) * 0.9,
 # 35 degrees); no record found that names the default.
 const DEFAULT_OBSERVER := 1526
+const Observers = preload("res://viewer/observers.gd")
 var lod := 1
 var tex_max := -1     # largest texture side for scenes (GPU memory): Game.scene_texture_size(); --tex=N, 0 for full size
 
@@ -4263,10 +4264,11 @@ func backdrop_view(c: Array, fov: float) -> void:
 # The play camera from the level area's observer or the default one (see DEFAULT_OBSERVER).
 func _play_camera(up: Transform3D) -> void:
 	var id := DEFAULT_OBSERVER
+	var here := 0      # the area's own: on top of the play camera's, so that it goes when he leaves it (prologue.gd _camera_watch)
 	if level_area > 0:
 		var la = JSON.parse_string(Game.storage.record_json(level_area))
 		if la is Dictionary and la.get("snoObserverOverride") is Dictionary:
-			id = int(la.snoObserverOverride.sno)
+			here = int(la.snoObserverOverride.sno)
 	var o = JSON.parse_string(Game.storage.record_json(id))
 	if not (o is Dictionary and o.get("wvCameraOffsetVector") is Array):
 		push_warning("no observer %d: %s" % [id, Game.storage.get_error()])
@@ -4287,8 +4289,10 @@ func _play_camera(up: Transform3D) -> void:
 	var la_off: Array = o.get("wvLookAtOffsetVector", [0, 0, 0])
 	hero.look_offset = Vector3(la_off[0], la_off[1], la_off[2])
 	hero.play_length = d.length()
-	hero.boss_camera.let_go()
-	print("play camera: observer %d (%s), %.1f m, fov %.1f" % [id, (Game.storage.sno_info(id) as Dictionary).get("name", "?"), camera.distance, camera.fov])
+	hero.observe_anew(Observers.of(o, id))
+	if here > 0:
+		hero.observers.claim("area", Observers.read(Game.storage, here), Observers.RANK.AREA, 0.0)
+	print("play camera: observer %d%s (%s), %.1f m, fov %.1f" % [id, ", the area's %d" % here if here > 0 else "", (Game.storage.sno_info(id) as Dictionary).get("name", "?"), camera.distance, camera.fov])
 func _backdrop_camera() -> void:
 	_backdrop_cam = Camera3D.new()
 	world.add_child(_backdrop_cam)

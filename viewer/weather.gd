@@ -457,6 +457,18 @@ static func height_fog(v, w: Dictionary, fogs: Dictionary) -> void:
 	q.visible = bool(w.fogged)
 
 
+## The observer's flFogStartScalar and flFogExponentScalar (observers.gd) on the fog of `v`.
+static func fog_seen(v, fogs: Dictionary, start_by: float, exponent_by: float) -> void:
+	var q = fogs.get(v)
+	if q == null or not is_instance_valid(q):
+		return
+	var mat: ShaderMaterial = (q as MeshInstance3D).material_override
+	if mat.get_shader_parameter("start_by") != start_by:
+		mat.set_shader_parameter("start_by", start_by)
+	if mat.get_shader_parameter("density_by") != exponent_by:
+		mat.set_shader_parameter("density_by", exponent_by)
+
+
 # The light that follows the hero (pathHeroPointColor / -Intensity), made or updated under `hero`.
 static func hero_light(hero: Node3D, w: Dictionary) -> void:
 	if hero == null or w.is_empty():

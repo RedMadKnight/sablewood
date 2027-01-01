@@ -73,6 +73,7 @@ const Weather = preload("res://viewer/weather.gd")
 const Reading = preload("res://viewer/reading.gd")
 const Rules = preload("res://viewer/rules.gd")
 const Records = preload("res://viewer/records.gd")
+const Observers = preload("res://viewer/observers.gd")
 const Gates = preload("res://viewer/world_gates.gd")
 const WwiseMusic = preload("res://viewer/wwise_music.gd")
 const EventSound = preload("res://viewer/event_sound.gd")
@@ -122,6 +123,7 @@ var report := true               # a line when what plays changes
 
 var chunks: Array = []           # read() entries, with "inv" (world -> scene)
 var world_context := -1
+var observers: Array = []        # the camera's volumes, as observers.gd at() takes them
 var level_areas: Array = []      # the open world's level area volumes, in the shape world_gates.gd areas_at takes
 var portals: Array = []          # the open world's ways into other worlds, in the shape world_gates.gd portal_at takes
 var _volumes: Array = []         # {"inv": world -> the volume's frame, "half", "shape", "context", "weather", "size"}
@@ -181,7 +183,7 @@ static func read_parts(p_storage, layouts: Array, world := -1) -> Array:
 		var pos: Vector3 = c.get("position", Vector3.ZERO)
 		var e := {"scene": int(c.get("scene", -1)), "position": pos, "rotation": c.get("rotation", Quaternion.IDENTITY),
 			"grid_size": 0.0, "scene_context": -1, "areas": {}, "contexts": {}, "surface": {},
-			"spec_area": int(c.get("level_area", -1)), "volumes": [], "emitters": [], "level_areas": [], "portals": []}
+			"spec_area": int(c.get("level_area", -1)), "volumes": [], "emitters": [], "level_areas": [], "portals": [], "observers": []}
 		e["spec_context"] = int(spec.get("%d:%d:%d" % [int(e.scene), roundi(pos.x), roundi(pos.y)], -1))
 		if int(e.scene) > 0:
 			parts.append(func():
@@ -195,6 +197,7 @@ static func read_parts(p_storage, layouts: Array, world := -1) -> Array:
 		# The scene's layers that hold markers only (no baked instances; ours: the baked ones are too
 		# large to read here, but for those the native layout says hold a way into another world or a level
 		# area: the palace door of quest 574680 stands in one with 107 markers): MarkerAudioVolumeData has no snoname, so the layout's markers lack it.
+		# (11 of the 60 sets with a camera's volume are baked: not found, asking each layer's links costs 13 ms; the layout's "ways" could tell)
 		for l in layout.get("layers", []):
 			if int(l.get("instances", 0)) == 0 or int(l.get("ways", 0)) > 0:
 				parts.append(func(): _collect(p_storage, int(l.get("marker_set", -1)), Transform3D.IDENTITY, Vector3.ONE, 0, e, sets, false))
@@ -203,14 +206,18 @@ static func read_parts(p_storage, layouts: Array, world := -1) -> Array:
 				# a prefab: its own volumes and emitters, placed as the native layout places its models
 				parts.append(func():
 					var had := (e.portals as Array).size()
+					var saw := (e.observers as Array).size()
 					_collect(p_storage, int(m.sno), Transform3D(Basis(m.rotation as Quaternion), m.position), m.scale, 1, e, sets, true, _changes_of(m, sets))
 					# a way out of a layer that stands only while its condition holds (Guulrahn's gate has two in one place: the
 					# campaign's, and the dungeon's that is there after it)
-					if (e.portals as Array).size() > had:
+					if (e.portals as Array).size() > had or (e.observers as Array).size() > saw:
 						var under := _layer_condition(p_storage, int(m.get("layer", -1)), sets)
 						for way in (e.portals as Array).slice(had):
 							if under > 0:
-								(way.layers_if as Array).append(under))
+								(way.layers_if as Array).append(under)
+						for o in (e.observers as Array).slice(saw):
+							if under > 0:
+								(o.layers_if as Array).append(under))
 			elif int(m.group) == AMBIENT_GROUP:
 				parts.append(func(): (e.emitters as Array).append({"ambient": int(m.sno), "position": m.position}))
 		(out.chunks as Array).append(e)
@@ -236,9 +243,12 @@ static func learn(p_storage, e: Dictionary, world_context := -1) -> void:
 	for a in Array((e.areas as Dictionary).get("snos", PackedInt32Array())) + [int(e.spec_area)]:
 		if int(a) > 0:
 			var r := _read_record(p_storage, int(a))
+			Observers.know_area(p_storage, int(a), r)
 			contexts.append(_sno(r.get("snoAudioContext")))
 			if _sno(r.get("snoWeather")) > 0:
 				Weather._merged(p_storage, _sno(r.get("snoWeather")))
+	for v in e.level_areas:
+		Observers.know_area(p_storage, int(v.level_area), _read_record(p_storage, int(v.level_area)))
 	var ambients := (e.emitters as Array).map(func(m): return int(m.ambient))
 	for v in e.volumes:
 		contexts.append(int(v.context))
@@ -364,6 +374,11 @@ static func _collect(p_storage, set_sno: int, xf: Transform3D, scale: Vector3, d
 					# a level area of its own inside the grid's (the hermit's hut, 462900): for the quests
 					if _sno(b.get("snoLevelArea")) > 0:
 						(e.level_areas as Array).append({"position": pos, "rotation": rot, "half": sc, "shape": int(b.get("eLevelAreaVolumeShape", 1)), "level_area": _sno(b.get("snoLevelArea"))})
+				"MarkerObserverVolumeData":
+					if _sno(b.get("snoObserver")) > 0:
+						(e.observers as Array).append({"position": pos, "rotation": rot, "half": sc, "shape": int(b.get("eObserverVolumeShape", 0)),
+							"observer": _sno(b.get("snoObserver")), "layers_if": [_sno(ms.get("snoCampaignEnableCondition"))].filter(func(c): return c > 0), "active_if": _sno(b.get("snoActivationCondition"))})
+						Observers.know(p_storage, _sno(b.get("snoObserver")), _sno(b.get("snoActivationCondition")))
 				"MarkerWeatherVolumeData":
 					if int(b.get("fDisabled", 0)) != 0:
 						continue
@@ -410,6 +425,7 @@ func setup(p_storage, data: Dictionary, p_hero: Node3D = null) -> void:
 	chunks = []
 	_volumes = []
 	level_areas = []
+	observers = []
 	portals = []
 	_emitters = []
 	add(data)
@@ -440,6 +456,10 @@ func add(data: Dictionary) -> void:
 		for v in e.get("level_areas", []):
 			var lat := at * Transform3D(Basis(v.rotation as Quaternion), v.position)
 			level_areas.append({"inv": lat.affine_inverse(), "position": lat.origin, "half": v.half, "shape": int(v.shape), "level_area": int(v.level_area)})
+		for v in e.get("observers", []):
+			var oat := at * Transform3D(Basis(v.rotation as Quaternion), v.position)
+			observers.append({"inv": oat.affine_inverse(), "half": v.half, "shape": int(v.shape), "size": absf(v.half.x * v.half.y * v.half.z),
+				"observer": int(v.observer), "layers_if": v.layers_if, "active_if": int(v.active_if)})
 		for w in e.get("portals", []):
 			var way: Dictionary = (w as Dictionary).duplicate()
 			way.position = at * (w.position as Vector3)

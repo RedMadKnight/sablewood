@@ -11,6 +11,7 @@ const GROUPS := 14
 const TARGET_NONE := 2
 const LONGEST_PAUSE := 3.0       # ours, s: two lines farther apart in the group do not follow each other
 const LONGEST_LEAD := 1.0        # ours, s: a group whose first line comes later than this is no plain talk's
+const Observers = preload("res://viewer/observers.gd")
 static var _named := {}          # "Conv_<name>" -> effect group
 
 
@@ -31,7 +32,9 @@ static func of(st, conv: int, c) -> Dictionary:
 	for n in s.get("lines", {}):
 		for shot in s.lines[n].shots:
 			if not s.lengths.has(shot.observer):
-				s.lengths[shot.observer] = length_of(JSON.parse_string(st.record_json(int(shot.observer))))
+				var o = JSON.parse_string(st.record_json(int(shot.observer)))
+				s.lengths[shot.observer] = length_of(o)
+				s.observers[shot.observer] = Observers.of(o, int(shot.observer))
 	return s
 
 
@@ -43,15 +46,15 @@ static func length_of(o) -> float:
 	return Vector3(v[0], v[1], v[2]).length() * float(o.get("flCameraOffsetScalar", 1.0))
 
 
-## {"lines": {set: {at, long, by, shots: [{off, to, long, observer, within}], clips: [{off, by, long, ref}]}}, "back": s,
-## "lengths": {observer: m}, "states": {audio state's group: value}}. `by` and `to`: an actor, or PLAYER for the hero.
+## {"lines": {set: {at, long, by, shots: [{off, to, long, observer, within, easing}], clips: [{off, by, long, ref}]}}, "back": s,
+## "back_easing", "lengths": {observer: m}, "observers": {observer: what observers.gd knows of it}, "states": {audio state's group: value}}. `by` and `to`: an actor, or PLAYER for the hero.
 ##
 ## The camera's events, counted over 500 groups (1,526): observer_conversation_simple in 1,050, none (the play's) in 473. eTargetType 1: an
 ## actor of the group, 2: none is named. HYPOTHESIS: the hero (83 talks begin so, and all ways back have it). flRadiusConstraint is 3 in the 603
 ## shots that go from one speaker to another within a talk, 0 in the first and in the way back. HYPOTHESIS: metres; the camera goes only so far
 ## that it looks at no more than this from its target, so between two who stand close it stays (hero.gd look_to).
 static func read(group, c) -> Dictionary:
-	var out := {"lines": {}, "back": 0.0, "lengths": {}, "states": {}}
+	var out := {"lines": {}, "back": 0.0, "back_easing": Observers.SMOOTH, "lengths": {}, "observers": {}, "states": {}}
 	if not (group is Dictionary):
 		return {}
 	var speakers := {}      # line set -> its speaker
@@ -86,13 +89,16 @@ static func read(group, c) -> Dictionary:
 				var to := PLAYER if int(ev.get("eTargetType", 1)) == TARGET_NONE else int(who.get(int(ev.get("dwTargetID", -1)), -1))
 				var observer := _sno(ev.get("snoObserver"))
 				if observer <= 0:
-					out.back = maxf(out.back, float(ev.get("tDuration", 0.0)))      # the play camera again
+					if float(ev.get("tDuration", 0.0)) > out.back:      # the play camera again
+						out.back = float(ev.get("tDuration", 0.0))
+						out.back_easing = int(ev.get("eBlendEasing", 0))
 				elif to > 0:
 					var line := _nearest(out.lines, _at(ev), to)
 					if line.is_empty() and int(ev.get("eTargetType", 1)) == TARGET_NONE:
 						line = _nearest(out.lines, _at(ev), -1)
 					if not line.is_empty():
-						line.shots.append({"off": _at(ev) - line.at, "to": to, "long": float(ev.get("tDuration", 0.0)), "observer": observer, "within": float(ev.get("flRadiusConstraint", 0.0))})
+						line.shots.append({"off": _at(ev) - line.at, "to": to, "long": float(ev.get("tDuration", 0.0)), "observer": observer, "within": float(ev.get("flRadiusConstraint", 0.0)),
+							"easing": int(ev.get("eBlendEasing", 0))})
 			"TriggerEventSetAudioState":
 				var s = ev.get("tAudioState")
 				if s is Dictionary and s.get("tGroup") is Dictionary and s.get("tValue") is Dictionary:

@@ -28,6 +28,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Tutorials, achievements, lore, titles, emblems, renown, collections, action wheel | works | challenges of seasons |
 | Particles | partly | simulations kept in files of their own; attractors, noise and wind of particles that are models |
 | Trails, ropes, shakes of the camera, fades, forces | works | |
+| Cameras of places, talks and film ends | partly | not yet looked at in a window; 11 baked layers, bosses' powers and the views |
 | Footsteps: sound, prints, dust | works | grass is not trodden down |
 | Sound and music of places, fights, things and talks | partly | sounds behind walls |
 | Crowds | partly | in cutscenes; not yet looked at in a window |

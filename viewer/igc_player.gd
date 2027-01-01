@@ -23,6 +23,8 @@ const MovieScript = preload("res://viewer/movie.gd")
 const Rules = preload("res://viewer/rules.gd")
 const MoreEffects = preload("res://viewer/more_effects.gd")
 const Shakes = preload("res://viewer/shakes.gd")
+const Records = preload("res://viewer/records.gd")
+const Observers = preload("res://viewer/observers.gd")
 const EffectCurves = preload("res://viewer/effect_curves.gd")
 const AmbientScript = preload("res://viewer/ambient.gd")
 const Crowds = preload("res://viewer/crowds.gd")
@@ -266,7 +268,7 @@ static func prepare(p_storage, main_id: int, p_hero_actor: int, tex: int) -> Dic
 		var m := MoreEffects.of_event(e.ev)
 		if e.type == "AddObject" and m.is_empty():
 			who[int(e.ev.get("dwID", -1))] = int(p.apps.get(p_hero_actor if int(e.ev.get("eAddType", 0)) == 1 else _sno(e.ev.get("snoname")), -1))
-		if m.is_empty() or m.kind in ["screen", "end"]:
+		if not _is_more(m):
 			continue
 		e["more"] = m
 		var app := int(who.get(int(m.object) if int(m.get("object", 0)) > 0 else int(e.on.get("id", 0)), -1))
@@ -314,10 +316,41 @@ static func prepare(p_storage, main_id: int, p_hero_actor: int, tex: int) -> Dic
 							by_name[String(x.name)] = int(x.id)
 				anim = int(by_name.get(want, -1))
 		e["anim"] = anim
-		var key := "%d:%d" % [anim, int(p.apps[a])]
+		e["perm"] = _permutation(e.ev, p_storage, anim)
+		var key := "%d:%d:%d" % [anim, int(p.apps[a]), int(e.perm)]
 		if anim > 0 and not p.clips.has(key):
-			p.clips[key] = p_storage.animation_clip(anim, int(p.apps[a]))
+			p.clips[key] = p_storage.animation_clip(anim, int(p.apps[a]), int(e.perm))
 	return p
+
+
+# Whether more_effects.gd plays it in a film; the picture's colour, the ends and the camera are the film's own.
+static func _is_more(m: Dictionary) -> bool:
+	return not m.is_empty() and not (m.kind in ["screen", "end", "camera"])
+
+
+# Which of an animation's ptPermutations an ActorPlayAnimation plays: nPermutationIndex (0 in 3,558, 1 to 14 in 175), or any with
+# fRandomPermutation (16,014, with the index -1).
+static func _permutation(ev: Dictionary, p_storage, anim: int) -> int:
+	var want := int(ev.get("nPermutationIndex", -1))
+	if want == 0 or anim <= 0:
+		return 0
+	var n := (Records.of(p_storage, anim).get("ptPermutations", []) as Array).size()
+	if n < 2:
+		return 0
+	return want if want > 0 and want < n else randi() % n if want < 0 and int(ev.get("fRandomPermutation", 0)) != 0 else 0
+
+
+# eAnimBlendTimeMode. HYPOTHESIS: 0 the animation's own time (AnimPermutation.dwBlendTime), 1 the event's flOverriddenBlendTime (the 270
+# with one of their own have it), 2 none (its time is 0 in 2,696 of 2,780). OURS: a clip at the very beginning of a shot comes in at once.
+static func blend_time(ev: Dictionary, clip: Dictionary) -> float:
+	match int(ev.get("eAnimBlendTimeMode", 0)):
+		1: return float(ev.get("flOverriddenBlendTime", 0.0))
+		2: return 0.0
+	var delay := float((ev.get("tConditions", {}) as Dictionary).get("tDelay", 0.0))
+	return maxf(0.0, float(clip.get("blend", 0.0))) if delay > AT_ONCE and Rules.flag("anim.blend_by_files", true) else 0.0
+
+
+const AT_ONCE := 0.05      # s, ours
 
 
 # `on`: the object the group is played on, {id (dwActorID of the event that adds it), point}; {} on none.
@@ -665,6 +698,7 @@ func _process(dt: float) -> void:
 		if t >= float(o.until):
 			_remove(id)
 	_end_extra()
+	_step_weather()
 	_step_camera()
 	if line_until > 0.0 and t >= line_until:
 		line_until = 0.0
@@ -829,11 +863,13 @@ func _run(e: Dictionary) -> void:
 			# events keep aBeginFOV at its default, 35 degrees; the others give their own)
 			_fov_of = -1
 			_fov_track = {"t0": float(e.t), "len": float(ev.get("tDuration", 0.0)), "to": rad_to_deg(float(ev.get("aEndFOV", deg_to_rad(fov)))),
-				"from": fov if int(ev.get("unk_7903775", 0)) != 0 else rad_to_deg(float(ev.get("aBeginFOV", deg_to_rad(fov))))}
+				"from": fov if int(ev.get("unk_7903775", 0)) != 0 else rad_to_deg(float(ev.get("aBeginFOV", deg_to_rad(fov)))), "easing": int(ev.get("eBlendEasing", 0))}
 		"CameraMoveToCameraMarker":
 			_camera_to_marker(e)
 		"CameraFollowSpline":
 			_camera_on_path(e)
+		"CameraTransitionToObserver":
+			_camera_to_play(e)
 		"CameraChangeNearFarPlanes":
 			if camera != null:
 				camera.near = float(ev.get("flNearPlane", 0.1))
@@ -963,9 +999,34 @@ static func _curve0(c, default = null):
 var _weather_saved := []   # [viewer, environment copy, sun transform, energy, colour] to restore
 var _fogs := {}   # viewer -> its fog quad
 var _fog_color := Color.BLACK
-func _apply_weather(w: Dictionary, name: String) -> void:
+var _weather_is := {}      # what is laid now
+var _weather_way := {}     # a weather coming in: {from, to, since, long, next}
+func _apply_weather(w: Dictionary, name: String, seconds := 0.0) -> void:
 	if w.is_empty():
 		return
+	if seconds > 0.0 and not _weather_is.is_empty() and w.get("tod") == _weather_is.get("tod"):
+		_weather_way = {"from": _weather_is, "to": w, "since": t, "long": seconds, "next": 0.0}
+		print("igc: %.1f s weather %s comes in %.1f s" % [t, name, seconds])
+		return
+	_weather_way = {}
+	_lay_weather(w)
+	print("igc: %.1f s weather %s hero light %.2f: fog %s %s 1/%.0f m, sun %s alt %.0f az %.0f x%.2f" % [t, name, float(w.get("hero_intensity", 0.0)), w.get("fogged"), w.get("fog_color"),
+		1.0 / maxf(float(w.get("fog_exponent", 0.0)), 1e-6), w.get("sun_color"), float(w.altitude), float(w.azimuth), float(w.sun_intensity) / 150.0])
+
+
+# A weather on its way in, a step each tenth of a second (ours, as prologue.gd _weather_turns).
+func _step_weather() -> void:
+	if _weather_way.is_empty() or t < float(_weather_way.next):
+		return
+	_weather_way.next = t + 0.1
+	var share := clampf((t - float(_weather_way.since)) / float(_weather_way.long), 0.0, 1.0)
+	_lay_weather(Weather.mix(_weather_way.from, _weather_way.to, share) if share < 1.0 else _weather_way.to)
+	if share >= 1.0:
+		_weather_way = {}
+
+
+func _lay_weather(w: Dictionary) -> void:
+	_weather_is = w
 	for v in [view, stage]:
 		if v == null or v.get("env_node") == null or v.get("sun") == null:
 			continue
@@ -980,11 +1041,11 @@ func _apply_weather(w: Dictionary, name: String) -> void:
 	# area's: left on, the area's lit the statue of IGC_POP_5540 from the hero parked 8 m away
 	if hero != null:
 		Weather.hero_light(hero, w)
-	print("igc: %.1f s weather %s hero light %.2f: fog %s %s 1/%.0f m, sun %s alt %.0f az %.0f x%.2f" % [t, name, float(w.get("hero_intensity", 0.0)), w.get("fogged"), w.get("fog_color"),
-		1.0 / maxf(float(w.get("fog_exponent", 0.0)), 1e-6), w.get("sun_color"), float(w.altitude), float(w.azimuth), float(w.sun_intensity) / 150.0])
 
 
 func _restore_weather() -> void:
+	_weather_way = {}
+	_weather_is = {}
 	for q in _fogs.values():
 		if is_instance_valid(q):
 			q.queue_free()
@@ -1583,7 +1644,10 @@ func _add(e: Dictionary) -> void:
 		stats["lights"] = int(stats.get("lights", 0)) + 1
 		return
 	elif ev.get("snoname") is Dictionary and int(ev.snoname.get("group", -1)) == 47:
-		_apply_weather(prep.get("weathers", {}).get(_sno(ev.snoname), {}), String(ev.snoname.get("name", "")))
+		# TriggerEventAddObject.flBlendInTime (5 s is its default; 1 in 4,083 and 0 in 876, all but a few of them weathers).
+		# OURS: the one a shot begins with is there at once, as the picture is cut.
+		var delay := float((ev.get("tConditions", {}) as Dictionary).get("tDelay", 0.0))
+		_apply_weather(prep.get("weathers", {}).get(_sno(ev.snoname), {}), String(ev.snoname.get("name", "")), float(ev.get("flBlendInTime", 0.0)) if delay > AT_ONCE else 0.0)
 		return
 	elif ev.get("snoname") is Dictionary and int(ev.snoname.get("group", -1)) == Crowds.GROUP:
 		if not (prep.get("crowds", {}) as Dictionary).has(_sno(ev.snoname)):      # (some name none)
@@ -1793,7 +1857,7 @@ func _animate(e: Dictionary) -> void:
 		print("igc: %.1f s animation %s for object %d: %s" % [t, String(storage.sno_info(int(e.get("anim", -1))).get("name", "?")),
 			int(ev.get("dwActorID", -1)), "no such object" if o.is_empty() else "no skeleton or player"])
 		return
-	var key := "%d:%d" % [int(e.get("anim", -1)), int(o.app)]
+	var key := "%d:%d:%d" % [int(e.get("anim", -1)), int(o.app), int(e.get("perm", 0))]
 	var clip: Dictionary = prep.clips.get(key, {})
 	if clip.is_empty() or int(clip.get("keys", 0)) == 0:
 		stats["no clip"] = int(stats.get("no clip", 0)) + 1
@@ -1850,11 +1914,11 @@ func _animate(e: Dictionary) -> void:
 	if not player.has_animation_library("igc"):   # taken off after an earlier cutscene (drop_clips)
 		player.add_animation_library("igc", AnimationLibrary.new())
 	var lib: AnimationLibrary = player.get_animation_library("igc")
-	var name := "c%d" % int(e.get("anim", 0))
+	var name := "c%d" % int(e.get("anim", 0)) if int(e.get("perm", 0)) == 0 else "c%d_%d" % [int(e.anim), int(e.perm)]
 	if lib.has_animation(name):
 		lib.remove_animation(name)
 	lib.add_animation(name, anim)
-	var blend := float(ev.get("flOverriddenBlendTime", 0.0))
+	var blend := blend_time(ev, clip)
 	player.play("igc/" + name, blend)
 	player.speed_scale = float(ev.get("flAnimSpeedScale", 1.0))
 	stats.clips += 1
@@ -1897,16 +1961,39 @@ func _camera_to_marker(e: Dictionary) -> void:
 	var was = _free_camera(on_stage)
 	var to := _camera_pose(m.at)
 	var length := float(ev.get("tDuration", 0.0))
-	_cam_track = {"t0": float(e.t), "len": length, "poses": [was, to] if was != null and length > 0.0 else [to], "first": 0.0, "last": 1.0}
+	_cam_track = {"t0": float(e.t), "len": length, "poses": [was, to] if was != null and length > 0.0 else [to], "first": 0.0, "last": 1.0, "easing": int(ev.get("eBlendEasing", 0))}
 	_fov_of = -1
 	var angle := rad_to_deg(float(m.fov)) if float(m.fov) > 0.0 else fov
-	_fov_track = {"t0": float(e.t), "len": length if was != null else 0.0, "from": fov, "to": angle}
+	_fov_track = {"t0": float(e.t), "len": length if was != null else 0.0, "from": fov, "to": angle, "easing": int(ev.get("eBlendEasing", 0))}
 	_step_camera()
 	print("igc: %.1f s camera at marker %d, %.1f degrees" % [t, h, angle])
 	_report_camera.call_deferred(int(e.shot))
 
 
-# Ours: a curve through the path's nodes, each piece by its length; the easings are not read.
+# The film's camera goes over into the play camera (observers.gd), where the hero will stand after it: 21 shots end so. The
+# play camera's own (1526, or none named) is the one in the view, with the player's own zoom; another is set up by its record.
+func _camera_to_play(e: Dictionary) -> void:
+	var ev: Dictionary = e.ev
+	var m := Observers.of_event(ev)
+	if view_camera == null or not is_instance_valid(view_camera) or hero == null or hero_was.is_empty():
+		return
+	var own: Dictionary = hero.observers.own if hero.get("observers") != null else {}
+	var o: Dictionary = Observers.read(Game.storage, int(m.id)) if int(m.id) > 0 and int(m.id) != int(own.get("id", 0)) else {}
+	var was = _free_camera(false)
+	var to := world.global_transform.affine_inverse() * view_camera.global_transform
+	var angle: float = view_camera.fov
+	if not o.is_empty():
+		to = Observers.pose(o, (hero_was.transform as Transform3D).origin)
+		angle = rad_to_deg(float(o.fov))
+	var length := float(m.seconds) if was != null else 0.0
+	_cam_track = {"t0": float(e.t), "len": length, "poses": [was, to] if length > 0.0 else [to], "first": 0.0, "last": 1.0, "easing": int(m.easing)}
+	_fov_of = -1
+	_fov_track = {"t0": float(e.t), "len": length, "from": fov, "to": angle, "easing": int(m.easing)}
+	_step_camera()
+	print("igc: %.1f s the camera goes to the play camera in %.1f s (observer %d)" % [t, length, int(m.id)])
+
+
+# Ours: a curve through the path's nodes, each piece by its length.
 func _camera_on_path(e: Dictionary) -> void:
 	var ev: Dictionary = e.ev
 	var h := int(ev.get("szSplineName", 0))
@@ -1918,7 +2005,7 @@ func _camera_on_path(e: Dictionary) -> void:
 	_free_camera(on_stage)
 	_fov_of = -1
 	_cam_track = {"t0": float(e.t), "len": float(ev.get("tDuration", 0.0)), "poses": nodes.map(func(n): return _camera_pose(n)),
-		"first": float(ev.get("flFirstPercent", 0.0)), "last": float(ev.get("flLastPercent", 1.0))}
+		"first": float(ev.get("flFirstPercent", 0.0)), "last": float(ev.get("flLastPercent", 1.0)), "easing": int(ev.get("eEasing", 0))}
 	_step_camera()
 	print("igc: %.1f s camera on path %d, %d nodes" % [t, h, nodes.size()])
 	_report_camera.call_deferred(int(e.shot))
@@ -1931,7 +2018,7 @@ func _step_camera() -> void:
 	if not _cam_track.is_empty():
 		var poses: Array = _cam_track.poses
 		var u := clampf((t - float(_cam_track.t0)) / float(_cam_track.len), 0.0, 1.0) if float(_cam_track.len) > 0.0 else 1.0
-		var way := lerpf(float(_cam_track.first), float(_cam_track.last), u)
+		var way := lerpf(float(_cam_track.first), float(_cam_track.last), Observers.eased(int(_cam_track.get("easing", 0)), u))
 		var total := 0.0
 		for i in range(1, poses.size()):
 			total += maxf(poses[i].origin.distance_to(poses[i - 1].origin), 1e-4)
@@ -1954,7 +2041,7 @@ func _step_camera() -> void:
 		fov = rad_to_deg(lerpf(keys[int(at)], keys[mini(int(at) + 1, keys.size() - 1)], at - int(at)))
 	elif not _fov_track.is_empty():
 		var u := clampf((t - float(_fov_track.t0)) / float(_fov_track.len), 0.0, 1.0) if float(_fov_track.len) > 0.0 else 1.0
-		fov = lerpf(float(_fov_track.from), float(_fov_track.to), u)
+		fov = lerpf(float(_fov_track.from), float(_fov_track.to), Observers.eased(int(_fov_track.get("easing", 0)), u))
 	# the angle is the picture's height; under the bars the window shows more, so it is set across
 	var size := get_viewport().get_visible_rect().size
 	if size.x < size.y * PICTURE_ASPECT:
