@@ -20,9 +20,27 @@ static func _free(ph: Dictionary, holds := Callable()) -> Array:
 		or holds.is_valid() and (j.arConditions as Array).all(holds)))
 
 
+## The phases a power may begin with by chance: [[phase, chance from 0 to 1]], in the record's order, each asked once those before it
+## failed (ptPhaseInitialization's jumps with nothing but PowerConditionOnChance). `value`: Callable(formula) -> its number or null.
+static func drawn(power: Dictionary, value: Callable) -> Array:
+	var out := []
+	var begins = power.get("ptPhaseInitialization")
+	if begins is Array and not begins.is_empty() and begins[0] is Dictionary:
+		for j in begins[0].get("arPhaseJumps", []):
+			var why = j.get("arConditions") if j is Dictionary else null
+			if not (why is Array) or why.is_empty():
+				break
+			if why.size() == 1 and why[0] is Dictionary and String(why[0].get("__type", "")) == "PowerConditionOnChance":
+				var v = value.call(String((why[0].get("tChance", {}) as Dictionary).get("formula", "")))
+				if v != null and float(v) > 0.0:
+					out.append([int(j.get("tPhaseToJumpTo", 0)), 1.0 - float(v) if int(why[0].get("bInverse", 0)) != 0 else float(v)])
+	return out
+
+
 ## The phases in the order they are played: [{"phase", "permutation", "loop", "seconds"}], [] for a clip without any of them.
+## `from`: the phase it begins with (drawn, below), 0 for the record's.
 ## `lengths`: seconds of each permutation; `loop_seconds`: OURS, above; below 0: one round of its clip.
-static func chain(power: Dictionary, permutations: Array, lengths: Array, loop_seconds: float, holds := Callable()) -> Array:
+static func chain(power: Dictionary, permutations: Array, lengths: Array, loop_seconds: float, holds := Callable(), from := 0) -> Array:
 	var phases := {}
 	var at := 0
 	for ph in power.get("arPhases", []):
@@ -36,6 +54,8 @@ static func chain(power: Dictionary, permutations: Array, lengths: Array, loop_s
 			if phases.has(int(j.get("tPhaseToJumpTo", 0))):
 				at = int(j.tPhaseToJumpTo)
 				break
+	if phases.has(from):
+		at = from
 	var out := []
 	var been := {}
 	while phases.has(at) and not been.has(at) and out.size() < MOST:

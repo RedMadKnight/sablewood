@@ -80,6 +80,22 @@ static func ai_powers(storage, behaviours: Array) -> Dictionary:
 	return out
 
 
+## The powers these behaviours and their states name themselves, in the table's order.
+static func ai_names(storage, behaviours: Array) -> Array:
+	var out := {}
+	_lock.lock()
+	_need(storage)
+	for b in behaviours:
+		var refs: PackedInt32Array = (_of.get(AI, {}) as Dictionary).get(int(b), PackedInt32Array())
+		for p in _picked(refs, POWERS):
+			out[p] = true
+		for state in _picked(refs, AI_STATES):
+			for p in _picked((_of.get(AI_STATES, {}) as Dictionary).get(state, PackedInt32Array()), POWERS):
+				out[p] = true
+	_lock.unlock()
+	return out.keys()
+
+
 ## The powers the actor's own record depends on, and those of the actors that depend on it (its spawners) and of their AI.
 static func beside(storage, actor: int) -> Dictionary:
 	var out := {}

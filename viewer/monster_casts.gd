@@ -30,6 +30,7 @@ extends RefCounted
 const DungeonAffixes = preload("res://viewer/dungeon_affixes.gd")
 const Depends = preload("res://viewer/depends.gd")
 const HeroWay = preload("res://viewer/hero_way.gd")
+const MonsterWays = preload("res://viewer/monster_ways.gd")
 const Rules = preload("res://viewer/rules.gd")
 const States = preload("res://viewer/states.gd")
 
@@ -371,6 +372,7 @@ static func _give(a: Dictionary, key, boon: Dictionary) -> void:
 
 ## What is left of a blow on `a` once its shield has taken its part.
 func through(a: Dictionary, damage: float) -> float:
+	damage = MonsterWays.let_in(a, damage)
 	var s: Dictionary = _boons(a).get("shield", {})
 	if s.is_empty() or damage <= 0.0:
 		return damage

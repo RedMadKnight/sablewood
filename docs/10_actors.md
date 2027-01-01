@@ -841,6 +841,8 @@ What does not, and why:
 
 **Heavy blows from afar.** A power's `tHitpointScalar` is written per monster (the ghost's blow 0.03, its circle 0.13, the skeleton boss's bone wall 0.2), so the "big" role no longer adds to the blow (`fight.big_blow` 1). OURS: a blow of 0.1 and more with a reach of 3 m and more falls where the hero stood when it began; 3 m from there it misses (`fight.area_from`, `fight.area_radius`). The powers' own shapes (the script graph) are not read.
 
+**How they move and what they do between blows:** 11_behaviours.md (`viewer/monster_ways.gd`).
+
 **What monsters cast.** `viewer/monster_casts.gd`, read by `combat.gd monster()` ("casts", "summons"). Of 3653 actors of the foes' team 2812 have a blow; 688 of these also do something else (`viewer/checks/census_casts.gd`; one foe may be in several rows):
 
 | Cast | Foes | Powers | What the records give | What they do not |
