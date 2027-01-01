@@ -15,6 +15,7 @@ signal entered(ids: Array)         # the affixes in force from now on; []: none
 
 const Affixes = preload("res://viewer/dungeon_affixes.gd")
 const Rules = preload("res://viewer/rules.gd")
+const Events = preload("res://viewer/dungeon_events.gd")
 const SaveGame = preload("res://viewer/save_game.gd")
 const UiSound = preload("res://viewer/ui_sound.gd")
 const WORDS := 557627
@@ -30,6 +31,7 @@ var here := []                     # the affixes in force
 var _met := {}                     # a condition -> whether it holds
 var _world := -2
 var _fight = null
+var events := Events.new()         # what the affixes in force bring about
 
 
 func setup(p_play) -> void:
@@ -152,8 +154,11 @@ func _process(dt: float) -> void:
 		if c != null:
 			Affixes.rank_of = c.stats.rank_by_record
 			c.hero_hurt.connect(steal)
+		events.take(c)
 	if c != null and not Affixes.now.is_empty():
 		heal(c, dt)
+	if c != null:
+		events.tick(dt)
 
 
 ## The affixes of this world, its own and those of the key that opened it, hold from now on.
@@ -168,6 +173,12 @@ func enter(world: int) -> void:
 	here = ids
 	Affixes.put(data, here)
 	print("dungeon affixes: world %d: in force %s" % [world, str(names(here))])
+	events.put([])
+	if not here.is_empty():
+		var asked := here
+		Game.run_soon(self, func(): return Events.read(load("res://viewer/combat.gd").new(Game.storage), data, asked), func(got):
+			if got is Array and asked == here:
+				events.put(got))
 	entered.emit(here)
 
 
@@ -188,6 +199,7 @@ func steal(damage: float, a) -> void:
 
 
 func _exit_tree() -> void:
+	events.clear()
 	Affixes.put({}, [])
 	Affixes.rank_of = Callable()
 

@@ -2,7 +2,8 @@
 #
 # From the game: the dialog ToolTip (4046), its template "skills" with its own fields: skills_name, skill_rank and
 #   skill_rank_items (SkillsUI RankLabel, RankLabelBonus, RankGainItem), skill_icon, stats (the description),
-#   rank_nextHeader and rank_nextDescDifference (UIToolTips SkillRank_Next), not_learned, level_required.
+#   rank_nextHeader and rank_nextDescDifference (UIToolTips SkillRank_Next), not_learned, level_required, skill_requirement (UIToolTips RequiresItemType with the weapons
+#   the power's snoSkillRequirement asks).
 # The words and numbers: skill_text.gd.
 # OURS: its place (left of the window the tree is in, as a thing's tooltip; over the bar; never on the bar), the wait
 #   before it shows, and that the bar's pictures have one too.
@@ -20,10 +21,10 @@ const DIALOG := 4046
 const TEMPLATE := "skills"
 const SKILLS_UI := 4276
 const TOOLTIPS := 4280
-const SHOWN := ["skills_name", "skill_rank", "skill_rank_items", "stats", "rank_nextHeader", "rank_nextDescDifference", "not_learned", "level_required", "locked_warning"]
+const SHOWN := ["skills_name", "skill_rank", "skill_rank_items", "stats", "rank_nextHeader", "rank_nextDescDifference", "not_learned", "level_required", "locked_warning", "skill_requirement"]
 # what a skill of ours has nothing for
 const LEFT_OUT := ["type_name", "skill_tags", "statsheader", "skill_rank_info", "skill_modifiers_stack", "corestat", "enchant", "exclusive_choice_warning",
-	"no_cost_warning", "warlock_stack", "rank_nextDescMod", "properties", "skill_requirement", "cannot_learn", "reqs", "bonuses", "arsenal_binding",
+	"no_cost_warning", "warlock_stack", "rank_nextDescMod", "properties", "cannot_learn", "reqs", "bonuses", "arsenal_binding",
 	"necro_mechanic1", "necro_mechanic2", "ScrollUp", "ScrollDown", "InstructionStack", "skill_label_category", "keyword_stack"]
 
 var play = null                # the play scene (prologue.gd): its view, hud, skills and ui
@@ -172,7 +173,7 @@ func _build(made: Array) -> void:
 		return
 	for l in ["RankLabel", "RankLabelBonus", "RankGainItem"]:
 		made[2][l] = String(Game.storage.text(SKILLS_UI, l))
-	for l in ["SkillRank_Next", "SkillRank_Unknown", "SkillsInstructionsLocked"]:
+	for l in ["SkillRank_Next", "SkillRank_Unknown", "SkillsInstructionsLocked", "RequiresItemType"]:
 		made[2][l] = String(Game.storage.text(TOOLTIPS, l))
 	for n in SHOWN:
 		var c = p.find_child(n, true, false)
@@ -246,6 +247,7 @@ func _fill(d: Dictionary, said: String) -> void:
 	var at: Dictionary = skills.node(int(_on[2])) if skills != null and not _on.is_empty() else {}
 	_put("level_required", String(_words.SkillsInstructionsLocked).replace("{s1}", str(int(at.get("level", 0)))) if int(at.get("level", 0)) > int(view.hero.level) else "")
 	_put("locked_warning", said)
+	_put("skill_requirement", String(_words.RequiresItemType).replace("{s1}", String(d.get("requires", ""))) if String(d.get("requires", "")) != "" else "")
 	for pic in tip.find_children("skill_icon", "Control", true, false):
 		var t = pic.get_node_or_null("picture")
 		if t == null:

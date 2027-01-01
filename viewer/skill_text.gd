@@ -43,9 +43,25 @@ static func _text(storage, power: int, label: String) -> String:
 	return String(storage.text(id, label)) if id > 0 else ""
 
 
+## What an ItemRequirement (group 116) asks to be held, in words ("Two-Handed Slashing Weapons"):
+## hSkillRequirementLabel, the hash of a label of the list ItemRequirements; where it is 0, the
+## text under the record's own name (HYPOTHESIS). "" when there is neither.
+const REQUIREMENT_TEXTS := 955540
+static func requirement(storage, sno: int) -> String:
+	var r = JSON.parse_string(storage.record_json(sno)) if sno > 0 else null
+	if not (r is Dictionary):
+		return ""
+	var h := int(r.get("hSkillRequirementLabel", 0))
+	var texts: Dictionary = storage.texts(REQUIREMENT_TEXTS)
+	for label in texts:
+		if h != 0 and GameText.token_hash(String(label)) == h:
+			return String(texts[label])
+	return String(texts.get(String(storage.sno_info(sno).get("name", "")), ""))
+
+
 ## All of a skill's tooltip for the hero `actor` of `level`: `bought` ranks of `most`, `mod` (an upgrade's hash) or 0.
 ## {name, rank (what the fight counts at), bought, most, more (ranks the things give), body, next ("" at the most or
-## before the first), missing: [marks without a number], use, icon}; {} when it cannot be read. Reads records.
+## before the first), missing: [marks without a number], use, icon, requires (the weapons it asks, in words)}; {} when it cannot be read. Reads records.
 static func read(st, actor: int, power: int, level: int, bought := 0, most := 0, mod := 0) -> Dictionary:
 	var p = st.power_record(power)
 	var use: Dictionary = st.power_use(actor, power)
@@ -54,7 +70,8 @@ static func read(st, actor: int, power: int, level: int, bought := 0, most := 0,
 		return {}
 	var type := int(st.skills(actor).get("resource", -1))
 	var out := {"power": power, "name": String(_text(st.storage, power, "name")), "rank": int(use.rank), "bought": bought, "most": most,
-		"more": maxi(0, int(use.rank) - maxi(1, bought)), "next": "", "missing": [], "use": use, "icon": int(use.icon), "of": ""}
+		"more": maxi(0, int(use.rank) - maxi(1, bought)), "next": "", "missing": [], "use": use, "icon": int(use.icon), "of": "",
+		"requires": requirement(st.storage, int(p.snoSkillRequirement.get("sno", -1)) if p.get("snoSkillRequirement") is Dictionary else -1)}
 	if mod != 0:
 		for m in p.get("arMods", []):
 			if m is Dictionary and (int(m.get("szName", 0)) & 0xFFFFFFFF) == (mod & 0xFFFFFFFF):
