@@ -165,6 +165,23 @@ Cloth cloth_of(const Value &c) {
 		cl.root.push_back(r >= int64_t(nv) ? -1 : int32_t(r));
 		cl.tether.push_back(v < al.items.size() ? float(al.items[v].num) : 0.f);
 	}
+	auto &le = arr(c, "ptLevels");
+	auto &bl = arr(c, "ptBlendWeights");
+	auto &an = arr(c, "ptAnimBlendFractions");
+	for (uint32_t v = 0; v < nv; ++v) {
+		cl.levels.push_back(v < le.items.size() ? int32_t(le.items[v].as_int()) : 0);
+		cl.blend.push_back(v < bl.items.size() ? float(bl.items[v].num) : 1.f);
+		cl.anim.push_back(v < an.items.size() ? float(an.items[v].num) : 0.f);
+	}
+	// the clusters are ranges of the list with its padding in
+	std::vector<uint8_t> kind;
+	const char *const clusters[] = {"ptWarpClusters", "ptWeftClusters", "ptShearClusters", "ptBendClusters"};
+	for (uint8_t k = 0; k < 4; ++k)
+		for (auto &g : arr(c, clusters[k]).items)
+			for (size_t i = size_t(num(g, "startIndex")); i < size_t(num(g, "endIndex")); ++i) {
+				if (i >= kind.size()) kind.resize(i + 1, 0);
+				kind[i] = k;
+			}
 	auto &ci = arr(c, "ptConstraintIndices");
 	auto &cl_len = arr(c, "ptConstraintLengths");
 	for (size_t i = 0; i + 1 < ci.items.size() && i / 2 < cl_len.items.size(); i += 2) {
@@ -173,21 +190,33 @@ Cloth cloth_of(const Value &c) {
 		if (a0 >= nv || a1 >= nv) throw FormatError("cloth " + cl.name + ": a constraint names a vertex past vertexCount");
 		cl.constraints.insert(cl.constraints.end(), {a0, a1});
 		cl.lengths.push_back(float(cl_len.items[i / 2].num));
+		cl.kinds.push_back(i / 2 < kind.size() ? kind[i / 2] : 0);
 	}
 	for (auto &t : arr(c, "ptTriangles").items) cl.triangles.push_back(uint32_t(t.as_int()));
-	for (auto &cp : arr(c, "ptCapsuleDefs").items) {
-		ClothCapsule k;
-		k.bone = int32_t(num(cp, "boneIndex", -1));
-		if (auto lt = cp.find("localTransform")) {
+	auto place = [](const Value &def, Transform &local) {
+		if (auto lt = def.find("localTransform")) {
 			// A10b: the fields are stored the other way round: "q" holds the centre, "p" the rotation.
 			auto centre = lt->find("q");
 			auto rot = lt->find("p");
-			if (rot) k.local.q = vec4_of(*rot);
+			if (rot) local.q = vec4_of(*rot);
 			if (centre) {
 				auto pv = vec4_of(*centre);
-				k.local.p = {pv[0], pv[1], pv[2]};
+				local.p = {pv[0], pv[1], pv[2]};
 			}
 		}
+	};
+	for (auto &pp : arr(c, "ptPlaneDefs").items) {
+		ClothPlane k;
+		k.bone = int32_t(num(pp, "boneIndex", -1));
+		place(pp, k.local);
+		k.friction = float(flt(pp.find("friction")));
+		cl.planes.push_back(k);
+	}
+	for (auto &cp : arr(c, "ptCapsuleDefs").items) {
+		ClothCapsule k;
+		k.bone = int32_t(num(cp, "boneIndex", -1));
+		place(cp, k.local);
+		k.friction = float(flt(cp.find("friction")));
 		if (auto sc = cp.find("scale")) {
 			auto sv = vec4_of(*sc);
 			k.local.s = {sv[0], sv[1], sv[2]};

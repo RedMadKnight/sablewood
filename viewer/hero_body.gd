@@ -49,8 +49,7 @@ static func cloth_of(storage, minfo: Dictionary) -> Array:
 		var tunings: PackedInt32Array = c.tuning
 		if tunings.size() > 0 and tunings[0] > 0:
 			var rec = JSON.parse_string(storage.record_json(tunings[0]))
-			if rec is Dictionary and rec.has("tClothTuning"):
-				tuning = rec.tClothTuning
+			tuning = ClothModifierScript.tuning_of(rec)
 		out.append([c, tuning])
 	return out
 

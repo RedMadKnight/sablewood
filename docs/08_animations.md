@@ -140,6 +140,16 @@ that plays. `flBlendOutOverrideTime` is -1 on 217 of them and 0 on 72; over 0 (0
 needs to go, before the next one's own time. HYPOTHESIS, by the names. `eBlendCurve` (1 on 44) is not read: Godot blends
 linearly. `ClipAnim.blend`; the rule `anim.blend_by_files` puts back our fixed times (0.05 to 0.2 s).
 
+## M8b. The animation tree
+
+`ActorDefinition.snoAnimTree` names an AnimTreeDefinition (group 67: 90 records, 6,228 actors). `ptNode[]` mixes `ptLeaf[]`: a child's `dwChildIndex` with bit 31 set is a leaf, else a node; `dwRootNode` is the topmost. Nodes of `eNodeType` 2, 8, 0 and 7 choose or mix by `eBlendParam` (0 the speed ahead, 21 the turn in degrees, 5 whether it stands); 1 and 3 lay one thing over another, by `eAnimLayer`: 0 a power's clip, 2 standing, 10 death, HYPOTHESIS: 8 what it does when struck.
+
+We have no such mixer: one clip plays at a time. `viewer/anim_tree.gd` takes from the tree how long a change lasts (rule `anim.blend_by_tree`). HYPOTHESIS: between two leaves the `tBlendIn` of the node where their ways part (standing to walking 0.2 s on most, 0.12 to 0.5 on others; before, the clip's own 0.133), and back from a power or a blow taken the `tBlendOut` of the node that holds the layer (0.1 to 0.4). A clip with a `flBlendOutOverrideTime` goes before it, and a power's clip comes in by its own time.
+
+The gaits stand in the tree at 2, 4 and 7 m/s (monsters) or 0.9, 4.5 and 7 (people): the speeds the archetypes of their families give, by which we choose the clip already.
+
+Not used: the clips of turning, the mixing of two gaits, sync groups, `eBoneWeightSet`, conditions, `eBlendCurve`, `flPlaySpeed` (other than 1 on 14 leaves of 2,172), `tAnimTreeOverride` of 1,111 actors. Not by the tree yet: the hero and the mounts. Check: `check_anim_tree.gd`.
+
 ## Not done yet
 
 - Root motion in the viewer is applied (`viewer/models.gd`, M4): while a clip plays, the model

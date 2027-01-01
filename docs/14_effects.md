@@ -44,7 +44,7 @@ Not read, because nothing in the records says what they are: `dwTrailDefFlags` b
 - **Width.** `pathWidthOverTime` times `pathWidthOverLength`, in metres: a fishing line 0.01, ropes to swing on 0.03, chains 0.05 to 0.1, the portal's scroll 0.22 beside its length of 0.69. `nWidth` is not a width but the number of knots, as `nTraversalWidth` grows with the rope (26, 34, 64 for 10, 13, 30 m).
 - **`dwRopeFlags`.** 8: it goes on until let go (88% of those named "persistent", 1% of "burst"). 32: knots by `flKnotsPerMeter` (98% of these have a value of their own there, 35% of the rest), else `nWidth` of them. The others (4, 64, 128, 256, 512, 1024, 2048, 4096) are not known; 256 goes with physics (88% against 7%).
 - **The line.** `pathTangentSourceOverTime` and `pathTangentDestinationOverTime` are [along, aside, up] from each end: 88 of the 101 ropes named "arcing" have (0.1, 0, 1) and (-0.1, 0, 1). HYPOTHESIS: metres; (1, 1, 1) at both ends, the value of the record "Axe Bad Data", is none. Then the ends' own motions, the winding (`pathXAmpOverLength`, `pathYAmpOverLength`), the swaying and the noise.
-- **Physics.** With `snoPhysics` (90) it hangs, `flLength` long, by `flGravityMultiplier`. How it is reckoned is OURS; it hits nothing.
+- **Physics.** With `snoPhysics` (90) it hangs, `flLength` long, by `flGravityMultiplier`, its damping, the air and `nMaxIterations` (docs/10, "How a body falls"). How it is reckoned is OURS; it hits nothing.
 - **What comes with it.** `ptMsgTriggeredEvents` message 4000: particles, sounds, lights at `hp_ropehead`, `hp_ropetail`, `hp_ropeknots`, `hp_ropeallknots`. The rope gives these places (`parts_of`) and the events (`along`); whoever plays the group has to begin them.
 - HYPOTHESIS, each told in the file's head: `nRopeType` 0 and 1, the two unnamed factors of the winding, `unk_fd2b7ac` as the way it has been shot out.
 
@@ -91,9 +91,9 @@ Counted over all 35,471 effect groups (group 14); events / groups. Played before
 | DeleteObject, OutroObject | 612 / 510, 325 / 235 | `state_looks.gd` and `igc_player.gd`, by their `dwID` |
 | SetRTCDebugText | 908 | the makers' notes, not for the player |
 | SetWeaponVisibility | 469 / 376 | not: 324 are in cutscenes, whose actors' weapons are not kept apart |
-| ChangeClothParameters, RelaxCloth | 367, 237 | not: overrides of the game's own cloth solver, whose terms are not ours |
+| ChangeClothParameters, RelaxCloth | 367, 237 | not yet: they change the cloth's terms, which are played since (docs/07 A10d) |
 | DetachObject | 251 / 117 | not: it frees a model with physics; ours follow their hardpoint |
-| ChangeShaderMapOverride, ..Duration | 168, 154 | not: numbers 0 to 40 with no list of what they mean |
+| ChangeShaderMapOverride, ..Duration | 168, 154 | not: what the numbers mean is known (docs/07 A9ai), how those shaders look is not |
 | HitFlashDuration | 149 | `state_looks.gd`, as a HitFlash (E11) |
 | FootstepTrail, FootstepDrag | 144, 74 | not |
 | Msg | 166 | not: messages 2510, 2021, 2513 ... not known |

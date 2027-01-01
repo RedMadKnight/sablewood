@@ -8,7 +8,9 @@
 #  - simulated particles are pushed out of the collision capsules on the bones (07 A10b);
 #  - the skeleton bones that follow particles are moved onto them and turned towards the
 #    particle's tangent neighbour, so the visible cloth, skinned to those bones, moves.
-# Not the game's solver: no bending clusters or planes yet.
+# By the ClothDefinition's own terms (docs/07 A10d; rule cloth.by_record) besides: how firm each kind of thread is, how fast the
+# animation draws the cloth back, how much of a bone's way it goes along, the lift of the air, its own wind, rubbing, planes.
+# Not the game's solver: its choice of one (eSolverOverride, eBendModel), fFlatten and the impulses are not used.
 # The step is done by the native module (sw_pose.h) where the library has it: the script below took most of
 # what the skeletons cost in a frame. The script stays for an older library, and check_pose.gd compares the two.
 # The cloth of a model that is not shown rests, and starts anew from the pose when it is shown again.
@@ -24,6 +26,14 @@ var lost := 0.2                     # the speed lost in a second, as a rate: flD
 var wind := 0.0                     # flWindFactor: how much the air takes hold of it
 static var blows := Vector3.ZERO    # the weather's wind, m/s in the engine's axes (weather.gd)
 static var forces := Callable()       # (a place, global) -> the speed the blasts give there in this frame (forces.gd)
+var terms := {}                     # by the record (_terms); empty: as the rules alone say
+var own_wind := Vector3.ZERO        # vSelfWind, m/s in the model's axes
+var gusts := [Vector2.ZERO, Vector2.ZERO]     # tSelfWindAmplitudeRange (m/s), tSelfWindFrequencyRange (a second)
+var world_wind := 1.0               # flWorldWindStrength: its share of the weather's
+var light := 1.0                    # how much more the air has of it than of the commonest cloth (flDensity 2)
+var lift := 0.0                     # flLiftFactor
+var blast := -1.0                   # flExplosionFactor; below 0: by the rule's weight
+var _gust := Vector3.ZERO           # how strong the gust is, how often, where it is in its swing (0 to 1)
 var iterations := 4
 var stiffness := 1.0
 var actor_tracking := 1.0          # share of the skeleton's world move the free particles take
@@ -40,6 +50,17 @@ static var spent := 0               # microseconds, all pieces together (frame_r
 var _native = null                  # SwPose, once the piece is given to it; false: the script does it
 var _last_dt := 1.0 / 60.0
 var _last_xf := Transform3D.IDENTITY   # the skeleton's world transform last step
+
+
+## The terms of a ClothDefinition: its tClothTuning with the wind's fields, which stand beside it.
+static func tuning_of(rec) -> Dictionary:
+	if not (rec is Dictionary) or not (rec.get("tClothTuning") is Dictionary):
+		return {}
+	var out: Dictionary = (rec.tClothTuning as Dictionary).duplicate()
+	for k in ["flWorldWindStrength", "tSelfWindAmplitudeRange", "tSelfWindFrequencyRange"]:
+		if rec.has(k):
+			out[k] = rec[k]
+	return out
 
 
 func setup(c: Dictionary, skel: Skeleton3D, tuning: Dictionary) -> void:
@@ -63,12 +84,80 @@ func setup(c: Dictionary, skel: Skeleton3D, tuning: Dictionary) -> void:
 	# cloth stretch far under the game's strong gravity, so the distance constraints stay hard
 	# (rule cloth.stiffness).
 	stiffness = Rules.num("cloth.stiffness", 1.0)
+	terms = _terms(tuning) if Rules.flag("cloth.by_record", true) and tuning.has("flStretchingStiffness") and cloth.has("kinds") else {}
+	if terms.is_empty():
+		return
+	# HYPOTHESIS: metres a second in the model's axes (-2 along X on most, which is behind him); the gusts come on top along the
+	# same way, as strong and as often as their two ranges say. OURS: along -X where there is no such wind, a new gust each swing.
+	own_wind = _v3(tuning.get("vSelfWind"))
+	gusts = [_v2(tuning.get("tSelfWindAmplitudeRange")), _v2(tuning.get("tSelfWindFrequencyRange"))]
+	world_wind = float(tuning.get("flWorldWindStrength", 1.0))
+	# HYPOTHESIS: of a cloth twice as heavy the air has half the hold. OURS: cloth.air is meant for the commonest, 2.
+	light = 2.0 / maxf(float(tuning.get("flDensity", 2.0)), 0.1)
+	wind *= light
+	drag = share(Rules.num("cloth.air", 10.0))
+	lift = maxf(0.0, float(tuning.get("flLiftFactor", 0.0)))
+	blast = maxf(0.0, float(tuning.get("flExplosionFactor", 0.0)))
+
+
+# HYPOTHESIS, by the fields' names and how they go together over 17,052 records: a stiffness is the share of an error mended in a
+# step of a sixtieth of a second (OURS: no thread grows by more than cloth.stretch_most); flBlendHertz and flBlendDampingRatio a spring to the animated place, flBlendHertzAdd what it has
+# more at the particles next to the held ones, none at the farthest; flAnimBlendFraction the animation's share of where it ends;
+# flSkinStiffness pulls back what is over flSkinOffset (less near the held ones by flSkinExponent) from the animated place.
+func _terms(t: Dictionary) -> Dictionary:
+	var n: int = cloth.vertices
+	var levels: PackedInt32Array = cloth.get("levels", PackedInt32Array())
+	var blend: PackedFloat32Array = cloth.get("blend", PackedFloat32Array())
+	var drawn: PackedFloat32Array = cloth.get("anim", PackedFloat32Array())
+	var top := 1
+	for l in levels:
+		top = maxi(top, l)
+	var hertz := PackedFloat32Array()
+	var far := PackedFloat32Array()
+	var anim := PackedFloat32Array()
+	var still := int(t.get("fIsStatic", 0)) != 0
+	for v in n:
+		var l := levels[v] if v < levels.size() else 1
+		var near := 1.0 - float(l - 1) / (top - 1) if top > 1 else 1.0
+		hertz.append((maxf(0.0, float(t.get("flBlendHertz", 0.0))) + maxf(0.0, float(t.get("flBlendHertzAdd", 0.0))) * clampf(near, 0.0, 1.0)) * (blend[v] if v < blend.size() else 1.0))
+		far.append(maxf(0.0, float(t.get("flSkinOffset", 0.0))) * pow(float(l) / top, maxf(0.0, float(t.get("flSkinExponent", 0.0)))))
+		anim.append(1.0 if still else clampf(maxf(float(t.get("flAnimBlendFraction", 0.0)), drawn[v] if v < drawn.size() else 0.0), 0.0, 1.0))
+	return {"warp": float(t.get("flStretchingStiffness", 1.0)), "weft": float(t.get("flHorizontalStiffness", 1.0)), "shear": float(t.get("flShearStiffness", 1.0)),
+		"bend": float(t.get("flBendingStiffness", 1.0)), "attach": float(t.get("flAttachmentStiffness", 1.0)), "stretch": maxf(1.0, Rules.num("cloth.stretch_most", 1.1)),
+		"bone_tracking": clampf(float(t.get("flBoneTrackingFactor", 0.0)), 0.0, 1.0), "ratio": maxf(0.0, float(t.get("flBlendDampingRatio", 0.0))),
+		"skin_share": float(t.get("flSkinStiffness", 0.0)), "friction": maxf(0.0, float(t.get("flFrictionScale", 1.0))), "shapes": int(t.get("fUseShapeCollision", 1)) != 0,
+		"hertz": hertz, "skin_far": far, "anim": anim, "kinds": cloth.kinds, "triangles": cloth.get("triangles", PackedInt32Array()), "planes": cloth.get("planes", [])}
+
+
+static func _v3(v) -> Vector3:
+	return Vector3(float(v[0]), float(v[1]), float(v[2])) if v is Array and (v as Array).size() >= 3 else Vector3.ZERO
+
+
+static func _v2(v) -> Vector2:
+	return Vector2(float(v[0]), float(v[1])) if v is Array and (v as Array).size() >= 2 else Vector2.ZERO
+
+
+# How the air about it moves now, m/s in the skeleton's axes: the weather's, and its own.
+func air(skel: Skeleton3D) -> Vector3:
+	var w := Vector3.ZERO
+	if blows != Vector3.ZERO:
+		w = skel.global_transform.basis.orthonormalized().inverse() * blows * (Rules.num("cloth.wind", 1.0) * world_wind)
+	if terms.is_empty():
+		return w
+	w += own_wind
+	if gusts[0] != Vector2.ZERO:
+		_gust.z += _seconds() * _gust.y
+		if _gust.y <= 0.0 or _gust.z >= 1.0:
+			_gust = Vector3(randf_range(gusts[0].x, gusts[0].y), maxf(randf_range(gusts[1].x, gusts[1].y), 0.05), fposmod(_gust.z, 1.0))
+		w += (own_wind.normalized() if own_wind != Vector3.ZERO else Vector3.LEFT) * (_gust.x * sin(TAU * _gust.z))
+	return w
 
 
 # The step's length: the frame's, for the way the particles go on by themselves must match the way the actor went.
 # (The fall alone is held to a twentieth of a second, in the step.)
+static var seconds := 0.0           # a check's own step; 0: the frame's
 func _seconds() -> float:
-	return clampf(get_process_delta_time(), 0.001, 0.25)
+	return seconds if seconds > 0.0 else clampf(get_process_delta_time(), 0.001, 0.25)
 
 
 func reset() -> void:
@@ -93,16 +182,14 @@ func share(air: float) -> float:
 
 # What pulls it: its fall, and the wind's hold. A cloth that loses k = wind * air of its speed a second in still air loses that
 # of its speed against the air where the air moves by W, which is a pull of k * W besides.
-func pull(skel: Skeleton3D) -> Vector3:
+func pull(skel: Skeleton3D, moves := Vector3.INF) -> Vector3:
 	var all := gravity
 	if forces.is_valid() and not (cloth.drivers as PackedInt32Array).is_empty():
 		var b := _bone(cloth.drivers[0])
-		var given: Vector3 = forces.call(skel.global_transform * (skel.get_bone_global_pose(b).origin if b >= 0 else Vector3.ZERO))
+		var given: Vector3 = forces.call(skel.global_transform * (skel.get_bone_global_pose(b).origin if b >= 0 else Vector3.ZERO), blast)
 		if given != Vector3.ZERO:
 			all += skel.global_transform.basis.orthonormalized().inverse() * given / minf(_seconds(), 1.0 / 20.0)
-	if blows == Vector3.ZERO or wind <= 0.0:
-		return all
-	return all + skel.global_transform.basis.orthonormalized().inverse() * blows * (wind * Rules.num("cloth.air", 10.0) * Rules.num("cloth.wind", 1.0))
+	return all + (air(skel) if moves == Vector3.INF else moves) * (wind * Rules.num("cloth.air", 10.0))
 
 
 func _bone(i: int) -> int:
@@ -138,7 +225,10 @@ func _process_modification() -> void:
 	if _native == null:
 		_native = _given(skel)
 	if _native is Object:
-		hits = _native.cloth_step(skel, _seconds(), pull(skel), drag, iterations, stiffness, actor_tracking, _extra(skel), not _started)
+		var moves := air(skel)
+		if not terms.is_empty():
+			_native.cloth_air(moves, lift * wind * Rules.num("cloth.air", 10.0))
+		hits = _native.cloth_step(skel, _seconds(), pull(skel, moves), drag, iterations, stiffness, actor_tracking, _extra(skel), not _started)
 		_started = true
 	else:
 		_step(skel)
@@ -155,7 +245,11 @@ func _given(skel: Skeleton3D):
 		for b in list:
 			out.append(_bone(int(b)))
 		return out
-	return made if made.cloth_setup(cloth, of.call(cloth.drivers), of.call(cloth.follower), of.call((cloth.get("capsules", []) as Array).map(func(c): return c.bone))) else false
+	if not made.cloth_setup(cloth, of.call(cloth.drivers), of.call(cloth.follower), of.call((cloth.get("capsules", []) as Array).map(func(c): return c.bone))):
+		return false
+	if not terms.is_empty() and not (made.has_method("cloth_tune") and made.cloth_tune(terms, of.call((terms.planes as Array).map(func(c): return c.bone)))):
+		return false
+	return made
 
 
 # extra_caps where they are now, skeleton space: 7 numbers each.
@@ -187,6 +281,8 @@ func _step(skel: Skeleton3D) -> void:
 		_started = true
 		_last_dt = dt
 		_last_xf = skel.global_transform
+		_caps_were = []
+		_skin_was = PackedVector3Array()
 	# the actor's move in the world since the last step: the free particles stay where they were in
 	# the world but for the tracked share, so they trail behind and swing out in a turn
 	var xf := skel.global_transform
@@ -200,10 +296,38 @@ func _step(skel: Skeleton3D) -> void:
 	_place_capsules(skel)
 	hits = 0
 	var keep := pow(1.0 - drag, dt) * clampf(dt / _last_dt, 0.2, 5.0)
+	var fell := minf(dt, 1.0 / 20.0)
+	var tuned := not terms.is_empty()
+	var moves := air(skel)
+	if tuned:
+		_place_planes(skel)
+		if _caps_were.size() != _caps.size():
+			_caps_were = _caps.duplicate()
+		_skin.resize(n)
+		for v in n:
+			_skin[v] = _skinned(skel, v)
+		if _skin_was.size() != n:
+			_skin_was = _skin.duplicate()
+		_lifts(moves, _last_dt, inv_mass)
 	_last_dt = dt
-	var fall := pull(skel) * pow(minf(dt, 1.0 / 20.0), 2.0)
+	var fall := pull(skel, moves) * (fell * fell)
 	for v in n:
-		if inv_mass[v] <= 0.0:
+		if tuned:
+			if inv_mass[v] <= 0.0:
+				_prev[v] = _pos[v]
+				_pos[v] = _skin[v]
+				continue
+			# the bones' share of their way is its own; to the animation's place a spring of that many swings a second draws it
+			var went := _skin[v] - _skin_was[v]
+			var carried := went * float(terms.bone_tracking)
+			var at := _pos[v] + carried
+			var w: float = terms.hertz[v] * TAU * fell
+			var held := 2.0 * float(terms.ratio) * w
+			var drawn := w * w
+			var d := (_pos[v] - _prev[v]) * keep + fall + _lifted[v] * (fell * fell)
+			_pos[v] = at + (d + (_skin[v] - at) * drawn + (went - carried) * held) / (1.0 + held + drawn)
+			_prev[v] = at
+		elif inv_mass[v] <= 0.0:
 			_prev[v] = _pos[v]
 			_pos[v] = _skinned(skel, v)
 		else:
@@ -212,6 +336,15 @@ func _step(skel: Skeleton3D) -> void:
 			_prev[v] = p
 	var cons: PackedInt32Array = cloth.constraints
 	var lengths: PackedFloat32Array = cloth.lengths
+	# the record's shares are of a step of a sixtieth of a second (HYPOTHESIS), here spread over ours
+	var turns := dt * 60.0 / iterations
+	var firm := [stiffness]
+	var tied := 1.0
+	var to_skin := 0.0
+	if tuned:
+		firm = [terms.warp, terms.weft, terms.shear, terms.bend].map(func(k): return _of_turn(k, turns))
+		tied = _of_turn(terms.attach, turns)
+		to_skin = _of_turn(terms.skin_share, turns)
 	for it in iterations:
 		for c in lengths.size():
 			var a := cons[c * 2]
@@ -224,15 +357,89 @@ func _step(skel: Skeleton3D) -> void:
 			var len := d.length()
 			if len < 1e-6:
 				continue
-			var corr := d * ((len - lengths[c]) / (len * (wa + wb)) * stiffness)
+			var k: int = terms.kinds[c] if tuned else 0
+			var off: float = (len - lengths[c]) * float(firm[k])
+			if tuned and k < 2:      # a thread longer than it may become is mended at once down to that
+				off += maxf(len - lengths[c] * float(terms.stretch), 0.0) * (1.0 - float(firm[k]))
+			var corr: Vector3 = d * (off / (len * (wa + wb)))
 			_pos[a] += corr * wa
 			_pos[b] -= corr * wb
-		_tether(inv_mass)
+		_tether(inv_mass, tied)
+		if to_skin > 0.0:
+			for v in n:
+				var d := _pos[v] - _skin[v]
+				var len := d.length()
+				if inv_mass[v] > 0.0 and len > terms.skin_far[v] and len > 1e-6:
+					_pos[v] -= d * ((1.0 - terms.skin_far[v] / len) * to_skin)
 		_collide(inv_mass)
+	_out = _pos
+	if tuned:
+		_out = _pos.duplicate()
+		for v in n:
+			if terms.anim[v] > 0.0:
+				_out[v] = _pos[v].lerp(_skin[v], minf(terms.anim[v], 1.0))
+		_caps_were = _caps.duplicate()
+		_skin_was = _skin.duplicate()
 	_move_followers(skel)
 
 
-func _tether(inv_mass: PackedFloat32Array) -> void:
+static func _of_turn(k: float, turns: float) -> float:
+	return 1.0 if k >= 1.0 else 1.0 - pow(1.0 - maxf(k, 0.0), turns)
+
+
+var _skin := PackedVector3Array()          # where the animation has each particle now, and in the last step
+var _skin_was := PackedVector3Array()
+var _out := PackedVector3Array()           # where the bones are put
+var _lifted := PackedVector3Array()
+var _caps_were := []
+var _planes := []                          # [a place on it, its way out, how it moved, its friction]
+
+# What the air passing it gives each particle in a second: across the air's way, towards the side the cloth's face leans to.
+func _lifts(moves: Vector3, dt: float, inv_mass: PackedFloat32Array) -> void:
+	_lifted.resize(_pos.size())
+	_lifted.fill(Vector3.ZERO)
+	var strong := lift * wind * Rules.num("cloth.air", 10.0)
+	var tris: PackedInt32Array = terms.triangles
+	if strong <= 0.0 or tris.is_empty():
+		return
+	var normal := PackedVector3Array()
+	normal.resize(_pos.size())
+	for i in range(0, tris.size() - 2, 3):
+		var f := (_pos[tris[i + 1]] - _pos[tris[i]]).cross(_pos[tris[i + 2]] - _pos[tris[i]])
+		for k in 3:
+			normal[tris[i + k]] += f
+	for v in _pos.size():
+		var wind_on := moves - (_pos[v] - _prev[v]) / dt
+		var fast := wind_on.length()
+		if inv_mass[v] <= 0.0 or normal[v].length() < 1e-12 or fast < 1e-6:
+			continue
+		var out := normal[v] / normal[v].length()
+		var u := wind_on / fast
+		var across := out.dot(u)
+		_lifted[v] = (out - u * across) * (across * fast * strong)
+
+
+# The planes of the record (ptPlaneDefs), their way out the local Z: the ground under a skirt, on the first bone.
+func _place_planes(skel: Skeleton3D) -> void:
+	var was := _planes
+	_planes = []
+	for c in terms.planes:
+		var b := _bone(int(c.bone))
+		if b < 0:
+			continue
+		var at: Transform3D = skel.get_bone_global_pose(b) * Transform3D(Basis(c.rotation), c.position)
+		_planes.append([at.origin, at.basis.z.normalized(), Vector3.ZERO if _skin_was.is_empty() else at.origin - was[_planes.size()][0], float(c.get("friction", 0.0))])
+
+
+# What rubs on it (moved by `went` in this step) holds back the part of its way along the face, as far as it was pressed.
+func _rub(v: int, p: Vector3, out: Vector3, went: Vector3, most: float) -> Vector3:
+	var way := p - _prev[v] - went
+	var along := way - out * way.dot(out)
+	var len := along.length()
+	return p - along * minf(most / len, 1.0) if most > 0.0 and len > 1e-9 else p
+
+
+func _tether(inv_mass: PackedFloat32Array, tied := 1.0) -> void:
 	var roots: PackedInt32Array = cloth.get("roots", PackedInt32Array())
 	var tether: PackedFloat32Array = cloth.get("tether", PackedFloat32Array())
 	for v in roots.size():
@@ -242,28 +449,28 @@ func _tether(inv_mass: PackedFloat32Array) -> void:
 		var d := _pos[v] - _pos[r]
 		var len := d.length()
 		if len > tether[v] and len > 1e-6:
-			_pos[v] = _pos[r] + d * (tether[v] / len)
+			_pos[v] = _pos[r] + d * (1.0 - (1.0 - tether[v] / len) * tied)
 
 
-# Capsules this frame, skeleton space: [end -X, end +X, radius1, radius2].
+# Capsules this frame, skeleton space: [end -X, end +X, radius1, radius2, friction].
 var _caps: Array = []
 
 func _place_capsules(skel: Skeleton3D) -> void:
 	_caps.clear()
-	for c in cloth.get("capsules", []):
+	for c in cloth.get("capsules", []) if terms.get("shapes", true) else []:
 		var b := _bone(int(c.bone))
 		if b < 0:
 			continue
 		var at: Transform3D = skel.get_bone_global_pose(b) * Transform3D(Basis(c.rotation), c.position)
 		var half: Vector3 = at.basis.x.normalized() * (float(c.height) * 0.5)
-		_caps.append([at.origin - half, at.origin + half, float(c.radius1), float(c.radius2)])
+		_caps.append([at.origin - half, at.origin + half, float(c.radius1), float(c.radius2), float(c.get("friction", 0.0))])
 	var to_here := skel.global_transform.affine_inverse()
 	for e in extra_caps:
 		var other: Skeleton3D = e[0]
 		if not is_instance_valid(other):
 			continue
 		var at: Transform3D = to_here * other.global_transform * other.get_bone_global_pose(int(e[1]))
-		_caps.append([at * (e[2] as Vector3), at * (e[3] as Vector3), float(e[4]), float(e[4])])
+		_caps.append([at * (e[2] as Vector3), at * (e[3] as Vector3), float(e[4]), float(e[4]), 0.1])
 
 
 func _collide(inv_mass: PackedFloat32Array) -> void:
@@ -271,7 +478,8 @@ func _collide(inv_mass: PackedFloat32Array) -> void:
 		if inv_mass[v] <= 0.0:
 			continue
 		var p := _pos[v]
-		for cap in _caps:
+		for ci in _caps.size():
+			var cap: Array = _caps[ci]
 			var a: Vector3 = cap[0]
 			var ab: Vector3 = cap[1] - a
 			var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 1e-8), 0.0, 1.0)
@@ -281,7 +489,15 @@ func _collide(inv_mass: PackedFloat32Array) -> void:
 			var len := d.length()
 			if len < r:
 				hits += 1
-				p = q + (d / len if len > 1e-6 else Vector3.UP) * r
+				var out := d / len if len > 1e-6 else Vector3.UP
+				p = q + out * r
+				if not terms.is_empty():
+					p = _rub(v, p, out, (a - (_caps_were[ci][0] as Vector3)).lerp(cap[1] - (_caps_were[ci][1] as Vector3), t), float(cap[4]) * float(terms.friction) * (r - len))
+		for pl in _planes:
+			var under := (p - (pl[0] as Vector3)).dot(pl[1])
+			if under < 0.0:
+				hits += 1
+				p = _rub(v, p - (pl[1] as Vector3) * under, pl[1], pl[2], -float(pl[3]) * float(terms.friction) * under)
 		_pos[v] = p
 
 
@@ -297,10 +513,10 @@ func _move_followers(skel: Skeleton3D) -> void:
 		var t := tangent[v]
 		if t >= 0:
 			var was: Vector3 = cloth.bind[t] - cloth.bind[v]
-			var now := _pos[t] - _pos[v]
+			var now := _out[t] - _out[v]
 			if was.length() > 1e-6 and now.length() > 1e-6:
 				basis = Basis(Quaternion(was.normalized(), now.normalized())) * basis
-		skel.set_bone_global_pose(b, Transform3D(basis, _pos[v]))
+		skel.set_bone_global_pose(b, Transform3D(basis, _out[v]))
 
 
 # Where the particles are now (skeleton space), for drawing.

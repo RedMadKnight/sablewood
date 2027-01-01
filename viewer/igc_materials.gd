@@ -398,8 +398,8 @@ static func _four(v, d: Vector4) -> Vector4:
 	return Vector4(float(v[0]), float(v[1]), float(v[2]), float(v[3])) if v is Array and (v as Array).size() >= 4 else d
 
 
-static func ghost_material(storage, m: Dictionary) -> ShaderMaterial:
-	var v := _values(m)
+static func ghost_material(storage, m: Dictionary, of_shader := {}) -> ShaderMaterial:
+	var v: Dictionary = of_shader.merged(_values(m), true)
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://viewer/vfx_ghost.gdshader")
 	var picture := _slot_texture(storage, _tex(m, 1))
@@ -425,6 +425,81 @@ static func ghost_material(storage, m: Dictionary) -> ShaderMaterial:
 	mat.set_shader_parameter("light_gain", Rules.num("effects.ghost_light", 0.8))
 	mat.set_shader_parameter("most", Rules.num("effects.ghost_alpha", 0.6))
 	return mat
+
+
+# A thing's surfaces in another shader than their own, by a number (docs/07 A9ai): ActorDefinition.dwDefaultShaderMapOverride names
+# one of ShaderMapDefinition.arShaderOverrides (dwShaderMapOverride), which 1 map in 3 has: 1,446 maps, 47 numbers. What a number
+# means its shaders' names say: 0 GLOBAL_frozen, 4 player_ghost, 7 GLOBAL_Stealth, 8 GLOBAL_ShadowEnchanted, 17 npc_ghost, 47
+# Chr_Charmed, 63 ShaderFX_X1_Golden, 70 X1_SpiritRealm, 18 and 33 to 42 the weapons by their element.
+# Of them we draw the ghosts (the lost souls stood as the living) and DoNotRender; a map without the number keeps its own shader,
+# and so does one whose shader is another of the list: how those look is in compiled code.
+const NOT_DRAWN := "DoNotRender"
+static func overrides_of(storage, map: int) -> Dictionary:      # number -> the shader {"sno", "name"}
+	var out := {}
+	var r = JSON.parse_string(storage.record_json(map)) if map > 0 else null
+	if r is Dictionary:
+		for o in r.get("arShaderOverrides", []):
+			for k in ["snoHighDefault", "snoMedDefault", "snoMinDefault"]:
+				if o.get(k) is Dictionary and int(o[k].get("sno", -1)) > 0:
+					out[int(o.dwShaderMapOverride)] = o[k]
+					break
+	return out
+
+
+# Worker: {material record: the material it gets} for the override `number`, of those of `ids` that get one.
+static func overridden(storage, ids: Array, number: int) -> Dictionary:
+	var out := {}
+	if number < 0 or not Rules.flag("effects.shader_overrides", true):
+		return out
+	for id in ids:
+		var m := _material(storage, id)
+		if m.is_empty() or is_ghost(m):
+			continue
+		var sm = m.get("snoShaderMap", m.tUberMaterial.get("snoShaderMap"))
+		var to: Dictionary = overrides_of(storage, int(sm.get("sno", -1)) if sm is Dictionary else -1).get(number, {})
+		var called := String(to.get("name", ""))
+		if called == NOT_DRAWN:
+			out[id] = _not_drawn()
+		elif called.contains("ghost") and Rules.flag("effects.ghosts", true):
+			out[id] = ghost_material(storage, m, _values_of_shader(storage, int(to.sno)))
+	return out
+
+
+static func _not_drawn() -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = Shader.new()
+	mat.shader.code = "shader_type spatial;\nrender_mode unshaded, shadows_disabled;\nvoid fragment() {\n\tdiscard;\n}\n"
+	return mat
+
+
+# What a ShaderDefinition's passes give the values they use (as storage.shader_defaults does for a map's own shader).
+static func _values_of_shader(storage, shader: int) -> Dictionary:
+	var out := {}
+	var r = JSON.parse_string(storage.record_json(shader)) if shader > 0 else null
+	for pass_of in (r.get("ptPasses", []) if r is Dictionary else []):
+		for list in ["tUsedScalarMaterialValues", "tUsedVectorMaterialValues", "tUsedStaticBranchMaterialValues"]:
+			for e in pass_of.get(list, []):
+				var given = e.get("flDefaultValue", e.get("vDefaultValue"))
+				if e.get("snoMaterialValue") is Dictionary and given != null:
+					var called := String(e.snoMaterialValue.get("name", "")).lstrip("_")
+					if not out.has(called):
+						out[called] = given
+	return out
+
+
+# Main thread: those materials put on a model's surfaces.
+static func wear(node: Node, worn: Dictionary) -> int:
+	var n := 0
+	for mi in node.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null:
+			continue
+		for i in mi.mesh.get_surface_count():
+			var sm: Material = mi.mesh.surface_get_material(i)
+			if sm != null and sm.resource_name.begins_with("material_") and worn.has(int(sm.resource_name.trim_prefix("material_"))):
+				mi.set_surface_override_material(i, worn[int(sm.resource_name.trim_prefix("material_"))])
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF      # (their snoCookie: shadowCookie_noShadow)
+				n += 1
+	return n
 
 
 static func _slot_texture(storage, t: Dictionary, mips := true) -> ImageTexture:

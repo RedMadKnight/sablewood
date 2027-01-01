@@ -284,6 +284,8 @@ Five shaders have a colour pass (layer 1) besides, and a strength at the edge fo
 
 **A9ah. Pictures the shader brings.** What a material leaves empty, its shader fills (`ShaderDefinition.ptPasses[].tDefaultTextures`). The ten materials of `SwarmerSeed_smp` name no picture at all: the seed is the dark of its "Color Global Tint", and now has its shader's normals (slot 47, `Hatred_Goop_normal`) and light (201, `SeedSwarmer_mask`, by "emissive color"). HYPOTHESIS. Not drawn: the rim ("Fresnel Color"), "Reveal". `waterfall_blend_...` (two materials) was solid white: it is an effect surface as in A9n, its mask in slot 12 and noises in 97 and 98, white by the shader's slot 11, as strong as "Alpha Brightness"; it stands still, and slots 94, 105 and 106 are left out. `hollow_monster_opaque` was white where it is laid over (A7d); one without a slot 1 and with nothing under it has the colour of slot 13.
 
+**A9ai. Another shader for the whole body.** A third of the shader maps (582 of 1,446) hold `arShaderOverrides[]`: for a number, `dwShaderMapOverride`, the shader that stands in for their own. The shaders' names say what the numbers are: 0 frozen, 4 and 17 ghosts (`player_ghost`, `npc_ghost`), 7 and 45 stealth, 8 shadow-enchanted, 18 to 19 and 33 to 42 weapons by their element (the player's, then the monsters'), 23 to 26 demonic and bloody, going in and out, 44 keyhole, 46 blood rain, 47 charmed, 63 golden, 70 the spirit realm, 92 frozen ferrofluid. An actor names one in `dwDefaultShaderMapOverride` (1,616; 5 and 6, which the scenery's shaders have for themselves, on two of three; 17 on 110: the lost souls and wandering souls). We draw two sorts (`igc_materials.gd overridden`, rule `effects.shader_overrides`): the ghosts, by the ghost's material with that shader's own values, without a shadow; and `DoNotRender`. OURS: the ghost's colour, for `npc_ghost` names none. The others keep their own surfaces: how they look is in compiled code. Powers and effects name numbers too (23, 24, 1, 8, 21 the commonest; no ghost among those read): not used. `sno...BaseShader` is the shader an override was made from, `bDisableShaderEffects` (28 maps) is not used. Check: `check_shader_overrides.gd`.
+
 **A9p. Sheets laid on the ground.** The roads of the open world are not ground layers: they are meshes of the scene's own appearance (69133 for `Sanctuary_Eastern_Continent_N07_E01`: 8 pieces of about 12 m, each with one picture from edge to edge). Their shader is `scene_def_gsoft_basic_vtex`, and slot 19 holds a mask, white along the middle and black at the edges. In a sample of 9,299 materials all 100 of this shader have slot 19 (roads, paths, deep snow, blood). HYPOTHESIS: the mask's red is the sheet's alpha; the colour texture's own alpha is something else (255 everywhere on dirt roads, the stones' height on cobbles). Drawn without it, a road was a slab with a sharp edge, cut off where one kind meets the next. The sheet's edges lie deeper than the ground (in 69133 by 0.4 m on average at the picture's sides, the middle 0.05 m over it), so it also fades out over `Env Soft Alpha Distance` metres (0.25 on most) of what is under it; HYPOTHESIS: `(distance / Env Soft Alpha Distance) ^ Env Soft Alpha Power`, drawn as the engine's proximity fade with the same middle. Not done: `Env Blend Bias` and `Power`, and the same fade of the `gsoft` materials that have no mask (heaps of rubble, snow on roofs), which stay opaque. The dissolving shaders are left out.
 
 **A9q. See-through surfaces fade by their vertices.** The alpha of a mesh's first vertex colour (semantic 7) says how much of it shows there. `Step_Steam_A` (217314, shader `actor_transparent_fogEXT`), the steam in the hills about Clocheen, has 0 at every edge and 255 inside; drawn without it the steam was a white sheet with sharp edges. In every 24th and every 12th model of the game no see-through mesh is 0 all over: they are 255 throughout, or go down to 0 (about one in seven, armour flames and portals among them). The exporter writes that alpha as `COLOR_0`, with the colour left white, for its red, green and blue are 0 on many. HYPOTHESIS: it multiplies the picture's alpha. Only where the shader's name or the effect rules (A9n) make the surface see-through: the `gsoft` family (A9p) uses the same alpha for something else (`..._hatred_defaultGsoft` has it 0 all over a solid thing). Rule `effects.vertex_fade`.
@@ -371,6 +373,21 @@ On the goatman (`Goatman_melee`):
 - the loin piece drives 15 of them and the skulls piece 3.
 
 SOURCE: definitions.json field names. The meanings are ours, from these measurements.
+
+**A10d. The cloth's own terms.** 17,052 ClothDefinitions read whole, and 525 pieces of 314 models. `cloth_modifier.gd` and the native module (`sw_pose.h`) do the same by them; the rule `cloth.by_record` puts back the hard threads from before. HYPOTHESES, by the names and by how the numbers go together:
+
+- `flStretchingStiffness` (warp), `flHorizontalStiffness` (weft), `flShearStiffness`, `flBendingStiffness`: the share of an error mended in a sixtieth of a second, each for the constraints of its cluster (commonest .8, .5, .1, .1); `flAttachmentStiffness` the same for the tethers. By these alone a thread grew to 3.4 times its length on our solver, so OURS: `cloth.stretch_most`, no warp or weft thread is left longer than 1.1 times (after the rounds of a step a few are still up to 1.7);
+- `flBlendHertz` and `flBlendDampingRatio`: a spring to the place the animation has for the particle, times `ptBlendWeights`; `flBlendHertzAdd` more of it next to the held particles, by `ptLevels`;
+- `flAnimBlendFraction` or `ptAnimBlendFractions`, the greater: how much of the animation is in where the cloth ends; `fIsStatic` (3 records): all of it;
+- `flSkinOffset`, `flSkinExponent`, `flSkinStiffness` (1,394 records): how far from that place it may go, and how hard it is pulled back;
+- `flBoneTrackingFactor`: the share of its bones' way it goes along with, as `flActorTrackingFactor` is of the actor's;
+- `vSelfWind` a wind of its own in m/s, `tSelfWindAmplitudeRange` and `tSelfWindFrequencyRange` the gusts on top, `flWorldWindStrength` its share of the weather's, `flWindFactor` and `flLiftFactor` the air's hold along its way and across it, `flDensity` the weight against it (OURS: our air is meant for the commonest, 2);
+- `flFrictionScale` times the friction of the capsule or plane, `fUseShapeCollision` 0 (204 records): no capsules; `ptPlaneDefs` (62 pieces, 45 on the first bone): the cloth stays on the side of the plane's Z, which is the ground under a skirt;
+- `flExplosionFactor`: its share of the forces of effects (docs/14 E6).
+
+Over 60 real models at a run of 6 m/s with a turn, old and new: jitter .084 and .071 m at most, farthest from rest 1.37 and 2.0 m, threads 1.14 and 1.28 times as long in nine of ten pieces.
+
+Not used: `eSolverOverride`, `eBendModel`, `fFlatten`, `flImpulseCap`, `flImpulseFactor` (the same in all), `dwFlags` and the eight `unk_...`, whose meaning is not known; `snoAmbientSound` is empty in every record. Check: `check_cloth_terms.gd`.
 
 ## A11. Hardpoints
 
@@ -566,7 +583,7 @@ The viewer's "Material maps" switch (`--flat` turns it off) chooses between full
 - kinematic particles are skinned from their drivers;
 - the rest fall under the ClothDefinition's gravity, with its drag, and keep their constraint lengths (Verlet);
 - simulated particles keep their tethers (A10c) and are pushed out of the capsules (A10b);
-- the distance constraints are kept hard: the game's stiffness values belong to its own solver;
+- each kind of constraint is as firm as its record says, warp and weft within our limit (A10d);
 - each follower bone is placed on its particle and turned towards its tangent particle.
 
 It is on by default. Without it, cloth bones stay at their bind pose relative to their parent, so the legs pass through a long skirt.
@@ -574,7 +591,7 @@ It is on by default. Without it, cloth bones stay at their bind pose relative to
 Checked on Lilith (`lilith`, walk `Lilith_p1_nav_walk`):
 
 - with capsules alone, the skirt particles drifted up to 1.4 from their skinned place, and a calf came through the back of the skirt;
-- with tethers they stay within 0.77, and at 0.84 s and 1.25 s into the walk the skirt lies over the legs. It does not use the game's solver: there are no clusters, planes or wind yet.
+- with tethers they stay within 0.77, and at 0.84 s and 1.25 s into the walk the skirt lies over the legs. It is not the game's solver, which we do not know.
 
 **Find add-ons** lists the add-on appearances of the actors that show the model, their weapon loadouts, and their NPC bodies (one entry per generated look). Each add-on or body part keeps its own skeleton, which copies the model's pose bone by bone name. A part's extra bones follow their parents. Godot's skins bind by bone index, so moving the meshes onto the model's skeleton breaks when the bones differ.
 

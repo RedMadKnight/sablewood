@@ -70,7 +70,7 @@ A row is a field named nowhere in the code, when at least 20 values are not the 
 | `ActorDefinition.snoPowerSelf` | 372 | 1,033 | 724 | `{"sno": 955290, "name": "AnimKey_Talk"` 309; `{"sno": 515298, "name": "AnimKey_Talk_` 289; `{"sno": 573413, "name": "AnimKey_TestS` 286 |
 | `ActorDefinition.tBlendOut` | 1,111 | 1,493 | 713 | `{"flBlendTime": 0.200000003, "eBlendCu` 780; `{"flBlendTime": 0.0500000007, "eBlendC` 308; `{"flBlendTime": 0.300000012, "eBlendCu` 201 |
 | `ActorDefinition.szBoneName` | 1,090 | 1,423 | 689 | `3185014670` 734; `2686076545` 273; `3185014671` 241 |
-| `ActorDefinition.dwDefaultShaderMapOverride` | 1,616 | 1,616 | 678 | `5` 938; `6` 131; `17` 110 |
+| `ActorDefinition.dwDefaultShaderMapOverride` (used since for ghosts: 07 A9ai) | 1,616 | 1,616 | 678 | `5` 938; `6` 131; `17` 110 |
 | `ActorDefinition.eBaseElement` | 905 | 905 | 645 | `1` 260; `2` 201; `5` 153 |
 | `ActorDefinition.tBlendIn` | 1,111 | 1,493 | 634 | `{"flBlendTime": 0.200000003, "eBlendCu` 859; `{"flBlendTime": 0.0500000007, "eBlendC` 308; `{"flBlendTime": 0.300000012, "eBlendCu` 155 |
 | `ActorDefinition.tProjectileActorCollisionShape` | 52,898 | 52,898 | 629 | `{"unk_20b45d7": 4294967295, "eType": 0` 52,269; `{"unk_20b45d7": 4294967295, "eType": 1` 106; `{"unk_20b45d7": 4294967295, "eType": 1` 66 |

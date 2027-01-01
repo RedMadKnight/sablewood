@@ -1359,6 +1359,20 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 			_cloth_ahead(nb.get("parts", []).map(func(q): return int(q.appearance)))
 			e["parts_cloth"] = HeroBody.load_cloth(Game.storage, nb.get("parts", []))
 		Game.prof("scene worker: actors': what they are made of", tp)
+	var tree: Dictionary = _actor_kept("tree_%d" % act, func(): return AnimTree.of_actor(Game.storage, act), "", ["anim_tree"])
+	if not tree.is_empty():
+		e["tree"] = tree
+	# one whose record has all its surfaces in another shader (a lost soul: a ghost)
+	var number: int = _actor_kept("shader_override_%d" % act, func():
+		var rec = JSON.parse_string(Game.storage.record_json(act))
+		return int(rec.get("dwDefaultShaderMapOverride", -1)) if rec is Dictionary else -1, "", [])
+	if number > 0 and number != 0xFFFFFFFF:
+		var all := IgcMat.appearance_materials(Game.storage, aapp)
+		for g in e.get("parts", []):
+			all.append_array(IgcMat.glb_materials(g))
+		var worn := IgcMat.overridden(Game.storage, all, number)
+		if not worn.is_empty():
+			e["worn"] = worn
 	tp = Time.get_ticks_usec()
 	# its own cloth (docs/07 A10: a mane, a loincloth), for ambient.gd to run on its bones
 	if Rules.flag("world.cloth", true) and aapp > 0:
@@ -2793,6 +2807,7 @@ const Controls = preload("res://viewer/controls.gd")
 const Reading = preload("res://viewer/reading.gd")   # whether the records may be read here and now
 const Combat = preload("res://viewer/combat.gd")
 const Ragdoll = preload("res://viewer/ragdoll.gd")
+const AnimTree = preload("res://viewer/anim_tree.gd")      # how long its clips take to go over into one another
 const Bodies = preload("res://viewer/bodies.gd")
 var bodies: Node = null     # the things that only stand in the way (bodies.gd), looked through by the hero alone
 var _hero_fall := {}   # the hero's {ragdoll, physics, fx} when his death hands him to physics
@@ -3681,15 +3696,14 @@ func weather_particles(snos: Array, wind: Vector3) -> void:
 				thicker = (wide * wide) / (own * own)
 				e.emission_box_extents = Vector3(wide, wide, own)
 		e.amount = clampi(int(ceil(float(d.spawn_rate) * float(d.lifetime) * thicker)), 1, WEATHER_VFX_MOST)
-		var v: Vector3 = wind * float(r.get("flWindFactor", 1.0)) + (d.velocity as Vector3)
+		var ph = r.get("snoPhysics")
+		var pr = JSON.parse_string(Game.storage.record_json(int(ph.sno))) if ph is Dictionary and int(ph.get("sno", -1)) > 0 else null
+		var phys: Dictionary = Ragdoll.terms_of(pr) if pr is Dictionary else {}
+		# (one whose physics the wind does not move: 38 of the 40 such records of weather have flWindFactor 0 too)
+		var v: Vector3 = wind * (float(r.get("flWindFactor", 1.0)) if phys.get("blown", true) else 0.0) + (d.velocity as Vector3)
 		if thicker > 1.0:   # born so far up its way that half its life is past in the picture's middle
 			e.set_meta("born_before", -v * float(d.lifetime) * 0.5)
-		var grav := 0.0
-		var ph = r.get("snoPhysics")
-		if ph is Dictionary and int(ph.get("sno", -1)) > 0:
-			var pr = JSON.parse_string(Game.storage.record_json(int(ph.sno)))
-			if pr is Dictionary:
-				grav = float(pr.get("flGravityMultiplier", 0.0)) * WEATHER_GRAVITY
+		var grav := float(phys.get("gravity", 0.0)) * WEATHER_GRAVITY
 		e.gravity = Vector3(0, 0, -grav)
 		if v.length() > 0.01:
 			e.direction = v.normalized()

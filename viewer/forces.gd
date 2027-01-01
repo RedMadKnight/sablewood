@@ -202,12 +202,15 @@ func _throw(strong: float, once: bool) -> void:
 
 
 # What all of them give a cloth at `p` in this frame, m/s, global axes (cloth_modifier.gd asks).
-static func _on_cloth(p: Vector3) -> Vector3:
+# `hold`: its flExplosionFactor (docs/07 A10d; 0.02 on most: a force of 250 kg gives it 5 m/s), below 0 by the rule's weight.
+static func _on_cloth(p: Vector3, hold := -1.0) -> Vector3:
 	var out := Vector3.ZERO
 	var most := Rules.num("effects.force_speed_most", 12.0)
+	if hold < 0.0:
+		hold = 1.0 / maxf(0.1, Rules.num("effects.force_cloth_kg", 80.0))
 	for f in _living:
 		if is_instance_valid(f) and f._on_cloth_now != 0.0:
-			out += f.way(p) * (f._on_cloth_now * float(f._d.rec.get("flClothScaleFactor", 1.0)) / maxf(0.1, Rules.num("effects.force_cloth_kg", 80.0)))
+			out += f.way(p) * (f._on_cloth_now * float(f._d.rec.get("flClothScaleFactor", 1.0)) * hold)
 	return out.limit_length(most)
 
 

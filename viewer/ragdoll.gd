@@ -29,6 +29,7 @@
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
+const Cloth = preload("res://viewer/cloth_modifier.gd")      # its `blows`: the weather's wind
 
 const GROUP := "sw_ragdoll"
 static var _slot := -1   # the floor layer last given out
@@ -50,6 +51,18 @@ class Nudge extends Node:
 	func _process(_dt: float) -> void:
 		if is_instance_valid(skeleton) and skeleton.get_bone_count() > 0:
 			skeleton.set_bone_pose_position(0, skeleton.get_bone_pose_position(0))
+
+
+# What the air does to the bodies whose physics record gives it a hold (pull): the engine's bodies know only their
+# fall and their damping.
+class Air extends Node:
+	var bodies := []
+	var draws := Callable()      # pull, with its terms
+	func _physics_process(dt: float) -> void:
+		for pb in bodies:
+			if is_instance_valid(pb) and (pb as PhysicalBone3D).is_simulating_physics():
+				var b: PhysicalBone3D = pb
+				b.linear_velocity += (draws.call(b.linear_velocity, dt) as Vector3) * dt
 
 
 ## The solids and joints of an appearance's bones; {} when the appearance has none (a snow pile)
@@ -168,7 +181,7 @@ static func _axes(b: Dictionary) -> Array:      # [from, to, radius] in the mode
 
 
 ## The actor's physics record (ptPhysData[0].snoPhysics): {friction, bounce, linear_damp,
-## angular_damp, gravity}; {} when it names none. Reads records: for the worker.
+## angular_damp, gravity...: terms_of}; {} when it names none. Reads records: for the worker.
 static func physics(storage, actor: int) -> Dictionary:
 	var a = JSON.parse_string(storage.record_json(actor)) if actor > 0 else null
 	if not (a is Dictionary) or not (a.get("ptPhysData") is Array) or a.ptPhysData.is_empty():
@@ -177,11 +190,52 @@ static func physics(storage, actor: int) -> Dictionary:
 	if not (link is Dictionary) or int(link.get("sno", -1)) <= 0:
 		return {}
 	var p = JSON.parse_string(storage.record_json(int(link.sno)))
-	if not (p is Dictionary):
-		return {}
+	return terms_of(p) if p is Dictionary else {}
+
+
+# What a PhysicsDefinition (group 28, 270 records) says, as read from all of them side by side. HYPOTHESES, by the names of
+# records that differ in one field:
+#   dwFlags 0x4: it falls. 15 have it not, and all of those have flGravityMultiplier 0 (ghosts, rain, snow); 0x8: the wind
+#     moves it (Ragdoll_Ambient 0x8001c, Ragdoll_Ambient_NoWind 0x80014; weatherVFX_ember and ..._ember_windAffected);
+#   wCollisionMask: nothing in it but bits 14 and 15: it meets nothing, no floor either (Ragdoll_NoCollision 0x8000 beside Ragdoll
+#     0x8071, RagdollPartial_NoCollision 0x4000 beside RagdollPartial 0x4030, Ragdoll_ghost 0).
+#     Ours falls all the same where dwFlags has 0x2 (the "Partial" ones, ropes: a part hangs on a body that goes on by its clip):
+#     we give the whole body to physics, and it would sink through the ground;
+#   flAirBuoyancy: how it is borne up, taken for m/s2 (Ragdoll_ghost: 25, and a damping of 7, so it rises at 3.6 m/s);
+#   flDragCoeff: the air's hold on it, by the square of its speed.
+# Not used, for the engine has no such thing: flRollingResistance; bit 0x400000 with unk_7b327fe (6, 13, 16, 20; 0.3 on flails):
+#   RagdollBreakable_NoSpeedLimit alone lacks the bit, but a corpse with a flail would then sink at 0.3 m/s, so it is rather how
+#   fast two solids are parted that overlap, which our engine has one number for. flAccelerationMax, flSpeedMax and
+#   tRandomAccelRange go together and are no such limits (sparks that fly have 0.01). 0x40000: it floats (..._Buoyant): our bodies
+#   know no water. The rest of the flags and of the mask's bits are not known.
+const FALLS := 0x4
+const BLOWN := 0x8
+const IN_PART := 0x2
+const MEETS_NOTHING := 0xC000
+static func terms_of(p: Dictionary) -> Dictionary:
+	var flags := int(p.get("dwFlags", FALLS))
 	return {"friction": float(p.get("flFriction", 0.5)), "bounce": float(p.get("flRestitution", 0.0)),
 		"linear_damp": float(p.get("flLinearDamping", 0.0)), "angular_damp": float(p.get("flAngularDamping", 0.0)),
-		"gravity": float(p.get("flGravityMultiplier", 1.0))}
+		"gravity": float(p.get("flGravityMultiplier", 1.0)) if flags & FALLS else 0.0,
+		"blown": flags & BLOWN != 0, "rise": float(p.get("flAirBuoyancy", 0.0)), "drag": maxf(float(p.get("flDragCoeff", 0.0)), 0.0),
+		"floor": int(p.get("wCollisionMask", 1)) & ~MEETS_NOTHING != 0 or flags & IN_PART != 0, "rounds": int(p.get("nMaxIterations", 0))}
+
+
+## Whether the air has any hold on it.
+static func airy(phys: Dictionary) -> bool:
+	return Rules.flag("physics.air", true) and (float(phys.get("rise", 0.0)) != 0.0 or float(phys.get("drag", 0.0)) > 0.0 or bool(phys.get("blown", false)))
+
+
+## What the air adds to the speed of a thing each second (m/s2), its fall aside. `v`, `wind`: m/s, `up`: which way is up, all in
+## the same axes. OURS (physics.wind_pull): how hard the wind draws it, for most that it moves have no flDragCoeff at all.
+static func pull(phys: Dictionary, v: Vector3, wind: Vector3, up: Vector3, dt: float) -> Vector3:
+	if not airy(phys):
+		return Vector3.ZERO
+	var a := up * float(phys.get("rise", 0.0))
+	if bool(phys.get("blown", false)):
+		a += wind * Rules.num("physics.wind_pull", 0.3)
+	# (never more than stops it within the step)
+	return a - v * minf(float(phys.get("drag", 0.0)) * v.length(), 1.0 / maxf(dt, 0.001))
 
 
 ## Gives `skeleton` to physics. `data`: read(); `phys`: physics(); `push`: the blow's direction
@@ -277,6 +331,8 @@ static func start(skeleton: Skeleton3D, data: Dictionary, phys: Dictionary, push
 		# throw each other apart, so they meet the floor only
 		pb.collision_layer = layer
 		pb.collision_mask = (layer | floor_layer) if Rules.flag("ragdoll.self_collide", false) else floor_layer
+		if not phys.get("floor", true):
+			pb.collision_mask = 0
 		var weight := 0.0
 		var quick := 1.0
 		for s in b.shapes:
@@ -474,6 +530,12 @@ static func start(skeleton: Skeleton3D, data: Dictionary, phys: Dictionary, push
 		var nudge := Nudge.new()
 		nudge.skeleton = skeleton
 		sim.add_child(nudge)
+	if airy(phys):
+		var blown := Air.new()
+		blown.name = "Air"
+		blown.bodies = made
+		blown.draws = func(v: Vector3, dt: float) -> Vector3: return pull(phys, v, Cloth.blows, Vector3.UP, dt)
+		sim.add_child(blown)
 	var begin := func():
 		if not is_instance_valid(sim):
 			return
