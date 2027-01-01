@@ -2020,6 +2020,33 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 			one.push_back(ch);
 			nav_grid_of(one, g);
 		};
+		// How many of these (half metres from a cell's corner) have a place to stand on a tile laid `h` half metres high.
+		auto standing = [](const sw::game::NavGrid &g, const std::vector<std::array<int, 3>> &who, int h) {
+			const int N = int(32.0f / sw::game::NavGrid::STEP);
+			int on = 0;
+			for (auto &q : who) {
+				bool stands = false;
+				for (int a = -1; a <= 1 && !stands; ++a)
+					for (int b = -1; b <= 1 && !stands; ++b)
+						stands = a * b == 0 && q[0] + a >= 0 && q[1] + b >= 0 && q[0] + a < N && q[1] + b < N && g.standable(q[0] + a, q[1] + b, q[2] - h);
+				on += stands;
+			}
+			return on;
+		};
+		// The people beside the plan's room, by the cell of 32 m they stand in: those with eight or more (ours).
+		auto people_in = [&](const sw::dungeon::Tile &room) {
+			std::map<std::pair<int, int>, std::vector<std::array<int, 3>>> in;
+			const float st = sw::game::NavGrid::STEP;
+			for (int64_t k = 0; k + 3 < people.size(); k += 4) {
+				if (int32_t(people[k]) != room.id) continue;
+				const float x = people[k + 1], y = people[k + 2];
+				const int i = int(std::floor(x / 32.0f)), j = int(std::floor(y / 32.0f));
+				if (i >= 0 && j >= 0 && i < room.w && j < room.h) continue;
+				in[{i, j}].push_back({int((x - float(i) * 32.0f) / st), int((y - float(j) * 32.0f) / st), int(std::lround(people[k + 3] / st))});
+			}
+			for (auto it = in.begin(); it != in.end();) it = it->second.size() < 8 ? in.erase(it) : std::next(it);
+			return in;
+		};
 		// `people`: [the room's scene, x, y, z, ...], who stands beside a plan's room, from the room's corner. Each tile of the
 		// room's set is tried in each cell with eight of them or more (ours), at every height within 10 m.
 		if (people.size() >= 4)
@@ -2030,19 +2057,11 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 				while (told.room < ts.size() && !(ts[told.room].id == scene && ts[told.room].plan)) ++told.room;
 				if (told.room >= ts.size()) return told;
 				const auto &room = ts[told.room];
-				std::map<std::pair<int, int>, std::vector<std::array<int, 3>>> in;
+				const auto in = people_in(room);
 				const float st = sw::game::NavGrid::STEP;
-				for (int64_t k = 0; k + 3 < people.size(); k += 4) {
-					if (int32_t(people[k]) != scene) continue;
-					const float x = people[k + 1], y = people[k + 2];
-					const int i = int(std::floor(x / 32.0f)), j = int(std::floor(y / 32.0f));
-					if (i >= 0 && j >= 0 && i < room.w && j < room.h) continue;
-					in[{i, j}].push_back({int((x - float(i) * 32.0f) / st), int((y - float(j) * 32.0f) / st), int(std::lround(people[k + 3] / st))});
-				}
-				for (auto it = in.begin(); it != in.end();) it = it->second.size() < 8 ? in.erase(it) : std::next(it);
 				if (in.empty()) return told;
 				std::vector<sw::dungeon::Stands> all;
-				const int N = int(32.0f / st), H = int(10.0f / st);
+				const int H = int(10.0f / st);
 				std::map<int32_t, size_t> had;
 				for (size_t k = 0; k < ts.size(); ++k) {
 					const auto &t = ts[k];
@@ -2062,14 +2081,7 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 					if (!g) continue;
 					for (auto &c : in)
 						for (int h = -H; h <= H; ++h) {
-							int on = 0;
-							for (auto &q : c.second) {
-								bool stands = false;
-								for (int a = -1; a <= 1 && !stands; ++a)
-									for (int b = -1; b <= 1 && !stands; ++b)
-										stands = a * b == 0 && q[0] + a >= 0 && q[1] + b >= 0 && q[0] + a < N && q[1] + b < N && g->standable(q[0] + a, q[1] + b, q[2] - h);
-								on += stands;
-							}
+							const int on = standing(*g, c.second, h);
 							if (on) all.push_back({c.first.first, c.first.second, k, float(h) * st, float(on) / float(c.second.size())});
 						}
 				}
@@ -2258,6 +2270,39 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 			c.exit_z[t.id] = out;
 			return out;
 		};
+		// A plan whose tiles are known, with people of its set standing on them: they say how high each lies from its room
+		// (the third smugglers' run: all 100 beside the plaza stand 4 m under its zero, where the exits' floors said 5 m over it).
+		if (l.height.empty() && people.size() >= 4) {
+			const float st = sw::game::NavGrid::STEP;
+			size_t room = 0;
+			while (room < l.placed.size() && !(pools.tiles[l.placed[room].tile].id == int32_t(people[0]) && pools.tiles[l.placed[room].tile].plan)) ++room;
+			if (room < l.placed.size()) {
+				const int H = int(10.0f / st);
+				std::map<size_t, std::map<int, int>> by;   // tile -> height -> how many stand
+				std::map<size_t, size_t> all;
+				for (auto &c : people_in(pools.tiles[l.placed[room].tile])) {
+					auto ow = l.cell_owner.find({l.placed[room].i + c.first.first, l.placed[room].j + c.first.second});
+					if (ow == l.cell_owner.end() || ow->second < 0 || size_t(ow->second) >= l.placed.size() || size_t(ow->second) == room) continue;
+					const auto &t = pools.tiles[l.placed[size_t(ow->second)].tile];
+					if (t.w > 1 || t.h > 1 || t.role == sw::dungeon::Role::Perimeter) continue;
+					std::unique_ptr<sw::game::NavGrid> g;
+					PackedByteArray map;
+					int mw = 0, mh = 0;
+					bool shows = false;
+					grid_of(t, g, map, mw, mh, shows);
+					if (!g) continue;
+					for (int h = -H; h <= H; ++h) by[size_t(ow->second)][h] = standing(*g, c.second, h);
+					all[size_t(ow->second)] = c.second.size();
+				}
+				for (auto &t : by) {
+					std::pair<int, int> best{0, 0};   // (of two as good, the one nearer to the room's own height)
+					for (auto &h : t.second)
+						if (h.second > best.second || (h.second == best.second && std::abs(h.first) < std::abs(best.first))) best = h;
+					if (float(best.second) < 0.4f * float(all[t.first])) continue;   // ours, as for the told ones
+					l.height[t.first] = float(best.first) * st, l.height[room] = 0;
+				}
+			}
+		}
 		std::vector<float> tile_z(l.placed.size(), 0.0f);
 		{
 			using namespace sw::dungeon;

@@ -2333,6 +2333,8 @@ static void test_dungeon_rooms() {
 			int joins = 0, alone = 0;
 			for (auto &pl : l.placed) joins += two[pl.tile].joins, alone += two[pl.tile].id == 500 && pl.variant == 1;
 			CHECK(l.ok && l.seams == 0 && joins == 1 && alone == 1 && l.zone.size() > 0);
+			CHECK(sw::dungeon::set_name("zzCUT_Tileset_ProtoDun_Sewer") == "ProtoDun_Sewer" && sw::dungeon::set_name("Tileset_DGN_Cave") == "Cave" &&
+				  sw::dungeon::set_name("DEBUG_Tileset_UberDungeon").empty() && sw::dungeon::set_name("Ambient").empty());
 			std::vector<Tile> bare(two.begin(), two.end() - 2);
 			Layout b = Generator(bare, Params()).run(seed);
 			CHECK(b.ok && b.seams == 2);   // (one meeting, counted from both sides)

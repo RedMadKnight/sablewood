@@ -1653,6 +1653,13 @@ inline std::string set_key(const std::string &n) {
 		if (c != '_') k += char(std::tolower((unsigned char)c));
 	return k;
 }
+// "Tileset_ProtoDun_Crypt" -> "ProtoDun_Crypt", "Tileset_DGN_X" -> "X"; "" for another name. A word may stand before it: the
+// sewers' set, in use in the third part's story, is called "zzCUT_Tileset_ProtoDun_Sewer".
+inline std::string set_name(const std::string &n) {
+	const size_t at = n.find("Tileset_");
+	if (at == std::string::npos || n.rfind("DEBUG_", 0) == 0) return {};
+	return n.substr(at + (n.compare(at, 12, "Tileset_DGN_") == 0 ? 12 : 8));
+}
 // Which set of tiles each belongs to, and which tiles join two. A set is a "Tileset_…" the tiles' records name
 // (snoAudioContext) that has one-cell tiles for most ways a corridor goes; a tile of none such is of the set its name
 // begins with, else of the one its things are of most, else it goes with any.
@@ -1668,8 +1675,8 @@ inline void tile_sets(std::vector<Tile> &tiles, const std::multimap<int32_t, tab
 	std::map<int32_t, std::string> key;
 	for (auto &kv : masks) {
 		auto e = tc.st.toc().by_id(kv.first);
-		if (kv.second.size() < WAYS || !e || e->name.rfind("Tileset_", 0) != 0) continue;
-		key[kv.first] = set_key(e->name.substr(e->name.rfind("Tileset_DGN_", 0) == 0 ? 12 : 8));
+		if (kv.second.size() < WAYS || !e || set_name(e->name).empty()) continue;
+		key[kv.first] = set_key(set_name(e->name));
 	}
 	auto by_name = [&](const std::string &k) {
 		int32_t s = 0;
@@ -1713,8 +1720,8 @@ inline void tile_sets(std::vector<Tile> &tiles, const std::multimap<int32_t, tab
 	// (OURS, by the names: sets whose names have the same first part are of one kind, and look less cut off from one another)
 	for (auto &t : tiles) {
 		auto e = t.set ? tc.st.toc().by_id(t.set) : nullptr;
-		if (!e || e->name.rfind("Tileset_", 0) != 0) continue;
-		const std::string n = e->name.substr(e->name.rfind("Tileset_DGN_", 0) == 0 ? 12 : 8);
+		const std::string n = e ? set_name(e->name) : std::string();
+		if (n.empty()) continue;
 		uint32_t h = 2166136261u;
 		for (char c : n.substr(0, n.find('_'))) h = (h ^ uint32_t(std::tolower((unsigned char)c))) * 16777619u;
 		t.kind = h | 1u;
