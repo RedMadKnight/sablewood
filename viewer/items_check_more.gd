@@ -130,7 +130,7 @@ func _initialize() -> void:
 	var boss := 0
 	var plain := 0
 	for i in 200:
-		if int(items.drop(30, {"rarity": 3}, cls, i).get("quality", 0)) > 0:
+		if int(items.drop(30, {"rarity": 4}, cls, i).get("quality", 0)) > 0:
 			boss += 1
 		if int(items.drop(30, {}, cls, i).get("quality", 0)) > 0:
 			plain += 1

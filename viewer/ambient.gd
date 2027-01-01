@@ -476,6 +476,8 @@ func usable(a: Dictionary, spots: Array) -> bool:
 		return true
 	if a.get("kept", false):
 		return false
+	if a.has("fight") and not (String(a.fight.get("state", "idle")) in ["idle", "home", "dead"]):      # a foe who fights is struck, not spoken to
+		return false
 	if a.has("spot"):
 		return (a.spot in spots) and _spot_bare(a)
 	if devices != null and devices.handles(a):      # (a chest has a door's clip)
