@@ -165,8 +165,8 @@ func _ask() -> void:
 func bodies() -> Array:
 	var most := Rules.whole("loot.beams_most", 10)
 	var seen := _lie.filter(func(a): return a.on.has("shows"))
-	var things_first := seen.filter(func(a): return not a.fallen.has("currency")).slice(-most)
-	var heaps := seen.filter(func(a): return a.fallen.has("currency"))
+	var things_first := seen.filter(func(a): return not a.fallen.has("amount")).slice(-most)
+	var heaps := seen.filter(func(a): return a.fallen.has("amount"))
 	return (_gone + things_first + heaps.slice(-maxi(0, most - things_first.size())) if things_first.size() < most else _gone + things_first).map(func(a): return [a.on, a.node, -1, false, 0.3])
 
 
@@ -177,7 +177,7 @@ func things() -> Array:
 
 # Whether it is taken by walking near alone (bIsAutoPickup).
 func _by_itself(a: Dictionary) -> bool:
-	return a.fallen.has("currency") and bool(_data.get("currencies", {}).get(int(a.fallen.currency), {}).get("auto", true))
+	return a.fallen.has("amount") and bool(_data.get("currencies", {}).get(int(a.fallen.currency), {}).get("auto", true))
 
 
 func tick(dt: float, hero) -> void:
@@ -187,7 +187,7 @@ func tick(dt: float, hero) -> void:
 	for a in _lie:
 		if not is_instance_valid(a.node):
 			continue
-		if a.fallen.has("currency") and not a.fallen.has("sno") and not _data.is_empty():
+		if a.fallen.has("amount") and not a.fallen.has("sno") and not _data.is_empty():
 			a.fallen["sno"] = Currency.heap(_data.currencies, int(a.fallen.currency), int(a.fallen.amount))
 		var q := int(a.fallen.get("quality", 0))
 		var says := of_quality(_data, q, 2 if int(a.fallen.get("quality_modifier", 0)) == 2 else 0)
@@ -196,7 +196,7 @@ func tick(dt: float, hero) -> void:
 		var its: Dictionary = _models.get(sno, {}).get("says", {})
 		if known and its.get("place", 0) == Currency.GOLD:
 			says = {"beam": -1, "land": -1, "take": -1, "hang": float(_data.hang[mini(Currency.GOLD, (_data.hang as Array).size() - 1)]) if not (_data.hang as Array).is_empty() else 0.5}
-		if a.fallen.has("currency") and not says.is_empty():
+		if a.fallen.has("amount") and not says.is_empty():
 			says.beam = -1      # (tCurrencyConfiguration.tLootBeams: none of them)
 		if not a.worn and known:
 			a.worn = true
@@ -205,7 +205,7 @@ func tick(dt: float, hero) -> void:
 				var trails: Array = _data.get("trails", [])
 				var trail := int(its.get("trail", -1))
 				if trail <= 0 and not trails.is_empty():
-					trail = int(trails[clampi(int(its.get("place", 0)) if a.fallen.has("currency") else q, 0, trails.size() - 1)])
+					trail = int(trails[clampi(int(its.get("place", 0)) if a.fallen.has("amount") else q, 0, trails.size() - 1)])
 				if trail > 0:
 					a.on["shows"] = {"fx%d" % trail: {"left": INF, "clip": false}}
 		a.t += dt
@@ -225,7 +225,7 @@ func tick(dt: float, hero) -> void:
 				_wear(a, _models[sno])
 			if int(says.beam) > 0:
 				a.on["shows"] = {"fx%d" % int(says.beam): {"left": INF, "clip": false}}
-			elif a.fallen.has("currency") and int(its.get("actor", -1)) > 0:      # its own record's glow and what it does to the grass
+			elif a.fallen.has("amount") and int(its.get("actor", -1)) > 0:      # its own record's glow and what it does to the grass
 				a.on["shows"] = {"fx%d" % int(its.actor): {"left": INF, "clip": false}}
 			_sound(int(says.land), a.to)
 			_sound(greater_sound(_data, a.fallen), a.to)
@@ -269,7 +269,7 @@ func currency_reach(hero) -> float:
 func _keep(a: Dictionary) -> bool:
 	if inventory == null:
 		return true
-	if a.fallen.has("currency"):
+	if a.fallen.has("amount"):
 		inventory.add_currency(int(a.fallen.currency), int(a.fallen.amount))
 		return true
 	return int(inventory.add(a.fallen)) == 0
@@ -298,7 +298,7 @@ func _wear(a: Dictionary, m: Dictionary) -> void:
 
 
 func _name(a: Dictionary) -> void:
-	if not Rules.flag("loot.names", true) or a.fallen.has("currency"):
+	if not Rules.flag("loot.names", true) or a.fallen.has("amount"):
 		return
 	var l := Label3D.new()
 	l.text = String(a.fallen.get("name", ""))
@@ -342,7 +342,7 @@ func take(a: Dictionary) -> bool:
 	for c in (a.node as Node).get_children():
 		c.queue_free()
 	var takes := [int(says.get("take", -1))]
-	if a.fallen.has("currency"):
+	if a.fallen.has("amount"):
 		var its: Dictionary = _models.get(int(a.fallen.get("sno", 0)), {}).get("says", {})
 		var all: Array = _data.get("currency_takes", [])
 		takes = [int(all[int(its.get("place", 0))]) if int(its.get("place", 0)) < all.size() else -1] + (its.get("taken", []) as Array)
@@ -354,7 +354,7 @@ func take(a: Dictionary) -> bool:
 			a.on.shows["fx%d" % int(id)] = {"left": INF, "clip": false}
 	a["left"] = 2.0
 	_gone.append(a)
-	if a.fallen.has("currency"):
+	if a.fallen.has("amount"):
 		taken.emit({"item": {}, "gold": int(a.fallen.amount) if int(a.fallen.currency) == 0 else 0, "actor": int(a.by), "currency": int(a.fallen.currency), "amount": int(a.fallen.amount)})
 		return true
 	print("loot: takes %s" % String(a.fallen.get("name", "?")))

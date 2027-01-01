@@ -2379,6 +2379,8 @@ func _ended() -> bool:
 	for cs in (real if not real.is_empty() else sets):
 		var had := true
 		for cb in cs.get("arCallbacks", []):
+			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == EVENT_BY_PERSON and not real.is_empty():
+				continue      # (as on the way, _post: 1478615 ends as he and Neyrelle come into the town)
 			if int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)):
 				had = false
 				if int(cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [11, 32]:

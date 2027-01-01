@@ -85,6 +85,8 @@ func _run() -> void:
 	amb.get_child(amb.get_child_count() - 1).free()
 	ground.tick(0.02, null)
 	_say(bag.has.size() == 2 and ground._lie.is_empty(), "what a world left behind had is in the bag")
+	# a gem's record names a currency too (eCurrencyType): a thing all the same
+	_say(not ground._by_itself({"fallen": {"id": 1, "kind": "gem", "currency": 5}}) and ground._by_itself({"fallen": {"currency": 0, "amount": 9}}), "a gem is no heap of a currency")
 	# gold and the other currencies
 	var Currency = load("res://viewer/ground_currency.gd")
 	var all: Dictionary = data.currencies
