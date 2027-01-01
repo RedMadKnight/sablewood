@@ -4759,6 +4759,10 @@ func _world_watch(dt: float) -> void:
 	elif _way_out_armed and _world_beyond(g) > 0 and _world_beyond(g) != int(came_from.world) and _world_beyond(g) == runner.world_ahead():
 		_way_out_armed = false
 		_on_world_wanted(_world_beyond(g), int(g.get("entrance_to_find", 0)))
+	elif int(came_from.world) != runner.world_ahead() and _in_the_fray():      # as with the ways of an open world
+		_way_out_armed = false
+	elif int(came_from.world) != runner.world_ahead() and _passes_by(g.position):
+		pass
 	elif _way_out_armed and (int(g.world_to_choose) == Gates.WORLD_CAME_FROM or int(g.world) == int(came_from.world)):
 		_leave_by(g)
 
