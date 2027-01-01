@@ -16,6 +16,7 @@ const PoseFollowerScript = preload("res://viewer/pose_follower.gd")
 const OneSkeleton = preload("res://viewer/one_skeleton.gd")
 const ClothModifierScript = preload("res://viewer/cloth_modifier.gd")
 const Near = preload("res://viewer/near.gd")
+const CollisionFlags = preload("res://viewer/collision_flags.gd")
 const Feet = preload("res://viewer/feet.gd")
 const Reach = preload("res://viewer/reach.gd")
 const UnseenRest = preload("res://viewer/unseen_rest.gd")
@@ -1302,6 +1303,28 @@ func _body(actor: int, node: Node3D) -> float:
 	return r * maxf(s.x, s.y)
 
 
+# Whom an actor holds up and who him (collision_flags.gd); null while his record is not known.
+func flags_of(a: Dictionary):
+	if int(a.get("actor", -1)) <= 0 or storage == null:
+		return null
+	if not a.has("coll"):
+		var f := _facts(int(a.get("actor", -1)))
+		if f.has("unread"):
+			return null
+		a["coll"] = f.get("coll")
+	return a.coll
+
+
+# Whether `a`, moving, is held up by `b`, both of this list. OURS (rule play.collision_flags): off, by everybody.
+func _held_by(a: Dictionary, b: Dictionary) -> bool:
+	return not Rules.flag("play.collision_flags", true) or CollisionFlags.meets(flags_of(a), flags_of(b), a.has("player") and b.has("player") and harmable(a) == harmable(b))
+
+
+static func body_flags(p_storage, actor: int):
+	var r = JSON.parse_string(p_storage.record_json(actor)) if actor > 0 else null
+	return CollisionFlags.of_actor(p_storage, r) if r is Dictionary else null
+
+
 static func body_radius(p_storage, actor: int) -> float:
 	var r = JSON.parse_string(p_storage.record_json(actor))
 	if r is Dictionary and r.get("wcylBounds") is Dictionary:
@@ -1901,7 +1924,7 @@ func _process(dt: float) -> void:
 			var push := Vector3.ZERO
 			for i in _where.near(at, float(a.radius) + Near.WIDE):
 				var b: Dictionary = actors[i]
-				if not is_same(b, a) and float(b.radius) > 0.0 and is_instance_valid(b.node) and (b.node as Node3D).visible and not _only_a_thing(b):
+				if not is_same(b, a) and float(b.radius) > 0.0 and is_instance_valid(b.node) and (b.node as Node3D).visible and not _only_a_thing(b) and _held_by(a, b):
 					push += _push(at, (b.node as Node3D).position, float(a.radius) + float(b.radius))
 			if push.length() > 1e-3:
 				push *= minf(1.0, dt * 8.0)
@@ -2081,7 +2104,7 @@ func _separate(dt: float) -> void:
 		var node: Node3D = a.node
 		var push := _pushed(n)
 		# a leading person is not held up by the hero: he is the one who steps aside (hero.gd)
-		if hero != null and not a.get("leading", false):
+		if hero != null and not a.get("leading", false) and (not "coll" in hero or not Rules.flag("play.collision_flags", true) or CollisionFlags.meets(flags_of(a), hero.coll, a.has("player") and not harmable(a))):
 			push += _push(node.position, hero.position, a.radius + float(hero.get("radius") if "radius" in hero else HERO_RADIUS))
 		if push.length() < 1e-3:
 			continue
@@ -2100,7 +2123,8 @@ func _pushed(n: int) -> Vector3:
 	var push := Vector3.ZERO
 	for i in _where.near(at, a.radius + Near.WIDE):
 		var b: Dictionary = actors[i]
-		if i != n and b.radius > 0.0 and is_instance_valid(b.node) and (b.node as Node3D).visible and not (a.get("leading", false) and _only_a_thing(b)):
+		if i != n and b.radius > 0.0 and is_instance_valid(b.node) and (b.node as Node3D).visible and not (a.get("leading", false) and _only_a_thing(b)) \
+				and _push(at, (b.node as Node3D).position, a.radius + b.radius) != Vector3.ZERO and _held_by(a, b):
 			push += _push(at, (b.node as Node3D).position, a.radius + b.radius)
 	return push
 

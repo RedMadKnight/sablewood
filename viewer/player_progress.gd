@@ -13,6 +13,7 @@ const Achievements = preload("res://viewer/achievements.gd")
 const UiAchievements = preload("res://viewer/ui_achievements.gd")
 const Rewards = preload("res://viewer/player_rewards.gd")
 const Collections = preload("res://viewer/collections.gd")
+const Pips = preload("res://viewer/pips.gd")
 const UiProfile = preload("res://viewer/ui_profile.gd")
 const UiWheel = preload("res://viewer/ui_social_wheel.gd")
 const Renown = preload("res://viewer/renown.gd")
@@ -306,7 +307,25 @@ func _gesture(clip: Dictionary) -> void:
 		hero.stand_as("emote", false)
 
 
+# The character panel's own way to the profile (PlayerProfile_Button), and its marks of what was not looked at (pips.gd).
+var _bag = null                   # the panel they were set on
+var _bag_marks := []
+func _take_bag(bag) -> void:
+	_bag = bag
+	_bag_marks = Pips.of_dialog(Game.storage, bag)
+	Pips.show(_bag_marks, collections)
+	bag.opened.connect(func(): Pips.show(_bag_marks, collections))
+	var b = bag.find_child("PlayerProfile_Button", true, false)
+	if b is BaseButton:
+		b.pressed.connect(func():
+			if not collections.titles.is_empty():
+				bag.close()
+				profile.show_page("title"))
+
+
 func _process(dt: float) -> void:
+	if profile != null and play.bag != null and is_instance_valid(play.bag) and play.bag != _bag:
+		_take_bag(play.bag)
 	if _emote_left <= 0.0:
 		return
 	_emote_left -= dt

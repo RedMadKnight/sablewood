@@ -21,6 +21,7 @@
 #include "game/dungeon.h"
 #include "game/vat.h"
 #include "game/wem_vorbis.h"
+#include "game/vorbis_pcm.h"
 #include <map>
 
 #include <algorithm>
@@ -3610,6 +3611,20 @@ PackedByteArray SwStorage::speech_ogg(int bank, int index) {
 	return out;
 }
 
+Dictionary SwStorage::mix_ogg(const PackedByteArray &ogg) const {
+	Dictionary out;
+	sw::game::StereoPcm pcm;
+	std::string err;
+	if (!sw::game::vorbis_to_stereo(ogg.ptr(), size_t(ogg.size()), pcm, err)) { out["error"] = S(err); return out; }
+	PackedByteArray data;
+	data.resize(int64_t(pcm.samples.size() * 2));
+	if (!pcm.samples.empty()) memcpy(data.ptrw(), pcm.samples.data(), pcm.samples.size() * 2);
+	out["rate"] = pcm.rate;
+	out["channels"] = pcm.channels;
+	out["data"] = data;
+	return out;
+}
+
 // One streamed file of a metadata bank as Ogg: base/child/<bank>-<index>, where index is the place of the
 // sound in WwiseMetaDataSoundBank.ptStreamedSounds (the caller picks it: viewer/wwise_music.gd).
 PackedByteArray SwStorage::bank_file_ogg(int bank, int index) {
@@ -3678,6 +3693,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("sound_ogg", "sound"), &SwStorage::sound_ogg);
 	ClassDB::bind_method(D_METHOD("media_oggs", "bank", "media"), &SwStorage::media_oggs);
 	ClassDB::bind_method(D_METHOD("speech_ogg", "bank", "index"), &SwStorage::speech_ogg);
+	ClassDB::bind_method(D_METHOD("mix_ogg", "ogg"), &SwStorage::mix_ogg);
 	ClassDB::bind_method(D_METHOD("bank_file_ogg", "bank", "index"), &SwStorage::bank_file_ogg);
 	ClassDB::bind_method(D_METHOD("find_path_chunks", "chunks", "from", "to"), &SwStorage::find_path_chunks);
 	ClassDB::bind_method(D_METHOD("nav_build", "chunks", "marker_sets", "in_group"), &SwStorage::nav_build, DEFVAL(PackedInt32Array()), DEFVAL(0));
