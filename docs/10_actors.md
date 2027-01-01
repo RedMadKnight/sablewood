@@ -274,7 +274,7 @@ The class choice is the game's own screen, `Frontend_Character_Selection` (UI di
 - `StackPanel` children follow each other along `bHorizontal`, with `nStackSpacing` gaps and `tMargins` padding.
 - Template instances in the same dialog take the template whose tree holds every override path; the instance's own position and size win.
 - Atlas frames are `AtlasTexture` regions.
-- `NSlice` is a nine-patch. Its two arrays are read as cut positions in the frame's pixels, x then y (e.g. `[20, 340]`, `[50, 320]`), and the image is drawn at `flImageScale`. A plate with less room than its corners take together shows them from the outer edges in when it is tiled or cut along one axis, and is drawn smaller whole when it is stretched (HYPOTHESIS: 40 styles in 812 places of the windows; check `check_ui_fields`).
+- `NSlice` is a nine-patch. Its two arrays are the cuts in the frame's pixels, rows first (`unk_da48774`), then columns (`unk_c69f784`): so it fits 299 of 300 pictures, the other way round 78; `eSliceStyle` 1 has the rows alone, 2 the columns alone; and the image is drawn at `flImageScale`. A plate with less room than its corners take together shows them from the outer edges in when it is tiled or cut along one axis, and is drawn smaller whole when it is stretched (HYPOTHESIS: 28 styles in 559 places of the windows; check `check_ui_fields`).
 - `TiledWindowPieces` are corners, edges and background; `Vert/HorizontalTiledWindowPieces` draw their middle piece.
 - Text markup tags and icons are dropped.
 

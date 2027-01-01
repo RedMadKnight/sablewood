@@ -2305,16 +2305,7 @@ func _tiled_piece_timed(id: int) -> Control:
 			var a: Array = t.arrays.get("slices_a", [])
 			var bb: Array = t.arrays.get("slices_b", [])
 			var tw := tex.get_width(); var th := tex.get_height()
-			# our reading: the two arrays are the cut positions in the frame's pixels, x then y
-			# (e.g. [20, 340] and [50, 320]); the image is drawn at flImageScale.
-			# Measured on TextBackground_BorderedTopBottom (678427, a 515 x 85 frame with
-			# [11, 74] and [137, 378]): there the first array can only be y. So when the
-			# second array's cuts do not fit in the frame's height and the first's do, the
-			# arrays are y then x.
-			# The same holds when one array is empty: a lone array whose cuts fit only the
-			# other axis belongs to it (MenuNav_Panel_Half, 1273106: [] and [450, 1050] on a
-			# wide, low plate are x cuts; read as y the plate kept its full height).
-			var axes := slice_axes(a, bb, tw, th)
+			var axes := slice_axes(a, bb)
 			a = axes[0]
 			bb = axes[1]
 			if a.size() >= 2:
@@ -2424,7 +2415,7 @@ func _tiled_stylebox_made(id: int) -> StyleBoxTexture:
 	var scale := float(t.get("scale", 1.0))
 	var a: Array = t.arrays.get("slices_a", [])
 	var bb: Array = t.arrays.get("slices_b", [])
-	var axes := slice_axes(a, bb, w, h)
+	var axes := slice_axes(a, bb)
 	a = axes[0]
 	bb = axes[1]
 	var m := [0, 0, 0, 0]
@@ -2445,9 +2436,6 @@ func _tiled_stylebox_made(id: int) -> StyleBoxTexture:
 	return sb
 
 
-# An NSlice style's two cut arrays as [x cuts, y cuts] for an image of w x h pixels. They come in
-# file order, x then y; when the second's cuts do not fit the height and the first's do, they are
-# y then x, and a lone array goes to the only axis its cuts fit.
 # A tiled style of three pieces in a row (hPieceLeft, hPieceMiddle, hPieceRight: the top bar's
 # chosen tab) as one style box: the ends keep their width, the middle stretches. The pieces are
 # drawn at half their pixels, as the other pictures of the windows are (PIECE_SCALE).
@@ -2469,16 +2457,11 @@ func _pieces_stylebox(t: Dictionary) -> StyleBoxTexture:
 	return sb
 
 
-static func slice_axes(a: Array, bb: Array, w: int, h: int) -> Array:
-	if a.size() >= 2 and bb.size() >= 2:
-		if int(bb[1]) > h and int(a[1]) <= h and int(bb[1]) <= w:
-			return [bb, a]
-		return [a, bb]
-	if a.size() < 2 and bb.size() >= 2 and int(bb[1]) > h and int(bb[1]) <= w:
-		return [bb, []]
-	if bb.size() < 2 and a.size() >= 2 and int(a[1]) > w and int(a[1]) <= h:
-		return [[], a]
-	return [a, bb]
+# An NSlice style's two cut arrays as [x cuts, y cuts]. The record has the rows first, then the columns: of the 300 styles whose
+# picture is known it fits all but one (2381101, a picture of 32 x 32 with cuts for a wide one), the other order fails in 222; and
+# those cut along one axis say it too: eSliceStyle 1 (rows) has the first array alone, 2 (columns) the second alone.
+static func slice_axes(rows: Array, columns: Array) -> Array:
+	return [columns, rows]
 
 
 # A picture drawn over its control: once, or in copies of `piece` (its size at the style's scale)
