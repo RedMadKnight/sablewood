@@ -48,6 +48,10 @@ func _look(d, c: Control, s: Dictionary) -> void:
 			_hold("nOutlineStrength", c, c.get_theme_constant("outline_size") == int(num.call("nOutlineStrength")))
 	elif int(num.call("eHorizontalAnchoring")) != 3 and num.call("nMaxWidth") > 0 and num.call("nMaxWidth") >= num.call("nMinWidth"):
 		_hold("nMaxWidth", c, c.size.x <= num.call("nMaxWidth") + 0.5)
+	if c is Button and d.linked and int(num.call("eResizeToFit")) == 0:
+		for of in [["nWidth", "nMinWidth", "eHorizontalAnchoring", c.size.x], ["nHeight", "nMinHeight", "eVerticalAnchoring", c.size.y]]:
+			if num.call(of[0]) > 0 and int(num.call(of[2])) != 3:
+				_hold("a button's " + of[0], c, of[3] <= maxf(num.call(of[0]), num.call(of[1])) + 1.5)
 	if num.call("bBlinkForever") != 0:
 		_hold("bBlinkForever", c, c.has_node("Blink"))
 	if absf(num.call("flRotation")) > 0.0 and c.visible:
