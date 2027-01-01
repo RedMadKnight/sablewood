@@ -310,6 +310,7 @@ func _fights(view, f: Dictionary, about = null) -> bool:
 	player.play(String(b.slot), ClipAnim.blend(player, String(b.slot), 0.08))
 	player.seek(0.0, true)
 	var length := player.get_animation(String(b.slot)).length
+	fight.casts.begin(a, b)
 	f["swings_till"] = now + (float(b.recover) if float(b.recover) > 0.0 else length) + Rules.num("fight.attack_rest", 1.0) * randf_range(0.5, 1.5)
 	cool[int(b.power)] = now + float(b.cooldown)
 	var land := func():

@@ -965,6 +965,8 @@ func attack(use := {}, clip := "attack", at := {}) -> bool:
 		player.seek(0.0, true)
 	attacking = length / speed
 	_swing = {"t": 0.0, "speed": speed}
+	if combat != null:
+		combat.swings(use, [{"at": 0.0, "seconds": length, "effect": int(use.get("swing_effect", -1))}], speed)
 	_drop_way()
 	interact_with = null
 	_hit_on = a
@@ -1017,6 +1019,7 @@ func _attack_phased(use: Dictionary, clip: String, a: Dictionary, speed: float, 
 	_plan["struck"] = far >= 0.0      # its blow is for whom he comes to
 	_plan["over"] = bool(_going.get("over", false))
 	_clips_of(phased, _plan.clip)
+	combat.swings(use, (_plan.steps as Array).map(func(s): return {"at": s.at, "seconds": s.seconds, "effect": int(phased.clips[int(s.permutation)].get("effect", -1))}), speed)
 	attacking = float(_plan.length) / speed
 	_swing = {"t": 0.0, "speed": speed}
 	_drop_way()

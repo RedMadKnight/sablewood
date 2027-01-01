@@ -305,6 +305,7 @@ func _turn(c, lot: Dictionary, p: Dictionary, foes: Array) -> void:
 	_stop(a)
 	_turn_to(c, a, foe)
 	var length := _play(c, a, String(b.get("slot", "")))
+	c.casts.begin(a, b)
 	var hit := float(b.get("hit_at", -1.0))
 	hit = hit if hit >= 0.0 else length * 0.5
 	p.free = maxf(maxf(length, hit) if float(b.get("recover", 0.0)) <= 0.0 else float(b.recover), 0.5) + Rules.num("fight.summon_rest", 0.3)

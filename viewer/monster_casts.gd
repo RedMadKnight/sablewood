@@ -197,23 +197,43 @@ func begin(a: Dictionary, k: Dictionary) -> void:
 func show(a: Dictionary, shows: Array, in_clip := true) -> void:
 	if shows.is_empty() or not Rules.flag("fight.cast_looks", true):
 		return
-	a["to_show"] = shows.map(func(s): return {"name": s.name, "at": float(s.at), "seconds": float(s.seconds), "clip": in_clip and String(s.name).begins_with("clip")})
+	a["to_show"] = (a.get("to_show", []) as Array).filter(func(s): return s.get("hit", false)) \
+		+ shows.map(func(s): return {"name": s.name, "at": float(s.at), "seconds": float(s.seconds), "clip": in_clip and String(s.name).begins_with("clip")})
 
 
-# `shows` holds what is seen now: name -> {left, clip}.
-static func _show_tick(a: Dictionary, dt: float) -> void:
-	var breaks: bool = not (a.get("fight") is Dictionary) or String(a.fight.state) != "swing"
+## What a blow shows on the one it has hit (arPayloads[].snoTargetImpactEffectGroup, else snoNormalHitEffectGroup). OURS: for how long.
+static func impact(a: Dictionary, group: int) -> void:
+	if group > 0 and Rules.flag("fight.cast_looks", true):
+		(a.get_or_add("to_show", []) as Array).append({"name": "fx%d@0" % group, "at": 0.0, "seconds": Rules.num("fight.impact_seen", 1.0), "clip": false, "hit": true})
+
+
+static func impact_of(payload: Dictionary) -> int:
+	for k in ["snoTargetImpactEffectGroup", "snoNormalHitEffectGroup"]:
+		if payload.get(k) is Dictionary and int(payload[k].get("sno", -1)) > 0:
+			return int(payload[k].sno)
+	return -1
+
+
+# `shows` holds what is seen now: name -> {left, clip}. What is to be seen again while it still is goes for one frame, so that it begins anew.
+static func _show_tick(a: Dictionary, dt: float, breaks: bool) -> void:
+	var gone := {}
 	if a.has("shows"):
 		for name in a.shows.keys():
 			a.shows[name].left -= dt
 			if float(a.shows[name].left) <= 0.0 or (breaks and a.shows[name].clip):
 				a.shows.erase(name)
+				gone[name] = true
 		if a.shows.is_empty():
 			a.erase("shows")
 	if a.has("to_show"):
 		for s in a.to_show:
 			s.at -= dt
-			if float(s.at) <= 0.0 and not (breaks and s.clip):
+			if float(s.at) <= 0.0 and not (breaks and s.clip) and (gone.has(s.name) or a.get("shows", {}).has(s.name)):
+				if a.has("shows"):
+					a.shows.erase(s.name)
+				gone[s.name] = true
+				s.at = 1e-6
+			elif float(s.at) <= 0.0 and not (breaks and s.clip):
 				(a.get_or_add("shows", {}) as Dictionary)[s.name] = {"left": float(s.seconds), "clip": s.clip}
 		a.to_show = (a.to_show as Array).filter(func(s): return float(s.at) > 0.0 and not (breaks and s.clip))
 		if a.to_show.is_empty():
@@ -230,12 +250,14 @@ static func _boons(a: Dictionary) -> Dictionary:
 ## Which cast it begins now, {} for none: one ready, with its clip on the actor and a use for it. `f`: its fight.
 func pick(c, a: Dictionary, f: Dictionary, m: Dictionary, gap: float, dt: float) -> Dictionary:
 	# (its rest ends in this very frame, in which the loop lets it strike)
-	if (m.get("casts", []) as Array).is_empty() or float(f.get("rest", 0.0)) > dt or States.quiet(a) or not Rules.flag("fight.casts", true):
+	if (m.get("casts", []) as Array).is_empty() or float(f.get("rest", 0.0)) > dt or not Rules.flag("fight.casts", true):
 		return {}
 	if not f.has("cool"):
 		f.cool = {}
 	var can := []
 	for k in m.casts:
+		if not States.may_use(a, k.get("controls", {})):
+			continue
 		if not f.cool.has(int(k.power)):      # OURS: the first within so many seconds of the fight's start
 			f.cool[int(k.power)] = c.rng.randf() * Rules.num("fight.cast_first", 3.0)
 		# OURS, where the record gives no time: the wait for another shield begins when this one is gone (broken or over). From its
@@ -370,7 +392,7 @@ static func times(a: Dictionary, what: String) -> float:
 
 ## The time of one: its boons run out, and one that was called for a while goes. True when it is gone.
 func tick(c, a: Dictionary, dt: float) -> bool:
-	_show_tick(a, dt)
+	_show_tick(a, dt, not (a.get("fight") is Dictionary) or String(a.fight.state) != "swing")
 	if a.has("boons"):
 		for key in a.boons.keys():
 			a.boons[key].left -= dt

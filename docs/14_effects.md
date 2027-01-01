@@ -113,7 +113,10 @@ Check: `check_body_events.gd`.
 - **Talks** (`quest_runner.gd` `_turns_of_group`): the turns of the talk's group at their times in the line, instead of what the line set would do. OURS: one just before a line comes with it. Rule `talks.turns_by_group`.
 - **Weapons**: `scenes.gd` marks what a hand holds with the hardpoints of its model, `more_effects.gd` `weapon_place` finds them (`hp_bladebase`, `hp_bladetip`). A trail between hardpoints that are not all there is not drawn.
 
-Not joined: the effect groups of plain blows' clips (`combat.gd` reads the hero's as `swing_effect` and plays none), and the hero's own weapons, which carry no hardpoints yet (`inventory_look.gd`). Check: `check_effect_hooks.gd` (with a cutscene's id it plays it through).
+- **Plain blows** (`monster_casts.gd` `shows_of`, `impact`; `combat.gd` `swings`; rule `fight.cast_looks`): of monsters, followers, the hero and those he calls, the clip's group (`ptPermutations[].snoEffectGroup`, per phase) and `snoCastingEffectGroup`. On the one struck `arPayloads[].snoTargetImpactEffectGroup`, else `snoNormalHitEffectGroup` (HYPOTHESIS: both belong there), for `fight.impact_seen` (OURS); a second hit begins it anew. In a sample of 79 foes 455 of 459 blows show something, 73 name an impact. Check: `check_blow_looks.tscn`.
+- **The hero's weapons** (`inventory_look.gd`) carry their hardpoints, one with a skeleton of its own (a bow) on the bones. With a weapon in each hand `weapon_place` finds the first.
+
+Not joined: the hero's effects changed by things worn (`arCastingEffectOverrides`, `arCastingEffectOverridesByVisualRemap`, `snoItemTypeMainHandEffectsOverride`), `snoAutoCastingEffectGroup`, `snoEffectGroupCastConfirmationOnTargetActor` and the hit effects of `arProjectileOverrides`. Check of the hooks: `check_effect_hooks.gd` (with a cutscene's id it plays it through).
 
 ## Champions, elites and dropped things
 
