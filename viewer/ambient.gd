@@ -24,6 +24,7 @@ const UnseenRest = preload("res://viewer/unseen_rest.gd")
 const ClipSound = preload("res://viewer/clip_sound.gd")
 const AreaSound = preload("res://viewer/area_sound.gd")
 const Traversal = preload("res://viewer/traversal.gd")
+const LaidOver = preload("res://viewer/laid_over.gd")
 const Thrown = preload("res://viewer/thrown.gd")
 
 const WANDER := 6.0          # metres from home a wanderer may go
@@ -1259,6 +1260,7 @@ func _dead_look(a: Dictionary, glb: PackedByteArray, look: int, made = null) -> 
 		mi.transform = Transform3D.IDENTITY
 		mi.skeleton = NodePath("..")
 	scene.free()
+	LaidOver.begin(node, fresh)
 	print("ambient: %d takes the look %d of its death: %d meshes in place of %d" % [int(a.get("actor", -1)), look, fresh.size(), had])
 
 
@@ -1285,6 +1287,7 @@ func _break(a: Dictionary) -> bool:
 	for m in node.find_children("*", "VisualInstance3D", true, false):
 		(m as Node3D).visible = false
 	node.add_child(scene)
+	LaidOver.begin(node, scene.find_children("*", "MeshInstance3D", true, false))
 	var player := AnimationPlayer.new()
 	node.add_child(player)
 	var lib := AnimationLibrary.new()

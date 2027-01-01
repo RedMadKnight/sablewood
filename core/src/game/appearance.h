@@ -80,6 +80,7 @@ struct LookMaterial {
 	uint32_t flags = 0;
 	int32_t material = -1;  // SNO of group 57
 	int32_t cloth = -1;     // snoCloth: a ClothDefinition (group 11) with the tuning, or -1
+	int32_t over = -1;      // A7d: snoOverrideMaterial, laid over the material of this look, or -1
 	// A7c: arVariantMaterials: the material an actor of each eVariantType has here instead (-1: none of its own); empty when none has.
 	std::vector<int32_t> variants;
 	int32_t worn(size_t variant) const { return variant < variants.size() && variants[variant] > 0 ? variants[variant] : material; }
@@ -152,6 +153,7 @@ struct Appearance {
 struct Mesh {
 	int32_t chunk = 0, sub_object = 0;
 	int32_t material = -1;  // material SNO for the chosen look; -1 none
+	int32_t over = -1;  // A7d: the material laid over it in this look, or -1
 	bool visible = true;    // the sub-object is drawn in the chosen look
 	std::vector<float> positions, normals, uv0;  // 3, 3 and 2 per vertex
 	std::vector<float> tangents;                 // 4 per vertex (xyz unit, w = +-1), or empty
@@ -211,10 +213,16 @@ struct MaterialParams {
 	// A9w. The values that go by the time of day: MaterialValue SNO -> keys (time from midnight 0-1; value or RGBA).
 	std::map<int32_t, std::vector<std::pair<float, std::array<float, 4>>>> by_day;
 	MaterialParams at(float tod) const;               // the same with those values as they are at that time
+	// A7d. The values that go by the material's own time: as by_day, over flDuration (`seconds`); dwFlags 0x800: it begins again.
+	std::map<int32_t, std::vector<std::pair<float, std::array<float, 4>>>> by_time;
+	float seconds = 0;
+	MaterialParams when(float part) const;            // the same with those values as they are at that part of it, 0 to 1
 	int32_t texture(int32_t slot) const;              // the texture SNO in `slot`, or -1
 	const std::array<float, 4> *vector(int32_t value) const;
 };
 MaterialParams material_params(const json::Value &material_record);
+// A7d (HYPOTHESIS). `over` laid over `base`: its shader, and each picture and value it names; what it leaves out is the base's.
+MaterialParams laid_over(const MaterialParams &base, const MaterialParams &over);
 
 // What a shader takes for a material value the material leaves out, by the value's name: one number
 // or up to four. From ShaderDefinition.ptPasses[]: tUsedScalarMaterialValues,

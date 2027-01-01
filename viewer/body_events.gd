@@ -15,6 +15,7 @@
 extends Node
 
 const Curves = preload("res://viewer/effect_curves.gd")
+const LaidOver = preload("res://viewer/laid_over.gd")
 const Rules = preload("res://viewer/rules.gd")
 const WORN := "worn"                      # one_skeleton.gd: what a person wears is no part of the body's own look
 const COMES_IN := 32
@@ -121,6 +122,7 @@ static func wear(parent: Node, m: Dictionary, body: Node3D, scene: Node) -> Node
 	scene.free()
 	body.set_meta("worn_look", b)
 	parent.add_child(b)
+	LaidOver.begin(b, b._put)
 	return b
 
 

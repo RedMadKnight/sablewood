@@ -12,6 +12,7 @@ extends GLTFDocumentExtension
 
 const Rules = preload("res://viewer/rules.gd")
 const DayGlow = preload("res://viewer/day_glow.gd")
+const LaidOver = preload("res://viewer/laid_over.gd")
 const MIME := "image/x-sablewood-blocks"
 const FORMATS := {1: Image.FORMAT_DXT1, 2: Image.FORMAT_DXT3, 3: Image.FORMAT_DXT5, 4: Image.FORMAT_RGTC_R, 5: Image.FORMAT_RGTC_RG, 7: Image.FORMAT_BPTC_RGBA}
 
@@ -67,6 +68,13 @@ func _import_post_parse(state: GLTFState) -> Error:
 			var b: Array = all[i].extras.sw_behind
 			m.backlight_enabled = true
 			m.backlight = Color(b[0], b[1], b[2]).linear_to_srgb()
+		# another material laid over it, for the time a look with it is put on (docs/07 A7d; laid_over.gd)
+		if m != null and all[i].get("extras") is Dictionary and all[i].extras.get("sw_over") is Dictionary:
+			var o: Dictionary = (all[i].extras.sw_over as Dictionary).duplicate()
+			for k in ["mask", "noise"]:
+				if o.has(k):
+					o[k + "_tex"] = images[(textures[int(o[k])] as GLTFTexture).src_image]
+			m.set_meta(LaidOver.META, o)
 		if not maps is Dictionary or m == null:
 			continue
 		if maps.has("rough"):

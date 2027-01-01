@@ -293,7 +293,7 @@ Appearance Appearance::from_record(int32_t id, const std::string &name, const Va
 		AppearanceMaterial am;
 		am.hash = uint32_t(num(m, "dwMaterialHash"));
 		for (auto &s : arr(m, "ptSOAs").items) {
-			am.looks.push_back({uint32_t(num(s, "dwFlags")), sno_of(s.find("snoMaterial")), sno_of(s.find("snoCloth")), {}});
+			am.looks.push_back({uint32_t(num(s, "dwFlags")), sno_of(s.find("snoMaterial")), sno_of(s.find("snoCloth")), sno_of(s.find("snoOverrideMaterial")), {}});
 			const auto &vs = arr(s, "arVariantMaterials").items;   // A7c
 			for (size_t v = 0; v < vs.size(); ++v)
 				if (int32_t id = sno_of(&vs[v]); id > 0) {
@@ -337,7 +337,12 @@ std::vector<Mesh> build_meshes(const Appearance &a, const Bytes &payload, size_t
 			m.chunk = int32_t(ci), m.sub_object = int32_t(si);
 			if (so.material >= 0 && size_t(so.material) < a.materials.size()) {
 				auto &looks = a.materials[so.material].looks;
-				if (const size_t at = look_place(look); at < looks.size()) m.material = looks[at].worn(look_variant(look)), m.visible = looks[at].visible();
+				if (const size_t at = look_place(look); at < looks.size()) {
+					m.material = looks[at].worn(look_variant(look)), m.visible = looks[at].visible(), m.over = looks[at].over;
+					// (HYPOTHESIS: a part that names nothing under it, or the same one again, has its first look's there)
+					if (m.over > 0 && (m.material <= 0 || m.material == m.over)) m.material = looks[0].worn(look_variant(look));
+					if (m.material <= 0 || m.material == m.over) m.material = std::max(m.material, m.over), m.over = -1;
+				}
 			}
 			// A6a: a sub-object with no material in this look is not drawn (cloth simulation
 			// proxies, for one: they carry ptClothData and no material).
@@ -474,6 +479,7 @@ std::vector<MaterialTexture> material_textures(const Value &r) {
 MaterialParams material_params(const Value &r) {
 	MaterialParams p;
 	p.flags = uint32_t(num(r, "dwFlags"));
+	if (auto s = r.find("flDuration")) p.seconds = float(s->num);
 	p.textures = material_textures(r);
 	auto um = r.find("tUberMaterial");
 	if (!um) return p;
@@ -501,10 +507,10 @@ MaterialParams material_params(const Value &r) {
 				} else if (!vector) {
 					p.scalars[id] = float(v->num);
 				}
-				// A9w: the curve the value names, of a material that goes by the clock
+				// A9w, A7d: the curve the value names, by the clock or by the material's own time
 				auto gi = tv->find("nPathValGraphIndex");
 				const auto &graphs = arr(rt, vector ? "arMaterialVectorGraphs" : "arMaterialScalarGraphs").items;
-				if (!(p.flags & MATERIAL_BY_DAY) || !gi || gi->as_int(-1) < 0 || size_t(gi->as_int(-1)) >= graphs.size()) continue;
+				if (!gi || gi->as_int(-1) < 0 || size_t(gi->as_int(-1)) >= graphs.size()) continue;
 				auto curve = graphs[size_t(gi->as_int(-1))].find("pathValGraph");
 				if (!curve) continue;
 				std::vector<std::pair<float, std::array<float, 4>>> keys;
@@ -518,7 +524,7 @@ MaterialParams material_params(const Value &r) {
 					else continue;
 					keys.push_back({float(t->num), c});
 				}
-				if (!keys.empty()) p.by_day[id] = std::move(keys);
+				if (!keys.empty()) (p.flags & MATERIAL_BY_DAY ? p.by_day : p.by_time)[id] = std::move(keys);
 			}
 		};
 		take("arMaterialScalarValues", false);
@@ -543,6 +549,39 @@ MaterialParams MaterialParams::at(float tod) const {
 		if (vectors.count(kv.first)) p.vectors[kv.first] = v;
 		else p.scalars[kv.first] = v[0];
 	}
+	return p;
+}
+
+MaterialParams MaterialParams::when(float part) const {
+	MaterialParams p = *this;
+	for (auto &kv : by_time) {
+		const auto &k = kv.second;
+		std::array<float, 4> v = k.front().second;
+		for (size_t i = 0; i < k.size() && part >= k[i].first; ++i) {
+			v = k[i].second;
+			if (i + 1 == k.size()) break;
+			const float span = k[i + 1].first - k[i].first, s = span > 1e-5f ? std::clamp((part - k[i].first) / span, 0.f, 1.f) : 1;
+			for (int c = 0; c < 4; ++c) v[c] += (k[i + 1].second[c] - v[c]) * s;
+		}
+		if (vectors.count(kv.first)) p.vectors[kv.first] = v;
+		else p.scalars[kv.first] = v[0];
+	}
+	return p;
+}
+
+MaterialParams laid_over(const MaterialParams &base, const MaterialParams &over) {
+	MaterialParams p = base;
+	p.flags = over.flags, p.seconds = over.seconds;
+	if (over.shader > 0) p.shader = over.shader, p.shader_name = over.shader_name;
+	for (auto &t : over.textures) {
+		if (t.texture <= 0) continue;
+		p.textures.erase(std::remove_if(p.textures.begin(), p.textures.end(), [&](const MaterialTexture &b) { return b.slot == t.slot; }), p.textures.end());
+		p.textures.push_back(t);
+	}
+	p.by_day = over.by_day, p.by_time = over.by_time;
+	for (auto &kv : over.scalars) p.scalars[kv.first] = kv.second;
+	for (auto &kv : over.vectors) p.vectors[kv.first] = kv.second;
+	for (auto &kv : over.value_names) p.value_names[kv.first] = kv.second;
 	return p;
 }
 

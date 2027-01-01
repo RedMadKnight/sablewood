@@ -217,7 +217,9 @@ Bytes export_glb(const Appearance &a, const std::vector<Mesh> &meshes, const std
 		if (it != material_index.end()) return int64_t(it->second);
 		json::Value m = json::make_object();
 		char name[24];
-		std::snprintf(name, sizeof name, "material_%d", sno);
+		auto d = draw.find(sno);
+		// (one with another laid over it, A7d, has no number of its own: it is called by the upper one's)
+		std::snprintf(name, sizeof name, "material_%d", d != draw.end() && d->second.over.material > 0 ? d->second.over.material : sno);
 		m.fields.emplace_back("name", json::make_string(name));
 		json::Value pbr = json::make_object();
 		bool used_unlit = false;
@@ -253,7 +255,6 @@ Bytes export_glb(const Appearance &a, const std::vector<Mesh> &meshes, const std
 			i.fields.emplace_back("index", json::make_int(t));
 			return i;
 		};
-		auto d = draw.find(sno);
 		if (d != draw.end()) {
 			const DrawMaterial &dm = d->second;
 			if (dm.tint != std::array<float, 4>{1, 1, 1, 1}) pbr.fields.emplace_back("baseColorFactor", num_array(dm.tint.data(), 4));
@@ -326,6 +327,25 @@ Bytes export_glb(const Appearance &a, const std::vector<Mesh> &meshes, const std
 					if (f.first == "extras") ex = &f.second;
 				if (!ex) m.fields.emplace_back("extras", json::make_object()), ex = &m.fields.back().second;
 				ex->fields.emplace_back("sw_day", num_array(dm.by_day.data(), int(dm.by_day.size())));
+			}
+			if (dm.over.steps > 0) {   // A7d
+				json::Value *ex = nullptr;
+				for (auto &f : m.fields)
+					if (f.first == "extras") ex = &f.second;
+				if (!ex) m.fields.emplace_back("extras", json::make_object()), ex = &m.fields.back().second;
+				json::Value o = json::make_object();
+				o.fields.emplace_back("dissolves", json::make_int(dm.over.dissolves));
+				o.fields.emplace_back("by_place", json::make_int(dm.over.by_place));
+				o.fields.emplace_back("again", json::make_int(dm.over.again));
+				o.fields.emplace_back("seconds", json::make_number(dm.over.seconds));
+				o.fields.emplace_back("steps", json::make_int(dm.over.steps));
+				o.fields.emplace_back("rows", num_array(dm.over.rows.data(), int(dm.over.rows.size())));
+				o.fields.emplace_back("light_scale", num_array(dm.over.light_scale, 2));
+				if (int64_t t = image(dm.over.mask); t >= 0) o.fields.emplace_back("mask", json::make_int(t)), o.fields.emplace_back("mask_scale", num_array(dm.over.mask_scale, 2));
+				if (int64_t t = image(dm.over.noise); t >= 0) o.fields.emplace_back("noise", json::make_int(t)), o.fields.emplace_back("noise_scale", num_array(dm.over.noise_scale, 2));
+				o.fields.emplace_back("mask_srgb", json::make_int(dm.over.mask.srgb));
+				o.fields.emplace_back("noise_srgb", json::make_int(dm.over.noise.srgb));
+				ex->fields.emplace_back("sw_over", std::move(o));
 			}
 			if (dm.double_sided) m.fields.emplace_back("doubleSided", json::make_bool(true));
 			if (dm.unlit) {
@@ -409,6 +429,13 @@ Bytes export_glb(const Appearance &a, const std::vector<Mesh> &meshes, const std
 			attrs.fields.emplace_back("TANGENT", json::make_int(int64_t(bin.add_accessor(m.tangents.data(), nv, 4, 5126, 16, 34962, "VEC4"))));
 		if (m.uv0.size() == nv * 2)
 			attrs.fields.emplace_back("TEXCOORD_0", json::make_int(int64_t(bin.add_accessor(m.uv0.data(), nv, 2, 5126, 8, 34962, "VEC2"))));
+		// A7d: a picture that lies by the place on the body: the place at rest, in metres (x, y in the second UVs, z in the third)
+		if (auto d = draw.find(m.material); d != draw.end() && d->second.over.by_place) {
+			std::vector<float> xy(nv * 2), z(nv * 2, 0.f);
+			for (size_t v = 0; v < nv; ++v) xy[v * 2] = m.positions[v * 3], xy[v * 2 + 1] = m.positions[v * 3 + 1], z[v * 2] = m.positions[v * 3 + 2];
+			attrs.fields.emplace_back("TEXCOORD_1", json::make_int(int64_t(bin.add_accessor(xy.data(), nv, 2, 5126, 8, 34962, "VEC2"))));
+			attrs.fields.emplace_back("TEXCOORD_2", json::make_int(int64_t(bin.add_accessor(z.data(), nv, 2, 5126, 8, 34962, "VEC2"))));
+		}
 		// A9q: how much of a see-through surface shows at each vertex. The colour is left white: it is not one on many of them.
 		if (auto d = draw.find(m.material); d != draw.end() && d->second.alpha == AlphaMode::Blend && d->second.by_vertex && fades_by_vertex(m)) {
 			std::vector<uint8_t> shown(nv * 4, 255);
@@ -726,6 +753,7 @@ std::optional<RgbaImage> texture_rgba(SnoStore &st, const TypeDefs &defs, int32_
 				// a size of whole blocks. Not a BC1 level with pixels cut out (read as opaque there).
 				// BC4 (one channel) is read as red alone, unpacked it is grey: export_glb writes its blocks
 				// only for a map of one channel.
+				if (auto f = tex_format(t.format)) img.srgb = f->srgb;
 				if (auto f = tex_format(t.format); f && lv.width % 4 == 0 && lv.height % 4 == 0) {
 					using K = TexFormat::Kind;
 					uint8_t kind = f->kind == K::BC1 ? 1 : f->kind == K::BC2 ? 2 : f->kind == K::BC3 ? 3 : f->kind == K::BC4 ? 4 : f->kind == K::BC5 ? 5 : f->kind == K::BC7 ? 7 : 0;
@@ -1231,25 +1259,145 @@ const int32_t SLOT_LAYER2_COLOR = 13, SLOT_LAYER1_NORMAL = 47, SLOT_LAYER2_NORMA
 bool is_lava(const std::string &shader) { return shader.rfind("procgen_lava", 0) == 0; }
 bool is_deep(const std::string &shader) { return is_lava(shader) || has(shader, "parallax_ice"); }
 
-DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material, bool pbr) {
+// A9ah. Shaders that bring their own pictures (ShaderDefinition.ptPasses[].tDefaultTextures, what fills a slot the material leaves
+// empty): the swarmers' seed, whose materials name none at all, and the falling water.
+static bool is_seed(const std::string &shader) { return shader.rfind("SwarmerSeed", 0) == 0; }
+static bool is_falling_water(const std::string &shader) { return shader.rfind("waterfall_blend", 0) == 0; }
+static bool paints_by_shader(const std::string &shader) { return is_seed(shader) || is_falling_water(shader); }
+static int32_t shader_picture(SnoStore &st, const TypeDefs &defs, int32_t shader_map, int32_t slot) {
+	static std::mutex lock;
+	static std::map<int32_t, std::map<int32_t, int32_t>> known;
+	std::lock_guard<std::mutex> hold(lock);
+	auto it = known.find(shader_map);
+	if (it == known.end()) {
+		std::map<int32_t, int32_t> found;
+		try {
+			RecordReader rr(defs);
+			int32_t shader = -1;
+			if (auto m = st.record(shader_map)) shader = shader_of_map(rr.read_record(*m, st.record_format_hash(shader_map)));
+			rr.keep = [](const TypeDef &, const FieldDef &f) {
+				return f.name == "ptPasses" || f.name == "tDefaultTextures" || f.name == "eShaderTex" || f.name == "snoTexture";
+			};
+			if (shader > 0)
+				if (auto r = st.record(shader)) {
+					const json::Value rec = rr.read_record(*r, st.record_format_hash(shader));
+					if (auto passes = rec.find("ptPasses"); passes && passes->is_array())
+						for (auto &pass : passes->items)
+							if (auto list = pass.find("tDefaultTextures"); list && list->is_array())
+								for (auto &e : list->items) {
+									auto at = e.find("eShaderTex"), t = e.find("snoTexture");
+									if (!at || !t) continue;
+									const int64_t id = t->is_object() ? (t->find("sno") ? t->find("sno")->as_int(-1) : -1) : t->as_int(-1);
+									if (id > 0) found.emplace(int32_t(at->as_int(-1)), int32_t(id));
+								}
+				}
+		} catch (const std::exception &) {
+			// (not stored here: nothing is known of it)
+		}
+		it = known.emplace(shader_map, std::move(found)).first;
+	}
+	auto k = it->second.find(slot);
+	return k == it->second.end() ? -1 : k->second;
+}
+
+static std::optional<MaterialParams> params_of(SnoStore &st, const TypeDefs &defs, int32_t material) {
+	auto rec = st.record(material);
+	if (!rec) return std::nullopt;
+	RecordReader rr(defs);
+	rr.sno_name = [&](int32_t id) {
+		auto e = st.toc().by_id(id);
+		return e ? e->name : std::string();
+	};
+	return material_params(rr.read_record(*rec, st.record_format_hash(material)));
+}
+
+// A7d. What of the laid over material `mp` (merged with the one under it) goes by its time, and how it dissolves.
+// HYPOTHESIS: with "Alpha Dissolve" what shows is where slot 94 is under it (1 is the whole body, 0 none of it: so the looks "..._teleportIn"
+// and "..._teleportOut" have it), and inside that edge lie three bands, each as wide as its "thickness" (below 0: inwards), of its own
+// colour, which also shines by "Dissolve Emissive Intensity". With "Character Dissolve" the picture is slot 46 mixed with slot 94 by
+// "Character Dissolve Swipe". "Dissolve UV Method" 0 is the mesh's UVs ("..._DissolveUsesUVs" differs by it from its twin).
+static void lay_over(SnoStore &st, const TypeDefs &defs, const MaterialParams &mp, DrawMaterial &d) {
+	auto &o = d.over;
+	o.seconds = mp.seconds, o.again = (mp.flags & 0x800) != 0;
+	const auto &defaults = map_defaults(st, defs, mp.shader);
+	const bool dissolving = has(d.shader, "issolve") && mp.texture(SLOT_DISSOLVE) > 0 && d.alpha != AlphaMode::Blend;
+	if (dissolving) o.dissolves = defaults.count("Alpha Dissolve") ? 1 : defaults.count("Character Dissolve") ? 2 : 0;
+	// (the one shader with both, monster_opaque_skin_dissolve, leaves the first at 1 in all of its materials laid over)
+	if (o.dissolves == 1 && has(d.shader, "skin_dissolve") && defaults.count("Character Dissolve")) o.dissolves = 2;
+	const bool lit = !d.emissive.rgba.empty() || !d.emissive.blocks.empty();
+	static const std::set<std::string> shown = {"Alpha Dissolve", "Character Dissolve", "Character Dissolve Swipe", "Dissolve Emissive Intensity",
+		"Dissolve Layer 1 thickness", "Dissolve Layer 2 thickness", "Dissolve Layer 3 thickness", "dissolve layer 1 color",
+		"dissolve layer 2 color", "dissolve layer 3 color"};
+	bool moves = false;
+	for (auto &kv : mp.by_time)
+		if (auto n = mp.value_names.find(kv.first); n != mp.value_names.end())
+			moves |= (o.dissolves && shown.count(n->second)) || (lit && n->second.find("missive") != std::string::npos);
+	if (!o.dissolves && (!moves || d.alpha == AlphaMode::Blend)) return;
+	const int steps = moves ? 64 : 2;
+	auto number = [&](const MaterialParams &p, const char *name, float other) {
+		auto k = defaults.find(name);
+		return named_scalar(p, name, k != defaults.end() && k->second.size() == 1 ? k->second[0] : other);
+	};
+	std::vector<float> rows(size_t(OVER_ROWS) * steps * 4, 0.f);
+	for (int i = 0; i < steps; ++i) {
+		const MaterialParams p = mp.when(float(i) / (steps - 1));
+		auto at = [&](int row) { return &rows[(size_t(row) * steps + i) * 4]; };
+		at(0)[0] = number(p, o.dissolves == 2 ? "Character Dissolve" : "Alpha Dissolve", 1);
+		at(0)[1] = number(p, "Character Dissolve Swipe", 0);
+		at(0)[2] = number(p, "Dissolve Emissive Intensity", 0);
+		const auto light = emissive_factor(p, nullptr);
+		for (int k = 0; k < 3; ++k) at(2)[k] = light[k];
+		for (int b = 0; b < 3; ++b) {
+			const std::string n = std::to_string(b + 1);
+			at(1)[b] = number(p, ("Dissolve Layer " + n + " thickness").c_str(), 0);
+			if (auto c = shader_color(p, defaults, ("dissolve layer " + n + " color").c_str()))
+				for (int k = 0; k < 3; ++k) at(3 + b)[k] = (*c)[k];
+		}
+	}
+	o.rows = std::move(rows), o.steps = steps;
+	o.by_place = o.dissolves == 1 && number(mp, "Dissolve UV Method", 0) == 1;
+	for (auto &t : mp.textures) {
+		if (t.texture <= 0) continue;
+		float *to = t.slot == SLOT_DISSOLVE ? o.mask_scale : t.slot == SLOT_DISSOLVE_NOISE ? o.noise_scale : t.slot == SLOT_EMISSIVE ? o.light_scale : nullptr;
+		if (to) to[0] = t.u_scale, to[1] = t.v_scale;
+	}
+	if (o.dissolves)
+		if (auto m = texture_rgba(st, defs, mp.texture(SLOT_DISSOLVE))) o.mask = std::move(*m);
+	if (o.dissolves == 2)
+		if (auto m = texture_rgba(st, defs, mp.texture(SLOT_DISSOLVE_NOISE))) o.noise = std::move(*m);
+}
+
+DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material, bool pbr, int32_t over) {
 	DrawMaterial d;
 	MaterialParams mp;
 	try {
-		auto mrec = st.record(material);
-		if (!mrec) return d;
-		RecordReader rr(defs);
-		rr.sno_name = [&](int32_t id) {
-			auto e = st.toc().by_id(id);
-			return e ? e->name : std::string();
-		};
-		mp = material_params(rr.read_record(*mrec, st.record_format_hash(material)));
+		auto own = params_of(st, defs, material);
+		if (!own) return d;
+		mp = std::move(*own);
 	} catch (const std::exception &) {
 		return d;
+	}
+	MaterialParams still;   // A7d: the merged one as its record has it; `mp` is drawn with each value at its most, so that no light is left out
+	if (over > 0) {
+		try {
+			if (auto o = params_of(st, defs, over)) {
+				still = mp = laid_over(mp, *o);
+				for (auto &kv : mp.by_time)
+					if (mp.scalars.count(kv.first)) {
+						float most = kv.second.front().second[0];
+						for (auto &k : kv.second) most = std::max(most, k.second[0]);
+						mp.scalars[kv.first] = most;
+					}
+				d.over.material = over;
+			}
+		} catch (const std::exception &) {
+			// (encrypted or not here: the one under it alone)
+		}
 	}
 	d.shader = mp.shader_name;
 	d.never_drawn = (mp.flags & 8) != 0;
 	d.bare = std::none_of(mp.textures.begin(), mp.textures.end(), [](const MaterialTexture &t) { return t.texture > 0; });
-	if (auto e = st.toc().by_id(material)) d.name = e->name;
+	if (auto e = st.toc().by_id(d.over.material > 0 ? over : material)) d.name = e->name;
 	d.paints_nothing = mp.shader <= 0 || paints_nothing(st, defs, mp.shader);   // A9ac (no shader at all: the eyes' shadows and lashes of 25 materials)
 	shader_draw_mode(d.shader, d);
 	if (auto t = mp.vector(MV_COLOR_GLOBAL_TINT)) d.tint = *t;
@@ -1324,7 +1472,7 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 		}
 	// A9ag (HYPOTHESIS): of those the colour is the first layer's that names one (slot 11, then 13); the lava that names no
 	// picture of light (the flow's) shines by its colour.
-	if (d.color.rgba.empty() && is_deep(d.shader))
+	if (d.color.rgba.empty() && (is_deep(d.shader) || has(d.shader, "hollow_monster")))
 		for (auto &t : mp.textures)
 			if (t.slot == SLOT_LAYER2_COLOR && t.texture > 0)
 				if (auto c = texture_rgba(st, defs, t.texture)) {
@@ -1332,6 +1480,9 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 					d.uv_scale = t.u_scale > 0 ? t.u_scale : 1;
 					break;
 				}
+	// A9ah (HYPOTHESIS): falling water is such a surface too, of the colour its shader has for slot 11 (white).
+	if (is_falling_water(d.shader) && d.shaped && d.color.rgba.empty())
+		if (auto c = texture_rgba(st, defs, shader_picture(st, defs, mp.shader, SLOT_LAYER1_COLOR))) d.color = std::move(*c), d.effect = true;
 	// A9n (HYPOTHESIS): an effect surface with a shape mask (slot 12) and no colour of its own.
 	if (d.effect && d.shaped && !d.own_color && !d.color.rgba.empty()) {
 		const int32_t slots[4] = {SLOT_SHAPE_MASK, SLOT_EFFECT_NOISE1, SLOT_EFFECT_NOISE1B, SLOT_EFFECT_NOISE2};
@@ -1360,7 +1511,7 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 		}
 		e.along = value("zSwitch Actor Color Method", 0) == 2;
 		e.row = value("Color Gradient V", 0);
-		e.alpha = value("Alpha Brightness Global", 1);
+		e.alpha = value(is_falling_water(d.shader) ? "Alpha Brightness" : "Alpha Brightness Global", 1);
 		e.gain = value("Alpha Noise Multiplier", 1) * value("Alpha Shape-Noise Multiplier", 1);
 		e.intensity = value("Color Intensity", 1);
 		if (auto p = effect_picture(e); !p.rgba.empty()) d.color = std::move(p), d.painted = d.by_vertex = true, d.uv_scale = 1, d.alpha = AlphaMode::Blend;
@@ -1446,6 +1597,7 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 	if (!pbr) return d;
 	int32_t normal = mp.texture(SLOT_NORMAL);
 	if (normal <= 0 && is_lava(d.shader)) normal = mp.texture(SLOT_LAYER1_NORMAL) > 0 ? mp.texture(SLOT_LAYER1_NORMAL) : mp.texture(SLOT_LAYER2_NORMAL);
+	if (normal <= 0 && is_seed(d.shader)) normal = shader_picture(st, defs, mp.shader, SLOT_LAYER1_NORMAL);   // A9ah
 	if (auto n = texture_rgba(st, defs, normal)) {
 		// A9c: BC5 holds X and Y; Z = sqrt(1 - X^2 - Y^2). Green is not flipped (A2b).
 		for (size_t i = 0; i + 3 < n->rgba.size(); i += 4) {
@@ -1489,7 +1641,7 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 	// A painted effect (A9n) keeps slot 86 out: there it is one more noise, not a picture of light. So does a body's shader
 	// that lays a "color" over its picture (above) and says nothing of glow: Andariel's hair has "andariel_boss_ink_Noise"
 	// there, and shone white.
-	const int32_t light = mp.texture(SLOT_EMISSIVE) > 0 || !is_lava(d.shader) ? mp.texture(SLOT_EMISSIVE)
+	const int32_t light = is_seed(d.shader) ? shader_picture(st, defs, mp.shader, SLOT_LAYER1_LIGHT) : mp.texture(SLOT_EMISSIVE) > 0 || !is_lava(d.shader) ? mp.texture(SLOT_EMISSIVE)
 		: mp.texture(SLOT_LAYER1_LIGHT) > 0 ? mp.texture(SLOT_LAYER1_LIGHT) : mp.texture(SLOT_LAYER2_COLOR);   // A9ag
 	const bool inked = d.shader.rfind("actor_", 0) == 0 && named_vector(mp, "color") &&
 		std::none_of(mp.value_names.begin(), mp.value_names.end(), [](auto &kv) { return kv.second.find("missive") != std::string::npos; });
@@ -1543,6 +1695,7 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 			}
 		}
 	}
+	if (d.over.material > 0) lay_over(st, defs, still, d);
 	return d;
 }
 
@@ -1652,6 +1805,7 @@ bool has_shader_look(SnoStore &st, const TypeDefs &defs, int32_t id) {
 	std::set<int32_t> seen;
 	for (auto &part : a.materials)
 		for (auto &l : part.looks) {
+			if (l.over > 0 && l.visible()) return true;   // A7d
 			if (l.material <= 0 || !seen.insert(l.material).second) continue;
 			try {
 				if (auto rec = st.record(l.material)) {
@@ -1662,6 +1816,7 @@ bool has_shader_look(SnoStore &st, const TypeDefs &defs, int32_t id) {
 					};
 					auto mp = material_params(rr.read_record(*rec, st.record_format_hash(l.material)));
 					if (mp.flags & 8) continue;   // (never drawn, then as now)
+					if (paints_by_shader(mp.shader_name) || (has(mp.shader_name, "hollow_monster") && mp.texture(SLOT_COLOR) <= 0)) return true;   // A9ah
 					DrawMaterial d;
 					d.shader = mp.shader_name, d.own_color = mp.texture(SLOT_COLOR) > 0;
 					if (is_deep(mp.shader_name) || mp.shader <= 0) return true;
@@ -1749,6 +1904,14 @@ Bytes appearance_glb(SnoStore &st, const TypeDefs &defs, int32_t id, size_t lod,
 	Appearance a = load_appearance(st, defs, id, payload);
 	auto meshes = build_meshes(a, payload, lod, look, stats);
 	std::map<int32_t, DrawMaterial> draw;
+	// A7d: a pair, a material and the one laid over it, gets a number of its own past those of the game.
+	std::map<std::pair<int32_t, int32_t>, int32_t> pairs;
+	for (auto &m : meshes)
+		if (m.material > 0 && m.over > 0) {
+			auto at = pairs.emplace(std::make_pair(m.material, m.over), 0x40000000 + int32_t(pairs.size()));
+			if (at.second) draw[at.first->second] = draw_material(st, defs, m.material, pbr, m.over);
+			m.material = at.first->second;
+		}
 	for (auto &m : meshes)
 		if (m.material > 0 && !draw.count(m.material)) draw[m.material] = draw_material(st, defs, m.material, pbr);
 	vat_pieces(st, defs, a, payload, lod, look, meshes, [&](int32_t m) {

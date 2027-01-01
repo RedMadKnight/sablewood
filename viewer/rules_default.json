@@ -94,6 +94,8 @@
 	"picture.vignette": {"value": 1.0, "min": 0, "max": 1, "step": 0.05, "text": "Obraz: siła przyciemnienia brzegów obrazu, które podaje pogoda (0 = bez niego). Wzór jest naszą hipotezą."},
 	"effects.day_glow": {"value": true, "text": "Okna i inne świecące powierzchnie: moc i barwa światła według pory doby zapisanej w ich materiale."},
 	"effects.fog_alpha": {"value": true, "text": "Efekty: para i chmury z siatek mają krycie zapisane w ich materiale (Alpha Brightness Global)."},
+	"effects.laid_over": {"value": true, "text": "Ciała: materiał nakładany na wygląd (snoOverrideMaterial) zmienia się w swoim czasie: skóra zabitego rozpada się, światło oczu gaśnie. Wyłączone: ciało zostaje w materiale z początku."},
+	"effects.laid_over_repeats": {"value": 1.0, "text": "NASZE: ile razy na metrze ciała powtarza się obraz rozpadu kładziony według miejsca (Dissolve UV Method 1); rekordy nie mówią, w jakiej mierze."},
 	"effects.blend_unlit_colour": {"value": 1.0, "min": 0.1, "max": 4, "step": 0.05, "text": "Efekty: mnożnik jasności koloru świecących płaszczyzn."},
 	"fight.chase_repath": {"value": 0.4, "min": 0.1, "max": 2, "step": 0.05, "text": "Walka: co ile sekund bohater szuka drogi na nowo, gdy biegnie do klikniętego potwora, który się porusza."},
 	"fight.core_dodge_per_point": {"value": 0.0, "min": 0, "max": 0.01, "step": 0.0001, "text": "Walka: ile szansy uniku (0–1) daje punkt zręczności (wzór jest w tabeli atrybutów gry, samej liczby w plikach nie ma)."},

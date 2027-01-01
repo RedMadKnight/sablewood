@@ -8,6 +8,7 @@ extends RefCounted
 const Rules = preload("res://viewer/rules.gd")
 const ClipAnim = preload("res://viewer/clip_anim.gd")
 const ActorSize = preload("res://viewer/actor_size.gd")
+const LaidOver = preload("res://viewer/laid_over.gd")
 const Ragdoll = preload("res://viewer/ragdoll.gd")
 const GROUP_ACTOR := 1
 const LIVING := 1            # eType of monsters and people
@@ -193,6 +194,7 @@ static func _put(under: Node3D, thing: Dictionary, t: Dictionary, xf: Transform3
 	under.add_child(scene)
 	scene.transform = xf
 	scene.add_to_group("thrown")
+	LaidOver.begin(scene, scene.find_children("*", "MeshInstance3D", true, false))
 	if thing.has("anim"):
 		var player := AnimationPlayer.new()
 		scene.add_child(player)
