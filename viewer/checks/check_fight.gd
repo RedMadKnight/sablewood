@@ -191,8 +191,8 @@ func _ready() -> void:
 	hero.controlled = false
 	var life_then := hero.life
 	var off_then := (a.node as Node3D).position.distance_to(Vector3(6, 0, 0))
-	_run(c, 2.0)   # a swing in progress ends first, without its blow; at the globals' flRetreatSpeed it may be home by then
-	_say(String(c._fight(a).state) in ["home", "idle"] and (a.node as Node3D).position.distance_to(Vector3(6, 0, 0)) < off_then - 0.5 and hero.life == life_then, "the hero taken from the player (a talk, a cutscene): 2 s later state %s, it walks back; hero life %.1f, as it was" % [c._fight(a).state, hero.life])
+	_run(c, 2.0)   # a swing in progress ends first, without its blow; at the globals' flRetreatSpeed it may be home by then, and a shooter may never have left it
+	_say(String(c._fight(a).state) in ["home", "idle"] and (a.node as Node3D).position.distance_to(Vector3(6, 0, 0)) < maxf(off_then - 0.5, 0.1) and hero.life == life_then, "the hero taken from the player (a talk, a cutscene): 2 s later state %s, it walks back; hero life %.1f, as it was" % [c._fight(a).state, hero.life])
 	_run(c, 10.0)
 	_say(String(c._fight(a).state) == "idle" and (a.node as Node3D).position.distance_to(Vector3(6, 0, 0)) < 0.1, "10 s later: state %s, %.2f m from its place" % [c._fight(a).state, (a.node as Node3D).position.distance_to(Vector3(6, 0, 0))])
 	hero.controlled = true
@@ -212,8 +212,9 @@ func _ready() -> void:
 	_say(arena.searches == 3 and most_a_frame == 1, "no way to the hero, 3 monsters, 10 s: %d searches, at most %d a frame" % [arena.searches, most_a_frame])
 	arena.searches = 0
 	c._fight(a).home = Vector3(500, 0, 0)     # too far from its place, and no way back
+	var stood: Vector3 = (a.node as Node3D).position      # (a shooter goes round him between two shots, so not where it is 10 s later)
 	_run(c, 10.0)
-	_say(arena.searches <= 3 and (c._fight(a).home as Vector3).distance_to((a.node as Node3D).position) < 0.1, "no way home either: %d searches in 10 s, its place is where it stands" % arena.searches)
+	_say(arena.searches <= 3 and (c._fight(a).home as Vector3).distance_to(stood) < 0.1, "no way home either: %d searches in 10 s, its place is where it stood" % arena.searches)
 	arena.closed = false
 	hero.controlled = false
 	_run(c, 12.0)

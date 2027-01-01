@@ -235,7 +235,10 @@ static func _show_tick(a: Dictionary, dt: float, breaks: bool) -> void:
 				gone[s.name] = true
 				s.at = 1e-6
 			elif float(s.at) <= 0.0 and not (breaks and s.clip):
-				(a.get_or_add("shows", {}) as Dictionary)[s.name] = {"left": float(s.seconds), "clip": s.clip}
+				var seen := {"left": float(s.seconds), "clip": s.clip}
+				if s.has("flash"):      # (a blow's, hit_looks.gd: the way it went and how long its flash is)
+					seen.merge({"flash": s.flash, "along": s.get("along", 0.0)})
+				(a.get_or_add("shows", {}) as Dictionary)[s.name] = seen
 		a.to_show = (a.to_show as Array).filter(func(s): return float(s.at) > 0.0 and not (breaks and s.clip))
 		if a.to_show.is_empty():
 			a.erase("to_show")

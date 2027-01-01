@@ -89,7 +89,7 @@ So a re-implementation needs a small expression evaluator, the attribute names, 
 - `eClassBaseDamageScalar`, per class 0–7;
 - `tHeal`, `tFortifiedHealth`, `tApplyFreeze`, `tApplyChillAmount`, `bApplyVulnerableDebuff`;
 - `arBuffsToApply`, whose `dwBuffToUseDataID` is the `dwID` of a buff of the same power (checked on `Sorcerer_FireBolt`: both payloads point at their buffs);
-- hit effects `snoNormalHitEffectGroup` (e.g. `actor_getHit_firebolt`) and `snoTargetImpactEffectGroup`.
+- hit effects `snoNormalHitEffectGroup` (e.g. `actor_getHit_firebolt`) and `snoTargetImpactEffectGroup`; `ePayloadDefaultHitEffectType` (2 on 5,785 payloads, 1 on 232, 0 on 212), `flHitFlashDurationScalar`, `snoItemTypeMainHandEffectsOverride`: 14_effects.md "What a blow shows".
 
 **Buffs.** There are 20,055 buffs in 7,256 powers, up to 65 in one. Each has:
 

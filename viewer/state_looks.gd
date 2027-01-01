@@ -61,6 +61,7 @@ const AreaSound = preload("res://viewer/area_sound.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const MoreEffects = preload("res://viewer/more_effects.gd")
 const EffectEnds = preload("res://viewer/effect_ends.gd")
+const HitLooks = preload("res://viewer/hit_looks.gd")
 const ActorParticles = preload("res://viewer/actor_particles.gd")
 const FogVolumes = preload("res://viewer/fog_volumes.gd")
 const GLOBALS := 1360
@@ -143,7 +144,7 @@ static func seen(on: Dictionary) -> Dictionary:
 
 
 static func _is_group(state: String) -> bool:
-	return state.begins_with("clip") or state.begins_with("fx") or state.begins_with("open")
+	return state.begins_with("clip") or state.begins_with("fx") or state.begins_with("open") or state.begins_with("hit")
 
 
 ## The states' names in the game's language, [] while the worker reads. (The storage is not for two threads.)
@@ -198,18 +199,27 @@ static func _read(st, view: Node, state: String, actor: int, on_hero: bool, tex:
 			for h in st.model_info(app).get("hardpoints", []):
 				points[int(h.hash)] = h
 		var rec := ClipSound._record(st, actor)
-		_of_actor[actor] = {"appearance": app, "looks": {}, "topology": int(rec.get("eTopology", -1)), "variant": int(rec.get("eVariantType", -1)), "points": points}
+		_of_actor[actor] = {"appearance": app, "looks": {}, "topology": int(rec.get("eTopology", -1)), "variant": int(rec.get("eVariantType", -1)), "points": points,
+			"flash": float(rec.get("flHitFlashMultiplier", 1.0)), "hits": rec.ptEffectData[0] if rec.get("ptEffectData") is Array and not (rec.ptEffectData as Array).is_empty() and rec.ptEffectData[0] is Dictionary else {}}
 	var topology: int = _of_actor[actor].topology
 	var variant: int = _of_actor[actor].variant
 	var told := state.left(6) if state.begins_with("open") else ""
 	var opened := told == "opened"
 	if state.begins_with("open"):
 		state = "clip%d" % _opening(st, actor)
-	var same := "%s:%d:%d:%s:%s" % [state, topology, variant, on_hero, told]
+	var hits: Dictionary = g.get("ptDefaultHitEffectData", [{}])[0]
+	var own: Dictionary = _of_actor[actor].hits
+	var weapon := 0
+	var blow := false
+	if state.begins_with("hit"):
+		weapon = HitLooks.weapon_of(state)
+		blow = true
+		state = "fx%d@0" % HitLooks.group_of(state, own, hits)
+	var dot := HitLooks.of(HitLooks.DOTS, n, own, hits) if state.begins_with("dot") else 0
+	var same := "%s:%d:%d:%s:%s:%d:%d:%s" % [state, topology, variant, on_hero, told, weapon, dot, blow]
 	out["stays"] = told != ""
 	if _groups.has(same):
 		return _for_actor(st, view, _groups[same], actor, tex)
-	var hits: Dictionary = g.get("ptDefaultHitEffectData", [{}])[0]
 	var group := -1
 	var element := -1 if _is_group(state) else n if state.begins_with("dot") else COLD if n in [States.CHILL, States.FREEZE] else -1
 	if _is_group(state):
@@ -217,7 +227,7 @@ static func _read(st, view: Node, state: String, actor: int, on_hero: bool, tex:
 		if parts[0].begins_with("p"):      # a particle by itself: what a dirty foot leaves (step_looks.gd)
 			out.items.append({"particle": int(parts[0].trim_prefix("p")), "t": 0.0, "chance": 1.0, "once": true, "seconds": 0.0, "scale": 1.0, "point": 0, "xf": Transform3D.IDENTITY, "number": 0})
 		else:
-			_events(st, int(parts[0]), 0.0, topology, on_hero, 0, int(parts[1]) if parts.size() > 1 else 0, Transform3D.IDENTITY, false, out.items, variant)
+			_events(st, int(parts[0]), 0.0, topology, on_hero, -HitLooks.DEEPER if blow else 0, int(parts[1]) if parts.size() > 1 else 0, Transform3D.IDENTITY, false, out.items, variant, weapon)
 		if state.begins_with("clip"):
 			out.items = (out.items as Array).filter(func(e): return not e.has("sound"))
 		if opened:
@@ -226,7 +236,7 @@ static func _read(st, view: Node, state: String, actor: int, on_hero: bool, tex:
 				e.t = 0.0
 				e.more.seconds = 0.0
 	elif state.begins_with("dot"):
-		group = _nth(hits.get("arDOTEffectGroups", []), n)
+		group = dot
 	else:
 		group = _nth(g.get("arCrowdControlEffects", []), n)
 	if group > 0:
@@ -234,7 +244,7 @@ static func _read(st, view: Node, state: String, actor: int, on_hero: bool, tex:
 		_events(st, group, 0.0, topology, on_hero, 0, 0, Transform3D.IDENTITY, out.again, out.items, variant)
 	if element >= 0:
 		var first := []
-		_events(st, _nth(hits.get("arDOTApplicationEffectGroups", []), element), 0.0, topology, on_hero, 0, 0, Transform3D.IDENTITY, false, first, variant)
+		_events(st, HitLooks.of(HitLooks.DOTS_BEGIN, element, own, hits), 0.0, topology, on_hero, 0, 0, Transform3D.IDENTITY, false, first, variant)
 		for e in first:
 			if e.has("color") and e.color != Vector3.ZERO:
 				out.color = e.color
@@ -275,7 +285,7 @@ static func _for_actor(st, view: Node, kind: Dictionary, actor: int, tex: int) -
 			if look.has("glb") and view.has_method("_packed"):
 				look["made"] = view._packed(look.glb)
 			of.looks[int(e.more.id)] = look
-	return kind.merged({"points": of.points, "looks": of.looks}, true)
+	return kind.merged({"points": of.points, "looks": of.looks, "flash": of.flash}, true)
 
 
 # A particle's record as scenes.gd _emitter takes it, with what a state needs besides under "sys": whether it goes on, its
@@ -292,7 +302,7 @@ static func _particle(st, view: Node, sno: int, depth := 0) -> Dictionary:
 	var rec := ClipSound._record(st, sno)
 	var sys := {"loops": int(rec.get("dwFlags", 0)) & GOES_ON != 0, "seconds": maxf(0.05, float(rec.get("tSystemDuration", 1.0))),
 		"out": maxf(0.05, float(rec.get("tOutroDuration", 0.25))), "scale": _curve(rec, "pathSystemScale"), "alpha": _curve(rec, "pathSystemAlpha"),
-		"bright": {}, "life_bright": []}
+		"bright": {}, "life_bright": [], "most": int(rec.get("dwMaxSystems", 0))}
 	var bright := _curve(rec, "pathParticleColorIntensity")
 	if not bright.is_empty():
 		if float(bright.from) > 0.001 or float(bright.to) < 0.999:
@@ -601,10 +611,15 @@ static func _nth(list, n: int) -> int:
 
 
 # The effects of a group that this body shows.
-static func _mine(rec: Dictionary, topology: int, variant := -1) -> Array:
+static func _mine(rec: Dictionary, topology: int, variant := -1, weapon := 0) -> Array:
 	var all: Array = (rec.get("ptEffects", []) as Array).filter(func(f): return f is Dictionary and f.get("tMsgTriggeredEvents") is Dictionary)
 	all = all.filter(func(f): return ["arWeaponItemTypes", "arMonsterArchetypes", "arActorVariantTypes"].all(func(k): return not (f.get(k) is Array) or (f.get(k) as Array).is_empty() \
 			or (k == "arActorVariantTypes" and (f[k] as Array).any(func(x): return int(x) == variant))))
+	if weapon > 0:      # (nEffectWeightMethod 18: the one for the weapon it was struck with, in place of that for all others)
+		var struck: Array = (rec.get("ptEffects", []) as Array).filter(func(f): return f is Dictionary and f.get("tMsgTriggeredEvents") is Dictionary \
+			and f.get("arWeaponItemTypes") is Array and (f.arWeaponItemTypes as Array).any(func(t): return ClipSound._sno(t) == weapon))
+		if not struck.is_empty():
+			all = struck if int(rec.get("nEffectWeightMethod", -1)) == 18 else all + struck
 	var by_kind: Array = all.filter(func(f): return f.get("arTopology") is Array and not (f.arTopology as Array).is_empty())
 	if not by_kind.is_empty():
 		var hits: Array = by_kind.filter(func(f): return (f.arTopology as Array).any(func(x): return int(x) == topology))
@@ -614,7 +629,7 @@ static func _mine(rec: Dictionary, topology: int, variant := -1) -> Array:
 	return all
 
 
-static func _events(st, group: int, t0: float, topology: int, on_hero: bool, depth: int, point: int, at: Transform3D, once: bool, out: Array, variant := -1) -> void:
+static func _events(st, group: int, t0: float, topology: int, on_hero: bool, depth: int, point: int, at: Transform3D, once: bool, out: Array, variant := -1, weapon := 0) -> void:
 	if group <= 0 or depth > ClipSound.GROUP_DEPTH:
 		return
 	var rec := ClipSound._record(st, group)
@@ -623,7 +638,7 @@ static func _events(st, group: int, t0: float, topology: int, on_hero: bool, dep
 		return
 	# an actor in a group's place: what its own record puts on it as it is made (a heap of gold's glow)
 	var again := EffectEnds.round_of(rec) if String(rec.get("__type", "")) != "ActorDefinition" else {}
-	var parts := _mine(rec, topology, variant) if String(rec.get("__type", "")) != "ActorDefinition" else (rec.get("ptMsgTriggeredEvents", []) as Array).filter(
+	var parts := _mine(rec, topology, variant, weapon) if String(rec.get("__type", "")) != "ActorDefinition" else (rec.get("ptMsgTriggeredEvents", []) as Array).filter(
 		func(m): return m is Dictionary and int(m.get("dwMsgKey", -1)) == MSG_MADE).map(func(m): return {"tMsgTriggeredEvents": {"ptTriggerEvent":
 			(m.get("ptTriggerEvent", []) as Array).filter(func(e): return String(e.get("__type", "")) in ["TriggerEventAddObject", "TriggerEventAddEffectGroup"])}})
 	for f in parts:
@@ -648,7 +663,7 @@ static func _events(st, group: int, t0: float, topology: int, on_hero: bool, dep
 				continue
 			match String(ev.get("__type", "")):
 				"TriggerEventAddEffectGroup":
-					_events(st, ClipSound._sno(ev.get("snoEffectGroup")), float(e.t), topology, on_hero, depth + 1, int(e.point), e.xf, once, out, variant)
+					_events(st, ClipSound._sno(ev.get("snoEffectGroup")), float(e.t), topology, on_hero, depth + 1, int(e.point), e.xf, once, out, variant, weapon)
 				"TriggerEventHitFlash", "TriggerEventHitFlashDuration":
 					var rgb = ev.get("rgbaColorAdd")
 					var times = ev.get("rgbaColorMul")
@@ -668,6 +683,7 @@ static func _events(st, group: int, t0: float, topology: int, on_hero: bool, dep
 						e["strong"] = float(ev.get("flHitFlashIntensity", 1.0))
 						e["peak"] = maxf(0.01, float(ev.get("flHitFlashIntensityDuration", 1.0)))
 						e["curve"] = int(ev.get("eHitFlashCurve", 0))
+						e["blow"] = int(ev.get("fIsCombatHitFlash", 0)) != 0
 						out.append(e)
 				# A light round the body's edges for as long as the effect lasts: a champion's is blue, an elite's yellow. How the
 				# power and the slope shape it (full at the edge, falling by the slope, to the power) is a HYPOTHESIS.
@@ -834,6 +850,7 @@ func tick(p_ambient, bodies: Array, dt: float) -> void:
 			var skels: Array = (b[1] as Node).find_children("*", "Skeleton3D", true, false)
 			if not skels.is_empty():
 				_bodies[id].skel = skels[0]
+		_bodies[id]["shows"] = on.get("shows", {})
 		_show(_bodies[id], seen(on))
 	for id in _bodies:
 		for s in _bodies[id].on:
@@ -878,6 +895,9 @@ func _show(body: Dictionary, states: Dictionary) -> void:
 		var k := _kind(s, int(body.actor), bool(body.hero))
 		if k.is_empty():
 			continue
+		var shown = (body.get("shows", {}) as Dictionary).get(s)
+		if shown is Dictionary and shown.has("flash"):      # a blow's (hit_looks.gd)
+			k = k.merged({"blow": shown})
 		body.on[s] = []
 		for e in k.begin:
 			_begin(body, k, e, body.on[s])
@@ -956,6 +976,13 @@ func _begin(body: Dictionary, k: Dictionary, e: Dictionary, holders: Array) -> v
 		return
 	var view := _view()
 	if e.has("color"):
+		if e.get("blow", false) and (float(k.get("flash", 1.0)) != 1.0 or k.has("blow")):
+			var long: float = k.blow.flash if k.has("blow") else 1.0
+			if long <= 0.0:
+				return
+			e = e.merged({"strong": float(e.strong) * float(k.flash), "seconds": float(e.seconds) * long}, true)
+			if e.has("times"):
+				e.merge({"times_by": clampf(float(e.times_by) * float(k.flash), 0.0, 1.0), "times_seconds": float(e.times_seconds) * long}, true)
 		if e.has("times"):
 			(body.get_or_add("shade", []) as Array).append({"color": e.times, "by": float(e.times_by), "left": float(e.times_seconds), "whole": float(e.times_seconds), "curve": int(e.curve), "all": e.times_whole})
 		(body.flash as Array).append({"all": e.get("whole", false), "color": e.color, "left": float(e.seconds), "whole": float(e.seconds), "strong": float(e.strong), "peak": float(e.peak), "curve": int(e.curve)})
@@ -981,12 +1008,14 @@ func _begin(body: Dictionary, k: Dictionary, e: Dictionary, holders: Array) -> v
 		var d: Dictionary = k.defs.get(int(e.particle), {})
 		if d.is_empty():
 			return
+		if k.has("blow") and not _room_for(int(e.particle), int((d.get("sys", {}) as Dictionary).get("most", 0))):
+			return
 		if d.has("model"):
 			_begin_model(body, k, e, d, holders)
 			return
 		_material(view, d)
 		view.particle_defs[-int(e.particle)] = d      # below 0: the same record as others show it stays as it is
-		var em: CPUParticles3D = view._emitter({"particle": -int(e.particle), "position": Vector3.ZERO, "rotation": (e.xf as Transform3D).basis.get_rotation_quaternion(), "scale": float(e.scale) * maxf(0.01, (body.node as Node3D).scale.x), "burst": true})
+		var em: CPUParticles3D = view._emitter({"particle": -int(e.particle), "position": Vector3.ZERO, "rotation": (_struck_way(k) * (e.xf as Transform3D).basis).get_rotation_quaternion(), "scale": float(e.scale) * maxf(0.01, (body.node as Node3D).scale.x), "burst": true})
 		if em == null:
 			return
 		em.preprocess = 0.0
@@ -994,6 +1023,12 @@ func _begin(body: Dictionary, k: Dictionary, e: Dictionary, holders: Array) -> v
 			em.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
 			em.emission_sphere_radius = maxf(0.1, float(body.radius))
 		var h := {"em": em, "point": k.points.get(int(e.point), {}), "at": (e.xf as Transform3D).origin, "sys": d.sys, "age": 0.0, "least": em.scale_amount_min, "most": em.scale_amount_max}
+		if k.has("blow"):
+			h["struck"] = _struck_way(k)
+		if HitLooks.is_there(int(e.point), k.has("blow")):
+			h.point = {} if GroundMark.is_mark(d.extra) else HitLooks.struck_at(k.points)
+		if k.has("blow"):
+			(_made.get_or_add(int(e.particle), []) as Array).append(em)
 		if _lies(d):
 			if (body.node as Node).has_meta("turns_marks"):      # (a footprint goes the way the foot does)
 				em.basis = (body.node as Node3D).basis.orthonormalized() * em.basis
@@ -1024,7 +1059,10 @@ func _begin(body: Dictionary, k: Dictionary, e: Dictionary, holders: Array) -> v
 # A particle that is a model: it turns with the body, as a missile's does.
 func _begin_model(body: Dictionary, k: Dictionary, e: Dictionary, d: Dictionary, holders: Array) -> void:
 	var point: Dictionary = k.points.get(int(e.point), {})
-	var place := func(): return _place(body, point) * (e.xf as Transform3D) if is_instance_valid(ambient) and is_instance_valid(body.node) else null
+	var struck: bool = k.has("blow")
+	if HitLooks.is_there(int(e.point), struck):
+		point = HitLooks.struck_at(k.points)
+	var place := func(): return (Transform3D(_struck_way(k), _place(body, point).origin) if struck else _place(body, point)) * (e.xf as Transform3D) if is_instance_valid(ambient) and is_instance_valid(body.node) else null
 	var by: float = float(e.scale) * maxf(0.01, (body.node as Node3D).scale.x)
 	var made := ActorParticles.begin(ambient, d, place, by, e.once, float(e.seconds), ActorParticles.floor_of(_view()))
 	if made != null:
@@ -1093,20 +1131,33 @@ static func _brighten(ramp: Gradient, keys: Array) -> Gradient:
 func _follow(body: Dictionary, h: Dictionary) -> void:
 	if not is_instance_valid(h.em) or h.has("more"):
 		return
-	(h.em as CPUParticles3D).position = _place(body, h.point) * (h.at as Vector3)
+	(h.em as CPUParticles3D).position = _place(body, h.point).origin + (h.struck as Basis) * (h.at as Vector3) * (body.node as Node3D).scale.x if h.has("struck") else _place(body, h.point) * (h.at as Vector3)
+
+
+# The way the blow went (hit_looks.gd): X along it; as it is for what no blow shows.
+static func _struck_way(k: Dictionary) -> Basis:
+	return Basis(Vector3(0, 0, 1), float((k.get("blow", {}) as Dictionary).get("along", 0.0)))
+
+
+# Whether one more system of a particle may begin (ParticleDefinition.dwMaxSystems, 0: as many as come): asked for what blows show.
+var _made := {}      # particle -> those begun by blows
+func _room_for(particle: int, most: int) -> bool:
+	var live: Array = (_made.get(particle, []) as Array).filter(func(em): return is_instance_valid(em) and not (em as Node).is_queued_for_deletion())
+	_made[particle] = live
+	return most <= 0 or live.size() < most
 
 
 # Where a hardpoint (k.points; {}: the body itself) of the body is, in ambient's frame.
 func _place(body: Dictionary, point: Dictionary) -> Transform3D:
 	var place: Transform3D = (body.node as Node3D).transform
 	var skel = body.skel
+	if not point.is_empty() and String(point.bone) == "":
+		return place * Transform3D(Basis(point.rotation), point.position)
 	if not point.is_empty() and skel is Skeleton3D and is_instance_valid(skel) and ambient.is_inside_tree() and (skel as Skeleton3D).is_inside_tree():
 		var bone: int = (skel as Skeleton3D).find_bone(String(point.bone))
 		if bone >= 0:
 			place = ambient.global_transform.affine_inverse() * (skel as Skeleton3D).global_transform * (skel as Skeleton3D).get_bone_global_pose(bone) \
 				* (skel as Skeleton3D).get_bone_global_rest(bone).affine_inverse() * Transform3D(Basis(point.rotation), point.position)
-		elif String(point.bone) == "":
-			place = place * Transform3D(Basis(point.rotation), point.position)
 	return place
 
 
@@ -1213,3 +1264,4 @@ func clear() -> void:
 		if is_instance_valid(_bodies[id].node):
 			_wear(_bodies[id], null)
 	_bodies.clear()
+	_made.clear()
