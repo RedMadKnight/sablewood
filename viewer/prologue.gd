@@ -342,8 +342,9 @@ static func _named_sets(id: int) -> Array:
 	return out
 
 
-# Marker sets of no layer ("<subzone> (<layer>)") that all callbacks name in another world than `world`: a dungeon's, put
-# down there (Gates.place_sets). As a layer of this world they lay at their own numbers, near 0, 0, and led the hero of
+# Marker sets of no layer ("<subzone> (<layer>)") that callbacks name in another world than `world` and none in it: a dungeon's,
+# put down there (Gates.place_sets). A callback that names no world (2560394 phase 255: Lorath at the marks of the morlu's
+# dungeon 2404968, beside the hero's, which names it) says nothing of it. As a layer of this world they lay at their own numbers, near 0, 0, and led the hero of
 # 574680, phase 44, out of the palace.
 static func _sets_elsewhere(q: Dictionary, world: int) -> Array:
 	var here := {}
@@ -351,10 +352,12 @@ static func _sets_elsewhere(q: Dictionary, world: int) -> Array:
 		for cs in ph.get("arCallbackSets", []):
 			for cb in cs.get("arCallbacks", []):
 				var w := _sno(cb.get("snoWorld"))
+				if w <= 0:
+					continue
 				var sets := []
 				_marker_sets_in(cb, sets)
 				for ms in sets:
-					here[ms] = bool(here.get(ms, false)) or w <= 0 or w == world
+					here[ms] = bool(here.get(ms, false)) or w == world
 	return here.keys().filter(func(ms): return not here[ms] and not String(Game.storage.sno_info(ms).get("name", "")).contains(" ("))
 
 
