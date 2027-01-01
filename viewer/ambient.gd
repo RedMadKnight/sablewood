@@ -160,7 +160,7 @@ func add(items: Array) -> Dictionary:
 				var v: Vector3 = (clips.walk as Dictionary).get("velocity", Vector3.ZERO)
 				if v.length() > 0.1:
 					a.speed = v.length() * a.scale.x
-			for g in ["walk", "run", "sprint"]:      # how fast each gait's clip itself goes (_tempo)
+			for g in ["walk", "run", "sprint"] + clips.keys().filter(func(k): return String(k).begins_with("way_")):      # how fast each gait's clip itself goes (_tempo)
 				if lib.has_animation(g):
 					var own: float = ((clips[g] as Dictionary).get("velocity", Vector3.ZERO) as Vector3).length() * a.scale.x
 					if own > 0.1:
@@ -192,9 +192,9 @@ func add(items: Array) -> Dictionary:
 
 # Whether an entry of what was read of an actor is one of the clips he plays: "hit", "attack", "run": a monster's own
 # (combat.gd clip_slots); "attack1", "attack2"...: its further attacks (combat.gd monster().attacks' "slot"), "..._1_loop",
-# "..._2" the further phases of one; "enter": the clip one called in a fight comes in by (scenes.gd place_actors).
+# "..._2" the further phases of one; "way_...": its moves between blows (monster_ways.gd); "enter": the clip one called in a fight comes in by (scenes.gd place_actors).
 static func is_clip(k: String) -> bool:
-	return k in ["idle", "walk", "run", "sprint", "ready", "open", "death", "hit", "flinch", "stunned", "talk", "enter"] or k.begins_with("attack")
+	return k in ["idle", "walk", "run", "sprint", "ready", "open", "death", "hit", "flinch", "stunned", "talk", "enter"] or k.begins_with("attack") or k.begins_with("way_")
 
 
 static func looped(anim: Animation, k: String) -> Animation:

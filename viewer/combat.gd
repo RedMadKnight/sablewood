@@ -42,6 +42,7 @@ const Depends = preload("res://viewer/depends.gd")
 const States = preload("res://viewer/states.gd")
 const StateLooks = preload("res://viewer/state_looks.gd")
 const MonsterCasts = preload("res://viewer/monster_casts.gd")
+const MonsterWays = preload("res://viewer/monster_ways.gd")
 const MonsterTraits = preload("res://viewer/monster_traits.gd")
 const BoxWay = preload("res://viewer/box_way.gd")
 const ClipPhases = preload("res://viewer/clip_phases.gd")
@@ -57,6 +58,7 @@ var powers := PowerEvents.new()   # what the hero's powers give for some seconds
 var runes := RuneWords.new()      # the words his runes make: runes.wear(inventory.rune_words(), self)
 var looks := StateLooks.new()        # how the states are seen
 var casts := MonsterCasts.new()      # what monsters do beside their blows: shields, heals, buffs, calls
+var ways := MonsterWays.new()      # how they move and what they do between their blows
 var missiles := Missiles.new()       # what shooters send, seen on its way
 var on_hero := {}                 # the states laid on the hero (states.gd)
 var _withstands := 0              # the kinds of control that do not take hold of him during the skill he uses (its arCCInfo)
@@ -232,10 +234,10 @@ func clip_timing(anim: int, permutation := 0) -> Dictionary:
 
 # clip_timing of a power's clip over all its phases (clip_phases.gd): times count from the beginning of the first, a loop's
 # contact frames from its first round. With "steps" [{"permutation", "loop", "at", "seconds", "effect"}], [] when the clip is one.
-func phased_timing(p: Dictionary, anim: int) -> Dictionary:
+func phased_timing(p: Dictionary, anim: int, from := 0) -> Dictionary:
 	var whole := clip_timing(anim)
 	var perms: Array = _rec(anim).get("ptPermutations", [])
-	var steps: Array = ClipPhases.chain(p, perms, range(perms.size()).map(func(i): return clip_timing(anim, i).length), Rules.num("fight.phase_loop", 2.0)) \
+	var steps: Array = ClipPhases.chain(p, perms, range(perms.size()).map(func(i): return clip_timing(anim, i).length), Rules.num("fight.phase_loop", 2.0), Callable(), from) \
 		if not (p.get("arPhases", []) as Array).is_empty() and Rules.flag("fight.clip_phases", true) else []
 	if steps.is_empty() or (steps.size() == 1 and int(steps[0].permutation) == 0 and not steps[0].loop):
 		return whole.merged({"steps": []})
@@ -675,6 +677,7 @@ func look_index(appearance: int, want: int) -> int:
 #              Each also "later": its power's further damaging payloads (_later_payloads).
 #   "casts"    its powers that are no blows (monster_casts.gd read): each with the clip's marks as an attack, "cast" (what it
 #              does) and "slot" ("attack_cast0"...); "summons": whom it calls (monster_casts.gd summons_of).
+#   "ways"     how it turns, runs, backs off, goes round, taunts (monster_ways.gd read).
 #   "stagger"  how it is staggered, {} for one who cannot be (stagger.gd read).
 #   "attack"   the first of them: the plain bite or blow on the warg (Warg_Attack) and the
 #              skeleton (skeleton_melee_attack). Which one a monster uses: _pick_attack.
@@ -714,7 +717,7 @@ func monster(actor: int, ally := false) -> Dictionary:
 	var md = r.get("ptMonsterData") if r is Dictionary else null
 	if md is Array and not md.is_empty() and (ally or Stats.is_foe(r) or Stats.turned.has(actor)):
 		var m: Dictionary = md[0]
-		out = {"actor": actor, "attacks": [], "attack": {}, "casts": [], "stagger": {}, "summons": MonsterCasts.summons_of(m), "walk": 0.0, "run": 0.0, "sprint": 0.0,
+		out = {"actor": actor, "attacks": [], "attack": {}, "casts": [], "ways": {}, "stagger": {}, "summons": MonsterCasts.summons_of(m), "walk": 0.0, "run": 0.0, "sprint": 0.0,
 			"corpse_stay": float(r.get("flFadeCorpseTimeUntilFade", 0.0)), "corpse_fade": float(r.get("flFadeCorpseTime", 0.0)),
 			"rarity": maxi(0, int(m.get("eOverriddenMonsterRarity", -1))), "immune": int(m.get("dwCCImmunityFlags", 0)), "jitter": {}, "damage_scalar": float(m.get("flDamageScalarOverride", 0.0)), "family": _sno(m.get("snoMonsterFamily")), "gives": gives(r)}
 		out["retreats"] = int(m.get("bDoesRetreat", 1)) != 0
@@ -723,8 +726,10 @@ func monster(actor: int, ally := false) -> Dictionary:
 		out["camera"] = BossCamera.of(m, Stats.RANK_BOSS, _rec)
 		out["traits"] = MonsterTraits.of_record(self, m) if not ally else {}
 		var fam := _rec(int(out.family))
+		var arch := {}
 		for a in fam.get("arArchetypes", []):
 			if a is Dictionary and int(a.get("szArchetypeName", -1)) == int(m.get("szArchetype", -2)):
+				arch = a
 				out.walk = float(a.get("flSpeedWalking", 0.0))
 				out.run = float(a.get("flSpeedRunning", 0.0))
 				out.sprint = float(a.get("flSpeedSprinting", 0.0))
@@ -743,6 +748,7 @@ func monster(actor: int, ally := false) -> Dictionary:
 			out.stagger = Stagger.read(self, actor, m)
 		var by_ai := {}      # what its AI names, asked for once a power's name is a story's (MonsterCasts.STORY)
 		var seen := {}
+		var clips_of := {}      # every power its sets have a clip for
 		var called := _called_powers(actor, m)
 		for set_id in _sets[actor]:
 			for e in _rec(set_id).get("ptPowerEntryList", []):
@@ -752,6 +758,7 @@ func monster(actor: int, ally := false) -> Dictionary:
 				var anim := _sno(e.get("snoAnim"))
 				if power <= 0 or anim <= 0 or seen.has(power):
 					continue
+				clips_of[power] = anim
 				if not called.is_empty() and not called.has(power):
 					continue
 				seen[power] = true
@@ -785,6 +792,8 @@ func monster(actor: int, ally := false) -> Dictionary:
 						if float(cast.cooldown) <= 0.0:
 							cast.cooldown = Rules.num("fight.cast_every", 15.0)
 							cast["wait_after"] = true
+						cast["keeps"] = MonsterWays.keeps_of(p)
+						cast["firm"] = int(p.get("bCannotBeInterruptedDuring", 0)) != 0
 						(out.casts as Array).append(cast)
 						continue
 				if first < 0 or int(p.get("bCastTargetEnemies", 0)) == 0:
@@ -803,9 +812,14 @@ func monster(actor: int, ally := false) -> Dictionary:
 					"no_kind": int(p.get("eDamageType", 0)) < 0 and int(pl[first].get("eForcedDamageType", -1)) < 0,
 					"scalar": float(share), "reach": float(reach) if reach != null else 0.0, "start": float(start) if start != null else 0.0,
 					"damage_type": int(p.get("eDamageType", 0)), "anim": anim, "hit_at": t.hit_at, "recover": t.recover,
-					"lays": _attack_lays(p, first), "later": _later_payloads(p, first, t.hits), "clip_length": t.length, "impact": MonsterCasts.impact_of(pl[first]), "controls": States.words_of(p, _cast_value.bind(p)),
+					"faces_within": MonsterWays.faces_within(p), "windows": MonsterWays.windows(p, float(t.get("fps", 0.0))), "firm": int(p.get("bCannotBeInterruptedDuring", 0)) != 0, "keeps": MonsterWays.keeps_of(p), "hero_only": int(p.get("bCastTargetPlayersOnly", 0)) != 0,
+					"enraged": "enraged" in MonsterCasts.words(name), "lays": _attack_lays(p, first), "later": _later_payloads(p, first, t.hits), "clip_length": t.length, "impact": MonsterCasts.impact_of(pl[first]), "controls": States.words_of(p, _cast_value.bind(p)),
 					"shows": MonsterCasts.shows_of(p, t.steps if not (t.get("steps", []) as Array).is_empty() else [{"at": 0.0, "seconds": t.length, "effect": t.effect}], float(t.length)),
 					"missile": Missiles.of_power(self, power, String(storage.sno_info(actor).get("name", "")), int(p.get("eDamageType", 0)))})
+				if not ally and Rules.flag("fight.clip_chance", true):
+					_other_clips(out.attacks[-1], p, anim)
+		if not ally:
+			out.ways = MonsterWays.read(self, m, arch, clips_of, MonsterCasts.words)
 		var not_its_own := MonsterCasts.left_out(storage, actor, m.get("arAIBehaviors", []), out.attacks, out.casts)
 		if not not_its_own.is_empty():
 			out.casts = (out.casts as Array).filter(func(k): return not not_its_own.has(int(k.power)))
@@ -817,8 +831,30 @@ func monster(actor: int, ally := false) -> Dictionary:
 			out.attacks = blows
 		if not (out.attacks as Array).is_empty():
 			out.attack = out.attacks[0]
+			if not ally:
+				MonsterWays.find_rush(self, out, maxi(1, Rules.whole("fight.monster_attacks_most", 4)))
 	kept[actor] = out
 	return out
+
+
+# The clips the record lets chance choose between (clip_phases.gd drawn): "others" [[chance, the same attack with the other clip]].
+func _other_clips(at: Dictionary, p: Dictionary, anim: int) -> void:
+	var others := []
+	for d in ClipPhases.drawn(p, func(text): return _value(p, text)):
+		var t := phased_timing(p, anim, int(d[0]))
+		if (t.steps as Array).is_empty() or str(t.steps) == str(at.steps):
+			continue
+		others.append([float(d[1]), at.merged({"slot": "%s_or%d" % [String(at.slot), others.size() + 1], "steps": t.steps, "hit_at": t.hit_at, "recover": t.recover, "clip_length": t.length,
+			"shows": MonsterCasts.shows_of(p, t.steps, float(t.length))}, true)])
+	if not others.is_empty():
+		at["others"] = others
+
+
+func _one_of(at: Dictionary) -> Dictionary:
+	for o in at.get("others", []):
+		if _rng.randf() < float(o[0]):
+			return o[1]
+	return at
 
 
 # The powers one whom a skill calls strikes with (skill_calls.gd), {} for everyone else: of the skill's class (the first word of its name),
@@ -938,13 +974,17 @@ func clip_slots(actor: int, animations: Dictionary) -> Array:
 		return out
 	var slots := [["hit", KEY_HIT], ["flinch", KEY_FLINCH], ["run", KEY_RUN], ["stunned", KEY_STUNNED]]
 	var most := Rules.whole("fight.monster_attacks_most", 4)
-	for at in (m.attacks as Array).slice(0, maxi(1, most)) + (m.casts as Array).slice(0, Rules.whole("fight.casts_most", 3)):
+	var strikes := (m.attacks as Array).slice(0, maxi(1, most))
+	for at in strikes.duplicate():
+		strikes.append_array((at.get("others", []) as Array).map(func(o): return o[1]))
+	for at in strikes + (m.casts as Array).slice(0, Rules.whole("fight.casts_most", 3)):
 		var steps: Array = at.get("steps", [])
 		if steps.is_empty():
 			slots.append([String(at.slot), String(at.name)])
 		for i in steps.size():
 			slots.append([step_slot(String(at.slot), steps, i), String(at.name), int(steps[i].permutation)])
 	slots.append_array(Stagger.slots(m))
+	slots.append_array(MonsterWays.slots(m))
 	if m.has("trait_clip") and Rules.flag("fight.traits", true):
 		slots.append([MonsterTraits.SLOT, MonsterTraits.KEY])
 	for k in slots:
@@ -1030,12 +1070,16 @@ func _pick_attack(a: Dictionary, m: Dictionary, gap := 0.0) -> Dictionary:
 	# else a longer attack (the warg's moving bite, 5 m) is the only one in reach as the monster
 	# comes on and wins every time
 	if Rules.flag("fight.attack_draw_in_plain_reach", true) and gap > float((m.attack as Dictionary).get("reach", 0.0)):
-		return m.attack
+		return ways.rush(self, a, f, m, gap)
 	var cool: Dictionary = f.get("cool", {})
 	var player: AnimationPlayer = a.get("player")
 	var can: Array = []
 	var total := 0.0
+	# OURS (fight.enraged_below), HYPOTHESIS: a blow called "enraged" (zombie_melee_attack_enraged) is one badly hurt's
+	var calm := float(a.get("life", 1.0)) >= Rules.num("fight.enraged_below", 0.5) * float(a.get("life_max", 1.0))
 	for at in m.attacks:
+		if calm and at.get("enraged", false) or at.get("hero_only", false) and not (f.get("foe", {}) as Dictionary).is_empty():
+			continue
 		if float(cool.get(int(at.power), 0.0)) > 0.0 or float(at.reach) <= 0.0 or gap > float(at.reach) or not States.may_use(a, at.get("controls", {})):
 			continue
 		if player == null or not player.has_animation(step_slot(String(at.slot), at.get("steps", []), 0)):
@@ -2014,9 +2058,15 @@ func react(a: Dictionary) -> void:
 	var f := _fight(a)
 	if f.is_empty() or Stagger.is_on(a):
 		return
+	MonsterWays.stops(f)
+	if f.state == "swing" and (f.get("atk", {}) as Dictionary).get("keeps", {}).get("breaks", false):      # (bInterruptOnDamage)
+		f.state = "chase"
+		f.repath = 0.0
+		f.blow = -1.0
+		f.erase("later")
 	# A boss (rank 4) does not reel: hit after hit held Andariel (589956, phase 5) till she fell without one blow. OURS; what
 	# stops him is his stagger (stagger.gd).
-	var firm := int(monster(int(a.get("actor", -1))).get("rarity", 0)) == stats.RANK_BOSS and not Rules.flag("fight.boss_reels", false)
+	var firm: bool = int(monster(int(a.get("actor", -1))).get("rarity", 0)) == stats.RANK_BOSS and not Rules.flag("fight.boss_reels", false) or f.state == "swing" and (f.get("atk", {}) as Dictionary).get("firm", false)
 	# A blow makes one wince over what it does (flinch_modifier.gd); GetHit takes the whole body and breaks off a swing. Which
 	# blows ask for GetHit is not known: those who can wince only do that. Before, each blow broke off theirs: elites struck by
 	# a quick hero never struck back.
@@ -2355,6 +2405,7 @@ func tick(dt: float) -> void:
 				if hero_alive and gap <= AGGRO and not barred(a, at):
 					f.state = "chase"
 					f.repath = 0.0
+					ways.noticed(self, a, f, m, gap)
 				# OURS (fight.stray_back): one that found no way back stands in its own place again once the hero is far
 				elif f.home != f.born and _gap(a, hero_at) > Rules.num("fight.stray_back", 45.0):
 					node.position = f.born
@@ -2367,10 +2418,14 @@ func tick(dt: float) -> void:
 			"swing":
 				f.t -= dt
 				_next_step(a, f, dt)
+				if f.has("rush"):
+					MonsterWays.rushes(self, a, f, dt)
+				if not (atk.get("windows", []) as Array).is_empty():
+					MonsterWays.turns_in_blow(a, f, m, atk, at, dt)
 				if float(f.blow) >= 0.0:
 					f.blow -= dt
 					if float(f.blow) < 0.0:
-						_let_go(a, atk, f.get("aim", at), at, hero_alive, foe)
+						_let_go(a, atk.get("lands", atk), f.get("aim", at), at, hero_alive, foe)
 				# its further payloads, each at a contact frame of its own (_later_payloads)
 				for l in f.get("later", []):
 					l.left -= dt
@@ -2419,6 +2474,7 @@ func tick(dt: float) -> void:
 				if not hero_alive or let_go:
 					f["home_left"] = INF     # not asked yet
 					f.erase("foe")
+					MonsterWays.stops(f)
 					f.erase("lost")
 					a.path = PackedVector3Array()
 					_go_home(a, f)
@@ -2430,11 +2486,19 @@ func tick(dt: float) -> void:
 					f.state = "home"
 					f["home_for"] = 0.0
 					ambient._play(a, "run" if runs else "walk")
+				elif ways.acts(self, a, f, m, atk, gap, at, dt):
+					pass
 				elif gap <= float(atk.reach) and States.may_use(a, atk.get("controls", {})) and float(f.rest) <= 0.0 and not barred(a, at):
+					if not ways.ready(self, a, m, atk, at, dt):
+						continue
 					var to := at - node.position
-					if Vector2(to.x, to.y).length() > 1e-3:
+					if (atk.get("windows", []) as Array).is_empty() and Vector2(to.x, to.y).length() > 1e-3:
 						ambient._face(a, Vector3(to.x, to.y, 0).normalized())
 					var player: AnimationPlayer = a.player
+					if atk.has("others"):
+						var other := _one_of(atk)
+						if player.has_animation(step_slot(String(other.slot), other.get("steps", []), 0)):
+							atk = other
 					var length := float(atk.clip_length)
 					var steps: Array = atk.get("steps", [])
 					var slot := step_slot(String(atk.get("slot", "attack")), steps, 0)
@@ -2458,6 +2522,7 @@ func tick(dt: float) -> void:
 						if not f.has("cool"):
 							f.cool = {}
 						f.cool[int(atk.power)] = float(atk.cooldown)
+					ways.begins(self, a, f, atk, at)
 					f.t = float(atk.recover) if float(atk.recover) > 0.0 else length
 					f.blow = float(atk.hit_at) if float(atk.hit_at) >= 0.0 else length * Rules.num("fight.blow_at", 0.5)   # ours: the middle, for a clip with no contact frame
 					f.erase("later")
@@ -2478,10 +2543,8 @@ func tick(dt: float) -> void:
 								print("combat: %d has no way to the hero from %s to %s (%s, %d places); it goes as near as it can, %d points" % [int(a.get("actor", -1)),
 									node.position.snapped(Vector3.ONE * 0.1), at.snapped(Vector3.ONE * 0.1), "cut short" if way.get("cut", false) else "closed", int(way.expanded), (way.path as PackedVector3Array).size()])
 							f["shut"] = {"to": at, "from": node.position, "grid": _grid_no()}
-					a.speed = (float(m.run) if float(m.run) > 0.0 else float(f.was_speed)) * States.pace(a, stats.numbers_of_states()) * MonsterCasts.times(a, "pace")
 					if a.path_i < (a.path as PackedVector3Array).size():
-						ambient._step(a, dt)
-						ambient._play(a, "run" if (a.player as AnimationPlayer).has_animation("run") else "walk")
+						MonsterWays.run(self, a, f, m, gap, States.pace(a, stats.numbers_of_states()) * MonsterCasts.times(a, "pace"), dt)
 					else:
 						ambient._play(a, "idle")
 	if strangers and not (busy.is_valid() and busy.call()):      # asked for, so that the job under way ends sooner
@@ -2584,6 +2647,7 @@ func _stands_by(a: Dictionary) -> bool:
 
 ## A blow of `by` (the entry of one who goes with the hero, {} the hero) reached the monster: it may turn on him.
 func struck(a: Dictionary, by := {}) -> void:
+	ways.struck(a, monster(int(a.get("actor", -1))))
 	if by.is_empty():
 		_calm = 0.0
 	a["struck"] = [Time.get_ticks_msec(), (by.node as Node).get_instance_id() if not by.is_empty() and is_instance_valid(by.get("node")) else 0]
