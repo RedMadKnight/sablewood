@@ -2213,6 +2213,10 @@ func _walk_view_tick(dt: float) -> void:
 func _process(_dt: float) -> void:
 	_walk_view_tick(_dt)
 	_world_watch(_dt)
+	if not _weather_fogs.is_empty() and view != null and is_instance_valid(view) and view.hero != null and is_instance_valid(view.hero):
+		var seen = view.hero.get("observed")
+		if seen is Dictionary and not (seen as Dictionary).is_empty():
+			Weather.fog_seen(view, _weather_fogs, float(seen.fog_start), float(seen.fog_exponent))
 	_weather_doors(_dt)
 	_weather_turns(_dt)
 	_devices_tick(_dt)
@@ -3935,6 +3939,7 @@ func _autosave(why: String) -> void:
 const HeroWay = preload("res://viewer/hero_way.gd")
 const Gates = preload("res://viewer/world_gates.gd")
 const QuestConditions = preload("res://viewer/quest_conditions.gd")
+const Observers = preload("res://viewer/observers.gd")
 const FarWay = preload("res://viewer/far_way.gd")
 const Combat = preload("res://viewer/combat.gd")
 # ours: tiles on the way from the entrance to the boss room
@@ -4626,6 +4631,29 @@ func _passes_by(at: Vector3) -> bool:
 	return h.path_i < h.path.size() and h.path[h.path.size() - 1].distance_to(at) > Rules.num("world.portal_reach", 1.5) * 2.0
 
 
+# The camera of the place the hero stands in (observers.gd): a volume's, else his level area's.
+func _camera_watch(p: Vector3, areas: Array) -> void:
+	var hero = view.hero
+	if hero.get("observers") == null or not Rules.flag("play.place_cameras", true):
+		return
+	var of := Observers.of_areas(areas)
+	if of > 0:
+		hero.observers.claim("area", Observers.known(of), Observers.RANK.AREA)
+	elif of == 0:
+		hero.observers.let_go("area")
+	var volumes: Array = view.area_sound.observers if view.get("area_sound") != null and is_instance_valid(view.area_sound) else []
+	var facts := {}
+	if volumes.any(func(v): return int(v.active_if) > 0 and Observers.inside(v, p)):
+		facts = runner._facts_of_play()
+	var id: int = Observers.at(volumes, p, func(c): return Game.storage.condition_holds(c), func(c): return QuestConditions.holds(c, facts))
+	if id > 0:
+		if not hero.observers.claims("volume"):
+			print("prologue: the camera of a volume, observer %d" % id)
+		hero.observers.claim("volume", Observers.known(id), Observers.RANK.VOLUME)
+	else:
+		hero.observers.let_go("volume")
+
+
 # Each WORLD_TICK: the level areas the hero stands in (the tiles' MarkerLevelAreaVolumeData
 # volumes and the scenes' own area grids, area_sound.gd area_at) are told to the quest when they
 # change (events 50 and 72), and a way out the hero walks into is taken.
@@ -4664,6 +4692,7 @@ func _world_watch(dt: float) -> void:
 		runner.area_changed(left, entered, _areas_of)
 		if not _weather_of.is_empty() and _weather_place() != _weather_of:
 			_weather_now()
+	_camera_watch(p, now)
 	if _changing:
 		return
 	if _came_in == Vector3.INF:

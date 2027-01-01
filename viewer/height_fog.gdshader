@@ -11,6 +11,8 @@ uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 uniform vec3 fog_color : source_color = vec3(0.6, 0.7, 0.8);
 uniform float density = 0.004;
 uniform float start = 0.0;
+uniform float start_by = 1.0;             // the observer's flFogStartScalar and flFogExponentScalar (weather.gd fog_seen)
+uniform float density_by = 1.0;
 uniform float max_opacity = 1.0;
 uniform vec3 up = vec3(0.0, 1.0, 0.0);   // the game's up (its Z) in Godot space
 uniform float base_h = 0.0;               // height fog start, along `up` from Godot's origin
@@ -41,7 +43,7 @@ void fragment() {
 	float ec = exp(-max(hc, 0.0) / falloff), ep = exp(-max(hp, 0.0) / falloff);
 	float dh = hp - hc;
 	float mean_k = abs(dh) > 0.01 ? clamp(falloff * (ec - ep) / dh, min(ec, ep), max(ec, ep)) : ec;
-	float travel = max(d - start, 0.0);
+	float travel = max(d - start * start_by, 0.0);
 	ALBEDO = fog_color;
-	ALPHA = share * max_opacity * (1.0 - exp(-travel * density * mean_k));
+	ALPHA = share * max_opacity * (1.0 - exp(-travel * density * density_by * mean_k));
 }

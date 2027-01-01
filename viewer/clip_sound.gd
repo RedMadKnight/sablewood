@@ -51,6 +51,7 @@ extends Node
 const Steps = preload("res://viewer/frame_steps.gd")
 const Rules = preload("res://viewer/rules.gd")
 
+const EffectEnds = preload("res://viewer/effect_ends.gd")
 const Stats = preload("res://viewer/stats.gd")
 const WwiseMusic = preload("res://viewer/wwise_music.gd")   # storage_busy()
 const SOUND_GROUP := 40          # SoundDefinition records
@@ -156,7 +157,7 @@ static func _group_events(p_storage, group: int, t0: float, depth: int, out: Arr
 			if int(c.get("bMute", 0)) != 0:
 				continue
 			var e := {"t": t0 + float(c.get("tDelay", 0.0)), "chance": float(c.get("flChance", 1.0)), "kind": "", "tag": 0, "table": -1, "sound": -1, "surfaces": on,
-				"who": int(c.get("dwConditionFlags", 0)) & WHO_MASK}
+				"who": int(c.get("dwConditionFlags", 0)) & WHO_MASK, "ends": EffectEnds.of(ev)}
 			match String(ev.get("__type", "")):
 				"TriggerEventAddEffectGroup":
 					_group_events(p_storage, _sno(ev.get("snoEffectGroup")), float(e.t), depth + 1, out, topology)
@@ -604,6 +605,7 @@ func _follow(node: Node3D, pl, actor: int, own: bool, death_key := "") -> void:
 		return
 	var id := node.get_instance_id()
 	if not (pl as AnimationPlayer).is_playing():
+		_silence(_state.get(id, {}), false)
 		_state.erase(id)
 		return
 	var d := data_of(actor)
@@ -611,6 +613,7 @@ func _follow(node: Node3D, pl, actor: int, own: bool, death_key := "") -> void:
 	var pos := float((pl as AnimationPlayer).current_animation_position)
 	var s: Dictionary = _state.get(id, {"clip": "", "at": 0.0})
 	if playing != String(s.clip) or (pos < float(s.at) and (pl as AnimationPlayer).get_animation(playing).loop_mode == Animation.LOOP_NONE):
+		_silence(s, playing == "death")
 		s = {"clip": playing, "at": -0.001}   # the clip starts (or starts again): its events from 0 on
 	var was := float(s.at)
 	s.at = pos
@@ -661,7 +664,27 @@ func _pass(node: Node3D, d: Dictionary, actor: int, own: bool, events_of: String
 			stepped.emit(node, actor, int(e.get("side", 0)), surface)
 		var sound := event_sound(d, e, own, surface)
 		if sound > 0:
-			_play(sound, node.position, "%s of %d in clip \"%s\"" % [e.kind, actor, playing])
+			var by := _play(sound, node.position, "%s of %d in clip \"%s\"" % [e.kind, actor, playing])
+			var ends: Dictionary = e.get("ends", {})
+			if by != null and _state.has(node.get_instance_id()) and (int(ends.get("clip", 0)) != EffectEnds.KEEP or int(ends.get("dead", 0)) != EffectEnds.KEEP):
+				(_state[node.get_instance_id()].get_or_add("rings", []) as Array).append([by, by.get_meta("turn"), ends])
+
+
+# A clip is over (`dead`: for that of his death): the sounds it began that are to end with it (effect_ends.gd) go out.
+# OURS: within sound.clip_out s, so that none of them clicks; a clip that goes round is not over.
+func _silence(s: Dictionary, dead: bool) -> void:
+	for r in s.get("rings", []):
+		var how := maxi(int(r[2].get("clip", 0)), int(r[2].get("dead", 0)) if dead else 0)
+		var p: AudioStreamPlayer = r[0]
+		if how == EffectEnds.KEEP or not is_instance_valid(p) or not p.playing or p.get_meta("turn", -1) != r[1] or not Rules.flag("sound.ends_with_clip", true):
+			continue
+		var out := create_tween()
+		out.tween_property(p, "volume_db", -60.0, Rules.num("sound.clip_out", 0.08) * (1.0 if how == EffectEnds.CUT else 4.0))
+		out.tween_callback(func():
+			if p.get_meta("turn", -1) == r[1]:
+				p.stop())
+		p.set_meta("out", out)
+	s.erase("rings")
 
 
 func _hero_hurt(_damage: float, by: Dictionary) -> void:
@@ -704,7 +727,8 @@ func room_for(sound: int, at: Vector3, info: Dictionary, now: float) -> bool:
 	return n < most
 
 
-func _play(sound: int, at: Vector3, what: String) -> void:
+var _turn := 0      # each sound begun has a number
+func _play(sound: int, at: Vector3, what: String) -> AudioStreamPlayer:
 	var stream = area._stream(sound, false)
 	if report and not _said.has(sound) and not WwiseMusic.storage_busy():
 		_said[sound] = true
@@ -713,19 +737,19 @@ func _play(sound: int, at: Vector3, what: String) -> void:
 		if report and not _said.has(-sound):
 			_said[-sound] = true
 			print("clip sound: %s -> sound %d is not ready (being read, the worker busy, or it cannot be played): silent this time" % [what, sound])
-		return   # being read (the next one sounds) or cannot be played (area_sound.gd says why)
+		return null   # being read (the next one sounds) or cannot be played (area_sound.gd says why)
 	if report and not _said.has("played %d" % sound):
 		_said["played %d" % sound] = true
 		print("clip sound: %s -> sound %d plays" % [what, sound])
 	var info: Dictionary = area.sound_info(sound)
 	if not room_for(sound, at, info, Time.get_ticks_msec() / 1000.0):
-		return
+		return null
 	var reach := float(info.range)
 	if reach <= 0.0:
 		reach = NO_RANGE
 	var gain := clampf(1.0 - at.distance_to(hero.position) / reach, 0.0, 1.0)
 	if gain <= 0.01:
-		return
+		return null
 	var p: AudioStreamPlayer = null
 	for q: AudioStreamPlayer in _players:
 		if not q.playing:
@@ -734,6 +758,11 @@ func _play(sound: int, at: Vector3, what: String) -> void:
 	if p == null:   # all ringing: the oldest gives way
 		p = _players.pop_front()
 		_players.append(p)
+	var out = p.get_meta("out") if p.has_meta("out") else null
+	if out is Tween and (out as Tween).is_valid():
+		(out as Tween).kill()
+	_turn += 1
+	p.set_meta("turn", _turn)
 	p.stream = stream
 	p.volume_db = SOUND_DB + linear_to_db(gain)
 	var vary: float = PITCH if stream is AudioStreamOggVorbis else 0.0      # (else its bank says how it varies: event_sound.gd)
@@ -742,3 +771,4 @@ func _play(sound: int, at: Vector3, what: String) -> void:
 	p.set_meta("sound", sound)
 	p.set_meta("at", at)
 	_started[sound] = Time.get_ticks_msec() / 1000.0
+	return p

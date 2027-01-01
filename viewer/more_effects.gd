@@ -20,6 +20,7 @@ const Trails = preload("res://viewer/trails.gd")
 const Ropes = preload("res://viewer/ropes.gd")
 const Shakes = preload("res://viewer/shakes.gd")
 const Forces = preload("res://viewer/forces.gd")
+const Observers = preload("res://viewer/observers.gd")
 const BodyEvents = preload("res://viewer/body_events.gd")
 const WEAPON_POINTS := "weapon_points"
 const BLADE := [439492682, 1909880016, 13337820]      # hp_bladebase, hp_bladecenter, hp_bladetip
@@ -43,6 +44,8 @@ static func of_event(ev: Dictionary) -> Dictionary:
 				return {"kind": OBJECTS[int(what.group)], "id": Curves.sno(what), "strong": by.x, "far": by.y, "seconds": float(ev.get("tDuration", 0.0)),
 					"hash": int(info.get("dwHash", 0)) if info is Dictionary else 0,
 					"stays": int(ev.get("fDoNotParent", 0)) != 0 or String(ev.__type) == "TriggerEventSpawnObject"}
+		"TriggerEventCameraTransitionToObserver":
+			return Observers.of_event(ev)
 	return BodyEvents.of_event(ev)
 
 
@@ -64,6 +67,8 @@ static func read(st, m: Dictionary, appearance := 0) -> Dictionary:
 			return Forces.read(st, int(m.id))
 		"look":
 			return BodyEvents.read_look(st, m, appearance)
+		"camera":
+			return Observers.read(st, int(m.id)) if int(m.id) > 0 else {"nothing": true}
 		"fade", "screen", "end":
 			return {"nothing": true}
 	return {}
@@ -89,6 +94,8 @@ static func begin(parent: Node, d: Dictionary, m: Dictionary, place: Callable, p
 					at[0] = _all(place, [int(m.hash) if int(m.hash) != 0 else point], offset)
 				return at[0]
 			return Forces.begin(parent, d, m, where) if m.kind == "force" else Shakes.begin(parent, d, m, where)
+		"camera":
+			return Observers.begin(parent, m, d)
 		"fade", "screen":
 			return BodyEvents.begin(parent, m, body)
 		"look":

@@ -46,13 +46,17 @@ class Hero extends Node3D:
 	var talk_spots: Array = []
 	var play_length := 20.0
 	var looks := []
-	func look_to(node, nearer: float, seconds: float, _within := 0.0) -> void:
+	func look_to(node, nearer: float, seconds: float, _within := 0.0, _o := {}, _easing := 3) -> void:
 		looks.append([node, nearer, seconds, Time.get_ticks_msec()])
 
 
 class Lens extends Node:
 	var target := Vector3.ZERO
 	var distance := 20.0
+	var yaw := 0.0
+	var pitch := 0.0
+	var fov := 35.0
+	var far := 200.0
 	func _apply() -> void: pass
 
 
@@ -177,6 +181,7 @@ func _run() -> void:
 	root.add_child(lens)
 	h.camera = lens
 	h.up = Transform3D.IDENTITY
+	h.observe_anew({"id": 1, "length": 17.8, "turn": 0.0, "rise": 0.9, "look": Vector3(0, 0, 1), "fov": 0.61, "far": 200.0, "fog_start": 1.0, "fog_exponent": 1.0, "lag": 0.0, "follow": 1.0, "in": 1.2, "out": 1.5})
 	h.look_offset = Vector3(0, 0, 1)
 	h.position = Vector3(1, 1, 0)
 	h._follow()

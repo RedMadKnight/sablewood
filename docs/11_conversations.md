@@ -240,7 +240,8 @@ Over 1,526 `CameraTransitionToObserver` events of 500 groups:
 - The talk's observer 450966 and the play's 1526 have the same direction (9.56, 9.56, 14.5), angle (35 degrees) and point looked at; the talk's stands at 0.75 of it, the play's at 0.9. They differ also in `flZFar` (300 and 200), the plane in focus (17.8 m and 26 m) and the ear (CV11). No blur is drawn in a talk.
 - `eTargetType` 1 names an actor of the group, 2 none. HYPOTHESIS: 2 is the hero; 83 of 500 talks begin so, and every way back to the play camera has it.
 - `flRadiusConstraint` is 3 in the 603 shots that go from one speaker to the next, 0 in first ones and ways back. HYPOTHESIS: metres; the camera comes only so near that it looks at no more than 3 m from its target, and between two who stand close it stays (rule `talks.camera_within`).
-- `eBlendEasing` is 30 in 1,517. HYPOTHESIS: slow at both ends; the viewer uses a smooth step.
+- `eBlendEasing` is 30 in 1,517. HYPOTHESIS: slow at both ends; the others by docs/14 E10.
+- The whole observer counts, not its distance alone: some talks name one with another direction, angle or point looked at (435316, 1694242, 1291771, 1294360, 1283846). The player's own zoom and turn stay on top (docs/14 E10).
 
 Checks of CV11 to CV13 and of the lines in CV3: `viewer/checks/check_talk_fields.gd`.
 

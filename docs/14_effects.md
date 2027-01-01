@@ -94,7 +94,7 @@ Counted over all 35,471 effect groups (group 14); events / groups. Played before
 | ChangeClothParameters, RelaxCloth | 367, 237 | not: overrides of the game's own cloth solver, whose terms are not ours |
 | DetachObject | 251 / 117 | not: it frees a model with physics; ours follow their hardpoint |
 | ChangeShaderMapOverride, ..Duration | 168, 154 | not: numbers 0 to 40 with no list of what they mean |
-| HitFlashDuration | 149 | not |
+| HitFlashDuration | 149 | `state_looks.gd`, as a HitFlash (E11) |
 | FootstepTrail, FootstepDrag | 144, 74 | not |
 | Msg | 166 | not: messages 2510, 2021, 2513 ... not known |
 | DisableConstraint outside deaths, ObjectMoveToObject, SetTimeOfDay and 20 kinds below 60 | | not |
@@ -163,6 +163,67 @@ The mesh a blow leaves behind it has one of 11 shaders `vfx_actor_weaponTrail...
 **Curves with a function.** A curve's `arInterpScalar.nScalarFunction` other than 0 (Bash's alpha: 12, to [0.25, 0.75]) is no other time: the second number is how much more there is, as in all ranges ([0.92, 0.08], [0.7, 0.3], [0.8, 0.2]). HYPOTHESIS: the curve times 0.25 to 1, by something of the game's that 12 names and that is not known; taken as 1.
 
 **Not read:** "emissive multiplier" and "Emissive", slots 47 and 201 and the scene's light on those that are not `_unlit` (all are drawn as they are, OURS), the pass of the motion blur, the moved vertices of `..._vertexAnim`, pictures of frames (10 slots).
+
+## E10. The play camera's observers (group 26)
+
+`viewer/observers.gd`; all 166 records read whole, 162 can be a camera (4 have no place to stand).
+
+| field | values | what it does |
+|---|---|---|
+| `wvCameraOffsetVector`, `flCameraOffsetScalar` | (9.56, 9.56, 14.5) in 96, 51 in all; 29 scalars, 0.9 in play | where the camera stands from what it looks at |
+| `wvLookAtOffsetVector` | 46 | what it looks at, from the hero |
+| `aFOV`, `flZFar` | 35 degrees in 144; 200 m in 123 | the angle, the farthest seen |
+| `flFogStartScalar`, `flFogExponentScalar` | 1 in 127, else 0.78 to 2; 1 in 163 | HYPOTHESIS: times the weather's `pathFogStart` and `pathFogExponent`. Those that stand far off have more |
+| `unk_c9a32ec`, `unk_3ac51ed`, else `unk_f4da6b2`, `unk_483b79` | -1 in 130; 1.2 and 1.5 in 155 | HYPOTHESIS: seconds in and out |
+| `flFollowMaxLag`, `flFollowSpeed` | 0.66 m and 1 in 164; 0 and 5 in two bosses' | HYPOTHESIS: the camera stays at most so far behind a running hero, and catches up at that rate a second (rule `play.camera_lag`) |
+
+**Who names one:**
+
+| who | how many | played |
+|---|---|---|
+| the global table of SNOs | the play camera 1526 and the makers' tools | 1526 |
+| `MarkerObserverVolumeData` of marker sets: `eObserverVolumeShape` (0 a box in 56, 1 a ball in 14), `snoActivationCondition` (19), the layer's `snoCampaignEnableCondition` | 70 volumes in 60 sets | while the hero stands in one (`prologue.gd` `_camera_watch`). The smallest counts; a condition nobody can tell is not met (OURS). Not found: those of 11 baked sets, which are not read (10 to 300 ms each) |
+| `LevelAreaDefinition.snoObserverOverride` | 10 (the Sightless Eye, arenas) | as he goes from area to area; before only as the world was read |
+| `snoBossObserver` | 7,680 monsters, 7,653 of them one and the same | `boss_camera.gd`; while a volume or a talk has the camera the boss's distance does not count (OURS) |
+| `TriggerEventCameraTransitionToObserver` in talks | 3,896 groups | docs/11 CV13 |
+| the same in films | 21 shots, mostly the last | the film's camera goes over into the play camera where the hero will stand |
+| the same in other groups | skills of the barbarian and the rogue, whose observers 488297, 495683 and 495684 are not in the files; `DCE_Observer_...` | played where such a group is |
+| 77 powers of bosses | as dependencies only, no field says when | no |
+| `ptPOICameraInstanceData.snoCameraEffect` (views) | 3 groups | no |
+
+`eBlendEasing`. HYPOTHESIS: by threes, 1 slow at first, 2 slow at the end, 0 both (a ship's swaying begins with 20, goes to and fro by 21 and ends with 19); 0 itself is even. The films' moves between markers, along paths and of the angle have it too now. OURS: the curves themselves (squares and a smooth step).
+
+What is asked for first: a talk, an effect, a volume, an area, the play camera (OURS). Only differences go on the camera, so the wheel and the player's turning stay. Rule `play.place_cameras`. Not read: `snoObserverMount` (the hero does not ride in play), the blur (`flFStop` 0 in 157), the ear, the velocity camera (one record), the zoom's limits. Check: `check_observers.gd`.
+
+## E11. How a group's things end, go round and darken
+
+Counted over the 35,340 groups that can be read: how often a field nobody named has another value than its commonest, and what became of the most frequent.
+
+| field | other values | now |
+|---|---|---|
+| `AddObject.tCleanup` | 71,524 of 107,384 | `effect_ends.gd`, below |
+| `Foley.tCleanup`, `Voice.tCleanup` | 26,738 of 43,393; 2,608 of 7,654 | the same, `clip_sound.gd` |
+| `dwTriggerFlagsEx`, `fGenerated` | 4 or 0 in half of every kind | not: it goes by the kind of event and its maker, nothing to see |
+| `Foley.unk_e6137fe` | 18,789 | not known (bits 1 to 8; 15 is the commonest, 7 next) |
+| `dwEffectFlags` | 14,377 of 35,340 | bit 3 (71 groups) goes round; 2 is the talks' and films'; 1, 16, 32, 2048, 65536 not known |
+| `AddObject.fEnableMovement` | 9,237 | not known |
+| `AddObject.flBlendInTime` | 5,087 | a film's weather comes in by it (4,946 of them are weathers) |
+| `ActorPlayAnimation.fRandomPermutation`, `nPermutationIndex` | 3,770 | which version of the clip a film plays; before always the first |
+| `ActorPlayAnimation.eAnimBlendTimeMode` | 3,121 | HYPOTHESIS: 0 the animation's own time, 1 the event's, 2 none. The way out (`eAnimBlendOutTimeMode`) not |
+| `HitFlash.rgbaColorMul`, `nHitFlashMulDuration` | 1,105 and 960 of 1,478 | the body darkens or takes the colour |
+| `HitFlash.eHitFlashAddFresnel`, `..Mul..` | 397 and 813 | 0 the whole body; 1 and 2, not told apart, its edge |
+| `AddEffectGroup.fOverrideScalarValues` | 898 | not: `vecScalar`, what it scales is not known |
+| `tLoopDelay` | 52 | the pause of a group that goes round |
+| `nPriority` | 226 | not: which of two weathers, 0 in most films |
+| `tEffectGroupHardpointLink` | 22 | not |
+| `tFallbackEffect` | none: TriggerEventNull in all 35,340 | nothing to do |
+
+- `tCleanup`: `eOnOwnerDeath`, `eOnAnimationEnd`, `eOnOwnerDeletion`. HYPOTHESIS: 0 it plays on, 1 gone at once, 2 let out with its outro (the events DeleteObject and OutroObject are the same pair). So a blow's sparks are no longer cut with the clip, and a rustle stops with it. OURS: what would play on for ever goes out all the same; trails and ropes end as before; a state's end alone lets out; sounds go out within `sound.clip_out`. Rules `effects.ends_by_files`, `sound.ends_with_clip`.
+- Going round: each `flDuration` and a pause from `tLoopDelay`, all the group's things together, as long as the state lasts. Only where `state_looks.gd` plays the group; those of standing effects in the world are not groups there.
+- The multiplying colour: as far as its alpha says, by the curve of the flash. Rules `fight.flash_shade`, `fight.flash_even`.
+- OURS: a clip or a weather at the very beginning of a shot is there at once, as the picture is cut.
+
+Check: `check_effect_fields.gd`. Not seen in a window.
 
 ## Champions, elites and dropped things
 

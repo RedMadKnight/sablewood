@@ -47,7 +47,10 @@
 #   What the bar's skills and the monsters met may lay is read ahead (combat.gd _expect), one at a time, when the worker is free.
 #   Particles born on the body's surface (EmitterSubObjectData: the flames) come from a ball of the body's radius.
 # NOT PLAYED: the sounds that last as long as the state (AddObject, all named "..._Loop"): clip_sound.gd has nothing to end one with.
-# NOT SHOWN: effects made of models and lights; HitFlash's multiplying colour; an effect for vulnerability (globals name none).
+#   the ends of its things (tCleanup) and a group that goes round (dwEffectFlags bit 3, tLoopDelay): effect_ends.gd;
+#   HitFlash's rgbaColorMul: the body's picture times that colour, as far as its alpha says, over nHitFlashMulDuration, by the same curve;
+#   eHitFlashAddFresnel, ..MulFresnel 0: the whole body alike, 1 and 2 (not told apart): mostly its edge. HitFlashDuration is a HitFlash.
+# NOT SHOWN: effects made of models and lights; an effect for vulnerability (globals name none).
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
@@ -57,6 +60,7 @@ const ClipSound = preload("res://viewer/clip_sound.gd")
 const AreaSound = preload("res://viewer/area_sound.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const MoreEffects = preload("res://viewer/more_effects.gd")
+const EffectEnds = preload("res://viewer/effect_ends.gd")
 const ActorParticles = preload("res://viewer/actor_particles.gd")
 const FogVolumes = preload("res://viewer/fog_volumes.gd")
 const GLOBALS := 1360
@@ -84,17 +88,30 @@ const DOT_LABELS := {0: "DOT_Damage_Physical", 1: "DOT_Damage_Fire", 2: "DOT_Dam
 const SHADER := "shader_type spatial;
 render_mode blend_add, unshaded, depth_draw_never, shadows_disabled;
 uniform vec3 glow = vec3(0.0);
+uniform vec3 even = vec3(0.0);
 uniform vec3 rim = vec3(0.0);
 uniform vec2 rim_shape = vec2(1.0, 1.0); // flFresnelPower, flFresnelSlope
 void fragment() {
 	float side = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 	float edge = pow(side, 3.0);
-	ALBEDO = glow * mix(0.08, 1.0, edge)
+	ALBEDO = even + glow * mix(0.08, 1.0, edge)
 		+ rim * pow(clamp(1.0 - rim_shape.y * (1.0 - side), 0.0, 1.0), rim_shape.x);
 }
 "
 
+# HitFlash's rgbaColorMul; where the flash is not the whole body's, the middle takes a third of it (ours).
+const SHADE := "shader_type spatial;
+render_mode blend_mul, unshaded, depth_draw_never, shadows_disabled, fog_disabled;
+uniform vec3 shade = vec3(1.0);
+uniform float whole = 1.0;
+void fragment() {
+	float side = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	ALBEDO = mix(vec3(1.0), shade, max(whole, mix(0.33, 1.0, side)));
+}
+"
+
 static var _shader: Shader = null
+static var _shade_shader: Shader = null
 static var _globals := {}         # the worker's: the global record, read once
 static var _bar := 0
 static var _groups := {}         # "<state>:<topology>:<on the hero>" -> what _read gave of it
@@ -219,7 +236,7 @@ static func _read(st, view: Node, state: String, actor: int, on_hero: bool, tex:
 		var first := []
 		_events(st, _nth(hits.get("arDOTApplicationEffectGroups", []), element), 0.0, topology, on_hero, 0, 0, Transform3D.IDENTITY, false, first, variant)
 		for e in first:
-			if e.has("color"):
+			if e.has("color") and e.color != Vector3.ZERO:
 				out.color = e.color
 		if state.begins_with("dot"):
 			out.begin = first
@@ -605,6 +622,7 @@ static func _events(st, group: int, t0: float, topology: int, on_hero: bool, dep
 		out.append({"t": t0, "chance": 1.0, "point": point, "xf": at, "scale": 1.0, "once": once, "number": 0, "seconds": 0.0, "particle": group})
 		return
 	# an actor in a group's place: what its own record puts on it as it is made (a heap of gold's glow)
+	var again := EffectEnds.round_of(rec) if String(rec.get("__type", "")) != "ActorDefinition" else {}
 	var parts := _mine(rec, topology, variant) if String(rec.get("__type", "")) != "ActorDefinition" else (rec.get("ptMsgTriggeredEvents", []) as Array).filter(
 		func(m): return m is Dictionary and int(m.get("dwMsgKey", -1)) == MSG_MADE).map(func(m): return {"tMsgTriggeredEvents": {"ptTriggerEvent":
 			(m.get("ptTriggerEvent", []) as Array).filter(func(e): return String(e.get("__type", "")) in ["TriggerEventAddObject", "TriggerEventAddEffectGroup"])}})
@@ -619,7 +637,9 @@ static func _events(st, group: int, t0: float, topology: int, on_hero: bool, dep
 			var links = ev.get("tHardpointLinks")
 			var here := int((links[0].get("tInfo", {}) as Dictionary).get("dwHash", 0)) if links is Array and not (links as Array).is_empty() and links[0] is Dictionary else 0
 			var e := {"t": t0 + float(c.get("tDelay", 0.0)), "chance": float(c.get("flChance", 1.0)), "point": here if here != 0 else point,
-				"xf": at * _transform(ev.get("transform")), "scale": float(ev.get("flScale", 1.0)), "once": once, "number": int(ev.get("dwID", 0)) if ev.get("dwID") != null else 0}
+				"xf": at * _transform(ev.get("transform")), "scale": float(ev.get("flScale", 1.0)), "once": once, "number": int(ev.get("dwID", 0)) if ev.get("dwID") != null else 0, "ends": EffectEnds.of(ev)}
+			if not again.is_empty():
+				e["round"] = again      # (the same one for all the group's: they go round together)
 			var more := MoreEffects.of_event(ev)
 			if not more.is_empty():
 				if int(more.get("object", 0)) == 0 and (more.kind != "screen" or on_hero):
@@ -629,11 +649,22 @@ static func _events(st, group: int, t0: float, topology: int, on_hero: bool, dep
 			match String(ev.get("__type", "")):
 				"TriggerEventAddEffectGroup":
 					_events(st, ClipSound._sno(ev.get("snoEffectGroup")), float(e.t), topology, on_hero, depth + 1, int(e.point), e.xf, once, out, variant)
-				"TriggerEventHitFlash":
+				"TriggerEventHitFlash", "TriggerEventHitFlashDuration":
 					var rgb = ev.get("rgbaColorAdd")
-					if rgb is Array and (rgb as Array).size() >= 3 and float(ev.get("nHitFlashAddDuration", 0.0)) > 0.0:
+					var times = ev.get("rgbaColorMul")
+					var adds: bool = rgb is Array and (rgb as Array).size() >= 3 and float(ev.get("nHitFlashAddDuration", 0.0)) > 0.0
+					if times is Array and (times as Array).size() >= 4 and float(ev.get("nHitFlashMulDuration", 0.0)) > 0.0 and int(times[3]) > 0 \
+							and (int(times[0]) < 255 or int(times[1]) < 255 or int(times[2]) < 255):
+						e["times"] = Vector3(float(times[0]), float(times[1]), float(times[2])) / 255.0
+						e["times_by"] = float(times[3]) / 255.0
+						e["times_seconds"] = float(ev.nHitFlashMulDuration)
+						e["times_whole"] = int(ev.get("eHitFlashMulFresnel", 0)) == 0
+						if not adds:
+							rgb = [0, 0, 0]
+					if adds or e.has("times"):
 						e["color"] = Vector3(float(rgb[0]), float(rgb[1]), float(rgb[2])) / 255.0
-						e["seconds"] = float(ev.nHitFlashAddDuration)
+						e["whole"] = int(ev.get("eHitFlashAddFresnel", 2)) == 0
+						e["seconds"] = float(ev.get("nHitFlashAddDuration", 0.0)) if adds else 0.01
 						e["strong"] = float(ev.get("flHitFlashIntensity", 1.0))
 						e["peak"] = maxf(0.01, float(ev.get("flHitFlashIntensityDuration", 1.0)))
 						e["curve"] = int(ev.get("eHitFlashCurve", 0))
@@ -791,6 +822,8 @@ func tick(p_ambient, bodies: Array, dt: float) -> void:
 	var now := {}
 	for b in bodies:
 		var on: Dictionary = b[0]
+		if on.get("dead", false) and is_instance_valid(b[1]) and _bodies.has((b[1] as Node).get_instance_id()):
+			_bodies[(b[1] as Node).get_instance_id()]["dead"] = true
 		if not (on.has("states") or on.has("shows")) or not is_instance_valid(b[1]) or on.get("dead", false) or left <= 0:
 			continue
 		left -= 1
@@ -812,13 +845,18 @@ func tick(p_ambient, bodies: Array, dt: float) -> void:
 		var body: Dictionary = _bodies[id]
 		if not is_instance_valid(body.node):
 			for s in body.on:
-				_let_go(body.on[s])
+				_over(body, body.on[s], "gone")
 			_bodies.erase(id)
 			continue
 		if not now.has(id):
 			_show(body, {})
 		_color(body, dt)
-		if not now.has(id) and (body.flash as Array).is_empty():
+		if body.has("left"):
+			body.left = (body.left as Array).filter(func(h): return is_instance_valid(h.em))
+			for h in body.left:
+				_follow(body, h)
+				_drive(h, dt)
+		if not now.has(id) and (body.flash as Array).is_empty() and (body.get("shade", []) as Array).is_empty() and (body.get("left", []) as Array).is_empty():
 			_wear(body, null)
 			_bodies.erase(id)
 			continue
@@ -832,7 +870,7 @@ func tick(p_ambient, bodies: Array, dt: float) -> void:
 func _show(body: Dictionary, states: Dictionary) -> void:
 	for s in body.on.keys():
 		if not states.has(s):
-			_let_go(body.on[s])
+			_over(body, body.on[s], "dead" if body.get("dead", false) else "clip" if String(s).begins_with("clip") else "")
 			body.on.erase(s)
 	for s in states:
 		if body.on.has(s):
@@ -846,6 +884,45 @@ func _show(body: Dictionary, states: Dictionary) -> void:
 		if not k.again:
 			for e in k.items:
 				_begin(body, k, e, body.on[s])
+			for r in rounds(k.items):
+				_again(body, k, r, body.on[s])
+
+
+## The turns a state's groups go round by (effect_ends.gd).
+static func rounds(items: Array) -> Array:
+	var out := []
+	for e in items:
+		if e.has("round") and not out.any(func(r): return is_same(r, e.round)):
+			out.append(e.round)
+	return out
+
+
+# Each turn the group's effects begin anew, as long as the state lasts.
+func _again(body: Dictionary, k: Dictionary, r: Dictionary, holders: Array) -> void:
+	ambient.get_tree().create_timer(maxf(0.05, float(r.long) + randf_range(float(r.least), float(r.most)))).timeout.connect(func():
+		if not is_instance_valid(ambient) or not is_instance_valid(body.node) or not (body.on as Dictionary).values().any(func(l): return is_same(l, holders)):
+			return
+		for e in k.items:
+			if e.has("round") and is_same(e.round, r):
+				_begin(body, k, e, holders)
+		_again(body, k, r, holders))
+
+
+# What a state began, when it is over (`why`: "dead", "clip", "gone", "" for the state alone), as each thing's tCleanup has it.
+# OURS: one that would play on for ever goes out all the same, and the trails, ropes and the like (more_effects.gd) as they always do.
+func _over(body: Dictionary, holders: Array, why: String) -> void:
+	if why != "" and Rules.flag("effects.ends_by_files", true):
+		for h in holders.duplicate():
+			if not is_instance_valid(h.em) or not h.has("ends") or (h.ends as Dictionary).is_empty():
+				continue
+			var how := int(h.ends.get(why, EffectEnds.OUT))
+			if how == EffectEnds.CUT:
+				h.em.queue_free()
+				holders.erase(h)
+			elif how == EffectEnds.KEEP and h.get("finite", false):
+				(body.get_or_add("left", []) as Array).append(h)
+				holders.erase(h)
+	_let_go(holders)
 
 
 ## The damage over time still to come (hud.gd).
@@ -879,7 +956,9 @@ func _begin(body: Dictionary, k: Dictionary, e: Dictionary, holders: Array) -> v
 		return
 	var view := _view()
 	if e.has("color"):
-		(body.flash as Array).append({"color": e.color, "left": float(e.seconds), "whole": float(e.seconds), "strong": float(e.strong), "peak": float(e.peak), "curve": int(e.curve)})
+		if e.has("times"):
+			(body.get_or_add("shade", []) as Array).append({"color": e.times, "by": float(e.times_by), "left": float(e.times_seconds), "whole": float(e.times_seconds), "curve": int(e.curve), "all": e.times_whole})
+		(body.flash as Array).append({"all": e.get("whole", false), "color": e.color, "left": float(e.seconds), "whole": float(e.seconds), "strong": float(e.strong), "peak": float(e.peak), "curve": int(e.curve)})
 	elif e.has("sound"):
 		if view.area_sound != null and is_instance_valid(view.area_sound):
 			view.area_sound.take_streams(k.streams)
@@ -937,6 +1016,8 @@ func _begin(body: Dictionary, k: Dictionary, e: Dictionary, holders: Array) -> v
 		elif float(e.seconds) > 0.0:
 			ambient.get_tree().create_timer(float(e.seconds)).timeout.connect(func(): _let_go([h]))
 		h["number"] = int(e.number)
+		h["ends"] = e.get("ends", {})
+		h["finite"] = e.once or not d.sys.loops or float(e.seconds) > 0.0
 		holders.append(h)
 
 
@@ -1061,6 +1142,7 @@ static func _let_go(holders: Array) -> void:
 # The body's glow: the flashes as they fade and the standing colour of its states.
 func _color(body: Dictionary, dt: float) -> void:
 	var glow := Vector3.ZERO
+	var even := Vector3.ZERO
 	var rim := Vector3.ZERO
 	var shape := Vector2.ONE
 	for f in (body.flash as Array).duplicate():
@@ -1069,7 +1151,19 @@ func _color(body: Dictionary, dt: float) -> void:
 			body.flash.erase(f)
 		else:
 			var part: float = 1.0 - float(f.left) / float(f.whole)
-			glow += (f.color as Vector3) * lerpf(float(f.strong), 1.0, clampf(part / float(f.peak), 0.0, 1.0)) * pow(1.0 - part, 1.0 + int(f.curve)) * Rules.num("fight.flash_strength", 0.3)
+			var all: bool = f.get("all", false)
+			var much: Vector3 = (f.color as Vector3) * lerpf(float(f.strong), 1.0, clampf(part / float(f.peak), 0.0, 1.0)) * pow(1.0 - part, 1.0 + int(f.curve)) * Rules.num("fight.flash_strength", 0.3)
+			glow += Vector3.ZERO if all else much
+			even += much * Rules.num("fight.flash_even", 0.5) if all else Vector3.ZERO
+	var shade := Vector3.ONE
+	var shade_all := 1.0
+	for f in (body.get("shade", []) as Array).duplicate():
+		f.left -= dt
+		if float(f.left) <= 0.0:
+			body.shade.erase(f)
+		elif Rules.flag("fight.flash_shade", true):
+			shade *= Vector3.ONE.lerp(f.color, float(f.by) * pow(float(f.left) / float(f.whole), 1.0 + int(f.curve)))
+			shade_all = 1.0 if f.all else 0.0
 	for s in body.on:
 		var k: Dictionary = _kinds.get("%s:%d" % [s, int(body.actor)], {})
 		glow += (k.get("color", Vector3.ZERO) as Vector3) * (Rules.num("fight.frozen_tint", 0.3) if s == "cc%d" % States.FREEZE else Rules.num("fight.state_tint", 0.0))
@@ -1078,7 +1172,7 @@ func _color(body: Dictionary, dt: float) -> void:
 				rim += (e.rim as Vector3) * Rules.num("fight.flash_strength", 0.3)
 				shape = e.shape
 	if body.mat == null:
-		if glow == Vector3.ZERO and rim == Vector3.ZERO:
+		if glow == Vector3.ZERO and rim == Vector3.ZERO and even == Vector3.ZERO and shade == Vector3.ONE:
 			return
 		if _shader == null:
 			_shader = Shader.new()
@@ -1086,6 +1180,19 @@ func _color(body: Dictionary, dt: float) -> void:
 		body.mat = ShaderMaterial.new()
 		body.mat.shader = _shader
 		_wear(body, body.mat)
+	# (the multiplying pass hangs on the other, there only while there is something to multiply)
+	if shade != Vector3.ONE:
+		if body.mat.next_pass == null:
+			if _shade_shader == null:
+				_shade_shader = Shader.new()
+				_shade_shader.code = SHADE
+			body.mat.next_pass = ShaderMaterial.new()
+			body.mat.next_pass.shader = _shade_shader
+		body.mat.next_pass.set_shader_parameter("shade", shade)
+		body.mat.next_pass.set_shader_parameter("whole", shade_all)
+	elif body.mat.next_pass != null:
+		body.mat.next_pass = null
+	body.mat.set_shader_parameter("even", even)
 	body.mat.set_shader_parameter("glow", glow)
 	body.mat.set_shader_parameter("rim", rim)
 	body.mat.set_shader_parameter("rim_shape", shape)

@@ -21,6 +21,7 @@ signal interacted(a: Dictionary)   # the hero reached the actor he was sent to a
 
 const ClipAnim = preload("res://viewer/clip_anim.gd")
 const BossCamera = preload("res://viewer/boss_camera.gd")
+const Observers = preload("res://viewer/observers.gd")
 
 const CLIMB := 0.6           # metres a step may rise or fall (the grid's own climb is 0.5 m)
 const ARRIVE := 0.3          # metres from a path point that count as there
@@ -2186,8 +2187,9 @@ func _follow() -> void:
 	if camera == null:
 		return
 	_boss_look()
+	_observe()
 	_followed = Engine.get_process_frames()
-	var at := Vector3(position.x, position.y, _camera_z if _camera_z != INF else position.z) + boss_camera.off
+	var at := _lagging(Vector3(position.x, position.y, _camera_z if _camera_z != INF else position.z)) + boss_camera.off
 	if not _shot.is_empty():
 		at = _shot_at(at)
 	camera.target = up * (at + look_offset)
@@ -2199,9 +2201,58 @@ var boss_camera := BossCamera.new()
 func _boss_look() -> void:
 	if _followed == Engine.get_process_frames() or combat == null or ambient == null or not is_inside_tree() or play_length <= 0.0:
 		return
-	var was: float = boss_camera.by
 	boss_camera.step(get_process_delta_time(), position, ambient.actors, combat.monster, play_length)
-	camera.distance *= boss_camera.by / was
+
+
+# The observer in force (observers.gd): what it differs by from the last frame's goes on the camera, so that the wheel and the turning of
+# the camera work as ever. A boss's own distance (boss_camera.gd) counts as far as no other observer is shown.
+var observers := Observers.new()
+var _seen := {}              # the observer as the camera has it
+var _seen_by := 1.0          # and what else its distance was multiplied by
+var observed := {}           # the present one (prologue.gd _process: the fog)
+func _observe() -> void:
+	Observers.shown = observers
+	var o := observers.step()
+	var by := lerpf(boss_camera.by, 1.0, observers.held)
+	if not o.is_empty():
+		if _seen.is_empty():
+			_seen = observers.own.duplicate()
+		camera.distance *= float(o.length) / float(_seen.length)
+		play_length = observers.place_length()
+		camera.yaw += angle_difference(float(_seen.turn), float(o.turn))
+		camera.pitch -= float(o.rise) - float(_seen.rise)
+		camera.fov += rad_to_deg(float(o.fov) - float(_seen.fov))
+		look_offset += (o.look as Vector3) - (_seen.look as Vector3)
+		if float(o.far) != float(_seen.far):
+			camera.far = maxf(float(o.far), camera.distance * 4.0)
+		_seen = o.duplicate()
+		observed = _seen
+	camera.distance *= by / _seen_by
+	_seen_by = by
+
+
+## The play camera was set anew (scenes.gd _play_camera) to the observer `o`.
+func observe_anew(o: Dictionary) -> void:
+	observers.start(o)
+	boss_camera.let_go()
+	_seen = o.duplicate()
+	_seen_by = 1.0
+	_lag_at = Vector2.INF
+
+
+# flFollowMaxLag, flFollowSpeed (observers.gd, HYPOTHESIS): the camera comes after him.
+const LAG_LEAP := 3.0        # ours, m in one frame: he was put there
+var _lag_at := Vector2.INF
+var _lag_was := Vector2.INF
+func _lagging(own: Vector3) -> Vector3:
+	var most := float(observed.get("lag", 0.0)) * Rules.num("play.camera_lag", 1.0)
+	var at := Vector2(own.x, own.y)
+	if most <= 0.0 or _lag_at == Vector2.INF or at.distance_to(_lag_was) > LAG_LEAP:
+		_lag_at = at
+	elif _followed != Engine.get_process_frames():
+		_lag_at = at + ((_lag_at - at) * exp(-float(observed.follow) * get_process_delta_time())).limit_length(most)
+	_lag_was = at
+	return Vector3(_lag_at.x, _lag_at.y, own.z)
 
 
 # In a talk the camera goes to the one who speaks (quest_runner.gd _shoot, docs/11_conversations.md CV10): from what it
@@ -2209,25 +2260,31 @@ func _boss_look() -> void:
 # when that one is gone, or when he is steered off. The wheel and the turning of the camera work as ever.
 var play_length := 0.0       # how far off the play camera's observer stands, m (scenes.gd _play_camera); 0: not known
 var _shot := {}              # {node, home (back to the hero), from, by0, by1, since, long}
-var _shot_by := 1.0          # what the camera's distance is multiplied by now
 var _shot_looks := Vector3.INF      # what it looks at now, without look_offset
 # `within` (TriggerEventCameraTransitionToObserver.flRadiusConstraint, talk_staging.gd): it goes only until it looks at no more than so many
 # metres from `node`; 0: all the way.
-func look_to(node, nearer: float, seconds: float, within := 0.0) -> void:
+# `o`: the observer named (observers.gd); without one it is the play camera's, `nearer` times as far off.
+func look_to(node, nearer: float, seconds: float, within := 0.0, o := {}, easing := Observers.SMOOTH) -> void:
 	if camera == null or (_shot.is_empty() and node == null):
 		return
 	_shot = {"node": node, "home": node == null, "from": _shot_looks if not _shot.is_empty() and _shot_looks != Vector3.INF else Vector3(position.x, position.y, _camera_z if _camera_z != INF else position.z),
-		"by0": _shot_by, "by1": nearer if nearer > 0.0 else 1.0, "since": Time.get_ticks_msec(), "long": seconds, "within": within}
+		"since": Time.get_ticks_msec(), "long": seconds, "within": within, "easing": easing}
+	if node == null:
+		observers.let_go("talk", seconds, easing)
+		return
+	if o.is_empty():
+		if observers.own.is_empty():
+			return
+		o = observers.own.duplicate()
+		o.length = float(o.length) * (nearer if nearer > 0.0 else 1.0)
+	observers.claim("talk", o, Observers.RANK.TALK, seconds, easing)
 
 
 func _shot_at(own: Vector3) -> Vector3:
 	if not _shot.home and (not is_instance_valid(_shot.node) or controlled and moving):
 		look_to(null, 1.0, Rules.num("talks.camera_back", 1.0))
 	var t := clampf((Time.get_ticks_msec() - int(_shot.since)) * 0.001 / float(_shot.long), 0.0, 1.0) if float(_shot.long) > 0.0 else 1.0
-	t = smoothstep(0.0, 1.0, t)      # OURS: eBlendEasing 30 is not read
-	var by := lerpf(_shot.by0, _shot.by1, t)
-	camera.distance *= by / _shot_by
-	_shot_by = by
+	t = Observers.eased(int(_shot.easing), t)
 	var goal: Vector3 = own if _shot.home else (_shot.node as Node3D).position
 	if not _shot.home and float(_shot.within) > 0.0:
 		goal += ((_shot.from as Vector3) - goal).limit_length(float(_shot.within))

@@ -4217,7 +4217,7 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 	if panel:
 		_shots += 1      # what was still to come of it is not shot
 		if hero.has_method("look_to"):
-			hero.look_to(null, 1.0, float(staging.get("back", 0.0)))
+			hero.look_to(null, 1.0, float(staging.get("back", 0.0)), 0.0, {}, int(staging.get("back_easing", 3)))
 	line.emit("", "")
 	said.emit(kind, "", "", null)
 	if c is Dictionary and int(c.get("bFadeAtEnd", 0)) != 0:
@@ -4485,10 +4485,10 @@ func _shoot(staging: Dictionary, line_set: int, ahead: bool, starts_in := 0.0) -
 		return
 	for s in (staging.get("lines", {}).get(line_set, {}) as Dictionary).get("shots", []):
 		if (float(s.off) < 0.0) == ahead:
-			_shot(s, float(staging.lengths.get(s.observer, 0.0)), maxf(0.0, starts_in + float(s.off)))
+			_shot(s, float(staging.lengths.get(s.observer, 0.0)), maxf(0.0, starts_in + float(s.off)), staging.get("observers", {}).get(s.observer, {}))
 
 
-func _shot(s: Dictionary, length: float, wait: float) -> void:
+func _shot(s: Dictionary, length: float, wait: float, observer := {}) -> void:
 	var mine := _shots
 	if wait > 0.0:
 		await get_tree().create_timer(wait).timeout
@@ -4500,7 +4500,7 @@ func _shot(s: Dictionary, length: float, wait: float) -> void:
 	if node == null or (node as Node3D).position.distance_to(hero.position) > Rules.num("talks.camera_farthest", 15.0):
 		node = hero
 	var own: float = hero.play_length
-	hero.look_to(node, length / own if length > 0.0 and own > 0.0 else 1.0, float(s.long), float(s.get("within", 0.0)) if Rules.flag("talks.camera_within", true) else 0.0)
+	hero.look_to(node, length / own if length > 0.0 and own > 0.0 else 1.0, float(s.long), float(s.get("within", 0.0)) if Rules.flag("talks.camera_within", true) else 0.0, observer, int(s.get("easing", 3)))
 
 
 # The one the group means by an actor: whoever says the lines of that actor's speaker.
