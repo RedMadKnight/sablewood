@@ -54,6 +54,8 @@ An end phase can hold several sets. The one that gives the quest's reward (`bGiv
 
 **QD4w3. The message after a small quest.** Phase 468 of 1120730 has the end of 1222436 (event 41) in a set that leads nowhere, and one message, "Horadrim_After_Ashava", in the set that leads on. OURS: that message comes with the end of the small quest. Not where the phase has more messages that lead on, where the end leads on itself, or where another event leads on (`quest_runner.gd` `after_small`).
 
+**QD4w4. A holdout that counts.** Phase 164 of 2532343 (the sanctuary of the Oracle, beside 2152632) counts the fallen of one group to 20, 35 and 80 in sets that lead nowhere, and goes on by the message "SANCTHOLDOUT_DONE". Three of the set's four spawners put out 10, 20 and 15 foes in all (`nSpawnMaxGenerated`), the fourth (2517797:12) names no such number and never ends. OURS: the message comes when every such counter is full, though foes still live; the next phase asks for the fall of the rest (event 45). 52 phases of the 3,750 quests have such counters beside a message; those of 99 or 99,999 are never full, so nothing changes there (`side_quests.gd` `_counted_out`).
+
 **QD4x. A message where a place is shown.** OURS: when all a phase shows is a place to come to (52 or 60, `eIndicatorType` 2) and its way on is a message no callback is a sign of, the message is told once the hero is there. 37 phases of 30 quests are so, as "talk to Donan in the Cathedral of Light" (577813, phase 8). A place that is not in the loaded world is not waited for.
 
 **QD4y. The mark over one who walks.** OURS: when a phase sends a person somewhere (QD4f), the mark over him goes with him till he is there (577819, phase 118, Donan).

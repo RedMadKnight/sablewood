@@ -33,7 +33,8 @@ extends Node
 # OURS, in place of the game's server (rule quests.side_messages): the script messages (36) a small quest waits for.
 #   - In the start phase: after quests.stand_in_seconds; where the phase also names a trigger's marker that stands
 #     in the world, once the hero has reached it.
-#   - Later: only when no way ahead is one we can see happen, and nothing the phase wants dead lives in the scene.
+#   - Later: only when no way ahead is one we can see happen, and nothing the phase wants dead lives in the scene, or the
+#     phase has counted as many fallen as it counts.
 #   Of several ways the one nearest the quest's end is taken, never one that leads back.
 # HYPOTHESIS: an end phase (dwFlags 4) is over when all its sets shown to the player (eIndicatorType 2) that we can
 # judge have had their events; with none such, when any other set has.
@@ -1088,7 +1089,7 @@ class Side extends "res://viewer/quest_runner.gd":
 				if not (cs.get("ptLink", []) as Array).is_empty() and _leads_ahead(cs) and _judged(cs) \
 						and not cs.arCallbacks.any(func(cb): return _type(cb) == 36):
 					return   # there is a way the player can take himself
-			if _something_lives():
+			if not _counted_out() and _something_lives():
 				return
 			# (the ambush of 1903544 was told as over while its foes were being read)
 			if groups_at > 0 and Time.get_ticks_msec() - groups_at < Rules.num("quests.side_spawn_wait", 40.0) * 1000.0:
@@ -1109,6 +1110,22 @@ class Side extends "res://viewer/quest_runner.gd":
 
 	func _leads_ahead(cs: Dictionary) -> bool:
 		return cs.get("ptLink", []).any(func(l): return int(_ends.get(int(l.dwDestinationPhaseUID), 1 << 20)) < int(_ends.get(current, 1 << 20)))
+
+	# Whether the phase counted the fallen of its group as far as it counts: in sets that lead nowhere, for the script (2532343
+	# phase 164: 20, 35 and 80, while one of its spawners puts out foes without end). OURS: its message comes then, whoever
+	# still lives; the phase after asks for the fall of those.
+	func _counted_out() -> bool:
+		var counted := false
+		for cs in phases[current].get("arCallbackSets", []):
+			if not (cs.get("ptLink", []) as Array).is_empty():
+				continue
+			for cb in cs.get("arCallbacks", []):
+				if _type(cb) != 0 or int(cb.get("nNeeded", 1)) < 2 or not _filters(cb.tScriptMessageMap).any(func(pf): return pf.has("gbidActorGroup")):
+					continue
+				if not _had(cb):
+					return false
+				counted = true
+		return counted
 
 	# Whether something the phase wants dead (events 0, 45 and 46) lives in the scene.
 	func _something_lives() -> bool:
