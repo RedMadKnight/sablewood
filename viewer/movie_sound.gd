@@ -13,10 +13,10 @@ extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
 const GameText = preload("res://viewer/game_text.gd")
+const Pool = preload("res://viewer/pool.gd")
 
 
-## Worker: {"lines": [[from (s), to (s), words]], "ogg", "bank"}; the sound is mixed from the moment of begin_mix() by a thread of its own, for a film of minutes takes
-## seconds.
+## Worker: {"lines": [[from (s), to (s), words]], "movie", "mix"}; the sound is mixed by a task of its own, for a film of minutes takes seconds.
 static func read(storage, movie: int) -> Dictionary:
 	var out := {"lines": [], "movie": movie}
 	var r = JSON.parse_string(storage.record_json(movie)) if movie > 0 else null
@@ -32,13 +32,15 @@ static func read(storage, movie: int) -> Dictionary:
 			print("movie: %d has no sound here: bank %d, %s" % [movie, bank, storage.get_error()])
 		else:
 			var mix := Mix.new()
-			mix.task = WorkerThreadPool.add_task(mix.run.bind(storage, ogg, movie))
+			mix.work = mix.run.bind(storage, ogg, movie)
+			mix.start.call_deferred()      # (tasks are added on the main thread: pool.gd)
 			out["mix"] = mix
 	return out
 
 
 # The sound being mixed.
 class Mix extends RefCounted:
+	var work := Callable()                 # not begun yet
 	var task := -1
 	var stream: AudioStreamWAV = null      # when it is done, and went well
 	func run(storage, ogg: PackedByteArray, movie: int) -> void:
@@ -54,14 +56,19 @@ class Mix extends RefCounted:
 		w.data = got.data
 		stream = w
 		print("movie: %d sound %.1f s of %d channels, mixed in %d ms" % [movie, w.get_length(), int(got.channels), Time.get_ticks_msec() - t0])
+	func start() -> void:
+		if work.is_valid():
+			task = Pool.add(work, "a film's sound")
+			work = Callable()
 	func done() -> bool:
-		if task >= 0 and WorkerThreadPool.is_task_completed(task):
-			WorkerThreadPool.wait_for_task_completion(task)
-			task = -1
+		start()
+		if task >= 0 and Pool.ended(task):
+			wait()
 		return task < 0
 	func wait() -> void:
+		start()
 		if task >= 0:
-			WorkerThreadPool.wait_for_task_completion(task)
+			Pool.take(task)
 			task = -1
 
 

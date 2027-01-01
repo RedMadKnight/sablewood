@@ -816,6 +816,8 @@ class NoTexts:
 	func toc_entries(g: int) -> Array: return of.toc_entries(g)
 	func texts(_id: int) -> Dictionary: return {}
 	func record_json(id: int) -> String: return of.record_json(id)
+	func sno_info(id: int) -> Dictionary: return of.sno_info(id)
+	func balance_row_json(name: String) -> String: return of.balance_row_json(name)
 
 
 # Every power with an event, worn alone: its event (made up, with all it asks for) must start its lines, another
@@ -829,7 +831,7 @@ func _powers_last(c: Combat, st, arena: Arena, hero: Hero, use: Dictionary, mons
 	# a game installed without English texts: no file, its language given back, the rest goes on
 	var none := NoTexts.new()
 	none.of = st.storage
-	_say(Lines.path(none, "plpl") == "" and none.asked == ["enus", "plpl"] and Lines.lines(none).is_empty() and Lines.worn(Lines.lines(none), [{"powers": from.keys()}]).is_empty(),
+	_say(Lines.path(none, "plpl") == "" and not none.asked.is_empty() and none.asked.size() % 2 == 0 and range(none.asked.size()).all(func(i): return none.asked[i] == ["enus", "plpl"][i % 2]) and Lines.lines(none).is_empty() and Lines.worn(Lines.lines(none), [{"powers": from.keys()}]).is_empty(),
 		"without English texts nothing is given by the powers, and the language is as it was: %s" % [none.asked])
 	var by := {}
 	var wrong := []
