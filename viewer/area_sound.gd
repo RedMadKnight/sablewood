@@ -526,7 +526,7 @@ func surface_at(p: Vector3) -> int:
 
 
 # The weather of the inside the point is in (the snoname of the smallest MarkerWeatherVolumeData
-# volume there), or -1: for the scene's weather, which now snows indoors.
+# volume there), or -1: the area's own (prologue.gd _weather_place).
 func weather_at(p: Vector3) -> int:
 	for v in volumes_at(p):
 		if int(v.weather) > 0:

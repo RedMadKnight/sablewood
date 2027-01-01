@@ -1468,6 +1468,18 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 			particles.push_back(e);
 		}
 		d["particles"] = particles;
+		Array crowds;
+		for (auto &p : sc.crowds) {
+			Dictionary e;
+			e["crowd"] = p.crowd;
+			e["effect_group"] = p.effect_group;
+			e["position"] = Vector3(p.position[0], p.position[1], p.position[2]);
+			e["rotation"] = Quaternion(p.rotation[0], p.rotation[1], p.rotation[2], p.rotation[3]);
+			e["scale"] = p.scale;
+			e["condition"] = p.condition;
+			crowds.push_back(e);
+		}
+		d["crowds"] = crowds;
 		d["effect_groups"] = int64_t(sc.effect_groups);
 	} catch (const std::exception &e) {
 		error_ = S(e.what());

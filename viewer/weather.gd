@@ -6,6 +6,7 @@ extends RefCounted
 # Read from the record (a field the weather leaves out comes from its snoParentWeather, up the chain):
 #   tParamsNotRaining.hOptionalWeatherStateParamsFields: fIsFogged, pathFogColor (RGBA 0-255),
 #     pathFogStart (m), pathFogExponent (per m), pathFogMaxOpacity, pathHeightFogStart (m);
+#   tParamsWhenRaining: the same fields for when it rains or snows as hard as it can; between, by pathWeatherIntensity (read);
 #   hOptionalWeatherFields: fSunEnabled, flSunAzimuth, flSunAltitude (degrees), pathSunColor,
 #     pathSunIntensity, pathHeroPointColor, pathHeroPointIntensity.
 # A path is a curve of (tTime, tValueMin) nodes over the time of day, 0 = midnight.
@@ -146,6 +147,11 @@ static func _fill(child: Dictionary, parent: Dictionary) -> Dictionary:
 	for k in parent:
 		if not out.has(k) or out[k] == null:
 			out[k] = parent[k]
+		elif k == "ptRainSplashSurfaceParticles" and out[k] is Array and parent[k] is Array and (out[k] as Array).size() == (parent[k] as Array).size():
+			var each := []      # (three of them, empty where the weather says nothing)
+			for i in (out[k] as Array).size():
+				each.append(_fill(out[k][i], parent[k][i]) if out[k][i] is Dictionary and parent[k][i] is Dictionary else out[k][i])
+			out[k] = each
 		elif out[k] is Dictionary and parent[k] is Dictionary and not (out[k] as Dictionary).has("ptArrayNodes"):
 			out[k] = _fill(out[k], parent[k])
 	return out
@@ -158,7 +164,19 @@ static func read(p_storage, sno: int, tod := -1.0) -> Dictionary:
 		return {}   # two unnamed weathers in IGC_POP_Main do not read
 	var st: Dictionary = r.get("tParamsNotRaining", {}).get("hOptionalWeatherStateParamsFields", {})
 	var wf: Dictionary = r.get("hOptionalWeatherFields", {})
-	var w := {"fogged": int(st.get("fIsFogged", 0)) != 0, "sun": int(wf.get("fSunEnabled", 0)) != 0,
+	# What falls, and how hard. eEffectType 0: rain, 1: snow, 2 and -1: nothing. HYPOTHESIS by the names and particles of those
+	# that have each (0: weatherVFX_rain_* and the thunder, 1: weatherVFX_snow_*). pathWeatherIntensity goes by the time of day
+	# (dwFlags 4; two films' blizzards alone run by flWeatherDuration: they are read at their start). No curve: none falls.
+	# HYPOTHESIS: tParamsWhenRaining holds at the intensity 1, for snow as well, and between 0 and 1 the two are mixed. (Of the
+	# 118 weathers with rain or snow at 1, 67 fill the rainy fields fuller than the dry ones, 8 the dry ones; of the 431 that
+	# have neither it is 58 and 282.)
+	var effect := int(wf.get("eEffectType", -1))
+	var hard := clampf(float(sample(wf.get("pathWeatherIntensity"), tod, 0.0)), 0.0, 1.0) if effect == 0 or effect == 1 else 0.0
+	var share := hard if Rules.flag("weather.when_raining", true) else 0.0
+	var wet: Dictionary = r.get("tParamsWhenRaining", {}).get("hOptionalWeatherStateParamsFields", {})
+	var at := func(k: String, default = null, inner := ""):
+		return _when(st.get(k), wet.get(k), share, tod, default, inner)
+	var w := {"fogged": int((wet if share >= 0.5 and wet.has("fIsFogged") else st).get("fIsFogged", 0)) != 0, "sun": int(wf.get("fSunEnabled", 0)) != 0,
 		"azimuth": float(wf.get("flSunAzimuth", 0.0)), "altitude": float(wf.get("flSunAltitude", 45.0)), "tod": tod}
 	# a place of the sun for the shadows alone (IGC_POP_Weather_3012: 202 degrees, the sun 157: the
 	# rider's and the oak's shadows then fall into the picture). Ours: the whole sun moves there, our
@@ -169,13 +187,22 @@ static func read(p_storage, sno: int, tod := -1.0) -> Dictionary:
 	var turn = wf.get("flBlendApproachSpeed")
 	w.approach = float(turn) if turn != null and float(turn) > 0.0 else APPROACH
 	w.sky_white = _sky_is_white(p_storage, wf.get("snoSkyboxActor"))
-	var fc = sample(st.get("pathFogColor"), tod)
+	w.rain = hard if effect == 0 else 0.0
+	w.snow = hard if effect == 1 else 0.0
+	w.force_wet = wf.get("fForceWetness")      # 1: the ground is wet, 0: it is not, null: as it rains (rain.gd)
+	w.splash = [-1, -1, -1]                    # hard ground, water, soft ground
+	var ps = r.get("ptRainSplashSurfaceParticles")
+	for i in mini((ps as Array).size(), 3) if ps is Array else 0:
+		var pf = ps[i].get("hOptionalRainSplashSurfaceParticleFields") if ps[i] is Dictionary else null
+		var pt = pf.get("snoParticle") if pf is Dictionary else null
+		w.splash[i] = int(pt.get("sno", -1)) if pt is Dictionary else -1
+	var fc = at.call("pathFogColor")
 	if fc is Array and fc.size() >= 3:
 		w.fog_color = Color8(int(fc[0]), int(fc[1]), int(fc[2]))
-	w.fog_start = float(sample(st.get("pathFogStart"), tod, 0.0))
-	w.fog_exponent = float(sample(st.get("pathFogExponent"), tod, 0.0))
-	w.fog_max = float(sample(st.get("pathFogMaxOpacity"), tod, 1.0))
-	w.height_fog_start = float(sample(st.get("pathHeightFogStart"), tod, 0.0))
+	w.fog_start = float(at.call("pathFogStart", 0.0))
+	w.fog_exponent = float(at.call("pathFogExponent", 0.0))
+	w.fog_max = float(at.call("pathFogMaxOpacity", 1.0))
+	w.height_fog_start = float(at.call("pathHeightFogStart", 0.0))
 	var sc = sample(wf.get("pathSunColor"), tod)
 	if sc is Array and sc.size() >= 3:
 		w.sun_color = Color8(int(sc[0]), int(sc[1]), int(sc[2]))
@@ -194,8 +221,7 @@ static func read(p_storage, sno: int, tod := -1.0) -> Dictionary:
 			w.vfx.append(int(v.sno))
 	w.vignette = Vignette.read(r, tod, sample)
 	w.wind = Vector3.ZERO
-	var wn = st.get("pathWind")
-	var wv = sample(wn.get("tPathData") if wn is Dictionary and wn.has("tPathData") else wn, tod)
+	var wv = at.call("pathWind", null, "tPathData")
 	if wv is Array and wv.size() >= 3:
 		w.wind = Vector3(float(wv[0]), float(wv[1]), float(wv[2]))
 	if tod >= 0.0:
@@ -209,12 +235,26 @@ static func read(p_storage, sno: int, tod := -1.0) -> Dictionary:
 		# at a sun of FOG_SUN_FULL, never under NIGHT_FLOOR of its colour (the sky's own light, not
 		# read); both by the game's pictures of the prologue's village at night.
 		if w.has("fog_color"):
-			var lit := float(w.sun_intensity) * float(sample(st.get("pathFogIntensitySunFactor"), tod, 1.0)) + float(sample(st.get("pathFogIntensityBias"), tod, 0.0))
+			var lit := float(w.sun_intensity) * float(at.call("pathFogIntensitySunFactor", 1.0)) + float(at.call("pathFogIntensityBias", 0.0))
 			var f := clampf(lit / FOG_SUN_FULL, NIGHT_FLOOR, 1.0)
 			var c: Color = w.fog_color
 			w.fog_color = Color(c.r * f, c.g * f, c.b * f)
 			w.fog_light = f
 	return w
+
+
+# A field of the dry weather and of the rainy one, `share` of the way over; where one has none, the other's.
+static func _when(dry, wet, share: float, tod: float, default, inner := ""):
+	if inner != "":
+		dry = dry.get(inner) if dry is Dictionary and dry.has(inner) else dry
+		wet = wet.get(inner) if wet is Dictionary and wet.has(inner) else wet
+	if share <= 0.0:
+		return sample(dry, tod, default)
+	var b = sample(wet, tod)
+	var a = sample(dry, tod)
+	if a == null or b == null:
+		return default if a == null and b == null else (b if a == null else a)
+	return _lerp(a, b, share)
 
 
 # How a weather comes over the last one: flBlendApproachSpeed, 0.0005 to 1 (1 on 431 of the 1091 that have it, 100 on two of
@@ -319,6 +359,8 @@ static func particles(v, w: Dictionary) -> bool:
 	if not Reading.may():
 		return false
 	v.weather_particles(w.get("vfx", []), w.get("vfx_wind", w.get("wind", Vector3.ZERO)))
+	if v.get("rain") != null:
+		v.rain.lay(v, w)
 	return true
 
 

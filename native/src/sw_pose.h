@@ -5,6 +5,7 @@
 
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/classes/skeleton3d.hpp>
+#include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <godot_cpp/variant/packed_float64_array.hpp>
@@ -20,6 +21,10 @@ class SwPose : public godot::RefCounted {
 public:
 	// pairs: source bone, target bone, ...: each target bone takes the source bone's local pose.
 	void follow(godot::Skeleton3D *from, godot::Skeleton3D *to, const godot::PackedInt32Array &pairs) const;
+
+	// The arrays of a mesh's surface in the pose of `bones` (by the number the surface has for a bone: its pose with its
+	// bind), without bones of their own: the still ones of a crowd (viewer/crowds.gd).
+	godot::Array skinned_arrays(const godot::Array &surface, const godot::Array &bones) const;
 
 	// The bones (of the Skeleton3D, -1: none) the piece's particles and capsules name: four drivers
 	// for each particle, a follower for each, one for each capsule.

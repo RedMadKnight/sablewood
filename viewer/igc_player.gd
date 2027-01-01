@@ -25,6 +25,7 @@ const MoreEffects = preload("res://viewer/more_effects.gd")
 const Shakes = preload("res://viewer/shakes.gd")
 const EffectCurves = preload("res://viewer/effect_curves.gd")
 const AmbientScript = preload("res://viewer/ambient.gd")
+const Crowds = preload("res://viewer/crowds.gd")
 
 signal line(speaker: String, text: String)   # "" when a line ends
 signal finished
@@ -251,6 +252,13 @@ static func prepare(p_storage, main_id: int, p_hero_actor: int, tex: int) -> Dic
 					var pa := int(part.appearance)
 					pg.append(Game.glb_cached("s_%d_0_0_%d" % [pa, tex], func(): return p_storage.model_glb(pa, 0, 0)))
 				p.parts[app] = pg
+	# crowds (AddObject of a group 172 CrowdDefinition: the people about IGC_AQS_*'s and IGC_T3_HAP_*'s speakers)
+	p["crowds"] = {}
+	var crowd_models := {}
+	for e in p.events:
+		if e.type == "AddObject" and e.ev.get("snoname") is Dictionary and int(e.ev.snoname.get("group", -1)) == Crowds.GROUP and _sno(e.ev.snoname) > 0 and not p.crowds.has(_sno(e.ev.snoname)):
+			p.crowds[_sno(e.ev.snoname)] = Crowds.read(p_storage, _sno(e.ev.snoname), func(app: int) -> PackedByteArray:
+				return Game.glb_cached("s_%d_0_0_%d" % [app, tex], func(): return p_storage.model_glb(app, 0, 0)), crowd_models)
 	# trails, ropes, shakes, forces, and the fades and other looks of its objects (more_effects.gd)
 	p["more"] = {}
 	var who := {}      # object number -> its appearance
@@ -468,6 +476,9 @@ func start(p: Dictionary) -> void:
 	# and the actors' own) with their sprites
 	for key in (p.get("set_glbs", {}) as Dictionary):
 		_set_template(String(key))
+	_crowds_let_go()
+	for id in p.get("crowds", {}):
+		_crowds_made[id] = _crowd(p.crowds[id])
 	if view != null and view.has_method("warm_particle"):
 		for e in p.events:
 			if String(e.type) != "AddObject" or not (e.ev.get("snoname") is Dictionary):
@@ -1573,6 +1584,24 @@ func _add(e: Dictionary) -> void:
 	elif ev.get("snoname") is Dictionary and int(ev.snoname.get("group", -1)) == 47:
 		_apply_weather(prep.get("weathers", {}).get(_sno(ev.snoname), {}), String(ev.snoname.get("name", "")))
 		return
+	elif ev.get("snoname") is Dictionary and int(ev.snoname.get("group", -1)) == Crowds.GROUP:
+		if not (prep.get("crowds", {}) as Dictionary).has(_sno(ev.snoname)):      # (some name none)
+			stats.skipped += 1
+			return
+		var crowd: Node3D = _crowds_made.get(_sno(ev.snoname))
+		_crowds_made.erase(_sno(ev.snoname))
+		if crowd == null:      # (a second time in the film)
+			crowd = _crowd(prep.get("crowds", {}).get(_sno(ev.snoname), {}))
+		crowd.transform = attach_xf * Transform3D(Basis.from_scale(Vector3.ONE * float(ev.get("flScale", 1.0))), Vector3.ZERO)
+		attach.add_child(crowd)
+		print("igc: %.1f s %s: %d bodies of %d kinds, %d left out, %d not made" % [t, crowd.name, crowd.bodies, crowd.kinds.size(), crowd.left_out, crowd.not_made])
+		o.node = crowd
+		o.root = crowd
+		o.owned = true
+		objects[id] = o
+		stats["crowds"] = int(stats.get("crowds", 0)) + 1
+		stats["people of crowds"] = int(stats.get("people of crowds", 0)) + crowd.bodies
+		return
 	elif ev.get("snoname") is Dictionary and int(ev.snoname.get("group", -1)) == 24 and prep.sets.has(_sno(ev.snoname)):
 		o.node = _scenery(prep.sets[_sno(ev.snoname)], attach_xf)
 		_unlit_wanted(o.node)
@@ -1671,6 +1700,22 @@ static func _see_through(n: Node, alpha: float) -> void:
 				c.albedo_color.a = alpha
 				c.cull_mode = BaseMaterial3D.CULL_DISABLED
 				mi.set_surface_override_material(i, c)
+
+
+# The crowds of the film (crowds.gd), made while it loads: one is some hundred nodes for each of its kinds.
+var _crowds_made := {}      # crowd -> its node, until its shot adds it
+func _crowd(data: Dictionary) -> Node3D:
+	return Crowds.build(data, func(s: Node3D):
+		Game.share_textures(s)
+		_cut_outs(s)
+		_unlit_wanted(s))
+
+
+func _crowds_let_go() -> void:
+	for c in _crowds_made.values():
+		if is_instance_valid(c):
+			(c as Node).free()
+	_crowds_made = {}
 
 
 # One model of a marker set, read once ("appearance:look").
@@ -2180,6 +2225,7 @@ func release() -> Array:
 			if is_instance_valid(m):
 				(m as Node).free()
 	_part_models.clear()
+	_crowds_let_go()
 	if view != null and is_instance_valid(view) and view.has_method("forget_particles"):
 		view.forget_particles(_warmed)
 	_warmed = []
