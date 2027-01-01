@@ -315,7 +315,7 @@ class Side extends "res://viewer/quest_runner.gd":
 	const REACHES := [52, 60]
 	# what _matches can judge; a filter of another kind lets nothing through
 	const JUDGED := ["AllowAny", "Item", "Player", "Self", "MarkerHandle", "LevelArea", "World", "Conversation", "Actor",
-		"MonsterFamilyArchetypeRarity", "ActorGroup", "EffectGroup", "String", "Quest", "GameTime", "TimeInterval", "FloatRangeEntered"]
+		"MonsterFamilyArchetypeRarity", "ActorGroup", "EffectGroup", "String", "Quest", "GameTime", "TimeInterval", "FloatRangeEntered", "MonsterRarity"]
 	const LINKED := "LinkedMarkerInGroup"
 	const INSIDE := "FloatRangeInside"
 	const PRE := "ScriptEventParam"
@@ -408,6 +408,7 @@ class Side extends "res://viewer/quest_runner.gd":
 			owner_node._done(self)
 			return
 		current = uid
+		_ask_anew(uid)
 		counts.clear()
 		_in_phase = 0.0
 		_sent = false
@@ -416,6 +417,8 @@ class Side extends "res://viewer/quest_runner.gd":
 		var h := header()
 		print("side quest: %d phase %d \"%s\"" % [quest_id, uid, h])
 		owner_node.phase_changed.emit(quest_id, uid, h)
+		if int(phases[uid].get("dwFlags", 0)) & COUNTS_DOWN and int(_ends.get(uid, 99)) == 1:
+			(func(): if is_instance_valid(main) and main.current >= 0: main.small_counts_down(quest_id)).call_deferred()
 		_post(74, {})
 		# where the hero is already (the events tell only of a change): his world and his level areas
 		if current == uid and int(main.world) > 0:
@@ -554,6 +557,9 @@ class Side extends "res://viewer/quest_runner.gd":
 					return false
 			elif not (k in JUDGED):
 				return false
+			elif k == "MonsterRarity":
+				if type != 0:
+					return false   # (only the fallen one's rank is told)
 			elif k == "MarkerHandle":
 				if type == 0 and not markers.has(_marker_of(cb)):
 					return false   # (the kill names the marker that placed the dead, quest_runner.gd _placed_by)

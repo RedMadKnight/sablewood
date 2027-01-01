@@ -166,6 +166,8 @@ func _ready() -> void:
 				bot.films = float(a.trim_prefix("--bot-films="))
 			elif a == "--bot-mortal":
 				bot.mortal = true
+			elif a.begins_with("--bot-takes="):
+				bot.takes = Array(a.trim_prefix("--bot-takes=").split(",", false)).map(func(q): return int(q))
 			elif a.begins_with("--bot-quests="):
 				bot.leave_after = int(a.trim_prefix("--bot-quests="))
 		elif a.begins_with("--igc="):
@@ -429,6 +431,9 @@ static func _read_plan(id: int, in_world := -1, entrance := 0) -> Dictionary:
 	if not (q is Dictionary) or q.get("__type", "") != "QuestDefinition":
 		return {"error": "SNO %d is not a quest (%s)" % [id, Game.storage.get_error()]}
 	var p := {"quest": id, "record": q, "world": _sno(q.get("snoWorldStartLocation")), "level_area": _sno(q.get("snoLevelArea"))}
+	# (one that names no world is played in the one it was taken in: 1082338, Kyovashad)
+	if int(p.world) <= 0 and in_world > 0:
+		p.world = in_world
 	var v: Array = q.get("vecStartLocation", [0, 0, 0])
 	p.start = Vector3(v[0], v[1], v[2])
 	var h: Dictionary = q.get("tMarkerHandleStartLocation", {})
@@ -2628,6 +2633,10 @@ func _run_quest(first := false) -> void:
 		(plan.markers as Dictionary).merge(_zone_marks)
 	if population != null and is_instance_valid(population):
 		population._zones_met.clear()     # a new quest: other layers' conditions may hold now
+	if side_play == null:
+		side_play = preload("res://viewer/side_play.gd").new()
+		side_play.play = self
+		add_child(side_play)
 	runner = QuestRunner.new()
 	runner.heard = heard_before
 	runner.book = book_before
@@ -2655,6 +2664,9 @@ func _run_quest(first := false) -> void:
 	runner.areas_now = _areas_in.duplicate()
 	runner.tile_end = tiles.get("end", Vector3.INF)
 	runner.tile_areas = null if tiles.is_empty() else (tiles.get("areas", []) as Array).map(func(a): return int(a.level_area))
+	runner.offers = side_play
+	if hud != null:
+		hud.side_play = side_play
 	runner.area_ground = _area_ground
 	runner.area_way = _area_way
 	runner.areas_watched = view.get("area_sound") != null and is_instance_valid(view.area_sound)
@@ -2801,6 +2813,7 @@ func _run_quest(first := false) -> void:
 		runner.side = load("res://viewer/side_quests.gd").new()
 		runner.add_child(runner.side)
 		runner.side.attach(runner)
+		_read_smalls()
 		_world_stands()
 	if not first:
 		Game.storage.set_quest_progress(_progress(-1))
@@ -3469,6 +3482,8 @@ func _progress(phase: int) -> Dictionary:
 	d[quest] = [2, phase]
 	if runner != null and runner.current == phase and runner.quest_id == quest and not runner.counts.is_empty():
 		d[quest] = [2, phase, runner.counts.duplicate()]
+	if side_play != null:
+		d.merge(side_play.progress())
 	d.merge(Chains.states(done_quests, quest))
 	if _is_public(_land):
 		d["public"] = true
@@ -3479,12 +3494,65 @@ func _progress(phase: int) -> Dictionary:
 		for id in fell[ms]:
 			had[int(id)] = 1
 		d[int(ms)] = [0, -1, had]
+	# W3v: the server's props in the set of a small quest this one shows beside it (event 41) stand while that one goes; OURS: its
+	# bodies without a picture do not stand at all (no record says when the script takes them away, and the last of the foes of
+	# 1575887 stood behind them, out of the hero's reach)
+	for small in _smalls.get(quest, {}):
+		var goes := _small_goes(int(small), phase)
+		for of in _smalls[quest][small]:
+			for id in (of[2] if goes else [of[1]] + (of[2] as Array)):
+				if not d.has(int(of[0])):
+					d[int(of[0])] = [0, -1, {}]
+				d[int(of[0])][2][int(id)] = 1
 	for ms in lifted:   # W3p: the barriers that went, as the fallen
 		if not d.has(ms):
 			d[ms] = [0, -1, {}]
 		for id in lifted[ms]:
 			d[ms][2][id] = 1
 	return d
+
+
+# W3v: the small quests a quest waits for by event 41, with the markers of them in sets of their own: quest -> {small: [[set,
+# marker, [the markers of bodies without a picture there]], ...]}. Read once for a quest and kept on the disk.
+var _smalls := {}
+func _read_smalls() -> void:
+	var its := int(quest)
+	if _smalls.has(its) or runner == null:
+		return
+	_smalls[its] = {}
+	var ids := {}
+	for uid in runner.phases:
+		for id in runner.smalls_of(int(uid)):
+			ids[id] = true
+	if ids.is_empty():
+		return
+	Game.run_soon(self, func():
+			return Game.kept_as("small_sets_%d" % its, "2", func():
+				var got := {}
+				for id in ids:
+					for ms in Game.storage.prefabs_naming(int(id)):
+						var rec = JSON.parse_string(Game.storage.record_json(int(ms)))
+						var bare := []
+						var its_mark := -1
+						for m in (rec.get("tMarkerSet", []) if rec is Dictionary else []):
+							var who = m.get("snoname") if m is Dictionary else null
+							if who is Dictionary and int(who.get("sno", -1)) == int(id):
+								its_mark = int(m.get("nID", -1))
+							elif who is Dictionary and ["Collision", "Collider", "Blocker"].any(func(w): return String(who.get("name", "")).contains(w)):
+								bare.append(int(m.get("nID", -1)))
+						if its_mark >= 0:
+							got.get_or_add(int(id), []).append([int(ms), its_mark, bare])
+				return {"sets": got}).sets,
+		func(got):
+			_smalls[its] = got
+			if not (got as Dictionary).is_empty():
+				print("prologue: quest %d: its small quests stand in sets of their own: %s" % [its, got])
+			if not (got as Dictionary).is_empty() and int(quest) == its and runner != null and is_instance_valid(runner) and runner.current >= 0:
+				_on_counted(runner.current))
+
+
+func _small_goes(small: int, phase: int) -> bool:
+	return runner != null and is_instance_valid(runner) and small in runner.smalls_of(phase) and not Ledger.is_completed(runner.book, small)
 
 
 # The subzone the hero is in: whether the game is a private or a public one goes by it (game_kind.gd).
@@ -3496,7 +3564,7 @@ func _is_public(zone: int) -> bool:
 		return false
 	# (a stronghold's quest is not one of the campaign's: the book has it)
 	var won := GameKind.strongholds_of(runner.book.get("done", [])) if runner != null and is_instance_valid(runner) and runner.book.get("done") is Array else []
-	var key := [zone, quest, done_quests.size(), won.size(), Rules.flag("quests.strongholds_won", true), Rules.flag("quests.public_game", true)]
+	var key := [zone, quest, done_quests.size(), won.size(), Rules.flag("quests.strongholds_won", false), Rules.flag("quests.public_game", true)]
 	if not _land_told.has(key):
 		if _land_told.size() > 64:
 			_land_told = {}
@@ -3608,26 +3676,47 @@ func _zone_layers(zone: String) -> void:
 			if c > 0 and st.condition_holds(c):
 				ids.append(int(x.id))
 		ids = ids.filter(func(i): return i > 0 and not (i in have) and not SKIP_LAYERS.any(func(s): return String(st.sno_info(i).get("name", "")).contains(s)))
-		var mk := {}
-		if not ids.is_empty():
-			for m in st.marker_sets_layout(PackedInt32Array(ids)).get("markers", []):
-				var key := "%d:%d" % [int(m.layer), int(m.id)]
-				if not mk.has(key):
-					mk[key] = TriggerShape.put({"position": m.position, "sno": int(m.sno), "name": String(st.sno_info(int(m.sno)).get("name", ""))},
-						TriggerShape.of_layout(m), m.rotation)
-		return [ids, mk],
-		func(r):
-			if view != of or not is_instance_valid(view) or not tiles.is_empty() or (r[0] as Array).is_empty():
-				return
-			print("prologue: the hero comes into %s: %d layers of it are put down: %s" % [zone, (r[0] as Array).size(), str(r[0])])
-			if _zone_marks_of != view.get_instance_id():
-				_zone_marks_of = view.get_instance_id()
-				_zone_marks = {}
-			_zone_marks.merge(r[1])
-			if runner != null and is_instance_valid(runner):
-				(runner.markers as Dictionary).merge(r[1])
-				runner._loaded_sets()
-			view.add_layers(r[0]))
+		return [ids, _marks_of_sets(st, ids)],
+		func(r): _lay_sets(of, "the hero comes into %s: %d layers of it are put down" % [zone, (r[0] as Array).size()], r))
+
+
+# Worker: the markers of these sets by "set:id", as a plan has them.
+static func _marks_of_sets(st, ids: Array) -> Dictionary:
+	var mk := {}
+	if not ids.is_empty():
+		for m in st.marker_sets_layout(PackedInt32Array(ids)).get("markers", []):
+			var key := "%d:%d" % [int(m.layer), int(m.id)]
+			if not mk.has(key):
+				mk[key] = TriggerShape.put({"position": m.position, "sno": int(m.sno), "name": String(st.sno_info(int(m.sno)).get("name", ""))},
+					TriggerShape.of_layout(m), m.rotation)
+	return mk
+
+
+# [sets, their markers] are put down in the world that stands (`of`: the view they were read for).
+func _lay_sets(of, why: String, r: Array) -> void:
+	if view != of or not is_instance_valid(view) or not tiles.is_empty() or (r[0] as Array).is_empty():
+		return
+	print("prologue: %s: %s" % [why, str(r[0])])
+	if _zone_marks_of != view.get_instance_id():
+		_zone_marks_of = view.get_instance_id()
+		_zone_marks = {}
+	_zone_marks.merge(r[1])
+	if runner != null and is_instance_valid(runner):
+		(runner.markers as Dictionary).merge(r[1])
+		runner._loaded_sets()
+	view.add_layers(r[0])
+
+
+## The sets with the givers of quests that can be taken now, where the hero is.
+func lay_offers(sets: Array) -> void:
+	if not tiles.is_empty() or view == null or not is_instance_valid(view) or int(view.auto_world) <= 0:
+		return
+	var of = view
+	var have := Array(view.layer_sets)
+	var ids := sets.filter(func(i): return not (i in have))
+	if not ids.is_empty():
+		Game.run_soon(self, func(): return [ids, _marks_of_sets(Game.storage, ids)],
+			func(r): _lay_sets(of, "%d sets with quests to take are put down" % (r[0] as Array).size(), r))
 
 
 var _film_ended := 0       # msec, the last cutscene's end
@@ -3671,6 +3760,8 @@ func _ground_awaited() -> void:
 # Once for each: the world he was on his way into as it ended runs the ended quest once more, and that tells its end again
 # (521683 ended before the cave stood: 553247 was passed over whole).
 var _following := -1         # the quest whose next one is being read
+var set_aside := -1          # the campaign's quest that waits while another is played (side_play.gd): it goes on when that one is over
+var side_play = null         # side_play.gd
 func _next_quest(again := false) -> void:
 	if not again and _following == int(quest):
 		return
@@ -3680,16 +3771,24 @@ func _next_quest(again := false) -> void:
 		_by_film = _film_ended > 0 and Time.get_ticks_msec() - _film_ended < Rules.num("quests.film_moves_within", 5.0) * 1000.0
 	var from := int(quest)
 	var done := done_quests.duplicate()
+	var back := set_aside if set_aside != from and not (set_aside in done) else -1
 	if not Game.run(func():
-			var next: int = Chains.next(Chains.read(Game.storage), done, from)
+			var next: int = back if back > 0 else Chains.next(Chains.read(Game.storage), done, from)
 			return _read_plan(next) if next > 0 else {},
 		func(p: Dictionary):
 			if p.is_empty():
 				print("prologue: the campaign is done (%d quests)" % done_quests.size())
 				return
-			print("prologue: quest %d done; next in the chain: %d" % [from, int(p.get("quest", -1))])
+			print("prologue: quest %d done; %s: %d" % [from, "the one set aside" if back > 0 else "next in the chain", int(p.get("quest", -1))])
+			set_aside = -1
 			_continue_with(p)):
 		Game.ask_again(self, _next_quest.bind(true))
+
+
+## Another quest the hero has taken is the one in play (side_play.gd): the one in play waits in his book as it stands.
+func play_instead(p: Dictionary) -> void:
+	_by_film = false
+	_continue_with(p)
 
 
 func _continue_with(p: Dictionary) -> void:
@@ -3908,6 +4007,8 @@ func to_save() -> Dictionary:
 		"world": int(plan.get("world", -1)), "level_area": int(plan.get("level_area", -1)), "subzone": int(plan.get("subzone", -1))}
 	if not lifted.is_empty():
 		d["lifted"] = lifted.duplicate(true)
+	if set_aside > 0:
+		d["set_aside"] = set_aside
 	if world_from != Vector3.INF and world_to != Vector3.INF:
 		d["area_from"] = [world_from.x, world_from.y, world_from.z]
 		d["area_to"] = [world_to.x, world_to.y, world_to.z]
@@ -3936,6 +4037,7 @@ func from_save(d: Dictionary) -> void:
 	_following = -1
 	quest = int(d.get("quest", quest))
 	lifted = lifted_from(d.get("lifted"))
+	set_aside = int(d.get("set_aside", -1) if d.get("set_aside") != null else -1)
 	done_quests = []
 	played_igcs = []
 	for q in (d.get("done_quests") if d.get("done_quests") is Array else []):
@@ -4227,12 +4329,20 @@ func _on_encounter_wanted(small: int, at: Vector3, done: Callable) -> void:
 		return
 	# (asked every 0.3 s it came minutes late beside the reading of the world: Astaroth, 549187)
 	var stand: Array = Array(view.layer_sets) if tiles.is_empty() else []
+	var in_world := int(view.auto_world)
 	Game.run_soon(self, func():
 			# a layer of this world holds that set as a prefab: there it stands, turned and changed as its marker has it (the
 			# demons on the roofs, 1024174 in 1193924, "Caldeum_Escort_Roof_Demons": at the goal's marker, 55 m off, they came
 			# out on a roof nobody gets to)
 			var sets := Array(Game.storage.prefabs_naming(small))
 			var held: Dictionary = Game.storage.layers_naming(PackedInt64Array(sets)) if not stand.is_empty() and not sets.is_empty() and Game.storage.has_method("layers_naming") else {}
+			# (layers_naming looks at those of a quest's label alone: "(CMP_...)". The stronghold's private layer 1587899 holds both
+			# small quests of Kichuk, and a second camp of 1572533 was put down 40 m beside the first)
+			for l in (stand if not sets.is_empty() else []):
+				if not held.values().any(func(ls): return int(l) in ls):
+					for x in Game.storage.links(int(l)):
+						if int(x.sno) in sets:
+							held[int(x.sno)] = Array(held.get(int(x.sno), [])) + [int(l)]
 			for ms in sets:
 				for l in held.get(int(ms), []):
 					if int(l) in stand:
@@ -4240,6 +4350,19 @@ func _on_encounter_wanted(small: int, at: Vector3, done: Callable) -> void:
 						Gates.collect(Game.storage, int(l), Transform3D.IDENTITY, of)
 						if (of.markers as Dictionary).values().any(func(m): return int(m.sno) == small):
 							return [int(l), of.markers, null]
+			# or a layer of this world that no subzone lists and that stands now by its own condition (1667659, "Naha_CMP_Kichuk
+			# (CMP_BossFight)"): it is put down
+			if not stand.is_empty() and in_world > 0:
+				for ms in sets:
+					for l in held.get(int(ms), []):
+						var name := String(Game.storage.sno_info(int(l)).get("name", ""))
+						var lr = JSON.parse_string(Game.storage.record_json(int(l)))
+						if not (lr is Dictionary) or _sno(lr.get("snoCampaignEnableCondition")) <= 0 or not Game.storage.condition_holds(_sno(lr.snoCampaignEnableCondition)) \
+								or _zone_world(name.substr(0, maxi(name.find(" ("), 0))) != in_world:
+							continue
+						var its := Gates.blank()
+						Gates.collect(Game.storage, int(l), Transform3D.IDENTITY, its)
+						return [int(l), its.markers, null, true]
 			for ms in sets:
 				var d := Gates.blank()
 				Gates.collect(Game.storage, int(ms), Transform3D.IDENTITY, d, {}, {}, 1)
@@ -4254,6 +4377,8 @@ func _on_encounter_wanted(small: int, at: Vector3, done: Callable) -> void:
 				return
 			if r[2] == null:
 				_encounters.append([int(r[0]), Transform3D.IDENTITY])      # (its spawners are asked for there)
+				if r.size() > 3:
+					_lay_sets(view, "a layer that holds the small quest %d is put down" % small, [[int(r[0])], r[1]])
 				(runner.markers as Dictionary).merge(r[1])
 				print("prologue: small quest %d stands in layer %d of this world" % [small, int(r[0])])
 				done.call()
@@ -4938,6 +5063,7 @@ func _open_way_out() -> void:
 # The conditions of the world that ask for the hero's level, his bag, his achievements and the like, which the core cannot tell (play_facts.gd):
 # read once on the worker, in parts, and judged there each FACTS_EACH s (ours) and after each phase, when the facts are others.
 const PlayFacts = preload("res://viewer/play_facts.gd")
+const Ledger = preload("res://viewer/quest_ledger.gd")
 const FACTS_EACH := 2.0
 const FACTS_PART_MS := 60      # of the worker's time at once (ours)
 var _facts_open := PackedInt32Array()

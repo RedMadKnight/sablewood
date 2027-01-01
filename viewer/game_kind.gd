@@ -93,9 +93,9 @@ static func public(zone: int, done: Array, quest := -1) -> bool:
 		if steps.is_empty():
 			continue
 		var is_over: bool = over.call(c)
-		# OURS: no quest of a stronghold can be played yet, and its walls shut roads (Kichuk's the one from Nahantu to Hawezar)
-		if not is_over and int(all[c].type) == STRONGHOLD:
-			is_over = Rules.flag("quests.strongholds_won", true)
+		# A stronghold not played yet shuts roads (Kichuk's the one from Nahantu to Hawezar). OURS: by the rule all count as won, but the one being played.
+		if not is_over and int(all[c].type) == STRONGHOLD and not (quest in steps):
+			is_over = Rules.flag("quests.strongholds_won", false)
 		if is_over and zone in all[c].get("frees", []):
 			let_go.append(c)
 		if (is_over or int(all[c].type) == STRONGHOLD or (all[c].after as Array).all(over)):

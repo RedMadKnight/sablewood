@@ -240,11 +240,15 @@ func _kichuk() -> void:
 	var town: int = Kind.zones.keys().filter(func(a): return a > 0 and Kind.zones[a] == [zone])[0]
 	var z = JSON.parse_string(st.record_json(zone))
 	var sets: Array = z.arWorldMarkerSets.map(func(w): return Chains._sno(w.snoMarkerSet))
-	for won in [false, true]:
-		Rules.for_now("quests.strongholds_won", won)
+	# (the last one: the rule is off, and its quest has been played to its end)
+	var steps: Array = Chains._chains.values().filter(func(c): return int(c.type) == Kind.STRONGHOLD and int(c.zone) == zone)[0].steps
+	for how in ["shut until then", "open by the rule", "shut again", "open once its quest is done"]:
+		var won: bool = how.begins_with("open")
+		Rules.for_now("quests.strongholds_won", how == "open by the rule")
+		play.done_quests = _before(1478625) + (steps if how.ends_with("done") else [])
 		play._land_now(69068, [town])
 		st.set_quest_progress(play._progress(0))
-		if not won:
+		if how == "shut until then":
 			st.nav_build(near, PackedInt32Array(sets))
 		else:
 			ok(st.nav_stale(), "the walk grid is told that it is out of date")
@@ -255,5 +259,5 @@ func _kichuk() -> void:
 		if a == null or b == null:
 			continue
 		var w: Dictionary = Way.search(st, a, b, 0.0, true, 400000)
-		ok(bool(w.reached) == won, "the road through Kichuk is %s with all its layers (%d steps)" % ["open once it counts as won" if won else "shut until then", w.path.size()])
+		ok(bool(w.reached) == won, "the road through Kichuk is %s with all its layers (%d steps)" % [how, w.path.size()])
 	ended += 1

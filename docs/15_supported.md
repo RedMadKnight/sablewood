@@ -13,6 +13,8 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | World streamed round the hero: terrain, water, props, lights, weather, day and night | partly | some skies, reflection probes, volumes of fog and weather |
 | Dungeons put together from their tiles | works | some places have no way through |
 | Quests: phases, events, markers, led persons, doors, rewards | partly | see "Quests played through" below |
+| Side quests: when one may be taken, by what, the giver's sign, tracking, giving up, the journal | partly | one goes on at a time; offers by events 23, 28, 36 and 49; 101 that only the server's script begins; the journal not yet seen in a window |
+| Strongholds: taken by playing their quest, their people and roads afterwards | partly | 4 of 22 played to their end by the bot; the others not tried |
 | Cutscenes in the engine, and films | partly | some actors, cloths and effects of them |
 | Talks: voices, gestures, choices, lines said on the way | partly | lips do not move; the ear's place is a guess |
 | Hero: walking, evading, mounts, attacks and skills of the classes | partly | some skills and upgrades |

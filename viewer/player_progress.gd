@@ -42,6 +42,7 @@ var profile: UiProfile = null
 var wheel: UiWheel = null
 var renown := Renown.new()
 var regions: UiRenown = null
+var journal = null              # ui_journal.gd
 var _renown_waits := []           # deeds told before its records were read: [what, facts]
 var _fogs := {}                   # level area -> its fog of war
 var _emote_left := 0.0            # s till the hero stands again as he did
@@ -101,6 +102,9 @@ func setup(p_play) -> void:
 	layer.add_child(regions)
 	regions.setup(Game.storage, play.hud.ui, renown)
 	regions.claimed.connect(_claimed)
+	journal = preload("res://viewer/ui_journal.gd").new()
+	layer.add_child(journal)
+	journal.setup(Game.storage, play.hud.ui, play)
 	notice = UiNotice.new()
 	layer.add_child(notice)
 	notice.setup(Game.storage, play.hud.ui)
@@ -244,7 +248,7 @@ func _hero_named() -> Dictionary:
 
 
 func _any_open() -> bool:
-	return [guide, screen, profile, wheel, regions].any(func(w): return w != null and w.is_open())
+	return [guide, screen, profile, wheel, regions, journal].any(func(w): return w != null and w.is_open())
 
 
 # ---- the collections ----
@@ -538,12 +542,13 @@ func _unhandled_input(e: InputEvent) -> void:
 		return
 	for w in [[guide, "game_guide", ready_to_show], [screen, "achievements", counting],
 			[profile, "profile", not collections.titles.is_empty()], [wheel, "social_wheel", not collections.emotes.is_empty()],
-			[regions, "renown", not renown.regions.is_empty()], [affix_list, "dungeon_affixes", not keys.here.is_empty()]]:
+			[regions, "renown", not renown.regions.is_empty()], [affix_list, "dungeon_affixes", not keys.here.is_empty()],
+			[journal, "journal", play.side_play != null and play.runner != null and is_instance_valid(play.runner)]]:
 		if w[2] and MainTabs.key_matches(e, MainTabs.key_text(w[1])):
 			if w[0].is_open():
 				w[0].close()
 			else:
-				for other in [guide, screen, profile, wheel, regions, affix_list]:
+				for other in [guide, screen, profile, wheel, regions, affix_list, journal]:
 					other.close()
 				w[0].open()
 			get_viewport().set_input_as_handled()

@@ -1112,6 +1112,40 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 		s = scene_from_records(id, e ? e->name : std::string(), r, {});
 	}
 	for (auto &x : sets) add_marker_set(s, x.first, *x.second->value, x.second->payload.get(), &done);
+	// W3v: what the game's server puts in the way (eType 4, eNavBehavior 1) in a small quest's own set, one that holds that
+	// quest's marker and is no layer: HYPOTHESIS: it stands while that small quest goes (Kichuk's caves, 1515641, are
+	// shut by three rock falls and six cubes, and the stronghold's quest sends the hero in before the small quest begins).
+	// Each stands under the condition of the quest's marker, and one without a picture (W3q) under its own too. Whether
+	// those markers stand is told by viewer/prologue.gd. Such a set is a prefab of a layer: asked as it is expanded.
+	auto by_small_quest = [&](std::vector<SceneMarker> &list) {
+		const SceneMarker *q = nullptr;
+		for (auto &m : list)
+			if (m.group == QUEST_GROUP && m.id >= 0) {
+				if (q) return;
+				q = &m;
+			}
+		auto set = q ? st.toc().by_id(q->layer) : nullptr;
+		if (!set || set->name.find('(') != std::string::npos) return;
+		const int32_t goes = condition_stands(q->layer, q->id), layer = q->layer;
+		for (auto &m : list) {
+			if (m.layer != layer || m.group != ACTOR_MARKER_GROUP || m.grouped || m.monster || m.id < 0) continue;
+			auto e = st.toc().by_id(m.sno);
+			const Value *o = nullptr;
+			try {
+				o = get(ALONE, m.sno).value.get();
+			} catch (const std::exception &) {
+			}
+			auto type = o ? o->find("eType") : nullptr;
+			auto body = type && type->as_int(-1) == 4 ? first_of(o->find("ptCollData")) : nullptr;
+			if (!e || !body || !body->find("eNavBehavior") || body->find("eNavBehavior")->as_int(0) != 1) continue;
+			m.set_condition = condition_and(m.set_condition, goes);
+			for (const char *bare : {"Collision", "Collider", "Blocker"})
+				if (e->name.find(bare) != std::string::npos) {
+					m.set_condition = condition_and(m.set_condition, condition_stands(layer, m.id));
+					break;
+				}
+		}
+	};
 	// W3g: a foe that shuts a way (the growths of the Necropolis' middle hall): its marker is linked to an invisible wall or
 	// to a climb's controller, and to the slime over the place. HYPOTHESIS: those stand while it does.
 	{
@@ -1530,6 +1564,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				SceneLayout sub;
 				add_marker_set(sub, m.sno, *set->value, set->payload.get(), &done, m.changes.get());
 				++s.nested, s.customized += sub.customized, s.customized_things += sub.customized_things;
+				by_small_quest(sub.markers);
 				if (m.changes)
 					for (auto &x : sub.markers) {   // (they reach the prefabs within, and go before those prefabs' own)
 						if (x.changes) x.changes = join_changes(*x.changes, *m.changes);
