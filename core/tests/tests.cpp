@@ -2113,6 +2113,28 @@ static void test_dungeon_rooms() {
 	add(300, 3, Role::Poi, 3), add(301, 12, Role::Poi, 3);
 	add(400, 4, Role::Entrance, 4, true);
 	need_tiles(tiles, {300, 301});
+	{   // a world that is a plan alone: its one room, and fillers round it; two rooms that meet; two that do not
+
+		auto lay = [&](std::vector<int> masks, Role role = Role::Poi) {
+			std::vector<Tile> w = tiles;
+			for (size_t k = 0; k < masks.size(); ++k) {
+				Tile t;
+				t.id = 900 + int32_t(k), t.name = "deck", t.mask = masks[k], t.role = role, t.pool = 9, t.plan = true;
+				w.push_back(t);
+			}
+			Tile f;
+			f.id = 950, f.name = "sea_FILLER", f.role = Role::Perimeter, f.pool = 10;
+			w.push_back(f);
+			Layout l = Generator(w, Params()).run(1);
+			size_t rooms = 0;
+			for (auto &q : l.placed) rooms += w[q.tile].role != Role::Perimeter;
+			return std::pair(l.ok && !l.notes.empty() && l.notes.back() == "the plan alone", rooms);
+		};
+		CHECK(lay({5}) == std::pair(true, size_t(1)));
+		CHECK(lay({1, 2}) == std::pair(true, size_t(2)));
+		CHECK(!lay({1, 4}).first);
+		CHECK(!lay({1}, Role::Entrance).first);
+	}
 	Params p;
 	p.rooms = {{300, 0, 1, 1}, {300, 0, 1, 2}, {301, 0, 8, 3}, {400, 0, 0, 4}};
 	for (uint64_t seed = 1; seed <= 8; ++seed) {

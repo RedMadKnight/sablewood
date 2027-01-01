@@ -62,7 +62,7 @@ func _answers() -> void:
 	ok(_judge("CurrentLevelArea", {"snoLevelArea": {"sno": 33}}) == true and _judge("CurrentZone", {"eZone": 3}) == false and _judge("PlayerCurrentWorld", {"snoWorld": {"sno": 8}}) == true, "where he stands")
 	ok(_judge("PostCampaignComplete") == false and _judge("PostCampaignComplete", {}, 1) == true, "the campaign is not done")
 	ok(_judge("WorldTier", op.call("eWorldTier", 4, 2)) == true and _judge("DifficultyTier", op.call("dwDifficultyTier", 3, 2)) == true, "the first tier of the world, on both scales")
-	ok(_judge("PlayerMercenaryClassUnlocked", {"eMercenaryClass": 0, "eComparisonOp": 0}, 1) == true and _judge("PartySize", op.call("nPartySize", 1, 0)) == true, "no mercenary, a party of one")
+	ok(_judge("PlayerMercenaryClassUnlocked", {"eMercenaryClass": 0, "eComparisonOp": 0}, 1, {"mercenaries": {"open": [], "hired": -1, "helper": -1}}) == true and _judge("PartySize", op.call("nPartySize", 1, 0)) == true, "no mercenary, a party of one")
 	ended += 1
 
 

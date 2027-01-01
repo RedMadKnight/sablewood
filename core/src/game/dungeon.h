@@ -62,6 +62,8 @@ struct Tile {
 	// Its pool holds this tile alone, beside the pools of many: the room this dungeon is made for (the two of
 	// CSD_Frac_GaleValley_OldMines hold the markers its quest names). Ours: such a tile is always placed.
 	bool must = false;
+	// The world's only pool is a plan laid by hand and holds this tile (dungeon_pools): the plan stands alone if it can.
+	bool plan = false;
 	// For a tile bigger than one cell: which segment of each side its exit is on (the segment
 	// with the most walkable edge, DG2); 0 for one-cell tiles.
 	std::array<int, 4> exit_seg{0, 0, 0, 0};
@@ -157,6 +159,11 @@ public:
 	// the entrance (for small dungeons whose pools have no corridor tiles). `mode` in the notes says
 	// which one gave the layout.
 	Layout run(uint64_t seed, int tries = 50) {
+		for (int k = 0; k < tries && std::any_of(t_.begin(), t_.end(), [](const Tile &t) { return t.plan; }); ++k) {
+			Layout l = plan_alone(seed * 1000 + uint64_t(k));
+			if (l.ok) return l;
+			if (std::count_if(t_.begin(), t_.end(), [](const Tile &t) { return t.plan; }) > 1 && k >= 4) break;
+		}
 		const int STEPS = 7;
 		Params steps[STEPS] = {p_, p_, p_, p_, p_, p_, p_};
 		steps[1].ordered = false;
@@ -474,6 +481,30 @@ private:
 	// meets another's and none is left. HYPOTHESIS: no field says that they belong together; the three there fit in one way
 	// alone. Of the ways they fit the one with the quest's rooms, then with the most, then by chance. A room that fits
 	// none (another make of one that stands) is left out. False when no two fit so.
+	// A plan laid by hand that is the whole world: its one room, or all its rooms where every opening meets another's.
+	Layout plan_alone(uint64_t seed) const {
+		Layout l;
+		Rng rng(seed);
+		std::vector<size_t> all;
+		for (size_t k = 0; k < t_.size(); ++k)
+			if (t_[k].plan) all.push_back(k);
+		if (all.size() == 1 && t_[all[0]].role == Role::Entrance) return l;      // (an entrance leads somewhere: the cellar 2395347)
+		if (all.size() == 1) {
+			put(l, t_, all[0], 0, 0);
+			for (auto &r : p_.rooms)
+				if (p_.must && r.tile == t_[all[0]].id) {
+					l.placed.back().variant = r.variant;
+					break;
+				}
+			surround(l, rng);
+			l.ok = true;
+		} else if (!join_rooms(l, all, rng) || size_t(std::count_if(l.placed.begin(), l.placed.end(), [&](const Placed &q) { return t_[q.tile].plan; })) < all.size()) {
+			l.ok = false;
+		}
+		l.notes.push_back("the plan alone");
+		return l;
+	}
+
 	bool join_rooms(Layout &l, const std::vector<size_t> &any, Rng &rng) const {
 		std::vector<size_t> rooms;
 		for (size_t k : any)
@@ -1688,6 +1719,25 @@ inline DungeonPools dungeon_pools(int32_t world, const std::multimap<int32_t, ta
 	for (auto &t : d.tiles)
 		t.must = fillers > 1 && t.role != Role::Perimeter && t.role != Role::Boss && in_pool[t.pool] == 1 &&
 				 (t.role != Role::Entrance || pools_of[Role::Entrance].size() > 1);
+	// HYPOTHESIS: where a world names one pool alone and that is a plan, the pools the plan names are what it was drawn from
+	// (the ship of Skovos: a deck, beside all the cave's tiles and a city's), not what stands there, but for the pool of
+	// fillers, which lies round it.
+	size_t named = 0;
+	int32_t only = 0;
+	for (auto it = range.first; it != range.second; ++it)
+		if (it->second.group == 83) ++named, only = it->second.id;
+	auto of_only = edges.equal_range(only);
+	if (named == 1 && std::any_of(of_only.first, of_only.second, [](auto &kv) { return kv.second.group == 24; })) {
+		for (auto &t : d.tiles) t.plan = t.pool == only && t.role != Role::Perimeter;
+		std::set<int32_t> with_ways, its;   // the pools with rooms or ways; those the plan names itself
+		for (auto &t : d.tiles)
+			if (t.role != Role::Perimeter) with_ways.insert(t.pool);
+		for (auto it = of_only.first; it != of_only.second; ++it)
+			if (it->second.group == 83) its.insert(it->second.id);
+		auto round_it = [&](const Tile &t) { return t.role == Role::Perimeter && its.count(t.pool) && !with_ways.count(t.pool); };
+		if (std::any_of(d.tiles.begin(), d.tiles.end(), round_it))
+			d.tiles.erase(std::remove_if(d.tiles.begin(), d.tiles.end(), [&](const Tile &t) { return t.role == Role::Perimeter && !round_it(t); }), d.tiles.end());
+	}
 	tile_sets(d.tiles, edges, tc);
 	return d;
 }

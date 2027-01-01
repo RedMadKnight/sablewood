@@ -22,6 +22,7 @@ const TriggerShape = preload("res://viewer/trigger_shape.gd")
 
 const GIZMO_PORTAL := 2
 const GIZMO_START := 20
+const NO_NAME := 0xffffffff     # dwEntranceName(ToFind) of none
 const MARKER_SET_GROUP := 24
 const ACTOR_GROUP := 1
 const Rules = preload("res://viewer/rules.gd")
@@ -247,6 +248,31 @@ static func inner_ends(ways: Dictionary, world: int) -> Dictionary:
 				if int(s.world) == world and int(s.entrance) == int(p.entrance):
 					out[int(p.entrance)] = s.position
 	return out
+
+
+## The tiles `d` (read_tiles) entered by a start with a name: `entrance`, the one his way looks for, or with no way of his own
+## (the quest goes on in that world) the one a portal that leads to it names, wherever that stands. So the ship's middle deck
+## (2246822) is entered at its start 251236, as the portal in the set 2246828 says; its only nameless one stands outside the hull.
+## The way back of our own stands where he comes in.
+static func enter_by_name(d: Dictionary, ways: Dictionary, entrance: int) -> Dictionary:
+	var want := [entrance]
+	if entrance <= 0 and (d.get("starts", []) as Array).any(func(s): return int(s.get("entrance", 0)) == PLAIN_START):
+		return d      # (the tiles say themselves where one comes in)
+	for p in ways.get("portals", []):
+		if entrance <= 0 and int(p.to) == int(d.get("world", -1)):
+			want.append(int(p.entrance))
+	for n in want:
+		if n <= 0 or n == PLAIN_START or n == NO_NAME:
+			continue
+		for s in d.get("starts", []):
+			if int(s.get("entrance", 0)) == n:
+				print("gates: world %d is entered at its start %d, %s" % [int(d.get("world", -1)), n, (s.position as Vector3).snapped(Vector3.ONE * 0.1)])
+				d["start"] = s.position
+				for g in d.get("portals", []):
+					if g.get("made", false):
+						g["position"] = s.position
+				return d
+	return d
 
 
 ## Where the portal `g` of a world of tiles (`tiles`: read_tiles) that leads into the same world comes out: the start of the

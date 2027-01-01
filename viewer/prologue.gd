@@ -4052,10 +4052,10 @@ func _on_world_wanted(w: int, entrance := 0) -> void:
 	var seed := dungeon_seed if dungeon_seed > 0 else (1 if auto else randi_range(1, 0x3fffffff))
 	print("prologue: the quest's way leads into world %d (seed %d, %d tiles long)" % [w, seed, DUNGEON_LENGTH])
 	_show_loading(true)      # from the step over the threshold: its tiles take seconds to read
-	_enter_fixed_or(w, entrance, func(): _enter_tiles(w, seed))
+	_enter_fixed_or(w, entrance, func(): _enter_tiles(w, seed, entrance))
 
 
-func _enter_tiles(w: int, seed: int) -> void:
+func _enter_tiles(w: int, seed: int, entrance := 0) -> void:
 	_read_tiles_then(w, seed, DUNGEON_LENGTH, func(d: Dictionary):
 		if not bool(d.ok) or d.start == Vector3.INF:
 			# a world of a fixed layout, or tiles without a player start: not entered
@@ -4072,7 +4072,7 @@ func _enter_tiles(w: int, seed: int) -> void:
 			return
 		came_from = {"world": int(plan.get("world", -1)), "at": hero.position, "from": world_from, "to": world_to,
 			"layers": world_layers.duplicate(), "plan": plan}
-		_swap_to_tiles(d, d.start, int(d.world)))
+		_swap_to_tiles(d, d.start, int(d.world)), null, null, entrance)
 
 
 # The quest waits for the death of an actor no layer places. The game's server puts down a prefab
@@ -4385,16 +4385,17 @@ func _put_prefab(prefab: int, at: Vector3, done: Callable, tries: int, speaker :
 # Worker: the world of tiles and its ways; `then` on the main thread. Waits for the worker.
 # `named`: the marker sets that were named when the world was first built (a save's), else those of the quest now in
 # play and of the next ones of its chain.
-func _read_tiles_then(w: int, seed: int, length: int, then: Callable, named = null, rooms = null) -> void:
+func _read_tiles_then(w: int, seed: int, length: int, then: Callable, named = null, rooms = null, entrance := 0) -> void:
 	var q := int(quest)
 	if not Game.run(func():
 			var got = Gates.read_tiles(Game.storage, w, seed, length, named if named is Array else _named_sets(q),
 				rooms if rooms is Array else Gates.rooms(Game.storage, w, _quests_ahead(q)))
 			if got is Dictionary and bool(got.get("ok", false)):
+				Gates.enter_by_name(got, _ways_known(), entrance)
 				Gates.place_sets(Game.storage, got, _quests_ahead(q).map(func(i): return JSON.parse_string(Game.storage.record_json(int(i)))))
 			_weather_learn(-1, w, q, got.get("chunks", []) if got is Dictionary else [])      # its light, with it
 			return got, then):
-		Game.ask_again(self, func(): _read_tiles_then(w, seed, length, then, named, rooms))
+		Game.ask_again(self, func(): _read_tiles_then(w, seed, length, then, named, rooms, entrance))
 
 
 # The world that stands goes; the world of tiles `d` comes with the hero at `at`. `entered`: the
@@ -4771,7 +4772,7 @@ func _world_watch(dt: float) -> void:
 		_on_world_wanted(_world_beyond(g), int(g.get("entrance_to_find", 0)))
 	elif int(came_from.world) != runner.world_ahead() and _in_the_fray():      # as with the ways of an open world
 		_way_out_armed = false
-	elif int(came_from.world) != runner.world_ahead() and (_passes_by(g.position) or g.get("made", false) and runner.goes_on_here()):
+	elif int(came_from.world) != runner.world_ahead() and (_passes_by(g.position) or g.get("made", false) and (runner.goes_on_here() or runner.world_ahead() > 0)):      # (or on the next deck)
 		pass
 	elif _way_out_armed and (int(g.world_to_choose) == Gates.WORLD_CAME_FROM or int(g.world) == int(came_from.world)):
 		_leave_by(g)
