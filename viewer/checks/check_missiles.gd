@@ -52,7 +52,8 @@ func _ready() -> void:
 	c.hero = to
 	var shot: Dictionary = c.monster(int(ids["skeleton_ranged_phys"])).attacks.filter(func(a): return not (a.missile as Dictionary).is_empty())[0]
 	var seconds: float = c.loose({"node": by}, shot, to, 10.0)
-	_say(is_equal_approx(seconds, 10.0 / Rules.num("fight.projectile_speed", 20.0)) and c.missiles.bodies().size() == 1, "one is in the air for %.2f s" % seconds)
+	var told := float(shot.missile.speed)      # (the power's own, by its formula)
+	_say(is_equal_approx(seconds, 10.0 / (told if told > 0.0 else Rules.num("fight.projectile_speed", 20.0))) and c.missiles.bodies().size() == 1, "one is in the air for %.2f s" % seconds)
 	var node: Node3D = c.missiles.bodies()[0][1]
 	c.missiles.tick(seconds * 0.5)
 	to.position = Vector3(10, 10, 0)

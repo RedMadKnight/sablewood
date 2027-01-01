@@ -78,7 +78,7 @@ func add(items: Array) -> Dictionary:
 			a["peace"] = true
 		if int(it.get("spawner", 0)) > 0:
 			a["spawner"] = int(it.spawner)   # the one at work it came out of (scenes.gd _spawn_tick)
-		for k in ["rank", "no_loot", "no_xp"]:      # what its spawner's record says of it (combat.gd placements)
+		for k in ["rank", "no_loot", "no_xp", "said_traits", "said_tags", "out_fx", "gives_too"]:      # what its spawner's record says of it (combat.gd placements)
 			if it.has(k):
 				a[k] = it[k]
 		if int(it.get("stance", 0)) > 0:

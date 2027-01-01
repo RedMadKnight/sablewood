@@ -43,13 +43,15 @@ func begin(combat, use: Dictionary) -> void:
 
 
 ## "Whenever you Cast, trigger a random Skill" (skill_calls.gd triggers): one of them strikes the nearest foe as its own blow would, after its
-## own time to the blow. HYPOTHESIS: any skill he has learned sets it off, his plain attack does not. Unseen but for the blow.
+## own time to the blow. HYPOTHESIS: any skill he has learned sets it off, his plain attack does not. Seen by the blow and, where the
+## record has one, by the effect of a cast that comes by itself.
 func _sets_off(combat, use: Dictionary) -> void:
 	for power in sets_off if bool(use.get("learned", false)) and not use.has("set_off") else {}:
 		var uses: Array = sets_off[power].uses
 		if uses.is_empty() or int(use.get("power", -1)) == power:
 			continue
 		var one: Dictionary = uses[combat.rng.randi() % uses.size()]
+		combat.MonsterCasts.impact(combat.on_hero, int(one.get("auto_effect", -1)), float(one.get("auto_seconds", 0.0)))      # (its snoAutoCastingEffectGroup)
 		combat.summons.later(maxf(0.0, float(one.get("hit_at", 0.0))), func():
 			var hero = combat.hero
 			var foe: Dictionary = combat.ambient.target_near(hero.position, float(one.reach) + 0.5, combat.barred) if hero != null and combat.ambient != null else {}

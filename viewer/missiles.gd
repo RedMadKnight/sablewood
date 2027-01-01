@@ -7,18 +7,24 @@
 #   ptProjData[0].fProjectileMatchYawToVelocity, fProjectileMatchPitchToVelocity: whether it turns the way it flies.
 # HYPOTHESIS: of a power's several missiles (fallen_shaman_elementalbolt: fire, cold, lightning) one of the element the shooter's
 #   own name says is his (fallen_shaman_cold), else of the power's eDamageType; the element is read from the missile's name.
-# OURS: of several those with an effect on them come first, then the first of those left; how fast it flies (fight.projectile_speed) and how high (fight.missile_height); it flies
-#   straight to whom it is meant for. A lobbed one flies straight too.
+#   PowerDefinition.ptScriptFormulas: "30 * NonTrackingProjectileSpeedMultiplier" is how fast it flies, m/s (or TrackingProjectile...);
+#   PowerDefinition.arProjectileOverrides[]: for the missile tOverrideName names (the hash of an element, "cold") what is seen on the one it strikes
+#       (tHitTargetEffect), at the wall it meets (tHitSceneEffect) and where it ends without either (tExpiredEffect): snoEffect, flEffectDuration.
+# HYPOTHESIS: no record holds the multiplier's value, it is 1; of several such formulas of one power the greatest is the speed (the others start it).
+# OURS: of several those with an effect on them come first, then the first of those left; how fast it flies where no formula tells (fight.projectile_speed)
+#   and how high (fight.missile_height); it flies straight to whom it is meant for. A lobbed one flies straight too.
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
 const MonsterCasts = preload("res://viewer/monster_casts.gd")
 const Depends = preload("res://viewer/depends.gd")
+const GameText = preload("res://viewer/game_text.gd")
 const MSG_MADE := 1000
 const ELEMENTS := ["physical", "fire", "lightning", "cold", "poison", "shadow", "holy"]      # by eDamageType
 
 var _models := {}                    # "<actor>" -> what Thrown._read_one gave, {} without a model
 var _reading := false
+var _marks: Array = []               # what is seen where one ended: [{node, on, actor, left}]
 var _fly: Array = []                 # [{node, on (state_looks.gd "shows"), actor, from, to (the node it flies to), at, left, whole, yaw, pitch}]
 
 
@@ -45,8 +51,36 @@ static func of_power(fight, power: int, who: String, damage_type: int) -> Dictio
 				actor = c
 				break
 	var rec: Dictionary = fight._rec(actor)
-	return {"actor": actor, "shows": _shows(fight, actor), "yaw": int(rec.ptProjData[0].get("fProjectileMatchYawToVelocity", 0)) != 0,
+	var p: Dictionary = fight._rec(power)
+	return {"actor": actor, "speed": speed_of(fight, p), "hits": hits_of(fight, p, element_of(String(fight.storage.sno_info(actor).get("name", "")))), "shows": _shows(fight, actor), "yaw": int(rec.ptProjData[0].get("fProjectileMatchYawToVelocity", 0)) != 0,
 		"pitch": int(rec.ptProjData[0].get("fProjectileMatchPitchToVelocity", 0)) != 0}
+
+
+## How fast a power's missile flies by its formulas, m/s; 0: they do not tell.
+static func speed_of(fight, p: Dictionary) -> float:
+	var most := 0.0
+	var word := RegEx.create_from_string("(?i)(Non)?TrackingProjectileSpeedMultiplier")
+	for f in p.get("ptScriptFormulas", []):
+		var text := String((f.get("tFormula", {}) as Dictionary).get("formula", "")) if f is Dictionary else ""
+		if word.search(text) != null:
+			var v = fight._cast_value(word.sub(text, "1", true), p)
+			most = maxf(most, float(v) if v != null else 0.0)
+	return most
+
+
+## What the power shows where its missile of this element ends: {target, scene, expired: effect groups, -1 for none, seconds}; {} when it tells none.
+static func hits_of(fight, p: Dictionary, element: String) -> Dictionary:
+	var all: Array = (p.get("arProjectileOverrides", []) as Array).filter(func(o): return o is Dictionary) if p.get("arProjectileOverrides") is Array else []
+	if all.is_empty():
+		return {}
+	var of: Array = all.filter(func(o): return element != "" and int(o.get("tOverrideName", 0)) & 0xFFFFFFFF == GameText.token_hash(element))
+	var o: Dictionary = of[0] if not of.is_empty() else all[0]
+	var got := {"seconds": 0.0}
+	for k in [["target", "HitTargetEffect"], ["scene", "HitSceneEffect"], ["expired", "ExpiredEffect"]]:
+		var e: Dictionary = o.get("t" + k[1]) if o.get("t" + k[1]) is Dictionary else {}
+		got[k[0]] = fight._sno(e.get("snoEffect")) if int(o.get("bOverride" + k[1], 0)) != 0 else -1
+		got.seconds = maxf(got.seconds, float(e.get("flEffectDuration", 0.0)))
+	return got if got.target > 0 or got.scene > 0 or got.expired > 0 else {}
 
 
 # The effect groups its record puts on it as it is made.
@@ -74,6 +108,7 @@ func expect(ambient, looks, m: Dictionary) -> void:
 	if m.is_empty():
 		return
 	looks.expect(m.shows, int(m.actor), false)
+	looks.expect(["scene", "expired"].filter(func(k): return int(m.get("hits", {}).get(k, -1)) > 0).map(func(k): return "fx%d@0" % int(m.hits[k])), int(m.actor), false)
 	var view: Node = ambient._view() if ambient.has_method("_view") else null
 	var game: Node = ambient._game() if ambient.has_method("_game") else null
 	var key := int(m.actor)
@@ -110,7 +145,23 @@ func send(ambient, m: Dictionary, by: Node3D, to: Node3D, seconds: float) -> voi
 	_place(f)
 
 
+## It ended at `at` with nobody struck: against a wall ("scene") or in the open ("expired").
+func ended(ambient, m: Dictionary, at: Vector3, how: String) -> void:
+	var group := int((m.get("hits", {}) as Dictionary).get(how, -1))
+	if group <= 0 or not (ambient is Node) or not Rules.flag("fight.missiles", true):
+		return
+	var node := Node3D.new()
+	(ambient as Node).add_child(node)
+	node.position = at + Vector3(0, 0, Rules.num("fight.missile_height", 1.2)) * (0.0 if how == "scene" else 1.0)      # (hollow_spitter's is the ground's)
+	_marks.append({"node": node, "on": {"shows": {"fx%d@0" % group: {"left": INF, "clip": false}}}, "actor": int(m.actor), "left": maxf(0.1, float(m.hits.seconds))})
+
+
 func tick(dt: float) -> void:
+	for k in _marks:
+		k.left -= dt
+		if float(k.left) <= 0.0 and is_instance_valid(k.node):
+			(k.node as Node).queue_free()
+	_marks = _marks.filter(func(k): return float(k.left) > 0.0 and is_instance_valid(k.node))
 	for f in _fly:
 		f.left -= dt
 		if is_instance_valid(f.node) and float(f.left) > 0.0:
@@ -135,11 +186,12 @@ static func _place(f: Dictionary) -> void:
 
 ## For state_looks.gd tick(): the missiles in the air as bodies.
 func bodies() -> Array:
-	return _fly.filter(func(f): return is_instance_valid(f.node)).map(func(f): return [f.on, f.node, f.actor, false, 0.2])
+	return (_fly + _marks).filter(func(f): return is_instance_valid(f.node)).map(func(f): return [f.on, f.node, f.actor, false, 0.2])
 
 
 func clear() -> void:
-	for f in _fly:
+	for f in _fly + _marks:
 		if is_instance_valid(f.node):
 			(f.node as Node).queue_free()
+	_marks.clear()
 	_fly.clear()

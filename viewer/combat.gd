@@ -43,6 +43,7 @@ const States = preload("res://viewer/states.gd")
 const StateLooks = preload("res://viewer/state_looks.gd")
 const MonsterCasts = preload("res://viewer/monster_casts.gd")
 const MonsterTraits = preload("res://viewer/monster_traits.gd")
+const BoxWay = preload("res://viewer/box_way.gd")
 const ClipPhases = preload("res://viewer/clip_phases.gd")
 const Missiles = preload("res://viewer/missiles.gd")
 const Reach = preload("res://viewer/reach.gd")
@@ -388,6 +389,8 @@ func _with_clip(actor: int, b: Dictionary, weapon_classes: Array) -> Dictionary:
 	b["clip_length"] = t.length
 	b["swing_effect"] = t.effect
 	b["cast_shows"] = MonsterCasts.shows_of(_rec(int(b.power)), [], float(t.length))      # (arCastingEffectOverrides, of things worn, are not read)
+	b["auto_effect"] = _sno(_rec(int(b.power)).get("snoAutoCastingEffectGroup"))      # HYPOTHESIS: seen when it is cast by itself, in place of the clip (hero_guard.gd)
+	b["auto_seconds"] = float(_rec(int(b.power)).get("flCastingEffectGroupDuration", 0.0))
 	b["alternates"] = t.alternates
 	b["permutations"] = t.permutations
 	b["impact_objects"] = effect_objects(int(b.get("impact", -1)))
@@ -437,7 +440,7 @@ static func gives(record: Dictionary) -> bool:
 	for part in ["ptMonsterData", "ptGizmoData"]:
 		var list = record.get(part)
 		var d = list[0] if list is Array and not (list as Array).is_empty() else null
-		if d is Dictionary and ["snoTreasureClass", "snoTreasureClassElite", "snoTreasureClassSuperElite"].any(func(k): return _sno(d.get(k)) > 0):
+		if d is Dictionary and (int(d.get("bForceLootDropOnDeath", 0)) != 0 or ["snoTreasureClass", "snoTreasureClassElite", "snoTreasureClassSuperElite"].any(func(k): return _sno(d.get(k)) > 0)):
 			return true
 	return false
 
@@ -713,6 +716,9 @@ func monster(actor: int, ally := false) -> Dictionary:
 		out = {"actor": actor, "attacks": [], "attack": {}, "casts": [], "stagger": {}, "summons": MonsterCasts.summons_of(m), "walk": 0.0, "run": 0.0, "sprint": 0.0,
 			"corpse_stay": float(r.get("flFadeCorpseTimeUntilFade", 0.0)), "corpse_fade": float(r.get("flFadeCorpseTime", 0.0)),
 			"rarity": maxi(0, int(m.get("eOverriddenMonsterRarity", -1))), "immune": int(m.get("dwCCImmunityFlags", 0)), "jitter": {}, "damage_scalar": float(m.get("flDamageScalarOverride", 0.0)), "family": _sno(m.get("snoMonsterFamily")), "gives": gives(r)}
+		out["retreats"] = int(m.get("bDoesRetreat", 1)) != 0
+		out["world_boss"] = int(m.get("bIsWorldBoss", 0)) != 0
+		out["loot_sure"] = int(m.get("bForceLootDropOnDeath", 0)) != 0      # (23 of them: the treasure goblins)
 		out["camera"] = BossCamera.of(m, Stats.RANK_BOSS, _rec)
 		out["traits"] = MonsterTraits.of_record(self, m) if not ally else {}
 		var fam := _rec(int(out.family))
@@ -904,7 +910,9 @@ func _attack_lays(p: Dictionary, nth := 0) -> Array:
 		var control: Dictionary = b.get("tCrowdControl", {})
 		for kind in States.NAMES:
 			if int(control.get("dwCCFlags", 0)) & (1 << int(kind)):
-				var v: float = number.call(control, "tSlowAmount") if kind == States.SLOW else number.call(control, "tChillAmount") / 100.0 if kind == States.CHILL else 0.0
+				var v: float = stats.slow_of(control) if kind == States.SLOW else number.call(control, "tChillAmount") / 100.0 if kind == States.CHILL else 0.0
+				if kind == States.SLOW and v < 0.0:      # (not one of the globals')
+					v = number.call(control, "tSlowAmount")
 				if v > 0.0 or not (kind in [States.SLOW, States.CHILL]):
 					out.append({"cc": kind, "seconds": seconds, "v": v})
 		var over: Dictionary = b.get("tDOT", {})
@@ -1123,6 +1131,16 @@ func placements(set_record: Dictionary, spawners_only := false) -> Dictionary:
 		var of_traits := MonsterTraits.of_spawner(self, inst)
 		if not of_traits.is_empty():
 			said["said_traits"] = of_traits
+		# HYPOTHESIS: arMonsterTagOverride stands in place of the tags its own record forces; snoEffectGroupSummoned and snoSpawnEffectGroup are seen on
+		# each one as it comes out; a treasure class of the spawner's own (the class itself is the server's) means that they leave things
+		var tags := MonsterTraits.tags_of((inst.get("arMonsterTagOverride", []) as Array).map(func(t): return t.get("gbidMonsterTag") if t is Dictionary else null)) if inst.get("arMonsterTagOverride") is Array else []
+		if not tags.is_empty():
+			said["said_tags"] = tags
+		var shown: Array = ["snoEffectGroupSummoned", "snoSpawnEffectGroup"].map(func(k): return _sno(inst.get(k))).filter(func(x): return x > 0)
+		if not shown.is_empty():
+			said["out_fx"] = shown
+		if _sno(inst.get("snoTreasureClassOverride")) > 0:
+			said["gives_too"] = true
 		entry["said"] = said
 		entry["at_links"] = int(inst.get("fUseLinkedMarkersForLocation", 0)) != 0
 		(out.spawners as Array).append(entry)
@@ -1713,6 +1731,8 @@ func _expect() -> void:
 			looks.expect([n], int((u as Dictionary).get("actor", -1)), false)
 			mine[n] = true
 		for one in [u] + (u as Dictionary).get("then", []):
+			if int(stats.fight_numbers.get("hit_effect", -1)) > 0 and ambient.has_method("_view") and ambient._view() != null and "play_actor" in ambient._view():
+				looks.expect(["fx%d@0" % int(stats.fight_numbers.hit_effect)], int(ambient._view().play_actor), true)
 			if int((one as Dictionary).get("impact", -1)) > 0:
 				mine["fx%d@0" % int(one.impact)] = true
 			looks.expect(swing_names(one), int(ambient._view().play_actor) if ambient.has_method("_view") and ambient._view() != null and "play_actor" in ambient._view() else -1, true)
@@ -1753,6 +1773,10 @@ func _expect() -> void:
 func _expect_missile(blow: Dictionary) -> void:
 	if float(blow.reach) >= Rules.num("fight.ranged_from", 3.0) and Rules.flag("fight.missiles", true):
 		missiles.expect(ambient, looks, blow.get("missile", {}))
+		var view: Node = ambient._view() if ambient.has_method("_view") else null
+		var seen := int((blow.get("missile", {}) as Dictionary).get("hits", {}).get("target", -1))
+		if seen > 0 and view != null and "play_actor" in view:
+			looks.expect(["fx%d@0" % seen], int(view.play_actor), true)
 
 
 # What the states forbid the hero (hero.gd can_move, can_act, pace).
@@ -1855,9 +1879,11 @@ func _does(l: Dictionary, times: float) -> void:
 	print("combat: at once: %s %.2f x%.2f; resource %.1f of %.0f, waits %s" % [l.what, float(l.v), times, float(hero.resource), float(hero.resource_max), hero.skill_waits])
 
 
-# Whether some monster is after the hero.
+## Whether the hero is in a fight: a monster is after him within the globals' flCombatRadius, or the last such moment and the last blow he gave
+## or took are no more than flOutOfCombatTransitionTime ago. HYPOTHESIS: that is what the two numbers mean.
+var _calm := INF      # s since then
 func fighting() -> bool:
-	return ambient != null and "actors" in ambient and ambient.actors.any(func(a): return not a.get("dead", false) and a.has("fight") and a.fight.state in ["chase", "swing", "hit"])
+	return _calm <= float(stats.fight_numbers.get("over", 0.0))
 
 
 # The ranks the hero has bought (skills.gd power_ranks) and the upgrades (power_upgrades): the bar's skills count with them
@@ -2048,7 +2074,8 @@ func _died(a: Dictionary) -> void:
 	a["fight"] = {"state": "dead", "t": float(times.get("corpse_stay", 0.0)), "fade": float(times.get("corpse_fade", 0.0)), "fade_left": float(times.get("corpse_fade", 0.0))}
 	_fighters_n = -1      # (a thing that breaks was none of the fighters: its sounds and its going begin with this frame)
 	a["rarity"] = int(a.get("rank", m.get("rarity", 0)))
-	a["gives"] = bool(times.get("gives", true))      # (a thing whose record was not read: as before)
+	a["gives"] = bool(times.get("gives", true)) or a.get("gives_too", false)      # (a thing whose record was not read: as before)
+	a["loot_sure"] = bool(m.get("loot_sure", false))
 	print("combat: %d %s; its %s %.0f s and fades over %.0f s" % [int(a.get("actor", -1)), "dies" if not m.is_empty() else "breaks",
 		"body lies" if not m.is_empty() else "pieces lie", float(a.fight.t), float(a.fight.fade)])
 	killed.emit(a)
@@ -2062,7 +2089,7 @@ func _died(a: Dictionary) -> void:
 		return
 	# the kill's experience (stats.kill_xp: a monster stands at the hero's level, as its life does)
 	if hero != null and "level" in hero:
-		gain(stats.kill_xp(int(hero.get("level"))))
+		gain(stats.kill_xp(int(hero.get("level")), int(a.get("rarity", 0))))
 
 
 # Experience for the hero, and the levels it brings: while he has what his level needs
@@ -2188,6 +2215,7 @@ var _resource_in := 0.0
 func tick(dt: float) -> void:
 	if ambient == null or hero == null:
 		return
+	_calm += dt
 	powers.tick(stats, dt)
 	guard.tick(self, dt)
 	summons.tick(self, dt)
@@ -2249,6 +2277,8 @@ func tick(dt: float) -> void:
 			_met[met] = true
 		if not a.has("ranked"):
 			_look_of_rank(a)
+			for g in a.get("out_fx", []) if Rules.flag("fight.spawner_says", true) else []:      # (placements: what its spawner's record shows as it comes out)
+				MonsterCasts.impact(a, int(g), Rules.num("fight.summoned_seen", 3.0))
 		if a.get("dead", false):
 			if (not a.has("fight") or a.fight.state != "dead") and not monster(int(a.get("actor", -1))).is_empty():
 				_died(a)   # killed by something else than strike()
@@ -2267,6 +2297,8 @@ func tick(dt: float) -> void:
 		var m := monster(int(a.actor))
 		if not a.has("trait_asked") and traits.give(self, a):
 			a["trait_asked"] = true
+		if not a.has("tagged") and MonsterTraits.ready():
+			MonsterTraits.tagged(a, m)
 		if casts.tick(self, a, dt):
 			continue
 		MonsterTraits.covered(a, dt)
@@ -2285,6 +2317,8 @@ func tick(dt: float) -> void:
 		var foe := _foe_of(a, f, hero_at, hero_alive, dt)      # one who goes with the hero, {} the hero himself
 		var at: Vector3 = hero_at if foe.is_empty() else (foe.node as Node3D).position
 		var gap: float = _gap(a, at, foe)
+		if String(f.state) in ["chase", "swing", "hit"] and hero_alive and _gap(a, hero_at) <= float(stats.fight_numbers.get("radius", 0.0)):
+			_calm = 0.0
 		if String(f.state) != "swing":      # (_foe_of may have broken it off)
 			atk = {}
 		if atk.is_empty():
@@ -2362,12 +2396,17 @@ func tick(dt: float) -> void:
 					Townsfolk.own(a)
 				a.walk = false   # ambient's wandering leaves it alone while it fights
 				f["rest"] = float(f.get("rest", 0.0)) - dt
-				var let_go: bool = node.position.distance_to(f.home) > _leash()
+				if int(f.get("walls_no", 0)) != traits.walls_no:      # a wall was put down, or went: its way is asked for anew
+					f["walls_no"] = traits.walls_no
+					f.repath = 0.0
+					f.erase("shut")
+				var let_go: bool = node.position.distance_to(f.home) > _leash(m) or _abandons(a, f, m, atk, gap, at, dt)
 				if a.has("arena") and float(a.arena.leash) > 0.0:
 					let_go = hero_at.distance_to(a.arena.home) > float(a.arena.leash)
 				if not hero_alive or let_go:
 					f["home_left"] = INF     # not asked yet
 					f.erase("foe")
+					f.erase("lost")
 					a.path = PackedVector3Array()
 					_go_home(a, f)
 					a.speed = float(m.walk) if float(m.walk) > 0.0 else float(f.was_speed)
@@ -2470,7 +2509,8 @@ func _let_go(a: Dictionary, blow: Dictionary, aim: Vector3, at: Vector3, hero_al
 func loose(a: Dictionary, blow: Dictionary, to, gap: float) -> float:
 	if float(blow.reach) < Rules.num("fight.ranged_from", 3.0):
 		return 0.0
-	var seconds := maxf(0.0, gap) / maxf(1.0, Rules.num("fight.projectile_speed", 20.0))
+	var told := float((blow.get("missile", {}) as Dictionary).get("speed", 0.0))
+	var seconds := maxf(0.0, gap) / maxf(1.0, told if told > 0.0 else Rules.num("fight.projectile_speed", 20.0))
 	if to is Node3D:
 		missiles.send(ambient, blow.get("missile", {}), a.node, to, seconds)
 	return seconds
@@ -2481,7 +2521,11 @@ func _land(a: Dictionary, blow: Dictionary, aim: Vector3, hero_at: Vector3, hero
 	# measure, reach 30 m) falls where the hero stood as it began: who has left that place is not hit
 	var left_it: bool = float(blow.reach) >= Rules.num("fight.ranged_from", 3.0) and float(blow.scalar) >= Rules.num("fight.area_from", 0.1) \
 			and hero_at.distance_to(aim) > Rules.num("fight.area_radius", 3.0)
-	if hero_alive and _gap(a, hero_at, foe) <= float(blow.reach) and not left_it and not barred(a, hero_at):
+	var lands: bool = hero_alive and _gap(a, hero_at, foe) <= float(blow.reach) and not left_it
+	var wall: bool = lands and barred(a, hero_at)
+	if (not lands or wall) and float(blow.reach) >= Rules.num("fight.ranged_from", 3.0):
+		missiles.ended(ambient, blow.get("missile", {}), _bar_at if wall else aim if left_it else hero_at, "scene" if wall else "expired")
+	if lands and not wall:
 		if foe.is_empty() or blow.has("cast"):
 			_blow(a, blow)
 		else:      # OURS: he bears it. No record read says what life one who goes with the hero has, nor what becomes of him
@@ -2526,6 +2570,8 @@ func _stands_by(a: Dictionary) -> bool:
 
 ## A blow of `by` (the entry of one who goes with the hero, {} the hero) reached the monster: it may turn on him.
 func struck(a: Dictionary, by := {}) -> void:
+	if by.is_empty():
+		_calm = 0.0
 	a["struck"] = [Time.get_ticks_msec(), (by.node as Node).get_instance_id() if not by.is_empty() and is_instance_valid(by.get("node")) else 0]
 
 
@@ -2604,27 +2650,31 @@ func _walled(a: Dictionary, to: Vector3) -> bool:
 	var from: Vector3 = (a.node as Node3D).position
 	var n := int(Vector2(from.x - to.x, from.y - to.y).length() / 0.5)
 	var wall := false
+	var where := to
 	# (not within its own body: a big one may lean into a wall)
 	for i in range(1 + int(float(a.get("radius", 0.0)) / 0.5), n):
 		if store.nav_column(from.lerp(to, float(i) / n) + Vector3(0, 0, 1.0), 0, 2) == "###":
 			wall = true
+			where = from.lerp(to, float(i) / n)
 			break
-	a["walled"] = {"at": now, "to": to, "is": wall}
+	a["walled"] = {"at": now, "to": to, "is": wall, "where": where}
 	return wall
 
 
 # Whether the line between two places, seen from above, runs through a body's box ({"at", "x", "y", "half"}, ambient.gd _box_on).
 static func crosses(box: Dictionary, from: Vector3, to: Vector3) -> bool:
-	var a := Vector2(from.x, from.y) - (box.at as Vector2)
-	var b := Vector2(to.x, to.y) - (box.at as Vector2)
-	var half: Vector2 = box.half
-	return AABB(Vector3(-half.x, -half.y, -1.0), Vector3(half.x * 2.0, half.y * 2.0, 2.0)).intersects_segment(
-		Vector3(a.dot(box.x), a.dot(box.y), 0.0), Vector3(b.dot(box.x), b.dot(box.y), 0.0)) != null
+	return BoxWay.crosses(box, from, to)
 
 
+var _bar_at := Vector3.ZERO      # where what barred the last one asked for stands
 func barred(a: Dictionary, to: Vector3) -> bool:
 	if _walled(a, to):
+		_bar_at = a.walled.get("where", to)
 		return true
+	for w in traits.boxes():      # (those a trait put down: monster_traits.gd)
+		if absf((w.at as Vector3).z - (a.node as Node3D).position.z) <= 3.0 and crosses(w.box, (a.node as Node3D).position, to):
+			_bar_at = w.at
+			return true
 	var now := Time.get_ticks_msec() * 0.001
 	if now - _doors_at > Rules.num("fight.doors_every", 0.5):
 		_doors_at = now
@@ -2638,6 +2688,7 @@ func barred(a: Dictionary, to: Vector3) -> bool:
 		var at: Vector3 = (d.node as Node3D).position
 		if absf(at.z - from.z) > 3.0:
 			continue
+		_bar_at = at
 		if d.has("box"):
 			if crosses(d.box, from, to):
 				return true
@@ -2674,6 +2725,12 @@ func _way(a: Dictionary, to: Vector3) -> Dictionary:
 				way.path = PackedVector3Array([down])
 			if not (way.path as PackedVector3Array).is_empty():
 				way.path = PackedVector3Array([from]) + (way.path as PackedVector3Array)
+	if not traits.boxes().is_empty() and not (way.path as PackedVector3Array).is_empty():
+		var store = ambient.get("storage")
+		var round_it := BoxWay.around(way.path, traits.boxes().map(func(w): return w.box), float(a.get("radius", 0.45)),
+			func(p: Vector3, q: Vector3) -> bool: return true if store == null or not store.has_method("nav_straight") or store.nav_straight(p, q) else false)
+		way.path = round_it.path
+		way.reached = way.reached and round_it.whole
 	a.path = way.path
 	a.path_i = 1
 	return way
@@ -2777,6 +2834,11 @@ func _blow(a: Dictionary, atk: Dictionary) -> void:
 		float(hero.get("life")) if "life" in hero else -1.0, float(hero.get("life_max")) if "life_max" in hero else -1.0])
 	_tell("hurt", {"damage_type": int(atk.get("damage_type", 0)), "part": minf(had, damage) / maxf(1.0, float(hero.get("life_max")) if "life_max" in hero else 1.0)}, state, a)
 	MonsterCasts.impact(on_hero, int(atk.get("impact", -1)))
+	_calm = 0.0
+	MonsterCasts.impact(on_hero, int(stats.fight_numbers.get("hit_effect", -1)))      # (the globals' snoLocalPlayerHitEffect, at every blow)
+	var hits: Dictionary = (atk.get("missile", {}) as Dictionary).get("hits", {})
+	if int(hits.get("target", -1)) != int(atk.get("impact", -1)):      # (what the power's missile shows on the one it strikes)
+		MonsterCasts.impact(on_hero, int(hits.get("target", -1)), float(hits.get("seconds", 0.0)))
 	hero_hurt.emit(damage, a)
 	if had > 0.0 and float(hero.get("life")) <= 0.0:
 		_hero_falls(a)
@@ -2916,14 +2978,42 @@ func _look_of_rank(a: Dictionary) -> void:
 
 
 # How far from its place a monster follows: the globals' flRetreatRadius, in a dungeon flDungeonRetreatRadiusOverride; the
-# rule fight.leash, when it is not 0, in their place. (Those for camps, events and world bosses are not told apart yet.)
-func _leash() -> float:
+# rule fight.leash, when it is not 0, in their place; a world boss (ptMonsterData.bIsWorldBoss) flWorldBossRetreatRadiusOverride.
+# One whose ptMonsterData.bDoesRetreat is 0 (bosses, minibosses, traps) never lets go for the distance: a HYPOTHESIS from who has it.
+# (Those for camps and events are not told apart: docs/10_actors.md.) `m`: what monster() gives of it.
+func _leash(m := {}) -> float:
+	if not m.get("retreats", true) and Rules.flag("fight.some_never_retreat", true):
+		return INF
 	if LEASH > 0.0:
 		return LEASH
+	if m.get("world_boss", false) and float(stats.retreat.get("world_boss", 0.0)) > 0.0:
+		return float(stats.retreat.world_boss)
 	var view: Node = ambient._view() if ambient != null and ambient.has_method("_view") else null
 	var inside: bool = view != null and is_instance_valid(view) and String(view.get("dungeon_file") if view.get("dungeon_file") != null else "") != ""
 	var far := float(stats.retreat.get("dungeon" if inside else "radius", 0.0))
 	return far if far > 0.0 else 30.0
+
+
+# Whether it gives its target up: for the globals' flTargetAbandonTime (a boss: flBossTargetAbandonTime) it had it out of its notice (fight.aggro),
+# or behind something no way leads round, without coming nearer or being struck. HYPOTHESIS: the record has the times alone; that it is
+# this they count is ours to say, and how much nearer starts it anew is OURS (fight.abandon_nearer). Not one of a placed fight, nor one called.
+func _abandons(a: Dictionary, f: Dictionary, m: Dictionary, atk: Dictionary, gap: float, at: Vector3, dt: float) -> bool:
+	var most := float(stats.retreat.get("boss_abandon" if int(a.get("rank", m.get("rarity", 0))) == Stats.RANK_BOSS else "abandon", 0.0))
+	if most <= 0.0 or a.has("arena") or a.has("summoned_by") or not Rules.flag("fight.gives_up", true):
+		return false
+	var shut: bool = f.has("shut") and barred(a, at)
+	var struck := int(a.get("struck", [0])[0])
+	if States.held(a) or not shut and gap <= maxf(AGGRO, float(atk.get("reach", 0.0))):
+		f.erase("lost")
+		return false
+	if not f.has("lost") or gap < float(f.lost.least) - Rules.num("fight.abandon_nearer", 0.5) or struck != int(f.lost.struck):
+		f["lost"] = {"least": gap, "struck": struck, "for": 0.0}
+		return false
+	f.lost["for"] += dt
+	if float(f.lost["for"]) <= most:
+		return false
+	print("combat: %d gives the hero up after %.0f s, %.1f m off" % [int(a.get("actor", -1)), most, gap])
+	return true
 
 
 func _corpse(a: Dictionary, dt: float) -> void:

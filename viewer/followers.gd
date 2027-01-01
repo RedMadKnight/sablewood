@@ -172,10 +172,13 @@ func _at_his_side(view, r) -> void:
 
 
 # OURS: the fight over, one whom no one leads goes back to where he stood before it (Lorath, 973734 phase 20: he is spoken to
-# at his marker, and stood where the last of the penitents had fallen).
+# at his marker, and stood where the last of the penitents had fallen). It is over after the globals' flOutOfCombatTransitionTime.
 func _goes_back(view, a: Dictionary, f: Dictionary) -> void:
 	f["calm"] = float(f.get("calm", 0.0)) + TICK
-	if float(f.calm) < Rules.num("followers.back_after", 2.0):
+	var after := Rules.num("followers.back_after", -1.0)
+	if after < 0.0:
+		after = float(view.hero.combat.stats.fight_numbers.get("over", 2.0)) if view.hero.combat != null else 2.0
+	if float(f.calm) < after:
 		return
 	if Reach.apart((a.node as Node3D).position, f.stood) <= 0.3 or float(f.calm) > 60.0:      # (ambient.gd SPOT_NEAR: he is spoken to there)
 		f.erase("stood")
