@@ -1303,6 +1303,9 @@ func _tab_take(slot: String, tab: int, index: int) -> bool:
 func _input(e: InputEvent) -> void:
 	if e is InputEventMouse:
 		_mouse_at = (e as InputEventMouse).position
+	if visible and _tip != null and storage != null and UiDialog.tip_wheel(e, [_tip], get_global_rect(), size.y / UiDialog.DESIGN.y, storage):
+		get_viewport().set_input_as_handled()
+		return
 	var mb := e as InputEventMouseButton
 	if mb == null or not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT or not visible:
 		return
@@ -2546,7 +2549,8 @@ func _slot_tips(pic: TextureRect, what: Callable) -> void:
 
 # A list's scroll bar as the records give it: the dialog Controls' named style "Scrollbar"
 # (what the game's Scrollbar controls stand on: nWidth 24, the plate ScrollSmallFraming) and
-# the scroll box's own flScrollbarWidth. The style names no picture for the handle: OURS, a
+# the scroll box's own flScrollbarWidth. The handle's pictures are GlobalUIData's (the rule
+# "vendors.scroll_handle_by_record"); without them, or with the rule off, it is OURS, a
 # plain block of the rule's colour ("vendors.scroll_handle_color"), inside the track's frame:
 # by the plate's side cuts where it has both, else (ScrollSmallFraming is cut at its ends only)
 # by the rule "vendors.scroll_handle_inset". Under the rule
@@ -2590,6 +2594,10 @@ func _dress_scroll(sc: ScrollContainer, box_style: Dictionary) -> float:
 	handle.set_content_margin_all(0)
 	for k in ["grabber", "grabber_highlight", "grabber_pressed"]:
 		bar.add_theme_stylebox_override(k, handle)
+	# the game's own pictures of it (GlobalUIData.tScrollbarStyles), as wide as the bar: they have clear sides
+	var own: Array = dlg.scroll_handles() if dlg != null and Rules.flag("vendors.scroll_handle_by_record", true) else []
+	for i in mini(own.size(), 3):
+		bar.add_theme_stylebox_override(["grabber", "grabber_highlight", "grabber_pressed"][i], own[i])
 	return maxf(w, bar.get_combined_minimum_size().x)    # the plate's own margins may ask for more
 
 

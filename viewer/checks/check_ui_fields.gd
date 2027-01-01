@@ -60,6 +60,7 @@ func _ready() -> void:
 	s.set_locale("plpl")
 	var ui = ClassDB.instantiate("SwUi")
 	ui.build_frames(s)
+	_globals(s, ui)
 	var boards: Array = []             # [storyboard, whether it loops, its parent, the dialog]
 	for job in [[ACHIEVEMENTS, {}], [MINIMAP, {"ZoneTime": {"nBottom": 0}}], [MENU, {}]]:
 		var d := UiDialog.new(s, ui)
@@ -121,3 +122,30 @@ func _ready() -> void:
 	_ok("eFinishBehavior 1: the storyboard plays on, another stops", told.get(true, false) and told.get(false, false), told)
 	print("check_ui_fields: %s" % ("all well" if _bad == 0 else "%d BAD" % _bad))
 	get_tree().quit(1 if _bad > 0 else 0)
+
+
+# GlobalUIData's fields for windows.
+func _globals(s, ui) -> void:
+	var g := UiDialog.ui_globals(s)
+	_ok("GlobalUIData is read", g.size() > 100, g.size())
+	var d := UiDialog.new(s, ui)
+	var bars: Array = d.scroll_handles()
+	_ok("tScrollbarStyles: a handle has three pictures, each higher than wide", bars.size() == 3 and bars.all(func(b): return b.region_rect.size.y > b.region_rect.size.x and b.region_rect.size.x > 0.0), str(bars.map(func(b): return b.region_rect)))
+	_ok("tScrollbarStyles: a style without a handle gives none", d.scroll_handles(1).is_empty())
+	_ok("nMaxRecentAchievements is there", int(g.get("nMaxRecentAchievements", 0)) > 0, g.get("nMaxRecentAchievements"))
+	var tip := Control.new()
+	add_child(tip)
+	tip.size = Vector2(300, 1500)
+	tip.global_position = Vector2(0, 8)
+	var room := Rect2(0, 0, 1920, 1200)
+	var turn := InputEventMouseButton.new()
+	turn.pressed = true
+	turn.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	var moved := UiDialog.tip_wheel(turn, [tip], room, 1.0, s)
+	_ok("flTooltipScrollSpeedKBM: a tall tip moves by it", moved and is_equal_approx(tip.global_position.y, 8.0 - float(g.flTooltipScrollSpeedKBM)), tip.global_position.y)
+	for i in 20:
+		UiDialog.tip_wheel(turn, [tip], room, 1.0, s)
+	_ok("   and stops at its foot", is_equal_approx(tip.global_position.y + tip.size.y, 1192.0), tip.global_position.y)
+	tip.size.y = 600
+	_ok("   a tip that fits stays", not UiDialog.tip_wheel(turn, [tip], room, 1.0, s))
+	tip.free()

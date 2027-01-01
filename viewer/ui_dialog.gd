@@ -19,6 +19,7 @@ const UiSound = preload("res://viewer/ui_sound.gd")     # the controls' own soun
 var storage                      # SwStorage
 var ui                           # SwUi
 var dialog: Dictionary
+const HANDLE_END := 12.0         # the handle's picture is 104 high with a frame: its ends are not stretched (ours)
 var dialog_id := -1              # the dialog build() was given (ui_sound.gd finds the controls' sounds in it)
 var nodes := {}                  # control name -> Control (the first of that name)
 var hidden := {}                 # control names not to draw
@@ -103,6 +104,65 @@ var missing_images := 0
 var main: Control = null         # the dialog's root control (the first child of build's result)
 var storyboards := []            # the Storyboard2 controls: {name, control, sno, activate}
 var player: Node = null          # plays them (ui_storyboard.gd), a child of build's result
+
+
+# The interface's globals: GlobalUIData, the globals' (group 21) record named "ui". Read once.
+static var _globals := {}
+static var _globals_from = null
+static func ui_globals(st) -> Dictionary:
+	if st == null:
+		return {}
+	if _globals_from != st:
+		var got := {}
+		for e in st.toc_entries(GameText.GLOBALS_GROUP):
+			if String(e.name) == "ui":
+				var j = JSON.parse_string(st.record_json(int(e.id)))
+				if j is Dictionary and j.get("ptContent") is Array and not (j.ptContent as Array).is_empty():
+					got = j.ptContent[0]
+		_globals = got
+		_globals_from = st
+	return _globals
+
+
+## A scroll bar's handle: [at rest, under the mouse, pressed] of GlobalUIData.tScrollbarStyles[style].
+## The entry has five elements of three pictures; HYPOTHESIS by the pictures themselves: the handle,
+## the arrows up and down, the track twice. A scroll box that names no eScrollbarStyle has the
+## first style (HYPOTHESIS: none of the game's lists names one). [] when it has no such picture.
+func scroll_handles(style := 0) -> Array:
+	var styles: Array = ui_globals(storage).get("tScrollbarStyles", [])
+	if style < 0 or style >= styles.size():
+		return []
+	var parts: Array = (styles[style] as Dictionary).get("tElements", [])
+	var out := []
+	for h in ((parts[0] as Dictionary).get("hStateImages", []) if not parts.is_empty() else []):
+		var f: Dictionary = ui.frame(int(h)) if h != null and int(h) != 0 else {}
+		var tex := _texture(int(f.texture)) if not f.is_empty() else null
+		if tex == null:
+			return []
+		var b := StyleBoxTexture.new()
+		b.texture = tex
+		b.region_rect = Rect2((f.uv as Rect2).position * tex.get_size(), (f.uv as Rect2).size * tex.get_size())
+		b.texture_margin_top = HANDLE_END
+		b.texture_margin_bottom = HANDLE_END
+		b.set_content_margin_all(0)
+		out.append(b)
+	return out
+
+
+## Tips taller than `room` moved by the mouse's wheel: GlobalUIData.flTooltipScrollSpeedKBM (70;
+## HYPOTHESIS: template pixels a turn). `k`: a template pixel on the screen. True when one moved.
+static func tip_wheel(e: InputEvent, tips: Array, room: Rect2, k: float, st) -> bool:
+	var mb := e as InputEventMouseButton
+	if mb == null or not mb.pressed or not (mb.button_index in [MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_UP]):
+		return false
+	var by := float(ui_globals(st).get("flTooltipScrollSpeedKBM", 70.0)) * k * (-1.0 if mb.button_index == MOUSE_BUTTON_WHEEL_DOWN else 1.0)
+	var moved := false
+	for t in tips:
+		if t == null or not (t as Control).is_visible_in_tree() or t.size.y <= room.size.y - 16.0:
+			continue
+		t.global_position.y = clampf(t.global_position.y + by, room.end.y - t.size.y - 8.0, room.position.y + 8.0)
+		moved = true
+	return moved
 
 
 func _init(p_storage, p_ui) -> void:
