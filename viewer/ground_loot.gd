@@ -45,6 +45,13 @@ var _streams := {}
 var _reading := false
 
 
+static var _of_play: WeakRef = null      # the one in play (leave)
+
+
+func _enter_tree() -> void:
+	_of_play = weakref(self)
+
+
 static func _sno(v) -> int:
 	return int(v.get("sno", -1)) if v is Dictionary else int(v) if v is float or v is int else -1
 
@@ -98,6 +105,22 @@ static func greater_sound(data: Dictionary, item: Dictionary) -> int:
 ## A heap of a currency falls beside `from`. false: nothing can lie here (the caller gives it at once).
 func put_currency(currency: int, amount: int, by: int, from: Vector3) -> bool:
 	return amount > 0 and put({"currency": currency, "amount": amount, "quality": 0, "name": ""}, by, from)
+
+
+## What another thing than a kill leaves (a chest: {gold, items}) falls beside `from`, a place in ambient's frame, by the same rules as a
+## kill's (loot.gold_to_purse, loot.items_to_bag). What of it could not lie comes back, of the same shape: the caller gives it at once.
+## Static, so that the caller needs no word of the play's `ground`; with none in play everything comes back. `by`: the actor it comes of.
+static func leave(goods: Dictionary, by: int, from: Vector3) -> Dictionary:
+	var g = _of_play.get_ref() if _of_play != null else null
+	if g == null or not is_instance_valid(g) or (g as Node).is_queued_for_deletion():
+		return goods
+	var rest := goods.duplicate()
+	var gold := int(goods.get("gold", 0))
+	if gold > 0 and not Rules.flag("loot.gold_to_purse", false) and g.put_currency(0, gold, by, from):
+		rest["gold"] = 0
+	if not Rules.flag("loot.items_to_bag", false):
+		rest["items"] = (goods.get("items", []) as Array).filter(func(i): return not g.put(i, by, from))
+	return rest
 
 
 ## The item falls beside `from`, a place in ambient's frame. false: nothing can lie here (the caller gives it at once).

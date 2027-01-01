@@ -27,7 +27,7 @@ extends RefCounted
 const AttributeTable = preload("res://viewer/attribute_table.gd")
 const Rules = preload("res://viewer/rules.gd")
 
-const REVISION := 2
+const REVISION := 3
 const AFFIXES := 135
 const TEXTS := 42
 const WORLDS := 48
@@ -227,6 +227,9 @@ static func of_text(raw: String) -> Array:
 	m = _is("^you earn %s more experience while within this dungeon$" % N, t)
 	if m:
 		return [_one("experience", m, 1)]
+	m = _is("^killing a monster (has a chance to|releases|enrages)", t)      # what then comes is its power's: dungeon_events.gd
+	if m:
+		return [{"what": "on_kill", "v": 0.0 if m.get_string(1).begins_with("has") else 1.0}]      # (0: no number said)
 	return []
 
 

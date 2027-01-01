@@ -133,6 +133,17 @@ func _run() -> void:
 	amb.get_child(amb.get_child_count() - 1).free()
 	ground.tick(0.02, hero)
 	_say(bag.purse[0] == 45, "gold left with its world is in the purse")
+	# what a chest leaves
+	var before: int = ground._lie.size()
+	var goods := {"gold": 30, "items": [{"sno": 1, "name": "a helm", "quality": 2}, {"sno": 1, "name": "a belt", "quality": 1}]}
+	var rest: Dictionary = Ground.leave(goods, 9, Vector3(3, 3, 0))
+	_say(int(rest.gold) == 0 and (rest.items as Array).is_empty() and ground._lie.size() == before + 3 and int(goods.gold) == 30, "a chest's gold and things lie beside it")
+	root.remove_child(ground)
+	ground.ambient = null
+	rest = Ground.leave(goods, 9, Vector3.ZERO)
+	_say(int(rest.gold) == 30 and (rest.items as Array).size() == 2, "where nothing can lie they come back to the one who gives")
+	ground.ambient = amb
+	root.add_child(ground)
 	# its models, as the game's worker makes them
 	var game: Node = root.get_node("Game")
 	var view = load("res://viewer/scenes.gd").new()
