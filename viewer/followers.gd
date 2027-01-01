@@ -41,6 +41,16 @@ static func of_phase(quest: Dictionary, uid: int) -> Dictionary:
 	return got
 
 
+## The condition under which he goes with the hero in phase `uid` (arPhases[].snoPlayerAttachCondition, 80 of 1302), -1 for none.
+static func attach_of(quest: Dictionary, uid: int, actor: int) -> int:
+	for f in (quest.get("arFollowers", []) if quest.get("arFollowers") is Array else []):
+		if f is Dictionary and _sno(f.get("snoActor")) == actor:
+			for p in (f.get("arPhases", []) if f.get("arPhases") is Array else []):
+				if p is Dictionary and int(p.get("dwPhase", -1)) == uid:
+					return _sno(p.get("snoPlayerAttachCondition"))
+	return -1
+
+
 static func _sno(v) -> int:
 	return int(v.get("sno", -1)) if v is Dictionary else -1
 
@@ -51,6 +61,7 @@ static func person(actor_name: String) -> String:
 	return actor_name.substr(0, i) if i > 0 else ""
 
 
+const QuestConditions = preload("res://viewer/quest_conditions.gd")
 func _process(dt: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	_work(dt)
@@ -79,6 +90,12 @@ func _work(dt: float) -> void:
 		if not want.has(actor):
 			_leave(actor)
 	for actor in want:
+		# HYPOTHESIS (the conditions are "the player is in the dungeon", "the cellar stands open"): while it does not hold he goes with
+		# nobody: one of a marker waits at it, one without is not there yet
+		var joins := attach_of(r.quest, int(r.current), actor)
+		var waits: bool = joins > 0 and QuestConditions.holds(joins, r._facts_of_play()) == false
+		if waits and String(want[actor]) == "" and not out.has(actor):
+			continue
 		var f: Dictionary = out.get_or_add(actor, {"a": null, "asked": false, "tries": 0, "view": view})
 		if not is_same(f.view, view):      # another world stands
 			f.merge({"a": null, "asked": false, "tries": 0, "view": view}, true)
@@ -89,7 +106,7 @@ func _work(dt: float) -> void:
 		elif not f.a.get("held", false):
 			var to: String = r.errands().get(actor, "")
 			f["behind"] = false
-			if _fights(view, f):
+			if _fights(view, f) or waits:
 				continue
 			if to == "" or not _go_first(view, r, actor, f, to):
 				r.walking_there.erase(actor)

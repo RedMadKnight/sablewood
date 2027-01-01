@@ -599,9 +599,127 @@ func header() -> String:
 	for cs in phases[current].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			var k := "Callback%dHeader" % int(cb.dwUID)
-			if texts.has(k):
+			if texts.has(k) and _line_shown(cb):
 				return _tokens(String(texts[k]), cb)
 	return String(texts.get("Phase%dOutsideSubzoneHeader" % current, ""))
+
+
+# QuestCallback.snoHeaderDisplayCondition: the line is there only while it holds (132 of the quests' callbacks); what cannot be told shows it.
+func _line_shown(cb: Dictionary) -> bool:
+	var c := _sno(cb.get("snoHeaderDisplayCondition"))
+	return c <= 0 or Conditions.holds(c, _facts_of_play()) != false
+
+
+# Such a condition may change while the phase lasts: looked at each LINE_EACH s (ours), in the phases that have one.
+const LINE_EACH := 1.0
+var _line_wait := 0.0
+var _line_last := ""
+var _line_phase := -1
+func _line_again(dt: float) -> void:
+	_line_wait -= dt
+	if _line_wait > 0.0 or current < 0:
+		return
+	_line_wait = LINE_EACH
+	if not phases[current].get("arCallbackSets", []).any(func(cs): return cs.get("arCallbacks", []).any(func(cb): return _sno(cb.get("snoHeaderDisplayCondition")) > 0)):
+		return
+	var h := header()
+	if _line_phase == current and h != _line_last:
+		progressed.emit(h)
+	_line_phase = current
+	_line_last = h
+
+
+# ---- the places the records draw on the map ----
+# QuestCallback.tRegionDefault, and arRegionOverrides in its stead (the first nValidRegionOverrides of them): where on the map the
+# thing is to be looked for, in the world snoWorld: eType 1 a circle (vCenterPos, flRadius: 12 m in 1762 of 1883), 0 a
+# polygon (vPolygonPoints). 2734 of the 31595 callbacks have one.
+static func regions_of(cb: Dictionary) -> Array:
+	var own: Array = []
+	for r in ((cb.get("arRegionOverrides") as Array).slice(0, int(cb.get("nValidRegionOverrides", 0))) if cb.get("arRegionOverrides") is Array else []):
+		own.append(r)
+	if not own.any(func(r): return r is Dictionary and int(r.get("bValid", 0)) != 0):
+		own = [cb.get("tRegionDefault")]
+	var out := []
+	for r in own:
+		if not (r is Dictionary) or int(r.get("bValid", 0)) == 0:
+			continue
+		if int(r.get("eType", 0)) == 1:
+			var c = r.get("vCenterPos")
+			if c is Array and c.size() >= 2 and float(r.get("flRadius", 0.0)) > 0.0:
+				out.append({"at": Vector2(c[0], c[1]), "r": float(r.flRadius)})
+		else:
+			var pts := PackedVector2Array()
+			for p in (r.get("vPolygonPoints") if r.get("vPolygonPoints") is Array else []):
+				pts.append(Vector2(p[0], p[1]))
+			if pts.size() >= 3:
+				var mid := Vector2.ZERO
+				for p in pts:
+					mid += p / pts.size()
+				out.append({"at": mid, "points": pts})
+	return out
+
+
+## The regions of the phase the map shows now (hud.gd): of the callbacks that still wait, in the world that stands.
+## HYPOTHESIS, from eIndicatorType: 1 shows the region (408 of its 850 callbacks have one), 2 the mark, and the region where the
+## mark's own place is not known here (a callback with a region and no marker at all: 751 of 2217).
+var regions := []
+func _find_regions(uid: int) -> void:
+	regions = []
+	for w in _waiting_regions(uid):
+		var mk := _marker_of(w.cb)
+		if int(w.cb.get("eIndicatorType", -1)) == 1 or int(w.cb.get("eIndicatorType", -1)) == INDICATOR_AT_MARKER and not markers.has(mk):
+			regions.append_array(w.of)
+
+
+func _waiting_regions(uid: int) -> Array:
+	var out := []
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			if _sno(cb.get("snoWorld")) != world or world <= 0 or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)) or not allowed(cb):
+				continue
+			var of := regions_of(cb)
+			if not of.is_empty():
+				out.append({"cb": cb, "of": of, "on": not (cs.get("ptLink", []) as Array).is_empty()})
+	return out
+
+
+# The middle of the region the phase waits in, for one that names no place of its own (509 phases have a region, no marker and
+# no place kept): one that leads on first. OURS that the hero walks to its middle. INF: none.
+func _region_place(uid: int) -> Vector3:
+	var all := _waiting_regions(uid)
+	all.sort_custom(func(a, b): return a.on and not b.on)
+	if all.is_empty():
+		return Vector3.INF
+	var at: Vector2 = all[0].of[0].at
+	var z: float = hero.position.z if hero != null else 0.0
+	var g = storage.nav_ground(Vector3(at.x, at.y, z)) if storage.has_method("nav_ground") else null
+	return Vector3(at.x, at.y, float(g) if g != null else z)
+
+
+# ---- what a set takes ----
+# QuestCallbackSet.arQuestItemsToRemove (324 sets): the things that leave his bag once all of the set has been had.
+var _sets_done := {}      # the sets of this phase that are done and had theirs taken
+func _take_items() -> void:
+	var sets: Array = phases[current].get("arCallbackSets", [])
+	for i in sets.size():
+		var gone = sets[i].get("arQuestItemsToRemove")
+		if not (gone is Array) or (gone as Array).is_empty() or _sets_done.has(i) or inventory == null:
+			continue
+		var all: Array = sets[i].get("arCallbacks", [])
+		if all.is_empty() or not all.all(func(cb): return int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1))):
+			continue
+		_sets_done[i] = true
+		for g in gone:
+			_take_item(_sno(g.get("snoItem")) if g is Dictionary else -1)
+
+
+func _take_item(sno: int) -> void:
+	for tab in inventory.TABS:
+		var cells: Array = inventory.cells(tab)
+		for i in cells.size():
+			if sno > 0 and cells[i] is Dictionary and int(cells[i].get("sno", 0)) == sno:
+				inventory.remove(tab, i)
+				print("quest: phase %d takes item %d from his bag" % [current, sno])
 
 
 # The phase's line has a number in it that is another now: the tracker is told.
@@ -700,6 +818,8 @@ func _enter(uid: int) -> void:
 	current = uid
 	_read_talks.clear()
 	counts.clear()
+	_sets_done.clear()
+	_cooled.clear()
 	_phase_time = 0.0
 	_phase_since = Felled.now()
 	_area_looked = false
@@ -866,13 +986,17 @@ func _find_target(uid: int, led_to) -> void:
 			target = _group_place(uid)
 		if target == Vector3.INF:
 			target = _unplaced_area_place(uid)
+		if target == Vector3.INF:
+			target = _region_place(uid)
+			_target_kept = target != Vector3.INF      # (as the place a phase keeps: whatever is found nearer the truth takes its stead)
 		if target != Vector3.INF:
 			target_world = world
-			print("quest: phase %d leads to %s, by whom it names, its group or its area" % [uid, target.snapped(Vector3.ONE * 0.1)])
+			print("quest: phase %d leads to %s, by whom it names, its group, its area or the region of the map" % [uid, target.snapped(Vector3.ONE * 0.1)])
 	# a led phase has no walk target of the hero's own: the player follows the person himself;
 	# with `auto` the hero waits and goes to her in the next phase, so he never stands in her way
 	if led_to != null:
 		target = Vector3.INF
+	_find_regions(uid)
 	indicators = []
 	for cs in phases[uid].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
@@ -2267,7 +2391,7 @@ func _post(type: int, params: Dictionary) -> void:
 	for cs in phases[current].get("arCallbackSets", []):
 		for cb in cs.get("arCallbacks", []):
 			var mm: Dictionary = cb.get("tScriptMessageMap", {})
-			if int(mm.get("eEventType", -1)) == type and _matches(mm, params) and allowed(cb):
+			if int(mm.get("eEventType", -1)) == type and _matches(mm, params) and allowed(cb) and not _cools(cb):
 				counts[int(cb.dwUID)] = int(counts.get(int(cb.dwUID), 0)) + 1
 				had = had or (target_key != "" and _marker_of(cb) == target_key and int(counts[int(cb.dwUID)]) == int(cb.get("nNeeded", 1)))
 				asked = asked or storage.callback_watched(quest_id, int(cb.dwUID))
@@ -2280,6 +2404,9 @@ func _post(type: int, params: Dictionary) -> void:
 					asked = asked or storage.callback_watched(quest_id, int(sum.dwUID))
 	if type in USES and markers.has(params.get("marker", "")):
 		_open_doors_of.call_deferred(String(params.marker))
+	_take_items()
+	if not regions.is_empty():
+		_find_regions(current)
 	_count_shown()
 	if asked:
 		_tell_counted.call_deferred(current)   # (not when the phase goes on by it: the next one's conditions are asked then)
@@ -2316,6 +2443,19 @@ func _post(type: int, params: Dictionary) -> void:
 		_find_target(current, _led_now)
 		if target_key != was:
 			print("quest: %s is done, on to %s at %s" % [was, target_key, target.snapped(Vector3.ONE * 0.1)])
+
+
+# ScriptMessageMap.flCooldownSeconds (185 callbacks, 0.05 to 180 s). HYPOTHESIS: an event counted, the callback counts no other for that long.
+var _cooled := {}      # callback -> msec from which it counts again, in this phase
+func _cools(cb: Dictionary) -> bool:
+	var s := float(cb.get("tScriptMessageMap", {}).get("flCooldownSeconds", 0.0))
+	if s <= 0.0:
+		return false
+	var uid := int(cb.get("dwUID", -1))
+	if Time.get_ticks_msec() < int(_cooled.get(uid, 0)):
+		return true
+	_cooled[uid] = Time.get_ticks_msec() + int(s * 1000.0)
+	return false
 
 
 # A thing put into its holder (eActorGizmoType 95: the crusader's skull on the pedestal, quest 447920, phase 422) opens the
@@ -3697,6 +3837,9 @@ func _exit_tree() -> void:
 # ---- QD4m: a callback's own condition, and events the runner sees for itself ----
 
 var progress := Callable()      # -> the quests' progress as the conditions ask for it (the prologue's); else this quest's alone
+var more_facts := Callable()    # -> what else they may ask of the hero and the world (play_facts.gd; the prologue's)
+var _more := {}
+var _more_at := -1000
 var zones := Callable()         # -> names of the subzones the hero stands in (the prologue's)
 var _allowed_now := {}          # callback -> [msec, whether its condition let it count]
 
@@ -3718,10 +3861,16 @@ func allowed(cb: Dictionary) -> bool:
 
 # What a condition may ask for as the play stands (quest_conditions.gd).
 func _facts_of_play() -> Dictionary:
-	var facts := {"world": world, "progress": progress.call(current) if progress.is_valid() else {quest_id: [2, current, counts]}}
+	# (the bag, the achievements and the rest are gathered anew at most each quarter of a second, as the answers are: allowed)
+	if more_facts.is_valid() and Time.get_ticks_msec() - _more_at >= 250:
+		_more = more_facts.call()
+		_more_at = Time.get_ticks_msec()
+	var facts := _more.duplicate()
+	facts.merge({"world": world, "progress": progress.call(current) if progress.is_valid() else {quest_id: [2, current, counts]}}, true)
 	var beside = get("main")      # (a small quest: the quests stand as the main one's play has them)
 	if beside != null and is_instance_valid(beside) and beside.progress.is_valid():
-		facts.progress = beside.progress.call(beside.current)
+		facts.merge(beside._facts_of_play(), true)
+		facts["world"] = world
 		facts.progress[quest_id] = [2, current, counts]
 	if hero != null and is_instance_valid(hero) and float(hero.get("life_max") if hero.get("life_max") != null else 0.0) > 0.0:
 		facts["life"] = float(hero.life) / float(hero.life_max)
@@ -3908,6 +4057,7 @@ func _work(_dt: float) -> void:
 		var st2 = storage
 		if g2 != null and g2.has_method("run") and g2.run(func(): return Ledger.read_reputations(st2), func(r): _reputations = r):
 			_reputations_asked = true
+	_line_again(_dt)
 	_lead_again(_dt)
 	_parley(_dt)
 	_follow_led()

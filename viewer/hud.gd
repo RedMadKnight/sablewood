@@ -1485,6 +1485,16 @@ func _draw_map_window() -> void:
 		for c in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]:
 			fp.append(_screen(_fog_rect.position + c * _fog_rect.size - Vector2(hero.x, hero.y), ang, px))
 		_map_list.draw_colored_polygon(fp, Color.WHITE, fu, _fog_tex)
+	# where the thing is to be looked for (quest_runner.gd regions: the circles and polygons of the quest's record). Ours: colours and line.
+	for rg in (goal_from.regions if goal_from != null and is_instance_valid(goal_from) and goal_from.get("regions") is Array else []):
+		var line := PackedVector2Array()
+		for i in (rg.points.size() if rg.has("points") else 32):
+			var wp: Vector2 = rg.points[i] if rg.has("points") else rg.at + Vector2.from_angle(TAU * i / 32.0) * float(rg.r)
+			line.append(_screen(wp - Vector2(hero.x, hero.y), ang, px))
+		if not Geometry2D.triangulate_polygon(line).is_empty():
+			_map_list.draw_colored_polygon(line, Color(GOAL_COLOR, 0.2))
+		line.append(line[0])
+		_map_list.draw_polyline(line, Color(GOAL_COLOR, 0.7), 1.5)
 	_draw_devices(hero, ang, px, sz)
 	for gt: Vector3 in (goal_from.indicators if goal_from != null and is_instance_valid(goal_from) else []):
 		var gp := _screen(Vector2(gt.x - hero.x, gt.y - hero.y), ang, px)
