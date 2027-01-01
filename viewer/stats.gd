@@ -210,6 +210,9 @@ func _actor(actor: int) -> Dictionary:
 		if r is Dictionary:
 			if r.get("wcylBounds") is Dictionary:
 				e.radius = float(r.wcylBounds.get("wdRadius", -1.0))
+				var z = r.get("tScaleRange")      # how big it stands: [the least, what chance adds]
+				if z is Array and not z.is_empty() and float(z[0]) > 0.0:
+					e["size"] = float(z[0])
 				var b = r.wcylBounds.get("wpBase")      # a body that stands beside its marker ("off"; ambient.gd place_of)
 				if b is Array and b.size() == 3 and Vector2(b[0], b[1]).length() > maxf(float(e.radius), 0.5):
 					e["off"] = Vector3(b[0], b[1], b[2])
