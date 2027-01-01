@@ -1809,6 +1809,14 @@ Array SwStorage::skin_colors(int actor) {
 	return out;
 }
 
+void SwStorage::set_person_skin(PackedFloat32Array tint) {
+	auto &t = sw::game::person_skin_tint;
+	t = {};
+	if (tint.size() < 4) return;
+	t.on = true;
+	t.hue = tint[0], t.saturation = tint[1], t.value = tint[2], t.darken = tint[3];
+}
+
 void SwStorage::set_skin_color(int actor, int index) {
 	// 10 M11 (HYPOTHESIS): see SkinTint in core/src/game/model_export.h
 	sw::game::hero_skin_tint = {};
@@ -4077,6 +4085,7 @@ void SwStorage::_bind_methods() {
 						 DEFVAL(-1), DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("hair_colors", "actor"), &SwStorage::hair_colors);
 	ClassDB::bind_method(D_METHOD("skin_colors", "actor"), &SwStorage::skin_colors);
+	ClassDB::bind_method(D_METHOD("set_person_skin", "tint"), &SwStorage::set_person_skin);
 	ClassDB::bind_method(D_METHOD("set_skin_color", "actor", "index"), &SwStorage::set_skin_color);
 	ClassDB::bind_method(D_METHOD("vat_moves", "appearance"), &SwStorage::vat_moves);
 	ClassDB::bind_method(D_METHOD("has_mark_or_ground", "appearance"), &SwStorage::has_mark_or_ground);

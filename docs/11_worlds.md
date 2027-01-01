@@ -125,3 +125,28 @@ So the client files hold every tile and its exits, but not the rules that join t
 - `swsurvey dumpgroup <group> <defs> [locale]` writes every record of a group as one JSON line, `{"id","name","r"}`, for scripts like the ones that produced WD1–WD3.
 - `swsurvey depedges [locale]` writes every DependencyTable edge as `group sno group sno`.
 - `swprobe worlds` and `swprobe areas` (09 W5) list scene chunks and level areas.
+
+## WD6. What the places' records say in play
+
+`viewer/place_facts.gd` and `viewer/game_kind.gd` read these:
+
+| Field | Records | Use |
+|---|---:|---|
+| World `nMonsterLevelOverride` | 31 worlds: 30, 40, 60 or 70 | the level of every monster there (life, blows, experience). HYPOTHESIS by its name: whatever the hero's level is. None is a world of the campaign. Rule `world.monster_level` |
+| World `arDRLGFloors` | 46 worlds with more than one | a lower floor counts as its dungeon's: entering it and the fall of its boss, for the achievements |
+| World `arRegionBoundaries` `{snoTerritory, arPoints}` | 4 worlds, 90 outlines in Sanctuary | which territory the hero stands in; of two one within the other the smaller |
+| Territory (group 92) | 102 | its text "Name". HYPOTHESIS: it stands over the minimap where no level area round the hero has a name. Its `color` (34 are not black) is not drawn: the minimap shows 110 m, no map of the land is built |
+| Subzone `snoTerritory` | 111 | the same for a dungeon's rooms |
+| LevelArea text "Name", `rgbaMapTextColor` | 4 that are not white | the name over the minimap follows the hero from area to area, in that colour. Rule `hud.area_names` |
+| Subzone `bOverrideZoneLoadingImages`, `tSubzoneStaticLoadingImages` | 35 | the loading picture of that subzone's `snoPrimaryWorld`, in place of the lands' |
+
+Not used:
+
+- of the server, the editor or parties: `gbidDungeonArchetype` (803), `arDesignerFeatureFlags` (280), `bRandomDungeonWorld` (86), `gbidPartyFinderTag` (73), `sSpawningDataPreset`, `rgbaDebugColor` (832), `fOverridesDebugColor` (688), `bIgnoreFavoriteWaypointLevelArea`, `arForcedPrefetchData`, `dwOverrideDifficultyTier` (12: the season's capstones; no tiers are played);
+- `snoRequiredMaterials` (13): what opens the boss's hoard in a lair; the hoards are not built;
+- `tMatTexCloud`, `tMatTexCloud2` (33, 29), `flCloudScale` (31): shadows of clouds that drift over the ground. Nothing draws them. Still to do;
+- `snoDestLevelArea` (5), `snoSubzoneDefaultDungeonEntrance` (67), `snoWaypointLevelArea` (3): where one is put out of a world he did not walk into. Here the way out leads back where the hero came from;
+- LevelArea `dwFlags`: HYPOTHESIS, bit 4 is a town (125 areas), bit 12 a town or hub (77), bit 13 a boss's room (47). `bUsableInTown` of a power, `bRemoveWhenInTown` of a buff and `snoCampaignTownCondition` (5 areas) ask for it. Still to do;
+- World `unk_706c37d` (878), LevelArea `unk_2bdc707` (87), Subzone `unk_da28c47` (33) and the other fields without a name: no meaning found.
+
+Check: `checks/check_place_fields.gd`.

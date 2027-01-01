@@ -16,7 +16,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Small groups: physics, surfaces, conditions, looks of special monsters | partly | see 16_small_groups.md |
 | Quests: phases, events, markers, led persons, doors, rewards | partly | see "Quests played through" below |
 | Cutscenes in the engine, and films with their sound | partly | some actors, cloths and effects of them; the sound of four films is not stored |
-| Side quests: when one may be taken, by what, the giver's sign, tracking, giving up, the journal | partly | one goes on at a time; offers by events 23, 28, 36 and 49; 101 that only the server's script begins; the journal not yet seen in a window |
+| Side quests: when one may be taken, by what, the giver's sign, tracking, giving up, the journal | partly | one goes on at a time; an offer by a message of the server's (event 36); 101 that only the server's script begins; the journal not yet seen in a window |
 | Strongholds: taken by playing their quest, their people and roads afterwards | partly | 4 of 22 played to their end by the bot; the others not tried |
 | Talks: voices, gestures, choices, lines said on the way | partly | lips do not move; the ear's place is a guess |
 | Hero: walking, evading, mounts, attacks and skills of the classes | partly | some skills and upgrades |
@@ -25,6 +25,8 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Champions and elites: size, light, special traits | partly | 38 of 49 traits act in the fight, the others have only their name and picture |
 | How monsters behave: circling, backing off, taunts, rushes, by the behaviours their records name | partly | acceleration, fleeing and regrouping, the phases of bosses; not yet looked at in a window |
 | The size, forced look and flickering lamps of an actor, the materials of its kind | partly | actors of cutscenes, trophies of mounts |
+| What a place's records say: its monsters' level, its loading picture, the name of the land or the area over the minimap | partly | shadows of clouds, what is a town, the lands' colours on a map; see 11_worlds.md WD6 |
+| The dyes, the shade of skin and the steps of townspeople | partly | their hair's colour; crowds and cutscenes; not yet seen in a window |
 | The game's global settings (fight, portals, windows, discovered areas) | partly | what a blow shows on the one struck; see the count of fields below |
 | Followers who fight at the hero's side | works | |
 | Mercenaries: one hired, one as a reinforcement, skills, rapport | partly | their panel, the barter, the caches; not yet seen in a window |
@@ -65,14 +67,14 @@ As of 2027-01-01:
 |---|---|---|---|
 | Kinds of records | 81 | 133 | 60.9 % |
 | Records read in play | 133,790 | 886,443 | 15.1 % |
-| Fields named in the code | 2,096 | 4,417 | 47.5 % |
+| Fields named in the code | 2,122 | 4,417 | 48.0 % |
 
 By kind:
 
 | Group | Kind | Records | Read in play | Fields filled | Fields named |
 |---|---|---|---|---|---|
 | 1 | Actor | 62,623 | 12,950 | 156 | 95 |
-| 2 | NPCComponentSet | 255 | 74 | 11 | 3 |
+| 2 | NPCComponentSet | 255 | 74 | 11 | 7 |
 | 5 | AmbientSound | 918 | 140 | 4 | 4 |
 | 6 | Animation | 46,544 | 2,657 | 10 | 5 |
 | 7 | Animation2D | 10 | - | 2 | 2 |
@@ -86,15 +88,15 @@ By kind:
 | 18 | FlagSet | 3 | - | 1 | 0 |
 | 19 | Font | 8 | 2 | 15 | 4 |
 | 20 | GameBalance | 222 | 222 | 67 | 67 |
-| 21 | Global | 40 | 23 | 1312 | 212 |
-| 22 | LevelArea | 2,732 | 251 | 12 | 6 |
+| 21 | Global | 40 | 23 | 1312 | 213 |
+| 22 | LevelArea | 2,732 | 251 | 12 | 7 |
 | 23 | Light | 3,896 | 27 | 8 | 5 |
 | 24 | MarkerSet | 69,437 | 10,641 | 122 | 81 |
 | 26 | Observer | 166 | 10 | 39 | 18 |
 | 27 | Particle | 47,289 | 1,192 | 117 | 75 |
 | 28 | Physics | 272 | 16 | 15 | 6 |
 | 29 | Power | 10,321 | 1,030 | 166 | 91 |
-| 31 | Quest | 3,750 | 34 | 118 | 84 |
+| 31 | Quest | 3,750 | 34 | 118 | 98 |
 | 32 | Rope | 976 | 5 | 92 | 85 |
 | 33 | Scene | 4,044 | 654 | 17 | 14 |
 | 36 | ShaderMap | 1,447 | 332 | 5 | 1 |
@@ -108,7 +110,7 @@ By kind:
 | 45 | Trail | 1,606 | 67 | 41 | 41 |
 | 46 | UIDialog | 287 | 44 | 238 | 137 |
 | 47 | Weather | 1,335 | 117 | 37 | 21 |
-| 48 | World | 882 | 15 | 39 | 16 |
+| 48 | World | 882 | 15 | 39 | 19 |
 | 49 | Recipe | 2,414 | 2,414 | 28 | 17 |
 | 51 | Condition | 7,476 | 7,476 | 106 | 70 |
 | 57 | Material | 105,286 | 19,955 | 50 | 28 |
@@ -126,7 +128,7 @@ By kind:
 | 77 | Biome | 1,523 | 108 | 5 | 2 |
 | 78 | Wall | 235 | - | 1 | 1 |
 | 79 | SoundTable | 2,833 | 214 | 4 | 4 |
-| 80 | Subzone | 730 | 730 | 21 | 8 |
+| 80 | Subzone | 730 | 730 | 21 | 11 |
 | 81 | MaterialValue | 2,830 | - | 0 | 0 |
 | 82 | MonsterFamily | 149 | 40 | 1 | 1 |
 | 85 | MaterialValueSet | 546 | - | 0 | 0 |

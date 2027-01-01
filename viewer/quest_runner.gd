@@ -1773,7 +1773,7 @@ func _look_for_groups(uid: int) -> void:
 		var foes := {}
 		for s in sets:
 			var text: String = st.record_json(s)
-			if not want.any(func(g): return text.contains(String(g))):
+			if not want.any(func(g): return text.contains(String(g).get_slice("@", 0))):
 				continue
 			var rec = JSON.parse_string(text)
 			for mk in (rec.get("tMarkerSet", []) if rec is Dictionary else []):
@@ -1785,7 +1785,7 @@ func _look_for_groups(uid: int) -> void:
 									out[g] = []
 								(out[g] as Array).append("%d:%d" % [s, int(mk.get("nID", -1))])
 					var put_out := {}
-					_groups_put_out(b.get("ptActorGizmoData") if b is Dictionary else null, put_out)
+					_groups_put_out(b.get("ptActorGizmoData") if b is Dictionary else null, put_out, int(s))
 					for g in put_out:
 						if g in want:
 							foes.get_or_add(g, []).append("%d:%d" % [s, int(mk.get("nID", -1))])
@@ -1808,15 +1808,18 @@ func _look_for_groups(uid: int) -> void:
 
 
 # The groups a marker's spawner puts out (SpawnerGizmoData.arActorGroups).
-static func _groups_put_out(x, into: Dictionary) -> void:
+static func _groups_put_out(x, into: Dictionary, ms := 0) -> void:
 	if x is Dictionary:
 		for g in (x.get("arActorGroups") if x.get("arActorGroups") is Array else []):
 			into[g] = true
+		for g in (x.get("arPrefabScopedActorGroups") if x.get("arPrefabScopedActorGroups") is Array else []):
+			into[g] = true
+			into["%s@%d" % [g, ms]] = true
 		for v in x.values():
-			_groups_put_out(v, into)
+			_groups_put_out(v, into, ms)
 	elif x is Array:
 		for v in x:
-			_groups_put_out(v, into)
+			_groups_put_out(v, into, ms)
 
 
 # Where those of an actor group whose fall the phase waits for stand or come out, the nearest to the hero; Vector3.INF: not
@@ -1906,13 +1909,22 @@ func _want_things(uid: int) -> void:
 signal thing_wanted(actor: int, at: Vector3)     # it is to be seen there
 
 
-## The actors whose fall the phases right after `uid` wait for, and its own: what is to be read before they are called.
+## The actors whose fall the phases right after `uid` wait for, and its own: what is to be read before they are called. So many
+## phases on as QuestDefinition.nPhasePreloadDepth says (4 quests: 2 or 3); OURS: one where it says nothing.
 func foes_ahead(uid: int) -> Array:
 	var out := []
 	var todo := [uid]
-	for cs in phases.get(uid, {}).get("arCallbackSets", []):
-		for l in cs.get("ptLink", []):
-			todo.append(int(l.get("dwDestinationPhaseUID", -1)))
+	var last := [uid]
+	for i in maxi(1, int(quest.get("nPhasePreloadDepth", 0))):
+		var next := []
+		for u in last:
+			for cs in phases.get(u, {}).get("arCallbackSets", []):
+				for l in cs.get("ptLink", []):
+					var to := int(l.get("dwDestinationPhaseUID", -1))
+					if not (to in todo):
+						todo.append(to)
+						next.append(to)
+		last = next
 	for u in todo:
 		for cs in phases.get(u, {}).get("arCallbackSets", []):
 			for cb in cs.get("arCallbacks", []):
@@ -3590,6 +3602,8 @@ func asks_death_of(actor: int, when: float) -> bool:
 	return false
 
 
+const LINE_SAID := 12      # a line of a talk begins: ScriptEventParamConversation and the line's dwNodeID as a ScriptEventParamDWORD (12 callbacks; one has 0, a line of none: any)
+const OF_CRAFT := {"snoAchievement": "achievement", "snoCrafter": "crafter", "snoItemType": "item_type", "snoRecipe": "recipe"}      # events 28, 24 and 97 (side_play.gd tells them)
 func _matches(mm: Dictionary, params: Dictionary) -> bool:
 	# Event 72 (a level area left) that names no area: the phases that wait for it are fights (61 of the 91 uses in the
 	# chains' quests name the fight's own area, most a boss's), so it is the area of the fight that is left. An area the
@@ -3618,6 +3632,15 @@ func _matches(mm: Dictionary, params: Dictionary) -> bool:
 			# marker that placed the monster, _groups_of)
 			if pf.has("snoMonsterFamily") and _sno(pf.snoMonsterFamily) != int(params.get("family", -2)):
 				return false
+			# (beside the family, where they are named: the kind in it by ActorMonsterData.szArchetype, and the rank; 30 quests)
+			if int(pf.get("szArchetype", 0)) != 0 and params.has("archetype") and int(pf.szArchetype) != int(params.archetype) \
+					or int(pf.get("eOptionalRarity", -1)) >= 0 and params.has("rarity") and int(pf.eOptionalRarity) != int(params.rarity):
+				return false
+			if int(mm.get("eEventType", -1)) == LINE_SAID and int(pf.get("dwValue", 0)) > 0 and int(pf.dwValue) != int(params.get("line", -2)):
+				return false
+			for of in OF_CRAFT:
+				if _sno(pf.get(of)) > 0 and _sno(pf[of]) != int(params.get(OF_CRAFT[of], -2)):
+					return false
 			# (a talk is told by its conversation; the group beside it is of the one who speaks)
 			if pf.has("gbidActorGroup") and not (int(mm.get("eEventType", -1)) in [10, 11]) and not (params.get("groups", []) as Array).has(pf.gbidActorGroup):
 				return false
@@ -3672,8 +3695,10 @@ func _kill_posted(a: Dictionary) -> void:
 	if a.has("rarity"):
 		_reputation_for("eMonsterRarity", int(a.rarity))
 	var family := -1
+	var kind := 0
 	if hero != null and hero.get("combat") != null:
 		family = int(hero.combat.monster(actor).get("family", -1))
+		kind = int(hero.combat.monster(actor).get("archetype", 0))
 	var groups := _groups_of(a)
 	if is_instance_valid(a.get("node")):
 		var stood: Vector3 = a.get("marker_at", (a.node as Node3D).position)   # (a foe who is a piece of his prefab, W3f: his marker's place)
@@ -3689,7 +3714,7 @@ func _kill_posted(a: Dictionary) -> void:
 	var rank := int(a.get("rarity", 0))
 	if rank <= 0 and hero != null and hero.get("combat") != null:
 		rank = int(hero.combat.monster(actor).get("rarity", 0))
-	_post(0, {"actor": actor, "family": family, "rarity": rank, "groups": groups, "marker": _placed_by(a),
+	_post(0, {"actor": actor, "family": family, "archetype": kind, "rarity": rank, "groups": groups, "marker": _placed_by(a),
 			"spawner": "%d:%d" % [a.spawn_marker[0], a.spawn_marker[1]] if a.has("spawn_marker") else ""})
 	if current == phase_was and is_instance_valid(a.get("node")):
 		_broken_used(actor, a.get("marker_at", (a.node as Node3D).position))
@@ -4462,6 +4487,7 @@ func _aside(conv: int) -> void:
 						_acts(sa, lset, voiced if voiced > 0.0 else seconds, cast, false, turned)
 				print("quest: aside line %d %s: %s" % [lid, who, text])
 				spoken.emit(conv, lid)
+				_post(LINE_SAID, {"conversation": conv, "marker": "", "line": lid})
 				_voice_of(conv, lid, ln, at)
 				said.emit(kind, who, text, at)
 				await get_tree().create_timer(seconds).timeout
@@ -4595,6 +4621,7 @@ func _talk(conv: int, marker: String, said_by := -1) -> void:
 					_heed(at, lset, cast, turned)
 				_reactions(lset, turned)
 				spoken.emit(conv, lid)
+				_post(LINE_SAID, {"conversation": conv, "marker": marker, "line": lid})
 				_voice_of(conv, lid, ln, at)
 				said.emit(kind, who if speaker != "Player" else hero_name, text, at)
 				log_lines.append("%s: %s" % [who if who != "" else "(bohater)", text])

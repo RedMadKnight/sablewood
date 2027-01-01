@@ -82,6 +82,7 @@ const EVENT_GIZMO := 3001
 const EVENT_SCRIPTED := 3002
 const EVENTS := [1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 101, 102, 103, 108, 200, 201, 303, 304, 306, 401, 403, 404, 405, 407, 410, 412, 416, 422, 423, 427,
 	501, 509, 516, 3001]
+const PlaceFacts = preload("res://viewer/place_facts.gd")
 const HEARD := ["killed", "broke", "gained", "thing_got", "worn", "did_salvage", "crafted", "did_socket", "did_imprint", "bought", "level", "paragon_level",
 	"paragon_changed", "quest_done", "world", "zone", "used_altar", "used_waypoint", "used_chest", "used_harvest", "used_shrine", "reputation",
 	"potion_drunk", "power_used", "died"]      # of player_events.gd: those events_of() knows
@@ -323,7 +324,7 @@ func events_of(what: String, f: Dictionary, now := {}) -> Array:
 				out.append([EVENT_DUNGEON_DONE, {"op": int(f.dungeon), "subzone": int(f.dungeon)}])
 			return out
 		"world":
-			var d := int(dungeons.get(int(f.world), -1))
+			var d := PlaceFacts.dungeon_of(dungeons, int(f.world))
 			return ([[EVENT_DUNGEON_ENTERED, {"op": d, "subzone": d}]] if d > 0 else []) + [[EVENT_REGION, {}]]
 		"zone":
 			return [[EVENT_REGION, {}]]

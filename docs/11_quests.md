@@ -389,6 +389,11 @@ The generic record reader (04) reads both groups. `swsurvey quest <id>` prints a
 
 The offers' callbacks: a talk had to its end (event 11: 251), another quest done (41: 64), an item had (18: 44), a thing read (83: 26), a land entered (75: 6), a thing used (32: 5), and nine with the events 10, 23, 28, 36 and 49.
 
+- 23 (1076991, 1255716): a thing handed to someone. HYPOTHESIS: to use the one the callback names, with the thing in the bag, hands it over; the thing leaves the bag.
+- 28 (2363202): an achievement earned (`snoAchievement`), also one earned before.
+- 49 (2059544): a world entered (`snoWorld`, else by the callback's condition alone), also when the hero is in it already.
+- 36 (five quests): a message of the server's. It stands beside another way in all five, and never comes.
+
 Of the 178 without an offer 61 have a condition, 37 quests before them, 1 both. HYPOTHESIS: these begin by themselves as soon as that allows (the quests of the classes). But the condition of 22 only forbids: every leaf of it is negated (`QST_TormentUnlock_StartCondition`: its own hidden achievement not earned). It holds for every new hero and tells no time. Those, and the 79 with neither, are begun by the server's script, and never begin here.
 
 **Who gives it.** The marker or the actor of the talk's callback, and the conversation. Half the sets the givers stand in are listed by no subzone; `side_play.gd` has those of the quests open now put down in the lands the hero is in. Over the giver stands the game's sign 154581 `NPC_SideQuestAvailable`, by the quest in play 166878 and 156486. No field was found that names a plain side quest's picture on the map: a blue diamond, OURS.
@@ -416,6 +421,29 @@ Of the 178 without an offer 61 have a condition, 37 quests before them, 1 both. 
 - a phase come to again (a fight that begins anew when its area is left, event 72) asks for its foes again; OURS: leaving does not count while the foe is still being put down (632621);
 - HYPOTHESIS: where a small quest begins a countdown (`dwFlags` 16) that leads to its end, the message that leads the quest beside it to a countdown of its own is told then ("CaveEscapeStarted", phase 168 to 244).
 
-**Limits.** Offers by events 23, 28, 36 and 49 are not had. A quest in another world than the hero's moves him there when it is tracked.
+**Limits.** An offer by a message of the server's (36) never comes. A quest in another world than the hero's moves him there when it is tracked.
 
-Checks: `checks/check_quest_offers.gd`, `checks/check_journal.tscn`; in play `--bot-takes=<quest>` has the bot take one.
+Checks: `checks/check_quest_offers.gd`, `checks/check_place_fields.gd`, `checks/check_journal.tscn`; in play `--bot-takes=<quest>` has the bot take one.
+
+## QD9. The rarer fields
+
+All 3,750 records were read for what else they fill. What the player uses:
+
+| Field | Quests | Use |
+|---|---:|---|
+| `snoWorldDevStartLocation`, `vecDevStartLocation`, `tMarkerHandleDevStartLocation` | 574 to 603 | where a quest that names no start world begins when it is asked for by itself (all 384 side quests that have them). HYPOTHESIS: the makers' own start is a fair one |
+| `gbidPrefabScopedActorGroup` of a callback's filter | 298 | a group of the quest's own prefab. The same name stands in many marker sets (0xc61b586a in some 60 small events), so it is the one in the set of the quest's own marker; the spawner names it in `arPrefabScopedActorGroups`. HYPOTHESIS: events 47 and 48 are for these what 45 and 46 are for the other groups |
+| `arQuestItems` | 210 | the quest's own things. OURS (`quests.items_go`): they leave the bag when it is done or given up, but for one that a quest still to come lists too |
+| `dwAlternateTextPhaseUID` | 79 | the phase whose `Phase<dwUID>Description` tells a phase that has none (the tip of the journal's row) |
+| `szArchetype`, `eOptionalRarity` of a kill's filter | 30 | the kind and the rank of the fallen, beside the family |
+| `nPhasePreloadDepth` | 4 | how many phases on the foes are read ahead; OURS: one where it is 0 |
+| `dwValue` of a filter of event 12 | 10 | the line (`dwNodeID`) of the conversation named beside it: 11 of the 12 callbacks name one that is there, one has 0 (taken as any). The event comes as the line begins |
+| `snoCrafter`, `snoItemType`, `snoRecipe`, `snoAchievement` of a filter | 3 or fewer each | what was made and where (events 24 and 97, HYPOTHESIS), what was earned (28) |
+
+What it does not, and why:
+
+- the bounties' and the server's bookkeeping: `snoBountySubzone`, `gbidBountyDefinition` (1,263), `eBountyType` (1,011), `eBountyTier` (631), `snoBountyDungeonSubzone` (326), `dwRegionSourceCallbackUID` (590, mostly bounties; 346 name a callback that is not there), `eSimQuestPhase` (603), `eInstanceQuestType` (584), `gbidSurveyType` (291), `eEventQuestType` (188), `eVignetteType` (317), `gbidZoneEventConfig`, `ePersistentEventType`, `gbidPartyFinderTag`, `dwRestrictions`, `hLimitedTimeEventIcon`: bounties, surveys and parties are not played;
+- `flParticipationRadius` (3,749): who of several players has a part in it; here there is one;
+- `flProgressBarFlashThreshold` (84), `dwBackgroundProgressBarSourceCallbackUID` and `dwForegroundProgressBarSourceCallbackUID` (49, 43): the second bar of an event; the bar drawn has one value. Still to do;
+- a filter's plain number (`dwValue`, 53) at the other events: what each counts by it is not worked out. Still to do;
+- eight fields without a name (the most in 226 quests): no meaning found.

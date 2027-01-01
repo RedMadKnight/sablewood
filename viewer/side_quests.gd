@@ -129,7 +129,37 @@ func _start(id: int) -> void:
 
 
 ## Starts quest `id` of record `record` (read already).
+# ScriptEventParamPrefabScopedActorGroup (298 quests; the spawner names it in SpawnerGizmoInstanceData.arPrefabScopedActorGroups): a group
+# of the quest's own prefab alone. Its name stands in many sets (0xc61b586a in 60 of the small events'), so the group asked for is
+# the one of that name in marker set `ms`, the one the quest's own marker stands in; ms <= 0: not known, any of that name.
+# HYPOTHESIS: 47 and 48, which name such groups, are for them what 45 and 46 are for the others (beside the same callbacks).
+const SCOPED := {47: 45, 48: 46}
+static func scoped(record: Dictionary, ms: int) -> Dictionary:
+	if not record.get("arQuestPhases", []).any(func(p): return str(p).contains("gbidPrefabScopedActorGroup")):
+		return record
+	var r := record.duplicate(true)
+	for p in r.arQuestPhases:
+		for cs in p.get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				var mm: Dictionary = cb.get("tScriptMessageMap", {})
+				for f in mm.get("arEventFilters", []):
+					for pf in f.get("pMessageFilter", []):
+						if not (pf is Dictionary) or pf.get("gbidPrefabScopedActorGroup") == null:
+							continue
+						pf["__type"] = "ScriptEventParamActorGroup"
+						pf["gbidActorGroup"] = "%s@%d" % [pf.gbidPrefabScopedActorGroup, ms] if ms > 0 else str(pf.gbidPrefabScopedActorGroup)
+						pf.erase("gbidPrefabScopedActorGroup")
+						mm["eEventType"] = SCOPED.get(int(mm.get("eEventType", -1)), int(mm.get("eEventType", -1)))
+	return r
+
+
 func begin(id: int, record: Dictionary, texts: Dictionary) -> void:
+	var own := 0
+	for k in main.markers:
+		if int(main.markers[k].get("sno", -1)) == id:
+			own = int(String(k).get_slice(":", 0))
+			break
+	record = scoped(record, own)
 	var s := Side.new()
 	s.name = "quest_%d" % id
 	s.owner_node = self

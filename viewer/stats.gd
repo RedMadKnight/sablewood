@@ -352,6 +352,13 @@ func knows(actor: int) -> bool:
 
 # A scene actor's life at `level`: 0 for a person (no harm comes to him), -1 for a thing that is
 # no monster (a barrel, a snow pile: it breaks at the first hit).
+## The level the monsters stand at: WorldDefinition.nMonsterLevelOverride of the world he is in (31 worlds; place_facts.gd), else, OURS,
+## the hero's own. HYPOTHESIS by the field's name: that it holds whatever the hero's level is.
+static var world_level := 0
+static func monster_level(hero_level: int) -> int:
+	return world_level if world_level > 0 and Rules.flag("world.monster_level", true) else hero_level
+
+
 func actor_life(actor: int, level: int, rank := 0) -> float:
 	var e := _actor(actor)
 	if not e.monster:

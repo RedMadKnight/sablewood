@@ -669,10 +669,13 @@ func _layout_tracker() -> void:
 
 
 # The area's name at the top of the minimap.
-func set_area(name: String) -> void:
+func set_area(name: String, color := Color.WHITE) -> void:
 	var l = minimap.nodes.get("area_name") if minimap != null else null
 	if l is Label:
+		if l.text == name:
+			return
 		l.text = name
+		l.self_modulate = color      # LevelAreaDefinition.rgbaMapTextColor
 		# the name's own window alone is laid out again (all three were: 0.14 s of the start)
 		if minimap_root != null and size.y > 0:
 			minimap.relayout(minimap_root, Vector2(size.x / (size.y / UiDialog.DESIGN.y), UiDialog.DESIGN.y))

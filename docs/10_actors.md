@@ -974,3 +974,19 @@ Rules `fight.skills_move` and `fight.skill_phases` put it all off. The check is 
 ## Spawners that name a family
 
 `ptGizmoData[0].eSpawnType` of a spawner's actor: 0 with `snoSpawnActor`, 2 with `snoSpawnEncounter` (its `snoSymbol` is the actor), 3 with `snoPopulation` (`DRLG_Spawner_*_Family_Population`, `*_Family_Ambush`). No record of the number a population names was found among the client's files. OURS (`combat.gd` kin_of): the family told by the spawner's name, by `viewer/population.json`, a draw for each monster.
+
+## The colours and the steps of townspeople
+
+A generated person's look (`ptNPCData[0].tGeneratedLooks[]`, `07_appearances.md` A14) has a `tColorSet`:
+
+| Field | What |
+|---|---|
+| `arEquipmentDyes[4]` | a dye (group 122) for each type of component: head, torso, legs, helm; null leaves the texture as it is. Laid on like a hero's (A15): the clothes of townspeople have the same mask and ramp |
+| `nSkinColor` | a place in `GlobalNPCCustomizationData.arSkinColorList` (group 21, "npc_customization"): seven shades from "-3 Darker" over "0 Default" to "+3 Lighter", each hue, saturation, value and darkening. Put on the `npc_*_skin` materials as a hero's shade is (M11). HYPOTHESIS, as there |
+| `nHairColor` | a place in `arHairColorList` (black, brown, brunette, red, grey, blonde, three colours each). Not used: the `npc_hair` materials have a colour texture and a "Hair Color Source" that says how the two mix, and that is not worked out |
+
+In the sample of the check 181 of 400 townspeople wear dyed clothes and 336 have a shade other than the plain one. `arEquipmentDyes`, `arSkinColors` and `arHairColors` of the NPCComponentSet (group 2) are what the look was drawn from; the draw is done. Its three lists of what goes with what are empty in all 255 records. Rule `world.npc_dyes`; code `viewer/npc_dyes.gd`. People of crowds (`crowds.gd`) and of cutscenes still have their textures as they are, and so has the model viewer.
+
+`eDefaultLegFootstepType` of the set (12 sets, 2 or 3) says what a person goes on. HYPOTHESIS: 1, 2 and 3 are the tables `snoNPCBarefoot...`, `snoNPCCloth...` and `snoNPCLeather...` of `ActorSoundTableData`, in the record's order. His clip's steps take the table "Run", those of a clip named for walking the table "Walk" (`clip_sound.gd` shod_tables). `tDefaultLegFoleyMaterialTag` (one tag in nearly all sets) is not used.
+
+Check: `checks/check_place_fields.gd`. Not yet looked at in a window.

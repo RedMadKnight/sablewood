@@ -7,7 +7,9 @@ extends RefCounted
 #   arRequiredCompletedQuests              all done, or it cannot be taken
 #   arQuestPhases[].eType 1                the offer: how it is taken, before the phase it starts in (dwFlags 2). Each of its sets is
 #                                          one way: a talk with a giver (event 11: marker or actor, and the conversation), a thing used
-#                                          (32, 83), an item had (18, 84), a quest done (41), a land entered (75).
+#                                          (32, 83), an item had (18, 84), a quest done (41), a land entered (75), an item handed to
+#                                          someone (23), an achievement earned (28), a world entered (49). A message of the server's
+#                                          (36) stands beside another way in all five that have one, and never comes.
 #                                          326 of 504 side quests have one, none has two; its marks are of eIndicatorType 3, and its
 #                                          link leads to the phase the quest starts in (400 of 418)
 #   fPrioritySideQuest, ePrioritySideQuestType   which of GlobalUIData.arPrioritySideQuestIcons is its mark (that list is in the type's
@@ -32,6 +34,10 @@ const USES := [32, 78, 83]
 const HAD := [18, 84]
 const DONE := 41
 const LAND := 75
+const HANDED := 23
+const EARNED := 28
+const WORLD := 49
+const KEYS := {"talk": "snoConversation", "actor": "snoActor", "item": "snoItem", "quest": "snoQuest", "land": "snoSubzone", "achievement": "snoAchievement", "entered": "snoWorld"}
 
 static var all := {}         # quest -> {name, if, after, begin, area, prio, seasons, ways: [{to, asks: [{...}]}]}
 
@@ -49,10 +55,13 @@ static func of_record(q: Dictionary, name := "") -> Dictionary:
 	if int(q.get("eQuestType", -1)) != SIDE or int(q.get("ePlayerQuestType", -1)) != SIDE or not (q.get("arQuestPhases") is Array) or (q.arQuestPhases as Array).is_empty():
 		return {}
 	var out := {"name": name, "if": _sno(q.get("snoStartCondition")), "after": [], "begin": Chains.start_phase(q), "area": _sno(q.get("snoLevelArea")),
-		"prio": int(q.get("ePrioritySideQuestType", 0)) if int(q.get("fPrioritySideQuest", 0)) != 0 else -1, "seasons": [], "offered": false, "ways": []}
+		"items": [], "prio": int(q.get("ePrioritySideQuestType", 0)) if int(q.get("fPrioritySideQuest", 0)) != 0 else -1, "seasons": [], "offered": false, "ways": []}
 	for a in (q.get("arRequiredCompletedQuests") if q.get("arRequiredCompletedQuests") is Array else []):
 		if _sno(a) > 0:
 			out.after.append(_sno(a))
+	for x in (q.get("arQuestItems") if q.get("arQuestItems") is Array else []):
+		if _sno(x) > 0:
+			out["items"].append(_sno(x))
 	var needs = q.get("tRequirementsToBeActive")
 	for s in (needs.get("arSeasons") if needs is Dictionary and needs.get("arSeasons") is Array else []):
 		if s is Dictionary and s.has("name"):
@@ -74,7 +83,7 @@ static func of_record(q: Dictionary, name := "") -> Dictionary:
 static func _ask(cb: Dictionary) -> Dictionary:
 	var mm: Dictionary = cb.get("tScriptMessageMap", {})
 	var a := {"type": int(mm.get("eEventType", -1)), "need": maxi(1, int(cb.get("nNeeded", 1))), "if": _sno(mm.get("snoCondition")), "marker": "", "set": "",
-		"talk": -1, "actor": -1, "item": -1, "quest": -1, "land": -1, "world": _sno(cb.get("snoWorld"))}
+		"talk": -1, "actor": -1, "item": -1, "quest": -1, "land": -1, "achievement": -1, "entered": -1, "world": _sno(cb.get("snoWorld"))}
 	for f in mm.get("arEventFilters", []):
 		for pf in f.get("pMessageFilter", []):
 			if not (pf is Dictionary):
@@ -82,9 +91,9 @@ static func _ask(cb: Dictionary) -> Dictionary:
 			if pf.get("tMarkerHandle") is Dictionary and key_of(pf.tMarkerHandle) != "":
 				a.marker = key_of(pf.tMarkerHandle)
 				a.set = String(pf.tMarkerHandle.snoMarkerSet.get("name", ""))
-			for of in [["talk", "snoConversation"], ["actor", "snoActor"], ["item", "snoItem"], ["quest", "snoQuest"], ["land", "snoSubzone"]]:
-				if _sno(pf.get(of[1])) > 0:
-					a[of[0]] = _sno(pf[of[1]])
+			for k in KEYS:
+				if _sno(pf.get(KEYS[k])) > 0:
+					a[k] = _sno(pf[KEYS[k]])
 	return a
 
 
@@ -142,6 +151,13 @@ static func barred(id: int, done: Dictionary, taken: Dictionary, facts: Dictiona
 	return ""
 
 
+## The things of quest `id` that leave the bag when it is over (QuestDefinition.arQuestItems, 210 quests, none of whose phases takes any):
+## those no quest still to come lists too (the bear's heart of the first of the crone's quests is the second's as well).
+static func items_gone(id: int, done: Dictionary) -> Array:
+	return (all.get(id, {}).get("items", []) as Array).filter(func(x): return not all.keys().any(func(q):
+		return int(q) != id and not done.has(int(q)) and x in all[q].get("items", [])))
+
+
 ## Whether a condition says only what must not be: no leaf of it stands unnegated.
 static func only_forbids(nodes: Array, turned := false) -> bool:
 	return nodes.all(func(n):
@@ -157,8 +173,8 @@ static func answers(ask: Dictionary, what: Dictionary) -> bool:
 		return false
 	if String(ask.marker) != "" and ask.marker != what.get("marker", ""):
 		return false
-	for k in ["talk", "actor", "item", "quest", "land"]:
-		if int(ask[k]) > 0 and not (k == "actor" and String(ask.marker) != "") and int(ask[k]) != int(what.get(k, -2)):
+	for k in KEYS:
+		if int(ask.get(k, -1)) > 0 and not (k == "actor" and String(ask.marker) != "") and int(ask[k]) != int(what.get(k, -2)):
 			return false
 	return true
 

@@ -250,6 +250,8 @@ public:
 	// 10 M11. The hero skin colour from `actor`'s choice `index` (HYPOTHESIS, docs/10 M11); index
 	// -1 (or out of range): the skin textures as they are. Later GLBs use it.
 	void set_skin_color(int actor, int index);
+	// A generated person's shade for the models made from now on: [hue, saturation, value, darken] of a PersonaSkinColor; empty: none.
+	void set_person_skin(PackedFloat32Array tint);
 	// W6o. The same over several placed scenes: chunks as world_layout gives them ({"scene",
 	// "position", "rotation"}); points in world metres. Chunks turned other than by quarter turns
 	// about Z are left out.

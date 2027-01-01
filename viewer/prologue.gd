@@ -430,17 +430,28 @@ static func _zone_world(zone: String) -> int:
 
 static func _read_plan(id: int, in_world := -1, entrance := 0) -> Dictionary:
 	if GameKind.zones.is_empty():
-		GameKind.zones = Game.kept_as("subzones_of_areas", "2", func(): return GameKind.read(Game.storage))
+		var both: Dictionary = Game.kept_as("subzones_of_areas", "3", func():
+			var beside := {}
+			return {"zones": GameKind.read(Game.storage, beside), "places": beside})
+		GameKind.places = both.places
+		GameKind.zones = both.zones
 	var q = JSON.parse_string(Game.storage.record_json(id))
 	if not (q is Dictionary) or q.get("__type", "") != "QuestDefinition":
 		return {"error": "SNO %d is not a quest (%s)" % [id, Game.storage.get_error()]}
 	var p := {"quest": id, "record": q, "world": _sno(q.get("snoWorldStartLocation")), "level_area": _sno(q.get("snoLevelArea"))}
-	# (one that names no world is played in the one it was taken in: 1082338, Kyovashad)
-	if int(p.world) <= 0 and in_world > 0:
-		p.world = in_world
 	var v: Array = q.get("vecStartLocation", [0, 0, 0])
-	p.start = Vector3(v[0], v[1], v[2])
 	var h: Dictionary = q.get("tMarkerHandleStartLocation", {})
+	# (one that names no world is played in the one it was taken in: 1082338, Kyovashad). None of the 384 side quests names a start:
+	# begun without having been taken (from the browser) it is at the place its makers tried it from, snoWorldDevStartLocation,
+	# vecDevStartLocation, tMarkerHandleDevStartLocation: by the one it is taken of (HYPOTHESIS)
+	var tried := _sno(q.get("snoWorldDevStartLocation"))
+	if int(p.world) <= 0:
+		p.world = in_world if in_world > 0 else tried
+		if tried > 0 and int(p.world) == tried and q.get("vecDevStartLocation") is Array:
+			v = q.vecDevStartLocation
+			if _sno(h.get("snoMarkerSet")) <= 0 and q.get("tMarkerHandleDevStartLocation") is Dictionary:
+				h = q.tMarkerHandleDevStartLocation
+	p.start = Vector3(v[0], v[1], v[2])
 	p.start_set = _sno(h.get("snoMarkerSet"))
 	p.start_id = int(h.get("nID", -1))
 	var ahead := Gates.worlds_ahead(q, p.world)
@@ -825,6 +836,7 @@ func _opening() -> void:
 	if hud.setup(view):
 		var hud_set := Time.get_ticks_msec()
 		objective.visible = false
+		_titled = []
 		hud.set_area(_area_name())
 		var hud_area := Time.get_ticks_msec()
 		hud.save_world = int(plan.get("world", -1))
@@ -3576,12 +3588,49 @@ func _is_public(zone: int) -> bool:
 	return _land_told[key]
 
 
+# What the record of the world he came into says of it (place_facts.gd): the level of its monsters, its floors, the territories' outlines.
+const PlaceFacts = preload("res://viewer/place_facts.gd")
+func _place_read(world: int) -> void:
+	_level_by(PlaceFacts.known(world))
+	if PlaceFacts.known(world).is_empty() and world > 0:
+		Game.run_soon(self, func(): return PlaceFacts.of(Game.storage, world), func(p):
+			if world == _land_world:
+				_level_by(p))
+
+
+func _level_by(place: Dictionary) -> void:
+	StatsScript.world_level = int(place.get("level", 0))
+	if StatsScript.world_level > 0:
+		print("prologue: the monsters of this world are of level %d, by its record" % StatsScript.world_level)
+
+
+# The name over the minimap, asked anew as he goes from one level area into another.
+var _titled := []
+func _title_now(areas: Array, at: Vector3) -> void:
+	if hud == null or not is_instance_valid(hud) or not Rules.flag("hud.area_names", true):
+		return
+	var place := PlaceFacts.known(int(plan.get("world", -1)))
+	var flat := Vector2(at.x, at.y)
+	var lands: Dictionary = GameKind.places.get("territories", {})
+	var key := [areas.duplicate(), PlaceFacts.territories(place, flat)]
+	if key == _titled:
+		return
+	_titled = key
+	var of_zone := -1
+	for a in areas:
+		of_zone = maxi(of_zone, int(lands.get(int(a), -1)))
+	Game.run_soon(self, func(): return PlaceFacts.title(Game.storage, areas, place, flat, of_zone), func(t):
+		if key == _titled and not (t as Dictionary).is_empty() and hud != null and is_instance_valid(hud):
+			hud.set_area(String(t.name), t.color))
+
+
 # He stands in these level areas of `world`: true when the game is of the other kind now. `likely`: the subzone his quest starts in.
 func _land_now(world: int, areas: Array, likely := -1) -> bool:
 	var before := _is_public(_land)
 	if world != _land_world:
 		_land = -1
 		_land_world = world
+		_place_read(world)
 	var was := _land
 	_land = GameKind.zone_of(areas, _land, likely if int(GameKind.zones.get(-likely, -1)) == world else -1, _is_public)
 	if _land != was:
@@ -3911,7 +3960,7 @@ const LoadingPictures = preload("res://viewer/loading_pictures.gd")
 
 # A random loading picture as a texture, or null when none is read.
 func _random_loading_picture() -> Texture2D:
-	var sno := LoadingPictures.pick(Game.storage)
+	var sno := LoadingPictures.pick(Game.storage, (GameKind.places.get("pictures", {}) as Dictionary).get(int(plan.get("world", -1)), []))
 	if sno < 0:
 		print("prologue: no loading pictures")
 		return null
@@ -4464,6 +4513,8 @@ func _group_prefab(groups: Array, who) -> void:
 	var at: Vector3 = who.last_target if who.last_target != Vector3.INF else view.hero.position
 	Game.run_soon(self, func():
 		for g in groups:
+			if str(g).contains("@"):      # (a group of a set that is named: no other is looked for)
+				continue
 			var n := String(g).hex_to_int() if g is String else int(g)
 			for ms in Game.storage.prefabs_naming(n if n < 0x80000000 else n - 0x100000000):
 				if String(Game.storage.record_json(int(ms))).contains(str(g)):
@@ -4891,6 +4942,7 @@ func _world_watch(dt: float) -> void:
 	var left := _areas_in.filter(func(a): return not (a in now))
 	var entered := now.filter(func(a): return not (a in _areas_in))
 	_areas_in = now
+	_title_now(now, p)
 	if (not left.is_empty() or not entered.is_empty()) and _land_now(int(runner.world), now):
 		_game_turned()
 	if not left.is_empty() or not entered.is_empty():
