@@ -80,8 +80,17 @@ struct LookMaterial {
 	uint32_t flags = 0;
 	int32_t material = -1;  // SNO of group 57
 	int32_t cloth = -1;     // snoCloth: a ClothDefinition (group 11) with the tuning, or -1
+	// A7c: arVariantMaterials: the material an actor of each eVariantType has here instead (-1: none of its own); empty when none has.
+	std::vector<int32_t> variants;
+	int32_t worn(size_t variant) const { return variant < variants.size() && variants[variant] > 0 ? variants[variant] : material; }
 	bool visible() const { return flags & 1; }
 };
+// A7c: a look with the variant of the one that wears it: the look's place in the low 16 bits, ActorDefinition.eVariantType over them.
+// What only asks which parts are there reads the low bits.
+constexpr int LOOK_VARIANT_SHIFT = 16;
+constexpr size_t look_place(size_t look) { return look & ((size_t(1) << LOOK_VARIANT_SHIFT) - 1); }
+constexpr size_t look_variant(size_t look) { return look >> LOOK_VARIANT_SHIFT; }
+
 struct AppearanceMaterial {
 	uint32_t hash = 0;
 	std::vector<LookMaterial> looks;  // one per look

@@ -359,6 +359,7 @@ public:
 	bool has_faded_surface(int appearance);
 	bool has_named_glow(int appearance);
 	bool has_day_glow(int appearance);
+	int worn_look(int appearance, int look, int variant);
 	bool has_shader_look(int appearance);
 	Dictionary vat_tracks(int appearance, int look, float fps, int keys);  // docs/10_actors.md M18c
 

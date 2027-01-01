@@ -33,6 +33,10 @@ Measured over 800 scenes (`swprobe scenes <defs> 800`):
 
 **W2a. Looks.** An instance's `szLookName` is one of its appearance's `ptAppearanceLooks[].szLookName` hashes. Its index there is the look to draw. On `Scos_Rock_Large_A2`, look 0 draws only a shadow proxy (A9f), and the scenes ask for look 2. Foliage uses 0 (default).
 
+**W2b. A look forced by the marker.** `tPrefabData.szLookOverride` is a look for everything the marker puts down, to any depth; it is worn by what has a look of that name, the rest keeps its own. In one marker set of twelve 831 markers have one: 477 groups, 310 prefabs, 31 actors, 13 decals (the decals' is not done). The walls of Lut Bahadur, the siege of Zarbinzet and the snowed-in sledges of Kyovashad are dressed so.
+
+**W2c. A size of its own.** An actor's `tScaleRange` multiplies what its marker says (17_actor_marker_fields.md F2).
+
 ## W3. Markers
 
 `tMarkerSet[]` holds markers: `eType`, a `PRTransform`, `vecScale`, `snoname` (group and SNO) and polymorphic `ptBase` data. In the 800 scenes, 180,100 markers name an SNO, among them:
@@ -621,7 +625,7 @@ The places of a tile (`Dungeon_Monster`) lie 3 m apart over its whole floor, so 
 
 A light is a marker whose `ptBase` holds `MarkerLightData`; its `snoname` is a LightDefinition (group 23). `tInstanceData` (LightInstanceData) gives:
 
-- `eType`: 1 point, 2 spot, 3 capsule (by its definitions' name, `Default_CapsuleLight`; `pathWidth` is then 3-20 m; 2,909 of 72,178, not drawn), 0 directional (18, not drawn);
+- `eType`: 1 point, 2 spot, 3 capsule (by its definitions' name, `Default_CapsuleLight`; `pathWidth` is then 3-20 m; 2,909 of 72,178, W7g), 0 directional (18, not drawn);
 - `tStateA`: curves, of which we take each one's first key:
   - `pathRadius` (metres);
   - `pathIntensity`;
@@ -655,7 +659,11 @@ Ours, all rules: `lights.world_share` (1), and `lights.brightest` (2) at `lights
 
 A frame works out only the lights that go round and stand near the camera, at most `lights.moved_per_frame`; the lights by the clock, and all of them when the weather changes, take their new value `lights.turned_per_frame` at a time. Lights for the fog alone (`eAffectsGeometry` 6, 1,909; HYPOTHESIS, 10) light the volumes of fog (W12) and nothing else.
 
-Read, not used: `tFlickerAmount` and `tFlickerDelay` (a random flicker, in 12,857 lights), `flDanceRadius` (3,214), `dwFlags` bit 0 (shadows, 32,041), `tMatTexProjected` (a projected picture, 30,618), `fUseLightSNOData` (282 markers whose own data differs from their definition's), `eAffectsGeometry` 1-5 (some surfaces only: which, is not known), `eLightGroup`, `dwAffectsFlags`, and `pathSunIntensityFactor` (0 in all but 101).
+**W7f. Flicker and dance.** `tFlickerAmount` (12,857 of 72,178 lights) is what a light loses, [least, what chance adds], anew after each `tFlickerDelay` (seconds, the same way; in 6 of 24 pairs the second number is the smaller, so it is no upper end). `flDanceRadius` (3,214) moves the light about within so many metres, anew after each `tDanceDelay`. HYPOTHESIS: between two draws it goes evenly. `viewer/lamps.gd`, rule `lights.flicker`.
+
+**W7g. Long lights.** A light of `eType` 3 is a line of `pathWidth` metres along its X axis (HYPOTHESIS: of 146 that have a neighbour in a row, 70 have it along X, 48 along Y, 28 along Z). Godot has no such lamp: OURS, a row of up to `lights.capsule_parts` point lights that share its strength.
+
+Read, not used: `dwFlags` bit 0 (shadows, 32,041), `tMatTexProjected` (a projected picture, 30,618), `fUseLightSNOData` (282 markers whose own data differs from their definition's), `eAffectsGeometry` 1-5 (some surfaces only: which, is not known), `eLightGroup`, `dwAffectsFlags`, and `pathSunIntensityFactor` (0 in all but 101).
 
 ## W8. Effects
 

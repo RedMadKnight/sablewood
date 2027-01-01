@@ -12,6 +12,7 @@
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
+const ActorSize = preload("res://viewer/actor_size.gd")
 const SERVER_PROP := 4
 const GIZMO := 2
 const SHAPE_BOX := 2
@@ -51,7 +52,7 @@ static func read_actor(st, actor: int) -> Dictionary:
 				shows.append("fx%d@0" % int(group.sno))
 	if shows.is_empty() or float(half[0]) <= 0.0 or float(half[1]) <= 0.0:
 		return {}      # (an unseen wall is no barrier anyone could know of)
-	return {"mid": Vector3(mid[0], mid[1], mid[2]), "half": Vector3(half[0], half[1], half[2]), "shows": shows, "door": door}
+	return {"mid": Vector3(mid[0], mid[1], mid[2]), "half": Vector3(half[0], half[1], half[2]), "shows": shows, "door": door, "size": ActorSize.of(rec).x}
 
 
 # ---- in play ----

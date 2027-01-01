@@ -310,6 +310,7 @@ func _wear(a: Dictionary, m: Dictionary) -> void:
 		if c is Node3D:
 			(c as Node3D).transform = Transform3D.IDENTITY
 	model.name = "Model"
+	model.scale = Vector3.ONE * (m.get("size", Vector2(1, 0)) as Vector2).x      # (actor_size.gd: a ring is 1.5 times its model, a book half)
 	(a.node as Node3D).add_child(model)
 	if m.has("anim"):      # (the coins' own motion, from their material)
 		var player := AnimationPlayer.new()

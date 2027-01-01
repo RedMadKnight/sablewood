@@ -1938,7 +1938,7 @@ func _process(dt: float) -> void:
 			for i in _where.near(at, float(a.radius) + Near.WIDE):
 				var b: Dictionary = actors[i]
 				if not is_same(b, a) and float(b.radius) > 0.0 and is_instance_valid(b.node) and (b.node as Node3D).visible and not _only_a_thing(b) and _held_by(a, b):
-					push += _push(at, (b.node as Node3D).position, float(a.radius) + float(b.radius))
+					push += _push_of(b, at, float(a.radius))
 			if push.length() > 1e-3:
 				push *= minf(1.0, dt * 8.0)
 				# Not back against her step: the push of one beside whom her way leads held her where she stood (Neyrelle by
@@ -2137,8 +2137,8 @@ func _pushed(n: int) -> Vector3:
 	for i in _where.near(at, a.radius + Near.WIDE):
 		var b: Dictionary = actors[i]
 		if i != n and b.radius > 0.0 and is_instance_valid(b.node) and (b.node as Node3D).visible and not (a.get("leading", false) and _only_a_thing(b)) \
-				and _push(at, (b.node as Node3D).position, a.radius + b.radius) != Vector3.ZERO and _held_by(a, b):
-			push += _push(at, (b.node as Node3D).position, a.radius + b.radius)
+				and _push_of(b, at, a.radius) != Vector3.ZERO and _held_by(a, b):
+			push += _push_of(b, at, a.radius)
 	return push
 
 
@@ -2156,6 +2156,14 @@ func _only_a_thing(b: Dictionary) -> bool:
 			return false
 		_things[id] = not bool(f.get("monster", false)) and not bool(f.get("npc", false))
 	return _things[id]
+
+
+# How the body of `b` pushes one of radius `r` at `p`: a circle, or the box of its record.
+func _push_of(b: Dictionary, p: Vector3, r: float) -> Vector3:
+	var o: Vector3 = (b.node as Node3D).position
+	if b.has("box"):
+		return BodyShape.push_out(b.box, p, r) if absf(p.z - o.z) <= 2.0 else Vector3.ZERO
+	return _push(p, o, r + b.radius)
 
 
 func _push(p: Vector3, o: Vector3, reach: float) -> Vector3:
@@ -2258,6 +2266,7 @@ const SAVE_AT := 0.5             # ours: m within which a saved place is that of
 var save_world := -1             # the world's SNO (the prologue sets it)
 var _saved_objects := {}
 const Felled = preload("res://viewer/felled.gd")
+const BodyShape = preload("res://viewer/body_shape.gd")
 var felled := Felled.new()           # of this world, those of the parts left behind too
 var brings_back := Callable()        # (actor, when it fell) -> the quest wants it alive (prologue.gd)
 

@@ -8,6 +8,7 @@ const Weather = preload("res://viewer/weather.gd")
 
 const POINT := 1
 const SPOT := 2
+const CAPSULE := 3
 const AFFECTS_FOG := 6      # eAffectsGeometry: the fog alone (igc_player.gd, HYPOTHESIS)
 
 # Ours (rule lights.world_share): a placed light's energy beside that of a cutscene's lamp of the same intensity under the
@@ -25,6 +26,7 @@ static var SPECULAR: float = Rules.num("lights.specular", 0.5)            # ours
 static var NEAR: float = Rules.num("lights.moving_near", 60.0)            # ours, m: a light flickers while its reach comes so near the camera
 static var MOVED: int = Rules.whole("lights.moved_per_frame", 40)         # ours: how many of the near ones flicker in a frame, in turns
 static var PER_FRAME: int = Rules.whole("lights.turned_per_frame", 40)    # ours: how many lights take a new exposure in a frame, or their first
+static var CAPSULE_PARTS: int = Rules.whole("lights.capsule_parts", 3)    # ours: a capsule is a row of point lights, of this many at most
 const LOOK_EVERY := 0.5      # ours, s: how often the near ones are looked for
 const EXPOSURE_STEP := 0.05  # ours, stops: a smaller change of the weather is not put on
 const DAY_STEP := 0.002      # ours, of a day (3 minutes): how far the clock goes before the lights by day follow
@@ -44,6 +46,27 @@ class Lamp:
 	var by_day := false
 	var scale := 0.0                  # the energy of one unit of intensity now
 	var at := Vector3.INF             # where it stands, once it is in the tree (they stay)
+	var base := 0.0                   # its energy now without the flicker
+	var flicker := Vector2.ZERO       # W7f: tFlickerAmount, tFlickerDelay, flDanceRadius, tDanceDelay
+	var flicker_delay := Vector2.ZERO
+	var dance := 0.0
+	var dance_delay := Vector2.ZERO
+	var level := Vector4(1, 1, 0, 0)  # the flicker's last share and next one, since when and till when (s)
+	var home := Vector3.ZERO          # its place by the record, and the dance's last step and next one from it
+	var step_from := Vector3.ZERO
+	var step_to := Vector3.ZERO
+	var step_time := Vector2.ZERO
+	var along: Array[Light3D] = []    # W7g: the other lights of a capsule
+
+	func shine(energy: float) -> void:
+		node.light_energy = energy
+		for n in along:
+			n.light_energy = energy
+
+	func tint(c: Color) -> void:
+		node.light_color = c
+		for n in along:
+			n.light_color = c
 
 var exposure := NO_WEATHER
 var day := 0.0               # the time of day, 0-1 from midnight
@@ -72,7 +95,7 @@ static func make(kind: int, radius: float, half_angle: float, hotspot: float, bi
 
 
 # A point (1) or spot (2) light in the game's terms, turned so that it shines along the parent's +Z (W7a). Other types
-# (0 directional, 3 capsule) are not drawn: null.
+# (0 directional) are not drawn: null; a capsule (3) is made of points (world_light).
 static func _shape(kind: int, radius: float, half_angle: float, hotspot: float) -> Light3D:
 	var node: Light3D
 	if kind == POINT:
@@ -194,7 +217,21 @@ func world_light(l: Dictionary) -> Light3D:
 		return null
 	e.radius = maxf(float(l.radius), 0.1)
 	e.bias = l.bias
-	var node := _shape(int(l.type), e.radius, float(l.falloff), float(l.hotspot))
+	var capsule := int(l.type) == CAPSULE
+	var node := _shape(POINT if capsule else int(l.type), e.radius, float(l.falloff), float(l.hotspot))
+	if capsule:
+		var at := capsule_places(float(l.get("width", 0.0)), e.radius, CAPSULE_PARTS)
+		if at.is_empty():
+			node.free()
+			return null
+		node.set(&"omni_range", e.radius + 0.5 * float(l.get("width", 0.0)) / at.size())
+		node.position = at[0]
+		for i in range(1, at.size()):
+			var other := node.duplicate() as Light3D
+			other.position = at[i] - at[0]
+			e.along.append(other)
+		for n in e.along:
+			node.add_child(n)
 	if node == null:
 		return null
 	node.light_color = l.color
@@ -202,11 +239,23 @@ func world_light(l: Dictionary) -> Light3D:
 	node.light_volumetric_fog_energy = maxf(float(l.get("fog", 1.0)), 0.0)
 	if fog_only:
 		node.light_cull_mask = 0      # (the engine's fog does not ask it)
+	for n in e.along:
+		for what in [&"light_color", &"light_specular", &"light_volumetric_fog_energy", &"light_cull_mask"]:
+			n.set(what, node.get(what))
+		n.light_energy = 0.0
 	node.transform = Transform3D(Basis(l.rotation), l.position) * node.transform
 	e.node = node
 	_all.append(e)
 	if not e.keys.is_empty() or not e.times.is_empty():
 		(_by_day if e.by_day else _moving).append(e)
+	if Rules.flag("lights.flicker", true):
+		e.flicker = l.get("flicker", Vector2.ZERO)
+		e.flicker_delay = l.get("flicker_delay", Vector2.ZERO)
+		e.dance = float(l.get("dance", 0.0))
+		e.dance_delay = l.get("dance_delay", Vector2.ZERO)
+		e.home = node.position
+		if (e.flicker != Vector2.ZERO or e.dance > 0.0) and (_moving.is_empty() or _moving[-1] != e):
+			_moving.append(e)
 	node.light_energy = 0.0      # until its turn (tick): a piece of the world brings up to 300 at once
 	_to_turn.append(e)
 	return node
@@ -234,11 +283,48 @@ func _set_light(e: Lamp) -> void:
 			now = value_at(e.keys, day_time(e.keys[-1].x, day))
 		most = now
 		if not e.times.is_empty():
-			e.node.light_color = color_at(e.times, e.colors, day_time(e.times[-1], day))
+			e.tint(color_at(e.times, e.colors, day_time(e.times[-1], day)))
 	var f := world_fall(e.radius, e.bias, most * unit)
 	e.node.set(&"omni_attenuation" if e.node is OmniLight3D else &"spot_attenuation", f.y)
-	e.scale = unit * f.x
-	e.node.light_energy = maxf(now, 0.0) * e.scale
+	for n in e.along:
+		n.set(&"omni_attenuation", f.y)
+	e.scale = unit * f.x / (e.along.size() + 1)
+	e.base = maxf(now, 0.0) * e.scale
+	e.shine(e.base * e.level.x)
+
+
+# W7g. Where the point lights of a capsule of this length stand along its X. HYPOTHESIS: X: of the capsules with another one by
+# them 70 have it along their X, 48 along Y, 28 along Z. OURS: as many as it is times longer than it reaches.
+static func capsule_places(width: float, radius: float, most: int) -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	var n := clampi(ceili(width / maxf(radius, 0.5)), mini(1, most), most)
+	for i in n:
+		out.append(Vector3(((i + 0.5) / n - 0.5) * width, 0, 0))
+	return out
+
+
+# W7f. A pair of the record: the least, and what chance adds to it at most.
+static func _chance(pair: Vector2) -> float:
+	return pair.x + randf() * pair.y
+
+
+# The share of its light a lamp that flickers gives at `t`. HYPOTHESIS: tFlickerAmount is the share taken from it (none is over
+# 0.7), a new one each tFlickerDelay seconds. OURS: it goes from one to the next evenly, and lasts SOONEST at least.
+const SOONEST := 0.02     # ours, s: some delays are 0
+static func flicker_at(e: Lamp, t: float) -> float:
+	if t >= e.level.w:
+		e.level = Vector4(e.level.y, clampf(1.0 - _chance(e.flicker), 0.0, 1.0), t, t + maxf(_chance(e.flicker_delay), SOONEST))
+	return lerpf(e.level.x, e.level.y, clampf((t - e.level.z) / (e.level.w - e.level.z), 0.0, 1.0))
+
+
+# How far from its place a light that dances stands at `t`: HYPOTHESIS: each tDanceDelay seconds at another point no further
+# off than flDanceRadius. OURS: it goes there evenly.
+static func dance_at(e: Lamp, t: float) -> Vector3:
+	if t >= e.step_time.y:
+		e.step_from = e.step_to
+		e.step_to = Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)).limit_length(1.0) * e.dance
+		e.step_time = Vector2(t, t + maxf(_chance(e.dance_delay), SOONEST))
+	return e.step_from.lerp(e.step_to, clampf((t - e.step_time.x) / (e.step_time.y - e.step_time.x), 0.0, 1.0))
 
 
 static func _stands(e: Lamp) -> bool:
@@ -266,10 +352,15 @@ func tick(delta: float, camera: Vector3) -> void:
 			continue
 		asked += 1
 		var ph := turn_time(_t, e.period, e.loop)
-		if not e.keys.is_empty():
-			e.node.light_energy = maxf(value_at(e.keys, ph), 0.0) * e.scale
-		if not e.times.is_empty():
-			e.node.light_color = color_at(e.times, e.colors, ph)
+		if not e.by_day and not e.keys.is_empty():
+			e.base = maxf(value_at(e.keys, ph), 0.0) * e.scale
+			e.shine(e.base)
+		if not e.by_day and not e.times.is_empty():
+			e.tint(color_at(e.times, e.colors, ph))
+		if e.flicker != Vector2.ZERO:
+			e.shine(e.base * flicker_at(e, _t))
+		if e.dance > 0.0:
+			e.node.position = e.home + dance_at(e, _t)
 
 
 func _look_near(camera: Vector3) -> void:

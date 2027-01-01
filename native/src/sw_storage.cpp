@@ -1268,6 +1268,8 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 		d["tile"] = Vector2(sc.tile_x, sc.tile_y);
 		d["nested"] = int64_t(sc.nested);
 		d["actors"] = int64_t(sc.actors_placed);
+		d["looks_over"] = int64_t(sc.looks_over);   // W2b
+		d["sized"] = int64_t(sc.sized);   // W2c
 		Array bounds;
 		bounds.push_back(Vector3(sc.bounds_center[0], sc.bounds_center[1], sc.bounds_center[2]));
 		bounds.push_back(Vector3(sc.bounds_extent[0], sc.bounds_extent[1], sc.bounds_extent[2]));
@@ -1459,6 +1461,15 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 				e["color_times"] = ts;
 				e["colors"] = cs;
 			}
+			if (l.flicker[0] > 0 || l.flicker[1] > 0) {   // W7f
+				e["flicker"] = Vector2(l.flicker[0], l.flicker[1]);
+				e["flicker_delay"] = Vector2(l.flicker_delay[0], l.flicker_delay[1]);
+			}
+			if (l.dance > 0) {
+				e["dance"] = l.dance;
+				e["dance_delay"] = Vector2(l.dance_delay[0], l.dance_delay[1]);
+			}
+			if (l.width > 0) e["width"] = l.width;
 			e["sno"] = l.sno;
 			e["condition"] = l.condition;
 			lights.push_back(e);
@@ -3551,6 +3562,16 @@ bool SwStorage::has_day_glow(int appearance) {
 	return false;
 }
 
+// A7c: the look with the variant in it, for model_glb, where an actor of that eVariantType has materials of its own; else the look.
+int SwStorage::worn_look(int appearance, int look, int variant) {
+	if (variant <= 0 || look < 0) return look;
+	try {
+		if (auto s = sno()) return int(sw::game::worn_look(*s, *defs_, appearance, size_t(look), size_t(variant)));
+	} catch (const std::exception &) {
+	}
+	return look;
+}
+
 bool SwStorage::has_shader_look(int appearance) {
 	auto s = sno();
 	if (!s || !defs_) return false;
@@ -3882,6 +3903,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("has_faded_surface", "appearance"), &SwStorage::has_faded_surface);
 	ClassDB::bind_method(D_METHOD("has_named_glow", "appearance"), &SwStorage::has_named_glow);
 	ClassDB::bind_method(D_METHOD("has_day_glow", "appearance"), &SwStorage::has_day_glow);
+	ClassDB::bind_method(D_METHOD("worn_look", "appearance", "look", "variant"), &SwStorage::worn_look);
 	ClassDB::bind_method(D_METHOD("has_shader_look", "appearance"), &SwStorage::has_shader_look);
 	ClassDB::bind_method(D_METHOD("vat_tracks", "appearance", "look", "fps", "keys"), &SwStorage::vat_tracks);
 	ClassDB::bind_method(D_METHOD("animation_clip", "id", "appearance", "permutation"), &SwStorage::animation_clip, DEFVAL(0));

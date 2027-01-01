@@ -94,8 +94,8 @@ std::optional<Vat> vat_of(SnoStore &st, const TypeDefs &defs, int32_t material, 
 std::optional<Vat> vat_of_part(SnoStore &st, const TypeDefs &defs, const Appearance &a, int32_t part, size_t look, bool any, KindOf kind = is_vat_rigid) {
 	if (part < 0 || size_t(part) >= a.materials.size()) return std::nullopt;
 	auto &looks = a.materials[size_t(part)].looks;
-	if (look < looks.size())
-		if (auto v = vat_of(st, defs, looks[look].material, kind)) return v;
+	if (const size_t at = look_place(look); at < looks.size())
+		if (auto v = vat_of(st, defs, looks[at].worn(look_variant(look)), kind)) return v;
 	if (any)
 		for (auto &l : looks)
 			if (auto v = vat_of(st, defs, l.material, kind)) return v;

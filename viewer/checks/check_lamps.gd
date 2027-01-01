@@ -87,7 +87,7 @@ func _by_hand() -> void:
 				if d < r and energy(n, d) > Lamps.BRIGHTEST * 1.01:
 					burnt.append([i, r, d, snappedf(energy(n, d), 0.01)])
 	ok(burnt.is_empty(), "nor beside it, 0.3 to 1 m: %s" % [burnt])
-	ok(w.world_light(light({"intensity": 0.0})) == null and w.world_light(light({"type": 3})) == null,
+	ok(w.world_light(light({"intensity": 0.0})) == null and w.world_light(light({"type": 0})) == null,
 		"none for one never lit, and for a type not drawn")
 	var mist = w.world_light(light({"affects": 6}))
 	ok(mist is Light3D and mist.light_cull_mask == 0, "one for the fog alone lights the fog and no thing")
