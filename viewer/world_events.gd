@@ -18,6 +18,7 @@ extends Node
 #   currency; who of a family comes. What a whisper that is on waits for is there as long as it is on.
 
 const Rules = preload("res://viewer/rules.gd")
+const Ranks = preload("res://viewer/ranks.gd")
 const LocalEvents = preload("res://viewer/local_events.gd")
 const Whispers = preload("res://viewer/whispers.gd")
 const Conditions = preload("res://viewer/quest_conditions.gd")
@@ -526,7 +527,7 @@ func _on_posted(type: int, params: Dictionary) -> void:
 	if type != 89 or _here <= 0 or info.chests.is_empty() or _bag == null:
 		return
 	var rank := int(params.get("rarity", 0))
-	var n := Rules.whole("helltide.cinders_each", 3) * (Rules.whole("helltide.cinders_rank_times", 4) if rank > 0 else 1)
+	var n := Rules.whole("helltide.cinders_each", 3) * (Rules.whole("helltide.cinders_rank_times", 4) if Ranks.is_elite(rank) or rank == Ranks.BOSS else 1)
 	if n <= 0:
 		return
 	var currency := int(info.chests[0][2])
