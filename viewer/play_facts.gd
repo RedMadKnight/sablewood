@@ -25,7 +25,8 @@ const OF_QUESTS := ["Quest", "QuestPartyWide", "QuestCallback", "QuestPartyWideC
 
 ## The facts of `play` (prologue.gd) but the quests' progress, which the asker adds.
 static func of(play) -> Dictionary:
-	var out := {"campaign_done": Chains.campaign_done(play.done_quests), "hardcore": SaveGame.part("hero").get("hardcore") == true, "states": WorldStates.values}
+	var out := {"campaign_done": Chains.campaign_done(play.done_quests), "hardcore": SaveGame.part("hero").get("hardcore") == true, "states": WorldStates.values,
+		"modifiers": WorldStates.modifiers}
 	var hero = play.view.hero if play.view != null and is_instance_valid(play.view) and play.view.hero != null and is_instance_valid(play.view.hero) else null
 	if hero != null and hero.get("level") != null:
 		out["level"] = int(hero.level)

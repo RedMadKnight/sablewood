@@ -23,6 +23,8 @@ const ACTORS := 1
 const PACK := "World_Monster_Composition_"
 const WILD := "World_Wildlife_Composition_"
 const TILE := "Dungeon_Monster"
+const HELL := "UberSubzone_Additional_Monsters"      # the Helltide's foes (world_events.gd)
+const HELL_KIN := ["demon", "fallen", "cultist"]      # the families its own quest counts (1056337: 205810, 171764, 197215), by this table's names
 const GRAVEYARD := 233126    # the actor of the markers where a fallen hero rises, in sets "<subzone> (...Graveyards)"
 
 var view = null              # scenes.gd
@@ -30,6 +32,8 @@ var world_id := 0            # the world node the groups stand in (another one: 
 var areas := Callable()      # -> the level areas the hero stands in
 var tiles := Callable()      # -> the tiles of a world of tiles, {scene, position, rotation}
 var quiet := Callable()      # -> true while none are to come (a film, a talk)
+
+var beside := Callable()     # -> further places for a while, [[key, marker sets], ...] (world_events.gd: the Helltide the hero is in)
 
 var _table := {}
 var _ids := {}               # actor name -> SNO
@@ -107,6 +111,7 @@ func _names(st) -> Dictionary:
 		out.kinds[_hash("%s%02d" % [PACK, i])] = ["pack", i]
 		out.kinds[_hash("%s%02d" % [WILD, i])] = ["wild", i]
 	out.kinds[_hash(TILE)] = ["tile", 0]
+	out.kinds[_hash(HELL)] = ["hell", 0]
 	return out
 
 
@@ -185,7 +190,7 @@ func _zone(name: String) -> Dictionary:
 # The actors of a group's living places, by its zone's families.
 func _made_of(p: Dictionary) -> Array:
 	var z := _zone(p.zone)
-	var list: Array = z.wild if p.kind == "wild" else z.packs
+	var list: Array = z.wild if p.kind == "wild" else HELL_KIN if p.kind == "hell" else z.packs
 	if list.is_empty():
 		return []
 	var no := int(p.number) - 1 if p.kind == "pack" else absi(hash([p.zone, (p.at as Vector3).snapped(Vector3.ONE)]))
@@ -332,7 +337,15 @@ func from_save(d: Dictionary) -> void:
 # One source near the hero that is not read yet: true when it is being read.
 func _source(at: Vector3) -> bool:
 	var next := []
-	for a in (areas.call() if areas.is_valid() else []):
+	var more: Array = beside.call() if beside.is_valid() else []
+	for p in packs.filter(func(x): return x.kind == "hell" and not more.any(func(m): return m[0] == x.zone)):      # (it is over)
+		_go(p)
+		packs.erase(p)
+		_known.erase(p.zone)
+	for m in more:
+		if not _known.has(m[0]):
+			next = [m[0], m[1], Transform3D.IDENTITY, m[0]]
+	for a in (areas.call() if areas.is_valid() and next.is_empty() else []):
 		for z in _by_area.get(int(a), []):
 			if not _known.has(z):
 				next = [z, _sets[z], Transform3D.IDENTITY, z]
@@ -374,13 +387,19 @@ func _leave(at: Vector3) -> void:
 			continue
 		_note(p)
 		if (p.at as Vector3).distance_to(at) > Rules.num("population.far", 75.0):
-			if is_instance_valid(p.holder):
-				view.ambient.drop_holder(p.holder)
-				if view.bodies != null and is_instance_valid(view.bodies):
-					view.bodies.drop_holder(p.holder)
-				(p.holder as Node).queue_free()
-			p.holder = null
-			p.entries = []
+			_go(p)
+
+
+func _go(p: Dictionary) -> void:
+	if p.holder == null:
+		return
+	if is_instance_valid(p.holder):
+		view.ambient.drop_holder(p.holder)
+		if view.bodies != null and is_instance_valid(view.bodies):
+			view.bodies.drop_holder(p.holder)
+		(p.holder as Node).queue_free()
+	p.holder = null
+	p.entries = []
 
 
 # The nearest group in reach comes, one at a time.

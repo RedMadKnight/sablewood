@@ -20,6 +20,14 @@ extends "res://viewer/quests_beside.gd"
 #   reaching a place) is taken as done once all who came have fallen, one a wave, or by each fall where it asks for many; of several
 #   ways the first listed that leads nearer to the end. A group no spawner puts out (the lord of a hub, 0xb9216862) has one of those of
 #   the event's own spawners, with the rank the step names.
+# The world bosses, the legions and the hunted ones are gone through by the same machine (world_events.gd and whispers.gd ask for them by `called`):
+#   a prefab within the set may hold the quest, with its markers changed for that place (arPrefabCustomizations: whom its spawners put out);
+#   the callback a countdown's bar shows (dwForegroundProgressBarSourceCallbackUID), a message sent many times over (FakeProgress, 910 and
+#   1,015): a stage. OURS: each foe felled fills it by an equal part (events.stage_foes), and once it is full the stage's message comes;
+#   a countdown gone on from with so much time left (66, flTime 60) leaves the next one just that time;
+#   an end of dwFlags 128 is a failure (all 18 there are have 4 and 128; "Boss_Escaped" leads to seven of them). OURS: one who is to escape
+#   does so after events.escape_seconds.
+#   HYPOTHESIS: in a step that names nobody, those of a group that only the other quests of the set name (the captain of a legion) come.
 # An event is not in the save, only which places had theirs: left or saved in its midst, it begins anew.
 
 const Gates = preload("res://viewer/world_gates.gd")
@@ -45,11 +53,13 @@ const CHEST_MASTERED := "LE_Chest_Reward_Heroic"
 const CHARGEABLE := 96            # eActorGizmoType of a ChargeableGizmoData
 const USED_KINDS := [57, 11, 1, 0]      # switches, shrines, chests and corpses, other things: what an event's first use may be of
 const UNSEEN := ["MrHardpoint", "npcF_base_invisible", "npcM_base_invisible"]      # the looks of things that only mark a place
+const FAILS := 128                # QuestPhase.dwFlags of an end that is none
 const BY_SCRIPT := 3              # eSpawnTriggerType
 
 signal ended_one(quest: int, mastered: bool)
 
-var called := {}                  # events another quest asks for at a place of its own (whispers.gd): who asks -> {set, quest, at, areas, may: Callable, done: Callable}
+var called := {}                  # events another quest asks for at a place of its own (whispers.gd, world_events.gd): who asks -> {set, quest, world, at, may: Callable, done: Callable(quest)};
+                                  # and, where it is no altar: come, leave (m), seconds (how long its countdowns are), lost: Callable(quest), chest (whether one comes), reward (times a local event's)
 
 var info := {}                    # {places, areas: {area: [set]}, sets: {set: {quest, hub}}, chests}; read()
 var active := {}                  # the event that stands; {}: none
@@ -214,7 +224,7 @@ func look() -> void:
 	if not active.is_empty():
 		if not is_instance_valid(active.holder) or int(active.world) != int(main.world):
 			_leave("its world is gone")
-		elif at.distance_to(active.at.origin) > Rules.num("events.leave", 110.0):
+		elif at.distance_to(active.at.origin) > float(called.get(active.get("by"), {}).get("leave", Rules.num("events.leave", 110.0))):
 			_leave("the hero went away")
 		elif active.get("over", false) or sides.is_empty():
 			pass
@@ -222,7 +232,7 @@ func look() -> void:
 			had[active.place] = Felled.now() + Rules.num("events.back_after", 1200.0)
 			_say(active.quest, Rules.text("events.failed", "Wydarzenie nieukończone"))
 			_leave("its time is over")
-		if not active.has("by") or called.has(active.by):
+		if not active.has("by") or called.has(active.by) or active.get("stays", false) and active.get("over", false) and not active.is_empty():
 			return
 		_leave("nobody asks for it now")
 	if _laying or main.talking or play.get("_igc_pending") == true or not (play.get("tiles") as Dictionary).is_empty():
@@ -230,7 +240,7 @@ func look() -> void:
 	var best := {}
 	var best_d := Rules.num("events.come", 70.0)
 	for k in called:
-		if int(called[k].world) == int(main.world) and at.distance_to((called[k].at as Transform3D).origin) < best_d:
+		if int(called[k].world) == int(main.world) and at.distance_to((called[k].at as Transform3D).origin) < float(called[k].get("come", best_d)):
 			lay({"key": str(k), "at": called[k].at, "by": k}, int(called[k].set), [])
 			return
 	var wanted := _wanted_places()
@@ -312,23 +322,38 @@ func _put_people(v, holder: Node3D) -> void:
 func _start_quest() -> void:
 	if not _ready_to_go():
 		return
+	var fight = play.view.hero.get("combat") if play.view.hero != null else null
+	if fight != null and fight.has_signal("ally_struck") and not fight.ally_struck.is_connected(_struck):
+		fight.ally_struck.connect(_struck)
 	(main.markers as Dictionary).merge(active.markers, true)
 	_own_marks = main.markers.size()
 	own = Ledger.blank()
 	begin(int(active.quest), active.record, active.texts)
 
 
+func _struck(a: Dictionary, _by: Dictionary) -> void:
+	for s in sides.values():
+		if is_instance_valid(s):
+			s.struck(a)
+
+
 ## Worker: what is to be known of set `ms` (quest `id`) standing at `at`.
 static func of_set(st, view, ms: int, id: int, at: Transform3D, chests := [], areas := []) -> Dictionary:
 	var record = JSON.parse_string(st.record_json(id))
-	var rec = JSON.parse_string(st.record_json(ms))
-	if not (record is Dictionary) or not (rec is Dictionary):
+	var whole := ms
+	var stands := at
+	var holds := holder_of(st, ms, id, at)
+	if not (record is Dictionary) or holds.is_empty():
 		return {}
+	var rec: Dictionary = holds.rec
+	ms = int(holds.set)
+	at = holds.at
 	var d := Gates.blank()
-	Gates.collect(st, ms, at, d, {}, {}, 1)
+	Gates.collect(st, whole, stands, d, {}, {}, 1)
 	var markers: Dictionary = d.markers
 	var people := []
 	var links := []
+	var others := []
 	var own := ""
 	var chest = null
 	for m in rec.get("tMarkerSet", []):
@@ -338,6 +363,8 @@ static func of_set(st, view, ms: int, id: int, at: Transform3D, chests := [], ar
 		var xf := at * _place(m)
 		var group := int(m.snoname.get("group", -1))
 		var name := String(m.snoname.get("name", ""))
+		if group == QUEST_GROUP and _ref(m.snoname) != id and not (_ref(m.snoname) in others):
+			others.append(_ref(m.snoname))
 		if group == QUEST_GROUP and _ref(m.snoname) == id:
 			own = key
 			for l in m.get("ptMarkerLinks", []):
@@ -348,14 +375,14 @@ static func of_set(st, view, ms: int, id: int, at: Transform3D, chests := [], ar
 			var e = JSON.parse_string(st.record_json(_ref(m.snoname)))
 			var who := _ref(e.get("snoSymbol")) if e is Dictionary else -1
 			if who > 0:
-				people.append({"actor": who, "position": xf.origin, "rotation": xf.basis.get_rotation_quaternion(), "groups": []})
+				people.append({"key": key, "actor": who, "position": xf.origin, "rotation": xf.basis.get_rotation_quaternion(), "groups": []})
 				if markers.has(key):
 					markers[key].sno = who
 		elif group == 1 and int(_first(m.get("ptBase")).get("eActorType", -1)) == 4 and name.contains("Reward") and name.contains("Chest"):
 			chest = xf
 	var spawners := []
 	if view != null:
-		view._spawners_of(Fight.new(st), ms, at, [], spawners, {}, 0)
+		view._spawners_of(Fight.new(st), whole, stands, [], spawners, {}, 0)
 	for sp in spawners:      # (a group of this prefab alone, told by the set the quest's marker stands in: side_quests.gd scoped)
 		sp.spawn_groups = (sp.spawn_groups as Array) + (sp.scoped_groups as Array).map(func(g): return "%s@%d" % [g, ms])
 	var gizmos := {}      # marker -> [kind of gizmo, actor, how fast it fills, whether there is something to see]
@@ -373,8 +400,44 @@ static func of_set(st, view, ms: int, id: int, at: Transform3D, chests := [], ar
 	for a in areas:
 		if land == "":
 			land = GameText.plain(String(st.text(int(a), "Name")))
-	return {"chests": facts, "land": land, "record": record, "texts": st.texts(id), "markers": markers, "people": people, "links": links.filter(func(k): return markers.has(k)), "own": own,
+	return {"chests": facts, "land": land, "record": record, "texts": st.texts(id), "markers": markers, "people": people, "links": links.filter(func(k): return markers.has(k)), "own": own, "beside": _groups_beside(st, others, record),
 		"chest": chest if chest != null else at, "spawners": spawners, "gizmos": gizmos}
+
+
+## The marker set in which quest `id` itself stands, of set `ms` at `at` and the prefabs in it: {set, at, rec (with the changes made for
+## that place)}; {} if there is none.
+static func holder_of(st, ms: int, id: int, at: Transform3D, custom := {}, depth := 0) -> Dictionary:
+	var rec = JSON.parse_string(st.record_json(ms)) if ms > 0 and depth < 4 else null
+	if not (rec is Dictionary):
+		return {}
+	rec = Gates.changed_record(st, ms, rec, custom)
+	var inner := []
+	for m in rec.get("tMarkerSet", []):
+		if m.get("snoname") is Dictionary:
+			if int(m.snoname.get("group", -1)) == QUEST_GROUP and _ref(m.snoname) == id:
+				return {"set": ms, "at": at, "rec": rec}
+			if int(m.snoname.get("group", -1)) == MARKER_SETS:
+				inner.append(m)
+	for m in inner:
+		var found := holder_of(st, _ref(m.snoname), id, at * _place(m), Gates.customized(_first(m.get("ptBase")), custom), depth + 1)
+		if not found.is_empty():
+			return found
+	return {}
+
+
+# The groups that the other quests of its set name (a legion's managers of spawners) and its own does not.
+static func _groups_beside(st, quests: Array, record: Dictionary) -> Array:
+	var mine := str(record)
+	var out := []
+	for q in quests:
+		var r = JSON.parse_string(st.record_json(q))
+		for p in (r.get("arQuestPhases", []) if r is Dictionary else []):
+			for cs in p.get("arCallbackSets", []):
+				for cb in cs.get("arCallbacks", []):
+					for g in Event._groups_of_cb(cb):
+						if not (g in out) and not mine.contains(str(g)):
+							out.append(g)
+	return out
 
 
 ## Whether its things may be used now: of an event asked for by another quest, when that one says so.
@@ -514,23 +577,34 @@ func _done(s) -> void:
 	_clickable([], [])
 	var mastered: bool = s.mastered()
 	var id: int = s.quest_id
+	var lost: bool = s.lost
 	_drop(id)
 	active["over"] = true
 	if active.has("by"):
 		var c: Dictionary = called.get(active.by, {})
+		active["stays"] = c.has("reward")      # (what was won lies there till he goes)
 		called.erase(active.by)
-		print("local events: %d, asked for by %s, is done" % [id, str(active.by)])
+		print("local events: %d, asked for by %s, is %s" % [id, str(active.by), "lost" if lost else "done"])
+		if lost:
+			_say(id, Rules.text("events.failed", "Wydarzenie nieukończone"))
+			if c.has("lost"):
+				(c.lost as Callable).call(id)
+			return
+		if c.has("reward"):
+			_reward(id, mastered, float(c.reward))
+		if c.get("chest", false):
+			_put_chest(mastered)
 		finished.emit(id)
 		if not c.is_empty():
 			(c.done as Callable).call(id)
 		return
+	if lost:
+		had[active.place] = Felled.now() + Rules.num("events.back_after", 1200.0)
+		print("local events: %d is lost" % id)
+		_say(id, Rules.text("events.failed", "Wydarzenie nieukończone"))
+		return
 	had[active.place] = Felled.now() + Rules.num("events.back_after", 1200.0)
-	var n := _hero_numbers()
-	var more := Rules.num("events.mastery_times", 2.0) if mastered else 1.0
-	var rw := {"experience": int(ceil(float(n[1]) * Rules.num("events.reward_xp_share", 0.03) * more)), "gold": int(round(Rules.num("events.reward_gold_per_level", 10.0) * n[0] * more)), "items": []}
-	print("local events: %d is done%s: %d experience and %d gold (OURS)" % [id, ", mastered" if mastered else "", rw.experience, rw.gold])
-	main._give(rw, n[0])
-	_say(id, Rules.text("events.mastered", "Wydarzenie ukończone. Mistrzostwo!") if mastered else Rules.text("events.done", "Wydarzenie ukończone"))
+	_reward(id, mastered, 1.0)
 	_put_chest(mastered)
 	finished.emit(id)
 	for w in [kept_by.get("whispers")]:      # (told of every area the place lies in)
@@ -538,6 +612,15 @@ func _done(s) -> void:
 			for a in active.areas:
 				w._tell_all(LOCAL_DONE, {"level_area": int(a)})
 	ended_one.emit(id, mastered)
+
+
+func _reward(id: int, mastered: bool, times: float) -> void:
+	var n := _hero_numbers()
+	var more := (Rules.num("events.mastery_times", 2.0) if mastered else 1.0) * times
+	var rw := {"experience": int(ceil(float(n[1]) * Rules.num("events.reward_xp_share", 0.03) * more)), "gold": int(round(Rules.num("events.reward_gold_per_level", 10.0) * n[0] * more)), "items": []}
+	print("local events: %d is done%s: %d experience and %d gold (OURS)" % [id, ", mastered" if mastered else "", rw.experience, rw.gold])
+	main._give(rw, n[0])
+	_say(id, Rules.text("events.mastered", "Wydarzenie ukończone. Mistrzostwo!") if mastered else Rules.text("events.done", "Wydarzenie ukończone"))
 
 
 func _put_chest(mastered: bool) -> void:
@@ -599,12 +682,17 @@ class Event extends Side:
 	var mastery := {}          # its callbacks: uid -> [callback, count]
 	var charge := {}           # marker of a chargeable -> how full, 0..1
 	var used_up := {}          # what was used: marker -> true
+	var lost := false          # it came to an end that is a failure
+	var stage := 0.0           # how full the stage's bar is, 0..1
+	var _rest := -1.0          # s left of a countdown that was gone on from before its end
+	var _length := -1.0        # of this step's countdown, by that
 
 	func begin() -> void:
 		in_turns = false
-		_ends = distances(phases)
 		var e: Dictionary = owner_node.active
 		links = {"at": (e.at as Transform3D).origin, "to": e.links, "own": e.own}
+		_find_losing()
+		_ends = ways_home(phases, _losing)
 		for u in phases:
 			if int(phases[u].get("eType", 0)) == MASTERY:
 				for cs in phases[u].get("arCallbackSets", []):
@@ -637,6 +725,10 @@ class Event extends Side:
 			owner_node._done(self)
 			return
 		current = uid
+		lost = lost or (int(phases[uid].get("dwFlags", 0)) & FAILS) != 0
+		stage = 0.0
+		_length = _rest
+		_rest = -1.0
 		counts.clear()
 		_cooled.clear()
 		_sets_done.clear()
@@ -662,9 +754,19 @@ class Event extends Side:
 	## OURS: no record has a countdown's length. The step where the event begins is short; any other lasts until each of its
 	## spawners has begun, and a while more.
 	func countdown() -> float:
+		if _length > 0.0:
+			return _length
+		var said := float(owner_node.called.get(owner_node.active.get("by"), {}).get("seconds", 0.0))
+		if said > 0.0 and not (int(phases[current].get("dwFlags", 0)) & Chains.STARTS):
+			return said if not _only_waits() else Rules.num("events.start_seconds", 5.0)
 		if int(phases[current].get("dwFlags", 0)) & Chains.STARTS:
 			return maxf(Rules.num("events.start_seconds", 5.0), longest + 2.0)
 		return maxf(Rules.num("events.timed_seconds", 60.0), longest + Rules.num("events.after_last", 10.0))
+
+	# A step that nothing but the time ends and that names no foes: the rest before a stage ("An invasion is imminent").
+	func _only_waits() -> bool:
+		return _groups_in(phases[current]).is_empty() and not phases[current].get("arCallbackSets", []).any(func(cs): return _leads_ahead(cs) \
+			and not (cs.get("arCallbacks", []) as Array).is_empty() and not cs.arCallbacks.all(func(cb): return _type(cb) == 66))
 
 	# What its texts name: {EVENT_LEVELAREA} the area it is in, {TIMELEFT} of the countdown, {CUSTOM_PARAM1} (HYPOTHESIS: "Defeat ...") who leads the foes.
 	var _named := {}
@@ -716,6 +818,8 @@ class Event extends Side:
 					came[g] = true
 				_charge_by_fall(params)
 				_told_by_fall()
+				if current >= 0 and near:
+					_fill_stage()
 		var uid := current
 		if current >= 0:
 			_plain_post(type, params)
@@ -744,6 +848,12 @@ class Event extends Side:
 				continue
 			linked += 1
 			if cs.arCallbacks.all(func(cb): return _had(cb) or _type(cb) == EVENT_BY_PERSON):
+				for cb in cs.arCallbacks:
+					for pf in _filters(cb.get("tScriptMessageMap", {})) if _type(cb) == 66 else []:
+						_rest = maxf(_rest, float(pf.get("flTime", 0.0)))
+				if _rest <= 0.0:
+					_rest = -1.0
+				lost = lost or _loses(cs)
 				_enter(int(cs.ptLink[0].dwDestinationPhaseUID))
 				return
 		if linked == 0 and _ended():
@@ -784,7 +894,7 @@ class Event extends Side:
 			lasted += dt
 			_in_phase += dt
 			_phase_time = _in_phase
-		for step in [_ask_for_foes, _look_at_foes, _charging.bind(dt), _clock, _near_foes, _reached, _inside, _tend.bind(dt)]:
+		for step in [_ask_for_foes, _look_at_foes, _charging.bind(dt), _clock, _near_foes, _reached, _inside, _guard.bind(dt), _soul_goes.bind(dt), _tend.bind(dt)]:
 			var uid := current
 			step.call()
 			if current != uid or current < 0:
@@ -798,10 +908,18 @@ class Event extends Side:
 					if _type(m[0]) == 66:
 						m[1] = maxi(int(m[1]), 1)
 				_time_is_over()
+			elif current >= 0 and not timed() and _in_phase >= Rules.num("events.escape_seconds", 30.0):
+				for cs in phases[current].get("arCallbackSets", []):      # (the lord of the world who gets away)
+					if _fails(cs) and not _loses(cs) and cs.arCallbacks.all(func(cb): return _type(cb) == 36):
+						_stand_in(cs.arCallbacks[0])
+						return
 
 	# OURS: a countdown whose end no callback waits for (the escorted soul): its spawners do not stop, so what no one here sees is taken as
 	# done when its time has passed.
 	func _time_is_over() -> void:
+		if not _soul.is_empty() and int(_soul.uid) == current and _has_message(SPOILT):      # (it did not get to see all it looks for)
+			_post(36, {"string": SPOILT})
+			return
 		var way := _way()
 		for cb in way.get("arCallbacks", []):
 			if not _had(cb) and not _can(cb):
@@ -809,6 +927,117 @@ class Event extends Side:
 				_stand_in(cb)
 				if current != uid:
 					return
+
+	# ---- whom the foes are to be kept from ----
+
+	# The lost soul (974913). The records: its step asks for the message that it began to look three times and that it has done so twice, then
+	# for AdvanceQuestPhase; the power it looks with (564031) walks dazed up to 0.2 m and lasts 6 s; its talk bids one stay close, and the
+	# step before has a range of 12 m. Where it looks is in no record (the set has neither ways nor places for it). OURS: as many places as
+	# the step counts, events.soul_walks m round the middle; it goes on while the hero is within the quest's flParticipationRadius.
+	const LOOKS := "STARTED_INSPECTING"
+	const LOOKED := "FINISHED_INSPECTING"
+	const GOES_ON := "AdvanceQuestPhase"
+	const SPOILT := "BONUS_FAILED"
+	var _soul := {}      # {uid, a, n, most, to, left}
+	var _guard_in := 0.0
+
+	func _has_message(text: String) -> bool:
+		return not _with_message(text).is_empty()
+
+	func _with_message(text: String) -> Dictionary:
+		for cb in _callbacks():
+			if _type(cb) == 36 and _filters(cb.tScriptMessageMap).any(func(pf): return String(pf.get("szString", "")) == text):
+				return cb
+		return {}
+
+	# Those the set itself places, who are no foes.
+	func _people() -> Array:
+		var v = owner_node.play.view
+		if v == null or not is_instance_valid(v) or v.ambient == null or not is_instance_valid(owner_node.active.get("holder")):
+			return []
+		var of: int = (owner_node.active.holder as Node).get_instance_id()
+		return v.ambient.actors.filter(func(a): return int(a.get("holder", 0)) == of and not a.has("spawn_marker") and not a.get("dead", false) and is_instance_valid(a.get("node")) \
+			and (hero.get("combat") == null or (hero.combat.monster(int(a.get("actor", -1))) as Dictionary).is_empty()))
+
+	func _is_linked(a: Dictionary) -> bool:
+		return owner_node.active.people.any(func(x): return x.key in links.to and int(x.actor) == int(a.actor)) or main._placed_by(a) in links.to
+
+	# Who a step or the mastery watches the fall or the wounds of, and no spawner puts out: the foes go for him as for one who goes with the
+	# hero (combat.gd). He bears it, as those do: no record says what life he has.
+	func _guard(dt: float) -> void:
+		_guard_in -= dt
+		if _guard_in > 0.0:
+			return
+		_guard_in = 0.5
+		var watched := (_callbacks() + mastery.values().map(func(m): return m[0])).filter(func(cb): return _type(cb) in [0, 2, LIFE])
+		for a in _people() if near and not _ended() else []:
+			var own: Array = a.groups if a.get("groups") is Array else []
+			a["guarded"] = _may_be_hurt(int(a.actor)) and watched.any(func(cb):
+				var gs := _groups_of_cb(cb)
+				if gs.is_empty():
+					return _filters(cb.tScriptMessageMap).any(func(pf): return _kind(pf) == LINKED) and _is_linked(a)
+				return gs.any(func(g): return (g in own or String(g).get_slice("@", 0) in own) and _of_group(g).is_empty()))
+
+	# (a person, no door and no heap of stones: the record has him among the monsters, fIsNPC)
+	var _persons := {}
+	func _may_be_hurt(actor: int) -> bool:
+		if not _persons.has(actor):
+			var rec = JSON.parse_string(storage.record_json(actor)) if actor > 0 else null
+			_persons[actor] = rec is Dictionary and int(_first_of(rec.get("ptMonsterData")).get("fIsNPC", 0)) != 0
+		return _persons[actor]
+
+	## One who is guarded was struck (combat.gd ally_struck).
+	func struck(a: Dictionary) -> void:
+		if current >= 0 and a.get("guarded", false):
+			_post(2, {"actor": int(a.actor), "groups": a.groups if a.get("groups") is Array else [], "marker": main._placed_by(a), "linked": _is_linked(a)})
+
+	func _soul_goes(dt: float) -> void:
+		var cb := _with_message(LOOKS)
+		if cb.is_empty():
+			_soul = {}
+			return
+		if _soul.is_empty():
+			var who := _people().filter(func(a): return _is_linked(a) and _may_be_hurt(int(a.actor)))
+			if who.is_empty():
+				return
+			_soul = {"uid": current, "a": who[0], "n": 0, "most": int(cb.get("nNeeded", 1)), "to": null, "left": -1.0, "turn": randf() * TAU}
+		var a: Dictionary = _soul.a
+		if not is_instance_valid(a.get("node")):
+			return
+		var node := a.node as Node3D
+		var amb = owner_node.play.view.ambient
+		if float(_soul.left) >= 0.0:      # (it looks)
+			_soul.left -= dt
+			if float(_soul.left) >= 0.0:
+				return
+			_soul.to = null
+			_soul.n += 1
+			var last: bool = int(_soul.n) >= int(_soul.most)
+			_post(36, {"string": LOOKED})
+			if last and current == int(_soul.get("uid", -1)) and _has_message(GOES_ON):
+				_post(36, {"string": GOES_ON})
+			return
+		if _flat(node.position) > maxf(float(quest.get("flParticipationRadius", 0.0)), Rules.num("events.near", 16.0)):
+			if a.get("leading", false):      # (it waits for him)
+				a.path_i = (a.path as PackedVector3Array).size()
+			_soul.to = null
+			return
+		if _soul.to == null:
+			var out_ := Vector3.RIGHT.rotated(Vector3(0, 0, 1), float(_soul.turn) + TAU * int(_soul.n) / maxi(1, int(_soul.most)))
+			_soul.to = _ground((links.at as Vector3) + out_ * Rules.num("events.soul_walks", 9.0))
+			if not amb.has_method("lead") or not amb.lead(a, _soul.to):      # (no way there: it looks where it stands)
+				_soul.to = node.position
+		if not a.get("leading", false) or node.position.distance_to(_soul.to) <= 0.2:
+			_soul.left = Rules.num("events.soul_looks", 6.0)
+			print("local events: %d: the one who is led looks for the %d. time" % [quest_id, int(_soul.n) + 1])
+			_post(36, {"string": LOOKS})
+
+	static func _first_of(v) -> Dictionary:
+		return v[0] if v is Array and not (v as Array).is_empty() and v[0] is Dictionary else {}
+
+	func _ground(at: Vector3) -> Vector3:
+		var on = storage.nav_floor(at + Vector3(0, 0, 0.5), 2)
+		return on if on != null and absf((on as Vector3).z - at.z) < 3.0 else at
 
 	func _triggers() -> Array:
 		return super()
@@ -838,6 +1067,8 @@ class Event extends Side:
 	func _pending() -> bool:
 		if not waiting.is_empty():
 			return true
+		if _filling():      # (a stage's spawners go on by themselves, some of them without end)
+			return false
 		return runs.any(func(r): return r.busy or int(r.made) == 0 and (r.going as Callable).call())
 
 	# The groups of this phase; of one that counts down and names none, those of the first phase ahead that does.
@@ -848,6 +1079,12 @@ class Event extends Side:
 				gs = _groups_in(phases[u])
 				if not gs.is_empty():
 					break
+		if _groups_in(phases[current]).is_empty() and timed():
+			var led: Array = owner_node.active.get("beside", []).filter(func(g): return _of_group(g).size() > 0 \
+				and not _of_group(g).any(func(sp): return (sp.spawn_groups as Array).any(func(o): return o != g and o in gs)))
+			if not led.is_empty():
+				led.sort_custom(func(a, b): return _of_group(a).size() < _of_group(b).size())
+				return [led[0]]
 		return gs
 
 	func _ask_for_foes() -> void:
@@ -889,12 +1126,18 @@ class Event extends Side:
 		var by_self := of.filter(func(sp): return int(sp.trigger) != BY_SCRIPT)
 		if not by_self.is_empty():
 			of = by_self
+		if g in owner_node.active.get("beside", []):      # (a captain, not one at every place where one could come)
+			of.sort_custom(func(a, b): return hero.position.distance_squared_to(_at_of(a)) < hero.position.distance_squared_to(_at_of(b)))
+			of = of.slice(0, 1)
 		if of.is_empty() and g in _groups_in(phases[current]):      # (not before the step that asks for him)
 			of = _in_their_place(g)
 		elif of.is_empty():
 			asked.erase(g)
 		for sp in of:
 			_set_to_work(sp)
+
+	static func _at_of(sp: Dictionary) -> Vector3:
+		return (sp.places[0] as Transform3D).origin if not (sp.get("places", []) as Array).is_empty() else Vector3.ZERO
 
 	func _set_to_work(sp: Dictionary) -> void:
 		if waiting.any(func(o): return int(o.id) == int(sp.id) and int(o.set) == int(sp.set)):
@@ -909,7 +1152,8 @@ class Event extends Side:
 
 	# OURS: for a group no spawner of the set puts out, one of the first spawner's, with the rank a step asks for (5 where none does).
 	func _in_their_place(g) -> Array:
-		if not (g in _groups_in(phases[current])):
+		# (only for who is asked for on the way ahead: the wards of a siege are in no spawner, and their fall is the other end)
+		if not _way().get("arCallbacks", []).any(func(cb): return _names_g(cb, g)):
 			return []
 		var all: Array = owner_node.active.spawners.filter(func(sp): return int(sp.actor) > 0)
 		if all.is_empty():
@@ -1012,12 +1256,125 @@ class Event extends Side:
 
 	# ---- what the server would do ----
 
+	## How far each phase is from an end that is no failure. A step gone on from only because its time ran out counts as a hundred: the way
+	## through what is to be done is taken where there is one.
+	static func ways_home(all: Dictionary, not_by := []) -> Dictionary:
+		var out := {}
+		for u in all:
+			if int(all[u].get("dwFlags", 0)) & Chains.ENDS and not (int(all[u].get("dwFlags", 0)) & FAILS):
+				out[u] = 0
+		var more := true
+		while more:
+			more = false
+			for u in all:
+				for cs in all[u].get("arCallbackSets", []):
+					if not_by.any(func(o): return is_same(o, cs)):
+						continue
+					var by_time: bool = not (cs.get("arCallbacks", []) as Array).is_empty() and cs.arCallbacks.all(func(cb): return Side._type(cb) == 66)
+					for l in cs.get("ptLink", []):
+						var d := int(out.get(int(l.dwDestinationPhaseUID), 1 << 20)) + (100 if by_time else 1)
+						if d < int(out.get(u, 1 << 20)):
+							out[u] = d
+							more = true
+		return out
+
+	# HYPOTHESIS: a way that loses, where the records say no more than that it leads to an end (a failed end of its own has dwFlags 128):
+	# - straight to an end, in a step which another way leads on from, unless by the fall of foes the spawners put out: the four wards of
+	#   Chakhir or the village's hall fell (1720822, 2135585), the demons filled theirs first, the time ran out (2138628);
+	# - by time alone, to another end than the one the fall of the foes of that step leads to (406607 phase 416: 8 or, by 953, 956).
+	var _losing := []
+	func _find_losing() -> void:
+		_losing = []
+		for u in phases:
+			var sets: Array = phases[u].get("arCallbackSets", []).filter(func(cs): return not (cs.get("arCallbacks", []) as Array).is_empty() and not (cs.get("ptLink", []) as Array).is_empty())
+			for cs in sets if sets.size() > 1 else []:
+				if _by_their_fall(cs) or cs.arCallbacks.all(func(cb): return _type(cb) == 74):      # (74: at once, a parting of the ways)
+					continue
+				var to := _to(cs)
+				var others := sets.filter(func(o): return not is_same(o, cs))
+				if _is_end(to) and others.any(func(o): return not _is_end(_to(o))):
+					_losing.append(cs)
+				elif cs.arCallbacks.all(func(cb): return _type(cb) == 66):
+					var own := _ends_from(to)
+					if others.any(func(o): return _by_their_fall(o) and not _ends_from(_to(o)).any(func(e): return e in own)):
+						_losing.append(cs)
+
+	static func _to(cs: Dictionary) -> int:
+		return int(cs.ptLink[0].dwDestinationPhaseUID)
+
+	func _is_end(u: int) -> bool:
+		return (int(phases.get(u, {}).get("dwFlags", 0)) & Chains.ENDS) != 0
+
+	func _ends_from(u: int) -> Array:
+		var seen := [u]
+		for v in seen:      # (it grows as it is gone through)
+			for cs in phases.get(v, {}).get("arCallbackSets", []):
+				for l in cs.get("ptLink", []):
+					if not int(l.dwDestinationPhaseUID) in seen:
+						seen.append(int(l.dwDestinationPhaseUID))
+		return seen.filter(_is_end)
+
+	# Whether foes the spawners put out must fall for it. (The linked one: a spawner of no group, as in _post.)
+	func _by_their_fall(cs: Dictionary) -> bool:
+		return cs.arCallbacks.any(func(cb):
+			if not (_type(cb) in [0, 89] + ALL_GONE):
+				return false
+			var gs := _groups_of_cb(cb)
+			if not gs.is_empty():
+				return gs.any(func(g): return not _of_group(g).is_empty())
+			var mk := _marker_of(cb)
+			if mk == "" and not _filters(cb.tScriptMessageMap).any(func(pf): return _kind(pf) == LINKED):
+				return true
+			return owner_node.active.spawners.any(func(sp):
+				var k := "%d:%d" % [int(sp.set), int(sp.id)]
+				return k == mk or mk == "" and (sp.spawn_groups as Array).is_empty() and k in links.to))
+
+	func _loses(cs: Dictionary) -> bool:
+		return _losing.any(func(o): return is_same(o, cs))
+
+	func _fails(cs: Dictionary) -> bool:
+		return not (cs.get("arCallbacks", []) as Array).is_empty() and (_loses(cs) or cs.get("ptLink", []).any(func(l): return int(phases.get(int(l.dwDestinationPhaseUID), {}).get("dwFlags", 0)) & FAILS))
+
+	# The message this step's bar counts, {} where it has no such bar.
+	func _bar() -> Dictionary:
+		var u = phases.get(current, {}).get("dwForegroundProgressBarSourceCallbackUID")
+		for cb in (_callbacks() if u != null and timed() else []):
+			if int(cb.dwUID) == int(u) and _type(cb) == 36 and int(cb.get("nNeeded", 1)) >= Rules.whole("events.by_fall_from", 8):
+				return cb
+		return {}
+
+	func _filling() -> bool:
+		return stage < 1.0 and not _bar().is_empty()
+
+	# OURS: each foe felled fills the stage's bar by the same part.
+	func _fill_stage() -> void:
+		var bar := _bar()
+		if bar.is_empty() or stage >= 1.0:
+			return
+		stage = minf(1.0, stage + 1.0 / maxf(1.0, Rules.num("events.stage_foes", 40.0)))
+		if stage > 0.9999:
+			stage = 1.0
+		counts[int(bar.dwUID)] = int(round(stage * float(bar.get("nNeeded", 1))))
+		if stage < 1.0:
+			return
+		print("local events: %d: the stage of phase %d is full (OURS)" % [quest_id, current])
+		for m in mastery.values():      # (HYPOTHESIS: a legion's TIER_COMPLETE, three of them for its three stages)
+			if _type(m[0]) == 36 and not (int(m[0].get("dwFlags", 0)) & SPOILS) and int(m[0].get("nNeeded", 1)) < Rules.whole("events.by_fall_from", 8):
+				m[1] = int(m[1]) + 1
+		var uid := current
+		for cb in _way().get("arCallbacks", []):
+			if current == uid and not _had(cb) and not _can(cb):
+				_stand_in(cb)
+
 	# The set to go on by: the first listed that leads nearer to the end.
 	func _way() -> Dictionary:
+		var by_time := {}
 		for cs in phases[current].get("arCallbackSets", []):
-			if not (cs.get("arCallbacks", []) as Array).is_empty() and _leads_ahead(cs):
-				return cs
-		return {}
+			if not (cs.get("arCallbacks", []) as Array).is_empty() and _leads_ahead(cs) and not _fails(cs):
+				if not cs.arCallbacks.all(func(cb): return _type(cb) == 66):
+					return cs
+				by_time = cs if by_time.is_empty() else by_time
+		return by_time
 
 	# Whether the hero or the time can bring this about here.
 	func _can(cb: Dictionary) -> bool:
@@ -1050,6 +1407,9 @@ class Event extends Side:
 		quiet = 0.0
 		var way := _way()
 		if way.is_empty():
+			return
+		if _filling():
+			_wave()
 			return
 		var uid := current
 		var lacks: Array = way.arCallbacks.filter(func(cb): return not _had(cb))

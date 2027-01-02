@@ -22,6 +22,7 @@ const Pool = preload("res://viewer/pool.gd")
 const Beside = preload("res://viewer/quests_beside.gd")
 const Whispers = preload("res://viewer/whispers.gd")
 const LocalEvents = preload("res://viewer/local_events.gd")
+const WorldEvents = preload("res://viewer/world_events.gd")
 const PHASE_BEGUN := 74
 const KEPT := "2"            # of the list on the disk
 
@@ -44,6 +45,7 @@ var _laid := {}              # view -> sets asked for
 var beside = null            # quests_beside.gd: the side quests taken that are not the one tracked
 var whispers = null          # whispers.gd: the tasks of the Tree of Whispers
 var events = null            # local_events.gd: what happens by the way in the open world
+var great = null             # world_events.gd: world bosses, legions, the Helltide
 
 
 func _ready() -> void:
@@ -61,6 +63,10 @@ func _ready() -> void:
 	add_child(beside)
 	add_child(whispers)
 	add_child(events)
+	great = WorldEvents.new()
+	great.play = play
+	great.kept_by = self
+	add_child(great)
 	if not Rules.flag("quests.side_quests", true) or not Offers.all.is_empty():
 		return
 	var st = Game.storage.beside() if Game.storage.has_method("beside") else null

@@ -19,6 +19,7 @@ const QUEST_DONE := 41
 
 ## State -> its number; one that is not in it is 0. Another dictionary after each change: the worker may be reading the one before.
 static var values := {}
+static var modifiers := []      # what is on over the part of the world the hero stands in, by gbidSubzoneModifierTag (world_events.gd)
 static var groups := []         # [{"if": condition or -1, "tasks": [[state, number, quest], ...]}]; read()
 static var names := {}          # a state's name -> its record
 

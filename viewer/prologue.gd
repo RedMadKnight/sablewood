@@ -2545,7 +2545,8 @@ func _weather_inside() -> int:
 	if not Rules.flag("picture.weather_inside", true) or view == null or not is_instance_valid(view) or view.hero == null or not is_instance_valid(view.hero) \
 			or view.area_sound == null or not is_instance_valid(view.area_sound):
 		return -1
-	return int(view.area_sound.weather_at((view.hero as Node3D).position))
+	var inside := int(view.area_sound.weather_at((view.hero as Node3D).position))
+	return inside if inside > 0 or side_play == null or side_play.great == null else side_play.great.sky()      # (the Helltide's, world_events.gd)
 
 
 var _inside_wait := 0.0
