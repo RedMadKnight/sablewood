@@ -224,7 +224,8 @@ Looked at and left:
 | Fields | Here |
 |---|---|
 | `flAttributesRunSpeed` | 4.5 m/s on all eight; was read off the run clip, and the druid's and the spiritborn's carry none (stats.gd `basic_attack` "runs"; rule `hero.speed_from_class`) |
-| `tDruidData.dwUnlockLevel`, `tPassiveData.arPowers` | one boon of each of the four spirits from level 15 on (class_ways.gd). OURS: which (`class.boon`: first to fourth), as there is no window to choose in. 6 of the 16 have a text that is read as numbers |
+| `snoResourceBarForegroundTiledStyle`, `hResourceBarFillLineImage`, `snoSecondaryResourceBarForegroundTiledStyle`, `hSecondaryResourceBarFillLineImage` | the bar of the resource over the hero, in the frame of the dialog Nameplate (57449) (`own_bars.gd`). OURS: shown from the start (`hud.own_resource`), the life's not (`hud.own_life`), and how high (`hud.own_bars_up`) |
+| `tDruidData.dwUnlockLevel`, `tPassiveData.arPowers` | the boons of the four spirits, from level 15 on, chosen in the game's own page (dialog DruidSkill_AssignmentPanel 978824, `ui_boons.gd`, the key of the class's page): one of each, and a second of the spirit he is bonded with (texts 670186); kept with the skills. OURS: they are open without offerings (`class.boons_open`). 6 of the 16 have a text that is read as numbers |
 | `tBarbData.dwUnlockLevel`, `arWeaponExpertiseData[].arRankRewards` | the reward of the tenth rank with the held kind of weapon. OURS: the rank is one for each level after the fifth. 4 of the 7 are read as numbers |
 | `szWardrobeTorsoCameraName`, `...Hands...`, `...Legs...`, `...Feet...`, `...MainHand...`, `...OffHand...`, `...CosmeticBack...` | the wheel in the wardrobe goes to the camera of the slot that is open |
 | `tRogueData` | combo points, as before; the other two specialisations have no text that is read, and nothing chooses one |

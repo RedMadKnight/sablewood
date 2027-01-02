@@ -1,23 +1,27 @@
 # Prints what combat.gd and stats.gd read for every player class and for the monsters named.
 #
-#   Godot --headless --path <repo> --script res://viewer/checks/check_combat.gd -- <game dir> <definitions.json> [monster actor ...] [set=<marker set>]
+#   Godot --headless --path <repo> res://viewer/checks/check_combat.tscn -- <game dir> <definitions.json> [monster actor ...] [set=<marker set>]
 #
-# A script error would leave it hanging: run it under `timeout`.
-extends SceneTree
+# A scene, not a --script: combat.gd and what it loads name the autoload Game, which a script alone does not have (61 errors then).
+# It fails (exit 1) when a class has no basic attack or a monster asked for is none. A script error would leave it hanging: run it under `timeout`.
+extends Node
 
 const Combat = preload("res://viewer/combat.gd")
 
 
-func _initialize() -> void:
+var failed := 0
+
+
+func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() < 2:
 		push_error("usage: -- <game dir> <definitions.json> [monster actor ...] [set=<marker set>]")
-		quit(2)
+		get_tree().quit(2)
 		return
-	var s := SwStorage.new()
+	var s = ClassDB.instantiate("SwStorage")
 	if not s.open(args[0]) or not s.load_definitions(args[1]):
 		print("cannot open: ", s.get_error())
-		quit(1)
+		get_tree().quit(1)
 		return
 	var c := Combat.new(s)
 	print("level 1: hero life %.1f, weapon damage (ours) %.1f, default variance %.2f" % [c.stats.player_life(1), c.stats.weapon_damage(1), c.stats.damage_variance])
@@ -31,7 +35,8 @@ func _initialize() -> void:
 			var actor := int(r[k].get("sno", -1))
 			var b: Dictionary = c.hero_attack(actor)
 			if b.is_empty():
-				print("%s %d: no basic attack" % [r[k].get("name", "?"), actor])
+				failed += 1
+				print("FAIL  %s %d: no basic attack" % [r[k].get("name", "?"), actor])
 				continue
 			print("%s %d: %s (%d) share %.3f class scalar #%d reach %.1f%s type %d | clip %d set %d classes %s hit at %.3f s, free at %.3f s, length %.3f s, permutations %d%s | damage at level 1: %.2f..%.2f | impact %d %s, swing %d, cast %d" % [
 				r[k].get("name", "?"), actor, b.name, int(b.power), float(b.scalar), int(b.class_scalar), float(b.reach), " (ranged)" if b.ranged else "", int(b.damage_type),
@@ -55,7 +60,8 @@ func _initialize() -> void:
 		var actor := int(a)
 		var m: Dictionary = c.monster(actor)
 		if m.is_empty():
-			print("%d: no monster" % actor)
+			failed += 1
+			print("FAIL  %d: no monster" % actor)
 			continue
 		var an: Dictionary = s.actor_animations(actor).get("animations", {})
 		print("%d %s: life at level 1 %.1f, walk %.1f run %.1f sprint %.1f, body lies %.1f s fades %.1f s, jitter %s, family %d, damage scalar %.2f (not applied)" % [actor, s.sno_info(actor).get("name", "?"),
@@ -64,4 +70,5 @@ func _initialize() -> void:
 		for at in m.attacks:
 			print("  attack %s (%d): share %.3f -> %.2f damage at level 1 (hero life 50), reach %.2f, start %.1f, clip %d hit at %.3f s free at %.3f s length %.3f s" % [at.name, int(at.power), float(at.scalar),
 				c.stats.monster_damage(float(at.scalar), 1), float(at.reach), float(at.start), int(at.anim), float(at.hit_at), float(at.recover), float(at.clip_length)])
-	quit(0)
+	print("check_combat: %d failed" % failed)
+	get_tree().quit(1 if failed > 0 else 0)

@@ -5,6 +5,11 @@
 #   ActorDefinition.ptProjData: which of those actors is a missile; its snoAppearance, and the effect groups its record puts on
 #       it as it is made (ptMsgTriggeredEvents of message 1000), drawn by state_looks.gd;
 #   ptProjData[0].fProjectileMatchYawToVelocity, fProjectileMatchPitchToVelocity: whether it turns the way it flies.
+#   ptProjData[0].fHugsGround (161 of 746): it goes along the ground (charged bolts, tornadoes); flGravityMultiplier (95 have one, most of them
+#       "..._lobbed"): it falls so many times as a stone does, so it is thrown in an arc; fIgnoreSceneCollision (201): walls do not stop it;
+#       bDeleteOnOwnerDeath (2): it ends with the one who sent it. HYPOTHESIS: the multiplier is of 9.8 m/s2.
+# NOT USED of it: eSeekingBehavior, bReSeek, dwSeekingUpdateRate, flDefaultSeekRange, flFallbackSeekRange (ours always flies to whom it is meant for), fDestroyOnImpact,
+#   bIgnoreActorCollision (it meets nobody on its way), bBouncesOffNavMesh (12, all of the heroes' skills), fProjectileCanBeReflected, fProjectileCanBeSlowed.
 # HYPOTHESIS: of a power's several missiles (fallen_shaman_elementalbolt: fire, cold, lightning) one of the element the shooter's
 #   own name says is his (fallen_shaman_cold), else of the power's eDamageType; the element is read from the missile's name.
 #   PowerDefinition.ptScriptFormulas: "30 * NonTrackingProjectileSpeedMultiplier" is how fast it flies, m/s (or TrackingProjectile...);
@@ -12,7 +17,7 @@
 #       (tHitTargetEffect), at the wall it meets (tHitSceneEffect) and where it ends without either (tExpiredEffect): snoEffect, flEffectDuration.
 # HYPOTHESIS: no record holds the multiplier's value, it is 1; of several such formulas of one power the greatest is the speed (the others start it).
 # OURS: of several those with an effect on them come first, then the first of those left; how fast it flies where no formula tells (fight.projectile_speed)
-#   and how high (fight.missile_height); it flies straight to whom it is meant for. A lobbed one flies straight too.
+#   and how high (fight.missile_height); it flies straight to whom it is meant for.
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
@@ -54,7 +59,13 @@ static func of_power(fight, power: int, who: String, damage_type: int) -> Dictio
 	var rec: Dictionary = fight._rec(actor)
 	var p: Dictionary = fight._rec(power)
 	return {"actor": actor, "speed": speed_of(fight, p), "hits": hits_of(fight, p, element_of(String(fight.storage.sno_info(actor).get("name", "")))), "shows": _shows(fight, actor), "yaw": int(rec.ptProjData[0].get("fProjectileMatchYawToVelocity", 0)) != 0,
-		"pitch": int(rec.ptProjData[0].get("fProjectileMatchPitchToVelocity", 0)) != 0}
+		"pitch": int(rec.ptProjData[0].get("fProjectileMatchPitchToVelocity", 0)) != 0}.merged(way_of(rec.ptProjData[0]))
+
+
+## How it goes by its record: {low, falls (times 9.8 m/s2), through, his (ends with its owner)}.
+static func way_of(proj: Dictionary) -> Dictionary:
+	return {"low": int(proj.get("fHugsGround", 0)) != 0, "falls": maxf(0.0, float(proj.get("flGravityMultiplier", 0.0))),
+		"through": int(proj.get("fIgnoreSceneCollision", 0)) != 0, "his": int(proj.get("bDeleteOnOwnerDeath", 0)) != 0}
 
 
 ## How fast a power's missile flies by its formulas, m/s; 0: they do not tell.
@@ -140,8 +151,8 @@ func send(ambient, m: Dictionary, by: Node3D, to: Node3D, seconds: float) -> voi
 	var on := {}
 	for s in m.shows:
 		on[s] = true
-	var up := Vector3(0, 0, Rules.num("fight.missile_height", 1.2))
-	var f := {"node": node, "on": {"shows": on}, "actor": int(m.actor), "from": by.position + up, "to": to, "at": to.position + up,
+	var up := Vector3(0, 0, 0.0 if m.get("low", false) else Rules.num("fight.missile_height", 1.2))
+	var f := {"low": m.get("low", false), "falls": float(m.get("falls", 0.0)), "by": by, "his": m.get("his", false), "node": node, "on": {"shows": on}, "actor": int(m.actor), "from": by.position + up, "to": to, "at": to.position + up,
 		"left": seconds, "whole": seconds, "yaw": m.yaw, "pitch": m.pitch}
 	_fly.append(f)
 	_place(f)
@@ -166,6 +177,8 @@ func tick(dt: float) -> void:
 	_marks = _marks.filter(func(k): return float(k.left) > 0.0 and is_instance_valid(k.node))
 	for f in _fly:
 		f.left -= dt
+		if f.get("his", false) and not is_instance_valid(f.by):
+			f.left = 0.0
 		if is_instance_valid(f.node) and float(f.left) > 0.0:
 			_place(f)
 	for f in _fly:
@@ -177,10 +190,12 @@ func tick(dt: float) -> void:
 # The model's forward is +X, as every actor's.
 static func _place(f: Dictionary) -> void:
 	if is_instance_valid(f.to):
-		f.at = (f.to as Node3D).position + Vector3(0, 0, Rules.num("fight.missile_height", 1.2))
+		f.at = (f.to as Node3D).position + Vector3(0, 0, 0.0 if f.get("low", false) else Rules.num("fight.missile_height", 1.2))
 	var node: Node3D = f.node
-	node.position = (f.from as Vector3).lerp(f.at, clampf(1.0 - float(f.left) / float(f.whole), 0.0, 1.0))
-	var way: Vector3 = f.at - f.from
+	var gone := clampf(float(f.whole) - float(f.left), 0.0, float(f.whole))
+	var pull := 9.8 * float(f.get("falls", 0.0))
+	node.position = (f.from as Vector3).lerp(f.at, gone / float(f.whole)) + Vector3(0, 0, 0.5 * pull * gone * (float(f.whole) - gone))
+	var way: Vector3 = f.at - f.from + Vector3(0, 0, pull * (float(f.whole) * 0.5 - gone) * float(f.whole))      # (where it heads now)
 	var flat := Vector2(way.x, way.y).length()
 	if flat > 0.01:
 		node.basis = Basis(Vector3(0, 0, 1), atan2(way.y, way.x) if f.yaw else 0.0) * Basis(Vector3(0, 1, 0), -atan2(way.z, flat) if f.pitch else 0.0)

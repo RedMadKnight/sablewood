@@ -90,11 +90,12 @@ const SHADER := "shader_type spatial;
 render_mode blend_add, unshaded, depth_draw_never, shadows_disabled;
 uniform vec3 glow = vec3(0.0);
 uniform vec3 even = vec3(0.0);
+uniform float power = 3.0;      // ActorDefinition.flHitFlashPower (HYPOTHESIS: how far in from the edge the flash goes); 3 before it was read
 uniform vec3 rim = vec3(0.0);
 uniform vec2 rim_shape = vec2(1.0, 1.0); // flFresnelPower, flFresnelSlope
 void fragment() {
 	float side = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
-	float edge = pow(side, 3.0);
+	float edge = pow(side, power);
 	ALBEDO = even + glow * mix(0.08, 1.0, edge)
 		+ rim * pow(clamp(1.0 - rim_shape.y * (1.0 - side), 0.0, 1.0), rim_shape.x);
 }
@@ -200,7 +201,7 @@ static func _read(st, view: Node, state: String, actor: int, on_hero: bool, tex:
 				points[int(h.hash)] = h
 		var rec := ClipSound._record(st, actor)
 		_of_actor[actor] = {"appearance": app, "looks": {}, "topology": int(rec.get("eTopology", -1)), "variant": int(rec.get("eVariantType", -1)), "points": points,
-			"flash": float(rec.get("flHitFlashMultiplier", 1.0)), "hits": rec.ptEffectData[0] if rec.get("ptEffectData") is Array and not (rec.ptEffectData as Array).is_empty() and rec.ptEffectData[0] is Dictionary else {}}
+			"flash": float(rec.get("flHitFlashMultiplier", 1.0)), "flash_power": float(rec.get("flHitFlashPower", 1.0)), "hits": rec.ptEffectData[0] if rec.get("ptEffectData") is Array and not (rec.ptEffectData as Array).is_empty() and rec.ptEffectData[0] is Dictionary else {}}
 	var topology: int = _of_actor[actor].topology
 	var variant: int = _of_actor[actor].variant
 	var told := state.left(6) if state.begins_with("open") else ""
@@ -285,7 +286,7 @@ static func _for_actor(st, view: Node, kind: Dictionary, actor: int, tex: int) -
 			if look.has("glb") and view.has_method("_packed"):
 				look["made"] = view._packed(look.glb)
 			of.looks[int(e.more.id)] = look
-	return kind.merged({"points": of.points, "looks": of.looks, "flash": of.flash}, true)
+	return kind.merged({"points": of.points, "looks": of.looks, "flash": of.flash, "flash_power": of.flash_power}, true)
 
 
 # A particle's record as scenes.gd _emitter takes it, with what a state needs besides under "sys": whether it goes on, its
@@ -1230,6 +1231,10 @@ func _color(body: Dictionary, dt: float) -> void:
 			_shader.code = SHADER
 		body.mat = ShaderMaterial.new()
 		body.mat.shader = _shader
+		for s in body.on:
+			var said: Dictionary = _kinds.get("%s:%d" % [s, int(body.actor)], {})
+			if float(said.get("flash_power", 0.0)) > 0.0 and Rules.flag("fight.flash_power", true):
+				body.mat.set_shader_parameter("power", float(said.flash_power))
 		_wear(body, body.mat)
 	# (the multiplying pass hangs on the other, there only while there is something to multiply)
 	if shade != Vector3.ONE:

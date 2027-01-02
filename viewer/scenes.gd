@@ -1395,6 +1395,10 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 					out_at[int(p.hash)] = [String(p.bone), Transform3D(Basis((p.rotation as Quaternion).normalized()), p.position as Vector3)]
 			return out_at, var_to_str(out_at.keys()).md5_text(), [])
 	amb[act] = e if e.has("idle") or e.has("open") or not (e.get("parts", []) as Array).is_empty() else _body_alone(act)
+	if is_same(amb[act], e) and Rules.flag("world.breaks_near", true):
+		var near: float = _actor_kept("breaks_near_%d" % act, func(): return float(ActorFields.of(fight._rec(act)).get("breaks_near", -1.0)), "", ["actor_fields"])
+		if near > 0.0:
+			e["near"] = near
 
 
 # Worker: a gizmo with no clips read (past AMBIENT_MAX, or it has none) whose record stands in the
@@ -1406,12 +1410,14 @@ func _body_alone(act: int) -> Dictionary:
 	if not Rules.flag("play.bodies_from_record", true):
 		return {}
 	var rec = JSON.parse_string(Game.storage.record_json(act))
-	if not rec is Dictionary or int(rec.get("eType", -1)) != 2 or not rec.get("snoAppearance") is Dictionary:
+	if not rec is Dictionary or not rec.get("snoAppearance") is Dictionary:
 		return {}
+	if int(rec.get("eType", -1)) != 2:
+		return _falls_near(act, rec)
 	var coll = rec.get("ptCollData")
 	var shape := BodyShape.of(rec)
 	if shape.is_empty() or int(coll[0].get("eNavBehavior", 0)) != 1:
-		return {}
+		return _falls_near(act, rec)
 	var breaks := false
 	for g in rec.get("ptGizmoData", []):
 		if g is Dictionary and String(g.get("__type", "")) == "DoorGizmoData":
@@ -1427,7 +1433,16 @@ func _body_alone(act: int) -> Dictionary:
 		e["box"] = BodyShape.box_of(shape)
 		e["tall"] = float(shape.tall)
 		e["body"] = (shape.at as Vector2).length() + (shape.half as Vector2).length()
-	return e
+	return e.merged(_falls_near(act, rec).merged({"destroyable": breaks}, true) if breaks else {})
+
+
+# Worker: what stands in nobody's way and falls apart, or flies off, as somebody comes near (actor_fields.gd "breaks_near").
+func _falls_near(act: int, rec: Dictionary) -> Dictionary:
+	var said := ActorFields.of(rec)
+	if not said.has("breaks_near") or not Rules.flag("world.breaks_near", true):
+		return {}
+	var app := int(rec.snoAppearance.get("sno", -1))
+	return {"app": app, "look": _own_look(act, app), "destroyable": true, "body": 0.0, "near": float(said.breaks_near)}
 
 
 # Worker: a living being whose body is a box that shuts the way (the weak wall of Guulrahn's jail, 976098): the box seen from
@@ -2815,6 +2830,7 @@ const Combat = preload("res://viewer/combat.gd")
 const Ragdoll = preload("res://viewer/ragdoll.gd")
 const AnimTree = preload("res://viewer/anim_tree.gd")      # how long its clips take to go over into one another
 const Bodies = preload("res://viewer/bodies.gd")
+const ActorFields = preload("res://viewer/actor_fields.gd")
 var bodies: Node = null     # the things that only stand in the way (bodies.gd), looked through by the hero alone
 var _hero_fall := {}   # the hero's {ragdoll, physics, fx} when his death hands him to physics
 var _rag_read := {}   # appearance -> ragdoll.gd read(): the worker's, kept for the session

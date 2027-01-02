@@ -8,7 +8,8 @@
 #       eForcedDamageType the kind of damage;
 #   the groups themselves: by the body (nEffectWeightMethod 12, arTopology), by the striker's weapon (18, arWeaponItemTypes: an axe
 #       slashes, a bow pierces), by the body's variant (21);
-#   ActorDefinition.flHitFlashMultiplier: how strong the flash is on this body (0.5 on 22,418 actors).
+#   ActorDefinition.flHitFlashMultiplier: how strong the flash is on this body (0.5 on 22,418 actors); flHitFlashPower (2 on 24,868, 3 on
+#       77, 4 on 14, 1 on the rest): HYPOTHESIS, the power of its edge (state_looks.gd).
 # HYPOTHESIS:
 #   ePayloadDefaultHitEffectType 0 the normal group, 1 none, 2 the directional one. 1 stands on what has nothing to strike with or
 #       ticks (mining, a health drain, a mount's dismounting, Consecration, buffs), 0 on what has no one side to come from (a sandstorm,
@@ -19,8 +20,8 @@
 #       back to the archer. What names no hardpoint stands there too (a skeleton's bones), and what stands at one goes the same way.
 # OURS: fight.hit_looks (whether), the place struck is the body's hp_chest, else hp_center, else fight.hit_height over its feet
 #   (the client is told the place by the server), a mark on the ground lies at the feet; fight.impact_seen, for how long.
-# NOT USED: flHitFlashPower (1, 2, 3: may be the power of the flash's edge), snoShieldBlockEffectGroup of the globals (empty),
-#   fDoesntCauseCriticalBloodEffect, fNeverPlayGethitJitter, nHardpointIndexForRope (docs/14_effects.md "What a blow shows").
+# NOT USED: snoShieldBlockEffectGroup of the globals (empty),
+#   fDoesntCauseCriticalBloodEffect, nHardpointIndexForRope (docs/14_effects.md "What a blow shows").
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")

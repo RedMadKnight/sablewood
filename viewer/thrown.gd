@@ -10,6 +10,8 @@ const ClipAnim = preload("res://viewer/clip_anim.gd")
 const ActorSize = preload("res://viewer/actor_size.gd")
 const LaidOver = preload("res://viewer/laid_over.gd")
 const Ragdoll = preload("res://viewer/ragdoll.gd")
+const ActorFields = preload("res://viewer/actor_fields.gd")
+const GroundSounds = preload("res://viewer/ground_sounds.gd")
 const GROUP_ACTOR := 1
 const LIVING := 1            # eType of monsters and people
 const DEPTH := 6
@@ -136,6 +138,7 @@ static func _read_one(view: Node, game: Node, fight, t: Dictionary, l: int, tex:
 	if bool(out.fx.get("ragdoll", false)):
 		out["ragdoll"] = Ragdoll.read(game.storage, app)
 		out["physics"] = Ragdoll.physics(game.storage, act)
+		out["strikes_ground"] = ActorFields.of(fight._rec(act)).get("strikes_ground", {})
 	return out
 
 
@@ -206,7 +209,8 @@ static func _put(under: Node3D, thing: Dictionary, t: Dictionary, xf: Transform3
 	var skels := scene.find_children("*", "Skeleton3D", true, false)
 	if thing.has("ragdoll") and not (thing.ragdoll as Dictionary).is_empty() and not skels.is_empty():
 		var push := under.global_transform.basis * (xf.origin - from) if from != Vector3.INF else Vector3.ZERO
-		Ragdoll.start(skels[0], thing.ragdoll, thing.get("physics", {}), push, fx, scene.global_position)
+		if Ragdoll.start(skels[0], thing.ragdoll, thing.get("physics", {}), push, fx, scene.global_position) > 0:
+			GroundSounds.listen(skels[0], thing.get("strikes_ground", {}), under)
 	var life := float(t.life) if float(t.life) > 0.0 else Rules.num("world.thrown_life", 10.0)
 	if float(fx.get("fade", 0.0)) > 0.0:
 		var tw := scene.create_tween()

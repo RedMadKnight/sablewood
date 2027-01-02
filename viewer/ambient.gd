@@ -68,6 +68,10 @@ func add(items: Array) -> Dictionary:
 		var a := {"came_at": xf.origin, "node": node, "player": null, "walk": false, "speed": 1.2, "radius": _body(int(it.get("actor", -1)), node),
 			"home": xf.origin, "path": PackedVector3Array(), "path_i": 0, "rest": randf_range(1.0, 9.0),
 			"scale": xf.basis.get_scale(), "actor": int(it.get("actor", -1)), "held": false, "holder": holder.get_instance_id()}
+		if it.clips.has("near"):      # it falls apart, or flies off, as the hero comes so near (actor_fields.gd)
+			a["near"] = float(it.clips.near)
+			a["destroyable"] = true
+			_shy.append(a)
 		if it.clips.has("core_at"):
 			a["marker_at"] = (xf * (it.clips.core_at as Transform3D).affine_inverse()).origin   # W3f: he stands as a piece of his prefab, off his marker
 		if it.clips.has("box"):
@@ -863,6 +867,8 @@ func _sink(a: Dictionary) -> void:
 # The hero's hit lands on the nearest actor within reach that can be harmed (stats.gd: a person
 # takes none, a thing breaks at once, a monster loses `share` of its whole life and dies at none left).
 const Stats = preload("res://viewer/stats.gd")
+const ActorFields = preload("res://viewer/actor_fields.gd")
+const GroundSounds = preload("res://viewer/ground_sounds.gd")
 var stats: Stats = null
 var level := 1               # the monsters' level (the hero's)
 var last_hit := {}           # the actor hit last, for the HUD's target bar
@@ -877,6 +883,9 @@ func life_of(a: Dictionary) -> float:
 		if is_instance_valid(hero) and "level" in hero:
 			level = Stats.monster_level(int(hero.level))
 		a.life_max = stats.actor_life(int(a.get("actor", -1)), level, int(a.get("rank", 0)))
+		var said: Dictionary = stats.facts(int(a.get("actor", -1)))      # what keeps him from harm (actor_fields.gd)
+		if said.has("unhurt") or said.has("undying"):
+			a["kept_from_harm"] = said
 		DungeonAffixes.meet(a)      # (longer lives and barriers, by the dungeon he is in)
 		a.life = a.life_max
 	return a.life_max
@@ -889,7 +898,8 @@ func harmable(a: Dictionary) -> bool:
 		return false
 	if a.get("held", false) or a.get("dead", false) or a.get("peace", false) or not (a.node as Node3D).visible:
 		return false      # ("peace": the quest has him talk first, or he goes with the hero)
-	return (a.has("breaks") or a.get("destroyable", false) or (a.player != null and a.player.has_animation("death"))) and life_of(a) != 0.0
+	return (a.has("breaks") or a.get("destroyable", false) or (a.player != null and a.player.has_animation("death"))) and life_of(a) != 0.0 \
+		and not (a.has("kept_from_harm") and ActorFields.unhurt(a, a.kept_from_harm))
 
 
 # The actor a blow can land on under the cursor's ray (a monster, a thing that breaks): the first
@@ -950,7 +960,8 @@ func hurt(a: Dictionary, damage: float, damage_type := 0, from := Vector3.INF) -
 	if a.is_empty() or a.get("dead", false):
 		return
 	if life_of(a) > 0.0:
-		a.life = maxf(float(a.get("life_floor", 0.0)), float(a.life) - damage)   # (the floor: a boss before his turn, side_quests.gd)
+		var least := 1.0 if a.has("kept_from_harm") and ActorFields.undying(a, a.kept_from_harm) else 0.0      # (fCannotDie)
+		a.life = maxf(maxf(float(a.get("life_floor", 0.0)), least), float(a.life) - damage)   # (the floor: a boss before his turn, side_quests.gd)
 		last_hit = a
 		last_hit_at = Time.get_ticks_msec() / 1000.0
 		print("ambient: hit %d for %.1f, life %.0f of %.0f" % [int(a.get("actor", -1)), damage, float(a.life), float(a.life_max)])
@@ -1204,6 +1215,8 @@ func _fall(a: Dictionary, death: Dictionary, from: Vector3) -> void:
 		var going: Vector3 = global_transform.basis * (a.get("died_going", Vector3.ZERO) as Vector3)
 		var n: int = Ragdoll.start(skels[0], a.ragdoll, a.get("physics", {}), push, fx, node.global_position,
 			{"ground": ground, "near": near, "clip": dies, "at": wait, "going": going})
+		if n > 0 and stats != null:
+			GroundSounds.listen(skels[0], stats.facts(int(a.get("actor", -1))).get("strikes_ground", {}), self)
 		print("ambient: %d falls by physics: %d bodies of %d bones" % [int(a.get("actor", -1)), n, (skels[0] as Skeleton3D).get_bone_count()])
 		# the clip no longer poses the bones the bodies hold
 		if n > 0 and a.get("player") != null and is_instance_valid(a.player):
@@ -1930,6 +1943,7 @@ func _process(dt: float) -> void:
 		_free_going(Rules.num("load.actors_free_ms", 3.0))
 		tp = _told("actors: those gone", tp)
 	_cloth_tick(dt)
+	_shy_tick(dt)
 	_apart_tick(dt)
 	if not _to_read.is_empty() or not _late.is_empty():
 		_breaking_tick()
@@ -1996,6 +2010,23 @@ func _process(dt: float) -> void:
 	if hero != null and is_instance_valid(hero):
 		feet.walked(hero)
 	feet.storage = storage
+
+
+# Those the hero's coming breaks (bodies.gd has the ones with no clips): looked at ten times a second.
+var _shy := []
+var _shy_in := 0.0
+func _shy_tick(dt: float) -> void:
+	_shy_in -= dt
+	if _shy_in > 0.0 or not (hero is Node3D) or not is_instance_valid(hero):
+		return
+	_shy_in = 0.1
+	_shy = _shy.filter(func(a): return not a.get("dead", false) and is_instance_valid(a.get("node")))
+	for a in _shy:
+		if (a.node as Node3D).visible and not a.get("held", false) and not ("down" in hero and hero.down) \
+				and Reach.apart((a.node as Node3D).position, hero.position) <= float(a.near) + (float(hero.radius) if "radius" in hero else 0.0):
+			if not a.has("breaks"):
+				breaking(a)
+			hurt(a, 1.0, 0, hero.position)
 
 
 func _told(what: String, t0: int) -> int:

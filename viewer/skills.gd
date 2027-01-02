@@ -37,6 +37,9 @@ var granted_powers: Array = []   # the kit's arDefaultSkillLoadout: held without
 var ranks := {}       # node id (dwID) -> the rank bought, in the order bought
 var slots := {}       # the bar: slot -> power SNO
 var last_bought := 0  # the node a rank was bought of last (0: none), for taking it back
+var boons := {}       # a druid's: spirit (its reputation's SNO) -> [the boons chosen of it, power SNOs]
+var bond := 0         # the spirit he is bonded with (0: none): one boon more of it
+signal boons_changed
 var sets: Array = []  # the kept sets, as saved: [{name, tree: [{node, rank}], bar: [{slot, power}]}]
 
 ## The hero's level (set by who owns the hero, at each level gained).
@@ -499,13 +502,67 @@ static func _read_bar(v) -> Dictionary:
 	return out
 
 
+## All the boons chosen (class_ways.gd picked).
+func boon_powers() -> Array:
+	var out := []
+	for s in boons:
+		out.append_array(boons[s])
+	return out
+
+
+func boons_of(spirit: int) -> Array:
+	return boons.get(spirit, [])
+
+
+## A boon is chosen, or given up when it was. OURS: with no room for it the first chosen of that spirit gives way.
+func pick_boon(spirit: int, power: int) -> void:
+	var of: Array = boons.get_or_add(spirit, [])
+	if power in of:
+		of.erase(power)
+	else:
+		of.append(power)
+	_trim_boons()
+
+
+## The spirit he is bonded with: another one, or none when it is the same again.
+func pick_bond(spirit: int) -> void:
+	bond = 0 if bond == spirit else spirit
+	_trim_boons()
+
+
+func _trim_boons() -> void:
+	for s in boons.keys():
+		while (boons[s] as Array).size() > (2 if int(s) == bond else 1):
+			(boons[s] as Array).pop_front()
+		if (boons[s] as Array).is_empty():
+			boons.erase(s)
+	boons_changed.emit()
+
+
+func _boon_list() -> Array:
+	var out := []
+	for s in boons:
+		for p in boons[s]:
+			out.append({"spirit": int(s), "power": int(p)})
+	return out
+
+
+func _read_boons(d: Dictionary) -> void:
+	boons = {}
+	bond = _whole(d.get("bond"))
+	for e in d.get("boons") if d.get("boons") is Array else []:
+		if e is Dictionary and _whole(e.get("spirit")) > 0 and _whole(e.get("power")) > 0:
+			(boons.get_or_add(_whole(e.spirit), []) as Array).append(_whole(e.power))
+	_trim_boons()
+
+
 ## The part. Nothing ({}: the file keeps what it has) while the tree is not read and nothing is
 ## held: a save in that time would write an empty bar over the hero's.
 func to_save() -> Dictionary:
-	if not ready() and ranks.is_empty() and slots.is_empty() and sets.is_empty():
+	if not ready() and ranks.is_empty() and slots.is_empty() and sets.is_empty() and boons.is_empty() and bond == 0:
 		return {}
 	return {"tree": _tree_list(ranks), "last_bought": last_bought if rank_of(last_bought) > 0 else 0,
-		"bar": _bar_list(slots), "points_spent": points_spent(), "sets": sets.duplicate(true)}
+		"bar": _bar_list(slots), "points_spent": points_spent(), "sets": sets.duplicate(true), "boons": _boon_list(), "bond": bond}
 
 
 ## Takes the part: a missing field is a new hero's. With the tree read, a node it does not have
@@ -522,6 +579,7 @@ func from_save(d: Dictionary) -> void:
 	last_bought = _whole(d.get("last_bought"))
 	if rank_of(last_bought) <= 0:
 		last_bought = 0
+	_read_boons(d)
 	sets = []
 	for e in d.get("sets") if d.get("sets") is Array else []:
 		if e is Dictionary:

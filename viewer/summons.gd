@@ -11,6 +11,8 @@ const Rules = preload("res://viewer/rules.gd")
 const Reach = preload("res://viewer/reach.gd")
 const Townsfolk = preload("res://viewer/townsfolk.gd")
 const ClipAnim = preload("res://viewer/clip_anim.gd")
+const ActorFields = preload("res://viewer/actor_fields.gd")
+const PlacesAround = preload("res://viewer/places_around.gd")
 const TURN := 0.1      # s between two looks at what each does
 
 var lots := []         # one a use, or one for a skill whose text says "Passive": {power, call, passive, left (s, INF: no end), pets, grown (s)}
@@ -191,6 +193,9 @@ func _place(c, p: Dictionary, nth: int) -> Vector3:
 	var hero := c.hero as Node3D
 	var ring := Rules.num("fight.summon_ring", 2.0)
 	var at: Vector3 = hero.position + (hero.basis.x.normalized() * ring).rotated(Vector3(0, 0, 1), PI * 0.5 + nth * TAU / 5.0)
+	var told = PlacesAround.nth_of(_hero_facts(c), _name_of(c, int(p.actor)), hero, nth)      # (the hero's record has places for his kind)
+	if told != null:
+		at = told
 	if float(c.gaits(int(p.actor)).get("run", 0.0)) <= 0.0:
 		var ahead := hero.basis.x.normalized() * ring * 1.5
 		var foe := _nearest(c, _foes(c), hero.position, hero.position)
@@ -249,7 +254,8 @@ func _arm(c, a: Dictionary) -> void:
 # ---- what one does ---------------------------------------------------------------------------------------------------
 func _foes(c) -> Array:
 	return c.fighters().filter(func(o): return o.has("fight") and not (o.get("dead", false) or o.get("peace", false) or o.get("held", false)) and is_instance_valid(o.get("node")) \
-		and (o.node as Node3D).visible and not (String(o.fight.state) in ["idle", "home", "dead"]) and c.ambient.harmable(o))
+		and (o.node as Node3D).visible and not (String(o.fight.state) in ["idle", "home", "dead"]) and c.ambient.harmable(o) \
+		and not ActorFields.unseen(c.stats.facts(int(o.get("actor", -1)))))
 
 
 func _nearest(c, foes: Array, from: Vector3, hero_at: Vector3) -> Dictionary:
@@ -352,17 +358,34 @@ func _keep_up(c, a: Dictionary, p: Dictionary) -> void:
 		return
 	var hero := c.hero as Node3D
 	var d := (a.node as Node3D).position.distance_to(hero.position)
-	var near := Rules.num("followers.near", 4.0)
-	if d <= near:
-		if a.get("leading", false) and d <= near * 0.6:
+	var his := stand_of(c, a)
+	var near := maxf(Rules.num("followers.near", 4.0), float(his.far) + float(his.slack))
+	var there := (a.node as Node3D).position.distance_to(his.at) <= maxf(float(his.slack), 0.5)
+	if d <= near or there:
+		if a.get("leading", false) and (there or d <= near * 0.6 and float(his.slack) <= 0.0):
 			_stop(a)
 		return
 	var fast := maxf(float(a.runs), float(c.hero.speed) * 1.1) if d > near * 1.5 else maxf(float(a.walks), 1.0)
-	_go(c, a, p, _floor(c, hero.position - hero.basis.x.normalized() * Rules.num("followers.behind", 2.0), hero.position), fast)
+	_go(c, a, p, _floor(c, his.at, hero.position), fast)
 	if d > Rules.num("followers.lost", 35.0) or float(p.lost) > Rules.num("followers.lost_after", 4.0):
 		(a.node as Node3D).position = _floor(c, hero.position, hero.position)      # (their AI has a power for it: Teleport_With_Summon)
 		_stop(a)
 		p.lost = 0.0
+
+
+## Where he stands beside the hero by the hero's own record (places_around.gd).
+static func stand_of(c, a: Dictionary) -> Dictionary:
+	return PlacesAround.of(_hero_facts(c), a, "" if a.has("stands_as") else _name_of(c, int(a.get("actor", -1))), c.hero as Node3D, String(a.get("stands_as", PlacesAround.FOLLOWER)))
+
+
+static func _hero_facts(c) -> Dictionary:
+	var view = c.ambient._view() if c.ambient is Node and c.ambient.has_method("_view") else null
+	return c.stats.facts(int(view.play_actor)) if view != null and "play_actor" in view and c.stats != null else {}
+
+
+static func _name_of(c, actor: int) -> String:
+	var store = c.ambient.get("storage")
+	return String(c.stats.name_of(store, actor)) if store != null and c.stats != null else ""
 
 
 func _go(c, a: Dictionary, p: Dictionary, to: Vector3, speed: float) -> void:

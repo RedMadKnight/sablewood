@@ -566,6 +566,7 @@ func _here_he_is(placed: Array, whose: WeakRef, b: Dictionary, look: Dictionary)
 		a["peace"] = true
 		a["with_hero"] = true
 		a["called_by_hero"] = true
+		a["stands_as"] = PlacesAround.MERCENARY
 		a.walk = false
 		Townsfolk.own(a)
 		_dress(c, a, look)

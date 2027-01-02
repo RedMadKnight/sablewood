@@ -16,6 +16,8 @@ const Reach = preload("res://viewer/reach.gd")
 const Rules = preload("res://viewer/rules.gd")
 const Townsfolk = preload("res://viewer/townsfolk.gd")
 const Stats = preload("res://viewer/stats.gd")
+const PlacesAround = preload("res://viewer/places_around.gd")
+const ActorFields = preload("res://viewer/actor_fields.gd")
 const TICK := 0.25
 
 var play = null          # the prologue: its `view` and `runner`
@@ -254,7 +256,8 @@ func _who_fights(view) -> Array:
 	if _foes == null:
 		var them: Array = view.combat.fighters() if view.get("combat") != null and view.combat.has_method("fighters") else view.ambient.actors
 		_foes = them.filter(func(o): return o.has("fight") and not (o.get("dead", false) or o.get("peace", false) or o.get("held", false)) \
-			and is_instance_valid(o.get("node")) and (o.node as Node3D).visible and not (String(o.fight.state) in ["idle", "home", "dead"]) and view.ambient.harmable(o))
+			and is_instance_valid(o.get("node")) and (o.node as Node3D).visible and not (String(o.fight.state) in ["idle", "home", "dead"]) and view.ambient.harmable(o) \
+			and not (view.ambient.stats != null and ActorFields.unseen(view.ambient.stats.facts(int(o.get("actor", -1))))))
 	return _foes.filter(func(o): return not o.get("dead", false) and is_instance_valid(o.get("node")))      # (one may fall by another's blow meanwhile)
 
 
@@ -434,21 +437,33 @@ func _pace(a: Dictionary, f: Dictionary, speed: float) -> void:
 		(a.player as AnimationPlayer).speed_scale = minf(speed / maxf(own, 0.1), Rules.num("followers.clip_fastest", 2.2))
 
 
+# Where he stands beside the hero by the hero's own record (places_around.gd).
+func _stand(view, a: Dictionary) -> Dictionary:
+	var facts: Dictionary = view.ambient.stats.facts(int(view.play_actor)) if view.ambient.stats != null and "play_actor" in view else {}
+	return PlacesAround.of(facts, a, "", view.hero as Node3D)
+
+
+func _floored(at: Vector3, hero) -> Vector3:
+	var f = Game.storage.nav_stand(at, 8)
+	return f if f != null else hero.position
+
+
 func _keep_up(view, f: Dictionary) -> void:
 	var a: Dictionary = f.a
 	var hero = view.hero
 	var node := a.node as Node3D
 	var d := node.position.distance_to(hero.position)
-	var near := Rules.num("followers.near", 4.0)
+	var his := _stand(view, a)
+	var near := maxf(Rules.num("followers.near", 4.0), float(his.far) + float(his.slack))
 	if d <= near:
-		if a.get("leading", false) and d <= near * 0.6:
+		if a.get("leading", false) and (d <= near * 0.6 and float(his.slack) <= 0.0 or node.position.distance_to(his.at) <= maxf(float(his.slack), 0.5)):
 			a.path_i = (a.path as PackedVector3Array).size()      # he is there: he stands
 		return
 	# he keeps pace with one who runs, his own clip played as much faster
 	var pace: float = f.pace
 	var fast := clampf(d / near, 1.0, 1.0 + maxf(0.0, float(hero.speed) * 1.15 / maxf(pace, 0.1) - 1.0))
 	_pace(a, f, pace * fast)
-	if d > Rules.num("followers.lost", 35.0) or not view.ambient.lead_soon(a, _behind(hero)):
+	if d > Rules.num("followers.lost", 35.0) or not view.ambient.lead_soon(a, _floored(his.at, hero)):
 		f["lost"] = float(f.get("lost", 0.0)) + TICK
 		if d > Rules.num("followers.lost", 35.0) or float(f.lost) > Rules.num("followers.lost_after", 4.0):
 			node.position = _behind(hero)

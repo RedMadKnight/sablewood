@@ -821,7 +821,7 @@ What does not, and why:
 | `nCorpseResurrectionMaxCharges`, `nCorpseResurrectionChargeRegenTime`, `gbidDefaultActorResurrectData` | 3, 120 s | other players raise a fallen one ("You can revive other Players by clicking on their fallen spirits"); there are none |
 | `flGoldLossPercent` | 0.5 | no text of the game tells of gold lost; at death it speaks of durability alone. Half of his gold on a name is not taken |
 | `flShapeshiftFormScaleBonus` | 0, 0.1, 0.1 | the hero takes no other form yet |
-| `flMonsterCritDamageScalar` | 0.5 | no chance for a foe's critical blow was found |
+| `flMonsterCritDamageScalar` | 0.5 | USED as the size of a foe's critical blow (`stats.gd foe_crit`); no record of a monster, a power, an affix or a difficulty and no text of the game tells the chance, so it is ours: rule `fight.foe_crit`, 0 until somebody sets it |
 | `flFlatDamageOnHitChance`, `flProcHitpointsOnHitChance`, `flProcResourceOnHitChance`, `flProcResourcePetOnHitChance`, `flProcHealAbsorbOnHitChance`, `flHitpointsOnHitCooldown`, `flHealAbsorbDuration` | | which affixes they belong to is not told |
 | `flMinionMonsterXPScalar` | 2 | which rank is a minion is not told |
 | `flWorldBossXPScalar`, `flDungeonBossXPScalar` | 1, 1 | they change nothing |

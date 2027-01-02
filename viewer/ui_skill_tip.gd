@@ -76,6 +76,8 @@ func _under() -> Array:
 			over.set_meta("said", over.tooltip_text.get_slice("\n", 1) if over.tooltip_text.contains("\n") else "")
 			over.tooltip_text = ""
 		return [[int(r.power), int(r.mod) if int(r.type) == 1 else 0, int(n.id)], over.get_global_rect(), over, String(over.get_meta("said", ""))]
+	if over != null and over.has_meta("boon"):      # (ui_boons.gd)
+		return [[int(over.get_meta("boon")), 0, 0], over.get_global_rect(), over, ""]
 	if hud != null and (over == null or over is SubViewportContainer or over == hud or hud.is_ancestor_of(over)) and view != null and view.get("hero") != null and hud.is_visible_in_tree():
 		var at := _mouse if _mouse.x >= 0.0 else get_viewport().get_mouse_position()
 		for i in hud._skill_icons:

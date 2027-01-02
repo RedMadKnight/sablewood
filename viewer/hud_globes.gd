@@ -231,7 +231,7 @@ static func read(storage, actor: int) -> Dictionary:
 	var of := {"life": liquids_of(storage, LIFE_ACTOR), "resource": liquids_of(storage, _sno(c.get("snoActorResourceGlobe")))}
 	var kind := int((c.get("tPrimaryResource", {}) as Dictionary).get("eType", -1))
 	var second := int((c.get("tSecondaryResource", {}) as Dictionary).get("eType", -1))
-	return {"class": cls, "materials": of, "life": liquid(storage, of.life[0]) if not of.life.is_empty() else {},
+	return {"class": cls, "bars": load("res://viewer/own_bars.gd").read(storage, cls), "materials": of, "life": liquid(storage, of.life[0]) if not of.life.is_empty() else {},
 		"resource": liquid(storage, of.resource[0]) if not of.resource.is_empty() else {},
 		"second": liquid(storage, of.resource[1]) if of.resource.size() == 2 else {}, "second_type": second,
 		"words": {"life": String(storage.text(TOOLTIPS, "LifeDescription")),
@@ -270,6 +270,7 @@ func _process(dt: float) -> void:
 			if not is_instance_valid(self) or not (got is Dictionary) or actor != _actor:
 				return
 			words = got.words
+			hud.own_bars = got.bars
 			dress(hud._life_mat, got.life)
 			dress(hud._resource_mat, got.resource)
 			_set_second(got)

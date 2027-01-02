@@ -181,6 +181,7 @@ func _ready() -> void:
 		_say(String(a.fight.state) != "idle" and not a.fight.has("prop"), "the hero comes: it lets it be (%s)" % a.fight.state)
 
 	# the classes
+	var boons := []
 	var given := {}
 	for e in s.toc_entries(74):
 		var r = JSON.parse_string(s.record_json(int(e.id)))
@@ -190,6 +191,9 @@ func _ready() -> void:
 		var barb = r.get("tBarbData")
 		if barb is Dictionary and not (barb.get("arWeaponExpertiseData", []) as Array).is_empty():
 			held = int(barb.arWeaponExpertiseData[0].snoItemType.sno)
+		ClassWays.picked = ClassWays.boons(r).get("powers", []).filter(func(b): return int(b.step) == 1).map(func(b): return int(b.power)) if r.get("tDruidData") is Dictionary else []
+		if not ClassWays.picked.is_empty():
+			boons = ClassWays.picked
 		var low := ClassWays.powers(r, 1, held)
 		var high := ClassWays.powers(r, 60, held)
 		if not high.is_empty():
@@ -204,6 +208,7 @@ func _ready() -> void:
 	for e in s.toc_entries(74):
 		if String(e.name) == "Druid":
 			druid = int(e.id)
+	ClassWays.picked = boons
 	c.stats.wear([], {}, druid, 1, 0)
 	var before: int = (c.stats.told as Array).size()
 	c.stats.wear([], {}, druid, 15, 0)

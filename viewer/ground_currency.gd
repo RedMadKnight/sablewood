@@ -63,7 +63,8 @@ static func of_item(st, item: int) -> Dictionary:
 	var rec := _record(st, actor)
 	var data: Dictionary = rec.ptItemData[0] if rec.get("ptItemData") is Array and not (rec.ptItemData as Array).is_empty() else {}
 	var out := {"actor": actor, "place": GOLD if _sno(it.get("snoItemType")) == GOLD_TYPE else 0, "flying": _sno(data.get("snoLootSpecialFlippyActor")),
-		"trail": _sno(data.get("snoLootFlippyParticle")), "still": 0, "still_after": 0.0, "taken": []}
+		"trail": _sno(data.get("snoLootFlippyParticle")), "still": 0, "still_after": 0.0, "taken": [],
+		"hover": _sno(data.get("snoFlippyMouseoverSound")), "flies": _sno(data.get("snoFlippySoundOverride")), "rises": float(data.get("flLootFlippyLandingHeight", 0.0))}
 	for m in rec.get("ptMsgTriggeredEvents", []):
 		var key := int(m.get("dwMsgKey", -1)) if m is Dictionary else -1
 		for ev in m.get("ptTriggerEvent", []) if key in [MSG_MADE, MSG_TAKEN] else []:

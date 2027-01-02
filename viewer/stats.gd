@@ -22,6 +22,7 @@ const Reading = preload("res://viewer/reading.gd")
 const Globals = preload("res://viewer/globals.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 const GameText = preload("res://viewer/game_text.gd")
+const ActorFields = preload("res://viewer/actor_fields.gd")
 const CollisionFlags = preload("res://viewer/collision_flags.gd")
 const GLOBALS := 1360
 var rank_looks := {}      # rank (1 champion, 2 elite, 3 super elite) -> {"group" its aura's effect group, "size" times its kind's}
@@ -42,7 +43,7 @@ static var _actors := {}    # actor SNO -> {npc, scalar, monster}; one for every
 # (the scene, the world's people and the worker's jobs make their own in the middle of the play).
 static var _base := {}
 static var _lock := Mutex.new()
-const BASE := ["health_base", "damage_variance", "crit_damage", "most_armor", "most_block", "most_attack_speed", "most_resistance", "most_less_wait",
+const BASE := ["health_base", "damage_variance", "crit_damage", "foe_crit", "most_armor", "most_block", "most_attack_speed", "most_resistance", "most_less_wait",
 	"hit_gap", "evade_zone", "state_numbers", "_rows", "_xp", "paragon_xp", "retreat", "rank_looks", "fight_numbers"]
 
 
@@ -74,6 +75,7 @@ func _read_base() -> void:
 		health_base = float(g.ptContent[0].get("flHealthBase", 0.0))
 		damage_variance = float(g.ptContent[0].get("flDefaultDamageVariance", 0.0))
 		crit_damage = float(g.ptContent[0].get("flPlayerCritDamageScalar", 0.0))
+		foe_crit = float(g.ptContent[0].get("flMonsterCritDamageScalar", 0.0))
 		most_armor = float(g.ptContent[0].get("flMaxArmorReduction", 0.0))
 		most_block = float(g.ptContent[0].get("flMaxBlockDamageReductionPercentCap", 0.0))
 		most_attack_speed = float(g.ptContent[0].get("flAttackSpeedBonusPassiveCap", 1.0))
@@ -246,6 +248,11 @@ func _actor(actor: int) -> Dictionary:
 			e["own_blow"] = own_share(float(md[0].get("flDamageScalarOverride", 0.0)), NO_OWN_BLOW)
 			e["rank"] = int(md[0].get("eOverriddenMonsterRarity", -1))
 			e["role"] = _role(md[0])
+		if r is Dictionary:
+			e.merge(ActorFields.of(r))
+			if turned.has(actor):      # whoever turned him has lifted what kept him from harm
+				for k in ["unhurt", "undying", "unseen"]:
+					e.erase(k)
 		e.erase("unread")
 		_lock.lock()
 		_actors[actor] = e
@@ -751,6 +758,7 @@ func damage_factor(basic: Dictionary, level: int, state := {}) -> float:
 
 # The chance (0..1) that a blow is a critical one, and what it is multiplied by then.
 var crit_damage := 0.0   # flPlayerCritDamageScalar
+var foe_crit := 0.0      # flMonsterCritDamageScalar: what a foe's critical blow adds. No record and no text of the game tells its chance (rule fight.foe_crit)
 func crit_chance(basic: Dictionary, state := {}) -> float:
 	var asked := _tag_gives("Crit_Percent_Bonus_Per_Skill_Tag", basic) + _weapon_gives("Crit_Percent_Bonus_Per_Weapon_Requirement") + _state_gives(STATE_CRIT + LAID_CRIT, state)
 	if _is(state, "elite"):
