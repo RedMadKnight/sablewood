@@ -643,6 +643,8 @@ func focus(p: Vector3, spots: Array) -> Dictionary:
 			best_d = d
 			best = a
 	for a in extra_things():
+		if not is_instance_valid(a.node):      # (the world is being left)
+			continue
 		var o: Vector3 = (a.node as Node3D).position
 		var d := Vector2(p.x - o.x, p.y - o.y).length()
 		if d <= interact_distance(a) and absf(p.z - o.z) <= interact_height(a) and d < best_d and usable(a, spots):
