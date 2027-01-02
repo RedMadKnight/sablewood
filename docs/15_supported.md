@@ -40,7 +40,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Items: affixes, aspects, gems, runes, sets, paragon board, glyphs | partly | |
 | Vendors, crafters, the chest | works | |
 | The hero's statistics: 180 of the game's 306 rows, with the numbers the fight uses | partly | what summoned ones, lucky hits, thorns and areas give; the tab of materials; not yet seen in a window |
-| The map of the world: the land's pictures, discovered areas, roads, names, found waypoints, the quest's places | partly | marks of dungeons and events, pins, travel by waypoints, maps of dungeons; not yet seen in a window |
+| The map of the world: the land's pictures, discovered areas, roads, names, marks (waypoints, dungeons, strongholds, altars, running events, services he has seen), the quest's places and regions, a pin with the way to it, travel by waypoints | partly | events that do not run, the marks' filter, maps of dungeons; not yet seen in a window |
 | Tempering, masterworking, the Horadric Cube | partly | 49 of the cube's 1,136 results are unknown |
 | Dungeon keys and dungeon affixes | partly | most affixes only have their name; 22 of 77 kinds of events happen |
 | Tutorials, achievements, lore, titles, emblems, renown, collections, action wheel | works | challenges of seasons |

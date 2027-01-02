@@ -231,7 +231,7 @@ func _events_now() -> Array:
 
 # A hero who begins with an expansion has the veils lifted and the waypoints the game gives him then (world_map.gd read_gifts).
 func _give_start() -> void:
-	if world_map == null or world_map.given or int(play.quest) <= 0:
+	if world_map == null or world_map.given or int(play.quest) <= 0 or not play.done_quests.is_empty():      # (one who came so far by playing found his own)
 		return
 	Game.run_soon(self, func(): return Game.kept_as("start_gifts", Game.code_mark(["world_map.gd"]), func(): return UiWorldMap.WorldMap.read_gifts(Game.storage)), func(r):
 		var mine = r.get(int(play.quest)) if r is Dictionary else null
