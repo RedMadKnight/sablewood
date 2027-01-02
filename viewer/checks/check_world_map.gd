@@ -22,6 +22,7 @@ class Play extends Node:
 class View extends Node:
 	var hero = null
 	var devices = null
+	var world_chunks := []
 
 
 class Goal extends Node:
@@ -45,6 +46,50 @@ func _ready() -> void:
 	await _all()
 	print("check_world_map: %d ok, %d failed" % [good, bad])
 	get_tree().quit(1 if bad > 0 else 0)
+
+
+# A dungeon's floor of two tiles: shown in place of the land, which stands behind the key 2.
+func _floors(st, win: UiWorldMap, play) -> void:
+	win.close()
+	var tiles := []
+	for e in st.toc_entries(WorldMap.GROUP_TEXTURES):
+		if String(e.name).begins_with("mmap_Protodun_") and tiles.size() < 2:
+			for c in st.toc_entries(33):
+				if String(c.name) == String(e.name).trim_prefix("mmap_"):
+					tiles.append({"scene": int(c.id), "position": Vector3(64.0 * tiles.size(), 0, 0)})
+					break
+	play.plan.world = 999999
+	play.view.world_chunks = tiles
+	play.view.hero.position = Vector3(64, 20, 0)
+	win._floor.hud = preload("res://viewer/hud.gd").new()
+	win.open()
+	_say(win.on_floor and win._floor.visible and not win._waiting.visible, "  in a dungeon its floor is shown, of %d tiles" % tiles.size())
+	_say(await _wait(func(): return win._floor.tiles.size() == 2), "  its tiles are read: %s" % str(win._floor.tiles.values().map(func(t): return [t[0].get_size(), t[1], t[2]])))
+	var f = win._floor
+	_say(f.on_screen(Vector2(64, 20)).distance_to(f.size * 0.5) < 0.01, "  he is in its middle")
+	var turn: Vector2 = (f.on_screen(Vector2(74, 20)) - f.size * 0.5).normalized()
+	var land: Vector2 = (WorldMap.place(win.map, Vector2(10, 0)) - win.map.center).normalized()
+	_say(turn.distance_to(land) < 0.001, "  it is turned as the land's map: %s" % turn)
+	_say(await _wait(func(): return win._plates.stands()), "  what stands over it is made")
+	win._lay_plates()
+	var p = win._plates
+	_say(p.node("switchinglevels_zone_button").is_visible_in_tree() and p.node("switchinglevels_undiscovered").button_pressed == true, "  both maps are offered: %s" % str([p.node("switchinglevels_zone_button").text, p.node("switchinglevels_zone_button").get_global_rect()]))
+	var wide: float = f.zoom
+	f.wheel(-10)
+	for i in 120:
+		f.tick(0.05)
+	_say(f.zoom < wide * 0.25, "  the wheel takes it away: %.1f to %.1f pixels a metre" % [wide, f.zoom])
+	var e := InputEventKey.new()
+	e.keycode = KEY_2
+	e.pressed = true
+	win._unhandled_input(e)
+	_say(not win.on_floor and not f.visible and win._sheet.visible, "  the key 2: the land")
+	e.keycode = KEY_1
+	win._unhandled_input(e)
+	_say(win.on_floor, "  the key 1: the floor")
+	win.close()
+	win._floor.hud.free()
+	win._floor.hud = null
 
 
 func _wait(until: Callable, seconds := 60.0) -> bool:
@@ -300,6 +345,7 @@ func _all() -> void:
 	other.from_save({"seen": [1003892.0], "world": 69068.0, "at": [1.0, 2.0]})
 	_say(other.seen == {1003892: true} and other.pin == null and other.people.is_empty(), "a save of before the pin")
 	other.free()
+	await _floors(st, win, play)
 	for f in DirAccess.get_files_at(Game.cache_dir()):
 		if f.begins_with("world_map_") and Game.game_dir == "":
 			DirAccess.remove_absolute(Game.cache_dir().path_join(f))

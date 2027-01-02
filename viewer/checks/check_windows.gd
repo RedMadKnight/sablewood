@@ -121,11 +121,16 @@ func _run() -> void:
 		p.tutorials.take(p.Tutorials.read(s))
 	if "E" in asked or "O" in asked:
 		p.collections.take(p.Collections.read(s))
+		p.collections.prefix = p.collections.titles.keys()[0]
+		p.profile.hero_name = func(): return {"name": "Name", "class": "Class", "record": "Necromancer", "female": false}
 	if "R" in asked:
 		p.renown.take(p.Renown.read(s))
 	if "Y" in asked:
 		p.achievements.take(p.Achievements.read(s))
 		p.counting = true
+		var many: Array = p.achievements.all.keys().filter(func(id): return p.achievements.all[id].rewards.size() > 1 and p.achievements.shown(id))
+		for id in many.slice(0, 3):      # earned, with two rewards and more
+			p.achievements.when[id] = 1700000000
 	if "N" in asked:
 		_mercenaries(s)
 	for k in asked.split(","):
@@ -158,7 +163,7 @@ func _one(k: String) -> void:
 	_key(WINDOWS[k])
 	var longest := 0
 	var last := t0
-	while (not w.is_open() or k == "M" and w._reading) and Time.get_ticks_msec() - t0 < 40000:
+	while (not w.is_open() or k == "M" and (w._reading or not w._plates.stands())) and Time.get_ticks_msec() - t0 < 40000:
 		await get_tree().process_frame
 		longest = maxi(longest, Time.get_ticks_msec() - last)
 		last = Time.get_ticks_msec()
@@ -170,7 +175,7 @@ func _one(k: String) -> void:
 	var seen: Array = w.find_children("*", "Control", true, false).filter(func(c): return _seen(c) and screen.intersects(c.get_global_rect()))
 	var words: Array = seen.filter(func(c): return c is Label and c.text.strip_edges() != "" or c is RichTextLabel and c.get_parsed_text() != "")
 	_say(seen.size() > (5 if k == "M" else 20) and (k == "M" or words.size() > 1) and w.get_global_rect().is_equal_approx(screen), "%s: %d controls and %d texts of it are seen, over the whole picture" % [k, seen.size(), words.size()])
-	call("_look_" + k, w)
+	await call("_look_" + k, w)
 	_key(WINDOWS[k])
 	_say(not w.is_open(), "%s: the key again closes it" % k)
 
@@ -201,12 +206,24 @@ func _look_E(w) -> void:
 	var ring: Rect2 = _find(wheel, "Wheel_BG").get_global_rect()
 	_say(icons.all(_in.bind(ring)) and _over(icons, 0.0).is_empty(), "their pictures inside the wheel %s, none over another: %s" % [ring, str(_over(icons, 0.0))])
 	var turns := icons.map(func(c): return int(round(rad_to_deg((c.get_global_rect().get_center() - ring.get_center()).angle()) / 45.0 - 0.01)))
+	var faces := {}
+	for c in icons:
+		c.get_parent().draw.emit()      # (the button gives its picture its state's one each time it is drawn)
+		if c.texture is AtlasTexture:
+			faces[[c.texture.atlas, c.texture.region]] = true
+	var held := range(8).filter(func(i): return w.book.emotes.has(w.book.emote_at(w.at * 8 + i))).size()
+	_say(faces.size() == held, "%d emotes, %d pictures" % [held, faces.size()])
 	var apart := {}
 	for t in turns:
 		apart[posmod(t, 8)] = true
 	_say(apart.size() == 8, "each in a slice of its own: %s" % str(turns))
 	var sides: Array = wheel.find_children("SocialWheel_Nav-*_Text", "Label", true, false).filter(_seen)
 	_say(sides.size() == (2 if w.at == 1 else 1) and sides.all(func(l): return _in(l, screen, 0.0) and l.get_minimum_size().x <= l.size.x + 1.0), "the names of the wheels beside it whole: %s" % str(sides.map(func(l): return [l.text, l.get_global_rect()])))
+	for l in sides:
+		var side: String = l.name.trim_suffix("_Text")
+		var key = _find(wheel, side + "_MKB-Input")
+		var back: Rect2 = _find(wheel, side + "_Background").get_global_rect()
+		_say(_in(l, back) and _in(key, back) and _over([l, key]).is_empty(), "%s: its name and the mouse wheel's picture on its plate %s, %s %s" % [side, back, l.get_global_rect(), key.get_global_rect()])
 	_say(_over(sides + [_find(wheel, "Wheel_BG")]).is_empty(), "and beside the wheel")
 	var plate = _find(wheel, "SocialWheel_Nav_Edit_BG")
 	var light := 0.0
@@ -242,7 +259,19 @@ func _sides(a: Control, b: Control, what: String) -> void:
 	_say(_seen(a) and _seen(b) and a.get_child_count() > 0 and _over([a, b]).is_empty(), "%s: %s and %s" % [what, a.get_global_rect(), b.get_global_rect()])
 
 
+func _text(l) -> String:
+	return l.get_meta("rich").get_parsed_text() if l.has_meta("rich") else l.text
+
+
+func _heads(w, title: String, heading: String) -> void:
+	for a in [["NavBar", title], ["Content_Header_BG", heading]]:
+		var bar = w._dlg.nodes[a[0]]
+		var l = _find(bar, "ListTitle_Text")
+		_say(a[1] != "" and _text(l).to_lower() == String(a[1]).to_lower() and _in(l, bar.get_global_rect()), "%s says \"%s\"" % [a[0], _text(l)])
+
+
 func _look_H(w) -> void:
+	_heads(w, w._title(), w.tutorials.guide[w.part.x].parts[w.part.y].name)
 	var rows: Array = w._right.get_children().filter(_seen)
 	var list: Rect2 = w._right.get_parent().get_global_rect()
 	var deep := []      # how far each one's words and pictures go past its own rectangle
@@ -255,16 +284,26 @@ func _look_H(w) -> void:
 
 
 func _look_O(w) -> void:
+	_heads(w, w._title(), w._name_of(w.PAGES[w.page]))
+	var card = _find(w._right, "HeaderProfileCard")
+	var said := ["Class Name_Text", "CharacterName", "PlayerID"].map(func(n): return _find(card, n))
+	_say(said.all(func(l): return _in(l, card.get_global_rect()) and _text(l) != "") and _over(said, 4.0).is_empty(), "the card %s says the class, the name and the title: %s" % [card.get_global_rect(), str(said.map(func(l): return [_text(l), l.get_global_rect()]))])
+	_say(_in(_find(card, "Class_Icon"), card.get_global_rect()) and _find(card, "Class_Icon").get_child(-1).visible, "with the class's sign: %s" % _find(card, "Class_Icon").get_global_rect())
 	_sides(w._left, w._right, "the list and the page beside each other")
 
 
 func _look_Y(w) -> void:
+	var cards: Array = w._recent.get_children().filter(_seen)
+	_say(cards.size() == 3 and _over(cards).is_empty() and cards.all(func(c): return c.find_children("*", "Label", true, false).filter(_seen).all(_in.bind(c.get_global_rect()))),
+		"three cards, all their words in them, none over another: %s" % str(cards.map(func(c): return c.get_global_rect())))
 	_say(_seen(w._left) and w._left.get_child_count() > 10, "its folders: %d, %s" % [w._left.get_child_count(), w._left.get_global_rect()])
 
 
 func _look_L(w) -> void:
 	var rows: Array = w._list.get_children()
 	var list: Rect2 = w._list.get_parent().get_global_rect()
+	var plates := rows.map(func(r): return r.find_child("button", true, false))
+	_say(plates.size() > 1 and _over(plates).is_empty() and range(rows.size()).all(func(i): return _in(plates[i], rows[i].get_global_rect())), "each one's plate under itself alone: %s" % str(plates.map(func(b): return b.get_global_rect())))
 	_say(rows.size() == w.entries().size() and rows.all(func(r): return r.get_global_rect().size.y > 20.0 and r.get_global_rect().size.x <= list.size.x + 1.0 and _in(r.find_child("Quest_Title_Text", true, false), r.get_global_rect())) and _over(rows).is_empty(),
 		"%d quests in the list %s, their names inside their rows, none over another: %s" % [rows.size(), list, str(rows.map(func(r): return [r.get_global_rect(), r.find_child("Quest_Title_Text", true, false).get_global_rect()]))])
 	_say(_seen(w._list) and _in(w._at(w.TABS.keys()[0]), screen) and w._list.get_child_count() > 0, "its tabs and list: %s, %s" % [w._at(w.TABS.keys()[0]).get_global_rect(), w._list.get_global_rect()])
@@ -272,3 +311,41 @@ func _look_L(w) -> void:
 
 func _look_M(w) -> void:
 	_say(not w.map.is_empty() and not w._waiting.visible, "the map is read and shown")
+	var t1 := Time.get_ticks_msec()
+	while w.map.marks.is_empty() and Time.get_ticks_msec() - t1 < 15000:
+		await get_tree().process_frame
+	var p = w._plates
+	var t0 := Time.get_ticks_usec()
+	p.lay("map_info_stack")
+	var took := (Time.get_ticks_usec() - t0) / 1000.0
+	var t: Dictionary = w.map.territories.filter(func(x): return x.name == "Dobrewska Tajga")[0]
+	_say(w.map.territories.all(func(x): return x.land != ""), "every territory has its land")
+	p.title(t.land, t.name)
+	var words: Array = ["Zone_Text", "LevelArea_Text"].map(func(n): return p.node(n))
+	var plate: Control = p.node("CursorLocation_Details")
+	_say(words[0].text == "STRZASKANE SZCZYTY" and words[1].text == "Dobrewska Tajga" and words.all(func(l): return l.is_visible_in_tree() and _in(l, plate.get_global_rect()))
+		and absf(plate.get_global_rect().get_center().x - screen.get_center().x) < 20.0 and plate.get_global_rect().position.y < screen.size.y * 0.2, "the title %s over the map: %s, laid in %.1f ms" % [words.map(func(l): return l.text), plate.get_global_rect(), took])
+	var counters: Array = p.COUNTERS.keys().map(func(n): return p.node(n))
+	if w.renown.regions.is_empty():      # (read by the worker after the rest)
+		print("check: the lands' renown is not read yet: not looked at")
+	else:
+		_say(p.node("RegionProgress_Container").visible and counters.all(func(c): return _in(c, plate.get_global_rect())) and _over(counters).is_empty(), "the land's renown: %s" % str(counters.map(func(c): return [c.get_global_rect(), c.find_child("Rich", true, false).get_parsed_text()])))
+	var foot: Control = p.node("Legend")
+	var line: Control = p.node("Controller")
+	_say(foot.is_visible_in_tree() and _in(foot, screen) and _in(line, foot.get_global_rect()) and absf(foot.get_global_rect().end.y - screen.end.y) < 3.0, "the legend at the foot: %s %s %s" % [foot.get_global_rect(), line.get_global_rect(), line.get_meta("rich").get_parsed_text()])
+	var which: Control = p.node("switchinglevels_key")
+	_say(which.is_visible_in_tree() and _in(which, screen) and not which.get_global_rect().intersects(foot.get_global_rect()), "which map: %s %s" % [which.get_global_rect(), p.node("switchinglevels_zone_button").get_global_rect()])
+	p.open_filter(true)
+	var box: Control = p.node("Filter")
+	var rows: Array = p._rows.values()
+	_say(box.is_visible_in_tree() and _in(box, screen) and rows.size() == p.FILTERS.size() and rows.all(func(b): return _in(b, box.get_global_rect())) and _over(rows).is_empty(), "the filter: %s, rows %s" % [box.get_global_rect(), str(rows.map(func(b): return [b.get_global_rect(), b.find_child("Filter_Title", true, false).text, b.find_child("Filter_Title", true, false).get_global_rect()]))])
+	for id in w.map.veils:
+		w.seen[id] = true
+	w.step = w.map.steps.size() - 1
+	w._now_at = -100000
+	var all: int = w.marks().filter(func(m): return m.kind == "portal").size()
+	p._rows["Dungeons_Filter"].button_pressed = false
+	_say(all > 0 and not w.marks().any(func(m): return m.kind == "portal") and w.to_save().filter == ["Dungeons_Filter"], "%d dungeons marked, none when the filter says so" % all)
+	p.show_all()
+	_say(w.marks().filter(func(m): return m.kind == "portal").size() == all and p.off.is_empty(), "the button brings them back")
+	p.open_filter(false)

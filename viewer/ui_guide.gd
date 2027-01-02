@@ -9,6 +9,7 @@ const Rules = preload("res://viewer/rules.gd")
 const Tutorials = preload("res://viewer/tutorials.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const DIALOG := 1800352
+const TEXTS := 1805296
 
 var tutorials: Tutorials
 var storage
@@ -91,9 +92,27 @@ func _build() -> bool:
 	for n in ["Content_Info", "Filter_DropdownBox", "Filter_DropDown_New", "Scrollbar", "TopCategory", "Hotkey_Escape"]:
 		if _dlg.nodes.has(n):
 			_dlg.nodes[n].visible = false
+	_say_title(_dlg.nodes.get("NavBar"), _title())
 	_left = _scroller(_dlg.nodes.get("Categories_ScrollBox"))
 	_right = _scroller(_dlg.nodes.get("Content_List"))
 	return _left != null and _right != null
+
+
+# The window's title (NavBar's ListTitle_Text, which the record gives the guide's own name).
+func _title() -> String:
+	return String(storage.text(TEXTS, "GameGuide"))
+
+
+# The line over the list on the right (Content_Header_BG: its ListTitle_Text is on, and has no text of its own): what was chosen on the left.
+func _say_heading(text: String) -> void:
+	_say_title(_dlg.nodes.get("Content_Header_BG"), text)
+
+
+func _say_title(under, text: String) -> void:
+	var l = under.find_child("ListTitle_Text", true, false) if under is Control else null
+	if l is Label:
+		_dlg.rich_text(l, text)
+		_dlg.relayout(_root, _root.size)
 
 
 static func _scroller(host) -> VBoxContainer:
@@ -168,6 +187,7 @@ func _fill_right() -> void:
 	_empty(_right)
 	(_right.get_parent() as ScrollContainer).scroll_vertical = 0
 	var width := (_right.get_parent() as Control).size.x
+	_say_heading(String(tutorials.guide[part.x].parts[part.y].name))
 	for id in tutorials.guide[part.x].parts[part.y].entries:
 		if tutorials.all.has(id):
 			_entry(int(id), width)

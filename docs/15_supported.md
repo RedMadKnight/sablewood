@@ -41,10 +41,10 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Mercenaries: one hired, one as a reinforcement, skills, rapport, their window, the barter, the caches | partly | a part of one talent (resistance to impairment), the demon's body and powers, Haunt's jump; what the barter offers and the caches hold is OURS (the server has it); not yet seen in a window |
 | Loot: things and gold on the ground, beams, names, pick-up | works | |
 | Items: affixes, aspects, gems, runes, sets, paragon board, glyphs | partly | |
-| Vendors, crafters, the chest | works | |
+| Vendors, crafters, the chest | works | the occultist's codex in the game's five sections, by `AffixDefinition.eCategory` (`viewer/codex_sections.gd`); not its filters and search |
 | The hero's statistics: 217 of the game's 306 rows, with the numbers the fight uses | partly | the life and armour of summoned ones, the sizes of areas; the tab of materials; not yet seen in a window |
 | What things do in a fight: lucky hits, thorns, healing received, life on hits and kills, what summoned ones add, the speed of boots | partly | lucky knocking back and berserking; what forms and traps give; not yet seen in a window |
-| The map of the world: the land's pictures, discovered areas, roads, names, marks (waypoints, dungeons, strongholds, altars, running events, services he has seen), the quest's places and regions, a pin with the way to it, travel by waypoints | partly | events that do not run, the marks' filter, maps of dungeons; not yet seen in a window |
+| The map of the world: the land's pictures, discovered areas, roads, names, marks (waypoints, dungeons, strongholds, altars, running events, services he has seen), the quest's places and regions, a pin with the way to it, travel by waypoints, the title with the land and its renown, the legend, the marks' filter, the map of a dungeon's floor | partly | events that do not run |
 | Tempering, masterworking, the Horadric Cube | partly | 49 of the cube's 1,136 results are unknown |
 | Dungeon keys and dungeon affixes | partly | most affixes only have their name; 22 of 77 kinds of events happen |
 | Tutorials, achievements, lore, titles, emblems, renown, collections, action wheel | works | challenges of seasons |

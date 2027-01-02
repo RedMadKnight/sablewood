@@ -91,7 +91,9 @@ The game's dialog `Mercenary` (1619675), opened by the tab of the character's pa
 
 - The tab opens this window from the first (`player_progress.gd` `_take_bag`): the bag's own page `Mercenary_Default` is the bare template, with "0" and "Rank 0" in the empty places.
 - OURS: the list stands beside the window; the tree is scaled to be seen whole; the lines between its nodes; the three parts of the rapport's page are put one under another.
-- Not used: the counter of the currency, the marks of what is new, the effects, the controller's prompts, the way to the Den.
+- At the foot stands how many pale marks he has (`CurrencyContainer`).
+- The marks of what is new (`mercenaries.gd` `news`; HYPOTHESIS: no record says what each stands for): on `Tab_Skills` a point that can be spent, on `Tab_Reinforcement` a reinforcement without a skill or an opportunity, on `Tab_Reputation` a rank reached since the player last looked (kept in the save, `seen`); on his place in the overview any of them.
+- Not used: the effects, the controller's prompts, and the way to the Den (`GoToHideout_Button`). The Den is a world of its own, `Mercenary_Hideout` (1472231), and the player enters such a world only while a quest leads there.
 
 Check: `viewer/checks/check_mercenary_panel.tscn`.
 
