@@ -27,6 +27,7 @@
 #   buff makes: the records hold its time, not what it gives.
 extends RefCounted
 
+const BossPhases = preload("res://viewer/boss_phases.gd")
 const DungeonAffixes = preload("res://viewer/dungeon_affixes.gd")
 const Depends = preload("res://viewer/depends.gd")
 const HeroWay = preload("res://viewer/hero_way.gd")
@@ -62,6 +63,13 @@ static func words(name: String) -> Array:
 	var out := _word.search_all(name).map(func(m): return m.get_string().to_lower())
 	_word_lock.unlock()
 	return out
+
+
+## A power of one badly hurt (HYPOTHESIS, fight.enraged_below): "zombie_melee_attack_enraged", or one that ends in "enrage" ("dreg_brute_enrage"; not
+## "wildlife_RatCaller_enrageRats", which enrages others every 30 to 60 s by its own formulas).
+static func enrages(name: String) -> bool:
+	var w := words(name)
+	return "enraged" in w or not w.is_empty() and w[-1] == "enrage"
 
 
 static func _any(words_of: Array, of: Array) -> bool:
@@ -260,7 +268,9 @@ func pick(c, a: Dictionary, f: Dictionary, m: Dictionary, gap: float, dt: float)
 		f.cool = {}
 	var can := []
 	for k in m.casts:
-		if not States.may_use(a, k.get("controls", {})):
+		if not States.may_use(a, k.get("controls", {})) or k.get("turn", false) and not BossPhases.may(a, k):
+			continue
+		if enrages(String(k.name)) and float(a.get("life", 1.0)) >= BossPhases.enraged_below(m) * float(a.get("life_max", 1.0)):
 			continue
 		if not f.cool.has(int(k.power)):      # OURS: the first within so many seconds of the fight's start
 			f.cool[int(k.power)] = c.rng.randf() * Rules.num("fight.cast_first", 3.0)

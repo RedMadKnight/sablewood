@@ -23,7 +23,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Summoned companions, curses, places of harm, Resolve, Ferocity, Fortify, Overpower | works | |
 | Monsters: blows, thrown powers, missiles, stagger, flight, deaths and falling bodies | partly | how often a foe's blow is critical (no file tells, so none is until a rule is set); camps and events have no edge of their own |
 | Champions and elites: size, light, special traits | partly | 38 of 49 traits act in the fight, the others have only their name and picture |
-| How monsters behave: circling, backing off, taunts, rushes, by the behaviours their records name | partly | fleeing and regrouping (only the server knows when), the phases of bosses; not yet looked at in a window |
+| How monsters behave: circling, backing off, taunts, rushes, by the behaviours their records name | partly | fleeing (but for one boss) and regrouping: only the server knows when. Bosses have phases by their life, told by the files for 18 of them and at shares of ours for 21; what the server alone does at a turn is missing; not yet looked at in a window |
 | The size, forced look and flickering lamps of an actor, the materials of its kind | partly | actors of cutscenes, trophies of mounts |
 | What a place's records say: its monsters' level, its loading picture, the name of the land or the area over the minimap | partly | the lands' colours on a map; see 11_worlds.md WD6 |
 | States of the world: which whispers are on, a feast by a rule, and what stands because of them; the whispers themselves (slaying, rituals, shrines, cellars, dungeons), their favors and the reward at the tree | partly | 632 of the 1,246 whispers can be done: not those of local events, world bosses, legions, the Helltide, the harvest and the hunted; what a cellar needs, the rewards and the caches' contents are ours; legions, world bosses and the seller of curiosities never come; not yet looked at in a window; see 11_conditions.md, 11_quests.md QD10 |
@@ -36,7 +36,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Followers who fight at the hero's side | works | |
 | What an actor's record says of him: unhurt, undying, falls apart near, the sounds of his fall, where companions stand | partly | the cutting of hair under helms; not yet seen in a window |
 | The druid's boons chosen in the game's page, the bar of the class's resource over the hero | works | offerings to the spirits; not yet seen in a window |
-| Mercenaries: one hired, one as a reinforcement, skills, rapport, their window, the barter, the caches | partly | parts of three talents (lucky hits, resistance to impairment), the demon's body and powers, Haunt's jump; what the barter offers and the caches hold is OURS (the server has it); not yet seen in a window |
+| Mercenaries: one hired, one as a reinforcement, skills, rapport, their window, the barter, the caches | partly | a part of one talent (resistance to impairment), the demon's body and powers, Haunt's jump; what the barter offers and the caches hold is OURS (the server has it); not yet seen in a window |
 | Loot: things and gold on the ground, beams, names, pick-up | works | |
 | Items: affixes, aspects, gems, runes, sets, paragon board, glyphs | partly | |
 | Vendors, crafters, the chest | works | |

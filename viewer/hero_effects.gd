@@ -80,7 +80,8 @@ static func pace(stats, told: Array, slowed := 1.0, most := -1.0) -> float:
 # ---- lucky hits -------------------------------------------------------------------------------
 
 ## The chance (0..1) that a blow of the skill `use` is a lucky hit.
-static func chance(stats, use: Dictionary, barrier := false) -> float:
+## `state`: what is known of the foe (combat.gd state_with); its "felt" may hold lines of "lucky" (a mercenary's talent, mercenaries.gd).
+static func chance(stats, use: Dictionary, barrier := false, state := {}) -> float:
 	var own := float(use.get("lucky", 0.0))
 	if own <= 0.0 or use.has("dot"):
 		return 0.0
@@ -90,7 +91,8 @@ static func chance(stats, use: Dictionary, barrier := false) -> float:
 		more += stats._gives("Combat_Effect_Chance_Bonus_Per_Skill", int(use.power))
 	if barrier:
 		more += stats._gives("Combat_Effect_Chance_Bonus_Barrier_Active")
-	return clampf(own * maxf(0.0, 1.0 + more), 0.0, 1.0)
+	var told: Array = stats._told_gives("lucky", use, state, int(use.get("damage_type", 0)))
+	return clampf(own * maxf(0.0, 1.0 + more + float(told[0])) * float(told[1]), 0.0, 1.0)
 
 
 # The numbers written in the line's text outside its holes: {"share" ("40%"), "plain" ("2 Seconds")}; the same in every language.
@@ -161,9 +163,12 @@ static func hit(c, a: Dictionary, use: Dictionary, crit: bool, times := 1.0) -> 
 	if use.get("by_mercenary", false) or not Rules.flag("fight.lucky_hits", true):
 		return
 	var all := effects(c.stats, int(c.hero.get("resource_type")) if c.hero != null and "resource_type" in c.hero else -1, crit)
-	if all.is_empty():
+	var his: bool = c.mercenaries != null and c.mercenaries.waits_for_luck()      # (a talent of who goes with him: "Lucky Hit: ...")
+	if all.is_empty() and not his:
 		return
-	var own := chance(c.stats, use, c.guard.barrier() > 0.0) * clampf(times, 0.0, 1.0)
+	var own := chance(c.stats, use, c.guard.barrier() > 0.0, {"felt": c.powers.felt(a)}) * clampf(times, 0.0, 1.0)
+	if his:
+		c.mercenaries.lucky(c, a, own)
 	for e in all:
 		if c.rng.randf() < own * float(e.chance):
 			_does(c, a, use, e)

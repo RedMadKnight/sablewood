@@ -24,6 +24,8 @@ static func _free(ph: Dictionary, holds := Callable()) -> Array:
 ## failed; one without a condition ends the list (it is what chain() begins with). One with a condition not judged here is left out.
 ## A condition (judged by holds_now): ["chance", 0..1] | ["near", m, inverse] (PowerConditionDistanceToTarget.flDistance) | ["side", the middle,
 ## the tolerance, inverse] in rad (Type_1eae776: unk_1058a07, aTolerance) | ["foe", inverse] (PowerConditionHasActorTarget).
+## | ["health", share, inverse] (PowerConditionHasHealth.flHealthPercent). HYPOTHESIS: it has at least that share of its own life, whatever
+## eSubject says (0 on Lilith's, 1 on the staggers of the Harbinger, which he uses on himself).
 ## The phases named "left" stand at +0.79, +0.70, +1.57 and "right" at the same below 0, "center" at 0: to the left is above 0, as a model turns.
 static func choices(power: Dictionary, value: Callable) -> Array:
 	var out := []
@@ -38,7 +40,25 @@ static func choices(power: Dictionary, value: Callable) -> Array:
 			var all := why.map(func(c): return _condition(c, value) if c is Dictionary else [])
 			if all.all(func(c): return not (c as Array).is_empty()):
 				out.append([int(j.get("tPhaseToJumpTo", 0)), all])
+	# a jump further on that asks for its own life (Lilith_p1_Boss_HeartCrucible_5: one end above 40 per cent, another below): judged as it begins
+	if out.is_empty():
+		for ph in power.get("arPhases", []):
+			for j in ph.get("arPhaseJumps", []) if ph is Dictionary else []:
+				if j is Dictionary and j.get("arConditions") is Array and (j.arConditions as Array).size() == 1:
+					var one := _condition(j.arConditions[0], value)
+					if not one.is_empty() and one[0] == "health" and not out.any(func(o): return o[1] == [one]):
+						out.append([0, [one]])
 	return out
+
+
+## The `holds` of chain() for a way chosen by choices(): a condition of life within it holds as that one does; others are left out as ever.
+static func by_life(conditions: Array) -> Callable:
+	var mine := conditions.filter(func(c): return c[0] == "health")
+	if mine.is_empty():
+		return Callable()
+	return func(c) -> bool:
+		return c is Dictionary and String(c.get("__type", "")) == "PowerConditionHasHealth" and is_equal_approx(float(c.get("flHealthPercent", 0.0)), float(mine[0][1])) \
+			and (int(c.get("bInverse", 0)) != 0) == bool(mine[0][2])
 
 
 static func _condition(c: Dictionary, value: Callable) -> Array:
@@ -51,14 +71,16 @@ static func _condition(c: Dictionary, value: Callable) -> Array:
 			return ["near", float(c.get("flDistance", 0.0)), inverse]
 		"PowerConditionHasActorTarget":
 			return ["foe", inverse]
+		"PowerConditionHasHealth":
+			return ["health", float(c.get("flHealthPercent", 0.0)), inverse]
 		"Type_1eae776":
 			return ["side", float(c.get("unk_1058a07", 0.0)), float(c.get("aTolerance", 0.0)), inverse]
 	return []
 
 
 ## Whether the conditions hold now: `gap` m to the foe (OURS: between the bodies, as a reach is counted), `off` rad he stands to the left of
-## the way it faces, `draw`: Callable() -> 0..1.
-static func holds_now(conditions: Array, gap: float, off: float, draw: Callable) -> bool:
+## the way it faces, `draw`: Callable() -> 0..1, `life`: the share left of its own.
+static func holds_now(conditions: Array, gap: float, off: float, draw: Callable, life := 1.0) -> bool:
 	for c in conditions:
 		match String(c[0]):
 			"chance":
@@ -69,6 +91,9 @@ static func holds_now(conditions: Array, gap: float, off: float, draw: Callable)
 					return false
 			"side":
 				if (absf(angle_difference(float(c[1]), off)) <= float(c[2])) == bool(c[3]):
+					return false
+			"health":
+				if (life >= float(c[1])) == bool(c[2]):
 					return false
 			"foe":
 				if bool(c[1]):

@@ -8,6 +8,7 @@ const Records = preload("res://viewer/mercenary_records.gd")
 const Conditions = preload("res://viewer/quest_conditions.gd")
 const PowerLines = preload("res://viewer/power_lines.gd")
 const Base = preload("res://viewer/checks/check_summons.gd")
+const HeroEffects = preload("res://viewer/hero_effects.gd")
 const HeroResource = preload("res://viewer/hero_resource.gd")
 
 var c
@@ -111,6 +112,10 @@ func _ready() -> void:
 	get_tree().quit(1 if failed > 0 else 0)
 
 
+func _near(got: float, want: float, text: String) -> void:
+	_say(absf(got - want) < 0.002, "%s: %.3f (%.3f)" % [text, got, want])
+
+
 func _checks(s, book: Dictionary, list: bool) -> void:
 	var classes: Array = book.classes
 	_say(classes.size() == 4 and classes.all(func(k): return k.skills.size() == 6 and k.basics.size() == 2), "4 classes, 6 skills each, 2 of them core with a basic attack")
@@ -122,7 +127,7 @@ func _checks(s, book: Dictionary, list: bool) -> void:
 			left += int(not (k.talents[p].left as Array).is_empty())
 			if list and not (k.talents[p].left as Array).is_empty():
 				print("  not counted of %s: %s" % [k.talents[p].name, k.talents[p].left])
-	_say(n > 30 and left <= 3, "%d talents, of %d a part is not counted" % [n, left])
+	_say(n > 30 and left <= 1, "%d talents, of %d a part is not counted" % [n, left])
 	_say(book.opportunities.size() == 9 and book.tags.has("core") and book.tags.has("ultimate"), "9 opportunities, the skill tags")
 
 	# who may be hired
@@ -438,18 +443,51 @@ func _moves(classes: Array) -> void:
 	for e in c.stats.storage.toc_entries(29):
 		if String(e.name) == "Barbarian_Bash":
 			bash = int(e.id)
-	var luck: float = m._luck(c, bash)
+	var by_record: float = c.stats._lucky_of(c.stats.power_record(bash), {}, 1)
+	_say(by_record > 0.0 and by_record < 1.0, "the chance of Bash, by its record: %.2f" % by_record)
+	# (a tenth of a blow's are lucky, so that what makes more of it is seen)
+	var use := {"power": bash, "name": "Bash", "tags": [], "damage_type": 0, "lucky": 0.1}
+	var luck: float = HeroEffects.chance(c.stats, use)
+	_near(luck, 0.1, "bare it is the blow's own")
 	var dazed := [0, 0]
 	for held in 2:
-		for n in 2000:
+		for n in 4000:
 			x.erase("states")
 			if held == 1:
 				m._hold(x, int(l[2].of[0]), 5.0)
-			m._heard("hit", {"power": bash, "tags": []}, x, weakref(c))
+			HeroEffects.hit(c, x, use, false)
 			if (x.get("states", {}) as Dictionary).get("kinds", {}).has(7):
 				dazed[held] += 1
-	var want := 2000.0 * luck * float(l[2].chance)
-	_say(luck > 0.0 and dazed[0] == 0 and absf(dazed[1] - want) < maxf(20.0, want * 0.35), "%s: %d of 2000 hits daze (the skill's %.0f %% of %.0f %%: %.0f), none of a foe he does not hold" % [classes[l[0]].talents[l[1]].name, dazed[1], 100.0 * float(l[2].chance), 100.0 * luck, want])
+	var want := 4000.0 * luck * float(l[2].chance)
+	_say(luck > 0.0 and dazed[0] == 0 and absf(dazed[1] - want) < maxf(20.0, want * 0.35), "%s: %d of 4000 hits daze (the skill's %.0f %% of %.0f %%: %.0f), none of a foe he does not hold" % [classes[l[0]].talents[l[1]].name, dazed[1], 100.0 * float(l[2].chance), 100.0 * luck, want])
+	x.erase("states")
+	for n in 400:
+		c.told.emit("hit", use, x)
+	_say(not (x.get("states", {}) as Dictionary).get("kinds", {}).has(7), "the same blow told as an event rolls no second time")
+
+	# a greater chance of them against those his skill struck
+	var more := []
+	for k in classes.size():
+		for p in classes[k].talents:
+			for r in classes[k].talents[p].rules:
+				if r.kind == "foe" and r.what == "lucky":
+					more.append([k, p, r])
+	_say(more.size() == 2, "%d talents give a greater chance of lucky hits: %s" % [more.size(), more.map(func(o): return "%s %.0f %%, %.0f s" % [classes[o[0]].talents[o[1]].name, 100.0 * float(o[2].v), float(o[2].seconds)])])
+	for o in more:
+		_with(o[0], [])
+		_go(0.5)
+		m.bodies[0].talents = [o[1]]
+		m.bodies[0].free = 99.0
+		x = _foe(hero.position + Vector3(3, 0, 0))
+		_near(HeroEffects.chance(c.stats, use, false, c.state_with(x)), 0.1, "%s: a foe not struck" % classes[o[0]].talents[o[1]].name)
+		var by := int(o[2].of[0])      # (below 0: the basic attack that goes with a core skill)
+		if by < 0:
+			m.bodies[0].weapon = int(classes[o[0]].skills[-by].weapon)
+		m._does(c, m.bodies[0], maxi(0, by), x)
+		_go(1.5)
+		_near(HeroEffects.chance(c.stats, use, false, c.state_with(x)), 0.1 * (1.0 + float(o[2].v)), "one struck by %s" % (classes[o[0]].skills[by].name if by > 0 else classes[o[0]].basics[-by].name))
+		_go(float(o[2].seconds) + 3.0)
+		_near(HeroEffects.chance(c.stats, use, false, c.state_with(x)), 0.1, "after %.0f s it is over" % float(o[2].seconds))
 
 
 func _helper(book: Dictionary, classes: Array) -> void:

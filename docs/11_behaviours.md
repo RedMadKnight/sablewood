@@ -23,8 +23,8 @@ What decides in the game are AI behaviours (group 3) and AI states (group 4). Th
 | charge, leap, dash, pounce | 402 | `unk_b1f0f4e` or `tAttackRadius`: from how far | `rush`: the blow carries its body to the foe; 244 have one that strikes |
 | teleport, blink | 360 | `SF_0` (the ghost's 20), `unk_b1f0f4e` | `evades` with a `jump`: gone and back elsewhere when struck |
 | evade, roll | 306 | its clip; the side is in the name | `evades`: aside when struck |
-| "enraged" powers | 144 | a blow of their own | drawn only below `fight.enraged_below` of its life |
-| disperse, `Reposition`, flee, tether, burrow | 156, 32, 33, 13 | names only; the few with formulas (`Urivar_RunAway` 6 and 0.15, `CMP_Skov_Cosmic_Curator_Miniboss_RunAway` 2.5, 5, 15, 8) do not say what the numbers are | not done: no clip, or no number of known meaning |
+| "enraged" powers, and those that end in "enrage" | 144 | a blow or a buff of their own | used only below `fight.enraged_below` of its life, or the last share its records tell |
+| disperse, `Reposition`, flee, tether, burrow | 156, 32, 33, 13 | names only; the few with formulas (`Urivar_RunAway` 6 and 0.15, `CMP_Skov_Cosmic_Curator_Miniboss_RunAway` 2.5, 5, 15, 8) do not say what the numbers are | not done: no clip, or no number of known meaning. The Curator's alone has a clip: below, "Running away" |
 | aggro (a start) | 65 | its clip | `notice`: as it sees the hero |
 
 Of the 2816 foes that strike, `check_behaviours.gd` with "all" counts those who do it here: turning at their own speed 2808, taunt 2024, going round 1671 (1440 facing), stepping back 1610, a running table of their own 521, charge 244, evade 215, teleport 204, enraged blow 111, notice 17; a turning window in a blow 2366; clips drawn by chance 232.
@@ -37,7 +37,25 @@ Of the 2816 foes that strike, `check_behaviours.gd` with "all" counts those who 
 
 **What a power keeps off.** `bCannotBeInterruptedDuring` (328 of the foes' powers): no reeling. `bUntargetableDuring`, `bInvulnerableDuring` (39, 32): nothing hurts it. `bCannotDieDuring` (53): a point of life stays. `bInterruptOnDamage` (8): a hit breaks it off. `bCastTargetPlayersOnly` (9): never at a companion.
 
-**Phases by life.** No record of the client has them: `PowerConditionHasHealth` stands on 8 powers of 10,321. What a boss does below half its life is its AI's.
+**Phases by life** (`boss_phases.gd`, rule `fight.phases`). The AI that leads a fight is the server's. What the client's records tell of it, over all 3653 foes:
+
+| Told by | Who | What is used |
+|---|---|---|
+| `EGB_Universal_HealthThresholdShield` (2399813), a power the AI names | 12: `EGB_Duriel_boss`, `EGB_Rank_3_Duriel_boss`, `Mephisto_Boss_P1`, `_P2`, `UberMephisto_Boss_P1`, `_P2`, `FYM_Akarat_Boss` and its clone, `Triad_A_Boss_Ambush` and its `_Uber`, `S15_Triad_B_Boss_Ambush`, `Triad_C_Boss_Ambush` | at 66 % and 33 % a shield of 0.66 of the life (`tDamageShield.tHitpointScalar`) for 5 s (`tDuration`) |
+| `QST_Hawe_Verge_npcF_Valtha_Boss_updateBossPhase` (1091375) | 2: Valtha, and `QST_Skov_NeophytesOdyssey_Skeptic_Boss` with her AI | 75 % and 40 %; what then happens is not told |
+| `PowerConditionHasHealth` on a jump of a power's phases | `Lilith_p1_Boss`, `Uber_Lilith_p1_Boss` (40 %), `Harbinger_Boss`, `EGB_Harbinger_Boss` (50 %) | the heart crucible's two ends; the two staggers. 4 powers have the condition, 8 times in all |
+| powers named for a phase, without a share | 21, among them `EGB_Urivar_Boss` (`P2_Start`, `FinalPhase`), the Belials (`RagePhase`), `X1_Undercity_Lacuni_Boss`, `chimera_weird`, `Demon_TerrorDemon_Miniboss`, `S15_Opal_Boss`, `WorldBoss_WanderingDeath`, `npcF_vhenard_boss` | not before their turn, then at once; OURS: at equal parts of the life |
+
+- HYPOTHESIS: the shares are the longest falling run of those `ptScriptFormulas` no field of the power asks for (0.66 and 0.33 of 10, 5, 0.1, 0.66, 0.66, 0.33, 7); above 1 they are hundredths.
+- HYPOTHESIS: a power with "phase" or "transition" in its name, or P2, P3 that the actor's own name has not, is of a turn. A transition comes before the phase's other powers. One of a transition, a start or a setup is used that once, the others are drawn from then on.
+- HYPOTHESIS: `PowerConditionHasHealth` holds from its share up, of the foe's own life whatever `eSubject` says; a jump within a power is judged as the power begins.
+- OURS: at a turn the casts that wait are ready at once (`fight.phase_casts`); a turn's power that cannot begin is given up after `fight.phase_wait` s. A blow past two shares brings both turns, one after the other. One healed wholly (it went home) begins anew with its first phase.
+- Only the server knows: what the 141 quests with event 8 (a life within a range, 329 callbacks) do in the fight where they only send a message (Andariel 50 %, Belial 66.6 %, Astaroth 75 and 45 %, the Reaper 75, 50 and 25 %); what starts an "enrage"; when the world bosses go away.
+- Not read: `SF_2` and `SF_4` of the shield's power. Without a clip, so nothing is seen: `EGB_Belial_Giga_Setup_P2`, `_P3`.
+
+**Running away.** `CMP_Skov_Cosmic_Curator_Miniboss_RunAway` (2547629) is used when the life her quest asks for (2188186: 2 %) is reached; what becomes of her is the quest's. `Urivar_RunAway` and `Urivar_RunAwayAgain` stand in his set (1924245) without a clip, and their way is a script's: not done.
+
+The check is `viewer/checks/check_boss_phases.tscn` (with `list`: every foe that has phases).
 
 **Leashes** (`bDoesRetreat`, the globals' retreat) were read before: 10_actors.md. **OURS** besides the weights: one that sees the hero rouses the idle within `fight.way_rouse` 6 m of it after 0.3 s (nobody roused rouses others).
 
@@ -104,7 +122,7 @@ No rule of ours in `rules_default.json` had a record's value that was not alread
 | `PowerConditionStoredValueEquals.szVariableName` | 40 | cannot be judged: a value the power's script stored |
 | `snoMountedRiderPower` | 77 (foes 54) | not done: a rider's own clip with the mount's; 54 powers of a few bosses; a foe's rider is not put down here |
 | `arCastingEffectOverrides` | 2 | not done: effects changed by things worn |
-| `PowerConditionHasHealth.flHealthPercent`, `PowerConditionHasHealth.unk_568f94`, `PowerConditionHasHealth.eSubject` | 8 and fewer | not needed: 8 powers in all: no boss's phase by life is in the client's records |
+| `PowerConditionHasHealth.flHealthPercent`, `PowerConditionHasHealth.unk_568f94`, `PowerConditionHasHealth.eSubject` | 8 and fewer | the first **used** (clip_phases.gd, 4 powers); the second is "0" on Lilith's; the third: HYPOTHESIS, of himself in both its values |
 | `PowerConditionIsSpecificActor.eSubject` | 4 | not needed: 4 powers |
 | `PowerConditionIsStealthed.eSubject` | 1 | not needed: 1 power |
 | `PowerConditionIsMonsterRarity.arMonsterRarities` | 2 | not needed: 2 powers |
@@ -189,7 +207,7 @@ Of the 690 places in which the 10,308 readable powers differ, 294 had no name in
 - c: pictures of a button under the mouse or pressed: the bar shows neither state;
 - d: buffs on the bar: what the bar shows is made of the gains read out of the texts, not of the buffs' places (arBuffs);
 - e: how clips are laid over one another: one plays at a time here, with a wince over it;
-- f: the lucky hit's chance: there are no lucky hits here;
+- f: the lucky hit's chance: used since: hero_effects.gd;
 - g: nobody walks to his foe by the hero's skill here, and every foe does by AI_MoveTo;
 - h: no record says which place is a town;
 - i: a number the payload or an upgrade goes by; here they go by their place and name.
@@ -211,7 +229,7 @@ What the used ones do (`power_fields.gd`, read by a whole sweep in `viewer/check
 Looked at and left:
 
 - `unk_ea58c49` (118, 14 to 30): not the missile's speed: of the powers that also give a speed by formula 30 goes with 30, but 14 with 10 to 18 and 8 with 24.
-- Fleeing and regrouping: no record of the client says when. Names only (`Urivar_RunAway`, the movement row `Snake_Caster_RunAway`, `AnimKey_Flee` of game); the life or the loss at which one would run is in the server's AI.
+- Fleeing and regrouping: no record of the client says when, but for the Curator (above). Names only (`Urivar_RunAway`, `demon_mega_sboss_retreat`, `treasuregoblin_escape`, the movement row `Snake_Caster_RunAway`, `AnimKey_Flee` of game); the life or the loss at which one would run is in the server's AI.
 
 **Props** (`AI_ActivateAIProp`). `ActorDefinition.ptAIData[0].arAIPropPowerPairings[]` of the prop names the power its user plays and from how near: 153 corpses `AISMP_Eat` (0.25 m), 108 shrines and wells `AISMP_Generic_Use_Standing` (1 m), 59 chests `AISMP_Generic_Use_Crouching`; 503 kinds of foe have a clip for the first. `prop_uses.gd`: when and how far it goes are OURS (`fight.prop_every`, `fight.prop_near`). Not done: the 234 kinds of townsfolk with such pairings for a talk, as no record says who walks up to whom.
 
