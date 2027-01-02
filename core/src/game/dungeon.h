@@ -147,6 +147,7 @@ struct Params {
 	std::vector<Stands> halls;   // tiles bigger than a cell where the things of a room's layer stand on their floor; of which room (its variant):
 	int halls_of = 0;
 	std::function<float(const Layout &)> liked;   // how much of what the layers of its rooms have standing beside them has a floor: of `looks` layouts the most
+	std::function<void(Layout &)> mend;   // what is put right in each layout laid (tiles whose floors do not meet)
 	int looks = 1;
 	std::function<Told()> told;   // asked where a plan laid by hand does not fit together by its openings alone
 	bool ordered = true;        // a room beside the path comes before those the quest goes to after it
@@ -221,10 +222,15 @@ public:
 	// the entrance (for small dungeons whose pools have no corridor tiles). `mode` in the notes says
 	// which one gave the layout.
 	Layout run(uint64_t seed, int tries = 50) {
-		if (!p_.liked || p_.looks < 2) return lay(seed, tries);
+		auto laid = [&](uint64_t s) {
+			Layout l = lay(s, tries);
+			if (l.ok && p_.mend) p_.mend(l);
+			return l;
+		};
+		if (!p_.liked || p_.looks < 2) return laid(seed);
 		// OURS: the lot is drawn more than once, the layout with the most of them on a floor is taken (the first, where they are even)
 		Layout best;
-		float most = -1;
+		float most = -10;
 		std::string as;
 		auto mode = [](const Layout &l) {
 			for (auto &n : l.notes)
@@ -232,7 +238,7 @@ public:
 			return std::string();
 		};
 		for (int k = 0; k < p_.looks && most < 1; ++k) {
-			Layout l = lay(seed + uint64_t(k) * 7919, tries);
+			Layout l = laid(seed + uint64_t(k) * 7919);
 			if (k && (!l.ok || mode(l) != as)) continue;   // (only among those laid as the first was: all its own rooms in it)
 			const float v = l.ok ? p_.liked(l) : 0;
 			if (!k) as = mode(l);

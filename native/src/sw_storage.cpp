@@ -2044,6 +2044,17 @@ struct DungeonCache {
 	std::unique_ptr<sw::dungeon::SceneTileCache> tiles;
 	// scene -> the floor's height (m) at its exit on each side (x-, x+, y-, y+), NAN where none
 	std::map<int32_t, std::array<float, 4>> exit_z;
+	uint64_t exits_as = 0;   // (the labels they were measured under: nav_store_.scenes_as)
+	std::map<int32_t, std::array<std::set<std::pair<int, int>>, 4>> exit_floors;   // every floor at each exit's edge: how far along it, how high, in half metres
+	// The same by the parts of a tile one walks between: what each has at the exits' edges, and whether it is no scrap. At a side the
+	// map shows nothing of (loose) no part is known.
+	struct Parts {
+		std::vector<std::array<std::set<std::pair<int, int>>, 4>> on;
+		std::vector<char> large;
+		std::array<char, 4> loose{1, 1, 1, 1};
+	};
+	std::map<int32_t, Parts> exit_parts;
+	std::map<std::array<int, 4>, std::vector<std::pair<int, int>>> exit_links;   // tile, side, the tile behind it, how much higher -> the parts that go on
 };
 }  // namespace
 
@@ -2203,6 +2214,7 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 			dungeon_ = c;
 		}
 		auto &c = *static_cast<DungeonCache *>(dungeon_.get());
+		if (c.exits_as != nav_store_.scenes_as) c.exit_z.clear(), c.exit_floors.clear(), c.exit_parts.clear(), c.exit_links.clear(), c.exits_as = nav_store_.scenes_as;
 		auto pools = sw::dungeon::dungeon_pools(id, c.edges, *c.tiles);
 		if (pools.tiles.empty()) {
 			error_ = "no dungeon tile pools for this world";
@@ -2315,6 +2327,405 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 				told.tiles = sw::dungeon::Generator::told_by(all, ts);
 				return told;
 			};
+		// The tiles' heights. A dungeon's tiles stand at one height in their records, and a
+		// transition tile ("TR8") is left 8 m higher than it is entered: the first tile stands at 0,
+		// each next one so that the floors of the joined exits meet; a tile no exit leads to stays
+		// at 0. An exit's floor: the tile's navigation grid alone (cells, ground, collision, props),
+		// its standing places joined into regions (4-way, a step of one voxel up or down); of the
+		// regions that touch the tile's exits, the one nearest to the tile's zero (then touching the most exits, then the largest)
+		// gives each exit the median height of its places along that edge.
+		// Beside that: every floor at each exit's edge. A street of Temis has a quay at 1 m and a canal at -3.5 m
+		// along the same edge, in every tile of the set: one number a side lifted a tile whose quay met the next one's canal.
+		auto floors_in = [&](const sw::dungeon::Tile &t, const sw::game::NavGrid &g, int sd, int deep) {
+			const int per = int(32.0f / sw::game::NavGrid::STEP), seg = t.exit_seg[size_t(sd)];
+			std::set<std::pair<int, int>> out;
+			for (int a = 0; a < deep; ++a)
+				for (int b = seg * per; b < (seg + 1) * per; ++b) {
+					const int x = sd == sw::dungeon::XM ? a : sd == sw::dungeon::XP ? t.w * per - 1 - a : b;
+					const int y = sd == sw::dungeon::YM ? a : sd == sw::dungeon::YP ? t.h * per - 1 - a : b;
+					for (int z = -80; z < 160; ++z)
+						if (g.standable(x, y, z)) out.insert({b - seg * per, z});
+				}
+			return out;
+		};
+		auto exit_z_of = [&](const sw::dungeon::Tile &t) -> std::array<float, 4> {
+			auto it = c.exit_z.find(t.id);
+			if (it != c.exit_z.end()) return it->second;
+			std::array<float, 4> out{NAN, NAN, NAN, NAN};
+			PackedByteArray map;
+			int map_w = 0, map_h = 0;
+			bool map_shows = false;
+			std::unique_ptr<sw::game::NavGrid> g;
+			grid_of(t, g, map, map_w, map_h, map_shows);
+			if (g) {
+				using namespace sw::dungeon;
+				const float st = sw::game::NavGrid::STEP;
+				const int per = int(32.0f / st), nx = t.w * per, ny = t.h * per, Z0 = -80, Z1 = 160, nz = Z1 - Z0;
+				std::vector<int32_t> reg(size_t(nx) * ny * nz, -2);  // -2 no standing place, -1 not visited
+				auto at = [&](int x, int y, int z) -> int32_t & { return reg[(size_t(y) * nx + x) * nz + size_t(z - Z0)]; };
+				for (int y = 0; y < ny; ++y)
+					for (int x = 0; x < nx; ++x)
+						for (int z = Z0; z < Z1; ++z)
+							if (g->standable(x, y, z)) at(x, y, z) = -1;
+				// an exit's strip along its edge: 1 m deep, or deeper (2, 4, 8 m) where the map's mask
+				// or a door's sill leaves no standing place in the first metre
+				std::array<int, 4> deep{2, 2, 2, 2};
+				auto side_in = [&](int x, int y, int sd, int dp) {
+					int seg = t.exit_seg[size_t(sd)];
+					if (sd == XM) return x < dp && y / per == seg;
+					if (sd == XP) return x >= nx - dp && y / per == seg;
+					if (sd == YM) return y < dp && x / per == seg;
+					return y >= ny - dp && x / per == seg;
+				};
+				for (int sd = 0; sd < 4; ++sd) {
+					if (!(t.mask & bit_of_side(sd))) continue;
+					for (int dp = 2; dp <= 16; dp *= 2) {
+						bool any = false;
+						for (int y = 0; y < ny && !any; ++y)
+							for (int x = 0; x < nx && !any; ++x) {
+								if (!side_in(x, y, sd, dp)) continue;
+								for (int z = Z0; z < Z1 && !any; ++z) any = at(x, y, z) == -1;
+							}
+						deep[size_t(sd)] = dp;
+						if (any) break;
+					}
+				}
+				auto side_of = [&](int x, int y, int sd) { return side_in(x, y, sd, deep[size_t(sd)]); };
+				// a region counts by its places where the map shows the tile: past the 97 m it shows of the Monastery's
+				// 128 m hallway there is nothing but a backdrop, 23 m down
+				auto shown = [&](int x, int y) {
+					if (!map_shows) return true;
+					const int row = std::min(map_h - 1, int((float(x) + 0.5f) / float(nx) * float(map_h))), col = std::min(map_w - 1, int((float(y) + 0.5f) / float(ny) * float(map_w)));
+					return map[int64_t(row) * map_w + col] >= mask_open;
+				};
+				struct Region {
+					size_t n = 0;
+					std::array<std::vector<int>, 4> z;
+					std::array<std::set<std::pair<int, int>>, 4> on;   // (how far along the exit, how high)
+				};
+				std::vector<Region> regions;
+				std::vector<std::array<int, 3>> stack;
+				for (int y = 0; y < ny; ++y)
+					for (int x = 0; x < nx; ++x)
+						for (int z = Z0; z < Z1; ++z) {
+							if (at(x, y, z) != -1) continue;
+							bool edge = false;
+							for (int sd = 0; sd < 4; ++sd) edge = edge || ((t.mask & bit_of_side(sd)) && side_of(x, y, sd));
+							if (!edge) continue;  // regions are grown from the exits only
+							int32_t id = int32_t(regions.size());
+							regions.emplace_back();
+							at(x, y, z) = id;
+							stack.push_back({x, y, z});
+							while (!stack.empty()) {
+								auto k = stack.back();
+								stack.pop_back();
+								auto &r = regions[size_t(id)];
+								r.n += shown(k[0], k[1]);
+								for (int sd = 0; sd < 4; ++sd)
+									if ((t.mask & bit_of_side(sd)) && side_of(k[0], k[1], sd)) r.z[size_t(sd)].push_back(k[2]), r.on[size_t(sd)].insert({(sd == XM || sd == XP ? k[1] : k[0]) % per, k[2]});
+								for (int q = 0; q < 4; ++q) {
+									int qx = k[0] + DI[q], qy = k[1] + DJ[q];
+									if (qx < 0 || qy < 0 || qx >= nx || qy >= ny) continue;
+									for (int dz = -1; dz <= 1; ++dz) {
+										int qz = k[2] + dz;
+										if (qz < Z0 || qz >= Z1 || at(qx, qy, qz) != -1) continue;
+										at(qx, qy, qz) = id;
+										stack.push_back({qx, qy, qz});
+									}
+								}
+							}
+						}
+				// How far from the tile's own zero a region's exits lie, in voxels; nearer than 4 m is all one. The tiles are
+				// built with their exits at 0 (a transition's one 8 m off): a hall of the Monastery has a backdrop 15 to
+				// 23 m under it, a hall of Kor Valar a walkable roof 8 m over it, each larger than the floor. (HYPOTHESIS)
+				auto middle = [](std::vector<int> v) {
+					std::nth_element(v.begin(), v.begin() + long(v.size() / 2), v.end());
+					return v[v.size() / 2];
+				};
+				auto far_off = [&](const Region &r, int side) {
+					int off = 1 << 20;
+					for (int sd = 0; sd < 4; ++sd)
+						if (!r.z[size_t(sd)].empty() && (side < 0 || sd == side)) off = std::min(off, std::abs(middle(r.z[size_t(sd)])));
+					return off * st < 4.0f ? 0 : off;
+				};
+				// (the floor a transition is left by, where it is not joined with the one it is entered by: 8 m up or down)
+				auto other_off = [&](const Region &r, int side) {
+					if (t.role != Role::Transition) return far_off(r, side);
+					return std::abs(std::abs(middle(r.z[size_t(side)])) - int(8.0f / st));
+				};
+				int best = -1, best_sides = 0, best_off = 0;
+				size_t most = 0;
+				for (auto &r : regions) most = std::max(most, r.n);
+				for (size_t k = 0; k < regions.size(); ++k) {
+					if (regions[k].n * 10 < most) continue;   // (ours: scraps)
+					int sides = 0;
+					for (int sd = 0; sd < 4; ++sd) sides += regions[k].z[size_t(sd)].empty() ? 0 : 1;
+					if (sides == 0) continue;
+					const int off = far_off(regions[k], -1);
+					if (best < 0 || off < best_off || (off == best_off && (sides > best_sides || (sides == best_sides && regions[k].n > regions[size_t(best)].n))))
+						best = int(k), best_sides = sides, best_off = off;
+				}
+				// Beside that one number: every floor at the exit's edge, of regions that are no scraps
+				auto &floors = c.exit_floors[t.id];
+				auto &parts = c.exit_parts[t.id];
+				for (auto &r : regions) parts.on.push_back(r.on), parts.large.push_back(r.n * 10 >= most);
+				std::unique_ptr<sw::game::NavGrid> bare;
+				for (int sd = 0; sd < 4; ++sd) {
+					if (!(t.mask & bit_of_side(sd))) continue;
+					if (deep[size_t(sd)] <= 2) {
+						for (int scraps = 0; scraps < 2 && floors[size_t(sd)].empty(); ++scraps)   // (a strip of quay at the way in: there is nothing else)
+							for (auto &r : regions)
+								if (scraps || r.n * 10 >= most) floors[size_t(sd)].insert(r.on[size_t(sd)].begin(), r.on[size_t(sd)].end());
+					}
+					parts.loose[size_t(sd)] = floors[size_t(sd)].empty();
+					if (!floors[size_t(sd)].empty()) continue;
+					if (!bare) {   // (the map shows nothing of the way at the edge itself: what stands there without it)
+						Array one;
+						Dictionary ch;
+						ch["scene"] = t.id, ch["position"] = Vector3(), ch["rotation"] = Quaternion();
+						one.push_back(ch);
+						nav_grid_of(one, bare);
+					}
+					if (bare) floors[size_t(sd)] = floors_in(t, *bare, sd, 2);
+				}
+				if (best >= 0)
+					for (int sd = 0; sd < 4; ++sd) {
+						// (a side the region does not touch is of another floor, a climb away: the nearest to 0 there; or of the
+						// same one behind a closed door: the porch of the Monastery's sermon hall, 6 by 5 m, a scrap beside the
+						// backdrop 15 m under it. Ours: at least 2 m of the exit's edge)
+						int by = best;
+						auto porch = [&](const Region &r) {
+							return t.role != Role::Transition && r.z[size_t(sd)].size() >= size_t(4 * deep[size_t(sd)]) && far_off(r, sd) == 0;
+						};
+						// A gallery above the tile's zero goes before such a porch, and before what lies below: the middle hall of the
+						// Necropolis is entered at 0 from one side and at 8 and 13 m from the others, over a hollow 4 m down.
+						auto rank = [&](const Region &r) {
+							const bool scrap = r.n * 10 < most;
+							if (t.role == Role::Transition || (!scrap && far_off(r, sd) == 0)) return 0;
+							return scrap ? 2 : middle(r.z[size_t(sd)]) > 0 ? 1 : 3;
+						};
+						if (regions[size_t(best)].z[size_t(sd)].empty()) {
+							for (size_t k = 0; k < regions.size(); ++k) {
+								if (!(regions[k].n * 10 >= most || porch(regions[k])) || regions[k].z[size_t(sd)].empty()) continue;
+								const int a = rank(regions[k]), b = by == best ? 9 : rank(regions[size_t(by)]);
+								if (a < b || (a == b && other_off(regions[k], sd) < other_off(regions[size_t(by)], sd))) by = int(k);
+							}
+						}
+						const auto &v = regions[size_t(by)].z[size_t(sd)];
+						if (!v.empty()) out[size_t(sd)] = float(middle(v)) * st;
+					}
+				// an exit with no standing place along its edge (a boss room's door, closed in the
+				// map's mask): the standing place nearest to the middle of the exit (of the region chosen, if any), the lowest there
+				for (int sd = 0; sd < 4; ++sd) {
+					if (!(t.mask & bit_of_side(sd)) || !std::isnan(out[size_t(sd)])) continue;
+					int seg = t.exit_seg[size_t(sd)], mx, my;
+					if (sd == XM) mx = 0, my = seg * per + per / 2;
+					else if (sd == XP) mx = nx - 1, my = seg * per + per / 2;
+					else if (sd == YM) mx = seg * per + per / 2, my = 0;
+					else mx = seg * per + per / 2, my = ny - 1;
+					long best_d = -1;
+					for (int y = 0; y < ny; ++y)
+						for (int x = 0; x < nx; ++x) {
+							long dd = long(x - mx) * (x - mx) + long(y - my) * (y - my);
+							if (best_d >= 0 && dd >= best_d) continue;
+							for (int z = Z0; z < Z1; ++z)
+								if (best >= 0 ? at(x, y, z) == best : at(x, y, z) != -2) {
+									best_d = dd, out[size_t(sd)] = float(z) * st;
+									break;
+								}
+						}
+				}
+			}
+			c.exit_z[t.id] = out;
+			return out;
+		};
+		// Whether the floors of two exits that face each other go on, the second's tile `h` half metres over the first's: at a metre and
+		// a half of the edge or more (OURS, as is half a metre of a step) both have one at the same place.
+		auto floors_go_on = [](const std::set<std::pair<int, int>> &a, const std::set<std::pair<int, int>> &b, int h) {
+			std::set<int> at;
+			for (auto &f : a)
+				for (int d = -1; d <= 1; ++d)
+					if (b.count({f.first, f.second - h + d})) at.insert(f.first);
+			return at.size() >= 3;
+		};
+		// How high each tile of a layout lies.
+		auto heights_of = [&](const sw::dungeon::Layout &l) {
+			std::vector<float> tile_z(l.placed.size(), 0.0f);
+			{
+				using namespace sw::dungeon;
+				std::vector<char> known(l.placed.size(), 0);
+				std::vector<size_t> todo;
+				for (size_t k = 0; k < l.placed.size(); ++k)
+					if (pools.tiles[l.placed[k].tile].role == Role::Entrance) {
+						known[k] = 1, todo.push_back(k);
+						break;
+					}
+				if (!l.height.empty()) todo.clear();   // (a plan told by who stands on it: its heights with it)
+				if (!l.height.empty() && !p.halls.empty()) std::fill(known.begin(), known.end(), char(0));      // (the way in goes by what it leads to)
+				for (auto &h : l.height) tile_z[h.first] = std::fabs(h.second) < rise_min ? 0.0f : std::round(h.second), known[h.first] = 1, todo.push_back(h.first);
+				if (!p.halls.empty() && !l.height.empty()) std::reverse(todo.begin(), todo.end());   // (the quest's room first: what lies by it goes by its floor)
+				if (todo.empty() && !l.placed.empty()) known[0] = 1, todo.push_back(0);
+				for (size_t next = 0;;) {
+					if (todo.empty()) {
+						// (what no way joins to the entrance, a room behind a portal and its ends: heights of its own, from 0)
+						while (next < l.placed.size() && (known[next] || pools.tiles[l.placed[next].tile].role == Role::Perimeter)) ++next;
+						if (next >= l.placed.size()) break;
+						known[next] = 1, todo.push_back(next);
+					}
+					size_t k = todo.back();
+					todo.pop_back();
+					const auto &pl = l.placed[k];
+					const auto &t = pools.tiles[pl.tile];
+					auto h = exit_z_of(t);
+					for (int sd = 0; sd < 4; ++sd) {
+						if (!(t.mask & bit_of_side(sd)) || std::isnan(h[size_t(sd)])) continue;
+						int seg = t.exit_seg[size_t(sd)], in_i, in_j;
+						if (sd == XM) in_i = pl.i, in_j = pl.j + seg;
+						else if (sd == XP) in_i = pl.i + t.w - 1, in_j = pl.j + seg;
+						else if (sd == YM) in_i = pl.i + seg, in_j = pl.j;
+						else in_i = pl.i + seg, in_j = pl.j + t.h - 1;
+						auto ow = l.cell_owner.find({in_i + DI[sd], in_j + DJ[sd]});
+						if (ow == l.cell_owner.end() || ow->second < 0 || size_t(ow->second) >= l.placed.size() || known[size_t(ow->second)]) continue;
+						size_t q = size_t(ow->second);
+						const auto &tq = pools.tiles[l.placed[q].tile];
+						if (tq.role == Role::Perimeter) continue;
+						auto hq = exit_z_of(tq);
+						int os = opposite(sd);
+						if (std::isnan(hq[size_t(os)])) continue;
+						// Ours (world.tile_rise_min): floors that differ by less than this are one floor
+						// (a sill, a voxel's rounding) and the tile keeps its neighbour's height; a
+						// greater difference is a storey, taken in whole metres.
+						// And floors that go on at the same height (within half a metre) in both: no rise either, whatever the two numbers say.
+						float rise = h[size_t(sd)] - hq[size_t(os)];
+						if (std::fabs(rise) >= rise_min && t.role != Role::Transition && tq.role != Role::Transition) {
+							if (floors_go_on(c.exit_floors[t.id][size_t(sd)], c.exit_floors[tq.id][size_t(os)], 0)) rise = 0;
+						}
+						tile_z[q] = tile_z[k] + (std::fabs(rise) < rise_min ? 0.0f : std::round(rise));
+						known[q] = 1, todo.push_back(q);
+					}
+				}
+			}
+			return tile_z;
+		};
+		// The parts of two tiles whose floors go on into one another at a joined exit, the second tile lying `up` metres over the first:
+		// [part of the first, part of the second], -1 any.
+		auto links_of = [&](const sw::dungeon::Tile &t, int sd, const sw::dungeon::Tile &q, float up) -> const std::vector<std::pair<int, int>> & {
+			const int h = int(std::lround(up / sw::game::NavGrid::STEP));
+			auto had = c.exit_links.find({t.id, sd, q.id, h});
+			if (had != c.exit_links.end()) return had->second;
+			auto &out = c.exit_links[{t.id, sd, q.id, h}];
+			const size_t sa = size_t(sd), sb = size_t(sw::dungeon::opposite(sd));
+			const float a = exit_z_of(t)[sa], b = exit_z_of(q)[sb];
+			const auto &ft = c.exit_floors[t.id][sa], &fq = c.exit_floors[q.id][sb];
+			if (ft.empty() || fq.empty()) {
+				if (std::isnan(a) || std::isnan(b) || std::fabs(a - b - up) <= 1.0f) out.push_back({-1, -1});
+				return out;
+			}
+			const auto &pt = c.exit_parts[t.id], &pq = c.exit_parts[q.id];
+			for (int i = pt.loose[sa] ? -1 : 0; i < (pt.loose[sa] ? 0 : int(pt.on.size())); ++i)
+				for (int j = pq.loose[sb] ? -1 : 0; j < (pq.loose[sb] ? 0 : int(pq.on.size())); ++j)
+					if (floors_go_on(i < 0 ? ft : pt.on[size_t(i)][sa], j < 0 ? fq : pq.on[size_t(j)][sb], h)) out.push_back({i, j});
+			return out;
+		};
+		// The tile behind side `sd` of a placed one that opens towards it, or -1.
+		auto behind = [&](const sw::dungeon::Layout &l, const sw::dungeon::Placed &pl, const sw::dungeon::Tile &t, int sd) -> int {
+			using namespace sw::dungeon;
+			if (!(t.mask & bit_of_side(sd))) return -1;
+			const int seg = t.exit_seg[size_t(sd)];
+			const int i = sd == XM ? pl.i : sd == XP ? pl.i + t.w - 1 : pl.i + seg, j = sd == YM ? pl.j : sd == YP ? pl.j + t.h - 1 : pl.j + seg;
+			auto ow = l.cell_owner.find({i + DI[sd], j + DJ[sd]});
+			if (ow == l.cell_owner.end() || ow->second < 0 || size_t(ow->second) >= l.placed.size()) return -1;
+			const auto &q = pools.tiles[l.placed[size_t(ow->second)].tile];
+			return q.role == Role::Perimeter || !(q.mask & bit_of_side(opposite(sd))) ? -1 : ow->second;
+		};
+		// OURS: the share of its tiles a way in does not lead to by openings whose floors go on, through parts of the tiles one walks
+		// between (the quay and the canal of one tile may have no way from one to the other); of several ways in the worst.
+		auto cut_off = [&](const sw::dungeon::Layout &l, const std::vector<float> &z, std::vector<char> *reached = nullptr) {
+			using namespace sw::dungeon;
+			float worst = 0;
+			size_t all = 0;
+			for (auto &pl : l.placed) all += pools.tiles[pl.tile].role != Role::Perimeter;
+			for (size_t from = 0; from < l.placed.size(); ++from) {
+				if (pools.tiles[l.placed[from].tile].role != Role::Entrance) continue;
+				std::vector<std::vector<char>> met(l.placed.size());
+				for (size_t k = 0; k < l.placed.size(); ++k) exit_z_of(pools.tiles[l.placed[k].tile]), met[k].assign(c.exit_parts[pools.tiles[l.placed[k].tile].id].on.size() + 1, 0);
+				std::fill(met[from].begin(), met[from].end(), char(1));
+				std::vector<size_t> todo{from};
+				while (!todo.empty()) {
+					const size_t k = todo.back();
+					todo.pop_back();
+					const auto &t = pools.tiles[l.placed[k].tile];
+					for (int sd = 0; sd < 4; ++sd) {
+						const int q = behind(l, l.placed[k], t, sd);
+						if (q < 0) continue;
+						// (two corridor tiles meet as they are: one sunk till its quay met a canal led nowhere)
+						const auto &o = pools.tiles[l.placed[size_t(q)].tile];
+						const bool plain = t.role == Role::Filler && o.role == Role::Filler && t.w * t.h * o.w * o.h == 1;
+						auto &its = met[size_t(q)];
+						bool more = false;
+						for (auto &w : links_of(t, sd, o, plain ? 0.0f : z[size_t(q)] - z[k])) {
+							if (w.first >= 0 && !met[k][size_t(w.first)]) continue;
+							for (size_t i = w.second < 0 ? 0 : size_t(w.second); i < (w.second < 0 ? its.size() : size_t(w.second) + 1); ++i) more |= !its[i], its[i] = 1;
+						}
+						if (more) todo.push_back(size_t(q));
+					}
+				}
+				size_t got = 0;
+				std::vector<char> come(l.placed.size(), 0);
+				for (size_t k = 0; k < l.placed.size(); ++k) {
+					const auto &t = pools.tiles[l.placed[k].tile];
+					const auto &large = c.exit_parts[t.id].large;
+					bool in = met[k].back();   // (by a side no part is known of: all of it)
+					for (size_t i = 0; i < large.size(); ++i) in |= met[k][i] && large[i];
+					come[k] = in, got += in && t.role != Role::Perimeter;
+				}
+				const float cut = 1.0f - float(got) / float(all);
+				if (cut > worst || (reached && reached->empty())) {
+					worst = std::max(worst, cut);
+					if (reached) *reached = come;
+				}
+			}
+			return worst;
+		};
+		// A tile of the streets of Temis may open on the quay alone, on the canal alone (CN03_01, CN06_01) or on both with steps between;
+		// no record says which goes beside which. OURS: where that cuts tiles off, a corridor tile at the edge of what is come to gives its
+		// place to another of its set with the same openings, by lot, as long as no less is come to; kept only where more is in the end.
+		p.mend = [&](sw::dungeon::Layout &l) {
+			using namespace sw::dungeon;
+			if (!l.height.empty()) return;
+			auto plain = [](const Tile &t) { return t.role == Role::Filler && t.w == 1 && t.h == 1 && !t.must && !t.plan && !t.joins; };
+			const auto z = heights_of(l);
+			std::vector<char> come;
+			const float before = cut_off(l, z, &come);
+			if (before <= 0.0f) return;
+			const auto was = l.placed;
+			float now = before;
+			Rng rng(uint64_t(seed) * 31 + l.placed.size());
+			for (int pass = 0; pass < 40 && now > 0.0f; ++pass)
+				for (size_t k = 0; k < l.placed.size() && now > 0.0f; ++k) {
+					const Tile &t = pools.tiles[l.placed[k].tile];
+					if (!plain(t) || l.placed[k].variant) continue;
+					bool edge = false;
+					for (int sd = 0; sd < 4 && !edge; ++sd) {
+						const int q = behind(l, l.placed[k], t, sd);
+						edge = q >= 0 && (!come[k] || !come[size_t(q)]);
+					}
+					if (!edge) continue;
+					std::vector<size_t> others;
+					for (size_t o = 0; o < pools.tiles.size(); ++o) {
+						const Tile &x = pools.tiles[o];
+						if (plain(x) && x.mask == t.mask && x.set == t.set && x.id != t.id) others.push_back(o);
+					}
+					if (others.empty()) continue;
+					const size_t old = l.placed[k].tile;
+					l.placed[k].tile = others[size_t(rng.below(int(others.size())))];
+					std::vector<char> then;
+					const float cut = cut_off(l, z, &then);
+					if (cut <= now) now = cut, come = then;
+					else l.placed[k].tile = old;
+				}
+			if (now >= before) l.placed = was;
+		};
 		// Of a world that is no single plan: how many of them have a place to stand within 1 m, in the tiles that lie there.
 		std::map<int32_t, std::shared_ptr<sw::game::NavGrid>> grids;
 		if (people.size() >= 4 && std::none_of(pools.tiles.begin(), pools.tiles.end(), [](auto &t) { return t.plan; })) {
@@ -2446,8 +2857,7 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 			}
 			p.liked = [&](const sw::dungeon::Layout &l) {
 				int of = 0, on = 0;
-				std::set<int> steps{0};      // (the heights its big rooms lie at: the corridors take theirs later, by the one they lead to)
-				for (auto &h : l.height) steps.insert(int(std::lround(h.second / st)));
+				const auto z_of = heights_of(l);
 				for (auto &q : l.placed)
 					for (int64_t k = 0; k + 3 < people.size(); k += 4) {
 						if (int32_t(people[k]) != pools.tiles[q.tile].id) continue;
@@ -2460,13 +2870,10 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 						if (t.role == sw::dungeon::Role::Perimeter) continue;
 						const auto *g = grid(t);
 						if (!g) continue;
-						auto its = l.height.find(size_t(it->second));
-						if (its != l.height.end())
-							on += stands_near(*g, t, x - under.i * per, y - under.j * per, z - int(std::lround(its->second / st)));
-						else
-							on += std::any_of(steps.begin(), steps.end(), [&](int h) { return stands_near(*g, t, x - under.i * per, y - under.j * per, z - h); });
+						on += stands_near(*g, t, x - under.i * per, y - under.j * per, z - int(std::lround((z_of[size_t(it->second)] - z_of[size_t(&q - &l.placed[0])]) / st)));
 					}
-				return of ? float(on) / float(of) : 1.0f;   // (`people` of its rooms' layers)
+				const float cut = cut_off(l, z_of);   // (OURS: a place nobody comes to weighs more than people with no floor)
+				return (of ? float(on) / float(of) : 1.0f) - 2.0f * cut;
 			};
 		}
 		auto l = sw::dungeon::Generator(pools.tiles, p).run(uint64_t(seed));
@@ -2476,181 +2883,8 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 		std::string note = std::to_string(l.placed.size()) + " tiles placed, " + std::to_string(l.joints) + " joints, " +
 						   std::to_string(l.bad_joints) + " bad, " + std::to_string(l.open_exits) + " open exits";
 		for (auto &n : l.notes) note += "; " + n;
+		d["cut_off"] = cut_off(l, heights_of(l));   // (the share of the tiles a way in does not lead to)
 		d["note"] = S(note);
-		// The tiles' heights. A dungeon's tiles stand at one height in their records, and a
-		// transition tile ("TR8") is left 8 m higher than it is entered: the first tile stands at 0,
-		// each next one so that the floors of the joined exits meet; a tile no exit leads to stays
-		// at 0. An exit's floor: the tile's navigation grid alone (cells, ground, collision, props),
-		// its standing places joined into regions (4-way, a step of one voxel up or down); of the
-		// regions that touch the tile's exits, the one nearest to the tile's zero (then touching the most exits, then the largest)
-		// gives each exit the median height of its places along that edge.
-		auto exit_z_of = [&](const sw::dungeon::Tile &t) -> std::array<float, 4> {
-			auto it = c.exit_z.find(t.id);
-			if (it != c.exit_z.end()) return it->second;
-			std::array<float, 4> out{NAN, NAN, NAN, NAN};
-			PackedByteArray map;
-			int map_w = 0, map_h = 0;
-			bool map_shows = false;
-			std::unique_ptr<sw::game::NavGrid> g;
-			grid_of(t, g, map, map_w, map_h, map_shows);
-			if (g) {
-				using namespace sw::dungeon;
-				const float st = sw::game::NavGrid::STEP;
-				const int per = int(32.0f / st), nx = t.w * per, ny = t.h * per, Z0 = -80, Z1 = 160, nz = Z1 - Z0;
-				std::vector<int32_t> reg(size_t(nx) * ny * nz, -2);  // -2 no standing place, -1 not visited
-				auto at = [&](int x, int y, int z) -> int32_t & { return reg[(size_t(y) * nx + x) * nz + size_t(z - Z0)]; };
-				for (int y = 0; y < ny; ++y)
-					for (int x = 0; x < nx; ++x)
-						for (int z = Z0; z < Z1; ++z)
-							if (g->standable(x, y, z)) at(x, y, z) = -1;
-				// an exit's strip along its edge: 1 m deep, or deeper (2, 4, 8 m) where the map's mask
-				// or a door's sill leaves no standing place in the first metre
-				std::array<int, 4> deep{2, 2, 2, 2};
-				auto side_in = [&](int x, int y, int sd, int dp) {
-					int seg = t.exit_seg[size_t(sd)];
-					if (sd == XM) return x < dp && y / per == seg;
-					if (sd == XP) return x >= nx - dp && y / per == seg;
-					if (sd == YM) return y < dp && x / per == seg;
-					return y >= ny - dp && x / per == seg;
-				};
-				for (int sd = 0; sd < 4; ++sd) {
-					if (!(t.mask & bit_of_side(sd))) continue;
-					for (int dp = 2; dp <= 16; dp *= 2) {
-						bool any = false;
-						for (int y = 0; y < ny && !any; ++y)
-							for (int x = 0; x < nx && !any; ++x) {
-								if (!side_in(x, y, sd, dp)) continue;
-								for (int z = Z0; z < Z1 && !any; ++z) any = at(x, y, z) == -1;
-							}
-						deep[size_t(sd)] = dp;
-						if (any) break;
-					}
-				}
-				auto side_of = [&](int x, int y, int sd) { return side_in(x, y, sd, deep[size_t(sd)]); };
-				// a region counts by its places where the map shows the tile: past the 97 m it shows of the Monastery's
-				// 128 m hallway there is nothing but a backdrop, 23 m down
-				auto shown = [&](int x, int y) {
-					if (!map_shows) return true;
-					const int row = std::min(map_h - 1, int((float(x) + 0.5f) / float(nx) * float(map_h))), col = std::min(map_w - 1, int((float(y) + 0.5f) / float(ny) * float(map_w)));
-					return map[int64_t(row) * map_w + col] >= mask_open;
-				};
-				struct Region {
-					size_t n = 0;
-					std::array<std::vector<int>, 4> z;
-				};
-				std::vector<Region> regions;
-				std::vector<std::array<int, 3>> stack;
-				for (int y = 0; y < ny; ++y)
-					for (int x = 0; x < nx; ++x)
-						for (int z = Z0; z < Z1; ++z) {
-							if (at(x, y, z) != -1) continue;
-							bool edge = false;
-							for (int sd = 0; sd < 4; ++sd) edge = edge || ((t.mask & bit_of_side(sd)) && side_of(x, y, sd));
-							if (!edge) continue;  // regions are grown from the exits only
-							int32_t id = int32_t(regions.size());
-							regions.emplace_back();
-							at(x, y, z) = id;
-							stack.push_back({x, y, z});
-							while (!stack.empty()) {
-								auto k = stack.back();
-								stack.pop_back();
-								auto &r = regions[size_t(id)];
-								r.n += shown(k[0], k[1]);
-								for (int sd = 0; sd < 4; ++sd)
-									if ((t.mask & bit_of_side(sd)) && side_of(k[0], k[1], sd)) r.z[size_t(sd)].push_back(k[2]);
-								for (int q = 0; q < 4; ++q) {
-									int qx = k[0] + DI[q], qy = k[1] + DJ[q];
-									if (qx < 0 || qy < 0 || qx >= nx || qy >= ny) continue;
-									for (int dz = -1; dz <= 1; ++dz) {
-										int qz = k[2] + dz;
-										if (qz < Z0 || qz >= Z1 || at(qx, qy, qz) != -1) continue;
-										at(qx, qy, qz) = id;
-										stack.push_back({qx, qy, qz});
-									}
-								}
-							}
-						}
-				// How far from the tile's own zero a region's exits lie, in voxels; nearer than 4 m is all one. The tiles are
-				// built with their exits at 0 (a transition's one 8 m off): a hall of the Monastery has a backdrop 15 to
-				// 23 m under it, a hall of Kor Valar a walkable roof 8 m over it, each larger than the floor. (HYPOTHESIS)
-				auto middle = [](std::vector<int> v) {
-					std::nth_element(v.begin(), v.begin() + long(v.size() / 2), v.end());
-					return v[v.size() / 2];
-				};
-				auto far_off = [&](const Region &r, int side) {
-					int off = 1 << 20;
-					for (int sd = 0; sd < 4; ++sd)
-						if (!r.z[size_t(sd)].empty() && (side < 0 || sd == side)) off = std::min(off, std::abs(middle(r.z[size_t(sd)])));
-					return off * st < 4.0f ? 0 : off;
-				};
-				// (the floor a transition is left by, where it is not joined with the one it is entered by: 8 m up or down)
-				auto other_off = [&](const Region &r, int side) {
-					if (t.role != Role::Transition) return far_off(r, side);
-					return std::abs(std::abs(middle(r.z[size_t(side)])) - int(8.0f / st));
-				};
-				int best = -1, best_sides = 0, best_off = 0;
-				size_t most = 0;
-				for (auto &r : regions) most = std::max(most, r.n);
-				for (size_t k = 0; k < regions.size(); ++k) {
-					if (regions[k].n * 10 < most) continue;   // (ours: scraps)
-					int sides = 0;
-					for (int sd = 0; sd < 4; ++sd) sides += regions[k].z[size_t(sd)].empty() ? 0 : 1;
-					if (sides == 0) continue;
-					const int off = far_off(regions[k], -1);
-					if (best < 0 || off < best_off || (off == best_off && (sides > best_sides || (sides == best_sides && regions[k].n > regions[size_t(best)].n))))
-						best = int(k), best_sides = sides, best_off = off;
-				}
-				if (best >= 0)
-					for (int sd = 0; sd < 4; ++sd) {
-						// (a side the region does not touch is of another floor, a climb away: the nearest to 0 there; or of the
-						// same one behind a closed door: the porch of the Monastery's sermon hall, 6 by 5 m, a scrap beside the
-						// backdrop 15 m under it. Ours: at least 2 m of the exit's edge)
-						int by = best;
-						auto porch = [&](const Region &r) {
-							return t.role != Role::Transition && r.z[size_t(sd)].size() >= size_t(4 * deep[size_t(sd)]) && far_off(r, sd) == 0;
-						};
-						// A gallery above the tile's zero goes before such a porch, and before what lies below: the middle hall of the
-						// Necropolis is entered at 0 from one side and at 8 and 13 m from the others, over a hollow 4 m down.
-						auto rank = [&](const Region &r) {
-							const bool scrap = r.n * 10 < most;
-							if (t.role == Role::Transition || (!scrap && far_off(r, sd) == 0)) return 0;
-							return scrap ? 2 : middle(r.z[size_t(sd)]) > 0 ? 1 : 3;
-						};
-						if (regions[size_t(best)].z[size_t(sd)].empty()) {
-							for (size_t k = 0; k < regions.size(); ++k) {
-								if (!(regions[k].n * 10 >= most || porch(regions[k])) || regions[k].z[size_t(sd)].empty()) continue;
-								const int a = rank(regions[k]), b = by == best ? 9 : rank(regions[size_t(by)]);
-								if (a < b || (a == b && other_off(regions[k], sd) < other_off(regions[size_t(by)], sd))) by = int(k);
-							}
-						}
-						const auto &v = regions[size_t(by)].z[size_t(sd)];
-						if (!v.empty()) out[size_t(sd)] = float(middle(v)) * st;
-					}
-				// an exit with no standing place along its edge (a boss room's door, closed in the
-				// map's mask): the standing place nearest to the middle of the exit (of the region chosen, if any), the lowest there
-				for (int sd = 0; sd < 4; ++sd) {
-					if (!(t.mask & bit_of_side(sd)) || !std::isnan(out[size_t(sd)])) continue;
-					int seg = t.exit_seg[size_t(sd)], mx, my;
-					if (sd == XM) mx = 0, my = seg * per + per / 2;
-					else if (sd == XP) mx = nx - 1, my = seg * per + per / 2;
-					else if (sd == YM) mx = seg * per + per / 2, my = 0;
-					else mx = seg * per + per / 2, my = ny - 1;
-					long best_d = -1;
-					for (int y = 0; y < ny; ++y)
-						for (int x = 0; x < nx; ++x) {
-							long dd = long(x - mx) * (x - mx) + long(y - my) * (y - my);
-							if (best_d >= 0 && dd >= best_d) continue;
-							for (int z = Z0; z < Z1; ++z)
-								if (best >= 0 ? at(x, y, z) == best : at(x, y, z) != -2) {
-									best_d = dd, out[size_t(sd)] = float(z) * st;
-									break;
-								}
-						}
-				}
-			}
-			c.exit_z[t.id] = out;
-			return out;
-		};
 		// A plan whose tiles are known, with people of its set standing on them: they say how high each lies from its room
 		// (the third smugglers' run: all 100 beside the plaza stand 4 m under its zero, where the exits' floors said 5 m over it).
 		if (l.height.empty() && people.size() >= 4) {
@@ -2684,57 +2918,7 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 				}
 			}
 		}
-		std::vector<float> tile_z(l.placed.size(), 0.0f);
-		{
-			using namespace sw::dungeon;
-			std::vector<char> known(l.placed.size(), 0);
-			std::vector<size_t> todo;
-			for (size_t k = 0; k < l.placed.size(); ++k)
-				if (pools.tiles[l.placed[k].tile].role == Role::Entrance) {
-					known[k] = 1, todo.push_back(k);
-					break;
-				}
-			if (!l.height.empty()) todo.clear();   // (a plan told by who stands on it: its heights with it)
-			if (!l.height.empty() && !p.halls.empty()) std::fill(known.begin(), known.end(), char(0));      // (the way in goes by what it leads to)
-			for (auto &h : l.height) tile_z[h.first] = std::fabs(h.second) < rise_min ? 0.0f : std::round(h.second), known[h.first] = 1, todo.push_back(h.first);
-			if (!p.halls.empty() && !l.height.empty()) std::reverse(todo.begin(), todo.end());   // (the quest's room first: what lies by it goes by its floor)
-			if (todo.empty() && !l.placed.empty()) known[0] = 1, todo.push_back(0);
-			for (size_t next = 0;;) {
-				if (todo.empty()) {
-					// (what no way joins to the entrance, a room behind a portal and its ends: heights of its own, from 0)
-					while (next < l.placed.size() && (known[next] || pools.tiles[l.placed[next].tile].role == Role::Perimeter)) ++next;
-					if (next >= l.placed.size()) break;
-					known[next] = 1, todo.push_back(next);
-				}
-				size_t k = todo.back();
-				todo.pop_back();
-				const auto &pl = l.placed[k];
-				const auto &t = pools.tiles[pl.tile];
-				auto h = exit_z_of(t);
-				for (int sd = 0; sd < 4; ++sd) {
-					if (!(t.mask & bit_of_side(sd)) || std::isnan(h[size_t(sd)])) continue;
-					int seg = t.exit_seg[size_t(sd)], in_i, in_j;
-					if (sd == XM) in_i = pl.i, in_j = pl.j + seg;
-					else if (sd == XP) in_i = pl.i + t.w - 1, in_j = pl.j + seg;
-					else if (sd == YM) in_i = pl.i + seg, in_j = pl.j;
-					else in_i = pl.i + seg, in_j = pl.j + t.h - 1;
-					auto ow = l.cell_owner.find({in_i + DI[sd], in_j + DJ[sd]});
-					if (ow == l.cell_owner.end() || ow->second < 0 || size_t(ow->second) >= l.placed.size() || known[size_t(ow->second)]) continue;
-					size_t q = size_t(ow->second);
-					const auto &tq = pools.tiles[l.placed[q].tile];
-					if (tq.role == Role::Perimeter) continue;
-					auto hq = exit_z_of(tq);
-					int os = opposite(sd);
-					if (std::isnan(hq[size_t(os)])) continue;
-					// Ours (world.tile_rise_min): floors that differ by less than this are one floor
-					// (a sill, a voxel's rounding) and the tile keeps its neighbour's height; a
-					// greater difference is a storey, taken in whole metres.
-					float rise = h[size_t(sd)] - hq[size_t(os)];
-					tile_z[q] = tile_z[k] + (std::fabs(rise) < rise_min ? 0.0f : std::round(rise));
-					known[q] = 1, todo.push_back(q);
-				}
-			}
-		}
+		const std::vector<float> tile_z = heights_of(l);
 		Array chunks;
 		for (auto &pl : l.placed) {
 			const auto &t = pools.tiles[pl.tile];

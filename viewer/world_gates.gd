@@ -411,7 +411,9 @@ static func read_tiles(storage, world: int, seed: int, length: int, named := [],
 	var people := people_beside(storage, world)
 	var looks := Rules.whole("world.layouts_looked_at", 100) if people.is_empty() and not beside.is_empty() else 1
 	var things := people if looks < 2 else things_beside(storage, world, rooms, named)
-	var lay := func(): return storage.dungeon_layout(world, seed, length, false, Rules.whole("world.mask_open", 77), Rules.num("world.tile_rise_min", 2.0), needed, beside, Rules.flag("world.tile_sets_apart", true), things, looks)
+	var lay := func():
+		_measured_by(storage, world, rooms, named)
+		return storage.dungeon_layout(world, seed, length, false, Rules.whole("world.mask_open", 77), Rules.num("world.tile_rise_min", 2.0), needed, beside, Rules.flag("world.tile_sets_apart", true), things, looks)
 	# (to try every tile under those people takes half a minute: such a layout is kept)
 	var keeper = _keeper if is_instance_valid(_keeper) and not things.is_empty() else null
 	var dl: Dictionary = keeper.kept_as("plan_%d_%d" % [world, seed], "%s:%s" % [LAYOUT_FORM, str([length, needed, beside, things.size(), looks, Rules.whole("world.mask_open", 77), Rules.num("world.tile_rise_min", 2.0), Rules.flag("world.tile_sets_apart", true)]).md5_text()], lay) if keeper != null else lay.call()
@@ -422,7 +424,10 @@ static func read_tiles(storage, world: int, seed: int, length: int, named := [],
 	out["named"] = named
 	out["rooms"] = rooms
 	out["ok"] = not dl.is_empty() and not (dl.get("chunks", []) as Array).is_empty()
+	if not out.ok and storage.has_method("set_layer_labels"):
+		storage.set_layer_labels(false, PackedInt64Array())
 	out["note"] = String(dl.get("note", storage.get_error()))
+	out["cut_off"] = float(dl.get("cut_off", 0.0))
 	out["chunks"] = dl.get("chunks", [])
 	out["start"] = Vector3.INF
 	if not out.ok:
@@ -518,7 +523,7 @@ static func _cells_beside(storage, world: int, rooms: Array, named: Array) -> Pa
 ## room's corner. No file has the plan's tiles, but its people stand on their floors (dungeon.h told_by). Of actors those of
 ## eActorType 1, 3 and 4 (a monster or a person, a person the client has alone, a place one is put at), not gizmos (2).
 ## Nothing for a world that is no such plan.
-const LAYOUT_FORM := "7"      # another one when the generator lays such worlds otherwise
+const LAYOUT_FORM := "15"      # another one when the generator lays such worlds otherwise
 static func people_beside(storage, world: int) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
 	if not Rules.flag("world.plans_by_people", true) or not storage.has_method("dungeon_plan_sets"):
@@ -1028,6 +1033,27 @@ static func _unlisted_plain(storage, chunks: Array, rooms: Array, named: Array, 
 				out[scene] = of
 				print("gates: layer %d %s is laid with its tile" % [int(ms), storage.sno_info(int(ms)).get("name", "")])
 	return out
+
+
+## W3i3. Before the tiles of world `world` are measured (where their exits' floors lie, who stands on what): of their labelled layers
+## those this world's rooms and quests name, and no other world's plan. Read with every layer, the streets of Temis were shut by
+## what a smugglers' run puts in them (an unseen box of 4 by 8 m in the exit of 2131114), and the exits' heights were of roofs.
+static func _measured_by(storage, world: int, rooms: Array, named: Array) -> void:
+	if not storage.has_method("set_layer_labels"):
+		return
+	var labels := {}
+	for r in rooms:
+		labels[int(r[3])] = true
+	for ms in named:
+		labels[_label_of(JSON.parse_string(storage.record_json(int(ms))))] = true
+	labels.erase(0)
+	var out := PackedInt32Array()
+	if storage.has_method("dungeon_pool_sets") and Rules.flag("world.plans_of_own", true):
+		var mine: PackedInt32Array = storage.dungeon_pool_sets(world)
+		for ms in storage.dungeon_pool_sets(0):
+			if not mine.has(ms) and not named.any(func(x): return int(x) == int(ms)):
+				out.append(ms)
+	storage.set_layer_labels(true, PackedInt64Array(labels.keys()), {}, {0: out})
 
 
 ## W3i2. The listed layers of these tiles that have no place in world `world`. A tile lists the plans of several worlds

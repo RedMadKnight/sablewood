@@ -38,6 +38,10 @@ func _run() -> void:
 	var Gates = load("res://viewer/world_gates.gd")
 	var HeroWay = load("res://viewer/hero_way.gd")
 	var view = load("res://viewer/scenes.gd").new()
+	# the streets of Temis, a quay and a canal at one edge: a way in leads to every tile (docs/11_dungeons.md, "Two floors at one exit")
+	for seed in ([1, 2, 3, 456138024] if a.size() < 3 else []):
+		var laid: Dictionary = Gates.read_tiles(s, 2387946, seed, 10)
+		_say(laid.ok and float(laid.cut_off) < 0.001, "world 2387946, seed %d: %d tiles, %.0f%% of them not come to" % [seed, laid.chunks.size(), float(laid.cut_off) * 100.0])
 	var cases := CASES
 	if a.size() > 2:
 		cases = {}
