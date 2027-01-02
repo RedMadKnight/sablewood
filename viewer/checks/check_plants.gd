@@ -46,6 +46,7 @@ func _run() -> void:
 		print("  FAIL  storage")
 		quit(1)
 		return
+	load("res://viewer/rules.gd").for_now("plants.bend", true)
 	_shaders()
 	var pine := Plants.read(s.record_json(PINE))
 	var oak := Plants.read(s.record_json(OAK))

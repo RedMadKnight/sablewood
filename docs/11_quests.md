@@ -226,6 +226,8 @@ What was found and is now a rule for every quest:
 
 **QD4n4. A talk in passing the phase waits for is heard out.** Such a talk is cut by the next one. One whose end (event 11) an open callback of the phase names is not: till it is over nobody is talked to and no other begins (2402623, phase 361: the line lasts 1.5 s). OURS.
 
+**QD4i0. A talk whose beginning names with whom.** The end of a talk (event 11) usually names the marker of the one to talk to. Where it names nobody (`AllowAny`) and the phase also waits for the beginning of the same talk (event 10) at a marker, that marker tells who offers it: 1948790, phase 151, Lorath. Seen in 1 quest of the first 440.
+
 **QD4i. A talk with one no layer places.** An event 10 or 11 may name only an actor who stands in a prefab nothing names: Elias, 812864 of 577901, whom phase 165 of 574680 has a talk with before phase 52 waits for his fall. The prefab is put down as the phase begins (OURS: where the phase before led, as for a foe), and nobody of it fights until a phase has no more talk with him.
 
 **QD4g. A phase's countdown (event 66).** `ScriptEventParamGameTime.flTime` is the seconds left, 0 when it is over. Read from all quests: 306 phases lead on by it, and every one has bit 16 in `dwFlags`. The countdown's length is in no field that was found: OURS, `quests.timed_phase_seconds` (30), or the longest time the phase names. The main quests keep it as the small ones do: 574671 sits out three gusts of the sandstorm so (phases 443, 490, 492).
