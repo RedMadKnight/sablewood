@@ -316,7 +316,18 @@ A fog's picture is also shown by "Alpha Brightness Global" of its record (0.65 o
 - slots 13, 48, 113: the same for layer 2;
 - slot 108: a mask.
 
-Scalars such as `layered_tiling_1` (3 on `Scos_Rock_Large_A2`) set the tiling. Our reading: the colour is layer 1's slot 11, repeated `layered_tiling_1` times over the UVs (written as `KHR_texture_transform`). Layer 2 is drawn over it by the player (`viewer/layered_snow.gdshader`): its weight by the direction the face is turned to, its own normal (slot 48) and roughness (113). HYPOTHESIS: the mesh's own normal (slot 3) turns the weight too and stays under the layer; the mask's red is the curvature (edges and hollows), its green the hollows' shade. Layer 1's own normal and roughness (47, 112) and the edge and cavity colours are not used yet.
+Scalars such as `layered_tiling_1` (3 on `Scos_Rock_Large_A2`) set the tiling. Our reading: the colour is layer 1's slot 11, repeated `layered_tiling_1` times over the UVs (written as `KHR_texture_transform`). The shader never looks at slot 1 for the stone, though a few materials name one. Layer 2 is drawn over it by the player (`viewer/layered_snow.gdshader`), with its own normal (slot 48) and roughness (113).
+
+Two sets of values look alike. `layered_directional_bias_2`, `_power_2` and `_vector_2` say where layer 2 lies: weight = saturate((dot(normal, vector) + bias) × power). The ones without `_2` are a colour laid by direction over the first layer. The one-layer shader (286042) has them alone, and in the two-layer one `Env Use Directional Color` turns them on (default 0). What a material leaves out is the default in its shader's record (227500).
+
+HYPOTHESIS, how the rest goes together:
+
+- the mesh's own normal (slot 3) turns the weight too and stays under the layer;
+- half a weight goes by the height of layer 1 (the alpha of slot 11), by `layered_directional_height_intensity_2` and `_invert_2`;
+- the mask's red is the curvature: `layered_edge_color` goes on by ramp(min, max) of it, `layered_cavity_color` by that of 1 − red, each laid over the stone by its opacity (the materials set an opacity for white too, which a product would not show);
+- the mask's green is the hollows' shade, its blue holds layer 2 back by `Env Directional Blend Mask1B Influence`.
+
+Layer 1's own normal and roughness (47, 112) and the edges' and hollows' roughness are not used yet.
 
 **A9h. Level helpers.** Two kinds of model are never drawn:
 

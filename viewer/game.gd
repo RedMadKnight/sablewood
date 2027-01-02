@@ -366,7 +366,7 @@ const CACHE_REVISION := 4
 # "glb10z": ambient occlusion, roughness and metalness are pictures of their own, blocks with their smaller levels.
 # "glb11z": roads and other sheets on the ground fade by their mask (A9p).
 # "glb12z": a model names the effects its look wears (A7e).
-const GLB_KEPT := ".glb12z"
+const GLB_KEPT := ".glb13z"
 
 
 func cache_dir() -> String:

@@ -118,7 +118,7 @@ func _surfaces(a: PackedStringArray) -> void:
 	# (a layer of snow over it, as scenes.gd lays it)
 	var snow := ShaderMaterial.new()
 	snow.shader = load("res://viewer/layered_snow.gdshader")
-	snow.set_shader_parameter("tiling", 3.0)
+	snow.set_shader_parameter("tiling", Vector2(3.0, 2.0))
 	was.next_pass = snow
 	var n := Plants.dress(tree, d)
 	var now := mi.mesh.surface_get_material(0) as ShaderMaterial
@@ -126,7 +126,7 @@ func _surfaces(a: PackedStringArray) -> void:
 		"a model's surfaces (%d) go over, with their names and pictures" % n)
 	ok(mi.mesh.get_aabb().size.x < (mi.mesh as ArrayMesh).custom_aabb.size.x, "the card is told where its points may come to")
 	var over := now.next_pass as ShaderMaterial
-	ok(over != null and over != snow and over.get_shader_parameter("tiling") == 3.0 and over.shader.code.contains("plant_moved") and over.get_shader_parameter("plant_trunk") == now.get_shader_parameter("plant_trunk") and snow.shader.code.find("plant_moved") < 0,
+	ok(over != null and over != snow and over.get_shader_parameter("tiling") == Vector2(3.0, 2.0) and over.shader.code.contains("plant_moved") and over.get_shader_parameter("plant_trunk") == now.get_shader_parameter("plant_trunk") and snow.shader.code.find("plant_moved") < 0,
 		"the snow on it moves the same; the snow on a stone does not")
 	var holed := 0
 	for m in tree.find_children("*", "MeshInstance3D", true, false):

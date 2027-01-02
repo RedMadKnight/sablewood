@@ -1352,6 +1352,7 @@
 	"load.chunk_step_ms": {"value": 100, "min": 10, "max": 5000, "step": 10, "text": "Wczytywanie: ile milisekund naraz czytany jest w marszu nowy kafel świata; potem wątek czytający jest wolny dla innych odczytów."},
 	"load.models_at_once": {"value": 48, "min": 1, "max": 512, "step": 1, "text": "Wczytywanie: ile zapamiętanych modeli czytanych jest naraz (ich bajty czekają w pamięci na przetworzenie)."},
 	"world.roof_mid_height": {"value": 2.6, "min": 0, "max": 20, "step": 0.1, "text": "Świat: element, którego środek leży niżej niż tyle metrów nad stopami bohatera, nie jest chowany jako dach."},
+	"world.layer2_colors": {"value": true, "text": "Świat: barwy krawędzi, zagłębień i górnych stron skał, podane w zapisach gry (nasze odczytanie: barwa nakładana na kamień); wyłączone: sam kamień."},
 	"world.layer2_normals": {"value": true, "text": "Świat: druga warstwa skał (śnieg, mech) ze swoją rzeźbą, szorstkością i cieniem we wgłębieniach; wyłączone: gładka."},
 	"world.layer2_weight_by_normals": {"value": true, "text": "Świat: śnieg i mech na skałach układają się według drobnej rzeźby skały (nasze odczytanie); wyłączone: według samego kształtu bryły."},
 	"world.hide_mode": {"value": 1, "min": 0, "max": 2, "step": 1, "text": "Świat: co znika przed bohaterem. 0: tylko rzeczy z grupą zanikania z plików gry; 1: tak samo, a gdy bohater jest cały zasłonięty, także to, co go zasłania; 2: wszystko, co stoi na linii kamery (dotychczasowe)."},

@@ -8087,8 +8087,9 @@ func _conditions_shown(holds: Dictionary) -> Dictionary:
 # Layered world materials with a directional second layer (scene_def_global_layered_2_
 # directional_blend: Frac_Rock_Edge_B_Snowy's snow on its upper faces). The model's material
 # is layer 1 alone (A9g); layer 2 (slot 13) goes on as a next pass, weighted by the face's
-# turn towards layered_directional_vector (game axes, turned by `up` into the world's).
+# turn towards layered_directional_vector_2 (game axes, turned by `up` into the world's).
 const LayeredSnowShader = preload("res://viewer/layered_snow.gdshader")
+const LAYER2_KEPT := "layer2p_%d"
 var _layer2 := {}   # material id -> ShaderMaterial, or null
 var _layer2_tex := {}   # hash of a second layer's picture -> WeakRef of its one texture
 
@@ -8157,7 +8158,7 @@ func _snow_known(scene: Node) -> bool:
 			if m.albedo_texture == null and not Game.var_known("volume_%d" % id):
 				return false
 			var is_one: int = Game.flag_known("directional_blend_%d" % id)
-			if is_one < 0 or (is_one == 1 and not Game.var_known("layer2n_%d" % id)):
+			if is_one < 0 or (is_one == 1 and not Game.var_known(LAYER2_KEPT % id)):
 				return false
 	return true
 
@@ -8191,6 +8192,7 @@ func _layered_snow_on(scene: Node, up: Basis, st) -> int:
 				if sm.get_shader_parameter("mesh_normal") == null and m.normal_texture != null and Rules.flag("world.layer2_normals", true):
 					sm.set_shader_parameter("mesh_normal", m.normal_texture)
 					sm.set_shader_parameter("has_mesh_normal", 1.0)
+				sm.set_shader_parameter("base_rough", m.roughness)
 				m.next_pass = sm
 				n += 1
 	return n
@@ -8201,22 +8203,42 @@ func _layer2_material(id: int, up: Basis, st) -> ShaderMaterial:
 	# a load: the answer is kept on the disk, and so is what the second layer is made of.
 	if not Game.kept_flag("directional_blend_%d" % id, func(): return String(st.record_json(id)).contains("directional_blend")):
 		return null
-	var k: Dictionary = Game.kept_var("layer2n_%d" % id, func(): return _layer2_data(id, st))
-	# a layer that covers nothing is not drawn (most of a place's rocks: 542 of the 608 of Ridge)
-	if k.is_empty() or float(k.opacity) <= 0.0 or (1.0 + float(k.bias)) * float(k.power) <= 0.0:
+	var k: Dictionary = Game.kept_var(LAYER2_KEPT % id, func(): return _layer2_data(id, st))
+	if k.is_empty():
 		return null
+	# a layer that covers nothing, and no colour over the first one: nothing is drawn
 	var held := _layer2_picture(k.get("layer2"))
-	if held == null:
+	var covers := held != null and (1.0 + float(k.bias)) * float(k.power) > 0.0
+	if not covers and (k.tints as Array).is_empty() and is_equal_approx(float(k.bright), 1.0):
 		return null
 	var sm := ShaderMaterial.new()
 	sm.shader = LayeredSnowShader
+	sm.set_shader_parameter("has_layer2", 1.0 if covers else 0.0)
 	sm.set_shader_parameter("layer2", held)
-	sm.set_shader_parameter("tiling", float(k.tiling))
+	sm.set_shader_parameter("tiling", k.tiling)
 	sm.set_shader_parameter("dir", (up * (k.dir as Vector3)).normalized())
 	sm.set_shader_parameter("bias", float(k.bias))
 	sm.set_shader_parameter("power", float(k.power))
-	sm.set_shader_parameter("opacity", float(k.opacity))
+	sm.set_shader_parameter("brightness", float(k.bright))
 	sm.set_shader_parameter("weight_by_normal", 1.0 if Rules.flag("world.layer2_weight_by_normals", true) else 0.0)
+	var mask := _layer2_picture(k.get("mask"))
+	if mask != null:
+		sm.set_shader_parameter("mask", mask)
+		sm.set_shader_parameter("mask_influence", float(k.mask_influence))
+		sm.set_shader_parameter("mask_invert", float(k.mask_invert))
+	var height := _layer2_picture(k.get("height"))
+	if height != null:
+		sm.set_shader_parameter("height", height)
+		sm.set_shader_parameter("height_tiling", k.height_tiling)
+		sm.set_shader_parameter("height_intensity", float(k.height_intensity))
+		sm.set_shader_parameter("height_invert", float(k.height_invert))
+	if Rules.flag("world.layer2_colors", true):
+		for c: Dictionary in k.tints:
+			if c.name == "directional" or mask != null:      # (edges and hollows are the mask's)
+				sm.set_shader_parameter(String(c.name) + "_color", c.color)
+				sm.set_shader_parameter(String(c.name) + "_way", c.way)
+				if c.has("dir"):
+					sm.set_shader_parameter("directional_dir", (up * (c.dir as Vector3)).normalized())
 	if Rules.flag("world.layer2_normals", true):
 		sm.set_shader_parameter("overwrite", float(k.overwrite))
 		sm.set_shader_parameter("rough_mult", float(k.rough_mult))
@@ -8225,9 +8247,7 @@ func _layer2_material(id: int, up: Basis, st) -> ShaderMaterial:
 			if t != null:
 				sm.set_shader_parameter(e[0], t)
 				sm.set_shader_parameter("has_" + String(e[0]), 1.0)
-		var hollows := _layer2_picture(k.get("mask"))
-		if hollows != null:
-			sm.set_shader_parameter("mask", hollows)
+		if mask != null:
 			sm.set_shader_parameter("ao_influence", clampf(float(k.ao), 0.0, 1.0))
 	return sm
 
@@ -8261,8 +8281,6 @@ func _layer2_data(id: int, st) -> Dictionary:
 		if e.get("tMatTex", {}).get("snoTex") is Dictionary:
 			slots[int(e.get("eShaderTex", -1))] = int(e.tMatTex.snoTex.get("sno", -1))
 	var tex := int(slots.get(13, -1))
-	if tex <= 0:
-		return {}
 	var v := {}
 	for blk in u.get("ptRunTimeMaterialValues", []):
 		for arr in (blk as Dictionary).values():
@@ -8272,25 +8290,44 @@ func _layer2_data(id: int, st) -> Dictionary:
 					var nm = tv.get("snoMaterialValue")
 					if nm is Dictionary:
 						v[String(nm.get("name", ""))] = tv.get("value")
-	if float(v.get("layered_directional_opacity", 1.0)) <= 0.0:
-		return {"opacity": 0.0, "bias": 0.0, "power": 0.0}   # covers nothing: its pictures are not read
+	var num := func(n: String, other: float) -> float: return float(v.get(n, other)) if v.get(n) != null else other
+	var color := func(n: String) -> Vector3:
+		var c = v.get(n)
+		return Vector3(float(c[0]), float(c[1]), float(c[2])) if c is Array and c.size() >= 3 else Vector3.ONE
+	# The values without "_2" are a colour laid by direction over the first layer (the one-layer shader
+	# scene_def_global_layered_directional_blend, 286042, has them alone), and "Env Use Directional Color" is off by
+	# default in the one of two layers.
+	var tints := []
+	var two := String(u.snoShaderMap.name).contains("layered_2")
+	if num.call("Env Use Directional Color", 0.0 if two else 1.0) > 0.0 and num.call("layered_directional_opacity", 1.0) > 0.0:
+		tints.append({"name": "directional", "color": color.call("layered_directional_color"),
+			"way": Vector3(num.call("layered_directional_bias", 0.0), num.call("layered_directional_power", 1.0), num.call("layered_directional_opacity", 1.0)),
+			"dir": Vector3(num.call("layered_directional_vector_x", 0.0), num.call("layered_directional_vector_y", 0.0), num.call("layered_directional_vector_z", 1.0))})
+	for n in ["cavity", "edge"]:
+		var way := Vector3(num.call("layered_%s_color_min" % n, 0.5), num.call("layered_%s_color_max" % n, 1.0), num.call("layered_%s_color_opacity" % n, 1.0))
+		if way.z > 0.0 and way.x != way.y:
+			tints.append({"name": n, "color": color.call("layered_%s_color" % n), "way": way})
 	var img := _layer2_image(st, tex, 2, Image.FORMAT_RGBA8)
-	if img == null:
-		return {}
+	var dir := Vector3(num.call("layered_directional_vector_2_x", 0.0), num.call("layered_directional_vector_2_y", 0.0), num.call("layered_directional_vector_2_z", 1.0))
+	if v.get("layered_directional_vector_2") is Array:
+		dir = color.call("layered_directional_vector_2")
+	var far: float = num.call("layered_directional_height_intensity_2", 1.0)
 	return {"layer2": Game.img_pack(img), "normal": Game.img_pack(_layer2_image(st, int(slots.get(48, -1)), 2, Image.FORMAT_RG8)),
 		"rough": Game.img_pack(_layer2_image(st, int(slots.get(113, -1)), 2, Image.FORMAT_R8)),
-		"mask": Game.img_pack(_layer2_image(st, int(slots.get(108, -1)), 3, Image.FORMAT_R8, true)),
-		"ao": float(v.get("Env AO from Mask 1 Influence", 0.0)), "overwrite": float(v.get("Env Normal Blend Overwrite Strength", 0.0)),
-		"rough_mult": float(v.get("layered_roughness_multiplier", 1.0)), "tiling": float(v.get("layered_tiling_2", 1.0)),
-		"dir": Vector3(float(v.get("layered_directional_vector_x", 0.0)), float(v.get("layered_directional_vector_y", 0.0)),
-			float(v.get("layered_directional_vector_z", 1.0))),
-		"bias": float(v.get("layered_directional_bias", 0.0)), "power": float(v.get("layered_directional_power", 1.0)),
-		"opacity": float(v.get("layered_directional_opacity", 1.0))}
+		"mask": Game.img_pack(_layer2_image(st, int(slots.get(108, -1)), 2, Image.FORMAT_RGB8)),
+		"height": Game.img_pack(_layer2_image(st, int(slots.get(11, -1)) if far > 0.0 else -1, 3, Image.FORMAT_R8, true)),
+		"height_intensity": clampf(far, 0.0, 1.0), "height_invert": num.call("layered_directional_height_invert_2", 0.0),
+		"height_tiling": Vector2(num.call("Layer 1 - U Scale", 1.0), num.call("Layer 1 - V Scale", 1.0)) * num.call("layered_tiling_1", 1.0),
+		"mask_influence": clampf(num.call("Env Directional Blend Mask1B Influence", 0.0), 0.0, 1.0), "mask_invert": num.call("Env Directional Blend Mask1B Invert", 0.0),
+		"ao": num.call("Env AO from Mask 1 Influence", 0.0), "overwrite": num.call("Env Normal Blend Overwrite Strength", 0.0),
+		"rough_mult": num.call("layered_roughness_multiplier", 1.0), "tints": tints, "bright": maxf(num.call("Env Albedo Brightness", 1.0), 0.0),
+		"tiling": Vector2(num.call("Layer 2 - U Scale", 1.0), num.call("Layer 2 - V Scale", 1.0)) * num.call("layered_tiling_2", 1.0),
+		"dir": dir, "bias": num.call("layered_directional_bias_2", 0.0), "power": num.call("layered_directional_power_2", 1.0)}
 
 
-# A picture of the layer at its mip `from` (ours: 2, the mask 3), kept in `format`; with `green` its
-# green alone (the mask's hollows). null when there is none.
-func _layer2_image(st, tex: int, from: int, format: int, green := false) -> Image:
+# A picture of the layer at its mip `from` (ours: 2, the height 3), kept in `format`; with `alpha` its
+# alpha alone (the height beside a colour). null when there is none.
+func _layer2_image(st, tex: int, from: int, format: int, alpha := false) -> Image:
 	if tex <= 0:
 		return null
 	var d: Dictionary = st.texture_image(tex, from)
@@ -8300,9 +8337,9 @@ func _layer2_image(st, tex: int, from: int, format: int, green := false) -> Imag
 		return null
 	var px: PackedByteArray = d.rgba
 	var img := Image.create_from_data(int(d.width), int(d.height), false, Image.FORMAT_RGBA8, px)
-	if green:
-		# the green in the place of the red: read as two channels, then the second kept
-		img.convert(Image.FORMAT_RG8)
+	if alpha:
+		# read as two channels, then the second kept
+		img.convert(Image.FORMAT_LA8)
 		var two := img.get_data()
 		var one := PackedByteArray()
 		one.resize(two.size() / 2)

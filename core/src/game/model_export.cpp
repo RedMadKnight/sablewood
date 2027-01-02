@@ -1477,13 +1477,17 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 	}
 	// A9g: layered world materials ("..._layered_..." shaders) have no colour of their own: slot 11
 	// is layer 1's tileable colour, repeated `layered_tiling_1` times over the UVs (our reading;
-	// layer 2, the mask in slot 108 and the edge and cavity colours are not used).
-	if (d.color.rgba.empty() && !d.stuff && mp.texture(SLOT_LAYER1_COLOR) > 0)
+	// layer 2, the mask in slot 108 and the edge and cavity colours are laid over it by the player). A few name slot 1 too
+	// (Skov_Peat_Bog_Overhang_Flat_C_Drowned 2532527: the grass of its layer 2): it is not the stone.
+	const bool layers = has(d.shader, "_global_layered_") || has(d.shader, "_gbuff_layered_");
+	if ((d.color.rgba.empty() || layers) && !d.stuff && mp.texture(SLOT_LAYER1_COLOR) > 0)
 		if (auto c = texture_rgba(st, defs, mp.texture(SLOT_LAYER1_COLOR))) {
 			d.color = std::move(*c);
+			float scale = 1;
 			for (auto &kv : mp.value_names)
-				if (kv.second == "layered_tiling_1")
-					if (auto s = mp.scalars.find(kv.first); s != mp.scalars.end() && s->second > 0) d.uv_scale = s->second;
+				if (kv.second == "layered_tiling_1" || kv.second == "Layer 1 - U Scale")
+					if (auto s = mp.scalars.find(kv.first); s != mp.scalars.end() && s->second > 0) scale *= s->second;
+			if (scale != 1) d.uv_scale = scale;
 		}
 	// A9ag (HYPOTHESIS): of those the colour is the first layer's that names one (slot 11, then 13); the lava that names no
 	// picture of light (the flow's) shines by its colour.
