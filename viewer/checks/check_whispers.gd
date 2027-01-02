@@ -270,6 +270,8 @@ func _done_each() -> void:
 		var t: Dictionary = info.tasks[q]
 		if not t.can or not WorldStates.groups.any(func(g): return g.tasks.any(func(x): return int(x[2]) == q)):
 			continue
+		if not (t.events as Array).is_empty() or not (t.altar as Dictionary).is_empty():      # (check_local_events.gd)
+			continue
 		var types := {}
 		for a in _asks(q):
 			types[_type_of(a[0])] = true

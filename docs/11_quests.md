@@ -473,17 +473,19 @@ The tasks of the Tree of Whispers are quests like any other: 1,246 of them (1,25
 | `eBountyTier` | where the table has no such kind: `GlobalData.arBountyMetaProgressValues`, the same 1, 3, 5 |
 | `GlobalData.dwMaxBountyMetaProgressPoints` | 14: no more favors are kept |
 
-**Which can be done.** Those where every step from the first phase to the end is of a kind that happens here (`can_be_done`): 632.
+**Which can be done.** Those where every step from the first phase to the end is of a kind that happens here (`can_be_done`): 869.
 
 | Waits for | Whispers | Why not |
 |---|---|---|
-| 85 a local event | 177 | none run here |
 | 36 a message of the server's, alone or beside others | 335 | the hunted, the Helltide, patrols, seasons: only the server tells them |
-| 19, 41 the harvest | 60 | nothing drops the 100 motes |
 | 86 world bosses, legions | 25 | never come |
 | 20 the Helltide's cinders | 17 | no Helltide |
 
 **The tree.** The quests `Bounty_Meta_Quest*` name who takes the favors: the tree and its crows, each with talk 597613 (event 10). Ten are needed; only the texts say so (594256 `Callback50Header`, string list 375854), so the number is a rule (`whispers.needed`). After the talk the tree's quests count as done (event 41) and the message `BountyMetaQuestCompleted` is sent, which the opening quest waits for.
+
+**Local events (85, 177 whispers).** Each names a level area; an event done there silences it (QD11). 152 begin (`tMarkerHandleStartLocation`) at the very marker of an event's place, the other 25 at a marker of their own. OURS: as long as the whisper is on, an event comes there.
+
+**The harvest (60).** Phase 5 asks for 100 of the item 1270019 (event 19), which the texts say any slain foe gives. Phase 31 waits for a quest of its own (41): `Bounty_Harvest_Controller_*`, whose marker stands in the marker set the whisper's callback 46 names (1005007), or, for the eleven "_Plusup" that name none, in the prefab that holds it. The set has the altar, a switch linked to that marker, and a spawner; it stands at the whisper's place. The controller's first step waits for a message (36) told by the linked thing, HYPOTHESIS: sent as the altar is used; then its foes are to fall. OURS: how many motes a foe gives (`whispers.motes_each`).
 
 OURS, in the server's place:
 
@@ -493,3 +495,35 @@ OURS, in the server's place:
 - all the favors are given at once; the hero chooses among three caches (`whispers.caches_offered`) of the ten plain `BountyMeta_Cache_*`. Their treasure classes are not in the files, so what is in one is drawn as from a slain elite, for the part of the body its text names, and it is opened at once.
 
 Checks: `check_quests_beside.gd` (made-up records), `check_whispers.gd` (the game's).
+
+## QD11. The local events
+
+Quests of `eEventQuestType` 1 that the open world puts down by itself. `local_events.gd` plays them, one at a time, in a book of their own.
+
+| Record | What it gives |
+|---|---|
+| marker sets `<subzone> (Events...)` | the places: markers `MarkerSpawnLocData` whose `gbidSpawnLocType` is the hash of a name in the table `SpawnLocTypes`, `Event_Local_*` (140) or `Event_Hub_*` (28) |
+| a level area's spawn tables (`area_sets`) | which marker sets may come there: 487 areas, 293 sets that hold the marker of such a quest, of 52 quests |
+| that set, in coordinates round the quest's marker | the people, things and spawners, each tied to the quest by `ptMarkerLinks`, and where the chest stands (`MarkerLocation_RewardChest`) |
+| `MarkerEncounterData` | `EncounterDefinition.snoSymbol` names one actor, which is put down (HYPOTHESIS, as for spawners) |
+| `flParticipationRadius` | how near the hero comes for it to begin: 16 m, hubs 34 |
+| the phase of `eType` 4 | the mastery, counted beside the steps. HYPOTHESIS: a callback with `dwFlags` 64 spoils it, the others are to be had |
+| actors `LE_Chest_Reward_Normal` (306820), `LE_Chest_Reward_Heroic` (306823) | the chest, the second with the mastery |
+
+**Which go by the files alone.** 20 of the 52 go from the first step to the end with nothing stood in for; six of these had their spawners set to work once more (the next wave, OURS). In the other 32 a step waits for what nobody here sees: a message of the server's script (36), an item dropped and taken (19), somebody else who comes somewhere, or a group no spawner puts out (the lord of a hub, 0xb9216862).
+
+HYPOTHESES: sets named `EH_*` are for the hubs, the others for the local places; a spawner of `eSpawnTriggerType` 3 waits for the script, so it is asked only where a group has no other; a chargeable (gizmo 96) that is to be full is one of that kind of which the event has as many as the callback asks for; of the things that may be used the linked shrine goes before the switches.
+
+OURS, all in the rules `events.*`, for the server decides it or no field has it:
+
+- whether a place has an event (by its name and the stretch of play time), how near one is put down and how far it is left, when the next may come, after how long an unfinished one is gone;
+- how long a countdown lasts: no record has it. It is never shorter than the last spawner of the step takes to begin (`tSpawnInitialDelayRange`, up to 60 s);
+- what nobody here sees is taken as done when all who came have fallen, one a wave, or by each fall where at least `events.by_fall_from` are asked for; of several ways on, the first listed that leads nearer to the end. A group without a spawner has one foe of the event's own, with the rank the step names;
+- a chargeable fills while the hero stands by it and by each foe who falls near it;
+- experience and gold; what is in the chest is drawn as in any (`devices.gd`).
+
+An event is not in the save, only which places had theirs (part `local_events`): one left or saved in its midst begins anew. A save without that part loads as before.
+
+Not done: who is to be led (the lost soul) does not walk, the time alone is waited for; a person who must not die is not attacked; what the event's own scripts show on the plates and altars as they fill.
+
+Check: `check_local_events.gd`: each of the 52 is gone through with its own spawners.

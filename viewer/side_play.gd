@@ -21,6 +21,7 @@ const Rules = preload("res://viewer/rules.gd")
 const Pool = preload("res://viewer/pool.gd")
 const Beside = preload("res://viewer/quests_beside.gd")
 const Whispers = preload("res://viewer/whispers.gd")
+const LocalEvents = preload("res://viewer/local_events.gd")
 const PHASE_BEGUN := 74
 const KEPT := "2"            # of the list on the disk
 
@@ -42,12 +43,14 @@ var _land := -1              # the land whose stronghold was looked at
 var _laid := {}              # view -> sets asked for
 var beside = null            # quests_beside.gd: the side quests taken that are not the one tracked
 var whispers = null          # whispers.gd: the tasks of the Tree of Whispers
+var events = null            # local_events.gd: what happens by the way in the open world
 
 
 func _ready() -> void:
 	beside = Beside.new()
 	whispers = Whispers.new()
-	for b in [beside, whispers]:
+	events = LocalEvents.new()
+	for b in [beside, whispers, events]:
 		b.play = play
 		b.kept_by = self
 		b.moved.connect(_beside_moved)
@@ -57,6 +60,7 @@ func _ready() -> void:
 		changed.emit())
 	add_child(beside)
 	add_child(whispers)
+	add_child(events)
 	if not Rules.flag("quests.side_quests", true) or not Offers.all.is_empty():
 		return
 	var st = Game.storage.beside() if Game.storage.has_method("beside") else null
@@ -85,6 +89,7 @@ func _process(dt: float) -> void:
 		r.posted.connect(_on_posted)
 		beside.attach(r)
 		whispers.attach(r)
+		events.attach(r)
 		r.completed.connect(func(_done_now): _items_go(int(r.quest_id)))
 		_key = []
 	if play.view.hero != _hero:
@@ -339,7 +344,7 @@ func talks_at(r, a: Dictionary) -> Array:
 				if int(k.type) in [Offers.TALK, Offers.TALK_BEGUN] and int(k.talk) > 0 and _is_it(r, a, k) and _counts(k) \
 						and not out.any(func(o): return int(o.conv) == int(k.talk)):
 					out.append({"conv": int(k.talk), "marker": String(k.marker), "quest": true, "offer": int(id)})
-	for b in [beside, whispers]:
+	for b in [beside, whispers, events]:
 		for o in (b.talks_with(r, a) if b != null else []):
 			if not out.any(func(x): return int(x.conv) == int(o.conv)):
 				out.append(o)
