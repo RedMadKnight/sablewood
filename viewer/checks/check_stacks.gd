@@ -35,7 +35,7 @@ func _checks(ids: Dictionary, _args: PackedStringArray) -> void:
 	ids_ = ids
 	var st = c.stacks
 	var kinds: Dictionary = c.stats.stack_kinds()
-	_say(kinds.size() == 3 and kinds.resolve.most == 8 and kinds.ferocity.most == 4 and kinds.overpower.most == 4, "the keywords' own numbers: %s" % [kinds.keys()])
+	_say(kinds.size() == 6 and ["arbiter", "demonform", "shadowform"].all(func(k): return kinds.has(k)) and kinds.resolve.most == 8 and kinds.ferocity.most == 4 and kinds.overpower.most == 4, "the keywords' own numbers: %s" % [kinds.keys()])
 
 	# Resolve: armor while there is one, a blow takes one
 	var use := _with("Barbarian_IronSkin", ["Resolve"])

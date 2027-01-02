@@ -37,7 +37,8 @@
 #   turned and attached. OURS: the refund button on that tab says ParagonBoardUI's RefundAll
 #   ("EnterRespecMode", its text in the record, names the skills and a mode we do not have); the
 #   button that assigns skills is off there, as the boards' own dialog has none.
-# NOT DONE: the search box, the class pages' own contents other than the necromancer's list, the
+# What a class chooses (enchantments, oaths, ...) is ours to draw: ui_ways.gd.
+# NOT DONE: the search box, the game's own dialogs of the class pages other than the druid's, the
 #   activities' tabs' pages, the paragon page's statistics.
 extends Control
 
@@ -227,6 +228,9 @@ var _paragon_open := ""                       # the tab's own text
 var paragon = null
 var board: UiParagonBoard = null              # their view, made when the tab is first opened
 const UiBoons = preload("res://viewer/ui_boons.gd")
+const UiWays = preload("res://viewer/ui_ways.gd")
+var _ways := {}                               # what else the class lets him choose (ui_ways.gd read)
+var _ways_read := false
 var _boons := {}                              # the class's boons (ui_boons.gd read), on their page
 var _on_paragon := false                      # the paragon tab is the one chosen
 var _paragon_reading := false
@@ -742,6 +746,7 @@ func set_hero(p_hero: Dictionary) -> void:
 	hero = p_hero
 	_numbers()
 	_show_boons()
+	_show_ways()
 	if tree != null and filled:
 		tree.by_id = _bought()
 		tree.spent = _hub_level()
@@ -757,9 +762,11 @@ func set_skills(p_skills) -> void:
 	if skills != null and skills.changed.is_connected(_skills_changed):
 		skills.changed.disconnect(_skills_changed)
 		skills.boons_changed.disconnect(_show_boons)
+		skills.boons_changed.disconnect(_show_ways)
 	skills = p_skills
 	if skills != null:
 		skills.boons_changed.connect(_show_boons)
+		skills.boons_changed.connect(_show_ways)
 		_wire_boons()
 		skills.changed.connect(_skills_changed)
 	_wire_skill_buttons()
@@ -1286,6 +1293,8 @@ func _fit_tree() -> void:
 
 ## Reads what the page shows from the game's files, once: through the worker when there is one.
 func fill() -> void:
+	if panel != null and not _ways_read:
+		_read_ways()
 	if filled or panel == null:
 		return
 	if panel.find_child(UiBoons.STACK, true, false) != null:
@@ -1325,6 +1334,34 @@ func _read_boons() -> void:
 	else:
 		filled = true
 		done.call(work.call())
+
+
+# The page of the skills (the sorcerer's enchantments) or the class's own one; no other.
+func _of_ways() -> bool:
+	return panel.find_child(TREE_HOST, true, false) != null and tree != null and board == null or screen.contains("Mechanic") or screen.contains("Expertise")
+
+
+func _read_ways() -> void:
+	if not _of_ways():
+		_ways_read = true
+		return
+	var cls := int(hero.get("class", -1))
+	var done := func(got):
+		_ways = got if got is Dictionary else {}
+		_show_ways()
+	if run.is_valid() and is_inside_tree():
+		if run.call(func(): return UiWays.read(kit, storage, cls), done):
+			_ways_read = true
+		else:
+			get_tree().process_frame.connect(fill, CONNECT_ONE_SHOT)
+	else:
+		_ways_read = true
+		done.call(UiWays.read(kit, storage, cls))
+
+
+func _show_ways() -> void:
+	if not _ways.is_empty() and panel != null and is_instance_valid(panel):
+		UiWays.show(self, _ways, skills, int(hero.get("level", 1)), not (screen.contains("Mechanic") or screen.contains("Expertise")))
 
 
 func _wire_boons() -> void:

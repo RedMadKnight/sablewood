@@ -42,7 +42,8 @@ func happened(stats, event: String, basic := {}, state := {}, foe := {}, luck :=
 		if first.get("now", false):
 			for l in groups[key]:
 				if does.is_valid():
-					does.call((l as Dictionary).merged({"by": int(basic.get("power", -1)), "foe": foe}), 1)
+					var twice: bool = l.has("double_when") and stats._fits({"when": l.double_when}, {}, state, 0)      # ("Double the amount ... while Berserking")
+					does.call((l as Dictionary).merged({"by": int(basic.get("power", -1)), "foe": foe}), 2 if twice else 1)
 			continue
 		if _start(foe.felt if on_foe else _own, key, groups[key], 1, basic, "power %d after a %s" % [int(first.id), event], on_foe):
 			changed = changed or not on_foe

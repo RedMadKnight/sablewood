@@ -303,7 +303,7 @@ The class buttons pick the class, Confirm opens the body type and Back returns t
 - Our own choices (the scene's weather is not read): a 26° view, so the hero fills the height as in the game's pictures; grey-blue fog; warm ambient light.
 - A terrain sample far outside the others' range (raw 1.57e7 in the X1 and X2 terrains) takes its row neighbour's height.
 - The hero stands in `AnimKey_FrontEnd_Select_idle`. The `FrontEnd_Create_*` clips (`unalert_idle`, `look_idle`) sit by the fire.
-- A druid's base model (`druF_base00`, `druM_base00`) also holds its animal forms (`druid_wereform_*` shaders) and death shells (`*_deathMesh_*`). Model export leaves them out (`is_shape_form`); the game shows them only when the druid shapeshifts or dies.
+- A druid's base model (`druF_base00`, `druM_base00`) also holds its animal forms (`druid_wereform_*` shaders) and death shells (`*_deathMesh_*`). Model export leaves them out (`is_shape_form`); the game shows them only when the druid shapeshifts or dies. The forms are exported by themselves and take the druid's place while he is in one (`hero_form.gd`, `11_powers.md` "The hero's forms and Berserking").
 - The druids' skin shader is `hero_opaque_alphatest_skin` (body `DruF_P00_BOD_Color`), not `hero_opaque_skin`. Both count as hero skin, for the skin carrier (M10) and for skin colours (M11). Without this, the druid's black stand-in kept its black patches.
 
 The other scenes: `FrontEnd_Character_Select_*_Background_Scene` (2120927, 2120944) hold only a lighting layer. X1 (1683591) is an older jungle path.
@@ -823,7 +823,7 @@ What does not, and why:
 | `flMaxPlayerInteractDistance`, `flPlayerInteractAngle`, `flGizmoMinOperationRadius`, `flGizmoMaxHeightOperationDistance`, `flNPCInteractDistance`, `flNPCInteractHeight` | 8 m, 2.09, 1, 4, 2, 5 m | dealings with things and people, not the fight's: `17_globals.md` G2 and G3 |
 | `nCorpseResurrectionMaxCharges`, `nCorpseResurrectionChargeRegenTime`, `gbidDefaultActorResurrectData` | 3, 120 s | other players raise a fallen one ("You can revive other Players by clicking on their fallen spirits"); there are none |
 | `flGoldLossPercent` | 0.5 | no text of the game tells of gold lost; at death it speaks of durability alone. Half of his gold on a name is not taken |
-| `flShapeshiftFormScaleBonus` | 0, 0.1, 0.1 | the hero's form counts in the numbers alone (`hero_states.gd`), he is not seen in it yet |
+| `flShapeshiftFormScaleBonus` | 0, 0.1, 0.1 | how much larger the druid stands in his form (`hero_form.gd`) |
 | `flMonsterCritDamageScalar` | 0.5 | USED as the size of a foe's critical blow (`stats.gd foe_crit`); no record of a monster, a power, an affix or a difficulty and no text of the game tells the chance, so it is ours: rule `fight.foe_crit`, 0 until somebody sets it |
 | `flFlatDamageOnHitChance`, `flProcHitpointsOnHitChance`, `flProcResourceOnHitChance`, `flProcResourcePetOnHitChance`, `flProcHealAbsorbOnHitChance`, `flHitpointsOnHitCooldown`, `flHealAbsorbDuration` | | which affixes they belong to is not told |
 | `flWorldBossXPScalar`, `flDungeonBossXPScalar` | 1, 1 | they change nothing |

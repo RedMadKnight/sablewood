@@ -83,7 +83,9 @@ const SkillZones = preload("res://viewer/skill_zones.gd")
 var zones := SkillZones.new()      # the places his skills take
 var traits := MonsterTraits.new()      # what champions and elites have besides
 const SkillStacks = preload("res://viewer/skill_stacks.gd")
+const WayFight = preload("res://viewer/way_fight.gd")
 var mercenaries = null            # the hired one and the reinforcement (mercenaries.gd), of the play; it puts itself here
+var way := WayFight.new()          # what the class's own ways do
 var stacks := SkillStacks.new()    # Resolve, Ferocity, Overpower, Fortify and the like
 var _move := [0.0, 1.0]           # what lines make of his pace: [added, times]
 var _boots := 0.0                 # what his things add to it
@@ -1368,9 +1370,10 @@ func potion_part() -> float:
 func drink(inventory) -> bool:
 	if hero == null or inventory == null or _hero_down >= 0.0 or not ("life_max" in hero):
 		return false
-	if float(hero.life) <= 0.0 or float(hero.life) >= float(hero.life_max) or _potion_part < 0.0:
+	var way_has := WayFight.potion(self)
+	if float(hero.life) <= 0.0 or (float(hero.life) >= float(hero.life_max) and not way_has.get("full", false)) or _potion_part < 0.0:
 		return false
-	if not inventory.use_potion():
+	if int(inventory.potions) <= 0 or not way_has.get("refund", false) and not inventory.use_potion():
 		return false
 	var before := float(hero.life)
 	var whole := float(hero.life_max)
@@ -1578,6 +1581,7 @@ func attach(p_ambient, p_hero) -> void:
 	summons.clear()
 	zones.clear()
 	stacks.clear()
+	way.clear()
 	runes.clear()
 	looks.clear()
 	casts.clear()
@@ -1637,6 +1641,7 @@ func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 		react(a)
 		_lay_on(a, basic, level, state)
 	HeroEffects.hit(self, a, basic, crit)
+	way.struck(self, a, basic, damage, crit)
 	return damage
 
 
@@ -1656,6 +1661,7 @@ func lands(a: Dictionary, use: Dictionary, share: Dictionary, from: Vector3, tim
 	damage = deals(a, how, damage, from, by, not share.has("dot"))
 	if damage > 0.0 and not share.has("dot"):
 		HeroEffects.hit(self, a, how, how.crit, times)
+		way.struck(self, a, how, damage, how.crit)
 	return damage
 
 
@@ -1784,6 +1790,7 @@ func _states_tick(a: Dictionary, dt: float) -> bool:
 		_takes(a, MonsterTraits.takes(a, float(d.damage), int(d.type)), int(d.type), (hero as Node3D).position if hero is Node3D else Vector3.INF, {"dot": true, "hired": (d.source as Dictionary).get("by_mercenary", false)})
 		looks.fell(a.node, int(d.type))
 		_tell("dot", d.source, state, a)
+		way.fell(self, int(d.type), d.source)
 		if a.get("dead", false):
 			_tell("kill", d.source, state, a)
 			_died(a)
@@ -2052,6 +2059,7 @@ func _tell(event: String, basic := {}, state := {}, a := {}) -> void:
 	powers.happened(stats, event, basic, state, a)
 	stacks.event(self, event, basic)
 	runes.happened(self, event, basic, state)
+	way.event(self, event, basic, state, a)
 	told.emit(event, basic, a)
 	if hero != null and hero.has_method("give_resource"):
 		var given := HeroResource.at(stats, event, basic, state, int(hero.resource_type), float(hero.resource_max))
@@ -2438,6 +2446,7 @@ func tick(dt: float) -> void:
 		mercenaries.tick(self, dt)
 	zones.tick(self, dt)
 	stacks.tick(self, dt)
+	way.tick(self, dt)
 	MonsterCasts._show_tick(on_hero, dt, not ("attacking" in hero) or float(hero.attacking) <= 0.0)
 	for o in _allies_out:
 		MonsterCasts._show_tick(o, dt, false)
@@ -3146,6 +3155,7 @@ func _hero_falls(by: Dictionary = {}) -> void:
 	summons.clear()
 	zones.clear()
 	stacks.clear()
+	way.clear()
 	runes.clear()
 	States.clear(on_hero)
 	on_hero.erase("shows")
@@ -3193,6 +3203,7 @@ func _hero_rises() -> void:
 	summons.clear()
 	zones.clear()
 	stacks.clear()
+	way.clear()
 	if "life_max" in hero:
 		hero.set("life", maxf(1.0, float(hero.get("life_max")) * Rules.num("fight.revive_life", 1.0)))
 	if Rules.flag("fight.revive_at_start", true) and "position" in hero:

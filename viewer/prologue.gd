@@ -1031,6 +1031,11 @@ func _setup_things() -> void:
 			items.owner_female = female or _actor_name(int(view.play_actor)).ends_with("F")
 			skills.level = int(hero.level)   # the skill points of his level (skills.gd)
 			ClassWays.picked = skills.boon_powers()
+			ClassWays.ways = skills.ways
+			ClassWays.hands = []      # the weapons he wears, by their kind (a barbarian's count)
+			for thing in inventory.equipped.values():
+				if thing is Dictionary and items.has_method("weapon_hit") and items.weapon_hit(thing) != Vector2.ZERO:
+					ClassWays.hands.append(int(thing.get("type", 0)))
 			# the weapon held (items.gd weapon_hit), for stats.gd weapon_damage
 			fight.stats.weapon_hit = items.weapon_hit(inventory.weapon()) if items.has_method("weapon_hit") else Vector2.ZERO
 			var w: float = fight.stats.weapon_damage(int(hero.level))

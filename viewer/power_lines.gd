@@ -24,7 +24,7 @@ const GameText = preload("res://viewer/game_text.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 
 const PLAYER_CLASSES := 74
-const REVISION := 22                  # raised when this file reads more
+const REVISION := 23                  # raised when this file reads more
 const LANGUAGE := "enus"
 const POWERS := 29
 const KITS := 39
@@ -37,7 +37,7 @@ const TAGS := "SkillTags"
 
 const ELEMENTS := {"physical": 0, "fire": 1, "lightning": 2, "cold": 3, "poison": 4, "shadow": 5}   # eDamageType
 # What the words of a condition ask of the two in the fight (stats.gd fight_state; "|": either).
-const WHEN := {"elites": "elite", "elite enemies": "elite", "injured enemies": "low", "healthy enemies": "high",
+const WHEN := {"elites": "elite", "elite enemies": "elite", "injured enemies": "low", "healthy enemies": "high", "stunned enemies or bosses": "cc2|boss",
 	"healthy and injured enemies": "low|high", "injured and healthy enemies": "low|high", "enemies that are not healthy": "not_high",
 	"close enemies": "near", "nearby enemies": "near", "distant enemies": "far",
 	"crowd controlled enemies": "cc", "slowed enemies": "cc0", "immobilized enemies": "cc1", "stunned enemies": "cc2", "dazed enemies": "cc7",
@@ -467,7 +467,7 @@ func _read_whole(s: String) -> Array:
 const OWN_STATE := {"fortified": "own_fortified", "berserking": "own_berserk", "berserk": "own_berserk", "shapeshifted": "own_shapeshifted",
 	"human": "own_form:0", "werebear": "own_form:1", "werewolf": "own_form:2"}      # (hero_states.gd HUMAN, BEAR, WOLF)
 func _own_state(t: String) -> String:
-	t = _rx("^(?:you are |you're |you have |in |shapeshifted into an? )+").sub(t, "")
+	t = _rx("^(?:you are |you're |you have |in |shapeshifted into an? |an? )+").sub(t, "")
 	t = _rx(" form$").sub(t, "")
 	if stacks.has(t):
 		return "stack:" + t
@@ -588,7 +588,7 @@ const FOES := {"an enemy": "", "enemies": "", "an elite": "elite", "elites": "el
 	"a healthy enemy": "high", "healthy enemies": "high", "an injured enemy": "low", "injured enemies": "low",
 	"a close enemy": "near", "close enemies": "near", "a distant enemy": "far", "distant enemies": "far",
 	"a crowd controlled enemy": "cc", "crowd controlled enemies": "cc", "a stunned enemy": "cc2", "a frozen enemy": "cc10", "a chilled enemy": "cc9",
-	"a vulnerable enemy": "vulnerable", "vulnerable enemies": "vulnerable", "a bleeding enemy": "dot0", "a burning enemy": "dot1", "a poisoned enemy": "dot4",
+	"a boss": "boss", "a vulnerable enemy": "vulnerable", "vulnerable enemies": "vulnerable", "a bleeding enemy": "dot0", "a burning enemy": "dot1", "a poisoned enemy": "dot4",
 	"frozen enemies": "cc10", "stunned enemies": "cc2", "poisoned enemies": "dot4", "burning enemies": "dot1", "bleeding enemies": "dot0",
 	"an enemy affected by a damage over time effect": "dot"}
 # What lays a state on a foe: the events "control" (its kinds; none: any), "dotted" (damage over time begins), "dot" (it
@@ -898,7 +898,7 @@ func _read_lucky(s: String) -> Array:
 	var m := _all("(?:(.+?) )?(?:(?:has|have) )?(?:up to )?an? <(\\d+)>%? chance to (.+)", s)
 	if m == null:
 		return []
-	var by := m.get_string(1)
+	var by := m.get_string(1).trim_suffix("up to").strip_edges()
 	var t := m.get_string(3)
 	var on := [{"event": "hit"}] if by in ["", "you", "you have", "your damage", "your direct damage"] else _events(by)
 	var foe := _all("(.+?) (?:when hitting|against) (.+)", t)
@@ -1385,6 +1385,8 @@ static func _keep_rest(file: String, got: Dictionary) -> void:
 
 
 static func _whole_numbers(d: Dictionary) -> void:
+	if d.has("tags_all"):
+		d["tags_all"] = (d.tags_all as Array).map(func(x): return (x as Array).map(func(t): return int(t)))
 	for k in ["tags", "not_tags", "powers", "elements", "not_elements", "weapons", "cc", "twice_but"]:
 		if d.has(k):
 			d[k] = (d[k] as Array).map(func(x): return int(x))      # JSON has fractions only
@@ -1426,6 +1428,7 @@ const SkillGains = preload("res://viewer/skill_gains.gd")
 const SkillCalls = preload("res://viewer/skill_calls.gd")
 const SkillZones = preload("res://viewer/skill_zones.gd")
 const SkillStacks = preload("res://viewer/skill_stacks.gd")
+const WayLines = preload("res://viewer/way_lines.gd")
 const ASKS_MOST := 6
 func _own(storage) -> Dictionary:
 	var out := {}
@@ -1543,6 +1546,12 @@ func _stack_kinds(storage) -> Dictionary:
 				if not got.is_empty():
 					out[word.to_lower()] = got.merged({"power": sno[name]})
 					break
+	for word in words:      # a form he takes: what it is stands in the keyword's own text alone
+		for end in ["DynamicDescription", "Description"]:
+			if not out.has(word.to_lower()) and tags_.has(words[word] + end):
+				var got := SkillStacks.form(String(tags_[words[word] + end]), _shown, tags)
+				if not got.is_empty():
+					out[word.to_lower()] = got.merged({"power": int(sno.get(String(got.of).to_lower(), 0))})
 	for word in words:
 		if out.has(word.to_lower()):
 			continue
@@ -1575,7 +1584,7 @@ func _told(storage) -> Dictionary:
 	for e in storage.toc_entries(42):
 		if String(e.name) == "SkillTags":
 			var m := _rx("(?i)deal (\\d+(?:\\.\\d+)?)% reduced damage").search(String((storage.texts(int(e.id)) as Dictionary).get("Keyword_Weaken_Description", "")))
-			return {"weakened": float(m.get_string(1)) / 100.0 if m != null else 0.0, "stacks": _stack_kinds(storage)}
+			return {"weakened": float(m.get_string(1)) / 100.0 if m != null else 0.0, "stacks": _stack_kinds(storage), "ways": WayLines.make(self, storage)}
 	return {}
 
 # The actors named after the class of a power (its name's first word): where those a skill calls are looked for.
@@ -1608,7 +1617,7 @@ static func _shown(x: String) -> String:
 	var m := _all("(?i)\\{?\\s*buffduration:([^}]+)\\}?", f)
 	if m != null:
 		return "@%d" % GameText.token_hash(m.get_string(1))
-	f = _rx("[{}]").sub(f, "", true).replace("Script Formula ", "SF_").strip_edges()
+	f = _rx("(?<!\")Script Formula ").sub(_rx("[{}]").sub(f, "", true), "SF_", true).strip_edges()      # (another power's is "PowerTag.<it>.\"Script Formula n\"": stats.gd)
 	return "(%s) / 100" % f if x.contains("|") and x.get_slice("|", 1).contains("%") or x.get_slice("|", 2).contains("%") else f
 
 
@@ -1667,6 +1676,35 @@ static func laid(raw: String) -> Array:
 ## What the game's keywords tell in numbers alone: {"weakened": the share of its damage a weakened one deals less}.
 static func told(storage) -> Dictionary:
 	return _rest(storage).get("told", {})
+
+
+## What the powers of the classes' own ways do (way_lines.gd make): {"of": {power SNO: ..}, "enchants": {class SNO: [[skill, enchantment]]}}.
+static var _ways := {}      # the file's path -> it, with whole numbers
+static func ways(storage) -> Dictionary:
+	var from: Dictionary = told(storage).get("ways", {})
+	if from.is_empty():
+		return {"of": {}, "enchants": {}, "marks": {}}
+	var file := "%s/powers_r%d.json" % [AttributeTable.folder(storage), REVISION]
+	if not _ways.has(file):
+		var out := {"of": {}, "enchants": {}, "marks": from.get("marks", {})}
+		for id in from.of:
+			for l in from.of[id].lines:
+				for d in [l] + l.get("on", []):
+					_whole_numbers(d)
+			for a in from.of[id].acts:
+				if a.get("cc") is float:
+					a["cc"] = [int(a.cc)]
+				_whole_numbers(a)
+				for k in ["to", "as", "element", "skill"]:
+					if a.get(k) is Array:
+						a[k] = (a[k] as Array).map(func(x): return int(x))
+					elif a.has(k):
+						a[k] = int(a[k])
+			out.of[int(id)] = from.of[id]
+		for c in from.enchants:
+			out.enchants[int(c)] = (from.enchants[c] as Array).map(func(e): return [int(e[0]), int(e[1])])
+		_ways[file] = out
+	return _ways[file]
 
 
 ## The actors skills call -> the skill (skill_calls.gd).

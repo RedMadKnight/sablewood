@@ -5,7 +5,7 @@
 #   his critical chance), but gives him no resource; those over whom the game shows a bar of life can be hurt (PetTypes.bHasMinionHealthBar: wolves,
 #   skeletons, golems; not the hydra, the ancients, the shadow clone), no foe goes for the others.
 # Their life, armour and thorns: hero_effects.gd (pet_...). OURS: how long one of a "Passive" skill who fell stays away, that life comes back without a foe near.
-# NOT DONE: the bar over them.
+# The bar over them: own_bars.gd read_servant, hud.gd. Which kind of a necromancer's servants comes: class_ways.gd servants.
 # OURS, each a rule (fight.summon_...): where they come out, how near they keep, the rest between two blows, how often one without a body strikes.
 # An actor without a model (the ravens, the vine creeper: an Emitter) strikes without being seen.
 extends RefCounted
@@ -51,6 +51,17 @@ func shown() -> Array:
 	for l in lots:
 		for p in l.pets:
 			out.append({"actor": p.actor, "power": l.power, "left": l.left, "a": p.a})
+	return out
+
+
+## Those over whom the game shows a bar of life: [{a (combat.gd's entry), life: what part of it is left}].
+func with_bars() -> Array:
+	var out := []
+	for l in lots:
+		if (l.use.get("pet", {}) as Dictionary).get("bar", false):
+			for p in l.pets:
+				if p.state == "out" and p.a != null and is_instance_valid(p.a.get("node")) and (p.a.node as Node3D).visible:
+					out.append({"a": p.a, "life": clampf(1.0 - float(p.hurt), 0.0, 1.0)})
 	return out
 
 

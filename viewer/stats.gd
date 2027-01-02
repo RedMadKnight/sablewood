@@ -518,12 +518,24 @@ const CORE_NAMES := ["Strength", "Intelligence", "Willpower", "Dexterity"]   # e
 # {powers: [SNO]} besides (paragon.gd worn()); an affix with a power of its own is known by its `sno`.
 const ClassWays = preload("res://viewer/class_ways.gd")
 func wear(things: Array, own := {}, class_sno := -1, level := 0, weapon := 0) -> void:
+	var of_ways := {"lines": [], "acts": []}
+	class_names = {}
+	servants = {}
 	if class_sno > 0 and level > 0:      # what his class gives him (class_ways.gd)
-		var of_class := ClassWays.powers(_class_record(class_sno), level, weapon)
+		var record := _class_record(class_sno)
+		var read := PowerLines.ways(storage)
+		var of_class := ClassWays.powers(record, level, weapon, read.enchants.get(class_sno, []))
+		class_names = ClassWays.numbers(record, level, weapon, _name_of)
+		servants = ClassWays.servants(record, level)
+		of_ways = WayLines.worn(read.of, record, of_class, power_record, func(p, f): return _told_number(p, f, rank_of(int(p.get("__sno", -1)))), class_names, _name_of)
+		of_class = of_class.filter(func(i): return not read.of.has(int(i)))
 		if not of_class.is_empty():
 			things = things + [{"affixes": [], "powers": of_class}]
 	var counts := Rules.flag("fight.gear_counts", true)
 	var lines := PowerLines.worn(PowerLines.lines(storage), things) if counts and not things.is_empty() and Rules.flag("fight.powers_count", true) else []
+	if counts and Rules.flag("fight.powers_count", true):
+		lines = lines + of_ways.lines
+	way_acts = of_ways.acts if counts else []
 	told = lines.filter(func(l): return not l.has("on"))
 	timed = lines.filter(func(l): return l.has("on")) if Rules.flag("fight.timed_powers", true) else []
 	_rates = lines.any(func(l): return l.what == "rate")
@@ -537,6 +549,15 @@ func wear(things: Array, own := {}, class_sno := -1, level := 0, weapon := 0) ->
 	if not b.is_empty():
 		core_main = b.name
 		core_scalar = b.scalar
+
+
+# What the class's own ways are now (class_ways.gd, way_lines.gd): the names formulas ask for, whom a skill raises, what way_fight.gd does.
+const WayLines = preload("res://viewer/way_lines.gd")
+static var class_names := {}      # as a formula writes them -> the number
+static var servants := {}         # a skill -> the actor it raises
+static var way_acts := []
+func _name_of(sno: int) -> String:
+	return String(storage.sno_info(sno).get("name", "")) if sno > 0 else ""
 
 
 static var _class_records := {}   # class SNO -> its record
@@ -971,7 +992,7 @@ func _tag_gives(name: String, basic: Dictionary) -> float:
 func fight_state(gap: float, rarity: int, foe_life: float, own_life: float) -> Dictionary:
 	var low := Rules.num("fight.low_health", 0.35)
 	var high := Rules.num("fight.high_health", 0.8)
-	return {"near": gap <= Rules.num("fight.near_range", 4.0), "elite": Ranks.counts_as_elite(rarity),
+	return {"near": gap <= Rules.num("fight.near_range", 4.0), "elite": Ranks.counts_as_elite(rarity), "boss": rarity == Ranks.BOSS,
 		"low": foe_life >= 0.0 and foe_life < low, "high": foe_life > high, "own_low": own_life >= 0.0 and own_life < low, "own_high": own_life > high}
 
 
@@ -1043,6 +1064,8 @@ func _fits(l: Dictionary, basic: Dictionary, state: Dictionary, damage_type: int
 	var has: Array = basic.get("tags", [])
 	if l.has("tags") and not (l.tags as Array).any(func(t): return has.has(t)):
 		return false
+	if l.has("tags_all") and not (l.tags_all as Array).all(func(of): return (of as Array).any(func(t): return has.has(t))):
+		return false
 	if l.has("not_tags") and (has.is_empty() or (l.not_tags as Array).any(func(t): return has.has(t))):
 		return false
 	if l.has("powers") and not (l.powers as Array).has(int(basic.get("power", -1))):
@@ -1076,7 +1099,7 @@ static var _rates := false
 ## Skill". `bar`: the skills equipped.
 func cooldown_rate(use: Dictionary, bar: Array) -> float:
 	var sum := 1.0
-	for l in told if _rates else []:
+	for l in told + running if _rates else []:
 		if l.what == "rate" and _fits(l, use, {}, int(use.get("damage_type", 0))):
 			sum += float(l.v) / (maxi(1, bar.filter(func(u): return u is Dictionary and _fits(l, u, {}, int(u.get("damage_type", 0)))).size()) if l.get("split", false) else 1)
 	return maxf(0.0, sum)
@@ -1674,7 +1697,7 @@ func stack_kinds() -> Dictionary:
 		var told: Dictionary = PowerLines.told(storage).get("stacks", {})
 		for name in told:
 			var k: Dictionary = told[name]
-			var p = power_record(int(k.power))
+			var p = power_record(int(k.power)) if int(k.power) > 0 else {}
 			if not (p is Dictionary):
 				continue
 			var lasts := _told_number(p, String(k.lasts), 1) if String(k.lasts) != "" else 0.0
@@ -1683,9 +1706,32 @@ func stack_kinds() -> Dictionary:
 					lasts = _told_number(p, String(b.get("tDuration", {}).get("formula", "")), 1)
 			var v := _told_number(p, String(k.f), 1)
 			var most := roundi(_told_number(p, String(k.most), 1))
-			if v > 0.0 and most > 0:
-				_stack_kinds[name] = {"power": int(k.power), "icon": _heap_icon(p), "what": k.what, "v": v, "times": k.times, "each": k.each, "most": most, "lasts": lasts, "lost": k.lost}
+			var forms: Array = (k.get("lines", []) as Array).map(func(l): return {"what": l.what, "v": _told_number(p, String(l.f), 1), "times": l.times}.merged({"tags": (l.tags as Array).map(func(t): return int(t))} if l.has("tags") else {}))
+			if k.has("lines") and not forms.is_empty() and lasts <= 0.0 and not (p.get("arBuffs", []) as Array).is_empty():      # (its one buff is the form)
+				lasts = _told_number(p, String(p.arBuffs[0].get("tDuration", {}).get("formula", "")), 1)
+			elif k.has("lines"):
+				lasts = 0.0
+			if k.has("lines") and most > 0 or v > 0.0 and most > 0:
+				_stack_kinds[name] = {"lines": forms, "power": int(k.power), "icon": _heap_icon(p), "what": k.what, "v": v, "times": k.times, "each": k.each, "most": most, "lasts": lasts, "lost": k.lost}
 	return _stack_kinds
+
+
+## What a foe's mark does (way_lines.gd): the keyword -> {seconds, v}.
+func marks() -> Dictionary:
+	return PowerLines.ways(storage).marks
+
+
+## What the damage of the class's kind of servant `unit` is multiplied by through the ways chosen.
+func pet_times(unit: int) -> float:
+	var k := 1.0
+	for w in way_acts:
+		if int(w.get("unit", -2)) == unit and w.act in ["pet_more", "pet_less"]:
+			k *= 1.0 + float(w.v) * (1.0 if w.act == "pet_more" else -1.0)
+	return maxf(0.0, k)
+
+
+func told_weakened() -> float:
+	return float(PowerLines.told(storage).get("weakened", 0.0))
 
 
 # The picture of what heaps up: the first of its buffs shown in the interface that has one, else the power's own.
@@ -1716,6 +1762,8 @@ func _stacks_of(p: Dictionary, sno: int, out: Dictionary, told_of: Dictionary, s
 			one["v"] = _told_number(p, String(g.f), rank)
 			for k in ["every", "nth", "chance"]:
 				one[k] = _told_number(p, String(g[k]), rank)
+			if String(g.get("lasts", "")) != "":
+				one["lasts"] = _told_number(p, String(g.lasts), rank)
 			one["spread"] = out.lasting if String(g.get("spread", "")) == "@its" else _told_number(p, String(g.get("spread", "")), rank)
 			if one.v > 0.0 and (String(g.chance) == "" or float(one.chance) > 0.0) and (String(g.nth) == "" or float(one.nth) > 0.0) and (g.at != "second" or float(one.every) > 0.0):
 				out.gives_stacks.append(one)
@@ -1879,7 +1927,7 @@ func _calls_of(p: Dictionary, of: Dictionary, says: Dictionary, rank: int) -> Ar
 			one["every"] = value.call(k.every)
 			one["grows"] = float(k.get("grows", 0.0))
 			one["mimic"] = value.call(k.get("mimic", ""))
-			one["actors"] = SkillCalls.chosen(of.who, one.passive, one.count, func(n): return has_upgrade(p, n), String(k.get("label", "")))
+			one["actors"] = [int(servants[int(p.__sno)])] if servants.has(int(p.get("__sno", -1))) and not (of.who as Array).is_empty() else SkillCalls.chosen(of.who, one.passive, one.count, func(n): return has_upgrade(p, n), String(k.get("label", "")))
 			if (one.actors as Array).is_empty() or (k.has("unsaid") and not (of.who as Array).any(func(w): return bool(w.passive))):
 				continue
 		out.append(one)
@@ -2040,7 +2088,9 @@ func learn(bought: Dictionary, upgrades := {}) -> void:
 static func _rank_key() -> int:
 	var of := given.keys().filter(func(k): return String(k).begins_with("Skill_Rank_"))
 	of.sort()
-	return 0 if of.is_empty() and ranks.is_empty() and mods.is_empty() else hash([ranks, mods, of.map(func(k): return [k, given[k]])])
+	# (the class's ways too: who a skill raises and how many; a barbarian's ranks with his weapons are in no skill's numbers)
+	var chosen := class_names.keys().filter(func(k): return class_names[k] != 0 and not (String(k).begins_with("Weapon_") or String(k).contains("ItemType")))
+	return 0 if of.is_empty() and ranks.is_empty() and mods.is_empty() and chosen.is_empty() else hash([ranks, mods, of.map(func(k): return [k, given[k]]), chosen.map(func(k): return [k, class_names[k]])])
 
 
 # The rank a power counts at: what is bought of it and what the things worn add by Skill_Rank_Bonus (its parameter: the
@@ -2225,6 +2275,7 @@ func _f_upgrade(st: Dictionary):
 	return a if float(has) != 0.0 else b
 
 
+const ASKS_CLASS := ["NecroPetPassiveIsActive", "TechniqueSlotIsItemType", "GetItemTypeCountForPower"]      # (class_ways.gd numbers)
 func _f_unary(st: Dictionary):
 	if _f_is(st, "-"):
 		var v = _f_unary(st)
@@ -2249,6 +2300,13 @@ func _f_unary(st: Dictionary):
 		st.bad = true
 		return null
 	var name := String(tok[1])
+	if class_names.has(name):
+		return float(class_names[name])
+	# a question about a record: "NecroPetPassiveIsActive(SNO.Power.X)"
+	if int(st.i) + 2 < t.size() and t[st.i][0] == "o" and t[st.i][1] == "(" and t[st.i + 1][0] == "id" and String(t[st.i + 1][1]).begins_with("SNO.") and name in ASKS_CLASS:
+		var of := "%s(%s)" % [name, String(t[st.i + 1][1]).get_slice(".", 2)]
+		st.i += 3
+		return float(class_names.get(of, 0.0))
 	var args = null
 	if _f_is(st, "("):
 		args = []
