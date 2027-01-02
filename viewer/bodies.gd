@@ -4,6 +4,8 @@
 # the hero looks through them, those of the cell he is in (hero.gd _out_of_bodies, _body_at).
 # A thing that a blow destroys is handed to ambient.gd as an actor (wake) once it is clicked, he is
 # stopped by it or strikes beside it: from there on it is clicked, struck, broken and saved as any other.
+# One that falls apart or flies off as somebody comes near ("near", m: actor_fields.gd) is handed over and broken then: looked for
+# ten times a second. HYPOTHESIS: the metres are from its middle to his edge.
 # Ours: the cells, the margin, the adding a little each frame, the handing over.
 extends Node
 
@@ -38,6 +40,10 @@ func _process(dt: float) -> void:
 	spent = 0
 	if not _queue.is_empty():
 		_list(int(Rules.num("play.bodies_add_ms", 1.0) * 1000.0))
+	_near_in -= dt
+	if _near_in <= 0.0:
+		_near_in = 0.1
+		_come_near()
 	_time += dt
 	var every := Rules.num("play.bodies_log_every", 30.0)
 	if every > 0.0 and _time - _said_at >= every:
@@ -47,6 +53,20 @@ func _process(dt: float) -> void:
 		_frames = 0
 		_sum = 0
 		_worst = 0
+
+
+# What the hero has come near enough to falls apart.
+var _near_in := 0.0
+func _come_near() -> void:
+	var hero = ambient.get("hero") if ambient != null and is_instance_valid(ambient) else null
+	if not (hero is Node3D):
+		return
+	var at: Vector3 = (hero as Node3D).position
+	for b in (_cells.get(Vector2i(floori(at.x / CELL), floori(at.y / CELL)), []) as Array).filter(func(x): return x.has("near")):
+		if b.destroyable and is_instance_valid(b.node) and (b.node as Node3D).visible and absf(at.z - b.at.z) <= 2.0 and Vector2(b.at.x - hero.position.x, b.at.y - hero.position.y).length() <= float(b.near) + (float(hero.radius) if "radius" in hero else 0.0):
+			var a := wake(b)
+			if not a.get("dead", false):
+				ambient.hurt(a, 1.0, 0, (hero as Node3D).position)
 
 
 # Lists what waits, for `most` microseconds (below 0: all of it).
@@ -61,6 +81,8 @@ func _list(most: int) -> void:
 		var b := {"node": it.node, "player": null, "at": xf.origin, "radius": float(it.body.body) * maxf(s.x, s.y),
 			"actor": int(it.actor), "holder": (it.holder as Node3D).get_instance_id(), "destroyable": bool(it.body.destroyable),
 			"tall": float(it.body.get("tall", 1.5)) * s.z}   # (ours: 1.5 m for a cylinder)
+		if it.body.has("near"):
+			b["near"] = float(it.body.near)
 		var aside: Vector2 = it.body.get("at", Vector2.ZERO)
 		if aside != Vector2.ZERO:      # a cylinder beside its marker ("stood": where the marker is)
 			b["stood"] = xf.origin
@@ -85,7 +107,7 @@ func _list(most: int) -> void:
 
 func _cells_of(b: Dictionary) -> Array:
 	var out := []
-	var r: float = float(b.radius) + MARGIN
+	var r: float = maxf(float(b.radius), float(b.get("near", 0.0))) + MARGIN
 	for x in range(floori((b.at.x - r) / CELL), floori((b.at.x + r) / CELL) + 1):
 		for y in range(floori((b.at.y - r) / CELL), floori((b.at.y + r) / CELL) + 1):
 			out.append(Vector2i(x, y))
@@ -101,7 +123,12 @@ func near(p: Vector3) -> Array:
 	var all: Array = _cells.get(Vector2i(floori(p.x / CELL), floori(p.y / CELL)), [])
 	if all.is_empty():
 		return all
-	return all.filter(func(b): return is_instance_valid(b.node) and (b.node as Node3D).visible and absf(p.z - b.at.z) <= 2.0)
+	return all.filter(func(b): return _holds(b) and is_instance_valid(b.node) and (b.node as Node3D).visible and absf(p.z - b.at.z) <= 2.0)
+
+
+# One that only waits for somebody to come near holds nobody.
+static func _holds(b: Dictionary) -> bool:
+	return float(b.radius) > 0.0 or not b.has("near")
 
 
 ## Those that show and may reach within `r` m of `p`, seen from above, each once.
@@ -110,7 +137,7 @@ func within(p: Vector3, r: float) -> Array:
 	for x in range(floori((p.x - r) / CELL), floori((p.x + r) / CELL) + 1):
 		for y in range(floori((p.y - r) / CELL), floori((p.y + r) / CELL) + 1):
 			for b in _cells.get(Vector2i(x, y), []):
-				if is_instance_valid(b.node) and not out.has(b.node) and (b.node as Node3D).visible:
+				if _holds(b) and is_instance_valid(b.node) and not out.has(b.node) and (b.node as Node3D).visible:
 					out[b.node] = b
 	return out.values()
 

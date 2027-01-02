@@ -37,6 +37,8 @@ const MARGIN := 70.0             # metres of world loaded round the start and th
 # Subzone layers left out: an expansion's variant of the area, a portal event, a vista test
 # (our choice: the base campaign's layers only).
 const SKIP_LAYERS := ["X1_", "Uber", "VistaTest"]
+const ClassWays = preload("res://viewer/class_ways.gd")
+const ActorFields = preload("res://viewer/actor_fields.gd")
 const QuestRunner = preload("res://viewer/quest_runner.gd")
 const TriggerShape = preload("res://viewer/trigger_shape.gd")   # how far a trigger reaches
 const IgcPlayer = preload("res://viewer/igc_player.gd")
@@ -1026,6 +1028,7 @@ func _setup_things() -> void:
 			items.owner_class = class_sno
 			items.owner_female = female or _actor_name(int(view.play_actor)).ends_with("F")
 			skills.level = int(hero.level)   # the skill points of his level (skills.gd)
+			ClassWays.picked = skills.boon_powers()
 			# the weapon held (items.gd weapon_hit), for stats.gd weapon_damage
 			fight.stats.weapon_hit = items.weapon_hit(inventory.weapon()) if items.has_method("weapon_hit") else Vector2.ZERO
 			var w: float = fight.stats.weapon_damage(int(hero.level))
@@ -1056,6 +1059,9 @@ func _setup_things() -> void:
 		_hero_numbers.call()
 		fight.levelled.connect(_hero_numbers)
 		fight.paragon_levelled.connect(_hero_numbers)
+		skills.boons_changed.connect(func():
+			if _hero_numbers.is_valid():
+				_hero_numbers.call())
 		inventory.slot_changed.connect(func(_slot, _inst):
 			if _hero_numbers.is_valid():
 				_hero_numbers.call())
@@ -2654,6 +2660,7 @@ func _run_quest(first := false) -> void:
 		side_play.play = self
 		add_child(side_play)
 	runner = QuestRunner.new()
+	ActorFields.waits = _waits_for
 	runner.heard = heard_before
 	runner.book = book_before
 	runner.inventory = inventory   # a quest's reward: gold and the item
@@ -5319,3 +5326,16 @@ func _say_refusal(why: String) -> void:
 	_refusals.run_async = Game.run
 	_refusals.busy = func(): return runner.talking or sounds.voice != null and sounds.voice.speaking()
 	_refusals.say(why, String(runner.hero_class), bool(runner.female))
+
+
+# Whether a running quest has to do with the actor `a` (actor_fields.gd): the server would lift then what keeps him from harm. One put
+# out for a group of a quest's counts as well.
+func _waits_for(a: Dictionary) -> bool:
+	if not (a.get("groups", []) as Array).is_empty():
+		return true
+	if runner == null or not is_instance_valid(runner):
+		return false
+	if runner.has_to_do_with(a):
+		return true
+	var beside = runner.get("side")
+	return beside != null and is_instance_valid(beside) and (beside.sides as Dictionary).values().any(func(s): return is_instance_valid(s) and s.has_to_do_with(a))

@@ -5,14 +5,31 @@
 #       four spirits, those of one spirit together;
 #   tBarbData {dwUnlockLevel 5, arWeaponExpertiseData[] {snoItemType, snoAdditionalItemType, snoPassivePower, arRankRewards[] {nRequiredRank,
 #       snoPassivePower}}}: what he has with the kind of weapon he holds.
-# OURS, for these are chosen in a window and earned on the server: the druid has one boon of each spirit (class.boon, the how manieth, 0 none),
-#   without having offered anything for it; a barbarian's rank with each kind of weapon goes up by one a level after the record's.
+# Which of the boons he has is chosen on the class's page (ui_boons.gd, kept by skills.gd): `picked`.
+# OURS, for it is earned on the server: a druid has offered nothing for them (class.boons_open); a barbarian's rank with each kind of weapon goes up by one a level after the record's.
 # NOT USED, their texts hold nothing that is read: the sorcerer's tSorcererData (enchantment slots at 15 and 30), tNecroData (the
 #   units' kinds, upgrades and sacrifices), tSpiritbornData, tPaladinData.arOathData, tWarlockData.arSoulShards; the rogue's tRogueData gives the combo
 #   points (stats.gd second_of), which stand for a choice of the three.
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
+
+
+static var picked := []      # the boons chosen: [power SNO]
+
+
+## The boons of a class: {"level": from which on, "powers": [{power, spirit (the reputation's SNO), name (its name), step}]}; {} when it has none.
+static func boons(record: Dictionary) -> Dictionary:
+	var druid = record.get("tDruidData")
+	if not (druid is Dictionary) or not (druid.get("tPassiveData") is Dictionary):
+		return {}
+	var out := {"level": int(druid.get("dwUnlockLevel", 0)), "powers": []}
+	for b in druid.tPassiveData.get("arPowers", []):
+		if b is Dictionary and _sno(b.get("snoPassivePower")) > 0:
+			var of := _standing(b.get("tUnlockCondition"))
+			if not of.is_empty():
+				out.powers.append({"power": _sno(b.snoPassivePower), "spirit": _sno(of.snoReputation), "name": String(of.snoReputation.get("name", "")), "step": int(of.get("nValue", 0))})
+	return out if not (out.powers as Array).is_empty() else {}
 
 
 static func _sno(v) -> int:
@@ -22,12 +39,11 @@ static func _sno(v) -> int:
 ## The passive powers of the class `record` at the hero's `level` with a weapon of the ItemType `held` (0: none): [SNO].
 static func powers(record: Dictionary, level: int, held: int) -> Array:
 	var out := []
-	var druid = record.get("tDruidData")
-	var nth := Rules.whole("class.boon", 1)
-	if druid is Dictionary and nth > 0 and level >= int(druid.get("dwUnlockLevel", 0)) and druid.get("tPassiveData") is Dictionary:
-		for b in druid.tPassiveData.get("arPowers", []):
-			if b is Dictionary and _step_of(b.get("tUnlockCondition")) == nth and _sno(b.get("snoPassivePower")) > 0:
-				out.append(_sno(b.snoPassivePower))
+	var of := boons(record) if not picked.is_empty() and Rules.flag("class.boons_open", true) else {}
+	if not of.is_empty() and level >= int(of.level):
+		for b in of.powers:
+			if int(b.power) in picked:
+				out.append(int(b.power))
 	var barb = record.get("tBarbData")
 	if barb is Dictionary and held > 0 and Rules.flag("class.expertise", true) and level >= int(barb.get("dwUnlockLevel", 0)):
 		var rank := level - int(barb.dwUnlockLevel)
@@ -42,9 +58,9 @@ static func powers(record: Dictionary, level: int, held: int) -> Array:
 	return out
 
 
-# The standing a boon asks of its spirit (tPair.nValue), 0 when it asks none.
-static func _step_of(when) -> int:
+# The standing a boon asks of its spirit: {snoReputation, nValue}, {} when it asks none.
+static func _standing(when) -> Dictionary:
 	for c in when.get("ptInlineCondition", []) if when is Dictionary and when.get("ptInlineCondition") is Array else []:
-		if c is Dictionary and c.get("tPair") is Dictionary:
-			return int(c.tPair.get("nValue", 0))
-	return 0
+		if c is Dictionary and c.get("tPair") is Dictionary and c.tPair.get("snoReputation") is Dictionary:
+			return c.tPair
+	return {}

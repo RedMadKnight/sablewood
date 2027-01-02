@@ -51,6 +51,8 @@ const PowerFields = preload("res://viewer/power_fields.gd")
 const PropUses = preload("res://viewer/prop_uses.gd")
 var props := PropUses.new()
 const Missiles = preload("res://viewer/missiles.gd")
+const ActorFields = preload("res://viewer/actor_fields.gd")
+const PlacesAround = preload("res://viewer/places_around.gd")
 const Reach = preload("res://viewer/reach.gd")
 const BossCamera = preload("res://viewer/boss_camera.gd")
 const Stagger = preload("res://viewer/stagger.gd")
@@ -1530,6 +1532,7 @@ func attach(p_ambient, p_hero) -> void:
 	powers.does = _does
 	powers.clear(stats)   # another world: nothing that ran in the last one
 	guard.clear()
+	PlacesAround.clear()
 	summons.clear()
 	zones.clear()
 	stacks.clear()
@@ -2552,7 +2555,7 @@ func tick(dt: float) -> void:
 					ambient._play(a, "run" if runs else "walk")
 				elif ways.acts(self, a, f, m, atk, gap, at, dt):
 					f.erase("pace")
-				elif gap <= float(atk.reach) and States.may_use(a, atk.get("controls", {})) and float(f.rest) <= 0.0 and not barred(a, at):
+				elif gap <= float(atk.reach) and States.may_use(a, atk.get("controls", {})) and float(f.rest) <= 0.0 and (_through(atk) or not barred(a, at)):
 					if not ways.ready(self, a, m, atk, at, dt):
 						continue
 					var to := at - node.position
@@ -2595,7 +2598,7 @@ func tick(dt: float) -> void:
 					if Rules.flag("fight.later_payloads", true) and not (atk.get("later", []) as Array).is_empty():
 						f["later"] = (atk.later as Array).map(func(l): return {"left": float(f.blow) + float(l.after), "blow": (atk as Dictionary).merged(l, true)})
 						f.t = maxf(float(f.t), float(f.later[-1].left) + 0.05)      # it is not free before its last one
-				elif States.held(a) or (gap <= float(atk.reach) and not barred(a, at)):
+				elif States.held(a) or (gap <= float(atk.reach) and (_through(atk) or not barred(a, at))):
 					_stand(a)
 				else:
 					f.repath -= dt
@@ -2643,7 +2646,7 @@ func _let_go(a: Dictionary, blow: Dictionary, aim: Vector3, at: Vector3, hero_al
 	var gap := _gap(a, at, foe)
 	if float(blow.reach) < Rules.num("fight.ranged_from", 3.0) or blow.has("cast"):
 		_land(a, blow, aim, at, hero_alive, foe)
-	elif hero_alive and gap <= float(blow.reach) and not barred(a, at):
+	elif hero_alive and gap <= float(blow.reach) and (_through(blow) or not barred(a, at)):
 		_flying.append({"left": loose(a, blow, foe.node if not foe.is_empty() else hero, gap), "a": a, "blow": blow, "aim": aim, "foe": foe})
 
 
@@ -2658,13 +2661,18 @@ func loose(a: Dictionary, blow: Dictionary, to, gap: float) -> float:
 	return seconds
 
 
+# Whether walls do not stop its missile (missiles.gd way_of).
+static func _through(blow: Dictionary) -> bool:
+	return (blow.get("missile", {}) as Dictionary).get("through", false)
+
+
 func _land(a: Dictionary, blow: Dictionary, aim: Vector3, hero_at: Vector3, hero_alive: bool, foe := {}) -> void:
 	# OURS (fight.area_from, fight.area_radius): a heavy blow from afar (the bone wall, 0.2 of the monster's
 	# measure, reach 30 m) falls where the hero stood as it began: who has left that place is not hit
 	var left_it: bool = float(blow.reach) >= Rules.num("fight.ranged_from", 3.0) and float(blow.scalar) >= Rules.num("fight.area_from", 0.1) \
 			and hero_at.distance_to(aim) > Rules.num("fight.area_radius", 3.0)
 	var lands: bool = hero_alive and _gap(a, hero_at, foe) <= float(blow.reach) and not left_it
-	var wall: bool = lands and barred(a, hero_at)
+	var wall: bool = lands and not _through(blow) and barred(a, hero_at)
 	if (not lands or wall) and float(blow.reach) >= Rules.num("fight.ranged_from", 3.0):
 		missiles.ended(ambient, blow.get("missile", {}), _bar_at if wall else aim if left_it else hero_at, "scene" if wall else "expired")
 	if lands and not wall:
@@ -2686,6 +2694,8 @@ func _fly(dt: float, hero_at: Vector3, hero_alive: bool) -> void:
 	var here := _flying.filter(func(s): return float(s.left) <= 0.0)
 	_flying = _flying.filter(func(s): return float(s.left) > 0.0) if hero_alive else []
 	for s in here:
+		if s.a.get("dead", false) and (s.blow.get("missile", {}) as Dictionary).get("his", false):      # (it ended with him)
+			continue
 		if is_instance_valid(s.a.get("node")) and (s.foe.is_empty() or _stands_by(s.foe)):
 			_land(s.a, s.blow, s.aim, hero_at if s.foe.is_empty() else (s.foe.node as Node3D).position, hero_alive and ("life" not in hero or float(hero.life_max) <= 0.0 or float(hero.life) > 0.0), s.foe)
 
@@ -2710,7 +2720,7 @@ func _allies_look(dt: float) -> void:
 
 func _stands_by(a: Dictionary) -> bool:
 	return (a.get("with_hero", false) or int(a.get("team", -1)) == Stats.TEAM_ALLIES) and not a.get("dead", false) and not a.get("held", false) and is_instance_valid(a.get("node")) and (a.node as Node3D).visible \
-		and not (a.get("ally", {}) as Dictionary).get("blows", []).is_empty()
+		and not (a.get("ally", {}) as Dictionary).get("blows", []).is_empty() and not ActorFields.unseen(stats.facts(int(a.get("actor", -1))))
 
 
 ## A blow of `by` (the entry of one who goes with the hero, {} the hero) reached the monster: it may turn on him.
@@ -2976,6 +2986,10 @@ func _blow(a: Dictionary, atk: Dictionary) -> void:
 	if Rules.flag("fight.monster_spread", true):      # the payload's own spread, else the globals' flDefaultDamageVariance
 		var spread := float(atk.get("spread", -1.0))
 		damage *= 1.0 + (spread if spread >= 0.0 else float(stats.damage_variance)) * _rng.randf_range(-1.0, 1.0)
+	# what a critical blow of a foe adds is the globals' (flMonsterCritDamageScalar); its chance is OURS (fight.foe_crit), for nothing tells it
+	if rng.randf() < Rules.num("fight.foe_crit", 0.0):
+		damage *= 1.0 + float(stats.foe_crit)
+		print("combat: a critical blow of %d, x%.2f" % [int(a.get("actor", -1)), 1.0 + float(stats.foe_crit)])
 	zones.acts(self, a)      # a curse on it answers its blow
 	if guard.has("immune"):
 		print("combat: %s of %d does nothing to the hero: he is immune" % [String(atk.name), int(a.get("actor", -1))])

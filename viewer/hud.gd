@@ -852,6 +852,8 @@ func _to_screen(p: Vector3):
 const DrawList = preload("res://viewer/draw_list.gd")
 const Stagger = preload("res://viewer/stagger.gd")
 const UiSound = preload("res://viewer/ui_sound.gd")
+const OwnBars = preload("res://viewer/own_bars.gd")
+var own_bars := []          # own_bars.gd read, for the hero's class (hud_globes.gd)
 var _over_list := DrawList.new()
 var _map_list := DrawList.new()
 # After all the nodes' work of the frame (put off by _process): where the hero, the camera and the people stand
@@ -896,6 +898,7 @@ func _draw_over_world() -> void:
 		var up := size.y / UiDialog.DESIGN.y
 		_draw_states(view.combat.on_hero, Vector2(size.x * 0.5, size.y - Rules.num("hud.hero_states_up", 190.0) * up), up)
 		_draw_gains(view.combat.guard, Vector2(size.x * 0.5, size.y - Rules.num("hud.gains_up", 240.0) * up), up)
+	_draw_own_bars(hero)
 	_draw_talk_marks(hero)
 	if hero.get("ambient") == null or not hero.ambient.has_method("focus"):
 		return
@@ -1006,6 +1009,23 @@ func _service_icon(a: Dictionary) -> Texture2D:
 		var t: Texture2D = minimap.image(h)
 		_service_icons[h] = t if t != null else false
 	return _service_icons[h] if _service_icons[h] is Texture2D else null
+
+
+# The bars over his own head (own_bars.gd).
+func _draw_own_bars(hero) -> void:
+	if own_bars.is_empty() or minimap == null or not ("resource_max" in hero) or not (hero as Node3D).visible or ("down" in hero and hero.down):
+		return
+	var parts := {}
+	if Rules.flag("hud.own_life", false) and float(hero.life_max) > 0.0:
+		parts["life"] = float(hero.life) / float(hero.life_max)
+	if Rules.flag("hud.own_resource", true) and float(hero.resource_max) > 0.0:
+		parts["resource"] = float(hero.resource) / float(hero.resource_max)
+		var second: Dictionary = hero.second_resource() if hero.has_method("second_resource") else {}
+		if not second.is_empty():
+			parts["second"] = float(second.now) / maxf(1.0, float(second.most))
+	var at = _to_screen((hero as Node3D).position + Vector3(0, 0, Rules.num("hud.own_bars_up", 2.3))) if not parts.is_empty() else null
+	if at != null:
+		OwnBars.draw(_over_list, own_bars, parts, at, size.y / UiDialog.DESIGN.y, _stagger_picture)
 
 
 var target_low := 0.0        # where the target's bar and its states end on the screen, 0 while none is shown (ui_tutorial.gd)

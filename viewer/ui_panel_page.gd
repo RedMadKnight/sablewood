@@ -205,7 +205,7 @@ static var FRAME_COLOR: Color = Color.html(Rules.text("panel.tree_frame_color", 
 static var RANK_SIZE: int = Rules.whole("panel.tree_rank_size", 16)
 static var POINTS_PER_LEVEL: int = Rules.whole("panel.skill_points_per_level", 1)
 # Ours: a screen whose dialog is named otherwise, "screen=dialog" pairs.
-static var SCREEN_ALIAS: String = Rules.text("panel.screen_alias", "DruidSkills=DruidSpirit_Panel,Mercenary=Mercenary")
+static var SCREEN_ALIAS: String = Rules.text("panel.screen_alias", "DruidSkills=DruidSkill_AssignmentPanel,Mercenary=Mercenary")
 
 var storage
 var ui
@@ -226,6 +226,8 @@ var _paragon_open := ""                       # the tab's own text
 ## The hero's paragon boards (paragon.gd), given by set_paragon().
 var paragon = null
 var board: UiParagonBoard = null              # their view, made when the tab is first opened
+const UiBoons = preload("res://viewer/ui_boons.gd")
+var _boons := {}                              # the class's boons (ui_boons.gd read), on their page
 var _on_paragon := false                      # the paragon tab is the one chosen
 var _paragon_reading := false
 var _points_title := ""                       # the skill points' own title
@@ -739,6 +741,7 @@ func show_plan(index: int) -> void:
 func set_hero(p_hero: Dictionary) -> void:
 	hero = p_hero
 	_numbers()
+	_show_boons()
 	if tree != null and filled:
 		tree.by_id = _bought()
 		tree.spent = _hub_level()
@@ -753,8 +756,11 @@ func set_skills(p_skills) -> void:
 		return
 	if skills != null and skills.changed.is_connected(_skills_changed):
 		skills.changed.disconnect(_skills_changed)
+		skills.boons_changed.disconnect(_show_boons)
 	skills = p_skills
 	if skills != null:
+		skills.boons_changed.connect(_show_boons)
+		_wire_boons()
 		skills.changed.connect(_skills_changed)
 	_wire_skill_buttons()
 	_skills_changed()
@@ -1282,6 +1288,9 @@ func _fit_tree() -> void:
 func fill() -> void:
 	if filled or panel == null:
 		return
+	if panel.find_child(UiBoons.STACK, true, false) != null:
+		_read_boons()
+		return
 	if tree == null and panel.find_child(UNIT_STACK, true, false) == null:
 		filled = true
 		return
@@ -1298,6 +1307,38 @@ func fill() -> void:
 	else:
 		filled = true
 		_fill_with(work.call())
+
+
+func _read_boons() -> void:
+	var cls := int(hero.get("class", -1))
+	var work := func(): return UiBoons.read(kit, storage, cls)
+	var done := func(got):
+		if got is Dictionary and not got.is_empty() and panel != null and is_instance_valid(panel):
+			_boons = got
+			_wire_boons()
+			print("panel page %s: %d boons" % [screen, (got.boons.powers as Array).size()])
+	if run.is_valid() and is_inside_tree():
+		if not run.call(work, done):
+			get_tree().process_frame.connect(fill, CONNECT_ONE_SHOT)
+			return
+		filled = true
+	else:
+		filled = true
+		done.call(work.call())
+
+
+func _wire_boons() -> void:
+	if _boons.is_empty() or skills == null:
+		return
+	UiBoons.wire(panel, _boons, skills)
+	_show_boons()
+
+
+func _show_boons() -> void:
+	if not _boons.is_empty() and skills != null and panel != null and is_instance_valid(panel):
+		UiBoons.show(panel, _boons, skills, int(hero.get("level", 1)))
+		if _area != Vector2.ZERO:
+			place(_area)
 
 
 # On the worker: a skill kit's nodes and lines. A node: at, kind (eRootNodeType), level, power,

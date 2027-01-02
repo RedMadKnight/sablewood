@@ -165,6 +165,11 @@ func _ask() -> void:
 				var one := func(act: int, look: int) -> Dictionary: return thrown._read_one(view, game, fight, {"actor": act, "look": look}, l, tex) if act > 0 else {}
 				out.models[sno] = one.call(says.actor, 0)
 				out.models[sno]["says"] = says
+				for id in [says.hover, says.flies]:
+					if int(id) > 0 and not _streams.has(int(id)):
+						var heard: Array = AreaSound.read_shot(game.storage, int(id))
+						if heard[0] != null:
+							out.streams[int(id)] = heard[0]
 				if says.flying > 0:
 					out.models[sno]["flying"] = one.call(says.flying, 0)
 				if says.still != 0:
@@ -223,6 +228,8 @@ func tick(dt: float, hero) -> void:
 			says.beam = -1      # (tCurrencyConfiguration.tLootBeams: none of them)
 		if not a.worn and known:
 			a.worn = true
+			if not a.down:
+				_sound(int(its.get("flies", -1)), a.to)      # (ptItemData.snoFlippySoundOverride: 51 kinds of things)
 			_wear(a, _models[sno].flying if not a.down and not (_models[sno].get("flying", {}) as Dictionary).is_empty() else _models[sno])
 			if not a.down:
 				var trails: Array = _data.get("trails", [])
@@ -270,10 +277,33 @@ func tick(dt: float, hero) -> void:
 			for a in things():
 				if float(a.t) > 5.0 and (a.node as Node3D).position.distance_to((hero as Node3D).position) <= near:
 					take(a)
+		_under_cursor()
 		var reach := near if alone else currency_reach(hero)
 		for a in _lie.duplicate():
 			if a.down and _by_itself(a) and (a.node as Node3D).position.distance_to((hero as Node3D).position) <= reach:
 				take(a)
+
+
+# The thing under the cursor is heard as it comes to be so (ptItemData.snoFlippyMouseoverSound, "Play_UI_INV_Sword_Hover": 6,637 kinds).
+# OURS: it is the one nearest the cursor within loot.hover_within pixels of it.
+var _over = null
+func _under_cursor() -> void:
+	var view := (ambient as Node).get_viewport() if ambient is Node and (ambient as Node).is_inside_tree() else null
+	var cam := view.get_camera_3d() if view != null else null
+	if cam == null:
+		return
+	var least := Rules.num("loot.hover_within", 40.0)
+	var now = null
+	for a in _lie:
+		if not a.down or not is_instance_valid(a.node) or cam.is_position_behind((a.node as Node3D).global_position):
+			continue
+		var d := cam.unproject_position((a.node as Node3D).global_position).distance_to(view.get_mouse_position())
+		if d < least:
+			least = d
+			now = a
+	if now != null and not is_same(now, _over):
+		_sound(int((_models.get(int(now.fallen.get("sno", 0)), {}).get("says", {}) as Dictionary).get("hover", -1)), (now.node as Node3D).position)
+	_over = now
 
 
 ## From how far the hero takes a currency up by walking near it, m; -1: he does not (the attribute No_AutoPickup).
@@ -311,6 +341,7 @@ func _wear(a: Dictionary, m: Dictionary) -> void:
 			(c as Node3D).transform = Transform3D.IDENTITY
 	model.name = "Model"
 	model.scale = Vector3.ONE * (m.get("size", Vector2(1, 0)) as Vector2).x      # (actor_size.gd: a ring is 1.5 times its model, a book half)
+	model.position.z += float((m.get("says", {}) as Dictionary).get("rises", 0.0))      # (flLootFlippyLandingHeight)
 	(a.node as Node3D).add_child(model)
 	if m.has("anim"):      # (the coins' own motion, from their material)
 		var player := AnimationPlayer.new()

@@ -21,7 +21,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Talks: voices, gestures, choices, lines said on the way | partly | lips do not move; the ear's place is a guess |
 | Hero: walking, evading, mounts, attacks and skills of the classes | partly | some skills and upgrades; of what a class has of its own the druid's boons and the barbarian's expertise count where their texts give numbers, oaths, soul shards and enchantments do not |
 | Summoned companions, curses, places of harm, Resolve, Ferocity, Fortify, Overpower | works | |
-| Monsters: blows, thrown powers, missiles, stagger, flight, deaths and falling bodies | partly | the critical blows of foes; camps and events have no edge of their own |
+| Monsters: blows, thrown powers, missiles, stagger, flight, deaths and falling bodies | partly | how often a foe's blow is critical (no file tells, so none is until a rule is set); camps and events have no edge of their own |
 | Champions and elites: size, light, special traits | partly | 38 of 49 traits act in the fight, the others have only their name and picture |
 | How monsters behave: circling, backing off, taunts, rushes, by the behaviours their records name | partly | fleeing and regrouping (only the server knows when), the phases of bosses; not yet looked at in a window |
 | The size, forced look and flickering lamps of an actor, the materials of its kind | partly | actors of cutscenes, trophies of mounts |
@@ -29,6 +29,8 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | The dyes, the shade of skin and the steps of townspeople | partly | their hair's colour; crowds and cutscenes; not yet seen in a window |
 | The game's global settings (fight, portals, windows, discovered areas) | partly | what a blow shows on the one struck; see the count of fields below |
 | Followers who fight at the hero's side | works | |
+| What an actor's record says of him: unhurt, undying, falls apart near, the sounds of his fall, where companions stand | partly | the cutting of hair under helms; not yet seen in a window |
+| The druid's boons chosen in the game's page, the bar of the class's resource over the hero | works | offerings to the spirits; not yet seen in a window |
 | Mercenaries: one hired, one as a reinforcement, skills, rapport | partly | their panel, the barter, the caches; not yet seen in a window |
 | Loot: things and gold on the ground, beams, names, pick-up | works | |
 | Items: affixes, aspects, gems, runes, sets, paragon board, glyphs | partly | |
