@@ -60,7 +60,7 @@ What each `Global…Data` is, is in `11_globals.md`. Here: which of its fields t
 | `flSacredAffixScalar…` 1.25, `flAncestralAffixScalar…` 1.5 | no record asks for them by name; the lines' formulas give a thing's numbers by its power |
 | `arGlyphChanceUpgradeEntries` | chances by how far the dungeon is above the glyph; glyphs grow by a rule of ours with no such dungeon |
 | `nTransmogSnapshotCosts` | places for kept looks: not in our wardrobe |
-| `arShaderMapOverrides` (79), `arLookVariants` (44), `tScalarFormulas` (59) | keyed by hashes of names whose list was not found |
+| `arShaderMapOverrides` (79), `tScalarFormulas` (59) | keyed by hashes of names whose list was not found |
 | `flRestXPBonusPercent`, `flItemEffectivenessPercent`, `flGoldLossPercent` | rested experience, worn-out things, gold lost: no text or record tells when they count |
 | `…PerPlayerScaling`, `flLocalCoop…`, `flParty…`, `flVoteKick…`, `nCorpseResurrection…`, `flPvP…`, `nWorldEvent…`, `nZoneEvent…` | several players, or hours kept by the server |
 | `arKillStreaksData` | a season's |

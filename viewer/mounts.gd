@@ -380,7 +380,7 @@ func _show() -> void:
 				var anim := int(keys_r.get(_turn_key(gi if keys.has(gait[1]) else 0, side, true), -1))
 				if anim > 0:
 					hclips[side] = Game.storage.animation_clip(anim, happ)
-			hinfo["cloth_parts"] = HeroBody.load_cloth(Game.storage, hparts)   # assemble() runs them
+			hinfo["cloth_parts"] = HeroBody.load_cloth(Game.storage, hparts, mount_type)   # assemble() runs them
 			seat = {"solids": Ragdoll.read(Game.storage, app), "info": hinfo, "glbs": HeroBody.load_glbs(Game.storage, hparts), "clips": hclips}
 		var row := {}
 		var parsed = JSON.parse_string(Game.storage.balance_row_json(MOVEMENT_ROW))
@@ -451,7 +451,7 @@ func _scene(glb: PackedByteArray) -> Node3D:
 	var state := GLTFState.new()
 	if doc.append_from_buffer(glb, "", state) != OK:
 		return null
-	var scene := doc.generate_scene(state) as Node3D
+	var scene := preload("res://viewer/worn_effects.gd").sign(doc.generate_scene(state)) as Node3D
 	if scene != null:
 		HeroBody._soft_cutouts(scene)   # manes and tails dithered as a hero's hair (see hero_body.gd)
 	return scene
@@ -908,7 +908,7 @@ static func _scene_of(glb: PackedByteArray) -> Node3D:
 	var state := GLTFState.new()
 	if doc.append_from_buffer(glb, "", state) != OK:
 		return null
-	var scene := doc.generate_scene(state) as Node3D
+	var scene := preload("res://viewer/worn_effects.gd").sign(doc.generate_scene(state)) as Node3D
 	# the mane and tail are alpha-tested as a hero's hair is: dithered the same way, not cut hard
 	if scene != null:
 		HeroBody._soft_cutouts(scene)

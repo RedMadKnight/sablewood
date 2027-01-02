@@ -115,7 +115,7 @@ static func read(storage, actor: int, inventory) -> Dictionary:
 	var info: Dictionary = storage.actor_animations(actor)
 	var parts: Array = info.get("hero_parts", [])
 	var glbs := HeroBody.load_glbs(storage, parts)
-	info["cloth_parts"] = HeroBody.load_cloth(storage, parts)
+	info["cloth_parts"] = HeroBody.load_cloth(storage, parts, HeroBody.FINE)
 	storage.set_hero_armour(PackedInt32Array())
 	_lock.unlock()
 	var keys := []

@@ -31,6 +31,28 @@ const LOOK_EVERY := 0.5      # ours, s: how often the near ones are looked for
 const EXPOSURE_STEP := 0.05  # ours, stops: a smaller change of the weather is not put on
 const DAY_STEP := 0.002      # ours, of a day (3 minutes): how far the clock goes before the lights by day follow
 
+# W7h. Whom a light lights: eAffectsGeometry. HYPOTHESIS, by the definitions that say it in their names: 1 the heroes ("playerOnly",
+# "ManualHeroDirect", the glow on a caster's face), 2 the monsters ("..heal_light_monsters_loop"), 3 and 5 what is no living thing
+# ("..spawn_environment", "..heal_light_environment_loop", the blows on the ground); 4 (65 placed, 47 definitions) is not known: as 0, all.
+# OURS: the living stand on render layers of their own in place of the first, so that a light can leave them out or take them alone.
+const HEROES := 1 << 18
+const LIVING := 1 << 17
+const EVERYTHING := 0xFFFFF
+static func lit_by(affects: int) -> int:
+	if affects == AFFECTS_FOG:
+		return 0
+	if not Rules.flag("lights.by_kind", true):
+		return EVERYTHING
+	return {1: HEROES, 2: LIVING, 3: EVERYTHING & ~(HEROES | LIVING), 5: EVERYTHING & ~(HEROES | LIVING)}.get(affects, EVERYTHING)
+
+
+## The drawn parts of a hero or of another living one put on their layer.
+static func mark(body: Node, layer: int) -> void:
+	for n in body.find_children("*", "GeometryInstance3D", true, false):
+		if (n as GeometryInstance3D).layers & 1:
+			(n as GeometryInstance3D).layers = (n as GeometryInstance3D).layers & ~1 | layer
+
+
 # A light placed in the world: its node and the fields its energy is worked out of.
 class Lamp:
 	var node: Light3D
@@ -41,6 +63,8 @@ class Lamp:
 	var keys: PackedVector2Array      # the intensity's: time, value
 	var times: PackedFloat32Array     # the colour's
 	var colors: PackedColorArray
+	var radii: PackedVector2Array     # the radius's
+	var hours := 0                    # W7h: HourLit
 	var period: float
 	var loop := Vector2(0, 1)
 	var by_day := false
@@ -68,6 +92,12 @@ class Lamp:
 		for n in along:
 			n.light_color = c
 
+# W7h. unk_56127ed of a light: 0 always, 1 by day, 2 by night. HYPOTHESIS: as the same field of a volume of fog, whose records are named so
+# (fog_volumes.gd holds). Put out it costs nothing.
+const FogVolumes = preload("res://viewer/fog_volumes.gd")
+var _by_hour := []
+
+static var exposure_now := NO_WEATHER      # the last weather's (effect_lights.gd)
 var exposure := NO_WEATHER
 var day := 0.0               # the time of day, 0-1 from midnight
 var asked := 0               # curves worked out in the last tick (the check)
@@ -197,7 +227,9 @@ static func turn_time(t: float, period: float, loop: Vector2) -> float:
 
 # A light of a layout (SwStorage's "lights"), or null for one that is not drawn: a type not known, or never lit. One for the
 # fog alone lights the volumes of fog (fog_volumes.gd) and nothing else; how strongly each does is its flIntensityForFog.
-func world_light(l: Dictionary) -> Light3D:
+func world_light(l: Dictionary) -> Node3D:
+	if l.get("of_thing", false) and not Rules.flag("lights.of_things", true):
+		return null
 	var fog_only := int(l.get("affects", 0)) == AFFECTS_FOG
 	if fog_only and not Rules.flag("weather.fog_volumes", true):
 		return null
@@ -211,6 +243,7 @@ func world_light(l: Dictionary) -> Light3D:
 		e.period = l.period
 		e.loop = l.get("loop", Vector2(0, 1))
 		e.by_day = l.get("by_day", false)
+		e.radii = l.get("radii", PackedVector2Array())
 		for k in e.keys:
 			e.top = maxf(e.top, k.y)
 	if e.top <= 0.0:
@@ -237,8 +270,7 @@ func world_light(l: Dictionary) -> Light3D:
 	node.light_color = l.color
 	node.light_specular = SPECULAR
 	node.light_volumetric_fog_energy = maxf(float(l.get("fog", 1.0)), 0.0)
-	if fog_only:
-		node.light_cull_mask = 0      # (the engine's fog does not ask it)
+	node.light_cull_mask = lit_by(int(l.get("affects", 0)))      # (the engine's fog does not ask it)
 	for n in e.along:
 		for what in [&"light_color", &"light_specular", &"light_volumetric_fog_energy", &"light_cull_mask"]:
 			n.set(what, node.get(what))
@@ -246,7 +278,7 @@ func world_light(l: Dictionary) -> Light3D:
 	node.transform = Transform3D(Basis(l.rotation), l.position) * node.transform
 	e.node = node
 	_all.append(e)
-	if not e.keys.is_empty() or not e.times.is_empty():
+	if not e.keys.is_empty() or not e.times.is_empty() or not e.radii.is_empty():
 		(_by_day if e.by_day else _moving).append(e)
 	if Rules.flag("lights.flicker", true):
 		e.flicker = l.get("flicker", Vector2.ZERO)
@@ -258,6 +290,13 @@ func world_light(l: Dictionary) -> Light3D:
 			_moving.append(e)
 	node.light_energy = 0.0      # until its turn (tick): a piece of the world brings up to 300 at once
 	_to_turn.append(e)
+	e.hours = int(l.get("hours", 0))
+	if e.hours != FogVolumes.ALWAYS and Rules.flag("lights.hours", true):
+		var at := Node3D.new()      # (whether it is there at all is another's to say: scenes.gd _by_condition)
+		at.add_child(node)
+		node.visible = FogVolumes.holds(e.hours, day)
+		_by_hour.append(e)
+		return at
 	return node
 
 
@@ -265,12 +304,19 @@ func world_light(l: Dictionary) -> Light3D:
 func set_weather(stops: float, tod: float) -> void:
 	if absf(stops - exposure) > EXPOSURE_STEP:
 		exposure = stops
+		exposure_now = stops
 		if tod >= 0.0:
 			day = tod
 		_to_turn = _all.duplicate()
 	elif tod >= 0.0 and absf(tod - day) > DAY_STEP:
 		day = tod
 		_to_turn.append_array(_by_day)
+	if tod >= 0.0:
+		for e: Lamp in _by_hour:
+			if _stands(e):
+				var on := FogVolumes.holds(e.hours, tod)
+				if e.node.visible != on:
+					e.node.visible = on
 
 
 # A light's energy, fall and colour for the exposure and the hour there are.
@@ -284,6 +330,8 @@ func _set_light(e: Lamp) -> void:
 		most = now
 		if not e.times.is_empty():
 			e.tint(color_at(e.times, e.colors, day_time(e.times[-1], day)))
+		if not e.radii.is_empty():
+			_reach_to(e, value_at(e.radii, day_time(e.radii[-1].x, day)))
 	var f := world_fall(e.radius, e.bias, most * unit)
 	e.node.set(&"omni_attenuation" if e.node is OmniLight3D else &"spot_attenuation", f.y)
 	for n in e.along:
@@ -291,6 +339,12 @@ func _set_light(e: Lamp) -> void:
 	e.scale = unit * f.x / (e.along.size() + 1)
 	e.base = maxf(now, 0.0) * e.scale
 	e.shine(e.base * e.level.x)
+
+
+# A light whose radius changes (175 of 72,178; its fall stays that of its first).
+static func _reach_to(e: Lamp, radius: float) -> void:
+	for n in [e.node] + e.along:
+		n.set(&"omni_range" if n is OmniLight3D else &"spot_range", maxf(radius, 0.1))
 
 
 # W7g. Where the point lights of a capsule of this length stand along its X. HYPOTHESIS: X: of the capsules with another one by
@@ -357,6 +411,8 @@ func tick(delta: float, camera: Vector3) -> void:
 			e.shine(e.base)
 		if not e.by_day and not e.times.is_empty():
 			e.tint(color_at(e.times, e.colors, ph))
+		if not e.by_day and not e.radii.is_empty():
+			_reach_to(e, value_at(e.radii, ph))
 		if e.flicker != Vector2.ZERO:
 			e.shine(e.base * flicker_at(e, _t))
 		if e.dance > 0.0:
@@ -379,7 +435,8 @@ func _look_near(camera: Vector3) -> void:
 func tidy() -> void:
 	_all = _all.filter(_stands)
 	_by_day = _by_day.filter(_stands)
+	_by_hour = _by_hour.filter(_stands)
 
 
 func count() -> Dictionary:
-	return {"all": _all.size(), "by_day": _by_day.size(), "moving": _moving.size(), "near": _near.size(), "waiting": _to_turn.size()}
+	return {"all": _all.size(), "by_day": _by_day.size(), "moving": _moving.size(), "near": _near.size(), "waiting": _to_turn.size(), "by_hour": _by_hour.size()}

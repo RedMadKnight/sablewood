@@ -46,6 +46,7 @@ static func material_of(st, rec: Dictionary) -> ShaderMaterial:
 	var anims := []
 	var lay := PackedVector4Array()
 	var turn := PackedVector4Array()
+	var begin := PackedVector4Array()
 	var has := {}
 	for i in SLOTS.size():
 		var slot: int = noise if SLOTS[i] == 97 else SLOTS[i]
@@ -59,6 +60,8 @@ static func material_of(st, rec: Dictionary) -> ShaderMaterial:
 		var a: Dictionary = list[0] if list is Array and not (list as Array).is_empty() and list[0] is Dictionary else {}
 		anims.append(a)
 		lay.append(IgcMat._slot_xf(t))
+		var from := IgcMat._slot_from(t)
+		begin.append(Vector4(from.x, from.y, from.w, 0.0))
 		var angle := float(a.get("aRotationInitial", 0.0))
 		var flags := int(a.get("dwAnimFlags", 0))
 		turn.append(Vector4(cos(angle), sin(angle), 1.0 if flags & 1 else 0.0, 1.0 if flags & 2 else 0.0))
@@ -66,6 +69,7 @@ static func material_of(st, rec: Dictionary) -> ShaderMaterial:
 		return null
 	mat.set_shader_parameter("lay", lay)
 	mat.set_shader_parameter("turn", turn)
+	mat.set_shader_parameter("begin", begin)
 	var colours := IgcMat._slot_texture(st, IgcMat._tex(rec, 89)) if (sees.slots as Dictionary).is_empty() or sees.slots.has(89) else null
 	mat.set_shader_parameter("along", colours != null or not has.picture)
 	mat.set_shader_parameter("gradient", colours if colours != null else _white())

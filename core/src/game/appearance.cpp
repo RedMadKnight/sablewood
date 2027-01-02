@@ -322,7 +322,18 @@ Appearance Appearance::from_record(int32_t id, const std::string &name, const Va
 		AppearanceMaterial am;
 		am.hash = uint32_t(num(m, "dwMaterialHash"));
 		for (auto &s : arr(m, "ptSOAs").items) {
-			am.looks.push_back({uint32_t(num(s, "dwFlags")), sno_of(s.find("snoMaterial")), sno_of(s.find("snoCloth")), sno_of(s.find("snoOverrideMaterial")), {}});
+			am.looks.push_back({uint32_t(num(s, "dwFlags")), sno_of(s.find("snoMaterial")), sno_of(s.find("snoCloth")), sno_of(s.find("snoHighQualityClothOverride")), {}, {}, sno_of(s.find("snoOverrideMaterial")), {}});
+			for (auto &c : arr(s, "arMountedClothOverrides").items) am.looks.back().cloth_mounted.push_back(sno_of(&c));
+			am.looks.back().effects = sno_of(s.find("snoEffectGroup"));
+			if (auto &ms = am.looks.back().cloth_mounted; std::none_of(ms.begin(), ms.end(), [](int32_t c) { return c > 0; })) ms.clear();
+			for (auto &c : arr(s, "arAnimClothOverrides").items) {
+				ClipCloth cc;
+				cc.cloth = sno_of(c.find("snoClothOverride"));
+				cc.blend = float(flt(c.find("flBlendTime")));
+				for (auto &k : arr(c, "arSnoAnimations").items)
+					if (int32_t id = sno_of(&k); id > 0) cc.clips.push_back(id);
+				if (cc.cloth > 0 && !cc.clips.empty()) am.looks.back().cloth_clips.push_back(std::move(cc));
+			}
 			const auto &vs = arr(s, "arVariantMaterials").items;   // A7c
 			for (size_t v = 0; v < vs.size(); ++v)
 				if (int32_t id = sno_of(&vs[v]); id > 0) {

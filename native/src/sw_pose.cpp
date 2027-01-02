@@ -139,7 +139,8 @@ bool SwPose::cloth_tune(const Dictionary &t, const PackedInt32Array &plane_bones
 	stretch_ = t.get("stretch", 1e9);
 	attach_ = t.get("attach", 1.0), bone_tracking_ = t.get("bone_tracking", 0.0), ratio_ = t.get("ratio", 0.0);
 	skin_share_ = t.get("skin_share", 0.0), rubs_ = t.get("friction", 1.0), shapes_ = t.get("shapes", true);
-	caps_were_.clear(), skin_was_.clear();
+	// (terms may be given anew while it moves: how the bones and capsules went in the last step stays known)
+	if (skin_was_.size() != n) skin_was_.clear();
 	return tuned_ = true;
 }
 

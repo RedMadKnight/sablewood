@@ -24,9 +24,13 @@ uniform sampler2D noise1 : filter_linear_mipmap, repeat_enable;
 uniform sampler2D noise2 : filter_linear_mipmap, repeat_enable;
 uniform sampler2D distort : filter_linear_mipmap, repeat_enable;
 uniform vec4 mask_xf = vec4(1.0, 1.0, 0.0, 0.0);
+uniform vec4 mask_from = vec4(0.0);
 uniform vec4 noise1_xf = vec4(1.0, 1.0, 0.0, 0.0);   // u scale, v scale, u speed, v speed
+uniform vec4 noise1_from = vec4(0.0);
 uniform vec4 noise2_xf = vec4(1.0, 1.0, 0.0, 0.0);
+uniform vec4 noise2_from = vec4(0.0);
 uniform vec4 distort_xf = vec4(1.0, 1.0, 0.0, 0.0);
+uniform vec4 distort_from = vec4(0.0);
 uniform bool has_distort = false;
 uniform bool has_noise2 = false;
 uniform vec2 distort_uv = vec2(0.0);      // UV Distortion 1 U/V Strength
@@ -57,21 +61,31 @@ uniform float edge_slope = 1.0;            // Fresnel Slope
 uniform bool edge_inverse = false;         // Fresnel Inverse: soft at the edge; else it shows at the edge only
 global uniform vec3 hero_at;              // the hero, in the engine's space (scenes.gd)
 
+// A9y: a picture's place: turned about its middle by from.z (radians) and from.w more each second (aRotationInitial, unk_e5b0c7f),
+// then its scale, where it begins (flUTransInitial, flVTransInitial) and its run.
+vec2 put(vec2 uv, vec4 xf, vec4 from, float t) {
+	if (from.z != 0.0 || from.w != 0.0) {
+		float a = from.z + from.w * t;
+		uv = mat2(vec2(cos(a), sin(a)), vec2(-sin(a), cos(a))) * (uv - 0.5) + 0.5;
+	}
+	return uv * xf.xy + from.xy + xf.zw * t;
+}
+
 void fragment() {
 	float time = TIME * (by_mask ? motion : 1.0);
 	vec2 d = vec2(0.0);
 	if (has_distort) {
-		d = (texture(distort, UV * distort_xf.xy + distort_xf.zw * time).rg - 0.5) * 2.0 * distort_uv * (by_mask ? distort_gain : 1.0);
+		d = (texture(distort, put(UV, distort_xf, distort_from, time)).rg - 0.5) * 2.0 * distort_uv * (by_mask ? distort_gain : 1.0);
 	}
-	float n1 = texture(noise1, UV * noise1_xf.xy + noise1_xf.zw * time + d * distort_noise1).r;
+	float n1 = texture(noise1, put(UV, noise1_xf, noise1_from, time) + d * distort_noise1).r;
 	n1 = mix(n1, 1.0, clamp(white1, 0.0, 1.0));
 	float n2 = 1.0;
 	if (has_noise2) {
-		n2 = mix(texture(noise2, UV * noise2_xf.xy + noise2_xf.zw * time + d * distort_noise2).r, 1.0, clamp(white2, 0.0, 1.0));
+		n2 = mix(texture(noise2, put(UV, noise2_xf, noise2_from, time) + d * distort_noise2).r, 1.0, clamp(white2, 0.0, 1.0));
 	}
 	vec2 at = UV + d * distort_shape;
 	if (by_mask) {
-		float level = texture(mask, at * mask_xf.xy + mask_xf.zw * time).r * n1 * n2 * (noise_gain ? alpha_noise * shape_noise : 1.0);
+		float level = texture(mask, put(at, mask_xf, mask_from, time)).r * n1 * n2 * (noise_gain ? alpha_noise * shape_noise : 1.0);
 		vec3 c = along ? textureLod(gradient_edge, vec2(level, row), 0.0).rgb : texture(gradient, at).rgb;
 		c *= max(color_intensity, 0.0);
 		ALBEDO = c / max(1.0, max(c.r, max(c.g, c.b))) * tint.rgb * colour_gain;

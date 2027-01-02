@@ -8,6 +8,7 @@
 # - the hero keeps out of every actor's body the same way (hero.gd); resting actors stand fast.
 extends Node3D
 
+const Lamps = preload("res://viewer/lamps.gd")
 const DungeonAffixes = preload("res://viewer/dungeon_affixes.gd")
 const ClipAnim = preload("res://viewer/clip_anim.gd")
 const Ragdoll = preload("res://viewer/ragdoll.gd")
@@ -181,6 +182,8 @@ func add(items: Array) -> Dictionary:
 						(a.get_or_add("clip_pace", {}) as Dictionary)[g] = own
 		if it.has("position"):
 			a["put"] = true      # (scenes.gd place_actors: by a spawner, a quest, a group; no part of the world brings it again)
+		if clips.has("walk") or clips.has("attack"):      # OURS: who goes or strikes is a living one
+			Lamps.mark(node, Lamps.LIVING)
 		actors.append(a)
 		_stays_felled(a)
 	if not Stats.may_read():
@@ -2284,7 +2287,7 @@ static func _made_of(made, glb: PackedByteArray) -> Node:
 	var state := GLTFState.new()
 	if glb.is_empty() or doc.append_from_buffer(glb, "", state) != OK:
 		return null
-	return doc.generate_scene(state)
+	return preload("res://viewer/worn_effects.gd").sign(doc.generate_scene(state))
 
 
 # `kind`: the actor whose skeleton the piece may hang on (one_skeleton.gd); "": the piece keeps its own, which is given back.

@@ -200,7 +200,7 @@ bool is_gradient_light(const std::string &shader);
 // not in it is plain grey. The model is rotated from the game's Z-up to glTF's Y-up at the root.
 // `clips` become glTF animations on the skeleton's bone nodes (skinned models only).
 Bytes export_glb(const Appearance &a, const std::vector<Mesh> &meshes, const std::map<int32_t, DrawMaterial> &materials,
-				 const std::vector<Clip> &clips = {});
+				 const std::vector<Clip> &clips = {}, size_t look = 0);
 
 // The glTF node name of skeleton bone `i` ("bone_<i>_<hash>"); Godot keeps it as the bone name.
 std::string bone_name(const Bone &b, size_t i);

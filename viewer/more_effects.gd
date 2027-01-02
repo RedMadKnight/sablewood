@@ -22,6 +22,8 @@ const Shakes = preload("res://viewer/shakes.gd")
 const Forces = preload("res://viewer/forces.gd")
 const Observers = preload("res://viewer/observers.gd")
 const BodyEvents = preload("res://viewer/body_events.gd")
+const Lights = preload("res://viewer/effect_lights.gd")
+const Cloth = preload("res://viewer/cloth_modifier.gd")
 const WEAPON_POINTS := "weapon_points"
 const BLADE := [439492682, 1909880016, 13337820]      # hp_bladebase, hp_bladecenter, hp_bladetip
 const OBJECTS := {38: "shake", 68: "rumble", 17: "force"}      # the groups an Add- or SpawnObject may name that are played here
@@ -36,22 +38,29 @@ static func of_event(ev: Dictionary) -> Dictionary:
 			var e := Ropes.of_event(ev)
 			return {} if e.is_empty() else e.merged({"kind": "rope", "id": e.rope})
 		"TriggerEventAddObject", "TriggerEventSpawnObject":
+			var lit := Lights.of_event(ev)
+			if not lit.is_empty():
+				return _object(ev).merged(lit, true).merged({"kind": "light"})
 			var what = ev.get("snoname")
 			if what is Dictionary and OBJECTS.has(int(what.get("group", 0) if what.get("group") != null else 0)) and Curves.sno(what) > 0:
-				var by := Curves.pair({"s": ev.get("vecScalar")}, "s", 1.0)
-				var links = ev.get("tHardpointLinks")
-				var info = links[0].get("tInfo") if links is Array and not (links as Array).is_empty() and links[0] is Dictionary else null
-				return {"kind": OBJECTS[int(what.group)], "id": Curves.sno(what), "strong": by.x, "far": by.y, "seconds": float(ev.get("tDuration", 0.0)),
-					"hash": int(info.get("dwHash", 0)) if info is Dictionary else 0,
-					"stays": int(ev.get("fDoNotParent", 0)) != 0 or String(ev.__type) == "TriggerEventSpawnObject"}
+				return _object(ev).merged({"kind": OBJECTS[int(what.group)], "id": Curves.sno(what)})
 		"TriggerEventCameraTransitionToObserver":
 			return Observers.of_event(ev)
 	return BodyEvents.of_event(ev)
 
 
+# What all such objects have of their event.
+static func _object(ev: Dictionary) -> Dictionary:
+	var by := Curves.pair({"s": ev.get("vecScalar")}, "s", 1.0)
+	var links = ev.get("tHardpointLinks")
+	var info = links[0].get("tInfo") if links is Array and not (links as Array).is_empty() and links[0] is Dictionary else null
+	return {"strong": by.x, "far": by.y, "seconds": float(ev.get("tDuration", 0.0)), "hash": int(info.get("dwHash", 0)) if info is Dictionary else 0,
+		"stays": int(ev.get("fDoNotParent", 0)) != 0 or String(ev.__type) == "TriggerEventSpawnObject"}
+
+
 ## The name what `read` gives is kept under.
 static func key(m: Dictionary) -> String:
-	return "%s%d" % [m.kind, int(m.id)]
+	return "%s%d" % [m.kind, int(m.id)] + ("_%d" % hash(m.own) if m.has("own") and not (m.own as Dictionary).is_empty() else "")
 
 
 ## `appearance`: the body's, for a look.
@@ -63,14 +72,19 @@ static func read(st, m: Dictionary, appearance := 0) -> Dictionary:
 			return Ropes.read(st, int(m.id))
 		"shake", "rumble":
 			return Shakes.read(st, int(m.id))
+		"light":
+			return Lights.read(st, m)
 		"force":
 			return Forces.read(st, int(m.id))
 		"look":
 			return BodyEvents.read_look(st, m, appearance)
 		"camera":
 			return Observers.read(st, int(m.id)) if int(m.id) > 0 else {"nothing": true}
-		"fade", "screen", "end":
+		"fade", "screen", "end", "relax":
 			return {"nothing": true}
+		"cloth":
+			var terms := Cloth.tuning_of(Curves.record(st, int(m.id))) if int(m.id) > 0 else {}
+			return {"tuning": terms} if not terms.is_empty() else {"nothing": true} if int(m.id) <= 0 else {}
 	return {}
 
 
@@ -87,17 +101,21 @@ static func begin(parent: Node, d: Dictionary, m: Dictionary, place: Callable, p
 			return Trails.begin(parent, d, m, func(): return _all(place, points, offset), floor_at, scale_by)
 		"rope":
 			return Ropes.begin(parent, d, m, func(): return _ends(m.ends, place, target, find, point), scale_by)
-		"shake", "rumble", "force":
+		"shake", "rumble", "force", "light":
 			var at := [_all(place, [int(m.hash) if int(m.hash) != 0 else point], offset)]
 			var where := func():
 				if not m.stays:
 					at[0] = _all(place, [int(m.hash) if int(m.hash) != 0 else point], offset)
 				return at[0]
+			if m.kind == "light":
+				return Lights.begin(parent, d, m, where, scale_by)
 			return Forces.begin(parent, d, m, where) if m.kind == "force" else Shakes.begin(parent, d, m, where)
 		"camera":
 			return Observers.begin(parent, m, d)
 		"fade", "screen":
 			return BodyEvents.begin(parent, m, body)
+		"cloth", "relax":
+			BodyEvents.to_cloth(body, m, d)      # (nothing stays of it that could end)
 		"look":
 			if body != null and m.cancel:
 				BodyEvents.take_off(body)

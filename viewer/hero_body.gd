@@ -5,6 +5,7 @@ extends RefCounted
 
 const PoseFollowerScript = preload("res://viewer/pose_follower.gd")
 const ClothModifierScript = preload("res://viewer/cloth_modifier.gd")
+const WornEffects = preload("res://viewer/worn_effects.gd")
 
 static var _cloth_cache := {}   # appearance -> load_cloth's entry
 static var _cloth_lock := Mutex.new()
@@ -22,7 +23,9 @@ static func load_glbs(storage, parts: Array, lod := 0) -> Array:
 # first look's), as [piece, tClothTuning]; the small ones (a 4-particle body capsule) left out.
 # Put in `info.cloth_parts` for assemble(), which runs them on each part's own skeleton: without
 # them a coat's cloth bones keep their rest pose and the cloth stays stiff.
-static func load_cloth(storage, parts: Array) -> Array:
+# `how`: FINE for a figure held up to the eye, or the kind of the mount ridden (mounts.gd MOUNT_TYPES): the look's terms for it.
+const FINE := -2
+static func load_cloth(storage, parts: Array, how := -1) -> Array:
 	var out := []
 	for p in parts:
 		var app := int(p.appearance)
@@ -34,8 +37,30 @@ static func load_cloth(storage, parts: Array) -> Array:
 			_cloth_lock.lock()
 			_cloth_cache[app] = hit
 			_cloth_lock.unlock()
-		out.append(hit)
+		out.append(hit if how == -1 else (hit as Array).map(func(pc): return worn_as(pc, how)))
 	return out
+
+
+# A10e: ptSOAs[].arMountedClothOverrides has a place for each kind of mount (HYPOTHESIS: in the order of MOUNT_TYPES, by the names of the
+# terms in it: "horse", "cat", "chimera"; the fourth is of a kind we have not); snoHighQualityClothOverride. Without one: its own.
+static func worn_as(pc: Array, how: int) -> Array:
+	var other = pc[0].get("fine") if how == FINE else (pc[0].get("mounted", {}) as Dictionary).get(how)
+	return [pc[0], other] if other is Dictionary and not (other as Dictionary).is_empty() else pc
+
+
+static var _terms_read := {}        # ClothDefinition -> its terms (under _cloth_lock)
+static func terms_of(storage, sno: int) -> Dictionary:
+	if sno <= 0:
+		return {}
+	_cloth_lock.lock()
+	var had = _terms_read.get(sno)
+	_cloth_lock.unlock()
+	if had == null:
+		had = ClothModifierScript.tuning_of(JSON.parse_string(storage.record_json(sno)))
+		_cloth_lock.lock()
+		_terms_read[sno] = had
+		_cloth_lock.unlock()
+	return had
 
 
 static func cloth_of(storage, minfo: Dictionary) -> Array:
@@ -48,8 +73,24 @@ static func cloth_of(storage, minfo: Dictionary) -> Array:
 		var tuning := {}
 		var tunings: PackedInt32Array = c.tuning
 		if tunings.size() > 0 and tunings[0] > 0:
-			var rec = JSON.parse_string(storage.record_json(tunings[0]))
-			tuning = ClothModifierScript.tuning_of(rec)
+			tuning = terms_of(storage, tunings[0])
+		# A10e: the look's other terms, in place of their records' numbers
+		if c.get("fine") is int:
+			c["fine"] = terms_of(storage, c.fine)
+		if c.get("mounted") is PackedInt32Array:
+			var by := {}
+			for i in (c.mounted as PackedInt32Array).size():
+				if c.mounted[i] > 0:
+					by[i] = terms_of(storage, c.mounted[i])
+			c["mounted"] = by
+		if c.get("by_clip") is Array:
+			var by := {}
+			for o in c.by_clip:
+				var one := {"tuning": terms_of(storage, int(o.cloth)), "blend": float(o.blend)}
+				if not one.tuning.is_empty():
+					for clip in o.clips:
+						by[int(clip)] = one
+			c["by_clip"] = by
 		out.append([c, tuning])
 	return out
 
@@ -60,7 +101,7 @@ static func scene_of(glb: PackedByteArray) -> Node3D:
 	var state := GLTFState.new()
 	if doc.append_from_buffer(glb, "", state) != OK:
 		return null
-	return doc.generate_scene(state) as Node3D
+	return WornEffects.sign(doc.generate_scene(state)) as Node3D
 
 
 # On the main thread: one Node3D holding the base model and the parts that follow it. `info`:

@@ -37,6 +37,8 @@ Measured over 800 scenes (`swprobe scenes <defs> 800`):
 
 **W2c. A size of its own.** An actor's `tScaleRange` multiplies what its marker says (17_actor_marker_fields.md F2).
 
+**W2d. The look of the tile's own set.** `globals.arLookVariants` names the sets a dungeon is built of (Cave_Ice 0, ProtoDun_Keep 1 ... Zak_Dark 29). The appearance of a tile's scene says which it is (`dwLookVariant`, 1,598 appearances); a thing's `arLookVariantMap` (11,459) gives for that number a look in place of another, and a decal's material another material (`arDecalLookVariantMap`, 321). So one bone pile is frozen in the ice cave and sandy in the desert's. Rule `world.look_variants`; in 60 tiles, 37 of them with a set, 12,409 of 91,404 things change; the tiles load in 11.2 s in place of 10.9. Not done: the same in height fields (`arLookVariantMaterialMap`). Check: `check_look_variants.gd`.
+
 ## W3. Markers
 
 `tMarkerSet[]` holds markers: `eType`, a `PRTransform`, `vecScale`, `snoname` (group and SNO) and polymorphic `ptBase` data. In the 800 scenes, 180,100 markers name an SNO, among them:
@@ -667,7 +669,7 @@ All the marker sets together (69,437; `swprobe lights` writes every record whole
 - **With the bit, the time of day** from midnight. By reading: 92 % of the lights placed from definitions named `..._TimeOfDay` have it, and the values change at 0.25 and 0.75. 10,460 lights change their intensity so. 6,351 of these curves end by noon and are read backwards in the afternoon, as the weathers' are; the other 4,109 say the whole day, and 4,019 of them end at the value they began with. The definition 1643429 (750 at 0.222, 14000 at 0.265) is a dawn, not a flicker, though its `nSystemDuration` is 10.
 - **Without it, a share of `nSystemDuration` seconds**, going round from `tLoopPointStart` to `tLoopPointEnd` of the curve's header (2,838 lights; mostly 2, 3, 4, 10 and 19 s).
 
-`SwStorage` gives a light that changes its `intensities`, `colors` with `color_times`, `period`, `loop` and `by_day`; the first keys stay in `intensity` and `color`. Curves of the radius (175) are not played.
+`SwStorage` gives a light that changes its `intensities`, `colors` with `color_times`, `period`, `loop` and `by_day`; the first keys stay in `intensity` and `color`. Curves of the radius (175) are played too (`radii`).
 
 **W7e. The wind.** `pathWind`, in the weather's parameters with and without rain, is a velocity (m/s, HYPOTHESIS): mostly 0 to 12 along an axis, some with a least and a most. The weather's particles go by it (`flWindFactor` of the particle), and so do the cloths (`flWindFactor` of the cloth): a cloth that loses k of its speed a second in still air is pulled by k times the wind. Rules `cloth.air`, `cloth.wind` (OURS). `vCloudWind`, `flWindIntensityScale` and `bOverrideGlobalWind` stand among the volumetric clouds' settings and are the clouds' alone. Plants do not sway yet. Check: `viewer/checks/check_cloth_wind.gd`.
 
@@ -683,7 +685,9 @@ A frame works out only the lights that go round and stand near the camera, at mo
 
 **W7g. Long lights.** A light of `eType` 3 is a line of `pathWidth` metres along its X axis (HYPOTHESIS: of 146 that have a neighbour in a row, 70 have it along X, 48 along Y, 28 along Z). Godot has no such lamp: OURS, a row of up to `lights.capsule_parts` point lights that share its strength.
 
-Read, not used: `dwFlags` bit 0 (shadows, 32,041), `tMatTexProjected` (a projected picture, 30,618), `fUseLightSNOData` (282 markers whose own data differs from their definition's), `eAffectsGeometry` 1-5 (some surfaces only: which, is not known), `eLightGroup`, `dwAffectsFlags`, and `pathSunIntensityFactor` (0 in all but 101).
+**W7h. The rest of a light.** `unk_56127ed`: HYPOTHESIS, 1 by day alone (3,310 of 72,178 placed) and 2 by night (4,117): rule `lights.hours`. `fUseLightSNOData` (282): the definition's data in place of the marker's. `eAffectsGeometry`: HYPOTHESIS by the names, 1 heroes, 2 monsters and people, 3 and 5 what is round them (`Lamps.lit_by`, rule `lights.by_kind`; layers, no cost). Lights on moving things, and those of effect groups and of cutscenes, play their curves as well (`viewer/effect_lights.gd`, docs/14 E12; the pictures films throw by `tMatTexProjected`, rule `cutscene.light_pictures`).
+
+Read, not used: `dwFlags` bit 0 (shadows, 32,041) and `tMatTexProjected` of placed lights (30,618; the engine throws a picture only with a shadow): too dear for the many lamps of a place; `eAffectsGeometry` 4, `eLightGroup`, `dwAffectsFlags`, `eMobility`, `unk_383f1ce`, `unk_114300f` (5 on fires, 3 on lanterns), `unk_7f495e`, `unk_6b1c15`: not known; `pathSunIntensityFactor` (0 in all but 101).
 
 ## W8. Effects
 

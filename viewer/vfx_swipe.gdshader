@@ -20,6 +20,7 @@ uniform sampler2D bend_b : filter_linear_mipmap, repeat_enable;
 uniform sampler2D depth_texture : hint_depth_texture, filter_nearest, repeat_disable;
 // in the order of swipes.gd SLOTS: shape, runs, over, noise, dissolve, bend_a, bend_b, picture
 uniform vec4 lay[8];            // u scale, v scale, u speed, v speed (a second)
+uniform vec4 begin[8];          // where it begins along u, v (flUTransInitial, flVTransInitial); its turning, radians a second (unk_e5b0c7f)
 uniform vec4 turn[8];           // cos, sin of its turn; 1: it begins anywhere along u, along v
 uniform vec4 ends = vec4(0.0);  // 1: the shape ends at its edges (x along u, y along v), the one that runs (z, w)
 uniform bool along = true;      // the colour lies on a gradient; else it is a picture
@@ -53,7 +54,12 @@ vec2 at(int k, vec2 uv, float u, float pick) {
 	vec4 off = row(k, u);
 	vec2 one = fract(vec2(pick * 7.13, pick * 3.71) + float(k) * vec2(0.37, 0.61));
 	vec2 p = mat2(vec2(turn[k].x, turn[k].y), vec2(-turn[k].y, turn[k].x)) * (uv - 0.5) + 0.5;
-	return p * lay[k].xy + mix(off.xy, off.zw, one) + lay[k].zw * (own.y > 0.0 ? own.x : TIME) + turn[k].zw * one;
+	float now = own.y > 0.0 ? own.x : TIME;
+	if (begin[k].z != 0.0) {
+		float a = begin[k].z * now;
+		p = mat2(vec2(cos(a), sin(a)), vec2(-sin(a), cos(a))) * (p - 0.5) + 0.5;
+	}
+	return p * lay[k].xy + begin[k].xy + mix(off.xy, off.zw, one) + lay[k].zw * now + turn[k].zw * one;
 }
 
 vec2 ended(vec2 p, vec2 yes, ivec2 size) {

@@ -13,6 +13,7 @@ uniform sampler2D bumps : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform bool has_bumps = false;
 uniform sampler2D noise : filter_linear_mipmap, repeat_enable, hint_default_white;
 uniform vec4 noise_xf = vec4(1.0, 1.0, 0.0, 0.0);   // u scale, v scale, u speed, v speed
+uniform vec4 noise_from = vec4(0.0);
 uniform vec4 ghost_color = vec4(0.6, 0.8, 0.9, 1.0);
 uniform vec4 low = vec4(0.4, 0.6, 0.7, 1.0);
 uniform vec4 high = vec4(0.2, 0.3, 0.4, 1.0);
@@ -24,6 +25,16 @@ uniform float glow = 1.0;
 uniform float light_gain = 1.0;                     // ours (rule effects.ghost_light)
 uniform float most = 0.6;                            // ours (rule effects.ghost_alpha)
 
+// A9y: a picture's place: turned about its middle by from.z (radians) and from.w more each second (aRotationInitial, unk_e5b0c7f),
+// then its scale, where it begins (flUTransInitial, flVTransInitial) and its run.
+vec2 put(vec2 uv, vec4 xf, vec4 from, float t) {
+	if (from.z != 0.0 || from.w != 0.0) {
+		float a = from.z + from.w * t;
+		uv = mat2(vec2(cos(a), sin(a)), vec2(-sin(a), cos(a))) * (uv - 0.5) + 0.5;
+	}
+	return uv * xf.xy + from.xy + xf.zw * t;
+}
+
 void fragment() {
 	if (has_bumps) {
 		NORMAL_MAP = texture(bumps, UV).rgb;
@@ -31,7 +42,7 @@ void fragment() {
 	float rim = 1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
 	float light = has_picture ? dot(texture(picture, UV).rgb, vec3(0.2126, 0.7152, 0.0722)) : middle;
 	float t = clamp(light / max(2.0 * middle, 0.01), 0.0, 1.0);
-	float n = texture(noise, UV * noise_xf.xy + noise_xf.zw * TIME).r;
+	float n = texture(noise, put(UV, noise_xf, noise_from, TIME)).r;
 	ALBEDO = mix(high.rgb, low.rgb, t) * light * light_gain + ghost_color.rgb * pow(rim, glow_power) * glow;
 	ALPHA = clamp(pow(rim, alpha_power) * alpha_scalar * mix(0.5, 1.0, n), 0.0, 1.0) * most;
 }

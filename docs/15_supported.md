@@ -10,12 +10,12 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Mods: files and patches laid over the game's | works | a patch cannot yet add elements to a list |
 | Menu, class choice, the look of a new hero, options, key and pad bindings | works | |
 | Saving and loading, on this machine | works | no save on closing during a cutscene |
-| World streamed round the hero: terrain, water, props, lights, weather, day and night | partly | some skies, reflection probes, volumes of weather, flat screens of fog; fog in volumes is drawn by our own measure |
+| World streamed round the hero: terrain, water, props, lights, weather, day and night; lanterns and signs that sway; trees and bushes that sound | partly | trees and grass stand still in the wind; some skies, reflection probes, volumes of weather, flat screens of fog; fog in volumes is drawn by our own measure |
 | Dungeons put together from their tiles, and worlds that are one plan laid by hand (the ship to Skovos) | works | some places have no way through; three hand-laid plans (the council's room, the Caverns of the Drowned, the forest of BIA) are still laid as dungeons |
 | A land's two states, during the campaign and after it | works | |
 | Small groups: physics, surfaces, conditions, looks of special monsters | partly | see 16_small_groups.md |
 | Quests: phases, events, markers, led persons, doors, rewards | partly | see "Quests played through" below |
-| Cutscenes in the engine, and films with their sound | partly | some actors, cloths and effects of them; the sound of four films is not stored |
+| Cutscenes in the engine, with their cloths and moving lights, and films with their sound | partly | some actors and effects of them; the sound of four films is not stored |
 | Side quests: when one may be taken, by what, the giver's sign, tracking, giving up, the journal | partly | one goes on at a time; an offer by a message of the server's (event 36); 101 that only the server's script begins; the journal not yet seen in a window |
 | Strongholds: taken by playing their quest, their people and roads afterwards | partly | 4 of 22 played to their end by the bot; the others not tried |
 | Talks: voices, gestures, choices, lines said on the way | partly | lips do not move; the ear's place is a guess |
@@ -46,9 +46,11 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Tutorials, achievements, lore, titles, emblems, renown, collections, action wheel | works | challenges of seasons |
 | Particles | partly | simulations kept in files of their own; attractors, noise and wind of particles that are models |
 | Trails, ropes, shakes of the camera, fades, forces | works | |
+| Lights of effects | works | no shadows; not yet looked at in a window |
+| Effects that armour, weapons, mounts and monsters wear by their look | partly | not in the wardrobe and on the inventory's doll; not yet looked at in a window |
 | Cameras of places, talks and film ends | partly | not yet looked at in a window; 11 baked layers, bosses' powers and the views |
 | Who holds whom up: bodies, things and missiles by their own flags | works | |
-| Surfaces: glass, gems, liquids, lights by day and night | partly | lava that is only a shader, 681 materials whose shader is not read |
+| Surfaces: glass, gems, liquids, lights by day and night, the look of a dungeon's own set | partly | fur; lava that is only a shader, 681 materials whose shader is not read |
 | Footsteps: sound, prints, dust | works | grass is not trodden down |
 | Sound and music of places, fights, things and talks | partly | sounds behind walls |
 | Crowds | partly | in cutscenes; not yet looked at in a window |

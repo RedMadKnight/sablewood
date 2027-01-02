@@ -231,6 +231,9 @@ PackedByteArray SwStorage::read(const String &path) {
 	return out;
 }
 
+// W2d: whether a tile's look variant counts for the scenes read from here on.
+void SwStorage::set_look_variants(bool on) { sw::game::look_variants.on = on; }
+
 // Which labelled layers the scenes read from here on carry (sw::game::LayerLabels): `on` false
 // reads every layer. The scenes kept are let go, so the next read follows the new choice.
 // `variants`: {a scene's variant (scene.h scene_variant): the labels on in it besides}.
@@ -978,8 +981,28 @@ Dictionary SwStorage::model_info(int id) {
 					for (auto &so : ch.lods[li].sub_objects)
 						if (so.cloth == int32_t(ci)) {
 							lod_of = int64_t(li);
+							e["piece"] = int64_t(so.hash);   // what ChangeClothParameters.szSubObjectName names
 							if (so.material >= 0 && size_t(so.material) < a.materials.size())
-								for (auto &lk : a.materials[size_t(so.material)].looks) tunings.push_back(lk.cloth);
+								for (auto &lk : a.materials[size_t(so.material)].looks) {
+									tunings.push_back(lk.cloth);
+									if (tunings.size() > 1) continue;
+									// A10e: the other terms of its first look
+									if (lk.cloth_fine > 0) e["fine"] = lk.cloth_fine;
+									if (!lk.cloth_mounted.empty()) {
+										PackedInt32Array ms;
+										for (int32_t x : lk.cloth_mounted) ms.push_back(x);
+										e["mounted"] = ms;
+									}
+									Array by;
+									for (auto &cc : lk.cloth_clips) {
+										Dictionary o;
+										PackedInt32Array clips;
+										for (int32_t x : cc.clips) clips.push_back(x);
+										o["clips"] = clips, o["cloth"] = cc.cloth, o["blend"] = cc.blend;
+										by.push_back(o);
+									}
+									if (!by.is_empty()) e["by_clip"] = by;
+								}
 						}
 			e["lod"] = lod_of;
 			e["tuning"] = tunings;
@@ -1298,6 +1321,7 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 		d["nested"] = int64_t(sc.nested);
 		d["actors"] = int64_t(sc.actors_placed);
 		d["looks_over"] = int64_t(sc.looks_over);   // W2b
+		d["looks_varied"] = int64_t(sc.looks_varied);   // W2d
 		d["sized"] = int64_t(sc.sized);   // W2c
 		Array bounds;
 		bounds.push_back(Vector3(sc.bounds_center[0], sc.bounds_center[1], sc.bounds_center[2]));
@@ -1494,7 +1518,14 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 			e["bias"] = l.bias;
 			e["affects"] = l.affects;
 			if (l.fog != 1) e["fog"] = l.fog;
-			if (!l.intensities.empty() || !l.colors.empty()) {   // W7b: only of a light that changes
+			if (l.hours) e["hours"] = l.hours;   // W7h
+			if (l.of_thing) e["of_thing"] = true;
+			if (!l.radii.empty()) {
+				PackedVector2Array rs;
+				for (auto &k : l.radii) rs.push_back(Vector2(k[0], k[1]));
+				e["radii"] = rs;
+			}
+			if (!l.intensities.empty() || !l.colors.empty() || !l.radii.empty()) {   // W7b: only of a light that changes
 				e["by_day"] = l.by_day;
 				e["period"] = l.period;
 				e["loop"] = Vector2(l.loop[0], l.loop[1]);
@@ -3763,6 +3794,7 @@ Dictionary SwStorage::animation_clip(int id, int appearance, int permutation) {
 		auto anim = sw::game::load_animation(*s, *defs_, id);
 		auto clip = sw::game::make_clip(anim, size_t(std::max(0, permutation)), app);
 		d["name"] = S(clip.name);
+		d["sno"] = id;
 		d["fps"] = clip.fps;
 		d["loop"] = clip.loop;
 		d["blend"] = clip.blend;
@@ -4182,6 +4214,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_column", "at", "below", "above"), &SwStorage::nav_column);
 	ClassDB::bind_method(D_METHOD("memory", "parts"), &SwStorage::memory, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("set_server_lays", "text", "another"), &SwStorage::set_server_lays, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("set_look_variants", "on"), &SwStorage::set_look_variants);
 	ClassDB::bind_method(D_METHOD("set_layer_labels", "on", "labels", "variants", "extra"), &SwStorage::set_layer_labels, DEFVAL(Dictionary()), DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("worker_reads", "on"), &SwStorage::worker_reads);
 	ClassDB::bind_method(D_METHOD("foreign_reads"), &SwStorage::foreign_reads);

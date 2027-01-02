@@ -91,7 +91,7 @@ Counted over all 35,471 effect groups (group 14); events / groups. Played before
 | DeleteObject, OutroObject | 612 / 510, 325 / 235 | `state_looks.gd` and `igc_player.gd`, by their `dwID` |
 | SetRTCDebugText | 908 | the makers' notes, not for the player |
 | SetWeaponVisibility | 469 / 376 | not: 324 are in cutscenes, whose actors' weapons are not kept apart |
-| ChangeClothParameters, RelaxCloth | 367, 237 | not yet: they change the cloth's terms, which are played since (docs/07 A10d) |
+| ChangeClothParameters, RelaxCloth | 367, 237 | `body_events.gd`, `igc_player.gd` (docs/07 A10e) |
 | DetachObject | 251 / 117 | not: it frees a model with physics; ours follow their hardpoint |
 | ChangeShaderMapOverride, ..Duration | 168, 154 | not: what the numbers mean is known (docs/07 A9ai), how those shaders look is not |
 | HitFlashDuration | 149 | `state_looks.gd`, as a HitFlash (E11) |
@@ -313,3 +313,9 @@ Lightning and thunder: E12. Not used yet: `arRainSounds` (the sound of rain on r
 The surface under a foot is the scene appearance's `ptSurfaceGrid`. A dungeon's tile says `flGridSize` 96 though it is 32 m wide, so several tiles hold a point by it: the one whose grid covers the point is meant (`area_sound.gd locate`).
 
 Prints are marks (`eType` 6) of the shaders `DEPRECATED_decal_AO_NormalOnly` (normals in slot 3, shape 12, shade 81; the snow's have three frames, the first is used) and `decal_particle_footStep_residual` (normals 3, shape 14, painted in the particle's colour). `ground_mark.gd` lays them as decals that bend the light; how much the shade darkens is ours. The toes are at the top of the pictures. `eType` 7 (`vfx_decal_clutterCut_...`, under steps in dry grass and under fallen things) is no picture: HYPOTHESIS, it lays the grass down; not drawn, and the grass does not bend yet.
+
+## E12. The lights an effect brings
+
+`viewer/effect_lights.gd`: an event that adds or spawns a LightDefinition (group 23), or has the light in itself (`ptLightInstanceData`). Its curves of strength, colour, radius, cone and fall go over `nSystemDuration` seconds; `tFlickerAmount` and `flDanceRadius` as a placed light's (docs/09 W7f); `flOutroDuration` is how long it takes to go out. HYPOTHESIS: one whose strength ends at nothing is a flash (2,498 of 3,889 definitions, blows and bursts) and is over by itself, the others shine as long as what brought them; `dwFlags` does not tell the two apart. `dwMaxInstances` (436): no more of it at once; `nPriority` (20): which one goes when there are too many.
+
+OURS: 12 at once (`lights.effects_most`). Cost: 25 microseconds a light a frame. No shadows, and so no projected pictures. Check: `check_effect_lights.gd`.

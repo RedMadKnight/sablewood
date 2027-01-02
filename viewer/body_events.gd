@@ -7,6 +7,13 @@
 #       szLookName; snoAppearance (none in more than half: any); fAffectOwner 1 the body, else dwActorID;
 #   TriggerEventDeleteObject (612), TriggerEventOutroObject (325): dwID, the number an effect was begun with (its event's dwID): away at
 #       once, or out by its own outro. Two of three name one their own group does not begin: it is any on the same body.
+#   TriggerEventChangeClothParameters (367): the cloth piece szSubObjectName (SubObject.dwSubObjectHash; 0: every one) of the body, or of the
+#       object dwActorID without fPlayOnOwner, goes in flBlendTime over to the terms of snoNewClothParameters, with the numbers of
+#       paramsOverride whose fOverride.. is 1 in their place; without a record it has its own terms back;
+#   TriggerEventRelaxCloth (237, all but 8 in cutscenes, at a cut): unk_54489ef (20 to 300).
+# HYPOTHESIS: paramsOverride.unk_7a4300b is the fOverride.. of flBlendHertz (it is 1 where that is not 0), unk_a16bcb3 keeps the terms the
+#   piece has, for the overrides alone (1 in 22, next to all of them without a record); unk_54489ef is a number of steps, so that the cloth
+#   hangs from its new pose before the picture is seen.
 # HYPOTHESIS: what has faded stays so until a fade the other way; a look for a time goes back by itself; a look without snoAppearance is
 #   looked for in the body's own appearance and left out where that has none of the name.
 # OURS: a fade begun with "back" (state_looks.gd: a monster's own powers, rule effects.fades_end) is undone when what it belongs to ends:
@@ -49,7 +56,47 @@ static func of_event(ev: Dictionary) -> Dictionary:
 				"seconds": seconds if type == "TriggerEventChangeLookDuration" else 0.0}
 		"TriggerEventDeleteObject", "TriggerEventOutroObject":
 			return {"kind": "end", "id": int(ev.get("dwID", 0)), "at_once": type == "TriggerEventDeleteObject"}
+		"TriggerEventChangeClothParameters":
+			var p = ev.get("paramsOverride")
+			p = p if p is Dictionary else {}
+			var over := {}
+			for k in OVERRIDES:
+				if int(p.get(k, 0)) != 0:
+					over[OVERRIDES[k]] = float(p.get(OVERRIDES[k], 0.0))
+			var id := maxi(Curves.sno(ev.get("snoNewClothParameters")), 0)
+			var keeps := id <= 0 and int(p.get("unk_a16bcb3", 0)) != 0
+			return {"kind": "cloth", "id": id, "piece": int(ev.get("szSubObjectName", 0)), "seconds": maxf(0.0, float(ev.get("flBlendTime", 0.0))),
+				"over": over if id > 0 or keeps else {}, "object": _object(ev)}
+		"TriggerEventRelaxCloth":
+			return {"kind": "relax", "id": 0, "steps": int(ev.get("unk_54489ef", 0)), "object": _object(ev)}
 	return {}
+
+
+const OVERRIDES := {"fOverrideActorTrackingFactor": "flActorTrackingFactor", "fOverrideAnimBlendFraction": "flAnimBlendFraction",
+	"fOverrideBoneTrackingFactor": "flBoneTrackingFactor", "unk_7a4300b": "flBlendHertz"}
+
+
+static func _object(ev: Dictionary) -> int:
+	return 0 if int(ev.get("fPlayOnOwner", 0)) != 0 else int(ev.get("dwActorID", 0))
+
+
+## The cloth pieces a body wears (cloth_modifier.gd).
+static func cloth_of(body: Node) -> Array:
+	return body.find_children("*", "SkeletonModifier3D", true, false).filter(func(m): return m.has_method("tell")) if body != null and is_instance_valid(body) else []
+
+
+## The cloth events; how many pieces they reached.
+static func to_cloth(body: Node, m: Dictionary, d: Dictionary) -> int:
+	var n := 0
+	for c in cloth_of(body):
+		if m.kind == "relax":
+			c.relax(int(m.steps))
+		elif int(m.piece) != 0 and int(m.piece) != int(c.cloth.get("piece", 0)):
+			continue
+		else:
+			c.tell(d.get("tuning"), float(m.seconds), m.over)
+		n += 1
+	return n
 
 
 ## The number of the look `hash` of an appearance's record, -1 without it.

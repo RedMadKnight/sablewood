@@ -1351,7 +1351,7 @@ func _load_next() -> void:
 				glbs.append(_glb_cache[gk])
 				pkeys.append(gk)
 			Game.storage.set_texture_max_size(0)
-			info["cloth_parts"] = HeroBody.load_cloth(Game.storage, parts)
+			info["cloth_parts"] = HeroBody.load_cloth(Game.storage, parts, HeroBody.FINE)
 			return [info, glbs, _clip_cache[actor], pkeys],
 			func(r):
 				loading = false

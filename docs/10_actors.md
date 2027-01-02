@@ -937,6 +937,12 @@ The check is `viewer/checks/check_devices.gd`.
   - Not used: `flRollingResistance` (the engine has none); flag 0x400000 with `unk_7b327fe` (a speed limit by one name, but 0.3 on the flails, whose bodies would sink like feathers); flag 0x40000, floating (our bodies know no water); `flAccelerationMax`, `flSpeedMax`, `tRandomAccelRange` and the rest of the flags, not understood. Check: `check_physics_terms.gd`.
 - **Those a monster calls** stand where one can walk back to the one who called them.
 
+## What hangs
+
+Lanterns, chimes, signs, chains and banners' ropes sway (`viewer/hanging.gd`). `ptPhysData[0].snoPhysics` names a PhysicsDefinition; HYPOTHESIS: its `dwFlags` 0x80000 means that physics holds the thing all the time and not only once it breaks (302 actors, every "..._Ambient" record among them). Its solids and joints are those of a falling body, and HYPOTHESIS: a solid of `flDensityFactor` 0, or one with no joint, is held fast. `flWindFactor` is its share of the wind, `flExplosionFactor` of a blast's push. They go as a cloth's points do.
+
+OURS (`world.sway_...`): the gusts, the loss of swing (the records' is mostly 0), the 8 nearest within 25 m. Cost: 55 to 80 microseconds a thing a frame, nothing without wind. Check: `check_hanging.gd`.
+
 ## Things in their hands
 
 A body's model has no weapon. The actor's `ptMsgTriggeredEvents` entry with `dwMsgKey` 1000 puts it out: a `TriggerEventAddObject` whose `snoname` is an actor (group 1), with the hardpoint in `tHardpointLinks[0]` (DJB2 of its name), a transform, `flScale` and the look in `tLookLink`. Of 4203 foes 1567 have one, 333 different things; most are at `hp_rightweapon` (1288 uses), `hp_leftweapon` (364) and `hp_leftshield` (81). The clips key those bones. A person who fights has his in `ptNPCData.ptLoadOuts` as items (`snoMainHand`, `snoOffHand`). The viewer (`combat.gd carried`, `ambient.gd _in_hand`) hangs them on the bone of the hardpoint; those with no hardpoint are left out. Some clips leave the bone lying: the shield of `skeleton_melee_shield_*` is at his arm in the blow, and on the ground in the clips he stands and walks with, which are the plain skeleton's. OURS (`held.gd`): such a thing is kept to the hand in all of them as the blow has it (`play.held_near`, `play.held_loose`). One who goes with the hero has his weapon in his hands in a fight alone, and stands then with `AnimKey_Neutral_Combat`.

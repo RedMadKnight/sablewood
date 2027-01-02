@@ -793,6 +793,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 			layouts[0]["hero"] = {"app": app, "clips": clips, "glbs": hero_glbs, "info": info}
 			# sound (area_sound.gd, step_sound.gd): what the records say, read here on the worker
 			layouts[0]["area_sound"] = AreaSound.read(Game.storage, layouts, -id if id < 0 else -1)
+			for li in layouts.size():
+				layouts[0].area_sound.chunks[li]["foliage"] = FoliageSound.read(Game.storage, layouts[li], Game.kept_var)
 			Game.prof("scene worker: hero's: the world's sounds", th)
 			th = Time.get_ticks_usec()
 			layouts[0]["devices"] = Devices.read(Game.storage, layouts, -id if id < 0 else -1)
@@ -1145,6 +1147,7 @@ func _is_used(act: int) -> bool:
 func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, amb: Dictionary, l: int, tex: int, no_cap := false) -> void:
 	if act <= 0 or amb.has(act) or known.has(act):
 		return
+	_hangs(act)
 	var tp := Time.get_ticks_usec()
 	_know(fight, act)
 	Game.prof("scene worker: actors': their fight", tp)
@@ -1387,6 +1390,16 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 			e["near"] = near
 
 
+# Worker: whether it is a thing that hangs and sways (hanging.gd), and its cloth.
+func _hangs(act: int) -> void:
+	if not Rules.flag("world.sway", true) or not Hanging.of(act).is_empty():
+		return
+	var d: Dictionary = (_actor_kept("hangs_%d" % act, func(): return {"is": Hanging.read(Game.storage, act)}, "", ["hanging", "ragdoll"]) as Dictionary).is
+	if not d.is_empty():
+		_cloth_ahead([int(d.appearance)])
+	Hanging.know(act, d)
+
+
 # Worker: a gizmo with no clips read (past AMBIENT_MAX, or it has none) whose record stands in the
 # way as the walk grid's blockers do (docs/09 W6r: ptCollData eNavBehavior 1, a cylinder or a box;
 # those of eType 4 and 5 are in the grid): its body alone (bodies.gd), so that it is not walked through
@@ -1570,7 +1583,7 @@ func _model_scene(glb: PackedByteArray, snow := true, key := "") -> Node3D:
 		return null
 	Game.prof("scene worker: models parsed", tp)
 	tp = Time.get_ticks_usec()
-	var scene := doc.generate_scene(state) as Node3D
+	var scene := WornEffects.sign(doc.generate_scene(state)) as Node3D
 	Game.prof("scene worker: models' nodes made", tp)
 	if scene == null:
 		return null
@@ -1642,7 +1655,7 @@ func _packed(glb: PackedByteArray) -> PackedScene:
 	var state := GLTFState.new()
 	if glb.is_empty() or doc.append_from_buffer(glb, "", state) != OK:
 		return null
-	var scene := doc.generate_scene(state)
+	var scene := WornEffects.sign(doc.generate_scene(state))
 	if scene == null:
 		return null
 	Game.share_textures(scene)
@@ -2235,6 +2248,7 @@ func _make_hero(node: Node3D, clips: Dictionary, box: AABB, p_up: Transform3D) -
 	hero = HeroScript.new()
 	world.add_child(hero)
 	hero.setup(Game.storage, node, clips, f, camera, p_up)
+	Lamps.mark(node, Lamps.HEROES)
 	if not _hero_fall.is_empty():
 		hero.set_meta("fall", _hero_fall)   # combat.gd _hero_falls: his body goes to physics
 	Shakes.hero_at = func() -> Vector3: return hero.global_position if is_instance_valid(hero) and hero.is_inside_tree() else Vector3.INF
@@ -2575,7 +2589,7 @@ func _process(delta: float) -> void:
 	if combat != null and is_instance_valid(ambient):
 		rain.tick(self, delta)
 		step_looks.tick(Game, delta)
-		combat.steps_seen = step_looks.bodies()
+		combat.steps_seen = step_looks.bodies() + worn.bodies(world, hero, delta)
 	tf = Game.part("the walk and the fight", tf)
 	if hero != null and world != null:
 		_cut_tick(delta)
@@ -2850,6 +2864,8 @@ const Ragdoll = preload("res://viewer/ragdoll.gd")
 const AnimTree = preload("res://viewer/anim_tree.gd")      # how long its clips take to go over into one another
 const Bodies = preload("res://viewer/bodies.gd")
 const ActorFields = preload("res://viewer/actor_fields.gd")
+const Hanging = preload("res://viewer/hanging.gd")      # lanterns, chimes, banners: what hangs and sways
+var _hanging: Node = null
 var bodies: Node = null     # the things that only stand in the way (bodies.gd), looked through by the hero alone
 var _hero_fall := {}   # the hero's {ragdoll, physics, fx} when his death hands him to physics
 var _rag_read := {}   # appearance -> ragdoll.gd read(): the worker's, kept for the session
@@ -3654,6 +3670,9 @@ func spawn_particle(particle_sno: int, at: Vector3, into: Node3D) -> bool:
 # A foot came down (step_sound.gd the hero's, clip_sound.gd another's): what the ground shows of it.
 var rain := preload("res://viewer/rain.gd").new()      # the splashes about him, and whether the ground is wet
 var step_looks := preload("res://viewer/step_looks.gd").new()
+const WornEffects = preload("res://viewer/worn_effects.gd")
+const FoliageSound = preload("res://viewer/foliage_sound.gd")
+var worn := WornEffects.new()      # the effects of the looks worn about him
 func _stepped(node: Node3D, actor: int, side: int, surface: int) -> void:
 	if hero != null and is_instance_valid(hero) and is_instance_valid(ambient):
 		step_looks.step(self, ambient, node, actor, side, surface, (hero as Node3D).position)
@@ -3953,6 +3972,7 @@ func _particle_extra(d: Dictionary) -> Dictionary:
 		var mr = JSON.parse_string(Game.storage.record_json(int(d.material)))
 		if mr is Dictionary:
 			x.shader = String(mr.get("tUberMaterial", {}).get("snoShaderMap", {}).get("name", "")).to_lower()
+			x["order"] = IgcMat.order_of(mr)
 	d["extra"] = x
 	return x
 
@@ -4060,6 +4080,7 @@ func _sprite_material(d: Dictionary) -> StandardMaterial3D:
 	m.vertex_color_use_as_albedo = true
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	m.albedo_texture = ImageTexture.create_from_image(d.sprite)
+	m.render_priority = int(_particle_extra(d).get("order", 0))
 	# W8b: a flipbook (frame grid from the mask texture's ptFrame).
 	m.particles_anim_h_frames = maxi(int(d.get("frames_x", 1)), 1)
 	m.particles_anim_v_frames = maxi(int(d.get("frames_y", 1)), 1)
@@ -5506,6 +5527,9 @@ func _chunk_parts_rest(job: Dictionary) -> Array:
 		out.append(["area sound", func(_until):
 			part.call()
 			return true])
+	out.append(["area sound", func(_until):
+		sound[0].chunks[0]["foliage"] = FoliageSound.read(Game.storage, layout, Game.kept_var)
+		return true])
 	out.append(["devices", func(_until):
 		layout["devices"] = Devices.read(Game.storage, [layout], -1, job.get("devices_known", {}))
 		return true])
@@ -6014,6 +6038,12 @@ func _place_actor(layout: Dictionary, holder: Node3D, i: int, model: Node3D, st:
 	if layout.get("world_layers", false):
 		var o: Vector3 = holder.transform * node.position
 		_layer_stood.append({"node": node, "key": "%d:%d" % [layout.instances[i], layout.looks[i]], "layout": layout, "holder": holder, "i": i, "actor": act, "at": Vector2(o.x, o.y)})
+	if not Hanging.of(act).is_empty():
+		if _hanging == null or not is_instance_valid(_hanging):
+			_hanging = Hanging.new()
+			_hanging.middle_of = func(): return hero.global_position if hero != null and is_instance_valid(hero) and hero.is_inside_tree() else get_viewport().get_camera_3d().global_position
+			world.add_child(_hanging)
+		_hanging.add(node, act, not (_amb_clips.get(act, {}) as Dictionary).has("cloth"))
 	if _amb_clips.has(act):
 		var ac: Dictionary = _amb_clips[act]
 		if ac.has("body"):

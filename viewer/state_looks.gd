@@ -50,7 +50,7 @@
 #   the ends of its things (tCleanup) and a group that goes round (dwEffectFlags bit 3, tLoopDelay): effect_ends.gd;
 #   HitFlash's rgbaColorMul: the body's picture times that colour, as far as its alpha says, over nHitFlashMulDuration, by the same curve;
 #   eHitFlashAddFresnel, ..MulFresnel 0: the whole body alike, 1 and 2 (not told apart): mostly its edge. HitFlashDuration is a HitFlash.
-# NOT SHOWN: effects made of models and lights; an effect for vulnerability (globals name none).
+# NOT SHOWN: an effect for vulnerability (globals name none).
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
@@ -195,11 +195,12 @@ static func _read(st, view: Node, state: String, actor: int, on_hero: bool, tex:
 	var n := int(state.trim_prefix("cc").trim_prefix("dot"))
 	if not _of_actor.has(actor):
 		var points := {}
-		var app := int(st.actor_animations(actor).get("appearance", -1))
+		# (a number below -1 is that of a model alone: worn_effects.gd)
+		var app := int(st.actor_animations(actor).get("appearance", -1)) if actor >= -1 else -actor
 		if app > 0:
 			for h in st.model_info(app).get("hardpoints", []):
 				points[int(h.hash)] = h
-		var rec := ClipSound._record(st, actor)
+		var rec := ClipSound._record(st, actor) if actor > 0 else {}
 		_of_actor[actor] = {"appearance": app, "looks": {}, "topology": int(rec.get("eTopology", -1)), "variant": int(rec.get("eVariantType", -1)), "points": points,
 			"flash": float(rec.get("flHitFlashMultiplier", 1.0)), "flash_power": float(rec.get("flHitFlashPower", 1.0)), "hits": rec.ptEffectData[0] if rec.get("ptEffectData") is Array and not (rec.ptEffectData as Array).is_empty() and rec.ptEffectData[0] is Dictionary else {}}
 	var topology: int = _of_actor[actor].topology
@@ -991,7 +992,7 @@ func _begin(body: Dictionary, k: Dictionary, e: Dictionary, holders: Array) -> v
 		if view.area_sound != null and is_instance_valid(view.area_sound):
 			view.area_sound.take_streams(k.streams)
 		if view.clip_sound != null and is_instance_valid(view.clip_sound) and not view.clip_sound.muted:
-			view.clip_sound._play(int(e.sound), (body.node as Node3D).position, "a state on %d" % int(body.actor))
+			view.clip_sound._play(int(e.sound), _place(body, {}).origin, "a state on %d" % int(body.actor))
 	elif e.has("more") and e.more.kind == "end":
 		_end(holders, int(e.more.id), e.more.at_once)
 	elif e.has("more"):
@@ -1085,6 +1086,8 @@ func _begin_more(body: Dictionary, k: Dictionary, e: Dictionary, holders: Array)
 		return ambient.global_transform.affine_inverse() * (arm[0] as Node3D).global_transform * (arm[1] as Transform3D) if not arm.is_empty() and is_instance_valid(arm[0]) and (arm[0] as Node3D).is_inside_tree() else null
 	var d: Dictionary = k.get("looks", {}).get(int(m.id), {}) if m.kind == "look" else k.get("more", {}).get(MoreEffects.key(m), {})
 	var look: Node = ambient._made_of(d.get("made"), d.glb) if d.has("glb") and ambient.has_method("_made_of") else null
+	if m.kind == "light" and e.once:
+		m = m.merged({"once": true})
 	if m.kind == "fade" and k.get("group", false) and not k.get("stays", false):
 		m = m.merged({"back": Rules.flag("effects.fades_end", true)})
 	var made = MoreEffects.begin(ambient, d, m, place, int(e.point), e.xf, Callable(), maxf(0.01, (body.node as Node3D).scale.x) * float(e.scale), Callable(), Callable(), body.node, look)
@@ -1151,6 +1154,8 @@ func _room_for(particle: int, most: int) -> bool:
 # Where a hardpoint (k.points; {}: the body itself) of the body is, in ambient's frame.
 func _place(body: Dictionary, point: Dictionary) -> Transform3D:
 	var place: Transform3D = (body.node as Node3D).transform
+	if (body.node as Node3D).get_parent() != ambient and ambient.is_inside_tree() and (body.node as Node3D).is_inside_tree():
+		place = ambient.global_transform.affine_inverse() * (body.node as Node3D).global_transform      # (a part, a thing in a hand)
 	var skel = body.skel
 	if not point.is_empty() and String(point.bone) == "":
 		return place * Transform3D(Basis(point.rotation), point.position)

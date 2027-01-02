@@ -1256,7 +1256,7 @@ func _read_hero() -> Array:
 	var info: Dictionary = storage.actor_animations(actor)
 	var parts: Array = info.get("hero_parts", [])
 	var glbs := HeroBody.load_glbs(storage, parts)
-	info["cloth_parts"] = HeroBody.load_cloth(storage, parts)
+	info["cloth_parts"] = HeroBody.load_cloth(storage, parts, HeroBody.FINE)
 	var clip := {}
 	# the game's own wardrobe pose for what is held: its keys put the weapon bones in the hands
 	var wp: Dictionary = storage.wardrobe_pose(actor, int(gear[0]), int(gear[1]))

@@ -266,6 +266,7 @@ public:
 	// `in_group`: how many of them are one part of the grid (0: ours); the grid is the same (checks/check_nav_layers.gd).
 	int64_t nav_build(Array chunks, const PackedInt32Array &marker_sets = PackedInt32Array(), int in_group = 0);
 	int64_t set_server_lays(const godot::String &text, bool another = false);
+	void set_look_variants(bool on);
 	void set_layer_labels(bool on, const godot::PackedInt64Array &labels, const godot::Dictionary &variants = godot::Dictionary(),
 						  const godot::Dictionary &extra = godot::Dictionary());
 	godot::PackedInt32Array prefabs_naming(int sno, bool layers = false);
