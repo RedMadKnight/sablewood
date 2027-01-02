@@ -8,7 +8,8 @@ extends Control
 # HYPOTHESIS: who is hired is chosen only in the Den, as the window's own words say ("Visit the Den to hire mercenaries"); his skills and the
 #   reinforcement's skill anywhere. OURS: the list of all stands beside the window and has a button for each, made of the template of the
 #   reinforcements' choices; the tree is shown whole, scaled to its page; the lines between the nodes (the game draws them by code, DrawHookConnectors).
-# NOT USED: the currency's counter, the new marks, the effects and storyboards, the controller's prompts, the way to the Den (GoToHideout_Button).
+# NOT USED: the effects and storyboards, the controller's prompts, the way to the Den (GoToHideout_Button: its world, Mercenary_Hideout 1472231, is
+#   entered only while a quest leads there, prologue.gd _enter_fixed_or; the button waits for a way in at any time).
 
 signal changed
 
@@ -27,8 +28,8 @@ const NODE := {0: "Template_MercenarySkillNode", 2: "Template_MercenaryTalentNod
 const ROOT := "Template_MercenaryRootNode"
 const REWARD := "Reward_GridItem"
 const TABS := {"Tab_Skills": "TabContent_Skills", "Tab_Reinforcement": "TabContent_Reinforcement", "Tab_Reputation": "TabContent_Reputation"}
-const HIDDEN := ["Controller_Stack", "GoToHideout_Button", "CurrencyContainer", "NewIndicator", "TabLeft", "TabRight", "MercDetailClosePrompt", "MercDetailBackPrompt", "MercDetailConfirmBtn",
-	"Skill_NewIndicator", "Reinforcement_NewIndicator", "Reputation_NewIndicator", "OverlayEater", "InactiveOverlay", "GamepadCursor", "BlackScreen", "vfx_sellAll", "SkillPointsAvailableIcon",
+const HIDDEN := ["Controller_Stack", "GoToHideout_Button", "TabLeft", "TabRight", "MercDetailClosePrompt", "MercDetailBackPrompt", "MercDetailConfirmBtn",
+	"OverlayEater", "InactiveOverlay", "GamepadCursor", "BlackScreen", "vfx_sellAll", "SkillPointsAvailableIcon",
 	"Raid_Reward_List_Scrollbox", "Expandable_Objectives_Container", "Rep_HowToLarge_ContainerStack", "Reputation_Extend_Prompt", "Reputation_Extend_Button", "Legend", "Modal_Header", "Reward_List_Header"]
 
 var who                          # mercenaries.gd
@@ -42,6 +43,7 @@ var choosing := "skill"          # what the reinforcements' choices are: "skill"
 var things := Callable()         # an item -> {name, icon handle}; none: a reward has no picture
 var wait_of := Callable()        # a skill -> its cooldown in s
 var slot_power := Callable()     # slot -> the power's name on the hero's bar
+var purse := Callable()          # -> [the pale marks he has, the most he can have]
 var run := Callable()            # (work, done): the worker
 var _building := false
 var _wants := []                 # what to open when it is built: [whose, in the Den]
@@ -283,12 +285,37 @@ func _fill() -> void:
 				_reinforcement()
 			"Tab_Reputation":
 				_reputation()
+	if shown >= 0 and tab == "Tab_Reputation" and int(who.seen.get(shown, 0)) < who.level(shown):
+		who.seen[shown] = who.level(shown)
+	_news()
+	_purse()
 	_list()
 	_lay()
 	if shown >= 0 and tab == "Tab_Skills":
 		_place_tree()
 	if shown >= 0 and tab == "Tab_Reputation":
 		_place_reputation()
+
+
+# The marks of what is new (mercenaries.gd news): on the two places and on the tabs of his page.
+func _news() -> void:
+	for p in [["MercType_Hire", who.hired], ["MercType_Reinforcement", int(who.helper.index)]]:
+		_seen("NewIndicator", int(p[1]) >= 0 and who.news(int(p[1])).values().has(true), _at(p[0]))
+	var of: Dictionary = who.news(shown) if shown >= 0 else {}
+	for m in [["Skill_NewIndicator", "skills"], ["Reinforcement_NewIndicator", "help"], ["Reputation_NewIndicator", "ranks"]]:
+		_seen(m[0], bool(of.get(m[1], false)))
+
+
+# The pale marks he has (CurrencyContainer, its picture and tip by the record).
+func _purse() -> void:
+	var has: Array = purse.call() if purse.is_valid() else []
+	_seen("CurrencyContainer", not has.is_empty())
+	if not has.is_empty():
+		_say("Currencies_dynamictext", GameText.format_value(float(has[0]), "0"), _at("CurrencyContainer"))
+		var c = _at("Inventory_Currency_Merc_Generic_Currency")
+		if c is Control:
+			c.mouse_filter = Control.MOUSE_FILTER_STOP
+			c.tooltip_text = _dlg._plain(String(storage.text(4280, "CurrencyMercenary"))) + ("\n%s / %s" % [GameText.format_value(float(has[0]), "0"), GameText.format_value(float(has[1]), "0")] if int(has[1]) > 0 else "")
 
 
 func _lay() -> void:

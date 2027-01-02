@@ -50,6 +50,7 @@ var model := Callable()     # the worker: (appearance, look) -> [glb, scene]
 var pays := Callable()      # (currency, amount)
 var potions := Callable()   # (n) -> how many found room
 var bodies := []            # who is out: see _body()
+var seen := {}              # index -> the rank of his the player has looked at (the mark of what is new)
 var _c: WeakRef = null
 var _saved := {}
 var _owed := {}             # index -> what is no whole point yet
@@ -116,6 +117,17 @@ func rapport(i: int) -> int:
 
 func points_left(i: int) -> int:
 	return trees[i].points_left() if i >= 0 and i < trees.size() else 0
+
+
+## What of his is new, for the window's marks: "skills" a point he can spend, "help" a reinforcement who was never told what to do, "ranks"
+## a rank reached and not looked at yet. HYPOTHESIS: what each mark of the dialog stands for; no record says it.
+func news(i: int) -> Dictionary:
+	if not open(i):
+		return {"skills": false, "help": false, "ranks": false}
+	var t = trees[i]
+	return {"skills": t.points_left() > 0 and t.nodes.any(func(n): return int(n.root) == 0 and t.can_buy(int(n.id)) == ""),
+		"help": int(helper.index) == i and (int(helper.power) <= 0 or int(helper.opportunity) < 0),
+		"ranks": level(i) > int(seen.get(i, 0))}
 
 
 ## The hero earns experience (combat.gd gain): those with him gain rapport.
@@ -350,7 +362,7 @@ func to_save() -> Dictionary:
 		var nodes := []
 		for id in trees[i].ranks:
 			nodes.append({"node": int(id), "rank": int(trees[i].ranks[id])})
-		all.append({"class": int(class_at(i).sno), "nodes": nodes, "picked": picked.has(i), "reinforcement": chosen.get(i, []), "owed": float(_owed.get(i, 0.0)), "given": given.get(i, [])})
+		all.append({"class": int(class_at(i).sno), "nodes": nodes, "picked": picked.has(i), "reinforcement": chosen.get(i, []), "owed": float(_owed.get(i, 0.0)), "given": given.get(i, []), "seen": int(seen.get(i, 0))})
 	return {"classes": all, "renown": renown.renown, "hired": int(class_at(hired).get("sno", -1)), "helper": int(class_at(int(helper.index)).get("sno", -1))}
 
 
@@ -367,12 +379,14 @@ func _restore(d: Dictionary) -> void:
 	hired = -1
 	helper = {"index": -1, "power": -1, "opportunity": -1}
 	given = {}
+	seen = {}
 	for e in d.get("classes", []):
 		for i in trees.size():
 			if not (e is Dictionary) or int(e.get("class", -1)) != int(class_at(i).sno):
 				continue
 			trees[i].ranks = {}
 			given[i] = (e.given as Array).map(func(r): return int(r)) if e.get("given") is Array else []
+			seen[i] = int(e.get("seen", 0))
 			for n in e.get("nodes", []):
 				if not trees[i].node(int(n.node)).is_empty():
 					trees[i].ranks[int(n.node)] = int(n.rank)

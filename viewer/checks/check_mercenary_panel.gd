@@ -7,6 +7,7 @@ const Mercenaries = preload("res://viewer/mercenaries.gd")
 const Records = preload("res://viewer/mercenary_records.gd")
 const Stats = preload("res://viewer/stats.gd")
 const Rules = preload("res://viewer/rules.gd")
+const GameText = preload("res://viewer/game_text.gd")
 const SCREEN := Rect2(0, 0, 1920, 1200)
 
 var good := 0
@@ -62,6 +63,7 @@ func _ready() -> void:
 	w.setup(s, ui)
 	w.things = func(item: int) -> Dictionary: return {"name": String(s.text(item, "Name")), "icon": 0}
 	w.wait_of = func(_p): return 12.0
+	w.purse = func(): return [12345, 50000]
 	w.take(m)
 	var t0 := Time.get_ticks_msec()
 	w.open(-1, true)
@@ -92,6 +94,8 @@ func _ready() -> void:
 	for n in m.trees[0].nodes:
 		if first == 0 and m.trees[0].can_buy(int(n.id)) == "":
 			first = int(n.id)
+	var marks := ["Skill_NewIndicator", "Reputation_NewIndicator"].map(func(n): return _inside(w._at(n)))
+	_say(marks == [true, true] and not w._at("Reinforcement_NewIndicator").visible and _inside(w._at("NewIndicator", one)), "marked: points to spend and ranks not looked at, on his tabs and his place")
 	_say(had == 4 and w.press_node(first) and m.points_left(0) == had - 1, "a click spends a point of %d: %s" % [had, w._nodes[first].tooltip_text.left(300).replace("\n", " | ")])
 	w._fill()
 	_say(w._at("Claimed", w._nodes[first]).visible and _told("SkillPointsAvailable", w) == str(had - 1), "the node is taken, %s left" % _told("SkillPointsAvailable", w))
@@ -113,6 +117,9 @@ func _ready() -> void:
 	w.tab = "Tab_Reputation"
 	w.open(0, false)
 	var tiles := []
+	_say(not w._at("Reputation_NewIndicator").visible and m.news(0).skills and int(m.to_save().classes[0].seen) == m.level(0), "his ranks are looked at: no mark")
+	var many = w._at("Currencies_dynamictext")
+	_say(_told("Currencies_dynamictext", w) == GameText.format_value(12345.0, "0") and _inside(many) and w._at("CurrencyContainer").get_global_rect().grow(35.0).encloses(many.get_global_rect()) and not many.get_global_rect().intersects(w._at("Currencies_icons").get_global_rect().grow(-3.0)), "the marks he has: %s %s beside %s, %s" % [_told("Currencies_dynamictext", w), many.get_global_rect(), w._at("Currencies_icons").get_global_rect(), w._at("Inventory_Currency_Merc_Generic_Currency").tooltip_text])
 	for c in w._at("Reward_List").get_children():
 		if c.has_meta("rank"):
 			tiles.append(c)

@@ -14,6 +14,7 @@ const Ledger = preload("res://viewer/quest_ledger.gd")
 const Stats = preload("res://viewer/stats.gd")
 const SaveGame = preload("res://viewer/save_game.gd")
 const ALONE := -2      # a rule's value that chooses nothing
+const MARKS := 60      # eCurrencyType of the pale marks (docs/11_mercenaries.md ME6)
 
 var play = null
 var mercenaries := Mercenaries.new()
@@ -112,6 +113,9 @@ func _window() -> void:
 	window.slot_power = func(slot: int) -> String:      # HYPOTHESIS: the six opportunities of a slot are the bar's, in its order
 		var bar: Array = play.skills.bar() if play.get("skills") != null else []
 		return GameText.plain(String(Game.storage.text(int(bar[slot]), "name"))) if slot < bar.size() and int(bar[slot]) > 0 else ""
+	window.purse = func() -> Array:
+		var inv = play.inventory
+		return [int(inv.currencies.get(MARKS, 0)), int(inv.currency_cap(MARKS))] if inv != null else [0, 0]
 	window.changed.connect(func(): SaveGame.save("", "a mercenary"))
 	window.take(mercenaries)
 	if range(mercenaries.trees.size()).any(func(i): return mercenaries.open(i)):
