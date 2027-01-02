@@ -518,7 +518,7 @@ static func _cells_beside(storage, world: int, rooms: Array, named: Array) -> Pa
 ## room's corner. No file has the plan's tiles, but its people stand on their floors (dungeon.h told_by). Of actors those of
 ## eActorType 1, 3 and 4 (a monster or a person, a person the client has alone, a place one is put at), not gizmos (2).
 ## Nothing for a world that is no such plan.
-const LAYOUT_FORM := "6"      # another one when the generator lays such worlds otherwise
+const LAYOUT_FORM := "7"      # another one when the generator lays such worlds otherwise
 static func people_beside(storage, world: int) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
 	if not Rules.flag("world.plans_by_people", true) or not storage.has_method("dungeon_plan_sets"):
@@ -569,7 +569,7 @@ static func things_beside(storage, world: int, rooms: Array, named: Array) -> Pa
 				# (and a portal: the one on from the second wing of 2421998 stands in the middle of an arena tile beside the room,
 				# and a blind alley with a tree on that spot was laid there: 2401332 phase 193)
 				var gate: bool = b[0].get("ptActorGizmoData") is Array and (b[0].ptActorGizmoData as Array).any(func(v): return v is Dictionary and v.get("ptPortalGizmoData") is Array and not (v.ptPortalGizmoData as Array).is_empty())
-				if (grouped or gate or int(b[0].get("eActorType", -1)) in [1, 3, 4]) and not Rect2(Vector2.ZERO, size).has_point(Vector2(at.x, at.y)):
+				if (grouped or gate or int(b[0].get("eGizmoType", -1)) == GIZMO_START or int(b[0].get("eActorType", -1)) in [1, 3, 4]) and not Rect2(Vector2.ZERO, size).has_point(Vector2(at.x, at.y)):
 					out.append_array(PackedFloat32Array([float(scene), at.x, at.y, at.z]))
 	return out
 

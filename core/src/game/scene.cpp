@@ -1070,7 +1070,7 @@ const std::unordered_set<std::string> LAYOUT_FIELDS = {
 	"flDanceRadius", "pathWidth", "szLookOverride", "tDanceDelay", "tScaleRange", "tFlickerAmount", "tFlickerDelay",
 	"pathLightFalloffExponent", "pathRadius", "nSystemDuration", "tHeader", "tLoopPointStart", "tLoopPointEnd", "tTime", "ptAppearanceLooks", "arLookVariantMap", "dwLookVariant", "arLookVariantOverrides", "tBaseLook", "tOverrideLook", "dwLookHash",
 	"arDecalLookVariantMap", "snoMaterialOverride", "ptRunTimeMaterialValues", "arMaterialScalarValues", "arMaterialVectorValues", "arMaterialScalarGraphs", "arMaterialVectorGraphs",
-	"tValue", "snoMaterialValue", "value", "nPathValGraphIndex", "eLightGroup", "pathValGraph", "arInterpScalar", "nScalarFunction", "ptArrayNodes", "ptBase", "ptChunks", "ptCollData",
+	"tValue", "tCollisionSettings", "snoCollision", "snoMaterialValue", "value", "nPathValGraphIndex", "eLightGroup", "pathValGraph", "arInterpScalar", "nScalarFunction", "ptArrayNodes", "ptBase", "ptChunks", "ptCollData",
 	"ptEffects", "ptGizmoData", "ptInstanceGroups", "ptInstances", "ptLightInstanceData", "ptMergedMsgTriggeredEvents", "ptMonsterActorData",
 	"ptMonsterData", "ptNPCData", "tGeneratedLooks", "ptMsgTriggeredEvents", "ptSceneChunks", "ptServerData", "ptTriggerEvent", "q", "snoAppearance",
 	"snoBaseMaterial", "snoCampaignEnableCondition", "snoDebugMarkerSet", "snoEffectGroup", "snoLayerMarkerset",
@@ -1405,12 +1405,17 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 		for (auto &m : s.markers) {
 			if (m.group != ACTOR_MARKER_GROUP || m.grouped || m.id < 0) continue;
 			auto e = st.toc().by_id(m.sno);
-			if (!e || (e->name.find("Collision") == std::string::npos && e->name.find("Collider") == std::string::npos &&
-					   e->name.find("Blocker") == std::string::npos && e->name.find("harmless_barrierWall") == std::string::npos))
-				continue;   // (the walls of light in doorways, W6y, have a picture; those no group raises stand till they are in the way)
+			if (!e) continue;
 			const Value *o = record(m);
 			auto body = type_of(o) == 4 ? first_of(o->find("ptCollData")) : nullptr;
 			if (!body || !body->find("eNavBehavior") || body->find("eNavBehavior")->as_int(0) != 1) continue;
+			// Its collision's record says it too (snoCollision: DRLG_ProminentBlocker_ServerProp, Interactives_FullBlocker ...), also of
+			// one with a picture: the walls of light in doorways (W6y), the dark before a memory (2410386).
+			auto settings = body->find("tCollisionSettings");
+			auto kind = st.toc().by_id(settings ? sno_of(settings->find("snoCollision")) : -1);
+			if (!(kind && kind->name.find("Blocker") != std::string::npos) && e->name.find("Collision") == std::string::npos && e->name.find("Collider") == std::string::npos &&
+				e->name.find("Blocker") == std::string::npos && e->name.find("harmless_barrierWall") == std::string::npos)
+				continue;   // (those no group raises stand till they are in the way)
 			m.set_condition = condition_and(m.set_condition, condition_stands(m.layer, m.id));
 		}
 	}
