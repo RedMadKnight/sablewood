@@ -1442,22 +1442,31 @@ func _make_filters() -> void:
 	var es := _s(SHARED, "TextFilter")
 	var eh := _num(es, "nMinHeight", 50.0)
 	var el := _num(es, "nLeft", 15.0)
-	_search = LineEdit.new()
-	Caret.blink(_search, storage)
-	_search.position = Vector2(el, inner.size.y - eh - _num(es, "nBottom", 15.0))
-	_search.size = Vector2(inner.size.x - el - _num(es, "nRight", 15.0), eh)
-	_search.placeholder_text = _text_by_hash(es.get("hEditPlaceholderText"))
-	_search.max_length = int(_num(es, "nMaxEditChars", 300))
-	_search.context_menu_enabled = false
-	_search.caret_blink = true
+	_search = _text_field(es, _s(SHARED, "SearchDialog_MagnifyingGlass"), Rect2(el, inner.size.y - eh - _num(es, "nBottom", 15.0), inner.size.x - el - _num(es, "nRight", 15.0), eh))
+	_search.text_changed.connect(func(t: String):
+		filter["text"] = t
+		refresh())
+	inner.add_child(_search)
+
+
+# A field for words by an EditInputBox's style `es`, with the magnifying glass `gs` in it.
+func _text_field(es: Dictionary, gs: Dictionary, at: Rect2) -> LineEdit:
+	var l := LineEdit.new()
+	Caret.blink(l, storage)
+	l.position = at.position
+	l.size = at.size
+	l.placeholder_text = _text_by_hash(es.get("hEditPlaceholderText"))
+	l.max_length = int(_num(es, "nMaxEditChars", 300))
+	l.context_menu_enabled = false
+	l.caret_blink = true
 	var ef := _font(int(_num(es, "snoFont", 1300)))
 	if ef == null:
 		ef = _font(1300)
 	if ef != null:
-		_search.add_theme_font_override("font", ef)
-	_search.add_theme_font_size_override("font_size", int(_num(es, "dwFontSize", 18)))
-	_search.add_theme_color_override("font_color", _color(es, "rgbaForeground", Color(0.89, 0.86, 0.82)))
-	_search.add_theme_color_override("font_placeholder_color", _color(es, "rgbaEditPlaceholderTextForeground", Color(0.5, 0.48, 0.45)))
+		l.add_theme_font_override("font", ef)
+	l.add_theme_font_size_override("font_size", int(_num(es, "dwFontSize", 18)))
+	l.add_theme_color_override("font_color", _color(es, "rgbaForeground", Color(0.89, 0.86, 0.82)))
+	l.add_theme_color_override("font_placeholder_color", _color(es, "rgbaEditPlaceholderTextForeground", Color(0.5, 0.48, 0.45)))
 	var esb: StyleBox = tiled_box(int(_num(es, "snoTiledStyle", 478945)))
 	if esb == null:
 		var flat := StyleBoxFlat.new()
@@ -1470,20 +1479,16 @@ func _make_filters() -> void:
 	esb.content_margin_right = _num(es, "flTextPaddingR", 10.0)
 	esb.content_margin_top = 0
 	esb.content_margin_bottom = 0
-	_search.add_theme_stylebox_override("normal", esb)
-	_search.add_theme_stylebox_override("focus", esb)
-	_search.text_changed.connect(func(t: String):
-		filter["text"] = t
-		refresh())
-	_search.text_submitted.connect(func(_t2):
-		if _search.has_focus():
-			_search.release_focus())
-	inner.add_child(_search)
-	var gs := _s(SHARED, "SearchDialog_MagnifyingGlass")
+	l.add_theme_stylebox_override("normal", esb)
+	l.add_theme_stylebox_override("focus", esb)
+	l.text_submitted.connect(func(_t2):
+		if l.has_focus():
+			l.release_focus())
 	var gtex := _img(gs, "hImageFrame")
 	if gtex != null:
-		var g := _picture(_search, gtex, Rect2(_num(gs, "nLeft", 5.0), (eh - _num(gs, "nHeight", 40.0)) * 0.5, _num(gs, "nWidth", 40.0), _num(gs, "nHeight", 40.0)))
+		var g := _picture(l, gtex, Rect2(_num(gs, "nLeft", 5.0), (at.size.y - _num(gs, "nHeight", 40.0)) * 0.5, _num(gs, "nWidth", 40.0), _num(gs, "nHeight", 40.0)))
 		g.modulate.a = _num(gs, "dwAlpha", 80.0) / 255.0
+	return l
 
 
 # ClosePanel of the framing: StyleButtons' ModalClose (47 x 47, its frame and the cross 20 x 20),
