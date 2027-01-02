@@ -2347,6 +2347,8 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 			};
 			// The big rooms that lie where the things of a room's layer all stand on their floor: four of them or more, in two cells
 			// or more; of several places the one with the most floor round them (within 4 m). OURS.
+			// One that fits so nowhere: where, at a height within 16 m, eight of them or more and eight in ten of those within it stand
+			// (the hall of the Durance in 2152924: 34 of 39, 8 m under the room); the most of them, then the nearest to their own heights. OURS.
 			for (auto &r : p.rooms) {
 				if (!p.halls.empty() || int32_t(people[0]) != r.tile) continue;
 				const sw::dungeon::Tile *room = nullptr;
@@ -2368,28 +2370,44 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 					if ((t.w < 2 && t.h < 2) || t.joins || t.role == sw::dungeon::Role::Perimeter || t.id == r.tile || (room->set && t.set && t.set != room->set) || !seen.insert(t.id).second) continue;
 					const auto *g = grid(t);
 					if (!g) continue;
-					sw::dungeon::Stands best;
+					sw::dungeon::Stands best, off;
+					size_t off_on = 0;
+					int off_by = 0;
 					for (int i = lo.first - t.w + 1; i <= hi.first; ++i)
 						for (int j = lo.second - t.h + 1; j <= hi.second; ++j) {
 							if (i < room->w && i + t.w > 0 && j < room->h && j + t.h > 0) continue;
+							for (int up = -32; up <= 32; up += 2) {
 							std::set<std::pair<int, int>> cells;
-							size_t n = 0;
-							bool all = true;
+							size_t n = 0, on_all = 0;
+							int by = 0;
 							float round = 0;
 							for (auto &q : who) {
 								const int x = q[0] - i * per, y = q[1] - j * per;
 								if (x < 0 || y < 0 || x >= t.w * per || y >= t.h * per) continue;
-								if (!(all = stands_near(*g, t, x, y, q[2]))) break;
-								++n, cells.insert({x / per, y / per});
+								++n;
+								if (!stands_near(*g, t, x, y, q[2] - up)) continue;
+								++on_all, cells.insert({x / per, y / per});
+								if (up || on_all < n) {   // (how far from its own height)
+									int d = 0;
+									while (d < 2 && !g->standable(x, y, q[2] - up + d) && !g->standable(x, y, q[2] - up - d)) ++d;
+									by += d;
+								}
 								int on = 0;
 								for (int a = -8; a <= 8; a += 4)
-									for (int b = -8; b <= 8; b += 4) on += floor_at(*g, t, x + a, y + b, q[2]);
+									for (int b = -8; b <= 8; b += 4) on += floor_at(*g, t, x + a, y + b, q[2] - up);
 								round += float(on) / 25.0f;
 							}
-							if (!all || n < 4 || cells.size() < 2) continue;
+							if (on_all < 4 || cells.size() < 2) continue;
+							if (on_all < n || up) {
+								if (on_all >= 8 && on_all * 10 >= n * 8 && (on_all > off_on || (on_all == off_on && by < off_by)))
+									off = {i, j, k, float(up) * st, float(on_all) / float(n)}, off_on = on_all, off_by = by;
+								continue;
+							}
 							round /= float(n);
 							if (round > best.share) best = {i, j, k, 0, round};
+							}
 						}
+					if (best.share <= 0) best = off;
 					if (best.share > 0) p.halls.push_back(best), p.halls_of = r.variant;
 				}
 				std::sort(p.halls.begin(), p.halls.end(), [](auto &a, auto &b) { return a.share > b.share; });
@@ -2637,7 +2655,9 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 					break;
 				}
 			if (!l.height.empty()) todo.clear();   // (a plan told by who stands on it: its heights with it)
+			if (!l.height.empty() && !p.halls.empty()) std::fill(known.begin(), known.end(), char(0));      // (the way in goes by what it leads to)
 			for (auto &h : l.height) tile_z[h.first] = std::fabs(h.second) < rise_min ? 0.0f : std::round(h.second), known[h.first] = 1, todo.push_back(h.first);
+			if (!p.halls.empty() && !l.height.empty()) std::reverse(todo.begin(), todo.end());   // (the quest's room first: what lies by it goes by its floor)
 			if (todo.empty() && !l.placed.empty()) known[0] = 1, todo.push_back(0);
 			for (size_t next = 0;;) {
 				if (todo.empty()) {

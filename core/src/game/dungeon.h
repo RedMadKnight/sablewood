@@ -269,11 +269,13 @@ public:
 		for (auto &h : p_.halls) {
 			if (had.count(t_[h.tile].id) || !free_rect(l, h.di, h.dj, t_[h.tile].w, t_[h.tile].h)) continue;
 			put(l, t_, h.tile, h.di, h.dj);
+			l.height[l.placed.size() - 1] = h.z;
 			for (auto &r : p_.rooms)
 				if (r.tile == t_[h.tile].id) l.placed.back().variant = r.variant;
 			had.insert(t_[h.tile].id);
 		}
 		if (l.placed.size() < 2) return l;
+		l.height[0] = 0;
 		for (size_t n = 0, all = l.placed.size(); n < all; ++n) open(n);
 		cover(l, link, &rng);
 		// what does not hang together yet is joined by the shortest way over free cells
@@ -356,6 +358,36 @@ public:
 				if (variant || t_[k].must) all &= behind({k}, variant);
 			}
 		if (!of(Role::Boss).empty() && std::none_of(l.placed.begin(), l.placed.end(), [&](const Placed &q) { return t_[q.tile].role == Role::Boss; })) all &= behind(of(Role::Boss), 0);
+		// The way in, farthest from the quest's room: what its layer has standing leads from there to it (2152924: the quest's first
+		// triggers lie at the far end, 290 m off). Without a place for one he starts in the room, as before. OURS.
+		if (all && !of(Role::Entrance).empty() && std::none_of(l.placed.begin(), l.placed.end(), [&](const Placed &q) { return t_[q.tile].role == Role::Entrance; })) {
+			std::vector<std::pair<int, int>> order{{0, 0}};
+			std::set<std::pair<int, int>> in{{0, 0}};
+			for (size_t n = 0; n < order.size(); ++n) {
+				const auto c = order[n];
+				auto go = [&](std::pair<int, int> o) {
+					if (l.cell_owner.count(o) && in.insert(o).second) order.push_back(o);
+				};
+				const int at = l.cell_owner.at(c);
+				if (at < 0) {
+					for (int s = 0; s < 4; ++s)
+						if (link[c] & bit_of_side(s)) go({c.first + DI[s], c.second + DJ[s]});
+					continue;
+				}
+				const Placed q = l.placed[size_t(at)];
+				const Tile &t = t_[q.tile];
+				for (int a = 0; a < t.w; ++a)
+					for (int b = 0; b < t.h; ++b) go({q.i + a, q.j + b});
+				for (int s = 0; s < 4; ++s) {
+					if (!(t.mask & bit_of_side(s))) continue;
+					int oi, oj, a, b;
+					door(t, q.i, q.j, s, oi, oj, a, b);
+					go({oi, oj});
+				}
+			}
+			for (size_t n = order.size(); n-- > 0;)
+				if (l.cell_owner.at(order[n]) == -1 && attach_one(l, link, of(Role::Entrance), order[n].first, order[n].second, rng) >= 0) break;
+		}
 		if (!all) {
 			l.notes.push_back("no room for one of its own rooms");
 			return l;
@@ -1780,6 +1812,15 @@ struct SceneTileCache {
 					int shown = 0;
 					for (int s = 0; s < 4; ++s) shown |= ec.map && ec.shown[size_t(s)] ? bit_of_side(s) : 0;
 					if (t.mask & shown) t.mask &= shown;
+					else if (ec.map) {
+						// All the record gives are shut, and others stand open: those are its exits (HYPOTHESIS). The hall "..._BossHallway_NS_
+						// DuranceOfHate" has type 4, y+, where it has no floor; its map is open at x- and x+, as its name says. Ours: 2 m of it.
+						int wide = 0;
+						for (int s = 0; s < 4; ++s)
+							for (size_t n : ec.open[size_t(s)])
+								if (float(n) * game::NavGrid::STEP * game::NavGrid::STEP >= 4.0f) wide |= bit_of_side(s);
+						if (wide && t.mask) t.mask = wide;
+					}
 					for (int s = 0; s < 4; ++s) {
 						if (!(t.mask & bit_of_side(s))) continue;
 						// where no standing place of the tile's floor lies at the edge, the map alone says which: the way into

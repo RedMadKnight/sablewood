@@ -190,6 +190,20 @@ func _beaten() -> void:
 	ok(p2[0]._sign_waits(0, end), "and while he lives")
 	b["dead"] = true
 	ok(not p2[0]._sign_waits(0, end), "and where he could not be put down nothing is waited for")
+	var q3 := {"arQuestPhases": [{"dwUID": 0, "dwFlags": 2, "arCallbackSets": [way([cb(36, [flt("String", {"szString": "Left"})])], 1), way([cb(999)], 2)]},
+		{"dwUID": 1, "dwFlags": 0, "arCallbackSets": [way([cb(49, [flt("World", {"snoWorld": {"sno": 9}})])], 0)]}, {"dwUID": 2, "dwFlags": 4, "arCallbackSets": [way([cb(999)])]}]}
+	var p3: Array = await _play(Store.new(), q3)
+	p3[0].world = 9
+	p3[0]._stand_in_messages(0)
+	ok(p3[0].current == 0, "that he left a world is not told while he is in it")
+	p3[0].world = 8
+	p3[0]._stand_in_messages(0)
+	ok(p3[0].current == 1, "and is once he is out")
+	p3[2].get_parent().position = Vector3(100, 0, 0)
+	p3[0].portals_known([{"world": 9, "position": Vector3.ZERO}])
+	ok(p3[0].target == Vector3.ZERO, "the one way known is gone to")
+	p3[0].portals_known([{"world": 9, "position": Vector3.ZERO}, {"world": 9, "position": Vector3(90, 0, 0)}])
+	ok(p3[0].target == Vector3(90, 0, 0), "a much nearer one read later takes its place")
 	ok(p[0].made_peace(0) == [] and p[0].made_peace(1) == [77] and p[0].made_peace(2) == [77], "he keeps the peace from the talk on, not before")
 	ended += 1
 
