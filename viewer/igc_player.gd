@@ -22,6 +22,9 @@ const PoseFollowerScript = preload("res://viewer/pose_follower.gd")
 const MovieScript = preload("res://viewer/movie.gd")
 const MovieSound = preload("res://viewer/movie_sound.gd")
 const Rules = preload("res://viewer/rules.gd")
+const HeroBody = preload("res://viewer/hero_body.gd")
+const StateLooksScript = preload("res://viewer/state_looks.gd")
+const ClothScript = preload("res://viewer/cloth_modifier.gd")
 const MoreEffects = preload("res://viewer/more_effects.gd")
 const Shakes = preload("res://viewer/shakes.gd")
 const Records = preload("res://viewer/records.gd")
@@ -142,7 +145,7 @@ static func _sno(v) -> int:
 # Worker: the flattened timeline and everything it needs (GLBs, clips, hardpoints, texts).
 static func prepare(p_storage, main_id: int, p_hero_actor: int, tex: int) -> Dictionary:
 	var p := {"main": main_id, "events": [], "length": 0.0, "glbs": {}, "parts": {}, "clips": {}, "apps": {}, "hardpoints": {},
-		"keys": {}, "skeletons": {}, "conv": -1, "texts": {}, "nodes": {}, "speakers": {}}
+		"keys": {}, "skeletons": {}, "conv": -1, "texts": {}, "nodes": {}, "speakers": {}, "cloth": {}}
 	_flatten(p_storage, main_id, 0.0, 0, p)
 	# the IGC's stage: the world "IGC_<code>_Temp" its shots were made in, when there is one
 	# scenery a shot places: marker sets (group 24, e.g. BG_POP_Mountains), their models
@@ -247,6 +250,8 @@ static func prepare(p_storage, main_id: int, p_hero_actor: int, tex: int) -> Dic
 		p.hardpoints[app] = mi.get("hardpoints", [])
 		p.skeletons[app] = mi.get("skeleton", [])
 		if a != p_hero_actor and not p.glbs.has(app):
+			if Rules.flag("igc.cloth", true):
+				p.cloth[app] = HeroBody.load_cloth(p_storage, [{"appearance": app}])
 			p.glbs[app] = Game.glb_cached("s_%d_0_0_%d" % [app, tex], func(): return p_storage.model_glb(app, 0, 0))
 			# a generated NPC (its appearance an invisible base body, as scenes.gd reads the world's):
 			# its parts' models, worn on the base's skeleton in _add. Oswen, new in Conv_..._Cine_CPD,
@@ -257,6 +262,8 @@ static func prepare(p_storage, main_id: int, p_hero_actor: int, tex: int) -> Dic
 					var pa := int(part.appearance)
 					pg.append(Game.glb_cached("s_%d_0_0_%d" % [pa, tex], func(): return p_storage.model_glb(pa, 0, 0)))
 				p.parts[app] = pg
+				if Rules.flag("igc.cloth", true):
+					p.cloth[app] += HeroBody.load_cloth(p_storage, (p_storage.npc(a, 0) as Dictionary).get("parts", []))
 	# crowds (AddObject of a group 172 CrowdDefinition: the people about IGC_AQS_*'s and IGC_T3_HAP_*'s speakers)
 	p["crowds"] = {}
 	var crowd_models := {}
@@ -269,6 +276,21 @@ static func prepare(p_storage, main_id: int, p_hero_actor: int, tex: int) -> Dic
 	for e in p.events:
 		if e.type == "AddObject" and e.ev.get("snoname") is Dictionary and int(e.ev.snoname.get("group", -1)) == FogVolumes.GROUP and _sno(e.ev.snoname) > 0:
 			p.fogs[_sno(e.ev.snoname)] = FogVolumes.of_record(JSON.parse_string(p_storage.record_json(_sno(e.ev.snoname))), float(e.ev.get("flScale", 1.0)))
+	# its lights: the definitions of those that bring none of their own, and the pictures thrown
+	p["lights"] = {}
+	p["thrown"] = {}
+	for e in p.events:
+		if e.type != "AddObject" or not (e.ev.get("snoname") is Dictionary) or int(e.ev.snoname.get("group", -1)) != EffectLights.GROUP:
+			continue
+		var id := _sno(e.ev.snoname)
+		if id > 0 and (e.ev.get("ptLightInstanceData", []) as Array).is_empty() and not p.lights.has(id):
+			var lr = JSON.parse_string(p_storage.record_json(id))
+			p.lights[id] = lr.get("tInstanceData") if lr is Dictionary else null
+		var pic := _projected(e.ev, p.lights.get(id))
+		if pic > 0 and not p.thrown.has(pic) and Rules.flag("cutscene.light_pictures", true):
+			var img: Image = StateLooksScript._rgba(p_storage, pic)
+			if img != null and not img.is_empty():
+				p.thrown[pic] = ImageTexture.create_from_image(img)
 	# trails, ropes, shakes, forces, and the fades and other looks of its objects (more_effects.gd)
 	p["more"] = {}
 	var who := {}      # object number -> its appearance
@@ -334,7 +356,7 @@ static func prepare(p_storage, main_id: int, p_hero_actor: int, tex: int) -> Dic
 
 # Whether more_effects.gd plays it in a film; the picture's colour, the ends and the camera are the film's own.
 static func _is_more(m: Dictionary) -> bool:
-	return not m.is_empty() and not (m.kind in ["screen", "end", "camera"])
+	return not m.is_empty() and not (m.kind in ["screen", "end", "camera", "light"])
 
 
 # Which of an animation's ptPermutations an ActorPlayAnimation plays: nPermutationIndex (0 in 3,558, 1 to 14 in 175), or any with
@@ -452,6 +474,26 @@ func _model(app: int) -> Node3D:
 	return scene
 
 
+# The cloth of a film's own actors moves as the world's does (docs/07 A10): `worn` is what hero_body.gd load_cloth gave for the body and
+# each of its parts, `which` of them it is. OURS: rule igc.cloth, whether it does.
+func _hang_cloth(scene: Node3D, worn: Array, which: int) -> void:
+	if which >= worn.size() or (worn[which] as Array).is_empty():
+		return
+	var skels := scene.find_children("*", "Skeleton3D", true, false)
+	for pc in worn[which] if not skels.is_empty() else []:
+		var m = ClothScript.new()
+		m.setup(pc[0], skels[0], pc[1])
+		skels[0].add_child(m)
+		stats["cloth"] = int(stats.get("cloth", 0)) + 1
+
+
+# One put in another place at once: its cloth starts from the pose there.
+func _cloth_anew(body) -> void:
+	if body is Node and is_instance_valid(body):
+		for m in MoreEffects.BodyEvents.cloth_of(body):
+			m.reset()
+
+
 # A generated NPC's parts on its base skeleton (ambient.gd _wear does the same for the world's):
 # each part's model follows the base's bones by name. The parts' scenes are built once per cutscene.
 var _part_models := {}
@@ -474,6 +516,7 @@ func _wear_parts(scene: Node3D, app: int) -> void:
 			for c in ps.get_children():
 				if c is Node3D:
 					(c as Node3D).transform = Transform3D.IDENTITY   # model space, as _model
+			ps.set_meta("part", glbs.find(glb))
 			made.append(ps)
 		_part_models[app] = made
 	for tpl in _part_models[app]:
@@ -486,6 +529,7 @@ func _wear_parts(scene: Node3D, app: int) -> void:
 		var follow = PoseFollowerScript.new()
 		part.add_child(follow)
 		follow.setup(base[0], own[0])
+		_hang_cloth(part, prep.get("cloth", {}).get(app, []), 1 + int(tpl.get_meta("part", 0)))
 
 
 func start(p: Dictionary) -> void:
@@ -805,6 +849,9 @@ func _more(e: Dictionary) -> void:
 	if m.kind == "fade":      # (the world's own actors and the hero may be among the objects: seen again after the film)
 		m = m.merged({"back": true})
 	var body = (objects.get(on, {}) as Dictionary).get("root")
+	if m.kind in ["cloth", "relax"]:
+		stats["cloth events"] = int(stats.get("cloth events", 0)) + (1 if MoreEffects.BodyEvents.to_cloth(body, m, d) > 0 else 0)
+		return
 	var look: Node = AmbientScript._made_of(null, d.glb) if d.has("glb") and body != null and is_instance_valid(body) else null
 	var made = MoreEffects.begin(into, d, m, place, point, _transform_of(ev), Callable(), 1.0, Callable(), find, body if body is Node3D and is_instance_valid(body) else null, look)
 	if made == null:
@@ -1099,8 +1146,13 @@ func _restore_weather() -> void:
 const AFFECTS_FOG := 6
 static var SMALL_LIGHT: float = Rules.num("cutscene.small_light", 3.0)   # ours (rule cutscene.small_light), m: a light no larger keeps its own shadow (few things stand in it)
 static var IGC_LIGHT_SPECULAR: float = Rules.num("cutscene.light_specular", 0.5)   # ours (rule cutscene.light_specular): the highlights a cutscene light leaves on metal and skin
-static func _igc_light(ev: Dictionary) -> Light3D:
+# What else its record says goes by the same reading as an effect's light (effect_lights.gd): the curves of its radius and its colour, the
+# loop of its strength, its flicker and dance. `known`: the definition's tInstanceData, for an event without a light of its own.
+const EffectLights = preload("res://viewer/effect_lights.gd")
+static func _igc_light(ev: Dictionary, known = null) -> Light3D:
 	var data: Array = ev.get("ptLightInstanceData", [])
+	if data.is_empty() and known is Dictionary:
+		data = [known]
 	if data.is_empty() or not (data[0] is Dictionary):
 		return null
 	var li: Dictionary = data[0]
@@ -1129,6 +1181,11 @@ static func _igc_light(ev: Dictionary) -> Light3D:
 			keys[k].y /= top
 		node.set_meta("flicker", keys)
 		node.set_meta("flicker_s", maxf(float(li.get("nSystemDuration", 1.0)), 0.05))
+	var whole := EffectLights.of_instance(li)
+	if not whole.is_empty():
+		node.set_meta("whole", whole)
+		if Rules.flag("lights.flicker", true) and (whole.flicker != Vector2.ZERO or whole.dance > 0.0):
+			node.set_meta("lamp", EffectLights.lamp_of(whole))
 	# dwFlags bit 0: the light casts shadows (by reading: the opening's torch-coloured key
 	# lights have 2561, its cool fill lights 2560). Without them the statue's face in IGC_POP_5540
 	# was lit evenly instead of one side falling into the hood's shadow.
@@ -1141,7 +1198,16 @@ static func _igc_light(ev: Dictionary) -> Light3D:
 	if node is OmniLight3D:
 		(node as OmniLight3D).omni_shadow_mode = OmniLight3D.SHADOW_DUAL_PARABOLOID   # 2 passes, not 6
 	node.shadow_bias = 0.03
+	node.shadow_blur = float(li.get("flSoftShadowRadius", 8.0)) / 8.0      # HYPOTHESIS: 8, which all but 10 definitions have, is the plain one
 	return node
+
+
+static func _projected(ev: Dictionary, known) -> int:
+	var data: Array = ev.get("ptLightInstanceData", [])
+	var li = data[0] if not data.is_empty() else known
+	if not (li is Dictionary) or int(li.get("eType", 1)) != Lamps.SPOT or int(li.get("dwFlags", 0)) & 1 == 0 or not (li.get("tMatTexProjected") is Dictionary):
+		return -1
+	return _sno(li.tMatTexProjected.get("snoTex"))
 
 
 # A light of the cutscene (lamps.gd make). Its energy is set each frame from the metas "intensity" and "unit" (_step_lights).
@@ -1213,6 +1279,26 @@ func _light_casters() -> void:
 	_casting = near
 
 
+# What else of it changes, and the share of its light the flicker leaves.
+func _step_light(l: Light3D, d: Dictionary) -> float:
+	if not l.has_meta("t0"):
+		l.set_meta("t0", t)
+	var age := t - float(l.get_meta("t0"))
+	var ph := Lamps.turn_time(age, d.period, d.loop)
+	if (d.radius as PackedVector2Array).size() > 1:
+		l.set(&"omni_range" if l is OmniLight3D else &"spot_range", maxf(Lamps.value_at(d.radius, ph), 0.1))
+	if (d.colors as PackedColorArray).size() > 1:
+		l.light_color = Lamps.color_at(d.times, d.colors, ph)
+	if not l.has_meta("lamp"):
+		return 1.0
+	var lamp: Lamps.Lamp = l.get_meta("lamp")
+	if lamp.dance > 0.0:
+		if not l.has_meta("home"):
+			l.set_meta("home", l.position)
+		l.position = (l.get_meta("home") as Vector3) + Lamps.dance_at(lamp, age)
+	return Lamps.flicker_at(lamp, age) if lamp.flicker != Vector2.ZERO else 1.0
+
+
 # The cutscene lights' energy now: intensity (its curve at this moment) under the weather's exposure.
 var _exposure := 0.0
 func _step_lights() -> void:
@@ -1224,8 +1310,10 @@ func _step_lights() -> void:
 			var keys: PackedVector2Array = l.get_meta("flicker")
 			if not l.has_meta("t0"):
 				l.set_meta("t0", t)
-			var ph := fposmod((t - float(l.get_meta("t0"))) / float(l.get_meta("flicker_s")), 1.0)
-			f = Lamps.value_at(keys, ph)
+			var whole: Dictionary = l.get_meta("whole", {})
+			f = Lamps.value_at(keys, Lamps.turn_time(t - float(l.get_meta("t0")), float(l.get_meta("flicker_s")), whole.get("loop", Vector2(0, 1))))
+		if l.has_meta("whole"):
+			f *= _step_light(l, l.get_meta("whole"))
 		var en := float(l.get_meta("intensity", 0.0)) * float(l.get_meta("unit", 1.0)) * unit * f * float(l.get_meta("vary_x", 1.0))
 		# the glow in the fog follows the flame's flicker slowly (FOG_FOLLOW), the light on things at once
 		var glow := en * float(l.get_meta("fog_x", 0.0))
@@ -1590,6 +1678,7 @@ func _add(e: Dictionary) -> void:
 		if hero.get_parent() != into:
 			hero.reparent(into, false)
 		hero.transform = xf
+		_cloth_anew(model)
 		hero.visible = true   # a shot that adds the player shows him again after a FadePlayers
 		o.node = hero
 		o.root = model
@@ -1633,13 +1722,18 @@ func _add(e: Dictionary) -> void:
 		stats["particles"] = int(stats.get("particles", 0)) + 1
 		return
 	elif ev.get("snoname") is Dictionary and int(ev.snoname.get("group", -1)) == 23:
-		var light := _igc_light(ev)
+		var light := _igc_light(ev, prep.get("lights", {}).get(_sno(ev.snoname)))
 		if light == null:
 			stats.skipped += 1
 			return
 		light.transform = attach_xf * light.transform
 		if _no_shadows:
 			light.shadow_enabled = false
+		# tMatTexProjected.snoTex: the picture a spot throws (the bars of a window, leaves). The engine throws one only with a shadow.
+		var pic := _projected(ev, prep.get("lights", {}).get(_sno(ev.snoname)))
+		if light is SpotLight3D and prep.get("thrown", {}).has(pic):
+			light.light_projector = prep.thrown[pic]
+			stats["pictures thrown"] = int(stats.get("pictures thrown", 0)) + 1
 		# Ours: one shadow at a time, the strongest light's that has one (a shot's three torch
 		# lights stand within a hand of each other; their shadows all fall the same way, and each
 		# drew the forest again: 13-18 frames a second). Not counting the small ones: the statue of
@@ -1727,6 +1821,7 @@ func _add(e: Dictionary) -> void:
 			o.player = pl
 			o.owned = true
 			_wear_parts(scene, int(o.app))
+			_hang_cloth(scene, prep.get("cloth", {}).get(int(o.app), []), 0)
 			# a torch's fire: the actor's own particles (fire_Torch_flames, embers, smoke) in its
 			# ptMsgTriggeredEvents, placed at each event's transform.wp (the flame's offset).
 			if view != null and view.has_method("spawn_particle"):
@@ -1919,6 +2014,7 @@ func _animate(e: Dictionary) -> void:
 			if n.get_parent() != into:
 				n.reparent(into, false)
 			n.transform = lx * Transform3D(Basis.from_scale(n.transform.basis.get_scale()), Vector3.ZERO)
+			_cloth_anew(o.root)
 			print("igc: %.1f s object %d to the clip's locator %d %s" % [t, int(ev.get("dwActorID", -1)), lh, str(lx.origin)])
 		else:
 			stats.missing_locator += 1

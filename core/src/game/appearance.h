@@ -76,10 +76,20 @@ struct Bone {
 	std::string name;  // its own (a piece of a VAT model, vat.h), else empty
 };
 
+// A10e. arAnimClothOverrides: while one of `clips` plays, the piece goes by another ClothDefinition, blended over `blend` seconds.
+struct ClipCloth {
+	std::vector<int32_t> clips;
+	int32_t cloth = -1;
+	float blend = 0;
+};
+
 struct LookMaterial {
 	uint32_t flags = 0;
 	int32_t material = -1;  // SNO of group 57
 	int32_t cloth = -1;     // snoCloth: a ClothDefinition (group 11) with the tuning, or -1
+	int32_t cloth_fine = -1;              // A10e: snoHighQualityClothOverride
+	std::vector<int32_t> cloth_mounted;   // A10e: arMountedClothOverrides, by the kind of the mount (-1: none of its own); empty when none has
+	std::vector<ClipCloth> cloth_clips;   // A10e: arAnimClothOverrides
 	int32_t over = -1;      // A7d: snoOverrideMaterial, laid over the material of this look, or -1
 	// A7c: arVariantMaterials: the material an actor of each eVariantType has here instead (-1: none of its own); empty when none has.
 	std::vector<int32_t> variants;

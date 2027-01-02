@@ -2146,7 +2146,8 @@ static func own_parts(source: Node3D, copy: Node3D) -> void:
 	var mine := copy.find_children("*", "SkeletonModifier3D", true, false).filter(func(m): return m.get_script() == ClothModifierScript)
 	if theirs.size() == mine.size():
 		for i in mine.size():
-			for v in ["cloth", "gravity", "drag", "iterations", "stiffness", "actor_tracking", "_bone_of"]:
+			for v in ["cloth", "gravity", "drag", "iterations", "stiffness", "actor_tracking", "_bone_of",
+					"lost", "wind", "terms", "own_wind", "gusts", "world_wind", "light", "lift", "blast", "_base", "_now"]:
 				mine[i].set(v, theirs[i].get(v))
 
 

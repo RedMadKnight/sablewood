@@ -69,6 +69,12 @@ func setup(c: Dictionary, skel: Skeleton3D, tuning: Dictionary) -> void:
 		var parts := skel.get_bone_name(b).split("_")
 		if parts.size() >= 2 and parts[0] == "bone":
 			_bone_of[int(parts[1])] = b
+	_base = tuning
+	_now = tuning
+	_take(tuning)
+
+
+func _take(tuning: Dictionary) -> void:
 	if tuning.has("vGravity"):
 		var g: Array = tuning.vGravity
 		gravity = Vector3(g[0], g[1], g[2])
@@ -98,6 +104,104 @@ func setup(c: Dictionary, skel: Skeleton3D, tuning: Dictionary) -> void:
 	drag = share(Rules.num("cloth.air", 10.0))
 	lift = maxf(0.0, float(tuning.get("flLiftFactor", 0.0)))
 	blast = maxf(0.0, float(tuning.get("flExplosionFactor", 0.0)))
+
+
+# A10e. Other terms for a time. Its own: those of its look (or, for a figure held up to the eye and on a mount, the look's other ones:
+# hero_body.gd). While a clip plays that its look names (arAnimClothOverrides) it goes by that one's; else by what an event told last
+# (body_events.gd), until an event without terms gives it its own back. From one to the other its numbers go evenly over the time given.
+var _base := {}
+var _told = null                    # null: nothing
+var _now := {}                      # as it moves now
+var _from := {}
+var _to = null                      # null: no change under way
+var _part := 1.0
+var _turns := 0.0                   # s
+var _clip := ""                     # the clip that plays, and
+var _by = null                      # what its look says of it: {tuning, blend}
+var _player = null                  # null: not looked for; false: there is none
+var retunes := 0                    # for checks
+
+
+## An event's terms over `seconds`; null: its own again. `over`: numbers that stand in them in place of the record's.
+func tell(tuning, seconds: float, over := {}) -> void:
+	var had: Dictionary = _told if _told != null else _base
+	_told = null if tuning == null and over.is_empty() else (had if tuning == null else tuning as Dictionary).merged(over, true)
+	if _by == null:
+		_change(_told if _told != null else _base, seconds)
+
+
+func _change(to: Dictionary, seconds: float) -> void:
+	if is_same(to, _now) or to == _now:
+		_to = null
+		return
+	_from = _now
+	_to = to
+	_turns = seconds
+	_part = 0.0
+
+
+func _retune(skel: Skeleton3D) -> void:
+	if cloth.get("by_clip") is Dictionary and not (_player is bool):
+		if not is_instance_valid(_player):
+			_player = _player_of(skel)
+		var clip: String = (_player as AnimationPlayer).current_animation if _player is AnimationPlayer else ""
+		if clip != _clip:
+			_clip = clip
+			var sno := int((_player as AnimationPlayer).get_animation(clip).get_meta("sno", 0)) if clip != "" else 0
+			var by = cloth.by_clip.get(sno)
+			if not is_same(by, _by):
+				var seconds := float((by if by != null else _by).blend)
+				_by = by
+				_change(by.tuning if by != null else _told if _told != null else _base, seconds)
+	if _to == null:
+		return
+	_part = minf(_part + _seconds() / _turns, 1.0) if _turns > 0.0 else 1.0
+	_now = _to if _part >= 1.0 or not _from.has("flStretchingStiffness") or not _to.has("flStretchingStiffness") else between(_from, _to, _part)
+	if is_same(_now, _to):
+		_to = null
+	_take(_now)
+	retunes += 1
+	if _native is Object:
+		if terms.is_empty() or not _native.cloth_tune(terms, _planes_on()):
+			_native = null      # (given to it anew: it has no way back to none)
+			_started = false
+
+
+## Terms on the way from `a` to `b`: its numbers and ranges; what is one thing or another (f..., n..., e..., sno...) is b's at once.
+static func between(a: Dictionary, b: Dictionary, part: float) -> Dictionary:
+	var out := b.duplicate()
+	for k: String in b:
+		if k.begins_with("fl") and a.get(k) is float and b[k] is float:
+			out[k] = lerpf(a[k], b[k], part)
+		elif b[k] is Array and a.get(k) is Array and (a[k] as Array).size() == (b[k] as Array).size() and (b[k] as Array).all(func(x): return x is float):
+			out[k] = range((b[k] as Array).size()).map(func(i): return lerpf(a[k][i], b[k][i], part))
+	return out
+
+
+# The player of the body whose clips move `skel`: the nearest above it.
+static func _player_of(skel: Skeleton3D):
+	var n: Node = skel
+	while n != null and not n is Window:
+		for c in n.get_children():
+			if c is AnimationPlayer:
+				return c
+		n = n.get_parent()
+	return false
+
+
+## TriggerEventRelaxCloth: so many steps at once from the pose it has, with nothing moving it (docs/07 A10e).
+func relax(steps: int) -> void:
+	var skel := get_skeleton()
+	if skel == null or not active or not skel.is_visible_in_tree():
+		return
+	_rests = clampi(steps, 0, Rules.whole("cloth.relax_most", 300))
+	_rests_new = _rests > 0
+
+
+var _rests := 0                     # steps still to go
+var _rests_new := false
+static var _rest_frame := -1
+static var _rest_spent := 0         # microseconds in this frame
 
 
 # HYPOTHESIS, by the fields' names and how they go together over 17,052 records: a stiffness is the share of an error mended in a
@@ -222,8 +326,32 @@ func _process_modification() -> void:
 		_started = false
 		return
 	var t0 := Time.get_ticks_usec()
+	_retune(skel)
 	if _native == null:
 		_native = _given(skel)
+	if _rests > 0:
+		var was := seconds
+		seconds = 1.0 / 60.0
+		if _rests_new:
+			_rests_new = false
+			_started = false
+		var now := Engine.get_process_frames()
+		if _rest_frame != now:
+			_rest_frame = now
+			_rest_spent = 0
+		# (every piece of every body together: what is over goes on in the next frame)
+		var most := 1000.0 * Rules.num("cloth.relax_ms", 8.0)
+		while _rests > 0 and _rest_spent < most:
+			var t1 := Time.get_ticks_usec()
+			_go(skel)
+			_rests -= 1
+			_rest_spent += Time.get_ticks_usec() - t1
+		seconds = was
+	_go(skel)
+	spent += Time.get_ticks_usec() - t0
+
+
+func _go(skel: Skeleton3D) -> void:
 	if _native is Object:
 		var moves := air(skel)
 		if not terms.is_empty():
@@ -232,7 +360,13 @@ func _process_modification() -> void:
 		_started = true
 	else:
 		_step(skel)
-	spent += Time.get_ticks_usec() - t0
+
+
+func _planes_on() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for c in terms.planes:
+		out.append(_bone(int(c.bone)))
+	return out
 
 
 # The piece given to the native module; false when the library has none, or does not take it.
@@ -247,7 +381,7 @@ func _given(skel: Skeleton3D):
 		return out
 	if not made.cloth_setup(cloth, of.call(cloth.drivers), of.call(cloth.follower), of.call((cloth.get("capsules", []) as Array).map(func(c): return c.bone))):
 		return false
-	if not terms.is_empty() and not (made.has_method("cloth_tune") and made.cloth_tune(terms, of.call((terms.planes as Array).map(func(c): return c.bone)))):
+	if not terms.is_empty() and not (made.has_method("cloth_tune") and made.cloth_tune(terms, _planes_on())):
 		return false
 	return made
 

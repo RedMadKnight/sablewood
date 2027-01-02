@@ -1084,6 +1084,8 @@ func _begin_more(body: Dictionary, k: Dictionary, e: Dictionary, holders: Array)
 		return ambient.global_transform.affine_inverse() * (arm[0] as Node3D).global_transform * (arm[1] as Transform3D) if not arm.is_empty() and is_instance_valid(arm[0]) and (arm[0] as Node3D).is_inside_tree() else null
 	var d: Dictionary = k.get("looks", {}).get(int(m.id), {}) if m.kind == "look" else k.get("more", {}).get(MoreEffects.key(m), {})
 	var look: Node = ambient._made_of(d.get("made"), d.glb) if d.has("glb") and ambient.has_method("_made_of") else null
+	if m.kind == "light" and e.once:
+		m = m.merged({"once": true})
 	if m.kind == "fade" and k.get("group", false) and not k.get("stays", false):
 		m = m.merged({"back": Rules.flag("effects.fades_end", true)})
 	var made = MoreEffects.begin(ambient, d, m, place, int(e.point), e.xf, Callable(), maxf(0.01, (body.node as Node3D).scale.x) * float(e.scale), Callable(), Callable(), body.node, look)

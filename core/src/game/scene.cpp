@@ -450,6 +450,7 @@ const int64_t LIGHT_BY_DAY = 0x1000;
 bool light_of(const Value &base, const Value &marker, SceneLight &l) {
 	transform_of(marker.find("transform"), l.position, l.rotation);
 	l.sno = sno_of(marker.find("snoname"));
+	if (auto u = base.find("fUseLightSNOData")) l.by_definition = l.sno > 0 && u->as_int(0) != 0;
 	return light_from_instance(base.find("tInstanceData"), l);
 }
 
@@ -476,7 +477,13 @@ bool light_from_instance(const Value *t, SceneLight &l) {
 	pair("tFlickerAmount", l.flicker), pair("tFlickerDelay", l.flicker_delay), pair("tDanceDelay", l.dance_delay);
 	l.dance = number(t->find("flDanceRadius"), 0);
 	l.width = l.type == 3 ? first_float(st->find("pathWidth"), 0) : 0;
-	l.intensities.clear(), l.colors.clear();
+	if (auto h = t->find("unk_56127ed")) l.hours = int(h->as_int(0));
+	l.intensities.clear(), l.colors.clear(), l.radii.clear();
+	if (auto p = st->find("pathRadius"))
+		if (auto n = p->find("ptArrayNodes"); n && n->is_array()) {
+			for (auto &k : n->items) l.radii.push_back({number(k.find("tTime"), 0), number(k.find("tValueMin"), 0)});
+			if (std::all_of(l.radii.begin(), l.radii.end(), [&](auto &k) { return k[1] == l.radii[0][1]; })) l.radii.clear();
+		}
 	if (auto p = st->find("pathIntensity")) {
 		if (auto h = p->find("tHeader")) l.loop = {number(h->find("tLoopPointStart"), 0), number(h->find("tLoopPointEnd"), 1)};
 		if (auto n = p->find("ptArrayNodes"); n && n->is_array())
@@ -1352,7 +1359,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 	std::map<int32_t, SceneMarker> actor_core;   // W3f: actor -> the marker of its prefab that stands for it
 	std::map<int32_t, int32_t> actor_prefab;     // actor -> snoPrefabAttachment, the marker set it wears
 	std::map<int32_t, std::vector<EffectPart>> effects;
-	std::map<int32_t, std::vector<EffectPart>> actor_fogs;   // W12: the fogs an actor is made with
+	std::map<int32_t, std::vector<EffectPart>> actor_fogs;   // W12: the fogs an actor is made with, and W7h its lights
 	auto baked_there = [&](const SceneInstance &x) {   // W3n
 		return std::any_of(s.instances.begin(), s.instances.end(), [&](const SceneInstance &o) {
 			return o.actor <= 0 && o.appearance == x.appearance && std::abs(o.position[0] - x.position[0]) < BAKED_NEAR &&
@@ -1426,20 +1433,25 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 							const Value &ar = *got;
 							app = sno_of(ar.find("snoAppearance"));
 							// W12: a fire's or a flower's fog, by the actor's own events of the message 1000 (it is made)
+							// W7h: and its light (a brazier's, a crystal's); not of a living being, which walks about
+							auto lives = ar.find("ptMonsterData");
+							const bool thing = !lives || !lives->is_array() || lives->items.empty();
 							if (auto ms = ar.find("ptMsgTriggeredEvents"); ms && ms->is_array())
 								for (auto &one : ms->items) {
 									auto key = one.find("dwMsgKey");
 									auto evs = one.find("ptTriggerEvent");
 									if (!key || key->as_int(-1) != MSG_MADE || !evs || !evs->is_array()) continue;
-									const bool any = std::any_of(evs->items.begin(), evs->items.end(), [](const Value &ev) {
+									const bool any = std::any_of(evs->items.begin(), evs->items.end(), [&](const Value &ev) {
+										if (auto li = ev.find("ptLightInstanceData"); thing && li && li->is_array() && !li->items.empty()) return true;
 										auto sn = ev.find("snoname");
-										return sn && sn->is_object() && sn->find("group") && sn->find("group")->as_int(-1) == FOG_VOLUME_GROUP;
+										const int64_t of = sn && sn->is_object() && sn->find("group") ? sn->find("group")->as_int(-1) : -1;
+										return of == FOG_VOLUME_GROUP || (thing && of == LIGHT_GROUP);
 									});
 									if (!any) continue;
 									std::vector<EffectPart> parts;
 									effect_events(*evs, parts, read);
 									for (auto &p : parts)
-										if (p.fog) actor_fogs[m.sno].push_back(std::move(p));
+										if (p.fog || (thing && p.particle <= 0 && p.crowd <= 0 && p.light.radius > 0)) actor_fogs[m.sno].push_back(std::move(p));
 								}
 							// W3c: dwFlags 0x01000000 marks an actor not drawn in play: trigger spheres,
 							// start locations, spawners, location gizmos, invisible collision (all 24
@@ -1531,10 +1543,16 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				cond = condition_and(cond, m.set_condition);
 				if (auto fs = actor_fogs.find(m.sno); fs != actor_fogs.end())
 					for (auto &part : fs->second) {
-						SceneFogVolume x = *part.fog;
 						V3 p = part.position, sc{part.scale, part.scale, part.scale};
 						Q4 q = part.rotation;
 						g.apply(p, q, sc);
+						if (!part.fog) {
+							SceneLight l = part.light;
+							l.position = p, l.rotation = q, l.condition = cond, l.of_thing = true;
+							s.lights.push_back(std::move(l));
+							continue;
+						}
+						SceneFogVolume x = *part.fog;
 						for (size_t i = 0; i < 3; ++i) x.scale[i] *= sc[i];
 						x.position = p, x.rotation = q, x.condition = cond;
 						s.fogs.push_back(std::move(x));
@@ -1776,6 +1794,18 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 	for (auto &i : s.instances)
 		if (nav_leaves_alone(i.nav))
 			if (auto e = st.toc().by_id(i.appearance); e && e->name.rfind("Nav_", 0) == 0) i.no_ways = true;
+	// W7h: fUseLightSNOData (282 of 72,178 markers). HYPOTHESIS, by its name: the light is as its definition says.
+	for (auto &l : s.lights) {
+		if (!l.by_definition) continue;
+		l.by_definition = false;
+		try {
+			SceneLight d;
+			d.sno = l.sno, d.position = l.position, d.rotation = l.rotation, d.condition = l.condition;
+			auto ld = read(l.sno);
+			if (light_from_instance(ld.find("tInstanceData"), d)) l = std::move(d);
+		} catch (const std::exception &) {   // (not in the storage: as the marker says)
+		}
+	}
 	return s;
 }
 

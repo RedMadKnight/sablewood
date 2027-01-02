@@ -10,6 +10,7 @@
 //   swprobe <game_dir> sno <id>               header and part sizes of one SNO
 //   swprobe <game_dir> record <id> <defs.json>         one record as JSON
 //   swprobe <game_dir> records <defs.json> [per_group] read records of every group, report failures
+//   swprobe <game_dir> fields <group> <defs.json> [names not to read]   what the records of a group fill their fields with
 //   swprobe <game_dir> texture <id> <defs.json> <out_prefix>   decode a texture's stored levels to PNG
 //   swprobe <game_dir> textures <defs.json> [count] [out_dir]   decode a sample of textures, report by format
 //                                                (SW_TEXFMT=<format name>: only that format)
@@ -63,7 +64,7 @@
 using namespace sw;
 
 static int usage() {
-	std::cerr << "usage: swprobe <game_dir> info|roots|ls|cat|where|verify|toc|sno|record|records|texture|textures|text|texts|balance|links|graph|refs|model|models|icons|store|powers|effects|items|affixes|skillkits|itemtypes|recipes|players|sets|conditions|emotes|monsteraffixes|dyes|monsterfamilies|aspects|worldstates|achievements|questchains|quests|quest|questevents|conversations|markersets|markerset|actorbody|appearancesets|actorservices|speakers|igcs|igc|hashfind|subzones|collectiblepowers|dungeonaffixes|playertitles|paragonnodes|paragonboards|paragonglyphs|paragonglyphaffixes|eyecolors|haircolors|makeup|markingcolors|hairstyles|facialhairs|markingshapes|reputation|crafters|vendors|mountprofiles|mercenaryclasses|seasons|anim|animroot ...\n";
+	std::cerr << "usage: swprobe <game_dir> info|roots|ls|cat|where|verify|toc|sno|record|records|fields|texture|textures|text|texts|balance|links|graph|refs|model|models|icons|store|powers|effects|items|affixes|skillkits|itemtypes|recipes|players|sets|conditions|emotes|monsteraffixes|dyes|monsterfamilies|aspects|worldstates|achievements|questchains|quests|quest|questevents|conversations|markersets|markerset|actorbody|appearancesets|actorservices|speakers|igcs|igc|hashfind|subzones|collectiblepowers|dungeonaffixes|playertitles|paragonnodes|paragonboards|paragonglyphs|paragonglyphaffixes|eyecolors|haircolors|makeup|markingcolors|hairstyles|facialhairs|markingshapes|reputation|crafters|vendors|mountprofiles|mercenaryclasses|seasons|anim|animroot ...\n";
 	return 2;
 }
 
@@ -1742,6 +1743,74 @@ int main(int argc, char **argv) {
 						n, ok, failed, unread, perms, widths[1], widths[2], widths[4], curves, keys, no_app, secs);
 			print_cmp(total);
 			for (auto &kv : errors) std::printf("  %zu  %s\n", kv.second, kv.first.c_str());
+			return 0;
+		} else if (cmd == "fields") {
+			// What the records of a group fill their fields with: fields <group> <defs> [names not to read, by commas].
+			// A line per field: in how many records it stands, in how many unlike the commonest, the values with the first records of each.
+			const int32_t group = std::stoi(arg(3));
+			game::SnoStore st(s);
+			game::TypeDefs defs = game::TypeDefs::load(read_file(arg(4)));
+			game::RecordReader rr(defs);
+			rr.sno_name = [&](int32_t id) {
+				auto e = st.toc().by_id(id);
+				return e ? e->name : std::string();
+			};
+			std::set<std::string> without;
+			std::stringstream names(arg(5, ""));
+			for (std::string one; std::getline(names, one, ',');) without.insert(one);
+			rr.keep = [&](const game::TypeDef &, const game::FieldDef &f) { return !without.count(f.name); };
+			struct Seen {
+				size_t n = 0;
+				std::string who;
+			};
+			std::map<std::string, std::map<std::string, Seen>> all;
+			std::map<std::string, std::string> here;
+			std::function<void(const json::Value &, const std::string &, int)> walk = [&](const json::Value &v, const std::string &path, int deep) {
+				if (v.is_object() && !v.find("sno") && deep < 7) {
+					for (auto &kv : v.fields)
+						if (kv.first != "__type") walk(kv.second, path + "." + kv.first, deep + 1);
+				} else if (v.is_array() && !v.items.empty() && v.items[0].is_object()) {
+					here[path + "#"] = std::to_string(v.items.size());
+					for (size_t i = 0; i < v.items.size() && i < 24; ++i) walk(v.items[i], path + "[]", deep + 1);
+				} else {
+					std::string out;
+					if (auto n = v.is_object() ? v.find("name") : nullptr) out = n->as_string();
+					else json::write(out, v, -1);
+					auto &to = here[path];
+					// (of many in one record the first that says something)
+					if (to.empty() || to == "0" || to == "0.0" || to == "null" || to == "[]") to = out.substr(0, 60);
+				}
+			};
+			size_t records = 0, bad = 0;
+			for (auto &e : st.toc().entries()) {
+				if (e.group != group) continue;
+				try {
+					auto rec = st.record(e.id);
+					if (!rec) continue;
+					here.clear();
+					walk(rr.read_record(*rec, st.record_format_hash(e.id)), "", 0);
+					++records;
+				} catch (const std::exception &) {
+					++bad;
+					continue;
+				}
+				for (auto &kv : here) {
+					auto &vs = all[kv.first];
+					auto &x = vs[vs.size() < 300 || vs.count(kv.second) ? kv.second : std::string("(others)")];
+					if (x.n++ < 3) x.who += " " + std::to_string(e.id) + ":" + e.name;
+				}
+			}
+			std::cout << "records " << records << ", failed " << bad << "\n";
+			for (auto &kv : all) {
+				size_t n = 0, most = 0;
+				std::vector<std::pair<size_t, std::string>> top;
+				for (auto &x : kv.second) n += x.second.n, most = std::max(most, x.second.n), top.push_back({x.second.n, x.first});
+				std::sort(top.rbegin(), top.rend());
+				std::cout << kv.first << "\tin " << n << "\tunlike the commonest " << n - most << "\t";
+				for (size_t i = 0; i < top.size() && i < 14; ++i) std::cout << (i ? " | " : "") << top[i].second << " x" << top[i].first;
+				std::cout << "\n";
+				for (size_t i = 1; i < top.size() && i < 7; ++i) std::cout << "    " << top[i].second << ":" << kv.second[top[i].second].who << "\n";
+			}
 			return 0;
 		} else if (cmd == "materials") {
 			// Sweep of group 57 (A8): shaders, flag bits, texture slots and values per shader.

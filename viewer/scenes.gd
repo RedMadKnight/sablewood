@@ -1143,6 +1143,7 @@ func _is_used(act: int) -> bool:
 func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, amb: Dictionary, l: int, tex: int, no_cap := false) -> void:
 	if act <= 0 or amb.has(act) or known.has(act):
 		return
+	_hangs(act)
 	var tp := Time.get_ticks_usec()
 	_know(fight, act)
 	Game.prof("scene worker: actors': their fight", tp)
@@ -1395,6 +1396,16 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 					out_at[int(p.hash)] = [String(p.bone), Transform3D(Basis((p.rotation as Quaternion).normalized()), p.position as Vector3)]
 			return out_at, var_to_str(out_at.keys()).md5_text(), [])
 	amb[act] = e if e.has("idle") or e.has("open") or not (e.get("parts", []) as Array).is_empty() else _body_alone(act)
+
+
+# Worker: whether it is a thing that hangs and sways (hanging.gd), and its cloth.
+func _hangs(act: int) -> void:
+	if not Rules.flag("world.sway", true) or not Hanging.of(act).is_empty():
+		return
+	var d: Dictionary = (_actor_kept("hangs_%d" % act, func(): return {"is": Hanging.read(Game.storage, act)}, "", ["hanging", "ragdoll"]) as Dictionary).is
+	if not d.is_empty():
+		_cloth_ahead([int(d.appearance)])
+	Hanging.know(act, d)
 
 
 # Worker: a gizmo with no clips read (past AMBIENT_MAX, or it has none) whose record stands in the
@@ -2201,6 +2212,7 @@ func _make_hero(node: Node3D, clips: Dictionary, box: AABB, p_up: Transform3D) -
 	hero = HeroScript.new()
 	world.add_child(hero)
 	hero.setup(Game.storage, node, clips, f, camera, p_up)
+	Lamps.mark(node, Lamps.HEROES)
 	if not _hero_fall.is_empty():
 		hero.set_meta("fall", _hero_fall)   # combat.gd _hero_falls: his body goes to physics
 	Shakes.hero_at = func() -> Vector3: return hero.global_position if is_instance_valid(hero) and hero.is_inside_tree() else Vector3.INF
@@ -2814,6 +2826,8 @@ const Combat = preload("res://viewer/combat.gd")
 const Ragdoll = preload("res://viewer/ragdoll.gd")
 const AnimTree = preload("res://viewer/anim_tree.gd")      # how long its clips take to go over into one another
 const Bodies = preload("res://viewer/bodies.gd")
+const Hanging = preload("res://viewer/hanging.gd")      # lanterns, chimes, banners: what hangs and sways
+var _hanging: Node = null
 var bodies: Node = null     # the things that only stand in the way (bodies.gd), looked through by the hero alone
 var _hero_fall := {}   # the hero's {ragdoll, physics, fx} when his death hands him to physics
 var _rag_read := {}   # appearance -> ragdoll.gd read(): the worker's, kept for the session
@@ -5974,6 +5988,12 @@ func _place_actor(layout: Dictionary, holder: Node3D, i: int, model: Node3D, st:
 	if layout.get("world_layers", false):
 		var o: Vector3 = holder.transform * node.position
 		_layer_stood.append({"node": node, "key": "%d:%d" % [layout.instances[i], layout.looks[i]], "layout": layout, "holder": holder, "i": i, "actor": act, "at": Vector2(o.x, o.y)})
+	if not Hanging.of(act).is_empty():
+		if _hanging == null or not is_instance_valid(_hanging):
+			_hanging = Hanging.new()
+			_hanging.middle_of = func(): return hero.global_position if hero != null and is_instance_valid(hero) and hero.is_inside_tree() else get_viewport().get_camera_3d().global_position
+			world.add_child(_hanging)
+		_hanging.add(node, act, not (_amb_clips.get(act, {}) as Dictionary).has("cloth"))
 	if _amb_clips.has(act):
 		var ac: Dictionary = _amb_clips[act]
 		if ac.has("body"):

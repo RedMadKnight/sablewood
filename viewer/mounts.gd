@@ -380,7 +380,7 @@ func _show() -> void:
 				var anim := int(keys_r.get(_turn_key(gi if keys.has(gait[1]) else 0, side, true), -1))
 				if anim > 0:
 					hclips[side] = Game.storage.animation_clip(anim, happ)
-			hinfo["cloth_parts"] = HeroBody.load_cloth(Game.storage, hparts)   # assemble() runs them
+			hinfo["cloth_parts"] = HeroBody.load_cloth(Game.storage, hparts, mount_type)   # assemble() runs them
 			seat = {"solids": Ragdoll.read(Game.storage, app), "info": hinfo, "glbs": HeroBody.load_glbs(Game.storage, hparts), "clips": hclips}
 		var row := {}
 		var parsed = JSON.parse_string(Game.storage.balance_row_json(MOVEMENT_ROW))

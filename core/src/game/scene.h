@@ -204,6 +204,10 @@ struct SceneLight {
 	std::array<float, 2> flicker{0, 0}, flicker_delay{0, 0};   // tFlickerAmount (a share of the light), tFlickerDelay (s)
 	float dance = 0;                       // flDanceRadius, m
 	std::array<float, 2> dance_delay{0, 0};                    // tDanceDelay (s)
+	int hours = 0;                         // W7h: unk_56127ed: 0 always, 1 by day, 2 by night (as SceneFogVolume.hours)
+	std::vector<std::array<float, 2>> radii;   // W7h: pathRadius where it changes, as `intensities`
+	bool by_definition = false;            // W7h: fUseLightSNOData: what the marker says of the light gives way to its definition
+	bool of_thing = false;                 // W7h: brought by a placed actor's own record, not placed itself
 	float width = 0;                       // pathWidth of a capsule (type 3), m: how long it is
 };
 

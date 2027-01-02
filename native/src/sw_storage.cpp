@@ -978,8 +978,28 @@ Dictionary SwStorage::model_info(int id) {
 					for (auto &so : ch.lods[li].sub_objects)
 						if (so.cloth == int32_t(ci)) {
 							lod_of = int64_t(li);
+							e["piece"] = int64_t(so.hash);   // what ChangeClothParameters.szSubObjectName names
 							if (so.material >= 0 && size_t(so.material) < a.materials.size())
-								for (auto &lk : a.materials[size_t(so.material)].looks) tunings.push_back(lk.cloth);
+								for (auto &lk : a.materials[size_t(so.material)].looks) {
+									tunings.push_back(lk.cloth);
+									if (tunings.size() > 1) continue;
+									// A10e: the other terms of its first look
+									if (lk.cloth_fine > 0) e["fine"] = lk.cloth_fine;
+									if (!lk.cloth_mounted.empty()) {
+										PackedInt32Array ms;
+										for (int32_t x : lk.cloth_mounted) ms.push_back(x);
+										e["mounted"] = ms;
+									}
+									Array by;
+									for (auto &cc : lk.cloth_clips) {
+										Dictionary o;
+										PackedInt32Array clips;
+										for (int32_t x : cc.clips) clips.push_back(x);
+										o["clips"] = clips, o["cloth"] = cc.cloth, o["blend"] = cc.blend;
+										by.push_back(o);
+									}
+									if (!by.is_empty()) e["by_clip"] = by;
+								}
 						}
 			e["lod"] = lod_of;
 			e["tuning"] = tunings;
@@ -1472,7 +1492,14 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 			e["bias"] = l.bias;
 			e["affects"] = l.affects;
 			if (l.fog != 1) e["fog"] = l.fog;
-			if (!l.intensities.empty() || !l.colors.empty()) {   // W7b: only of a light that changes
+			if (l.hours) e["hours"] = l.hours;   // W7h
+			if (l.of_thing) e["of_thing"] = true;
+			if (!l.radii.empty()) {
+				PackedVector2Array rs;
+				for (auto &k : l.radii) rs.push_back(Vector2(k[0], k[1]));
+				e["radii"] = rs;
+			}
+			if (!l.intensities.empty() || !l.colors.empty() || !l.radii.empty()) {   // W7b: only of a light that changes
 				e["by_day"] = l.by_day;
 				e["period"] = l.period;
 				e["loop"] = Vector2(l.loop[0], l.loop[1]);
@@ -3665,6 +3692,7 @@ Dictionary SwStorage::animation_clip(int id, int appearance, int permutation) {
 		auto anim = sw::game::load_animation(*s, *defs_, id);
 		auto clip = sw::game::make_clip(anim, size_t(std::max(0, permutation)), app);
 		d["name"] = S(clip.name);
+		d["sno"] = id;
 		d["fps"] = clip.fps;
 		d["loop"] = clip.loop;
 		d["blend"] = clip.blend;

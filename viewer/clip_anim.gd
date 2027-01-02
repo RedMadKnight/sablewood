@@ -6,7 +6,7 @@ const Rules = preload("res://viewer/rules.gd")
 const AnimTree = preload("res://viewer/anim_tree.gd")
 
 # Marks of what is kept on disk (game.gd kept_as) by all who read clips and the keys of an actor's clips:
-const CLIP_FORM := "3"      # raised when SwStorage.animation_clip gives a clip another way
+const CLIP_FORM := "4"      # raised when SwStorage.animation_clip gives a clip another way
 const KEYS_FORM := "4"      # raised when SwStorage.actor_animations gives an actor other clips (2: a prefab foe with nothing at its middle)
 
 
@@ -41,6 +41,8 @@ static func shapes_of(root: Node) -> Dictionary:
 static var native := ClassDB.class_exists("SwClip")
 static func build_for(clip: Dictionary, skel_path: NodePath, bones: Dictionary, shapes := {}) -> Array:
 	var out: Array = ClassDB.class_call_static("SwClip", "animation", clip, skel_path, bones, shapes) if native else build_by_script(clip, skel_path, bones, shapes)
+	if clip.has("sno"):
+		(out[0] as Animation).set_meta("sno", int(clip.sno))      # (cloth_modifier.gd: a clip with cloth terms of its own)
 	if clip.has("blend"):
 		(out[0] as Animation).set_meta("blend", Vector2(clip.blend, clip.get("blend_out", -1.0)))
 	return out
