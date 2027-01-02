@@ -56,6 +56,7 @@ const PlacesAround = preload("res://viewer/places_around.gd")
 const Reach = preload("res://viewer/reach.gd")
 const BossCamera = preload("res://viewer/boss_camera.gd")
 const Stagger = preload("res://viewer/stagger.gd")
+const HeroEffects = preload("res://viewer/hero_effects.gd")      # lucky hits, thorns, healing, the speed of boots
 const HeroMoves = preload("res://viewer/hero_moves.gd")
 const SkillRemaps = preload("res://viewer/skill_remaps.gd")
 
@@ -82,6 +83,7 @@ const SkillStacks = preload("res://viewer/skill_stacks.gd")
 var mercenaries = null            # the hired one and the reinforcement (mercenaries.gd), of the play; it puts itself here
 var stacks := SkillStacks.new()    # Resolve, Ferocity, Overpower, Fortify and the like
 var _move := [0.0, 1.0]           # what lines make of his pace: [added, times]
+var _boots := 0.0                 # what his things add to it
 var _every := {}                  # "<power>:<nth state>" -> blows since it was laid ("Every 4th Bash")
 var _on_hit_in := 0.0             # s until a blow gives resource by a line of its own again (flResourceOnHitCooldown)
 var _recs := {}       # SNO -> parsed record (the small ones: powers, anim sets, animations)
@@ -1365,7 +1367,11 @@ func drink(inventory) -> bool:
 		now = float(use.get("flat", 0.0)) + whole * float(use.get("share", 0.0))
 		_heal_left = float(use.get("over_flat", 0.0)) + whole * float(use.get("over_share", 0.0))
 		_heal_rate = _heal_left / maxf(0.1, float(use.get("seconds", 1.0)))
-	hero.life = minf(whole, before + now)
+	var better: float = 1.0 + stats._gives("Potion_Bonus_Heal_Percent")
+	_heal_left *= better
+	_heal_rate *= better
+	HeroEffects.heal(stats, hero, now * better)
+	HeroEffects.potion(self)
 	var free: float = stats._gives("Potion_Use_Granted_Unstoppable_Seconds")
 	if free > 0.0:      # "Unstoppable characters have all Control Impairing Effects removed and prevented"
 		_free = maxf(_free, free)
@@ -1611,6 +1617,7 @@ func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 	else:
 		react(a)
 		_lay_on(a, basic, level, state)
+	HeroEffects.hit(self, a, basic, crit)
 	return damage
 
 
@@ -1625,7 +1632,10 @@ func lands(a: Dictionary, use: Dictionary, share: Dictionary, from: Vector3, tim
 	how["crit"] = not share.has("dot") and damage > 0.0 and rng.randf() < float(stats.crit_chance(how, state))
 	if how.crit:
 		damage *= stats.crit_factor(how, state)
-	return deals(a, how, damage, from, by, not share.has("dot"))
+	damage = deals(a, how, damage, from, by, not share.has("dot"))
+	if damage > 0.0 and not share.has("dot"):
+		HeroEffects.hit(self, a, how, how.crit, times)
+	return damage
 
 
 ## The item type of the weapon the hero strikes with (items.gd), 0 for none.
@@ -1640,6 +1650,8 @@ func _takes(a: Dictionary, damage: float, type: int, from: Vector3, how: Diction
 	ambient.hurt(a, taken, type, from)
 	if alive:
 		dealt.emit(a, taken, how)
+		if not how.get("hired", false):
+			HeroEffects.dealt(self, taken)
 
 
 func deals(a: Dictionary, how: Dictionary, damage: float, from: Vector3, by := {}, winces := true) -> float:
@@ -1929,7 +1941,7 @@ func _bind_hero() -> void:
 	if hero != null and "can_move" in hero:
 		hero.can_move = not States.held(on_hero)
 		hero.can_act = not States.quiet(on_hero)
-		hero.pace = States.pace(on_hero, stats.numbers_of_states()) * maxf(0.0, 1.0 + float(_move[0])) * float(_move[1]) * guard.pace()
+		hero.pace = HeroEffects.pace(stats, _move, States.pace(on_hero, stats.numbers_of_states())) * guard.pace()
 		if hero.has_method("stand_as"):
 			hero.stand_as("stunned" if States.stunned(on_hero) else "idle", States.frozen(on_hero))
 
@@ -2001,6 +2013,8 @@ static func godmode() -> int:
 
 # An event of the fight, to all that waits for one: the powers, the runes, the lines that give resource.
 func _tell(event: String, basic := {}, state := {}, a := {}) -> void:
+	if event == "kill" and not basic.get("by_mercenary", false):
+		HeroEffects.kill(self, state.get("elite", false))
 	powers.happened(stats, event, basic, state, a)
 	stacks.event(self, event, basic)
 	runes.happened(self, event, basic, state)
@@ -2380,8 +2394,10 @@ func tick(dt: float) -> void:
 	for o in _allies_out:
 		MonsterCasts._show_tick(o, dt, false)
 	var move: Array = stats._told_gives("move", {}, {}, 0)
-	if move != _move:
+	var boots := HeroEffects.speed(stats)
+	if move != _move or boots != _boots:
 		_move = move
+		_boots = boots
 		_bind_hero()
 	runes.tick(self, dt)
 	_on_hit_in = maxf(0.0, _on_hit_in - dt)
@@ -2396,7 +2412,8 @@ func tick(dt: float) -> void:
 	if _heal_left > 0.0 and "life" in hero and float(hero.life) > 0.0:
 		var given := minf(_heal_left, _heal_rate * dt)
 		_heal_left -= given
-		hero.life = minf(float(hero.life_max), float(hero.life) + given)
+		HeroEffects.heal(stats, hero, given)
+	HeroEffects.tick(self, dt)
 	if _hero_down >= 0.0:
 		_hero_down -= dt
 		if _hero_down < 0.0:
@@ -3054,6 +3071,7 @@ func _blow(a: Dictionary, atk: Dictionary) -> void:
 		_lay_on_hero(a, atk, level, state)
 		if a.has("traits"):
 			traits.struck(self, a)
+		HeroEffects.thorns(self, a)
 
 
 # The hero's death and return. OURS throughout (the game's server decides both; the client

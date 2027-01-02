@@ -44,7 +44,7 @@ static var _actors := {}    # actor SNO -> {npc, scalar, monster}; one for every
 static var _base := {}
 static var _lock := Mutex.new()
 const BASE := ["health_base", "damage_variance", "crit_damage", "foe_crit", "most_armor", "most_block", "most_attack_speed", "most_resistance", "most_less_wait",
-	"hit_gap", "evade_zone", "state_numbers", "_rows", "_xp", "paragon_xp", "retreat", "rank_looks", "fight_numbers"]
+	"hit_gap", "evade_zone", "state_numbers", "_rows", "_xp", "paragon_xp", "retreat", "rank_looks", "fight_numbers", "lucky"]
 
 
 func _init(p_storage) -> void:
@@ -84,6 +84,7 @@ func _read_base() -> void:
 		Globals.take(of)
 		most_less_wait = float(of.get("flCooldownReductionPercentageCap", 1.0))
 		hit_gap = float(of.get("flResourceOnHitCooldown", 0.0))
+		lucky = {"life": float(of.get("flProcHitpointsOnHitChance", 0.0)), "resource": float(of.get("flProcResourceOnHitChance", 0.0)), "chill": float(of.get("flChillProcAmount", 0.0)) / 100.0}
 		evade_zone = float(of.get("flControllerEvadeZone", 0.0))
 		retreat = {"radius": float(of.get("flRetreatRadius", 0.0)), "dungeon": float(of.get("flDungeonRetreatRadiusOverride", 0.0)),
 			"world_boss": float(of.get("flWorldBossRetreatRadiusOverride", 0.0)), "speed": float(of.get("flRetreatSpeed", 0.0)), "teleport": float(of.get("flRetreatTeleportTime", 0.0)),
@@ -413,6 +414,7 @@ var damage_variance := 0.0
 var most_less_wait := 1.0        # flCooldownReductionPercentageCap (hero_resource.gd)
 var evade_zone := 0.0            # flControllerEvadeZone (hero.gd): HYPOTHESIS, how far the pad's stick is pushed to name a way
 var hit_gap := 0.0               # flResourceOnHitCooldown, s
+var lucky := {"life": 0.0, "resource": 0.0, "chill": 0.0}      # of the globals, for lucky hits (hero_effects.gd)
 # The states' numbers of the globals (states.gd), and the most a body is slowed: Movement_Scalar_Reduction_Total's
 # "Min(0.8, ...)" in the attribute table (slow_most).
 var state_numbers := {"chill_least": 0.0, "chill_most": 0.0, "chill_seconds": 0.0, "freeze_seconds": 0.0, "vulnerable": 0.0, "vulnerable_seconds": 0.0, "slow_most": 1.0}
@@ -675,6 +677,7 @@ func attribute(asked: String, level: int, param := -1, depth := 0):
 		"Item_Durability_Effectiveness": return 1.0   # ours, as in items.gd: things do not wear out here
 		"Core_Stat_Minor_Benefit_Scalar_Strength": return Rules.num("fight.core_armor_per_point", 0.0)
 		"Core_Stat_Minor_Benefit_Scalar_Intelligence": return Rules.num("fight.core_resistance_per_point", 0.0)
+		"Core_Stat_Minor_Benefit_Scalar_Willpower": return Rules.num("fight.core_healing_per_point", 0.0)
 		"Core_Stat_Minor_Benefit_Scalar_Dexterity": return Rules.num("fight.core_dodge_per_point", 0.0)
 	if String(row.formula) != "":
 		var toks := _formula_tokens(String(row.formula))
@@ -748,12 +751,25 @@ func damage_factor(basic: Dictionary, level: int, state := {}) -> float:
 		plain += _gives("Damage_Type_Percent_Bonus_Vs_Elites", t)
 	if _is(state, "high"):
 		k *= 1.0 + _tag_gives("Multiplicative_Damage_Percent_Bonus_Per_Skill_Tag_To_High_Health", basic)
-	if core_main != "":
-		var per := core_scalar * Rules.num("fight.core_damage_per_point", 0.001)
-		var total = attribute(core_main + "_Total", level)
-		if total != null:
-			k *= (1.0 + per * float(total)) / (1.0 + per * float(core.get(core_main, 0.0)))
+	k *= core_times(level)
+	if basic.has("by_pet"):      # struck by one he called
+		k *= HeroEffects.pet_damage(self, basic.by_pet)
+	for unit in armies:      # "You deal n bonus damage while you have at least one Skeletal Warrior alive"
+		plain += _gives("NecroArmy_Damage_Bonus_With_Active_Pet_Type", int(unit))
 	return maxf(0.0, (1.0 + plain + by_points + by_powers[0]) * k * by_powers[1])
+
+
+const HeroEffects = preload("res://viewer/hero_effects.gd")
+static var armies := []      # the units of a necromancer's army who are out (summons.gd): 0 warriors, 1 mages, 2 the golem
+
+
+# What his core number makes of the damage of his skills.
+func core_times(level: int) -> float:
+	if core_main == "":
+		return 1.0
+	var per := core_scalar * Rules.num("fight.core_damage_per_point", 0.001)
+	var total = attribute(core_main + "_Total", level)
+	return (1.0 + per * float(total)) / (1.0 + per * float(core.get(core_main, 0.0))) if total != null else 1.0
 
 
 # The chance (0..1) that a blow is a critical one, and what it is multiplied by then.
@@ -807,7 +823,10 @@ func let_through(level: int, damage_type := 0, state := {}) -> float:
 
 func armor_share(level: int) -> float:
 	var row: Dictionary = _rows.get(level, {})
-	return _taken(_number("Armor_Total", level), float(row.get("nArmorDampingFactor", 0)), float(row.get("flArmorDamageReductionScalar", 0.0)), most_armor)
+	var more := 1.0      # HYPOTHESIS: a factor of the whole
+	for unit in armies:
+		more += _gives("NecroArmy_Armor_Percent_Bonus_With_Active_Pet_Type", int(unit))
+	return _taken(_number("Armor_Total", level) * more, float(row.get("nArmorDampingFactor", 0)), float(row.get("flArmorDamageReductionScalar", 0.0)), most_armor)
 
 
 func resistance_share(level: int, damage_type: int) -> float:
@@ -1324,6 +1343,7 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 	var value := func(d, key: String):   # the number of a formula field, or null
 		return _bare_value(p, String(d.get(key, {}).get("formula", "")), rank) if d is Dictionary and d.get(key) is Dictionary else null
 	out.scalar = 0.0
+	out["lucky"] = _lucky_of(p, {}, rank)
 	# the blow is the first payload that does damage. OURS: with upgrades bought, the first that does it without them too, so
 	# that an upgrade's own payload (a second burst) does not stand for the skill's blow; else the first that does any.
 	var blows: Array = p.get("arPayloads", []).filter(func(x): return x is Dictionary)
@@ -1341,6 +1361,7 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 			if pl.get(k) is Dictionary and int(out.impact) <= 0:
 				out.impact = int(pl[k].get("sno", -1))
 		out["hit"] = HitLooks.of_payload(pl)
+		out["lucky"] = _lucky_of(p, pl, rank)
 		out.class_scalar = int(pl.get("eClassBaseDamageScalar", 0))
 		var dv := PowerFields.spread(pl, func(text): return _bare_value(p, text, rank))
 		if dv >= 0.0:
@@ -1408,6 +1429,8 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 	out["harmless"] = says.harmless
 	out["sign"] = _sign_of(p, says.lines)
 	out["calls"] = _calls_of(p, PowerLines.own(storage).get(sno, {}), says, rank)
+	if not (out.calls as Array).is_empty():
+		out["pet"] = _pet_of(p, c.record)
 	if (out.calls as Array).any(func(k): return not k.command and not k.passive):
 		out.harmless = true      # the blows are of those it calls, and what they leave
 		out.lays = []
@@ -1427,6 +1450,40 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 	out["recast_for"] = _told_number(p, String((p.get("tRecastTimeoutSeconds", {}) as Dictionary).get("formula", "")), rank)
 	out["second"] = second_of(c)
 	out["by_points"] = _by_points(p, sno, rank) if out.second.get("points", false) else []
+	return out
+
+
+# The chance of a lucky hit of a blow of the power (0..1): its payload's own, else the power's (both in hundredths).
+func _lucky_of(p: Dictionary, pl: Dictionary, rank: int) -> float:
+	var of = pl.get("tCombatEffectOverride") if int(pl.get("bHasCombatEffectOverride", 0)) != 0 else p.get("tCombatEffectChance")
+	var v = _bare_value(p, String(of.get("formula", "")), rank) if of is Dictionary else null
+	return clampf(float(v) / 100.0, 0.0, 1.0) if v != null else 0.0
+
+
+# The number of a balance table's entry (the records write it in hexadecimal); -1: none.
+static func _gbid(v) -> int:
+	var n := (v as String).hex_to_int() & 0xFFFFFFFF if v is String else int(v) & 0xFFFFFFFF if v != null else 0xFFFFFFFF
+	return -1 if n == 0xFFFFFFFF else n
+
+
+# What kind of companion it calls: {"type": PetType's gbid (arPetSpawns[].gbidType, of the power or of its linked passive one), "unit": its
+# place in the class's army (tNecroData.arNecroArmyUnitTypes[], known by gbidPetType)}, -1 for none.
+func _pet_of(p: Dictionary, of_class: Dictionary) -> Dictionary:
+	var out := {"type": -1, "unit": -1}
+	var spawns: Array = p.get("arPetSpawns", [])
+	for l in p.get("arLinkedPassivePowers", []) if spawns.is_empty() else []:
+		var linked = power_record(int(l.get("sno", -1))) if l is Dictionary else null
+		if linked is Dictionary and spawns.is_empty():
+			spawns = linked.get("arPetSpawns", [])
+	for s in spawns:
+		if s is Dictionary and s.get("gbidType") != null:
+			out.type = _gbid(s.gbidType)
+			break
+	var army = of_class.get("tNecroData")
+	var units: Array = army.get("arNecroArmyUnitTypes", []) if army is Dictionary and out.type != -1 else []
+	for i in units.size():
+		if units[i] is Dictionary and _gbid(units[i].get("gbidPetType")) == out.type:
+			out.unit = i
 	return out
 
 
@@ -1740,7 +1797,7 @@ func _payloads_of(p: Dictionary, ids: Array, rank: int) -> Array:
 					for g in ["snoTargetImpactEffectGroup", "snoNormalHitEffectGroup"]:
 						if impact <= 0 and pl.get(g) is Dictionary:
 							impact = int(pl[g].get("sno", -1))
-					out.append({"scalar": scalar, "class_scalar": int(pl.get("eClassBaseDamageScalar", 0)), "damage_type": kind if kind >= 0 else damage_type_of(p), "impact": impact, "hit": HitLooks.of_payload(pl)})
+					out.append({"scalar": scalar, "class_scalar": int(pl.get("eClassBaseDamageScalar", 0)), "damage_type": kind if kind >= 0 else damage_type_of(p), "impact": impact, "hit": HitLooks.of_payload(pl), "lucky": _lucky_of(p, pl, rank)})
 	return out
 
 

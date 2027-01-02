@@ -4,8 +4,10 @@
 # From the records:
 #   ActorDefinition.ptMonsterData[0].snoStaggerPower   the power he plays while he is staggered. 553 of the 3653 foes have one: 535 of
 #       the 538 of a boss's rank and 18 others. Only these can be staggered (HYPOTHESIS);
-#   ...snoStaggerSettings   every foe names one (3432 "Boss_Default"), but the client holds no data of them: StaggerDefinition has
-#       no fields, each file is a header of 24 bytes. HYPOTHESIS, by its name alone: "Boss_No_Stagger" is never staggered;
+#   ...snoStaggerSettings   every actor with a monster's data names one (7,481 of 7,707 "Boss_Default"), and nothing else names them; but
+#       the client holds no data of them: StaggerDefinition has no fields, the 80 records (group 130) are empty. HYPOTHESIS, by its name
+#       alone: "Boss_No_Stagger" is never staggered. The attribute table knows a threshold and a loss a second (Stagger_Threshold_*,
+#       Stagger_Decay_Rate_*), all 0 there, and no record sets them;
 #   the power's arPhases and its clip's permutations: falling, a phase that only the server ends (it goes on), getting up;
 #   the power's arBuffs[]: one that ends and stuns or throws down (dwCCFlags) on 146 of the 553, mostly 7 s (6 to 30).
 #       HYPOTHESIS: the stagger lasts as long. (It may be for those he called: "Generic_Stagger_Stun_Summons".)

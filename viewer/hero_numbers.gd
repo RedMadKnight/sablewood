@@ -18,6 +18,7 @@ extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
 const UiDialog = preload("res://viewer/ui_dialog.gd")
+const HeroEffects = preload("res://viewer/hero_effects.gd")
 const HeroResource = preload("res://viewer/hero_resource.gd")
 const TEXTS := 1001140
 const TITLES := 4123
@@ -54,10 +55,17 @@ const COUNTED := ["Level", "Armor", "Armor_Bonus", "Armor_Percent", "Armor_Total
 	"Damage_Percent_Reduction_From_CCed_Target", "Damage_Percent_Reduction_From_Dotted_Enemy", "Damage_Percent_Reduction_From_Vulnerable_Target",
 	"Power_Cooldown_Reduction_Percent_All", "Skill_Tag_Cooldown_Reduction_Percent", "Resource_Regen_Total", "Resource_Regen_Bonus_Percent",
 	"Resource_Regen_All_Primary_Bonus_Percent", "Resource_Gain_Bonus_Percent", "Resource_Gain_Bonus_Percent_All_Primary",
-	"Resource_Gain_And_Regen_Bonus_Percent", "Resource_Gain_And_Regen_Bonus_Percent_All_Primary", "Resource_On_Kill"]
+	"Resource_Gain_And_Regen_Bonus_Percent", "Resource_Gain_And_Regen_Bonus_Percent_All_Primary", "Resource_On_Kill",
+	# hero_effects.gd
+	"Thorns_Flat_Total", "Thorns_Percent_Bonus_While_Fortified", "Bonus_Healing_Received_Percent", "Core_Stat_Bonus_Healing_Received_Percent", "Potion_Bonus_Heal_Percent",
+	"Proc_Flat_Hitpoints_On_Hit", "Flat_Hitpoints_On_Hit_Unscaled_By_Player_Health", "Hitpoints_On_Kill_Total",
+	"No_Damage_Taken_Flat_Hitpoints_Regen_Per_Second_Unscaled_By_Player_Health", "Movement_Bonus_On_Elite_Kill", "Movement_Bonus_On_Elite_Kill_Duration",
+	"Combat_Effect_Chance_Bonus", "Combat_Effect_Chance_Bonus_Barrier_Active", "Proc_Resource_On_Hit_Percent_All_Primary", "On_Hit_Vulnerable_Proc_Chance",
+	"On_Hit_CC_Proc_Chance", "On_Crit_CC_Proc_Chance", "On_Hit_Execute_Low_Health_Non_Elite_Chance", "Pet_Damage_Bonus_Percent", "Pet_Attack_Speed_Bonus_Percent",
+	"NecroArmy_Damage_Bonus_With_Active_Pet_Type", "NecroArmy_Armor_Percent_Bonus_With_Active_Pet_Type"]
 # What the fight reckons by another way than by the attribute's name: _more.
 const MORE := ["Strength_Core", "Intelligence_Core", "Willpower_Core", "Dexterity_Core", "Hitpoints_Max_Total", "Block_Damage_Percent_Total",
-	"Effective_Weapon_Damage_Min", "Effective_Weapon_Damage_Delta", "Weapon_Speed_Percent_Bonus", "Movement_Scalar_Total",
+	"Effective_Weapon_Damage_Min", "Effective_Weapon_Damage_Delta", "Weapon_Speed_Percent_Bonus", "Movement_Scalar_Total", "Movement_Scalar_Subtotal", "Movement_Scalar_Cap", "Hitpoints_Cur",
 	"Potion_Max_Doses_Total", "Potion_Max_Doses_Base", "Potion_Max_Doses_Bonus"]
 # Which weapons the functions of a class with an arsenal ask for (inventory.gd BODY_SLOTS). HYPOTHESIS: the pair's numbers are added, by the
 # text of the row of a plain weapon ("for a one-handed weapon the sum of its basic attacks").
@@ -299,9 +307,10 @@ func _more(name: String) -> float:
 		"Effective_Weapon_Damage_Min": return inventory.weapon_damage().x
 		"Effective_Weapon_Damage_Delta": return inventory.weapon_damage().y - inventory.weapon_damage().x
 		"Weapon_Speed_Percent_Bonus": return stats.held_speed - 1.0
-		"Movement_Scalar_Total":      # combat.gd hero.pace: the powers' lines alone
-			var t: Array = stats._told_gives("move", {}, {}, 0)
-			return maxf(0.0, 1.0 + float(t[0])) * float(t[1])
+		"Movement_Scalar_Total": return HeroEffects.pace(stats, stats._told_gives("move", {}, {}, 0))      # combat.gd hero.pace
+		"Movement_Scalar_Subtotal": return HeroEffects.pace(stats, stats._told_gives("move", {}, {}, 0), 1.0, INF)
+		"Movement_Scalar_Cap": return Rules.num("hero.speed_most", 2.0)
+		"Hitpoints_Cur": return stats.hero_life(inventory.level)
 		"Potion_Max_Doses_Total": return float(inventory.potions_max)
 		"Potion_Max_Doses_Base": return float(inventory.POTIONS_START)
 		"Potion_Max_Doses_Bonus": return float(inventory.potions_max - inventory.POTIONS_START)

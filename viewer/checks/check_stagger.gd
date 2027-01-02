@@ -89,6 +89,12 @@ func _ready() -> void:
 		return
 	for e in s.toc_entries(1):
 		ids[String(e.name)] = int(e.id)
+	# the records of stagger hold nothing; should a later version of the game fill them, stagger.gd has to read them
+	var staggers: Array = s.toc_entries(130)
+	var filled := staggers.filter(func(e):
+		var r = JSON.parse_string(s.record_json(int(e.id)))
+		return not (r is Dictionary) or (r as Dictionary).keys().any(func(k): return not String(k).begins_with("__")))
+	_say(staggers.size() > 0 and filled.is_empty(), "the %d records of stagger have no field %s" % [staggers.size(), filled.map(func(e): return e.name)])
 	c = Combat.new(s)
 	arena = Field.new()
 	arena.stats = c.stats

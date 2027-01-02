@@ -11,6 +11,7 @@
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
+const HeroEffects = preload("res://viewer/hero_effects.gd")
 const HeroResource = preload("res://viewer/hero_resource.gd")
 const States = preload("res://viewer/states.gd")
 const LINES := ["damage", "armor", "reduction", "block", "dodge", "speed", "crit_chance", "resist", "move", "regen", "life"]      # what the sums take
@@ -126,7 +127,7 @@ func _give(combat, power: int, name: String, what: String, v: float, seconds: fl
 			print("combat: %s: a barrier of %.0f for %.1f s" % [name, v * float(hero.life_max), seconds])
 		"heal":
 			if "life" in hero and float(hero.life) > 0.0:
-				hero.life = minf(float(hero.life_max), float(hero.life) + v * float(hero.life_max))
+				HeroEffects.heal(combat.stats, hero, v * float(hero.life_max))
 		"give":
 			if hero.has_method("give_resource") and type == int(hero.resource_type):
 				hero.give_resource(v)

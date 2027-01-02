@@ -15,6 +15,7 @@
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
+const HeroEffects = preload("res://viewer/hero_effects.gd")
 const Globals = preload("res://viewer/globals.gd")
 const SkillCalls = preload("res://viewer/skill_calls.gd")
 const FORTIFY := "fortify"
@@ -292,7 +293,7 @@ func event(c, what: String, use: Dictionary) -> void:
 			if not more.any(func(m): return m.what == "keeps" and c.rng.randf() < float(m.v)) and spend(c, id, 1) > 0:
 				for m in more:
 					if m.what == "heals" and "life" in c.hero and float(c.hero.life) > 0.0:
-						c.hero.life = minf(float(c.hero.life_max), float(c.hero.life) + float(m.v) * float(c.hero.life_max))
+						HeroEffects.heal(c.stats, c.hero, float(m.v) * float(c.hero.life_max))
 		elif what in k.get("on", []) and (what == "hurt" or use.get("learned", false)) and count(id) < int(k.most):
 			heaps[id].n += 1
 			_count(c, id)
@@ -357,4 +358,4 @@ func tick(c, dt: float) -> void:
 	if fort > 0.0 and "life" in c.hero and float(c.hero.life) > 0.0 and float(c.hero.life) < float(c.hero.life_max):
 		var heals := minf(minf(fort, float(c.hero.life_max) * fortify_drain(c.stats.storage, fort / maxf(float(c.hero.life_max), 1.0)) * dt), float(c.hero.life_max) - float(c.hero.life))
 		fort -= heals
-		c.hero.life = float(c.hero.life) + heals
+		HeroEffects.heal(c.stats, c.hero, heals)      # ("healing received from all sources": HYPOTHESIS, this one too)

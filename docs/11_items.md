@@ -323,3 +323,27 @@ From the data alone, only 1174 = `Affix_Value_1` and 1175 = `Affix_Value_2` pair
 **Where the cube stands.** Of all 69,437 marker sets one holds its actor (2330743): `Skov_Temis (Town_Temis_Base)` (2125791), at (2576.0, -472.7, 31.5) of the common world, 6.6 m from the town's stash. Its `snoPhasingVisibilityCondition` shows it once the quest `QST_Skov_Skartara_07` (2167400) is done (HYPOTHESIS: `eState` 3 is done). The layer `Town_Temis_HoradricCube` with the same condition is empty. One can walk up to it from the town's shops (`viewer/checks/check_cube_place.tscn`).
 
 **Not read:** `bShowLockedRecipe`, `gbidRecipeFamily`, `tSigilTierRange`, `arDungeonTuningEffects`, `snoTributeItem`, and of group 116 `unk_901b272`.
+
+## IT10. What things do in a fight
+
+`viewer/hero_effects.gd`, called by `combat.gd`. The numbers of the blow itself are in `stats.gd`.
+
+**Lucky hits.** "If a Skill has a Lucky Hit Chance of 50%, and an effect a 20% chance", it happens 10% of the time (`LoadscreenTips` TIP030).
+
+- The skill's chance is `PowerDefinition.tCombatEffectChance` in hundredths, or `arPayloads[].tCombatEffectOverride` where `bHasCombatEffectOverride` is set. 176 of the classes' 198 skills have one.
+- `Combat_Effect_Chance_Bonus`, its kinds per element and per skill, and the one behind a barrier make more of it. HYPOTHESIS: they multiply the skill's chance, up to a whole.
+- Each effect is drawn by itself. What it may be: a control (`On_Hit_CC_Proc_Chance`, `On_Crit_CC_Proc_Chance`), vulnerable, weakened, an execution of a plain foe of little life, life, resource, flat damage of an element, bleeding, more damage for a time.
+- Chances of life and resource are `GlobalData.flProcHitpointsOnHitChance` and `flProcResourceOnHitChance` (0.15). The 2 seconds of a control and the 40% of flat damage stand only in the lines' texts (list 4080) and are read from there. A chill is `flChillProcAmount` (34).
+- A blow of summoned ones counts, a mercenary's does not. HYPOTHESIS: damage over time is no lucky hit; flat damage is dealt as told.
+- OURS: a lucky slow is the globals' medium one (`fight.lucky_slow`), for no record says which.
+- Not done: knocking back, berserking.
+
+**Thorns.** `Thorns_Flat_Total`, more while Fortify is no less than his life, times what the core number gives skills. One whose direct blow meets the hero takes them; a dodged blow and one on an immune hero wake none. HYPOTHESIS: they are physical and never critical.
+
+**Life.** `Bonus_Healing_Received_Percent` counts for all that heals the hero: potions, wells, powers, Fortify (HYPOTHESIS), life on hits and kills and each second. Potions have `Potion_Bonus_Heal_Percent` besides. What a point of Willpower adds is a formula of the attribute table whose number is in no file: OURS, 0 (`fight.core_healing_per_point`).
+
+**Summoned ones.** The kind is `PowerDefinition.arPetSpawns[].gbidType`; the necromancer's army has its three in `PlayerClassDefinition.tNecroData.arNecroArmyUnitTypes[]` (0 warriors, 1 mages, 2 the golem, by their place). Counted: their damage, how often they strike, how fast they go, and what the hero gains while one of the army is out (damage; armour, HYPOTHESIS: a factor of the whole). Their life, armour, resistances and thorns are not: nothing hurts them here.
+
+**Speed.** `Movement_Bonus_Run_Speed`, and for a time after an elite's or any kill and a potion. The attribute table caps it (`Movement_Scalar_Cap`), with no number in any record read: OURS, twice the plain speed (`hero.speed_most`).
+
+Rules that put these off: `fight.lucky_hits`, `fight.thorns`, `fight.life_lines`, `hero.speed_of_things`. The check is `viewer/checks/check_hero_effects.tscn`. Not seen in a window.

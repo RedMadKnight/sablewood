@@ -8,6 +8,7 @@
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
+const HeroEffects = preload("res://viewer/hero_effects.gd")
 const Reach = preload("res://viewer/reach.gd")
 const Townsfolk = preload("res://viewer/townsfolk.gd")
 const ClipAnim = preload("res://viewer/clip_anim.gd")
@@ -26,10 +27,13 @@ func clear() -> void:
 		_dismiss(l)
 	lots.clear()
 	_late.clear()
+	if _stats != null:
+		_stats.armies.clear()
 	_asked = false
 
 
 var _ambient = null
+var _stats = null      # stats.gd of the fight
 func _dismiss(lot: Dictionary) -> void:
 	lot["gone"] = true
 	for p in lot.pets:
@@ -100,7 +104,7 @@ func mimics(c, a: Dictionary, use: Dictionary, damage: float) -> void:
 		for p in l.pets:
 			if p.state != "out":
 				continue
-			var share := damage * float(l.call.mimic)
+			var share := damage * float(l.call.mimic) * HeroEffects.pet_damage(c.stats, l.use.get("pet", {}))
 			if p.a != null:
 				_turn_to(c, p.a, a)
 				_play(c, p.a, "attack")
@@ -114,6 +118,7 @@ func later(seconds: float, do: Callable) -> void:
 
 func tick(c, dt: float) -> void:
 	_ambient = c.ambient
+	_stats = c.stats
 	var due := _late.filter(func(w): return float(w.left) <= dt)
 	_late = _late.filter(func(w): return float(w.left) > dt)
 	for w in _late:
@@ -135,7 +140,11 @@ func tick(c, dt: float) -> void:
 	_wait = TURN
 	_his_own(c)
 	var foes := _foes(c)
+	c.stats.armies.clear()
 	for l in lots:
+		var unit := int((l.use.get("pet", {}) as Dictionary).get("unit", -1))
+		if unit >= 0 and not c.stats.armies.has(unit) and l.pets.any(func(p): return p.state == "out"):
+			c.stats.armies.append(unit)
 		var k: Dictionary = l.call
 		if l.passive and float(k.grows) > 0.0 and l.pets.size() < int(k.most):
 			l.grown += TURN
@@ -315,6 +324,11 @@ func _turn(c, lot: Dictionary, p: Dictionary, foes: Array) -> void:
 	var hit := float(b.get("hit_at", -1.0))
 	hit = hit if hit >= 0.0 else length * 0.5
 	p.free = maxf(maxf(length, hit) if float(b.get("recover", 0.0)) <= 0.0 else float(b.recover), 0.5) + Rules.num("fight.summon_rest", 0.3)
+	var haste := HeroEffects.pet_haste(c.stats, lot.use.get("pet", {}))      # (the whole blow in less time, its clip too)
+	p.free /= haste
+	hit /= haste
+	if a.player != null:
+		(a.player as AnimationPlayer).speed_scale = haste
 	_late.append({"left": hit, "do": func():
 		if not is_instance_valid(a.get("node")) or not is_instance_valid(foe.get("node")) or foe.get("dead", false):
 			return
@@ -331,7 +345,7 @@ func _lands(c, lot: Dictionary, p: Dictionary, foe: Dictionary, b: Dictionary) -
 		of = lot.call.blows
 	p.order = {}
 	p.erase("with")
-	var use: Dictionary = (lot.use as Dictionary).merged({"gives": [], "lays": lot.call.lays, "own": [], "harmless": false, "scalar": 0.0}, true)
+	var use: Dictionary = (lot.use as Dictionary).merged({"gives": [], "lays": lot.call.lays, "own": [], "harmless": false, "scalar": 0.0, "by_pet": lot.use.get("pet", {})}, true)
 	var best := INF
 	for x in of:
 		var off := absf(float(x.scalar) - float(b.get("scalar", 0.0)))
@@ -389,6 +403,7 @@ static func _name_of(c, actor: int) -> String:
 
 
 func _go(c, a: Dictionary, p: Dictionary, to: Vector3, speed: float) -> void:
+	speed *= HeroEffects.pet_pace(c.stats)
 	a.speed = speed
 	var player: AnimationPlayer = a.player
 	if player != null:

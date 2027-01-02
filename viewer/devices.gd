@@ -36,6 +36,7 @@ signal buffs_changed
 signal waypoint_found(level_area: int)
 
 const Rules = preload("res://viewer/rules.gd")
+const HeroEffects = preload("res://viewer/hero_effects.gd")
 const Globals = preload("res://viewer/globals.gd")
 const Records = preload("res://viewer/records.gd")
 const Gates = preload("res://viewer/world_gates.gd")
@@ -616,7 +617,7 @@ func use(a: Dictionary) -> Dictionary:
 			_take_buff(what.buff)
 		"well":
 			if hero != null and "life_max" in hero and float(hero.life) > 0.0:
-				hero.life = minf(float(hero.life_max), float(hero.life) + float(hero.life_max) * float(what.heals))
+				HeroEffects.heal(inventory.fight if inventory != null else null, hero, float(hero.life_max) * float(what.heals))
 		"waypoint":
 			what["new"] = _activate(int(what.level_area))
 	print("devices: %s %d at %s is used" % [what.kind, int(a.actor), (what.at as Vector3).snapped(Vector3.ONE * 0.1)])

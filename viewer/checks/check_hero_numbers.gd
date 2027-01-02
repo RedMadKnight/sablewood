@@ -8,7 +8,7 @@ const HeroNumbers = preload("res://viewer/hero_numbers.gd")
 const HeroResource = preload("res://viewer/hero_resource.gd")
 const UiDialog = preload("res://viewer/ui_dialog.gd")
 const GameText = preload("res://viewer/game_text.gd")
-const FIGHT := ["stats", "combat", "hero_resource", "skill_stacks", "hero", "summons", "states", "stagger", "hero_guard", "power_events", "traits"]
+const FIGHT := ["stats", "combat", "hero_resource", "skill_stacks", "hero", "summons", "states", "stagger", "hero_guard", "power_events", "traits", "hero_effects"]
 
 var passed := 0
 var failed := 0
