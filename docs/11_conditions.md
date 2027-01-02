@@ -67,7 +67,9 @@ Root nodes: `AnyLogic` 4,813, `AllLogic` 2,602, `AtLeastLogic` 10, `NotLogic` 1,
     (three more NOT Quest nodes on the same quest, steps 13, 47, 80)
 ```
 
-`QuestSubcondition` (a third of all nodes) tests a quest's state (`eState`, values 1–3 seen) and, with `nStepUID`, one of its phases (the `dwUID` of a `QuestPhase` in group 31; −1 for the quest as a whole). This ties conditions to the quest phase graph. HYPOTHESIS: `eState` 1 not started, 2 in progress, 3 completed; the counts behind it are in `10_actors.md` (phasing conditions).
+`QuestSubcondition` (a third of all nodes) tests a quest's state (`eState`, values 1–3 seen) and, with `nStepUID`, one of its phases (the `dwUID` of a `QuestPhase` in group 31; −1 for the quest as a whole). This ties conditions to the quest phase graph. HYPOTHESIS: `eState` 1 may be begun, 2 in progress, 3 completed; the counts behind it are in `10_actors.md` (phasing conditions). About 200 conditions ask for "1, or 2 in step X", which only makes sense when 1 ends as the quest begins.
+
+**State 1 beside "not 3".** Nine conditions ask in one `AllLogic` for state 1 and for "not 3" of the same quest, both for the quest as a whole. Eight of them are the conditions of the layers of `QST_Skov_Athulua_01` to `08`, which hold the very people those quests talk to, so read to the letter the layers would go as the quest begins. HYPOTHESIS: such a pair holds until the quest is done (state 1 or 2); where "not 2" stands beside them, only before it begins.
 
 **CD5. What a re-implementation needs.** The logic nodes are complete as read. Each test reads game state: quest progress, world states (group 86), player and game variables (balance type 45 `DesignerVariable`), seasons, classes, levels, buffs, items, dungeons. Many of these states are kept by the game's servers, so a re-implementation decides itself which tests it can answer; the tree shape and parameters are all in the client files.
 

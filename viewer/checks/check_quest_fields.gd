@@ -28,7 +28,7 @@ func _run() -> void:
 	Conditions = load("res://viewer/quest_conditions.gd")
 	Facts = load("res://viewer/play_facts.gd")
 	Followers = load("res://viewer/followers.gd")
-	var parts := [_answers, _unknown, _world, _campaign, _regions, _taken, _cooled_down, _lines, _attached]
+	var parts := [_answers, _till_done, _unknown, _world, _campaign, _regions, _taken, _cooled_down, _lines, _attached]
 	if OS.get_cmdline_user_args().size() >= 2:
 		parts.append(_of_the_game)
 	for part in parts:
@@ -63,6 +63,16 @@ func _answers() -> void:
 	ok(_judge("PostCampaignComplete") == false and _judge("PostCampaignComplete", {}, 1) == true, "the campaign is not done")
 	ok(_judge("WorldTier", op.call("eWorldTier", 4, 2)) == true and _judge("DifficultyTier", op.call("dwDifficultyTier", 3, 2)) == true, "the first tier of the world, on both scales")
 	ok(_judge("PlayerMercenaryClassUnlocked", {"eMercenaryClass": 0, "eComparisonOp": 0}, 1, {"mercenaries": {"open": [], "hired": -1, "helper": -1}}) == true and _judge("PartySize", op.call("nPartySize", 1, 0)) == true, "no mercenary, a party of one")
+	ended += 1
+
+
+# "May be begun" beside "not done" of one quest holds till it is done (the layers of QST_Skov_Athulua_01 to 08).
+func _till_done() -> void:
+	var quest := func(state: int, negate := 0) -> Dictionary: return leaf("Quest", {"snoQuest": {"sno": 7}, "eState": state, "nStepUID": -1}, negate)
+	var said := func(list: Array, state: int): return Conditions.judge([leaf("AllLogic", {"arConditions": list})], {"progress": {7: [state, 4]}})
+	var pair := [quest.call(3, 1), quest.call(1)]
+	ok(said.call(pair, 1) == true and said.call(pair, 2) == true and said.call(pair, 3) == false, "may be begun and not done: till it is done")
+	ok(said.call([quest.call(1)], 2) == false and said.call(pair + [quest.call(2, 1)], 2) == false, "alone, or with not under way: only before it begins")
 	ended += 1
 
 

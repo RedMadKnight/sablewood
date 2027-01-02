@@ -92,6 +92,17 @@ static func _compares(have: float, op: int, asked: float) -> bool:
 	return [is_equal_approx(have, asked), not is_equal_approx(have, asked), have < asked, have > asked, have <= asked, have >= asked][clampi(op, 0, 5)]
 
 
+# "May be begun, and is not done" of one quest, side by side: asked till it is done (condition.cpp till_done).
+static func _till_done(n: Dictionary, beside: Array, facts: Dictionary) -> bool:
+	if not String(n.get("__type", "")).begins_with("Quest") or int(n.get("eState", -1)) != 1 or int(n.get("bNegate", 0)) != 0 or int(n.get("nStepUID", -1)) != -1:
+		return false
+	var quest := _sno(n.get("snoQuest"))
+	var of := func(state: int) -> bool:
+		return beside.any(func(o): return String(o.get("__type", "")).begins_with("Quest") and o.has("eState") and _sno(o.get("snoQuest")) == quest and int(o.get("bNegate", 0)) != 0 \
+			and int(o.eState) == state and int(o.get("nStepUID", -1)) == -1)
+	return of.call(3) and not of.call(2) and int((facts.get("progress", {}) as Dictionary).get(quest, [0, -1])[0]) == 2
+
+
 static func _asked(n: Dictionary, facts: Dictionary):
 	var type := String(n.get("__type", "")).trim_suffix("Subcondition")
 	var subs: Array = n.get("arConditions", []) if n.get("arConditions") is Array else []
@@ -101,6 +112,8 @@ static func _asked(n: Dictionary, facts: Dictionary):
 			var unknown := 0
 			for s in subs:
 				var h = _node(s, facts)
+				if h == false and type == "AllLogic" and _till_done(s, subs, facts):
+					h = true
 				yes += 1 if h == true else 0
 				unknown += 1 if h == null else 0
 			if type == "NotLogic":

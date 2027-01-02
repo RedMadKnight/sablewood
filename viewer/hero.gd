@@ -1268,15 +1268,21 @@ func _far_place(target: Vector3):
 	var i: int = _far_way.near(Vector2(position.x, position.y))
 	var best = null
 	far_ahead = Vector3.INF
+	# the map knows no heights: each place is looked for at the height of the one before it, so that a way up a slope is not
+	# taken for the floor beneath it (the ramp to the Temple of Courage, quest 1933088: 27 m, and rock at 20 m under it)
+	var high := position.z
+	var from := i
 	while i >= 0 and i < _far_way.route.size():
-		var p := Vector3(_far_way.route[i].x, _far_way.route[i].y, position.z)
+		var p := Vector3(_far_way.route[i].x, _far_way.route[i].y, high)
 		if chunks.chunk_missing_at(p):
 			far_ahead = p
 			break
 		var f = storage.nav_floor(p, 3)
 		if f != null:
-			best = f
-		i += 4
+			high = f.z
+			if (i - from) % 4 == 0:
+				best = f
+		i += 1
 	if best != null and Vector2(best.x, best.y).distance_to(Vector2(position.x, position.y)) > 1.0:
 		return best
 	if far_ahead != Vector3.INF:

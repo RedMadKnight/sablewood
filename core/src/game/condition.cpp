@@ -56,6 +56,33 @@ bool condition_never(const std::string &type) {
 	return never.count(type) > 0;
 }
 
+// "May be begun (1), and is not done (not 3)" of one quest, side by side in an "all of": nine conditions, eight of them on the
+// layers of the quests QST_Skov_Athulua_01 to 08, whose own people would be gone the moment the quest begins were 1 that state
+// alone (2485937: the captain whom quest 2529180 has the hero talk to). HYPOTHESIS: such a pair holds till the quest is done.
+// Where "not under way" (not 2) stands beside them it is asked for by itself.
+static bool till_done(const json::Value &n, const json::Value &beside, const QuestProgress &progress) {
+	auto whole = [](const json::Value &v, const char *name, int other) {
+		auto f = v.find(name);
+		return f ? int(f->as_int(other)) : other;
+	};
+	auto asks_whole_quest = [&](const json::Value &v) {
+		auto ty = v.find("__type");
+		const std::string t = ty ? ty->as_string() : std::string();
+		return (t == "QuestSubcondition" || t == "QuestPartyWideSubcondition") && whole(v, "nStepUID", -1) == -1;
+	};
+	if (!asks_whole_quest(n) || whole(n, "eState", -1) != 1 || whole(n, "bNegate", 0) != 0) return false;
+	const int32_t q = ref(n.find("snoQuest"));
+	auto it = progress.quests.find(q);
+	if (it == progress.quests.end() || it->second.first != 2) return false;
+	bool not_done = false;
+	for (auto &o : beside.items)
+		if (asks_whole_quest(o) && whole(o, "bNegate", 0) != 0 && ref(o.find("snoQuest")) == q) {
+			if (whole(o, "eState", -1) == 2) return false;
+			if (whole(o, "eState", -1) == 3) not_done = true;
+		}
+	return not_done;
+}
+
 bool condition_tree_holds(const json::Value &n, const QuestProgress &progress, size_t *unknown) {
 	auto ty = n.find("__type");
 	std::string t = ty ? ty->as_string() : std::string();
@@ -69,7 +96,7 @@ bool condition_tree_holds(const json::Value &n, const QuestProgress &progress, s
 		if (subs && subs->is_array())
 			for (auto &c : subs->items) {
 				bool h = condition_tree_holds(c, progress, unknown);
-				if (all && !h) r = false;
+				if (all && !h && !till_done(c, *subs, progress)) r = false;
 				if (!all && h) r = true;
 			}
 	} else if (t == "NotLogicSubcondition") {

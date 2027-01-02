@@ -2496,6 +2496,19 @@ static void test_condition_callbacks() {
 	CHECK(!holds(done, p));
 	p.quests[7] = {3, -1};
 	CHECK(holds(done, p));
+	// "may be begun" beside "not done" holds till the quest is done; alone, or beside "not under way", only before it begins
+	const std::string may = R"({"__type": "QuestSubcondition", "snoQuest": 7, "eState": 1, "nStepUID": -1})";
+	const std::string undone = R"({"__type": "QuestSubcondition", "bNegate": 1, "snoQuest": 7, "eState": 3, "nStepUID": -1})";
+	const std::string idle = R"({"__type": "QuestSubcondition", "bNegate": 1, "snoQuest": 7, "eState": 2, "nStepUID": -1})";
+	auto every = [&](const std::string &list) { return "{\"__type\": \"AllLogicSubcondition\", \"arConditions\": [" + list + "]}"; };
+	const std::string pair = every(undone + ", " + may), lone = every(may), early = every(may + ", " + undone + ", " + idle);
+	CHECK(!holds(pair.c_str(), p));
+	p.quests[7] = {2, 4};
+	CHECK(holds(pair.c_str(), p) && !holds(lone.c_str(), p) && !holds(early.c_str(), p));
+	p.quests[7] = {1, -1};
+	CHECK(holds(pair.c_str(), p) && holds(lone.c_str(), p) && holds(early.c_str(), p));
+	p.quests.erase(7);
+	CHECK(!holds(pair.c_str(), p));
 	CHECK(game::callback_watched(7, 9) && !game::callback_watched(7, 8));
 	CHECK(game::compares(3, 5, 3) && !game::compares(3, 3, 3) && game::compares(2, 1, 3) && game::compares(3, 4, 3));
 }
