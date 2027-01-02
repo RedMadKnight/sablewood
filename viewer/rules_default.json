@@ -1363,6 +1363,7 @@
 	"weather.fog_ambient": {"value": 1.0, "min": 0, "max": 4, "step": 0.05, "text": "Mgła w bryłach: jak mocno oświetla ją światło otoczenia."},
 	"world.chunk_first": {"value": 48.0, "min": 10, "max": 500, "step": 1, "text": "Świat: kafle bliżej niż tyle metrów od bohatera są wczytane przed startem gry."},
 	"world.chunk_near": {"value": 72.0, "min": 10, "max": 500, "step": 1, "text": "Świat: kafel bliżej niż tyle metrów od bohatera jest doczytywany w trakcie gry."},
+	"world.chunk_reach_from": {"value": 24.0, "min": 0, "max": 500, "step": 1, "text": "Świat: o ile metrów rzeczy kafla muszą wychodzić poza jego kwadrat (rekord sceny, aabbBounds), żeby kafel był wczytywany według tego, dokąd sięgają, a nie według kwadratu. Wartość własna."},
 	"world.chunk_side": {"value": 48.0, "min": 10, "max": 500, "step": 1, "text": "Świat: z kafli bliższych niż „world.chunk_near” wczytywane są te, do których bohater, biegnąc jak teraz, zbliży się na tyle metrów, oraz te, które może objąć kamera. Wartość taka jak „world.chunk_near”: wszystkie dookoła."},
 	"world.chunks_most": {"value": 5, "min": 0, "max": 50, "step": 1, "text": "Świat: gdy stoi więcej kafli niż tyle, najdalsze z tych, od których bohater się oddala, są zwalniane przed „world.chunk_far”, o ile nie ma ich w kadrze. Kafle potrzebne według „world.chunk_side” zostają zawsze. 0: bez tej granicy."},
 	"world.chunk_spare": {"value": 6.0, "min": 0, "max": 100, "step": 1, "text": "Świat: o ile metrów za „world.chunk_side” musi być kafel, żeby granica „world.chunks_most” mogła go zwolnić."},

@@ -1,7 +1,8 @@
 extends SceneTree
 ## The place a hero goes towards while the scene his target stands in is not read: the map the far way is drawn on knows no
 ## heights, so each place is looked for at the height of the one before (hero.gd _far_place). A ramp with a floor beneath it, as
-## before the Temple of Courage (quest 1933088), must lead up, not under. No game files.
+## before the Temple of Courage (quest 1933088), must lead up, not under. And how far a chunk goes: its square, and its
+## scene's bounds where they go well beyond it. No game files.
 
 
 class Ground:
@@ -42,5 +43,13 @@ func _init() -> void:
 		print("  %s: from x %.1f he goes towards %s" % ["ok" if good else "FAIL", from, f])
 		bad += 0 if good else 1
 	hero.free()
+	# what a chunk takes up: the numbers of scene 89357's aabbBounds (0..160 by 0..129 over a square of 96), and of one that hardly leaves its own
+	var scenes = load("res://viewer/scenes.gd")
+	for c in [[Quaternion.IDENTITY, [0.0, 0.0, 160.0, 129.3], Rect2(1000, 500, 160, 129.3)], [Quaternion.IDENTITY, [-15.0, -6.4, 106.4, 99.3], Rect2(1000, 500, 96, 96)],
+			[Quaternion(Vector3(0, 0, 1), PI / 2), [0.0, 0.0, 160.0, 96.0], Rect2(904, 500, 96, 160)], [Quaternion.IDENTITY, [], Rect2(1000, 500, 96, 96)]]:
+		var r: Rect2 = scenes.chunk_reach({"position": Vector3(1000, 500, 0), "rotation": c[0]}, 96.0, c[1], 24.0)
+		var as_told: bool = r.position.distance_to((c[2] as Rect2).position) < 0.01 and r.size.distance_to((c[2] as Rect2).size) < 0.01
+		print("  %s: of %s the chunk takes up %s" % ["ok" if as_told else "FAIL", c[1], r])
+		bad += 0 if as_told else 1
 	print("check_way_heights: %d failed" % bad)
 	quit(1 if bad > 0 else 0)

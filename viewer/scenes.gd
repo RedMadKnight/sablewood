@@ -437,9 +437,11 @@ func _load_world(world: int, around: Vector2, radius: float) -> void:
 				_ground_end()      # (its chunks are told by their places in this list)
 				world_chunks = w.chunks
 				chunk_size = _chunk_step(world_chunks)
+				var bounds := _chunk_bounds(world)
 				for i in world_chunks.size():
 					world_chunks[i]["index"] = i
 					world_chunks[i]["rect"] = _chunk_rect(world_chunks[i])
+					world_chunks[i]["reach"] = chunk_reach(world_chunks[i], chunk_size, bounds.get(int(world_chunks[i].scene), []), Rules.num("world.chunk_reach_from", 24.0))
 			for c in w.chunks:
 				var p: Vector3 = c.position
 				if by_reach:
@@ -5082,8 +5084,47 @@ func _chunk_rect(c: Dictionary) -> Rect2:
 	return r
 
 
+# What a chunk's things take up on the ground: its square, and where the scene's record (aabbBounds: the middle and the half
+# sizes, in the scene's own space) says they go `from` metres and more beyond it, as far as they go. 201 of Sanctuary's 1220
+# do by 24 m and more: the ramp to the Temple of Courage is S28_W08's, whose square ends 40 m before it, and the hero went
+# below the ramp, as that chunk was not asked for.
+static func chunk_reach(c: Dictionary, side: float, bounds: Array, from: float) -> Rect2:
+	var lo := Vector2.ZERO
+	var hi := Vector2(side, side)
+	if bounds.size() == 4:
+		for k in 2:
+			if -float(bounds[k]) >= from:
+				lo[k] = bounds[k]
+			if float(bounds[k + 2]) - side >= from:
+				hi[k] = bounds[k + 2]
+	var b := Basis(c.rotation)
+	var o: Vector3 = c.position
+	var first := o + b * Vector3(lo.x, lo.y, 0)
+	var r := Rect2(Vector2(first.x, first.y), Vector2.ZERO)
+	for q in [Vector3(hi.x, lo.y, 0), Vector3(lo.x, hi.y, 0), Vector3(hi.x, hi.y, 0)]:
+		var at: Vector3 = o + b * q
+		r = r.expand(Vector2(at.x, at.y))
+	return r
+
+
+# The bounds of a world's scenes on the ground: scene -> [x, y, x, y], the least and the most, in the scene's own space.
+# Kept: 1220 records take 8 s.
+func _chunk_bounds(world: int) -> Dictionary:
+	return Game.kept_as("bounds1_%d" % world, "", func():
+		var out := {}
+		for c in world_chunks:
+			var id := int(c.scene)
+			if out.has(id):
+				continue
+			var rec = JSON.parse_string(Game.storage.record_json(id))
+			var box = rec.get("aabbBounds") if rec is Dictionary else null
+			if box is Dictionary and box.get("wp") is Array and box.get("wvExt") is Array:
+				out[id] = [box.wp[0] - box.wvExt[0], box.wp[1] - box.wvExt[1], box.wp[0] + box.wvExt[0], box.wp[1] + box.wvExt[1]]
+		return out)
+
+
 func _chunk_dist(c: Dictionary, p: Vector2) -> float:
-	var r: Rect2 = c.rect
+	var r: Rect2 = c.get("reach", c.rect)
 	return p.clamp(r.position, r.end).distance_to(p)
 
 
@@ -5105,12 +5146,12 @@ func _chunks_near(p: Vector2) -> Array:
 	return _near_list
 
 
-# Whether the ground under `p` (scene space) belongs to a chunk that does not stand yet, or is not in
+# Whether the ground under `p` (scene space) belongs to a chunk (one of them, where one reaches over another) that does not stand yet, or is not in
 # the walk grid yet (hero.gd: a target there is walked towards, and asked for again with the next grid).
 func chunk_missing_at(p: Vector3) -> bool:
 	for i in world_chunks.size():
-		if (world_chunks[i].rect as Rect2).has_point(Vector2(p.x, p.y)):
-			return not _chunk_bad.has(i) and not _grid_under(i)
+		if (world_chunks[i].get("reach", world_chunks[i].rect) as Rect2).has_point(Vector2(p.x, p.y)) and not _chunk_bad.has(i) and not _grid_under(i):
+			return true
 	return false
 
 
@@ -5305,7 +5346,7 @@ func _chunk_seen(i: int) -> bool:
 		high = maxf(high, b.end.z)
 	if low > high:
 		return false
-	var r: Rect2 = world_chunks[i].rect
+	var r: Rect2 = world_chunks[i].get("reach", world_chunks[i].rect)
 	var box: AABB = world.global_transform * AABB(Vector3(r.position.x, r.position.y, low), Vector3(r.size.x, r.size.y, high - low))
 	for plane: Plane in (camera as Camera3D).get_frustum():
 		# (the planes look outwards: the whole box beyond one of them is out of the view)
@@ -5327,7 +5368,7 @@ func _chunk_box(i: int) -> AABB:
 		if low > high:
 			low = 0.0
 			high = 0.0
-		var r: Rect2 = world_chunks[i].rect
+		var r: Rect2 = world_chunks[i].get("reach", world_chunks[i].rect)
 		var z: float = (e.holder as Node3D).position.z
 		e["box"] = AABB(Vector3(r.position.x, r.position.y, z + low - SEEN_DEEP), Vector3(r.size.x, r.size.y, high - low + SEEN_DEEP + SEEN_HIGH))
 	return e.box
