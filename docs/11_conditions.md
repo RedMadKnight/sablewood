@@ -145,11 +145,13 @@ In the 69,437 marker sets 33 of these 372 conditions are used, 279 times: 21 of 
 `world_states.gd` keeps the numbers, `quest_conditions.gd` asks them, and what stands under such a condition comes and goes by the way of `quests.world_by_facts` above. They are in the hero's save (part `world_states`). OURS, in place of the server:
 
 - of each group of whispers whose own `snoCondition` holds (most: `Bounty_Unlock_Quest` done) three are on at a time, others after each hour of play (rules `world.whispers`, `world.whispers_each`, `world.whispers_seconds`);
+- a whisper that was done is off until others are dealt (kept in the save);
+- the quest that opens them, `Bounty_Unlock_Quest` (594256), asks in its phase 11 for ten favors before it ends, and the whispers' conditions ask for it to be done. So in a phase that waits for the message `BountyMetaQuestCompleted` it counts as done for these conditions, and for nothing else;
 - a state named in the rule `world.states_set` (`SME_LNY=1`) has that number;
 - every other state is 0: no legion, no world boss, no feast.
 
 The 54 sets with the whispers' places ("<land> (Bounties)") are in no subzone's list. They are put down as the other layers named after a land whose condition holds (`prologue.gd` `_zone_layers`): theirs is `Campaign_Public`, so once the campaign is done. A land is asked again when the game turns public or a state changes while he is in it.
 
-Not done: the whispers themselves cannot be played. Their altars stand, but the quest that counts them does not run (one quest goes on at a time, `11_quests.md` QD8). The shops' state is not turned here: `vendors.gd` counts its periods by its own clock. `UberSubzone` and `Helltide_BountySubzone` stay 0 as long as `ActiveSubzoneModifier` is answered with no. Check: `check_world_states.gd`.
+How the whispers are played: `11_quests.md` QD10. Not done: the shops' state is not turned here: `vendors.gd` counts its periods by its own clock. `UberSubzone` and `Helltide_BountySubzone` stay 0 as long as `ActiveSubzoneModifier` is answered with no. Check: `check_world_states.gd`.
 
 **Quest chains (`QuestChainSubcondition`).** `eState` is 1 or 2 in all 374 uses. 2 is a chain that is done: its conditions are named `..._Complete`, `..._Post`, `..._Finished`. 1 is a chain under way (`QST_Skov_Athulua_Campaign_ArcActive`). A chain not begun is neither: the captain of Yelesna (condition 596247) stands while three later chains are not under way.

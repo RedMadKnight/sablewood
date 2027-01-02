@@ -47,7 +47,7 @@ const Ledger = preload("res://viewer/quest_ledger.gd")
 
 const QUEST_DONE := 41
 # events passed on from the main quest; the rest a small quest sees for itself
-const PASSED := [0, 10, 11, 18, 36, 45, 46, 49, 50, 72, 73]
+const PASSED := [0, 10, 11, 18, 36, 45, 46, 49, 50, 72, 73, 89]
 
 signal started(quest: int)
 signal phase_changed(quest: int, uid: int, header: String)
@@ -161,7 +161,7 @@ func begin(id: int, record: Dictionary, texts: Dictionary) -> void:
 			own = int(String(k).get_slice(":", 0))
 			break
 	record = scoped(record, own)
-	var s := Side.new()
+	var s = _new_side()
 	s.name = "quest_%d" % id
 	s.owner_node = self
 	s.main = main
@@ -170,7 +170,7 @@ func begin(id: int, record: Dictionary, texts: Dictionary) -> void:
 	s.texts = texts
 	s.storage = main.storage
 	s.hero = main.hero
-	s.book = main.book
+	s.book = _book()
 	s.markers = main.markers               # the same dictionaries: what changes there changes here
 	s.placed_markers = main.placed_markers
 	s.companions = main.followers()
@@ -190,6 +190,15 @@ func begin(id: int, record: Dictionary, texts: Dictionary) -> void:
 	add_child(s)
 	started.emit(id)
 	s.begin()
+
+
+# (quests_beside.gd has its own kind, and the whispers a book of their own)
+func _new_side():
+	return Side.new()
+
+
+func _book() -> Dictionary:
+	return main.book
 
 
 func _drop(id: int) -> void:
@@ -380,6 +389,7 @@ class Side extends "res://viewer/quest_runner.gd":
 		if current == from and not had.is_empty():
 			for k in had:
 				counts[int(k)] = maxi(int(counts.get(int(k), 0)), int(had[k]))
+			_keep()      # (entering the phase wrote none: a save made before the next event would lose them)
 			_post(-1, {})
 
 	# Links to an end phase, by phase.
@@ -431,10 +441,16 @@ class Side extends "res://viewer/quest_runner.gd":
 			if markers.has("%d:%d" % [set_id, i]):
 				keys.append("%d:%d" % [set_id, i])
 		links = {"at": markers[own].position, "to": keys, "own": own}
-		main.small_stands(quest_id, links.at)
+		_stands()
 		print("side quest: %d stands at marker %s, %d of its %d linked markers are in the world" % [quest_id, own, keys.size(), ids.size()])
 		_spots()
 		_escort_asked()
+
+	func _stands() -> void:
+		main.small_stands(quest_id, links.at)
+
+	func _judges(kind: String) -> bool:
+		return kind in JUDGED
 
 	func _enter(uid: int) -> void:
 		if not phases.has(uid):
@@ -629,7 +645,7 @@ class Side extends "res://viewer/quest_runner.gd":
 			elif k == INSIDE:
 				if not params.has("inside"):
 					return false
-			elif not (k in JUDGED):
+			elif not _judges(k):
 				return false
 			if pf.has("snoQuest") and _sno(pf.snoQuest) != int(params.get("quest", -2)):
 				return false
@@ -665,7 +681,7 @@ class Side extends "res://viewer/quest_runner.gd":
 			elif k == INSIDE:
 				if type != 51:
 					return false
-			elif not (k in JUDGED):
+			elif not _judges(k):
 				return false
 			elif k == "MonsterRarity":
 				if type != 0:

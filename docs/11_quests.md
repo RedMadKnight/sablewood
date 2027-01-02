@@ -300,7 +300,7 @@ An objective (an element of `arCallbacks`) has:
 | 0 | 2,100 | AllowAny, Actor, ActorGroup | an actor dies (kill objectives) |
 | 41 | 1,071 | Quest | another quest completes (checked on 1004266, phase 3: the required quest) |
 | 50 | 754 | Player, LevelArea | a player enters a level area |
-| 89 | 742 | Actor, MonsterFamilyArchetypeRarity | a kill of a kind of monster |
+| 89 | 742 | Actor, MonsterFamilyArchetypeRarity | HYPOTHESIS: the same death as event 0, told to the hero who had a part in it; counted so |
 | 66 | 673 | GameTime | a game time is reached |
 | 13 | 514 | TimeInterval | a timer runs out |
 | 18 | 430 | Item, Player | an item is had: picked up, or given by the thing that is used |
@@ -314,7 +314,7 @@ An objective (an element of `arCallbacks`) has:
 | 51 | | MarkerHandle, FloatRangeEntered | the player comes within a distance |
 | 78 | | MarkerHandle, Player | a gizmo is used, as 32 (HYPOTHESIS) |
 | 49 | 479 | World, Player | a player enters a world |
-| 87 | 381 | Subzone | a subzone event |
+| 87 | 381 | Subzone | a cellar or a dungeon done (QD10) |
 
 **QD4zi. The way into a world and the world entered.** The last phase of 1478570 (140) waits for a rope to be used (event 32, by an actor group that no layer places) and, in a set beside it, for the hero in the mercenaries' hideout (event 49), whose `unk_9c1ea4f` names the rope's callback. HYPOTHESIS: the world entered tells that the rope was used; it is counted then (`led_in`). Of the 479 callbacks of event 49 in all the quests this is the only one that names a use.
 
@@ -406,7 +406,9 @@ Of the 178 without an offer 61 have a condition, 37 quests before them, 1 both. 
 
 **Played.** `quest_offers.gd` holds the rules, `side_play.gd` plays by them, the progress is kept in the hero's book (`quest_ledger.gd`) and told to the conditions.
 
-- OURS: one quest goes on at a time, the one tracked. The others, the campaign's too, stand in the book where they were left, and hear nothing. In the game all of them do.
+- The side quests taken and not tracked go on beside the one in play (`quests_beside.gd`), each with its own phase and counts, written into the book at each step, so the save has them all. They hear the same kills, talks, messages, places and made things; a foe two of them ask for counts for both. What they see for themselves: the markers reached, the things used, what is in the bag.
+- No limit on how many: no field of `QuestDefinition` or of the globals names one. `GlobalQuestData` has two numbers that are not understood (`unk_68fb226` 40, `unk_b9a39cb` 10), and we set none of our own.
+- OURS: a quest beside stages nothing. A phase that needs foes called, a cutscene, a countdown, an escort or a message of the server's waits until the quest is tracked. The campaign's quest set aside waits as a whole, and a stronghold's goes on in its land alone. Rule `quests.side_together` off: all wait, as before.
 - OURS (`quests.side_tracks_new`): a quest taken by an offer is tracked at once; when it is over, the campaign's goes on.
 - OURS: another is tracked in the open world alone, with no talk, cutscene or change of world under way; asked for before, it waits.
 - A quest that names no start world (1082338) is played in the one it was taken in.
@@ -451,8 +453,43 @@ All 3,750 records were read for what else they fill. What the player uses:
 
 What it does not, and why:
 
-- the bounties' and the server's bookkeeping: `snoBountySubzone`, `gbidBountyDefinition` (1,263), `eBountyType` (1,011), `eBountyTier` (631), `snoBountyDungeonSubzone` (326), `dwRegionSourceCallbackUID` (590, mostly bounties; 346 name a callback that is not there), `eSimQuestPhase` (603), `eInstanceQuestType` (584), `gbidSurveyType` (291), `eEventQuestType` (188), `eVignetteType` (317), `gbidZoneEventConfig`, `ePersistentEventType`, `gbidPartyFinderTag`, `dwRestrictions`, `hLimitedTimeEventIcon`: bounties, surveys and parties are not played;
+- the bounties' and the server's bookkeeping (five of the bounties' fields are used now, QD10): `dwRegionSourceCallbackUID` (590, mostly bounties; 346 name a callback that is not there), `eSimQuestPhase` (603), `eInstanceQuestType` (584), `gbidSurveyType` (291), `eEventQuestType` (188), `eVignetteType` (317), `gbidZoneEventConfig`, `ePersistentEventType`, `gbidPartyFinderTag`, `dwRestrictions`, `hLimitedTimeEventIcon`: bounties, surveys and parties are not played;
 - `flParticipationRadius` (3,749): who of several players has a part in it; here there is one;
 - `eProgressBarSource` (1 on 79 of 31,595 callbacks, else 0): no meaning found;
 - a filter's plain number (`dwValue`, 53) at the other events: what each counts by it is not worked out. Still to do;
 - eight fields without a name (the most in 226 quests): no meaning found.
+
+## QD10. The whispers
+
+The tasks of the Tree of Whispers are quests like any other: 1,246 of them (1,259 entries in `GlobalBountyData`). Each has phase 0, one phase with the task, and an end phase. Which are on: `11_conditions.md`. `whispers.gd` plays them, in a book of their own, kept in the save's part `whispers`.
+
+| Field | What it gives |
+|---|---|
+| `snoBountySubzone` | its land. HYPOTHESIS: a foe counts only when slain there |
+| `snoBountyDungeonSubzone` | the cellar or dungeon of the task; its `snoPrimaryWorld` is the world |
+| `vecStartLocation`, `snoWorldStartLocation` | its place on the map |
+| `gbidBountyDefinition` | the kind: hash (h * 33 + c) of a name in the table `BountyDefinitions`, with `dwBountyPoints` (the Grim Favors: 1, 3 or 5) and `hIconNormal` |
+| `eBountyType` | 7: the task's place is a cellar |
+| `eBountyTier` | where the table has no such kind: `GlobalData.arBountyMetaProgressValues`, the same 1, 3, 5 |
+| `GlobalData.dwMaxBountyMetaProgressPoints` | 14: no more favors are kept |
+
+**Which can be done.** Those where every step from the first phase to the end is of a kind that happens here (`can_be_done`): 632.
+
+| Waits for | Whispers | Why not |
+|---|---|---|
+| 85 a local event | 177 | none run here |
+| 36 a message of the server's, alone or beside others | 335 | the hunted, the Helltide, patrols, seasons: only the server tells them |
+| 19, 41 the harvest | 60 | nothing drops the 100 motes |
+| 86 world bosses, legions | 25 | never come |
+| 20 the Helltide's cinders | 17 | no Helltide |
+
+**The tree.** The quests `Bounty_Meta_Quest*` name who takes the favors: the tree and its crows, each with talk 597613 (event 10). Ten are needed; only the texts say so (594256 `Callback50Header`, string list 375854), so the number is a rule (`whispers.needed`). After the talk the tree's quests count as done (event 41) and the message `BountyMetaQuestCompleted` is sent, which the opening quest waits for.
+
+OURS, in the server's place:
+
+- a whisper that is on is taken by itself when the hero comes into its land, and is over when others are dealt;
+- a cellar is done when its foes have fallen and `whispers.cellar_quiet` seconds have passed (HYPOTHESIS, from 1063184 `OWC_Cellar_Generic`, which ends so); a dungeon when a foe of a boss's rank falls in it;
+- gold and experience for each favor (`whispers.reward_*`): the texts name both, no record has an amount;
+- all the favors are given at once; the hero chooses among three caches (`whispers.caches_offered`) of the ten plain `BountyMeta_Cache_*`. Their treasure classes are not in the files, so what is in one is drawn as from a slain elite, for the part of the body its text names, and it is opened at once.
+
+Checks: `check_quests_beside.gd` (made-up records), `check_whispers.gd` (the game's).

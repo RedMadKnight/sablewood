@@ -897,6 +897,10 @@ func marks() -> Array:
 			for m in (side.places() if side != null and is_instance_valid(side) else []):
 				out.append({"key": "offer:%d" % int(m.quest), "kind": "offer", "at": WorldMap.place(map, Vector2(m.at.x, m.at.y)), "picture": hud._quest_icon("hIconAvailable", int(m.prio)),
 					"px": Rules.num("world_map.quest_px", 44.0), "name": String(storage.text(int(m.quest), "Name")) if not Game.busy else "", "about": ""})
+			var tasks = side.get("whispers") if side != null and is_instance_valid(side) else null
+			for w in (tasks.marks(int(map.world)) if tasks != null else []):
+				out.append({"key": "whisper:%d" % int(w.quest), "kind": "whisper", "at": WorldMap.place(map, Vector2(w.at.x, w.at.y)), "picture": _picture(int(w.icon)),
+					"px": px, "name": w.name, "about": w.about})
 			var from = hud.goal_from
 			for at in (from.indicators if from != null and is_instance_valid(from) else []):
 				out.append({"key": "quest:%s" % at, "kind": "quest", "at": WorldMap.place(map, Vector2(at.x, at.y)), "picture": hud._quest_icon(), "px": Rules.num("world_map.quest_px", 44.0), "name": "", "about": ""})

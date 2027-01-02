@@ -2207,6 +2207,10 @@ func drop(level: int, monster := {}, class_sno := -1, seed := -1) -> Dictionary:
 		if at < 0.0:
 			kind = kw[0]
 			break
+	# (a cache with things for one part of the body, whispers.gd: "slot", "two_handed")
+	var wanted_slot := String(monster.get("slot", "")) if monster is Dictionary else ""
+	if wanted_slot != "":
+		kind = {SLOT_MAIN_HAND: "weapon", SLOT_OFF_HAND: "offhand", SLOT_RING_1: "jewelry", SLOT_AMULET: "jewelry"}.get(wanted_slot, "armor")
 	# the quality by its weight (most items are a record per quality: dwFlags has one bit)
 	var better := 1.0 + Rules.num("items.drop_rarity_bonus", 1.0) * rank
 	# plain things give way to better ones as the levels go: a hero of level 40 had met eight blows a foe with what fell
@@ -2237,13 +2241,13 @@ func drop(level: int, monster := {}, class_sno := -1, seed := -1) -> Dictionary:
 	var by_type := {}
 	var found: Array = []
 	if quality == QUALITY_UNIQUE:
-		found = _drop_candidates(_unique_pool.get(kind, {}), 0, level, ci)
+		found = _drop_candidates(_for_slot(_unique_pool.get(kind, {}), wanted_slot, monster), 0, level, ci)
 		if (found[0] as Dictionary).is_empty():
 			quality = QUALITY_LEGENDARY
 	var made := QUALITY_RARE if quality == QUALITY_LEGENDARY else quality
 	if quality != QUALITY_UNIQUE:
 		var bit: int = {QUALITY_NORMAL: ITEM_FLAG_NORMAL, QUALITY_MAGIC: ITEM_FLAG_MAGIC, QUALITY_RARE: ITEM_FLAG_RARE}[made]
-		found = _drop_candidates(_drop_pool[kind], bit, level, ci)
+		found = _drop_candidates(_for_slot(_drop_pool.get(kind, {}), wanted_slot, monster), bit, level, ci)
 	by_type = found[0]
 	ci = int(found[1])
 	if by_type.is_empty():
@@ -2273,6 +2277,21 @@ func drop(level: int, monster := {}, class_sno := -1, seed := -1) -> Dictionary:
 				imprint(inst, int(fit[rng.randi_range(0, fit.size() - 1)]), rng.randi())
 		return inst
 	return {}
+
+
+# Those of `types` worn in `slot` ("": all of them); `want.two_handed`, where it is given, as well.
+func _for_slot(types: Dictionary, slot: String, want) -> Dictionary:
+	if slot == "":
+		return types
+	var out := {}
+	for ts in types:
+		var t := _json(ts)
+		if not (t.get("arBodySlots", []) as Array).any(func(b): return String(BODY_SLOTS.get(int(b), [""])[0]) == slot):
+			continue
+		if want.has("two_handed") and bool(want.two_handed) != _has(t.get("arItemLabels", []), LABEL_TWO_HAND):
+			continue
+		out[ts] = types[ts]
+	return out
 
 
 # The index entries of `types` ({type sno -> Array}) a monster of `level` may leave: with the
