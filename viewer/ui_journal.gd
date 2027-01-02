@@ -24,6 +24,7 @@ var play                 # prologue.gd
 var tab := ""
 var _dlg: UiDialog
 var _root: Control
+var _made := []                  # make_window's, until the window is built of it
 var _box: Control
 var _list: VBoxContainer
 var _named := {}         # quest -> its name
@@ -136,18 +137,39 @@ func _at(n: String):
 	return _box.find_child(n, true, false)
 
 
+## The window read and made out of the tree: seconds, so player_progress.gd asks the worker for it. [] when it stands already.
+func make_window() -> Array:
+	if _root != null:
+		return []
+	var d := UiDialog.new(storage, ui)
+	d.linked = true
+	d.templates_by_hash = true
+	d.grows = true
+	# HYPOTHESIS: the texts' nTop of 45 is no gap in their stack: the row is 58 high, its margins of 2 and 10 and two lines of 23
+	d.patch = {"Quest_Act_Text": {"nTop": 0.0}, "Quest_Title_Text": {"nTop": 0.0}}
+	d.dialog = d._dialog_of(DIALOG)       # the whole map is not built for it
+	d.dialog_id = DIALOG
+	return [d, d.instance_template(TEMPLATE)]
+
+
+func take_window(made: Array) -> void:
+	if _root == null and _made.is_empty():
+		_made = made
+	else:
+		made[1].free()
+
+
 func _build() -> bool:
 	if _box != null:
 		return true
-	_dlg = UiDialog.new(storage, ui)
-	_dlg.linked = true
-	_dlg.templates_by_hash = true
-	_dlg.dialog = _dlg._dialog_of(DIALOG)       # the whole map is not built for it
-	_dlg.dialog_id = DIALOG
+	if _made.is_empty():
+		_made = make_window()
+	_dlg = _made[0]
+	_dlg.wire_sounds()
 	_root = Control.new()
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_root)
-	_box = _dlg.instance_template(TEMPLATE)
+	_box = _made[1]
 	if _box == null:
 		return false
 	_box.visible = true
@@ -182,24 +204,25 @@ func _fill() -> void:
 	var none = _at("Quest_EmptyText")
 	if none is Control:
 		none.visible = shown.is_empty()
-	var width: float = maxf(200.0, (_list.get_parent().get_parent() as Control).size.x)
-	for e in shown:
-		_row(e, width)
 	var k := maxf(0.01, size.y / UiDialog.DESIGN.y)
 	_root.scale = Vector2(k, k)
 	var area := Vector2(size.x / k, UiDialog.DESIGN.y)
 	_root.size = area
 	_dlg._place(_box, {}, area)
+	var width: float = maxf(200.0, (_list.get_parent().get_parent() as Control).size.x)      # (known once the window is laid out)
+	for e in shown:
+		_row(e)
+	for c in _list.get_children():      # the list is ours: its rows are laid out one by one, each as high as its record or its words
+		c.custom_minimum_size = Vector2(width, _dlg._place(c, {}, Vector2(width, 0.0)).y)
 
 
-func _row(e: Dictionary, width: float) -> void:
+func _row(e: Dictionary) -> void:
 	var c: Control = _dlg.instance_template(ROW)
 	if c == null:
 		return
 	c.visible = true
 	_list.add_child(c)
 	c.set_meta("quest", int(e.quest))
-	c.custom_minimum_size = Vector2(width, c.custom_minimum_size.y)
 	for n in ["questlog_new", "NewIndicator", "Quest_Limited_Text", "Quest_Level_Text", "Status_Limited", "Status_Blocked"]:
 		var x = c.find_child(n, true, false)
 		if x is Control:

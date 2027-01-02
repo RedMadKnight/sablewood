@@ -2577,7 +2577,7 @@ func _process(delta: float) -> void:
 		RenderingServer.global_shader_parameter_set("hero_at", (hero as Node3D).global_position)      # (vfx_blend_unlit.gdshader)
 	Game.part("effect surfaces looked for", tf)
 	tf = Time.get_ticks_usec()
-	var eye: Camera3D = camera as Camera3D if camera is Camera3D else get_viewport().get_camera_3d()
+	var eye: Camera3D = camera as Camera3D if camera is Camera3D else viewport.get_camera_3d()      # (a backdrop's own: without it its lamps were never lit)
 	if eye != null:
 		lamps.tick(delta, eye.global_position)
 	Game.part("lights that change", tf)

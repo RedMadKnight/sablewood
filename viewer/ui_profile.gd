@@ -25,6 +25,33 @@ var _card: UiDialog
 var _marks := {}                 # kind -> [the tab's mark, the entry's] (Pips.in_record)
 
 
+## With the guide's window the card's dialog and the marks' record.
+func make_window() -> Array:
+	var made := super()
+	if not made.is_empty():
+		_read_more()
+	return made
+
+
+func _read_more() -> void:
+	if _marks.is_empty():
+		var d: Dictionary = ui.dialog(storage, EDIT)
+		var all := {}
+		for k in PIP_OF:
+			all[k] = PIP_OF[k].map(func(n): return Pips.in_record(storage, d, n))
+		_marks = all
+	if _card == null:
+		var c := UiDialog.new(storage, ui)
+		c.linked = true
+		c.templates_by_hash = true
+		c.dialog = c._dialog_of(PROFILE)       # (built whole, for this one template, it took 9 s)
+		c.dialog_id = PROFILE
+		var one := c.instance_template("Template_Overview_Header")
+		if one != null:
+			one.free()
+		_card = c
+
+
 func show_page(kind: String, for_place := -1) -> void:
 	page = maxi(0, PAGES.find(kind))
 	place = for_place
@@ -118,11 +145,7 @@ func _fill_right() -> void:
 
 
 func _header(width: float) -> void:
-	if _card == null:
-		_card = UiDialog.new(storage, ui)
-		_card.linked = true
-		_card.templates_by_hash = true
-		_card.build(PROFILE).queue_free()
+	_read_more()
 	var c := _card.instance_template("Template_Overview_Header")
 	if c == null:
 		return
@@ -161,10 +184,7 @@ func _picture(host: Control, tex: Texture2D) -> void:
 # The mark of what was not looked at yet, at the row's right end (OURS: these rows are the guide's, and the record places its mark
 # in the rows of the shop's own window); null when it is not lit. `which`: 0 the tab's, 1 the entry's.
 func _mark(row: Control, kind: String, which: int, id: int) -> Control:
-	if _marks.is_empty():
-		var d: Dictionary = ui.dialog(storage, EDIT)
-		for k in PIP_OF:
-			_marks[k] = PIP_OF[k].map(func(n): return Pips.in_record(storage, d, n))
+	_read_more()
 	var m: Dictionary = _marks[kind][which]
 	if m.is_empty() or not Pips.lit(m.criteria, book, id):
 		return null

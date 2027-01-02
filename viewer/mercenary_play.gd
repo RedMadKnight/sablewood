@@ -114,12 +114,6 @@ func _window() -> void:
 		return GameText.plain(String(Game.storage.text(int(bar[slot]), "name"))) if slot < bar.size() and int(bar[slot]) > 0 else ""
 	window.changed.connect(func(): SaveGame.save("", "a mercenary"))
 	window.take(mercenaries)
-	if play.bag != null and is_instance_valid(play.bag):
-		play.bag.elsewhere["Mercenary"] = func():
-			var was: bool = window.is_open()
-			p.close_all()
-			if not was:
-				window.open()
 	if range(mercenaries.trees.size()).any(func(i): return mercenaries.open(i)):
 		window.prepare()
 

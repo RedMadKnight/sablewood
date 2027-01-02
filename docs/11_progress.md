@@ -88,6 +88,14 @@ achievements. **Emblems.** `GlobalEmblems.arInitialEmblems` (3) are everyone's; 
 **Fields not used.** `hImageDisabled` (no emote is ever forbidden here), `hSmallIcon` (for lists of other players), `bIsSeasonal` and
 `bIsPrestigeTitle` (read, change nothing: titles come by achievements only), quick actions and world markers of the wheel.
 
+**The wheel's layout.** The dialog has the three wheels itself (`Wheel_1` to `Wheel_3` of `WheelSet_PageRoot`), with their eight places: one is shown,
+the names of its neighbours stand beside it. `Wheel_Inputs` is a point, the places tell their distance from it. An emote's picture stands where
+the button has its own (`nButtonIconWidth`, `nButtonIconHeight`).
+
+**A window's key.** The worker is at the world's reading nearly all the time, so a key is kept until it is free, and the window is made there
+too (`player_progress.gd` `_ask_for`). The same key again, or another window, calls it off. `viewer/checks/check_windows.tscn` presses each key
+while the worker reads and measures what was laid out: inside the frame, none over another.
+
 ## PR4. Renown, tracked rewards (126), reputations (105)
 
 **Renown.** `viewer/renown.gd` counts, `viewer/ui_renown.gd` is the window (template `RegionProgressRewards_Overlay` of the dialog `Map`, 4015;

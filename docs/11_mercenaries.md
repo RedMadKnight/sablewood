@@ -89,6 +89,7 @@ The treasure classes a cache names are not in the client, so its contents are re
 
 The game's dialog `Mercenary` (1619675), opened by the tab of the character's panel, by the key `panel.key_mercenaries` (N) and by using a mercenary in the Den: who is hired and who reinforces, the list of all four (`MercenaryClass.hPortrait`), and for each the tree (`SkillKitDefinition.arNodes[].vPosition`), the reinforcement's skill and opportunity, and the ranks with their rewards. Who is hired is chosen in the Den only, as the window's words say; the rest anywhere.
 
+- The tab opens this window from the first (`player_progress.gd` `_take_bag`): the bag's own page `Mercenary_Default` is the bare template, with "0" and "Rank 0" in the empty places.
 - OURS: the list stands beside the window; the tree is scaled to be seen whole; the lines between its nodes; the three parts of the rapport's page are put one under another.
 - Not used: the counter of the currency, the marks of what is new, the effects, the controller's prompts, the way to the Den.
 
