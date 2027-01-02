@@ -13,6 +13,7 @@ const Ledger = preload("res://viewer/quest_ledger.gd")
 const SaveGame = preload("res://viewer/save_game.gd")
 const Followers = preload("res://viewer/followers.gd")
 const Rules = preload("res://viewer/rules.gd")
+const WorldStates = preload("res://viewer/world_states.gd")
 const CONDITIONS := 51
 
 # The kinds the core answers itself (condition.cpp); a tree of these alone is its own matter.
@@ -24,7 +25,7 @@ const OF_QUESTS := ["Quest", "QuestPartyWide", "QuestCallback", "QuestPartyWideC
 
 ## The facts of `play` (prologue.gd) but the quests' progress, which the asker adds.
 static func of(play) -> Dictionary:
-	var out := {"campaign_done": Chains.campaign_done(play.done_quests), "hardcore": SaveGame.part("hero").get("hardcore") == true}
+	var out := {"campaign_done": Chains.campaign_done(play.done_quests), "hardcore": SaveGame.part("hero").get("hardcore") == true, "states": WorldStates.values}
 	var hero = play.view.hero if play.view != null and is_instance_valid(play.view) and play.view.hero != null and is_instance_valid(play.view.hero) else null
 	if hero != null and hero.get("level") != null:
 		out["level"] = int(hero.level)

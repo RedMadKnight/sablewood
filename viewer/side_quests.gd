@@ -471,6 +471,8 @@ class Side extends "res://viewer/quest_runner.gd":
 					_keep()
 					_post(-1, {})
 		if current == uid:
+			_fell_before(uid, main._foes_gone)      # (the same for a foe a marker names, as in the main quest)
+		if current == uid:
 			for id in owner_node.wanted(self):
 				if Ledger.is_completed(book, id):
 					owner_node._tell.call_deferred(id)

@@ -258,6 +258,7 @@ func _ready() -> void:
 			var have: Array = SaveGame.slots()
 			var slot: String = String(have[0]) if not have.is_empty() else SaveGame.create({"actor": actor})
 			print("prologue: save check: %s %s, parts %s" % ["continues" if not have.is_empty() else "begins", slot, str(SaveGame.load(slot).get("parts", {}).keys())])
+	SaveGame.attach("world_states", states)
 	SaveGame.attach("campaign", self)   # a continued game: its quest, the quests done, the cutscenes played
 	Game.opened.connect(_on_opened)
 	if Game.is_open:
@@ -2261,6 +2262,7 @@ func _process(_dt: float) -> void:
 	_weather_doors(_dt)
 	_weather_turns(_dt)
 	_devices_tick(_dt)
+	states.tick(_dt)
 	_watch_facts(_dt)
 	if ground != null and view != null and is_instance_valid(view.get("ambient")) and view.get("combat") != null:
 		ground.ambient = view.ambient
@@ -3678,7 +3680,8 @@ func _game_turned() -> void:
 		view.show_conditions(func(r: Dictionary):
 			print("prologue: the other kind of game: %d actors and props shown, %d hidden" % [r.shown, r.hidden])
 			if r.stale:
-				_refresh_obstacles(),
+				_refresh_obstacles()
+			_land_layers_again(),
 			_progress(uid), _next_progresses(uid))
 
 
@@ -3763,6 +3766,13 @@ func _zone_layers(zone: String) -> void:
 		func(r): _lay_sets(of, "the hero comes into %s: %d layers of it are put down" % [zone, (r[0] as Array).size()], r))
 
 
+# The land he is in asked for its layers again: a condition may hold now that did not when he came (the game turned public, a
+# state of the world was set), and a land is entered but once.
+func _land_layers_again() -> void:
+	if _land > 0:
+		_zone_layers(String(Game.storage.sno_info(_land).get("name", "")))
+
+
 # Worker: the markers of these sets by "set:id", as a plan has them.
 static func _marks_of_sets(st, ids: Array) -> Dictionary:
 	var mk := {}
@@ -3777,7 +3787,10 @@ static func _marks_of_sets(st, ids: Array) -> Dictionary:
 
 # [sets, their markers] are put down in the world that stands (`of`: the view they were read for).
 func _lay_sets(of, why: String, r: Array) -> void:
-	if view != of or not is_instance_valid(view) or not tiles.is_empty() or (r[0] as Array).is_empty():
+	if view != of or not is_instance_valid(view) or not tiles.is_empty():
+		return
+	r = [(r[0] as Array).filter(func(i): return not (i in view.layer_sets)), r[1]]      # (asked for twice before the first came)
+	if (r[0] as Array).is_empty():
 		return
 	print("prologue: %s: %s" % [why, str(r[0])])
 	if _zone_marks_of != view.get_instance_id():
@@ -5163,6 +5176,7 @@ func _open_way_out() -> void:
 # The conditions of the world that ask for the hero's level, his bag, his achievements and the like, which the core cannot tell (play_facts.gd):
 # read once on the worker, in parts, and judged there each FACTS_EACH s (ours) and after each phase, when the facts are others.
 const PlayFacts = preload("res://viewer/play_facts.gd")
+const WorldStates = preload("res://viewer/world_states.gd")
 const Ledger = preload("res://viewer/quest_ledger.gd")
 const FACTS_EACH := 2.0
 const FACTS_PART_MS := 60      # of the worker's time at once (ours)
@@ -5172,6 +5186,8 @@ var _facts_reading := {}
 var _facts_read := false
 var _facts_at_work := false
 var _facts_last := 0          # the facts judged last, as a hash
+var states := WorldStates.new()      # the numbers the game's server keeps for the world
+var _states_shown := {}      # the states of the world as the land's layers were last asked by
 func _watch_facts(dt: float) -> void:
 	_facts_wait -= dt
 	if _facts_wait > 0.0 or _facts_at_work or runner == null or not is_instance_valid(runner) or int(runner.current) < 0 \
@@ -5179,7 +5195,9 @@ func _watch_facts(dt: float) -> void:
 		return
 	if not _facts_read:
 		var state := _facts_reading
-		_facts_at_work = Game.run(func(): return PlayFacts.read(Game.storage, state, FACTS_PART_MS), func(done):
+		_facts_at_work = Game.run(func():
+			WorldStates.read(Game.storage)
+			return PlayFacts.read(Game.storage, state, FACTS_PART_MS), func(done):
 			_facts_at_work = false
 			_facts_read = done
 			_facts_wait = 0.0 if done else 0.1)
@@ -5187,6 +5205,8 @@ func _watch_facts(dt: float) -> void:
 	_facts_wait = FACTS_EACH
 	var facts: Dictionary = runner._facts_of_play().duplicate(true)
 	facts.erase("life")      # (it changes with each blow, and no marker asks for it)
+	states.turn(facts)
+	facts["states"] = WorldStates.values
 	if hash(facts) == _facts_last:
 		return
 	var of := hash(facts)
@@ -5200,10 +5220,14 @@ func _watch_facts(dt: float) -> void:
 		print("prologue: %d conditions of the world hold by the hero's own facts (%d new, %d no longer)" % [open.size(), new.size(), _facts_open.size() + new.size() - open.size()])
 		_facts_open = open
 		Game.storage.open_conditions(_ways_open + _targets_open + _facts_open)
+		var turned := _states_shown != WorldStates.values
+		_states_shown = WorldStates.values
 		if view != null and is_instance_valid(view) and view.has_method("show_conditions"):
 			view.show_conditions(func(r: Dictionary):
 				if r.stale:
-					_refresh_obstacles()))
+					_refresh_obstacles()
+				if turned:
+					_land_layers_again()))
 
 
 # OURS: the one a phase needs in order to go on (a talk, a use, a kill at his marker) is there though a condition would hide

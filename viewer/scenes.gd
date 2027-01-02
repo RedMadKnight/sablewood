@@ -144,6 +144,7 @@ func _ready() -> void:
 	Game.opened.connect(_on_opened)
 	Game.busy_changed.connect(func(b): status.modulate = Color(1, 0.85, 0.4) if b else Color.WHITE)
 	Game.first_turn.connect(_asked_turn)
+	Game.first_turn.connect(_late_turn)
 	for a in (OS.get_cmdline_user_args() if cmdline_args else PackedStringArray()) + Game.extra_args:
 		if a.begins_with("--scene="):
 			auto_scene = int(a.trim_prefix("--scene="))
@@ -5830,6 +5831,33 @@ func _late_part(u: Dictionary) -> Array:
 	return now
 
 
+# Those beside the hero who have waited too long for the worker (it is looked for in the frames, and while a world's layers were read
+# others were there first for 67 s: the second of the two foes of small quest 870308 came after the hero had gone): they are read as
+# soon as its job in flight ends, before the others' turn.
+var _late_since := 0           # ms: since then none of those to come has been read
+func _late_turn() -> void:
+	if _late.is_empty():
+		_late_since = Time.get_ticks_msec()
+		return
+	var waited := Time.get_ticks_msec() - _late_since
+	if not is_inside_tree() or hero == null or not is_instance_valid(hero) or not _late_job.is_empty() or _late_task >= 0 or not Game.worker_free() \
+			or waited < Rules.num("load.near_actors_wait", 3.0) * 1000.0:
+		return
+	_late_since = Time.get_ticks_msec()
+	var p := Vector2(hero.position.x, hero.position.y)
+	var due := []
+	for u in _late:
+		if _late_stands(u):
+			var d := _late_near(u, p, p)
+			if d <= FAR_FROM:
+				due.append([d, u])
+	if due.is_empty():
+		return
+	due.sort_custom(func(x, y): return x[0] < y[0])
+	print("scenes: %d kinds of actors within %.0f m had waited %d ms for the worker: read before the others" % [due.size(), FAR_FROM, waited])
+	_late_read(due.map(func(x): return x[1]), GO_ON_MS)
+
+
 func _late_tick(delta: float) -> void:
 	if _late_task >= 0 and Pool.ended(_late_task):
 		Pool.take(_late_task)
@@ -5949,6 +5977,7 @@ func _late_read(units: Array, ms: float) -> void:
 			_late_take(job))
 	if started:
 		_late_job = job
+		_late_since = Time.get_ticks_msec()
 
 
 # Main thread: what was read for them, to be placed.

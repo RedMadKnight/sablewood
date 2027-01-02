@@ -3143,7 +3143,8 @@ func has_to_do_with(a: Dictionary) -> bool:
 ## The phase asks the death of the very one a marker names, and that one has fallen already (the knotted vine 1613326, cut down in
 ## the fight on the way, 1478615 phase 226): it counts. One such stands again only as its part of the world is read anew, and
 ## he stood beside its place without end. OURS: what the game's server does then is in no file.
-func _fell_before(uid: int) -> void:
+## `gone`: where who fell (a small quest goes by the main one's).
+func _fell_before(uid: int, gone := _foes_gone) -> void:
 	var amb = hero.get("ambient") if hero != null else null
 	if amb == null or not is_instance_valid(amb):
 		return
@@ -3154,7 +3155,7 @@ func _fell_before(uid: int) -> void:
 				continue
 			var actor := int(markers[key].get("sno", -1))
 			var at: Vector3 = markers[key].position
-			if actor <= 0 or not (_foes_gone.get(actor, []) as Array).any(func(p): return (p as Vector3).distance_to(at) < FOE_STRAYS):
+			if actor <= 0 or not (gone.get(actor, []) as Array).any(func(p): return (p as Vector3).distance_to(at) < FOE_STRAYS):
 				continue
 			if amb.actors.any(func(a): return int(a.get("actor", -1)) == actor and not a.get("dead", false) and _placed_by(a) == key):
 				continue
