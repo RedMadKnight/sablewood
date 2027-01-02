@@ -18,6 +18,7 @@ uniform vec3 up = vec3(0.0, 1.0, 0.0);   // the game's up (its Z) in Godot space
 uniform float base_h = 0.0;               // height fog start, along `up` from Godot's origin
 uniform float falloff = 100.0;
 uniform float empty_share = 1.0;          // ours (rule weather.underground_empty): how much of its fog an empty place gets
+uniform bool sky_there = false;           // the sky is drawn with its own haze (sky_look.gd): nothing is laid over it
 uniform float sky_distance = 5000.0;      // ours: how far the empty sky counts as
 
 // the shadows of clouds and the fog's glow towards the sun (weather_sky.gd)
@@ -48,7 +49,7 @@ void fragment() {
 	float share = 1.0;
 	if (depth <= 0.0 || d > sky_distance) {
 		d = sky_distance;
-		share = empty_share;
+		share = sky_there ? 0.0 : empty_share;
 	}
 	vec3 cam = (INV_VIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	vec3 wdir = (INV_VIEW_MATRIX * vec4(dir, 0.0)).xyz;

@@ -246,14 +246,42 @@ Each has a rule of its own (`weather.cloud_shadows`, `.shadow_strength`, `.soft_
 
 **Filled but not used, by the number of records:**
 
-- of a sky, which is not drawn: volumetric clouds (about 1,000), stars (717), the sky's colour (600), `aSkyboxYaw`, `snoSkylightTex`;
-- `tAdvancedBloomSettings` (268), `pathBloomPreserveColor`, `rgbaBloomTint`: nothing in the player glows, and how strong it would be cannot be told without a picture to lay beside;
+- of the sky and the glow (E13): `aSkyboxYaw` (18), `snoSkylightTex` (null in 86 of the 95), `unk_467a561`, `unk_f811b71`, the glow's tints, `pathBloomPreserveColor`;
 - `pathFrontFogColor` (605), `pathFrontFogThickness` (496): no opacity is known;
-- the ground fog (331), `snoGroundFogMaterial` (181): drawn by materials of its own;
+- the ground fog (331), `snoGroundFogMaterial` (181; 700 weathers name the default one with their parents' fields): its height, density and colours are known, its pictures too, but not where it lies. That is a mask for each section of the ground (`MarkerHeightFieldSection.arFogMask`, filled in 685 of 10,206; `tBakedGroundFogMaskTextureInfo`, in 924; `SceneDefinition.tFogMask`), which the core does not hand out yet. Laid everywhere it would cover towns and roads that have none;
 - `pathPlayerLight...` but for the hero's point light, `pathLightGridIntensity` (340), `pathShapeOcclusion...` (308), `pathMercenaryLightIntensity` (343), the falloffs of the hero's and the foes' lights: lights and baked light of a kind the player has not;
 - `tWaveSettings` (257), `tShoreWaveSettings`, `snoOceanMaterial` (145), `pathWaterBloodiness` (33), `rgbaWaterBloodColor`: the water's waves are its material's;
 - `fDryCharacters` (105): the hero does not get wet;
 - without a name: `unk_5fa314a` (647, it looks like a second strength of the hero's point light), `unk_d9f342f`, `unk_71643d4`, `unk_c03585a`, `unk_d83665`, `unk_643a575`, `unk_3b541a4` to `a6` and some 50 more: no meaning found.
+
+## E13. The sky, the glow, and a weather over another
+
+`viewer/sky_look.gd` with `sky_look.gdshader`, `viewer/bloom.gd`, `weather.gd`; check `check_sky.gd`. Not seen in a window yet.
+
+**Which sky.** `snoSkyboxActor` -> `snoAppearance` -> the material of its first look. With their parents' fields 1,126 of 1,333 weathers name one of 26 actors, 828 of them `Skybox_Generic`. What it is follows from the shader:
+
+| shader | weathers drawn so | the sky |
+|---|---|---|
+| `sky_bg`, `sky` and their kin | 712 | no picture: the weather's own colours |
+| `sky_bg_fogged` | 170 | the fog's colour alone. HYPOTHESIS by the name and its values, all 0 |
+| `lighting_lookdev_HDRI_01_ShadMap` | 18 | a picture of the whole sky. Measured on four models: across it the azimuth / 360 degrees + 0.7, down it the altitude |
+| `sky_goldenimage_color` | 2 | white |
+
+The other 431 name no sky, or one of colours and give no colours: there the plain colour stays that stood there before. Of the material's values "Env Distance Fog Effect" (HYPOTHESIS: times the haze) and "Sky Color Final Multiplier" are used. Clouds and rings of fog that a few models have as shapes of their own (`Skybox_DrySteppes`) are left out.
+
+**Its colours** (`tSkyColorSettings`). HYPOTHESIS: `unk_1030fe1` is the colour above, `unk_73771e7` the one at the horizon, `unk_cb0e626` and `unk_d4fb023` the degrees over the horizon where the first is whole and the second ends. `pathSunIntensityFactor`: how the sun's strength lights it, as `pathFogIntensitySunFactor` does the fog. `pathHaze`: the fog's share of it. The sun's disk stands where the light comes from, or at `flSunDiskAzimuth`, `flSunDiskAltitude` (`fOverrideSunDiskPosition`, 18). `tStarsSettings`: brightness, density, scale; OURS: how they are strewn and that daylight drowns them.
+
+**Clouds** (`tVolumetricCloudSettings`) only where `bEnabled` is 1: 109 weathers, 80 of films, the rest far views, talks and menus; the open land has them off. OURS: one thin sheet on the ball the record gives, covered by `snoTexWeatherData` and `snoTexCirrus`, and not a volume.
+
+**The cost.** One plane at the far end of the depth: only points with nothing before them are worked out. Under the horizon, where the world ends, the fog's colour stays as it was (over `weather.sky_edge` degrees, OURS). None under the ground.
+
+**Why the sky behind Temis was an empty blue.** `weather_Skov_Temis_Physical` has such a sky of colours and no picture: (163, 221, 255) above 45 degrees, (255, 238, 224) up to 6, a fifth of haze, no clouds. We drew none, and the fog counted the empty place as 5 km away: 96 to 100 % of its own colour (140, 204, 255). The black spikes before it: HYPOTHESIS, the towers of the far clusters of houses (`Skov_Human_Building_Temis_City_Cluster_*`), 100 to 300 m off, where the same fog covers 8 to 16 %, seen from their unlit side; no picture of them was at hand.
+
+**The glow.** `fEnableAdvancedBloomSettings` with `flBloomWeight0` to `5` (1, 2, 3, 10, 5, 3 in most). HYPOTHESIS: six pictures, each half as large as the one before; their shares go to the engine's first six levels. No record says how strong it is: rule `weather.bloom`, 0 (off) until it has been looked at.
+
+**Factors** (`tModifiers`, 23 weathers): `tFogExponent` (10; 0.9 to 1.5), `tSunIntensity` (4), `tHeroPointIntensity`, `tCloudShadowIntensity`, `tVignetteIntensity`. HYPOTHESIS: with `bModulate` 1 the value is multiplied by what lies there; with 0 (eleven storms, all 1) it changes nothing. Rule `weather.modifiers`.
+
+**A weather over another.** The Helltide's weathers have no parent, no sun and no hours of their own: they lie over the weather of the place (HYPOTHESIS). Which one does is said by the game table `SubzoneModifierTags`: `arWeatherOverrides`, a condition (the tag is on, and he is in a zone or in one of the level areas it lists) and a weather. Nine lands of the tag `UberSubzone` have one; `SME_Hatetide` has one too, but nothing puts that tag on here. `world_events.gd` asks them by the level area he stands in.
 
 ## What a blow shows
 
@@ -297,18 +325,18 @@ HYPOTHESIS: a permutation past the last goes round; a set without the power (tem
 
 ## Rain
 
-**When it rains** the weather's record says. `hOptionalWeatherFields.eEffectType`: 0 rain, 1 snow, 2 and -1 nothing (HYPOTHESIS by the names and particles of those that have each); `pathWeatherIntensity`: how hard, 0 to 1, by the time of day. With the parents' values filled in, 206 weathers of 1,333 rain and 53 snow. None draws lots. Which weather holds: that of the weather volume one stands in (`MarkerWeatherVolumeData`, its marker's `snoname`), else the level area's, else the world's; of 1,555 scene chunks none has one of its own (`tSceneSpec.snoWeather`). The overrides of modifiers under a condition (`SubzoneModifierTagsEntry.arWeatherOverrides`: seasons, helltides) are not applied. The server may lay another weather or strength over a world (`WorldSyncedData.snoWeatherOverride`, `flWeatherIntensityOverride`): that is in no file.
+**When it rains** the weather's record says. `hOptionalWeatherFields.eEffectType`: 0 rain, 1 snow, 2 and -1 nothing (HYPOTHESIS by the names and particles of those that have each); `pathWeatherIntensity`: how hard, 0 to 1, by the time of day. With the parents' values filled in, 206 weathers of 1,333 rain and 53 snow. None draws lots. Which weather holds: that of the weather volume one stands in (`MarkerWeatherVolumeData`, its marker's `snoname`), else the level area's, else the world's; of 1,555 scene chunks none has one of its own (`tSceneSpec.snoWeather`). The overrides of modifiers under a condition (`SubzoneModifierTagsEntry.arWeatherOverrides`) lie over it: E13. The server may lay another weather or strength over a world (`WorldSyncedData.snoWeatherOverride`, `flWeatherIntensityOverride`): that is in no file.
 
 - **`tParamsWhenRaining`** holds at the strength 1, for snow as well, and in between the dry and the rainy values are mixed: HYPOTHESIS. Of the 118 weathers with rain or snow at 1, 67 fill the rainy fields fuller than the dry and 8 the dry ones; of the 431 that have neither, 58 and 282. Rule `weather.when_raining`.
 - **The drops** are the weather's own particles. 90 of the 206 name none of rain: caves, houses, Hell. None are made up.
 - **Splashes** (`viewer/rain.gd`): `ptRainSplashSurfaceParticles`, for hard ground, water and soft ground (by their names), in the box `GlobalAVData.wpRainVolumeMin` / `Max` (8 m each way) about the hero. Hard, water or soft of a surface follows from its `fLiquid`, `fGrass`, `snoSplashParticle` and `snoOverrideWhenWet`: HYPOTHESIS, and `AudioContextDefinition.arRainSounds` sorts them alike. How many: OURS (`rain.splashes`): the records' own count and burst are 0 or empty. None under a weather volume, nor where the weather has no particles.
-- **Wet ground.** `fForceWetness` 1: always, 0: never; not said: `flWetnessTargetMultiplier` (1.25) times the strength while it rains, then `flWetnessDecayRate` (0.0025) less a second. From `rain.wet_from` (OURS) on a step is one on `snoOverrideWhenWet`. The look of the ground itself (gloss, puddles) does not change yet.
+- **Wet ground.** `fForceWetness` 1: always, 0: never; not said: `flWetnessTargetMultiplier` (1.25) times the strength while it rains, then `flWetnessDecayRate` (0.0025) less a second. From `rain.wet_from` (OURS) on a step is one on `snoOverrideWhenWet` (16 of the 37 surfaces have one), in its looks and its sound (rule `sound.step_wet`). The look of the ground itself (gloss, puddles) does not change yet: no field says how much a material changes.
 
 Lightning and thunder: E12. Not used yet: `arRainSounds` (the sound of rain on roofs, leaves, stone and water), `fDryCharacters`, `flWeatherDuration` (two films' blizzards run by it). Check: `check_rain.gd`.
 
 ## Steps
 
-`viewer/step_looks.gd`: a clip's `TriggerEventFootstep` on a `SurfaceDefinition` starts `snoFootstepEffectLeft` / `Right` (dust, splashes, the print); `snoResidualFootstepParticleLeft` / `Right` (mud, snow, blood) go on for some steps on other ground (how many is ours); an actor's `ptMonsterData[0].snoFootsteps` names a `FootstepTableDefinition` with rows of his own. `eFootstepSide` 1 left, 2 right: HYPOTHESIS. A wet ground is its `snoOverrideWhenWet` (see Rain); the sounds of steps do not ask for it yet. Not used yet: the drag, lift and trail effects, mounts' `arMountTypeFootsteps`.
+`viewer/step_looks.gd`: a clip's `TriggerEventFootstep` on a `SurfaceDefinition` starts `snoFootstepEffectLeft` / `Right` (dust, splashes, the print); `snoResidualFootstepParticleLeft` / `Right` (mud, snow, blood) go on for some steps on other ground (how many is ours); an actor's `ptMonsterData[0].snoFootsteps` names a `FootstepTableDefinition` with rows of his own. `eFootstepSide` 1 left, 2 right: HYPOTHESIS. A wet ground is its `snoOverrideWhenWet` (see Rain), for the sound too. Not used yet: the drag, lift and trail effects, mounts' `arMountTypeFootsteps`.
 
 The surface under a foot is the scene appearance's `ptSurfaceGrid`. A dungeon's tile says `flGridSize` 96 though it is 32 m wide, so several tiles hold a point by it: the one whose grid covers the point is meant (`area_sound.gd locate`).
 

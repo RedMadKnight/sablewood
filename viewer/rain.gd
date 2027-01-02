@@ -141,6 +141,8 @@ func tick(view, dt: float) -> void:
 	soak(dt)
 	if view.get("step_looks") != null:
 		view.step_looks.wet = wet()
+	if view.get("step_sound") != null and is_instance_valid(view.step_sound):
+		view.step_sound.wet = wet()
 	_wait -= dt
 	if _emitters.is_empty() or not is_instance_valid(_node) or _wait > 0.0 or view.hero == null or not is_instance_valid(view.hero):
 		return

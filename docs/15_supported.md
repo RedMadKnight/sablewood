@@ -10,7 +10,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Mods: files and patches laid over the game's | works | a patch cannot yet add elements to a list |
 | Menu, class choice, the look of a new hero, options, key and pad bindings | works | |
 | Saving and loading, on this machine | works | no save on closing during a cutscene |
-| World streamed round the hero: terrain, water, props, lights, weather, day and night; lanterns and signs that sway; trees and bushes that sound, sway in the wind and bend before who walks through them; the colours and brightness a marker lays over a material | partly | a plant that stands by itself does not bend; some skies, reflection probes, volumes of weather, flat screens of fog; fog in volumes is drawn by our own measure |
+| World streamed round the hero: terrain, water, props, lights, weather, day and night; lanterns and signs that sway; trees and bushes that sound, sway in the wind and bend before who walks through them; the colours and brightness a marker lays over a material | partly | a plant that stands by itself does not bend; reflection probes, flat screens of fog, fog on the ground; fog in volumes is drawn by our own measure |
 | Dungeons put together from their tiles, and worlds that are one plan laid by hand (the ship to Skovos) | works | some places have no way through; three hand-laid plans (the council's room, the Caverns of the Drowned, the forest of BIA) are still laid as dungeons |
 | A land's two states, during the campaign and after it | works | |
 | Small groups: physics, surfaces, conditions, looks of special monsters | partly | see 16_small_groups.md |
@@ -31,7 +31,8 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | World bosses, legions and the Helltide: where they stand, their steps, foes, chests and their price in cinders, the light | partly | 7 arenas, 10 of 12 places of legions, 15 lands; no file tells when they come, how long a stage lasts, which foes the Helltide has or what they leave: ours; its rituals and the seasons' events never come; not yet looked at in a window; see 11_quests.md QD12 |
 | Towns: what strikes is not used there | partly | buffs that end in a town |
 | The two bars of an event under its objective | partly | not yet looked at in a window |
-| Shadows of clouds, lightning, the colours a weather gives the picture, its lights on the hero and on his foes | partly | the sky itself, the glow, ground fog; not yet looked at in a window; see 14_effects.md E12 |
+| Shadows of clouds, lightning, the colours a weather gives the picture, its lights on the hero and on his foes | partly | not yet looked at in a window; see 14_effects.md E12 |
+| The sky by the weather: its colours, haze, sun and stars, or its picture; clouds in films, talks and menus; a weather that lies over the place's own in the Helltide; the glow | partly | the clouds are one sheet and not a volume; the glow is off till its strength is chosen by eye; not yet looked at in a window; see 14_effects.md E13 |
 | The dyes, the shade of skin, the hair and the steps of townspeople, in crowds and cutscenes too | partly | not yet seen in a window |
 | The game's global settings (fight, portals, windows, discovered areas) | partly | what a blow shows on the one struck; see the count of fields below |
 | Numbers and words over those struck | works | the times, ways and colours are our own; not yet seen in a window |
@@ -55,7 +56,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Cameras of places, talks and film ends | partly | not yet looked at in a window; 11 baked layers, bosses' powers and the views |
 | Who holds whom up: bodies, things and missiles by their own flags | works | |
 | Surfaces: glass, gems, liquids, lights by day and night, the look of a dungeon's own set | partly | fur; lava that is only a shader, 681 materials whose shader is not read |
-| Footsteps: sound, prints, dust | works | grass is not trodden down |
+| Footsteps: sound, prints, dust, on wet ground too | works | grass is not trodden down |
 | Sound and music of places, fights, things and talks | partly | sounds behind walls |
 | Crowds | partly | in cutscenes; not yet looked at in a window |
 | Rain as weather, with its splashes and wet ground | partly | not yet looked at in a window |
