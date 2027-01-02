@@ -2584,8 +2584,8 @@ func _process(delta: float) -> void:
 		combat.tick(delta)
 		if devices != null:
 			devices.barriers.tick(self, delta, func(c): return Game.storage.condition_holds(c))
-			worn = worn.filter(func(b): return is_instance_valid(b[1]))
-			combat.also_seen = devices.barriers.bodies() + worn
+			own_shows = own_shows.filter(func(b): return is_instance_valid(b[1]))
+			combat.also_seen = devices.barriers.bodies() + own_shows
 	if combat != null and is_instance_valid(ambient):
 		rain.tick(self, delta)
 		step_looks.tick(Game, delta)
@@ -7103,7 +7103,7 @@ func put_spawned(ms: int, at: Transform3D, done: Callable) -> void:
 				_place_soon(items, func(out): done.call(out + there)))
 
 
-var worn := []      # things put down in play that wear the effects of their own record, as state_looks.gd tick() takes bodies
+var own_shows := []      # things put down in play that wear the effects of their own record, as state_looks.gd tick() takes bodies
 
 ## One thing that goes its own way is put down (side_escort.gd) with the effects it wears. `done`: Callable(its entry, or null).
 func put_escort(actor: int, at: Vector3, done: Callable) -> void:
@@ -7111,7 +7111,7 @@ func put_escort(actor: int, at: Vector3, done: Callable) -> void:
 		func(shows: Dictionary):
 			_place_soon([{"actor": actor, "position": at}], func(out):
 				if not out.is_empty() and not shows.is_empty():
-					worn.append([{"shows": shows}, out[0].node, actor, false, 0.5])
+					own_shows.append([{"shows": shows}, out[0].node, actor, false, 0.5])
 					print("scenes: actor %d wears %s" % [actor, ", ".join(shows.keys())])
 				done.call(out[0] if not out.is_empty() else null)))
 
