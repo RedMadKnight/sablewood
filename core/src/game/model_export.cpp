@@ -1919,10 +1919,20 @@ bool is_empty_shell(const DrawMaterial &m) {
 }
 
 Bytes appearance_glb(SnoStore &st, const TypeDefs &defs, int32_t id, size_t lod, size_t look, MeshStats *stats, bool pbr,
-					 const std::vector<int32_t> &animations) {
+					 const std::vector<int32_t> &animations, uint32_t form) {
 	Bytes payload;
 	Appearance a = load_appearance(st, defs, id, payload);
 	auto meshes = build_meshes(a, payload, lod, look, stats);
+	if (form)      // A7f
+		for (auto &m : meshes) {
+			auto &lods = a.chunks[size_t(m.chunk)].lods;
+			auto &subs = lods[std::min(lod, lods.size() - 1)].sub_objects;
+			int32_t part = size_t(m.sub_object) < subs.size() ? subs[size_t(m.sub_object)].material : -1;
+			uint32_t flags = 0;
+			if (part >= 0 && size_t(part) < a.materials.size() && look_place(look) < a.materials[size_t(part)].looks.size())
+				flags = a.materials[size_t(part)].looks[look_place(look)].flags;
+			if (!(flags & form) || (flags & PART_OF_DEATH)) m.visible = false;
+		}
 	std::map<int32_t, DrawMaterial> draw;
 	// A7d: a pair, a material and the one laid over it, gets a number of its own past those of the game.
 	std::map<std::pair<int32_t, int32_t>, int32_t> pairs;
@@ -1947,7 +1957,7 @@ Bytes appearance_glb(SnoStore &st, const TypeDefs &defs, int32_t id, size_t lod,
 	bool blocker = own && is_shadow_blocker(own->name);
 	for (auto &m : meshes)
 		if (m.visible && (blocker || (m.material > 0 && (is_shadow_proxy(draw[m.material]) || is_invisible(draw[m.material]) ||
-																		   is_shape_form(draw[m.material]) || is_empty_shell(draw[m.material]))))) {
+																		   (!form && is_shape_form(draw[m.material])) || is_empty_shell(draw[m.material]))))) {
 			m.visible = false;
 			if (stats) ++stats->effects;
 		}

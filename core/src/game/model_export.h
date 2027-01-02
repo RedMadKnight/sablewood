@@ -301,8 +301,12 @@ const int32_t EYE_IRIS = 390551, EYE_SCLERA = 390548;
 const float EYE_IRIS_SCALE = 0.4f;
 // A texture's largest level stored here, as RGBA8; nullopt when none.
 std::optional<RgbaImage> texture_rgba(SnoStore &store, const TypeDefs &defs, int32_t texture);
-// The GLB of one LOD and look, colour textures included.
+// A7f: the bits of ptAppearanceMaterials[].ptSOAs[].dwFlags that say in which body a part of a player's base model is seen: the druid's
+// animal forms, and the shells of his death (HYPOTHESIS, by the 38 materials of druM_base00 and druF_base00: every werebear_... has the
+// first, every werewolf_... the second, every ..._deathMesh the third beside its form's).
+const uint32_t PART_OF_BEAR = 0x40000, PART_OF_WOLF = 0x80000, PART_OF_DEATH = 0x100000;
+// The GLB of one LOD and look, colour textures included. `form`: only the parts with that bit (PART_OF_...), 0: the model as it stands.
 Bytes appearance_glb(SnoStore &store, const TypeDefs &defs, int32_t id, size_t lod = 0, size_t look = 0, MeshStats *stats = nullptr,
-					 bool pbr = true, const std::vector<int32_t> &animations = {});
+					 bool pbr = true, const std::vector<int32_t> &animations = {}, uint32_t form = 0);
 
 }  // namespace sw::game

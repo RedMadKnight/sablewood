@@ -923,6 +923,31 @@ PackedByteArray SwStorage::model_glb(int id, int lod, int look, bool pbr) {
 	return out;
 }
 
+// A7f: the parts of a druid's base model that are his animal form, on its whole skeleton; empty when it has none.
+PackedByteArray SwStorage::form_glb(int id, int lod, int form) {
+	PackedByteArray out;
+	auto s = sno();
+	if (!s || !defs_) {
+		error_ = "open a game folder and load definitions first";
+		return out;
+	}
+	try {
+		sw::game::MeshStats none;
+		const uint32_t bit = form == 1 ? sw::game::PART_OF_BEAR : sw::game::PART_OF_WOLF;
+		sw::Bytes payload;
+		auto a = sw::game::load_appearance(*s, *defs_, id, payload);
+		bool any = false;
+		for (auto &m : a.materials) any |= !m.looks.empty() && (m.looks[0].flags & bit) && m.looks[0].visible() && !(m.looks[0].flags & sw::game::PART_OF_DEATH);
+		if (!any) return out;
+		sw::Bytes glb = sw::game::appearance_glb(*s, *defs_, id, size_t(std::max(0, lod)), 0, &none, true, {}, bit);
+		out.resize(int64_t(glb.size()));
+		std::memcpy(out.ptrw(), glb.data(), glb.size());
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+	}
+	return out;
+}
+
 Dictionary SwStorage::model_info(int id) {
 	Dictionary d;
 	auto s = sno();
@@ -4424,6 +4449,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("shader_defaults", "shader_map"), &SwStorage::shader_defaults);
 	ClassDB::bind_method(D_METHOD("record_json_whole", "id"), &SwStorage::record_json_whole);
 	ClassDB::bind_method(D_METHOD("model_glb", "id", "lod", "look", "pbr"), &SwStorage::model_glb, DEFVAL(0), DEFVAL(0), DEFVAL(true));
+	ClassDB::bind_method(D_METHOD("form_glb", "id", "lod", "form"), &SwStorage::form_glb);
 	ClassDB::bind_method(D_METHOD("model_info", "id"), &SwStorage::model_info);
 	ClassDB::bind_method(D_METHOD("model_animations", "id"), &SwStorage::model_animations);
 	ClassDB::bind_method(D_METHOD("model_actors", "id"), &SwStorage::model_actors);

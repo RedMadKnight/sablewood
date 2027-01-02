@@ -332,6 +332,7 @@
 	"fight.summon_down": {"value": 10.0, "min": 0.0, "max": 120.0, "text": "Po ilu sekundach wraca poległy towarzysz umiejętności biernej (wilki, golem)."},
 	"fight.summon_heals": {"value": 0.05, "min": 0.0, "max": 1.0, "text": "Jaka część życia wraca przywołanemu na sekundę, gdy nie ma wrogów."},
 	"fight.forms": {"value": true, "text": "Formy druida (człowiek, niedźwiedź, wilk): premie formy i rzeczy, które o nią pytają."},
+	"fight.form_bodies": {"value": true, "text": "Druida widać w formie, w której jest: ciało niedźwiedzia albo wilka z ich ruchami. Wyłączone: zostaje człowiekiem, formy liczą się tylko w premiach."},
 	"fight.berserking": {"value": true, "text": "Stan Berserk: obrażenia i szybkość z rekordu, oraz rzeczy, które o niego pytają."},
 	"fight.speed_after": {"value": true, "text": "Szybkość i inne premie rzeczy po uniku, po umiejętności ruchu i po obronnej."},
 	"fight.summon_mimic_after": {"value": 0.3, "min": 0.0, "max": 2.0, "text": "O ile sekund po bohaterze bije cień, który go naśladuje."},

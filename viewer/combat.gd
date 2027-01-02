@@ -154,9 +154,14 @@ func power_clip(actor: int, power: int, weapon_classes := [], female := false) -
 					best = found
 					best_at = i
 					break
-			if first.is_empty():
+			if first.is_empty() or (_of_form(first) and not _of_form(found)):
 				first = found
 	return best if not best.is_empty() else first
+
+
+# Whether a set is that of a druid's form (hero_form.gd CLASSES): a human has its clip only where no other has one.
+static func _of_form(found: Dictionary) -> bool:
+	return (found.weapon_classes as Array).any(func(x): return int(x) in [23, 24])
 
 
 # The classes an anim set may name (ptWeaponClasses) for what is in the two hands, the best first: the reading of

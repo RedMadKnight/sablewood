@@ -2861,6 +2861,7 @@ var OCCLUDE_RISE: Array:
 	get: return [Rules.num("world.occlude_rise_low", 0.3), Rules.num("world.occlude_rise_mid", 1.0), Rules.num("world.occlude_rise_high", 1.8)]
 const Decals = preload("res://viewer/decals.gd")
 const Lamps = preload("res://viewer/lamps.gd")
+const HeroForm = preload("res://viewer/hero_form.gd")
 var lamps := Lamps.new()      # the lights placed in the world (W7)
 const LaidValues = preload("res://viewer/laid_values.gd")
 var laid := LaidValues.new()  # what the markers lay over the materials (W3x)
@@ -7721,6 +7722,10 @@ func _ambient_add(items: Array, begins := false) -> void:
 			if not Game.busy_changed.is_connected(_combat_meets):
 				Game.busy_changed.connect(_combat_meets)
 			hero.set("combat", combat)
+			if HeroForm.has(combat, play_actor):
+				var form := HeroForm.new()
+				hero.add_child(form)
+				form.setup(Game.storage, hero, play_actor, _hero_app, Game.run, self, func(): return _hero_hands)
 	else:
 		ambient.add(items)
 
