@@ -2706,6 +2706,8 @@ func _run_quest(first := false) -> void:
 	runner.thing_wanted.connect(func(actor, at): view.place_foe(actor, at, 0, Callable()))
 	runner.groups_wanted.connect(_on_groups_wanted)
 	runner.encounter_wanted.connect(_on_encounter_wanted)
+	runner.escort_wanted.connect(func(actor, at, done): view.put_escort(actor, at, done))
+	runner.linked_wanted.connect(func(ms, at, ids): view.put_linked(ms, at, ids))
 	_encounters = []
 	if SaveGame.current != "":
 		runner.hero_name = String(SaveGame.part("hero").get("name", ""))

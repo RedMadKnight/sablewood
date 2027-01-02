@@ -606,6 +606,8 @@ func _goal(hero, r) -> Dictionary:
 		var g := _goal(hero, small)
 		if not g.is_empty():
 			return g
+	if r.get("escort") != null and r.escort.goes:
+		return {"at": r.escort.at, "actor": null, "why": "with what goes its way", "keep": 3.0}
 	var wanted := _wanted(r, true)
 	for cb in wanted:
 		var type := _type(cb)

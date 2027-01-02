@@ -292,7 +292,7 @@ func _watch_devices(view, hero) -> void:
 	for list in [d.things(view.ambient), view.ambient.actors]:
 		for a in list:
 			var node = a.get("node")
-			var at = node.position if node is Node3D and is_instance_valid(node) else a.get("at")
+			var at = node.position if is_instance_valid(node) and node is Node3D else a.get("at")
 			if not (at is Vector3) or (at as Vector3).distance_to(hero.position) > reach or not d.handles(a) or not d.usable(a):
 				continue
 			var kind := String(d.facts(int(a.actor)).get("kind", ""))

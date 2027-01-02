@@ -2536,7 +2536,8 @@ func _process(delta: float) -> void:
 		combat.tick(delta)
 		if devices != null:
 			devices.barriers.tick(self, delta, func(c): return Game.storage.condition_holds(c))
-			combat.also_seen = devices.barriers.bodies()
+			worn = worn.filter(func(b): return is_instance_valid(b[1]))
+			combat.also_seen = devices.barriers.bodies() + worn
 	if combat != null and is_instance_valid(ambient):
 		rain.tick(self, delta)
 		step_looks.tick(Game, delta)
@@ -7030,6 +7031,33 @@ func put_spawned(ms: int, at: Transform3D, done: Callable) -> void:
 				done.call(there)
 			else:
 				_place_soon(items, func(out): done.call(out + there)))
+
+
+var worn := []      # things put down in play that wear the effects of their own record, as state_looks.gd tick() takes bodies
+
+## One thing that goes its own way is put down (side_escort.gd) with the effects it wears. `done`: Callable(its entry, or null).
+func put_escort(actor: int, at: Vector3, done: Callable) -> void:
+	Game.run_soon(self, func(): return preload("res://viewer/side_escort.gd").shows_of(Game.storage, actor),
+		func(shows: Dictionary):
+			_place_soon([{"actor": actor, "position": at}], func(out):
+				if not out.is_empty() and not shows.is_empty():
+					worn.append([{"shows": shows}, out[0].node, actor, false, 0.5])
+					print("scenes: actor %d wears %s" % [actor, ", ".join(shows.keys())])
+				done.call(out[0] if not out.is_empty() else null)))
+
+
+## The spawners `ids` of marker set `ms`, which stands at `at`, put out their first lot (a trigger they are linked to: side_escort.gd).
+func put_linked(ms: int, at: Transform3D, ids: Array) -> void:
+	Game.run_soon(self, func():
+		var found := []
+		_spawners_of(Combat.new(Game.storage), ms, at, [], found, {}, 0)
+		return found.filter(func(sp): return int(sp.set) == ms and int(sp.id) in ids),
+		func(found):
+			var items := []
+			for sp in found:
+				items.append_array(_a_lot(sp, maxi(1, int(_in_range(sp.quantity, true))), 0))
+			print("scenes: marker set %d: %d of the linked %s are spawners, %d foes" % [ms, (found as Array).size(), ids, items.size()])
+			_place_soon(items, func(_out): pass))
 
 
 var spawn_phase := -1      # the quest's phase; the spawners at work for another one stop

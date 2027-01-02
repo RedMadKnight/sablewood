@@ -3202,6 +3202,8 @@ func _want_groups(uid: int, amb) -> void:
 
 ## A small quest beside this one starts and nothing of the world places it: the marker set made for it (53 of the 73 the
 ## chains' quests wait for have one: its spawners, its boss, its trigger) is asked for; `done` once it stands.
+signal escort_wanted(actor: int, at: Vector3, done: Callable)      # a thing that goes a way of its own (side_escort.gd); done(its entry, or null)
+signal linked_wanted(marker_set: int, place: Transform3D, ids: Array)   # spawners linked to a trigger it has passed
 signal encounter_wanted(small: int, at: Vector3, done: Callable)
 
 ## Where that set goes. OURS (the game's server puts it down): the level area its phases name, where one can walk to its

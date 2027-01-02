@@ -42,6 +42,7 @@ extends Node
 const Rules = preload("res://viewer/rules.gd")
 const TriggerShape = preload("res://viewer/trigger_shape.gd")   # how far a trigger reaches (Astaroth's: 20 by 17.5 m, 1008536:6)
 const Chains = preload("res://viewer/quest_chains.gd")
+const Escort = preload("res://viewer/side_escort.gd")
 const Ledger = preload("res://viewer/quest_ledger.gd")
 
 const QUEST_DONE := 41
@@ -177,6 +178,8 @@ func begin(id: int, record: Dictionary, texts: Dictionary) -> void:
 	for ph in record.get("arQuestPhases", []):
 		s.phases[int(ph.dwUID)] = ph
 	s.monster_wanted.connect(func(actor, at, n): main.monster_wanted.emit(actor, at, n))
+	s.escort_wanted.connect(func(actor, at, done): main.escort_wanted.emit(actor, at, done))
+	s.linked_wanted.connect(func(ms, at, ids): main.linked_wanted.emit(ms, at, ids))
 	s.groups_wanted.connect(func(groups, waves):
 		main.asks = s
 		s.groups_at = Time.get_ticks_msec() if not main.groups_wanted.get_connections().is_empty() else 0
@@ -427,10 +430,11 @@ class Side extends "res://viewer/quest_runner.gd":
 		for i in ids:
 			if markers.has("%d:%d" % [set_id, i]):
 				keys.append("%d:%d" % [set_id, i])
-		links = {"at": markers[own].position, "to": keys}
+		links = {"at": markers[own].position, "to": keys, "own": own}
 		main.small_stands(quest_id, links.at)
 		print("side quest: %d stands at marker %s, %d of its %d linked markers are in the world" % [quest_id, own, keys.size(), ids.size()])
 		_spots()
+		_escort_asked()
 
 	func _enter(uid: int) -> void:
 		if not phases.has(uid):
@@ -447,6 +451,7 @@ class Side extends "res://viewer/quest_runner.gd":
 		_spots()
 		var h := header()
 		print("side quest: %d phase %d \"%s\"" % [quest_id, uid, h])
+		_escort_asked()
 		owner_node.phase_changed.emit(quest_id, uid, h)
 		if int(phases[uid].get("dwFlags", 0)) & COUNTS_DOWN and int(_ends.get(uid, 99)) == 1:
 			(func(): if is_instance_valid(main) and main.current >= 0: main.small_counts_down(quest_id)).call_deferred()
@@ -469,6 +474,76 @@ class Side extends "res://viewer/quest_runner.gd":
 			for id in owner_node.wanted(self):
 				if Ledger.is_completed(book, id):
 					owner_node._tell.call_deferred(id)
+
+	# Something that goes a way of its own, and the hero with it (side_escort.gd).
+	var escort = null
+	func _escort_asked() -> void:
+		if escort != null and escort.uid != current:
+			_escort_over()
+		if escort != null or links == null or not links.has("own"):
+			return
+		var want: Dictionary = Escort.asked(phases[current])
+		if want.is_empty():
+			return
+		escort = Escort.new()
+		escort.uid = current
+		escort.near = float(quest.get("flParticipationRadius", 0.0))
+		if escort.near <= 0.0:
+			escort.near = Rules.num("quests.path_ahead", 18.0)
+		var e = escort
+		var own: String = links.own
+		var known := {}
+		for k in markers:
+			if String(k).get_slice(":", 0) == own.get_slice(":", 0):
+				known[k] = markers[k].position
+		var st = storage
+		var got: Dictionary = await _on_worker(func(): return Escort.read(st, own, want, known))
+		if escort != e:
+			return
+		if got.is_empty():
+			print("side quest: %d: actor %d goes along no path, none is linked to %s" % [quest_id, int(want.actor), own])
+			return
+		e.begin(got, want)
+		print("side quest: %d: actor %d goes from %s to \"%s\" at %s (OURS)" % [quest_id, e.actor, e.at.snapped(Vector3.ONE * 0.1), e.names[0], e.points[-1].snapped(Vector3.ONE * 0.1)])
+		escort_wanted.emit(e.actor, e.at, func(a):
+			if a == null:
+				print("side quest: actor %d has nothing to be seen by" % e.actor)
+			elif escort == e:
+				e.thing = a
+			else:
+				_gone_from(a))
+
+	func _gone_from(a) -> void:
+		var amb = hero.get("ambient") if hero != null and is_instance_valid(hero) else null
+		if a is Dictionary and amb != null and is_instance_valid(amb) and amb.has_method("take_out"):
+			amb.take_out(a)
+
+	func _escort_over() -> void:
+		if escort != null:
+			_gone_from(escort.thing)
+		escort = null
+
+	func _escort_goes(dt: float) -> void:
+		if escort == null or not escort.goes:
+			return
+		var e = escort
+		var t: Dictionary = e.tick(dt, hero.position, markers)
+		for k in t.passed:
+			var p: Dictionary = e.to_pass[k]
+			e.to_pass.erase(k)
+			print("side quest: %d: actor %d passes %s" % [quest_id, e.actor, k])
+			if not (p.spawners as Array).is_empty():
+				linked_wanted.emit(e.set_id, e.place, p.spawners)
+			_count(p.cb)
+			_keep()
+			_post(-1, {})
+			if escort != e:
+				return
+		if t.end:
+			print("side quest: %d: actor %d is at the end of its way" % [quest_id, e.actor])
+			_count(e.ends)
+			_keep()
+			_post(-1, {})
 
 	# The linked markers whose foe fell in this world before the phase that counts them began (each marker's foe falls once,
 	# so the count could never be had). One that stands there again is not among them.
@@ -568,6 +643,8 @@ class Side extends "res://viewer/quest_runner.gd":
 	# Whether we could ever see this callback happen.
 	func _seen(cb: Dictionary) -> bool:
 		var type := _type(cb)
+		if escort != null and escort.goes and int(escort.ends.get("dwUID", -1)) == int(cb.dwUID):
+			return true
 		if not (type in SEEN):
 			return false
 		var place := false
@@ -645,6 +722,8 @@ class Side extends "res://viewer/quest_runner.gd":
 	var _at_phase := -1
 	var _step := 0.0
 	func _process(dt: float) -> void:
+		if current >= 0 and escort != null and hero != null and is_instance_valid(hero) and main != null and is_instance_valid(main) and not main.talking:
+			_escort_goes(dt)
 		if current < 0 or hero == null or not is_instance_valid(hero) or main == null or not is_instance_valid(main) or main.talking or links == null:
 			return
 		_gone += dt
@@ -900,6 +979,7 @@ class Side extends "res://viewer/quest_runner.gd":
 
 	## The quest is over, done or dropped: nobody sleeps for it any more, and those who fled are gone.
 	func over() -> void:
+		_escort_over()
 		var amb = hero.get("ambient") if hero != null and is_instance_valid(hero) else null
 		if amb == null or not is_instance_valid(amb):
 			return
