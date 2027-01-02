@@ -36,6 +36,7 @@ const ROADS := "Roads"
 const MARKERS := "global_markers"
 const GROUP_TABLES := 20
 const GROUP_CHAINS := 96
+const GROUP_SUBZONES := 80
 const STRONGHOLD := 2           # eQuestChainType
 const ARCHETYPES := "DungeonArchetypes"
 const LIST_MAP := 67122
@@ -68,7 +69,7 @@ static func read(st, world: int) -> Dictionary:
 		"far": float(z.flZoneBaseScale), "near": float(z.flZoneZoomScaleMax), "steps": (z.arZoomBreakpoints as Array).map(func(x): return float(x)),
 		"step": int(z.nDefaultZoomBreakpoint), "towns_from": float(z.get("flZoneTownScale", 0.0)), "whole": _sno(z.get("snoMagMaxBoxMap")),
 		"classes": {2: float(z.get("unk_f373e7a", 0.0)), 1: float(z.get("unk_7ed5974", 0.0))},
-		"pictures": {}, "secret": {}, "veils": {}, "labels": {}, "roads": [], "marks": [], "territories": []}
+		"pictures": {}, "secret": {}, "veils": {}, "labels": {}, "roads": [], "marks": [], "territories": [], "title": String(st.text(world, "Name"))}
 	if out.squares.x <= 0 or out.squares.y <= 0:
 		return {}
 	for g in z.get("arGridSecretTextures", []):
@@ -83,12 +84,39 @@ static func read(st, world: int) -> Dictionary:
 		var r = JSON.parse_string(st.record_json(int(id)))
 		if r is Dictionary and String(r.get("szUITextName", "")) != "":
 			out.labels[String(r.szUITextName)] = int(id)
-	for r in PlaceFacts.of_record(w).get("regions", []):
+	var borders: Array = PlaceFacts.of_record(w).get("regions", [])
+	var lands := _lands(st) if not borders.is_empty() else {}
+	for r in borders:
 		var line := PackedVector2Array()
 		for p in r.points:
 			line.append(place(out, p))
-		out.territories.append({"territory": int(r.territory), "name": String(st.text(int(r.territory), "Name")), "line": line})
+		out.territories.append({"territory": int(r.territory), "name": String(st.text(int(r.territory), "Name")), "line": line, "land": String(lands.get(int(r.territory), ""))})
 	return out
+
+
+# A territory -> the name of the land it is of: that of the subzones that lie in it (SubzoneDefinition.snoTerritory and snoZoneParent, a Zone with
+# its text "Name"). All 90 of Sanctuary have one and no more.
+static func _lands(st) -> Dictionary:
+	var out := {}
+	for e in st.toc_entries(GROUP_SUBZONES):
+		var z := _dict(JSON.parse_string(st.record_json(int(e.id))))
+		if _sno(z.get("snoTerritory")) > 0 and _sno(z.get("snoZoneParent")) > 0 and not out.has(_sno(z.snoTerritory)):
+			out[_sno(z.snoTerritory)] = String(st.text(_sno(z.snoZoneParent), "Name"))
+	return out
+
+
+## The smallest territory round a place of the sheet, {} for none.
+static func territory(map: Dictionary, at: Vector2) -> Dictionary:
+	var got := {}
+	var least := INF
+	for t in map.get("territories", []):
+		var r := Rect2(t.line[0], Vector2.ZERO)
+		for p in t.line:
+			r = r.expand(p)
+		if r.get_area() < least and r.has_point(at) and Geometry2D.is_point_in_polygon(at, t.line):
+			got = t
+			least = r.get_area()
+	return got
 
 
 ## Square -> texture.

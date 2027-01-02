@@ -18,7 +18,7 @@ extends Control
 # OURS: names and marks keep their size on the screen; the marks' sizes; the drawing of the hero's arrow; vendors, crafters and the rest of a town's
 #   services are marked where he has seen them (no list of the game's says where they stand); a fight or a film forbids the way by a waypoint;
 #   that a pin is set by the right button, and is gone when he is there.
-# NOT DRAWN: events that do not run near him (no record says where they come: the server's), the filter of the marks, the pings (flMapMarkerPingSize,
+# NOT DRAWN: events that do not run near him (no record says where they come: the server's), the pings (flMapMarkerPingSize,
 #   flMapPingDuration, flMapMarkerMinimapPingDuration: the party's), the journal and the regions' tabs of the dialog, floors of dungeons.
 
 const WorldMap = preload("res://viewer/world_map.gd")
@@ -27,6 +27,7 @@ const Rules = preload("res://viewer/rules.gd")
 const SaveGame = preload("res://viewer/save_game.gd")
 const Pool = preload("res://viewer/pool.gd")
 const GameText = preload("res://viewer/game_text.gd")
+const Plates = preload("res://viewer/ui_map_plates.gd")
 const DIALOG := 4015
 const TEMPLATE := "fullscreen_map_template"
 const SQUARE_MOST := 8            # the squares read in one job
@@ -101,6 +102,10 @@ var _art: Control
 var _roads: Control
 var _veil: TextureRect
 var _marks: Control
+var _plates: Plates        # the title, the legend, the filter (ui_map_plates.gd)
+var _plates_asked := false
+var renown = null          # renown.gd
+var _filter := {}          # the rows of the filter he turned off, kept in the save
 var _names := []           # {c, at (the sheet's place), town}
 var _squares := {}         # Vector2i -> {rect, level, picture}
 var _asked := {}           # Vector2i -> the level asked for
@@ -135,11 +140,20 @@ func setup(p_storage, p_ui, p_play) -> void:
 	_waiting.add_child(l)
 	_waiting.visible = false
 	add_child(_waiting)
+	_plates = Plates.new()
+	_plates.off = _filter
+	_plates.renown = renown
+	add_child(_plates)
+	_plates.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_plates.setup(storage, ui)
+	_plates.filtered.connect(func():
+		_now_at = -100000
+		_marks.queue_redraw())
 	SaveGame.attach("world_map", self)
 
 
 func to_save() -> Dictionary:
-	return {"seen": seen.keys(), "world": last.world, "at": [last.at.x, last.at.y], "pin": [pin.x, pin.y] if pin != null else [], "people": people.values(), "given": given}
+	return {"seen": seen.keys(), "world": last.world, "at": [last.at.x, last.at.y], "pin": [pin.x, pin.y] if pin != null else [], "people": people.values(), "given": given, "filter": _filter.keys()}
 
 
 # (a save of before the pin and the people has neither)
@@ -154,6 +168,9 @@ func from_save(d: Dictionary) -> void:
 		if p is Array and p.size() == 4:
 			_meet(int(p[0]), Vector2(p[1], p[2]), int(p[3]))
 	given = bool(d.get("given", false))
+	_filter.clear()
+	for r in (d.get("filter") if d.get("filter") is Array else []):
+		_filter[String(r)] = true
 
 
 static func _two(v, otherwise):
@@ -318,6 +335,13 @@ func take(got: Dictionary, whole: Image = null) -> void:
 	_near = {}
 	_territory = {}
 	_build()
+	if not _plates_asked:
+		_plates_asked = true
+		Game.run_soon(self, _plates.make, func(made):
+			if made is Dictionary:
+				_plates.take(made)
+				if visible and not _reading:
+					_lay_plates())
 	if whole != null:
 		_whole.texture = ImageTexture.create_from_image(whole)
 
@@ -329,8 +353,42 @@ func _open_at() -> void:
 	_net = null      # (a road may have been opened since)
 	_way_of = []
 	_roads.queue_redraw()
+	_lay_plates()
 	_lay()
 	_uncover()
+
+
+# What stands over it, from when the worker has made it.
+func _lay_plates() -> void:
+	if not _plates.stands():
+		return
+	_plates.size = size
+	_plates.level(String(map.get("title", "")), false)
+	_plates.legend(false, false)
+	_plates.again()
+	_plates.lay()
+	_title()
+
+
+# The title: what lies under the mouse; where he stands while the mouse is not in the window.
+func _title() -> void:
+	if not _plates.stands():
+		return
+	var mouse := get_local_mouse_position()
+	var at := on_sheet(mouse) if Rect2(Vector2.ZERO, size).has_point(mouse) else WorldMap.place(map, last.at)
+	var t := WorldMap.territory(map, at)
+	if t.is_empty():
+		_plates.title(String(map.get("title", "")), "")
+	else:
+		_plates.title(String(t.get("land", "")), String(t.name) if _open_land(at) else _map_text("Unknown", "Nieodkryte"))
+
+
+# Whether the veil is off this place of the sheet.
+func _open_land(at: Vector2) -> bool:
+	if _veil_open == null:
+		return false
+	var p := Vector2i(at * (VEIL_SIDE / WorldMap.SIDE))
+	return Rect2i(0, 0, VEIL_SIDE, VEIL_SIDE).has_point(p) and _veil_open.get_pixelv(p).r > 0.5
 
 
 # Where he is, when the world he is in is the map's.
@@ -342,7 +400,7 @@ func _note() -> void:
 
 func _build() -> void:
 	for c in get_children():      # (out at once: their draw signals would still draw, on the new ones)
-		if c != _waiting:
+		if c != _waiting and c != _plates:
 			remove_child(c)
 			c.queue_free()
 	_names.clear()
@@ -398,6 +456,7 @@ func _build() -> void:
 	_marks.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_marks.draw.connect(_draw_marks)
 	add_child(_marks)
+	_plates.move_to_front()
 
 
 # A control of the dialog by its name, as the reader gives it; {} for none.
@@ -599,6 +658,8 @@ func _process(dt: float) -> void:
 		return
 	_note()
 	_look_at_mouse(dt)
+	_title()
+	_plates.legend(String(_near.get("kind", "")) == "waypoint" and bool(_near.get("his", false)), String(_near.get("kind", "")) == "pin")
 	_find_way()
 	var g := UiDialog.ui_globals(storage)
 	if _veil_from >= 0:
@@ -656,21 +717,11 @@ func _look_at_mouse(dt: float) -> void:
 			_grown.erase(key)
 	var under := {}
 	if _near.is_empty() and WorldMap.part(map, step) < float(map.towns_from):
-		var at := on_sheet(mouse)
-		for t in map.territories:
-			if Geometry2D.is_point_in_polygon(at, t.line) and (under.is_empty() or t.line.size() > 0 and _box(t.line).get_area() < _box(under.line).get_area()):
-				under = t
+		under = WorldMap.territory(map, on_sheet(mouse))
 	if not is_same(under, _territory) and (under.is_empty() != _territory.is_empty() or under.get("territory") != _territory.get("territory")):
 		_territory = under
 		_territory_from = Time.get_ticks_msec()
 	_over.queue_redraw()
-
-
-static func _box(line: PackedVector2Array) -> Rect2:
-	var r := Rect2(line[0], Vector2.ZERO)
-	for p in line:
-		r = r.expand(p)
-	return r
 
 
 # The way to the pin, or to the quest's place nearest to him.
@@ -805,9 +856,14 @@ func _ask_no() -> void:
 
 
 func _unhandled_input(e: InputEvent) -> void:
-	if visible and e is InputEventKey and e.pressed and e.keycode == KEY_ESCAPE:
+	if visible and e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_F and _plates.stands() and not _reading:
+		_plates.open_filter(not _plates.filter_open())
+		get_viewport().set_input_as_handled()
+	elif visible and e is InputEventKey and e.pressed and e.keycode == KEY_ESCAPE:
 		if _ask != null:
 			_ask_no()
+		elif _plates.filter_open():
+			_plates.open_filter(false)
 		else:
 			close()
 		get_viewport().set_input_as_handled()
@@ -815,6 +871,8 @@ func _unhandled_input(e: InputEvent) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_RESIZED and visible:
+		if _plates != null and _plates.stands():
+			_plates.lay()
 		_lay()
 
 
@@ -842,11 +900,7 @@ const UNDER := 2.0      # the sheet's pixels: marks of one kind nearer than this
 func _lifted(m: Dictionary) -> bool:
 	if int(m.fog) > 0 and map.veils.has(int(m.fog)):
 		return seen.has(int(m.fog))
-	# (no veil is named: by what is uncovered there)
-	if _veil_open == null:
-		return false
-	var p := Vector2i(WorldMap.place(map, Vector2(m.at.x, m.at.y)) * (VEIL_SIDE / WorldMap.SIDE))
-	return Rect2i(0, 0, VEIL_SIDE, VEIL_SIDE).has_point(p) and _veil_open.get_pixelv(p).r > 0.5
+	return _open_land(WorldMap.place(map, Vector2(m.at.x, m.at.y)))      # (no veil is named: by what is uncovered there)
 
 
 ## What stands on the map now: [{key, kind, at (the sheet's place), picture, px, name, about, his}]; the hero's arrow apart. Looked up once a second.
@@ -859,7 +913,7 @@ func marks() -> Array:
 	var px := Rules.num("world_map.mark_px", 40.0)
 	var there := {}
 	for m in map.get("marks", []):
-		if zoomed + 0.0001 < float(map.classes.get(int(m.class), 0.0)):
+		if not _plates.shows(String(m.kind)) or zoomed + 0.0001 < float(map.classes.get(int(m.class), 0.0)):
 			continue
 		var his := false
 		match String(m.kind):
@@ -883,13 +937,15 @@ func marks() -> Array:
 	for p in people.values():
 		if int(p[0]) != int(map.get("world", -1)) or zoomed < float(map.towns_from) or play == null or play.get("vendors") == null or Game.busy and not play.vendors.knows(int(p[3])):
 			continue
+		if not _plates.shows(play.vendors.category(int(p[3]))):
+			continue
 		var say: Dictionary = play.vendors.mark(int(p[3]))
 		var icon := int(say.get("locked_icon", 0)) if bool(say.get("locked", false)) and int(say.get("locked_icon", 0)) != 0 else int(say.get("icon", 0))
 		if bool(say.get("visible", true)) and icon != 0:
 			out.append({"key": "service:%s:%s" % [p[1], p[2]], "kind": "service", "at": WorldMap.place(map, Vector2(p[1], p[2])), "picture": _picture(icon),
 				"px": Rules.num("world_map.service_px", 30.0), "name": String(storage.text(int(p[3]), "Name")) if not Game.busy else "", "about": ""})
 	if int(_here().get("world", -2)) == int(map.get("world", -1)):
-		for e in events.call():
+		for e in (events.call() if _plates.shows("event") else []):
 			out.append({"key": "event:%s" % e.at, "kind": "event", "at": WorldMap.place(map, Vector2(e.at.x, e.at.y)), "picture": _picture(GameText.token_hash(WorldMap.EVENT, false)),
 				"px": px, "name": e.name, "about": _map_text("IconTooltip_LocalEvent", "")})
 		if hud != null and is_instance_valid(hud):
@@ -898,7 +954,7 @@ func marks() -> Array:
 				out.append({"key": "offer:%d" % int(m.quest), "kind": "offer", "at": WorldMap.place(map, Vector2(m.at.x, m.at.y)), "picture": hud._quest_icon("hIconAvailable", int(m.prio)),
 					"px": Rules.num("world_map.quest_px", 44.0), "name": String(storage.text(int(m.quest), "Name")) if not Game.busy else "", "about": ""})
 			var tasks = side.get("whispers") if side != null and is_instance_valid(side) else null
-			for w in (tasks.marks(int(map.world)) if tasks != null else []):
+			for w in (tasks.marks(int(map.world)) if tasks != null and _plates.shows("whisper") else []):
 				out.append({"key": "whisper:%d" % int(w.quest), "kind": "whisper", "at": WorldMap.place(map, Vector2(w.at.x, w.at.y)), "picture": _picture(int(w.icon)),
 					"px": px, "name": w.name, "about": w.about})
 			var from = hud.goal_from

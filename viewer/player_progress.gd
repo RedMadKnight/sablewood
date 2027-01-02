@@ -118,6 +118,7 @@ func setup(p_play) -> void:
 	journal.setup(Game.storage, play.hud.ui, play)
 	world_map = UiWorldMap.new()
 	layer.add_child(world_map)
+	world_map.renown = renown
 	world_map.setup(Game.storage, play.hud.ui, play)
 	world_map.holds = func(c: int) -> bool: return _devices() == null or _devices().holds(c)
 	world_map.knows = func(a: int) -> bool: return _devices() != null and _devices().knows_waypoint(a)

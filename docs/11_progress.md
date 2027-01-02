@@ -85,7 +85,7 @@ achievements. **Emblems.** `GlobalEmblems.arInitialEmblems` (3) are everyone's; 
 
 `collections.all` lists everything in the files, for looking.
 
-**Fields not used.** `hImageDisabled` (no emote is ever forbidden here), `hSmallIcon` (for lists of other players), `bIsSeasonal` and
+**Fields not used.** `hSmallIcon` (for lists of other players), `bIsSeasonal` and
 `bIsPrestigeTitle` (read, change nothing: titles come by achievements only), quick actions and world markers of the wheel.
 
 **The wheel's layout.** The dialog has the three wheels itself (`Wheel_1` to `Wheel_3` of `WheelSet_PageRoot`), with their eight places: one is shown,
@@ -95,6 +95,11 @@ the button has its own (`nButtonIconWidth`, `nButtonIconHeight`).
 **A window's key.** The worker is at the world's reading nearly all the time, so a key is kept until it is free, and the window is made there
 too (`player_progress.gd` `_ask_for`). The same key again, or another window, calls it off. `viewer/checks/check_windows.tscn` presses each key
 while the worker reads and measures what was laid out: inside the frame, none over another.
+
+**What the code fills in those windows.** The right side's heading (`Content_Header_BG`, a text that is on and has no words) is the chosen chapter's or page's
+name; the profile's title is its own list's `PlayerProfile`. On the profile's card the class has the sign its tab has in the ladders' dialog
+(ChallengeRiftLeaderboards). An emote's three pictures (`hImageNormal`, `hImageHover`, `hImageDisabled`) replace the button's own in every state. The name beside
+the wheel is that of the next wheel: the record puts it 500 from the middle. HYPOTHESIS: a few offsets there (`nRight` 200, `nBottom`) are the editor's leftovers.
 
 ## PR4. Renown, tracked rewards (126), reputations (105)
 
