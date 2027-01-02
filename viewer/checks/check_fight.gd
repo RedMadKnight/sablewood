@@ -715,7 +715,7 @@ func _attributes_count(c: Combat, st, arena: Arena, hero: Hero, first: Dictionar
 	_say(least > st.hit_damage(first, 1, 0.0) * (1.0 + st.crit_damage) - 1e-3, "20 blows with a chance of 1: the least %.1f, a plain one is at least %.1f" % [least, st.hit_damage(first, 1, 0.0)])
 	(a.node as Node3D).visible = false
 	# the monster's blow in the fight itself: the armour takes its share of the life lost
-	var atk: Dictionary = c.monster(monster_actor).attack
+	var atk: Dictionary = c.monster(monster_actor).attack.merged({"spread": 0.0}, true)      # (two blows are laid beside each other)
 	var lost := []
 	for things in [[], [_thing([], 75)]]:
 		st.wear(things, own)
@@ -724,6 +724,13 @@ func _attributes_count(c: Combat, st, arena: Arena, hero: Hero, first: Dictionar
 		c._blow(a, atk)
 		lost.append(1000.0 - hero.life)
 	_near(lost[1], lost[0] * st.let_through(1, int(atk.get("damage_type", 0))), "a monster's blow of %.2f in armour 75" % lost[0])
+	var wide := [INF, 0.0]
+	st.wear([], own)
+	for i in 40:
+		hero.life = 1000.0
+		c._blow(a, atk.merged({"spread": 0.2}, true))
+		wide = [minf(wide[0], 1000.0 - hero.life), maxf(wide[1], 1000.0 - hero.life)]
+	_say(wide[0] >= lost[0] * 0.8 - 1e-3 and wide[1] <= lost[0] * 1.2 + 1e-3 and wide[1] > wide[0] * 1.05, "40 blows with a spread of 0.2: %.2f to %.2f round %.2f" % [wide[0], wide[1], lost[0]])
 	st.wear([])
 
 
@@ -1060,7 +1067,7 @@ func _states_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, mons
 	# the fight itself: every blow dodged, every blow blocked; a state as the scene stands
 	var a := arena.add(monster_actor, Vector3(1, 0, 0), clips)
 	arena.life_of(a)
-	var atk: Dictionary = c.monster(monster_actor).attack
+	var atk: Dictionary = c.monster(monster_actor).attack.merged({"spread": 0.0}, true)      # (two blows are laid beside each other)
 	var lost := []
 	var dodged := [0]
 	var count := func(_by): dodged[0] += 1
