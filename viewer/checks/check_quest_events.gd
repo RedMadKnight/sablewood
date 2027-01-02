@@ -293,6 +293,16 @@ func _branch() -> void:
 	ok(p[0].current == 0, "the other does not count")
 	p[0]._post(11, {"conversation": 501, "marker": "50:1"})
 	ok(p[0].current == 2, "the one that holds leads its way")
+	# the beginning of a talk names with whom, its end nobody (1948790 phase 151)
+	var begun := cb(10, [flt("Conversation", {"snoConversation": {"sno": 502}}), mark(50, 1)])
+	var over := cb(11, [flt("Conversation", {"snoConversation": {"sno": 502}})])
+	p = await _play(Store.new(), quest([way([begun]), way([over], 1)]), marks)
+	a = _stand(p[2], 77, Vector3.ZERO)
+	offers = p[0]._talks_of(a).map(func(o): return o.conv)
+	ok(offers == [502], "a talk whose beginning names him is his to offer: %s" % str(offers))
+	p[0]._post(10, {"conversation": 502, "marker": "50:1"})
+	p[0]._post(11, {"conversation": 502, "marker": "50:1"})
+	ok(p[0].current == 1, "and its end leads on")
 	ended += 1
 
 

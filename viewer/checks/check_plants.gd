@@ -175,27 +175,32 @@ func _changes(pine: Dictionary) -> void:
 	for k in 40:
 		ms.append(Plants.over(StandardMaterial3D.new(), pine, AABB(Vector3.ZERO, Vector3.ONE)))
 	Cloth.blows = Vector3.ZERO
+	p.wind(0.016)
 	p.step(null, 0.016)
 	Cloth.blows = Vector3(6, 0, 0)
 	var frames := 0
-	while frames < 50 and (frames == 0 or not p._given.is_empty()):
+	while frames < 200 and (frames == 0 or not p._given.is_empty()):
+		p.wind(0.016)
 		p.step(null, 0.016)
 		frames += 1
 	ok(ms.all(func(m): return (m.get_shader_parameter("plant_trunk") as Vector4).x > 0.0) and frames >= 3, "the wind gets up: all have its numbers after %d frames, some at a time" % frames)
 	var had: int = p.told.given
 	for k in 100:
+		p.wind(0.016)
 		p.step(null, 0.016)
 	ok(p.told.given == had, "an even wind: no surface is touched in 100 frames")
 	# the swing goes on where it is as its speed changes
 	var m: ShaderMaterial = ms[0]
 	var was := _turns(m)
 	Cloth.blows = Vector3(9, 0, 0)
-	for k in 10:
+	for k in 120:
+		p.wind(0.0)
 		p.step(null, 0.0)
 	var then := _turns(m)
 	ok(was.distance_to(then) < 0.001 and (m.get_shader_parameter("plant_turns") as Vector4).x > 0.0, "more wind: no swing jumps")
 	Cloth.blows = Vector3.ZERO
-	for k in 10:
+	for k in 120:
+		p.wind(0.016)
 		p.step(null, 0.016)
 	ok(ms.all(func(x): return (x.get_shader_parameter("plant_trunk") as Vector4).x == 0.0), "it dies down: all stand")
 
@@ -254,6 +259,7 @@ func _bending(grass: Dictionary, pine: Dictionary) -> void:
 	p.came(bush, places)
 	p.came(trees, [Transform3D(Basis.IDENTITY, Vector3(0.6, 0, 0))])
 	for k in 60:
+		p.wind(0.016)
 		p.step(world, 0.016)
 	var c: Array = range(3).map(func(k): return _push(p, 0, k))
 	var away := world.basis * Vector3(1, 0, 0)
@@ -265,6 +271,7 @@ func _bending(grass: Dictionary, pine: Dictionary) -> void:
 	var side := 1.0
 	var frames := 0
 	while (frames < 10 or p.told.bent > 0) and frames < 1000:
+		p.wind(0.016)
 		p.step(world, 0.016)
 		frames += 1
 		var now := _push(p, 0, 0).dot(away)
@@ -363,6 +370,7 @@ func _cost() -> void:
 		var mid := Vector3(rnd.randf_range(-60, 60), rnd.randf_range(-60, 60), 0) if k < 300 else Vector3((k % 5) * 32 - 64, (k / 5 % 4) * 32 - 64, 0)
 		var places := range(many).map(func(_i): return Transform3D(Basis.IDENTITY, mid + Vector3(rnd.randf_range(-16, 16), rnd.randf_range(-16, 16), 0)))
 		p.came(_batch(grass, places, world), places)
+	p.wind(0.016)
 	p.step(world, 0.016)
 	var took := []
 	var looks := []
@@ -370,6 +378,7 @@ func _cost() -> void:
 	for k in 600:
 		(world.hero as Node3D).position += Vector3(0.06, 0.03, 0)
 		var t := Time.get_ticks_usec()
+		p.wind(0.016)
 		p.step(world, 0.016)
 		took.append(Time.get_ticks_usec() - t)
 		if k % 20 == 0:      # (its parts by themselves)
@@ -389,9 +398,11 @@ func _cost() -> void:
 	ok(took[300] < 1000 and p.told.most > 0, "that is little of a frame")
 	world.hero.position = Vector3(500, 0, 0)
 	for k in 400:
+		p.wind(0.016)
 		p.step(world, 0.016)
 	var t := Time.get_ticks_usec()
 	for k in 600:
+		p.wind(0.016)
 		p.step(world, 0.016)
 	print("check: he is far off: %.3f ms a frame" % ((Time.get_ticks_usec() - t) / 600000.0))
 	world.free()

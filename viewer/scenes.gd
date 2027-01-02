@@ -2569,8 +2569,10 @@ func _process(delta: float) -> void:
 	_vat_step()
 	laid.step(Game.storage, _vat_ids)
 	tf = Game.part("effect surfaces looked for", tf)
+	plants.wind(delta)
+	tf = Game.part("plants in the wind", tf)
 	plants.step(self, delta)
-	tf = Game.part("plants", tf)
+	tf = Game.part("plants pushed aside", tf)
 	if hero is Node3D and is_instance_valid(hero) and hero.is_inside_tree():
 		RenderingServer.global_shader_parameter_set("hero_at", (hero as Node3D).global_position)      # (vfx_blend_unlit.gdshader)
 	Game.part("effect surfaces looked for", tf)
