@@ -7277,7 +7277,7 @@ func _a_lot(sp: Dictionary, n: int, id: int, there := []) -> Array:
 			if free != null:
 				on = free
 		var kin: Array = sp.get("of", [])
-		out.append({"actor": int(sp.actor) if kin.is_empty() else int(kin.pick_random()), "position": on, "rotation": Combat.faces(sp, t.basis.get_rotation_quaternion(), on, hero.position if hero != null and is_instance_valid(hero) else null), "groups": sp.spawn_groups, "spawner": id, "marker": [int(sp.get("set", -1)), int(sp.id)]}.merged(sp.get("said", {})))
+		out.append({"actor": int(sp.actor) if kin.is_empty() else int(kin.pick_random()), "position": on, "rotation": Combat.faces(sp, t.basis.get_rotation_quaternion(), on, hero.position if hero != null and is_instance_valid(hero) else null), "groups": sp.spawn_groups, "spawner": id, "marker": [int(sp.get("set", -1)), int(sp.id)]}.merged(sp.get("said", {})).merged({"under": sp.under} if sp.has("under") else {}))
 	return out
 
 
@@ -7377,6 +7377,16 @@ func _spawn_tick(dt: float) -> void:
 		_place_soon(_a_lot(r.sp, n, int(r.id)), func(_e): r.busy = false)
 
 
+## The spawners `found` (_spawners_of's entries; "under": who holds what they put out) go to work, for as long as `going` says: the entries of
+## _spawn_runs, by which the asker sees what they have put out (local_events.gd).
+func run_spawners(found: Array, going: Callable) -> Array:
+	var out := []
+	for sp in found:
+		out.append({"sp": sp, "left": _in_range(sp.delay), "made": 0, "busy": false, "phase": -1, "going": going, "once": true, "id": _spawn_runs.size() + 1 + Time.get_ticks_usec()})
+		_spawn_runs.append(out[-1])
+	return out
+
+
 func _place_soon(items: Array, done: Callable) -> void:
 	if items.is_empty():
 		done.call([])
@@ -7395,8 +7405,8 @@ func _place_soon(items: Array, done: Callable) -> void:
 ## {"actors": the entries placed, "all": every actor marker of the prefab {id, sno, position,
 ## rotation, actor_type, gizmo, groups, links} (triggers and location markers too: a boss's
 ## trigger box and the points it is linked to), "portals", "starts", "areas"}.
-## False when the worker is busy.
-func place_prefab(prefab: int, at: Transform3D, done := Callable(), custom := {}) -> bool:
+## `under`: the node that holds them, in place of the one all such share. False when the worker is busy.
+func place_prefab(prefab: int, at: Transform3D, done := Callable(), custom := {}, under: Node3D = null) -> bool:
 	if world == null or prefab <= 0:
 		return false
 	var l := lod
@@ -7421,6 +7431,7 @@ func place_prefab(prefab: int, at: Transform3D, done := Callable(), custom := {}
 				_placed = Node3D.new()
 				_placed.name = "PlacedInPlay"
 				world.add_child(_placed)
+			var holds: Node3D = under if under != null and is_instance_valid(under) else _placed
 			var out := []
 			var stand := []
 			for a in d.actors:
@@ -7430,13 +7441,13 @@ func place_prefab(prefab: int, at: Transform3D, done := Callable(), custom := {}
 					continue
 				var node: Node3D = _copy_of(model)
 				node.transform = Transform3D(Basis(a.rotation as Quaternion) * Basis.from_scale((a.get("scale", Vector3.ONE) as Vector3) * ActorSize.pick(_actor_sizes.get(int(a.sno), Vector2(1, 0)))), a.position as Vector3)
-				_placed.add_child(node)
+				holds.add_child(node)
 				var e: Dictionary = (a as Dictionary).duplicate()
 				e["actor"] = int(a.sno)
 				e["node"] = node
-				e["holder"] = _placed
+				e["holder"] = holds
 				if ac.has("body"):
-					stand.append({"node": node, "holder": _placed, "body": ac, "actor": int(a.sno)})
+					stand.append({"node": node, "holder": holds, "body": ac, "actor": int(a.sno)})
 					continue
 				e["clips"] = ac
 				e["prefab"] = prefab

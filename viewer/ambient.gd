@@ -710,16 +710,17 @@ func _in_reach(p: Vector3) -> Array:
 # the key, as any other; while an actor one can use stands there, that one is.
 var spot_things := []
 
-func set_spot_things(things: Array) -> void:   # [{"at", "actor"}]
+func set_spot_things(things: Array, whose := "") -> void:   # [{"at", "actor"}]; `whose`: another than the quest in play (local_events.gd)
 	for a in spot_things:
-		(a.node as Node).queue_free()
-	spot_things = []
+		if a.get("whose", "") == whose:
+			(a.node as Node).queue_free()
+	spot_things = spot_things.filter(func(a): return a.get("whose", "") != whose)
 	for t in things:
 		var n := Node3D.new()
 		n.name = "QuestSpot"
 		add_child(n)
 		n.position = t.at
-		spot_things.append({"node": n, "player": null, "radius": 0.0, "actor": int(t.actor), "spot": t.at, "talk": t.get("talk", false), "walk": false, "held": false})
+		spot_things.append({"node": n, "player": null, "radius": 0.0, "actor": int(t.actor), "spot": t.at, "talk": t.get("talk", false), "walk": false, "held": false, "whose": whose})
 
 
 # Whether the place `s` is that of a talk with somebody else and `a` a thing by him: Lilith's petals lie at Elias' feet, and

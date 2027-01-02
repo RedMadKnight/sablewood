@@ -71,7 +71,7 @@ const RELOOK := 0.5          # ours: s between two looks at which places have an
 # OURS: how rich a chest is, 0 small, 1 a chest (also every class not here), 2 a rich one. The class (snoTreasureClass) is a
 # number whose record is not in the client; the actors that share one are of one sort, which is all these say.
 const RICHNESS := {1298136: 0, 1298101: 0, 1298075: 0, 1298079: 0, 1298144: 0, 1298156: 0, 1252015: 0, 285170: 0, 1423136: 0, 1423137: 0,   # crates and stones, corpses, weapon and armour racks
-	1298977: 2, 2105060: 2, 285173: 2, 1298979: 2}                                                       # "Chest_Rare", locked ones
+	1298977: 2, 2105060: 2, 285173: 2, 1298979: 2, 211296: 2}                                                       # "Chest_Rare", locked ones, the local events' "Heroic"
 
 var storage
 # who uses them (the play scene sets these; without one its part of the effect is left out)
