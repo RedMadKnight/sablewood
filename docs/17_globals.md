@@ -79,11 +79,11 @@ The words are those of the string list `Callouts` (4107): a state laid, a dodge,
 
 ## G4. GlobalUIData
 
-What the windows take and do not is in `11_ui.md`, "GlobalUIData and the windows". The map of the world is in `11_worlds.md`, WD7. The largest parts left: `tPathProps`, `tRegions` (regions' colours and the way on that map), `…Minimap…` (its shading).
+What the windows take and do not is in `11_ui.md`, "GlobalUIData and the windows". The map of the world is in `11_worlds.md`, WD7. The largest part left: `…Minimap…` (its shading).
 
 ## G5. Quests and portals
 
-`GlobalQuestData`: `snoStartingQuests` names the first quest of the base campaign, of the first and of the second expansion (449536, 1478527, 1931517); `campaignSkipQuests`, `campaignSkipWaypoints` (29, 6, 6), `campaignSkipFoWs` what one who skips each of the three is given. Not used: the play has one way in, the base campaign's. `arWorldConnections` (12 pairs of worlds) repeats what their portals say. `tCampaignData` and the codex's connectors belong to the campaign's book, which is not drawn.
+`GlobalQuestData`: `snoStartingQuests` names the first quest of the base campaign, of the first and of the second expansion (449536, 1478527, 1931517); `campaignSkipQuests`, `campaignSkipWaypoints` (29, 6, 6), `campaignSkipFoWs` what one who skips each of the three is given. Used for a hero whose first quest is an expansion's: the veils and the waypoints (`11_worlds.md` WD7). `campaignSkipQuests` is not. `arWorldConnections` (12 pairs of worlds) repeats what their portals say. `tCampaignData` and the codex's connectors belong to the campaign's book, which is not drawn.
 
 `GlobalPortalData`: `arPortalTypes` (24 by a hash) and the default ones name the effect before, during and after the way through, the world it is watched in (`Hellgate` 374403) and the camera there; the still pictures are those the zones name. Not used: our ways through a portal do not leave for a loading world. `arPerClassPlayerLoadingScreens`, `arPerTypeMountLoadingScreens`: the hero and his mount on the loading screen: not drawn. `arLoadingScreenPartySizes`: several players.
 

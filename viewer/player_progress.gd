@@ -115,6 +115,11 @@ func setup(p_play) -> void:
 	world_map.setup(Game.storage, play.hud.ui, play)
 	world_map.holds = func(c: int) -> bool: return _devices() == null or _devices().holds(c)
 	world_map.knows = func(a: int) -> bool: return _devices() != null and _devices().knows_waypoint(a)
+	world_map.used = func(m: Dictionary) -> bool: return _devices() != null and _devices().was_used(int(world_map.map.world), int(m.actor), m.at)
+	world_map.won = func(quests: Array) -> bool: return quests.all(func(q): return int(q) in play.done_quests or play.runner != null and is_instance_valid(play.runner) and int(q) in play.runner.book.get("done", []))
+	world_map.events = _events_now
+	world_map.refused = func() -> String: return play.why_no_travel() if play.has_method("why_no_travel") else ""
+	world_map.travel.connect(func(m): play.travel_to(m.place, int(m.level_area), int(world_map.map.world)))
 	notice = UiNotice.new()
 	layer.add_child(notice)
 	notice.setup(Game.storage, play.hud.ui)
@@ -167,6 +172,7 @@ func _read(is_busy: bool) -> void:
 		Game.run_soon(self, func(): return Renown.read(Game.storage), func(r):
 			if r is Dictionary:
 				take_renown(r))
+		_give_start()
 		_read_achievements())
 
 
@@ -202,6 +208,41 @@ func _tie_points() -> void:
 
 func _devices():
 	return play.view.get("devices") if play.view != null and is_instance_valid(play.view) else null
+
+
+# The small quests that run beside the one in play, where they are to be looked for.
+func _events_now() -> Array:
+	var side = play.runner.get("side") if play.runner != null and is_instance_valid(play.runner) else null
+	var out := []
+	for id in (side.sides if side != null and is_instance_valid(side) else {}):
+		var s = side.sides[id]
+		if not is_instance_valid(s) or s.indicators.is_empty() and s.regions.is_empty():
+			continue
+		var at = s.indicators[0] if not s.indicators.is_empty() else null
+		if at == null:
+			var r: Dictionary = s.regions[0]
+			var mid: Vector2 = r.get("at", Vector2.ZERO)
+			for p in r.get("points", []):
+				mid += p / float(r.points.size())
+			at = Vector3(mid.x, mid.y, 0.0)
+		out.append({"at": at, "name": String(s.texts.get("Name", "")), "regions": s.regions})
+	return out
+
+
+# A hero who begins with an expansion has the veils lifted and the waypoints the game gives him then (world_map.gd read_gifts).
+func _give_start() -> void:
+	if world_map == null or world_map.given or int(play.quest) <= 0 or not play.done_quests.is_empty():      # (one who came so far by playing found his own)
+		return
+	Game.run_soon(self, func(): return Game.kept_as("start_gifts", Game.code_mark(["world_map.gd"]), func(): return UiWorldMap.WorldMap.read_gifts(Game.storage)), func(r):
+		var mine = r.get(int(play.quest)) if r is Dictionary else null
+		if mine == null or play.runner == null or not is_instance_valid(play.runner) or world_map.given:
+			return
+		world_map.given = true
+		for f in mine.fogs:
+			world_map.discover(int(f))
+		for w in mine.waypoints:
+			play.runner.activate_waypoint(int(w))
+		print("world map: begun with an expansion: %d veils lifted, %d waypoints" % [mine.fogs.size(), mine.waypoints.size()]))
 
 
 # An area he came into: its veil leaves the map of the world.
@@ -403,6 +444,8 @@ func take_achievements(d: Dictionary) -> void:
 	if play.vendors != null:
 		play.vendors.has_earned = func(id: int) -> bool: return achievements.when.has(id)
 	print("progress: %d achievements, %d of them earned" % [achievements.all.size(), achievements.when.size()])
+	if world_map != null and Rules.flag("world_map.read_ahead", true):
+		world_map.read_ahead()
 	_silent = true        # a hero saved before the achievements were counted: his old deeds are listed, not announced
 	_catch_up()
 	_silent = false

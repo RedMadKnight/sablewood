@@ -163,20 +163,41 @@ Check: `checks/check_place_fields.gd`, `checks/check_place_more.tscn`.
 | `vecZoneArtCenter`, `flZoneArtScale` | where the world's (0, 0) stands on the sheet, and the sheet's pixels in a metre: 4096 / (64 squares of 96 m) |
 | `nGridSystemZoneMapFieldWidth`, `…Height` | the squares: 64, 13 or 3. A square is the texture `zmap_<world>_<x>_<y>` |
 | `arGridSecretTextures` | 91 squares of the land with other pictures while a condition holds, or does not. HYPOTHESIS: of several that fit the last is seen |
-| `arFogOfWar` `{snoFoW, snoTexture, vecWorldOffset, vecWorldSize}` | 430 areas' veils: a mask and the part of the sheet it lies on. LevelArea `snoFogOfWar` names the veil |
+| `arFogOfWar` `{snoFoW, snoTexture, vecWorldOffset, vecWorldSize}` | 430 areas' veils: a mask and the part of the sheet it lies on |
+| FogOfWar (group 123, 469 records) | the veil's name alone, by which others meet: the world's mask, LevelArea `snoFogOfWar` (1,009 areas), `global_markers` `snoFogOfWar` (397 veils), `campaignSkipFoWs`. The record holds `nDummy` (0), `szUITextName` and `snoLevelArea`, and the last two are filled on 7 towns only: the control of the dialog with the town's name. HYPOTHESIS: that name is not told before the veil is lifted. 20 records are named by no world and no marker |
 | `snoFoWMaskOverlay` | what lies over the land that was not discovered. HYPOTHESIS: a world without one has the background's colour there |
 | `flZoneBaseScale`, `flZoneZoomScaleMax`, `arZoomBreakpoints`, `nDefaultZoomBreakpoint` | five steps of the zoom, 0.7 to 8 in the land, and the first one shown. HYPOTHESIS: the screen's pixels for one of the sheet's |
+| `unk_f373e7a` 0.3, `unk_7ed5974` 0.6 | HYPOTHESIS: the part of the zoom from which doors of `eIconZoomClass` 2 and 1 are marked; the two are steps of the land's own `arZoomBreakpoints` |
+| `flZoneTownScale` 0.33 | HYPOTHESIS: the part of the zoom from which the towns' names stand in place of the lands' (1 in worlds without towns) |
+| `snoMagMaxBoxMap` | the whole sheet as one picture, seen until the squares are read |
 | GlobalData `Roads` `arGlobalRoadSplines` | 19,142 pieces of road with their conditions; their colour and width from GlobalUIData `tRoadProps` |
 | Dialog 4015, `text_<world>` | the lands' and towns' names with their places, letters and signs |
 
 **From the world to the sheet** the land is turned by 45 degrees: `x = center.x + (y - x) * s / sqrt(2)`, `y = center.y + (x + y) * s / sqrt(2)`. No record says it. It was measured: every one of the 50 waypoints lies in the veil of its own area, and the scenes' own masks round Kyovashad match the picture best with no shift.
 
-On the map stand the waypoints the hero has found, the quest's places and the hero; a mark under the mouse tells its name. An area he comes into is uncovered, before his eyes when the map is opened next (`flMapFogOfWarFadeDelay`, `…FadeTime`), and is kept in the save (`world_map`). In a dungeon the land is shown with the place where he left it.
+**The marks** (`read_marks`), each in its game's picture, those of one kind at one place once. What lies under a veil is not marked; conditions of the records are asked each second.
 
-Ours: the lands' names stand at the two farthest steps and the towns' at the nearer ones; the marks' sizes; the arrow's shape; a waypoint not found yet is not shown (rules `world_map.*`). A hero saved before this has only the areas he comes into from now on.
+| Mark | From |
+|---|---|
+| waypoint | `global_markers` `arGlobalMarkerActors`, `eGizmoType` 4: the actor's `hMinimapIcon`, and `hMinimapIconGizmoUsed` when it is his (HYPOTHESIS); name of its `snoLevelArea` |
+| doors of dungeons, cellars, lairs | `eGizmoType` 2, unless `fHiddenMapIcon`: `gbidDungeonArchetype` names the row of DungeonArchetypes (1996557): `tMinimapIcon`, `tMinimapIconLocked` while `snoGizmoCondition` does not hold (HYPOTHESIS), `snoShowMapIconCondition`, `eIconZoomClass`, `hIconTooltip`; the name is that of `snoPortalDestLevelArea` |
+| altars | `eGizmoType` 24: once used, as the record has a picture for that alone |
+| strongholds | QuestChain of `eQuestChainType` 2: `vecMarkerLocation`, in the `snoPrimaryWorld` of its `snoSubzone`; won when its quests are done |
+| events | the small quests that run beside the one in play; elsewhere no record says where one comes, the server chose |
+| side quests on offer | `side_play.gd` `places()` |
+| vendors and other services | no record lists their places. Ours: where he has seen them, kept in the save; the picture is the vendor's own |
+| the pin | ours: set and taken by the right button, one, gone when he is there |
 
-What was read is kept beside the models (`Game.cache_dir()`), because the first time takes long: 11 s for the map and 5 to 10 s for the roads; then 60 ms.
+**The way** to the pin, or else to the quest's nearest place, goes along `arGlobalRoadSplines` whose condition holds, points within 2 pixels of the sheet joined (ours; the land's roads make a net of one large piece and one of the islands), in `tPathProps` `rgbaPathingMapColor` and `flPathingMapWidth`, within `flPathFadeInTime`. Ours: at least `world_map.way_px` wide. The quest's regions are drawn as `tRegions` has them, here and on the minimap. HYPOTHESIS, by their colours: row 1 the campaign, 2 a side quest, 0 an event. The territory under the mouse has `tTerritoryRegion`'s line (HYPOTHESIS).
 
-Not done: dungeons, events, vendors and the other marks with their filter; a pin and the way to it; travel by a click on a waypoint; the journal and the regions beside the map; the maps of dungeons; `arRegionBoundaries` as the regions' colours. Without a meaning: `flZoneTownScale`, `snoMagMaxBoxMap` and the `unk_…` fields of `tZoneMapParams`.
+**Travel.** A click on a waypoint that is his asks with the game's own words (`Waypoint_TravelConfirmation`); yes lays the same world again round that waypoint (`prologue.gd` `travel_to`), his quest as it stands, out of a dungeon too. Ours: not in a fight, a film or a talk. A used waypoint that is already his opens the map. Another world's waypoints are not offered.
 
-Check: `checks/check_world_map.gd`. Not yet seen in a window.
+**The veils** of areas he comes into are lifted, before his eyes when the map is opened next (`flMapFogOfWarFadeDelay`, `…FadeTime`), and are kept in the save (`world_map`). In a dungeon the land is shown with the place where he left it. The minimap has its own cover, by `flMinimapRevealRadius`: no FogOfWar record says anything of it; the marks of things whose record has `fMinimapRespectsFoW` or `fMinimapRespectsRevealRadius` are not shown under it. A hero who begins with an expansion has the veils and waypoints of `campaignSkipFoWs` and `campaignSkipWaypoints` (HYPOTHESIS: those of the campaigns before his).
+
+**Reading.** The first time took 11 s and 5 to 10 s more for the roads. Now a thread with a reader of its own does it, at a quiet moment after the play began or when the map is opened: the record and the whole picture (then the map is seen, 1 to 2.5 s), marks, squares, roads. Each part is kept (`Game.kept_as`).
+
+Ours: marks' sizes, the arrow's shape, the window of the question (rules `world_map.*`). A hero saved before this has only the areas he comes into from now on.
+
+Not done: the marks' filter; events that do not run near him; pings (`flMapMarkerPingSize`, `flMapPingDuration`, `flMapMarkerMinimapPingDuration`: a party's); the journal and the regions beside the map; maps of dungeons; `arRegionBoundaries`. Without a meaning: `unk_48aa0cd`, `unk_77999b9`, `unk_341cf9b`, `unk_4e79635`.
+
+Checks: `checks/check_world_map.gd`, `checks/check_travel.gd` (the travel in the play scene, minutes). Not yet seen in a window.

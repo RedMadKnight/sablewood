@@ -3245,7 +3245,9 @@ func _devices_begin() -> void:
 		if what.kind == "shrine" and not (what.buff as Dictionary).is_empty():
 			_device_says("%s\n%s" % [what.buff.name, what.buff.text])
 		elif what.kind == "waypoint" and bool(what.get("new", false)):
-			_device_says(String(Game.storage.text(int(what.level_area), "Name"))))
+			_device_says(String(Game.storage.text(int(what.level_area), "Name")))
+		elif what.kind == "waypoint" and progress != null and progress.world_map != null:
+			progress.world_map.open())      # (one that is his already takes him further)
 	d.refused.connect(func(_a, why, text):
 		_device_says(text)
 		_say_refusal(String(why)))
@@ -4826,6 +4828,47 @@ func _leave_tiles() -> void:
 		_place_next.to = back.at
 	_drop_world()
 	_start(p)
+
+
+# ---- the way by a waypoint (ui_world_map.gd) ----
+
+## Why he may not go by a waypoint now ("" : he may). OURS, and its words (rules world_map.no_travel...): not in a fight, a film, a talk, or dead.
+func why_no_travel() -> String:
+	if _changing or Game.busy and view == null or view == null or not is_instance_valid(view) or view.hero == null or not is_instance_valid(view.hero) \
+			or igc_player != null and is_instance_valid(igc_player) and bool(igc_player.get("playing")) \
+			or runner != null and is_instance_valid(runner) and bool(runner.talking) or "down" in view.hero and bool(view.hero.down):
+		return Rules.text("world_map.no_travel", "Teraz nie możesz podróżować.")
+	var fight = view.get("combat")
+	if fight != null and fight.fighting() and not Rules.flag("world_map.travel_in_fight", false):
+		return Rules.text("world_map.no_travel_fight", "Nie możesz podróżować podczas walki.")
+	return ""
+
+
+## The hero comes to `at` (waypoint of level area `area`) of the outer world `world`: that world is laid again round it, as when he leaves tiles,
+## with the quest as it stands. Out of tiles too (the world he came from). Whether he goes.
+func travel_to(at: Vector3, area: int, world: int) -> bool:
+	var inside := not tiles.is_empty() and not came_from.is_empty()
+	if why_no_travel() != "" or not tiles.is_empty() and not inside or world != int(came_from.world if inside else plan.get("world", -1)):
+		return false
+	_changing = true
+	_show_loading(true)
+	print("prologue: the hero goes by the waypoint of %d to %s" % [area, at.snapped(Vector3.ONE * 0.1)])
+	if runner != null and is_instance_valid(runner):
+		_carried = runner.to_save()
+	var p: Dictionary = (came_from.plan if inside else plan).duplicate()
+	p["level_area"] = area
+	var layers: Array = (came_from.layers if inside else world_layers).duplicate()
+	if inside:
+		_enter_event = world
+		if Game.storage.has_method("set_layer_labels"):
+			Game.storage.set_layer_labels(false, PackedInt64Array())
+	tiles = {}
+	came_from = {}
+	plan = p
+	_place_next = {"from": at, "to": at, "at": at, "layers": layers}
+	_drop_world()
+	_start(p)
+	return true
 
 
 # The quest runner is set up in the world that stands: the "entered world" event of a change of

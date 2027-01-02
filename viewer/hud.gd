@@ -1552,6 +1552,8 @@ func _draw_devices(hero: Vector3, ang: float, px: float, sz: Vector2) -> void:
 		var p := _screen(Vector2(m.position.x - hero.x, m.position.y - hero.y), ang, px)
 		if absf(p.x) > sz.x * 0.5 or absf(p.y) > sz.y * 0.5:
 			continue
+		if bool(m.get("under_fog", false)) and not _is_open_at(Vector2(m.position.x, m.position.y)):
+			continue
 		if not _service_icons.has(m.icon):
 			if Game.busy:
 				continue
@@ -1560,6 +1562,14 @@ func _draw_devices(hero: Vector3, ang: float, px: float, sz: Vector2) -> void:
 		if _service_icons[m.icon] is Texture2D:
 			var s: Vector2 = Vector2.ONE * preload("res://viewer/rules.gd").num("hud.service_map_px", 24.0)
 			_map_list.draw_texture_rect(_service_icons[m.icon], Rect2(p - s * 0.5, s), false)
+
+
+# Whether the minimap is uncovered there (a place outside the cover's square counts as open).
+func _is_open_at(p: Vector2) -> bool:
+	if _fog == null:
+		return true
+	var at := Vector2i(((p - _fog_rect.position) / FOG_M).floor())
+	return not Rect2i(Vector2i.ZERO, _fog.get_size()).has_point(at) or _fog.get_pixelv(at).a < 0.5
 
 
 func _draw_map_window() -> void:
@@ -1591,16 +1601,18 @@ func _draw_map_window() -> void:
 		for c in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]:
 			fp.append(_screen(_fog_rect.position + c * _fog_rect.size - Vector2(hero.x, hero.y), ang, px))
 		_map_list.draw_colored_polygon(fp, Color.WHITE, fu, _fog_tex)
-	# where the thing is to be looked for (quest_runner.gd regions: the circles and polygons of the quest's record). Ours: colours and line.
+	# where the thing is to be looked for (quest_runner.gd regions: the circles and polygons of the quest's record),
+	# as GlobalUIData.tRegions has it (world_map.gd region_look)
+	var look: Dictionary = preload("res://viewer/world_map.gd").region_look(_ui_globals(), 1 if _quest_kind() == 4 else 2)
 	for rg in (goal_from.regions if goal_from != null and is_instance_valid(goal_from) and goal_from.get("regions") is Array else []):
 		var line := PackedVector2Array()
 		for i in (rg.points.size() if rg.has("points") else 32):
 			var wp: Vector2 = rg.points[i] if rg.has("points") else rg.at + Vector2.from_angle(TAU * i / 32.0) * float(rg.r)
 			line.append(_screen(wp - Vector2(hero.x, hero.y), ang, px))
 		if not Geometry2D.triangulate_polygon(line).is_empty():
-			_map_list.draw_colored_polygon(line, Color(GOAL_COLOR, 0.2))
+			_map_list.draw_colored_polygon(line, look.get("inner", Color(GOAL_COLOR, 0.2)))
 		line.append(line[0])
-		_map_list.draw_polyline(line, Color(GOAL_COLOR, 0.7), 1.5)
+		_map_list.draw_polyline(line, look.get("outer", Color(GOAL_COLOR, 0.7)), float(look.get("wide", 1.5)))
 	_draw_devices(hero, ang, px, sz)
 	for gt: Vector3 in (goal_from.indicators if goal_from != null and is_instance_valid(goal_from) else []):
 		var gp := _screen(Vector2(gt.x - hero.x, gt.y - hero.y), ang, px)

@@ -271,6 +271,7 @@ static func facts_of(st, actor: int, texts := {}) -> Dictionary:
 	f["icon"] = int(ui.get("hMinimapIcon", 0))
 	f["icon_used"] = int(ui.get("hMinimapIconGizmoUsed", 0))
 	f["icon_shown"] = int(ui.get("fMinimapActiveByDefault", 0)) != 0 or int(g.get("fForceMinimapIcon", 0)) != 0
+	f["under_fog"] = int(ui.get("fMinimapRespectsFoW", 0)) != 0 or int(ui.get("fMinimapRespectsRevealRadius", 0)) != 0      # not shown where he has not been
 	f["icon_far"] = float(ui.get("flMinimapMaxVisRange", 0.0))       # 60 on shrines and wells; 0: no limit
 	f["icon_if"] = _sno(_dict(ui.get("unk_c6ec070")).get("snoCondition"))   # ..._MinimapVisibility_Condition
 	var anims: Dictionary = st.actor_animations(actor).get("animations", {})
@@ -836,8 +837,13 @@ func marks(at: Vector3) -> Array:
 		var is_done: bool = knows_waypoint(int(p.get("level_area", -1))) if f.kind == "waypoint" else not _used_entry(int(p.actor), p.position).is_empty()
 		var icon := int(f.icon_used if is_done else f.icon)
 		if icon != 0 and holds(int(f.icon_if)) and _shown(p):
-			out.append({"position": p.position, "icon": icon, "used": is_done, "actor": int(p.actor), "kind": f.kind})
+			out.append({"position": p.position, "icon": icon, "used": is_done, "actor": int(p.actor), "kind": f.kind, "under_fog": bool(f.get("under_fog", true))})
 	return out
+
+
+## Whether the thing of this actor at this place of world `of` was used.
+func was_used(of: int, actor: int, at: Vector3) -> bool:
+	return (_used.get(of, []) as Array).any(func(u): return int(u.actor) == actor and (u.at as Vector3).distance_to(at) <= SAME_PLACE)
 
 
 # ---- the save ----
