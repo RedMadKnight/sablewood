@@ -78,7 +78,7 @@ func take(d: Dictionary) -> void:
 		(data.kinds as Array).filter(func(k): return int(k.item) > 0 and not (k.dungeons as Array).is_empty()).size(), (data.worlds as Dictionary).size()])
 	if play != null and play.get("bag") != null and is_instance_valid(play.bag):
 		play.bag.used.connect(use)
-		play.bag.more_lines = lines_of
+		play.bag.more_lines.append(lines_of)
 
 
 func holds(condition: int) -> bool:

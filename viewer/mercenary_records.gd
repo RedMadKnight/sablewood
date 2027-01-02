@@ -15,6 +15,7 @@
 # HYPOTHESIS: his level is his rank (both end at 10, MercenaryUI "{s1} | Rank {s2}").
 extends RefCounted
 
+const Barter = preload("res://viewer/mercenary_barter.gd")
 const AttributeTable = preload("res://viewer/attribute_table.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const ClipAnim = preload("res://viewer/clip_anim.gd")
@@ -198,6 +199,7 @@ static func read(storage) -> Dictionary:
 			if _sno(first.get("snoWeaponMain")) > 0 and int(one.weapons[w].main) == _sno(first.get("snoWeaponMain")):
 				one.shown = w
 				break
+		one["upgrades"] = Barter.read(storage, one.record)
 		one["name"] = GameText.plain(_name_of(storage, int(one.actor)))
 		if one.name == "":
 			one.name = String(storage.sno_info(int(c.__sno)).get("name", ""))
@@ -223,6 +225,19 @@ static func money(one: Dictionary, level: int) -> Dictionary:
 	for r in levels[level - 1].get("arRewards", []) if level >= 1 and level <= levels.size() else []:
 		if int(r.get("eRewardType", -1)) == REWARD_CURRENCY and int(r.get("eCurrencyType", -1)) >= 0:
 			out[int(r.eCurrencyType)] = int(out.get(int(r.eCurrencyType), 0)) + int(r.get("dwAmount", 0))
+	return out
+
+
+const REWARD_ITEM := 3
+
+## The things the ranks up to `level` give (the caches: eRewardType 3, snoUIItem): [[rank, item SNO], ...].
+static func things(one: Dictionary, level: int) -> Array:
+	var out := []
+	var levels: Array = one.record.get("arReputationLevelList", [])
+	for l in mini(level, levels.size()):
+		for r in levels[l].get("arRewards", []):
+			if int(r.get("eRewardType", -1)) == REWARD_ITEM and _sno(r.get("snoUIItem")) > 0:
+				out.append([l + 1, _sno(r.get("snoUIItem"))])
 	return out
 
 

@@ -6,6 +6,7 @@ extends Node
 const Events = preload("res://viewer/player_events.gd")
 const InventoryLook = preload("res://viewer/inventory_look.gd")
 const Tutorials = preload("res://viewer/tutorials.gd")
+const Caches = preload("res://viewer/caches.gd")
 const DungeonKeys = preload("res://viewer/dungeon_keys.gd")
 const UiDungeonAffixes = preload("res://viewer/ui_dungeon_affixes.gd")
 const UiTutorial = preload("res://viewer/ui_tutorial.gd")
@@ -52,6 +53,7 @@ var _fogs := {}                   # level area -> its fog of war
 var _sheathed := false             # his weapons are put away for the emote
 var _emote_left := 0.0            # s till the hero stands again as he did
 var _emotes_read := {}            # emote -> its clip
+var caches := Caches.new()       # the bag's caches, opened
 var keys := DungeonKeys.new()     # the dungeons' keys and affixes
 var affix_list                    # their list
 var ready_to_show := false
@@ -129,6 +131,8 @@ func setup(p_play) -> void:
 	keys.entered.connect(func(ids): affix_list.tell(keys.listed(ids)))
 	add_child(keys)
 	keys.setup(play)
+	add_child(caches)
+	caches.setup(play)
 	window = UiTutorial.new()
 	layer.add_child(window)
 	window.setup(Game.storage, play.hud.ui, tutorials)
@@ -203,7 +207,7 @@ func _tie_points() -> void:
 	if _paragon() != null:
 		_paragon().more_points = func() -> int: return renown.given(Renown.PARAGON_POINT)
 	if play.vendors != null:
-		play.vendors.has_tracked = func(sno: int) -> bool: return renown.tracked.has(sno)
+		play.vendors.has_tracked = func(sno: int) -> bool: return renown.tracked.has(sno) or play.mercenaries != null and is_instance_valid(play.mercenaries) and play.mercenaries.mercenaries.tracked(sno)
 
 
 func _devices():

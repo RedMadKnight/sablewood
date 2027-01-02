@@ -1764,7 +1764,13 @@ func _unhovered(c: Control) -> void:
 # click ("QuickSell", "QuickMoveToStash", "QuickSalvage"). Set by the caller: func(tab, index) -> bool, whether
 # such a window is open.
 var hand_over := Callable()
-var more_lines := Callable()       # a thing -> further lines of its tip [[text, colour]] (dungeon_keys.gd: where a key leads)
+var more_lines: Array[Callable] = []       # each: a thing -> further lines of its tip [[text, colour]]; one that has some is used by a click (dungeon_keys.gd, caches.gd)
+func _told_of(inst: Dictionary) -> Array:
+	var out := []
+	for f in more_lines:
+		if f.is_valid():
+			out.append_array(f.call(inst))
+	return out
 
 
 func _act(c: ItemCell) -> void:
@@ -1779,7 +1785,7 @@ func _act(c: ItemCell) -> void:
 		inventory.equip_from(c.tab, c.index)
 	elif _gem_taker(inst) != "":
 		inventory.put_gem(inventory.equipped[_gem_taker(inst)], c.tab, c.index)
-	elif String(inst.get("kind", "")) in ["potion", "consumable"] or (more_lines.is_valid() and not more_lines.call(inst).is_empty()):      # (a dungeon's key)
+	elif String(inst.get("kind", "")) in ["potion", "consumable"] or not _told_of(inst).is_empty():      # (a dungeon's key, a cache)
 		# what the use does is the caller's (the item's base.use: items.gd)
 		used.emit(inventory.remove(c.tab, c.index, 1))
 
@@ -1940,7 +1946,7 @@ func _show_tip(c: Control) -> void:
 		return
 	# a worn thing has the game's heading over it also by itself (seen on pictures of the game)
 	var heading := String(_compare_texts.get("Equipped", "")) if (c as ItemCell).slot != "" else ""
-	_fill_tip(_tip_box, inst, k, heading, (_compare_lines(inst, worn) if not worn.is_empty() else []) + _gem_hints(inst) + (more_lines.call(inst) if more_lines.is_valid() else []))
+	_fill_tip(_tip_box, inst, k, heading, (_compare_lines(inst, worn) if not worn.is_empty() else []) + _gem_hints(inst) + _told_of(inst))
 	_tip.visible = true
 	_tip.reset_size()
 	_tip_worn.visible = not worn.is_empty()

@@ -8,6 +8,7 @@ extends Node
 const Rules = preload("res://viewer/rules.gd")
 const Mercenaries = preload("res://viewer/mercenaries.gd")
 const Records = preload("res://viewer/mercenary_records.gd")
+const Barter = preload("res://viewer/mercenary_barter.gd")
 const Ledger = preload("res://viewer/quest_ledger.gd")
 const Stats = preload("res://viewer/stats.gd")
 const SaveGame = preload("res://viewer/save_game.gd")
@@ -62,6 +63,31 @@ func _process(dt: float) -> void:
 		_hero = h
 		h.interacted.connect(_used)
 	_by_rules()
+	if play.vendors != null and not play.vendors.barter_upgrades.is_valid():
+		play.vendors.barter_upgrades = func(): return Barter.upgrades(mercenaries)
+	if play.inventory != null and not _giving:
+		_hand_over()
+
+
+var _giving := false
+# The caches of the ranks reached (ReputationDefinition: eRewardType 3, snoUIItem), one at a time; one that finds no room waits.
+func _hand_over() -> void:
+	var owed := mercenaries.owed_things()
+	if owed.is_empty():
+		return
+	var e: Array = owed[0]
+	var inv = play.inventory
+	_giving = true
+	Game.run_soon(self, func(): return inv.items.roll(int(e[2]), maxi(1, int(inv.level)), hash([int(e[0]), int(e[1]), int(e[2])]) & 0x7fffffff), func(thing):
+		_giving = false
+		if not (thing is Dictionary) or thing.is_empty():
+			mercenaries.hand_over(int(e[0]), int(e[1]))
+		elif inv.tab_of(thing) < 0 or inv.free_cells(inv.tab_of(thing)) > 0:
+			mercenaries.hand_over(int(e[0]), int(e[1]))
+			inv.add(thing, 1)
+			print("mercenaries: %s gives %s for rank %d" % [mercenaries.class_at(int(e[0])).name, String(thing.get("name", "?")), int(e[1])])
+		else:
+			_wait = Rules.num("mercenaries.ask_room_every", 10.0))
 
 
 func _used(a: Dictionary) -> void:

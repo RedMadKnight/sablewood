@@ -15,10 +15,11 @@
 # OURS, each a rule (mercenaries.*): how wide a skill reaches, the beat of blows whose time is not told, how many bolts a "burst" has, his pace where his
 #   record has none to use, when one who fell rises, how his life comes back, that points are spent for the player until he chooses himself, that speaking
 #   to a mercenary in the Den hires or enlists him (the panel for it is not built).
-# NOT COUNTED: see mercenary_words.gd; the demon's body and its powers; the caches and the barter of the later ranks; the trait to reveal.
+# NOT COUNTED: see mercenary_words.gd; the demon's body and its powers; the trait to reveal.
 extends "res://viewer/summons.gd"
 
 const Records = preload("res://viewer/mercenary_records.gd")
+const Barter = preload("res://viewer/mercenary_barter.gd")
 const QuestLedger = preload("res://viewer/quest_ledger.gd")
 const SkillsScript = preload("res://viewer/skills.gd")
 const States = preload("res://viewer/states.gd")
@@ -310,6 +311,27 @@ func asked(i: int) -> void:
 
 
 # ---- the save --------------------------------------------------------------------------------------------------------
+var given := {}      # index -> the ranks whose thing (a cache) he has given
+
+## The things of the ranks reached that were not handed over yet: [[index, rank, item SNO], ...]. Also those of an older save, which has none of them.
+func owed_things() -> Array:
+	var out := []
+	for i in trees.size():
+		for e in Records.things(class_at(i), level(i)):
+			if not (given.get(i, []) as Array).has(int(e[0])):
+				out.append([i, int(e[0]), int(e[1])])
+	return out
+
+
+func hand_over(i: int, rank: int) -> void:
+	(given.get_or_add(i, []) as Array).append(rank)
+
+
+## Whether a rank reached gives the tracked reward (TR_Merc_<class>_Bartering_Upgrade_..: PlayerTrackedRewardSubcondition asks for it).
+func tracked(reward: int) -> bool:
+	return Barter.upgrades(self).any(func(u): return int(u.tracked) == reward)
+
+
 func to_save() -> Dictionary:
 	if book.is_empty():
 		return _saved
@@ -318,7 +340,7 @@ func to_save() -> Dictionary:
 		var nodes := []
 		for id in trees[i].ranks:
 			nodes.append({"node": int(id), "rank": int(trees[i].ranks[id])})
-		all.append({"class": int(class_at(i).sno), "nodes": nodes, "picked": picked.has(i), "reinforcement": chosen.get(i, []), "owed": float(_owed.get(i, 0.0))})
+		all.append({"class": int(class_at(i).sno), "nodes": nodes, "picked": picked.has(i), "reinforcement": chosen.get(i, []), "owed": float(_owed.get(i, 0.0)), "given": given.get(i, [])})
 	return {"classes": all, "renown": renown.renown, "hired": int(class_at(hired).get("sno", -1)), "helper": int(class_at(int(helper.index)).get("sno", -1))}
 
 
@@ -334,11 +356,13 @@ func _restore(d: Dictionary) -> void:
 	renown = {"renown": d.get("renown", []) if d.get("renown") is Array else []}
 	hired = -1
 	helper = {"index": -1, "power": -1, "opportunity": -1}
+	given = {}
 	for e in d.get("classes", []):
 		for i in trees.size():
 			if not (e is Dictionary) or int(e.get("class", -1)) != int(class_at(i).sno):
 				continue
 			trees[i].ranks = {}
+			given[i] = (e.given as Array).map(func(r): return int(r)) if e.get("given") is Array else []
 			for n in e.get("nodes", []):
 				if not trees[i].node(int(n.node)).is_empty():
 					trees[i].ranks[int(n.node)] = int(n.rank)

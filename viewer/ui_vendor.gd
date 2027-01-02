@@ -496,6 +496,7 @@ func _shell_vendor(ground: Control, content: Rect2) -> void:
 	var origin := at + left.position
 	for k in ["title", "sub", "note"]:
 		_at[k] = Rect2(origin + (d[k] as Rect2).position, (d[k] as Rect2).size)
+	_restock_made(_at["note"])
 	# the list
 	var sc: Dictionary = S._s(DIALOG, "Shop_scroll")
 	var sw: float = S._num(sc, "nWidth", 442.0)
@@ -1899,6 +1900,41 @@ func _take_drops(c: Node) -> void:
 
 
 var _reset_texts: Array[String] = []
+# The button for new goods at once (StyleWindows RestockCostButton in LeftDetails_ExtraContent, 240 x 100; its text Shop.ManualInventoryReset_Label), at a
+# shop whose record has one (VendorDefinition.fSupportsManualRestock). OURS: the price stands in brackets after the words, in place of the coin's picture.
+const RESTOCK_STYLE := 787178684                      # StyleButtons, the button's parent style
+var _restock_button: Button = null
+func _restock_made(where: Rect2) -> void:
+	var s: Dictionary = UiStash.named_style(storage, UiStash.BUTTONS, RESTOCK_STYLE)
+	var own: Dictionary = _stash._s(WINDOWS, "RestockCostButton")
+	var b := Button.new()
+	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var wide: float = minf(_stash._num(own, "nWidth", 240.0), where.size.x)
+	var high: float = minf(_stash._num(own, "nMinHeight", 100.0), where.size.y)
+	_put(b, Rect2(Vector2(where.position.x + (where.size.x - wide) * 0.5, where.end.y - high), Vector2(wide, high)))
+	var plates := {"normal": "snoBtnTiledStyleNormal", "hover": "snoBtnTiledStyleMouseOver", "pressed": "snoBtnTiledStylePressed", "disabled": "snoBtnTiledStyleDisabled"}
+	for state in plates:
+		var plate := _tab_plate(int(_stash._num(s, plates[state], 0)))
+		if plate != null:
+			b.add_theme_stylebox_override(state, plate)
+	b.pressed.connect(func():
+		if actor > 0 and vendors.restock_now(actor, inventory) == "":
+			_restock_tick()
+			_refresh_money())
+	_shell.add_child(b)
+	_restock_button = b
+
+
+func _restock_shown() -> void:
+	if _restock_button == null or not is_instance_valid(_restock_button):
+		return
+	var v: Dictionary = vendors.vendor(actor)
+	_restock_button.visible = bool(v.get("manual_restock", false)) and _opened_seed < 0
+	if _restock_button.visible:
+		_restock_button.text = "%s (%d)" % [GameText.plain(String(storage.text(SHOP_TEXTS, "ManualInventoryReset_Label"))), int(v.manual_restock_cost)]
+		_restock_button.disabled = int(inventory.currencies.get(int(v.manual_restock_currency), 0)) < int(v.manual_restock_cost)
+
+
 # The restock timer, and new goods when the period turns while the shop stands open.
 func _restock_tick() -> void:
 	if not visible or actor <= 0 or vendors.category(actor) != "vendor" or _opened_seed >= 0:
@@ -1929,6 +1965,8 @@ func _refresh_money() -> void:
 		return
 	var cur: int = vendors.currency(actor) if vendors.category(actor) == "vendor" else 0
 	_gold.text = _number(int(inventory.currencies.get(cur, 0)))
+	if vendors.category(actor) == "vendor":
+		_restock_shown()
 
 
 func _clear_rows() -> void:
