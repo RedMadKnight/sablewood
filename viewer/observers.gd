@@ -25,6 +25,7 @@ extends RefCounted
 enum RANK { AREA, VOLUME, EVENT, TALK }
 
 const Records = preload("res://viewer/records.gd")
+const Rules = preload("res://viewer/rules.gd")
 const QuestConditions = preload("res://viewer/quest_conditions.gd")
 
 static var shown = null      # the hero's (hero.gd): whom an effect group's event speaks to
@@ -56,8 +57,18 @@ static func of(rec, id := 0) -> Dictionary:
 	return {"id": id, "length": at.length(), "turn": atan2(at.y, at.x), "rise": asin(clampf(at.z / at.length(), -1.0, 1.0)), "look": Vector3(l[0], l[1], l[2]),
 		"fov": float(rec.get("aFOV", 0.610865)), "far": float(rec.get("flZFar", 200.0)),
 		"fog_start": float(rec.get("flFogStartScalar", 1.0)), "fog_exponent": float(rec.get("flFogExponentScalar", 1.0)),
+		"ear": Vector3(rec.wvListenerOffsetVector[0], rec.wvListenerOffsetVector[1], rec.wvListenerOffsetVector[2]) if int(rec.get("fOverrideListenerOffsetVector", 0)) != 0 and rec.get("wvListenerOffsetVector") is Array and rec.wvListenerOffsetVector.size() == 3 else Vector3.ZERO,
 		"lag": float(rec.get("flFollowMaxLag", 0.0)), "follow": float(rec.get("flFollowSpeed", 1.0)),
 		"in": into if into >= 0.0 else float(rec.get("unk_f4da6b2", 1.2)), "out": back if back >= 0.0 else float(rec.get("unk_483b79", 1.5))}
+
+
+## Where the sounds of the world are heard from, as an offset from the hero: wvListenerOffsetVector where fOverrideListenerOffsetVector is set (20
+## records; (1, 1, 0) of the play camera: a little towards it). HYPOTHESIS: in metres, along the world's axes.
+static func ear() -> Vector3:
+	if shown == null or not Rules.flag("sound.camera_ear", true):
+		return Vector3.ZERO
+	var e = (shown._now if not shown._now.is_empty() else shown.own).get("ear")
+	return e if e is Vector3 else Vector3.ZERO
 
 
 static func read(st, id: int) -> Dictionary:

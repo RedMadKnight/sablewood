@@ -139,14 +139,16 @@ So the client files hold every tile and its exits, but not the rules that join t
 | Subzone `snoTerritory` | 111 | the same for a dungeon's rooms |
 | LevelArea text "Name", `rgbaMapTextColor` | 4 that are not white | the name over the minimap follows the hero from area to area, in that colour. Rule `hud.area_names` |
 | Subzone `bOverrideZoneLoadingImages`, `tSubzoneStaticLoadingImages` | 35 | the loading picture of that subzone's `snoPrimaryWorld`, in place of the lands' |
+| LevelArea `dwFlags` bit 12 | 83 | HYPOTHESIS: a town (Kyovashad, Cerrigar, Ked Bardu, their inns, gates and ways in). There the hero does not use a skill whose `bUsableInTown` is 0 (what strikes; passive powers and mounts have 1). OURS: but while a foe stands within `hero.town_foe` (25 m). Rule `hero.no_skills_in_town`. Bit 4 (125) is on strongholds and the rooms of their bosses too |
+| LevelArea `snoCampaignTownCondition` | 5 | HYPOTHESIS: a town only while it holds (Eldhaime Keep) |
+| World `tMatTexCloud`, `tMatTexCloud2`, `flCloudScale` | 33, 29, 31 | shadows of clouds, 14_effects.md E12 |
 
 Not used:
 
 - of the server, the editor or parties: `gbidDungeonArchetype` (803), `arDesignerFeatureFlags` (280), `bRandomDungeonWorld` (86), `gbidPartyFinderTag` (73), `sSpawningDataPreset`, `rgbaDebugColor` (832), `fOverridesDebugColor` (688), `bIgnoreFavoriteWaypointLevelArea`, `arForcedPrefetchData`, `dwOverrideDifficultyTier` (12: the season's capstones; no tiers are played);
 - `snoRequiredMaterials` (13): what opens the boss's hoard in a lair; the hoards are not built;
-- `tMatTexCloud`, `tMatTexCloud2` (33, 29), `flCloudScale` (31): shadows of clouds that drift over the ground. Nothing draws them. Still to do;
-- `snoDestLevelArea` (5), `snoSubzoneDefaultDungeonEntrance` (67), `snoWaypointLevelArea` (3): where one is put out of a world he did not walk into. Here the way out leads back where the hero came from;
-- LevelArea `dwFlags`: HYPOTHESIS, bit 4 is a town (125 areas), bit 12 a town or hub (77), bit 13 a boss's room (47). `bUsableInTown` of a power, `bRemoveWhenInTown` of a buff and `snoCampaignTownCondition` (5 areas) ask for it. Still to do;
+- `snoDestLevelArea` (5), `snoSubzoneDefaultDungeonEntrance` (67), `snoWaypointLevelArea` (3): where one is put out of a world he did not walk into. They belong to the Pit, the Tower and the Undercity (Cerrigar, Kurast, by the second way Temis). Here the hero has always come from somewhere, also out of a saved game, and the way out leads back there;
+- `bRemoveWhenInTown` of a buff, `PowerConditionIsInTown`: no buff or condition the player keeps has them; LevelArea `dwFlags` bit 13 (47, HYPOTHESIS: a boss's room);
 - World `unk_706c37d` (878), LevelArea `unk_2bdc707` (87), Subzone `unk_da28c47` (33) and the other fields without a name: no meaning found.
 
-Check: `checks/check_place_fields.gd`.
+Check: `checks/check_place_fields.gd`, `checks/check_place_more.tscn`.

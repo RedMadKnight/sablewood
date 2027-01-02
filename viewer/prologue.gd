@@ -3627,6 +3627,24 @@ func _title_now(areas: Array, at: Vector3) -> void:
 			hud.set_area(String(t.name), t.color))
 
 
+# Whether the area he stands in is a town (place_facts.gd town): what strikes is not used there. Asked anew as he goes from one into another.
+var _town_of := []      # [the areas, the hero asked for]
+func _town_now(areas: Array) -> void:
+	if view == null or view.hero == null or not is_instance_valid(view.hero) or not ("in_town" in view.hero):
+		return
+	var here := [areas.duplicate(), (view.hero as Node).get_instance_id()]
+	if here == _town_of:
+		return
+	_town_of = here
+	if not Rules.flag("hero.no_skills_in_town", true):
+		return
+	var hero = view.hero
+	Game.run_soon(self, func(): return areas.any(func(a): return PlaceFacts.town(Game.storage, int(a), func(c): return Game.storage.condition_holds(c))), func(t):
+		if here == _town_of and is_instance_valid(hero) and bool(t) != hero.in_town:
+			hero.in_town = bool(t)
+			print("prologue: the hero is %s (areas %s)" % ["in a town" if t else "out of the town", areas]))
+
+
 # He stands in these level areas of `world`: true when the game is of the other kind now. `likely`: the subzone his quest starts in.
 func _land_now(world: int, areas: Array, likely := -1) -> bool:
 	var before := _is_public(_land)
@@ -4946,6 +4964,7 @@ func _world_watch(dt: float) -> void:
 	var entered := now.filter(func(a): return not (a in _areas_in))
 	_areas_in = now
 	_title_now(now, p)
+	_town_now(now)
 	if (not left.is_empty() or not entered.is_empty()) and _land_now(int(runner.world), now):
 		_game_turned()
 	if not left.is_empty() or not entered.is_empty():

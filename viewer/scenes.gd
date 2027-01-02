@@ -1652,7 +1652,7 @@ func _dressed(parts: Array, l: int, tex: int) -> Dictionary:
 	return out
 
 
-# Worker: the clothes of those of `who` (places in the layout; null: all) whose markers say how they look (npc_dyes.gd, W3v): place -> as _dressed.
+# Worker: the clothes of those of `who` (places in the layout; null: all) whose markers say how they look (npc_dyes.gd, W3w): place -> as _dressed.
 func _people_dressed(layout: Dictionary, who, l: int, tex: int) -> Dictionary:
 	var out := {}
 	var people: Dictionary = layout.get("instance_people", {})
@@ -7153,7 +7153,7 @@ func _a_lot(sp: Dictionary, n: int, id: int, there := []) -> Array:
 			if free != null:
 				on = free
 		var kin: Array = sp.get("of", [])
-		out.append({"actor": int(sp.actor) if kin.is_empty() else int(kin.pick_random()), "position": on, "rotation": t.basis.get_rotation_quaternion(), "groups": sp.spawn_groups, "spawner": id, "marker": [int(sp.get("set", -1)), int(sp.id)]}.merged(sp.get("said", {})))
+		out.append({"actor": int(sp.actor) if kin.is_empty() else int(kin.pick_random()), "position": on, "rotation": Combat.faces(sp, t.basis.get_rotation_quaternion(), on, hero.position if hero != null and is_instance_valid(hero) else null), "groups": sp.spawn_groups, "spawner": id, "marker": [int(sp.get("set", -1)), int(sp.id)]}.merged(sp.get("said", {})))
 	return out
 
 

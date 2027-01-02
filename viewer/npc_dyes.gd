@@ -13,7 +13,7 @@ const Rules = preload("res://viewer/rules.gd")
 ##   tColorSet.nHairColor   a place in the same globals' arHairColorList: Black, Brown, Brunette, Red, Gray, Blonde, three rgbaColors each. Worn
 ##       by the npc_hair materials whose "Hair Color Source" is 1 (HYPOTHESIS: 60 of the 66 that have it have no root or tip colour of their
 ##       own). HYPOTHESIS: the three are root, tip and mid, as in a hero's HairColorDefinition.
-##   MarkerActorData.ptNPCActorData   how one placed person looks (W3v): fRandom 1: drawn; else sLookName, a tGeneratedLooks[].sName of his actor's, or
+##   MarkerActorData.ptNPCActorData   how one placed person looks (W3w): fRandom 1: drawn; else sLookName, a tGeneratedLooks[].sName of his actor's, or
 ##       ptComponents of his own, with his own tColorSet. OURS: a drawn one goes by the place it stands at, so that it is the same each time.
 
 

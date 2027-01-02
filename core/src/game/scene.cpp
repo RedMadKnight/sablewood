@@ -756,7 +756,7 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 				}
 			if (auto base = m.find("ptBase"); x.group == ACTOR_MARKER_GROUP && base && base->is_array() && !base->items.empty())
 				if (auto l = base->items[0].find("szLookName")) x.look = uint32_t(l->as_int());
-			if (auto base = m.find("ptBase"); x.group == ACTOR_MARKER_GROUP && base && base->is_array() && !base->items.empty())   // W3v
+			if (auto base = m.find("ptBase"); x.group == ACTOR_MARKER_GROUP && base && base->is_array() && !base->items.empty())   // W3w
 				if (auto pn = first_of(base->items[0].find("ptNPCActorData"))) {
 					auto p = std::make_shared<ScenePerson>();
 					if (auto v = pn->find("fRandom")) p->random = v->as_int(0) != 0;

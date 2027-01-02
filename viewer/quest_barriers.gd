@@ -40,7 +40,9 @@ var _halls := {}         # marker set -> boss_doors_of
 var _told := {}          # marker set -> how many of them stood by a condition of their own when `_sets` was made
 var _asking := false
 var _shut := []          # what the last look found: [quest, phase, the barriers' keys]
-var _phase := []         # [quest, phase] when last looked
+var _phase := []         # [quest, phase] in the last frame
+var _over := []          # those over since the last look, as _phase
+var _queued := false     # waits for the worker's turn
 var _seen := []          # the look that ended for good: [quest, phase, goal, the grid's version]; the same is not looked at again
 var _seen_from := Vector3.INF
 var _named := {}         # "quest key" -> whether the quest names that barrier
@@ -282,17 +284,21 @@ static func together(key: String, barriers: Dictionary, sets: Dictionary, wide: 
 
 func _process(dt: float) -> void:
 	_wait -= dt
+	_note_phase()
 	if _wait > 0.0 or _asking or play == null or not is_instance_valid(play) or not Rules.flag("world.barriers_go", true):
 		return
 	_wait = Rules.num("world.barrier_look_every", 2.0)
 	var view = play.view
 	var r = play.runner if view != null and is_instance_valid(view) else null
-	if r == null or not is_instance_valid(r) or play._changing or view.hero == null or not is_instance_valid(view.hero) or not Game.worker_free():
+	if r == null or not is_instance_valid(r) or play._changing or view.hero == null or not is_instance_valid(view.hero):
+		return
+	if not Game.worker_free():      # (met free by chance every 2 s, it was not once in the whole of 535877, and its barriers stayed)
+		_in_turn()
 		return
 	if _read_sets(r):
 		return
 	var of := [int(r.quest_id), int(r.current)]
-	_opened_by(r, of)
+	_opened_by(r)
 	# the walk grid as the phase wants it: none is being made
 	if view._grid_blockers or view._grid_making or view._grid_job or view._grid_stale:
 		_shut = []
@@ -467,12 +473,42 @@ func _boss_doors(r) -> Dictionary:
 	return out
 
 
-# The phase before is over: what it waited for may open barriers.
-func _opened_by(r, of: Array) -> void:
-	var was := _phase
-	_phase = of
-	if was.is_empty() or was[0] != of[0] or was[1] == of[1]:
+# Looked at again as soon as the worker's job in flight has ended.
+func _in_turn() -> void:
+	if _queued:
 		return
+	_queued = true
+	await Game.ask_again(self, func():
+		_wait = 0.0
+		_process(0.0))
+	_queued = false
+
+
+# Each frame: a phase that ended is kept till the next look, which may be long after.
+func _note_phase() -> void:
+	var r = play.runner if play != null and is_instance_valid(play) else null
+	if r == null or not is_instance_valid(r):
+		return
+	var of := [int(r.quest_id), int(r.current)]
+	if of == _phase:
+		return
+	if not _phase.is_empty() and _phase[0] == of[0]:
+		_over.append(_phase)
+	else:
+		_over = []
+	_phase = of
+
+
+# Phases are over: what they waited for may open barriers.
+func _opened_by(r) -> void:
+	var over := _over
+	_over = []
+	for was in over:
+		if was[0] == int(r.quest_id):
+			_opened_after(r, was)
+
+
+func _opened_after(r, was: Array) -> void:
 	var stand := _standing(r)
 	var keys := {}
 	for s in _sets:

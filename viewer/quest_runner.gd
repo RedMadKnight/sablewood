@@ -4735,7 +4735,11 @@ func _on_worker(work: Callable):
 		return work.call()
 	var got := []
 	while not g.run(work, func(r): got.append(r)):
-		await (loop as SceneTree).process_frame
+		if g._busy:      # asked again as the job ends, before others take the next (_storage_free): a talk picked did not begin
+			g.wanted = true
+			await g.first_turn
+		else:
+			await (loop as SceneTree).process_frame
 	while got.is_empty():
 		await (loop as SceneTree).process_frame
 	return got[0]

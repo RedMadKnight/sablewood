@@ -25,8 +25,11 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Champions and elites: size, light, special traits | partly | 38 of 49 traits act in the fight, the others have only their name and picture |
 | How monsters behave: circling, backing off, taunts, rushes, by the behaviours their records name | partly | fleeing and regrouping (only the server knows when), the phases of bosses; not yet looked at in a window |
 | The size, forced look and flickering lamps of an actor, the materials of its kind | partly | actors of cutscenes, trophies of mounts |
-| What a place's records say: its monsters' level, its loading picture, the name of the land or the area over the minimap | partly | shadows of clouds, what is a town, the lands' colours on a map; see 11_worlds.md WD6 |
-| The dyes, the shade of skin and the steps of townspeople | partly | their hair's colour; crowds and cutscenes; not yet seen in a window |
+| What a place's records say: its monsters' level, its loading picture, the name of the land or the area over the minimap | partly | the lands' colours on a map; see 11_worlds.md WD6 |
+| Towns: what strikes is not used there | partly | buffs that end in a town |
+| The two bars of an event under its objective | partly | not yet looked at in a window |
+| Shadows of clouds, lightning, the colours a weather gives the picture, its lights on the hero and on his foes | partly | the sky itself, the glow, ground fog; not yet looked at in a window; see 14_effects.md E12 |
+| The dyes, the shade of skin, the hair and the steps of townspeople, in crowds and cutscenes too | partly | not yet seen in a window |
 | The game's global settings (fight, portals, windows, discovered areas) | partly | what a blow shows on the one struck; see the count of fields below |
 | Followers who fight at the hero's side | works | |
 | Mercenaries: one hired, one as a reinforcement, skills, rapport | partly | their panel, the barter, the caches; not yet seen in a window |

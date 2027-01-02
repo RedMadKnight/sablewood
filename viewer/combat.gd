@@ -1207,6 +1207,8 @@ func placements(set_record: Dictionary, spawners_only := false) -> Dictionary:
 		entry["spawn_groups"] = inst.get("arActorGroups", []) if inst.get("arActorGroups") is Array else []   # the actor groups those it puts out belong to
 		entry["scoped_groups"] = inst.get("arPrefabScopedActorGroups", []) if inst.get("arPrefabScopedActorGroups") is Array else []
 		entry["offset"] = inst.get("tOffsetRadius", [0, 0])
+		entry["facing"] = int(inst.get("eFacingType", 0))
+		entry["facing_at"] = float(inst.get("flSpecificFacing", 0.0))
 		# what those it puts out are: their rank (0: as their record has it), and whether they leave things and give experience
 		var said := {}
 		if int(inst.get("eSpawnMonsterRarity", 0)) > 0:
@@ -1231,6 +1233,22 @@ func placements(set_record: Dictionary, spawners_only := false) -> Dictionary:
 		entry["at_links"] = int(inst.get("fUseLinkedMarkersForLocation", 0)) != 0
 		(out.spawners as Array).append(entry)
 	return out
+
+
+# The way one faces as he comes out of spawner `sp`, at `at`. eFacingType (0 in most; in a sample of 2,480 sets 1 in 75, 2 in 2, 3 in 131).
+# HYPOTHESIS: 0 as the marker stands, 1 to the hero, 2 by flSpecificFacing in degrees (the two that have 2 name an angle; 21 of the 225 have 0, and it is
+# not asked for), 3 any way.
+static func faces(sp: Dictionary, marker: Quaternion, at: Vector3, hero_at = null) -> Quaternion:
+	if Rules.flag("fight.spawner_facing", true):
+		match int(sp.get("facing", 0)):
+			1:
+				if hero_at is Vector3 and Vector2(hero_at.x - at.x, hero_at.y - at.y).length() > 0.01:
+					return Quaternion(Vector3(0, 0, 1), atan2(hero_at.y - at.y, hero_at.x - at.x))
+			2:
+				return Quaternion(Vector3(0, 0, 1), deg_to_rad(float(sp.get("facing_at", 0.0))))
+			3:
+				return Quaternion(Vector3(0, 0, 1), randf() * TAU)
+	return marker
 
 
 # A spawner of eSpawnType 3 names no actor but a population (snoPopulation; 312788 for "DRLG_Spawner_Lacuni_Family_Population"),

@@ -193,7 +193,11 @@ The mesh a blow leaves behind it has one of 11 shaders `vfx_actor_weaponTrail...
 
 `eBlendEasing`. HYPOTHESIS: by threes, 1 slow at first, 2 slow at the end, 0 both (a ship's swaying begins with 20, goes to and fro by 21 and ends with 19); 0 itself is even. The films' moves between markers, along paths and of the angle have it too now. OURS: the curves themselves (squares and a smooth step).
 
-What is asked for first: a talk, an effect, a volume, an area, the play camera (OURS). Only differences go on the camera, so the wheel and the player's turning stay. Rule `play.place_cameras`. Not read: `snoObserverMount` (the hero does not ride in play), the blur (`flFStop` 0 in 157), the ear, the velocity camera (one record), the zoom's limits. Check: `check_observers.gd`.
+What is asked for first: a talk, an effect, a volume, an area, the play camera (OURS). Only differences go on the camera, so the wheel and the player's turning stay. Rule `play.place_cameras`. Not read: `snoObserverMount` (the hero does not ride in play), the blur (`flFStop` 0 in 157), the velocity camera (`bVelocityCamera` in one record, `observer_Vamp_Bossfight`; its four numbers are at their defaults in the others), the zoom's limits. Check: `check_observers.gd`.
+
+`fOverrideListenerOffsetVector` (20) with `wvListenerOffsetVector`: where the sounds of actors and effects are heard from, (1, 1, 0) from the hero in the play camera. HYPOTHESIS: metres along the world's axes. Rule `sound.camera_ear`.
+
+The unnamed fields, by records that differ from nothing: `unk_4f566f0` and `unk_4771732` (164: -60 and 75 degrees, HYPOTHESIS the limits of a free camera's tilt, which the player's has not), `unk_15b7944` (163: 3), `unk_101b2fc`, `unk_6749d34`, `unk_839bfef` (35: 30, 100 and 100, when mounted 10, 15 and 10; HYPOTHESIS distances of the blur), `unk_d6fad4` (10), `unk_57e840d` (9), `unk_ee8e3a`, `unk_e45f065` (4), `unk_1928fc8` (3). `fCameraPercentFogDensity` is 1 in all. None is used.
 
 ## E11. How a group's things end, go round and darken
 
@@ -224,6 +228,32 @@ Counted over the 35,340 groups that can be read: how often a field nobody named 
 - OURS: a clip or a weather at the very beginning of a shot is there at once, as the picture is cut.
 
 Check: `check_effect_fields.gd`. Not seen in a window.
+
+## E12. What a weather does beside its fog and its sun (group 47)
+
+`viewer/weather_sky.gd`, asked by `weather.gd`; check `check_weather_sky.gd`. Of 1,335 records 1,047 were read with values (the census). Nothing of this was seen in a window yet.
+
+| what | fields | how |
+|---|---|---|
+| shadows of clouds | `pathCloudShadowIntensity` (529), `pathCloudShadowOffset`, `pathCloudSpeedScalar`, `pathCloudScale`, `tMatTexCloud`, `tMatTexCloud2` with `fCloudShadowTexOverride`; else the world's `tMatTexCloud`, `tMatTexCloud2`, `flCloudScale` | the fog's shader darkens what lies under a cloud, along the sun's rays. HYPOTHESIS: the scale is metres for one picture, the speed pictures a second: speed times scale comes out alike in all worlds (35 to 61), by the scalar 0.1 a wind of 3.5 to 6 m/s. OURS: by the sun's share of the light beside the ambient light |
+| the sun's shadow | `pathDirectionalShadowIntensity` (532), `flSunRadius` (99) | how dark it is; how soft its edge (HYPOTHESIS: the radius in degrees, 0.275 is the real sun's) |
+| lights of their own | `pathHeroDirectIntensity`, `...Color`, `flHeroDirectAzimuth`, `...Altitude`, the second of each, the same with Monster (430 to 467) | a light on the hero alone, one on his foes alone. HYPOTHESIS: in the sun's unit. At most `weather.own_lights_most` (OURS) |
+| fog towards the sun | `pathDirectionalFogColor`, `...Exponent` (420), `...IntensitySunFactor`, `...IntensityBias`, `flDirectionalFogAltitude`, `...AzimuthOffset` | HYPOTHESIS: the fog's colour by the cosine to the sun's way, to that power. Where no exponent is given it is not drawn |
+| colours of the picture | `tColorCorrection` `snoTexCorrectionDay`, `...Night` | a cube of 64 steps a side, four halves each. By the one that changes nothing its steps are log2(light x 1024 + 1) x 63 / 20 of the light before the tone curve; `colour_cube` makes one for the finished picture. 31 cubes, mostly of Skovos and of films; the rest of the 713 name the one that changes nothing. OURS: night from 18:00 to 6:00 |
+| lightning | `snoLightning` (39), `tLightningDelayRange`, `flLightningAzimuth`, `flLightningAltitude` ([least, spread]), `pathLightningThreshold`, `snoThunder`, `flThunderDelayMax` | the light's own curve, then the thunder. HYPOTHESIS: while `pathWeatherIntensity` is at the threshold or over. At most `weather.lightning_most` (OURS) |
+
+Each has a rule of its own (`weather.cloud_shadows`, `.shadow_strength`, `.soft_sun`, `.own_lights`, `.fog_to_sun`, `.colour_cube`, `.lightning`).
+
+**Filled but not used, by the number of records:**
+
+- of a sky, which is not drawn: volumetric clouds (about 1,000), stars (717), the sky's colour (600), `aSkyboxYaw`, `snoSkylightTex`;
+- `tAdvancedBloomSettings` (268), `pathBloomPreserveColor`, `rgbaBloomTint`: nothing in the player glows, and how strong it would be cannot be told without a picture to lay beside;
+- `pathFrontFogColor` (605), `pathFrontFogThickness` (496): no opacity is known;
+- the ground fog (331), `snoGroundFogMaterial` (181): drawn by materials of its own;
+- `pathPlayerLight...` but for the hero's point light, `pathLightGridIntensity` (340), `pathShapeOcclusion...` (308), `pathMercenaryLightIntensity` (343), the falloffs of the hero's and the foes' lights: lights and baked light of a kind the player has not;
+- `tWaveSettings` (257), `tShoreWaveSettings`, `snoOceanMaterial` (145), `pathWaterBloodiness` (33), `rgbaWaterBloodColor`: the water's waves are its material's;
+- `fDryCharacters` (105): the hero does not get wet;
+- without a name: `unk_5fa314a` (647, it looks like a second strength of the hero's point light), `unk_d9f342f`, `unk_71643d4`, `unk_c03585a`, `unk_d83665`, `unk_643a575`, `unk_3b541a4` to `a6` and some 50 more: no meaning found.
 
 ## What a blow shows
 
@@ -274,7 +304,7 @@ HYPOTHESIS: a permutation past the last goes round; a set without the power (tem
 - **Splashes** (`viewer/rain.gd`): `ptRainSplashSurfaceParticles`, for hard ground, water and soft ground (by their names), in the box `GlobalAVData.wpRainVolumeMin` / `Max` (8 m each way) about the hero. Hard, water or soft of a surface follows from its `fLiquid`, `fGrass`, `snoSplashParticle` and `snoOverrideWhenWet`: HYPOTHESIS, and `AudioContextDefinition.arRainSounds` sorts them alike. How many: OURS (`rain.splashes`): the records' own count and burst are 0 or empty. None under a weather volume, nor where the weather has no particles.
 - **Wet ground.** `fForceWetness` 1: always, 0: never; not said: `flWetnessTargetMultiplier` (1.25) times the strength while it rains, then `flWetnessDecayRate` (0.0025) less a second. From `rain.wet_from` (OURS) on a step is one on `snoOverrideWhenWet`. The look of the ground itself (gloss, puddles) does not change yet.
 
-Not used yet: `arRainSounds` (the sound of rain on roofs, leaves, stone and water), `snoThunder` and the lightning fields, `fDryCharacters`, `flWeatherDuration` (two films' blizzards run by it). Check: `check_rain.gd`.
+Lightning and thunder: E12. Not used yet: `arRainSounds` (the sound of rain on roofs, leaves, stone and water), `fDryCharacters`, `flWeatherDuration` (two films' blizzards run by it). Check: `check_rain.gd`.
 
 ## Steps
 

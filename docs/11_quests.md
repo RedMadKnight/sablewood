@@ -173,7 +173,7 @@ Counted with `swsurvey barriers` over all marker sets: 774 markers of doors that
 
 Each stands under a condition of its own (docs/09 W3p), its body is a wall of the walk grid, and with it go its fog and the fog's body. The roots stay in the way until the hero breaks them; their prefab goes 1.5 s later. All that went is kept in the save's campaign part (`lifted`). `quest_barriers.gd` lifts a barrier in two cases:
 
-- HYPOTHESIS: a phase is over whose leading callbacks name a marker linked to it (Arlo). All that marker is linked to go together.
+- HYPOTHESIS: a phase is over whose leading callbacks name a marker linked to it (Arlo). All that marker is linked to go together. A phase's end is noted in the frame it comes and kept till the next look: the look waits for the worker, and in a whole run of 535877 it met it free not once, so the hero stood shut in behind the fog in phase 153.
 - OURS, for those nobody is linked to: the quest's goal lies behind it, that is when no way leads from the hero to within 3 m of the goal, one leads from him to within 8 m of the barrier, and one from the goal to within 8 m of it. The nearest goes, with those linked to it or grouped with it and those within 6 m. The minimap's mask cuts the walk grid, so a way up to the barrier is one the map shows. The look is taken twice, 2 s apart, and never while the grid is being made. It serves a game continued past the talk, too.
 
 A barrier the quest names, by marker or actor, is left to the quest. The numbers are `world.barrier_*`.
@@ -439,11 +439,14 @@ All 3,750 records were read for what else they fill. What the player uses:
 | `nPhasePreloadDepth` | 4 | how many phases on the foes are read ahead; OURS: one where it is 0 |
 | `dwValue` of a filter of event 12 | 10 | the line (`dwNodeID`) of the conversation named beside it: 11 of the 12 callbacks name one that is there, one has 0 (taken as any). The event comes as the line begins |
 | `snoCrafter`, `snoItemType`, `snoRecipe`, `snoAchievement` of a filter | 3 or fewer each | what was made and where (events 24 and 97, HYPOTHESIS), what was earned (28) |
+| `dwForegroundProgressBarSourceCallbackUID`, `dwBackgroundProgressBarSourceCallbackUID`, `flProgressBarFlashThreshold` | 101 phases name a callback | the two bars under the objective (`quest_bars.gd`, the tracker's `objectiveProgressBar` and `objectiveProgressBar2`): a count by `nNeeded`, a wait by its time. HYPOTHESIS: the foreground's is the first, and it blinks from the threshold (0.9) on. Some name a callback the record has not: no bar. Rule `hud.quest_bars` |
+
+**A counter behind hidden callbacks.** Phase 153 of 535877 goes on by a counter (event 42), and what feeds the counter are kills whose callbacks are hidden (`dwFlags` 4). Where the callbacks that are open are fewer than the counter needs, the hidden ones that feed it count as open too, and so the foes of the layers that wait for them stand (`quest_conditions.gd` `to_open`).
 
 What it does not, and why:
 
 - the bounties' and the server's bookkeeping: `snoBountySubzone`, `gbidBountyDefinition` (1,263), `eBountyType` (1,011), `eBountyTier` (631), `snoBountyDungeonSubzone` (326), `dwRegionSourceCallbackUID` (590, mostly bounties; 346 name a callback that is not there), `eSimQuestPhase` (603), `eInstanceQuestType` (584), `gbidSurveyType` (291), `eEventQuestType` (188), `eVignetteType` (317), `gbidZoneEventConfig`, `ePersistentEventType`, `gbidPartyFinderTag`, `dwRestrictions`, `hLimitedTimeEventIcon`: bounties, surveys and parties are not played;
 - `flParticipationRadius` (3,749): who of several players has a part in it; here there is one;
-- `flProgressBarFlashThreshold` (84), `dwBackgroundProgressBarSourceCallbackUID` and `dwForegroundProgressBarSourceCallbackUID` (49, 43): the second bar of an event; the bar drawn has one value. Still to do;
+- `eProgressBarSource` (1 on 79 of 31,595 callbacks, else 0): no meaning found;
 - a filter's plain number (`dwValue`, 53) at the other events: what each counts by it is not worked out. Still to do;
 - eight fields without a name (the most in 226 quests): no meaning found.

@@ -490,7 +490,7 @@ func _fight(hero, r, dt: float) -> bool:
 		if hero._crossing.is_empty() and _foe_asked <= 0.0 and (not hero.moving or _foe_to.distance_to((_foe.node as Node3D).position) > 2.0):
 			_foe_asked = 1.0
 			_foe_to = (_foe.node as Node3D).position
-			hero.go_to(_foe_to)
+			hero.go_to(_foe_to, true)      # (true: by the world's map where what stands does not lead there)
 		elif hero.moving and not hero._way_waits and hero._way_to.distance_to(_foe_to) < 0.1 and not (hero.path as PackedVector3Array).is_empty() \
 				and (hero.path as PackedVector3Array)[-1].distance_to(_foe_to) > FOE_WALK:
 			# no way leads to it: on the street under the roofs of Caldeum, where the escort's blows on it passed for his own, he went to

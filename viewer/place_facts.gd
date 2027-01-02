@@ -9,11 +9,16 @@ extends RefCounted
 ##   SubzoneDefinition (80) snoTerritory; bOverrideZoneLoadingImages with tSubzoneStaticLoadingImages (35 dungeons): game_kind.gd keeps them
 ##
 ##   of(st, world)            worker: {level, floors, regions: [{territory, points}]}, kept; known(world): the same, {} until it is read
+##                          dwFlags bit 12: a town. HYPOTHESIS: 83 areas have it, and those are the towns, their inns, gates and ways in (Kyovashad,
+##                          Cerrigar, Ked Bardu, Zarbinzet). Bit 4 is set on strongholds and their bosses' rooms too. snoCampaignTownCondition (5
+##                          areas): such a place is a town only while the condition holds (HYPOTHESIS)
+##
 ##   title(st, areas, ...)    worker: what stands over the minimap in these level areas: {name, color}
 const Rules = preload("res://viewer/rules.gd")
 const WHITE := Color.WHITE
 
 static var _worlds := {}
+static var _towns := {}       # level area -> [a town, its condition]
 static var _names := {}       # sno -> {name, color}
 static var _lock := Mutex.new()
 
@@ -72,6 +77,30 @@ static func territories(place: Dictionary, at: Vector2) -> Array:
 			out.append([box.get_area(), int(r.territory)])
 	out.sort_custom(func(a, b): return a[0] < b[0])
 	return out.map(func(x): return x[1])
+
+
+const TOWN := 1 << 12
+
+## Whether an area's record says it is a town: [it does, the condition that must hold or -1].
+static func town_of(r) -> Array:
+	if not (r is Dictionary):
+		return [false, -1]
+	return [int(r.get("dwFlags", 0)) & TOWN != 0, _sno(r.get("snoCampaignTownCondition"))]
+
+
+## Worker: whether level area `sno` is a town now. `holds`: Callable(condition) -> bool.
+static func town(st, sno: int, holds: Callable) -> bool:
+	if sno <= 0:
+		return false
+	_lock.lock()
+	var t = _towns.get(sno)
+	_lock.unlock()
+	if t == null:
+		t = town_of(JSON.parse_string(st.record_json(sno)))
+		_lock.lock()
+		_towns[sno] = t
+		_lock.unlock()
+	return bool(t[0]) and (int(t[1]) <= 0 or bool(holds.call(int(t[1]))))
 
 
 static func named(st, sno: int) -> Dictionary:

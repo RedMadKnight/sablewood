@@ -1205,7 +1205,7 @@ Dictionary SwStorage::npc(int actor, int look, PackedInt64Array components) {
 		d["name"] = S(a.name);
 		d["appearance"] = a.appearance;
 		d["looks"] = int64_t(a.npc_looks.size());
-		if (components.size() > 0) {   // W3v: those a placed person's marker names
+		if (components.size() > 0) {   // W3w: those a placed person's marker names
 			sw::game::NpcLook own;
 			for (int64_t c : components) own.components.push_back(uint32_t(c));
 			a.npc_looks.assign(1, own), look = 0;
@@ -1336,7 +1336,7 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 			for (size_t i = 0; i < sc.instances.size(); ++i)
 				if (sc.instances[i].team >= 0 && sc.instances[i].team != 19) teams[int64_t(i)] = sc.instances[i].team;
 			d["instance_teams"] = teams;
-			Dictionary people;   // W3v: instance -> what its marker says of the person's look
+			Dictionary people;   // W3w: instance -> what its marker says of the person's look
 			for (size_t i = 0; i < sc.instances.size(); ++i)
 				if (auto &n = sc.instances[i].person) {
 					Dictionary e;

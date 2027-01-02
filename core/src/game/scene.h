@@ -28,7 +28,7 @@ constexpr int NAV_WALKED = 0;         // W6u2: an eNavBehavior (HYPOTHESIS: a th
 // W6z: an eNavBehavior of 3 or 4 (HYPOTHESIS: the thing has no say in the ways)
 constexpr bool nav_leaves_alone(int nav) { return nav == 3 || nav == 4; }
 
-// W3v. MarkerActorData.ptNPCActorData[0]: how a person placed here looks. `random` (fRandom): drawn; else the look of his actor's
+// W3w. MarkerActorData.ptNPCActorData[0]: how a person placed here looks. `random` (fRandom): drawn; else the look of his actor's
 // that is called `name` (sLookName), or the components named here, with these dyes, hair and skin (tColorSet).
 struct ScenePerson {
 	bool random = false;
@@ -59,7 +59,7 @@ struct SceneInstance {
 	int hide_group = 0;                   // tIGCHideSettings.nHideGroup
 	bool open = false;                    // W6t: a door whose marker says it stands open (ptDoorGizmoData[0].fDoorOpen)
 	int team = -1;                        // its marker's ptMonsterActorData[0].eTeamIndex, -1: none
-	std::shared_ptr<const ScenePerson> person;   // W3v, null: none
+	std::shared_ptr<const ScenePerson> person;   // W3w, null: none
 	int nav = 0;                          // W6z: eNavBehavior of a baked instance (0 where the record says nothing)
 	uint32_t group_flags = 0;             // W3o: dwFlags of its baked group (ptInstanceGroups[]), 0 for a marker's
 	// HYPOTHESIS: bit 0x20 is "drawn". Without it: light blockers, the cylinders inside a ring of stones, a cave's roof
@@ -119,7 +119,7 @@ struct SceneMarker {
 	bool unseen = false;                  // W3u: dwMarkerFlags has MARKER_UNSEEN
 	bool solid = false;                   // W3t: as SceneInstance.solid, of all it places
 	int32_t body = -1;                    // W3t: as SceneInstance.body, of an actor's marker
-	std::shared_ptr<const ScenePerson> person;   // W3v
+	std::shared_ptr<const ScenePerson> person;   // W3w
 };
 
 // A place where the game puts out monsters (a marker of eType 50, MarkerSpawnLocData): `kind` is the hash of a name of

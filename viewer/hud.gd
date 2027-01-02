@@ -154,7 +154,7 @@ const TRACKER_HIDDEN := ["emptyTracker_container", "dungeon_stackpanel", "locale
 	"dungeon_invasion_stackpanel", "bounty_stackpanel", "progressupdate_stackpanel", "pvp_openworld_stackpanel",
 	"pvp_vesselofhatred_stackpanel", "helltide_stackpanel", "Shared_Info_Stack", "Mastery_Stack", "event_progress_stack",
 	"vertical_progress_bars", "player_indicator", "objectiveText_Optional", "objectiveText_Reward",
-	"objectiveProgressBarStack", "objectivePass", "objectiveFail", "SQ_Indent"]
+	"objectivePass", "objectiveFail", "SQ_Indent"]
 const MINIMAP_HIDDEN := ["map_hotkey", "store_purchase_status_indicator", "devicebattery", "minimap_pvp_helltide_frame",
 	"minimap_tutorial_anchor", "minimap_pve_arrow_region", "overlay_map_container", "Mini_Toast_Area",
 	"ButcherTide_HorizontalStackPanel", "SSF_stack", "hardcoreSSF_stack", "hardcore_stack", "DifficultyName",
@@ -588,7 +588,7 @@ func _skills_tick(hero) -> void:
 		if i >= 0 and is_instance_valid(_skill_icons[i]):
 			var why: String = hero.skill_block(i)
 			var t := _skill_icons[i] as TextureRect
-			var off := why in ["level", "weapon", "cooldown", "resource", "target"]
+			var off := why in ["level", "town", "weapon", "cooldown", "resource", "target"]
 			# the record's own picture of a skill that cannot be used (PowerDefinition.hIconInactive); OURS, for one without: dimmed
 			var two: Array = _skill_icons_off.get(i, [null, null])
 			var other: bool = two[0] != null and two[1] != null and Rules.flag("hud.skill_inactive_icon", true)
@@ -654,6 +654,7 @@ func set_quest(title: String, objective: String) -> void:
 			var o := tracker.instance_template("objective_template", "objective_0")
 			if o != null:
 				lines.add_child(o)
+				QuestBars.show(o, {})
 	ts = Game.slow("hud: the quest's entry made", ts)
 	var nm = quest_entry.find_child("event_name", true, false)
 	if nm is Label:
@@ -1199,7 +1200,16 @@ func _process(dt: float) -> void:
 	Steps.part("the interface", t0)
 
 
+# The bars of an event's phase under its objective (quest_bars.gd).
+const QuestBars = preload("res://viewer/quest_bars.gd")
+func _bars_tick() -> void:
+	var o = quest_entry.find_child("objective_0", true, false) if quest_entry != null and is_instance_valid(quest_entry) else null
+	if o != null and QuestBars.show(o, QuestBars.now(goal_from)):
+		_layout_tracker()
+
+
 func _work(dt: float) -> void:
+	_bars_tick()
 	if _prompts_of != Controls.changes and not _key_labels.is_empty():
 		_show_prompts()
 	if _later_from > 0:

@@ -1294,6 +1294,7 @@ func power_use(actor: int, sno: int, rank := 0) -> Dictionary:
 	out["icon_off"] = pictures[1]
 	out["sheath"] = int(p.get("bForceSheath", 0)) != 0
 	out["needs_foe"] = int(p.get("bRequiresActorTarget", 0)) != 0
+	out["town"] = int(p.get("bUsableInTown", 1)) != 0
 	var whose := int(p.snoClassRequirement.get("sno", -1)) if p.get("snoClassRequirement") is Dictionary else -1
 	out["others_class"] = whose > 0 and whose != int(c.id)
 	out["tags"] = _tags_of(p)
