@@ -25,6 +25,8 @@ const DayGlow = preload("res://viewer/day_glow.gd")
 const Reading = preload("res://viewer/reading.gd")
 const Cloth = preload("res://viewer/cloth_modifier.gd")
 const WeatherSky = preload("res://viewer/weather_sky.gd")
+const SkyLook = preload("res://viewer/sky_look.gd")
+const Bloom = preload("res://viewer/bloom.gd")
 static var HEIGHT_FOG_FALLOFF: float = Rules.num("weather.height_fog_falloff", 100.0)   # ours (rule weather.height_fog_falloff): m over which the fog thins to 1/e (the weather has no such value)
 # Ours (tuned by eye on frames of the game's own cutscene, 2026-12-20): sun energy = 0.6 * intensity / 150
 # (rule weather.sun_energy_at_150).
@@ -159,12 +161,79 @@ static func _fill(child: Dictionary, parent: Dictionary) -> Dictionary:
 	return out
 
 
-# The weather `sno` at `tod` (< 0: each curve's first value, as a cutscene's own weather is read).
-static func read(p_storage, sno: int, tod := -1.0) -> Dictionary:
-	var r := _merged(p_storage, sno)
+# tModifiers.hOptionalModifiersFields {bModulate, path}: 23 weathers fill any. With bModulate 1 (the 9 of the Helltide, 2082998, 2049849, 2592021) the
+# value is a factor: HYPOTHESIS, of the weather that lies under it, where one does, else of its own. With 0 (11, all tVignetteIntensity 1 beside an
+# intensity of their own of 1 or 1.5) HYPOTHESIS: nothing is changed. unk_3649568 (1 in both that have it) is not known.
+const MODIFIED := {
+	"tFogExponent": [["tParamsNotRaining", "hOptionalWeatherStateParamsFields", "pathFogExponent"], ["tParamsWhenRaining", "hOptionalWeatherStateParamsFields", "pathFogExponent"]],
+	"tSunIntensity": [["hOptionalWeatherFields", "pathSunIntensity"]], "tHeroPointIntensity": [["hOptionalWeatherFields", "pathHeroPointIntensity"]],
+	"tCloudShadowIntensity": [["hOptionalWeatherFields", "pathCloudShadowIntensity"]],
+	"tVignetteIntensity": [["tColorCorrection", "hOptionalColorCorrectionParamsFields", "pathVignetteIntensity"]],
+}
+
+
+# Weather `sno` lying over the weather `under` of the place (SubzoneModifierTags' arWeatherOverrides, weather_over.gd). HYPOTHESIS: what it says counts, what it
+# leaves out is the place's: the Helltide's weathers have no parent, and no sun, no hour of the day and no vignette's shape of their own.
+static func _over(p_storage, sno: int, under: int) -> Dictionary:
+	var own := _merged(p_storage, sno)
+	if under <= 0 or under == sno or own.is_empty():
+		return own
+	var key := (sno << 32) | under
+	var had = _kept(_whole, key)
+	if had != null:
+		return had
+	var below := _merged(p_storage, under)
+	if below.is_empty():
+		return own
+	var out := _fill(own, below)
+	var mods := _modifiers(own)
+	for k in mods:
+		for way in MODIFIED[k]:
+			var c = _at(below, way)
+			if c != null:
+				_set_at(out, way, c)
+	return _keep(_whole, key, out)
+
+
+static func _modifiers(r: Dictionary) -> Dictionary:
+	var out := {}
+	var f = (r.get("tModifiers") as Dictionary).get("hOptionalModifiersFields") if r.get("tModifiers") is Dictionary else null
+	for k in f if f is Dictionary else {}:
+		if MODIFIED.has(k) and f[k] is Dictionary and int(f[k].get("bModulate", 0)) != 0 and f[k].get("path") is Dictionary:
+			out[k] = f[k].path
+	return out
+
+
+static func _at(r: Dictionary, way: Array):
+	var v = r
+	for k in way:
+		v = v.get(k) if v is Dictionary else null
+	return v
+
+
+static func _set_at(r: Dictionary, way: Array, v) -> void:
+	var d := r
+	for i in way.size() - 1:      # (each step is a copy of its own: the kept records are others' too)
+		d[way[i]] = (d[way[i]] as Dictionary).duplicate() if d.get(way[i]) is Dictionary else {}
+		d = d[way[i]]
+	d[way[-1]] = v
+
+
+# The weather `sno` at `tod` (< 0: each curve's first value, as a cutscene's own weather is read), lying over `under` if one is given.
+static func read(p_storage, sno: int, tod := -1.0, under := -1) -> Dictionary:
+	var r := _over(p_storage, sno, under)
 	if r.is_empty():
 		return {}   # two unnamed weathers in IGC_POP_Main do not read
-	WeatherSky.learn(p_storage, sno, r)
+	for id in [sno, under] if under > 0 else [sno]:
+		WeatherSky.learn(p_storage, id, _merged(p_storage, id))
+	SkyLook.learn(p_storage, r)
+	var by := {}
+	for k in MODIFIED:
+		by[k] = 1.0
+	if Rules.flag("weather.modifiers", true):
+		var mods := _modifiers(r)
+		for k in mods:
+			by[k] = float(sample(mods[k], tod, 1.0))
 	var st: Dictionary = r.get("tParamsNotRaining", {}).get("hOptionalWeatherStateParamsFields", {})
 	var wf: Dictionary = r.get("hOptionalWeatherFields", {})
 	# What falls, and how hard. eEffectType 0: rain, 1: snow, 2 and -1: nothing. HYPOTHESIS by the names and particles of those
@@ -203,18 +272,18 @@ static func read(p_storage, sno: int, tod := -1.0) -> Dictionary:
 	if fc is Array and fc.size() >= 3:
 		w.fog_color = Color8(int(fc[0]), int(fc[1]), int(fc[2]))
 	w.fog_start = float(at.call("pathFogStart", 0.0))
-	w.fog_exponent = float(at.call("pathFogExponent", 0.0))
+	w.fog_exponent = float(at.call("pathFogExponent", 0.0)) * float(by.tFogExponent)
 	w.fog_max = float(at.call("pathFogMaxOpacity", 1.0))
 	w.height_fog_start = float(at.call("pathHeightFogStart", 0.0))
 	var sc = sample(wf.get("pathSunColor"), tod)
 	if sc is Array and sc.size() >= 3:
 		w.sun_color = Color8(int(sc[0]), int(sc[1]), int(sc[2]))
 	w.exposure = float(sample(wf.get("unk_71a7d61"), tod, 0.0))
-	w.sun_intensity = float(sample(wf.get("pathSunIntensity"), tod, 150.0))
+	w.sun_intensity = float(sample(wf.get("pathSunIntensity"), tod, 150.0)) * float(by.tSunIntensity)
 	var hc = sample(wf.get("pathHeroPointColor"), tod)
 	if hc is Array and hc.size() >= 3:
 		w.hero_color = Color8(int(hc[0]), int(hc[1]), int(hc[2]))
-	w.hero_intensity = float(sample(wf.get("pathHeroPointIntensity"), tod, 0.0))
+	w.hero_intensity = float(sample(wf.get("pathHeroPointIntensity"), tod, 0.0)) * float(by.tHeroPointIntensity)
 	w.hero_radius = float(sample(wf.get("pathHeroPointRadius"), tod, 0.0))
 	# The weather's own effects (hOptionalWeatherFields.unk_6a3ef4: particles, e.g. a blizzard's
 	# flakes) and its wind (pathWind; HYPOTHESIS: a vector in m/s in the world's axes).
@@ -224,7 +293,12 @@ static func read(p_storage, sno: int, tod := -1.0) -> Dictionary:
 			w.vfx.append(int(v.sno))
 	w.groups = light_groups(r, tod)
 	w.vignette = Vignette.read(r, tod, sample)
+	if not w.vignette.is_empty():
+		w.vignette.intensity = float(w.vignette.intensity) * float(by.tVignetteIntensity)
 	w.sky = WeatherSky.read(r, tod, at, sample)
+	w.sky.cloud = clampf(float(w.sky.cloud) * float(by.tCloudShadowIntensity), 0.0, 1.0)
+	w.dome = SkyLook.read(r, tod, sample)
+	w.bloom = Bloom.read(r, tod, sample)
 	w.wind = Vector3.ZERO
 	var wv = at.call("pathWind", null, "tPathData")
 	if wv is Array and wv.size() >= 3:
@@ -403,7 +477,7 @@ static func particles(v, w: Dictionary) -> bool:
 
 
 # Puts `w` on a scene viewer `v` (its env_node, sun and world): the ambient light in the fog's
-# colour (ours: at 35 %), the background black under the fog (the skybox is not drawn), the height fog
+# colour (ours: at 35 %), the background black under the fog and the sky (sky_look.gd), the height fog
 # (height_fog.gdshader), the sun. `fogs` keeps each viewer's fog quad.
 # The azimuth runs from the world's +X towards +Y and says where the light goes, not where the sun
 # stands (aim_sun): of eight directions tried only that one gave the game's own shadows in three
@@ -428,8 +502,8 @@ static func apply(v, w: Dictionary, fogs: Dictionary) -> void:
 			# Nothing stands behind the scene, and the fog quad already lays the fog over empty
 			# sky up to pathFogMaxOpacity: a background in the full fog colour ignored that limit
 			# (IGC_POP_Weather_5540 has 0.08, and the sky behind the statue was a bright blue-grey).
-			# Ours: not black but SKY_UNDER_FOG of the fog colour, for the sky and clouds we do
-			# not draw (picked by eye from 0, 0.2, 0.35 and 0.5 against the game's statue shot).
+			# Ours: not black but SKY_UNDER_FOG of the fog colour, where no sky is drawn
+			# (picked by eye from 0, 0.2, 0.35 and 0.5 against the game's statue shot).
 			e.background_color = Color.BLACK if bool(w.get("underground", false)) else fc * SKY_UNDER_FOG
 			Surroundings.lay(e, w)
 			height_fog(v, w, fogs)
@@ -460,6 +534,8 @@ static func apply(v, w: Dictionary, fogs: Dictionary) -> void:
 	sun.set_meta("azimuth", float(w.azimuth))
 	sun.set_meta("altitude", float(w.altitude))
 	WeatherSky.lay(v, w, fogs.get(v), per_intensity(w), FOG_SUN_FULL)
+	SkyLook.lay(v, w, fogs.get(v), FOG_SUN_FULL, NIGHT_FLOOR, SKY_UNDER_FOG)
+	Bloom.lay(e, w.get("bloom", {}))
 
 
 # A light's energy for each unit of a weather's intensity. (Play's own, sun_intensity and hero_intensity, have the exposure in them already: read.)

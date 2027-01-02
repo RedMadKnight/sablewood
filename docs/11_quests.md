@@ -555,7 +555,7 @@ Check: `check_local_events.gd`: each of the 52 is gone through with its own spaw
 | marker sets `<subzone> (UberSubzone)` | the Helltide's lands: 15 with 100 places for foes or more. `MarkerSpawnLocData`: 5,835 for foes, chests of three tiers and any, 96 for the Harbinger |
 | condition 1420825 on those sets | a public game, the campaign done |
 | `usz_rewardGizmo_*`, `tLockData` | what a chest costs: 75, 125, 150 or 250 of currency 25, the cinders |
-| `weather_Helltide_*` | the light over the land |
+| `SubzoneModifierTags`, `arWeatherOverrides` | the weather that lies over the land's own (`14_effects.md` E13) |
 | `gbidSubzoneModifierTag` 0x565ad194 | the conditions that ask whether it is on (`11_conditions.md`) |
 
 **No record has a time**: not when one comes, nor how long it waits, nor how long a stage lasts. Nor what a slain foe leaves of cinders. All of that is OURS, in the rules `world_events.*` and `helltide.*`.

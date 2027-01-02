@@ -6,7 +6,7 @@ extends RefCounted
 # From the files: the marker's place, turn and scale; the material's shader and textures: colour
 # with the opacity in its alpha (slot 1) and normal X and Y (slot 3), or for the "colorPick" shader
 # an opacity picture (slot 19) and a picture whose red and green pick between the material's values
-# "color" and "color2" (slot 108).
+# "color" and "color2" (slot 108). With the rule decals.rough how rough the mark is (slot 62) and how closed in (slot 81).
 #
 # Ours (not in the files, marked below): the box is BOX m a side per unit of scale (measured: of 174
 # decals of Sanctuary_Eastern_Continent_N11_E02 the deepest lies 0.94 of its scale under the ground);
@@ -30,6 +30,10 @@ const SLOT_COLOR := 1
 const SLOT_NORMAL := 3
 const SLOT_PICK_ALPHA := 19
 const SLOT_PICK := 108
+const SLOT_ROUGH := 62
+const SLOT_CLOSED := 81
+# Ours (rule decals.rough, off until its cost has been measured): a third picture for each mark, a quarter of the first one's points, in the same atlas.
+static var ROUGH: bool = Rules.flag("decals.rough", false)
 
 
 # Worker: the pictures of every decal material the layout's markers name and whose textures `made` does not hold, into `into` (material ->
@@ -41,11 +45,11 @@ static func read(storage, layout: Dictionary, into: Dictionary, made := {}) -> v
 			continue
 		# kept on the disk once worked out (a load's decal pictures took 6 to 9 s)
 		var id := int(m.sno)
-		var kept: Dictionary = Game.kept_var(("decalb3_%d_%d" if BLOCKS else "decal3_%d_%d") % [id, TEX_MAX], func():
+		var kept: Dictionary = Game.kept_var((("decalb3_%d_%d" if BLOCKS else "decal3_%d_%d") % [id, TEX_MAX]) + ("_r" if ROUGH else ""), func():
 			var p := _pictures(storage, id)
-			return {"albedo": Game.img_pack(p.get("albedo")), "normal": Game.img_pack(p.get("normal")), "bare": p.get("bare", false)})
+			return {"orm": Game.img_pack(p.get("orm")), "albedo": Game.img_pack(p.get("albedo")), "normal": Game.img_pack(p.get("normal")), "bare": p.get("bare", false)})
 		var pic := {}
-		for k in ["albedo", "normal"]:
+		for k in ["albedo", "normal", "orm"]:
 			var img: Image = Game.img_unpack(kept.get(k))
 			if img != null:
 				pic[k] = img
@@ -234,7 +238,26 @@ static func _pictures(storage, material: int) -> Dictionary:
 			# BC5: X and Y; the engine's decals make Z from them
 			out["normal"] = n
 			out["bare"] = _colourless(shader)
+	if ROUGH and out.has("albedo") and tex.has(SLOT_ROUGH):
+		out["orm"] = _orm(_image(storage, int(tex[SLOT_ROUGH])), _image(storage, int(tex[SLOT_CLOSED])) if tex.has(SLOT_CLOSED) else null)
 	return out
+
+
+# The engine's one picture of three: how open (red), how rough (green), metal (blue: none).
+static func _orm(rough: Image, open: Image) -> Image:
+	if rough == null:
+		return null
+	rough.resize(maxi(4, rough.get_width() / 2), maxi(4, rough.get_height() / 2), Image.INTERPOLATE_BILINEAR)
+	if open != null:
+		open.resize(rough.get_width(), rough.get_height(), Image.INTERPOLATE_BILINEAR)
+	var r := rough.get_data()
+	var o := open.get_data() if open != null else PackedByteArray()
+	var out := PackedByteArray()
+	out.resize(r.size() / 4 * 3)
+	for i in r.size() / 4:
+		out[i * 3] = o[i * 4] if open != null else 255
+		out[i * 3 + 1] = r[i * 4]
+	return Image.create_from_data(rough.get_width(), rough.get_height(), false, Image.FORMAT_RGB8, out)
 
 
 # The side a material's pictures need: PX_PER_M for each metre of the largest box of the layout's markers that names it,
@@ -292,7 +315,8 @@ static func textures(layout: Dictionary, pictures: Dictionary, made: Dictionary)
 
 static func _make(id: int, pictures: Dictionary, made: Dictionary, side: int) -> void:
 	var pic: Dictionary = pictures[id]
-	made[id] = [_texture(_smaller(pic.albedo, side), made), _texture(_smaller(pic.get("normal"), side), made), side, bool(pic.get("bare", false)), LaidValues.mean_of(pic.albedo), pic.get("own", {})]
+	made[id] = [_texture(_smaller(pic.albedo, side), made), _texture(_smaller(pic.get("normal"), side), made), side, bool(pic.get("bare", false)), LaidValues.mean_of(pic.albedo), pic.get("own", {}),
+		_texture(_smaller(pic.get("orm"), maxi(side / 2, 16)), made)]
 	pictures[id] = {"albedo": null}
 
 
@@ -421,6 +445,8 @@ static func _patch_look(id: int, made: Dictionary) -> ShaderMaterial:
 	m.set_shader_parameter("albedo_tex", made[id][0])
 	m.set_shader_parameter("normal_tex", made[id][1])
 	m.set_shader_parameter("has_normal", 1.0 if made[id][1] != null else 0.0)
+	m.set_shader_parameter("orm_tex", made[id][6])
+	m.set_shader_parameter("has_orm", 1.0 if made[id][6] != null else 0.0)
 	m.set_shader_parameter("far", FAR)
 	m.set_shader_parameter("far_fade", FAR_FADE)
 	made.looks[id] = [m, made[id]]
@@ -472,6 +498,8 @@ static func build(holder: Node3D, layout: Dictionary, pictures: Dictionary, made
 		d.texture_albedo = made[id][0]
 		if made[id][1] != null:
 			d.texture_normal = made[id][1]
+		if made[id][6] != null:
+			d.texture_orm = made[id][6]
 		if made[id][3]:
 			d.albedo_mix = 0.0
 		var by := _tint(m, made[id])

@@ -8,6 +8,8 @@ render_mode blend_mix, depth_draw_never, cull_back;
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform float has_normal = 0.0;
+uniform sampler2D orm_tex : filter_linear_mipmap_anisotropic, repeat_disable, hint_default_white;
+uniform float has_orm = 0.0;
 instance uniform vec4 laid = vec4(1.0);      // laid_values.gd of_decal
 uniform float far = 45.0;
 uniform float far_fade = 10.0;
@@ -38,6 +40,11 @@ void fragment() {
 	ALBEDO = c.rgb;
 	ALPHA = a;
 	ROUGHNESS = 0.9;
+	if (has_orm > 0.5) {
+		vec3 o = texture(orm_tex, UV).rgb;
+		AO = o.r;
+		ROUGHNESS = o.g;
+	}
 	if (has_normal > 0.5) {
 		// as the engine turns a decal's normal: Y the other way round, Z out of the box along its Y
 		d.xy = d.xy * vec2(2.0, -2.0) - vec2(1.0, -1.0);

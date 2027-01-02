@@ -2405,7 +2405,7 @@ static func _story_weather(quest_id: int, sno: int, wname: String) -> int:
 
 # The weather of a level area (snoWeather), else of its world (WorldDefinition.tEnvironment.snoWeather), as the
 # quest has it: {"sno", "name"}, {} for none. Worker: it and all Weather.read asks are read and kept.
-static var _weather_facts := {}      # [level area, world, quest, a weather volume's] -> that
+static var _weather_facts := {}      # [level area, world, quest, a weather volume's, one over it] -> that
 static var _weather_lock := Mutex.new()
 # A world of tiles that names none, or the default one (674 of the 718), has the light of its tiles' set: HYPOTHESIS by the
 # names, "Tileset_Ancients_Blood" (SceneDefinition.snoAudioContext) -> "weather_dungeon_ancients_blood". The set most of
@@ -2468,7 +2468,7 @@ static func _weather_names_read() -> void:
 			_weather_names[String(e.name).to_lower()] = int(e.id)
 
 
-static func _weather_learn(la_id: int, world: int, quest_id: int, chunks := [], inside := -1) -> void:
+static func _weather_learn(la_id: int, world: int, quest_id: int, chunks := [], inside := -1, above := -1) -> void:
 	var la = JSON.parse_string(Game.storage.record_json(la_id)) if la_id > 0 else null
 	if inside > 0:
 		la = {"snoWeather": {"sno": inside, "name": String(Game.storage.sno_info(inside).get("name", ""))}}
@@ -2483,11 +2483,13 @@ static func _weather_learn(la_id: int, world: int, quest_id: int, chunks := [], 
 	var got := {}
 	if la is Dictionary and la.get("snoWeather") is Dictionary:
 		var sno := _story_weather(quest_id, int(la.snoWeather.sno), String(la.snoWeather.get("name", "")))
-		Weather.read(Game.storage, sno, 0.0)
+		got = {"sno": sno, "name": String(Game.storage.sno_info(sno).get("name", "?")), "under": -1}
+		if above > 0:
+			got = {"sno": above, "name": "%s over %s" % [Game.storage.sno_info(above).get("name", "?"), got.name], "under": sno}
+		Weather.read(Game.storage, int(got.sno), 0.0, int(got.under))
 		WeatherSky.learn_world(Game.storage, world)
-		got = {"sno": sno, "name": String(Game.storage.sno_info(sno).get("name", "?"))}
 	_weather_lock.lock()
-	_weather_facts[[la_id, world, quest_id, inside]] = got
+	_weather_facts[[la_id, world, quest_id, inside, above]] = got
 	_weather_lock.unlock()
 
 
@@ -2516,7 +2518,7 @@ func _weather_stands() -> void:
 		return
 	var of := _weather_place()
 	if _weather_known(of) == null:
-		_weather_learn(of[0], of[1], of[2], tiles.get("chunks", []), of[3])
+		_weather_learn(of[0], of[1], of[2], tiles.get("chunks", []), of[3], of[4])
 	_weather_now()
 
 
@@ -2527,7 +2529,7 @@ static func _weather_known(of: Array):
 	return known
 
 
-# Whose weather it is: [level area, world, quest, the weather of the inside he is in (MarkerWeatherVolumeData), or -1]. An area that names none has its world's, in a world of a fixed layout too:
+# Whose weather it is: [level area, world, quest, the weather of the inside he is in (MarkerWeatherVolumeData) or -1, one that lies over the place's own or -1]. An area that names none has its world's, in a world of a fixed layout too:
 # Hell's areas (1089106, 1089080 of world 579397) name none, and Hell stood in the viewer's own light, with no fog.
 func _weather_place() -> Array:
 	var la_id := int(plan.get("level_area", -1))
@@ -2537,7 +2539,8 @@ func _weather_place() -> Array:
 		var here := int(view.area_sound.area_at((view.hero as Node3D).position))
 		if here > 0:
 			la_id = here
-	return [la_id, world, int(quest), _weather_inside()]
+	var inside := _weather_inside()
+	return [la_id, world, int(quest), inside, _weather_above(la_id) if inside <= 0 else -1]
 
 
 # Under a roof the volume's own weather holds (weather_scosglen_physical_interior: no rain, no wet floor).
@@ -2545,17 +2548,21 @@ func _weather_inside() -> int:
 	if not Rules.flag("picture.weather_inside", true) or view == null or not is_instance_valid(view) or view.hero == null or not is_instance_valid(view.hero) \
 			or view.area_sound == null or not is_instance_valid(view.area_sound):
 		return -1
-	var inside := int(view.area_sound.weather_at((view.hero as Node3D).position))
-	return inside if inside > 0 or side_play == null or side_play.great == null else side_play.great.sky()      # (the Helltide's, world_events.gd)
+	return int(view.area_sound.weather_at((view.hero as Node3D).position))
+
+
+# The Helltide's (world_events.gd), over the one of area `la_id`.
+func _weather_above(la_id: int) -> int:
+	return int(side_play.great.sky(la_id)) if side_play != null and side_play.great != null else -1
 
 
 var _inside_wait := 0.0
 func _weather_doors(dt: float) -> void:
 	_inside_wait -= dt
-	if _inside_wait > 0.0 or _weather_of.size() < 4 or igc_player != null and is_instance_valid(igc_player) and igc_player.get("playing"):
+	if _inside_wait > 0.0 or _weather_of.size() < 5 or igc_player != null and is_instance_valid(igc_player) and igc_player.get("playing"):
 		return
 	_inside_wait = 0.5      # ours
-	if _weather_inside() != int(_weather_of[3]):
+	if _weather_inside() != int(_weather_of[3]) or int(_weather_of[3]) <= 0 and _weather_above(int(_weather_of[0])) != int(_weather_of[4]):
 		_weather_now()
 
 
@@ -2603,7 +2610,7 @@ func _weather_now() -> void:
 		_flakes = {}
 		# not read yet: the worker reads it, now or in its first free turn (told of its end with all the others, the
 		# weather found it taken again each time), then it is put on
-		if not Game.run(func(): _weather_learn(of[0], of[1], of[2], chunks, of[3]), func(_r): _weather_again()):
+		if not Game.run(func(): _weather_learn(of[0], of[1], of[2], chunks, of[3], of[4]), func(_r): _weather_again()):
 			Game.wanted = true
 			if not Game.first_turn.is_connected(_weather_again):
 				Game.first_turn.connect(_weather_again, CONNECT_ONE_SHOT)
@@ -2611,7 +2618,7 @@ func _weather_now() -> void:
 	if (known as Dictionary).is_empty():
 		return
 	var tod := Weather.time_of_day()
-	var w := Weather.read(Game.storage, int(known.sno), tod)
+	var w := Weather.read(Game.storage, int(known.sno), tod, int(known.under))
 	w["underground"] = not tiles.is_empty()
 	w["world"] = of[1]
 	var other: bool = not _weather_on.is_empty() and _weather_view == view.get_instance_id() and _weather_of != of

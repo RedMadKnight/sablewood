@@ -12,8 +12,10 @@ extends Node
 #   EncounterDefinition usz_harbinger.snoSymbol         who the harbinger is; the group 0xe38b0545 the whispers and the Helltide's own quest
 #       (UberSubzone_PlayerQuest 1056337) count is the hash of "UberSubzone_Harbinger";
 #   that quest's counters (89)                          the families of the Helltide's foes: demon, Fallen, cultist;
+#   GameBalance SubzoneModifierTags                      each tag's arWeatherOverrides: a condition (the tag is on, and the zone or the level area he stands
+#       in) and the weather that then lies over the place's own (weather.gd _over): ten of UberSubzone, the Helltide's, one of SME_Hatetide;
 #   conditions ActiveSubzoneModifier                    their tag 0x565ad194 is the Helltide's: they hold while he stands in such a land.
-# HYPOTHESES: the three tiers of chests are the prices in their order; the light is the record weather_Helltide_<region or land>.
+# HYPOTHESES: the three tiers of chests are the prices in their order; the kinds of lands are those of the map.
 # OURS (the game's server says it), all in rules world_events.* and helltide.*: when, where and for how long; what a fall gives of the
 #   currency; who of a family comes. What a whisper that is on waits for is there as long as it is on.
 
@@ -31,7 +33,8 @@ const SaveGame = preload("res://viewer/save_game.gd")
 const Ledger = preload("res://viewer/quest_ledger.gd")
 const Side := preload("res://viewer/side_quests.gd").Side
 const Chains = preload("res://viewer/quest_chains.gd")
-const KEPT := "2"                 # of the list on the disk
+const Achievements = preload("res://viewer/achievements.gd")
+const KEPT := "3"                 # of the list on the disk
 const WORLD_BOSS := 2             # QuestDefinition.eEventQuestType
 const LEGION := 4
 const LANDS := " (UberSubzone)"
@@ -40,8 +43,8 @@ const FOES := KINDS[0]
 const HARBINGER := KINDS[5]
 const CHEST := "usz_rewardGizmo_"
 const ENCOUNTER := "usz_harbinger"
-const WEATHER := "weather_helltide_"
-const WEATHERS := 47
+const TABLES := 20
+const TAGS := "SubzoneModifierTags"
 const TAG := "0x565ad194"         # ActiveSubzoneModifierSubcondition.gbidSubzoneModifierTag of the Helltide's conditions
 
 signal begun(kind: String, land: int)      # "boss", "legion", "helltide"
@@ -49,7 +52,7 @@ signal begun(kind: String, land: int)      # "boss", "legion", "helltide"
 
 var play = null                   # prologue.gd
 var kept_by = null                # side_play.gd
-var info := {}                    # {places: [{key, kind, world, land, at, if, may: [{set, quest, at}]}], lands: {subzone: {...}}, chests: [[price, actor]], harbinger}; read()
+var info := {}                    # {places: [{key, kind, world, land, at, if, may: [{set, quest, at}]}], lands: {subzone: {...}}, chests: [[price, actor]], harbinger, skies: [[condition, weather]]}; read()
 var facts := {}                   # of the chests, for devices.gd
 var done := {}                    # place -> the turn in which its event was had
 var spots := []                   # the Helltide's chests and harbingers near the hero: {key, holder, entry}
@@ -97,6 +100,8 @@ func _of_kind(kind: String) -> Array:
 static func learn(st, from: Dictionary) -> Dictionary:
 	for p in from.get("places", []) + from.get("lands", {}).values():
 		Conditions.know(st, int(p["if"]))
+	for s in from.get("skies", []):
+		Conditions.know(st, int(s[0]))
 	var out := {}
 	for c in from.get("chests", []):
 		out[int(c[1])] = Devices.facts_of(st, int(c[1]))
@@ -140,10 +145,7 @@ static func read(st, tasks: Dictionary) -> Dictionary:
 	var zones := {}
 	for e in st.toc_entries(LocalEvents.SUBZONES):
 		zones[String(e.name)] = int(e.id)
-	var skies := {}
-	for e in st.toc_entries(WEATHERS):
-		if String(e.name).to_lower().begins_with(WEATHER):
-			skies[String(e.name).to_lower().trim_prefix(WEATHER)] = int(e.id)
+	out["skies"] = skies_of(st)
 	for e in st.toc_entries(LocalEvents.MARKER_SETS):
 		if not String(e.name).ends_with(LANDS):
 			continue
@@ -152,7 +154,7 @@ static func read(st, tasks: Dictionary) -> Dictionary:
 		var r = JSON.parse_string(st.record_json(int(e.id)))
 		if not (z is Dictionary) or not (r is Dictionary):
 			continue
-		var land := {"name": name, "set": int(e.id), "world": LocalEvents._ref(z.get("snoPrimaryWorld")), "if": LocalEvents._ref(r.get("snoCampaignEnableCondition")), "foes": 0, "spots": [], "sky": -1}
+		var land := {"name": name, "set": int(e.id), "world": LocalEvents._ref(z.get("snoPrimaryWorld")), "if": LocalEvents._ref(r.get("snoCampaignEnableCondition")), "foes": 0, "spots": [], "zone": -1, "skies": []}
 		for m in r.get("tMarkerSet", []):
 			var b := LocalEvents._first(m.get("ptBase"))
 			var kind := String(kinds.get(str(b.get("gbidSpawnLocType")), "")) if String(b.get("__type", "")) == "MarkerSpawnLocData" else ""
@@ -163,9 +165,11 @@ static func read(st, tasks: Dictionary) -> Dictionary:
 		if int(land.foes) < 100:      # OURS: a few places within a stronghold or an arena are no land of their own
 			continue
 		var region = z.get("snoZoneParent")
-		for n in [name.get_slice("_", 1), String(region.get("name", "")).replace("_", "") if region is Dictionary else ""]:
-			if int(land.sky) < 0 and skies.has(String(n).to_lower()):
-				land.sky = skies[String(n).to_lower()]
+		land.zone = int(Achievements.ZONES.get(String(region.get("name", "")), -1)) if region is Dictionary else -1
+		for a in (z.get("arLevelAreas") if z.get("arLevelAreas") is Array else []):
+			var over := sky_by(out.skies, int(land.zone), LocalEvents._ref(a))
+			if over > 0 and not over in land.skies:
+				land.skies.append(over)
 		out.lands[int(zones[name])] = land
 	for e in st.toc_entries(1):
 		if String(e.name).begins_with(CHEST):
@@ -416,9 +420,33 @@ func _source() -> void:
 		pop.beside = sources
 
 
-## The weather of the land he is in, -1: none.
-func sky() -> int:
-	return int(info.lands[_here].sky) if _here > 0 and Rules.flag("helltide.sky", true) else -1
+## The weathers the tags of subzones put over a place's own: [[condition, weather], ...], in the table's order.
+static func skies_of(st) -> Array:
+	var out := []
+	for e in st.toc_entries(TABLES):
+		if String(e.name) != TAGS:
+			continue
+		var r = JSON.parse_string(st.record_json(int(e.id)))
+		for d in (r.get("ptData", []) if r is Dictionary else []):
+			for t in (d.get("tEntries", []) if d is Dictionary else []):
+				for o in (t.get("arWeatherOverrides") if t.get("arWeatherOverrides") is Array else []):
+					if LocalEvents._ref(o.get("snoWeatherOverride")) > 0:
+						Conditions.know(st, LocalEvents._ref(o.get("snoWeatherOverrideCondition")))
+						out.append([LocalEvents._ref(o.get("snoWeatherOverrideCondition")), LocalEvents._ref(o.get("snoWeatherOverride"))])
+	return out
+
+
+## The one whose condition holds in zone `zone` (eZone) and level area `area` while the tags `on` are on; -1: none.
+static func sky_by(skies: Array, zone: int, area: int, on := [TAG]) -> int:
+	for s in skies:
+		if Conditions.holds(int(s[0]), {"modifiers": on, "zone": zone, "areas": [area]}) == true:
+			return int(s[1])
+	return -1
+
+
+## The weather that lies over the place's own in the Helltide, by the level area he stands in; -1: none.
+func sky(area := -1) -> int:
+	return sky_by(info.get("skies", []), int(info.lands[_here].zone), area, WorldStates.modifiers) if _here > 0 and Rules.flag("helltide.sky", true) else -1
 
 
 ## Which chest stands at a place of kind `kind`: [price, actor, currency], [] where there is none. `seed`: the place's.

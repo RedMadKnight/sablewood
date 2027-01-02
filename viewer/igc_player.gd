@@ -1137,6 +1137,8 @@ func _restore_weather() -> void:
 		sun.light_color = s[4]
 		sun.visible = true
 		WeatherSky.let_go(s[0])
+		Weather.SkyLook.let_go(s[0])
+		Weather.Bloom.lay(e, {})
 		if s[0].get("lamps") != null:
 			s[0].lamps.set_weather(s[5], -1.0)
 	_weather_saved = []

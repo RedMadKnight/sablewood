@@ -23,17 +23,20 @@
 #     Play_Barb_FS_Wood_1P, 2708 Stone, 2705 Dirt ...). Its snoSound is the hero's own; snoSoundFriendly
 #     and snoSoundNotFriendly are other players' steps (not used). No row: snoFallbackTable, then
 #     tDefaultEntry (HYPOTHESIS: in that order).
+#   In the rain the ground is its SurfaceDefinition.snoOverrideWhenWet (16 of the 37: stone is Stone_Wet, dirt Mud), as its looks are
+#     (step_looks.gd): the tables of the heroes have rows for nine of the ten wet kinds.
 #   SoundDefinition -> SwStorage.sound_ogg: each step sound has its own media bank
 #     (Play_Barb_FS_Snow_1P_MediaShared) and no streamed files, so the sound is the right one; the
 #     decoder returns the bank's FIRST sample only, so every step on one surface sounds the same.
 #
 # NOT DONE: the bank's other samples (see above; ours instead: a small random pitch), the foot's own
-# position (the hero's is used), SurfaceDefinition.snoOverrideWhenWet in rain, the surface's step
+# position (the hero's is used), the surface's step
 # effects and prints (snoFootstepEffectLeft/Right), TriggerEventFoley (armour) and TriggerEventVoice
 # in the same effect groups, other actors' steps (snoSoundFriendly / snoSoundNotFriendly, monsters).
 extends Node
 
 const Rules = preload("res://viewer/rules.gd")
+const SURFACES := 43
 # Ours (no record gives them; rules sound.step_voices, sound.step_db, sound.step_pitch, sound.step_fallback_depth):
 static var VOICES: int = Rules.whole("sound.step_voices", 3)                # players: a step may still ring when the next falls
 static var STEP_DB: float = Rules.num("sound.step_db", -4.0)
@@ -46,6 +49,7 @@ signal stepped(node: Node3D, actor: int, side: int, surface: int)      # (step_l
 var area = null                  # area_sound.gd, for surface_at(); none: every step is the table's default
 var muted := false               # a cutscene moves the hero itself
 var report := true
+var wet := false                 # the ground is wet: rain.gd says so
 
 var data := {}                   # read()
 var _players: Array = []
@@ -69,7 +73,11 @@ static func _sno(v) -> int:
 # "chance", "type", "side", "table", "surface", "surfaces"}]}}, "sound_tables": {table: {"rows":
 # {surface: sound}, "default_sound": sound, "fallback": table}}}
 static func read(p_storage, actor: int, clip_anims: Dictionary, permutation := 0) -> Dictionary:
-	var out := {"actor": actor, "tables": {}, "clips": {}, "sound_tables": {}}
+	var out := {"actor": actor, "tables": {}, "clips": {}, "sound_tables": {}, "wet": {}}
+	for e in p_storage.toc_entries(SURFACES) if p_storage.has_method("toc_entries") else []:
+		var sf = JSON.parse_string(p_storage.record_json(int(e.id)))
+		if sf is Dictionary and _sno(sf.get("snoOverrideWhenWet")) > 0:
+			out.wet[int(e.id)] = _sno(sf.snoOverrideWhenWet)
 	var a = JSON.parse_string(p_storage.record_json(actor)) if actor > 0 else null
 	if a is Dictionary:
 		var st = a.get("ptSoundTableData")
@@ -210,12 +218,17 @@ static func _read(st, sound: int):
 	return AudioStreamOggVorbis.load_from_buffer(ogg) if not ogg.is_empty() else null
 
 
+## The ground as it is now: in the rain its wet kind (rule sound.step_wet).
+func underfoot(surface: int) -> int:
+	return int((data.get("wet", {}) as Dictionary).get(surface, surface)) if wet and Rules.flag("sound.step_wet", true) else surface
+
+
 func _step(clip: String, step: Dictionary) -> void:
 	if float(step.chance) < 1.0 and randf() > float(step.chance):
 		return
 	var surface := -1
 	if area != null and is_instance_valid(area):
-		surface = int(area.surface_at(hero.position))
+		surface = underfoot(int(area.surface_at(hero.position)))
 	var on: Array = step.get("surfaces", [])
 	if on.is_empty() or on.has(surface):
 		stepped.emit(hero, -1, int(step.get("side", 0)), int(step.surface) if int(step.get("surface", -1)) > 0 else surface)

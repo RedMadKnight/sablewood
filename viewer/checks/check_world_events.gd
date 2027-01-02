@@ -57,7 +57,7 @@ func _read() -> void:
 		var of: Array = great.places.filter(func(p): return p.kind == kind)
 		print("     %s: %s" % [kind, of.map(func(p): return "%s %s" % [st.sno_info(int(p.land)).name, p.may.map(func(e): return st.sno_info(int(e.quest)).name)])])
 	ok(great.places.filter(func(p): return p.kind == "boss").size() == 7 and great.places.filter(func(p): return p.kind == "legion").size() == 10, "7 places of world bosses, those of the legions")
-	ok(great.lands.size() == 15 and great.lands.values().all(func(l): return int(l.sky) > 0 and int(l.world) > 0), "15 lands of the Helltide, each in a world and with a light of its own (%s)" % [great.lands.values().filter(func(l): return int(l.sky) <= 0).map(func(l): return l.name)])
+	ok(great.lands.size() == 15 and great.lands.values().all(func(l): return not (l.skies as Array).is_empty() and int(l.world) > 0), "15 lands of the Helltide, each in a world and with a weather over its own (none: %s)" % [great.lands.values().filter(func(l): return (l.skies as Array).is_empty()).map(func(l): return l.name)])
 	ok(great.chests.size() >= 10 and great.chests.all(func(c): return int(c[2]) == 25) and int(great.chests[0][0]) == 75 and int(great.chests[-1][0]) == 250, "the chests cost 75 to 250 cinders: %s" % [great.chests.map(func(c): return c[0])])
 	ok(int(great.harbinger) > 0, "the harbinger is known")
 	for id in tasks:
