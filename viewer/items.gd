@@ -101,6 +101,7 @@
 class_name Items
 extends RefCounted
 
+const Ranks = preload("res://viewer/ranks.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const Rules = preload("res://viewer/rules.gd")
 const Globals = preload("res://viewer/globals.gd")
@@ -2188,8 +2189,7 @@ func drop(level: int, monster := {}, class_sno := -1, seed := -1) -> Dictionary:
 		ci = -1
 	var rank := 0
 	if monster is Dictionary:
-		# (OURS: 5 as 2, both have the same life in LevelScaling.flMonsterRarityHPScalar; 3, 6 and 7, who go with others, as none)
-		rank = {1: 1, 2: 2, 4: 4, 5: 2}.get(int(monster.get("rarity", 0)), 0)
+		rank = Ranks.height(int(monster.get("rarity", 0)))
 	# the kind by its weight
 	var kinds: Array = []
 	var total := 0.0

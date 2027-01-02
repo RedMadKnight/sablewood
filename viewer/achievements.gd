@@ -24,6 +24,7 @@ signal earned(id: int)
 signal near(id: int)
 signal changed
 
+const Ranks = preload("res://viewer/ranks.gd")
 const Rules = preload("res://viewer/rules.gd")
 const GameText = preload("res://viewer/game_text.gd")
 
@@ -269,8 +270,8 @@ func events_of(what: String, f: Dictionary, now := {}) -> Array:
 			var k := {"actor": int(f.actor), "family": int(f.get("family", -1)), "rarity": int(f.get("rarity", 0)), "power": int(by.get("power", -1)),
 				"damage_type": int(by.get("damage_type", -1)), "crit": by.get("crit") == true}
 			var out := [[EVENT_KILL, k.merged({"op": k.actor})], [EVENT_KILL_FAMILY, k.merged({"op": k.family})], [EVENT_KILL_BY, k]]
-			if int(k.rarity) > 0:
-				out.append([EVENT_KILL_ELITE, k])      # HYPOTHESIS: any rank above the common one
+			if Ranks.counts_as_elite(int(k.rarity)):
+				out.append([EVENT_KILL_ELITE, k])      # HYPOTHESIS: a boss too
 			if f.get("ends_dungeon", -1) > 0:
 				out.append([EVENT_DUNGEON_DONE, {"op": int(f.ends_dungeon), "subzone": int(f.ends_dungeon)}])
 			return out

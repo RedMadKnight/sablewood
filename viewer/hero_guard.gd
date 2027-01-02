@@ -14,6 +14,7 @@ const Rules = preload("res://viewer/rules.gd")
 const HeroEffects = preload("res://viewer/hero_effects.gd")
 const HeroResource = preload("res://viewer/hero_resource.gd")
 const States = preload("res://viewer/states.gd")
+const HeroStates = preload("res://viewer/hero_states.gd")
 const LINES := ["damage", "armor", "reduction", "block", "dodge", "speed", "crit_chance", "resist", "move", "regen", "life"]      # what the sums take
 const STATES := ["immune", "free", "unhindered", "hidden", "undying"]
 
@@ -83,10 +84,12 @@ func _begin(combat, use: Dictionary, l: Dictionary) -> void:
 	var hero = combat.hero
 	var power := int(use.get("power", -1))
 	var name := String(use.get("name", ""))
-	var seconds := float(l.get("seconds", 0.0))
+	var seconds := float(l.get("seconds", 0.0)) * float(use.get("longer", 1.0))
 	if l.get("held", false):
 		seconds = float(hero.swing_time(use, "")) if hero.has_method("swing_time") else 1.0
-	if l.what == "move" and l.get("fades", false) and seconds > 0.0:
+	if String(l.get("word", "")).begins_with("berserk") and seconds > 0.0:      # (one state, whoever gives it)
+		HeroStates.berserk(combat, seconds)
+	elif l.what == "move" and l.get("fades", false) and seconds > 0.0:
 		_fading[power] = {"v": float(l.v), "left": seconds, "of": seconds}
 		combat._bind_hero()
 	elif l.what in LINES:
@@ -224,6 +227,11 @@ func barrier() -> float:
 	for b in barriers:
 		sum += float(b.v)
 	return sum
+
+
+## The powers whose time runs on him.
+func running() -> Array:
+	return _shown.keys()
 
 
 ## The pictures of what runs: [{icon, left, of}].

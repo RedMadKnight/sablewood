@@ -34,7 +34,7 @@ func _checks(ids: Dictionary, _args: PackedStringArray) -> void:
 	_say(is_equal_approx(two.retreat.radius, 75.0) and two.fight_numbers == c.stats.fight_numbers and not two.rank_looks.is_empty(), "every Stats has the globals' numbers, not the first alone")
 	var n: Dictionary = c.stats.fight_numbers
 	_say(n.radius == 8.0 and n.over == 4.0 and n.slows.size() == 3 and n.hit_effect > 0, "in a fight: %s" % [n])
-	_say(c.stats.kill_xp(10, 2) > 5 * c.stats.kill_xp(10) and c.stats.kill_xp(10, 1) > 2 * c.stats.kill_xp(10), "experience for a plain one %d, a champion %d, an elite %d" % [c.stats.kill_xp(10), c.stats.kill_xp(10, 1), c.stats.kill_xp(10, 2)])
+	_say(c.stats.kill_xp(10, 1) > 5 * c.stats.kill_xp(10) and c.stats.kill_xp(10, 6) > 2 * c.stats.kill_xp(10), "experience for a plain one %d, a champion %d, an elite %d" % [c.stats.kill_xp(10), c.stats.kill_xp(10, 6), c.stats.kill_xp(10, 1)])
 
 	# slows
 	var p: Dictionary = c._rec(_id(29, "knight_brute_attk_slam"))

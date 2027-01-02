@@ -8,6 +8,7 @@ extends RefCounted
 
 var clock := 0.0
 var does := Callable()      # combat.gd: does(line, how many times over), for what is given at once
+var rng := RandomNumberGenerator.new()      # (combat.gd gives its own)
 var _own := {}         # "<power>:<sentence>" -> {until, stacks, marks, lines, by}
 var _by := [get_instance_id(), 0]   # this fight, and how many times all has ended: what a foe keeps of another is over
 var _spent := {}       # the same key -> resource spent towards the next time
@@ -16,7 +17,8 @@ var _worn := -1        # stats.worn_times as the hero's were counted
 
 ## `basic`: the blow or the skill (stats.power_use); `state`: stats.fight_state of the hero and `foe` (combat.gd's
 ## entry of an actor, which keeps what is on it under "felt").
-func happened(stats, event: String, basic := {}, state := {}, foe := {}) -> void:
+## `luck`: what the chance of each is multiplied by ("Lucky Hit": that of the skill); HYPOTHESIS: each power draws for itself.
+func happened(stats, event: String, basic := {}, state := {}, foe := {}, luck := 1.0) -> void:
 	if stats == null or stats.timed.is_empty():
 		return
 	var groups := {}
@@ -33,12 +35,14 @@ func happened(stats, event: String, basic := {}, state := {}, foe := {}) -> void
 		var on_foe: bool = first.get("on_foe", false)
 		if on_foe and (foe.is_empty() or foe.get("dead", false)):
 			continue
+		if first.has("chance") and rng.randf() >= float(first.chance) * luck:
+			continue
 		if on_foe and not foe.has("felt"):
 			foe["felt"] = {}
 		if first.get("now", false):
 			for l in groups[key]:
 				if does.is_valid():
-					does.call(l, 1)
+					does.call((l as Dictionary).merged({"by": int(basic.get("power", -1)), "foe": foe}), 1)
 			continue
 		if _start(foe.felt if on_foe else _own, key, groups[key], 1, basic, "power %d after a %s" % [int(first.id), event], on_foe):
 			changed = changed or not on_foe
@@ -74,9 +78,19 @@ func lay(foe: Dictionary, key: String, lines: Array, times := 1) -> void:
 	_start(foe.felt, key, lines, times, {}, key, true)
 
 
+## Whether any of the lines worn waits for a lucky hit.
+func lucky(stats) -> bool:
+	return stats.timed.any(func(l): return l.has("chance"))
+
+
 ## Whether lines begun under `key` still hold.
 func runs(key: String) -> bool:
 	return _own.has(key) and _lasts(_own[key])
+
+
+## s left of them, 0 when they do not run.
+func left(key: String) -> float:
+	return float(_own[key].until) - clock if runs(key) else 0.0
 
 
 func end(stats, key: String) -> void:

@@ -56,7 +56,6 @@ What each `Global…Data` is, is in `11_globals.md`. Here: which of its fields t
 | `nFloatingDamageTextFontSize` 25, `nFloatingBuffTextFontSize` 20, `flFloatingBuffTextScale` 1, `flFloatingDamageTextWorldBossBonusScale` 0 | sizes of words over a fighter: which words are "damage text" and which "buff text" is not told (the others: "The numbers over those struck") |
 | `snoStartingSubzones`, `snoStartingSubzoneCampaignSkip`, `snoFallbackTownSubzone`, `arFallbackTownPortalLevelAreas` | where the two expansions begin, where one who skips the campaign stands (Temis), where a portal to no town leads (Kyovashad): the play begins with the base campaign alone and has no town portal |
 | `arStartLocationNames` (2883) | names for the numbers other records give; those are looked up in the worlds' markers |
-| `snoMinionEffectGroup` | which rank is a minion is not told |
 | `flSacredAffixScalar…` 1.25, `flAncestralAffixScalar…` 1.5 | no record asks for them by name; the lines' formulas give a thing's numbers by its power |
 | `arGlyphChanceUpgradeEntries` | chances by how far the dungeon is above the glyph; glyphs grow by a rule of ours with no such dungeon |
 | `nTransmogSnapshotCosts` | places for kept looks: not in our wardrobe |

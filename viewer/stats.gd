@@ -13,6 +13,7 @@
 # NPCs taking no harm.
 extends RefCounted
 
+const Ranks = preload("res://viewer/ranks.gd")
 const DungeonAffixes = preload("res://viewer/dungeon_affixes.gd")
 const Rules = preload("res://viewer/rules.gd")
 const HitLooks = preload("res://viewer/hit_looks.gd")
@@ -25,7 +26,7 @@ const GameText = preload("res://viewer/game_text.gd")
 const ActorFields = preload("res://viewer/actor_fields.gd")
 const CollisionFlags = preload("res://viewer/collision_flags.gd")
 const GLOBALS := 1360
-var rank_looks := {}      # rank (1 champion, 2 elite, 3 super elite) -> {"group" its aura's effect group, "size" times its kind's}
+var rank_looks := {}      # rank (ranks.gd) -> {"group" its aura's effect group, "size" times its kind's}
 var retreat := {}         # how a monster gives up: {"radius" m from its place, "dungeon" the same in a dungeon, "world_boss" a world boss's, "speed" m/s home,
                           # "teleport" s till it is put there, "abandon" s it follows one out of its reach, "boss_abandon" a boss}
 var fight_numbers := {}   # {"radius" m (flCombatRadius), "over" s (flOutOfCombatTransitionTime), "slows" [light, medium, heavy], "hit_effect" the effect group on a hero struck,
@@ -44,7 +45,7 @@ static var _actors := {}    # actor SNO -> {npc, scalar, monster}; one for every
 static var _base := {}
 static var _lock := Mutex.new()
 const BASE := ["health_base", "damage_variance", "crit_damage", "foe_crit", "most_armor", "most_block", "most_attack_speed", "most_resistance", "most_less_wait",
-	"hit_gap", "evade_zone", "state_numbers", "_rows", "_xp", "paragon_xp", "retreat", "rank_looks", "fight_numbers", "lucky"]
+	"hit_gap", "evade_zone", "state_numbers", "_tiers", "_rows", "_xp", "paragon_xp", "retreat", "rank_looks", "fight_numbers", "lucky"]
 
 
 func _init(p_storage) -> void:
@@ -93,9 +94,11 @@ func _read_base() -> void:
 		var struck = of.get("snoLocalPlayerHitEffect")
 		fight_numbers = {"radius": float(of.get("flCombatRadius", 0.0)), "over": float(of.get("flOutOfCombatTransitionTime", 0.0)),
 			"slows": ["flLight", "flMedium", "flHeavy"].map(func(k): return float(slows.get(k, 0.0))), "hit_effect": int(struck.get("sno", -1)) if struck is Dictionary else -1,
-			"rank_xp": {1: float(of.get("flChampionMonsterXPScalar", 1.0)), 2: float(of.get("flEliteMonsterXPScalar", 1.0)), 3: float(of.get("flSuperEliteMonsterXPScalar", 1.0))}}
-		for k in [[1, "snoChampionEffectGroup", "flChampionMonsterSizeScalar"], [2, "snoEliteEffectGroup", "flEliteMonsterSizeScalar"],
-				[3, "snoEliteEffectGroup", "flSuperEliteMonsterSizeScalar"]]:      # (3 has no group of its own there: the elite's, a HYPOTHESIS)
+			"rank_xp": {Ranks.CHAMPION: float(of.get("flChampionMonsterXPScalar", 1.0)), Ranks.ELITE: float(of.get("flEliteMonsterXPScalar", 1.0)),
+				Ranks.UNIQUE: float(of.get("flEliteMonsterXPScalar", 1.0)), Ranks.SUPER_ELITE: float(of.get("flSuperEliteMonsterXPScalar", 1.0)), Ranks.MINION: float(of.get("flMinionMonsterXPScalar", 1.0))}}
+		for k in [[Ranks.CHAMPION, "snoChampionEffectGroup", "flChampionMonsterSizeScalar"], [Ranks.ELITE, "snoEliteEffectGroup", "flEliteMonsterSizeScalar"],
+				[Ranks.UNIQUE, "snoEliteEffectGroup", "flEliteMonsterSizeScalar"], [Ranks.MINION, "snoMinionEffectGroup", ""],
+				[Ranks.SUPER_ELITE, "snoEliteEffectGroup", "flSuperEliteMonsterSizeScalar"]]:      # (HYPOTHESIS: a unique elite as an elite; a super elite has no aura of its own there: the elite's)
 			var aura = of.get(k[1])
 			rank_looks[k[0]] = {"group": int(aura.get("sno", 0)) if aura is Dictionary else 0, "size": float(of.get(k[2], 1.0))}
 		Controls.take_globals(of)
@@ -111,6 +114,11 @@ func _read_base() -> void:
 		for r in x.ptData[0].get("tEntries", []):
 			_xp.append(int(r.get("nDeltaXP", 0)) if r is Dictionary else 0)
 	paragon_xp = Paragon.read_experience(storage)
+	var d = JSON.parse_string(storage.record_json(DIFFICULTIES))
+	if d is Dictionary and d.get("ptData") is Array and not (d.ptData as Array).is_empty():
+		for r in d.ptData[0].get("tEntries", []):
+			_tiers[int(r.get("nTier", 0))] = {"life": float(r.get("flMonsterHPScalar", 1.0)), "blow": float(r.get("flMonsterDamageScalar", 1.0))}
+	Ranks.read(storage)
 	print("stats: base life %s, %d levels" % [health_base, _rows.size()])
 
 
@@ -122,7 +130,7 @@ func _read_base() -> void:
 #       353, 6353, 9353 ...; HYPOTHESIS: it scales what a level needs, not what a kill gives).
 # Ours: what a kill gives. No experience stands on a monster's record, its family or the
 # globals (only the rarities' scalars: flEliteMonsterXPScalar 6, flSuperEliteMonsterXPScalar 5, flChampionMonsterXPScalar 3,
-# by which a plain one's is multiplied; flMinionMonsterXPScalar 2 is not applied, no record says which rank a minion has), and the award is
+# by which a plain one's is multiplied; flMinionMonsterXPScalar 2, by ranks.gd), and the award is
 # the server's; so a plain monster of the hero's level gives the KILLS_FOR_LEVEL-th part of what
 # that level needs. Quests name no experience either (their tFirstTimeReward.snoTrackedReward is
 # empty in the prologue), so they give none here.
@@ -298,8 +306,7 @@ static func own_share(v: float, none: float) -> float:
 	return 0.0 if v <= 0.0 or absf(v - none) < 0.005 else v
 
 
-const RANK_ELITE := 2
-const RANK_BOSS := 4
+const RANK_BOSS := Ranks.BOSS
 
 # Times a plain foe's life or blow: the record's own; else by his rank (OURS: rules fight.boss_life, fight.elite_life);
 # else by the role his family gives him.
@@ -313,12 +320,12 @@ func _of_role(actor: int, what: String, rank := 0, level := 0) -> float:
 	if what == "life" and rank > 0:
 		if rank == RANK_BOSS:
 			return Rules.num("fight.boss_life", 30.0)
-		# LevelScaling.flMonsterRarityHPScalar[rank] at that level: 1, 2 and 5 have 5 lives at level 1, 14 from level 15 on,
-		# 6 and 7 3 to 6.7, 3 one; 0 (0 and the boss) is no number
+		# LevelScaling.flMonsterRarityHPScalar[rank] at that level: the elites (1, 2, 5) have 5 lives at level 1, 14 from level 15 on,
+		# champions and minions (6, 7) 3 to 6.7, 3 one; 0 (0 and the boss) is no number
 		var by: Array = _rows.get(level, {}).get("flMonsterRarityHPScalar", []) if Rules.flag("fight.rank_life", true) else []
 		if rank < by.size() and float(by[rank]) > 0.0:
 			return float(by[rank])
-		if rank == RANK_ELITE:
+		if Ranks.is_elite(rank):
 			return Rules.num("fight.elite_life", 4.75)
 	var role := int(e.get("role", 0))
 	if role & ROLE_SWARM:
@@ -330,7 +337,7 @@ func _of_role(actor: int, what: String, rank := 0, level := 0) -> float:
 
 ## What part of a plain foe's blow this one's is (its role).
 func blow_share(actor: int) -> float:
-	return _of_role(actor, "blow")
+	return _of_role(actor, "blow") * of_tier("blow")
 
 
 ## What the actor's record says (_actor); with "unread" while it is not known: not to be kept then.
@@ -368,13 +375,21 @@ static func monster_level(hero_level: int) -> int:
 	return world_level if world_level > 0 and Rules.flag("world.monster_level", true) else hero_level
 
 
+# The difficulty's own times a monster's "life" or "blow": DifficultyTiers (1973217) flMonsterHPScalar, flMonsterDamageScalar of the tier
+# fight.difficulty_tier (OURS which one: the game here has no choice of it yet; the first has 1 and 1).
+const DIFFICULTIES := 1973217
+var _tiers := {}
+func of_tier(what: String) -> float:
+	return float((_tiers.get(Rules.whole("fight.difficulty_tier", 1), {}) as Dictionary).get(what, 1.0))
+
+
 func actor_life(actor: int, level: int, rank := 0) -> float:
 	var e := _actor(actor)
 	if not e.monster:
 		return -1.0
 	if e.npc or (e.monster and not e.foe):
 		return 0.0
-	return health_base * float(_rows.get(level, {}).get("flMonsterHPScalar", 1.0)) * _of_role(actor, "life", rank, level)
+	return health_base * float(_rows.get(level, {}).get("flMonsterHPScalar", 1.0)) * _of_role(actor, "life", rank, level) * of_tier("life")
 
 
 # His rank by his own record; 0: none, or not read yet.
@@ -511,6 +526,7 @@ func wear(things: Array, own := {}, class_sno := -1, level := 0, weapon := 0) ->
 	var lines := PowerLines.worn(PowerLines.lines(storage), things) if counts and not things.is_empty() and Rules.flag("fight.powers_count", true) else []
 	told = lines.filter(func(l): return not l.has("on"))
 	timed = lines.filter(func(l): return l.has("on")) if Rules.flag("fight.timed_powers", true) else []
+	_rates = lines.any(func(l): return l.what == "rate")
 	worn_times += 1
 	given = gather(things if told.is_empty() else things + [PowerLines.plain(told)]) if counts else {}
 	rank_key = _rank_key()
@@ -756,10 +772,14 @@ func damage_factor(basic: Dictionary, level: int, state := {}) -> float:
 		k *= HeroEffects.pet_damage(self, basic.by_pet)
 	for unit in armies:      # "You deal n bonus damage while you have at least one Skeletal Warrior alive"
 		plain += _gives("NecroArmy_Damage_Bonus_With_Active_Pet_Type", int(unit))
+	var held := HeroStates.damage(self, state)
+	plain += held[0]
+	k *= held[1]
 	return maxf(0.0, (1.0 + plain + by_points + by_powers[0]) * k * by_powers[1])
 
 
 const HeroEffects = preload("res://viewer/hero_effects.gd")
+const HeroStates = preload("res://viewer/hero_states.gd")
 static var armies := []      # the units of a necromancer's army who are out (summons.gd): 0 warriors, 1 mages, 2 the golem
 
 
@@ -810,7 +830,7 @@ func let_through(level: int, damage_type := 0, state := {}) -> float:
 		return 1.0
 	var a := armor_share(level)
 	var r := resistance_share(level, damage_type)
-	var more: float = _told_gives("reduction", {}, state, damage_type)[1]
+	var more: float = _told_gives("reduction", {}, state, damage_type)[1] * HeroStates.softens(self, state)
 	for l in [["Damage_Reduction_From_Near", "near"], ["Damage_Reduction_From_Far", "far"], ["Damage_Percent_Reduction_From_Elites", "elite"],
 			["Damage_Reduction_At_Low_Health", "own_low"], ["Damage_Reduction_At_High_Health", "own_high"]] + LAID_REDUCTION:
 		if _is(state, l[1]):
@@ -821,17 +841,18 @@ func let_through(level: int, damage_type := 0, state := {}) -> float:
 	return (1.0 - a) * (1.0 - r) * clampf(1.0 - _gives("Damage_Reduction"), 0.0, 1.0) * more
 
 
-func armor_share(level: int) -> float:
+## `part`: of his armour (one he called has a part of it, hero_effects.gd pet_through).
+func armor_share(level: int, part := 1.0) -> float:
 	var row: Dictionary = _rows.get(level, {})
 	var more := 1.0      # HYPOTHESIS: a factor of the whole
 	for unit in armies:
 		more += _gives("NecroArmy_Armor_Percent_Bonus_With_Active_Pet_Type", int(unit))
-	return _taken(_number("Armor_Total", level) * more, float(row.get("nArmorDampingFactor", 0)), float(row.get("flArmorDamageReductionScalar", 0.0)), most_armor)
+	return _taken(_number("Armor_Total", level) * more * part, float(row.get("nArmorDampingFactor", 0)), float(row.get("flArmorDamageReductionScalar", 0.0)), most_armor)
 
 
-func resistance_share(level: int, damage_type: int) -> float:
+func resistance_share(level: int, damage_type: int, part := 1.0) -> float:
 	var row: Dictionary = _rows.get(level, {})
-	return _taken(_number("Resistance_Total", level, damage_type), float(row.get("nResistanceDampingFactor", 0)), float(row.get("flResistanceDamageReductionScalar", 0.0)), most_resistance)
+	return _taken(_number("Resistance_Total", level, damage_type) * part, float(row.get("nResistanceDampingFactor", 0)), float(row.get("flResistanceDamageReductionScalar", 0.0)), most_resistance)
 
 
 static func _taken(have: float, damping: float, scalar: float, most: float) -> float:
@@ -942,20 +963,15 @@ func _tag_gives(name: String, basic: Dictionary) -> float:
 # ---- what a line may ask of the two in a fight ------------------------------------------------
 # {near, elite, low, high: the foe; own_low, own_high: the hero}, for the "..._To_Near", "..._Vs_Elites",
 # "..._To_Low_Health" lines (the game's words for them: close, elites, injured, healthy).
-# HYPOTHESIS: elite from fight.elite_from of eOverriddenMonsterRarity, whose order is that of the globals'
-#   scalars (normal, champion, elite, super elite, boss, world boss, minion: 4 stands on the prologue's
-#   miniboss); a boss counts as an elite (AttributeDescriptions Necro_BloodSurge_ExtraDrainsvsBoss says "Elites").
+# Which ranks are elites a record says (ranks.gd); that a boss counts as one is a HYPOTHESIS.
 # The string list PowerKeywords (227393) says the two of life: POWER_KEYWORD_HEALTHY "more than 80%",
 #   POWER_KEYWORD_INJURED "less than 35%"; the numbers stand in no field read, so the rules carry them.
 # OURS: how near "close" is (fight.near_range): no record or text read says it.
-# NOT COUNTED, the game here has no such state: vulnerable, crowd controlled, damage over time, fortified,
-#   barrier, overpower, cursed or trapped, shapeshifted, berserking; nor the bonuses that last some seconds
-#   (after a dodge, an elite's kill, a weapon's change), lucky hits, a summon's lines.
-const RARITY_MINION := 6
+# What a form, a power he is under, a trap or a curse add: hero_states.gd. The states laid on a foe: states.gd.
 func fight_state(gap: float, rarity: int, foe_life: float, own_life: float) -> Dictionary:
 	var low := Rules.num("fight.low_health", 0.35)
 	var high := Rules.num("fight.high_health", 0.8)
-	return {"near": gap <= Rules.num("fight.near_range", 4.0), "elite": rarity >= Rules.whole("fight.elite_from", 1) and rarity != RARITY_MINION,
+	return {"near": gap <= Rules.num("fight.near_range", 4.0), "elite": Ranks.counts_as_elite(rarity),
 		"low": foe_life >= 0.0 and foe_life < low, "high": foe_life > high, "own_low": own_life >= 0.0 and own_life < low, "own_high": own_life > high}
 
 
@@ -1016,9 +1032,13 @@ func run_lines(lines: Array) -> void:
 	running_given = gather([PowerLines.plain(lines)]) if not lines.is_empty() else {}
 
 
-static func _fits(l: Dictionary, basic: Dictionary, state: Dictionary, damage_type: int) -> bool:
+# What holds of the hero himself now (hero_states.gd now): "own_fortified", "own_berserk", "own_shapeshifted", "own_form:<n>", and "stack:<keyword>": how many.
+var own_now := {}
+
+
+func _fits(l: Dictionary, basic: Dictionary, state: Dictionary, damage_type: int) -> bool:
 	for w in l.get("when", []):
-		if not Array(String(w).split("|")).any(func(one): return _is(state, one)):
+		if not Array(String(w).split("|")).any(func(one): return _is(state, one) or own_now.has(one)):
 			return false
 	var has: Array = basic.get("tags", [])
 	if l.has("tags") and not (l.tags as Array).any(func(t): return has.has(t)):
@@ -1041,13 +1061,38 @@ func _told_gives(what: String, basic: Dictionary, state: Dictionary, damage_type
 	for l in told + running + state.get("felt", []):
 		if l.what != what or not _fits(l, basic, state, damage_type):
 			continue
+		var v := float(l.v) * (float(own_now.get("stack:" + String(l.per_stack), 0)) if l.has("per_stack") else 1.0)
 		if what in ["reduction", "cost", "cooldown"]:
-			k *= clampf(1.0 - float(l.v), 0.0, 1.0)
+			k *= clampf(1.0 - v, 0.0, 1.0)
 		elif l.get("times", false):
-			k *= 1.0 + float(l.v)
+			k *= 1.0 + v
 		else:
-			sum += float(l.v)
+			sum += v
 	return [sum, k]
+
+
+static var _rates := false
+## How fast the cooldown of `use` runs: "Defensive Skills gain 40% increased Cooldown Reduction Rate ..., split amongst each equipped Defensive
+## Skill". `bar`: the skills equipped.
+func cooldown_rate(use: Dictionary, bar: Array) -> float:
+	var sum := 1.0
+	for l in told if _rates else []:
+		if l.what == "rate" and _fits(l, use, {}, int(use.get("damage_type", 0))):
+			sum += float(l.v) / (maxi(1, bar.filter(func(u): return u is Dictionary and _fits(l, u, {}, int(u.get("damage_type", 0)))).size()) if l.get("split", false) else 1)
+	return maxf(0.0, sum)
+
+
+## How many times as long what the skill does lasts: the lines "+n% <skill> Duration" and "<tag> Duration", and the powers' "longer".
+func lasts_longer(use: Dictionary) -> float:
+	var by_powers := _told_gives("longer", use, {}, int(use.get("damage_type", 0)))
+	return maxf(0.0, 1.0 + _tag_gives("Per_Skill_Tag_Buff_Duration_Bonus_Percent", use) + (_gives("Power_Duration_Bonus_Pct", int(use.power)) if int(use.get("power", -1)) > 0 else 0.0) + by_powers[0]) * by_powers[1]
+
+
+## A Deadly Strike, by the keyword's own text: "deal [100+100*Global_DeadlyStrikeDamage]x% increased damage. Critical Strikes cannot Deadly
+## Strike." What a blow that is no critical one is multiplied by, by the draw `roll` (0..1): 1 for none.
+func deadly_factor(basic: Dictionary, state: Dictionary, roll: float) -> float:
+	var by_powers := _told_gives("deadly", basic, state, int(basic.get("damage_type", 0)))
+	return 2.0 + _gives("Global_DeadlyStrikeDamage") if roll < (_gives("Global_DeadlyStrikeChance") + by_powers[0]) * by_powers[1] else 1.0
 
 
 # ---- attack speed ------------------------------------------------------------------------------
@@ -1466,10 +1511,26 @@ static func _gbid(v) -> int:
 	return -1 if n == 0xFFFFFFFF else n
 
 
+# The kinds of companions over whom the game shows a bar of life: the rows of PetTypes with bHasMinionHealthBar.
+static var _pets_with_life = null
+func _with_life() -> Dictionary:
+	if _pets_with_life == null:
+		var got := {}
+		for e in storage.toc_entries(20):
+			if String(e.name) == "PetTypes":
+				var r = JSON.parse_string(storage.record_json(int(e.id)))
+				for t in (r.get("ptData", []) if r is Dictionary else []):
+					for row in t.get("tEntries", []):
+						if int(row.get("bHasMinionHealthBar", 0)) != 0:
+							got[GameText.token_hash(String(row.tHeader.szName)) & 0xFFFFFFFF] = true
+		_pets_with_life = got
+	return _pets_with_life
+
+
 # What kind of companion it calls: {"type": PetType's gbid (arPetSpawns[].gbidType, of the power or of its linked passive one), "unit": its
 # place in the class's army (tNecroData.arNecroArmyUnitTypes[], known by gbidPetType)}, -1 for none.
 func _pet_of(p: Dictionary, of_class: Dictionary) -> Dictionary:
-	var out := {"type": -1, "unit": -1}
+	var out := {"type": -1, "unit": -1, "bar": false}
 	var spawns: Array = p.get("arPetSpawns", [])
 	for l in p.get("arLinkedPassivePowers", []) if spawns.is_empty() else []:
 		var linked = power_record(int(l.get("sno", -1))) if l is Dictionary else null
@@ -1479,6 +1540,7 @@ func _pet_of(p: Dictionary, of_class: Dictionary) -> Dictionary:
 		if s is Dictionary and s.get("gbidType") != null:
 			out.type = _gbid(s.gbidType)
 			break
+	out.bar = _with_life().has(out.type)
 	var army = of_class.get("tNecroData")
 	var units: Array = army.get("arNecroArmyUnitTypes", []) if army is Dictionary and out.type != -1 else []
 	for i in units.size():

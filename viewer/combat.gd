@@ -57,6 +57,7 @@ const PlacesAround = preload("res://viewer/places_around.gd")
 const Reach = preload("res://viewer/reach.gd")
 const BossCamera = preload("res://viewer/boss_camera.gd")
 const Stagger = preload("res://viewer/stagger.gd")
+const HeroStates = preload("res://viewer/hero_states.gd")
 const HeroEffects = preload("res://viewer/hero_effects.gd")      # lucky hits, thorns, healing, the speed of boots
 const HeroMoves = preload("res://viewer/hero_moves.gd")
 const SkillRemaps = preload("res://viewer/skill_remaps.gd")
@@ -73,6 +74,7 @@ var on_hero := {}                 # the states laid on the hero (states.gd)
 var _withstands := 0              # the kinds of control that do not take hold of him during the skill he uses (its arCCInfo)
 var _free := 0.0                  # s in which no control takes hold of him ("Unstoppable")
 const HeroGuard = preload("res://viewer/hero_guard.gd")
+var forms := HeroStates.new()     # the form he is in, and the speed after a skill or an evade
 var guard := HeroGuard.new()      # what his skills give him while it lasts
 const PowerLines = preload("res://viewer/power_lines.gd")
 const Summons = preload("res://viewer/summons.gd")
@@ -1564,6 +1566,7 @@ func attach(p_ambient, p_hero) -> void:
 	_revive_at = hero.position if hero != null and "position" in hero else Vector3.ZERO
 	_hero_down = -1.0
 	powers.does = _does
+	powers.rng = rng
 	powers.clear(stats)   # another world: nothing that ran in the last one
 	guard.clear()
 	PlacesAround.clear()
@@ -1604,6 +1607,8 @@ func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 		damage *= stats.crit_factor(basic, state)
 		print("combat: a critical blow, x%.2f: %.1f" % [stats.crit_factor(basic, state), damage])
 		_tell("crit", basic, state, a)
+	else:
+		damage *= _deadly(basic, state)
 	struck(a)
 	# the blow's kind of damage picks the death (ambient.gd hurt), the hero's place its push
 	var from: Vector3 = (hero as Node3D).position if hero is Node3D else Vector3.INF
@@ -1641,10 +1646,19 @@ func lands(a: Dictionary, use: Dictionary, share: Dictionary, from: Vector3, tim
 	how["crit"] = not share.has("dot") and damage > 0.0 and rng.randf() < float(stats.crit_chance(how, state))
 	if how.crit:
 		damage *= stats.crit_factor(how, state)
+	elif damage > 0.0 and not share.has("dot"):
+		damage *= _deadly(how, state)
 	damage = deals(a, how, damage, from, by, not share.has("dot"))
 	if damage > 0.0 and not share.has("dot"):
 		HeroEffects.hit(self, a, how, how.crit, times)
 	return damage
+
+
+func _deadly(use: Dictionary, state: Dictionary) -> float:
+	var k: float = stats.deadly_factor(use, state, rng.randf())
+	if k != 1.0:
+		print("combat: a deadly strike, x%.2f" % k)
+	return k
 
 
 ## The item type of the weapon the hero strikes with (items.gd), 0 for none.
@@ -1727,7 +1741,9 @@ func _lay_on(a: Dictionary, basic: Dictionary, level: int, state: Dictionary) ->
 			_every[key] = 0
 		if l.has("chance") and rng.randf() >= float(l.chance):
 			continue
-		if l.has("dot"):
+		if l.has("impair"):
+			HeroStates.weaken(self, a, "impair:%d" % int(basic.get("power", 0)), float(l.impair), float(l.seconds))
+		elif l.has("dot"):
 			var each: float = stats.dot_damage(l, basic, level, state)
 			States.burn(a, "%d:%d" % [int(basic.get("power", 0)), int(l.dot)], each, float(l.seconds), int(l.damage_type), int(l.stacks), basic.merged({"damage_type": int(l.damage_type)}, true))
 			print("combat: %s lays %.1f a second for %.1f s on %d (damage type %d)" % [String(basic.get("name", "")), each, float(l.seconds), int(a.get("actor", -1)), int(l.damage_type)])
@@ -1739,7 +1755,7 @@ func _lay_on(a: Dictionary, basic: Dictionary, level: int, state: Dictionary) ->
 				_tell("vulnerable", basic, state, a)
 		else:
 			var kind := int(l.cc)
-			var seconds := float(l.get("seconds", 0.0)) if kind != States.CHILL else float(numbers.chill_seconds)
+			var seconds := (float(l.get("seconds", 0.0)) if kind != States.CHILL else float(numbers.chill_seconds)) * HeroStates.longer(state)
 			var v := float(l.get("v", 0.0)) * (1.0 + stats._gives("Chill_Bonus_Percent") if kind == States.CHILL else 1.0)
 			if Stagger.can(of):      # a boss: it fills the bar of his stagger and does not take hold
 				var on := Stagger.is_on(a)
@@ -1747,7 +1763,7 @@ func _lay_on(a: Dictionary, basic: Dictionary, level: int, state: Dictionary) ->
 				if not on:
 					_tell("control", basic.merged({"cc": kind}, true), state, a)
 				continue
-			var mine: Dictionary = numbers.merged({"freeze_seconds": stats.state_seconds(States.FREEZE, basic, float(numbers.freeze_seconds))}, true)
+			var mine: Dictionary = numbers.merged({"freeze_seconds": stats.state_seconds(States.FREEZE, basic, float(numbers.freeze_seconds)) * HeroStates.longer(state)}, true)
 			for got in States.lay(a, kind, stats.state_seconds(kind, basic, seconds), v, immune, mine):
 				print("combat: %d is %s for %.1f s" % [int(a.get("actor", -1)), States.NAMES[got], float(a.states.kinds[got].left) if a.states.kinds.has(got) else 0.0])
 				_tell("control", basic.merged({"cc": got}, true), state, a)
@@ -2004,6 +2020,8 @@ func used(use: Dictionary) -> void:
 	if not gone.is_empty():
 		print("combat: %s frees the hero: %s" % [String(use.get("name", "")), ", ".join(gone.map(func(k): return String(States.NAMES.get(k, str(k)))))])
 		_bind_hero()
+	forms.used(self, use)
+	use["longer"] = stats.lasts_longer(use)      # (what the skill does lasts that much longer: hero_guard.gd, summons.gd, skill_stacks.gd, skill_zones.gd)
 	guard.begin(self, use)
 	summons.used(self, use)
 	stacks.used(self, use)
@@ -2024,6 +2042,8 @@ static func godmode() -> int:
 func _tell(event: String, basic := {}, state := {}, a := {}) -> void:
 	if event == "kill" and not basic.get("by_mercenary", false):
 		HeroEffects.kill(self, state.get("elite", false))
+	if event == "dodge":
+		forms.dodged(self)
 	powers.happened(stats, event, basic, state, a)
 	stacks.event(self, event, basic)
 	runes.happened(self, event, basic, state)
@@ -2044,6 +2064,18 @@ func _does(l: Dictionary, times: float) -> void:
 		hero.give_resource(float(l.v) * times * (float(hero.resource_max) if l.get("share", false) else 1.0))
 	elif l.what == "hurry":
 		hero.hurry(float(l.v) * times, l)
+	elif l.what == "reset":      # "each other Companion Skill has a 40% chance to reset its Cooldown"; HYPOTHESIS: one with charges has them all
+		for u in hero.skills:
+			if u is Dictionary and int(u.get("power", -1)) != int(l.get("by", -1)) and stats._fits({"tags": l.tags} if l.has("tags") else {"powers": l.get("powers", [])}, u, {}, 0) and rng.randf() < float(l.v) * times:
+				hero.hurry(1e6, {"powers": [int(u.power)]})
+	elif l.what == "stack":
+		stacks.gain(self, String(l.of), roundi(float(l.v) * times))
+	elif l.what == "berserk":
+		HeroStates.berserk(self, float(l.v) * times)
+	elif l.what == "heal" and "life_max" in hero:
+		HeroEffects.heal(stats, hero, float(l.v) * times * float(hero.life_max))
+	elif l.what == "lay" and not (l.get("foe", {}) as Dictionary).is_empty() and not l.foe.get("dead", false) and ambient.life_of(l.foe) > 0.0:
+		_lay_on(l.foe, {"power": int(l.get("id", -1)), "tags": [], "lays": [{"vulnerable": true, "seconds": float(l.v)} if l.get("vulnerable", false) else {"cc": int(l.kind), "seconds": float(l.v)}]}, int(hero.level), state_with(l.foe))
 	print("combat: at once: %s %.2f x%.2f; resource %.1f of %.0f, waits %s" % [l.what, float(l.v), times, float(hero.resource), float(hero.resource_max), hero.skill_waits])
 
 
@@ -2158,6 +2190,7 @@ func state_with(a: Dictionary) -> Dictionary:
 		own = float(hero.get("life")) / float(hero.get("life_max"))
 	var state: Dictionary = stats.fight_state(gap, int(a.get("rank", monster(int(a.get("actor", -1))).get("rarity", 0))), float(a.get("life", 0.0)) / whole if whole > 0.0 else -1.0, own)
 	state["felt"] = powers.felt(a)
+	forms.into(self, state, a)
 	state.merge(States.of(a))
 	state.merge(Stagger.of(a))
 	if States.of(on_hero).has("cc"):
@@ -2394,6 +2427,7 @@ func tick(dt: float) -> void:
 	_calm += dt
 	powers.tick(stats, dt)
 	guard.tick(self, dt)
+	forms.tick(self)
 	summons.tick(self, dt)
 	if mercenaries != null:
 		mercenaries.tick(self, dt)

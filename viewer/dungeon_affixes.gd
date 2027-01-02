@@ -18,12 +18,13 @@
 #       and 4 the three kinds of minor ones (their names and families agree);
 #   the description is the rule, as in power_lines.gd: of a power only its bare numbers are in the records. A sentence is
 #       understood whole or not at all (`does` is empty then, and `untold` lists the affix);
-#   "elite" is from rules fight.elite_from on; an affix whose condition does not hold gives way to its snoReplacementAffix.
+#   "elite" is what ranks.gd counts as one; an affix whose condition does not hold gives way to its snoReplacementAffix.
 # NOT DONE: events (volcanoes, shades, monoliths, shrines, chests), the affixes of elites, stacks after a blow, reflected
 #   harm, damage dealt anew as another kind. They are named in the window all the same.
 # The English texts are read once for a version of the game (power_lines.gd does so too): user://index/<version>/.
 extends RefCounted
 
+const Ranks = preload("res://viewer/ranks.gd")
 const AttributeTable = preload("res://viewer/attribute_table.gd")
 const Rules = preload("res://viewer/rules.gd")
 
@@ -343,7 +344,7 @@ static func put(d: Dictionary, ids: Array) -> void:
 static func _sum(what: String, rank := 0, element := -1, dot := false) -> float:
 	var v := 0.0
 	for e in now.get(what, []):
-		if (bool(e.get("elite", false)) and rank < Rules.whole("fight.elite_from", 1)) or (bool(e.get("not_boss", false)) and rank == BOSS):
+		if (bool(e.get("elite", false)) and not Ranks.counts_as_elite(rank)) or (bool(e.get("not_boss", false)) and rank == BOSS):
 			continue
 		if e.has("element") and (int(e.element) != element or bool(e.get("dot", false)) and not dot):
 			continue

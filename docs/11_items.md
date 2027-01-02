@@ -336,13 +336,14 @@ From the data alone, only 1174 = `Affix_Value_1` and 1175 = `Affix_Value_2` pair
 - Chances of life and resource are `GlobalData.flProcHitpointsOnHitChance` and `flProcResourceOnHitChance` (0.15). The 2 seconds of a control and the 40% of flat damage stand only in the lines' texts (list 4080) and are read from there. A chill is `flChillProcAmount` (34).
 - A blow of summoned ones counts, a mercenary's does not. HYPOTHESIS: damage over time is no lucky hit; flat damage is dealt as told.
 - OURS: a lucky slow is the globals' medium one (`fight.lucky_slow`), for no record says which.
-- Not done: knocking back, berserking.
+- Berserking by a lucky hit, and "a Random Crowd Control Effect" (2 seconds, from the line's text). Knocking back (`On_Hit_Knockback_Proc_Chance`) too, but no affix of the game carries that line; the distance is a mercenary's push (OURS).
+- The lucky hits of powers ("Lucky Hit: ... up to a n% chance to ...") are read from their sentences: `11_powers.md` "What a sentence gives".
 
 **Thorns.** `Thorns_Flat_Total`, more while Fortify is no less than his life, times what the core number gives skills. One whose direct blow meets the hero takes them; a dodged blow and one on an immune hero wake none. HYPOTHESIS: they are physical and never critical.
 
 **Life.** `Bonus_Healing_Received_Percent` counts for all that heals the hero: potions, wells, powers, Fortify (HYPOTHESIS), life on hits and kills and each second. Potions have `Potion_Bonus_Heal_Percent` besides. What a point of Willpower adds is a formula of the attribute table whose number is in no file: OURS, 0 (`fight.core_healing_per_point`).
 
-**Summoned ones.** The kind is `PowerDefinition.arPetSpawns[].gbidType`; the necromancer's army has its three in `PlayerClassDefinition.tNecroData.arNecroArmyUnitTypes[]` (0 warriors, 1 mages, 2 the golem, by their place). Counted: their damage, how often they strike, how fast they go, and what the hero gains while one of the army is out (damage; armour, HYPOTHESIS: a factor of the whole). Their life, armour, resistances and thorns are not: nothing hurts them here.
+**Summoned ones.** The kind is `PowerDefinition.arPetSpawns[].gbidType`; the necromancer's army has its three in `PlayerClassDefinition.tNecroData.arNecroArmyUnitTypes[]` (0 warriors, 1 mages, 2 the golem, by their place). Counted: their damage, how often they strike, how fast they go, and what the hero gains while one of the army is out (damage; armour, HYPOTHESIS: a factor of the whole). Their life, armour, resistances and thorns count for those who can be hurt (`11_powers.md` "Whom a skill calls").
 
 **Speed.** `Movement_Bonus_Run_Speed`, and for a time after an elite's or any kill and a potion. The attribute table caps it (`Movement_Scalar_Cap`), with no number in any record read: OURS, twice the plain speed (`hero.speed_most`).
 

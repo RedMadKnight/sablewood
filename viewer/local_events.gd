@@ -22,6 +22,7 @@ extends "res://viewer/quests_beside.gd"
 #   the event's own spawners, with the rank the step names.
 # An event is not in the save, only which places had theirs: left or saved in its midst, it begins anew.
 
+const Ranks = preload("res://viewer/ranks.gd")
 const Gates = preload("res://viewer/world_gates.gd")
 const Fight = preload("res://viewer/combat.gd")
 const Devices = preload("res://viewer/devices.gd")
@@ -679,8 +680,8 @@ class Event extends Side:
 			var who := -1
 			var most := -1
 			for a in _living():
-				if int(a.get("rank", 0)) > most:
-					most = int(a.get("rank", 0))
+				if Ranks.height(int(a.get("rank", 0))) > most:
+					most = Ranks.height(int(a.get("rank", 0)))
 					who = int(a.actor)
 			if who > 0 and not _named.has(who) and not Game.busy:
 				_named[who] = GameText.plain(String(storage.text(who, "Name")))

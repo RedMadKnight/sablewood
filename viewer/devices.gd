@@ -35,6 +35,7 @@ signal refused(a: Dictionary, why: String, text: String)
 signal buffs_changed
 signal waypoint_found(level_area: int)
 
+const Ranks = preload("res://viewer/ranks.gd")
 const Rules = preload("res://viewer/rules.gd")
 const HeroEffects = preload("res://viewer/hero_effects.gd")
 const Globals = preload("res://viewer/globals.gd")
@@ -691,7 +692,7 @@ static func goods(p_items, rank: int, level: int, p_class: int, seed: int) -> Di
 	var many := Rules.num("devices.items_%d" % rank, [0.15, 1.5, 3.0][rank])
 	var n := int(many) + (1 if r.randf() < many - int(many) else 0)
 	for i in n if p_items != null else 0:
-		var thing: Dictionary = p_items.drop(level, {"rarity": rank}, p_class, int(r.randi() & 0x7fffffff))
+		var thing: Dictionary = p_items.drop(level, {"rarity": [Ranks.PLAIN, Ranks.CHAMPION, Ranks.ELITE][rank]}, p_class, int(r.randi() & 0x7fffffff))
 		if not thing.is_empty():
 			Gems.give_sockets(p_items, thing, r)
 			out.items.append(thing)

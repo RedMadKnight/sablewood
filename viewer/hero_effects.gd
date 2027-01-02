@@ -19,8 +19,11 @@
 #   is told, no line makes more of it; thorns are of the physical kind, no critical blow, and a dodged blow wakes none; speed after a
 #   kill adds to the speed of boots.
 # OURS: which of the globals' three slows (tSlowAmountSettings: light, medium, heavy) a lucky one is (fight.lucky_slow), for no record tells; fight.lucky_hits, fight.thorns, fight.life_lines put them off.
-# NOT COUNTED: a lucky hit that knocks back or makes one berserk (neither is here), what a class's own line gives while a form or a skill
-#   of its lasts.
+# HYPOTHESIS: a lucky hit "to Knockback" throws the foe as a mercenary's push does (mercenaries.gd _shove, its distance OURS: no record tells it).
+# What a class's own line gives while a form or a skill of its lasts: hero_states.gd.
+# Those he called (pet_...): which lines there are and what they say is the game's. HYPOTHESIS: one has the part fight.summon_inherits of the
+#   hero's life, armour and resistances, 0.3, the one number of this kind in the records: Necromancer_Golem_Passive SF_8, "0.3*SF_7", where SF_7 is the mean
+#   of the hero's resistances; "Summons Inherit +n% of Your Stats" adds to it. Of his thorns only what the lines say.
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
@@ -125,10 +128,14 @@ static func effects(stats, type: int, crit := false) -> Array:
 		if p > 0.0:
 			out.append({"what": "lay", "chance": p, "lay": {"cc": k, "seconds": float(said(stats.storage, "On_Crit_CC_Proc_Chance").get("plain", 0.0))}})
 	for e in out:
-		if int(e.lay.cc) == States.CHILL:
-			e.lay["v"] = float(stats.lucky.chill)
-		elif int(e.lay.cc) == States.SLOW:
-			e.lay["v"] = (stats.fight_numbers.slows as Array)[clampi(Rules.whole("fight.lucky_slow", 1), 0, 2)]
+		_how_much(stats, e.lay)
+	if stats._gives("Generic_LuckyHit_CC_Any") > 0.0:
+		out.append({"what": "any", "chance": stats._gives("Generic_LuckyHit_CC_Any"), "seconds": float(said(stats.storage, "Generic_LuckyHit_CC_Any").get("plain", 0.0))})
+	for n in ["On_Hit_Berserk_Proc_Chance", "Generic_LuckyHit_Berserking_Manual"]:
+		if stats._gives(n) > 0.0:
+			out.append({"what": "berserk", "chance": stats._gives(n)})
+	if stats._gives("On_Hit_Knockback_Proc_Chance") > 0.0:
+		out.append({"what": "throw", "chance": stats._gives("On_Hit_Knockback_Proc_Chance")})
 	if stats._gives("On_Hit_Vulnerable_Proc_Chance") > 0.0:
 		out.append({"what": "lay", "chance": stats._gives("On_Hit_Vulnerable_Proc_Chance"), "lay": {"vulnerable": true, "seconds": stats._gives("On_Hit_Vulnerable_Proc_Duration_Seconds")}})
 	if stats._gives("On_Hit_Weakened_Proc_Chance") > 0.0:
@@ -157,6 +164,14 @@ static func effects(stats, type: int, crit := false) -> Array:
 	return out
 
 
+# How strong a slow or a chill of a lucky hit is.
+static func _how_much(stats, lay: Dictionary) -> void:
+	if int(lay.cc) == States.CHILL:
+		lay["v"] = float(stats.lucky.chill)
+	elif int(lay.cc) == States.SLOW:
+		lay["v"] = (stats.fight_numbers.slows as Array)[clampi(Rules.whole("fight.lucky_slow", 1), 0, 2)]
+
+
 ## A blow of the hero's or of one he called has struck `a` (combat.gd strike, lands). `times`: the part of a whole blow it is (one beat of
 ## a place that deals a skill's blow over its time).
 static func hit(c, a: Dictionary, use: Dictionary, crit: bool, times := 1.0) -> void:
@@ -164,11 +179,17 @@ static func hit(c, a: Dictionary, use: Dictionary, crit: bool, times := 1.0) -> 
 		return
 	var all := effects(c.stats, int(c.hero.get("resource_type")) if c.hero != null and "resource_type" in c.hero else -1, crit)
 	var his: bool = c.mercenaries != null and c.mercenaries.waits_for_luck()      # (a talent of who goes with him: "Lucky Hit: ...")
-	if all.is_empty() and not his:
+	var told: bool = c.powers.lucky(c.stats)      # ("Lucky Hit: ..." of a power: power_lines.gd)
+	if all.is_empty() and not his and not told:
 		return
-	var own := chance(c.stats, use, c.guard.barrier() > 0.0, {"felt": c.powers.felt(a)}) * clampf(times, 0.0, 1.0)
+	var state: Dictionary = c.state_with(a)
+	var own := chance(c.stats, use, c.guard.barrier() > 0.0, state) * clampf(times, 0.0, 1.0)
 	if his:
 		c.mercenaries.lucky(c, a, own)
+	if told and own > 0.0:
+		c.powers.happened(c.stats, "lucky", use, state, a, own)
+		if crit:
+			c.powers.happened(c.stats, "lucky_crit", use, state, a, own)
 	for e in all:
 		if c.rng.randf() < own * float(e.chance):
 			_does(c, a, use, e)
@@ -187,9 +208,17 @@ static func _does(c, a: Dictionary, use: Dictionary, e: Dictionary) -> void:
 				c.hero.give_resource(float(e.v) if e.has("v") else float(e.share) * float(c.hero.resource_max))
 		"stronger":
 			c.powers.begin(c.stats, "lucky:stronger", [{"what": "damage", "v": float(e.v), "seconds": float(e.seconds)}])
-		"lay":
+		"lay", "any":
 			if stands and c.ambient.life_of(a) > 0.0:
-				c._lay_on(a, of.merged({"lays": [e.lay]}), level, c.state_with(a))
+				var lay: Dictionary = e.lay if e.has("lay") else {"cc": c.HeroStates.any_kind(c.rng), "seconds": float(e.seconds)}
+				if not e.has("lay"):
+					_how_much(c.stats, lay)
+				c._lay_on(a, of.merged({"lays": [lay]}), level, c.state_with(a))
+		"berserk":
+			c.HeroStates.berserk(c)
+		"throw":
+			if stands and c.mercenaries != null and c.ambient.life_of(a) > 0.0:
+				c.mercenaries._shove(c, a, (c.hero as Node3D).position, Rules.num("mercenaries.knock_back", 3.0))
 		"bleed":
 			if stands and c.ambient.life_of(a) > 0.0 and float(e.seconds) > 0.0:
 				States.burn(a, "lucky:bleed", float(e.v) * c.stats.weapon_damage(level) / float(e.seconds), float(e.seconds), 0, 1, of.merged({"damage_type": 0, "dot": true}))
@@ -286,3 +315,31 @@ static func pet_haste(stats, pet: Dictionary) -> float:
 
 static func pet_pace(stats) -> float:
 	return maxf(0.1, 1.0 + stats._gives("Pet_Move_Speed_Bonus_Percent"))
+
+
+static func _inherits(stats) -> float:
+	return Rules.num("fight.summon_inherits", 0.3) + stats._gives("Pet_Inherit_Attrib_Bonus_Pct")
+
+
+# The line `name` for the necromancer's army, of his unit alone.
+static func _of_unit(stats, name: String, pet: Dictionary) -> float:
+	return stats._gives(name, int(pet.unit)) if int(pet.get("unit", -1)) >= 0 else 0.0
+
+
+## His whole life, of a hero with `life`. (Necromancer_Golem SF_1 multiplies the two: "(1 + Pet_Health_Bonus_Percent) * (1 + NecroArmy_Pet_Type_Health_Bonus_Pct#2)")
+static func pet_life(stats, pet: Dictionary, life: float) -> float:
+	return maxf(1.0, (life * _inherits(stats) + stats._gives("Pet_Flat_Health")) * (1.0 + stats._gives("Pet_Health_Bonus_Percent")) * (1.0 + _of_unit(stats, "NecroArmy_Pet_Type_Health_Bonus_Pct", pet)))
+
+
+## What a foe's blow leaves of itself on him.
+static func pet_through(stats, pet: Dictionary, level: int, damage_type: int) -> float:
+	var part: float = _inherits(stats)
+	var armor: float = stats.armor_share(level, part * (1.0 + stats._gives("Pet_Armor_Bonus_Percent") + _of_unit(stats, "NecroArmy_Pet_Type_Armor_Bonus_Pct", pet)))
+	var resist: float = stats.resistance_share(level, damage_type, part * (1.0 + stats._gives("Pet_All_Resistance_Bonus_Percent") + _of_unit(stats, "NecroArmy_Pet_Type_All_Resist_Bonus_Pct", pet)))
+	return (1.0 - armor) * (1.0 - resist) * clampf(1.0 - stats._gives("Pet_Damage_Reduction_Percent"), 0.0, 1.0)
+
+
+## What one who strikes him takes.
+static func pet_thorns(stats, pet: Dictionary, level: int) -> float:
+	var part: float = _of_unit(stats, "NecroArmy_Pet_Type_Inherit_Thorns_Bonus_Pct", pet) + (stats._gives("NecroArmy_All_Pet_Types_Inherit_Thorns_Bonus_Pct") if int(pet.get("unit", -1)) >= 0 else 0.0)
+	return thorns_of(stats, level) * part if part > 0.0 else 0.0
