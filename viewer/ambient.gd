@@ -480,7 +480,7 @@ func interact_distance(a: Dictionary) -> float:
 	# (a place of use, set_spot_things, has no body of its own: that of the actor it is for, as big as it stands: the blade of
 	# 2402623, phase 415, 2511694, is three times its model, and was out of reach by 10 cm)
 	var own := maxf(float(f.radius), 0.0) * (float(f.get("size", 1.0)) if a.has("spot") or not is_instance_valid(a.get("node")) else (a.node as Node3D).transform.basis.get_scale().x)
-	return d if d > 0.0 else (own if a.has("spot") or f.has("off") else float(a.radius)) + GIZMO_REACH + _his_radius()
+	return maxf(float(a.get("used_from", 0.0)), d if d > 0.0 else (own if a.has("spot") or f.has("off") else float(a.radius)) + GIZMO_REACH + _his_radius())      # (used_from: prologue.gd _reach_ways)
 
 
 # How much higher or lower than he it may stand: GlobalData.flNPCInteractHeight (5 m) for a person,
