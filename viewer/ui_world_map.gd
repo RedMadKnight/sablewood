@@ -19,7 +19,7 @@ extends Control
 #   services are marked where he has seen them (no list of the game's says where they stand); a fight or a film forbids the way by a waypoint;
 #   that a pin is set by the right button, and is gone when he is there.
 # NOT DRAWN: events that do not run near him (no record says where they come: the server's), the pings (flMapMarkerPingSize,
-#   flMapPingDuration, flMapMarkerMinimapPingDuration: the party's), the journal and the regions' tabs of the dialog, floors of dungeons.
+#   flMapPingDuration, flMapMarkerMinimapPingDuration: the party's), the journal and the regions' tabs of the dialog.
 
 const WorldMap = preload("res://viewer/world_map.gd")
 const UiDialog = preload("res://viewer/ui_dialog.gd")
@@ -27,6 +27,7 @@ const Rules = preload("res://viewer/rules.gd")
 const SaveGame = preload("res://viewer/save_game.gd")
 const Pool = preload("res://viewer/pool.gd")
 const GameText = preload("res://viewer/game_text.gd")
+const FloorMap = preload("res://viewer/ui_floor_map.gd")
 const Plates = preload("res://viewer/ui_map_plates.gd")
 const DIALOG := 4015
 const TEMPLATE := "fullscreen_map_template"
@@ -103,6 +104,8 @@ var _roads: Control
 var _veil: TextureRect
 var _marks: Control
 var _plates: Plates        # the title, the legend, the filter (ui_map_plates.gd)
+var _floor: FloorMap       # the map of a dungeon's floor (ui_floor_map.gd)
+var on_floor := false      # that one is shown
 var _plates_asked := false
 var renown = null          # renown.gd
 var _filter := {}          # the rows of the filter he turned off, kept in the save
@@ -140,7 +143,18 @@ func setup(p_storage, p_ui, p_play) -> void:
 	_waiting.add_child(l)
 	_waiting.visible = false
 	add_child(_waiting)
+	_floor = FloorMap.new()
+	_floor.setup(storage, play, hud)
+	_floor.picture = _picture
+	_floor.visible = false
+	_floor.draw.connect(func():
+		var h := _here()
+		if not h.is_empty():
+			_draw_arrow(_floor.on_screen(h.at), float(UiDialog.ui_globals(storage).get("flMapArrowSize", 30.0)) * _unit(), _floor, {"world": h.world, "center": Vector2.ZERO, "scale": 1.0}))
+	add_child(_floor)
+	_floor.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_plates = Plates.new()
+	_plates.switched.connect(show_floor)
 	_plates.off = _filter
 	_plates.renown = renown
 	add_child(_plates)
@@ -251,15 +265,60 @@ func _kept(part: String, world: int, make: Callable):
 ## Opens the map of the world he is in; of a world without one (a dungeon), of the last that had one, where he left it.
 func open() -> void:
 	visible = true
+	_ask_plates()
+	var here := int(_here().get("world", -1))
+	show_floor(_has_floor())
+	if on_floor:
+		var work := _floor.begin(here)
+		if not work.is_empty():      # (before the land's pictures, which are not looked at now)
+			_queue.push_front(work)
 	if _reading:      # (opened again while it is read)
-		_waiting.visible = true
+		_waiting.visible = not on_floor
 		return
 	if not _stands():
-		_waiting.visible = true
+		_waiting.visible = not on_floor
 		_waiting.move_to_front()
 		_read()
 		return
 	_open_at()
+
+
+# Whether the place he is in has no map of its own but scenes to make one of: known by the map read for it, else (HYPOTHESIS) by the world he
+# was in last with a map (areas with veils).
+func _has_floor() -> bool:
+	var here := int(_here().get("world", -1))
+	return here > 0 and here != int(map.get("world", -1)) and here != _mapped and not _floor.scenes().is_empty()
+
+
+## The floor's map, or the land's.
+func show_floor(on: bool) -> void:
+	on_floor = on
+	_floor.visible = on
+	if not on and visible and _reading:
+		_waiting.visible = true
+	if on:
+		_ask_no()
+		_waiting.visible = false
+		_near = {}
+	if visible:
+		_lay_plates()
+
+
+func _ask_plates() -> void:
+	if _plates_asked:
+		return
+	_plates_asked = true
+	Game.run_soon(self, _plates.make, func(made):
+		if made is Dictionary:
+			_plates.take(made)
+			if visible and (on_floor or not _reading):
+				_lay_plates())
+
+
+# The name of where he is, as it stands over the minimap.
+func _floor_name() -> String:
+	var l = hud.minimap.nodes.get("area_name") if hud != null and is_instance_valid(hud) and hud.get("minimap") != null else null
+	return String(l.text) if l is Label else ""
 
 
 ## Reads the map before he asks for it.
@@ -293,12 +352,16 @@ func _read() -> void:
 			map["instead"] = want
 		elif not got.has("world"):
 			print("world map: the world %d has none" % want)
-			close()
+			map = {}
+			if not on_floor:
+				close()
 			return
 		else:
 			take(got, r[1])
 			_read_more(got, tongue)
-		if visible:
+		if on_floor and not _has_floor():      # (the world has a map after all)
+			show_floor(false)
+		if visible and not map.is_empty():
 			_open_at())
 
 
@@ -335,13 +398,7 @@ func take(got: Dictionary, whole: Image = null) -> void:
 	_near = {}
 	_territory = {}
 	_build()
-	if not _plates_asked:
-		_plates_asked = true
-		Game.run_soon(self, _plates.make, func(made):
-			if made is Dictionary:
-				_plates.take(made)
-				if visible and not _reading:
-					_lay_plates())
+	_ask_plates()
 	if whole != null:
 		_whole.texture = ImageTexture.create_from_image(whole)
 
@@ -363,8 +420,8 @@ func _lay_plates() -> void:
 	if not _plates.stands():
 		return
 	_plates.size = size
-	_plates.level(String(map.get("title", "")), false)
-	_plates.legend(false, false)
+	_plates.level(String(map.get("title", "")), _floor_name() if _has_floor() else "", on_floor)
+	_plates.legend(false, false, on_floor)
 	_plates.again()
 	_plates.lay()
 	_title()
@@ -373,6 +430,11 @@ func _lay_plates() -> void:
 # The title: what lies under the mouse; where he stands while the mouse is not in the window.
 func _title() -> void:
 	if not _plates.stands():
+		return
+	if on_floor:
+		_plates.title(_floor_name(), "")
+		return
+	if map.is_empty():
 		return
 	var mouse := get_local_mouse_position()
 	var at := on_sheet(mouse) if Rect2(Vector2.ZERO, size).has_point(mouse) else WorldMap.place(map, last.at)
@@ -400,7 +462,7 @@ func _note() -> void:
 
 func _build() -> void:
 	for c in get_children():      # (out at once: their draw signals would still draw, on the new ones)
-		if c != _waiting and c != _plates:
+		if not (c in [_waiting, _plates, _floor]):
 			remove_child(c)
 			c.queue_free()
 	_names.clear()
@@ -456,6 +518,7 @@ func _build() -> void:
 	_marks.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_marks.draw.connect(_draw_marks)
 	add_child(_marks)
+	_floor.move_to_front()
 	_plates.move_to_front()
 
 
@@ -654,6 +717,10 @@ func _process(dt: float) -> void:
 			_he_is(here)
 	_jobs_go()
 	_look_round()
+	if visible and on_floor:
+		_floor.tick(dt)
+		_title()
+		return
 	if not visible or _reading or map.is_empty():
 		return
 	_note()
@@ -770,6 +837,14 @@ func _find_way() -> void:
 
 func _gui_input(e: InputEvent) -> void:
 	accept_event()
+	if on_floor:
+		if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+			_drag = e.pressed
+		elif e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			_floor.wheel(1 if e.button_index == MOUSE_BUTTON_WHEEL_UP else -1)
+		elif e is InputEventMouseMotion and _drag:
+			_floor.dragged(e.relative)
+		return
 	if map.is_empty() or _reading:
 		return
 	if e is InputEventMouseButton:
@@ -856,8 +931,11 @@ func _ask_no() -> void:
 
 
 func _unhandled_input(e: InputEvent) -> void:
-	if visible and e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_F and _plates.stands() and not _reading:
+	if visible and e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_F and not on_floor and _plates.stands() and not _reading:
 		_plates.open_filter(not _plates.filter_open())
+		get_viewport().set_input_as_handled()
+	elif visible and e is InputEventKey and e.pressed and not e.echo and e.keycode in [KEY_1, KEY_2] and _has_floor() and (e.keycode == KEY_1 or not map.is_empty() or _reading):
+		show_floor(e.keycode == KEY_1)      # (the keys the dialog writes beside the two: switchinglevels_pathing_kbmkey, ..._world_kbmkey)
 		get_viewport().set_input_as_handled()
 	elif visible and e is InputEventKey and e.pressed and e.keycode == KEY_ESCAPE:
 		if _ask != null:
@@ -1038,10 +1116,10 @@ func _draw_marks() -> void:
 
 
 # The hero, turned as he stands; where he left the map's world, when he is in another.
-func _draw_arrow(p: Vector2, tall: float) -> void:
+func _draw_arrow(p: Vector2, tall: float, on: Control = _marks, of: Dictionary = map) -> void:
 	var hero = play.view.get("hero") if play != null and play.get("view") != null and is_instance_valid(play.view) else null
-	var turn: float = hero.rotation.z if hero is Node3D and int(_here().get("world", -2)) == int(map.world) else PI * 1.25
-	var f := (WorldMap.place(map, Vector2.from_angle(turn)) - map.center as Vector2).normalized() * tall * 0.5
+	var turn: float = hero.rotation.z if hero is Node3D and int(_here().get("world", -2)) == int(of.world) else PI * 1.25
+	var f := (WorldMap.place(of, Vector2.from_angle(turn)) - of.center as Vector2).normalized() * tall * 0.5
 	var r := Vector2(-f.y, f.x) * 0.6
-	_marks.draw_colored_polygon(PackedVector2Array([p + f, p - f * 0.7 + r, p - f * 0.35, p - f * 0.7 - r]), Color(0.97, 0.95, 0.9))
-	_marks.draw_polyline(PackedVector2Array([p + f, p - f * 0.7 + r, p - f * 0.35, p - f * 0.7 - r, p + f]), Color(0.1, 0.08, 0.06), 2.0)
+	on.draw_colored_polygon(PackedVector2Array([p + f, p - f * 0.7 + r, p - f * 0.35, p - f * 0.7 - r]), Color(0.97, 0.95, 0.9))
+	on.draw_polyline(PackedVector2Array([p + f, p - f * 0.7 + r, p - f * 0.35, p - f * 0.7 - r, p + f]), Color(0.1, 0.08, 0.06), 2.0)

@@ -26,6 +26,7 @@ const FILTERS := {"Dungeons_Filter": ["portal"], "Camps_Filter": ["camp"], "Even
 const COUNTERS := {"Column1_Icon1": "waypoints", "Column1_Icon2": "camps", "Column1_Icon3": "quests", "Column2_Icon1": "areas", "Column2_Icon2": "dungeons", "Column2_Icon3": "caches"}
 
 signal filtered
+signal switched(to_floor: bool)
 
 var storage
 var _ui
@@ -86,6 +87,9 @@ func take(made: Dictionary) -> void:
 		_parts[p] = made[p]
 		_root.add_child(made[p])
 	_wire_filter()
+	for p in [["switchinglevels_zone_button", false], ["switchinglevels_undiscovered", true]]:
+		if node(p[0]) is BaseButton:
+			node(p[0]).pressed.connect(func(): switched.emit(p[1]))
 
 
 func stands() -> bool:
@@ -175,7 +179,7 @@ func open_filter(on: bool) -> void:
 		return
 	_parts.Filter.visible = on
 	if _legend_of.size() > 1:
-		legend(_legend_of[0], _legend_of[1])
+		legend(_legend_of[0], _legend_of[1], _legend_of[3])
 	if on:
 		lay("Filter")
 
@@ -237,24 +241,26 @@ func _progress(zone: String) -> void:
 			_dlg.rich_text(l, String(renown.words.get("RegionProgress_Complete_Icons_Finished" if n.x >= n.y else "RegionProgress_Complete_Icons", "{s1}/{s2}")).replace("{s1}", str(n.x)).replace("{s2}", str(n.y)))
 
 
-## Which map it is: a world's, or a floor's of a dungeon.
-func level(name: String, floor_of_dungeon: bool) -> void:
-	for p in [["switchinglevels_zone", not floor_of_dungeon], ["switchinglevels_pathing", floor_of_dungeon]]:
+## Which maps there are: the world's (its name, "" for none), the floor's of a dungeon (its name, "" when he is not in one), and which is shown.
+func level(world: String, floor_name: String, on_floor: bool) -> void:
+	for p in [["switchinglevels_zone", "switchinglevels_zone_button", world, not on_floor], ["switchinglevels_pathing", "switchinglevels_undiscovered", floor_name, on_floor]]:
 		if node(p[0]) != null:
-			node(p[0]).visible = p[1]
-	var b := node("switchinglevels_undiscovered" if floor_of_dungeon else "switchinglevels_zone_button")
-	if b is Button:
-		b.visible = true
-		if name != "":
-			b.text = Game.shown_text(name)
-		b.set_pressed_no_signal(true)
+			node(p[0]).visible = p[2] != ""
+		var b := node(p[1])
+		if b is BaseButton:      # HYPOTHESIS: the floor's button is made as the one the dialog has there, "undiscovered"
+			b.visible = true
+			b.disabled = false
+			b.toggle_mode = true
+			b.mouse_filter = Control.MOUSE_FILTER_STOP
+			b.text = Game.shown_text(p[2])
+			b.set_pressed_no_signal(p[3])
 	lay("BottomLeftContent")
 
 
 var _legend_of := []
 ## The line of keys. `on_way`: the mouse is on a waypoint he can go to; `on_pin`: on his own pin.
-func legend(on_way: bool, on_pin: bool) -> void:
-	var of := [on_way, on_pin, filter_open()]
+func legend(on_way: bool, on_pin: bool, on_floor := false) -> void:
+	var of := [on_way, on_pin, filter_open(), on_floor]
 	var l := node("Controller")
 	if l == null or of == _legend_of:
 		return
@@ -264,9 +270,11 @@ func legend(on_way: bool, on_pin: bool) -> void:
 	var said := []
 	if on_way:
 		said.append(String(t.get("Waypoint_Travel_KBM", "")))
-	said.append("{icon:rmb, 2.0} " + String(t.get("Remove Pin_Keyboard" if on_pin else "Add Pin_Keyboard", "")))
+	if not on_floor:
+		said.append("{icon:rmb, 2.0} " + String(t.get("Remove Pin_Keyboard" if on_pin else "Add Pin_Keyboard", "")))
 	said.append("{icon:KeyPrompt_ScrollWheel, 2.0} " + String(t.get("Zoom", "")))
-	said.append(String(keys.get("F", "F")) + " " + String(t.get("CloseFilter" if of[2] else "MapFilter", "")))
+	if not on_floor:
+		said.append(String(keys.get("F", "F")) + " " + String(t.get("CloseFilter" if of[2] else "MapFilter", "")))
 	said.append(String(t.get("Prompt_Close_Keyboard", "")).replace("{hotkey:Escape}", String(keys.get("ESCAPE", "Esc"))))
 	for c in [node("ControllerStack"), l]:
 		if c != null:
