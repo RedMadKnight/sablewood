@@ -22,7 +22,8 @@ extends RefCounted
 ##
 ## WHEN. BasicGizmoData.tConditionData.snoGizmoCondition and the marker's ptGizmoConditionData[0].snoGizmoCondition hold;
 ## the lock (LockingGizmoData: the marker's ptLockData[0], else the actor's tLockData) is paid for; it is not used up.
-## fGizmoStartsDisabled and the marker's ptMarkerBaseGizmoData[0].fQuestRestricted: only a quest uses it (HYPOTHESIS, by the names).
+## fGizmoStartsDisabled (the actor's, or the marker's own in ptMarkerBaseGizmoData[0]: 149 chests, among them the dead of Kehjistan's villages that
+## lie there as a quest left them) and the marker's fQuestRestricted: only a quest uses it (HYPOTHESIS, by the names).
 ##
 ## WHAT IT DOES. The clip AnimKey_Opening, after which it stays open (AnimKey_Open). A shrine casts snoActivationPower, whose
 ## arBuffs give the name, picture and duration. What a chest holds (snoTreasureClass) and what a well heals is not in
@@ -199,7 +200,7 @@ static func _collect(st, set_sno: int, at: Transform3D, shown_if: Array, sets: D
 		_add_condition(mine, _first(b.get("ptServerData")).get("snoPhasingVisibilityCondition"))
 		var p := {"actor": sno, "position": xf.origin, "rotation": xf.basis.get_rotation_quaternion(), "set": set_sno,
 			"id": int(m.get("nID", -1)), "shown_if": mine, "use_if": _sno(_first(gz.get("ptGizmoConditionData")).get("snoGizmoCondition")),
-			"restricted": int(_first(gz.get("ptMarkerBaseGizmoData")).get("fQuestRestricted", 0)) != 0}
+			"restricted": ["fQuestRestricted", "fGizmoStartsDisabled"].any(func(k): return int(_first(gz.get("ptMarkerBaseGizmoData")).get(k, 0)) != 0)}
 		var lock := _first(gz.get("ptLockData"))
 		if not lock.is_empty():
 			p["lock"] = lock_of(lock)
@@ -235,15 +236,20 @@ static func facts_of(st, actor: int, texts := {}) -> Dictionary:
 	var rec = JSON.parse_string(text)
 	var g := _first(rec.get("ptGizmoData")) if rec is Dictionary else {}
 	var kind := String(FAMILIES.get(String(g.get("__type", "")), ""))
+	var f := {"kind": kind, "number": int(rec.get("eActorGizmoType", -1)) if rec is Dictionary else -1}
+	# flGizmoUseTime: how long he holds his hand to it (0.1 to 6 s, on 781 actors). All but nine of them have fGizmoShowProgressBar, and nearly all a
+	# word for it, hGizmoChannelingLabel ("Unlocking...", "Retrieving..."): of switches, a quest's chests, shrines, doors.
+	f["use_time"] = float(g.get("flGizmoUseTime", 0.0))
+	f["use_bar"] = int(g.get("fGizmoShowProgressBar", 0)) != 0
+	f["using"] = _by_hash(st, LIST_USES, int(g.get("hGizmoChannelingLabel", 0)), texts)
+	f["own_reach"] = float(g.get("flOperationRadius", 0.0))
 	if kind == "":
-		return {"kind": ""}
-	var f := {"kind": kind, "number": int(rec.get("eActorGizmoType", -1))}
+		return f
 	# flOperationRadius is counted from the body's edge: Healing_Well_Basic has 0.4 with a body of 0.5 (wcylBounds.wdRadius)
 	# no one stands within. None is used from nearer than GlobalData.flGizmoMinOperationRadius, 1 m (most chests have 0).
 	f["reach"] = float(_dict(rec.get("wcylBounds")).get("wdRadius", 0.0)) + maxf(float(g.get("flOperationRadius", 0.0)), Globals.num(st, "flGizmoMinOperationRadius", 1.0))
 	f["use_if"] = _sno(_dict(g.get("tConditionData")).get("snoGizmoCondition"))
 	f["disabled"] = int(g.get("fGizmoStartsDisabled", 0)) != 0
-	f["use_time"] = float(g.get("flGizmoUseTime", 0.0))
 	# HYPOTHESIS: nCooldown in seconds (1 to 30 on 18 of them)
 	f["cooldown"] = float(g.get("nCooldown", 0.0))
 	f["again"] = int(g.get("bImmediatelyReusable", 0)) != 0
@@ -470,6 +476,12 @@ func handles(a: Dictionary) -> bool:
 ## How near he uses it, centre to centre.
 func reach(a: Dictionary) -> float:
 	return float(facts(int(a.get("actor", -1))).get("reach", 1.0))
+
+
+## What using any thing takes: {seconds, text, bar}; no seconds when it is done at once.
+func takes(a: Dictionary) -> Dictionary:
+	var f := facts(int(a.get("actor", -1)))
+	return {"seconds": float(f.get("use_time", 0.0)) * Rules.num("play.use_time_times", 1.0), "text": String(f.get("using", "")), "bar": bool(f.get("use_bar", false))}
 
 
 ## The marker it stands by; {} when its set was not read.

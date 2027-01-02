@@ -1203,6 +1203,9 @@ func placements(set_record: Dictionary, spawners_only := false) -> Dictionary:
 			continue
 		var puts: int = kind.puts
 		var inst: Dictionary = kind.inst
+		# fGizmoStartsDisabled, its actor's or its own (991 markers, 883 of them set off by 2): it waits till it is called
+		entry["disabled"] = bool(kind.get("disabled", false)) or not (b.get("ptActorGizmoData", []) as Array).is_empty() and b.ptActorGizmoData[0] is Dictionary \
+			and (b.ptActorGizmoData[0].get("ptMarkerBaseGizmoData", []) as Array).any(func(x): return x is Dictionary and int(x.get("fGizmoStartsDisabled", 0)) != 0)
 		var gz: Array = b.get("ptActorGizmoData", [])
 		if not gz.is_empty() and gz[0] is Dictionary:
 			var sp: Array = gz[0].get("ptSpawnerGizmoData", [])
@@ -1271,6 +1274,7 @@ static func faces(sp: Dictionary, marker: Quaternion, at: Vector3, hero_at = nul
 # its own name tells, as population.json has it for the world's monsters. Nobody came out of these before.
 const SPAWNS_FAMILY := 3
 const KIN_TABLE := "res://viewer/population.json"
+const HELL_KIN := ["demon", "fallen", "cultist"]      # the families the quest 1056337 counts (205810, 171764, 197215), by this table's names
 static var _kin := {}      # family -> [actor, ...], one as often as it weighs
 
 static func kin_of(st, spawner: String) -> Array:
@@ -1298,6 +1302,11 @@ static func kin_of(st, spawner: String) -> Array:
 	for f: String in _kin:
 		if f.length() > best.length() and its.contains(f):
 			best = f
+	if best == "" and its.contains("helltide"):      # ("Spawner_Family_Parent_Helltide_All": the families the Helltide's own quest counts)
+		var all := []
+		for f in HELL_KIN:
+			all.append_array(_kin.get(f, []))
+		return all
 	return _kin.get(best, [])
 
 
@@ -1322,6 +1331,8 @@ func _spawner_kind(actor: int) -> Dictionary:
 			var of := kin_of(storage, String(storage.sno_info(actor).get("name", "")))
 			if not of.is_empty():
 				out = {"puts": of[0], "of": of, "inst": g[0].get("tInstanceData", {})}
+	if not out.is_empty() and int(g[0].get("fGizmoStartsDisabled", 0)) != 0:
+		out["disabled"] = true
 	if not gd.is_empty():      # (one not read this time is asked again)
 		_spawner_kinds[actor] = out
 	return out

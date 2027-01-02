@@ -3,6 +3,7 @@ extends RefCounted
 ##
 ##   WorldDefinition (48)   nMonsterLevelOverride   the level of every monster of that world (31 worlds: 30, 40, 60, 70), whatever the hero's
 ##                          arDRLGFloors            the worlds that are floors of one dungeon, its own first (47 worlds have more than one)
+##                          arDesignerFeatureFlags  what may happen in that world (416 worlds; the names' hashes): DesignerWorldFeatureFlagSubcondition asks for it
 ##                          arRegionBoundaries      {snoTerritory, arPoints}: the territories' outlines, in the world's metres (4 worlds)
 ##   Territory (92)         its text "Name" ("Dobrev Taiga"); the record itself holds a colour and nothing else
 ##   LevelAreaDefinition (22)  its text "Name", and rgbaMapTextColor: the colour that name is written in (white but for 4 areas)
@@ -28,10 +29,11 @@ static func _sno(v) -> int:
 
 
 static func of_record(r) -> Dictionary:
-	var out := {"level": 0, "floors": [], "regions": []}
+	var out := {"level": 0, "floors": [], "regions": [], "features": []}
 	if not (r is Dictionary):
 		return out
 	out.level = maxi(0, int(r.get("nMonsterLevelOverride", 0)))
+	out.features = (r.arDesignerFeatureFlags as Array).map(func(f): return String(f).to_lower()) if r.get("arDesignerFeatureFlags") is Array else []
 	for f in (r.get("arDRLGFloors") if r.get("arDRLGFloors") is Array else []):
 		var w := _sno(f)
 		if w > 0:

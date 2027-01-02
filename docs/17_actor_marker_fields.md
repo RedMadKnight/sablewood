@@ -12,6 +12,13 @@ What the records of actors (`ActorDefinition`, group 1: 61,821) and marker sets 
 
 **F5. Others with a meaning, NOT USED.** `tAnimTreeOverride`: 1,111 actors put other blends into their animation tree. `flExplosionFactor`: how far pieces fly (0.3 on 1,202, 5 and 6 on brutes). `flAttachmentScaleFactor`: the size of effects hung on a body (0.71 on 2,961 villagers and the like). `ptHitCollisionShapes`: the shapes a blow finds (4,327 actors; their `aPitch` of -1.57 lays a shape along the body, it does not turn the model). `aAbsoluteOrientation`: 307 actors, a headstone among them. `tMatTexProjected` of lights: a picture thrown by the lamp (30,618 of 72,178, mostly a soft round); Godot's projectors need the lamp to cast shadows. `eOverrideFadeSettings`, `arGroupData` and the local transforms of a marker are the editor's or how a prefab was put together.
 
+**F6. Counted over all marker sets, NOT USED.**
+
+- `dwMarkerActorFlags`: 73,691 markers in 8,644 sets. Bits: 4 on 49,308 markers, 16 on 14,570, 32 and 256 on 6,371 each, 2048 on 2,897, 1024 on 1,843, 4096 on 1,824, 2 on 403, 1 on 189, 128 on 97, 8192 on 18, 512 on 8. No clear meaning was found. HYPOTHESIS: 1024 is "a culling level of its own" (it stands with `eCullingLevelOverride` 2 or 3), 1 and 2 "a fade of its own" (with `eFadeMethod` 3 or 4).
+- `eOverrideFadeSettings` of a prefab's marker: 3 on 62,311, 1 on 2,925, 2 on 1,609, in 6,076 sets. HYPOTHESIS: two bits, each letting one of the fade's fields be the marker's own.
+- `bTriggersOnce`, `arThresholds` belong to `Type_9d7affe`, which is no marker's: it is one of the callbacks of a power's buff. None of the 10,308 powers holds one and no type has a field for it, so the client's files never use it.
+- `snoSpawnCondition` is on five actors only and is not read.
+
 **F6. Used since: `viewer/actor_fields.gd` and what it names.** Counts are of 62,623 actors, the value other than the common one.
 
 | Field | How many | What it does here |

@@ -912,7 +912,7 @@ The check is `viewer/checks/check_stagger.tscn` (Valtha for both: her call and h
 | `WaypointGizmoData` | 4 | a waypoint |
 | `HiddenCacheGizmoData` | 24 | an altar of Lilith |
 
-- **When it can be used:** its `snoGizmoCondition` and its marker's hold, its lock is paid for, and it is not used up. HYPOTHESIS: `fGizmoStartsDisabled` and `fQuestRestricted` leave it to a quest.
+- **When it can be used:** its `snoGizmoCondition` and its marker's hold, its lock is paid for, and it is not used up. HYPOTHESIS: `fGizmoStartsDisabled` (of its marker, 1,848 in 479 sets, or its actor) and `fQuestRestricted` leave it to a quest. A spawner that starts disabled (991 markers, 293 actors) puts nobody out when a quest's group is called, unless the group has no others. Breakables (73) and portals (14) that start disabled are not told apart here.
 - **What use does:** it plays `AnimKey_Opening` and stays open. A shrine casts `snoActivationPower`. A quest hears of it as event 32.
 - **OURS** (rules `devices.*`): what a chest holds and how much a well heals, as the client's files do not say.
 - **Not done:** herbs and ores give nothing, and a shrine's gift does not change the fight. Travel between waypoints: `11_worlds.md` WD7.

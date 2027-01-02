@@ -36,7 +36,7 @@ const GameText = preload("res://viewer/game_text.gd")
 const Gems = preload("res://viewer/gems.gd")
 const SaveGame = preload("res://viewer/save_game.gd")
 const Pool = preload("res://viewer/pool.gd")
-const KEPT := "4"                 # of the list on the disk
+const KEPT := "4 small"               # of the list on the disk
 const WORDS := 375854             # the string list Bounties
 const GIVING := "Bounty_Meta_Quest"
 const GIVEN_WORD := "BountyMetaQuestCompleted"      # the message the quest of the tree waits for (594256 phase 11)
@@ -45,6 +45,7 @@ const EVENT_DONE := 85
 const ITEM_GOT := 19
 const MONEY_GOT := 20
 const MESSAGE := 36
+const MARKER_SETS := 24
 const EVENT_OF_WORLD := 86        # a world boss or a legion done (ScriptEventParamSelf or Player alone: which one, the whisper's own place tells)
 const MANY := 8                   # a message asked for so often is one of each fall (as rule events.by_fall_from, HYPOTHESIS)
 const SUM := 42
@@ -115,6 +116,7 @@ static func read(st) -> Dictionary:
 			for t in (r.get("ptData", []) if r is Dictionary else []):
 				for d in t.get("tEntries", []):
 					kinds[gbid(String(d.tHeader.szName))] = d
+	var small := small_events(st)
 	var ids := {}
 	for e in st.toc_entries(WorldStates.GLOBALS):
 		if not (String(e.name) in ["bounties", "globals"]):
@@ -151,7 +153,7 @@ static func read(st) -> Dictionary:
 		out.tasks[id] = {"land": _ref(q.get("snoBountySubzone")), "inside": String(q.snoBountyDungeonSubzone.get("name", "")) if inside > 0 else "",
 			"world": int(worlds.get(inside, -1)), "cellar": int(q.get("eBountyType", 0)) == 7, "at": [float(at[0]), float(at[1]), float(at[2])], "in": _ref(q.get("snoWorldStartLocation")),
 			"points": int(d.get("dwBountyPoints", 0)) if not d.is_empty() else int(by_tier.get(int(q.get("eBountyTier", 0)), 1)),
-			"icon": int(d.get("hIconNormal", 0)), "can": can_be_done(q, altar), "altar": altar, "events": _areas_of_events(q),
+			"icon": int(d.get("hIconNormal", 0)), "can": can_be_done(q, altar, small), "altar": altar, "small": _small_of(q, small), "events": _areas_of_events(q),
 			"great": _all_asked(q).any(func(cb): return Side._type(cb) == EVENT_OF_WORLD),
 			"place": "%d:%d" % [_ref(start.get("snoMarkerSet")), int(start.get("nID", -1))] if start is Dictionary else ""}
 	for e in st.toc_entries(WorldStates.QUESTS):
@@ -250,7 +252,7 @@ static func named_alike(name: String, sets: Array, other: int) -> int:
 
 
 ## Whether all that leads from a whisper's first phase to its end is something that happens here and can be told.
-static func can_be_done(q: Dictionary, altar := {}) -> bool:
+static func can_be_done(q: Dictionary, altar := {}, small := []) -> bool:
 	var phases := {}
 	for p in q.get("arQuestPhases", []):
 		phases[int(p.dwUID)] = p
@@ -263,7 +265,7 @@ static func can_be_done(q: Dictionary, altar := {}) -> bool:
 			return true
 		for cs in p.get("arCallbackSets", []):
 			var cbs: Array = cs.get("arCallbacks", [])
-			if (cs.get("ptLink", []) as Array).is_empty() or not cbs.all(func(cb): return _happens(cb, q, p, altar)):
+			if (cs.get("ptLink", []) as Array).is_empty() or not cbs.all(func(cb): return _happens(cb, q, p, altar, small)):
 				continue
 			for l in cs.ptLink:
 				if not (int(l.dwDestinationPhaseUID) in line):
@@ -271,7 +273,7 @@ static func can_be_done(q: Dictionary, altar := {}) -> bool:
 	return false
 
 
-static func _happens(cb: Dictionary, q: Dictionary, p: Dictionary, altar := {}) -> bool:
+static func _happens(cb: Dictionary, q: Dictionary, p: Dictionary, altar := {}, small := []) -> bool:
 	var type := Side._type(cb)
 	if type == QUEST_DONE:
 		return not altar.is_empty() and Side._filters(cb.get("tScriptMessageMap", {})).any(func(pf): return _ref(pf.get("snoQuest")) == int(altar.quest))
@@ -282,10 +284,10 @@ static func _happens(cb: Dictionary, q: Dictionary, p: Dictionary, altar := {}) 
 	if type == EVENT_OF_WORLD:
 		return q.get("tMarkerHandleStartLocation") is Dictionary and _seasons(q).is_empty()
 	if type == MESSAGE:
-		return bool(altar.get("hunt", false)) or not _falls_beside(cb, p).is_empty()
+		return bool(altar.get("hunt", false)) or not _falls_beside(cb, p).is_empty() or small.any(func(s): return tells_of(cb, p, s))
 	if type == SUM:      # (QD4a: it counts the phase's callbacks with the flag 4)
 		return p.get("arCallbackSets", []).any(func(cs): return cs.get("arCallbacks", []).any(func(o):
-			return int(o.get("dwFlags", 0)) & 4 and Side._type(o) != SUM and _happens(o, q, p, altar)))
+			return int(o.get("dwFlags", 0)) & 4 and Side._type(o) != SUM and _happens(o, q, p, altar, small)))
 	if type == PLACE_DONE and _ref(q.get("snoBountyDungeonSubzone")) <= 0:
 		return false
 	return type in [0, 89, 32, 74, 50, PLACE_DONE, EVENT_DONE, ITEM_GOT] and Side._filters(cb.get("tScriptMessageMap", {})).all(func(pf): return Side._kind(pf) in Side.JUDGED or Side._kind(pf) == "Subzone")
@@ -307,6 +309,82 @@ static func _falls_beside(cb: Dictionary, p: Dictionary) -> Array:
 				if Side._type(o) == 89 and int(o.get("nNeeded", 1)) >= MANY and Side._filters(o.get("tScriptMessageMap", {})).any(func(pf): return pf.has("snoMonsterFamily")):
 					out.append(o)
 	return out
+
+
+# ---- the Helltide's small events ----
+
+const SMALL := "SMP_Helltide_"
+
+## Those of no season (theirs begin with "S11_", "SMP_S16_"): the prefabs "SMP_Helltide_*" in which a quest stands that can be gone through
+## here, [{set, quest, kind, holds: [actor, ...]}]. Left out (docs/11_quests.md QD12): the herbs and ores with an ambush (their quest's end waits
+## for the message DUMMY_CALLBACK_NEVER_SEND) and the spire and the altar, whose quest is one step: a structure is to be struck down.
+static func small_events(st) -> Array:
+	var out := []
+	for e in st.toc_entries(MARKER_SETS):
+		if not String(e.name).begins_with(SMALL):
+			continue
+		var r = JSON.parse_string(st.record_json(int(e.id)))
+		var quest := -1
+		var holds := []
+		for m in (r.get("tMarkerSet", []) if r is Dictionary else []):
+			if m.get("snoname") is Dictionary:
+				if int(m.snoname.get("group", -1)) == WorldStates.QUESTS:
+					quest = _ref(m.snoname)
+				elif int(m.snoname.get("group", -1)) == 1:
+					holds.append(_ref(m.snoname))
+		var q = JSON.parse_string(st.record_json(quest)) if quest > 0 else null
+		if not (q is Dictionary) or not _seasons(q).is_empty():
+			continue
+		var can := false
+		for p in q.get("arQuestPhases", []):
+			if int(p.get("dwFlags", 0)) & Chains.ENDS:
+				can = int(p.dwUID) != Chains.start_phase(q) and not p.get("arCallbackSets", []).any(func(cs): return cs.get("arCallbacks", []).any(func(cb): return Side._type(cb) == MESSAGE))
+		if can:
+			out.append({"set": int(e.id), "quest": quest, "kind": String(e.name).trim_prefix(SMALL).get_slice("_", 0), "holds": holds})
+	return out
+
+
+## HYPOTHESIS: whether the message `cb` of a whisper's phase `p` is the one sent when small event `s` is done; who sends it is in no record. The
+## event holds a thing the phase names beside the message (the markers of the Iron Wolves and the doomsayers, the structures), or the message ends
+## with the first word of its name ("Helltide_DisruptCultistRitual").
+static func tells_of(cb: Dictionary, p: Dictionary, s: Dictionary) -> bool:
+	if Side._type(cb) != MESSAGE:
+		return false
+	var said := ""
+	for pf in Side._filters(cb.get("tScriptMessageMap", {})):
+		said += String(pf.get("szString", ""))
+	if not said.containsn("helltide"):
+		return false
+	return said.ends_with(String(s.kind)) or p.get("arCallbackSets", []).any(func(cs): return cs.get("arCallbacks", []).any(func(o):
+		return Side._filters(o.get("tScriptMessageMap", {})).any(func(pf): return _ref(pf.get("snoActor")) in s.holds)))
+
+
+# The small events a whisper counts.
+static func _small_of(q: Dictionary, small: Array) -> Array:
+	return small.filter(func(s): return q.get("arQuestPhases", []).any(func(p): return p.get("arCallbackSets", []).any(func(cs): return cs.get("arCallbacks", []).any(func(cb): return tells_of(cb, p, s))))).map(func(s): return int(s.set))
+
+
+## The small events the whispers under way in `land` wait for.
+func small_wanted(land: int) -> Array:
+	var out := []
+	for id in sides:
+		if int(task(id).get("land", -1)) == land and is_instance_valid(sides[id]) and sides[id].current >= 0:
+			out.append_array(task(id).get("small", []))
+	return out
+
+
+## The small event of set `ms` was gone through in `land` (world_events.gd).
+func small_done(ms: int, land: int) -> void:
+	for id in sides.keys():
+		var s = sides.get(id)
+		if s == null or not is_instance_valid(s) or s.current < 0 or int(task(id).get("land", -1)) != land or not (ms in task(id).get("small", [])):
+			continue
+		for cb in s._callbacks():
+			if s._type(cb) == MESSAGE:
+				for pf in Side._filters(cb.tScriptMessageMap):
+					if pf.has("szString"):
+						s._post(MESSAGE, {"string": String(pf.szString)})
+				break
 
 
 # ---- which go on ----

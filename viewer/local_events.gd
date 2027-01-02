@@ -225,7 +225,7 @@ func look() -> void:
 	if not active.is_empty():
 		if not is_instance_valid(active.holder) or int(active.world) != int(main.world):
 			_leave("its world is gone")
-		elif at.distance_to(active.at.origin) > float(called.get(active.get("by"), {}).get("leave", Rules.num("events.leave", 110.0))):
+		elif at.distance_to(active.at.origin) > float(called.get(active.get("by"), {}).get("leave", Rules.num("helltide.small_over", 45.0) if active.get("small", false) else Rules.num("events.leave", 110.0))):
 			_leave("the hero went away")
 		elif active.get("over", false) or sides.is_empty():
 			pass
@@ -294,6 +294,7 @@ func lay(p: Dictionary, ms: int, areas: Array) -> void:
 			active = {"place": p.key, "world": int(main.world), "set": ms, "quest": id, "at": at, "areas": areas, "holder": holder}.merged(d)
 			if p.has("by"):
 				active["by"] = p.by
+				active["small"] = called.get(p.by, {}).get("small", false)
 			print("local events: %d \"%s\" at %s (set %d, %d spawners, areas %s)" % [id, GameText.plain(String(d.texts.get("Name", ""))), at.origin.snapped(Vector3.ONE * 0.1), ms, (d.spawners as Array).size(), areas])
 			_put(v, ms, at, holder))
 
@@ -583,7 +584,7 @@ func _done(s) -> void:
 	active["over"] = true
 	if active.has("by"):
 		var c: Dictionary = called.get(active.by, {})
-		active["stays"] = c.has("reward")      # (what was won lies there till he goes)
+		active["stays"] = c.has("reward") or c.get("small", false)      # (what was won lies there till he goes)
 		called.erase(active.by)
 		print("local events: %d, asked for by %s, is %s" % [id, str(active.by), "lost" if lost else "done"])
 		if lost:
@@ -677,6 +678,8 @@ class Event extends Side:
 	var out_of := {}           # foes told of as having come out (event 5)
 	var hit := {}              # foes told of as attacked (event 2)
 	var tended := -1           # the phase whose foes were asked for
+	var at_work := {}          # the spawners set to work: "set:marker" -> true
+	var last_asked := false
 	var quiet := 0.0           # s nobody of the event lives
 	var empty_waves := 0       # waves of this phase nobody came with
 	var longest := 0.0         # s the last of this phase's spawners takes to begin
@@ -857,7 +860,26 @@ class Event extends Side:
 				lost = lost or _loses(cs)
 				_enter(int(cs.ptLink[0].dwDestinationPhaseUID))
 				return
-		if linked == 0 and _ended():
+		if linked == 0 and _ended() and not _has_last():
+			_enter(-1)
+
+	# A small event of the Helltide (world_events.gd): its last step itself names who comes and who is to fall (5, 47), and no callback leads
+	# on from it. OURS: what of its set has not come out comes once the hero is there, and it is over when none of its foes lives.
+	func _has_last() -> bool:
+		return owner_node.active.get("small", false)
+
+	func _last(dt: float) -> void:
+		if not near or not _ended() or not _has_last():
+			return
+		if not last_asked:
+			last_asked = true
+			quiet = 0.0
+			for sp in owner_node.active.spawners:
+				if not at_work.has("%d:%d" % [int(sp.set), int(sp.id)]):
+					_set_to_work(sp)
+			return
+		quiet = quiet + dt if not _pending() and _living().is_empty() else 0.0
+		if quiet >= Rules.num("events.wave_after", 3.0):
 			_enter(-1)
 
 	## How the mastery stands at the end: nothing that spoils it happened, and all that it asks for and that can be seen here did.
@@ -895,7 +917,7 @@ class Event extends Side:
 			lasted += dt
 			_in_phase += dt
 			_phase_time = _in_phase
-		for step in [_ask_for_foes, _look_at_foes, _charging.bind(dt), _clock, _near_foes, _reached, _inside, _guard.bind(dt), _soul_goes.bind(dt), _tend.bind(dt)]:
+		for step in [_ask_for_foes, _look_at_foes, _charging.bind(dt), _clock, _near_foes, _reached, _inside, _guard.bind(dt), _soul_goes.bind(dt), _tend.bind(dt), _last.bind(dt)]:
 			var uid := current
 			step.call()
 			if current != uid or current < 0:
@@ -1143,6 +1165,7 @@ class Event extends Side:
 	func _set_to_work(sp: Dictionary) -> void:
 		if waiting.any(func(o): return int(o.id) == int(sp.id) and int(o.set) == int(sp.set)):
 			return
+		at_work["%d:%d" % [int(sp.set), int(sp.id)]] = true
 		var e := sp.duplicate()
 		e["under"] = owner_node.active.holder
 		if timed():

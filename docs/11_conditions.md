@@ -128,11 +128,26 @@ With both, 47 of the 7,476 conditions answer otherwise than before, 18 of them o
 | `PlayerCollectiblePowerIsEquipped`, `PVPGame`, `NonPremiumGame`, `SoloSelfFound`, `PartyHasTrackedSubzone` | OURS: no |
 | `PartySize` | 1 |
 
-Of the 104 kinds in the 7,476 conditions 69 are answered now (26 by the core alone, 28 for a callback before). Conditions whose every node is answered: 4,194 by the core, 4,290 for a callback before; now 6,119 for a callback and 6,448 for the world.
+**What the play answers since** (`checks/check_conditions.gd`). Fifteen kinds more. What the play has is answered; what it does not have stays "not known" for a quest's callback, and is 0 or no for the world and the offers of quests (OURS: nothing here gives the hero such a one). A test that asks of another than the hero (`eActorToEvaluate` 0) is not known.
+
+| Kind (`...Subcondition`) | Answered by |
+|---|---|
+| `Attribute` | `In_Combat`, `Player_In_Town_Level_Area`, `Bounty_Points` (the Grim Favors), `Mounted` (0: nobody rides here) |
+| `Buff`, `BuffStackCount` | the powers the shrines and wells have on him (`devices.gd`). OURS: each is one deep |
+| `DungeonState` | none is set by any record: not known, no for the world |
+| `PlayerFlag`, `PlayerCodexUnlockCount` | the same: no, and 0 |
+| `DesignerWorldFeatureFlag` | `WorldDefinition.arDesignerFeatureFlags` of the world he is in (416 worlds have any) |
+| `SubzoneType` | 2 is a dungeon: whether the world is one |
+| `PlayerSeasonalRanking` | OURS, the rule `vendors.season_rank` |
+| `PlayerHasUnlockedMounts` | HYPOTHESIS: once a quest that only one without mounts may take is done |
+| `PlayerOwnsAMount` | the mounts of the wardrobe |
+| `KeyedDungeonTier`, `MaxKeyedDungeonCompleted`, `PlayerAPSActivityTypeCompletion`, `PlayerAPSNodeRarityCompletion` | OURS: no, neither keyed dungeons nor war plans are played |
+
+The numbers that follow were counted before these fifteen. Of the 104 kinds in the 7,476 conditions 69 are answered now (26 by the core alone, 28 for a callback before). Conditions whose every node is answered: 4,194 by the core, 4,290 for a callback before; now 6,119 for a callback and 6,448 for the world.
 
 **For the world** the core is told which of them hold (`SwStorage.open_conditions`, as for a phase's target): `play_facts.gd` reads the 2,375 conditions with such a kind once on the worker (4.5 s in all, in parts of 60 ms), judges them there (0.15 s) every 2 s when the facts are others, and the things and people they hide are shown. 341 hold for a hero of the first level by made-up facts, about 505 in play. Between two level areas the last zone stands. This only opens: where the core says yes, it stays. Rule `quests.world_by_facts`.
 
-**What is still not known**, by records: `Attribute` 280, `DungeonState` 246, `LevelAreaTag` 118, `Buff` 112, `BuffStackCount` 18, `KeyedDungeonTier` 25, `PlayerSeasonalRanking` 23, `DesignerWorldFeatureFlag` 14, and those that ask of an item or a monster and not of the play (`MonsterFamily` 66, `ItemSourceWorldTier` 64, `LooteeLevelRange` 36, `ItemQualityModifier` 28, `Monster` 25, `DungeonSigilTier` 25, `UpgradedItemLabel` 24, `MonsterExtRarity` 24, `ItemPower` 19, ...).
+**What is still not known**, by records: `LevelAreaTag` 118 (no record ties such a tag to an area), `Type_42976773` 12 (weighted favors), `Type_2e2f8b65` 2, `PlayerHasUnlockedSpiritBond` and `Type_7c03beb5` one each, and those that ask of an item or a monster and not of the play (`MonsterFamily` 66, `ItemSourceWorldTier` 64, `LooteeLevelRange` 36, `ItemQualityModifier` 28, `Monster` 25, `DungeonSigilTier` 25, `UpgradedItemLabel` 24, `MonsterExtRarity` 24, `ItemPower` 19, ...).
 
 **World states (group 86).** All 868 records were read: each holds `dwFlags`, and it is 0. A state is a name for a number, and everything about it is in who names it. In the type table these do: `WorldStateSubcondition`, `BountyData`, `VendorDefinition.snoRestockWorldState`, `RaidDefinition.snoWorldState`, `GlobalChallengerRift.snoChallengerRiftWorldState`, `WorldEvent` (which no other type holds), and the server's messages `WorldStateUpdateMessage` and `SubzoneModifierStateMessage`. Nothing in a record sets one: it comes by message.
 

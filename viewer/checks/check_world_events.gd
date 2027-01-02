@@ -32,10 +32,10 @@ func _run() -> void:
 	View.source_code = VIEW
 	View.reload()
 	for r in [["events.play", true], ["events.share", 0.0], ["whispers.play", true], ["world.whispers", true], ["world.states_set", ""], ["world_events.play", true], ["helltide.play", true],
-			["helltide.chests_share", 1.0], ["helltide.harbingers_share", 1.0], ["helltide.cinders_each", 3], ["helltide.cinders_rank_times", 4], ["world_events.boss_seconds", 300.0]]:
+			["helltide.chests_share", 1.0], ["helltide.harbingers_share", 1.0], ["helltide.small_share", 1.0], ["helltide.cinders_each", 3], ["helltide.cinders_rank_times", 4], ["world_events.boss_seconds", 300.0]]:
 		Rules.for_now(r[0], r[1])
 	load("res://viewer/quest_offers.gd").all = {1: {"name": "none", "if": -1, "roots": [], "after": [], "begin": 0, "area": -1, "prio": -1, "seasons": [], "offered": false, "ways": []}}
-	var parts := [_read, _soul] if only == 974913 else [_read, _great, _escape, _hunted, _tide, _kept, _soul] if only == 0 else [_read, _great, _hunted]
+	var parts := [_read, _soul] if only == 974913 else [_read, _great, _escape, _hunted, _tide, _small, _kept, _soul] if only == 0 else [_read, _great, _hunted]
 	for part in parts:
 		await part.call()
 	ok(ended == parts.size() or only > 0, "all parts ran to their end (%d)" % ended)
@@ -104,9 +104,8 @@ func _through(g: Dictionary, ms: int, quest: int, fells := 3, seconds := 300.0, 
 	var time := 0.0
 	var way := []
 	g.hero.combat.foes.clear()
-	var t0 := Time.get_ticks_msec()
 	var slow := 0
-	while not g.e.sides.is_empty() and time < most and Time.get_ticks_msec() - t0 < 30000:
+	while not g.e.sides.is_empty() and time < most:      # (by the time played alone: a clock on the wall ended it early on a busy computer)
 		var s = g.e.sides.values()[0]
 		s.set_process(false)
 		if way.is_empty() or s.current != way[-1]:
@@ -299,6 +298,93 @@ func _tide() -> void:
 	var f := {"campaign_done": true, "progress": {"public": [3, -1]}}
 	ok(Conditions.holds(1058120, f) == false and Conditions.holds(1058120, f.merged({"modifiers": [World.TAG]})) == true, "the game's own condition holds there and nowhere else")
 	await _over(g)
+	ended += 1
+
+
+func _small() -> void:
+	print("-- the Helltide's small events")
+	var places := 0
+	for z in great.lands:
+		places += great.lands[z].small.size()
+	ok(great.small.size() >= 20 and places > 600, "%d of them, %d places for them in %d lands" % [great.small.size(), places, great.lands.size()])
+	ok(great.small.all(func(s): return not String(st.sno_info(int(s.set)).name).contains("Ore") and not String(st.sno_info(int(s.set)).name).begins_with("S1")), "no herb, no ore, none of a season")
+	ok(load("res://viewer/combat.gd").kin_of(st, "Spawner_Family_Parent_Helltide_All").size() > load("res://viewer/combat.gd").kin_of(st, "Spawner_Family_Parent_Demon").size(), "the Helltide's spawners have who comes")
+	var g: Dictionary = await _start()
+	var w = g.w
+	var land := int(great.lands.keys().filter(func(z): return great.lands[z].name == "Frac_Tundra_N")[0])
+	g.r.more_facts = func(): return {"campaign_done": true, "modifiers": WorldStates.modifiers}
+	g.r.progress = func(_p): return {"public": [1, 0]}
+	# each of them, asked for as the play does, one place after another
+	var bad := []
+	var foes := {}
+	var i := 0
+	for s in great.small:
+		var spot: Array = great.lands[land].small[i % great.lands[land].small.size()]
+		i += 1
+		w.info = great.merged({"small": [s]}, true)
+		w.had.clear()
+		g.play._land = land
+		g.r.world = int(great.lands[land].world)
+		g.hero.position = (spot[0] as Transform3D).origin + Vector3(60, 0, 0)
+		g.hero.combat.foes.clear()
+		w.info.lands = great.lands.duplicate()
+		w.info.lands[land] = great.lands[land].merged({"small": [spot]}, true)
+		WorldStates.values = {}
+		Rules.for_now("helltide.lands", 15)      # (every land has it)
+		w.look()
+		g.e.look()
+		for k in 2000:
+			if not g.e.sides.is_empty():
+				break
+			await process_frame
+		if g.e.sides.is_empty():
+			bad.append([st.sno_info(int(s.set)).name, "does not stand"])
+			continue
+		var far := 0.0
+		while not g.e.sides.is_empty() and far < 6.0:      # (nobody is there yet)
+			_step(g, 0.5, 0, false)
+			far += 0.5
+		if g.e.sides.is_empty():
+			bad.append([st.sno_info(int(s.set)).name, "over by itself"])
+		g.hero.position = (spot[0] as Transform3D).origin
+		var time := 0.0
+		var side = g.e.sides.values()[0] if not g.e.sides.is_empty() else null
+		while not g.e.sides.is_empty() and time < 300.0:
+			_step(g, 0.5)
+			time += 0.5
+			if int(time * 2) % 20 == 0:
+				await process_frame
+		var dead: int = g.folk.actors.filter(func(a): return a.get("dead", false)).size()
+		foes[st.sno_info(int(s.set)).name] = [int(time), dead]
+		if not g.e.sides.is_empty() or int(w.had.get(spot[1], -1)) < 0 or side == null:
+			bad.append([st.sno_info(int(s.set)).name, "not done", side.current if is_instance_valid(side) and side != null else -1])
+		g.e._leave("the check goes on")
+		g.e.called.clear()
+		g.folk.actors.clear()
+	print("     seconds and the fallen: %s" % foes)
+	ok(bad.is_empty(), "each stands till he comes and is gone through (%s)" % [bad])
+	ok(foes.keys().filter(func(n): return foes[n][1] > 0).size() >= great.small.size() - 3, "foes fall in nearly all (the cinders' doomsayers bring none)")
+	w.info = great
+	await _over(g)
+	# the whispers that count them
+	for what in ["CultistRituals", "Doomsayers", "Ironwolves", "Structures"]:
+		var ids: Array = tasks.keys().filter(func(q): return String(st.sno_info(int(q)).name).begins_with("Bounty_Helltide_") and String(st.sno_info(int(q)).name).ends_with("Frac_TundraN_" + what))
+		ok(ids.size() == 1 and tasks[ids[0]].can and not tasks[ids[0]].small.is_empty(), "%s: can be done, by %s" % [what, tasks[ids[0]].small.map(func(s): return st.sno_info(int(s)).name) if not ids.is_empty() else []])
+		g = await _start()
+		w = g.w
+		g.r.more_facts = func(): return {"campaign_done": true, "modifiers": WorldStates.modifiers}
+		g.r.progress = func(_p): return {"public": [1, 0]}
+		var spots: Array = great.lands[land].small
+		var next := [0]
+		var go := func():      # (he goes from one to the next)
+			if g.e.active.get("over", false) or g.e.active.is_empty() and not g.e._laying and g.e.called.is_empty():
+				g.hero.position = (spots[next[0] % spots.size()][0] as Transform3D).origin
+				next[0] += 1
+				g.e.look()
+			elif not g.e.active.is_empty():
+				g.hero.position = (g.e.active.at as Transform3D).origin
+		await _whisper_done(g, int(ids[0]), go, "the whisper of the %s" % what)
+		await _over(g)
 	ended += 1
 
 

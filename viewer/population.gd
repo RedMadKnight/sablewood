@@ -24,7 +24,7 @@ const PACK := "World_Monster_Composition_"
 const WILD := "World_Wildlife_Composition_"
 const TILE := "Dungeon_Monster"
 const HELL := "UberSubzone_Additional_Monsters"      # the Helltide's foes (world_events.gd)
-const HELL_KIN := ["demon", "fallen", "cultist"]      # the families its own quest counts (1056337: 205810, 171764, 197215), by this table's names
+const HELL_KIN := preload("res://viewer/combat.gd").HELL_KIN
 const GRAVEYARD := 233126    # the actor of the markers where a fallen hero rises, in sets "<subzone> (...Graveyards)"
 
 var view = null              # scenes.gd
