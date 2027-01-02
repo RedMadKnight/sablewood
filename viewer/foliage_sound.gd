@@ -9,8 +9,8 @@
 #   .snoSoundImpact    (450, all one sound) as a blow strikes it. HYPOTHESIS: the hero's blow, at the moment it lands (hit_at), on the
 #       nearest plant before him within the blow's reach. OURS: sound.foliage_struck (whether), TRUNK, AHEAD; no blow from afar
 #       (fight.ranged_from), no shout; the monsters' blows strike none.
-# NOT USED: .flExplosionFactor, .flMaxOffsetFactor, .flDampingRatio, .flFrequency (plants pushed aside: no shader of ours bends them yet);
-#   unk_620b5c3 (-1 in all), flMinimumImpactThreshold (how hard a blow must be: in what measure is not told).
+# .flExplosionFactor, .flMaxOffsetFactor, .flDampingRatio, .flFrequency: plants pushed aside, plants.gd.
+# NOT USED: unk_620b5c3 (-1 in all), flMinimumImpactThreshold (how hard a blow must be: in what measure is not told).
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")

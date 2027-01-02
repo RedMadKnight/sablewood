@@ -30,6 +30,14 @@ hero_at={
 "type": "vec3",
 "value": Vector3(0, 0, 0)
 }
+plant_now={
+"type": "float",
+"value": 0.0
+}
+plant_wind={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
 
 [physics]
 

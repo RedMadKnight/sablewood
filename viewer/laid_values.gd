@@ -13,6 +13,7 @@ extends RefCounted
 const Rules = preload("res://viewer/rules.gd")
 const IgcMat = preload("res://viewer/igc_materials.gd")
 const Reading = preload("res://viewer/reading.gd")
+const Plants = preload("res://viewer/plants.gd")
 
 static var ON: bool = Rules.flag("materials.laid_values", true)
 # Ours (rule materials.laid_most): a laid value makes a thing no more than so many times brighter or denser than its own does:
@@ -174,6 +175,9 @@ static func mean_of(img: Image) -> Color:
 
 # The material `had` with the values over it: a copy; null where none of them is drawn on it.
 static func dressed(had: Material, rec: Dictionary, v: Dictionary) -> Material:
+	if had != null and had.has_meta("plant_of"):      # a plant's, in the shader of the wind: its own material with the values over it, and then that shader
+		var laid := dressed(had.get_meta("plant_of"), rec, v)
+		return Plants.over(laid, had.get_meta("plant")[0], had.get_meta("plant")[1]) if laid is BaseMaterial3D else null
 	var own: Dictionary = rec.own
 	var glow := 1.0
 	for name in GLOWS:

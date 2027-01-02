@@ -70,7 +70,7 @@ Every shake there is adds to the camera's own offsets, so nothing that places th
 - `flDuration` 0 is one blow; otherwise so much a second, in `flFrequency` blows. `dwFlags` 32 goes on ("continuous", "persistent"). HYPOTHESIS: `dwFlags` 2, nearly only in deaths (261 of 286 events), is for the body itself.
 - `aHorizontalAngle`, `aVerticalAngle` (50 and 30 degrees in all named "forward") bound one along a direction.
 
-OURS: `effects.forces`, `effects.force_speed_most`, `effects.force_waits`, `effects.force_cloth_kg`. Not read: `tHorizontalAngleRange`, `tVerticalAngleRange`, `flCutoffRadius`, the other flags (not known); `flForceSimScaleFactor`, `flFoliageScaleFactor` (nothing here to work on). Check: `check_forces.gd`.
+OURS: `effects.forces`, `effects.force_speed_most`, `effects.force_waits`, `effects.force_cloth_kg`. Not read: `tHorizontalAngleRange`, `tVerticalAngleRange`, `flCutoffRadius`, the other flags (not known); `flForceSimScaleFactor` (nothing here to work on). `flFoliageScaleFactor`: plants (docs/09 W7k). Check: `check_forces.gd`.
 
 `DeathKitDefinition` has a single record, "Axe Bad Data", without a field: nothing to read. What cuts and burns the dead are effect groups.
 
