@@ -194,11 +194,12 @@ static func _read(st, view: Node, state: String, actor: int, on_hero: bool, tex:
 	var n := int(state.trim_prefix("cc").trim_prefix("dot"))
 	if not _of_actor.has(actor):
 		var points := {}
-		var app := int(st.actor_animations(actor).get("appearance", -1))
+		# (a number below -1 is that of a model alone: worn_effects.gd)
+		var app := int(st.actor_animations(actor).get("appearance", -1)) if actor >= -1 else -actor
 		if app > 0:
 			for h in st.model_info(app).get("hardpoints", []):
 				points[int(h.hash)] = h
-		var rec := ClipSound._record(st, actor)
+		var rec := ClipSound._record(st, actor) if actor > 0 else {}
 		_of_actor[actor] = {"appearance": app, "looks": {}, "topology": int(rec.get("eTopology", -1)), "variant": int(rec.get("eVariantType", -1)), "points": points,
 			"flash": float(rec.get("flHitFlashMultiplier", 1.0)), "hits": rec.ptEffectData[0] if rec.get("ptEffectData") is Array and not (rec.ptEffectData as Array).is_empty() and rec.ptEffectData[0] is Dictionary else {}}
 	var topology: int = _of_actor[actor].topology
@@ -990,7 +991,7 @@ func _begin(body: Dictionary, k: Dictionary, e: Dictionary, holders: Array) -> v
 		if view.area_sound != null and is_instance_valid(view.area_sound):
 			view.area_sound.take_streams(k.streams)
 		if view.clip_sound != null and is_instance_valid(view.clip_sound) and not view.clip_sound.muted:
-			view.clip_sound._play(int(e.sound), (body.node as Node3D).position, "a state on %d" % int(body.actor))
+			view.clip_sound._play(int(e.sound), _place(body, {}).origin, "a state on %d" % int(body.actor))
 	elif e.has("more") and e.more.kind == "end":
 		_end(holders, int(e.more.id), e.more.at_once)
 	elif e.has("more"):
@@ -1152,6 +1153,8 @@ func _room_for(particle: int, most: int) -> bool:
 # Where a hardpoint (k.points; {}: the body itself) of the body is, in ambient's frame.
 func _place(body: Dictionary, point: Dictionary) -> Transform3D:
 	var place: Transform3D = (body.node as Node3D).transform
+	if (body.node as Node3D).get_parent() != ambient and ambient.is_inside_tree() and (body.node as Node3D).is_inside_tree():
+		place = ambient.global_transform.affine_inverse() * (body.node as Node3D).global_transform      # (a part, a thing in a hand)
 	var skel = body.skel
 	if not point.is_empty() and String(point.bone) == "":
 		return place * Transform3D(Basis(point.rotation), point.position)

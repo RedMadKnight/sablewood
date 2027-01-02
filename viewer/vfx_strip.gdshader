@@ -20,11 +20,17 @@ uniform sampler2D noise2 : filter_linear_mipmap, repeat_enable, hint_default_whi
 uniform sampler2D distort : filter_linear_mipmap, repeat_enable;
 uniform sampler2D depth_texture : hint_depth_texture, repeat_disable, filter_nearest;
 uniform vec4 gradient_xf = vec4(1.0, 1.0, 0.0, 0.0);      // u scale, v scale, u speed, v speed
+uniform vec4 gradient_from = vec4(0.0);
 uniform vec4 mask_xf = vec4(1.0, 1.0, 0.0, 0.0);
+uniform vec4 mask_from = vec4(0.0);
 uniform vec4 dissolve_xf = vec4(1.0, 1.0, 0.0, 0.0);
+uniform vec4 dissolve_from = vec4(0.0);
 uniform vec4 noise1_xf = vec4(1.0, 1.0, 0.0, 0.0);
+uniform vec4 noise1_from = vec4(0.0);
 uniform vec4 noise2_xf = vec4(1.0, 1.0, 0.0, 0.0);
+uniform vec4 noise2_from = vec4(0.0);
 uniform vec4 distort_xf = vec4(1.0, 1.0, 0.0, 0.0);
+uniform vec4 distort_from = vec4(0.0);
 uniform float gradient_metre = 0.0;       // Per Meter UV - Color 1
 uniform float mask_metre = 0.0;           // Per Meter UV - Alpha1
 uniform float dissolve_metre = 0.0;       // Per Meter UV - Dissolve Mask
@@ -66,29 +72,39 @@ void vertex() {
 	more = CUSTOM0;
 }
 
-vec2 lay(vec2 uv, vec4 xf, float metre) {
-	return vec2(uv.x, mix(uv.y, more.z, metre)) * xf.xy + xf.zw * TIME;
+// A9y: a picture's place: turned about its middle by from.z (radians) and from.w more each second (aRotationInitial, unk_e5b0c7f),
+// then its scale, where it begins (flUTransInitial, flVTransInitial) and its run.
+vec2 put(vec2 uv, vec4 xf, vec4 from, float t) {
+	if (from.z != 0.0 || from.w != 0.0) {
+		float a = from.z + from.w * t;
+		uv = mat2(vec2(cos(a), sin(a)), vec2(-sin(a), cos(a))) * (uv - 0.5) + 0.5;
+	}
+	return uv * xf.xy + from.xy + xf.zw * t;
+}
+
+vec2 lay(vec2 uv, vec4 xf, vec4 from, float metre) {
+	return put(vec2(uv.x, mix(uv.y, more.z, metre)), xf, from, TIME);
 }
 
 void fragment() {
 	vec2 d = vec2(0.0);
 	if (has_distort) {
-		d = (texture(distort, lay(UV, distort_xf, distort_metre)).rg - 0.5) * 2.0 * distort_uv * more.w;
+		d = (texture(distort, lay(UV, distort_xf, distort_from, distort_metre)).rg - 0.5) * 2.0 * distort_uv * more.w;
 	}
-	float n1 = mix(texture(noise1, lay(UV, noise1_xf, noise1_metre) + d * distort_noise1).r, 1.0, clamp(white1, 0.0, 1.0)) * times1;
-	float n2 = mix(texture(noise2, lay(UV, noise2_xf, noise2_metre) + d * distort_noise2).r, 1.0, clamp(white2, 0.0, 1.0)) * times2;
-	vec2 at = lay(UV, mask_xf, mask_metre) + d * distort_shape;
+	float n1 = mix(texture(noise1, lay(UV, noise1_xf, noise1_from, noise1_metre) + d * distort_noise1).r, 1.0, clamp(white1, 0.0, 1.0)) * times1;
+	float n2 = mix(texture(noise2, lay(UV, noise2_xf, noise2_from, noise2_metre) + d * distort_noise2).r, 1.0, clamp(white2, 0.0, 1.0)) * times2;
+	vec2 at = lay(UV, mask_xf, mask_from, mask_metre) + d * distort_shape;
 	float shape = mask_ends ? texture(mask_edge, at).r : texture(mask, at).r;
 	float level = shape * n1 * n2 * alpha_noise * shape_noise;
 	float left = clamp(more.y, 0.0, 1.0);
 	float gone = 1.0;
 	if (left < 0.999) {
-		float t = texture(dissolve, lay(UV, dissolve_xf, dissolve_metre) + d * distort_dissolve).r;
+		float t = texture(dissolve, lay(UV, dissolve_xf, dissolve_from, dissolve_metre) + d * distort_dissolve).r;
 		gone = left <= 0.001 ? 0.0 : pow(max(t, 0.0001), dissolve_power * (1.0 - left) / left);
 		gone = clamp((gone - 0.5) * max(dissolve_harsh, 0.01) + 0.5, 0.0, 1.0) * smoothstep(0.0, 0.1, left);
 	}
 	float hue = level * mix(1.0, gone, clamp(dissolve_colour, 0.0, 1.0));
-	vec3 c = along ? textureLod(gradient_edge, vec2(clamp(hue, 0.0, 1.0), 0.0), 0.0).rgb : texture(gradient, lay(UV, gradient_xf, gradient_metre) + d * distort_colour).rgb;
+	vec3 c = along ? textureLod(gradient_edge, vec2(clamp(hue, 0.0, 1.0), 0.0), 0.0).rgb : texture(gradient, lay(UV, gradient_xf, gradient_from, gradient_metre) + d * distort_colour).rgb;
 	c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, saturation);
 	c = max(c * COLOR.rgb * color_intensity * more.x, vec3(0.0));
 	ALBEDO = c / max(1.0, max(c.r, max(c.g, c.b)));

@@ -451,7 +451,7 @@ func _scene(glb: PackedByteArray) -> Node3D:
 	var state := GLTFState.new()
 	if doc.append_from_buffer(glb, "", state) != OK:
 		return null
-	var scene := doc.generate_scene(state) as Node3D
+	var scene := preload("res://viewer/worn_effects.gd").sign(doc.generate_scene(state)) as Node3D
 	if scene != null:
 		HeroBody._soft_cutouts(scene)   # manes and tails dithered as a hero's hair (see hero_body.gd)
 	return scene
@@ -908,7 +908,7 @@ static func _scene_of(glb: PackedByteArray) -> Node3D:
 	var state := GLTFState.new()
 	if doc.append_from_buffer(glb, "", state) != OK:
 		return null
-	var scene := doc.generate_scene(state) as Node3D
+	var scene := preload("res://viewer/worn_effects.gd").sign(doc.generate_scene(state)) as Node3D
 	# the mane and tail are alpha-tested as a hero's hair is: dithered the same way, not cut hard
 	if scene != null:
 		HeroBody._soft_cutouts(scene)

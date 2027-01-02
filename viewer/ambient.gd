@@ -2256,7 +2256,7 @@ static func _made_of(made, glb: PackedByteArray) -> Node:
 	var state := GLTFState.new()
 	if glb.is_empty() or doc.append_from_buffer(glb, "", state) != OK:
 		return null
-	return doc.generate_scene(state)
+	return preload("res://viewer/worn_effects.gd").sign(doc.generate_scene(state))
 
 
 # `kind`: the actor whose skeleton the piece may hang on (one_skeleton.gd); "": the piece keeps its own, which is given back.

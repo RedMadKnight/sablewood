@@ -77,12 +77,14 @@ static func drift_material(storage, id: int) -> ShaderMaterial:
 	img.generate_mipmaps()
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://viewer/vfx_drift.gdshader")
+	mat.render_priority = order_of(m)
 	mat.set_shader_parameter("noise", ImageTexture.create_from_image(img))
 	var a: Dictionary = (noise.get("ptTexAnim", [{}]) as Array)[0]
 	var vu = a.get("unk_803e8a7", [0, 0])
 	var vv = a.get("unk_42b1708", [0, 0])
 	mat.set_shader_parameter("noise_xf", Vector4(float(a.get("flUScale", 1)), float(a.get("flVScale", 1)),
 		float(vu[0]) if vu is Array else 0.0, float(vv[0]) if vv is Array else 0.0))
+	mat.set_shader_parameter("noise_from", _slot_from(noise))
 	var v := _values(m)
 	var tint = v.get("Color Global Tint", [1, 1, 1, 1])
 	# a Vector3, not a Color: Godot takes a Color as sRGB and makes it linear, and the material's
@@ -133,7 +135,13 @@ static func vat_material(storage, id: int, vertices: int, top_v := -1.0) -> Shad
 	mat.set_shader_parameter("lookup_size", Vector2i(int(lk.width), int(lk.height)))
 	mat.set_shader_parameter("data_size", Vector2i(int(pd.width), int(pd.height)))
 	mat.set_shader_parameter("rows_per_frame", rows)
-	mat.set_shader_parameter("frames", maxi(int(lk.height) / maxi(rows, 1), 1))
+	# unk_ce6fe3b: its frames, unk_93ea20a: how many a second. HYPOTHESIS, by the materials that say them: all are of vertex animations
+	# and simulations, and the piles of obols "_25 count", "_60_count" run at 45 a second, the splashes of blood at 90, the rest at 30.
+	var all := maxi(int(lk.height) / maxi(rows, 1), 1)
+	var told := int(m.get("unk_ce6fe3b", 0))
+	mat.set_shader_parameter("frames", mini(told, all) if told > 1 else all)
+	if float(m.get("unk_93ea20a", 30.0)) > 1.0:
+		mat.set_shader_parameter("fps", float(m.get("unk_93ea20a", 30.0)))
 	mat.set_shader_parameter("start_frame", float(v.get("Vert Anim VAT Start Frame", 1.0)))
 	mat.set_shader_parameter("brightness", float(v.get("emissive multiplier", 80.0)) * Rules.num("cutscene.vat_brightness", 0.001))   # ours (rule cutscene.vat_brightness): tuned by eye, the layers add up
 	return mat
@@ -341,10 +349,12 @@ static func ball_material(storage, m: Dictionary) -> ShaderMaterial:
 	v.merge(_values(m), true)
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://viewer/vfx_ball.gdshader")
+	mat.render_priority = order_of(m)
 	var picture := _slot_texture(storage, _tex(m, 1))
 	if picture != null:
 		mat.set_shader_parameter("picture", picture)
 		mat.set_shader_parameter("picture_xf", _slot_xf(_tex(m, 1)))
+		mat.set_shader_parameter("picture_from", _slot_from(_tex(m, 1)))
 	mat.set_shader_parameter("tint", _four(v.get("Color Global Tint"), Vector4.ONE))
 	mat.set_shader_parameter("intensity", float(v.get("Color Intensity", 1.0)))
 	mat.set_shader_parameter("glow", float(v.get("Emissive", 1.0)) * float(v.get("emissive multiplier", 1.0)))
@@ -367,6 +377,7 @@ static func liquid_material(storage, id: int) -> ShaderMaterial:
 	v.merge(_values(m), true)
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://viewer/liquid.gdshader")
+	mat.render_priority = order_of(m)
 	for s in [["colour", 1], ["mask", 19], ["bumps_a", 47], ["bumps_b", 48]]:
 		var tex := _slot_texture(storage, _tex(m, s[1]))
 		if tex != null:
@@ -402,6 +413,7 @@ static func ghost_material(storage, m: Dictionary, of_shader := {}) -> ShaderMat
 	var v: Dictionary = of_shader.merged(_values(m), true)
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://viewer/vfx_ghost.gdshader")
+	mat.render_priority = order_of(m)
 	var picture := _slot_texture(storage, _tex(m, 1))
 	mat.set_shader_parameter("has_picture", picture != null)
 	if picture != null:
@@ -414,6 +426,7 @@ static func ghost_material(storage, m: Dictionary, of_shader := {}) -> ShaderMat
 	if noise != null:
 		mat.set_shader_parameter("noise", noise)
 		mat.set_shader_parameter("noise_xf", _slot_xf(_tex(m, 97)))
+		mat.set_shader_parameter("noise_from", _slot_from(_tex(m, 97)))
 	mat.set_shader_parameter("ghost_color", _four(v.get("Ghost_Color"), Vector4(0.6, 0.8, 0.9, 1.0)))
 	mat.set_shader_parameter("low", _four(v.get("ramp_color_low"), Vector4(0.4, 0.6, 0.7, 1.0)))
 	mat.set_shader_parameter("high", _four(v.get("ramp_color_hi"), Vector4(0.2, 0.3, 0.4, 1.0)))
@@ -514,6 +527,13 @@ static func _slot_texture(storage, t: Dictionary, mips := true) -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
+# Where a see-through thing stands in the drawing: tUberMaterial.mat.nSortPri, the higher the later (19,245 of 104,630 materials say one,
+# nearly all of effects, -5 to 11). Costs nothing.
+static func order_of(m: Dictionary) -> int:
+	var mat = (m.get("tUberMaterial", {}) as Dictionary).get("mat")
+	return clampi(int(mat.get("nSortPri", 0)), -100, 100) if mat is Dictionary and Rules.flag("effects.order", true) else 0
+
+
 # A texture slot's scale and scroll (ptTexAnim[0]): u scale, v scale, u speed, v speed.
 static func _slot_xf(t: Dictionary) -> Vector4:
 	var anims = t.get("ptTexAnim", [])
@@ -523,6 +543,19 @@ static func _slot_xf(t: Dictionary) -> Vector4:
 	return Vector4(float(a.get("flUScale", 1)), float(a.get("flVScale", 1)),
 		float(vu[0]) if vu is Array and not (vu as Array).is_empty() else 0.0,
 		float(vv[0]) if vv is Array and not (vv as Array).is_empty() else 0.0)
+
+
+# The rest of the same record: where the picture begins along u and v, its turn and how fast that grows (radians; the shaders' put).
+# Not used: dwURandomSeed, dwVRandomSeed, dwRotationRandomSeed (one material is one for all that wear it), fXOffset and fYOffset
+# (0.5 in all but 97 of 35,060: taken for the middle it turns about), ePinTranslation, eOrderOperation, the scalars of speed and scale.
+static func _slot_from(t: Dictionary) -> Vector4:
+	var anims = t.get("ptTexAnim", [])
+	var a = anims[0] if anims is Array and not (anims as Array).is_empty() else null
+	if not (a is Dictionary) or not a.has("aRotationInitial") or not Rules.flag("effects.texture_begin", true):
+		return Vector4.ZERO
+	var spin = a.get("unk_e5b0c7f", [0.0])
+	return Vector4(fposmod(float(a.get("flUTransInitial", 0.0)), 1.0), fposmod(float(a.get("flVTransInitial", 0.0)), 1.0),
+		float(a.aRotationInitial), float(spin[0]) if spin is Array and not (spin as Array).is_empty() else 0.0)
 
 
 # A glowing blend surface's material (viewer/vfx_blend_unlit.gdshader) from material record `id`:
@@ -539,16 +572,19 @@ static func blend_unlit_material(storage, id: int) -> ShaderMaterial:
 		return null
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://viewer/vfx_blend_unlit.gdshader")
+	mat.render_priority = order_of(m)
 	mat.set_shader_parameter("gradient", grad)
 	mat.set_shader_parameter("mask", mask)
 	mat.set_shader_parameter("gradient_edge", grad)
 	mat.set_shader_parameter("mask_edge", mask)
 	mat.set_shader_parameter("mask_xf", _slot_xf(_tex(m, 12)))
+	mat.set_shader_parameter("mask_from", _slot_from(_tex(m, 12)))
 	var n1 := _tex(m, 97) if not _tex(m, 97).is_empty() else _tex(m, 94)
 	var t1 := _slot_texture(storage, n1)
 	if t1 != null:
 		mat.set_shader_parameter("noise1", t1)
 		mat.set_shader_parameter("noise1_xf", _slot_xf(n1))
+		mat.set_shader_parameter("noise1_from", _slot_from(n1))
 	else:
 		mat.set_shader_parameter("noise1", mask)
 		mat.set_shader_parameter("white1", 1.0)
@@ -556,11 +592,13 @@ static func blend_unlit_material(storage, id: int) -> ShaderMaterial:
 	if t2 != null:
 		mat.set_shader_parameter("noise2", t2)
 		mat.set_shader_parameter("noise2_xf", _slot_xf(_tex(m, 98)))
+		mat.set_shader_parameter("noise2_from", _slot_from(_tex(m, 98)))
 		mat.set_shader_parameter("has_noise2", true)
 	var td := _slot_texture(storage, _tex(m, 105))
 	if td != null:
 		mat.set_shader_parameter("distort", td)
 		mat.set_shader_parameter("distort_xf", _slot_xf(_tex(m, 105)))
+		mat.set_shader_parameter("distort_from", _slot_from(_tex(m, 105)))
 		mat.set_shader_parameter("has_distort", true)
 	var v := _values(m)
 	# a value the record leaves out is the shader's default (rule effects.blend_unlit_noise_gain);

@@ -365,7 +365,8 @@ const CACHE_REVISION := 4
 # "glb9z": an effect is known by its record's values too, not only by its shader's name (A9e).
 # "glb10z": ambient occlusion, roughness and metalness are pictures of their own, blocks with their smaller levels.
 # "glb11z": roads and other sheets on the ground fade by their mask (A9p).
-const GLB_KEPT := ".glb11z"
+# "glb12z": a model names the effects its look wears (A7e).
+const GLB_KEPT := ".glb12z"
 
 
 func cache_dir() -> String:

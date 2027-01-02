@@ -5,6 +5,7 @@ extends RefCounted
 
 const PoseFollowerScript = preload("res://viewer/pose_follower.gd")
 const ClothModifierScript = preload("res://viewer/cloth_modifier.gd")
+const WornEffects = preload("res://viewer/worn_effects.gd")
 
 static var _cloth_cache := {}   # appearance -> load_cloth's entry
 static var _cloth_lock := Mutex.new()
@@ -100,7 +101,7 @@ static func scene_of(glb: PackedByteArray) -> Node3D:
 	var state := GLTFState.new()
 	if doc.append_from_buffer(glb, "", state) != OK:
 		return null
-	return doc.generate_scene(state) as Node3D
+	return WornEffects.sign(doc.generate_scene(state)) as Node3D
 
 
 # On the main thread: one Node3D holding the base model and the parts that follow it. `info`:

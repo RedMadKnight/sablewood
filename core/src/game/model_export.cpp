@@ -206,7 +206,7 @@ std::string bone_name(const Bone &b, size_t i) {
 }
 
 Bytes export_glb(const Appearance &a, const std::vector<Mesh> &meshes, const std::map<int32_t, DrawMaterial> &draw,
-				 const std::vector<Clip> &clips) {
+				 const std::vector<Clip> &clips, size_t look) {
 	Bin bin;
 	json::Value nodes = json::make_array(), gl_meshes = json::make_array(), materials = json::make_array(), textures = json::make_array(),
 				images = json::make_array(), skins = json::make_array();
@@ -370,6 +370,18 @@ Bytes export_glb(const Appearance &a, const std::vector<Mesh> &meshes, const std
 	root.fields.emplace_back("name", json::make_string(a.name.empty() ? "appearance" : a.name));
 	float rot[4] = {-0.70710678f, 0, 0, 0.70710678f};
 	root.fields.emplace_back("rotation", num_array(rot, 4));
+	// A7e: the effect groups of the look's parts, which the viewer plays about the model (worn_effects.gd).
+	json::Value worn = json::make_array();
+	std::set<int32_t> told;
+	for (auto &m : a.materials)      // (a part that is not drawn plays nothing: the barbarian's first look names an emote's effect on one)
+		if (look_place(look) < m.looks.size() && m.looks[look_place(look)].visible())
+			if (int32_t g = m.looks[look_place(look)].effects; g > 0 && told.insert(g).second) worn.items.push_back(json::make_int(g));
+	if (!worn.items.empty()) {
+		json::Value ex = json::make_object();
+		ex.fields.emplace_back("worn_effects", std::move(worn));
+		ex.fields.emplace_back("appearance", json::make_int(a.id));
+		root.fields.emplace_back("extras", std::move(ex));
+	}
 	json::Value root_children = json::make_array();
 	nodes.items.push_back(std::move(root));
 
@@ -1952,7 +1964,7 @@ Bytes appearance_glb(SnoStore &st, const TypeDefs &defs, int32_t id, size_t lod,
 			// not stored here or unreadable: left out
 		}
 	}
-	return export_glb(a, meshes, draw, clips);
+	return export_glb(a, meshes, draw, clips, look);
 }
 
 }  // namespace sw::game

@@ -9,6 +9,7 @@ render_mode blend_mix, depth_draw_never, cull_disabled, specular_disabled;
 uniform sampler2D noise : filter_linear_mipmap, repeat_enable;
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 uniform vec4 noise_xf = vec4(1.0, 1.0, 0.0, 0.0);   // u scale, v scale, u speed, v speed
+uniform vec4 noise_from = vec4(0.0);
 uniform vec3 tint = vec3(1.0);   // linear, as the material stores it (set as a Vector3: a Color would be made linear again)
 uniform float color_intensity = 1.0;
 uniform float emissive = 1.0;
@@ -22,8 +23,18 @@ uniform float emissive_share = 0.1;   // ours: how much of the colour glows with
 uniform float edge_fade = 0.25;       // ours: the card's alpha fades over this share of its UV square at each edge (without it the cards ended in sharp white slashes; picked on the opening's first shot)
 uniform float noise_soft = 1.0;       // ours: noise contrast is applied as pow(n, contrast * soft)
 
+// A9y: a picture's place: turned about its middle by from.z (radians) and from.w more each second (aRotationInitial, unk_e5b0c7f),
+// then its scale, where it begins (flUTransInitial, flVTransInitial) and its run.
+vec2 put(vec2 uv, vec4 xf, vec4 from, float t) {
+	if (from.z != 0.0 || from.w != 0.0) {
+		float a = from.z + from.w * t;
+		uv = mat2(vec2(cos(a), sin(a)), vec2(-sin(a), cos(a))) * (uv - 0.5) + 0.5;
+	}
+	return uv * xf.xy + from.xy + xf.zw * t;
+}
+
 void fragment() {
-	vec2 uv = UV * noise_xf.xy + noise_xf.zw * TIME;
+	vec2 uv = put(UV, noise_xf, noise_from, TIME);
 	float n = pow(texture(noise, uv).r, noise_contrast * noise_soft);
 	float a = clamp(n * alpha_brightness * alpha_noise - alpha_dissolve, 0.0, 1.0);
 	if (soft_distance > 0.0) {

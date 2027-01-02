@@ -93,6 +93,7 @@ struct LookMaterial {
 	int32_t over = -1;      // A7d: snoOverrideMaterial, laid over the material of this look, or -1
 	// A7c: arVariantMaterials: the material an actor of each eVariantType has here instead (-1: none of its own); empty when none has.
 	std::vector<int32_t> variants;
+	int32_t effects = -1;   // A7e: snoEffectGroup, what plays about the model while it wears this look, or -1
 	int32_t worn(size_t variant) const { return variant < variants.size() && variants[variant] > 0 ? variants[variant] : material; }
 	bool visible() const { return flags & 1; }
 };

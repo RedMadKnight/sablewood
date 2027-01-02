@@ -324,6 +324,7 @@ Appearance Appearance::from_record(int32_t id, const std::string &name, const Va
 		for (auto &s : arr(m, "ptSOAs").items) {
 			am.looks.push_back({uint32_t(num(s, "dwFlags")), sno_of(s.find("snoMaterial")), sno_of(s.find("snoCloth")), sno_of(s.find("snoHighQualityClothOverride")), {}, {}, sno_of(s.find("snoOverrideMaterial")), {}});
 			for (auto &c : arr(s, "arMountedClothOverrides").items) am.looks.back().cloth_mounted.push_back(sno_of(&c));
+			am.looks.back().effects = sno_of(s.find("snoEffectGroup"));
 			if (auto &ms = am.looks.back().cloth_mounted; std::none_of(ms.begin(), ms.end(), [](int32_t c) { return c > 0; })) ms.clear();
 			for (auto &c : arr(s, "arAnimClothOverrides").items) {
 				ClipCloth cc;

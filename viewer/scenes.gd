@@ -1580,7 +1580,7 @@ func _model_scene(glb: PackedByteArray, snow := true, key := "") -> Node3D:
 		return null
 	Game.prof("scene worker: models parsed", tp)
 	tp = Time.get_ticks_usec()
-	var scene := doc.generate_scene(state) as Node3D
+	var scene := WornEffects.sign(doc.generate_scene(state)) as Node3D
 	Game.prof("scene worker: models' nodes made", tp)
 	if scene == null:
 		return null
@@ -1652,7 +1652,7 @@ func _packed(glb: PackedByteArray) -> PackedScene:
 	var state := GLTFState.new()
 	if glb.is_empty() or doc.append_from_buffer(glb, "", state) != OK:
 		return null
-	var scene := doc.generate_scene(state)
+	var scene := WornEffects.sign(doc.generate_scene(state))
 	if scene == null:
 		return null
 	Game.share_textures(scene)
@@ -2552,7 +2552,7 @@ func _process(delta: float) -> void:
 	if combat != null and is_instance_valid(ambient):
 		rain.tick(self, delta)
 		step_looks.tick(Game, delta)
-		combat.steps_seen = step_looks.bodies()
+		combat.steps_seen = step_looks.bodies() + worn.bodies(world, hero, delta)
 	tf = Game.part("the walk and the fight", tf)
 	if hero != null and world != null:
 		_cut_tick(delta)
@@ -3632,6 +3632,8 @@ func spawn_particle(particle_sno: int, at: Vector3, into: Node3D) -> bool:
 # A foot came down (step_sound.gd the hero's, clip_sound.gd another's): what the ground shows of it.
 var rain := preload("res://viewer/rain.gd").new()      # the splashes about him, and whether the ground is wet
 var step_looks := preload("res://viewer/step_looks.gd").new()
+const WornEffects = preload("res://viewer/worn_effects.gd")
+var worn := WornEffects.new()      # the effects of the looks worn about him
 func _stepped(node: Node3D, actor: int, side: int, surface: int) -> void:
 	if hero != null and is_instance_valid(hero) and is_instance_valid(ambient):
 		step_looks.step(self, ambient, node, actor, side, surface, (hero as Node3D).position)
@@ -3931,6 +3933,7 @@ func _particle_extra(d: Dictionary) -> Dictionary:
 		var mr = JSON.parse_string(Game.storage.record_json(int(d.material)))
 		if mr is Dictionary:
 			x.shader = String(mr.get("tUberMaterial", {}).get("snoShaderMap", {}).get("name", "")).to_lower()
+			x["order"] = IgcMat.order_of(mr)
 	d["extra"] = x
 	return x
 
@@ -4038,6 +4041,7 @@ func _sprite_material(d: Dictionary) -> StandardMaterial3D:
 	m.vertex_color_use_as_albedo = true
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	m.albedo_texture = ImageTexture.create_from_image(d.sprite)
+	m.render_priority = int(_particle_extra(d).get("order", 0))
 	# W8b: a flipbook (frame grid from the mask texture's ptFrame).
 	m.particles_anim_h_frames = maxi(int(d.get("frames_x", 1)), 1)
 	m.particles_anim_v_frames = maxi(int(d.get("frames_y", 1)), 1)
