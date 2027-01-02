@@ -208,7 +208,11 @@ func _talk(screen, ui) -> void:
 	await process_frame
 	var middle: float = talk._text.get_global_rect().get_center().x
 	screen.open()
-	for i in 10:                             # the window's own place comes a few frames after its first opening
+	for i in 600:                            # the window's own place comes some frames after its first opening, by what the worker reads
+		if screen.free_left() > 0.0:
+			break
+		await process_frame
+	for i in 10:
 		await process_frame
 	var free: float = screen.free_left()
 	var back: Rect2 = talk._backing.get_global_rect()
