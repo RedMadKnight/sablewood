@@ -166,7 +166,9 @@ static func _asked(n: Dictionary, facts: Dictionary):
 			return _sno(n.get("snoTrackedReward")) in facts.tracked if facts.has("tracked") else null
 		"PlayerTalentRank":      # OURS, the rule: the season's talents are the server's
 			return _compares(float(Rules.whole("vendors.season_talent_rank", 0)), int(n.get("eComparisonOp", 0)), float(n.get("dwTalentRank", 0)))
-		"PlayerCollectiblePowerLevel", "WorldState":      # OURS: no season's power is had, and no state of the world was ever set by a server
+		"WorldState":      # (world_states.gd; one nobody set is 0)
+			return _compares(float((facts.get("states", {}) as Dictionary).get(_sno(n.get("snoWorldState")), 0)), int(n.get("eComparisonOp", 0)), float(n.get("nValue", 0)))
+		"PlayerCollectiblePowerLevel":      # OURS: no season's power is had
 			return _compares(0.0, int(n.get("eComparisonOp", 0)), float(n.get("nValue", 0)))
 		"ReputationLevel":
 			var pair: Dictionary = n.tPair if n.get("tPair") is Dictionary else {}

@@ -20,7 +20,7 @@ All records of groups 22, 33, 48, 80, 86, 92 and 158 read, none fail. Enum meani
 | 22 | `LevelAreaDefinition` | 2,732 | a named area: its weather, audio, fog of war, services |
 | 48 | `WorldDefinition` | 882 | a world: the open world, a dungeon, a town interior, a front-end scene |
 | 33 | `SceneDefinition` | 4,044 | a scene or tile (`09_world.md` W1) |
-| 86 | `WorldStateDefinition` | 868 | a named state with flags, e.g. `DailyReset`, `DGN_DailyDungeon`, `Bounty_WE_Tier3_Step_Ashava` |
+| 86 | `WorldStateDefinition` | 868 | a name for a number the server keeps (`11_conditions.md`, world states), e.g. `DailyReset`, `DGN_DailyDungeon`, `Bounty_WE_Tier3_Step_Ashava` |
 
 **Subzones.**
 

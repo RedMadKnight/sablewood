@@ -26,6 +26,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | How monsters behave: circling, backing off, taunts, rushes, by the behaviours their records name | partly | fleeing and regrouping (only the server knows when), the phases of bosses; not yet looked at in a window |
 | The size, forced look and flickering lamps of an actor, the materials of its kind | partly | actors of cutscenes, trophies of mounts |
 | What a place's records say: its monsters' level, its loading picture, the name of the land or the area over the minimap | partly | the lands' colours on a map; see 11_worlds.md WD6 |
+| States of the world: which whispers are on, a feast by a rule, and what stands because of them | partly | the whispers cannot be played; legions, world bosses and the seller of curiosities never come; not yet looked at in a window; see 11_conditions.md |
 | Towns: what strikes is not used there | partly | buffs that end in a town |
 | The two bars of an event under its objective | partly | not yet looked at in a window |
 | Shadows of clouds, lightning, the colours a weather gives the picture, its lights on the hero and on his foes | partly | the sky itself, the glow, ground fog; not yet looked at in a window; see 14_effects.md E12 |

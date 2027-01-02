@@ -528,6 +528,26 @@ func _run() -> void:
 	q._post(0, {"actor": 92})
 	await _frames(2)
 	ok(came == [91, 92, 93] and q.current == 0, "the one who leads on is the last %s" % [came])
+	# foes that fell before the phase that counts them began: one named by his marker, two linked to the quest's own
+	var by_marker := cb(0, [flt("AllowAny"), flt("MarkerHandle", {"tMarkerHandle": {"snoMarkerSet": {"sno": 602, "name": ""}, "nID": 4}})])
+	store.records[207] = quest([phase(0, 2, [way([says("A")], 1)]), phase(1, 0, [way([by_marker], 2)]), phase(2, 0, [way([cb(0, [flt("AllowAny"), flt("LinkedMarkerInGroup", {"szGroup": "Remains"})], true, 2)], 3)]), phase(3, 4, [way([cb(74)])])])
+	store.records[107] = quest([phase(0, 2, [way([done_of(207)], 1)]), phase(1, 4, [way([says("never")])])])
+	store.records[602] = {"tMarkerSet": [{"nID": 1, "ptMarkerLinks": [{"nMarkerID": 2}, {"nMarkerID": 3}]}]}
+	for fell in [true, false]:
+		p = await _play(store, 107, {"602:1": {"position": Vector3.ZERO, "sno": 207, "name": "q"}, "602:2": {"position": Vector3(6, 0, 0), "sno": 94, "name": "a"},
+			"602:3": {"position": Vector3(-6, 0, 0), "sno": 95, "name": "b"}, "602:4": {"position": Vector3(0, 9, 0), "sno": 96, "name": "c"}})
+		q = p[1].sides.get(207)
+		q.set_process(false)
+		p[0]._foes_gone = {94: [Vector3(6, 0, 0)], 95: [Vector3(-6, 0, 0)], 96: [Vector3(0, 9, 0)] if fell else [Vector3(0, 20, 0)]}
+		q._post(36, {"string": "A"})
+		await _frames(4)
+		if fell:
+			ok(p[0].current == 1, "foes that fell before they were asked for count: by their marker and by the links")
+		else:
+			ok(q.current == 1 and p[0].current == 0, "one of his kind that fell elsewhere does not")
+			q._post(0, {"actor": 96, "marker": "602:4"})
+			await _frames(4)
+			ok(p[0].current == 1, "his own fall does, and the two linked ones are counted then")
 	var Shape = load("res://viewer/trigger_shape.gd")
 	var gizmo := func(px: Dictionary, sc: Array): return {"vecScale": sc, "ptBase": [{"ptActorGizmoData": [{"ptTriggerProximityGizmoData": [{"ptProxData": [px]}]}]}]}
 	var box: Dictionary = Shape.put({"position": Vector3(10, 0, 0)}, Shape.of_record(gizmo.call({"wvOBB": [20, 5, 3]}, [1, 2, 1])), Quaternion(Vector3(0, 0, 1), PI / 2.0))

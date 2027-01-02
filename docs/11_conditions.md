@@ -119,7 +119,8 @@ With both, 47 of the 7,476 conditions answer otherwise than before, 18 of them o
 | `CampaignCallback`, `EventCallback` | as `QuestCallback` |
 | `WorldTier`, `PlayerWorldTier`, `DifficultyTier` | OURS, the rule `vendors.world_tier`. `DifficultyTier` counts on another scale: 1, 3, 5, 7, 10, 15 ... (`X2_EA_IsWorldTier_1` to `_16`) |
 | `PlayerTalentRank`, `PlayerHasContentLicense`, `PlayerOwnsExpansion`, `Seasonal` | OURS, the craftsmen's rules |
-| `WorldState`, `PlayerCollectiblePowerLevel` | OURS: 0, no server sets them |
+| `WorldState` | the states of the world (`world_states.gd`, below); one nobody set is 0 |
+| `PlayerCollectiblePowerLevel` | OURS: 0, no server sets it |
 | `PlayerVariableValue`, `GameVariableValue`, `PlayerVariableString`, `GameVariableString` | OURS: 0, or not set; for the world and the talks' lines only, a quest's callback that asks one still counts |
 | `PlayerMercenaryClassUnlocked`, `PlayerMercenaryClassIsEquipped` | who has come, is hired or helps (`mercenaries.gd`) |
 | `PlayerCollectiblePowerIsEquipped`, `PVPGame`, `NonPremiumGame`, `SoloSelfFound`, `PartyHasTrackedSubzone` | OURS: no |
@@ -130,5 +131,25 @@ Of the 104 kinds in the 7,476 conditions 69 are answered now (26 by the core alo
 **For the world** the core is told which of them hold (`SwStorage.open_conditions`, as for a phase's target): `play_facts.gd` reads the 2,375 conditions with such a kind once on the worker (4.5 s in all, in parts of 60 ms), judges them there (0.15 s) every 2 s when the facts are others, and the things and people they hide are shown. 341 hold for a hero of the first level by made-up facts, about 505 in play. Between two level areas the last zone stands. This only opens: where the core says yes, it stays. Rule `quests.world_by_facts`.
 
 **What is still not known**, by records: `Attribute` 280, `DungeonState` 246, `LevelAreaTag` 118, `Buff` 112, `BuffStackCount` 18, `KeyedDungeonTier` 25, `PlayerSeasonalRanking` 23, `DesignerWorldFeatureFlag` 14, and those that ask of an item or a monster and not of the play (`MonsterFamily` 66, `ItemSourceWorldTier` 64, `LooteeLevelRange` 36, `ItemQualityModifier` 28, `Monster` 25, `DungeonSigilTier` 25, `UpgradedItemLabel` 24, `MonsterExtRarity` 24, `ItemPower` 19, ...).
+
+**World states (group 86).** All 868 records were read: each holds `dwFlags`, and it is 0. A state is a name for a number, and everything about it is in who names it. In the type table these do: `WorldStateSubcondition`, `BountyData`, `VendorDefinition.snoRestockWorldState`, `RaidDefinition.snoWorldState`, `GlobalChallengerRift.snoChallengerRiftWorldState`, `WorldEvent` (which no other type holds), and the server's messages `WorldStateUpdateMessage` and `SubzoneModifierStateMessage`. Nothing in a record sets one: it comes by message.
+
+| Who asks | How many | What for |
+|---|---:|---|
+| conditions named `Bounty_*` | 246 | a whisper is on |
+| `GlobalBountyData.arBountyGroups[].arBounties[]` | 1,259 tasks, 755 states | the whisper `snoQuest` is on while `snoWorldState` is `nValue` (1 in 847; higher where tasks share a state) |
+| the other conditions | 126 | `ZE_*` the legions' places, `Legendary_Vendor_*` the seller of curiosities, `SME_LNY`, `SME_Hibernal` two feasts, `S07_*` a season's whispers, `RaidReward`, `LocalEvent_*`, `EventHub_*` |
+
+In the 69,437 marker sets 33 of these 372 conditions are used, 279 times: 21 of whispers (133 markers, 6 or 7 in each of 21 places: the altars of blood rituals), the new year's feast (36 layers and 3 markers), and the winter's feast (107, each with an `AlwaysFalse` beside it, so never). No marker asks for a legion's, a local event's or the curiosities' state. Of the quests six callbacks ask for one.
+
+`world_states.gd` keeps the numbers, `quest_conditions.gd` asks them, and what stands under such a condition comes and goes by the way of `quests.world_by_facts` above. They are in the hero's save (part `world_states`). OURS, in place of the server:
+
+- of each group of whispers whose own `snoCondition` holds (most: `Bounty_Unlock_Quest` done) three are on at a time, others after each hour of play (rules `world.whispers`, `world.whispers_each`, `world.whispers_seconds`);
+- a state named in the rule `world.states_set` (`SME_LNY=1`) has that number;
+- every other state is 0: no legion, no world boss, no feast.
+
+The 54 sets with the whispers' places ("<land> (Bounties)") are in no subzone's list. They are put down as the other layers named after a land whose condition holds (`prologue.gd` `_zone_layers`): theirs is `Campaign_Public`, so once the campaign is done. A land is asked again when the game turns public or a state changes while he is in it.
+
+Not done: the whispers themselves cannot be played. Their altars stand, but the quest that counts them does not run (one quest goes on at a time, `11_quests.md` QD8). The shops' state is not turned here: `vendors.gd` counts its periods by its own clock. `UberSubzone` and `Helltide_BountySubzone` stay 0 as long as `ActiveSubzoneModifier` is answered with no. Check: `check_world_states.gd`.
 
 **Quest chains (`QuestChainSubcondition`).** `eState` is 1 or 2 in all 374 uses. 2 is a chain that is done: its conditions are named `..._Complete`, `..._Post`, `..._Finished`. 1 is a chain under way (`QST_Skov_Athulua_Campaign_ArcActive`). A chain not begun is neither: the captain of Yelesna (condition 596247) stands while three later chains are not under way.

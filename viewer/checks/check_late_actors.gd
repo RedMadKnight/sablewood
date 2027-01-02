@@ -104,6 +104,7 @@ class Looks extends View:
 
 
 func _asleep() -> void:
+	Rules.for_now("load.far_actors_free_mb", 0.0)      # (whatever memory this computer has free)
 	var v := Looks.new()
 	v.hero = load("res://viewer/hero.gd").new()
 	var out: float = v.LATE_REACH + 100.0
@@ -128,6 +129,37 @@ func _asleep() -> void:
 	got.append(look.call())
 	_say(slept and got == [["near"], [], [], [], ["ahead"], ["named"]], "those out of reach sleep till he comes or the quest waits there: %s" % str(got))
 	v.hero.free()
+	v.free()
+
+
+# Those beside him who waited long for the worker are read as soon as it is free, the nearest first; not before, and none far off.
+func _starved() -> void:
+	Rules.for_now("load.near_actors_wait", 1.0)
+	var v := Looks.new()
+	v.hero = load("res://viewer/hero.gd").new()
+	var got := []
+	var turn := func(waited: int):
+		v.read = []
+		v._late_since = Time.get_ticks_msec() - waited
+		v._late_turn()
+		got.append(v.read.duplicate())
+	var fill := func():
+		v._late = [["far", v.FAR_FROM + 20.0], ["beside", 9.0], ["nearest", 3.0]].map(func(k): return {"key": k[0], "holder": v, "layout": {}, "all": [0], "acts": {}, "at": [Vector2(k[1], 0)]})
+	fill.call()
+	turn.call(5000)          # (not in the scene)
+	add_child(v)
+	v.set_process(false)
+	v.set_physics_process(false)
+	turn.call(200)
+	turn.call(5000)
+	turn.call(5000)
+	_say(got == [[], [], ["nearest", "beside"], []] and v._late.size() == 1, "those beside him who waited too long come before the others' turn: %s" % str(got))
+	v._late = []
+	v._late_since = 0
+	v._late_turn()
+	_say(Time.get_ticks_msec() - v._late_since < 1000, "with none to come nobody has waited")
+	v.hero.free()
+	v.hero = null
 	v.free()
 
 
@@ -301,6 +333,7 @@ func _ready() -> void:
 	_say(v._later_actors(layout).is_empty(), "without the rule all stand at the start")
 	_within_reach(v)
 	_asleep()
+	_starved()
 	_left_behind(v)
 	await _old_world()
 	await _spawners()
