@@ -65,6 +65,9 @@ static func read(st) -> Dictionary:
 		var one := Affixes.shown(st, d, [int(id)])
 		if not one.is_empty():
 			said[int(id)] = one[0]
+	for t in (d.get("tributes", {}) as Dictionary).values():
+		if int(t.condition) > 0 and not met.has(int(t.condition)):
+			met[int(t.condition)] = bool(st.condition_holds(int(t.condition)))
 	var worlds := {}
 	for k in d.kinds:
 		if int(k.item) > 0:
@@ -102,7 +105,7 @@ func of_key(instance: Dictionary) -> Dictionary:
 
 func use(instance: Dictionary) -> void:
 	var run := of_key(instance)
-	if run.is_empty():
+	if run.is_empty() or int(run.get("condition", -1)) > 0 and not holds(int(run.condition)):      # ("only on the Torment difficulties")
 		return
 	active = run
 	_had = {}

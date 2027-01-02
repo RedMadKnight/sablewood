@@ -30,7 +30,7 @@ const Ranks = preload("res://viewer/ranks.gd")
 const AttributeTable = preload("res://viewer/attribute_table.gd")
 const Rules = preload("res://viewer/rules.gd")
 
-const REVISION := 4
+const REVISION := 7
 const AFFIXES := 135
 const TEXTS := 42
 const WORLDS := 48
@@ -45,6 +45,9 @@ const LINKS := {29: "powers", 31: "events", 84: "pools", 107: "monster_affixes"}
 const ACTORS := 1
 const ENCOUNTERS := 15
 const POOLS := 84
+const RECIPES := 49
+const DRAWS := 52                  # treasure classes: the client has no record of them, the DependencyTable what they hang on
+const OFFERS := "\"eRecipeType\":9,"      # a recipe that makes a dungeon's key of a tribute
 
 static var _lock := Mutex.new()
 static var _kept := {}
@@ -156,7 +159,44 @@ static func make(st) -> Dictionary:
 			if not one.is_empty() and one == named[i]:
 				like[str(int(e.id))] = i
 				break
-	return {"affixes": affixes, "worlds": links.worlds, "kinds": kinds, "like": like}
+	return {"affixes": affixes, "worlds": links.worlds, "kinds": kinds, "like": like, "tributes": _tributes(st, affixes, kinds, links.draws)}
+
+
+# The tributes of the Undercity: {item: {kind, tiers: [least, most], condition, affixes}}. Their recipe (snoTributeItem) tells the kind of dungeon
+# (gbidKeyedDungeonType: the hash of its name), the tiers (tSigilTierRange: a number and how many more, as other ranges of the records) and when it
+# may be offered (snoActiveCondition). Which affixes: HYPOTHESIS: of the treasure classes (the DependencyTable tells which affixes each hangs on)
+# the one that has the affix named as the tribute ("..._TributeKeySigil_Runes": "..._ClearBonus_Runes") and besides the most others, no two of
+# them ranks of one ("TimeBonus_4Legendary", "TimeBonus_5Unique") and no other tribute's; of equal ones the newest. None has it: that affix alone.
+static func _tributes(st, affixes: Dictionary, kinds: Array, draws: Dictionary) -> Dictionary:
+	var out := {}
+	for e in st.toc_entries(RECIPES):
+		var raw: String = st.record_json(int(e.id))
+		if not raw.replace(" ", "").contains(OFFERS):
+			continue
+		var r = JSON.parse_string(raw)
+		var item := _sno(r.get("snoTributeItem")) if r is Dictionary else -1
+		var g = r.get("gbidKeyedDungeonType") if r is Dictionary else null
+		var of: Array = kinds.filter(func(k): return g is String and _hash(k.name) == String(g).hex_to_int() and not (k.dungeons as Array).is_empty())
+		if item <= 0 or of.is_empty():
+			continue
+		var tail := String(st.sno_info(item).get("name", "")).get_slice("TributeKeySigil_", 1)
+		var named := RegEx.create_from_string("_(?:ClearBonus|TuningEffect|TributeKeySigil)_%s$" % tail)
+		var own: Array = affixes.keys().filter(func(a): return named.search(String(affixes[a].name)) != null).map(func(a): return int(a))
+		var its := own.slice(0, 1)
+		var best := [1, -1]
+		var gives := RegEx.create_from_string("_(?:ClearBonus|TuningEffect|TributeKeySigil)_")
+		for d in draws:
+			var some: Array = draws[d]
+			var sorts := {}
+			for a in some:
+				sorts[RegEx.create_from_string("_\\d[A-Za-z]+$").sub(String(affixes.get(str(int(a)), {}).get("name", "")), "")] = true
+			if own.any(func(a): return a in some) and sorts.size() == some.size() \
+					and some.filter(func(a): return gives.search(String(affixes.get(str(int(a)), {}).get("name", ""))) != null).size() == 1 and [some.size(), int(d)] > best:
+				best = [some.size(), int(d)]
+				its = some
+		var t: Array = r.get("tSigilTierRange", [0, 0])
+		out[str(item)] = {"kind": of[0].name, "tiers": [int(t[0]), int(t[0]) + int(t[1])], "condition": _sno(r.get("snoActiveCondition")), "affixes": its}
+	return out
 
 
 # What makes a thing a key: [its type, the power of its use, its name]; [] when it has no use.
@@ -169,7 +209,7 @@ static func _as_key(st, item: int) -> Array:
 
 # From the DependencyTable (docs/11_helper_tables.md DT): what the affixes depend on, and the worlds that depend on affixes.
 static func _links(b: PackedByteArray) -> Dictionary:
-	var out := {"affixes": {}, "worlds": {}, "pools": {}}
+	var out := {"affixes": {}, "worlds": {}, "pools": {}, "draws": {}}
 	var n := int(b.decode_u32(0)) if b.size() >= 8 else 0
 	var refs := 4 + n * 16 + 4
 	if n == 0 or refs > b.size():
@@ -177,7 +217,7 @@ static func _links(b: PackedByteArray) -> Dictionary:
 	var rows := b.slice(4, 4 + n * 16).to_int32_array()
 	for k in n:
 		var group := rows[k * 4]
-		if group != AFFIXES and group != WORLDS and group != POOLS:
+		if group != AFFIXES and group != WORLDS and group != POOLS and group != DRAWS:
 			continue
 		var of := {}
 		for i in rows[k * 4 + 2]:
@@ -186,6 +226,10 @@ static func _links(b: PackedByteArray) -> Dictionary:
 			if group == POOLS:
 				if to == ACTORS or to == ENCOUNTERS:
 					(out.pools.get_or_add(rows[k * 4 + 1], []) as Array).append([to, b.decode_s32(o + 4)])
+				continue
+			if group == DRAWS:
+				if to == AFFIXES:
+					(out.draws.get_or_add(rows[k * 4 + 1], []) as Array).append(b.decode_s32(o + 4))
 				continue
 			var kind: String = ("own" if to == AFFIXES else "") if group == WORLDS else String(LINKS.get(to, ""))
 			if kind != "":
@@ -435,6 +479,13 @@ static func draw(d: Dictionary, kind: Dictionary, tier: int, holds: Callable, rn
 
 ## A key's own dungeon: {kind, world, tier, affixes}; {} for no key. The same seed gives the same.
 static func of_key(d: Dictionary, item: int, legendary: bool, seed: int, holds: Callable) -> Dictionary:
+	var tribute: Dictionary = (d.get("tributes", {}) as Dictionary).get(str(item), {})
+	if not tribute.is_empty():
+		var its: Array = (d.kinds as Array).filter(func(x): return x.name == tribute.kind)[0].dungeons
+		var draws := RandomNumberGenerator.new()
+		draws.seed = seed
+		return {"kind": tribute.kind, "world": int(its[draws.randi_range(0, its.size() - 1)]), "tier": draws.randi_range(int(tribute.tiers[0]), int(tribute.tiers[1])),
+			"affixes": (tribute.affixes as Array).map(func(i): return int(i)), "condition": int(tribute.condition)}
 	var k := kind_of(d, item)
 	if k.is_empty():
 		return {}

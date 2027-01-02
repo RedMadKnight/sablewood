@@ -59,6 +59,18 @@ func _ready() -> void:
 	_say(kind.name == "NightmareDungeon" and kind.dungeons.size() == 103, "the sigil opens a %s: %d dungeons, %d affixes" % [kind.name, kind.dungeons.size(), kind.affixes.size()])
 	_say(["1270445", "1270451", "1270459", "1270480", "1270482", "2087753"].all(func(i): return int(d.like.get(i, 0)) == SIGIL) and Affixes.kind_of(d, 1270451) == kind and Affixes.kind_of(d, 2167736).name == "BrimstoneKeep", "the regions' sigils too; keys of the same use: %d" % d.like.size())
 	print("check: the kinds of keys: %s" % str(d.kinds.filter(func(x): return int(x.item) > 0).map(func(x): return [x.name, int(x.item), x.dungeons.size(), x.affixes.size()])))
+	var tributes: Dictionary = d.tributes
+	_say(tributes.size() > 15, "%d tributes are offered" % tributes.size())
+	var ranks := {"2077995": 3, "2125688": 2, "2125047": 4, "2125049": 5}      # (the number in the names of their affixes)
+	var odd := []
+	for i in ranks:
+		var t: Dictionary = tributes.get(i, {"kind": "", "tiers": [], "affixes": []})
+		if t.kind != "X1_Undercity" or t.tiers != [2.0, 3.0] or not (t.affixes as Array).any(func(a): return String(d.affixes[str(int(a))].name).contains("HealthGlobePenalty_%d" % ranks[i])):
+			odd.append(i)
+	_say(odd.is_empty(), "each with its own affixes %s" % str(odd))
+	_say(tributes.values().filter(func(t): return (t.affixes as Array).is_empty()).size() <= 1, "without any: %s" % str(tributes.keys().filter(func(t): return (tributes[t].affixes as Array).is_empty()).map(func(t): return s.sno_info(int(t)).name)))
+	var offered: Dictionary = k.of_key({"sno": 2125049, "seed": 4, "quality": 0})
+	_say(offered.world in [1877410, 1877421, 1877428, 2061553, 2061560, 2086292, 2061529, 2061543, 2086304] and k.holds(offered.condition), "one opens a part of the Undercity: %s" % str(k.lines_of({"sno": 2125049, "seed": 4, "quality": 0}).map(func(l): return l[0])))
 	var seen := {}
 	var worlds := {}
 	var bad := []
