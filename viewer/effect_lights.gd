@@ -1,4 +1,4 @@
-# The lights an effect group brings (docs/14_effects.md E9, 09 W7h): an Add- or SpawnObject event of a LightDefinition (group 23), or with the
+# The lights an effect group brings (docs/14_effects.md E12, 09 W7h): an Add- or SpawnObject event of a LightDefinition (group 23), or with the
 # light in the event itself (ptLightInstanceData). Of the record:
 #   tInstanceData: what lamps.gd takes of a placed light, its curves of strength, colour, radius, cone and fall all played over
 #       nSystemDuration seconds; tStateA's loop of the strength's curve; tFlickerAmount.., flDanceRadius..; flOutroDuration: how long it

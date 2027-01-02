@@ -50,7 +50,7 @@
 #   the ends of its things (tCleanup) and a group that goes round (dwEffectFlags bit 3, tLoopDelay): effect_ends.gd;
 #   HitFlash's rgbaColorMul: the body's picture times that colour, as far as its alpha says, over nHitFlashMulDuration, by the same curve;
 #   eHitFlashAddFresnel, ..MulFresnel 0: the whole body alike, 1 and 2 (not told apart): mostly its edge. HitFlashDuration is a HitFlash.
-# NOT SHOWN: effects made of models and lights; an effect for vulnerability (globals name none).
+# NOT SHOWN: an effect for vulnerability (globals name none).
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")

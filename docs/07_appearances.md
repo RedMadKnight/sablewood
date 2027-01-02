@@ -174,6 +174,19 @@ Measured with `swprobe <game> materials <defs>` over all of group 57: 104,630 ma
 
 - **`dwFlags`:** bits 11 (84,542) and 0 (62,526) are the most common. Their meaning is not known yet.
 
+**A8a. The fields of a material, by how many of 104,630 records fill them.** Read since: `nSortPri` (19,245 are not 0): the order in which see-through things are drawn, the higher the later (`IgcMaterials.order_of`, rule `effects.order`; decals and strips had it before). `tTexAnim`, the rest of the record: where a picture begins (`flUTransInitial`, `flVTransInitial`), its turn (`aRotationInitial`, radians) and how fast that grows (`unk_e5b0c7f`, HYPOTHESIS), for effects' surfaces, strips and swipes (`_slot_from`, rule `effects.texture_begin`). `arDecalLookVariantMap` (321): docs/09 W2d. `unk_ce6fe3b` and `unk_93ea20a`: HYPOTHESIS, how many frames a vertex animation has and how many a second (30, on splashes of blood 90).
+
+Not used:
+
+| Field | Records | Why |
+| --- | --- | --- |
+| `snoMaterialValueSetOverride` | 15,280 | the set it names is empty and its type has no fields |
+| `unk_a08119e`, `unk_6d58226` | nearly all | they go in pairs, 0.01 with 1 and 0.2 with 0: older and newer defaults of a tool; no meaning found |
+| `tFxAnimatedInfluences` | 5,432 | how far a wave of the shader moves a hero's cloth; the shader is compiled |
+| `flStiffness`, `flGravityMagnitude`, `unk_5b1ce37` | the "..._fur_mat" ones | the swing of fur; we draw no layers of fur |
+| random beginnings of a picture, `ePinTranslation`, `eOrderOperation` | few | one material is shared by all who wear it; the order is not known |
+| `unk_245935` | 392 | 1 on vertex animations; not known |
+
 ## A9. Drawing a material (ours)
 
 `draw_material()` turns a material into what glTF can carry. Every rule here is our own reading, made to look right in Godot, not taken from the game's shaders.
@@ -257,6 +270,8 @@ In the sample (`swprobe attach`), 226 of 2,717 drawn meshes at LOD 0, look 0 hav
 
 **A7c. The materials of a kind.** `ptAppearanceMaterials[].ptSOAs[].arVariantMaterials` is a list by `ActorDefinition.eVariantType`: an actor of that kind wears that material in place of `snoMaterial`, where the list has one. By the names of the materials: 1 Scosglen, 2 Fractured Peaks, 3 the Dry Steppes, 4 Kehjistan, 5 Hawezar (bandits and the drowned count otherwise), 9 fire, 10 lightning, 11 cold, 12 poison, 13 shadow, 14 a spectre, 15 blood, 16 tainted, 18 to 27 the goblins of each treasure. 416 appearances have such a list, and 1,082 actors (1,060 of them living) find their kind in it: the skeletons of each element, the cultists, the goatmen and bandits of each region. All wore the first material. The kind travels in the number of the look, above its low 16 bits (`appearance.h` `look_variant`), so the kept models of two kinds have two names.
 
+**A7e. What a look wears.** `ptSOAs[look].snoEffectGroup` (2,116 appearances: the armour of the classes, 300-odd weapons, 195 mounts, trophies, portals; 791 actors wear one, 158 of them monsters) is an effect group that plays about the model as long as it has that look: wisps, fire along a blade, eyes that glow. Only of a part that is drawn (`dwFlags` bit 0): the barbarian's bare body names an emote's effect on a part that is not. The exporter writes the groups into the root node's extras (`worn_effects`, `appearance`); `viewer/worn_effects.gd` plays them through `state_looks.gd` at the model's own hardpoints, on the hero, on what he holds, on mounts and on monsters. OURS: the 8 nearest (`effects.worn_most`) within 30 m (`effects.worn_reach`). Cost: about 1.2 to 4 ms for a choice among 320 models, twice a second; with the few a scene has, nothing to be seen. Not shown: in the wardrobe and on the inventory's doll, and on scenery drawn many at a time. Check: `check_worn_effects.gd`.
+
 **A7d. A material laid over.** `ptSOAs[].snoOverrideMaterial` names a second material for the part: 2,542 entries on 300 appearances, 449 materials, 2,228 of the entries on parts the look draws. It is worn with its look: all but 51 entries stand in looks other than the first, which a `TriggerEventChangeLook` puts on (a death by each kind of damage, a beast that comes or goes, a boss's turn). HYPOTHESIS: what it leaves out is the first material's; its shader and every picture and value it names stand in their place (`override_death_holy` names two pictures, a light and a mask, and no skin). 17 entries name no first material and a few the same one twice: there the one of the part's first look lies under it (HYPOTHESIS).
 
 Its values go along curves (`nPathValGraphIndex`, the curve in the value's place) over `flDuration`, 0.24 s for holy light, 2 for fire, 4 for poison, 5 for shadow. HYPOTHESIS: the time begins as the look is put on, the end stays, and with `dwFlags` 0x800 it begins again.
@@ -270,7 +285,7 @@ Its values go along curves (`nPathValGraphIndex`, the curve in the value's place
 
 The skin is taken off what the same look switches on under it, flesh or bones. The model (`model_export.cpp lay_over`) keeps the merged material, the two pictures and 64 moments of the values in its extras `sw_over`; `viewer/laid_over.gd` starts their time where a look is put on (a death, a thing that breaks, a thing thrown out, an effect group's change of look; rule `effects.laid_over`). One whose light alone changes goes by the same shader without dissolving.
 
-Not drawn: `dwFlags` bit 1 of the entry (665 of 2,542; not known); "Dissolve" of the see-through overlays; the changes of a look that a body wears from the start or in a cutscene (they stand in their material's strongest light); the hollow's second layer (slots 13, 48, 113, 202 by the mask of slot 221, "Hollow Mask"); "Death Darken Multiplier" 0.6 over "Death Darken Duration" 1 s, which every monster's shader has; slot 97 of the layered shader. Ten of the 449 still lie white on some part, for what is under them has no colour picture either (a knight of a cutscene, the wings of two bosses, a brute of the last dungeons). Not sure: a death by shadow begins with about a quarter of the skin, by its numbers (0.458 against a picture of 0.56 in the middle). `snoEffectGroup` of the same entry (2,115 appearances) hangs an effect on the part; not used.
+Not drawn: `dwFlags` bit 1 of the entry (665 of 2,542; not known); "Dissolve" of the see-through overlays; the changes of a look that a body wears from the start or in a cutscene (they stand in their material's strongest light); the hollow's second layer (slots 13, 48, 113, 202 by the mask of slot 221, "Hollow Mask"); "Death Darken Multiplier" 0.6 over "Death Darken Duration" 1 s, which every monster's shader has; slot 97 of the layered shader. Ten of the 449 still lie white on some part, for what is under them has no colour picture either (a knight of a cutscene, the wings of two bosses, a brute of the last dungeons). Not sure: a death by shadow begins with about a quarter of the skin, by its numbers (0.458 against a picture of 0.56 in the middle). `snoEffectGroup` of the same entry: A7e.
 
 **A9ad. Gems and liquids.** Their shaders read no picture of colour. A gem's colour is "Gem_Color" (`VendorGem_Amethyst_mat` 0.04, 0, 0.04: nearly black), and "Gem_Translucency_Color" (0.57, 0.33, 0.54) is taken for what shows with the light behind it (HYPOTHESIS; the engine's backlight, extras `sw_behind`); so are "Liquid Color" and "Liquid Surface Color". "Gem_Roughness_Mult" goes over the roughness picture, and "Gem_Use_Roughness_Texture" 0 leaves the number alone. What a material leaves out is its shader's default. 57 gems and 21 liquids on 100 appearances were white. Not drawn: the gem's gradient and its "Env Emissive - Inner" and "- Outer", and the level, waves and glow of a liquid (the whole glass is full).
 
@@ -387,7 +402,13 @@ SOURCE: definitions.json field names. The meanings are ours, from these measurem
 
 Over 60 real models at a run of 6 m/s with a turn, old and new: jitter .084 and .071 m at most, farthest from rest 1.37 and 2.0 m, threads 1.14 and 1.28 times as long in nine of ten pieces.
 
+**A10e. Other terms at other times.** The same piece goes by another ClothDefinition for the viewer's large pictures (`snoHighQualityClothOverride`), on a mount (`arMountedClothOverrides`, by its kind), while a clip plays (`arAnimClothOverrides`, blended over `flBlendTime`) and by two events of effect groups: `ChangeClothParameters` (367; a part by `szSubObjectName`, the hash of its `dwSubObjectHash`, 0 for all; without a record it goes back to its own) and `RelaxCloth` (237: so many steps at rest, so that a cloth does not flap after a leap to another place). The cloths of cutscenes' actors move by the same code. Cost: a film with 11 pieces, 1.5 to 2 ms a frame; a relaxing 38 ms, spread over 5 frames. Check: `check_cloth_events.gd`.
+
 Not used: `eSolverOverride`, `eBendModel`, `fFlatten`, `flImpulseCap`, `flImpulseFactor` (the same in all), `dwFlags` and the eight `unk_...`, whose meaning is not known; `snoAmbientSound` is empty in every record. Check: `check_cloth_terms.gd`.
+
+**A10f. What else an appearance says.** `tFoliageSettings`: the rush of trees (`snoAmbientSound`, 426) and the rustle of a bush one walks into (`snoSoundDisturbed`, 474), `viewer/foliage_sound.gd`. HYPOTHESIS: one rush for each kind of tree, from the nearest; a bush is as wide as `flRadiusRatio` of its `wsBounds`. OURS: two kinds at once (`sound.foliage_kinds`). Cost: a tenth of a millisecond four times a second; a chunk's settings are read once, 0.2 to 0.5 s on the worker, and kept on the disk. About one loop in eight does not play: its sound names no bank of media. Check: `check_foliage_sound.gd`. `arLookVariantMap`, `dwLookVariant`: docs/09 W2d.
+
+Not used: `flLODDistanceMultiplier` (10,302; the world has no levels by distance to stretch); `ptSpeedTreeWind` (2,360) and the plants' bending (`flExplosionFactor`, `flMaxOffsetFactor`, `flDampingRatio`, `flFrequency`; some 240): they need a shader of ours on the world's plants; `snoFusedPrefab` (501: which prefab the model was made of); `snoSoundImpact` (450: a blow on a tree, and ours do not fall on trees); `arBaseAppearanceTextureOverrides` (35: masks of fur); `flDeformationScale` (4).
 
 ## A11. Hardpoints
 
