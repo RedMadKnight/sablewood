@@ -16,7 +16,8 @@
 # Besides in "more": size (its blows reach so much farther round), farther (he uses it from so much farther off), pull_every (it draws the foes to
 #   him every so many seconds); in "iconic": knock (those near are thrown back), next.free (the hero's next skills cost nothing); "at" explodes
 #   {of, chance, potions}, lucky {of, chance, lays}: a lucky hit of the hero on a foe that one holds. A skill's "pull": it draws those it struck.
-# NOT COUNTED, left in "left": a greater chance of lucky hits (the fight rolls them for these talents only), resistance to impairing.
+#   A "foe" rule of "lucky": the hero's chance of a lucky hit on those ("15%[x]": it multiplies).
+# NOT COUNTED, left in "left": resistance to impairing.
 extends RefCounted
 const GameText = preload("res://viewer/game_text.gd")
 const States = preload("res://viewer/states.gd")
@@ -457,6 +458,15 @@ static func talent(stats, p: Dictionary, desc: String, names: Dictionary, iconic
 			if not l.is_empty():
 				rules.append({"kind": "at", "event": "lucky", "gap": 0.0, "of": of, "chance": _num(s, "up to an? " + N + "%") / 100.0, "lays": l})
 		# ---- what the foes he struck or holds suffer
+		elif _has(s, "you gain " + N + "% lucky hit chance against") and all.any(func(o): return not named(o, names).is_empty()):
+			# ("During this time ... against those targets": whose and for how long stands in the sentence before)
+			var of_it := of
+			for o in all:
+				if of_it.is_empty():
+					of_it = named(o, names)
+				if t <= 0.0:
+					t = _num(o, "(?:for|within|last) " + N + " second")
+			rules.append({"kind": "foe", "of": of_it, "what": "lucky", "v": _num(s, "you gain " + N + "%") / 100.0, "times": true, "seconds": t})
 		elif _has(s, "causing your next hit against them"):
 			rules.append({"kind": "foe", "of": of, "what": "damage", "v": _num(s, "deal " + N + "%") / 100.0, "times": true, "seconds": t, "once": true, "gap": gap})
 		elif _has(s, N + "% increased damage per .* stuck"):
@@ -527,7 +537,7 @@ static func talent(stats, p: Dictionary, desc: String, names: Dictionary, iconic
 			left.append(s)
 		if _has(s, "^does not work on elites$|are determined by his mercenary core skill$"):      # (said of the rule before; counted)
 			left.erase(s)
-		for lack in [["Knocks? Back", "knock"], ["Pull(?:s|ing) In", "pull_every"], ["Lucky Hit", "chance"], ["farther", "farther"]]:
+		for lack in [["Knocks? Back", "knock"], ["Pull(?:s|ing) In", "pull_every"], ["farther", "farther"]]:
 			if rules.size() != had and _has(s, lack[0]) and not (rules[-1] as Dictionary).has(lack[1]):
 				left.append(_re("(?i)" + lack[0]).search(s).get_string())
 	return {"rules": rules, "left": left}

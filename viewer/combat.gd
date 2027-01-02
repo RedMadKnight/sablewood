@@ -41,6 +41,7 @@ const HeroResource = preload("res://viewer/hero_resource.gd")
 const Depends = preload("res://viewer/depends.gd")
 const States = preload("res://viewer/states.gd")
 const StateLooks = preload("res://viewer/state_looks.gd")
+const BossPhases = preload("res://viewer/boss_phases.gd")
 const MonsterCasts = preload("res://viewer/monster_casts.gd")
 const MonsterWays = preload("res://viewer/monster_ways.gd")
 const HitLooks = preload("res://viewer/hit_looks.gd")
@@ -243,10 +244,10 @@ func clip_timing(anim: int, permutation := 0) -> Dictionary:
 
 # clip_timing of a power's clip over all its phases (clip_phases.gd): times count from the beginning of the first, a loop's
 # contact frames from its first round. With "steps" [{"permutation", "loop", "at", "seconds", "effect"}], [] when the clip is one.
-func phased_timing(p: Dictionary, anim: int, from := 0) -> Dictionary:
+func phased_timing(p: Dictionary, anim: int, from := 0, holds := Callable()) -> Dictionary:
 	var whole := clip_timing(anim)
 	var perms: Array = _rec(anim).get("ptPermutations", [])
-	var steps: Array = ClipPhases.chain(p, perms, range(perms.size()).map(func(i): return clip_timing(anim, i).length), Rules.num("fight.phase_loop", 2.0), Callable(), from) \
+	var steps: Array = ClipPhases.chain(p, perms, range(perms.size()).map(func(i): return clip_timing(anim, i).length), Rules.num("fight.phase_loop", 2.0), holds, from) \
 		if not (p.get("arPhases", []) as Array).is_empty() and Rules.flag("fight.clip_phases", true) else []
 	if steps.is_empty() or (steps.size() == 1 and int(steps[0].permutation) == 0 and not steps[0].loop):
 		return whole.merged({"steps": []})
@@ -834,7 +835,7 @@ func monster(actor: int, ally := false) -> Dictionary:
 					"scalar": float(share), "reach": float(reach) if reach != null else 0.0, "start": float(start) if start != null else 0.0,
 					"damage_type": int(p.get("eDamageType", 0)), "anim": anim, "hit_at": t.hit_at, "recover": t.recover,
 					"faces_within": MonsterWays.faces_within(p), "windows": MonsterWays.windows(p, float(t.get("fps", 0.0))), "firm": int(p.get("bCannotBeInterruptedDuring", 0)) != 0, "keeps": MonsterWays.keeps_of(p), "hero_only": int(p.get("bCastTargetPlayersOnly", 0)) != 0,
-					"enraged": "enraged" in MonsterCasts.words(name), "lays": _attack_lays(p, first), "later": _later_payloads(p, first, t.hits), "clip_length": t.length, "impact": MonsterCasts.impact_of(pl[first]), "hit": HitLooks.of_payload(pl[first]), "controls": States.words_of(p, _cast_value.bind(p)),
+					"enraged": MonsterCasts.enrages(name), "lays": _attack_lays(p, first), "later": _later_payloads(p, first, t.hits), "clip_length": t.length, "impact": MonsterCasts.impact_of(pl[first]), "hit": HitLooks.of_payload(pl[first]), "controls": States.words_of(p, _cast_value.bind(p)),
 					"sounds": PowerFields.sounds(p, pl[first]), "comes": MonsterWays.comes_of(self, p), "spread": PowerFields.spread(pl[first], func(text): return _value(p, text)),
 					"shows": MonsterCasts.shows_of(p, t.steps if not (t.get("steps", []) as Array).is_empty() else [{"at": 0.0, "seconds": t.length, "effect": t.effect}], float(t.length)),
 					"missile": Missiles.of_power(self, power, String(storage.sno_info(actor).get("name", "")), int(p.get("eDamageType", 0)))})
@@ -852,8 +853,10 @@ func monster(actor: int, ally := false) -> Dictionary:
 		var blows: Array = (out.attacks as Array).filter(func(at): return not at.no_kind)
 		if not blows.is_empty():
 			out.attacks = blows
+		if not ally:
+			out["phases"] = BossPhases.read(self, actor, m, clips_of, out)
 		if not (out.attacks as Array).is_empty():
-			out.attack = out.attacks[0]
+			out.attack = (out.attacks as Array).filter(func(at): return not at.get("turn", false))[0]      # (one is always left)
 			if not ally:
 				MonsterWays.find_rush(self, out, maxi(1, Rules.whole("fight.monster_attacks_most", 4)))
 	kept[actor] = out
@@ -866,7 +869,7 @@ func _other_clips(at: Dictionary, p: Dictionary, anim: int) -> void:
 	var others := []
 	var seen := {str(at.steps): {}}
 	for d in ClipPhases.choices(p, func(text): return _value(p, text)):
-		var t := phased_timing(p, anim, int(d[0]))
+		var t := phased_timing(p, anim, int(d[0]), ClipPhases.by_life(d[1]))
 		if (t.steps as Array).is_empty():
 			continue
 		var key := str(t.steps)
@@ -878,9 +881,9 @@ func _other_clips(at: Dictionary, p: Dictionary, anim: int) -> void:
 		at["others"] = others
 
 
-func _one_of(at: Dictionary, gap: float, off: float) -> Dictionary:
+func _one_of(at: Dictionary, gap: float, off: float, life := 1.0) -> Dictionary:
 	for o in at.get("others", []):
-		if ClipPhases.holds_now(o[0], gap, off, _rng.randf):
+		if ClipPhases.holds_now(o[0], gap, off, _rng.randf, life):
 			return o[1] if not (o[1] as Dictionary).is_empty() else at
 	return at
 
@@ -1011,7 +1014,11 @@ func clip_slots(actor: int, animations: Dictionary) -> Array:
 		for o in at.get("others", []):
 			if not (o[1] as Dictionary).is_empty() and not strikes.has(o[1]):
 				strikes.append(o[1])
-	for at in strikes + (m.casts as Array).slice(0, Rules.whole("fight.casts_most", 3)):
+	var cast: Array = (m.casts as Array).slice(0, Rules.whole("fight.casts_most", 3))
+	for k in (m.attacks as Array) + (m.casts as Array):      # those of a phase are few, and nothing stands for them
+		if k.get("turn", false) and not strikes.has(k) and not cast.has(k):
+			cast.append(k)
+	for at in strikes + cast:
 		var steps: Array = at.get("steps", [])
 		if steps.is_empty():
 			slots.append([String(at.slot), String(at.name)])
@@ -1111,9 +1118,11 @@ func _pick_attack(a: Dictionary, m: Dictionary, gap := 0.0) -> Dictionary:
 	var can: Array = []
 	var total := 0.0
 	# OURS (fight.enraged_below), HYPOTHESIS: a blow called "enraged" (zombie_melee_attack_enraged) is one badly hurt's
-	var calm := float(a.get("life", 1.0)) >= Rules.num("fight.enraged_below", 0.5) * float(a.get("life_max", 1.0))
+	var calm := float(a.get("life", 1.0)) >= BossPhases.enraged_below(m) * float(a.get("life_max", 1.0))
 	for at in m.attacks:
 		if calm and at.get("enraged", false) or at.get("hero_only", false) and not (f.get("foe", {}) as Dictionary).is_empty():
+			continue
+		if not BossPhases.may(a, at):
 			continue
 		if float(cool.get(int(at.power), 0.0)) > 0.0 or float(at.reach) <= 0.0 or gap > float(at.reach) or not States.may_use(a, at.get("controls", {})):
 			continue
@@ -2477,6 +2486,8 @@ func tick(dt: float) -> void:
 		if hero_alive:
 			traits.tick(self, a, dt)
 		Stagger.tick(self, a, dt)
+		if hero_alive and String(f.state) in ["chase", "swing", "hit"]:
+			BossPhases.tick(self, a, m, f, dt)
 		# the attacks' own cooldowns run in every state
 		if f.has("cool"):
 			for pw in f.cool:
@@ -2494,7 +2505,9 @@ func tick(dt: float) -> void:
 		if String(f.state) != "swing":      # (_foe_of may have broken it off)
 			atk = {}
 		if atk.is_empty():
-			atk = casts.pick(self, a, f, m, gap, dt) if String(f.state) == "chase" and hero_alive else {}
+			atk = BossPhases.pick(self, a, m, f) if String(f.state) == "chase" and hero_alive and f.has("turning") else {}
+			if atk.is_empty():
+				atk = casts.pick(self, a, f, m, gap, dt) if String(f.state) == "chase" and hero_alive else {}
 			if atk.is_empty() and String(f.state) == "chase" and hero_alive and foe.is_empty():
 				atk = traits.pick(self, a, f, m, gap, dt)
 			if not foe.is_empty() and String(atk.get("cast", "")) == "curse":      # (it lays on the hero alone)
@@ -2611,7 +2624,7 @@ func tick(dt: float) -> void:
 						ambient._face(a, Vector3(to.x, to.y, 0).normalized())
 					var player: AnimationPlayer = a.player
 					if atk.has("others"):
-						var other := _one_of(atk, gap, aside)
+						var other := _one_of(atk, gap, aside, float(a.get("life", 1.0)) / maxf(1e-3, float(a.get("life_max", 1.0))))
 						if player.has_animation(step_slot(String(other.slot), other.get("steps", []), 0)):
 							atk = other
 					var length := float(atk.clip_length)
@@ -2625,6 +2638,7 @@ func tick(dt: float) -> void:
 					f["since"] = 0.0
 					f["steps"] = range(1, steps.size()).map(func(i): return [float(steps[i].at), step_slot(String(atk.slot), steps, i)])
 					casts.begin(a, atk)
+					BossPhases.begun(f, atk)
 					if a.has("states") and int(atk.get("controls", {}).get("breaks", 0)) != 0:
 						var off: Array = States.shake_off(a, int(atk.controls.breaks))
 						if not off.is_empty():

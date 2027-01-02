@@ -895,6 +895,7 @@ The check is `viewer/checks/check_flinch.gd`.
 - **How long.** On 141 of them the power has a buff that stuns or throws down for a time: 7 s on 72, 6 s on 35, 10 s on 24. HYPOTHESIS: the stagger lasts as long (the buff may be for those he called). OURS for the rest, Valtha too: 7 s (`fight.stagger_seconds`). The getting up comes after it.
 - **The bar.** The dialog `Nameplate` (57449), `StunContainer`: pictures, sizes, the sign, two halves that grow from the middle and shrink while he is staggered; its storyboard names the sound 216526. Not drawn: its frame, backing and flicker. Rule `hud.stagger_bar`.
 - **The effect** seen while it lasts is `global_state_actorIsStaggered` (186161), a HYPOTHESIS by its name.
+- **Two sets of clips** on the Harbinger (`PowerConditionHasHealth`, 50 %): chosen by his life when the bar fills.
 - **Not done:** the powers' further script (what falls or bursts when he is staggered), a bar in several parts, the parts of the body that some bosses' powers name.
 
 The check is `viewer/checks/check_stagger.tscn` (Valtha for both: her call and her stagger).

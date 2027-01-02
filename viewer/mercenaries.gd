@@ -1321,9 +1321,6 @@ func _heard(event: String, use: Dictionary, foe: Dictionary, whose: WeakRef) -> 
 		for r in _rules(b, ["at"]):
 			if r.event == "hits_dot" and _bleeds(b, foe):
 				_gives(c, int(r.by), "", [{"what": "heal", "v": float(r.heal), "seconds": 0.0}])
-			elif r.event == "lucky" and _holds(foe, r.of) and c.rng.randf() < float(r.chance) * _luck(c, int(use.get("power", 0))):
-				print("mercenaries: a lucky hit on %d" % int(foe.get("actor", -1)))
-				_lay(c, b, foe, r.lays, int(r.by))
 			elif r.event == "hits_elite" and c.state_with(foe).elite:
 				_gives(c, int(r.by), "", r.gives)
 			elif r.event == "hits_held" and _holds(foe, r.of):
@@ -1344,17 +1341,21 @@ func _heard(event: String, use: Dictionary, foe: Dictionary, whose: WeakRef) -> 
 				c.deals(foe, _use({"power": int(r.by), "name": class_at(b.index).talents[int(r.by)].name}, 0), float(foe.life) * 100.0, (c.hero as Node3D).position)
 
 
-# The chance that a hit of the hero's skill is a lucky one: PowerDefinition.tCombatEffectChance ("Lucky Hit Chance" in the skill's text), with the
-# attribute Combat_Effect_Chance_Bonus of what he wears. HYPOTHESIS: the bonus is a part of it; each hit of a skill that strikes often has it whole.
-var _lucks := {}
-func _luck(c, power: int) -> float:
-	if power <= 0:
-		return 0.0
-	if not _lucks.has(power):
-		var p = c.stats.power_record(power)
-		var v = c.stats.formula_value(p, String((p.get("tCombatEffectChance", {}) as Dictionary).get("formula", ""))) if p is Dictionary else null
-		_lucks[power] = float(v) if v != null else 0.0
-	return clampf(float(_lucks[power]) * (1.0 + float(c.stats._gives("Combat_Effect_Chance_Bonus"))), 0.0, 1.0)
+# "Lucky Hit: Attacks against Languishing enemies have up to a 20% chance to Daze them": hero_effects.gd hit tells each blow of the hero's with
+# its chance of a lucky hit (`own`: all that makes it greater is in it, his other talents' too); each such effect is rolled for itself.
+func waits_for_luck() -> bool:
+	var b := _of_role("hired") if not book.is_empty() else {}
+	return not b.is_empty() and b.state == "out" and float(b.down) <= 0.0 and _rules(b, ["at"]).any(func(r): return r.event == "lucky")
+
+
+func lucky(c, foe: Dictionary, own: float) -> void:
+	if own <= 0.0 or foe.get("dead", false):
+		return
+	var b := _of_role("hired")
+	for r in _rules(b, ["at"]):
+		if r.event == "lucky" and _holds(foe, r.of) and c.rng.randf() < own * float(r.chance):
+			print("mercenaries: a lucky hit on %d" % int(foe.get("actor", -1)))
+			_lay(c, b, foe, r.lays, int(r.by))
 
 
 func _fell(a: Dictionary, whose: WeakRef) -> void:

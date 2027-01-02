@@ -67,15 +67,25 @@ static func read(c, actor: int, md: Dictionary) -> Dictionary:
 		goes_on[int(ph.get("tPhaseName", 0))] = String(ph.get("__type", "")) != ONE_SHOT
 	var perms: Array = c._rec(out.anim).get("ptPermutations", [])
 	var lengths := range(perms.size()).map(func(i): return c.clip_timing(out.anim, i).length)
-	for s in ClipPhases.chain(p, perms, lengths, 0.01):
+	out.steps = _steps(c, out.anim, goes_on, lengths, ClipPhases.chain(p, perms, lengths, 0.01))
+	# other clips by his life (the Harbinger's two, above and below the half)
+	for d in ClipPhases.choices(p, func(text): return c._cast_value(text, p)):
+		if (d[1] as Array).all(func(k): return k[0] == "health"):
+			(out.get_or_add("others", []) as Array).append([d[1], _steps(c, out.anim, goes_on, lengths, ClipPhases.chain(p, perms, lengths, 0.01, Callable(), int(d[0])))])
+	return out
+
+
+static func _steps(c, anim: int, goes_on: Dictionary, lengths: Array, chain: Array) -> Array:
+	var steps := []
+	for s in chain:
 		if goes_on.get(int(s.phase), false):
-			if (out.steps as Array).any(func(x): return x.loop):
+			if steps.any(func(x): return x.loop):
 				continue      # (the first of several: "broken", left and right)
 			s.loop = true
 			s.seconds = lengths[int(s.permutation)]
-		s["effect"] = c.clip_timing(out.anim, int(s.permutation)).effect
-		(out.steps as Array).append(s)
-	return out
+		s["effect"] = c.clip_timing(anim, int(s.permutation)).effect
+		steps.append(s)
+	return steps
 
 
 ## The clips a scene loads for it, as combat.gd clip_slots writes them.
@@ -85,17 +95,24 @@ static func slots(m: Dictionary) -> Array:
 		return []
 	if (g.steps as Array).is_empty():
 		return [[SLOT, String(g.name)]]
-	return range((g.steps as Array).size()).map(func(i): return [_slot(g.steps, i), String(g.name), int(g.steps[i].permutation)])
+	var out := range((g.steps as Array).size()).map(func(i): return [_slot(g.steps, i), String(g.name), int(g.steps[i].permutation)])
+	for k in (g.get("others", []) as Array).size():
+		var steps: Array = g.others[k][1]
+		out.append_array(range(steps.size()).map(func(i): return [_slot(steps, i, k + 1), String(g.name), int(steps[i].permutation)]))
+	return out
 
 
-static func _slot(steps: Array, n: int) -> String:      # (combat.gd step_slot)
-	return SLOT if steps.is_empty() else SLOT + ("_%d" % n if n > 0 else "") + ("_loop" if steps[n].loop else "")
+static func _slot(steps: Array, n: int, other := 0) -> String:      # (combat.gd step_slot)
+	return SLOT if steps.is_empty() else SLOT + ("_or%d" % other if other > 0 else "") + ("_%d" % n if n > 0 else "") + ("_loop" if steps[n].loop else "")
 
 
 ## The effects seen while it lasts, for state_looks.gd to read ahead.
 static func looks_of(m: Dictionary) -> Array:
 	var g: Dictionary = m.get("stagger", {})
-	return [] if g.is_empty() else [LOOK] + (g.steps as Array).filter(func(s): return int(s.effect) > 0).map(func(s): return "clip%d" % int(s.effect))
+	var all: Array = g.get("steps", []).duplicate()
+	for o in g.get("others", []):
+		all.append_array(o[1])
+	return [] if g.is_empty() else [LOOK] + all.filter(func(s): return int(s.effect) > 0).map(func(s): return "clip%d" % int(s.effect))
 
 
 # ---- in the fight ----
@@ -157,12 +174,18 @@ static func begin(c, a: Dictionary, m: Dictionary) -> void:
 	var at := 0.0
 	var after := 0.0
 	var ends := false
-	for i in (g.steps as Array).size():
-		var s: Dictionary = g.steps[i]
+	var steps: Array = g.steps
+	var other := 0
+	for k in (g.get("others", []) as Array).size():
+		if other == 0 and not (g.others[k][1] as Array).is_empty() and ClipPhases.holds_now(g.others[k][0], 0.0, 0.0, func(): return 1.0, float(a.get("life", 1.0)) / maxf(1e-3, float(a.get("life_max", 1.0)))):
+			other = k + 1
+			steps = g.others[k][1]
+	for i in steps.size():
+		var s: Dictionary = steps[i]
 		if ends:
 			at = whole + after
 			after += float(s.seconds)
-		plan.append([at, _slot(g.steps, i)])
+		plan.append([at, _slot(steps, i, other)])
 		var lasts := maxf(0.0, whole - at) if s.loop else float(s.seconds)
 		if int(s.effect) > 0:
 			shows.append({"name": "clip%d" % int(s.effect), "at": at, "seconds": lasts})
