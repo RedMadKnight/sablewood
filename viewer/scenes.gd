@@ -793,6 +793,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 			layouts[0]["hero"] = {"app": app, "clips": clips, "glbs": hero_glbs, "info": info}
 			# sound (area_sound.gd, step_sound.gd): what the records say, read here on the worker
 			layouts[0]["area_sound"] = AreaSound.read(Game.storage, layouts, -id if id < 0 else -1)
+			for li in layouts.size():
+				layouts[0].area_sound.chunks[li]["foliage"] = FoliageSound.read(Game.storage, layouts[li], Game.kept_var)
 			Game.prof("scene worker: hero's: the world's sounds", th)
 			th = Time.get_ticks_usec()
 			layouts[0]["devices"] = Devices.read(Game.storage, layouts, -id if id < 0 else -1)
@@ -3633,6 +3635,7 @@ func spawn_particle(particle_sno: int, at: Vector3, into: Node3D) -> bool:
 var rain := preload("res://viewer/rain.gd").new()      # the splashes about him, and whether the ground is wet
 var step_looks := preload("res://viewer/step_looks.gd").new()
 const WornEffects = preload("res://viewer/worn_effects.gd")
+const FoliageSound = preload("res://viewer/foliage_sound.gd")
 var worn := WornEffects.new()      # the effects of the looks worn about him
 func _stepped(node: Node3D, actor: int, side: int, surface: int) -> void:
 	if hero != null and is_instance_valid(hero) and is_instance_valid(ambient):
@@ -5488,6 +5491,9 @@ func _chunk_parts_rest(job: Dictionary) -> Array:
 		out.append(["area sound", func(_until):
 			part.call()
 			return true])
+	out.append(["area sound", func(_until):
+		sound[0].chunks[0]["foliage"] = FoliageSound.read(Game.storage, layout, Game.kept_var)
+		return true])
 	out.append(["devices", func(_until):
 		layout["devices"] = Devices.read(Game.storage, [layout], -1, job.get("devices_known", {}))
 		return true])

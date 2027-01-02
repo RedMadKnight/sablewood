@@ -419,6 +419,7 @@ static func _changes_of(m: Dictionary, sets: Dictionary) -> Dictionary:
 
 # ---------------------------------------------------------------- where the hero stands
 
+var foliage := preload("res://viewer/foliage_sound.gd").new()      # the trees' rush and the bushes' rustle
 func setup(p_storage, data: Dictionary, p_hero: Node3D = null) -> void:
 	storage = p_storage
 	hero = p_hero
@@ -1072,6 +1073,7 @@ func _work(dt: float) -> void:
 		_level(_weather_player, _weather_gain, AMBIENT_DB)
 	if not muted and not busy and hero != null and is_instance_valid(hero):
 		_random_sounds(dt, hero.position)
+		foliage.tick(self, dt, hero.position)
 
 
 # A player's level from its gain (0-1); stopped once silent.
