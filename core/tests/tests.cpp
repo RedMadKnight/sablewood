@@ -2260,7 +2260,7 @@ static void test_dungeon_rooms() {
 				if (halls[pl.tile].id >= 700) by[halls[pl.tile].id] = pl;
 			CHECK(l.ok && l.bad_joints == 0 && l.open_exits == 0 && asked == 6 && by.size() == 4);
 			CHECK(by[701].i == 0 && by[701].j == 0 && by[701].variant == 2 && by[710].i == -5 && by[710].j == 1);
-			CHECK(l.notes.back() == "80% of its rooms' things on a floor");
+			CHECK(l.notes.back() == "the best of its lots: 80%");
 			for (auto &b : h.rooms[1].beside) CHECK(l.cell_owner.count({b.first, b.second}) == 1);
 		}
 		// a town's pool without a dead end or a straight way: laid all the same, its ways closed in rings

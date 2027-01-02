@@ -146,6 +146,9 @@ struct Params {
 	bool share_out = true;      // where its sets of tiles find no parts of their own: laid so that they meet least; false: mixed cell by cell
 	std::vector<Stands> halls;   // tiles bigger than a cell where the things of a room's layer stand on their floor; of which room (its variant):
 	int halls_of = 0;
+	// whether the floor goes on from a tile's exit into a tile laid by its things, at that cell (counted along the edge) of its side: a tile's
+	// record of openings knows one cell of a side, and the arena of 2147562 is open along all 64 m
+	std::function<bool(const Tile &, int side, const Tile &, int cell, float up)> goes_on;
 	std::function<float(const Layout &)> liked;   // how much of what the layers of its rooms have standing beside them has a floor: of `looks` layouts the most
 	std::function<void(Layout &)> mend;   // what is put right in each layout laid (tiles whose floors do not meet)
 	int looks = 1;
@@ -246,7 +249,7 @@ public:
 			if (!l.ok) break;
 		}
 		char told[64];
-		std::snprintf(told, sizeof told, "%.0f%% of its rooms' things on a floor", most * 100);
+		std::snprintf(told, sizeof told, "the best of its lots: %.0f%%", most * 100);
 		best.notes.push_back(told);
 		return best;
 	}
@@ -407,6 +410,15 @@ public:
 		for (int k = 0; k < 4 * tries && !p_.halls.empty(); ++k) {
 			Layout l = by_halls(seed * 1000 + uint64_t(k));
 			if (l.ok) return l;
+		}
+		if (!p_.halls.empty() && !p_.loops) {   // (no blind alley among the tiles, as in the streets of Temis: the ways are led on until they meet)
+			Params q = p_;
+			q.loops = true;
+			const Generator led(t_, q);
+			for (int k = 0; k < 4 * tries; ++k) {
+				Layout l = led.by_halls(seed * 1000 + uint64_t(k));
+				if (l.ok) return l;
+			}
 		}
 		for (int k = 0; k < tries && std::any_of(t_.begin(), t_.end(), [](const Tile &t) { return t.plan; }); ++k) {
 			Layout l = plan_alone(seed * 1000 + uint64_t(k));
@@ -1602,6 +1614,8 @@ private:
 					door(u, q.i, q.j, os, bi, bj, qi, qj);
 					good = bi == in_i && bj == in_j;
 				}
+				if (!good && p_.goes_on && !p_.halls.empty() && l.height.count(n) && l.height.count(size_t(it->second)))
+					good = p_.goes_on(t, s, u, s < 2 ? oj - q.j : oi - q.i, l.height.at(size_t(it->second)) - l.height.at(n));
 				++l.joints;
 				if (!good) ++l.bad_joints;
 				int32_t here = t.joins ? t.exit_set[size_t(s)] : t.set, there = u.joins ? u.exit_set[size_t(os)] : u.set;
