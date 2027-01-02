@@ -1040,6 +1040,7 @@
 	"events.reward_gold_per_level": {"value": 10, "min": 0, "max": 1000, "step": 1, "text": "Wydarzenia lokalne: ile złota za każdy poziom bohatera daje ukończenie. Pliki gry nie podają tej liczby."},
 	"events.mastery_times": {"value": 2, "min": 1, "max": 10, "step": 0.5, "text": "Wydarzenia lokalne: ile razy większe są doświadczenie i złoto przy mistrzostwie. Pliki gry nie podają tej liczby."},
 	"events.in_tracker": {"value": true, "text": "Wydarzenia lokalne: podczas wydarzenia w miejscu celu zadania widać jego nazwę i to, co trzeba zrobić."},
+	"quests.fight_left_from": {"value": 32.0, "min": 5.0, "max": 200.0, "step": 1.0, "text": "Zadania: od ilu metrów od wroga, z którym walczy bohater, wyjście z obszaru liczy się jako ucieczka z walki. Pliki gry nazywają tylko obszar."},
 	"events.done": {"value": "Wydarzenie ukończone", "text": "Wydarzenia lokalne: napis po ukończeniu."},
 	"events.mastered": {"value": "Wydarzenie ukończone. Mistrzostwo!", "text": "Wydarzenia lokalne: napis po ukończeniu z mistrzostwem."},
 	"events.failed": {"value": "Wydarzenie nieukończone", "text": "Wydarzenia lokalne: napis, gdy czas wydarzenia minął."},

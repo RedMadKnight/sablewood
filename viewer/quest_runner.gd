@@ -3427,7 +3427,9 @@ func area_changed(left: Array, entered: Array, areas_of := Callable()) -> void:
 			print("quest: area %d is left before the foe of phase %d stands: not counted (OURS)" % [int(a), current])
 			continue
 		var foes := _awaited_foes() if areas_of.is_valid() else []
-		_post(72, {"level_area": int(a), "foe_elsewhere": not foes.is_empty() and not foes.any(func(p): return a in areas_of.call(p))})
+		# OURS: nor is it left by a step aside from a foe beside him (the crab of 1949827: the arena has places of no area in it)
+		var beside_foe := hero != null and is_instance_valid(hero) and foes.any(func(p): return (p as Vector3).distance_to(hero.position) < Rules.num("quests.fight_left_from", 32.0))
+		_post(72, {"level_area": int(a), "foe_elsewhere": beside_foe or not foes.is_empty() and not foes.any(func(p): return a in areas_of.call(p))})
 	for a in entered:
 		if not (int(a) in areas_now):
 			areas_now.append(int(a))

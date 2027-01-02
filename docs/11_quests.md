@@ -252,7 +252,7 @@ What was found and is now a rule for every quest:
 
 **Event 8 in a set that leads nowhere.** 1478609 phase 51 goes on by the end of a cutscene's talk that names nobody to begin it; Urivar's share of life (0 to 5) stands in a set with no way on. He is a foe in that phase, does not fall below 5, and the talk begins then (`life_calls_talk`). OURS: no record joins the two.
 
-**Event 72, an area left.** 61 of its 91 uses in the chains' quests name the fight's own area: the hero ran away and the fight starts anew. 30 name any area (`AllowAny`); such a one is not counted when the foe the phase waits for stands in none of the areas left.
+**Event 72, an area left.** 61 of its 91 uses in the chains' quests name the fight's own area: the hero ran away and the fight starts anew. 30 name any area (`AllowAny`); such a one is not counted when the foe the phase waits for stands in none of the areas left, nor (OURS, rule `quests.fight_left_from`, 32 m) while he is beside the hero: the arena of 1949827 has places of no area in it, and the fight began anew at each step there.
 
 **Markers of a scene's own layers.** A quest may name a marker of a layer that belongs to a scene, not to the subzone: the first tablet of 536348 is marker 626 of `Sanctuary_Eastern_Continent_N18_E04 (Merged_Props)`. Its position is the scene's; `world_gates.gd` `scene_markers` puts it through the scene's place in the world.
 
