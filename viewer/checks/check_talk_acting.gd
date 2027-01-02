@@ -40,6 +40,7 @@ class Folks extends Node:
 		return true
 	var make := Callable()
 	var storage = null
+	var stats = null      # (no records here: the follower stands by the rules)
 	var sent := []
 	func take_out(a: Dictionary) -> void:
 		actors = actors.filter(func(o): return not is_same(o, a))
