@@ -18,7 +18,7 @@
 #     its bounds a walker touches, flMaxOffsetFactor how far it gives way, flExplosionFactor how much of a blast it takes.
 #   ExplosionDefinition.flFoliageScaleFactor: a blast's strength on plants (forces.gd).
 # OURS, rules plants.*: wind_full (m/s: the wind at which the curves end: 95 of 100 weathers that have one have no stronger), gust_from, leaf_m,
-#   lean_most, bend_share, bend_tall, bend_within, bend_walkers, bend_most, blast_kg, blow_speed, step, and the way the three moves are put together
+#   lean_most, bend_share, bend_tall, bend_within, bend_walkers, bend_most, bend_ms, blast_kg, blow_speed, step, and the way the three moves are put together
 #   (plant_wind.gdshaderinc), for the branches' own numbers stand in the vertices (formats 29 and 30), which are not read.
 # NOT USED: fDirectionResponse (the weather turns slowly itself); fShimmer, fFullRipple, fRefreshSecondary, fBranchStretch, fIsGrass, unk_...,
 #   afTurbulence of 9, fWindIndependence, bDo... (they do not lie where the definitions have them; where a part is off its curves are 0);
@@ -31,9 +31,11 @@ const Rules = preload("res://viewer/rules.gd")
 const Cloth = preload("res://viewer/cloth_modifier.gd")
 const Forces = preload("res://viewer/forces.gd")
 const WIND_SHADER := preload("res://viewer/plant.gdshader")
-const CELL := 2.0             # OURS, m: the squares in which a bed's plants are looked up
+const CELL := 2.0             # OURS, m: the squares in which plants are looked up
 const LOOK := 0.1             # OURS, s: how often it is looked for who stands in what
-const AGAIN := 8.0            # OURS, m: after how many the batches near him are chosen anew
+const SWEPT := 16             # OURS: of how many beds it is asked in a frame whether their node is gone
+const SEEN := 8               # OURS: actors looked at in a frame for who is near him
+const TALL := 999             # the sort of squares that hold what no walker bends
 const AT_ONCE := 16           # OURS: surfaces that get new numbers in a frame
 const AFTER := 0.004          # OURS, m: a plant nearer than this to its place, and as slow, rests
 
@@ -337,18 +339,27 @@ static func is_plant(m: Material) -> bool:
 
 # ---- each frame (scenes.gd)
 
-var _beds := []               # Bed: what may bend
-var _near := []               # of them, those about the hero
-var _near_at := Vector3.INF
-var _new := false
+var _waiting := []            # beds that came and are not on the ground's squares yet; the last goes first
+var _aside := []              # of them, those whose node is in no tree yet
+var _ground := {}             # (x, z, sort) -> Square: what stands there. Of the sort n: what is touched from up to n / 2 m
+var _beds := []               # those that have plants there
+var _swept := 0
+var _stale := {}              # squares with plants whose node is gone
+var _sorts := []              # those there are
 var _count := 0
-var _bent := {}               # "bed:number" -> {bed, n, x, v, to}
+var _bent := {}               # (bed's number, plant) -> {node, n, at, x, v, to, next, ...}
+var _todo := []               # walkers of this round that are still to be gone by
+var _by: Array[Square] = []   # what stands about the first of them, as far as it is not gone by
+var _round := false
+var _put_off := 0
+var _by_him := []             # the actors near him, held from frame to frame
+var _seen := 0
 var _given := []              # what waits for new numbers
 var _asked := -1.0
 var _next_look := 0.0
 var _swing = null
 var _struck := true
-var told := {"beds": 0, "bent": 0, "most": 0, "given": 0}      # for checks
+var told := {"beds": 0, "bent": 0, "most": 0, "given": 0, "rounds": 0}      # for checks
 
 
 func wind(dt: float) -> void:
@@ -361,16 +372,36 @@ func wind(dt: float) -> void:
 	_turn()
 
 
+## No part of it goes by how many beds there are: what comes, what goes and who walks is taken up a little in each frame, by the
+## clock, and a look costs by what stands at the walkers' feet.
 func step(view, dt: float) -> void:
 	if not Rules.flag("plants.bend", true) or view == null or view.get("hero") == null or not is_instance_valid(view.hero) or not view.hero.is_inside_tree():
 		return
-	_next_look -= dt
-	if _next_look <= 0.0:
-		_next_look = LOOK
-		look(_walkers(view))
-	_blow(view.hero)
-	_blasts()
+	var t := Time.get_ticks_usec()
+	var most := int(Rules.num("plants.bend_ms", 0.4) * 1000.0)
+	_blow(view.hero, t + most / 2)
+	_blasts(t + most)
 	swing(dt)
+	_meet(view)
+	_next_look -= dt
+	if _next_look <= 0.0 and not _round:
+		_next_look = LOOK
+		_round = true
+		_todo = _walkers(view)
+		_waiting.append_array(_aside)
+		_aside = []
+	# Each of the three gets a little of a frame even where the others need it all; after a blast they wait, four frames at most.
+	var now := Time.get_ticks_usec()
+	if now > t + most and _put_off < 4:
+		_put_off += 1
+		return
+	_put_off = 0
+	if _round:
+		_look_on(maxi(t + most * 3 / 4, now + most / 4))
+	now = Time.get_ticks_usec()
+	if not _waiting.is_empty():
+		_enter(maxi(t + most, now + most / 4))
+	_sweep(maxi(t + most, Time.get_ticks_usec() + most / 8))
 
 
 # The surfaces get the numbers of the wind now, AT_ONCE a frame at most.
@@ -396,22 +427,56 @@ func _turn() -> void:
 
 # ---- what bends
 
-## A batch of one plant's meshes: `places` in the node's own space.
+## A plant in motion: a spring.
+class Bent extends RefCounted:
+	var many: MultiMesh          # (held no longer than its node: swing)
+	var node: WeakRef
+	var n := 0
+	var at := Vector3.ZERO
+	var tall := 0.0
+	var blast := 0.0
+	var x := Vector3.ZERO        # how far its top is pushed
+	var v := Vector3.ZERO
+	var to := Vector3.ZERO       # where who stands in it holds it
+	var next := Vector3.ZERO     # the same of the round that is under way
+	var w := 0.0                 # its turning a second (rad)
+	var z := 0.0                 # its damping ratio
+	var most := 0.0              # how far its top gives way, m
+
+	# Over `dt` by steps of its own, the loss reckoned ahead: none runs away.
+	func sprung(dt: float) -> void:
+		var steps := clampi(ceili(dt * 60.0), 1, 8)
+		var h := minf(dt, 0.133) / steps
+		var pull := w * w * h
+		var loss := 1.0 / (1.0 + 2.0 * z * w * h)
+		for k in steps:
+			v = (v + (to - x) * pull) * loss
+			x += v * h
+			if x.length_squared() > most * most:
+				x = x.limit_length(most)
+				v = Vector3.ZERO
+
+## What stands on a square of the ground, a place in each for every plant.
+class Square extends RefCounted:
+	var key: Vector3i
+	var at := PackedVector3Array()           # in the world
+	var reach := PackedFloat32Array()        # from how far a walker touches it
+	var size := PackedFloat32Array()
+	var n := PackedInt32Array()
+	var bed: Array[Bed] = []
+
+## A batch of one plant's meshes.
 class Bed extends RefCounted:
 	var node: WeakRef
 	var d := {}
-	var at := PackedVector3Array()
+	var at := PackedVector3Array()           # in the node's space; in the world's from `world` on
 	var size := PackedFloat32Array()
-	var cells := {}              # Vector2i -> PackedInt32Array
-	var box := AABB()
+	var world := false
+	var done := 0                # so many are on the ground's squares
+	var squares := {}            # those they stand on
 	var number := 0              # (given on the main thread: came_bed)
 
 	func add(p: Vector3, s: float) -> void:
-		box = AABB(p, Vector3.ZERO) if at.is_empty() else box.expand(p)
-		var c := Vector2i(floori(p.x / CELL), floori(p.y / CELL))
-		if not cells.has(c):
-			cells[c] = PackedInt32Array()
-		cells[c].append(at.size())
 		at.append(p)
 		size.append(s)
 
@@ -422,22 +487,135 @@ static func bends(mesh: Mesh) -> bool:
 
 
 ## A batch put down (its multimesh has custom data: that is where its push stands).
-func came(node: MultiMeshInstance3D, places: Array) -> void:
+func came(node: MultiMeshInstance3D, places: Array) -> Bed:
 	var bed := Bed.new()
 	bed.node = weakref(node)
 	bed.d = node.multimesh.mesh.get_meta("plant")
 	for p: Transform3D in places:
 		bed.add(p.origin, p.basis.x.length())
 	came_bed(bed)
+	return bed
 
 
 ## The same, its plants counted beforehand on the worker (ground_clutter.gd).
 func came_bed(bed: Bed) -> void:
 	_count += 1
 	bed.number = _count
-	_beds.append(bed)
-	_new = true
-	told.beds = _beds.size()
+	_waiting.append(bed)
+	told.beds = _count
+
+
+# What waits goes onto the ground's squares until `until` (Time.get_ticks_usec).
+func _enter(until: int) -> void:
+	while not _waiting.is_empty():
+		var bed: Bed = _waiting[-1]
+		var node = bed.node.get_ref()
+		if node == null or not (node as Node).is_inside_tree():
+			_waiting.pop_back()
+			if node != null:
+				_aside.append(bed)
+			elif bed.done > 0:
+				_stale.merge(bed.squares)
+		elif _put(bed, node, until):
+			_waiting.pop_back()
+			bed.at = PackedVector3Array()
+			bed.size = PackedFloat32Array()
+			_beds.append(bed)
+		if Time.get_ticks_usec() >= until:
+			break
+
+
+# Whether all its plants are there.
+func _put(bed: Bed, node: Node3D, until: int) -> bool:
+	if not bed.world:
+		bed.world = true
+		bed.at = node.global_transform * bed.at      # (batches stand)
+	var touch := float(bed.d.spring.touch)
+	var walked := Rules.num("plants.bend_tall", 3.0) / maxf(0.01, float(bed.d.get("top", bed.d.spring.middle.z)))      # the largest a walker bends
+	var i := bed.done
+	var all := bed.at.size()
+	while i < all:
+		var p := bed.at[i]
+		var k := bed.size[i]
+		var sort := mini(ceili(touch * k * 2.0), 64) if k <= walked else TALL
+		var key := Vector3i(floori(p.x / CELL), floori(p.z / CELL), sort)
+		var sq: Square = _ground.get(key)
+		if sq == null:
+			sq = Square.new()
+			sq.key = key
+			_ground[key] = sq
+			if not sort in _sorts:
+				_sorts.append(sort)
+		sq.at.append(p)
+		sq.reach.append(touch * k)
+		sq.size.append(k)
+		sq.n.append(i)
+		sq.bed.append(bed)
+		bed.squares[key] = true
+		i += 1
+		if i % 8 == 0 and Time.get_ticks_usec() >= until:
+			break
+	bed.done = i
+	return i == all
+
+
+# The plants whose node is gone leave their squares, and an empty square goes: a few beds are asked in a frame, round and round,
+# and as many squares put in order as there is time for.
+func _sweep(until: int) -> void:
+	for k in mini(SWEPT, _beds.size()):
+		if _swept >= _beds.size():
+			_swept = 0
+		var bed: Bed = _beds[_swept]
+		if bed.node.get_ref() == null:
+			_stale.merge(bed.squares)
+			_beds[_swept] = _beds[-1]
+			_beds.pop_back()
+			if Time.get_ticks_usec() >= until:      # (one strewn bed stands on a thousand)
+				return
+		else:
+			_swept += 1
+	while not _stale.is_empty() and Time.get_ticks_usec() < until:
+		var key: Vector3i
+		for first: Vector3i in _stale:
+			key = first
+			break
+		_stale.erase(key)
+		var sq: Square = _ground.get(key)
+		if sq == null:
+			continue
+		var to := 0
+		for i in sq.n.size():
+			if sq.bed[i].node.get_ref() == null:
+				continue
+			if to != i:
+				sq.at[to] = sq.at[i]
+				sq.reach[to] = sq.reach[i]
+				sq.size[to] = sq.size[i]
+				sq.n[to] = sq.n[i]
+				sq.bed[to] = sq.bed[i]
+			to += 1
+		sq.at.resize(to)
+		sq.reach.resize(to)
+		sq.size.resize(to)
+		sq.n.resize(to)
+		sq.bed.resize(to)
+		if to == 0:
+			_ground.erase(key)
+
+
+# The squares of what a walker touches from within `r` of `p`, seen from above; `stands`: of all that stands within `r`, the tall as well.
+func _about(p: Vector3, r: float, stands := false) -> Array[Square]:
+	var out: Array[Square] = []
+	for sort: int in _sorts:
+		if sort == TALL and not stands:
+			continue
+		var far := r + (0.0 if stands else sort * 0.5)
+		for x in range(floori((p.x - far) / CELL), floori((p.x + far) / CELL) + 1):
+			for z in range(floori((p.z - far) / CELL), floori((p.z + far) / CELL) + 1):
+				var sq: Square = _ground.get(Vector3i(x, z, sort))
+				if sq != null:
+					out.append(sq)
+	return out
 
 
 # 12 numbers a plant made 16: those of its push behind them. Worker.
@@ -453,120 +631,124 @@ static func wider(from: PackedFloat32Array, bed: Bed) -> PackedFloat32Array:
 	return out
 
 
-# The hero and who is near him: [where (global), how wide].
+# Who is near him: a few of all actors in a frame, round and round (ambient.gd near() goes through them all at once). The nearest stay.
+func _meet(view) -> void:
+	var amb = view.get("ambient")
+	if amb == null or not is_instance_valid(amb) or not amb.get("actors") is Array:
+		_by_him = []
+		return
+	var all: Array = amb.actors
+	var him: Vector3 = view.hero.global_position
+	var far := Rules.num("plants.bend_within", 12.0)
+	var most := Rules.whole("plants.bend_walkers", 6)
+	for k in mini(SEEN, all.size()):
+		_seen = _seen + 1 if _seen + 1 < all.size() else 0
+		var a: Dictionary = all[_seen]
+		var node = a.get("node")
+		if not is_instance_valid(node) or not node is Node3D or not node.is_inside_tree() or float(a.get("speed", 0.0)) <= 0.0:
+			continue
+		var d: float = (node as Node3D).global_position.distance_to(him)
+		if d > far or _by_him.any(func(b): return is_same(b, a)):
+			continue
+		if _by_him.size() < most:
+			_by_him.append(a)
+			continue
+		var last := -1      # the farthest of those held gives its place
+		for i in _by_him.size():
+			var b = _by_him[i].get("node")
+			var e: float = (b as Node3D).global_position.distance_to(him) if is_instance_valid(b) and b.is_inside_tree() else INF
+			if e > d:
+				d = e
+				last = i
+		if last >= 0:
+			_by_him[last] = a
+
+
+# The hero and those: [where (global), how wide].
 func _walkers(view) -> Array:
 	var h: Node3D = view.hero
 	var out := [[h.global_position, float(h.get("radius")) if h.get("radius") != null else 0.5]]
-	var amb = view.get("ambient")
-	if amb != null and is_instance_valid(amb) and amb.has_method("near"):
-		var up := (amb as Node3D).global_transform if amb is Node3D else Transform3D.IDENTITY
-		for a in amb.near(h.position, Rules.num("plants.bend_within", 12.0)):
-			if out.size() > Rules.whole("plants.bend_walkers", 6):
-				break
-			if is_instance_valid(a.get("node")) and a.node.is_inside_tree() and float(a.get("speed", 0.0)) > 0.0:
-				out.append([(a.node as Node3D).global_position, float(a.get("radius", 0.5))])
+	var far := Rules.num("plants.bend_within", 12.0)
+	_by_him = _by_him.filter(func(a): return is_instance_valid(a.get("node")) and a.node.is_inside_tree() and (a.node as Node3D).global_position.distance_to(h.global_position) <= far)
+	for a in _by_him:
+		out.append([(a.node as Node3D).global_position, float(a.get("radius", 0.5))])
 	return out
 
 
-## Who stands in what: those plants are to give way, the others to come back.
+## Who stands in what: those plants are to give way, the others to come back. Gone on with in the next frame
+## when the time is over; what they push is told to the springs when all have been gone by.
 func look(walkers: Array) -> void:
-	for k in _bent:
-		_bent[k].to = Vector3.ZERO
-	if walkers.is_empty():
-		return
-	_choose(walkers[0][0])
-	for bed: Bed in _near:
-		var node = bed.node.get_ref()
-		if node == null or not node.is_inside_tree():
+	_todo = walkers
+	while not _todo.is_empty() or not _by.is_empty():
+		_look_on(Time.get_ticks_usec() + 1000000)
+
+
+func _look_on(until: int) -> void:
+	while true:
+		if _by.is_empty() and not _todo.is_empty():
+			_by = _about(_todo[0][0], float(_todo[0][1]))
+		while not _by.is_empty():
+			_touch(_by.pop_back(), _todo[0][0], float(_todo[0][1]))
+			if Time.get_ticks_usec() >= until:
+				break
+		if not _by.is_empty():
+			return
+		_todo.pop_front()
+		if _todo.is_empty():
+			break
+		if Time.get_ticks_usec() >= until:
+			return
+	_round = false
+	told.rounds += 1
+	for e: Bent in _bent.values():
+		e.to = e.next
+		e.next = Vector3.ZERO
+
+
+func _touch(sq: Square, p: Vector3, wide: float) -> void:
+	for i in sq.at.size():
+		var at := sq.at[i]
+		var r := sq.reach[i] + wide
+		var dx := at.x - p.x
+		var dz := at.z - p.z
+		var far := dx * dx + dz * dz
+		if far >= r * r or absf(at.y - p.y) > 2.0:
 			continue
-		var s: Dictionary = bed.d.spring
-		for w in walkers:
-			var l: Vector3 = _inverse(bed, node) * (w[0] as Vector3)
-			var r := float(s.touch) * 2.0 + float(w[1])      # (for what stands larger than its model)
-			if not bed.box.grow(r).has_point(Vector3(l.x, l.y, clampf(l.z, bed.box.position.z, bed.box.end.z))):
-				continue
-			for n in _about(bed, l, r):
-				_touch(bed, node, n, l, float(w[1]))
-
-
-# The batches within reach of `p` and of those who walk about it: looked for among all only as he has gone AGAIN metres or others came.
-func _choose(p: Vector3) -> void:
-	if not _new and p.distance_to(_near_at) < AGAIN:
-		return
-	_new = false
-	_near_at = p
-	_near = []
-	_beds = _beds.filter(func(b): return b.node.get_ref() != null)
-	told.beds = _beds.size()
-	var far := AGAIN + Rules.num("plants.bend_within", 12.0)
-	for bed: Bed in _beds:
-		var node = bed.node.get_ref()
-		if not node.is_inside_tree():
-			_new = true
+		var e := _one(sq, i)
+		if e == null:
 			continue
-		var l: Vector3 = _inverse(bed, node) * p
-		if bed.box.grow(far + float(bed.d.spring.touch) * 2.0).has_point(Vector3(l.x, l.y, clampf(l.z, bed.box.position.z, bed.box.end.z))):
-			_near.append(bed)
+		far = sqrt(far)
+		e.next += (Vector3(dx, 0.0, dz) / far if far > 0.01 else Vector3.RIGHT) * minf(r - far, e.most)
 
 
-static func _inverse(bed: Bed, node: Node3D) -> Transform3D:
-	if not bed.has_meta("inv"):      # (batches stand)
-		bed.set_meta("inv", node.global_transform.affine_inverse())
-	return bed.get_meta("inv")
-
-
-static func _about(bed: Bed, l: Vector3, r: float) -> PackedInt32Array:
-	var out := PackedInt32Array()
-	for x in range(floori((l.x - r) / CELL), floori((l.x + r) / CELL) + 1):
-		for y in range(floori((l.y - r) / CELL), floori((l.y + r) / CELL) + 1):
-			if bed.cells.has(Vector2i(x, y)):
-				out.append_array(bed.cells[Vector2i(x, y)])
-	return out
-
-
-func _touch(bed: Bed, node: Node3D, n: int, l: Vector3, wide: float) -> void:
+func _one(sq: Square, i: int) -> Bent:
+	var bed := sq.bed[i]
+	var key := Vector2i(bed.number, sq.n[i])
+	var had = _bent.get(key)
+	if had != null:
+		return had
+	if _bent.size() >= Rules.whole("plants.bend_most", 48):
+		return null
+	var node = bed.node.get_ref()
+	if node == null or not node.is_inside_tree():
+		return null
 	var s: Dictionary = bed.d.spring
-	var k := bed.size[n]
-	var tall := float(bed.d.get("top", s.middle.z)) * k
-	if tall > Rules.num("plants.bend_tall", 3.0) or absf(bed.at[n].z - l.z) > 2.0:
-		return
-	var to := Vector2(bed.at[n].x - l.x, bed.at[n].y - l.y)
-	var r := float(s.touch) * k
-	var into := r + wide - to.length()
-	if into <= 0.0:
-		return
-	var e := _one(bed, n)
-	if e.is_empty():
-		return
-	var way := to.normalized() if to.length() > 0.01 else Vector2(1, 0)
-	var far := minf(into, _most(bed, k))
-	e.to += node.global_transform.basis * Vector3(way.x, way.y, 0.0) * far
-
-
-# How far its top gives way, m.
-static func _most(bed: Bed, k: float) -> float:
-	return float(bed.d.spring.gives) * Rules.num("plants.bend_share", 0.4) * float(bed.d.get("top", bed.d.spring.middle.z)) * k
-
-
-func _one(bed: Bed, n: int) -> Dictionary:
-	var key := Vector2i(bed.number, n)
-	if not _bent.has(key):
-		if _bent.size() >= Rules.whole("plants.bend_most", 48):
-			return {}
-		_bent[key] = {"node": bed.node, "n": n, "x": Vector3.ZERO, "v": Vector3.ZERO, "to": Vector3.ZERO, "w": TAU * float(bed.d.spring.swings),
-			"z": float(bed.d.spring.loses), "most": _most(bed, bed.size[n])}
-	return _bent[key]
-
-
-## A push of `speed` m/s (global) on a plant.
-func push(bed: Bed, n: int, speed: Vector3) -> void:
-	var e := _one(bed, n)
-	if not e.is_empty():
-		e.v += speed
+	var e := Bent.new()
+	e.node = bed.node
+	e.many = (node as MultiMeshInstance3D).multimesh
+	e.n = sq.n[i]
+	e.at = sq.at[i]
+	e.tall = maxf(0.01, float(bed.d.get("top", s.middle.z)) * sq.size[i])
+	e.blast = float(s.blast)
+	e.w = TAU * float(s.swings)
+	e.z = float(s.loses)
+	e.most = float(s.gives) * Rules.num("plants.bend_share", 0.4) * e.tall
+	_bent[key] = e
+	return e
 
 
 # The hero's blow, as it lands (hero.gd _swing, _use): the plants before him within its reach.
-func _blow(hero: Node3D) -> void:
+func _blow(hero: Node3D, until: int) -> void:
 	var s = hero.get("_swing")
 	if not (s is Dictionary) or (s as Dictionary).is_empty():
 		return
@@ -580,28 +762,29 @@ func _blow(hero: Node3D) -> void:
 	var reach := float(use.get("reach", 1.0))
 	if use.get("harmless", false) or reach >= Rules.num("fight.ranged_from", 3.0):
 		return
-	struck(hero.global_position, hero.global_basis.x.normalized(), reach + (float(hero.get("radius")) if hero.get("radius") != null else 0.5))
+	struck(hero.global_position, hero.global_basis.x.normalized(), reach + (float(hero.get("radius")) if hero.get("radius") != null else 0.5), until)
 
 
 ## A blow from `p` along `way` (global), `reach` m far.
-func struck(p: Vector3, way: Vector3, reach: float) -> void:
-	_choose(p)
-	for bed: Bed in _near:
-		var node = bed.node.get_ref()
-		if node == null or not node.is_inside_tree():
-			continue
-		var l: Vector3 = _inverse(bed, node) * p
-		var to: Vector3 = _inverse(bed, node).basis * way
-		if not bed.box.grow(reach).has_point(l):
-			continue
-		for n in _about(bed, l, reach):
-			var d := Vector2(bed.at[n].x - l.x, bed.at[n].y - l.y)
-			if d.length() <= reach and absf(bed.at[n].z - l.z) < 2.0 and (d.length() < 0.5 or d.normalized().dot(Vector2(to.x, to.y).normalized()) >= 0.5):
-				push(bed, n, way * Rules.num("plants.blow_speed", 2.0))
+func struck(p: Vector3, way: Vector3, reach: float, until := 1 << 62) -> void:
+	var ahead := Vector2(way.x, way.z).normalized()
+	var speed := way * Rules.num("plants.blow_speed", 2.0)
+	for sq in _about(p, reach, true):
+		for i in sq.at.size():
+			var at := sq.at[i]
+			var d := Vector2(at.x - p.x, at.z - p.z)
+			var far := d.length()
+			if far <= reach and absf(at.y - p.y) < 2.0 and (far < 0.5 or d.dot(ahead) >= 0.5 * far):
+				var e := _one(sq, i)
+				if e != null:
+					e.v += speed
+		if Time.get_ticks_usec() >= until:
+			return
 
 
-# The blasts of this frame (forces.gd): each plant takes its flExplosionFactor of it.
-func _blasts() -> void:
+# The blasts of this frame (forces.gd): each plant takes its flExplosionFactor of it. Those in motion already first, then others until
+# there are as many as may be in motion, or it is `until`.
+func _blasts(until: int) -> void:
 	for f in Forces._living:
 		if not is_instance_valid(f) or f._on_cloth_now == 0.0:
 			continue
@@ -609,55 +792,49 @@ func _blasts() -> void:
 		var strong: float = f._on_cloth_now * float(f._d.rec.get("flFoliageScaleFactor", 1.0)) / maxf(0.1, Rules.num("plants.blast_kg", 80.0))
 		if strong == 0.0 or wide <= 0.0:
 			continue
-		for bed: Bed in _near:
-			var node = bed.node.get_ref()
-			if node == null or not node.is_inside_tree() or float(bed.d.spring.blast) < 0.001:
-				continue
-			var l: Vector3 = _inverse(bed, node) * (f._at.origin as Vector3)
-			if not bed.box.grow(wide).has_point(l):
-				continue
-			for n in _about(bed, l, wide):
-				var way: Vector3 = f.way(node.global_transform * (bed.at[n] + Vector3(0, 0, 0.5)))
-				if way != Vector3.ZERO:
-					var tall := maxf(0.01, float(bed.d.get("top", 1.0)) * bed.size[n])      # (a tall one the less)
-					push(bed, n, Vector3(way.x, 0.0, way.z) * clampf(strong * float(bed.d.spring.blast), -12.0, 12.0) * minf(1.0, Rules.num("plants.bend_tall", 3.0) / tall))
+		var had := _bent.size()
+		for e: Bent in _bent.values():
+			if e.blast >= 0.001:
+				_blown(e, f.way(e.at + Vector3(0, 0.5, 0)), strong)
+		var most := Rules.whole("plants.bend_most", 48)
+		if had >= most:
+			continue
+		var at: Vector3 = f._at.origin
+		for sq in _about(at, wide, true):
+			if _bent.size() >= most or Time.get_ticks_usec() >= until:
+				break
+			for i in sq.at.size():
+				var p := sq.at[i]
+				if Vector2(p.x - at.x, p.z - at.z).length_squared() > wide * wide or float(sq.bed[i].d.spring.blast) < 0.001 or _bent.has(Vector2i(sq.bed[i].number, sq.n[i])):
+					continue
+				var way: Vector3 = f.way(p + Vector3(0, 0.5, 0))
+				var e := _one(sq, i) if way != Vector3.ZERO else null
+				if e != null:
+					_blown(e, way, strong)
+				if _bent.size() >= most or Time.get_ticks_usec() >= until:
+					break
+
+
+func _blown(e: Bent, way: Vector3, strong: float) -> void:
+	if way != Vector3.ZERO:      # (a tall one the less)
+		e.v += Vector3(way.x, 0.0, way.z) * clampf(strong * e.blast, -12.0, 12.0) * minf(1.0, Rules.num("plants.bend_tall", 3.0) / e.tall)
 
 
 ## The springs: each goes to where it is pushed, and back.
 func swing(dt: float) -> void:
 	told.most = maxi(told.most, _bent.size())
 	for key in _bent.keys():
-		var e: Dictionary = _bent[key]
-		var node = (e.node as WeakRef).get_ref()
-		if node == null:
+		var e: Bent = _bent[key]
+		if e.v == Vector3.ZERO and e.to == e.x:      # (held where it is, or not pushed yet)
+			if (e.x == Vector3.ZERO and e.next == Vector3.ZERO) or e.node.get_ref() == null:
+				_bent.erase(key)
+			continue
+		if e.node.get_ref() == null:
 			_bent.erase(key)
 			continue
-		if e.to == e.x and e.v == Vector3.ZERO:      # (held where it is)
-			continue
-		sprung(e, e.w, e.z, e.most, dt)
-		var x: Vector3 = e.x
-		if x.distance_to(e.to) < AFTER and (e.v as Vector3).length() < AFTER * 4.0:
-			x = e.to
-			e.x = x
+		e.sprung(dt)
+		if e.v.length_squared() < 16.0 * AFTER * AFTER and e.x.distance_squared_to(e.to) < AFTER * AFTER:
+			e.x = e.to
 			e.v = Vector3.ZERO
-		if x == Vector3.ZERO:
-			_bent.erase(key)
-		(node as MultiMeshInstance3D).multimesh.set_instance_custom_data(e.n, Color(x.x, x.y, x.z, 0.0))
+		e.many.set_instance_custom_data(e.n, Color(e.x.x, e.x.y, e.x.z, 0.0))
 	told.bent = _bent.size()
-
-
-# One spring over `dt`: `w` its turning a second (rad), `z` its damping ratio. By steps of its own, the loss reckoned ahead: none runs away.
-static func sprung(e: Dictionary, w: float, z: float, most: float, dt: float) -> void:
-	var n := clampi(ceili(dt * 60.0), 1, 8)
-	var h := minf(dt, 0.133) / n
-	var x: Vector3 = e.x
-	var v: Vector3 = e.v
-	var to: Vector3 = e.to
-	for k in n:
-		v = (v + (to - x) * (w * w * h)) / (1.0 + 2.0 * z * w * h)
-		x += v * h
-		if x.length_squared() > most * most:
-			x = x.limit_length(most)
-			v = Vector3.ZERO
-	e.x = x
-	e.v = v
