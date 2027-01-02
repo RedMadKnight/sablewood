@@ -79,7 +79,7 @@ The words are those of the string list `Callouts` (4107): a state laid, a dodge,
 
 ## G4. GlobalUIData
 
-What the windows take and do not is in `11_ui.md`, "GlobalUIData and the windows". The largest parts left: `flMap…`, `tPathProps`, `tRoadProps`, `tRegions` (the world map), `…Minimap…` (its shading).
+What the windows take and do not is in `11_ui.md`, "GlobalUIData and the windows". The map of the world is in `11_worlds.md`, WD7. The largest parts left: `tPathProps`, `tRegions` (regions' colours and the way on that map), `…Minimap…` (its shading).
 
 ## G5. Quests and portals
 

@@ -25,7 +25,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Champions and elites: size, light, special traits | partly | 38 of 49 traits act in the fight, the others have only their name and picture |
 | How monsters behave: circling, backing off, taunts, rushes, by the behaviours their records name | partly | fleeing and regrouping (only the server knows when), the phases of bosses; not yet looked at in a window |
 | The size, forced look and flickering lamps of an actor, the materials of its kind | partly | actors of cutscenes, trophies of mounts |
-| What a place's records say: its monsters' level, its loading picture, the name of the land or the area over the minimap | partly | shadows of clouds, what is a town, the lands' colours on a map; see 11_worlds.md WD6 |
+| What a place's records say: its monsters' level, its loading picture, the name of the land or the area over the minimap | partly | shadows of clouds, what is a town, the regions' colours on the map; see 11_worlds.md WD6 |
 | The dyes, the shade of skin and the steps of townspeople | partly | their hair's colour; crowds and cutscenes; not yet seen in a window |
 | The game's global settings (fight, portals, windows, discovered areas) | partly | what a blow shows on the one struck; see the count of fields below |
 | Numbers and words over those struck | works | the times, ways and colours are our own; not yet seen in a window |
@@ -35,6 +35,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Items: affixes, aspects, gems, runes, sets, paragon board, glyphs | partly | |
 | Vendors, crafters, the chest | works | |
 | The hero's statistics: 180 of the game's 306 rows, with the numbers the fight uses | partly | what summoned ones, lucky hits, thorns and areas give; the tab of materials; not yet seen in a window |
+| The map of the world: the land's pictures, discovered areas, roads, names, found waypoints, the quest's places | partly | marks of dungeons and events, pins, travel by waypoints, maps of dungeons; not yet seen in a window |
 | Tempering, masterworking, the Horadric Cube | partly | 49 of the cube's 1,136 results are unknown |
 | Dungeon keys and dungeon affixes | partly | most affixes only have their name; 22 of 77 kinds of events happen |
 | Tutorials, achievements, lore, titles, emblems, renown, collections, action wheel | works | challenges of seasons |

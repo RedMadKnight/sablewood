@@ -150,3 +150,31 @@ Not used:
 - World `unk_706c37d` (878), LevelArea `unk_2bdc707` (87), Subzone `unk_da28c47` (33) and the other fields without a name: no meaning found.
 
 Check: `checks/check_place_fields.gd`.
+
+## WD7. The map of the world
+
+`viewer/world_map.gd` reads it, `viewer/ui_world_map.gd` shows it (key M, rule `panel.key_world_map`). Four worlds have one: the land (69068), the Frac_Underworld, the Kehj_Hell and its Sightless_Eye.
+
+| Record, field | Use |
+|---|---|
+| World `fHasZoneMap`, `tZoneMapParams` | that there is a map, and how it is laid. The sheet is 4096 wide and high, the size of the dialog's templates for it |
+| `vecZoneArtCenter`, `flZoneArtScale` | where the world's (0, 0) stands on the sheet, and the sheet's pixels in a metre: 4096 / (64 squares of 96 m) |
+| `nGridSystemZoneMapFieldWidth`, `…Height` | the squares: 64, 13 or 3. A square is the texture `zmap_<world>_<x>_<y>` |
+| `arGridSecretTextures` | 91 squares of the land with other pictures while a condition holds, or does not. HYPOTHESIS: of several that fit the last is seen |
+| `arFogOfWar` `{snoFoW, snoTexture, vecWorldOffset, vecWorldSize}` | 430 areas' veils: a mask and the part of the sheet it lies on. LevelArea `snoFogOfWar` names the veil |
+| `snoFoWMaskOverlay` | what lies over the land that was not discovered. HYPOTHESIS: a world without one has the background's colour there |
+| `flZoneBaseScale`, `flZoneZoomScaleMax`, `arZoomBreakpoints`, `nDefaultZoomBreakpoint` | five steps of the zoom, 0.7 to 8 in the land, and the first one shown. HYPOTHESIS: the screen's pixels for one of the sheet's |
+| GlobalData `Roads` `arGlobalRoadSplines` | 19,142 pieces of road with their conditions; their colour and width from GlobalUIData `tRoadProps` |
+| Dialog 4015, `text_<world>` | the lands' and towns' names with their places, letters and signs |
+
+**From the world to the sheet** the land is turned by 45 degrees: `x = center.x + (y - x) * s / sqrt(2)`, `y = center.y + (x + y) * s / sqrt(2)`. No record says it. It was measured: every one of the 50 waypoints lies in the veil of its own area, and the scenes' own masks round Kyovashad match the picture best with no shift.
+
+On the map stand the waypoints the hero has found, the quest's places and the hero; a mark under the mouse tells its name. An area he comes into is uncovered, before his eyes when the map is opened next (`flMapFogOfWarFadeDelay`, `…FadeTime`), and is kept in the save (`world_map`). In a dungeon the land is shown with the place where he left it.
+
+Ours: the lands' names stand at the two farthest steps and the towns' at the nearer ones; the marks' sizes; the arrow's shape; a waypoint not found yet is not shown (rules `world_map.*`). A hero saved before this has only the areas he comes into from now on.
+
+What was read is kept beside the models (`Game.cache_dir()`), because the first time takes long: 11 s for the map and 5 to 10 s for the roads; then 60 ms.
+
+Not done: dungeons, events, vendors and the other marks with their filter; a pin and the way to it; travel by a click on a waypoint; the journal and the regions beside the map; the maps of dungeons; `arRegionBoundaries` as the regions' colours. Without a meaning: `flZoneTownScale`, `snoMagMaxBoxMap` and the `unk_…` fields of `tZoneMapParams`.
+
+Check: `checks/check_world_map.gd`. Not yet seen in a window.
