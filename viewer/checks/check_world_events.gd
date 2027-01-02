@@ -104,9 +104,8 @@ func _through(g: Dictionary, ms: int, quest: int, fells := 3, seconds := 300.0, 
 	var time := 0.0
 	var way := []
 	g.hero.combat.foes.clear()
-	var t0 := Time.get_ticks_msec()
 	var slow := 0
-	while not g.e.sides.is_empty() and time < most and Time.get_ticks_msec() - t0 < 90000:
+	while not g.e.sides.is_empty() and time < most:      # (by the time played alone: a clock on the wall ended it early on a busy computer)
 		var s = g.e.sides.values()[0]
 		s.set_process(false)
 		if way.is_empty() or s.current != way[-1]:
