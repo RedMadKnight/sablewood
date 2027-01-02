@@ -8,6 +8,7 @@ render_mode blend_mix, depth_draw_never, cull_back;
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform float has_normal = 0.0;
+instance uniform vec4 laid = vec4(1.0);      // laid_values.gd of_decal
 uniform float far = 45.0;
 uniform float far_fade = 10.0;
 
@@ -29,7 +30,8 @@ void vertex() {
 void fragment() {
 	vec4 c = texture(albedo_tex, UV);
 	vec3 d = vec3(texture(normal_tex, UV).xy, 0.0);
-	float a = c.a * clamp(1.0 - (length(VERTEX) - far) / max(far_fade, 0.001), 0.0, 1.0);
+	c.rgb *= laid.rgb;
+	float a = min(c.a * laid.a, 1.0) * clamp(1.0 - (length(VERTEX) - far) / max(far_fade, 0.001), 0.0, 1.0);
 	if (any(lessThan(vec3(UV, deep), vec3(0.0))) || any(greaterThan(vec3(UV, deep), vec3(1.0))) || a < 0.004 || dot(normalize(NORMAL), normalize(up_v)) < steep) {
 		discard;
 	}

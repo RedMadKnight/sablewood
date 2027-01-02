@@ -717,6 +717,10 @@ func _process(dt: float) -> void:
 			_key_pose(objects[id].node, _key_tracks[id])
 		elif t > float(_key_tracks[id].until):
 			_key_tracks.erase(id)
+	for id in _key_values:
+		var root = (objects.get(id, {}) as Dictionary).get("root")
+		if root is Node and is_instance_valid(root):
+			stats["surfaces by keys"] = int(stats.get("surfaces by keys", 0)) + LaidValues.play_keys(storage, root, _key_values[id], t)
 	if not plan.is_empty() and playing and not _held and t >= float(plan[0].get("t", 0.0)):
 		_held = true
 		_plan_shot(plan.pop_front())
@@ -773,7 +777,9 @@ func _process(dt: float) -> void:
 # each a list of (flTime from the event, flValue). The positions are in the cutscene's own frame
 # (the one its locators stand in), not relative to the object's locator.
 # Ours: straight lines between keys (the tangents seen are all zero), yaw about Z, then pitch
-# about Y, then roll about X. EffectGroupMaterialValueKeyData is not played.
+# about Y, then roll about X. EffectGroupMaterialValueKeyData (a value of its materials by keys): laid_values.gd.
+const LaidValues = preload("res://viewer/laid_values.gd")
+var _key_values := {}   # object id -> its materials' values by keys
 var _key_tracks := {}   # object id -> {t0, until, keys}
 const _KEY_CHANNELS := {"PositionX": 0, "PositionY": 1, "PositionZ": 2, "RotationRoll": 3, "RotationPitch": 4, "RotationYaw": 5, "ScaleX": 6, "ScaleY": 7, "ScaleZ": 8}
 func _key_pose(node: Node3D, track: Dictionary) -> void:
@@ -916,6 +922,10 @@ func _run(e: Dictionary) -> void:
 			_animate(e)
 		"ObjectKeyFrame":
 			_key_tracks[int(ev.get("dwObjectID", -1))] = {"t0": float(e.t), "until": float(e.t) + float(ev.get("flDuration", 0.0)), "keys": ev.get("arKeys", [])}
+			var on := int(ev.get("dwObjectID", -1))
+			var laid := LaidValues.keys_of(ev.get("arKeys", []), float(e.t), _key_values.get(on, {}))
+			if not laid.is_empty():
+				_key_values[on] = laid
 		"AttachCamera":
 			_attach_camera(e)
 		"CameraChangeFieldOfView":
@@ -2346,6 +2356,8 @@ func _line_text(texts: Dictionary, node: int, player: bool) -> String:
 func _remove(id: int) -> void:
 	var o: Dictionary = objects[id]
 	objects.erase(id)
+	if _key_values.erase(id) and o.get("root") is Node and is_instance_valid(o.root):
+		LaidValues.end_keys(o.root)
 	if camera != null and is_instance_valid(o.node) and camera.is_inside_tree() and (o.node as Node).is_ancestor_of(camera):
 		camera.get_parent().remove_child(camera)
 	if o.get("owned", false):
@@ -2457,7 +2469,7 @@ func release() -> Array:
 		view.forget_particles(_warmed)
 	_warmed = []
 	prep = {}
-	for d in [objects, _built, _voices, _sounds, _music_read, _drift_mats, _vat_mats, _vat_ids, _actor_fx, _key_tracks, _cut_cache, _unlit_wait, _unlit_seen]:
+	for d in [objects, _built, _voices, _sounds, _music_read, _drift_mats, _vat_mats, _vat_ids, _actor_fx, _key_tracks, _key_values, _cut_cache, _unlit_wait, _unlit_seen]:
 		(d as Dictionary).clear()
 	var lent := _lent
 	_lent = []

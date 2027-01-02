@@ -149,8 +149,8 @@ static func _fill(child: Dictionary, parent: Dictionary) -> Dictionary:
 	for k in parent:
 		if not out.has(k) or out[k] == null:
 			out[k] = parent[k]
-		elif k == "ptRainSplashSurfaceParticles" and out[k] is Array and parent[k] is Array and (out[k] as Array).size() == (parent[k] as Array).size():
-			var each := []      # (three of them, empty where the weather says nothing)
+		elif (k == "ptRainSplashSurfaceParticles" or k == "lightGroup") and out[k] is Array and parent[k] is Array and (out[k] as Array).size() == (parent[k] as Array).size():
+			var each := []      # (three of them, five groups of lights, empty where the weather says nothing)
 			for i in (out[k] as Array).size():
 				each.append(_fill(out[k][i], parent[k][i]) if out[k][i] is Dictionary and parent[k][i] is Dictionary else out[k][i])
 			out[k] = each
@@ -222,6 +222,7 @@ static func read(p_storage, sno: int, tod := -1.0) -> Dictionary:
 	for v in wf.get("unk_6a3ef4", []) if wf.get("unk_6a3ef4") is Array else []:
 		if v is Dictionary and int(v.get("sno", -1)) > 0:
 			w.vfx.append(int(v.sno))
+	w.groups = light_groups(r, tod)
 	w.vignette = Vignette.read(r, tod, sample)
 	w.sky = WeatherSky.read(r, tod, at, sample)
 	w.wind = Vector3.ZERO
@@ -245,6 +246,36 @@ static func read(p_storage, sno: int, tod := -1.0) -> Dictionary:
 			w.fog_color = Color(c.r * f, c.g * f, c.b * f)
 			w.fog_light = f
 	return w
+
+
+# W7i. What the weather says of each group of lights (eLightGroup 1 to 4; lightGroup has five, the first empty in all 1,333): {group: {field:
+# value}}, only what is said. By the definitions that are of each: 1 the key lights, 3 the ambient ones, 4 the bleed and the fill.
+# `material`: for the materials' values of that group (laid_values.gd).
+static func light_groups(r: Dictionary, tod: float) -> Dictionary:
+	var out := {}
+	var all = r.get("lightGroup")
+	for g in (all as Array).size() if all is Array else 0:
+		var f = all[g].get("hOptionalLightGroupSettingsFields") if all[g] is Dictionary else null
+		if not (f is Dictionary) or (f as Dictionary).is_empty():
+			continue
+		var one := {}
+		for k in [["color", "pathColor"], ["material", "pathMaterialOverrideColor"]]:
+			var c = sample(f.get(k[1]), tod)
+			if c is Array and (c as Array).size() >= 3:
+				one[k[0]] = Color8(int(c[0]), int(c[1]), int(c[2]))
+		for k in [["intensity", "pathIntensity"], ["scale", "pathIntensityScaler"], ["radius", "pathRadius"]]:
+			var x = sample(f.get(k[1]), tod)
+			if x is float or x is int:
+				one[k[0]] = float(x)
+		if f.get("flFogIntensityScale") is float or f.get("flFogIntensityScale") is int:
+			one["fog"] = float(f.flFogIntensityScale)
+		for k in [["flicker", "tFlickerAmount"], ["flicker_delay", "tFlickerDelay"]]:
+			var x = f.get(k[1])
+			if x is Array and (x as Array).size() >= 2:
+				one[k[0]] = Vector2(float(x[0]), float(x[1]))
+		if not one.is_empty():
+			out[g] = one
+	return out
 
 
 # A field of the dry weather and of the rainy one, `share` of the way over; where one has none, the other's.
@@ -415,7 +446,9 @@ static func apply(v, w: Dictionary, fogs: Dictionary) -> void:
 	FogVolumes.set_weather(w.get("wind", Vector3.ZERO), float(w.get("tod", -1.0)), float(w.sun_intensity) / FOG_SUN_FULL if bool(w.sun) else 0.0)
 	Vignette.lay((v.env_node as Node).get_parent(), w.get("vignette", {}))
 	if v.get("lamps") != null:   # the lights placed in the world
-		v.lamps.set_weather(float(w.get("exposure", 0.0)), float(w.get("tod", -1.0)))
+		v.lamps.set_weather(float(w.get("exposure", 0.0)), float(w.get("tod", -1.0)), w.get("groups", {}))
+	if v.get("laid") != null:
+		v.laid.set_weather(float(w.get("tod", -1.0)), w.get("groups", {}))
 	sun.visible = bool(w.sun)
 	sun.light_color = w.get("sun_color", Color.WHITE)
 	var per := SUN_PER_INTENSITY if float(w.get("tod", -1.0)) >= 0.0 else per_intensity(w)

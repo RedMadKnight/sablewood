@@ -1394,6 +1394,38 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 			d["instance_sources"] = sources;       // (snoDebugMarkerSet, nDebugMarkerIndex) per instance
 			d["instance_hides"] = hides;
 		}
+		// W3x: what markers lay over the materials, by the value's name; of many that share a list one dictionary
+		std::map<const sw::game::LaidValues *, Dictionary> laid_as;
+		auto laid_of = [&](const std::shared_ptr<const sw::game::LaidValues> &laid) {
+			auto it = laid_as.find(laid.get());
+			if (it != laid_as.end()) return it->second;
+			Dictionary all;
+			auto as = [](const sw::game::LaidValue &x, const std::array<float, 4> &v) -> Variant {
+				if (!x.vector) return v[0];
+				return Vector4(v[0], v[1], v[2], v[3]);
+			};
+			for (auto &kv : *laid) {
+				auto named = s->toc().by_id(kv.first);
+				Dictionary one;
+				one["value"] = as(kv.second, kv.second.value);
+				if (kv.second.group != 0) one["group"] = kv.second.group;
+				if (!kv.second.keys.empty()) {
+					PackedFloat32Array times;
+					Array values;
+					for (auto &k : kv.second.keys) times.push_back(k.first), values.push_back(as(kv.second, k.second));
+					one["times"] = times, one["values"] = values, one["by_day"] = kv.second.by_day;
+				}
+				all[named ? S(named->name) : String::num_int64(kv.first)] = one;
+			}
+			laid_as[laid.get()] = all;
+			return all;
+		};
+		{
+			Dictionary laid;   // instance -> its values
+			for (size_t i = 0; i < sc.instances.size(); ++i)
+				if (sc.instances[i].laid) laid[int64_t(i)] = laid_of(sc.instances[i].laid);
+			d["instance_laid"] = laid;
+		}
 		d["transforms"] = xf;
 		Array markers;
 		for (auto &m : sc.markers) {
@@ -1407,6 +1439,7 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 			e["rotation"] = Quaternion(m.rotation[0], m.rotation[1], m.rotation[2], m.rotation[3]);
 			e["scale"] = Vector3(m.scale[0], m.scale[1], m.scale[2]);
 			if (m.decal) e["sort"] = m.sort, e["angle"] = m.angle;   // W11: MarkerDecalData's nSortPriOffset and flAngleThreshold
+			if (m.laid && m.decal) e["laid"] = laid_of(m.laid);
 			if (m.trigger == 1) e["trigger_radius"] = m.reach[0];
 			if (m.trigger == 2) e["trigger_half"] = Vector3(m.reach[0], m.reach[1], m.reach[2]);
 			markers.push_back(e);
@@ -1547,6 +1580,7 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 				e["dance_delay"] = Vector2(l.dance_delay[0], l.dance_delay[1]);
 			}
 			if (l.width > 0) e["width"] = l.width;
+			if (l.group != 0) e["group"] = l.group;   // W7i
 			e["sno"] = l.sno;
 			e["condition"] = l.condition;
 			lights.push_back(e);
@@ -1556,6 +1590,7 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 		for (auto &p : sc.particles) {
 			Dictionary e;
 			e["particle"] = p.particle;
+			if (p.laid) e["laid"] = laid_of(p.laid);
 			e["effect_group"] = p.effect_group;
 			e["position"] = Vector3(p.position[0], p.position[1], p.position[2]);
 			e["rotation"] = Quaternion(p.rotation[0], p.rotation[1], p.rotation[2], p.rotation[3]);

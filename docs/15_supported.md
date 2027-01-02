@@ -10,7 +10,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Mods: files and patches laid over the game's | works | a patch cannot yet add elements to a list |
 | Menu, class choice, the look of a new hero, options, key and pad bindings | works | |
 | Saving and loading, on this machine | works | no save on closing during a cutscene |
-| World streamed round the hero: terrain, water, props, lights, weather, day and night; lanterns and signs that sway; trees and bushes that sound | partly | trees and grass stand still in the wind; some skies, reflection probes, volumes of weather, flat screens of fog; fog in volumes is drawn by our own measure |
+| World streamed round the hero: terrain, water, props, lights, weather, day and night; lanterns and signs that sway; trees and bushes that sound; the colours and brightness a marker lays over a material | partly | trees and grass stand still in the wind; some skies, reflection probes, volumes of weather, flat screens of fog; fog in volumes is drawn by our own measure |
 | Dungeons put together from their tiles, and worlds that are one plan laid by hand (the ship to Skovos) | works | some places have no way through; three hand-laid plans (the council's room, the Caverns of the Drowned, the forest of BIA) are still laid as dungeons |
 | A land's two states, during the campaign and after it | works | |
 | Small groups: physics, surfaces, conditions, looks of special monsters | partly | see 16_small_groups.md |
@@ -140,9 +140,9 @@ By kind:
 | 78 | Wall | 235 | - | 1 | 1 |
 | 79 | SoundTable | 2,833 | 287 | 4 | 4 |
 | 80 | Subzone | 730 | 730 | 21 | 11 |
-| 81 | MaterialValue | 2,830 | - | 0 | 0 |
+| 81 | MaterialValue (names and nothing else; what bears them: 09 W3x) | 2,830 | - | 0 | 0 |
 | 82 | MonsterFamily | 149 | 45 | 1 | 1 |
-| 85 | MaterialValueSet | 546 | - | 0 | 0 |
+| 85 | MaterialValueSet (empty, all of them) | 546 | - | 0 | 0 |
 | 86 | WorldState | 868 | - | 0 | 0 |
 | 88 | VectorField | 42 | - | 7 | 1 |
 | 90 | Storyboard | 506 | 3 | 46 | 45 |

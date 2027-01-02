@@ -14,6 +14,7 @@ extends RefCounted
 # made smaller; how red and green mix the two colours.
 
 const Rules = preload("res://viewer/rules.gd")
+const LaidValues = preload("res://viewer/laid_values.gd")
 const MATERIAL_GROUP := 57
 static var BOX: float = Rules.num("decals.box", 2.0)            # ours (rule decals.box): metres a side per unit of the marker's scale
 static var FAR: float = Rules.num("decals.far", 45.0)           # ours (rule decals.far): a decal starts to fade at this distance from the camera
@@ -50,7 +51,27 @@ static func read(storage, layout: Dictionary, into: Dictionary, made := {}) -> v
 				pic[k] = img
 		if kept.get("bare", false):
 			pic["bare"] = true
+		pic["own"] = _own(storage, id)
 		into[id] = pic
+
+
+# What the material itself says of the values that are drawn of a decal (laid_values.gd of_decal), kept on the disk.
+static func _own(storage, id: int) -> Dictionary:
+	if not LaidValues.ON:
+		return {}
+	return Game.kept_var("decal_own_%d" % id, func():
+		var m := LaidValues.IgcMat._material(storage, id)
+		var all := LaidValues.IgcMat._values(m) if not m.is_empty() else {}
+		var out := {}
+		for k in ["color tint", "Alpha Multipler", "HSV_HueShift", "HSV_Saturation", "HSV_Value"]:
+			if all.has(k):
+				out[k] = all[k]
+		return out)
+
+
+# What a decal's picture is multiplied by (linear).
+static func _tint(m: Dictionary, made: Array) -> Color:
+	return LaidValues.of_decal(made[5], LaidValues.now(m.get("laid", {})), made[4]) if LaidValues.ON else Color.WHITE
 
 
 const BLOCK_FORMATS := {"BC1": Image.FORMAT_DXT1, "BC2": Image.FORMAT_DXT3, "BC3": Image.FORMAT_DXT5, "BC5": Image.FORMAT_RGTC_RG, "BC7": Image.FORMAT_BPTC_RGBA}
@@ -251,14 +272,7 @@ static func has(layout: Dictionary, id: int, pictures: Dictionary, made: Diction
 
 # A picture whose longer side is `side` at most: one of its own smaller levels.
 static func _smaller(img: Image, side: int) -> Image:
-	if img == null or maxi(img.get_width(), img.get_height()) <= side:
-		return img
-	if not img.has_mipmaps():
-		img.generate_mipmaps()
-	var k := 0
-	while maxi(img.get_width() >> k, img.get_height() >> k) > side and mini(img.get_width() >> (k + 1), img.get_height() >> (k + 1)) >= 4:
-		k += 1
-	return img if k == 0 else Image.create_from_data(img.get_width() >> k, img.get_height() >> k, true, img.get_format(), img.get_data().slice(img.get_mipmap_offset(k)))
+	return LaidValues.smaller(img, side)
 
 
 # Worker: the textures of the layout's decal pictures into `made` (material -> [albedo, normal]),
@@ -278,7 +292,7 @@ static func textures(layout: Dictionary, pictures: Dictionary, made: Dictionary)
 
 static func _make(id: int, pictures: Dictionary, made: Dictionary, side: int) -> void:
 	var pic: Dictionary = pictures[id]
-	made[id] = [_texture(_smaller(pic.albedo, side), made), _texture(_smaller(pic.get("normal"), side), made), side, bool(pic.get("bare", false))]
+	made[id] = [_texture(_smaller(pic.albedo, side), made), _texture(_smaller(pic.get("normal"), side), made), side, bool(pic.get("bare", false)), LaidValues.mean_of(pic.albedo), pic.get("own", {})]
 	pictures[id] = {"albedo": null}
 
 
@@ -342,7 +356,7 @@ static func lay(layout: Dictionary, storage = null) -> void:
 			if not (got[i] as Array).is_empty():
 				var mesh := ArrayMesh.new()
 				mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, got[i])
-				out.append([int(marks[i].sno), mesh, k, orders[i]])
+				out.append([int(marks[i].sno), mesh, k, orders[i], marks[i]])
 	layout["decal_patches"] = out
 
 
@@ -429,6 +443,9 @@ static func build_patches(holder: Node3D, layout: Dictionary, pictures: Dictiona
 		mi.visibility_range_end = FAR + FAR_FADE + mi.mesh.get_aabb().size.length() * 0.5
 		mi.set_meta("terrain", true)   # never hidden as an occluder (scenes.gd _cut_begin)
 		mi.sorting_offset = p[3]
+		var by := _tint(p[4], made[id])
+		if not by.is_equal_approx(Color.WHITE):
+			mi.set_instance_shader_parameter("laid", Vector4(by.r, by.g, by.b, by.a))
 		holder.add_child(mi)
 		shown.call(mi, int(layout.terrains[p[2]].get("condition", -1)))
 		n += 1
@@ -457,6 +474,9 @@ static func build(holder: Node3D, layout: Dictionary, pictures: Dictionary, made
 			d.texture_normal = made[id][1]
 		if made[id][3]:
 			d.albedo_mix = 0.0
+		var by := _tint(m, made[id])
+		if not by.is_equal_approx(Color.WHITE):
+			d.modulate = by.linear_to_srgb()      # (the engine turns it back)
 		d.cull_mask = 1 << (GROUND_LAYER - 1)
 		d.distance_fade_enabled = true
 		d.distance_fade_begin = FAR

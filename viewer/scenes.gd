@@ -2564,6 +2564,7 @@ func _process(delta: float) -> void:
 	_spawn_tick(delta)
 	tf = Game.part("those who come", tf)
 	_vat_step()
+	laid.step(Game.storage, _vat_ids)
 	if hero is Node3D and is_instance_valid(hero) and hero.is_inside_tree():
 		RenderingServer.global_shader_parameter_set("hero_at", (hero as Node3D).global_position)      # (vfx_blend_unlit.gdshader)
 	Game.part("effect surfaces looked for", tf)
@@ -2853,6 +2854,8 @@ var OCCLUDE_RISE: Array:
 const Decals = preload("res://viewer/decals.gd")
 const Lamps = preload("res://viewer/lamps.gd")
 var lamps := Lamps.new()      # the lights placed in the world (W7)
+const LaidValues = preload("res://viewer/laid_values.gd")
+var laid := LaidValues.new()  # what the markers lay over the materials (W3x)
 const Stats = preload("res://viewer/stats.gd")
 const GroundMark = preload("res://viewer/ground_mark.gd")
 const Rules = preload("res://viewer/rules.gd")
@@ -3610,6 +3613,8 @@ func _emitter(p: Dictionary) -> CPUParticles3D:
 		e.add_to_group("lit_particles")   # igc_player.gd _light_particles
 	e.mesh = q
 	e.transform = Transform3D(Basis(p.rotation), p.position)
+	if p.has("laid"):      # W3x
+		laid.sprite(e, p.laid, x.get("own", {}), (q.material as BaseMaterial3D).blend_mode == BaseMaterial3D.BLEND_MODE_ADD)
 	GroundMark.lay(e, d, x)
 	if only_particle > 0:
 		_trace("particle %d: amount %d, life %.2f, scale %.3f-%.3f, quad %s, placement scale %.3f, speed %.2f-%.2f, spread %.0f" % [
@@ -3974,6 +3979,7 @@ func _particle_extra(d: Dictionary) -> Dictionary:
 		if mr is Dictionary:
 			x.shader = String(mr.get("tUberMaterial", {}).get("snoShaderMap", {}).get("name", "")).to_lower()
 			x["order"] = IgcMat.order_of(mr)
+			x["own"] = IgcMat._values(mr) if mr.has("tUberMaterial") else {}      # (laid_values.gd)
 	d["extra"] = x
 	return x
 
@@ -4477,6 +4483,9 @@ func _register_instance(layout: Dictionary, i: int, node: Node3D) -> void:
 		(fade_nodes.get_or_add(ZERO_GROUP, []) as Array).append(node)
 	if i < conds.size():
 		_by_condition(node, conds[i])
+	var over: Dictionary = layout.get("instance_laid", {})
+	if over.has(i):
+		laid.add(node, over[i])
 	if i < hides.size() and hides[i] != 0:
 		if not hide_nodes.has(hides[i]):
 			hide_nodes[hides[i]] = []
@@ -4864,6 +4873,8 @@ func _stream_units(cells: Array) -> Array:
 			for k in ["instance_fades", "instance_fade_methods", "instance_hides", "instance_conditions"]:
 				var v: PackedInt32Array = e.layout.get(k, PackedInt32Array())
 				g += ":%d" % (v[i] if i < v.size() else 0)
+			if (e.layout.get("instance_laid", {}) as Dictionary).has(i):
+				g += ":%d" % hash(LaidValues.drawn(e.layout.instance_laid[i]))
 			if not groups.has(g):
 				groups[g] = {"key": e.key, "holder": e.holder, "layout": e.layout, "i": i, "all": []}
 				out.append(groups[g])

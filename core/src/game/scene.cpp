@@ -478,6 +478,7 @@ bool light_from_instance(const Value *t, SceneLight &l) {
 	l.dance = number(t->find("flDanceRadius"), 0);
 	l.width = l.type == 3 ? first_float(st->find("pathWidth"), 0) : 0;
 	if (auto h = t->find("unk_56127ed")) l.hours = int(h->as_int(0));
+	if (auto g = t->find("eLightGroup")) l.group = int(g->as_int(0));
 	l.intensities.clear(), l.colors.clear(), l.radii.clear();
 	if (auto p = st->find("pathRadius"))
 		if (auto n = p->find("ptArrayNodes"); n && n->is_array()) {
@@ -580,6 +581,55 @@ std::shared_ptr<const PrefabChanges> prefab_changes(const Value &marker) {
 							(*out)[prefab][int32_t(t->find("nID")->as_int(-1))] = *t;
 						}
 				}
+	return out;
+}
+
+// W3x. The values of a list ptRunTimeMaterialValues, added to `out`; one of a name that is there already stays.
+static void laid_values(const Value *list, std::shared_ptr<LaidValues> &out) {
+	if (!list || !list->is_array()) return;
+	for (auto &rt : list->items)
+		for (bool vector : {false, true}) {
+			auto vs = rt.find(vector ? "arMaterialVectorValues" : "arMaterialScalarValues");
+			auto gs = rt.find(vector ? "arMaterialVectorGraphs" : "arMaterialScalarGraphs");
+			if (!vs || !vs->is_array()) continue;
+			for (auto &e : vs->items) {
+				auto tv = e.find("tValue");
+				const int32_t id = tv ? sno_of(tv->find("snoMaterialValue")) : -1;
+				if (id <= 0) continue;
+				LaidValue x;
+				x.vector = vector;
+				auto take = [&](const Value *v, std::array<float, 4> &to) {
+					if (v && vector && v->is_array())
+						for (size_t k = 0; k < 4 && k < v->items.size(); ++k) to[k] = float(v->items[k].num);
+					else if (v && !vector && v->kind == Value::Kind::Number) to[0] = float(v->num);
+				};
+				take(tv->find("value"), x.value);
+				if (auto g = tv->find("eLightGroup")) x.group = int(g->as_int(0));
+				const int64_t n = tv->find("nPathValGraphIndex") ? tv->find("nPathValGraphIndex")->as_int(-1) : -1;
+				if (n >= 0 && gs && gs->is_array() && size_t(n) < gs->items.size())
+					if (auto path = gs->items[size_t(n)].find("pathValGraph")) {
+						if (auto h = path->find("tHeader"))
+							if (auto f = first_of(h->find("arInterpScalar")))
+								if (auto k = f->find("nScalarFunction")) x.by_day = k->as_int(0) == 8;
+						if (auto ns = path->find("ptArrayNodes"); ns && ns->is_array())
+							for (auto &k : ns->items) {
+								std::array<float, 4> c{0, 0, 0, 0};
+								take(k.find("tValueMin"), c);
+								x.keys.push_back({k.find("tTime") ? float(k.find("tTime")->num) : 0.0f, c});
+							}
+					}
+				if (!out) out = std::make_shared<LaidValues>();
+				out->emplace(id, std::move(x));
+			}
+		}
+}
+
+// What is laid on a thing of a prefab by its own marker and by the prefab's. HYPOTHESIS: of one name its own stays, as with the
+// looks (W2b).
+static std::shared_ptr<const LaidValues> join_laid(const std::shared_ptr<const LaidValues> &own, const std::shared_ptr<const LaidValues> &outer) {
+	if (!own || !outer) return own ? own : outer;
+	auto out = std::make_shared<LaidValues>(*own);
+	out->insert(outer->begin(), outer->end());
 	return out;
 }
 
@@ -786,6 +836,13 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 				}
 			if (auto pd = m.find("tPrefabData"))   // W2b
 				if (auto l = pd->find("szLookOverride")) x.look_over = named_look(uint32_t(l->as_int()));
+			{   // W3x
+				std::shared_ptr<LaidValues> laid;
+				if (auto base = m.find("ptBase"); base && base->is_array())
+					for (auto &b : base->items) laid_values(b.find("ptRunTimeMaterialValues"), laid);
+				if (auto pd = m.find("tPrefabData")) laid_values(pd->find("ptRunTimeMaterialValues"), laid);
+				x.laid = laid;
+			}
 			if (auto base = m.find("ptBase"); base && base->is_array() && !base->items.empty())
 				if (auto gt = base->items[0].find("eGizmoType")) x.gizmo = int(gt->as_int(-1));
 			if (auto base = m.find("ptBase"); base && base->is_array() && !base->items.empty())
@@ -1012,7 +1069,8 @@ const std::unordered_set<std::string> LAYOUT_FIELDS = {
 	"nXOffset", "pathColor", "pathFalloff", "pathFalloffBias", "pathHotspot", "pathIntensity",
 	"flDanceRadius", "pathWidth", "szLookOverride", "tDanceDelay", "tScaleRange", "tFlickerAmount", "tFlickerDelay",
 	"pathLightFalloffExponent", "pathRadius", "nSystemDuration", "tHeader", "tLoopPointStart", "tLoopPointEnd", "tTime", "ptAppearanceLooks", "arLookVariantMap", "dwLookVariant", "arLookVariantOverrides", "tBaseLook", "tOverrideLook", "dwLookHash",
-	"arDecalLookVariantMap", "snoMaterialOverride", "ptArrayNodes", "ptBase", "ptChunks", "ptCollData",
+	"arDecalLookVariantMap", "snoMaterialOverride", "ptRunTimeMaterialValues", "arMaterialScalarValues", "arMaterialVectorValues", "arMaterialScalarGraphs", "arMaterialVectorGraphs",
+	"tValue", "snoMaterialValue", "value", "nPathValGraphIndex", "eLightGroup", "pathValGraph", "arInterpScalar", "nScalarFunction", "ptArrayNodes", "ptBase", "ptChunks", "ptCollData",
 	"ptEffects", "ptGizmoData", "ptInstanceGroups", "ptInstances", "ptLightInstanceData", "ptMergedMsgTriggeredEvents", "ptMonsterActorData",
 	"ptMonsterData", "ptNPCData", "tGeneratedLooks", "ptMsgTriggeredEvents", "ptSceneChunks", "ptServerData", "ptTriggerEvent", "q", "snoAppearance",
 	"snoBaseMaterial", "snoCampaignEnableCondition", "snoDebugMarkerSet", "snoEffectGroup", "snoLayerMarkerset",
@@ -1430,7 +1488,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 			if (m.group == EFFECT_GROUP_GROUP || m.group == PARTICLE_GROUP) {
 				if (m.group == PARTICLE_GROUP) {
 					SceneParticle p;
-					p.particle = m.sno, p.position = g.p, p.rotation = g.q, p.scale = g.s[0], p.condition = mcond;
+					p.particle = m.sno, p.position = g.p, p.rotation = g.q, p.scale = g.s[0], p.condition = mcond, p.laid = m.laid;
 					s.particles.push_back(p);
 					continue;
 				}
@@ -1453,7 +1511,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 					if (part.particle > 0) {
 						SceneParticle x;
 						x.particle = part.particle, x.effect_group = m.sno, x.position = p, x.rotation = q, x.scale = sc[0];
-						x.condition = mcond;
+						x.condition = mcond, x.laid = m.laid;
 						s.particles.push_back(x);
 					} else if (part.crowd > 0) {
 						SceneCrowd x;
@@ -1649,7 +1707,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				// the actor's prefab: a marker set placed where the actor stands (its drift, barrels, table)
 				if (auto pre = actor_prefab.find(m.sno); pre != actor_prefab.end() && depth < 4) {
 					SceneMarker pm;
-					pm.group = MARKER_SET_GROUP, pm.sno = pre->second, pm.layer = m.layer, pm.condition = cond, pm.changes = m.changes, pm.changed = m.changed, pm.solid = m.solid, pm.look_over = m.look_over;
+					pm.group = MARKER_SET_GROUP, pm.sno = pre->second, pm.layer = m.layer, pm.condition = cond, pm.changes = m.changes, pm.changed = m.changed, pm.solid = m.solid, pm.look_over = m.look_over, pm.laid = m.laid;
 					if (auto c = actor_core.find(m.sno); c != actor_core.end()) pm.without = c->second.id, pm.id = m.id;
 					expand({pm}, g, depth + 1);
 				}
@@ -1670,7 +1728,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 					x.look = m.look;
 					if (x.look == 0 || x.look == 0xffffffffu)
 						if (auto l = actor_look.find(m.sno); l != actor_look.end() && l->second != 0xffffffffu) x.look = l->second;
-					x.look_over = m.look_over;
+					x.look_over = m.look_over, x.laid = m.laid;
 					if (auto v = actor_variant.find(m.sno); v != actor_variant.end()) x.variant = v->second;
 					if (!(m.changed && baked_there(x))) {
 						s.instances.push_back(x);
@@ -1707,6 +1765,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 					SceneInstance y = x;
 					y.layer = m.layer, y.condition = condition_and(y.condition, mcond), y.solid = m.solid;
 					if (y.look_over == 0) y.look_over = m.look_over;
+					y.laid = join_laid(y.laid, m.laid);
 					g.apply(y.position, y.rotation, y.scale);
 					if (!(m.changed && baked_there(y))) s.instances.push_back(y);
 				}
@@ -1742,7 +1801,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 						sub.markers.back().layer = m.layer;
 						++s.laid;
 					}
-				for (auto &x : sub.markers) x.set_condition = condition_and(x.set_condition, mcond), x.changed = x.changed || m.changed, x.solid = x.solid || m.solid, x.look_over = x.look_over ? x.look_over : m.look_over;
+				for (auto &x : sub.markers) x.set_condition = condition_and(x.set_condition, mcond), x.changed = x.changed || m.changed, x.solid = x.solid || m.solid, x.look_over = x.look_over ? x.look_over : m.look_over, x.laid = join_laid(x.laid, m.laid);
 				expand(sub.markers, g, depth + 1);
 			}
 		}

@@ -37,6 +37,17 @@ struct ScenePerson {
 	std::vector<int32_t> dyes;
 	int hair = -1, skin = -1;
 };
+// W3x. ptRunTimeMaterialValues of a marker (of an actor, an effect, a decal) or of its tPrefabData: what its things' materials
+// take in place of their own value of that name. By MaterialValue SNO (group 81, whose records are names and hold nothing).
+struct LaidValue {
+	bool vector = false;
+	std::array<float, 4> value{0, 0, 0, 0};
+	int group = 0;                        // eLightGroup: 0 none, 1 to 4: of the weather's lightGroup (W7i)
+	std::vector<std::pair<float, std::array<float, 4>>> keys;   // its curve (nPathValGraphIndex): time 0-1, tValueMin
+	bool by_day = false;                  // HYPOTHESIS: nScalarFunction 8 of the curve: the time is the day's
+};
+using LaidValues = std::map<int32_t, LaidValue>;
+
 struct SceneInstance {
 	int32_t appearance = -1;
 	uint32_t look = 0;                    // szLookName (a look hash), 0 for the default
@@ -44,6 +55,7 @@ struct SceneInstance {
 	// appearance knows one of that name, whatever its own says. 0: none.
 	int variant = 0;                      // A7c: its actor's eVariantType
 	uint32_t look_over = 0;
+	std::shared_ptr<const LaidValues> laid;   // W3x, null: none
 	int look_index = 0;                   // W2a: its index in the appearance's ptAppearanceLooks, or 0
 	std::array<float, 3> position{};
 	std::array<float, 4> rotation{0, 0, 0, 1};  // x, y, z, w
@@ -98,6 +110,7 @@ struct SceneMarker {
 	int32_t without = -1;                 // of a marker set: the nID of its marker that is not placed (W3f: the foe is that one)
 	uint32_t look = 0;                    // ptBase[].szLookName of an actor's marker (a look hash), 0 or all ones: none named
 	uint32_t look_over = 0;               // W2b: as SceneInstance.look_over, for all it puts down
+	std::shared_ptr<const LaidValues> laid;   // W3x: of the marker and of its tPrefabData, for all it puts down
 	int traversal = -1;                   // W6v: ptTraversalInstanceData[0].eTraversalType of a marker of eGizmoType 30, else -1
 	std::vector<int32_t> links;           // W6v: ptMarkerLinks[].nMarkerID of such a marker and of a monster's
 	bool monster = false;                 // it has ptMonsterActorData
@@ -219,6 +232,7 @@ struct SceneLight {
 	std::vector<std::array<float, 2>> radii;   // W7h: pathRadius where it changes, as `intensities`
 	bool by_definition = false;            // W7h: fUseLightSNOData: what the marker says of the light gives way to its definition
 	bool of_thing = false;                 // W7h: brought by a placed actor's own record, not placed itself
+	int group = 0;                         // W7i: eLightGroup, 1 to 4: what the weather says of that group is laid over it
 	float width = 0;                       // pathWidth of a capsule (type 3), m: how long it is
 };
 
@@ -226,6 +240,7 @@ struct SceneLight {
 // group marker (group 14) whose effect items add it (TriggerEventAddObject).
 struct SceneParticle {
 	int32_t particle = -1;                 // ParticleDefinition (group 27)
+	std::shared_ptr<const LaidValues> laid;   // W3x
 	int32_t effect_group = -1;             // the effect group it came from, or -1
 	int32_t condition = -1;                // as SceneInstance.condition
 	std::array<float, 3> position{};

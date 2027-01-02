@@ -150,7 +150,7 @@ The glTF export builds the bone nodes from `transformParentRel`, and the inverse
 
 - **Shader:** `snoShaderMap`, a SNO whose name says what the shader is.
 - **Textures:** `ptMatTexList`, each texture in a slot (A6).
-- **Values:** `ptRunTimeMaterialValues[].arMaterialScalarValues` and `arMaterialVectorValues`. Each entry is `{snoMaterialValue, value}`. The SNO names the value (e.g. "Hair Root Color"); the value is a float or an RGBA vector.
+- **Values:** `ptRunTimeMaterialValues[].arMaterialScalarValues` and `arMaterialVectorValues`. Each entry is `{snoMaterialValue, value}`. The SNO names the value (e.g. "Hair Root Color"); the value is a float or an RGBA vector. Markers lay others over them (docs/09 W3x), and films by keys (docs/10).
 
 Measured with `swprobe <game> materials <defs>` over all of group 57: 104,630 materials, 0 failed, and 656 unreadable (encrypted, content not yet released).
 
@@ -182,7 +182,7 @@ Not used:
 | --- | --- | --- |
 | `snoMaterialValueSetOverride` | 15,280 | the set it names is empty and its type has no fields |
 | `unk_a08119e`, `unk_6d58226` | nearly all | they go in pairs, 0.01 with 1 and 0.2 with 0: older and newer defaults of a tool; no meaning found |
-| `tFxAnimatedInfluences` | 5,432 | how far a wave of the shader moves a hero's cloth; the shader is compiled |
+| `tFxAnimatedInfluences` | 5,432 | `eIndices`: for each of eight places a number 0 to 3 (most often 3, 3, 3, 2, 2, 1, 1, 0); 5,159 are of the heroes' shaders (`hero_opaque...`). What the places are and what reads the numbers no record says: no value of a material is named for them; compiled shaders |
 | `flStiffness`, `flGravityMagnitude`, `unk_5b1ce37` | the "..._fur_mat" ones | the swing of fur; we draw no layers of fur |
 | random beginnings of a picture, `ePinTranslation`, `eOrderOperation` | few | one material is shared by all who wear it; the order is not known |
 | `unk_245935` | 392 | 1 on vertex animations; not known |
@@ -406,9 +406,9 @@ Over 60 real models at a run of 6 m/s with a turn, old and new: jitter .084 and 
 
 Not used: `eSolverOverride`, `eBendModel`, `fFlatten`, `flImpulseCap`, `flImpulseFactor` (the same in all), `dwFlags` and the eight `unk_...`, whose meaning is not known; `snoAmbientSound` is empty in every record. Check: `check_cloth_terms.gd`.
 
-**A10f. What else an appearance says.** `tFoliageSettings`: the rush of trees (`snoAmbientSound`, 426) and the rustle of a bush one walks into (`snoSoundDisturbed`, 474), `viewer/foliage_sound.gd`. HYPOTHESIS: one rush for each kind of tree, from the nearest; a bush is as wide as `flRadiusRatio` of its `wsBounds`. OURS: two kinds at once (`sound.foliage_kinds`). Cost: a tenth of a millisecond four times a second; a chunk's settings are read once, 0.2 to 0.5 s on the worker, and kept on the disk. About one loop in eight does not play: its sound names no bank of media. Check: `check_foliage_sound.gd`. `arLookVariantMap`, `dwLookVariant`: docs/09 W2d.
+**A10f. What else an appearance says.** `tFoliageSettings`: the rush of trees (`snoAmbientSound`, 426) and the rustle of a bush one walks into (`snoSoundDisturbed`, 474), `viewer/foliage_sound.gd`. HYPOTHESIS: one rush for each kind of tree, from the nearest; a bush is as wide as `flRadiusRatio` of its `wsBounds`. OURS: two kinds at once (`sound.foliage_kinds`). `snoSoundImpact` (450, all one sound): HYPOTHESIS: the hero's blow on the nearest plant before him, as it lands; OURS: half a metre of trunk, no blow from afar (`sound.foliage_struck`). `flMinimumImpactThreshold` (5 in nearly all) is not used: in what measure it is given is not told. Cost: a tenth of a millisecond four times a second; a chunk's settings are read once, 0.2 to 0.5 s on the worker, and kept on the disk. About one loop in eight does not play: its sound names no bank of media. Check: `check_foliage_sound.gd`. `arLookVariantMap`, `dwLookVariant`: docs/09 W2d.
 
-Not used: `flLODDistanceMultiplier` (10,302; the world has no levels by distance to stretch); `ptSpeedTreeWind` (2,360) and the plants' bending (`flExplosionFactor`, `flMaxOffsetFactor`, `flDampingRatio`, `flFrequency`; some 240): they need a shader of ours on the world's plants; `snoFusedPrefab` (501: which prefab the model was made of); `snoSoundImpact` (450: a blow on a tree, and ours do not fall on trees); `arBaseAppearanceTextureOverrides` (35: masks of fur); `flDeformationScale` (4).
+Not used: `flLODDistanceMultiplier` (10,302; the world has no levels by distance to stretch); `ptSpeedTreeWind` (2,360) and the plants' bending (`flExplosionFactor`, `flMaxOffsetFactor`, `flDampingRatio`, `flFrequency`; some 240): they need a shader of ours on the world's plants; `snoFusedPrefab` (501: which prefab the model was made of); `arBaseAppearanceTextureOverrides` (35: masks of fur); `flDeformationScale` (4).
 
 ## A11. Hardpoints
 
