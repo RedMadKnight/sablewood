@@ -42,7 +42,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Loot: things and gold on the ground, beams, names, pick-up | works | |
 | Items: affixes, aspects, gems, runes, sets, paragon board, glyphs | partly | |
 | Vendors, crafters, the chest | works | the occultist's codex in the game's five sections, by `AffixDefinition.eCategory` (`viewer/codex_sections.gd`); not its filters and search |
-| The hero's statistics: 217 of the game's 306 rows, with the numbers the fight uses | partly | the rows of summoned ones' life and armour and of the druid's forms (the fight counts them), the sizes of areas; the tab of materials; not yet seen in a window |
+| The hero's statistics: 243 of the game's 306 rows, with the numbers the fight uses | partly | the sizes of areas; the tab of materials; not yet seen in a window |
 | What things do in a fight: lucky hits, thorns, healing received, life on hits and kills, what summoned ones add, the speed of boots | partly | Berserking's cast speed, lines that change what a form gives, the life bar over a summoned one; the druid is not seen in his form; not yet seen in a window |
 | The map of the world: the land's pictures, discovered areas, roads, names, marks (waypoints, dungeons, strongholds, altars, running events, services he has seen), the quest's places and regions, a pin with the way to it, travel by waypoints, the title with the land and its renown, the legend, the marks' filter, the map of a dungeon's floor | partly | events that do not run |
 | Tempering, masterworking, the Horadric Cube | partly | 49 of the cube's 1,136 results are unknown |

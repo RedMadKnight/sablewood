@@ -62,11 +62,20 @@ const COUNTED := ["Level", "Armor", "Armor_Bonus", "Armor_Percent", "Armor_Total
 	"No_Damage_Taken_Flat_Hitpoints_Regen_Per_Second_Unscaled_By_Player_Health", "Movement_Bonus_On_Elite_Kill", "Movement_Bonus_On_Elite_Kill_Duration",
 	"Combat_Effect_Chance_Bonus", "Combat_Effect_Chance_Bonus_Barrier_Active", "Proc_Resource_On_Hit_Percent_All_Primary", "On_Hit_Vulnerable_Proc_Chance",
 	"On_Hit_CC_Proc_Chance", "On_Crit_CC_Proc_Chance", "On_Hit_Execute_Low_Health_Non_Elite_Chance", "Pet_Damage_Bonus_Percent", "Pet_Attack_Speed_Bonus_Percent",
-	"NecroArmy_Damage_Bonus_With_Active_Pet_Type", "NecroArmy_Armor_Percent_Bonus_With_Active_Pet_Type"]
+	"NecroArmy_Damage_Bonus_With_Active_Pet_Type", "NecroArmy_Armor_Percent_Bonus_With_Active_Pet_Type", "Pet_Health_Bonus_Percent", "Pet_Armor_Bonus_Percent",
+	"Pet_Damage_Reduction_Percent", "NecroArmy_Pet_Type_Health_Bonus_Pct", "NecroArmy_Pet_Type_Armor_Bonus_Pct", "NecroArmy_Pet_Type_Inherit_Thorns_Bonus_Pct",
+	"NecroArmy_All_Pet_Types_Inherit_Thorns_Bonus_Pct",
+	# hero_states.gd
+	"Werebear_Armor_Percent", "Werewolf_Armor_Percent", "Damage_Percent_Bonus_While_Shapeshifted", "Damage_Percent_Bonus_Per_Shapeshift_Form",
+	"Multiplicative_Damage_Percent_Bonus_Per_Shapeshift_Form", "Damage_Percent_Bonus_While_Affected_By_Power", "Damage_Percent_Bonus_To_Targets_Affected_By_Skill_Tag",
+	"Damage_Percent_Reduction_From_Targets_With_Skill_Tag", "Attack_Speed_Bonus_On_Dodge", "Attack_Speed_Bonus_On_Dodge_Duration", "Damage_Bonus_Percent_On_Dodge",
+	"Damage_Bonus_Percent_On_Dodge_Duration",
+	# skill_zones.gd, stats.gd
+	"Trap_Arm_Time_Reduction_Seconds", "Power_Duration_Bonus_Pct"]
 # What the fight reckons by another way than by the attribute's name: _more.
 const MORE := ["Strength_Core", "Intelligence_Core", "Willpower_Core", "Dexterity_Core", "Hitpoints_Max_Total", "Block_Damage_Percent_Total",
 	"Effective_Weapon_Damage_Min", "Effective_Weapon_Damage_Delta", "Weapon_Speed_Percent_Bonus", "Movement_Scalar_Total", "Movement_Scalar_Subtotal", "Movement_Scalar_Cap", "Hitpoints_Cur",
-	"Potion_Max_Doses_Total", "Potion_Max_Doses_Base", "Potion_Max_Doses_Bonus"]
+	"Potion_Max_Doses_Total", "Potion_Max_Doses_Base", "Potion_Max_Doses_Bonus", "Thorns_Flat"]
 # Which weapons the functions of a class with an arsenal ask for (inventory.gd BODY_SLOTS). HYPOTHESIS: the pair's numbers are added, by the
 # text of the row of a plain weapon ("for a one-handed weapon the sum of its basic attacks").
 const ARSENAL := {"2HRangedWeapon": ["two_hand_ranged"], "2HBludgeonWeapon": ["two_hand_blunt"], "2HSlashingWeapon": ["two_hand_slash"],
@@ -311,6 +320,7 @@ func _more(name: String) -> float:
 		"Movement_Scalar_Subtotal": return HeroEffects.pace(stats, stats._told_gives("move", {}, {}, 0), 1.0, INF)
 		"Movement_Scalar_Cap": return Rules.num("hero.speed_most", 2.0)
 		"Hitpoints_Cur": return stats.hero_life(inventory.level)
+		"Thorns_Flat": return HeroEffects.thorns_of(stats, inventory.level)      # (the rows add Thorns_Flat_Unscaled... to it: in this sum)
 		"Potion_Max_Doses_Total": return float(inventory.potions_max)
 		"Potion_Max_Doses_Base": return float(inventory.POTIONS_START)
 		"Potion_Max_Doses_Bonus": return float(inventory.potions_max - inventory.POTIONS_START)
