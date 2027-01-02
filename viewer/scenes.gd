@@ -7104,6 +7104,14 @@ func spawn_groups(sets: Array, groups: Array, done := Callable(), waves := false
 				_spawners_of(fight, int(s[0]), s[1], groups, found, records, 0)
 			if not found.is_empty():
 				return found
+		# HYPOTHESIS: a group that none of those put out belongs to, and the spawners themselves do (0x7ab378d1 of 2401841 phase 412: the
+		# five round the hero in set 2379148): it falls when those they put out have fallen
+		for turn in sets:
+			var found := []
+			for s in (turn.call() if turn is Callable else turn):
+				_spawners_of(fight, int(s[0]), s[1], groups, found, records, 0, {}, true)
+			if not found.is_empty():
+				return found
 		return [],
 		func(found):
 			print("scenes: %d spawners of the groups %s%s" % [(found as Array).size(), str(groups), ", in waves" if waves else ""])
@@ -7181,7 +7189,7 @@ static func _in_range(r, whole := false) -> float:
 
 
 # Worker: the spawners of marker set `ms` standing at `at`, and of the prefabs in it, that put out one of `groups` ([]: all).
-func _spawners_of(fight, ms: int, at: Transform3D, groups: Array, out: Array, records: Dictionary, depth: int, custom := {}) -> void:
+func _spawners_of(fight, ms: int, at: Transform3D, groups: Array, out: Array, records: Dictionary, depth: int, custom := {}, by_own := false) -> void:
 	if ms <= 0 or depth > Rules.whole("world.prefab_depth", 4):
 		return
 	if not records.has(ms):
@@ -7205,10 +7213,12 @@ func _spawners_of(fight, ms: int, at: Transform3D, groups: Array, out: Array, re
 		where[int(m.get("nID", -1))] = here
 		if m.get("snoname") is Dictionary and int(m.snoname.get("group", -1)) == 24:
 			_spawners_of(fight, int(m.snoname.get("sno", -1)), here, groups, out, records, depth + 1,
-				Gates.customized(m.ptBase[0], custom) if m.get("ptBase") is Array and not (m.ptBase as Array).is_empty() and m.ptBase[0] is Dictionary else custom)
+				Gates.customized(m.ptBase[0], custom) if m.get("ptBase") is Array and not (m.ptBase as Array).is_empty() and m.ptBase[0] is Dictionary else custom, by_own)
 	for sp in known[1]:
 		# (those of this prefab alone: by their name, and by their name in this set, side_quests.gd scoped)
 		var of: Array = sp.spawn_groups + sp.scoped_groups + (sp.scoped_groups as Array).map(func(g): return "%s@%d" % [g, ms])
+		if by_own:
+			of += sp.get("groups", [])
 		if not groups.is_empty() and not groups.any(func(g): return g in of):
 			continue
 		var e: Dictionary = (sp as Dictionary).duplicate()

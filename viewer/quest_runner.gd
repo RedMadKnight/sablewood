@@ -2436,6 +2436,9 @@ func _stand_in_messages(uid: int) -> void:
 			if not auto and _foe_waits(uid, cs):
 				_message_waits = true
 				continue
+			if not auto and tells_he_left(uid, cs, world):
+				_message_waits = true
+				continue
 			if not auto and _life_waits(uid):
 				if _life_said != uid:
 					_life_said = uid
@@ -3594,22 +3597,31 @@ func _goes_on_in(uid: int) -> int:
 
 
 ## The ways into other worlds read as the hero walks: a phase that waits for a world entered (event 49) leads to the
-## one of that world.
+## one of that world. Of several the nearest (the list is as the chunks were read: the eye he had just come out of stood beside him,
+## and 2401841 phase 424 led him to another 3 km away); one half as far that is read later takes its place.
+var _way_shown := [-1, Vector3.INF]      # [phase, the way it leads to]
 func portals_known(ways: Array) -> void:
-	if not phases.has(current) or not (_target_kept or target == Vector3.INF or _target_aside):
+	if not phases.has(current):
+		return
+	var by_way: bool = _way_shown[0] == current and target == _way_shown[1]
+	if not (_target_kept or target == Vector3.INF or _target_aside or by_way):
 		return
 	var w := world_ahead()
 	if w <= 0:
 		return
-	for p in ways:
-		if int(p.world) == w:
+	var here: Vector3 = hero.position if hero != null and is_instance_valid(hero) else Vector3.ZERO
+	var its := ways.filter(func(x): return int(x.world) == w)
+	its.sort_custom(func(x, y): return here.distance_squared_to(x.position) < here.distance_squared_to(y.position))
+	for p in its.slice(0, 1):
+		if not by_way or here.distance_to(p.position) < here.distance_to(target) * 0.5:
+			_way_shown = [current, p.position]
 			_target_kept = false
 			_target_aside = false
 			target_key = ""
 			target = p.position
 			if tile_areas == null:      # it lies in the world that stands, maybe in a chunk not read yet: hero.gd takes the far way
 				target_world = world
-			print("quest: the way into world %d the phase waits for lies at %s" % [w, target.snapped(Vector3.ONE * 0.1)])
+			print("quest: the way into world %d the phase waits for lies at %s (of %d, %s:%s)" % [w, target.snapped(Vector3.ONE * 0.1), its.size(), str(p.get("set", "?")), str(p.get("id", "?"))])
 			return
 
 
@@ -4308,6 +4320,18 @@ func life_before_message(phase: Dictionary, cb: Dictionary) -> bool:
 
 
 var _life_said := -1
+# Whether the message of set `cs` of phase `uid` says that he left world `w`: it leads to a phase out of which only his entering `w` (49) leads,
+# and back to this one (2401841 phase 412 -> 424 "..._PlayerLeftDungeon" -> 412). OURS: it comes once he is elsewhere.
+func tells_he_left(uid: int, cs: Dictionary, w: int) -> bool:
+	var links: Array = cs.get("ptLink", [])
+	return not links.is_empty() and links.all(func(l):
+		var sets: Array = phases.get(int(l.get("dwDestinationPhaseUID", -1)), {}).get("arCallbackSets", []).filter(func(s): return not (s.get("ptLink", []) as Array).is_empty())
+		return not sets.is_empty() and sets.all(func(s):
+			return (s.ptLink as Array).all(func(b): return int(b.get("dwDestinationPhaseUID", -1)) == uid) and not (s.get("arCallbacks", []) as Array).is_empty() \
+				and (s.arCallbacks as Array).all(func(cb): return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 49 \
+					and (cb.tScriptMessageMap.get("arEventFilters", []) as Array).any(func(f): return (f.get("pMessageFilter", []) as Array).any(func(pf): return pf is Dictionary and _sno(pf.get("snoWorld")) == w)))))
+
+
 const LIFE_STANDS := 60.0      # OURS: s the message waits for one who does not stand there at all
 func _life_waits(uid: int) -> bool:
 	for cs in phases[uid].get("arCallbackSets", []):
