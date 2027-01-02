@@ -19,6 +19,7 @@ var _root: Control
 var _left: VBoxContainer
 var _right: VBoxContainer
 var _open_chapter := 0
+var _made := []                  # make_window's, until the window is built of it
 
 
 func setup(p_storage, p_ui, p_tutorials) -> void:
@@ -50,13 +51,40 @@ func close() -> void:
 	visible = false
 
 
+## The window read and made out of the tree: seconds, so player_progress.gd asks the worker for it. [] when it stands already.
+func make_window() -> Array:
+	if _root != null:
+		return []
+	var d := UiDialog.new(storage, ui)
+	d.linked = true
+	d.templates_by_hash = true
+	d.grows = true
+	# a tutorial is as wide as its list and as high as its words (HYPOTHESIS: bEncloseChildren stands beside a size of 1200 by 300, the
+	# list is 920 wide, and words and pictures go on below 300)
+	d.patch = {"ListItem_Entry": {"eHorizontalAnchoring": 3.0, "nHeight": 0.0}}
+	var all := d.build(DIALOG)
+	for t in ["Main_Category_TreeFolder", "Secondary_Category", "ListItem_Entry", "Image_Text_Stack"]:      # (their pictures are read now)
+		var one := d.instance_template(t)
+		if one != null:
+			one.free()
+	return [d, all]
+
+
+func take_window(made: Array) -> void:
+	if _root == null and _made.is_empty():
+		_made = made
+	else:
+		made[1].free()
+
+
 func _build() -> bool:
 	if _root != null:
 		return true
-	_dlg = UiDialog.new(storage, ui)
-	_dlg.linked = true
-	_dlg.templates_by_hash = true
-	_root = _dlg.build(DIALOG)
+	if _made.is_empty():
+		_made = make_window()
+	_dlg = _made[0]
+	_root = _made[1]
+	_dlg.wire_sounds()
 	add_child(_root)
 	if _dlg.main == null:
 		return false

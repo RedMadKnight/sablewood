@@ -93,6 +93,13 @@ var patch := {}                  # control name -> {field: number}: our own layo
 #                                 images, their text colours (rgbaForeground*), a radio button's
 #                                 "Selected" states as the pressed look of a toggle
 var linked := false
+## With `linked`: a stack, and a control that encloses its children (bEncloseChildren), is at least as large as they are, though
+## its record has a size (HYPOTHESIS: the regions' window, Overlay_Stack: nWidth 1000, holds rows of 1640, 1610 and 1638, and its
+## frame goes round them). Asked for by the window: in others nobody has looked at it.
+var grows := false
+## Controls that are a point for their children to stand round, of no size themselves (the wheel's Wheel_Inputs: the record gives
+## it none, and its eight places tell their distance from one middle).
+var points := {}
 var _icons := {}                 # dialog id -> _raw_icons()
 var _unwired: Array = []        # [dialog id, name, control] made off the main thread
 var _others := {}                # dialog id -> ui.dialog() (the dialogs `linked` follows)
@@ -774,6 +781,8 @@ func build(id: int) -> Control:
 	var c := _make(dialog.root, {})
 	prof("controls made (build, all within)", prof_14)
 	main = c
+	if linked:
+		c.visible = true      # the record has many dialogs' roots off at rest (bActive 0): the game turns one on as it opens its screen
 	root.add_child(c)
 	var prof_15 := Time.get_ticks_usec()
 	_place(c, dialog.root, DESIGN)
@@ -1391,6 +1400,12 @@ func _num(style: Dictionary, k: String, def := 0.0) -> float:
 # Places `c` in a parent of size `area`; returns the size it took. Stack panels place children
 # along their axis.
 func _place(c: Control, ctl: Dictionary, area: Vector2, origin := Vector2.ZERO) -> Vector2:
+	if grows and not _placing:
+		_placing = true
+		_sized.clear()
+		var at := _place(c, ctl, area, origin)
+		_placing = false
+		return at
 	var s: Dictionary = c.get_meta("ui_style")
 	var ha := int(_num(s, "eHorizontalAnchoring"))
 	var va := int(_num(s, "eVerticalAnchoring"))
@@ -1399,10 +1414,21 @@ func _place(c: Control, ctl: Dictionary, area: Vector2, origin := Vector2.ZERO) 
 	if ha == 3: w = area.x - l - r
 	if va == 3: h = area.y - t - b
 	var content := Vector2.ZERO
+	if points.has(String(c.name)):
+		w = 0.01
+		h = 0.01
 	if w <= 0 or h <= 0:
 		content = _content_size(c, s, Vector2(w if w > 0 else area.x, h if h > 0 else area.y))
 	if w <= 0: w = content.x
 	if h <= 0: h = content.y
+	if grows and _holds_all(c, s):
+		var all := _content_size(c, s, Vector2(w, h))
+		if ha != 3: w = maxf(w, all.x)
+		if va != 3: h = maxf(h, all.y)
+	elif grows and c is Label:
+		var all := _text_fit(c, s, Vector2(w, h), area if area.x > 0.0 else DESIGN)
+		if ha != 3: w = all.x
+		if va != 3: h = all.y
 	if linked:
 		if ha != 3 or va != 3:
 			var f := _fit(c, s, Vector2(w, h))
@@ -1678,6 +1704,38 @@ func _fit(k: Control, ks: Dictionary, size: Vector2) -> Vector2:
 	return size
 
 
+# Whether a control grows with its children (see `grows`).
+func _holds_all(c: Control, s: Dictionary) -> bool:
+	return not c is Label and (not c is Button and String(s.type) == "StackPanel" or _num(s, "bEncloseChildren") != 0)
+
+
+# A child's size by its record, or its content's where that is larger (see `grows`), no more than its most.
+func _grown(k: Control, ks: Dictionary, size: Vector2, room: Vector2) -> Vector2:
+	if grows and k is Label:
+		return _text_fit(k, ks, size, room)
+	if not grows or not _holds_all(k, ks):
+		return size
+	size = size.max(_content_size(k, ks, room))
+	if _num(ks, "nMaxWidth") > 0.0:
+		size.x = minf(size.x, _num(ks, "nMaxWidth"))
+	if _num(ks, "nMaxHeight") > 0.0:
+		size.y = minf(size.y, _num(ks, "nMaxHeight"))
+	return size
+
+
+# A text that fits itself to its words (eResizeToFit, read as a button's in _fit: 1 both ways, 2 the width, 3 the height), no wider
+# than its nMaxWidth and its room.
+func _text_fit(l: Label, s: Dictionary, size: Vector2, room: Vector2) -> Vector2:
+	var fit := int(_num(s, "eResizeToFit"))
+	if fit == 0:
+		return size
+	var most := size.x if fit == 3 else room.x
+	if fit != 3 and _num(s, "nMaxWidth") > 0.0:
+		most = minf(most, _num(s, "nMaxWidth")) if most > 0.0 else _num(s, "nMaxWidth")
+	var need := label_size(l, most)
+	return Vector2(size.x if fit == 3 else need.x, size.y if fit == 2 else need.y)
+
+
 # What a stack child's margins add to its extent along an axis. HYPOTHESIS: a near-anchored child's
 # negative far margin that would take back its whole extent is no margin: in 96 children it is
 # exactly minus the size (the clock over the minimap: nWidth 125, nRight -125), the place of the
@@ -1700,6 +1758,9 @@ func _own(ks: Dictionary, key: String, k: Control) -> float:
 		var f := _fit(k, ks, Vector2(_num(ks, "nWidth", -1), _num(ks, "nHeight", -1)))
 		v = f.x if key == "nWidth" else f.y
 	if v > 0:
+		if grows:
+			var g := _grown(k, ks, Vector2(v, v), DESIGN)
+			v = g.x if key == "nWidth" else g.y
 		return maxf(v, least)
 	var cs := _content_size(k, ks, DESIGN)
 	return maxf(cs.x if key == "nWidth" else cs.y, least)
@@ -1708,16 +1769,43 @@ func _own(ks: Dictionary, key: String, k: Control) -> float:
 # The size a control needs: text and buttons by their text, stack panels by their children,
 # others by their visible children's extents.
 func _content_size(c: Control, s: Dictionary, room: Vector2) -> Vector2:
+	if not _placing:
+		return _content_of(c, s, room)
+	var key := [c.get_instance_id(), room]
+	if not _sized.has(key):
+		_sized[key] = _content_of(c, s, room)
+	return _sized[key]
+
+
+# What of its parent's width a child across all of it has for its words (with `grows`: a line that wraps is two lines high).
+func _room_of(ks: Dictionary, room: Vector2) -> Vector2:
+	if not grows or room.x <= 0.0:
+		return room
+	var x := room.x
+	if int(_num(ks, "eHorizontalAnchoring")) == 3:
+		x = maxf(1.0, x - _num(ks, "nLeft") - _num(ks, "nRight"))
+	if _num(ks, "nMaxWidth") > 0.0:
+		x = minf(x, _num(ks, "nMaxWidth"))
+	return Vector2(x, room.y)
+
+
+# (With `grows` every level asks for the sizes of all below it, more than once: each is worked out once in a layout.)
+var _placing := false
+var _sized := {}
+func _content_of(c: Control, s: Dictionary, room: Vector2) -> Vector2:
 	if c is Label:
 		return label_size(c as Label, room.x)
+	var least := Vector2.ZERO
 	if c is Button:
-		return (c as Button).get_combined_minimum_size()
+		least = (c as Button).get_combined_minimum_size()
+		if not grows or _num(s, "bEncloseChildren") == 0:
+			return least
 	var kids: Array = []
 	for k in c.get_children():
 		if k is Control and k.has_meta("ui_style") and not k.has_meta("ui_piece") and k.visible:
 			kids.append(k)
 	if kids.is_empty():
-		return Vector2.ZERO
+		return least
 	if linked and String(s.type) == "WrapPanel":
 		return _wrap(c, s, kids, room.x, false)
 	if String(s.type) in ["StackPanel", "WrapPanel"]:
@@ -1726,13 +1814,15 @@ func _content_size(c: Control, s: Dictionary, room: Vector2) -> Vector2:
 		var total := Vector2.ZERO
 		for k: Control in kids:
 			var ks: Dictionary = k.get_meta("ui_style")
+			var own := _room_of(ks, room)
 			var kw := _num(ks, "nWidth", -1)
 			var kh := _num(ks, "nHeight", -1)
 			var cs := Vector2(kw, kh)
 			if kw <= 0 or kh <= 0:
-				var inner := _content_size(k, ks, Vector2(kw if kw > 0 else room.x, kh if kh > 0 else room.y))
+				var inner := _content_size(k, ks, Vector2(kw if kw > 0 else own.x, kh if kh > 0 else room.y))
 				if kw <= 0: cs.x = inner.x
 				if kh <= 0: cs.y = inner.y
+			cs = _grown(k, ks, cs, own)
 			if linked:
 				cs = _fit(k, ks, cs)
 				cs = cs.max(Vector2(_num(ks, "nMinWidth", 0), _num(ks, "nMinHeight", 0)))
@@ -1750,15 +1840,20 @@ func _content_size(c: Control, s: Dictionary, room: Vector2) -> Vector2:
 		total += Vector2(_num(s, "tMargins.flLeft") + _num(s, "tMargins.flRight"), _num(s, "tMargins.flTop") + _num(s, "tMargins.flBottom"))
 		return total.max(Vector2.ZERO)
 	# a window: the largest of its children (their n* size, else their own content)
-	var m := Vector2.ZERO
+	var m := least
 	for k: Control in kids:
 		var ks: Dictionary = k.get_meta("ui_style")
+		var own := _room_of(ks, room)
 		var kw := _num(ks, "nWidth", -1)
 		var kh := _num(ks, "nHeight", -1)
 		if kw <= 0 or kh <= 0:
-			var inner := _content_size(k, ks, Vector2(kw if kw > 0 else room.x, kh if kh > 0 else room.y))
+			var inner := _content_size(k, ks, Vector2(kw if kw > 0 else own.x, kh if kh > 0 else room.y))
 			if kw <= 0: kw = inner.x
 			if kh <= 0: kh = inner.y
+		if grows:
+			var g := _grown(k, ks, Vector2(kw, kh), own)
+			kw = g.x
+			kh = g.y
 		if linked:
 			var f := _fit(k, ks, Vector2(kw, kh))
 			kw = maxf(f.x, _num(ks, "nMinWidth", 0))
@@ -1790,6 +1885,8 @@ func _background_timed(c: Control, s: Dictionary) -> void:
 		var p := _tiled_piece(int(s.snos.snoTiledStyle))
 		if p != null:
 			p.modulate.a = alpha
+			if s.colors.has("rgbaTint"):
+				p.modulate = s.colors.rgbaTint * Color(1, 1, 1, alpha)
 			# a text's plate lies behind its text (a child is drawn over its parent otherwise)
 			p.show_behind_parent = c is Label
 			c.add_child(p)

@@ -2393,11 +2393,16 @@ static var DOLL_KINDS: int = Rules.whole("inventory.doll_kinds_per_frame", 1)
 func _on_doll_room(w: Node3D) -> void:
 	var weather: Dictionary = _doll_view.get("weather", {})
 	if not weather.is_empty():
+		var world_exposure: float = _room.lamps.exposure_now      # (the play's effects shine by it: the room's is not theirs)
 		WeatherScript.apply(_room, weather, _room_fogs)
+		_room.lamps.exposure_now = world_exposure
 	else:
 		_room.sun.visible = false
-	for l in w.find_children("*", "Light3D", true, false):
-		(l as Light3D).light_energy *= DOLL_LAMPS
+	# (the room's lamps are lit in the frames after this one, by their exposure: the rule's share is laid on that)
+	if DOLL_LAMPS != 1.0:
+		var world_exposure: float = _room.lamps.exposure_now
+		_room.lamps.set_weather(_room.lamps.exposure + log(maxf(DOLL_LAMPS, 0.001)) / log(2.0), -1.0)
+		_room.lamps.exposure_now = world_exposure
 	_room.viewport.scaling_3d_scale = 1.0    # ours: a small picture, at its whole size on every machine
 	if DOLL_KINDS > 0:
 		var kinds := {}

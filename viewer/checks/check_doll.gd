@@ -1,7 +1,7 @@
 extends SceneTree
 ## Check of the hero's model in the character panel: the game's own world of it (ui_inventory.gd _doll_room):
 ##   godot --path . --script res://viewer/checks/check_doll.gd -- <game dir> <definitions> <class sno[f],...> [picture folder]
-## Without a window: what the records give for each class. With one: the world is read, the model stands in it,
+## Without a window: what the records give for each class, its room's lamps and the hero's height in the picture. With one: the world is read, the model stands in it,
 ## a drag turns it, and a picture of each class is saved.
 var _fails := 0
 var _female := false                         # "<class sno>f": the class's woman
@@ -55,6 +55,8 @@ func _run() -> void:
 			"class %d: scene %d, spot %s, camera %s, fov %.1f, exposure %s, fog %s, read in %.1f ms" % [cls, d.get("scene", 0), d.get("spot"), d.get("camera"), d.get("fov", 0.0),
 			(d.get("weather", {}) as Dictionary).get("exposure"), (d.get("weather", {}) as Dictionary).get("fog_color"), (Time.get_ticks_usec() - t) / 1000.0])
 		await _talk(screen, ui)
+		if not windowed:
+			await _lit(cls, d)
 		if windowed:
 			await _shown(screen, Look, s, inv, cls, a[3] if a.size() > 3 else "")
 		screen.queue_free()
@@ -68,6 +70,31 @@ func _actor_of(s, cls: int) -> int:
 	var r = JSON.parse_string(s.record_json(cls))
 	var who := "snoActorFemale" if _female else "snoActorMale"
 	return int(r[who].sno) if r is Dictionary and r.get(who) is Dictionary else 0
+
+
+# The room alone, as the panel makes it: its lamps burn and the whole of the hero's height stands in the picture.
+func _lit(cls: int, d: Dictionary) -> void:
+	var room = load("res://viewer/scenes.tscn").instantiate()
+	room.backdrop = {"scene": int(d.scene), "camera": d.camera, "fov": float(d.fov)}
+	var stands := [false]
+	room.backdrop_ready.connect(func(_w): stands[0] = true, CONNECT_ONE_SHOT)
+	root.add_child(room)
+	var t := Time.get_ticks_msec()
+	while not stands[0] and Time.get_ticks_msec() - t < 60000:
+		await process_frame
+	if stands[0]:
+		load("res://viewer/weather.gd").apply(room, d.weather, {})
+		for i in 5:
+			await process_frame
+		var lamps: Array = room.lamps._all.map(func(l): return snappedf(l.node.light_energy, 0.01))
+		_say(lamps.size() > 0 and lamps.min() > 0.0, "class %d: its room's %d lamps burn: %s" % [cls, lamps.size(), str(lamps)])
+		var h: float = room.viewport.size.y
+		var foot: float = room._backdrop_cam.unproject_position(room.world.transform * (d.spot as Vector3)).y / h
+		var head: float = room._backdrop_cam.unproject_position(room.world.transform * ((d.spot as Vector3) + Vector3(0, 0, 1.9))).y / h
+		_say(head > 0.0 and foot < 1.02 and foot - head > 0.5, "class %d: he stands from %.2f to %.2f of the picture's height" % [cls, head, foot])
+	else:
+		_say(false, "class %d: its room stands" % cls)
+	room.queue_free()
 
 
 func _shown(screen, Look, s, inv, cls: int, folder: String) -> void:

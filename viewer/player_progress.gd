@@ -105,7 +105,7 @@ func setup(p_play) -> void:
 	layer.add_child(wheel)
 	wheel.setup(Game.storage, play.hud.ui, collections)
 	wheel.chosen.connect(play_emote)
-	wheel.asked.connect(func(place): profile.show_page("emote", place))
+	wheel.asked.connect(func(place): _ask_for(profile, func(): profile.show_page("emote", place)))
 	regions = UiRenown.new()
 	layer.add_child(regions)
 	regions.setup(Game.storage, play.hud.ui, renown)
@@ -324,7 +324,7 @@ func _hero_named() -> Dictionary:
 
 
 func _any_open() -> bool:
-	return [guide, screen, profile, wheel, regions, journal, world_map, mercenary_window].any(func(w): return w != null and w.is_open())
+	return _wanted != null or [guide, screen, profile, wheel, regions, journal, world_map, mercenary_window].any(func(w): return w != null and w.is_open())
 
 
 # ---- the collections ----
@@ -405,7 +405,12 @@ func _take_bag(bag) -> void:
 		b.pressed.connect(func():
 			if not collections.titles.is_empty():
 				bag.close()
-				profile.show_page("title"))
+				_ask_for(profile, func(): profile.show_page("title")))
+	bag.elsewhere["Mercenary"] = func():      # (its page there is the record's bare template: the window stands in its place from the first)
+		var was: bool = mercenary_window.is_open()
+		close_all()
+		if not was:
+			mercenary_window.open()
 
 
 func _process(dt: float) -> void:
@@ -660,14 +665,33 @@ func _quest_record(quest: int) -> Dictionary:
 	return rec
 
 
+# The window asked for and not yet open: the worker is at the world's reading nearly all the time (a key pressed then was lost before),
+# and a window's making takes seconds, so it is made there too.
+var _wanted = null
+func _ask_for(w, show := Callable()) -> void:
+	close_all()
+	var open: Callable = show if show.is_valid() else w.open
+	if not w.has_method("make_window"):      # (the map and the mercenaries wait for the worker themselves)
+		open.call()
+		return
+	_wanted = w
+	Game.run_soon(self, func(): return w.make_window() if _wanted == w else [], func(made):
+		if made is Array and not made.is_empty():
+			w.take_window(made)
+		if _wanted == w:
+			_wanted = null
+			open.call())
+
+
 func close_all() -> void:
+	_wanted = null
 	for w in [guide, screen, profile, wheel, regions, affix_list, journal, world_map, mercenary_window]:
 		if w != null:
 			w.close()
 
 
 func _unhandled_input(e: InputEvent) -> void:
-	if guide == null or not (e is InputEventKey) or not e.pressed or e.echo or Game.busy:
+	if guide == null or not (e is InputEventKey) or not e.pressed or e.echo:
 		return
 	for w in [[guide, "game_guide", ready_to_show], [screen, "achievements", counting],
 			[profile, "profile", not collections.titles.is_empty()], [wheel, "social_wheel", not collections.emotes.is_empty()],
@@ -675,10 +699,9 @@ func _unhandled_input(e: InputEvent) -> void:
 			[journal, "journal", play.side_play != null and play.runner != null and is_instance_valid(play.runner)],
 			[world_map, "world_map", ready_to_show], [mercenary_window, "mercenaries", mercenary_window.who != null and not mercenary_window.who.book.is_empty()]]:
 		if w[2] and MainTabs.key_matches(e, MainTabs.key_text(w[1])):
-			if w[0].is_open():
-				w[0].close()
-			else:
+			if w[0].is_open() or _wanted == w[0]:
 				close_all()
-				w[0].open()
+			else:
+				_ask_for(w[0])
 			get_viewport().set_input_as_handled()
 			return

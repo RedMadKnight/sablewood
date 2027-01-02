@@ -18,6 +18,7 @@ var ui
 var at := 0
 var _dlg: UiDialog
 var _root: Control
+var _made := []                  # make_window's, until the window is built of it
 var _box: Control
 var _kinds := {}                 # tile -> its kind
 var _icons := {}                 # tile -> the icon its record gives
@@ -52,18 +53,37 @@ func _at(n: String):
 	return _box.find_child(n, true, false)
 
 
+## The window read and made out of the tree: seconds, so player_progress.gd asks the worker for it. [] when it stands already.
+func make_window() -> Array:
+	if _root != null:
+		return []
+	var d := UiDialog.new(storage, ui)
+	d.linked = true
+	d.templates_by_hash = true
+	d.grows = true
+	d.dialog = d._dialog_of(DIALOG)       # the whole map is not built for it
+	d.dialog_id = DIALOG
+	return [d, d.instance_template(TEMPLATE)]
+
+
+func take_window(made: Array) -> void:
+	if _root == null and _made.is_empty():
+		_made = made
+	else:
+		made[1].free()
+
+
 func _build() -> bool:
 	if _box != null:
 		return true
-	_dlg = UiDialog.new(storage, ui)
-	_dlg.linked = true
-	_dlg.templates_by_hash = true
-	_dlg.dialog = _dlg._dialog_of(DIALOG)       # the whole map is not built for it
-	_dlg.dialog_id = DIALOG
+	if _made.is_empty():
+		_made = make_window()
+	_dlg = _made[0]
+	_dlg.wire_sounds()
 	_root = Control.new()
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_root)
-	_box = _dlg.instance_template(TEMPLATE)
+	_box = _made[1]
 	if _box == null:
 		return false
 	_box.visible = true

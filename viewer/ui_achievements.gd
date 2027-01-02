@@ -23,6 +23,7 @@ var _open := -1
 var _wide := {}                   # achievements whose conditions are unfolded
 var _dlg: UiDialog
 var _root: Control
+var _made := []                  # make_window's, until the window is built of it
 var _left: VBoxContainer
 var _list: VBoxContainer
 var _recent: VBoxContainer
@@ -63,13 +64,31 @@ func open() -> void:
 	_fill()
 
 
+## The window read and made out of the tree: seconds, so player_progress.gd asks the worker for it. [] when it stands already.
+func make_window() -> Array:
+	if _root != null:
+		return []
+	var d := UiDialog.new(storage, ui)
+	d.linked = true
+	d.templates_by_hash = true
+	return [d, d.build(DIALOG)]
+
+
+func take_window(made: Array) -> void:
+	if _root == null and _made.is_empty():
+		_made = made
+	else:
+		made[1].free()
+
+
 func _build() -> bool:
 	if _root != null:
 		return _left != null and _list != null and _recent != null
-	_dlg = UiDialog.new(storage, ui)
-	_dlg.linked = true
-	_dlg.templates_by_hash = true
-	_root = _dlg.build(DIALOG)
+	if _made.is_empty():
+		_made = make_window()
+	_dlg = _made[0]
+	_root = _made[1]
+	_dlg.wire_sounds()
 	add_child(_root)
 	if _dlg.main == null:
 		return false

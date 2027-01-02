@@ -1,7 +1,8 @@
 extends Control
-# The action wheel with the emotes: the game's dialog SocialWheel (249227), its templates Wheel_<n>_Template (three wheels) and
-# Wheel_Input_<1..8>_Template (the places, "Wheel_Input_Emote" with the emote's pictures). The mouse wheel turns to the next one; a click
-# plays the emote, the right button asks for another one there (OURS: the game has a window of its own for it, 487986).
+# The action wheel with the emotes: the game's dialog SocialWheel (249227), its three wheels (Wheel_1 to Wheel_3 of WheelSet_PageRoot) with
+# the places Wheel_Input_1 to 8 ("Wheel_Input_Emote", the emote's picture where its tIcon stands). The mouse wheel turns to the next one; a
+# click plays the emote, the right button asks for another one there, the button under the wheel for the first place's (OURS: the game has a
+# window of its own for it, 487986).
 
 signal chosen(emote: int)
 signal asked(place: int)
@@ -16,6 +17,7 @@ var ui
 var at := 0
 var _dlg: UiDialog
 var _root: Control
+var _made := []                  # make_window's, until the window is built of it
 var _wheel: Control
 
 
@@ -41,74 +43,112 @@ func open() -> void:
 	visible = true
 	_fill()
 
+## The window read and made out of the tree: seconds, so player_progress.gd asks the worker for it. [] when it stands already.
+func make_window() -> Array:
+	if _root != null:
+		return []
+	var d := UiDialog.new(storage, ui)
+	d.linked = true
+	d.templates_by_hash = true
+	d.points = {"Wheel_Inputs": true}
+	d.patch = {"SocialWheel_Nav-Right_Text": {"nBottom": 0.0}}      # HYPOTHESIS: a leftover (28 in a row 34 high; the left one has 0)
+	return [d, d.build(DIALOG)]
+
+
+func take_window(made: Array) -> void:
+	if _root == null and _made.is_empty():
+		_made = made
+	else:
+		made[1].free()
+
 
 func _build() -> bool:
 	if _root == null:
-		_dlg = UiDialog.new(storage, ui)
-		_dlg.linked = true
-		_dlg.templates_by_hash = true
-		_root = _dlg.build(DIALOG)
+		if _made.is_empty():
+			_made = make_window()
+		_dlg = _made[0]
+		_root = _made[1]
+		_dlg.wire_sounds()
 		add_child(_root)
 		var eater = _dlg.nodes.get("ClickEater")
 		if eater is BaseButton:
 			eater.pressed.connect(close)
-	return _dlg.nodes.get("NewSocialWheel_Main") is Control
+		for w in Collections.WHEELS:
+			_ready_wheel(w)
+	return _at_wheel(0) != null
+
+
+# The dialog's own wheel of that number (WheelSet_PageRoot's Wheel_1 to Wheel_3); all but one of them are off.
+func _at_wheel(w: int) -> Control:
+	var host = _dlg.nodes.get("NewSocialWheel_Main")
+	return host.find_child("Wheel_%d" % (w + 1), true, false) as Control if host is Control else null
+
+
+func _ready_wheel(w: int) -> void:
+	var one := _at_wheel(w)
+	if one == null:
+		return
+	for i in Collections.PLACES:
+		var place := one.find_child("Wheel_Input_%d" % (i + 1), true, false)
+		for c in place.get_children() if place != null else []:
+			if c is Control and not c.has_meta("ui_piece"):
+				c.visible = c.name == "Wheel_Input_Emote"
+		var b = place.find_child("Wheel_Input_Emote", true, false) if place != null else null
+		if b is BaseButton:
+			b.gui_input.connect(_pressed.bind(w * Collections.PLACES + i))
+			for lit in [true, false]:
+				(b.mouse_entered if lit else b.mouse_exited).connect(_picture.bind(b, w * Collections.PLACES + i, lit))
+			var mark = b.find_child("Player2Player_Interact", true, false)
+			if mark is Control:
+				mark.visible = false
+	for side in ["Left", "Right"]:      # a key's prompt with nothing in it takes no room
+		for l in one.find_children("SocialWheel_Nav-%s_MKB-Input" % side, "Label", true, false):
+			l.visible = String(l.text) != ""
+	for b in one.find_children("SocialWheel_Nav_Edit_Instructions_KBM", "BaseButton", true, false):
+		b.pressed.connect(func():
+			close()
+			asked.emit(at * Collections.PLACES))
+	for b in one.find_children("Wheel_CloseButton", "BaseButton", true, false):
+		b.pressed.connect(close)
 
 
 func _fill() -> void:
-	var host: Control = _dlg.nodes["NewSocialWheel_Main"]
-	if _wheel != null:
-		host.remove_child(_wheel)
-		_wheel.queue_free()
-	_wheel = _dlg.instance_template("Wheel_%d_Template" % (at + 1))
-	if _wheel == null:
-		return
-	_wheel.visible = true
-	host.visible = true
-	host.add_child(_wheel)
-	var ring: Control = _wheel.find_child("Wheel_%d_Container" % (at + 1), true, false)
+	_dlg.nodes["NewSocialWheel_Main"].visible = true
+	_wheel = _at_wheel(at)
+	for w in Collections.WHEELS:
+		var one := _at_wheel(w)
+		if one != null:
+			one.visible = w == at
 	for i in Collections.PLACES:
-		var one := _dlg.instance_template("Wheel_Input_%d_Template" % (i + 1))
-		if one == null or ring == null:
-			continue
-		one.visible = true
-		ring.add_child(one)
-		for c in one.get_children():
-			if c is Control and not c.has_meta("ui_piece"):
-				c.visible = c.name == "Wheel_Input_Emote"
-		_place(one.find_child("Wheel_Input_Emote", true, false), at * Collections.PLACES + i)
+		var place := _wheel.find_child("Wheel_Input_%d" % (i + 1), true, false)
+		var b = place.find_child("Wheel_Input_Emote", true, false) if place != null else null
+		if b is BaseButton:
+			var e: Dictionary = book.emotes.get(book.emote_at(at * Collections.PLACES + i), {})
+			b.tooltip_text = String(e.get("name", storage.text(252451, "Empty")))
+			_picture(b, at * Collections.PLACES + i, false)
 	var k := maxf(0.01, size.y / UiDialog.DESIGN.y)
 	_root.scale = Vector2(k, k)
 	_dlg.relayout(_root, Vector2(size.x / k, UiDialog.DESIGN.y))
 
 
-func _place(b, place: int) -> void:
-	if not (b is BaseButton):
+# The emote's picture where the button's record has its own (tIcon: nButtonIconWidth and nButtonIconHeight, in the slice's middle).
+func _picture(b: Control, place: int, lit: bool) -> void:
+	var e: Dictionary = book.emotes.get(book.emote_at(place), {})
+	var icon = b.get_node_or_null("Icon")
+	if icon is TextureRect:
+		icon.texture = _dlg.image(int(e.hover if lit else e.normal)) if not e.is_empty() else null
+
+
+func _pressed(ev: InputEvent, place: int) -> void:
+	if not (ev is InputEventMouseButton) or not ev.pressed:
 		return
-	var mark = b.find_child("Player2Player_Interact", true, false)
-	if mark is Control:
-		mark.visible = false
 	var id := book.emote_at(place)
-	var e: Dictionary = book.emotes.get(id, {})
-	var tr := TextureRect.new()
-	tr.set_meta("ui_piece", true)
-	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	b.add_child(tr)
-	b.tooltip_text = String(e.get("name", storage.text(252451, "Empty")))
-	if not e.is_empty():
-		tr.texture = _dlg.image(int(e.normal))
-		b.mouse_entered.connect(func(): tr.texture = _dlg.image(int(e.hover)))
-		b.mouse_exited.connect(func(): tr.texture = _dlg.image(int(e.normal)))
-	b.gui_input.connect(func(ev):
-		if ev is InputEventMouseButton and ev.pressed:
-			if ev.button_index == MOUSE_BUTTON_LEFT and not e.is_empty():
-				close()
-				chosen.emit(id)
-			elif ev.button_index == MOUSE_BUTTON_RIGHT:
-				close()
-				asked.emit(place))
+	if ev.button_index == MOUSE_BUTTON_LEFT and book.emotes.has(id):
+		close()
+		chosen.emit(id)
+	elif ev.button_index == MOUSE_BUTTON_RIGHT:
+		close()
+		asked.emit(place)
 
 
 func _input(e: InputEvent) -> void:
