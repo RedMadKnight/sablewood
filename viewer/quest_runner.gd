@@ -57,6 +57,9 @@ var STAND_IN: float:      # s after which the server's messages of a phase are s
 	get: return Rules.num("quests.stand_in_seconds", 4.0)
 var FORCE_AFTER: float:   # s a phase waits after its walk before auto takes its way on
 	get: return Rules.num("quests.force_after", 6.0)
+# HYPOTHESIS: event 89 is the same death as event 0, told to the hero who had a part in it: its filters are those of 0 (actor, family,
+# group, rank) beside "Self" or "Player" (742 callbacks; the whispers' "Slay Maggots: 50" counts by it). Here each death is the hero's.
+const SLAIN := 89
 const TALKS := [10, 11]   # a conversation begins, and is over
 const USES := [32, 78, 83]   # the player uses an actor (HYPOTHESIS for 78: its filters name a gizmo by its marker or its actor; for 83, a
                              # sign is read: 70 of the gizmos its filters name in all quests are signs, kind 98)
@@ -2743,6 +2746,10 @@ func _sum_of(cb: Dictionary) -> Dictionary:
 # waits. HYPOTHESIS, from the campaign's end phases: beside the set with the reward they hold hidden ones (a sphere to
 # leave, a person to follow) that may never be had.
 func _ended() -> bool:
+	return _all_had()
+
+
+func _all_had() -> bool:
 	var all := true
 	var gave := false
 	var waits := false
@@ -3750,8 +3757,11 @@ func _kill_posted(a: Dictionary) -> void:
 	var rank := int(a.get("rarity", 0))
 	if rank <= 0 and hero != null and hero.get("combat") != null:
 		rank = int(hero.combat.monster(actor).get("rarity", 0))
-	_post(0, {"actor": actor, "family": family, "archetype": kind, "rarity": rank, "groups": groups, "marker": _placed_by(a),
-			"spawner": "%d:%d" % [a.spawn_marker[0], a.spawn_marker[1]] if a.has("spawn_marker") else ""})
+	var fell := {"actor": actor, "family": family, "archetype": kind, "rarity": rank, "groups": groups, "marker": _placed_by(a),
+			"spawner": "%d:%d" % [a.spawn_marker[0], a.spawn_marker[1]] if a.has("spawn_marker") else ""}
+	_post(0, fell)
+	if current == phase_was:
+		_post(SLAIN, fell)
 	if current == phase_was and is_instance_valid(a.get("node")):
 		_broken_used(actor, a.get("marker_at", (a.node as Node3D).position))
 	if current != phase_was and current >= 0:

@@ -91,7 +91,7 @@ What the windows take and do not is in `11_ui.md`, "GlobalUIData and the windows
 
 - `GlobalNightmareDungeonData.arNightmareDungeonGlobalSpawns`, `arSpawnCountOffsets`: groups of spawns by a place's type; how many and when is not told.
 - `GlobalAVData`: read are the steps' materials, the talks' sounds, the rain's box and how things dry. About 130 of the rest are unnamed. Of the named: the microphone (`wdMicrophoneHeight` 2, `wdMicrophoneXYOffset` 100, from what is not told), a camera's spring (`flSpring…`, `flOrbit…`, for shots we play from their own keys), `flSnowDecayRate` (things do not get snowed on here), the scales 1 that change nothing, colours of several players, an editor's measures of light and of vertices.
-- `GlobalBountyData` (11 zones, 93 groups, each with a condition and its bounties): the Tree of Whispers' tasks. Which are on is dealt by a rule of ours (`11_conditions.md`, world states); they cannot be played yet.
+- `GlobalBountyData` (11 zones, 93 groups, each with a condition and its bounties): the Tree of Whispers' tasks. Which are on is dealt by a rule of ours (`11_conditions.md`, world states); how they are played: `11_quests.md` QD10.
 - `GlobalRoadData`: the roads as the map draws them.
 - `GlobalDeathPowerRemapData` (40 pairs): a death's power in place of another by what killed; the play shows deaths by the blow itself.
 - `GlobalMercenaryData.arBarteringUpgradeConditions`, `GlobalGenericSkillTreeData`, `GlobalAttributeData.arCopyAttributeParameters`: lists for the client's own book-keeping; what they name is read from the records they point at.

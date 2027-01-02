@@ -16,7 +16,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Small groups: physics, surfaces, conditions, looks of special monsters | partly | see 16_small_groups.md |
 | Quests: phases, events, markers, led persons, doors, rewards | partly | see "Quests played through" below |
 | Cutscenes in the engine, with their cloths and moving lights, and films with their sound | partly | some actors and effects of them; the sound of four films is not stored |
-| Side quests: when one may be taken, by what, the giver's sign, tracking, giving up, the journal | partly | one goes on at a time; an offer by a message of the server's (event 36); 101 that only the server's script begins; the journal not yet seen in a window |
+| Side quests: when one may be taken, by what, the giver's sign, tracking, giving up, the journal | partly | those not tracked go on too, but a step with a cutscene, called foes, a countdown or an escort waits until the quest is tracked; an offer by a message of the server's (event 36); 101 that only the server's script begins; the journal not yet seen in a window |
 | Strongholds: taken by playing their quest, their people and roads afterwards | partly | 4 of 22 played to their end by the bot; the others not tried |
 | Talks: voices, gestures, choices, lines said on the way | partly | lips do not move; the ear's place is a guess |
 | Hero: walking, evading, mounts, attacks and skills of the classes | partly | some skills and upgrades; of what a class has of its own the druid's boons and the barbarian's expertise count where their texts give numbers, oaths, soul shards and enchantments do not |
@@ -26,7 +26,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | How monsters behave: circling, backing off, taunts, rushes, by the behaviours their records name | partly | fleeing and regrouping (only the server knows when), the phases of bosses; not yet looked at in a window |
 | The size, forced look and flickering lamps of an actor, the materials of its kind | partly | actors of cutscenes, trophies of mounts |
 | What a place's records say: its monsters' level, its loading picture, the name of the land or the area over the minimap | partly | the lands' colours on a map; see 11_worlds.md WD6 |
-| States of the world: which whispers are on, a feast by a rule, and what stands because of them | partly | the whispers cannot be played; legions, world bosses and the seller of curiosities never come; not yet looked at in a window; see 11_conditions.md |
+| States of the world: which whispers are on, a feast by a rule, and what stands because of them; the whispers themselves (slaying, rituals, shrines, cellars, dungeons), their favors and the reward at the tree | partly | 632 of the 1,246 whispers can be done: not those of local events, world bosses, legions, the Helltide, the harvest and the hunted; what a cellar needs, the rewards and the caches' contents are ours; legions, world bosses and the seller of curiosities never come; not yet looked at in a window; see 11_conditions.md, 11_quests.md QD10 |
 | Towns: what strikes is not used there | partly | buffs that end in a town |
 | The two bars of an event under its objective | partly | not yet looked at in a window |
 | Shadows of clouds, lightning, the colours a weather gives the picture, its lights on the hero and on his foes | partly | the sky itself, the glow, ground fog; not yet looked at in a window; see 14_effects.md E12 |

@@ -5,6 +5,7 @@ extends RefCounted
 # The game's server sets them (WorldStateUpdateMessage). What stands in for it here, all OURS:
 #   - the tasks: of each group whose own snoCondition holds, `world.whispers_each` are on at a time, others every
 #     `world.whispers_seconds` of play. Two tasks may share a state with different numbers: one of them is on then;
+#   - one that was done (whispers.gd) is off until others are dealt;
 #   - a state named in the rule `world.states_set` ("SME_LNY=1, ...", by the records' names) has the number given there;
 #   - every other one is 0.
 # They are kept with the hero (the save's part "world_states"), with the time played that the tasks are dealt by.
@@ -13,6 +14,8 @@ const Rules = preload("res://viewer/rules.gd")
 const Conditions = preload("res://viewer/quest_conditions.gd")
 const GLOBALS := 21
 const STATES := 86
+const QUESTS := 31
+const QUEST_DONE := 41
 
 ## State -> its number; one that is not in it is 0. Another dictionary after each change: the worker may be reading the one before.
 static var values := {}
@@ -22,6 +25,10 @@ static var names := {}          # a state's name -> its record
 var played := 0.0               # s of play the tasks are dealt by
 var _dealt := []                # what they were dealt for last: [period, the groups open, the rules]
 var _by_rule := {}
+var ended := {}                 # the whispers done -> the period they were done in
+## Quest -> the phases in which it waits for the tree's favors. The conditions of the whispers ask for that quest to be done
+## (Bounty_Unlock_Quest, eState 3), and its phase 11 asks for ten favors first. OURS: in such a phase it counts as done for them.
+static var waiting := {}
 
 
 func _init() -> void:
@@ -62,12 +69,29 @@ static func read(st) -> void:
 						tasks.append([s, int(b.nValue), Conditions._sno(b.get("snoQuest"))])
 				var ask := Conditions._sno(g.get("snoCondition"))
 				Conditions.know(st, ask)
+				_who_waits(st, Conditions._trees.get(ask, []))
 				out.append({"if": ask, "tasks": tasks})
 	groups = out
 	var found := {}
 	for e in st.toc_entries(STATES):
 		found[String(e.name)] = int(e.id)
 	names = found
+
+
+static func _who_waits(st, nodes: Array) -> void:
+	for n in nodes:
+		if not (n is Dictionary):
+			continue
+		_who_waits(st, n.arConditions if n.get("arConditions") is Array else [])
+		var id := Conditions._sno(n.get("snoQuest"))
+		if id <= 0 or waiting.has(id) or not String(n.get("__type", "")).begins_with("Quest") or int(n.get("eState", -1)) != 3:
+			continue
+		var at := []
+		var r = JSON.parse_string(st.record_json(id))
+		for p in (r.get("arQuestPhases", []) if r is Dictionary else []):
+			if str(p.get("arCallbackSets")).contains("BountyMetaQuestCompleted"):
+				at.append(int(p.dwUID))
+		waiting[id] = at
 
 
 func tick(dt: float) -> void:
@@ -83,6 +107,11 @@ func turn(facts: Dictionary) -> bool:
 	var f := facts.duplicate()
 	f["unset"] = true
 	f["states"] = values
+	var at = f.get("progress")
+	for q in (waiting if at is Dictionary else {}):
+		if at.has(q) and int(at[q][0]) == 2 and int(at[q][1]) in waiting[q]:
+			f["progress"] = (f.progress as Dictionary).duplicate()
+			f.progress[q] = [3, -1]
 	var open := []
 	if Rules.flag("world.whispers", true):
 		for i in groups.size():
@@ -105,17 +134,20 @@ func _deal(open: Array, each: int, period: int) -> void:
 			now.erase(t[0])
 	var on := 0
 	var set_now := {}
+	var done_now := {}
 	for i in open:
 		var rng := RandomNumberGenerator.new()
 		rng.seed = hash([period, i])
 		var left: Array = (groups[i].tasks as Array).filter(func(t): return not set_now.has(t[0]))
 		for n in mini(each, left.size()):
 			var t: Array = left[rng.randi_range(0, left.size() - 1)]
+			if int(ended.get(t[2], -1)) == period:
+				done_now[t[0]] = true
 			set_now[t[0]] = t[1]
 			left = left.filter(func(o): return o[0] != t[0])
 			if left.is_empty():
 				break
-	for s in set_now:
+	for s in set_now.keys().filter(func(s): return not done_now.has(s)):
 		now[s] = set_now[s]
 		on += 1
 	for s in _by_rule:
@@ -144,6 +176,15 @@ func _by_rules() -> void:
 	_dealt = []
 
 
+## A whisper was done: it is off until others are dealt.
+func finish(quest: int) -> void:
+	ended[quest] = int(_dealt[0]) if not _dealt.is_empty() else int(floor(played / maxf(1.0, Rules.num("world.whispers_seconds", 3600.0))))
+	for g in groups:
+		for t in g.tasks:
+			if int(t[2]) == quest and of(int(t[0])) == int(t[1]):
+				put(int(t[0]), 0)
+
+
 ## The quests of the tasks that are on.
 static func tasks_on() -> Array:
 	var out := []
@@ -158,7 +199,10 @@ func to_save() -> Dictionary:
 	var out := {}
 	for s in values:
 		out[str(s)] = values[s]
-	return {"played": played, "states": out}
+	var off := {}
+	for q in ended:
+		off[str(q)] = ended[q]
+	return {"played": played, "states": out, "ended": off}
 
 
 func from_save(d: Dictionary) -> void:
@@ -169,5 +213,9 @@ func from_save(d: Dictionary) -> void:
 		if int(had[s]) != 0 and int(s) > 0:
 			got[int(s)] = int(had[s])
 	values = got
+	ended = {}
+	var off = d.get("ended", {})
+	for q in (off if off is Dictionary else {}):
+		ended[int(q)] = int(off[q])
 	_dealt = []
 	_by_rule = {}

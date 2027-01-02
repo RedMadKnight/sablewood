@@ -1,13 +1,14 @@
 extends Node
-# The quests beside the campaign in play: who offers one here and now, its taking, and which of the quests taken goes on
+# The quests beside the campaign in play: who offers one here and now, its taking, and which of the quests taken is the one tracked
 # (a child of prologue.gd; the records: quest_offers.gd; docs/11_quests.md QD8).
 #
 #   - Each of the side quests is asked whether it can be taken (quest_offers.gd barred) whenever something it may ask for is another.
 #   - The sets their givers stand in are put down where the hero is: half of them no subzone lists.
 #   - A giver's talk is one of his talks (quest_runner.gd _talks_of); had to its end, the quest is taken. A thing used, an item had,
 #     a quest done, a land entered take it likewise.
-#   - OURS: one quest goes on at a time, the one tracked; the others wait in the hero's book where they stood. In the game all of them
-#     hear what happens. A quest just taken is tracked (rule quests.side_tracks_new), and when it is over the campaign's goes on.
+#   - The one tracked is played in full by the quest runner; the other side quests taken go on beside it, each with its own progress
+#     (quests_beside.gd), and the whispers of the land he is in (whispers.gd). The campaign's quest set aside waits (OURS). A quest
+#     just taken is tracked (rule quests.side_tracks_new), and when it is over the campaign's goes on.
 #   - OURS: another is tracked only in the open world, with no talk, cutscene or change of world under way: asked for before, it waits.
 #   - A stronghold's quest goes on while the hero is in its land (rule quests.strongholds_won off).
 
@@ -18,6 +19,8 @@ const Conditions = preload("res://viewer/quest_conditions.gd")
 const PlayFacts = preload("res://viewer/play_facts.gd")
 const Rules = preload("res://viewer/rules.gd")
 const Pool = preload("res://viewer/pool.gd")
+const Beside = preload("res://viewer/quests_beside.gd")
+const Whispers = preload("res://viewer/whispers.gd")
 const PHASE_BEGUN := 74
 const KEPT := "2"            # of the list on the disk
 
@@ -37,9 +40,23 @@ var _progress_of = null       # player_progress.gd
 var _hero = null
 var _land := -1              # the land whose stronghold was looked at
 var _laid := {}              # view -> sets asked for
+var beside = null            # quests_beside.gd: the side quests taken that are not the one tracked
+var whispers = null          # whispers.gd: the tasks of the Tree of Whispers
 
 
 func _ready() -> void:
+	beside = Beside.new()
+	whispers = Whispers.new()
+	for b in [beside, whispers]:
+		b.play = play
+		b.kept_by = self
+		b.moved.connect(_beside_moved)
+	beside.completed_beside.connect(func(id: int):
+		_items_go(id)
+		_key = []
+		changed.emit())
+	add_child(beside)
+	add_child(whispers)
 	if not Rules.flag("quests.side_quests", true) or not Offers.all.is_empty():
 		return
 	var st = Game.storage.beside() if Game.storage.has_method("beside") else null
@@ -66,6 +83,8 @@ func _process(dt: float) -> void:
 	if r != _runner:
 		_runner = r
 		r.posted.connect(_on_posted)
+		beside.attach(r)
+		whispers.attach(r)
 		r.completed.connect(func(_done_now): _items_go(int(r.quest_id)))
 		_key = []
 	if play.view.hero != _hero:
@@ -85,6 +104,22 @@ func _process(dt: float) -> void:
 		for m in places():
 			if not (m.at in _hero.talk_spots):
 				_hero.talk_spots.append(m.at)
+
+
+# A quest beside the one in play went on, or something it counted is asked for by a condition: who and what stands is decided again.
+var _moves := false
+func _beside_moved(_quest: int, _uid: int) -> void:
+	if _moves:
+		return
+	_moves = true
+	(func():
+		_moves = false
+		if play == null or not is_instance_valid(play) or play.runner == null or not is_instance_valid(play.runner) or int(play.runner.current) < 0:
+			return
+		if play.has_method("_on_counted"):
+			play._on_counted(int(play.runner.current))
+		if play.has_method("_autosave"):
+			play._autosave("a quest beside")).call_deferred()
 
 
 func book() -> Dictionary:
@@ -304,6 +339,10 @@ func talks_at(r, a: Dictionary) -> Array:
 				if int(k.type) in [Offers.TALK, Offers.TALK_BEGUN] and int(k.talk) > 0 and _is_it(r, a, k) and _counts(k) \
 						and not out.any(func(o): return int(o.conv) == int(k.talk)):
 					out.append({"conv": int(k.talk), "marker": String(k.marker), "quest": true, "offer": int(id)})
+	for b in [beside, whispers]:
+		for o in (b.talks_with(r, a) if b != null else []):
+			if not out.any(func(x): return int(x.conv) == int(o.conv)):
+				out.append(o)
 	return out
 
 
@@ -349,6 +388,10 @@ func _lay() -> void:
 				if of > 0 and not mine.has(of) and not r.markers.has(k.marker) and lands.any(func(z): return String(k.set).begins_with(String(z) + " (")):
 					mine[of] = true
 					sets.append(of)
+	for of in (beside.sets_for(lands) if beside != null else []):
+		if not mine.has(of):
+			mine[of] = true
+			sets.append(of)
 	if not sets.is_empty():
 		play.lay_offers(sets)
 
@@ -428,6 +471,7 @@ func abandon(id: int) -> bool:
 	for i in range(act.size() - 1, -1, -1):
 		if int(act[i].quest) == id:
 			act.remove_at(i)
+	beside.look()
 	for k in had.keys():
 		if String(k).begins_with("%d:" % id):
 			had.erase(k)
