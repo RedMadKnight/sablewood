@@ -118,9 +118,9 @@ func _shield() -> void:
 		c.tick(0.05)
 		var sh: Dictionary = (a.get("boons", {}) as Dictionary).get("shield", {})
 		_say(is_equal_approx(float(sh.get("life", 0.0)), 0.66e9), "at %.2f the shield stands, %.0f" % [share, float(sh.get("life", 0.0))])
-		did = _does(a, 8.0)
+		did = _does(a, 16.0)      # (a blow he is at comes to its end first: longer than fight.phase_wait)
 		_say(did.has(burrow), "and he burrows: %s" % [did])
-		_say(not (a.get("boons", {}) as Dictionary).has("shield"), "8 s later the shield is gone")
+		_say(not (a.get("boons", {}) as Dictionary).has("shield"), "16 s later the shield is gone")
 	_say(int(a.phase) == 2, "two turns in all")
 	# one blow past both
 	a = _one("EGB_Duriel_boss")
