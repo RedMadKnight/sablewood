@@ -53,7 +53,7 @@ func _floors(st, win: UiWorldMap, play) -> void:
 	win.close()
 	var tiles := []
 	for e in st.toc_entries(WorldMap.GROUP_TEXTURES):
-		if String(e.name).begins_with("mmap_Protodun_") and tiles.size() < 2:
+		if String(e.name).begins_with("mmap_Protodun_") and tiles.size() < 2 and int(st.texture_image(int(e.id), 0, false).get("width", 0)) >= 16:      # (a few are a blank of 4 pixels)
 			for c in st.toc_entries(33):
 				if String(c.name) == String(e.name).trim_prefix("mmap_"):
 					tiles.append({"scene": int(c.id), "position": Vector3(64.0 * tiles.size(), 0, 0)})

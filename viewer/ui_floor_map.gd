@@ -5,24 +5,26 @@ extends Control
 # It is turned as the map of the world: right is y - x, down x + y.
 # HYPOTHESIS: GlobalUIData.flMapBaseScale (0.4) and flMapZoomScaleMax (2) are its zoom, farthest and nearest, the screen's pixels for one of
 #   the masks': the worlds with a map have their own flZoneBaseScale and flZoneZoomScaleMax.
-# OURS: the steps between them (rule world_map.floor_steps); the colours are the minimap's.
-# NOT DRAWN: the hatches, the paper's noise and the shadows at its edges (snoMinimapHatchesTexture ... flMinimapHatchesSpread).
+# OURS: the steps between them (rule world_map.floor_steps). Its ground is the minimap's: map_ground.gd.
 
 const UiDialog = preload("res://viewer/ui_dialog.gd")
 const Rules = preload("res://viewer/rules.gd")
 const WorldMap = preload("res://viewer/world_map.gd")
+const MapGround = preload("res://viewer/map_ground.gd")
 const MASK_PX := 2.0      # a mask's pixels in a metre: 64 for a tile of 32 m
 
 var storage
 var play = null
 var hud = null
 var picture := func(_handle: int) -> Texture2D: return null
-var tiles := {}            # "scene:x:y" -> [texture, where it begins, its size] in the world's metres
+var tiles := {}            # "scene:x:y" -> [texture, where it begins, its size, its cells] in the world's metres
 var world := -1
 var step := 0
 var zoom := 1.0
 var middle := Vector2.ZERO      # the world's place in the window's middle
 var _asked := {}
+var ground: MapGround
+var _ground_read := false
 
 
 func setup(p_storage, p_play, p_hud) -> void:
@@ -31,6 +33,9 @@ func setup(p_storage, p_play, p_hud) -> void:
 	hud = p_hud
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	clip_contents = true
+	ground = MapGround.new()
+	add_child(ground)
+	ground.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
 func _view():
@@ -67,15 +72,22 @@ func begin(p_world: int) -> Array:
 		todo.append([key, int(c.scene) & 0xffffff, Vector2(p.x, p.y), [c.mask, int(c.mask_w), int(c.mask_h), Vector2(c.mask_size, c.get("mask_size_y", c.mask_size))] if c.get("mask") is PackedByteArray and c.has("mask_w") else []])
 	if todo.is_empty():
 		return []
-	var paint: Callable = hud._parchment
 	var of := world
-	return [func(st): return read_tiles(st, todo, paint), func(got):
+	var g := UiDialog.ui_globals(storage)
+	var pictures := not _ground_read
+	if pictures:
+		ground.setup(g, hud.OPEN_COLOR, hud.CLOSED_COLOR)
+	_ground_read = true
+	return [func(st): return [read_tiles(st, todo), MapGround.read(st, g, -1) if pictures else {}], func(both):
+		if not both[1].is_empty():
+			ground.take(both[1])
+		var got = both[0]
 		for t in (got if got is Array and of == world else []):
-			tiles[t[0]] = [ImageTexture.create_from_image(t[1]), t[2], t[3]]
+			tiles[t[0]] = [ImageTexture.create_from_image(t[1]), t[2], t[3], t[4]]
 		queue_redraw()]
 
 
-static func read_tiles(st, todo: Array, paint: Callable) -> Array:
+static func read_tiles(st, todo: Array) -> Array:
 	var ids := {}
 	var out := []
 	for t in todo:
@@ -89,10 +101,13 @@ static func read_tiles(st, todo: Array, paint: Callable) -> Array:
 			if d.is_empty() or int(d.width) < 16:      # (a few tiles have a blank of 4 pixels: how large they are it does not say)
 				continue
 			var img := Image.create_from_data(int(d.width), int(d.height), false, Image.FORMAT_RGBA8, d.rgba)
-			# (rows along x: see hud.gd _mask_uv)
-			out.append([t[0], paint.call(img), t[2], Vector2(img.get_height(), img.get_width()) / MASK_PX])
+			# (rows along x: see map_ground.gd _piece)
+			img = MapGround.mask(img)
+			var side := Vector2(img.get_height(), img.get_width()) / MASK_PX
+			out.append([t[0], img, t[2], side, MapGround.cells(img, side)])
 		else:
-			out.append([t[0], paint.call(Image.create_from_data(m[1], m[2], false, Image.FORMAT_L8, m[0])), t[2], m[3]])
+			var given := Image.create_from_data(m[1], m[2], false, Image.FORMAT_L8, m[0])
+			out.append([t[0], given, t[2], m[3], MapGround.cells(given, m[3])])
 	return out
 
 
@@ -135,6 +150,8 @@ func tick(dt: float) -> void:
 		if absf(zoom - to) < 0.002:
 			zoom = to
 		middle += under - _laid().affine_inverse() * mouse      # what is under the mouse stays there
+	if hud != null and is_instance_valid(hud):
+		ground.lay(_laid(), tiles.values(), hud._fog_tex, hud._fog_rect)
 	queue_redraw()
 
 
@@ -159,21 +176,9 @@ func marks() -> Array:
 func _draw() -> void:
 	if hud == null or not is_instance_valid(hud):
 		return
-	draw_rect(Rect2(Vector2.ZERO, size), hud.CLOSED_COLOR)
-	draw_set_transform_matrix(_laid())
-	for t in tiles.values():
-		_square(Rect2(t[1], t[2]), t[0], true)
-	if hud._fog_tex != null:
-		_square(hud._fog_rect, hud._fog_tex, false)
-	draw_set_transform_matrix(Transform2D.IDENTITY)
 	var k := size.y / UiDialog.DESIGN.y
 	for m in marks():
 		if m.picture != null:
 			var s: Vector2 = Vector2.ONE * m.px * k
 			draw_texture_rect(m.picture, Rect2(on_screen(m.at) - s * 0.5, s), false)
 
-
-func _square(r: Rect2, t: Texture2D, mask: bool) -> void:
-	var corners := [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]
-	draw_colored_polygon(PackedVector2Array(corners.map(func(c): return r.position + c * r.size)), Color.WHITE,
-		PackedVector2Array(corners.map(func(c): return hud._mask_uv(c) if mask else c)), t)
