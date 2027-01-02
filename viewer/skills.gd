@@ -40,6 +40,7 @@ var last_bought := 0  # the node a rank was bought of last (0: none), for taking
 var boons := {}       # a druid's: spirit (its reputation's SNO) -> [the boons chosen of it, power SNOs]
 var bond := 0         # the spirit he is bonded with (0: none): one boon more of it
 signal boons_changed
+var ways := {}        # what else his class lets him choose (class_ways.gd groups): the group's key -> [the options' ids], the last chosen last
 var sets: Array = []  # the kept sets, as saved: [{name, tree: [{node, rank}], bar: [{slot, power}]}]
 
 ## The hero's level (set by who owns the hero, at each level gained).
@@ -530,6 +531,36 @@ func pick_bond(spirit: int) -> void:
 	_trim_boons()
 
 
+## An option of a group of `places` is chosen, or given up when it was. OURS: with no room for it the first chosen gives way.
+func pick_way(key: String, id: int, places := 1) -> void:
+	var of: Array = (ways.get(key, []) as Array).duplicate()
+	if id in of:
+		of.erase(id)
+	else:
+		of.append(id)
+	while of.size() > places:
+		of.pop_front()
+	ways[key] = of
+	if of.is_empty():
+		ways.erase(key)
+	boons_changed.emit()
+
+
+func _way_list() -> Array:
+	var out := []
+	for k in ways:
+		for id in ways[k]:
+			out.append({"way": String(k), "id": int(id)})
+	return out
+
+
+func _read_ways(d: Dictionary) -> void:
+	ways = {}
+	for e in d.get("ways") if d.get("ways") is Array else []:
+		if e is Dictionary and e.get("way") is String and _whole(e.get("id")) > 0 and not _whole(e.id) in ways.get(e.way, []):
+			(ways.get_or_add(String(e.way), []) as Array).append(_whole(e.id))
+
+
 func _trim_boons() -> void:
 	for s in boons.keys():
 		while (boons[s] as Array).size() > (2 if int(s) == bond else 1):
@@ -559,10 +590,10 @@ func _read_boons(d: Dictionary) -> void:
 ## The part. Nothing ({}: the file keeps what it has) while the tree is not read and nothing is
 ## held: a save in that time would write an empty bar over the hero's.
 func to_save() -> Dictionary:
-	if not ready() and ranks.is_empty() and slots.is_empty() and sets.is_empty() and boons.is_empty() and bond == 0:
+	if not ready() and ranks.is_empty() and slots.is_empty() and sets.is_empty() and boons.is_empty() and bond == 0 and ways.is_empty():
 		return {}
 	return {"tree": _tree_list(ranks), "last_bought": last_bought if rank_of(last_bought) > 0 else 0,
-		"bar": _bar_list(slots), "points_spent": points_spent(), "sets": sets.duplicate(true), "boons": _boon_list(), "bond": bond}
+		"bar": _bar_list(slots), "points_spent": points_spent(), "sets": sets.duplicate(true), "boons": _boon_list(), "bond": bond, "ways": _way_list()}
 
 
 ## Takes the part: a missing field is a new hero's. With the tree read, a node it does not have
@@ -579,6 +610,7 @@ func from_save(d: Dictionary) -> void:
 	last_bought = _whole(d.get("last_bought"))
 	if rank_of(last_bought) <= 0:
 		last_bought = 0
+	_read_ways(d)
 	_read_boons(d)
 	sets = []
 	for e in d.get("sets") if d.get("sets") is Array else []:

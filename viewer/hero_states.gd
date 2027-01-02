@@ -101,6 +101,10 @@ func now(c) -> void:
 	for id in c.stacks.heaps:
 		if c.stacks.count(id) > 0:
 			out["stack:" + String(id)] = c.stacks.count(id)
+	for l in c.summons.lots if c.stats.way_acts.any(func(w): return w.has("while")) else []:      # who he called stands: "out:<a tag of the skill>"
+		if (l.pets as Array).any(func(p): return p.state == "out"):
+			for t in (l.use as Dictionary).get("tags", []):
+				out["out:%d" % (int(t) & 0xFFFFFFFF)] = true
 	c.stats.own_now = out
 
 

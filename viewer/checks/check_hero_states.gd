@@ -162,8 +162,8 @@ func _pets(ids: Dictionary) -> void:
 	var pack := _skill(ids, "DruidM", "Druid_WolfPack")
 	var a := _new([pack])
 	_wear({})
+	a.node.position = Vector3(300, 0.25, 0)      # (its own blows are not asked here, and one of them may fell him at once)
 	_go(0.5)
-	a.node.position = Vector3(300, 0.25, 0)      # (its own blows are not asked here)
 	hero.life_max = 1e5
 	hero.life = 1e5
 	var wolf: Dictionary = c.summons.shown()[0].a

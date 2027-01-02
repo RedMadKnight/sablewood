@@ -6,7 +6,7 @@ extends RefCounted
 const GLOBALS := 1360
 const PORTALS := 359510
 # the lists and blocks kept beside the plain numbers
-const LISTS := ["arCurrencyCaps"]
+const LISTS := ["arCurrencyCaps", "flShapeshiftFormScaleBonus"]
 const Reading = preload("res://viewer/reading.gd")
 
 static var _portals := {}

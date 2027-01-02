@@ -102,9 +102,12 @@ func stand_as(clip: String, still: bool) -> void:
 		_play("idle")
 
 
+var in_form = null           # hero_form.gd: the bear or the wolf he is, with its clips; null for one who takes no form
 func _play(name: String) -> void:
 	if name == "idle":
 		name = _stands
+	if in_form != null:
+		name = in_form.clip(name)
 	if player != null and player.has_animation(name) and player.current_animation != name:
 		player.play(name, ClipAnim.blend(player, name, 0.15))
 
@@ -816,8 +819,9 @@ func evade(dir: Vector3) -> bool:
 	_haste_for = float(now.faster_for)
 	if combat != null and "forms" in combat:
 		combat.forms.evaded(combat, float(now.seconds))
-	if player != null and player.has_animation("evade"):
-		player.play("evade", ClipAnim.blend(player, "evade", 0.08))
+	var clip: String = in_form.clip("evade") if in_form != null else "evade"
+	if player != null and player.has_animation(clip):
+		player.play(clip, ClipAnim.blend(player, clip, 0.08))
 		player.seek(0.0, true)
 	print("hero: evades towards %s, %d of %d left, the next in %.1f s" % [dir.normalized().snapped(Vector3.ONE * 0.01), int(now.most) - evade_spent, int(now.most), evade_wait])
 	return true
@@ -1048,6 +1052,11 @@ func attack(use := {}, clip := "attack", at := {}) -> bool:
 	_use = use
 	if combat != null:
 		combat.used(use)   # what his powers give for using a skill
+	if in_form != null:      # (used() has put him in the skill's form)
+		var there: Array = in_form.of(use, clip)
+		use = there[0]
+		clip = there[1]
+		_use = use
 	if "level" in ambient:
 		ambient.level = level
 	var reach := float(use.get("reach", 1.0)) + radius
@@ -1165,6 +1174,8 @@ func _clips_of(phased: Dictionary, clip: String) -> void:
 
 # What sounds in a clip of his phases, for clip_sound.gd: {"events", "tables"}, {} for any other clip.
 func phase_sounds(clip: String) -> Dictionary:
+	if in_form != null and not in_form.sounds(clip).is_empty():
+		return in_form.sounds(clip)
 	if _plan.is_empty() or not clip.begins_with(String(_plan.clip) + "_"):
 		return {}
 	var k: Dictionary = (_plan.phased.clips as Dictionary).get(int(clip.get_slice("_", clip.get_slice_count("_") - 1)), {})

@@ -859,6 +859,7 @@ const FightNumbers = preload("res://viewer/fight_numbers.gd")
 const Stagger = preload("res://viewer/stagger.gd")
 const UiSound = preload("res://viewer/ui_sound.gd")
 const OwnBars = preload("res://viewer/own_bars.gd")
+var servant_bars := []      # own_bars.gd read_servant: over those he called
 var own_bars := []          # own_bars.gd read, for the hero's class (hud_globes.gd)
 var _over_list := DrawList.new()
 var _map_list := DrawList.new()
@@ -906,6 +907,7 @@ func _draw_over_world() -> void:
 		_draw_states(view.combat.on_hero, Vector2(size.x * 0.5, size.y - Rules.num("hud.hero_states_up", 190.0) * up), up)
 		_draw_gains(view.combat.guard, Vector2(size.x * 0.5, size.y - Rules.num("hud.gains_up", 240.0) * up), up)
 	_draw_own_bars(hero)
+	_draw_servants()
 	_draw_talk_marks(hero)
 	if hero.get("ambient") == null or not hero.ambient.has_method("focus"):
 		return
@@ -1034,6 +1036,19 @@ func _service_icon(a: Dictionary) -> Texture2D:
 		var t: Texture2D = minimap.image(h)
 		_service_icons[h] = t if t != null else false
 	return _service_icons[h] if _service_icons[h] is Texture2D else null
+
+
+# The life of those he called, over whom the game shows it (PetTypes.bHasMinionHealthBar: summons.gd with_bars).
+# OURS: over one who is whole too (hud.servant_bars_whole), how high over his feet (hud.own_bars_up, as the hero's own).
+func _draw_servants() -> void:
+	if servant_bars.is_empty() or minimap == null or view.get("combat") == null or not Rules.flag("hud.servant_bars", true):
+		return
+	for p in view.combat.summons.with_bars():
+		if p.life >= 1.0 and not Rules.flag("hud.servant_bars_whole", true):
+			continue
+		var at = _to_screen((p.a.node as Node3D).position + Vector3(0, 0, Rules.num("hud.own_bars_up", 2.3)))
+		if at != null:
+			OwnBars.draw(_over_list, servant_bars, {"life": p.life}, at, size.y / UiDialog.DESIGN.y, _stagger_picture)
 
 
 # The bars over his own head (own_bars.gd).

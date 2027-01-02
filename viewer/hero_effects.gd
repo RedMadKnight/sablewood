@@ -180,7 +180,8 @@ static func hit(c, a: Dictionary, use: Dictionary, crit: bool, times := 1.0) -> 
 	var all := effects(c.stats, int(c.hero.get("resource_type")) if c.hero != null and "resource_type" in c.hero else -1, crit)
 	var his: bool = c.mercenaries != null and c.mercenaries.waits_for_luck()      # (a talent of who goes with him: "Lucky Hit: ...")
 	var told: bool = c.powers.lucky(c.stats)      # ("Lucky Hit: ..." of a power: power_lines.gd)
-	if all.is_empty() and not his and not told:
+	var ways: bool = c.way.waits_for_luck(c)
+	if all.is_empty() and not his and not told and not ways:
 		return
 	var state: Dictionary = c.state_with(a)
 	var own := chance(c.stats, use, c.guard.barrier() > 0.0, state) * clampf(times, 0.0, 1.0)
@@ -190,6 +191,10 @@ static func hit(c, a: Dictionary, use: Dictionary, crit: bool, times := 1.0) -> 
 		c.powers.happened(c.stats, "lucky", use, state, a, own)
 		if crit:
 			c.powers.happened(c.stats, "lucky_crit", use, state, a, own)
+	if ways and own > 0.0:
+		c.way.event(c, "lucky", use, state, a, own)
+		if crit:
+			c.way.event(c, "lucky_crit", use, state, a, own)
 	for e in all:
 		if c.rng.randf() < own * float(e.chance):
 			_does(c, a, use, e)
@@ -303,7 +308,7 @@ static func pet_damage(stats, pet: Dictionary) -> float:
 		plain += stats._gives("Pet_Damage_Bonus_Percent_Per_Pet_Type", type)
 	if unit >= 0:
 		plain += stats._gives("NecroArmy_Pet_Type_Damage_Bonus_Pct", unit)
-		k *= 1.0 + stats._gives("Multiplicative_NecroArmy_Pet_Type_Damage_Bonus_Pct", unit)
+		k *= (1.0 + stats._gives("Multiplicative_NecroArmy_Pet_Type_Damage_Bonus_Pct", unit)) * stats.pet_times(unit)
 	return maxf(0.0, 1.0 + plain) * k
 
 

@@ -135,6 +135,7 @@ public:
 	// GLTFDocument.append_from_buffer() turns it into a scene. `pbr`: normal, roughness, metalness,
 	// occlusion and emission maps too (A9), else colour only (faster). Empty on error.
 	PackedByteArray model_glb(int id, int lod, int look, bool pbr);
+	PackedByteArray form_glb(int id, int lod, int form);   // A7f: 1 the bear, 2 the wolf
 	// {"name", "lods", "bones", "looks", "materials": [material SNO, ...], "hardpoints": [{"name"
 	// ("" if unknown), "hash", "bone" (glTF bone name or ""), "position" Vector3, "rotation"
 	// Quaternion, model space = the Skeleton3D's space}], "cloth": [{"name", "lod", "tuning" (ClothDefinition SNO

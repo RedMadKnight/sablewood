@@ -10,10 +10,12 @@
 #   to lose has no time of its own; Fortify holds no more than his whole life.
 # How fast Fortify heals (the text: "drained to heal you over time"): GlobalData.flFortifiedHealthDrainPerSecondMin 0.01 to
 #   ...Max 0.1 of his whole life a second. HYPOTHESIS: the more he holds the faster, the most at a whole life held.
-# NOT COUNTED: Shadowform, Volatility, Demonform; the least and the greatest number raised; sentences that wait for what is not told here (a freeze, a
+# The least and the greatest number raised by a class's own ways: way_fight.gd. Forms (Demonform, Shadowform, Arbiter): form().
+# NOT COUNTED: Volatility; sentences that wait for what is not told here (a freeze, a
 #   block, an evade through a foe); the upgrades' other words: new shapes of a skill, sizes, more missiles.
 extends RefCounted
 
+const WayFight = preload("res://viewer/way_fight.gd")
 const Rules = preload("res://viewer/rules.gd")
 const HeroEffects = preload("res://viewer/hero_effects.gd")
 const Globals = preload("res://viewer/globals.gd")
@@ -46,6 +48,29 @@ static func kind(text: String, shown: Callable) -> Dictionary:
 		"most": _n(most.get_string(1), said), "lasts": _n(lasts.get_string(1), said) if lasts != null else "", "lost": s.contains("direct damage consumes") or s.contains("direct damage removes")}
 
 
+## A form he takes, by its keyword's text: "Demonform increases your Maximum Life by [..] and Demonology Skill damage by [..]", "Shadowform .. Can hold up to
+## [..] stacks", "Arbiter form grants [15|x%|] increased Movement Speed". `tags`: a skill tag's shown name -> its hashes. {of (the power its numbers are
+## of, "": none), most, lines: [{what, f, times, tags}], ..as kind()}, {} when it is none.
+static func form(text: String, shown: Callable, tags: Dictionary) -> Dictionary:
+	var got := _plain(text)
+	var s := _rx("\\s+").sub(got[0], " ", true)
+	var said := func(x: String) -> String: return String(shown.call(got[1][int(x)]))
+	var times := func(x: String) -> bool: return String(got[1][int(x)]).contains("x%")
+	var lines := []
+	var m := _rx("^\\w+ increases your maximum life by <(\\d+)> and (\\w+) skill damage by <(\\d+)>").search(s)
+	if m != null and tags.has(m.get_string(2)):
+		lines = [{"what": "life", "f": said.call(m.get_string(1)), "times": times.call(m.get_string(1))},
+			{"what": "damage", "f": said.call(m.get_string(3)), "times": times.call(m.get_string(3)), "tags": tags[m.get_string(2)]}]
+	m = _rx("^\\w+ form grants <(\\d+)> increased movement speed").search(s)
+	if m != null:
+		lines = [{"what": "move", "f": said.call(m.get_string(1)), "times": times.call(m.get_string(1))}]
+	m = _rx("^\\w+ grants .*\\bcan hold up to (<\\d+>|\\d+) stacks").search(s)
+	if lines.is_empty() and m == null:
+		return {}
+	var of := _rx("PowerTag\\.(\\w+)\\.").search(text)
+	return {"of": of.get_string(1) if of != null else "", "what": "none", "f": "0", "times": false, "each": false, "lost": false, "lasts": "", "most": _n(m.get_string(1), said) if m != null else "1", "lines": lines}
+
+
 ## `raw`: a description or an upgrade's; `kinds`: the keywords' names, small letters; `name`: the skill's shown name.
 ## {gives: [{kind, n or f, at (cast, hit, crit, kill, second), every (formula), nth, chance, over, passive}], pays: [{kind ("": none asked), take (formula, "all", ""),
 ## f, each, most}], heap: {f, what, n (all at once) or most (a sum), full: {f}, lost, on}}
@@ -61,6 +86,11 @@ static func read(raw: String, shown: Callable, kinds: Array, name: String) -> Di
 			continue
 		var passive := line.begins_with("passive")
 		line = _rx("^(?:passive|active)\\s*:\\s*").sub(line, "")
+		var becomes := _rx("(?:\\btransforms you into|\\bto enter|\\bas an?) %s(?: for <(\\d+)> seconds?)?" % word).search(line)
+		if becomes != null and not line.contains("th attack"):      # (a form of the class's: form())
+			out.gives.append({"at": "cast", "every": "", "nth": "", "chance": "", "over": false, "kind": becomes.get_string(1), "f": "1", "passive": passive, "lasts": said.call(becomes.get_string(2)) if becomes.get_string(2) != "" else ""})
+		elif _rx("^\\W*%s\\W*$" % word).search(line) != null:      # (in the list of what it gives while it lasts)
+			out.gives.append({"at": "second", "every": "1", "nth": "", "chance": "", "over": false, "kind": line.lstrip(" *-.").rstrip(" ."), "f": "1", "passive": false})
 		if line.contains("channel"):
 			continue
 		_heap(line, said, out)
@@ -188,11 +218,15 @@ var _beats := []       # [{left, wait, every, give, use}]: "every second for the
 var _uses := {}        # power -> times used, for "every 3rd"
 var _bar := {}         # "<power>:<n>" -> s to the next, for "Passive: ... every n seconds"
 var _drips := []       # [{left, rate}]: Fortify "over n seconds"
+var _steps := 0.0      # s he has moved since a stack went by it
+const SHADOWS := "shadowform"
+var _at := Vector3.ZERO
 
 
 func clear() -> void:
 	heaps = {}
 	fort = 0.0
+	_steps = 0.0
 	_beats = []
 	_bar = {}
 	_drips = []
@@ -205,6 +239,8 @@ func count(id: String) -> int:
 func gain(c, id: String, n: int, over := false, k := {}) -> void:
 	if k.is_empty():
 		k = c.stats.stack_kinds().get(id, {})
+		if not k.is_empty():
+			k = k.merged({"most": int(k.most) + WayFight.more_most(c.stats, id)}, true)
 	if k.is_empty() or n <= 0:
 		return
 	var was := count(id)
@@ -243,7 +279,11 @@ func _count(c, id: String) -> void:
 	for m in k.get("more", []):
 		if m.what not in ["keeps", "heals"] and n >= int(m.least):
 			lines.append(base.merged({"what": m.what, "v": float(m.v) * (n if int(m.least) == 0 else 1), "times": false, "n": 1 + lines.size()}, true))
-	c.powers.begin(c.stats, "stack:%s" % id, lines)
+	for m in k.get("lines", []):
+		lines.append(base.merged(m, true).merged({"n": 1 + lines.size()}, true))
+	lines = lines.filter(func(l): return l.what != "none")
+	if not lines.is_empty():
+		c.powers.begin(c.stats, "stack:%s" % id, lines)
 
 
 ## A skill is used: what it spends makes its blow greater.
@@ -289,7 +329,7 @@ func event(c, what: String, use: Dictionary) -> void:
 			_give(c, g)
 	for id in heaps.keys():
 		var k: Dictionary = heaps[id].k
-		if what == "hurt" and k.lost:
+		if what == "hurt" and k.lost and not WayFight.keeps(c.stats, id):
 			var more: Array = k.get("more", [])
 			if not more.any(func(m): return m.what == "keeps" and c.rng.randf() < float(m.v)) and spend(c, id, 1) > 0:
 				for m in more:
@@ -305,6 +345,8 @@ func _give(c, g: Dictionary) -> void:
 		return
 	if g.kind != FORTIFY:
 		gain(c, g.kind, roundi(float(g.v)), g.over)
+		if float(g.get("lasts", 0.0)) > 0.0 and heaps.has(g.kind):
+			heaps[g.kind].left = float(g.lasts)
 	elif "life_max" in c.hero:
 		if float(g.spread) > 0.0:
 			_drips.append({"left": float(g.spread), "rate": float(g.v) / float(g.spread)})
@@ -331,6 +373,17 @@ func tick(c, dt: float) -> void:
 		if float(heaps[id].left) <= 0.0:
 			heaps[id].n = 0
 			_count(c, id)
+	if count(SHADOWS) > 0:      # "any movement .. consumes stacks"; OURS, for no text tells how fast: class.shadow_seconds of moving for each
+		if not c.guard.states.has("unhindered"):
+			c.guard.states["unhindered"] = {}
+		c.guard.states.unhindered[SHADOWS] = 0.25
+		var at: Vector3 = (c.hero as Node3D).position if c.hero is Node3D else Vector3.ZERO
+		if at != _at:
+			_steps += dt
+		_at = at
+		if _steps >= Rules.num("class.shadow_seconds", 1.0):
+			_steps = 0.0
+			spend(c, SHADOWS, 1)
 	for b in _beats.duplicate():
 		b.left -= dt
 		b.wait -= dt
