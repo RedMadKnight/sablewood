@@ -7190,7 +7190,9 @@ func put_spawned(ms: int, at: Transform3D, done: Callable) -> void:
 	Game.run_soon(self, func():
 		var found := []
 		_spawners_of(Combat.new(Game.storage), ms, at, [], found, {}, 0)
-		return found,
+		# (those that start disabled wait to be called: not the first to come, unless there are no others)
+		var awake := found.filter(func(sp): return not bool(sp.get("disabled", false)))
+		return awake if not awake.is_empty() else found,
 		func(found):
 			var there := []
 			var items := []

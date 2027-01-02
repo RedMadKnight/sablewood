@@ -62,7 +62,7 @@ Other world fields:
 - `flGridSize` is 96 in all worlds;
 - `snoSubzoneDefault`;
 - `gbidDungeonArchetype` (803 worlds);
-- `arDesignerFeatureFlags`;
+- `arDesignerFeatureFlags`: now read, for the conditions that ask for one (`11_conditions.md`): 263 worlds have `BloodSeekerAmbush`, 142 0xe353123f;
 - `nMonsterLevelOverride`;
 - `bRandomDungeonWorld` (86);
 - `tEnvironment` and cloud textures;
@@ -145,7 +145,7 @@ So the client files hold every tile and its exits, but not the rules that join t
 
 Not used:
 
-- of the server, the editor or parties: `gbidDungeonArchetype` (803), `arDesignerFeatureFlags` (280), `bRandomDungeonWorld` (86), `gbidPartyFinderTag` (73), `sSpawningDataPreset`, `rgbaDebugColor` (832), `fOverridesDebugColor` (688), `bIgnoreFavoriteWaypointLevelArea`, `arForcedPrefetchData`, `dwOverrideDifficultyTier` (12: the season's capstones; no tiers are played);
+- of the server, the editor or parties: `gbidDungeonArchetype` (803), `bRandomDungeonWorld` (86), `gbidPartyFinderTag` (73), `sSpawningDataPreset`, `rgbaDebugColor` (832), `fOverridesDebugColor` (688), `bIgnoreFavoriteWaypointLevelArea`, `arForcedPrefetchData`, `dwOverrideDifficultyTier` (12: the season's capstones; no tiers are played);
 - `snoRequiredMaterials` (13): what opens the boss's hoard in a lair; the hoards are not built;
 - `snoDestLevelArea` (5), `snoSubzoneDefaultDungeonEntrance` (67), `snoWaypointLevelArea` (3): where one is put out of a world he did not walk into. They belong to the Pit, the Tower and the Undercity (Cerrigar, Kurast, by the second way Temis). Here the hero has always come from somewhere, also out of a saved game, and the way out leads back there;
 - `bRemoveWhenInTown` of a buff, `PowerConditionIsInTown`: no buff or condition the player keeps has them; LevelArea `dwFlags` bit 13 (47, HYPOTHESIS: a boss's room);

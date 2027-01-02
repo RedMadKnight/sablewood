@@ -14,6 +14,9 @@ const SaveGame = preload("res://viewer/save_game.gd")
 const Followers = preload("res://viewer/followers.gd")
 const Rules = preload("res://viewer/rules.gd")
 const WorldStates = preload("res://viewer/world_states.gd")
+const PlaceFacts = preload("res://viewer/place_facts.gd")
+const Offers = preload("res://viewer/quest_offers.gd")
+const Wardrobe = preload("res://viewer/wardrobe.gd")
 const CONDITIONS := 51
 
 # The kinds the core answers itself (condition.cpp); a tree of these alone is its own matter.
@@ -33,9 +36,13 @@ static func of(play) -> Dictionary:
 		var fight = hero.get("combat")
 		if fight != null and fight.get("stats") != null:
 			out["level_cap"] = int(fight.stats.level_cap())
+	_body_of(play, hero, out)
 	var r = play.runner if play.runner != null and is_instance_valid(play.runner) else null
 	if r != null:
 		out["world"] = int(r.world)
+		var place := PlaceFacts.known(int(r.world))
+		if place.has("features"):
+			out["features"] = place.features
 		if r.areas_watched:
 			out["areas"] = (r.areas_now as Array).duplicate()
 		if r._reputations is Dictionary and not (r._reputations as Dictionary).is_empty():
@@ -66,10 +73,49 @@ static func of(play) -> Dictionary:
 			var zone := zone_kept(int(out.get("world", -1)), int(p.facts_now().get("zone", -1)))
 			if zone >= 0:
 				out["zone"] = zone
+			out["dungeon"] = PlaceFacts.dungeon_of(p.achievements.dungeons, int(out.get("world", -1))) > 0
 		if not p.renown.regions.is_empty():
 			out["tracked"] = p.renown.tracked.keys().map(func(k): return int(k))
 			out["caches"] = (p.renown.done.get("caches", {}) as Dictionary).keys()
 	return out
+
+
+# The attributes (ActorAttribute, by their names) the play has of its own: {name: what it is now}. The hero never rides here.
+static func _body_of(play, hero, out: Dictionary) -> void:
+	var now := {"Mounted": 0.0}
+	if hero != null:
+		now["Player_In_Town_Level_Area"] = 1.0 if hero.get("in_town") == true else 0.0
+		var fight = hero.get("combat")
+		if fight != null and fight.has_method("fighting"):
+			now["In_Combat"] = 1.0 if fight.fighting() else 0.0
+	var side = play.get("side_play")
+	if side != null and is_instance_valid(side) and side.whispers != null:
+		now["Bounty_Points"] = float(side.whispers.favors)
+	var ids = play.items.get("_attribute_ids") if play.items != null else null
+	if ids is Dictionary and not (ids as Dictionary).is_empty():
+		out["attributes"] = {}
+		for name in now:
+			if ids.has(name):
+				out.attributes[int(ids[name])] = now[name]
+	var devices = play.view.devices if play.view != null and is_instance_valid(play.view) and play.view.get("devices") != null else null
+	if devices != null and is_instance_valid(devices):
+		out["buffs"] = (devices.buffs as Array).map(func(b): return int(b.power))
+	out["owns_mount"] = not (Wardrobe.account_part().held.mounts as Array).is_empty()
+	var way := _mounts_by()
+	if not way.is_empty():
+		out["mounts"] = way.any(func(q): return play.done_quests.has(q))
+
+
+# The quests that give the saddle: those to be taken only by who has no mounts unlocked yet. HYPOTHESIS: by such a one's end they are.
+static var _saddle = null
+static func _mounts_by() -> Array:
+	if _saddle == null and not Offers.all.is_empty():
+		_saddle = Offers.all.keys().filter(func(q): return _forbids(Offers.all[q].get("roots", []), "PlayerHasUnlockedMountsSubcondition"))
+	return _saddle if _saddle != null else []
+
+
+static func _forbids(nodes, type: String) -> bool:
+	return nodes is Array and nodes.any(func(n): return n is Dictionary and (String(n.get("__type", "")) == type and int(n.get("bNegate", 0)) != 0 or _forbids(n.get("arConditions"), type)))
 
 
 # Between two level areas, and in one no subzone lists, no zone is told: he is in the one he was in last, as long as he is in that world

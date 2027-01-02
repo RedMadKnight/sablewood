@@ -16,6 +16,10 @@ extends RefCounted
 #                                                     is set, its value is 0; a callback's stay not known
 #   PlayerMercenaryClassUnlocked, ...ClassIsEquipped  eMercenaryClass has come, is hired or is the reinforcement (facts "mercenaries", mercenaries.gd)
 #   what asks of the hero and his world (OF_PLAY)     by the facts of play_facts.gd; one the facts leave out is not known
+#   Attribute, Buff, BuffStackCount, DungeonState,    yes or no where the play has it (facts "attributes", "buffs"). What the play does not have, a
+#   PlayerCodexUnlockCount, PlayerFlag                callback is left without an answer, and the world (facts "unset") is told: an attribute is 0, a
+#                                                     buff is not on him, a dungeon is in none of the states. OURS: nothing here gives him such a one.
+#                                                     Asked of another than the hero (eActorToEvaluate 0): not known
 #   those in NEVER                                    no: OURS, one who plays the campaign alone never has them about him
 
 const Chains = preload("res://viewer/quest_chains.gd")
@@ -23,7 +27,8 @@ const Rules = preload("res://viewer/rules.gd")
 # (as condition.cpp has it, condition_never)
 const NEVER := ["AlwaysFalse", "ActiveSubzoneModifier", "CommunityModifier", "KeyedDungeonIsActive", "KeyedDungeonType", "DungeonAffix",
 	"PlayerPlayingChallengerRift", "LocalCoopPlayer", "PlayerIsInLocalCoop", "PTR", "Blizzcon", "PVPGame", "NonPremiumGame", "SoloSelfFound",
-	"PartyHasTrackedSubzone", "PlayerCollectiblePowerIsEquipped"]
+	"PartyHasTrackedSubzone", "PlayerCollectiblePowerIsEquipped",
+	"KeyedDungeonTier", "MaxKeyedDungeonCompleted", "PlayerAPSActivityTypeCompletion", "PlayerAPSNodeRarityCompletion"]      # (the war plans)
 # The kinds the core does not know that are answered here by the play (play_facts.gd); those of NEVER that it does not know stand among them.
 const OF_PLAY := ["PlayerLevel", "PlayerLevelRange", "PlayerIsMaxLevel", "WorldTier", "PlayerWorldTier", "DifficultyTier", "PostCampaignComplete",
 	"PlayerHasFoundHiddenCache", "PlayerHasEarnedAchievement", "PlayerTrackedReward", "PlayerTalentRank", "PlayerCollectiblePowerLevel",
@@ -31,7 +36,11 @@ const OF_PLAY := ["PlayerLevel", "PlayerLevelRange", "PlayerIsMaxLevel", "WorldT
 	"CurrentWorld", "PlayerCurrentWorld", "CurrentZone", "PlayerMercenaryClassUnlocked", "PlayerMercenaryClassIsEquipped", "PlayerHasContentLicense",
 	"PlayerOwnsExpansion", "Seasonal", "Hardcore", "PartySize", "PlayerClass", "PlayerClassIsInGame", "PlayerVariableString", "PlayerVariableValue",
 	"GameVariableValue", "GameVariableString", "EventCallback", "WorldState", "ActiveSubzoneModifier", "PVPGame", "NonPremiumGame", "SoloSelfFound", "PartyHasTrackedSubzone",
-	"PlayerCollectiblePowerIsEquipped"]
+	"PlayerCollectiblePowerIsEquipped", "KeyedDungeonTier", "MaxKeyedDungeonCompleted", "PlayerAPSActivityTypeCompletion", "PlayerAPSNodeRarityCompletion",
+	"Attribute", "Buff", "BuffStackCount", "DungeonState", "PlayerCodexUnlockCount", "PlayerFlag", "DesignerWorldFeatureFlag", "SubzoneType",
+	"PlayerSeasonalRanking", "PlayerHasUnlockedMounts", "PlayerOwnsAMount"]
+const OF_HERO := 1            # eActorToEvaluate: the player; 0 is whoever the condition is asked about
+const DUNGEON := 2            # SubzoneDefinition.eType of a dungeon
 # DifficultyTier counts on another scale than WorldTier: the records X2_EA_IsWorldTier_1 ... _16 and WorldTier_IsWorldTier_1 ... _4
 # bound each tier by the dwDifficultyTier it begins at.
 const TIER_BEGINS := [1, 3, 5, 7, 10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100]
@@ -207,6 +216,36 @@ static func _asked(n: Dictionary, facts: Dictionary):
 			return bool(facts.hardcore) if facts.has("hardcore") else null
 		"PartySize":
 			return _compares(1.0, int(n.get("eComparisonOp", 0)), float(n.get("nPartySize", 0)))
+		"Attribute":
+			if int(n.get("eActorToEvaluate", 0)) != OF_HERO or int(n.get("bUseFormula", 0)) != 0:
+				return null
+			var has = (facts.get("attributes", {}) as Dictionary).get(int(n.get("eAttribute", -1)))
+			if has == null and not facts.has("unset"):
+				return null
+			return _compares(float(has) if has != null else 0.0, int(n.get("eComparisonOp", 0)), float(n.get("flValue", 0)))
+		"Buff", "BuffStackCount":      # OURS: one on him is one deep (the heaps of a shrine's or an elixir's are not counted)
+			if int(n.get("eActorToEvaluate", 0)) != OF_HERO:
+				return null
+			var on: bool = _sno(n.get("snoBuffPower")) in facts.get("buffs", [])
+			if not on and not facts.has("unset"):
+				return null
+			if type == "Buff" or not on and int(n.get("bRequireBuff", 0)) != 0:
+				return on
+			return _compares(1.0 if on else 0.0, int(n.get("eComparisonOp", 0)), float(n.get("nStackCount", 0)))
+		"DungeonState", "PlayerFlag":
+			return false if facts.has("unset") else null
+		"PlayerCodexUnlockCount":
+			return _compares(0.0, int(n.get("eComparisonOp", 0)), float(n.get("dwCodexUnlockCount", 0))) if facts.has("unset") else null
+		"DesignerWorldFeatureFlag":      # (WorldDefinition.arDesignerFeatureFlags of the world he is in)
+			return String(n.get("gbidFeatureFlag", "")).to_lower() in facts.features if facts.has("features") else null
+		"SubzoneType":
+			return bool(facts.dungeon) if facts.has("dungeon") and int(n.get("eType", -1)) == DUNGEON else null
+		"PlayerSeasonalRanking":      # OURS, the rule (the season's ranks are the server's)
+			return _compares(float(Rules.whole("vendors.season_rank", 0)), int(n.get("eComparisonOp", 0)), float(n.get("uRank", 0)))
+		"PlayerHasUnlockedMounts":
+			return bool(facts.mounts) if facts.has("mounts") else null
+		"PlayerOwnsAMount":
+			return bool(facts.owns_mount) if facts.has("owns_mount") else null
 		"PlayerClass", "PlayerClassIsInGame":
 			var flags = n.get("fPlayerClass")
 			var at := int(facts.get("class", -1))

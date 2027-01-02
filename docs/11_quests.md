@@ -475,11 +475,11 @@ The tasks of the Tree of Whispers are quests like any other: 1,246 of them (1,25
 | `eBountyTier` | where the table has no such kind: `GlobalData.arBountyMetaProgressValues`, the same 1, 3, 5 |
 | `GlobalData.dwMaxBountyMetaProgressPoints` | 14: no more favors are kept |
 
-**Which can be done.** Those where every step from the first phase to the end is of a kind that happens here (`can_be_done`): 1,029, two of which are never offered (below). The other 217, by their names: 122 of the Helltide, 80 of seasons, 11 patrols, 2 of the fields of hatred, 1 of the Pit and 1 hunted one.
+**Which can be done.** Those where every step from the first phase to the end is of a kind that happens here (`can_be_done`): 1,097, two of which are never offered (below). The other 149, by their names: 54 of the Helltide's seasons, 80 of other seasons, 11 patrols, 2 of the fields of hatred, 1 of the Pit and 1 hunted one.
 
 | Waits for | Why not |
 |---|---|
-| a message of the server's (36) for a patrol, a ritual, a tower, the wolves or the doomsayers of the Helltide | nothing here sends it |
+| a message of the server's (36) for a patrol or another thing of the script's | nothing here sends it |
 | 86, six of them | the Realmwalkers of a season |
 | what belongs to a season or to the fields of hatred | neither is played |
 
@@ -552,7 +552,7 @@ Check: `check_local_events.gd`: each of the 52 is gone through with its own spaw
 | `QuestPhase.dwFlags` 128 | a failed end (18 phases have it, all with 4): 112 of a world boss, by `Boss_Escaped` |
 | `dwForegroundProgressBarSourceCallbackUID` | the message a stage's bar counts: `FakeProgress`, 910 and 1,015 |
 | `GameTime.flTime` (66) | how much of a countdown is left when the next step begins: the last 60 s of a world boss |
-| marker sets `<subzone> (UberSubzone)` | the Helltide's lands: 15 with 100 places for foes or more. `MarkerSpawnLocData`: 5,835 for foes, chests of three tiers and any, 96 for the Harbinger |
+| marker sets `<subzone> (UberSubzone)` | the Helltide's lands: 15 with 100 places for foes or more. `MarkerSpawnLocData`: 5,835 for foes, chests of three tiers and any, 96 for the Harbinger, 712 `Helltide_SMP+_Any` for the small events |
 | condition 1420825 on those sets | a public game, the campaign done |
 | `usz_rewardGizmo_*`, `tLockData` | what a chest costs: 75, 125, 150 or 250 of currency 25, the cinders |
 | `weather_Helltide_*` | the light over the land |
@@ -568,13 +568,20 @@ OURS besides:
 - who stands on the Helltide's places for foes: the families its own quest counts (1056337: demons, Fallen, cultists), by `population.json`. The records name none;
 - which chest stands at a place, by its tier: t1 the cheapest, t3 the dearest. HYPOTHESIS, from the order of the prices.
 
+**The Helltide's small events.** At the 712 places a prefab `SMP_Helltide_*` may stand, each with a quest of its own: a cultists' ritual (four kinds), a doomsayer (six), the Iron Wolves (five), a pillar of flame, a soul syphon, idle cultists and demons. 22 are played (`whispers.gd` `small_events`). The quest's first step ends when the hero comes in or strikes a cultist, or talks to the doomsayer; its last step names who comes then and whose fall is waited for (events 5 and 47), and no callback leads on from it.
+
+- HYPOTHESIS: an event done sends the message the whispers of rituals, doomsayers, wolves and structures count ("Helltide_DisruptCultistRitual"); who sends it is in no record. Which events count for which whisper is told by a thing that the whisper names and the event holds (the bounty markers, the pillar), or by the message's end being the first word of the event's name.
+- OURS: at how many places one stands (`helltide.small_share`), which one (any, or one a whisper waits for), that the spawners that have not worked yet work in the last step, and that it is over when none of its foes lives; how far he goes till the next may come (`helltide.small_over`). It gives nothing but what its foes leave. A doomsayer who should fall himself stays.
+- `Spawner_Family_Parent_Helltide_All` names a population no record has: demons, Fallen and cultists come, as on the land's other places (`combat.gd` kin_of).
+- Left out: herbs and ores with an ambush (their quest waits for `DUMMY_CALLBACK_NEVER_SEND`), the demonic spire and the Fallen's altar (one step: a structure to be struck down), the seasons' copies.
+
 HYPOTHESES:
 
 - a way that loses, where the records say no more than that it leads to an end: straight to an end, in a step another way leads on from, unless by the fall of foes the spawners put out (the four wards of Chakhir); or by time alone to another end than that fall leads to (406607 phase 416);
 - in a step that names nobody, those of a group only the set's other quests name come: the captain of a legion;
 - a place belongs to the group of its own `gbidSpawnLocType`: the Harbinger's whispers count 0xe38b0545, the hash of `UberSubzone_Harbinger`.
 
-**Left out.** Two of the twelve legions: the pirates of 2135585, whose set puts out villagers and ballistas alone, and the demons of 2138628, sent by its script. `foes_told` finds that by the records. Not done: the seasons' Realmwalkers, tides and rifts; of the Helltide the places `ChestGuardian`, `HighValueTarget`, `WurmAmbush` and `SuccubossSummon` and the messages of its rituals; the wards of Chakhir stand and are not struck, for they are no persons; the layers of the world whose condition asks for the Helltide (`condition.cpp` still says no).
+**Left out.** Two of the twelve legions: the pirates of 2135585, whose set puts out villagers and ballistas alone, and the demons of 2138628, sent by its script. `foes_told` finds that by the records. Not done: the seasons' Realmwalkers, tides and rifts; of the Helltide the places `ChestGuardian`, `HighValueTarget`, `WurmAmbush` (629) and `SuccubossSummon` (15); the wards of Chakhir stand and are not struck, for they are no persons; the layers of the world whose condition asks for the Helltide (`condition.cpp` still says no).
 
 Kept in the save's part `world_events`: what was done, and which chests were opened, in this stretch of time. A save without it loads as before.
 

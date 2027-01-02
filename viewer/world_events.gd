@@ -11,9 +11,12 @@ extends Node
 #   UniqueOperatorChestGizmoData.tLockData              what a chest usz_rewardGizmo_* costs: dwCurrencyAmount 75 to 250 of eCurrencyType 25;
 #   EncounterDefinition usz_harbinger.snoSymbol         who the harbinger is; the group 0xe38b0545 the whispers and the Helltide's own quest
 #       (UberSubzone_PlayerQuest 1056337) count is the hash of "UberSubzone_Harbinger";
+#   the same sets' places of the kind "Helltide_SMP+_Any"   where a small event of the Helltide may stand (712 in the lands): a cultists' ritual, a
+#       doomsayer, the Iron Wolves, a pillar of flame, each a prefab "SMP_Helltide_*" with a quest of its own (whispers.gd small_events);
 #   that quest's counters (89)                          the families of the Helltide's foes: demon, Fallen, cultist;
 #   conditions ActiveSubzoneModifier                    their tag 0x565ad194 is the Helltide's: they hold while he stands in such a land.
 # HYPOTHESES: the three tiers of chests are the prices in their order; the light is the record weather_Helltide_<region or land>.
+#   A small event done sends the message its whisper counts (whispers.gd tells_of).
 # OURS (the game's server says it), all in rules world_events.* and helltide.*: when, where and for how long; what a fall gives of the
 #   currency; who of a family comes. What a whisper that is on waits for is there as long as it is on.
 
@@ -31,11 +34,12 @@ const SaveGame = preload("res://viewer/save_game.gd")
 const Ledger = preload("res://viewer/quest_ledger.gd")
 const Side := preload("res://viewer/side_quests.gd").Side
 const Chains = preload("res://viewer/quest_chains.gd")
-const KEPT := "2"                 # of the list on the disk
+const KEPT := "2 small"               # of the list on the disk
 const WORLD_BOSS := 2             # QuestDefinition.eEventQuestType
 const LEGION := 4
 const LANDS := " (UberSubzone)"
 const KINDS := ["UberSubzone_Additional_Monsters", "UberSubzone_Chest_t1", "UberSubzone_Chest_t2", "UberSubzone_Chest_t3", "UberSubzone_Chest_Any", "UberSubzone_Harbinger"]
+const SMALL_AT := "Helltide_SMP+_Any"
 const FOES := KINDS[0]
 const HARBINGER := KINDS[5]
 const CHEST := "usz_rewardGizmo_"
@@ -105,7 +109,7 @@ static func learn(st, from: Dictionary) -> Dictionary:
 
 ## Everything of them, from a reader of a thread's own. `tasks`: whispers.gd read().tasks.
 static func read(st, tasks: Dictionary) -> Dictionary:
-	var out := {"places": [], "lands": {}, "chests": [], "harbinger": -1}
+	var out := {"places": [], "lands": {}, "chests": [], "harbinger": -1, "small": Whispers.small_events(st)}
 	var layers := {}
 	for id in tasks:
 		var t: Dictionary = tasks[id]
@@ -137,6 +141,7 @@ static func read(st, tasks: Dictionary) -> Dictionary:
 	var kinds := {}
 	for n in KINDS:
 		kinds[LocalEvents._hash_of(n)] = n
+	kinds[LocalEvents._hash_of(SMALL_AT)] = SMALL_AT
 	var zones := {}
 	for e in st.toc_entries(LocalEvents.SUBZONES):
 		zones[String(e.name)] = int(e.id)
@@ -152,12 +157,14 @@ static func read(st, tasks: Dictionary) -> Dictionary:
 		var r = JSON.parse_string(st.record_json(int(e.id)))
 		if not (z is Dictionary) or not (r is Dictionary):
 			continue
-		var land := {"name": name, "set": int(e.id), "world": LocalEvents._ref(z.get("snoPrimaryWorld")), "if": LocalEvents._ref(r.get("snoCampaignEnableCondition")), "foes": 0, "spots": [], "sky": -1}
+		var land := {"name": name, "set": int(e.id), "world": LocalEvents._ref(z.get("snoPrimaryWorld")), "if": LocalEvents._ref(r.get("snoCampaignEnableCondition")), "foes": 0, "spots": [], "small": [], "sky": -1}
 		for m in r.get("tMarkerSet", []):
 			var b := LocalEvents._first(m.get("ptBase"))
 			var kind := String(kinds.get(str(b.get("gbidSpawnLocType")), "")) if String(b.get("__type", "")) == "MarkerSpawnLocData" else ""
 			if kind == FOES:
 				land.foes += 1
+			elif kind == SMALL_AT:
+				land.small.append([LocalEvents._place(m), "%d:%d" % [int(e.id), int(m.nID)]])
 			elif kind != "":
 				land.spots.append([kind, LocalEvents._place(m), "%d:%d" % [int(e.id), int(m.nID)]])
 		if int(land.foes) < 100:      # OURS: a few places within a stronghold or an arena are no land of their own
@@ -346,6 +353,49 @@ func look() -> void:
 			begun.emit("helltide", _here)
 			_say(_word("The Helltide Rises", "1234747", "title"), _name_of(_here))
 	_stand()
+	_ask_small()
+
+
+# OURS: the nearest place of a small event near the hero has one of them, one that a whisper under way waits for if there is such.
+func _ask_small() -> void:
+	var e = kept_by.get("events") if kept_by != null else null
+	if e == null or not is_instance_valid(e):
+		return
+	var at: Vector3 = play.view.hero.position
+	var come := Rules.num("helltide.come", 70.0)
+	for k in e.called.keys():
+		if e.called[k].get("small", false) and str(e.active.get("by", "")) != str(k) and (_here <= 0 or at.distance_to((e.called[k].at as Transform3D).origin) > come):
+			e.called.erase(k)
+	# (what somebody else asks for, and the place a whisper waits for a local event at, go before)
+	if _here <= 0 or not e.active.is_empty() or e.called.values().any(func(c): return c.get("small", false) or int(c.world) == int(play.runner.world) and at.distance_to((c.at as Transform3D).origin) < float(c.get("come", come))) \
+			or e._wanted_places().values().any(func(p): return int(p.world) == int(play.runner.world) and at.distance_to((p.at as Transform3D).origin) < Rules.num("events.come", 70.0)):
+		return
+	var t := turn("helltide")
+	var best := []
+	var best_d := come
+	for s in info.lands[_here].small:
+		var d := at.distance_to((s[0] as Transform3D).origin)
+		if d < best_d and int(had.get(s[1], -1)) != t and float(absi(hash([s[1], t])) % 1000) < Rules.num("helltide.small_share", 0.6) * 1000.0:
+			best = s
+			best_d = d
+	if best.is_empty():
+		return
+	var w = kept_by.get("whispers")
+	var asked: Array = w.small_wanted(_here) if w != null and is_instance_valid(w) else []
+	var may: Array = info.small.filter(func(s): return int(s.set) in asked)
+	if may.is_empty():
+		may = info.small
+	if may.is_empty():
+		return
+	var which: Dictionary = may[absi(hash([best[1], t, "which"])) % may.size()]
+	var key: String = best[1]
+	var land := _here
+	e.called[key] = {"set": int(which.set), "quest": int(which.quest), "world": int(play.runner.world), "at": best[0], "may": func(): return true, "small": true, "kind": "small",
+		"come": come, "leave": Rules.num("helltide.leave", 110.0), "lost": func(_q): had[key] = t, "done": func(_q):
+			had[key] = t
+			var ws = kept_by.get("whispers")
+			if ws != null and is_instance_valid(ws):
+				ws.small_done(int(which.set), land)}
 
 
 func _step_out() -> void:
@@ -365,7 +415,7 @@ func _ask(of: Dictionary) -> void:
 	var keys := now.map(func(p): return p.key)
 	for k in e.called.keys():
 		# (one that is being fought is gone through to its end, though its time is over)
-		if k is String and not (k in keys) and str(e.active.get("by", "")) != k:
+		if k is String and not e.called[k].get("small", false) and not (k in keys) and str(e.active.get("by", "")) != k:
 			e.called.erase(k)
 	for k in _told.keys():
 		if not (k in keys):
@@ -398,7 +448,7 @@ func marks(world: int) -> Array:
 	var e = kept_by.get("events") if kept_by != null else null
 	var out := []
 	for k in (e.called if e != null and is_instance_valid(e) else {}):
-		if k is String and int(e.called[k].world) == world:
+		if k is String and int(e.called[k].world) == world and not e.called[k].get("small", false):
 			out.append({"at": (e.called[k].at as Transform3D).origin, "name": _title(int(e.called[k].quest)), "kind": e.called[k].kind})
 	return out
 

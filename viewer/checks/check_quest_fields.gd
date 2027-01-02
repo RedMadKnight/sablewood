@@ -79,6 +79,7 @@ func _till_done() -> void:
 func _unknown() -> void:
 	for type in ["PlayerLevel", "PlayerHasFoundHiddenCache", "QuestItemCount", "PlayerHasFollower", "CurrentZone", "CurrentLevelArea", "PostCampaignComplete", "PlayerPotionDoses", "PlayerTrackedReward"]:
 		ok(_judge(type, {}, 0, {}) == null, "%s is not known without its fact" % type)
+	ok(_judge("LevelAreaTag") == null and Conditions.judge([leaf("LevelAreaTag")], {"unset": true}) == null, "the tags of a level area are in no record: not known to the world either")
 	ok(_judge("PlayerVariableString") == null and _judge("Attribute") == null and _judge("DungeonState", {}, 1) == null, "a callback's variable, an attribute and a dungeon's state stay not known")
 	ended += 1
 
@@ -107,9 +108,9 @@ func _world() -> void:
 	facts["progress"] = {}
 	var open := Array(Facts.held(facts))
 	open.sort()
-	ok(Facts._asked.keys() == [201, 203, 205, 206] and open == [201, 203, 205], "of six conditions four are the core's gap and three of them hold: %s" % [open])
+	ok(Facts._asked.keys() == [201, 203, 204, 205, 206] and open == [201, 203, 204, 205], "of six conditions five are the core's gap and four of them hold: %s" % [open])
 	facts["progress"] = {7: [3, -1]}
-	ok(Array(Facts.still(PackedInt32Array(open), facts)) == [201, 205], "the quest done: what asks for it is shut at once")
+	ok(Array(Facts.still(PackedInt32Array(open), facts)) == [201, 204, 205], "the quest done: what asks for it is shut at once")
 	Facts._read = false
 	Facts._asked = {}
 	ok([Facts.zone_kept(8, 4), Facts.zone_kept(8, -1), Facts.zone_kept(9, -1)] == [4, 4, -1], "between two areas the zone stays, in another world it does not")

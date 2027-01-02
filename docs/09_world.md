@@ -471,7 +471,8 @@ Over 300 scenes: 279,978 blocks read, 349 invalid, and 48,686 plain (15%). The s
 
 - **Kind:** `ptBase[0].ptActorGizmoData[0].ptTraversalInstanceData[0].eTraversalType`: 0 jump, 1 duck under, 2 climb up, 3 climb down, 4 hand over hand, 5 slide, 6 ladder up, 7 ladder down.
 - **Way:** `ptMarkerLinks[].nMarkerID`, in order, name markers of the same set. The last one's actor has `ptPropData[0].fIsTraversalExit` 1. The way leads from the gizmo to that exit only; a way there and back is two gizmos. A slide has one.
-- **Reach:** `flOperationRadius` of the actor (1 m). `tConditionData.snoGizmoCondition` and the marker's own conditions decide whether it is there.
+- **Reach:** `flOperationRadius` of the actor (1 m; more than 0 on 216 of 851 switches, 255 shrines, 88 signs, 40 doors): the hero uses it from there where that is farther than the least reach.
+- **What a use takes:** `flGizmoUseTime` s (0.1 to 6; 781 actors, among them 310 switches, 155 shrines, 36 of 41 things to carry), with a bar where `fGizmoShowProgressBar` is set (772) and the word `hGizmoChannelingLabel` names in the list `GizmoOperationMessages` ("Placing...", "Unlocking..."). He breaks it off by going, by a blow of his own or by falling. OURS: a foe's blow does not break it off; the bar's look (`hud.holding_*`); the time may be changed (`play.use_time_times`). Portals (63) are walked into and never held. `tConditionData.snoGizmoCondition` and the marker's own conditions decide whether it is there.
 - **Clips:** the anim sets name a clip for each of the powers `Player_Traversal_Jump`, `_Crawl`, `_ClimbUp`, `_ClimbDown`, `_Zipline`, `_Slide`, `_LadderUp`, `_LadderDown`. It has one permutation for each stretch of the way. HYPOTHESIS: which power goes with which kind is read from the names.
 
 `NavGrid` holds them as links. A search goes over them only when asked to (`nav_search` with `links`): the hero and a person who leads him do, all others do not. Ours: an end is the standing place within 2 m that is nearest in height, then across, nearer to its own end than to the other, and from which one can walk on to 400 places (the top of a heap to crawl under is none); one moves straight from place to place (`viewer/traversal.gd`).
@@ -570,7 +571,8 @@ Not used, by the number of sets:
 - what water, ocean and ground fog are baked into: `tBakedFlowMapTextureInfo`, `tBakedGroundFogMaskTextureInfo`, the index lists, `arFogMask`, `arOceanMask`, the wave lengths (192);
 - lights: `pathShadowIntensity` (mostly 1), `tMatTexProjected` (few filled), `pathSourceRadius`, `flShadowZBias`, `flShadowZSlopeScaleBias`, `flShadowNearPlane`, `flSoftShadowRadius` (197), `dwAffectsFlags` (191), `eMobility` (180): W7i;
 - reflection probes: `eReflectionProbeShape` (135), `unk_4f5b254` (149): the player has none;
-- not worked out: `dwMarkerActorFlags` (346), `eOverrideFadeSettings` (277), `unk_4327903` (275), `unk_114300f` (193), `bDieOverride` and `unk_3d07f2f` (83), `fSpawnTimeIsADelay` (76), `hFlavorTextOverride` (16), `flDelayBeforeDeath` (13), `eTriggerBehavior` (8), `eAmbientSoundShape` (17, always 2), and the poses of the dead `arBakedBoneTransforms` (4).
+- looked at and left (`17_actor_marker_fields.md` F6): `dwMarkerActorFlags` (346), `eOverrideFadeSettings` (277);
+- not worked out: `unk_4327903` (275), `unk_114300f` (193), `bDieOverride` and `unk_3d07f2f` (83), `fSpawnTimeIsADelay` (76), `hFlavorTextOverride` (16), `flDelayBeforeDeath` (13), `eTriggerBehavior` (8), `eAmbientSoundShape` (17, always 2), and the poses of the dead `arBakedBoneTransforms` (4).
 
 Check: `checks/check_place_more.tscn`.
 

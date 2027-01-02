@@ -900,6 +900,7 @@ func _draw_over_world() -> void:
 		_over_list.draw_polyline(dia, Color(0.1, 0.08, 0.06), 2.0)
 	var hero = view.hero
 	_draw_target()
+	_draw_holding(hero)
 	if view.get("combat") != null:
 		var up := size.y / UiDialog.DESIGN.y
 		_draw_states(view.combat.on_hero, Vector2(size.x * 0.5, size.y - Rules.num("hud.hero_states_up", 190.0) * up), up)
@@ -934,6 +935,24 @@ func _draw_over_world() -> void:
 		_over_list.draw_string_outline(font, pos, line[0], HORIZONTAL_ALIGNMENT_LEFT, -1, line[1], 4, Color(0, 0, 0, 0.85))
 		_over_list.draw_string(font, pos, line[0], HORIZONTAL_ALIGNMENT_LEFT, -1, line[1], line[2])
 		y += line[1] + 4.0
+
+
+# He holds his hand to a thing: how much of it is done, and the word of its record. OURS: the bar's look and its place.
+func _draw_holding(hero) -> void:
+	var h: Dictionary = hero.get("holding") if hero != null and hero.get("holding") is Dictionary else {}
+	if h.is_empty() or not bool(h.bar):
+		return
+	var up := size.y / UiDialog.DESIGN.y
+	var box := Vector2(Rules.num("hud.holding_wide", 200.0), Rules.num("hud.holding_high", 7.0)) * up
+	var r := Rect2(Vector2((size.x - box.x) * 0.5, size.y - Rules.num("hud.holding_up", 300.0) * up), box)
+	_over_list.draw_rect(r.grow(2.0), Color(0, 0, 0, 0.75))
+	_over_list.draw_rect(Rect2(r.position, Vector2(r.size.x * clampf(1.0 - float(h.left) / maxf(float(h.of), 0.01), 0.0, 1.0), r.size.y)), Color(0.85, 0.72, 0.42))
+	var font := get_theme_default_font()
+	var px := int(16 * up)
+	var w := font.get_string_size(String(h.text), HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
+	var at := Vector2((size.x - w) * 0.5, r.position.y - 8.0 * up)
+	_over_list.draw_string_outline(font, at, h.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px, 4, Color(0, 0, 0, 0.85))
+	_over_list.draw_string(font, at, h.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px, Color(0.95, 0.92, 0.85))
 
 
 var _focus_names := {}     # actor sno -> the name shown over the one in focus

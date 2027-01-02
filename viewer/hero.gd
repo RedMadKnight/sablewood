@@ -222,7 +222,7 @@ func _place_of(a: Dictionary) -> Vector3:
 
 
 # The actor a click named is used once the hero stands within INTERACT_REACH of its body.
-func _use_if_near() -> bool:
+func _use_if_near(at_once := false) -> bool:
 	if interact_with == null:
 		return false
 	var a: Dictionary = interact_with
@@ -239,6 +239,31 @@ func _use_if_near() -> bool:
 		_cross(a.traversal)
 		return true
 	_face(Vector3(o.x - position.x, o.y - position.y, 0))
+	var takes: Dictionary = ambient.takes(a) if not at_once and controlled and ambient != null and ambient.has_method("takes") else {}
+	if float(takes.get("seconds", 0.0)) > 0.0:
+		if holding.is_empty() or not is_same(holding.a.node, a.node):
+			holding = {"a": a, "left": float(takes.seconds), "of": float(takes.seconds), "text": takes.text, "bar": takes.bar, "from": position}
+		return true
+	return _use_it(a)
+
+
+# He holds his hand to a thing that takes its time (flGizmoUseTime), and uses it when that is over; going off, a blow of his own or a fall breaks it off.
+# OURS: a foe's blow does not.
+var holding := {}      # {a, left, of, text, bar, from}
+func _hold_on(dt: float, goes: bool) -> void:
+	if holding.is_empty():
+		return
+	if goes or not is_instance_valid(holding.a.get("node")) or path_i < path.size() or (holding.from as Vector3).distance_to(position) > 0.5:
+		holding = {}
+		return
+	holding.left = float(holding.left) - dt
+	if float(holding.left) <= 0.0:
+		var a: Dictionary = holding.a
+		holding = {}
+		_use_it(a)
+
+
+func _use_it(a: Dictionary) -> bool:
 	if ambient != null and ambient.has_method("operate"):
 		ambient.operate(a)
 	if a.has("fallen"):      # a thing taken from the ground (ground_loot.gd) is nobody's to use
@@ -1679,6 +1704,8 @@ func _work(dt: float) -> void:
 	if second_max > 0.0 and not down:
 		second = clampf(second + second_regen * dt, 0.0, second_max)
 	_kept_press(dt)
+	if attacking > 0.0 or down or not can_move:
+		holding = {}
 	if _crossing_tick(dt):
 		return
 	if _evade_process(dt):
@@ -1713,6 +1740,7 @@ func _work(dt: float) -> void:
 	# hero there (click, _use_if_near); it no longer opens because he came near. A hero that walks by
 	# himself uses the doors that stop him (_path_step).
 	_use_if_near()
+	_hold_on(dt, dir != Vector2.ZERO)
 	_strike_if_near(dt)
 	_pad_repeat()
 	if dir != Vector2.ZERO:
@@ -2233,7 +2261,7 @@ func _path_step(dt: float) -> bool:
 				var keep := path
 				var keep_i := path_i
 				interact_with = who
-				if not _use_if_near():
+				if not _use_if_near(true):
 					interact_with = null
 					ambient.operate(who)
 					interacted.emit(who)
