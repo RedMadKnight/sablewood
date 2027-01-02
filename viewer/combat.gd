@@ -1508,6 +1508,7 @@ signal hero_died                                  # the hero's life ran out
 signal hero_revived                               # he stands again (_hero_rises)
 signal killed(a: Dictionary)                      # a monster died: for the quest's kill events
 signal told(event: String, use: Dictionary, a: Dictionary)   # an event of the fight (_tell), for player_events.gd
+signal dealt(a: Dictionary, amount: float, how: Dictionary)   # what a blow took from a foe: {crit, over, dot, hired}, for fight_numbers.gd
                                                   # (event type 0; filters snoActor,
                                                   # snoMonsterFamily, gbidActorGroup)
 
@@ -1562,7 +1563,8 @@ func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 			_lay_on(a, basic, level, state)
 		return 0.0
 	var chance: float = stats.crit_chance(basic, state)
-	if chance > 0.0 and rng.randf() < chance:   # nothing is drawn without a chance
+	var crit: bool = chance > 0.0 and rng.randf() < chance   # nothing is drawn without a chance
+	if crit:
 		damage *= stats.crit_factor(basic, state)
 		print("combat: a critical blow, x%.2f: %.1f" % [stats.crit_factor(basic, state), damage])
 		_tell("crit", basic, state, a)
@@ -1571,7 +1573,7 @@ func strike(a: Dictionary, basic: Dictionary, level: int) -> float:
 	var from: Vector3 = (hero as Node3D).position if hero is Node3D else Vector3.INF
 	damage = MonsterTraits.takes(a, damage, int(basic.get("damage_type", 0)), from)
 	a["blow_sounds"] = basic.get("sounds", {})
-	ambient.hurt(a, casts.through(a, damage), int(basic.get("damage_type", 0)), from)
+	_takes(a, damage, int(basic.get("damage_type", 0)), from, {"crit": crit, "over": basic.get("overpowers", false)})
 	_tell("hit", basic, state, a)
 	if a.has("fight"):      # (only one who fights has the time of it counted)
 		MonsterCasts.impact(a, int(basic.get("impact", -1)))
@@ -1599,7 +1601,8 @@ func lands(a: Dictionary, use: Dictionary, share: Dictionary, from: Vector3, tim
 	var how := use.merged(share, true)
 	var state := state_with(a)
 	var damage: float = stats.hit_damage(how, int(hero.level), 0.5 if share.has("dot") else rng.randf(), state) * times
-	if not share.has("dot") and damage > 0.0 and rng.randf() < float(stats.crit_chance(how, state)):
+	how["crit"] = not share.has("dot") and damage > 0.0 and rng.randf() < float(stats.crit_chance(how, state))
+	if how.crit:
 		damage *= stats.crit_factor(how, state)
 	return deals(a, how, damage, from, by, not share.has("dot"))
 
@@ -1609,13 +1612,22 @@ func held_type() -> int:
 	return int((stats.held[0] as Dictionary).get("type", 0)) if not stats.held.is_empty() else 0
 
 
+# The blow's damage taken from `a`, and told: nothing of what has no life (a crate).
+func _takes(a: Dictionary, damage: float, type: int, from: Vector3, how: Dictionary) -> void:
+	var alive: bool = ambient.life_of(a) > 0.0
+	var taken: float = casts.through(a, damage)
+	ambient.hurt(a, taken, type, from)
+	if alive:
+		dealt.emit(a, taken, how)
+
+
 func deals(a: Dictionary, how: Dictionary, damage: float, from: Vector3, by := {}, winces := true) -> float:
 	if damage <= 0.0 or a.get("dead", false):
 		return 0.0
 	struck(a, by)
 	damage = MonsterTraits.takes(a, damage, int(how.get("damage_type", 0)), from if winces else Vector3.INF)
 	a["blow_sounds"] = how.get("sounds", {})
-	ambient.hurt(a, casts.through(a, damage), int(how.get("damage_type", 0)), from)
+	_takes(a, damage, int(how.get("damage_type", 0)), from, {"crit": how.get("crit", false), "over": how.get("overpowers", false), "dot": not winces, "hired": how.get("by_mercenary", false)})
 	if winces and a.has("fight"):
 		MonsterCasts.impact(a, int(how.get("impact", -1)))
 		HitLooks.put(a, how, from, (a.node as Node3D).position)
@@ -1706,7 +1718,7 @@ func _lay_on(a: Dictionary, basic: Dictionary, level: int, state: Dictionary) ->
 func _states_tick(a: Dictionary, dt: float) -> bool:
 	for d in States.tick(a, dt):
 		var state := state_with(a)
-		ambient.hurt(a, casts.through(a, MonsterTraits.takes(a, float(d.damage), int(d.type))), int(d.type), (hero as Node3D).position if hero is Node3D else Vector3.INF)
+		_takes(a, MonsterTraits.takes(a, float(d.damage), int(d.type)), int(d.type), (hero as Node3D).position if hero is Node3D else Vector3.INF, {"dot": true, "hired": (d.source as Dictionary).get("by_mercenary", false)})
 		looks.fell(a.node, int(d.type))
 		_tell("dot", d.source, state, a)
 		if a.get("dead", false):

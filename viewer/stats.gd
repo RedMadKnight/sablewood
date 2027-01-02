@@ -784,9 +784,8 @@ var most_resistance := 0.0   # flMaxResistanceReduction
 func let_through(level: int, damage_type := 0, state := {}) -> float:
 	if given.is_empty() and told.is_empty() and timed.is_empty() and running.is_empty():
 		return 1.0
-	var row: Dictionary = _rows.get(level, {})
-	var a := _taken(_number("Armor_Total", level), float(row.get("nArmorDampingFactor", 0)), float(row.get("flArmorDamageReductionScalar", 0.0)), most_armor)
-	var r := _taken(_number("Resistance_Total", level, damage_type), float(row.get("nResistanceDampingFactor", 0)), float(row.get("flResistanceDamageReductionScalar", 0.0)), most_resistance)
+	var a := armor_share(level)
+	var r := resistance_share(level, damage_type)
 	var more: float = _told_gives("reduction", {}, state, damage_type)[1]
 	for l in [["Damage_Reduction_From_Near", "near"], ["Damage_Reduction_From_Far", "far"], ["Damage_Percent_Reduction_From_Elites", "elite"],
 			["Damage_Reduction_At_Low_Health", "own_low"], ["Damage_Reduction_At_High_Health", "own_high"]] + LAID_REDUCTION:
@@ -796,6 +795,16 @@ func let_through(level: int, damage_type := 0, state := {}) -> float:
 		if _is(state, l[1]):
 			more *= maxf(0.0, 1.0 + _gives(l[0]))
 	return (1.0 - a) * (1.0 - r) * clampf(1.0 - _gives("Damage_Reduction"), 0.0, 1.0) * more
+
+
+func armor_share(level: int) -> float:
+	var row: Dictionary = _rows.get(level, {})
+	return _taken(_number("Armor_Total", level), float(row.get("nArmorDampingFactor", 0)), float(row.get("flArmorDamageReductionScalar", 0.0)), most_armor)
+
+
+func resistance_share(level: int, damage_type: int) -> float:
+	var row: Dictionary = _rows.get(level, {})
+	return _taken(_number("Resistance_Total", level, damage_type), float(row.get("nResistanceDampingFactor", 0)), float(row.get("flResistanceDamageReductionScalar", 0.0)), most_resistance)
 
 
 static func _taken(have: float, damping: float, scalar: float, most: float) -> float:

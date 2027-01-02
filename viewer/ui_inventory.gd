@@ -32,8 +32,8 @@
 #   The strip of main pages over the panel (the page's name and key, a tab per page) is
 #   ui_main_tabs.gd; the pages other than this panel (abilities, the class's, activities) are
 #   ui_panel_page.gd, built when their tab is first chosen (_build_page, show_main).
-#   NOT DRAWN: the button legend (dialog ButtonLegend 162972), the materials and statistics
-#   fly-outs (their button MaterialsButton is shown and does nothing), the inspect and wardrobe
+#   NOT DRAWN: the button legend (dialog ButtonLegend 162972), the materials' fly-out
+#   (MaterialsButton opens the statistics' alone: ui_hero_numbers.gd), the inspect and wardrobe
 #   buttons' screens (shown, no action), the talisman's, the mount's and the seasonal pages.
 extends Control
 
@@ -1699,6 +1699,43 @@ func _clicked(control_name: String, control) -> void:
 		inventory.sort_tab(int(SORT_BUTTONS[control_name]))
 	elif control_name == SORT_CURRENT:
 		inventory.sort_tab(tab)
+	elif control_name == NUMBERS_BUTTON:
+		show_numbers()
+
+
+# The hero's statistics (ui_hero_numbers.gd), built when first asked for: beside the panel, over it in the tree as the record has it.
+const UiHeroNumbers = preload("res://viewer/ui_hero_numbers.gd")
+const NUMBERS_BUTTON := "MaterialsButton"
+var numbers_window: UiHeroNumbers
+func show_numbers() -> void:
+	if numbers_window == null:
+		if _storage_busy():
+			get_tree().process_frame.connect(show_numbers, CONNECT_ONE_SHOT)
+			return
+		numbers_window = UiHeroNumbers.new()
+		numbers_window.name = "HeroNumbers"
+		panel.add_child(numbers_window)
+		if not numbers_window.setup(storage, ui, inventory):
+			return
+		numbers_window.told.connect(_show_words)
+	if numbers_window.is_open():
+		numbers_window.close()
+		return
+	var at := _node(UiHeroNumbers.PLACE)
+	numbers_window.open(panel.size, (at.get_meta("ui_style", {}) as Dictionary).get("num", {}) if at != null else {})
+
+
+# Words of the game beside a control, in the things' tooltip; none: it goes.
+func _show_words(c: Control, text: String) -> void:
+	if c == null or text == "":
+		_hide_tip()
+		return
+	_clear_tip(_tip_box)
+	_write_tip(_tip_box, Array(text.split("\n")).map(func(l): return {"kind": "text", "markup": l}), size.y / UiDialog.DESIGN.y if size.y > 0 else 1.0, 0)
+	_tip_worn.visible = false
+	_tip.visible = true
+	_tip.reset_size()
+	_place_tip.call_deferred(c)
 
 
 # ---- the mouse ----
@@ -1955,12 +1992,7 @@ func _armor_of(inst: Dictionary) -> int:
 
 
 func _fill_tip(box: VBoxContainer, inst: Dictionary, k: float, heading: String, more: Array) -> void:
-	for ch in box.get_children():
-		box.remove_child(ch)
-		ch.queue_free()
-	var f := dlg.font(FONT)
-	var colors: Dictionary = _tip_colors
-	var busy := _storage_busy()
+	_clear_tip(box)
 	var lines: Array = []
 	if heading != "":
 		lines.append({"kind": "heading", "text": heading})
@@ -1971,6 +2003,19 @@ func _fill_tip(box: VBoxContainer, inst: Dictionary, k: float, heading: String, 
 		lines.append({"kind": "separator"})
 		for m in more:
 			lines.append({"kind": "compare", "text": m[0], "color": m[1]})
+	_write_tip(box, lines, k, int(inst.get("quality", 0)))
+
+
+static func _clear_tip(box: VBoxContainer) -> void:
+	for ch in box.get_children():
+		box.remove_child(ch)
+		ch.queue_free()
+
+
+func _write_tip(box: VBoxContainer, lines: Array, k: float, quality: int) -> void:
+	var f := dlg.font(FONT)
+	var colors: Dictionary = _tip_colors
+	var busy := _storage_busy()
 	for line in lines:
 		var kind := String(line.get("kind", ""))
 		if kind == "separator":
@@ -1992,7 +2037,7 @@ func _fill_tip(box: VBoxContainer, inst: Dictionary, k: float, heading: String, 
 			r.add_theme_font_size_override(key + "_size", fs)
 		var col: Color = LINE_COLORS.get(kind, TIP_COLOR)
 		if kind == "name":
-			col = _quality_color(int(inst.get("quality", 0)))
+			col = _quality_color(quality)
 		elif kind == "compare":
 			col = line.color
 		r.add_theme_color_override("default_color", col)
@@ -2901,6 +2946,8 @@ func close() -> void:
 		return
 	visible = false
 	_hover = null
+	if numbers_window != null:
+		numbers_window.visible = false
 	if _tip != null:
 		_hide_tip()
 	_drop_model()                            # the copy is not kept while the screen is shut

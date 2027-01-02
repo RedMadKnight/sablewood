@@ -28,11 +28,13 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | What a place's records say: its monsters' level, its loading picture, the name of the land or the area over the minimap | partly | shadows of clouds, what is a town, the lands' colours on a map; see 11_worlds.md WD6 |
 | The dyes, the shade of skin and the steps of townspeople | partly | their hair's colour; crowds and cutscenes; not yet seen in a window |
 | The game's global settings (fight, portals, windows, discovered areas) | partly | what a blow shows on the one struck; see the count of fields below |
+| Numbers and words over those struck | works | the times, ways and colours are our own; not yet seen in a window |
 | Followers who fight at the hero's side | works | |
 | Mercenaries: one hired, one as a reinforcement, skills, rapport | partly | their panel, the barter, the caches; not yet seen in a window |
 | Loot: things and gold on the ground, beams, names, pick-up | works | |
 | Items: affixes, aspects, gems, runes, sets, paragon board, glyphs | partly | |
 | Vendors, crafters, the chest | works | |
+| The hero's statistics: 180 of the game's 306 rows, with the numbers the fight uses | partly | what summoned ones, lucky hits, thorns and areas give; the tab of materials; not yet seen in a window |
 | Tempering, masterworking, the Horadric Cube | partly | 49 of the cube's 1,136 results are unknown |
 | Dungeon keys and dungeon affixes | partly | most affixes only have their name; 22 of 77 kinds of events happen |
 | Tutorials, achievements, lore, titles, emblems, renown, collections, action wheel | works | challenges of seasons |
