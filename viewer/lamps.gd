@@ -65,6 +65,10 @@ class Lamp:
 	var colors: PackedColorArray
 	var radii: PackedVector2Array     # the radius's
 	var hours := 0                    # W7h: HourLit
+	var group := 0                    # W7i: eLightGroup
+	var color := Color.WHITE          # the record's, and its fog, and its flicker, for those of a group
+	var fog := 1.0
+	var own_flicker := [Vector2.ZERO, Vector2.ZERO]
 	var period: float
 	var loop := Vector2(0, 1)
 	var by_day := false
@@ -96,6 +100,12 @@ class Lamp:
 # (fog_volumes.gd holds). Put out it costs nothing.
 const FogVolumes = preload("res://viewer/fog_volumes.gd")
 var _by_hour := []
+
+# W7i. What the weather in force says of a group of lights (weather.gd light_groups) is laid over the group's own. HYPOTHESIS, by the
+# fields' names: pathColor, pathIntensity, pathRadius and the flicker stand in place of the light's, pathIntensityScaler and
+# flFogIntensityScale multiply. Not used: pathShadowIntensity (8 weathers; the lamps throw no shadow), pathFalloff (2).
+var groups := {}
+var _grouped := []           # the lights of a group
 
 static var exposure_now := NO_WEATHER      # the last weather's (effect_lights.gd)
 var exposure := NO_WEATHER
@@ -277,7 +287,12 @@ func world_light(l: Dictionary) -> Node3D:
 		n.light_energy = 0.0
 	node.transform = Transform3D(Basis(l.rotation), l.position) * node.transform
 	e.node = node
+	e.color = l.color
+	e.fog = node.light_volumetric_fog_energy
+	e.group = int(l.get("group", 0)) if Rules.flag("lights.by_group", true) else 0
 	_all.append(e)
+	if e.group > 0:
+		_grouped.append(e)
 	if not e.keys.is_empty() or not e.times.is_empty() or not e.radii.is_empty():
 		(_by_day if e.by_day else _moving).append(e)
 	if Rules.flag("lights.flicker", true):
@@ -286,7 +301,8 @@ func world_light(l: Dictionary) -> Node3D:
 		e.dance = float(l.get("dance", 0.0))
 		e.dance_delay = l.get("dance_delay", Vector2.ZERO)
 		e.home = node.position
-		if (e.flicker != Vector2.ZERO or e.dance > 0.0) and (_moving.is_empty() or _moving[-1] != e):
+		e.own_flicker = [e.flicker, e.flicker_delay]
+		if (e.group > 0 or e.flicker != Vector2.ZERO or e.dance > 0.0) and (_moving.is_empty() or _moving[-1] != e):
 			_moving.append(e)
 	node.light_energy = 0.0      # until its turn (tick): a piece of the world brings up to 300 at once
 	_to_turn.append(e)
@@ -301,7 +317,10 @@ func world_light(l: Dictionary) -> Node3D:
 
 
 # Weather.apply: the weather's exposure (stops), and the time of day, or less than 0 in a cutscene (the clock stays).
-func set_weather(stops: float, tod: float) -> void:
+func set_weather(stops: float, tod: float, p_groups := {}) -> void:
+	if tod >= 0.0 and p_groups != groups:
+		groups = p_groups
+		_to_turn.append_array(_grouped)
 	if absf(stops - exposure) > EXPOSURE_STEP:
 		exposure = stops
 		exposure_now = stops
@@ -322,16 +341,31 @@ func set_weather(stops: float, tod: float) -> void:
 # A light's energy, fall and colour for the exposure and the hour there are.
 func _set_light(e: Lamp) -> void:
 	var unit := Weather.LIGHT_UNIT * Weather.LAMP_SHARE * WORLD_SHARE * pow(2.0, exposure)
-	var now := e.intensity
-	var most := e.top
+	var g: Dictionary = groups.get(e.group, {})
+	var now: float = g.get("intensity", e.intensity)
+	var most: float = maxf(e.top, now)
 	if e.by_day:
-		if not e.keys.is_empty():
+		if not e.keys.is_empty() and not g.has("intensity"):
 			now = value_at(e.keys, day_time(e.keys[-1].x, day))
 		most = now
 		if not e.times.is_empty():
 			e.tint(color_at(e.times, e.colors, day_time(e.times[-1], day)))
 		if not e.radii.is_empty():
 			_reach_to(e, value_at(e.radii, day_time(e.radii[-1].x, day)))
+	if e.group > 0:
+		unit *= maxf(float(g.get("scale", 1.0)), 0.0)
+		if g.has("color") or e.times.is_empty():
+			e.tint(g.get("color", e.color))
+		for n in [e.node] + e.along:
+			n.light_volumetric_fog_energy = e.fog * maxf(float(g.get("fog", 1.0)), 0.0)
+		if g.has("radius"):
+			_reach_to(e, float(g.radius))
+		elif e.radii.is_empty():
+			_reach_to(e, e.radius)
+		if Rules.flag("lights.flicker", true):
+			e.flicker = g.get("flicker", e.own_flicker[0])
+			e.flicker_delay = g.get("flicker_delay", e.own_flicker[1])
+			e.level = Vector4(1, 1, 0, 0) if e.flicker == Vector2.ZERO else e.level
 	var f := world_fall(e.radius, e.bias, most * unit)
 	e.node.set(&"omni_attenuation" if e.node is OmniLight3D else &"spot_attenuation", f.y)
 	for n in e.along:
@@ -406,10 +440,11 @@ func tick(delta: float, camera: Vector3) -> void:
 			continue
 		asked += 1
 		var ph := turn_time(_t, e.period, e.loop)
-		if not e.by_day and not e.keys.is_empty():
+		var g: Dictionary = groups.get(e.group, {})
+		if not e.by_day and not e.keys.is_empty() and not g.has("intensity"):
 			e.base = maxf(value_at(e.keys, ph), 0.0) * e.scale
 			e.shine(e.base)
-		if not e.by_day and not e.times.is_empty():
+		if not e.by_day and not e.times.is_empty() and not g.has("color"):
 			e.tint(color_at(e.times, e.colors, ph))
 		if not e.by_day and not e.radii.is_empty():
 			_reach_to(e, value_at(e.radii, ph))
@@ -435,6 +470,7 @@ func _look_near(camera: Vector3) -> void:
 func tidy() -> void:
 	_all = _all.filter(_stands)
 	_by_day = _by_day.filter(_stands)
+	_grouped = _grouped.filter(_stands)
 	_by_hour = _by_hour.filter(_stands)
 
 

@@ -1071,6 +1071,20 @@ static void test_scenes() {
 	auto decals = game::scene_from_records(5, "s", json::parse(sc.c_str(), sc.size()), {{13, json::parse(de.c_str(), de.size())}});
 	CHECK(decals.markers.size() == 2 && decals.markers[0].decal && decals.markers[0].sort == -3 && decals.markers[0].angle == 0.5f);
 	CHECK(!decals.markers[1].decal && decals.markers[1].sort == 0);
+	// W3x: the values a marker lays over the materials, of its data and of its prefab's; a curve by the hour, a group of lights
+	std::string la = R"({"tMarkerSet":[{"snoname":{"sno":60,"group":57},"ptBase":[{"__type":"MarkerDecalData","ptRunTimeMaterialValues":[{"arMaterialScalarValues":[)"
+					 R"({"tValue":{"snoMaterialValue":{"sno":5,"name":"a"},"value":0.5,"nPathValGraphIndex":0,"eLightGroup":0}}],"arMaterialScalarGraphs":[{"pathValGraph":{)"
+					 R"("tHeader":{"arInterpScalar":[{"nScalarFunction":8}]},"ptArrayNodes":[{"tValueMin":1,"tTime":0},{"tValueMin":3,"tTime":0.5}]}}],)"
+					 R"("arMaterialVectorValues":[{"tValue":{"snoMaterialValue":{"sno":6,"name":"b"},"value":[1,0.5,0.25,1],"nPathValGraphIndex":-1,"eLightGroup":2}}],"arMaterialVectorGraphs":[]}]}],)"
+					 R"("tPrefabData":{"ptRunTimeMaterialValues":[{"arMaterialScalarValues":[{"tValue":{"snoMaterialValue":{"sno":5,"name":"a"},"value":9,"nPathValGraphIndex":-1}},)"
+					 R"({"tValue":{"snoMaterialValue":{"sno":7,"name":"c"},"value":4,"nPathValGraphIndex":-1}}]}]}},{"snoname":{"sno":61,"group":57},"ptBase":[{"__type":"MarkerDecalData"}]}]})";
+	auto laid = game::scene_from_records(5, "s", json::parse(sc.c_str(), sc.size()), {{13, json::parse(la.c_str(), la.size())}});
+	CHECK(laid.markers.size() == 2 && laid.markers[0].laid && !laid.markers[1].laid && laid.markers[0].laid->size() == 3);
+	if (laid.markers.size() == 2 && laid.markers[0].laid && laid.markers[0].laid->size() == 3) {
+		auto &a = laid.markers[0].laid->at(5), &b = laid.markers[0].laid->at(6), &c = laid.markers[0].laid->at(7);
+		CHECK(a.value[0] == 0.5f && a.by_day && a.keys.size() == 2 && a.keys[1].first == 0.5f && a.keys[1].second[0] == 3);
+		CHECK(b.vector && b.value[2] == 0.25f && b.group == 2 && b.keys.empty() && !c.vector && c.value[0] == 4);
+	}
 	std::string app = R"({"ptAppearanceLooks":[{"szLookName":1},{"szLookName":777}]})";
 	CHECK(game::look_index_of(json::parse(app.c_str(), app.size()), 777) == 1 && game::look_index_of(json::parse(app.c_str(), app.size()), 5) == -1);
 

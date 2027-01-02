@@ -860,6 +860,7 @@ class Place extends Node3D:
 	var spot := Transform3D.IDENTITY
 	var size := 1.0
 	var once := false
+	var laid := {}              # what its marker lays over the materials (laid_values.gd)
 	var view: Node = null
 	var kept: Kept = null
 	var system: Node3D = null
@@ -871,6 +872,7 @@ class Place extends Node3D:
 		spot = Transform3D(Basis(p.rotation as Quaternion), p.position)
 		size = float(p.scale)
 		once = p_once
+		laid = p.get("laid", {})
 		name = "ModelPlace_%d" % sno
 		_wait = 0.0 if once else randf() * 0.5
 
@@ -914,6 +916,8 @@ class Place extends Node3D:
 				var on: Vector3 = up * p
 				var f = ground.call(on)
 				return (up.affine_inverse() * Vector3(on.x, on.y, f)).z if f != null else null, up.basis)
+			if not laid.is_empty() and view.get("laid") != null:
+				view.laid.add(system, laid, true)
 			if kept.d.still:
 				system.set_process(false)
 		elif not _asked.has(sno):

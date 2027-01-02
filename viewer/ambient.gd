@@ -119,6 +119,7 @@ func add(items: Array) -> Dictionary:
 			a["corpse"] = clips.get("corpse", {})   # combat.gd _died: its pieces lie, then fade
 		if skel == null and clips.has("worn"):
 			IgcMat.wear(node, clips.worn)
+			_laid_again(node)
 		if skel != null:
 			# M17: a generated NPC's parts follow its base skeleton
 			var worn: Array = clips.get("parts_cloth", [])
@@ -142,6 +143,7 @@ func add(items: Array) -> Dictionary:
 			_cloth_on(a, skel, clips.get("cloth", []))
 			if not (clips.get("parts", []) as Array).is_empty():
 				stats["dressed"] = int(stats.get("dressed", 0)) + 1
+			_laid_again(node)
 			var player := AnimationPlayer.new()
 			node.add_child(player)
 			var lib := AnimationLibrary.new()
@@ -2400,3 +2402,9 @@ func _saved_has(list, a: Dictionary) -> bool:
 		if e is Array and e.size() >= 4 and int(e[0]) == int(a.get("actor", -1)) and Vector3(e[1], e[2], e[3]).distance_to(h) <= SAVE_AT:
 			return true
 	return false
+
+
+# What its marker lays over its materials (laid_values.gd), on what it wears since it was put down.
+static func _laid_again(node: Node) -> void:
+	if node.has_meta("laid_again") and (node.get_meta("laid_again") as Callable).is_valid():
+		(node.get_meta("laid_again") as Callable).call()

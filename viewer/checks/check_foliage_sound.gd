@@ -23,6 +23,10 @@ func _initialize() -> void:
 		print("check_foliage_sound: cannot open the game")
 		quit(2)
 		return
+	var wood := [{"inv": Transform3D(Basis.IDENTITY, Vector3(-10, 0, 0)), "foliage": {"struck": {5: PackedVector3Array([Vector3(2, 0, 0), Vector3(-1, 0, 0)])}}}]
+	_expect("a blow strikes the tree before him", Foliage.struck_by(wood, Vector3(10, 0, 0), Vector3(1, 0, 0), 2.5) == 5)
+	_expect("not one out of reach, nor one beside him", Foliage.struck_by(wood, Vector3(10, 0, 0), Vector3(1, 0, 0), 1.9) == 0 and Foliage.struck_by(wood, Vector3(10, 0, 0), Vector3(0, 1, 0), 2.5) == 0)
+	_blows()
 	# the short way against the whole record
 	var all: Array = st.toc_entries(9)
 	var sizes := []
@@ -51,6 +55,41 @@ func _initialize() -> void:
 	quit(1 if bad > 0 else 0)
 
 
+# A hero whose blow lands 0.3 s after it begins, beside a tree.
+class Fighter extends Node3D:
+	var _swing := {}
+	var _use := {"reach": 1.5, "hit_at": 0.3}
+	var radius := 0.3
+
+class Ears:
+	var hero: Node3D
+	var chunks := []
+	var heard := []
+	func _shot(x, _from, _night) -> void:
+		heard.append(x.sound)
+
+func _blows() -> void:
+	var g := Foliage.new()
+	var e := Ears.new()
+	e.hero = Fighter.new()
+	e.chunks = [{"inv": Transform3D.IDENTITY, "foliage": {"struck": {5: PackedVector3Array([Vector3(2, 0, 0)])}}}]
+	e.hero._swing = {"t": 0.1, "speed": 2.0}
+	g._blow(e, Vector3.ZERO)
+	var early := e.heard.size()
+	e.hero._swing.t = 0.2
+	g._blow(e, Vector3.ZERO)
+	g._blow(e, Vector3.ZERO)
+	_expect("it sounds as the blow lands, once (%d, %s)" % [early, e.heard], early == 0 and e.heard == [5])
+	e.hero._swing = {"t": 1.0, "speed": 2.0}
+	g._blow(e, Vector3.ZERO)
+	_expect("and at the next blow again", e.heard == [5, 5])
+	e.hero._use = {"reach": 9.0, "hit_at": 0.0}
+	e.hero._swing = {"t": 1.0, "speed": 2.0}
+	g._blow(e, Vector3.ZERO)
+	_expect("a bow strikes none", e.heard.size() == 2)
+	e.hero.free()
+
+
 func _one(st, id: int, sizes: Array) -> void:
 	var text: String = st.record_json(id)
 	var rec = JSON.parse_string(text)
@@ -63,7 +102,7 @@ func _one(st, id: int, sizes: Array) -> void:
 	if rustle > 0 and not got.is_empty():
 		sizes.append(got[2])
 	read += 1
-	if got.is_empty() if hum <= 0 and rustle <= 0 else got.size() == 4 and got[0] == hum and got[1] == rustle:
+	if got.is_empty() if hum <= 0 and rustle <= 0 and Foliage._sno(w.get("snoSoundImpact")) <= 0 else got.size() == 5 and got[0] == hum and got[1] == rustle and got[4] == Foliage._sno(w.get("snoSoundImpact")):
 		same += 1
 
 
