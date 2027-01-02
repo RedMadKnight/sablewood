@@ -538,7 +538,7 @@ static func people_beside(storage, world: int) -> PackedFloat32Array:
 
 
 ## The same of the quests' rooms in a world that is no single plan, by the layers _cells_beside gives corridors: who stands beside
-## them and what bears a group the quests may wait at. OURS: of `world.layouts_looked_at` layouts the one with the most of these on
+## them, what bears a group the quests may wait at and the portals. OURS: of `world.layouts_looked_at` layouts the one with the most of these on
 ## a floor is laid (dungeon.h liked).
 static func things_beside(storage, world: int, rooms: Array, named: Array) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
@@ -566,7 +566,10 @@ static func things_beside(storage, world: int, rooms: Array, named: Array) -> Pa
 					continue
 				var grouped: bool = b[0].get("ptServerData") is Array and (b[0].ptServerData as Array).any(func(v): return v is Dictionary and v.get("arActorGroups") is Array and not (v.arActorGroups as Array).is_empty())
 				var at := _vec(m.transform.get("wp"))
-				if (grouped or int(b[0].get("eActorType", -1)) in [1, 3, 4]) and not Rect2(Vector2.ZERO, size).has_point(Vector2(at.x, at.y)):
+				# (and a portal: the one on from the second wing of 2421998 stands in the middle of an arena tile beside the room,
+				# and a blind alley with a tree on that spot was laid there: 2401332 phase 193)
+				var gate: bool = b[0].get("ptActorGizmoData") is Array and (b[0].ptActorGizmoData as Array).any(func(v): return v is Dictionary and v.get("ptPortalGizmoData") is Array and not (v.ptPortalGizmoData as Array).is_empty())
+				if (grouped or gate or int(b[0].get("eActorType", -1)) in [1, 3, 4]) and not Rect2(Vector2.ZERO, size).has_point(Vector2(at.x, at.y)):
 					out.append_array(PackedFloat32Array([float(scene), at.x, at.y, at.z]))
 	return out
 

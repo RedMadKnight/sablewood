@@ -2128,6 +2128,11 @@ func _sign_waits(uid: int, message: Dictionary) -> bool:
 			var actor := _actor_of(cb)
 			if int(cb.tScriptMessageMap.eEventType) in GROUP_SIGNS:
 				can += 1
+			# the fall of one no layer places, who is called for the phase (_want_monsters): waited for while he is on his way or
+			# lives (the corpse trainer 2548751 of 2401330, phase 178: the message of his end came at once, and nobody fought him)
+			elif int(cb.tScriptMessageMap.eEventType) == 0 and mk == "" and actor > 0 and _monsters_asked.has("%d:%d" % [uid, actor]):
+				if _monster_pending or not _living(cb).is_empty():
+					can += 1
 			elif mk != "" and markers.has(mk) or mk == "" and actor > 0 and markers.values().any(func(m): return int(m.get("sno", -1)) == actor):
 				can += 1
 	return had < mini(int(message.get("nNeeded", 1)), can)

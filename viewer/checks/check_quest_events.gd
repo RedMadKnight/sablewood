@@ -178,6 +178,18 @@ func _beaten() -> void:
 	p[0]._stand_in_messages(0)
 	ok(p[0].current == 1, "at 5 of 100 the message comes")
 	ok(not p[0]._turns_on_him(a), "and no foe in the talk after it")
+	var fall := cb(0, [flt("Actor", {"snoActor": {"sno": 78}})])
+	var end := cb(36, [flt("String", {"szString": "Ended"})])
+	fall["unk_9c1ea4f"] = end.dwUID
+	var p2: Array = await _play(Store.new(), quest([way([fall]), way([end], 1)]))
+	p2[0]._monsters_asked["0:78"] = true
+	p2[0]._monster_pending = true
+	ok(p2[0]._sign_waits(0, end), "a message waits for the fall it names while he is being put down")
+	p2[0]._monster_pending = false
+	var b := _stand(p2[2], 78, Vector3(3, 0, 0))
+	ok(p2[0]._sign_waits(0, end), "and while he lives")
+	b["dead"] = true
+	ok(not p2[0]._sign_waits(0, end), "and where he could not be put down nothing is waited for")
 	ok(p[0].made_peace(0) == [] and p[0].made_peace(1) == [77] and p[0].made_peace(2) == [77], "he keeps the peace from the talk on, not before")
 	ended += 1
 
