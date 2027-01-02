@@ -231,6 +231,9 @@ PackedByteArray SwStorage::read(const String &path) {
 	return out;
 }
 
+// W2d: whether a tile's look variant counts for the scenes read from here on.
+void SwStorage::set_look_variants(bool on) { sw::game::look_variants.on = on; }
+
 // Which labelled layers the scenes read from here on carry (sw::game::LayerLabels): `on` false
 // reads every layer. The scenes kept are let go, so the next read follows the new choice.
 // `variants`: {a scene's variant (scene.h scene_variant): the labels on in it besides}.
@@ -1313,6 +1316,7 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 		d["nested"] = int64_t(sc.nested);
 		d["actors"] = int64_t(sc.actors_placed);
 		d["looks_over"] = int64_t(sc.looks_over);   // W2b
+		d["looks_varied"] = int64_t(sc.looks_varied);   // W2d
 		d["sized"] = int64_t(sc.sized);   // W2c
 		Array bounds;
 		bounds.push_back(Vector3(sc.bounds_center[0], sc.bounds_center[1], sc.bounds_center[2]));
@@ -4112,6 +4116,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("nav_column", "at", "below", "above"), &SwStorage::nav_column);
 	ClassDB::bind_method(D_METHOD("memory", "parts"), &SwStorage::memory, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("set_server_lays", "text", "another"), &SwStorage::set_server_lays, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("set_look_variants", "on"), &SwStorage::set_look_variants);
 	ClassDB::bind_method(D_METHOD("set_layer_labels", "on", "labels", "variants", "extra"), &SwStorage::set_layer_labels, DEFVAL(Dictionary()), DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("worker_reads", "on"), &SwStorage::worker_reads);
 	ClassDB::bind_method(D_METHOD("foreign_reads"), &SwStorage::foreign_reads);

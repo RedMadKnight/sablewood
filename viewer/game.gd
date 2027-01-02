@@ -815,6 +815,8 @@ func open(dir: String) -> void:
 						storage.set_season(Rules.text("vendors.season", "Eternal"))
 					if not Rules.flag("world.server_lays", true) and storage.has_method("set_server_lays"):
 						storage.set_server_lays("", true)
+					if storage.has_method("set_look_variants"):
+						storage.set_look_variants(Rules.flag("world.look_variants", true))
 					# once for every version of the game: what we work out from its files
 					AttributeTable.path(storage)
 					AttributeTable.file_index(storage)

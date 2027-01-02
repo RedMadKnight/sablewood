@@ -874,6 +874,29 @@ WorldLayout load_world(SnoStore &st, const TypeDefs &defs, int32_t id) {
 	return world_from_record(id, e ? e->name : std::string(), w);
 }
 
+// W2d: the look that stands for `look` in a tile of look variant `variant`: the appearance's arLookVariantMap {dwLookVariant,
+// arLookVariantOverrides {tBaseLook, tOverrideLook}}; `look` itself where it names none. A marker that names no look wears the first.
+static uint32_t variant_look(const Value &app, int64_t variant, uint32_t look) {
+	auto m = app.find("arLookVariantMap");
+	if (!m || !m->is_array() || m->items.empty()) return look;
+	auto hash = [](const Value *l) {
+		auto h = l ? l->find("dwLookHash") : nullptr;
+		return h ? uint32_t(h->as_int(0)) : 0u;
+	};
+	uint32_t first = look;
+	if (look == 0)
+		if (auto ls = app.find("ptAppearanceLooks"); ls && ls->is_array() && !ls->items.empty())
+			if (auto n = ls->items[0].find("szLookName")) first = uint32_t(n->as_int(0));
+	for (auto &e : m->items) {
+		auto v = e.find("dwLookVariant");
+		auto os = e.find("arLookVariantOverrides");
+		if (!v || v->as_int(-1) != variant || !os || !os->is_array()) continue;
+		for (auto &o : os->items)
+			if (const uint32_t from = hash(o.find("tBaseLook")); from == look || from == first) return hash(o.find("tOverrideLook"));
+	}
+	return look;
+}
+
 int look_index_of(const Value &app, uint32_t hash) {
 	auto ls = app.find("ptAppearanceLooks");
 	if (!ls || !ls->is_array()) return -1;
@@ -967,7 +990,8 @@ const std::unordered_set<std::string> LAYOUT_FIELDS = {
 	"nHeightSampleDensity", "nMinHeight", "nHideGroup", "nID", "nIndexCount", "nIndexOffset", "nLabel", "nTextureIndex", "nWidth",
 	"nXOffset", "pathColor", "pathFalloff", "pathFalloffBias", "pathHotspot", "pathIntensity",
 	"flDanceRadius", "pathWidth", "szLookOverride", "tDanceDelay", "tScaleRange", "tFlickerAmount", "tFlickerDelay",
-	"pathLightFalloffExponent", "pathRadius", "nSystemDuration", "tHeader", "tLoopPointStart", "tLoopPointEnd", "tTime", "ptAppearanceLooks", "ptArrayNodes", "ptBase", "ptChunks", "ptCollData",
+	"pathLightFalloffExponent", "pathRadius", "nSystemDuration", "tHeader", "tLoopPointStart", "tLoopPointEnd", "tTime", "ptAppearanceLooks", "arLookVariantMap", "dwLookVariant", "arLookVariantOverrides", "tBaseLook", "tOverrideLook", "dwLookHash",
+	"arDecalLookVariantMap", "snoMaterialOverride", "ptArrayNodes", "ptBase", "ptChunks", "ptCollData",
 	"ptEffects", "ptGizmoData", "ptInstanceGroups", "ptInstances", "ptLightInstanceData", "ptMergedMsgTriggeredEvents", "ptMonsterActorData",
 	"ptMonsterData", "ptMsgTriggeredEvents", "ptSceneChunks", "ptServerData", "ptTriggerEvent", "q", "snoAppearance",
 	"snoBaseMaterial", "snoCampaignEnableCondition", "snoDebugMarkerSet", "snoEffectGroup", "snoLayerMarkerset",
@@ -979,6 +1003,7 @@ const std::unordered_set<std::string> LAYOUT_FIELDS = {
 }  // namespace
 
 LayerLabels layer_labels;
+LookVariants look_variants;
 std::map<int32_t, std::vector<SceneMarker>> server_lays;
 
 int32_t prefab_core(const Value &actor, const std::function<const Value *(int32_t)> &read, SceneMarker *mark) {
@@ -1758,8 +1783,17 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 	}
 	// W2a: look hashes to look indices, one appearance record read per distinct appearance.
 	std::map<int32_t, std::shared_ptr<const Value>> apps;
+	// W2d: the variant of the tile: its own appearance's dwLookVariant (ProtoDun_Keep_N_01: 1; 0xffffffff: none), one of globals'
+	// arLookVariants, which are the sets of tiles ("Cave_Ice" 0, "ProtoDun_Keep" 1, "Zak_Dark" 29...).
+	int64_t variant_here = -1;
+	if (s.appearance > 0 && look_variants.on)
+		try {
+			if (auto own_look = get(ALONE, s.appearance).value)
+				if (auto v = own_look->find("dwLookVariant"); v && uint32_t(v->as_int(-1)) != 0xffffffffu) variant_here = int64_t(uint32_t(v->as_int(0)));
+		} catch (const std::exception &) {
+		}
 	for (auto &i : s.instances) {
-		if (i.look == 0 && i.look_over == 0) continue;
+		if (i.look == 0 && i.look_over == 0 && variant_here < 0) continue;
 		auto it = apps.find(i.appearance);
 		if (it == apps.end()) {
 			std::shared_ptr<const Value> v;
@@ -1774,9 +1808,28 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 			++s.looks_over;
 			continue;
 		}
+		if (variant_here >= 0 && it->second)
+			if (const uint32_t to = variant_look(*it->second, variant_here, i.look); to != i.look) i.look = to, ++s.looks_varied;
 		if (i.look == 0) continue;
 		i.look_index = std::max(0, look_index_of(it->second ? *it->second : none, i.look));
 	}
+	// W2d: a mark painted on the ground: its material's arDecalLookVariantMap {dwLookVariant, snoMaterialOverride}
+	if (variant_here >= 0)
+		for (auto &m : s.markers) {
+			if (!m.decal || m.group != 57 || m.sno <= 0) continue;
+			try {
+				auto got = get(ALONE, m.sno).value;
+				auto l = got ? got->find("arDecalLookVariantMap") : nullptr;
+				if (!l || !l->is_array()) continue;
+				for (auto &e : l->items)
+					if (auto v = e.find("dwLookVariant"); v && v->as_int(-1) == variant_here)
+						if (const int32_t to = sno_of(e.find("snoMaterialOverride")); to > 0) {
+							m.sno = to, ++s.looks_varied;
+							break;
+						}
+			} catch (const std::exception &) {
+			}
+		}
 	// A7c: an actor of a kind of its own (the cold skeleton) has that kind's materials, where its appearance names them
 	std::map<std::array<int, 3>, int> dressed;
 	for (auto &i : s.instances) {

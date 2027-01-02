@@ -344,7 +344,7 @@ struct SceneLayout {
 	std::vector<SceneBlocker> passages;
 	std::vector<SceneTraversal> traversals;   // W6v
 	size_t effect_groups = 0;              // W8: effect group markers expanded
-	size_t nested = 0, actors_placed = 0, looks_over = 0, sized = 0;  // W3a, W3b, W2b, W2c
+	size_t nested = 0, actors_placed = 0, looks_over = 0, looks_varied = 0, sized = 0;  // W3a, W3b, W2b, W2c
 	size_t laid = 0;                       // W3t: things of server_lays put down
 	std::vector<std::array<int32_t, 2>> barriers;   // W3p: {marker set, marker}: what only a condition_stands of ours lifts
 	size_t customized = 0;                 // W3n: markers of prefabs that stand changed
@@ -397,6 +397,11 @@ inline int32_t scene_variant(int32_t scene, int variant) { return scene | (varia
 inline int variant_of(int32_t scene) { return scene > 0 ? scene >> SCENE_VARIANT_BITS : 0; }
 inline int32_t scene_sno(int32_t scene) { return scene > 0 ? scene & ((1 << SCENE_VARIANT_BITS) - 1) : scene; }
 extern LayerLabels layer_labels;
+// W2d: whether the things in a tile of a look variant wear the look that stands for theirs there
+struct LookVariants {
+	bool on = true;
+};
+extern LookVariants look_variants;
 
 // W3t. OURS: what the game's server puts down at a prefab whose own markers are only names to it. The client's file of such
 // a prefab holds a bare MarkerLocation, linked to markers that are not in it. By the prefab: the markers it gets besides, in
