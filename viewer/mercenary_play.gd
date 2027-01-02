@@ -8,6 +8,7 @@ extends Node
 const Rules = preload("res://viewer/rules.gd")
 const Mercenaries = preload("res://viewer/mercenaries.gd")
 const Records = preload("res://viewer/mercenary_records.gd")
+const GameText = preload("res://viewer/game_text.gd")
 const Barter = preload("res://viewer/mercenary_barter.gd")
 const Ledger = preload("res://viewer/quest_ledger.gd")
 const Stats = preload("res://viewer/stats.gd")
@@ -18,6 +19,7 @@ var play = null
 var mercenaries := Mercenaries.new()
 var _wait := 0.0
 var _hero = null
+var window = null
 var _ruled := {}       # rule -> the value acted on
 
 
@@ -39,6 +41,7 @@ func setup(p_play) -> void:
 		return book,
 		func(book):
 			mercenaries.take(book)
+			_window()
 			print("mercenaries: %d classes, %d may be hired" % [book.classes.size(), range(book.classes.size()).filter(func(i): return mercenaries.open(i)).size()]))
 
 
@@ -90,12 +93,47 @@ func _hand_over() -> void:
 			_wait = Rules.num("mercenaries.ask_room_every", 10.0))
 
 
+# The game's window of them (ui_mercenary.gd), built on the worker once one of them can be hired.
+func _window() -> void:
+	var p = play.get("progress")
+	window = p.mercenary_window if p != null and is_instance_valid(p) else null
+	if window == null:
+		return
+	window.run = func(work: Callable, then: Callable): Game.run_soon(self, work, then)
+	window.things = func(item: int) -> Dictionary:
+		var it: Dictionary = play.inventory.items.item(item) if play.inventory != null else {}
+		return {"name": String(it.get("name", "")), "icon": int((it.get("icon", {}) as Dictionary).get("handle", 0))}
+	window.wait_of = func(power: int) -> float:
+		for c in mercenaries.book.classes:
+			if c.skills.has(power):
+				return float(c.skills[power].does.cooldown)
+		return 0.0
+	window.slot_power = func(slot: int) -> String:      # HYPOTHESIS: the six opportunities of a slot are the bar's, in its order
+		var bar: Array = play.skills.bar() if play.get("skills") != null else []
+		return GameText.plain(String(Game.storage.text(int(bar[slot]), "name"))) if slot < bar.size() and int(bar[slot]) > 0 else ""
+	window.changed.connect(func(): SaveGame.save("", "a mercenary"))
+	window.take(mercenaries)
+	if play.bag != null and is_instance_valid(play.bag):
+		play.bag.elsewhere["Mercenary"] = func():
+			var was: bool = window.is_open()
+			p.close_all()
+			if not was:
+				window.open()
+	if range(mercenaries.trees.size()).any(func(i): return mercenaries.open(i)):
+		window.prepare()
+
+
 func _used(a: Dictionary) -> void:
 	if play.vendors == null:
 		return
 	var i := int(play.vendors.service(int(a.get("actor", -1))).get("mercenary", -1))
-	if i >= 0:
+	if i < 0:
+		return
+	if window == null:
 		mercenaries.asked(i)
+	elif mercenaries.open(i):
+		play.progress.close_all()
+		window.open(i, true)
 
 
 func _by_rules() -> void:

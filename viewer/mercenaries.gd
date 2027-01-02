@@ -142,7 +142,15 @@ func gains(i: int, points: float) -> void:
 	_owed[i] -= whole
 	var c := class_at(i)
 	var before := level(i)
+	var again := Records.repeats(c)
+	var had := rapport(i)
 	QuestLedger.add_reputation(renown, int(c.reputation), whole, c.record)
+	if int(again.every) > 0:
+		for n in maxi(0, rapport(i) - int(again.from)) / int(again.every) - maxi(0, had - int(again.from)) / int(again.every):
+			print("mercenaries: %s gives %s, as each %d points after the last rank" % [c.name, again.money, int(again.every)])
+			for m in again.money:
+				if pays.is_valid():
+					pays.call(int(m), int(again.money[m]))
 	for l in range(before + 1, level(i) + 1):
 		QuestLedger.claim_reputation(renown, int(c.reputation), l, c.record)
 		var money := Records.money(c, l)

@@ -53,8 +53,8 @@ const GROUP_PLAYER_CLASS := 74
 # a tab's marks of run-time states (news, sales, points to spend): ours, none is shown
 const TAB_MARKS := ["Notification_Pip", "Nav_Indicators", "Nav_Indicator_Icons", "Indicator_Banner", "Indicator_Icon", "NotificationBlinker", "NewSkill_Icon"]
 
-# Ours: the main pages the record has on that the play has nothing for (the mercenaries').
-static var NOT_OFFERED: Array = Array(Rules.text("panel.tabs_not_offered", "MainMenu_Mercenary").split(",", false))
+# Ours: the main pages the record has on that the play has nothing for (none now).
+static var NOT_OFFERED: Array = Array(Rules.text("panel.tabs_not_offered", "").split(",", false))
 # Ours: the strip's least size when the record gives none.
 static var WIDTH: float = Rules.num("panel.strip_width", 850.0)
 static var HEIGHT: float = Rules.num("panel.strip_height", 68.0)
@@ -74,7 +74,7 @@ static func key_text(hotkey: String) -> String:
 		return ""
 	if Controls.ACTIONS.has(hotkey.to_lower()):
 		return Controls.key_of(hotkey.to_lower())
-	var defaults := {"warfronts": "Shift+A", "mercenaries": ""}
+	var defaults := {"warfronts": "Shift+A", "mercenaries": "N"}
 	return Rules.text("panel.key_" + hotkey.to_lower(), String(defaults.get(hotkey.to_lower(), "")))
 
 

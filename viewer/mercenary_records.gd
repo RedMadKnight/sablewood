@@ -200,6 +200,7 @@ static func read(storage) -> Dictionary:
 				one.shown = w
 				break
 		one["upgrades"] = Barter.read(storage, one.record)
+		one["portrait"] = int((c.get("hPortrait", {}) as Dictionary).get("hImageHandle", 0)) if c.get("hPortrait") is Dictionary else int(c.get("hPortrait", 0))
 		one["name"] = GameText.plain(_name_of(storage, int(one.actor)))
 		if one.name == "":
 			one.name = String(storage.sno_info(int(c.__sno)).get("name", ""))
@@ -229,6 +230,18 @@ static func money(one: Dictionary, level: int) -> Dictionary:
 
 
 const REWARD_ITEM := 3
+
+## What comes again and again after the last rank (ReputationDefinition.tRepeatableReward): {"from": the last rank's points, "every", "money": {currency: amount}}.
+static func repeats(one: Dictionary) -> Dictionary:
+	var levels: Array = one.record.get("arReputationLevelList", [])
+	var r = one.record.get("tRepeatableReward")
+	var out := {"from": int(levels[-1].get("dwReputationRequired", 0)) if not levels.is_empty() else 0, "every": 0, "money": {}}
+	if r is Dictionary and r.get("tReward") is Dictionary:
+		out.every = int(r.get("dwReputationRequired", 0))
+		if int(r.tReward.get("eRewardType", -1)) == REWARD_CURRENCY:
+			out.money[int(r.tReward.get("eCurrencyType", 0))] = int(r.tReward.get("dwAmount", 0))
+	return out
+
 
 ## The things the ranks up to `level` give (the caches: eRewardType 3, snoUIItem): [[rank, item SNO], ...].
 static func things(one: Dictionary, level: int) -> Array:

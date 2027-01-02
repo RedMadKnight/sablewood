@@ -720,9 +720,14 @@ func _hero_facts() -> Dictionary:
 
 ## Shows a main page by its screen name (ui_main_tabs.gd: "Inventory" this panel, "Abilities",
 ## the class's page, ...). False when the strip has no such page.
+var elsewhere := {}      # a tab's screen -> Callable: a window of its own in its place (mercenary_play.gd)
 func show_main(screen: String) -> bool:
 	if screen != MAIN_SCREEN and (main_tabs == null or main_tabs.tab_of(screen).is_empty() or _failed.has(screen)):
 		return false
+	if elsewhere.has(screen):      # a window of its own
+		close()
+		elsewhere[screen].call_deferred()
+		return true
 	main_screen = screen
 	if main_tabs != null:
 		main_tabs.select(screen)
@@ -2494,7 +2499,7 @@ func picture_pages(prefix: String, wait_frames := 1800, bought_level := 0) -> vo
 		open()
 		show_main(screen)
 		var waited := 0
-		while screen != MAIN_SCREEN and not _pages.has(screen) and not _failed.has(screen) and waited < wait_frames:
+		while screen != MAIN_SCREEN and not elsewhere.has(screen) and not _pages.has(screen) and not _failed.has(screen) and waited < wait_frames:
 			await get_tree().process_frame
 			waited += 1
 		# and for what the page reads once shown (its tree, its tabs)
