@@ -54,6 +54,7 @@ signal bag_tab_wanted(tab: int)                  # a tab that takes things of on
 signal did(what: String, instance: Dictionary)   # "stash_take", "stash_put", "socket", "unsocket", "salvage", "repair", "repair_all": for item_sound.gd
 
 const UiDialog = preload("res://viewer/ui_dialog.gd")
+const CodexSections = preload("res://viewer/codex_sections.gd")
 const GameText = preload("res://viewer/game_text.gd")
 const UiStash = preload("res://viewer/ui_stash.gd")    # the chest's own window
 const UiSound = preload("res://viewer/ui_sound.gd")    # the scroll bars' sounds
@@ -2175,13 +2176,9 @@ var _enchant_on := {}
 # the occultist's is CodexOfPower_V2's, its rows Template_AspectPowerEntry (100 high: the plate
 # BackgroundTexture, Power_Icon_Container 100 x 100 with Power_Icon 66 x 66, the name from
 # nLeft 115). The work is paid by MaterialsSection_Template's MaterialCostButton in the foot.
-# OURS: every aspect that fits is in the codex (the unlocked ones are the server's), in one
-# list. The window's five sections (DefensiveRoot, OffensiveRoot, ResourceRoot, UtilityRoot,
-# MobilityRoot) cannot be filled from the records: AspectDefinition holds only snoAffix and
-# hIconOverride, AffixDefinition.eCategory is 0 on nearly every aspect's affix, and a section's
-# row of equipment pictures is set by the game's code - nothing says which section an aspect
-# belongs to. So (the five category sections, the filters and the search are NOT DRAWN, nor the second
-# line of a row with the aspect's values). The button is red as it stands: its own style
+# OURS: every aspect that fits is in the codex (the unlocked ones are the server's). They stand in the window's
+# sections by their affix's eCategory (codex_sections.gd): a click on a section's head (Section_Header of
+# Template_HalfScreen_CollapsibleContentList) folds it. The filters and the search are NOT DRAWN. The button is red as it stands: its own style
 # names BtnMedium_Selected for the normal state (Medium_Button gives the others).
 const COP_V2 := 1805285                       # the UI record CodexOfPower_V2
 var _codex_button: Button = null
@@ -2649,17 +2646,73 @@ func _row_wheel(ev: InputEvent, sc: ScrollContainer, stack: Control) -> void:
 	if mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 		to = -1.0
 		for ch in stack.get_children():
-			if to < 0.0 and (ch as Control).position.y > at + 0.5:
+			if to < 0.0 and (ch as Control).visible and (ch as Control).position.y > at + 0.5:
 				to = (ch as Control).position.y
 		if to < 0.0:
 			to = at
 	else:
 		to = 0.0
 		for ch in stack.get_children():
-			if (ch as Control).position.y < at - 0.5:
+			if (ch as Control).visible and (ch as Control).position.y < at - 0.5:
 				to = (ch as Control).position.y
 	sc.scroll_vertical = int(round(to))
 	sc.accept_event()
+
+
+func _control_in(at: Dictionary, n: String) -> Dictionary:
+	for c in at.get("arChildren", []):
+		if String(c.get("szName", "")) == n:
+			return c
+		var got := _control_in(c, n)
+		if not got.is_empty():
+			return got
+	return {}
+
+
+# A section's head: its name and how many it has on the plate of Section_Header_Container, and what they may be put on. A click folds
+# its rows away.
+func _codex_head(one: Dictionary, rows: Array, w: float) -> Button:
+	var S = _stash
+	# (the dialog has an older list's controls of the same names before these: looked for in this template only)
+	var at_all: Dictionary = S.raw_control(storage, COP_V2, "Template_HalfScreen_CollapsibleContentList")
+	var style := func(n: String) -> Dictionary: return S.fields_of(storage, COP_V2, _control_in(at_all, n))
+	var f: Dictionary = style.call("Section_Header")
+	var tall: float = S._num(f, "nHeight", 48.0)
+	var b := Button.new()
+	b.name = "Section_%d" % int(one.category)
+	b.focus_mode = Control.FOCUS_NONE
+	b.toggle_mode = true
+	b.button_pressed = true
+	b.custom_minimum_size = Vector2(0, tall + S._num(f, "nBottom", 4.0))
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var plate: StyleBox = S.tiled_box(int(S._num(style.call("Section_Header_Container"), "snoTiledStyle", 1481782)))
+	for st in ["normal", "hover", "pressed", "focus", "hover_pressed"]:
+		b.add_theme_stylebox_override(st, plate if plate != null else StyleBoxEmpty.new())
+	var inside: Dictionary = style.call("LeftAlignedText")
+	var line := HBoxContainer.new()
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	line.add_theme_constant_override("separation", int(S._num(style.call("TabTileStack"), "nStackSpacing", 6.0)))
+	line.position = Vector2(S._num(f, "nLeft", 10.0) + S._num(inside, "nLeft", 50.0), 0)
+	line.size.y = tall
+	b.add_child(line)
+	for t in [["Tab_Name_Text", String(one.title).to_upper()], ["Progress_Text", GameText.plain(String(storage.text(CodexSections.LIST, "HalfScreenProgressText")), {"values": {"s1": str(one.aspects.size())}})]]:
+		var tf: Dictionary = style.call(t[0])
+		var l: Label = S._label(int(S._num(tf, "snoFont", FONT)), int(S._num(tf, "dwFontSize", 18)), S._color(tf, "rgbaForeground", TEXT_COLOR))
+		l.name = t[0]
+		l.text = t[1]
+		line.add_child(l)
+	var at: float = w - S._num(f, "nRight", 10.0) - S._num(inside, "nRight", 6.0)
+	var gap: float = S._num(style.call("EquipmentTypeStack"), "nStackSpacing", 1.0)
+	for i in range(one.pictures.size() - 1, -1, -1):
+		var pf: Dictionary = style.call(one.pictures[i])
+		var side := Vector2(S._num(pf, "nWidth", 32.0), S._num(pf, "nHeight", 32.0))
+		at -= side.x
+		S._picture(b, S._img(pf, "hImageFrame"), Rect2(Vector2(at, (tall - side.y) * 0.5), side)).name = one.pictures[i]
+		at -= gap
+	b.toggled.connect(func(on):
+		for r in rows:
+			r.visible = on)
+	return b
 
 
 func _codex_close() -> void:
@@ -2777,7 +2830,18 @@ func _codex_open() -> void:
 	var vsize := int(S._num(vf, "dwFontSize", 18))
 	var colors: Dictionary = GameText.font_colors(storage)
 	var choices: Array = vendors.imprint_choices(_imprint_on)
+	var heads := {}                      # the first aspect of a section -> the section
+	if Rules.flag("vendors.codex_sections", true):
+		var sections := CodexSections.of(storage, choices, func(affix): return items._aspect_affixes.get(affix, {}))
+		choices = []
+		for one in sections:
+			heads[int(one.aspects[0].affix)] = one
+			choices.append_array(one.aspects)
+	var under_head: Array = []
 	for a in choices:
+		if heads.has(int(a.affix)):
+			under_head = []
+			stack.add_child(_codex_head(heads[int(a.affix)], under_head, sc.size.x - bar_w))
 		var e := Button.new()
 		e.focus_mode = Control.FOCUS_NONE
 		var ranks: Dictionary = items.aspect_ranks(int(a.affix), _imprint_on) if with_values else {}
@@ -2841,6 +2905,7 @@ func _codex_open() -> void:
 		e.pressed.connect(_codex_pick.bind(int(a.affix)))
 		stack.add_child(e)
 		_codex_entries.append(e)
+		under_head.append(e)
 	if choices.is_empty():
 		var none: Label = _label(PRICE_SIZE, DIM_COLOR)
 		none.text = GameText.plain(String(storage.text(270735, "Imbue_EmptyCodex")))
