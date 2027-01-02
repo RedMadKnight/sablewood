@@ -20,8 +20,15 @@ extends "res://viewer/quests_beside.gd"
 # A whisper that waits for a local event (85) is silenced by one done in the level area it names (local_events.gd); the place it starts at
 #   has one as long as it is on. The harvest's altar: the marker set its own callback names holds the altar, its foes and a quest of their
 #   own (41), which local_events.gd puts down at the whisper's place and plays.
-# Not done: whispers that wait for what does not happen here: world bosses and legions (86), the Helltide's cinders and
-#   messages (20, 36), the ones hunted down (the message BOUNTY_ASSASSINATE_COMPLETE).
+# One hunted down: the message it waits for (36) names a marker of the template all of them share (1207017, a switch, two waves and the
+#   hunted one, with a quest of its own). Who comes stands in the sets made of that template. HYPOTHESIS: which of them is a whisper's is
+#   told by the names alone (the quest Bounty_Assassinate_Tier1_Scos_DrownedRanged_Refactor, the set ..._Scos_DrownedRanged); where no name
+#   fits, one of the same region (OURS).
+# One of a world boss or a legion (86) starts at the marker of that event (world_events.gd has it there as long as the whisper is on).
+# The Helltide's: cinders got (20), and a message counted many times over beside the falls of some families (HelltideDemonKilled beside
+#   demons and Fallen): HYPOTHESIS: each such fall sends it.
+# Not done: whispers that wait for what does not happen here: the seasons' own, patrols (BOUNTY_PATROL_*), the Helltide's rituals, towers,
+#   wolves and doomsayers, the fields of hatred.
 
 const WorldStates = preload("res://viewer/world_states.gd")
 const Offers = preload("res://viewer/quest_offers.gd")
@@ -29,13 +36,17 @@ const GameText = preload("res://viewer/game_text.gd")
 const Gems = preload("res://viewer/gems.gd")
 const SaveGame = preload("res://viewer/save_game.gd")
 const Pool = preload("res://viewer/pool.gd")
-const KEPT := "3"                 # of the list on the disk
+const KEPT := "4"                 # of the list on the disk
 const WORDS := 375854             # the string list Bounties
 const GIVING := "Bounty_Meta_Quest"
 const GIVEN_WORD := "BountyMetaQuestCompleted"      # the message the quest of the tree waits for (594256 phase 11)
 const PLACE_DONE := 87
 const EVENT_DONE := 85
 const ITEM_GOT := 19
+const MONEY_GOT := 20
+const MESSAGE := 36
+const EVENT_OF_WORLD := 86        # a world boss or a legion done (ScriptEventParamSelf or Player alone: which one, the whisper's own place tells)
+const MANY := 8                   # a message asked for so often is one of each fall (as rule events.by_fall_from, HYPOTHESIS)
 const SUM := 42
 const TALK_BEGINS := 10
 const RANK_BOSS := 4
@@ -119,6 +130,7 @@ static func read(st) -> Dictionary:
 				for b in g.get("arBounties", []):
 					ids[_ref(b.get("snoQuest"))] = true
 	var worlds := {}
+	var made_of := {}      # a template -> the sets made of it, [[set, name], ...]
 	for id in ids:
 		var q = JSON.parse_string(st.record_json(id)) if id > 0 else null
 		if not (q is Dictionary):
@@ -130,11 +142,17 @@ static func read(st) -> Dictionary:
 			worlds[inside] = _ref(z.get("snoPrimaryWorld")) if z is Dictionary else -1
 		var at: Array = q.get("vecStartLocation", [0, 0, 0])
 		var altar := altar_of(st, q)
+		if not altar.is_empty() and message_of(q, int(altar.set)):
+			if not made_of.has(altar.set):
+				made_of[altar.set] = Array(st.prefabs_naming(int(altar.set))).filter(func(s): return int(s) != int(altar.set)).map(func(s): return [int(s), String(st.sno_info(int(s)).get("name", ""))])
+			altar["set"] = named_alike(String(st.sno_info(id).get("name", "")), made_of[altar.set], int(altar.set))
+			altar["hunt"] = true
 		var start = q.get("tMarkerHandleStartLocation")
 		out.tasks[id] = {"land": _ref(q.get("snoBountySubzone")), "inside": String(q.snoBountyDungeonSubzone.get("name", "")) if inside > 0 else "",
 			"world": int(worlds.get(inside, -1)), "cellar": int(q.get("eBountyType", 0)) == 7, "at": [float(at[0]), float(at[1]), float(at[2])], "in": _ref(q.get("snoWorldStartLocation")),
 			"points": int(d.get("dwBountyPoints", 0)) if not d.is_empty() else int(by_tier.get(int(q.get("eBountyTier", 0)), 1)),
 			"icon": int(d.get("hIconNormal", 0)), "can": can_be_done(q, altar), "altar": altar, "events": _areas_of_events(q),
+			"great": _all_asked(q).any(func(cb): return Side._type(cb) == EVENT_OF_WORLD),
 			"place": "%d:%d" % [_ref(start.get("snoMarkerSet")), int(start.get("nID", -1))] if start is Dictionary else ""}
 	for e in st.toc_entries(WorldStates.QUESTS):
 		if String(e.name).begins_with(GIVING):
@@ -193,6 +211,44 @@ static func altar_of(st, q: Dictionary) -> Dictionary:
 	return {}
 
 
+## Whether a whisper waits for a message about a marker of set `ms`.
+static func message_of(q: Dictionary, ms: int) -> bool:
+	return _all_asked(q).any(func(cb): return Side._type(cb) == MESSAGE and Side._filters(cb.get("tScriptMessageMap", {})).any(func(pf):
+		return pf.get("tMarkerHandle") is Dictionary and _ref(pf.tMarkerHandle.get("snoMarkerSet")) == ms))
+
+
+# The words of a name that tell the region and the foe: what stands after "..._Tier1_", less the words of the writers' own.
+static func _telling(name: String) -> Array:
+	var words := Array(name.split("_"))
+	for i in words.size():
+		if String(words[i]).begins_with("Tier"):
+			words = words.slice(i + 1)
+			break
+	return words.filter(func(w): return not (String(w).to_lower() in ["refactor", "plusup", "renown", "breadcrumb"]) and not String(w).is_valid_int()).map(func(w): return String(w).to_lower())
+
+
+## Of `sets` ([set, name]) the one whose name says the same as `name`; then the same foe of another place, one of the same region, `other`.
+static func named_alike(name: String, sets: Array, other: int) -> int:
+	var of := _telling(name)
+	if of.is_empty():
+		return other
+	var foe := "".join(of.slice(1))
+	var best := [0, other]
+	for s in sets:
+		var its := _telling(s[1])
+		if its.is_empty():
+			continue
+		var what := "".join(its.slice(1))
+		var fits := 0
+		if what != "" and (foe == what or foe.ends_with(what)):
+			fits = 4 + int(foe == what)
+		if its[0] == of[0]:
+			fits += 2
+		if fits > int(best[0]) or fits == int(best[0]) and fits > 0 and absi(hash([name, s[0]])) < absi(hash([name, best[1]])):
+			best = [fits, int(s[0])]
+	return int(best[1])
+
+
 ## Whether all that leads from a whisper's first phase to its end is something that happens here and can be told.
 static func can_be_done(q: Dictionary, altar := {}) -> bool:
 	var phases := {}
@@ -221,12 +277,36 @@ static func _happens(cb: Dictionary, q: Dictionary, p: Dictionary, altar := {}) 
 		return not altar.is_empty() and Side._filters(cb.get("tScriptMessageMap", {})).any(func(pf): return _ref(pf.get("snoQuest")) == int(altar.quest))
 	if type == ITEM_GOT and altar.is_empty():
 		return false
+	if type == MONEY_GOT:
+		return Side._filters(cb.get("tScriptMessageMap", {})).all(func(pf): return Side._kind(pf) in ["Self", "Player", "Currency"])
+	if type == EVENT_OF_WORLD:
+		return q.get("tMarkerHandleStartLocation") is Dictionary and _seasons(q).is_empty()
+	if type == MESSAGE:
+		return bool(altar.get("hunt", false)) or not _falls_beside(cb, p).is_empty()
 	if type == SUM:      # (QD4a: it counts the phase's callbacks with the flag 4)
 		return p.get("arCallbackSets", []).any(func(cs): return cs.get("arCallbacks", []).any(func(o):
 			return int(o.get("dwFlags", 0)) & 4 and Side._type(o) != SUM and _happens(o, q, p, altar)))
 	if type == PLACE_DONE and _ref(q.get("snoBountyDungeonSubzone")) <= 0:
 		return false
 	return type in [0, 89, 32, 74, 50, PLACE_DONE, EVENT_DONE, ITEM_GOT] and Side._filters(cb.get("tScriptMessageMap", {})).all(func(pf): return Side._kind(pf) in Side.JUDGED or Side._kind(pf) == "Subzone")
+
+
+static func _seasons(q: Dictionary) -> Array:
+	var t = q.get("tRequirementsToBeActive")
+	return t.arSeasons if t is Dictionary and t.get("arSeasons") is Array else []
+
+
+# The falls (89) a phase counts beside a message it waits for many times, by sets that lead nowhere.
+static func _falls_beside(cb: Dictionary, p: Dictionary) -> Array:
+	var out := []
+	if int(cb.get("nNeeded", 1)) < MANY:
+		return out
+	for cs in p.get("arCallbackSets", []):
+		if (cs.get("ptLink", []) as Array).is_empty():
+			for o in cs.get("arCallbacks", []):
+				if Side._type(o) == 89 and int(o.get("nNeeded", 1)) >= MANY and Side._filters(o.get("tScriptMessageMap", {})).any(func(pf): return pf.has("snoMonsterFamily")):
+					out.append(o)
+	return out
 
 
 # ---- which go on ----
@@ -253,6 +333,9 @@ func _events():
 # One that waits for a local event, or for the harvest's altar, is on only where such can come.
 func _has_its_event(t: Dictionary) -> bool:
 	var areas: Array = t.get("events", [])
+	if t.get("great", false):
+		var w = kept_by.get("great") if kept_by != null else null
+		return w != null and is_instance_valid(w) and w.has_place(String(t.place))
 	if areas.is_empty() and (t.get("altar", {}) as Dictionary).is_empty():
 		return true
 	var e = _events()
@@ -275,7 +358,7 @@ func _ask_for_altars() -> void:
 	if e == null:
 		return
 	for id in e.called.keys():
-		if not sides.has(id):
+		if not sides.has(id) and id is int:
 			e.called.erase(id)
 	for id in sides:
 		var t := task(id)
@@ -285,13 +368,55 @@ func _ask_for_altars() -> void:
 		var w: WeakRef = weakref(sides[id])
 		var waits_now := func():
 			var s = w.get_ref()
-			return s != null and s.current >= 0 and s._callbacks().any(func(cb): return s._type(cb) == QUEST_DONE and not s._had(cb))
+			return s != null and s.current >= 0 and s._callbacks().any(func(cb): return s._type(cb) == (MESSAGE if altar.get("hunt", false) else QUEST_DONE) and not s._had(cb))
 		if int(e.active.get("quest", -1)) == int(altar.quest) and bool(e.active.get("over", false)) and not waits_now.call():
 			continue
 		e.called[id] = {"set": int(altar.set), "quest": int(altar.quest), "world": int(t["in"]), "at": Transform3D(Basis(), Vector3(t.at[0], t.at[1], t.at[2])),
 			"may": waits_now, "done": func(q):
 				if w.get_ref() != null and w.get_ref().current >= 0:
-					w.get_ref()._post(QUEST_DONE, {"quest": int(q)})}
+					w.get_ref()._post(QUEST_DONE, {"quest": int(q)})
+				if altar.get("hunt", false) and w.get_ref() != null:
+					_had_all(w.get_ref(), MESSAGE)}
+
+
+# What whisper `s` waits for of kind `type` has happened, as often as it asks (or `n` times).
+func _had_all(s, type: int, n := -1, of := Callable()) -> void:
+	if s == null or not is_instance_valid(s) or s.current < 0:
+		return
+	var any := false
+	for cb in s._callbacks():
+		if s._type(cb) == type and not s._had(cb) and (not of.is_valid() or of.call(cb)):
+			counts_on(s, cb, int(cb.get("nNeeded", 1)) if n < 0 else n)
+			any = true
+	if any:
+		s._keep()
+		s._post(-1, {})
+
+
+static func counts_on(s, cb: Dictionary, n: int) -> void:
+	s.counts[int(cb.dwUID)] = mini(int(cb.get("nNeeded", 1)), int(s.counts.get(int(cb.dwUID), 0)) + n)
+
+
+## A world boss or a legion at the marker `place` is done (world_events.gd): the whisper that starts there has what it waits for.
+func great_done(place: String) -> void:
+	for id in sides.keys():
+		if sides.has(id) and String(task(id).get("place", "")) == place:
+			_had_all(sides[id], EVENT_OF_WORLD)
+
+
+## So much of a currency was got (event 20).
+func money(currency: int, amount: int) -> void:
+	for id in sides.keys():
+		if sides.has(id) and amount > 0:
+			_had_all(sides[id], MONEY_GOT, amount, func(cb): return Side._filters(cb.tScriptMessageMap).any(func(pf): return Side._kind(pf) == "Currency" and int(pf.get("eType", -1)) == currency))
+
+
+# A message sent at each fall of those the phase counts beside it.
+func _messages_of_falls(params: Dictionary) -> void:
+	for id in sides.keys():
+		var s = sides.get(id)
+		if s != null and is_instance_valid(s) and s.current >= 0:
+			_had_all(s, MESSAGE, 1, func(cb): return _falls_beside(cb, s.phases[s.current]).any(func(o): return s._matches(o.tScriptMessageMap, params)))
 
 
 # OURS: how many motes a foe slain in the land gives.
@@ -377,6 +502,7 @@ func _on_posted(type: int, params: Dictionary) -> void:
 	if type != 89 or info.is_empty():
 		return
 	_motes()
+	_messages_of_falls(params)
 	for id in sides:
 		var t := task(id)
 		if int(t.get("world", -1)) > 0 and int(t.world) == int(main.world):

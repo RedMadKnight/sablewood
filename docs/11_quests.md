@@ -475,13 +475,19 @@ The tasks of the Tree of Whispers are quests like any other: 1,246 of them (1,25
 | `eBountyTier` | where the table has no such kind: `GlobalData.arBountyMetaProgressValues`, the same 1, 3, 5 |
 | `GlobalData.dwMaxBountyMetaProgressPoints` | 14: no more favors are kept |
 
-**Which can be done.** Those where every step from the first phase to the end is of a kind that happens here (`can_be_done`): 869.
+**Which can be done.** Those where every step from the first phase to the end is of a kind that happens here (`can_be_done`): 1,029, two of which are never offered (below). The other 217, by their names: 122 of the Helltide, 80 of seasons, 11 patrols, 2 of the fields of hatred, 1 of the Pit and 1 hunted one.
 
-| Waits for | Whispers | Why not |
-|---|---|---|
-| 36 a message of the server's, alone or beside others | 335 | the hunted, the Helltide, patrols, seasons: only the server tells them |
-| 86 world bosses, legions | 25 | never come |
-| 20 the Helltide's cinders | 17 | no Helltide |
+| Waits for | Why not |
+|---|---|
+| a message of the server's (36) for a patrol, a ritual, a tower, the wolves or the doomsayers of the Helltide | nothing here sends it |
+| 86, six of them | the Realmwalkers of a season |
+| what belongs to a season or to the fields of hatred | neither is played |
+
+**The hunted (108).** The message they wait for (36) names a marker of 1207017, a template: a switch, two waves and the hunted one, with a quest of its own (1206957). Who comes stands in the sets made of that template. HYPOTHESIS: which of them is a whisper's is told by the names alone (the quest `Bounty_Assassinate_Tier1_Scos_DrownedRanged_Refactor`, the set `..._Scos_DrownedRanged`): 90 have a set of the same name; for the other 18 the same foe of another region or one of the same region is taken (OURS). 1000625, of one whisper, is another template and is not done. OURS: the whisper is silenced when that quest is done.
+
+**World bosses and legions (86, 19 of no season).** Each starts at the marker of such an event (QD12). Two of them are never offered: who would come there is in no record.
+
+**The Helltide's (20 and 36).** Cinders got, by the purse; and falls of its foes. HYPOTHESIS: a message counted many times over beside falls that lead nowhere (`HelltideDemonKilled` beside demons and Fallen) is sent by each of those falls.
 
 **The tree.** The quests `Bounty_Meta_Quest*` name who takes the favors: the tree and its crows, each with talk 597613 (event 10). Ten are needed; only the texts say so (594256 `Callback50Header`, string list 375854), so the number is a rule (`whispers.needed`). After the talk the tree's quests count as done (event 41) and the message `BountyMetaQuestCompleted` is sent, which the opening quest waits for.
 
@@ -526,6 +532,50 @@ OURS, all in the rules `events.*`, for the server decides it or no field has it:
 
 An event is not in the save, only which places had theirs (part `local_events`): one left or saved in its midst begins anew. A save without that part loads as before.
 
-Not done: who is to be led (the lost soul) does not walk, the time alone is waited for; a person who must not die is not attacked; what the event's own scripts show on the plates and altars as they fill.
+**The lost soul (974913, 1729876) walks.** Its step asks for `STARTED_INSPECTING` three times, `FINISHED_INSPECTING` twice and then `AdvanceQuestPhase`; the power it looks with (564031) goes dazed up to 0.2 m from its aim and lasts 6 s. Where it looks is in no record: the set has neither ways nor places for it. OURS: three places `events.soul_walks` m round the middle; it waits while the hero is farther from it than the quest's `flParticipationRadius`; when the time runs out first, `BONUS_FAILED` is sent, which leads past the last fight.
 
-Check: `check_local_events.gd`: each of the 52 is gone through with its own spawners.
+**Who is to be guarded is attacked.** One the set itself places, a person (`fIsNPC`), whose fall or wounds (events 0, 2, 8) a step or the mastery watches and whose group no spawner puts out: the foes go for him as for one who goes with the hero. He bears it, for no record says what life he has: so none of them falls, and no mastery is lost by it.
+
+Not done: what the event's own scripts show on the plates and altars as they fill.
+
+Check: `check_local_events.gd`: each of the 52 is gone through with its own spawners; the soul's way is in `check_world_events.gd`.
+
+## QD12. World bosses, legions and the Helltide
+
+`world_events.gd` says where and when; what is done there is gone through by `local_events.gd` (QD11), which it asks for an event at a place of its own, as the whispers do.
+
+| Record | What it gives |
+|---|---|
+| a whisper of event 86, its `tMarkerHandleStartLocation` | the place: the marker is the event's own prefab. Its layer names the condition (`snoCampaignEnableCondition`) |
+| quests of `eEventQuestType` 2 | 7 arenas, each with the prefabs of the same six: 366701, 604708, 698607, 2436215, 2553351, 2661720 (Skovos has five) |
+| quests of `eEventQuestType` 4 | 12 places of legions; 406607 stands at nine of them, each with a prefab that changes whom its spawners put out (`arPrefabCustomizations`) |
+| `QuestPhase.dwFlags` 128 | a failed end (18 phases have it, all with 4): 112 of a world boss, by `Boss_Escaped` |
+| `dwForegroundProgressBarSourceCallbackUID` | the message a stage's bar counts: `FakeProgress`, 910 and 1,015 |
+| `GameTime.flTime` (66) | how much of a countdown is left when the next step begins: the last 60 s of a world boss |
+| marker sets `<subzone> (UberSubzone)` | the Helltide's lands: 15 with 100 places for foes or more. `MarkerSpawnLocData`: 5,835 for foes, chests of three tiers and any, 96 for the Harbinger |
+| condition 1420825 on those sets | a public game, the campaign done |
+| `usz_rewardGizmo_*`, `tLockData` | what a chest costs: 75, 125, 150 or 250 of currency 25, the cinders |
+| `weather_Helltide_*` | the light over the land |
+| `gbidSubzoneModifierTag` 0x565ad194 | the conditions that ask whether it is on (`11_conditions.md`) |
+
+**No record has a time**: not when one comes, nor how long it waits, nor how long a stage lasts. Nor what a slain foe leaves of cinders. All of that is OURS, in the rules `world_events.*` and `helltide.*`.
+
+OURS besides:
+
+- a place whose whisper is on has its event as long as that lasts; otherwise one arena, one legion and `helltide.lands` lands at a time, by the stretch of play time;
+- each foe felled fills a stage's bar by the same part (`events.stage_foes`), and when it is full the stage's message comes;
+- a world boss who is to get away does so `events.escape_seconds` after his last countdown;
+- who stands on the Helltide's places for foes: the families its own quest counts (1056337: demons, Fallen, cultists), by `population.json`. The records name none;
+- which chest stands at a place, by its tier: t1 the cheapest, t3 the dearest. HYPOTHESIS, from the order of the prices.
+
+HYPOTHESES:
+
+- a way that loses, where the records say no more than that it leads to an end: straight to an end, in a step another way leads on from, unless by the fall of foes the spawners put out (the four wards of Chakhir); or by time alone to another end than that fall leads to (406607 phase 416);
+- in a step that names nobody, those of a group only the set's other quests name come: the captain of a legion;
+- a place belongs to the group of its own `gbidSpawnLocType`: the Harbinger's whispers count 0xe38b0545, the hash of `UberSubzone_Harbinger`.
+
+**Left out.** Two of the twelve legions: the pirates of 2135585, whose set puts out villagers and ballistas alone, and the demons of 2138628, sent by its script. `foes_told` finds that by the records. Not done: the seasons' Realmwalkers, tides and rifts; of the Helltide the places `ChestGuardian`, `HighValueTarget`, `WurmAmbush` and `SuccubossSummon` and the messages of its rituals; the wards of Chakhir stand and are not struck, for they are no persons; the layers of the world whose condition asks for the Helltide (`condition.cpp` still says no).
+
+Kept in the save's part `world_events`: what was done, and which chests were opened, in this stretch of time. A save without it loads as before.
+
+Check: `check_world_events.gd`.

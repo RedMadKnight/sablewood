@@ -2780,8 +2780,8 @@ func _allies_look(dt: float) -> void:
 
 
 func _stands_by(a: Dictionary) -> bool:
-	return (a.get("with_hero", false) or int(a.get("team", -1)) == Stats.TEAM_ALLIES) and not a.get("dead", false) and not a.get("held", false) and is_instance_valid(a.get("node")) and (a.node as Node3D).visible \
-		and not (a.get("ally", {}) as Dictionary).get("blows", []).is_empty() and not ActorFields.unseen(stats.facts(int(a.get("actor", -1))))
+	return (a.get("with_hero", false) or a.get("guarded", false) or int(a.get("team", -1)) == Stats.TEAM_ALLIES) and not a.get("dead", false) and not a.get("held", false) and is_instance_valid(a.get("node")) and (a.node as Node3D).visible \
+		and (a.get("guarded", false) or not (a.get("ally", {}) as Dictionary).get("blows", []).is_empty()) and not ActorFields.unseen(stats.facts(int(a.get("actor", -1))))
 
 
 ## A blow of `by` (the entry of one who goes with the hero, {} the hero) reached the monster: it may turn on him.

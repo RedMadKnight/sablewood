@@ -30,7 +30,7 @@ const OF_PLAY := ["PlayerLevel", "PlayerLevelRange", "PlayerIsMaxLevel", "WorldT
 	"ReputationLevel", "ItemCount", "QuestItemCount", "PlayerPotionDoses", "PlayerHasFollower", "CurrentLevelArea", "PlayerCurrentLevelArea",
 	"CurrentWorld", "PlayerCurrentWorld", "CurrentZone", "PlayerMercenaryClassUnlocked", "PlayerMercenaryClassIsEquipped", "PlayerHasContentLicense",
 	"PlayerOwnsExpansion", "Seasonal", "Hardcore", "PartySize", "PlayerClass", "PlayerClassIsInGame", "PlayerVariableString", "PlayerVariableValue",
-	"GameVariableValue", "GameVariableString", "EventCallback", "WorldState", "PVPGame", "NonPremiumGame", "SoloSelfFound", "PartyHasTrackedSubzone",
+	"GameVariableValue", "GameVariableString", "EventCallback", "WorldState", "ActiveSubzoneModifier", "PVPGame", "NonPremiumGame", "SoloSelfFound", "PartyHasTrackedSubzone",
 	"PlayerCollectiblePowerIsEquipped"]
 # DifficultyTier counts on another scale than WorldTier: the records X2_EA_IsWorldTier_1 ... _16 and WorldTier_IsWorldTier_1 ... _4
 # bound each tier by the dwDifficultyTier it begins at.
@@ -151,6 +151,8 @@ static func _asked(n: Dictionary, facts: Dictionary):
 			return false if facts.has("unset") else null
 		"GameVariableValue", "PlayerVariableValue":
 			return _compares(0.0, int(n.get("eComparisonOp", 0)), float(n.get("nValue", 0))) if facts.has("unset") else null
+		"ActiveSubzoneModifier":      # (world_events.gd: the Helltide where he stands; any other: no)
+			return str(n.get("gbidSubzoneModifierTag")) in facts.get("modifiers", [])
 		"Season":
 			var same: bool = n.get("snoSeason") is Dictionary and String(n.snoSeason.get("name", "")) == Rules.text("vendors.season", "Eternal")
 			return same == (int(n.get("eComparisonOp", 0)) == 0)
