@@ -1,8 +1,8 @@
 # The mercenaries in a play: the book of them is read on the worker once, each world's fight gets them, and the people of the Den who belong to one
 # (ActorDefinition ptMonsterData.tNPCServiceData: eServiceType 5, eMercenaryClass) hire him when the hero uses them (mercenaries.gd asked).
 #   var n = MercenaryPlay.new(); play.add_child(n); n.setup(play)      play: prologue.gd
-# OURS: mercenaries.hire and mercenaries.reinforce (with its skill and its opportunity), a class by its number: the choice made in DevTools, in place of
-# the game's panel. A change of the rule is a choice made; the rule left alone changes nothing, so what the save has stands.
+# OURS: mercenaries.hire and mercenaries.reinforce (with its skill and its opportunity), a class by its number: the choice made in DevTools, beside
+# the window's (ui_mercenary.gd). A change of the rule is a choice made; the rule left alone changes nothing, so what the save has stands.
 extends Node
 
 const Rules = preload("res://viewer/rules.gd")

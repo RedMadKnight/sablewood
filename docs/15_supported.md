@@ -36,7 +36,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 | Followers who fight at the hero's side | works | |
 | What an actor's record says of him: unhurt, undying, falls apart near, the sounds of his fall, where companions stand | partly | the cutting of hair under helms; not yet seen in a window |
 | The druid's boons chosen in the game's page, the bar of the class's resource over the hero | works | offerings to the spirits; not yet seen in a window |
-| Mercenaries: one hired, one as a reinforcement, skills, rapport | partly | their panel, the barter, the caches; not yet seen in a window |
+| Mercenaries: one hired, one as a reinforcement, skills, rapport, their window, the barter, the caches | partly | parts of three talents (lucky hits, resistance to impairment), the demon's body and powers, Haunt's jump; what the barter offers and the caches hold is OURS (the server has it); not yet seen in a window |
 | Loot: things and gold on the ground, beams, names, pick-up | works | |
 | Items: affixes, aspects, gems, runes, sets, paragon board, glyphs | partly | |
 | Vendors, crafters, the chest | works | |

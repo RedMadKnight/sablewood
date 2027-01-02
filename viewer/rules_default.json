@@ -1486,7 +1486,7 @@
 	"mercenaries.barter_upgrade_cache": {"value": 0.4, "min": 0, "max": 1, "step": 0.05, "text": "Najemnicy: szansa, że dodatkowa rzecz za 5. i 8. rangę sojuszu będzie skrytką danego najemnika."},
 	"mercenaries.on": {"value": true, "text": "Najemnicy: czy są w grze."},
 	"mercenaries.need_quests": {"value": true, "text": "Najemnicy: czy najemnika można wziąć dopiero po jego zadaniu (rekord MercenaryClass). Wyłączone: wszyscy od razu."},
-	"mercenaries.by_person": {"value": true, "text": "Najemnicy: użycie osoby w Kryjówce najmuje jej najemnika, drugie robi z niego wsparcie, trzecie odsyła (zamiast okna gry)."},
+	"mercenaries.by_person": {"value": true, "text": "Najemnicy: użycie osoby w Kryjówce najmuje jej najemnika, drugie robi z niego wsparcie, trzecie odsyła (gdy okna najemników nie da się otworzyć)."},
 	"mercenaries.hire": {"value": -2, "min": -2, "max": 3, "step": 1, "text": "Najemnicy: kogo wynająć. 0 Raheir, 1 Varyana, 2 Aldkin, 3 Subo, -1 nikogo, -2 bez zmian."},
 	"mercenaries.reinforce": {"value": -2, "min": -2, "max": 3, "step": 1, "text": "Najemnicy: kto jest wsparciem. Numery jak przy wynajęciu, -2 bez zmian."},
 	"mercenaries.reinforce_skill": {"value": -1, "min": -1, "max": 5, "step": 1, "text": "Najemnicy: która z sześciu umiejętności wsparcia, od 0; -1 ostatnio wybrana albo pierwsza."},

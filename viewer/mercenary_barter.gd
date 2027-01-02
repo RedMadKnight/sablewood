@@ -21,7 +21,6 @@ const TYPE := 13                                  # NPCServiceData.eVendorType o
 const NOT_MADE := 0x4                             # ItemDefinition.dwFlags. HYPOTHESIS: on the priced things without a text or a picture of their own
 const WORN := ["weapon", "offhand", "armor", "jewelry"]
 const PLAIN_CACHE := "Mercenary_Bartering_Default_"
-const CLASS_CACHE := "Mercenary_BarteringCache_%s_"
 const UPGRADE := "^Merc_Rapport_(.+)_BarteringUpgrade_(\\d+)$"
 const REWARD_UPGRADE := 6
 
