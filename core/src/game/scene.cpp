@@ -756,6 +756,27 @@ void add_marker_set(SceneLayout &s, int32_t marker_set, const Value &ms, const B
 				}
 			if (auto base = m.find("ptBase"); x.group == ACTOR_MARKER_GROUP && base && base->is_array() && !base->items.empty())
 				if (auto l = base->items[0].find("szLookName")) x.look = uint32_t(l->as_int());
+			if (auto base = m.find("ptBase"); x.group == ACTOR_MARKER_GROUP && base && base->is_array() && !base->items.empty())   // W3w
+				if (auto pn = first_of(base->items[0].find("ptNPCActorData"))) {
+					auto p = std::make_shared<ScenePerson>();
+					if (auto v = pn->find("fRandom")) p->random = v->as_int(0) != 0;
+					if (auto v = pn->find("sLookName")) p->name = named_look(uint32_t(v->as_int(0)));
+					bool any = false;
+					if (auto cs = pn->find("ptComponents"); cs && cs->is_array())
+						for (auto &c : cs->items) {
+							auto t = c.find("tComponent");
+							p->components.push_back(t ? uint32_t(t->as_int(0)) : 0);
+							any = any || p->components.back() != 0;
+						}
+					if (!any) p->components.clear();
+					if (auto cs = pn->find("tColorSet")) {
+						if (auto ds = cs->find("arEquipmentDyes"); ds && ds->is_array())
+							for (auto &y : ds->items) p->dyes.push_back(sno_of(&y));
+						if (auto v = cs->find("nHairColor")) p->hair = int(v->as_int(-1));
+						if (auto v = cs->find("nSkinColor")) p->skin = int(v->as_int(-1));
+					}
+					x.person = p;
+				}
 			if (auto pd = m.find("tPrefabData"))   // W2b
 				if (auto l = pd->find("szLookOverride")) x.look_over = named_look(uint32_t(l->as_int()));
 			if (auto base = m.find("ptBase"); base && base->is_array() && !base->items.empty())
@@ -1594,7 +1615,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				if (it->second > 0 && !waits_for_script && !(m.unseen && scenery.count(m.sno))) {
 					SceneInstance x;
 					x.appearance = it->second, x.layer = m.layer, x.actor = m.sno, x.condition = cond;
-					x.position = g.p, x.rotation = g.q, x.scale = g.s, x.open = m.open, x.team = m.team, x.solid = m.solid, x.body = m.body;
+					x.position = g.p, x.rotation = g.q, x.scale = g.s, x.open = m.open, x.team = m.team, x.solid = m.solid, x.body = m.body, x.person = m.person;
 					if (auto c = actor_core.find(m.sno); c != actor_core.end()) {
 						V3 p = c->second.position, sc = c->second.scale;
 						Q4 q = c->second.rotation;

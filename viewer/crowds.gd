@@ -13,6 +13,7 @@ const ClipAnim = preload("res://viewer/clip_anim.gd")
 const OneSkeleton = preload("res://viewer/one_skeleton.gd")
 const PoseFollower = preload("res://viewer/pose_follower.gd")
 const Reading = preload("res://viewer/reading.gd")
+const NpcDyes = preload("res://viewer/npc_dyes.gd")
 
 const GROUP := 172
 const NEUTRAL := 42754      # AnimKey_Neutral
@@ -69,7 +70,7 @@ static func clip_of(st, kind: Dictionary, female: bool) -> Array:
 	return [anim, int(kind.get("animationPermutation", 0)) % maxi(n, 1)]
 
 
-## Worker: all a crowd is made of; `glb` gives a model's bytes by its appearance (kept on the disk by the caller). `made`:
+## Worker: all a crowd is made of; `glb` gives a model's bytes by its appearance and, of a dressed part, npc_dyes.gd's entry (kept on the disk by the caller). `made`:
 ## appearance -> its scene; the kinds, and the crowds of one film, share heads, robes and bodies.
 static func read(st, crowd: int, glb: Callable, made := {}) -> Dictionary:
 	var out := layout(st, crowd)
@@ -77,10 +78,11 @@ static func read(st, crowd: int, glb: Callable, made := {}) -> Dictionary:
 	for b in out.bodies:
 		used[int(b[0])] = true
 	var kinds := []
-	var scene := func(app: int) -> PackedScene:
-		if not made.has(app):
-			made[app] = _packed(glb.call(app))
-		return made[app]
+	var scene := func(app: int, part := {}) -> PackedScene:
+		var key := "%d%s" % [app, NpcDyes.key_of(part) if not part.is_empty() else ""]
+		if not made.has(key):
+			made[key] = _packed(glb.call(app, part))
+		return made[key]
 	for i in (out.kinds as Array).size():
 		var k: Dictionary = out.kinds[i]
 		var actor := _sno(k.get("actor"))
@@ -88,15 +90,14 @@ static func read(st, crowd: int, glb: Callable, made := {}) -> Dictionary:
 			kinds.append({})
 			continue
 		var app := int(st.actor_animations(actor).get("appearance", -1))
-		var body: Dictionary = st.npc(actor, 0)
+		var looks := int((st.npc(actor, 0) as Dictionary).get("looks", 1))
 		# HYPOTHESIS: the seed picks one of the looks a townsperson of this kind may have; how the game's draw goes from
 		# the seed to the look is not in the files. Ours: the rest of the division.
-		var look := posmod(int(k.get("randomSeed", 0)), maxi(int(body.get("looks", 1)), 1))
-		if look > 0:
-			body = st.npc(actor, look)
+		var look := posmod(int(k.get("randomSeed", 0)), maxi(looks, 1))
+		var parts := NpcDyes.dress(st, actor, look).map(func(p): return scene.call(int(p.appearance), p))
 		var female := int(_record(st, actor).get("eGender", 0)) == 1 or String(st.sno_info(app).get("name", "")).begins_with("npcF")
 		var clip := clip_of(st, k, female)
-		kinds.append({"actor": actor, "app": app, "model": scene.call(app), "parts": body.get("parts", []).map(func(p): return scene.call(int(p.appearance))),
+		kinds.append({"actor": actor, "app": app, "model": scene.call(app), "parts": parts,
 			"anim": clip[0], "clip": st.animation_clip(clip[0], app, clip[1]) if clip[0] > 0 else {},
 			"start": float(k.get("animationStartTime", 0.0)), "speed": float(k.get("animationSpeedScale", 1.0))})
 	out.kinds = kinds
@@ -156,8 +157,9 @@ class Place extends Node3D:
 		var own = load("res://viewer/crowds.gd")      # (an inner class does not see the script's functions)
 		game.run_soon(self, func() -> Dictionary:
 			st.set_texture_max_size(size)
-			var d: Dictionary = own.read(st, id, func(app: int) -> PackedByteArray:
-				return game.glb_cached("s_%d_0_0_%d" % [app, size], func(): return st.model_glb(app, 0, 0)))
+			var d: Dictionary = own.read(st, id, func(app: int, part := {}) -> PackedByteArray:
+				return game.glb_cached("s_%d_0_0_%d" % [app, size] + (NpcDyes.key_of(part) if not part.is_empty() else ""),
+					func(): return NpcDyes.model_of(st, part, 0) if not part.is_empty() else st.model_glb(app, 0, 0)))
 			st.set_texture_max_size(0)
 			return d,
 			func(d: Dictionary):

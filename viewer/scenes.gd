@@ -824,6 +824,8 @@ func _load_many(id: int, chunks: Array, title: String) -> void:
 				var amb := {}
 				_read_ambient(layouts, {}, amb, l, tex)
 				layouts[0]["ambient"] = amb
+				for layout in layouts:
+					layout["dressed"] = _people_dressed(layout, null, l, tex)
 				if _leaving:
 					return [layouts, glbs, colors, errors, {}]
 				# the monsters the layers' spawners put out later, for warm_spawners
@@ -1345,23 +1347,7 @@ func _read_ambient_one(act: int, fight, people: Dictionary, known: Dictionary, a
 	# models, worn on the base's skeleton (docs/07 A14)
 	tp = Time.get_ticks_usec()
 	if Game.storage.sno_name(aapp).ends_with("_invisible"):
-		var nb: Dictionary = Game.storage.npc(act, 0)
-		var pg := []
-		var made := []
-		var whole = JSON.parse_string(Game.storage.record_json(act)) if Rules.flag("world.npc_dyes", true) else null
-		var dyes := NpcDyes.of_look(whole, 0)
-		var skin := NpcDyes.skin_of(Game.storage, whole, 0)
-		for part in nb.get("parts", []):
-			var dye := NpcDyes.of_part(dyes, int(part.type))
-			var key := "s_%d_0_%d_%d" % [int(part.appearance), l, tex] + NpcDyes.key(dye, skin)
-			var had: Array = _worn_part(key, func(): return NpcDyes.model(Game.storage, int(part.appearance), l, dye, skin))
-			pg.append(had[0])
-			made.append(had[1])
-		e["parts"] = pg
-		e["parts_made"] = made
-		if Rules.flag("world.cloth", true):
-			_cloth_ahead(nb.get("parts", []).map(func(q): return int(q.appearance)))
-			e["parts_cloth"] = HeroBody.load_cloth(Game.storage, nb.get("parts", []))
+		e.merge(_dressed(NpcDyes.dress(Game.storage, act), l, tex), true)
 		Game.prof("scene worker: actors': what they are made of", tp)
 	var tree: Dictionary = _actor_kept("tree_%d" % act, func(): return AnimTree.of_actor(Game.storage, act), "", ["anim_tree"])
 	if not tree.is_empty():
@@ -1669,6 +1655,39 @@ func _packed(glb: PackedByteArray) -> PackedScene:
 # Worker: a part people are made of (a head, a robe): [its bytes, its scene], one for all the kinds of people that wear
 # it, while one of them is held. Each kind read and made its own: most of the time a town's people took.
 var _worn_parts := {}      # name -> [WeakRef to the scene, which has its bytes with it]
+func _dressed(parts: Array, l: int, tex: int) -> Dictionary:
+	var out := {"parts": [], "parts_made": []}
+	for part in parts:
+		var had: Array = _worn_part("s_%d_0_%d_%d" % [int(part.appearance), l, tex] + NpcDyes.key_of(part), func(): return NpcDyes.model_of(Game.storage, part, l))
+		out.parts.append(had[0])
+		out.parts_made.append(had[1])
+	if Rules.flag("world.cloth", true):
+		_cloth_ahead(parts.map(func(q): return int(q.appearance)))
+		out["parts_cloth"] = HeroBody.load_cloth(Game.storage, parts)
+	return out
+
+
+# Worker: the clothes of those of `who` (places in the layout; null: all) whose markers say how they look (npc_dyes.gd, W3w): place -> as _dressed.
+func _people_dressed(layout: Dictionary, who, l: int, tex: int) -> Dictionary:
+	var out := {}
+	var people: Dictionary = layout.get("instance_people", {})
+	if people.is_empty() or not Rules.flag("world.placed_looks", true):
+		return out
+	for i in people:
+		if who != null and not (int(i) in who) or (layout.get("later_actors", {}) as Dictionary).has(i) and who == null:
+			continue
+		if _leaving:
+			break
+		var act := int(layout.instance_actors[i])
+		if act <= 0 or not Game.storage.sno_name(int(layout.instances[i])).ends_with("_invisible"):
+			continue
+		var at: Vector3 = _instance_transform(layout, int(i)).origin
+		var parts := NpcDyes.dress(Game.storage, act, 0, people[i], at)
+		if not parts.is_empty():
+			out[int(i)] = _dressed(parts, l, tex)
+	return out
+
+
 func _worn_part(name: String, make: Callable) -> Array:
 	var had: Array = _worn_parts.get(name, [])
 	var scene: PackedScene = had[0].get_ref() if not had.is_empty() else null
@@ -5867,7 +5886,7 @@ func _late_read(units: Array, ms: float) -> void:
 	var amb_known := _amb_clips.duplicate()
 	var quiet := no_ambient
 	var beside := Rules.flag("load.second_reader", true)
-	var job := {"units": [], "models": {}, "amb": {}}
+	var job := {"units": [], "models": {}, "amb": {}, "dressed": []}
 	var started := Game.run(func():
 		var until := Time.get_ticks_usec() + int(ms * 1000.0)
 		Game.storage.set_texture_max_size(tex)
@@ -5886,6 +5905,7 @@ func _late_read(units: Array, ms: float) -> void:
 					_late_fight = Combat.new(Game.storage)
 				for act in u.acts:
 					_read_ambient_one(int(act), _late_fight, {}, amb_known, job.amb, l, tex)
+				job.dressed.append([u.layout, _people_dressed(u.layout, u.all, l, tex)])
 				if not beside:
 					_anims_ahead(job.amb)
 				Game.prof("chunk worker: actors", tp)
@@ -5919,6 +5939,9 @@ func _late_take(job: Dictionary) -> void:
 		elif job.models[k] != null:
 			job.models[k].free()
 	_clips_take(job.amb)
+	for d in job.dressed:
+		if not (d[1] as Dictionary).is_empty():
+			(d[0] as Dictionary).get_or_add("dressed", {}).merge(d[1], true)
 	# (taken out in one go: erase() compares an actor's entry with all of thousands, for each of hundreds read)
 	for u in job.units:
 		u["read"] = true
@@ -5997,7 +6020,8 @@ func _place_actor(layout: Dictionary, holder: Node3D, i: int, model: Node3D, st:
 			if int(ac.app) == layout.instances[i]:
 				st.bodies.append({"node": node, "holder": holder, "body": ac, "actor": act})
 		elif not ac.is_empty() and int(ac.app) == layout.instances[i]:
-			st.amb.append({"node": node, "holder": holder, "clips": ac, "actor": act,
+			var own: Dictionary = (layout.get("dressed", {}) as Dictionary).get(i, {})
+			st.amb.append({"node": node, "holder": holder, "clips": ac if own.is_empty() else ac.merged(own, true), "actor": act,
 				"open": i in (layout.get("instances_open", PackedInt32Array()) as PackedInt32Array),
 				"team": int((layout.get("instance_teams", {}) as Dictionary).get(i, -1))})
 	return node
@@ -7173,7 +7197,7 @@ func _a_lot(sp: Dictionary, n: int, id: int, there := []) -> Array:
 			if free != null:
 				on = free
 		var kin: Array = sp.get("of", [])
-		out.append({"actor": int(sp.actor) if kin.is_empty() else int(kin.pick_random()), "position": on, "rotation": t.basis.get_rotation_quaternion(), "groups": sp.spawn_groups, "spawner": id, "marker": [int(sp.get("set", -1)), int(sp.id)]}.merged(sp.get("said", {})))
+		out.append({"actor": int(sp.actor) if kin.is_empty() else int(kin.pick_random()), "position": on, "rotation": Combat.faces(sp, t.basis.get_rotation_quaternion(), on, hero.position if hero != null and is_instance_valid(hero) else null), "groups": sp.spawn_groups, "spawner": id, "marker": [int(sp.get("set", -1)), int(sp.id)]}.merged(sp.get("said", {})))
 	return out
 
 

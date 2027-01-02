@@ -295,6 +295,16 @@ func _live() -> void:
 	node.fell(LAYER, 49)
 	await create_timer(2.0).timeout
 	_say(play.went.size() == 2 and play.went[1] == ["752705:88"], "broken roots go for good, no other thing does: %s" % [play.went.slice(1)])
+	# the worker is taken all through the talk's phase: its end is not missed
+	play.lifted.clear()
+	play.went.clear()
+	node._wait = 1.0
+	play.runner.current = 150
+	await process_frame
+	await process_frame
+	play.runner.current = 153
+	await _looked(node, 153)
+	_say(play.went.size() == 1 and play.went[0].size() == 6, "a phase that was never looked at opens them too: %s" % [play.went])
 	node.free()
 	view.hero.free()
 	view.free()
@@ -308,7 +318,7 @@ func _live() -> void:
 func _looked(node, phase: int) -> void:
 	for i in 80:
 		await create_timer(0.5).timeout
-		if node._phase.size() == 2 and node._phase[1] == phase:
+		if node._phase.size() == 2 and node._phase[1] == phase and node._over.is_empty():
 			return
 
 

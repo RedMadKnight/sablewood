@@ -50,7 +50,7 @@ func _run() -> void:
 	st.set_texture_max_size(16)
 	var made := {}
 	var t := Time.get_ticks_msec()
-	var data: Dictionary = Crowds.read(st, best[1], func(app: int) -> PackedByteArray:
+	var data: Dictionary = Crowds.read(st, best[1], func(app: int, _part := {}) -> PackedByteArray:
 		if not made.has(app):
 			made[app] = st.model_glb(app, 0, 0)
 		return made[app])

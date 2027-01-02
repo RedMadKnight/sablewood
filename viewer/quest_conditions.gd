@@ -294,6 +294,24 @@ static func _counted(x, out: Array) -> Array:
 	return out
 
 
+const SUM := 42
+static func _feeders(phase: Dictionary, sum: Dictionary, hides: Dictionary, held: Callable, had: Callable, counts: Callable) -> Array:
+	var hidden := []
+	var open := 0
+	for cs in phase.get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			var type := int((cb.get("tScriptMessageMap", {}) as Dictionary).get("eEventType", -1))
+			if not (int(cb.get("dwFlags", 0)) & 4) or type == SUM or not counts.call(cb):
+				continue
+			var shows: bool = had.call(cb) or not (type in NEEDS) or _needed(cb, hides, held).all(func(k):
+				return ((hides.get(k, {}) as Dictionary).get("shown", []) as Array).all(func(c): return held.call(int(c))))
+			if shows:
+				open += maxi(1, int(cb.get("nNeeded", 1))) if not (int(cb.get("dwFlags", 0)) & 1) else int(sum.get("nNeeded", 1))
+			else:
+				hidden.append(cb)
+	return hidden if open < maxi(1, int(sum.get("nNeeded", 1))) else []
+
+
 ## The conditions to be held true while `phase` waits: none when one of its ways on hides nothing the player needs (a phase
 ## that ends the quest wants every talk it has: each of its sets is looked at).
 ## `held`: Callable(condition) -> bool, `had`: Callable(callback) -> bool, `counts`: Callable(callback) -> whether its own
@@ -311,6 +329,10 @@ static func to_open(phase: Dictionary, hides: Dictionary, held: Callable, had :=
 		if all.any(func(cb): return not counts.call(cb)):
 			continue
 		var shut := []
+		# (a counter, event 42, hears those of the phase's callbacks with dwFlags 4, in sets that lead nowhere themselves: 535877,
+		# phase 153. Needed only when those that can be had without them are too few)
+		for sum in all.filter(func(cb): return int((cb.get("tScriptMessageMap", {}) as Dictionary).get("eEventType", -1)) == SUM and not had.call(cb)):
+			all = all + _feeders(phase, sum, hides, held, had, counts)
 		for cb in all:
 			var type := int((cb.get("tScriptMessageMap", {}) as Dictionary).get("eEventType", -1))
 			if not (type in NEEDS) or had.call(cb):

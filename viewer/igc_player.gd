@@ -29,6 +29,8 @@ const Observers = preload("res://viewer/observers.gd")
 const EffectCurves = preload("res://viewer/effect_curves.gd")
 const AmbientScript = preload("res://viewer/ambient.gd")
 const Crowds = preload("res://viewer/crowds.gd")
+const NpcDyes = preload("res://viewer/npc_dyes.gd")
+const WeatherSky = preload("res://viewer/weather_sky.gd")
 const FogVolumes = preload("res://viewer/fog_volumes.gd")
 
 signal line(speaker: String, text: String)   # "" when a line ends
@@ -248,22 +250,20 @@ static func prepare(p_storage, main_id: int, p_hero_actor: int, tex: int) -> Dic
 		p.skeletons[app] = mi.get("skeleton", [])
 		if a != p_hero_actor and not p.glbs.has(app):
 			p.glbs[app] = Game.glb_cached("s_%d_0_0_%d" % [app, tex], func(): return p_storage.model_glb(app, 0, 0))
-			# a generated NPC (its appearance an invisible base body, as scenes.gd reads the world's):
-			# its parts' models, worn on the base's skeleton in _add. Oswen, new in Conv_..._Cine_CPD,
-			# was bones without a body.
-			if String(p_storage.sno_info(app).get("name", "")).ends_with("_invisible"):
-				var pg := []
-				for part in (p_storage.npc(a, 0) as Dictionary).get("parts", []):
-					var pa := int(part.appearance)
-					pg.append(Game.glb_cached("s_%d_0_0_%d" % [pa, tex], func(): return p_storage.model_glb(pa, 0, 0)))
-				p.parts[app] = pg
+		# a generated NPC (its appearance an invisible base body, as scenes.gd reads the world's):
+		# its parts' models in their dyes, worn on the base's skeleton in _add. Oswen, new in Conv_..._Cine_CPD,
+		# was bones without a body. By the actor: two who share the base body each wear their own.
+		if a != p_hero_actor and String(p_storage.sno_info(app).get("name", "")).ends_with("_invisible"):
+			p.parts[a] = NpcDyes.dress(p_storage, a).map(func(part): return Game.glb_cached("s_%d_0_0_%d" % [int(part.appearance), tex] + NpcDyes.key_of(part),
+				func(): return NpcDyes.model_of(p_storage, part, 0)))
 	# crowds (AddObject of a group 172 CrowdDefinition: the people about IGC_AQS_*'s and IGC_T3_HAP_*'s speakers)
 	p["crowds"] = {}
 	var crowd_models := {}
 	for e in p.events:
 		if e.type == "AddObject" and e.ev.get("snoname") is Dictionary and int(e.ev.snoname.get("group", -1)) == Crowds.GROUP and _sno(e.ev.snoname) > 0 and not p.crowds.has(_sno(e.ev.snoname)):
-			p.crowds[_sno(e.ev.snoname)] = Crowds.read(p_storage, _sno(e.ev.snoname), func(app: int) -> PackedByteArray:
-				return Game.glb_cached("s_%d_0_0_%d" % [app, tex], func(): return p_storage.model_glb(app, 0, 0)), crowd_models)
+			p.crowds[_sno(e.ev.snoname)] = Crowds.read(p_storage, _sno(e.ev.snoname), func(app: int, part := {}) -> PackedByteArray:
+				return Game.glb_cached("s_%d_0_0_%d" % [app, tex] + (NpcDyes.key_of(part) if not part.is_empty() else ""),
+					func(): return NpcDyes.model_of(p_storage, part, 0) if not part.is_empty() else p_storage.model_glb(app, 0, 0)), crowd_models)
 	# volumes of fog (AddObject of a group 76 FogVolumeDefinition, docs/09 W12)
 	p["fogs"] = {}
 	for e in p.events:
@@ -455,14 +455,14 @@ func _model(app: int) -> Node3D:
 # A generated NPC's parts on its base skeleton (ambient.gd _wear does the same for the world's):
 # each part's model follows the base's bones by name. The parts' scenes are built once per cutscene.
 var _part_models := {}
-func _wear_parts(scene: Node3D, app: int) -> void:
-	var glbs: Array = prep.get("parts", {}).get(app, [])
+func _wear_parts(scene: Node3D, actor: int) -> void:
+	var glbs: Array = prep.get("parts", {}).get(actor, [])
 	if glbs.is_empty():
 		return
 	var base := scene.find_children("*", "Skeleton3D", true, false)
 	if base.is_empty():
 		return
-	if not _part_models.has(app):
+	if not _part_models.has(actor):
 		var made := []
 		for glb in glbs:
 			var doc := GLTFDocument.new()
@@ -475,8 +475,8 @@ func _wear_parts(scene: Node3D, app: int) -> void:
 				if c is Node3D:
 					(c as Node3D).transform = Transform3D.IDENTITY   # model space, as _model
 			made.append(ps)
-		_part_models[app] = made
-	for tpl in _part_models[app]:
+		_part_models[actor] = made
+	for tpl in _part_models[actor]:
 		var part: Node3D = (tpl as Node3D).duplicate()
 		var own := part.find_children("*", "Skeleton3D", true, false)
 		if own.is_empty():
@@ -1078,6 +1078,7 @@ func _restore_weather() -> void:
 		sun.light_energy = s[3]
 		sun.light_color = s[4]
 		sun.visible = true
+		WeatherSky.let_go(s[0])
 		if s[0].get("lamps") != null:
 			s[0].lamps.set_weather(s[5], -1.0)
 	_weather_saved = []
@@ -1726,7 +1727,7 @@ func _add(e: Dictionary) -> void:
 			scene.add_child(pl)
 			o.player = pl
 			o.owned = true
-			_wear_parts(scene, int(o.app))
+			_wear_parts(scene, actor)
 			# a torch's fire: the actor's own particles (fire_Torch_flames, embers, smoke) in its
 			# ptMsgTriggeredEvents, placed at each event's transform.wp (the flame's offset).
 			if view != null and view.has_method("spawn_particle"):

@@ -546,6 +546,22 @@ Over 300 scenes: 279,978 blocks read, 349 invalid, and 48,686 plain (15%). The s
 
 **W3u. What only lights the baked light.** HYPOTHESIS: bit 0x8000000 of `dwMarkerFlags` is "not seen in play". In all 69,437 marker sets 487 markers of actors have it: 441 are coloured balls, sheets and tubes (`reflectorSphere`, `reflectorQuad`, `reflectorTube`, the Sun's two; shader `scene_def_gbuff_emitAmbient`) that throw light into the baked light of a hall, the others light blockers, domes of sky, pins, marker locations and "invisible" beings. `reflectorSphere` was the even blue ball in the air of the Yshari Archive (world 2323345: 8 balls and 4 sheets). One whose actor is scenery (`eType` 3 or 5) is not placed; a being or a quest's thing with the bit keeps its place, for a script may show it. 86 such reflectors do not have the bit (`Lighting_Fire` of a few camps, some films) and are still drawn. Not read: a marker's own values for its material (`ptBase[0].ptRunTimeMaterialValues`, 1,063 markers of other things: "Env Wetness Override", "Alpha Brightness Global", "Color Global Tint" ...).
 
+**W3w. What else a marker set says.** Read in a sample of 2,480 of the 69,437 sets, one in 28 (all of them would take four hours). Used since:
+
+- `MarkerActorData.ptNPCActorData[0]` (48 sets): how a person placed here looks, before what his own record says (`10_actors.md`, the colours of townspeople);
+- `eFacingType` and `flSpecificFacing` of a spawner (57 and 4): HYPOTHESIS: 1 those who come out face the hero, 2 the angle given, 3 any way, 0 as the marker stands. Rule `fight.spawner_facing`.
+
+Not used, by the number of sets:
+
+- the same in every set that has them, so nothing to tell apart: `vecMirrored` (1,852, always 1, 1, 1), seven nameless fields and `wpOrigin` of the set (2,480), of lights `flShadowFadeStartRatio` and `...EndRatio`, `unk_152a21b`, `unk_e97490d` (197), `flSystemDuration` (192);
+- the makers' tools and data of the server: `unk_529dc44` (995), `arPrefabDataInfo`, `dwMarkerPathID` (353), `ptGroupData` (98), `arLODs` (173);
+- what water, ocean and ground fog are baked into: `tBakedFlowMapTextureInfo`, `tBakedGroundFogMaskTextureInfo`, the index lists, `arFogMask`, `arOceanMask`, the wave lengths (192);
+- lights: `pathShadowIntensity` (mostly 1), `tMatTexProjected` (few filled), `pathSourceRadius`, `flShadowZBias`, `flShadowZSlopeScaleBias`, `flShadowNearPlane`, `flSoftShadowRadius` (197), `dwAffectsFlags` (191), `eMobility` (180), `eLightGroup` (8): made for the game's own way of drawing shadows;
+- reflection probes: `eReflectionProbeShape` (135), `unk_4f5b254` (149): the player has none;
+- not worked out: `dwMarkerActorFlags` (346), `eOverrideFadeSettings` (277), `unk_4327903` (275), `unk_114300f` (193), `bDieOverride` and `unk_3d07f2f` (83), `fSpawnTimeIsADelay` (76), `hFlavorTextOverride` (16), `flDelayBeforeDeath` (13), `eTriggerBehavior` (8), `eAmbientSoundShape` (17, always 2), and the poses of the dead `arBakedBoneTransforms` (4).
+
+Check: `checks/check_place_more.tscn`.
+
 **W3v. What a small quest puts in the way.** The small quests have sets of their own, prefabs that hold the quest's marker (group 31). Server's props with a body in them (`eType` 4, `eNavBehavior` 1) shut ways: 1515641, the caves of Kichuk, has rock falls in the mouths (`Tega_Stronghold_Caveblocker_*`) and seven cubes, while the stronghold's quest sends the hero into the caves one phase before that small quest begins. No condition, group or phase names them. HYPOTHESIS: they stand while the small quest goes. Each stands under `condition_stands` of the quest's marker, in the nested prefabs too; `prologue.gd` `_progress` tells that marker gone in every phase of the quest in play that does not wait for the small quest (event 41). OURS: the bare bodies (Collision, Collider, Blocker in their names) never stand, for the last foes of the waves (1572533) stand behind four of them, and nothing read says when they go. Checked in the walk grid by `checks/check_small_sets.gd`. Sets of small quests that no quest in play names stay as they were.
 
 What lies in the arena, and where, read from the files:

@@ -51,6 +51,7 @@
 extends Node
 
 const Steps = preload("res://viewer/frame_steps.gd")
+const Observers = preload("res://viewer/observers.gd")
 const Rules = preload("res://viewer/rules.gd")
 
 const EffectEnds = preload("res://viewer/effect_ends.gd")
@@ -790,7 +791,7 @@ func _play(sound: int, at: Vector3, what: String) -> AudioStreamPlayer:
 	var reach := float(info.range)
 	if reach <= 0.0:
 		reach = NO_RANGE
-	var gain := clampf(1.0 - at.distance_to(hero.position) / reach, 0.0, 1.0)
+	var gain := clampf(1.0 - at.distance_to(hero.position + Observers.ear()) / reach, 0.0, 1.0)
 	if gain <= 0.01:
 		return null
 	var p: AudioStreamPlayer = null

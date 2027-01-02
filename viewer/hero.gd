@@ -383,7 +383,7 @@ func skill_cost(slot: int) -> Dictionary:
 	return {"cost": cost, "least": maxf(least, cost)}
 
 
-## Why slot `slot` cannot be used now: "" when it can; else "none", "level", "cooldown", "resource", "busy".
+## Why slot `slot` cannot be used now: "" when it can; else "none", "level", "town", "cooldown", "resource", "busy".
 ## The bar's skills changed in play (scenes.gd set_bar): `uses` by slot ({} an empty one), and
 ## the clips read for them (slot's clip name -> clip), built into the hero's animations. A
 ## skill's clip of a slot that has none now is taken away.
@@ -470,6 +470,8 @@ func skill_block(slot := 0) -> String:
 		return "unusable: %s" % skills[slot].unusable
 	if int(skills[slot].get("level", 0)) > level:
 		return "level"
+	if in_town and not bool(skills[slot].get("town", true)) and not _foe_about():
+		return "town"
 	var stats = ambient.get("stats") if int(skills[slot].get("needs", -1)) > 0 and ambient != null else null      # (a stand-in has none)
 	if stats != null and not stats.may_use(int(skills[slot].needs)):
 		return "weapon"
@@ -488,6 +490,16 @@ func skill_block(slot := 0) -> String:
 	if not controlled or ambient == null or attacking > 0.0 or evade_busy() or not _crossing.is_empty():
 		return "busy"
 	return ""
+
+
+# PowerDefinition.bUsableInTown (0 on what strikes, 1 on passive powers, mounts and evades): none of those in a town (place_facts.gd TOWN).
+# OURS: but while a foe stands within `hero.town_foe` m: a quest may bring a fight into a town, and the record knows of none.
+var in_town := false         # (prologue.gd)
+func _foe_about() -> bool:
+	if ambient == null or not ambient.has_method("target_near"):
+		return false
+	var a: Dictionary = ambient.target_near(position, Rules.num("hero.town_foe", 25.0), combat.barred if combat != null else Callable())
+	return not a.is_empty() and ambient.life_of(a) > 0.0
 
 
 # One that asks for somebody to be used on (bRequiresActorTarget: a companion's bite, the strike out of the shadow). OURS: the nearest
@@ -1548,8 +1560,9 @@ func _take_way(r: Dictionary, q: Dictionary) -> void:
 				_no_round = {"to": q.to, "grid": _grid_no()}
 				go_to(q.to, true)
 				return
-		elif not r.get("reached", true) and found.size() >= 2 and found[-1].distance_to(q.to) > Rules.num("play.round_from", 5.0) and _go_round(q.to):
-			print("hero: what stands leads only to %.1f m from %s; the world's map is asked for the way round" % [found[-1].distance_to(q.to), q.to])
+		elif (not r.get("reached", true) or found.is_empty()) and (found[-1] if not found.is_empty() else position).distance_to(q.to) > Rules.num("play.round_from", 5.0) and _go_round(q.to):
+			# (no point at all: nowhere that stands is nearer to it than he is, 535877, phase 153)
+			print("hero: what stands leads only to %.1f m from %s; the world's map is asked for the way round" % [(found[-1] if not found.is_empty() else position).distance_to(q.to), q.to])
 			return
 	path = found
 	path_i = 1

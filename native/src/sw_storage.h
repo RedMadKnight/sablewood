@@ -153,7 +153,7 @@ public:
 	// An NPC actor's body (docs/07 A14): {"actor", "name", "appearance" (its skeleton), "looks"
 	// (generated looks), "parts": [{"type", "suffix", "appearance", "name", "style"}], "loadouts":
 	// [{"main_hand", "off_hand"}]}. `look` past the generated ones: each type's first component.
-	Dictionary npc(int actor, int look);
+	Dictionary npc(int actor, int look, PackedInt64Array components);
 	// A scene's layout (docs/09 W1-W3): {"id", "name", "appearance", "tile": Vector2, "bounds":
 	// [center, extent], "layers": [{"marker_set", "name", "instances", "markers"}], "instances":
 	// PackedInt32Array of appearances, "looks": their look indices (W2a), "transforms": PackedFloat32Array, 10 per instance
@@ -252,6 +252,8 @@ public:
 	void set_skin_color(int actor, int index);
 	// A generated person's shade for the models made from now on: [hue, saturation, value, darken] of a PersonaSkinColor; empty: none.
 	void set_person_skin(PackedFloat32Array tint);
+	PackedByteArray colour_cube(int id, int side);
+	void set_person_hair(PackedByteArray colors);
 	// W6o. The same over several placed scenes: chunks as world_layout gives them ({"scene",
 	// "position", "rotation"}); points in world metres. Chunks turned other than by quarter turns
 	// about Z are left out.

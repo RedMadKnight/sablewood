@@ -94,6 +94,7 @@ var service_check := false       # --service-check: for checks, the persons of s
 var talk_shots := ""             # --talk-shots=<folder>: for checks, pictures of the talks with people during the quest and once it is done (checks/talk_pictures.gd); the chain goes on after them
 var dress_check := ""            # --dress-check=<png prefix>[,<s before>[,<s between>]]: for checks, armour put on the hero in play and taken off, with pictures (inventory_look.gd check_in_play)
 var shop_shot := ""              # --shop-shot=<png>: for checks, the shop of the nearest vendor once the quest is done; then the run quits
+const WeatherSky = preload("res://viewer/weather_sky.gd")
 const WEATHER_EVERY := 20.0      # ours: seconds between readings of the level area's weather at the time of day
 
 var quest := FIRST_QUEST
@@ -2481,6 +2482,7 @@ static func _weather_learn(la_id: int, world: int, quest_id: int, chunks := [], 
 	if la is Dictionary and la.get("snoWeather") is Dictionary:
 		var sno := _story_weather(quest_id, int(la.snoWeather.sno), String(la.snoWeather.get("name", "")))
 		Weather.read(Game.storage, sno, 0.0)
+		WeatherSky.learn_world(Game.storage, world)
 		got = {"sno": sno, "name": String(Game.storage.sno_info(sno).get("name", "?"))}
 	_weather_lock.lock()
 	_weather_facts[[la_id, world, quest_id, inside]] = got
@@ -2608,6 +2610,7 @@ func _weather_now() -> void:
 	var tod := Weather.time_of_day()
 	var w := Weather.read(Game.storage, int(known.sno), tod)
 	w["underground"] = not tiles.is_empty()
+	w["world"] = of[1]
 	var other: bool = not _weather_on.is_empty() and _weather_view == view.get_instance_id() and _weather_of != of
 	var turning: bool = _weather_view == view.get_instance_id() and not _weather_from.is_empty()
 	_weather_to = w
@@ -3631,6 +3634,24 @@ func _title_now(areas: Array, at: Vector3) -> void:
 	Game.run_soon(self, func(): return PlaceFacts.title(Game.storage, areas, place, flat, of_zone), func(t):
 		if key == _titled and not (t as Dictionary).is_empty() and hud != null and is_instance_valid(hud):
 			hud.set_area(String(t.name), t.color))
+
+
+# Whether the area he stands in is a town (place_facts.gd town): what strikes is not used there. Asked anew as he goes from one into another.
+var _town_of := []      # [the areas, the hero asked for]
+func _town_now(areas: Array) -> void:
+	if view == null or view.hero == null or not is_instance_valid(view.hero) or not ("in_town" in view.hero):
+		return
+	var here := [areas.duplicate(), (view.hero as Node).get_instance_id()]
+	if here == _town_of:
+		return
+	_town_of = here
+	if not Rules.flag("hero.no_skills_in_town", true):
+		return
+	var hero = view.hero
+	Game.run_soon(self, func(): return areas.any(func(a): return PlaceFacts.town(Game.storage, int(a), func(c): return Game.storage.condition_holds(c))), func(t):
+		if here == _town_of and is_instance_valid(hero) and bool(t) != hero.in_town:
+			hero.in_town = bool(t)
+			print("prologue: the hero is %s (areas %s)" % ["in a town" if t else "out of the town", areas]))
 
 
 # He stands in these level areas of `world`: true when the game is of the other kind now. `likely`: the subzone his quest starts in.
@@ -4952,6 +4973,7 @@ func _world_watch(dt: float) -> void:
 	var entered := now.filter(func(a): return not (a in _areas_in))
 	_areas_in = now
 	_title_now(now, p)
+	_town_now(now)
 	if (not left.is_empty() or not entered.is_empty()) and _land_now(int(runner.world), now):
 		_game_turned()
 	if not left.is_empty() or not entered.is_empty():
