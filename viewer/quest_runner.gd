@@ -1036,9 +1036,9 @@ func _find_target(uid: int, led_to) -> void:
 			for cb in cs.get("arCallbacks", []):
 				var ty := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
 				var mk2 := _marker_of(cb)
-				if (ty == 11 or ty in USES) and markers.has(mk2) and allowed(cb):
+				if (ty == 11 or ty in USES or gives_item(phases[uid], cb)) and markers.has(mk2) and allowed(cb):
 					spots.append(markers[mk2].position)
-					things.append({"at": markers[mk2].position, "actor": int(markers[mk2].get("sno", -1)), "talk": not (ty in USES)})
+					things.append({"at": markers[mk2].position, "actor": int(markers[mk2].get("sno", -1)), "talk": ty == 11})
 		hero.talk_spots = spots
 		if hero.get("ambient") != null and is_instance_valid(hero.ambient) and hero.ambient.has_method("set_spot_things"):
 			hero.ambient.set_spot_things(things)
@@ -2330,6 +2330,13 @@ static func is_called(phase: Dictionary, uid: int, had: Dictionary) -> bool:
 # in Guulrahn, 449298 phase 119 -> 138), it was on the one who fell and comes to the bag with the rest he leaves.
 # (21 HYPOTHESIS: the same for a quest's own item; its one use that leads on is the lotus to be gathered, 589546 phase 158)
 const ITEM_HAD := [18, 21]
+## Whether `cb` marks (84) the thing that has the item another callback of the phase waits for: the corpse with the key, 2401326
+## phase 46, 59 -> 45 by its unk_9c1ea4f. HYPOTHESIS: using it gives the item.
+static func gives_item(phase: Dictionary, cb: Dictionary) -> bool:
+	return int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) == 84 and int(cb.get("unk_9c1ea4f", 0)) > 0 and phase.get("arCallbackSets", []).any(func(cs):
+		return cs.get("arCallbacks", []).any(func(o): return int(o.get("dwUID", -1)) == int(cb.unk_9c1ea4f) and int(o.get("tScriptMessageMap", {}).get("eEventType", -1)) in ITEM_HAD))
+
+
 func _hand_items() -> void:
 	# (an item of a set that leads nowhere on is another's to give where one that leads on waits for an item too: 589546 phase
 	# 158, the lotus picked gave the ichor of the maggots' queen as well)
@@ -3913,7 +3920,7 @@ func _on_interacted(a: Dictionary) -> void:
 			for cb in cs.get("arCallbacks", []):
 				var mm: Dictionary = cb.get("tScriptMessageMap", {})
 				var mk := _marker_of(cb)
-				if not (int(mm.get("eEventType", -1)) in USES) or not stands_at(a, mk, stood) or not allowed(cb):
+				if not (int(mm.get("eEventType", -1)) in USES or gives_item(phases[current], cb)) or not stands_at(a, mk, stood) or not allowed(cb):
 					continue
 				if int(counts.get(int(cb.dwUID), 0)) < maxi(1, int(cb.get("nNeeded", 1))):      # (a wheel to be turned three times: 589392, phase 108)
 					print("quest: the player interacted with %s" % String(markers[mk].name))
@@ -4280,7 +4287,8 @@ func _told_life(cb: Dictionary, id: int, share: float, who: Dictionary) -> void:
 	_life_told[key] = true
 	var p := who.duplicate()
 	p["life_range"] = r
-	print("quest: phase %d: the life of %d is %.1f %%, within %s" % [current, int(who.get("actor", -1)), share, r])
+	if _actor_of(cb) in [-1, int(who.get("actor", -1))]:
+		print("quest: phase %d: the life of %d is %.1f %%, within %s" % [current, int(who.get("actor", -1)), share, r])
 	_post(LIFE_WITHIN, p)
 
 

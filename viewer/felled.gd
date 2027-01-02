@@ -26,9 +26,15 @@ static func back_after(kind: String) -> float:
 
 
 func note(actor: int, at: Vector3, kind := "foe", at_time := INF) -> void:
-	if actor <= 0 or not _find(actor, at).is_empty():
+	if actor <= 0:
 		return
-	(_by.get_or_add(_cell(at), []) as Array).append([actor, at, at_time if at_time != INF else now(), kind])
+	var when := at_time if at_time != INF else now()
+	var e := _find(actor, at)
+	if not e.is_empty():      # (it had come back and fell again: the later fall counts)
+		if at_time != INF or _due(e):
+			e[2] = maxf(float(e[2]), when)
+		return
+	(_by.get_or_add(_cell(at), []) as Array).append([actor, at, when, kind])
 
 
 ## Whether the actor whose place is `at` still lies there. `brings_back` (actor, when it fell) -> true: it stands again all the same.

@@ -61,6 +61,9 @@ func _kept() -> void:
 	g.take([[11, 4, 4, 0]])
 	_say(g.lies(11, Vector3(4, 4, 0)), "one of an older save, without a time, counts from now")
 	_say(not g.lies(5, Vector3(1, 2, 0), func(who, _when): return who == 5) and not g.lies(5, Vector3(1, 2, 0)), "one the quest wants alive is back")
+	g.note(9, Vector3(7, 7, 0), "foe", t - Rules.num("world.foes_back_after", 600.0) - 1.0)
+	g.note(9, Vector3(7, 7, 0), "foe", t)
+	_say(g.lies(9, Vector3(7, 7, 0)), "one that had come back and fell again lies there anew")
 
 
 # A part of the world as scenes.gd hands it over and takes it away.

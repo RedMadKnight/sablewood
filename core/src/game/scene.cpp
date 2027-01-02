@@ -962,7 +962,7 @@ const std::unordered_set<std::string> LAYOUT_FIELDS = {
 	"flDanceRadius", "pathWidth", "szLookOverride", "tDanceDelay", "tScaleRange", "tFlickerAmount", "tFlickerDelay",
 	"pathLightFalloffExponent", "pathRadius", "nSystemDuration", "tHeader", "tLoopPointStart", "tLoopPointEnd", "tTime", "ptAppearanceLooks", "ptArrayNodes", "ptBase", "ptChunks", "ptCollData",
 	"ptEffects", "ptGizmoData", "ptInstanceGroups", "ptInstances", "ptLightInstanceData", "ptMergedMsgTriggeredEvents", "ptMonsterActorData",
-	"ptMonsterData", "ptMsgTriggeredEvents", "ptSceneChunks", "ptServerData", "ptTriggerEvent", "q", "snoAppearance",
+	"ptMonsterData", "ptNPCData", "tGeneratedLooks", "ptMsgTriggeredEvents", "ptSceneChunks", "ptServerData", "ptTriggerEvent", "q", "snoAppearance",
 	"snoBaseMaterial", "snoCampaignEnableCondition", "snoDebugMarkerSet", "snoEffectGroup", "snoLayerMarkerset",
 	"snoLevelArea", "snoPhasingVisibilityCondition", "snoPrefab", "snoPrefabAttachment", "snoname", "szLookName",
 	"tBakedFoamMaskTextureInfo", "tBakedHeightTextureInfo", "tIGCHideSettings", "tIndicesInfo", "tInstanceData", "tMarker", "tMarkerSet", "tMsgTriggeredEvents",
@@ -1328,6 +1328,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 	// by the marker's transform; W3a: markers naming an actor (group 1) place the actor's
 	// appearance. Depth up to 4; records read once.
 	std::map<int32_t, int32_t> actor_app;
+	std::set<int32_t> lies_dressed;         // W3v: things on an invisible base that have a person's parts
 	std::set<int32_t> scenery;               // W3u: the actors of eType 3 and 5, which no script shows or hides
 	std::map<int32_t, int> actor_variant;   // A7c: actor -> its eVariantType, when it has one
 	std::map<int32_t, uint32_t> actor_look; // actor -> its tDefaultLook.dwLookHash, for markers that name no look
@@ -1451,10 +1452,18 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 							// A gizmo on it (QST_Frac_Prologue_VaniCorpse, a chest gizmo that quest
 							// 449860 shows later) is not: ours, what shows it is not found in the data.
 							// Dropping every such actor (the rule before) left the village empty.
+							// W3v: one that has the parts of a person (ptNPCData.tGeneratedLooks: 47 of the 206 corpses, the one with
+							// the key of 2401326) is that person lying there, and is placed where a condition says when it is seen.
+							// HYPOTHESIS: without one it waits for a script, as Vani's does.
 							if (app > 0)
 								if (auto e = st.toc().by_id(app); e && e->name.find("_invisible") != std::string::npos) {
 									auto md = ar.find("ptMonsterData");
-									if (!md || !md->is_array() || md->items.empty()) app = -1;
+									if (!md || !md->is_array() || md->items.empty()) {
+										auto nd = first_of(ar.find("ptNPCData"));
+										auto looks = nd ? nd->find("tGeneratedLooks") : nullptr;
+										if (looks && looks->is_array() && !looks->items.empty()) lies_dressed.insert(m.sno);
+										else app = -1;
+									}
 								}
 							// W3e: the editor's own signs (Symbol_AIProp of an NPC_Prop_* without the flag above: a
 							// green disc) are no picture of the game
@@ -1528,6 +1537,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				int32_t cond = m.condition;
 				if (cond <= 0)
 					if (auto c = actor_cond.find(m.sno); c != actor_cond.end()) cond = c->second;
+				const bool waits_for_script = cond <= 0 && lies_dressed.count(m.sno);
 				cond = condition_and(cond, m.set_condition);
 				if (auto fs = actor_fogs.find(m.sno); fs != actor_fogs.end())
 					for (auto &part : fs->second) {
@@ -1581,7 +1591,7 @@ SceneLayout load_layout(SnoStore &st, const TypeDefs &defs, int32_t id, const st
 				}
 				// W3u: what only throws light into the baked light is not seen. (A being or a quest's thing with the bit keeps its
 				// place: a script may show it, and ours would not find it.)
-				if (it->second > 0 && !(m.unseen && scenery.count(m.sno))) {
+				if (it->second > 0 && !waits_for_script && !(m.unseen && scenery.count(m.sno))) {
 					SceneInstance x;
 					x.appearance = it->second, x.layer = m.layer, x.actor = m.sno, x.condition = cond;
 					x.position = g.p, x.rotation = g.q, x.scale = g.s, x.open = m.open, x.team = m.team, x.solid = m.solid, x.body = m.body;

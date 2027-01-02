@@ -453,6 +453,12 @@ func _ranges() -> void:
 	a.life = 10.0
 	_tick(p[0])
 	ok(had.call(low, p[0]) == 1, "one a single blow carried him over is told")
+	var key := cb(18, [flt("Player"), flt("Item", {"snoItem": {"sno": 9}})])
+	var marked := cb(84, [flt("MarkerHandle")])
+	marked["unk_9c1ea4f"] = key.dwUID
+	var R0 = load("res://viewer/quest_runner.gd")
+	ok(R0.gives_item({"arCallbackSets": [way([key], 1), way([marked])]}, marked) and not R0.gives_item({"arCallbackSets": [way([marked])]}, marked)
+		and not R0.gives_item({"arCallbackSets": [way([key], 1)]}, key), "a thing marked as what has the item gives it when used")
 	# three parts of a boss's life that lead nowhere, his fall, and the talk that leads on after it (2401324 phase 6)
 	var talk := cb(11, [flt("AllowAny"), flt("Conversation", {"snoConversation": {"sno": 5}})])
 	var fall := cb(0, [flt("AllowAny"), flt("Actor", {"snoActor": {"sno": 77}})])

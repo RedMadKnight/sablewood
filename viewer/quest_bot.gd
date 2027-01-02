@@ -380,6 +380,19 @@ func _is_foe(hero, a: Dictionary) -> bool:
 		and not (hero.combat.monster(int(a.get("actor", -1))) as Dictionary).is_empty()
 
 
+# What keeps him from turning on `a`, for the log.
+func _why_not(hero, a: Dictionary) -> String:
+	if not hero.ambient.harmable(a):
+		return "not to be harmed"
+	if not _is_foe(hero, a):
+		return "no foe"
+	if hero.combat.barred(a, hero.position):
+		return "barred at %s" % hero.combat._bar_at
+	if not _who_may_fight(hero).any(func(o): return is_same(o, a)):
+		return "not among those who fight"
+	return "left alone" if _left_foes.has((a.node as Node3D).get_instance_id()) else "a foe"
+
+
 # The foe to turn on: one the phase asks for, wherever it stands; else one near.
 const FOE_FAR := 400.0
 
@@ -412,8 +425,9 @@ func _choose_foe(hero, r):
 		var rank := d - (1000.0 if caller else 0.0)
 		if rank >= best_d or d > FOE_NEAR and not caller and kills.is_empty() and groups.is_empty() or not _is_foe(hero, a) or hero.combat.barred(a, hero.position):
 			continue
-		# a thing that strikes nobody (the wagon of corpses 1965962, 290,000 lives) is left alone while the phase asks for others
-		var idle_thing: bool = not (kills.is_empty() and groups.is_empty()) and not caller and (hero.combat.monster(int(a.get("actor", -1))).get("attack", {}) as Dictionary).is_empty()
+		# a thing that strikes nobody (the wagon of corpses 1965962, 290,000 lives; the brambles of 2401326 round the corpse with
+		# the key) is left alone unless the phase asks for it, it shuts his way (_on_stopped) or he has got nowhere without
+		var idle_thing: bool = _tried == 0 and not caller and (hero.combat.monster(int(a.get("actor", -1))).get("attack", {}) as Dictionary).is_empty()
 		if (d > FOE_NEAR or idle_thing) and not caller:
 			# (its groups are in records, read while the worker is free; its marker and kind are known without: the cauldrons of
 			# 2014568 were asked for by their markers, and he stood by them as long as the worker had anything to do)
@@ -885,7 +899,7 @@ func _tell_foes(hero, r) -> void:
 		if is_instance_valid(a.get("node")) and int(a.get("actor", -1)) > 0 and (a.node as Node3D).position.distance_to(hero.position) < 60.0:
 			var foe: Dictionary = hero.combat.monster(int(a.actor)) if hero.get("combat") != null else {}
 			if not foe.is_empty():
-				_say("  near: %d %s at %s, seen %s, held %s, dead %s, life %.0f, groups %s" % [int(a.actor), String(r.storage.sno_info(int(a.actor)).get("name", "?")),
+				_say("  near: %d %s (%s) at %s, seen %s, held %s, dead %s, life %.0f, groups %s" % [int(a.actor), String(r.storage.sno_info(int(a.actor)).get("name", "?")), _why_not(hero, a),
 					(a.node as Node3D).position.snapped(Vector3.ONE * 0.1), (a.node as Node3D).visible, a.get("held", false), a.get("dead", false), _life_left(hero, a), r._groups_of(a)])
 
 
