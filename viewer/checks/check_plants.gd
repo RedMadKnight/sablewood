@@ -213,20 +213,31 @@ func _turns(m: ShaderMaterial) -> Vector4:
 
 func _springs() -> void:
 	# let go at 0.3 m: one swing a second, and each way back e^(-2 pi z / sqrt(1 - z²)) of the one before
-	var e := {"x": Vector3(0.3, 0, 0), "v": Vector3.ZERO, "to": Vector3.ZERO}
+	var e := _spring(Vector3(0.3, 0, 0), Vector3.ZERO, Vector3.ZERO, TAU, 0.3, 1.0)
 	var least := 0.0
 	var at := 0.0
 	for k in 120:
-		Plants.sprung(e, TAU, 0.3, 1.0, 1.0 / 120.0)
+		e.sprung(1.0 / 120.0)
 		if e.x.x < least:
 			least = e.x.x
 			at = (k + 1) / 120.0
 	ok(least < -0.07 and least > -0.13 and absf(at - 0.52) < 0.05, "let go it swings through and back: %.3f m after %.2f s (by the formula %.3f after 0.52)" % [least, at, -0.3 * exp(-PI * 0.3 / sqrt(1.0 - 0.09))])
 	for f in [[0.016, 5.0], [0.5, 0.0], [0.1, 1.0], [0.033, 0.3]]:
-		var x := {"x": Vector3.ZERO, "v": Vector3(12, 0, 0), "to": Vector3(0.2, 0, 0)}
+		var x := _spring(Vector3.ZERO, Vector3(12, 0, 0), Vector3(0.2, 0, 0), TAU * 1.5, f[1], 0.5)
 		for k in 400:
-			Plants.sprung(x, TAU * 1.5, f[1], 0.5, f[0])
+			x.sprung(f[0])
 		ok((x.x as Vector3).length() <= 0.5001 and (x.v as Vector3).is_finite(), "frames of %.3f s, loss %.1f: it does not run away" % [f[0], f[1]])
+
+
+func _spring(x: Vector3, v: Vector3, to: Vector3, w: float, z: float, most: float) -> Plants.Bent:
+	var e := Plants.Bent.new()
+	e.x = x
+	e.v = v
+	e.to = to
+	e.w = w
+	e.z = z
+	e.most = most
+	return e
 
 
 func _batch(d: Dictionary, places: Array, world: Node3D) -> MultiMeshInstance3D:
@@ -257,16 +268,16 @@ func _bending(grass: Dictionary, pine: Dictionary) -> void:
 	var bush := _batch(grass, places, world)
 	var trees := _batch(pine, [Transform3D(Basis.IDENTITY, Vector3(0.6, 0, 0))], world)
 	ok(bush.multimesh.use_custom_data and trees.multimesh.use_custom_data, "both may bend")
-	p.came(bush, places)
-	p.came(trees, [Transform3D(Basis.IDENTITY, Vector3(0.6, 0, 0))])
+	var bed_of := [p.came(bush, places)]
+	bed_of.append(p.came(trees, [Transform3D(Basis.IDENTITY, Vector3(0.6, 0, 0))]))
 	for k in 60:
 		p.wind(0.016)
 		p.step(world, 0.016)
-	var c: Array = range(3).map(func(k): return _push(p, 0, k))
+	var c: Array = range(3).map(func(k): return _push(p, bed_of[0], k))
 	var away := world.basis * Vector3(1, 0, 0)
 	ok(c[0].dot(away) > 0.05 and c[1].dot(away) < 0.0 and c[2] == Vector3.ZERO, "he stands in it: each leans away from him (%s, %s), the far one not" % [c[0], c[1]])
 	ok(c[0].length() <= 0.4 * grass.top * grass.spring.gives + 0.001, "no farther than its record lets it")
-	ok(_push(p, 1, 0) == Vector3.ZERO, "a tree does not give way to him")
+	ok(_push(p, bed_of[1], 0) == Vector3.ZERO, "a tree does not give way to him")
 	man.position = Vector3(50, 0, 0)
 	var swings := 0
 	var side := 1.0
@@ -275,7 +286,7 @@ func _bending(grass: Dictionary, pine: Dictionary) -> void:
 		p.wind(0.016)
 		p.step(world, 0.016)
 		frames += 1
-		var now := _push(p, 0, 0).dot(away)
+		var now := _push(p, bed_of[0], 0).dot(away)
 		if signf(now) == -side and absf(now) > 0.005:
 			side = -side
 			swings += 1
@@ -284,7 +295,7 @@ func _bending(grass: Dictionary, pine: Dictionary) -> void:
 	man.position = Vector3.ZERO
 	p.struck(man.global_position, away, 1.5)
 	p.swing(0.016)
-	ok(_push(p, 0, 0).dot(away) > 0.0 and _push(p, 0, 1) == Vector3.ZERO, "a blow shakes what is before him, not what is behind")
+	ok(_push(p, bed_of[0], 0).dot(away) > 0.0 and _push(p, bed_of[0], 1) == Vector3.ZERO, "a blow shakes what is before him, not what is behind")
 	while p.told.bent > 0:
 		p.swing(0.05)
 	# a blast
@@ -298,12 +309,12 @@ func _bending(grass: Dictionary, pine: Dictionary) -> void:
 	f.set_process(false)
 	f.set_physics_process(false)
 	Forces._living.append(f)
-	p._blasts()
+	p._blasts(Time.get_ticks_usec() + 100000)
 	p.swing(0.016)
-	ok(_push(p, 0, 0).dot(away) > 0.01 and _push(p, 0, 1).dot(away) < -0.005 and _push(p, 0, 2) == Vector3.ZERO, "a blast of 200 kg m/s, 4 m wide: away from it (%.3f m in the first frame), the far one not" % _push(p, 0, 0).length())
+	ok(_push(p, bed_of[0], 0).dot(away) > 0.01 and _push(p, bed_of[0], 1).dot(away) < -0.005 and _push(p, bed_of[0], 2) == Vector3.ZERO, "a blast of 200 kg m/s, 4 m wide: away from it (%.3f m in the first frame), the far one not" % _push(p, bed_of[0], 0).length())
 	blast.rec["flFoliageScaleFactor"] = 0.0
 	p._bent = {}
-	p._blasts()
+	p._blasts(Time.get_ticks_usec() + 100000)
 	ok(p._bent.is_empty(), "one whose record spares the plants (flFoliageScaleFactor 0)")
 	Forces._living.erase(f)
 	f.free()
@@ -327,8 +338,9 @@ func _bending(grass: Dictionary, pine: Dictionary) -> void:
 
 
 # (without a card a MultiMesh keeps nothing: what it was given is read here)
-func _push(p: Plants, bed: int, k: int) -> Vector3:
-	return p._bent.get(Vector2i(p._beds[bed].number, k), {"x": Vector3.ZERO}).x
+func _push(p: Plants, bed: Plants.Bed, k: int) -> Vector3:
+	var e: Plants.Bent = p._bent.get(Vector2i(bed.number, k))
+	return e.x if e != null else Vector3.ZERO
 
 
 # The way a model goes in the viewer: read under its key, put down in a batch.
@@ -347,7 +359,7 @@ func _in_scenes() -> void:
 	sc.world.add_child(holder)
 	root.add_child(sc.world)
 	sc._place_many({"key": key, "holder": holder, "layout": {"nodes": [], "instance_nodes": {}}, "i": 0, "all": [Transform3D.IDENTITY, Transform3D(Basis.IDENTITY, Vector3(1, 0, 0))]})
-	ok(holder.get_child_count() > 0 and holder.get_child(0).multimesh.use_custom_data and sc.plants._beds.size() == holder.get_child_count(), "a batch of them has room for a push and is known to what bends")
+	ok(holder.get_child_count() > 0 and holder.get_child(0).multimesh.use_custom_data and sc.plants.told.beds == holder.get_child_count(), "a batch of them has room for a push and is known to what bends")
 	sc._stream_models = {}
 	m.free()
 	stone.free()
@@ -356,54 +368,132 @@ func _in_scenes() -> void:
 	sc.free()
 
 
-# A land of plants: 300 batches of 40, and 20 strewn fields of 3000, a hero who walks through.
+# A land as the woods of Athulua: 6000 batches, most of 1 to 20 plants, some of thousands; a hero who runs and strikes, 200 others about,
+# blasts; and a part of the land that goes while another comes.
+const LIMIT := 1000           # us a frame
+func _land(p: Plants, world: Node3D, rec: Dictionary, rnd: RandomNumberGenerator, beds: int, big: int, mid: Vector3) -> Node3D:
+	var holder := Node3D.new()
+	world.add_child(holder)
+	var longest := 0
+	var all := 0
+	for k in beds:
+		var many := 3000 if k < big else rnd.randi_range(1, 20)
+		var at := mid + Vector3(rnd.randf_range(-60, 60), rnd.randf_range(-60, 60), 0)
+		var half := 16.0 if k < big else 8.0
+		var places := range(many).map(func(_i): return Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * rnd.randf_range(0.8, 1.3)), at + Vector3(rnd.randf_range(-half, half), rnd.randf_range(-half, half), 0)))
+		var node := _batch(rec, places, holder)
+		if k < big:      # (strewn: made on the worker)
+			var bed := Plants.Bed.new()
+			bed.node = weakref(node)
+			bed.d = rec
+			for i in many:
+				bed.add(places[i].origin, places[i].basis.x.length())
+			p.came_bed(bed)
+			continue
+		var t := Time.get_ticks_usec()
+		p.came(node, places)
+		t = Time.get_ticks_usec() - t
+		all += t
+		longest = maxi(longest, t)
+	print("check: %d batches come: %.1f us each, the longest %d" % [beds, all / float(beds - big), longest])
+	return holder
+
+
+class Crowd extends Node3D:
+	var actors := []
+
+
 func _cost() -> void:
 	var grass := Plants.read(s.record_json(GRASS))
 	var world := Stand.new()
+	world.transform = Transform3D(Basis(Vector3.RIGHT, -PI / 2.0), Vector3.ZERO)
 	root.add_child(world)
 	world.hero = Man.new()
 	world.add_child(world.hero)
-	var p := Plants.new()
+	var crowd := Crowd.new()
+	world.add_child(crowd)
+	world.ambient = crowd
 	var rnd := RandomNumberGenerator.new()
 	rnd.seed = 1
-	for k in 320:
-		var many := 40 if k < 300 else 3000
-		var mid := Vector3(rnd.randf_range(-60, 60), rnd.randf_range(-60, 60), 0) if k < 300 else Vector3((k % 5) * 32 - 64, (k / 5 % 4) * 32 - 64, 0)
-		var places := range(many).map(func(_i): return Transform3D(Basis.IDENTITY, mid + Vector3(rnd.randf_range(-16, 16), rnd.randf_range(-16, 16), 0)))
-		p.came(_batch(grass, places, world), places)
-	p.wind(0.016)
-	p.step(world, 0.016)
+	for k in 200:
+		var n := Node3D.new()
+		world.hero.add_child(n) if k < 6 else crowd.add_child(n)      # (six go with him)
+		n.position = Vector3(rnd.randf_range(-6, 6), rnd.randf_range(-6, 6), 0) if k < 6 else Vector3(rnd.randf_range(-60, 60), rnd.randf_range(-60, 60), 0)
+		crowd.actors.append({"node": n, "speed": 1.2, "radius": 0.5})
+	var p := Plants.new()
+	var old := _land(p, world, grass, rnd, 3000, 10, Vector3.ZERO)
+	_land(p, world, grass, rnd, 3000, 10, Vector3.ZERO)
 	var took := []
-	var looks := []
-	var chosen := []
-	for k in 600:
-		(world.hero as Node3D).position += Vector3(0.06, 0.03, 0)
+	var frame := func():
 		var t := Time.get_ticks_usec()
-		p.wind(0.016)
 		p.step(world, 0.016)
 		took.append(Time.get_ticks_usec() - t)
-		if k % 20 == 0:      # (its parts by themselves)
-			t = Time.get_ticks_usec()
-			p.look(p._walkers(world))
-			looks.append(Time.get_ticks_usec() - t)
-			p._new = true
-			t = Time.get_ticks_usec()
-			p._choose(world.hero.global_position)
-			chosen.append(Time.get_ticks_usec() - t)
+	while (not p._waiting.is_empty() or not p._aside.is_empty()) and took.size() < 20000:
+		frame.call()
+	_told("they go onto the ground's squares (%d squares)" % p._ground.size(), took)
+	var plants := 0
+	for sq in p._ground.values():
+		plants += sq.at.size()
+	took.clear()
+	var blast := Forces.from_record({"__type": "ExplosionDefinition", "eType": 0, "flFoliageScaleFactor": 1.0, "flDuration": 0.0, "pathRadius": {"tPathData": {"ptArrayNodes": [{"tTime": 0, "tValueMin": 6.0}]}}}, 1)
+	var f := Forces.new()
+	world.add_child(f)
+	f._d = blast
+	f._c = blast.curves
+	f.set_process(false)
+	f.set_physics_process(false)
+	Forces._living.append(f)
+	var walkers := 0
+	p.told.rounds = 0
+	for k in 1200:
+		world.hero.position += Vector3(0.07, 0.04, 0) * (1.0 if k < 600 else -1.0)
+		f._at = Transform3D(Basis.IDENTITY, world.hero.global_position + Vector3(3, 0, 0))
+		f._on_cloth_now = 200.0 if k % 40 == 0 else 0.0
+		if k % 50 == 0:
+			world.hero._swing = {"t": 1.0}
+			world.hero._use = {"hit_at": 0.1, "reach": 2.0}
+		frame.call()
+		walkers = maxi(walkers, p._by_him.size() + 1)
+	_told("6000 batches (%d plants), %d walkers, blows and blasts, at most %d in motion" % [plants, walkers, p.told.most], took)
+	print("check: all walkers gone by %d times in these %.0f s" % [p.told.rounds, 1200 * 0.016])
+	ok(p.told.rounds >= 90, "five times a second at least")
+	ok(walkers == 7 and p.told.most == 48, "all seven are gone by, and as many are in motion as may be")
 	took.sort()
-	looks.sort()
-	chosen.sort()
-	print("check: to look who stands in what (10 times a second): %.2f ms; to choose the batches near (every 8 m): %.2f ms, of %d" % [looks[15] / 1000.0, chosen[15] / 1000.0, p._near.size()])
-	var all: int = took.reduce(func(x, y): return x + y, 0)
-	print("check: 72000 plants in 320 batches, he runs 40 m: %.3f ms a frame, half of them under %.3f, 99 of 100 under %.2f, the longest %.2f ms, at most %d in motion" % [all / 600000.0, took[300] / 1000.0, took[594] / 1000.0, took[599] / 1000.0, p.told.most])
-	ok(took[300] < 1000 and p.told.most > 0, "that is little of a frame")
-	world.hero.position = Vector3(500, 0, 0)
-	for k in 400:
-		p.wind(0.016)
-		p.step(world, 0.016)
-	var t := Time.get_ticks_usec()
-	for k in 600:
-		p.wind(0.016)
-		p.step(world, 0.016)
-	print("check: he is far off: %.3f ms a frame" % ((Time.get_ticks_usec() - t) / 600000.0))
+	ok(took[1187] < LIMIT, "99 frames of 100 stay under a millisecond")
+	# the looks give what a look at every plant gives
+	p._bent = {}
+	var him: Vector3 = world.hero.global_position
+	var near := 0
+	for sq in p._ground.values():
+		near += _touched(sq, him)
+	var got := 0
+	for sq in p._about(him, 0.45):
+		got += _touched(sq, him)
+	ok(near > 0 and got == near, "a look by the squares misses none of the %d plants he touches" % near)
+	f._on_cloth_now = 0.0
+	Forces._living.erase(f)
+	# a part of the land goes, another comes
+	old.free()
+	var new := _land(p, world, grass, rnd, 1500, 5, Vector3(30, 0, 0))
+	took.clear()
+	for k in 3000:
+		world.hero.position += Vector3(0.05, 0, 0) * (1.0 if k % 1000 < 500 else -1.0)
+		frame.call()
+	_told("a half of them goes, 1500 come", took)
+	took.sort()
+	ok(took[2970] < LIMIT, "99 frames of 100 stay under a millisecond there too")
+	ok(p._waiting.is_empty() and p._stale.is_empty() and p._ground.values().all(func(sq): return sq.n.size() > 0 and sq.bed.all(func(x): return x.node.get_ref() != null)), "those gone have left the squares (%d beds wait, %d squares are to be put in order)" % [p._waiting.size(), p._stale.size()])
+	new.free()
 	world.free()
+
+
+func _touched(sq: Plants.Square, him: Vector3) -> int:
+	return range(sq.at.size()).filter(func(i): return Vector2(sq.at[i].x - him.x, sq.at[i].z - him.z).length() < sq.reach[i] + 0.45).size()
+
+
+func _told(what: String, took: Array) -> void:
+	var t := took.duplicate()
+	t.sort()
+	var all: int = t.reduce(func(x, y): return x + y, 0)
+	print("check: %s: %d frames, %.3f ms each, half under %.3f, 99 of 100 under %.3f, 999 of 1000 under %.3f, the longest %.3f; %d over 1 ms" % [what, t.size(), all / 1000.0 / t.size(), t[t.size() / 2] / 1000.0,
+		t[int(t.size() * 0.99)] / 1000.0, t[int(t.size() * 0.999)] / 1000.0, t[-1] / 1000.0, t.filter(func(x): return x > LIMIT).size()])
