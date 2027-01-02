@@ -63,9 +63,49 @@ func _all() -> void:
 	st.set_locale("plPL")
 	Game.storage = st
 	var from := Time.get_ticks_msec()
+	var ms := []
 	var m: Dictionary = WorldMap.read(st, SANCTUARY)
-	m.roads = WorldMap.read_roads(st, m)
-	_say(m.roads.size() == 47 and not m.is_empty() and m.squares == Vector2i(64, 64) and m.pictures.size() == 4096, "the land's map read in %d ms: %d squares, %d with other pictures, %d veils, %d roads, %d waypoints" % [Time.get_ticks_msec() - from, m.pictures.size(), m.secret.size(), m.veils.size(), m.roads.size(), m.waypoints.size()])
+	ms.append(Time.get_ticks_msec() - from)
+	for part in [["marks", func(): m.marks = WorldMap.read_marks(st, SANCTUARY)], ["pictures", func(): m.pictures = WorldMap.read_pictures(st, m.name)],
+			["roads", func(): m.roads = WorldMap.read_roads(st, m)]]:
+		from = Time.get_ticks_msec()
+		part[1].call()
+		ms.append(Time.get_ticks_msec() - from)
+	_say(m.roads.size() == 47 and m.squares == Vector2i(64, 64) and m.pictures.size() == 4096, "the land's map read: its record %d ms, marks %d, squares %d, roads %d: %d squares, %d with other pictures, %d veils, %d roads" % (ms + [m.pictures.size(), m.secret.size(), m.veils.size(), m.roads.size()]))
+	var ways: Array = m.marks.filter(func(k): return k.kind == "waypoint")
+	var kinds := {}
+	for k in m.marks:
+		kinds[k.kind] = int(kinds.get(k.kind, 0)) + 1
+	_say(ways.size() == 50 and int(kinds.get("portal", 0)) > 400 and int(kinds.get("altar", 0)) == 220 and int(kinds.get("camp", 0)) >= 18, "the marks: %s" % kinds)
+	var doors: Array = m.marks.filter(func(k): return k.kind == "portal")
+	var said := {}
+	for k in doors:
+		said[k.about] = int(said.get(k.about, 0)) + 1
+	_say(said.has("Podziemie") and said.has("Piwnica") and doors.all(func(k): return k.icon != 0), "what the doors are called: %s" % said)
+	_say(doors.filter(func(k): return k.name == "").size() < doors.size() / 10, "%d doors without the name of what is behind them" % doors.filter(func(k): return k.name == "").size())
+	_say(m.labels.size() == 7 and m.veils.has(m.labels.values()[0]), "7 towns' names are under their veils: %s" % [m.labels])
+	var fogs := {}
+	for e in st.toc_entries(123):
+		fogs[int(e.id)] = true
+	_say(fogs.size() == 469 and m.veils.keys().all(func(f): return fogs.has(f)) and m.marks.all(func(k): return k.fog <= 0 or fogs.has(k.fog)), "every veil and every mark's is one of the %d records" % fogs.size())
+	var whole := WorldMap.read_whole(st, m)
+	_say(whole != null and whole.get_width() >= 400 and whole.get_pixel(whole.get_width() / 2, whole.get_width() / 2) != whole.get_pixel(2, 2), "the whole sheet as one picture: %s" % [whole.get_size() if whole != null else null])
+	from = Time.get_ticks_msec()
+	var net := WorldMap.Net.new()
+	var all_on := {}
+	for r in m.roads:
+		all_on[int(r.if)] = true
+	net.lay(m.roads, all_on)
+	var laid := Time.get_ticks_msec() - from
+	var two: Array = ways.filter(func(w): return w.name in ["Kiowosad", "Kerigar"])
+	from = Time.get_ticks_msec()
+	var path := net.way(WorldMap.place(m, Vector2(two[0].at.x, two[0].at.y)), WorldMap.place(m, Vector2(two[1].at.x, two[1].at.y)))
+	var long := 0.0
+	for i in range(1, path.size()):
+		long += path[i].distance_to(path[i - 1])
+	_say(path.size() > 100 and long > path[0].distance_to(path[-1]) and long < 4.0 * path[0].distance_to(path[-1]), "a way along the roads from %s to %s: %d points, %.0f of the sheet's pixels for %.0f straight; the net laid in %d ms, the way in %d" % [two[0].name, two[1].name, path.size(), long, path[0].distance_to(path[-1]), laid, Time.get_ticks_msec() - from])
+	var gifts := WorldMap.read_gifts(st)
+	_say(gifts.size() == 2 and gifts[1478527].fogs.size() == 33 and gifts[1931517].fogs.size() == 39 and gifts[1478527].waypoints.size() > 5, "what one has who begins with an expansion: %s" % [gifts.keys().map(func(q): return [q, gifts[q].fogs.size(), gifts[q].waypoints.size()])])
 	_say(is_equal_approx(float(m.scale), WorldMap.SIDE / (64 * 96.0)), "the scale is the sheet's side over the squares' metres")
 	var p := Vector2(-843.0, -731.0)
 	_say(WorldMap.place_back(m, WorldMap.place(m, p)).distance_to(p) < 0.01, "there and back")
@@ -73,7 +113,7 @@ func _all() -> void:
 	var inside := 0
 	var of := 0
 	var masks := {}
-	for w in m.waypoints:
+	for w in ways:
 		var fog := Renown.fog_of(st, int(w.level_area))
 		if not m.veils.has(fog):
 			continue
@@ -84,7 +124,7 @@ func _all() -> void:
 				inside += 1
 				break
 	_say(of >= 40 and inside == of, "%d of %d waypoints lie in their area's veil" % [inside, of])
-	_say(m.waypoints.all(func(w): return w.name != "" and w.icon != 0), "every waypoint has a name and a picture")
+	_say(ways.all(func(w): return w.name != "" and w.icon != 0), "every waypoint has a name and a picture")
 
 	var some: Vector2i = m.secret.keys()[0]
 	var s: Dictionary = m.secret[some][0]
@@ -96,19 +136,10 @@ func _all() -> void:
 			if UiWorldMap._read_square(st, int(t.picture), 64.0) == null:
 				blank.append(t.picture)
 	_say(blank.is_empty(), "every other picture can be read: %s" % [blank])
-	var dir := OS.get_user_data_dir().path_join("check_world_map")
-	DirAccess.make_dir_recursive_absolute(dir)
-	from = Time.get_ticks_msec()
-	WorldMap._keep(dir.path_join(WorldMap.KEPT % [SANCTUARY, "t"]), m)
-	var again: Dictionary = WorldMap.read(st, SANCTUARY, dir, "t")
-	_say(again == m, "kept on the disk and read again in %d ms" % (Time.get_ticks_msec() - from))
-	for f in DirAccess.get_files_at(dir):
-		DirAccess.remove_absolute(dir.path_join(f))
-	DirAccess.remove_absolute(dir)
 	var steps: Array = range(m.steps.size()).map(func(i): return WorldMap.zoom(m, i))
 	_say(is_equal_approx(steps[0], 0.7) and is_equal_approx(steps[-1], 8.0) and m.step == 1, "the steps of the zoom: %s" % [steps])
 
-	var w0: Dictionary = m.waypoints.filter(func(w): return w.name == "Kiowosad")[0]
+	var w0: Dictionary = ways.filter(func(w): return w.name == "Kiowosad")[0]
 	var fog0 := Renown.fog_of(st, int(w0.level_area))
 	from = Time.get_ticks_msec()
 	var open := WorldMap.uncovered(st, m, [fog0], 1024)
@@ -148,9 +179,13 @@ func _all() -> void:
 	win.holds = func(_c): return false
 	win.knows = func(a): return a == int(w0.level_area)
 	win.discover(fog0)
+	var went := []
+	win.travel.connect(func(k): went.append(k))
+	from = Time.get_ticks_msec()
 	win.open()
 	_say(win.visible and win._waiting.visible, "the window is there at once, the map is read")
-	_say(await _wait(func(): return not win._reading and not win._waiting.visible and win._sheet != null), "the map opens in the world he is in")
+	_say(await _wait(func(): return not win._reading and not win._waiting.visible and win._sheet != null), "the map opens in the world he is in, after %d ms" % (Time.get_ticks_msec() - from))
+	_say(await _wait(func(): return not win.map.roads.is_empty()) and win._whole.texture != null, "all of it is read after %d ms" % (Time.get_ticks_msec() - from))
 	var hero_at := win.on_screen(WorldMap.place(win.map, Vector2(w0.at.x + 20.0, w0.at.y)))
 	_say(hero_at.distance_to(win.size * 0.5) < 1.0, "he is in its middle: %s" % hero_at)
 	_say(win.on_sheet(win.on_screen(Vector2(123, 456))).distance_to(Vector2(123, 456)) < 0.01, "the screen's place and back")
@@ -164,8 +199,42 @@ func _all() -> void:
 		print("  ", n.c.name, " ", n.at, " ", n.c.find_children("*", "Label", true, false).map(func(l): return l.get_meta("rich").get_parsed_text() if l.has_meta("rich") else l.text) if not n.c is Label else n.c.text)
 	_say(win._names.all(func(n): return Rect2(0, 0, 4096, 4096).has_point(n.at)), "each on the sheet")
 	_say(lands.all(func(n): return n.c.visible) and not towns.any(func(n): return n.c.visible), "from afar the lands'")
+	var at_kyo: Vector2 = WorldMap.place(win.map, Vector2(w0.at.x, w0.at.y))
+	await _wait(func(): return win._veil_open != null)
+	win._now_at = -100000
 	var marks: Array = win.marks()
-	_say(marks.size() == 2 and marks[0].kind == "waypoint" and marks[0].name == w0.name and marks[0].picture != null and marks[1].kind == "quest", "the waypoint that is his and the quest's place: %s" % [marks.map(func(k): return [k.kind, k.name, k.at])])
+	var mine: Array = marks.filter(func(k): return k.kind == "waypoint" and k.at.distance_to(at_kyo) < 1.0)
+	_say(mine.size() == 1 and mine[0].his and mine[0].name == "Kiowosad" and mine[0].picture != null, "the waypoint that is his: %s" % [mine])
+	_say(marks.filter(func(k): return k.kind == "quest").size() == 1, "the quest's place")
+	_say(marks.all(func(k): return k.kind != "portal"), "from afar no doors")
+	_say(marks.size() < 20, "nothing of what lies under the other veils: %s" % [marks.map(func(k): return [k.kind, k.name])])
+	_say(await _wait(func(): return win._way.size() > 1), "the way to the quest's place: %d points" % win._way.size())
+	win.holds = func(_c): return true
+	await _wait(func(): return not win._net_wanted)
+	win._net = null
+	win.pin = Vector2(two[1].at.x, two[1].at.y)
+	win._now_at = -100000
+	_say(await _wait(func(): return win._way.size() > 100) and win.marks().any(func(k): return k.kind == "pin" and k.picture != null), "a pin, and the way to it: %d points" % win._way.size())
+	win.holds = func(_c): return false
+	# a click on a waypoint asks, and yes goes there
+	win._near = mine[0]
+	win._clicked()
+	_say(win._ask != null and "Kiowosad" in (win._ask.find_child("Words", true, false) as Label).text, "a click asks: %s" % (win._ask.find_child("Words", true, false) as Label).text)
+	win._ask_no()
+	_say(went.is_empty() and win._ask == null, "no: he stays")
+	win._near = mine[0].duplicate()
+	win._near.his = false
+	win._clicked()
+	_say(win._ask == null, "one that is not his does not ask")
+	win.refused = func(): return "a fight"
+	win._near = mine[0]
+	win._clicked()
+	_say(win._ask != null and win._ask.find_child("Yes", true, false) == null, "in a fight he is told so")
+	win.refused = func(): return ""
+	win._clicked()
+	win._ask_yes()
+	_say(went.size() == 1 and int(went[0].level_area) == int(w0.level_area) and went[0].place == w0.at and not win.visible, "yes: he goes")
+	win.open()
 
 	# the wheel
 	var e := InputEventMouseButton.new()
@@ -176,7 +245,16 @@ func _all() -> void:
 	_say(win.step == 3, "two turns of the wheel, two steps nearer")
 	for i in 200:
 		win._process(0.05)
-	_say(is_equal_approx(win._zoom, WorldMap.zoom(win.map, 3)) and towns.all(func(n): return n.c.visible) and not lands.any(func(n): return n.c.visible), "near by the towns': %.2f" % win._zoom)
+	_say(is_equal_approx(win._zoom, WorldMap.zoom(win.map, 3)) and towns.all(func(n): return n.c.visible == (n.c.name == "text_kyovashad")) and not lands.any(func(n): return n.c.visible), "near by the towns', of those whose veil is lifted: %.2f" % win._zoom)
+	win._now_at = -100000
+	win.seen = {}
+	for f in win.map.veils:
+		win.seen[f] = true
+	var near: Array = win.marks()
+	var held := near.filter(func(k): return k.kind == "portal")
+	_say(held.size() > 200 and held.all(func(k): return k.picture != null), "near by, with every veil lifted: %d doors, each with a picture; no condition holds" % held.size())
+	_say(near.filter(func(k): return k.kind == "camp").all(func(k): return k.picture != null and not k.his), "the strongholds not won have their sign")
+	win.seen = {fog0: true}
 	await _wait(func(): return win._jobs == 0)
 	var mid = win._squares.get(Vector2i((win._middle / 64.0).floor()))
 	_say(mid != null and mid.texture.get_width() >= 256, "the squares are sharper: %s" % [mid.texture.get_size() if mid != null else null])
@@ -202,7 +280,7 @@ func _all() -> void:
 	progress.play = play
 	progress.world_map = win
 	add_child(progress)
-	var w1: Dictionary = m.waypoints.filter(func(w): return m.veils.has(Renown.fog_of(st, int(w.level_area))) and not win.seen.has(Renown.fog_of(st, int(w.level_area))))[0]
+	var w1: Dictionary = ways.filter(func(w): return m.veils.has(Renown.fog_of(st, int(w.level_area))) and not win.seen.has(Renown.fog_of(st, int(w.level_area))))[0]
 	play.view.hero.position = Vector3(w1.at.x, w1.at.y, 0)
 	progress._lift(int(w1.level_area))
 	_say(await _wait(func(): return win.seen.size() == 3) and win.seen.has(Renown.fog_of(st, int(w1.level_area))), "an area he comes into: %s" % w1.name)
@@ -214,10 +292,15 @@ func _all() -> void:
 	# a dungeon: the map of the last world that had one, he where he left it
 	play.plan = {"world": 1}
 	win.open()
-	_say(await _wait(func(): return win.visible and not win._reading) and int(win.map.world) == SANCTUARY and win.marks().size() == 1, "from a world without one the last is shown, without the quest's place")
+	_say(await _wait(func(): return win.visible and not win._reading) and int(win.map.world) == SANCTUARY and win.marks().all(func(k): return k.kind != "quest"), "from a world without one the last is shown, without the quest's place")
 	var saved: Dictionary = win.to_save()
-	var two := UiWorldMap.new()
-	two.from_save(JSON.parse_string(JSON.stringify(saved)))
-	_say(two.seen == win.seen and int(two.last.world) == SANCTUARY and two.last.at.distance_to(win.last.at) < 0.01, "the save: %s" % [saved])
-	two.free()
+	var other := UiWorldMap.new()
+	other.from_save(JSON.parse_string(JSON.stringify(saved)))
+	_say(other.seen == win.seen and int(other.last.world) == SANCTUARY and other.last.at.distance_to(win.last.at) < 0.01 and other.pin.distance_to(win.pin) < 0.01, "the save: %s" % [saved])
+	other.from_save({"seen": [1003892.0], "world": 69068.0, "at": [1.0, 2.0]})
+	_say(other.seen == {1003892: true} and other.pin == null and other.people.is_empty(), "a save of before the pin")
+	other.free()
+	for f in DirAccess.get_files_at(Game.cache_dir()):
+		if f.begins_with("world_map_") and Game.game_dir == "":
+			DirAccess.remove_absolute(Game.cache_dir().path_join(f))
 	win.close()
