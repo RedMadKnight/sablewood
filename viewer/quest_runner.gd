@@ -1044,9 +1044,10 @@ func _find_target(uid: int, led_to) -> void:
 			for cb in cs.get("arCallbacks", []):
 				var ty := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
 				var mk2 := _marker_of(cb)
-				if (ty == 11 or ty in USES or gives_item(phases[uid], cb)) and markers.has(mk2) and allowed(cb):
+				var talk := _talk_asked(uid, cb)
+				if (talk or ty in USES or gives_item(phases[uid], cb)) and markers.has(mk2) and allowed(cb):
 					spots.append(markers[mk2].position)
-					things.append({"at": markers[mk2].position, "actor": int(markers[mk2].get("sno", -1)), "talk": ty == 11})
+					things.append({"at": markers[mk2].position, "actor": int(markers[mk2].get("sno", -1)), "talk": talk})
 		hero.talk_spots = spots
 		if hero.get("ambient") != null and is_instance_valid(hero.ambient) and hero.ambient.has_method("set_spot_things"):
 			hero.ambient.set_spot_things(things)
@@ -4057,6 +4058,21 @@ func stands_at(a: Dictionary, mk: String, at := Vector3.INF) -> bool:
 	return Reach.apart(at if at != Vector3.INF else (a.node as Node3D).position, markers[mk].position) <= (maxf(OWN_MARKER, AT_MARKER) if own else AT_MARKER)
 
 
+# Whether a callback names a talk to be had with the one of its marker: a talk's end (11), or its beginning (10) where the phase
+# waits for the end of the same talk without telling with whom (1948790 phase 151: 10 at Lorath's marker, 11 of any).
+func _talk_asked(uid: int, cb: Dictionary) -> bool:
+	var type := int(cb.get("tScriptMessageMap", {}).get("eEventType", -1))
+	if type != 10:
+		return type == 11
+	var conv := _conv_of(cb)
+	var ends := []
+	for cs in phases[uid].get("arCallbackSets", []):
+		for c in cs.get("arCallbacks", []):
+			if int(c.get("tScriptMessageMap", {}).get("eEventType", -1)) == 11 and _conv_of(c) == conv:
+				ends.append(c)
+	return conv > 0 and not ends.is_empty() and ends.all(func(c): return _marker_of(c) == "" and _actor_of(c) <= 0)
+
+
 # A talk with one who goes with the hero, told by his actor alone (809146 phase 145, Donan at the tomb: event 11, no marker):
 # it is had where he stands, once he is not on his way to a place any more. The quest's mark is over him.
 func _talks_as_follower(a: Dictionary, cb: Dictionary) -> bool:
@@ -4097,7 +4113,7 @@ func _talks_of(a: Dictionary) -> Array:
 			for cb in cs.get("arCallbacks", []):
 				var mm: Dictionary = cb.get("tScriptMessageMap", {})
 				var mk := _marker_of(cb)
-				if int(mm.get("eEventType", -1)) != 11 or not (stands_at(a, mk) or _talks_as_follower(a, cb)) or not allowed(cb):
+				if not _talk_asked(current, cb) or not (stands_at(a, mk) or _talks_as_follower(a, cb)) or not allowed(cb):
 					continue
 				for f in mm.get("arEventFilters", []):
 					for pf in f.get("pMessageFilter", []):

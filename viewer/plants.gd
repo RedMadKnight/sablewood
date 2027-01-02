@@ -351,7 +351,7 @@ var _struck := true
 var told := {"beds": 0, "bent": 0, "most": 0, "given": 0}      # for checks
 
 
-func step(view, dt: float) -> void:
+func wind(dt: float) -> void:
 	_since += dt
 	RenderingServer.global_shader_parameter_set("plant_now", _since)
 	var b := Cloth.blows if Rules.flag("plants.wind", true) else Vector3.ZERO
@@ -359,6 +359,9 @@ func step(view, dt: float) -> void:
 	_blows = flat.length()
 	RenderingServer.global_shader_parameter_set("plant_wind", flat / _blows if _blows > 0.01 else Vector3.ZERO)
 	_turn()
+
+
+func step(view, dt: float) -> void:
 	if not Rules.flag("plants.bend", true) or view == null or view.get("hero") == null or not is_instance_valid(view.hero) or not view.hero.is_inside_tree():
 		return
 	_next_look -= dt
@@ -370,7 +373,7 @@ func step(view, dt: float) -> void:
 	swing(dt)
 
 
-# The surfaces get the numbers of the wind now, AT_ONCE a frame.
+# The surfaces get the numbers of the wind now, AT_ONCE a frame at most.
 func _turn() -> void:
 	if not _fresh.is_empty():
 		_lock.lock()
@@ -382,7 +385,11 @@ func _turn() -> void:
 		_asked = s
 		_made = _made.filter(func(e): return (e[0] as WeakRef).get_ref() != null)
 		_given = _made.filter(func(e): return float(e[6]) != s)
+	# (by the clock: with the wind never still, sixteen in every frame took up to 18 ms of it in the woods of Athulua)
+	var until := Time.get_ticks_usec() + int(Rules.num("plants.turn_ms", 0.5) * 1000.0)
 	for k in mini(AT_ONCE, _given.size()):
+		if k > 0 and Time.get_ticks_usec() >= until:
+			break
 		_give(_given.pop_back(), s, _since)
 		told.given += 1
 
