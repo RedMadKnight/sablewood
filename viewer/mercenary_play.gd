@@ -35,6 +35,7 @@ func setup(p_play) -> void:
 		var glb: PackedByteArray = Game.glb_cached("s_%d_%d_%d_%d" % [app, look, 0, side], func(): return Game.storage.model_glb(app, 0, look))
 		return [glb, play.view._packed(glb)]
 	mercenaries.pays = func(currency: int, amount: int): play.inventory.add_currency(currency, amount) if play.inventory != null else null
+	mercenaries.potions = func(n: int) -> int: return int(play.inventory.add_potions(n)) if play.inventory != null else 0
 	Game.run_soon(self, func():
 		var book := Records.read(Game.storage)
 		Records.understand(Game.storage, Stats.new(Game.storage), book)

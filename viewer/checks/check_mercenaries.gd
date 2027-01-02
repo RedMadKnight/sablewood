@@ -8,6 +8,7 @@ const Records = preload("res://viewer/mercenary_records.gd")
 const Conditions = preload("res://viewer/quest_conditions.gd")
 const PowerLines = preload("res://viewer/power_lines.gd")
 const Base = preload("res://viewer/checks/check_summons.gd")
+const HeroResource = preload("res://viewer/hero_resource.gd")
 
 var c
 var m
@@ -121,7 +122,7 @@ func _checks(s, book: Dictionary, list: bool) -> void:
 			left += int(not (k.talents[p].left as Array).is_empty())
 			if list and not (k.talents[p].left as Array).is_empty():
 				print("  not counted of %s: %s" % [k.talents[p].name, k.talents[p].left])
-	_say(n > 30 and left <= 12, "%d talents, of %d a part is not counted" % [n, left])
+	_say(n > 30 and left <= 3, "%d talents, of %d a part is not counted" % [n, left])
 	_say(book.opportunities.size() == 9 and book.tags.has("core") and book.tags.has("ultimate"), "9 opportunities, the skill tags")
 
 	# who may be hired
@@ -316,6 +317,7 @@ func _talents(book: Dictionary, classes: Array) -> void:
 			var wait: float = m._wait_own
 			m._fell(x, weakref(c))
 			_say(wait > 0.0 and m._wait_own < wait, "%s: %s marks a foe; it falls: %.0f s to the next in place of %.0f" % [classes[i].name, classes[i].own.name, m._wait_own, wait])
+	_moves(classes)
 	# a taunted foe turns to him
 	var tl := []
 	for i in 4:
@@ -331,6 +333,123 @@ func _talents(book: Dictionary, classes: Array) -> void:
 		_say(BodyStates.taunted(x) and is_same(c._foe_of(x, c._fight(x), hero.position, true, DT), m.bodies[0].a), "%s taunts: the foe goes for him" % classes[tl[0]].name)
 		_go(4.0)
 		_say(not BodyStates.taunted(x), "for its time only")
+
+
+# Talents that move foes, free the hero's skills, reach farther or wait for luck.
+func _has_it(i: int, p: int) -> void:      # (its place in the tree asks for others first: laid on him outright)
+	if not (m.talents_of(i) as Array).has(p):
+		m.trees[i].ranks[int(m.trees[i].nodes.filter(func(o): return int((o.reward as Dictionary).get("power", -1)) == p)[0].id)] = 1
+	m.bodies[0].talents = m.talents_of(i)
+
+
+func _off(x: Dictionary, from: Vector3) -> float:
+	return Vector2(x.node.position.x - from.x, x.node.position.y - from.y).length()
+
+
+func _moves(classes: Array) -> void:
+	# thrown back by the iconic skill; the next core skills cost nothing
+	for what in ["knock", "next"]:
+		var t := _rule(classes, "iconic", func(r): return r.has(what))
+		if t.is_empty():
+			_say(false, "no talent with %s" % what)
+			continue
+		_with(t[0], [])
+		_go(0.5)
+		_has_it(t[0], t[1])
+		var x := _foe(hero.position + Vector3(2, 0, 0))
+		var tags: Array = m._tag("core")
+		var use := {"power": 1, "tags": tags, "costs": [{"type": 0, "cost": 40.0, "least": 40.0}]}
+		var was: float = HeroResource.cost(c.stats, use, 0).cost
+		hero.life = 4000.0
+		m._wait_own = 0.0
+		m.saves(c, {}, 3999.0)
+		if what == "knock":
+			for n in 10:
+				m.tick(c, 0.05)
+			_say(_off(x, hero.position) > 4.0, "%s: a foe 2 m off is thrown to %.1f m" % [classes[t[0]].talents[t[1]].name, _off(x, hero.position)])
+			continue
+		var free: float = HeroResource.cost(c.stats, use, 0).cost
+		var other: float = HeroResource.cost(c.stats, use.merged({"tags": []}, true), 0).cost
+		for n in int(t[2].next.n) - 1:
+			m._heard("cast", use, {}, weakref(c))
+		var still: float = HeroResource.cost(c.stats, use, 0).cost
+		m._heard("cast", use, {}, weakref(c))
+		var after: float = HeroResource.cost(c.stats, use, 0).cost
+		_say(was == 40.0 and free == 0.0 and still == 0.0 and other == 40.0 and after == 40.0, "%s: %d core skills cost %.0f in place of %.0f, then %.0f; another skill %.0f" % [classes[t[0]].talents[t[1]].name, int(t[2].next.n), free, was, after, other])
+	# drawn in, wider and farther
+	for what in ["pull_every", "size", "farther"]:
+		var t := _rule(classes, "more", func(r): return r.has(what))
+		if t.is_empty():
+			_say(false, "no talent with %s" % what)
+			continue
+		var p := int(t[2].of[0])
+		var got := []
+		for on in [false, true]:
+			_with(t[0], [])
+			_go(0.5)
+			var b: Dictionary = m.bodies[0]
+			b.skills = []
+			b.talents = [t[1]] if on else []
+			b.a.node.position = hero.position
+			var me: Vector3 = b.a.node.position
+			if what == "farther":      # how near he must come
+				var x := _foe(me + Vector3(40, 0, 0))
+				b.free = 99.0
+				var far := 40.0
+				while far > 1.0:
+					x.node.position = me + Vector3(far, 0, 0)
+					if m._strikes(c, b, x, p, me):
+						break
+					far -= 0.1
+				got.append(far)
+			else:
+				var mid := _foe(me + Vector3(1.5, 0, 0))
+				var x := _foe(me + Vector3(1.5 + Rules.num("mercenaries.area", 3.5) * 1.4, 0, 0) if what == "size" else me + Vector3(4.0, 0, 0))
+				b.free = 99.0
+				m._does(c, b, p, mid)
+				for n in 80:
+					m.tick(c, 0.05)
+				got.append(1e9 - float(x.life) if what == "size" else _off(x, me))
+		var ok: bool = got[1] < 3.0 and got[0] > 3.5 if what == "pull_every" else got[0] <= 0.0 and got[1] > 0.0 if what == "size" else absf(got[1] / got[0] - 1.0 - float(t[2].farther)) < 0.2
+		_say(ok, "%s, %s: %.1f, without it %.1f" % [classes[t[0]].talents[t[1]].name, what, got[1], got[0]])
+	# a potion left, a lucky hit
+	var d := _rule(classes, "at", func(r): return r.event == "explodes")
+	var l := _rule(classes, "at", func(r): return r.event == "lucky")
+	if d.is_empty() or l.is_empty():
+		_say(false, "no talent that leaves a potion, or none of lucky hits")
+		return
+	_with(d[0], [])
+	_go(0.5)
+	m.bodies[0].talents = [d[1]]
+	m.bodies[0].free = 99.0
+	var drunk := [0]
+	m.potions = func(n): drunk[0] += n; return n
+	var x := _foe(hero.position + Vector3(3, 0, 0))
+	for n in 200:
+		m._does(c, m.bodies[0], int(d[2].of[0]), x)
+	_say(drunk[0] > 70 and drunk[0] < 130, "%s: %d potions of 200 (%.0f %%)" % [classes[d[0]].talents[d[1]].name, drunk[0], 100.0 * float(d[2].chance)])
+	m._late = []
+	_with(l[0], [])
+	_go(0.5)
+	m.bodies[0].talents = [l[1]]
+	m.bodies[0].free = 99.0
+	x = _foe(hero.position + Vector3(3, 0, 0))
+	var bash := -1
+	for e in c.stats.storage.toc_entries(29):
+		if String(e.name) == "Barbarian_Bash":
+			bash = int(e.id)
+	var luck: float = m._luck(c, bash)
+	var dazed := [0, 0]
+	for held in 2:
+		for n in 2000:
+			x.erase("states")
+			if held == 1:
+				m._hold(x, int(l[2].of[0]), 5.0)
+			m._heard("hit", {"power": bash, "tags": []}, x, weakref(c))
+			if (x.get("states", {}) as Dictionary).get("kinds", {}).has(7):
+				dazed[held] += 1
+	var want := 2000.0 * luck * float(l[2].chance)
+	_say(luck > 0.0 and dazed[0] == 0 and absf(dazed[1] - want) < maxf(20.0, want * 0.35), "%s: %d of 2000 hits daze (the skill's %.0f %% of %.0f %%: %.0f), none of a foe he does not hold" % [classes[l[0]].talents[l[1]].name, dazed[1], 100.0 * float(l[2].chance), 100.0 * luck, want])
 
 
 func _helper(book: Dictionary, classes: Array) -> void:
