@@ -10,6 +10,7 @@ signal asked(place: int)
 const UiDialog = preload("res://viewer/ui_dialog.gd")
 const Collections = preload("res://viewer/collections.gd")
 const DIALOG := 249227
+const TEXTS := 252451
 
 var book: Collections
 var storage
@@ -51,7 +52,9 @@ func make_window() -> Array:
 	d.linked = true
 	d.templates_by_hash = true
 	d.points = {"Wheel_Inputs": true}
-	d.patch = {"SocialWheel_Nav-Right_Text": {"nBottom": 0.0}}      # HYPOTHESIS: a leftover (28 in a row 34 high; the left one has 0)
+	# HYPOTHESIS: leftovers: an nBottom of 28 in a row 34 high (the left one has 0), an nRight of 200 in a row 200 wide
+	d.patch = {"SocialWheel_Nav-Right_Text": {"nBottom": 0.0}, "SocialWheel_Nav-Right_MKB-Input": {"nRight": 0.0, "nBottom": 0.0},
+		"SocialWheel_Nav-Left_MKB-Input": {"nRight": 0.0, "nBottom": 0.0}}
 	return [d, d.build(DIALOG)]
 
 
@@ -96,14 +99,13 @@ func _ready_wheel(w: int) -> void:
 		var b = place.find_child("Wheel_Input_Emote", true, false) if place != null else null
 		if b is BaseButton:
 			b.gui_input.connect(_pressed.bind(w * Collections.PLACES + i))
-			for lit in [true, false]:
-				(b.mouse_entered if lit else b.mouse_exited).connect(_picture.bind(b, w * Collections.PLACES + i, lit))
 			var mark = b.find_child("Player2Player_Interact", true, false)
 			if mark is Control:
 				mark.visible = false
-	for side in ["Left", "Right"]:      # a key's prompt with nothing in it takes no room
+	for side in ["Left", "Right"]:      # the mouse wheel's picture beside the name of the wheel it turns to
 		for l in one.find_children("SocialWheel_Nav-%s_MKB-Input" % side, "Label", true, false):
-			l.visible = String(l.text) != ""
+			_dlg.rich_text(l, String(storage.text(TEXTS, "KBMScrollDown" if side == "Right" else "KBMScrollUp")))
+			l.visible = l.has_meta("rich")
 	for b in one.find_children("SocialWheel_Nav_Edit_Instructions_KBM", "BaseButton", true, false):
 		b.pressed.connect(func():
 			close()
@@ -124,19 +126,28 @@ func _fill() -> void:
 		var b = place.find_child("Wheel_Input_Emote", true, false) if place != null else null
 		if b is BaseButton:
 			var e: Dictionary = book.emotes.get(book.emote_at(at * Collections.PLACES + i), {})
-			b.tooltip_text = String(e.get("name", storage.text(252451, "Empty")))
-			_picture(b, at * Collections.PLACES + i, false)
+			b.tooltip_text = String(e.get("name", storage.text(TEXTS, "Empty")))
+			_picture(b, at * Collections.PLACES + i)
 	var k := maxf(0.01, size.y / UiDialog.DESIGN.y)
 	_root.scale = Vector2(k, k)
 	_dlg.relayout(_root, Vector2(size.x / k, UiDialog.DESIGN.y))
 
 
-# The emote's picture where the button's record has its own (tIcon: nButtonIconWidth and nButtonIconHeight, in the slice's middle).
-func _picture(b: Control, place: int, lit: bool) -> void:
+# The emote's pictures (hImageNormal, hImageHover, hImageDisabled) where the button's record has its own (tIcon: nButtonIconWidth and
+# nButtonIconHeight, in the slice's middle): its faces, for the button puts the one of its state there each time it is drawn.
+func _picture(b: BaseButton, place: int) -> void:
 	var e: Dictionary = book.emotes.get(book.emote_at(place), {})
 	var icon = b.get_node_or_null("Icon")
-	if icon is TextureRect:
-		icon.texture = _dlg.image(int(e.hover if lit else e.normal)) if not e.is_empty() else null
+	if not (icon is TextureRect) or not icon.has_meta("faces"):
+		return
+	var look := func(k: String) -> Texture2D: return _dlg.image(int(e[k])) if int(e.get(k, 0)) != 0 else null
+	var faces: Dictionary = icon.get_meta("faces")
+	faces[BaseButton.DRAW_NORMAL] = look.call("normal")
+	faces[BaseButton.DRAW_DISABLED] = look.call("disabled")
+	for m in [BaseButton.DRAW_HOVER, BaseButton.DRAW_PRESSED, BaseButton.DRAW_HOVER_PRESSED]:
+		faces[m] = look.call("hover")
+	icon.texture = faces[b.get_draw_mode()]
+	b.queue_redraw()
 
 
 func _pressed(ev: InputEvent, place: int) -> void:

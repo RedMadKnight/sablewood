@@ -10,6 +10,7 @@ const EDIT := 726377             # PlayerProfile: the tabs of titles and emblems
 const PIP_OF := {"title": ["Pip_Title_Any", "Template_Title_Entry"], "emblem": ["Pip_Emblem_Any", "Template_Emblem_Entry"]}
 const PROFILE := 1701991
 const PROFILE_TEXTS := 726588
+const LADDERS := 1678236          # ChallengeRiftLeaderboards: its tabs <Class>Ladder show each class's sign
 const WHEEL_TEXTS := 252451
 const PAGES := ["title", "emblem", "emote", "lore"]
 const LORE_TEXTS := 4135
@@ -22,6 +23,7 @@ var place := -1                  # the wheel's place an emote is chosen for
 var hero_name := Callable()      # () -> {name, class}
 var _read_lore := -1             # the lore whose words are unfolded
 var _card: UiDialog
+var _signs := {}                 # the beginning of a class's name -> its picture (class_signs)
 var _marks := {}                 # kind -> [the tab's mark, the entry's] (Pips.in_record)
 
 
@@ -40,6 +42,8 @@ func _read_more() -> void:
 		for k in PIP_OF:
 			all[k] = PIP_OF[k].map(func(n): return Pips.in_record(storage, d, n))
 		_marks = all
+	if _signs.is_empty():
+		_signs = class_signs(UiDialog.raw_record(storage, LADDERS))
 	if _card == null:
 		var c := UiDialog.new(storage, ui)
 		c.linked = true
@@ -50,6 +54,52 @@ func _read_more() -> void:
 		if one != null:
 			one.free()
 		_card = c
+
+
+## Each class's sign, by the beginning of its name: the card's Class_Icon holds one of them (the druid's), and the only record that has them
+## all by name is the ladders'. A tab's picture is its hImageFrameIcon, or the hImageFrame no other tab has.
+static func class_signs(record: Dictionary) -> Dictionary:
+	var of := {}
+	var tabs := func(v, me: Callable) -> void:
+		if v is Dictionary:
+			var n := String(v.get("szName", ""))
+			if n.ends_with("Ladder") and n != "Ladder":
+				of[n.trim_suffix("Ladder")] = [_pictures(v, "hImageFrameIcon"), _pictures(v, "hImageFrame")]
+				return
+			for x in v.values():
+				me.call(x, me)
+		elif v is Array:
+			for x in v:
+				me.call(x, me)
+	tabs.call(record, tabs)
+	var out := {}
+	for n in of:
+		if not (of[n][0] as Array).is_empty():
+			out[n] = of[n][0][0]
+			continue
+		for p in of[n][1]:
+			if not of.keys().any(func(o): return o != n and p in of[o][1]):
+				out[n] = p
+				break
+	return out
+
+
+static func _pictures(v, field: String) -> Array:
+	var out := []
+	if v is Dictionary:
+		for k in v:
+			if k != field:
+				out.append_array(_pictures(v[k], field))
+				continue
+			var at = v[k]
+			while at is Dictionary:
+				at = at.get("value", at.get("hImageHandle"))
+			if (at is float or at is int) and int(at) != 0:
+				out.append(int(at))
+	elif v is Array:
+		for x in v:
+			out.append_array(_pictures(x, field))
+	return out
 
 
 func show_page(kind: String, for_place := -1) -> void:
@@ -80,6 +130,10 @@ func _name_of(kind: String) -> String:
 		"emblem": return _dlg._plain(String(storage.text(PROFILE_TEXTS, "Emblem")))
 		"emote": return _dlg._plain(String(storage.text(WHEEL_TEXTS, "tab_emotes")))
 	return _dlg._plain(String(storage.text(LORE_TEXTS, "Lorebook_Lore_Template")))
+
+
+func _title() -> String:
+	return String(storage.text(PROFILE_TEXTS, "PlayerProfile"))
 
 
 func _count(kind: String) -> String:
@@ -116,6 +170,7 @@ func _shown(text: String) -> String:
 func _fill_right() -> void:
 	_empty(_right)
 	var width := (_right.get_parent() as Control).size.x
+	_say_heading(_name_of(PAGES[page]))
 	_header(width)
 	match PAGES[page]:
 		"title":
@@ -156,12 +211,24 @@ func _header(width: float) -> void:
 		var l = c.find_child(f[0], true, false)
 		if l is Label:
 			_card.rich_text(l, f[1])
-	for n in ["MedalContainer", "Expansion_Logo_Container", "HeaderSocialCard", "HeaderEditButton", "PlayerIDs", "Class_Expansion1_Text", "Class_Expansion2_Text", "Player_GameMode_Icon"]:
+			l.visible = f[1] != ""      # (PlayerID is off in the record until it has something to say)
+	for n in ["MedalContainer", "Expansion_Logo_Container", "HeaderSocialCard", "HeaderEditButton", "PlayerIDs", "Class_Expansion1_Text", "Class_Expansion2_Text", "Player_GameMode_Icon", "CharacterName_Divider"]:
 		var x = c.find_child(n, true, false)
 		if x is Control:
 			x.visible = false
+	var sign = c.find_child("Class_Icon", true, false)
+	if sign is Control:
+		for p in sign.get_children():
+			if p.has_meta("ui_piece"):
+				p.visible = false      # (the record's own is the druid's)
+		for n in _signs:
+			if String(who.get("record", "")).begins_with(n):
+				_picture(sign, _card.image(int(_signs[n])))
 	var art = c.find_child("EmblemArt", true, false)
 	var id := book.worn_emblem()
+	var over = c.find_child("EmblemArt_Container", true, false)      # (off in the record until an emblem is worn)
+	if over is Control:
+		over.visible = id > 0
 	if art is Control and id > 0:
 		_picture(art, _card.image(int(book.emblems[id].large)))
 	c.set_meta("row_width", width)

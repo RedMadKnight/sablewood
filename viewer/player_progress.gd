@@ -319,8 +319,8 @@ func _hero_named() -> Dictionary:
 	var h: Dictionary = SaveGame.part("hero")
 	var female := bool(h.get("female", false))
 	var of := int(play.inventory.class_sno) if play != null and play.get("inventory") != null else -1
-	return {"name": String(h.get("name", "")), "female": female,
-		"class": GameText.plain(String(Game.storage.text(of, "Name")), {"female": female, "form": "fs" if female else "ms"}) if of > 0 else ""}
+	return {"name": String(h.get("name", "")), "female": female, "record": String(Game.storage.sno_info(of).get("name", "")) if of > 0 else "",
+		"class": String(play.inventory.items.class_name_of(of, female)) if of > 0 and play.inventory.get("items") != null else ""}
 
 
 func _any_open() -> bool:

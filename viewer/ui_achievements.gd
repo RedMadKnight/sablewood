@@ -71,6 +71,7 @@ func make_window() -> Array:
 	var d := UiDialog.new(storage, ui)
 	d.linked = true
 	d.templates_by_hash = true
+	d.grows = true      # (a card is as high as its rewards and conditions: bEncloseChildren beside an nHeight of 242)
 	return [d, d.build(DIALOG)]
 
 

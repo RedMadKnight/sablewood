@@ -1422,7 +1422,13 @@ func _place(c: Control, ctl: Dictionary, area: Vector2, origin := Vector2.ZERO) 
 	if w <= 0: w = content.x
 	if h <= 0: h = content.y
 	if grows and _holds_all(c, s):
-		var all := _content_size(c, s, Vector2(w, h))
+		# its words wrap in the width it is going to have, not in the one its stretched children leave it (the journal's row: nMinWidth
+		# and nMaxWidth 470, its texts across all of it, so 45 wide by them: a letter a line, and a plate 2000 high under the whole list)
+		var wide := w
+		if ha != 3:
+			wide = maxf(w, minf(_num(s, "nMinWidth", 0), maxf(area.x - l - r, w) if area.x - l - r > 0.0 else INF))
+			if _num(s, "nMaxWidth") > 0.0: wide = minf(wide, _num(s, "nMaxWidth"))
+		var all := _content_size(c, s, Vector2(wide, h))
 		if ha != 3: w = maxf(w, all.x)
 		if va != 3: h = maxf(h, all.y)
 	elif grows and c is Label:
@@ -1466,11 +1472,13 @@ func _place(c: Control, ctl: Dictionary, area: Vector2, origin := Vector2.ZERO) 
 		1: x = (area.x - w) / 2.0 + (l if (centre_by_left or linked) else (l if l != 0.0 else -r))
 		2: x = area.x - r - w
 	match va:
+		# (`linked`: an nBottom larger than the whole room is a leftover too, it would put the control outside its parent: the class's
+		# picture of the profile's card, 125 high in a room of 125, nBottom 191)
 		# centred: the game offsets by nTop alone when nBottom is negative (the title splash's water
 		# windows: nTop 385, nBottom -1800 put the water line where the picture has it)
 		# (`linked`: a window that is as high as what it encloses has no room to move it in, and its nBottom is a leftover:
 		# the tip's title, nHeight 48 and nBottom 47 in Header_BG, stood above its red band and under the tip's icon)
-		1: y = (area.y - h) / 2.0 + t - (0.0 if linked and h >= area.y and _encloses(c.get_parent()) else maxf(b, 0.0))
+		1: y = (area.y - h) / 2.0 + t - (0.0 if linked and (h >= area.y and _encloses(c.get_parent()) or area.y > 0.0 and h > 0.0 and b >= area.y) else maxf(b, 0.0))
 		2: y = area.y - b - h
 	c.position = origin + Vector2(x, y)
 	if linked and c is Button and int(_num(s, "eResizeToFit")) == 0:
@@ -2268,6 +2276,7 @@ func _button_linked_timed(s: Dictionary, name: String, type: String) -> Button:
 			var faces := {BaseButton.DRAW_NORMAL: tex, BaseButton.DRAW_HOVER: face.call(["MouseOver"]), BaseButton.DRAW_DISABLED: face.call(["Disable"]),
 				BaseButton.DRAW_PRESSED: face.call(["Selected"] if radio else ["Pressed"]),
 				BaseButton.DRAW_HOVER_PRESSED: face.call(["MouseOverSelected", "Selected"] if radio else ["Pressed"])}
+			pic.set_meta("faces", faces)      # (a window that gives the button a picture of its own changes them here)
 			b.draw.connect(func(): pic.texture = faces[b.get_draw_mode()])
 			b.add_child(pic)
 	if _num(s, "bButtonIsEnabled", 1) == 0:

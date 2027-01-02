@@ -121,11 +121,16 @@ func _run() -> void:
 		p.tutorials.take(p.Tutorials.read(s))
 	if "E" in asked or "O" in asked:
 		p.collections.take(p.Collections.read(s))
+		p.collections.prefix = p.collections.titles.keys()[0]
+		p.profile.hero_name = func(): return {"name": "Name", "class": "Class", "record": "Necromancer", "female": false}
 	if "R" in asked:
 		p.renown.take(p.Renown.read(s))
 	if "Y" in asked:
 		p.achievements.take(p.Achievements.read(s))
 		p.counting = true
+		var many: Array = p.achievements.all.keys().filter(func(id): return p.achievements.all[id].rewards.size() > 1 and p.achievements.shown(id))
+		for id in many.slice(0, 3):      # earned, with two rewards and more
+			p.achievements.when[id] = 1700000000
 	if "N" in asked:
 		_mercenaries(s)
 	for k in asked.split(","):
@@ -201,12 +206,24 @@ func _look_E(w) -> void:
 	var ring: Rect2 = _find(wheel, "Wheel_BG").get_global_rect()
 	_say(icons.all(_in.bind(ring)) and _over(icons, 0.0).is_empty(), "their pictures inside the wheel %s, none over another: %s" % [ring, str(_over(icons, 0.0))])
 	var turns := icons.map(func(c): return int(round(rad_to_deg((c.get_global_rect().get_center() - ring.get_center()).angle()) / 45.0 - 0.01)))
+	var faces := {}
+	for c in icons:
+		c.get_parent().draw.emit()      # (the button gives its picture its state's one each time it is drawn)
+		if c.texture is AtlasTexture:
+			faces[[c.texture.atlas, c.texture.region]] = true
+	var held := range(8).filter(func(i): return w.book.emotes.has(w.book.emote_at(w.at * 8 + i))).size()
+	_say(faces.size() == held, "%d emotes, %d pictures" % [held, faces.size()])
 	var apart := {}
 	for t in turns:
 		apart[posmod(t, 8)] = true
 	_say(apart.size() == 8, "each in a slice of its own: %s" % str(turns))
 	var sides: Array = wheel.find_children("SocialWheel_Nav-*_Text", "Label", true, false).filter(_seen)
 	_say(sides.size() == (2 if w.at == 1 else 1) and sides.all(func(l): return _in(l, screen, 0.0) and l.get_minimum_size().x <= l.size.x + 1.0), "the names of the wheels beside it whole: %s" % str(sides.map(func(l): return [l.text, l.get_global_rect()])))
+	for l in sides:
+		var side: String = l.name.trim_suffix("_Text")
+		var key = _find(wheel, side + "_MKB-Input")
+		var back: Rect2 = _find(wheel, side + "_Background").get_global_rect()
+		_say(_in(l, back) and _in(key, back) and _over([l, key]).is_empty(), "%s: its name and the mouse wheel's picture on its plate %s, %s %s" % [side, back, l.get_global_rect(), key.get_global_rect()])
 	_say(_over(sides + [_find(wheel, "Wheel_BG")]).is_empty(), "and beside the wheel")
 	var plate = _find(wheel, "SocialWheel_Nav_Edit_BG")
 	var light := 0.0
@@ -242,7 +259,19 @@ func _sides(a: Control, b: Control, what: String) -> void:
 	_say(_seen(a) and _seen(b) and a.get_child_count() > 0 and _over([a, b]).is_empty(), "%s: %s and %s" % [what, a.get_global_rect(), b.get_global_rect()])
 
 
+func _text(l) -> String:
+	return l.get_meta("rich").get_parsed_text() if l.has_meta("rich") else l.text
+
+
+func _heads(w, title: String, heading: String) -> void:
+	for a in [["NavBar", title], ["Content_Header_BG", heading]]:
+		var bar = w._dlg.nodes[a[0]]
+		var l = _find(bar, "ListTitle_Text")
+		_say(a[1] != "" and _text(l).to_lower() == String(a[1]).to_lower() and _in(l, bar.get_global_rect()), "%s says \"%s\"" % [a[0], _text(l)])
+
+
 func _look_H(w) -> void:
+	_heads(w, w._title(), w.tutorials.guide[w.part.x].parts[w.part.y].name)
 	var rows: Array = w._right.get_children().filter(_seen)
 	var list: Rect2 = w._right.get_parent().get_global_rect()
 	var deep := []      # how far each one's words and pictures go past its own rectangle
@@ -255,16 +284,26 @@ func _look_H(w) -> void:
 
 
 func _look_O(w) -> void:
+	_heads(w, w._title(), w._name_of(w.PAGES[w.page]))
+	var card = _find(w._right, "HeaderProfileCard")
+	var said := ["Class Name_Text", "CharacterName", "PlayerID"].map(func(n): return _find(card, n))
+	_say(said.all(func(l): return _in(l, card.get_global_rect()) and _text(l) != "") and _over(said, 4.0).is_empty(), "the card %s says the class, the name and the title: %s" % [card.get_global_rect(), str(said.map(func(l): return [_text(l), l.get_global_rect()]))])
+	_say(_in(_find(card, "Class_Icon"), card.get_global_rect()) and _find(card, "Class_Icon").get_child(-1).visible, "with the class's sign: %s" % _find(card, "Class_Icon").get_global_rect())
 	_sides(w._left, w._right, "the list and the page beside each other")
 
 
 func _look_Y(w) -> void:
+	var cards: Array = w._recent.get_children().filter(_seen)
+	_say(cards.size() == 3 and _over(cards).is_empty() and cards.all(func(c): return c.find_children("*", "Label", true, false).filter(_seen).all(_in.bind(c.get_global_rect()))),
+		"three cards, all their words in them, none over another: %s" % str(cards.map(func(c): return c.get_global_rect())))
 	_say(_seen(w._left) and w._left.get_child_count() > 10, "its folders: %d, %s" % [w._left.get_child_count(), w._left.get_global_rect()])
 
 
 func _look_L(w) -> void:
 	var rows: Array = w._list.get_children()
 	var list: Rect2 = w._list.get_parent().get_global_rect()
+	var plates := rows.map(func(r): return r.find_child("button", true, false))
+	_say(plates.size() > 1 and _over(plates).is_empty() and range(rows.size()).all(func(i): return _in(plates[i], rows[i].get_global_rect())), "each one's plate under itself alone: %s" % str(plates.map(func(b): return b.get_global_rect())))
 	_say(rows.size() == w.entries().size() and rows.all(func(r): return r.get_global_rect().size.y > 20.0 and r.get_global_rect().size.x <= list.size.x + 1.0 and _in(r.find_child("Quest_Title_Text", true, false), r.get_global_rect())) and _over(rows).is_empty(),
 		"%d quests in the list %s, their names inside their rows, none over another: %s" % [rows.size(), list, str(rows.map(func(r): return [r.get_global_rect(), r.find_child("Quest_Title_Text", true, false).get_global_rect()]))])
 	_say(_seen(w._list) and _in(w._at(w.TABS.keys()[0]), screen) and w._list.get_child_count() > 0, "its tabs and list: %s, %s" % [w._at(w.TABS.keys()[0]).get_global_rect(), w._list.get_global_rect()])
