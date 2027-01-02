@@ -18,6 +18,7 @@ const Rules = preload("res://viewer/rules.gd")
 const Globals = preload("res://viewer/globals.gd")
 const SkillCalls = preload("res://viewer/skill_calls.gd")
 const FORTIFY := "fortify"
+const OVERPOWER := "overpower"
 
 
 static func _rx(p: String) -> RegEx:
@@ -250,11 +251,14 @@ func used(c, use: Dictionary) -> void:
 		return
 	_uses[int(use.get("power", -1))] = int(_uses.get(int(use.get("power", -1)), 0)) + 1
 	var times := 1.0
+	use.erase("overpowers")
 	for p in use.get("pays", []):
 		var n := count(p.kind) if p.kind != "" else 1
 		if int(p.take) > 0:
 			n = spend(c, p.kind, int(p.take)) if n > 0 else 0
 		if n > 0:
+			if p.kind == OVERPOWER:
+				use["overpowers"] = true      # (its numbers' colour, fight_numbers.gd)
 			var v: float = float(p.v) * (n if p.each else 1)
 			times *= 1.0 + (minf(v, float(p.most)) if float(p.most) > 0.0 else v)
 	if times != 1.0 or use.has("stack_times"):

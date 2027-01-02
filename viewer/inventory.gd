@@ -950,9 +950,15 @@ func armor_reduction() -> float:
 
 ## The panel's "toughness" for a hero of `life` (his own at this level when none is given): the
 ## harm it takes to fell him, the life over what is let through: in the fight's count (let_through) armour,
-## resistance and the reductions, of a physical hit. OURS that the panel's one number is the physical kind's.
+## resistance and the reductions. The statistics window's row "toughness" asks GetAverageToughness() and tells
+## GetToughness(0) to (5) under it (hero_numbers.gd). HYPOTHESIS: the plain mean of those six.
 func toughness(life := -1.0) -> float:
-	var through: float = fight.let_through(level, 0) if fight != null else 1.0 - armor_reduction()
+	return range(6).reduce(func(sum, kind): return sum + toughness_to(kind, life), 0.0) / 6.0
+
+
+## The same against one kind of damage (eDamageType).
+func toughness_to(kind: int, life := -1.0) -> float:
+	var through: float = fight.let_through(level, kind) if fight != null else 1.0 - armor_reduction()
 	return (life if life > 0.0 else whole_life()) / maxf(through, LEAST_HARM)
 
 

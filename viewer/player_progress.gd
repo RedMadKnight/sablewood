@@ -19,6 +19,7 @@ const UiProfile = preload("res://viewer/ui_profile.gd")
 const UiWheel = preload("res://viewer/ui_social_wheel.gd")
 const Renown = preload("res://viewer/renown.gd")
 const UiRenown = preload("res://viewer/ui_renown.gd")
+const UiWorldMap = preload("res://viewer/ui_world_map.gd")
 const Ledger = preload("res://viewer/quest_ledger.gd")
 const UiNotice = preload("res://viewer/ui_notice.gd")
 const UiDialog = preload("res://viewer/ui_dialog.gd")
@@ -45,6 +46,7 @@ var wheel: UiWheel = null
 var renown := Renown.new()
 var regions: UiRenown = null
 var journal = null              # ui_journal.gd
+var world_map: UiWorldMap = null
 var _renown_waits := []           # deeds told before its records were read: [what, facts]
 var _fogs := {}                   # level area -> its fog of war
 var _sheathed := false             # his weapons are put away for the emote
@@ -108,6 +110,11 @@ func setup(p_play) -> void:
 	journal = preload("res://viewer/ui_journal.gd").new()
 	layer.add_child(journal)
 	journal.setup(Game.storage, play.hud.ui, play)
+	world_map = UiWorldMap.new()
+	layer.add_child(world_map)
+	world_map.setup(Game.storage, play.hud.ui, play)
+	world_map.holds = func(c: int) -> bool: return _devices() == null or _devices().holds(c)
+	world_map.knows = func(a: int) -> bool: return _devices() != null and _devices().knows_waypoint(a)
 	notice = UiNotice.new()
 	layer.add_child(notice)
 	notice.setup(Game.storage, play.hud.ui)
@@ -193,6 +200,23 @@ func _tie_points() -> void:
 		play.vendors.has_tracked = func(sno: int) -> bool: return renown.tracked.has(sno)
 
 
+func _devices():
+	return play.view.get("devices") if play.view != null and is_instance_valid(play.view) else null
+
+
+# An area he came into: its veil leaves the map of the world.
+func _lift(area: int) -> void:
+	if world_map == null:
+		return
+	if _fogs.has(area):
+		world_map.discover(int(_fogs[area]))
+	else:
+		Game.run_soon(self, func(): return Renown.fog_of(Game.storage, area), func(fog):
+			if fog is int:
+				_fogs[area] = fog
+				world_map.discover(fog))
+
+
 func _renown_hears(what: String, facts: Dictionary) -> void:
 	if not Rules.flag("renown.on", true) or not (what in ["quest_done", "used_altar", "used_waypoint", "area", "killed"]):
 		return
@@ -251,7 +275,7 @@ func _hero_named() -> Dictionary:
 
 
 func _any_open() -> bool:
-	return [guide, screen, profile, wheel, regions, journal].any(func(w): return w != null and w.is_open())
+	return [guide, screen, profile, wheel, regions, journal, world_map].any(func(w): return w != null and w.is_open())
 
 
 # ---- the collections ----
@@ -539,6 +563,8 @@ func _heard(what: String, facts: Dictionary) -> void:
 	if what == "level":
 		_tell_level(int(facts.level))
 	_collect(what, facts)
+	if what == "area":
+		_lift(int(facts.area))
 	_renown_hears(what, facts)
 	_count(what, facts)
 	_teach(what, facts)
@@ -589,12 +615,13 @@ func _unhandled_input(e: InputEvent) -> void:
 	for w in [[guide, "game_guide", ready_to_show], [screen, "achievements", counting],
 			[profile, "profile", not collections.titles.is_empty()], [wheel, "social_wheel", not collections.emotes.is_empty()],
 			[regions, "renown", not renown.regions.is_empty()], [affix_list, "dungeon_affixes", not keys.here.is_empty()],
-			[journal, "journal", play.side_play != null and play.runner != null and is_instance_valid(play.runner)]]:
+			[journal, "journal", play.side_play != null and play.runner != null and is_instance_valid(play.runner)],
+			[world_map, "world_map", ready_to_show]]:
 		if w[2] and MainTabs.key_matches(e, MainTabs.key_text(w[1])):
 			if w[0].is_open():
 				w[0].close()
 			else:
-				for other in [guide, screen, profile, wheel, regions, affix_list, journal]:
+				for other in [guide, screen, profile, wheel, regions, affix_list, journal, world_map]:
 					other.close()
 				w[0].open()
 			get_viewport().set_input_as_handled()

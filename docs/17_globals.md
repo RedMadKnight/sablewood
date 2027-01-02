@@ -53,7 +53,7 @@ What each `Global…Data` is, is in `11_globals.md`. Here: which of its fields t
 | fight: mounts, camps, events, missiles' help, foes' critical blows, procs | `10_actors.md`, "Numbers of the fight in GlobalData" |
 | `flMaxPlayerInteractDistance` 8, `flPlayerInteractAngle` 2.09 | picking what to use by pad; ours asks `controls.gd close_range` |
 | `flNPCInteractDistance` 2 | every person's own record has its distance |
-| `flFloatingDamage…`, `nFloating…FontSize` (17) | the play draws no numbers over those struck |
+| `nFloatingDamageTextFontSize` 25, `nFloatingBuffTextFontSize` 20, `flFloatingBuffTextScale` 1, `flFloatingDamageTextWorldBossBonusScale` 0 | sizes of words over a fighter: which words are "damage text" and which "buff text" is not told (the others: "The numbers over those struck") |
 | `snoStartingSubzones`, `snoStartingSubzoneCampaignSkip`, `snoFallbackTownSubzone`, `arFallbackTownPortalLevelAreas` | where the two expansions begin, where one who skips the campaign stands (Temis), where a portal to no town leads (Kyovashad): the play begins with the base campaign alone and has no town portal |
 | `arStartLocationNames` (2883) | names for the numbers other records give; those are looked up in the worlds' markers |
 | `snoMinionEffectGroup` | which rank is a minion is not told |
@@ -66,9 +66,20 @@ What each `Global…Data` is, is in `11_globals.md`. Here: which of its fields t
 | `arKillStreaksData` | a season's |
 | `unk_…` (about 230) | no name; one value alone tells nothing |
 
+**The numbers over those struck** (`viewer/fight_numbers.gd`, a part of the hud). `combat.gd` tells what each blow of the hero, of his summoned ones and of what he laid took (`dealt`).
+
+| Field | Use |
+|---|---|
+| `nFloatingDamageNumberFontSize` 40, `flFloatingDamageTextScaleMin`, `…Average`, `…Max` (all 0.5) | a number's size: 20 of the screen's 1200. HYPOTHESIS: the scale goes by the blow's part of the foe's whole life, set against `flFloatingDamageAmountMin`, `…Average`, `…Max` (0.01, 0.4, 1.5). As the three scales are equal, it changes nothing now |
+| `flFloatingDamageTextBossBonusScale` 0 | added to the scale of a boss |
+| `flFloatingDamageTextEliteOffset` 0.25 | HYPOTHESIS: metres a champion's or an elite's number stands higher |
+| `nFloatingTextFontSize` 20, `flFloatingTextScale` 1, `flFloatingNonDamageTextScale` 1 | a word's size. HYPOTHESIS: multiplied |
+
+The words are those of the string list `Callouts` (4107): a state laid, a dodge, a block, a blow a shield takes whole or that does nothing. The kinds follow the game's options (`CombatText_*`). The dialog `Game_FloatingText` (314790) is an empty root with a hook for the program, so no record tells the colour of a kind, its time or its way: those are OURS (`fight_numbers.*`), the colours picked from the record's named ones. A blow of a mercenary or a follower shows none. Not shown: a boss's stagger (`StaggerUp`), `Fortified`, bonus experience, the pictures of the damage kinds (`DamageTypeIcon_*`: nothing tells when). Check: `checks/check_fight_numbers.gd`.
+
 ## G4. GlobalUIData
 
-What the windows take and do not is in `11_ui.md`, "GlobalUIData and the windows". The largest parts left: `arHeroDetailsEntries` (306 rows: the window of the hero's numbers), `flMap…`, `tPathProps`, `tRoadProps`, `tRegions` (the world map), `…Minimap…` (its shading).
+What the windows take and do not is in `11_ui.md`, "GlobalUIData and the windows". The map of the world is in `11_worlds.md`, WD7. The largest parts left: `tPathProps`, `tRegions` (regions' colours and the way on that map), `…Minimap…` (its shading).
 
 ## G5. Quests and portals
 

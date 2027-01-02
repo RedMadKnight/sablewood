@@ -311,6 +311,10 @@ func setup(p_view) -> bool:
 	world_draw.draw.connect(func(): _over_list.draw_on(world_draw))
 	add_child(world_draw)
 	move_child(world_draw, 0)   # under the tracker and the minimap
+	var numbers := FightNumbers.new()      # over those struck
+	numbers.hud = self
+	add_child(numbers)
+	move_child(numbers, 1)
 	parts.append(["the bar added to the tree", Time.get_ticks_msec() - part_from])
 	part_from = Time.get_ticks_msec()
 	_read_tiles()
@@ -850,6 +854,7 @@ func _to_screen(p: Vector3):
 
 
 const DrawList = preload("res://viewer/draw_list.gd")
+const FightNumbers = preload("res://viewer/fight_numbers.gd")
 const Stagger = preload("res://viewer/stagger.gd")
 const UiSound = preload("res://viewer/ui_sound.gd")
 var _over_list := DrawList.new()
