@@ -129,6 +129,8 @@ func _ready() -> void:
 	other.from_save(JSON.parse_string(JSON.stringify(k.to_save())))
 	_say(other.active == k.active, "kept with the game")
 	k.enter(-1)
+	while not Game.worker_free():      # (it reads the events of the worlds entered; the list waits for it in a play too)
+		await get_tree().process_frame
 
 	var UiStorage = load("res://viewer/ui_storage.gd") if ResourceLoader.exists("res://viewer/ui_storage.gd") else null
 	var ui = UiStorage.new(s) if UiStorage != null else ClassDB.instantiate("SwUi") if ClassDB.class_exists("SwUi") else null
@@ -161,6 +163,8 @@ func _words() -> void:
 	_say(Affixes.of_text("Monsters take 60% less Burning damage.") == [{"what": "taken", "v": -0.6, "element": 1, "dot": true}], "an element over time")
 	_say(Affixes.of_text("Monsters take 40% less Fire damage")[0].dot == false, "an element")
 	_say(Affixes.of_text("Monsters gain 30% extra life while the moon is full.").is_empty() and Affixes.of_text("").is_empty(), "a sentence not wholly understood gives nothing")
+	_say(Affixes.of_text("Monsters deal an additional 30% of their Physical damage dealt as Burning damage over 3 seconds.") == [{"what": "extra", "v": 0.3, "of": 1, "seconds": 3.0}], "harm of another kind, over time")
+	_say(Affixes.of_text("Monsters take 50% less damage from distant targets.") == [{"what": "taken", "v": -0.5, "near": false}], "less from afar")
 
 
 func _near(a: float, b: float, what: String) -> void:
@@ -220,5 +224,15 @@ func _numbers(s, d: Dictionary, by: Dictionary) -> void:
 				for i in 200:
 					sums[n] += l._draw_gold(50)
 			_say(sums[1] > sums[0], "more gold: %d, %d before" % [sums[1], sums[0]])
+	Affixes.put(d, [by["X1_Undercity_HealthGlobePenalty_5Unique"]])
+	_near(Affixes.more("potions"), -0.75, "fewer healing charges, by the power's own number")
+	Affixes.put(d, [by["BuiltIn_MonsterNoLoot_ExceptTreasureGoblins_And_Bosses"]])
+	_say(not Affixes.gives({"actor": 187941}) and Affixes.gives({"actor": FOE}) and Affixes.gives({"actor": 187941, "loot_sure": true}), "nothing falls but of bosses and goblins")
+	Affixes.put(d, [by["Major_Empowered Elites (Waller)"]])
+	_say(Affixes.traits(2) == [674123] and Affixes.traits(0).is_empty() and Affixes.traits(4).is_empty(), "the elites have the Waller's trait")
+	for side in ["distant", "close"]:
+		var ids: Array = d.affixes.keys().filter(func(i): return d.affixes[i].does.any(func(e): return e.what == "taken" and e.has("near") and bool(e.near) == (side == "close")))
+		Affixes.put(d, [int(ids[0])])
+		_say(Affixes.harm(0, false, {"near": side == "close"}) < 1.0 and Affixes.harm(0, false, {"near": side != "close"}) == 1.0 and Affixes.harm(0) == 1.0, "less from %s ones" % side)
 	Affixes.put(d, [])
 	Affixes.rank_of = Callable()

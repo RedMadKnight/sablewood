@@ -69,6 +69,8 @@ func on_killed(a: Dictionary, level: int) -> void:
 		return
 	if not bool(a.get("gives", true)) and Rules.flag("loot.by_record", true):      # its record names no treasure class (combat.gd gives)
 		return
+	if not DungeonAffixes.gives(a):
+		return
 	var kill := {"monster": {"actor": int(a.get("actor", -1))}, "level": maxi(1, level)}
 	if a.has("rarity"):
 		kill.monster["rarity"] = a.rarity
@@ -203,7 +205,7 @@ func _draw_kill(kill: Dictionary) -> Dictionary:
 	# a gem beside the thing (ours: gems.gd)
 	if listed:
 		out["gem"] = Gems.draw(items, level, rng)
-	out["potion"] = rng.randf() < Rules.num("loot.potion_chance", 0.1)
+	out["potion"] = rng.randf() < Rules.num("loot.potion_chance", 0.1) * maxf(0.0, 1.0 + DungeonAffixes.more("potions"))
 	return out
 
 

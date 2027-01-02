@@ -27,6 +27,7 @@
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
+const DungeonAffixes = preload("res://viewer/dungeon_affixes.gd")
 const States = preload("res://viewer/states.gd")
 const HeroResource = preload("res://viewer/hero_resource.gd")
 const LINES := 4080              # string list AttributeDescriptions
@@ -41,7 +42,7 @@ static func healing(stats, level: int) -> float:
 	if stats == null or not Rules.flag("fight.life_lines", true):
 		return 1.0
 	return maxf(0.0, 1.0 + stats._gives("Bonus_Healing_Received_Percent") + stats._number("Core_Stat_Bonus_Healing_Received_Percent", level)) \
-		* clampf(1.0 - stats._gives("Reduced_Healing_Received_Percent"), 0.0, 1.0)
+		* clampf(1.0 - stats._gives("Reduced_Healing_Received_Percent"), 0.0, 1.0) * (1.0 + DungeonAffixes.more("healing"))
 
 
 ## `much` life given to the hero, with what makes more of it; what he got. A dead one gets none.
@@ -71,7 +72,7 @@ static func tick(c, dt: float) -> void:
 
 ## What boots and the like add to the hero's speed: the attribute table's Movement_Bonus_Total.
 static func speed(stats) -> float:
-	return stats._gives("Movement_Bonus_Run_Speed") + stats._gives("Combined_Speed_Percent_Bonus") if Rules.flag("hero.speed_of_things", true) else 0.0
+	return stats._gives("Movement_Bonus_Run_Speed") + stats._gives("Combined_Speed_Percent_Bonus") + DungeonAffixes.more("speed") if Rules.flag("hero.speed_of_things", true) else 0.0
 
 
 ## The hero's speed as a part of the plain one: Movement_Scalar_Capped_Total. `told`: [added, times] of the powers' lines; `slowed`: what a

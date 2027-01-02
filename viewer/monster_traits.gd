@@ -39,6 +39,7 @@ extends RefCounted
 
 const Ranks = preload("res://viewer/ranks.gd")
 const Rules = preload("res://viewer/rules.gd")
+const DungeonAffixes = preload("res://viewer/dungeon_affixes.gd")
 const Reach = preload("res://viewer/reach.gd")
 const States = preload("res://viewer/states.gd")
 const Depends = preload("res://viewer/depends.gd")
@@ -431,6 +432,9 @@ func give(c, a: Dictionary) -> bool:
 		all(c)
 	var own := _with_tags(m.get("traits", {}).merged({"tags": a.said_tags}, true) if a.has("said_tags") else m.get("traits", {}))
 	var rank := int(a.get("rank", m.get("rarity", 0)))
+	var of_place := DungeonAffixes.traits(rank)      # (the dungeon's: "Elites always have the ... affix")
+	if not of_place.is_empty():
+		own = own.merged({"fixed": (own.get("fixed", []) as Array) + of_place.map(func(t): return [t, 0])}, true)
 	var spawner: Dictionary = a.get("said_traits", {})
 	var off := func(t: Dictionary) -> bool: return t.disabled.any(func(p): return c.stats.told.any(func(l): return int(l.get("power", 0)) == p))
 	var lot = [a.spawner, a.get("marker", []), rank, int(a.actor)] if a.has("spawner") and Rules.flag("fight.traits_shared", true) else null
