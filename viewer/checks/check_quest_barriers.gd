@@ -6,7 +6,7 @@ const QUEST := 535877
 const LAYER := 752705
 const WORLD := 69068
 const SUBZONE := 486700        # Scos_Hills
-const PARTS := 11
+const PARTS := 12
 var passed := 0
 var failed := 0
 var ended := 0
@@ -71,6 +71,7 @@ func _init() -> void:
 	await _live()
 	_saved()
 	_airidah()
+	_memory()
 	_roots()
 	_boss_door()
 	_hut()
@@ -502,4 +503,23 @@ func _map_gives_way() -> void:
 	game.storage = had
 	st.nav_build(chunks)
 	_say(not way.call(), "another ground laid: the map holds again")
+	ended += 1
+
+
+# The dark before a memory (2401841): the blockers a switch is linked to go once the phase that waits for its group is over.
+func _memory() -> void:
+	const SET := 2378736
+	var d := _progress(-1)
+	d[2401841] = [2, 37]
+	st.set_quest_progress(d)
+	st.nav_build([{"scene": 2280405, "position": Vector3.ZERO, "rotation": Quaternion(), "cells": Vector2i(3, 2)}], PackedInt32Array([SET]))
+	var b: Dictionary = Barriers.barriers_of({"tMarkerSet": Barriers._bodies(Barriers.marks_of(JSON.parse_string(st.record_json(SET))), st)}, SET, st)
+	_say([948, 949, 950, 1008].all(func(id): return b.props.has(id)), "the wall of light, the body and both darks stand by conditions of their own: %s" % [b.props.keys()])
+	var by: Array = b.switches.get(947, []).duplicate()
+	by.sort()
+	_say(by == [948, 949, 950, 1008], "the memory's switch is linked to them: %s" % [b.switches])
+	_say(not b.switches.has(592), "what another switch shows is no blocker")
+	var q = JSON.parse_string(st.record_json(2401841)).arQuestPhases
+	var over: Array = q.filter(func(p): return Barriers.waited_for(p, SET, 947, b.groups.get(947, []))).map(func(p): return int(p.dwUID))
+	_say(67 in over and not (37 in over), "the phase that waits for its use: %s" % [over])
 	ended += 1

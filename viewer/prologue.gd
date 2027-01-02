@@ -5010,6 +5010,16 @@ static func _fit_ways(ways: Array, p: Vector3) -> void:
 					way.radius = need
 
 
+# ... and one the phase waits to be used is used from there too (the eye over the edge in the prison of Inarius, 2419237:534).
+func _reach_ways(ways: Array) -> void:
+	for way in ways:
+		var key := "%d:%d" % [int(way.get("set", -1)), int(way.get("id", -1))]
+		if way.has("fitted") and runner.waits_for_use(key):
+			for a in view.ambient.near(way.position, 1.0):
+				if runner.stands_at(a, key):
+					a["used_from"] = float(way.radius)
+
+
 func _world_watch(dt: float) -> void:
 	_world_wait -= dt
 	if _world_wait > 0.0 or _changing or runner == null or not is_instance_valid(runner) or int(runner.current) < 0 and tiles.is_empty():
@@ -5055,6 +5065,7 @@ func _world_watch(dt: float) -> void:
 		if not view.hero.interacted.is_connected(_on_inner_portal):
 			view.hero.interacted.connect(_on_inner_portal)
 		_fit_ways(ways, p)      # (into the hermitage of 1897953, whose marker stands in the rock: 2.2 m from where the walk ends)
+		_reach_ways(ways)
 		var way: Dictionary = Gates.portal_at(ways, p, func(c: int): return Game.storage.condition_holds(c))
 		if way.is_empty() and runner.world_ahead() > 0:   # OURS: the way the phase leads to is open to him whatever its layer says
 			way = Gates.portal_at(ways.filter(func(g): return int(g.world) == runner.world_ahead()), p, func(_c): return true)
@@ -5086,6 +5097,7 @@ func _world_watch(dt: float) -> void:
 	# OURS: one that stands where nobody can (in the thickness of a gate: the Orbei Monastery's) is reached from the nearest
 	# place one can stand at
 	_fit_ways(tiles.portals, p)
+	_reach_ways(tiles.portals)
 	if not view.hero.interacted.is_connected(_on_inner_portal):
 		view.hero.interacted.connect(_on_inner_portal)
 	var g: Dictionary = Gates.portal_at(tiles.portals, p, func(c: int): return Game.storage.condition_holds(c))

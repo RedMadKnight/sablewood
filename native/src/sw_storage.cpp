@@ -2411,9 +2411,43 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 					if (best.share > 0) p.halls.push_back(best), p.halls_of = r.variant;
 				}
 				std::sort(p.halls.begin(), p.halls.end(), [](auto &a, auto &b) { return a.share > b.share; });
+				// Another room of the quest may have things of its own far beside it that stand in this one: the place a portal of the Pools
+				// of Creation leads to, with who waits there, lies in the prison of Inarius (2419237:10 and :11, 2152924). OURS: with big rooms
+				// laid so, it is laid where two of them or more, and two in three of those within this room, stand on its floor.
+				const auto *under = p.halls.empty() ? nullptr : grid(*room);
+				for (auto &o : p.rooms) {
+					if (!under || o.tile == r.tile || std::any_of(p.halls.begin(), p.halls.end(), [&](auto &h) { return pools.tiles[h.tile].id == o.tile; })) continue;
+					for (size_t k = 0; k < pools.tiles.size(); ++k) {
+						const auto &t = pools.tiles[k];
+						if (t.id != o.tile || t.role == sw::dungeon::Role::Perimeter) continue;
+						sw::dungeon::Stands best;
+						size_t most = 1;
+						std::vector<std::array<int, 3>> its;
+						for (int64_t n = 0; n + 3 < people.size(); n += 4)
+							if (int32_t(people[n]) == o.tile) its.push_back({int(std::floor(people[n + 1] / st)), int(std::floor(people[n + 2] / st)), int(std::lround(people[n + 3] / st))});
+						std::set<std::pair<int, int>> tried;
+						for (auto &a : its)
+							for (int i = 0; i < room->w; ++i)
+								for (int j = 0; j < room->h; ++j) {   // (the cell of the room that one of them falls into)
+									const int di = i - int(std::floor(float(a[0]) / float(per))), dj = j - int(std::floor(float(a[1]) / float(per)));
+									if (!tried.insert({di, dj}).second || (di < room->w && di + t.w > 0 && dj < room->h && dj + t.h > 0)) continue;
+									size_t within = 0, on = 0;
+									for (auto &q : its) {
+										const int x = q[0] + di * per, y = q[1] + dj * per;
+										if (x < 0 || y < 0 || x >= room->w * per || y >= room->h * per) continue;
+										++within, on += stands_near(*under, *room, x, y, q[2]);
+									}
+									if (on > most && on * 3 >= within * 2) most = on, best = {di, dj, k, 0, float(on) / float(within)};
+								}
+						if (best.share > 0) p.halls.push_back(best);
+						break;
+					}
+				}
 			}
 			p.liked = [&](const sw::dungeon::Layout &l) {
 				int of = 0, on = 0;
+				std::set<int> steps{0};      // (the heights its big rooms lie at: the corridors take theirs later, by the one they lead to)
+				for (auto &h : l.height) steps.insert(int(std::lround(h.second / st)));
 				for (auto &q : l.placed)
 					for (int64_t k = 0; k + 3 < people.size(); k += 4) {
 						if (int32_t(people[k]) != pools.tiles[q.tile].id) continue;
@@ -2424,7 +2458,13 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 						const auto &under = l.placed[size_t(it->second)];
 						const auto &t = pools.tiles[under.tile];
 						if (t.role == sw::dungeon::Role::Perimeter) continue;
-						if (const auto *g = grid(t)) on += stands_near(*g, t, x - under.i * per, y - under.j * per, z);
+						const auto *g = grid(t);
+						if (!g) continue;
+						auto its = l.height.find(size_t(it->second));
+						if (its != l.height.end())
+							on += stands_near(*g, t, x - under.i * per, y - under.j * per, z - int(std::lround(its->second / st)));
+						else
+							on += std::any_of(steps.begin(), steps.end(), [&](int h) { return stands_near(*g, t, x - under.i * per, y - under.j * per, z - h); });
 					}
 				return of ? float(on) / float(of) : 1.0f;   // (`people` of its rooms' layers)
 			};

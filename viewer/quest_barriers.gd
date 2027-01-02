@@ -23,6 +23,7 @@ const HeroWay = preload("res://viewer/hero_way.gd")
 
 const DOOR := 0          # eGizmoType
 const CONTAINER := 23
+const SWITCH := 57
 const PROP := 4          # eActorType of what the game's server puts there: a body without a picture (docs/09 W3q)
 const BOSS_DOOR := 0xc2cb6202    # gbidSpawnLocType "OpenWorld_Boss_DoorClicky"
 const START := 20        # eGizmoType of a start location
@@ -54,10 +55,11 @@ static func _sno(v) -> int:
 
 ## The barriers of a set: {"doors": {marker: what it goes with (a number, the same for those that go together)},
 ## "openers": {marker linked to doors: [those doors]}, "roots": [breakables that stand by a condition of their own],
-## "props": {marker of a body without a picture: body_at}}.
+## "props": {marker of a body without a picture: body_at}, "switches": {switch: [the props its marker is linked to]},
+## "groups": {switch: the actor groups its marker is in}}.
 ## Together go those a marker is linked to, itself among them, and those of one group (unk_c339f69).
 static func barriers_of(record, set_id: int, storage) -> Dictionary:
-	var out := {"doors": {}, "openers": {}, "roots": [], "props": {}}
+	var out := {"doors": {}, "openers": {}, "roots": [], "props": {}, "switches": {}, "groups": {}}
 	var marks: Array = record.get("tMarkerSet", []) if record is Dictionary else []
 	var group := {}
 	for m in marks:
@@ -80,9 +82,18 @@ static func barriers_of(record, set_id: int, storage) -> Dictionary:
 		_join(out.doors, group[g])
 	for m in marks:
 		var links = m.get("ptMarkerLinks") if m is Dictionary else null
-		if not (links is Array) or out.doors.is_empty():
+		if not (links is Array) or out.doors.is_empty() and out.props.is_empty():
 			continue
 		var id := int(m.get("nID", -1))
+		var of = m.ptBase[0] if m.get("ptBase") is Array and not m.ptBase.is_empty() else null
+		if of is Dictionary and int(of.get("eGizmoType", -1)) == SWITCH:
+			var shut: Array = links.map(func(l): return int(l.get("nMarkerID", -1)) if l is Dictionary else -1).filter(func(l): return out.props.has(l))
+			if not shut.is_empty():
+				out.switches[id] = shut
+				var named := []
+				for sd in (of.get("ptServerData", []) if of.get("ptServerData") is Array else []):
+					named += sd.get("arActorGroups", []) if sd is Dictionary and sd.get("arActorGroups") is Array else []
+				out.groups[id] = named
 		var to: Array = links.map(func(l): return int(l.get("nMarkerID", -1)) if l is Dictionary else -1).filter(func(l): return out.doors.has(l))
 		if to.is_empty():
 			continue
@@ -199,9 +210,7 @@ static func _bodies(marks: Array, storage) -> Array:
 		var base = m.get("ptBase")
 		if not (base is Array) or base.is_empty() or not (base[0] is Dictionary) or int(base[0].get("eActorType", -1)) != PROP or not (m.get("snoname") is Dictionary):
 			continue
-		var who := String(m.snoname.get("name", ""))
-		if not (who.contains("Collision") or who.contains("Collider") or who.contains("Blocker") or who.contains("harmless_barrierWall")):
-			continue
+		# (which of them stand by a condition of their own: core scene.cpp W3q)
 		var id := int(m.snoname.get("sno", -1))
 		if not read.has(id):
 			read[id] = null
@@ -231,11 +240,21 @@ static func _join(doors: Dictionary, ids: Array) -> void:
 
 
 ## Whether a phase is over by an event that names the marker: one of the callbacks of the sets that lead on.
-static func waited_for(phase, set_id: int, id: int) -> bool:
+static func waited_for(phase, set_id: int, id: int, groups := []) -> bool:
 	for cs in (phase.get("arCallbackSets", []) if phase is Dictionary else []):
-		if cs is Dictionary and cs.get("ptLink") is Array and not cs.ptLink.is_empty() and names(cs.get("arCallbacks"), set_id, id, -1):
+		if cs is Dictionary and cs.get("ptLink") is Array and not cs.ptLink.is_empty() \
+				and (names(cs.get("arCallbacks"), set_id, id, -1) or groups.any(func(g): return names_group(cs.get("arCallbacks"), g))):
 			return true
 	return false
+
+
+## Whether a record names the actor group `group`.
+static func names_group(v, group) -> bool:
+	if v is Array:
+		return v.any(func(x): return names_group(x, group))
+	if not (v is Dictionary):
+		return false
+	return (v.get("gbidActorGroup") != null and str(v.gbidActorGroup) == str(group)) or v.values().any(func(x): return names_group(x, group))
 
 
 ## Whether a record names the marker `id` of `set_id`, or its actor.
@@ -516,6 +535,11 @@ func _opened_after(r, was: Array) -> void:
 			if waited_for(r.phases.get(was[1]), s, id):
 				for d in _sets[s].openers[id]:
 					if stand.has("%d:%d" % [s, d]):
+						keys["%d:%d" % [s, d]] = true
+		for id in _sets[s].switches:
+			if waited_for(r.phases.get(was[1]), s, id, _sets[s].groups[id]):
+				for d in _sets[s].switches[id]:
+					if r.markers.has("%d:%d" % [s, d]) and not (d in play.lifted.get(s, [])):
 						keys["%d:%d" % [s, d]] = true
 	if not keys.is_empty():
 		print("quest barriers: the phase %d is over, what %s goes with it" % [was[1], keys.keys()])
