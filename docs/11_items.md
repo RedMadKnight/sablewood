@@ -322,7 +322,11 @@ From the data alone, only 1174 = `Affix_Value_1` and 1175 = `Affix_Value_2` pair
 
 **Where the cube stands.** Of all 69,437 marker sets one holds its actor (2330743): `Skov_Temis (Town_Temis_Base)` (2125791), at (2576.0, -472.7, 31.5) of the common world, 6.6 m from the town's stash. Its `snoPhasingVisibilityCondition` shows it once the quest `QST_Skov_Skartara_07` (2167400) is done (HYPOTHESIS: `eState` 3 is done). The layer `Town_Temis_HoradricCube` with the same condition is empty. One can walk up to it from the town's shops (`viewer/checks/check_cube_place.tscn`).
 
-**Not read:** `bShowLockedRecipe`, `gbidRecipeFamily`, `tSigilTierRange`, `arDungeonTuningEffects`, `snoTributeItem`, and of group 116 `unk_901b272`.
+**The ranks of a tempering.** `temperingData.gbidRecipeFamily` is one number for the recipes that are the ranks of one tempering: 187 families of 552 recipes, 178 with three ranks, 9 without the lowest. Of each family one rank is offered, that of `vendors.temper_tier`, or the lowest there is.
+
+**Tributes of the Undercity.** 23 recipes of type 9 (the Spirit Brazier, `eCrafterType` 8) name a tribute (`snoTributeItem`), the kind of dungeon (`gbidKeyedDungeonType`), its tiers (`tSigilTierRange`: 2 and one more, so 2 to 3) and when it may be offered (`snoActiveCondition`: Torment). What a tribute opens: `11_dungeons.md`.
+
+**Not read:** `bShowLockedRecipe` (1 in seven reputation recipes of past seasons), `arDungeonTuningEffects` (the bargains offered beside a tribute, rows of DungeonTuningEffect 2043017: the affix, its picture, its price; each changes only the reward at the dungeon's end, which the server gives), and of group 116 `unk_901b272` (1 in four labels: two weapons at once, slashing, bludgeoning, any of the arsenal).
 
 ## IT10. What things do in a fight
 

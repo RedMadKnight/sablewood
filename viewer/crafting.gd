@@ -255,16 +255,33 @@ func read_ahead(budget_usec: int) -> bool:
 		var sno := int(all[_temper_at])
 		_temper_at += 1
 		var text: String = storage.record_json(sno)
-		if (vendors._cut(text, "\"dwFlags\":") & 1) != 0 and vendors._cut(text, "\"eTemperingRecipeRarity\":") == Rules.whole("vendors.temper_tier", 2):
-			for ref in (items._record(sno).get("temperingData", {}) as Dictionary).get("arTemperedAffixes", []):
-				items._record(items._ref(ref.get("snoAffix")))
-			_temperings.append(sno)
-			_tempering(sno)                              # 0.13 s for the fifty a thing may have
+		if (vendors._cut(text, "\"dwFlags\":") & 1) != 0:
+			var rank: int = vendors._cut(text, "\"eTemperingRecipeRarity\":")
+			var family := text.substr(text.find("\"gbidRecipeFamily\":") + 19, 12)
+			if rank == Rules.whole("vendors.temper_tier", 2):
+				_take_temper(sno)
+				_families[family] = 0
+			elif not _families.has(family) or _families[family] is Array and int(_families[family][0]) > rank:
+				_families[family] = [rank, sno]
 		if budget_usec >= 0 and Time.get_ticks_usec() - t0 >= budget_usec:
 			break
 	var done := _temper_at >= all.size()
+	if done:      # (a family without a recipe of that rank: 9 have no lowest one)
+		for family in _families:
+			if _families[family] is Array:
+				_take_temper(int(_families[family][1]))
+				_families[family] = 0
 	_temper_lock.unlock()
 	return done
+
+
+# gbidRecipeFamily: the ranks of one tempering. -> [rank, recipe] of its lowest, or 0 once one of it is offered.
+var _families := {}
+func _take_temper(sno: int) -> void:
+	for ref in (items._record(sno).get("temperingData", {}) as Dictionary).get("arTemperedAffixes", []):
+		items._record(items._ref(ref.get("snoAffix")))
+	_temperings.append(sno)
+	_tempering(sno)                              # 0.13 s for the fifty a thing may have
 
 
 # A tempering's recipe, read once; one that hangs on a condition is asked every time.

@@ -6,9 +6,10 @@ extends Node
 
 const HeroNumbers = preload("res://viewer/hero_numbers.gd")
 const HeroResource = preload("res://viewer/hero_resource.gd")
+const HeroEffects = preload("res://viewer/hero_effects.gd")
 const UiDialog = preload("res://viewer/ui_dialog.gd")
 const GameText = preload("res://viewer/game_text.gd")
-const FIGHT := ["stats", "combat", "hero_resource", "skill_stacks", "hero", "summons", "states", "stagger", "hero_guard", "power_events", "traits", "hero_effects"]
+const FIGHT := ["stats", "combat", "hero_resource", "skill_stacks", "hero", "summons", "states", "stagger", "hero_guard", "power_events", "traits", "hero_effects", "hero_states", "skill_zones"]
 
 var passed := 0
 var failed := 0
@@ -116,7 +117,17 @@ func _ready() -> void:
 	_near(numbers.value("Floor(Strength_Total#NONE)"), floorf(fight._number("Strength_Total", level)), "strength")
 	_near(numbers.value("Strength_Total - Core_Stats_Bonus_Strength - Strength_Core"), fight._number("Strength_Total", level) - float(fight.core.Strength), "strength by things")
 	_near(numbers.value("UIPrimaryResourceMax()"), HeroResource.most(fight, numbers._resource("tPrimaryResource"), level), "the resource")
-	_say(numbers.value("Pet_Armor_Bonus_Percent") == null and numbers.value("min(1, AoE_Size_Bonus_Per_Power#Barbarian_Leap)") == null, "what is not reckoned has no value")
+	_say(numbers.value("Barrier_Bonus_Percent") == null and numbers.value("min(1, AoE_Size_Bonus_Per_Power#Barbarian_Leap)") == null, "what is not reckoned has no value")
+	_wear(inv, fight, inv.class_sno, [{"base": {}, "affixes": [_line(["Pet_Health_Bonus_Percent"], [0.2], [-1]), _line(["Pet_Armor_Bonus_Percent"], [0.1], [-1]),
+		_line(["NecroArmy_Pet_Type_Health_Bonus_Pct"], [0.3], [2]), _line(["NecroArmy_Pet_Type_Inherit_Thorns_Bonus_Pct"], [0.25], [0]), _line(["Thorns_Flat"], [100.0], [-1]),
+		_line(["Werebear_Armor_Percent"], [0.15], [-1]), _line(["Damage_Percent_Bonus_Per_Shapeshift_Form"], [0.12], [1]), _line(["Damage_Percent_Bonus_While_Affected_By_Power"], [0.2], [fight.power_named("Barbarian_Proc_Berserk")])]}])
+	var golem := {"type": -1, "unit": 2}
+	_near(float(numbers.value("NecroArmy_Pet_Type_Health_Bonus_Pct#2")) + 1.0, HeroEffects.pet_life(fight, golem, 1000.0) / HeroEffects.pet_life(fight, {"type": -1, "unit": 1}, 1000.0), "the golem's life")
+	_near(numbers.value("Pet_Health_Bonus_Percent"), 0.2, "the life of summoned ones")
+	_near(numbers.value("NecroArmy_Pet_Type_Inherit_Thorns_Bonus_Pct#0+NecroArmy_All_Pet_Types_Inherit_Thorns_Bonus_Pct"), HeroEffects.pet_thorns(fight, {"unit": 0}, level) / HeroEffects.thorns_of(fight, level), "a warrior's thorns")
+	_near(numbers.value("(1 + Damage_Percent_Bonus_Per_Shapeshift_Form#1) * (1 + Multiplicative_Damage_Percent_Bonus_Per_Shapeshift_Form#1) - 1"), 0.12, "harm as a werebear")
+	_near(numbers.value("Damage_Percent_Bonus_While_Affected_By_Power#Barbarian_Proc_Berserk"), 0.2, "harm in a rage")
+	_near(numbers.value("Werebear_Armor_Percent"), 0.15, "a werebear's armour")
 	_say(HeroNumbers.written(0.1234, 1, true) == "12,3%" and HeroNumbers.written(1234567, 0, false, true) == "1\u00a0234\u00a0567" and HeroNumbers.written(1.5, 2, false) == "1,50" and HeroNumbers.written(-0.0001, 1, true) == "0,0%",
 		"written: %s" % [[HeroNumbers.written(0.1234, 1, true), HeroNumbers.written(1234567, 0, false, true), HeroNumbers.written(1.5, 2, false), HeroNumbers.written(-0.0001, 1, true)]])
 	for g in numbers.groups():
@@ -182,5 +193,34 @@ func _window(s, items, inv) -> void:
 	win._fill()
 	var left: int = win._list.get_children().filter(func(c): return c.find_child("stackpanel", true, false).visible).size()
 	_say(left == win._list.get_child_count() - 1 and all > 0, "a group folds")
+	# the other tab: the materials he has, by the kinds of the game's table
+	inv.add_currency(14, 1200)                                  # iron by its currency
+	inv.add_currency(442084, 34)                                # and by its item
+	inv.add_currency(38, 7)
+	for i in 3:
+		await get_tree().process_frame
+	_say((win._box.find_child("new_icon_materials", true, false) as Control).visible, "the tab tells of new ones")
+	win._box.find_child("Materials_Radio", true, false).pressed.emit()
+	for i in 600:
+		if win._mats.get_child_count() > 0:
+			break
+		await get_tree().process_frame
+	var kinds: Array = win._mats.get_children().map(func(c): return (c.find_child("Category_Text", true, false)).get_rect())
+	var mats := []
+	for c in win._mats.get_children():
+		mats.append_array(c.find_child("stackpanel", true, false).get_children().filter(func(r): return r.has_meta("ui_style")))
+	print("  materials: ", load("res://viewer/materials.gd").groups(s, items, inv.currencies), " ", kinds, " ", mats.map(func(r): return r.get_rect()))
+	_say(win._mats.get_child_count() == 2 and mats.size() == 2, "two kinds, a material in each")
+	_say(mats.all(func(r): return r.size.y >= 60 and r.size.x > 200 and r.find_child("Materials_New_Icon", true, false).visible), "their rows have a size, and are new")
+	_say(load("res://viewer/materials.gd").groups(s, items, inv.currencies)[0].rows[0].count == 1234, "picked up ones and given ones are one number")
+	_say(not (win._list.get_parent().get_parent() as Control).visible and win._box.find_child("Mats_Container", true, false).visible, "the statistics made room")
+	mats[0].find_child("Material_Entry_BG", true, false).mouse_entered.emit()
+	for i in 600:
+		if w._tip.visible:
+			break
+		await get_tree().process_frame
+	_say(w._tip.visible and (w._tip_box.get_child(0) as RichTextLabel).get_parsed_text().contains("żelaza"), "a material's tooltip: %s" % (w._tip_box.get_child(0) as RichTextLabel).get_parsed_text())
+	win._box.find_child("Stats_Radio", true, false).pressed.emit()
+	_say((win._list.get_parent().get_parent() as Control).visible and win._new.is_empty(), "and back")
 	w.close()
 	_say(not win.is_open(), "it goes with the panel")

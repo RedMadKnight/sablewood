@@ -2178,7 +2178,7 @@ var _enchant_on := {}
 # nLeft 115). The work is paid by MaterialsSection_Template's MaterialCostButton in the foot.
 # OURS: every aspect that fits is in the codex (the unlocked ones are the server's). They stand in the window's
 # sections by their affix's eCategory (codex_sections.gd): a click on a section's head (Section_Header of
-# Template_HalfScreen_CollapsibleContentList) folds it. The filters and the search are NOT DRAWN. The button is red as it stands: its own style
+# Template_HalfScreen_CollapsibleContentList) folds it. Over them the field for a text and the keywords (ui_codex_filter.gd). The button is red as it stands: its own style
 # names BtnMedium_Selected for the normal state (Medium_Button gives the others).
 const COP_V2 := 1805285                       # the UI record CodexOfPower_V2
 var _codex_button: Button = null
@@ -2188,6 +2188,8 @@ var _codex_uid := -1
 var _codex_affix := 0                         # the aspect chosen for the thing in the slot
 var _codex_veil: Control = null
 var _codex_entries: Array = []                # the open window's rows (Buttons)
+const CodexFilter = preload("res://viewer/ui_codex_filter.gd")
+var _codex_filter: CodexFilter = null
 var _pay_button: Button = null
 var _pay_line: Label = null
 
@@ -2709,10 +2711,29 @@ func _codex_head(one: Dictionary, rows: Array, w: float) -> Button:
 		at -= side.x
 		S._picture(b, S._img(pf, "hImageFrame"), Rect2(Vector2(at, (tall - side.y) * 0.5), side)).name = one.pictures[i]
 		at -= gap
-	b.toggled.connect(func(on):
-		for r in rows:
-			r.visible = on)
+	b.toggled.connect(func(_on): _codex_sift())
+	b.set_meta("rows", rows)
 	return b
+
+
+# Which rows are seen: those of the open sections that the filters let through; a section none of whose are goes too.
+func _codex_sift() -> void:
+	if _codex_veil == null or not is_instance_valid(_codex_veil):
+		return
+	var through := func(r) -> bool: return _codex_filter == null or _codex_filter.passes(r.get_meta("says", ""), r.get_meta("tags", []))
+	var headed := {}
+	for b in _codex_veil.find_children("Section_*", "Button", true, false):
+		var left := 0
+		for r in b.get_meta("rows", []):
+			var on: bool = through.call(r)
+			left += int(on)
+			r.visible = on and b.button_pressed
+			headed[r] = true
+		b.visible = left > 0
+		b.find_child("Progress_Text", true, false).text = GameText.plain(String(storage.text(CodexSections.LIST, "HalfScreenProgressText")), {"values": {"s1": str(left)}})
+	for r in _codex_entries:
+		if not headed.has(r):
+			r.visible = through.call(r)
 
 
 func _codex_close() -> void:
@@ -2720,6 +2741,7 @@ func _codex_close() -> void:
 		_codex_veil.get_parent().remove_child(_codex_veil)
 		_codex_veil.queue_free()
 	_codex_veil = null
+	_codex_filter = null
 	_codex_entries = []
 
 
@@ -2782,6 +2804,24 @@ func _codex_open() -> void:
 	head.position = Vector2(side, 0)
 	head.size = Vector2(w - 2.0 * side, over)
 	box.add_child(head)
+	var choices: Array = vendors.imprint_choices(_imprint_on)
+	if Rules.flag("vendors.codex_my_class", true):
+		# (the whole codex has the button "my class only"; this window has none: HYPOTHESIS, it lists the hero's class alone)
+		var place := int(items.class_index(inventory.class_sno))
+		choices = choices.filter(func(a): return CodexFilter.of_class(items._aspect_affixes.get(int(a.affix), {}), place))
+	if Rules.flag("vendors.codex_filters", true) and not choices.is_empty():
+		_codex_filter = CodexFilter.new()
+		var there := []
+		for a in choices:
+			for t in CodexFilter.of(storage, items._aspect_affixes.get(int(a.affix), {})):
+				if not there.has(t):
+					there.append(t)
+		var strip: Control = _codex_filter.make(S, storage, w - 2.0 * side, there, h - over - under - 68.0)
+		strip.position = Vector2(side, over)
+		over += strip.size.y + S._num(S._s(COP_V2, "ContentStack"), "nStackSpacing", 6.0)
+		strip.z_index = 1
+		box.add_child(strip)
+		_codex_filter.changed.connect(_codex_sift)
 	var sc := ScrollContainer.new()
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sc.position = Vector2(side, over)
@@ -2829,7 +2869,6 @@ func _codex_open() -> void:
 	var vfont := dlg.font(int(S._num(vf, "snoFont", FONT)))
 	var vsize := int(S._num(vf, "dwFontSize", 18))
 	var colors: Dictionary = GameText.font_colors(storage)
-	var choices: Array = vendors.imprint_choices(_imprint_on)
 	var heads := {}                      # the first aspect of a section -> the section
 	if Rules.flag("vendors.codex_sections", true):
 		var sections := CodexSections.of(storage, choices, func(affix): return items._aspect_affixes.get(affix, {}))
@@ -2905,6 +2944,8 @@ func _codex_open() -> void:
 		e.pressed.connect(_codex_pick.bind(int(a.affix)))
 		stack.add_child(e)
 		_codex_entries.append(e)
+		e.set_meta("says", nl.text + "\n" + GameText.plain(line))
+		e.set_meta("tags", CodexFilter.of(storage, items._aspect_affixes.get(int(a.affix), {})))
 		under_head.append(e)
 	if choices.is_empty():
 		var none: Label = _label(PRICE_SIZE, DIM_COLOR)

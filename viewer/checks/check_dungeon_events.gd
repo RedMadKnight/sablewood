@@ -25,6 +25,7 @@ func _put(names: Array) -> Dictionary:
 func _pass(seconds: float, walks := Vector3.ZERO) -> float:
 	var t := 0.0
 	while t < seconds:
+		c._calm = 0.0      # (the events alone work: nobody else keeps him in a fight)
 		ev.tick(DT)
 		c.traits.fly(c, DT)
 		States.tick(c.on_hero, DT)

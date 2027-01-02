@@ -69,8 +69,10 @@ func _all() -> void:
 	for i in 5:
 		await get_tree().process_frame
 	var heads: Array = shop._codex_veil.find_children("Section_*", "Button", true, false)
-	var want: Array = Sections.of(st, vendors.imprint_choices(thing), affix)
-	_say(heads.size() == want.size() and shop._codex_entries.size() == vendors.imprint_choices(thing).size(), "%s: %d sections %s, %d rows" % [thing.get("name", ""), heads.size(), str(heads.map(func(h): return [h.find_child("Tab_Name_Text", true, false).text, h.find_child("Progress_Text", true, false).text, h.get_global_rect()])), shop._codex_entries.size()])
+	var mine: Array = vendors.imprint_choices(thing).filter(func(a): return shop.CodexFilter.of_class(affix.call(int(a.affix)), vendors.items.class_index(inv.class_sno)))
+	_say(mine.size() < vendors.imprint_choices(thing).size() and mine.size() > 20, "%d of %d are for his class" % [mine.size(), vendors.imprint_choices(thing).size()])
+	var want: Array = Sections.of(st, mine, affix)
+	_say(heads.size() == want.size() and shop._codex_entries.size() == mine.size(), "%s: %d sections %s, %d rows" % [thing.get("name", ""), heads.size(), str(heads.map(func(h): return [h.find_child("Tab_Name_Text", true, false).text, h.find_child("Progress_Text", true, false).text, h.get_global_rect()])), shop._codex_entries.size()])
 	_say(heads.all(func(h): return h.get_children().all(func(c): return h.get_global_rect().grow(1.0).encloses(c.get_global_rect()))), "a head's words and pictures are on its plate")
 	_say(heads.all(func(h): return h.get_children().all(func(c): return h.get_children().all(func(o): return o == c or not o.get_global_rect().grow(-1.0).intersects(c.get_global_rect())))), "none over another: %s" % str(heads.map(func(h): return h.get_children().map(func(c): return [c.name, int(c.position.x), int(c.size.x)]))))
 	var first: int = want[0].aspects.size()
@@ -78,5 +80,29 @@ func _all() -> void:
 	for i in 3:
 		await get_tree().process_frame
 	_say(shop._codex_entries.slice(0, first).all(func(r): return not r.visible) and shop._codex_entries[first].visible and absf(heads[1].position.y - heads[0].position.y) < 70.0, "a click folds a section")
+	heads[0].button_pressed = true
+	# the filters: a text, the keywords
+	var f = shop._codex_filter
+	var seen := func() -> Array: return shop._codex_entries.filter(func(r): return r.visible)
+	var whole: int = seen.call().size()
+	_say(whole == shop._codex_entries.size() and f.words.size() > 5, "%d keywords: %s" % [f.words.size(), ", ".join(f.words.map(func(o): return o.button.text))])
+	_say(f.list.get_children().all(func(c): return f.list.get_global_rect().grow(1.0).encloses(c.get_global_rect())) and shop._codex_veil.get_global_rect().encloses(f.list.get_global_rect()), "they stand in their box: %s, the field %s, their button %s" % [f.list.get_rect(), f.edit.get_rect(), f.button.get_rect()])
+	_say(not f.edit.get_rect().intersects(f.button.get_rect()) and f.edit.size.x > 200.0, "the field and the button beside each other")
+	_say(f.words.all(func(o): return shop._codex_entries.any(func(r): return f._tags[o.tag].name in r.get_meta("tags").map(func(t): return f._tags[t].name))), "each word is of some aspect there")
+	f.button.button_pressed = true
+	f.words[0].button.button_pressed = true
+	var by_word: int = seen.call().size()
+	_say(f.list.visible and by_word > 0 and by_word < whole and f._results.text.contains("1"), "%s leaves %d of %d, %s" % [f.words[0].button.text, by_word, whole, f._results.text])
+	f.words[1].button.button_pressed = true
+	_say(seen.call().size() >= by_word, "a second one adds (%d)" % seen.call().size())
+	f.list.find_child("ClearAll", true, false).pressed.emit()
+	_say(seen.call().size() == whole, "all cleared")
+	var name_of := String(shop._codex_entries[first].get_meta("says")).get_slice("\n", 0)
+	f.edit.text_changed.emit(name_of.to_upper())
+	_say(shop._codex_entries[first].visible and seen.call().size() < whole, "\"%s\" finds %d" % [name_of, seen.call().size()])
+	f.edit.text_changed.emit("qqqq")
+	_say(seen.call().is_empty() and heads.all(func(h): return not h.visible), "nothing of that name: no sections")
+	f.edit.text_changed.emit("")
+	_say(seen.call().size() == whole, "and all again")
 	shop._codex_entries[first].pressed.emit()
 	_say(shop._codex_affix == int(want[1].aspects[0].affix), "a row of the next section chooses its aspect")

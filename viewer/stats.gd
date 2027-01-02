@@ -446,7 +446,7 @@ func numbers_of_states() -> Dictionary:
 
 # How long a state of `kind` lasts on a foe, laid by `basic`. HYPOTHESIS: the lines of longer control add up.
 func state_seconds(kind: int, basic: Dictionary, seconds: float) -> float:
-	return seconds * maxf(0.0, 1.0 + _gives("CC_Duration_Bonus_Percent") + _gives("CC_Duration_Bonus_Percent_Per_Type", kind)
+	return seconds * maxf(0.0, 1.0 + DungeonAffixes.more("control")) * maxf(0.0, 1.0 + _gives("CC_Duration_Bonus_Percent") + _gives("CC_Duration_Bonus_Percent_Per_Type", kind)
 		+ _tag_gives("CC_Duration_Bonus_Percent_All_Per_Skill_Tag", basic) + _gives("CC_Duration_Bonus_Percent_Per_Power", int(basic.get("power", 0))))
 
 
@@ -469,7 +469,7 @@ func hit_damage(basic: Dictionary, level: int, roll := 0.5, state := {}) -> floa
 	var v := float(basic.get("variance", 0.0))
 	if v <= 0.0 and not basic.get("own_spread", false):
 		v = damage_variance
-	return float(basic.get("scalar", 1.0)) * float(basic.get("points_times", 1.0)) * weapon_damage(level) * k * (1.0 + v * (2.0 * clampf(roll, 0.0, 1.0) - 1.0)) * damage_factor(basic, level, state) * DungeonAffixes.harm(int(basic.get("damage_type", 0)), bool(basic.get("dot", false))) \
+	return float(basic.get("scalar", 1.0)) * float(basic.get("points_times", 1.0)) * weapon_damage(level) * k * (1.0 + v * (2.0 * clampf(roll, 0.0, 1.0) - 1.0)) * damage_factor(basic, level, state) * DungeonAffixes.harm(int(basic.get("damage_type", 0)), bool(basic.get("dot", false)), state) \
 		* (1.0 + (float(state_numbers.vulnerable) if _is(state, "vulnerable") else 0.0))      # flVulnerableDamageBonus, a factor of its own
 
 

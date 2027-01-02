@@ -147,7 +147,7 @@ var bar_root: Control
 const MAP_METRES := 110.0                      # ours: metres across the minimap's map window
 const OPEN_COLOR := Color(0.89, 0.85, 0.75)     # ours: the open way (the game's picture)
 const CLOSED_COLOR := Color(0.55, 0.50, 0.42)   # ours: rock and cliffs
-const EDGE_COLOR := Color(0.36, 0.31, 0.25)     # ours: the line between them
+const MapGround = preload("res://viewer/map_ground.gd")
 const MMAP_GROUP := 44                          # textures
 
 const TRACKER_HIDDEN := ["emptyTracker_container", "dungeon_stackpanel", "localevent_stackpanel", "nearbyevent_stackpanel",
@@ -172,7 +172,9 @@ var minimap: UiDialog
 var minimap_root: Control
 var map_draw: Control = null
 var quest_entry: Control = null
-var _tiles := []                # [Texture2D, origin (x, y), size m]
+var _map_ground: MapGround = null   # the map's ground under what is marked on it
+var _ground_asked := false
+var _tiles := []                # [Texture2D, origin (x, y), size m, the holder's id, its cells]
 var _mmaps := {}                # scene name -> texture SNO
 # The map shows only what the hero has uncovered: round him, the game's reveal radius
 # (GlobalUIData.flMinimapRevealRadius, the globals' record "ui"). Kept as a cover over the tiles:
@@ -247,6 +249,10 @@ func setup(p_view) -> bool:
 		map_draw.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		map_draw.set_anchors_preset(Control.PRESET_FULL_RECT)
 		map_draw.draw.connect(func(): _map_list.draw_on(map_draw))
+		_map_ground = MapGround.new()
+		_map_ground.setup(_ui_globals(), OPEN_COLOR, CLOSED_COLOR)
+		_map_ground.set_anchors_preset(Control.PRESET_FULL_RECT)
+		map_draw.add_child(_map_ground)
 		host.add_child(map_draw)
 	var t3 := Time.get_ticks_msec()
 	bar = UiDialog.new(Game.storage, ui)
@@ -1379,7 +1385,8 @@ func _first_tiles_read(st, wanted: Array, known: Dictionary) -> Dictionary:
 		if d.is_empty():
 			continue
 		var img := Image.create_from_data(int(d.width), int(d.height), false, Image.FORMAT_RGBA8, d.rgba)
-		made.append([_parchment(img), w[1], w[2], w[3]])
+		img = MapGround.mask(img)
+		made.append([img, w[1], w[2], w[3], MapGround.cells(img, w[2])])
 	return {"maps": maps, "tiles": made, "ms": Time.get_ticks_msec() - from}
 
 
@@ -1392,7 +1399,7 @@ func _first_tiles_taken(got) -> void:
 	for t in got.tiles:
 		if not is_instance_id_valid(int(t[3])):
 			continue   # left behind meanwhile
-		_tiles.append([ImageTexture.create_from_image(t[0]), t[1], t[2], int(t[3])])
+		_tiles.append([ImageTexture.create_from_image(t[0]), t[1], t[2], int(t[3]), t[4]])
 		_grow_fog(Rect2(t[1], t[2]))
 	print("hud: %d minimap tiles (read and painted on the worker in %d ms)" % [(got.tiles as Array).size(), int(got.ms)])
 	if map_draw != null:
@@ -1424,7 +1431,7 @@ func _on_chunks_changed() -> void:
 		_tile_jobs[id] = Pool.add(func():
 			var img := Image.create_from_data(int(m[1]), int(m[2]), false, Image.FORMAT_L8, m[0])
 			img.resize(maxi(1, int(m[1]) / 2), maxi(1, int(m[2]) / 2), Image.INTERPOLATE_BILINEAR)
-			_tile_made.call_deferred(id, _parchment(img), at, m[3]))
+			_tile_made.call_deferred(id, img, at, m[3], MapGround.cells(img, m[3])))
 	if map_draw != null:
 		map_draw.queue_redraw()
 
@@ -1501,13 +1508,13 @@ func _exit_tree() -> void:
 	_tile_jobs = {}
 
 
-func _tile_made(id: int, img: Image, at: Vector2, size: Vector2) -> void:
+func _tile_made(id: int, img: Image, at: Vector2, size: Vector2, cells: Dictionary) -> void:
 	if _tile_jobs.has(id):
 		Pool.take(int(_tile_jobs[id]))   # ended: the pool lets it go
 	_tile_jobs.erase(id)
 	if not is_instance_id_valid(id):
 		return   # left behind meanwhile
-	_tiles.append([ImageTexture.create_from_image(img), at, size, id])
+	_tiles.append([ImageTexture.create_from_image(img), at, size, id, cells])
 	_grow_fog(Rect2(at, size))
 	if map_draw != null:
 		map_draw.queue_redraw()
@@ -1546,20 +1553,6 @@ func _uncover(at: Vector2) -> void:
 				px.a = a
 				_fog.set_pixel(x, y, px)
 	_fog_tex.update(_fog)
-
-
-# The mask coloured: open way, rock, and a darker line where they meet.
-func _parchment(mask: Image) -> Image:
-	var w := mask.get_width()
-	var h := mask.get_height()
-	var out := Image.create(w, h, false, Image.FORMAT_RGBA8)
-	for y in h:
-		for x in w:
-			var v := mask.get_pixel(x, y).r
-			var c := CLOSED_COLOR.lerp(OPEN_COLOR, smoothstep(0.35, 0.65, v))
-			var edge := 1.0 - absf(v - 0.5) * 2.0
-			out.set_pixel(x, y, c.lerp(EDGE_COLOR, clampf(edge * 1.4 - 0.4, 0.0, 1.0)))
-	return out
 
 
 # World (scene space, Z up) to the map window: the hero in the middle, the camera's forward up.
@@ -1606,6 +1599,18 @@ func _is_open_at(p: Vector2) -> bool:
 	return not Rect2i(Vector2i.ZERO, _fog.get_size()).has_point(at) or _fog.get_pixelv(at).a < 0.5
 
 
+# The ground's pictures, once the world he is in is known (it says whether the map has hatches).
+func _ask_ground() -> void:
+	if _ground_asked or save_world <= 0:
+		return
+	_ground_asked = true
+	var world := save_world
+	var g := _ui_globals()
+	_on_worker(func(): return MapGround.read(Game.storage, g, world), func(got):
+		if got is Dictionary and _map_ground != null:
+			_map_ground.take(got))
+
+
 func _draw_map_window() -> void:
 	if view == null or view.hero == null:
 		return
@@ -1614,27 +1619,15 @@ func _draw_map_window() -> void:
 	var hero: Vector3 = view.hero.position
 	var fwd := _camera_forward()
 	var ang := atan2(fwd.x, fwd.y)          # turn so that `fwd` points up
-	_map_list.draw_rect(Rect2(Vector2.ZERO, sz), CLOSED_COLOR)
 	_map_list.draw_set_transform(sz * 0.5, 0.0, Vector2.ONE)
-	for t in _tiles:
-		# a scene's mask: its x across from the scene's origin, its rows along +y (MASK_* below)
-		var o: Vector2 = t[1]
-		var s: Vector2 = t[2]
-		var corners := [Vector2(0, 0), Vector2(s.x, 0), s, Vector2(0, s.y)]
-		var pts := PackedVector2Array()
-		var uvs := PackedVector2Array()
-		for c in corners:
-			var wpt: Vector2 = o + c - Vector2(hero.x, hero.y)
-			pts.append(_screen(wpt, ang, px))
-			uvs.append(_mask_uv(c / s))
-		_map_list.draw_colored_polygon(pts, Color.WHITE, uvs, t[0])
 	if _fog_tex != null:
 		_uncover(Vector2(hero.x, hero.y))
-		var fp := PackedVector2Array()
-		var fu := PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)])
-		for c in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]:
-			fp.append(_screen(_fog_rect.position + c * _fog_rect.size - Vector2(hero.x, hero.y), ang, px))
-		_map_list.draw_colored_polygon(fp, Color.WHITE, fu, _fog_tex)
+	if _map_ground != null:
+		_ask_ground()
+		_map_ground.size = sz
+		var laid := Transform2D(_screen(Vector2(1, 0), ang, px), _screen(Vector2(0, 1), ang, px), Vector2.ZERO)
+		laid.origin = sz * 0.5 - laid * Vector2(hero.x, hero.y)
+		_map_ground.lay(laid, _tiles, _fog_tex, _fog_rect)
 	# where the thing is to be looked for (quest_runner.gd regions: the circles and polygons of the quest's record),
 	# as GlobalUIData.tRegions has it (world_map.gd region_look)
 	var look: Dictionary = preload("res://viewer/world_map.gd").region_look(_ui_globals(), 1 if _quest_kind() == 4 else 2)
@@ -1730,18 +1723,6 @@ func _draw_map_window() -> void:
 func _screen(w: Vector2, ang: float, px: float) -> Vector2:
 	var r := w.rotated(ang)
 	return Vector2(r.x, -r.y) * px
-
-
-# The mask is the scene transposed: its rows run along the scene's +x, its columns along +y (fitted
-# against the places the hero can reach in Sanctuary_Eastern_Continent_N10_E01: 0.40, the next of the
-# eight turns 0.24). Scenes are placed unturned here (the chunk's rotation is not applied).
-const MASK_SWAP := true
-const MASK_FLIP_U := false
-const MASK_FLIP_V := false
-func _mask_uv(c: Vector2) -> Vector2:
-	var u := c.y if MASK_SWAP else c.x
-	var v := c.x if MASK_SWAP else c.y
-	return Vector2(1.0 - u if MASK_FLIP_U else u, 1.0 - v if MASK_FLIP_V else v)
 
 
 # The camera's forward on the ground, in scene space.

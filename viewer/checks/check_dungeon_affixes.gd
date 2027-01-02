@@ -59,6 +59,18 @@ func _ready() -> void:
 	_say(kind.name == "NightmareDungeon" and kind.dungeons.size() == 103, "the sigil opens a %s: %d dungeons, %d affixes" % [kind.name, kind.dungeons.size(), kind.affixes.size()])
 	_say(["1270445", "1270451", "1270459", "1270480", "1270482", "2087753"].all(func(i): return int(d.like.get(i, 0)) == SIGIL) and Affixes.kind_of(d, 1270451) == kind and Affixes.kind_of(d, 2167736).name == "BrimstoneKeep", "the regions' sigils too; keys of the same use: %d" % d.like.size())
 	print("check: the kinds of keys: %s" % str(d.kinds.filter(func(x): return int(x.item) > 0).map(func(x): return [x.name, int(x.item), x.dungeons.size(), x.affixes.size()])))
+	var tributes: Dictionary = d.tributes
+	_say(tributes.size() > 15, "%d tributes are offered" % tributes.size())
+	var ranks := {"2077995": 3, "2125688": 2, "2125047": 4, "2125049": 5}      # (the number in the names of their affixes)
+	var odd := []
+	for i in ranks:
+		var t: Dictionary = tributes.get(i, {"kind": "", "tiers": [], "affixes": []})
+		if t.kind != "X1_Undercity" or t.tiers != [2.0, 3.0] or not (t.affixes as Array).any(func(a): return String(d.affixes[str(int(a))].name).contains("HealthGlobePenalty_%d" % ranks[i])):
+			odd.append(i)
+	_say(odd.is_empty(), "each with its own affixes %s" % str(odd))
+	_say(tributes.values().filter(func(t): return (t.affixes as Array).is_empty()).size() <= 1, "without any: %s" % str(tributes.keys().filter(func(t): return (tributes[t].affixes as Array).is_empty()).map(func(t): return s.sno_info(int(t)).name)))
+	var offered: Dictionary = k.of_key({"sno": 2125049, "seed": 4, "quality": 0})
+	_say(offered.world in [1877410, 1877421, 1877428, 2061553, 2061560, 2086292, 2061529, 2061543, 2086304] and k.holds(offered.condition), "one opens a part of the Undercity: %s" % str(k.lines_of({"sno": 2125049, "seed": 4, "quality": 0}).map(func(l): return l[0])))
 	var seen := {}
 	var worlds := {}
 	var bad := []
@@ -129,6 +141,8 @@ func _ready() -> void:
 	other.from_save(JSON.parse_string(JSON.stringify(k.to_save())))
 	_say(other.active == k.active, "kept with the game")
 	k.enter(-1)
+	while not Game.worker_free():      # (it reads the events of the worlds entered; the list waits for it in a play too)
+		await get_tree().process_frame
 
 	var UiStorage = load("res://viewer/ui_storage.gd") if ResourceLoader.exists("res://viewer/ui_storage.gd") else null
 	var ui = UiStorage.new(s) if UiStorage != null else ClassDB.instantiate("SwUi") if ClassDB.class_exists("SwUi") else null
@@ -161,6 +175,8 @@ func _words() -> void:
 	_say(Affixes.of_text("Monsters take 60% less Burning damage.") == [{"what": "taken", "v": -0.6, "element": 1, "dot": true}], "an element over time")
 	_say(Affixes.of_text("Monsters take 40% less Fire damage")[0].dot == false, "an element")
 	_say(Affixes.of_text("Monsters gain 30% extra life while the moon is full.").is_empty() and Affixes.of_text("").is_empty(), "a sentence not wholly understood gives nothing")
+	_say(Affixes.of_text("Monsters deal an additional 30% of their Physical damage dealt as Burning damage over 3 seconds.") == [{"what": "extra", "v": 0.3, "of": 1, "seconds": 3.0}], "harm of another kind, over time")
+	_say(Affixes.of_text("Monsters take 50% less damage from distant targets.") == [{"what": "taken", "v": -0.5, "near": false}], "less from afar")
 
 
 func _near(a: float, b: float, what: String) -> void:
@@ -220,5 +236,15 @@ func _numbers(s, d: Dictionary, by: Dictionary) -> void:
 				for i in 200:
 					sums[n] += l._draw_gold(50)
 			_say(sums[1] > sums[0], "more gold: %d, %d before" % [sums[1], sums[0]])
+	Affixes.put(d, [by["X1_Undercity_HealthGlobePenalty_5Unique"]])
+	_near(Affixes.more("potions"), -0.75, "fewer healing charges, by the power's own number")
+	Affixes.put(d, [by["BuiltIn_MonsterNoLoot_ExceptTreasureGoblins_And_Bosses"]])
+	_say(not Affixes.gives({"actor": 187941}) and Affixes.gives({"actor": FOE}) and Affixes.gives({"actor": 187941, "loot_sure": true}), "nothing falls but of bosses and goblins")
+	Affixes.put(d, [by["Major_Empowered Elites (Waller)"]])
+	_say(Affixes.traits(2) == [674123] and Affixes.traits(0).is_empty() and Affixes.traits(4).is_empty(), "the elites have the Waller's trait")
+	for side in ["distant", "close"]:
+		var ids: Array = d.affixes.keys().filter(func(i): return d.affixes[i].does.any(func(e): return e.what == "taken" and e.has("near") and bool(e.near) == (side == "close")))
+		Affixes.put(d, [int(ids[0])])
+		_say(Affixes.harm(0, false, {"near": side == "close"}) < 1.0 and Affixes.harm(0, false, {"near": side != "close"}) == 1.0 and Affixes.harm(0) == 1.0, "less from %s ones" % side)
 	Affixes.put(d, [])
 	Affixes.rank_of = Callable()

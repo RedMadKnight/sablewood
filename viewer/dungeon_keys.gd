@@ -16,6 +16,8 @@ signal entered(ids: Array)         # the affixes in force from now on; []: none
 const Affixes = preload("res://viewer/dungeon_affixes.gd")
 const Rules = preload("res://viewer/rules.gd")
 const Events = preload("res://viewer/dungeon_events.gd")
+const Things = preload("res://viewer/dungeon_things.gd")
+const States = preload("res://viewer/states.gd")
 const SaveGame = preload("res://viewer/save_game.gd")
 const UiSound = preload("res://viewer/ui_sound.gd")
 const WORDS := 557627
@@ -32,6 +34,11 @@ var _met := {}                     # a condition -> whether it holds
 var _world := -2
 var _fight = null
 var events := Events.new()         # what the affixes in force bring about
+var things := Things.new()         # what they put there
+var _of_key := false               # the dungeon he is in is the one the key opened
+var _had := {}                     # what was slain and found there, from a save or an earlier visit
+var _kind := 0                     # the element of the blow that lands on him
+var _blows := 0
 
 
 func setup(p_play) -> void:
@@ -58,6 +65,9 @@ static func read(st) -> Dictionary:
 		var one := Affixes.shown(st, d, [int(id)])
 		if not one.is_empty():
 			said[int(id)] = one[0]
+	for t in (d.get("tributes", {}) as Dictionary).values():
+		if int(t.condition) > 0 and not met.has(int(t.condition)):
+			met[int(t.condition)] = bool(st.condition_holds(int(t.condition)))
 	var worlds := {}
 	for k in d.kinds:
 		if int(k.item) > 0:
@@ -95,9 +105,11 @@ func of_key(instance: Dictionary) -> Dictionary:
 
 func use(instance: Dictionary) -> void:
 	var run := of_key(instance)
-	if run.is_empty():
+	if run.is_empty() or int(run.get("condition", -1)) > 0 and not holds(int(run.condition)):      # ("only on the Torment difficulties")
 		return
 	active = run
+	_had = {}
+	_of_key = false
 	_world = -2
 	print("dungeon affixes: a key opens world %d (%s), tier %d, affixes %s; not carried out: %s" % [int(run.world), name_of(int(run.world)), int(run.tier),
 		str(names(run.affixes)), str(names(Affixes.untold(data, run.affixes)))])
@@ -154,11 +166,14 @@ func _process(dt: float) -> void:
 		if c != null:
 			Affixes.rank_of = c.stats.rank_by_record
 			c.hero_hurt.connect(steal)
+			c.told.connect(_told)
+			c.hero_hurt.connect(extra)
 		events.take(c)
 	if c != null and not Affixes.now.is_empty():
 		heal(c, dt)
 	if c != null:
 		events.tick(dt)
+	things.tick(play)
 
 
 ## The affixes of this world, its own and those of the key that opened it, hold from now on.
@@ -168,6 +183,13 @@ func enter(world: int) -> void:
 		for id in active.affixes:
 			if not int(id) in ids:
 				ids.append(int(id))
+	var opened_one: bool = int(active.get("world", -1)) == world
+	if things.list.size() > 0 and _of_key:
+		_had = things.to_save()
+	_of_key = opened_one
+	if play != null:
+		var chunks: Array = (play.tiles as Dictionary).get("chunks", []) if play.get("tiles") is Dictionary else []
+		things.put(self, Game.storage, data, ids, chunks, hash([world, int(active.get("tier", 0)), ids, str(active.get("affixes", []))]), _had if opened_one else {})
 	if ids == here:
 		return
 	here = ids
@@ -198,8 +220,29 @@ func steal(damage: float, a) -> void:
 		a.life = minf(float(a.life_max), float(a.life) + damage * Affixes.more("steal", Affixes.rank(a)))
 
 
+func _told(event: String, use: Dictionary, _a: Dictionary) -> void:
+	if event == "hurt":      # (told just before hero_hurt)
+		_kind = int(use.get("damage_type", 0))
+
+
+## "Monsters deal an additional x% of their Physical damage dealt as Fire damage", or as Burning damage over some seconds. HYPOTHESIS: of what
+## reached the hero, with his resistance to the other kind in place of his armour; as a harm over time of its own for each blow.
+func extra(damage: float, a) -> void:
+	if not (a is Dictionary) or not Affixes.now.has("extra") or _kind != 0 or damage <= 0.0 or _fight == null or float(_fight.hero.life) <= 0.0:
+		return
+	var level: int = _fight.Stats.monster_level(int(_fight.hero.level) if "level" in _fight.hero else 1)
+	var state: Dictionary = _fight.state_with(a)
+	var plain: float = maxf(0.001, _fight.stats.let_through(level, 0, state))
+	for e in Affixes.now.extra:
+		var v: float = damage * float(e.v) * float(_fight.stats.let_through(level, int(e.of), state)) / plain
+		var seconds := maxf(0.01, float(e.seconds))      # (at once: it falls in the next frame)
+		_blows += 1
+		States.burn(_fight.on_hero, "affix%d" % _blows, v / seconds, seconds, int(e.of), 1)
+
+
 func _exit_tree() -> void:
 	events.clear()
+	things.clear()
 	Affixes.put({}, [])
 	Affixes.rank_of = Callable()
 
@@ -207,11 +250,13 @@ func _exit_tree() -> void:
 # ---- the save ----
 
 func to_save() -> Dictionary:
-	return active.duplicate(true)
+	return active.merged({"things": things.to_save() if _of_key and not things.list.is_empty() else _had}).duplicate(true)
 
 
 func from_save(d: Dictionary) -> void:
 	active = {}
+	_had = d.get("things", {}) if d.get("things") is Dictionary else {}
+	_of_key = false
 	if d.get("affixes") is Array and int(d.get("world", -1)) > 0:
 		active = {"kind": String(d.get("kind", "")), "world": int(d.world), "tier": int(d.get("tier", 0)), "affixes": (d.affixes as Array).map(func(i): return int(i))}
 	_world = -2
