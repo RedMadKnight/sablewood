@@ -15,6 +15,7 @@
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
+const HeroStates = preload("res://viewer/hero_states.gd")
 const Reach = preload("res://viewer/reach.gd")
 const States = preload("res://viewer/states.gd")
 const SkillCalls = preload("res://viewer/skill_calls.gd")
@@ -221,13 +222,17 @@ func used(c, use: Dictionary) -> void:
 ## His blow has struck: those it leaves behind begin there.
 func struck(c, a: Dictionary, use: Dictionary) -> void:
 	for z in use.get("zones", []):
-		if not z.alone and not out.any(func(w): return is_same(w.z, z) and w.began > Time.get_ticks_msec() - 300):      # (one a use)
+		if not z.alone and not out.any(func(w): return is_same(w.of, z) and w.began > Time.get_ticks_msec() - 300):      # (one a use)
 			_begin(c, use, z, 0.0, a)
 
 
 func _begin(_c, use: Dictionary, z: Dictionary, after: float, a: Dictionary) -> void:
 	if Rules.flag("fight.zones", true):
-		out.append({"use": use, "z": z, "wait": after, "foe": a, "node": null, "on": {}, "at": Vector3.INF, "left": float(z.seconds), "next": 0.0, "armed": INF, "began": Time.get_ticks_msec()})
+		var of := z
+		var longer := float(use.get("longer", 1.0))
+		if longer != 1.0:      # (stats.gd lasts_longer; HYPOTHESIS: what it deals "over n seconds" goes on at the same rate)
+			z = z.merged({"seconds": float(z.seconds) * longer, "over": float(z.seconds)}, true)
+		out.append({"use": use, "of": of, "z": z, "wait": after, "foe": a, "node": null, "on": {}, "at": Vector3.INF, "left": float(z.seconds), "next": 0.0, "armed": INF, "began": Time.get_ticks_msec()})
 
 
 func _place(c, w: Dictionary) -> void:
@@ -253,7 +258,7 @@ func _place(c, w: Dictionary) -> void:
 		w["sides"] = {}
 		_wall_up(c, w)
 	if float(w.z.arms) > 0.0:
-		w.armed = float(w.z.arms)
+		w.armed = maxf(0.0, float(w.z.arms) - (c.stats._gives("Trap_Arm_Time_Reduction_Seconds") if HeroStates.has_tag(w.use, HeroStates.TRAP) else 0.0))
 	print("combat: %s has a place of %.1f m at %s for %.1f s" % [String(w.use.get("name", "")), w.z.radius, (w.at as Vector3).snapped(Vector3.ONE * 0.1), float(w.z.seconds)])
 
 
@@ -379,13 +384,22 @@ func _beat(c, w: Dictionary, every: float) -> void:
 			return
 		at = (them[c.rng.randi() % them.size()].node as Node3D).position
 	for a in _in(c, at, z.radius):
+		HeroStates.holds(c, a, w.use, maxf(every, _longest(z)) + 0.1)
 		for b in z.blows:
-			c.lands(a, w.use, b, w.at, (every / maxf(every, float(z.seconds))) if z.whole else 1.0)
+			c.lands(a, w.use, b, w.at, (every / maxf(every, float(z.get("over", z.seconds)))) if z.whole else 1.0)
 		for l in z.dots:
 			if not a.get("dead", false):
 				c.lands(a, w.use, {"scalar": l.scalar, "class_scalar": l.class_scalar, "damage_type": l.damage_type, "dot": true, "points_times": float(w.use.get("stack_times", 1.0))}, w.at, every)
 		if not a.get("dead", false) and not (z.lays as Array).is_empty():
-			c._lay_on(a, (w.use as Dictionary).merged({"lays": (z.lays as Array).map(func(l): return l.merged({"v": float(l.get("v", 0.0)) * every / maxf(every, float(z.seconds))}, true) if l.get("cc", -1) == States.CHILL else l)}, true), int(c.hero.level), c.state_with(a))
+			c._lay_on(a, (w.use as Dictionary).merged({"lays": (z.lays as Array).map(func(l): return l.merged({"v": float(l.get("v", 0.0)) * every / maxf(every, float(z.get("over", z.seconds)))}, true) if l.get("cc", -1) == States.CHILL else l)}, true), int(c.hero.level), c.state_with(a))
+
+
+# How long what it lays on one lasts.
+static func _longest(z: Dictionary) -> float:
+	var s := 0.0
+	for l in z.lays:
+		s = maxf(s, float(l.get("seconds", 0.0)))
+	return s
 
 
 func _lay(c, w: Dictionary) -> void:
@@ -395,6 +409,7 @@ func _lay(c, w: Dictionary) -> void:
 	for a in there:
 		c.struck(a)
 		c.react(a)
+		HeroStates.holds(c, a, w.use, maxf(float(z.seconds), _longest(z)))
 		c._lay_on(a, (w.use as Dictionary).merged({"lays": z.lays}, true), int(c.hero.level), c.state_with(a))
 		if float(z.weak_for) > 0.0:
 			var numbers: Dictionary = c.stats.numbers_of_states()

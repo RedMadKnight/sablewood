@@ -267,6 +267,7 @@ func used(c, use: Dictionary) -> void:
 		use["stack_times"] = times
 	var h: Dictionary = use.get("heap", {})
 	if not h.is_empty():
+		h = h.merged({"lasts": float(h.lasts) * float(use.get("longer", 1.0))}, true)
 		var id := "own:%d" % int(use.power)
 		heaps.erase(id)
 		if (h.on as Array).is_empty():
@@ -276,7 +277,7 @@ func used(c, use: Dictionary) -> void:
 	for g in use.get("gives_stacks", []):
 		if g.at == "second" and not g.passive and float(use.get("lasting", 0.0)) > 0.0:
 			_beats = _beats.filter(func(b): return not is_same(b.give, g))
-			_beats.append({"left": float(use.lasting), "wait": float(g.every), "give": g, "use": use})
+			_beats.append({"left": float(use.lasting) * float(use.get("longer", 1.0)), "wait": float(g.every), "give": g, "use": use})
 
 
 ## An event of the fight (combat.gd _tell).

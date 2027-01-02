@@ -4,6 +4,7 @@
 # NOT CHECKED here: how they look, the names under the life's bar, that the scene loads their clip.
 extends "res://viewer/checks/check_zones.gd"
 
+const Ranks = preload("res://viewer/ranks.gd")
 const Traits = preload("res://viewer/monster_traits.gd")
 var all := {}
 
@@ -90,10 +91,10 @@ func _checks(_ids: Dictionary, args: PackedStringArray) -> void:
 	rng.seed = 3
 	var none := func(_t): return false
 	Rules.for_now("fight.difficulty_tier", 1)
-	var sizes := [1, 2, 3].map(func(r): return Traits.roll(r, 60, {}, {}, none, rng).size())
+	var sizes := [Ranks.CHAMPION, Ranks.ELITE, Ranks.SUPER_ELITE].map(func(r): return Traits.roll(r, 60, {}, {}, none, rng).size())
 	_say(sizes == [1, 2, 1], "tier 1: champion, elite, super elite have %s" % [sizes])
 	Rules.for_now("fight.difficulty_tier", 50)
-	sizes = [1, 2, 3].map(func(r): return Traits.roll(r, 60, {}, {}, none, rng).size())
+	sizes = [Ranks.CHAMPION, Ranks.ELITE, Ranks.SUPER_ELITE].map(func(r): return Traits.roll(r, 60, {}, {}, none, rng).size())
 	_say(sizes == [3, 4, 4], "tier 50: %s" % [sizes])
 	var fits := true
 	for i in 300:

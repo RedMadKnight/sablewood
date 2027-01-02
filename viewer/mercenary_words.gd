@@ -17,7 +17,7 @@
 #   him every so many seconds); in "iconic": knock (those near are thrown back), next.free (the hero's next skills cost nothing); "at" explodes
 #   {of, chance, potions}, lucky {of, chance, lays}: a lucky hit of the hero on a foe that one holds. A skill's "pull": it draws those it struck.
 #   A "foe" rule of "lucky": the hero's chance of a lucky hit on those ("15%[x]": it multiplies).
-# NOT COUNTED, left in "left": resistance to impairing.
+# "reduce enemies' Impairment Resistance by n% for m seconds" goes to what is laid on the foe: {"impair", "seconds"} (hero_states.gd longer).
 extends RefCounted
 const GameText = preload("res://viewer/game_text.gd")
 const States = preload("res://viewer/states.gd")
@@ -524,8 +524,10 @@ static func talent(stats, p: Dictionary, desc: String, names: Dictionary, iconic
 				r["farther"] = _num(s, "travel " + N + "%") / 100.0
 			if _has(s, "pulls in enemies every " + N + " second"):
 				r["pull_every"] = _num(s, "enemies every " + N)
-			if _has(s, "impairment resistance"):
-				left.append(_re("(?i)reduce.* impairment resistance by [\\d.]+%").search(s).get_string() if _has(s, "reduce.* impairment resistance by " + N + "%") else "Impairment Resistance")
+			if _has(s, "reduce.* impairment resistance by " + N + "% for " + N + " second"):
+				r["lays"] = (r.lays as Array) + [{"impair": _num(s, "impairment resistance by " + N + "%") / 100.0, "seconds": _num(s, "impairment resistance by [\\d.]+% for " + N)}]
+			elif _has(s, "impairment resistance"):
+				left.append("Impairment Resistance")
 			for m in _re("<(D)(-?\\d+)>").search_all(s):
 				var d := _share(stats, p, m, s)
 				if not d.is_empty():

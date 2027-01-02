@@ -166,9 +166,10 @@ The check is `viewer/checks/check_skill_gains.gd` (`list` prints each skill's li
 - How many, for how long, how many at most and how often is in the description: "Summon [SF_53] Ancients ... for {SF_0} seconds", "up to a maximum of {SF_3} mages", "every 2 seconds". The numbers are the record's formulas, `{buffduration:X}` the buff's `tDuration`. `flSummonLifetime` and `nSummonMaxConcurrent` of these actors say nothing. 21 skills call somebody.
 - A paragraph that begins with "Passive" is a companion who is there while the skill is on the bar; the others come when it is used, and the oldest leaves when there are too many. Then the use strikes nobody by itself.
 - He strikes with the powers his AI names, by their clips, reach and hit frames; the damage is the payload the description names (`{payload:X}` is `arPayloads[].dwID`), with the hero's weapon and bonuses. "Active: Command ..." hands the hero's blow over to those he has; "mimics your actions" repeats his blow for the part told.
-- HYPOTHESIS: several actors under one skill are its shapes (the golem's three), but where the text calls as many as there are (the Ancients); `_UpgradeX` in the name is the shape of that upgrade; where a text names several payloads, a blow takes the one nearest to its own share; one who cannot walk (the hydra) comes out before the foe. They take no harm from foes.
+- HYPOTHESIS: several actors under one skill are its shapes (the golem's three), but where the text calls as many as there are (the Ancients); `_UpgradeX` in the name is the shape of that upgrade; where a text names several payloads, a blow takes the one nearest to its own share; one who cannot walk (the hydra) comes out before the foe.
+- Who of them can be hurt: those of a kind (GameBalance `PetTypes` 211780) with `bHasMinionHealthBar`: wolves, skeletons, the golem, the grizzly, some demons; not the hydra, the Ancients, the shadow, the ravens. No record gives them a life. HYPOTHESIS: the part `fight.summon_inherits` of the hero's life, armour and resistances, 0.3, the one number of this kind (`Necromancer_Golem_Passive` SF_8 `0.3*SF_7`, of the resistances), times the lines for it. OURS: a fallen companion of a passive part is back after `fight.summon_down` 10 s; `fight.summon_heals` a second without foes; `fight.summon_hurt` puts it off.
 - OURS: `fight.summon_ring`, `summon_far`, `summon_reach`, `summon_rest`, `summon_unseen_every`, `summon_mimic_after`; `fight.summons` puts it all off. An actor without a model (the ravens, the creeper, the Mastermind) strikes unseen.
-- NOT COUNTED: those a kill or another skill's use calls (`Warlock_SigilOfSummons`, the Vanguard's second), a golem's death and return, the choice of the golem's, the mage's and the warrior's kind (the first is taken).
+- NOT COUNTED: those a kill or another skill's use calls (`Warlock_SigilOfSummons`, the Vanguard's second), the life bar over them, the choice of the golem's, the mage's and the warrior's kind (the first is taken).
 
 The check is `viewer/checks/check_summons.gd` (`list`). Not seen in a window.
 
@@ -210,6 +211,21 @@ The check is `viewer/checks/check_recasts.gd`. Not seen in a window.
 - NOT COUNTED: Shadowform, Volatility, Demonform; the least and the greatest number raised; Dark Shroud's shadows that give Energy instead, or burst; a bonus that wears off with each hit (Lightning Spear); sentences with Lucky Hit, "for each enemy", "3rd attack", a freeze, a block; what an upgrade does to a skill's shape, size or number of missiles, but for what the formulas hold.
 
 The check is `viewer/checks/check_stacks.gd`. Not seen in a window: the pictures over the bar with their numbers.
+
+**What a sentence gives.** `viewer/power_lines.gd` reads the texts of things' powers, paragon nodes, glyphs and the class's own passive powers (the druid's boons): 443 of 3,510 descriptions give lines. The numbers are the record's plain script formulas; nothing in a record names what they are of, the sentence alone does.
+
+- All the time: "Gain [10%] increased Critical Strike Chance and [35%]x increased Lucky Hit Chance", "[25%] Dodge Chance and Movement Speed" (one number of two things), "Extend the duration of Ultimate Skills by [35%]" (`stats.gd` `lasts_longer`, with the attributes `Power_Duration_Bonus_Pct` and `Per_Skill_Tag_Buff_Duration_Bonus_Percent`).
+- While something holds of the hero: Fortified, Berserking, a form, shapeshifted, stacks of a keyword (`stats.gd` `own_now`, kept by `hero_states.gd`); and by the stack, "Each Overpower stack increases your Earth Skill damage by [5%]x".
+- "Lucky Hit: Storm Skills have up to a [20]% chance to ...": restore a resource, shorten a cooldown, give a stack, Berserking, heal, hold a foe or make it vulnerable, or a bonus for some seconds. The chance is the skill's own lucky chance times the sentence's; each power draws for itself.
+- At once after an event: stacks; "each other Companion Skill has a [40]% chance to reset its Cooldown" (HYPOTHESIS: one with charges has them all back).
+- "[40%] increased Cooldown Reduction Rate ... split amongst each equipped Defensive Skill": their cooldowns run faster by that, shared out among those on the bar.
+- A Deadly Strike (`Keyword_DeadlyStrike`): "[100+100*Global_DeadlyStrikeDamage]x% increased damage. Critical Strikes cannot Deadly Strike": drawn for a blow that is no critical one.
+- HYPOTHESIS: "Cast Speed" counts as attack speed for the skills named; Fortified is he whose Fortify is no less than his life; what an ultimate deals over a longer time goes on at the same rate; `sLevel` of a power without ranks is 1.
+- NOT READ: new blasts, missiles and corpses, "stacking", "after n hits", the greatest number of stacks raised, slows by a lucky hit (the texts do not say how much).
+
+The check is `viewer/checks/check_boons.tscn`.
+
+**The hero's forms and Berserking.** `viewer/hero_states.gd`. A druid's skill changes his form by its tag (`Druid_Skill_Default_Shapeshift_Human`, `_Bear`, `_Wolf`); what a form gives is in `Druid_Shapeshifting_Passive` 2405131 (human: cooldowns and resource, wolf: speed, bear: reduction and life), Berserking in `Barbarian_Proc_Berserk` 213812 (5 s, speed 15%, damage 25%x). The lines that ask for a form, for a power he is under, or for a foe held by a trap or a curse count (`damage`, `softens`). After a skill that moves him, a defensive one, an evade or a dodge, the lines "for n seconds after" begin. Rules `fight.forms`, `fight.berserking`, `fight.speed_after`. The check is `viewer/checks/check_hero_states.tscn`. The body of the form is not seen.
 
 ## PW7. Reader
 

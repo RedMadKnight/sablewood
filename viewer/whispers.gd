@@ -668,7 +668,7 @@ func _fill(cache: Array, level: int, seed: int) -> void:
 		rewarded.emit(int(cache[1]), [])
 		return
 	var want: Dictionary = (CACHES.get(cache[0], {}) as Dictionary).duplicate()
-	want["rarity"] = Rules.whole("whispers.cache_rank", 2)
+	want["rarity"] = Rules.whole("whispers.cache_rank", 1)
 	var many := maxi(1, Rules.whole("whispers.cache_items", 4))
 	var of := int(bag.class_sno)
 	Game.run_soon(self, func():

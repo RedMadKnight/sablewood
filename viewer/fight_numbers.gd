@@ -16,6 +16,7 @@ extends Control
 # The program draws them, so the records have no colour of each kind, no time and no way they go: OURS, fight_numbers.* in rules_default.json.
 # The font is the interface's own (SansSerif, 1300), as no record names one: HYPOTHESIS.
 
+const Ranks = preload("res://viewer/ranks.gd")
 const Rules = preload("res://viewer/rules.gd")
 const Globals = preload("res://viewer/globals.gd")
 const GameText = preload("res://viewer/game_text.gd")
@@ -80,7 +81,7 @@ func _dealt(a: Dictionary, amount: float, how: Dictionary) -> void:
 	_put(a, HeroNumbers.written(maxf(1.0, amount), 0, false, true), kind, number_px(amount / maxf(1.0, float(a.get("life_max", 1.0))), _rank(a)))
 
 
-# 1 a champion, 2 an elite, 4 a boss (combat.gd state_with has it so).
+# His rank (ranks.gd).
 func _rank(a: Dictionary) -> int:
 	return int(a.get("rank", _fight.monster(int(a.get("actor", -1))).get("rarity", 0) if a.has("fight") and not Game.busy else 0))
 
@@ -131,7 +132,7 @@ func _word(a: Dictionary, key: String, kind: String) -> void:
 func _put(a: Dictionary, text: String, kind: String, px: float) -> void:
 	if not is_instance_valid(a.get("node")) or not is_visible_in_tree():
 		return
-	var up := top_of(a) + (Globals.num(_storage(), "flFloatingDamageTextEliteOffset", 0.25) if _rank(a) in [1, 2] else 0.0)
+	var up := top_of(a) + (Globals.num(_storage(), "flFloatingDamageTextEliteOffset", 0.25) if Ranks.is_elite(_rank(a)) else 0.0)
 	var most := Rules.whole("fight_numbers.most", 60)
 	while shown.size() >= most:
 		shown.pop_front()

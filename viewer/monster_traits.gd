@@ -37,6 +37,7 @@
 # NOT DONE (form "none", the name and picture alone): going unseen, what comes of loot.
 extends RefCounted
 
+const Ranks = preload("res://viewer/ranks.gd")
 const Rules = preload("res://viewer/rules.gd")
 const Reach = preload("res://viewer/reach.gd")
 const States = preload("res://viewer/states.gd")
@@ -56,9 +57,9 @@ const TAGS_TABLE := 1441616
 const CATEGORIES := 2440465
 const TIERS := 1973217
 const MOST := 6                     # monsterACD: snoMonsterAffixes[6]
-const CHAMPION := 1
-const ELITE := 2
-const SUPER_ELITE := 3
+const CHAMPION := Ranks.CHAMPION
+const ELITE := Ranks.ELITE
+const SUPER_ELITE := Ranks.SUPER_ELITE
 const KEY := "AnimKey_MonsterAffix_Cast"      # the key of the clip in the anim sets; the casts depend on this power
 const SLOT := "attack_trait"
 const CONTROLS := 0x3FFF            # the 14 kinds of dwCCFlags
@@ -389,6 +390,8 @@ static func number(rank: int) -> Array:
 
 ## The traits of one with this rank: the fixed ones, then drawn ones up to its number. `off`: Callable(trait) -> whether it is not given now.
 static func roll(rank: int, level: int, own: Dictionary, spawner: Dictionary, off: Callable, rng: RandomNumberGenerator) -> Array:
+	if rank == Ranks.UNIQUE:      # HYPOTHESIS: the tables have no numbers of a unique elite's own: an elite's
+		rank = ELITE
 	var got := []
 	for f in own.get("fixed", []) + (spawner.get("fixed", []) as Array).map(func(s): return [s, 0]):
 		var t: Dictionary = _all.get(int(f[0]), {})

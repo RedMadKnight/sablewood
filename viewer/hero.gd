@@ -359,6 +359,11 @@ func hurry(seconds: float, of := {}) -> void:
 			_charge(slot, seconds)
 
 
+# How fast the slot's cooldown runs (stats.gd cooldown_rate).
+func _cooling(slot: int) -> float:
+	return combat.stats.cooldown_rate(skills[slot], skills) if combat != null and combat.stats != null and slot < skills.size() and skills[slot] is Dictionary else 1.0
+
+
 # So many seconds towards a slot's next charge.
 func _charge(slot: int, seconds: float) -> void:
 	var c: Array = skill_charges[slot]
@@ -784,6 +789,8 @@ func evade(dir: Vector3) -> bool:
 		evade_spent = 0
 	_haste = float(now.faster)
 	_haste_for = float(now.faster_for)
+	if combat != null and "forms" in combat:
+		combat.forms.evaded(combat, float(now.seconds))
 	if player != null and player.has_animation("evade"):
 		player.play("evade", ClipAnim.blend(player, "evade", 0.08))
 		player.seek(0.0, true)
@@ -1657,9 +1664,9 @@ func _work(dt: float) -> void:
 			skill_waits[sl] = float(skill_next[sl].wait)
 			skill_next.erase(sl)
 	for sl in skill_waits:
-		skill_waits[sl] = maxf(0.0, float(skill_waits[sl]) - dt)
+		skill_waits[sl] = maxf(0.0, float(skill_waits[sl]) - dt * _cooling(sl))
 	for sl in skill_charges.keys():
-		_charge(sl, dt)
+		_charge(sl, dt * _cooling(sl))
 		if skill_charges.has(sl) and int(skill_charges[sl][0]) <= 0:
 			skill_waits[sl] = maxf(float(skill_waits.get(sl, 0.0)), float(skill_charges[sl][1]))      # what the bar shows
 	if resource_metre > 0.0 and _walked_from.is_finite():

@@ -770,6 +770,7 @@ func _powers_count(c: Combat, st, classes: Array) -> void:
 				else:
 					state[one] = true
 			st.met = l.get("weapons", [])
+			st.own_now = {"stack:" + String(l.per_stack): 1} if l.has("per_stack") else {}
 			var got: Array = st._told_gives(l.what, blow, state, t)
 			if got == [0.0, 1.0]:
 				wrong.append("%d: %s gives nothing where it fits" % [id, l.what])
@@ -793,6 +794,7 @@ func _powers_count(c: Combat, st, classes: Array) -> void:
 				wrong.append("%d: %s gives where it does not fit" % [id, l.what])
 	_say(wrong.is_empty(), "each of the %d lines gives where it fits and not elsewhere: %s %s" % [lines, by, wrong.slice(0, 6)])
 	st.met = []
+	st.own_now = {}
 	# the sums themselves, by lines of our own
 	var use := {"power": 77, "damage_type": 1, "scalar": 1.0, "rank": 1, "tags": [5], "speed_from": {"tAttackSpeed": "Attacks_Per_Second_Total", "ptScriptFormulas": []}}
 	st.wear([_thing([["Damage_Percent_All_From_Skills", 0.5], ["Crit_Percent_Bonus", 0.1], ["Damage_Reduction", 0.2]])])
@@ -868,7 +870,7 @@ func _powers_last(c: Combat, st, arena: Arena, hero: Hero, use: Dictionary, mons
 						state.near = false
 				ev.happened(st, "none", blow, state, foe)
 				var before: int = st.running.size() + ev.felt(foe).size()
-				ev.happened(st, e.event, blow, state, foe)
+				ev.happened(st, e.event, blow, state, foe, 1e6)      # (a lucky hit for certain)
 				if l.get("now", false) and not at_once.has(l.what):
 					wrong.append("%d: %s gives nothing at once" % [id, e.event])
 				if l.get("now", false):
@@ -1129,6 +1131,7 @@ class Ground extends Node:      # a hero's surroundings with nobody in reach
 # What skills cost and give, their waits and charges, the lines and powers for these, and the runes' words, with the
 # real hero script. The numbers asked for are taken from the records' own lines, or are lines of our own.
 func _resource_count(c: Combat, st, arena: Arena, hero: Hero, classes: Array, monster_actor: int, clips: Array) -> void:
+	Rules.for_now("fight.forms", false)      # (a druid's human form hastens both: check_hero_states.gd)
 	const Lines = preload("res://viewer/power_lines.gd")
 	st.wear([])
 	st.hold({})

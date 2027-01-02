@@ -1,6 +1,6 @@
 # What a class has of its own beside its skills (PlayerClassDefinition.t<Class>Data): which of its passive powers the hero has, by the
 # record's levels. Their numbers come out of their texts as those of legendary powers do (power_lines.gd), so only powers whose text it
-# can read count: 6 of the druid's 16 boons and 4 of the barbarian's 7 tenth ranks.
+# can read count: all 16 of the druid's boons and 4 of the barbarian's 7 tenth ranks.
 #   tDruidData {dwUnlockLevel 15, tPassiveData.arPowers[] {snoPassivePower, tUnlockCondition .. {snoReputation, nValue 1 to 4}}}: the boons of the
 #       four spirits, those of one spirit together;
 #   tBarbData {dwUnlockLevel 5, arWeaponExpertiseData[] {snoItemType, snoAdditionalItemType, snoPassivePower, arRankRewards[] {nRequiredRank,

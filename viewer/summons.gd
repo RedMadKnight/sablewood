@@ -2,7 +2,10 @@
 # From the game: who, how many, for how long and how many at most (stats.gd _calls_of); their body, clips and paces (the actor, combat.gd
 #   monster and gaits); with what they strike: the powers their AI names; the share of the hero's weapon damage: the payload the skill's text names.
 # HYPOTHESIS: one of several payloads belongs to the blow whose own share is nearest to it; the blow counts as the hero's own (his damage,
-#   his critical chance), but gives him no resource; nothing a foe does takes life from them (as those who go with him in a quest).
+#   his critical chance), but gives him no resource; those over whom the game shows a bar of life can be hurt (PetTypes.bHasMinionHealthBar: wolves,
+#   skeletons, golems; not the hydra, the ancients, the shadow clone), no foe goes for the others.
+# Their life, armour and thorns: hero_effects.gd (pet_...). OURS: how long one of a "Passive" skill who fell stays away, that life comes back without a foe near.
+# NOT DONE: the bar over them.
 # OURS, each a rule (fight.summon_...): where they come out, how near they keep, the rest between two blows, how often one without a body strikes.
 # An actor without a model (the ravens, the vine creeper: an Emitter) strikes without being seen.
 extends RefCounted
@@ -66,7 +69,7 @@ func used(c, use: Dictionary) -> void:
 
 
 func _begin(c, use: Dictionary, k: Dictionary) -> void:
-	var lot := {"power": int(use.power), "use": use, "call": k, "passive": k.passive, "left": float(k.seconds) if float(k.seconds) > 0.0 else INF, "pets": [], "grown": 0.0}
+	var lot := {"power": int(use.power), "use": use, "call": k, "passive": k.passive, "left": float(k.seconds) * float(use.get("longer", 1.0)) if float(k.seconds) > 0.0 else INF, "pets": [], "grown": 0.0}
 	lots.append(lot)
 	var n: int = k.count if not (k.passive and float(k.grows) > 0.0) else 1
 	for i in n:
@@ -76,7 +79,7 @@ func _begin(c, use: Dictionary, k: Dictionary) -> void:
 
 func _one_more(lot: Dictionary) -> void:
 	var who: Array = lot.call.actors
-	lot.pets.append({"actor": int(who[lot.pets.size() % who.size()]), "a": null, "state": "wanted", "free": 0.0, "way": 0.0, "lost": 0.0, "foe": {}, "order": {}})
+	lot.pets.append({"actor": int(who[lot.pets.size() % who.size()]), "a": null, "state": "wanted", "hurt": 0.0, "free": 0.0, "way": 0.0, "lost": 0.0, "foe": {}, "order": {}})
 
 
 ## The hero's blow at `a` with a skill that commands those he has: one of them deals it. True: he does not.
@@ -138,6 +141,8 @@ func tick(c, dt: float) -> void:
 	if _wait > 0.0:
 		return
 	_wait = TURN
+	if c.has_signal("ally_struck") and not c.ally_struck.is_connected(_pet_struck):
+		c.ally_struck.connect(_pet_struck.bind(weakref(c)))
 	_his_own(c)
 	var foes := _foes(c)
 	c.stats.armies.clear()
@@ -153,8 +158,62 @@ func tick(c, dt: float) -> void:
 				_one_more(l)
 		for p in l.pets:
 			if p.state == "out":
+				if foes.is_empty() and float(p.hurt) > 0.0:
+					p.hurt = maxf(0.0, float(p.hurt) - Rules.num("fight.summon_heals", 0.05) * TURN)
 				_turn(c, l, p, foes)
+			elif p.state == "down":
+				p.down -= TURN
+				if float(p.down) <= 0.0:
+					p.state = "wanted"
 	_bring(c)
+
+
+# ---- a foe's blow ----------------------------------------------------------------------------------------------------
+# "hurt": the part of his life he has lost (the whole goes with the hero's).
+func _pet_struck(ally: Dictionary, by: Dictionary, whose: WeakRef) -> void:
+	var c = whose.get_ref()
+	if c == null or not is_same(c.summons, self) or c.hero == null:
+		return
+	for l in lots:
+		for p in l.pets:
+			if p.a == null or not is_same(p.a, ally) or p.state != "out":
+				continue
+			var pet: Dictionary = l.use.get("pet", {})
+			var level := int(c.hero.level)
+			var blow: Dictionary = by.get("struck_ally_with", {})
+			var damage: float = c.stats.monster_damage(float(blow.get("scalar", 0.0)), level) * c.stats.blow_share(int(by.get("actor", -1))) * c.MonsterCasts.times(by, "blow") \
+				* HeroEffects.pet_through(c.stats, pet, level, int(blow.get("damage_type", 0))) * c.States.weakened(by)
+			var whole := HeroEffects.pet_life(c.stats, pet, float(c.hero.life_max) if "life_max" in c.hero else 0.0)
+			p.hurt = float(p.hurt) + damage / whole
+			print("combat: %d, whom %s called, takes %.0f, life %.0f of %.0f" % [int(p.actor), String(l.use.get("name", "")), damage, maxf(0.0, 1.0 - float(p.hurt)) * whole, whole])
+			var back := HeroEffects.pet_thorns(c.stats, pet, level)
+			if back > 0.0 and Rules.flag("fight.thorns", true) and not by.get("dead", false) and is_instance_valid(by.get("node")) and c.ambient.harmable(by):
+				c.deals(by, {"damage_type": 0, "name": "thorns", "thorns": true}, back, (p.a.node as Node3D).position, p.a, false)
+			if float(p.hurt) >= 1.0:
+				_pet_falls(c, l, p)
+			return
+
+
+func _pet_falls(c, lot: Dictionary, p: Dictionary) -> void:
+	var a: Dictionary = p.a
+	print("combat: %d, whom %s called, falls" % [int(p.actor), String(lot.use.get("name", ""))])
+	_stop(a)
+	a["held"] = true      # (no foe turns on him)
+	p.merge({"a": null, "hurt": 0.0, "foe": {}, "order": {}}, true)
+	p.erase("next")
+	p.erase("with")
+	if lot.passive and float(lot.call.grows) <= 0.0:
+		p["state"] = "down"
+		p["down"] = Rules.num("fight.summon_down", 10.0)
+	else:      # (who is raised one by one comes again so; the others with the next use)
+		p["state"] = "gone"
+		lot.pets = (lot.pets as Array).filter(func(o): return not is_same(o, p))
+		lot.grown = 0.0
+		if lot.pets.is_empty() and not lot.passive:
+			lots.erase(lot)
+	later(maxf(0.5, _play(c, a, "death")), func():
+		if is_instance_valid(a.get("node")) and is_instance_valid(_ambient):
+			_ambient.take_out(a))
 
 
 # The companions of the skills on his bar whose text says "Passive": they are there while the skill is.
@@ -247,6 +306,8 @@ func _came(placed: Array, whose: WeakRef, lot: Dictionary, them: Array) -> void:
 		a.walk = false
 		Townsfolk.own(a)
 		_arm(c, a)
+		if (lot.use.get("pet", {}) as Dictionary).get("bar", false) and Rules.flag("fight.summon_hurt", true):      # foes may go for him (combat.gd _stands_by)
+			a["ally"] = {"blows": a.blows_he_has, "damage_scalar": 1.0}
 		if a.player != null and (a.player as AnimationPlayer).has_animation("enter"):
 			(a.player as AnimationPlayer).play("enter")
 			p.free = (a.player as AnimationPlayer).get_animation("enter").length

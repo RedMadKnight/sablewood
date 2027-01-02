@@ -11,7 +11,8 @@
 # No field of a power's record names the attribute it changes or its condition: of the 74 nodes' and 140 glyphs'
 # records only the numbers, the lengths and the stacks differ. The rest is the game's code; the description says it.
 # HYPOTHESIS: the description is the rule. A sentence is read whole or not at all; one that asks for a state the
-#   game here has not (vulnerable, stunned, fortified, "for 5 seconds after ...") is left out.
+#   game here has not is left out. What it asks of the hero himself (Fortified, Berserking, his form, his stacks: OWN_STATE)
+#   stats.gd knows by `own_now`, whatever foe is asked about. "Cast Speed" counts as attack speed for the skills named.
 #   "x%" multiplies, "%" and "+%" add; "x%" on a chance to strike critically multiplies the chance.
 # HYPOTHESIS: one power on two things counts once, the greater.
 # The texts are read in English, whatever the player's language: once for a version of the game, kept in
@@ -23,7 +24,7 @@ const GameText = preload("res://viewer/game_text.gd")
 const Paragon = preload("res://viewer/paragon.gd")
 
 const PLAYER_CLASSES := 74
-const REVISION := 20                  # raised when this file reads more
+const REVISION := 22                  # raised when this file reads more
 const LANGUAGE := "enus"
 const POWERS := 29
 const KITS := 39
@@ -46,14 +47,15 @@ const WHEN := {"elites": "elite", "elite enemies": "elite", "injured enemies": "
 	"enemies affected by damage over time": "dot", "enemies affected by your damage over time effects": "dot", "enemies affected by your damage over time effect": "dot",
 	"enemies afflicted with any damage over time effects": "dot"}
 const KIND := {"damage": "damage", "critical strike damage": "crit_damage", "critical strike damage bonus": "crit_damage",
-	"critical strike chance": "crit_chance", "critical hit chance": "crit_chance", "attack speed": "speed",
+	"critical strike chance": "crit_chance", "critical hit chance": "crit_chance", "attack speed": "speed", "cast speed": "speed",
+	"movement speed": "move", "lucky hit chance": "lucky", "deadly strike chance": "deadly", "cooldown reduction rate": "rate",
 	"damage reduction": "reduction", "armor": "armor", "total armor": "armor", "maximum life": "life",
 	"resistance to all elements": "resist", "all resistances": "resist", "all resistance": "resist", "dodge chance": "dodge",
 	"block chance": "block", "all stats": "all_stats", "strength": "strength", "intelligence": "intelligence",
 	"willpower": "willpower", "dexterity": "dexterity"}
 # Damage over time, by the names the game has for each element's ("dot" lines: stats.gd damage_factor).
 const DOTS := {"damage over time": [], "bleeding damage": [0], "burning damage": [1], "poisoning damage": [4], "corrupting damage": [5]}
-const OF_SKILLS := ["damage", "crit_damage", "crit_chance", "speed", "gain", "cost", "cooldown", "wait", "on_kill", "dot"]     # what a line may give to some blows only
+const OF_SKILLS := ["damage", "crit_damage", "crit_chance", "speed", "gain", "cost", "cooldown", "wait", "on_kill", "dot", "lucky", "deadly", "rate", "longer"]     # what a line may give to some blows only
 # The hero's own numbers, whatever he strikes: the attributes they go to, [a flat number, a percentage].
 const PLAIN := {"armor": ["Armor_Bonus", "Armor_Percent"], "life": ["Hitpoints_Max_Bonus", "Hitpoints_Max_Percent_Bonus"],
 	"resist": ["Resistance_All_Bonus", "Resistance_All_Bonus_Percent"], "dodge": ["Dodge_Chance_Bonus", "Dodge_Chance_Bonus"],
@@ -63,12 +65,13 @@ const PLAIN := {"armor": ["Armor_Bonus", "Armor_Percent"], "life": ["Hitpoints_M
 	"most": ["Resource_All_Primary_Max_Bonus", "Resource_Max_Percent_Bonus"], "regen": ["Resource_Regen_Per_Second", "Resource_Regen_All_Primary_Bonus_Percent"]}
 const RESIST_ONE := ["Resistance_Bonus", "Resistance_Bonus_Percent"]     # with an element
 # Numbers the sums have no place for: understood and left out; a sentence of these alone gives nothing.
-const NO_PLACE := "(?:movement speed|dominance (?:regeneration|generation|cost reduction)|potion healing|thorns|life on hit|lucky hit chance)"
+const NO_PLACE := "(?:dominance (?:regeneration|generation|cost reduction)|potion healing|thorns|life on hit)"
 const EVENT := "\\b(?:when|while|if|after|each|every|per|for|to|against|chance|up|consecutive|consumes?|until|from|during|once|first|but|over)\\b"
 
 var tags := {}       # shown name, small letters -> [the tags' hashes]
 var names := {}      # a skill's shown name -> [power SNOs]
 var needs := {}      # an ItemRequirement's name -> its SNO
+var stacks := []     # the keywords that heap up, small letters ("ferocity")
 
 
 # ---- the file ---------------------------------------------------------------------------------
@@ -141,10 +144,11 @@ static func make(storage) -> Dictionary:
 		elif n.begins_with("Power_") or n.begins_with("Affix_"):
 			var id := int((ids[n.left(6)] as Dictionary).get(n.substr(6), 0))
 			if id > 0:
-				lists.append([id, int(e.id), n.begins_with("Power_")])
+				lists.append([id, int(e.id), n.begins_with("Power_"), n.contains("Paragon")])
 	with._read_names(storage, tag_list)
 	if with.tags.is_empty():
 		return {}
+	with.stacks = with._stack_kinds(storage).keys()
 	var globals = JSON.parse_string(storage.record_json(Paragon.GLOBALS))
 	var words: Dictionary = {}
 	if globals is Dictionary:
@@ -167,11 +171,11 @@ static func make(storage) -> Dictionary:
 		for g in got:
 			var whole := true
 			for d in [g] + g.get("on", []):
-				for k in ["f", "seconds", "most", "amount"]:
+				for k in ["f", "seconds", "most", "amount", "chance"]:
 					if not d.has(k):
 						continue
 					if l[2]:
-						var v = Paragon.value_of(String(d[k]), words, r.get("ptScriptFormulas", []))
+						var v = Paragon.value_of(String(d[k]), words if (l[3] as bool) else words.merged({"sLevel": 1.0}), r.get("ptScriptFormulas", []))      # (a power without ranks is of the first)
 						whole = whole and v != null
 						d[k] = v
 					else:
@@ -258,6 +262,11 @@ func read_text(raw: String) -> Array:
 	var out := []
 	var said := sentences(raw, numbers)
 	for i in said.size():
+		if _all("this rate is split amongst each equipped .+ skill\\.?", said[i]) != null:
+			for l in out:
+				if l.what == "rate":
+					l["split"] = true
+			continue
 		var got := read(said[i])
 		if got.is_empty():
 			got = read_timed(said[i])
@@ -268,7 +277,7 @@ func read_text(raw: String) -> Array:
 			if _rx("SF_\\d|Affix_Value_\\d|Static[ _]Value").search(f) == null:
 				kept = []        # an attribute by its name: a plain line, counted already
 				break
-			var shown := written.substr(f.length())
+			var shown := written.substr(f.length()) + ("%" if said[i].contains("<%d>%%" % int(l.n)) else "")
 			l.erase("n")
 			l["f"] = f
 			l["times"] = shown.contains("x")
@@ -278,6 +287,8 @@ func read_text(raw: String) -> Array:
 			if l.has("on"):
 				l["s"] = i
 				l["seconds"] = _written(l.seconds, numbers)
+				if l.has("chance"):
+					l["chance"] = _written(l.chance, numbers)
 				if l.has("most"):
 					l["most_total"] = l.most is int and numbers[l.most].get_slice("|", 1).contains("%")
 					l["most"] = _written(l.most, numbers)
@@ -350,6 +361,24 @@ func _read_whole(s: String) -> Array:
 	var shorter := _shorter_wait(s)
 	if not shorter.is_empty():
 		return [shorter]
+	var each := _all("each (?:stack of )?(\\w+)(?: stack)?(?: you have)? (increases .+)", s)
+	if each == null:
+		each = _all("()(.+) (?:per|for each) (?:stack of )?(\\w+)(?: stack)?(?: you have)?", s)
+	if each != null:
+		var of := each.get_string(1) + (each.get_string(3) if each.get_group_count() > 2 else "")
+		var lines := _read_whole(each.get_string(2)) if stacks.has(of) else []
+		if lines.any(func(l): return PLAIN.has(l.what)):
+			return []
+		for l in lines:
+			l["per_stack"] = of
+		return lines
+	var state := _all("(berserking) (increases .+)", s)
+	if state != null:
+		s = "while berserking, " + state.get_string(2)
+	state = _all("(?:extends?|increases?) the duration of (.+) by <(\\d+)>", s)
+	if state != null:
+		var of := _skills_named(state.get_string(1))
+		return [of.merged({"what": "longer", "n": int(state.get_string(2))})] if not of.is_empty() else []
 	var also := {}
 	var when := []
 	for i in 4:
@@ -370,6 +399,13 @@ func _read_whole(s: String) -> Array:
 			when.append("own_high" if m.get_string("w") == "healthy" else "own_low")
 			s = m.get_string("s")
 			continue
+		m = _all("(?<s>.+?),? while (?<w>[a-z ]+)", s)
+		if m == null:
+			m = _all("while (?<w>[a-z ]+), (?<s>.+)", s)
+		if m != null and _own_state(m.get_string("w")) != "":
+			when.append(_own_state(m.get_string("w")))
+			s = m.get_string("s")
+			continue
 		m = _all("(.+) with (.+ skills)", s)
 		if m != null and m.get_string(1).contains("<"):
 			var by = _whose(m.get_string(2))
@@ -388,6 +424,13 @@ func _read_whole(s: String) -> Array:
 		num = _all("increases? (.+?) by <(\\d+)>", s)
 	if num != null:
 		var k := _kind(_rx("^(?:all )?your ").sub(num.get_string(1), ""))
+		var of := _all("(?:the |your )?(.+) (?:of|with|for) (?:your )?(.+ skills)", num.get_string(1)) if k.is_empty() else null
+		if of != null:
+			k = _kind(of.get_string(1))
+			var whose = _whose(of.get_string(2))
+			if k.is_empty() or whose == null or (whose as Dictionary).is_empty() or not OF_SKILLS.has(k.what):
+				return []
+			k.merge(whose)
 		if k.is_empty():
 			return []
 		k["n"] = int(num.get_string(2))
@@ -409,11 +452,31 @@ func _read_whole(s: String) -> Array:
 		if q == null:
 			return []
 		var k := {"what": "reduction"} if _all("(?:reduced|decreased|less) damage", q.get_string(2)) != null else _kind(q.get_string(2))
-		if k.is_empty():
-			return []
-		k["n"] = int(q.get_string(1))
-		out.append(k)
+		var all := [k]
+		if k.is_empty():      # one number of two things: "<0> dodge chance and movement speed"
+			all = Array(_split(" and ", q.get_string(2))).map(func(w): return _kind(w))
+			if all.size() < 2 or all.any(func(o): return o.is_empty()):
+				return []
+		for o in all:
+			o["n"] = int(q.get_string(1))
+		out.append_array(all)
 	return _finish(out, who, when, also)
+
+
+# A state of the hero by the words after "while": "own_..." of stats.gd `own_now`, or "stack:<keyword>"; "" when not known.
+const OWN_STATE := {"fortified": "own_fortified", "berserking": "own_berserk", "berserk": "own_berserk", "shapeshifted": "own_shapeshifted",
+	"human": "own_form:0", "werebear": "own_form:1", "werewolf": "own_form:2"}      # (hero_states.gd HUMAN, BEAR, WOLF)
+func _own_state(t: String) -> String:
+	t = _rx("^(?:you are |you're |you have |in |shapeshifted into an? )+").sub(t, "")
+	t = _rx(" form$").sub(t, "")
+	if stacks.has(t):
+		return "stack:" + t
+	var out := PackedStringArray()
+	for w in _split(" or (?:an? )?", t):
+		if not OWN_STATE.has(w):
+			return ""
+		out.append(OWN_STATE[w])
+	return "|".join(out)
 
 
 static func _finish(out: Array, who: Dictionary, when: Array, also: Dictionary) -> Array:
@@ -712,6 +775,13 @@ func read_timed(s: String) -> Array:
 	const CAP := ",? (?:and )?(?:stacking |stacks )?(?:up )?to (?:a max(?:imum)? of )?(<\\d+>)(?: (times|stacks))?(?= ?(?:,|$| after| when))"
 	const ONCE := ",? (?:stacking )?once per element$"
 	s = _rx("^(?:additionally|also|in addition),? ").sub(s.lstrip(" .").rstrip(" ."), "")
+	if s.begins_with("lucky hit: "):
+		return _read_lucky(s.trim_prefix("lucky hit: "))
+	var again := _all("(?:after|when|whenever) (.+), each other (.+ skills?) has an? <(\\d+)>%? chance to reset its cooldown", s)
+	if again != null:
+		var on := _events(again.get_string(1))
+		var of := _skills_named(again.get_string(2))
+		return [of.merged({"what": "reset", "n": int(again.get_string(3)), "on": on, "seconds": "0", "now": true})] if not on.is_empty() and not of.is_empty() else []
 	var whole := s
 	var times := _rx(TIME).search_all(s)
 	if times.size() > 1:
@@ -822,9 +892,63 @@ func _shorter_wait(s: String) -> Dictionary:
 	return w
 
 
+# "Lucky Hit: Storm Skills have up to a <0>% chance to <what>": the events "lucky" and "lucky_crit" (a critical blow), by whose blow and on
+# what foe, and "chance"; what it gives at once or for some seconds. hero_effects.gd hit() tells them with the chance of the skill itself.
+func _read_lucky(s: String) -> Array:
+	var m := _all("(?:(.+?) )?(?:(?:has|have) )?(?:up to )?an? <(\\d+)>%? chance to (.+)", s)
+	if m == null:
+		return []
+	var by := m.get_string(1)
+	var t := m.get_string(3)
+	var on := [{"event": "hit"}] if by in ["", "you", "you have", "your damage", "your direct damage"] else _events(by)
+	var foe := _all("(.+?) (?:when hitting|against) (.+)", t)
+	if foe != null and by == "":
+		on = [_foe_event("hit", foe.get_string(2), "")]
+		t = foe.get_string(1)
+	for e in on:
+		if not e.get("event", "") in ["hit", "crit", "cast"]:
+			return []
+		e.event = "lucky_crit" if e.event == "crit" else "lucky"
+	if on.is_empty():
+		return []
+	var out := []
+	var l := _at_once(t)
+	if not l.is_empty():
+		out = [l.merged({"now": true, "seconds": "0"})]
+	else:
+		var timed := _all("(.+) for <(\\d+)> seconds?", t)
+		var got := _effect("you " + timed.get_string(1)) if timed != null and t.begins_with("gain ") else []
+		if got.is_empty() or got[1] or (got[0] as Array).any(func(x): return x.what == "life"):
+			return []
+		out = got[0]
+		for x in out:
+			x["seconds"] = int(timed.get_string(2))
+	for x in out:
+		x["on"] = on.duplicate(true)
+		x["chance"] = int(m.get_string(2))
+	return out
+
+
+# At once besides: "reset" (a chance for each of the other skills named), "stack" (of: the keyword), "berserk" and "lay" (v: seconds; the control
+# "cc" or "vulnerable"), "heal" (a share of his life).
 func _at_once(t: String) -> Dictionary:
 	t = t.lstrip(" ,").rstrip(" ,")
-	var m := _all("(?:you )?(?:gains?|restores?|generates?|regains?) (?:an additional )?<(\\d+)>( of your maximum)?(?: additional)? " + ANY_RESOURCE, t)
+	var own := _all("(?:you )?(?:gains?|grants?)(?: you)? <(\\d+)>(?: additional)? stacks? of (\\w+)", t)
+	if own != null:
+		return {"what": "stack", "of": own.get_string(2), "n": int(own.get_string(1))} if stacks.has(own.get_string(2)) else {}
+	own = _all("(?:you )?(?:gains?|grants?)(?: you)? berserking for <(\\d+)> seconds?", t)
+	if own != null:
+		return {"what": "berserk", "n": int(own.get_string(1))}
+	own = _all("heals?(?: you)? for <(\\d+)> of your maximum life", t)
+	if own != null:
+		return {"what": "heal", "n": int(own.get_string(1))}
+	own = _all("(?:make|apply) (?:them |enemies )?vulnerable for <(\\d+)> seconds?", t)
+	if own != null:
+		return {"what": "lay", "vulnerable": true, "n": int(own.get_string(1))}
+	own = _all("(\\w+(?: down)?) (?:them|enemies|the target|the enemy|that enemy) for <(\\d+)> seconds?", t)
+	if own != null and (LAYING.get(own.get_string(1), []) as Array).size() == 1 and not int(LAYING[own.get_string(1)][0]) in [0, 9]:      # (how much a slow or a chill is, it does not say)
+		return {"what": "lay", "kind": int(LAYING[own.get_string(1)][0]), "n": int(own.get_string(2))}
+	var m := _all("(?:you )?(?:gains?|restores?|generates?|regains?) (?:an additional )?<(\\d+)>( of your maximum| maximum)?(?: additional)? " + ANY_RESOURCE, t)
 	if m != null:
 		return {"what": "restore", "share": m.get_string(2) != "", "n": int(m.get_string(1))}
 	m = _all("reduces? (?:all )?(?:of )?(?:your |the )?(.*?) ?cooldowns?(?: of (?:your )?(.+?))? by <(\\d+)> seconds?", t)
@@ -1615,8 +1739,13 @@ static func _keep(best: Dictionary, id: int, from: Array, words: Dictionary) -> 
 				if e.has("amount"):
 					e["amount"] = _worth(e.amount, words)
 					got.append(e.amount)
+			if l.has("chance"):
+				d["chance"] = _worth(l.chance, words)
+				got.append(d.chance)
 			if got.has(null):
 				continue
+			if l.has("chance"):
+				d.chance = float(d.chance) / 100.0      # (always written in hundredths)
 			d["id"] = id
 			d["seconds"] = float(got[0])
 			var most := float(got[1])

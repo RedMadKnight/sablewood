@@ -286,8 +286,8 @@ func _ready() -> void:
 	var howl: Dictionary = by["Druid_BloodHowl"]
 	_new([howl])
 	hero.life = 100.0
-	_use()
-	_say(is_equal_approx(hero.life, 100.0 + 1000.0 * float(_of(howl, "heal").v)), "a howl heals %.0f of 1000" % (hero.life - 100.0))
+	_use()      # (a wolf's: the druid's form has his whole life reckoned anew)
+	_say(is_equal_approx(hero.life, 100.0 + float(hero.life_max) * float(_of(howl, "heal").v)), "a howl heals %.0f of %.0f" % [hero.life - 100.0, hero.life_max])
 	for n in ["Necromancer_BloodMist", "Paladin_Consecration"]:
 		var use: Dictionary = by[n]
 		_new([use])
@@ -295,8 +295,8 @@ func _ready() -> void:
 		_use()
 		l = _of(use, "heal")
 		_go(float(l.seconds) + 0.2)
-		var want: float = float(l.v) * (floorf(float(l.seconds) / float(l.every) + 0.001) if l.has("every") else 1.0) * 1000.0
-		_say(absf(hero.life - 100.0 - want) < 1.0, "%s heals %.0f of 1000 over %.1f s, by its record %.0f" % [n, hero.life - 100.0, l.seconds, want])
+		var want: float = float(l.v) * (floorf(float(l.seconds) / float(l.every) + 0.001) if l.has("every") else 1.0) * float(hero.life_max)
+		_say(absf(hero.life - 100.0 - want) < 1.0, "%s heals %.0f of %.0f over %.1f s, by its record %.0f" % [n, hero.life - 100.0, hero.life_max, l.seconds, want])
 	var rally: Dictionary = by["Paladin_Sacrifice"]
 	_new([rally], int(_of(rally, "give").type))
 	_use()
