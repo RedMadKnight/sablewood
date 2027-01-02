@@ -57,6 +57,7 @@ const SERVICE_CRAFTER := 1
 const SERVICE_HEALER := 3
 const SERVICE_STABLE := 6
 const SERVICE_MERCENARY := 5      # one of the Den who belongs to a mercenary (eMercenaryClass)
+const Barter = preload("res://viewer/mercenary_barter.gd")
 const SERVICE_CATEGORY := {0: "vendor", 1: "crafter", 3: "healer", 6: "stable"}
 
 # ActorDefinition.eActorGizmoType of the Stash actor 139493 (its service is the ActorService
@@ -491,6 +492,10 @@ func stock(actor_sno: int, level: int, class_sno: int, seed: int) -> Array:
 			out.append(inst)
 		# ours: the order of the list, by kind of slot then by name (the game's order is the server's)
 		out.sort_custom(func(a, b): return [String(a.get("slot", "")), String(a.get("name", ""))] < [String(b.get("slot", "")), String(b.get("name", ""))])
+	elif int(sv.get("vendor_type", -1)) == Barter.TYPE and String(sv.category) == "vendor":
+		var dice := RandomNumberGenerator.new()
+		dice.seed = hash([int(sv.vendor), int(sv.vendor_type), level, class_sno, seed])
+		out = Barter.goods(self, actor_sno, level, class_sno, dice, barter_upgrades.call() if barter_upgrades.is_valid() else [])
 	_left_only(key, out)   # a save's: what was bought stays bought
 	_stocks[key] = out
 	return out
@@ -512,10 +517,29 @@ func tick(dt: float) -> void:
 	play_seconds += dt
 
 
+var barter_upgrades := Callable()     # what the mercenaries' ranks add to the barter (mercenary_barter.gd upgrades)
+var _restocks := {}                   # the shop's actor -> how many times new goods were paid for
+const PAID := 1000000                 # (ours: a paid restock's share in the seed, above every period's number)
+
 func restock_seed(actor_sno: int) -> int:
+	var paid := PAID * int(_restocks.get(actor_sno, 0))
 	if int(vendor(actor_sno).get("restock_state", -1)) <= 0:
-		return 0
-	return int(floor(play_seconds / _restock_seconds()))
+		return paid
+	return paid + int(floor(play_seconds / _restock_seconds()))
+
+
+## New goods at once for a price: VendorDefinition.fSupportsManualRestock, uManualRestockCost of eManualRestockCurrency. "" done,
+## "no_shop" (this one has none), "locked", "money".
+func restock_now(actor_sno: int, inventory) -> String:
+	var v := vendor(actor_sno)
+	if not v.get("manual_restock", false):
+		return "no_shop"
+	if not unlocked(actor_sno):
+		return "locked"
+	if not inventory.spend(int(v.manual_restock_currency), int(v.manual_restock_cost)):
+		return "money"
+	_restocks[actor_sno] = int(_restocks.get(actor_sno, 0)) + 1
+	return ""
 
 
 ## Seconds of play until the goods change (-1: this shop's never do).
@@ -871,6 +895,8 @@ func _price_quality(quality: int) -> float:
 
 func worth(instance: Dictionary) -> float:
 	var base := float(items.buy_value(instance))
+	if int(instance.get("currency", 0)) != 0 and String(instance.get("kind", "")) in Barter.WORN:
+		base = Rules.num("vendors.worth_of_bartered", 10.0)      # OURS: a worn thing priced in another counter is worth in gold what most are
 	var power := float(instance.get("power", 0))
 	if base <= 0.0 or power <= 0.0:
 		return base
@@ -909,6 +935,8 @@ func quest_goods(actor_sno: int, level: int, inventory) -> Array:
 func price_buy(instance: Dictionary, actor_sno := -1) -> int:
 	var base := worth(instance)
 	var who := actor_sno if actor_sno > 0 else int(instance.get("vendor", -1))
+	if who > 0 and currency(who) != 0 and int(instance.get("currency", 0)) == currency(who):      # the record's own price in the shop's counter
+		return maxi(1, int(ceil(float(items.buy_value(instance)) * float(vendor(who).get("markup", 1.0)) * float(service(who).get("markup", 1.0)) - 0.0001)))
 	if who > 0 and currency(who) != 0:
 		# a shop paid in another counter than gold (the gambler's eCurrency 3): no record holds
 		# its prices and the gold worth says nothing of them. OURS: one price for every thing,
@@ -926,7 +954,7 @@ func price_buy(instance: Dictionary, actor_sno := -1) -> int:
 ## currency than gold (ItemDefinition.eCurrencyType: crafting materials are counters of their
 ## own) and a quest's item are not bought.
 func price_sell(instance: Dictionary) -> int:
-	if instance.is_empty() or int(instance.get("currency", 0)) != 0 or String(instance.get("kind", "")) in ["quest", "currency"]:
+	if instance.is_empty() or int(instance.get("currency", 0)) != 0 and not String(instance.get("kind", "")) in Barter.WORN or String(instance.get("kind", "")) in ["quest", "currency"]:
 		return 0
 	var r: Dictionary = instance.get("record", {})
 	if int(r.get("nSellCostOverride", 0)) > 0 or int(items.buy_value(instance)) <= 0:
@@ -2789,6 +2817,7 @@ var _saved_left := {}              # "actor:level:class:seed" -> Array of [item 
 #   play_seconds  the clock the restock periods are counted by (tick())
 #   potion_tier   the alchemist's upgrades of the healing potion
 #   stash_tab     the tab the chest's window stands on
+#   restocks      [[vendor's actor, how many times new goods were paid for]]
 # The chest itself, the craftsmen and the looks are the account's (account_to_save()).
 
 
@@ -2818,7 +2847,8 @@ func to_save() -> Dictionary:
 		var thing: Dictionary = items.to_save(e.get("instance", {}))
 		if not thing.is_empty():
 			row.append({"item": thing, "price": int(e.get("price", 0)), "currency": int(e.get("currency", 0))})
-	return {"stock": stock_out, "buyback": row, "play_seconds": float(play_seconds), "potion_tier": int(potion_tier), "stash_tab": int(stash_tab)}
+	return {"stock": stock_out, "buyback": row, "play_seconds": float(play_seconds), "potion_tier": int(potion_tier), "stash_tab": int(stash_tab),
+		"restocks": _restocks.keys().map(func(a): return [int(a), int(_restocks[a])])}
 
 
 ## Takes a saved part; a field it lacks is the starting state (fresh shops, an empty buy-back
@@ -2844,6 +2874,9 @@ func from_save(d: Dictionary) -> void:
 			if not inst.is_empty():
 				buyback.append({"instance": inst, "price": int(e.get("price", 0)), "currency": int(e.get("currency", 0))})
 	play_seconds = maxf(0.0, float(d.get("play_seconds", 0.0)))
+	_restocks = {}
+	for e in _pairs(d.get("restocks")):
+		_restocks[e[0]] = maxi(0, e[1])
 	potion_tier = maxi(0, int(d.get("potion_tier", 0)))
 	stash_tab = maxi(0, int(d.get("stash_tab", 0)))
 	_healed_at = -1.0

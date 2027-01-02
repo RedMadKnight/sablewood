@@ -12,16 +12,18 @@
 #   flHPScalar of the hero's, and he suffers flDamageReduction less. His rapport grows by flMercXPScalar of all experience, and by the kill scalar of an
 #   elite's or a boss's rank besides. A reinforcement uses the skill alone, without talents, and waits that skill's own cooldown; any of the six skills may
 #   be chosen. The parts that shorten the iconic skill's wait add up. A foe a text calls affected is so while what the skill laid on it lasts.
-# OURS, each a rule (mercenaries.*): how wide a skill reaches, the beat of blows whose time is not told, how many bolts a "burst" has, his pace where his
+# OURS, each a rule (mercenaries.*): how wide a skill reaches, how far a foe is thrown back or drawn in, the beat of blows whose time is not told, how many bolts a "burst" has, his pace where his
 #   record has none to use, when one who fell rises, how his life comes back, that points are spent for the player until he chooses himself, that speaking
-#   to a mercenary in the Den hires or enlists him (the panel for it is not built).
-# NOT COUNTED: see mercenary_words.gd; the demon's body and its powers; the caches and the barter of the later ranks; the trait to reveal.
+#   to a mercenary in the Den hires or enlists him where the window of them (ui_mercenary.gd) cannot be opened.
+# NOT COUNTED: see mercenary_words.gd; the demon's body and its powers; the trait to reveal.
 extends "res://viewer/summons.gd"
 
 const Records = preload("res://viewer/mercenary_records.gd")
+const Barter = preload("res://viewer/mercenary_barter.gd")
 const QuestLedger = preload("res://viewer/quest_ledger.gd")
 const SkillsScript = preload("res://viewer/skills.gd")
 const States = preload("res://viewer/states.gd")
+const Stagger = preload("res://viewer/stagger.gd")
 const HELD := "merc_held"      # on a foe: power -> till when (s of `_now`) what that skill laid on it lasts
 
 # His tree: the points come from his rapport.
@@ -46,6 +48,7 @@ var done := Callable()      # quest -> whether it is done; none: all have come
 var reads := Callable()     # (work, done) -> bool: the worker (Game.run)
 var model := Callable()     # the worker: (appearance, look) -> [glb, scene]
 var pays := Callable()      # (currency, amount)
+var potions := Callable()   # (n) -> how many found room
 var bodies := []            # who is out: see _body()
 var _c: WeakRef = null
 var _saved := {}
@@ -141,7 +144,15 @@ func gains(i: int, points: float) -> void:
 	_owed[i] -= whole
 	var c := class_at(i)
 	var before := level(i)
+	var again := Records.repeats(c)
+	var had := rapport(i)
 	QuestLedger.add_reputation(renown, int(c.reputation), whole, c.record)
+	if int(again.every) > 0:
+		for n in maxi(0, rapport(i) - int(again.from)) / int(again.every) - maxi(0, had - int(again.from)) / int(again.every):
+			print("mercenaries: %s gives %s, as each %d points after the last rank" % [c.name, again.money, int(again.every)])
+			for m in again.money:
+				if pays.is_valid():
+					pays.call(int(m), int(again.money[m]))
 	for l in range(before + 1, level(i) + 1):
 		QuestLedger.claim_reputation(renown, int(c.reputation), l, c.record)
 		var money := Records.money(c, l)
@@ -310,6 +321,27 @@ func asked(i: int) -> void:
 
 
 # ---- the save --------------------------------------------------------------------------------------------------------
+var given := {}      # index -> the ranks whose thing (a cache) he has given
+
+## The things of the ranks reached that were not handed over yet: [[index, rank, item SNO], ...]. Also those of an older save, which has none of them.
+func owed_things() -> Array:
+	var out := []
+	for i in trees.size():
+		for e in Records.things(class_at(i), level(i)):
+			if not (given.get(i, []) as Array).has(int(e[0])):
+				out.append([i, int(e[0]), int(e[1])])
+	return out
+
+
+func hand_over(i: int, rank: int) -> void:
+	(given.get_or_add(i, []) as Array).append(rank)
+
+
+## Whether a rank reached gives the tracked reward (TR_Merc_<class>_Bartering_Upgrade_..: PlayerTrackedRewardSubcondition asks for it).
+func tracked(reward: int) -> bool:
+	return Barter.upgrades(self).any(func(u): return int(u.tracked) == reward)
+
+
 func to_save() -> Dictionary:
 	if book.is_empty():
 		return _saved
@@ -318,7 +350,7 @@ func to_save() -> Dictionary:
 		var nodes := []
 		for id in trees[i].ranks:
 			nodes.append({"node": int(id), "rank": int(trees[i].ranks[id])})
-		all.append({"class": int(class_at(i).sno), "nodes": nodes, "picked": picked.has(i), "reinforcement": chosen.get(i, []), "owed": float(_owed.get(i, 0.0))})
+		all.append({"class": int(class_at(i).sno), "nodes": nodes, "picked": picked.has(i), "reinforcement": chosen.get(i, []), "owed": float(_owed.get(i, 0.0)), "given": given.get(i, [])})
 	return {"classes": all, "renown": renown.renown, "hired": int(class_at(hired).get("sno", -1)), "helper": int(class_at(int(helper.index)).get("sno", -1))}
 
 
@@ -334,11 +366,13 @@ func _restore(d: Dictionary) -> void:
 	renown = {"renown": d.get("renown", []) if d.get("renown") is Array else []}
 	hired = -1
 	helper = {"index": -1, "power": -1, "opportunity": -1}
+	given = {}
 	for e in d.get("classes", []):
 		for i in trees.size():
 			if not (e is Dictionary) or int(e.get("class", -1)) != int(class_at(i).sno):
 				continue
 			trees[i].ranks = {}
+			given[i] = (e.given as Array).map(func(r): return int(r)) if e.get("given") is Array else []
 			for n in e.get("nodes", []):
 				if not trees[i].node(int(n.node)).is_empty():
 					trees[i].ranks[int(n.node)] = int(n.rank)
@@ -382,6 +416,7 @@ func clear() -> void:
 	bodies = []
 	_zones = []
 	_late = []
+	_shoved = []
 
 
 func _body(i: int, role: String) -> Dictionary:
@@ -446,6 +481,8 @@ func tick(c, dt: float) -> void:
 		w.left -= dt
 	for w in due:
 		w.do.call()
+	if not _shoved.is_empty():
+		_shoves(dt)
 	_in -= dt
 	if _in > 0.0:
 		return
@@ -728,15 +765,63 @@ func saves(c, by: Dictionary, damage: float) -> bool:
 				_gives(c, int(t.by), "", [{"what": "heal", "v": float(t.heal), "seconds": 0.0}])
 			if t.has("next"):
 				_next_core = {"n": int(t.next.n), "till": _now + float(t.next.seconds)}
+				if t.next.get("free", false):      # (told again as long as some are left: _heard)
+					c.powers.begin(c.stats, "skill:merc:free", [{"id": int(t.by), "what": "cost", "v": 1.0, "seconds": float(t.next.seconds), "tags": _tag("core")}])
 				c.powers.begin(c.stats, "skill:merc:next", [{"id": int(t.by), "what": "damage", "v": float(t.next.v), "times": true, "seconds": float(t.next.seconds), "tags": _tag("core")}])
 			for foe in _round(_foes(c), hero.position, wide * 3.0) if not (t.get("lays", []) as Array).is_empty() else []:
 				if Reach.apart((foe.node as Node3D).position, hero.position) > wide:      # "Taunts Distant enemies"
 					_lay(c, b, foe, t.lays, int(t.by))
+			if t.get("knock", false):      # "Knocks Back Close enemies"
+				for foe in _round(_foes(c), hero.position, wide):
+					_shove(c, foe, hero.position, Rules.num("mercenaries.knock_back", 3.0))
 			for p in t.get("casts", []):
 				if class_at(b.index).skills.has(p):
 					_does(c, b, p, by)
 		return true
 	return false
+
+
+# A foe is thrown `far` m from `from`, or (far < 0) drawn to it, till it stands before it; not through a wall. OURS: how far and how
+# fast; no record tells it. HYPOTHESIS: what cannot be knocked down (11) or has the bar of a stagger is not moved either.
+func _shove(c, foe: Dictionary, from: Vector3, far: float) -> void:
+	if foe.get("dead", false) or not is_instance_valid(foe.get("node")):
+		return
+	var of: Dictionary = c.monster(int(foe.get("actor", -1)))
+	if Stagger.can(of) or (int(of.get("immune", 0)) | int(foe.get("firm", 0))) & (1 << 11):
+		return
+	var at: Vector3 = (foe.node as Node3D).position
+	var dir := Vector3(at.x - from.x, at.y - from.y, 0)
+	if far < 0.0:
+		far = -maxf(0.0, dir.length() - float(foe.get("radius", 0.45)) - Rules.num("mercenaries.pull_to", 1.0))
+	if absf(far) < 0.1:
+		return
+	dir = dir.normalized() if dir.length() > 0.01 else Vector3.RIGHT
+	var store = c.ambient.get("storage")
+	for part in [1.0, 0.75, 0.5, 0.25]:      # as far as the floor goes on
+		var to: Vector3 = at + dir * far * part
+		if store != null and store.has_method("nav_straight") and not store.nav_straight(at, to):
+			continue
+		to = _floor(c, to, at)
+		_stop(foe)
+		foe["shoved"] = {"from": at, "to": to, "left": maxf(0.05, Rules.num("mercenaries.shove_seconds", 0.25)), "whole": maxf(0.05, Rules.num("mercenaries.shove_seconds", 0.25))}
+		_shoved.append(foe)
+		print("mercenaries: %d is %s %.1f m" % [int(foe.get("actor", -1)), "thrown back" if far > 0.0 else "drawn in", at.distance_to(to)])
+		return
+
+
+var _shoved := []
+func _shoves(dt: float) -> void:
+	for foe in _shoved.duplicate():
+		var s: Dictionary = foe.get("shoved", {})
+		if s.is_empty() or foe.get("dead", false) or not is_instance_valid(foe.get("node")):
+			_shoved.erase(foe)
+			foe.erase("shoved")
+			continue
+		s.left -= dt
+		(foe.node as Node3D).position = (s.from as Vector3).lerp(s.to, clampf(1.0 - float(s.left) / float(s.whole), 0.0, 1.0))
+		if float(s.left) <= 0.0:
+			_shoved.erase(foe)
+			foe.erase("shoved")
 
 
 func _tag(name: String) -> Array:
@@ -819,6 +904,9 @@ func _strikes(c, b: Dictionary, foe: Dictionary, power: int, from: Vector3) -> b
 	var gap: float = Reach.apart((foe.node as Node3D).position, from) - float(a.get("radius", 0.0) if a != null else 0.0) - float(foe.get("radius", 0.0))
 	var reach := float(blow.get("reach", 0.0))
 	reach = maxf(reach if reach < INF else Rules.num("mercenaries.area", 3.5), Rules.num("fight.summon_reach", 1.5))
+	for r in _rules(b, ["more"]):
+		if r.has("farther") and (r.of as Array).has(power if power > 0 else -core):
+			reach *= 1.0 + float(r.farther)
 	if a != null and (gap > reach or c.barred(a, (foe.node as Node3D).position)):
 		_go(c, a, b, (foe.node as Node3D).position, float(a.runs) * (1.0 + _of_himself(b, "move")))
 		return false
@@ -873,7 +961,21 @@ func _does(c, b: Dictionary, power: int, foe: Dictionary) -> void:
 	for l in d.lays + d.dots:
 		longest = maxf(longest, float(l.get("seconds", 0.0)))
 	longest = longest if longest > 0.0 else Rules.num("mercenaries.holds", 4.0)
-	var what := {"power": power if power > 0 else int(k.basics[core].power), "of": of, "name": name, "lasts": longest, "core": core}
+	var wider := 1.0      # "gains 60% Size". HYPOTHESIS: of the radius
+	for r in more:
+		wider += float(r.get("size", 0.0))
+	var what := {"power": power if power > 0 else int(k.basics[core].power), "of": of, "name": name, "lasts": longest, "core": core,
+		"wide": Rules.num("mercenaries.area", 3.5) * wider, "pull": d.get("pull", false)}
+	for r in more:
+		if r.has("pull_every"):
+			var spins := 0.0
+			for h in d.hits:
+				spins = maxf(spins, float(h.get("lasts", 0.0)))
+			for i in maxi(1, int(spins / maxf(0.1, float(r.pull_every)))):
+				later(float(r.pull_every) * (i + 1) if spins > 0.0 else 0.0, _draws_in.bind(weakref(c), b, what))
+	for r in _rules(b, ["at"]):
+		if r.event == "explodes" and (r.of as Array).has(of) and potions.is_valid() and c.rng.randf() < float(r.chance):
+			print("mercenaries: %s leaves %d healing potion" % [k.name, int(potions.call(int(r.potions)))])
 	var nth := 0
 	for h in d.hits:
 		var times := int(h.times)
@@ -972,6 +1074,15 @@ func _does(c, b: Dictionary, power: int, foe: Dictionary) -> void:
 		_gives(c, of, name, [{"what": "heal", "v": float(d.heal_every[1]), "seconds": 0.0}])
 
 
+func _draws_in(whose: WeakRef, b: Dictionary, what: Dictionary) -> void:
+	var c = whose.get_ref()
+	if c == null or not is_instance_valid(c.ambient) or b.a == null or not is_instance_valid(b.a.get("node")) or float(b.down) > 0.0:
+		return
+	var at := (b.a.node as Node3D).position
+	for foe in _round(_foes(c), at, float(what.wide)):
+		_shove(c, foe, at, -1.0)
+
+
 static func _most_of(d: Dictionary) -> int:
 	var n := 0
 	for x in d.dots:
@@ -996,7 +1107,7 @@ func _lands_on(whose: WeakRef, b: Dictionary, what: Dictionary, share: Dictionar
 	if most == 1:
 		got = [foe] if is_instance_valid(foe.get("node")) and not foe.get("dead", false) else []
 	else:
-		got = _first(_round(_foes(c), there, Rules.num("mercenaries.area", 3.5) * (3.0 if share.get("bounces", false) else 1.0)), there, most)
+		got = _first(_round(_foes(c), there, float(what.wide) * (3.0 if share.get("bounces", false) else 1.0)), there, most)
 	for o in got:
 		_hits(c, b, what, share, o)
 		if o.get("dead", false):
@@ -1006,6 +1117,8 @@ func _lands_on(whose: WeakRef, b: Dictionary, what: Dictionary, share: Dictionar
 		for x in dots:
 			_burns(c, b, o, what, x)
 		_marked(c, b, o, what)
+		if last and what.pull and b.a != null and is_instance_valid(b.a.get("node")):      # "She then rips them back, Pulling In"
+			_shove(c, o, (b.a.node as Node3D).position, -1.0)
 	if last and not got.is_empty():
 		for r in _rules(b, ["then"]):
 			if (r.of as Array).has(int(what.of)):
@@ -1180,6 +1293,7 @@ func _heard(event: String, use: Dictionary, foe: Dictionary, whose: WeakRef) -> 
 			_next_core.n -= 1
 			if _next_core.n <= 0 or _now > float(_next_core.till):
 				_next_core = {}
+				c.powers.end(c.stats, "skill:merc:free")
 				later(1.0, func(): c.powers.end(c.stats, "skill:merc:next"))
 		if (use.get("tags", []) as Array).any(func(t): return _tag("ultimate").has(t)):
 			for r in _rules(b, ["at"]):
@@ -1207,6 +1321,9 @@ func _heard(event: String, use: Dictionary, foe: Dictionary, whose: WeakRef) -> 
 		for r in _rules(b, ["at"]):
 			if r.event == "hits_dot" and _bleeds(b, foe):
 				_gives(c, int(r.by), "", [{"what": "heal", "v": float(r.heal), "seconds": 0.0}])
+			elif r.event == "lucky" and _holds(foe, r.of) and c.rng.randf() < float(r.chance) * _luck(c, int(use.get("power", 0))):
+				print("mercenaries: a lucky hit on %d" % int(foe.get("actor", -1)))
+				_lay(c, b, foe, r.lays, int(r.by))
 			elif r.event == "hits_elite" and c.state_with(foe).elite:
 				_gives(c, int(r.by), "", r.gives)
 			elif r.event == "hits_held" and _holds(foe, r.of):
@@ -1225,6 +1342,19 @@ func _heard(event: String, use: Dictionary, foe: Dictionary, whose: WeakRef) -> 
 					and float(foe.life) < float(r.below) * float(foe.life_max):
 				print("mercenaries: %d has less than %.0f %% of its life and dies" % [int(foe.get("actor", -1)), 100.0 * float(r.below)])
 				c.deals(foe, _use({"power": int(r.by), "name": class_at(b.index).talents[int(r.by)].name}, 0), float(foe.life) * 100.0, (c.hero as Node3D).position)
+
+
+# The chance that a hit of the hero's skill is a lucky one: PowerDefinition.tCombatEffectChance ("Lucky Hit Chance" in the skill's text), with the
+# attribute Combat_Effect_Chance_Bonus of what he wears. HYPOTHESIS: the bonus is a part of it; each hit of a skill that strikes often has it whole.
+var _lucks := {}
+func _luck(c, power: int) -> float:
+	if power <= 0:
+		return 0.0
+	if not _lucks.has(power):
+		var p = c.stats.power_record(power)
+		var v = c.stats.formula_value(p, String((p.get("tCombatEffectChance", {}) as Dictionary).get("formula", ""))) if p is Dictionary else null
+		_lucks[power] = float(v) if v != null else 0.0
+	return clampf(float(_lucks[power]) * (1.0 + float(c.stats._gives("Combat_Effect_Chance_Bonus"))), 0.0, 1.0)
 
 
 func _fell(a: Dictionary, whose: WeakRef) -> void:

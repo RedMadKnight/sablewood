@@ -13,7 +13,10 @@
 #   names (its token's hash is the dwID); the time between two ticks where the formula of a whole divides by it ("SF_2 / SF_4").
 # HYPOTHESIS: a buff the text times but does not name as its damage ("{dot:BASIC_BLEED_TOOLTIP} ... over {buffduration:BLEED_BUFF}") is
 #   the one that deals it, where it has damage of its own; "Languishing" and the like are those the skill with that word in its name holds.
-# NOT COUNTED, left in "left": knocking back, pulling in, lucky hits, sizes, resistance to impairing, free skills.
+# Besides in "more": size (its blows reach so much farther round), farther (he uses it from so much farther off), pull_every (it draws the foes to
+#   him every so many seconds); in "iconic": knock (those near are thrown back), next.free (the hero's next skills cost nothing); "at" explodes
+#   {of, chance, potions}, lucky {of, chance, lays}: a lucky hit of the hero on a foe that one holds. A skill's "pull": it draws those it struck.
+# NOT COUNTED, left in "left": a greater chance of lucky hits (the fight rolls them for these talents only), resistance to impairing.
 extends RefCounted
 const GameText = preload("res://viewer/game_text.gd")
 const States = preload("res://viewer/states.gd")
@@ -155,6 +158,8 @@ static func _share(stats, p: Dictionary, m: RegExMatch, s: String) -> Dictionary
 
 static func _reads(stats, p: Dictionary, sentences: Array, lasts: float) -> Dictionary:
 	var out := {"hits": [], "dots": [], "lays": [], "zone": {}, "gives": [], "self": [], "left": []}
+	if sentences.any(func(o): return _has(o, "pull(?:s|ing) in")):
+		out["pull"] = true
 	var after := 0.0
 	var count := 1
 	var spread := false
@@ -382,9 +387,10 @@ static func talent(stats, p: Dictionary, desc: String, names: Dictionary, iconic
 			var r := {"kind": "iconic", "lays": _lays(s, {}, stats), "heal": _num(s, "heals you for " + N + "%") / 100.0, "casts": of if _has(s, "casts") else []}
 			var next := _re("(?i)your next " + N + " core skills within " + N + " seconds deal " + N + "%").search(s)
 			if next != null:
-				r["next"] = {"n": int(float(next.get_string(1))), "seconds": float(next.get_string(2)), "v": float(next.get_string(3)) / 100.0}
-				left.append("cost no Resource")
-			if not (r.lays as Array).is_empty() or r.heal > 0.0 or not (r.casts as Array).is_empty() or r.has("next"):
+				r["next"] = {"n": int(float(next.get_string(1))), "seconds": float(next.get_string(2)), "v": float(next.get_string(3)) / 100.0, "free": _has(s, "cost no resource")}
+			if _has(s, "knocks? back close"):
+				r["knock"] = true
+			if not (r.lays as Array).is_empty() or r.heal > 0.0 or not (r.casts as Array).is_empty() or r.has("next") or r.has("knock"):
 				rules.append(r)
 		elif me and _has(s, "damaged for at least " + N + "%"):
 			rules.append({"kind": "saves", "from": _num(s, "at least " + N + "%") / 100.0, "lays": _lays(s, {}, stats), "free": _num(s, "unstoppable for " + N + " second")})
@@ -442,6 +448,14 @@ static func talent(stats, p: Dictionary, desc: String, names: Dictionary, iconic
 		elif _has(s, "^if \\w+'s .* hits the target .* explodes on them") and of.size() == 2:
 			rules.append({"kind": "then", "of": [of[0] if s.find(_name_of(of[0], names)) < s.find(_name_of(of[1], names)) else of[1]],
 				"casts": [of[1] if s.find(_name_of(of[0], names)) < s.find(_name_of(of[1], names)) else of[0]]})
+		elif _has(s, "^when one of .* explodes, it has a " + N + "% chance to drop an? healing potion"):
+			rules.append({"kind": "at", "event": "explodes", "gap": 0.0, "of": of, "chance": _num(s, "has a " + N + "%") / 100.0, "potions": 1})
+		elif _has(s, "^lucky hit: attacks against .* up to an? " + N + "% chance") and not of.is_empty():
+			var l := _lays(s, {}, stats)
+			for one in l:
+				one.erase("chance")      # (it is rolled once, with the skill's own)
+			if not l.is_empty():
+				rules.append({"kind": "at", "event": "lucky", "gap": 0.0, "of": of, "chance": _num(s, "up to an? " + N + "%") / 100.0, "lays": l})
 		# ---- what the foes he struck or holds suffer
 		elif _has(s, "causing your next hit against them"):
 			rules.append({"kind": "foe", "of": of, "what": "damage", "v": _num(s, "deal " + N + "%") / 100.0, "times": true, "seconds": t, "once": true, "gap": gap})
@@ -494,20 +508,28 @@ static func talent(stats, p: Dictionary, desc: String, names: Dictionary, iconic
 			var r := {"kind": "more", "of": of, "lays": _lays(s, {}, stats), "dots": []}
 			if _has(s, "^\\w+'s final .* deals " + N + "% increased damage"):
 				r["last"] = _num(s, "deals " + N + "%") / 100.0
+			if _has(s, "gains? " + N + "% size"):
+				r["size"] = _num(s, "gains? " + N + "% size") / 100.0
+			if _has(s, "travel " + N + "% farther"):
+				r["farther"] = _num(s, "travel " + N + "%") / 100.0
+			if _has(s, "pulls in enemies every " + N + " second"):
+				r["pull_every"] = _num(s, "enemies every " + N)
+			if _has(s, "impairment resistance"):
+				left.append(_re("(?i)reduce.* impairment resistance by [\\d.]+%").search(s).get_string() if _has(s, "reduce.* impairment resistance by " + N + "%") else "Impairment Resistance")
 			for m in _re("<(D)(-?\\d+)>").search_all(s):
 				var d := _share(stats, p, m, s)
 				if not d.is_empty():
 					d["seconds"] = _num(s, "over " + N + " second")
 					r.dots.append(d)
-			if not (r.lays as Array).is_empty() or not (r.dots as Array).is_empty() or r.has("last"):
+			if not (r.lays as Array).is_empty() or not (r.dots as Array).is_empty() or ["last", "size", "farther", "pull_every"].any(func(k): return r.has(k)):
 				rules.append(r)
 		if rules.size() == had and steps.is_empty():
 			left.append(s)
 		if _has(s, "^does not work on elites$|are determined by his mercenary core skill$"):      # (said of the rule before; counted)
 			left.erase(s)
-		for lack in ["Knocks? Back", "Pull(?:s|ing) In", "Lucky Hit", "farther"]:
-			if rules.size() != had and _has(s, lack):
-				left.append(_re("(?i)" + lack).search(s).get_string())
+		for lack in [["Knocks? Back", "knock"], ["Pull(?:s|ing) In", "pull_every"], ["Lucky Hit", "chance"], ["farther", "farther"]]:
+			if rules.size() != had and _has(s, lack[0]) and not (rules[-1] as Dictionary).has(lack[1]):
+				left.append(_re("(?i)" + lack[0]).search(s).get_string())
 	return {"rules": rules, "left": left}
 
 

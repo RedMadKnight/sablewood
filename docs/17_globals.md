@@ -94,7 +94,7 @@ What the windows take and do not is in `11_ui.md`, "GlobalUIData and the windows
 - `GlobalBountyData` (11 zones, 93 groups, each with a condition and its bounties): the Tree of Whispers' tasks. Which are on is dealt by a rule of ours (`11_conditions.md`, world states); how they are played: `11_quests.md` QD10.
 - `GlobalRoadData`: the roads as the map draws them.
 - `GlobalDeathPowerRemapData` (40 pairs): a death's power in place of another by what killed; the play shows deaths by the blow itself.
-- `GlobalMercenaryData.arBarteringUpgradeConditions`, `GlobalGenericSkillTreeData`, `GlobalAttributeData.arCopyAttributeParameters`: lists for the client's own book-keeping; what they name is read from the records they point at.
+- `GlobalMercenaryData.arBarteringUpgradeConditions` (the upgrades themselves are read from the ranks' rewards, 11_mercenaries.md ME6), `GlobalGenericSkillTreeData`, `GlobalAttributeData.arCopyAttributeParameters`: lists for the client's own book-keeping; what they name is read from the records they point at.
 
 ## G7. Out of scope: seasons and the network
 

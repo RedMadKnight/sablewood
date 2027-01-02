@@ -30,6 +30,7 @@ const KITS := 39
 const TEXTS := 42
 const AFFIXES := 104
 const REQUIREMENTS := 116
+const Caches = preload("res://viewer/caches.gd")
 const Mercenaries = preload("res://viewer/mercenary_records.gd")
 const TAGS := "SkillTags"
 
@@ -98,6 +99,7 @@ static func path(storage, language: String) -> String:
 			print("powers: what %d of %d descriptions give, read in %d ms: %s" % [(made.lines as Dictionary).size(), int(made.read), Time.get_ticks_msec() - t0, file])
 	_lock.unlock()
 	Mercenaries.path(storage, language)      # (their skills' English words, for the same reason)
+	Caches.path(storage, language)
 	return file
 
 

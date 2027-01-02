@@ -6,6 +6,7 @@ extends Node
 const Events = preload("res://viewer/player_events.gd")
 const InventoryLook = preload("res://viewer/inventory_look.gd")
 const Tutorials = preload("res://viewer/tutorials.gd")
+const Caches = preload("res://viewer/caches.gd")
 const DungeonKeys = preload("res://viewer/dungeon_keys.gd")
 const UiDungeonAffixes = preload("res://viewer/ui_dungeon_affixes.gd")
 const UiTutorial = preload("res://viewer/ui_tutorial.gd")
@@ -45,6 +46,7 @@ var profile: UiProfile = null
 var wheel: UiWheel = null
 var renown := Renown.new()
 var regions: UiRenown = null
+var mercenary_window = null     # ui_mercenary.gd
 var journal = null              # ui_journal.gd
 var world_map: UiWorldMap = null
 var _renown_waits := []           # deeds told before its records were read: [what, facts]
@@ -52,6 +54,7 @@ var _fogs := {}                   # level area -> its fog of war
 var _sheathed := false             # his weapons are put away for the emote
 var _emote_left := 0.0            # s till the hero stands again as he did
 var _emotes_read := {}            # emote -> its clip
+var caches := Caches.new()       # the bag's caches, opened
 var keys := DungeonKeys.new()     # the dungeons' keys and affixes
 var affix_list                    # their list
 var ready_to_show := false
@@ -107,6 +110,9 @@ func setup(p_play) -> void:
 	layer.add_child(regions)
 	regions.setup(Game.storage, play.hud.ui, renown)
 	regions.claimed.connect(_claimed)
+	mercenary_window = preload("res://viewer/ui_mercenary.gd").new()      # (mercenary_play.gd gives it the mercenaries)
+	layer.add_child(mercenary_window)
+	mercenary_window.setup(Game.storage, play.hud.ui)
 	journal = preload("res://viewer/ui_journal.gd").new()
 	layer.add_child(journal)
 	journal.setup(Game.storage, play.hud.ui, play)
@@ -129,6 +135,8 @@ func setup(p_play) -> void:
 	keys.entered.connect(func(ids): affix_list.tell(keys.listed(ids)))
 	add_child(keys)
 	keys.setup(play)
+	add_child(caches)
+	caches.setup(play)
 	window = UiTutorial.new()
 	layer.add_child(window)
 	window.setup(Game.storage, play.hud.ui, tutorials)
@@ -203,7 +211,7 @@ func _tie_points() -> void:
 	if _paragon() != null:
 		_paragon().more_points = func() -> int: return renown.given(Renown.PARAGON_POINT)
 	if play.vendors != null:
-		play.vendors.has_tracked = func(sno: int) -> bool: return renown.tracked.has(sno)
+		play.vendors.has_tracked = func(sno: int) -> bool: return renown.tracked.has(sno) or play.mercenaries != null and is_instance_valid(play.mercenaries) and play.mercenaries.mercenaries.tracked(sno)
 
 
 func _devices():
@@ -316,7 +324,7 @@ func _hero_named() -> Dictionary:
 
 
 func _any_open() -> bool:
-	return [guide, screen, profile, wheel, regions, journal, world_map].any(func(w): return w != null and w.is_open())
+	return [guide, screen, profile, wheel, regions, journal, world_map, mercenary_window].any(func(w): return w != null and w.is_open())
 
 
 # ---- the collections ----
@@ -652,6 +660,12 @@ func _quest_record(quest: int) -> Dictionary:
 	return rec
 
 
+func close_all() -> void:
+	for w in [guide, screen, profile, wheel, regions, affix_list, journal, world_map, mercenary_window]:
+		if w != null:
+			w.close()
+
+
 func _unhandled_input(e: InputEvent) -> void:
 	if guide == null or not (e is InputEventKey) or not e.pressed or e.echo or Game.busy:
 		return
@@ -659,13 +673,12 @@ func _unhandled_input(e: InputEvent) -> void:
 			[profile, "profile", not collections.titles.is_empty()], [wheel, "social_wheel", not collections.emotes.is_empty()],
 			[regions, "renown", not renown.regions.is_empty()], [affix_list, "dungeon_affixes", not keys.here.is_empty()],
 			[journal, "journal", play.side_play != null and play.runner != null and is_instance_valid(play.runner)],
-			[world_map, "world_map", ready_to_show]]:
+			[world_map, "world_map", ready_to_show], [mercenary_window, "mercenaries", mercenary_window.who != null and not mercenary_window.who.book.is_empty()]]:
 		if w[2] and MainTabs.key_matches(e, MainTabs.key_text(w[1])):
 			if w[0].is_open():
 				w[0].close()
 			else:
-				for other in [guide, screen, profile, wheel, regions, affix_list, journal, world_map]:
-					other.close()
+				close_all()
 				w[0].open()
 			get_viewport().set_input_as_handled()
 			return

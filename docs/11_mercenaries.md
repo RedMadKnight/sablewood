@@ -1,6 +1,6 @@
 # 11. Mercenaries
 
-Read from every record of the groups named and from what they point at. HYPOTHESIS: a meaning not checked. OURS: a rule of this program where the files say nothing; each is a line `mercenaries.*` of `viewer/rules_default.json`. Code: `viewer/mercenary_records.gd` (the records), `mercenary_words.gd` (the descriptions), `mercenaries.gd` (the fight, the choice, the save), `mercenary_play.gd` (the tie to a play).
+Read from every record of the groups named and from what they point at. HYPOTHESIS: a meaning not checked. OURS: a rule of this program where the files say nothing; each is a line `mercenaries.*` of `viewer/rules_default.json`. Code: `viewer/mercenary_records.gd` (the records), `mercenary_words.gd` (the descriptions), `mercenaries.gd` (the fight, the choice, the save), `mercenary_play.gd` (the tie to a play), `ui_mercenary.gd` (the window), `mercenary_barter.gd` (the trader's offer), `caches.gd` (the caches).
 
 ## ME1. Where it stands
 
@@ -27,8 +27,9 @@ Groups 151 (`CollectiblePower`, 190) and 176 (`PowerModifier`, 44) have nothing 
 - **The hired one** goes with the hero, uses his bought skills when their cooldowns are over and his basic attack between them. He has a life, foes turn on him, he falls and rises.
 - **The reinforcement** is another man, with one skill and one opportunity: a skill of the bar's place 1 to 6, any skill, the hero injured, a control on the hero. He comes only in a fight, by his own power, uses the skill, stays as long as his record says, goes by his own power, and comes again after the skill's cooldown.
 - **Talents** act as their texts say, on the hero, on the foe or on his own skills. The iconic skills are Valiance (keeps off a blow of 15 % of the hero's life or more, every 30 s), Massacre (pace by kills), Blasphemous Fate (22 s without hold of the curse) and Seeker (marks a foe).
+- **Talents that move, free or wait for luck**: Iron Wolf's Ward throws the near foes back, No Escape and the Ancient Harpoons draw them in, Iron Wolf's Call makes the next four core skills cost nothing, No Escape and Mastermind widen a skill by 60 %, Iron Grip lets the harpoons go a third farther, Share a Drink leaves a potion, Paranoia dazes by a lucky hit: the talent's chance times the skill's own (`PowerDefinition.tCombatEffectChance`, raised by the attribute `Combat_Effect_Chance_Bonus`).
 - **Taunt**: a taunted foe goes for the one who taunts it (`combat.gd` `_foe_of`).
-- **Rapport** grows with the hero's experience; the reinforcement gets half while another is hired (text of `MercenaryUI`). Ranks give points and money. Another core skill takes all points back first, as the game's text says.
+- **Rapport** grows with the hero's experience; the reinforcement gets half while another is hired (text of `MercenaryUI`). Ranks give points, money and caches (ME7); past the last rank every 25,000 points give 100 pale marks (`tRepeatableReward`). Another core skill takes all points back first, as the game's text says.
 - **The save** keeps, in the part `mercenaries`, the nodes, the rapport, who is hired, and who helps with what.
 - **Conditions** `PlayerMercenaryClassUnlocked` and `PlayerMercenaryClassIsEquipped` are answered.
 
@@ -38,6 +39,7 @@ Groups 151 (`CollectiblePower`, 190) and 176 (`PowerModifier`, 44) have nothing 
 - His blow is his skill's share of the hero's own blow, times `flMercDamageCoefficient`, times his own damage scalar. His life is 0.3 of the hero's whole life.
 - Rapport is experience times `flMercXPScalar` and the kill's scalar added up.
 - A reinforcement uses the skill without talents, may be given any of the six skills, and waits that skill's cooldown.
+- "Size" is the radius. What cannot be knocked down, or has the bar of a stagger, is not thrown or drawn either. Each hit of a skill that strikes often has the skill's whole chance of a lucky hit.
 - Parts that shorten one cooldown add up. The number 90 without a name in Blasphemous Fate is how often it comes; which curse it brings goes by the basic attack's fate.
 
 ## ME4. OURS
@@ -46,22 +48,50 @@ Groups 151 (`CollectiblePower`, 190) and 176 (`PowerModifier`, 44) have nothing 
 |---|---|---|
 | `area`, `allies_within` | 3.5 m, 12 m | no radius is read for his skills |
 | `beat`, `burst`, `burst_beat`, `holds` | 0.5 s, 3, 0.1 s, 4 s | the text tells no rhythm, count or time |
+| `knock_back`, `pull_to`, `shove_seconds` | 3 m, 1 m, 0.25 s | no record tells how far or how fast |
 | `run`, `run_most` | 6.5 m/s, 12 m/s | Raheir's record has 50 m/s, Varyana's 0 |
 | `down`, `heals` | 10 s, 5 % a second | no record says how he rises or heals |
 | `helper_comes`, `helper_waits` | 3 m, 6 s | where he comes out; when he gives up |
 | `fortify_seconds` | 5 s | fortify from him is counted as a barrier |
 | `need_quests` | on | he comes after his quest; off: all four at once |
-| `by_person` | on | using his person in the Den hires him, then makes him the reinforcement, then sends him away |
+| `by_person` | on | where the window cannot be opened: using his person in the Den hires him, then makes him the reinforcement, then sends him away |
 | `hire`, `reinforce`, `reinforce_skill`, `reinforce_when` | no choice | the choice made in DevTools |
 | `auto_points` | on | points are spent in the kit's order until the player chooses |
 
-The last three stand in place of the game's panel, which is not built (`panel.tabs_not_offered`).
+`hire` and the three after it are for DevTools; the player chooses in the window (ME8).
 
 ## ME5. Not done
 
-- The panel, the barter and the caches of the later ranks.
-- Parts of nine talents: knocking back, skills that cost nothing, lucky hits, resistance to control, the size and the pull of an area, a potion dropped.
+- Parts of three talents. Annihilator and Ambusher give a greater chance of lucky hits: the fight rolls lucky hits for Paranoia only, which is another mercenary's, so they would change nothing until the hero's own lucky hits are counted. Iron Grip lowers a foe's resistance to impairment: no monster has such a resistance here, so there is nothing to lower.
+- The steeper slow in the middle of Ground Slam.
 - The jump of Haunt to another foe, the demon's body and its own powers, Seeker's revealing.
 - Not seen in a window: how they look, walk and hold their weapons, and the people of the Den.
 
-Check: `viewer/checks/check_mercenaries.tscn` (with `list`: the damage of each skill and what is not counted).
+## ME6. The barter
+
+The trader of the Den (actor 1962700) has a shop of `eVendorType` 13, paid in the currency 60, the pale marks. Offered is what the records price in that currency: `ItemDefinition.eCurrencyType`, `nBaseCostCurrency` times the shop's `flPriceMarkup`, for the hero's class and level. A new offer costs the marks of the shop's record (100). The ranks 5 and 8 of a mercenary's rapport add a legendary thing each, which may be his own cache.
+
+- HYPOTHESIS: an item with the bit 0x4 of `dwFlags` is unfinished (no text or no picture) and is left out; of the caches only those of level 15, the level the barter opens at, are sold now.
+- OURS: the game's server draws the offer. `mercenaries.barter_rare` 5, `barter_legendary` 2, `barter_plain_cache` 0.5, `barter_upgrade_cache` 0.4; `vendors.worth_of_bartered` is what such a thing is worth in gold when it is sold. The offer is renewed as the other shops' are.
+
+Check: `viewer/checks/check_barter.tscn`.
+
+## ME7. The caches
+
+A cache in the bag is opened by a click. The ranks 6, 7, 9 and 10 give theirs once each; one that finds no room in the bag waits (`mercenaries.ask_room_every`).
+
+The treasure classes a cache names are not in the client, so its contents are read from its own text ("Contains Living Steel and Legendary Armor."): things, materials, runes, gems, gold and marks by the names their records have in the same language. 563 of 697 texts of caches are read; the others name nothing that is known (seasons' things, "useful goods", trophies), and such a cache is not opened.
+
+- HYPOTHESIS: "summoning materials" are the lairs' keys.
+- OURS: how much of each, `caches.*` (`many`, `kinds`, `materials`, `money`, `gold_per_level`, `rare_chance`).
+
+## ME8. The window
+
+The game's dialog `Mercenary` (1619675), opened by the tab of the character's panel, by the key `panel.key_mercenaries` (N) and by using a mercenary in the Den: who is hired and who reinforces, the list of all four (`MercenaryClass.hPortrait`), and for each the tree (`SkillKitDefinition.arNodes[].vPosition`), the reinforcement's skill and opportunity, and the ranks with their rewards. Who is hired is chosen in the Den only, as the window's words say; the rest anywhere.
+
+- OURS: the list stands beside the window; the tree is scaled to be seen whole; the lines between its nodes; the three parts of the rapport's page are put one under another.
+- Not used: the counter of the currency, the marks of what is new, the effects, the controller's prompts, the way to the Den.
+
+Check: `viewer/checks/check_mercenary_panel.tscn`.
+
+The fight's check: `viewer/checks/check_mercenaries.tscn` (with `list`: the damage of each skill and what is not counted).
