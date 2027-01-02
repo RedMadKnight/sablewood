@@ -4744,8 +4744,11 @@ func _on_worker(work: Callable):
 func _storage_free() -> void:
 	var loop = Engine.get_main_loop()
 	var g = (loop as SceneTree).root.get_node_or_null("Game") if loop is SceneTree else null
-	while g != null and g.get("busy") == true:
-		await (loop as SceneTree).process_frame
+	while g != null and g.get("busy") == true:      # (asking sets Game.wanted)
+		if g._busy:      # as a job ends, before others take the next: looked at each frame, a person's use was heard 40 s late (535877, phase 150)
+			await g.first_turn
+		else:
+			await (loop as SceneTree).process_frame
 
 
 # What a line set gives its line besides the words (ConversationLineSetNode):

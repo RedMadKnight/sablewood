@@ -1192,7 +1192,7 @@ Dictionary SwStorage::actor_animations(int actor) {
 	return d;
 }
 
-Dictionary SwStorage::npc(int actor, int look) {
+Dictionary SwStorage::npc(int actor, int look, PackedInt64Array components) {
 	Dictionary d;
 	auto s = sno();
 	if (!s || !defs_) {
@@ -1205,6 +1205,11 @@ Dictionary SwStorage::npc(int actor, int look) {
 		d["name"] = S(a.name);
 		d["appearance"] = a.appearance;
 		d["looks"] = int64_t(a.npc_looks.size());
+		if (components.size() > 0) {   // W3v: those a placed person's marker names
+			sw::game::NpcLook own;
+			for (int64_t c : components) own.components.push_back(uint32_t(c));
+			a.npc_looks.assign(1, own), look = 0;
+		}
 		Array parts;
 		for (auto &p : sw::game::npc_body(*s, *defs_, a, size_t(std::max(0, look))).parts) {
 			Dictionary e;
@@ -1331,6 +1336,23 @@ Dictionary SwStorage::layout_of(int id, const std::vector<int32_t> &marker_sets)
 			for (size_t i = 0; i < sc.instances.size(); ++i)
 				if (sc.instances[i].team >= 0 && sc.instances[i].team != 19) teams[int64_t(i)] = sc.instances[i].team;
 			d["instance_teams"] = teams;
+			Dictionary people;   // W3v: instance -> what its marker says of the person's look
+			for (size_t i = 0; i < sc.instances.size(); ++i)
+				if (auto &n = sc.instances[i].person) {
+					Dictionary e;
+					e["random"] = n->random;
+					e["name"] = int64_t(n->name);
+					PackedInt64Array cs;
+					for (auto c : n->components) cs.push_back(int64_t(c));
+					e["components"] = cs;
+					PackedInt32Array ds;
+					for (auto y : n->dyes) ds.push_back(y);
+					e["dyes"] = ds;
+					e["hair"] = n->hair;
+					e["skin"] = n->skin;
+					people[int64_t(i)] = e;
+				}
+			d["instance_people"] = people;
 			PackedInt32Array flags;   // W3o
 			for (auto &i : sc.instances) flags.push_back(int32_t(i.group_flags));
 			d["instance_group_flags"] = flags;
@@ -1832,6 +1854,82 @@ void SwStorage::set_person_skin(PackedFloat32Array tint) {
 	if (tint.size() < 4) return;
 	t.on = true;
 	t.hue = tint[0], t.saturation = tint[1], t.value = tint[2], t.darken = tint[3];
+}
+
+// A weather's table of colours (TextureDefinition.dwDepth 64, eTexFormat 25: four halves a texel, its slices one after another), made anew for the
+// engine, which lays one on the finished picture: a cube of `side` a side in RGBA8, red along x, green along y, blue along z.
+// What the record's table takes, by the one that changes nothing (postfx_identity_lut: 0, 0.00024 ... 1.11 at 32, 1024 at 63): the light of the scene before
+// the tone curve, i = log2(light * 1024 + 1) * 63 / 20. So each colour of the picture is led back through sRGB and the engine's filmic curve
+// (tonemap.glsl, white 1), through the table, and forth again.
+PackedByteArray SwStorage::colour_cube(int id, int side) {
+	PackedByteArray out;
+	auto s = sno();
+	if (!s || !defs_ || side < 2 || side > 64) return out;
+	try {
+		auto rec = s->record(id);
+		if (!rec) return out;
+		sw::game::RecordReader rr(*defs_);
+		auto r = rr.read_record(*rec, s->record_format_hash(id));
+		auto num = [&](const char *k) { auto v = r.find(k); return v ? int64_t(v->as_int(0)) : int64_t(0); };
+		const int n = int(num("dwWidth"));
+		if (n < 2 || n > 64 || num("dwHeight") != n || num("dwDepth") != n || num("eTexFormat") != 25) return out;
+		PackedByteArray raw = payload(id);
+		if (raw.size() < int64_t(n) * n * n * 8) return out;
+		const uint8_t *px = raw.ptr();
+		auto half = [&](int x, int y, int z, int c) {
+			const int64_t o = ((int64_t(z) * n + y) * n + x) * 8 + c * 2;
+			const int h = px[o] | px[o + 1] << 8, e = h >> 10 & 31, m = h & 1023;
+			const double v = e == 0 ? std::ldexp(double(m), -24) : std::ldexp(double(1024 + m), (e == 31 ? 30 : e) - 25);
+			return h & 0x8000 ? -v : v;
+		};
+		const double A = 0.88, B = 0.6, CB = 0.06, DE = 0.002, DF = 0.06, EF = 0.01 / 0.3;
+		auto curve = [&](double c) { return (c * (A * c + CB) + DE) / (c * (A * c + B) + DF) - EF; };
+		const double white = curve(1.0);
+		auto forth = [&](double c) {
+			const double y = std::clamp(curve(std::max(c, 0.0)) / white, 0.0, 1.0);
+			return y <= 0.0031308 ? y * 12.92 : 1.055 * std::pow(y, 1.0 / 2.4) - 0.055;
+		};
+		std::vector<double> at(size_t(side), 0.0);      // where in the table each step of the picture lies
+		for (int i = 0; i < side; ++i) {
+			const double d = double(i) / (side - 1);
+			const double lin = d <= 0.04045 ? d / 12.92 : std::pow((d + 0.055) / 1.055, 2.4);
+			double lo = 0.0, hi = 1.0;      // (the curve rises throughout)
+			for (int k = 0; k < 40; ++k) {
+				const double mid = (lo + hi) / 2;
+				(curve(mid) / white < lin ? lo : hi) = mid;
+			}
+			at[size_t(i)] = std::min(std::log2((lo + hi) / 2 * 1024.0 + 1.0) * (n - 1) / 20.0, n - 1.0001);
+		}
+		out.resize(int64_t(side) * side * side * 4);
+		uint8_t *w = out.ptrw();
+		for (int z = 0; z < side; ++z)
+			for (int y = 0; y < side; ++y)
+				for (int x = 0; x < side; ++x) {
+					const double p[3] = {at[size_t(x)], at[size_t(y)], at[size_t(z)]};
+					const int b[3] = {int(p[0]), int(p[1]), int(p[2])};
+					for (int c = 0; c < 3; ++c) {
+						double v = 0.0;
+						for (int k = 0; k < 8; ++k) {
+							double part = 1.0;
+							for (int q = 0; q < 3; ++q) part *= k >> q & 1 ? p[q] - b[q] : 1.0 - (p[q] - b[q]);
+							if (part > 0.0) v += part * half(b[0] + (k & 1), b[1] + (k >> 1 & 1), b[2] + (k >> 2 & 1), c);
+						}
+						*w++ = uint8_t(std::lround(forth(v) * 255.0));
+					}
+					*w++ = 255;
+				}
+	} catch (const std::exception &e) {
+		error_ = S(e.what());
+		out.clear();
+	}
+	return out;
+}
+
+// Root, mid and tip, three bytes each; anything shorter: each material's own.
+void SwStorage::set_person_hair(PackedByteArray colors) {
+	auto &h = sw::game::person_hair;
+	h.on = colors.size() >= 9;
+	for (int i = 0; h.on && i < 9; ++i) h.color[size_t(i / 3)][size_t(i % 3)] = colors[i];
 }
 
 void SwStorage::set_skin_color(int actor, int index) {
@@ -4021,7 +4119,7 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("item_look", "item"), &SwStorage::item_look);
 	ClassDB::bind_method(D_METHOD("mount_gear"), &SwStorage::mount_gear);
 	ClassDB::bind_method(D_METHOD("rider_anims", "actor", "mount_type"), &SwStorage::rider_anims);
-	ClassDB::bind_method(D_METHOD("npc", "actor", "look"), &SwStorage::npc, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("npc", "actor", "look", "components"), &SwStorage::npc, DEFVAL(0), DEFVAL(PackedInt64Array()));
 	ClassDB::bind_method(D_METHOD("scene_layout", "id"), &SwStorage::scene_layout);
 	ClassDB::bind_method(D_METHOD("scene_layout_step", "id", "ms"), &SwStorage::scene_layout_step);
 	ClassDB::bind_method(D_METHOD("marker_sets_layout", "marker_sets"), &SwStorage::marker_sets_layout);
@@ -4103,6 +4201,8 @@ void SwStorage::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("hair_colors", "actor"), &SwStorage::hair_colors);
 	ClassDB::bind_method(D_METHOD("skin_colors", "actor"), &SwStorage::skin_colors);
 	ClassDB::bind_method(D_METHOD("set_person_skin", "tint"), &SwStorage::set_person_skin);
+	ClassDB::bind_method(D_METHOD("set_person_hair", "colors"), &SwStorage::set_person_hair);
+	ClassDB::bind_method(D_METHOD("colour_cube", "id", "side"), &SwStorage::colour_cube);
 	ClassDB::bind_method(D_METHOD("set_skin_color", "actor", "index"), &SwStorage::set_skin_color);
 	ClassDB::bind_method(D_METHOD("vat_moves", "appearance"), &SwStorage::vat_moves);
 	ClassDB::bind_method(D_METHOD("has_mark_or_ground", "appearance"), &SwStorage::has_mark_or_ground);

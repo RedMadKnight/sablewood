@@ -216,6 +216,10 @@ func _opened() -> void:
 	ok(Conditions.to_open(phase, hides, held) == [], "none when another way on is free")
 	ok(Conditions.to_open({"dwFlags": 4, "arCallbackSets": [way([talk]), way([cb(52, [mark(50, 9)])])]}, hides, held) == [22], "in the phase that ends the quest every talk is there")
 	ok(Conditions.to_open({"dwFlags": 0, "arCallbackSets": [way([talk])]}, hides, held) == [], "a set that leads nowhere opens nothing")
+	var fed := {"dwFlags": 4, "tScriptMessageMap": talk.tScriptMessageMap}
+	var sum := {"dwFlags": 0, "nNeeded": 1, "tScriptMessageMap": {"eEventType": 42, "arEventFilters": []}}
+	ok(Conditions.to_open({"dwFlags": 0, "arCallbackSets": [way([sum], 1), way([fed])]}, hides, held) == [22], "what a counter with a way on waits for is shown")
+	ok(Conditions.to_open({"dwFlags": 0, "arCallbackSets": [way([sum], 1), way([fed, {"dwFlags": 4, "tScriptMessageMap": {"eEventType": 52, "arEventFilters": []}}])]}, hides, held) == [], "none when enough can be counted without it")
 	var alone := {"dwFlags": 0, "arCallbackSets": [way([cb(32, [flt("Player"), flt("Actor", {"snoActor": {"sno": 77}})])], 1)]}
 	var two := {"actor:77": ["60:1", "60:2"], "60:1": {"shown": [22], "used": [], "counts": {}}}
 	ok(Conditions.to_open(alone, two, held) == [], "of a thing told by its actor one that is not hidden is enough")

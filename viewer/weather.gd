@@ -24,6 +24,7 @@ const Rules = preload("res://viewer/rules.gd")
 const DayGlow = preload("res://viewer/day_glow.gd")
 const Reading = preload("res://viewer/reading.gd")
 const Cloth = preload("res://viewer/cloth_modifier.gd")
+const WeatherSky = preload("res://viewer/weather_sky.gd")
 static var HEIGHT_FOG_FALLOFF: float = Rules.num("weather.height_fog_falloff", 100.0)   # ours (rule weather.height_fog_falloff): m over which the fog thins to 1/e (the weather has no such value)
 # Ours (tuned by eye on frames of the game's own cutscene, 2026-12-20): sun energy = 0.6 * intensity / 150
 # (rule weather.sun_energy_at_150).
@@ -163,6 +164,7 @@ static func read(p_storage, sno: int, tod := -1.0) -> Dictionary:
 	var r := _merged(p_storage, sno)
 	if r.is_empty():
 		return {}   # two unnamed weathers in IGC_POP_Main do not read
+	WeatherSky.learn(p_storage, sno, r)
 	var st: Dictionary = r.get("tParamsNotRaining", {}).get("hOptionalWeatherStateParamsFields", {})
 	var wf: Dictionary = r.get("hOptionalWeatherFields", {})
 	# What falls, and how hard. eEffectType 0: rain, 1: snow, 2 and -1: nothing. HYPOTHESIS by the names and particles of those
@@ -221,6 +223,7 @@ static func read(p_storage, sno: int, tod := -1.0) -> Dictionary:
 		if v is Dictionary and int(v.get("sno", -1)) > 0:
 			w.vfx.append(int(v.sno))
 	w.vignette = Vignette.read(r, tod, sample)
+	w.sky = WeatherSky.read(r, tod, at, sample)
 	w.wind = Vector3.ZERO
 	var wv = at.call("pathWind", null, "tPathData")
 	if wv is Array and wv.size() >= 3:
@@ -288,6 +291,9 @@ static func mix(a: Dictionary, b: Dictionary, share: float) -> Dictionary:
 	out.fogged = bool(a.get("fogged", false)) or bool(b.fogged)
 	out.fog_max = lerpf(float(a.fog_max) if a.get("fogged", false) else 0.0, float(b.fog_max) if b.fogged else 0.0, share)
 	out.exposure = snappedf(lerpf(float(a.get("exposure", 0.0)), float(b.exposure), share), 0.25)
+	for k in ["cloud_speed", "cloud_scale", "lights"]:      # (a cloud does not race while the weather turns; the lights are the next one's at once)
+		if (out.get("sky", {}) as Dictionary).has(k):
+			out.sky[k] = b.sky[k]
 	out.vfx_wind = b.get("wind", Vector3.ZERO)      # (its rain comes with its own wind: made anew at each step it never fell)
 	return out
 
@@ -412,7 +418,7 @@ static func apply(v, w: Dictionary, fogs: Dictionary) -> void:
 		v.lamps.set_weather(float(w.get("exposure", 0.0)), float(w.get("tod", -1.0)))
 	sun.visible = bool(w.sun)
 	sun.light_color = w.get("sun_color", Color.WHITE)
-	var per := SUN_PER_INTENSITY if float(w.get("tod", -1.0)) >= 0.0 else LIGHT_UNIT * pow(2.0, float(w.get("exposure", 0.0)))
+	var per := SUN_PER_INTENSITY if float(w.get("tod", -1.0)) >= 0.0 else per_intensity(w)
 	sun.light_energy = clampf(per * float(w.sun_intensity), 0.003, 2.0)
 	# a shadow nobody can see still costs its passes over the whole forest (at night the opening's
 	# torch shots ran at 13-18 frames a second): none below SUN_SHADOW_MIN
@@ -420,6 +426,12 @@ static func apply(v, w: Dictionary, fogs: Dictionary) -> void:
 	aim_sun(v, float(w.azimuth), float(w.altitude))
 	sun.set_meta("azimuth", float(w.azimuth))
 	sun.set_meta("altitude", float(w.altitude))
+	WeatherSky.lay(v, w, fogs.get(v), per_intensity(w), FOG_SUN_FULL)
+
+
+# A light's energy for each unit of a weather's intensity. (Play's own, sun_intensity and hero_intensity, have the exposure in them already: read.)
+static func per_intensity(w: Dictionary) -> float:
+	return (SUN_PER_INTENSITY if float(w.get("tod", -1.0)) >= 0.0 else LIGHT_UNIT) * pow(2.0, float(w.get("exposure", 0.0)))
 
 
 static func aim_sun(v, azimuth: float, altitude: float) -> void:

@@ -686,6 +686,7 @@ Appearance load_appearance(SnoStore &st, const TypeDefs &defs, int32_t id, Bytes
 thread_local uint32_t texture_max_size = 0;
 std::array<std::array<uint8_t, 3>, 3> hero_hair_color{{{32, 15, 4}, {45, 22, 6}, {82, 46, 20}}};  // 002DarkBrown, root, mid, tip (HAIR_STOPS)
 SkinTint hero_skin_tint, person_skin_tint;
+PersonHair person_hair;
 HeroLooks hero_looks;
 Dye chosen_dye;
 
@@ -1539,12 +1540,16 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 	// hero_hair, e.g. druF_H01's 1449031) takes the chosen hair colour (hero_hair_color) instead;
 	// without it the strands stayed white.
 	std::array<float, 4> chosen[3];
-	if (!d.color.rgba.empty() && has(d.shader, "hero_hair") && !root && !tip) {
+	// A townsperson's (npc_hair): "Hair Color Source" 1 takes the person's own colour (60 of the 66 such materials have no root or
+	// tip values), 0 and 2 the material's. HYPOTHESIS: so read from who has which.
+	const bool persons = person_hair.on && ((has(d.shader, "npc_hair") && named_scalar(mp, "Hair Color Source", 0) == 1) || (has(d.shader, "hero_hair") && !root && !tip));
+	if (!d.color.rgba.empty() && (persons || (has(d.shader, "hero_hair") && !root && !tip))) {
+		const auto &hair = persons ? person_hair.color : hero_hair_color;
 		auto lin = [](uint8_t b) {
 			float v = b / 255.f;
 			return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
 		};
-		for (int i = 0; i < 3; ++i) chosen[i] = {lin(hero_hair_color[i][0]), lin(hero_hair_color[i][1]), lin(hero_hair_color[i][2]), 1.f};
+		for (int i = 0; i < 3; ++i) chosen[i] = {lin(hair[i][0]), lin(hair[i][1]), lin(hair[i][2]), 1.f};
 		root = &chosen[0], mid = &chosen[1], tip = &chosen[2];
 	}
 	if (!d.color.rgba.empty() && root && tip) {
@@ -1576,7 +1581,7 @@ DrawMaterial draw_material(SnoStore &st, const TypeDefs &defs, int32_t material,
 		const RgbaImage *ref = grad ? &*grad : alpha ? &*alpha : nullptr;
 		if (grad && alpha && size_t(alpha->width) * alpha->height > size_t(grad->width) * grad->height) ref = &*alpha;
 		if (ref) {
-			auto &hc = hero_hair_color;
+			auto &hc = person_hair.on ? person_hair.color : hero_hair_color;
 			d.color.width = ref->width, d.color.height = ref->height;
 			d.color.rgba.assign(size_t(ref->width) * ref->height * 4, 255);
 			for (uint32_t y = 0; y < ref->height; ++y)

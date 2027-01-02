@@ -248,6 +248,12 @@ struct SkinTint {
 extern SkinTint hero_skin_tint;
 // 10 A14. A generated person's own shade (GlobalNPCCustomizationData.arSkinColorList[nSkinColor]) on the npc_*_skin shaders; off: as stored.
 extern SkinTint person_skin_tint;
+// A townsperson's hair colour (tColorSet.nHairColor of his look: a place in the globals' arHairColorList), root, mid, tip.
+struct PersonHair {
+	bool on = false;
+	std::array<std::array<uint8_t, 3>, 3> color{};
+};
+extern PersonHair person_hair;
 // 10 M12. A hero's eye colour, makeup and markings, baked into its textures (our own reading of the
 // records; the game's shaders are not followed).
 // - Hero_Eye materials: the iris (slot 1, its alpha the disc, scaled to EYE_IRIS_SCALE around the

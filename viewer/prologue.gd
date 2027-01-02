@@ -92,6 +92,7 @@ var service_check := false       # --service-check: for checks, the persons of s
 var talk_shots := ""             # --talk-shots=<folder>: for checks, pictures of the talks with people during the quest and once it is done (checks/talk_pictures.gd); the chain goes on after them
 var dress_check := ""            # --dress-check=<png prefix>[,<s before>[,<s between>]]: for checks, armour put on the hero in play and taken off, with pictures (inventory_look.gd check_in_play)
 var shop_shot := ""              # --shop-shot=<png>: for checks, the shop of the nearest vendor once the quest is done; then the run quits
+const WeatherSky = preload("res://viewer/weather_sky.gd")
 const WEATHER_EVERY := 20.0      # ours: seconds between readings of the level area's weather at the time of day
 
 var quest := FIRST_QUEST
@@ -2475,6 +2476,7 @@ static func _weather_learn(la_id: int, world: int, quest_id: int, chunks := [], 
 	if la is Dictionary and la.get("snoWeather") is Dictionary:
 		var sno := _story_weather(quest_id, int(la.snoWeather.sno), String(la.snoWeather.get("name", "")))
 		Weather.read(Game.storage, sno, 0.0)
+		WeatherSky.learn_world(Game.storage, world)
 		got = {"sno": sno, "name": String(Game.storage.sno_info(sno).get("name", "?"))}
 	_weather_lock.lock()
 	_weather_facts[[la_id, world, quest_id, inside]] = got
@@ -2602,6 +2604,7 @@ func _weather_now() -> void:
 	var tod := Weather.time_of_day()
 	var w := Weather.read(Game.storage, int(known.sno), tod)
 	w["underground"] = not tiles.is_empty()
+	w["world"] = of[1]
 	var other: bool = not _weather_on.is_empty() and _weather_view == view.get_instance_id() and _weather_of != of
 	var turning: bool = _weather_view == view.get_instance_id() and not _weather_from.is_empty()
 	_weather_to = w
