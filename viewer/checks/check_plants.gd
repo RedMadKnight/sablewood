@@ -482,6 +482,11 @@ func _cost() -> void:
 	_told("a half of them goes, 1500 come", took)
 	took.sort()
 	ok(took[2970] < LIMIT, "99 frames of 100 stay under a millisecond there too")
+	# (the work is measured out by the clock: a busy computer gets less of it done a frame)
+	for k in 30000:
+		if p._waiting.is_empty() and p._stale.is_empty():
+			break
+		frame.call()
 	ok(p._waiting.is_empty() and p._stale.is_empty() and p._ground.values().all(func(sq): return sq.n.size() > 0 and sq.bed.all(func(x): return x.node.get_ref() != null)), "those gone have left the squares (%d beds wait, %d squares are to be put in order)" % [p._waiting.size(), p._stale.size()])
 	new.free()
 	world.free()
