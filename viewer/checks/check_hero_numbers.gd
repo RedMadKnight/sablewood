@@ -193,5 +193,34 @@ func _window(s, items, inv) -> void:
 	win._fill()
 	var left: int = win._list.get_children().filter(func(c): return c.find_child("stackpanel", true, false).visible).size()
 	_say(left == win._list.get_child_count() - 1 and all > 0, "a group folds")
+	# the other tab: the materials he has, by the kinds of the game's table
+	inv.add_currency(14, 1200)                                  # iron by its currency
+	inv.add_currency(442084, 34)                                # and by its item
+	inv.add_currency(38, 7)
+	for i in 3:
+		await get_tree().process_frame
+	_say((win._box.find_child("new_icon_materials", true, false) as Control).visible, "the tab tells of new ones")
+	win._box.find_child("Materials_Radio", true, false).pressed.emit()
+	for i in 600:
+		if win._mats.get_child_count() > 0:
+			break
+		await get_tree().process_frame
+	var kinds: Array = win._mats.get_children().map(func(c): return (c.find_child("Category_Text", true, false)).get_rect())
+	var mats := []
+	for c in win._mats.get_children():
+		mats.append_array(c.find_child("stackpanel", true, false).get_children().filter(func(r): return r.has_meta("ui_style")))
+	print("  materials: ", load("res://viewer/materials.gd").groups(s, items, inv.currencies), " ", kinds, " ", mats.map(func(r): return r.get_rect()))
+	_say(win._mats.get_child_count() == 2 and mats.size() == 2, "two kinds, a material in each")
+	_say(mats.all(func(r): return r.size.y >= 60 and r.size.x > 200 and r.find_child("Materials_New_Icon", true, false).visible), "their rows have a size, and are new")
+	_say(load("res://viewer/materials.gd").groups(s, items, inv.currencies)[0].rows[0].count == 1234, "picked up ones and given ones are one number")
+	_say(not (win._list.get_parent().get_parent() as Control).visible and win._box.find_child("Mats_Container", true, false).visible, "the statistics made room")
+	mats[0].find_child("Material_Entry_BG", true, false).mouse_entered.emit()
+	for i in 600:
+		if w._tip.visible:
+			break
+		await get_tree().process_frame
+	_say(w._tip.visible and (w._tip_box.get_child(0) as RichTextLabel).get_parsed_text().contains("żelaza"), "a material's tooltip: %s" % (w._tip_box.get_child(0) as RichTextLabel).get_parsed_text())
+	win._box.find_child("Stats_Radio", true, false).pressed.emit()
+	_say((win._list.get_parent().get_parent() as Control).visible and win._new.is_empty(), "and back")
 	w.close()
 	_say(not win.is_open(), "it goes with the panel")

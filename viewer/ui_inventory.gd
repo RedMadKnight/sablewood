@@ -1723,6 +1723,7 @@ func show_numbers() -> void:
 		if not numbers_window.setup(storage, ui, inventory):
 			return
 		numbers_window.told.connect(_show_words)
+		numbers_window.showed.connect(_show_material)
 	if numbers_window.is_open():
 		numbers_window.close()
 		return
@@ -1730,8 +1731,27 @@ func show_numbers() -> void:
 	numbers_window.open(panel.size, (at.get_meta("ui_style", {}) as Dictionary).get("num", {}) if at != null else {})
 
 
+# A material's tooltip, as a thing's (bAutoItemTooltip), beside its row.
+var _material := 0      # the one waited for
+func _show_material(c: Control, item: int) -> void:
+	_material = item
+	while _storage_busy():
+		await get_tree().process_frame
+	if _material != item or not is_instance_valid(c) or not c.is_visible_in_tree():
+		return
+	var it: Dictionary = items.item(item)
+	if it.is_empty():
+		return
+	_fill_tip(_tip_box, it, size.y / UiDialog.DESIGN.y if size.y > 0 else 1.0, "", [])
+	_tip_worn.visible = false
+	_tip.visible = true
+	_tip.reset_size()
+	_place_tip.call_deferred(c)
+
+
 # Words of the game beside a control, in the things' tooltip; none: it goes.
 func _show_words(c: Control, text: String) -> void:
+	_material = 0
 	if c == null or text == "":
 		_hide_tip()
 		return
