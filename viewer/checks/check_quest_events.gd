@@ -3,7 +3,7 @@ extends SceneTree
 ## waits for behind a condition, and the events quest_runner.gd sees for itself (2, 8, 13, 43, 53, 57, 71, 75, 83).
 ##   godot --headless --path . --script res://viewer/checks/check_quest_events.gd
 ## No game files are read.
-const PARTS := 22
+const PARTS := 23
 var passed := 0
 var failed := 0
 var ended := 0
@@ -149,11 +149,37 @@ func _run() -> void:
 	Runner = load("res://viewer/quest_runner.gd")
 	load("res://viewer/voice_lines.gd").language = 0      # (nothing of the game is read here)
 	Conditions = load("res://viewer/quest_conditions.gd")
-	for part in [_trees, _opened, _branch, _signs, _left, _life, _zones, _time, _walk, _foe_place, _custom, _ranges, _worlds, _places, _carried, _sent, _goal_lines, _rooms, _paths, _passed, _names, _strongholds]:
+	for part in [_beaten, _trees, _opened, _branch, _signs, _left, _life, _zones, _time, _walk, _foe_place, _custom, _ranges, _worlds, _places, _carried, _sent, _goal_lines, _rooms, _paths, _passed, _names, _strongholds]:
 		await part.call()
 	ok(ended == PARTS, "all parts ran to their end (%d of %d)" % [ended, PARTS])
 	print("quest events: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
+
+# One beaten, not killed (QD4zu): the message waits for the lives the phase watches, and then he keeps the peace.
+func _beaten() -> void:
+	var boss := flt("Actor", {"snoActor": {"sno": 77}})
+	var half := cb(8, [boss, flt("FloatRangeEntered", {"flMinValue": 0.0, "flMaxValue": 50.0})])
+	var last := cb(8, [boss, flt("FloatRangeEntered", {"flMinValue": 0.0, "flMaxValue": 5.0})])
+	var sent := cb(36, [flt("String", {"szString": "Beaten"})])
+	var talk := cb(11, [boss, flt("Conversation", {"snoConversation": {"sno": 5}})])
+	var q := {"arQuestPhases": [{"dwUID": 0, "dwFlags": 2, "arCallbackSets": [way([sent], 1), way([half]), way([last])]},
+		{"dwUID": 1, "dwFlags": 0, "arCallbackSets": [way([talk], 2)]}, {"dwUID": 2, "dwFlags": 4, "arCallbackSets": [way([cb(999)])]}]}
+	var p: Array = await _play(Store.new(), q)
+	var a := _stand(p[2], 77, Vector3(3, 0, 0))
+	ok(p[0].life_before_message(p[0].phases[0], half) and not p[0].life_before_message(p[0].phases[0], sent), "a life watched beside a message is fought for first")
+	p[0]._stand_in_messages(0)
+	ok(p[0].current == 0, "the message waits while he is whole")
+	a["team"] = 1
+	ok(p[0]._turns_on_him(a), "he whose marker makes him no foe is one while his life is waited for")
+	p[0]._looked()
+	ok(a.get("life_floor", 0.0) > 0.0, "his life is held up: %s" % [a.get("life_floor")])
+	a.life = 5.0
+	p[0]._looked()
+	p[0]._stand_in_messages(0)
+	ok(p[0].current == 1, "at 5 of 100 the message comes")
+	ok(not p[0]._turns_on_him(a), "and no foe in the talk after it")
+	ok(p[0].made_peace(0) == [] and p[0].made_peace(1) == [77] and p[0].made_peace(2) == [77], "he keeps the peace from the talk on, not before")
+	ended += 1
 
 
 func _trees() -> void:

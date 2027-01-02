@@ -320,6 +320,7 @@ func _stand_placed() -> void:
 var _parley_in := 0.0
 var _parley_uid := -2
 var _parley_at: Array[String] = []
+var _parley_with := []      # made_peace()
 
 func _parley(dt: float) -> void:
 	_parley_in -= dt
@@ -332,6 +333,7 @@ func _parley(dt: float) -> void:
 	if _parley_uid != current:
 		_parley_uid = current
 		_parley_at = talks_ahead(current)
+		_parley_with = made_peace(current)
 		for actor in Stats.turned.keys():      # (whom an earlier phase had for a foe)
 			if hero.get("combat") != null and hero.combat.has_method("turn_foe"):
 				hero.combat.turn_foe(actor, false)
@@ -343,7 +345,9 @@ func _parley(dt: float) -> void:
 				hero.combat.turn_foe(int(a.actor))
 			print("quest: phase %d: %d, whose marker makes him no foe, is one now" % [current, int(a.actor)])
 		var keeps := false
-		if not a.get("dead", false) and (a.has("parley") or not a.get("peace", false)):
+		if int(a.get("actor", -1)) in _parley_with and not a.get("dead", false) and (a.has("parley") or not a.get("peace", false)):
+			keeps = true
+		elif not a.get("dead", false) and (a.has("parley") or not a.get("peace", false)):
 			for mk in _parley_at:
 				if markers.has(mk) and int(markers[mk].get("sno", -1)) == int(a.get("actor", -2)) and (a.has("parley") or stands_at(a, mk)):
 					keeps = true
@@ -368,7 +372,8 @@ func _turns_on_him(a: Dictionary) -> bool:
 			continue
 		var ends: bool = int(r.phases[r.current].get("dwFlags", 0)) & Chains.ENDS
 		for cs in r.phases[r.current].get("arCallbackSets", []):
-			if (cs.get("ptLink", []) as Array).is_empty() and not ends and not r.life_calls_talk(r.phases[r.current], cs):
+			if (cs.get("ptLink", []) as Array).is_empty() and not ends and not r.life_calls_talk(r.phases[r.current], cs) \
+					and not cs.get("arCallbacks", []).any(func(c): return r.life_before_message(r.phases[r.current], c)):      # (Rathma's golem: his marker has 1)
 				continue
 			for cb in cs.get("arCallbacks", []):
 				if not int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [0, 2, 8, 45]:
@@ -2423,6 +2428,12 @@ func _stand_in_messages(uid: int) -> void:
 			if not auto and _foe_waits(uid, cs):
 				_message_waits = true
 				continue
+			if not auto and _life_waits(uid):
+				if _life_said != uid:
+					_life_said = uid
+					print("quest: phase %d: the message of callback %d waits for the lives it watches (OURS)" % [uid, int(cb.dwUID)])
+				_message_waits = true
+				continue
 			if not auto and _sign_waits(uid, cb):
 				if not _message_waits:
 					print("quest: phase %d: the message of callback %d waits for what is shown in its place" % [uid, int(cb.dwUID)])
@@ -2934,7 +2945,8 @@ func _want_monsters(uid: int) -> void:
 			if type == BOSS_BEATEN and int(counts.get(int(cb.dwUID), 0)) == 0 and not _monster_pending:
 				_want_boss(uid, cb, amb)
 			# (his life brought down to a share, too: Elias in the Black Tomb, 567862 phase 28, whom the client's files place nowhere)
-			var by_life := type == LIFE_WITHIN and not (cs.get("ptLink", []) as Array).is_empty() and not _of_player(cb) and not _life_range(cb).is_empty()
+			var to_talk := life_before_message(phases[uid], cb)      # (beaten, and talked to after: he stays)
+			var by_life := to_talk or type == LIFE_WITHIN and not (cs.get("ptLink", []) as Array).is_empty() and not _of_player(cb) and not _life_range(cb).is_empty()
 			if type != 0 and not by_life or int(counts.get(int(cb.dwUID), 0)) >= int(cb.get("nNeeded", 1)):
 				continue
 			var actor := _actor_of(cb)
@@ -2961,7 +2973,7 @@ func _want_monsters(uid: int) -> void:
 			_monsters_asked[key] = true
 			_monster_pending = true
 			var at: Vector3 = last_target if last_target != Vector3.INF else hero.position
-			if by_life:
+			if by_life and not to_talk:
 				_spared[actor] = true
 			print("quest: phase %d waits for the %s of actor %d, which no layer places: %d asked for at %s" % [uid, "beating" if by_life else "death", actor, lack, at.snapped(Vector3.ONE * 0.1)])
 			monster_wanted.emit(actor, at, lack)
@@ -4197,7 +4209,7 @@ func _looked() -> bool:
 					_look_left(cb)
 				_:
 					var calls: bool = type == LIFE_WITHIN and life_calls_talk(phases[uid], cs)
-					_look_life(type, cb, calls or not (cs.get("ptLink", []) as Array).is_empty(), calls)
+					_look_life(type, cb, calls or not (cs.get("ptLink", []) as Array).is_empty() or life_before_message(phases[uid], cb), calls)
 			if current != uid:
 				return true
 	return false
@@ -4261,6 +4273,59 @@ func _look_life(type: int, cb: Dictionary, leads: bool, calls := false) -> void:
 			_told_life(cb, id, share, who)
 		if current != was:
 			return
+
+
+# QD4zu. Whether `cb` watches the life of one named by his kind (8, in a set that leads nowhere) in a phase that goes on by a
+# message: that one is fought down to it and only then the message comes (2401328 phase 60: Rathma's golem at 50 and at 5 of 100,
+# "PlayerCompletedSoulSplit", and the talk with him after). OURS, for the game's server sends it. It is so in this one of the 152 quests looked through.
+func life_before_message(phase: Dictionary, cb: Dictionary) -> bool:
+	if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) != LIFE_WITHIN or _actor_of(cb) <= 0 or _marker_of(cb) != "" or _life_range(cb).is_empty():
+		return false
+	var message := false
+	for cs in phase.get("arCallbackSets", []):
+		var leads := not (cs.get("ptLink", []) as Array).is_empty()
+		for o in cs.get("arCallbacks", []):
+			if leads and int(o.get("dwUID", -1)) == int(cb.get("dwUID", -2)):
+				return false
+			message = message or leads and int(o.get("tScriptMessageMap", {}).get("eEventType", -1)) == 36
+	return message
+
+
+var _life_said := -1
+const LIFE_STANDS := 60.0      # OURS: s the message waits for one who does not stand there at all
+func _life_waits(uid: int) -> bool:
+	for cs in phases[uid].get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			if life_before_message(phases[uid], cb) and int(counts.get(int(cb.dwUID), 0)) < int(cb.get("nNeeded", 1)) and allowed(cb) \
+					and (_phase_time < LIFE_STANDS or not _living(cb).is_empty()):
+				return true
+	return false
+
+
+# Those fought so whom the quest then has the hero talk to, by their kind, in phase `uid` or before it: they fight no more.
+func made_peace(uid: int) -> Array:
+	var before := {uid: true}
+	var more := true
+	while more:
+		more = false
+		for p in phases:
+			if not before.has(p) and phases[p].get("arCallbackSets", []).any(func(cs): return cs.get("ptLink", []).any(func(l): return before.has(int(l.get("dwDestinationPhaseUID", -1))))):
+				before[p] = true
+				more = true
+	var talked_to := {}
+	var fought := {}
+	for p in before:
+		for cs in phases.get(p, {}).get("arCallbackSets", []):
+			for cb in cs.get("arCallbacks", []):
+				if life_before_message(phases[p], cb):
+					fought[_actor_of(cb)] = true
+				elif int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [10, 11] and _actor_of(cb) > 0:
+					talked_to[_actor_of(cb)] = true
+	for cs in phases.get(uid, {}).get("arCallbackSets", []):
+		for cb in cs.get("arCallbacks", []):
+			if int(cb.get("tScriptMessageMap", {}).get("eEventType", -1)) in [0, 2, 8, 45]:
+				fought.erase(_actor_of(cb))
+	return fought.keys().filter(func(a): return talked_to.has(a))
 
 
 static func _life_range(cb: Dictionary) -> Array:

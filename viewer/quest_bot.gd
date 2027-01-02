@@ -398,12 +398,15 @@ const FOE_FAR := 400.0
 
 func _choose_foe(hero, r):
 	var kills := []
+	var lives := []
 	var groups := []
 	var small = _small(r)
 	var of_small: Array = _wanted(small) if small != null else []
 	for cb in _wanted(r) + of_small:
 		if _type(cb) == 0:
 			kills.append([small if cb in of_small else r, cb])      # (its linked markers are known to its own runner: any foe was Valtha to the main one)
+		elif _type(cb) == r.LIFE_WITHIN and r._actor_of(cb) > 0:      # (to be beaten down to a share of his life)
+			lives.append(r._actor_of(cb))
 		elif _type(cb) in r.GROUP_FELL:
 			for f in cb.tScriptMessageMap.get("arEventFilters", []):
 				for pf in f.get("pMessageFilter", []):
@@ -423,7 +426,7 @@ func _choose_foe(hero, r):
 		# one who calls others goes before them, else he fights those it calls without end
 		var caller: bool = hero.combat.comes_first(a, d)
 		var rank := d - (1000.0 if caller else 0.0)
-		if rank >= best_d or d > FOE_NEAR and not caller and kills.is_empty() and groups.is_empty() or not _is_foe(hero, a) or hero.combat.barred(a, hero.position):
+		if rank >= best_d or d > FOE_NEAR and not caller and kills.is_empty() and lives.is_empty() and groups.is_empty() or not _is_foe(hero, a) or hero.combat.barred(a, hero.position):
 			continue
 		# a thing that strikes nobody (the wagon of corpses 1965962, 290,000 lives; the brambles of 2401326 round the corpse with
 		# the key) is left alone unless the phase asks for it, it shuts his way (_on_stopped) or he has got nowhere without
@@ -434,7 +437,7 @@ func _choose_foe(hero, r):
 			if not a.has("actor_groups") and not Game.busy:
 				a["actor_groups"] = r._groups_of(a)
 			var g: Array = a.get("actor_groups", [])
-			var asked := groups.any(func(x): return g.has(x)) or kills.any(func(k):
+			var asked := int(a.actor) in lives or groups.any(func(x): return g.has(x)) or kills.any(func(k):
 				return k[0]._matches(k[1].tScriptMessageMap, {"actor": int(a.actor), "family": int(hero.combat.monster(int(a.actor)).get("family", -1)), "groups": g, "marker": r._placed_by(a)}))
 			if not asked:
 				continue
@@ -634,7 +637,7 @@ func _goal(hero, r) -> Dictionary:
 			for a in hero.ambient.actors:
 				if int(a.get("actor", -1)) == r._actor_of(cb) and is_instance_valid(a.get("node")) and (a.node as Node3D).visible and hero.ambient.usable(a, hero.talk_spots):
 					return {"at": (a.node as Node3D).position, "actor": a, "why": "a talk with %d" % int(a.actor), "use": true}
-		if (type == 0 or type in r.GROUP_FELL) and mk == "":
+		if (type == 0 or type in r.GROUP_FELL or type == r.LIFE_WITHIN) and mk == "":
 			var foe = _asked_foe(hero, r, cb)      # before the levers and doors that lead on to no phase
 			if foe != null:
 				return {"at": (foe.node as Node3D).position, "actor": null, "why": "%d: %d" % [type, int(foe.actor)]}
@@ -714,7 +717,7 @@ func _asked_foe(hero, r, cb: Dictionary):
 				continue
 			a["actor_groups"] = r._groups_of(a)
 		var g: Array = a.actor_groups
-		if (_type(cb) in r.GROUP_FELL and groups.any(func(x): return g.has(x))) or (_type(cb) == 0 and r._matches(cb.tScriptMessageMap,
+		if (_type(cb) == r.LIFE_WITHIN and r._actor_of(cb) == int(a.actor)) or (_type(cb) in r.GROUP_FELL and groups.any(func(x): return g.has(x))) or (_type(cb) == 0 and r._matches(cb.tScriptMessageMap,
 				{"actor": int(a.actor), "family": int(hero.combat.monster(int(a.actor)).get("family", -1)), "groups": g, "marker": r._placed_by(a)})):
 			best = a
 			best_d = d
@@ -885,9 +888,7 @@ func _tell_ground(hero) -> void:
 
 # Who the phase wants dead: each marker of the group it names and the actor that stands for it.
 func _tell_foes(hero, r) -> void:
-	if Game.busy:
-		return
-	for cb in _wanted(r):
+	for cb in (_wanted(r) if not Game.busy else []):
 		if not (_type(cb) in r.GROUP_FELL) and _type(cb) != 0:
 			continue
 		for f in cb.tScriptMessageMap.get("arEventFilters", []):

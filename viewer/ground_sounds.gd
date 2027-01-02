@@ -39,7 +39,10 @@ static func listen(skeleton: Skeleton3D, p_strikes: Dictionary, under) -> Node:
 func _physics_process(dt: float) -> void:
 	_gap -= dt
 	_for += dt
-	var now := bodies.map(func(b): return (b as PhysicalBone3D).linear_velocity.length() if is_instance_valid(b) else 0.0)
+	if bodies.any(func(b): return not is_instance_valid(b)):      # (a piece taken away has struck nothing)
+		bodies = bodies.filter(func(b): return is_instance_valid(b))
+		_was = []
+	var now := bodies.map(func(b): return (b as PhysicalBone3D).linear_velocity.length())
 	if not _was.is_empty() and _gap <= 0.0:
 		var i := struck(_was, now, Rules.num("sound.ground_drop", 0.5))
 		if i >= 0:
