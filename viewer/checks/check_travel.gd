@@ -55,13 +55,13 @@ func _all(play) -> void:
 	_say(await _wait(func(): return play.why_no_travel() == "", 60.0), "he may go: \"%s\"" % play.why_no_travel())
 	if there.is_empty():
 		return
+	var old: int = play.view.get_instance_id()      # (asked before he goes: the new one is made at once)
 	map._near = there[0]
 	map._clicked()
 	map._ask_yes()
 	_say(play._changing, "he goes")
-	var old = play.view
-	if not await _wait(func(): return stands.call() and play.view != old, 800.0):
-		_say(false, "the world stands again")
+	if not await _wait(func(): return stands.call() and play.view.get_instance_id() != old, 800.0):
+		_say(false, "the world stands again: view %s, progress %s, runner %s, changing %s, devices %s" % [play.view, play.progress, play.runner, play._changing, play.view.get("devices") if play.view != null and is_instance_valid(play.view) else null])
 		return
 	var at: Vector3 = play.view.hero.position
 	_say(Vector2(at.x - to[0].at.x, at.y - to[0].at.y).length() < 6.0 and at.distance_to(was) > 100.0, "the hero is at %s, the waypoint at %s" % [at, to[0].at])
