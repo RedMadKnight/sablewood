@@ -4,6 +4,7 @@ extends RefCounted
 # a biome its plants or stones (arBiomeClutters) with their size, turn, tilt and the slopes they stand on.
 # Where exactly each one stands the files do not say: SwGround.strew throws them, the same at every load (OURS).
 const Rules = preload("res://viewer/rules.gd")
+const Plants = preload("res://viewer/plants.gd")
 const ROW := 25                     # SwGround's STREW_ROW
 
 static var _of := {}                # material -> [[biome's number in it, [appearance, look], row without its first two]...]
@@ -97,8 +98,14 @@ static func nodes(t: Dictionary, storage: Object, model: Callable) -> Array:
 				var mm := MultiMesh.new()
 				mm.transform_format = MultiMesh.TRANSFORM_3D
 				mm.mesh = part[0]
+				var bed: Plants.Bed = Plants.Bed.new() if Plants.bends(part[0]) and (part[2] as Transform3D).is_equal_approx(Transform3D.IDENTITY) else null
+				mm.use_custom_data = bed != null
 				mm.instance_count = int(s[2])
-				if (part[2] as Transform3D).is_equal_approx(Transform3D.IDENTITY):
+				if bed != null:
+					# (the first number set alone keeps them all on this side: else the engine fetches them from the card at the first plant pushed)
+					mm.set_instance_custom_data(0, Color(0, 0, 0, 0))
+					mm.buffer = Plants.wider(s[1], bed)
+				elif (part[2] as Transform3D).is_equal_approx(Transform3D.IDENTITY):
 					mm.buffer = s[1]
 				else:
 					for k in int(s[2]):
@@ -111,6 +118,10 @@ static func nodes(t: Dictionary, storage: Object, model: Callable) -> Array:
 				node.visibility_range_end = Rules.num("world.strewn_far_m", 60.0)
 				node.set_meta("terrain", true)      # never in the hero's way (scenes.gd _cut_begin)
 				node.set_meta("strewn", kept)       # keeps the model while a field has it
+				if bed != null:
+					bed.node = weakref(node)
+					bed.d = (part[0] as Mesh).get_meta("plant")
+					node.set_meta("bed", bed)
 				out.append(node)
 	return out
 

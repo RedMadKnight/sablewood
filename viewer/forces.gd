@@ -18,7 +18,8 @@
 #   takes hold of a body that falls so many seconds after it, once, for the killing blow and the fall do not begin in the same frame;
 #   effects.force_cloth_kg: the weight a cloth is taken to have.
 # NOT READ: tHorizontalAngleRange, tVerticalAngleRange ([pi, pi] in nearly all: not known); flCutoffRadius (0.2 in just those with
-#   dwFlags 8) and dwFlags 1, 4, 8, 16, 64: not known; flForceSimScaleFactor, flFoliageScaleFactor: no such simulation here yet.
+#   dwFlags 8) and dwFlags 1, 4, 8, 16, 64: not known; flForceSimScaleFactor: no such simulation here yet.
+#   flFoliageScaleFactor: plants.gd.
 # DeathKit (group 160) has nothing to read: its only record is "Axe Bad Data", empty. The pieces of the dead are the effect groups'.
 extends Node
 

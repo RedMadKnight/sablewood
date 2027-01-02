@@ -9,6 +9,7 @@
 extends RefCounted
 
 const Rules = preload("res://viewer/rules.gd")
+const Plants = preload("res://viewer/plants.gd")      # (the wind moves a plant about its place: its shadow falls there, within the margin)
 
 var left_out := 0          # how many the last look left out (frame_report's reader, checks)
 var _shade = null
@@ -57,7 +58,7 @@ static func _still(g: GeometryInstance3D, mesh: Mesh) -> bool:
 	if g.material_override is ShaderMaterial:
 		return false
 	for i in mesh.get_surface_count():
-		if mesh.surface_get_material(i) is ShaderMaterial or g is MeshInstance3D and g.get_surface_override_material(i) is ShaderMaterial:
+		if mesh.surface_get_material(i) is ShaderMaterial and not Plants.is_plant(mesh.surface_get_material(i)) or g is MeshInstance3D and g.get_surface_override_material(i) is ShaderMaterial:
 			return false
 	return true
 

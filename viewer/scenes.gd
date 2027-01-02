@@ -1592,6 +1592,7 @@ func _model_scene(glb: PackedByteArray, snow := true, key := "") -> Node3D:
 	_keep_shapes(state)
 	Game.prof("scene worker: models' shapes kept", tp)
 	Game.made_node(scene)
+	scene.set_meta("app", int(key.get_slice(":", 0)))      # (plants.gd, _layered_snow)
 	if key != "":
 		var skels := scene.find_children("*", "Skeleton3D", true, false)
 		if not skels.is_empty():
@@ -2565,6 +2566,9 @@ func _process(delta: float) -> void:
 	tf = Game.part("those who come", tf)
 	_vat_step()
 	laid.step(Game.storage, _vat_ids)
+	tf = Game.part("effect surfaces looked for", tf)
+	plants.step(self, delta)
+	tf = Game.part("plants", tf)
 	if hero is Node3D and is_instance_valid(hero) and hero.is_inside_tree():
 		RenderingServer.global_shader_parameter_set("hero_at", (hero as Node3D).global_position)      # (vfx_blend_unlit.gdshader)
 	Game.part("effect surfaces looked for", tf)
@@ -2856,6 +2860,9 @@ const Lamps = preload("res://viewer/lamps.gd")
 var lamps := Lamps.new()      # the lights placed in the world (W7)
 const LaidValues = preload("res://viewer/laid_values.gd")
 var laid := LaidValues.new()  # what the markers lay over the materials (W3x)
+const Plants = preload("res://viewer/plants.gd")
+var plants := Plants.new()    # those that bend, and the wind in all of them (W7j, W7k)
+const PLANT_KEPT := "plant1_%d"      # raise the number when Plants.kept gives something else
 const Stats = preload("res://viewer/stats.gd")
 const GroundMark = preload("res://viewer/ground_mark.gd")
 const Rules = preload("res://viewer/rules.gd")
@@ -4897,6 +4904,7 @@ func _place_many(e: Dictionary) -> void:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = mi.mesh
+		mm.use_custom_data = Plants.bends(mi.mesh)      # (how far each is pushed aside)
 		mm.instance_count = all.size()
 		var places := []
 		for k in all.size():
@@ -4908,6 +4916,8 @@ func _place_many(e: Dictionary) -> void:
 		node.material_override = mi.material_override
 		(e.holder as Node3D).add_child(node)
 		_register_instance(e.layout, int(e.i), node)
+		if mm.use_custom_data:
+			plants.came(node, places)
 		_shadows().came_many(node, places)
 		if places.any(func(at: Transform3D): return (at.basis.get_scale() * mi.get_aabb().size)[(at.basis.get_scale() * mi.get_aabb().size).max_axis_index()] >= HERO_COVER):
 			node.set_meta("places", places)
@@ -7532,6 +7542,8 @@ func _build_layout(layout: Dictionary, templates: Dictionary, colors: Dictionary
 		holder.add_child(ground)
 		for s: Node in (layout.get("strewn", []) as Array)[k] if k < (layout.get("strewn", []) as Array).size() else []:
 			ground.add_child(s)
+			if s.has_meta("bed"):
+				plants.came_bed(s.get_meta("bed"))
 		_shadows().came(ground, false)
 		_by_condition(ground, int(t.get("condition", -1)))   # W6w: a prefab's floor stands while its prefab does
 		if "--diag-world" in OS.get_cmdline_user_args() and (t.get("water", false) or not t.has("mask")):
@@ -8058,13 +8070,19 @@ var _hazes := {}                     # material -> what IgcMat.volume_data says 
 var _layer2_lock := Mutex.new()      # two threads make models at once (_side_go)
 func _layered_snow(scene: Node, up: Basis, from = null) -> int:      # `from`: the reader of another thread than the worker
 	_layer2_lock.lock()
-	var n := _layered_snow_on(scene, up, from if from != null else Game.storage)
+	var st = from if from != null else Game.storage
+	var n := _layered_snow_on(scene, up, st)
 	_layer2_lock.unlock()
+	var app := int(scene.get_meta("app", 0))
+	if app > 0 and Plants.on():      # a plant: the wind moves it, what lies on it too
+		Plants.dress(scene, Game.kept_as(PLANT_KEPT % app, "", func(): return Plants.kept(st.record_json(app))))
 	return n
 
 
 # Whether a model's second layers can be told without the game's files.
 func _snow_known(scene: Node) -> bool:
+	if int(scene.get_meta("app", 0)) > 0 and Plants.on() and not Game.var_known(PLANT_KEPT % int(scene.get_meta("app"))):
+		return false
 	for node in scene.find_children("*", "MeshInstance3D", true, false):
 		var mesh := (node as MeshInstance3D).mesh
 		for i in (mesh.get_surface_count() if mesh != null else 0):
