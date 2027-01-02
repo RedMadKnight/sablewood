@@ -49,7 +49,7 @@ A list of what the engine plays today, kept up to date with the work. "Works" me
 
 ### Quests played through
 
-A bot walks the campaign on foot from quest to quest, with the walking, the fights and the talks of a player. <!--quests-->98 quests have been gone through to their end without help, 3 more with help at a place.<!--/quests--> Places it cannot pass are listed in `11_quests.md`.
+A bot walks the campaign on foot from quest to quest, with the walking, the fights and the talks of a player. <!--quests-->100 quests have been gone through to their end without help, 4 more with help at a place.<!--/quests--> Places it cannot pass are listed in `11_quests.md`.
 
 ## The files
 
@@ -61,74 +61,74 @@ Two measures, both rough:
 A dash in the table: none was read in those runs. The code may still read the kind in places the bot did not come to.
 
 <!--counts-->
-As of 2027-01-01:
+As of 2027-01-02:
 
 | | Used | Of | Share |
 |---|---|---|---|
-| Kinds of records | 81 | 133 | 60.9 % |
-| Records read in play | 144,376 | 886,443 | 16.3 % |
-| Fields named in the code | 2,115 | 4,417 | 47.9 % |
+| Kinds of records | 83 | 133 | 62.4 % |
+| Records read in play | 146,590 | 886,443 | 16.5 % |
+| Fields named in the code | 2,162 | 4,417 | 48.9 % |
 
 By kind:
 
 | Group | Kind | Records | Read in play | Fields filled | Fields named |
 |---|---|---|---|---|---|
-| 1 | Actor | 62,623 | 14,277 | 156 | 97 |
-| 2 | NPCComponentSet | 255 | 76 | 11 | 3 |
-| 5 | AmbientSound | 918 | 159 | 4 | 4 |
-| 6 | Animation | 46,544 | 3,310 | 10 | 5 |
+| 1 | Actor | 62,623 | 14,384 | 156 | 100 |
+| 2 | NPCComponentSet | 255 | 80 | 11 | 7 |
+| 5 | AmbientSound | 918 | 163 | 4 | 4 |
+| 6 | Animation | 46,544 | 3,419 | 10 | 5 |
 | 7 | Animation2D | 10 | - | 2 | 2 |
-| 8 | AnimSet | 12,137 | 1,502 | 2 | 2 |
-| 9 | Appearance | 69,177 | 19,671 | 13 | 5 |
-| 11 | Cloth | 17,327 | 133 | 11 | 5 |
-| 12 | Conversation | 8,443 | 308 | 56 | 50 |
-| 14 | EffectGroup | 35,471 | 2,635 | 307 | 219 |
+| 8 | AnimSet | 12,137 | 1,563 | 2 | 2 |
+| 9 | Appearance | 69,177 | 19,862 | 13 | 5 |
+| 11 | Cloth | 17,327 | 143 | 11 | 5 |
+| 12 | Conversation | 8,443 | 315 | 56 | 50 |
+| 14 | EffectGroup | 35,471 | 2,773 | 307 | 220 |
 | 15 | Encounter | 1,161 | 21 | 1 | 1 |
-| 17 | Explosion | 341 | 19 | 18 | 18 |
+| 17 | Explosion | 341 | 22 | 18 | 18 |
 | 18 | FlagSet | 3 | - | 1 | 0 |
 | 19 | Font | 8 | 2 | 15 | 4 |
 | 20 | GameBalance | 222 | 222 | 67 | 67 |
-| 21 | Global | 40 | 23 | 1312 | 212 |
-| 22 | LevelArea | 2,732 | 274 | 12 | 6 |
+| 21 | Global | 40 | 23 | 1312 | 213 |
+| 22 | LevelArea | 2,732 | 280 | 12 | 7 |
 | 23 | Light | 3,896 | 29 | 8 | 5 |
-| 24 | MarkerSet | 69,437 | 11,593 | 122 | 81 |
+| 24 | MarkerSet | 69,437 | 11,772 | 122 | 81 |
 | 26 | Observer | 166 | 11 | 39 | 18 |
-| 27 | Particle | 47,289 | 1,293 | 117 | 75 |
-| 28 | Physics | 272 | 18 | 15 | 10 |
-| 29 | Power | 10,321 | 1,167 | 166 | 91 |
-| 31 | Quest | 3,750 | 43 | 118 | 90 |
-| 32 | Rope | 976 | 7 | 92 | 85 |
-| 33 | Scene | 4,044 | 737 | 17 | 14 |
-| 36 | ShaderMap | 1,447 | 388 | 5 | 2 |
-| 37 | Shader | 3,638 | 349 | 7 | 1 |
+| 27 | Particle | 47,289 | 1,468 | 117 | 76 |
+| 28 | Physics | 272 | 18 | 15 | 15 |
+| 29 | Power | 10,321 | 1,206 | 166 | 95 |
+| 31 | Quest | 3,750 | 45 | 118 | 98 |
+| 32 | Rope | 976 | 8 | 92 | 85 |
+| 33 | Scene | 4,044 | 751 | 17 | 14 |
+| 36 | ShaderMap | 1,447 | 394 | 5 | 2 |
+| 37 | Shader | 3,638 | 354 | 7 | 1 |
 | 38 | Shake | 210 | 19 | 7 | 7 |
 | 39 | SkillKit | 22 | 5 | 9 | 6 |
-| 40 | Sound | 63,358 | 2,486 | 15 | 8 |
-| 42 | StringList | 63,966 | 6,631 | 1 | 1 |
+| 40 | Sound | 63,358 | 2,597 | 15 | 8 |
+| 42 | StringList | 63,966 | 6,683 | 1 | 1 |
 | 43 | Surface | 37 | 37 | 12 | 9 |
-| 44 | Texture | 149,335 | 19,798 | 16 | 9 |
-| 45 | Trail | 1,606 | 73 | 41 | 41 |
+| 44 | Texture | 149,335 | 20,221 | 16 | 9 |
+| 45 | Trail | 1,606 | 84 | 41 | 41 |
 | 46 | UIDialog | 287 | 44 | 238 | 137 |
-| 47 | Weather | 1,335 | 130 | 37 | 21 |
-| 48 | World | 882 | 18 | 39 | 16 |
+| 47 | Weather | 1,335 | 132 | 37 | 21 |
+| 48 | World | 882 | 18 | 39 | 19 |
 | 49 | Recipe | 2,414 | 2,414 | 28 | 17 |
 | 51 | Condition | 7,476 | 7,476 | 106 | 70 |
-| 57 | Material | 105,286 | 21,828 | 50 | 28 |
+| 57 | Material | 105,286 | 22,232 | 50 | 28 |
 | 59 | Lore | 423 | 423 | 3 | 3 |
 | 60 | Reverb | 36 | 14 | 3 | 3 |
-| 62 | Music | 622 | 79 | 4 | 4 |
+| 62 | Music | 622 | 82 | 4 | 4 |
 | 63 | Tutorial | 209 | 209 | 10 | 10 |
-| 67 | AnimTree | 90 | - | 18 | 12 |
+| 67 | AnimTree | 90 | 6 | 18 | 12 |
 | 68 | Vibration | 9 | - | 9 | 9 |
-| 71 | wWiseSoundBank | 33,093 | 2,100 | 12 | 10 |
+| 71 | wWiseSoundBank | 33,093 | 2,208 | 12 | 10 |
 | 72 | Speaker | 1,692 | - | 1 | 0 |
 | 73 | Item | 13,274 | 13,274 | 56 | 32 |
-| 74 | PlayerClass | 9 | 9 | 75 | 30 |
+| 74 | PlayerClass | 9 | 9 | 75 | 43 |
 | 76 | FogVolume | 65 | 5 | 2 | 2 |
-| 77 | Biome | 1,523 | 113 | 5 | 2 |
+| 77 | Biome | 1,523 | 121 | 5 | 2 |
 | 78 | Wall | 235 | - | 1 | 1 |
-| 79 | SoundTable | 2,833 | 254 | 4 | 4 |
-| 80 | Subzone | 730 | 730 | 21 | 8 |
+| 79 | SoundTable | 2,833 | 266 | 4 | 4 |
+| 80 | Subzone | 730 | 730 | 21 | 11 |
 | 81 | MaterialValue | 2,830 | - | 0 | 0 |
 | 82 | MonsterFamily | 149 | 45 | 1 | 1 |
 | 85 | MaterialValueSet | 546 | - | 0 | 0 |
@@ -136,7 +136,7 @@ By kind:
 | 88 | VectorField | 42 | - | 7 | 1 |
 | 90 | Storyboard | 506 | 3 | 46 | 45 |
 | 92 | Territory | 102 | - | 1 | 1 |
-| 93 | AudioContext | 604 | 101 | 6 | 5 |
+| 93 | AudioContext | 604 | 105 | 6 | 5 |
 | 95 | DemonScroll | 1 | - | 1 | 1 |
 | 96 | QuestChain | 94 | 94 | 13 | 11 |
 | 98 | ItemType | 162 | 154 | 17 | 13 |
@@ -162,11 +162,11 @@ By kind:
 | 119 | Jewelry | 33 | - | 3 | 2 |
 | 120 | PlayerTitle | 1,165 | 1,164 | 2 | 2 |
 | 121 | Emblem | 119 | 119 | 2 | 2 |
-| 122 | Dye | 93 | - | 4 | 3 |
+| 122 | Dye | 93 | 4 | 4 | 3 |
 | 123 | FogOfWar | 469 | - | 0 | 0 |
 | 124 | ParagonThreshold | 53 | 19 | 2 | 2 |
 | 126 | TrackedReward | 924 | 35 | 5 | 2 |
-| 127 | CollisionSettings | 63 | 16 | 4 | 4 |
+| 127 | CollisionSettings | 63 | 21 | 4 | 4 |
 | 128 | Aspect | 608 | 608 | 2 | 2 |
 | 129 | ABTest | 6 | - | 1 | 0 |
 | 130 | Stagger | 80 | - | 0 | 0 |
