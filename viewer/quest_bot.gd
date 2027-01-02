@@ -238,7 +238,7 @@ func _better(hero, dt: float) -> void:
 		var out := 0
 		for i in inv.cells(inv.TAB_GEAR).size():
 			var it: Dictionary = inv.cell(inv.TAB_GEAR, i)
-			var s: String = inv._pick_slot(it) if not it.is_empty() else ""
+			var s := _weakest(inv, it)
 			if it.is_empty() or (s != "" and _worth(it) > _worth(inv.equipped.get(s, {}))):
 				continue
 			inv.remove(inv.TAB_GEAR, i)
@@ -247,7 +247,7 @@ func _better(hero, dt: float) -> void:
 	if inv != null and play.items != null:
 		for i in inv.cells(inv.TAB_GEAR).size():
 			var inst: Dictionary = inv.cell(inv.TAB_GEAR, i)
-			var slot: String = inv._pick_slot(inst) if not inst.is_empty() else ""
+			var slot := _weakest(inv, inst)
 			if slot == "" or inv.why_not(inst, slot) != "":
 				continue
 			var now: Dictionary = inv.equipped.get(slot, {})
@@ -270,6 +270,20 @@ func _better(hero, dt: float) -> void:
 		_say("learns node %d (power %d), %d points left" % [int(pick.id), power, sk.points_left()])
 		if int(pick.reward.get("type", -1)) == 0 and power > 0 and not (power in bar) and bar.has(0):
 			sk.assign(power, bar.find(0))
+
+
+# Of the slots a thing may go into the one that holds the least: the second ring and the second hand get their turn too.
+func _weakest(inv, inst: Dictionary) -> String:
+	var best := ""
+	for s in (inv.slots_for(inst) if not inst.is_empty() else []):
+		if best == "" or _had(inv, s) < _had(inv, best):
+			best = s
+	return best
+
+
+func _had(inv, slot: String) -> float:
+	var worn: Dictionary = inv.equipped.get(slot, {})
+	return -1.0 if worn.is_empty() else _worth(worn)
 
 
 # Its item power, then its quality.
