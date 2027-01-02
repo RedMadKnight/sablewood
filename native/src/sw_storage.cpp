@@ -2757,7 +2757,8 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 				return false;
 			};
 			// The big rooms that lie where the things of a room's layer all stand on their floor: four of them or more, in two cells
-			// or more; of several places the one with the most floor round them (within 4 m). OURS.
+			// or more; of several places the one under the most of them, then the one with the most floor round them (within 4 m); such a room goes
+			// before one that fits at another height. OURS.
 			// One that fits so nowhere: where, at a height within 16 m, eight of them or more and eight in ten of those within it stand
 			// (the hall of the Durance in 2152924: 34 of 39, 8 m under the room); the most of them, then the nearest to their own heights. OURS.
 			for (auto &r : p.rooms) {
@@ -2814,7 +2815,7 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 									off = {i, j, k, float(up) * st, float(on_all) / float(n)}, off_on = on_all, off_by = by;
 								continue;
 							}
-							round /= float(n);
+							round = float(n) + round / float(n);
 							if (round > best.share) best = {i, j, k, 0, round};
 							}
 						}
@@ -2855,6 +2856,14 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 					}
 				}
 			}
+			p.goes_on = [&](const sw::dungeon::Tile &t, int sd, const sw::dungeon::Tile &u, int cell, float up) {
+				const auto *a = grid(t), *b = grid(u);
+				if (!a || !b) return false;
+				auto there = u;
+				const int os = sw::dungeon::opposite(sd);
+				there.exit_seg[size_t(os)] = cell;
+				return floors_go_on(floors_in(t, *a, sd, 2), floors_in(there, *b, os, 2), int(std::lround(up / st)));
+			};
 			p.liked = [&](const sw::dungeon::Layout &l) {
 				int of = 0, on = 0;
 				const auto z_of = heights_of(l);
@@ -2875,6 +2884,11 @@ Dictionary SwStorage::dungeon_layout(int id, int seed, int length, bool perimete
 				const float cut = cut_off(l, z_of);   // (OURS: a place nobody comes to weighs more than people with no floor)
 				return (of ? float(on) / float(of) : 1.0f) - 2.0f * cut;
 			};
+		}
+		// Nobody to tell by: the first lot a way in leads all through is taken, or the best of a dozen (OURS).
+		if (!p.liked && !p.told && std::none_of(pools.tiles.begin(), pools.tiles.end(), [](auto &t) { return t.plan; })) {
+			p.looks = 12;
+			p.liked = [&](const sw::dungeon::Layout &l) { return 1.0f - 2.0f * cut_off(l, heights_of(l)); };
 		}
 		auto l = sw::dungeon::Generator(pools.tiles, p).run(uint64_t(seed));
 		auto e = s->toc().by_id(id);

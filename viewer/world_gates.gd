@@ -523,7 +523,7 @@ static func _cells_beside(storage, world: int, rooms: Array, named: Array) -> Pa
 ## room's corner. No file has the plan's tiles, but its people stand on their floors (dungeon.h told_by). Of actors those of
 ## eActorType 1, 3 and 4 (a monster or a person, a person the client has alone, a place one is put at), not gizmos (2).
 ## Nothing for a world that is no such plan.
-const LAYOUT_FORM := "15"      # another one when the generator lays such worlds otherwise
+const LAYOUT_FORM := "16"      # another one when the generator lays such worlds otherwise
 static func people_beside(storage, world: int) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
 	if not Rules.flag("world.plans_by_people", true) or not storage.has_method("dungeon_plan_sets"):
